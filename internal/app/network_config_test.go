@@ -354,9 +354,9 @@ func TestCrossPlatformCoverageAmbientNoProxyDoesNotBreakCLI(t *testing.T) {
 		return out.String(), err
 	}
 
-	out, err := run("auth", "status")
+	out, err := run("--format", "json", "auth", "status", "--readonly")
 	if err != nil {
-		t.Fatalf("auth status failed with ambient NO_PROXY: %s, %v", out, err)
+		t.Fatalf("auth status --readonly failed with ambient NO_PROXY: %s, %v", out, err)
 	}
 	out, err = run("config", "network", "show", "--effective")
 	if err != nil || !strings.Contains(out, `"no_proxy_source": "NO_PROXY"`) {
