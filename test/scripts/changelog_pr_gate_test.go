@@ -1138,6 +1138,12 @@ if (!isHighRisk("internal/shortcut/wiki/wiki.go")) {
 if (isHighRisk("internal/shortcuts/wiki/wiki.go")) {
   throw new Error("shortcut high-risk classification must respect the path boundary");
 }
+if (!isHighRisk("internal/netpolicy/policy.go")) {
+  throw new Error("netpolicy changes must use the sharded full suite");
+}
+if (isHighRisk("internal/netpolicyx/policy.go")) {
+  throw new Error("netpolicy high-risk classification must respect the path boundary");
+}
 for (const filename of [
   "internal/cli/param_concepts.json",
   "internal/cli/param_concepts.schema.json",

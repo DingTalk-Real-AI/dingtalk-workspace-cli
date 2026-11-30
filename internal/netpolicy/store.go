@@ -64,7 +64,7 @@ func (f File) Settings(profile string) Settings {
 func Save(dir string, f File) error {
 	validate := func(s Settings) error {
 		if s.NoProxy != nil {
-			if _, _, err := parseBypass(*s.NoProxy); err != nil {
+			if _, _, err := parseBypass(*s.NoProxy, true, "profile"); err != nil {
 				return err
 			}
 		}

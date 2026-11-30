@@ -71,21 +71,40 @@ func TestCrossPlatformCoverageRoutingPrecedenceAndSnapshot(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageBypassRules(t *testing.T) {
-	p := mustPolicy(t, Settings{Proxy: str("http://proxy:80"), NoProxy: str("corp.example,.sub.example,port.example:443,10.0.0.0/8,192.168.1.2,[2001:db8::1]:443")}, Overrides{}, Environment{})
+	p := mustPolicy(t, Settings{Proxy: str("http://proxy:80"), NoProxy: str("corp.example,.sub.example,port.example:443,10.0.0.0/8,192.168.1.2,[::1],[2001:db8::1]:443,[2001:db8::2],[2001:db8:1::]/48,trailing.example.,.subdot.example.")}, Overrides{}, Environment{})
 	for _, tc := range []struct {
 		url    string
 		direct bool
+		reason string
 	}{
-		{"https://corp.example", true}, {"https://a.corp.example", true}, {"https://evilcorp.example", false},
-		{"https://sub.example", false}, {"https://a.sub.example", true}, {"https://port.example", true}, {"http://port.example", false},
-		{"https://10.1.2.3", true}, {"https://192.168.1.2", true}, {"https://[2001:db8::1]", true}, {"http://[2001:db8::1]", false},
+		{"https://corp.example", true, "NO_PROXY match"},
+		{"https://a.corp.example", true, "NO_PROXY match"},
+		{"https://evilcorp.example", false, "configured proxy"},
+		{"https://sub.example", false, "configured proxy"},
+		{"https://a.sub.example", true, "NO_PROXY match"},
+		{"https://port.example", true, "NO_PROXY match"},
+		{"http://port.example", false, "configured proxy"},
+		{"https://10.1.2.3", true, "NO_PROXY match"},
+		{"https://192.168.1.2", true, "NO_PROXY match"},
+		{"https://[::1]", true, "loopback target"},
+		{"https://[2001:db8::1]", true, "NO_PROXY match"},
+		{"http://[2001:db8::1]", false, "configured proxy"},
+		{"https://[2001:db8::2]", true, "NO_PROXY match"},
+		{"http://[2001:db8::2]:8080", true, "NO_PROXY match"},
+		{"https://[2001:db8::3]", false, "configured proxy"},
+		{"https://[2001:db8:1::9]", true, "NO_PROXY match"},
+		{"https://[2001:db8:2::9]", false, "configured proxy"},
+		{"https://trailing.example", true, "NO_PROXY match"},
+		{"https://a.trailing.example", true, "NO_PROXY match"},
+		{"https://subdot.example", false, "configured proxy"},
+		{"https://a.subdot.example", true, "NO_PROXY match"},
 		// Matching a CIDR does not resolve this hostname to an intranet address.
-		{"https://intranet.invalid", false},
+		{"https://intranet.invalid", false, "configured proxy"},
 	} {
 		u, _ := url.Parse(tc.url)
-		got, _, err := p.route(u)
-		if err != nil || (got == nil) != tc.direct {
-			t.Errorf("route %s = %v, %v", tc.url, got, err)
+		got, reason, err := p.route(u)
+		if err != nil || (got == nil) != tc.direct || reason != tc.reason {
+			t.Errorf("route %s = %v, %q, %v (want direct=%v reason=%q)", tc.url, got, reason, err, tc.direct, tc.reason)
 		}
 	}
 	p = mustPolicy(t, Settings{Proxy: str("http://proxy:80")}, Overrides{NoProxy: str("*")}, Environment{})
@@ -94,6 +113,43 @@ func TestCrossPlatformCoverageBypassRules(t *testing.T) {
 	if got != nil {
 		t.Fatal("NO_PROXY * ignored")
 	}
+}
+
+func TestCrossPlatformCoverageAmbientNoProxyCompatibility(t *testing.T) {
+	ambient := "localhost,.localhost,127.0.0.1,127.0.0.0/8,[::1],[2001:db8::2],[2001:db8:1::]/48,169.254/16,192.168.*,bad.example:65536,http://secret,corp.example."
+	p := mustPolicy(t, Settings{}, Overrides{}, Environment{"HTTPS_PROXY": "http://proxy:80", "NO_PROXY": ambient})
+	for _, tc := range []struct {
+		url    string
+		direct bool
+	}{
+		{"https://[::1]", true},
+		{"https://[2001:db8::2]", true},
+		{"https://[2001:db8:1::42]", true},
+		{"https://corp.example", true},
+		{"https://a.corp.example", true},
+		{"https://169.254.1.2", false},
+		{"https://192.168.1.2", false},
+		{"https://bad.example", false},
+		{"https://external.example", false},
+	} {
+		u, _ := url.Parse(tc.url)
+		got, _, err := p.route(u)
+		if err != nil || (got == nil) != tc.direct {
+			t.Errorf("ambient route %s = %v, %v (want direct=%v)", tc.url, got, err, tc.direct)
+		}
+	}
+	lower := mustPolicy(t, Settings{}, Overrides{}, Environment{"HTTPS_PROXY": "http://proxy:80", "no_proxy": "169.254/16,[::1],corp.example"})
+	u, _ := url.Parse("https://corp.example")
+	if got, _, err := lower.route(u); err != nil || got != nil {
+		t.Fatalf("lowercase no_proxy failed to bypass valid rule: %v, %v", got, err)
+	}
+	star := mustPolicy(t, Settings{}, Overrides{}, Environment{"HTTPS_PROXY": "http://proxy:80", "NO_PROXY": "169.254/16,*"})
+	u, _ = url.Parse("https://anywhere.example")
+	if got, _, err := star.route(u); err != nil || got != nil {
+		t.Fatalf("ambient wildcard after skipped entry failed: %v, %v", got, err)
+	}
+	// Ambient bracketed IPv6 without any configured proxy must succeed in auto mode.
+	mustPolicy(t, Settings{}, Overrides{}, Environment{"NO_PROXY": "localhost,.localhost,127.0.0.1,127.0.0.0/8,[::1]"})
 }
 
 func TestCrossPlatformCoverageInvalidConfigurationFailsClosedAndRedacts(t *testing.T) {
@@ -124,11 +180,34 @@ func TestCrossPlatformCoverageInvalidConfigurationFailsClosedAndRedacts(t *testi
 	for _, scheme := range []string{"http", "https", "socks5", "socks5h"} {
 		mustPolicy(t, Settings{Proxy: str(scheme + "://proxy:1234")}, Overrides{}, Environment{})
 	}
-	if _, err := Resolve(Settings{NoProxy: str("http://secret")}, Overrides{}, Environment{}); err == nil {
-		t.Fatal("accepted malformed bypass")
-	}
-	if _, err := Resolve(Settings{NoProxy: str("*invalid")}, Overrides{}, Environment{}); err == nil {
-		t.Fatal("accepted malformed wildcard bypass")
+	for _, tc := range []struct {
+		name       string
+		s          Settings
+		o          Overrides
+		e          Environment
+		wantSubstr string
+	}{
+		{"profile scheme", Settings{NoProxy: str("http://secret")}, Overrides{}, Environment{}, "from profile"},
+		{"profile wildcard", Settings{NoProxy: str("*invalid")}, Overrides{}, Environment{}, "from profile"},
+		{"profile bracketed ipv4", Settings{NoProxy: str("[127.0.0.1]")}, Overrides{}, Environment{}, "from profile"},
+		{"profile bracketed ipv4 cidr", Settings{NoProxy: str("[10.0.0.0]/8")}, Overrides{}, Environment{}, "from profile"},
+		{"profile empty brackets", Settings{NoProxy: str("[]")}, Overrides{}, Environment{}, "from profile"},
+		{"profile dots only", Settings{NoProxy: str("..")}, Overrides{}, Environment{}, "from profile"},
+		{"dws env wildcard", Settings{}, Overrides{}, Environment{"DWS_NO_PROXY": "192.168.*"}, "from DWS_NO_PROXY"},
+		{"dws env scheme", Settings{}, Overrides{}, Environment{"DWS_NO_PROXY": "http://secret"}, "from DWS_NO_PROXY"},
+		{"flag shorthand cidr", Settings{}, Overrides{NoProxy: str("169.254/16")}, Environment{}, "from flag"},
+		{"flag ipv6 invalid port", Settings{}, Overrides{NoProxy: str("[2001:db8::1]:65536")}, Environment{}, "invalid NO_PROXY port from flag"},
+	} {
+		_, err := Resolve(tc.s, tc.o, tc.e)
+		if err == nil {
+			t.Fatalf("%s: accepted malformed bypass", tc.name)
+		}
+		if !strings.Contains(err.Error(), tc.wantSubstr) {
+			t.Fatalf("%s: error %q missing %q", tc.name, err.Error(), tc.wantSubstr)
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Fatalf("%s: error leaked value: %q", tc.name, err.Error())
+		}
 	}
 }
 
