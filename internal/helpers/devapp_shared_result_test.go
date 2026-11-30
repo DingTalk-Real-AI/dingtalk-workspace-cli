@@ -317,8 +317,10 @@ func TestCrossPlatformCoverageDevAppSharedResultMapperClassifiesServiceOutcomes(
 	})
 
 	for name, payload := range map[string]map[string]any{
-		"missing cursor":  {"items": []any{}, "hasMore": true},
-		"wrong flag type": {"items": []any{}, "hasMore": "false"},
+		"missing cursor":                 {"items": []any{}, "hasMore": true},
+		"wrong flag type":                {"items": []any{}, "hasMore": "false"},
+		"non-string continuation":        {"items": []any{}, "hasMore": true, "nextCursor": 0},
+		"non-string cursor without flag": {"items": []any{}, "nextCursor": 0},
 	} {
 		t.Run("pagination inconsistent "+name, func(t *testing.T) {
 			result := DevAppCommandResultFromPayload("", payload, false)

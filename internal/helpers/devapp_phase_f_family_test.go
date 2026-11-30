@@ -352,6 +352,56 @@ func TestDevAppListPaginationProjectsMeta(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageDevMCPCredentialListTerminalCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cursor any
+	}{
+		{name: "null", cursor: nil},
+		{name: "number", cursor: 0},
+		{name: "object", cursor: map[string]any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			credentials := []map[string]any{{"id": "cred-1"}}
+			content := map[string]any{
+				"credentials": credentials,
+				"hasMore":     false,
+				"nextCursor":  tc.cursor,
+			}
+			runner := &devAppResponseRunner{response: map[string]any{"content": content}}
+			out, errBuf, err := runDevAppFamily(t, runner,
+				"dev", "mcp", "credential", "list", "--mcp-id", "10520", "--format", "json")
+			if err != nil {
+				t.Fatalf("Execute() error = %v\nstderr:\n%s", err, errBuf.String())
+			}
+			var env struct {
+				OK   bool                       `json:"ok"`
+				Data map[string]json.RawMessage `json:"data"`
+				Meta struct {
+					Pagination map[string]json.RawMessage `json:"pagination"`
+				} `json:"meta"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+				t.Fatalf("stdout is not a JSON envelope: %v\n%s", err, out.String())
+			}
+			var gotCredentials []map[string]any
+			if !env.OK || json.Unmarshal(env.Data["credentials"], &gotCredentials) != nil ||
+				!reflect.DeepEqual(gotCredentials, credentials) {
+				t.Fatalf("expected a successful credential list: %s", out.String())
+			}
+			if string(env.Meta.Pagination["endpoint_exhausted"]) != "true" {
+				t.Fatalf("expected an exhausted endpoint: %s", out.String())
+			}
+			if _, exists := env.Meta.Pagination["next_token"]; exists {
+				t.Fatalf("terminal pagination exposed next_token: %s", out.String())
+			}
+			if _, exists := env.Data["nextCursor"]; exists {
+				t.Fatalf("terminal data exposed nextCursor: %s", out.String())
+			}
+		})
+	}
+}
+
 // TestDevAppListNameFilterPassthrough 是队列 B70：信封迁移不改业务参数——
 // --name 过滤仍原样透传到工具调用（只观察装配，不改变行为）。
 func TestDevAppListNameFilterPassthrough(t *testing.T) {

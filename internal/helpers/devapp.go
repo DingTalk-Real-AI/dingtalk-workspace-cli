@@ -2199,6 +2199,10 @@ func devAppPaginationMeta(payload any) (*output.Meta, error) {
 	if hasFlag && !hasMoreBool {
 		return nil, fmt.Errorf("pagination hasMore must be a JSON boolean")
 	}
+	if hasFlag && !hasMore {
+		// An exhausted page can echo a terminal cursor of any type.
+		return &output.Meta{Pagination: &output.Pagination{EndpointExhausted: true}}, nil
+	}
 	cursor := ""
 	rawCursor, hasCursor := m["nextCursor"]
 	if hasCursor {
@@ -2218,11 +2222,6 @@ func devAppPaginationMeta(payload any) (*output.Meta, error) {
 		pg.NextToken = cursor
 	case hasFlag && hasMore:
 		return nil, fmt.Errorf("pagination hasMore=true is missing nextCursor")
-	case hasFlag && !hasMore:
-		// DingTalk may echo a terminal cursor even when hasMore=false. The
-		// boolean is the authoritative exhaustion signal; never expose that
-		// non-resumable cursor as meta.pagination.next_token.
-		pg.EndpointExhausted = true
 	case !hasFlag && hasCursor && cursor != "":
 		pg.EndpointExhausted = false
 		pg.NextToken = cursor
