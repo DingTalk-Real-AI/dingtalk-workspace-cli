@@ -5,21 +5,23 @@ package helpers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/jsonutil"
 )
 
 // ChatQuoteContent 统一聊天与数字员工的文本引用格式。
-func ChatQuoteContent(messageID, sender, text string) string {
-	content, _ := json.Marshal(map[string]string{
+func ChatQuoteContent(messageID, sender, text string, atOpenDingTalkIDs []string, atAll bool) string {
+	quote := map[string]any{
 		"referenceOpenMessageId": messageID, "srcMsgSendOpenDingTalkId": sender,
 		"replyMsgType": "text", "content": text,
-	})
+	}
+	SetChatGroupMentionParams(quote, atOpenDingTalkIDs, atAll)
+	content, _ := jsonutil.Marshal(quote)
 	return string(content)
 }
 
