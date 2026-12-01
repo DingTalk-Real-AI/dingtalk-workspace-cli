@@ -411,13 +411,7 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 // cyclic after gateway reshaping, while an Agent primarily needs the quoted
 // message's stable identity, speaker, readable body and time.
 func QuotedMessage(m map[string]any) map[string]any {
-	var quoted map[string]any
-	for _, key := range []string{"quotedMessage", "replyMessage", "quoted", "replyToMessage"} {
-		if value, ok := m[key].(map[string]any); ok {
-			quoted = value
-			break
-		}
-	}
+	quoted := quotedMessageMap(m)
 	if quoted == nil {
 		return nil
 	}
@@ -451,6 +445,15 @@ func QuotedMessage(m map[string]any) map[string]any {
 		out["resourceRefs"] = resources
 	}
 	return out
+}
+
+func quotedMessageMap(m map[string]any) map[string]any {
+	for _, key := range []string{"quotedMessage", "replyMessage", "quoted", "replyToMessage"} {
+		if quoted, ok := m[key].(map[string]any); ok {
+			return quoted
+		}
+	}
+	return nil
 }
 
 func firstMessageValue(m map[string]any, keys ...string) any {

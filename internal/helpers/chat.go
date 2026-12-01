@@ -394,25 +394,7 @@ func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string
 		chatCryptoClient == nil || chatCryptoClient.BackendReady == nil || !chatCryptoClient.BackendReady() {
 		return nil
 	}
-	batchItems := make([]messagecrypto.BatchDecryptItem, 0)
-	for _, item := range items {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(item)))
-		if messageID == "" || messageID == "<nil>" {
-			continue
-		}
-		content := strings.TrimSpace(fmt.Sprint(firstChatMapValue(item, "content", "text")))
-		if chatmsg.IsEncrypted(content) {
-			conversationID := strings.TrimSpace(fmt.Sprint(chatmsg.ConversationID(item)))
-			if conversationID == "<nil>" {
-				conversationID = ""
-			}
-			batchItems = append(batchItems, messagecrypto.BatchDecryptItem{
-				MessageID:      messageID,
-				ConversationID: conversationID,
-				Ciphertext:     content,
-			})
-		}
-	}
+	batchItems, targets := chatmsg.CollectDecryptItems(items, false)
 	decryptCandidateCount := len(batchItems)
 	batchItems, policyFailures := filterProjectedDecryptItemsByPolicy(cmd, batchItems)
 	ledger := map[string]any{
@@ -439,13 +421,6 @@ func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string
 		ledger["partial"] = true
 		return ledger
 	}
-	byID := map[string][]map[string]any{}
-	for _, item := range items {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(item)))
-		if messageID != "" && messageID != "<nil>" {
-			byID[messageID] = append(byID[messageID], item)
-		}
-	}
 	decryptedCount := 0
 	failures := make([]map[string]any, 0)
 	for _, item := range result.Items {
@@ -457,15 +432,9 @@ func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string
 			failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
 			continue
 		}
-		for _, message := range byID[item.MessageID] {
-			message["content"] = item.PlaintextContent
-			message["contentDecrypted"] = true
-			message["cryptoLayer"] = "ding+safechat"
-			if item.KeyVersion > 0 {
-				message["dingKeyVersion"] = item.KeyVersion
-			}
+		if targets.Rewrite(item) {
+			decryptedCount++
 		}
-		decryptedCount++
 	}
 	for _, item := range result.Failures {
 		failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
@@ -523,15 +492,6 @@ func chatDecryptFailureWithHint(messageID, conversationID, reason, hint string) 
 		failure["hint"] = trimmed
 	}
 	return failure
-}
-
-func firstChatMapValue(message map[string]any, keys ...string) any {
-	for _, key := range keys {
-		if value, ok := message[key]; ok {
-			return value
-		}
-	}
-	return nil
 }
 
 func firstNonEmptyLiteral(values ...string) string {
@@ -635,13 +595,27 @@ func projectChatMessageItem(item map[string]any, context map[string]any) map[str
 			projected[key] = value
 		}
 	}
-	for key, value := range chatmsg.ProjectMessageV1(projected, true) {
+	messageView := chatmsg.ProjectMessageV1(projected, true)
+	for key, value := range messageView {
 		if key == "messageId" || key == "text" {
 			projected[key] = value
 			continue
 		}
 		if _, exists := projected[key]; !exists {
 			projected[key] = value
+		}
+	}
+	// Keep the legacy quote payload and expose the same readable text as the
+	// other chat readers for SafeChat quotes.
+	if quote, ok := item["quotedMessage"].(map[string]any); ok {
+		content, _ := quote["content"].(string)
+		text, _ := quote["text"].(string)
+		quoteView, _ := messageView["quotedMessage"].(map[string]any)
+		if quoteView["text"] != nil && (quote["contentDecrypted"] == true ||
+			chatmsg.IsEncrypted(content) || chatmsg.IsEncrypted(text)) {
+			projectedQuote := cloneStringAnyMap(quote)
+			projectedQuote["text"] = quoteView["text"]
+			projected["quotedMessage"] = projectedQuote
 		}
 	}
 	if value, exists := item["openMessageId"]; exists {

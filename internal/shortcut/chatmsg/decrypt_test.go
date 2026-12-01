@@ -659,3 +659,102 @@ func TestFirstNonEmptyDecryptReasonShouldReturnEmptyWhenAllBlank(t *testing.T) {
 		t.Fatalf("firstNonEmptyDecryptReason = %q, want x", got)
 	}
 }
+
+func TestCrossPlatformCoverageDecryptQuotedMessages(t *testing.T) {
+	for _, tc := range []struct {
+		alias, field, policyMode, status, wantText, wantReason string
+		duplicate, explicitConversation                        bool
+	}{
+		{"quotedMessage", "text", "required", "success", "plain quote", "", true, false},
+		{"replyMessage", "content", "required", "success", "plain quote", "", false, true},
+		{"quoted", "text", "required", "failed", "[加密消息，无法解码]", "bad_key", false, false},
+		{"replyToMessage", "content", "off", "", "[加密消息，无法解码]", ReasonPolicyDisabled, false, false},
+	} {
+		t.Run(tc.alias, func(t *testing.T) {
+			swapDecryptTestClient(t, newDecryptTestClient(&decryptTestCipher{plain: "ding"}, true))
+			conversationID := "parent-cid"
+			quote := map[string]any{
+				"messageId": "quoted-id", tc.field: decryptTestCiphertext,
+				"quotedMessage": map[string]any{"messageId": "nested", "text": decryptTestCiphertext},
+			}
+			if tc.explicitConversation {
+				conversationID = "quote-cid"
+				quote["conversationId"] = conversationID
+			}
+			parent := map[string]any{"conversationId": "parent-cid", "text": "plain reply", tc.alias: quote}
+			items := []map[string]any{parent}
+			top := map[string]any{"messageId": "quoted-id", "conversationId": conversationID, "content": decryptTestCiphertext}
+			if tc.duplicate {
+				items = append(items, top)
+				quote["content"] = "alternate body"
+			}
+			rt := &decryptTestRuntime{
+				read: map[string]any{"result": map[string]any{"mode": tc.policyMode}},
+				write: map[string]any{"result": map[string]any{"items": []any{
+					map[string]any{"messageId": "quoted-id", "conversationId": conversationID,
+						"status": tc.status, "plaintextContent": "plain quote", "reason": "bad_key"},
+				}}},
+			}
+			ledger := DecryptChatMessageItems(context.Background(), rt, items)
+			if ledger["decryptCandidateCount"] != 1 || len(rt.reads) != 1 ||
+				rt.reads[0].params["openConversationId"] != conversationID {
+				t.Fatalf("ledger = %#v, policy calls = %#v", ledger, rt.reads)
+			}
+			if tc.policyMode == "off" {
+				if len(rt.writes) != 0 || ledger["decryptAllowedCount"] != 0 {
+					t.Fatalf("disabled policy submitted a candidate: %#v, %#v", ledger, rt.writes)
+				}
+			} else {
+				if len(rt.writes) != 1 {
+					t.Fatalf("decrypt calls = %#v", rt.writes)
+				}
+				batch := rt.writes[0].params["items"].([]map[string]any)
+				if len(batch) != 1 || batch[0]["conversationId"] != conversationID {
+					t.Fatalf("decrypt calls = %#v", rt.writes)
+				}
+			}
+			if tc.wantReason == "" {
+				if ledger["decryptedCount"] != 1 || quote[tc.field] != tc.wantText {
+					t.Fatalf("decryption ledger = %#v, quote = %#v", ledger, quote)
+				}
+				if tc.duplicate && (top["content"] != tc.wantText || quote["content"] != "alternate body") {
+					t.Fatalf("decryption did not update both original fields: top=%#v quote=%#v", top, quote)
+				}
+			} else {
+				failures, _ := ledger["decryptFailures"].([]map[string]any)
+				if len(failures) != 1 || failures[0]["messageId"] != "quoted-id" ||
+					failures[0]["conversationId"] != conversationID || failures[0]["reason"] != tc.wantReason ||
+					ledger["partial"] != true || quote[tc.field] != decryptTestCiphertext {
+					t.Fatalf("failure ledger = %#v, quote = %#v", ledger, quote)
+				}
+			}
+			if got := QuotedMessage(parent)["text"]; got != tc.wantText {
+				t.Fatalf("projected quote text = %q, want %q", got, tc.wantText)
+			}
+			if got := quote["quotedMessage"].(map[string]any)["text"]; got != decryptTestCiphertext {
+				t.Fatalf("nested quote was decrypted: %q", got)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDecryptQuoteKeepsConversationScopesSeparate(t *testing.T) {
+	swapDecryptTestClient(t, newDecryptTestClient(&decryptTestCipher{plain: "ding"}, true))
+	quote := map[string]any{"messageId": "shared", "conversationId": "quote-cid", "content": decryptTestCiphertext}
+	parent := map[string]any{
+		"messageId": "shared", "conversationId": "parent-cid", "content": decryptTestCiphertext,
+		"quotedMessage": quote,
+	}
+	rt := &decryptTestRuntime{read: decryptTestPolicyRead, write: map[string]any{"result": map[string]any{"items": []any{
+		map[string]any{"messageId": "shared", "conversationId": "parent-cid", "plaintextContent": "parent text"},
+		map[string]any{"messageId": "shared", "conversationId": "quote-cid", "plaintextContent": "quote text"},
+		map[string]any{"messageId": "shared", "plaintextContent": "ambiguous text"},
+	}}}}
+	ledger := DecryptChatMessageItems(context.Background(), rt, []map[string]any{parent})
+	if ledger["decryptCandidateCount"] != 2 || ledger["decryptedCount"] != 2 {
+		t.Fatalf("unexpected decrypt ledger: %#v", ledger)
+	}
+	if parent["content"] != "parent text" || quote["content"] != "quote text" {
+		t.Fatalf("unexpected plaintext: parent=%#v quote=%#v", parent["content"], quote["content"])
+	}
+}

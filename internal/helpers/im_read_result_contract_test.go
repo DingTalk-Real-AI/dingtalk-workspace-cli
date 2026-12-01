@@ -31,6 +31,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
@@ -1246,4 +1247,77 @@ func TestDingMessageListPreservesContent(t *testing.T) {
 		t.Fatalf("calls = %#v, want im/list_ding_messages", caller.calls)
 	}
 	requireSameJSON(t, got, payload)
+}
+
+func TestCrossPlatformCoverageAtomicChatListDecryptsQuotedMessage(t *testing.T) {
+	const encrypted = "SwzNkAraDE6lUHUNlVT3mjFdbxL6dWvmt77XtjACdpJx9VFibzTbW9KtDbkzGOYP||2||1||1"
+	for _, tc := range []struct {
+		name, field, policy, response, wantText, wantReason string
+	}{
+		{"success", "content", "required", `{"messageId":"quote","plaintextContent":"readable quote","keyVersion":7}`, "readable quote", ""},
+		{"failed", "text", "required", `{"messageId":"quote","conversationId":"cid","status":"failed","reason":"bad_key"}`, "[加密消息，无法解码]", "bad_key"},
+		{"disabled", "content", "off", "", "[加密消息，无法解码]", "policy_disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testseam.Swap(t, &chatCryptoClient, &messagecrypto.Client{
+				Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+					return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+				},
+				OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+					return &messagecrypto.Session{Cipher: imReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+				},
+				BackendReady: func() bool { return true },
+				PolicyCache:  messagecrypto.NewPolicyCache(nil),
+			})
+			caller := &imReadResultCaller{responses: map[string]string{
+				"list_conversation_message_v2": `{"result":{"hasMore":false,"messages":[
+					{"messageId":"reply","conversationId":"cid","content":"plain reply","quotedMessage":{
+						"messageId":"quote","` + tc.field + `":"` + encrypted + `","extension":"keep this"
+					}}
+				]}}`,
+				"get_message_crypto_policy":   `{"result":{"mode":"` + tc.policy + `"}}`,
+				"batch_ding_decrypt_messages": `{"result":{"items":[` + tc.response + `]}}`,
+			}}
+			got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand,
+				"message", "list", "--group", "cid", "--time", "2026-07-14 00:00:00")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(got), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload["decryptCandidateCount"] != float64(1) {
+				t.Fatalf("unexpected decrypt ledger: %#v", payload)
+			}
+			messages := payload["messages"].([]any)
+			parent := messages[0].(map[string]any)
+			quote := parent["quotedMessage"].(map[string]any)
+			if parent["text"] != "plain reply" || quote["text"] != tc.wantText || quote["extension"] != "keep this" {
+				t.Fatalf("unexpected message projection: %#v", parent)
+			}
+			if tc.wantReason == "" {
+				if payload["decryptedCount"] != float64(1) || quote[tc.field] != tc.wantText {
+					t.Fatalf("quote was not decrypted in place: %#v", payload)
+				}
+			} else {
+				failures := payload["decryptFailures"].([]any)
+				failure := failures[0].(map[string]any)
+				if payload["partial"] != true || len(failures) != 1 || failure["messageId"] != "quote" ||
+					failure["conversationId"] != "cid" || failure["reason"] != tc.wantReason {
+					t.Fatalf("unexpected quote failure: %#v", payload)
+				}
+			}
+			if tc.policy == "off" {
+				if payload["decryptAllowedCount"] != float64(0) || len(caller.calls) != 2 {
+					t.Fatalf("policy did not stop the decrypt call: %#v", caller.calls)
+				}
+			} else {
+				batch := caller.args["items"].([]map[string]any)
+				if len(batch) != 1 || batch[0]["conversationId"] != "cid" {
+					t.Fatalf("unexpected decrypt batch: %#v", batch)
+				}
+			}
+		})
+	}
 }
