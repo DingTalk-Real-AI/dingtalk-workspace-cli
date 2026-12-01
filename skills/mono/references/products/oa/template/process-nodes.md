@@ -109,7 +109,7 @@
 1. 解析用户自然语言需求 → 提取流程结构（节点类型、审批人来源、审批方式、分支条件等）
 2. 为每个节点生成唯一 `nodeId`：发起节点固定 `sid-startevent`，其余运行 `python3 scripts/generate_node_id.py`（如 `a44f_71c6`）
 3. 匹配审批人来源（「我的主管 / 主管审批」默认 → `target_management`（部门主管），「直属主管 / 直属领导」 → `target_formula` + `reportLineManager`，「财务审批」 → `target_label`）
-4. 匹配审批方式（「依次」→ `ONE_BY_ONE` + `agreeAll: true`，「会签」→ `ALL` + `agreeAll: true`，「或签」→ `ALL` + `agreeAll: false`）
+4. 匹配审批方式（「依次」→ `ONE_BY_ONE` + `agreeAll: false`，「会签」→ `ALL` + `agreeAll: true`，「或签」→ `ALL` + `agreeAll: false`）
 5. 处理条件/并行分支（构建 `route`（条件分支）或 `parallel` 节点及其子节点）
 6. 组装嵌套树结构（发起节点为根，审批节点至少一个，抄送置于末尾）
 7. 输出完整 JSON

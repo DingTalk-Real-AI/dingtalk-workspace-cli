@@ -209,6 +209,11 @@ jobs:
                 filename === 'internal/cli/param_aliases_generated.go' ||
                 filename.startsWith('internal/interfacesnapshot/') ||
                 filename.startsWith('internal/app/upgrade') ||
+                // Network proxy policy is imported across auth, transport,
+                // apiclient, localio, msgcrypto, and app. Its reverse-dependency
+                // fan-out must use the bounded full-suite coverage shards rather
+                // than one focused coverage runner.
+                filename.startsWith('internal/netpolicy/') ||
                 filename.startsWith('internal/transport/') ||
                 filename.startsWith('internal/syncdata/') ||
                 filename.includes('/testdata/') ||
