@@ -239,8 +239,8 @@ printf '%s\n' "$*" >> "$FAKE_GO_LOG"
 	if err != nil {
 		t.Fatalf("run lane-2 failed: %v\n%s", err, output)
 	}
-	for _, partition := range []string{"c-p-r", "c-m-o", "c-s-z"} {
-		want := "running internal/app race partition " + partition
+	for _, partition := range []string{"race partition c-p-r", "race partition c-m-o", "no-race partition schema"} {
+		want := "running internal/app " + partition
 		if !strings.Contains(string(output), want) {
 			t.Errorf("run-lane output missing %q:\n%s", want, output)
 		}

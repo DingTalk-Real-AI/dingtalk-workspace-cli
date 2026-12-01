@@ -10,7 +10,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
-func TestCrossPlatformCoverageRetiredRecruitProductAbsent(t *testing.T) {
+func TestCrossPlatformCoverageSchemaRetiredRecruitProductAbsent(t *testing.T) {
 	root := NewRootCommand()
 	for _, command := range root.Commands() {
 		if command.Name() == "recruit" {

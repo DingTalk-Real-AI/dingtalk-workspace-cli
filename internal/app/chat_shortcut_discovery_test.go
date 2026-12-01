@@ -270,7 +270,7 @@ func TestCrossPlatformCoverageChatDiscoveryDefensiveBranches(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageFilteredIMSearchUsesResourceAndAnswerShapeBoundary(t *testing.T) {
+func TestCrossPlatformCoverageSchemaFilteredIMSearchUsesResourceAndAnswerShapeBoundary(t *testing.T) {
 	_ = NewRootCommand()
 	contains := func(values []string, needle string) bool {
 		for _, value := range values {
@@ -302,7 +302,7 @@ func TestCrossPlatformCoverageFilteredIMSearchUsesResourceAndAnswerShapeBoundary
 	}
 }
 
-func TestCrossPlatformCoverageCategorySingleResponseCapabilityContract(t *testing.T) {
+func TestCrossPlatformCoverageSchemaCategorySingleResponseCapabilityContract(t *testing.T) {
 	root := NewRootCommand()
 	atomic, remaining, err := root.Find([]string{"chat", "category", "list-conversations"})
 	if err != nil || atomic == nil || len(remaining) != 0 || !atomic.Runnable() {

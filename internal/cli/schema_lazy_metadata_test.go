@@ -19,8 +19,7 @@ const schemaLazyCatalogChildEnv = "DWS_SCHEMA_LAZY_CATALOG_CHILD"
 // state immediately after package init, then exercises concurrent first use.
 func TestRuntimeSchemaMetadataLoadsOnlyOnDemand(t *testing.T) {
 	if os.Getenv(schemaLazyMetadataChildEnv) == "1" {
-		// Package-cli TestMain may assemble Catalog via cmd_schema_catalog dump
-		// decode; that must not force Agent / parameter-binding loads.
+		// Observe the process before its first Agent or parameter-binding load.
 		agentBefore := runtimeAgentMetadataLazyLoadCount.Load()
 		paramBefore := runtimeSchemaParameterBindingsLazyLoadCount.Load()
 		if agentBefore != 0 {

@@ -23,9 +23,9 @@ APP_LANES='lane-1 lane-2 lane-3'
 
 app_lane_partitions() {
 	case "$1" in
-		lane-1) printf '%s\n' 'c-a-l schema' ;;
-		lane-2) printf '%s\n' 'c-p-r c-m-o c-s-z' ;;
-		lane-3) printf '%s\n' 'd-r a-b c-other s-z-example-fuzz' ;;
+		lane-1) printf '%s\n' 'c-a-l c-other' ;;
+		lane-2) printf '%s\n' 'c-p-r c-m-o schema' ;;
+		lane-3) printf '%s\n' 'c-s-z d-r a-b s-z-example-fuzz' ;;
 		*)
 			printf 'unknown app race lane: %s\n' "$1" >&2
 			return 1

@@ -121,7 +121,7 @@ func TestCrossPlatformCoverageAitableURLResolveResultAndExitCode(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAitableURLResolvePublishedResult(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableURLResolvePublishedResult(t *testing.T) {
 	full := executeShortcutSchemaQuery(t, "--cli-path", "aitable +url-resolve")
 	compact := executeShortcutSchemaQuery(t, "--cli-path", "aitable +url-resolve", "--compact")
 	if full["result"] == nil || !schemaContractJSONEqual(full["result"], compact["result"]) {
