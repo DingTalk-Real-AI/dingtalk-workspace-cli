@@ -235,10 +235,17 @@ func senderDisplayName(m map[string]any) string {
 	return ""
 }
 
-// Text reads a message's textual content (tolerating common text keys and one
-// level of nesting) and runs it through CleanText.
-func Text(m map[string]any) any {
-	for _, key := range []string{"text", "content", "msgContent", "message", "msg", "body", "plainText"} {
+var (
+	textFieldKeys       = []string{"text", "content", "msgContent", "message", "msg", "body", "plainText"}
+	nestedTextFieldKeys = []string{"text", "content", "richText", "title", "value"}
+)
+
+// locateTextField finds the first non-empty textual value in m using the
+// caller-supplied top-level key order and one level of nested map lookup.
+// Returning both the owning map and key lets projection and decryption target
+// the exact field that carries the text or ciphertext.
+func locateTextField(m map[string]any, keys []string) (map[string]any, string, string, bool) {
+	for _, key := range keys {
 		v, ok := m[key]
 		if !ok || v == nil {
 			continue
@@ -246,15 +253,31 @@ func Text(m map[string]any) any {
 		switch t := v.(type) {
 		case string:
 			if t != "" {
-				return CleanText(t)
+				return m, key, t, true
 			}
 		case map[string]any:
-			for _, inner := range []string{"text", "content", "richText", "title", "value"} {
+			for _, inner := range nestedTextFieldKeys {
 				if s, ok := t[inner].(string); ok && s != "" {
-					return CleanText(s)
+					return t, inner, s, true
 				}
 			}
 		}
+	}
+	return nil, "", "", false
+}
+
+// HasEncryptedText reports whether the message's projected text field carries
+// SafeChat ciphertext, including one-level nested content objects.
+func HasEncryptedText(m map[string]any) bool {
+	_, _, raw, ok := locateTextField(m, textFieldKeys)
+	return ok && IsEncrypted(raw)
+}
+
+// Text reads a message's textual content (tolerating common text keys and one
+// level of nesting) and runs it through CleanText.
+func Text(m map[string]any) any {
+	if _, _, raw, ok := locateTextField(m, textFieldKeys); ok {
+		return CleanText(raw)
 	}
 	return nil
 }

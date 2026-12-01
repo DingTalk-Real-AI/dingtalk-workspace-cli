@@ -518,22 +518,9 @@ func decryptMessageItemsIfRequested(rt *shortcut.RuntimeContext, messages []map[
 		markMessageDecryptFailures(targets, ledger.failures)
 		return ledger
 	}
-	for _, item := range result.Items {
-		if item.Status != "" && item.Status != "success" {
-			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-			continue
-		}
-		if strings.TrimSpace(item.PlaintextContent) == "" {
-			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
-			continue
-		}
-		if targets.Rewrite(item) {
-			ledger.decryptedCount++
-		}
-	}
-	for _, item := range result.Failures {
-		ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-	}
+	decryptedCount, failures := targets.ApplyBatchDecryptResult(filtered, result)
+	ledger.decryptedCount += decryptedCount
+	ledger.failures = append(ledger.failures, failures...)
 	markMessageDecryptFailures(targets, ledger.failures)
 	return ledger
 }
@@ -576,7 +563,7 @@ func markMessageDecryptFailures(targets chatmsg.DecryptTargets, failures []map[s
 		messageID, _ := failure["messageId"].(string)
 		conversationID, _ := failure["conversationId"].(string)
 		for _, target := range targets.Matching(messageID, conversationID) {
-			if content, ok := target.Message[target.ContentKey].(string); ok && chatmsg.IsEncrypted(content) {
+			if content, ok := target.ContentMap[target.ContentKey].(string); ok && chatmsg.IsEncrypted(content) {
 				target.Message[messageDecryptFailedOriginalContentKey] = strings.TrimSpace(content)
 			}
 		}

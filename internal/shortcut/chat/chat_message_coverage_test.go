@@ -852,3 +852,59 @@ func TestCrossPlatformCoverageMessagesMgetDecryptsQuotesAndForwardedMessages(t *
 		}
 	}
 }
+
+func TestCrossPlatformCoverageMessagesMgetNestedQuoteAndAmbiguousResult(t *testing.T) {
+	swapMessageReadCryptoClient(t, &messagecrypto.Client{
+		Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+			return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+			return &messagecrypto.Session{Cipher: messageReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  messagecrypto.NewPolicyCache(nil),
+	})
+	fake := &larkAlignmentCaller{responses: map[string]string{
+		"im/list_messages_by_ids": `{"result":[
+			{"messageId":"shared","conversationId":"parent-cid","content":"` + testCipher + `",
+			 "quotedMessage":{"messageId":"shared","conversationId":"quote-cid","content":{"text":"` + testCipher + `"}}}
+		]}`,
+		"im/get_message_crypto_policy":   `{"result":{"mode":"required","ttlSeconds":60}}`,
+		"im/batch_ding_decrypt_messages": `{"result":{"items":[{"messageId":"shared","plaintextContent":"ambiguous"}]}}`,
+	}}
+	helpers.InitDeps(fake)
+	root := newPlatformCoverageRoot()
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetArgs([]string{"chat", "+messages-mget", "--msg-ids", "shared", "--no-reactions"})
+	if err := corecmd.ExecuteForTest(root); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["decryptCandidateCount"] != float64(2) || payload["decryptAllowedCount"] != float64(2) ||
+		payload["decryptedCount"] != float64(0) || payload["decryptFailedCount"] != float64(2) || payload["partial"] != true {
+		t.Fatalf("unexpected ambiguous mget ledger: %#v", payload)
+	}
+	failures := payload["decryptFailures"].([]any)
+	if len(failures) != 2 {
+		t.Fatalf("decryptFailures = %#v", failures)
+	}
+	for i, wantCID := range []string{"parent-cid", "quote-cid"} {
+		f := failures[i].(map[string]any)
+		if f["messageId"] != "shared" || f["conversationId"] != wantCID || f["reason"] != chatmsg.ReasonUnmatchedDecryptResult {
+			t.Fatalf("failure[%d] = %#v", i, f)
+		}
+	}
+	messages := payload["messages"].([]any)
+	parent := messages[0].(map[string]any)
+	if parent["text"] != testCipher {
+		t.Fatalf("failed parent should fall back to original ciphertext: %#v", parent)
+	}
+	quote := parent["quotedMessage"].(map[string]any)
+	if quote["text"] != "[加密消息，无法解码]" {
+		t.Fatalf("failed nested quote text = %#v", quote)
+	}
+}

@@ -421,24 +421,7 @@ func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string
 		ledger["partial"] = true
 		return ledger
 	}
-	decryptedCount := 0
-	failures := make([]map[string]any, 0)
-	for _, item := range result.Items {
-		if item.Status != "" && item.Status != "success" {
-			failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-			continue
-		}
-		if strings.TrimSpace(item.PlaintextContent) == "" {
-			failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
-			continue
-		}
-		if targets.Rewrite(item) {
-			decryptedCount++
-		}
-	}
-	for _, item := range result.Failures {
-		failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-	}
+	decryptedCount, failures := targets.ApplyBatchDecryptResult(batchItems, result)
 	failures = append(policyFailures, failures...)
 	ledger["decryptedCount"] = decryptedCount
 	ledger["decryptFailedCount"] = len(failures)
@@ -606,15 +589,23 @@ func projectChatMessageItem(item map[string]any, context map[string]any) map[str
 		}
 	}
 	// Keep the legacy quote payload and expose the same readable text as the
-	// other chat readers for SafeChat quotes.
+	// other chat readers for SafeChat quotes. When decryption fails and the
+	// ciphertext lives in quotedMessage.text itself, preserve that raw
+	// ciphertext in text and surface the display placeholder in displayText.
 	if quote, ok := item["quotedMessage"].(map[string]any); ok {
-		content, _ := quote["content"].(string)
-		text, _ := quote["text"].(string)
 		quoteView, _ := messageView["quotedMessage"].(map[string]any)
-		if quoteView["text"] != nil && (quote["contentDecrypted"] == true ||
-			chatmsg.IsEncrypted(content) || chatmsg.IsEncrypted(text)) {
+		decrypted := quote["contentDecrypted"] == true
+		if quoteView["text"] != nil && (decrypted || chatmsg.HasEncryptedText(quote)) {
 			projectedQuote := cloneStringAnyMap(quote)
-			projectedQuote["text"] = quoteView["text"]
+			rawText, _ := quote["text"].(string)
+			if decrypted {
+				projectedQuote["text"] = quoteView["text"]
+			} else {
+				projectedQuote["displayText"] = quoteView["text"]
+				if !chatmsg.IsEncrypted(rawText) {
+					projectedQuote["text"] = quoteView["text"]
+				}
+			}
 			projected["quotedMessage"] = projectedQuote
 		}
 	}

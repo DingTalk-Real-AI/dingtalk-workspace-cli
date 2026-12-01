@@ -1252,11 +1252,72 @@ func TestDingMessageListPreservesContent(t *testing.T) {
 func TestCrossPlatformCoverageAtomicChatListDecryptsQuotedMessage(t *testing.T) {
 	const encrypted = "SwzNkAraDE6lUHUNlVT3mjFdbxL6dWvmt77XtjACdpJx9VFibzTbW9KtDbkzGOYP||2||1||1"
 	for _, tc := range []struct {
-		name, field, policy, response, wantText, wantReason string
+		name            string
+		quoteJSON       string
+		policy          string
+		response        string
+		wantText        string
+		wantDisplayText string
+		wantReason      string
+		checkDecrypted  func(t *testing.T, quote map[string]any)
 	}{
-		{"success", "content", "required", `{"messageId":"quote","plaintextContent":"readable quote","keyVersion":7}`, "readable quote", ""},
-		{"failed", "text", "required", `{"messageId":"quote","conversationId":"cid","status":"failed","reason":"bad_key"}`, "[加密消息，无法解码]", "bad_key"},
-		{"disabled", "content", "off", "", "[加密消息，无法解码]", "policy_disabled"},
+		{
+			name:       "success",
+			quoteJSON:  `{"messageId":"quote","content":"` + encrypted + `","extension":"keep this"}`,
+			policy:     "required",
+			response:   `{"messageId":"quote","plaintextContent":"readable quote","keyVersion":7}`,
+			wantText:   "readable quote",
+			wantReason: "",
+			checkDecrypted: func(t *testing.T, quote map[string]any) {
+				if quote["content"] != "readable quote" {
+					t.Fatalf("quote content was not decrypted in place: %#v", quote)
+				}
+			},
+		},
+		{
+			name:            "failed text preserves ciphertext",
+			quoteJSON:       `{"messageId":"quote","text":"` + encrypted + `","extension":"keep this"}`,
+			policy:          "required",
+			response:        `{"messageId":"quote","conversationId":"cid","status":"failed","reason":"bad_key"}`,
+			wantText:        encrypted,
+			wantDisplayText: "[加密消息，无法解码]",
+			wantReason:      "bad_key",
+		},
+		{
+			name:            "disabled text preserves ciphertext",
+			quoteJSON:       `{"messageId":"quote","text":"` + encrypted + `","extension":"keep this"}`,
+			policy:          "off",
+			wantText:        encrypted,
+			wantDisplayText: "[加密消息，无法解码]",
+			wantReason:      "policy_disabled",
+		},
+		{
+			name:            "disabled content",
+			quoteJSON:       `{"messageId":"quote","content":"` + encrypted + `","extension":"keep this"}`,
+			policy:          "off",
+			wantText:        "[加密消息，无法解码]",
+			wantDisplayText: "[加密消息，无法解码]",
+			wantReason:      "policy_disabled",
+			checkDecrypted: func(t *testing.T, quote map[string]any) {
+				if quote["content"] != encrypted {
+					t.Fatalf("quote content ciphertext was overwritten: %#v", quote)
+				}
+			},
+		},
+		{
+			name:       "nested content.text success",
+			quoteJSON:  `{"messageId":"quote","content":{"text":"` + encrypted + `"},"extension":"keep this"}`,
+			policy:     "required",
+			response:   `{"messageId":"quote","conversationId":"cid","plaintextContent":"nested readable"}`,
+			wantText:   "nested readable",
+			wantReason: "",
+			checkDecrypted: func(t *testing.T, quote map[string]any) {
+				content, _ := quote["content"].(map[string]any)
+				if content["text"] != "nested readable" {
+					t.Fatalf("nested quote content.text was not decrypted in place: %#v", quote)
+				}
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testseam.Swap(t, &chatCryptoClient, &messagecrypto.Client{
@@ -1271,9 +1332,7 @@ func TestCrossPlatformCoverageAtomicChatListDecryptsQuotedMessage(t *testing.T) 
 			})
 			caller := &imReadResultCaller{responses: map[string]string{
 				"list_conversation_message_v2": `{"result":{"hasMore":false,"messages":[
-					{"messageId":"reply","conversationId":"cid","content":"plain reply","quotedMessage":{
-						"messageId":"quote","` + tc.field + `":"` + encrypted + `","extension":"keep this"
-					}}
+					{"messageId":"reply","conversationId":"cid","content":"plain reply","quotedMessage":` + tc.quoteJSON + `}
 				]}}`,
 				"get_message_crypto_policy":   `{"result":{"mode":"` + tc.policy + `"}}`,
 				"batch_ding_decrypt_messages": `{"result":{"items":[` + tc.response + `]}}`,
@@ -1296,8 +1355,18 @@ func TestCrossPlatformCoverageAtomicChatListDecryptsQuotedMessage(t *testing.T) 
 			if parent["text"] != "plain reply" || quote["text"] != tc.wantText || quote["extension"] != "keep this" {
 				t.Fatalf("unexpected message projection: %#v", parent)
 			}
+			if tc.wantDisplayText != "" {
+				if quote["displayText"] != tc.wantDisplayText {
+					t.Fatalf("quote displayText = %#v, want %q (quote=%#v)", quote["displayText"], tc.wantDisplayText, quote)
+				}
+			} else if _, exists := quote["displayText"]; exists {
+				t.Fatalf("unexpected displayText on decrypted quote: %#v", quote)
+			}
+			if tc.checkDecrypted != nil {
+				tc.checkDecrypted(t, quote)
+			}
 			if tc.wantReason == "" {
-				if payload["decryptedCount"] != float64(1) || quote[tc.field] != tc.wantText {
+				if payload["decryptedCount"] != float64(1) {
 					t.Fatalf("quote was not decrypted in place: %#v", payload)
 				}
 			} else {
@@ -1320,4 +1389,53 @@ func TestCrossPlatformCoverageAtomicChatListDecryptsQuotedMessage(t *testing.T) 
 			}
 		})
 	}
+
+	t.Run("ambiguous batch result records unmatched failures", func(t *testing.T) {
+		testseam.Swap(t, &chatCryptoClient, &messagecrypto.Client{
+			Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+				return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+			},
+			OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+				return &messagecrypto.Session{Cipher: imReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+			},
+			BackendReady: func() bool { return true },
+			PolicyCache:  messagecrypto.NewPolicyCache(nil),
+		})
+		caller := &imReadResultCaller{responses: map[string]string{
+			"list_conversation_message_v2": `{"result":{"hasMore":false,"messages":[
+				{"messageId":"shared","conversationId":"parent-cid","content":"` + encrypted + `",
+				 "quotedMessage":{"messageId":"shared","conversationId":"quote-cid","text":"` + encrypted + `"}}
+			]}}`,
+			"get_message_crypto_policy":   `{"result":{"mode":"required"}}`,
+			"batch_ding_decrypt_messages": `{"result":{"items":[{"messageId":"shared","plaintextContent":"ambiguous"}]}}`,
+		}}
+		got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand,
+			"message", "list", "--group", "parent-cid", "--time", "2026-07-14 00:00:00")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(got), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload["decryptCandidateCount"] != float64(2) || payload["decryptAllowedCount"] != float64(2) ||
+			payload["decryptedCount"] != float64(0) || payload["decryptFailedCount"] != float64(2) || payload["partial"] != true {
+			t.Fatalf("unexpected ambiguous ledger: %#v", payload)
+		}
+		failures := payload["decryptFailures"].([]any)
+		if len(failures) != 2 {
+			t.Fatalf("decryptFailures = %#v", failures)
+		}
+		for i, wantCID := range []string{"parent-cid", "quote-cid"} {
+			f := failures[i].(map[string]any)
+			if f["messageId"] != "shared" || f["conversationId"] != wantCID || f["reason"] != chatmsg.ReasonUnmatchedDecryptResult {
+				t.Fatalf("failure[%d] = %#v", i, f)
+			}
+		}
+		parent := payload["messages"].([]any)[0].(map[string]any)
+		quote := parent["quotedMessage"].(map[string]any)
+		if quote["text"] != encrypted || quote["displayText"] != "[加密消息，无法解码]" {
+			t.Fatalf("failed quote should preserve ciphertext and expose displayText: %#v", quote)
+		}
+	})
 }
