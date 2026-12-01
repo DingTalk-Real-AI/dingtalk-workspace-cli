@@ -4,6 +4,7 @@ package chat
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,54 @@ func TestCrossPlatformCoverageReplyMentionRoutingAndRejection(t *testing.T) {
 		if _, err := runChatParity(t, f, args...); err == nil || len(f.calls) > 0 {
 			t.Fatalf("invalid mention input %v reached reads: %v %#v", flags, err, f.calls)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageReplyMentionPreservesWirePlaceholders(t *testing.T) {
+	target := fixtureCurrentDOpenID2
+	for _, mode := range []string{"--dry-run", "--yes"} {
+		t.Run(mode, func(t *testing.T) {
+			f := &larkAlignmentCaller{responses: map[string]string{
+				"im/list_messages_by_ids":    `{"result":[{"openMessageId":"msg","openConversationId":"cid","senderOpenDingTalkId":"` + fixtureCurrentDOpenID + `"}]}`,
+				"chat/send_personal_message": `{"result":{"openMessageId":"sent"}}`,
+			}}
+			out, err := runChatParity(t, f, "+messages-reply", "--message-id", "msg", "--content", "hello <@"+target+">",
+				"--at-open-dingtalk-ids", target+","+target, "--at-all", mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var args map[string]any
+			if mode == "--dry-run" {
+				if len(f.calls) != 1 || f.calls[0].tool != "list_messages_by_ids" {
+					t.Fatalf("dry-run calls = %#v", f.calls)
+				}
+				var preview struct{ Arguments map[string]any }
+				if err := json.Unmarshal([]byte(out), &preview); err != nil {
+					t.Fatal(err)
+				}
+				args = preview.Arguments
+				if !reflect.DeepEqual(args["atOpenDingTalkIds"], []any{target}) {
+					t.Fatal(args)
+				}
+			} else {
+				if len(f.calls) != 2 || f.calls[1].tool != "send_personal_message" {
+					t.Fatalf("calls = %#v", f.calls)
+				}
+				args = f.calls[1].args
+				if !reflect.DeepEqual(args["atOpenDingTalkIds"], []string{target}) {
+					t.Fatal(args)
+				}
+			}
+			wire := args["content"].(string)
+			wantText := "<@all> hello <@" + target + ">"
+			var quote map[string]any
+			if err := json.Unmarshal([]byte(wire), &quote); err != nil {
+				t.Fatal(err)
+			}
+			if args["atAll"] != true || quote["atAll"] != true || !reflect.DeepEqual(quote["atOpenDingTalkIds"], []any{target}) ||
+				quote["srcMsgSendOpenDingTalkId"] != fixtureCurrentDOpenID || quote["content"] != wantText || !strings.Contains(wire, wantText) {
+				t.Fatalf("arguments = %#v", args)
+			}
+		})
 	}
 }
