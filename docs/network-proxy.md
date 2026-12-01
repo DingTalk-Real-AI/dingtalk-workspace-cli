@@ -26,7 +26,7 @@ DWS_PROXY 显式空值报错，恢复自动请 unset 或设置 auto。配置、�
 
 绕过列表独立取值：`--no-proxy` > `DWS_NO_PROXY` > 非空 NO_PROXY/no_proxy > 已保存配置 > 空。高优先级整体替换，参数或 DWS_NO_PROXY 显式空值清空用户列表。localhost 和字面量回环目标始终直连；代理地址本身允许是回环地址。
 
-NO_PROXY 支持域名、IP、CIDR、可选端口和 `*`。`corp.example` 匹配自身及子域，`.corp.example` 只匹配子域。CIDR 对 URL 的 IP 字面量生效，**不会解析域名后再匹配**；企业内网域名需要单列。格式错误明确拒绝。
+绕过列表支持域名、IP（含无端口方括号 IPv6 如 `[::1]`）、CIDR（含 `[ipv6]/prefix`）、可选端口和 `*`。`corp.example`（或带尾随点 `corp.example.`）匹配自身及子域，`.corp.example` / `*.corp.example` 只匹配子域。CIDR 对 URL 的 IP 字面量生效，**不会解析域名后再匹配**；企业内网域名需要单列。`--no-proxy`、`DWS_NO_PROXY` 与已保存配置的格式错误会明确拒绝并标明来源；通用环境 `NO_PROXY`/`no_proxy` 中的非标准条目会兼容跳过（对应目标继续按代理策略路由），避免被 IDE 或系统代理注入打断命令。
 
 本版不读取系统代理/PAC 或 ALL_PROXY；解释输出的 all_proxy_ignored 会提示 ALL_PROXY 被忽略。
 
