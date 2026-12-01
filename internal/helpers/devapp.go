@@ -16,6 +16,7 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cobracmd"
@@ -2184,7 +2185,7 @@ func devAppEnvelopeData(result executor.Result) any {
 
 // devAppPaginationMeta 把列表载荷里的 cursor 分页字段投影到 meta.pagination
 // （契约规范 §3：分页元数据挂 meta 层）。CLI 只观察服务端
-// 返回的 hasMore/nextCursor，不做合成。hasMore=true 且带 nextCursor →
+// 返回的 hasMore/nextCursor，不做合成。hasMore=true 且带字符串或整数 nextCursor →
 // endpoint_exhausted:false + next_token（可续跑）；hasMore=false →
 // endpoint_exhausted:true。hasMore=true 却无 cursor 时不产出分页元数据，
 // 避免违反「endpoint_exhausted:false 必须携带 next_token」。统一结果通过
@@ -2206,11 +2207,18 @@ func devAppPaginationMeta(payload any) (*output.Meta, error) {
 	cursor := ""
 	rawCursor, hasCursor := m["nextCursor"]
 	if hasCursor {
-		value, stringOK := rawCursor.(string)
-		if !stringOK {
-			return nil, fmt.Errorf("pagination nextCursor must be a JSON string")
+		switch value := rawCursor.(type) {
+		case string:
+			cursor = strings.TrimSpace(value)
+		case json.Number:
+			n, err := value.Int64()
+			if err != nil {
+				return nil, fmt.Errorf("pagination nextCursor must be an integer, got %q", value.String())
+			}
+			cursor = strconv.FormatInt(n, 10)
+		default:
+			return nil, fmt.Errorf("pagination nextCursor must be a JSON string or integer, got %T", rawCursor)
 		}
-		cursor = strings.TrimSpace(value)
 	}
 	if !hasFlag && !hasCursor {
 		return nil, nil

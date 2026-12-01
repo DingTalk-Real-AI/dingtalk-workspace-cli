@@ -23,6 +23,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 )
 
 // runDevAppFamily 在 stdout/stderr 分流下执行 dev app 命令树（统一输出 dev 域
@@ -349,6 +350,37 @@ func TestDevAppListPaginationProjectsMeta(t *testing.T) {
 				t.Fatalf("next_token = %q, want %q: %s", env.Meta.Pagination.NextToken, tc.wantNext, out.String())
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageDevMCPServiceListIntegerCursor(t *testing.T) {
+	content := map[string]any{
+		"services":   []string{"service-1"},
+		"hasMore":    true,
+		"nextCursor": json.Number("2"),
+	}
+	runner := &devAppResponseRunner{response: map[string]any{"content": content}}
+	out, errBuf, err := runDevAppFamily(t, runner,
+		"dev", "mcp", "service", "list", "--page-size", "5", "--format", "json")
+	if err != nil {
+		t.Fatalf("Execute() error = %v\nstderr:\n%s", err, errBuf.String())
+	}
+	var env struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Services []string `json:"services"`
+		} `json:"data"`
+		Meta *output.Meta `json:"meta"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatalf("stdout is not a JSON envelope: %v\n%s", err, out.String())
+	}
+	if !env.OK || !reflect.DeepEqual(env.Data.Services, []string{"service-1"}) {
+		t.Fatalf("expected a successful service list: %s", out.String())
+	}
+	if env.Meta == nil || env.Meta.Pagination == nil ||
+		env.Meta.Pagination.EndpointExhausted || env.Meta.Pagination.NextToken != "2" {
+		t.Fatalf("expected a resumable string token of 2: %s", out.String())
 	}
 }
 
