@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -37,15 +38,16 @@ type driveCoverageCaller struct {
 }
 
 type driveCoverageCall struct {
-	tool string
-	args map[string]any
+	service string
+	tool    string
+	args    map[string]any
 }
 
-func (caller *driveCoverageCaller) CallTool(_ context.Context, _, tool string, args map[string]any) (*edition.ToolResult, error) {
+func (caller *driveCoverageCaller) CallTool(_ context.Context, service, tool string, args map[string]any) (*edition.ToolResult, error) {
 	caller.mu.Lock()
 	defer caller.mu.Unlock()
 	caller.history = append(caller.history, tool)
-	caller.calls = append(caller.calls, driveCoverageCall{tool: tool, args: cloneDriveMap(args)})
+	caller.calls = append(caller.calls, driveCoverageCall{service: service, tool: tool, args: cloneDriveMap(args)})
 	queue := caller.responses[tool]
 	if len(queue) == 0 {
 		return nil, errors.New("missing fake response for " + tool)
@@ -1363,6 +1365,63 @@ func TestCrossPlatformCoverageDriveCreateRestoreCopyMoveRename(t *testing.T) {
 	}
 	if strings.Join(alidocRename.history, ",") != "get_file_info,rename_document,get_document_info" {
 		t.Fatalf("alidoc rename history = %v", alidocRename.history)
+	}
+}
+
+func TestCrossPlatformCoverageDriveRenameReadbackFallback(t *testing.T) {
+	const storage = `{"result":{"fileId":"n1","name":"123.pdf","type":"FILE","extension":"pdf"}}`
+	const matched = `{"result":{"fileId":"n1","name":"report.pdf"}}`
+	const folder = `{"result":{"fileId":"n1","type":"FOLDER","name":"old"}}`
+	for _, tc := range []struct {
+		label, requested, preflight, primary, doc string
+		wantOK                                    bool
+	}{
+		{"wiki display name", "report", storage, storage, `{"result":{"nodeId":"n1","name":"report","extension":"pdf"}}`, true},
+		{"split extension", "report.pdf", storage, storage, `{"data":{"id":"n1","title":"report","extension":".pdf"}}`, true},
+		{"full display name", "report", storage, storage, `{"fileId":"n1","nodeName":"report.pdf"}`, true},
+		{"empty storage name", "report.pdf", storage, `{"result":{"fileId":"n1"}}`, `{"dentryUuid":"n1","documentName":"report.pdf"}`, true},
+		{"drive match", "report.pdf", storage, matched, "", true},
+		{"folder mismatch", "report", folder, folder, "", false},
+		{"transport failure", "report", storage, storage, "__ERROR__", false},
+		{"empty response", "report", storage, storage, "{}", false},
+		{"malformed result", "report", storage, storage, `{"result":[]}`, false},
+		{"remote failure", "report", storage, storage, `{"success":false,"nodeId":"n1","name":"report"}`, false},
+		{"missing ID", "report", storage, storage, `{"result":{"name":"report"}}`, false},
+		{"wrong ID", "report", storage, storage, `{"nodeId":"n2","name":"report"}`, false},
+		{"padded ID", "report", storage, storage, `{"nodeId":" n1 ","name":"report"}`, false},
+		{"missing name", "report", storage, storage, `{"nodeId":"n1","extension":"pdf"}`, false},
+		{"wrong name", "report", storage, storage, `{"nodeId":"n1","fileName":"old.pdf"}`, false},
+		{"wrong extension", "report.pdf", storage, storage, `{"nodeId":"n1","name":"report","extension":"txt"}`, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			caller := &driveCoverageCaller{responses: map[string][]string{
+				"get_file_info":   {tc.preflight, tc.primary},
+				"rename_document": {`{"success":true}`},
+			}}
+			readFile := driveCoverageCall{"drive", "get_file_info", map[string]any{"fileId": "n1"}}
+			wantCalls := []driveCoverageCall{readFile, {"doc", "rename_document", map[string]any{"nodeId": "n1", "newName": "report"}}, readFile}
+			if tc.doc != "" {
+				caller.responses["get_document_info"] = []string{tc.doc}
+				wantCalls = append(wantCalls, driveCoverageCall{"doc", "get_document_info", map[string]any{"nodeId": "n1"}})
+			}
+			raw, err := runDriveCoverageRaw(t, Rename, caller, "--node", "n1", "--name", tc.requested, "--yes")
+			if !reflect.DeepEqual(caller.calls, wantCalls) {
+				t.Fatalf("calls = %#v, want %#v", caller.calls, wantCalls)
+			}
+			if tc.wantOK {
+				if err != nil || !strings.Contains(raw, `"file"`) || !strings.Contains(raw, "report") || strings.Contains(raw, "123.pdf") {
+					t.Fatalf("rename receipt = %s, err = %v", raw, err)
+				}
+				return
+			}
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.Reason != "readback_mismatch" || typed.Operation != "doc/rename_document" || typed.FailureStage != "response_validation" || typed.ExitCode() != 1 {
+				t.Fatalf("rename error = %#v", err)
+			}
+			if tc.doc != "" && (!strings.Contains(typed.Message, "123.pdf") || !strings.Contains(typed.Message, "Doc")) {
+				t.Fatalf("missing readback context: %s", typed.Message)
+			}
+		})
 	}
 }
 
