@@ -31,10 +31,11 @@ import (
 )
 
 type driveCoverageCaller struct {
-	mu        sync.Mutex
-	responses map[string][]string
-	history   []string
-	calls     []driveCoverageCall
+	mu         sync.Mutex
+	responses  map[string][]string
+	callErrors map[string]error
+	history    []string
+	calls      []driveCoverageCall
 }
 
 type driveCoverageCall struct {
@@ -48,6 +49,9 @@ func (caller *driveCoverageCaller) CallTool(_ context.Context, service, tool str
 	defer caller.mu.Unlock()
 	caller.history = append(caller.history, tool)
 	caller.calls = append(caller.calls, driveCoverageCall{service: service, tool: tool, args: cloneDriveMap(args)})
+	if err := caller.callErrors[tool]; err != nil {
+		return nil, err
+	}
 	queue := caller.responses[tool]
 	if len(queue) == 0 {
 		return nil, errors.New("missing fake response for " + tool)
@@ -1382,10 +1386,9 @@ func TestCrossPlatformCoverageDriveRenameReadbackFallback(t *testing.T) {
 		{"empty storage name", "report.pdf", storage, `{"result":{"fileId":"n1"}}`, `{"dentryUuid":"n1","documentName":"report.pdf"}`, true},
 		{"drive match", "report.pdf", storage, matched, "", true},
 		{"folder mismatch", "report", folder, folder, "", false},
-		{"transport failure", "report", storage, storage, "__ERROR__", false},
+		{"uppercase split extension", "report.pdf", storage, storage, `{"nodeId":"n1","name":"report","extension":"PDF"}`, true},
 		{"empty response", "report", storage, storage, "{}", false},
 		{"malformed result", "report", storage, storage, `{"result":[]}`, false},
-		{"remote failure", "report", storage, storage, `{"success":false,"nodeId":"n1","name":"report"}`, false},
 		{"missing ID", "report", storage, storage, `{"result":{"name":"report"}}`, false},
 		{"wrong ID", "report", storage, storage, `{"nodeId":"n2","name":"report"}`, false},
 		{"padded ID", "report", storage, storage, `{"nodeId":" n1 ","name":"report"}`, false},
@@ -1423,6 +1426,61 @@ func TestCrossPlatformCoverageDriveRenameReadbackFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCrossPlatformCoverageDriveRenameReadbackCallErrors(t *testing.T) {
+	renameWithReadError := func(t *testing.T, injected error, response string) error {
+		t.Helper()
+		const storage = `{"result":{"fileId":"n1","name":"123.pdf","type":"FILE","extension":"pdf"}}`
+		caller := &driveCoverageCaller{
+			responses: map[string][]string{
+				"get_document_info": {response},
+				"get_file_info":     {storage, storage},
+				"rename_document":   {`{"success":true}`},
+			},
+			callErrors: map[string]error{"get_document_info": injected},
+		}
+		err := runDriveCoverage(t, Rename, caller, "--node", "n1", "--name", "report", "--yes")
+		if got := strings.Join(caller.history, ","); got != "get_file_info,rename_document,get_file_info,get_document_info" {
+			t.Fatalf("unexpected rename calls: %s", got)
+		}
+		if injected != nil && err != injected {
+			t.Fatalf("returned %T %v, want original %T", err, err, injected)
+		}
+		return err
+	}
+	for _, tc := range []struct {
+		code, hint string
+		cause      error
+		exitCode   int
+	}{
+		{helpers.CodeAuthTokenExpired, "sign in again", errors.New("token expired"), helpers.ExitAuth},
+		{helpers.CodeNetworkTimeout, "check connection", context.DeadlineExceeded, helpers.ExitAPI},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			err := renameWithReadError(t, &helpers.CLIError{Code: tc.code, Suggestion: tc.hint, Cause: tc.cause}, "")
+			var cli *helpers.CLIError
+			if !errors.As(err, &cli) || !errors.Is(err, tc.cause) || cli.Code != tc.code || cli.ExitCode() != tc.exitCode || cli.Suggestion != tc.hint {
+				t.Fatalf("CLI error contract changed: %#v", err)
+			}
+		})
+	}
+	t.Run("PAT", func(t *testing.T) {
+		const raw = `{"success":false,"code":"PAT_NO_PERMISSION"}`
+		err := renameWithReadError(t, &helpers.PATError{RawJSON: raw}, "")
+		var pat *helpers.PATError
+		if !errors.As(err, &pat) || pat.RawStderr() != raw || pat.ExitCode() != helpers.ExitPermission {
+			t.Fatalf("PAT error contract changed: %#v", err)
+		}
+	})
+	t.Run("remote failure", func(t *testing.T) {
+		const response = `{"success":false,"nodeId":"n1","name":"report"}`
+		err := renameWithReadError(t, nil, response)
+		var cli *helpers.CLIError
+		if !errors.As(err, &cli) || cli.Code != helpers.CodeMCPToolError || cli.Message != response {
+			t.Fatalf("MCP tool error = %#v", err)
+		}
+	})
 }
 
 func TestCrossPlatformCoverageDriveRestoreReadbackFallbackBranches(t *testing.T) {

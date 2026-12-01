@@ -278,7 +278,12 @@ var Rename = shortcut.Shortcut{
 				return driveResponseError("doc/rename_document", "readback_mismatch", fmt.Sprintf("重命名读回名称 %q 与请求 %q 不一致", name, rt.Str("name")))
 			}
 			// Wiki files can retain a storage filename after the node's display name changes.
-			verified, err = readRenamedDriveNode(rt, expectedNames)
+			node := rt.Str("node")
+			doc, err := rt.CallMCPData("doc", "get_document_info", map[string]any{"nodeId": node})
+			if err != nil {
+				return err
+			}
+			verified, err = verifyRenamedDriveNode(doc, node, expectedNames)
 			if err != nil {
 				return driveResponseError("doc/rename_document", "readback_mismatch", fmt.Sprintf("Drive 存储名 %q 与请求 %q 不一致，Doc 补读核验失败：%v", name, rt.Str("name"), err))
 			}
@@ -287,13 +292,8 @@ var Rename = shortcut.Shortcut{
 	},
 }
 
-func readRenamedDriveNode(rt *shortcut.RuntimeContext, expectedNames map[string]bool) (map[string]any, error) {
-	node := rt.Str("node")
-	doc, err := rt.CallMCPData("doc", "get_document_info", map[string]any{"nodeId": node})
-	if err != nil {
-		return nil, err
-	}
-	doc, err = requireDriveObject(doc, "doc/get_document_info")
+func verifyRenamedDriveNode(data map[string]any, node string, expectedNames map[string]bool) (map[string]any, error) {
+	doc, err := requireDriveObject(data, "doc/get_document_info")
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func readRenamedDriveNode(rt *shortcut.RuntimeContext, expectedNames map[string]
 		return nil, fmt.Errorf("节点 ID %q 与请求 %q 不一致", id, node)
 	}
 	name := firstString(doc, "name", "title", "nodeName", "fileName", "documentName")
-	extension := strings.TrimLeft(firstString(doc, "extension", "fileExtension", "ext"), ".")
+	extension := strings.TrimLeft(strings.ToLower(firstString(doc, "extension", "fileExtension", "ext")), ".")
 	if name != "" && (expectedNames[name] || (extension != "" && expectedNames[name+"."+extension])) {
 		return doc, nil
 	}
