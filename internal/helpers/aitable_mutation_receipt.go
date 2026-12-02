@@ -15,6 +15,9 @@ import (
 // Only reviewed mutation protocols are handled here; arbitrary response/config
 // fields must not become error diagnostics.
 func classifyAitableMutationError(body map[string]any) error {
+	if projected := classifyAitableComponentError(body); projected != nil {
+		return projected
+	}
 	if body["status"] != "error" {
 		return nil
 	}

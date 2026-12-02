@@ -385,7 +385,10 @@ func (s *PersonalSource) rawEventFromDataFrame(df *payload.DataFrame) *dwsevent.
 		sourceID = s.cfg.SourceID
 	}
 	raw := &dwsevent.RawEvent{
-		EventID:           firstNonEmpty(hdr.EventId, df.GetMessageId(), headerAny(df.Headers, "MESSAGE_ID", "messageId", "event_id", "eventId"), dataFields.string("eventId", "event_id")),
+		// A Stream frame messageId is used for ACKs. Use it as an event ID only
+		// for legacy frames that provide neither an event header nor a body ID.
+		EventID: firstNonEmpty(hdr.EventId, headerAny(df.Headers, "event_id", "eventId"),
+			dataFields.string("eventId", "event_id"), df.GetMessageId(), headerAny(df.Headers, "MESSAGE_ID", "messageId")),
 		EventBornTime:     firstInt64(hdr.EventBornTime, df.GetTimestamp(), df.Time),
 		EventCorpID:       hdr.EventCorpId,
 		EventType:         firstNonEmpty(hdr.EventType, eventTypeFromHeaders(df.Headers), dataFields.string("eventKey", "event_key"), dataFields.nestedString([]string{"source", "tag"})),

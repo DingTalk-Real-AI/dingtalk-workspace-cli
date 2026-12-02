@@ -9,7 +9,10 @@ const RecordRecoveryReviewHelp = `沿原写入回执或 checkpoint 核对原 Bas
 缺少原请求的期望 cells 时，只报告当前记录是否存在及可读值，不能仅凭该次读回确认原更新生效。结果仍未知时保持只读核对，禁止重放或重新上传。另行补写前，先核实原请求范围、当前值和需要修正的差异，再按对应写入口的确认要求操作。`
 
 // RecordWriteInputHelp describes the records CLI value, not an RPC envelope.
-const RecordWriteInputHelp = `--records 的值是记录数组 [...]；原子 record update/upsert 的 --records-file 文件顶层同样是数组，不给未发布该 flag 的 Shortcut 添加它。更新草稿形状为 [{"recordId":"<原记录ID>","cells":{}}]，实际 cells 按原请求的字段和值填写；upsert 的创建项省略 recordId。不能把 {"records":[...]} 整个对象传给 --records 或写作 records 文件内容；RPC 请求的外层 records 键不属于这个 flag 的值。`
+const RecordWriteInputHelp = `--records 的值是记录数组 [...]；原子 record update/upsert 的 --records-file 文件顶层同样是数组，不给未发布该 flag 的 Shortcut 添加它。更新草稿形状为 [{"recordId":"<原记录ID>","cells":{}}]，实际 cells 按原请求的字段和值填写；upsert 的创建项省略 recordId。不能把 {"records":[...]} 整个对象传给 --records 或写作 records 文件内容；RPC 请求的外层 records 键不属于这个 flag 的值。` + RecordUpdateCellsHelp
+
+// RecordUpdateCellsHelp describes omission and explicit clearing for updates.
+const RecordUpdateCellsHelp = `更新时，省略字段或传 null 保留原值；普通文本用 "" 清空，附件用 [] 清空。`
 
 // AtomicRecordAttachmentRecoveryHelp scopes the local verification guarantee.
 const AtomicRecordAttachmentRecoveryHelp = `原子 record update/upsert 不执行记录 Shortcut 的本地稳定身份校验；返回状态以本次真实上游回执及该入口已发布契约为准。不能仅因非空附件只传 URL，就预言原子入口必定返回 unknown、ATTACHMENT_WRITE_UNCONFIRMED、非零退出或 retryable=false。URL-only 的这组自动校验结果仅适用于带读回校验的记录 Shortcut；原子入口写后仍需按原 ID 独立只读核对，不凭受理回执宣布附件已确认。` + "\n" + RecordCurrentValueRecoveryHelp

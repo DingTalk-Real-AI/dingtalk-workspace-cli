@@ -1,6 +1,6 @@
 # AI 表格公式字段指南
 
-> 当用户要创建 formula 类型字段、编写表内计算公式、做派生指标时，必须先读本文档。
+> 当用户要创建 formula 类型字段或编写表内计算公式时，按需读本文档；要求从现有数据算出派生指标或跨表匹配结果时仍先 ask，不以公式配置路由跳过 ask-first。
 
 > 当前生产契约边界（2026-09-23）：`create_fields` / `update_field` 的工具 Schema 尚未显式列出 `config.formula`；下方语法和示例不是该生产入口已可用的保证。先核对服务端契约与发布状态，未确认时不要试写；不得改用建表绕过原有目标。已返回 fieldId 但 `verificationStatus=pending` 或读回 `FIELD_NOT_FOUND` 时保留原回执，只读核对，不重新创建。`--wait` 仅验证字段结构可读，不证明公式计算结果已完成。
 
@@ -11,7 +11,7 @@
 | 长期展示在表中的派生值（如"总价=单价×数量"） | ✅ | |
 | 条件标记（如"超期=IF(截止日期<TODAY(),'是','否')"） | ✅ | |
 | 文本拼接（如"全名=姓&名"） | ✅ | |
-| 一次性统计分析（如"本月总销售额"） | | ✅ 用 record stats 服务端聚合 |
+| 一次性统计分析（如"本月总销售额"） | | ✅ 先执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json`；仅明确指定底层命令/执行已写 SQL，或 ask 明确失败且非认证/权限拒绝并说明原因后，才按原意图用 record stats/group-stats 做单表直接聚合或 psql 做复杂服务端分析。JSON pending 按 `meta.operation.next_command` 用同一 askId 续等并保持 JSON，缺少命令保留 pending，不重新问、不降级；超时或状态未知不得降级，任一入口认证/权限失败均停止修复，不跨入口规避 |
 | 跨表查找引用 | | ✅ 用 lookup 字段（见下方说明） |
 
 ## 2. 创建 formula 字段

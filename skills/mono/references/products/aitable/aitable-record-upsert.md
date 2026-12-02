@@ -31,7 +31,7 @@ dws aitable record upsert \
 }
 ```
 
-`cells` 写入格式与 `record create` / `record update` **完全一致**（key 支持 fieldId 或当前表内唯一字段名，推荐 fieldId，字段名须精确匹配；按字段类型见 [aitable-cell-value.md](./aitable-cell-value.md)）。
+`cells` 支持 fieldId 或当前表内唯一字段名，推荐 fieldId，字段名须精确匹配。带 `recordId` 的更新项中，省略字段或传 `null` 都保留原值。普通文本用 `""` 清空，附件用 `[]` 清空。字段取值格式见 [aitable-cell-value.md](./aitable-cell-value.md)。
 
 ## 返回结构
 
@@ -39,12 +39,14 @@ dws aitable record upsert \
 {
   "data": {
     "createdRecordIds": ["recX", "recY"],   // 不带 recordId 的项产出
-    "updatedRecordIds": ["recA", "recB"]    // 带 recordId 的项产出
+    "updatedRecordIds": ["recA", "recB"]    // 实际更新的项产出
   }
 }
 ```
 
-`createdRecordIds` 顺序对应入参里**不带 recordId**的项（按出现顺序汇总），同理 `updatedRecordIds` 对应**带 recordId**的项。
+`createdRecordIds` 顺序对应入参里**不带 recordId**的项（按出现顺序汇总），`updatedRecordIds` 对应实际更新的项。
+
+`+record-upsert` 跳过只含 `null` 的更新项，这些记录不计入 `updatedRecordIds`；整批没有实际写入时，返回 `status=success`、`executed=false` 和 `verification.status=skipped`。`+record-upsert-by-key` 匹配已有记录且更新字段只有 `null` 时，返回 `status=success`、`executed=false` 和 `result.action=unchanged`。两者都表示保留原值；创建项仍按创建契约处理 `null`。
 
 ## 典型用法
 

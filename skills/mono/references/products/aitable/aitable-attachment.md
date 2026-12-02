@@ -66,7 +66,7 @@ dws aitable record update --base-id <BASE_ID> --table-id <TABLE_ID> \
   --records '[{"recordId":"<RECORD_ID>","cells":{"<FIELD_ID>":[{"url":"https://example.com/report.pdf"}]}}]' --format json
 ```
 
-附件写入会整体覆盖原列表；清空使用 `[]`。上游链路可能丢弃显式 `null`，不要依赖它清空；省略附件字段仍保持原值。同一批 `update_records` 不能混合附件清空与新增/替换，应分开请求。不要将临时下载链接当作持久资源身份，也不要仅凭转存受理回执宣称文件已可下载。
+附件写入会整体覆盖原列表；清空使用 `[]`。更新时省略附件字段或传 `null` 都保持原值。同一批 `update_records` 不能混合附件清空与新增/替换，应分开请求。不要将临时下载链接当作持久资源身份，也不要仅凭转存受理回执宣称文件已可下载。
 
 `+record-update`、`+record-upsert` 和 `+record-upsert-by-key` 直接写入 fileToken 后，只有独立读回的稳定 fileToken/resourceId 能对应输入时才确认 verified；filename、size 或新出现的 resourceId 本身不能证明与上传 token 相同。无法对应或读回失败时，CLI 返回 unknown、`ATTACHMENT_WRITE_UNCONFIRMED`、`retryable=false` 和原记录 ID/唯一键的只读核对命令；未确认项不计为失败，`failedCount` 为零时可省略。已知该回执属于零值省略时，省略 failedCount 与显式 failedCount=0 表达同一明确失败计数。计数结论为“明确失败计数为 0”；整体结果为“仍有未确认项，保持原 unknown/unconfirmed 并只读核对”。合并报告为“明确失败计数为 0，仍有未确认项”；计数为零成立，全部成功或全部失败均未据此得到证明，不重放写入。`+record-upsert` 的创建分组保留原 clientToken。读回不一致错误不回显附件值或 fileToken。
 

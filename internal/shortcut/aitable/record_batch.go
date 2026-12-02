@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -472,6 +473,35 @@ func recordBatchHasCreates(batch []map[string]any) bool {
 	return false
 }
 
+// recordUpdateCells leaves explicit clear values intact and treats input null
+// as omission. The caller uses the same cells for dispatch and read-back.
+func recordUpdateCells(cells map[string]any) map[string]any {
+	result := maps.Clone(cells)
+	maps.DeleteFunc(result, func(_ string, value any) bool { return value == nil })
+	return result
+}
+
+func effectiveRecordWriteBatch(tool string, records []map[string]any) []map[string]any {
+	if tool != "update_records" && tool != "record_upsert" {
+		return records
+	}
+	batch := make([]map[string]any, 0, len(records))
+	for _, record := range records {
+		if tool == "record_upsert" && recordID(record) == "" {
+			batch = append(batch, record)
+			continue
+		}
+		cells := recordUpdateCells(record["cells"].(map[string]any))
+		if len(cells) == 0 {
+			continue
+		}
+		effective := maps.Clone(record)
+		effective["cells"] = cells
+		batch = append(batch, effective)
+	}
+	return batch
+}
+
 type recordBatchVerifier func(*shortcut.RuntimeContext, string, string, []map[string]any, map[string]any) (map[string]any, error)
 
 func executeRecordBatches(
@@ -484,11 +514,19 @@ func executeRecordBatches(
 	result := newCompositeResult(operation)
 	result.Checkpoint = map[string]any{}
 	result.RequestedCount = len(records)
+	batches := make([][]map[string]any, 0, (len(records)+recordBatchSize-1)/recordBatchSize)
 	for offset := 0; offset < len(records); offset += recordBatchSize {
 		end := minInt(offset+recordBatchSize, len(records))
+		// Keep checkpoint offsets in the original input, including skipped rows.
+		batch := effectiveRecordWriteBatch(tool, records[offset:end])
+		batches = append(batches, batch)
+		status := "planned"
+		if len(batch) == 0 {
+			status = "skipped"
+		}
 		result.Plan = append(result.Plan, compositeStep{
 			Index: len(result.Plan) + 1, Name: "write record batch", Tool: tool,
-			Status: "planned", Offset: offset, Count: end - offset,
+			Status: status, Offset: offset, Count: len(batch),
 		})
 	}
 	if rt.DryRun() {
@@ -513,9 +551,16 @@ func executeRecordBatches(
 		}
 	}
 
-	for offset := 0; offset < len(records); offset += recordBatchSize {
+	verifiedCount := 0
+	result.Executed = false
+	for index, batch := range batches {
+		offset := index * recordBatchSize
 		end := minInt(offset+recordBatchSize, len(records))
-		batch := records[offset:end]
+		if len(batch) == 0 {
+			result.CompletedSteps = append(result.CompletedSteps, result.Plan[index])
+			result.CompletedCount = end
+			continue
+		}
 		wireRecords := make([]any, 0, len(batch))
 		for _, record := range batch {
 			wireRecords = append(wireRecords, record)
@@ -536,11 +581,10 @@ func executeRecordBatches(
 		if tool == "record_upsert" && recordBatchHasCreates(batch) {
 			path, err := persistRecordWriteIntent(rt, batch, offset, clientToken, writeIdentity)
 			if err != nil {
-				result.Executed = offset > 0
 				result.CompletedCount = offset
 				result.FailedCount = len(records) - offset
 				result.Status = "failed"
-				if offset > 0 {
+				if verifiedCount > 0 {
 					result.Status = "partial_success"
 				}
 				return compositeError(result, err, false)
@@ -550,6 +594,7 @@ func executeRecordBatches(
 		}
 		var writeData map[string]any
 		var writeErr error
+		result.Executed = true
 		if tool == "create_records" {
 			writeData, clientToken, writeErr = createRecordsReconciled(rt, baseID, tableID, wireRecords)
 			if ids := createdRecordIDs(writeData); len(ids) > 0 {
@@ -577,7 +622,7 @@ func executeRecordBatches(
 			result.CompletedCount = offset
 			result.FailedCount = len(records) - offset
 			result.Status = "failed"
-			if offset > 0 {
+			if verifiedCount > 0 {
 				result.Status = "partial_success"
 			}
 			result.Checkpoint["nextOffset"], result.Checkpoint["batchSize"] = offset, recordBatchSize
@@ -598,7 +643,7 @@ func executeRecordBatches(
 			result.CompletedCount = offset
 			result.FailedCount = len(records) - offset
 			result.Status = "unknown"
-			if offset > 0 {
+			if verifiedCount > 0 {
 				result.Status = "partial_success"
 			}
 			verificationStatus := "failed"
@@ -648,9 +693,13 @@ func executeRecordBatches(
 		step.Result = verification
 		result.CompletedSteps = append(result.CompletedSteps, step)
 		result.CompletedCount = end
+		verifiedCount += len(batch)
 		result.KnownEffects = append(result.KnownEffects, map[string]any{"tool": tool, "offset": offset, "count": len(batch)})
 	}
-	result.Verification = map[string]any{"status": "verified", "verifiedCount": len(records)}
+	result.Verification = map[string]any{"status": "verified", "verifiedCount": verifiedCount}
+	if !result.Executed {
+		result.Verification["status"] = "skipped"
+	}
 	if len(recordAttachmentFields(records)) > 0 {
 		result.Verification["attachmentVerification"] = "verified"
 	}

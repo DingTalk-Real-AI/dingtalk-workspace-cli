@@ -21,13 +21,41 @@ import (
 const (
 	// CLI acceleration adds nine public shortcuts beyond main's role/member
 	// commands; the deferred layout write is not part of the delivered surface.
-	publicShortcutCount = 497
+	publicShortcutCount = 501
 	// schemaPublishedShortcutCount counts every delivered *.shortcut_* tool,
 	// including reviewed hidden compatibility and unavailable contracts.
-	schemaPublishedShortcutCount = 554
+	schemaPublishedShortcutCount = 558
 	// publiclyDeliveredShortcutCount is the public-catalog subset of that surface.
-	publiclyDeliveredShortcutCount = 497
+	publiclyDeliveredShortcutCount = 501
 )
+
+func TestCrossPlatformCoverageMessageResourceFolderOnlyContract(t *testing.T) {
+	const path = "chat +messages-resource-folder"
+	full := executeShortcutSchemaQuery(t, "--cli-path", path)
+	compact := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
+	params := schemaContractMap(full["parameters"])
+	if params["folder"]["required"] != true || params["folder"]["property"] != "folder" {
+		t.Fatalf("folder contract = %#v", params["folder"])
+	}
+	for _, name := range []string{"message-id", "open-conversation-id"} {
+		if _, present := params[name]; present {
+			t.Fatalf("removed parameter --%s remains in Schema", name)
+		}
+	}
+	if !schemaContractJSONEqual(full["result"], compact["result"]) {
+		t.Fatal("Result differs between full and compact Schema")
+	}
+	result := full["result"].(map[string]any)
+	encoded, err := json.Marshal(result["data_schema"])
+	if err != nil || bytes.Contains(encoded, []byte("candidates")) || bytes.Contains(encoded, []byte("matchedByMessage")) {
+		t.Fatalf("obsolete result fields remain: %s, %v", encoded, err)
+	}
+	root := NewRootCommand()
+	leaf, _, err := root.Find([]string{"chat", "message", "resource-folder"})
+	if err == nil && leaf.Name() == "resource-folder" {
+		t.Fatal("removed atomic command remains executable")
+	}
+}
 
 func TestCrossPlatformCoverageSchemaAITableRecordWriteResultDelivery(t *testing.T) {
 	const path = "aitable +record-write-result"
@@ -349,7 +377,7 @@ func TestCrossPlatformCoverageSchemaDeliveryShortcutProgressiveQueriesReturnComp
 
 	product := executeShortcutSchemaQuery(t, "chat")
 	productPayload, _ := product["product"].(map[string]any)
-	if got, want := int(product["count"].(float64)), 243; got != want {
+	if got, want := int(product["count"].(float64)), 246; got != want {
 		t.Fatalf("schema chat count = %d, want %d", got, want)
 	}
 	summaries := schemaContractObjectSlice(productPayload["tools"])
@@ -361,8 +389,8 @@ func TestCrossPlatformCoverageSchemaDeliveryShortcutProgressiveQueriesReturnComp
 			shortcutCount++
 		}
 	}
-	if shortcutCount != 102 {
-		t.Fatalf("schema chat shortcut summaries = %d, want 102", shortcutCount)
+	if shortcutCount != 104 {
+		t.Fatalf("schema chat shortcut summaries = %d, want 104", shortcutCount)
 	}
 	for _, cliPath := range missingChatCatalogCoveragePaths() {
 		if summaryByCLIPath[cliPath] == nil {

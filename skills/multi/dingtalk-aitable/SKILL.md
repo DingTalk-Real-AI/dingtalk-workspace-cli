@@ -1,6 +1,6 @@
 ---
 name: dingtalk-aitable
-description: 钉钉 AI 表格（多维表）业务操作。Use when 用户需要操作 AI 表格/多维表/Base/Table、应用模式/App 页面/Widget、建表、查写记录、字段、记录评论、评论回复、访问密钥（API Key）、SQL/PostgreSQL/SELECT/JOIN、筛选、排序、公式、模板、批量导入 CSV 或 JSON、导出、仪表盘、图表、上传附件、数据源配置与同步、按任务 ID 查询同步状态或审批数据同步。普通请求以完成明确的业务操作为主；当用户明确要求 CLI 契约评审、核对 aitable 合成 JSON 回执、dry-run、命令参数、Help/Schema 契约或恢复方案时，必须加载本 Skill。只评审 aitable 合成 JSON 回执也必须加载本 Skill；“不要执行线上业务”不等于免除本机离线契约核对，不能按通用 JSON 经验直接作答。这是本机 Help/Schema 契约核对，不是仓库源码审查，不从源码搜索开始；先加载正文确定入口与规则，不能仅凭摘要执行；以用户原文指定的核对入口为准，Skill 参数不得扩大范围。不做电子表格单元格读写或单元格批注（走 dingtalk-misc）、文档编辑（走 dingtalk-doc）；听记待办入表先用 dingtalk-minutes 提取，再由本 skill 写入。
+description: 管理和分析钉钉 AI 表格（多维表），包括 Base、数据表、字段、记录、评论、视图、应用页面、Widget、看板/Kanban 视图、仪表盘和图表；支持基于 AI 表格数据的自然语言问数、统计分析、SQL 查询、筛选排序、公式模板、CSV/JSON 导入导出、附件、API Key 和数据源同步。Use when 用户操作 AI 表格，或核对 aitable 命令参数、Help/Schema、dry-run、合成回执及写入恢复契约；SQL/PostgreSQL 仅在 AI 表格语境下适用。CLI 契约评审中，只评审 aitable 合成 JSON 回执也必须加载本 Skill；“不要执行线上业务”不等于免除本机离线契约核对，不能按通用 JSON 经验直接作答。这是本机 Help/Schema 契约核对，不是仓库源码审查，不从源码搜索开始；先加载正文确定入口与规则，不能仅凭摘要执行；以用户原文指定的核对入口为准，Skill 参数不得扩大范围。记录输入草稿（含附件文件/链接模式）、写入恢复或合成回执契约评审中，用户指定唯一 Schema 命令时，加载本 Skill 正文后，“可以读取指南”只授予读取许可，不要求先查找或读取；下一步直接执行获准 Schema 命令一次并答复，资料不足只说明缺口。不以定位或读取附加指南为前置步骤，不追加 shell。在线电子表格单元格与批注走 dingtalk-misc，文档编辑走 dingtalk-doc；听记待办先由 dingtalk-minutes 提取再入表。
 metadata:
   cli_version: ">=0.2.14"
   category: product
@@ -11,9 +11,27 @@ metadata:
 
 # 钉钉 AI 表格 Skill
 
+监听记录、字段、视图、数据表或仪表盘变更时，使用 `dws event consume`，转到 [事件监听指南](../dingtalk-event/references/event-aitable.md)。DWS 会在启动前自动检查监听能力；不要直接调用 MCP 的 `get_event_capability`。普通数据查询或写入无需预检。
+
 表单条件显隐使用 `aitable form field update --display-condition`（或 `+form-field-update`），清除用 `--clear-display-condition=true`。先用当前构建的 help/schema 确认入口；支持本表单单选 eq、单层 and/or、1至20条，值用选项ID。无接口能力时说明缺口，不能编造菜单。保留必填和固定隐藏，禁止用永久隐藏或取消必填替代跳题。查看 `verificationStatus/completedOperations/actual`；仅 verified 算完成，pending/unknown/partial 只读核对，不重放写入。读取先看 displayConditionStatus：available 下 displayCondition 为 null 或缺失均表示已确认无规则；unknown、unsupported 或状态缺失时，即使条件为 null 也不能确认无规则或清除成功。
 
 表单故障回执评审或恢复分析中，独立读回成功但条件不匹配时，只报告当前未完成并停止后续写入；available 且无条件不构成重发本次设置或进入后续清除的许可。不得把原设置重发称为“新的纠正性写入”绕过停止边界，不主动给出重发命令或请求用户确认重发；等待用户处理未确认状态，原 partial_failure/退出7/pending 保持。
+
+## 创建前先选对象
+
+创建前先按用户指定的对象类型、所在容器和用途选择入口，再填写参数；名称不决定对象类型。
+
+| 用户要的对象与用途 | 入口 |
+| --- | --- |
+| 数据表的看板视图/Kanban：按状态等字段分列，记录以卡片展示和流转 | `view create --view-type Kanban` |
+| 仪表盘/Dashboard：汇总指标、趋势和多张分析图 | `dashboard create` |
+| 已有仪表盘或 App 页面内的看板组件 | 对应父容器的 `chart create` 或 `app widget create`，`chartType=KANBAN_VIEW`；不另建父容器 |
+
+明确要看板视图就保留视图目标；明确要仪表盘也不因名称含“看板”改成视图。仅说“销售看板”且上下文无法区分时，简短询问要“按列管理记录的看板视图”还是“展示指标趋势的仪表盘”；目标清楚时直接执行。命令失败或能力不足时说明缺口，不静默创建另一种对象代替。
+
+交付前利用本轮回执和必要回读核对真实类型、父容器及关键配置：看板视图核对 `tableId/viewId`、`viewType=Kanban` 和所需分组；内嵌组件核对原 `dashboardId/pageId` 与 `chartType`。名称相同或接口成功不等于满足目标；类型不符时如实报告，不自动补建另一对象或删除已有对象。
+
+仪表盘选图或不确定正式 `chartType` 时，先查[图表与组件类型](references/aitable/aitable-dashboard-chart.md#图表与组件类型)，再取所选类型的模板。
 
 ## 业务操作优先与契约评审边界
 
@@ -158,9 +176,27 @@ Help/Schema 是离线契约查询，不调用线上业务，也不读写用户�
 
 ## Golden Route（高频复合任务）
 
+**问数输入与回复硬约束（含写表/看板所需计算）**
+
+- 仅在数据来源确认是 AI 表格时使用本问数流程；先确认并定位 Base，来源不明先澄清，不把文档、在线电子表格或普通数据库默认当作 AI 表格。
+- 逐字复制用户本轮原问题作为 `-q` 的值，保留链接、时间、条件和输出要求；不得概括、拆句、删减条件或补入年份。只做必要的 shell 转义，shell 转义后解析出的参数必须与原文一致；第一次读取链接或表结构之前先留好整段用户原文；发起问数时直接引用原文，别用计划、状态说明或已定位的 Base ID 重写问句。
+- CLI 去除首尾空白后，`-q` 最多 500 个 Unicode 码点；超限时停止调用，请用户重新提供不超过上限且保留必要条件的问题，不自行截断、删改或拆问。
+- 禁止补充工具未给出的因果解释，即使加上“可能”“推测”也不允许。结果同时出现两个现象不代表存在因果关系；例如工具只说“部分设备缺少检修日期”，不能改成“人员不足导致漏检”。用户问原因而工具未给依据时，只说明“结果未提供原因依据”。
+- 发送最终回复前逐句对照本轮已完成的工具结果；数字、统计口径和事实含义必须一致，可以删减，不增加原因、修饰或全称判断；找不到依据的句子删除，不以常识补齐。用户提供来源链接时，在最终答复中引用已核对的完整来源链接，即使已在解题过程提过。pending 仍只按原 askId 续等，不为改写问句重新提交。
+
+用户原句：“按季度统计设备检修次数，分别列出东区和西区，并保留没有记录的季度。”
+
+```bash
+dws aitable ask -d <baseId> -q '按季度统计设备检修次数，分别列出东区和西区，并保留没有记录的季度。' --format json
+```
+
 已由当前 AITable 调用返回且类型已确认的 ID 直接使用；名称先唯一解析为稳定 ID。用户直接提供的 `/i/nodes/` URL 或来源未验证的 nodeId 先执行 `dws drive info`；若为 `extension=dlink`，将返回的 `result.fileId` 保存为快捷方式入口 ID 并传给 `dws doc info`，再逐跳读取目标 `linkSourceInfo`，最终确认 `extension=able` 后将目标 `linkSourceInfo.nodeId` 作为 baseId。解析失败、字段缺失、ID 重复或最终类型不是 able 时停止；只有明确移动、改名或删除快捷方式入口本身时才保留最初的 `result.fileId` 并切到 Drive。零命中或多候选时也停止，不默认选第一项。
 
-数据分析，以及 PostgreSQL/SQL/SELECT/JOIN 或跨表关联查询，先读 [aitable-psql.md](references/aitable/aitable-psql.md)。原始记录筛选、排序和 Top N 使用 `record query`；单表直接标量、分组或去重统计使用 `record stats` / `record group-stats`；仅同 Base JOIN、字段间算术、CASE、聚合后派生、汇总结果 Top N 或排名、窗口计算等复杂分析使用 `psql`。选用 `psql` 时固定同一 DWS 入口，先用 `dws aitable psql -d <baseId> -l` 发现逻辑表，再用 `-t <tableId>` 查看列类型，使用返回的 `Name` 执行 `LIMIT 3` 最小查询，成功后才以 `-c <SQL>` 执行正式只读查询；`psql` 输出 PostgreSQL 表格文本，不添加 `--format json`。psql 失败后只能从原始意图重新判定：完全属于单表原始记录时重发 `record query`，完全属于单表直接统计时重发 `record stats` / `record group-stats`；必须丢弃 psql 未完成结果并说明切换原因，复杂分析、结果合并和本地等价计算均禁止降级。
+确认数据来源是 AI 表格并定位 Base 后，自然语言问数（统计、计数、去重、占比或达标率、排名、按月/按周汇总，以及“有哪些”“是否每周都有”这类要从表里算出数字或做判断的问题）先执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json`，问题原样传入；默认 Markdown 仅供人工展示，不用于 Agent 状态判断。服务端会生成并执行只读 SQL、做数据体检，返回「结论」和查询结果。附加语义核对失败时可能保留已有结论，不能声称所有结论均已通过语义核验。回复时以它的结论和表格为准：数字原样引用，可以删减，不补充它没有给出的统计、推断或“均/都/每”这类全称判断。总结类任务（如提炼某人工作总结）先用它取次数、日期、缺失周等数字事实，文字内容再从记录中提炼。JSON 中 `outcome=pending` 或 `data.status=pending` 时，只按 `meta.operation.next_command` 用同一 `askId` 续等并保持 `--format json`，不重新提问、不降级；缺少续等命令时保留 pending 并说明缺口，不猜命令。pending 的退出码 0 仅表示受理，不表示完成。全局 `--timeout` 默认 30 秒；长问题或续等可显式加 `--timeout 90`，这不承诺服务端在固定时限内返回。只有明确失败且非认证/权限拒绝时，才按下文说明原因并降级；超时或状态未知不当作明确失败。
+
+在 AI 表格里写表、标注、建视图或看板时也一样：凡是要先从数据里算出来的内容（跨表匹配或比对、筛出符合条件的记录、计数、改一个条件后结果会怎样），第一步仍用 `dws aitable ask -d <baseId> -q '<原问题>' --format json`，按上述状态契约等待完成，再按它返回的名单和数字写表、写标题或说明。下游更新、标注等记录操作仍须获取并核对真实 `recordId`；结果未含 ID 时按已确认的唯一键定向查询，不把名称或行号当 recordId。不得全量读记录后逐条比对，也不得在 Agent context、Python、jq、JavaScript 或电子表格中本地心算/计算。回复、看板标题和卡片说明里的每个数字都要能在本轮工具返回中找到；想补充一个还没查过的数字，先用 `ask` 查，查不到就不写。
+
+普通分析不因涉及 PostgreSQL/SQL/SELECT/JOIN 或跨表关联而跳过 `ask`。只有用户明确要求执行已写好的 SQL 或指定底层命令时，才可直达相应入口；非分析的原始记录筛选、排序、Top N 或字段投影可直接用 `record query`。普通分析只有 `ask` 明确失败且非认证/权限拒绝时，才说明原因并按原始意图降级：单表直接标量、分组或去重聚合用 `record stats` / `record group-stats`；同 Base JOIN、字段间算术、CASE、聚合后派生、汇总结果 Top N 或排名、窗口计算等复杂服务端分析用 `psql`。任一入口发生认证/权限失败都停止，先修复认证/权限，绝不跨入口规避。选用 `psql` 时先读 [aitable-psql.md](references/aitable/aitable-psql.md)，固定同一 DWS 入口，先用 `dws aitable psql -d <baseId> -l` 发现逻辑表，再用 `-t <tableId>` 查看列类型，使用返回的 `Name` 执行 `LIMIT 3` 最小查询，成功后才以 `-c <SQL>` 执行正式只读查询；`psql` 输出 PostgreSQL 表格文本，不添加 `--format json`。psql 明确失败且非认证/权限拒绝时，只能从原始意图重新判定：完全属于单表非分析原始记录时可改走 `record query`，完全属于单表直接统计且符合上述直达或降级条件时可改走 `record stats` / `record group-stats`；必须丢弃 psql 未完成结果并说明切换原因，复杂分析、结果合并和本地等价计算均禁止降级。
 
 | 用户意图 | 唯一推荐入口 | 关键边界 |
 |---|---|---|
@@ -174,17 +210,18 @@ Help/Schema 是离线契约查询，不调用线上业务，也不读写用户�
 | 已有 Base 新建一张表与字段 | `dws aitable +table-bootstrap --base-id <ID> --name <表名> --fields '<JSON数组>' --yes` | 字段使用 `fieldName/type/config`，可选 `description`；自动按 15 个字段分片并读回验证 |
 | 读取字段目录或完整配置 | `dws aitable field list --base-id <B> --table-id <T>` / `dws aitable +field-get --base-id <B> --table-id <T>` | 只需 fieldId/name/type 用 `field list`；需要 config 用 `+field-get`；不存在 `+field-list` 或 `+list-fields` |
 | 按名称解析人员、部门或群组实体 | `dws aitable entity search --entity-type PERSON\|DEPARTMENT\|GROUP --keyword <名称>` | 返回候选和可用于筛选的稳定身份；零命中、重名、模糊命中或分页不完整时停止，不默认选择第一项 |
-| 查询原始记录、记录筛选/排序、原始记录 Top N 或字段投影 | `dws aitable +record-query --base-id <ID> --table-id <ID> [--record-ids <IDs>] [--field-ids <IDs>] [--filters <JSON>] [--sort <JSON>] [--query <关键词>]` | 用户要求“只返回/仅查看”指定字段时必须传对应 `--field-ids`，不能只在最终文本删列；单表直接标量、分组或去重统计改走 `record stats` / `record group-stats`，复杂服务端分析改走 psql。已获用户明确许可的非分析完整逐行明细可直接使用原子 `record query --all --page-limit <N>`，不需要也不触发 psql 降级门禁。 |
+| 非分析的原始记录查询、筛选/排序、Top N 或字段投影 | `dws aitable +record-query --base-id <ID> --table-id <ID> [--record-ids <IDs>] [--field-ids <IDs>] [--filters <JSON>] [--sort <JSON>] [--query <关键词>]` | 用户要求“只返回/仅查看”指定字段时必须传对应 `--field-ids`，不能只在最终文本删列；自然语言统计或复杂分析先执行上述 `ask --format json`，仅明确指定底层命令或满足上述失败降级条件时才用 stats/group-stats 或 psql。已获用户明确许可的非分析完整逐行明细可直接使用原子 `record query --all --page-limit <N>`，不需要 ask，也不触发 psql 降级门禁；不得用于本地计算。 |
 | 新增单条或批量记录 | `dws aitable record create --base-id <ID> --table-id <ID> --records <JSON>` | 当前无 `+record-create`；写前取字段定义，写后按新 ID 回读 |
 | 按原写入 token 核对记录结果 | `dws aitable +record-write-result --base-id <B> --table-id <T> --client-token <原UUID> [--write-intent <原恢复文件>]` | 含创建的 `+record-upsert` 写前自动保存原操作号和恢复文件；回执已有 `writeIntentFiles` 时必须沿原文件核对，不能省略 `--write-intent` 或改写文件绕过身份/端点校验。unknown 为 pending，不代表未写入，停止后续写入，下一步仍按原 Base/Table/token/文件只读对账，不改成全表查询；applied 的 ID 集合不保证整批完整或输入顺序，未返回 ID 的记录仍未核实，不按数量差额或输入位置补写；完整 ID 集合确认后再逐 ID 核对实际值，查询失败不是可以重建的写入终态；创建组以 token 核对，更新组另按原 recordId 回读 |
 | 更新已知 recordId | `dws aitable +record-update --base-id <ID> --table-id <ID> --records <JSON> --yes` | 自动分片并读回；只传需修改字段 |
 | 查询一条记录的变更历史 | `dws aitable +record-history-list --base-id <ID> --table-id <ID> --record-id <ID>` | 已知 recordId 时直接执行，不探测 Help、Catalog 或全量 Schema |
 | 管理一条记录的评论 | 查询用 `dws aitable comment list --base-id <B> --table-id <T> --record-id <R>`；创建、回复、更新和删除按需使用同组 leaf | 先读 [comment](references/aitable/aitable-comment.md)；topicId/commentKey 只复用同一记录真实返回；空评论页仍读取 `meta.pagination`，仅 `meta.pagination.endpoint_exhausted=true` 时停止，否则将 `meta.pagination.next_token` 原样传给下一次 `--cursor`；写入未知状态先 list 对账 |
-| 按业务键同步或按条件批改 | 唯一键用 `dws aitable +record-upsert-by-key ...`；有界批改用 `dws aitable +record-bulk-patch ... --max-matches <N>` | upsert 仅允许 0 条创建、1 条更新；批改必须有 query/filters/record-ids 边界。普通 update/upsert 直接执行；只有历史、分享、删除恢复、空行或特殊字段值才读 [record-ops](references/aitable-record-ops.md)；明确 AND/OR、日期或比较操作符只读 [filter-sort](references/aitable/aitable-filter-sort.md) |
+| 按业务键同步或按条件批改 | 唯一键用 `dws aitable +record-upsert-by-key ...`；有界批改用 `dws aitable +record-bulk-patch ... --max-matches <N>` | upsert 仅允许 0 条创建、1 条更新；批改必须有 query/filters/record-ids 边界。无需数据计算的 update/upsert 直接执行；需计算条件或写入值时先 ask，后续操作仍核对真实 recordId；只有历史、分享、删除恢复、空行或特殊字段值才读 [record-ops](references/aitable-record-ops.md)；明确 AND/OR、日期或比较操作符只读 [filter-sort](references/aitable/aitable-filter-sort.md) |
 | 生成记录分享链接并发送给联系人 | `dws aitable +record-share-links --base <B> --table <T> --record-ids <IDs>` → `dws chat +dm --to <姓名> --content <完整链接文本>` | AITable 只生成链接；用户要求“发送”时还必须完成真实发送，不能停在联系人解析 |
 | 创建或复制视图 | 创建用 `dws aitable view create --base-id <B> --table-id <T> --view-type <Grid|FormDesigner|Gantt|Calendar|Kanban|Gallery> [--name <名称>]`；复制用 `dws aitable +view-duplicate --base-id <B> --table-id <T> --view-id <V> [--new-name <名称>]` | 创建和复制直接执行；需要配置时按下方“按需加载”选择一个 View Reference |
-| 创建并验证 Dashboard，按需创建 Chart | `dws aitable dashboard create --base-id <B> --name <名称>` → `dws aitable +dashboard-get --base-id <B> --dashboard-id <D>`；需要 Chart 时按下方“按需加载”处理 | 只使用创建返回的真实 dashboardId；失败时不要猜同义命令或更换 dashboardId |
-| 管理 AI 表格应用模式 | `dws aitable app get --base-id <B>` → `dws aitable app page list --base-id <B>` → 按需 `app page create/update/move/delete` 或 `app widget create/get/list/update/delete` | 一个 Base 只有一个面向用户的 App；页面 `pageId` 同时是对应 Dashboard ID。Widget 的 `config`/`layout` 是完整对象，更新前先读回；创建操作未知状态时不得自动重放 |
+| 创建并验证 Dashboard，按需创建 Chart | 涉及数据计算时先执行上述 `ask --format json` 并等待完成，再 `dws aitable dashboard create --base-id <B> --name <名称>` → `dws aitable +dashboard-get --base-id <B> --dashboard-id <D>`；需要 Chart 时按下方“按需加载”处理 | 普通 Dashboard CRUD 可直达；分析步骤遵守 ask 的 pending、失败降级与认证/权限边界；只使用创建返回的真实 dashboardId，失败时不要猜同义命令或更换 dashboardId |
+| 只查看 AI 表格应用模式 | `dws aitable app inspect --base-id <B>` / `dws aitable app page list-readonly --base-id <B>` | 固定 autoCreate=false；无 App 返回 APP_NOT_FOUND，不自动补建。能力未知时停止，不改用初始化入口 |
+| 初始化或修改 AI 表格应用模式 | 明确接受初始化时 `dws aitable app get --base-id <B>` / `dws aitable app page list --base-id <B>`；按需 `app page create/update/move/delete` 或 `app widget create/get/list/update/delete` | 默认查询可能初始化 App。原子入口无需确认，`+app-get` / `+app-page-list` 在确认后使用 `--yes`。页面 `pageId` 同时是对应 Dashboard ID。Widget 的 `config`/`layout` 是完整对象，更新前先读回；创建操作未知状态时不得自动重放 |
 | Base 内创建 Section 并移动节点 | `dws aitable +section-create --base-id <B> --name <名称>` → `dws aitable +section-move-node --base-id <B> --node-id <N> --new-parent-section-id <S>` → `dws aitable +section-list-nodes --base-id <B>` | Table、Dashboard、Section 都是 AITable 的 nsheet 节点；禁止改走 Wiki/Drive 文件夹或移动命令 |
 | 将本地 CSV/XLSX/XLS 追加到已有表 | `dws aitable field list --base-id <BASE_ID> --table-id <TABLE_ID>` → `dws aitable +import-file --base-id <BASE_ID> --file <FILE_PATH> --table-id <TABLE_ID> --field-mapping '{"目标字段名":"源列名"}'` | 映射的键逐字使用 `field list` 读回的字段名（用户写 amount、表里是 Amount 就写 Amount），值使用源文件表头原文；只映射用户指定的列，以及名称、含义和单位都一致的同名列（同名列不需要用户点名，默认一并映射，也不为此反问，用户明确说只导入某几列时才排除），其余源列不导入、目标字段留空；原价与实付价、单价与总额、含税与不含税都算不一致；用户已给出映射时直接执行，不再反问；源表头不确定时，用`python3 <本 Skill 目录>/scripts/read_import_headers.py <文件>`（按本 Skill 的实际路径替换）（多 Sheet 时用 `--sheet <工作表>` 指定，并在导入时用 `--src-sheet-name` 传入同一名称）；只读取源文件表头行，不读取数据行；该脚本只支持 CSV/XLSX 的首行表头；其他格式、表头不在首行或无法仅取表头时停止并请用户提供源表头，读到的内容只用于确定映射，不用来写入、改写或补全导入数据，也不逐行 `record create`；同样先触发 Runtime 确认门禁 |
 | 将本地 CSV/XLSX/XLS 导入新表 | `dws aitable +import-file --base-id <BASE_ID> --file <FILE_PATH>` | 存储示例不预置 `--yes`；首次调用先触发 Runtime 确认门禁，取得明确确认后由执行方追加。DWS 在进程内完成申请凭证、空 Content-Type PUT 和 `import data`，且不暴露签名 URL；不要猜 `+import-csv` 或给 `import upload` 传 `--file` |
@@ -192,7 +229,7 @@ Help/Schema 是离线契约查询，不调用线上业务，也不读写用户�
 
 ### 简单 leaf
 
-除 `aitable psql` 外，结构化命令使用 `--format json` 并从真实返回中提取稳定 ID；`aitable psql` 输出 PostgreSQL 表格文本且不支持 `--format json`，按 `aitable-psql.md` 执行。
+除 `aitable psql` 外，结构化命令使用 `--format json` 并从真实返回中提取稳定 ID（`aitable ask` 的结论在 `data.markdown`，pending 续等命令在 `meta.operation.next_command`）；`aitable psql` 输出 PostgreSQL 表格文本且不支持 `--format json`，按 `aitable-psql.md` 执行。
 
 意图明确时直接使用；参数不确定才读 leaf Schema：
 
@@ -204,8 +241,8 @@ Help/Schema 是离线契约查询，不调用线上业务，也不读写用户�
 | 创建 / 更新 / 删除普通字段 | `field create` / `field update` / `field delete` |
 | 查看 / 删除 View | `+view-get` / `+view-delete` |
 | 查看 / 改名 / 删除 Dashboard | `+dashboard-get` / `+dashboard-update` / `+dashboard-delete` |
-| 查看 / 修改应用模式 App | `app get` / `app update` |
-| 管理应用页面 | `app page create/get/list/update/move/delete` |
+| 只查看 / 初始化 / 修改应用模式 App | `app inspect` / `app get` / `app update` |
+| 只读列出应用页面 / 管理应用页面 | `app page list-readonly` / `app page create/get/list/update/move/delete` |
 | 管理页面 Widget | `app widget create/get/list/update/delete` |
 
 命令接在 `dws aitable` 后；资源 ID 使用 `--base-id/--table-id/--field-id/--view-id/--dashboard-id/--page-id/--widget-id`，改名使用 `--name`。应用模式所有命令都要求 `--base-id`；`app widget create` 另要求包含 `chartType` 的 `--config` 和包含 `x/y/w/h` 的 `--layout`。`+table-copy` 参数不规则，执行前只读其 leaf Schema。不读操作 Reference、Help 或产品 Catalog。
@@ -217,14 +254,14 @@ Help/Schema 是离线契约查询，不调用线上业务，也不读写用户�
 - 已有 ID 直接使用；URL 只解析一次；“唯一定位并操作”用 `+resolve-base` / `+resolve-table`，“搜索候选/存在性检查”直接用 `+base-search`。人员、部门或群组只有显示名称时用 `entity search` 取得稳定身份；这些路径不要串行探测。filters/sort 缺 fieldId 时才读取字段目录。
 - Golden Route 已给出准确命令和参数时直接执行；不预读或默认读取通用 `references/aitable.md`。只有操作参数、JSON 结构或恢复语义确实缺失时，才读取下方一个精确操作 Reference。
 - Shortcut 已含分片或验证时不重复拆步；已有 Base 新建完整表结构直接用 `+table-bootstrap`。`+base-bootstrap`／`+table-bootstrap` 成功即已逐层读回，返回的字段已含 fieldId，后续写入直接使用，不再用 `+list-tables`、`field list`、`+record-query` 重复核对。
-- 明确仪表盘设计、大小混排或纵向叠放时保留显式 layout，创建后不默认 arrange。多图集中编排用 `+charts-create`；需要多步依赖和中断接续时读 dashboard-chart 专项，使用 `+build-plan` / `+build-plan-verify`。
+- 明确仪表盘设计、大小混排或纵向叠放时保留显式 layout，创建后不默认 arrange。多图集中编排用 `+charts-create`；含日期区间或需绑定组件契约时，先按 dashboard-chart 专项确认版本和入口；需要多步依赖和中断接续时读 dashboard-chart 专项，使用 `+build-plan` / `+build-plan-verify`。
 - AI submitted 只表示有真实 taskId 的受理；新状态入口已部署且有固定目标记录时才使用 `+field-wait-ai`。本轮终态与结果写回可读分别判断，缺少版本证据时保持 pending。
 - 单产品线性任务直接执行，不创建 TodoWrite；只有跨产品或多个独立分支的长任务才建计划，并且只在阶段切换时更新，不在每条 CLI 后刷新状态。
 - 用户要求资源名带当前时间戳时只取一次并在 Base、Table、Dashboard 等名称中复用同一值；不要为每个资源分别取时间。
 - JSON 已返回所需字段时立即复用；不得为寻找同一字段改用 `--verbose`、`raw`、`pretty` 重复请求。
 
 - 记录 filter/sort 缺 fieldId 时才读取字段目录。
-- record filter/sort 与 view filter/sort/group 的协议和 Reference 互斥。普通 record query/create/update/upsert 直达；只有历史、分享、删除恢复、空行或特殊字段值读 `record-ops`。
+- record filter/sort 与 view filter/sort/group 的协议和 Reference 互斥。非分析 record query 及无需数据计算的 create/update/upsert 可直达；涉及计算时先按 Golden Route 执行 ask，后续记录操作使用真实 recordId。只有历史、分享、删除恢复、空行或特殊字段值读 `record-ops`。
 - 普通字段 type 使用 `text/number/date/singleSelect/currency`；`singleSelect` 的 config 为 `{"options":[{"name":"<选项>"}]}`，人民币 `currency` 为 `{"currencyType":"CNY","formatter":"FLOAT_2"}`，`date` 只用 `{"formatter":"YYYY-MM-DD"}`（默认）、`"YYYY-MM-DD HH:mm"` 或 `"YYYY-MM-DD HH:mm:ss"`，不写 `dateFormat`/`includeTime` 等未列出的键（会被丢弃，bootstrap 读回报 `config mismatch`）。日期单元格写 `"YYYY-MM-DD HH:mm"` 字符串，不自行换算时间戳。
 - 仅任务包含 4 个及以上独立业务步骤或用户明确要求时使用 TodoWrite；不按单条 CLI 拆步，只在阶段切换时更新。
 - 多个资源名要求同一时间戳时，只取一次并复用。
@@ -249,19 +286,24 @@ Help/Schema 是离线契约查询，不调用线上业务，也不读写用户�
 
 - 删除不可逆，按 Runtime confirmation 核对真实目标；`base list` 只是最近访问。字段零/多候选、类型不明时停止；多批写保留已完成批次和续跑位置。
 - 评论 create/reply 非幂等，评论写操作未知状态时先 `comment list` 对账，不自动重放；delete 只删除本人评论且不可恢复，关联回复处理不作保证。
-- `app get` / `app page list` 在 App 不存在时会初始化默认 App，属于幂等条件写；`app page/widget create` 非幂等且不自动重试。删除 Page 会级联删除全部 Widget，删除 Widget 会同步清理布局，均需独立确认。
+- 只查看 App/页面默认使用 `app inspect` / `app page list-readonly`，固定 JSON boolean `autoCreate=false`。`APP_NOT_FOUND` 表示尚未初始化，不自动补建，也不回退旧入口；能力不可用时停止。list 回执没有 created/appId，不能从空列表识别静默初始化。
+- 两个纯读入口一次仅支持一个 `--profile`；多个身份请分别执行。多身份请求在能力发现和业务调用前返回 validation/退出码 3，dry-run 同样拒绝，不能当作上游协议错误。
+- 解释页面纯读结果时明确区分：已有 App 无可见页面是成功 `pages=[]/total=0`；无 App 是失败 `APP_NOT_FOUND`。只返回可见 `type=page`，保持导航顺序，最多 100 页；不能混同空成功与无 App。
+- App 纯读能力预检检查的是上游 `get_app` / `list_app_pages` 的 **MCP tools/list inputSchema.autoCreate**，不是 CLI flags。CLI 不暴露 `autoCreate` 是预期行为，不能把它等同于上游参数缺失。上游必须明确支持 boolean false；缺失、类型不明或不接受 false 时停止，零业务调用，不删 false、不改成字符串、不换旧入口。
+- **tools/list 元数据不能单独证明全部 Provider 已就绪；工具上线须等待 MCP 项目发布**，随后验收全部 Provider/路由的真实 false 行为并排除旧版本混流。元数据能力未知或 Provider/流量池未确认时，答复应说明这两项发布前置条件并保持停止；本机 Schema 的 `availability`、`created=false` 声明或 CLI 无覆盖参数都不能替代部署验收。
+- 解释 App 查询入口时，按当前 Schema 一并说明 `effect`、`risk`、`confirmation`、`idempotency` 四项，不能只说明副作用和确认而省略风险级别。旧入口均为 `effect=write`、`idempotency=idempotent`，无 App 时可初始化。原子 `app get` / `app page list` 为 `risk=low`、`confirmation=not_required`；`+app-get` / `+app-page-list` 为 `risk=medium`、`confirmation=user_required`，确认后传 `--yes`。纯读两入口为 `read/low/not_required/idempotent`。幂等声明不允许在提交未知后重放。`app page/widget create` 非幂等且不自动重试。删除 Page 会级联删除全部 Widget，删除 Widget 会同步清理布局，均需独立确认。
 - 数据源 `+datasource-create` / `+datasource-update` 会触发真实数据同步；执行前确认目标 Base 和 sourceConfig。`+datasource-sync` 单次最多 5 张表。
 
 ## 按需加载（复杂 JSON 与恢复语义）
 
-Golden/次级直达覆盖时不读 Reference；否则按最终专有能力读取一个精确 Reference。读取后直接执行，不再读取其他 AITable Reference。下表分析仪表盘任务按专项处理，仅统计步骤可补读 record-stats 或 psql；此限定例外优先于通用直达、数据分析及单 Reference 规则，普通 Dashboard CRUD 不适用。
+Golden/次级直达覆盖时不读 Reference；否则按最终专有能力读取一个精确 Reference，不再读取其他 AITable Reference。自然语言分析（含写表/看板所需计算）先执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json`，按上述 pending 续等与失败规则处理，不能以加载 Reference 绕过 ask。分析仪表盘的配置步骤按专项处理；仅用户明确要求执行已写 SQL 或指定底层命令，或 ask 明确失败且非认证/权限拒绝、已说明原因并按原意图降级时，统计步骤才可补读 record-stats 或 psql。这只是单 Reference 的限定例外，不改变分析入口；普通 Dashboard CRUD 仍直达。
 
 | 触发条件 | Reference |
 |---|---|
 | `+record-query`、upsert、bulk patch 的记录 filters/sort/date/AND/OR/比较操作符 | [filter-sort](references/aitable/aitable-filter-sort.md) |
 | 记录历史、分享、删除恢复、空行或特殊字段值 | [record-ops](references/aitable-record-ops.md) |
 | 记录分页错误、失效游标或快照恢复 | [record-query](references/aitable/aitable-record-query.md) |
-| 记录统计、分组聚合或去重率 | [record-stats](references/aitable/aitable-record-stats.md) |
+| 明确指定 record stats/group-stats，或 ask 明确失败且非认证/权限拒绝后按原意图降级为单表直接聚合；自然语言统计先 ask | [record-stats](references/aitable/aitable-record-stats.md) |
 | 记录评论查询、创建、回复、更新或删除 | [comment](references/aitable/aitable-comment.md) |
 | 查询记录的主键文档，或为记录创建主键文档 | 首次建表前读取 [primary-doc](references/aitable/aitable-primary-doc.md)；普通 Base/Table/字段/记录创建与导入不读取 |
 | AI 字段、关联字段、lookup/filterUp 或其他复杂 config | [field](references/aitable/aitable-field.md) |
@@ -271,14 +313,14 @@ Golden/次级直达覆盖时不读 Reference；否则按最终专有能力读取
 | Kanban/Gallery 的 card、Gantt 的 timebar、Grid 的 aggregate | [view-types](references/aitable/aitable-view-types.md) |
 | 视图锁定、明确冻结前 N 列、行高或填色 | [view-extras](references/aitable/aitable-view-extras.md) |
 | Base 内 Section/节点移动或清理 | [section](references/aitable-section.md) |
-| 新建/重构分析仪表盘、选图/指标/布局语义不明、图表批建恢复决策或数值/页面异常复验；Chart config 或 Dashboard 完整 config/arrange；普通 Dashboard CRUD 仍直达 | [dashboard-chart](references/aitable/aitable-dashboard-chart.md) |
+| 新建/重构分析仪表盘、选图/指标/布局语义不明、图表批建恢复决策或数值/页面异常复验；Chart config 或 Dashboard 完整 config/arrange；涉及计算先 ask，再处理配置，统计补读仅限上述条件；普通 Dashboard CRUD 仍直达 | [dashboard-chart](references/aitable/aitable-dashboard-chart.md) |
 | 表单创建、题目或分享 | [form](references/aitable/aitable-form.md) |
 | 附件上传或移除 | [attachment](references/aitable/aitable-attachment.md) |
 | 自动化工作流 | [workflow](references/aitable/aitable-workflow.md) |
 | 普通角色或高级权限 | [advperm](references/aitable/aitable-advperm.md) |
 | 数据源接入、同步管理、sourceConfig 构造或审批数据同步 | [datasource](references/aitable/aitable-datasource.md) |
 | Supabase 访问密钥创建、查询或撤销 | [supabase api-key](references/aitable/aitable-api-key.md) |
-| SQL、PostgreSQL、SELECT 或同 Base 多表 JOIN | [psql](references/aitable/aitable-psql.md) |
+| 明确要求执行已写 SQL 或指定 psql 命令，或 ask 明确失败且非认证/权限拒绝后按原意图降级为复杂服务端分析；自然语言 SQL/JOIN 分析先 ask | [psql](references/aitable/aitable-psql.md) |
 | 产品边界不明确 | [intent-guide](references/intent-guide.md) |
 | 只有上述 Reference 仍无法定位的低频原子能力 | [aitable.md](references/aitable.md) 的对应章节 |
 
@@ -288,7 +330,7 @@ Golden/次级直达覆盖时不读 Reference；否则按最终专有能力读取
 
 1. 零/多候选、字段歧义或分页不完整：停止并返回证据；仅有效分页会话可透传真实 `nextCursor`。失效游标先执行上方“记录稳定约束”，不能套用普通断点续传。
 2. 类型错误只复核目标字段，不删字段或丢输入；`partial_success` 或未知写入结果应先保留原 ID、已完成步骤及已知副作用，对受影响的原对象只读核实后，再按当前契约和授权补齐。只读核实仍无法确定写入结果或补齐范围时，停止后续写入并说明未确认项，不重放创建。checkpoint、失败计数或输入错误不构成重放许可；不得自行新建替代 Base，或通过改名、清理旧对象掩盖问题；确需替代或清理时，说明影响并按既有规则取得相应授权。原 partial 与恢复核验结果分别说明。
-3. 错误提供 `actions` / `available_flags` 时只按其中的 `next_command` 修正一次；`retryable=false` 或目标 ID 类型不符时停止。
+3. 需要进程退出码时在首次业务命令的同一次执行中立即捕获 `$?`，或使用执行工具已返回的退出码，同时保留 stdout/stderr。首次未取得就说明缺失，不为补退出码、日志、trace 或截图重放，纯读也一样。用户限定一次调用或返回 `retryable=false` 时立即停止；只有不违反这些限制时，才按错误给出的 `actions` / `available_flags` 中的 `next_command` 修正一次。目标 ID 类型不符时停止。
 4. 数据源同步 `errorCode=4014` 表示同步运行中重复触发，可稍后重试；非数据源表触发同步前先用 `+base-get` 确认 `sync=true`。
 
 ## 跨产品边界

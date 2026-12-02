@@ -46,6 +46,12 @@ func (c *guardedMutationCaller) CallTool(_ context.Context, productID, toolName 
 	return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: text}}}, nil
 }
 
+// CallReadTool lets the fake satisfy edition.ReadToolCaller so dry-run runs
+// through the read-only parse channel exactly like the real runtime.
+func (c *guardedMutationCaller) CallReadTool(ctx context.Context, productID, toolName string, args map[string]any) (*edition.ToolResult, error) {
+	return c.CallTool(ctx, productID, toolName, args)
+}
+
 func (*guardedMutationCaller) Format() string { return "json" }
 func (c *guardedMutationCaller) DryRun() bool { return c.dryRun }
 func (*guardedMutationCaller) Fields() string { return "" }

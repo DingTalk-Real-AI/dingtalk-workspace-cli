@@ -64,7 +64,7 @@ func TestCrossPlatformCoveragePersonalVoIPEventListSchemaAndValidation(t *testin
 	if !ok {
 		t.Fatalf("VoIP schema properties = %#v", schemaBody["properties"])
 	}
-	for _, name := range []string{"biz_id", "call_id", "caller_uid", "callee_uid", "room_id", "sdk_app_id", "sdk_expire_time", "sdk_token", "event_time"} {
+	for _, name := range []string{"biz_id", "call_id", "caller_uid", "caller_open_dingtalk_id", "callee_uid", "room_id", "sdk_app_id", "sdk_expire_time", "sdk_token", "event_time"} {
 		if _, ok := properties[name].(map[string]any); !ok {
 			t.Fatalf("VoIP schema property %s = %#v", name, properties[name])
 		}

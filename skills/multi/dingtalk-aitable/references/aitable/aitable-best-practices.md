@@ -12,7 +12,7 @@
 
 ## 2. 查询执行契约
 
-1. **不要拉全量后在 context 里手动统计** — 标量聚合用 `record stats`，分组/去重用 `record group-stats`
+1. **不要拉全量后在 context 里手动统计** — 自然语言分析先执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json`；仅明确执行已写 SQL/指定底层命令，或 ask 明确失败且非认证/权限拒绝、已说明原因后，才按原意图使用下方统计路由：单表直接标量聚合用 `record stats`，分组/去重用 `record group-stats`，复杂服务端分析用 psql。JSON `outcome=pending` 或 `data.status=pending` 时只按 `meta.operation.next_command` 用同一 `askId` 续等并保持 JSON，缺少命令则保留 pending 并说明缺口，不重新问、不降级；超时或状态未知不作为明确失败。任一入口认证/权限失败均停止并修复，不跨入口规避
 2. **has_more=true 时不能做全局结论** — 数据可能不完整
 3. **优先用 `--filters` 在服务端过滤** — 不要拉全量后在本地 jq/grep
 4. **fieldId 必须来自 `field get` 真实返回** — 不要猜测 fieldId

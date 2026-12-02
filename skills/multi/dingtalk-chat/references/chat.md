@@ -69,8 +69,8 @@ Favorite、消息 Pin、消息 Top 与会话 Top 是四种对象，不能互换�
 
 | 原子命令 | 用途 |
 |---|---|
-| `chat search` | `+chat-search` 未发布的字段或原始响应 |
-| `chat search-common` | 查询共同群 |
+| `chat search` | `+chat-search` 未发布的字段或原始响应；同样支持 `--group-type` |
+| `chat search-common` | 查询共同群；同样支持 `--group-type` |
 | `chat group get-by-group-id` | `+chat-get-by-id` 未发布的字段或原始响应 |
 | `chat group create` | `+chat-create` 尚未发布的真实底层创建字段；显式群主已由 Shortcut 覆盖 |
 | `chat group members` / `members list-by-ids` | 群成员分页和精确详情 |
@@ -86,7 +86,7 @@ Favorite、消息 Pin、消息 Top 与会话 Top 是四种对象，不能互换�
 | `chat group-mute` / `group-mute-member` | `+chat-mute` / `+chat-mute-member` 的底层 fallback |
 | `chat group notice create|edit|get|list` | 群公告 |
 | `chat group list-my-groups` / `list-all` | `+my-groups` / `+chat-list-mine` 未投影的字段或原始响应 |
-| `chat group list-join-validations` / `audit-join-validation` | `+chat-list-join-requests` / `+chat-audit-join` 的底层 fallback |
+| `chat group list-join-validations` / `audit-join-validation` / `batch-audit-join-validation` | `+chat-list-join-requests` / `+chat-audit-join` / `+chat-batch-audit-join` 的底层 fallback |
 | `chat group-role *` | 对应 `+chat-role-*` 未发布的字段或原始响应 |
 
 退出、解散群、踢人、转让群主、升级外部群、禁言、管理员和公告写入都属于高影响操作；

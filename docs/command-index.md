@@ -1,12 +1,6 @@
 # dws Command Index
 
-Every runtime command the `dws` CLI exposes when loaded with the **pre** environment configuration.
-
-- **Products**: 13
-- **Total commands**: 180
-- **Generated from**: `internal/plugin` command descriptors — the same code path the CLI uses at runtime.
-
-> Auto-generated. Update plugin descriptors in `internal/plugin/`, not this file.
+Selected public `dws` commands organized by product. Use `dws schema` or product Help for the complete command surface and parameter contracts.
 
 ## Global flags
 
@@ -30,10 +24,10 @@ Every command inherits these flags (documented here once, not repeated per comma
 
 ## Contents
 
-- [`dws aitable` — AI Tables](#dws-aitable) · 41 commands
+- [`dws aitable` — AI Tables](#dws-aitable) · 44 commands
 - [`dws attendance` — Attendance](#dws-attendance) · 4 commands
 - [`dws calendar` — Calendar](#dws-calendar) · 14 commands
-- [`dws chat` — Group Chat / IM](#dws-chat) · 39 commands
+- [`dws chat` — Group Chat / IM](#dws-chat) · 41 commands
 - [`dws contact` — Contact Directory](#dws-contact) · 6 commands
 - [`dws devdoc` — Open Platform Docs](#dws-devdoc) · 2 commands
 - [`dws ding` — DING Messages](#dws-ding) · 2 commands
@@ -41,17 +35,20 @@ Every command inherits these flags (documented here once, not repeated per comma
 - [`dws drive` — DingTalk Drive](#dws-drive) · 11 commands
 - [`dws minutes` — AI Minutes](#dws-minutes) · 19 commands
 - [`dws oa` — OA Approval](#dws-oa) · 12 commands
-- [`dws report` — Reports](#dws-report) · 7 commands
+- [`dws report` — Reports](#dws-report) · 10 commands
 - [`dws todo` — Todo Tasks](#dws-todo) · 6 commands
 
 ## `dws aitable` — AI Tables
 
 _AI-powered spreadsheet (Base) with datasheets, fields, records, views, dashboards, charts, import/export, attachments, and templates._
 
-**41 commands**
+**44 commands**
 
 | Command | Description | When to use |
 |---|---|---|
+| `dws aitable app inspect` | Read an existing AI Table app without initializing it. | When the agent needs app metadata and visible pages without a write. |
+| `dws aitable app page list-readonly` | List visible pages without initializing an app. | When the agent needs to choose an existing app page. |
+| `dws aitable ask` | Answer a natural-language question with read-only analysis. | When the user needs a calculation or aggregation over AI Table data. |
 | `dws aitable attachment upload` | Request an upload ticket for attaching a file to an AI table attachment-type field. Returns an upload URL and token the caller uses to stream the file. | When the agent needs to attach binary assets (images, PDFs, etc.) to records before creating or updating an attachment field value. |
 | `dws aitable base create` | Create a new AI table (Base) under the current user's workspace. Returns the newly-created Base ID. | When an agent needs to provision a fresh Base before populating datasheets, fields, and records. |
 | `dws aitable base delete` | Permanently delete an existing AI table (Base) by ID, removing all its datasheets, views, and records. | When the agent is cleaning up a Base that is no longer needed or was created for a one-off task. |
@@ -134,7 +131,7 @@ _Calendar events, participants, meeting rooms, and busy-status queries._
 
 _Group chats, conversations, messages, and robot/webhook integrations._
 
-**39 commands**
+**41 commands**
 
 | Command | Description | When to use |
 |---|---|---|
@@ -144,6 +141,7 @@ _Group chats, conversations, messages, and robot/webhook integrations._
 | `dws chat emotion list` | List the current user's personal favorite emotions. | When the agent needs to inspect available personal emotions or resolve an emotionId/mediaId before sending. |
 | `dws chat emotion send` | Send a personal favorite emotion to a group or direct chat as the authenticated user. | When the agent needs to send a known personal emotion mediaId to exactly one group, userId, or openDingTalkId target. |
 | `dws chat conversation-file upload` | Upload a local file to a conversation file space without sending a message, returning reusable file identifiers. | When the agent explicitly needs conversation-file identifiers without posting a chat message. |
+| `dws chat group batch-audit-join-validation` | Approve or reject 1–50 pending requests for the same group. | When the agent needs ordered per-request results for a batch. |
 | `dws chat group create` | Create a new internal group chat with a set of initial members. | When the agent needs to spin up a dedicated group for a new project, incident, or discussion thread. |
 | `dws chat group members` | List members of a group chat; can also be used against the current user to enumerate their groups' members. | When the agent needs the roster of a group before mentioning, removing, or auditing members. |
 | `dws chat group members add` | Add one or more users to an existing group chat. | When the agent expands a group to include additional participants. |
@@ -162,8 +160,9 @@ _Group chats, conversations, messages, and robot/webhook integrations._
 | `dws chat message send` | Send a message into a group chat or single chat as the authenticated user. | When the agent needs to relay a response to a user or notify a group on behalf of the human operator. |
 | `dws chat message send-by-bot` | Send a group message as a specific robot (bot) the user owns. | When the agent posts automated notifications under a bot identity rather than as the user. |
 | `dws chat message send-by-webhook` | Send a group message via a custom-robot incoming webhook URL. | When the agent needs to post to a group using a webhook without requiring full bot-permission setup. |
-| `dws chat search` | Search group conversations the user belongs to by group name keyword. | When the agent needs to resolve a group name to a conversation ID. |
-| `dws chat search-common` | Find group chats the current user and a specified other user both belong to. | When the agent needs an existing shared channel to contact another user without creating a new group. |
+| `dws chat +messages-resource-folder` | Browse a DingTalk Drive folder by ID or URL. | When the user supplied a folder and needs its contents, optionally recursively. |
+| `dws chat search` | Search group conversations the user belongs to by group name keyword; optional `--group-type INTERNAL/EXTERNAL/NORMAL` filter. | When the agent needs to resolve a group name to a conversation ID. |
+| `dws chat search-common` | Find group chats the current user and a specified other user both belong to; optional `--group-type INTERNAL/EXTERNAL/NORMAL` filter. | When the agent needs an existing shared channel to contact another user without creating a new group. |
 | `dws chat thread create-group` | Create a group with Thread mode enabled. | When the agent needs a new topic-circle container rather than an ordinary group chat. |
 | `dws chat thread send` | Publish a new topic. | When the agent needs to create a new top-level discussion. |
 | `dws chat thread list` | List topic root messages and their `openConvThreadId` values. | When the agent needs to browse topic discussions in a conversation. |
@@ -331,15 +330,18 @@ _OA approval workflows: inspect forms, forecast routes, create instances, approv
 
 ## `dws report` — Reports
 
-_DingTalk Report feature: templates, entries, and statistics._
+_DingTalk Report feature: templates, entries, scheduled delivery, and statistics._
 
-**7 commands**
+**10 commands**
 
 | Command | Description | When to use |
 |---|---|---|
 | `dws report create` | Create a new report (DingTalk "Report" entry) based on a report template with filled-in content. | When the agent submits a daily/weekly report on behalf of the user. |
 | `dws report detail` | Retrieve the full details of a specific report entry, including fields and recipients. | When the agent needs to read a report's content for summarization or follow-up. |
+| `dws report entry submit --scheduled-send-time` | Submit an entry for delivery at an ISO-8601 time with a timezone. | When the report should be sent later. |
 | `dws report list` | List reports the current user has received from others. | When the agent digests the user's incoming reports (e.g. team members' weeklies). |
+| `dws report scheduled cancel` | Cancel an unsent scheduled report by ID. | When the agent has confirmed cancellation of a specific pending report. |
+| `dws report scheduled list` | List the authenticated user's unsent scheduled reports. | When the agent needs to verify a schedule or find the ID for cancellation. |
 | `dws report sent` | List reports the current user has created and sent out. | When the agent reviews the user's own reporting history. |
 | `dws report stats` | Retrieve aggregated statistics for a report entry by ID (views, likes, comments, etc.). | When the agent measures engagement or reach of a report the user sent. |
 | `dws report template detail` | Retrieve the detailed schema of a report template by name, including required fields. | When the agent needs to know a template's field structure before calling `report create`. |
