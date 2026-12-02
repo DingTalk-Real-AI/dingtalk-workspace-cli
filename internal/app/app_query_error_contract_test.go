@@ -40,6 +40,8 @@ func TestCrossPlatformCoverageAppReadonlyProfileUsesRunnerConfigDir(t *testing.T
 			for _, dry := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/dry=%t", mode, strings.Join(path, "-"), dry), func(t *testing.T) {
 					home, custom, envDir := t.TempDir(), t.TempDir(), t.TempDir()
+					// ExecuteC bypasses CLI teardown. Close the log before removing the config directories.
+					t.Cleanup(CloseFileLogger)
 					t.Setenv("HOME", home)
 					t.Setenv("USERPROFILE", home)
 					t.Setenv("DWS_CONFIG_DIR", "")
