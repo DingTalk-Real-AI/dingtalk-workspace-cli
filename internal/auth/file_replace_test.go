@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/security"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
@@ -32,6 +33,7 @@ func authFileWritersForTest() []authFileWriterCase {
 }
 
 func TestCrossPlatformCoverageAuthFileWritersRetryWithoutRemovingOldFile(t *testing.T) {
+	security.SwapPBKDF2IterationsForTest(t, 1000)
 	for _, writer := range authFileWritersForTest() {
 		t.Run(writer.name, func(t *testing.T) {
 			dir := t.TempDir()

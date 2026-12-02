@@ -14,10 +14,10 @@ ROOT="${DWS_COVERAGE_ROOT:-$TOOLS_ROOT}"
 
 app_partitions_for_shard() {
 	case "$1" in
-		app) printf '%s\n' 'c-p-r a-b c-other s-z-example-fuzz' ;;
+		app) printf '%s\n' 'c-a-l c-s-z c-p-r a-b c-other s-z-example-fuzz' ;;
 		generators) printf '%s\n' 'd-r c-m-o' ;;
-		helpers) printf '%s\n' 'c-a-l schema' ;;
-		cli) printf '%s\n' 'c-s-z' ;;
+		helpers) printf '%s\n' 'schema' ;;
+		cli) printf '%s\n' '' ;;
 		remaining) printf '%s\n' '' ;;
 		*)
 			printf 'unknown coverage shard: %s\n' "$1" >&2

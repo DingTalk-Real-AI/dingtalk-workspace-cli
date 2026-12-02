@@ -79,6 +79,7 @@ func TestCrossPlatformCoverageExchangeValidationBeforePersistence(t *testing.T) 
 }
 
 func TestCrossPlatformCoverageExchangeFailedDiscoveryAndSecretPairing(t *testing.T) {
+	testseam.Swap(t, &oauthRetryAfter, immediateAfter)
 	t.Run("no concrete application", func(t *testing.T) {
 		dir := externalExchangeTestConfig(t)
 		if _, _, _, err := resolveExternalExchangeClient(context.Background(), dir, "", "secret"); err == nil {

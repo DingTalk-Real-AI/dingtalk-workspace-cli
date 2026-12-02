@@ -31,7 +31,7 @@ func TestCrossPlatformCoverageRolloutShortcutInputGuardsBeforeWrite(t *testing.T
 		},
 		{
 			name: "suggested sequence rejects duplicate identities",
-			args: []string{"--command", "block_replace", "--block-id", "old", "--doc-format", "jsonml", "--content", `[["p",{"uuid":"same"},["span",{},"one"]],["p",{"uuid":"same"},["span",{},"two"]]]`, "--suggestion"},
+			args: []string{"--command", "block_replace", "--block-id", "old", "--doc-format", "jsonml", "--content", `[["p",{"uuid":"same"},["span",{"data-type":"text"},"one"]],["p",{"uuid":"same"},["span",{"data-type":"text"},"two"]]]`, "--suggestion"},
 			want: []string{"UUID", "same"},
 		},
 	} {
@@ -72,13 +72,13 @@ func TestCrossPlatformCoverageRolloutShortcutSuggestionSingleJSONMLReceipt(t *te
 			caller := &docCoverageCaller{responses: map[string][]map[string]any{
 				tc.tool: {{"newBlockIds": []any{"actual-server-id"}, "marker": "pending-receipt"}},
 			}}
-			args := append([]string{"--node", "n", "--command", tc.command, "--doc-format", "jsonml", "--content", `["p",{"uuid":"input-id"},["span",{},"proposed"]]`, "--suggestion", "--yes"}, tc.target...)
+			args := append([]string{"--node", "n", "--command", tc.command, "--doc-format", "jsonml", "--content", `["p",{"uuid":"input-id"},["span",{"data-type":"text"},"proposed"]]`, "--suggestion", "--yes"}, tc.target...)
 			envelope := runDocCoverageEnvelope(t, Update, caller, args...)
 			if caller.calls != 1 || caller.history[0].tool != tc.tool {
 				t.Fatalf("suggestion must issue one write without readback: %#v", caller.history)
 			}
 			params := caller.history[0].params
-			if params["nodeId"] != "n" || params["suggestion"] != true || params["format"] != "jsonml" || params["jsonml"] != `[["p",{"uuid":"input-id"},["span",{},"proposed"]]]` || params["element"] != nil {
+			if params["nodeId"] != "n" || params["suggestion"] != true || params["format"] != "jsonml" || params["jsonml"] != `[["p",{"uuid":"input-id"},["span",{"data-type":"text"},"proposed"]]]` || params["element"] != nil {
 				t.Fatalf("single-node sequence payload drifted: %#v", params)
 			}
 			if tc.where == "after" {

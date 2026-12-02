@@ -16,6 +16,7 @@ import (
 )
 
 func TestMockMCPSmoke_MailBatchCancellationPreservesSignalExit(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), mockMCPCLIExecutionTimeout)
 	defer cancel()
 	ready := make(chan struct{})
