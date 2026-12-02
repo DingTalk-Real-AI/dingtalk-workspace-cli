@@ -14,6 +14,7 @@
 package chat
 
 import (
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"strconv"
@@ -23,6 +24,8 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
@@ -85,6 +88,7 @@ var ChatSearch = shortcut.Shortcut{
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部群搜索分页；--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 		{Name: "exclude-muted", Type: shortcut.FlagBool, Desc: "排除已设置免打扰的群聊"},
+		{Name: "group-type", Type: shortcut.FlagString, Desc: "按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；大小写与首尾空白自动归一化；不传保持原范围"},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintAtLeastOne, Flags: []string{"query", "keyword"}},
@@ -96,6 +100,7 @@ var ChatSearch = shortcut.Shortcut{
 	Tips: []string{
 		`dws chat +chat-search --query "项目冲刺"`,
 		`dws chat +chat-search --query "项目" --page-size 100 --page-all --page-limit 20`,
+		`dws chat +chat-search --query "项目" --group-type INTERNAL`,
 	},
 	Validate: validateChatSearch,
 	Execute:  executeChatSearch,
@@ -124,7 +129,30 @@ func validateChatSearch(rt *shortcut.RuntimeContext) error {
 			return apperrors.NewValidation("--page-limit 必须在 1-500 之间")
 		}
 	}
+	if _, err := chatSearchGroupType(rt); err != nil {
+		return err
+	}
 	return nil
+}
+
+// chatSearchGroupType normalizes the optional --group-type filter. The value
+// is case/whitespace normalized; an explicitly empty or unknown value is a
+// validation error. An absent flag returns "" and must not send groupType,
+// keeping the legacy unfiltered behavior.
+func chatSearchGroupType(rt *shortcut.RuntimeContext) (string, error) {
+	if !rt.Changed("group-type") {
+		return "", nil
+	}
+	value := strings.ToUpper(strings.TrimSpace(rt.Str("group-type")))
+	if value == "" {
+		return "", apperrors.NewValidation("--group-type 显式为空；不传该参数保持原范围，或指定 INTERNAL/EXTERNAL/NORMAL")
+	}
+	switch value {
+	case "INTERNAL", "EXTERNAL", "NORMAL":
+		return value, nil
+	default:
+		return "", apperrors.NewValidation("--group-type 仅支持 INTERNAL、EXTERNAL、NORMAL")
+	}
 }
 
 func chatSearchPageSize(rt *shortcut.RuntimeContext) int {
@@ -149,7 +177,7 @@ func chatSearchStartCursor(rt *shortcut.RuntimeContext) string {
 	return "0"
 }
 
-func chatSearchRequestParams(query string, pageSize int, cursor string, excludeMuted bool) map[string]any {
+func chatSearchRequestParams(query string, pageSize int, cursor string, excludeMuted bool, groupType string) map[string]any {
 	params := map[string]any{
 		"keyword": query,
 		"limit":   pageSize,
@@ -158,11 +186,15 @@ func chatSearchRequestParams(query string, pageSize int, cursor string, excludeM
 	if excludeMuted {
 		params["excludeMuted"] = true
 	}
+	if groupType != "" {
+		params["groupType"] = groupType
+	}
 	return params
 }
 
 func executeChatSearch(rt *shortcut.RuntimeContext) error {
 	query := strings.TrimSpace(rt.StrFirst("query", "keyword"))
+	groupType, _ := chatSearchGroupType(rt)
 	pageSize := chatSearchPageSize(rt)
 	requestPageSize := pageSize
 	pageLimit := 1
@@ -171,7 +203,7 @@ func executeChatSearch(rt *shortcut.RuntimeContext) error {
 	}
 	cursor := chatSearchStartCursor(rt)
 	if rt.DryRun() {
-		return rt.CallMCP("search_groups", chatSearchRequestParams(query, pageSize, cursor, rt.Bool("exclude-muted")))
+		return rt.CallMCP("search_groups", chatSearchRequestParams(query, pageSize, cursor, rt.Bool("exclude-muted"), groupType))
 	}
 	initialCursor := cursor
 	seenCursors := map[string]bool{cursor: true}
@@ -196,7 +228,7 @@ func executeChatSearch(rt *shortcut.RuntimeContext) error {
 				break
 			}
 		}
-		params := chatSearchRequestParams(query, requestPageSize, cursor, rt.Bool("exclude-muted"))
+		params := chatSearchRequestParams(query, requestPageSize, cursor, rt.Bool("exclude-muted"), groupType)
 		data, err := rt.CallMCPData("im", "search_groups", params)
 		if err != nil {
 			if pagesFetched == 0 {
@@ -350,8 +382,15 @@ func executeChatSearch(rt *shortcut.RuntimeContext) error {
 	if completionEvidence != "" {
 		payload["completionEvidence"] = completionEvidence
 	}
-	if rt.Bool("exclude-muted") {
-		payload["filter"] = map[string]any{"excludeMuted": true}
+	if rt.Bool("exclude-muted") || groupType != "" {
+		filter := map[string]any{}
+		if rt.Bool("exclude-muted") {
+			filter["excludeMuted"] = true
+		}
+		if groupType != "" {
+			filter["groupType"] = groupType
+		}
+		payload["filter"] = filter
 	}
 	if err := rt.Output(payload); err != nil {
 		return err
@@ -1005,6 +1044,7 @@ func readAllChatListAll(rt *shortcut.RuntimeContext, baseParams map[string]any) 
 	stopReason := "source_complete"
 	truncatedByPageLimit := false
 	truncatedByResultLimit := false
+	paginationKnown := true
 	var nextCursor any
 
 	for pagesFetched < pageLimit {
@@ -1062,6 +1102,7 @@ func readAllChatListAll(rt *shortcut.RuntimeContext, baseParams map[string]any) 
 				"page": pagesFetched, "stage": "pagination",
 				"error": "已加入群列表下层未返回可靠的 hasMore，无法证明结果完整",
 			})
+			paginationKnown = false
 			stopReason = "pagination_error"
 			break
 		}
@@ -1108,7 +1149,7 @@ func readAllChatListAll(rt *shortcut.RuntimeContext, baseParams map[string]any) 
 
 	payload := map[string]any{
 		"count": len(allGroups), "groups": allGroups,
-		"pagesFetched": pagesFetched, "paginationKnown": true,
+		"pagesFetched": pagesFetched, "paginationKnown": paginationKnown,
 		"complete": complete && len(failures) == 0, "hasMore": hasMore,
 		"stopReason": stopReason, "truncatedByPageLimit": truncatedByPageLimit,
 		"truncatedByResultLimit": truncatedByResultLimit,
@@ -1276,7 +1317,7 @@ var ChatAuditJoin = shortcut.Shortcut{
 		{Name: "record-id", Type: shortcut.FlagInt, Desc: "申请记录 ID", Required: true},
 		{Name: "applicant", Type: shortcut.FlagString, Desc: "申请人 userId", Required: true},
 		{Name: "inviter", Type: shortcut.FlagString, Desc: "邀请人 userId", Required: true},
-		{Name: "status", Type: shortcut.FlagString, Desc: "审批动作", Required: true, Enum: []string{"AuditApprove", "AuditDelete", "AuditIgnore", "AuditRefuse", "AuditBlock"}},
+		{Name: "status", Type: shortcut.FlagString, Desc: "审批动作: AuditApprove(通过) / AuditDelete(删除) / AuditIgnore(忽略) / AuditRefuse(拒绝) / AuditBlock(拒绝且拉黑)", Required: true, Enum: []string{"AuditApprove", "AuditDelete", "AuditIgnore", "AuditRefuse", "AuditBlock"}},
 		{Name: "description", Type: shortcut.FlagString, Desc: "审批说明"},
 	},
 	Tips: []string{`dws chat +chat-audit-join --group <openConversationId> --record-id 123 --applicant <userId> --inviter <userId> --status AuditApprove`},
@@ -1292,6 +1333,77 @@ var ChatAuditJoin = shortcut.Shortcut{
 			params["auditDescription"] = rt.Str("description")
 		}
 		return rt.CallMCP("audit_join_group", params)
+	},
+}
+
+// ChatBatchAuditJoin batch-audits join-validation records of one group
+// (batch_audit_join_group, im). 解析与输出映射复用 helpers 的批量审批共享实现，
+// 与 chat group batch-audit-join-validation 保持同一校验口径。
+var ChatBatchAuditJoin = shortcut.Shortcut{
+	Service:       "chat",
+	Command:       "+chat-batch-audit-join",
+	Product:       "im",
+	Description:   "批量审批入群验证（同一群 1-50 条，通过/拒绝）",
+	Intent:        "当同一群有多条入群申请需要一次批量审批时使用；会实际执行通过/拒绝动作，需传群 openConversationId 和 items（JSON 数组 1-50 条，含 applyRecordId、status，身份字段同批统一）。部分失败时成功项仍生效，未确认终态的申请需先回查。",
+	Risk:          shortcut.RiskWrite,
+	OutputRollout: output.RolloutUnifiedActive,
+	Contract: corecmd.ContractDecl{
+		Identity: contract.ToolIdentitySpec{
+			ProductID:      "chat",
+			Name:           "shortcut_chat_batch_audit_join",
+			CanonicalPath:  "chat.shortcut_chat_batch_audit_join",
+			CLIPath:        "chat +chat-batch-audit-join",
+			PrimaryCLIPath: "chat +chat-batch-audit-join",
+		},
+		Description: "批量审批入群验证（同一群 1-50 条，通过/拒绝）",
+		Interface: &contract.InterfaceSpec{
+			Mode:         "composite",
+			Availability: "available",
+			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
+		},
+		Selection: contract.SelectionSpec{
+			AgentSummary: "批量审批同一群的入群申请（通过/拒绝）",
+			UseWhen:      []string{"同一群有多条待审批的入群申请，需要一次通过或拒绝多条时；服务端按输入顺序逐项执行并返回逐项结果"},
+			AvoidWhen:    []string{"单条审批使用 chat +chat-audit-join；查看待审批列表先用 chat +chat-list-join-requests"},
+			Examples: []string{
+				`dws chat +chat-batch-audit-join --group <openConversationId> --items '[{"applyRecordId":123,"status":"AuditApprove","applicantUserId":"1001","inviterUserId":"2002"}]'`,
+				`dws chat +chat-batch-audit-join --group <openConversationId> --items '[{"applyRecordId":123,"status":"AuditRefuse","applicantOpenDingTalkId":"D-a","inviterOpenDingTalkId":"D-b"}]'`,
+			},
+		},
+		Result: &contract.ResultSpec{
+			Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomePartialFailure, contract.ResultOutcomeFailure},
+			DataSchema: json.RawMessage(`{"type":"object","description":"批量审批汇总与逐项有序结果；outcome=success 表示全部 success/already_handled，partial_failure 表示部分完成（三通道明细在 data），failure 表示全部失败或请求级失败","properties":{"batchStatus":{"type":"string","enum":["success","partial_failure","failure"],"description":"服务端整批结论"},"totalCount":{"type":"integer","description":"输入 items 数量"},"succeededCount":{"type":"integer","description":"已生效行数（success/already_handled）"},"failedCount":{"type":"integer","description":"确认未完成行数"},"unknownCount":{"type":"integer","description":"已发起未确认行数"},"results":{"type":"array","description":"服务端逐项有序结果透传","items":{"type":"object","additionalProperties":true}},"succeeded":{"type":"array","description":"已生效行（含 index、applyRecordId 十进制文本 id、status、handledStatus）","items":{"type":"object","additionalProperties":true}},"failed":{"type":"array","description":"确认未完成行，error.upstream_code 为下游错误码","items":{"type":"object","additionalProperties":true}},"unknown":{"type":"array","description":"已发起未确认行，禁止盲目重试","items":{"type":"object","additionalProperties":true}}},"additionalProperties":true}`),
+		},
+	},
+	Flags: []shortcut.Flag{
+		{Name: "group", Type: shortcut.FlagString, Desc: "群 openConversationId", Required: true, Aliases: []string{"conversation-id"}},
+		{Name: "items", Type: shortcut.FlagString, Desc: "JSON array（1-50 项）或 @相对文件；每项含 applyRecordId（int64 正整数，去重）、status（AuditApprove/AuditRefuse）、可选 auditDescription；身份字段二选一且同批统一：applicantUserId+inviterUserId 或 applicantOpenDingTalkId+inviterOpenDingTalkId", Required: true},
+	},
+	Tips: []string{
+		`dws chat +chat-batch-audit-join --group <openConversationId> --items '[{"applyRecordId":123,"status":"AuditApprove","applicantUserId":"1001","inviterUserId":"2002"}]'`,
+		`dws chat +chat-batch-audit-join --group <openConversationId> --items @batch-items.json`,
+	},
+	Execute: func(rt *shortcut.RuntimeContext) error {
+		openCid := rt.StrFirst("group", "conversation-id")
+		items, err := helpers.ParseBatchAuditJoinItems(rt.Str("items"))
+		if err != nil {
+			return err
+		}
+		params := map[string]any{"openConversationId": openCid, "items": items}
+		if rt.DryRun() {
+			actions := make([]map[string]any, 0, len(items))
+			for _, item := range items {
+				actions = append(actions, map[string]any{
+					"applyRecordId": item["applyRecordId"],
+					"status":        item["status"],
+				})
+			}
+			return rt.Output(map[string]any{
+				"total": len(items), "executed": false, "tool": "im/batch_audit_join_group",
+				"arguments": params, "actions": actions,
+			})
+		}
+		return helpers.StoreBatchAuditJoinResult(rt.Command().Context(), params)
 	},
 }
 
@@ -2332,6 +2444,7 @@ func init() {
 		ChatListAll,
 		ChatListJoinRequests,
 		ChatAuditJoin,
+		ChatBatchAuditJoin,
 		ChatGetByID,
 		ChatAddBot,
 		ChatBots,

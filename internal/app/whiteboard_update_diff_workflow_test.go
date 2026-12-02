@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestCrossPlatformCoverageWhiteboardUpdateDiffWorkflowDelivery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaWhiteboardUpdateDiffWorkflowDelivery(t *testing.T) {
 	root := NewRootCommand()
 	leaf, _, err := root.Find([]string{"whiteboard", "+update"})
 	if err != nil {

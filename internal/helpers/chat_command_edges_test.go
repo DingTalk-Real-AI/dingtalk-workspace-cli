@@ -603,6 +603,43 @@ func TestCrossPlatformCoverageChatCreateAndMessageSendEdges(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageChatNativeSendGroupRoles(t *testing.T) {
+	previousDeps, previousArgs := deps, os.Args
+	os.Args = []string{"dws", "chat"}
+	t.Cleanup(func() { deps, os.Args = previousDeps, previousArgs })
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		roles   []string
+		wantErr string
+	}{
+		{name: "group role arrays", args: []string{"--conversation-id=cid", "--content=<@roleA> <@roleB>", "--at-open-group-role-ids=roleA, roleB,roleA"}, roles: []string{"roleA", "roleB"}},
+		{name: "omitted flag", args: []string{"--conversation-id=cid", "--content=hi"}},
+		{name: "direct message", args: []string{"--open-dingtalk-id=" + helperCurrentDOpenID, "--content=<@roleA>", "--at-open-group-role-ids=roleA"}, wantErr: "仅支持群聊"},
+		{name: "image", args: []string{"--conversation-id=cid", "--msg-type=image", "--media-id=media", "--at-open-group-role-ids=roleA"}, wantErr: "仅支持群聊"},
+		{name: "mismatched placeholder", args: []string{"--conversation-id=cid", "--content=hi", "--at-open-group-role-ids=roleA"}, wantErr: "缺少群身份占位符"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &scriptedToolCaller{}
+			err := runChatCoverageCommand(t, caller, append([]string{"message", "send"}, tc.args...)...)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || caller.calls != 0 {
+					t.Fatalf("expected %q before any call, got error=%v calls=%d", tc.wantErr, err, caller.calls)
+				}
+				return
+			}
+			if err != nil || caller.calls != 1 || caller.tool != "send_personal_message" {
+				t.Fatalf("expected one send_personal_message call, got error=%v calls=%d tool=%s", err, caller.calls, caller.tool)
+			}
+			got, present := caller.args["atOpenGroupRoleIds"]
+			if present != (tc.roles != nil) || (present && !reflect.DeepEqual(got, tc.roles)) {
+				t.Fatalf("atOpenGroupRoleIds = %#v (present=%t), want %v", got, present, tc.roles)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageChatNativeSendCardMentions(t *testing.T) {
 	previousDeps, previousArgs := deps, os.Args
 	os.Args = []string{"dws", "chat"}
@@ -732,6 +769,144 @@ func TestCrossPlatformCoverageChatNativeSendCardA2UIEngine(t *testing.T) {
 		err := runChatCoverageCommand(t, caller, "message", "send-a2ui-card", "--conversation-id=cid", "--content=[\"message\"]", "--summary=  ")
 		if err == nil || !strings.Contains(err.Error(), "--summary must not be blank") || caller.calls != 0 {
 			t.Fatalf("error = %v, calls = %d", err, caller.calls)
+		}
+	})
+
+	t.Run("group send without reply flag omits replyTo", func(t *testing.T) {
+		caller := &scriptedToolCaller{}
+		err := runChatCoverageCommand(t, caller, "message", "send-a2ui-card", "--conversation-id=cid", "--content=[\"message\"]")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := caller.args["replyTo"]; ok {
+			t.Fatalf("replyTo present without flag: %#v", caller.args)
+		}
+	})
+
+	t.Run("reply flag passes nested replyTo in group", func(t *testing.T) {
+		caller := &scriptedToolCaller{}
+		err := runChatCoverageCommand(t, caller,
+			"message", "send-a2ui-card",
+			"--conversation-id=cid",
+			"--content=[\"message\"]",
+			"--reference-open-message-id=omsg123",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if caller.calls != 1 || caller.server != "im" || caller.tool != "create_and_send_a2ui_card" {
+			t.Fatalf("call = count:%d server:%q tool:%q", caller.calls, caller.server, caller.tool)
+		}
+		if !reflect.DeepEqual(caller.args["replyTo"], map[string]any{"referenceOpenMessageId": "omsg123"}) {
+			t.Fatalf("replyTo = %#v", caller.args["replyTo"])
+		}
+	})
+
+	t.Run("reply flag passes nested replyTo in direct message", func(t *testing.T) {
+		caller := &scriptedToolCaller{}
+		err := runChatCoverageCommand(t, caller,
+			"message", "send-a2ui-card",
+			"--open-dingtalk-id=DAAAAAAAAAAAiE",
+			"--content=[\"message\"]",
+			"--reference-open-message-id=omsg123",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if caller.args["receiverOpenDingTalkId"] != "DAAAAAAAAAAAiE" {
+			t.Fatalf("receiverOpenDingTalkId = %#v", caller.args["receiverOpenDingTalkId"])
+		}
+		if !reflect.DeepEqual(caller.args["replyTo"], map[string]any{"referenceOpenMessageId": "omsg123"}) {
+			t.Fatalf("replyTo = %#v", caller.args["replyTo"])
+		}
+	})
+
+	for _, target := range []struct {
+		name string
+		flag string
+	}{
+		{"group", "--conversation-id=cid"},
+		// A userId requires resolution, so invalid input must also prevent that call.
+		{"direct user", "--open-dingtalk-id=user123"},
+	} {
+		for _, reference := range []struct {
+			name  string
+			value string
+		}{
+			{"empty", ""},
+			{"spaces", "  "},
+			{"whitespace", "\t\r\n"},
+		} {
+			t.Run(target.name+" rejects "+reference.name+" reference before any call", func(t *testing.T) {
+				caller := &scriptedToolCaller{}
+				err := runChatCoverageCommand(t, caller,
+					"message", "send-a2ui-card", target.flag,
+					"--content=[\"message\"]",
+					"--reference-open-message-id="+reference.value,
+				)
+				if err == nil || !strings.Contains(err.Error(), "--reference-open-message-id must not be blank") {
+					t.Fatalf("error = %v", err)
+				}
+				if code := apperrors.ExitCode(err); code != apperrors.ExitCodeValidation {
+					t.Fatalf("exit code = %d, want %d; error = %v", code, apperrors.ExitCodeValidation, err)
+				}
+				if caller.calls != 0 {
+					t.Fatalf("invalid reference made %d calls", caller.calls)
+				}
+			})
+		}
+	}
+
+	for _, target := range []struct {
+		name string
+		flag string
+	}{
+		{"group", "--conversation-id=cid"},
+		{"direct", "--open-dingtalk-id=DAAAAAAAAAAAiE"},
+	} {
+		t.Run(target.name+" trims reference message id", func(t *testing.T) {
+			caller := &scriptedToolCaller{}
+			err := runChatCoverageCommand(t, caller,
+				"message", "send-a2ui-card", target.flag,
+				"--content=[\"message\"]",
+				"--reference-open-message-id= \tomsg123\r\n",
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if caller.calls != 1 || caller.tool != "create_and_send_a2ui_card" ||
+				!reflect.DeepEqual(caller.args["replyTo"], map[string]any{"referenceOpenMessageId": "omsg123"}) {
+				t.Fatalf("calls = %d, tool = %q, replyTo = %#v", caller.calls, caller.tool, caller.args["replyTo"])
+			}
+		})
+	}
+
+	t.Run("reply flag combines with extension support-forward and annotations", func(t *testing.T) {
+		caller := &scriptedToolCaller{}
+		err := runChatCoverageCommand(t, caller,
+			"message", "send-a2ui-card",
+			"--conversation-id=cid",
+			"--content=[\"message\"]",
+			"--reference-open-message-id=omsg123",
+			"--support-forward",
+			"--extension={\"hide_avatar\":\"true\"}",
+			"--summary=等待你确认操作",
+			"--a2ui-annotations=[{\"component\":\"x\"}]",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if caller.args["supportForward"] != true || caller.args["summary"] != "等待你确认操作" {
+			t.Fatalf("supportForward = %#v, summary = %#v", caller.args["supportForward"], caller.args["summary"])
+		}
+		if !reflect.DeepEqual(caller.args["replyTo"], map[string]any{"referenceOpenMessageId": "omsg123"}) {
+			t.Fatalf("replyTo = %#v", caller.args["replyTo"])
+		}
+		if _, ok := caller.args["a2uiAnnotations"]; !ok {
+			t.Fatalf("a2uiAnnotations missing: %#v", caller.args)
+		}
+		if !reflect.DeepEqual(caller.args["extension"], map[string]string{"hide_avatar": "true"}) {
+			t.Fatalf("extension = %#v", caller.args["extension"])
 		}
 	})
 
@@ -1160,7 +1335,7 @@ func TestCrossPlatformCoverageA2UILegacyMentionsAndSummary(t *testing.T) {
 			if err := runChatCoverageCommand(t, caller, "message", "send-a2ui-card", target, "--content="+fmt.Sprintf("[%q]", message)); err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(caller.args["a2uiMessages"], []string{message}) || caller.args["summary"] != "互动卡片" || caller.args["supportForward"] != false || caller.args["atAll"] != nil {
+			if !reflect.DeepEqual(caller.args["a2uiMessages"], []string{message}) || caller.args["summary"] != "互动卡片" || caller.args["supportForward"] != true || caller.args["atAll"] != nil {
 				t.Fatalf("legacy body changed: %#v", caller.args)
 			}
 		})

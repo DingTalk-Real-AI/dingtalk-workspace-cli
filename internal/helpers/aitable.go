@@ -2548,7 +2548,7 @@ exists=false 时不要猜测 nodeId，可调用 record primary-doc-create 创建
 		Use:   "list",
 		Short: "获取 AI 表格列表",
 		Long: `列出当前用户可访问的 AI 表格 Base。默认返回最近访问结果，支持分页游标续取。返回 baseId 与 baseName，后续可直接用于 base get。
-AI 表格访问地址可按 baseId 拼接为：https://alidocs.dingtalk.com/i/nodes/{baseId}
+` + AitableBaseListFallbackGuidance + `
 
 注意: base list 仅返回最近访问过的 Base，不是全部 Base。
 空 bases 不表示遍历结束；只要 nextCursor 非空（hasMore=true）就应继续翻页。returnedCount 仅统计当前页；不会从 summary 推测已过滤数量。
@@ -2577,10 +2577,10 @@ AI 表格访问地址可按 baseId 拼接为：https://alidocs.dingtalk.com/i/no
 				CLIPath:        "aitable base list",
 				PrimaryCLIPath: "aitable base list",
 			},
-			Description: "列出最近访问的 AI 表格 Base。",
+			Description: "列出最近访问的 AI 表格 Base。" + AitableBaseListFallbackGuidance,
 			Interface:   aitableMCPInterface("list_bases"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "列出最近访问的 AI 表格 Base。",
+				AgentSummary: "列出最近访问的 AI 表格 Base。" + AitableBaseListFallbackGuidance,
 				UseWhen:      []string{"只需浏览最近打开过的 Base 时"},
 				AvoidWhen:    []string{"按名称查找优先 base search；详情用 base get"},
 				Examples:     []string{"dws aitable base list"},
@@ -2592,7 +2592,7 @@ AI 表格访问地址可按 baseId 拼接为：https://alidocs.dingtalk.com/i/no
 		Use:   "search",
 		Short: "搜索 AI 表格",
 		Long: `按名称关键词搜索 AI 表格 Base。返回 baseId/baseName，结果按相关性排序。返回的 baseId 可直接用于 base get 等后续工具。
-AI 表格访问地址可按 baseId 拼接为：https://alidocs.dingtalk.com/i/nodes/{baseId}
+` + AitableBaseListFallbackGuidance + `
 不传关键词时返回最近访问的 Base 列表。`,
 		Example: `  dws aitable base search --query "项目管理"
   dws aitable base search`,
@@ -2624,10 +2624,10 @@ AI 表格访问地址可按 baseId 拼接为：https://alidocs.dingtalk.com/i/no
 				CLIPath:        "aitable base search",
 				PrimaryCLIPath: "aitable base search",
 			},
-			Description: "按名称搜索 AI 表格 Base（优先于仅最近访问的 list）。",
+			Description: "按名称搜索 AI 表格 Base（优先于仅最近访问的 list）。" + AitableBaseListFallbackGuidance,
 			Interface:   aitableMCPInterface("search_bases"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "按名称搜索 AI 表格 Base（优先于仅最近访问的 list）。",
+				AgentSummary: "按名称搜索 AI 表格 Base（优先于仅最近访问的 list）。" + AitableBaseListFallbackGuidance,
 				UseWhen:      []string{"用户要找某个 AI 表格/多维表，按名称检索时优先使用"},
 				AvoidWhen:    []string{"只要最近访问列表用 base list；已知 baseId 取详情用 base get；电子表格 axls 用 sheet"},
 				Examples:     []string{"dws aitable base search --query \"项目\""},
@@ -4058,12 +4058,12 @@ records 为待创建的记录列表 JSON 数组，单次最多 100 条。
   url → {"text":"显示文字","link":"https://..."}；也兼容直接传 URL 字符串
   richText → {"markdown":"**加粗**\n普通文字\n"}
   telephone/email/barcode/idCard → 字符串
-  attachment → 本地文件用 dws aitable +attachment-put 上传并写入已有记录；也可传 [{"fileToken":"ft_xxx"}] 或 [{"url":"https://..."}]；URL 转存异步执行，需回读确认附件可用
+  attachment → 见下方附件引用协议
   unidirectionalLink/bidirectionalLink → {"linkedRecordIds":["recXXX","recYYY"]}
   creator/lastModifier/createdTime/lastModifiedTime → 系统自动回填，不建议手动写入
 
 Windows 用户注意：如果 --records JSON 很长（超过命令行长度限制），请使用 --records-file 参数指定一个 JSON 文件路径，
-CLI 会自动从文件中读取内容作为 --records 的值。这样可以避免 shell 引号转义和命令行截断问题。`,
+CLI 会自动从文件中读取内容作为 --records 的值。这样可以避免 shell 引号转义和命令行截断问题。` + "\n\n" + aitableprotocol.AttachmentReferenceHelp,
 		Example: `  dws aitable record create --base-id BASE_ID --table-id TABLE_ID --records '[{"cells":{"fldTextId":"文本内容","fldNumId":123}}]'
   dws aitable record create --base-id BASE_ID --table-id TABLE_ID --records-file ./data/records.json
   # 查询 baseId: dws aitable base list
@@ -4230,7 +4230,10 @@ records 的 cells 写入格式与 record create 相同，无需手动写入 hier
 records 为待更新的记录内容列表 JSON 数组，单次最多 100 条。
 每条记录必须包含 recordId 和 cells 字段。cells 的写入格式与 record create 相同（详见 record create --help）。
 
-Windows 用户注意：如果 --records JSON 很长，请使用 --records-file 参数指定一个 JSON 文件路径。`,
+cells key 支持 fieldId 或当前表内精确匹配的唯一字段名；fieldId 是推荐写法，不是 cells 唯一合法的字段寻址方式。
+独立回读只证明当前值，不证明首次操作的历史归因。清空期望为空列表，字段类型与空值契约成立且独立回读确认为空时，当前值可 verified；原 unknown/unconfirmed 回执保留，不为刷新 verified 而再次写入。
+
+Windows 用户注意：如果 --records JSON 很长，请使用 --records-file 参数指定一个 JSON 文件路径。` + "\n\n" + aitableprotocol.RecordWriteInputHelp + "\n\n" + aitableprotocol.AtomicRecordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.AttachmentReferenceHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
 		Example: `  dws aitable record update --base-id BASE_ID --table-id TABLE_ID --records '[{"recordId":"recXXX","cells":{"fldStatusId":"已完成"}}]'
   dws aitable record update --base-id BASE_ID --table-id TABLE_ID --records-file ./data/updates.json
   # 查询 baseId: dws aitable base list
@@ -4358,6 +4361,7 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 
 单次最多 100 条；超出请拆分多次调用。
 cells 写入格式与 record update / record create 相同（详见 record create --help）。
+附件清空优先使用 []。上游链路可能丢弃显式 null，不要依赖 null 清空；未传入的字段保持原值。
 只读字段（formula / filterUp / lookup / 系统字段）不能写入。
 
 CLI 行为：客户端把 --record-ids 拆开后构造 [{recordId, cells}, ...] 调用 update_records；
@@ -4632,7 +4636,9 @@ cells 写入格式见 record create --help（key 支持 fieldId 或当前表内�
 
 返回 data: {createdRecordIds: [...], updatedRecordIds: [...]}，分别按链路汇总。
 
-Windows 用户注意：如果 --records JSON 很长，请使用 --records-file 参数指定一个 JSON 文件路径。`,
+
+
+Windows 用户注意：如果 --records JSON 很长，请使用 --records-file 参数指定一个 JSON 文件路径。` + "\n\n" + aitableprotocol.RecordWriteInputHelp + "\n\n" + aitableprotocol.AtomicRecordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.AttachmentReferenceHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
 		Example: `  # 混合：第 1 条更新（带 recordId），第 2 条创建（不带）
   dws aitable record upsert --base-id BASE_ID --table-id TABLE_ID --records '[
     {"recordId":"rec1","cells":{"fldStatusId":"已完成"}},
@@ -4865,20 +4871,25 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 		Long: `为 attachment 字段文件申请带容量校验的 OSS 直传地址。
 
 该命令只负责准备上传（获取 uploadUrl 和 fileToken），不直接上传文件。
-实际文件需由客户端在 MCP 外通过 PUT 请求上传到返回的 uploadUrl。
+实际文件需由客户端在 MCP 外通过 PUT 请求上传到返回的 uploadUrl，并原样携带返回的 uploadHeaders。
 
 完整流程:
   1. dws aitable attachment upload --base-id <BASE_ID> --file-name photo.png --size 1024
-     → 获取 uploadUrl 和 fileToken
-  2. curl -X PUT "<uploadUrl>" -H "Content-Type: image/png" --data-binary @photo.png
+     → 获取 uploadUrl、uploadHeaders 和 fileToken
+  2. 为 uploadHeaders 的每一项分别传入 -H；以下假设还返回 X-Upload-Signed：
+     curl -X PUT "<uploadUrl>" \
+       -H "Content-Type: <uploadHeaders 中 Content-Type 的原值>" \
+       -H "X-Upload-Signed: <uploadHeaders 中 X-Upload-Signed 的原值>" \
+       --data-binary @photo.png
      → 上传文件到 OSS
   3. dws aitable record create --base-id <BASE_ID> --table-id <TABLE_ID> \
        --records '[{"cells":{"fldAttachId":[{"fileToken":"<fileToken>"}]}}]'
      → 将 fileToken 写入 attachment 字段
 
 注意:
-  上传文件到 uploadUrl 时，PUT 请求必须携带 Content-Type header，
-  且其值必须是该文件的具体 MIME type（如 image/png、application/pdf）。`,
+  PUT 请求必须原样携带返回的 uploadHeaders，其中 Content-Type 是本次签名使用的 MIME type。
+  未返回 X-Upload-Signed 时删除对应 -H 行；返回其他头时继续逐项添加 -H，不只传示例中的两个头。
+  省略 mime-type 时同样使用返回值，不自行猜测或追加 charset。`,
 		Example: `  dws aitable attachment upload --base-id BASE_ID --file-name report.xlsx --size 204800
   dws aitable attachment upload --base-id BASE_ID --file-name photo.png --size 1024 --mime-type image/png
   # 查询 baseId: dws aitable base list`,
@@ -4998,7 +5009,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 		Long: `获取指定数据表（Table）中的视图（View）完整信息，包括列顺序、筛选、排序、分组、条件格式、自定义配置等。
 支持两种模式：
 - 显式选择：传入 --view-ids，按入参顺序返回这些视图；单次最多 10 个。
-- 默认全量：省略 --view-ids，返回当前表下全部视图，顺序与当前表视图目录一致。`,
+- 默认全量：省略 --view-ids，返回当前表下全部视图，顺序与当前表视图目录一致。` + "\n" + aitableprotocol.ConditionalFormatReadHelp,
 		Example: `  dws aitable view get --base-id BASE_ID --table-id TABLE_ID
   dws aitable view get --base-id BASE_ID --table-id TABLE_ID --view-ids view1,view2
   # 查询 baseId: dws aitable base list
@@ -5362,6 +5373,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 		Short: "创建视图",
 		Long: `在指定数据表（Table）下创建一个新视图（View）。
 当前稳定支持的 viewType：Grid、FormDesigner、Gantt、Calendar、Kanban、Gallery。
+按状态等字段分列、以记录卡片管理和流转的看板使用 --view-type Kanban；指标趋势分析使用 dashboard create，已有仪表盘或 App 页面内的看板组件使用 chart create 或 app widget create。
 若未传 --name，则会按视图类型自动生成不重名名称。
 首列字段是每条数据的索引，不支持删除、移动或隐藏。`,
 		Example: `  dws aitable view create --base-id BASE_ID --table-id TABLE_ID --view-type Grid
@@ -5422,14 +5434,17 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 				CLIPath:        "aitable view create",
 				PrimaryCLIPath: "aitable view create",
 			},
-			Description: "创建视图（Grid/Kanban/Gantt/Calendar/Gallery/FormDesigner）。 返回携带目标标识的对象访问链接；实际定位由 Web 页面处理。",
+			Description: viewCreateCmd.Long,
 			Result:      aitableNavigationResultSpec(false),
 			Interface:   aitableMCPInterface("create_view"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "创建视图（Grid/Kanban/Gantt/Calendar/Gallery/FormDesigner）。",
-				UseWhen:      []string{"需要新建某种类型的视图时；创建表单也可用 form create"},
-				AvoidWhen:    []string{"更新视图配置用对应 view update-*；删除用 view delete"},
-				Examples:     []string{"dws aitable view create --base-id <BASE_ID> --table-id <TABLE_ID> --view-type Grid --name \"默认表格\""},
+				AgentSummary: "创建数据表视图；按列管理记录卡片的看板使用 Kanban。",
+				UseWhen:      []string{"需要新建 Grid/Kanban/Gantt/Calendar/Gallery/FormDesigner 视图；按状态等字段分列管理记录卡片时选 Kanban；创建表单也可用 form create"},
+				AvoidWhen:    []string{"指标趋势分析的仪表盘用 dashboard create；已有仪表盘或 App 页面内的 KANBAN_VIEW 组件用 chart create 或 app widget create", "更新视图配置用对应 view update-*；删除用 view delete"},
+				Examples: []string{
+					"dws aitable view create --base-id <BASE_ID> --table-id <TABLE_ID> --view-type Grid --name \"默认表格\"",
+					"dws aitable view create --base-id <BASE_ID> --table-id <TABLE_ID> --view-type Kanban --name \"项目状态看板\"",
+				},
 			},
 			Parameters: []contract.ParamDecl{
 				{Name: "desc", Property: "viewDescription"},
@@ -5563,7 +5578,8 @@ typed flag 与 --json 同时存在时，typed flag 优先。--no-cover 与 --cov
 		Short: "更新视图 timebar 配置（仅 Gantt）",
 		Long: `按属性局部更新 Gantt 视图的 ganttTimebar 配置。
 子字段：startField / endField (date 字段) / displayFieldId / timelineScale (year|quarter|month|weeks) /
-colorConfigs (JSON 数组) / officialHoliday (bool)。`,
+colorConfigs (JSON 数组) / officialHoliday (bool)。
+` + aitableprotocol.GanttColorHelp,
 		Example: `  dws aitable view update timebar --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --start-field fldStart --end-field fldEnd --timeline-scale month
   dws aitable view update timebar --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --json '{"colorConfigs":[]}'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -5616,7 +5632,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。`,
 			},
 			Parameters: []contract.ParamDecl{
 				{Name: "json", Property: "config.ganttTimebar", Required: boolPtr(false)},
-				{Name: "color-configs", Property: "config.ganttTimebar.colorConfigs"},
+				{Name: "color-configs", Property: "config.ganttTimebar.colorConfigs", Description: aitableprotocol.GanttColorHelp},
 				{Name: "display-field-id", Property: "config.ganttTimebar.displayFieldId"},
 				{Name: "end-field", Property: "config.ganttTimebar.endField"},
 				{Name: "official-holiday", Property: "config.ganttTimebar.officialHoliday"},
@@ -6295,28 +6311,20 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 	viewUpdateFillColorRuleCmd := &cobra.Command{
 		Use:   "fill-color-rule",
 		Short: "更新视图数据高亮规则",
-		Long: `全量覆盖指定 Grid 视图的条件填色规则。仅支持 --json 入口，每项规则结构：
-  {type: cell|row|column|preRow, formatFieldId, format: {color}, filters: [{fieldId, symbol, value?}]}
-- color 必须用 FORMAT_COLORS 代号（如 firstLine1..firstLine11），不支持 hex
-- symbol 取 GT/LT/GTE/LTE/EQ/NE/CONTAIN/EXCLUSIVE/EXIST/UN_EXIST/ALL_OF/ANY_OF/NONE_OF/BEFORE/AFTER/NOT_BEFORE/NOT_AFTER/DATE_EQ/FROM_NOW/DATE_BETWEEN
-- 传 --json '[]' 清空当前视图所有填色规则`,
+		Long:  aitableprotocol.ConditionalFormatHelp,
 		Example: `  dws aitable view update fill-color-rule --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --json '[]'
-  dws aitable view update fill-color-rule --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --json '[{"type":"cell","formatFieldId":"fldX","format":{"color":"firstLine5"},"filters":[{"fieldId":"fldX","symbol":"GT","value":100}]}]'`,
+  dws aitable view update fill-color-rule --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --json '[{"type":"cell","formatFieldId":"fldX","format":{"color":"red_light"},"filters":[{"fieldId":"fldX","symbol":"EQ","value":true}]}]'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateRequiredFlags(cmd, "table-id", "view-id"); err != nil {
 				return err
 			}
 			jsonStr, _ := cmd.Flags().GetString("json")
 			if jsonStr == "" {
-				return fmt.Errorf("必须指定 --json 传入 conditionalFormats JSON 数组")
+				return apperrors.NewValidation("必须指定 --json 传入 conditionalFormats JSON 数组")
 			}
-			var parsed any
-			if err := json.Unmarshal([]byte(jsonStr), &parsed); err != nil {
-				return fmt.Errorf("--json 解析失败: %v", err)
-			}
-			arr, ok := parsed.([]any)
-			if !ok {
-				return fmt.Errorf("--json 必须是 JSON 数组，got %T", parsed)
+			arr, err := aitableprotocol.ParseConditionalFormatsJSON(jsonStr)
+			if err != nil {
+				return err
 			}
 			toolArgs, err := commonViewArgs(cmd)
 			if err != nil {
@@ -6863,6 +6871,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 		Short: "列出表单字段",
 		Long: `列出指定表单视图当前可见的字段及其配置。
 返回每个字段的 fieldId、name、type、required、hidden、description。
+条件题仍返回；displayConditionStatus=available 时条件 null 或缺失表示无条件，unknown/unsupported/状态缺失不能证明无条件。
 注意：hidden=true 的字段不会出现在此返回（它们在表单中已隐藏）；如需查看全部字段请用 field get。`,
 		Example: `  dws aitable form field list --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -6901,13 +6910,19 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 		},
 	})
 
-	formFieldUpdateCmd := &cobra.Command{
+	formFieldUpdateExamples := []string{
+		`dws aitable form field update --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --field-id FIELD_ID --display-condition '{"operator":"and","operands":[{"operator":"eq","operands":["SOURCE_FIELD_ID","OPTION_ID"]}]}'`,
+		`dws aitable form field update --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --field-id FIELD_ID --clear-display-condition=true`,
+	}
+	formFieldUpdateCmd := NewLeafCommand(LeafSpec{
 		Use:   "update",
 		Short: "更新表单字段",
-		Long: `更新表单视图中某个字段的必填状态或描述。
---required 或 --field-description 至少传入一项。`,
-		Example: `  dws aitable form field update --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --field-id FIELD_ID --required true
-  dws aitable form field update --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --field-id FIELD_ID --field-description "请填写真实姓名"`,
+		Long: `更新表单字段必填、描述或条件显隐。至少传入一项更新。
+--display-condition 为单层 and/or 根与 eq [本表单单选字段ID,选项ID]，最多20条。
+--clear-display-condition=true 显式清除条件，与设置互斥，保留必填和固定隐藏。
+省略/null/false 不清除；不能用空对象代替清除。写后检查 verificationStatus 与 completedOperations。
+多项更新非原子；未验证时返回 partial_failure，只读核对，禁止自动重放。`,
+		Example: "  " + strings.Join(formFieldUpdateExamples, "\n  "),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateRequiredFlags(cmd, "table-id", "view-id", "field-id"); err != nil {
 				return err
@@ -6922,21 +6937,28 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				"viewId":  mustGetFlag(cmd, "view-id"),
 				"fieldId": mustGetFlag(cmd, "field-id"),
 			}
-			if v, _ := cmd.Flags().GetString("required"); v != "" {
-				required, err := parseBoolFlag(cmd, "required")
-				if err != nil {
-					return err
-				}
-				toolArgs["required"] = required
+			changes, err := AitableFormFieldUpdateParams(cmd)
+			if err != nil {
+				return err
 			}
-			if v, _ := cmd.Flags().GetString("field-description"); v != "" {
-				toolArgs["fieldDescription"] = v
+			for key, value := range changes {
+				toolArgs[key] = value
 			}
-			return callAitableHelperToolContext(cmd.Context(), "update_form_field", toolArgs)
+			return RunAitableFormFieldUpdate(cmd, toolArgs)
 		},
-	}
-	DeclareLeafMetadata(formFieldUpdateCmd, LeafSpec{
-		Safety: aitableSafetyWrite(),
+		OutputRollout: output.RolloutUnifiedActive,
+		Safety:        aitableSafetyWrite(),
+		Constraints:   []LeafConstraint{{Kind: corecmd.Custom, Flags: []string{"required", "field-description", "display-condition", "clear-display-condition"}, Description: AitableFormFieldUpdateConstraint}},
+		Flags: []LeafFlag{
+			{Name: "base-id", Kind: LeafString, Usage: "所属 Base ID (必填)"},
+			{Name: "table-id", Kind: LeafString, Usage: "所属 Table ID (必填)"},
+			{Name: "view-id", Kind: LeafString, Usage: "目标表单视图 ID (必填)"},
+			{Name: "field-id", Kind: LeafString, Usage: "目标字段 ID（通过 form field list 获取）(必填)"},
+			{Name: "required", Kind: LeafString, Usage: "设置字段在表单中的必填状态 (true/false，可选)；" + AitableFormFieldUpdateConstraint},
+			{Name: "field-description", Kind: LeafString, Usage: "设置字段在表单中的描述文案（可选）；空字符串省略，纯空白报错；" + AitableFormFieldUpdateConstraint},
+			{Name: "display-condition", Kind: LeafString, Usage: "整体替换条件 JSON：单层 and/or、1至20个 eq [字段ID,选项ID]；" + AitableFormFieldUpdateConstraint},
+			{Name: "clear-display-condition", Kind: LeafBool, Usage: "显式清除条件（保留必填与固定隐藏）；" + AitableFormFieldUpdateConstraint},
+		},
 		Contract: LeafContract{
 			Identity: contract.ToolIdentitySpec{
 				ProductID:      "aitable",
@@ -6945,14 +6967,16 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				CLIPath:        "aitable form field update",
 				PrimaryCLIPath: "aitable form field update",
 			},
-			Description: "更新表单字段展示属性。",
+			Description: "更新表单字段必填、描述和条件显隐，返回独立读回状态。",
 			Interface:   aitableCompositeInterface("Reviewed unpinned remote adapter: this executable CLI wrapper calls a remote helper that is absent from the pinned MCP metadata snapshot; no single pinned semantically equivalent interface_ref can represent the command."),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "更新表单字段展示属性。",
-				UseWhen:      []string{"需要改表单中某字段的展示/必填等属性时"},
+				AgentSummary: "更新表单字段必填、描述或条件显隐；保留未传配置。",
+				UseWhen:      []string{"需要根据是否担任管理岗等单选答案显示题目，并保留显示时必填；或修改字段必填、描述时"},
 				AvoidWhen:    []string{"隐藏字段用 form field hide；真正增删字段用 field create/delete 或 form questions"},
-				Examples:     []string{"dws aitable form field update --base-id <BASE_ID> --table-id <TABLE_ID> --view-id <VIEW_ID> --field-id <FIELD_ID>"},
+				Examples:     formFieldUpdateExamples,
 			},
+			Parameters: AitableFormFieldUpdateParameters(),
+			Result:     AitableFormFieldUpdateResultSpec(),
 		},
 	})
 
@@ -7894,10 +7918,11 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 		Use:   "create",
 		Short: "创建仪表盘",
 		Long: `在指定 Base 下创建 dashboard。
+适用于汇总指标、趋势和多张分析图。按状态等字段分列管理记录卡片的看板视图使用 view create --view-type Kanban；已有仪表盘或 App 页面内加组件使用 chart create 或 app widget create，不另建仪表盘。
 调用前建议先调用 dashboard config-example 了解 --config 入参结构和要求。
 返回新创建的 dashboard 详情。`,
-		Example: `  dws aitable dashboard create --base-id BASE_ID --name "销售看板"
-  dws aitable dashboard create --base-id BASE_ID --config '{"name":"销售看板",...}'
+		Example: `  dws aitable dashboard create --base-id BASE_ID --name "销售分析仪表盘"
+  dws aitable dashboard create --base-id BASE_ID --config '{"name":"销售分析仪表盘",...}'
   # 先获取配置示例: dws aitable dashboard config-example`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var cfg map[string]any
@@ -7939,14 +7964,14 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 				CLIPath:        "aitable dashboard create",
 				PrimaryCLIPath: "aitable dashboard create",
 			},
-			Description: "创建仪表盘。",
+			Description: dashboardCreateCmd.Long,
 			Result:      AitableObjectNavigationResultSpec(),
 			Interface:   aitableMCPInterface("create_dashboard"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "创建仪表盘。",
-				UseWhen:      []string{"需要新建仪表盘时"},
-				AvoidWhen:    []string{"配置模板先看 config-example；删仪表盘用 delete"},
-				Examples:     []string{"dws aitable dashboard create --base-id <BASE_ID> --name \"运营看板\""},
+				AgentSummary: "创建汇总指标、趋势和多张分析图的仪表盘。",
+				UseWhen:      []string{"明确需要新建仪表盘/Dashboard 汇总指标和展示趋势；名称可以含“看板”，按目标类型和用途选择"},
+				AvoidWhen:    []string{"按状态等字段分列管理记录卡片的看板视图用 view create --view-type Kanban；已有仪表盘或 App 页面内加组件用 chart create 或 app widget create", "配置模板先看 config-example；删仪表盘用 delete"},
+				Examples:     []string{"dws aitable dashboard create --base-id <BASE_ID> --name \"运营分析仪表盘\""},
 			},
 			// Agent prefers --name; runtime still accepts --config alone.
 			Parameters: []contract.ParamDecl{
@@ -8319,13 +8344,16 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 		Short: "创建图表",
 		Long: `在指定 dashboard 下创建 chart。
 调用前建议先调用 chart widgets-example 了解 --config 入参结构和要求。
+可选 --component-contract-version 仅使用当前服务返回的真实版本；DWS 会先读取所选类型契约确认支持，再提交顶层版本参数。省略保持旧行为，显式绑定失败不自动降级。
 --layout 为必填参数，指定图表在 dashboard 中的位置和大小。写布局前必须先读取目标 Dashboard 的 meta.schemaVersion 和 schemaVersionTypeVerified。
 
 布局说明：
   x/y 表示横纵坐标，w/h 表示宽度/高度，单位是列数或行数。
   DWS 会在写入前自动调用 get_dashboard。已确认应用模式时传 --is-app-mode=true，强制使用 48 列；否则 schemaVersionTypeVerified=true 且 schemaVersion 是 JSON number 2 时为 48 列，其他已验证值为 12 列。类型证据缺失时命令停止，不执行 create_chart。
   parentId 省略、为空或 root-responsive-layout 时属于根布局；非根 parentId 属于组合容器或 Tab 的独立坐标系，不能套用全局 12/48 列，DWS 会停止创建。
-  同一根布局行的图表保持高度一致，每行图表宽度之和应正好填满对应的 12/48 列。schemaVersion 与 isAppMode 均为只读字段，不能写入或透传到 Dashboard config。`,
+  根据分析目标、图表类型已核实尺寸、内容和视口选择布局，允许大小卡混排和纵向叠放，不强制同行等高或每行铺满。默认尺寸不是固定占比，最小尺寸不保证页面可读。
+  保留用户已声明的布局，不默认追加 arrange。前端默认纵向压缩可能使卡片上移；创建后按原 chartId 独立回读 config/layout，并在固定视口验收实际位置、标题、数值和图例。
+  schemaVersion 与 isAppMode 均为只读字段，不能写入或透传到 Dashboard config。`,
 		Example: `  # CONFIG_JSON 从 +chart-widgets-example 中取目标类型的完整模板，保留 name/大写 chartType/真实 sheet
   dws aitable chart create --base-id BASE_ID --dashboard-id DASHBOARD_ID \
     --config "$CONFIG_JSON" \
@@ -8355,17 +8383,20 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			}
 			isAppMode, _ := cmd.Flags().GetBool("is-app-mode")
 			dashboardID := mustGetFlag(cmd, "dashboard-id")
-			if err := validateAitableChartLayout(cmd.Context(), baseID, dashboardID, layout, isAppMode); err != nil {
-				return err
-			}
 			params := map[string]any{
 				"baseId":      baseID,
 				"dashboardId": dashboardID,
 				"config":      config,
 				"layout":      layout,
 			}
+			if err := prepareAitableComponentContract(cmd, params); err != nil {
+				return err
+			}
+			if err := validateAitableChartLayout(cmd.Context(), baseID, dashboardID, layout, isAppMode); err != nil {
+				return err
+			}
 			params["isAppMode"] = isAppMode
-			return callMCPToolContext(cmd.Context(), "create_chart", params)
+			return callAitableChartWriteWithContract(cmd.Context(), "create_chart", params)
 		},
 	}
 	DeclareLeafMetadata(chartCreateCmd, LeafSpec{
@@ -8379,8 +8410,9 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				PrimaryCLIPath: "aitable chart create",
 			},
 			Description: "创建图表。",
+			Parameters:  []contract.ParamDecl{{Name: "component-contract-version", Property: "componentContractVersion", InterfaceType: "string"}},
 			Interface: aitableCompositeInterface(
-				"Reviewed read-before-write flow: get_dashboard verifies the target and root grid protocol before create_chart."),
+				"Reviewed read-before-write flow: an explicit component version first checks get_dashboard_widget_templates; get_dashboard verifies the target and root grid before create_chart."),
 			Selection: contract.SelectionSpec{
 				AgentSummary: "创建图表。",
 				UseWhen:      []string{"在仪表盘下新建图表时；先参考 widgets-example"},
@@ -8397,6 +8429,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 --config 为必填参数，按完整替换语义处理：先用 chart get 取完整 config，把目标变更应用到完整副本后提交。
 空对象 {} 会被拒绝；除当前 Widget Schema 明确免除外，必须保留 name、大写 chartType 和真实 sheet。
 --layout 可选；只更新 config 时必须完全省略 layout，由服务端保留旧位置。传 layout 时 DWS 会先读取 Dashboard 并按与 create 相同的规则强制校验；已确认应用模式时传 --is-app-mode=true。
+可选 --component-contract-version 先只读确认所选类型和版本支持，再提交顶层版本参数；省略保持旧行为，显式绑定失败不自动降级。
 缺少配置结构时每个任务只读一次 +chart-widgets-example，不使用历史字段名、小写类型或其他旧结构。`,
 		Example: `  dws aitable chart update --base-id BASE_ID --dashboard-id DASHBOARD_ID --chart-id CHART_ID \
     --config "$CONFIG_JSON"
@@ -8425,6 +8458,9 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				"chartId":     mustGetFlag(cmd, "chart-id"),
 				"config":      config,
 			}
+			if err := prepareAitableComponentContract(cmd, toolArgs); err != nil {
+				return err
+			}
 			if v, _ := cmd.Flags().GetString("layout"); v != "" {
 				layout, err := parseAitableJSONObjectFlag("layout", v, true)
 				if err != nil {
@@ -8441,7 +8477,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				toolArgs["layout"] = layout
 				toolArgs["isAppMode"] = isAppMode
 			}
-			return callAitableToolContext(cmd.Context(), "update_chart", toolArgs)
+			return callAitableChartWriteWithContract(cmd.Context(), "update_chart", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chartUpdateCmd, LeafSpec{
@@ -8456,7 +8492,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			},
 			Description: "更新图表。",
 			Interface: aitableCompositeInterface(
-				"Reviewed conditional read-before-write flow: layout updates call get_dashboard before update_chart; config-only updates call update_chart directly."),
+				"Reviewed conditional read-before-write flow: explicit component versions check get_dashboard_widget_templates; layout updates also check get_dashboard; legacy config-only updates call update_chart directly."),
 			Selection: contract.SelectionSpec{
 				AgentSummary: "更新图表。",
 				UseWhen:      []string{"调整已有图表 widgets/配置时"},
@@ -8468,6 +8504,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			},
 			Parameters: []contract.ParamDecl{
 				{Name: "config", Required: boolPtr(true), InterfaceType: "object"},
+				{Name: "component-contract-version", Property: "componentContractVersion", InterfaceType: "string"},
 			},
 		},
 	})
@@ -8699,10 +8736,12 @@ export-format 可选值：excel、attachment、excel_and_attachment、excel_with
 					toolArgs["viewId"] = v
 				}
 			}
+			explicitTimeoutMS := false
 			if v, _ := cmd.Flags().GetInt("timeout-ms"); v > 0 {
 				toolArgs["timeoutMs"] = v
+				explicitTimeoutMS = true
 			}
-			return callAitableToolContext(cmd.Context(), "export_data", toolArgs)
+			return RunAitableExportData(cmd, cmd.Context(), toolArgs, explicitTimeoutMS)
 		},
 	}
 	DeclareLeafMetadata(exportDataCmd, LeafSpec{
@@ -9760,7 +9799,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	recordGroupStatsCmd.Flags().String("data-version", "", "可选数据版本；通常省略以使用最新版本")
 	recordCreateCmd.Flags().String("base-id", "", "Base ID，可通过 base list 或 base search 获取 (必填)")
 	recordCreateCmd.Flags().String("table-id", "", "Table ID，可通过 base get 获取 (必填)")
-	recordCreateCmd.Flags().String("records", "", "待创建的记录列表 JSON 数组，单次最多 100 条 (必填)")
+	recordCreateCmd.Flags().String("records", "", "待创建的记录列表 JSON 数组，单次最多 100 条 (必填)。"+aitableprotocol.AttachmentReferenceHelp)
 	recordCreateCmd.Flags().String("records-file", "", "从文件读取 records JSON（替代 --records，适合 Windows 或超长数据）")
 	recordCreateCmd.Flags().String("client-token", "", "可选 UUID v4 幂等键；调用前持久化，超时后保留原值并只读对账，禁止自动重放")
 	recordCreateCmd.Flags().String("fields", "", "--records 的别名（兼容 LLM 常见误用）")
@@ -9778,7 +9817,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	recordCreateSubCmd.Flags().String("client-token", "", "可选 UUID v4 幂等键；调用前持久化，超时后只读核实父子关系，禁止自动重放")
 	recordUpdateCmd.Flags().String("base-id", "", "Base ID，可通过 base list 或 base search 获取 (必填)")
 	recordUpdateCmd.Flags().String("table-id", "", "Table ID，可通过 base get 获取 (必填)")
-	recordUpdateCmd.Flags().String("records", "", "待更新的记录内容列表 JSON 数组，单次最多 100 条 (必填)")
+	recordUpdateCmd.Flags().String("records", "", "待更新的记录内容列表 JSON 数组，单次最多 100 条 (必填)。"+aitableprotocol.RecordWriteInputHelp+aitableprotocol.AttachmentReferenceHelp)
 	recordUpdateCmd.Flags().String("records-file", "", "从文件读取 records JSON（替代 --records，适合 Windows 或超长数据）")
 	recordUpdateCmd.Flags().String("fields", "", "--records 的别名（兼容 LLM 常见误用）")
 	_ = recordUpdateCmd.Flags().MarkHidden("fields")
@@ -9815,7 +9854,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	// record upsert：复用 record update 的 records / records-file / fields 三种入参方式
 	recordUpsertCmd.Flags().String("base-id", "", "Base ID，可通过 base list 或 base search 获取 (必填)")
 	recordUpsertCmd.Flags().String("table-id", "", "Table ID，可通过 base get 获取 (必填)")
-	recordUpsertCmd.Flags().String("records", "", "待 upsert 的记录内容列表 JSON 数组，单次最多 100 条；带 recordId 的走更新，不带的走创建 (必填，可改用 --records-file)")
+	recordUpsertCmd.Flags().String("records", "", "待 upsert 的记录内容列表 JSON 数组，单次最多 100 条；带 recordId 的走更新，不带的走创建 (必填，可改用 --records-file)。"+aitableprotocol.RecordWriteInputHelp+aitableprotocol.AttachmentReferenceHelp)
 	recordUpsertCmd.Flags().String("records-file", "", "从文件读取 records JSON（避免命令行长度限制）；与 --records 互斥，优先级更高")
 	recordUpsertCmd.Flags().String("client-token", "", "可选 UUID v4 幂等键，仅作用于不带 recordId 的创建分组；调用前持久化，超时后只读对账，禁止自动重放")
 	recordUpsertCmd.Flags().String("fields", "", "--records 的别名 (兼容旧用法)")
@@ -9988,7 +10027,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	viewUpdateTimebarCmd.Flags().String("end-field", "", "结束日期字段 ID")
 	viewUpdateTimebarCmd.Flags().String("display-field-id", "", "时间条上显示的标题字段 ID")
 	viewUpdateTimebarCmd.Flags().String("timeline-scale", "", "时间尺度: year|quarter|month|weeks")
-	viewUpdateTimebarCmd.Flags().String("color-configs", "", "颜色配置 JSON 数组")
+	viewUpdateTimebarCmd.Flags().String("color-configs", "", "颜色规则 JSON 数组：FILTER 固定/条件色或 SINGLE_OPTION 跟随单选字段；完整示例见本命令 help")
 	viewUpdateTimebarCmd.Flags().Bool("official-holiday", false, "是否标注法定节假日")
 	viewUpdateTimebarCmd.Flags().String("json", "", "完整 ganttTimebar 子块 JSON")
 	// aggregate: Grid 专属
@@ -10104,12 +10143,6 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	formFieldListCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	formFieldListCmd.Flags().String("table-id", "", "所属 Table ID (必填)")
 	formFieldListCmd.Flags().String("view-id", "", "目标表单视图 ID (必填)")
-	formFieldUpdateCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
-	formFieldUpdateCmd.Flags().String("table-id", "", "所属 Table ID (必填)")
-	formFieldUpdateCmd.Flags().String("view-id", "", "目标表单视图 ID (必填)")
-	formFieldUpdateCmd.Flags().String("field-id", "", "目标字段 ID（通过 form field list 获取）(必填)")
-	formFieldUpdateCmd.Flags().String("required", "", "设置字段在表单中的必填状态 (true/false)")
-	formFieldUpdateCmd.Flags().String("field-description", "", "设置字段在表单中的描述文案")
 	formFieldHideCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	formFieldHideCmd.Flags().String("table-id", "", "所属 Table ID (必填)")
 	formFieldHideCmd.Flags().String("view-id", "", "目标表单视图 ID (必填)")
@@ -10242,12 +10275,14 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	chartCreateCmd.Flags().String("config", "", "图表配置 JSON，结构参考 chart widgets-example (必填)")
 	chartCreateCmd.Flags().String("layout", "", "图表布局 JSON，如 {\"x\":0,\"y\":0,\"w\":6,\"h\":4} (必填)")
 	chartCreateCmd.Flags().Bool("is-app-mode", false, "只读应用模式上下文：仅已确认应用模式时传 --is-app-mode=true，强制按 48 列校验；不写入图表配置")
+	chartCreateCmd.Flags().String("component-contract-version", "", "可选，显式绑定当前 MCP contracts.version；写前只读确认版本和类型支持，旧 MCP 不支持时停止，不自动降级")
 	chartUpdateCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	chartUpdateCmd.Flags().String("dashboard-id", "", "所属 Dashboard ID (必填)")
 	chartUpdateCmd.Flags().String("chart-id", "", "目标 Chart ID (必填)")
 	chartUpdateCmd.Flags().String("config", "", "图表配置 JSON (必填)")
 	chartUpdateCmd.Flags().String("layout", "", "图表布局更新 JSON")
 	chartUpdateCmd.Flags().Bool("is-app-mode", false, "只读应用模式上下文：仅已确认应用模式且更新 layout 时传 --is-app-mode=true，强制按 48 列校验；不写入图表配置")
+	chartUpdateCmd.Flags().String("component-contract-version", "", "可选，显式绑定当前 MCP contracts.version；写前只读确认版本和类型支持，旧 MCP 不支持时停止，不自动降级")
 	chartDeleteCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	chartDeleteCmd.Flags().String("dashboard-id", "", "所属 Dashboard ID (必填)")
 	chartDeleteCmd.Flags().String("chart-id", "", "目标 Chart ID (必填)")
@@ -10276,7 +10311,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	exportDataCmd.Flags().String("task-id", "", "已有导出任务 ID，传入后继续等待（不要同时提供 scope/export-format/table-id/view-id）")
 	exportDataCmd.Flags().String("table-id", "", "Table ID，scope=table 或 scope=view 时必填")
 	exportDataCmd.Flags().String("view-id", "", "View ID，scope=view 时必填")
-	exportDataCmd.Flags().Int("timeout-ms", 0, "单次等待超时（毫秒），默认 30000，最大 30000")
+	exportDataCmd.Flags().Int("timeout-ms", 0, "单次等待超时（毫秒）；未指定时默认使用网关安全的 5000ms 并按 --timeout 预算自动续等，显式指定时按单次等待执行（最大 30000）")
 	exportCmd.AddCommand(exportDataCmd)
 
 	// import
@@ -10797,7 +10832,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 		Use:   "search",
 		Short: "AI 表格搜索（dws aitable base search 的别名）",
 		Long: `按名称关键词搜索 AI 表格 Base。
-这是 dws aitable base search 的便捷别名,两个命令完全等价。`,
+这是 dws aitable base search 的便捷别名,两个命令完全等价。` + "\n" + AitableBaseListFallbackGuidance,
 		Example: `  dws aitable search --query "项目管理"
   dws aitable search --keyword "评测项目管理"`,
 		RunE: baseSearchCmd.RunE, // 直接复用 baseSearchCmd 的执行逻辑
@@ -10812,10 +10847,10 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 				CLIPath:        "aitable search",
 				PrimaryCLIPath: "aitable search",
 			},
-			Description: "搜索 Base（search 别名）。",
+			Description: "搜索 Base（search 别名）。" + AitableBaseListFallbackGuidance,
 			Interface:   aitableMCPInterface("search_bases"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "搜索 Base（search 别名）。",
+				AgentSummary: "搜索 Base（search 别名）。" + AitableBaseListFallbackGuidance,
 				UseWhen:      []string{"使用 aitable search 别名按名称找 Base 时"},
 				AvoidWhen:    []string{"主路径推荐 base search"},
 				Examples:     []string{"dws aitable search --query \"项目\""},
@@ -10832,7 +10867,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 		Use:   "list",
 		Short: "获取 AI 表格列表（dws aitable base list 的别名）",
 		Long: `列出当前用户可访问的 AI 表格 Base。
-这是 dws aitable base list 的便捷别名,两个命令完全等价。`,
+这是 dws aitable base list 的便捷别名,两个命令完全等价。` + "\n" + AitableBaseListFallbackGuidance,
 		Example: `  dws aitable list
   dws aitable list --limit 5`,
 		RunE: baseListCmd.RunE, // 复用 baseListCmd 的执行逻辑
@@ -10847,10 +10882,10 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 				CLIPath:        "aitable list",
 				PrimaryCLIPath: "aitable list",
 			},
-			Description: "列出最近 Base（list 别名）。",
+			Description: "列出最近 Base（list 别名）。" + AitableBaseListFallbackGuidance,
 			Interface:   aitableMCPInterface("list_bases"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "列出最近 Base（list 别名）。",
+				AgentSummary: "列出最近 Base（list 别名）。" + AitableBaseListFallbackGuidance,
 				UseWhen:      []string{"使用 aitable list 别名浏览最近 Base 时"},
 				AvoidWhen:    []string{"主路径推荐 base list；按名搜索用 base search"},
 				Examples:     []string{"dws aitable list"},
@@ -10937,6 +10972,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	infoAliasCmd.Flags().String("base-id", "", "Base 唯一标识。优先使用 base search / base list 返回值 (必填)")
 	root.AddCommand(infoAliasCmd)
 	root.AddCommand(newAitablePsqlCommand())
+	root.AddCommand(newAitableAskCommand())
 	supabase, legacyAPIKey := newAitableAPIKeyCommands()
 	root.AddCommand(supabase, legacyAPIKey)
 	// hint: dws aitable doc search → dws aitable base search

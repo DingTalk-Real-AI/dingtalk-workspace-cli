@@ -65,6 +65,12 @@ func (a *toolCallerAdapter) CallTool(ctx context.Context, productID, toolName st
 	return convertResult(result), nil
 }
 
+// WithCallDeadline implements helpers.CallDeadlineAligner: the returned caller's
+// HTTP and response-header timeouts follow ctx's remaining deadline.
+func (a *toolCallerAdapter) WithCallDeadline(ctx context.Context) edition.ToolCaller {
+	return mcpPublishedCallerWithDeadline(a, ctx)
+}
+
 type toolProductResolver interface {
 	ResolveToolProduct(context.Context, []string, string) (string, error)
 }
@@ -85,6 +91,30 @@ func (a *toolCallerAdapter) ResolveToolProduct(ctx context.Context, productIDs [
 
 type mcpToolCapabilityReader interface {
 	SupportsMCPTool(context.Context, string, string) (bool, error)
+}
+
+type mcpBooleanParameterReader interface {
+	SupportsMCPBooleanParameter(context.Context, string, string, string) (bool, error)
+}
+
+type aitableAppReadonlyProfileValidator interface {
+	ValidateAitableAppReadonlyProfile(string) error
+}
+
+func (a *toolCallerAdapter) ValidateAitableAppReadonlyProfile(selector string) error {
+	validator, ok := a.runner.(aitableAppReadonlyProfileValidator)
+	if !ok {
+		return aitableAppReadonlyProfileUnavailable()
+	}
+	return validator.ValidateAitableAppReadonlyProfile(selector)
+}
+
+func (a *toolCallerAdapter) SupportsMCPBooleanParameter(ctx context.Context, product, tool, parameter string) (bool, error) {
+	reader, ok := a.runner.(mcpBooleanParameterReader)
+	if !ok {
+		return false, nil
+	}
+	return reader.SupportsMCPBooleanParameter(ctx, product, tool, parameter)
 }
 
 // SupportsMCPTool must not infer support merely from an available product route.

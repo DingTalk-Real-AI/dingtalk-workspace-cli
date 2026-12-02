@@ -577,7 +577,7 @@ Env vars: `DWS_NO_SKILLS=1` (npm, `install.sh`, and `install.ps1`; skips the com
 <details>
 <summary><strong>Personal Event Subscription</strong> — real-time DingTalk messages for event-driven agents</summary>
 
-`dws event consume` subscribes as the currently logged-in user over a managed Stream WebSocket and emits each event as one NDJSON line on stdout. The 33-event public catalog covers scoped and all one-to-one/group messages, specified senders, read/recall/reaction events, group lifecycle events, seven OA approval task/instance events, one VoIP invitation event, three Todo task lifecycle events, the interactive-card callback event, two contact friend events, two Minutes events (task created and summary generated), and one personal-calendar event covering primary-calendar creation/participation, updates, and cancellations. Calendar delivery requires event registration and calendar routing on the platform; a visible CLI catalog entry does not prove availability in the current environment. Production readiness and pre-release update/cancellation delivery remain unverified.
+`dws event consume` subscribes as the currently logged-in user over a managed Stream WebSocket and emits each event as one NDJSON line on stdout. The 60-event public catalog covers scoped and all one-to-one/group messages, specified senders, read/recall/reaction events, group lifecycle events, seven OA approval task/instance events, one VoIP invitation event, three Todo task lifecycle events, the interactive-card callback event, three contact events (two friend events and one employee title/department change event), two Minutes events (task created and summary generated), one personal-calendar event covering primary-calendar creation/participation, updates, and cancellations, 15 AI Table object events, and 11 document node events. Calendar delivery requires event registration and calendar routing on the platform; a visible CLI catalog entry does not prove availability in the current environment. Production readiness and pre-release update/cancellation delivery remain unverified.
 
 The default `ndjson`, `json`, and `pretty` output preserves the transport envelope (`type`, `event_type`, string `data`, and `headers`) for existing scripts; `compact` retains its existing processor. Add `--flatten` to emit the stable top-level business fields used by Agent workflows. `--format` controls JSON serialization; `--flatten` controls the data structure and cannot be combined with `-f raw` or `--debug-raw-events`.
 
@@ -930,6 +930,7 @@ See [`docs/robot-quickstart.md`](./docs/robot-quickstart.md) for the full 4-step
 
 ## Reference & Docs
 
+- [Core HTTP proxy configuration](./docs/network-proxy.md) — proxy modes, profile settings, offline diagnostics, migration and supported request paths
 - [International DingTalk (`.io`) guide](./docs/international-region-guide.md) — international login, domestic/international profile switching, isolated testing, and troubleshooting
 - [Command Index](./docs/command-index.md) — every runtime command with description and when-to-use guidance
 - [Reference](./docs/reference.md) — environment variables, exit codes, output formats, shell completion

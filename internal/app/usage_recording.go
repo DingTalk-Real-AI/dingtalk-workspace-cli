@@ -32,6 +32,11 @@ func newRecordingToolCaller(inner edition.ToolCaller) edition.ToolCaller {
 	return recordingToolCaller{inner: inner}
 }
 
+// WithCallDeadline implements helpers.CallDeadlineAligner for the wrapped caller.
+func (r recordingToolCaller) WithCallDeadline(ctx context.Context) edition.ToolCaller {
+	return mcpPublishedCallerWithDeadline(r, ctx)
+}
+
 func (r recordingToolCaller) CallTool(ctx context.Context, product, tool string, args map[string]any) (*edition.ToolResult, error) {
 	recordedArgs := cloneToolArgs(args)
 	res, err := r.inner.CallTool(ctx, product, tool, args)
@@ -70,6 +75,22 @@ func (r recordingToolCaller) SupportsMCPTool(ctx context.Context, product, tool 
 		return false, nil
 	}
 	return reader.SupportsMCPTool(ctx, product, tool)
+}
+
+func (r recordingToolCaller) SupportsMCPBooleanParameter(ctx context.Context, product, tool, parameter string) (bool, error) {
+	reader, ok := r.inner.(mcpBooleanParameterReader)
+	if !ok {
+		return false, nil
+	}
+	return reader.SupportsMCPBooleanParameter(ctx, product, tool, parameter)
+}
+
+func (r recordingToolCaller) ValidateAitableAppReadonlyProfile(selector string) error {
+	validator, ok := r.inner.(aitableAppReadonlyProfileValidator)
+	if !ok {
+		return aitableAppReadonlyProfileUnavailable()
+	}
+	return validator.ValidateAitableAppReadonlyProfile(selector)
 }
 
 func (r recordingToolCaller) CallToolWithToken(

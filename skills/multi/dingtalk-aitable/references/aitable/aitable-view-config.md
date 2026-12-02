@@ -4,6 +4,15 @@
 
 按属性局部读/写视图配置；向后兼容的 `view update --config '{...}'` 仅用于一次写多个通用属性。
 
+## 看板分组
+
+数据表 `Kanban` 视图的分组通过公共 `group` 配置创建或更新，不直接写内部 `custom`，也不使用仪表盘 `KANBAN_VIEW` 图表替代。
+
+- 分组只支持一条规则，使用当前表的真实 `fieldId`，`direction=asc`；不支持多层分组、降序或空数组清除分组。
+- 分组字段必须支持看板（单选、多选或已有流程字段）。普通文本字段须保留原列，在任务授权范围内创建或复用类型及含义一致的单选辅助列，按原值建立选项并填充全部目标记录后再绑定；不能只建空字段，也不能直接改变原列类型。
+- 回读的有效 `group` 应与 `custom.groupBase.baseFieldId` 一致；只有通用 `group`、缺少实际分组依据的旧配置尚未生效。更新原视图修复，不重复创建替代视图。
+- 页面验收核对分组数量、各组卡片及总记录数；空值记录单独核对，不能在辅助列映射时丢失。汇总完成率按完成条数合计除以总条数合计计算。
+
 ## viewType × 支持矩阵
 
 | viewType | filter / sort / group | visible-fields | field-widths | name |
@@ -68,7 +77,7 @@ dws aitable view update field-widths --base-id BASE_ID --table-id TABLE_ID --vie
 
 ### view update visible-fields（通用）
 
-整组替换可见字段列表与顺序。`field get` 返回的第一个字段是系统行索引/主字段；无论它显示为 text 还是 primaryDoc，都必须保留在数组第一位，且不能隐藏。不要仅凭字段类型猜主字段。
+整组替换可见字段列表与顺序。首列以**该视图当前读回的 `columns[0]`** 为准（服务端按它校验），必须保留在数组第一位且不能隐藏；新建的看板等视图首列不一定是 `field get` 的第一个字段，不要按字段类型或字段名猜。返回 `PRIMARY_FIELD_CANNOT_BE_MOVED`／`PRIMARY_FIELD_CANNOT_BE_HIDDEN`（不可重试）时，保留原首列只调整后续列，不改用 `+view-preset-apply` 等其他入口重试同一排列。
 
 > ⚠️ 注意：服务端**只接受 reorder，不接受真"隐藏字段"**——如果传入的列表比当前 columns 短，缺失的字段不会被隐藏。需要真正隐藏字段请到 AI 表格 Web UI。
 

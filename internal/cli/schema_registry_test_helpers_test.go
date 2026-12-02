@@ -11,6 +11,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/spf13/cobra"
 )
 
@@ -202,4 +203,29 @@ func validateSchemaCatalogDeliveryCompletenessForTest(root *cobra.Command, snaps
 		return fmt.Errorf("public Cobra leaves missing from final Schema Catalog or reviewed exclusions: %s", strings.Join(report.Missing, ", "))
 	}
 	return nil
+}
+
+func (resolved ResolvedSchemaBuild) RegistriesForTest() (BoundCommandRegistry, SchemaRegistry) {
+	return resolved.bound, resolved.registry
+}
+
+func TestCrossPlatformCoverageSchemaRegistryWrappers(t *testing.T) {
+	root := buildRuntimeSchemaTestRoot()
+	if previous, ok := contract.LookupProductDecl("doc"); ok {
+		t.Cleanup(func() { contract.RegisterProductDecl(previous) })
+	}
+	declareRuntimeSchemaTestRootDoc(t, root, nil)
+	// The synthetic tree has no historical parameter mappings or removals.
+	testseam.Swap(t, &schemaParameterBindingData, func() (schemaParameterBindingSnapshot, error) {
+		return schemaParameterBindingSnapshot{}, nil
+	})
+	registry, err := AssembleSchemaRegistry(root)
+	if err != nil || len(registry.Products) == 0 {
+		t.Fatalf("AssembleSchemaRegistry() products=%d, err=%v", len(registry.Products), err)
+	}
+	// This fixture declares every leaf. Production exclusions belong to the full tree.
+	testseam.Swap(t, &completenessLoadExclusions, func() ([]RuntimeSchemaExclusion, error) { return nil, nil })
+	if err := ValidateRuntimeSchemaCompleteness(root); err != nil {
+		t.Fatalf("ValidateRuntimeSchemaCompleteness() error = %v", err)
+	}
 }

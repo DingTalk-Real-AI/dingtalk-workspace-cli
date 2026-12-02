@@ -4,7 +4,9 @@
 
 ## 卡片摘要与转发
 
-创建时用 `--summary` 传一句简短可读的降级文案，客户端无法渲染卡片时展示；它不是完结后的会话摘要，后者见[组件注解](#组件注解)。不要传序列化消息、模板摘要或实例 ID；省略时为 `互动卡片`，显式空值或纯空白会被拒绝。`--support-forward` 默认 `false`，仅在用户或业务允许分享时开启；转发不授予业务操作权限。两者只能在创建时设置，`update-a2ui-card` 没有对应参数，`dataModel.summary`、`fallbackMarkdown` 也不能代替。统一入口 `chat +messages-send --a2ui-messages` 对应 `--card-summary` 和 `--support-forward`。
+两个创建入口都支持可选 `--xpn-content` 指定通知文案，对应 MCP 字段 `xpnContent`，与 `--summary` / `--card-summary` 独立。省略时沿用默认通知行为；显式空字符串或纯空白会在发送前被拒绝，合法内容保留中文、引号和换行。该参数只用于 A2UI 创建，不能用于普通文本或卡片更新。
+
+创建时用 `--summary` 传一句简短可读的降级文案，客户端无法渲染卡片时展示；它不是完结后的会话摘要，后者见[组件注解](#组件注解)。不要传序列化消息、模板摘要或实例 ID；省略时为 `互动卡片`，显式空值或纯空白会被拒绝。`send-a2ui-card` 的 `--support-forward` 默认 `true`，创建的卡片允许转发；需要禁止转发时显式传 `--support-forward=false`；转发不授予业务操作权限。两者只能在创建时设置，`update-a2ui-card` 没有对应参数，`dataModel.summary`、`fallbackMarkdown` 也不能代替。统一入口 `chat +messages-send --a2ui-messages` 对应 `--card-summary` 和 `--support-forward`，其转发默认值仍为 `false`。
 
 ## 回复占位与主动发送
 
@@ -50,7 +52,7 @@ dws chat message send-a2ui-card \
 
 群聊时将 `--open-dingtalk-id` 换成 `--conversation-id '<群openConversationId>'`，选择一个目标。创建状态默认 `PROCESSING`；发送成功后保存返回的 `bizId`，用于后续更新。
 
-示例未开启转发；允许分享时在创建命令中加上 `--support-forward`。
+示例默认允许转发；需要禁止转发时在创建命令中加上 `--support-forward=false`。显式 `--support-forward=true` 仍允许转发。
 
 ## @ 成员或所有人
 
@@ -108,6 +110,10 @@ dws chat message send-a2ui-card --conversation-id '<群ID>' --at-open-dingtalk-i
 更新时只提交 `/answer/displayText` 的累计正文，并以非空 FINISH 完结；不要重放 `mentions` 组件。只有 `updateDataModel` 的增量没有组件类型上下文，不能安全推断任意值为 Markdown。确需重发 @ 组件时，保留已确认的创建时 wire 表达；当前服务端的所有人高亮别名为 `10`，更新不产生新的通知。`all` 的更新渲染兼容性须结合实际服务端/客户端验证，不把接口接受当作展示证明。
 
 止血：`DWS_A2UI_MENTIONS_DISABLED=1` 或 `true` 会拒绝新的显式 @ 通知，并停止创建时标签改写。默认关闭止血开关；无通知参数的原路径不变。每次 CLI 调用读取变量，宿主必须向 DWS 子进程传入；它不会中断已运行请求或撤回已发消息。恢复时去掉变量，必要时回滚二进制。
+
+To reply to a source message, pass `--reference-open-message-id '<openMessageId>'` to `chat message send-a2ui-card` for either a group or a direct conversation. Use the encrypted source message ID; the target service must support replies and authorize access to that message. The CLI trims surrounding whitespace and rejects empty or whitespace-only values with validation exit code 3 before any remote call. Omitting the flag sends an ordinary new message without `replyTo`.
+
+The unified `chat +messages-send --a2ui-messages` entry does not expose the reply option. Continue updating and finishing the reply card through `chat message update-a2ui-card` with its original `bizId`; do not resend the source message ID on updates. See [the wire mapping](schema.md).
 
 ## 更新和完结
 

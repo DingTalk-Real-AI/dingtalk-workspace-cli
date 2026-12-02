@@ -1,6 +1,20 @@
-# dws event — 个人 IM、OA 审批、VoIP、待办、好友、互动卡片、听记与日历事件
+# dws event — 个人事件监听与应用三方事件发送
 
 通过个人 Stream 长连接监听当前用户的钉钉消息接收、已读、撤回、表情回应、群生命周期、审批任务/实例、VoIP 通话邀请、待办创建/更新/删除、好友申请/添加成功、互动卡片回调，以及听记创建/纪要生成、主日历创建/修改/取消事件，NDJSON 输出到 stdout，用于驱动事件触发的 Agent。普通 IM 监听默认使用 `dws event +listen-im`；OA 审批、VoIP、Todo、好友、互动卡片、听记、日历、群生命周期、显式 EventKey、Filter DSL、subscribe_id 复用或原始 envelope 使用 `dws event consume`。不要写脚本轮询消息历史、审批列表、通话记录、待办列表、好友列表、好友申请列表、听记列表或日程列表。
+
+企业自建应用发送三方事件使用 `dws event send`，以应用 Token 对接现有事件上报接口。完整应用凭证即可调用，事件 ID、业务版本、接收人和 payload 由调用方提供。
+
+## 应用事件发送
+
+```bash
+dws event send --event-key app_user_order_created --event-id order-1001-created --payload-schema-version 3 --user-id '<企业内 userId>' --payload '{"orderId":"order-1001"}' -f json
+```
+
+- `--event-key`、`--event-id`、`--payload-schema-version`、`--user-id` 和 `--payload` 必填。`--user-id` 可重复，去重后最多 100 人。`--payload` 支持 JSON 对象、`@文件` 或 `-` 标准输入并保留数字精度。可选 `--occurred-at` 使用带时区的 ISO 8601 时间。
+- 凭证优先使用完整 `--client-id` / `--client-secret`，再到完整 `DWS_CLIENT_ID` / `DWS_CLIENT_SECRET`，最后读取应用配置和 Keychain。显式来源只提供一项时按错误提示补齐。凭证只用于应用 Token 换取，结果和日志保持脱敏。
+- 统一结果的 `data` 包含 `eventId`、`status`、`duplicate`。`ACCEPTED` 与 `DUPLICATE` 都是事件已接纳的成功回执，退出码 0。实际收件由订阅端核验。
+- 每次调用上报一次。重发同一事件沿用原 `--event-id` 和完整请求内容，发送新事件使用新 ID。同键不同内容会返回冲突。结果不确定时保留原事件 ID，按服务端错误与重试提示处理。
+- `--dry-run` 校验直接 JSON，文件和 stdin 仅显示来源。预览阶段不读取文件内容、stdin 或 Keychain，也不调用网络。
 
 ## 运行方式
 
@@ -9,7 +23,7 @@
 - 一个组织一个 bus，互不干扰、可同时跑；同组织内多个 consume 共享一个 bus。
 - 非默认组织加全局 `--profile <corpId 或 profile 名>`；漏传会退回默认 profile 而失败。
 
-## AppKey 与认证排障
+## 监听的 AppKey 与认证排障
 
 开源版默认 `normal` 模式只需要用户 token 和 AppKey，不要求用户提供 AppSecret。已有 AppKey 沿用本地身份；本地元数据缺失时，CLI 从当前事件 MCP 的 `/cli/clientId` 自动获取，仅用于本次调用并传给后台 bus，不写入 token/profile/app 配置。`custom` 模式和定制版不使用此兜底；取得 AppKey 不代表已验证 token 的应用归属，仍由服务端校验。
 
@@ -19,6 +33,7 @@
 
 | Command | Purpose |
 |---|---|
+| `dws event send --event-key ... --event-id ... --payload-schema-version ... --user-id ... --payload ...` | 使用企业自建应用凭证向指定企业内用户上报三方事件 |
 | `dws event +listen-im --kind ... [flags]` | 普通 message/reaction/read/recall 监听；支持自然姓名/群名唯一解析 |
 | `dws event list --category oa` | 查看当前公开的 OA 个人事件目录 |
 | `dws event list --category voip` | 查看当前公开的 VoIP 个人事件目录 |
@@ -27,13 +42,16 @@
 | `dws event list --category card` | 查看当前公开的互动卡片个人事件目录 |
 | `dws event list --category minutes` | 查看当前公开的听记个人事件目录 |
 | `dws event list --category calendar` | 查看当前公开的日历个人事件目录 |
+| `dws event list --category aitable` | AI 表格记录/字段/视图/内部表/仪表盘各三种 CRUD 通知；当前为 partial，环境投递需独立验证 |
 | `dws event schema <event_key> --flatten` | 查看 Agent 使用的顶层业务字段 schema |
 | `dws event consume <event_key> [event_key...] --flatten [flags]` | 高级入口：阻塞消费显式 EventKey，事件写到 stdout，用 `-f ndjson` |
 | `dws event status --event <event_key>` | 查看个人订阅、bus、本地 consume |
 | `dws event stop <subscribe_id> --dry-run` / `--yes` | 先预览，再确认取消订阅并停止对应本地消费 |
 | `dws event stop --all --dry-run` / `--yes` | 先预览，再确认清理当前身份下全部个人订阅 |
 
-注意区分两个 schema：`dws event schema <event_key>` 查事件的输出字段；`dws schema "event consume" --compact` 查 consume 命令自身的入参（统一内嵌 ToolSpec，含 parameters + 位置参数）。`source` 是 reviewed command identity 的 provenance；`event list` 与 `event schema` 登录后都会访问远端（组织事件目录 / 应用事件业务 Schema）并与内置定义合并，`event consume/status/stop` 同时编排远端订阅控制面与本地 bus，均为 `interface_mode=composite`，不要把 identity 与实现机制混为一谈。
+AI 表格监听必须传 `--preflight-base-id`，同一身份在订阅创建前预检；执行人与可选委托人均须为文档管理员，与 Notable 管理员接收范围一致；只有读取或编辑权限不能监听。非管理员及未知角色拒绝不可重试，依赖故障可重试。预检不代表接收人缓存、总开关/docId 白名单和平台 UID 灰度已就绪；正文权限由 Notable 负责。它不改变 all 订阅范围。notification.projection=notable_dws_notice，创建/更新在 after 输出源变更后值，value_format=notable_core，删除省略 after，仅保留对象标识及事件元数据；不要求旧值，不查询当前态补事件值。字段值与配置保持源格式，不能直接作 MCP 写入参数。优先使用服务端明确提供的 notification.base_id 关联公开 Base，无须保留 docId；仅旧消息兼容 document_id，它是内部 docId，不能当 MCP baseId。partial 的具体身份缺口见 reasons，不表示省略新值。公开 1.0 正文按 resource.baseId 筛选；projection_error 不得当业务事件处理。
+
+注意区分两个 schema：`dws event schema <event_key>` 查事件输出；`dws schema "event consume" --compact` 查命令入参。官方事件目录/Schema 来自内置定义，仅应用事件按当前身份访问远端。`event consume/status/stop` 编排远端订阅控制面与本地 bus；命令 identity 的 provenance 不等于其实现机制。
 
 ## Event catalog
 
@@ -68,12 +86,13 @@
 | `user_todo_task_delete` | 当前用户相关的待办被删除 | `--role-types` 可选，默认全部角色 |
 | `user_contact_friend_request_received` | 当前用户收到好友申请 | 无 |
 | `user_contact_friend_added` | 当前用户与目标用户建立好友关系 | 无 |
+| `user_contact_emp_modify` | 当前用户可见的组织成员职位或部门变更（一条事件一个可见字段） | 无 |
 | `user_card_action_triggered` | 当前用户收到互动卡片业务回调 | 无 |
 | `user_minutes_task_created` | 听记对象、必要关联及默认权限初始化成功；复用已有听记不通知 | 无 |
 | `user_minutes_summary_generated` | 默认纪要首次生成成功且可读取；重新生成、切换模板、人工修改不通知 | 无 |
 | `user_calendar_event_changed` | 当前用户主日历创建及新增参与、修改、取消 | `--calendar-ids` / `--change-types` 可选 |
 
-只承认上表 33 个事件码。默认身份就是当前用户，使用当前用户 OAuth 登录态，不要额外加身份切换 flag。七个 OA 事件、一个 VoIP 事件、两个好友事件、互动卡片事件和两个听记事件均使用 `all` 规则和 `{}` `filterRule`，不需要目标参数。三个 Todo 事件用 `--role-types creator,executor,participant` 控制当前用户作为创建者、执行者或参与者的范围；省略时默认三种角色，并下发为 `filterRule.roleTypes`。
+个人官方事件使用上表 60 个事件码。默认身份就是当前用户，使用当前用户 OAuth 登录态，不要额外加身份切换 flag。七个 OA 事件、一个 VoIP 事件、三个通讯录事件、互动卡片事件和两个听记事件均使用 `all` 规则和 `{}` `filterRule`，不需要目标参数。三个 Todo 事件用 `--role-types creator,executor,participant` 控制当前用户作为创建者、执行者或参与者的范围；省略时默认三种角色，并下发为 `filterRule.roleTypes`。
 
 ## Intent mapping
 
@@ -108,7 +127,8 @@
 | "收到好友申请时通知我" / "有人加我好友时通知我" | `dws event consume user_contact_friend_request_received --flatten -f ndjson` |
 | "好友添加成功时通知我" | `dws event consume user_contact_friend_added --flatten -f ndjson` |
 | "同时监听全部好友事件" | 一个 consume 放入两个好友 event key，不加目标或过滤参数 |
-| "查看好友事件目录" | `dws event list --category contact` |
+| "员工职位变化时通知我" / "有人换部门时通知我" | `dws event consume user_contact_emp_modify --flatten -f ndjson` |
+| "查看通讯录事件目录" | `dws event list --category contact` |
 | "查看或操作好友关系" | 使用 `dws contact`，不使用事件监听 |
 | "互动卡片发生操作时通知我" / "监听卡片回调" | `dws event consume user_card_action_triggered --flatten -f ndjson` |
 | "查看互动卡片事件目录" | `dws event list --category card` |
@@ -181,6 +201,7 @@ dws event schema user_todo_task_update --flatten
 dws event schema user_todo_task_delete --flatten
 dws event schema user_contact_friend_request_received --flatten
 dws event schema user_contact_friend_added --flatten
+dws event schema user_contact_emp_modify --flatten
 ```
 
 ```bash
@@ -310,7 +331,7 @@ dws event consume user_calendar_event_changed --calendar-ids primary --change-ty
 
 ## 订阅创建失败与重试预算
 
-以下约束适用于上表全部 33 个公开个人事件（16 个 IM + 7 个 OA + 1 个 VoIP + 3 个 Todo + 2 个好友 + 1 个互动卡片 + 2 个听记 + 1 个日历）以及多事件命令中的每一项，只治理 `[event] ready` 之前的订阅创建；ready 之后的 Stream 断线由长连接重连机制处理。
+以下约束适用于全部 60 个公开个人事件（16 个 IM + 7 个 OA + 1 个 VoIP + 3 个 Todo + 3 个通讯录 + 1 个互动卡片 + 2 个听记 + 1 个日历 + 15 个 AI 表格对象事件 + 11 个文档节点事件）以及多事件命令中的每一项，只治理 `[event] ready` 之前的订阅创建；ready 之后的 Stream 断线由长连接重连机制处理。
 
 - `0/2/1` 是 **Agent/host 编排约束**，不是 CLI 持久化硬总次数上限。每次 `dws event consume` 调用对每个逻辑订阅最多发送一次订阅创建 HTTP 请求，进程内不会自动重试。CLI 本地状态只持久化 `in_flight`、`cooldown`、`terminal_hold` 三种保护状态，不持久化或计算跨调用的 Agent/host 尝试次数。
 - 解析人名或群名、执行 `event consume` 以及后续 `event status/stop` 必须使用同一个 `--profile`。不得把其它 profile 下解析出的 userId、openDingtalkId 或 openConversationId 直接带入当前 profile 的订阅。
@@ -341,13 +362,13 @@ dws event consume user_calendar_event_changed --calendar-ids primary --change-ty
 - 群成员加入/退出事件读取 `conversation_id/operator/operator_open_dingtalk_id/members/event_time`。`operator` 是执行操作的人，`members` 是本次加入或退出的成员数组，成员项包含 `nick/open_dingtalk_id`；系统操作或成员自行退出时操作人字段可能为空。
 - 群标题变更和群解散当前只承诺 `type/event_id/timestamp/subscribe_id/payload`；以实际 `payload` 为准，不猜测群标题、操作者等字段。
 - OA 事件读取顶层 `process_instance_id/process_code/title/status/create_time/event_time`；七类事件还支持可选字符串 `staff_id`、`activity_id`、`corp_id`、`business_id`，仅在服务端提供对应非空值时输出；抄送事件还可提供毫秒时间戳 `cc_time`；任务事件另有 `task_id`，完成、转交或终止事件按对应 schema 提供 `finish_time`，任务完成、任务转交和实例完成还提供 `result`。`status/result` 保留服务端实际值，不推断完整枚举；缺少稳定 ID 或 payload 非法时 stderr 会输出 warning，stdout 回退为原始 transport envelope。
-- VoIP 事件读取顶层 `biz_id/corp_id/org_id/target_uid/call_id/caller_uid/callee_uid/call_type/room_id/create_time/event_time`。`caller_uid/callee_uid` 是字符串标识，保留前导 `0`、连字符等原始内容，不转换为数字；`biz_id` 是重试稳定的业务去重 ID。敏感入会码不进入 `--flatten` 输出，默认非扁平 transport envelope 的 `.data` 也会移除 `roomCode`；只有显式 `--debug-raw-events` 才输出原始值，且不得记录或转发。
+- VoIP 事件读取顶层 `biz_id/corp_id/call_id/caller_uid/caller_corp_id/caller_open_dingtalk_id/callee_uid/callee_corp_id/call_type/room_id/sdk_app_id/sdk_expire_time/create_time/event_time`。`caller_uid/callee_uid` 是字符串标识，保留前导 `0`、连字符等原始内容，不转换为数字；`caller_uid` 读取新的 `body.callerUserId` 并兼容旧 `body.callerUid`；`caller_open_dingtalk_id` 是主叫在订阅者视角的 openDingTalkId（`D` 前缀），服务端未提供时不输出；`biz_id` 是重试稳定的业务去重 ID。`sdk_app_id` 与 `sdk_expire_time` 来自非敏感的 `body.sdkAuth`，过期时间为 Unix 秒。MeetingSDK token 优先读取 `body.sdkAuth.sdkToken`，并兼容旧 header `X-Mozi-Agent-Sdk-Token`；敏感入会码不进入 `--flatten` 输出，默认非扁平 transport envelope 的 `.data` 也会移除 `roomCode` 与 body token，并从 `.headers` 中移除旧版 token；数字员工确需动态 MeetingSDK 凭证时显式加 `--include-voip-sdk-token`，并将 stdout 直接交给受控入会进程，不得记录或转发；只有显式 `--debug-raw-events` 才输出原始值。
 - Todo 事件读取顶层 `task_id/subject/creator_id/create_time`；创建和更新事件还提供角色列表、优先级、状态阶段、计划/实际时间、来源与场景字段，更新额外提供 `old_status_stage/update_time`，删除提供 `delete_time`。空的可选时间和 `parent_id` 省略；缺少 `task_id` 或 payload 非法时回退为原始 transport envelope。
 - 好友申请事件读取顶层 `src_open_dingtalk_id/src_name/dest_open_dingtalk_id/remark/source/biz_type/apply_time`；好友添加成功事件读取 `friend_open_dingtalk_id/friend_name/establish_time/direction`。`direction` 为当前用户视角，`active` 表示主动添加，`passive` 表示被动添加；`apply_time/establish_time` 是毫秒时间戳。payload 缺失、为空或无法解析时 stderr 输出 warning，stdout 回退为原始 transport envelope。
 - 互动卡片事件保持顶层 `type/event_id/timestamp/subscribe_id/payload`，结构化上下文优先读取 `payload.body.actionData.context`。通过 `questions[].id` 关联 `answers[question_id]`，`selected` 中的选项 ID 再按同一问题的 `options[].id` 转换为标签；空数组是合法未选择状态，`custom` 独立保留。操作者使用整数 `operatorDTO.uid`，`createUid/orgId` 保持字符串；`bizInfoDTO.bizId`、`sourceTurnId`、`spaceId`、`conversationContextDTO.cid` 均按不透明 ID 关联。`timestamp/event_time/triggerTimestamp` 分别保留且不假设相等；字符串化的 `body.context` 和 `extension` 只作兼容或诊断回退。各层继续保留未知字段；注册时传递 `filterRule={}`，且不接受用户、群、角色或消息 Filter 参数。
 - 听记事件读取顶层 `biz_id/event_time/schema_version/task_uuid/creator_open_dingtalk_id`。`biz_id`、`event_time` 在同一业务事件重试时不变，消费端按 `biz_id` 幂等处理，事件可能重复或乱序；`creator_open_dingtalk_id` 是创建者标识（十进制字符串），不一定是当前接收人。事件不含听记或纪要正文，创建事件不表示纪要已就绪；读取内容用同一 `--profile` 执行 `dws minutes get summary --id <task_uuid>`。`schemaVersion` 不为 1、缺少 `taskUuid` 或创建者标识非法时回退为原始 transport envelope。
 - 图片、文件等媒体消息的 `content` 可能是可读描述；合并转发媒体的下载定位信息位于对应 `forward_messages[].content`。需要实际媒体文件时调用 `dws chat message download-media`。
-- 普通 IM/OA 动作事件输出不含内部 `payload/uid/corpid/clientId/filterSubId/bizid`；VoIP 按已评审协议将所需字段映射为 `target_uid/corp_id/biz_id`。VoIP 原始排查必须显式使用 `--debug-raw-events`，`-f raw` 也必须和该开关一起使用。
+- 普通 IM/OA 动作事件输出不含内部 `payload/uid/corpid/clientId/filterSubId/bizid`；VoIP 按已评审协议将所需字段映射为 `corp_id/biz_id` 等顶层业务字段。VoIP 原始排查必须显式使用 `--debug-raw-events`，`-f raw` 也必须和该开关一起使用。
 - 自己发的消息不作为事件回来（`isSelfLoop` 过滤）；自发验证会看到 0 事件，测试投递使用别人或机器人发消息。
 - `--jq <表达式>` 可进一步过滤或投影扁平输出。
 - `--debug-raw-events` 仅用于服务端联调，正常消费不要使用；它和 `--flatten` 互斥，`-f raw` 也不能与 `--flatten` 同时使用。

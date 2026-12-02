@@ -264,6 +264,24 @@ func TestCrossPlatformCoverageCollectionAndRotationCoverage(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageEmitAfterClose(t *testing.T) {
+	writer, err := NewDateRotatingWriter(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := NewFileSink(writer, NewChain(""), nil)
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := sink.Emit(&Event{}); err == nil || !strings.Contains(err.Error(), "audit: writer is closed") {
+		t.Fatalf("Emit after Close: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= auditLockTimeout/3 {
+		t.Fatalf("closed writer took %v to reject an event", elapsed)
+	}
+}
+
 func TestCrossPlatformCoverageSinkAndForwarderFailureCoverage(t *testing.T) {
 	originalMarshal, originalWrite := sinkMarshal, sinkWrite
 	originalForwardMarshal, originalRedact := forwardMarshal, forwardRedactEventJSON

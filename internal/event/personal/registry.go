@@ -23,6 +23,21 @@ import (
 )
 
 const (
+	EventAITableRecordCreated         = "user_aitable_record_created"
+	EventAITableRecordUpdated         = "user_aitable_record_updated"
+	EventAITableRecordDeleted         = "user_aitable_record_deleted"
+	EventAITableFieldCreated          = "user_aitable_field_created"
+	EventAITableFieldUpdated          = "user_aitable_field_updated"
+	EventAITableFieldDeleted          = "user_aitable_field_deleted"
+	EventAITableViewCreated           = "user_aitable_view_created"
+	EventAITableViewUpdated           = "user_aitable_view_updated"
+	EventAITableViewDeleted           = "user_aitable_view_deleted"
+	EventAITableTableCreated          = "user_aitable_table_created"
+	EventAITableTableUpdated          = "user_aitable_table_updated"
+	EventAITableTableDeleted          = "user_aitable_table_deleted"
+	EventAITableDashboardCreated      = "user_aitable_dashboard_created"
+	EventAITableDashboardUpdated      = "user_aitable_dashboard_updated"
+	EventAITableDashboardDeleted      = "user_aitable_dashboard_deleted"
 	EventMinutesTaskCreated           = "user_minutes_task_created"
 	EventMinutesSummaryGenerated      = "user_minutes_summary_generated"
 	EventMention                      = "user_im_message_receive_at"
@@ -55,7 +70,19 @@ const (
 	EventCardAction                   = "user_card_action_triggered"
 	EventFriendRequestReceived        = "user_contact_friend_request_received"
 	EventFriendAdded                  = "user_contact_friend_added"
+	EventContactEmpModify             = "user_contact_emp_modify"
 	EventCalendarEventChanged         = "user_calendar_event_changed"
+	EventDriveNodeCreate              = "user_drive_node_create"
+	EventDriveNodeEdit                = "user_drive_node_edit"
+	EventDriveNodeRecycle             = "user_drive_node_recycle"
+	EventDriveNodeRename              = "user_drive_node_rename"
+	EventDriveNodeCommentCreate       = "user_drive_node_comment_create"
+	EventDriveNodeCommentModify       = "user_drive_node_comment_modify"
+	EventDriveNodeCommentDelete       = "user_drive_node_comment_delete"
+	EventDriveNodeMemberAdd           = "user_drive_node_member_add"
+	EventDriveNodeMemberModify        = "user_drive_node_member_modify"
+	EventDriveNodeMemberRemove        = "user_drive_node_member_remove"
+	EventDriveNodeShareScopeChange    = "user_drive_node_share_scope_change"
 )
 
 const (
@@ -105,6 +132,8 @@ type RuleOptions struct {
 	RoleTypes      []string
 	CalendarIDs    []string
 	ChangeTypes    []string
+	ResourceType   string
+	ResourceID     string
 }
 
 type SchemaPendingError struct {
@@ -452,6 +481,17 @@ var definitions = []Definition{
 		Public:         true,
 	},
 	{
+		EventKey:       EventContactEmpModify,
+		DisplayName:    "通讯录员工职位/部门变更",
+		Description:    "当前用户可见的组织成员职位或部门变更；一条事件只含一个可见字段（title 或 dept），部门前后链已过滤不可见部门，不可见字段不推送；需平台完成事件登记，CLI 目录可见不代表当前环境已开通",
+		Category:       "contact",
+		RuleType:       "all",
+		Status:         StatusEnabled,
+		RequiredParams: nil,
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
 		EventKey:    EventMinutesTaskCreated,
 		DisplayName: "创建听记",
 		Description: "听记对象、必要关联和默认权限初始化成功后通知符合订阅和读取权限条件的接收人；不含复用已有听记",
@@ -480,6 +520,217 @@ var definitions = []Definition{
 		Status:      StatusEnabled,
 		Auth:        map[string]any{"identity": "user"},
 		Public:      true,
+	},
+	{
+		EventKey:       EventDriveNodeCreate,
+		DisplayName:    "文档节点创建",
+		Description:    "订阅场域内新建文档节点（文件/文件夹）后通知；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeEdit,
+		DisplayName:    "文档节点编辑",
+		Description:    "订阅场域内文档节点内容发生变化后通知；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeRecycle,
+		DisplayName:    "文档节点移入回收站",
+		Description:    "订阅场域内文档节点被移入回收站后通知；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeRename,
+		DisplayName:    "文档节点重命名",
+		Description:    "订阅场域内文档节点被重命名后通知，载荷含新旧名称；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeCommentCreate,
+		DisplayName:    "文档评论创建",
+		Description:    "订阅场域内文档节点新增评论后通知，载荷含评论 ID 与内容；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeCommentModify,
+		DisplayName:    "文档评论修改",
+		Description:    "订阅场域内文档节点评论被修改后通知，载荷含评论 ID 与内容；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeCommentDelete,
+		DisplayName:    "文档评论删除",
+		Description:    "订阅场域内文档节点评论被删除后通知，载荷含评论 ID；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeMemberAdd,
+		DisplayName:    "文档成员新增",
+		Description:    "订阅资源被添加成员后通知，载荷含成员与角色；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeMemberModify,
+		DisplayName:    "文档成员变更",
+		Description:    "订阅资源的成员角色发生变化后通知，载荷含成员与新旧角色；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeMemberRemove,
+		DisplayName:    "文档成员移除",
+		Description:    "订阅资源的成员被移除后通知，载荷含成员与原角色；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventDriveNodeShareScopeChange,
+		DisplayName:    "文档共享范围变更",
+		Description:    "订阅资源的共享范围（可见性/分享链接等）发生变化后通知，载荷含新旧共享范围；订阅需目标资源 manager 及以上权限",
+		Category:       "drive",
+		RuleType:       "resource",
+		Status:         StatusEnabled,
+		RequiredParams: []string{"resource-type"},
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey: EventAITableRecordCreated, DisplayName: "AI 表格记录创建",
+		Description: "接收 AI 表格记录创建或恢复通知，包含记录标识及可用的变更后值。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableRecordUpdated, DisplayName: "AI 表格记录修改",
+		Description: "接收 AI 表格记录修改通知，包含记录标识及可用的变更后值。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableRecordDeleted, DisplayName: "AI 表格记录删除",
+		Description: "接收 AI 表格记录删除通知，包含记录标识，不包含已删除内容。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableFieldCreated, DisplayName: "AI 表格字段创建",
+		Description: "接收 AI 表格字段创建或恢复通知，包含字段标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableFieldUpdated, DisplayName: "AI 表格字段修改",
+		Description: "接收 AI 表格字段修改通知，包含字段标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableFieldDeleted, DisplayName: "AI 表格字段删除",
+		Description: "接收 AI 表格字段删除通知，包含字段标识，不包含已删除内容。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableViewCreated, DisplayName: "AI 表格视图创建",
+		Description: "接收 AI 表格视图创建或恢复通知，包含视图标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableViewUpdated, DisplayName: "AI 表格视图修改",
+		Description: "接收 AI 表格视图修改通知，包含视图标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableViewDeleted, DisplayName: "AI 表格视图删除",
+		Description: "接收 AI 表格视图删除通知，包含视图标识，不包含已删除内容。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableTableCreated, DisplayName: "AI 表格数据表创建",
+		Description: "接收 AI 表格数据表创建或恢复通知，包含数据表标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableTableUpdated, DisplayName: "AI 表格数据表修改",
+		Description: "接收 AI 表格数据表修改通知，包含数据表标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableTableDeleted, DisplayName: "AI 表格数据表删除",
+		Description: "接收 AI 表格数据表删除通知，包含数据表标识，不包含已删除内容。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableDashboardCreated, DisplayName: "AI 表格仪表盘创建",
+		Description: "接收 AI 表格仪表盘创建或恢复通知，包含仪表盘标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableDashboardUpdated, DisplayName: "AI 表格仪表盘修改",
+		Description: "接收 AI 表格仪表盘修改通知，包含仪表盘标识及可用的变更后信息。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventAITableDashboardDeleted, DisplayName: "AI 表格仪表盘删除",
+		Description: "接收 AI 表格仪表盘删除通知，包含仪表盘标识，不包含已删除内容。",
+		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: true,
 	},
 }
 
@@ -549,6 +800,9 @@ func BuildSchemaDocumentForMode(def Definition, flatten bool) SchemaDocument {
 	if flatten {
 		jqRootPath = "."
 		schema = outputSchema(def.EventKey)
+	}
+	if !flatten && isAITableEvent(def.EventKey) {
+		schema = aitableTransportSchema(def.EventKey)
 	}
 	return SchemaDocument{
 		EventKey:       def.EventKey,
@@ -665,9 +919,23 @@ func BuildRuleParam(eventKey string, opts RuleOptions) (ruleType string, rulePar
 		if groupID == "" {
 			return "", nil, fmt.Errorf("--group is required for %s", eventKey)
 		}
+		// 一个 group 规则只对应一个群；多值会被服务端会话 ID 解码静默截断成单群，
+		// 使调用方误以为多个群都已订阅成功。
+		if strings.ContainsAny(groupID, ",，") {
+			return "", nil, errors.New("--group 仅支持单个 openConversationId，多群请分别创建订阅")
+		}
 		return def.RuleType, map[string]any{
 			"openConversationId": groupID,
 		}, nil
+	case "resource":
+		if err := ValidateDriveTargetOptions(eventKey, userID, openDingTalkID, groupID); err != nil {
+			return "", nil, err
+		}
+		ruleParam, err := buildDriveResourceRuleParam(eventKey, opts)
+		if err != nil {
+			return "", nil, err
+		}
+		return def.RuleType, ruleParam, nil
 	default:
 		return "", nil, &SchemaPendingError{EventKey: eventKey}
 	}
@@ -729,6 +997,106 @@ func normalizeTodoRoleTypes(values []string) ([]string, error) {
 		}
 	}
 	return roles, nil
+}
+
+// ValidateDriveTargetOptions 是文档事件目标参数报错的唯一来源：
+// CLI 预校验与 BuildRuleParam 共用，保证 --user/--open-dingtalk-id/--group
+// 误用时两条路径都给出改用场域参数的提示，而不是通用不支持报错。
+func ValidateDriveTargetOptions(eventKey, userID, openDingTalkID, groupID string) error {
+	if strings.TrimSpace(userID) != "" {
+		return fmt.Errorf("--user is not supported for %s; 文档事件请用 --resource-type/--resource-id", eventKey)
+	}
+	if strings.TrimSpace(openDingTalkID) != "" {
+		return fmt.Errorf("--open-dingtalk-id is not supported for %s; 文档事件请用 --resource-type/--resource-id", eventKey)
+	}
+	if strings.TrimSpace(groupID) != "" {
+		return fmt.Errorf("--group is not supported for %s; 群空间场域请用 --resource-type group --resource-id <openConversationId>", eventKey)
+	}
+	return nil
+}
+
+const driveResourceFilterRuleMaxBytes = 1024
+
+// buildDriveResourceRuleParam generates the filterRule for drive node events.
+// 口径与 songsounds CliFilterRuleParser 同步：注册入参实际两参
+// （resourceType 必填 + resourceId 按场域），corpId 一律不传，由服务端
+// 按请求 orgId 对个人场域换算补齐；序列化后整串不得超过 1024 字节。
+func buildDriveResourceRuleParam(eventKey string, opts RuleOptions) (map[string]any, error) {
+	resourceType := strings.TrimSpace(opts.ResourceType)
+	if resourceType == "" {
+		return nil, fmt.Errorf("--resource-type is required for %s；可选场域：my_file、my_wiki、team_file、team_wiki、node、group", eventKey)
+	}
+	resourceID := strings.TrimSpace(opts.ResourceID)
+	switch resourceType {
+	case "my_file", "my_wiki":
+		if resourceID != "" {
+			return nil, fmt.Errorf("--resource-id is not supported for %s；个人场域（%s）无需资源 ID", eventKey, resourceType)
+		}
+	case "team_file", "team_wiki", "node":
+		if resourceID == "" {
+			return nil, fmt.Errorf("--resource-id is required for %s（%s 场域）", eventKey, resourceType)
+		}
+		if !isDentryUUID(resourceID) {
+			hint := "node 场域传节点 dentryUuid（与文档链接 token、doc/drive 的 nodeId 同值）"
+			if resourceType != "node" {
+				hint = "空间根 dentryUuid 获取：team_file 用 dws wiki space list --type orgSpace 按 spaceId 取 rootFolderId，team_wiki 用 dws wiki +node-get 取 #ROOT# 节点；不要传数字 spaceId"
+			}
+			return nil, fmt.Errorf("--resource-id %q 不是合法的 dentryUuid（32 位字母数字）；%s", resourceID, hint)
+		}
+	case "group":
+		if resourceID == "" {
+			return nil, fmt.Errorf("--resource-id is required for %s（group 场域）", eventKey)
+		}
+		// 一个订阅只对应一个群空间；多值会与服务端单会话解析冲突。
+		if strings.ContainsAny(resourceID, ",，") {
+			return nil, errors.New("--resource-id 仅支持单个 openConversationId，多群请分别创建订阅")
+		}
+		if !isOpenConversationID(resourceID) {
+			return nil, fmt.Errorf("--resource-id %q 不是合法的群会话 openConversationId（cid 前缀、Base64 样式）；group 场域需传群会话 ID 且订阅人须在群内", resourceID)
+		}
+	default:
+		return nil, fmt.Errorf("--resource-type %q 不在支持的场域内；可选：my_file、my_wiki、team_file、team_wiki、node、group", resourceType)
+	}
+	ruleParam := map[string]any{"resourceType": resourceType}
+	if resourceID != "" {
+		ruleParam["resourceId"] = resourceID
+	}
+	// ruleParam 只含字符串键值，json.Marshal 不会失败（同 output_aitable.go 快照序列化口径）。
+	encoded, _ := json.Marshal(ruleParam)
+	if len(encoded) > driveResourceFilterRuleMaxBytes {
+		return nil, fmt.Errorf("filterRule 序列化后 %d 字节，超过 %d 字节上限", len(encoded), driveResourceFilterRuleMaxBytes)
+	}
+	return ruleParam, nil
+}
+
+func isDentryUUID(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	for _, r := range value {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func isOpenConversationID(value string) bool {
+	if !strings.HasPrefix(value, "cid") || len(value) <= len("cid") {
+		return false
+	}
+	rest := value[len("cid"):]
+	for _, r := range rest {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '+' && r != '/' && r != '=' {
+			return false
+		}
+	}
+	return true
+}
+
+// IsDriveNodeEvent reports whether eventKey belongs to the drive node event family.
+func IsDriveNodeEvent(eventKey string) bool {
+	return strings.HasPrefix(eventKey, "user_drive_node_")
 }
 
 func buildTargetUIDRuleParam(ruleType, eventKey, userID, openDingTalkID, groupID string) (string, map[string]any, error) {

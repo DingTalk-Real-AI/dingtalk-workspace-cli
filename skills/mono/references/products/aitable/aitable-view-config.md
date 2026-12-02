@@ -3,6 +3,15 @@
 按属性局部读/写视图配置。每个属性独立子命令，typed flag 友好，agent 不必拼 JSON。
 向后兼容：`view update --config '{...}'` 一次多属性入口仍可用。
 
+## 看板分组
+
+数据表 `Kanban` 视图的分组通过公共 `group` 配置创建或更新，不直接写内部 `custom`，也不使用仪表盘 `KANBAN_VIEW` 图表替代。
+
+- 分组只支持一条规则，使用当前表的真实 `fieldId`，`direction=asc`；不支持多层分组、降序或空数组清除分组。
+- 分组字段必须支持看板（单选、多选或已有流程字段）。普通文本字段须保留原列，在任务授权范围内创建或复用类型及含义一致的单选辅助列，按原值建立选项并填充全部目标记录后再绑定；不能只建空字段，也不能直接改变原列类型。
+- 回读的有效 `group` 应与 `custom.groupBase.baseFieldId` 一致；只有通用 `group`、缺少实际分组依据的旧配置尚未生效。更新原视图修复，不重复创建替代视图。
+- 页面验收核对分组数量、各组卡片及总记录数；空值记录单独核对，不能在辅助列映射时丢失。汇总完成率按完成条数合计除以总条数合计计算。
+
 ## viewType × 支持矩阵
 
 | viewType | card | timebar | aggregate | filter / sort / group | visible-fields | field-widths | name |
@@ -68,7 +77,7 @@ dws aitable view update card --view-id GALLERY_ID --json '{"coverMode":"custom",
 | `--end-field` | string (date fieldId) | 结束日期字段 |
 | `--display-field-id` | string | 时间条上显示的标题字段 |
 | `--timeline-scale` | string | `year` / `quarter` / `month` / `weeks` |
-| `--color-configs` | JSON 数组 | 颜色配置数组（结构由下游协议定义；清空传 `[]`） |
+| `--color-configs` | JSON 数组 | `colorConfigs` 规则数组：`type=FILTER` 时 `value` 为视图筛选条件数组，`[]` 匹配全部；`type=SINGLE_OPTION` 时 `value` 为单选 fieldId，跟随选项颜色。清空传 `[]` |
 | `--official-holiday` | bool | 是否标注法定节假日 |
 | `--json` | JSON | 完整 ganttTimebar 子块 |
 
@@ -76,6 +85,8 @@ dws aitable view update card --view-id GALLERY_ID --json '{"coverMode":"custom",
 dws aitable view update timebar --view-id GANTT_ID --start-field fldStart --end-field fldEnd --timeline-scale month
 dws aitable view update timebar --view-id GANTT_ID --official-holiday=true
 ```
+
+固定红色使用 `[{"type":"FILTER","value":[],"color":"#FFFFFF","bgColor":"","bgColorKey":"red_5"}]`；跟随单选字段使用 `[{"type":"SINGLE_OPTION","value":"fldStatus"}]`，按数组顺序匹配。`bgColorKey` 使用 `red/orange/yellow/lime/green/teal/lightblue/blue/purple/pink/grey` 加 `_0` 至 `_6`（0 最浅、6 最浓，实际色值跟随主题），不使用条件填色语义名、数字字符串或 HEX。精确背景色用 `bgColor="#FFF1F0"` 并将 `bgColorKey` 留空。
 
 ### view update aggregate（仅 Grid）
 

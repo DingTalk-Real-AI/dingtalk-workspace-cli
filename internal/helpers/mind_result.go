@@ -68,7 +68,7 @@ func callMindResult(cmd *cobra.Command, tool string, args map[string]any) (outpu
 	if tool == "list_mind_nodes" {
 		return mindQueryResult(tool, args, receipt), nil
 	}
-	return mindBindRecoveryProfile(cmd, mindWriteResult(tool, args, receipt))
+	return bindRecoveryProfile(cmd, mindWriteResult(tool, args, receipt))
 }
 
 // Accept only the two documented projections: the flattened MCP result, or a
@@ -458,18 +458,23 @@ func mindRecoveryQuote(value string) string {
 	return "$'" + escaped + "'"
 }
 
-// Resolve only non-sensitive metadata; never read credentials to build a hint.
-// Explicit selection remains usable if the metadata store is unavailable.
-func mindBindRecoveryProfile(cmd *cobra.Command, result output.CommandResult) (output.CommandResult, error) {
-	if result.Outcome() != output.OutcomePending {
-		return result, nil
-	}
+func invocationProfileSelector(cmd *cobra.Command) string {
 	selector := authpkg.RuntimeProfile()
 	if cmd != nil && cmd.Flags().Lookup("profile") != nil {
 		if explicit, err := cmd.Flags().GetString("profile"); err == nil && explicit != "" {
 			selector = explicit
 		}
 	}
+	return selector
+}
+
+// Resolve only non-sensitive metadata; never read credentials to build a hint.
+// Explicit selection remains usable if the metadata store is unavailable.
+func bindRecoveryProfile(cmd *cobra.Command, result output.CommandResult) (output.CommandResult, error) {
+	if result.Outcome() != output.OutcomePending {
+		return result, nil
+	}
+	selector := invocationProfileSelector(cmd)
 	if identity, err := profilemetadata.ResolveReadOnly(config.DefaultConfigDir(), selector); err == nil && identity != nil && identity.CorpID != "" && identity.UserID != "" {
 		selector = identity.CorpID + ":" + identity.UserID
 	}

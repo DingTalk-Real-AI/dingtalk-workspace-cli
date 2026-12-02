@@ -24,3 +24,12 @@ func NormalizeChatA2UISummary(flag, value string, supplied bool) (string, error)
 	}
 	return value, nil
 }
+
+// ValidateChatA2UIXpnContent preserves omitted notification settings and rejects
+// explicitly blank content. Valid content is passed through without trimming.
+func ValidateChatA2UIXpnContent(value string, supplied bool) error {
+	if supplied && strings.TrimSpace(value) == "" {
+		return apperrors.NewValidation("--xpn-content must not be blank")
+	}
+	return nil
+}

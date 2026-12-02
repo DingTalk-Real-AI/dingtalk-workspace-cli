@@ -19,7 +19,7 @@ var RecordBulkPatch = shortcut.Shortcut{
 	Command:     "+record-bulk-patch",
 	Product:     serverMain,
 	Description: "完整查询目标记录后批量合并同一组 cells，自动分片并逐条读回验证",
-	Intent:      "当你要按 filters/关键词/recordIds 对一批已有记录应用相同字段补丁时使用；必须显式选择范围或 --all，并受 max-matches 写前上限保护。",
+	Intent:      "当你要按 filters/关键词/recordIds 对一批已有记录应用相同字段补丁时使用；必须显式选择范围或 --all，并受 max-matches 写前上限保护。" + recordAttachmentRecoveryHelp,
 	Risk:        shortcut.RiskHighWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "high", Confirmation: "user_required", Idempotency: "idempotent",
@@ -34,7 +34,7 @@ var RecordBulkPatch = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
 		{Name: "table-id", Type: shortcut.FlagString, Desc: "Table ID", Required: true},
-		{Name: "patch", Type: shortcut.FlagString, Desc: "要合并到每条记录的非空 cells JSON 对象", Required: true},
+		{Name: "patch", Type: shortcut.FlagString, Desc: "要合并到每条记录的非空 cells JSON 对象。" + aitableprotocol.RecordUpdateCellsHelp, Required: true},
 		{Name: "filters", Type: shortcut.FlagString, Desc: aitableprotocol.RecordFiltersHelp + "（选择条件之一）"},
 		{Name: "query", Type: shortcut.FlagString, Desc: "全文关键词（选择条件之一）"},
 		{Name: "record-ids", Type: shortcut.FlagStringSlice, Desc: "明确的 recordId 列表（选择条件之一）"},

@@ -68,6 +68,12 @@ dws chat +messages-query-send-status --open-task-id <openTaskId> --format json
 原子 `message send` 只在 Shortcut 缺少真实必需字段时使用。群聊目标用 `--conversation-id`；单聊目标
 用 `--user` 或 `--open-dingtalk-id`，三者通常互斥。发送前核对接收对象、消息类型和资源来源。
 
+## 文件夹浏览
+
+取得真实文件夹 ID 或 URL 后，使用 `dws chat +messages-resource-folder --folder <ID或URL>`。
+`--folder` 必填，默认返回一层子项；需要嵌套目录树时加 `--recursive`。目录按当前 profile 的权限读取。
+检查 `complete/truncated/stopReason` 和节点错误；部分失败会保留已读取的内容，退出码为 7。
+
 ## 资源下载
 
 公开 `+messages-resource-download` 使用工作目录内安全相对路径，默认不覆盖；完整文件先写入

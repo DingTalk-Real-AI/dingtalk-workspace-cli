@@ -16,11 +16,12 @@
 | 根据消息 ID 批量取详情与 reaction | `dws chat +messages-mget ...` |
 | 读取已知 thread/topic 的全部回复 | `dws chat +thread-replies ...` |
 | 下载单个 mediaId/fileId | `dws chat +messages-resource-download ...` |
+| 浏览已知钉盘文件夹 | `dws chat +messages-resource-folder --folder <ID或URL>`；加 `--recursive` 展开目录树 |
 
 - `+messages-send` 只暴露下层真实支持的身份能力：user 支持文本/Markdown、已有 mediaId 图片、本地文件和幂等键；bot 支持群聊、最多 100 个稳定群 ID 的逐项 ledger 或批量单聊文本/Markdown；webhook 的目标由 token 所在群决定。该 Shortcut 的 Bot/Webhook 路由不支持富媒体。
 - 需要机器人发送公网图片 URL 或本地文件时，直接使用 `chat message send-by-bot`；它分别支持 `--msg-type image --image-url` 和 `--msg-type file --file-path`。
 - `+chat-messages --page-all` 连续读取 typed `nextPage.time`，按消息 ID 去重并受 `--page-limit/--max-results` 约束；`--output` 将同一完整性 ledger 原子写入工作目录内 JSON。
-- `+messages-send` 会自动规范化并补齐 @ 占位符。user 使用 `<@id>` / `<@all>`；bot/webhook 使用 `@id` / `@手机号` / `@all`。声明 `--at-*` / `--at-all` 即可，不要为统一 Shortcut 手工拼 `@10`。
+- `+messages-send` 会规范化成员和 @所有人占位符。user 使用 `<@id>` / `<@all>`，bot/webhook 使用 `@id` / `@手机号` / `@all`。user 群聊要 @群身份时，先用 `+chat-role-list` 查询目标群的 `openGroupRoleId`，用 `--markdown` 提供含 `<@openGroupRoleId>` 的正文，并用 `--at-open-group-role-ids` 传入对应 ID。
 - `+search-msg --page-all` 连续翻页并默认按消息 ID 批量富化；任何续页或富化失败都会保留已取得结果并返回逐项失败 ledger。
 - `+active-conversations` 保留为隐藏但可执行的兼容入口；新调用使用 `+recent-conversations`。两者共用参数、校验和查询实现，使用旧名不会额外告警。
 - `+recent-conversations` 的 `--start` 选填，省略时从有效 `--end` 往前推 24 小时；两个时间参数都省略即查询最近 24 小时，仅传 `--end` 即查询该结束时间之前 24 小时，不是当天零点。显式 `--start` 沿用原解析规则，空值或纯空白仍报错。自动翻页并按 `openConversationId` 去重；`--page-delay` 默认 200ms（0–60000ms，等待可取消）。会话总有 `name` 和 `nameKnown`，未知名称为 `""` / `false`。成功及页数上限结果在 `data`，需检查 `complete` 和 `meta.pagination`；`pageSize` 记录 `--limit`。
@@ -507,6 +508,7 @@ Flags:
       --limit int        每页返回数量（默认 20）
       --cursor string    分页游标（默认 "0"，翻页传 nextCursor）
       --exclude-muted    是否排除已设置免打扰的群聊（默认 false）
+      --group-type string   按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群、NORMAL 普通群（可选）
 ```
 
 ### data-auth (数据授权)
@@ -619,6 +621,7 @@ Flags:
       --title string             消息标题（可选，默认「消息」）
       --at-all                   @所有人（仅群聊时生效，可选，默认 false）
       --at-open-dingtalk-ids string  @指定成员的 openDingTalkId 列表，逗号分隔（仅群聊时生效，可选）
+      --at-open-group-role-ids strings  @群身份 ID，逗号分隔（仅群聊文本或 Markdown）
       --media-id string          上游提供的有效图片 mediaId（仅 msgType=image）
       --msg-type string          消息类型: image/file/audio/video（本地文件统一使用 file；image 仅配合已有 mediaId）
       --dentry-id int64          已有钉盘文件 dentryId（兼容参数，非本地文件发送的默认路径）
@@ -636,6 +639,7 @@ Flags:
   - 纯文本/Markdown 单聊发送时 `--user` 和 `--open-dingtalk-id` 都可用；传 `--user` 时直接走 userId 发送能力
   - --conversation-id 的兼容别名: --group, --id, --chat
   - --at-all 和 --at-open-dingtalk-ids 仅在 --conversation-id 群聊时生效，单聊时无效；当设置--at-all时，消息内容中一定要包含对应的占位符<@all>;当设置--at-open-dingtalk-ids openDingTalkId1,openDingTalkId2时，消息内容中一定要包含对应格式的占位符<@openDingTalkId1> <@openDingTalkId2>
+  - 传 --at-open-group-role-ids 时，正文须写对应的 <@openGroupRoleId>，用 +chat-role-list 查询 ID。
   - **换行符**：消息内容按 Markdown 渲染，换行有两层要求，缺一不可：
     1. 必须使用**真实换行符**（Unicode `U+000A`），而非字面量字符串 `\n`（反斜杠 + 字母 n）。程序或大模型构造参数时，须确保已正确反转义；否则全部内容会渲染在同一行
     2. Markdown 规范下**单个换行不产生换行效果**。需要换行时请使用：段落分隔（连续两个真实换行符 `\n\n`）、行尾两个空格 + 真实换行符（硬换行 `<br>`），或直接写 HTML 的 `<br>` 标签
@@ -1339,6 +1343,7 @@ Flags:
       --limit int           每页返回数量（默认 20）
       --cursor string       分页游标（默认 "0"，翻页传 nextCursor）
       --exclude-muted       是否排除已设置免打扰的群聊（默认 false）
+      --group-type string   按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群、NORMAL 普通群（可选）
 
 注意:
   - --nicks 传人员昵称（花名），逗号分隔，如 "风雷,山乔"
@@ -1995,27 +2000,28 @@ Flags:
 
 ### group audit-join-validation (审批入群验证)
 
-#### 审批入群验证 — 通过、删除单个审核
+#### 审批入群验证 — 通过、删除、忽略、拒绝、拉黑
 
-当前仅 AuditApprove（通过）和 AuditDelete（删除）两个动作可用。
+支持五种审批动作：AuditApprove（通过）、AuditDelete（删除）、AuditIgnore（忽略）、AuditRefuse（拒绝）、AuditBlock（拒绝且不再接受该用户的申请）。AuditApplying 是记录的待处理状态，不是审批操作，传入会被客户端拒绝。
 
 ```
 Usage:
   dws chat group audit-join-validation [flags]
 Example:
   dws chat group audit-join-validation --group <openConversationId> --record-id 123456 --applicant <openDingTalkId> --inviter <openDingTalkId> --status AuditApprove
-  dws chat group audit-join-validation --group <openConversationId> --record-id 123456 --applicant <openDingTalkId> --inviter <openDingTalkId> --status AuditDelete
+  dws chat group audit-join-validation --group <openConversationId> --record-id 123456 --applicant <openDingTalkId> --inviter <openDingTalkId> --status AuditRefuse
   # 查询入群验证记录: dws chat group list-join-validations
 Flags:
       --group string        群 openConversationId (必填)
       --record-id string    申请记录 ID (必填)
       --applicant string    申请人 openDingTalkId (必填)
       --inviter string      邀请人 openDingTalkId (必填)
-      --status string       审批动作: AuditApprove(通过) / AuditDelete(删除) (必填)
+      --status string       审批动作: AuditApprove(通过) / AuditDelete(删除) / AuditIgnore(忽略) / AuditRefuse(拒绝) / AuditBlock(拒绝且拉黑) (必填)
       --description string  审批说明（可选）
 
 注意:
-  - status 仅支持 AuditApprove(通过) 和 AuditDelete(删除)；AuditIgnore(忽略)、AuditRefuse(拒绝)、AuditBlock(拒绝且拉黑) 会被服务端拒绝报 unsupported audit status，属服务端限制
+  - status 支持上述五种动作；AuditApplying 与未知值会在客户端被拒绝，不会发起 MCP 调用
+  - 审批为写操作且需要群主/管理员权限；服务端拒绝、无权限或重复处理会原样返回错误
   - record-id、applicant、inviter 可通过 dws chat group list-join-validations 查询获得
 ```
 
@@ -2473,7 +2479,9 @@ dws chat message send --conversation-id <openConversationId> --msg-type image --
 
 **注意：send-card 必须和 update-card 搭配使用。** 创建卡片时无需传入内容，后续通过 update-card 更新内容，最后一次更新必须将 --flow-status 设为 3（finish），否则卡片会一直处于"生成中"的加载状态。
 
-`send-a2ui-card` 调用 `im.create_and_send_a2ui_card`，必须传 `--content` JSON 字符串数组（元素为 A2UI 协议 JSON）。生成内容时可参考 [A2UI 展示卡片指南](chat/a2ui.md)，使用完整的 `createSurface`、组件定义和数据绑定创建卡片。CLI 会解析为 `a2uiMessages`，单聊传 userId 时自动解析为 openDingTalkId。`--summary` 写入顶层 `summary`，是卡片无法渲染时的降级文案，省略时为 `互动卡片`；`--support-forward` 写入顶层 `supportForward`，默认 `false`。创建时默认 `flowStatus=PROCESSING`。群聊支持 `--at-open-dingtalk-ids`（成员声明，含重复最多100）和 `--at-all`，透传 `atOpenDingTalkIds` / `atAll`；仅显式通知启用一致性校验。支持同批静态绑定，后续流式正文可延后；代码示例不算 @。不传通知参数时保留原正文，单聊拒绝通知参数。流式推荐固定 @ 组件、仅更新绑定正文；更新不新增通知，参见 A2UI 指南。`DWS_A2UI_MENTIONS_DISABLED=1` 可停止新通知和改写。可选 `--a2ui-annotations` 接受 JSON 对象数组并透传为 `a2uiAnnotations`，支持 `[]`；省略时创建请求不携带该字段。完结后的会话摘要由 `artifact` 注解生成，见指南的“组件注解”。创建时还可选 `--extension '{"scene":"example"}'`，接受 key 非空白、value 为字符串的 JSON 对象并透传为 `extension`；支持 `{}` 和空字符串值，省略时不携带该字段。业务 key 由服务端白名单控制，传入不代表已放行；系统字段保持服务端受控语义。`null`、非字符串值及空白 key 会在发送前拒绝。
+`send-a2ui-card` 调用 `im.create_and_send_a2ui_card`，必须传 `--content` JSON 字符串数组（元素为 A2UI 协议 JSON）。生成内容时可参考 [A2UI 展示卡片指南](chat/a2ui.md)，使用完整的 `createSurface`、组件定义和数据绑定创建卡片。CLI 会解析为 `a2uiMessages`，单聊传 userId 时自动解析为 openDingTalkId。`--summary` 写入顶层 `summary`，是卡片无法渲染时的降级文案，省略时为 `互动卡片`；`--support-forward` 写入顶层 `supportForward`，默认 `true`；显式 `--support-forward=false` 保持禁止转发。创建时默认 `flowStatus=PROCESSING`。群聊支持 `--at-open-dingtalk-ids`（成员声明，含重复最多100）和 `--at-all`，透传 `atOpenDingTalkIds` / `atAll`；仅显式通知启用一致性校验。支持同批静态绑定，后续流式正文可延后；代码示例不算 @。不传通知参数时保留原正文，单聊拒绝通知参数。流式推荐固定 @ 组件、仅更新绑定正文；更新不新增通知，参见 A2UI 指南。`DWS_A2UI_MENTIONS_DISABLED=1` 可停止新通知和改写。可选 `--a2ui-annotations` 接受 JSON 对象数组并透传为 `a2uiAnnotations`，支持 `[]`；省略时创建请求不携带该字段。可选 `--reference-open-message-id` 传入被回复消息的加密 openMessageId，透传为嵌套 `replyTo.referenceOpenMessageId`，卡片以回复形式发送；省略时请求不携带 `replyTo`。完结后的会话摘要由 `artifact` 注解生成，见指南的“组件注解”。创建时还可选 `--extension '{"scene":"example"}'`，接受 key 非空白、value 为字符串的 JSON 对象并透传为 `extension`；支持 `{}` 和空字符串值，省略时不携带该字段。业务 key 由服务端白名单控制，传入不代表已放行；系统字段保持服务端受控语义。`null`、非字符串值及空白 key 会在发送前拒绝。
+
+Reply creation requires the atomic `chat message send-a2ui-card` entry; the unified `chat +messages-send --a2ui-messages` entry does not expose the reply option. The CLI trims surrounding whitespace from `--reference-open-message-id` and rejects empty or whitespace-only values with validation exit code 3 before identity resolution or sending. The target service must support `replyTo` and authorize access to the source message. Update and finish the same card with `chat message update-a2ui-card` and its original `bizId`, without resending the reference ID.
 
 隐藏发送者头像：目标环境已将 `hide_avatar` 加入服务端白名单时，创建卡片可传 `--extension '{"hide_avatar":"true"}'`。值是字符串 `"true"`，不是布尔值；它是卡片消息扩展，不放入 A2UI `createSurface`、组件或 surface metadata。未放行时该业务 key 会被过滤，DWS 不会修改白名单；未知 key 的含义须先确认。此扩展不影响服务端生成的系统字段和权限元数据。
 ```

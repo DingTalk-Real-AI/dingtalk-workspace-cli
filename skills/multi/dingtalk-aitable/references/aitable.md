@@ -46,7 +46,7 @@ Base、Table、应用模式 App/Page/Widget、普通 Field、普通 Record、Vie
 | `record create` / `+record-query` | 当前 Table 下的 `recordId` |
 | `view create` / `+view-get` | 当前 Table 下的 `viewId` |
 | Dashboard 或 Chart 创建结果 | 当前 Base 下的 `dashboardId` / `chartId` |
-| `app get` / `app page list` / `app widget list` | 当前 Base 下的 `appId` / `pageId` / `widgetId`；应用页面 `pageId` 同时是对应 Dashboard ID |
+| `app inspect` / `app page list-readonly` / `app widget list` | 只读获取当前 Base 下的 `appId` / `pageId` / `widgetId`；应用页面 `pageId` 同时是对应 Dashboard ID。前两项固定 false，无 App 返回 APP_NOT_FOUND；明确接受初始化才用旧 `app get` / `app page list` |
 
 `baseId` / `tableId` / `fieldId` / `recordId` / `viewId` / `appId` / `pageId` / `widgetId` 是不同类型，不得轮流代入试错；唯一例外是应用页面 `pageId` 与其对应 Dashboard ID 同值。Base 复制目标按根 Skill 的 Golden Route 解析。
 
@@ -299,17 +299,11 @@ Flags:
 
 ## 复杂操作
 
-### 仪表盘 / 图表（建议顺序）
+### 仪表盘 / 图表（按需配置）
 
-```bash
-# 1) 先看配置模板（JSONC）
-dws aitable dashboard config-example --format json
-dws aitable chart widgets-example --format json
+新建/重构分析仪表盘或异常复验涉及计算时，先按 ask 路由执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json` 并等待完成；不得以配置专项或统计补读绕过 pending、失败降级及认证/权限边界。配置、图表批建恢复决策、Chart config 或 Dashboard 完整 config/arrange 按需读取 [aitable-dashboard-chart.md](./aitable/aitable-dashboard-chart.md)；普通 Dashboard CRUD 直接使用命令，不进入复杂配置流程。
 
-# 2) 先拿 dashboard，再拿 chart 详情
-dws aitable dashboard get --base-id <BASE_ID> --dashboard-id <DASHBOARD_ID> --format json
-dws aitable chart get --base-id <BASE_ID> --dashboard-id <DASHBOARD_ID> --chart-id <CHART_ID> --format json
-```
+已有合法 config 且指标/布局语义明确时不重复读模板；需要构造配置时仅获取所需类型模板，Dashboard 完整 config 结构缺失时才读取对应模板。具体读取路径以专项指南为准，不预读两份全量模板。
 
 要点：
 

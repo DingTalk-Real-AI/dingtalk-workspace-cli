@@ -18,12 +18,16 @@ func TestCrossPlatformCoverageMessagesSendA2UIDeliveryOptions(t *testing.T) {
 			name    string
 			flags   []string
 			summary string
+			xpn     string
 			forward bool
 			invalid bool
 		}{
 			{name: "readable default", summary: "互动卡片"},
 			{name: "explicit shareable card", flags: []string{"--card-summary", "Weekly report", "--support-forward"}, summary: "Weekly report", forward: true},
 			{name: "explicit nonshareable card", flags: []string{"--card-summary", "Task result", "--support-forward=false"}, summary: "Task result"},
+			{name: "independent notification", flags: []string{"--card-summary", "摘要", "--xpn-content", " 通知\"结果\"\n已完成 🐳 "}, summary: "摘要", xpn: " 通知\"结果\"\n已完成 🐳 "},
+			{name: "empty notification", flags: []string{"--xpn-content", ""}, invalid: true},
+			{name: "whitespace notification", flags: []string{"--xpn-content", "\t\n\u3000"}, invalid: true},
 			{name: "explicit empty summary", flags: []string{"--card-summary", ""}, invalid: true},
 			{name: "explicit whitespace summary", flags: []string{"--card-summary", " \t\n"}, invalid: true},
 			{name: "invalid forwarding", flags: []string{"--support-forward=invalid"}, invalid: true},
@@ -46,6 +50,10 @@ func TestCrossPlatformCoverageMessagesSendA2UIDeliveryOptions(t *testing.T) {
 				if got["summary"] != tc.summary || got["supportForward"] != tc.forward || got["cardProperty"] != nil {
 					t.Fatalf("delivery metadata=%v", got)
 				}
+				value, exists := got["xpnContent"]
+				if exists != (tc.xpn != "") || (exists && value != tc.xpn) {
+					t.Fatalf("notification=%v present=%v", value, exists)
+				}
 			})
 		}
 	}
@@ -56,10 +64,17 @@ func TestCrossPlatformCoverageMessagesSendA2UIDeliveryOptions(t *testing.T) {
 			t.Fatalf("err=%v calls=%v", err, f.calls)
 		}
 	})
+	t.Run("blank notification is rejected by the execution boundary", func(t *testing.T) {
+		f := &larkAlignmentCaller{}
+		rt := optimizationRuntime(t, f, MessagesSend, map[string]string{"a2ui-messages": `["message"]`, "xpn-content": " "})
+		if err := executeMessagesSendUserShare(rt, "cid", "", "a2ui"); err == nil || len(f.calls) != 0 {
+			t.Fatalf("err=%v calls=%v", err, f.calls)
+		}
+	})
 }
 
 func TestCrossPlatformCoverageMessagesSendA2UIOptionsDoNotAffectText(t *testing.T) {
-	for _, flag := range []string{"--support-forward=true", "--support-forward=false", "--card-summary=", "--biz-card-id=", "--request-id="} {
+	for _, flag := range []string{"--support-forward=true", "--support-forward=false", "--card-summary=", "--biz-card-id=", "--request-id=", "--xpn-content=", "--xpn-content=通知"} {
 		t.Run(flag, func(t *testing.T) {
 			f := &larkAlignmentCaller{}
 			_, err := runChatParity(t, f, "+messages-send", "--group", "cid", "--text", "Ordinary message", flag, "--yes")
@@ -72,7 +87,7 @@ func TestCrossPlatformCoverageMessagesSendA2UIOptionsDoNotAffectText(t *testing.
 	if _, err := runChatParity(t, f, "+messages-send", "--group", "cid", "--text", "Ordinary message", "--yes"); err != nil || len(f.calls) != 1 {
 		t.Fatalf("ordinary text failed: err=%v calls=%v", err, f.calls)
 	}
-	for _, name := range []string{"summary", "supportForward", "a2uiMessages"} {
+	for _, name := range []string{"summary", "supportForward", "a2uiMessages", "xpnContent"} {
 		if _, exists := f.calls[0].args[name]; exists {
 			t.Fatalf("card field %s leaked into ordinary text: %v", name, f.calls)
 		}

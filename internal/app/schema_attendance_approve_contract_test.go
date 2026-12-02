@@ -10,7 +10,7 @@ import "testing"
 // must still reach the final delivered Schema through contract.ParamDecl
 // Required declarations. Otherwise the Agent Schema publishes executable-time
 // required parameters as optional and generated calls cannot run.
-func TestCrossPlatformCoverageAttendanceApproveSuitePublishesRequiredParams(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAttendanceApproveSuitePublishesRequiredParams(t *testing.T) {
 	tests := []struct {
 		canonical string
 		cliPath   string

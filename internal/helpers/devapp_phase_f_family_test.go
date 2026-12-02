@@ -23,6 +23,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 )
 
 // runDevAppFamily 在 stdout/stderr 分流下执行 dev app 命令树（统一输出 dev 域
@@ -347,6 +348,87 @@ func TestDevAppListPaginationProjectsMeta(t *testing.T) {
 			}
 			if env.Meta.Pagination.NextToken != tc.wantNext {
 				t.Fatalf("next_token = %q, want %q: %s", env.Meta.Pagination.NextToken, tc.wantNext, out.String())
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDevMCPServiceListIntegerCursor(t *testing.T) {
+	content := map[string]any{
+		"services":   []string{"service-1"},
+		"hasMore":    true,
+		"nextCursor": json.Number("2"),
+	}
+	runner := &devAppResponseRunner{response: map[string]any{"content": content}}
+	out, errBuf, err := runDevAppFamily(t, runner,
+		"dev", "mcp", "service", "list", "--page-size", "5", "--format", "json")
+	if err != nil {
+		t.Fatalf("Execute() error = %v\nstderr:\n%s", err, errBuf.String())
+	}
+	var env struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Services []string `json:"services"`
+		} `json:"data"`
+		Meta *output.Meta `json:"meta"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatalf("stdout is not a JSON envelope: %v\n%s", err, out.String())
+	}
+	if !env.OK || !reflect.DeepEqual(env.Data.Services, []string{"service-1"}) {
+		t.Fatalf("expected a successful service list: %s", out.String())
+	}
+	if env.Meta == nil || env.Meta.Pagination == nil ||
+		env.Meta.Pagination.EndpointExhausted || env.Meta.Pagination.NextToken != "2" {
+		t.Fatalf("expected a resumable string token of 2: %s", out.String())
+	}
+}
+
+func TestCrossPlatformCoverageDevMCPCredentialListTerminalCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cursor any
+	}{
+		{name: "null", cursor: nil},
+		{name: "number", cursor: 0},
+		{name: "object", cursor: map[string]any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			credentials := []map[string]any{{"id": "cred-1"}}
+			content := map[string]any{
+				"credentials": credentials,
+				"hasMore":     false,
+				"nextCursor":  tc.cursor,
+			}
+			runner := &devAppResponseRunner{response: map[string]any{"content": content}}
+			out, errBuf, err := runDevAppFamily(t, runner,
+				"dev", "mcp", "credential", "list", "--mcp-id", "10520", "--format", "json")
+			if err != nil {
+				t.Fatalf("Execute() error = %v\nstderr:\n%s", err, errBuf.String())
+			}
+			var env struct {
+				OK   bool                       `json:"ok"`
+				Data map[string]json.RawMessage `json:"data"`
+				Meta struct {
+					Pagination map[string]json.RawMessage `json:"pagination"`
+				} `json:"meta"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+				t.Fatalf("stdout is not a JSON envelope: %v\n%s", err, out.String())
+			}
+			var gotCredentials []map[string]any
+			if !env.OK || json.Unmarshal(env.Data["credentials"], &gotCredentials) != nil ||
+				!reflect.DeepEqual(gotCredentials, credentials) {
+				t.Fatalf("expected a successful credential list: %s", out.String())
+			}
+			if string(env.Meta.Pagination["endpoint_exhausted"]) != "true" {
+				t.Fatalf("expected an exhausted endpoint: %s", out.String())
+			}
+			if _, exists := env.Meta.Pagination["next_token"]; exists {
+				t.Fatalf("terminal pagination exposed next_token: %s", out.String())
+			}
+			if _, exists := env.Data["nextCursor"]; exists {
+				t.Fatalf("terminal data exposed nextCursor: %s", out.String())
 			}
 		})
 	}

@@ -1,5 +1,7 @@
 # record stats / group-stats — 服务端聚合统计
 
+> 自然语言统计先执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json`；本页分析路由与命令仅用于用户明确要求执行已写 SQL/指定底层命令，或 ask 明确失败且非认证/权限拒绝、已说明原因后按原意图降级。单表直接聚合用 stats/group-stats，复杂服务端分析用 psql。JSON `outcome=pending` 或 `data.status=pending` 时只按 `meta.operation.next_command` 用同一 `askId` 续等并保持 JSON，缺少续等命令则保留 pending 并说明缺口，不重新提问、不降级；超时或状态未知不作为明确失败。任一入口认证/权限失败均停止并修复，不跨入口规避。非分析记录查询可直达。
+
 统计任务优先使用服务端聚合，不要先用 `record query --all` 下载全表再计算。
 
 ## 命令选择

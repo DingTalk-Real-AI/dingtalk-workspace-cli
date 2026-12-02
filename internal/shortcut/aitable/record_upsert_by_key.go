@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -30,7 +31,7 @@ var RecordUpsertByKey = shortcut.Shortcut{
 	Command:     "+record-upsert-by-key",
 	Product:     serverMain,
 	Description: "按唯一字段值有则更新、无则创建记录，并读回验证",
-	Intent:      "已知一个应当唯一的 fieldId/value、希望幂等同步一条记录时使用；先完整查询键值，0 条创建、1 条更新、2 条以上停止，写后再次查询并验证所有传入 cells。",
+	Intent:      "已知一个应当唯一的 fieldId/value、希望幂等同步一条记录时使用；先完整查询键值，0 条创建、1 条更新、2 条以上停止，写后再次查询并验证所有传入 cells。" + recordAttachmentRecoveryHelp,
 	Risk:        shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium",
@@ -73,7 +74,7 @@ var RecordUpsertByKey = shortcut.Shortcut{
 		{Name: "key-field-id", Type: shortcut.FlagString, Desc: "具有唯一语义的字段 ID", Required: true},
 		{Name: "key-value", Type: shortcut.FlagString, Desc: "字符串键值；与 --key-value-json 二选一"},
 		{Name: "key-value-json", Type: shortcut.FlagString, Desc: "JSON 类型键值；与 --key-value 二选一"},
-		{Name: "cells", Type: shortcut.FlagString, Desc: "要写入的 cells JSON 对象", Required: true},
+		{Name: "cells", Type: shortcut.FlagString, Desc: "要写入的 cells JSON 对象。" + aitableprotocol.RecordUpdateCellsHelp, Required: true},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintExactlyOne, Flags: []string{"key-value", "key-value-json"}, Description: "必须且只能提供一种键值表示"},
@@ -105,19 +106,23 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 			apperrors.WithExecutionStarted(false),
 		)
 	}
-	cells[keyFieldID] = keyValue
-
 	baseID, tableID := rt.Str("base-id"), rt.Str("table-id")
 	preflight, err := queryUniqueRecordByKey(rt, baseID, tableID, keyFieldID, keyValue)
 	if err != nil {
 		return err
 	}
 	action, tool := "create", "create_records"
-	writeRecord := map[string]any{"cells": cells}
+	writeRecord := map[string]any{}
+	noUpdate := false
 	if preflight != nil {
 		action, tool = "update", "update_records"
 		writeRecord["recordId"] = recordID(preflight)
+		cells = recordUpdateCells(cells)
+		// The implicit lookup key must not turn a null-only patch into a write.
+		noUpdate = len(cells) == 0
 	}
+	cells[keyFieldID] = keyValue
+	writeRecord["cells"] = cells
 	params := map[string]any{
 		"baseId": baseID, "tableId": tableID,
 		"records": []any{writeRecord},
@@ -129,9 +134,20 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 	}
 	result.RequestedCount = 1
 	result.Plan = []compositeStep{{Index: 1, Name: action + " record", Tool: tool, Status: "planned", Count: 1, Arguments: params}}
+	if noUpdate {
+		result.Plan[0].Status = "skipped"
+		result.Plan[0].Arguments = nil
+	}
 	if rt.DryRun() {
 		result.Status = "planned"
 		result.Executed = false
+		return rt.Output(result)
+	}
+	if noUpdate {
+		result.Executed = false
+		result.CompletedCount = 1
+		result.CompletedSteps = append(result.CompletedSteps, result.Plan[0])
+		result.Result = map[string]any{"action": "unchanged", "recordId": recordID(preflight), "record": preflight}
 		return rt.Output(result)
 	}
 
@@ -164,6 +180,26 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 			return record, newRecordFieldTypeResolver(rt, baseID, tableID).verify(record, cells)
 		})
 	if verifyErr != nil {
+		batch := []map[string]any{writeRecord}
+		if fields := recordAttachmentRecoveryFields(rt, baseID, tableID, batch); len(fields) > 0 {
+			// A resolved attachment often omits the upload token. That is an
+			// unconfirmed identity, never evidence that the write should replay.
+			result.Status = "unknown"
+			result.Verification = map[string]any{"status": "pending", "attachmentVerification": "unconfirmed", "code": "ATTACHMENT_WRITE_UNCONFIRMED", "fieldIds": fields}
+			addRecordReadbackDiagnostics(result.Verification, verifyErr)
+			result.Checkpoint = map[string]any{"baseId": baseID, "tableId": tableID, "keyFieldId": keyFieldID, "keyValue": keyValue}
+			filters, _ := json.Marshal(map[string]any{"operator": "and", "operands": []any{map[string]any{"operator": "eq", "operands": []any{keyFieldID, keyValue}}}})
+			result.NextCommand = aitableRecoveryCommand("dws", "aitable", "+record-query", "--base-id", baseID, "--table-id", tableID, "--filters", string(filters))
+			if preflight != nil {
+				result.Checkpoint["recordId"] = recordID(preflight)
+				result.NextCommand = aitableRecoveryCommand("dws", "aitable", "+record-query", "--base-id", baseID, "--table-id", tableID, "--record-ids", recordID(preflight))
+			} else if verified != nil {
+				result.Checkpoint["recordId"] = recordID(verified)
+			}
+			result.Plan[0].Arguments = nil
+			result.Warnings = append(result.Warnings, "附件写入尚未确认；仅按原记录 ID 或唯一键只读核对，禁止重放写入。")
+			return compositeError(result, unconfirmedRecordAttachmentError(batch, writeData, fields, verifyErr), false)
+		}
 		result.Status = "unknown"
 		result.FailedCount = 1
 		// An update targets a known record ID and is safe to retry. A create whose
@@ -197,6 +233,9 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 	result.Verification = map[string]any{
 		"status": "verified", "recordId": verifiedID,
 		"checkedFields": sortedMapKeys(cells),
+	}
+	if len(recordAttachmentFields([]map[string]any{writeRecord})) > 0 {
+		result.Verification["attachmentVerification"] = "verified"
 	}
 	result.Result = map[string]any{"action": action, "recordId": verifiedID, "record": verified}
 	if writeErr != nil {
@@ -353,13 +392,16 @@ func verifyRecordCells(record map[string]any, expected map[string]any, fieldType
 		got, exists := actual[fieldID]
 		fieldType := fieldTypes[fieldID]
 		if !exists {
-			if isMultiSelectFieldType(fieldType) && isEmptyJSONList(want) {
+			if (isMultiSelectFieldType(fieldType) || strings.EqualFold(fieldType, "attachment")) && isEmptyJSONList(want) {
 				continue
 			}
-			return fmt.Errorf("read-back mismatch for field %s: got %#v, want %#v", fieldID, got, want)
+			if strings.EqualFold(fieldType, "text") && isEmptyRecordText(want) {
+				continue
+			}
+			return &recordReadbackMismatchError{fieldID: fieldID}
 		}
 		if !recordCellValueEqual(got, want, fieldType) {
-			return fmt.Errorf("read-back mismatch for field %s: got %#v, want %#v", fieldID, got, want)
+			return &recordReadbackMismatchError{fieldID: fieldID}
 		}
 	}
 	return nil
@@ -373,7 +415,13 @@ func verifyRecordCells(record map[string]any, expected map[string]any, fieldType
 // omit or return null for an empty multi-select, so that projection is accepted
 // only after get_fields proves the field type.
 func recordCellValueEqual(got, want any, fieldType string) bool {
+	if strings.EqualFold(fieldType, "attachment") {
+		return recordAttachmentValueEqual(got, want)
+	}
 	if reflect.DeepEqual(got, want) {
+		return true
+	}
+	if got == nil && strings.EqualFold(fieldType, "text") && isEmptyRecordText(want) {
 		return true
 	}
 	if isMultiSelectFieldType(fieldType) && got == nil && isEmptyJSONList(want) {
@@ -458,12 +506,18 @@ func recordCellsMayNeedFields(record map[string]any, expected map[string]any) bo
 	if !ok {
 		return false
 	}
+	if len(recordAttachmentFields([]map[string]any{{"cells": expected}})) > 0 {
+		return true
+	}
 	for fieldID, want := range expected {
 		got, exists := actual[fieldID]
 		if !exists {
 			return true
 		}
 		if isEmptyJSONList(want) && (!exists || got == nil) {
+			return true
+		}
+		if got == nil && isEmptyRecordText(want) {
 			return true
 		}
 		if exists && !reflect.DeepEqual(got, want) && (selectionProjectionShapes(got, want) || scalarProjectionShapes(got, want)) {
@@ -480,6 +534,11 @@ func isMultiSelectFieldType(fieldType string) bool {
 func isEmptyJSONList(value any) bool {
 	items, ok := value.([]any)
 	return ok && len(items) == 0
+}
+
+func isEmptyRecordText(value any) bool {
+	text, ok := value.(string)
+	return ok && text == ""
 }
 
 // Limit schema reads to scalar pairs that could be number/date projections.
@@ -535,7 +594,8 @@ func resolvedRecordFieldTypeResolver(fields []map[string]any) *recordFieldTypeRe
 
 func (r *recordFieldTypeResolver) verify(record map[string]any, expected map[string]any) error {
 	exactErr := verifyRecordCells(record, expected, nil)
-	if exactErr == nil || !recordCellsMayNeedFields(record, expected) {
+	attachment := len(recordAttachmentFields([]map[string]any{{"cells": expected}})) > 0
+	if (exactErr == nil && !attachment) || !recordCellsMayNeedFields(record, expected) {
 		return exactErr
 	}
 	fieldTypes, err := r.resolve()
@@ -545,6 +605,11 @@ func (r *recordFieldTypeResolver) verify(record map[string]any, expected map[str
 	canonical, err := recordVerificationCells(expected, record["cells"].(map[string]any), r.fields)
 	if err != nil {
 		return pendingRecordReadback(err)
+	}
+	for _, fieldID := range recordAttachmentFields([]map[string]any{{"cells": canonical}}) {
+		if !strings.EqualFold(fieldTypes[fieldID], "attachment") {
+			return pendingRecordReadback(fmt.Errorf("cannot establish attachment type for field %s", fieldID))
+		}
 	}
 	return verifyRecordCells(record, canonical, fieldTypes)
 }

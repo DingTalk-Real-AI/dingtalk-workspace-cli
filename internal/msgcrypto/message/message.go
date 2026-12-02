@@ -7,6 +7,7 @@ package message
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type SessionOptions struct {
 	KeyServer           string
 	AllowedRedirectHost string
 	KeystoreDir         string
+	Runtime             Runtime
 }
 
 type Options struct {
@@ -76,6 +78,24 @@ type Policy struct {
 	StaffIDTransform    string
 	TTL                 time.Duration
 	Reason              string
+	FriendlyHint        string
+}
+
+// CryptoDisabledGuidance is the client-side fallback for a policy that resolved
+// to off without a server-provided friendlyHint (e.g. server rollback per the
+// delivery contract). It keeps the standard onboarding path visible to the
+// caller instead of a bare reason.
+const CryptoDisabledGuidance = "当前组织未开通消息解密功能，与登录授权无关。" +
+	"请企业管理员通过邮件联系安恒，提供企业名称和企业 ID，" +
+	"由安恒联系钉钉完成组织开通；开通后请重试。"
+
+// PolicyDisabledHint picks the hint recorded for a policy-off failure entry:
+// the server hint wins; without one the standard onboarding guidance applies.
+func PolicyDisabledHint(hint string) string {
+	if trimmed := strings.TrimSpace(hint); trimmed != "" {
+		return trimmed
+	}
+	return CryptoDisabledGuidance
 }
 
 type DecryptResult struct {
@@ -111,10 +131,11 @@ type PolicyDecision struct {
 }
 
 type Client struct {
-	Identity     func(context.Context, string) (Identity, error)
-	OpenSession  func(context.Context, SessionOptions) (*Session, error)
-	BackendReady func() bool
-	PolicyCache  *PolicyCache
+	Identity            func(context.Context, string) (Identity, error)
+	IdentityWithRuntime func(context.Context, Runtime, string) (Identity, error)
+	OpenSession         func(context.Context, SessionOptions) (*Session, error)
+	BackendReady        func() bool
+	PolicyCache         *PolicyCache
 }
 
 func DefaultClient() *Client {
@@ -125,7 +146,7 @@ func DefaultClient() *Client {
 }
 
 func (c *Client) PolicyDecision(ctx context.Context, rt Runtime, opts Options) (PolicyDecision, error) {
-	identity, err := c.currentIdentity(ctx, opts.ConfigDir)
+	identity, err := c.currentIdentity(ctx, rt, opts.ConfigDir)
 	if err != nil {
 		return PolicyDecision{}, err
 	}
@@ -136,7 +157,7 @@ func (c *Client) PolicyDecision(ctx context.Context, rt Runtime, opts Options) (
 	return PolicyDecision{Policy: policy, Enabled: policyRequiresEncryption(policy.Mode)}, nil
 }
 
-func (c *Client) DecryptInbound(ctx context.Context, rt Runtime, opts Options) (DecryptResult, error) {
+func (c *Client) DecryptInbound(ctx context.Context, rt Runtime, opts Options) (res DecryptResult, retErr error) {
 	layer := strings.TrimSpace(opts.Layer)
 	if layer == "" {
 		layer = "full"
@@ -146,11 +167,15 @@ func (c *Client) DecryptInbound(ctx context.Context, rt Runtime, opts Options) (
 	}
 	dingCiphertext := strings.TrimSpace(opts.Ciphertext)
 	if layer == "full" || layer == "safechat" {
-		session, err := c.openSession(ctx, opts, Policy{KeyServer: opts.KeyServer, AllowedRedirectHost: opts.AllowedRedirectHost})
+		session, err := c.openSession(ctx, rt, opts, Policy{KeyServer: opts.KeyServer, AllowedRedirectHost: opts.AllowedRedirectHost})
 		if err != nil {
 			return DecryptResult{}, err
 		}
-		defer closeSession(session)
+		defer func() {
+			if closeErr := closeSession(session); closeErr != nil {
+				retErr = errors.Join(retErr, closeErr)
+			}
+		}()
 		plain, err := session.Cipher.DecryptMessage(ctx, session.CorpID, session.StaffID, []byte(opts.Ciphertext))
 		if err != nil {
 			return DecryptResult{}, err
@@ -184,16 +209,20 @@ func (c *Client) DecryptInbound(ctx context.Context, rt Runtime, opts Options) (
 	return DecryptResult{Layer: layer, Plaintext: plaintext, DingCiphertext: dingCiphertext, KeyVersion: item.KeyVersion}, nil
 }
 
-func (c *Client) BatchDecryptInbound(ctx context.Context, rt Runtime, opts Options, items []BatchDecryptItem) (BatchDecryptResult, error) {
+func (c *Client) BatchDecryptInbound(ctx context.Context, rt Runtime, opts Options, items []BatchDecryptItem) (res BatchDecryptResult, retErr error) {
 	items = normalizeBatchDecryptItems(items)
 	if len(items) == 0 {
 		return BatchDecryptResult{}, nil
 	}
-	session, err := c.openSession(ctx, opts, Policy{KeyServer: opts.KeyServer, AllowedRedirectHost: opts.AllowedRedirectHost})
+	session, err := c.openSession(ctx, rt, opts, Policy{KeyServer: opts.KeyServer, AllowedRedirectHost: opts.AllowedRedirectHost})
 	if err != nil {
 		return BatchDecryptResult{}, err
 	}
-	defer closeSession(session)
+	defer func() {
+		if closeErr := closeSession(session); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	dingItems := make([]map[string]any, 0, len(items))
 	result := BatchDecryptResult{}
 	for _, item := range items {
@@ -226,14 +255,17 @@ func (c *Client) BatchDecryptInbound(ctx context.Context, rt Runtime, opts Optio
 	return result, nil
 }
 
-func (c *Client) currentIdentity(ctx context.Context, configDir string) (Identity, error) {
+func (c *Client) currentIdentity(ctx context.Context, rt Runtime, configDir string) (Identity, error) {
+	if c != nil && c.IdentityWithRuntime != nil {
+		return c.IdentityWithRuntime(ctx, rt, configDir)
+	}
 	if c != nil && c.Identity != nil {
 		return c.Identity(ctx, configDir)
 	}
 	return Identity{}, fmt.Errorf("msgcrypto/message: identity provider is not configured")
 }
 
-func (c *Client) openSession(ctx context.Context, opts Options, policy Policy) (*Session, error) {
+func (c *Client) openSession(ctx context.Context, rt Runtime, opts Options, policy Policy) (*Session, error) {
 	if c == nil || c.OpenSession == nil {
 		return nil, fmt.Errorf("msgcrypto/message: SafeChat session provider is not configured")
 	}
@@ -245,13 +277,15 @@ func (c *Client) openSession(ctx context.Context, opts Options, policy Policy) (
 		KeyServer:           keyServer,
 		AllowedRedirectHost: redirectHost,
 		KeystoreDir:         opts.KeystoreDir,
+		Runtime:             rt,
 	})
 }
 
-func closeSession(session *Session) {
+func closeSession(session *Session) error {
 	if session != nil && session.Close != nil {
-		_ = session.Close()
+		return session.Close()
 	}
+	return nil
 }
 
 func (c *Client) policy(ctx context.Context, rt Runtime, corpID string, opts Options) (Policy, error) {
@@ -324,7 +358,7 @@ func parsePolicy(data map[string]any) (Policy, error) {
 		src = result
 	}
 	mode := strings.TrimSpace(stringField(src, "mode"))
-	if mode == "" && len(src) == 1 && src["success"] == true {
+	if mode == "" && isPlainPolicySuccessAck(src) {
 		mode = ModeOff
 	}
 	if mode != ModeOff && mode != ModeThirdParty && mode != ModeRequired && mode != ModeDegraded {
@@ -338,7 +372,28 @@ func parsePolicy(data map[string]any) (Policy, error) {
 		StaffIDTransform:    firstNonEmpty(stringField(src, "staffIdTransform"), "raw"),
 		TTL:                 time.Duration(intField(src, "ttlSeconds")) * time.Second,
 		Reason:              stringField(src, "reason"),
+		FriendlyHint:        stringField(src, "friendlyHint"),
 	}, nil
+}
+
+// isPlainPolicySuccessAck reports whether a policy response is a bare success
+// acknowledgement carrying no policy payload. Only that shape may be read as
+// mode=off for old servers; a response that omits mode but still carries a
+// reason, hint or error field is a contract violation and fails closed instead
+// of being silently downgraded to off.
+func isPlainPolicySuccessAck(src map[string]any) bool {
+	if src["success"] != true {
+		return false
+	}
+	for _, key := range []string{
+		"provider", "keyServer", "allowedRedirectHost", "staffIdTransform",
+		"ttlSeconds", "reason", "errorCode", "errorMsg", "friendlyHint",
+	} {
+		if value, ok := src[key]; ok && value != nil && strings.TrimSpace(fmt.Sprint(value)) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func policyRequiresEncryption(mode string) bool {

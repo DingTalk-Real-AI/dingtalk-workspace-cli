@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -42,6 +43,7 @@ func newAitableAppCommand() *cobra.Command {
 		Short: "获取应用信息",
 		Long: `获取指定 Base 唯一面向用户的应用模式 App 及页面摘要。
 如果底层尚无 App，本次调用会幂等创建默认 App，并在结果中返回 created=true；因此该命令不是纯读操作。
+Safety：effect=write、risk=low、confirmation=not_required、idempotency=idempotent；无需 --yes，low 不表示没有初始化副作用。
 返回的 app.appId 是编码标识；app.url 携带 appId，实际定位由 Web 页面处理。`,
 		Example:       "  dws aitable app get --base-id BASE_ID",
 		Tool:          "get_app",
@@ -54,9 +56,9 @@ func newAitableAppCommand() *cobra.Command {
 		Contract: aitableAppContract(
 			"app_get", "aitable app get", "get_app",
 			"获取 Base 唯一应用模式 App 及页面摘要；不存在时幂等创建默认 App。",
-			"获取应用模式 App、appId 和页面摘要；若尚无 App，会先创建默认 App。",
+			"获取应用模式 App、appId 和页面摘要；无 App 时初始化。Safety：effect=write、risk=low、confirmation=not_required、idempotency=idempotent；无需 --yes，拒绝初始化时用 app inspect。",
 			[]string{"需要定位 Base 的应用模式 App、构造应用 URL或取得页面摘要时；接受无 App 时自动初始化默认 App"},
-			[]string{"只需普通 Base 信息时用 base get；开放平台应用管理不属于 AITable AppMode"},
+			[]string{"只查看且不接受初始化时用 app inspect；只需普通 Base 信息时用 base get；开放平台应用管理不属于 AITable AppMode"},
 			[]string{"dws aitable app get --base-id <BASE_ID>"},
 			[]contract.ParamDecl{aitableAppParam("base-id", "baseId", "string", true)},
 			aitableAppGetResultSpec(),
@@ -68,7 +70,8 @@ func newAitableAppCommand() *cobra.Command {
 		Short: "更新应用外观配置",
 		Long: `更新指定 Base 唯一 App 的名称、外观、图标、导航布局或主题。
 至少提供一个待更新字段，未提供的字段保持不变；--icon 是完整 JSON 对象并整体替换原图标。
-如果底层尚无 App，服务端会先幂等创建默认 App，再应用本次更新。主题类字符串按 MCP 原样透传。`,
+如果底层尚无 App，服务端会先幂等创建默认 App，再应用本次更新。主题及颜色协议如下：
+` + aitableprotocol.AppThemeHelp + "\n" + aitableprotocol.AppNavThemeHelp + "\n" + aitableprotocol.AppAppearanceHelp,
 		Example:       "  dws aitable app update --base-id BASE_ID --name \"销售应用\"",
 		Tool:          "update_app",
 		OutputRollout: output.RolloutUnifiedActive,
@@ -77,11 +80,11 @@ func newAitableAppCommand() *cobra.Command {
 		Flags: []LeafFlag{
 			aitableAppBaseIDFlag(),
 			{Name: "name", Usage: "新的 App 名称", Bind: "name", Trim: true, OmitEmpty: true},
-			{Name: "appearance", Usage: "新的外观模式，按 MCP 枚举原样传递", Bind: "appearance", Trim: true, OmitEmpty: true},
+			{Name: "appearance", Usage: aitableprotocol.AppAppearanceHelp, Bind: "appearance", Trim: true, OmitEmpty: true},
 			aitableAppJSONObjectFlag("icon", "icon", "新的 App 图标 JSON 对象，整体替换且 type 必填", false, validateAitableAppTypedObject("icon")),
-			{Name: "nav-theme-type", Usage: "新的导航主题类型，按 MCP 枚举原样传递", Bind: "navThemeType", Trim: true, OmitEmpty: true},
+			{Name: "nav-theme-type", Usage: aitableprotocol.AppNavThemeHelp, Bind: "navThemeType", Trim: true, OmitEmpty: true},
 			{Name: "navigation-layout", Usage: "新的导航布局，按 MCP 枚举原样传递", Bind: "navigationLayout", Trim: true, OmitEmpty: true},
-			{Name: "theme-type", Usage: "新的主题类型，按 MCP 枚举原样传递", Bind: "themeType", Trim: true, OmitEmpty: true},
+			{Name: "theme-type", Usage: aitableprotocol.AppThemeHelp, Bind: "themeType", Trim: true, OmitEmpty: true},
 		},
 		Constraints: []LeafConstraint{{
 			Kind:        corecmd.AtLeastOne,
@@ -125,7 +128,7 @@ func newAitableAppCommand() *cobra.Command {
 			{Name: "name", Usage: "页面名称 (必填)", Bind: "name", Trim: true, Required: true},
 			{Name: "before-page-id", Usage: "插入到此页面之前；省略或空值表示追加到末尾", Bind: "beforePageId", Trim: true, OmitEmpty: true},
 			aitableAppJSONObjectFlag("icon", "icon", "页面图标 JSON 对象，type 必填", false, validateAitableAppTypedObject("icon")),
-			aitableAppJSONObjectFlag("background", "background", "页面背景 JSON 对象，type 必填", false, validateAitableAppTypedObject("background")),
+			aitableAppJSONObjectFlag("background", "background", aitableprotocol.AppBackgroundHelp, false, validateAitableAppTypedObject("background")),
 		},
 		Contract: aitableAppContract(
 			"app_page_create", "aitable app page create", "create_app_page",
@@ -160,7 +163,7 @@ func newAitableAppCommand() *cobra.Command {
 			"获取应用模式页面详情及 Widget 摘要。",
 			"获取已知 pageId 的应用页面元数据和 Widget 摘要。",
 			[]string{"已知应用模式 pageId，需要查看页面详情或发现 Widget 时"},
-			[]string{"列出所有页面用 app page list；普通 Dashboard 用 dashboard get"},
+			[]string{"只读列出所有页面用 app page list-readonly；普通 Dashboard 用 dashboard get"},
 			[]string{"dws aitable app page get --base-id <BASE_ID> --page-id <PAGE_ID>"},
 			[]contract.ParamDecl{
 				aitableAppParam("base-id", "baseId", "string", true),
@@ -174,7 +177,8 @@ func newAitableAppCommand() *cobra.Command {
 		Use:   "list",
 		Short: "列出应用页面",
 		Long: `一次性列出指定 Base 唯一 App 中的全部支持页面，按导航显示顺序返回，最多 100 个。
-如果底层尚无 App，本次调用会幂等创建默认空 App；该命令不返回 appId，需要 appId 时调用 app get。`,
+如果底层尚无 App，本次调用会幂等创建默认空 App；该命令不返回 appId，需要 appId 时调用 app get。
+Safety：effect=write、risk=low、confirmation=not_required、idempotency=idempotent；无需 --yes，low 不表示没有初始化副作用。只查看且拒绝初始化时改用 app page list-readonly。`,
 		Example:       "  dws aitable app page list --base-id BASE_ID",
 		Tool:          "list_app_pages",
 		OutputRollout: output.RolloutUnifiedActive,
@@ -184,9 +188,9 @@ func newAitableAppCommand() *cobra.Command {
 		Contract: aitableAppContract(
 			"app_page_list", "aitable app page list", "list_app_pages",
 			"列出应用模式 App 页面；不存在 App 时幂等创建默认空 App。",
-			"按导航顺序列出应用页面；无 App 时会初始化默认空 App。",
+			"按导航顺序列出应用页面；无 App 时初始化。Safety：effect=write、risk=low、confirmation=not_required、idempotency=idempotent；无需 --yes，拒绝初始化时用 app page list-readonly。",
 			[]string{"需要发现应用模式 pageId 或核对页面导航顺序时；接受无 App 时自动初始化"},
-			[]string{"已知 pageId 查详情用 app page get；普通 Dashboard 目录用 base get"},
+			[]string{"只查看且不接受初始化时用 app page list-readonly；已知 pageId 查详情用 app page get；普通 Dashboard 目录用 base get"},
 			[]string{"dws aitable app page list --base-id <BASE_ID>"},
 			[]contract.ParamDecl{aitableAppParam("base-id", "baseId", "string", true)},
 			aitableAppPageListResultSpec(),
@@ -208,7 +212,7 @@ func newAitableAppCommand() *cobra.Command {
 			aitableAppBaseIDFlag(),
 			aitableAppPageIDFlag(),
 			{Name: "name", Usage: "新的页面名称", Bind: "name", Trim: true, OmitEmpty: true},
-			aitableAppJSONObjectFlag("background", "background", "新的页面背景 JSON 对象，整体替换且 type 必填", false, validateAitableAppTypedObject("background")),
+			aitableAppJSONObjectFlag("background", "background", aitableprotocol.AppBackgroundHelp, false, validateAitableAppTypedObject("background")),
 			aitableAppJSONObjectFlag("icon", "icon", "新的页面图标 JSON 对象，整体替换且 type 必填", false, validateAitableAppTypedObject("icon")),
 			{Name: "hidden-menu", Usage: "是否在导航菜单中隐藏页面；显式 false 表示重新显示", Kind: LeafBool, Bind: "hiddenMenu"},
 		},
@@ -449,9 +453,9 @@ func newAitableAppCommand() *cobra.Command {
 		),
 	})
 
-	pageCmd.AddCommand(pageCreateCmd, pageGetCmd, pageListCmd, pageUpdateCmd, pageMoveCmd, pageDeleteCmd)
+	pageCmd.AddCommand(pageCreateCmd, pageGetCmd, pageListCmd, pageUpdateCmd, pageMoveCmd, pageDeleteCmd, newAitableAppReadonlyCommand(true))
 	widgetCmd.AddCommand(widgetCreateCmd, widgetGetCmd, widgetListCmd, widgetUpdateCmd, widgetDeleteCmd)
-	appCmd.AddCommand(appGetCmd, appUpdateCmd, pageCmd, widgetCmd)
+	appCmd.AddCommand(appGetCmd, appUpdateCmd, pageCmd, widgetCmd, newAitableAppReadonlyCommand(false))
 	return appCmd
 }
 
@@ -621,13 +625,21 @@ func aitableAppParam(name, property, interfaceType string, required bool) contra
 }
 
 func aitableAppGetResultSpec() *contract.ResultSpec {
+	return aitableAppGetResultSpecForMode(false)
+}
+
+func aitableAppGetResultSpecForMode(readonly bool) *contract.ResultSpec {
+	created := `"type":"boolean","description":"本次调用是否新建了默认 App"`
+	if readonly {
+		created = `"type":"boolean","const":false,"description":"严格只读，固定为 false"`
+	}
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
-		DataSchema: json.RawMessage(`{
+		DataSchema: json.RawMessage(fmt.Sprintf(`{
   "type":"object",
   "description":"应用模式 App 查询或初始化结果",
   "properties":{
-    "created":{"type":"boolean","description":"本次调用是否新建了默认 App"},
+    "created":{%s},
     "app":{
       "type":"object",
       "description":"Base 唯一面向用户的应用模式 App",
@@ -647,7 +659,7 @@ func aitableAppGetResultSpec() *contract.ResultSpec {
   },
   "required":["created","app"],
   "additionalProperties":true
-}`),
+}`, created)),
 	}
 }
 
@@ -701,16 +713,25 @@ func aitableAppPageResultSpec() *contract.ResultSpec {
 }
 
 func aitableAppPageListResultSpec() *contract.ResultSpec {
-	return aitableAppResultSpec(`{
+	return aitableAppPageListResultSpecForMode(false)
+}
+
+func aitableAppPageListResultSpecForMode(readonly bool) *contract.ResultSpec {
+	nameConstraint, typeConstraint := "", ""
+	if readonly {
+		nameConstraint = `,"minLength":1,"pattern":"\\S"`
+		typeConstraint = `,"const":"page"`
+	}
+	return aitableAppResultSpec(fmt.Sprintf(`{
   "type":"object",
   "description":"应用页面列表",
   "properties":{
-    "pages":{"type":"array","description":"按导航顺序排列的页面摘要","items":{"type":"object","properties":{"hiddenMenu":{"type":"boolean","description":"页面是否在导航菜单中隐藏"},"pageId":{"type":"string","description":"页面 ID，同时也是对应 Dashboard ID"},"pageName":{"type":"string","description":"页面显示名称"},"type":{"type":"string","description":"页面类型，当前为 page"}},"required":["pageId","pageName","type"],"additionalProperties":true}},
+    "pages":{"type":"array","description":"按导航顺序排列的页面摘要","items":{"type":"object","properties":{"hiddenMenu":{"type":"boolean","description":"页面是否在导航菜单中隐藏"},"pageId":{"type":"string","description":"页面 ID，同时也是对应 Dashboard ID"},"pageName":{"type":"string"%s,"description":"页面显示名称"},"type":{"type":"string"%s,"description":"页面类型，当前为 page"}},"required":["pageId","pageName","type"],"additionalProperties":true}},
     "total":{"type":"integer","description":"返回的页面总数"}
   },
   "required":["pages","total"],
   "additionalProperties":true
-}`)
+}`, nameConstraint, typeConstraint))
 }
 
 func aitableAppPageDeleteResultSpec() *contract.ResultSpec {

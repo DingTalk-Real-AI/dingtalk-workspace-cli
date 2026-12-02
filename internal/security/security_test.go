@@ -15,8 +15,30 @@ package security
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 )
+
+// Capture the production default before TestMain installs the suite fixture.
+var productionIterations = pbkdf2Iterations
+
+func TestMain(m *testing.M) {
+	// All parallel tests share this setting for the lifetime of this test binary.
+	pbkdf2Iterations = 1000
+	m.Run()
+}
+
+func TestCrossPlatformCoverageProductionPBKDF2Vector(t *testing.T) {
+	if Iterations != 600_000 || productionIterations != Iterations {
+		t.Fatalf("PBKDF2 iterations: constant=%d default=%d", Iterations, productionIterations)
+	}
+	SwapPBKDF2IterationsForTest(t, productionIterations)
+	got := DeriveKey([]byte("password"), []byte("salt"))
+	// PBKDF2-HMAC-SHA256, independently computed with Python hashlib.
+	if hex.EncodeToString(got) != "669cfe52482116fda1aa2cbe409b2f56c8e4563752b7a28f6eaab614ee005178" {
+		t.Fatalf("derived key = %x", got)
+	}
+}
 
 func TestEncryptDecryptRoundTrip(t *testing.T) {
 	t.Parallel()

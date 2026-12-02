@@ -173,6 +173,48 @@ func TestCrossPlatformCoverageTablePresentationKeepsOneResultAcrossHumanAndJSONF
 	}
 }
 
+func TestCrossPlatformCoveragePendingTablePresentation(t *testing.T) {
+	for _, format := range []string{"table", "json"} {
+		cmd := &cobra.Command{Use: "sample"}
+		stdout := new(bytes.Buffer)
+		cmd.SetOut(stdout)
+		cmd.Flags().String("format", "", "")
+		if err := cmd.Flags().Set("format", format); err != nil {
+			t.Fatal(err)
+		}
+		renders := 0
+		result := Pending(map[string]any{"status": "pending"}, &OperationInfo{ID: "a", State: "pending", NextCommand: "sample --id a"}, WithTablePresentation(func(out io.Writer, _ any) error {
+			renders++
+			_, err := io.WriteString(out, "still pending; sample --id a\n")
+			return err
+		}))
+		code, err := EmitResult(cmd, result)
+		if err != nil || code != 0 {
+			t.Fatalf("format=%s code=%d err=%v", format, code, err)
+		}
+		if format == "table" {
+			if renders != 1 || stdout.String() != "still pending; sample --id a\n" {
+				t.Fatal(renders, stdout.String())
+			}
+		} else {
+			var envelope Envelope
+			if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil || renders != 0 || envelope.Outcome != OutcomePending || envelope.Meta == nil || envelope.Meta.Operation.NextCommand != "sample --id a" {
+				t.Fatal(err, renders, stdout.String())
+			}
+		}
+	}
+	cmd := &cobra.Command{Use: "sample"}
+	stdout := new(bytes.Buffer)
+	cmd.SetOut(stdout)
+	result := Pending(nil, &OperationInfo{ID: "a", State: "pending", NextCommand: "sample --id a"}, WithTablePresentation(func(out io.Writer, _ any) error {
+		_, _ = io.WriteString(out, "partial")
+		return errors.New("render failed")
+	}))
+	if _, err := EmitResult(cmd, result); err == nil || stdout.Len() != 0 {
+		t.Fatalf("pending renderer error=%v leaked=%q", err, stdout.String())
+	}
+}
+
 func TestCrossPlatformCoverageOptionalTablePresentationBoundaries(t *testing.T) {
 	if commandPresentationFlagChanged(nil, "format") {
 		t.Fatal("nil command reported a changed presentation flag")

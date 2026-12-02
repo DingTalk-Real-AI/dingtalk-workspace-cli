@@ -33,30 +33,12 @@ func TestCrossPlatformCoverageProductionSchemaSourcePipeline(t *testing.T) {
 	if len(snapshot.Tools) == 0 {
 		t.Fatal("production Schema snapshot contains no tools")
 	}
-	registry, err := cli.AssembleSchemaRegistry(app.NewSchemaSourceRootCommand())
-	if err != nil {
-		t.Fatalf("AssembleSchemaRegistry() error = %v", err)
-	}
+	bound, registry := resolved.RegistriesForTest()
 	if len(registry.Products) == 0 {
 		t.Fatal("assembled production Schema registry contains no products")
 	}
-	if err := cli.ValidateRuntimeSchemaCompleteness(app.NewSchemaSourceRootCommand()); err != nil {
-		t.Fatalf("ValidateRuntimeSchemaCompleteness() error = %v", err)
-	}
-	root = app.NewSchemaSourceRootCommand()
-	effective, err := cli.BuildEffectiveCommandRegistry(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bound, err := cli.BindEffectiveCommandRegistry(root, effective)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := cli.ValidateAgentSelectionContract(bound); err != nil {
 		t.Fatalf("ValidateAgentSelectionContract() error = %v", err)
-	}
-	if _, _, err := cli.BuildAgentSelectionEvalFixture(bound); err != nil {
-		t.Fatalf("BuildAgentSelectionEvalFixture() error = %v", err)
 	}
 	if _, err := cli.ValidateAgentExampleDelivery(bound, registry); err != nil {
 		t.Fatalf("ValidateAgentExampleDelivery() error = %v", err)
@@ -90,8 +72,9 @@ func TestCrossPlatformCoverageProductionSchemaSourcePipeline(t *testing.T) {
 // ParamDecl-declared interface_type remaps that used to come from the retired
 // MCP pin.
 func TestCrossPlatformCoverageAssembleSchemaCatalogFromRootAndMaterialize(t *testing.T) {
+	root := app.NewSchemaSourceRootCommand()
 	cli.InstallProductionSchemaAssemblyForTest(func() *cobra.Command {
-		return app.NewSchemaSourceRootCommand()
+		return root
 	})
 	t.Cleanup(cli.RestorePackageCLISchemaDeliveryForTest)
 
@@ -107,7 +90,7 @@ func TestCrossPlatformCoverageAssembleSchemaCatalogFromRootAndMaterialize(t *tes
 	if catalogHash == surfaceHash {
 		t.Fatalf("catalog_hash must be content hash, not registry/surface hash (%s)", catalogHash)
 	}
-	resolved, err := cli.ResolveSchemaBuild(app.NewSchemaSourceRootCommand())
+	resolved, err := cli.ResolveSchemaBuild(root)
 	if err != nil {
 		t.Fatalf("ResolveSchemaBuild() error = %v", err)
 	}

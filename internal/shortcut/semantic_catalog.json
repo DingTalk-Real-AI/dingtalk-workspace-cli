@@ -69,6 +69,7 @@
     "chat group list-all": "+my-groups",
     "chat group list-join-validations": "+chat-list-join-requests",
     "chat group audit-join-validation": "+chat-audit-join",
+    "chat group batch-audit-join-validation": "+chat-batch-audit-join",
     "chat group get-by-group-id": "+chat-get-by-id",
     "chat group members add-bot": "+chat-add-bot",
     "chat group bots": "+chat-bots",
@@ -441,6 +442,13 @@
     "+chat-audit-join": {
       "disposition": "schema_leaf",
       "semantic_delta": "审批单条入群申请是一对一治理写入；应直接使用带动作枚举的 leaf。",
+      "risk": "write",
+      "public": true,
+      "reviewed": true
+    },
+    "+chat-batch-audit-join": {
+      "disposition": "schema_leaf",
+      "semantic_delta": "同群 1-50 条入群申请一次审批，逐项有序返回并区分 already_handled/failed/unknown，单条场景仍走 +chat-audit-join。",
       "risk": "write",
       "public": true,
       "reviewed": true
@@ -859,6 +867,13 @@
       "disposition": "semantic_adapter",
       "semantic_delta": "复用 im/edit_message，先精确核实源消息与会话，再编辑个人 Markdown；不等同 Bot text/post 编辑。",
       "risk": "write",
+      "public": true,
+      "reviewed": true
+    },
+    "+messages-resource-folder": {
+      "disposition": "semantic_adapter",
+      "semantic_delta": "复用 im/list_message_resource_folder，仅按必填 --folder 指定目录，归一化钉盘文件夹 URL 为 dentryUuid，统一 complete/truncated/stopReason/limits/errors 完整性披露与部分失败 ledger；read-only，无需确认。",
+      "risk": "read",
       "public": true,
       "reviewed": true
     }

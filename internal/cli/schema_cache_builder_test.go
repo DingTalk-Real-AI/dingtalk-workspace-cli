@@ -73,7 +73,7 @@ func TestCrossPlatformCoverageSchemaCacheBuildResultBuilderRegistration(t *testi
 }
 
 func TestCrossPlatformCoverageSchemaCacheBuildResultValidationErrors(t *testing.T) {
-	artifacts, err := buildSchemaCacheArtifactsFromLoaded(*packageCLIAssembledDelivery)
+	artifacts, err := clonePackageCLIArtifacts()
 	if err != nil {
 		t.Fatal(err)
 	}

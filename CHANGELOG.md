@@ -6,6 +6,206 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+## [1.0.71-beta.1] - 2026-11-30
+
+### Fixed
+
+- Fit the `dingtalk-misc` description within the Agent Skills limit so clients that enforce the limit can discover the skill (#1629).
+
+- **Network `NO_PROXY` IPv6 and environment compatibility** — accepts bracketed IPv6 literals (such as `[::1]`) and bracketed IPv6 CIDRs in bypass rules, normalizes trailing dots on hostnames, includes the configuration source in validation errors, and skips unrecognized non-standard entries from ambient `NO_PROXY`/`no_proxy` environment variables while keeping `--no-proxy`, `DWS_NO_PROXY`, and saved profiles strictly validated.
+
+## [1.0.70] - 2026-11-26
+
+This release promotes the sealed `v1.0.70-beta.1` contents to stable.
+
+### Added
+
+- **Core HTTP proxy configuration** — adds auto/explicit/direct routing, NO_PROXY overrides, per-profile network settings, additional CA trust and offline explanations for authentication, MCP/OpenAPI, SafeChat key requests and localio/chat file transfers. Downloads now honor environment proxies (#1625, #1574); Stream, whiteboard, installer and other independent clients retain their existing routing.
+
+- 新增 sport org admin：判断当前用户是否企业管理员（is_org_admin），只读无业务入参、身份平台注入，三态语义（管理员/非管理员/组织服务不可用报错），供导出删除审批等受限操作前权限预判与话术分流
+- competition create 绑定群改为 --group-id 与 --open-conversation-id 至少一个（可同传，群 id 优先），仅加密会话 id 也能创建比赛
+
+- **升级下载来源**：`dws upgrade --source auto|github|npmmirror` 支持自动回退或固定下载来源，并显示来源切换原因、重试次数、续传位置和下载进度。
+- **平台分包与可靠下载**：公共版独立安装可使用同版本 npmmirror 平台和技能分包；分包摘要绑定 GitHub Release 或官方主包声明，摘要冲突时拒绝安装。auto 模式显式配置 npmmirror Registry 时，未声明平台资源的历史主包保留整包 SRI 校验路径。归档和元数据支持响应头前及正文读取期间的 HTTP/2 断流恢复，下载支持有界重试、GitHub 二级限流回退、停滞超时和强 ETag 断点续传。
+- **npm 发布认证**：正常发布和 npm 修复改用 Trusted Publishing；安装验证在无 OIDC 发布权限的独立 job 执行，发布 job 仅接收并核对同一份 tarball 和完整交接摘要。可选发布六个平台分包和一个技能分包；历史主包保留原始打包字节并跳过不支持的分包，Windows 发布通过 Node 调用 npm JavaScript 入口。
+- **发布恢复**：发布重跑重新核验撤回标记、封板 tag 和 Release 状态；准备失败后可重新验包补发。npm 补发按目标封板版本核验完整资产集合与安装契约，兼容 OpenHarmony 引入前后的清单。OSS 安装脚本随封板资源一并交接，交接文件保留 31 天；POSIX npm 版本管理 shim 继续可用。
+
+### Changed
+
+- **AI 外呼指引** (#1654) — Help、Schema 和 Skill 指引将 AI 电话外呼指向 `outbound-call create`，并说明 `--task` 的四栏目、问句结尾和 `--opening` 开场白一致性要求。
+
+### Fixed
+
+- **邮箱日历默认查询** — 修复个人日程脚本将 `type=shared`、`privilege=owner` 的本人邮箱日历排除的问题。mono/multi Skill 默认通过 calendar 查询本人拥有的 primary/shared 日历，继续排除订阅、团队、公共日历及仅有读写权限的他人日历，并同步范围说明与回归用例；CLI、Schema 和脚本输出结构保持兼容。
+
+- **个人日程完整查询** — 日历 Skill 及 mono/multi 配套脚本先发现日历本，再按真实 ID 汇总本人拥有的钉钉、邮箱主日历，避免默认只查 primary 而漏掉邮箱日程。补齐逐本分页、来源保留、实例去重、取消状态和部分失败提示，支持昨天、指定时间窗及单账号查询；Go CLI 的默认语义与 Schema 不变。
+
+- 白板支持配置多行文本行距，读回和 SVG 渲染保留行距设置。
+- AI 表格支持表单字段条件显隐与写后核验。记录写入结果未知时保留只读恢复入口和附件核验状态。
+- AI 表格补齐条件填色、复选框和签名上传请求头处理。向已有表追加导入时按目标字段名和源表头映射。
+- 文档 JSONML 回读忽略服务端补全的页面设置与空文本节点，并区分回读失败和内容不一致。媒体插入回执说明客户端可见性的核验范围。
+- Sheet 批量更新明确工作表属性与位置的两步操作。日志提交接受模板返回的正整数 `field_type`。
+- 上游服务超时提供独立错误分类。写入结果可能未知时，提示先回读核对再决定是否重试。
+
+- **Outbound-call follow-up commands**: Fix task ID quoting in `meta.operation.next_command` so safe IDs work across shells. On Windows, values that cannot be safely inlined use a `TASK_ID` placeholder while the original ID remains available in `meta.operation.id` and the business receipt.
+
+## [1.0.70-beta.1] - 2026-11-26
+
+### Added
+
+- **Core HTTP proxy configuration** — adds auto/explicit/direct routing, NO_PROXY overrides, per-profile network settings, additional CA trust and offline explanations for authentication, MCP/OpenAPI, SafeChat key requests and localio/chat file transfers. Downloads now honor environment proxies (#1625, #1574); Stream, whiteboard, installer and other independent clients retain their existing routing.
+
+- 新增 sport org admin：判断当前用户是否企业管理员（is_org_admin），只读无业务入参、身份平台注入，三态语义（管理员/非管理员/组织服务不可用报错），供导出删除审批等受限操作前权限预判与话术分流
+- competition create 绑定群改为 --group-id 与 --open-conversation-id 至少一个（可同传，群 id 优先），仅加密会话 id 也能创建比赛
+
+- **升级下载来源**：`dws upgrade --source auto|github|npmmirror` 支持自动回退或固定下载来源，并显示来源切换原因、重试次数、续传位置和下载进度。
+- **平台分包与可靠下载**：公共版独立安装可使用同版本 npmmirror 平台和技能分包；分包摘要绑定 GitHub Release 或官方主包声明，摘要冲突时拒绝安装。auto 模式显式配置 npmmirror Registry 时，未声明平台资源的历史主包保留整包 SRI 校验路径。归档和元数据支持响应头前及正文读取期间的 HTTP/2 断流恢复，下载支持有界重试、GitHub 二级限流回退、停滞超时和强 ETag 断点续传。
+- **npm 发布认证**：正常发布和 npm 修复改用 Trusted Publishing；安装验证在无 OIDC 发布权限的独立 job 执行，发布 job 仅接收并核对同一份 tarball 和完整交接摘要。可选发布六个平台分包和一个技能分包；历史主包保留原始打包字节并跳过不支持的分包，Windows 发布通过 Node 调用 npm JavaScript 入口。
+- **发布恢复**：发布重跑重新核验撤回标记、封板 tag 和 Release 状态；准备失败后可重新验包补发。npm 补发按目标封板版本核验完整资产集合与安装契约，兼容 OpenHarmony 引入前后的清单。OSS 安装脚本随封板资源一并交接，交接文件保留 31 天；POSIX npm 版本管理 shim 继续可用。
+
+### Changed
+
+- **AI 外呼指引** (#1654) — Help、Schema 和 Skill 指引将 AI 电话外呼指向 `outbound-call create`，并说明 `--task` 的四栏目、问句结尾和 `--opening` 开场白一致性要求。
+
+### Fixed
+
+- **邮箱日历默认查询** — 修复个人日程脚本将 `type=shared`、`privilege=owner` 的本人邮箱日历排除的问题。mono/multi Skill 默认通过 calendar 查询本人拥有的 primary/shared 日历，继续排除订阅、团队、公共日历及仅有读写权限的他人日历，并同步范围说明与回归用例；CLI、Schema 和脚本输出结构保持兼容。
+
+- **个人日程完整查询** — 日历 Skill 及 mono/multi 配套脚本先发现日历本，再按真实 ID 汇总本人拥有的钉钉、邮箱主日历，避免默认只查 primary 而漏掉邮箱日程。补齐逐本分页、来源保留、实例去重、取消状态和部分失败提示，支持昨天、指定时间窗及单账号查询；Go CLI 的默认语义与 Schema 不变。
+
+- 白板支持配置多行文本行距，读回和 SVG 渲染保留行距设置。
+- AI 表格支持表单字段条件显隐与写后核验。记录写入结果未知时保留只读恢复入口和附件核验状态。
+- AI 表格补齐条件填色、复选框和签名上传请求头处理。向已有表追加导入时按目标字段名和源表头映射。
+- 文档 JSONML 回读忽略服务端补全的页面设置与空文本节点，并区分回读失败和内容不一致。媒体插入回执说明客户端可见性的核验范围。
+- Sheet 批量更新明确工作表属性与位置的两步操作。日志提交接受模板返回的正整数 `field_type`。
+- 上游服务超时提供独立错误分类。写入结果可能未知时，提示先回读核对再决定是否重试。
+
+- **Outbound-call follow-up commands**: Fix task ID quoting in `meta.operation.next_command` so safe IDs work across shells. On Windows, values that cannot be safely inlined use a `TASK_ID` placeholder while the original ID remains available in `meta.operation.id` and the business receipt.
+
+
+## [1.0.69] - 2026-11-19
+
+本版本将 `v1.0.69-beta.1` 晋级正式版，并纳入下方列出的 beta 后变更。
+
+### Added
+
+- **企业应用事件发送**（#1616）— 新增 `dws event send`，支持使用企业应用凭据投递第三方事件，从内联 JSON、文件或标准输入读取载荷。支持本地预览和接收方去重，并校验 `ACCEPTED`、`DUPLICATE` 回执。
+
+### Changed
+
+- **VoIP MeetingSDK 凭据**（#1619）— 优先读取 `callerUserId`，兼容 `callerUid`，并返回 SDK App ID 和有效期。动态 token 优先读取 `body.sdkAuth.sdkToken`，兼容旧消息头。需要使用 token 入会的数字员工可显式传入 `--include-voip-sdk-token`。常规输出继续隐藏敏感凭据。
+
+### Removed
+
+- **PR 准入**（#1615）— `ai-generated` 标签的 30 文件上限及路径限制已移除。九项准入检查和同级评审继续执行，`AI Behavior` 仍会拦截草稿或已过期的提交。
+
+### Changes since `v1.0.69-beta.1`
+
+### Added
+
+- Add WorkBuddy as a DWS Skill installation target: `dws skill setup --target workbuddy` and `dws skill install <skillId> workbuddy`. Installers and upgrades detect `~/.workbuddy` (or `WORKBUDDY_CONFIG_DIR`) and use the existing shared Skill links with a copy fallback. WorkBuddy connector plugin caches remain independently managed.
+
+- **AI 语音外呼** (#1635)：新增 `outbound-call create/detail`，支持创建外呼任务、查询状态与听记链接，包含执行确认、预览和提交结果不确定性保护。
+
+- `dws sport` 新增 7 个工具，保持 helpers 手写注册与隐藏的 misc 长尾入口：`competition invite/update/delete/audit/export/export-task`、`step export`；不接入 `get_user_org_list`。
+- 比赛邀请支持员工与群至少一个目标，工号保持字符串；编辑使用完整 `--request` JSON 对象（支持 `@文件`），保留数值与显式 null，拒绝遗漏字段导致的误清空；删除不可恢复、审批同意会补发广播，均需用户确认且不自动重放。
+- 比赛导出提交后返回 pending 与真实任务 ID；点查 PROCESSING/SUCCESS/FAILED 状态并保留 Long 精度、profile 及钉盘链接。步数报表只报告受理成功，无任务 ID、不自动等待或下载，文件由钉钉异步投递。
+- 新工具操作人及企业身份由平台注入；同步 Help、Agent Schema、mono/misc 命令参考，明确灰度、权限、频控、编辑状态差异与“受理不等于完成”的边界。旧 create 的 FIXED 限制和既有参数保持不变。
+
+- `dws sport competition` 新增 9 个只读命令，沿用 helpers 手写注册与隐藏的 misc 长尾入口：`list`（企业启用中的比赛）、`rank-top`（TopN 榜，支持 TOTAL 本期总榜）、`ranking`（全员分页排行榜）、`my-list` / `my-can-join-count`（我的比赛与可参与数量）、`my-participated` / `my-participated-count`（我参与过的期次与总数）、`activity-detail`（活动详情与我的报名状态）、`my-achievement`（我的达标进度）。同批材料中已接入的配置、期次与统计工具未重复注册。
+- 分页列表只取一页：源 `hasMore` / `nextCursor` 转为 `meta.pagination.endpoint_exhausted` / `next_token`，Long 游标保持精度，空页不当作结束；个人列表与全员排行首页发送 `cursor=null`，企业列表首页为 `0`。缺少 `success`、分页字段、非法计数或声明有下一页却无有效游标的回执均按错误返回，不当成空结果。
+- 企业与当前用户身份由平台注入，新命令不接受 `--user-id` / `--corp-id`；同步 Help、Agent Schema 与 mono/misc 命令参考。
+
+### Changed
+
+- `chat message send-a2ui-card` 支持引用原消息，入群审批命令支持通过、删除、忽略、拒绝和拉黑。
+- `whiteboard +insert-image` 支持在独立或内嵌白板插入本地 PNG/JPEG，并读回校验结果。
+- `sheet info` 对空值、非对象和无效 JSON 返回结构化 API 错误。
+- `event consume --group` 在提交订阅前拒绝逗号分隔的多群输入。
+- AI 表格普通记录查询支持更大的服务页，在分页不完整时返回明确的恢复指引。
+- `aicard chart` 支持离线查找预设和生成图表卡片，图表校验区分完整新卡与延迟注入数据的模板。
+
+## [1.0.69-beta.1] - 2026-11-13
+
+### Added
+
+- **Application event sending** — adds `dws event send` to send third-party events with enterprise application credentials, inline/file/stdin JSON payloads, case-preserving recipient deduplication, safe dry-run previews, and validated `ACCEPTED` / `DUPLICATE` receipts.
+
+### Changed
+
+- **VoIP MeetingSDK credentials** — reads the renamed `callerUserId`, keeps
+  rolling compatibility with `callerUid`, projects the non-sensitive SDK app
+  ID and expiry, reads the dynamic token from `body.sdkAuth.sdkToken` with a
+  legacy message-header fallback, and supports an explicit
+  `--include-voip-sdk-token` opt-in for digital employees that need the token
+  to join a call. Default
+  flattened and transport outputs continue to exclude sensitive credentials.
+
+### Removed
+
+- PR admission no longer applies a 30-file limit or protected-path restrictions based on the `ai-generated` label. The existing `AI Behavior` context continues to reject Draft or stale revisions; all nine required checks and peer review remain in place.
+
+
+## [1.0.68] - 2026-11-11
+
+本版本将已交付的 `v1.0.68-beta.1` 晋级正式版，并纳入下方列出的 beta 后变更。
+
+### Changed
+
+- **应用事件** (#1597) — 新增应用事件目录发现、Schema 查询和消费输出，以及 `dws dev event list/get/create/update/validate/lint/debug/publish/offline` 九条事件定义管理命令。写操作使用真实 `configRevision`，修订冲突不自动重放；debug 明确区分未就绪、未通过和通过。真实 debug、草稿体验投递及发布后消费闭环仍需在目标服务环境验收。
+- **Runtime payload** (#1594) — 升级至 `20261104`，同步六平台资源、配置及完整性校验，继续使用单文件交付。
+- **轻应用创建** (#1597，前置迁移 #1598) — `dws dev liteapp create --desc` 改为必填且去除首尾空白后非空，已有脚本需要显式提供描述。
+
+### Known limitations
+
+- 应用事件业务分类与内置官方分类重名时，不带生产者筛选的分类查询只返回内置官方事件；可使用应用事件来源查询并检查返回分类，不能将前者的结果视为完整应用事件目录。
+
+下方按仓库契约原样汇总本次归档的 fragments，其中应用事件定义与 Runtime payload 条目已在 beta 交付，本次补齐归档，不代表 beta 后新增。
+
+### Changes since `v1.0.68-beta.1`
+
+### Added
+
+- **企业自建应用事件定义配置** — 新增 `dws dev event list/get/create/update/validate/lint/debug/publish/offline` 九条命令，覆盖事件定义的草稿创建与编辑、静态校验、本地 lint、端到端调试、直接启用与下线。定义只从 `--file` 读取并做本地预检：eventKey 必须符合 `app_user_{业务系统}_{对象}_{动作}`，`payloadSchema.type` 固定为 object，`category` 不属于本轮输入契约，保留键（Scope/状态/版本/修订号）一律拒绝，CLI 不改写开发者文件。写操作必须携带从 `get` 读回的真实 `configRevision`，409 修订冲突按不可重试的显式失败返回并给出双方修订号，不自动换号重放。`debug` 区分未就绪、未通过与通过三种结论并列出未完成阶段，超时不视为通过。九条命令走统一结果契约，分页事实缺失时失败而非返回半页结果；`dws dev app event`（回调订阅）与 `dws event`（个人事件监听）两条命令面保持不变。
+
+- 新增 misc 长尾能力 `dws sport`（企业运动健康/钉钉运动），接入选定的 21 个 MCP 工具。命令树位于 `internal/helpers/sport.go`，通过 `register_sport.go` 手写注册进入 `NewPublicCommands`，不修改生成式注册表或 app 装配逻辑；端点登记于 edition supplement servers（server ID `sport`）
+- sport 根命令不在 `dws --help` 展示；`dws sport --help`、21 个叶子的直接调用和 Agent Schema 查询仍可用，通过 dingtalk-misc Skill 发现能力
+- `sport org status`：查询企业是否开通钉钉运动步数榜（`get_org_step_participate_status`）
+- `sport step org-info|org-total`：企业单日步数概况、区间总步数（`get_org_health_step_info`、`get_org_total_step_count`）
+- `sport step emp-ranking|dept-ranking|dept-emp-ranking`：员工/部门/部门内员工步数排行，支持日/周/月维度与 cursor 分页（`list_emp_step_ranking`、`list_dept_step_ranking`、`list_emp_ranking_in_dept`）
+- `sport step emp-info|emp-infos|dept-infos`：员工与部门多日步数明细（`get_emp_step_ext_info`、`get_emp_step_infos`、`get_dept_step_infos_by_dept_id`）
+- `sport competition create|config|rule-detail|instances|current-instance|next-instance|announce`：比赛创建、配置/规则/期次查询、开赛播报；create 与 announce 为无幂等写操作，均有 `user_required` 确认门；不提供更新、取消或删除命令
+- `sport stats signup|participants-daily|participants|reached|trend`：比赛报名、每日参与、累计参与、达标与趋势统计，分别映射 `get_signup_count`、`count_daily_participants`、`count_total_participants`、`count_reached_users`、`list_daily_participation_trend`
+- 新增 dingtalk-misc Skill 的 sport 产品主文档（`skills/multi/dingtalk-misc/references/sport.md`，与 `skills/mono/references/products/sport.md` 保持 identical），并在两份 SKILL.md 与 coverage 清单登记
+- 全部 21 个叶子声明 `dry_run.preview_kind=request`、`remote_reads=false`；本地预览在统一信封顶层标记 `dry_run=true`，返回待调用工具与参数及 `executed=false`，不调用远端工具；真实执行沿用统一 MCP 错误分类
+- `get_user_org_list`（用户所属企业列表）不接入 CLI；MCP 平台当前仍保留该工具，平台下线由服务维护方单独处理
+
+- **Windows 按 Agent 隔离凭据存储** — `DWS_KEYCHAIN_DIR` 在 Windows 上用于选择独立的 DPAPI 保护 HKCU 注册表命名空间，使同一台机器上的多个 Agent 不再共享登录凭据。需与 `DWS_CONFIG_DIR` 成对设置，并在每次调用（登录、业务命令、logout、reset）时传入相同的 Agent 专属绝对路径；凭据仍保存在注册表，不会作为文件写入该目录。目录会先清理、尽可能解析为绝对路径并做大小写折叠后再哈希，等价写法映射到同一命名空间；未设置该变量时沿用历史注册表键，已有登录不受影响。升级后显式设置该变量会进入新的命名空间并需要重新登录；logout/reset 只清理所选命名空间。macOS/Linux/OpenHarmony 上 `DWS_KEYCHAIN_DIR` 仍作为加密文件存储根目录，`DWS_DISABLE_KEYCHAIN` 依旧仅对 macOS 生效。
+
+### Changed
+
+- **Runtime payload** — 升级内嵌 runtime payload 至 `20261104`，同步平台资源、配置及完整性校验，保持单文件交付方式。
+
+### Fixed
+
+- **消息解密失败原因透传** — 策略查询失败与策略关闭不再共用一个笼统原因：查询失败记为 `policy_query_failed`，策略关闭透传服务端 `reason`（如 `org_crypto_disabled`、`crypto_disabled_by_switch`），仅在旧服务端未给出原因时回退 `policy_disabled`；批量解密整体失败按消息逐条记为 `batch_decrypt_failed` 并保留 `messageId`/`conversationId`，不再输出一条无归属的 Go 错误文本（#1404）。
+- **分页聚合保留正文缺口** — 单聊全量读取（`+messages-list-direct --page-all`）与智能读取快捷入口在写完分页诊断后不再覆盖解密账本的 `partial`，解密失败但分页成功时结果仍标记为不完整；`chat +messages-mget` 等原子入口补齐 `decryptAllowedCount`，与快捷入口的账本字段一致（#1297）。
+- **策略响应缺失 mode 时不再静默降级** — 仅当响应是不含任何策略字段的纯成功回执时才按 `mode=off` 兼容处理；缺少 `mode` 却带有 `reason`、`friendlyHint` 或错误字段的响应直接失败，避免把契约缺字段读成"组织未开通"。
+
+- **AI 表格丢响应后的原操作恢复**：含创建的 `+record-upsert` 在发送前原子保存原 token、稳定身份、环境及目标摘要，保存失败不发送；超时后保留原恢复文件，按原 token 只读核对创建组，更新组按原 recordId 独立读回。
+
+- **AI 表格写入结果 unknown 保持 pending**：`+record-write-result` 收到合法的 `state=unknown` 回执时返回 `pending`，不再误报失败；保留原 baseId/tableId/clientToken 和只读恢复命令，不重放写入，也不把未知结果当作未写入。坏身份、坏 ID 或部分确认的 ID 仍然拒绝。
+
+- **Sheet batch style limit** — `sheet range batch-set-style` 的 `--ranges` 和 `--batch` 统一最多 20 项，与服务端 `batch_update` 上限一致；超限在本地返回 validation（退出码 3），提示手动分批。同步 Help/Schema 与 Skill 说明，合法输入继续一次提交。
+
+- **AI 表格建表及仪表盘指引**：建表前拒绝不适用的 formatter，bootstrap 返回字段 ID 并容忍建表后短暂不可见；补齐图表模板说明兼容、均值配置与布局尺寸诊断。更新 mono/multi Skill 的单条执行、独立核验及关联记录格式指引。
+- **AI 表格链接交付**：保留 Base 列表和搜索返回的逐对象导航字段；过程展示或宿主卡片不替代最终正文中的有效具名完整链接。按对象身份和用途选择入口，原样保留 URL 编码，缺少填写入口时不向填写者交付管理页。详见 [过程链接与最终交付](../docs/aitable-process-link-display.md)。
+- **分页完整性**：聊天及智能读取在分页未知时不再宣称 `paginationKnown=true`；DING 列表允许递减但不重复的续页游标，避免误判停滞。
+- **考勤组成员更新**：`attendance group update-members` 必须显式传入 `--member-join-policy SPECIFIC_USERS`，并同步参数声明、校验、示例与 Skill。
+- **文档图片预览**：上传回执带资源 ID 时，内联图片写入 `extraData.resourceId`；兼容不含资源 ID 的旧内联图片回执，其他依赖资源 ID 的写入仍严格校验。
+
+- `chat message send-a2ui-card` now sends `supportForward=true` by default. Explicit `--support-forward=false` still disables forwarding; explicit true remains supported. Digital employee replies explicitly preserve their independent `--reply-card-forward` setting, and approval cards remain non-forwardable.
+
 ## [1.0.68-beta.1] - 2026-11-06
 
 ### Added

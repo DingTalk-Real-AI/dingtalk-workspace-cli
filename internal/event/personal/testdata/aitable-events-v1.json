@@ -1,0 +1,864 @@
+{
+  "fixture_version": "aitable-object-events-1.0-draft-20261118",
+  "authoritative": false,
+  "description": "依据方案 1.0 手工构造的合成契约样本；非服务端最终 Schema 或真实投递证据。",
+  "cases": [
+    {
+      "name": "record_created",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_record_created",
+        "bizId": "aitable:fixture:0",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "recordId": "record_example",
+          "snapshotScope": "object",
+          "before": {
+            "state": "not_applicable"
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "cells": [
+                {
+                  "fieldId": "fld_text",
+                  "fieldType": "text",
+                  "value": {
+                    "state": "present",
+                    "value": "示例"
+                  }
+                },
+                {
+                  "fieldId": "fld_user",
+                  "fieldType": "user",
+                  "value": {
+                    "state": "present",
+                    "value": [
+                      {
+                        "userId": "staff_example",
+                        "corpId": "ding_example"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "creationType": "new"
+        }
+      }
+    },
+    {
+      "name": "record_updated",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_record_updated",
+        "bizId": "aitable:fixture:1",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "recordId": "record_example",
+          "snapshotScope": "changed_properties",
+          "before": {
+            "state": "present",
+            "value": {
+              "cells": [
+                {
+                  "fieldId": "fld_text",
+                  "fieldType": "text",
+                  "value": {
+                    "state": "present",
+                    "value": "原值"
+                  }
+                },
+                {
+                  "fieldId": "fld_user",
+                  "fieldType": "user",
+                  "value": {
+                    "state": "present",
+                    "value": [
+                      {
+                        "userId": "staff_before",
+                        "corpId": "ding_example"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "cells": [
+                {
+                  "fieldId": "fld_text",
+                  "fieldType": "text",
+                  "value": {
+                    "state": "present",
+                    "value": "示例"
+                  }
+                },
+                {
+                  "fieldId": "fld_user",
+                  "fieldType": "user",
+                  "value": {
+                    "state": "present",
+                    "value": [
+                      {
+                        "userId": "staff_example",
+                        "corpId": "ding_example"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "changedProperties": [
+            "cells"
+          ],
+          "changedFieldIds": [
+            "fld_text",
+            "fld_user"
+          ]
+        }
+      }
+    },
+    {
+      "name": "record_deleted",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_record_deleted",
+        "bizId": "aitable:fixture:2",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "recordId": "record_example",
+          "snapshotScope": "object",
+          "before": {
+            "state": "present",
+            "value": {
+              "cells": [
+                {
+                  "fieldId": "fld_text",
+                  "fieldType": "text",
+                  "value": {
+                    "state": "present",
+                    "value": "示例"
+                  }
+                },
+                {
+                  "fieldId": "fld_user",
+                  "fieldType": "user",
+                  "value": {
+                    "state": "present",
+                    "value": [
+                      {
+                        "userId": "staff_example",
+                        "corpId": "ding_example"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "after": {
+            "state": "not_applicable"
+          },
+          "deleteMode": "soft"
+        }
+      }
+    },
+    {
+      "name": "field_created",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_field_created",
+        "bizId": "aitable:fixture:3",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "fieldId": "field_example",
+          "snapshotScope": "object",
+          "before": {
+            "state": "not_applicable"
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "name": "示例field",
+              "type": "text",
+              "config": null
+            }
+          },
+          "creationType": "new"
+        }
+      }
+    },
+    {
+      "name": "field_updated",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_field_updated",
+        "bizId": "aitable:fixture:4",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "fieldId": "field_example",
+          "snapshotScope": "changed_properties",
+          "before": {
+            "state": "present",
+            "value": {
+              "name": "原名称"
+            }
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "name": "新名称"
+            }
+          },
+          "changedProperties": [
+            "name"
+          ]
+        }
+      }
+    },
+    {
+      "name": "field_deleted",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_field_deleted",
+        "bizId": "aitable:fixture:5",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "fieldId": "field_example",
+          "snapshotScope": "object",
+          "before": {
+            "state": "present",
+            "value": {
+              "name": "示例field",
+              "type": "text",
+              "config": null
+            }
+          },
+          "after": {
+            "state": "not_applicable"
+          },
+          "deleteMode": "soft"
+        }
+      }
+    },
+    {
+      "name": "view_created",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_view_created",
+        "bizId": "aitable:fixture:6",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "viewId": "view_example",
+          "snapshotScope": "object",
+          "before": {
+            "state": "not_applicable"
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "name": "示例view",
+              "type": "Grid",
+              "config": {}
+            }
+          },
+          "creationType": "new"
+        }
+      }
+    },
+    {
+      "name": "view_updated",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_view_updated",
+        "bizId": "aitable:fixture:7",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "viewId": "view_example",
+          "snapshotScope": "changed_properties",
+          "before": {
+            "state": "present",
+            "value": {
+              "name": "原名称"
+            }
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "name": "新名称"
+            }
+          },
+          "changedProperties": [
+            "name"
+          ]
+        }
+      }
+    },
+    {
+      "name": "view_deleted",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_view_deleted",
+        "bizId": "aitable:fixture:8",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "viewId": "view_example",
+          "snapshotScope": "object",
+          "before": {
+            "state": "present",
+            "value": {
+              "name": "示例view",
+              "type": "Grid",
+              "config": {}
+            }
+          },
+          "after": {
+            "state": "not_applicable"
+          },
+          "deleteMode": "soft"
+        }
+      }
+    },
+    {
+      "name": "table_created",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_table_created",
+        "bizId": "aitable:fixture:9",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "snapshotScope": "object",
+          "before": {
+            "state": "not_applicable"
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "name": "示例表"
+            }
+          },
+          "creationType": "new"
+        }
+      }
+    },
+    {
+      "name": "table_updated",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_table_updated",
+        "bizId": "aitable:fixture:10",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "snapshotScope": "changed_properties",
+          "before": {
+            "state": "present",
+            "value": {
+              "name": "原名称"
+            }
+          },
+          "after": {
+            "state": "present",
+            "value": {
+              "name": "新名称"
+            }
+          },
+          "changedProperties": [
+            "name"
+          ]
+        }
+      }
+    },
+    {
+      "name": "table_deleted",
+      "body": {
+        "schemaVersion": "1.0",
+        "eventKey": "user_aitable_table_deleted",
+        "bizId": "aitable:fixture:11",
+        "occurredAt": 1794787200000,
+        "tenant": {
+          "type": "organization",
+          "corpId": "ding_example"
+        },
+        "resource": {
+          "type": "aitable",
+          "baseId": "base_example"
+        },
+        "actor": {
+          "type": "user",
+          "idType": "dingtalk_user_id",
+          "id": "staff_example"
+        },
+        "source": {
+          "system": "notable_delta",
+          "sourceEventId": "commit_example",
+          "version": {
+            "domain": "delta_op_version",
+            "start": "9007199254740993",
+            "end": "9007199254740994"
+          }
+        },
+        "detail": {
+          "level": "object_ids",
+          "status": "complete",
+          "reasons": []
+        },
+        "data": {
+          "tableId": "9007199254740993",
+          "snapshotScope": "object",
+          "before": {
+            "state": "present",
+            "value": {
+              "name": "示例表"
+            }
+          },
+          "after": {
+            "state": "not_applicable"
+          },
+          "deleteMode": "soft"
+        }
+      }
+    }
+  ],
+  "negative_cases": [
+    {
+      "name": "unsupported_version",
+      "path": [
+        "schemaVersion"
+      ],
+      "value": "2.0"
+    },
+    {
+      "name": "numeric_version",
+      "path": [
+        "schemaVersion"
+      ],
+      "value": 1
+    },
+    {
+      "name": "key_conflict",
+      "path": [
+        "eventKey"
+      ],
+      "value": "user_aitable_record_future"
+    },
+    {
+      "name": "missing_bizId",
+      "path": [
+        "bizId"
+      ],
+      "remove": true
+    },
+    {
+      "name": "missing_occurredAt",
+      "path": [
+        "occurredAt"
+      ],
+      "remove": true
+    },
+    {
+      "name": "missing_data",
+      "path": [
+        "data"
+      ],
+      "remove": true
+    },
+    {
+      "name": "missing_tenant",
+      "path": [
+        "tenant"
+      ],
+      "remove": true
+    },
+    {
+      "name": "missing_resource",
+      "path": [
+        "resource"
+      ],
+      "remove": true
+    },
+    {
+      "name": "missing_actor",
+      "path": [
+        "actor"
+      ],
+      "remove": true
+    },
+    {
+      "name": "missing_source",
+      "path": [
+        "source"
+      ],
+      "remove": true
+    },
+    {
+      "name": "missing_detail",
+      "path": [
+        "detail"
+      ],
+      "remove": true
+    },
+    {
+      "name": "negative_time",
+      "path": [
+        "occurredAt"
+      ],
+      "value": -1
+    },
+    {
+      "name": "numeric_id",
+      "path": [
+        "data",
+        "tableId"
+      ],
+      "value": 123
+    },
+    {
+      "name": "null_snapshot",
+      "path": [
+        "data",
+        "before",
+        "value"
+      ],
+      "value": null
+    },
+    {
+      "name": "unknown_scope",
+      "path": [
+        "data",
+        "snapshotScope"
+      ],
+      "value": "future"
+    },
+    {
+      "name": "partial_without_reason",
+      "path": [
+        "detail",
+        "status"
+      ],
+      "value": "partial"
+    },
+    {
+      "name": "reversed_version",
+      "path": [
+        "source",
+        "version",
+        "end"
+      ],
+      "value": "1"
+    }
+  ]
+}

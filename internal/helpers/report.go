@@ -3,10 +3,13 @@ package helpers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +19,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 )
 
 const (
@@ -46,7 +51,8 @@ var (
 // dws report — 钉钉日志
 // MCP tools: get_available_report_templates, get_template_details_by_name,
 // create_report, get_report_entry_details, get_received_report_list,
-// get_report_statistics_by_id, get_send_report_list
+// get_report_statistics_by_id, get_send_report_list,
+// get_scheduled_reports, cancel_scheduled_report
 // ──────────────────────────────────────────────────────────
 
 func newReportCommand() *cobra.Command {
@@ -61,9 +67,10 @@ func newReportCommand() *cobra.Command {
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
-			AgentSummary: "查询日志模板、收发日志、日志正文与统计，并按模板提交日志",
+			AgentSummary: "查询日志模板、收发日志、日志正文与统计，按模板提交或定时发送日志，并查询/取消未发送的定时日志",
 			UseWhen: []string{
 				"查看或提交日报、周报等钉钉日志时",
+				"创建定时日志、查询未发送的定时日志或取消定时发送时",
 			},
 			AvoidWhen: []string{
 				"不要用于待办任务、OA 审批或在线文档正文编辑",
@@ -86,7 +93,9 @@ func newReportCommand() *cobra.Command {
   outbox list               列出我发出的日报
   entry get                 读取单份日报正文
   entry stats               读取单份日报的已读统计
-  entry submit              按模版提交一份新日报
+  entry submit              按模版提交一份新日报（--scheduled-send-time 可定时发送）
+  scheduled list            列出我未发送的定时日志
+  scheduled cancel          取消一条未发送的定时日志
 
 别名：dws log 等价 dws report（注意：此处 log 特指 OA 周报应用，不是通用日志/记录）。`,
 		RunE: groupRunE,
@@ -284,6 +293,8 @@ func newReportCommand() *cobra.Command {
 		Short: "提交一份新日报（按模版）",
 		Long: `按模版提交一份日报。--contents 为 JSON 数组，每项需含 key、sort、content、contentType、type，
 与远程 create_report 一致；可先通过 report template list / template get 取得 templateId 与控件定义。
+contents[].type 直接填 template get 返回的 field_type 数值（含 1/2/3/5/7/8/9 之外的取值，如 13/15/16），
+也支持常用名称别名（text/number/single/date/multi/image/attachment）；type=1 时 contentType=markdown，其余类型用 origin。
 
 --to-user-ids 必填：无接收人的提交服务端仍会返回成功，但日志实际对任何人都不可见，因此 dws 侧强制要求接收人。
 长内容（含中文换行 / Markdown）建议走 --contents-file 避免 shell 引号问题；
@@ -454,6 +465,9 @@ func newReportCommand() *cobra.Command {
 
 	outboxCmd.AddCommand(outboxListCmd)
 
+	// === scheduled subtree（未发送的定时日志）===
+	scheduledCmd := newReportScheduledCommand()
+
 	// === 旧命令（保留作 deprecation alias，调用时打 stderr 警告，行为与新命令一致）===
 	createCmd := &cobra.Command{
 		Use:     "create",
@@ -544,6 +558,7 @@ func newReportCommand() *cobra.Command {
 		entryCmd,
 		inboxCmd,
 		outboxCmd,
+		scheduledCmd,
 		// 旧命令（deprecation aliases，下个版本逐步下线）
 		createCmd, detailCmd, listCmd, statsCmd, sendListCmd, createdListCmd,
 	)
@@ -618,12 +633,27 @@ func runReportCreate(cmd *cobra.Command, args []string) error {
 			Operation:  "report.create",
 		}
 	}
+	// --scheduled-send-time：ISO-8601 字符串原样透传给 create_report 的
+	// scheduledSendTime（服务端到点自动发送）。CLI 只做格式 fail-closed，
+	// 不猜测时间上限；过远的定时时间会被服务端静默拒绝（返回空响应且
+	// 不创建），该场景由 callReportCreateScheduled 以结构化错误失败，
+	// 不以退出码 0 冒充创建成功。
+	scheduledSendTime := strings.TrimSpace(mustGetFlag(cmd, "scheduled-send-time"))
+	if scheduledSendTime != "" {
+		if _, err := parseISOTimeToMillis("scheduled-send-time", scheduledSendTime); err != nil {
+			return err
+		}
+	}
 	toolArgs := map[string]any{
 		"templateId": tplID,
 		"contents":   contents,
 		"ddFrom":     ddFrom,
 		"toChat":     toChat,
 		"toUserIds":  toUserIDs,
+	}
+	if scheduledSendTime != "" {
+		toolArgs["scheduledSendTime"] = scheduledSendTime
+		return callReportCreateScheduled(toolArgs)
 	}
 	return callReportCreateWithDetailURL(toolArgs)
 }
@@ -744,6 +774,602 @@ func runReportSent(cmd *cobra.Command, args []string) error {
 	return callReportListReadable("get_send_report_list", "sent", toolArgs)
 }
 
+// ──────────────────────────────────────────────────────────
+// dws report scheduled — 定时日志（未发送）
+// MCP tools: get_scheduled_reports, cancel_scheduled_report
+// ──────────────────────────────────────────────────────────
+
+func newReportScheduledCommand() *cobra.Command {
+	scheduledCmd := newGroupCommand(&cobra.Command{
+		Use:   "scheduled",
+		Short: "定时日志（未发送）",
+		Long: `定时日志（未发送）— 查询 / 取消。
+定时日志通过 dws report entry submit --scheduled-send-time <ISO-8601 时间> 创建，到点自动发送。
+
+  scheduled list             列出我未发送的定时日志
+  scheduled cancel           取消一条未发送的定时日志`,
+		RunE: groupRunE,
+	})
+	scheduledCmd.AddCommand(newReportScheduledListCommand(), newReportScheduledCancelCommand())
+	return scheduledCmd
+}
+
+func newReportScheduledListCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "list",
+		Short:   "列出我未发送的定时日志",
+		Long:    "分页查询当前用户未发送的定时日志，返回 reportId / 标题 / 模板 / 计划发送时间（毫秒时间戳）。只包含尚未发送的定时日志；要取消某条时把 reportId 传给 dws report scheduled cancel。",
+		Example: `  dws report scheduled list --cursor 0 --size 20`,
+		RunE:    runReportScheduledList,
+	}
+	cmd.Flags().Int("cursor", 0, "分页游标，首次传 0 (默认 0)")
+	cmd.Flags().Int("size", 20, "每页条数（默认 20，最大 20）")
+	DeclareLeafMetadata(cmd, LeafSpec{
+		OutputRollout: output.RolloutUnifiedActive,
+		Safety: contract.SafetySpec{
+			Effect: "read", Risk: "low",
+			Confirmation: "not_required", Idempotency: "idempotent",
+		},
+		Contract: LeafContract{
+			Identity: contract.ToolIdentitySpec{
+				ProductID:      "report",
+				Name:           "get_scheduled_reports",
+				CanonicalPath:  "report.get_scheduled_reports",
+				CLIPath:        "report scheduled list",
+				PrimaryCLIPath: "report scheduled list",
+			},
+			Description: "分页查询当前用户未发送的定时日志列表",
+			Interface: &contract.InterfaceSpec{
+				Mode:         "mcp",
+				Availability: "available",
+				Ref:          &contract.InterfaceRefSpec{ProductID: "report", RPCName: "get_scheduled_reports"},
+			},
+			Selection: contract.SelectionSpec{
+				AgentSummary: "分页查询当前用户未发送的定时日志列表",
+				UseWhen: []string{
+					"需要查看待发送的定时日志（计划发送时间、reportId）时",
+					"取消定时日志前先取得其 reportId 时",
+				},
+				AvoidWhen: []string{
+					"要看已发出或收到的日志时改用 dws report outbox list / inbox list",
+					"要创建定时日志时改用 dws report entry submit --scheduled-send-time",
+				},
+				Examples: []string{
+					"dws report scheduled list --cursor 0 --size 20 --format json",
+				},
+			},
+			Parameters: []contract.ParamDecl{
+				{Name: "cursor", Property: "cursor", InterfaceType: "integer"},
+				{Name: "size", Property: "size", InterfaceType: "integer"},
+			},
+			Result:     reportScheduledListResultSpec(),
+			Pagination: reportScheduledCursorPagination(),
+		},
+	})
+	return cmd
+}
+
+func newReportScheduledCancelCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "cancel",
+		Short:   "取消一条未发送的定时日志",
+		Long:    "取消一条未发送的定时日志。cancelResult=CANCELLED 表示本次已取消；ALREADY_SENT 表示该日志已不在待发送状态（已发出或已被取消），本次无变更。reportId 从 dws report scheduled list 获取；定时日志内容不能修改，只能取消后重新提交。",
+		Example: `  dws report scheduled cancel --report-id <reportId>`,
+		RunE:    runReportScheduledCancel,
+	}
+	cmd.Flags().String("report-id", "", "要取消的定时日志 reportId (必填)；从 dws report scheduled list 获取")
+	_ = cmd.MarkFlagRequired("report-id")
+	DeclareLeafMetadata(cmd, LeafSpec{
+		OutputRollout: output.RolloutUnifiedActive,
+		Safety: contract.SafetySpec{
+			Effect: "write", Risk: "medium",
+			Confirmation: "user_required", Idempotency: "unknown",
+		},
+		Contract: LeafContract{
+			Identity: contract.ToolIdentitySpec{
+				ProductID:      "report",
+				Name:           "cancel_scheduled_report",
+				CanonicalPath:  "report.cancel_scheduled_report",
+				CLIPath:        "report scheduled cancel",
+				PrimaryCLIPath: "report scheduled cancel",
+			},
+			Description: "取消一条未发送的定时日志",
+			Interface: &contract.InterfaceSpec{
+				Mode:         "mcp",
+				Availability: "available",
+				Ref:          &contract.InterfaceRefSpec{ProductID: "report", RPCName: "cancel_scheduled_report"},
+			},
+			Selection: contract.SelectionSpec{
+				AgentSummary: "取消一条未发送的定时日志",
+				UseWhen: []string{
+					"已从 dws report scheduled list 取得 reportId，需要取消该定时日志时",
+				},
+				AvoidWhen: []string{
+					"reportId 不是来自 scheduled list 或日志可能已被处理时，先重新执行 dws report scheduled list 核对",
+					"要修改定时日志内容时无修改接口，只能取消后用 entry submit 重新提交",
+				},
+				Examples: []string{
+					"dws report scheduled cancel --report-id <reportId>",
+				},
+			},
+			Parameters: []contract.ParamDecl{
+				{Name: "report-id", Property: "reportId", Required: boolPtr(true), InterfaceType: "string", Description: "要取消的定时日志 reportId；从 dws report scheduled list 获取"},
+			},
+			Result: reportScheduledCancelResultSpec(),
+		},
+	})
+	return cmd
+}
+
+func runReportScheduledList(cmd *cobra.Command, args []string) error {
+	cursor, _ := cmd.Flags().GetInt("cursor")
+	size, _ := cmd.Flags().GetInt("size")
+	if err := validateReportScheduledPage(cursor, size); err != nil {
+		return err
+	}
+	toolArgs := map[string]any{"cursor": float64(cursor), "size": float64(size)}
+	if deps.Caller.DryRun() {
+		return storeReportScheduledDryRun(cmd, "get_scheduled_reports", toolArgs)
+	}
+	raw, err := CallMCPToolDataOnServer(cmd.Context(), "report", "get_scheduled_reports", toolArgs)
+	if err != nil {
+		return err
+	}
+	body, ok := raw.(map[string]any)
+	if !ok || body == nil {
+		return reportScheduledResponseError("report/get_scheduled_reports", "malformed_response", "get_scheduled_reports 返回值不是 JSON 对象")
+	}
+	reports, page, err := projectReportScheduledList(body)
+	if err != nil {
+		return err
+	}
+	if page.hasMore {
+		// 与 shortcut 层同语义：续页 cursor 必须严格前进，否则终止页凭据
+		// 会把调用方送回同一页，形成无法收敛的循环。
+		if next, parseErr := strconv.ParseInt(page.next, 10, 64); parseErr != nil || next <= int64(cursor) {
+			return reportScheduledResponseError("report/get_scheduled_reports", "stalled_cursor", "定时日志 continuation cursor 没有严格前进")
+		}
+	}
+	// pageEvidence 已保证 §3 分页不变量：hasMore=false 不带 next，
+	// hasMore=true 必带正整数 cursor，无需再经 NewPagination 校验。
+	pagination := &output.Pagination{EndpointExhausted: !page.hasMore, NextToken: page.next, Pages: 1, Items: len(reports)}
+	payload := map[string]any{"count": len(reports), "reports": reports, "complete": !page.hasMore}
+	meta := &output.Meta{Count: output.NewCount(len(reports)), Pagination: pagination}
+	return output.StoreResult(cmd.Context(), output.Success(payload, output.WithMeta(meta)))
+}
+
+func runReportScheduledCancel(cmd *cobra.Command, args []string) error {
+	reportID := strings.TrimSpace(mustGetFlag(cmd, "report-id"))
+	if reportID == "" {
+		return apperrors.NewValidation("--report-id 不能为空", apperrors.WithReason("missing_report_id"))
+	}
+	toolArgs := map[string]any{"reportId": reportID}
+	if deps.Caller.DryRun() {
+		return storeReportScheduledDryRun(cmd, "cancel_scheduled_report", toolArgs)
+	}
+	raw, err := CallMCPToolDataOnServer(cmd.Context(), "report", "cancel_scheduled_report", toolArgs)
+	if err != nil {
+		return err
+	}
+	body, ok := raw.(map[string]any)
+	if !ok || body == nil {
+		return reportScheduledResponseError("report/cancel_scheduled_report", "malformed_response", "cancel_scheduled_report 返回值不是 JSON 对象")
+	}
+	projected, err := projectReportScheduledCancel(body, reportID)
+	if err != nil {
+		return err
+	}
+	return output.StoreResult(cmd.Context(), output.Success(projected))
+}
+
+func storeReportScheduledDryRun(cmd *cobra.Command, tool string, arguments map[string]any) error {
+	return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+		"dry_run":   true,
+		"executed":  false,
+		"product":   "report",
+		"tool":      tool,
+		"arguments": arguments,
+	}, output.WithDryRun()))
+}
+
+func validateReportScheduledPage(cursor, size int) error {
+	if cursor < 0 {
+		return apperrors.NewValidation("--cursor 不能小于 0", apperrors.WithReason("invalid_cursor"))
+	}
+	if size < 1 || size > 20 {
+		return apperrors.NewValidation("--size 必须在 1 到 20 之间", apperrors.WithReason("invalid_page_size"))
+	}
+	return nil
+}
+
+func reportScheduledResponseError(operation, reason, message string, opts ...apperrors.Option) error {
+	base := []apperrors.Option{
+		apperrors.WithOperation(operation),
+		apperrors.WithOrigin("mcp"),
+		apperrors.WithFailureStage("response_validation"),
+		apperrors.WithRetryable(false),
+		apperrors.WithReason(reason),
+	}
+	return apperrors.NewAPI(message, append(base, opts...)...)
+}
+
+// callReportCreateScheduled 是 --scheduled-send-time 非空时的严格创建路径。
+// 服务端对过远的计划时间会静默拒绝（实测返回空响应且不创建），宽松解析
+// 会把这次失败当成功退出；定时创建的成败只能由带稳定 reportId 的成功
+// 回执证明，因此空响应、非对象响应、success 非真、缺少 reportId 一律
+// fail-closed，仅在回执可验证时输出成功。
+func callReportCreateScheduled(toolArgs map[string]any) error {
+	const operation = "report/create_report"
+	if deps.Caller.DryRun() {
+		return withReportDispatchHint("create", callMCPTool("create_report", toolArgs))
+	}
+	ctx := context.Background()
+	createText, err := callMCPToolReturnTextOnServer(ctx, "report", "create_report", toolArgs)
+	if err != nil {
+		if structured := reportScheduledCreateTransportError(operation, err); structured != nil {
+			return structured
+		}
+		return withReportDispatchHint("create", err)
+	}
+	if strings.TrimSpace(createText) == "" {
+		return reportScheduledCreateEmptyError(operation)
+	}
+	var parsed any
+	if decodeErr := json.Unmarshal([]byte(createText), &parsed); decodeErr != nil {
+		return reportScheduledCreateError(operation, "malformed_response",
+			fmt.Sprintf("create_report 定时创建响应不是合法 JSON（%v），无法证明已创建", decodeErr), "")
+	}
+	body, ok := parsed.(map[string]any)
+	if !ok || body == nil {
+		return reportScheduledCreateError(operation, "malformed_response",
+			fmt.Sprintf("create_report 定时创建响应不是 JSON 对象（实际为 %T），无法证明已创建", parsed), "")
+	}
+	if len(body) == 0 {
+		return reportScheduledCreateEmptyError(operation)
+	}
+	if successErr := reportScheduledRequireSuccess(body, operation, apperrors.WithExecutionStarted(true)); successErr != nil {
+		return successErr
+	}
+	if reportIDFromCreateResponse(body) == "" {
+		return reportScheduledCreateError(operation, "missing_create_receipt",
+			"定时创建成功响应缺少稳定 reportId，无法证明已创建", "用 dws report scheduled list 核对是否实际创建")
+	}
+	enriched := enrichReportCreateWithDetailURL(ctx, body)
+	return deps.Out.PrintJSONUnescaped(enriched)
+}
+
+// reportScheduledCreateError 构造定时创建路径的响应校验错误：写请求已
+// 发给服务端（execution_started=true），回执无法证明创建成功，效果未知，
+// 不能以退出码 0 冒充成功。
+func reportScheduledCreateError(operation, reason, message, hint string) error {
+	opts := []apperrors.Option{apperrors.WithExecutionStarted(true)}
+	if hint != "" {
+		opts = append(opts, apperrors.WithHint(hint))
+	}
+	return reportScheduledResponseError(operation, reason, message, opts...)
+}
+
+func reportScheduledCreateEmptyError(operation string) error {
+	return reportScheduledCreateError(operation, "empty_tool_response",
+		"create_report 对定时创建返回空响应，无法证明已创建（实测过远的计划时间会被服务端静默拒绝且不创建）",
+		"先用 dws report scheduled list 核对待发送列表；确认未创建后再用更近的计划时间重新提交")
+}
+
+// reportScheduledCreateTransportError 还原传输层拦截的业务失败，覆盖两种形态：
+//  1. parseMCPToolTextResult 把 success:false 等业务失败响应转成
+//     CLIError(MCP_TOOL_ERROR)，Message 保留原始响应 JSON；
+//  2. 真实 runner（toolCallerAdapter→runtimeRunner）对 isError/success:false
+//     且无细分诊断的响应返回 *apperrors.Error（reason=mcp_tool_error/
+//     business_error），经 WrapError 原样透传。
+//
+// 定时创建是写路径，两种形态都必须保留 execution_started=true 与回读语义，
+// 不得把未分类的传输错误当成功或丢失效果未知语义。鉴权/权限/PAT/确认门禁
+// 等已分类错误与服务端显式诊断（细分 reason、非 API 类别、显式
+// execution_started）原样透传，返回 nil 交调用方处理。
+func reportScheduledCreateTransportError(operation string, err error) error {
+	var cliErr *CLIError
+	if errors.As(err, &cliErr) && cliErr.Code == CodeMCPToolError {
+		var body map[string]any
+		if json.Unmarshal([]byte(cliErr.Message), &body) == nil && len(body) > 0 {
+			if successErr := reportScheduledRequireSuccess(body, operation, apperrors.WithExecutionStarted(true)); successErr != nil {
+				return successErr
+			}
+		}
+		return reportScheduledCreateError(operation, "remote_failure", cliErr.Message,
+			"用 dws report scheduled list 核对是否实际创建")
+	}
+	var apiErr *apperrors.Error
+	if !errors.As(err, &apiErr) || apiErr.Category != apperrors.CategoryAPI ||
+		(apiErr.Reason != "mcp_tool_error" && apiErr.Reason != "business_error") {
+		return nil
+	}
+	enriched := *apiErr
+	enriched.Actions = append([]string(nil), apiErr.Actions...)
+	if enriched.ExecutionStarted == nil {
+		started := true
+		enriched.ExecutionStarted = &started
+	}
+	if enriched.Operation == "" || enriched.Operation == "tools/call" {
+		enriched.Operation = operation
+	}
+	if !enriched.RetryableSet {
+		// 写请求已到达服务端且效果未知：不得提示自动重放，先回读核对。
+		enriched.Retryable = false
+		enriched.RetryableSet = true
+	}
+	const readback = "用 dws report scheduled list 核对是否实际创建"
+	if !slices.Contains(enriched.Actions, readback) {
+		enriched.Actions = append(enriched.Actions, readback)
+	}
+	return &enriched
+}
+
+func reportScheduledListResultSpec() *contract.ResultSpec {
+	return &contract.ResultSpec{
+		Outcomes:       []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
+		DataSchema:     json.RawMessage(`{"type":"object","description":"当前用户未发送的定时日志页","properties":{"count":{"type":"integer","description":"当前页定时日志数量"},"reports":{"type":"array","description":"未发送的定时日志","items":{"type":"object","description":"一条未发送定时日志摘要","properties":{"reportId":{"type":"string","description":"稳定日志 ID，取消时传给 scheduled cancel"},"title":{"type":"string","description":"日志标题"},"templateId":{"type":"string","description":"日志模板 ID"},"templateName":{"type":"string","description":"日志模板名称"},"scheduledSendTime":{"type":"integer","description":"计划发送时间毫秒值"}},"required":["reportId","scheduledSendTime"],"additionalProperties":false}},"complete":{"type":"boolean","description":"服务端分页证据是否证明当前查询已结束"}},"required":["count","reports","complete"],"additionalProperties":false}`),
+		SensitivePaths: []string{"reports.title", "reports.templateName"},
+	}
+}
+
+func reportScheduledCancelResultSpec() *contract.ResultSpec {
+	return &contract.ResultSpec{
+		Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
+		DataSchema: json.RawMessage(`{"type":"object","description":"取消未发送定时日志的结果","properties":{"reportId":{"type":"string","description":"被取消的定时日志 ID"},"cancelResult":{"type":"string","description":"CANCELLED=本次已取消；ALREADY_SENT=该日志已不在待发送状态（已发出或已取消过），本次无变更","enum":["CANCELLED","ALREADY_SENT"]}},"required":["reportId","cancelResult"],"additionalProperties":false}`),
+	}
+}
+
+func reportScheduledCursorPagination() *contract.PaginationSpec {
+	return &contract.PaginationSpec{
+		Kind:                  contract.PaginationKindCursor,
+		CursorParameter:       "cursor",
+		MetaPath:              contract.PaginationMetaPath,
+		EndpointExhaustedPath: contract.PaginationExhaustedPath,
+		NextTokenPath:         contract.PaginationNextTokenPath,
+	}
+}
+
+// reportScheduledPage 是 get_scheduled_reports 一页的分页证据。
+type reportScheduledPage struct {
+	hasMore bool
+	next    string
+}
+
+// reportScheduledRequireSuccess 兼容 get_scheduled_reports 的字符串 "true"
+// success 与 cancel_scheduled_report 的布尔 success，两种形态都要求为真。
+// opts 会附加到每条失败路径（定时创建路径借此携带 execution_started）。
+func reportScheduledRequireSuccess(data map[string]any, operation string, opts ...apperrors.Option) error {
+	if len(data) == 0 {
+		return reportScheduledResponseError(operation, "empty_tool_response", "服务返回空响应，无法证明定时日志调用成功或结果确实为空", opts...)
+	}
+	raw, present := data["success"]
+	if !present {
+		return reportScheduledResponseError(operation, "missing_success", "定时日志响应缺少 success 业务状态", opts...)
+	}
+	switch typed := raw.(type) {
+	case bool:
+		if typed {
+			return nil
+		}
+	case string:
+		if strings.EqualFold(strings.TrimSpace(typed), "true") {
+			return nil
+		}
+	default:
+		return reportScheduledResponseError(operation, "invalid_success_type", fmt.Sprintf("定时日志 success 应为布尔值或 \"true\" 字符串，实际为 %T", raw), opts...)
+	}
+	message := "定时日志服务明确返回失败"
+	for _, key := range []string{"errorMsg", "errorMessage", "message"} {
+		if value, ok := data[key].(string); ok && strings.TrimSpace(value) != "" {
+			message = strings.TrimSpace(value)
+			break
+		}
+	}
+	return reportScheduledResponseError(operation, "remote_failure", message, opts...)
+}
+
+func projectReportScheduledList(data map[string]any) ([]map[string]any, reportScheduledPage, error) {
+	const operation = "report/get_scheduled_reports"
+	if err := reportScheduledRequireSuccess(data, operation); err != nil {
+		return nil, reportScheduledPage{}, err
+	}
+	result, present := data["result"]
+	if !present {
+		return nil, reportScheduledPage{}, reportScheduledResponseError(operation, "missing_collection", "定时日志成功响应缺少 result.report_list 数组")
+	}
+	container, ok := result.(map[string]any)
+	if !ok || container == nil {
+		return nil, reportScheduledPage{}, reportScheduledResponseError(operation, "malformed_collection", fmt.Sprintf("定时日志 result 应为带 report_list 的对象，实际为 %T", result))
+	}
+	rawList, present := container["report_list"]
+	if !present {
+		return nil, reportScheduledPage{}, reportScheduledResponseError(operation, "missing_collection", "定时日志成功响应缺少 result.report_list 数组")
+	}
+	items, ok := rawList.([]any)
+	if !ok {
+		return nil, reportScheduledPage{}, reportScheduledResponseError(operation, "malformed_collection", fmt.Sprintf("定时日志 result.report_list 应为数组，实际为 %T", rawList))
+	}
+	reports := make([]map[string]any, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for index, item := range items {
+		object, ok := item.(map[string]any)
+		if !ok || len(object) == 0 {
+			return nil, reportScheduledPage{}, reportScheduledResponseError(operation, "malformed_item", fmt.Sprintf("定时日志第 %d 项不是非空对象", index))
+		}
+		id, ok := object["report_id"].(string)
+		id = strings.TrimSpace(id)
+		if !ok || id == "" {
+			return nil, reportScheduledPage{}, reportScheduledResponseError(operation, "missing_item_identity", fmt.Sprintf("定时日志第 %d 项缺少稳定 report_id", index))
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return nil, reportScheduledPage{}, reportScheduledResponseError(operation, "duplicate_item_identity", "当前定时日志页包含重复 reportId")
+		}
+		seen[id] = struct{}{}
+		sendTime, err := reportScheduledSendTimeMillis(object, operation, index)
+		if err != nil {
+			return nil, reportScheduledPage{}, err
+		}
+		projected := map[string]any{"reportId": id, "scheduledSendTime": sendTime}
+		for target, key := range map[string]string{
+			"title":        "report_name",
+			"templateId":   "report_template_id",
+			"templateName": "report_template_name",
+		} {
+			value, valueErr := reportScheduledOptionalString(object, operation, index, key)
+			if valueErr != nil {
+				return nil, reportScheduledPage{}, valueErr
+			}
+			if value != "" {
+				projected[target] = value
+			}
+		}
+		reports = append(reports, projected)
+	}
+	page, err := reportScheduledPageEvidence(data, container, operation, len(reports))
+	if err != nil {
+		return nil, reportScheduledPage{}, err
+	}
+	return reports, page, nil
+}
+
+func projectReportScheduledCancel(data map[string]any, requestedID string) (map[string]any, error) {
+	const operation = "report/cancel_scheduled_report"
+	if err := reportScheduledRequireSuccess(data, operation); err != nil {
+		return nil, err
+	}
+	cancelResult, ok := data["cancelResult"].(string)
+	if !ok || (cancelResult != "CANCELLED" && cancelResult != "ALREADY_SENT") {
+		return nil, reportScheduledResponseError(operation, "malformed_cancel_result", fmt.Sprintf("cancelResult 应为 CANCELLED 或 ALREADY_SENT，实际为 %#v", data["cancelResult"]))
+	}
+	echoed, ok := data["reportId"].(string)
+	if !ok || strings.TrimSpace(echoed) == "" {
+		return nil, reportScheduledResponseError(operation, "missing_cancel_identity", "取消响应缺少 reportId 回显")
+	}
+	if strings.TrimSpace(echoed) != requestedID {
+		return nil, reportScheduledResponseError(operation, "identity_mismatch", "取消响应 reportId 与请求目标不一致")
+	}
+	return map[string]any{"reportId": strings.TrimSpace(echoed), "cancelResult": cancelResult}, nil
+}
+
+func reportScheduledOptionalString(item map[string]any, operation string, index int, key string) (string, error) {
+	raw, present := item[key]
+	if !present || raw == nil {
+		return "", nil
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "", reportScheduledResponseError(operation, "malformed_item", fmt.Sprintf("定时日志第 %d 项的 %s 应为字符串，实际为 %T", index, key, raw))
+	}
+	return strings.TrimSpace(value), nil
+}
+
+// reportScheduledSendTimeMillis 解析计划发送时间。服务端实测返回毫秒时间戳
+// 字符串（如 "1792576800000"），投影为整数毫秒；缺失或非法都视为畸形数据。
+func reportScheduledSendTimeMillis(item map[string]any, operation string, index int) (int64, error) {
+	raw, present := item["scheduledSendTime"]
+	if !present || raw == nil {
+		return 0, reportScheduledResponseError(operation, "missing_scheduled_send_time", fmt.Sprintf("定时日志第 %d 项缺少 scheduledSendTime 计划发送时间", index))
+	}
+	text, ok := raw.(string)
+	if !ok {
+		return 0, reportScheduledResponseError(operation, "malformed_scheduled_send_time", fmt.Sprintf("定时日志第 %d 项的 scheduledSendTime 应为毫秒时间戳字符串，实际为 %T", index, raw))
+	}
+	millis, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+	if err != nil || millis <= 0 {
+		return 0, reportScheduledResponseError(operation, "malformed_scheduled_send_time", fmt.Sprintf("定时日志第 %d 项的 scheduledSendTime 应为正整数毫秒时间戳，实际为 %q", index, text))
+	}
+	return millis, nil
+}
+
+// reportScheduledPageEvidence 与 shortcut 层 scheduledPage 保持同一分页契约：
+// 顶层与 result 内的 hasMore/cursor 都参与解析，嵌套值优先，双处回显冲突
+// 即失败；终止页回显的 cursor 只是页收据，不发布 next_token，但错误类型
+// 与冲突字段仍被拒绝。
+func reportScheduledPageEvidence(data, container map[string]any, operation string, count int) (reportScheduledPage, error) {
+	raw, present := data["hasMore"]
+	if nested, exists := container["hasMore"]; exists {
+		if present && !sameReportScheduledScalar(raw, nested) {
+			return reportScheduledPage{}, reportScheduledResponseError(operation, "conflicting_pagination", "定时日志顶层与 result.hasMore 冲突")
+		}
+		raw, present = nested, true
+	}
+	if !present {
+		return reportScheduledPage{}, reportScheduledResponseError(operation, "missing_pagination", "定时日志列表缺少 hasMore，不能把当前页宣称为完整结果")
+	}
+	hasMore, ok := raw.(bool)
+	if !ok {
+		return reportScheduledPage{}, reportScheduledResponseError(operation, "malformed_pagination", "定时日志 hasMore 应为布尔值")
+	}
+	page := reportScheduledPage{hasMore: hasMore}
+	next, nextPresent, err := reportScheduledNextCursor(data, container, operation)
+	if err != nil {
+		return reportScheduledPage{}, err
+	}
+	if !hasMore {
+		return page, nil
+	}
+	if count == 0 {
+		return reportScheduledPage{}, reportScheduledResponseError(operation, "empty_page_with_continuation", "定时日志空页仍声明 hasMore=true")
+	}
+	if !nextPresent || next <= 0 {
+		return reportScheduledPage{}, reportScheduledResponseError(operation, "missing_next_cursor", "hasMore=true 时必须返回正整数 continuation cursor")
+	}
+	page.next = strconv.FormatInt(next, 10)
+	return page, nil
+}
+
+func reportScheduledNextCursor(data, container map[string]any, operation string) (int64, bool, error) {
+	var selected int64
+	found := false
+	for _, object := range []map[string]any{data, container} {
+		for _, key := range []string{"nextCursor", "cursor"} {
+			raw, present := object[key]
+			if !present || raw == nil {
+				continue
+			}
+			value, ok := reportScheduledCursorInteger(raw)
+			if !ok {
+				return 0, false, reportScheduledResponseError(operation, "malformed_pagination", fmt.Sprintf("定时日志 %s 应为整数", key))
+			}
+			if found && selected != value {
+				return 0, false, reportScheduledResponseError(operation, "conflicting_pagination", "定时日志 continuation cursor 字段冲突")
+			}
+			selected, found = value, true
+		}
+	}
+	return selected, found, nil
+}
+
+// reportScheduledCursorInteger 与 shortcut 层 scheduledCursorInteger 同契约：
+// 接受 JSON 数字与整数字符串两种 cursor 编码，拒绝布尔、小数与越界值。
+func reportScheduledCursorInteger(raw any) (int64, bool) {
+	switch typed := raw.(type) {
+	case float64:
+		if math.IsNaN(typed) || math.IsInf(typed, 0) || math.Trunc(typed) != typed || typed > math.MaxInt64 || typed < math.MinInt64 {
+			return 0, false
+		}
+		return int64(typed), true
+	case int:
+		return int64(typed), true
+	case int64:
+		return typed, true
+	case json.Number:
+		parsed, err := typed.Int64()
+		return parsed, err == nil
+	case string:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func sameReportScheduledScalar(left, right any) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
+}
+
 func addReportTemplateDetailFlags(cmd *cobra.Command) {
 	cmd.Flags().String("name", "", "模版名称 (必填)")
 }
@@ -790,6 +1416,7 @@ func addReportCreateFlags(cmd *cobra.Command) {
 	// 共用本函数，两侧 required 标记保持一致）。
 	cmd.Flags().String("to-user-ids", "", "接收人 userId，逗号分隔 (必填)；无接收人的日志提交后对任何人都不可见")
 	_ = cmd.MarkFlagRequired("to-user-ids")
+	cmd.Flags().String("scheduled-send-time", "", "定时发送时间 ISO-8601 带时区（如 2026-10-21T09:00:00+08:00）(可选)；传入后创建定时日志，到点自动发送；过远的时间会被服务端静默拒绝（返回空响应且不创建），此时命令以结构化错误失败，可用 dws report scheduled list 核对待发送列表")
 }
 
 // withReportDeprecationWarning 包装旧命令的 RunE：调用时往 stderr 打废弃提醒，
@@ -1925,7 +2552,7 @@ func normalizeReportSort(item map[string]any, index int) (string, error) {
 func normalizeReportFieldType(v any, index int) (string, error) {
 	raw, ok := reportScalarToString(v)
 	if !ok {
-		return "", reportContentsValidationError(fmt.Sprintf("contents[%d].type must be one of 1/2/3/5/7/8/9", index))
+		return "", reportContentsValidationError(fmt.Sprintf("contents[%d].type must be a positive integer or its alias from template get field_type", index))
 	}
 	t := strings.ToLower(strings.TrimSpace(raw))
 	aliases := map[string]string{
@@ -1940,7 +2567,12 @@ func normalizeReportFieldType(v any, index int) (string, error) {
 	if normalized, ok := aliases[t]; ok {
 		return normalized, nil
 	}
-	return "", reportContentsValidationError(fmt.Sprintf("contents[%d].type=%q is invalid; use template get field_type, such as \"1\" for text", index, raw))
+	// template get 返回的 field_type 不局限于别名表（真实模板存在 13/15，
+	// GitHub #1324 报告 16）；正整数原样透传，由服务端 create_report 权威校验。
+	if n, err := strconv.Atoi(t); err == nil && n > 0 {
+		return t, nil
+	}
+	return "", reportContentsValidationError(fmt.Sprintf("contents[%d].type=%q is invalid; use the field_type returned by template get (positive integer, e.g. 1/13/16)", index, raw))
 }
 
 func normalizeReportContentType(v any, fieldType string, index int) (string, error) {

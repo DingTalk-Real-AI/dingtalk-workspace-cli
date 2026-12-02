@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/spf13/cobra"
 )
 
@@ -55,6 +56,21 @@ func TestCrossPlatformCoverageImportFlowRemainingBranches(t *testing.T) {
 		_, err := pollImportTask(ctx, "task-cancelled", importFlowConfig{serverID: "doc"})
 		if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
 			t.Fatalf("pollImportTask() error = %v, want cancellation", err)
+		}
+	})
+
+	t.Run("incomplete import session stops before upload", func(t *testing.T) {
+		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"sessionId":"session-1"}`}}}
+		installScriptedCaller(t, caller)
+		cmd := importCoverageCommand(t, writeImportFixture(t, "md"))
+		if err := cmd.Flags().Set("folder", "folder-1"); err != nil {
+			t.Fatal(err)
+		}
+		cfg := docImportFlowConfig()
+		cfg.serverID = "doc"
+		err := runImportCommand(cmd, nil, cfg)
+		if err == nil || !strings.Contains(err.Error(), "缺少 sessionId 或 uploadUrl") || caller.calls != 1 {
+			t.Fatalf("incomplete session: calls=%d, err=%v", caller.calls, err)
 		}
 	})
 
@@ -102,4 +118,18 @@ func TestCrossPlatformCoverageImportFlowRemainingBranches(t *testing.T) {
 			t.Fatalf("extractNodeIDFromDocURL(/) = %q, want empty", got)
 		}
 	})
+}
+
+func TestCrossPlatformCoverageImportPollWait(t *testing.T) {
+	tick := make(chan time.Time)
+	testseam.Swap(t, &helperAfter, func(time.Duration) <-chan time.Time { return tick })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := waitForImportPoll(ctx, time.Hour); err != context.Canceled {
+		t.Fatalf("cancelled wait = %v", err)
+	}
+	close(tick)
+	if err := waitForImportPoll(context.Background(), time.Hour); err != nil {
+		t.Fatalf("elapsed wait = %v", err)
+	}
 }

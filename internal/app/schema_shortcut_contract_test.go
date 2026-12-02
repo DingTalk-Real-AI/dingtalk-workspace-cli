@@ -21,15 +21,43 @@ import (
 const (
 	// CLI acceleration adds nine public shortcuts beyond main's role/member
 	// commands; the deferred layout write is not part of the delivered surface.
-	publicShortcutCount = 496
+	publicShortcutCount = 501
 	// schemaPublishedShortcutCount counts every delivered *.shortcut_* tool,
 	// including reviewed hidden compatibility and unavailable contracts.
-	schemaPublishedShortcutCount = 553
+	schemaPublishedShortcutCount = 558
 	// publiclyDeliveredShortcutCount is the public-catalog subset of that surface.
-	publiclyDeliveredShortcutCount = 496
+	publiclyDeliveredShortcutCount = 501
 )
 
-func TestCrossPlatformCoverageAITableRecordWriteResultDelivery(t *testing.T) {
+func TestCrossPlatformCoverageMessageResourceFolderOnlyContract(t *testing.T) {
+	const path = "chat +messages-resource-folder"
+	full := executeShortcutSchemaQuery(t, "--cli-path", path)
+	compact := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
+	params := schemaContractMap(full["parameters"])
+	if params["folder"]["required"] != true || params["folder"]["property"] != "folder" {
+		t.Fatalf("folder contract = %#v", params["folder"])
+	}
+	for _, name := range []string{"message-id", "open-conversation-id"} {
+		if _, present := params[name]; present {
+			t.Fatalf("removed parameter --%s remains in Schema", name)
+		}
+	}
+	if !schemaContractJSONEqual(full["result"], compact["result"]) {
+		t.Fatal("Result differs between full and compact Schema")
+	}
+	result := full["result"].(map[string]any)
+	encoded, err := json.Marshal(result["data_schema"])
+	if err != nil || bytes.Contains(encoded, []byte("candidates")) || bytes.Contains(encoded, []byte("matchedByMessage")) {
+		t.Fatalf("obsolete result fields remain: %s, %v", encoded, err)
+	}
+	root := NewRootCommand()
+	leaf, _, err := root.Find([]string{"chat", "message", "resource-folder"})
+	if err == nil && leaf.Name() == "resource-folder" {
+		t.Fatal("removed atomic command remains executable")
+	}
+}
+
+func TestCrossPlatformCoverageSchemaAITableRecordWriteResultDelivery(t *testing.T) {
 	const path = "aitable +record-write-result"
 	full := executeShortcutSchemaQuery(t, "--cli-path", path)
 	compact := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
@@ -37,18 +65,24 @@ func TestCrossPlatformCoverageAITableRecordWriteResultDelivery(t *testing.T) {
 	if !ok || !schemaContractJSONEqual(result, compact["result"]) {
 		t.Fatalf("Result must reach both projections: full=%#v compact=%#v", full, compact)
 	}
-	if !schemaContractJSONEqual(result["outcomes"], []string{"success", "failure"}) {
+	if !schemaContractJSONEqual(result["outcomes"], []string{"success", "pending", "failure"}) {
 		t.Fatalf("outcomes=%#v", result["outcomes"])
 	}
 	schema := result["data_schema"].(map[string]any)
 	branches := schema["oneOf"].([]any)
-	if len(branches) != 2 {
-		t.Fatalf("missing actual/preview branches: %#v", schema)
+	if len(branches) != 3 {
+		t.Fatalf("missing applied/unknown/preview branches: %#v", schema)
 	}
 	actual := branches[0].(map[string]any)
-	preview := branches[1].(map[string]any)
-	if !schemaContractJSONEqual(actual["required"], []string{"baseId", "tableId", "clientToken", "state", "recordIds"}) || !schemaContractJSONEqual(preview["required"], []string{"executed", "tool", "arguments"}) {
+	pending := branches[1].(map[string]any)
+	preview := branches[2].(map[string]any)
+	if !schemaContractJSONEqual(actual["required"], []string{"baseId", "tableId", "clientToken", "state", "recordIds"}) ||
+		!schemaContractJSONEqual(pending["required"], []string{"baseId", "tableId", "clientToken", "state"}) ||
+		!schemaContractJSONEqual(preview["required"], []string{"executed", "tool", "arguments"}) {
 		t.Fatalf("required fields=%#v", branches)
+	}
+	if properties := schemaContractMap(pending["properties"]); properties["state"]["const"] != "unknown" || properties["recordIds"]["maxItems"] != float64(0) {
+		t.Fatalf("pending must retain unknown state without confirmed IDs: %#v", properties)
 	}
 	params := schemaContractMap(full["parameters"])
 	for name, property := range map[string]string{"base-id": "baseId", "table-id": "tableId", "client-token": "clientToken"} {
@@ -222,7 +256,7 @@ func TestCrossPlatformCoverageDocDownloadFinalSchemaRequiresConfirmation(t *test
 	}
 }
 
-func TestCrossPlatformCoverageDocCreateMediaSafetyIsSeparateFromPlainCreate(t *testing.T) {
+func TestCrossPlatformCoverageSchemaDocCreateMediaSafetyIsSeparateFromPlainCreate(t *testing.T) {
 	plain := executeShortcutSchemaQuery(t, "--cli-path", "doc +create")
 	if plain["confirmation"] != "not_required" || schemaContractMap(plain["parameters"])["media-files"] != nil {
 		t.Fatalf("plain create must keep its published contract without media upload: %#v", plain)
@@ -296,7 +330,7 @@ func TestDeliverySchemaCoversOrExactlyExcludesEveryPublicShortcutContract(t *tes
 	}
 }
 
-func TestDeliveryTodoReminderPreservesHistoricalConstraintBoundary(t *testing.T) {
+func TestCrossPlatformCoverageSchemaDeliveryTodoReminderPreservesHistoricalConstraintBoundary(t *testing.T) {
 	tool := executeShortcutSchemaQuery(t, "--cli-path", "todo +reminder")
 	want := map[string][][]string{
 		"require_one_of":     {{"clear", "base-time"}},
@@ -314,7 +348,7 @@ func TestDeliveryTodoReminderPreservesHistoricalConstraintBoundary(t *testing.T)
 	}
 }
 
-func TestDeliveryShortcutProgressiveQueriesReturnCompleteContracts(t *testing.T) {
+func TestCrossPlatformCoverageSchemaDeliveryShortcutProgressiveQueriesReturnCompleteContracts(t *testing.T) {
 	leaf := executeShortcutSchemaQuery(t, "--cli-path", "chat +messages-read-status")
 	if got, want := schemaContractString(leaf["canonical_path"]), "chat.shortcut_messages_read_status"; got != want {
 		t.Fatalf("shortcut leaf canonical_path = %q, want %q", got, want)
@@ -343,7 +377,7 @@ func TestDeliveryShortcutProgressiveQueriesReturnCompleteContracts(t *testing.T)
 
 	product := executeShortcutSchemaQuery(t, "chat")
 	productPayload, _ := product["product"].(map[string]any)
-	if got, want := int(product["count"].(float64)), 243; got != want {
+	if got, want := int(product["count"].(float64)), 246; got != want {
 		t.Fatalf("schema chat count = %d, want %d", got, want)
 	}
 	summaries := schemaContractObjectSlice(productPayload["tools"])
@@ -355,8 +389,8 @@ func TestDeliveryShortcutProgressiveQueriesReturnCompleteContracts(t *testing.T)
 			shortcutCount++
 		}
 	}
-	if shortcutCount != 102 {
-		t.Fatalf("schema chat shortcut summaries = %d, want 102", shortcutCount)
+	if shortcutCount != 104 {
+		t.Fatalf("schema chat shortcut summaries = %d, want 104", shortcutCount)
 	}
 	for _, cliPath := range missingChatCatalogCoveragePaths() {
 		if summaryByCLIPath[cliPath] == nil {
@@ -421,7 +455,7 @@ func TestChatPersonalEmotionSchemaDeclaresUnpinnedIMAdapter(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAITableTableBootstrapPublishesResultContract(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAITableTableBootstrapPublishesResultContract(t *testing.T) {
 	leaf := executeShortcutSchemaQuery(t, "--cli-path", "aitable +table-bootstrap")
 	result, _ := leaf["result"].(map[string]any)
 	if got, want := schemaContractStringSlice(result["outcomes"]), []string{"success", "failure"}; !schemaContractJSONEqual(got, want) {
@@ -440,7 +474,7 @@ func TestCrossPlatformCoverageAITableTableBootstrapPublishesResultContract(t *te
 	}
 }
 
-func TestDeliveryWikiSpaceSearchDeclaresCompatibilityAdapter(t *testing.T) {
+func TestCrossPlatformCoverageSchemaDeliveryWikiSpaceSearchDeclaresCompatibilityAdapter(t *testing.T) {
 	leaf := executeShortcutSchemaQuery(t, "--cli-path", "wiki +space-search")
 	if got := schemaContractString(leaf["interface_mode"]); got != "composite" {
 		t.Fatalf("wiki +space-search interface_mode = %q, want composite", got)
@@ -463,7 +497,7 @@ func TestDeliveryWikiSpaceSearchDeclaresCompatibilityAdapter(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageWikiSpaceCreatePublishesVerifiedTypeResult(t *testing.T) {
+func TestCrossPlatformCoverageSchemaWikiSpaceCreatePublishesVerifiedTypeResult(t *testing.T) {
 	leaf := executeShortcutSchemaQuery(t, "--cli-path", "wiki +space-create")
 	result, _ := leaf["result"].(map[string]any)
 	if got, want := schemaContractStringSlice(result["outcomes"]), []string{"success", "partial_failure"}; !schemaContractJSONEqual(got, want) {
@@ -671,9 +705,46 @@ func assertChatCatalogCompleteLeafContracts(t testing.TB) {
 
 	auditJoin := executeShortcutSchemaQuery(t, "--cli-path", "chat group audit-join-validation")
 	assertSchemaLeafParameterRequired(t, auditJoin, "chat group audit-join-validation", "conversation-id", true)
-	assertSchemaLeafParameterEnum(t, auditJoin, "chat group audit-join-validation", "status", []string{"AuditApprove", "AuditDelete"})
+	assertSchemaLeafParameterEnum(t, auditJoin, "chat group audit-join-validation", "status", []string{"AuditApprove", "AuditDelete", "AuditIgnore", "AuditRefuse", "AuditBlock"})
 	if parameters := schemaContractMap(auditJoin["parameters"]); parameters["group"] != nil {
 		t.Fatalf("chat group audit-join-validation publishes hidden --group alias: %#v", parameters["group"])
+	}
+}
+
+func TestCrossPlatformCoverageSchemaChatAuditIdentityContract(t *testing.T) {
+	for _, path := range []string{"chat group audit-join-validation", "chat +chat-audit-join"} {
+		t.Run(path, func(t *testing.T) {
+			full := executeShortcutSchemaQuery(t, "--cli-path", path)
+			compact := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
+			root := NewRootCommand()
+			cmd, _, err := root.Find(strings.Fields(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			properties := map[string]string{
+				"applicant": "applicantUid", "inviter": "inviterUid",
+			}
+			if path == "chat +chat-audit-join" {
+				// Preserve the shortcut's published Schema properties. Its Execute
+				// adapter already maps these CLI flags to the MCP UID fields.
+				properties = map[string]string{"applicant": "applicant", "inviter": "inviter"}
+			}
+			for name, property := range properties {
+				for _, leaf := range []map[string]any{full, compact} {
+					param := schemaContractMap(leaf["parameters"])[name]
+					if param["required"] != true || !strings.Contains(schemaContractString(param["description"]), "userId") {
+						t.Errorf("%s --%s must preserve its required userId input: %#v", path, name, param)
+					}
+				}
+				if got := schemaContractMap(full["parameters"])[name]["property"]; got != property {
+					t.Errorf("%s --%s property = %v, want %s", path, name, got, property)
+				}
+				if flag := cmd.Flags().Lookup(name); flag == nil || !strings.Contains(flag.Usage, "userId") {
+					t.Errorf("%s --%s Help must preserve the existing userId input", path, name)
+				}
+			}
+			assertSchemaLeafParameterEnum(t, full, path, "status", []string{"AuditApprove", "AuditDelete", "AuditIgnore", "AuditRefuse", "AuditBlock"})
+		})
 	}
 }
 
@@ -727,7 +798,7 @@ func assertChatGrantParameterFacts(t testing.TB, leaf map[string]any, cliPath st
 	}
 }
 
-func TestDeliveryDocUpdateShortcutPublishesCompleteConditionalContract(t *testing.T) {
+func TestCrossPlatformCoverageSchemaDeliveryDocUpdateShortcutPublishesCompleteConditionalContract(t *testing.T) {
 	leaf := executeShortcutSchemaQuery(t, "--cli-path", "doc +update")
 	if got, want := schemaContractString(leaf["confirmation"]), "user_required"; got != want {
 		t.Fatalf("confirmation = %q, want %q", got, want)
@@ -769,7 +840,7 @@ func TestDeliveryDocUpdateShortcutPublishesCompleteConditionalContract(t *testin
 	}
 }
 
-func TestDeliveryDocCommentExportImportContractsAreCanonical(t *testing.T) {
+func TestCrossPlatformCoverageSchemaDeliveryDocCommentExportImportContractsAreCanonical(t *testing.T) {
 	comment := executeShortcutSchemaQuery(t, "--cli-path", "doc +comment-create")
 	commentParameters := schemaContractMap(comment["parameters"])
 	for _, name := range []string{"node", "content", "selection", "block-id", "start", "end", "selected-text", "mention"} {

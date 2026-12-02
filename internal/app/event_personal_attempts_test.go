@@ -23,6 +23,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/consume"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/personal"
 	eventtransport "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 type personalRecordingAttemptStore struct {
@@ -97,8 +98,10 @@ func (s *personalRecordingAttemptStore) Release(*personal.AttemptClaim) error {
 }
 
 func TestCrossPlatformCoveragePersonalSubscriptionProtectionCoversAllPublicEvents(t *testing.T) {
-	oldFactory := personalNewSubscriptionAttemptStore
-	t.Cleanup(func() { personalNewSubscriptionAttemptStore = oldFactory })
+	var recording *personalRecordingAttemptStore
+	testseam.Swap(t, &personalNewSubscriptionAttemptStore, func(string) personalSubscriptionAttemptStore {
+		return recording
+	})
 
 	identity := personal.Identity{
 		CorpID: "corp", UserID: "self", ClientID: "client", SourceID: "source",
@@ -120,12 +123,11 @@ func TestCrossPlatformCoveragePersonalSubscriptionProtectionCoversAllPublicEvent
 			opts.UserID = "target-user"
 		case "group":
 			opts.GroupID = "target-group"
+		case "resource":
+			opts.ResourceType = "my_file"
 		}
 
-		recording := &personalRecordingAttemptStore{}
-		personalNewSubscriptionAttemptStore = func(string) personalSubscriptionAttemptStore {
-			return recording
-		}
+		recording = &personalRecordingAttemptStore{}
 		reservation, err := reservePersonalSubscriptionAttempts(
 			t.TempDir(),
 			client,
@@ -152,10 +154,10 @@ func TestCrossPlatformCoveragePersonalSubscriptionProtectionCoversAllPublicEvent
 		}
 	}
 
-	if publicCount != 33 {
-		t.Fatalf("public personal events = %d, want 33 (16 IM + 7 OA + 1 VoIP + 3 Todo + 1 card + 2 contact + 2 minutes + 1 calendar)", publicCount)
+	if publicCount != 60 {
+		t.Fatalf("public personal events = %d, want 60 (16 IM + 7 OA + 1 VoIP + 3 Todo + 1 card + 3 contact + 2 minutes + 1 calendar + 11 drive + 15 aitable)", publicCount)
 	}
-	for _, ruleType := range []string{"at", "all", "singleChat", "sender", "group"} {
+	for _, ruleType := range []string{"at", "all", "singleChat", "sender", "group", "resource"} {
 		if !ruleTypes[ruleType] {
 			t.Errorf("rule type %s was not protected", ruleType)
 		}

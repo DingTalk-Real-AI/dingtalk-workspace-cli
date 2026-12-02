@@ -2,10 +2,7 @@
 // Licensed under the Apache License, Version 2.0 (the "License");
 package helpers
 
-import (
-	"github.com/spf13/cobra"
-	"strings"
-)
+import "github.com/spf13/cobra"
 
 // ValidateChatQuoteReply keeps shortcut Bot quote replies behind the same
 // topic-container checks as the original native send-by-bot command.
@@ -20,7 +17,7 @@ func ParseChatA2UIMessages(raw string) ([]string, error) { return parseA2UIMessa
 // placeholder insertion before adapting the resulting body to the sender.
 func PrepareChatReplyMentions(text string, ids []string, atAll, user bool) string {
 	text = NormalizeMessageMentions(text, ids, atAll, true)
-	text = addMissingCurrentUserMentionPlaceholders(text, strings.Join(ids, ","))
+	text = addMissingCurrentUserMentionPlaceholders(text, ids)
 	if !user {
 		text = NormalizeMessageMentions(text, ids, atAll, false)
 	}

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "image/png"
 
@@ -307,18 +308,19 @@ var personalEmotionImageTypes = map[string]string{
 }
 
 var (
-	personalEmotionOSStat       = os.Stat
-	personalEmotionOpenFile     = openPersonalEmotionFile
-	personalEmotionCompress     = compressPersonalEmotionImage
-	personalEmotionDecodeConfig = image.DecodeConfig
-	personalEmotionWebPDecode   = webp.Decode
-	personalEmotionWebPConfig   = webp.DecodeConfig
-	personalEmotionBMPDecode    = bmp.Decode
-	personalEmotionBMPConfig    = bmp.DecodeConfig
-	personalEmotionGIFConfig    = gif.DecodeConfig
-	personalEmotionGIFDecodeAll = gif.DecodeAll
-	personalEmotionGIFEncodeAll = gif.EncodeAll
-	personalEmotionJPEGEncode   = jpeg.Encode
+	personalEmotionImageMaxBytesLimit int64 = personalEmotionImageMaxBytes
+	personalEmotionOSStat                   = os.Stat
+	personalEmotionOpenFile                 = openPersonalEmotionFile
+	personalEmotionCompress                 = compressPersonalEmotionImage
+	personalEmotionDecodeConfig             = image.DecodeConfig
+	personalEmotionWebPDecode               = webp.Decode
+	personalEmotionWebPConfig               = webp.DecodeConfig
+	personalEmotionBMPDecode                = bmp.Decode
+	personalEmotionBMPConfig                = bmp.DecodeConfig
+	personalEmotionGIFConfig                = gif.DecodeConfig
+	personalEmotionGIFDecodeAll             = gif.DecodeAll
+	personalEmotionGIFEncodeAll             = gif.EncodeAll
+	personalEmotionJPEGEncode               = jpeg.Encode
 )
 
 type personalEmotionReadableFile interface {
@@ -393,7 +395,7 @@ func loadPersonalEmotionImageFile(filePath string) (*personalEmotionImage, error
 	if size > personalEmotionImageAutoCompressBytes {
 		return nil, fmt.Errorf("--file-path image size %d bytes exceeds the 10MB automatic compression limit: %s；文件过大，自动压缩耗时长且容易失真，可让 AI 先压缩图片到 2MB 以内后再重试，GIF 需要保留动图帧", size, filePath)
 	}
-	if int64(len(data)) > personalEmotionImageMaxBytes {
+	if int64(len(data)) > personalEmotionImageMaxBytesLimit {
 		compressed, compressedImageType, err := personalEmotionCompress(data, imageType)
 		if err != nil {
 			return nil, fmt.Errorf("--file-path image size %d bytes exceeds the 2MB limit and automatic compression failed: %w；可让 AI 先压缩图片到 2MB 以内后再重试，GIF 需要保留动图帧", len(data), err)
@@ -401,7 +403,7 @@ func loadPersonalEmotionImageFile(filePath string) (*personalEmotionImage, error
 		data = compressed
 		imageType = compressedImageType
 		size = int64(len(data))
-		if size > personalEmotionImageMaxBytes {
+		if size > personalEmotionImageMaxBytesLimit {
 			return nil, fmt.Errorf("--file-path image size %d bytes exceeds the 2MB limit after automatic compression；可让 AI 先压缩图片到 2MB 以内后再重试，GIF 需要保留动图帧", size)
 		}
 		return &personalEmotionImage{
@@ -592,7 +594,7 @@ func compressPersonalEmotionStillImage(data []byte, imageType string) ([]byte, e
 			if err := personalEmotionJPEGEncode(&out, scaled, &jpeg.Options{Quality: quality}); err != nil {
 				return nil, fmt.Errorf("图片压缩失败: %w", err)
 			}
-			if int64(out.Len()) <= personalEmotionImageMaxBytes {
+			if int64(out.Len()) <= personalEmotionImageMaxBytesLimit {
 				return out.Bytes(), nil
 			}
 		}
@@ -634,7 +636,7 @@ func compressPersonalEmotionGIF(data []byte) ([]byte, error) {
 			if err := personalEmotionGIFEncodeAll(&out, compressed); err != nil {
 				return nil, fmt.Errorf("GIF 压缩失败: %w", err)
 			}
-			if int64(out.Len()) <= personalEmotionImageMaxBytes {
+			if int64(out.Len()) <= personalEmotionImageMaxBytesLimit {
 				return out.Bytes(), nil
 			}
 		}
@@ -702,9 +704,38 @@ func personalEmotionGIFClearRect(canvas *image.RGBA, rect image.Rectangle) {
 	}
 }
 
+// Index Plan 9 by the center of each 5-bit RGB cell. Transparent frames
+// reserve slot zero and can therefore use only the first 255 opaque colors.
+var (
+	personalEmotionPlan9Indexes            = sync.OnceValue(func() *[1 << 15]uint8 { return buildPlan9Indexes(palette.Plan9, 0) })
+	personalEmotionTransparentPlan9Indexes = sync.OnceValue(func() *[1 << 15]uint8 { return buildPlan9Indexes(palette.Plan9[:255], 1) })
+)
+
+func buildPlan9Indexes(colors color.Palette, offset int) *[1 << 15]uint8 {
+	var indexes [1 << 15]uint8
+	for key := range indexes {
+		c := color.RGBA{
+			R: uint8((key>>10)&31)*8 + 4,
+			G: uint8((key>>5)&31)*8 + 4,
+			B: uint8(key&31)*8 + 4,
+			A: 255,
+		}
+		indexes[key] = uint8(offset + colors.Index(c))
+	}
+	return &indexes
+}
+
 func personalEmotionGIFPalettizeSnapshot(snapshot *image.RGBA) *image.Paletted {
 	bounds := snapshot.Bounds()
-	colors, transparentIndex := personalEmotionGIFSnapshotPalette(snapshot)
+	colors, transparentIndex, exact := personalEmotionGIFSnapshotPalette(snapshot)
+	var indexes *[1 << 15]uint8
+	if exact == nil {
+		if transparentIndex == 0 {
+			indexes = personalEmotionTransparentPlan9Indexes()
+		} else {
+			indexes = personalEmotionPlan9Indexes()
+		}
+	}
 	paletted := image.NewPaletted(bounds, colors)
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
@@ -719,16 +750,21 @@ func personalEmotionGIFPalettizeSnapshot(snapshot *image.RGBA) *image.Paletted {
 				B: uint8(uint32(c.B) * 255 / uint32(c.A)),
 				A: 255,
 			}
-			paletted.SetColorIndex(x, y, uint8(colors.Index(opaque)))
+			index := exact[opaque]
+			if indexes != nil {
+				key := int(opaque.R>>3)<<10 | int(opaque.G>>3)<<5 | int(opaque.B>>3)
+				index = indexes[key]
+			}
+			paletted.SetColorIndex(x, y, index)
 		}
 	}
 	return paletted
 }
 
-func personalEmotionGIFSnapshotPalette(snapshot *image.RGBA) (color.Palette, int) {
+func personalEmotionGIFSnapshotPalette(snapshot *image.RGBA) (color.Palette, int, map[color.RGBA]uint8) {
 	bounds := snapshot.Bounds()
 	distinct := make([]color.RGBA, 0, 256)
-	seen := make(map[color.RGBA]struct{}, 256)
+	seen := make(map[color.RGBA]uint8, 256)
 	hasTransparent := false
 	overflow := false
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
@@ -751,7 +787,7 @@ func personalEmotionGIFSnapshotPalette(snapshot *image.RGBA) (color.Palette, int
 				overflow = true
 				continue
 			}
-			seen[opaque] = struct{}{}
+			seen[opaque] = uint8(len(distinct))
 			distinct = append(distinct, opaque)
 		}
 	}
@@ -761,24 +797,25 @@ func personalEmotionGIFSnapshotPalette(snapshot *image.RGBA) (color.Palette, int
 	}
 	if overflow || len(distinct)+transparentCount > 256 {
 		if hasTransparent {
-			return append(color.Palette{color.RGBA{}}, palette.Plan9[:255]...), 0
+			return append(color.Palette{color.RGBA{}}, palette.Plan9[:255]...), 0, nil
 		}
-		return append(color.Palette(nil), palette.Plan9...), -1
+		return append(color.Palette(nil), palette.Plan9...), -1, nil
 	}
 	if len(distinct) == 0 {
-		return color.Palette{color.RGBA{}}, 0
+		return color.Palette{color.RGBA{}}, 0, seen
 	}
 	colors := make(color.Palette, 0, len(distinct)+transparentCount)
 	if hasTransparent {
 		colors = append(colors, color.RGBA{})
 	}
 	for _, c := range distinct {
+		seen[c] = uint8(len(colors))
 		colors = append(colors, c)
 	}
 	if hasTransparent {
-		return colors, 0
+		return colors, 0, seen
 	}
-	return colors, -1
+	return colors, -1, seen
 }
 
 func personalEmotionGIFFrameIndexes(frameCount, step int) []int {

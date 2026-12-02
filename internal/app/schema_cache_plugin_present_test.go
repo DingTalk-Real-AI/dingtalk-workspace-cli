@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -156,16 +158,32 @@ func TestCrossPlatformCoverageSchemaCacheBuilderChildSetupErrors(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageSchemaCacheBuilderPrivateProtocol(t *testing.T) {
+// Keep only the private protocol bytes. Each consumer decodes its own mutable
+// result, just as it would when reading from an isolated builder subprocess.
+var cleanSchemaBuilderWire = sync.OnceValues(func() ([]byte, error) {
 	var output bytes.Buffer
 	handled, code := RunSchemaCacheBuilder([]string{schemaCacheBuilderArgument}, &output)
 	if !handled || code != 0 {
-		t.Fatalf("builder handled=%v code=%d", handled, code)
+		return nil, fmt.Errorf("builder handled=%v code=%d", handled, code)
 	}
-	result, err := cli.ReadSchemaCacheBuildResult(bytes.NewReader(output.Bytes()))
+	return output.Bytes(), nil
+})
+
+func cleanSchemaBuildForTest(t *testing.T) cli.SchemaCacheBuildResult {
+	t.Helper()
+	wire, err := cleanSchemaBuilderWire()
 	if err != nil {
 		t.Fatal(err)
 	}
+	result, err := cli.ReadSchemaCacheBuildResult(bytes.NewReader(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestCrossPlatformCoverageSchemaCacheBuilderPrivateProtocol(t *testing.T) {
+	result := cleanSchemaBuildForTest(t)
 	if result.Identity.Edition != "open" || len(result.Artifacts.Registry) == 0 || result.Identity.BuildID == [32]byte{} {
 		t.Fatalf("invalid builder result: edition=%q registry=%d buildID=%x", result.Identity.Edition, len(result.Artifacts.Registry), result.Identity.BuildID)
 	}
@@ -287,20 +305,12 @@ func TestCrossPlatformCoverageSchemaCachePublishesWithRuntimePlugins(t *testing.
 	}
 	isolateSchemaCacheHome(t)
 	t.Setenv(schemaCacheTestEnv, "1")
-	cli.RegisterSchemaCacheIsolatedBuilder(func(ctx context.Context) (cli.SchemaCacheBuildResult, error) {
-		resolved, err := cli.ResolveSchemaBuild(NewSchemaSourceRootCommand(ctx))
-		if err != nil {
-			return cli.SchemaCacheBuildResult{}, err
-		}
-		artifacts, err := cli.BuildSchemaCacheArtifacts(resolved)
-		if err != nil {
-			return cli.SchemaCacheBuildResult{}, err
-		}
-		identity, err := cli.IdentityFromArtifacts("open", artifacts)
-		if err != nil {
-			return cli.SchemaCacheBuildResult{}, err
-		}
-		return cli.SchemaCacheBuildResult{Artifacts: artifacts, Identity: identity}, nil
+	wire, err := cleanSchemaBuilderWire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.RegisterSchemaCacheIsolatedBuilder(func(context.Context) (cli.SchemaCacheBuildResult, error) {
+		return cli.ReadSchemaCacheBuildResult(bytes.NewReader(wire))
 	})
 	t.Cleanup(func() {
 		cli.RegisterSchemaCacheIsolatedBuilder(buildSchemaCacheInProcessForTest)
@@ -400,7 +410,7 @@ func TestSchemaAssemblyIgnoresPluginRegistrationSideEffects(t *testing.T) {
 		return identity.BuildID
 	}
 
-	clean := assembleIdentity()
+	clean := cleanSchemaBuildForTest(t).Identity.BuildID
 
 	// Replicate what loadPlugins completes before returning plugin commands:
 	// an HTTP plugin server descriptor, a stdio overlay server (registered

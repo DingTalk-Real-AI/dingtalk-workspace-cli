@@ -18,7 +18,7 @@ exec_tmp="$(policy_runtime_mktemp_dir dws-with-catalog)"
 catalog_generator="$exec_tmp/schema-catalog"
 trap 'rm -rf "$tmp" "$exec_tmp"' EXIT HUP INT TERM
 
-go build -a -o "$catalog_generator" ./internal/generator/cmd_schema_catalog
+go build -o "$catalog_generator" ./internal/generator/cmd_schema_catalog
 dir="$tmp/schema_catalog"
 "$catalog_generator" -root . -output "$dir" -meta-index "$tmp/schema_meta_index.gob" >/dev/null
 

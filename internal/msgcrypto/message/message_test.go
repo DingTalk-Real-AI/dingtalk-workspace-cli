@@ -188,6 +188,54 @@ func TestPolicyDecisionShouldRejectUnknownPolicyMode(t *testing.T) {
 	}
 }
 
+func TestPolicyDecisionShouldKeepOffReasonAndHint(t *testing.T) {
+	rt := &fakeRuntime{read: map[string]any{"result": map[string]any{
+		"success":      true,
+		"mode":         ModeOff,
+		"reason":       "org_crypto_disabled",
+		"friendlyHint": "当前组织未开通消息解密功能",
+	}}}
+	client, _ := newTestClient(t)
+
+	got, err := client.PolicyDecision(context.Background(), rt, testOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Enabled || got.Policy.Mode != ModeOff || got.Policy.Reason != "org_crypto_disabled" {
+		t.Fatalf("decision = %#v", got)
+	}
+	if got.Policy.FriendlyHint != "当前组织未开通消息解密功能" {
+		t.Fatalf("friendlyHint = %q", got.Policy.FriendlyHint)
+	}
+}
+
+func TestPolicyDisabledHintFallsBackToGuidance(t *testing.T) {
+	if got := PolicyDisabledHint("  服务端指引  "); got != "服务端指引" {
+		t.Fatalf("server hint = %q", got)
+	}
+	if got := PolicyDisabledHint(""); got != CryptoDisabledGuidance {
+		t.Fatalf("fallback hint = %q", got)
+	}
+	if got := PolicyDisabledHint("   "); got != CryptoDisabledGuidance {
+		t.Fatalf("blank hint = %q", got)
+	}
+}
+
+func TestPolicyDecisionShouldRejectMissingModeWithPolicyPayload(t *testing.T) {
+	client, _ := newTestClient(t)
+
+	for name, read := range map[string]map[string]any{
+		"reason_only": {"result": map[string]any{"success": true, "reason": "org_crypto_disabled"}},
+		"hint_only":   {"success": true, "friendlyHint": "当前组织未开通消息解密功能"},
+		"failure":     {"success": false, "errorCode": "CRYPTO_DISABLED"},
+	} {
+		_, err := client.PolicyDecision(context.Background(), &fakeRuntime{read: read}, testOptions())
+		if err == nil || !strings.Contains(err.Error(), "未知 mode") {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+}
+
 func TestDecryptInboundShouldDecryptSafeChatThenDing(t *testing.T) {
 	rt := &fakeRuntime{write: map[string]any{"result": map[string]any{"items": []any{
 		map[string]any{"messageId": "manual", "status": "success", "plaintextContent": "hello", "keyVersion": 9},
@@ -509,6 +557,65 @@ func TestParseBatchDecryptResultsShouldParseJsonNumberKeyVersion(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoveragePolicyDecisionShouldPreferIdentityWithRuntimeAndPassRuntimeToOpenSession(t *testing.T) {
+	rt := &fakeRuntime{
+		read: map[string]any{"result": map[string]any{"mode": ModeRequired, "ttlSeconds": 60}},
+		write: map[string]any{"result": map[string]any{"items": []any{
+			map[string]any{"messageId": "manual", "status": "success", "plaintextContent": "hello"},
+		}}},
+	}
+	cipher := &fakeCipher{}
+	var gotIdentityRT Runtime
+	var gotSessionRT Runtime
+	var closeErr error
+	client := &Client{
+		Identity: func(context.Context, string) (Identity, error) {
+			t.Fatal("Identity should not be called when IdentityWithRuntime is configured")
+			return Identity{}, nil
+		},
+		IdentityWithRuntime: func(_ context.Context, runtime Runtime, _ string) (Identity, error) {
+			gotIdentityRT = runtime
+			return Identity{CorpID: "corp-rt", StaffID: "staff-rt"}, nil
+		},
+		OpenSession: func(_ context.Context, opts SessionOptions) (*Session, error) {
+			gotSessionRT = opts.Runtime
+			return &Session{Cipher: cipher, CorpID: "corp-rt", StaffID: "staff-rt", Close: func() error { return closeErr }}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  NewPolicyCache(time.Now),
+	}
+
+	decision, err := client.PolicyDecision(context.Background(), rt, testOptions())
+	if err != nil || !decision.Enabled {
+		t.Fatalf("PolicyDecision() = %#v, %v", decision, err)
+	}
+	if gotIdentityRT != rt {
+		t.Fatalf("IdentityWithRuntime runtime = %#v, want %#v", gotIdentityRT, rt)
+	}
+
+	res, err := client.DecryptInbound(context.Background(), rt, Options{Layer: "full", Ciphertext: "safe-cipher"})
+	if err != nil || res.Plaintext != "hello" {
+		t.Fatalf("DecryptInbound() = %#v, %v", res, err)
+	}
+	if gotSessionRT != rt {
+		t.Fatalf("OpenSession runtime = %#v, want %#v", gotSessionRT, rt)
+	}
+
+	// Session cleanup errors must surface from both DecryptInbound and BatchDecryptInbound.
+	closeErr = errors.New("cleanup failed")
+	if _, err := client.DecryptInbound(context.Background(), rt, Options{Layer: "safechat", Ciphertext: "safe-cipher"}); !errors.Is(err, closeErr) {
+		t.Fatalf("DecryptInbound close error = %v, want %v", err, closeErr)
+	}
+	if _, err := client.BatchDecryptInbound(context.Background(), rt, Options{}, []BatchDecryptItem{
+		{MessageID: "manual", Ciphertext: "safe-cipher"},
+	}); !errors.Is(err, closeErr) {
+		t.Fatalf("BatchDecryptInbound close error = %v, want %v", err, closeErr)
+	}
+	if err := closeSession(nil); err != nil {
+		t.Fatalf("closeSession(nil) = %v", err)
+	}
+}
+
 func TestCrossPlatformCoverageMessageCryptoPackage(t *testing.T) {
 	cases := []struct {
 		name string
@@ -520,8 +627,10 @@ func TestCrossPlatformCoverageMessageCryptoPackage(t *testing.T) {
 		{"policy_required", TestPolicyDecisionShouldReturnEnabledWhenPolicyRequiresCrypto},
 		{"identity_error", TestPolicyDecisionShouldReturnIdentityError},
 		{"missing_identity_provider", TestPolicyDecisionShouldFailWithoutIdentityProvider},
+		{"identity_with_runtime", TestCrossPlatformCoveragePolicyDecisionShouldPreferIdentityWithRuntimeAndPassRuntimeToOpenSession},
 		{"policy_read_error", TestPolicyDecisionShouldReturnPolicyReadError},
 		{"unknown_policy_mode", TestPolicyDecisionShouldRejectUnknownPolicyMode},
+		{"plain_ack_fail_closed", TestPolicyDecisionShouldRejectMissingModeWithPolicyPayload},
 		{"decrypt_full", TestDecryptInboundShouldDecryptSafeChatThenDing},
 		{"decrypt_default_layer", TestDecryptInboundShouldDefaultToFullLayer},
 		{"decrypt_ding_layer", TestDecryptInboundShouldCallDingBatchDirectlyForDingLayer},

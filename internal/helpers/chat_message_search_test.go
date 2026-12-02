@@ -17,9 +17,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -690,10 +692,14 @@ func TestCrossPlatformCoverageNativeScopedSearchDryRunShowsCompositePlanWithoutC
 type chatChangedContractCaller struct {
 	calls        []chatMessageSearchCall
 	resolveUsers bool
+	callErr      error
 }
 
 func (c *chatChangedContractCaller) CallTool(_ context.Context, productID, toolName string, args map[string]any) (*edition.ToolResult, error) {
 	c.calls = append(c.calls, chatMessageSearchCall{productID: productID, toolName: toolName, args: args})
+	if c.callErr != nil {
+		return nil, c.callErr
+	}
 	text := `{}`
 	if toolName == "list_messages_by_ids" {
 		messageID := args["openMsgIds"].([]string)[0]
@@ -862,19 +868,70 @@ func TestCrossPlatformCoverageChatAuditUsesUserIDs(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageChatAuditPassesThroughAllActions(t *testing.T) {
+	for _, status := range []string{"AuditApprove", "AuditDelete", "AuditIgnore", "AuditRefuse", "AuditBlock"} {
+		t.Run(status, func(t *testing.T) {
+			caller := &chatChangedContractCaller{}
+			err := executeChatChangedContract(t, caller,
+				"group", "audit-join-validation",
+				"--group", "cid-1", "--record-id", "123", "--applicant", "user-a", "--inviter", "user-b", "--status", status)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(caller.calls) != 1 || caller.calls[0].productID != "im" || caller.calls[0].toolName != "audit_join_group" {
+				t.Fatalf("calls = %#v", caller.calls)
+			}
+			if caller.calls[0].args["status"] != status {
+				t.Fatalf("status = %#v, want %q", caller.calls[0].args["status"], status)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageChatAuditRejectsUnsupportedStatus(t *testing.T) {
-	caller := &chatChangedContractCaller{}
-	err := executeChatChangedContract(t, caller,
-		"group", "audit-join-validation",
-		"--group", "cid-1", "--record-id", "123", "--applicant", "user-a", "--inviter", "user-b", "--status", "AuditRefuse")
-	if err == nil {
-		t.Fatal("expected unsupported audit status error")
+	for _, status := range []string{"AuditApplying", "auditapprove", "AuditFoo"} {
+		t.Run(status, func(t *testing.T) {
+			caller := &chatChangedContractCaller{}
+			err := executeChatChangedContract(t, caller,
+				"group", "audit-join-validation",
+				"--group", "cid-1", "--record-id", "123", "--applicant", "user-a", "--inviter", "user-b", "--status", status)
+			if err == nil {
+				t.Fatal("expected unsupported audit status error")
+			}
+			if !strings.Contains(err.Error(), fmt.Sprintf("unsupported audit status %q", status)) {
+				t.Fatalf("error = %v, want unsupported status %q", err, status)
+			}
+			if len(caller.calls) != 0 {
+				t.Fatalf("unsupported status must not call MCP: %#v", caller.calls)
+			}
+		})
 	}
-	if !strings.Contains(err.Error(), `unsupported audit status "AuditRefuse"`) {
-		t.Fatalf("error = %v, want unsupported status", err)
-	}
-	if len(caller.calls) != 0 {
-		t.Fatalf("unsupported status must not call MCP: %#v", caller.calls)
+}
+
+func TestCrossPlatformCoverageChatAuditPropagatesServerErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		serverErr string
+	}{
+		{name: "no permission", serverErr: "permission denied: only group owner/admin can audit"},
+		{name: "duplicate processing", serverErr: "audit record already processed"},
+		{name: "server rejected status", serverErr: "unsupported audit status from server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &chatChangedContractCaller{callErr: errors.New(tc.serverErr)}
+			err := executeChatChangedContract(t, caller,
+				"group", "audit-join-validation",
+				"--group", "cid-1", "--record-id", "123", "--applicant", "user-a", "--inviter", "user-b", "--status", "AuditApprove")
+			if err == nil {
+				t.Fatal("expected server error to propagate, got success")
+			}
+			if !strings.Contains(err.Error(), "audit_join_group") {
+				t.Fatalf("error = %v, want it attributed to im/audit_join_group", err)
+			}
+			if len(caller.calls) != 1 {
+				t.Fatalf("calls = %#v, want exactly one MCP call", caller.calls)
+			}
+		})
 	}
 }
 
@@ -1035,13 +1092,13 @@ func TestCrossPlatformCoverageChatCurrentUserSendAndReplyMentions(t *testing.T) 
 				"--ref-msg-id", "mid",
 				"--ref-sender", helperCurrentDOpenID,
 				"--text", "请大家确认",
-				"--at-open-dingtalk-ids", helperCurrentDOpenID,
+				"--at-open-dingtalk-ids", helperCurrentDOpenID2,
 				"--at-all",
 			},
 			contentField: "content",
-			wantContent:  "<@all> <@" + helperCurrentDOpenID + "> 请大家确认",
+			wantContent:  "<@all> <@" + helperCurrentDOpenID2 + "> 请大家确认",
 			wantAtAll:    true,
-			wantOpenIDs:  []string{helperCurrentDOpenID},
+			wantOpenIDs:  []string{helperCurrentDOpenID2},
 		},
 		{
 			name: "reply at-all preserves alliance word",
@@ -1098,12 +1155,33 @@ func TestCrossPlatformCoverageChatCurrentUserSendAndReplyMentions(t *testing.T) 
 			} else if hasOpenIDs {
 				t.Fatalf("atOpenDingTalkIds = %#v; want absent", gotOpenIDs)
 			}
-			var content map[string]string
-			if err := json.Unmarshal([]byte(args["content"].(string)), &content); err != nil {
+			wire := args["content"].(string)
+			var content map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(wire), &content); err != nil {
 				t.Fatal(err)
 			}
-			if got := content[tc.contentField]; got != tc.wantContent {
-				t.Fatalf("content[%q] = %q; want %q", tc.contentField, got, tc.wantContent)
+			if tc.contentField == "content" {
+				if string(content["srcMsgSendOpenDingTalkId"]) != strconv.Quote(helperCurrentDOpenID) || strings.Contains(wire, `\u003c`) {
+					t.Fatalf("invalid quote sender or escaped placeholder: %s", wire)
+				}
+				for _, key := range []string{"atAll", "atOpenDingTalkIds"} {
+					outer, present := args[key]
+					got, innerPresent := content[key]
+					want, err := json.Marshal(outer)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if present != innerPresent || (present && string(got) != string(want)) {
+						t.Fatalf("quote[%s] = %s, outer = %s", key, got, want)
+					}
+				}
+			}
+			var body string
+			if err := json.Unmarshal(content[tc.contentField], &body); err != nil {
+				t.Fatal(err)
+			}
+			if body != tc.wantContent {
+				t.Fatalf("content[%q] = %q; want %q", tc.contentField, body, tc.wantContent)
 			}
 		})
 	}

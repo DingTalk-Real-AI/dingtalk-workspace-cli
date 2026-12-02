@@ -1,9 +1,16 @@
 package scripts_test
 
 import (
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,6 +90,140 @@ func TestCITestPackagePlanRoutesPublicTestSuites(t *testing.T) {
 	}
 	if !containsPackageSuffix(releaseScripts, "/test/scripts") {
 		t.Error("release-scripts shard does not contain /test/scripts")
+	}
+}
+
+func TestCICLIRacePartitionsCoverTopLevelTestsExactlyOnce(t *testing.T) {
+	checkRacePartitions(t, "run-cli-race-tests.sh", "./internal/cli", 15)
+}
+
+func TestCIGeneratorsRacePartitionsCoverTopLevelTestsExactlyOnce(t *testing.T) {
+	checkRacePartitions(t, "run-generators-race-tests.sh", "./internal/generator/cmd_schema_catalog", 2)
+}
+
+func checkRacePartitions(t *testing.T, script, pkg string, count int) {
+	t.Helper()
+	cmd := exec.Command("sh", "./scripts/ci/"+script, "verify", pkg)
+	cmd.Dir = testPackagePlanRoot(t)
+	output, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), fmt.Sprintf("top-level tests exactly once (schema-serial=%d race=", count)) {
+		t.Fatalf("verify %s partitions: %v\n%s", pkg, err, output)
+	}
+}
+
+func TestCICLIRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
+	names := serialRaceAllowlist(t, "run-cli-race-tests.sh", "CLI_SCHEMA_SERIAL_PATTERN")
+	if len(names) != 15 {
+		t.Fatalf("serial allowlist contains %d entries", len(names))
+	}
+	checkSerialTestConcurrency(t, names, "internal/cli/*_test.go", "internal/cli/fortest.go")
+}
+
+func TestCIGeneratorsRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
+	names := serialRaceAllowlist(t, "run-generators-race-tests.sh", "GENERATOR_SCHEMA_SERIAL_PATTERN")
+	want := []string{"TestCrossPlatformCoverageMainGeneratesCatalogToTemporaryFile", "TestCrossPlatformCoverageGenerateSchemaCatalogResolvesBuildExactlyOnce"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("catalog generator serial allowlist = %v, want %v", names, want)
+	}
+	checkSerialTestConcurrency(t, names, "internal/generator/cmd_schema_catalog/*.go")
+}
+
+func serialRaceAllowlist(t *testing.T, script, variable string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(testPackagePlanRoot(t), "scripts/ci", script))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?m)^` + variable + `='\^\((Test\w+(?:\|Test\w+)*)\)\$'$`).FindStringSubmatch(string(data))
+	if match == nil {
+		t.Fatalf("%s: expected an anchored alternation of literal test names", variable)
+	}
+	return strings.Split(match[1], "|")
+}
+
+func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string) {
+	t.Helper()
+	// Follow references as well as calls: a helper can be passed to t.Run,
+	// t.Cleanup, or a package-level function variable. Index both test packages
+	// and every platform variant so a build tag cannot hide concurrency.
+	fset := token.NewFileSet()
+	root := testPackagePlanRoot(t)
+	var files []string
+	for _, pattern := range patterns {
+		matches, err := filepath.Glob(filepath.Join(root, pattern))
+		if err != nil || len(matches) == 0 {
+			t.Fatalf("resolve %s: %v", pattern, err)
+		}
+		files = append(files, matches...)
+	}
+	// Any reachable helper compiled specifically for race or !race can change
+	// behavior between partitions, even if its name does not mention race.
+	raceTag := regexp.MustCompile(`^//(?:go:build| *\+build)\s+.*\brace\b`)
+	raceFiles := map[string]bool{}
+	decls := map[string][]ast.Node{}
+	for _, path := range files {
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, group := range file.Comments {
+			if group.Pos() > file.Package {
+				break
+			}
+			for _, comment := range group.List {
+				if raceTag.MatchString(comment.Text) {
+					raceFiles[path] = true
+				}
+			}
+		}
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				decls[d.Name.Name] = append(decls[d.Name.Name], d.Body)
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					if v, ok := spec.(*ast.ValueSpec); ok {
+						for _, name := range v.Names {
+							decls[name.Name] = append(decls[name.Name], v)
+						}
+					}
+				}
+			}
+		}
+	}
+	visited := map[string]bool{}
+	var check func(name, path string)
+	check = func(name, path string) {
+		if visited[name] {
+			return
+		}
+		visited[name] = true
+		for _, body := range decls[name] {
+			position := fset.Position(body.Pos())
+			if raceFiles[position.Filename] {
+				t.Errorf("%s: %s depends on the race build tag", position, path)
+			}
+			ast.Inspect(body, func(node ast.Node) bool {
+				switch n := node.(type) {
+				case *ast.GoStmt:
+					t.Errorf("%s: %s starts a goroutine", fset.Position(n.Pos()), path)
+				case *ast.Ident:
+					switch {
+					case n.Name == "Parallel", n.Name == "WaitGroup", n.Name == "PrewarmSchemaCache", strings.Contains(n.Name, "RaceInstrumentation"):
+						t.Errorf("%s: %s references %s", fset.Position(n.Pos()), path, n.Name)
+					case decls[n.Name] != nil && !visited[n.Name]:
+						check(n.Name, path+" -> "+n.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	for _, name := range names {
+		if len(decls[name]) == 0 {
+			t.Errorf("missing serial test %s", name)
+		}
+		check(name, name)
 	}
 }
 
@@ -173,29 +314,31 @@ func TestCIAppRaceLaneMatrixMatchesHelper(t *testing.T) {
 		}
 		body := admission[start:end]
 
-		for _, lane := range lanes {
-			want := "- app-" + lane
-			if !strings.Contains(body, want) {
-				t.Errorf("%s matrix is missing helper lane shard %q", job.name, want)
+		var shards []string
+		if job.name == "test-focused" {
+			const prefix = `shard: ${{ fromJSON(needs.lint.outputs.skills_only == 'true' && '["remaining"]' || '`
+			_, rest, ok := strings.Cut(body, prefix)
+			matrix, _, closed := strings.Cut(rest, `') }}`)
+			if !ok || !closed || json.Unmarshal([]byte(matrix), &shards) != nil {
+				t.Fatal("focused matrix must select only remaining for skill docs and a complete default shard list")
 			}
-		}
-
-		for _, line := range strings.Split(body, "\n") {
-			shard := strings.TrimSpace(line)
-			if !strings.HasPrefix(shard, "- app-") {
-				continue
-			}
-			name := strings.TrimPrefix(shard, "- app-")
-			matched := false
-			for _, lane := range lanes {
-				if lane == name {
-					matched = true
-					break
+		} else {
+			for _, line := range strings.Split(body, "\n") {
+				if shard, ok := strings.CutPrefix(strings.TrimSpace(line), "- app-"); ok {
+					shards = append(shards, "app-"+shard)
 				}
 			}
-			if !matched {
-				t.Errorf("%s matrix shard %q has no matching helper lane", job.name, shard)
+		}
+		var matrixLanes []string
+		for _, shard := range shards {
+			if lane, ok := strings.CutPrefix(shard, "app-"); ok {
+				matrixLanes = append(matrixLanes, lane)
 			}
+		}
+		slices.Sort(matrixLanes)
+		slices.Sort(lanes)
+		if !slices.Equal(matrixLanes, lanes) {
+			t.Errorf("%s app lanes = %v, want %v", job.name, matrixLanes, lanes)
 		}
 	}
 }
@@ -239,8 +382,8 @@ printf '%s\n' "$*" >> "$FAKE_GO_LOG"
 	if err != nil {
 		t.Fatalf("run lane-2 failed: %v\n%s", err, output)
 	}
-	for _, partition := range []string{"c-p-r", "c-m-o", "c-s-z"} {
-		want := "running internal/app race partition " + partition
+	for _, partition := range []string{"race partition c-p-r", "race partition c-m-o", "no-race partition schema"} {
+		want := "running internal/app " + partition
 		if !strings.Contains(string(output), want) {
 			t.Errorf("run-lane output missing %q:\n%s", want, output)
 		}

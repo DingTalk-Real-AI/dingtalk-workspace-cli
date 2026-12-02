@@ -34,6 +34,7 @@ import (
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	dwsevent "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/busctl"
@@ -83,15 +84,19 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 		HelpReferences: contract.HelpReferences{
 			RelatedSkills: []string{"dingtalk-event"},
 			Documentation: []contract.HelpDocumentation{
+				contract.SkillDocumentation("自建应用三方事件发送", "dingtalk-event", "references/event-send.md"),
 				contract.SkillDocumentation("事件订阅深度指南", "dingtalk-event", "references/event-im.md"),
 				contract.SkillDocumentation("互动卡片回调事件", "dingtalk-event", "references/event-card.md"),
 				contract.SkillDocumentation("日历个人事件", "dingtalk-event", "references/event-calendar.md"),
+				contract.SkillDocumentation("AI 表格对象事件", "dingtalk-event", "references/event-aitable.md"),
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
-			AgentSummary: "实时监听当前用户相关的个人 IM、OA 审批、VoIP、待办、日历、互动卡片回调与听记事件，并管理订阅生命周期",
+			AgentSummary: "实时监听当前用户相关的个人 IM、OA 审批、VoIP、待办、日历、互动卡片回调、听记与 AI 表格对象事件，管理订阅生命周期，并用企业自建应用身份上报三方事件",
 			UseWhen: []string{
+				"需要用企业自建应用凭证向指定企业内 userId 发送该应用的三方事件",
 				"需要实时监听未来发生的个人消息、消息动作、群生命周期、OA 审批任务/实例、VoIP 通话邀请、待办创建/更新/删除、日程创建/新增参与/修改/取消、user_card_action_triggered 互动卡片回调或听记创建/纪要生成事件，或管理个人事件订阅生命周期",
+				"需要监听 AI 表格记录、字段、视图、内部表或仪表盘已提交的增删改通知；查询当前态使用 aitable",
 			},
 			AvoidWhen: []string{
 				"查历史聊天或主动发消息用 chat；查询或处理审批实例/任务用 oa；查询或操作日程用 calendar；读取听记或纪要内容用 minutes；配置开放平台应用事件回调用 dev app event",
@@ -100,14 +105,15 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	})
 	cmd := &cobra.Command{
 		Use:               "event",
-		Short:             "事件订阅 (DingTalk Stream 长连接)",
-		Long:              "通过 DingTalk Stream 长连接订阅事件并以 NDJSON 输出到 stdout。详见 `dws event consume --help`。",
+		Short:             "事件订阅与企业自建应用事件发送",
+		Long:              "通过 DingTalk Stream 长连接订阅事件并以 NDJSON 输出，或用企业自建应用凭证上报三方事件。详见 `dws event consume --help` 和 `dws event send --help`。",
 		Args:              cobra.NoArgs,
 		TraverseChildren:  true,
 		DisableAutoGenTag: true,
 		RunE:              func(c *cobra.Command, _ []string) error { return c.Help() },
 	}
 	cmd.AddCommand(
+		newEventSendCommand(globalFlags...),
 		newEventListenIMCommand(globalFlags...),
 		newEventConsumeCommand(globalFlags...),
 		newEventListCommand(globalFlags...),
@@ -160,6 +166,15 @@ func newEventConsumeCommand(globalFlags ...*GlobalFlags) *cobra.Command {
   ndjson/json/pretty 默认保持 transport envelope（type/event_type/data/headers）
   --flatten          结构化格式输出稳定的顶层业务字段，适合 Agent / 脚本直接消费
 
+AI 表格对象事件为 user_aitable_<record|field|view|table|dashboard>_<created|updated|deleted>，
+必须传 --preflight-base-id；DWS 使用当前用户身份先检查监听能力，通过后再创建订阅并开始监听。
+执行人及可选委托人均须为文档管理员，只有读取或编辑权限不能启动监听。
+例如：dws event consume user_aitable_record_updated --preflight-base-id baseExample --flatten
+此参数仅指定检查目标，不会按该 Base 筛选事件。通知有 base_id 时可在收到后筛选；
+旧通知的 document_id 是内部标识，不能作为 MCP baseId。
+创建/修改通知包含可用的变更后值，删除通知仅含对象标识，不提供完整历史快照。
+projection_error 表示异常记录，不处理业务。
+
 默认使用当前 OAuth 登录态自动创建/复用个人订阅并建立个人长连接；非默认组织加
 --profile。连上后 stderr 打就绪行 [event] ready，等它出现再读 stdout；停机用
 SIGTERM、关 stdin，或先用 dws event stop <subscribe_id> --dry-run 预览、确认后加
@@ -183,15 +198,25 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 日历使用 user_calendar_event_changed；--calendar-ids primary 订阅主日历，
 --change-types 接受 eventCreated、eventUpdated、eventCancelled（逗号分隔）。
 省略任一维度表示通配；显式空值表示空数组（不匹配）；* 不可与具体值混用。
-主日历支持创建及新增参与、修改和取消；取消日程不会取消订阅。`,
+主日历支持创建及新增参与、修改和取消；取消日程不会取消订阅。
+
+文档节点事件使用 user_drive_node_* 系列（创建/编辑/回收/重命名、评论增删改、
+成员增删改、共享范围变化），--resource-type 指定订阅场域：my_file/my_wiki 无需
+资源 ID，team_file/team_wiki 传空间根 dentryUuid，node 传节点 dentryUuid，group
+传群 openConversationId（仅单个）。空间根 dentryUuid 获取：team_file 用
+wiki space list --type orgSpace 按 spaceId 取 rootFolderId，team_wiki 用
+wiki +node-get 取 #ROOT# 节点；不要传数字 spaceId。订阅需目标资源 manager 及以上
+权限，群场域须在群内。多个文档事件可共享同一场域参数；node_id 可直接对接
+doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去重、按 event_time 排序。`,
 		Example: `  dws event consume user_card_action_triggered --flatten -f ndjson
+  dws event consume user_drive_node_create --resource-type my_file --flatten -f ndjson
   dws event consume user_im_group_member_added --group cid-example --flatten --max-events 1 -f ndjson`,
 		Args:              cobra.ArbitraryArgs,
 		DisableAutoGenTag: true,
 		RunE: func(c *cobra.Command, args []string) error {
 			as, err := eventNormalizeAs(asIdentity)
 			if err != nil {
-				return err
+				return apperrors.NormalizeValidation(err)
 			}
 			if as == "user" {
 				personalOpts.ExplicitToken = eventExplicitToken(globalFlags)
@@ -229,8 +254,15 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 			if personalOpts.DebugRawEvents {
 				return fmt.Errorf("event consume: --debug-raw-events is only supported with --as user")
 			}
+			if personalOpts.IncludeVoIPSDKToken {
+				return fmt.Errorf("event consume: --include-voip-sdk-token is only supported with --as user")
+			}
+			if flag := c.Flags().Lookup("preflight-base-id"); flag != nil && flag.Changed {
+				return personalSubscriptionValidationError(fmt.Errorf("--preflight-base-id is only supported with --as user"))
+			}
 			if err := rejectChangedFlags(c, "user",
 				"flatten",
+				"include-voip-sdk-token",
 				"subscribe-id",
 				"rule",
 				"name",
@@ -246,7 +278,7 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 				"change-types",
 				"personal-event-base-url",
 			); err != nil {
-				return fmt.Errorf("event consume: %w", err)
+				return fmt.Errorf("event consume: %w", apperrors.NormalizeValidation(err))
 			}
 			if len(args) > 0 {
 				return fmt.Errorf("event consume: event_key is only supported with --as user")
@@ -387,7 +419,11 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 	f.StringVar(&personalOpts.OpenDingTalkID, "open-dingtalk-id", "",
 		"单聊对端或指定发送人的 openDingtalkId（与 --user 二选一）")
 	f.StringVar(&personalOpts.GroupID, "group", "",
-		"group 规则：openConversationId")
+		"group 规则：单个 openConversationId；多群请分别创建订阅")
+	f.StringVar(&personalOpts.ResourceType, "resource-type", "",
+		"文档事件订阅场域：my_file、my_wiki、team_file、team_wiki、node、group；多个文档事件可共享同一场域参数")
+	f.StringVar(&personalOpts.ResourceID, "resource-id", "",
+		"文档事件场域资源 ID：team_file/team_wiki 传空间根 dentryUuid（team_file 取 wiki space list --type orgSpace 的 rootFolderId，team_wiki 取 wiki +node-get 的 #ROOT# 节点），node 传节点 dentryUuid（与文档链接 token 同值），group 传群 openConversationId；my_file/my_wiki 不传")
 	f.StringSliceVar(&personalOpts.RoleTypes, "role-types", nil,
 		"待办事件角色范围：creator,executor,participant；省略时订阅全部三种角色")
 	f.StringSliceVar(&personalOpts.CalendarIDs, "calendar-ids", nil,
@@ -398,6 +434,10 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 		"个人事件控制面 base URL；默认由 MCP base 派生 /dws")
 	f.BoolVar(&personalOpts.DebugRawEvents, "debug-raw-events", false,
 		"个人事件联调：绕过本地 event type/subscribe_id 过滤，输出当前 personal stream bus 收到的所有事件")
+	f.BoolVar(&personalOpts.IncludeVoIPSDKToken, "include-voip-sdk-token", false,
+		"显式输出 VoIP MeetingSDK sdkToken（敏感；仅将 stdout 安全管道传给入会进程）")
+	f.StringVar(&personalOpts.PreflightBaseID, "preflight-base-id", "",
+		"AI 表格事件必填：检查此 Base 的监听能力，通过后开始监听；不按此 Base 筛选事件；dry-run 仅预览")
 	f.StringVar(&streamOpts.Mode, "stream-ticket-mode", strings.TrimSpace(os.Getenv("DWS_STREAM_TICKET_MODE")),
 		"个人 Stream 建联模式；默认 normal")
 	f.StringVar(&streamOpts.SourceID, "stream-source-id", strings.TrimSpace(os.Getenv("DWS_STREAM_SOURCE_ID")),
@@ -433,7 +473,7 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 				Reason:       "Reviewed composite workflow: the command creates or reuses a remote personal-event subscription and coordinates the local event bus and Stream consumer; no single pinned RPC represents the workflow.",
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "消费 OA、待办、日历、互动卡片、群生命周期、听记或需要底层控制的个人事件流；Agent 通常使用 --flatten 输出 NDJSON",
+				AgentSummary: "消费 OA、待办、日历、互动卡片、群生命周期、听记、文档节点、AI 表格或需要底层控制的个人事件流；Agent 通常使用 --flatten 输出 NDJSON",
 				UseWhen: []string{
 					"需要监听七个公开 OA 审批任务/实例 EventKey 中的一个或多个事件",
 					"需要按 creator、executor 或 participant 角色监听待办创建、更新或删除事件",
@@ -441,6 +481,8 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 					"需要监听互动卡片提交或操作回调，并读取回答、问题、操作者及业务上下文",
 					"需要监听指定群的标题变更、成员进退群或群解散事件",
 					"需要监听听记创建（user_minutes_task_created）或纪要首次生成（user_minutes_summary_generated）事件",
+					"需要监听 AI 表格记录、字段、视图、内部表或仪表盘的增删改：user_aitable_<record|field|view|table|dashboard>_<created|updated|deleted>；必须传 --preflight-base-id，由同一身份预检管理员资格与服务端支持范围；按 all 订阅；notification.after 输出创建/更新后的源值，value_format=notable_core，删除仅保留对象标识；按 notification.base_id 关联公开 Base；仅旧消息的 document_id 是内部 docId，不能当 MCP baseId；公开 1.0 正文按 resource.baseId 筛选，遇 projection_error 不处理业务",
+					"需要监听文档节点创建、编辑、重命名、评论、成员变动或共享范围变化（user_drive_node_*），用 --resource-type 指定订阅场域，node_id 可直接对接后续 doc/wiki 操作；订阅需目标资源 manager 及以上权限",
 					"用户显式给出原始 EventKey、Filter DSL、subscribe_id，要求原始 transport envelope，或需要普通 IM facade 不提供的高级多事件控制",
 				},
 				AvoidWhen: []string{
@@ -448,13 +490,26 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 					"只查历史聊天记录时用 chat 查询命令",
 					"查询、同意、拒绝、转交、撤销或发起审批时用 oa；配置应用事件回调时用 dev app event",
 					"只看事件目录/字段时用 event list / event schema",
+					"读文档正文用 doc，管理文件/节点实体用 drive",
 				},
 				Examples: []string{
-					"dws event consume user_card_action_triggered --flatten --max-events 1 --format ndjson",
+					"dws event consume user_drive_node_create --resource-type my_file --flatten --max-events 1 --format ndjson",
 					"dws event consume user_im_group_member_added --group cid-example --flatten --max-events 1 --format ndjson",
 				},
 			},
 			Parameters: []contract.ParamDecl{
+				{Name: "preflight-base-id", Property: "baseId", Description: "AI 表格事件的能力预检目标 Base ID；真实启动前必须由服务端放行，不改变平台订阅范围；dry-run 只展示计划，不代表预检通过"},
+				{
+					Name:        "resource-type",
+					Property:    "resourceType",
+					Description: "文档事件订阅场域：my_file 我的文件、my_wiki 我的文档、team_file 团队空间、team_wiki 知识库、node 单节点、group 群空间；与 --resource-id 组合遵循场域约束",
+					Enum:        []string{"my_file", "my_wiki", "team_file", "team_wiki", "node", "group"},
+				},
+				{
+					Name:        "resource-id",
+					Property:    "resourceId",
+					Description: "文档事件场域资源 ID：team_file/team_wiki 传空间根 dentryUuid（team_file 取 wiki space list --type orgSpace 的 rootFolderId，team_wiki 取 wiki +node-get 的 #ROOT# 节点），node 传节点 dentryUuid（与文档链接 token 同值），group 传群 openConversationId（仅单个）；my_file/my_wiki 不传",
+				},
 				{
 					Name: "calendar-ids", Property: "calendarIds",
 					Description: "日历事件的 OpenAPI 日历本 ID 数组；primary 为当前用户主日历；省略通配，显式空数组不匹配；* 不可与具体值混用",
@@ -871,7 +926,7 @@ func newEventListCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	cmd.Flags().StringVar(&clientIDOver, "client-id", "", "指定具体 ClientID（覆盖凭证解析）")
 	cmd.Flags().StringVarP(&formatRaw, "format", "f", "table", "输出格式: table|json")
 	cmd.Flags().StringVar(&asIdentity, "as", "user", "事件身份: user")
-	cmd.Flags().StringVar(&category, "category", "", "个人事件目录分类：im|oa|voip|todo|card|contact|minutes|calendar|appEvent；远端目录可能返回其他分类")
+	cmd.Flags().StringVar(&category, "category", "", "个人事件目录分类：im|oa|voip|todo|card|contact|minutes|calendar|drive|aitable|appEvent；远端目录可能返回其他分类")
 	cmd.Flags().StringVar(&keyword, "keyword", "", "按 eventKey 精确匹配（忽略大小写，登录后由远端目录执行）")
 	cmd.Flags().StringVar(&producerAppID, "producer-app-id", "", "按事件生产者应用 ID 筛选应用事件")
 	cmd.Flags().BoolVar(&enabledOnly, "enabled-only", false, "个人事件目录只显示 enabled")

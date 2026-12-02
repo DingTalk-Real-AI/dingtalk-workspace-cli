@@ -646,9 +646,14 @@ func insertDocMediaFile(cmd *cobra.Command, nodeID, filePath string, emit func(a
 		return err
 	}
 
-	uploadURL, resourceID, resourceURL, err := parseAttachmentUploadInfo(credText)
+	uploadURL, resourceID, resourceURL, err := decodeAttachmentUploadInfo(credText)
 	if err != nil {
 		return err
+	}
+	const maxInlineImageSize = 20 * 1024 * 1024 // 20MB
+	inlineImage := strings.HasPrefix(mimeType, "image/") && resourceURL != "" && fileSize <= maxInlineImageSize
+	if !inlineImage && resourceID == "" {
+		return fmt.Errorf("incomplete attachment upload info: uploadUrl=%q, resourceId=%q", uploadURL, resourceID)
 	}
 
 	// Step 2: HTTP PUT file to OSS
@@ -677,11 +682,13 @@ func insertDocMediaFile(cmd *cobra.Command, nodeID, filePath string, emit func(a
 	// Step 3: insert block into document
 	fmt.Fprintln(cmd.ErrOrStderr(), "[3/4] 插入块到文档...")
 
-	const maxInlineImageSize = 20 * 1024 * 1024 // 20MB
-
 	var element map[string]any
-	if strings.HasPrefix(mimeType, "image/") && resourceURL != "" && fileSize <= maxInlineImageSize {
+	if inlineImage {
 		// Image files: insert as inline image (paragraph + children image)
+		properties := map[string]any{"src": resourceURL}
+		if resourceID != "" {
+			properties["extraData"] = map[string]any{"resourceId": resourceID}
+		}
 		element = map[string]any{
 			"blockType": "paragraph",
 			"paragraph": map[string]any{
@@ -690,9 +697,7 @@ func insertDocMediaFile(cmd *cobra.Command, nodeID, filePath string, emit func(a
 			"children": []any{
 				map[string]any{
 					"elementType": "image",
-					"properties": map[string]any{
-						"src": resourceURL,
-					},
+					"properties":  properties,
 				},
 			},
 		}
@@ -770,6 +775,13 @@ func insertDocMediaFile(cmd *cobra.Command, nodeID, filePath string, emit func(a
 		insertedBlockID = verifiedBlockID
 	}
 
+	// verified 只覆盖服务端结构回读；网页/客户端能否渲染取决于本地网络对
+	// OSS/alidocs 预览域名的可达性，CLI 无法验证，须在回执中显式划清。
+	visibilityWarning := "附件已插入文档并通过服务端回读；若网页端显示「插入资料」空模块，通常是本地网络/代理拦截了 OSS/alidocs 预览域名，请调整网络后刷新，不要重复插入"
+	if inlineImage {
+		visibilityWarning = "图片已插入文档并通过服务端回读；若网页端不显示，通常是本地网络/代理拦截了 OSS/alidocs 预览域名，请调整网络后刷新，不要重复插入"
+	}
+
 	return emit(map[string]any{
 		"contractVersion": "doc.operation.v1",
 		"ok":              true,
@@ -780,12 +792,16 @@ func insertDocMediaFile(cmd *cobra.Command, nodeID, filePath string, emit func(a
 			"nodeId": nodeID, "resourceId": resourceID, "resourceUrl": resourceURL,
 			"blockId": insertedBlockID, "fileName": fileName, "mimeType": mimeType, "sizeBytes": fileSize,
 			"inserted": true, "verified": true,
+			"verificationScope":    "structural",
+			"clientVisibility":     "unknown",
+			"clientVisibilityNote": "回执 verified 仅表示服务端已回读到该媒体块；网页/客户端能否渲染展示取决于本地网络能否访问 OSS/alidocs 预览域名，CLI 无法验证",
 		},
+		"warnings": []string{visibilityWarning},
 		"steps": []map[string]any{
 			{"name": "resolve_upload", "status": "success"},
 			{"name": "upload_oss", "status": "success"},
 			{"name": "insert_block", "status": "success"},
-			{"name": "verify", "status": "success"},
+			{"name": "verify", "status": "success", "scope": "structural"},
 		},
 	})
 }
@@ -1092,6 +1108,16 @@ func docNumberAsInt(value any) (int, bool) {
 
 // parseAttachmentUploadInfo extracts uploadUrl, resourceId and resourceUrl from the MCP tool response.
 func parseAttachmentUploadInfo(text string) (uploadURL, resourceID, resourceURL string, err error) {
+	uploadURL, resourceID, resourceURL, err = decodeAttachmentUploadInfo(text)
+	if err == nil && resourceID == "" {
+		err = fmt.Errorf("incomplete attachment upload info: uploadUrl=%q, resourceId=%q", uploadURL, resourceID)
+	}
+	return
+}
+
+// decodeAttachmentUploadInfo allows old receipts without resource metadata.
+// Callers must require an ID before performing operations that need one.
+func decodeAttachmentUploadInfo(text string) (uploadURL, resourceID, resourceURL string, err error) {
 	var data map[string]any
 	if err = json.Unmarshal([]byte(text), &data); err != nil {
 		err = fmt.Errorf("failed to parse attachment upload info JSON: %w", err)
@@ -1105,8 +1131,11 @@ func parseAttachmentUploadInfo(text string) (uploadURL, resourceID, resourceURL 
 	uploadURL, _ = data["uploadUrl"].(string)
 	resourceID, _ = data["resourceId"].(string)
 	resourceURL, _ = data["resourceUrl"].(string)
+	if strings.TrimSpace(resourceID) == "" {
+		resourceID = ""
+	}
 
-	if uploadURL == "" || resourceID == "" {
+	if strings.TrimSpace(uploadURL) == "" {
 		err = fmt.Errorf("incomplete attachment upload info: uploadUrl=%q, resourceId=%q", uploadURL, resourceID)
 	}
 	return

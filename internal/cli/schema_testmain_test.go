@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +37,24 @@ var packageCLIAssembledDelivery *loadedSchemaCatalog
 // internal/app (cycle); the generator subprocess owns the app root factory.
 // Production binaries never use this path — only RegisterSchemaSourceRoot from app.
 func TestMain(m *testing.M) {
+	for _, arg := range os.Args[1:] {
+		if arg == "-test.list" || strings.HasPrefix(arg, "-test.list=") {
+			os.Exit(m.Run())
+		}
+	}
+	// These subprocesses measure first use. Install only their input source,
+	// leaving the production lazy loaders and counters in their initial state.
+	switch {
+	case os.Getenv(schemaLazyMetadataChildEnv) == "1":
+		os.Exit(m.Run())
+	case os.Getenv(schemaLazyCatalogChildEnv) == "1", os.Getenv(schemaLazyMetaIndexChildEnv) == "1", os.Getenv(schemaLazyMetaIndexOnceChildEnv) == "1":
+		storeSchemaSourceRootFn(func() *cobra.Command { return &cobra.Command{Use: "dws"} })
+		assembleDeliverySchemaCatalogFn = func(*cobra.Command) (loadedSchemaCatalog, error) {
+			snapshot := schemaDeliveryTestSnapshot(schemaDeliveryTestTool{Canonical: "dev.delete_app", CLIPath: "dev app delete"})
+			return loadSchemaCatalogSnapshot(snapshot)
+		}
+		os.Exit(m.Run())
+	}
 	cleanup, err := installAssembledSchemaDeliveryForPackageCLITests()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "schema package-cli TestMain: %v\n", err)
@@ -47,17 +66,47 @@ func TestMain(m *testing.M) {
 }
 
 func installAssembledSchemaDeliveryForPackageCLITests() (func(), error) {
-	noop := func() {}
+	outDir := os.Getenv("DWS_CLI_TEST_SCHEMA_DUMP_DIR")
+	cleanup := func() {}
+	if outDir == "" {
+		tmp, err := os.MkdirTemp("", "dws-cli-schema-test-*")
+		if err != nil {
+			return cleanup, err
+		}
+		cleanup = func() { _ = os.RemoveAll(tmp) }
+		outDir = filepath.Join(tmp, "schema_catalog")
+		if err := generatePackageCLISchemaDump(tmp, outDir); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	envelope, err := os.ReadFile(filepath.Join(outDir, "catalog.json"))
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	snapshot, err := mergeSchemaCatalogDump(envelope, filepath.Join(outDir, "tools"))
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("merge schema catalog dump: %w", err)
+	}
+	loaded, err := loadSchemaCatalogSnapshot(snapshot)
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("load schema catalog dump: %w", err)
+	}
+	packageCLIAssembledDelivery = &loaded
+	restorePackageCLISchemaDeliveryHook = restorePackageCLISchemaDeliveryForTest
+	restorePackageCLISchemaDeliveryForTest()
+	registerPackageTestIsolatedBuilder()
+	return cleanup, nil
+}
+
+func generatePackageCLISchemaDump(tmp, outDir string) error {
 	repoRoot, err := repoRootFromCLIPackage()
 	if err != nil {
-		return noop, err
+		return err
 	}
-	tmp, err := os.MkdirTemp("", "dws-cli-schema-test-*")
-	if err != nil {
-		return noop, err
-	}
-	cleanup := func() { _ = os.RemoveAll(tmp) }
-	outDir := filepath.Join(tmp, "schema_catalog")
 	// On Windows, go build -o without .exe writes foo.exe; exec.Command must
 	// use the same path or TestMain fails during go test -list / coverage gate.
 	generator := filepath.Join(tmp, "cmd_schema_catalog")
@@ -67,40 +116,36 @@ func installAssembledSchemaDeliveryForPackageCLITests() (func(), error) {
 	build := exec.Command("go", "build", "-o", generator, "./internal/generator/cmd_schema_catalog")
 	build.Dir = repoRoot
 	if out, err := build.CombinedOutput(); err != nil {
-		cleanup()
-		return noop, fmt.Errorf("build cmd_schema_catalog: %w\n%s", err, out)
+		return fmt.Errorf("build cmd_schema_catalog: %w\n%s", err, out)
 	}
 	run := exec.Command(generator, "-root", repoRoot, "-output", outDir, "-meta-index", filepath.Join(tmp, "schema_meta_index.gob"))
 	run.Dir = repoRoot
 	if out, err := run.CombinedOutput(); err != nil {
-		cleanup()
-		return noop, fmt.Errorf("run cmd_schema_catalog: %w\n%s", err, out)
+		return fmt.Errorf("run cmd_schema_catalog: %w\n%s", err, out)
 	}
-	envelope, err := os.ReadFile(filepath.Join(outDir, "catalog.json"))
-	if err != nil {
-		cleanup()
-		return noop, err
-	}
-	snapshot, err := mergeSchemaCatalogDump(envelope, filepath.Join(outDir, "tools"))
-	if err != nil {
-		cleanup()
-		return noop, fmt.Errorf("merge schema catalog dump: %w", err)
-	}
-	loaded, err := loadSchemaCatalogSnapshot(snapshot)
-	if err != nil {
-		cleanup()
-		return noop, fmt.Errorf("load schema catalog dump: %w", err)
-	}
-	packageCLIAssembledDelivery = &loaded
-	restorePackageCLISchemaDeliveryHook = restorePackageCLISchemaDeliveryForTest
-	restorePackageCLISchemaDeliveryForTest()
-	registerPackageTestIsolatedBuilder()
-	return cleanup, nil
+	return nil
+}
+
+// Isolated builders return detached artifacts: the in-process render registry,
+// index and locators are not part of the child-process response.
+var packageCLIDetachedArtifacts = sync.OnceValues(func() (SchemaCacheArtifacts, error) {
+	a, err := buildSchemaCacheArtifactsFromLoaded(*packageCLIAssembledDelivery)
+	a.registry, a.index, a.locators = SchemaRegistry{}, SchemaIndex{}, nil
+	return a, err
+})
+
+func clonePackageCLIArtifacts() (SchemaCacheArtifacts, error) {
+	a, err := packageCLIDetachedArtifacts()
+	a.Meta = slices.Clone(a.Meta)
+	a.Registry = slices.Clone(a.Registry)
+	a.Payload = slices.Clone(a.Payload)
+	a.ProductDescriptors = slices.Clone(a.ProductDescriptors)
+	return a, err
 }
 
 func registerPackageTestIsolatedBuilder() {
 	RegisterSchemaCacheIsolatedBuilder(func(context.Context) (SchemaCacheBuildResult, error) {
-		artifacts, err := buildSchemaCacheArtifactsFromLoaded(*packageCLIAssembledDelivery)
+		artifacts, err := clonePackageCLIArtifacts()
 		if err != nil {
 			return SchemaCacheBuildResult{}, err
 		}

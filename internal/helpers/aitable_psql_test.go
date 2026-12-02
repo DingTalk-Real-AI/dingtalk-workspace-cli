@@ -181,15 +181,21 @@ func TestAitablePsqlFinalSelectionRoutesComplexAnalysis(t *testing.T) {
 	for _, required := range []string{
 		"单表原始记录筛选、排序、取 Top N",
 		"psql 执行失败后仅当原始意图完全属于这些场景时，才可重新发起 record query",
-		"即使明确要求 SQL，单表直接标量",
-		"psql 执行失败后仅当原始意图完全属于这些场景时，才可重新发起对应统计",
+		"自然语言统计优先使用 aitable ask",
+		"只有 ask 明确失败且非认证/权限拒绝",
+		"明确提供 SQL 或指定 psql 时不改写为 stats",
 		"完整原始数据文件",
 	} {
 		if !strings.Contains(avoidWhen, required) {
 			t.Fatalf("psql avoid_when = %q, missing %q", avoidWhen, required)
 		}
 	}
-	for _, forbidden := range []string{"仍使用 psql", "聚合结果 Top N 或排名", "窗口计算"} {
+	for _, required := range []string{"用户明确提供 SQL 或指定 psql", "仅在 aitable ask 明确失败且非认证/权限拒绝后使用", "超时或状态未知不降级"} {
+		if !strings.Contains(useWhen, required) {
+			t.Fatalf("psql use_when = %q, missing %q", useWhen, required)
+		}
+	}
+	for _, forbidden := range []string{"仍使用 psql", "聚合结果 Top N 或排名", "窗口计算", "即使明确要求 SQL"} {
 		if strings.Contains(avoidWhen, forbidden) {
 			t.Fatalf("psql avoid_when = %q, must not contain positive psql guidance %q", avoidWhen, forbidden)
 		}

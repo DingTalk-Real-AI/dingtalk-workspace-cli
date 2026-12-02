@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/google/uuid"
 )
 
 const (
@@ -226,23 +228,52 @@ func executeRecordDeleteBatches(rt *shortcut.RuntimeContext) error {
 }
 
 type recordWriteFailure struct {
-	Status string `json:"status"`
-	Error  struct {
+	groupRecovery        bool
+	recoveryDecodeFailed bool
+	Status               string `json:"status"`
+	Error                struct {
 		Type      string `json:"type"`
 		Code      string `json:"code"`
 		Retryable *bool  `json:"retryable"`
 		Details   struct {
-			ClientToken      string   `json:"clientToken"`
-			ReconcileTool    string   `json:"reconcileTool"`
-			CreatedRecordIDs []string `json:"createdRecordIds"`
-			UpdatedRecordIDs []string `json:"updatedRecordIds"`
+			WriteOutcome           string         `json:"writeOutcome"`
+			MutationSubmitted      *bool          `json:"mutationSubmitted"`
+			ClientToken            string         `json:"clientToken"`
+			ReconcileTool          string         `json:"reconcileTool"`
+			CreatedRecordIDs       []string       `json:"createdRecordIds"`
+			UpdatedRecordIDs       []string       `json:"updatedRecordIds"`
+			AttachmentVerification string         `json:"attachmentVerification"`
+			AttachmentRecordIDs    []string       `json:"recordIds"`
+			AttachmentFieldIDs     []string       `json:"fieldIds"`
+			GroupOutcomes          map[string]any `json:"groupOutcomes"`
+			Readback               string         `json:"readback"`
+			MismatchedFieldID      string         `json:"mismatchedFieldId"`
 		} `json:"details"`
 	} `json:"error"`
 }
 
+// decodeRecordWriteFailure accepts structured recovery evidence without parsing
+// prose, and applies the same bounded projection to typed and legacy receipts.
 func decodeRecordWriteFailure(err error) recordWriteFailure {
 	var cliErr *helpers.CLIError
 	var appErr *apperrors.Error
+	// Single and mixed receipts arrive as typed errors; decode fields, not prose.
+	if errors.As(err, &appErr) && (appErr.Details["groupOutcomes"] != nil ||
+		appErr.Reason == "ATTACHMENT_PREPARATION_UNAVAILABLE" || appErr.Reason == "CREATE_RECORDS_OUTCOME_UNKNOWN" ||
+		appErr.Reason == "UPDATE_RECORDS_RESULT_UNKNOWN" || appErr.Reason == "DUPLICATE_CLIENT_TOKEN" ||
+		(appErr.Reason == "ATTACHMENT_WRITE_UNCONFIRMED" && appErr.Details["attachmentVerification"] == "unconfirmed")) {
+		var body recordWriteFailure
+		body.Status, body.Error.Code = "error", appErr.Reason
+		body.Error.Retryable = &appErr.Retryable
+		raw, marshalErr := json.Marshal(appErr.Details)
+		if marshalErr == nil && json.Unmarshal(raw, &body.Error.Details) == nil {
+			return projectRecordWriteGroups(body)
+		}
+		// Keep the recovery obligation, never any partially decoded targets.
+		body = recordWriteFailure{Status: "error", recoveryDecodeFailed: true}
+		body.Error.Code = appErr.Reason
+		return body
+	}
 	var raw string
 	if errors.As(err, &cliErr) && cliErr.Code == helpers.CodeMCPToolError {
 		raw = cliErr.Message
@@ -255,14 +286,30 @@ func decodeRecordWriteFailure(err error) recordWriteFailure {
 	if json.Unmarshal([]byte(raw), &body) != nil {
 		return recordWriteFailure{}
 	}
+	return projectRecordWriteGroups(body)
+}
+
+// projectRecordWriteGroups excludes arbitrary nested payloads from the final
+// composite result while preserving each group's independent recovery status.
+func projectRecordWriteGroups(body recordWriteFailure) recordWriteFailure {
+	body.Error.Details.GroupOutcomes, body.groupRecovery = helpers.ProjectAitableRecordGroupOutcomes(body.Error.Details.GroupOutcomes)
 	return body
 }
 
+// needsReconciliation includes independently uncertain groups, regardless of
+// which group's error was selected as the primary MCP error.
 func (body recordWriteFailure) needsReconciliation() bool {
-	return body.Status == "error" && (body.Error.Code == "DUPLICATE_CLIENT_TOKEN" ||
+	if !body.groupRecovery && body.Error.Code != "DUPLICATE_CLIENT_TOKEN" && body.Error.Code != "REQUEST_ID_CONFLICT" &&
+		(body.Error.Details.WriteOutcome == "NOT_ATTEMPTED" || body.Error.Details.WriteOutcome == "REJECTED") {
+		return false
+	}
+	return body.Status == "error" && (body.recoveryDecodeFailed || body.groupRecovery || body.Error.Code == "DUPLICATE_CLIENT_TOKEN" ||
+		body.Error.Code == "UPDATE_RECORDS_RESULT_UNKNOWN" ||
 		body.Error.Code == "REQUEST_ID_CONFLICT" ||
 		strings.HasSuffix(body.Error.Code, "_OUTCOME_UNKNOWN") ||
-		body.Error.Details.ReconcileTool == "get_record_write_result")
+		helpers.AitableRecordWriteNeedsReconciliation(body.Error.Code, body.Error.Details.WriteOutcome, body.Error.Details.ClientToken, body.Error.Details.ReconcileTool) ||
+		body.Error.Details.ReconcileTool == "get_record_write_result" ||
+		(body.Error.Code == "ATTACHMENT_WRITE_UNCONFIRMED" && body.Error.Details.AttachmentVerification == "unconfirmed"))
 }
 
 // A duplicate token rejects this attempt, not the original mutation. Even a
@@ -274,8 +321,19 @@ func isRecordWriteInputRejection(err error) bool {
 		body.Error.Retryable != nil && !*body.Error.Retryable
 }
 
-func recordUpsertReconciliationError(rt *shortcut.RuntimeContext, result compositeResult, step compositeStep, batch []map[string]any, offset int, cause error, failure recordWriteFailure) error {
+func recordUpsertReconciliationError(rt *shortcut.RuntimeContext, result compositeResult, step compositeStep, batch []map[string]any, offset int, sentToken string, cause error, failure recordWriteFailure) error {
 	details := failure.Error.Details
+	if sentToken != "" && details.ClientToken != "" && details.ClientToken != sentToken {
+		// A mismatched receipt cannot establish effects for this request. Keep
+		// the original recovery key, but do not promote its IDs to known facts.
+		details.CreatedRecordIDs, details.UpdatedRecordIDs = nil, nil
+		details.AttachmentVerification = ""
+		details.AttachmentRecordIDs, details.AttachmentFieldIDs = nil, nil
+		details.GroupOutcomes = nil
+		details.WriteOutcome, details.MutationSubmitted = "", nil
+		details.Readback, details.MismatchedFieldID = "", ""
+		result.Warnings = append(result.Warnings, "写入回执 token 与原请求不匹配；回执 ID 未采信，只能按原 token 对账。")
+	}
 	step.Status = "unknown"
 	// Preserve acknowledgements separately from verification. In particular,
 	// none of these IDs proves that the entire creation group completed.
@@ -284,6 +342,22 @@ func recordUpsertReconciliationError(rt *shortcut.RuntimeContext, result composi
 	result.Status = "unknown"
 	result.CompletedCount = offset
 	result.Verification = map[string]any{"status": "pending", "batchOffset": offset, "unverifiedCount": len(batch)}
+	if details.WriteOutcome != "" {
+		result.Verification["writeOutcome"] = details.WriteOutcome
+	}
+	if details.MutationSubmitted != nil {
+		result.Verification["mutationSubmitted"] = *details.MutationSubmitted
+	}
+	if len(details.GroupOutcomes) > 0 {
+		result.Verification["groupOutcomes"] = details.GroupOutcomes
+	}
+	if details.AttachmentVerification == "unconfirmed" {
+		result.Verification["attachmentVerification"] = "unconfirmed"
+		result.Verification["code"] = "ATTACHMENT_WRITE_UNCONFIRMED"
+		result.Verification["recordIds"] = details.AttachmentRecordIDs
+		result.Verification["fieldIds"] = details.AttachmentFieldIDs
+	}
+	copyRecordReadbackDiagnostics(result.Verification, details.Readback, details.MismatchedFieldID)
 	for _, group := range []struct {
 		name string
 		ids  []string
@@ -293,19 +367,41 @@ func recordUpsertReconciliationError(rt *shortcut.RuntimeContext, result composi
 		}
 	}
 	baseID, tableID := rt.Str("base-id"), rt.Str("table-id")
-	clientToken := strings.TrimSpace(rt.Str("client-token"))
+	clientToken := sentToken
 	if clientToken == "" {
 		clientToken = details.ClientToken
 	}
-	result.Checkpoint = map[string]any{"nextOffset": offset, "batchSize": recordBatchSize, "baseId": baseID, "tableId": tableID}
-	if clientToken != "" && aitableprotocol.ValidateClientToken(clientToken) == nil {
+	result.Checkpoint["nextOffset"], result.Checkpoint["batchSize"] = offset, recordBatchSize
+	result.Checkpoint["baseId"], result.Checkpoint["tableId"] = baseID, tableID
+	// MCP uses clientToken for creation only. A caller-supplied token on an
+	// update-only batch cannot establish a creation result to reconcile.
+	if recordBatchHasCreates(batch) && clientToken != "" && aitableprotocol.ValidateClientToken(clientToken) == nil {
 		result.Checkpoint["clientToken"] = clientToken
-		result.NextCommand = aitableRecoveryCommand("dws", "aitable", "+record-write-result", "--base-id", baseID, "--table-id", tableID, "--client-token", clientToken)
+		files, _ := result.Checkpoint["writeIntentFiles"].([]string)
+		var path string
+		if len(files) > 0 {
+			path = files[len(files)-1]
+		}
+		result.NextCommand = recordWriteRecoveryCommand(baseID, tableID, clientToken, path)
 	}
 	if ids := recordIDs(batch); len(ids) > 0 {
 		result.Checkpoint["updateReadbackCommand"] = aitableRecoveryCommand("dws", "aitable", "+record-query", "--base-id", baseID, "--table-id", tableID, "--record-ids", strings.Join(ids, ","))
+		if result.NextCommand == "" {
+			result.NextCommand = result.Checkpoint["updateReadbackCommand"].(string)
+		}
 	}
-	result.Warnings = append(result.Warnings, "创建分组结果未知；使用原 token 对账，并独立读回更新分组。禁止重放整个 upsert（包括同一 token）；没有原 token 时不能完成创建对账。")
+	if details.AttachmentVerification == "unconfirmed" {
+		if ids := uniqueStrings(details.AttachmentRecordIDs); len(ids) > 0 {
+			// Creation reconciliation does not verify attachment cells. Keep a
+			// separate read-back for acknowledged IDs, including created rows.
+			command := aitableRecoveryCommand("dws", "aitable", "+record-query", "--base-id", baseID, "--table-id", tableID, "--record-ids", strings.Join(ids, ","))
+			result.Checkpoint["attachmentReadbackCommand"] = command
+			if result.NextCommand == "" {
+				result.NextCommand = command
+			}
+		}
+	}
+	result.Warnings = append(result.Warnings, "写入结果或附件仍待核对；创建组使用原 token 对账，更新组按原记录 ID 独立读回。附件字段另按 checkpoint.attachmentReadbackCommand 核对已知 ID（若提供），创建对账不证明附件已确认。禁止重放整批写入（包括同一 token）；没有原 token 时不能完成创建对账。")
 	return compositeError(result, cause, false)
 }
 
@@ -366,6 +462,46 @@ func parseRecordIDs(values []string) ([]string, error) {
 	return ids, nil
 }
 
+// recordBatchHasCreates reports whether an upsert batch has rows without a
+// recordId, which the service creates rather than updates.
+func recordBatchHasCreates(batch []map[string]any) bool {
+	for _, record := range batch {
+		if recordID(record) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// recordUpdateCells leaves explicit clear values intact and treats input null
+// as omission. The caller uses the same cells for dispatch and read-back.
+func recordUpdateCells(cells map[string]any) map[string]any {
+	result := maps.Clone(cells)
+	maps.DeleteFunc(result, func(_ string, value any) bool { return value == nil })
+	return result
+}
+
+func effectiveRecordWriteBatch(tool string, records []map[string]any) []map[string]any {
+	if tool != "update_records" && tool != "record_upsert" {
+		return records
+	}
+	batch := make([]map[string]any, 0, len(records))
+	for _, record := range records {
+		if tool == "record_upsert" && recordID(record) == "" {
+			batch = append(batch, record)
+			continue
+		}
+		cells := recordUpdateCells(record["cells"].(map[string]any))
+		if len(cells) == 0 {
+			continue
+		}
+		effective := maps.Clone(record)
+		effective["cells"] = cells
+		batch = append(batch, effective)
+	}
+	return batch
+}
+
 type recordBatchVerifier func(*shortcut.RuntimeContext, string, string, []map[string]any, map[string]any) (map[string]any, error)
 
 func executeRecordBatches(
@@ -376,12 +512,21 @@ func executeRecordBatches(
 ) error {
 	baseID, tableID := rt.Str("base-id"), rt.Str("table-id")
 	result := newCompositeResult(operation)
+	result.Checkpoint = map[string]any{}
 	result.RequestedCount = len(records)
+	batches := make([][]map[string]any, 0, (len(records)+recordBatchSize-1)/recordBatchSize)
 	for offset := 0; offset < len(records); offset += recordBatchSize {
 		end := minInt(offset+recordBatchSize, len(records))
+		// Keep checkpoint offsets in the original input, including skipped rows.
+		batch := effectiveRecordWriteBatch(tool, records[offset:end])
+		batches = append(batches, batch)
+		status := "planned"
+		if len(batch) == 0 {
+			status = "skipped"
+		}
 		result.Plan = append(result.Plan, compositeStep{
 			Index: len(result.Plan) + 1, Name: "write record batch", Tool: tool,
-			Status: "planned", Offset: offset, Count: end - offset,
+			Status: status, Offset: offset, Count: len(batch),
 		})
 	}
 	if rt.DryRun() {
@@ -390,22 +535,66 @@ func executeRecordBatches(
 		return rt.Output(result)
 	}
 
-	for offset := 0; offset < len(records); offset += recordBatchSize {
+	// 创建分组的恢复身份在首笔写入前确认，仅在本次命令内复用。
+	var writeIdentity string
+	if tool == "record_upsert" && recordBatchHasCreates(records) {
+		var err error
+		writeIdentity, err = recordWriteIdentity(rt)
+		if err != nil {
+			if apperrors.DeclaresClassification(err) {
+				return err
+			}
+			result.Executed = false
+			result.Status = "failed"
+			result.FailedCount = len(records)
+			return compositeError(result, err, false)
+		}
+	}
+
+	verifiedCount := 0
+	result.Executed = false
+	for index, batch := range batches {
+		offset := index * recordBatchSize
 		end := minInt(offset+recordBatchSize, len(records))
-		batch := records[offset:end]
+		if len(batch) == 0 {
+			result.CompletedSteps = append(result.CompletedSteps, result.Plan[index])
+			result.CompletedCount = end
+			continue
+		}
 		wireRecords := make([]any, 0, len(batch))
 		for _, record := range batch {
 			wireRecords = append(wireRecords, record)
 		}
 		params := map[string]any{"baseId": baseID, "tableId": tableID, "records": wireRecords}
+		var clientToken string
 		if tool == "record_upsert" {
-			if clientToken := strings.TrimSpace(rt.Str("client-token")); clientToken != "" {
+			clientToken = strings.TrimSpace(rt.Str("client-token"))
+			// The token only covers the creation group. Without one sent before
+			// the write, a lost receipt leaves that group impossible to reconcile.
+			if clientToken == "" && recordBatchHasCreates(batch) {
+				clientToken = uuid.NewString()
+			}
+			if clientToken != "" {
 				params["clientToken"] = clientToken
 			}
 		}
+		if tool == "record_upsert" && recordBatchHasCreates(batch) {
+			path, err := persistRecordWriteIntent(rt, batch, offset, clientToken, writeIdentity)
+			if err != nil {
+				result.CompletedCount = offset
+				result.FailedCount = len(records) - offset
+				result.Status = "failed"
+				if verifiedCount > 0 {
+					result.Status = "partial_success"
+				}
+				return compositeError(result, err, false)
+			}
+			files, _ := result.Checkpoint["writeIntentFiles"].([]string)
+			result.Checkpoint["writeIntentFiles"] = append(files, path)
+		}
 		var writeData map[string]any
 		var writeErr error
-		var clientToken string
+		result.Executed = true
 		if tool == "create_records" {
 			writeData, clientToken, writeErr = createRecordsReconciled(rt, baseID, tableID, wireRecords)
 			if ids := createdRecordIDs(writeData); len(ids) > 0 {
@@ -422,8 +611,8 @@ func executeRecordBatches(
 			step.Status = "unknown"
 			step.Error = writeErr.Error()
 		}
-		if failure := decodeRecordWriteFailure(writeErr); tool == "record_upsert" && failure.needsReconciliation() {
-			return recordUpsertReconciliationError(rt, result, step, batch, offset, writeErr, failure)
+		if failure := decodeRecordWriteFailure(writeErr); (tool == "record_upsert" || tool == "update_records") && failure.needsReconciliation() {
+			return recordUpsertReconciliationError(rt, result, step, batch, offset, clientToken, writeErr, failure)
 		}
 		// A structured input rejection proves this batch was not accepted. Do
 		// not replace it with an unrelated read-back mismatch or suggest retry.
@@ -433,14 +622,19 @@ func executeRecordBatches(
 			result.CompletedCount = offset
 			result.FailedCount = len(records) - offset
 			result.Status = "failed"
-			if offset > 0 {
+			if verifiedCount > 0 {
 				result.Status = "partial_success"
 			}
-			result.Checkpoint = map[string]any{"nextOffset": offset, "batchSize": recordBatchSize}
+			result.Checkpoint["nextOffset"], result.Checkpoint["batchSize"] = offset, recordBatchSize
 			return compositeError(result, writeErr, false)
 		}
 		verification, verifyErr := verifyRecordBatchEventually(rt, tool, baseID, tableID, batch, writeData, verify)
 		if verifyErr != nil {
+			if fields := recordAttachmentRecoveryFields(rt, baseID, tableID, batch); len(fields) > 0 {
+				cause := unconfirmedRecordAttachmentError(batch, writeData, fields, verifyErr)
+				failure := decodeRecordWriteFailure(cause)
+				return recordUpsertReconciliationError(rt, result, step, batch, offset, clientToken, cause, failure)
+			}
 			step.Status = "unknown"
 			if step.Error == "" {
 				step.Error = verifyErr.Error()
@@ -449,7 +643,7 @@ func executeRecordBatches(
 			result.CompletedCount = offset
 			result.FailedCount = len(records) - offset
 			result.Status = "unknown"
-			if offset > 0 {
+			if verifiedCount > 0 {
 				result.Status = "partial_success"
 			}
 			verificationStatus := "failed"
@@ -473,7 +667,7 @@ func executeRecordBatches(
 				}
 			}
 			result.Verification = map[string]any{"status": verificationStatus, "error": verifyErr.Error(), "batchOffset": offset}
-			result.Checkpoint = map[string]any{"nextOffset": offset, "batchSize": recordBatchSize}
+			result.Checkpoint["nextOffset"], result.Checkpoint["batchSize"] = offset, recordBatchSize
 			if writeErr != nil {
 				result.Warnings = append(result.Warnings, "write response error: "+writeErr.Error())
 			}
@@ -484,13 +678,11 @@ func executeRecordBatches(
 				result.Checkpoint["createdRecordIds"] = createdRecordIDs(writeData)
 				result.NextCommand = aitableRecoveryCommand("dws", "aitable", "+record-write-result", "--base-id", baseID, "--table-id", tableID, "--client-token", clientToken)
 			}
-			if tool == "record_upsert" {
-				for _, record := range batch {
-					if recordID(record) == "" {
-						retryable = false
-						break
-					}
-				}
+			if tool == "record_upsert" && recordBatchHasCreates(batch) {
+				retryable = false
+				result.Checkpoint["clientToken"] = clientToken
+				files := result.Checkpoint["writeIntentFiles"].([]string)
+				result.NextCommand = recordWriteRecoveryCommand(baseID, tableID, clientToken, files[len(files)-1])
 			}
 			return compositeError(result, verifyErr, retryable)
 		}
@@ -501,9 +693,16 @@ func executeRecordBatches(
 		step.Result = verification
 		result.CompletedSteps = append(result.CompletedSteps, step)
 		result.CompletedCount = end
+		verifiedCount += len(batch)
 		result.KnownEffects = append(result.KnownEffects, map[string]any{"tool": tool, "offset": offset, "count": len(batch)})
 	}
-	result.Verification = map[string]any{"status": "verified", "verifiedCount": len(records)}
+	result.Verification = map[string]any{"status": "verified", "verifiedCount": verifiedCount}
+	if !result.Executed {
+		result.Verification["status"] = "skipped"
+	}
+	if len(recordAttachmentFields(records)) > 0 {
+		result.Verification["attachmentVerification"] = "verified"
+	}
 	result.Result = map[string]any{"processedCount": len(records), "batchCount": len(result.CompletedSteps)}
 	return rt.Output(result)
 }
