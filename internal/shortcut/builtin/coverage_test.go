@@ -16,17 +16,22 @@ package builtin_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+	"unicode"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/builtin"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/doc"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
 )
@@ -64,32 +69,81 @@ func (f *fakeCaller) JQ() string     { return "" }
 // in this set; anything else would be a hallucinated tool name.
 func realToolSet(t *testing.T) map[string]bool {
 	t.Helper()
-	files, err := filepath.Glob("../../../internal/helpers/*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("cannot locate helper sources: %v (found %d)", err, len(files))
-	}
-	// Two oracles unioned:
-	//   - every ASCII word token in the helper sources (guarantees any
-	//     snake_case / camelCase tool name present anywhere is captured);
-	//   - quoted literals containing CJK, to cover Chinese const tool names
-	//     (e.g. minutes' "执行听记指令-发起AI听记录音").
-	wordRe := regexp.MustCompile(`[A-Za-z][A-Za-z0-9_]{2,}`)
-	cjkRe := regexp.MustCompile(`"([^"]*\p{Han}[^"]*)"`)
-	set := map[string]bool{}
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		s := string(data)
-		for _, m := range wordRe.FindAllString(s, -1) {
-			set[m] = true
-		}
-		for _, m := range cjkRe.FindAllStringSubmatch(s, -1) {
-			set[m[1]] = true
-		}
+	set, err := cachedRealTools()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return set
+}
+
+// The helper tree is immutable during a test run. Cache errors as well as the read-only set.
+var cachedRealTools = sync.OnceValues(scanRealTools)
+
+func scanRealTools() (map[string]bool, error) {
+	files, err := filepath.Glob("../../../internal/helpers/*.go")
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		collectToolTokens(string(data), set)
+	}
+	if len(set) == 0 {
+		return nil, fmt.Errorf("no tool tokens in helper sources")
+	}
+	return set, nil
+}
+
+func asciiLetter(c byte) bool {
+	return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z'
+}
+
+func collectToolTokens(source string, set map[string]bool) {
+	for i := 0; i < len(source); {
+		if !asciiLetter(source[i]) {
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < len(source) {
+			c := source[i]
+			if !asciiLetter(c) && !(c >= '0' && c <= '9') && c != '_' {
+				break
+			}
+			i++
+		}
+		if i-start >= 3 {
+			set[source[start:i]] = true
+		}
+	}
+
+	// A failed match may end at the opening quote of a Chinese tool name.
+	for {
+		open := strings.IndexByte(source, '"')
+		if open < 0 {
+			return
+		}
+		source = source[open+1:]
+		end := strings.IndexByte(source, '"')
+		if end < 0 {
+			return
+		}
+		literal := source[:end]
+		if strings.ContainsFunc(literal, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+			set[literal] = true
+			source = source[end+1:]
+		} else {
+			source = source[end:]
+		}
+	}
 }
 
 // synthArgs builds a plausible argument vector for a shortcut: a value for every
@@ -329,6 +383,7 @@ func TestAllShortcutConstraintsAreDiscoverableAndBound(t *testing.T) {
 //   - or it is rejected by its own validation (proving the plumbing ran),
 //   - and it never panics or silently no-ops.
 func TestAllShortcutsAssemble(t *testing.T) {
+	doc.SwapDocVerifyWaitForTest(t, func(ctx context.Context, _ time.Duration) error { return ctx.Err() })
 	silenceProcessOutput(t)
 	fake := &fakeCaller{}
 	helpers.InitDeps(fake)
@@ -389,6 +444,7 @@ func TestAllShortcutsAssemble(t *testing.T) {
 }
 
 func TestAllShortcutsHandleRepresentativeResponseShapes(t *testing.T) {
+	doc.SwapDocVerifyWaitForTest(t, func(ctx context.Context, _ time.Duration) error { return ctx.Err() })
 	silenceProcessOutput(t)
 	all := shortcut.All()
 	for _, mode := range []int{1, 2, 3} {

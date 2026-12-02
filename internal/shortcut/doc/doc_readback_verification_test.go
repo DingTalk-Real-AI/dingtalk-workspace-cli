@@ -25,7 +25,7 @@ import (
 )
 
 func TestCrossPlatformCoverageDocReadbackRetriesStaleContent(t *testing.T) {
-	testseam.Swap(t, &docVerifyWait, func(context.Context, time.Duration) error { return nil })
+	SwapDocVerifyWaitForTest(t, func(context.Context, time.Duration) error { return nil })
 	testseam.Swap(t, &docVerifyDelays, []time.Duration{time.Millisecond})
 	caller := &docCoverageCaller{responses: map[string][]map[string]any{
 		"get_document_content": {{"markdown": "old"}, {"markdown": "old\nnew"}},
@@ -138,7 +138,7 @@ func TestCrossPlatformCoverageDocReadbackStopsOnCancellation(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageDocDeleteReadbackConsumesEveryPage(t *testing.T) {
-	testseam.Swap(t, &docVerifyWait, func(context.Context, time.Duration) error { return nil })
+	SwapDocVerifyWaitForTest(t, func(context.Context, time.Duration) error { return nil })
 	testseam.Swap(t, &docVerifyDelays, []time.Duration{time.Millisecond})
 	firstPage := make([]any, 50)
 	for index := range firstPage {
@@ -466,7 +466,7 @@ func TestCrossPlatformCoverageVersionRevertRequiresTargetEvidence(t *testing.T) 
 }
 
 func TestCrossPlatformCoverageDocReadbackDefensiveEdges(t *testing.T) {
-	testseam.Swap(t, &docVerifyWait, func(context.Context, time.Duration) error { return nil })
+	SwapDocVerifyWaitForTest(t, func(context.Context, time.Duration) error { return nil })
 	for _, tc := range []struct {
 		name      string
 		responses []map[string]any

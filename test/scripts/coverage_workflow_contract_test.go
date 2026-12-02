@@ -411,8 +411,20 @@ func TestCoverageWorkflowReusesExactAdmittedMergeEvidence(t *testing.T) {
 			t.Errorf("Lint admitted-merge classifier missing %q", want)
 		}
 	}
+	// Only the disposable Go build cache may use a prefix. Pin the action,
+	// path and key together and reject a second prefix anywhere in CI.
+	const lintPrefix = "dws-lint-gocache-v1-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-"
+	lintRestore := strings.Join([]string{
+		"        uses: actions/cache/restore@v4",
+		"        with:",
+		"          path: ~/.cache/go-build",
+		"          key: " + lintPrefix + "${{ github.sha }}",
+		"          restore-keys: " + lintPrefix,
+	}, "\n") + "\n"
+	if strings.Count(admission, "restore-keys") != 1 || !strings.Contains(lintJob, lintRestore) {
+		t.Error("only Lint's Go build cache may restore by prefix")
+	}
 	for _, forbidden := range []string{
-		"restore-keys",
 		"targetCommit.parents.length === 1",
 		"comparison.files.every",
 	} {

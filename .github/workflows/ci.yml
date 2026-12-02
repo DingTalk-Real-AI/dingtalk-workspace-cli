@@ -989,10 +989,20 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Go
+        id: setup-go
         if: steps.classify.outputs.changelog_only != 'true' && steps.classify.outputs.docs_only != 'true' && steps.classify.outputs.admitted_merge != 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Restore Go build cache for lint
+        id: lint-cache
+        if: steps.setup-go.outcome == 'success'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/go-build
+          key: dws-lint-gocache-v1-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: dws-lint-gocache-v1-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
 
       - name: Verify Test Package Plan
         if: steps.classify.outputs.changelog_only != 'true' && steps.classify.outputs.docs_only != 'true' && steps.classify.outputs.admitted_merge != 'true'
@@ -1003,8 +1013,16 @@ jobs:
         run: make format-check
 
       - name: Go Vet
+        id: vet
         if: steps.classify.outputs.changelog_only != 'true' && steps.classify.outputs.docs_only != 'true' && steps.classify.outputs.admitted_merge != 'true'
         run: go vet ./...
+
+      - name: Save Go build cache for lint
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vet.outcome == 'success' && steps.lint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.lint-cache.outputs.cache-primary-key }}
 
       - name: Check GitHub Actions workflows
         if: steps.classify.outputs.changelog_only != 'true' && steps.classify.outputs.docs_only != 'true' && steps.classify.outputs.admitted_merge != 'true'

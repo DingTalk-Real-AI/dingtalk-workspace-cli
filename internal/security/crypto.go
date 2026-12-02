@@ -38,6 +38,8 @@ const (
 	Iterations = 600_000
 )
 
+var pbkdf2Iterations = Iterations
+
 var cryptoRandReader io.Reader = rand.Reader
 
 type aesCipherFactory func([]byte) (cipher.Block, error)
@@ -45,7 +47,7 @@ type gcmWithNonceSizeFactory func(cipher.Block, int) (cipher.AEAD, error)
 
 // DeriveKey derives a KeySize-byte key from password and salt using PBKDF2-SHA256.
 func DeriveKey(password, salt []byte) []byte {
-	return pbkdf2.Key(password, salt, Iterations, KeySize, sha256.New)
+	return pbkdf2.Key(password, salt, pbkdf2Iterations, KeySize, sha256.New)
 }
 
 // Encrypt encrypts plaintext using PBKDF2-derived AES-256-GCM.
