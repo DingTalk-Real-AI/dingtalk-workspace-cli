@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 )
@@ -143,8 +142,8 @@ func QueryTask(ctx context.Context, taskID, taskType string) (*TaskResult, error
 
 // printTaskProgress writes progress hints to stderr so stdout carries only
 // result data (JSON purity). The format matches Formatter.PrintInfo.
-func printTaskProgress(msg string) {
-	fmt.Fprintf(os.Stderr, "[INFO] %s\n", msg)
+func printTaskProgress(msg string, contexts ...context.Context) {
+	fmt.Fprintf(diagnosticWriter(contexts...), "[INFO] %s\n", msg)
 }
 
 // taskPollInterval returns the progressive backoff polling interval
@@ -177,7 +176,7 @@ func pollCopyMoveTask(ctx context.Context, taskType, taskID string) (*TaskResult
 
 	for attempt := 1; attempt <= maxPolls; attempt++ {
 		interval := taskPollInterval(attempt)
-		printTaskProgress(fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, maxPolls, interval))
+		printTaskProgress(fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, maxPolls, interval), ctx)
 
 		select {
 		case <-ctx.Done():
@@ -267,19 +266,19 @@ func runNodeTransferWithAsyncPoll(ctx context.Context, mcpToolName string, toolA
 		if mcpToolName == "move_document" {
 			taskType = "move"
 		}
-		printTaskProgress(fmt.Sprintf("检测到异步任务 (taskId=%s)，自动轮询中...", taskID))
+		printTaskProgress(fmt.Sprintf("检测到异步任务 (taskId=%s)，自动轮询中...", taskID), ctx)
 		result, pollErr := pollCopyMoveTask(ctx, taskType, taskID)
 		if pollErr != nil {
 			return pollErr
 		}
 		switch result.Status {
 		case TaskStatusPartialFailed:
-			printTaskProgress(fmt.Sprintf("部分任务失败，可使用 dws drive task get --type %s --id %s 查看明细", taskType, taskID))
+			printTaskProgress(fmt.Sprintf("部分任务失败，可使用 dws drive task get --type %s --id %s 查看明细", taskType, taskID), ctx)
 		default:
 			if taskType == "move" {
-				printTaskProgress("移动完成")
+				printTaskProgress("移动完成", ctx)
 			} else {
-				printTaskProgress("复制完成")
+				printTaskProgress("复制完成", ctx)
 			}
 		}
 		if printErr := OutContext(ctx).PrintJSON(result); printErr != nil {

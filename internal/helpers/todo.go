@@ -1846,7 +1846,7 @@ func todoListAutoPage(cmd *cobra.Command, pageStr string, wantSize int) error {
 	if Caller(CommandContext(cmd)).DryRun() {
 		numPages := (wantSize + todoListPageSizeMax - 1) / todoListPageSizeMax
 		bold := color.New(color.FgYellow, color.Bold)
-		bold.Println("[DRY-RUN] 自动分页待办列表:")
+		bold.Fprintln(cmd.OutOrStdout(), "[DRY-RUN] 自动分页待办列表:")
 		Out(cmd).PrintKeyValue("Tool", toolName)
 		Out(cmd).PrintKeyValue("预计请求次数", fmt.Sprintf("%d (每页最多 %d 条)", numPages, todoListPageSizeMax))
 		return nil

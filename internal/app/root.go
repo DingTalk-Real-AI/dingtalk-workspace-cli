@@ -1016,6 +1016,10 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		rootCtx = context.Background()
 	}
 	serverMode := execctx.IsServerMode(rootCtx)
+	requestRoute := ""
+	if serverMode {
+		requestRoute, _ = rootCtx.Value(requestRouteKey{}).(string)
+	}
 	if _, ok := execctx.From(rootCtx); !ok && !declarationOnly {
 		rootCtx = execctx.With(rootCtx, &execctx.Context{Mode: execctx.ModeCLI, Argv: processArgvSnapshot(), Auth: execctx.AuthContext{AllowLocalFallback: true}, IO: execctx.IOStreams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}})
 	}
@@ -1339,13 +1343,15 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		// Schema / surface assembly: mount the reviewed tree only. Do not
 		// injectStaticServers or InitDeps — those mutate process globals and
 		// would clobber a live runtime's caller and plugin endpoints.
-		root.AddCommand(mountLegacyPublicCommands(runner, loadRuntimeExtensions)...)
+		root.AddCommand(mountLegacyPublicCommands(runner, loadRuntimeExtensions, requestRoute)...)
 	} else {
 		root.AddCommand(newLegacyPublicCommands(runner, patCaller, loadRuntimeExtensions)...)
 	}
 
 	// PAT authorization commands (open-source core)
-	pat.RegisterCommands(root, patCaller)
+	if requestRoute == "" {
+		pat.RegisterCommands(root, patCaller)
+	}
 
 	if !presentationOnly && !readonlyStatusInvocation && !serverMode && !serveProcess {
 		if fn := edition.Get().RegisterExtraCommands; fn != nil {

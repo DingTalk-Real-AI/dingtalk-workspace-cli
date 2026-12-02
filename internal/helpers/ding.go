@@ -402,7 +402,7 @@ func newDingCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dumpRawToolResponse("im", "send_ding_by_message", text)
+			dumpRawToolResponse("im", "send_ding_by_message", text, commandDiagnosticContext(cmd))
 			receipt, err := enrichDingConversionReceipt(text, mustGetFlag(cmd, "group"), mustGetFlag(cmd, "message-id"))
 			if err != nil {
 				return err

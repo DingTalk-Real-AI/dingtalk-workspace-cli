@@ -131,6 +131,8 @@ func (*productExampleCaller) Fields() string { return "" }
 func (*productExampleCaller) JQ() string     { return "" }
 
 func TestCrossPlatformCoverageProductCommandExamplesAreExecutableContracts(t *testing.T) {
+	// Example syntax coverage must never install a real host Agent.
+	t.Setenv("DWS_CONNECT_NO_INSTALL", "1")
 	// These examples use a synthetic caller, but real RunE paths can still read
 	// profile credentials. Isolate both config and secure storage so the test
 	// cannot read a developer's accounts or wait for an interactive Keychain.

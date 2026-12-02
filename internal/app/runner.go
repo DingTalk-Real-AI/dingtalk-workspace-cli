@@ -835,7 +835,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		// wukong's "Arguments: {...}" dry-run line; stderr keeps it out of the
 		// machine-readable channel.
 		if argsJSON, err := json.Marshal(invocation.Params); err == nil {
-			fmt.Fprintf(os.Stderr, "DRY-RUN Arguments: %s\n", argsJSON)
+			fmt.Fprintf(requestErrorWriter(ctx), "DRY-RUN Arguments: %s\n", argsJSON)
 		}
 		return executor.Result{
 			Invocation: invocation,
@@ -912,7 +912,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 			if IsPatRetrying(ctx) {
 				return executor.Result{}, patCheck
 			}
-			return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
+			return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), requestErrorWriter(ctx))
 		}
 		if result, retryErr, handled := r.retryAuthRefreshRequired(ctx, endpoint, invocation, authToken, err, nonRefreshableAuth); handled {
 			if retryErr != nil {
@@ -956,7 +956,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	}
 	callResult, err := runnerCallTool(tc.WithMaxRetries(0), callCtx, endpoint, invocation.Tool, wireParams)
 	if !execctx.IsServerMode(ctx) {
-		traceWhiteboardTransportResponse(invocation, callResult, err)
+		traceWhiteboardTransportResponse(invocation, callResult, err, ctx)
 	}
 	RecordNestedTiming(ctx, "mcp_call", time.Since(callStart))
 	// A sent credential request must not enter authentication replay paths.
@@ -991,7 +991,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 			}
 			scopeErr := extractPatScopeError(err)
 			runnerCaptureRuntimeFailure(invocation, err, err)
-			return runnerRetryWithPatAuthRetry(ctx, r, invocation, scopeErr, defaultConfigDir(), os.Stderr)
+			return runnerRetryWithPatAuthRetry(ctx, r, invocation, scopeErr, defaultConfigDir(), requestErrorWriter(ctx))
 		}
 		runnerCaptureRuntimeFailure(invocation, err, err)
 		return executor.Result{}, err
@@ -1007,7 +1007,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 				if IsPatRetrying(ctx) {
 					return executor.Result{}, patCheck // already retried once, don't loop
 				}
-				return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
+				return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), requestErrorWriter(ctx))
 			}
 			if result, retryErr, handled := r.retryAuthRefreshRequired(ctx, endpoint, invocation, authToken, editionErr, nonRefreshableAuth); handled {
 				if retryErr != nil {
@@ -1027,7 +1027,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		if IsPatRetrying(ctx) {
 			return executor.Result{}, patCheck // already retried once, don't loop
 		}
-		return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
+		return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), requestErrorWriter(ctx))
 	}
 
 	// Keep the two field-capability read contracts before generic isError handling
@@ -1038,7 +1038,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		logBusinessError(fl, serverFailureReason(readErr, "mcp_tool_error"), invocation, callResult.Content, diag)
 		runnerCaptureRuntimeFailure(invocation, readErr, readErr)
 		if isPatScopeError(readErr) && !hasRequestToken {
-			return runnerRetryWithPatAuthRetry(ctx, r, invocation, extractPatScopeError(readErr), defaultConfigDir(), os.Stderr)
+			return runnerRetryWithPatAuthRetry(ctx, r, invocation, extractPatScopeError(readErr), defaultConfigDir(), requestErrorWriter(ctx))
 		}
 		return executor.Result{}, readErr
 	}
@@ -1085,7 +1085,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 			}
 			scopeErr := extractPatScopeError(mcpErr)
 			runnerCaptureRuntimeFailure(invocation, mcpErr, mcpErr)
-			return runnerRetryWithPatAuthRetry(ctx, r, invocation, scopeErr, defaultConfigDir(), os.Stderr)
+			return runnerRetryWithPatAuthRetry(ctx, r, invocation, scopeErr, defaultConfigDir(), requestErrorWriter(ctx))
 		}
 		runnerCaptureRuntimeFailure(invocation, mcpErr, mcpErr)
 		return executor.Result{}, mcpErr
@@ -1194,7 +1194,7 @@ func (r *runtimeRunner) executeStdioInvocationAtEndpoint(
 	invocation.Params = normalizedParams
 
 	callResult, err := runnerStdioCallTool(client, callCtx, invocation.Tool, invocation.Params)
-	traceWhiteboardTransportResponse(invocation, callResult, err)
+	traceWhiteboardTransportResponse(invocation, callResult, err, ctx)
 	if err != nil {
 		return executor.Result{}, apperrors.NewAPI(
 			fmt.Sprintf("stdio call failed: %v", err),

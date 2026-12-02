@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -186,7 +185,7 @@ func runDriveListLatest(cmd *cobra.Command, baseArgs map[string]any, rootFolder 
 		}
 		pageToken = next
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "[drive-list] latest 扫描中: 已扫 %d 条，命中 %d/%d\n", scanned, len(collected), latest)
+			fmt.Fprintf(cmd.ErrOrStderr(), "[drive-list] latest 扫描中: 已扫 %d 条，命中 %d/%d\n", scanned, len(collected), latest)
 		}
 	}
 	if len(collected) < latest {
@@ -194,7 +193,7 @@ func runDriveListLatest(cmd *cobra.Command, baseArgs map[string]any, rootFolder 
 		if pattern != "" {
 			hint = fmt.Sprintf("dws drive list --folder <子目录ID> --pattern %q --latest %d", pattern, latest)
 		}
-		fmt.Fprintf(os.Stderr, "[drive-list] 已扫描 %d 条，找到 %d/%d 条；建议缩小范围：%s\n", scanned, len(collected), latest, hint)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[drive-list] 已扫描 %d 条，找到 %d/%d 条；建议缩小范围：%s\n", scanned, len(collected), latest, hint)
 	}
 	return Out(cmd).PrintJSON(map[string]any{"items": collected})
 }

@@ -3,7 +3,6 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -86,7 +85,7 @@ func proxySubCmd(use, targetProduct, targetPath string, flagRenames map[string]s
 				return fmt.Errorf("proxy target not found: dws %s %s", targetProduct, targetPath)
 			}
 
-			fmt.Fprintf(os.Stderr, "→ redirecting to: %s\n", targetCmd.CommandPath())
+			fmt.Fprintf(cmd.ErrOrStderr(), "→ redirecting to: %s\n", targetCmd.CommandPath())
 
 			// flag 重命名（仅在有映射时分配新 slice）
 			finalArgs := args

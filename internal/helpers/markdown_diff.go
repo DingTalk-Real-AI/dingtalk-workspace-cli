@@ -295,7 +295,7 @@ func newMarkdownDiffCmd() *cobra.Command {
 			// 输出格式读全局 --format（默认 json），json 时输出结构化结果，其余输出文本摘要
 			isJSON := Caller(CommandContext(cmd)).Format() == "json"
 			// 进度属带外诊断信息，统一写入 stderr，保证 stdout 在两种模式下都是纯净输出
-			progress := func(msg string) { fmt.Fprintln(os.Stderr, msg) }
+			progress := func(msg string) { fmt.Fprintln(cmd.ErrOrStderr(), msg) }
 
 			// 下载左侧内容
 			progress("[1/3] 获取左侧内容...")

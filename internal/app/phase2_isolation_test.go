@@ -126,7 +126,7 @@ func TestPhase2SEC02AndSharedPool(t *testing.T) {
 	runtime.transport = server.Client().Transport.(*http.Transport).Clone()
 	defer runtime.Close(context.Background())
 	before := os.Environ()
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 100; i++ {
 		trace := fmt.Sprintf("request-%02d", i)
 		ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
 			if info.Reused {
@@ -141,10 +141,10 @@ func TestPhase2SEC02AndSharedPool(t *testing.T) {
 	if !reflect.DeepEqual(before, os.Environ()) {
 		t.Fatal("process environment modified")
 	}
-	if requests.Load() != 12 || honeypot.Load() != 0 || mismatch.Load() != 0 || float64(reused.Load())/12 <= .8 {
+	if requests.Load() != 100 || honeypot.Load() != 0 || mismatch.Load() != 0 || float64(reused.Load())/100 < .9 {
 		t.Fatalf("requests=%d reused=%d honeypot=%d mismatch=%d", requests.Load(), reused.Load(), honeypot.Load(), mismatch.Load())
 	}
-	t.Logf("SEC-02 honeypot=%d env changes=0; pool reused=%d/12; token/header mismatches=%d", honeypot.Load(), reused.Load(), mismatch.Load())
+	t.Logf("SEC-02 honeypot=%d env changes=0; pool reused=%d/100; token/header mismatches=%d", honeypot.Load(), reused.Load(), mismatch.Load())
 }
 
 func TestPhase2SEC04RequestFiles(t *testing.T) {

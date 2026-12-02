@@ -218,7 +218,7 @@ func callMCPToolReturnTextOnServer(ctx context.Context, serverID, toolName strin
 	serverID = resolvedServerID
 	args = withDocEditExtraInfo(serverID, toolName, args)
 	result, err := Caller(ctx).CallTool(ctx, serverID, toolName, args)
-	text, err := parseMCPToolTextResult(serverID, toolName, result, err)
+	text, err := parseMCPToolTextResult(serverID, toolName, result, err, ctx)
 	if err == nil {
 		err = validateDocBlockSequenceReceipt(toolName, args, text)
 	}
@@ -310,7 +310,7 @@ func callMCPReadToolReturnTextOnServer(ctx context.Context, serverID, toolName s
 		}
 	}
 	result, err := readCaller.CallReadTool(ctx, serverID, toolName, args)
-	return parseMCPToolTextResult(serverID, toolName, result, err)
+	return parseMCPToolTextResult(serverID, toolName, result, err, ctx)
 }
 
 // IsReadToolName is the fail-closed naming contract for the dry-run read
@@ -332,7 +332,7 @@ func IsReadToolName(toolName string) bool {
 	return false
 }
 
-func parseMCPToolTextResult(serverID, toolName string, result *edition.ToolResult, err error) (string, error) {
+func parseMCPToolTextResult(serverID, toolName string, result *edition.ToolResult, err error, contexts ...context.Context) (string, error) {
 	if err != nil {
 		if patErr := reclassifyPATFromError(err); patErr != nil {
 			return "", patErr
@@ -349,7 +349,7 @@ func parseMCPToolTextResult(serverID, toolName string, result *edition.ToolResul
 	}
 	for _, c := range result.Content {
 		if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
-			dumpRawToolResponse(serverID, toolName, c.Text)
+			dumpRawToolResponse(serverID, toolName, c.Text, contexts...)
 			var errBody map[string]any
 			if json.Unmarshal([]byte(c.Text), &errBody) == nil {
 				if _, ok := getDWSGatewayErrorCode(errBody); ok {
@@ -553,7 +553,7 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 			})
 		}
 		bold := color.New(color.FgYellow, color.Bold)
-		bold.Fprintln(OutContext(ctx).errW, "[DRY-RUN] Preview only, not executed:")
+		bold.Fprintln(OutContext(ctx).w, "[DRY-RUN] Preview only, not executed:")
 		OutContext(ctx).PrintKeyValue("Tool", toolName)
 		if args != nil {
 			argsJSON, _ := json.MarshalIndent(args, "  ", "  ")
@@ -595,7 +595,7 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 
 	for _, c := range result.Content {
 		if c.Type == "text" {
-			dumpRawToolResponse(serverID, toolName, c.Text)
+			dumpRawToolResponse(serverID, toolName, c.Text, ctx)
 			// 尝试将返回文本解析为 JSON，进行错误分类
 			var errBody map[string]any
 			if json.Unmarshal([]byte(c.Text), &errBody) == nil {
@@ -714,11 +714,11 @@ func renderLegacyMCPText(ctx context.Context, toolName, text string, unescapeHTM
 // dumpRawToolResponse emits one opt-in lower-layer record for live projection
 // audits. Responses may contain business data, so normal CLI runs never emit
 // this line; an auditor must explicitly set DWS_DUMP_RAW.
-func dumpRawToolResponse(serverID, toolName, text string) {
-	if strings.TrimSpace(os.Getenv("DWS_DUMP_RAW")) == "" {
+func dumpRawToolResponse(serverID, toolName, text string, contexts ...context.Context) {
+	if strings.TrimSpace(rawDumpSetting(contexts...)) == "" {
 		return
 	}
-	fmt.Fprintln(os.Stderr, formatRawDumpLine(serverID, toolName, text))
+	fmt.Fprintln(diagnosticWriter(contexts...), formatRawDumpLine(serverID, toolName, text))
 }
 
 func formatRawDumpLine(serverID, toolName, text string) string {
@@ -1219,4 +1219,9 @@ func RegisterCamelCaseAliases(cmd *cobra.Command) {
 	for _, child := range cmd.Commands() {
 		RegisterCamelCaseAliases(child)
 	}
+}
+
+func rawDumpSetting(contexts ...context.Context) string {
+	value, _ := execctx.LookupEnv(diagnosticContext(contexts...), "DWS_DUMP_RAW")
+	return value
 }

@@ -53,8 +53,12 @@ var resolveProfileMetadata = authpkg.ResolveProfileMetadataReadOnly
 // mutating process-global MCP deps or dynamic server endpoints. Used by the
 // Schema source root (declaration-only) path so assembly cannot clobber a live
 // runtime's InitDeps caller or plugin endpoints.
-func mountLegacyPublicCommands(runner executor.Runner, loadUserShortcuts bool) []*cobra.Command {
-	commands := helpers.NewPublicCommands(runner)
+func mountLegacyPublicCommands(runner executor.Runner, loadUserShortcuts bool, routes ...string) []*cobra.Command {
+	route := ""
+	if len(routes) > 0 {
+		route = routes[0]
+	}
+	commands := helpers.NewPublicCommandsForRoute(runner, route)
 	// Load user-defined shortcuts (~/.dws/shortcuts/*.yaml) BEFORE compiling the
 	// command tree, so distilled high-frequency operations mount alongside the
 	// built-ins. Conflicts with built-ins are skipped inside Load.
@@ -69,7 +73,7 @@ func mountLegacyPublicCommands(runner executor.Runner, loadUserShortcuts bool) [
 	// subcommands.
 	if loadUserShortcuts {
 		commands = append(commands, builtin.Commands()...)
-	} else {
+	} else if route == "" {
 		commands = append(commands, builtin.BaseCommands()...)
 	}
 	merged := mergeTopLevelCommands(commands)

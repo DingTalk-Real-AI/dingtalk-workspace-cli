@@ -66,8 +66,33 @@ func RegisterPublicNamed(name string, factory Factory) {
 	publicFactories = append(publicFactories, registeredFactory{name: name, factory: factory})
 }
 
+// PublicCommandNames snapshots the immutable distribution registry at startup.
+func PublicCommandNames() []string {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	out := make([]string, 0, len(publicFactories))
+	for _, f := range publicFactories {
+		out = append(out, f.name)
+	}
+	return out
+}
+
 func NewPublicCommands(runner executor.Runner) []*cobra.Command {
-	commands := buildCommands(publicFactories, runner)
+	return NewPublicCommandsForRoute(runner, "")
+}
+
+// NewPublicCommandsForRoute constructs fresh request-owned commands. An empty
+// route preserves the complete CLI tree; no command/flag object is pooled.
+func NewPublicCommandsForRoute(runner executor.Runner, route string) []*cobra.Command {
+	registryMu.Lock()
+	factories := make([]registeredFactory, 0, len(publicFactories))
+	for _, f := range publicFactories {
+		if route == "" || f.name == route {
+			factories = append(factories, f)
+		}
+	}
+	registryMu.Unlock()
+	commands := buildCommands(factories, runner)
 	for _, cmd := range commands {
 		bindCommandInvocation(cmd)
 	}

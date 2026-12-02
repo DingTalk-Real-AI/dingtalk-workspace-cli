@@ -335,7 +335,7 @@ bfs:
 			if display == "" {
 				display = "<root>"
 			}
-			fmt.Fprintf(os.Stderr, "[drive-list] depth=%d folder=%s done\n", folder.depth, display)
+			fmt.Fprintf(cmd.ErrOrStderr(), "[drive-list] depth=%d folder=%s done\n", folder.depth, display)
 		}
 	}
 
@@ -623,7 +623,7 @@ func printDriveDepthDryRun(ctx context.Context, route driveDepthRoute, baseArgs 
 		})
 	}
 	bold := color.New(color.FgYellow, color.Bold)
-	bold.Println("[DRY-RUN] Preview only, not executed:")
+	bold.Fprintln(OutContext(ctx).w, "[DRY-RUN] Preview only, not executed:")
 	OutContext(ctx).PrintKeyValue("Tool", route.toolName)
 	argsJSON, _ := json.MarshalIndent(baseArgs, "  ", "  ")
 	OutContext(ctx).PrintKeyValue("baseArgs", "\n  "+string(argsJSON))

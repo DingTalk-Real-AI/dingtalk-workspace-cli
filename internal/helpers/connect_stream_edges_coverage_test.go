@@ -50,6 +50,8 @@ func TestCrossPlatformCoverageConnectStreamFinalStatementEdges(t *testing.T) {
 
 func TestCrossPlatformCoverageResolveExecAgentInstallAndForwarderErrors(t *testing.T) {
 	clearChannelEnv(t)
+	// This case installs only its own temporary cp/sh fixtures.
+	t.Setenv("DWS_CONNECT_NO_INSTALL", "")
 	binDir := t.TempDir()
 	originalPath := os.Getenv("PATH")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+originalPath)

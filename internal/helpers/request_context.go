@@ -53,7 +53,7 @@ func CommandContext(cmd *cobra.Command) context.Context {
 	ec.CommandPath = canonical
 	if ec.Mode != execctx.ModeServer {
 		f := Out(cmd)
-		ec.IO = execctx.IOStreams{In: cmd.InOrStdin(), Out: f.w, Err: f.errW}
+		ec.IO = execctx.IOStreams{In: cmd.InOrStdin(), Out: f.w, Err: cmd.ErrOrStderr()}
 	}
 	ec.Yes = corecmd.BoolFlag(cmd, "yes")
 	ctx = execctx.With(ctx, &ec)
@@ -195,10 +195,28 @@ func bindCommandInvocation(cmd *cobra.Command) {
 		}
 		if ec.Mode != execctx.ModeServer {
 			formatter := Out(current)
-			ec.IO = execctx.IOStreams{In: current.InOrStdin(), Out: formatter.w, Err: formatter.errW}
+			ec.IO = execctx.IOStreams{In: current.InOrStdin(), Out: formatter.w, Err: current.ErrOrStderr()}
 		}
 		ec.Yes = corecmd.BoolFlag(current, "yes")
 		current.SetContext(execctx.With(ctx, &ec))
 		return inner(current, args)
 	}
+}
+
+func diagnosticContext(contexts ...context.Context) context.Context {
+	if len(contexts) > 0 && contexts[0] != nil {
+		return contexts[0]
+	}
+	return context.Background()
+}
+func diagnosticWriter(contexts ...context.Context) io.Writer {
+	return execctx.ErrorWriter(diagnosticContext(contexts...))
+}
+
+func commandDiagnosticContext(cmd *cobra.Command) context.Context {
+	ctx := CommandContext(cmd)
+	ec, _ := execctx.From(ctx)
+	copy := *ec
+	copy.IO.Err = cmd.ErrOrStderr()
+	return execctx.With(ctx, &copy)
 }

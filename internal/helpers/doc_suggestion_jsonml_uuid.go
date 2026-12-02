@@ -1,8 +1,8 @@
 package helpers
 
 import (
+	"context"
 	"fmt"
-	"os"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/google/uuid"
@@ -24,10 +24,10 @@ func prepareSuggestionNodeUUIDs(cmd *cobra.Command, node []any, repair bool) err
 		// checking descendants, even when the supplied root UUID differs.
 		targetUUID, _ = cmd.Flags().GetString("block-id")
 	}
-	return prepareInputNodeUUIDs(node, repair, targetUUID)
+	return prepareInputNodeUUIDs(node, repair, targetUUID, commandDiagnosticContext(cmd))
 }
 
-func prepareInputNodeUUIDs(node []any, repair bool, targetUUID string) error {
+func prepareInputNodeUUIDs(node []any, repair bool, targetUUID string, contexts ...context.Context) error {
 	seen := make(map[string]struct{})
 	if targetUUID != "" {
 		seen[targetUUID] = struct{}{}
@@ -78,7 +78,7 @@ func prepareInputNodeUUIDs(node []any, repair bool, targetUUID string) error {
 		return err
 	}
 	if repaired > 0 {
-		fmt.Fprintf(os.Stderr, "[WARN] 建议模式已为 %d 个重复节点重新生成 UUID，保留首次出现和 UPDATE 目标节点身份；与文档中既有 UUID 的冲突仍由服务端校验。\n", repaired)
+		fmt.Fprintf(diagnosticWriter(contexts...), "[WARN] 建议模式已为 %d 个重复节点重新生成 UUID，保留首次出现和 UPDATE 目标节点身份；与文档中既有 UUID 的冲突仍由服务端校验。\n", repaired)
 	}
 	return nil
 }

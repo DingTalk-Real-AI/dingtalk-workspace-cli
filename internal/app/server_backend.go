@@ -79,6 +79,7 @@ func NewServerBackend(runtime *ServerRuntime, maxOutput int) (server.Backend, er
 	ctx := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer})
 	root := newRootCommandWithMode(ctx, runtime.engine, false, true, false)
 	index := admissionTree(root)
+	runtime.routeIndex.CompareAndSwap(nil, index)
 	resolved, err := cli.ResolveSchemaBuild(NewSchemaSourceRootCommand())
 	if err != nil {
 		return server.Backend{}, err

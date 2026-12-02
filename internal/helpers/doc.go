@@ -1409,7 +1409,7 @@ func newDocCommand() *cobra.Command {
 				toolArgs["keyword"] = v
 			}
 			if (cmd.Flags().Changed("query") || cmd.Flags().Changed("keyword")) && len(toolArgs) == 0 {
-				fmt.Fprintf(os.Stderr, "hint: --query 值为空已忽略，将返回最近访问的文档\n")
+				fmt.Fprintf(cmd.ErrOrStderr(), "hint: --query 值为空已忽略，将返回最近访问的文档\n")
 			}
 			if v, _ := cmd.Flags().GetStringSlice("extensions"); len(v) > 0 {
 				toolArgs["extensions"] = v

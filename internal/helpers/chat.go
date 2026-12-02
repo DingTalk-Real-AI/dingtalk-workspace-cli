@@ -4343,14 +4343,14 @@ func newChatCommand() *cobra.Command {
 					return fmt.Errorf("cannot resolve --user %q to openDingTalkId: %w; pass --open-dingtalk-id instead", userID, err)
 				} else {
 					if commandBoolFlag(cmd, "debug") || commandBoolFlag(cmd, "verbose") {
-						fmt.Fprintf(os.Stderr, "[debug] resolved userID=%q to openDingTalkId=%q\n", userID, resolved)
+						fmt.Fprintf(cmd.ErrOrStderr(), "[debug] resolved userID=%q to openDingTalkId=%q\n", userID, resolved)
 					}
 					openDingTalkID = resolved
 					userID = ""
 				}
 			}
 			if commandBoolFlag(cmd, "debug") || commandBoolFlag(cmd, "verbose") {
-				fmt.Fprintf(os.Stderr, "[debug] message send after normalization: groupID=%q userID=%q openDingTalkID=%q\n", groupID, userID, openDingTalkID)
+				fmt.Fprintf(cmd.ErrOrStderr(), "[debug] message send after normalization: groupID=%q userID=%q openDingTalkID=%q\n", groupID, userID, openDingTalkID)
 			}
 
 			mediaId, _ := cmd.Flags().GetString("media-id")

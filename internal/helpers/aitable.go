@@ -7,7 +7,6 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"math"
-	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -492,7 +491,7 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 		return recordQueryIncompleteError(result, pageLimit)
 	}
 
-	fmt.Fprintf(os.Stderr, "[pagination] complete: %d pages, %d fetched records\n", result.Pages, len(result.Records))
+	fmt.Fprintf(diagnosticWriter(ctx), "[pagination] complete: %d pages, %d fetched records\n", result.Pages, len(result.Records))
 	mergedData := map[string]any{
 		"records":      result.Records,
 		"fetchedCount": len(result.Records),
@@ -1073,7 +1072,7 @@ var viewConfigKeyToAttrSubcmd = map[string]string{
 // normalizeViewConfigBlock 校验 config map 中的 key 合法性并对 filter/sort/group
 // 做服务端要求的数组格式自动修正。本函数原地修改 cfgMap，并在遇到非法格式时返回 error。
 // 同时把 "可能不被支持" 的 unknown key 提示打到 stderr（不阻断）。
-func normalizeViewConfigBlock(cfgMap map[string]any) error {
+func normalizeViewConfigBlock(cfgMap map[string]any, contexts ...context.Context) error {
 	var unknownKeys []string
 	var routedKeys []string // unknownKeys 中"应使用独立子命令"的子集
 	for k := range cfgMap {
@@ -1085,9 +1084,9 @@ func normalizeViewConfigBlock(cfgMap map[string]any) error {
 		}
 	}
 	if len(routedKeys) > 0 {
-		fmt.Fprintf(os.Stderr, "⚠️  以下 key 不能通过 view update --config 修改（服务端走独立工具），请改用对应子命令：\n")
+		fmt.Fprintf(diagnosticWriter(contexts...), "⚠️  以下 key 不能通过 view update --config 修改（服务端走独立工具），请改用对应子命令：\n")
 		for _, k := range routedKeys {
-			fmt.Fprintf(os.Stderr, "   - %s → %s\n", k, viewConfigKeyToAttrSubcmd[k])
+			fmt.Fprintf(diagnosticWriter(contexts...), "   - %s → %s\n", k, viewConfigKeyToAttrSubcmd[k])
 		}
 	}
 	// 仍保留泛化 warning，覆盖既不在白名单也不在 routed 表里的真·未知 key
@@ -1098,8 +1097,8 @@ func normalizeViewConfigBlock(cfgMap map[string]any) error {
 		}
 	}
 	if len(trulyUnknown) > 0 {
-		fmt.Fprintf(os.Stderr, "⚠️  warning: config 中包含可能不被支持的 key: %v，服务端可能会静默忽略这些配置\n", trulyUnknown)
-		fmt.Fprintf(os.Stderr, "   当前 view config 支持的 key: visibleFieldIds, filter, sort, group, fieldWidths(仅Grid视图), aggregate(仅Grid视图), kanbanCard(仅Kanban视图), ganttTimebar(仅Gantt视图), galleryCard(仅Gallery视图)\n")
+		fmt.Fprintf(diagnosticWriter(contexts...), "⚠️  warning: config 中包含可能不被支持的 key: %v，服务端可能会静默忽略这些配置\n", trulyUnknown)
+		fmt.Fprintf(diagnosticWriter(contexts...), "   当前 view config 支持的 key: visibleFieldIds, filter, sort, group, fieldWidths(仅Grid视图), aggregate(仅Grid视图), kanbanCard(仅Kanban视图), ganttTimebar(仅Gantt视图), galleryCard(仅Gallery视图)\n")
 	}
 	if filterVal, hasFilter := cfgMap["filter"]; hasFilter && filterVal != nil {
 		switch filterVal.(type) {
@@ -1158,7 +1157,7 @@ func validateViewConfigFilter(filterVal any) error {
 // normalizeAndValidateViewConfig 在 create/update --config 写入前补齐与
 // view update filter 相同的字段类型校验和实体名称解析。
 func normalizeAndValidateViewConfig(ctx context.Context, baseID, tableID string, cfgMap map[string]any) error {
-	if err := normalizeViewConfigBlock(cfgMap); err != nil {
+	if err := normalizeViewConfigBlock(cfgMap, ctx); err != nil {
 		return err
 	}
 	filterValue, hasFilter := cfgMap["filter"]
@@ -1470,7 +1469,7 @@ func callAitableReadWithRetry[T any](ctx context.Context, toolName string, call 
 		}
 		if attempt > 0 {
 			backoff := time.Duration(1<<(attempt-1)) * time.Second
-			fmt.Fprintf(os.Stderr, "[aitable retry %d/%d] %s after %v...\n", attempt, aitableMaxRetries, toolName, backoff)
+			fmt.Fprintf(diagnosticWriter(ctx), "[aitable retry %d/%d] %s after %v...\n", attempt, aitableMaxRetries, toolName, backoff)
 			select {
 			case <-ctx.Done():
 				return zero, ctx.Err()
@@ -1740,7 +1739,7 @@ func collectBoolFlag(cmd *cobra.Command, flagName, jsonKey string, out map[strin
 // mergeUpdateBlock 把 --json 解析的 baseObj 与 typed flag 收集的 typedFields 合并。
 // typedFields 优先（覆盖 baseObj 同 key），冲突时在 stderr 给出提示便于用户排查。
 // 当 jsonStr 为空时仅返回 typedFields；当 typedFields 为空时仅返回 jsonStr 解析结果。
-func mergeUpdateBlock(jsonStr string, typedFields map[string]any) (map[string]any, error) {
+func mergeUpdateBlock(jsonStr string, typedFields map[string]any, contexts ...context.Context) (map[string]any, error) {
 	out := map[string]any{}
 	if jsonStr != "" {
 		m, err := parseAitableJSONObjectFlag("json", jsonStr, false)
@@ -1753,7 +1752,7 @@ func mergeUpdateBlock(jsonStr string, typedFields map[string]any) (map[string]an
 	}
 	for k, v := range typedFields {
 		if _, exists := out[k]; exists {
-			fmt.Fprintf(os.Stderr, "⚠️  --json 与 typed flag 同时设置了 %q，使用 typed flag 的值\n", k)
+			fmt.Fprintf(diagnosticWriter(contexts...), "⚠️  --json 与 typed flag 同时设置了 %q，使用 typed flag 的值\n", k)
 		}
 		out[k] = v
 	}
@@ -1936,7 +1935,7 @@ func runAitableViewUpdateArray(cmd *cobra.Command, blockKey string) error {
 		return fmt.Errorf("--json 解析失败: %v", err)
 	}
 	cfgMap := map[string]any{blockKey: parsed}
-	if err := normalizeViewConfigBlock(cfgMap); err != nil {
+	if err := normalizeViewConfigBlock(cfgMap, commandDiagnosticContext(cmd)); err != nil {
 		return err
 	}
 	return callUpdateViewWithBlock(CommandContext(cmd), baseID, tableID, viewID, blockKey, cfgMap[blockKey], nil)
@@ -5535,7 +5534,7 @@ typed flag 与 --json 同时存在时，typed flag 优先。--no-cover 与 --cov
 			collectStringFlag(cmd, "cover-mode", "coverMode", typed)
 			collectBoolFlag(cmd, "display-field-name", "displayFieldName", typed)
 			jsonStr, _ := cmd.Flags().GetString("json")
-			block, err := mergeUpdateBlock(jsonStr, typed)
+			block, err := mergeUpdateBlock(jsonStr, typed, commandDiagnosticContext(cmd))
 			if err != nil {
 				return err
 			}
@@ -5598,7 +5597,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 				typed["colorConfigs"] = arr
 			}
 			jsonStr, _ := cmd.Flags().GetString("json")
-			block, err := mergeUpdateBlock(jsonStr, typed)
+			block, err := mergeUpdateBlock(jsonStr, typed, commandDiagnosticContext(cmd))
 			if err != nil {
 				return err
 			}
@@ -5667,7 +5666,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 				}
 			}
 			jsonStr, _ := cmd.Flags().GetString("json")
-			block, err := mergeUpdateBlock(jsonStr, typed)
+			block, err := mergeUpdateBlock(jsonStr, typed, commandDiagnosticContext(cmd))
 			if err != nil {
 				return err
 			}
@@ -5720,7 +5719,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 				typed[fldID] = width
 			}
 			jsonStr, _ := cmd.Flags().GetString("json")
-			block, err := mergeUpdateBlock(jsonStr, typed)
+			block, err := mergeUpdateBlock(jsonStr, typed, commandDiagnosticContext(cmd))
 			if err != nil {
 				return err
 			}
@@ -5776,7 +5775,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 				// --json 优先（与其他 update 子命令"typed 优先"相反，因为 visible-fields
 				// 不存在 key-level 合并；只能整组替换）。若同时设置则提示。
 				if len(fieldIDs) > 0 {
-					fmt.Fprintf(os.Stderr, "⚠️  --json 与 --field-ids 同时设置，使用 --json 的值\n")
+					fmt.Fprintf(cmd.ErrOrStderr(), "⚠️  --json 与 --field-ids 同时设置，使用 --json 的值\n")
 				}
 				fieldIDs = nil
 				for _, e := range arr {

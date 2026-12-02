@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"testing"
 )
@@ -41,3 +42,20 @@ func BenchmarkExecuteDryRun(b *testing.B) {
 type emptyBenchmarkInput struct{}
 
 func (*emptyBenchmarkInput) Read([]byte) (int, error) { return 0, io.EOF }
+
+// BenchmarkServerRoutedTree measures a fresh isolated raw-service tree. The
+// complete declaration benchmark above remains the CLI/Schema contract baseline.
+func BenchmarkServerRoutedTree(b *testing.B) {
+	runtime := NewServerRuntime()
+	defer runtime.Close(context.Background())
+	ctx := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer})
+	ctx = context.WithValue(ctx, requestRouteKey{}, "todo")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		root := newRootCommandWithMode(ctx, runtime.engine, false, true, false)
+		if root == nil {
+			b.Fatal("nil routed root")
+		}
+	}
+}

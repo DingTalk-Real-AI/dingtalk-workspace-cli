@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -30,6 +31,8 @@ type ServerRuntime struct {
 	network         *netpolicy.Policy
 	trustedDomains  []string
 	visibleProducts map[string]bool
+	requestProducts map[string]bool
+	routeIndex      atomic.Pointer[admissionNode]
 	allowHTTP       bool
 	initErr         error
 	engine          *pipeline.Engine
@@ -44,8 +47,12 @@ func NewServerRuntime() *ServerRuntime {
 	registerSchemaRuntimeDelivery()
 	injectStaticServers()
 	ensureCorpIDRuntimeDefault()
+	products := map[string]bool{}
+	for _, name := range helpers.PublicCommandNames() {
+		products[name] = true
+	}
 	network, err := netpolicy.Resolve(netpolicy.Settings{}, netpolicy.Overrides{}, netpolicy.SnapshotEnvironment())
-	return &ServerRuntime{visibleProducts: resolveVisibleProducts(), network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
+	return &ServerRuntime{requestProducts: products, visibleProducts: resolveVisibleProducts(), network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
 		MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: time.Second,
 	}}
@@ -233,6 +240,7 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		ctx = context.WithValue(ctx, requestCallerKey{}, req.Caller)
 	}
 	ctx, _ = output.WithResultStore(ctx)
+	ctx = context.WithValue(ctx, requestRouteKey{}, r.requestRoute(ec.Argv))
 	root := newRootCommandWithMode(ctx, r.engine, false, true, false)
 	for _, command := range root.Commands() {
 		if !command.Hidden && !staticCommands[command.Name()] && !r.visibleProducts[command.Name()] {
@@ -436,4 +444,52 @@ func ctxOrBackground(ctx context.Context) context.Context {
 		return context.Background()
 	}
 	return ctx
+}
+
+func requestContext(contexts ...context.Context) context.Context {
+	if len(contexts) > 0 && contexts[0] != nil {
+		return contexts[0]
+	}
+	return context.Background()
+}
+func requestErrorWriter(contexts ...context.Context) io.Writer {
+	return execctx.ErrorWriter(requestContext(contexts...))
+}
+
+// The complete CLI/Schema/help/shortcut trees remain unchanged. Only explicit
+// raw helper routes use a fresh service subtree. Uncertain syntax falls back.
+type requestRouteKey struct{}
+
+func (r *ServerRuntime) requestRoute(args []string) string {
+	if len(args) < 2 || !r.requestProducts[args[0]] {
+		return ""
+	}
+	for _, arg := range args {
+		if arg == "help" || arg == "--" || arg == "-h" || strings.HasPrefix(arg, "--help") || strings.HasPrefix(arg, "--version") || strings.HasPrefix(arg, "+") {
+			return ""
+		}
+	}
+	// Proxies can delegate across products; unknown/group targets preserve
+	// complete-tree help/recovery. The index contains no mutable Cobra objects.
+	if args[0] == "wiki" {
+		return ""
+	}
+	index := r.routeIndex.Load()
+	if index == nil {
+		return ""
+	}
+	target, _, _ := index.resolve(args)
+	if len(target.children) != 0 || len(strings.Fields(target.path)) < 3 {
+		return ""
+	}
+	return args[0]
+}
+
+// CloseIdleConnections releases process-owned idle HTTP resources. Active
+// requests remain untouched; callers use it only at explicit runtime quiescence.
+func (r *ServerRuntime) CloseIdleConnections() {
+	if r.network != nil {
+		r.network.CloseIdleConnections()
+	}
+	r.transport.CloseIdleConnections()
 }

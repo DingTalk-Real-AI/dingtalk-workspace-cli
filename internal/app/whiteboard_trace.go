@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"time"
 
@@ -12,8 +14,8 @@ import (
 
 // Explicit diagnostic opt-in. Never include auth headers, token configuration,
 // or endpoints. Files contain complete board responses and are owner-only.
-func traceWhiteboardResponse(inv executor.Invocation, stage string, response any, raw json.RawMessage, callErr error) {
-	dir := os.Getenv("DWS_WHITEBOARD_TRACE_DIR")
+func traceWhiteboardResponse(inv executor.Invocation, stage string, response any, raw json.RawMessage, callErr error, contexts ...context.Context) {
+	dir, _ := execctx.LookupEnv(requestContext(contexts...), "DWS_WHITEBOARD_TRACE_DIR")
 	if dir == "" || inv.CanonicalProduct != "whiteboard" {
 		return
 	}
@@ -35,7 +37,7 @@ func traceWhiteboardResponse(inv executor.Invocation, stage string, response any
 	if err := writeWhiteboardTrace(dir, record); err != nil {
 		// A diagnostic write failure must not turn a completed remote mutation
 		// into an apparent API failure that callers might retry.
-		fmt.Fprintf(os.Stderr, "whiteboard trace recording failed: %v\n", err)
+		fmt.Fprintf(requestErrorWriter(contexts...), "whiteboard trace recording failed: %v\n", err)
 	}
 }
 
@@ -54,9 +56,9 @@ func writeWhiteboardTrace(dir string, record any) error {
 	return closeErr
 }
 
-func traceWhiteboardTransportResponse(inv executor.Invocation, result transport.ToolCallResult, err error) {
+func traceWhiteboardTransportResponse(inv executor.Invocation, result transport.ToolCallResult, err error, contexts ...context.Context) {
 	traceWhiteboardResponse(inv, "transport_before_business_validation", map[string]any{
 		"content": result.Content, "blocks": result.Blocks,
 		"structuredContent": result.StructuredContent, "isError": result.IsError,
-	}, result.RawResult, err)
+	}, result.RawResult, err, contexts...)
 }

@@ -1771,11 +1771,11 @@ internetMessageId 来源：message send / draft send / message reply / message r
 				return fmt.Errorf("--ids 单次最多支持 20 个邮件 ID，当前: %d", len(ids))
 			}
 			if Caller(CommandContext(cmd)).DryRun() {
-				fmt.Printf("[DRY-RUN] Preview only, not executed:\n")
-				fmt.Printf("Operation:    batch-get (loop get_email_by_message_id x%d)\n", len(ids))
-				fmt.Printf("Arguments:\n")
-				fmt.Printf("  email:      %s\n", email)
-				fmt.Printf("  ids:        %v\n", ids)
+				fmt.Fprintf(cmd.OutOrStdout(), "[DRY-RUN] Preview only, not executed:\n")
+				fmt.Fprintf(cmd.OutOrStdout(), "Operation:    batch-get (loop get_email_by_message_id x%d)\n", len(ids))
+				fmt.Fprintf(cmd.OutOrStdout(), "Arguments:\n")
+				fmt.Fprintf(cmd.OutOrStdout(), "  email:      %s\n", email)
+				fmt.Fprintf(cmd.OutOrStdout(), "  ids:        %v\n", ids)
 				return nil
 			}
 			items := make([]map[string]any, 0, len(ids))

@@ -31,7 +31,7 @@ func (a *toolCallerAdapter) CallWhiteboardTemplatePreview(ctx context.Context, t
 	}
 	inv := executor.NewHelperInvocation("overlay.whiteboard."+tool, whiteboard.ServerID, tool, params)
 	result, err := runner.RunWhiteboardTemplatePreview(ctx, inv)
-	traceWhiteboardResponse(inv, "template_preflight_before_conversion", result.Response, nil, err)
+	traceWhiteboardResponse(inv, "template_preflight_before_conversion", result.Response, nil, err, ctx)
 	if err != nil {
 		return nil, err
 	}

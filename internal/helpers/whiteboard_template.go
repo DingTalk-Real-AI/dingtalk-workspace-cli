@@ -682,7 +682,7 @@ func callWhiteboardTemplatePreview(cmd *cobra.Command, tool string, args map[str
 		return nil, fmt.Errorf("当前运行时不支持白板模板服务端预检；请升级 CLI，不会执行实际写入")
 	}
 	result, err := caller.CallWhiteboardTemplatePreview(CommandContext(cmd), tool, args)
-	text, err := parseMCPToolTextResult(whiteboardServerID, tool, result, err)
+	text, err := parseMCPToolTextResult(whiteboardServerID, tool, result, err, commandDiagnosticContext(cmd))
 	if err != nil {
 		return nil, err
 	}
