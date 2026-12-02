@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -180,13 +179,13 @@ func validateWikiSetShareScopeFlags(cmd *cobra.Command, _ []string) error {
 // 框架预装 args 已正确处理 workspaceId（含 alias 回落）、targetVisibility、defaultRole（OmitEmpty）
 // 及三个布尔三态（LeafBool Changed 语义）；空间级无密码/有效期，直接透传。
 func wikiSetShareScopeResultCall(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{
 			"tool": tool, "arguments": args, "executed": false,
 		}, output.WithDryRun()), nil
 	}
 
-	data, err := CallMCPToolDataOnServer(cmd.Context(), "wiki", tool, args)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), "wiki", tool, args)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +246,7 @@ func newWikiCommand() *cobra.Command {
 			if v := mustGetFlag(cmd, "icon"); v != "" {
 				toolArgs["icon"] = v
 			}
-			return callMCPTool("create_wikiSpace", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_wikiSpace", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(spaceCreateCmd, LeafSpec{
@@ -300,7 +299,7 @@ func newWikiCommand() *cobra.Command {
 			if workspaceID == "" {
 				return fmt.Errorf("flag --workspace is required")
 			}
-			return callMCPTool("get_wikiSpace", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_wikiSpace", map[string]any{
 				"workspaceId": workspaceID,
 			})
 		},
@@ -368,7 +367,7 @@ func newWikiCommand() *cobra.Command {
 				if v := flagOrFallback(cmd, "cursor", "page-token"); v != "" {
 					driveArgs["nextToken"] = v
 				}
-				return callMCPToolOnServer("drive", "list_spaces", driveArgs)
+				return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "list_spaces", driveArgs)
 			}
 
 			// 文档知识库类型：原有逻辑
@@ -382,7 +381,7 @@ func newWikiCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "page-token"); v != "" {
 				toolArgs["pageToken"] = v
 			}
-			return callMCPTool("list_wikiSpaces", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_wikiSpaces", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(spaceListCmd, LeafSpec{
@@ -433,7 +432,7 @@ func newWikiCommand() *cobra.Command {
 
 			// 「我的文档」场景：走 list_wikiSpaces 获取个人空间
 			if spaceType == "myWikiSpace" {
-				return callMCPTool("list_wikiSpaces", map[string]any{
+				return callMCPToolContext(CommandContext(cmd), "list_wikiSpaces", map[string]any{
 					"wikiSpaceType": "myWikiSpace",
 				})
 			}
@@ -449,7 +448,7 @@ func newWikiCommand() *cobra.Command {
 			if v := mustGetFlag(cmd, "limit"); v != "" {
 				toolArgs["pageSize"] = v
 			}
-			return callMCPTool("search_wikiSpaces", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_wikiSpaces", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(spaceSearchCmd, LeafSpec{
@@ -529,7 +528,7 @@ func newWikiCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("delete_wikiSpace", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_wikiSpace", map[string]any{
 				"workspaceId": workspaceID,
 			})
 		},
@@ -657,7 +656,7 @@ func newWikiCommand() *cobra.Command {
 				toolArgs["roleId"] = role
 				toolArgs["userIds"] = userIds
 			}
-			return callMCPTool("add_member", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_member", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(memberAddCmd, LeafSpec{
@@ -772,7 +771,7 @@ func newWikiCommand() *cobra.Command {
 				toolArgs["roleId"] = normalizePermissionRole(mustGetFlag(cmd, "role"))
 				toolArgs["userIds"] = userIds
 			}
-			return callMCPTool("update_member", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_member", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(memberUpdateCmd, LeafSpec{
@@ -852,7 +851,7 @@ ORG 类型授权不会出现在查询结果中。`,
 			if v := mustGetFlag(cmd, "filter-role"); v != "" {
 				toolArgs["filterRoleIds"] = parseRoleList(v)
 			}
-			return callMCPTool("list_member", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_member", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(memberListCmd, LeafSpec{
@@ -948,7 +947,7 @@ ORG 类型授权不会出现在查询结果中。`,
 				}
 				toolArgs["userIds"] = userIds
 			}
-			return callMCPTool("remove_member", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "remove_member", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(memberRemoveCmd, LeafSpec{
@@ -1183,7 +1182,7 @@ ORG 类型授权不会出现在查询结果中。`,
 			if v := flagOrFallback(cmd, "cursor", "page-token"); v != "" {
 				toolArgs["pageToken"] = v
 			}
-			return callMCPToolOnServer("doc", "list_nodes", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "list_nodes", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(nodeListCmd, LeafSpec{
@@ -1271,7 +1270,7 @@ ORG 类型授权不会出现在查询结果中。`,
 				}
 				toolArgs["folderId"] = folder
 			}
-			return callMCPToolOnServer("doc", "create_file", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "create_file", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(nodeCreateCmd, LeafSpec{
@@ -1346,7 +1345,7 @@ ORG 类型授权不会出现在查询结果中。`,
 				}
 				toolArgs["targetFolderId"] = folder
 			}
-			return callMCPToolOnServer("doc", "copy_document", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "copy_document", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(nodeCopyCmd, LeafSpec{
@@ -1418,7 +1417,7 @@ ORG 类型授权不会出现在查询结果中。`,
 				}
 				toolArgs["targetFolderId"] = folder
 			}
-			return callMCPToolOnServer("doc", "move_document", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "move_document", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(nodeMoveCmd, LeafSpec{
@@ -1476,7 +1475,7 @@ ORG 类型授权不会出现在查询结果中。`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("doc", "delete_document", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "delete_document", map[string]any{
 				"nodeId": nodeID,
 			})
 		},
@@ -1549,7 +1548,7 @@ ORG 类型授权不会出现在查询结果中。`,
 			if v := flagOrFallback(cmd, "cursor", "page-token"); v != "" {
 				toolArgs["pageToken"] = v
 			}
-			return callMCPToolOnServer("doc", "search_documents", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "search_documents", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(nodeSearchCmd, LeafSpec{
@@ -1652,17 +1651,17 @@ ORG 类型授权不会出现在查询结果中。`,
 			}
 			// 调用后对 feeds[].time 毫秒时间戳做本地化格式化，
 			// 使 Agent 直接看到可读时间，无需自行转换
-			text, err := callMCPToolReturnText(context.Background(), "list_workspace_feeds", toolArgs)
+			text, err := callMCPToolReturnText(CommandContext(cmd), "list_workspace_feeds", toolArgs)
 			if err != nil {
 				return err
 			}
 			// 保持与共享 dispatcher (callMCPToolInternalOpts) 一致的输出契约：
 			// 仅 --format json 做时间/标签增强，raw、table 及其他格式输出原始 MCP 文本
-			if deps.Caller.Format() != "json" {
-				deps.Out.PrintRaw(text)
+			if Caller(CommandContext(cmd)).Format() != "json" {
+				Out(cmd).PrintRaw(text)
 				return nil
 			}
-			return deps.Out.PrintJSON(formatFeedTime(text))
+			return Out(cmd).PrintJSON(formatFeedTime(text))
 		},
 	}
 	DeclareLeafMetadata(feedListCmd, LeafSpec{

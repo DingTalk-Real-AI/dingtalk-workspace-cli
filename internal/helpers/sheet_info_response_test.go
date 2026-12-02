@@ -42,7 +42,7 @@ func TestCrossPlatformCoverageSheetInfoRejectsMissingOrNonObjectResponse(t *test
 			InitDepsForTest(t, caller)
 			var stdout, stderr bytes.Buffer
 			deps.Out.SetWriters(&stdout, &stderr)
-			err := callMCPToolSheetInfo(map[string]any{"nodeId": "node"})
+			err := callMCPToolSheetInfo(legacyTestContext(), map[string]any{"nodeId": "node"})
 			var failure *apperrors.Error
 			if !errors.As(err, &failure) || failure.Category != apperrors.CategoryAPI || failure.Reason != CodeMCPToolError || failure.ExitCode() != ExitAPI || failure.Operation != "sheet/get_sheet" || failure.ServerKey != "sheet" || failure.Hint == "" {
 				t.Fatalf("missing classified response error: %#v", err)
@@ -77,7 +77,7 @@ func TestCrossPlatformCoverageSheetInfoPreservesObjectCoordinates(t *testing.T) 
 			InitDepsForTest(t, caller)
 			var stdout bytes.Buffer
 			deps.Out.SetWriters(&stdout, nil)
-			if err := callMCPToolSheetInfo(map[string]any{"nodeId": "node"}); err != nil {
+			if err := callMCPToolSheetInfo(legacyTestContext(), map[string]any{"nodeId": "node"}); err != nil {
 				t.Fatal(err)
 			}
 			var got map[string]any
@@ -99,7 +99,7 @@ func TestCrossPlatformCoverageSheetInfoPreservesUpstreamErrorsAndDryRun(t *testi
 			want := &CLIError{Code: code, Message: "upstream failure", ServerCode: "upstream-code"}
 			caller := &helpersCoreCaller{format: "json", err: want}
 			InitDepsForTest(t, caller)
-			if got := callMCPToolSheetInfo(map[string]any{"nodeId": "node"}); got != want || caller.calls != 1 {
+			if got := callMCPToolSheetInfo(legacyTestContext(), map[string]any{"nodeId": "node"}); got != want || caller.calls != 1 {
 				t.Fatalf("got=%v want same error=%v calls=%d", got, want, caller.calls)
 			}
 		})
@@ -110,7 +110,7 @@ func TestCrossPlatformCoverageSheetInfoPreservesUpstreamErrorsAndDryRun(t *testi
 		InitDepsForTest(t, caller)
 		var stdout bytes.Buffer
 		deps.Out.SetWriters(&stdout, nil)
-		if err := callMCPToolSheetInfo(map[string]any{"nodeId": "node"}); err != nil {
+		if err := callMCPToolSheetInfo(legacyTestContext(), map[string]any{"nodeId": "node"}); err != nil {
 			t.Fatal(err)
 		}
 		var got map[string]any

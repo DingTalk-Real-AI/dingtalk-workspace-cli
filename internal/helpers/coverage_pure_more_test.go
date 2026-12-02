@@ -226,15 +226,15 @@ func TestCrossPlatformCoverageSheetResponseCleanupCoverage(t *testing.T) {
 		`{"cells":["bad",["bad",{"value":1},{"dataValidation":null,"hyperlink":null},{"dataValidation":{"x":null},"hyperlink":{"x":null}},{"dataValidation":{"x":true},"hyperlink":{"x":true}}]]}`,
 	} {
 		caller.result = textToolResult(text)
-		_ = callMCPToolCellInfos(nil)
+		_ = callMCPToolCellInfos(legacyTestContext(), nil)
 	}
 	for _, text := range []string{"", "not-json", `{}`, `{"lastNonEmptyRow":1,"lastNonEmptyColumn":2}`} {
 		caller.result = textToolResult(text)
-		_ = callMCPToolSheetInfo(nil)
+		_ = callMCPToolSheetInfo(legacyTestContext(), nil)
 	}
 	caller.err = fmt.Errorf("failed")
-	_ = callMCPToolCellInfos(nil)
-	_ = callMCPToolSheetInfo(nil)
+	_ = callMCPToolCellInfos(legacyTestContext(), nil)
+	_ = callMCPToolSheetInfo(legacyTestContext(), nil)
 }
 
 func TestCrossPlatformCoverageSmallHandlerAndFormatterCoverage(t *testing.T) {

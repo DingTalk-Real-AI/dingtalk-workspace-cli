@@ -30,7 +30,7 @@ func TestCrossPlatformCoverageEmployeeAdditionalValidation(t *testing.T) {
 			if item.update {
 				cmd = newDeapAgentSaveDraftCommand()
 			}
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			_ = cmd.Flags().Set("name", "fixture")
 			_ = cmd.Flags().Set("description", "fixture")
 			if !item.update {
@@ -65,7 +65,7 @@ func TestCrossPlatformCoverageEmployeeAdditionalValidation(t *testing.T) {
 		})
 	}
 	t.Setenv("DWS_AGENT_CMD", "")
-	if _, err := digitalEmployeeNewForwarder(context.Background(), digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{Channel: "custom"}, Options: connectAgentOptions{Command: "fixture"}}); err != nil {
+	if _, err := digitalEmployeeNewForwarder(legacyTestContext(), digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{Channel: "custom"}, Options: connectAgentOptions{Command: "fixture"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, channel := range []string{"missing", "custom"} {
@@ -74,7 +74,7 @@ func TestCrossPlatformCoverageEmployeeAdditionalValidation(t *testing.T) {
 		}
 	}
 	testseam.Swap(t, &daemonExecutable, func() (string, error) { return "", errors.New("missing") })
-	if _, err := employeeMachineCall(context.Background(), "corp:user", nil); err == nil {
+	if _, err := employeeMachineCall(legacyTestContext(), "corp:user", nil); err == nil {
 		t.Fatal("missing executable accepted")
 	}
 	if got := deapAgentSkillStageFromResponse([]byte("no stage"), "fallback"); got != "fallback" {
@@ -82,7 +82,7 @@ func TestCrossPlatformCoverageEmployeeAdditionalValidation(t *testing.T) {
 	}
 	newDeapAgentTestTree(t, false)
 	deps.Caller.(*deapAgentCaller).err = errors.New("unavailable")
-	if _, err := (deapAgentOpenAPISkillUploader{}).temporaryCredential(context.Background(), "agent"); err == nil {
+	if _, err := (deapAgentOpenAPISkillUploader{}).temporaryCredential(legacyTestContext(), "agent"); err == nil {
 		t.Fatal("credential request failure ignored")
 	}
 }
@@ -92,7 +92,7 @@ func TestCrossPlatformCoverageEmployeeEntryAndReleaseLocks(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			cfg := employeeBoundaryConfig(t)
 			cmd := newConnectTestCommandWithMode(t, mode == "local-preview", "custom")
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			cmd.SetOut(io.Discard)
 			if mode == "invalid-channel" {
 				_ = cmd.Flags().Set("channel", "missing")
@@ -123,12 +123,12 @@ func TestCrossPlatformCoverageEmployeeEntryAndReleaseLocks(t *testing.T) {
 			if scenario == "unbind-operation" {
 				kind = "operation"
 			}
-			lock, err := auth.AcquireDualLock(context.Background(), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), kind))
+			lock, err := auth.AcquireDualLock(legacyTestContext(), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), kind))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer lock.Release()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 20*time.Millisecond)
 			defer cancel()
 			switch scenario {
 			case "stop-activation":
@@ -197,7 +197,7 @@ func TestCrossPlatformCoverageEmployeeLoginExchangeIdentity(t *testing.T) {
 				delete(caller.responses, "deap-dev/get_dws_auth_code")
 			}
 			cmd := newDeapAgentLoginCommand()
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			cmd.SetOut(io.Discard)
 			_ = cmd.Flags().Set("agent-uuid", "agent-1")
 			if err := runDeapAgentLogin(cmd, nil); err == nil {

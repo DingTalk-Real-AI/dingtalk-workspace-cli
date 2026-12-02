@@ -246,7 +246,7 @@ func TestCrossPlatformCoverageMailUserBatchFallbackOmittedEmployee(t *testing.T)
 }
 
 func TestCrossPlatformCoverageMailUserBatchFallbackCancellationPropagates(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 	caller := &mailUserGetCaller{respond: func(_ context.Context, tool string, _ map[string]any) (string, error) {
 		if tool == "batch_get_users_by_org_emails" {

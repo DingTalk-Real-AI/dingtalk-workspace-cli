@@ -31,27 +31,27 @@ func TestCrossPlatformCoverageChatRecordParsingAndRecoveryEdges(t *testing.T) {
 		t.Fatalf("chatRecordUnknownIndexes() = %v", got)
 	}
 
-	empty, err := recoverChatRecordUnknowns(context.Background(), chatRecordLookup{}, nil)
+	empty, err := recoverChatRecordUnknowns(legacyTestContext(), chatRecordLookup{}, nil)
 	if err != nil || empty.Prompt != "" {
 		t.Fatalf("recover(empty) = %#v, %v", empty, err)
 	}
 	lookup := chatRecordLookup{MsgID: "outer", UnknownIndexes: []int{0}}
-	if _, err := recoverChatRecordUnknowns(context.Background(), lookup, func(context.Context, string, string, map[string]any) (string, error) {
+	if _, err := recoverChatRecordUnknowns(legacyTestContext(), lookup, func(context.Context, string, string, map[string]any) (string, error) {
 		return "", errors.New("call")
 	}); err == nil || !strings.Contains(err.Error(), "查询") {
 		t.Fatalf("recover(call error) = %v", err)
 	}
-	if _, err := recoverChatRecordUnknowns(context.Background(), lookup, func(context.Context, string, string, map[string]any) (string, error) {
+	if _, err := recoverChatRecordUnknowns(legacyTestContext(), lookup, func(context.Context, string, string, map[string]any) (string, error) {
 		return "bad", nil
 	}); err == nil || !strings.Contains(err.Error(), "解析") {
 		t.Fatalf("recover(parse error) = %v", err)
 	}
-	if _, err := recoverChatRecordUnknowns(context.Background(), lookup, func(context.Context, string, string, map[string]any) (string, error) {
+	if _, err := recoverChatRecordUnknowns(legacyTestContext(), lookup, func(context.Context, string, string, map[string]any) (string, error) {
 		return `{"result":{"messages":[]}}`, nil
 	}); err == nil || !strings.Contains(err.Error(), "未找到") {
 		t.Fatalf("recover(no outer) = %v", err)
 	}
-	if _, err := recoverChatRecordUnknowns(context.Background(), chatRecordLookup{MsgID: "different", UnknownIndexes: []int{4}}, func(context.Context, string, string, map[string]any) (string, error) {
+	if _, err := recoverChatRecordUnknowns(legacyTestContext(), chatRecordLookup{MsgID: "different", UnknownIndexes: []int{4}}, func(context.Context, string, string, map[string]any) (string, error) {
 		return `{"result":{"messages":[{"openMessageId":"only","forwardMessages":[]}]}}`, nil
 	}); err == nil || !strings.Contains(err.Error(), "索引") {
 		t.Fatalf("recover(index error) = %v", err)
@@ -61,10 +61,10 @@ func TestCrossPlatformCoverageChatRecordParsingAndRecoveryEdges(t *testing.T) {
 		t.Fatalf("uniqueValidIndexes() = %v", got)
 	}
 	resolved := map[string]chatRecordMessage{"wanted": {OpenMessageID: "wanted", Content: "[文件] old"}}
-	enrichForwardedFileLocators(context.Background(), []chatRecordMessage{{CreateTime: "invalid"}}, resolved, nil)
+	enrichForwardedFileLocators(legacyTestContext(), []chatRecordMessage{{CreateTime: "invalid"}}, resolved, nil)
 	all := []chatRecordMessage{{OpenMessageID: "wanted", OpenConversationID: "conv", CreateTime: "2026-01-01 00:00:00"}}
 	callCount := 0
-	enrichForwardedFileLocators(context.Background(), all, resolved, func(context.Context, string, string, map[string]any) (string, error) {
+	enrichForwardedFileLocators(legacyTestContext(), all, resolved, func(context.Context, string, string, map[string]any) (string, error) {
 		callCount++
 		if callCount == 1 {
 			return "", errors.New("call")
@@ -74,7 +74,7 @@ func TestCrossPlatformCoverageChatRecordParsingAndRecoveryEdges(t *testing.T) {
 	if callCount != 1 {
 		t.Fatalf("enrichment calls = %d", callCount)
 	}
-	enrichForwardedFileLocators(context.Background(), all, resolved, func(context.Context, string, string, map[string]any) (string, error) {
+	enrichForwardedFileLocators(legacyTestContext(), all, resolved, func(context.Context, string, string, map[string]any) (string, error) {
 		return `{"result":{"messages":[{"openMessageId":"other","content":"[文件] x fileId: id"},{"openMessageId":"wanted","content":"plain"},{"openMessageId":"wanted","openConversationId":"source","createTime":"2026-01-01 00:01:00","content":"[文件] x fileId: id"}]}}`, nil
 	})
 	if chatRecordFileID(resolved["wanted"].Content) != "id" || resolved["wanted"].CreateTime == "" {
@@ -116,21 +116,21 @@ func TestCrossPlatformCoverageChatRecordParsingAndRecoveryEdges(t *testing.T) {
 
 func TestCrossPlatformCoverageChatRecordDownloadFailureEdges(t *testing.T) {
 	client := &aiCardClient{httpClient: http.DefaultClient}
-	if _, err := client.downloadRecoveredChatRecordFileWithCall(context.Background(), fileInboundInfo{}, nil); err == nil {
+	if _, err := client.downloadRecoveredChatRecordFileWithCall(legacyTestContext(), fileInboundInfo{}, nil); err == nil {
 		t.Fatal("download without locator succeeded")
 	}
 	callErr := func(context.Context, string, string, map[string]any) (string, error) { return "", errors.New("call") }
-	if _, err := client.downloadRecoveredChatRecordFileWithCall(context.Background(), fileInboundInfo{MediaID: "m"}, callErr); err == nil {
+	if _, err := client.downloadRecoveredChatRecordFileWithCall(legacyTestContext(), fileInboundInfo{MediaID: "m"}, callErr); err == nil {
 		t.Fatal("download call error = nil")
 	}
 	badInfo := func(context.Context, string, string, map[string]any) (string, error) { return "bad", nil }
-	if _, err := client.downloadRecoveredChatRecordFileWithCall(context.Background(), fileInboundInfo{FileID: "f"}, badInfo); err == nil {
+	if _, err := client.downloadRecoveredChatRecordFileWithCall(legacyTestContext(), fileInboundInfo{FileID: "f"}, badInfo); err == nil {
 		t.Fatal("download parse error = nil")
 	}
-	if _, err := downloadConnectURLToTemp(context.Background(), nil, ":", nil, "x"); err == nil {
+	if _, err := downloadConnectURLToTemp(legacyTestContext(), nil, ":", nil, "x"); err == nil {
 		t.Fatal("invalid download URL succeeded")
 	}
-	if _, err := downloadConnectURLToTemp(context.Background(), nil, "http://127.0.0.1:1", nil, "x"); err == nil {
+	if _, err := downloadConnectURLToTemp(legacyTestContext(), nil, "http://127.0.0.1:1", nil, "x"); err == nil {
 		t.Fatal("failed download request succeeded")
 	}
 
@@ -145,20 +145,20 @@ func TestCrossPlatformCoverageChatRecordDownloadFailureEdges(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	if _, err := downloadConnectURLToTemp(context.Background(), server.Client(), server.URL+"/status", nil, "x"); err == nil {
+	if _, err := downloadConnectURLToTemp(legacyTestContext(), server.Client(), server.URL+"/status", nil, "x"); err == nil {
 		t.Fatal("HTTP failure succeeded")
 	}
-	if _, err := downloadConnectURLToTemp(context.Background(), server.Client(), server.URL+"/large", nil, "x"); err == nil {
+	if _, err := downloadConnectURLToTemp(legacyTestContext(), server.Client(), server.URL+"/large", nil, "x"); err == nil {
 		t.Fatal("large download succeeded")
 	}
 	originalMkdir := chatRecordMkdirAll
 	t.Cleanup(func() { chatRecordMkdirAll = originalMkdir })
 	chatRecordMkdirAll = func(string, os.FileMode) error { return errors.New("mkdir") }
-	if _, err := downloadConnectURLToTemp(context.Background(), server.Client(), server.URL, nil, "x"); err == nil {
+	if _, err := downloadConnectURLToTemp(legacyTestContext(), server.Client(), server.URL, nil, "x"); err == nil {
 		t.Fatal("download mkdir error = nil")
 	}
 	chatRecordMkdirAll = originalMkdir
-	path, err := downloadConnectURLToTemp(context.Background(), server.Client(), server.URL, map[string]string{"X-Test": "yes"}, "")
+	path, err := downloadConnectURLToTemp(legacyTestContext(), server.Client(), server.URL, map[string]string{"X-Test": "yes"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -117,12 +117,12 @@ func TestCrossPlatformCoverageEmployeeLocksCannotBeStolen(t *testing.T) {
 				}
 				return
 			}
-			lock, err := auth.AcquireDualLock(context.Background(), path)
+			lock, err := auth.AcquireDualLock(legacyTestContext(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer lock.Release()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 20*time.Millisecond)
 			defer cancel()
 			if kind == "supervisor" {
 				err = superviseDigitalEmployee(ctx, cfg)
@@ -155,7 +155,7 @@ func TestCrossPlatformCoverageEmployeeLifecycleReloadFailures(t *testing.T) {
 			if action == "binding" {
 				auth.SetRuntimeProfile(b.DWSProfile)
 				cmd = newEmployeeBindingCommand()
-				cmd.SetContext(context.Background())
+				cmd.SetContext(legacyTestContext())
 				_ = cmd.Flags().Set("channel", "dsh")
 				_ = cmd.Flags().Set("stdin", "true")
 				cmd.SetIn(strings.NewReader(`{"agentUuid":"` + b.AgentUUID + `","bindingRevision":7}`))

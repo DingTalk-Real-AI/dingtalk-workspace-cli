@@ -91,14 +91,14 @@ func aitableImprovementContract(name, path, tool, server, description, positive,
 }
 
 func callAitableImprovementResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if preview, ok := aitableUnifiedDryRunResult(tool, args); ok {
+	if preview, ok := aitableUnifiedDryRunResult(CommandContext(cmd), tool, args); ok {
 		return preview, nil
 	}
 	server := "aitable"
 	if tool == "preview_dashboard_layout" {
 		server = "aitable-helper"
 	}
-	data, err := callAitableUnifiedDataOnServerContext(cmd.Context(), server, tool, args)
+	data, err := callAitableUnifiedDataOnServerContext(CommandContext(cmd), server, tool, args)
 	if err != nil {
 		return nil, err
 	}

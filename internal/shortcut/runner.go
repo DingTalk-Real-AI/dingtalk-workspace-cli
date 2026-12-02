@@ -174,7 +174,7 @@ func (rt *RuntimeContext) CallMCP(tool string, params map[string]any) error {
 		// dual_validate changes no external bytes: it renders the once-fetched
 		// payload through the established legacy projection after validating the
 		// shadow unified result.
-		return helpers.RenderLegacyMCPText(tool, text)
+		return helpers.RenderLegacyMCPTextContext(rt.cmd.Context(), tool, text)
 	}
 	return helpers.CallMCPToolOnServerContext(rt.commandContext(), rt.shortcut.product(), tool, params)
 }

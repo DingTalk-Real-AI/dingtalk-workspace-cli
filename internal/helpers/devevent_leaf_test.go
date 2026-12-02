@@ -60,7 +60,7 @@ func (f *fakeDevEventRunner) Run(_ context.Context, inv executor.Invocation) (ex
 // --yes / --dry-run：写守卫与 dry-run 分支都从 cmd.Flags() 读这两个开关。
 func prepareDevEventLeaf(t *testing.T, cmd *cobra.Command) (*cobra.Command, *bytes.Buffer) {
 	t.Helper()
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	stdout := &bytes.Buffer{}
 	cmd.SetOut(stdout)

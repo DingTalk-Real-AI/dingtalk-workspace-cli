@@ -164,7 +164,7 @@ func TestCrossPlatformCoverageEmployeeCardCancelledCLIWrite(t *testing.T) {
 	testseam.Swap(t, &employeeExecCommand, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEmployeeCardOutputFixture$", "--", "employee-card-output")
 	})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	_, err := runEmployeeA2UICall(ctx, cfg.Binding, []map[string]any{{"version": "v1.0"}}, "send-a2ui-card")
 	if err == nil || err.Error() != "card_write_unconfirmed" {
@@ -226,7 +226,7 @@ func TestCrossPlatformCoverageEmployeeCardLongPayloadUsesStdin(t *testing.T) {
 		}
 		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEmployeeCardOutputFixture$", "--", "employee-card-output")
 	})
-	_, err := runEmployeeA2UICall(context.Background(), cfg.Binding, []map[string]any{{"text": strings.Repeat("x", 35000)}}, "send-a2ui-card", "--open-dingtalk-id", "owner")
+	_, err := runEmployeeA2UICall(legacyTestContext(), cfg.Binding, []map[string]any{{"text": strings.Repeat("x", 35000)}}, "send-a2ui-card", "--open-dingtalk-id", "owner")
 	if err != nil {
 		t.Fatal(err)
 	}

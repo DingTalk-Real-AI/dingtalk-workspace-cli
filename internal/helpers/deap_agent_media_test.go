@@ -191,7 +191,7 @@ func TestCrossPlatformCoverageEmployeeImageBoundaries(t *testing.T) {
 				return exec.CommandContext(ctx, filepath.Join(r.dir, "missing-reply-binary"))
 			})
 			if mode == "success" || mode == "cancelled" {
-				ctx := context.Background()
+				ctx := legacyTestContext()
 				cancel := func() {}
 				if mode == "cancelled" {
 					ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
@@ -316,7 +316,7 @@ func TestCrossPlatformCoverageEmployeeImageCustomCommand(t *testing.T) {
 	t.Setenv("DWS_EMPLOYEE_CUSTOM_IMAGE_HELPER", "1")
 	fwd := &execForwarder{name: "custom", argv: []string{os.Args[0], "-test.run=^TestEmployeeImageCustomCommandHelper$", "--", "--fixture-option"}, timeout: 5 * time.Second}
 	path := filepath.Join(dir, "图片.png")
-	answer, err := forwardEmployeeTurn(context.Background(), fwd, "conversation", "看图", connectMediaAttachment{LocalPath: path, MediaType: "image"})
+	answer, err := forwardEmployeeTurn(legacyTestContext(), fwd, "conversation", "看图", connectMediaAttachment{LocalPath: path, MediaType: "image"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestCrossPlatformCoverageEmployeeImageCodexInput(t *testing.T) {
 		), nil
 	})
 	path := filepath.Join(t.TempDir(), "image.png")
-	answer, err := forwardEmployeeTurn(context.Background(), fwd, "conversation", "看图", connectMediaAttachment{LocalPath: path, MediaType: "image"})
+	answer, err := forwardEmployeeTurn(legacyTestContext(), fwd, "conversation", "看图", connectMediaAttachment{LocalPath: path, MediaType: "image"})
 	if err != nil || answer != "图片识别成功" {
 		t.Fatalf("员工 Codex 读图失败：%q %v", answer, err)
 	}
@@ -419,7 +419,7 @@ func TestCrossPlatformCoverageEmployeeImageIOFailures(t *testing.T) {
 			case "rename":
 				testseam.Swap(t, &employeeImageRename, func(string, string) error { return boom })
 			}
-			attachments, cleanup, err := prepareEmployeeImages(context.Background(), "corp:employee", dir, e)
+			attachments, cleanup, err := prepareEmployeeImages(legacyTestContext(), "corp:employee", dir, e)
 			cleanup()
 			if !errors.Is(err, errEmployeeImageUnavailable) || len(attachments) != 0 {
 				t.Fatalf("文件错误未阻止附件交付：%v %v", attachments, err)
@@ -440,7 +440,7 @@ func TestCrossPlatformCoverageEmployeeImageFormatAndQuoteFailures(t *testing.T) 
 			testseam.Swap(t, &employeeExecCommand, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 				return exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestEmployeeImageDownloadHelper$", "--"}, args...)...)
 			})
-			attachments, cleanup, err := prepareEmployeeImages(context.Background(), "corp:employee", t.TempDir(), employeeEvent{MessageID: "m", ConversationID: "c", Content: "[图片消息](mediaId=fixture)"})
+			attachments, cleanup, err := prepareEmployeeImages(legacyTestContext(), "corp:employee", t.TempDir(), employeeEvent{MessageID: "m", ConversationID: "c", Content: "[图片消息](mediaId=fixture)"})
 			defer cleanup()
 			want := map[string]string{"jpeg": ".jpg", "gif": ".gif", "webp": ".webp"}[format]
 			if err != nil || len(attachments) != 1 || filepath.Ext(attachments[0].LocalPath) != want {
@@ -449,7 +449,7 @@ func TestCrossPlatformCoverageEmployeeImageFormatAndQuoteFailures(t *testing.T) 
 		})
 	}
 	e := employeeEvent{MessageID: "m", ConversationID: "c", Content: "当前问题", QuotedMessage: &personal.MessageEventContext{Content: "[图片消息](mediaId=fixture)"}}
-	attachments, cleanup, err := prepareEmployeeImages(context.Background(), "corp:employee", t.TempDir(), e)
+	attachments, cleanup, err := prepareEmployeeImages(legacyTestContext(), "corp:employee", t.TempDir(), e)
 	defer cleanup()
 	if !errors.Is(err, errEmployeeImageUnavailable) || len(attachments) != 0 {
 		t.Fatal("缺少引用原消息定位仍交付图片")

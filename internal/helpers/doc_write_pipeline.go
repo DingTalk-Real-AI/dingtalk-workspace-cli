@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/spf13/cobra"
 )
 
@@ -85,7 +86,7 @@ func docWritePipeline(cmd *cobra.Command, toolName string, toolArgs map[string]a
 	// Phase 0: pre-check — guide long --content literals toward --content-file
 	if markdown != "" && detectContentSource(cmd) == sourceContentFlag &&
 		len(markdown) > longContentWarningThreshold {
-		deps.Out.PrintInfo("[WARN] 内容较长 (>2KB)，建议使用 --content-file 传入以避免 shell escape 问题")
+		Out(cmd).PrintInfo("[WARN] 内容较长 (>2KB)，建议使用 --content-file 传入以避免 shell escape 问题")
 	}
 
 	// Strip control characters and dangerous Unicode that the server rejects.
@@ -95,7 +96,11 @@ func docWritePipeline(cmd *cobra.Command, toolName string, toolArgs map[string]a
 	}
 
 	runeCount := utf8.RuneCountInString(markdown)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(CommandContext(cmd))
+	if !execctx.IsServerMode(CommandContext(cmd)) {
+		stop()
+		ctx, stop = signal.NotifyContext(CommandContext(cmd), syscall.SIGINT, syscall.SIGTERM)
+	}
 	defer stop()
 
 	// Phase 1+2: strategy selection and write
@@ -128,7 +133,7 @@ func docWritePipeline(cmd *cobra.Command, toolName string, toolArgs map[string]a
 				),
 			)
 		}
-		deps.Out.PrintInfo(fmt.Sprintf("[INFO] 内容较长 (%d 字符)，自动分片写入...", runeCount))
+		Out(cmd).PrintInfo(fmt.Sprintf("[INFO] 内容较长 (%d 字符)，自动分片写入...", runeCount))
 		outcome, writeErr = chunkedWrite(ctx, toolName, toolArgs, markdown, operation, DefaultMarkdownChunkRunes)
 	}
 
@@ -146,7 +151,7 @@ func docWritePipeline(cmd *cobra.Command, toolName string, toolArgs map[string]a
 	if json.Valid([]byte(outcome.lastResponse)) {
 		result.ServerResponse = json.RawMessage(outcome.lastResponse)
 	}
-	return deps.Out.PrintJSON(result)
+	return Out(cmd).PrintJSON(result)
 }
 
 // singleWrite performs a single MCP tool call and returns nodeId + raw server response.
@@ -173,7 +178,7 @@ func chunkedWrite(ctx context.Context, toolName string, toolArgs map[string]any,
 	chunks := plan.Chunks
 	out := chunkedWriteOutcome{degradations: plan.Degradations}
 	for _, warning := range plan.Warnings() {
-		deps.Out.PrintInfo("[WARN] " + warning)
+		OutContext(ctx).PrintInfo("[WARN] " + warning)
 	}
 
 	// --- Write first chunk ---
@@ -183,7 +188,7 @@ func chunkedWrite(ctx context.Context, toolName string, toolArgs map[string]any,
 			createArgs[k] = v
 		}
 		createArgs["markdown"] = chunks[0]
-		deps.Out.PrintInfo(fmt.Sprintf("[INFO] 写入分片 (1/%d)，%d 字符 (create)...",
+		OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] 写入分片 (1/%d)，%d 字符 (create)...",
 			len(chunks), utf8.RuneCountInString(chunks[0])))
 		resultText, err := callMCPToolReturnText(ctx, "create_document", createArgs)
 		out.lastResponse = resultText
@@ -197,7 +202,7 @@ func chunkedWrite(ctx context.Context, toolName string, toolArgs map[string]any,
 		if out.nodeID == "" {
 			return out, fmt.Errorf("创建文档成功但无法提取 nodeId")
 		}
-		deps.Out.PrintInfo(fmt.Sprintf("[INFO] 文档已创建 (nodeId=%s)", out.nodeID))
+		OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] 文档已创建 (nodeId=%s)", out.nodeID))
 	} else {
 		if id, ok := toolArgs["nodeId"].(string); ok {
 			out.nodeID = id
@@ -215,7 +220,7 @@ func chunkedWrite(ctx context.Context, toolName string, toolArgs map[string]any,
 		if force, present := toolArgs["force"]; present {
 			updateArgs["force"] = force
 		}
-		deps.Out.PrintInfo(fmt.Sprintf("[INFO] 写入分片 (1/%d)，%d 字符 (%s)...",
+		OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] 写入分片 (1/%d)，%d 字符 (%s)...",
 			len(chunks), utf8.RuneCountInString(chunks[0]), firstMode))
 		resultText, err := callMCPToolReturnText(ctx, "update_document", updateArgs)
 		out.lastResponse = resultText
@@ -235,7 +240,7 @@ func chunkedWrite(ctx context.Context, toolName string, toolArgs map[string]any,
 		}
 
 		chunk := chunks[i]
-		deps.Out.PrintInfo(fmt.Sprintf("[INFO] 写入分片 (%d/%d)，%d 字符, preview=[%s]...",
+		OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] 写入分片 (%d/%d)，%d 字符, preview=[%s]...",
 			i+1, len(chunks), utf8.RuneCountInString(chunk), previewRunes(chunk, 80)))
 
 		updateArgs := map[string]any{
@@ -257,7 +262,7 @@ func chunkedWrite(ctx context.Context, toolName string, toolArgs map[string]any,
 		out.written++
 	}
 
-	deps.Out.PrintInfo(fmt.Sprintf("[INFO] 全部 %d 个分片写入完成", out.written))
+	OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] 全部 %d 个分片写入完成", out.written))
 	return out, nil
 }
 

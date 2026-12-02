@@ -38,15 +38,15 @@ func deapAgentValidateDraftText(cmd *cobra.Command) error {
 func deapAgentCallPublish(cmd *cobra.Command, tool string, args map[string]any) error {
 	// Retain parsing compatibility without sending the retired field upstream.
 	delete(args, "allowJoinGroup")
-	if commandDryRun(cmd) || deps.Caller.DryRun() {
-		return deps.Out.PrintJSON(map[string]any{
+	if commandDryRun(cmd) || Caller(CommandContext(cmd)).DryRun() {
+		return Out(cmd).PrintJSON(map[string]any{
 			"dry_run": true, "executed": false, "tool": tool, "arguments": args,
 			"steps": []string{"read_draft", "check_draft_editor_if_available", "publish"},
 		})
 	}
 
 	agentUUID := stringArgument(args, "agentUuid")
-	value, err := callDeapJSON(cmd.Context(), deapAgentDetailTool, map[string]any{
+	value, err := callDeapJSON(CommandContext(cmd), deapAgentDetailTool, map[string]any{
 		"agentUuid": agentUUID, "snapshot": "draft",
 	}, false)
 	if err != nil {
@@ -66,7 +66,7 @@ func deapAgentCallPublish(cmd *cobra.Command, tool string, args map[string]any) 
 			return apperrors.NewInternal("数字员工草稿更新人格式无效，已停止发布")
 		}
 		if editor = strings.TrimSpace(editor); editor != "" {
-			operator, err := deapAgentPublishOperatorUserID(cmd.Context())
+			operator, err := deapAgentPublishOperatorUserID(CommandContext(cmd))
 			if err != nil {
 				return fmt.Errorf("无法确认当前操作人身份，已停止发布: %w", err)
 			}
@@ -78,5 +78,5 @@ func deapAgentCallPublish(cmd *cobra.Command, tool string, args map[string]any) 
 			}
 		}
 	}
-	return CallMCPToolOnServerContext(cmd.Context(), deapAgentServerID, tool, args)
+	return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 }

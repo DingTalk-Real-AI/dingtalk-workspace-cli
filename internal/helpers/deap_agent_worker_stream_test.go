@@ -155,7 +155,7 @@ func TestCrossPlatformCoverageEmployeeWorkerStreamFailures(t *testing.T) {
 				}
 				return os.Rename(src, dst)
 			})
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 15*time.Second)
 			defer cancel()
 			if scenario == "hang-exit" {
 				testseam.Swap(t, &employeeConsumerStopTimeout, time.Millisecond)
@@ -217,10 +217,10 @@ func (f *employeeClosingForwarder) close() error { *f.closed = true; return nil 
 
 func TestCrossPlatformCoverageEmployeeConsumerExitDistinguishesStop(t *testing.T) {
 	failure := &employeeRunError{Code: "consumer_exit"}
-	if err := employeeConsumerExit(context.Background(), failure); err != failure {
+	if err := employeeConsumerExit(legacyTestContext(), failure); err != failure {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := employeeConsumerExit(ctx, failure); err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestCrossPlatformCoverageEmployeeConsumerExitDistinguishesStop(t *testing.T
 }
 
 func TestCrossPlatformCoverageEmployeeBlockedStdoutReaderCancels(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	lines := make(chan []byte) // No consumer: cancellation is the only ready case.
 	done := make(chan struct{})

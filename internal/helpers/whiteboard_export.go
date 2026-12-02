@@ -95,8 +95,8 @@ func runStandaloneWhiteboardExport(cmd *cobra.Command, _ []string) error {
 	if err := validateWhiteboardExportFormat(format); err != nil {
 		return err
 	}
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer(whiteboardServerID, whiteboardcore.StandaloneExportTool, map[string]any{"nodeId": node, "exportFormat": format})
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), whiteboardServerID, whiteboardcore.StandaloneExportTool, map[string]any{"nodeId": node, "exportFormat": format})
 	}
 	if err := validateWhiteboardExportDirectory(outputDir); err != nil {
 		return err
@@ -122,8 +122,8 @@ func runStandaloneWhiteboardExportGet(cmd *cobra.Command, _ []string) error {
 	if err := validateWhiteboardExportFormat(format); err != nil {
 		return err
 	}
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer(whiteboardServerID, whiteboardcore.StandaloneExportQueryTool, map[string]any{"jobId": jobID})
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), whiteboardServerID, whiteboardcore.StandaloneExportQueryTool, map[string]any{"jobId": jobID})
 	}
 	if err := validateWhiteboardExportDirectory(outputDir); err != nil {
 		return whiteboardExportRecoveryError(err, jobID, format, outputDir)
@@ -147,16 +147,16 @@ func pollAndDownloadWhiteboardExport(cmd *cobra.Command, jobID, format, outputDi
 	const maxPolls = 30
 	var result map[string]any
 	for attempt := 1; attempt <= maxPolls; attempt++ {
-		if err := cmd.Context().Err(); err != nil {
+		if err := CommandContext(cmd).Err(); err != nil {
 			return err
 		}
 		if attempt > 1 {
-			if err := whiteboardExportWait(cmd.Context(), taskPollInterval(attempt)); err != nil {
+			if err := whiteboardExportWait(CommandContext(cmd), taskPollInterval(attempt)); err != nil {
 				return fmt.Errorf("白板导出轮询被取消 (jobId=%s): %w", jobID, err)
 			}
 			// Cancellation and the timer may become ready together. Recheck after
 			// waiting so a timer win cannot start another remote query.
-			if err := cmd.Context().Err(); err != nil {
+			if err := CommandContext(cmd).Err(); err != nil {
 				return fmt.Errorf("白板导出轮询被取消 (jobId=%s): %w", jobID, err)
 			}
 		}
@@ -176,7 +176,7 @@ func pollAndDownloadWhiteboardExport(cmd *cobra.Command, jobID, format, outputDi
 			if downloadURL == "" {
 				return invalidWhiteboardToolResult(whiteboardcore.StandaloneExportQueryTool, fmt.Errorf("SUCCESS response missing downloadUrl"))
 			}
-			return downloadWhiteboardExport(cmd.Context(), jobID, format, outputDir, downloadURL, result)
+			return downloadWhiteboardExport(CommandContext(cmd), jobID, format, outputDir, downloadURL, result)
 		case "INIT", "PENDING", "PROCESSING":
 			continue
 		case "FAILED", "CANCELLED", "TIMEOUT", "PARTIAL_FAILED":
@@ -213,7 +213,7 @@ func downloadWhiteboardExport(ctx context.Context, jobID, format, outputDir, dow
 	if err != nil {
 		return fmt.Errorf("解析白板导出路径失败: %w", err)
 	}
-	if err := checkDownloadConflict(outputPath, false, "whiteboard.export_whiteboard"); err != nil {
+	if err := checkDownloadConflict(ctx, outputPath, false, "whiteboard.export_whiteboard"); err != nil {
 		return whiteboardExportDownloadError(err)
 	}
 	var size int64
@@ -227,7 +227,7 @@ func downloadWhiteboardExport(ctx context.Context, jobID, format, outputDir, dow
 	}); err != nil {
 		return fmt.Errorf("下载白板导出文件失败: %w", whiteboardExportDownloadError(err))
 	}
-	return deps.Out.PrintJSON(map[string]any{"success": true, "jobId": jobID, "status": "SUCCESS", "exportFormat": format, "fileName": fileName, "outputPath": outputPath, "size": size, "logId": whiteboardString(result["logId"])})
+	return OutContext(ctx).PrintJSON(map[string]any{"success": true, "jobId": jobID, "status": "SUCCESS", "exportFormat": format, "fileName": fileName, "outputPath": outputPath, "size": size, "logId": whiteboardString(result["logId"])})
 }
 
 // unwrapWhiteboardExportResult accepts the response shapes used by the

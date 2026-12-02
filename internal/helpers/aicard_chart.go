@@ -131,7 +131,7 @@ func newAicardChartCommand() *cobra.Command {
 		for _, p := range presets {
 			items = append(items, chartRecord(p))
 		}
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{"registryVersion": "1.0", "presets": items, "rendererVerified": false}))
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{"registryVersion": "1.0", "presets": items, "rendererVerified": false}))
 	}}
 	chartLeaf(
 		list,
@@ -147,7 +147,7 @@ func newAicardChartCommand() *cobra.Command {
 		if err != nil {
 			return aicardFailure(cmd, "validation", err.Error(), nil)
 		}
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{"preset": chartRecord(p), "specVersion": "1.0", "chartSpecExample": map[string]any{"specVersion": "1.0", "presetId": p.ID, "title": "Business title", "data": chartExample(p)}, "rendererVerified": false}))
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{"preset": chartRecord(p), "specVersion": "1.0", "chartSpecExample": map[string]any{"specVersion": "1.0", "presetId": p.ID, "title": "Business title", "data": chartExample(p)}, "rendererVerified": false}))
 	}}
 	chartLeaf(
 		explain,
@@ -246,7 +246,7 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 	result := map[string]any{"presetId": artifact.PresetID, "presetAlias": artifact.PresetAlias, "surfaceId": artifact.SurfaceID, "summary": artifact.Summary, "preflight": preflight, "rendererVerified": false, "sent": false}
 	if dry {
 		result["written"] = false
-		return output.StoreResult(cmd.Context(), output.Success(result, output.WithDryRun()))
+		return output.StoreResult(CommandContext(cmd), output.Success(result, output.WithDryRun()))
 	}
 	artifactPath := out + ".artifact.json"
 	if _, err := aicardChartStat(out); err == nil {
@@ -271,5 +271,5 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
 	result["written"], result["cardPath"], result["artifactPath"] = true, out, artifactPath
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }

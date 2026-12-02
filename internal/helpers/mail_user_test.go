@@ -53,7 +53,7 @@ func executeMailUserLookup(t *testing.T, caller *mailUserGetCaller, command stri
 
 func executeMailUserLookupWithExit(t *testing.T, caller *mailUserGetCaller, command string, args ...string) ([]byte, int, error) {
 	t.Helper()
-	return executeMailUserLookupWithContext(t, context.Background(), caller, command, args...)
+	return executeMailUserLookupWithContext(t, legacyTestContext(), caller, command, args...)
 }
 
 func executeMailUserLookupWithContext(t *testing.T, ctx context.Context, caller *mailUserGetCaller, command string, args ...string) ([]byte, int, error) {

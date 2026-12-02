@@ -37,7 +37,7 @@ func TestCrossPlatformCoverageEmployeeOtherAgentStreaming(t *testing.T) {
 					fwd = &execForwarder{name: channel, argv: argv, streamArgv: append(append([]string{}, argv...), "--stream-fixture"), parser: "cc", timeout: 5 * time.Second}
 				}
 				var progress []agentProgress
-				ctx := context.Background()
+				ctx := legacyTestContext()
 				returned := false
 				if card {
 					ctx = context.WithValue(ctx, agentProgressKey{}, func(p agentProgress) {
@@ -75,7 +75,7 @@ func TestCrossPlatformCoverageEmployeeOtherAgentStreaming(t *testing.T) {
 func TestCrossPlatformCoverageEmployeeStreamingOnlyForwarder(t *testing.T) {
 	fwd := &streamingConnectorForwarder{basicConnectorForwarder: &basicConnectorForwarder{reply: "最终答案"}}
 	var progress []agentProgress
-	ctx := context.WithValue(context.Background(), agentProgressKey{}, func(p agentProgress) { progress = append(progress, p) })
+	ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(p agentProgress) { progress = append(progress, p) })
 	answer, err := forwardEmployeeTurn(ctx, fwd, "conversation", "请回复")
 	if err != nil || answer != "最终答案" || !fwd.streamed {
 		t.Fatalf("正文流式渠道未调用流式入口：%q %v", answer, err)
@@ -189,7 +189,7 @@ func TestEmployeeLiveOtherAgentStreaming(t *testing.T) {
 	for _, channel := range strings.Split(channels, ",") {
 		t.Run(channel, func(t *testing.T) {
 			cfg := digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{Channel: channel, DWSProfile: "live-stream:isolated-employee"}, Options: connectAgentOptions{WorkDir: t.TempDir(), Timeout: 90 * time.Second}}
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 100*time.Second)
 			defer cancel()
 			fwd, err := digitalEmployeeNewForwarder(ctx, cfg)
 			if err != nil {

@@ -311,7 +311,7 @@ func TestCrossPlatformCoverageWhiteboardCreateWithContentValidatesAndRedactsDryR
 	}
 	output := installWhiteboardTestCaller(t, caller)
 	cmd := newWhiteboardCommand()
-	ctx, _ := outputpkg.WithResultStore(context.Background())
+	ctx, _ := outputpkg.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SetOut(output)
 	cmd.SetIn(strings.NewReader("yes\n"))
@@ -370,7 +370,7 @@ func TestCrossPlatformCoverageWhiteboardCreateWithContentValidatesAndRedactsDryR
 	}))
 	defer server.Close()
 	client := transport.NewClient(server.Client())
-	if _, err := client.CallTool(context.Background(), server.URL, standaloneWhiteboardCreateTool, caller.calls[0].args); err != nil {
+	if _, err := client.CallTool(legacyTestContext(), server.URL, standaloneWhiteboardCreateTool, caller.calls[0].args); err != nil {
 		t.Fatal(err)
 	}
 	wire := <-wireRequests
@@ -395,7 +395,7 @@ func TestCrossPlatformCoverageWhiteboardCreateWithContentValidatesAndRedactsDryR
 	caller = &whiteboardTestCaller{format: "json", dry: true}
 	output = installWhiteboardTestCaller(t, caller)
 	cmd = newWhiteboardCommand()
-	ctx, _ = outputpkg.WithResultStore(context.Background())
+	ctx, _ = outputpkg.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SetOut(output)
 	cmd.SetIn(strings.NewReader("yes\n"))
@@ -458,7 +458,7 @@ func TestCrossPlatformCoverageWhiteboardCreateEmptySource(t *testing.T) {
 			caller := &whiteboardTestCaller{format: "json", dry: true}
 			buf := installWhiteboardTestCaller(t, caller)
 			cmd := newWhiteboardCommand()
-			ctx, _ := outputpkg.WithResultStore(context.Background())
+			ctx, _ := outputpkg.WithResultStore(legacyTestContext())
 			cmd.SetContext(ctx)
 			cmd.SetOut(buf)
 			cmd.SetIn(strings.NewReader("yes\n"))

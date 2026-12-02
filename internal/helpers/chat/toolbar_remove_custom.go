@@ -14,6 +14,7 @@
 package chat
 
 import (
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/spf13/cobra"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -53,7 +54,11 @@ func newToolbarRemoveCustomCommand() *cobra.Command {
 					apperrors.WithActions("确认目标自定义入口", "获得用户确认后使用 --yes 执行"),
 				)
 			}
-			err = removeChatToolbarCustomShortcutFn(cid, shortcutId)
+			if execctx.IsServerMode(cmd.Context()) {
+				err = callMCPToolOnServerContext(cmd.Context(), "im", "remove_custom_shortcut", map[string]any{"openConversationId": cid, "shortcutId": shortcutId})
+			} else {
+				err = removeChatToolbarCustomShortcutFn(cid, shortcutId)
+			}
 			if isSystemBusy(err) {
 				return toolbarNewSystemBusyError()
 			}

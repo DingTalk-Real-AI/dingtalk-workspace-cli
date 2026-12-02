@@ -298,8 +298,8 @@ func runFileCommentList(cmd *cobra.Command, tool string, args map[string]any) er
 		request["maxResults"] = fileCommentMaxPageSize
 		delete(request, "nextToken")
 	}
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
-		return callMCPToolOnServer(fileCommentServer, tool, request)
+	if Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), fileCommentServer, tool, request)
 	}
 
 	if !fetchAll {
@@ -352,10 +352,10 @@ func runFileCommentList(cmd *cobra.Command, tool string, args map[string]any) er
 
 func runFileCommentCreate(cmd *cobra.Command, tool string, args map[string]any) error {
 	request := fileCommentMCPArgs(args)
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
-		return callMCPToolOnServer(fileCommentServer, tool, request)
+	if Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), fileCommentServer, tool, request)
 	}
-	raw, err := callMCPToolReturnTextOnServer(context.Background(), fileCommentServer, tool, request)
+	raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), fileCommentServer, tool, request)
 	if err != nil {
 		return err
 	}

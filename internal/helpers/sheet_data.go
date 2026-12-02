@@ -72,7 +72,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			toolArgs["matchFormulaText"] = matchFormula
 			includeHidden, _ := cmd.Flags().GetBool("include-hidden")
 			toolArgs["includeHidden"] = includeHidden
-			return callMCPTool("find_cells", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "find_cells", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(findCmd, LeafSpec{
@@ -175,7 +175,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("replace_all", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "replace_all", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(replaceCmd, LeafSpec{
@@ -247,7 +247,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			if err := json.Unmarshal([]byte(mustGetFlag(cmd, "values")), &values); err != nil {
 				return fmt.Errorf("--values JSON 解析失败: %w", err)
 			}
-			return callMCPTool("append_rows", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "append_rows", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 				"values":  values,
@@ -352,7 +352,7 @@ range update 与合并区域冲突时返回 MERGED_CELLS_CONFLICT 的行为。
 				v, _ := cmd.Flags().GetBool("auto-convert")
 				toolArgs["autoConvert"] = v
 			}
-			return callMCPTool("set_range_from_csv", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_range_from_csv", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(csvPutCmd, LeafSpec{
@@ -449,7 +449,7 @@ dws sheet info --node NODE_ID --sheet-id SHEET_ID --format json，并读取 merg
 				v, _ := cmd.Flags().GetInt("max-chars")
 				toolArgs["maxChars"] = v
 			}
-			return callMCPTool("get_range_as_csv", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_range_as_csv", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(csvGetCmd, LeafSpec{

@@ -83,6 +83,7 @@ func PrepareCommandTree(root *cobra.Command) error {
 	}
 	for _, hook := range hooks {
 		cmd := hook.cmd
+		bindExecutionContext(cmd)
 		// Native Cobra validation failures use one shared adapter. Inheritance
 		// also covers help/completion nodes created later by ExecuteC.
 		cmd.SetValidationErrorFunc(normalizeCobraValidationError)

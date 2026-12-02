@@ -50,7 +50,7 @@ func TestCrossPlatformCoverageCodexForwardAppServerFailureAndResumeEdges(t *test
 	codexNewAppServerClient = func(context.Context, string, []string, string) (*codexAppServerClient, error) {
 		return nil, boom
 	}
-	if _, err := (&codexAppServerForwarder{bin: "codex"}).forwardAppServer(context.Background(), "conv", "text", nil, nil); !errors.Is(err, boom) {
+	if _, err := (&codexAppServerForwarder{bin: "codex"}).forwardAppServer(legacyTestContext(), "conv", "text", nil, nil); !errors.Is(err, boom) {
 		t.Fatalf("factory error=%v", err)
 	}
 
@@ -65,7 +65,7 @@ func TestCrossPlatformCoverageCodexForwardAppServerFailureAndResumeEdges(t *test
 	sessions := newCodexThreadSessions("")
 	sessions.setThreadID("conv", "old-thread")
 	fwd := &codexAppServerForwarder{bin: "codex", sessions: sessions}
-	if reply, err := fwd.forwardAppServer(context.Background(), "conv", "text", nil, nil); err != nil || reply != "done" {
+	if reply, err := fwd.forwardAppServer(legacyTestContext(), "conv", "text", nil, nil); err != nil || reply != "done" {
 		t.Fatalf("resume recovery reply=%q err=%v", reply, err)
 	}
 	if sessions.threadID("conv") != "new-thread" {
@@ -82,7 +82,7 @@ func TestCrossPlatformCoverageCodexForwardAppServerFailureAndResumeEdges(t *test
 		t.Run(tc.name, func(t *testing.T) {
 			client := unitCodexClient(&bufferWriteCloser{}, tc.messages...)
 			codexNewAppServerClient = func(context.Context, string, []string, string) (*codexAppServerClient, error) { return client, nil }
-			if _, err := (&codexAppServerForwarder{bin: "codex"}).forwardAppServer(context.Background(), "conv", "text", nil, nil); err == nil {
+			if _, err := (&codexAppServerForwarder{bin: "codex"}).forwardAppServer(legacyTestContext(), "conv", "text", nil, nil); err == nil {
 				t.Fatal("failure returned nil")
 			}
 		})
@@ -113,7 +113,7 @@ func TestCrossPlatformCoverageCodexCwdConstructorAndReadLoopEdges(t *testing.T) 
 	}
 	for _, makeCmd := range cases {
 		codexExecCommandContext = func(context.Context, string, ...string) *exec.Cmd { return makeCmd() }
-		if client, err := newCodexAppServerClient(context.Background(), "codex", []string{"A=B"}, t.TempDir()); err == nil || client != nil {
+		if client, err := newCodexAppServerClient(legacyTestContext(), "codex", []string{"A=B"}, t.TempDir()); err == nil || client != nil {
 			t.Fatalf("constructor client=%v err=%v", client, err)
 		}
 	}
@@ -131,21 +131,21 @@ func TestCrossPlatformCoverageCodexCwdConstructorAndReadLoopEdges(t *testing.T) 
 }
 
 func TestCrossPlatformCoverageCodexClientSendInitializeAndRequestEdges(t *testing.T) {
-	if err := unitCodexClient(&codexNthFailWriter{failAt: 1}).initialize(context.Background()); err == nil {
+	if err := unitCodexClient(&codexNthFailWriter{failAt: 1}).initialize(legacyTestContext()); err == nil {
 		t.Fatal("initialize first send error returned nil")
 	}
 	c := unitCodexClient(&codexNthFailWriter{failAt: 2}, codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(`{}`)})
-	if err := c.initialize(context.Background()); err == nil {
+	if err := c.initialize(legacyTestContext()); err == nil {
 		t.Fatal("initialized notification error returned nil")
 	}
 	if err := unitCodexClient(&codexNthFailWriter{failAt: 1}).send(make(chan int)); err == nil {
 		t.Fatal("marshal error returned nil")
 	}
 	for _, call := range []func(*codexAppServerClient) error{
-		func(c *codexAppServerClient) error { _, err := c.startThread(context.Background(), nil); return err },
-		func(c *codexAppServerClient) error { _, err := c.resumeThread(context.Background(), nil); return err },
+		func(c *codexAppServerClient) error { _, err := c.startThread(legacyTestContext(), nil); return err },
+		func(c *codexAppServerClient) error { _, err := c.resumeThread(legacyTestContext(), nil); return err },
 		func(c *codexAppServerClient) error {
-			_, err := c.runTurn(context.Background(), "thread", "text", nil, nil)
+			_, err := c.runTurn(legacyTestContext(), "thread", "text", nil, nil)
 			return err
 		},
 	} {
@@ -177,7 +177,7 @@ func TestCrossPlatformCoverageCodexRunTurnRemainingEdges(t *testing.T) {
 				close(client.msgs)
 			}
 			var delta string
-			got, err := client.runTurn(context.Background(), "thread", "text", nil, func(s string) { delta = s })
+			got, err := client.runTurn(legacyTestContext(), "thread", "text", nil, func(s string) { delta = s })
 			if (err != nil) != tc.wantErr || got != tc.want {
 				t.Fatalf("got=%q delta=%q err=%v", got, delta, err)
 			}
@@ -193,18 +193,18 @@ func TestCrossPlatformCoverageCodexWaitResponseAndNextEdges(t *testing.T) {
 		codexRPCMessage{ID: &otherID},
 		codexRPCMessage{ID: &wantID, Error: &codexRPCError{Message: "response"}},
 	)
-	if _, err := c.waitResponse(context.Background(), wantID); err == nil {
+	if _, err := c.waitResponse(legacyTestContext(), wantID); err == nil {
 		t.Fatal("response error returned nil")
 	}
 	c = unitCodexClient(&bufferWriteCloser{})
 	close(c.msgs)
-	if _, err := c.waitResponse(context.Background(), wantID); err == nil {
+	if _, err := c.waitResponse(legacyTestContext(), wantID); err == nil {
 		t.Fatal("closed response returned nil")
 	}
 
 	closed := unitCodexClient(&bufferWriteCloser{})
 	close(closed.msgs)
-	if _, err := closed.next(context.Background()); err == nil {
+	if _, err := closed.next(legacyTestContext()); err == nil {
 		t.Fatal("closed buffered channel returned nil")
 	}
 	delayed := unitCodexClient(&bufferWriteCloser{})
@@ -212,7 +212,7 @@ func TestCrossPlatformCoverageCodexWaitResponseAndNextEdges(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		delayed.msgs <- codexRPCMessage{Method: "delayed"}
 	}()
-	if msg, err := delayed.next(context.Background()); err != nil || msg.Method != "delayed" {
+	if msg, err := delayed.next(legacyTestContext()); err != nil || msg.Method != "delayed" {
 		t.Fatalf("delayed msg=%+v err=%v", msg, err)
 	}
 	delayedClose := unitCodexClient(&bufferWriteCloser{})
@@ -220,21 +220,21 @@ func TestCrossPlatformCoverageCodexWaitResponseAndNextEdges(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		close(delayedClose.msgs)
 	}()
-	if _, err := delayedClose.next(context.Background()); err == nil {
+	if _, err := delayedClose.next(legacyTestContext()); err == nil {
 		t.Fatal("delayed close returned nil")
 	}
 	readFailure := unitCodexClient(&bufferWriteCloser{})
 	readFailure.readErr <- errors.New("read")
-	if _, err := readFailure.next(context.Background()); err == nil {
+	if _, err := readFailure.next(legacyTestContext()); err == nil {
 		t.Fatal("read error returned nil")
 	}
 	done := unitCodexClient(&bufferWriteCloser{})
 	close(done.done)
-	if _, err := done.next(context.Background()); err == nil {
+	if _, err := done.next(legacyTestContext()); err == nil {
 		t.Fatal("done returned nil")
 	}
 	cancelled := unitCodexClient(&bufferWriteCloser{})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, err := cancelled.next(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel error=%v", err)

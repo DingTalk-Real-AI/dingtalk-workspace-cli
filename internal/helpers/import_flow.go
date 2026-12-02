@@ -500,7 +500,7 @@ func runImportUploadFallback(cmd *cobra.Command, cfg importFlowConfig, file prep
 	if filepath.Ext(uploadName) == "" && file.extension != "" {
 		uploadName += "." + file.extension
 	}
-	jsonMode := deps.Caller.Format() == "json"
+	jsonMode := Caller(CommandContext(cmd)).Format() == "json"
 
 	// 回退上传真实执行的首个调用是 doc.get_file_upload_info；dry-run 在渲染任何
 	// warning/preview 前与之一致地先做委托预检，避免带 --principal-user-id 时
@@ -508,18 +508,18 @@ func runImportUploadFallback(cmd *cobra.Command, cfg importFlowConfig, file prep
 	// 即 return（不输出预览）。真实执行无需在此预检：get_file_upload_info 调用本身
 	// 会被委托装饰器把关；未设 --principal-user-id 或非 dry-run caller 时该预检为
 	// no-op。预检参数复用 docFileUploadInfoArgs，与真实首个调用参数一致。
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		precheckArgs := docFileUploadInfoArgs(uploadName, file.size, file.folder, file.workspace, "")
 		if err := markdownDryRunDelegationPrecheck(cmd, cfg.importServerID(), "get_file_upload_info", precheckArgs); err != nil {
 			return err
 		}
 	}
 
-	deps.Out.PrintWarning(fmt.Sprintf(
+	Out(cmd).PrintWarning(fmt.Sprintf(
 		"%s 文件不支持转换为在线文档（支持: %s），已自动改走文件上传链路，以原文件形式存入解析出的文档目标位置；如需在线文档，请先将内容转换为 md 后重新执行 doc import；上传到钉盘请用 dws drive upload",
 		label, cfg.supportedFormatsText))
 
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		if jsonMode {
 			result := map[string]any{
 				"dry_run":             true,
@@ -535,25 +535,25 @@ func runImportUploadFallback(cmd *cobra.Command, cfg importFlowConfig, file prep
 				"size":                file.size,
 			}
 			addImportTargetReceipt(result, file, cfg.defaultTargetSource)
-			return deps.Out.PrintJSON(result)
+			return Out(cmd).PrintJSON(result)
 		}
-		deps.Out.PrintKeyValue("操作", "上传文件到钉钉文档（doc import 回退）")
-		deps.Out.PrintKeyValue("文件", file.path)
-		deps.Out.PrintKeyValue("名称", uploadName)
-		deps.Out.PrintKeyValue("格式", file.extension)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", file.size))
+		Out(cmd).PrintKeyValue("操作", "上传文件到钉钉文档（doc import 回退）")
+		Out(cmd).PrintKeyValue("文件", file.path)
+		Out(cmd).PrintKeyValue("名称", uploadName)
+		Out(cmd).PrintKeyValue("格式", file.extension)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", file.size))
 		return nil
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(ctx, filePutFlowTimeout(CommandContext(cmd)))
 	defer cancel()
 
 	if !jsonMode {
-		deps.Out.PrintInfo("按原文件上传中（未转换为在线文档）...")
+		Out(cmd).PrintInfo("按原文件上传中（未转换为在线文档）...")
 	}
 	text, err := docSpaceUploadCommitText(ctx, file.path, uploadName, file.size, file.folder, file.workspace)
 	if err != nil {
@@ -589,7 +589,7 @@ func runImportUploadFallback(cmd *cobra.Command, cfg importFlowConfig, file prep
 		result["target"] = importTargetSummary(file)
 		result["verification"] = verification
 	}
-	return deps.Out.PrintJSON(result)
+	return Out(cmd).PrintJSON(result)
 }
 
 // uploadCommitIDKeys 是 commit_uploaded_file 响应中可作为文件标识的字段，
@@ -655,9 +655,9 @@ func runImportCommand(cmd *cobra.Command, args []string, cfg importFlowConfig) e
 		return err
 	}
 	uploadFallback := cfg.uploadFallback && !cfg.supportedFormats[file.extension]
-	jsonMode := deps.Caller.Format() == "json"
+	jsonMode := Caller(CommandContext(cmd)).Format() == "json"
 
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		if uploadFallback {
 			return runImportUploadFallback(cmd, cfg, file)
 		}
@@ -686,17 +686,17 @@ func runImportCommand(cmd *cobra.Command, args []string, cfg importFlowConfig) e
 				"size":         file.size,
 			}
 			addImportTargetReceipt(result, file, cfg.defaultTargetSource)
-			return deps.Out.PrintJSON(result)
+			return Out(cmd).PrintJSON(result)
 		}
-		deps.Out.PrintKeyValue("操作", cfg.operation)
-		deps.Out.PrintKeyValue("文件", file.path)
-		deps.Out.PrintKeyValue("名称", file.name)
-		deps.Out.PrintKeyValue("格式", file.extension)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", file.size))
+		Out(cmd).PrintKeyValue("操作", cfg.operation)
+		Out(cmd).PrintKeyValue("文件", file.path)
+		Out(cmd).PrintKeyValue("名称", file.name)
+		Out(cmd).PrintKeyValue("格式", file.extension)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", file.size))
 		return nil
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -720,7 +720,7 @@ func runImportCommand(cmd *cobra.Command, args []string, cfg importFlowConfig) e
 	}
 
 	if !jsonMode {
-		deps.Out.PrintInfo("[1/4] 创建导入会话...")
+		Out(cmd).PrintInfo("[1/4] 创建导入会话...")
 	}
 	sessionArgs := importSessionArgs(file)
 
@@ -736,26 +736,26 @@ func runImportCommand(cmd *cobra.Command, args []string, cfg importFlowConfig) e
 	uploadURL, _ := sessionResult["uploadUrl"].(string)
 	if sessionID == "" || uploadURL == "" {
 		if !jsonMode {
-			deps.Out.PrintRaw(sessionText)
+			Out(cmd).PrintRaw(sessionText)
 		}
 		return fmt.Errorf("创建导入会话成功但缺少 sessionId 或 uploadUrl")
 	}
 	if !jsonMode {
-		deps.Out.PrintInfo(fmt.Sprintf("    会话已创建，sessionId: %s", sessionID))
+		Out(cmd).PrintInfo(fmt.Sprintf("    会话已创建，sessionId: %s", sessionID))
 	}
 
 	if !jsonMode {
-		deps.Out.PrintInfo("[2/4] 上传文件...")
+		Out(cmd).PrintInfo("[2/4] 上传文件...")
 	}
 	if err := httpPutFile(ctx, uploadURL, nil, file.path, file.size); err != nil {
 		return fmt.Errorf("文件上传失败 (sessionId=%s): %w", sessionID, err)
 	}
 	if !jsonMode {
-		deps.Out.PrintInfo("    文件上传完成")
+		Out(cmd).PrintInfo("    文件上传完成")
 	}
 
 	if !jsonMode {
-		deps.Out.PrintInfo("[3/4] 确认导入，启动格式转换...")
+		Out(cmd).PrintInfo("[3/4] 确认导入，启动格式转换...")
 	}
 	confirmText, err := cfg.callTool(ctx, "confirm_import", map[string]any{"sessionId": sessionID})
 	if err != nil {
@@ -768,16 +768,16 @@ func runImportCommand(cmd *cobra.Command, args []string, cfg importFlowConfig) e
 	taskID, _ := confirmResult["taskId"].(string)
 	if taskID == "" {
 		if !jsonMode {
-			deps.Out.PrintRaw(confirmText)
+			Out(cmd).PrintRaw(confirmText)
 		}
 		return fmt.Errorf("确认导入成功但未返回 taskId")
 	}
 	if !jsonMode {
-		deps.Out.PrintInfo(fmt.Sprintf("    转换任务已提交，taskId: %s", taskID))
+		Out(cmd).PrintInfo(fmt.Sprintf("    转换任务已提交，taskId: %s", taskID))
 	}
 
 	if !jsonMode {
-		deps.Out.PrintInfo("[4/4] 等待格式转换完成...")
+		Out(cmd).PrintInfo("[4/4] 等待格式转换完成...")
 	}
 	result, err := pollImportTask(ctx, taskID, cfg)
 	if err != nil {
@@ -787,9 +787,9 @@ func runImportCommand(cmd *cobra.Command, args []string, cfg importFlowConfig) e
 		}
 		if cfg.timeoutAsResult {
 			if !jsonMode {
-				deps.Out.PrintInfo(timeoutErr.Error())
+				Out(cmd).PrintInfo(timeoutErr.Error())
 			}
-			return deps.Out.PrintJSON(map[string]any{
+			return Out(cmd).PrintJSON(map[string]any{
 				"success":      false,
 				"timed_out":    true,
 				"taskId":       taskID,
@@ -829,9 +829,9 @@ func runImportCommand(cmd *cobra.Command, args []string, cfg importFlowConfig) e
 		finalResult["verification"] = verification
 	}
 	if !jsonMode {
-		deps.Out.PrintInfo(fmt.Sprintf("导入完成: %s", documentURL))
+		Out(cmd).PrintInfo(fmt.Sprintf("导入完成: %s", documentURL))
 	}
-	return deps.Out.PrintJSON(finalResult)
+	return Out(cmd).PrintJSON(finalResult)
 }
 
 func importRecoveryCommand(cfg importFlowConfig, taskID string, file preparedImportFile) string {
@@ -862,8 +862,8 @@ func runImportGetCommand(cmd *cobra.Command, cfg importFlowConfig) error {
 	} else if target.workspace != "" {
 		target.targetSource = "explicit_workspace"
 	}
-	if deps.Caller.DryRun() {
-		if deps.Caller.Format() == "json" {
+	if Caller(CommandContext(cmd)).DryRun() {
+		if Caller(CommandContext(cmd)).Format() == "json" {
 			preview := map[string]any{
 				"dry_run":      true,
 				"executed":     false,
@@ -874,14 +874,14 @@ func runImportGetCommand(cmd *cobra.Command, cfg importFlowConfig) error {
 			if cfg.verifyPlacement {
 				preview["target"] = importTargetSummary(target)
 			}
-			return deps.Out.PrintJSON(preview)
+			return Out(cmd).PrintJSON(preview)
 		}
-		deps.Out.PrintKeyValue("操作", cfg.queryOperation)
-		deps.Out.PrintKeyValue("任务ID", taskID)
+		Out(cmd).PrintKeyValue("操作", cfg.queryOperation)
+		Out(cmd).PrintKeyValue("任务ID", taskID)
 		return nil
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -916,13 +916,13 @@ func runImportGetCommand(cmd *cobra.Command, cfg importFlowConfig) error {
 		if cfg.includeNodeID {
 			result["nodeId"] = nodeID
 		}
-		return deps.Out.PrintJSON(result)
+		return Out(cmd).PrintJSON(result)
 	}
 	if strings.EqualFold(status, "processing") {
-		return deps.Out.PrintJSON(result)
+		return Out(cmd).PrintJSON(result)
 	}
 
-	if err := deps.Out.PrintJSON(result); err != nil {
+	if err := Out(cmd).PrintJSON(result); err != nil {
 		return err
 	}
 	if message != "" {
@@ -938,8 +938,8 @@ func pollImportTask(ctx context.Context, taskID string, cfg importFlowConfig) (m
 	}
 	for attempt := 1; attempt <= poll.maxPolls; attempt++ {
 		interval := poll.interval(attempt)
-		if deps.Caller.Format() != "json" {
-			deps.Out.PrintInfo(fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, poll.maxPolls, interval))
+		if Caller(ctx).Format() != "json" {
+			OutContext(ctx).PrintInfo(fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, poll.maxPolls, interval))
 		}
 		if err := poll.wait(ctx, interval); err != nil {
 			return nil, fmt.Errorf("导入轮询被取消 (taskId=%s): %w", taskID, err)

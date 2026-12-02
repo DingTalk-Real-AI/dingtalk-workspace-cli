@@ -37,7 +37,7 @@ func TestEmployeeLiveApprovalCardReplacement(t *testing.T) {
 		t.Fatal("员工运行配置不可读")
 	}
 	testseam.Swap(t, &daemonExecutable, func() (string, error) { return bin, nil })
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 6*time.Minute)
 	defer cancel()
 	// 生产员工在审批回合超时后继续运行，测试不能同时取消原卡的收尾上下文。
 	runtimeCtx, stopRuntime := context.WithCancel(context.WithoutCancel(ctx))

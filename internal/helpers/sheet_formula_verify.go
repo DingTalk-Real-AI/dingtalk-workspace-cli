@@ -53,7 +53,7 @@ func newSheetFormulaVerifyCmd() *cobra.Command {
 				toolArgs["maxCells"] = v
 			}
 			exitOnError, _ := cmd.Flags().GetBool("exit-on-error")
-			return callMCPToolFormulaVerify(toolArgs, exitOnError)
+			return callMCPToolFormulaVerify(CommandContext(cmd), toolArgs, exitOnError)
 		},
 	}
 	cmd.Flags().String("node", "", "表格文档 ID 或 URL (必填)")
@@ -95,11 +95,11 @@ func newSheetFormulaVerifyCmd() *cobra.Command {
 
 // callMCPToolFormulaVerify 与常规打印路径的差异：--exit-on-error 需要读取
 // 返回 payload 判定是否存在公式错误，故走 ReturnText 再自行 PrintJSON。
-func callMCPToolFormulaVerify(toolArgs map[string]any, exitOnError bool) error {
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer("sheet", sheetFormulaVerifyRemoteTool, toolArgs)
+func callMCPToolFormulaVerify(ctx context.Context, toolArgs map[string]any, exitOnError bool) error {
+	if Caller(ctx).DryRun() {
+		return CallMCPToolOnServerContext(ctx, "sheet", sheetFormulaVerifyRemoteTool, toolArgs)
 	}
-	text, err := callMCPToolReturnTextOnServer(context.Background(), "sheet", sheetFormulaVerifyRemoteTool, toolArgs)
+	text, err := callMCPToolReturnTextOnServer(ctx, "sheet", sheetFormulaVerifyRemoteTool, toolArgs)
 	if err != nil {
 		return err
 	}
@@ -108,13 +108,13 @@ func callMCPToolFormulaVerify(toolArgs map[string]any, exitOnError bool) error {
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
-		deps.Out.PrintRaw(text)
+		OutContext(ctx).PrintRaw(text)
 		return nil
 	}
 	if parsed == nil {
 		return fmt.Errorf("%s returned empty result", sheetFormulaVerifyRemoteTool)
 	}
-	if err := deps.Out.PrintJSON(parsed); err != nil {
+	if err := OutContext(ctx).PrintJSON(parsed); err != nil {
 		return err
 	}
 	if exitOnError && formulaVerifyHasErrors(parsed) {

@@ -46,7 +46,7 @@ func aitableNavigationDryRunResult(cmd *cobra.Command, tool string, args map[str
 	if corecmd.BoolFlag(cmd, "dry-run") {
 		return output.Success(map[string]any{"tool": tool, "arguments": args, "executed": false}, output.WithDryRun()), true
 	}
-	return aitableUnifiedDryRunResult(tool, args)
+	return aitableUnifiedDryRunResult(CommandContext(cmd), tool, args)
 }
 
 // AitableNavigationBusinessResultSpec describes data after unwrapping the MCP envelope.
@@ -72,9 +72,9 @@ func AitableNavigationBusinessResultSpec() *contract.ResultSpec {
 // ExecuteAitableNavigationResult changes presentation only: one write, no extra read or retry.
 func ExecuteAitableNavigationResult(cmd *cobra.Command, tool string, args map[string]any) error {
 	if preview, ok := aitableNavigationDryRunResult(cmd, tool, args); ok {
-		return output.StoreResult(cmd.Context(), preview)
+		return output.StoreResult(CommandContext(cmd), preview)
 	}
-	data, err := callAitableUnifiedDataContext(cmd.Context(), tool, args)
+	data, err := callAitableUnifiedDataContext(CommandContext(cmd), tool, args)
 	if err != nil {
 		return err
 	}
@@ -85,18 +85,18 @@ func ExecuteAitableNavigationResult(cmd *cobra.Command, tool string, args map[st
 	status, hasStatus := object["verificationStatus"]
 	// These Base DTOs predate verificationStatus; omission remains a call receipt.
 	if !hasStatus && (tool == "create_base" || tool == "copy_base" || tool == "update_base") {
-		return output.StoreResult(cmd.Context(), output.Success(data))
+		return output.StoreResult(CommandContext(cmd), output.Success(data))
 	}
 	switch status {
 	case "verified":
-		return output.StoreResult(cmd.Context(), output.Success(data))
+		return output.StoreResult(CommandContext(cmd), output.Success(data))
 	case "pending":
 		if operation := aitableNavigationPendingOperation(tool, args, object); operation != nil {
-			return output.StoreResult(cmd.Context(), output.Pending(data, operation))
+			return output.StoreResult(CommandContext(cmd), output.Pending(data, operation))
 		}
 	}
 	started := true
-	return output.StoreResult(cmd.Context(), output.Failure(&output.ErrorInfo{
+	return output.StoreResult(CommandContext(cmd), output.Failure(&output.ErrorInfo{
 		Type: "api", Subtype: "projection_unknown", Message: "服务端核验状态无效或缺少恢复 ID，请保留回执并只读核对目标，不要自动重放写入",
 		ExecutionStarted: &started, Details: map[string]any{"result": data},
 	}))

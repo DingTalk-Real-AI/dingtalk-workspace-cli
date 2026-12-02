@@ -225,22 +225,22 @@ func runCreateSheetWithData(cmd *cobra.Command, createArgs map[string]any, value
 		styleOps = ops
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "创建表格并写入初始数据")
-		deps.Out.PrintKeyValue("名称", fmt.Sprintf("%v", createArgs["name"]))
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "创建表格并写入初始数据")
+		Out(cmd).PrintKeyValue("名称", fmt.Sprintf("%v", createArgs["name"]))
 		return nil
 	}
 
 	// json 模式下进度提示会污染 stdout，末尾统一输出创建结果 JSON。
-	jsonMode := deps.Caller.Format() == "json"
+	jsonMode := Caller(CommandContext(cmd)).Format() == "json"
 	progress := func(msg string) {
 		if !jsonMode {
-			deps.Out.PrintInfo(msg)
+			Out(cmd).PrintInfo(msg)
 		}
 	}
 
@@ -374,7 +374,7 @@ func runCreateSheetWithData(cmd *cobra.Command, createArgs map[string]any, value
 			map[string]any{"dataWritten": true},
 		)
 	}
-	deps.Out.PrintRaw(createResult)
+	Out(cmd).PrintRaw(createResult)
 	return nil
 }
 

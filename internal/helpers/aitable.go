@@ -280,7 +280,7 @@ func resolveWorkflowDSL(cmd *cobra.Command) (map[string]any, error) {
 // the reviewed valid/flowId envelope before rendering any success output.
 // create_workflow is non-idempotent, so transport uncertainty is never retried.
 func executeAitableWorkflowPublish(ctx context.Context, toolName string, args map[string]any) error {
-	if deps.Caller.DryRun() {
+	if Caller(ctx).DryRun() {
 		return CallMCPToolOnServerContext(ctx, "aitable", toolName, args)
 	}
 	raw, err := callMCPToolReturnTextOnServer(ctx, "aitable", toolName, args)
@@ -304,7 +304,7 @@ func executeAitableWorkflowPublish(ctx context.Context, toolName string, args ma
 	if flowID == "" {
 		return fmt.Errorf("%s response is missing a non-empty flowId", toolName)
 	}
-	return RenderLegacyMCPText(toolName, raw)
+	return RenderLegacyMCPTextContext(ctx, toolName, raw)
 }
 
 func strictAitableWorkflowPublishResult(envelope map[string]any) (valid bool, validFound bool, flowID string, err error) {
@@ -442,7 +442,7 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 		} else {
 			requestArgs["cursor"] = cursor
 		}
-		toolResult, err := deps.Caller.CallTool(ctx, serverID, "query_records", requestArgs)
+		toolResult, err := Caller(ctx).CallTool(ctx, serverID, "query_records", requestArgs)
 		if err != nil {
 			return paging.Page{}, err
 		}
@@ -502,7 +502,7 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 	if result.TotalCount != nil {
 		mergedData["totalCount"] = *result.TotalCount
 	}
-	return deps.Out.PrintJSON(map[string]any{"data": mergedData})
+	return OutContext(ctx).PrintJSON(map[string]any{"data": mergedData})
 }
 
 func parseRecordQueryPage(text string) (paging.Page, error) {
@@ -1340,8 +1340,8 @@ func callAitableUnifiedDataOnServerContext(ctx context.Context, serverID, toolNa
 	return data, nil
 }
 
-func aitableUnifiedDryRunResult(toolName string, args map[string]any) (output.CommandResult, bool) {
-	if deps == nil || deps.Caller == nil || !deps.Caller.DryRun() {
+func aitableUnifiedDryRunResult(ctx context.Context, toolName string, args map[string]any) (output.CommandResult, bool) {
+	if Caller(ctx) == nil || !Caller(ctx).DryRun() {
 		return nil, false
 	}
 	return output.Success(map[string]any{
@@ -1383,10 +1383,10 @@ func aitableJSONInteger(value any) bool {
 }
 
 func callAitableRecordIDsResult(cmd *cobra.Command, args map[string]any) (output.CommandResult, error) {
-	if result, ok := aitableUnifiedDryRunResult("query_record_ids", args); ok {
+	if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), "query_record_ids", args); ok {
 		return result, nil
 	}
-	data, err := callAitableUnifiedDataContext(cmd.Context(), "query_record_ids", args)
+	data, err := callAitableUnifiedDataContext(CommandContext(cmd), "query_record_ids", args)
 	if err != nil {
 		return nil, err
 	}
@@ -1506,7 +1506,7 @@ func callAitableHelperToolContext(ctx context.Context, toolName string, args map
 }
 
 func callAitableHelperResult(cmd *cobra.Command, toolName string, args map[string]any) (output.CommandResult, error) {
-	if result, ok := aitableUnifiedDryRunResult(toolName, args); ok {
+	if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), toolName, args); ok {
 		return result, nil
 	}
 	call := func(ctx context.Context) (any, error) {
@@ -1515,9 +1515,9 @@ func callAitableHelperResult(cmd *cobra.Command, toolName string, args map[strin
 	var raw any
 	var err error
 	if isAitableReadRetryTool(toolName) {
-		raw, err = callAitableReadWithRetry(cmd.Context(), toolName, call)
+		raw, err = callAitableReadWithRetry(CommandContext(cmd), toolName, call)
 	} else {
-		raw, err = call(cmd.Context())
+		raw, err = call(CommandContext(cmd))
 	}
 	if err != nil {
 		return nil, err
@@ -1683,7 +1683,7 @@ func walkViewPath(view map[string]any, path string) any {
 // printViewSubBlock 把已经从 view get 响应里投影出的子块包成标准 envelope
 // {status, data, error} 输出，与 callAitableTool 的响应形态一致；测试 / agent /
 // jq 都按 .data 取值。子块为 nil 时输出 data:{}。
-func printViewSubBlock(block any) error {
+func printViewSubBlock(ctx context.Context, block any) error {
 	if block == nil {
 		block = map[string]any{}
 	}
@@ -1692,7 +1692,7 @@ func printViewSubBlock(block any) error {
 		"data":   block,
 		"error":  map[string]any{},
 	}
-	return deps.Out.PrintJSON(envelope)
+	return OutContext(ctx).PrintJSON(envelope)
 }
 
 // findFormViewByID 从 list_form_views 响应里递归定位 viewId 匹配的表单对象。
@@ -1867,7 +1867,7 @@ func runAitableViewGetAttr(cmd *cobra.Command, attrUse, blockKey string, viewTyp
 	if err != nil {
 		return err
 	}
-	view, viewType, err := getViewRaw(cmd.Context(), baseID, mustGetFlag(cmd, "table-id"), mustGetFlag(cmd, "view-id"))
+	view, viewType, err := getViewRaw(CommandContext(cmd), baseID, mustGetFlag(cmd, "table-id"), mustGetFlag(cmd, "view-id"))
 	if err != nil {
 		return err
 	}
@@ -1885,7 +1885,7 @@ func runAitableViewGetAttr(cmd *cobra.Command, attrUse, blockKey string, viewTyp
 	// blockKey 支持 dotted path（如 "custom.widthMap"），供 read 路径
 	// 投影到嵌套字段。服务端某些属性（fieldWidths）写入走 config.<key>，
 	// 但 get_views 响应里落到 view.custom.<sub>，read/write 路径不对称。
-	return printViewSubBlock(walkViewPath(view, key))
+	return printViewSubBlock(CommandContext(cmd), walkViewPath(view, key))
 }
 
 // viewUpdateCommonPreflight validates base-id/table-id/view-id; when needed it
@@ -1904,7 +1904,7 @@ func viewUpdateCommonPreflight(cmd *cobra.Command, attr string,
 	viewID = mustGetFlag(cmd, "view-id")
 	blockKey = attr
 	if dynamicDispatch || len(viewTypeWhitelist) > 0 {
-		_, viewType, e := getViewRaw(cmd.Context(), baseID, tableID, viewID)
+		_, viewType, e := getViewRaw(CommandContext(cmd), baseID, tableID, viewID)
 		if e != nil {
 			err = e
 			return
@@ -1938,7 +1938,7 @@ func runAitableViewUpdateArray(cmd *cobra.Command, blockKey string) error {
 	if err := normalizeViewConfigBlock(cfgMap); err != nil {
 		return err
 	}
-	return callUpdateViewWithBlock(cmd.Context(), baseID, tableID, viewID, blockKey, cfgMap[blockKey], nil)
+	return callUpdateViewWithBlock(CommandContext(cmd), baseID, tableID, viewID, blockKey, cfgMap[blockKey], nil)
 }
 
 func runAitableViewUpdateFilter(cmd *cobra.Command) error {
@@ -1958,7 +1958,7 @@ func runAitableViewUpdateFilter(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	fieldTypes, err := loadAitableFieldTypes(cmd.Context(), baseID, tableID)
+	fieldTypes, err := loadAitableFieldTypes(CommandContext(cmd), baseID, tableID)
 	if err != nil {
 		return err
 	}
@@ -1966,7 +1966,7 @@ func runAitableViewUpdateFilter(cmd *cobra.Command) error {
 		return apperrors.NewValidation(err.Error())
 	}
 	filter, resolutionPerformed, err := normalizeAitableViewFilterEntities(
-		filter, fieldTypes, nativeAitableEntityReader{ctx: cmd.Context()})
+		filter, fieldTypes, nativeAitableEntityReader{ctx: CommandContext(cmd)})
 	if err != nil {
 		return err
 	}
@@ -1974,13 +1974,13 @@ func runAitableViewUpdateFilter(cmd *cobra.Command) error {
 		"baseId": baseID, "tableId": tableID, "viewId": viewID,
 		"config": map[string]any{"filter": filter},
 	}
-	if deps.Caller.DryRun() {
-		return deps.Out.PrintJSON(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return Out(cmd).PrintJSON(map[string]any{
 			"dry_run": true, "executed": false, "resolutionPerformed": resolutionPerformed,
 			"tool": "update_view", "arguments": toolArgs,
 		})
 	}
-	writeResponse, err := callMCPToolReturnTextOnServer(cmd.Context(), "aitable", "update_view", toolArgs)
+	writeResponse, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "aitable", "update_view", toolArgs)
 	if err != nil {
 		return err
 	}
@@ -1996,7 +1996,7 @@ func runAitableViewUpdateFilter(cmd *cobra.Command) error {
 			}
 			aitableViewFilterReadbackSleep(backoff)
 		}
-		view, _, err := getViewRaw(cmd.Context(), baseID, tableID, viewID)
+		view, _, err := getViewRaw(CommandContext(cmd), baseID, tableID, viewID)
 		if err != nil {
 			readBackUnknown = false
 			readBackErr = err
@@ -2056,7 +2056,7 @@ func runAitableViewUpdateFilter(cmd *cobra.Command) error {
 			apperrors.WithCause(readBackErr),
 		)
 	}
-	return deps.Out.PrintJSON(map[string]any{
+	return Out(cmd).PrintJSON(map[string]any{
 		"success": true,
 		"data": map[string]any{
 			"baseId": baseID, "tableId": tableID, "viewId": viewID,
@@ -2515,7 +2515,7 @@ exists=false 时不要猜测 nodeId，可调用 record primary-doc-create 创建
 				return err
 			}
 			baseID, _ := mustFlagOrFallback(cmd, "base-id", "base")
-			return callAitableCompatibleReadToolContext(cmd.Context(), "get_cell_doc", "get_base_primary_doc_id", map[string]any{
+			return callAitableCompatibleReadToolContext(CommandContext(cmd), "get_cell_doc", "get_base_primary_doc_id", map[string]any{
 				"baseId":   baseID,
 				"tableId":  mustGetFlag(cmd, "table-id"),
 				"recordId": mustGetFlag(cmd, "record-id"),
@@ -2564,7 +2564,7 @@ exists=false 时不要猜测 nodeId，可调用 record primary-doc-create 创建
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callAitableCompatibleReceipt(cmd.Context(), "list_bases", toolArgs)
+			return callAitableCompatibleReceipt(CommandContext(cmd), "list_bases", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(baseListCmd, LeafSpec{
@@ -2603,7 +2603,7 @@ exists=false 时不要猜测 nodeId，可调用 record primary-doc-create 创建
 				if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 					toolArgs["cursor"] = v
 				}
-				return callAitableToolContext(cmd.Context(), "list_bases", toolArgs)
+				return callAitableToolContext(CommandContext(cmd), "list_bases", toolArgs)
 			}
 			toolArgs := map[string]any{
 				"query": query,
@@ -2611,7 +2611,7 @@ exists=false 时不要猜测 nodeId，可调用 record primary-doc-create 创建
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "search_bases", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "search_bases", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(baseSearchCmd, LeafSpec{
@@ -2646,7 +2646,7 @@ exists=false 时不要猜测 nodeId，可调用 record primary-doc-create 创建
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_base", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_base", map[string]any{
 				"baseId": baseID,
 			})
 		},
@@ -2794,7 +2794,7 @@ MCP 层会进一步兼容同字段传入的标准节点 URL，并在创建前解
 			if v, _ := cmd.Flags().GetString("reason"); v != "" {
 				toolArgs["reason"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "delete_base", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "delete_base", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(baseDeleteCmd, LeafSpec{
@@ -2900,7 +2900,7 @@ MCP 层会进一步兼容同字段传入的标准节点 URL，并在创建前解
 			if v, _ := cmd.Flags().GetString("table-ids"); v != "" {
 				toolArgs["tableIds"] = parseCSVValues(v)
 			}
-			return callAitableToolContext(cmd.Context(), "get_tables", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "get_tables", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(tableGetCmd, LeafSpec{
@@ -3080,7 +3080,7 @@ config 结构参考：
 			if rnKey != "" {
 				toolArgs["recordNameKey"] = rnKey
 			}
-			return callAitableToolContext(cmd.Context(), "update_table", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "update_table", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(tableUpdateCmd, LeafSpec{
@@ -3133,7 +3133,7 @@ config 结构参考：
 			if v, _ := cmd.Flags().GetString("reason"); v != "" {
 				toolArgs["reason"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "delete_table", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "delete_table", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(tableDeleteCmd, LeafSpec{
@@ -3190,7 +3190,7 @@ config 结构参考：
 			if v, _ := cmd.Flags().GetString("field-ids"); v != "" {
 				toolArgs["fieldIds"] = parseCSVValues(v)
 			}
-			return callAitableToolContext(cmd.Context(), "get_fields", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "get_fields", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(fieldGetCmd, LeafSpec{
@@ -3414,7 +3414,7 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 					}
 				}
 			}
-			return callAitableToolContext(cmd.Context(), "update_field", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "update_field", toolArgs)
 		},
 	}
 	fieldUpdateCmd.Long += "\n返回携带 Web 对象定位参数的 url/links；实际定位由 Web 页面处理，链接不代表写后核验完成。"
@@ -3478,7 +3478,7 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 			if v, _ := cmd.Flags().GetInt("limit"); v > 0 {
 				toolArgs["limit"] = v
 			}
-			return callMCPToolContext(cmd.Context(), "search_field_options", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_field_options", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(fieldSearchOptionsCmd, LeafSpec{
@@ -3523,7 +3523,7 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "delete_field", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "delete_field", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"fieldId": fieldID,
@@ -3589,7 +3589,7 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 				}
 				toolArgs["recordIds"] = recordIDs
 			}
-			return callAitableToolContext(cmd.Context(), "run_ai_field", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "run_ai_field", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(fieldRunAICmd, LeafSpec{
@@ -3727,10 +3727,10 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 
 			if cmd.Flags().Changed("view-id") {
 				viewID, _ := cmd.Flags().GetString("view-id")
-				if deps.Caller.DryRun() {
-					return deps.Out.PrintJSON(map[string]any{"dry_run": true, "executed": false, "viewId": viewID, "plan": []string{"get_views: validate exact identity and compile filter/sort", "query_records: apply compiled view defaults"}, "arguments": toolArgs})
+				if Caller(CommandContext(cmd)).DryRun() {
+					return Out(cmd).PrintJSON(map[string]any{"dry_run": true, "executed": false, "viewId": viewID, "plan": []string{"get_views: validate exact identity and compile filter/sort", "query_records: apply compiled view defaults"}, "arguments": toolArgs})
 				}
-				toolArgs, err = AITableQueryWithView(cmd.Context(), toolArgs, viewID, false)
+				toolArgs, err = AITableQueryWithView(CommandContext(cmd), toolArgs, viewID, false)
 				if err != nil {
 					return err
 				}
@@ -3738,11 +3738,11 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 			// --all: 自动翻页，合并所有页的 records 后统一输出
 			fetchAll, _ := cmd.Flags().GetBool("all")
 			if !fetchAll {
-				return callAitableToolContext(cmd.Context(), "query_records", toolArgs)
+				return callAitableToolContext(CommandContext(cmd), "query_records", toolArgs)
 			}
 			// The flag default is already 50; an explicit zero means unlimited.
 			pageLimit, _ := cmd.Flags().GetInt("page-limit")
-			return recordQueryFetchAll(cmd.Context(), toolArgs, pageLimit)
+			return recordQueryFetchAll(CommandContext(cmd), toolArgs, pageLimit)
 		},
 	}
 	DeclareLeafMetadata(recordQueryCmd, LeafSpec{
@@ -3806,7 +3806,7 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), result)
+			return output.StoreResult(CommandContext(cmd), result)
 		},
 	}
 	DeclareLeafMetadata(recordIDsCmd, LeafSpec{
@@ -3898,7 +3898,7 @@ lt/gt/lte/gte 的过滤值必须使用 JSON 数字；单选/多选过滤建议�
 			if value, _ := cmd.Flags().GetString("data-version"); value != "" {
 				toolArgs["dataVersion"] = value
 			}
-			return callAitableToolContext(cmd.Context(), "query_records_stats", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "query_records_stats", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordStatsCmd, LeafSpec{
@@ -3996,7 +3996,7 @@ MEDIAN、DISTINCT、DISTINCT_RATIO 等服务端统计动作。
 			if value, _ := cmd.Flags().GetString("data-version"); value != "" {
 				toolArgs["dataVersion"] = value
 			}
-			return callAitableToolContext(cmd.Context(), "query_stats", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "query_stats", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordGroupStatsCmd, LeafSpec{
@@ -4099,7 +4099,7 @@ CLI 会自动从文件中读取内容作为 --records 的值。这样可以避�
 					if clientToken != "" {
 						toolArgs["clientToken"] = clientToken
 					}
-					return callAitableCompatibleReceipt(cmd.Context(), "create_records", toolArgs)
+					return callAitableCompatibleReceipt(CommandContext(cmd), "create_records", toolArgs)
 				}
 			}
 			recordsStr, err := resolveRecordsFlag(cmd)
@@ -4122,7 +4122,7 @@ CLI 会自动从文件中读取内容作为 --records 的值。这样可以避�
 			if clientToken != "" {
 				toolArgs["clientToken"] = clientToken
 			}
-			return callAitableCompatibleReceipt(cmd.Context(), "create_records", toolArgs)
+			return callAitableCompatibleReceipt(CommandContext(cmd), "create_records", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordCreateCmd, LeafSpec{
@@ -4199,7 +4199,7 @@ records 的 cells 写入格式与 record create 相同，无需手动写入 hier
 			if clientToken != "" {
 				toolArgs["clientToken"] = clientToken
 			}
-			return callAitableToolContext(cmd.Context(), "create_sub_records", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "create_sub_records", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordCreateSubCmd, LeafSpec{
@@ -4257,7 +4257,7 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 				if err != nil {
 					return err
 				}
-				return callAitableToolContext(cmd.Context(), "update_records", map[string]any{
+				return callAitableToolContext(CommandContext(cmd), "update_records", map[string]any{
 					"baseId":  baseID,
 					"tableId": mustGetFlag(cmd, "table-id"),
 					"records": []any{map[string]any{"recordId": singleRecID, "cells": cellsObj}},
@@ -4275,7 +4275,7 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "update_records", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "update_records", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"records": records,
@@ -4321,7 +4321,7 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "delete_records", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "delete_records", map[string]any{
 				"baseId":    baseID,
 				"tableId":   mustGetFlag(cmd, "table-id"),
 				"recordIds": parseCSVValues(recordIDs),
@@ -4402,7 +4402,7 @@ CLI 行为：客户端把 --record-ids 拆开后构造 [{recordId, cells}, ...] 
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "update_records", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "update_records", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"records": records,
@@ -4466,7 +4466,7 @@ CLI 行为：客户端把 --record-ids 拆开后构造 [{recordId, cells}, ...] 
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callAitableHelperToolContext(cmd.Context(), "query_empty_records", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "query_empty_records", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordQueryEmptyCmd, LeafSpec{
@@ -4535,7 +4535,7 @@ CLI 行为：客户端把 --record-ids 拆开后构造 [{recordId, cells}, ...] 
 				}
 				toolArgs["limit"] = limit
 			}
-			return callAitableHelperToolContext(cmd.Context(), "query_record_history", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "query_record_history", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordHistoryListCmd, LeafSpec{
@@ -4593,7 +4593,7 @@ CLI 行为：客户端把 --record-ids 拆开后构造 [{recordId, cells}, ...] 
 			if v, _ := cmd.Flags().GetString("view-id"); v != "" {
 				toolArgs["viewId"] = v
 			}
-			return callAitableHelperToolContext(cmd.Context(), "get_record_share_url", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "get_record_share_url", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordShareUrlCmd, LeafSpec{
@@ -4680,7 +4680,7 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 			if clientToken != "" {
 				toolArgs["clientToken"] = clientToken
 			}
-			return callAitableHelperToolContext(cmd.Context(), "record_upsert", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "record_upsert", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordUpsertCmd, LeafSpec{
@@ -4724,7 +4724,7 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 			if err != nil {
 				return err
 			}
-			return callAitableCompatibleReadToolContext(cmd.Context(), "get_cell_doc", "get_base_primary_doc_id", map[string]any{
+			return callAitableCompatibleReadToolContext(CommandContext(cmd), "get_cell_doc", "get_base_primary_doc_id", map[string]any{
 				"baseId":   baseID,
 				"tableId":  mustGetFlag(cmd, "table-id"),
 				"recordId": mustGetFlag(cmd, "record-id"),
@@ -4781,7 +4781,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 			if value, _ := cmd.Flags().GetString("template-doc-id"); value != "" {
 				toolArgs["templateDocId"] = value
 			}
-			return callAitableToolContext(cmd.Context(), "create_cell_doc", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "create_cell_doc", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recordPrimaryDocCreateCmd, LeafSpec{
@@ -4837,7 +4837,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "search_templates", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "search_templates", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateSearchCmd, LeafSpec{
@@ -4915,7 +4915,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 			if v, _ := cmd.Flags().GetString("mime-type"); v != "" {
 				toolArgs["mimeType"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "prepare_attachment_upload", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "prepare_attachment_upload", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(attachmentUploadCmd, LeafSpec{
@@ -4977,7 +4977,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 				}
 				toolArgs["resourceIds"] = resourceIDs
 			}
-			return callAitableToolContext(cmd.Context(), "remove_attachments", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "remove_attachments", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(attachmentRemoveCmd, LeafSpec{
@@ -5029,7 +5029,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 			if v, _ := cmd.Flags().GetString("view-ids"); v != "" {
 				toolArgs["viewIds"] = parseCSVValues(v)
 			}
-			return callAitableToolContext(cmd.Context(), "get_views", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "get_views", toolArgs)
 		},
 	}
 	newHybridGroupCommand(viewGetCmd)
@@ -5322,7 +5322,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_hidden_fields_of_view", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_hidden_fields_of_view", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"viewId":  mustGetFlag(cmd, "view-id"),
@@ -5414,12 +5414,12 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 				if err != nil {
 					return err
 				}
-				if err := normalizeAndValidateViewConfig(cmd.Context(), baseID, mustGetFlag(cmd, "table-id"), cfgMap); err != nil {
+				if err := normalizeAndValidateViewConfig(CommandContext(cmd), baseID, mustGetFlag(cmd, "table-id"), cfgMap); err != nil {
 					return err
 				}
 				toolArgs["config"] = cfgMap
 			}
-			return callMCPToolContext(cmd.Context(), "create_view", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_view", toolArgs)
 		},
 	}
 	viewCreateCmd.Long += "\n返回携带 Web 对象定位参数的 url/links；实际定位由 Web 页面处理，链接不代表写后核验完成。"
@@ -5487,12 +5487,12 @@ fieldWidths 仅支持 Grid 视图。
 				if err != nil {
 					return err
 				}
-				if err := normalizeAndValidateViewConfig(cmd.Context(), baseID, mustGetFlag(cmd, "table-id"), cfgMap); err != nil {
+				if err := normalizeAndValidateViewConfig(CommandContext(cmd), baseID, mustGetFlag(cmd, "table-id"), cfgMap); err != nil {
 					return err
 				}
 				toolArgs["config"] = cfgMap
 			}
-			return callAitableToolContext(cmd.Context(), "update_view", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "update_view", toolArgs)
 		},
 	}
 	newHybridGroupCommand(viewUpdateCmd)
@@ -5538,7 +5538,7 @@ typed flag 与 --json 同时存在时，typed flag 优先。--no-cover 与 --cov
 			if err != nil {
 				return err
 			}
-			return callUpdateViewWithBlock(cmd.Context(), baseID, tableID, viewID, blockKey, block, nil)
+			return callUpdateViewWithBlock(CommandContext(cmd), baseID, tableID, viewID, blockKey, block, nil)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateCardCmd, LeafSpec{
@@ -5601,7 +5601,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 			if err != nil {
 				return err
 			}
-			return callUpdateViewWithBlock(cmd.Context(), baseID, tableID, viewID, blockKey, block, nil)
+			return callUpdateViewWithBlock(CommandContext(cmd), baseID, tableID, viewID, blockKey, block, nil)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateTimebarCmd, LeafSpec{
@@ -5670,7 +5670,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 			if err != nil {
 				return err
 			}
-			return callUpdateViewWithBlock(cmd.Context(), baseID, tableID, viewID, blockKey, block, nil)
+			return callUpdateViewWithBlock(CommandContext(cmd), baseID, tableID, viewID, blockKey, block, nil)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateAggregateCmd, LeafSpec{
@@ -5723,7 +5723,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 			if err != nil {
 				return err
 			}
-			return callUpdateViewWithBlock(cmd.Context(), baseID, tableID, viewID, blockKey, block, nil)
+			return callUpdateViewWithBlock(CommandContext(cmd), baseID, tableID, viewID, blockKey, block, nil)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateFieldWidthsCmd, LeafSpec{
@@ -5789,7 +5789,7 @@ colorConfigs (JSON 数组) / officialHoliday (bool)。
 			if len(fieldIDs) == 0 {
 				return fmt.Errorf("必须指定 --field-ids 或 --json 之一")
 			}
-			return callUpdateViewWithBlock(cmd.Context(), baseID, tableID, viewID, "visibleFieldIds", fieldIDs, nil)
+			return callUpdateViewWithBlock(CommandContext(cmd), baseID, tableID, viewID, "visibleFieldIds", fieldIDs, nil)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateVisibleFieldsCmd, LeafSpec{
@@ -5968,7 +5968,7 @@ from_now.offset 必须是 JSON string。写入后命令会独立读取并按原�
 				return err
 			}
 			newName, _ := cmd.Flags().GetString("name")
-			return callUpdateViewWithBlock(cmd.Context(), baseID, mustGetFlag(cmd, "table-id"), mustGetFlag(cmd, "view-id"),
+			return callUpdateViewWithBlock(CommandContext(cmd), baseID, mustGetFlag(cmd, "table-id"), mustGetFlag(cmd, "view-id"),
 				"", nil, map[string]any{"newViewName": newName})
 		},
 	}
@@ -6034,7 +6034,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "get_view_lock_status", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "get_view_lock_status", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewGetLockCmd, LeafSpec{
@@ -6076,7 +6076,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				action = "unlock"
 			}
 			toolArgs["action"] = action
-			return callAitableHelperToolContext(cmd.Context(), "lock_or_unlock_view", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "lock_or_unlock_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewLockCmd, LeafSpec{
@@ -6112,7 +6112,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "get_frozen_columns_of_view", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "get_frozen_columns_of_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewGetFrozenColsCmd, LeafSpec{
@@ -6160,7 +6160,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				return err
 			}
 			toolArgs["count"] = count
-			return callAitableHelperToolContext(cmd.Context(), "set_frozen_columns_of_view", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "set_frozen_columns_of_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateFrozenColsCmd, LeafSpec{
@@ -6196,7 +6196,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "get_cell_height_of_view", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "get_cell_height_of_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewGetRowHeightCmd, LeafSpec{
@@ -6244,7 +6244,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				return err
 			}
 			toolArgs["cellHeight"] = cellHeight
-			return callAitableHelperToolContext(cmd.Context(), "set_cell_height_of_view", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "set_cell_height_of_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateRowHeightCmd, LeafSpec{
@@ -6329,7 +6329,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			toolArgs["conditionalFormats"] = arr
 			// set_view_fill_color_rule 部署在 aitable 主 server（不是 aitable-helper），
 			// 与其他 set_view_* 工具的归属不同，单独走 callAitableTool。
-			return callAitableToolContext(cmd.Context(), "set_view_fill_color_rule", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "set_view_fill_color_rule", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewUpdateFillColorRuleCmd, LeafSpec{
@@ -6380,7 +6380,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if v, _ := cmd.Flags().GetString("new-name"); v != "" {
 				toolArgs["newViewName"] = v
 			}
-			return callAitableHelperToolContext(cmd.Context(), "duplicate_view", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "duplicate_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(viewDuplicateCmd, LeafSpec{
@@ -6439,7 +6439,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "delete_view", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "delete_view", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"viewId":  viewID,
@@ -6489,12 +6489,12 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			toolArgs := map[string]any{
 				"baseId": baseID, "tableId": mustGetFlag(cmd, "table-id"), "viewId": mustGetFlag(cmd, "view-id"),
 			}
-			if preview, ok := aitableUnifiedDryRunResult("get_share_form_config", toolArgs); ok {
-				return output.StoreResult(cmd.Context(), preview)
+			if preview, ok := aitableUnifiedDryRunResult(CommandContext(cmd), "get_share_form_config", toolArgs); ok {
+				return output.StoreResult(CommandContext(cmd), preview)
 			}
 			// Match share get's allowlisted read retries while retaining legacy
 			// helper discovery. Publish the link/QR only after the read succeeds.
-			raw, err := callAitableReadWithRetry(cmd.Context(), "get_share_form_config", func(ctx context.Context) (string, error) {
+			raw, err := callAitableReadWithRetry(CommandContext(cmd), "get_share_form_config", func(ctx context.Context) (string, error) {
 				return callMCPToolReturnTextOnServer(ctx, "aitable-helper", "get_share_form_config", toolArgs)
 			})
 			if err != nil {
@@ -6535,7 +6535,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "list_form_views", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "list_form_views", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 			})
@@ -6595,7 +6595,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if submitMessage, _ := cmd.Flags().GetString("submit-message"); strings.TrimSpace(submitMessage) != "" {
 				toolArgs["submitMessage"] = submitMessage
 			}
-			return callAitableToolContext(cmd.Context(), "create_form_view", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "create_form_view", toolArgs)
 		},
 	}
 	formCreateCmd.Long += "\n返回携带 Web 对象定位参数的 url/links；实际定位由 Web 页面处理，链接不代表写后核验完成。"
@@ -6648,7 +6648,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				return err
 			}
 			viewID := mustGetFlag(cmd, "view-id")
-			raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "aitable-helper", "list_form_views", map[string]any{
+			raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "aitable-helper", "list_form_views", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 			})
@@ -6670,7 +6670,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 					Suggestion: "用 dws aitable form list --base-id <baseId> --table-id <tableId> 查看可用 viewId 列表",
 				}
 			}
-			return printViewSubBlock(form)
+			return printViewSubBlock(CommandContext(cmd), form)
 		},
 	}
 	DeclareLeafMetadata(formGetCmd, LeafSpec{
@@ -6710,7 +6710,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "delete_form_view", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "delete_form_view", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"viewId":  viewID,
@@ -6771,7 +6771,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if description != "" {
 				toolArgs["description"] = description
 			}
-			return callAitableHelperToolContext(cmd.Context(), "update_form_info", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "update_form_info", toolArgs)
 		},
 	}
 	formUpdateCmd.Long += "\n返回携带 Web 对象定位参数的 url/links；实际定位由 Web 页面处理，链接不代表写后核验完成。"
@@ -6878,7 +6878,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "list_form_fields", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "list_form_fields", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"viewId":  mustGetFlag(cmd, "view-id"),
@@ -6996,7 +6996,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "update_form_field_hidden", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "update_form_field_hidden", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"viewId":  mustGetFlag(cmd, "view-id"),
@@ -7052,7 +7052,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), result)
+			return output.StoreResult(CommandContext(cmd), result)
 		},
 	}
 	DeclareLeafMetadata(formShareGetCmd, LeafSpec{
@@ -7179,7 +7179,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				if err != nil {
 					return err
 				}
-				return output.StoreResult(cmd.Context(), result)
+				return output.StoreResult(CommandContext(cmd), result)
 			})
 		},
 	}
@@ -7284,7 +7284,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				}
 				toolArgs[channel.property] = enabled
 			}
-			return callAitableToolContext(cmd.Context(), "notify_share_form_recipients", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "notify_share_form_recipients", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(formShareNotifyCmd, LeafSpec{
@@ -7341,7 +7341,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "submit_form", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "submit_form", map[string]any{
 				"baseId": baseID, "tableId": mustGetFlag(cmd, "table-id"),
 				"viewId": mustGetFlag(cmd, "view-id"), "value": value,
 			})
@@ -7407,7 +7407,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			}
 			// create_workflow is non-idempotent. Bypass the retry wrapper to
 			// prevent an uncertain first response from creating a duplicate.
-			return executeAitableWorkflowPublish(cmd.Context(), "create_workflow", toolArgs)
+			return executeAitableWorkflowPublish(CommandContext(cmd), "create_workflow", toolArgs)
 		},
 	}
 	workflowCreateCmd.Long += "\n返回携带 Web 对象定位参数的 url/links；实际定位由 Web 页面处理，链接不代表写后核验完成。"
@@ -7448,7 +7448,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 可作为 workflow create / workflow update 的 workflow-dsl/v1 结构参考；此命令不需要 Base ID 或其他参数。`,
 		Example: `  dws aitable workflow edit-example`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callAitableCompatibleReadToolContext(cmd.Context(), "get_workflow_dsl_docs", "edit_workflow_example", map[string]any{})
+			return callAitableCompatibleReadToolContext(CommandContext(cmd), "get_workflow_dsl_docs", "edit_workflow_example", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(workflowEditExampleCmd, LeafSpec{
@@ -7504,7 +7504,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			if locale, _ := cmd.Flags().GetString("locale"); strings.TrimSpace(locale) != "" {
 				toolArgs["locale"] = locale
 			}
-			return executeAitableWorkflowPublish(cmd.Context(), "update_workflow", toolArgs)
+			return executeAitableWorkflowPublish(CommandContext(cmd), "update_workflow", toolArgs)
 		},
 	}
 	workflowUpdateCmd.Long += "\n返回携带 Web 对象定位参数的 url/links；实际定位由 Web 页面处理，链接不代表写后核验完成。"
@@ -7552,7 +7552,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "enable_workflow", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "enable_workflow", map[string]any{
 				"baseId":     baseID,
 				"workflowId": mustGetFlag(cmd, "workflow-id"),
 			})
@@ -7597,7 +7597,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 				return err
 			}
 			workflowID := mustGetFlag(cmd, "workflow-id")
-			return callAitableHelperToolContext(cmd.Context(), "disable_workflow", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "disable_workflow", map[string]any{
 				"baseId":     baseID,
 				"workflowId": workflowID,
 			})
@@ -7642,7 +7642,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "get_workflow", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "get_workflow", map[string]any{
 				"baseId":     baseID,
 				"workflowId": mustGetFlag(cmd, "workflow-id"),
 			})
@@ -7697,7 +7697,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 				}
 				toolArgs["offset"] = offset
 			}
-			return callAitableHelperToolContext(cmd.Context(), "list_workflows", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "list_workflows", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(workflowListCmd, LeafSpec{
@@ -7842,7 +7842,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 可作为 dashboard create / dashboard update 的 --config 参数结构参考。`,
 		Example: `  dws aitable dashboard config-example`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callAitableToolContext(cmd.Context(), "get_dashboard_config_example", map[string]any{})
+			return callAitableToolContext(CommandContext(cmd), "get_dashboard_config_example", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(dashboardConfigExampleCmd, LeafSpec{
@@ -7882,7 +7882,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_dashboard", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_dashboard", map[string]any{
 				"baseId":      baseID,
 				"dashboardId": mustGetFlag(cmd, "dashboard-id"),
 			})
@@ -7943,7 +7943,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			if err != nil {
 				return err
 			}
-			return callMCPToolContext(cmd.Context(), "create_dashboard", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "create_dashboard", map[string]any{
 				"baseId": baseID,
 				"config": cfg,
 			})
@@ -8011,7 +8011,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "update_dashboard", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "update_dashboard", map[string]any{
 				"baseId":      baseID,
 				"dashboardId": mustGetFlag(cmd, "dashboard-id"),
 				"config":      cfg,
@@ -8066,7 +8066,7 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 			if v, _ := cmd.Flags().GetString("reason"); v != "" {
 				toolArgs["reason"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "delete_dashboard", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "delete_dashboard", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(dashboardDeleteCmd, LeafSpec{
@@ -8122,7 +8122,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			if cmd.Flags().Changed("expected-layout-fingerprint") {
 				toolArgs["expectedLayoutFingerprint"] = mustGetFlag(cmd, "expected-layout-fingerprint")
 			}
-			return callAitableHelperToolContext(cmd.Context(), "align_dashboard", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "align_dashboard", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(dashboardArrangeCmd, LeafSpec{
@@ -8171,7 +8171,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_dashboard_share", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_dashboard_share", map[string]any{
 				"baseId":      baseID,
 				"dashboardId": mustGetFlag(cmd, "dashboard-id"),
 			})
@@ -8231,7 +8231,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 					toolArgs["allowBackToDoc"] = v
 				}
 			}
-			return callAitableToolContext(cmd.Context(), "update_dashboard_share", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "update_dashboard_share", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(dashboardShareUpdateCmd, LeafSpec{
@@ -8266,7 +8266,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 可作为 chart create / chart update 的 --config 参数结构参考，根据目标图表类型选取对应示例。`,
 		Example: `  dws aitable chart widgets-example`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callAitableToolContext(cmd.Context(), "get_dashboard_widgets_example", map[string]any{})
+			return callAitableToolContext(CommandContext(cmd), "get_dashboard_widgets_example", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(chartWidgetsExampleCmd, LeafSpec{
@@ -8306,7 +8306,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_chart", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_chart", map[string]any{
 				"baseId":      baseID,
 				"dashboardId": mustGetFlag(cmd, "dashboard-id"),
 				"chartId":     mustGetFlag(cmd, "chart-id"),
@@ -8377,7 +8377,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			}
 			isAppMode, _ := cmd.Flags().GetBool("is-app-mode")
 			dashboardID := mustGetFlag(cmd, "dashboard-id")
-			if err := validateAitableChartLayout(cmd.Context(), baseID, dashboardID, layout, isAppMode); err != nil {
+			if err := validateAitableChartLayout(CommandContext(cmd), baseID, dashboardID, layout, isAppMode); err != nil {
 				return err
 			}
 			params := map[string]any{
@@ -8387,7 +8387,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				"layout":      layout,
 			}
 			params["isAppMode"] = isAppMode
-			return callMCPToolContext(cmd.Context(), "create_chart", params)
+			return callMCPToolContext(CommandContext(cmd), "create_chart", params)
 		},
 	}
 	DeclareLeafMetadata(chartCreateCmd, LeafSpec{
@@ -8457,13 +8457,13 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				}
 				isAppMode, _ := cmd.Flags().GetBool("is-app-mode")
 				if err := validateAitableChartLayout(
-					cmd.Context(), baseID, mustGetFlag(cmd, "dashboard-id"), layout, isAppMode); err != nil {
+					CommandContext(cmd), baseID, mustGetFlag(cmd, "dashboard-id"), layout, isAppMode); err != nil {
 					return err
 				}
 				toolArgs["layout"] = layout
 				toolArgs["isAppMode"] = isAppMode
 			}
-			return callAitableToolContext(cmd.Context(), "update_chart", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "update_chart", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chartUpdateCmd, LeafSpec{
@@ -8515,7 +8515,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				"chartId":     chartID,
 				"confirm":     true,
 			}
-			ctx := audit.WithLocalReason(cmd.Context(), mustGetFlag(cmd, "reason"))
+			ctx := audit.WithLocalReason(CommandContext(cmd), mustGetFlag(cmd, "reason"))
 			return callAitableToolContext(ctx, "delete_chart", toolArgs)
 		},
 	}
@@ -8558,7 +8558,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_chart_share", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_chart_share", map[string]any{
 				"baseId":      baseID,
 				"dashboardId": mustGetFlag(cmd, "dashboard-id"),
 				"chartId":     mustGetFlag(cmd, "chart-id"),
@@ -8620,7 +8620,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 					toolArgs["allowBackToDoc"] = v
 				}
 			}
-			return callAitableToolContext(cmd.Context(), "update_chart_share", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "update_chart_share", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chartShareUpdateCmd, LeafSpec{
@@ -8724,7 +8724,7 @@ export-format 可选值：excel、attachment、excel_and_attachment、excel_with
 			if v, _ := cmd.Flags().GetInt("timeout-ms"); v > 0 {
 				toolArgs["timeoutMs"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "export_data", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "export_data", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(exportDataCmd, LeafSpec{
@@ -8769,7 +8769,7 @@ export-format 可选值：excel、attachment、excel_and_attachment、excel_with
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "set_advanced_permission", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "set_advanced_permission", map[string]any{
 				"baseId":  baseID,
 				"enabled": true,
 			})
@@ -8811,7 +8811,7 @@ message: "the current user must be a manager (administrator) of this base to man
 				return err
 			}
 			// 先确认 baseID 合法再进入二次确认提示，避免对无效请求弹无意义的确认。
-			return callAitableHelperToolContext(cmd.Context(), "set_advanced_permission", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "set_advanced_permission", map[string]any{
 				"baseId":  baseID,
 				"enabled": false,
 			})
@@ -8856,7 +8856,7 @@ roles[].members 返回角色成员配置；仍需独立身份真实访问测试�
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "list_roles", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "list_roles", map[string]any{
 				"baseId": baseID,
 			})
 		},
@@ -8896,7 +8896,7 @@ roles[].members 返回角色成员配置；仍需独立身份真实访问测试�
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "get_role", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "get_role", map[string]any{
 				"baseId": baseID,
 				"roleId": mustGetFlag(cmd, "role-id"),
 			})
@@ -8963,7 +8963,7 @@ roles[].members 返回角色成员配置；仍需独立身份真实访问测试�
 				}
 				toolArgs["subRoles"] = subRoles
 			}
-			return callAitableHelperToolContext(cmd.Context(), "create_role", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "create_role", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(advpermRoleCreateCmd, LeafSpec{
@@ -9030,7 +9030,7 @@ role-get 自行 merge）。
 				}
 				toolArgs["subRoles"] = subRoles
 			}
-			return callAitableHelperToolContext(cmd.Context(), "patch_role", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "patch_role", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(advpermRoleUpdateCmd, LeafSpec{
@@ -9075,7 +9075,7 @@ role-get 自行 merge）。
 				return err
 			}
 			roleID := mustGetFlag(cmd, "role-id")
-			return callAitableHelperToolContext(cmd.Context(), "delete_role", map[string]any{
+			return callAitableHelperToolContext(CommandContext(cmd), "delete_role", map[string]any{
 				"baseId": baseID,
 				"roleId": roleID,
 			})
@@ -9143,7 +9143,7 @@ role-get 自行 merge）。
 			if names, _ := cmd.Flags().GetStringSlice("table-names"); len(names) > 0 {
 				toolArgs["tableNames"] = names
 			}
-			return callAitableToolContext(cmd.Context(), "prepare_import_upload", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "prepare_import_upload", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(importUploadCmd, LeafSpec{
@@ -9279,7 +9279,7 @@ role-get 自行 merge）。
 			if v, _ := cmd.Flags().GetInt("index"); v >= 0 {
 				toolArgs["index"] = v
 			}
-			return callAitableHelperToolContext(cmd.Context(), "create_section", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "create_section", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(sectionCreateCmd, LeafSpec{
@@ -9324,7 +9324,7 @@ role-get 自行 merge）。
 				"sectionId": mustGetFlag(cmd, "section-id"),
 				"newName":   mustGetFlag(cmd, "new-name"),
 			}
-			return callAitableHelperToolContext(cmd.Context(), "rename_section", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "rename_section", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(sectionRenameCmd, LeafSpec{
@@ -9368,7 +9368,7 @@ role-get 自行 merge）。
 				"baseId":    baseID,
 				"sectionId": mustGetFlag(cmd, "section-id"),
 			}
-			return callAitableHelperToolContext(cmd.Context(), "delete_section", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "delete_section", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(sectionDeleteCmd, LeafSpec{
@@ -9417,7 +9417,7 @@ role-get 自行 merge）。
 				"sectionId":   mustGetFlag(cmd, "section-id"),
 				"targetIndex": targetIndex,
 			}
-			return callAitableHelperToolContext(cmd.Context(), "reorder_section", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "reorder_section", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(sectionReorderCmd, LeafSpec{
@@ -9457,7 +9457,7 @@ parentSectionId 为空串表示该文件夹在 Base 根目录下。`,
 			toolArgs := map[string]any{
 				"baseId": baseID,
 			}
-			return callAitableHelperToolContext(cmd.Context(), "list_empty_sections", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "list_empty_sections", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(sectionListEmptyCmd, LeafSpec{
@@ -9498,7 +9498,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 			toolArgs := map[string]any{
 				"baseId": baseID,
 			}
-			return callAitableHelperToolContext(cmd.Context(), "list_nsheet_nodes", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "list_nsheet_nodes", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(sectionListNodesCmd, LeafSpec{
@@ -9554,7 +9554,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 			if v, _ := cmd.Flags().GetInt("target-index"); v >= 0 {
 				toolArgs["targetIndex"] = v
 			}
-			return callAitableHelperToolContext(cmd.Context(), "move_nsheet_node", toolArgs)
+			return callAitableHelperToolContext(CommandContext(cmd), "move_nsheet_node", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(sectionMoveNodeCmd, LeafSpec{
@@ -10377,7 +10377,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_datasource_config", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_datasource_config", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 			})
@@ -10418,7 +10418,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "list_datasource_sources", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "list_datasource_sources", map[string]any{
 				"baseId":         baseID,
 				"datasourceType": mustGetFlag(cmd, "datasource-type"),
 			})
@@ -10476,7 +10476,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "get_datasource_fields", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "get_datasource_fields", map[string]any{
 				"baseId":         baseID,
 				"datasourceType": mustGetFlag(cmd, "datasource-type"),
 				"sourceConfig":   mustGetFlag(cmd, "source-config"),
@@ -10538,7 +10538,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 				}
 				toolArgs["autoSyncSetting"] = v
 			}
-			return callAitableToolContext(cmd.Context(), "create_datasource", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "create_datasource", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(datasourceCreateCmd, LeafSpec{
@@ -10618,16 +10618,16 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 				if !cmd.Flags().Changed("auto") && !cmd.Flags().Changed("auto-sync-setting") {
 					return apperrors.NewValidation("至少需要一个配置变更：--source-config、--auto 或 --auto-sync-setting；仅触发同步请使用 datasource sync")
 				}
-				config, err := readAitableDatasourceSourceConfig(cmd.Context(), baseID, mustGetFlag(cmd, "table-id"))
+				config, err := readAitableDatasourceSourceConfig(CommandContext(cmd), baseID, mustGetFlag(cmd, "table-id"))
 				if err != nil {
 					return err
 				}
 				toolArgs["sourceConfig"] = config
 			}
-			if err := cmd.Context().Err(); err != nil {
+			if err := CommandContext(cmd).Err(); err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "update_datasource_config", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "update_datasource_config", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(datasourceUpdateCmd, LeafSpec{
@@ -10686,7 +10686,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 			if len(tableIDs) < 1 || len(tableIDs) > 5 {
 				return fmt.Errorf("--table-ids requires 1-5 table IDs, got %d", len(tableIDs))
 			}
-			return callAitableToolContext(cmd.Context(), "run_datasource_sync", map[string]any{
+			return callAitableToolContext(CommandContext(cmd), "run_datasource_sync", map[string]any{
 				"baseId":   baseID,
 				"tableIds": tableIDs,
 			})
@@ -10740,7 +10740,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"taskIds": ids,
 			}
-			return callAitableToolContext(cmd.Context(), "get_datasource_sync_status", toolArgs)
+			return callAitableToolContext(CommandContext(cmd), "get_datasource_sync_status", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(datasourceSyncStatusCmd, LeafSpec{
@@ -10965,10 +10965,10 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 }
 
 func callAitableAdvpermResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if result, ok := aitableUnifiedDryRunResult(tool, args); ok {
+	if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), tool, args); ok {
 		return result, nil
 	}
-	data, err := callAitableUnifiedDataContext(cmd.Context(), tool, args)
+	data, err := callAitableUnifiedDataContext(CommandContext(cmd), tool, args)
 	if err != nil {
 		return nil, err
 	}
@@ -11004,7 +11004,7 @@ func newAitableRoleMembersAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), result)
+			return output.StoreResult(CommandContext(cmd), result)
 		},
 	}
 	cmd.Flags().String("base-id", "", "目标 Base ID（String） (必填)")
@@ -11058,7 +11058,7 @@ func newAitableRoleMembersUpdateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), result)
+			return output.StoreResult(CommandContext(cmd), result)
 		},
 	}
 	cmd.Flags().String("base-id", "", "目标 Base ID（String） (必填)")
@@ -11099,7 +11099,7 @@ func newAitableRoleCopyCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return output.StoreResult(cmd.Context(), result)
+		return output.StoreResult(CommandContext(cmd), result)
 	}}
 	cmd.Flags().String("base-id", "", "目标 Base ID（String） (必填)")
 	cmd.Flags().String("source-role-id", "", "源自定义角色 ID（long 形态 String）；系统角色不可复制 (必填)")
@@ -11132,7 +11132,7 @@ func newAitableRoleQueryUserCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return output.StoreResult(cmd.Context(), result)
+		return output.StoreResult(CommandContext(cmd), result)
 	}}
 	cmd.Flags().String("base-id", "", "目标 Base ID（String） (必填)")
 	cmd.Flags().String("target-uid", "", "目标用户 uid（long 形态 String，不是 userId）；可选，省略或空字符串查询当前调用人，不替换调用身份")

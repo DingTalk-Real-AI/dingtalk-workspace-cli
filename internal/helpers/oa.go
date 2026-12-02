@@ -134,7 +134,7 @@ func validateOAPreviewFileIDs(cmd *cobra.Command, _ []string) error {
 }
 
 func callOAAttachmentResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	return callOAAttachmentResultCtx(cmd.Context(), tool, args)
+	return callOAAttachmentResultCtx(CommandContext(cmd), tool, args)
 }
 
 // callOAAttachmentResultCtx 复用统一结果投影逻辑，但允许调用方传入自定义 context
@@ -295,8 +295,8 @@ func runOAAttachmentUpload(cmd *cobra.Command, _ []string) error {
 	// 本命令是 RolloutUnifiedActive，必须经 output.StoreResult 存入统一结果，
 	// 不能直接 PrintJSON（否则框架报 "returned without a CommandResult"）。
 	// 不伪造 uploadKey/resourceURL/fileId/spaceId——它们只能由远程调用返回。
-	if deps.Caller.DryRun() {
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 			"dry_run":      true,
 			"executed":     false,
 			"preview_kind": "plan",
@@ -327,7 +327,7 @@ func runOAAttachmentUpload(cmd *cobra.Command, _ []string) error {
 		}, output.WithDryRun()))
 	}
 
-	ctx, cancel := context.WithTimeout(cmd.Context(), filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 	defer cancel()
 
 	// Step 1: 初始化上传，拿到 OSS 上传地址、签名头与 uploadKey。
@@ -367,7 +367,7 @@ func runOAAttachmentUpload(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return output.StoreResult(cmd.Context(), output.Success(normalized))
+	return output.StoreResult(CommandContext(cmd), output.Success(normalized))
 }
 
 func newOAAttachmentCommand() *cobra.Command {
@@ -1256,10 +1256,10 @@ func callOATemplateWriteResult(cmd *cobra.Command, tool string, args map[string]
 			}
 		}
 	}
-	if corecmd.BoolFlag(cmd, "dry-run") || deps.Caller.DryRun() {
+	if corecmd.BoolFlag(cmd, "dry-run") || Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{"server": "oa", "tool": tool, "arguments": args, "executed": false}, output.WithDryRun()), nil
 	}
-	data, err := CallMCPToolDataOnServer(cmd.Context(), "oa", tool, args)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), "oa", tool, args)
 	if err != nil {
 		// The shared MCP layer preserves business-error JSON in CLIError.Message.
 		var toolError *CLIError
@@ -1291,7 +1291,7 @@ func callOATemplateWriteResult(cmd *cobra.Command, tool string, args map[string]
 }
 
 func callOATemplateResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	data, err := CallMCPToolDataOnServer(cmd.Context(), "oa", tool, args)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), "oa", tool, args)
 	if err != nil {
 		return nil, err
 	}
@@ -1355,7 +1355,7 @@ func newOaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_todo_tasks", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "get_todo_tasks", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalListPendingCmd, LeafSpec{
@@ -1401,7 +1401,7 @@ func newOaCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "instance-id"); err != nil {
 				return err
 			}
-			return callMCPTool("get_processInstance_detail", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_processInstance_detail", map[string]any{
 				"processInstanceId": mustGetFlag(cmd, "instance-id"),
 			})
 		},
@@ -1460,7 +1460,7 @@ func newOaCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("remark"); v != "" {
 				argsMap["remark"] = v
 			}
-			return callMCPTool("approve_processInstance", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "approve_processInstance", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalApproveCmd, LeafSpec{
@@ -1516,7 +1516,7 @@ func newOaCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("remark"); v != "" {
 				argsMap["remark"] = v
 			}
-			return callMCPTool("reject_processInstance", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "reject_processInstance", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalRejectCmd, LeafSpec{
@@ -1572,7 +1572,7 @@ func newOaCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("remark"); v != "" {
 				argsMap["remark"] = v
 			}
-			return callMCPTool("revoke_processInstance", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "revoke_processInstance", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalRevokeCmd, LeafSpec{
@@ -1617,7 +1617,7 @@ func newOaCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "instance-id"); err != nil {
 				return err
 			}
-			return callMCPTool("get_processInstance_records", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_processInstance_records", map[string]any{
 				"processInstanceId": mustGetFlag(cmd, "instance-id"),
 			})
 		},
@@ -1680,7 +1680,7 @@ func newOaCommand() *cobra.Command {
 			}
 			nextToken, _ := strconv.ParseFloat(flagOrFallback(cmd, "cursor", "next-token"), 64)
 			maxResults, _ := strconv.ParseFloat(flagOrFallback(cmd, "limit", "max-results"), 64)
-			return callMCPTool("list_initiated_instances", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_initiated_instances", map[string]any{
 				"processCode": mustGetFlag(cmd, "process-code"),
 				"startTime":   float64(startMs),
 				"endTime":     float64(endMs),
@@ -1737,7 +1737,7 @@ func newOaCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "instance-id"); err != nil {
 				return err
 			}
-			return callMCPTool("list_pending_tasks", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_pending_tasks", map[string]any{
 				"processInstanceId": mustGetFlag(cmd, "instance-id"),
 			})
 		},
@@ -1786,7 +1786,7 @@ func newOaCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cursor, _ := strconv.ParseFloat(mustGetFlag(cmd, "cursor"), 64)
 			pageSize, _ := strconv.ParseFloat(flagOrFallback(cmd, "limit", "size"), 64)
-			return callMCPTool("list_user_visible_process", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_user_visible_process", map[string]any{
 				"cursor":   cursor,
 				"pageSize": pageSize,
 			})
@@ -1836,7 +1836,7 @@ func newOaCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "query"); err != nil {
 				return err
 			}
-			return callMCPTool("search_form", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "search_form", map[string]any{
 				"query": mustGetFlag(cmd, "query"),
 			})
 		},
@@ -1854,7 +1854,7 @@ func newOaCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "task-id"); err != nil {
 				return err
 			}
-			return callMCPTool("oa_ding_user", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "oa_ding_user", map[string]any{
 				"taskId": mustGetFlag(cmd, "task-id"),
 			})
 		},
@@ -1870,7 +1870,7 @@ func newOaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_done_tasks", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "get_done_tasks", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalExecutedListCmd, LeafSpec{
@@ -1917,7 +1917,7 @@ func newOaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_submitted_instances", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "get_submitted_instances", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalSubmittedListCmd, LeafSpec{
@@ -1964,7 +1964,7 @@ func newOaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_noticed_instances", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "get_noticed_instances", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalCcListCmd, LeafSpec{
@@ -2019,7 +2019,7 @@ func newOaCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("remark"); v != "" {
 				argsMap["remark"] = v
 			}
-			return callMCPTool("redirect_task", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "redirect_task", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalTransferCmd, LeafSpec{
@@ -2069,7 +2069,7 @@ func newOaCommand() *cobra.Command {
 			if commentText == "" {
 				return fmt.Errorf("--content is required")
 			}
-			return callMCPTool("dingflow_comments", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "dingflow_comments", map[string]any{
 				"processInstanceId": mustGetFlag(cmd, "instance-id"),
 				"text":              commentText,
 			})
@@ -2132,7 +2132,7 @@ func newOaCommand() *cobra.Command {
 				"processInstanceId": mustGetFlag(cmd, "instance-id"),
 				"userList":          userList,
 			}
-			return callMCPTool("oa_cc_noticer", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "oa_cc_noticer", argsMap)
 		},
 	}
 	DeclareLeafMetadata(approvalCcCmd, LeafSpec{
@@ -2197,7 +2197,7 @@ func newOaCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--agree-all must be 'true' or 'false', got: %s", mustGetFlag(cmd, "agree-all"))
 			}
-			return callMCPTool("append_task", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "append_task", map[string]any{
 				"processInstanceId": mustGetFlag(cmd, "instance-id"),
 				"taskId":            mustGetFlag(cmd, "task-id"),
 				"type":              typeVal,
@@ -2222,7 +2222,7 @@ func newOaCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--task-id must be a number, got: %s", mustGetFlag(cmd, "task-id"))
 			}
-			return callMCPTool("get_inst_revert_activities", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_inst_revert_activities", map[string]any{
 				"taskId": taskIdNum,
 			})
 		},
@@ -2262,7 +2262,7 @@ func newOaCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("remark"); v != "" {
 				inner["remark"] = v
 			}
-			return callMCPTool("revert_task", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "revert_task", map[string]any{
 				"RevertTaskRequest": inner,
 			})
 		},
@@ -2505,7 +2505,7 @@ func newOaCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "process-code"); err != nil {
 				return err
 			}
-			return callMCPTool("get_process_schema", map[string]any{"processCode": mustGetFlag(cmd, "process-code")})
+			return callMCPToolContext(CommandContext(cmd), "get_process_schema", map[string]any{"processCode": mustGetFlag(cmd, "process-code")})
 		},
 	}
 	DeclareLeafMetadata(approvalFormSchemaCmd, LeafSpec{
@@ -2547,7 +2547,7 @@ func newOaCommand() *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("--request JSON 解析失败: %w", err)
 				}
-				return callMCPTool("forecast_process", map[string]any{"ProcessForecastPopRequest": request})
+				return callMCPToolContext(CommandContext(cmd), "forecast_process", map[string]any{"ProcessForecastPopRequest": request})
 			}
 			if err := validateRequiredFlags(cmd, "process-code", "dept-id", "form-values"); err != nil {
 				return err
@@ -2560,7 +2560,7 @@ func newOaCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--form-values JSON 解析失败: %w", err)
 			}
-			return callMCPTool("forecast_process", map[string]any{"ProcessForecastPopRequest": map[string]any{"processCode": mustGetFlag(cmd, "process-code"), "deptId": deptID, "formComponentValues": [][]map[string]string{values}}})
+			return callMCPToolContext(CommandContext(cmd), "forecast_process", map[string]any{"ProcessForecastPopRequest": map[string]any{"processCode": mustGetFlag(cmd, "process-code"), "deptId": deptID, "formComponentValues": [][]map[string]string{values}}})
 		},
 	}
 	DeclareLeafMetadata(approvalForecastCmd, LeafSpec{
@@ -2644,7 +2644,7 @@ func newOaCommand() *cobra.Command {
 				if err := validateOARequestTimeRange(request); err != nil {
 					return normalizeOAAdminQueryValidation(err)
 				}
-				return callMCPTool("get_process_instances_by_admin", map[string]any{"ProcessInstanceListQueryRequest": request})
+				return callMCPToolContext(CommandContext(cmd), "get_process_instances_by_admin", map[string]any{"ProcessInstanceListQueryRequest": request})
 			}
 			if err := validateRequiredFlags(cmd, "process-code", "start"); err != nil {
 				return normalizeOAAdminQueryValidation(err)
@@ -2692,7 +2692,7 @@ func newOaCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("statuses"); v != "" {
 				request["statuses"] = strings.Split(v, ",")
 			}
-			return callMCPTool("get_process_instances_by_admin", map[string]any{"ProcessInstanceListQueryRequest": request})
+			return callMCPToolContext(CommandContext(cmd), "get_process_instances_by_admin", map[string]any{"ProcessInstanceListQueryRequest": request})
 		},
 	}
 	DeclareLeafMetadata(approvalListByAdminCmd, LeafSpec{
@@ -2784,7 +2784,7 @@ func newOaCommand() *cobra.Command {
 					request["ccPosition"] = position
 				}
 			}
-			if err := callMCPTool("start_process_instance", map[string]any{"ProcessInstanceCreationPopRequest": request}); err != nil {
+			if err := callMCPToolContext(CommandContext(cmd), "start_process_instance", map[string]any{"ProcessInstanceCreationPopRequest": request}); err != nil {
 				// 已知的服务端业务拒绝（如补卡卡点已绑定审批单）翻译为中文文案；
 				// 未命中时保留原始错误。
 				if msg := createInstanceDenialMessage(err); msg != "" {

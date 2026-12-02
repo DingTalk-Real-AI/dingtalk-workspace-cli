@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,7 +64,7 @@ func TestCrossPlatformCoverageAitableRecordRecoveryRequiresProductAndWriteContex
 						} else {
 							caller := &aitableAppCaller{response: string(wire)}
 							InitDepsForTest(t, caller)
-							err = callMCPToolInternalOptsContext(context.Background(), server, tool, nil, false)
+							err = callMCPToolInternalOptsContext(legacyTestContext(), server, tool, nil, false)
 							if len(caller.calls) != 1 {
 								t.Fatal("classification replayed the original request")
 							}

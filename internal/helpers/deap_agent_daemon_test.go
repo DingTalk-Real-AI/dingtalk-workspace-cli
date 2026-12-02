@@ -39,7 +39,7 @@ func TestEmployeeDaemonSubprocessFixture(t *testing.T) {
 	if json.Unmarshal(raw, &cfg) != nil {
 		os.Exit(3)
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(legacyTestContext(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if mode == "employee-daemon-supervisor" {
 		testseam.Swap(t, &employeeExecCommand, employeeDaemonFixtureCommand)
@@ -80,7 +80,7 @@ func TestCrossPlatformCoverageEmployeeDaemonLifecycleUsesSavedProfileAndStopsOnl
 	if err := writeEmployeeJSON(filepath.Join(dir, "fixture.json"), cfg); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 20*time.Second)
 	defer cancel()
 	var out bytes.Buffer
 	cmd := newDeapConnectCommand()

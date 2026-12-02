@@ -126,7 +126,7 @@ func newVoipMinutesAutoStartCommand() *cobra.Command {
 // 发起调用并保留服务端原始返回形状。dry-run 只在本地返回请求预览，
 // 不调用 ToolCaller。
 func voipMinutesAutoStartCall(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	caller := GetCaller()
+	caller := Caller(CommandContext(cmd))
 	if caller == nil {
 		return nil, apperrors.NewInternal("MCP caller is not initialized")
 	}
@@ -135,7 +135,7 @@ func voipMinutesAutoStartCall(cmd *cobra.Command, tool string, args map[string]a
 			"tool": tool, "arguments": args, "executed": false,
 		}, output.WithDryRun()), nil
 	}
-	data, err := CallMCPToolDataOnServer(cmd.Context(), voipServerID, tool, args)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), voipServerID, tool, args)
 	if err != nil {
 		return nil, err
 	}

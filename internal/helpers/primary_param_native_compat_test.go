@@ -102,10 +102,10 @@ func executeNativePrimaryTodo(t *testing.T, caller edition.ToolCaller, args ...s
 	}
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetArgs(args)
-	return corecmd.ExecuteContextForTest(cmd, context.Background())
+	return corecmd.ExecuteContextForTest(cmd, legacyTestContext())
 }
 
 func findNativePrimaryLeaf(t *testing.T, root *cobra.Command, path ...string) *cobra.Command {

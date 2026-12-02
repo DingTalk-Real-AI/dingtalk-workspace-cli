@@ -78,7 +78,7 @@ func TestRecoverChatRecordUnknownsRestoresAudioVideoAndFile(t *testing.T) {
 		}
 	}
 
-	enrichment, err := recoverChatRecordUnknowns(context.Background(), chatRecordLookup{
+	enrichment, err := recoverChatRecordUnknowns(legacyTestContext(), chatRecordLookup{
 		MsgID:          "outer-1",
 		UnknownIndexes: []int{1, 2, 4},
 	}, call)
@@ -117,7 +117,7 @@ func TestRecoverChatRecordUnknownsKeepsMetadataWhenFileLocatorMissing(t *testing
 		}
 		return `{"result":{"messages":[]}}`, nil
 	}
-	enrichment, err := recoverChatRecordUnknowns(context.Background(), chatRecordLookup{MsgID: "outer-1", UnknownIndexes: []int{0}}, call)
+	enrichment, err := recoverChatRecordUnknowns(legacyTestContext(), chatRecordLookup{MsgID: "outer-1", UnknownIndexes: []int{0}}, call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestDownloadRecoveredChatRecordFileRoutesAndPreservesOriginalBytes(t *testi
 				return fmt.Sprintf(`{"result":{"resourceUrl":%q,"headers":{"X-Signed-Test":"yes"}}}`, server.URL), nil
 			}
 			client := &aiCardClient{httpClient: server.Client()}
-			path, err := client.downloadRecoveredChatRecordFileWithCall(context.Background(), tc.info, call)
+			path, err := client.downloadRecoveredChatRecordFileWithCall(legacyTestContext(), tc.info, call)
 			if err != nil {
 				t.Fatal(err)
 			}

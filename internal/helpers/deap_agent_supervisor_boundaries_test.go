@@ -23,7 +23,7 @@ func TestCrossPlatformCoverageEmployeeSupervisorFailureBoundaries(t *testing.T) 
 		t.Run(scenario, func(t *testing.T) {
 			cfg := employeeBoundaryConfig(t)
 			dir := digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			testseam.Swap(t, &employeeExecCommand, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 				return exec.CommandContext(ctx, filepath.Join(dir, "missing-executable"))
@@ -98,7 +98,7 @@ func TestCrossPlatformCoverageEmployeeLeaseRejectsUnconfirmedOwnership(t *testin
 			_, b := lifecycleFixture(t)
 			auth.SetRuntimeProfile(b.DWSProfile)
 			cmd := newDeapConnectCommand()
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			cmd.SetContext(ctx)
 			cmd.SetIn(strings.NewReader("not-released\n"))

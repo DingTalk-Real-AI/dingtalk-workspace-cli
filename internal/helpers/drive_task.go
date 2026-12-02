@@ -239,7 +239,7 @@ func (e *driveTaskPartialFailure) ExitCode() int     { return 1 }
 // The submit call is routed to the doc server (copy_document/move_document
 // are registered there); the polling query is routed to the drive server
 // (query_task is registered on dingpan).
-// ctx is expected to come from cmd.Context() so Ctrl-C / parent timeouts abort
+// ctx is expected to come from CommandContext(cmd) so Ctrl-C / parent timeouts abort
 // both the submit call and the polling loop.
 func runNodeTransferWithAsyncPoll(ctx context.Context, mcpToolName string, toolArgs map[string]any) error {
 	text, err := callMCPToolReturnTextOnServer(ctx, "doc", mcpToolName, toolArgs)
@@ -282,7 +282,7 @@ func runNodeTransferWithAsyncPoll(ctx context.Context, mcpToolName string, toolA
 				printTaskProgress("复制完成")
 			}
 		}
-		if printErr := deps.Out.PrintJSON(result); printErr != nil {
+		if printErr := OutContext(ctx).PrintJSON(result); printErr != nil {
 			return printErr
 		}
 		if result.Status == TaskStatusPartialFailed {
@@ -292,12 +292,12 @@ func runNodeTransferWithAsyncPoll(ctx context.Context, mcpToolName string, toolA
 	}
 
 	// Synchronous: mirror the callMCPTool success output path.
-	if deps.Caller.Format() == "json" {
+	if Caller(ctx).Format() == "json" {
 		var parsed any
 		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
-			return deps.Out.PrintJSON(parsed)
+			return OutContext(ctx).PrintJSON(parsed)
 		}
 	}
-	deps.Out.PrintRaw(text)
+	OutContext(ctx).PrintRaw(text)
 	return nil
 }

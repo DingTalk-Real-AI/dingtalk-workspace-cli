@@ -24,7 +24,7 @@ func TestCrossPlatformCoverageWhiteboardRecoveryDoesNotLeakAcrossProducts(t *tes
 					caller := &whiteboardTestCaller{response: func(whiteboardTestCall, int) string { return body }}
 					installWhiteboardTestCaller(t, caller)
 					// Exercise the real shared MCP parser, not only the suggestion helper.
-					_, err := CallMCPToolTextOnServer(product, "get_item", nil)
+					_, err := CallMCPToolTextOnServerContext(legacyTestContext(), product, "get_item", nil)
 					var failure *CLIError
 					if !errors.As(err, &failure) || failure.ServerCode != code || failure.Code != CodeMCPToolError || failure.Message != body || failure.ExitCode() != ExitAPI {
 						t.Fatalf("classification or original body changed: %#v", err)

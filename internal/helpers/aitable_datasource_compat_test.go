@@ -32,7 +32,7 @@ func TestCrossPlatformCoverageDatasourceUpdateCompatibleSourceConfig(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			type contextKey struct{}
-			ctx := context.WithValue(context.Background(), contextKey{}, "selected-profile-context")
+			ctx := context.WithValue(legacyTestContext(), contextKey{}, "selected-profile-context")
 			caller := &aitableDatasourceCaller{respond: func(gotCtx context.Context, tool string) (string, error) {
 				if gotCtx.Value(contextKey{}) != "selected-profile-context" {
 					t.Fatal("lost command context")
@@ -89,7 +89,7 @@ func TestCrossPlatformCoverageDatasourceUpdateReadFailureNeverWrites(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &aitableDatasourceCaller{respond: func(context.Context, string) (string, error) { return tc.response, tc.readErr }}
-			err := runAitableDatasourceCommandWithCaller(t, context.Background(), caller, "update", "--base-id", "B", "--table-id", "T", "--auto")
+			err := runAitableDatasourceCommandWithCaller(t, legacyTestContext(), caller, "update", "--base-id", "B", "--table-id", "T", "--auto")
 			if err == nil || len(caller.calls) != 1 {
 				t.Fatalf("err=%v calls=%v", err, caller.calls)
 			}
@@ -109,7 +109,7 @@ func TestCrossPlatformCoverageDatasourceUpdateValidatesBeforeRead(t *testing.T) 
 	} {
 		caller := &aitableDatasourceCaller{}
 		argv := append([]string{"update", "--base-id", "B", "--table-id", "T"}, flags...)
-		if err := runAitableDatasourceCommandWithCaller(t, context.Background(), caller, argv...); err == nil || len(caller.calls) != 0 {
+		if err := runAitableDatasourceCommandWithCaller(t, legacyTestContext(), caller, argv...); err == nil || len(caller.calls) != 0 {
 			t.Fatalf("flags=%v err=%v calls=%v", flags, err, caller.calls)
 		}
 	}
@@ -117,7 +117,7 @@ func TestCrossPlatformCoverageDatasourceUpdateValidatesBeforeRead(t *testing.T) 
 
 func TestCrossPlatformCoverageDatasourceUpdateCancellationAndWriteFailure(t *testing.T) {
 	for _, cancelAfterRead := range []bool{true, false} {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		t.Cleanup(cancel)
 		caller := &aitableDatasourceCaller{respond: func(_ context.Context, stringTool string) (string, error) {
 			if stringTool == "get_datasource_config" {
@@ -146,7 +146,7 @@ func TestCrossPlatformCoverageDatasourceUpdateDryRunNeverWrites(t *testing.T) {
 	}}
 	argv := []string{"update", "--base-id", "B", "--table-id", "T", "--auto"}
 
-	_ = runAitableDatasourceCommandWithCaller(t, context.Background(), caller, argv...)
+	_ = runAitableDatasourceCommandWithCaller(t, legacyTestContext(), caller, argv...)
 	for i := range caller.calls {
 		if caller.calls[i].tool != "get_datasource_config" {
 			t.Fatalf("dry run wrote: %v", caller.calls)

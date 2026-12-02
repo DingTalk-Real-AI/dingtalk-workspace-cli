@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -46,7 +45,7 @@ func TestCrossPlatformCoverageAitableImprovementReceiptBoundaries(t *testing.T) 
 	caller := &aitableAppCaller{response: `{"data":{"PIE":{"chartType":"PIE"}}}`}
 	InitDepsForTest(t, caller)
 	cmd := &cobra.Command{}
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	if _, err := callAitableImprovementResult(cmd, "get_dashboard_widget_templates", map[string]any{"chartTypes": []string{"LINE"}}); err == nil {
 		t.Fatal("missing template accepted")

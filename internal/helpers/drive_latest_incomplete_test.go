@@ -59,7 +59,7 @@ func TestCrossPlatformCoverageDriveLatestNoSortTimeLeak(t *testing.T) {
 		useDriveDepthArgs(t)
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: twoFiles}}}
 		out := installDepthCaller(t, caller)
-		cmd := &cobra.Command{Use: "list"}
+		cmd := legacyCommand(&cobra.Command{Use: "list"})
 		if err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 5, driveListFilter{}); err != nil {
 			t.Fatalf("runDriveListDepth: %v", err)
 		}
@@ -71,7 +71,7 @@ func TestCrossPlatformCoverageDriveLatestNoSortTimeLeak(t *testing.T) {
 		useDriveDepthArgs(t)
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: twoFiles}}}
 		out := installDepthCaller(t, caller)
-		cmd := &cobra.Command{Use: "list"}
+		cmd := legacyCommand(&cobra.Command{Use: "list"})
 		if err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 2, "", true, 0, driveListFilter{}); err != nil {
 			t.Fatalf("runDriveListDepth: %v", err)
 		}
@@ -84,7 +84,7 @@ func TestCrossPlatformCoverageDriveLatestNoSortTimeLeak(t *testing.T) {
 		useDriveDepthArgs(t)
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: twoFiles}}}
 		out := installDepthCaller(t, caller)
-		cmd := &cobra.Command{Use: "list"}
+		cmd := legacyCommand(&cobra.Command{Use: "list"})
 		if err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 2, "", true, 0, driveListFilter{nodeType: "file"}); err != nil {
 			t.Fatalf("runDriveListDepth: %v", err)
 		}
@@ -112,7 +112,7 @@ func TestCrossPlatformCoverageDriveLatestSigintStillEmitsPartialWithoutSortTime(
 		{Depth: 1, FolderID: "fid-1", FolderName: "半路目录", Reason: "permission_denied", Message: "denied"},
 	}
 	// latest>0 且 reqDepth>1：main 在此不 strip，sortTime 泄露。
-	err := emitDriveDepthCancelled(items, errs, "", 5, 3, newDrivePanDepthRoute(), driveListFilter{})
+	err := emitDriveDepthCancelled(legacyTestContext(), items, errs, "", 5, 3, newDrivePanDepthRoute(), driveListFilter{})
 	var cancelErr *driveDepthCancelledError
 	if !errors.As(err, &cancelErr) {
 		t.Fatalf("err = %T %v, want driveDepthCancelledError", err, err)
@@ -146,7 +146,7 @@ func TestCrossPlatformCoverageDriveLatestRefusesOnFolderFailure(t *testing.T) {
 		{text: `{"errorCode":"forbidden.noPermission","errorMsg":"denied"}`},
 	}}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 5, driveListFilter{})
 	if err == nil || !strings.Contains(err.Error(), "LATEST_SCAN_INCOMPLETE") {
 		t.Fatalf("err = %v, want LATEST_SCAN_INCOMPLETE", err)
@@ -178,7 +178,7 @@ func TestCrossPlatformCoverageDriveLatestRefusesOnTruncationWithFolderFailure(t 
 		{text: bulk.String()}, // dirB：撞 2000 上限 → truncated
 	}}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 5, driveListFilter{})
 	var cliErr *CLIError
 	if !errors.As(err, &cliErr) || cliErr.Code != CodeContentTruncated {
@@ -233,7 +233,7 @@ func TestCrossPlatformCoverageDriveLatestRefusesOnUnrecoverableFailure(t *testin
 		{text: `{"errorCode":"DWS_SERVICE_UNAUTHORIZED"}`},
 	}}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 5, driveListFilter{})
 	// 回根因错误：Code 仍是 auth 过期，不被包装成 LATEST_SCAN_INCOMPLETE。
 	var cliErr *CLIError
@@ -674,7 +674,7 @@ func TestCrossPlatformCoverageDriveLatestSuggestionNeverInlinesHostileValue(t *t
 // 里 driveListCmd 的注册保持一致；workspace-id 是 cross-product 别名，此处显式注册以覆盖别名路径。
 func newDriveListScopeCmd(t *testing.T, flags map[string]string) *cobra.Command {
 	t.Helper()
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	for _, name := range []string{
 		"workspace", "workspace-id", "space-id", // 查询域
 		"folder",                          // 扫描根（scope 从 rootFolder 参数取，注册仅为对齐真实命令）

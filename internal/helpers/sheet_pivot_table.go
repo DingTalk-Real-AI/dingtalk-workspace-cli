@@ -156,7 +156,7 @@ func newPivotTableCmd() *cobra.Command {
 			if value, _ := cmd.Flags().GetString("pivot-table-id"); value != "" {
 				args["pivotTableId"] = value
 			}
-			return callMCPTool("list_pivot_tables", args)
+			return callMCPToolContext(CommandContext(cmd), "list_pivot_tables", args)
 		},
 	}
 	DeclareLeafMetadata(listCmd, LeafSpec{
@@ -222,7 +222,7 @@ func newPivotTableCmd() *cobra.Command {
 			if value, _ := cmd.Flags().GetString("target-position"); value != "" {
 				args["targetPosition"] = value
 			}
-			return callMCPTool("create_pivot_table", args)
+			return callMCPToolContext(CommandContext(cmd), "create_pivot_table", args)
 		},
 	}
 	DeclareLeafMetadata(createCmd, LeafSpec{
@@ -275,7 +275,7 @@ func newPivotTableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("update_pivot_table", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_pivot_table", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"pivotTableId": mustGetFlag(cmd, "pivot-table-id"),
@@ -334,7 +334,7 @@ func newPivotTableCmd() *cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("delete_pivot_table", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_pivot_table", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(deleteCmd, LeafSpec{

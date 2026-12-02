@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -54,7 +53,7 @@ func TestCrossPlatformCoverageCalendarSearchResponseCoverage(t *testing.T) {
 	caller := &helpersCoreCaller{format: "json", result: textToolResult(`{"result":{"rooms":[]}}`)}
 	installCalendarCaller(t, caller)
 	cmd := &cobra.Command{Use: "search"}
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	args := map[string]any{"startTime": time.Now().UnixMilli(), "endTime": time.Now().Add(time.Hour).UnixMilli()}
 
 	for _, raw := range []string{"", `{`, `{"result":{"rooms":[]}}`, `{"rooms":[]}`} {
@@ -111,7 +110,7 @@ func TestCrossPlatformCoverageCalendarBusyAndEventResponseCoverage(t *testing.T)
 	cmd := &cobra.Command{Use: "events"}
 	cmd.Flags().String("start", "", "")
 	cmd.Flags().String("end", "", "")
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	args := map[string]any{"startTime": time.Now().UnixMilli(), "endTime": time.Now().Add(time.Hour).UnixMilli()}
 	responses := []string{
 		"", `{`, `{}`,

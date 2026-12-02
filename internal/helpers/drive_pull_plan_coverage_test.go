@@ -279,7 +279,7 @@ func TestCrossPlatformCoverageDrivePullPublishRaces(t *testing.T) {
 			}
 			return os.Chtimes(filepath.Join(root, "a.txt"), time.Now(), time.Now().Add(time.Hour))
 		})
-		action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F", ModifiedTimeValid: true}, root, "a.txt", ifExistsSmart)
+		action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F", ModifiedTimeValid: true}, root, "a.txt", ifExistsSmart)
 		if err != nil || action != pullActionSkipped {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -295,7 +295,7 @@ func TestCrossPlatformCoverageDrivePullPublishRaces(t *testing.T) {
 			}
 			return os.ErrExist
 		})
-		action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsSkip)
+		action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsSkip)
 		if err != nil || action != pullActionSkipped {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -305,7 +305,7 @@ func TestCrossPlatformCoverageDrivePullPublishRaces(t *testing.T) {
 		root := t.TempDir()
 		installPinnedPullSuccess(t)
 		testseam.Swap(t, &pullRemove, func(*os.Root, string) error { return errTestDownload })
-		action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsSkip)
+		action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsSkip)
 		if err == nil || action != pullActionFailed || !strings.Contains(err.Error(), "清理临时文件") {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -322,7 +322,7 @@ func TestCrossPlatformCoverageDrivePullPublishRaces(t *testing.T) {
 			}
 			return os.Stat(path)
 		})
-		action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
+		action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
 		if err == nil || action != pullActionFailed {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -332,7 +332,7 @@ func TestCrossPlatformCoverageDrivePullPublishRaces(t *testing.T) {
 		root := t.TempDir()
 		installPinnedPullSuccess(t)
 		testseam.Swap(t, &pullRename, func(*os.Root, string, string) error { return errTestDownload })
-		action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
+		action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
 		if err == nil || action != pullActionFailed {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -396,7 +396,7 @@ func TestCrossPlatformCoverageDrivePullPlanCallers(t *testing.T) {
 	t.Run("remote helper", func(t *testing.T) {
 		root := t.TempDir()
 		installPinnedPullSuccess(t)
-		action, err := pullRemoteFile(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
+		action, err := pullRemoteFile(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
 		if err != nil || action != pullActionDownloaded {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -425,13 +425,13 @@ func TestCrossPlatformCoverageDrivePullDefaultTransportWithoutListener(t *testin
 	}
 	defer destination.Close()
 
-	if err := defaultPullDownloadFile(context.Background(), ":", nil, destination); err == nil {
+	if err := defaultPullDownloadFile(legacyTestContext(), ":", nil, destination); err == nil {
 		t.Fatal("expected invalid request URL")
 	}
 
 	t.Run("transport error", func(t *testing.T) {
 		testseam.Swap(t, &pullHTTPDo, func(*http.Request) (*http.Response, error) { return nil, errTestDownload })
-		if err := defaultPullDownloadFile(context.Background(), "https://example.invalid", nil, destination); !errors.Is(err, errTestDownload) {
+		if err := defaultPullDownloadFile(legacyTestContext(), "https://example.invalid", nil, destination); !errors.Is(err, errTestDownload) {
 			t.Fatalf("error = %v", err)
 		}
 	})
@@ -443,7 +443,7 @@ func TestCrossPlatformCoverageDrivePullDefaultTransportWithoutListener(t *testin
 			}
 			return &http.Response{StatusCode: http.StatusTeapot, Body: io.NopCloser(strings.NewReader("denied"))}, nil
 		})
-		if err := defaultPullDownloadFile(context.Background(), "https://example.invalid", map[string]string{"X-Test": "yes"}, destination); err == nil {
+		if err := defaultPullDownloadFile(legacyTestContext(), "https://example.invalid", map[string]string{"X-Test": "yes"}, destination); err == nil {
 			t.Fatal("expected status failure")
 		}
 	})
@@ -452,7 +452,7 @@ func TestCrossPlatformCoverageDrivePullDefaultTransportWithoutListener(t *testin
 		testseam.Swap(t, &pullHTTPDo, func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("payload"))}, nil
 		})
-		if err := defaultPullDownloadFile(context.Background(), "https://example.invalid", nil, destination); err != nil {
+		if err := defaultPullDownloadFile(legacyTestContext(), "https://example.invalid", nil, destination); err != nil {
 			t.Fatal(err)
 		}
 		closed, createErr := os.Create(filepath.Join(t.TempDir(), "closed"))
@@ -460,7 +460,7 @@ func TestCrossPlatformCoverageDrivePullDefaultTransportWithoutListener(t *testin
 			t.Fatal(createErr)
 		}
 		_ = closed.Close()
-		if err := defaultPullDownloadFile(context.Background(), "https://example.invalid", nil, closed); err == nil {
+		if err := defaultPullDownloadFile(legacyTestContext(), "https://example.invalid", nil, closed); err == nil {
 			t.Fatal("expected copy failure")
 		}
 	})
@@ -488,11 +488,11 @@ func TestCrossPlatformCoverageDrivePullDryRunLocalPolicies(t *testing.T) {
 	testseam.Swap(t, &deps, &Deps{Out: &Formatter{w: io.Discard}})
 	remote := map[string]*remoteFile{"a.txt": {RelPath: "a.txt", ModifiedTimeValid: true, ModifiedTime: info.ModTime().UnixMilli()}}
 	for _, policy := range []string{ifExistsSkip, ifExistsSmart, ifExistsOverwrite} {
-		if err := printDrivePullDryRunWithLocalInfo(policy, remote, []string{"a.txt"}, nil, map[string]os.FileInfo{"a.txt": info}); err != nil {
+		if err := printDrivePullDryRunWithLocalInfo(legacyTestContext(), policy, remote, []string{"a.txt"}, nil, map[string]os.FileInfo{"a.txt": info}); err != nil {
 			t.Fatalf("policy %s: %v", policy, err)
 		}
 	}
-	if err := printDrivePullDryRunWithLocalInfo(ifExistsSkip, remote, []string{"missing.txt"}, nil, nil); err != nil {
+	if err := printDrivePullDryRunWithLocalInfo(legacyTestContext(), ifExistsSkip, remote, []string{"missing.txt"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }

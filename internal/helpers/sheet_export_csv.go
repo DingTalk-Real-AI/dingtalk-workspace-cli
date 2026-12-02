@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -129,19 +128,19 @@ func runSheetExportCsv(cmd *cobra.Command, _ []string) error {
 	outputPath, _ := cmd.Flags().GetString("output")
 	allowTruncated, _ := cmd.Flags().GetBool("allow-truncated")
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "导出工作表为 CSV")
-		deps.Out.PrintKeyValue("节点", nodeID)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "导出工作表为 CSV")
+		Out(cmd).PrintKeyValue("节点", nodeID)
 		if sheetID != "" {
-			deps.Out.PrintKeyValue("工作表", sheetID)
+			Out(cmd).PrintKeyValue("工作表", sheetID)
 		}
 		if outputPath != "" {
-			deps.Out.PrintKeyValue("输出", outputPath)
+			Out(cmd).PrintKeyValue("输出", outputPath)
 		}
 		return nil
 	}
 
-	ctx := context.Background()
+	ctx := CommandContext(cmd)
 	toolArgs := map[string]any{
 		"nodeId":             nodeID,
 		"annotateRowNumbers": false,
@@ -178,12 +177,12 @@ func runSheetExportCsv(cmd *cobra.Command, _ []string) error {
 			firstNonEmpty(outputPath, "stdout"))
 	}
 	if hasMore {
-		deps.Out.PrintWarning("表格数据超出单次读取上限，CSV 已被截断（--allow-truncated 已显式放行）。" +
+		Out(cmd).PrintWarning("表格数据超出单次读取上限，CSV 已被截断（--allow-truncated 已显式放行）。" +
 			"请用 --range 分块导出（如 --range A1:Z1000、A1001:Z2000 ...），或改用 dws sheet export 导出完整表格的 xlsx。")
 	}
 
 	if outputPath == "" {
-		deps.Out.PrintRaw(csvContent)
+		Out(cmd).PrintRaw(csvContent)
 		return nil
 	}
 	if fi, statErr := os.Stat(outputPath); statErr == nil && fi.IsDir() {
@@ -201,10 +200,10 @@ func runSheetExportCsv(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("写入 CSV 文件失败: %w", err)
 	}
 	if hasMore {
-		deps.Out.PrintInfo(fmt.Sprintf("导出完成（数据已截断，不是完整表格）: %s", outputPath))
+		Out(cmd).PrintInfo(fmt.Sprintf("导出完成（数据已截断，不是完整表格）: %s", outputPath))
 		return nil
 	}
-	deps.Out.PrintInfo(fmt.Sprintf("导出完成: %s", outputPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("导出完成: %s", outputPath))
 	return nil
 }
 

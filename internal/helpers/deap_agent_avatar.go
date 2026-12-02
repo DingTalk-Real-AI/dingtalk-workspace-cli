@@ -133,10 +133,10 @@ func deapAgentCallCreateWithAvatar(cmd *cobra.Command, tool string, args map[str
 		prompt = deapAgentLocalDefaultPrompt
 	}
 	if prompt == "" {
-		deps.Out.PrintWarning("未提供 --prompt；本次仅创建草稿，请在发布前使用 manage save-draft --agent-uuid <agentUuid> --prompt 配置人设。")
+		Out(cmd).PrintWarning("未提供 --prompt；本次仅创建草稿，请在发布前使用 manage save-draft --agent-uuid <agentUuid> --prompt 配置人设。")
 	}
 	if !local && prompt == "" {
-		return CallMCPToolOnServerContext(cmd.Context(), deapAgentServerID, tool, args)
+		return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 	}
 	patch := map[string]any{}
 	if prompt != "" {
@@ -147,15 +147,15 @@ func deapAgentCallCreateWithAvatar(cmd *cobra.Command, tool string, args map[str
 		delete(args, "avatarUrl")
 		action = "create_then_" + deapAgentAvatarUploadAction
 	}
-	if commandDryRun(cmd) || deps.Caller.DryRun() {
+	if commandDryRun(cmd) || Caller(CommandContext(cmd)).DryRun() {
 		if local {
 			args["avatarUrl"] = map[string]any{"localFile": filepath.Base(avatarURL), "upload": true, "redacted": true}
 		}
-		return deps.Out.PrintJSON(map[string]any{
+		return Out(cmd).PrintJSON(map[string]any{
 			"dry_run": true, "dryRun": true, "executed": false, "action": action, "tool": tool, "arguments": args, "request": args, "draftPatch": patch,
 		})
 	}
-	responseText, err := callMCPToolReturnTextOnServer(cmd.Context(), deapAgentServerID, tool, args)
+	responseText, err := callMCPToolReturnTextOnServer(CommandContext(cmd), deapAgentServerID, tool, args)
 	if err != nil {
 		return err
 	}
@@ -164,19 +164,19 @@ func deapAgentCallCreateWithAvatar(cmd *cobra.Command, tool string, args map[str
 		return fmt.Errorf("创建结果解析失败，无法确认 agentUuid；请先查询草稿，勿重复创建: %w", err)
 	}
 	patch["agentUuid"] = agentUUID
-	slog.DebugContext(cmd.Context(), "dingtalk_tag_create_draft_created", "agentUuid", agentUUID, "hasPrompt", prompt != "", "promptDefaulted", defaulted, "localAvatar", local)
+	slog.DebugContext(CommandContext(cmd), "dingtalk_tag_create_draft_created", "agentUuid", agentUUID, "hasPrompt", prompt != "", "promptDefaulted", defaulted, "localAvatar", local)
 	if local {
-		fileURL, err := deapAgentAvatarFileUploader.Upload(cmd.Context(), agentUUID, avatarURL)
+		fileURL, err := deapAgentAvatarFileUploader.Upload(CommandContext(cmd), agentUUID, avatarURL)
 		if err != nil {
 			return &deapAgentAvatarStageError{Stage: "上传", AgentUUID: agentUUID, Err: err}
 		}
 		patch["avatarUrl"] = fileURL
 	}
-	if err := CallMCPToolOnServerContext(cmd.Context(), deapAgentServerID, deapAgentSaveDraftTool, patch); err != nil {
-		slog.DebugContext(cmd.Context(), "dingtalk_tag_create_draft_patch_failed", "agentUuid", agentUUID, "stage", "save_draft")
+	if err := CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, deapAgentSaveDraftTool, patch); err != nil {
+		slog.DebugContext(CommandContext(cmd), "dingtalk_tag_create_draft_patch_failed", "agentUuid", agentUUID, "stage", "save_draft")
 		return fmt.Errorf("数字员工草稿已创建，agentUuid=%s，但保存人设/头像失败；请通过 manage detail / save-draft 恢复，勿重复创建: %w", agentUUID, err)
 	}
-	slog.DebugContext(cmd.Context(), "dingtalk_tag_create_draft_initialized", "agentUuid", agentUUID, "promptDefaulted", defaulted)
+	slog.DebugContext(CommandContext(cmd), "dingtalk_tag_create_draft_initialized", "agentUuid", agentUUID, "promptDefaulted", defaulted)
 	return nil
 }
 
@@ -187,23 +187,23 @@ func deapAgentCallSaveWithAvatar(cmd *cobra.Command, tool string, args map[strin
 		return err
 	}
 	if !local {
-		return callMCPToolOnServer(deapAgentServerID, tool, args)
+		return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 	}
 	agentUUID := stringArgument(args, "agentUuid")
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		args["avatarUrl"] = map[string]any{
 			"localFile": filepath.Base(avatarURL), "upload": true, "redacted": true,
 		}
-		return deps.Out.PrintJSON(map[string]any{
+		return Out(cmd).PrintJSON(map[string]any{
 			"dryRun": true, "action": deapAgentAvatarUploadAction, "request": args,
 		})
 	}
-	fileURL, err := deapAgentAvatarFileUploader.Upload(cmd.Context(), agentUUID, avatarURL)
+	fileURL, err := deapAgentAvatarFileUploader.Upload(CommandContext(cmd), agentUUID, avatarURL)
 	if err != nil {
 		return &deapAgentAvatarStageError{Stage: "上传", Err: err}
 	}
 	args["avatarUrl"] = fileURL
-	return callMCPToolOnServer(deapAgentServerID, tool, args)
+	return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 }
 
 func deapAgentParseCreatedUUID(responseText string) (string, error) {

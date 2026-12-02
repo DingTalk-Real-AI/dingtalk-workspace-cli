@@ -24,7 +24,7 @@ func newSheetVersionCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("doc", "save_doc_version", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "save_doc_version", map[string]any{
 				"nodeId": nodeID,
 			})
 		},
@@ -76,7 +76,7 @@ func newSheetVersionCmd() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "page-token", "next-token"); v != "" {
 				toolArgs["nextCursor"] = v
 			}
-			return callMCPToolOnServer("doc", "list_doc_versions", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "list_doc_versions", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(versionListCmd, LeafSpec{
@@ -128,7 +128,7 @@ func newSheetVersionCmd() *cobra.Command {
 				return fmt.Errorf("flag --version is required")
 			}
 			version, _ := cmd.Flags().GetInt("version")
-			return callMCPToolOnServer("doc", "revert_doc_version", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "revert_doc_version", map[string]any{
 				"nodeId":  nodeID,
 				"version": version,
 			})

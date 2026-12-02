@@ -39,7 +39,7 @@ func TestCrossPlatformCoverageMailDraftAttachmentValidationCoverage(t *testing.T
 		{inline: []string{empty}},
 		{inline: []string{badInline}},
 	} {
-		_, _ = runMailDraftWithAttachment("create_draft", map[string]any{"from": "user@example.com"}, "", "body", tc.attachments, tc.inline)
+		_, _ = runMailDraftWithAttachment(legacyTestContext(), "create_draft", map[string]any{"from": "user@example.com"}, "", "body", tc.attachments, tc.inline)
 	}
 }
 
@@ -67,13 +67,13 @@ func TestCrossPlatformCoverageMailDraftAttachmentWorkflowCoverage(t *testing.T) 
 	upload := `{"uploadUrl":"` + server.URL + `"}`
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: mailboxes}, {text: draft}, {text: upload}, {text: upload}}}
 	installScriptedCaller(t, caller)
-	if id, err := runMailDraftWithAttachment("create_draft", map[string]any{"from": "user@example.com"}, "", "body [inline:image.png]", []string{attachment}, []string{inline}); err != nil || id != "message" {
+	if id, err := runMailDraftWithAttachment(legacyTestContext(), "create_draft", map[string]any{"from": "user@example.com"}, "", "body [inline:image.png]", []string{attachment}, []string{inline}); err != nil || id != "message" {
 		t.Fatalf("draft workflow = %q, %v", id, err)
 	}
 
 	caller.steps = []scriptedToolStep{{text: mailboxes}, {text: `{}`}}
 	caller.index = 0
-	_, _ = runMailDraftWithAttachment("ignored", map[string]any{"from": "user@example.com"}, "message", "body", nil, nil)
+	_, _ = runMailDraftWithAttachment(legacyTestContext(), "ignored", map[string]any{"from": "user@example.com"}, "message", "body", nil, nil)
 
 	cases := [][]scriptedToolStep{
 		{{err: errors.New("mailboxes")}},
@@ -85,12 +85,12 @@ func TestCrossPlatformCoverageMailDraftAttachmentWorkflowCoverage(t *testing.T) 
 	for _, steps := range cases {
 		caller.steps = steps
 		caller.index = 0
-		_, _ = runMailDraftWithAttachment("create_draft", map[string]any{"from": "user@example.com"}, "", "body", []string{attachment}, nil)
+		_, _ = runMailDraftWithAttachment(legacyTestContext(), "create_draft", map[string]any{"from": "user@example.com"}, "", "body", []string{attachment}, nil)
 	}
 	serverStatus = http.StatusInternalServerError
 	caller.steps = []scriptedToolStep{{text: mailboxes}, {text: draft}, {text: upload}}
 	caller.index = 0
-	_, _ = runMailDraftWithAttachment("create_draft", map[string]any{"from": "user@example.com"}, "", "body", []string{attachment}, nil)
+	_, _ = runMailDraftWithAttachment(legacyTestContext(), "create_draft", map[string]any{"from": "user@example.com"}, "", "body", []string{attachment}, nil)
 }
 
 func TestCrossPlatformCoverageMailParsingAndValidationCoverage(t *testing.T) {

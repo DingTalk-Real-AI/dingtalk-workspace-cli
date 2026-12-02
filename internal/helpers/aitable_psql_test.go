@@ -2,7 +2,6 @@ package helpers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -30,7 +29,7 @@ func runPsqlCLI(t *testing.T, caller *recordQueryE2ECaller, args ...string) (str
 	cmd.SetArgs(args)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, returnValue := cmd.ExecuteContextC(ctx)
 	if returnValue == nil {
 		_, _, returnValue = output.EmitStoredResult(executed)
@@ -270,7 +269,7 @@ func TestCrossPlatformCoverageCallAitablePsqlToolValidatesMCPResponses(t *testin
 		t.Run(test.name, func(t *testing.T) {
 			testseam.Protect(t, &deps)
 			InitDeps(&recordQueryE2ECaller{steps: []recordQueryE2EStep{test.step}})
-			_, err := callAitablePsqlTool(context.Background(), "demo", map[string]any{})
+			_, err := callAitablePsqlTool(legacyTestContext(), "demo", map[string]any{})
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error = %v, want %q", err, test.want)
 			}

@@ -20,13 +20,13 @@ import (
 
 func runChatThreadCreate(cmd *cobra.Command, toolArgs map[string]any) error {
 	requestedMembers, _ := toolArgs["groupMembers"].([]string)
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		members := append([]string{"<current-user-id>"}, requestedMembers...)
 		toolArgs["groupMembers"] = members
 		return storeChatThreadDryRun(cmd, "im", "create_group_conversation", toolArgs)
 	}
 
-	currentUserID, err := getCurrentUserID(cmd.Context())
+	currentUserID, err := getCurrentUserID(CommandContext(cmd))
 	if err != nil {
 		return err
 	}
@@ -40,7 +40,7 @@ func runChatThreadCreate(cmd *cobra.Command, toolArgs map[string]any) error {
 	}
 
 	toolArgs["groupMembers"] = members
-	raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "create_group_conversation", toolArgs)
+	raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "create_group_conversation", toolArgs)
 	if err != nil {
 		return err
 	}
@@ -49,11 +49,11 @@ func runChatThreadCreate(cmd *cobra.Command, toolArgs map[string]any) error {
 		return chatThreadResponseValidationError("im/create_group_conversation", err)
 	}
 	normalizeChatGroupCreateResponse(resp)
-	return output.StoreResult(cmd.Context(), output.Success(resp))
+	return output.StoreResult(CommandContext(cmd), output.Success(resp))
 }
 
 func storeChatThreadDryRun(cmd *cobra.Command, product, tool string, arguments map[string]any) error {
-	return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+	return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 		"dry_run":   true,
 		"executed":  false,
 		"product":   product,
@@ -318,10 +318,10 @@ func newChatThreadListCommand() *cobra.Command {
 			if limit, _ := cmd.Flags().GetInt("limit"); limit > 0 {
 				args["limit"] = limit
 			}
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				return storeChatThreadDryRun(cmd, "chat", "list_conversation_message_v2", args)
 			}
-			raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", "list_conversation_message_v2", args)
+			raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "chat", "list_conversation_message_v2", args)
 			if err != nil {
 				return err
 			}
@@ -335,7 +335,7 @@ func newChatThreadListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), output.Success(payload, output.WithMeta(meta)))
+			return output.StoreResult(CommandContext(cmd), output.Success(payload, output.WithMeta(meta)))
 		},
 	}
 	cmd.Flags().String("conversation-id", "", "会话 openConversationId (必填)")
@@ -410,10 +410,10 @@ func newChatThreadListRepliesCommand() *cobra.Command {
 			if limit, _ := cmd.Flags().GetInt("limit"); limit > 0 {
 				args["pageSize"] = limit
 			}
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				return storeChatThreadDryRun(cmd, "chat", "list_topic_replies", args)
 			}
-			raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", "list_topic_replies", args)
+			raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "chat", "list_topic_replies", args)
 			if err != nil {
 				return err
 			}
@@ -431,7 +431,7 @@ func newChatThreadListRepliesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), output.Success(payload, output.WithMeta(meta)))
+			return output.StoreResult(CommandContext(cmd), output.Success(payload, output.WithMeta(meta)))
 		},
 	}
 	cmd.Flags().String("conversation-id", "", "父会话 openConversationId (必填)")
@@ -485,10 +485,10 @@ func projectAtomicThreadRepliesPayload(items []map[string]any, conversationID, o
 }
 
 func validateThreadMessages(cmd *cobra.Command, threadConversationID string, messageIDs []string) (map[string]string, error) {
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return nil, nil
 	}
-	raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "list_messages_by_ids", map[string]any{"openMsgIds": messageIDs})
+	raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "list_messages_by_ids", map[string]any{"openMsgIds": messageIDs})
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +552,7 @@ func messageAppearsInConversationThread(cmd *cobra.Command, parentConversationID
 	seenBoundaries := map[string]bool{}
 	checkedThreads := 0
 	for page := 0; page < 100; page++ {
-		raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", "list_conversation_message_v2", args)
+		raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "chat", "list_conversation_message_v2", args)
 		if err != nil {
 			return false, err
 		}
@@ -608,7 +608,7 @@ func threadReplyContainsMessage(cmd *cobra.Command, parentConversationID, thread
 	}
 	seenBoundaries := map[string]bool{}
 	for page := 0; page < 100; page++ {
-		raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", "list_topic_replies", args)
+		raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "chat", "list_topic_replies", args)
 		if err != nil {
 			return false, err
 		}
@@ -677,7 +677,7 @@ func newChatThreadRecallMessageCommand() *cobra.Command {
 			if parent := parents[messageID]; parent != "" && parent != "<nil>" {
 				args["openConversationId"] = parent
 			}
-			return callMCPToolOnServer("im", "recall_message", args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "recall_message", args)
 		},
 	})
 }
@@ -715,7 +715,7 @@ func newChatThreadAddEmojiCommand() *cobra.Command {
 			if parent := parents[messageID]; parent != "" && parent != "<nil>" {
 				args["openConversationId"] = parent
 			}
-			return callMCPToolOnServer("im", "add_emoji_reaction", args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "add_emoji_reaction", args)
 		},
 	})
 }
@@ -753,7 +753,7 @@ func newChatThreadRemoveEmojiCommand() *cobra.Command {
 			if parent := parents[messageID]; parent != "" && parent != "<nil>" {
 				args["openConversationId"] = parent
 			}
-			return callMCPToolOnServer("im", "remove_emoji_reaction", args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_emoji_reaction", args)
 		},
 	})
 }
@@ -785,7 +785,7 @@ func newChatThreadListEmotionRepliesCommand() *cobra.Command {
 			if _, err := validateThreadMessages(cmd, "", values); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "list_message_emotion_replies", args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_message_emotion_replies", args)
 		},
 	})
 }
@@ -830,7 +830,7 @@ func newChatThreadAddTextEmotionCommand() *cobra.Command {
 			if parent := parents[messageID]; parent != "" && parent != "<nil>" {
 				args["openConversationId"] = parent
 			}
-			return callMCPToolOnServer("im", "add_text_emotion", args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "add_text_emotion", args)
 		},
 	})
 }
@@ -875,7 +875,7 @@ func newChatThreadRemoveTextEmotionCommand() *cobra.Command {
 			if parent := parents[messageID]; parent != "" && parent != "<nil>" {
 				args["openConversationId"] = parent
 			}
-			return callMCPToolOnServer("im", "remove_text_emotion", args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_text_emotion", args)
 		},
 	})
 }
@@ -922,7 +922,7 @@ func newChatThreadUpdateTextEmotionCommand() *cobra.Command {
 			if parent := parents[messageID]; parent != "" && parent != "<nil>" {
 				args["openConversationId"] = parent
 			}
-			return callMCPToolOnServer("im", "update_text_emotion", args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_text_emotion", args)
 		},
 	})
 }
@@ -1022,10 +1022,10 @@ func newChatThreadForwardCommand() *cobra.Command {
 				"srcOpenConvThreadId":    mustGetFlag(cmd, "src-thread-id"),
 				"destOpenConversationId": mustGetFlag(cmd, "dest-conversation-id"),
 			}
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				return storeChatThreadDryRun(cmd, "im", "forward_topic", args)
 			}
-			raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "forward_topic", args)
+			raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "forward_topic", args)
 			if err != nil {
 				return err
 			}
@@ -1039,7 +1039,7 @@ func newChatThreadForwardCommand() *cobra.Command {
 				"openConvThreadId":   mustGetFlag(cmd, "src-thread-id"),
 			}
 			data["destinationOpenConversationId"] = mustGetFlag(cmd, "dest-conversation-id")
-			return output.StoreResult(cmd.Context(), output.Success(data))
+			return output.StoreResult(CommandContext(cmd), output.Success(data))
 		},
 	}
 	for _, flag := range []struct{ name, usage string }{
@@ -1078,10 +1078,10 @@ func topicQuoteReplyDisabledError() error {
 }
 
 func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID string) error {
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return nil
 	}
-	raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "list_messages_by_ids", map[string]any{
+	raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "list_messages_by_ids", map[string]any{
 		"openMsgIds": []string{openMessageID},
 	})
 	if err != nil {
@@ -1094,7 +1094,7 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 	if err := validateTopicQuoteMessage(messageData, openConversationID, openMessageID); err != nil {
 		return topicQuoteGuardUnavailable("im/list_messages_by_ids", "无法确认被引用消息的会话与话题归属，已阻止发送")
 	}
-	raw, err = callMCPToolReturnTextOnServer(cmd.Context(), "chat", "get_conversation_info", map[string]any{
+	raw, err = callMCPToolReturnTextOnServer(CommandContext(cmd), "chat", "get_conversation_info", map[string]any{
 		"openConversationId": openConversationID,
 	})
 	if err != nil {
@@ -1112,7 +1112,7 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 		if !inspection.needsChannelLookup {
 			return topicQuoteGuardUnavailable("chat/get_conversation_info", "会话信息无法确认有效的话题圈标识，已阻止发送")
 		}
-		raw, err = callMCPToolReturnTextOnServer(cmd.Context(), "im", "search_groups", map[string]any{
+		raw, err = callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "search_groups", map[string]any{
 			"keyword": inspection.conversationTitle,
 			"limit":   100,
 			"cursor":  "0",

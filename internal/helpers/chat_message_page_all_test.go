@@ -93,7 +93,7 @@ func (*chatMessagePageAllPoolCaller) JQ() string     { return "" }
 
 func executeChatMessagePageAllCommand(t *testing.T, caller edition.ToolCaller, args ...string) (map[string]any, error) {
 	t.Helper()
-	return executeChatMessagePageAllCommandRaw(t, caller, context.Background(), &bytes.Buffer{}, args...)
+	return executeChatMessagePageAllCommandRaw(t, caller, legacyTestContext(), &bytes.Buffer{}, args...)
 }
 
 func executeChatMessagePageAllCommandRaw(t *testing.T, caller edition.ToolCaller, ctx context.Context, out io.Writer, args ...string) (map[string]any, error) {
@@ -108,7 +108,7 @@ func executeChatMessagePageAllCommandRaw(t *testing.T, caller edition.ToolCaller
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	root.SetOut(out)
-	root.SetErr(io.Discard)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
 	err := corecmd.ExecuteContextForTest(root, ctx)
 	buffer, _ := out.(*bytes.Buffer)
@@ -967,7 +967,7 @@ func TestCrossPlatformCoverageChatMessageListPageAllDelayCancelledContextFails(t
 	caller := &chatMessagePageAllCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"openMessageId":"m1"}],"hasMore":true,"nextCursor":1787000000123}}`},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	got, err := executeChatMessagePageAllCommandRaw(t, caller, ctx, &bytes.Buffer{},
 		"message", "list", "--conversation-id", "cidAAAAAAAAAA1", "--time", "2025-03-01 00:00:00", "--direction", "older", "--page-all", "--page-delay", "5000")
@@ -993,7 +993,7 @@ func TestCrossPlatformCoverageChatMessageListPageAllWriteFailurePropagates(t *te
 	caller := &chatMessagePageAllCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"openMessageId":"m1"}],"hasMore":false}}`},
 	}}
-	got, err := executeChatMessagePageAllCommandRaw(t, caller, context.Background(), failingWriter{},
+	got, err := executeChatMessagePageAllCommandRaw(t, caller, legacyTestContext(), failingWriter{},
 		"message", "list", "--conversation-id", "cidAAAAAAAAAA1", "--time", "2025-03-01 00:00:00", "--direction", "older", "--page-all", "--page-delay", "0")
 	if err == nil || !strings.Contains(err.Error(), "write failed") {
 		t.Fatalf("err = %v, want the payload write failure to propagate", err)

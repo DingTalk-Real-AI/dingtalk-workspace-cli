@@ -58,7 +58,7 @@ func TestCrossPlatformCoverageAuditVerifyBrokenJSONIncludesReasonBeforeExit(t *t
 	payload, exitCode, err := executeAuditVerifyJSON(t, func(string) (bool, int, error) {
 		return false, 3, errors.New("prev_hash mismatch")
 	})
-	if err != nil || exitCode != 1 {
+	if err == nil || exitCode != 1 {
 		t.Fatalf("broken audit verify returned err=%v exit=%d", err, exitCode)
 	}
 	if payload["valid"] != false || payload["brokenAt"] != float64(3) || payload["reason"] != "prev_hash mismatch" {

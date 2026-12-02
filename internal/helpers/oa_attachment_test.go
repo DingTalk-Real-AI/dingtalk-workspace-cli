@@ -35,7 +35,7 @@ func executeOAAttachmentCommandCapturingOutput(t *testing.T, caller *scriptedToo
 	cmd.PersistentFlags().Bool("yes", false, "跳过确认")
 	cmd.PersistentFlags().Bool("dry-run", false, "仅预览不执行")
 	cmd.PersistentFlags().String("format", caller.Format(), "输出格式")
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.PersistentPostRunE = func(executed *cobra.Command, _ []string) error {
 		_, _, err := output.EmitStoredResult(executed)
@@ -44,7 +44,7 @@ func executeOAAttachmentCommandCapturingOutput(t *testing.T, caller *scriptedToo
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	cmd.SetOut(&stdout)
-	cmd.SetErr(io.Discard)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetArgs(args)
 	err := corecmd.ExecuteForTest(cmd)
 	return stdout.String(), err

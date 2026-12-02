@@ -33,6 +33,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
@@ -64,14 +65,17 @@ var (
 	rootNormalizeProcessProfileArgs = normalizeProcessProfileArgs
 	rootExecuteCommand              = (*cobra.Command).ExecuteC
 	rootNewRootCommandWithEngine    = newProcessRootCommandWithEngine
-	rootRunPreParse                 = pipeline.RunPreParse
-	rootStopAllStdioClients         = StopAllStdioClients
-	rootLoadPlugins                 = loadPlugins
-	rootPluginLoadHadSideEffects    atomic.Bool
-	rootMkdirAll                    = os.MkdirAll
-	rootCreateTemp                  = os.CreateTemp
-	rootSyncFile                    = (*os.File).Sync
-	rootCloseFile                   = (*os.File).Close
+	rootRunPreParse                 = func(root *cobra.Command, engine *pipeline.Engine) error {
+		_, err := pipeline.RunPreParseArgs(root, engine, execctx.Argv(root.Context()))
+		return err
+	}
+	rootStopAllStdioClients      = StopAllStdioClients
+	rootLoadPlugins              = loadPlugins
+	rootPluginLoadHadSideEffects atomic.Bool
+	rootMkdirAll                 = os.MkdirAll
+	rootCreateTemp               = os.CreateTemp
+	rootSyncFile                 = (*os.File).Sync
+	rootCloseFile                = (*os.File).Close
 	// os.Rename replaces an existing non-directory target on every supported
 	// Go host; the Windows implementation uses MOVEFILE_REPLACE_EXISTING. Keep
 	// the temporary file beside the target so publication stays on one volume.
@@ -104,6 +108,7 @@ func Execute() int {
 // privacy-safe command path and error summary for the official CLI entrypoint.
 func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage string) {
 	commandPath = "dws"
+	args, _ := normalizeProfileFlagArgs(processArgvSnapshot())
 	var (
 		root        *cobra.Command
 		executed    *cobra.Command
@@ -114,7 +119,7 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 			errorMessage = "internal panic"
 			target := executed
 			if target == nil && root != nil {
-				if found, _, err := root.Find(os.Args[1:]); err == nil {
+				if found, _, err := root.Find(args); err == nil {
 					target = found
 				}
 			}
@@ -171,7 +176,7 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 	// process entry point. Retain this exact pair for the eventual invocation.
 	agentMetadata := readAgentMetadataSnapshot()
 	if err := agentMetadata.validationError(); err != nil {
-		emitEarlyAgentMetadataValidationError(err, os.Args[1:])
+		emitEarlyAgentMetadataValidationError(err, args)
 		errorMessage = telemetryErrorSummary(err)
 		exitCode = apperrors.ExitCode(err)
 		return
@@ -185,12 +190,12 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 		// including command errors where Cobra skips PersistentPostRunE.
 		timing.Record("business_cleanup", time.Since(cleanupStart))
 		timing.PrintIfEnabled()
-		timing.WriteReportIfEnabled(RawVersion(), SanitizeCommand(os.Args))
+		timing.WriteReportIfEnabled(RawVersion(), SanitizeCommand(append([]string{"dws"}, args...)))
 	}()
 
 	// Attach timing collector to context for use by child components
-	ctx := WithTimingCollector(context.Background(), timing)
-	ctx = context.WithValue(ctx, versionCheckArgsKey{}, append([]string(nil), os.Args[1:]...))
+	ctx := WithTimingCollector(execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeCLI, Argv: args, Auth: execctx.AuthContext{AllowLocalFallback: true}, IO: execctx.IOStreams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}}), timing)
+	ctx = context.WithValue(ctx, versionCheckArgsKey{}, append([]string(nil), args...))
 	ctx = context.WithValue(ctx, authStatusProcessStartupKey{}, true)
 	ctx = contextWithAgentMetadataSnapshot(ctx, agentMetadata)
 	ctx, resultStore = output.WithResultStore(ctx)
@@ -217,7 +222,7 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 			err = interrupted
 		}
 		notice := unknownInvocationNotice(root, err)
-		if target, _, findErr := root.Find(os.Args[1:]); findErr == nil && target != nil && output.UsesUnifiedResult(target) {
+		if target, _, findErr := root.Find(args); findErr == nil && target != nil && output.UsesUnifiedResult(target) {
 			code, emitErr := emitFailureWithVersionNotice(target, err, notice)
 			if emitErr == nil {
 				errorMessage = telemetryErrorSummary(err)
@@ -230,7 +235,7 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 		exitCode = apperrors.ExitCode(err)
 		return
 	}
-	commandPath = telemetryCommandPathForArgs(root, os.Args[1:])
+	commandPath = telemetryCommandPathForArgs(root, args)
 
 	var err error
 	executeStart := time.Now()
@@ -995,14 +1000,21 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	if rootCtx == nil {
 		rootCtx = context.Background()
 	}
+	serverMode := execctx.IsServerMode(rootCtx)
+	if _, ok := execctx.From(rootCtx); !ok && !declarationOnly {
+		rootCtx = execctx.With(rootCtx, &execctx.Context{Mode: execctx.ModeCLI, Argv: processArgvSnapshot(), Auth: execctx.AuthContext{AllowLocalFallback: true}, IO: execctx.IOStreams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}})
+	}
 	flags := &GlobalFlags{delegatorInvocation: &delegatorInvocation{}}
 	profileSelector := ""
-	if !declarationOnly {
-		profileSelector = preparseProfileFlag(os.Args[1:])
+	if !declarationOnly && !serverMode {
+		profileSelector = preparseProfileFlag(execctx.Argv(rootCtx))
 		authpkg.SetRuntimeProfile(profileSelector)
 	}
 	runner := rootNewCommandRunnerWithFlags(flags)
-	patCaller := newRecordingToolCaller(newToolCallerAdapter(runner, flags))
+	var patCaller edition.ToolCaller = newRecordingToolCaller(newToolCallerAdapter(runner, flags))
+	if serverMode {
+		patCaller = newToolCallerAdapter(runner, flags)
+	}
 	if snapshot, ok := agentMetadataSnapshotFromContext(rootCtx); ok {
 		if runtime, ok := runner.(*runtimeRunner); ok {
 			runtime.agentMetadata = &snapshot
@@ -1027,6 +1039,18 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		Version: "",
 		RunE:    runRootHelp,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) (preRunErr error) {
+			if serverMode {
+				return prepareRequestCommand(cmd, flags, patCaller)
+			}
+			if ec, ok := execctx.From(cmd.Context()); ok {
+				copy := *ec
+				copy.CommandPath = cmd.CommandPath()
+				copy.Yes = flags.Yes
+				copy.FilePutTimeout = time.Duration(min(flags.Timeout, maxFilePutTimeoutSeconds)) * time.Second
+				copy.IO = execctx.IOStreams{In: cmd.InOrStdin(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}
+				cmd.SetContext(execctx.With(cmd.Context(), &copy))
+			}
+
 			networkOverrides := consumeNetworkOverrides(cmd.Root())
 			flags.delegatorInvocation.clear()
 			defer func() {
@@ -1152,6 +1176,9 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 			return nil
 		},
 		PersistentPostRunE: func(cmd *cobra.Command, args []string) (err error) {
+			if serverMode {
+				return nil
+			}
 			defer flags.network.close()
 			if rootVersionShortCircuit {
 				rootVersionShortCircuit = false
@@ -1203,7 +1230,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	root.RunE = func(cmd *cobra.Command, args []string) error {
 		if rootVersionRequested {
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s version %s\n", cmd.Name(), Version())
-			if err == nil {
+			if err == nil && !serverMode {
 				// 保留版本字符串的 stdout 契约，检查结果走诊断通道。
 				_ = writeVersionCheck(cmd.ErrOrStderr(), commandVersionCheck(cmd, false))
 			}
@@ -1269,7 +1296,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	readonlyStatusInvocation := false
 	processStartup, _ := rootCtx.Value(authStatusProcessStartupKey{}).(bool)
 	if loadRuntimeExtensions && processStartup {
-		if target, args, err := root.Find(os.Args[1:]); err == nil && target.Name() == "status" && target.Parent() != nil && target.Parent().Name() == "auth" {
+		if target, args, err := root.Find(execctx.Argv(rootCtx)); err == nil && target.Name() == "status" && target.Parent() != nil && target.Parent().Name() == "auth" {
 			// Parse with Cobra/pflag semantics (including explicit false, last
 			// occurrence wins and --) before choosing the startup path.
 			if authStatusReadOnlyRequested(target, args) {
@@ -1291,7 +1318,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	// PAT authorization commands (open-source core)
 	pat.RegisterCommands(root, patCaller)
 
-	if !presentationOnly && !readonlyStatusInvocation {
+	if !presentationOnly && !readonlyStatusInvocation && !serverMode {
 		if fn := edition.Get().RegisterExtraCommands; fn != nil {
 			caller := newToolCallerAdapter(runner, flags)
 			fn(root, caller)
@@ -1320,7 +1347,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	// constrains those overlay hooks from touching credentials or acquiring
 	// the auth lock before the read-only leaf runs. The read-only tree loads
 	// no dynamic products, so the visibility pass has no effect on it.
-	if !presentationOnly && !readonlyStatusInvocation {
+	if !presentationOnly && !readonlyStatusInvocation && !serverMode {
 		hideNonDirectRuntimeCommands(root)
 	}
 	for _, mount := range assemble {
@@ -1335,7 +1362,9 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	if err := corecmd.PrepareCommandTree(root); err != nil {
 		panic(fmt.Sprintf("prepare command tree: %v", err))
 	}
-	installInvocationExitHandlers(root, flags, &credentialInvocationSeen, &rootVersionRequested)
+	if !serverMode {
+		installInvocationExitHandlers(root, flags, &credentialInvocationSeen, &rootVersionRequested)
+	}
 	root.SetContext(rootCtx)
 
 	return root
@@ -1398,18 +1427,6 @@ func preparseProfileSelection(args []string) (profile string, specified, valid b
 		}
 	}
 	return profile, specified, valid
-}
-
-func normalizeProcessProfileArgs() func() {
-	original := append([]string(nil), os.Args...)
-	if len(os.Args) > 1 {
-		if normalized, changed := normalizeProfileFlagArgs(os.Args[1:]); changed {
-			os.Args = append([]string{os.Args[0]}, normalized...)
-		}
-	}
-	return func() {
-		os.Args = original
-	}
 }
 
 func normalizeProfileFlagArgs(args []string) ([]string, bool) {

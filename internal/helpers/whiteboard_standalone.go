@@ -198,7 +198,7 @@ func callStandaloneWhiteboardCreateResult(cmd *cobra.Command, _ string, args map
 		}
 	}
 	delete(args, "expectedSourceDigest")
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		var source struct {
 			Nodes []json.RawMessage `json:"nodes"`
 		}

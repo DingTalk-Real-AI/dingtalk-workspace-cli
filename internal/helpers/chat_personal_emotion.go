@@ -54,7 +54,7 @@ func newChatEmotionListCommand() *cobra.Command {
 		Use:   "list",
 		Short: "列出个人收藏表情",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("im", "list_personal_emotions", map[string]any{})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_personal_emotions", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(cmd, LeafSpec{
@@ -111,7 +111,7 @@ func newChatEmotionSendCommand() *cobra.Command {
 			if uuid := strings.TrimSpace(flagOrFallback(cmd, "uuid", "idempotency-key")); uuid != "" {
 				payload["uuid"] = uuid
 			}
-			return callMCPToolOnServer("im", "send_personal_emotion", payload)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "send_personal_emotion", payload)
 		},
 	}
 	cmd.Flags().String("media-id", "", "表情媒体 ID (必填)")
@@ -179,33 +179,33 @@ func runChatEmotionFavorite(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		if deps.Caller.DryRun() {
-			deps.Out.PrintKeyValue("操作", "上传本地图片并新增个人收藏表情")
-			deps.Out.PrintKeyValue("文件", image.path)
-			deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", image.size))
-			deps.Out.PrintKeyValue("图片类型", image.imageType)
+		if Caller(CommandContext(cmd)).DryRun() {
+			Out(cmd).PrintKeyValue("操作", "上传本地图片并新增个人收藏表情")
+			Out(cmd).PrintKeyValue("文件", image.path)
+			Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", image.size))
+			Out(cmd).PrintKeyValue("图片类型", image.imageType)
 			if image.compressed {
-				deps.Out.PrintKeyValue("预处理", "已自动压缩到 2MB 以内")
+				Out(cmd).PrintKeyValue("预处理", "已自动压缩到 2MB 以内")
 			}
 			return nil
 		}
-		uploadedMediaID, err := uploadPersonalEmotionImage(cmd.Context(), image)
+		uploadedMediaID, err := uploadPersonalEmotionImage(CommandContext(cmd), image)
 		if err != nil {
 			return err
 		}
 		payload := buildPersonalEmotionFavoritePayload(uploadedMediaID, cmd)
-		text, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "favorite_personal_emotion", payload)
+		text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "favorite_personal_emotion", payload)
 		if err != nil {
 			return fmt.Errorf("本地图片已上传 (mediaId=%s)，但收藏失败: %w；可用 --media-id %s 重试收藏，无需重新上传", uploadedMediaID, err, uploadedMediaID)
 		}
-		return renderPersonalEmotionFavoriteWithMediaID(text, uploadedMediaID)
+		return renderPersonalEmotionFavoriteWithMediaID(CommandContext(cmd), text, uploadedMediaID)
 	}
 
 	payload := buildPersonalEmotionFavoritePayload(mediaID, cmd)
-	return callMCPToolOnServer("im", "favorite_personal_emotion", payload)
+	return CallMCPToolOnServerContext(CommandContext(cmd), "im", "favorite_personal_emotion", payload)
 }
 
-func renderPersonalEmotionFavoriteWithMediaID(text, mediaID string) error {
+func renderPersonalEmotionFavoriteWithMediaID(ctx context.Context, text, mediaID string) error {
 	augmented := text
 	var payload map[string]any
 	if json.Unmarshal([]byte(text), &payload) == nil {
@@ -223,7 +223,7 @@ func renderPersonalEmotionFavoriteWithMediaID(text, mediaID string) error {
 		encoded, _ := json.Marshal(payload)
 		augmented = string(encoded)
 	}
-	return renderLegacyMCPText("favorite_personal_emotion", augmented, false)
+	return renderLegacyMCPText(ctx, "favorite_personal_emotion", augmented, false)
 }
 
 func buildPersonalEmotionFavoritePayload(mediaID string, cmd *cobra.Command) map[string]any {
@@ -268,7 +268,7 @@ func personalEmotionSendTarget(cmd *cobra.Command) (map[string]any, error) {
 	if isOpenDingTalkID(userID) {
 		return map[string]any{"receiverOpenDingTalkId": userID}, nil
 	}
-	resolved, err := resolveOpenDingTalkID(cmd.Context(), userID)
+	resolved, err := resolveOpenDingTalkID(CommandContext(cmd), userID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot resolve --user %q to openDingTalkId: %w; pass --open-dingtalk-id instead", userID, err)
 	}

@@ -37,7 +37,7 @@ func TestCrossPlatformCoverageEmployeePermissionInheritance(t *testing.T) {
 			if existing {
 				f.sessions.setThreadID("conversation", "thread")
 			}
-			ctx := context.WithValue(context.Background(), codexApprovalKey{}, codexApprovalHandler(func(context.Context, string, json.RawMessage) bool { return false }))
+			ctx := context.WithValue(legacyTestContext(), codexApprovalKey{}, codexApprovalHandler(func(context.Context, string, json.RawMessage) bool { return false }))
 			if _, err := f.forwardAppServer(ctx, "conversation", "hello", nil, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -126,7 +126,7 @@ func TestCrossPlatformCoverageEmployeePermissionFlagAndEnvironmentPrecedence(t *
 }
 
 func TestCrossPlatformCoverageEmployeeWritableRootsInvalidatePendingApproval(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 	a := newCodexDesktopApprovals(ctx)
 	defer a.close()
@@ -147,7 +147,7 @@ func TestCrossPlatformCoverageEmployeeWritableRootsInvalidatePendingApproval(t *
 func TestCrossPlatformCoverageEmployeePendingApprovalPermissionChanges(t *testing.T) {
 	for _, sandbox := range []string{"readOnly", "dangerFullAccess"} {
 		t.Run(sandbox, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			a := newCodexDesktopApprovals(ctx)
 			defer a.close()
@@ -169,7 +169,7 @@ func TestCrossPlatformCoverageEmployeePendingApprovalPermissionChanges(t *testin
 		})
 	}
 	// 不同钉钉会话的审批来源分别保存在各自的 context，不能串到另一同事。
-	r := &employeeRuntime{ctx: context.Background(), cfg: digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{Channel: "codex"}}}
+	r := &employeeRuntime{ctx: legacyTestContext(), cfg: digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{Channel: "codex"}}}
 	for _, sender := range []string{"alice", "bob"} {
 		ctx := r.turnContext(employeeEvent{SenderID: sender, SenderName: "同事\n姓名", ConversationID: sender + "-conversation", MessageID: sender + "-message"})
 		origin := ctx.Value(employeeApprovalOriginKey{}).(*employeeApprovalOrigin)
@@ -180,7 +180,7 @@ func TestCrossPlatformCoverageEmployeePendingApprovalPermissionChanges(t *testin
 }
 
 func TestCrossPlatformCoverageEmployeeOldApprovalCannotGrantNewPermissions(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), time.Second)
 	defer cancel()
 	ctx = context.WithValue(ctx, codexApprovalKey{}, codexApprovalHandler(func(context.Context, string, json.RawMessage) bool { return true }))
 	a := newCodexDesktopApprovals(ctx)

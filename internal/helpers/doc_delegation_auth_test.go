@@ -92,7 +92,7 @@ func TestCrossPlatformCoverageDocDelegationAuthCheckSuccessFlow(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
 	args := map[string]any{"nodeId": "node-1", "content": "x"}
-	result, err := d.CallTool(context.Background(), "doc", "update_document", args)
+	result, err := d.CallTool(legacyTestContext(), "doc", "update_document", args)
 	if err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
@@ -118,7 +118,7 @@ func TestCrossPlatformCoverageDocDelegationAuthCheckSuccessFlow(t *testing.T) {
 func TestCrossPlatformCoverageDocDelegationAuthNoNodeIDRejectsLocally(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "drive", "list_files", map[string]any{"limit": 20})
+	_, err := d.CallTool(legacyTestContext(), "drive", "list_files", map[string]any{"limit": 20})
 	if err == nil {
 		t.Fatal("CallTool() error = nil, want DELEGATION_AUTH_NOT_SUPPORTED")
 	}
@@ -155,7 +155,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDeniedWithMessage(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	inner.checkRes = textToolResult(`{"allowed":false,"denialReason":"NO_PERM","denialMessage":"没有该文档的委托权限"}`)
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": "n1"})
+	_, err := d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err == nil {
 		t.Fatal("CallTool() error = nil, want denial error")
 	}
@@ -200,7 +200,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDeniedFallsBackToReason(t *testin
 	inner := newDocDelegationTestCaller()
 	inner.checkRes = textToolResult(`{"allowed":false,"denialReason":"NO_PERM","denialMessage":"  "}`)
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": "n1"})
+	_, err := d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err == nil || !strings.Contains(err.Error(), "NO_PERM") {
 		t.Fatalf("error = %v, want fallback to denialReason", err)
 	}
@@ -216,7 +216,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDeniedSurvivesRealPipeline(t *tes
 	inner := newDocDelegationTestCaller()
 	inner.checkRes = textToolResult(`{"allowed":false,"denialReason":"NO_PERM","denialMessage":"没有该文档的委托权限"}`)
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": "n1"})
+	_, err := d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err == nil {
 		t.Fatal("CallTool() error = nil, want denial error")
 	}
@@ -282,7 +282,7 @@ func TestCrossPlatformCoverageDocDelegationAuthExtractNodeID(t *testing.T) {
 func TestCrossPlatformCoverageDocDelegationAuthDedupSameToolKey(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	for i := 0; i < 2; i++ {
 		if _, err := d.CallTool(ctx, "doc", "update_document", map[string]any{"nodeId": "n1"}); err != nil {
 			t.Fatalf("CallTool(#%d) error = %v", i, err)
@@ -304,7 +304,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDedupSameToolKey(t *testing.T) {
 func TestCrossPlatformCoverageDocDelegationAuthDifferentToolKeysEachChecked(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	if _, err := d.CallTool(ctx, "doc", "update_document", map[string]any{"nodeId": "n1"}); err != nil {
 		t.Fatalf("CallTool(doc) error = %v", err)
 	}
@@ -325,7 +325,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDifferentToolKeysEachChecked(t *t
 func TestCrossPlatformCoverageDocDelegationAuthNonDocServerPassthrough(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	if _, err := d.CallTool(context.Background(), "chat", "send_message", map[string]any{"nodeId": "n1"}); err != nil {
+	if _, err := d.CallTool(legacyTestContext(), "chat", "send_message", map[string]any{"nodeId": "n1"}); err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
 	if len(inner.calls) != 1 || inner.calls[0].tool != "send_message" {
@@ -356,7 +356,7 @@ func TestCrossPlatformCoverageDocDelegationAuthMarkdownOverwriteRealSeam(t *test
 	// 从 overwriteFileId 提升、通过后原调用透传。
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	if _, err := d.CallTool(context.Background(), "drive", "get_upload_info", args); err != nil {
+	if _, err := d.CallTool(legacyTestContext(), "drive", "get_upload_info", args); err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
 	if len(inner.calls) != 2 || inner.calls[0].tool != checkCapTool || inner.calls[1].tool != "get_upload_info" {
@@ -376,7 +376,7 @@ func TestCrossPlatformCoverageDocDelegationAuthMarkdownOverwriteRealSeam(t *test
 	inner2 := newDocDelegationTestCaller()
 	inner2.checkRes = textToolResult(`{"allowed":false,"denialReason":"NO_PERM","denialMessage":"没有该文档的委托权限"}`)
 	d2 := newDocDelegationAuthDecorator(inner2)
-	_, err := d2.CallTool(context.Background(), "drive", "get_upload_info", args)
+	_, err := d2.CallTool(legacyTestContext(), "drive", "get_upload_info", args)
 	if err == nil {
 		t.Fatal("CallTool() error = nil, want markdown-overwrite denial error")
 	}
@@ -412,7 +412,7 @@ func TestCrossPlatformCoverageDocDelegationAuthCheckCallFails(t *testing.T) {
 	// 的 "tool" 模式重分类成 MCP_TOOL_ERROR，外壳必须阻止这种重包装。
 	inner.checkErr = errors.New("tool check boom")
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": "n1"})
+	_, err := d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err == nil {
 		t.Fatal("CallTool() error = nil, want wrapped check failure")
 	}
@@ -485,7 +485,7 @@ func TestCrossPlatformCoverageDocDelegationAuthCheckResponseInvalid(t *testing.T
 		inner := newDocDelegationTestCaller()
 		inner.checkRes = tc.result
 		d := newDocDelegationAuthDecorator(inner)
-		_, err := d.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": "n1"})
+		_, err := d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 		if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 			t.Fatalf("%s: error = %v, want message containing %q", tc.name, err, tc.wantSub)
 		}
@@ -542,7 +542,7 @@ func TestCrossPlatformCoverageDocDelegationAuthReadCallIntercepted(t *testing.T)
 	readInner := &docDelegationReadTestCaller{docDelegationTestCaller: newDocDelegationTestCaller(), readRes: textToolResult(`{"ok":true}`)}
 	d := newDocDelegationAuthDecorator(readInner)
 	wrapped := wrapDocDelegationAuthCaller(d, readInner).(*docDelegationAuthReadCaller)
-	result, err := wrapped.CallReadTool(context.Background(), "wiki", "list_nodes", map[string]any{"workspaceId": "w1"})
+	result, err := wrapped.CallReadTool(legacyTestContext(), "wiki", "list_nodes", map[string]any{"workspaceId": "w1"})
 	if err != nil {
 		t.Fatalf("CallReadTool() error = %v", err)
 	}
@@ -565,7 +565,7 @@ func TestCrossPlatformCoverageDocDelegationAuthReadCallDenied(t *testing.T) {
 	readInner.checkRes = textToolResult(`{"allowed":false,"denialReason":"NO_PERM"}`)
 	d := newDocDelegationAuthDecorator(readInner)
 	wrapped := wrapDocDelegationAuthCaller(d, readInner).(*docDelegationAuthReadCaller)
-	_, err := wrapped.CallReadTool(context.Background(), "wiki", "list_nodes", map[string]any{"nodeId": "n1"})
+	_, err := wrapped.CallReadTool(legacyTestContext(), "wiki", "list_nodes", map[string]any{"nodeId": "n1"})
 	if err == nil {
 		t.Fatal("CallReadTool() error = nil, want denial")
 	}
@@ -585,15 +585,15 @@ func TestCrossPlatformCoverageDocDelegationAuthReadCallDenied(t *testing.T) {
 }
 
 func newDocDelegationTestRoot(runE func(*cobra.Command, []string) error) *cobra.Command {
-	root := &cobra.Command{Use: "drive"}
+	root := legacyCommand(&cobra.Command{Use: "drive"})
 	installDocDelegationAuth(root)
 	if runE == nil {
 		runE = func(*cobra.Command, []string) error { return nil }
 	}
-	sub := &cobra.Command{Use: "sub", RunE: runE}
+	sub := legacyCommand(&cobra.Command{Use: "sub", RunE: runE})
 	root.AddCommand(sub)
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	return root
 }
 
@@ -601,8 +601,8 @@ func TestCrossPlatformCoverageDocDelegationAuthInstallNoFlagKeepsCaller(t *testi
 	inner := newDocDelegationTestCaller()
 	installHelpersCoreDeps(t, inner)
 	var seen edition.ToolCaller
-	root := newDocDelegationTestRoot(func(*cobra.Command, []string) error {
-		seen = deps.Caller
+	root := newDocDelegationTestRoot(func(cmd *cobra.Command, _ []string) error {
+		seen = Caller(CommandContext(cmd))
 		return nil
 	})
 	root.SetArgs([]string{"sub"})
@@ -634,8 +634,8 @@ func TestCrossPlatformCoverageDocDelegationAuthInstallDryRunStillWraps(t *testin
 	inner.dry = true
 	installHelpersCoreDeps(t, inner)
 	var seen edition.ToolCaller
-	root := newDocDelegationTestRoot(func(*cobra.Command, []string) error {
-		seen = deps.Caller
+	root := newDocDelegationTestRoot(func(cmd *cobra.Command, _ []string) error {
+		seen = Caller(CommandContext(cmd))
 		return nil
 	})
 	root.SetArgs([]string{"sub", "--principal-user-id", "u1"})
@@ -659,8 +659,8 @@ func TestCrossPlatformCoverageDocDelegationAuthInstallWrapsAndRestores(t *testin
 	inner := newDocDelegationTestCaller()
 	installHelpersCoreDeps(t, inner)
 	var seen edition.ToolCaller
-	root := newDocDelegationTestRoot(func(*cobra.Command, []string) error {
-		seen = deps.Caller
+	root := newDocDelegationTestRoot(func(cmd *cobra.Command, _ []string) error {
+		seen = Caller(CommandContext(cmd))
 		return nil
 	})
 	root.SetArgs([]string{"sub", "--principal-user-id", " u1 "})
@@ -677,8 +677,8 @@ func TestCrossPlatformCoverageDocDelegationAuthInstallWrapsAndRestores(t *testin
 	if decorated.inner != edition.ToolCaller(inner) {
 		t.Fatalf("decorator inner = %T, want the previous caller", decorated.inner)
 	}
-	if deps.Caller != edition.ToolCaller(inner) {
-		t.Fatalf("deps.Caller after Execute = %T, want restored inner caller", deps.Caller)
+	if GetCaller() != edition.ToolCaller(inner) {
+		t.Fatalf("deps.Caller after Execute = %T, want restored inner caller", GetCaller())
 	}
 }
 
@@ -686,8 +686,8 @@ func TestCrossPlatformCoverageDocDelegationAuthInstallKeepsReadCapability(t *tes
 	readInner := &docDelegationReadTestCaller{docDelegationTestCaller: newDocDelegationTestCaller()}
 	installHelpersCoreDeps(t, readInner)
 	var seen edition.ToolCaller
-	root := newDocDelegationTestRoot(func(*cobra.Command, []string) error {
-		seen = deps.Caller
+	root := newDocDelegationTestRoot(func(cmd *cobra.Command, _ []string) error {
+		seen = Caller(CommandContext(cmd))
 		return nil
 	})
 	root.SetArgs([]string{"sub", "--principal-user-id", "u1"})
@@ -697,8 +697,8 @@ func TestCrossPlatformCoverageDocDelegationAuthInstallKeepsReadCapability(t *tes
 	if _, ok := seen.(*docDelegationAuthReadCaller); !ok {
 		t.Fatalf("deps.Caller during RunE = %T, want *docDelegationAuthReadCaller", seen)
 	}
-	if deps.Caller != edition.ToolCaller(readInner) {
-		t.Fatalf("deps.Caller after Execute = %T, want restored inner caller", deps.Caller)
+	if GetCaller() != edition.ToolCaller(readInner) {
+		t.Fatalf("deps.Caller after Execute = %T, want restored inner caller", GetCaller())
 	}
 }
 
@@ -710,21 +710,21 @@ func TestCrossPlatformCoverageDocDelegationAuthInstallKeepsReadCapability(t *tes
 // leaf under the five doc-business product groups.
 func TestCrossPlatformCoverageDocDelegationAuthChainsRootPersistentPreRunE(t *testing.T) {
 	var rootHookCallCount int
-	rootCmd := &cobra.Command{
+	rootCmd := legacyCommand(&cobra.Command{
 		Use: "dws",
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			rootHookCallCount++
 			return nil
 		},
-	}
-	rootCmd.SetOut(io.Discard)
-	rootCmd.SetErr(io.Discard)
+	})
+	rootCmd.SetOut(GetFormatter().w)
+	rootCmd.SetErr(GetFormatter().errW)
 
 	groups := []string{"doc", "drive", "markdown", "sheet", "wiki"}
 	for _, name := range groups {
-		group := &cobra.Command{Use: name}
+		group := legacyCommand(&cobra.Command{Use: name})
 		installDocDelegationAuth(group)
-		leaf := &cobra.Command{Use: "leaf", RunE: func(*cobra.Command, []string) error { return nil }}
+		leaf := legacyCommand(&cobra.Command{Use: "leaf", RunE: func(*cobra.Command, []string) error { return nil }})
 		group.AddCommand(leaf)
 		rootCmd.AddCommand(group)
 	}
@@ -746,22 +746,22 @@ func TestCrossPlatformCoverageDocDelegationAuthChainsRootPersistentPreRunE(t *te
 // blocks the delegation auth and the command execution.
 func TestCrossPlatformCoverageDocDelegationAuthRootHookErrorPropagates(t *testing.T) {
 	rootErr := errors.New("root hook validation failed")
-	rootCmd := &cobra.Command{
+	rootCmd := legacyCommand(&cobra.Command{
 		Use: "dws",
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			return rootErr
 		},
-	}
-	rootCmd.SetOut(io.Discard)
-	rootCmd.SetErr(io.Discard)
+	})
+	rootCmd.SetOut(GetFormatter().w)
+	rootCmd.SetErr(GetFormatter().errW)
 
 	var leafRan bool
-	group := &cobra.Command{Use: "doc"}
+	group := legacyCommand(&cobra.Command{Use: "doc"})
 	installDocDelegationAuth(group)
-	leaf := &cobra.Command{Use: "leaf", RunE: func(*cobra.Command, []string) error {
+	leaf := legacyCommand(&cobra.Command{Use: "leaf", RunE: func(*cobra.Command, []string) error {
 		leafRan = true
 		return nil
-	}}
+	}})
 	group.AddCommand(leaf)
 	rootCmd.AddCommand(group)
 
@@ -781,7 +781,7 @@ func TestCrossPlatformCoverageDocDelegationAuthRootHookErrorPropagates(t *testin
 func TestCrossPlatformCoverageDocDelegationAuthDedupDifferentNodeIds(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	ctx := context.Background()
+	ctx := legacyTestContext()
 
 	// First call: doc.update_document with nodeId "n1"
 	if _, err := d.CallTool(ctx, "doc", "update_document", map[string]any{"nodeId": "n1"}); err != nil {
@@ -847,7 +847,7 @@ func TestCrossPlatformCoverageDocDelegationAuthExtractNodeIDParentAndFolder(t *t
 func TestCrossPlatformCoverageDocDelegationAuthParentIdTriggersNodeScopedCheck(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	ctx := context.Background()
+	ctx := legacyTestContext()
 
 	// First list_files with parentId "folder-A"
 	args1 := map[string]any{"spaceId": "sp-1", "parentId": "folder-A", "maxResults": float64(200)}
@@ -889,7 +889,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDryRunStillChecks(t *testing.T) {
 	readInner.dry = true
 	d := newDocDelegationAuthDecorator(readInner)
 	wrapped := wrapDocDelegationAuthCaller(d, readInner).(*docDelegationAuthReadCaller)
-	result, err := wrapped.CallReadTool(context.Background(), "doc", "get_document", map[string]any{"nodeId": "n1"})
+	result, err := wrapped.CallReadTool(legacyTestContext(), "doc", "get_document", map[string]any{"nodeId": "n1"})
 	if err != nil {
 		t.Fatalf("CallReadTool() error = %v", err)
 	}
@@ -924,7 +924,7 @@ func TestCrossPlatformCoverageDocDelegationAuthNoNodeRejectsLocally(t *testing.T
 	// Write channel: CallTool
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "doc", "search_documents", map[string]any{"query": "hello"})
+	_, err := d.CallTool(legacyTestContext(), "doc", "search_documents", map[string]any{"query": "hello"})
 	if err == nil {
 		t.Fatal("CallTool() error = nil, want DELEGATION_AUTH_NOT_SUPPORTED")
 	}
@@ -940,7 +940,7 @@ func TestCrossPlatformCoverageDocDelegationAuthNoNodeRejectsLocally(t *testing.T
 	readInner := &docDelegationReadTestCaller{docDelegationTestCaller: newDocDelegationTestCaller(), readRes: textToolResult(`{"ok":true}`)}
 	d2 := newDocDelegationAuthDecorator(readInner)
 	wrapped := wrapDocDelegationAuthCaller(d2, readInner).(*docDelegationAuthReadCaller)
-	_, err = wrapped.CallReadTool(context.Background(), "wiki", "search_nodes", map[string]any{"keyword": "foo"})
+	_, err = wrapped.CallReadTool(legacyTestContext(), "wiki", "search_nodes", map[string]any{"keyword": "foo"})
 	if err == nil {
 		t.Fatal("CallReadTool() error = nil, want DELEGATION_AUTH_NOT_SUPPORTED")
 	}
@@ -972,7 +972,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDryRunCallToolAlsoChecks(t *testi
 	// Simulate the dry-run pre-check path: helpers calls deps.Caller.CallTool
 	// which hits the decorator's CallTool → ensureDelegationAuth →
 	// performDelegationAuth → inner.DryRun()=true → CallReadTool.
-	result, err := wrapped.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": "n1"})
+	result, err := wrapped.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
@@ -1021,7 +1021,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDryRunFallbackNoReadCaller(t *tes
 	inner.dry = true
 	d := newDocDelegationAuthDecorator(inner)
 
-	result, err := d.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": "n1"})
+	result, err := d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
@@ -1069,7 +1069,7 @@ func TestCrossPlatformCoverageDocDelegationAuthConcurrentSafe(t *testing.T) {
 			if idx%2 == 0 {
 				nodeID = "n2" // different node → exercises write path
 			}
-			_, _ = d.CallTool(context.Background(), "doc", "update_document", map[string]any{"nodeId": nodeID})
+			_, _ = d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": nodeID})
 		}(i)
 	}
 	wg.Wait()
@@ -1125,9 +1125,9 @@ func TestCrossPlatformCoverageDocDelegationAuthDryRunHelpersPreCheck(t *testing.
 	out, _ := installHelpersCoreDeps(t, wrapped)
 
 	// Call a doc-business tool through the helpers layer in dry-run mode.
-	err := callMCPToolOnServer("doc", "update_document", map[string]any{"nodeId": "n1"})
+	err := CallMCPToolOnServerContext(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err != nil {
-		t.Fatalf("callMCPToolOnServer() error = %v", err)
+		t.Fatalf("CallMCPToolOnServerContext(legacyTestContext(), ) error = %v", err)
 	}
 
 	// Verify check_capability went through ReadTool channel.
@@ -1165,9 +1165,9 @@ func TestCrossPlatformCoverageDocDelegationAuthDryRunHelpersPreCheckDenied(t *te
 	wrapped := wrapDocDelegationAuthCaller(d, inner)
 	out, _ := installHelpersCoreDeps(t, wrapped)
 
-	err := callMCPToolOnServer("doc", "update_document", map[string]any{"nodeId": "n1"})
+	err := CallMCPToolOnServerContext(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n1"})
 	if err == nil {
-		t.Fatal("callMCPToolOnServer() error = nil, want denial")
+		t.Fatal("CallMCPToolOnServerContext(legacyTestContext(), ) error = nil, want denial")
 	}
 	if !strings.HasPrefix(err.Error(), "[DELEGATION_AUTH_DENIED]") {
 		t.Fatalf("error = %q, want [DELEGATION_AUTH_DENIED] prefix", err.Error())
@@ -1182,9 +1182,9 @@ func TestCrossPlatformCoverageDocDelegationAuthDryRunHelpersPreCheckDenied(t *te
 // TestCrossPlatformCoverageDocDelegationAuthDryRunHelpersPreCheckResolvesProduct
 // verifies the dry-run pre-check path when NO explicit serverID is passed:
 // callMCPToolContext forwards an empty explicitServerID, so the pre-check must
-// fall back to resolveProductID() (reading the product name from os.Args) to
+// fall back to resolveProductID(legacyTestContext()) (reading the product name from os.Args) to
 // determine the server ID before invoking the delegation auth validator. This
-// covers the resolveProductID() branch inside the dry-run pre-check.
+// covers the resolveProductID(legacyTestContext()) branch inside the dry-run pre-check.
 func TestCrossPlatformCoverageDocDelegationAuthDryRunHelpersPreCheckResolvesProduct(t *testing.T) {
 	inner := &docDelegationHelpersTestCaller{
 		checkRes: textToolResult(`{"allowed":true}`),
@@ -1201,8 +1201,8 @@ func TestCrossPlatformCoverageDocDelegationAuthDryRunHelpersPreCheckResolvesProd
 	os.Args = []string{"dws", "doc", "update-document"}
 
 	// callMCPToolContext passes "" as explicitServerID, forcing the pre-check
-	// to call resolveProductID().
-	err := callMCPToolContext(context.Background(), "update_document", map[string]any{"nodeId": "n1"})
+	// to call resolveProductID(legacyTestContext()).
+	err := callMCPToolContext(legacyTestContext(), "update_document", map[string]any{"nodeId": "n1"})
 	if err != nil {
 		t.Fatalf("callMCPToolContext() error = %v", err)
 	}
@@ -1686,13 +1686,13 @@ func TestCrossPlatformCoverageDelegationOptionsUnmappedToolYieldsNil(t *testing.
 func TestCrossPlatformCoverageResolveCurrentCorpID(t *testing.T) {
 	t.Run("registered resolver returns trimmed corpID", func(t *testing.T) {
 		setRuntimeCorpID(t, "  corp-42 ", true)
-		if got := resolveCurrentCorpID(context.Background()); got != "corp-42" {
+		if got := resolveCurrentCorpID(legacyTestContext()); got != "corp-42" {
 			t.Fatalf("resolveCurrentCorpID() = %q, want corp-42", got)
 		}
 	})
 	t.Run("resolver reporting not-ok returns empty", func(t *testing.T) {
 		setRuntimeCorpID(t, "corp-x", false)
-		if got := resolveCurrentCorpID(context.Background()); got != "" {
+		if got := resolveCurrentCorpID(legacyTestContext()); got != "" {
 			t.Fatalf("resolveCurrentCorpID() = %q, want empty", got)
 		}
 	})
@@ -1706,7 +1706,7 @@ func TestCrossPlatformCoverageResolveCurrentCorpID(t *testing.T) {
 			runtimeDefaults = previous
 			runtimeDefaultsMu.Unlock()
 		})
-		if got := resolveCurrentCorpID(context.Background()); got != "" {
+		if got := resolveCurrentCorpID(legacyTestContext()); got != "" {
 			t.Fatalf("resolveCurrentCorpID() = %q, want empty", got)
 		}
 	})
@@ -1715,7 +1715,7 @@ func TestCrossPlatformCoverageResolveCurrentCorpID(t *testing.T) {
 func TestCrossPlatformCoverageDelegationOptionsInjectedIntoCheckArgs(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "doc", "create_document", map[string]any{
+	_, err := d.CallTool(legacyTestContext(), "doc", "create_document", map[string]any{
 		"nodeId": "node-1", "name": "季度总结",
 	})
 	if err != nil {
@@ -1738,7 +1738,7 @@ func TestCrossPlatformCoverageDelegationUnmappedToolOmitsOptionsKey(t *testing.T
 	// identical to phase 1.
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	_, err := d.CallTool(context.Background(), "doc", "update_document", map[string]any{
+	_, err := d.CallTool(legacyTestContext(), "doc", "update_document", map[string]any{
 		"nodeId": "node-1", "content": "x",
 	})
 	if err != nil {
@@ -1755,10 +1755,10 @@ func TestCrossPlatformCoverageDelegationCachePersistsAcrossOptionsBuild(t *testi
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
 	args := map[string]any{"nodeId": "node-1", "name": "文档"}
-	if _, err := d.CallTool(context.Background(), "doc", "create_document", args); err != nil {
+	if _, err := d.CallTool(legacyTestContext(), "doc", "create_document", args); err != nil {
 		t.Fatalf("first CallTool() error = %v", err)
 	}
-	if _, err := d.CallTool(context.Background(), "doc", "create_document", args); err != nil {
+	if _, err := d.CallTool(legacyTestContext(), "doc", "create_document", args); err != nil {
 		t.Fatalf("second CallTool() error = %v", err)
 	}
 	checks := 0
@@ -1802,7 +1802,7 @@ func (*optionsImportDryRunCaller) JQ() string     { return "" }
 // the dry-run delegation parity tests.
 func importDryRunCommand(t *testing.T, filePath, workspace, principal string) *cobra.Command {
 	t.Helper()
-	cmd := &cobra.Command{Use: "import"}
+	cmd := legacyCommand(&cobra.Command{Use: "import"})
 	cmd.Flags().String("file", "", "")
 	cmd.Flags().String("name", "", "")
 	cmd.Flags().String("folder", "", "")
@@ -1896,7 +1896,7 @@ func TestCrossPlatformCoverageImportDryRunDelegationParity(t *testing.T) {
 // (targeting a specific folder rather than workspace).
 func importDryRunCommandWithFolder(t *testing.T, filePath, folder, principal string) *cobra.Command {
 	t.Helper()
-	cmd := &cobra.Command{Use: "import"}
+	cmd := legacyCommand(&cobra.Command{Use: "import"})
 	cmd.Flags().String("file", "", "")
 	cmd.Flags().String("name", "", "")
 	cmd.Flags().String("folder", "", "")
@@ -1962,7 +1962,7 @@ func TestCrossPlatformCoverageImportDryRunDelegationFolderTarget(t *testing.T) {
 		// nodeId (source node) must be the check target, not targetFolderId.
 		inner := newDocDelegationTestCaller()
 		d := newDocDelegationAuthDecorator(inner)
-		_, err := d.CallTool(context.Background(), "doc", "copy_document", map[string]any{
+		_, err := d.CallTool(legacyTestContext(), "doc", "copy_document", map[string]any{
 			"nodeId": "source-node", "targetFolderId": "dest-folder",
 		})
 		if err != nil {
@@ -2239,7 +2239,7 @@ func countCheckCapabilityCalls(calls []docDelegationCall) int {
 func TestCrossPlatformCoverageDocDelegationAuthImportContinuationAllowed(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	ctx := context.Background()
+	ctx := legacyTestContext()
 
 	// Step 1: create_import_session — carries targetFolderId, gated by check.
 	if _, err := d.CallTool(ctx, "doc", "create_import_session", map[string]any{
@@ -2290,7 +2290,7 @@ func TestCrossPlatformCoverageDocDelegationAuthImportContinuationAllowed(t *test
 func TestCrossPlatformCoverageDocDelegationAuthUploadCommitContinuationAllowed(t *testing.T) {
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
-	ctx := context.Background()
+	ctx := legacyTestContext()
 
 	// drive get_upload_info — carries parentId, gated by check.
 	if _, err := d.CallTool(ctx, "drive", "get_upload_info", map[string]any{
@@ -2331,7 +2331,7 @@ func TestCrossPlatformCoverageDocDelegationAuthUploadCommitContinuationAllowed(t
 // that are NOT flow continuations must still be rejected as NOT_SUPPORTED, so the
 // exemption set never leaks blanket bypass to real independent write commands.
 func TestCrossPlatformCoverageDocDelegationAuthContinuationExemptionKeepsIndependentBlocked(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	cases := []struct {
 		server string
 		tool   string
@@ -2369,7 +2369,7 @@ func TestCrossPlatformCoverageDocDelegationAuthContinuationExemptionKeepsIndepen
 // delegation check is entirely bypassed and the tool runs as the current login
 // identity (delegation bypass).
 func TestCrossPlatformCoverageDocDelegationAuthIndependentContinuationToolBlocked(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	cases := []struct {
 		name   string
 		server string
@@ -2405,7 +2405,7 @@ func TestCrossPlatformCoverageDocDelegationAuthIndependentContinuationToolBlocke
 // node-bearing allowed check on one decorator must NOT authorize node-less
 // continuations on a DIFFERENT decorator (no cross-session leakage).
 func TestCrossPlatformCoverageDocDelegationAuthSessionAuthorizedIsPerDecorator(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 
 	// Decorator A performs a node-bearing allowed check → sessionAuthorized.
 	innerA := newDocDelegationTestCaller()
@@ -2521,7 +2521,7 @@ func TestCrossPlatformCoverageDocDelegationAuthDefaultTargetListSpacesBlocked(t 
 	inner := newDocDelegationTestCaller()
 	d := newDocDelegationAuthDecorator(inner)
 	// Mirror resolveDefaultDocImportTarget's real call: node-less list_spaces.
-	_, err := d.CallTool(context.Background(), "drive", "list_spaces", map[string]any{"spaceType": "orgSpace"})
+	_, err := d.CallTool(legacyTestContext(), "drive", "list_spaces", map[string]any{"spaceType": "orgSpace"})
 	if err == nil {
 		t.Fatal("list_spaces error = nil, want DELEGATION_AUTH_NOT_SUPPORTED (default-target resolution is node-less under delegation)")
 	}

@@ -29,7 +29,7 @@ func TestCrossPlatformCoverageEmployeeConnectCommitBoundaries(t *testing.T) {
 			}
 			cmd := newConnectTestCommandWithMode(t, false, channel)
 			cmd.SetOut(io.Discard)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			cmd.SetContext(ctx)
 			_ = cmd.Flags().Set("agent-cmd", "fixture")
@@ -47,7 +47,7 @@ func TestCrossPlatformCoverageEmployeeConnectCommitBoundaries(t *testing.T) {
 			case "draft":
 				delete(caller.responses, "deap-dev/get_digital_employee_detail")
 			case "cancelled-lock":
-				lock, err := auth.AcquireDualLock(context.Background(), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "operation"))
+				lock, err := auth.AcquireDualLock(legacyTestContext(), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "operation"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -117,7 +117,7 @@ func TestCrossPlatformCoverageEmployeeMissingDependenciesAndInputLimits(t *testi
 	newDeapAgentTestTree(t, false)
 	testseam.Swap(t, &deps, nil)
 	for _, cmd := range []*cobra.Command{newDeapAgentLoginCommand(), newDeapConnectCommand()} {
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		_ = cmd.Flags().Set("agent-uuid", "agent")
 		if cmd.Flags().Lookup("channel") != nil {
 			_ = cmd.Flags().Set("channel", "dsh")
@@ -126,7 +126,7 @@ func TestCrossPlatformCoverageEmployeeMissingDependenciesAndInputLimits(t *testi
 			t.Fatal("missing caller accepted")
 		}
 	}
-	if _, err := callPrivateMCPJSON(context.Background(), "server", "tool", nil); err == nil {
+	if _, err := callPrivateMCPJSON(legacyTestContext(), "server", "tool", nil); err == nil {
 		t.Fatal("private call without caller accepted")
 	}
 	cmd := newEmployeeBindingCommand()

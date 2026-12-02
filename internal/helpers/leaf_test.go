@@ -449,8 +449,8 @@ func TestDeclareLeafMetadataInstallsConfirmSafetyForUserRequired(t *testing.T) {
 		t.Fatal("expected contract ConfirmSafety + Validate annotations")
 	}
 	cmd.SetIn(strings.NewReader(""))
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	if err := corecmd.ExecuteForTest(cmd); err == nil {
 		t.Fatal("want confirmation_required without --yes")
 	}
@@ -520,8 +520,8 @@ func TestDeclareLeafMetadataDefersConfirmUntilCallTool(t *testing.T) {
 		},
 	})
 	cmd.SetIn(strings.NewReader(""))
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 
 	err := corecmd.ExecuteForTest(cmd)
 	if err == nil || !strings.Contains(err.Error(), "flag --id is required") {
@@ -592,8 +592,8 @@ func TestDeclareLeafMetadataValidateRunsBeforeConfirmSafety(t *testing.T) {
 		},
 	})
 	cmd.SetIn(strings.NewReader(""))
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	err := corecmd.ExecuteForTest(cmd)
 	if err == nil || !strings.Contains(err.Error(), "flag --id is required") {
 		t.Fatalf("Execute() error = %v, want Validate failure before confirmation", err)

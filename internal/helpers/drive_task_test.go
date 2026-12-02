@@ -73,7 +73,7 @@ func TestCrossPlatformCoverageQueryTaskOutcomes(t *testing.T) {
 	t.Run("success flat payload", func(t *testing.T) {
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"status":"SUCCESS","resultUrl":"https://x.test/f.docx","resultName":"f.docx","message":"ok","createTime":"2026-08-21 08:00:00"}`}}}
 		installScriptedCaller(t, caller)
-		result, err := QueryTask(context.Background(), "t1", "export")
+		result, err := QueryTask(legacyTestContext(), "t1", "export")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestCrossPlatformCoverageQueryTaskOutcomes(t *testing.T) {
 
 	t.Run("result wrapper unwraps", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":{"status":"QUEUED"}}`}}})
-		result, err := QueryTask(context.Background(), "t2", "copy")
+		result, err := QueryTask(legacyTestContext(), "t2", "copy")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestCrossPlatformCoverageQueryTaskOutcomes(t *testing.T) {
 
 	t.Run("call error", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{err: errors.New("network down")}}})
-		_, err := QueryTask(context.Background(), "t3", "move")
+		_, err := QueryTask(legacyTestContext(), "t3", "move")
 		if err == nil || !strings.Contains(err.Error(), "查询任务失败") {
 			t.Fatalf("error = %v, want 查询任务失败", err)
 		}
@@ -114,7 +114,7 @@ func TestCrossPlatformCoverageQueryTaskOutcomes(t *testing.T) {
 
 	t.Run("parse error", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{`}}})
-		_, err := QueryTask(context.Background(), "t4", "import")
+		_, err := QueryTask(legacyTestContext(), "t4", "import")
 		if err == nil || !strings.Contains(err.Error(), "解析 query_task 响应失败") {
 			t.Fatalf("error = %v, want 解析 query_task 响应失败", err)
 		}
@@ -124,7 +124,7 @@ func TestCrossPlatformCoverageQueryTaskOutcomes(t *testing.T) {
 		// Top-level success=false is rejected by parseMCPToolTextResult before
 		// QueryTask sees it; the inner business error is what checkTaskBusinessError handles.
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":{"success":false,"message":"task not found"}}`}}})
-		_, err := QueryTask(context.Background(), "t5", "export")
+		_, err := QueryTask(legacyTestContext(), "t5", "export")
 		if err == nil || err.Error() != "task not found" {
 			t.Fatalf("error = %v, want task not found", err)
 		}
@@ -163,7 +163,7 @@ func TestCrossPlatformCoveragePollCopyMoveTaskTerminalStates(t *testing.T) {
 	// caller must therefore be installed before the probe.
 	installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"status":"PROCESSING"}`}}})
 
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, err := pollCopyMoveTask(cancelled, "copy", "t1"); err == nil || !strings.Contains(err.Error(), "任务轮询被取消") {
 		t.Fatalf("cancelled error = %v", err)
@@ -232,7 +232,7 @@ func TestCrossPlatformCoveragePollCopyMoveTaskTerminalStates(t *testing.T) {
 	for _, tc := range steps {
 		t.Run(tc.name, func(t *testing.T) {
 			installScriptedCaller(t, &scriptedToolCaller{steps: tc.steps})
-			result, err := pollCopyMoveTask(context.Background(), "copy", "t1")
+			result, err := pollCopyMoveTask(legacyTestContext(), "copy", "t1")
 			tc.check(t, result, err)
 		})
 	}
@@ -246,14 +246,14 @@ func TestCrossPlatformCoverageRunNodeTransferWithAsyncPoll(t *testing.T) {
 	t.Run("submit error propagates", func(t *testing.T) {
 		boom := errors.New("submit failed")
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{err: boom}}})
-		if err := runNodeTransferWithAsyncPoll(context.Background(), "copy_document", map[string]any{"nodeId": "n1"}); !errors.Is(err, boom) {
+		if err := runNodeTransferWithAsyncPoll(legacyTestContext(), "copy_document", map[string]any{"nodeId": "n1"}); !errors.Is(err, boom) {
 			t.Fatalf("error = %v", err)
 		}
 	})
 
 	t.Run("cancelled context aborts before polling", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"taskId":"t9"}`}}})
-		cancelled, cancel := context.WithCancel(context.Background())
+		cancelled, cancel := context.WithCancel(legacyTestContext())
 		cancel()
 		err := runNodeTransferWithAsyncPoll(cancelled, "copy_document", map[string]any{"nodeId": "n1"})
 		if err == nil || !strings.Contains(err.Error(), "任务轮询被取消") {
@@ -270,7 +270,7 @@ func TestCrossPlatformCoverageRunNodeTransferWithAsyncPoll(t *testing.T) {
 			},
 		}
 		installScriptedCaller(t, caller)
-		if err := runNodeTransferWithAsyncPoll(context.Background(), "copy_document", map[string]any{"nodeId": "n1"}); err != nil {
+		if err := runNodeTransferWithAsyncPoll(legacyTestContext(), "copy_document", map[string]any{"nodeId": "n1"}); err != nil {
 			t.Fatal(err)
 		}
 		if len(caller.serverLog) != 2 || caller.serverLog[0] != "doc" || caller.serverLog[1] != "drive" {
@@ -287,7 +287,7 @@ func TestCrossPlatformCoverageRunNodeTransferWithAsyncPoll(t *testing.T) {
 			},
 		}
 		installScriptedCaller(t, caller)
-		if err := runNodeTransferWithAsyncPoll(context.Background(), "move_document", map[string]any{"nodeId": "n1"}); err != nil {
+		if err := runNodeTransferWithAsyncPoll(legacyTestContext(), "move_document", map[string]any{"nodeId": "n1"}); err != nil {
 			t.Fatal(err)
 		}
 		if len(caller.serverLog) != 2 || caller.toolLog[0] != "move_document" {
@@ -304,7 +304,7 @@ func TestCrossPlatformCoverageRunNodeTransferWithAsyncPoll(t *testing.T) {
 			},
 		}
 		installScriptedCaller(t, caller)
-		err := runNodeTransferWithAsyncPoll(context.Background(), "copy_document", map[string]any{"nodeId": "n1"})
+		err := runNodeTransferWithAsyncPoll(legacyTestContext(), "copy_document", map[string]any{"nodeId": "n1"})
 		// PARTIAL_FAILED：结构化 TaskResult 仍打印到 stdout，但命令必须以
 		// 非零退出码结束（errors.As 提取分型，参照 drive pull 的断言写法）。
 		var pf *driveTaskPartialFailure
@@ -333,28 +333,28 @@ func TestCrossPlatformCoverageRunNodeTransferWithAsyncPoll(t *testing.T) {
 			},
 		})
 		deps.Out.w = failingWriter{}
-		if err := runNodeTransferWithAsyncPoll(context.Background(), "copy_document", map[string]any{"nodeId": "n1"}); err == nil {
+		if err := runNodeTransferWithAsyncPoll(legacyTestContext(), "copy_document", map[string]any{"nodeId": "n1"}); err == nil {
 			t.Fatal("expected the PrintJSON writer failure to propagate")
 		}
 	})
 
 	t.Run("sync json passthrough", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{format: "json", steps: []scriptedToolStep{{text: `{"nodeId":"n2"}`}}})
-		if err := runNodeTransferWithAsyncPoll(context.Background(), "copy_document", map[string]any{"nodeId": "n2"}); err != nil {
+		if err := runNodeTransferWithAsyncPoll(legacyTestContext(), "copy_document", map[string]any{"nodeId": "n2"}); err != nil {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("sync non-json passthrough prints raw text", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{format: "table", steps: []scriptedToolStep{{text: "plain result"}}})
-		if err := runNodeTransferWithAsyncPoll(context.Background(), "move_document", map[string]any{"nodeId": "n3"}); err != nil {
+		if err := runNodeTransferWithAsyncPoll(legacyTestContext(), "move_document", map[string]any{"nodeId": "n3"}); err != nil {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("sync json with invalid body falls back to raw", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{format: "json", steps: []scriptedToolStep{{text: "not json"}}})
-		if err := runNodeTransferWithAsyncPoll(context.Background(), "copy_document", map[string]any{"nodeId": "n4"}); err != nil {
+		if err := runNodeTransferWithAsyncPoll(legacyTestContext(), "copy_document", map[string]any{"nodeId": "n4"}); err != nil {
 			t.Fatal(err)
 		}
 	})

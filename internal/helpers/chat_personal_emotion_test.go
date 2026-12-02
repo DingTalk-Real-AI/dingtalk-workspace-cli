@@ -61,10 +61,10 @@ func executePersonalEmotionCommand(t *testing.T, caller *personalEmotionCaller, 
 	root := newChatCommand()
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	return corecmd.ExecuteContextForTest(root, context.Background())
+	return corecmd.ExecuteContextForTest(root, legacyTestContext())
 }
 
 func requirePersonalEmotionCall(t *testing.T, caller *personalEmotionCaller, tool string, want map[string]any) {
@@ -434,10 +434,10 @@ func executePersonalEmotionCallerCommand(t *testing.T, caller edition.ToolCaller
 	root := newChatCommand()
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	return corecmd.ExecuteContextForTest(root, context.Background())
+	return corecmd.ExecuteContextForTest(root, legacyTestContext())
 }
 
 func TestChatEmotionFavoriteFilePathUploadsThenFavorites(t *testing.T) {
@@ -448,10 +448,10 @@ func TestChatEmotionFavoriteFilePathUploadsThenFavorites(t *testing.T) {
 	root := newChatCommand()
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs([]string{"emotion", "favorite", "--file-path", imagePath, "--name", "本地表情"})
-	err := corecmd.ExecuteContextForTest(root, context.Background())
+	err := corecmd.ExecuteContextForTest(root, legacyTestContext())
 	if err != nil {
 		t.Fatalf("chat emotion favorite --file-path returned error: %v", err)
 	}
@@ -506,10 +506,10 @@ func TestChatEmotionFavoriteFilePathKeepsFavoriteMediaIDWhenReturned(t *testing.
 	root := newChatCommand()
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs([]string{"emotion", "favorite", "--file-path", imagePath})
-	if err := corecmd.ExecuteContextForTest(root, context.Background()); err != nil {
+	if err := corecmd.ExecuteContextForTest(root, legacyTestContext()); err != nil {
 		t.Fatalf("chat emotion favorite --file-path returned error: %v", err)
 	}
 	if !strings.Contains(out.String(), `"mediaId": "@favorite-media"`) {
@@ -522,7 +522,7 @@ func TestChatEmotionFavoriteFilePathKeepsFavoriteMediaIDWhenReturned(t *testing.
 
 func TestRenderPersonalEmotionFavoriteWithMediaIDHandlesLegacyShapes(t *testing.T) {
 	out, _ := installHelpersCoreDeps(t, &personalEmotionCaller{})
-	if err := renderPersonalEmotionFavoriteWithMediaID(`{"success":true}`, "$uploaded-media"); err != nil {
+	if err := renderPersonalEmotionFavoriteWithMediaID(legacyTestContext(), `{"success":true}`, "$uploaded-media"); err != nil {
 		t.Fatalf("render root payload error = %v", err)
 	}
 	if !strings.Contains(out.String(), `"mediaId": "$uploaded-media"`) {
@@ -530,7 +530,7 @@ func TestRenderPersonalEmotionFavoriteWithMediaIDHandlesLegacyShapes(t *testing.
 	}
 
 	out.Reset()
-	if err := renderPersonalEmotionFavoriteWithMediaID(`not-json`, "$uploaded-media"); err != nil {
+	if err := renderPersonalEmotionFavoriteWithMediaID(legacyTestContext(), `not-json`, "$uploaded-media"); err != nil {
 		t.Fatalf("render non-json error = %v", err)
 	}
 	if got := out.String(); got != "not-json\n" {
@@ -765,10 +765,10 @@ func TestChatEmotionFavoriteFilePathDryRunStaysLocal(t *testing.T) {
 	if root.PersistentFlags().Lookup("dry-run") == nil {
 		root.PersistentFlags().Bool("dry-run", false, "preview without executing")
 	}
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs([]string{"emotion", "favorite", "--file-path", imagePath, "--dry-run"})
-	if err := corecmd.ExecuteContextForTest(root, context.Background()); err != nil {
+	if err := corecmd.ExecuteContextForTest(root, legacyTestContext()); err != nil {
 		t.Fatalf("dry-run returned error: %v", err)
 	}
 	if caller.uploadCalls != 0 || len(caller.favoriteCalls) != 0 {
@@ -788,10 +788,10 @@ func TestChatEmotionFavoriteFilePathDryRunReportsCompression(t *testing.T) {
 	if root.PersistentFlags().Lookup("dry-run") == nil {
 		root.PersistentFlags().Bool("dry-run", false, "preview without executing")
 	}
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs([]string{"emotion", "favorite", "--file-path", imagePath, "--dry-run"})
-	if err := corecmd.ExecuteContextForTest(root, context.Background()); err != nil {
+	if err := corecmd.ExecuteContextForTest(root, legacyTestContext()); err != nil {
 		t.Fatalf("dry-run compressed image returned error: %v", err)
 	}
 	if !strings.Contains(out.String(), "已自动压缩到 2MB 以内") {

@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"archive/zip"
-	"context"
+
 	"errors"
 	"fmt"
 	"io"
@@ -113,7 +113,7 @@ func TestCrossPlatformCoverageEmployeeSkillFacadeBoundaries(t *testing.T) {
 			}
 			testseam.Swap(t, &deapAgentSkillUploader, deapAgentSkillPackageUploader(stub))
 			cmd := newDeapAgentSkillCreateCommand()
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			err := deapAgentCallSkillCreate(cmd, "", map[string]any{"agentUuid": "agent", "file": path})
 			if (err == nil) != (scenario == "dry-run") {
 				t.Fatalf("create=%v", err)
@@ -139,7 +139,7 @@ func TestCrossPlatformCoverageEmployeeSkillUpdateBoundaries(t *testing.T) {
 			}
 			testseam.Swap(t, &deapAgentSkillUploader, deapAgentSkillPackageUploader(stub))
 			cmd := newDeapAgentSkillUpdateCommand()
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			var err error
 			if scenario == "command-invalid" {
 				cmd.Flags().Bool("yes", false, "test confirmation")
@@ -172,7 +172,7 @@ func TestCrossPlatformCoverageEmployeeMCPWriteBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := newDeapAgentMCPCreateCommand()
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		err := deapAgentCallMCPCreateFromFile(cmd, deapAgentMCPCreateTool, map[string]any{
 			"agentUuid": "agent", "configFile": "mcp.json",
 		})
@@ -188,7 +188,7 @@ func TestCrossPlatformCoverageEmployeeMCPWriteBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := newDeapAgentMCPUpdateCommand()
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		err := deapAgentCallMCPUpdate(cmd, deapAgentMCPUpdateTool, map[string]any{
 			"agentUuid": "agent", "mcpId": "mcp", "configFile": "mcp.json",
 		})
@@ -205,7 +205,7 @@ func TestCrossPlatformCoverageEmployeeMCPWriteBoundaries(t *testing.T) {
 		t.Run("check-"+name, func(t *testing.T) {
 			caller, _ := newDeapAgentTestTree(t, false)
 			caller.resultText = response
-			err := deapAgentCheckMCP(context.Background(), "agent", map[string]any{
+			err := deapAgentCheckMCP(legacyTestContext(), "agent", map[string]any{
 				"name": "weather", "configString": `{"url":"https://mcp.example.test"}`,
 			})
 			if err == nil || len(caller.calls) != 1 || caller.calls[0].toolName != deapAgentMCPCheckTool {
@@ -219,11 +219,11 @@ func TestCrossPlatformCoverageEmployeeSkillCredentialAndReadBoundaries(t *testin
 	newDeapAgentTestTree(t, false)
 	t.Run("no caller", func(t *testing.T) {
 		testseam.Swap(t, &deps, nil)
-		if _, err := (deapAgentOpenAPISkillUploader{}).temporaryCredential(context.Background(), "agent"); err == nil {
+		if _, err := (deapAgentOpenAPISkillUploader{}).temporaryCredential(legacyTestContext(), "agent"); err == nil {
 			t.Fatal("missing caller accepted")
 		}
 	})
-	if _, err := (deapAgentOpenAPISkillUploader{}).temporaryCredential(context.Background(), "agent"); err == nil {
+	if _, err := (deapAgentOpenAPISkillUploader{}).temporaryCredential(legacyTestContext(), "agent"); err == nil {
 		t.Fatal("missing credential accepted")
 	}
 	for _, raw := range []string{"{", `{"success":false}`} {
@@ -254,7 +254,7 @@ func TestCrossPlatformCoverageEmployeeSkillCredentialAndReadBoundaries(t *testin
 		t.Fatal("read failure accepted")
 	}
 	cmd := newDeapAgentMCPUpdateCommand()
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	if err := deapAgentCallMCPUpdate(cmd, deapAgentMCPUpdateTool, map[string]any{"configFile": "missing.json"}); err == nil {
 		t.Fatal("unreadable MCP update config accepted")
 	}

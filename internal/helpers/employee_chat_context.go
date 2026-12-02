@@ -64,12 +64,12 @@ func ValidateEmployeeChatContext(cmd *cobra.Command, operation, conversation, re
 
 // WriteChatDelivery 保持通用 chat 与兼容 Channel 的机器回执一致。
 func WriteChatDelivery(cmd *cobra.Command, result map[string]any, conversation, key string) error {
-	delivery, err := ResolveChatDelivery(cmd.Context(), result, conversation, key)
+	delivery, err := ResolveChatDelivery(CommandContext(cmd), result, conversation, key)
 	if err != nil {
 		return err
 	}
 	if output.UsesUnifiedResult(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(delivery))
+		return output.StoreResult(CommandContext(cmd), output.Success(delivery))
 	}
 	return output.WriteCommandPayload(cmd, delivery, output.FormatJSON)
 }

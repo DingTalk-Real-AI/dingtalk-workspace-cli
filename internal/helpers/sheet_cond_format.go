@@ -35,7 +35,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			if v, _ := cmd.Flags().GetString("rule-id"); v != "" {
 				toolArgs["ruleId"] = v
 			}
-			return callMCPTool("get_cond_format", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_cond_format", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(condFormatListCmd, LeafSpec{
@@ -189,7 +189,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("create_cond_format", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_cond_format", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(condFormatCreateCmd, LeafSpec{
@@ -307,7 +307,7 @@ ruleId 可通过 cond-format list 获取。`,
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("update_cond_format", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_cond_format", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(condFormatUpdateCmd, LeafSpec{
@@ -372,7 +372,7 @@ ruleId 可通过 cond-format list 获取。`,
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("delete_cond_format", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_cond_format", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(condFormatDeleteCmd, LeafSpec{

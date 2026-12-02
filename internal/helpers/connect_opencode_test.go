@@ -14,7 +14,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -57,7 +56,7 @@ func TestOpencodeForwarderSendsNativeFileParts(t *testing.T) {
 		sessions: newOpencodeSessions(""),
 		server:   &opencodeServer{baseURL: ts.URL, httpClient: ts.Client()},
 	}
-	_, err := f.forwardWithAttachments(context.Background(), "conv", "看图", []connectMediaAttachment{{LocalPath: path, FileName: "evidence.png", MediaType: "image"}})
+	_, err := f.forwardWithAttachments(legacyTestContext(), "conv", "看图", []connectMediaAttachment{{LocalPath: path, FileName: "evidence.png", MediaType: "image"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +108,7 @@ func TestOpencodeForwarderUsesServerSessionAPI(t *testing.T) {
 		server:   &opencodeServer{baseURL: ts.URL, httpClient: ts.Client()},
 	}
 
-	reply, err := f.forwardStream(context.Background(), "conv-1", "hi", func(string) {
+	reply, err := f.forwardStream(legacyTestContext(), "conv-1", "hi", func(string) {
 		t.Fatal("opencode server mode must not stream deltas")
 	})
 	if err != nil {
@@ -122,7 +121,7 @@ func TestOpencodeForwarderUsesServerSessionAPI(t *testing.T) {
 		t.Fatalf("captured session = %q, want ses_server", got)
 	}
 
-	reply, err = f.forwardStream(context.Background(), "conv-1", "again", nil)
+	reply, err = f.forwardStream(legacyTestContext(), "conv-1", "again", nil)
 	if err != nil {
 		t.Fatalf("second forward: %v", err)
 	}
@@ -172,7 +171,7 @@ func TestOpencodeForwarderRecreatesMissingServerSession(t *testing.T) {
 	}
 	f.sessions.set("conv-1", "ses_stale")
 
-	reply, err := f.forwardStream(context.Background(), "conv-1", "again", nil)
+	reply, err := f.forwardStream(legacyTestContext(), "conv-1", "again", nil)
 	if err != nil {
 		t.Fatalf("forward after missing session: %v", err)
 	}
@@ -213,7 +212,7 @@ func TestOpencodeForwarderKeepsSessionWhenServerReturnsNoText(t *testing.T) {
 	}
 	f.sessions.set("conv-1", "ses_keep")
 
-	reply, err := f.forwardStream(context.Background(), "conv-1", "question", nil)
+	reply, err := f.forwardStream(legacyTestContext(), "conv-1", "question", nil)
 	if err != nil {
 		t.Fatalf("forward with empty response: %v", err)
 	}
@@ -252,7 +251,7 @@ func TestOpencodeForwarderOnlyReturnsTextParts(t *testing.T) {
 		server:   &opencodeServer{baseURL: ts.URL, httpClient: ts.Client()},
 	}
 
-	reply, err := f.forwardStream(context.Background(), "conv-1", "question", nil)
+	reply, err := f.forwardStream(legacyTestContext(), "conv-1", "question", nil)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -388,7 +387,7 @@ func TestOpencodeForwarderMessageGovernedByTurnCtx(t *testing.T) {
 	}
 
 	// Generous turn budget: the slow reply must come back, not be cut by a cap.
-	reply, err := newForwarder(5*time.Second).forwardStream(context.Background(), "conv-ok", "hi", nil)
+	reply, err := newForwarder(5*time.Second).forwardStream(legacyTestContext(), "conv-ok", "hi", nil)
 	if err != nil {
 		t.Fatalf("slow reply within the turn budget should succeed, got: %v", err)
 	}
@@ -398,7 +397,7 @@ func TestOpencodeForwarderMessageGovernedByTurnCtx(t *testing.T) {
 
 	// Turn budget shorter than the reply delay: the per-turn ctx is what bounds
 	// the round-trip, so this must error out (proving ctx, not a client cap, wins).
-	if _, err := newForwarder(50*time.Millisecond).forwardStream(context.Background(), "conv-cut", "hi", nil); err == nil {
+	if _, err := newForwarder(50*time.Millisecond).forwardStream(legacyTestContext(), "conv-cut", "hi", nil); err == nil {
 		t.Fatal("a reply slower than the turn ctx should fail")
 	}
 }
@@ -439,7 +438,7 @@ func TestOpencodeForwarderContextDeadlineExceededRepro(t *testing.T) {
 		server:   &opencodeServer{baseURL: ts.URL, httpClient: &http.Client{}},
 	}
 
-	_, err := f.forwardStream(context.Background(), "conv-1", "run tech report", nil)
+	_, err := f.forwardStream(legacyTestContext(), "conv-1", "run tech report", nil)
 	if err == nil {
 		t.Fatal("expected context deadline exceeded error, got nil")
 	}
@@ -497,14 +496,14 @@ func TestOpencodeForwarderClearDeletesServerSession(t *testing.T) {
 		server:   &opencodeServer{baseURL: ts.URL, httpClient: ts.Client()},
 	}
 
-	if _, err := f.forwardStream(context.Background(), "conv-1", "hi", nil); err != nil {
+	if _, err := f.forwardStream(legacyTestContext(), "conv-1", "hi", nil); err != nil {
 		t.Fatalf("forward: %v", err)
 	}
 	if got := f.sessions.id("conv-1"); got != "ses_clear" {
 		t.Fatalf("session = %q, want ses_clear", got)
 	}
 
-	if err := f.clearSession(context.Background(), "conv-1"); err != nil {
+	if err := f.clearSession(legacyTestContext(), "conv-1"); err != nil {
 		t.Fatalf("clearSession: %v", err)
 	}
 	if len(deleted) != 1 || deleted[0] != "/session/ses_clear" {
@@ -548,7 +547,7 @@ func TestOpencodeForwarderResetKeepsServerSession(t *testing.T) {
 		server:   &opencodeServer{baseURL: ts.URL, httpClient: ts.Client()},
 	}
 
-	if _, err := f.forwardStream(context.Background(), "conv-1", "hi", nil); err != nil {
+	if _, err := f.forwardStream(legacyTestContext(), "conv-1", "hi", nil); err != nil {
 		t.Fatalf("forward: %v", err)
 	}
 	f.resetSession("conv-1")

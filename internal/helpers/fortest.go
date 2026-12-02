@@ -31,7 +31,7 @@ import (
 func InitDepsForTest(t *testing.T, caller edition.ToolCaller) {
 	t.Helper()
 	testseam.Protect(t, &deps)
-	InitDeps(caller)
+	deps = &Deps{Caller: caller, Out: NewFormatter()}
 }
 
 // SwapHTTPPutFileForTest injects upload outcomes without contacting a live OSS URL.

@@ -4,14 +4,13 @@
 package helpers
 
 import (
-	"context"
 	"os"
 	"strings"
 	"testing"
 )
 
 func TestCrossPlatformCoverageEmployeeDSHRegistrationProtocol(t *testing.T) {
-	if _, err := runDigitalEmployeeDSHRegister(context.Background(), map[string]any{"invalid": make(chan int)}); err == nil {
+	if _, err := runDigitalEmployeeDSHRegister(legacyTestContext(), map[string]any{"invalid": make(chan int)}); err == nil {
 		t.Fatal("unencodable registration accepted")
 	}
 	for _, tc := range []struct {
@@ -30,7 +29,7 @@ func TestCrossPlatformCoverageEmployeeDSHRegistrationProtocol(t *testing.T) {
 			dir := t.TempDir()
 			writeShellExecutable(t, dir, "dsh-dingtalk", "cat >/dev/null\n"+tc.body+"\n")
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			got, err := runDigitalEmployeeDSHRegister(context.Background(), map[string]any{"agentUuid": "fixture-agent"})
+			got, err := runDigitalEmployeeDSHRegister(legacyTestContext(), map[string]any{"agentUuid": "fixture-agent"})
 			if (err == nil) != tc.ok || got != tc.want {
 				t.Fatalf("status=%q err=%v", got, err)
 			}

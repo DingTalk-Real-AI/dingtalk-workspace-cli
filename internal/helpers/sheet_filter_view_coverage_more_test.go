@@ -18,7 +18,7 @@ func (invalidIntFlagValue) String() string   { return "not-an-int" }
 func (invalidIntFlagValue) Type() string     { return "int" }
 
 func filterViewHandlerCommand(column bool) *cobra.Command {
-	cmd := &cobra.Command{Use: "handler"}
+	cmd := legacyCommand(&cobra.Command{Use: "handler"})
 	cmd.Flags().String("node", "node", "")
 	cmd.Flags().String("sheet-id", "sheet", "")
 	cmd.Flags().String("filter-view-id", "one", "")
@@ -59,17 +59,17 @@ func TestCrossPlatformCoverageFilterViewFetchAndHandlerRemainingCoverage(t *test
 
 	for _, step := range []scriptedToolStep{{err: errors.New("fetch")}, {text: ""}, {text: "{"}} {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{step}})
-		if _, err := fetchFilterViews("node", "sheet"); err == nil {
+		if _, err := fetchFilterViews(legacyTestContext(), "node", "sheet"); err == nil {
 			t.Fatalf("fetch step %#v returned nil", step)
 		}
 	}
 	installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{}`}}})
-	if views, err := fetchFilterViews("node", "sheet"); err != nil || views != nil {
+	if views, err := fetchFilterViews(legacyTestContext(), "node", "sheet"); err != nil || views != nil {
 		t.Fatalf("missing views = %#v, %v", views, err)
 	}
 	payload := `{"result":{"filterViews":[1,{"id":"one","criteria":{"0":{"filterType":"values"}}},{"filterViewId":"two"}]}}`
 	installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: payload}}})
-	views, err := fetchFilterViews("node", "sheet")
+	views, err := fetchFilterViews(legacyTestContext(), "node", "sheet")
 	if err != nil || len(views) != 2 {
 		t.Fatalf("views = %#v, %v", views, err)
 	}

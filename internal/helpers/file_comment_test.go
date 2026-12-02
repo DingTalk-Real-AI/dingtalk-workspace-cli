@@ -77,7 +77,7 @@ func executeFileCommentCommand(t *testing.T, caller *fileCommentTestCaller, stdi
 
 	root := &cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true}
 	root.SetOut(&stdout)
-	root.SetErr(io.Discard)
+	root.SetErr(GetFormatter().errW)
 	root.SetIn(strings.NewReader(stdin))
 	root.PersistentFlags().Bool("yes", false, "")
 	root.PersistentFlags().Bool("dry-run", false, "")

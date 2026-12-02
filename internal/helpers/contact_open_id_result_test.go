@@ -44,7 +44,7 @@ func TestCrossPlatformCoverageContactOpenIDUnifiedResult(t *testing.T) {
 			root.SilenceUsage = true
 			root.PersistentFlags().String("format", "json", "")
 			root.SetOut(&out)
-			root.SetErr(io.Discard)
+			root.SetErr(GetFormatter().errW)
 			root.SetArgs(append([]string{"user", "get-open-dingtalk-id"}, tc.args...))
 			cmd, err := corecmd.ExecuteCForTest(root)
 			if caller.calls != tc.calls {

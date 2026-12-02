@@ -465,7 +465,7 @@ func (r *employeeRuntime) finishRecord(e employeeEvent, record employeeTaskRecor
 }
 
 func runDigitalEmployeeForeground(cmd *cobra.Command, cfg digitalEmployeeAdapterConfig) error {
-	ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(CommandContext(cmd), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	err := runEmployeeWorker(ctx, cfg, 0)
 	if err != nil {

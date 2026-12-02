@@ -191,12 +191,12 @@ func TestCrossPlatformCoverageEmployeeConnectRegistrationLockPrecedesAuthorizati
 	InitDepsForTest(t, caller)
 	setupConnectSupervisorSeams(t)
 	dir := deapConnectConfigDir()
-	lock, err := auth.AcquireDualLock(context.Background(), filepath.Join(digitalEmployeeRuntimeDir("employee-corp:employee-user"), "operation"))
+	lock, err := auth.AcquireDualLock(legacyTestContext(), filepath.Join(digitalEmployeeRuntimeDir("employee-corp:employee-user"), "operation"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Release()
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 50*time.Millisecond)
 	defer cancel()
 	cmd := newConnectTestCommand(t, false)
 	cmd.SetContext(ctx)
@@ -216,7 +216,7 @@ func TestCrossPlatformCoverageEmployeeConnectRegistrationLockPrecedesAuthorizati
 func TestCrossPlatformCoverageEmployeeMachineCommandProfileAndPrivateInput(t *testing.T) {
 	t.Setenv("DWS_CLIENT_SECRET", "must-not-leak")
 	t.Setenv("DWS_DUMP_RAW", "1")
-	cmd, err := employeeCommand(context.Background(), "corp:employee", "chat", "+messages-reply", "--body-stdin")
+	cmd, err := employeeCommand(legacyTestContext(), "corp:employee", "chat", "+messages-reply", "--body-stdin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestCrossPlatformCoverageEmployeeRuntimeRealNDJSONAndReceiptEnvelope(t *tes
 		t.Fatal(err)
 	}
 	fwd := &employeeTestForwarder{}
-	r := employeeRuntime{cfg: digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{AgentUUID: "agent", DWSProfile: profile, Channel: "custom"}}, dir: runtimeDir, fwd: fwd, ctx: context.Background()}
+	r := employeeRuntime{cfg: digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{AgentUUID: "agent", DWSProfile: profile, Channel: "custom"}}, dir: runtimeDir, fwd: fwd, ctx: legacyTestContext()}
 	e := employeeEvent{EventID: "event", MessageID: "message", ConversationID: "conversation", Content: "private-question"}
 	record := employeeTaskRecord{IdempotencyKey: "idempotent"}
 	if err := writeEmployeeJSON(r.recordPath(e), record); err != nil {
@@ -370,7 +370,7 @@ func TestCrossPlatformCoverageEmployeeConsumerFaultsFailClosed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 8*time.Second)
 			defer cancel()
 			err := runEmployeeWorker(ctx, cfg, 0)
 			if err == nil || err.Error() != tc.code {
@@ -405,7 +405,7 @@ func TestCrossPlatformCoverageEmployeeSupervisorCanStopDuringCooldown(t *testing
 	if err := writeEmployeeJSON(filepath.Join(runtimeDir, "retry.json"), employeeRetryState{NextAttempt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 4*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- superviseDigitalEmployee(ctx, cfg) }()
@@ -456,7 +456,7 @@ func TestCrossPlatformCoverageEmployeeEventConsumerReadyDedupeAndGracefulStop(t 
 	if err := saveDigitalEmployeeBinding(dir, cfg.Binding); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- runEmployeeWorker(ctx, cfg, 0) }()

@@ -67,7 +67,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("list_strategy_decodings", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_strategy_decodings", toolArgs)
 		},
 	}
 	strategyListCmd.Flags().String("scope-type", "", "解码范围类型: DEPT/PERSONAL (必填)")
@@ -89,7 +89,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("get_strategy_decoding_detail", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_strategy_decoding_detail", toolArgs)
 		},
 	}
 	strategyDetailCmd.Flags().String("profile-id", "", "战略解码 id (必填)")
@@ -128,7 +128,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("update_strategy_decoding", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_strategy_decoding", toolArgs)
 		},
 	}
 	strategyUpdateCmd.Flags().String("profile-id", "", "战略解码 id (必填)")
@@ -163,7 +163,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("list_op_contracts", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_op_contracts", toolArgs)
 		},
 	}
 	contractListCmd.Flags().String("scope-type", "", "合约范围类型: DEPT/PERSONAL (必填)")
@@ -180,7 +180,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("list_op_contract_fields", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_op_contract_fields", toolArgs)
 		},
 	}
 	contractFieldsCmd.Flags().String("request-id", "", "requestId (可选)")
@@ -200,7 +200,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("get_op_contract_detail", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_op_contract_detail", toolArgs)
 		},
 	}
 	contractDetailCmd.Flags().String("contract-id", "", "经营合约 id (必填)")
@@ -245,7 +245,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("objective-template"); v != "" {
 				toolArgs["objectiveTemplate"] = v
 			}
-			return callMCPTool("update_op_contract", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_op_contract", toolArgs)
 		},
 	}
 	contractUpdateCmd.Flags().String("contract-id", "", "经营合约 id (必填)")
@@ -283,7 +283,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("get_score_card_detail", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_score_card_detail", toolArgs)
 		},
 	}
 	scorecardDetailCmd.Flags().String("selected-time", "", "ISO-8601 时间字符串，如 \"2026-01-01T00:00:00+08:00\" (必填)")
@@ -306,7 +306,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("get_score_card_entity_detail", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_score_card_entity_detail", toolArgs)
 		},
 	}
 	scorecardEntityDetailCmd.Flags().String("sc-id", "", "计分卡 id (必填)")
@@ -350,7 +350,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("update_score_card", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_score_card", toolArgs)
 		},
 	}
 	scorecardUpdateCmd.Flags().String("dept-id", "", "部门 id (必填)")
@@ -382,7 +382,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetInt("page-size"); v != 0 {
 				toolArgs["pageSize"] = v
 			}
-			return callMCPTool("search_score_card_entities", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_score_card_entities", toolArgs)
 		},
 	}
 	scorecardSearchContentCmd.Flags().String("keyword", "", "搜索关键词，标题模糊匹配 (必填)")
@@ -410,7 +410,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("get_user_rules", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_user_rules", toolArgs)
 		},
 	}
 	userRulesCmd.Flags().String("user-id", "", "要查询的人员钉钉 id (可选，默认取操作人)")
@@ -433,7 +433,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("request-id"); v != "" {
 				toolArgs["requestId"] = v
 			}
-			return callMCPTool("list_user_objectives", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_user_objectives", toolArgs)
 		},
 	}
 	userObjectivesCmd.Flags().String("user-id", "", "要查询的人员钉钉 id (必填)")
@@ -461,7 +461,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("keyword"); v != "" {
 				toolArgs["keyword"] = v
 			}
-			return callMCPTool("list_report_statistics", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_report_statistics", toolArgs)
 		},
 	}
 	reportListStatisticsCmd.Flags().String("request-id", "", "requestId (可选)")
@@ -505,7 +505,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("keyword"); v != "" {
 				toolArgs["keyword"] = v
 			}
-			return callMCPTool("get_submit_detail", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_submit_detail", toolArgs)
 		},
 	}
 	reportSubmitDetailCmd.Flags().String("template-id", "", "规则模板 id (必填)")
@@ -542,7 +542,7 @@ scopeType 支持:
 			if v, _ := cmd.Flags().GetString("keyword"); v != "" {
 				toolArgs["keyword"] = v
 			}
-			return callMCPTool("list_obj_template", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_obj_template", toolArgs)
 		},
 	}
 	objTemplateListCmd.Flags().String("request-id", "", "requestId (可选)")
@@ -587,7 +587,7 @@ scopeType 支持:
 				toolArgs["computeByWeight"] = v
 			}
 			toolArgs["dimensions"] = mustGetFlag(cmd, "dimensions")
-			return callMCPTool("create_or_update_obj_template", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_or_update_obj_template", toolArgs)
 		},
 	}
 	objTemplateCreateOrUpdateCmd.Flags().String("request-id", "", "requestId (可选)")

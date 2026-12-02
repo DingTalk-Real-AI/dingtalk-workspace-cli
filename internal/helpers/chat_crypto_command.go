@@ -118,7 +118,7 @@ func runChatCryptoDecrypt(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	layer, _ := cmd.Flags().GetString("layer")
-	result, err := chatCryptoClient.DecryptInbound(cmd.Context(), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{
+	result, err := chatCryptoClient.DecryptInbound(CommandContext(cmd), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{
 		Layer:      layer,
 		Ciphertext: string(ciphertext),
 	})

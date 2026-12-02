@@ -183,13 +183,13 @@ func newDocDepthRoute() driveDepthRoute {
 // SIGINT 检查两点（出队后发首页前 + 翻页循环发每页前），入队是纯内存操作不检查。
 // filter 零值 = 未启用；启用时由 emitDriveDepthResult 管线在 pattern 之后、latest 之前筛。
 func runDriveListDepth(cmd *cobra.Command, route driveDepthRoute, baseArgs map[string]any, rootFolderID string, maxDepth int, pattern string, quiet bool, latest int, filter driveListFilter) error {
-	if deps.Caller.DryRun() {
-		return printDriveDepthDryRun(route, baseArgs, maxDepth)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return printDriveDepthDryRun(CommandContext(cmd), route, baseArgs, maxDepth)
 	}
 
-	parent := cmd.Context()
+	parent := CommandContext(cmd)
 	if parent == nil {
-		parent = context.Background()
+		parent = CommandContext(cmd)
 	}
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
 	defer stop()
@@ -213,7 +213,7 @@ func runDriveListDepth(cmd *cobra.Command, route driveDepthRoute, baseArgs map[s
 bfs:
 	for len(queue) > 0 {
 		if ctx.Err() != nil {
-			return emitDriveDepthCancelled(collected, errs, pattern, latest, maxDepth, route, filter)
+			return emitDriveDepthCancelled(CommandContext(cmd), collected, errs, pattern, latest, maxDepth, route, filter)
 		}
 		folder := queue[0]
 		queue = queue[1:]
@@ -224,7 +224,7 @@ bfs:
 		pages := 0
 		for {
 			if ctx.Err() != nil {
-				return emitDriveDepthCancelled(collected, errs, pattern, latest, maxDepth, route, filter)
+				return emitDriveDepthCancelled(CommandContext(cmd), collected, errs, pattern, latest, maxDepth, route, filter)
 			}
 			pages++
 			if pages > maxPagesPerFolder {
@@ -237,7 +237,7 @@ bfs:
 			args := route.buildArgs(baseArgs, folder.id, pageToken)
 			text, err := route.fetchPage(ctx, args)
 			if ctx.Err() != nil {
-				return emitDriveDepthCancelled(collected, errs, pattern, latest, maxDepth, route, filter)
+				return emitDriveDepthCancelled(CommandContext(cmd), collected, errs, pattern, latest, maxDepth, route, filter)
 			}
 			if err != nil {
 				folderErr = err
@@ -306,7 +306,7 @@ bfs:
 				}
 				// partial 照吐 stdout，错误详情走 stderr，非零退出
 				errs = append(errs, newDriveDepthError(folder, folderErr))
-				if emitErr := emitDriveDepthResult(collected, errs, truncated, pattern, latest, maxDepth, route, filter); emitErr != nil {
+				if emitErr := emitDriveDepthResult(CommandContext(cmd), collected, errs, truncated, pattern, latest, maxDepth, route, filter); emitErr != nil {
 					return emitErr
 				}
 				return folderErr
@@ -345,7 +345,7 @@ bfs:
 		return driveLatestIncompleteError(latest, truncated, errs, driveLatestScopeFromCmd(cmd, maxDepth, rootFolderID))
 	}
 
-	return emitDriveDepthResult(collected, errs, truncated, pattern, latest, maxDepth, route, filter)
+	return emitDriveDepthResult(CommandContext(cmd), collected, errs, truncated, pattern, latest, maxDepth, route, filter)
 }
 
 // driveLatestScope 是原调用的完整候选集快照，用于生成不改变候选集的恢复命令。
@@ -539,15 +539,15 @@ func driveLatestIncompleteSuggestion(latest int, truncated, folderFailed bool, s
 // 这里刻意**不**套用 latest 的拒绝产出防线（只有 BFS 尾部 guard 与 unrecoverable 分支走）：
 // 取消是用户主动发起的，退出码 130 本身已明确告知结果不完整，此时 partial 是用户的预期产物而
 // 非冒充全局最新的误导。sortTime 仍由 emitDriveDepthResult 统一剥除，取消路径不例外。
-func emitDriveDepthCancelled(items []map[string]any, errs []driveDepthError, pattern string, latest, reqDepth int, route driveDepthRoute, filter driveListFilter) error {
-	if err := emitDriveDepthResult(items, errs, true, pattern, latest, reqDepth, route, filter); err != nil {
+func emitDriveDepthCancelled(ctx context.Context, items []map[string]any, errs []driveDepthError, pattern string, latest, reqDepth int, route driveDepthRoute, filter driveListFilter) error {
+	if err := emitDriveDepthResult(ctx, items, errs, true, pattern, latest, reqDepth, route, filter); err != nil {
 		return err
 	}
 	return &driveDepthCancelledError{}
 }
 
 // depth>1 不输出 nextToken。
-func emitDriveDepthResult(items []map[string]any, errs []driveDepthError, truncated bool, pattern string, latest, reqDepth int, route driveDepthRoute, filter driveListFilter) error {
+func emitDriveDepthResult(ctx context.Context, items []map[string]any, errs []driveDepthError, truncated bool, pattern string, latest, reqDepth int, route driveDepthRoute, filter driveListFilter) error {
 	if pattern != "" {
 		// 先递归后过滤，过滤仅作用于输出项，不阻止文件夹下钻
 		filtered := make([]map[string]any, 0, len(items))
@@ -600,7 +600,7 @@ func emitDriveDepthResult(items []map[string]any, errs []driveDepthError, trunca
 	if items == nil {
 		items = []map[string]any{}
 	}
-	return deps.Out.PrintJSON(map[string]any{
+	return OutContext(ctx).PrintJSON(map[string]any{
 		"items":     items,
 		"maxDepth":  maxDepth,
 		"truncated": truncated,
@@ -609,9 +609,9 @@ func emitDriveDepthResult(items []map[string]any, errs []driveDepthError, trunca
 }
 
 // 不输出预估调用次数：零调用下平均子文件夹数不可知，硬编码上界会被误读为真实估算。
-func printDriveDepthDryRun(route driveDepthRoute, baseArgs map[string]any, maxDepth int) error {
-	if deps.Caller.Format() == "json" {
-		return deps.Out.PrintJSON(map[string]any{
+func printDriveDepthDryRun(ctx context.Context, route driveDepthRoute, baseArgs map[string]any, maxDepth int) error {
+	if Caller(ctx).Format() == "json" {
+		return OutContext(ctx).PrintJSON(map[string]any{
 			"dry_run":    true,
 			"executed":   false,
 			"tool":       route.toolName,
@@ -624,13 +624,13 @@ func printDriveDepthDryRun(route driveDepthRoute, baseArgs map[string]any, maxDe
 	}
 	bold := color.New(color.FgYellow, color.Bold)
 	bold.Println("[DRY-RUN] Preview only, not executed:")
-	deps.Out.PrintKeyValue("Tool", route.toolName)
+	OutContext(ctx).PrintKeyValue("Tool", route.toolName)
 	argsJSON, _ := json.MarshalIndent(baseArgs, "  ", "  ")
-	deps.Out.PrintKeyValue("baseArgs", "\n  "+string(argsJSON))
-	deps.Out.PrintKeyValue("maxDepth", fmt.Sprintf("%d", maxDepth))
-	deps.Out.PrintKeyValue("每页条数", fmt.Sprintf("%d", route.pageSize))
-	deps.Out.PrintKeyValue("全局上限", fmt.Sprintf("%d", driveDepthMaxItems))
-	deps.Out.PrintWarning("调用数随目录宽度指数增长")
+	OutContext(ctx).PrintKeyValue("baseArgs", "\n  "+string(argsJSON))
+	OutContext(ctx).PrintKeyValue("maxDepth", fmt.Sprintf("%d", maxDepth))
+	OutContext(ctx).PrintKeyValue("每页条数", fmt.Sprintf("%d", route.pageSize))
+	OutContext(ctx).PrintKeyValue("全局上限", fmt.Sprintf("%d", driveDepthMaxItems))
+	OutContext(ctx).PrintWarning("调用数随目录宽度指数增长")
 	return nil
 }
 

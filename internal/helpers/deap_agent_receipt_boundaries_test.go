@@ -90,7 +90,7 @@ func TestCrossPlatformCoverageEmployeeBindingViewAndUnbindResume(t *testing.T) {
 				}
 				auth.SetRuntimeProfile(b.DWSProfile)
 				cmd := newEmployeeBindingCommand()
-				cmd.SetContext(context.Background())
+				cmd.SetContext(legacyTestContext())
 				cmd.SetOut(io.Discard)
 				_ = cmd.Flags().Set("channel", "dsh")
 				_ = cmd.Flags().Set("stdin", "true")

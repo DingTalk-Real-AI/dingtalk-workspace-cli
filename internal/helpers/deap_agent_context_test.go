@@ -123,7 +123,7 @@ func TestCrossPlatformCoverageEmployeeQuotedControl(t *testing.T) {
 	for _, command := range []string{"/new", "/clear"} {
 		e := employeeEvent{Content: command, QuotedMessage: &personal.MessageEventContext{Content: "旧正文中的 /new 不是当前指令"}}
 		fwd := &employeeClearForwarder{}
-		if _, err := forwardEmployeeTurn(context.Background(), fwd, "conversation", employeeTurnText(e)); err != nil {
+		if _, err := forwardEmployeeTurn(legacyTestContext(), fwd, "conversation", employeeTurnText(e)); err != nil {
 			t.Fatal(err)
 		}
 		if command == "/new" && fwd.reset != "conversation" || command == "/clear" && fwd.clear != "conversation" {

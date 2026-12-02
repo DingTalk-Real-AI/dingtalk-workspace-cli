@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,7 +16,7 @@ import (
 // runVoipCommandOutput 经准备后的命令树与统一渲染器返回实际 JSON 信封。
 func runVoipCommandOutput(t *testing.T, args ...string) (map[string]any, error) {
 	t.Helper()
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root := newVoipCommand()
 	root.SetContext(ctx)
 	root.PersistentFlags().Bool("yes", false, "")

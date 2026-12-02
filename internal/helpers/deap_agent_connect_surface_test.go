@@ -39,7 +39,7 @@ func TestCrossPlatformCoverageEmployeeUnbindThenConnect(t *testing.T) {
 			setupSuccessfulConnectSeams(t)
 			testseam.Swap(t, &deapConnectSaveBinding, saveDigitalEmployeeBinding)
 			b := digitalEmployeeBinding{SchemaVersion: 1, AgentUUID: "agent-1", DWSProfile: "employee-corp:employee-user", Channel: "custom", OperatorOpenDingTalkID: "operator-open", BindingRevision: 7, BindingState: "bound", DesiredState: "running", DeviceID: "old-device", RuntimeBindingID: "old-binding"}
-			device, err := employeeDeviceID(context.Background(), "")
+			device, err := employeeDeviceID(legacyTestContext(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +104,7 @@ func TestCrossPlatformCoverageEmployeeUnbindThenConnect(t *testing.T) {
 				}
 				tc.failStart = false
 				restart := newDigitalEmployeeRestartCommand()
-				restart.SetContext(context.Background())
+				restart.SetContext(legacyTestContext())
 				restart.SetOut(io.Discard)
 				if err := restart.Flags().Set("agent-uuid", b.AgentUUID); err != nil {
 					t.Fatal(err)

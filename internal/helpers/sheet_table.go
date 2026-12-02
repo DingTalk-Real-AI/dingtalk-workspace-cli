@@ -54,7 +54,7 @@ func newTableCmds() []*cobra.Command {
 				v, _ := cmd.Flags().GetBool("no-header")
 				toolArgs["noHeader"] = v
 			}
-			return callMCPTool("table_get", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "table_get", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(tableGetCmd, LeafSpec{
@@ -128,7 +128,7 @@ func newTableCmds() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("table_put", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "table_put", map[string]any{
 				"nodeId": nodeID,
 				"sheets": sheets,
 			})

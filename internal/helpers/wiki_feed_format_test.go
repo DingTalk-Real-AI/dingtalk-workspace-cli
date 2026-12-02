@@ -371,8 +371,8 @@ func TestCrossPlatformCoverageWikiFeedListFormatIntegration(t *testing.T) {
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetIn(os.Stdin)
 
 	args := []string{"feed", "list", "--workspace", "ws1", "--exclude-file", "--format", "json"}
@@ -463,8 +463,8 @@ func TestCrossPlatformCoverageWikiFeedListRawFormat(t *testing.T) {
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetIn(os.Stdin)
 
 	args := []string{"feed", "list", "--workspace", "ws1", "--format", "raw"}
@@ -506,8 +506,8 @@ func TestCrossPlatformCoverageWikiFeedListTableFormatMatchesDispatcher(t *testin
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetIn(os.Stdin)
 
 	args := []string{"feed", "list", "--workspace", "ws1", "--format", "table"}
@@ -549,8 +549,8 @@ func TestCrossPlatformCoverageWikiFeedListEmptyResponse(t *testing.T) {
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetIn(os.Stdin)
 
 	args := []string{"feed", "list", "--workspace", "ws1"}

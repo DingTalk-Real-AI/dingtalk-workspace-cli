@@ -191,7 +191,7 @@ func validateMailUserBatchGet(cmd *cobra.Command, _ []string) error {
 }
 
 func callMailUserLookupResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{"tool": tool, "arguments": args, "executed": false}, output.WithDryRun()), nil
 	}
 	data, err := fetchMailUserLookupData(cmd, tool, args)
@@ -216,7 +216,7 @@ func callMailUserLookupResult(cmd *cobra.Command, tool string, args map[string]a
 }
 
 func fetchMailUserLookupData(cmd *cobra.Command, tool string, args map[string]any) (map[string]json.RawMessage, error) {
-	text, err := callMCPToolReturnTextOnServer(cmd.Context(), "mail", tool, args)
+	text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "mail", tool, args)
 	if err != nil {
 		return nil, err
 	}

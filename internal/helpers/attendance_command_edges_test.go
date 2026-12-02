@@ -55,10 +55,10 @@ func runAttendanceCoverageCommand(t *testing.T, caller edition.ToolCaller, args 
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	return corecmd.ExecuteContextForTest(root, context.Background())
+	return corecmd.ExecuteContextForTest(root, legacyTestContext())
 }
 
 func runAttendanceRecordingCommand(t *testing.T, caller *attendanceRecordingCaller, args ...string) (string, error) {
@@ -71,10 +71,10 @@ func runAttendanceRecordingCommand(t *testing.T, caller *attendanceRecordingCall
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	err := corecmd.ExecuteContextForTest(root, context.Background())
+	err := corecmd.ExecuteContextForTest(root, legacyTestContext())
 	return output.String(), err
 }
 

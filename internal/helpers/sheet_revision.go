@@ -341,14 +341,14 @@ func newSheetChangesetGetCmd() *cobra.Command {
 }
 
 func callSheetRevisionResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{
 			"executed":  false,
 			"tool":      tool,
 			"arguments": args,
 		}, output.WithDryRun()), nil
 	}
-	raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "sheet", tool, args)
+	raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "sheet", tool, args)
 	if err != nil {
 		return nil, err
 	}

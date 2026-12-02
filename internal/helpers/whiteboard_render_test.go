@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -62,7 +62,7 @@ func TestCrossPlatformCoverageWhiteboardRenderCommandWritesLocalArtifact(t *test
 	caller := &whiteboardTestCaller{format: "json"}
 	buffer := installWhiteboardTestCaller(t, caller)
 	cmd := newWhiteboardCommand()
-	ctx, _ := outputpkg.WithResultStore(context.Background())
+	ctx, _ := outputpkg.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SetOut(buffer)
 	cmd.PersistentFlags().Bool("yes", false, "")
@@ -143,7 +143,7 @@ func TestCrossPlatformCoverageWhiteboardRenderWriteConfirmation(t *testing.T) {
 			cmd.SetIn(strings.NewReader(""))
 			cmd.SetOut(buf)
 			cmd.SetErr(buf)
-			ctx, _ := outputpkg.WithResultStore(context.Background())
+			ctx, _ := outputpkg.WithResultStore(legacyTestContext())
 			cmd.SetContext(ctx)
 			args := []string{"render", "--source", `{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[]}`, "--output", artifact}
 			if tc.force {
@@ -322,7 +322,7 @@ func TestCrossPlatformCoverageWhiteboardCreateRequiresUserConfirmation(t *testin
 			cmd.SetIn(strings.NewReader(tc.answer))
 			cmd.SetOut(buf)
 			cmd.SetErr(buf)
-			ctx, _ := outputpkg.WithResultStore(context.Background())
+			ctx, _ := outputpkg.WithResultStore(legacyTestContext())
 			cmd.SetContext(ctx)
 			expected := digest
 			if tc.mismatch {

@@ -262,7 +262,7 @@ func TestCrossPlatformCoverageDriveRemoteTree_validEmptyListsRemainSupported(t *
 					}}
 					testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 					testseam.Swap(t, &os.Args, []string{"dws", "drive"})
-					if err := fetcher.fetch(context.Background()); err != nil {
+					if err := fetcher.fetch(legacyTestContext()); err != nil {
 						t.Fatalf("valid empty listing: %v", err)
 					}
 					if got := len(caller.callsFor("list_files")); got != 1 {

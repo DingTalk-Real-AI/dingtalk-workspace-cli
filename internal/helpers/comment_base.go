@@ -255,14 +255,14 @@ func runCommentListReplies(cmd *cobra.Command, tool string, args map[string]any)
 	nodeID, _ := args["nodeId"].(string)
 	topicID, _ := args["topicId"].(string)
 	commentKey, _ := args["commentKey"].(string)
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{
 			"nodeId": nodeID, "scope": "DIRECT", "topicId": topicID, "commentKey": commentKey,
 			"replies": []map[string]any{}, "complete": true, "scannedCount": 0, "stopReason": "END",
 		}, output.WithDryRun(), output.WithMeta(&output.Meta{Count: output.NewCount(0)})), nil
 	}
 
-	page, err := fetchCommentRepliesPage(cmd.Context(), tool, args)
+	page, err := fetchCommentRepliesPage(CommandContext(cmd), tool, args)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +475,7 @@ func newCommentBatchQueryCommand(surface string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer(commentServer, "batch_query_comments", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), commentServer, "batch_query_comments", map[string]any{
 				"nodeId":   nodeID,
 				"comments": refs,
 			})
@@ -536,7 +536,7 @@ func newCommentStatusCommand(surface string, resolve bool) *cobra.Command {
 			if err := validateRequiredFlags(cmd, "comment-key"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer(commentServer, rpc, map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), commentServer, rpc, map[string]any{
 				"nodeId":     nodeID,
 				"commentKey": mustGetFlag(cmd, "comment-key"),
 			})
@@ -594,7 +594,7 @@ Unicode Emoji。例如用户要求 😄 时传“憨笑”，要求 👏 时传�
 			if err := commentreaction.Validate(mustGetFlag(cmd, "reaction")); err != nil {
 				return err
 			}
-			return callMCPToolOnServer(commentServer, "reply_comment", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), commentServer, "reply_comment", map[string]any{
 				"nodeId":          nodeID,
 				"replyCommentKey": mustGetFlag(cmd, "comment-key"),
 				"content":         mustGetFlag(cmd, "reaction"),

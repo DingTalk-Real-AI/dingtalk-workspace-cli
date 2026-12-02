@@ -244,7 +244,7 @@ func (u deapAgentOpenAPISkillUploader) temporaryCredential(ctx context.Context, 
 		}
 		return credential, nil
 	}
-	if deps == nil || deps.Caller == nil {
+	if Caller(ctx) == nil {
 		return "", fmt.Errorf("OpenAPI credential resolver is not configured")
 	}
 	responseText, err := callMCPToolReturnTextOnServer(ctx, deapAgentServerID,
@@ -571,8 +571,8 @@ func deapAgentCallSkillCreate(cmd *cobra.Command, _ string, args map[string]any)
 		return &deapAgentSkillStageError{Stage: "validate", Err: err}
 	}
 	defer pkg.file.Close()
-	if deps.Caller.DryRun() {
-		return deps.Out.PrintJSON(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return Out(cmd).PrintJSON(map[string]any{
 			"dryRun":       true,
 			"dry_run":      true,
 			"preview_kind": contract.DryRunPreviewPlan,
@@ -583,14 +583,14 @@ func deapAgentCallSkillCreate(cmd *cobra.Command, _ string, args map[string]any)
 			"fileSize":     pkg.size,
 		})
 	}
-	fileURL, err := deapAgentSkillUploader.Upload(cmd.Context(), agentUUID, filepath.Base(pkg.path), io.NewSectionReader(pkg.file, 0, pkg.size))
+	fileURL, err := deapAgentSkillUploader.Upload(CommandContext(cmd), agentUUID, filepath.Base(pkg.path), io.NewSectionReader(pkg.file, 0, pkg.size))
 	if err != nil {
 		if staged, ok := err.(*deapAgentSkillStageError); ok {
 			return staged
 		}
 		return &deapAgentSkillStageError{Stage: "upload", Err: err}
 	}
-	responseText, err := callMCPToolReturnTextOnServer(cmd.Context(), deapAgentServerID, deapAgentSkillCreateURLTool, map[string]any{
+	responseText, err := callMCPToolReturnTextOnServer(CommandContext(cmd), deapAgentServerID, deapAgentSkillCreateURLTool, map[string]any{
 		"agentUuid": agentUUID,
 		"fileUrl":   fileURL,
 	})
@@ -603,7 +603,7 @@ func deapAgentCallSkillCreate(cmd *cobra.Command, _ string, args map[string]any)
 		return &deapAgentSkillStageError{Stage: "query", Err: err}
 	}
 	// deapAgentParseSkillCreated already requires a non-empty skillId.
-	return deps.Out.PrintJSON(result)
+	return Out(cmd).PrintJSON(result)
 }
 
 func newDeapAgentSkillUpdateCommand() *cobra.Command {
@@ -659,20 +659,20 @@ func deapAgentCallSkillUpdate(cmd *cobra.Command, tool string, args map[string]a
 	rawPath, _ := args["file"].(string)
 	delete(args, "file")
 	if strings.TrimSpace(rawPath) == "" {
-		return deapAgentWithPermissionGuidance(callMCPToolOnServer(deapAgentServerID, tool, args))
+		return deapAgentWithPermissionGuidance(CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args))
 	}
 	pkg, err := deapAgentOpenSkillPackage(rawPath)
 	if err != nil {
 		return &deapAgentSkillStageError{Operation: "update", Stage: "validate", Err: err}
 	}
 	defer pkg.file.Close()
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		// 干跑只预览占位，不上传、不生成签名 URL。
 		args["fileUrl"] = map[string]any{"localFile": filepath.Base(pkg.path), "upload": true, "redacted": true}
-		return callMCPToolOnServer(deapAgentServerID, tool, args)
+		return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 	}
 	agentUUID, _ := args["agentUuid"].(string)
-	fileURL, err := deapAgentSkillUploader.Upload(cmd.Context(), agentUUID, filepath.Base(pkg.path), io.NewSectionReader(pkg.file, 0, pkg.size))
+	fileURL, err := deapAgentSkillUploader.Upload(CommandContext(cmd), agentUUID, filepath.Base(pkg.path), io.NewSectionReader(pkg.file, 0, pkg.size))
 	if err != nil {
 		if staged, ok := err.(*deapAgentSkillStageError); ok {
 			return &deapAgentSkillStageError{Operation: "update", Stage: staged.Stage, Err: staged.Err}
@@ -680,7 +680,7 @@ func deapAgentCallSkillUpdate(cmd *cobra.Command, tool string, args map[string]a
 		return &deapAgentSkillStageError{Operation: "update", Stage: "upload", Err: err}
 	}
 	args["fileUrl"] = fileURL
-	return deapAgentWithPermissionGuidance(callMCPToolOnServer(deapAgentServerID, tool, args))
+	return deapAgentWithPermissionGuidance(CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args))
 }
 
 func newDeapAgentSkillDeleteCommand() *cobra.Command {
@@ -870,21 +870,21 @@ func deapAgentCallMCPCreateFromFile(cmd *cobra.Command, tool string, args map[st
 		return err
 	}
 	delete(args, "configFile")
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		// Preview only field names with redacted placeholders; never pass secrets
 		// to the runner, which also logs dry-run arguments to stderr.
 		for key := range config {
 			args[key] = "[redacted]"
 		}
-		return callMCPToolOnServer(deapAgentServerID, tool, args)
+		return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 	}
-	if err := deapAgentCheckMCP(cmd.Context(), stringArgument(args, "agentUuid"), config); err != nil {
+	if err := deapAgentCheckMCP(CommandContext(cmd), stringArgument(args, "agentUuid"), config); err != nil {
 		return err
 	}
 	for key, value := range config {
 		args[key] = value
 	}
-	return callMCPToolOnServer(deapAgentServerID, tool, args)
+	return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 }
 
 func deapAgentValidateMCPCreateConfig(config map[string]any) error {
@@ -909,7 +909,7 @@ func deapAgentCallMCPUpdate(cmd *cobra.Command, tool string, args map[string]any
 	rawPath, _ := args["configFile"].(string)
 	delete(args, "configFile")
 	if strings.TrimSpace(rawPath) == "" {
-		return callMCPToolOnServer(deapAgentServerID, tool, args)
+		return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 	}
 	config, err := deapAgentReadJSONObjectFile(rawPath, "config-file")
 	if err != nil {
@@ -918,22 +918,22 @@ func deapAgentCallMCPUpdate(cmd *cobra.Command, tool string, args map[string]any
 	if err := deapAgentValidateMCPCreateConfig(config); err != nil {
 		return err
 	}
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		// Preview only field names with redacted placeholders; never pass secrets
 		// to the runner, which also logs dry-run arguments to stderr. check_mcp is
 		// skipped in dry-run so no live probe or credential leaves the machine.
 		for key := range config {
 			args[key] = "[redacted]"
 		}
-		return callMCPToolOnServer(deapAgentServerID, tool, args)
+		return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 	}
-	if err := deapAgentCheckMCP(cmd.Context(), stringArgument(args, "agentUuid"), config); err != nil {
+	if err := deapAgentCheckMCP(CommandContext(cmd), stringArgument(args, "agentUuid"), config); err != nil {
 		return err
 	}
 	for key, value := range config {
 		args[key] = value
 	}
-	return callMCPToolOnServer(deapAgentServerID, tool, args)
+	return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 }
 
 // deapAgentCheckMCP runs the read-only check_mcp probe before create/update commits.

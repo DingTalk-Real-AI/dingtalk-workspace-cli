@@ -1108,7 +1108,7 @@ func runDevMCPTool(runner executor.Runner, cmd *cobra.Command, tool string, para
 		params,
 	)
 	invocation.DryRun = commandDryRun(cmd)
-	result, err := runner.Run(cmd.Context(), invocation)
+	result, err := runner.Run(CommandContext(cmd), invocation)
 	if err != nil {
 		return err
 	}

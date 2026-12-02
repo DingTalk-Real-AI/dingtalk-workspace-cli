@@ -37,7 +37,7 @@ func TestCrossPlatformCoverageExecForwarderStreamingRemainingCoverage(t *testing
 	oneShot := writeStreamingAgent(t, `printf 'one-shot\n'`)
 	f := streamingExecForwarder(oneShot)
 	f.streamArgv = nil
-	if reply, err := f.forwardStream(context.Background(), "", "prompt", func(string) {}); err != nil || reply != "one-shot" {
+	if reply, err := f.forwardStream(legacyTestContext(), "", "prompt", func(string) {}); err != nil || reply != "one-shot" {
 		t.Fatalf("fallback reply=%q err=%v", reply, err)
 	}
 
@@ -48,14 +48,14 @@ func TestCrossPlatformCoverageExecForwarderStreamingRemainingCoverage(t *testing
 		cmd.Stdout = io.Discard
 		return cmd
 	}
-	if _, err := streamingExecForwarder(oneShot).forwardStream(context.Background(), "", "prompt", func(string) {}); err == nil {
+	if _, err := streamingExecForwarder(oneShot).forwardStream(legacyTestContext(), "", "prompt", func(string) {}); err == nil {
 		t.Fatal("StdoutPipe failure returned nil")
 	}
 	connectStreamCommandContext = origCommand
 	t.Cleanup(func() { connectStreamCommandContext = origCommand })
 
 	// A missing executable reaches the process-start failure path.
-	if _, err := streamingExecForwarder(filepath.Join(t.TempDir(), "missing")).forwardStream(context.Background(), "", "prompt", func(string) {}); err == nil {
+	if _, err := streamingExecForwarder(filepath.Join(t.TempDir(), "missing")).forwardStream(legacyTestContext(), "", "prompt", func(string) {}); err == nil {
 		t.Fatal("start failure returned nil")
 	}
 
@@ -70,7 +70,7 @@ printf '%s\n' '{"type":"result","result":"API Error: failed"}'`)
 	f = streamingExecForwarder(backend)
 	f.sessions = sessions
 	var deltas []string
-	reply, err := f.forwardStream(context.Background(), "conv", "prompt", func(s string) { deltas = append(deltas, s) })
+	reply, err := f.forwardStream(legacyTestContext(), "conv", "prompt", func(s string) { deltas = append(deltas, s) })
 	if err != nil || !strings.Contains(reply, "failed") || len(deltas) != 1 || !strings.Contains(deltas[0], "partial") {
 		t.Fatalf("backend reply=%q deltas=%v err=%v", reply, deltas, err)
 	}
@@ -80,13 +80,13 @@ printf '%s\n' '{"type":"result","result":"API Error: failed"}'`)
 
 	// A successful command without visible events returns the no-text hint.
 	empty := writeStreamingAgent(t, `printf 'metadata\n'`)
-	if reply, err := streamingExecForwarder(empty).forwardStream(context.Background(), "", "prompt", func(string) {}); err != nil || reply != "（本地 agent 无文本输出）" {
+	if reply, err := streamingExecForwarder(empty).forwardStream(legacyTestContext(), "", "prompt", func(string) {}); err != nil || reply != "（本地 agent 无文本输出）" {
 		t.Fatalf("empty reply=%q err=%v", reply, err)
 	}
 
 	// A non-session process failure prefers stderr and reports the final error.
 	failure := writeStreamingAgent(t, `echo 'plain failure' >&2; exit 1`)
-	if _, err := streamingExecForwarder(failure).forwardStream(context.Background(), "", "prompt", func(string) {}); err == nil || !strings.Contains(err.Error(), "plain failure") {
+	if _, err := streamingExecForwarder(failure).forwardStream(legacyTestContext(), "", "prompt", func(string) {}); err == nil || !strings.Contains(err.Error(), "plain failure") {
 		t.Fatalf("plain failure err=%v", err)
 	}
 
@@ -95,7 +95,7 @@ printf '%s\n' '{"type":"result","result":"API Error: failed"}'`)
 	oldID = sessions.id("conv")
 	f = streamingExecForwarder(failure)
 	f.sessions = sessions
-	if _, err := f.forwardStream(context.Background(), "conv", "prompt", func(string) {}); err == nil {
+	if _, err := f.forwardStream(legacyTestContext(), "conv", "prompt", func(string) {}); err == nil {
 		t.Fatal("session failure returned nil")
 	}
 	if sessions.id("conv") == oldID {

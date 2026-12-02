@@ -103,9 +103,9 @@ func TestCrossPlatformCoverageDocPollingCoverage(t *testing.T) {
 	for _, steps := range cases {
 		caller := &scriptedToolCaller{steps: steps}
 		installScriptedCaller(t, caller)
-		_, _ = pollDocExportJob(context.Background(), "job")
+		_, _ = pollDocExportJob(legacyTestContext(), "job")
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	_, _ = pollDocExportJob(cancelled, "job")
 
@@ -130,7 +130,7 @@ func TestCrossPlatformCoverageDocPollingCoverage(t *testing.T) {
 	for _, steps := range importCases {
 		caller := &scriptedToolCaller{steps: steps}
 		installScriptedCaller(t, caller)
-		_, _ = pollImportTask(context.Background(), "task", importConfig)
+		_, _ = pollImportTask(legacyTestContext(), "task", importConfig)
 	}
 	_, _ = pollImportTask(cancelled, "task", importConfig)
 }
@@ -155,9 +155,9 @@ func TestCrossPlatformCoverageSheetExportPollingCoverage(t *testing.T) {
 	for _, tc := range cases {
 		caller := &scriptedToolCaller{steps: tc.steps, format: tc.format}
 		installScriptedCaller(t, caller)
-		_, _ = pollSheetExportJob(context.Background(), "job")
+		_, _ = pollSheetExportJob(legacyTestContext(), "job")
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	_, _ = pollSheetExportJob(cancelled, "job")
 
@@ -210,7 +210,7 @@ func TestCrossPlatformCoverageChunkedWriteCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &scriptedToolCaller{steps: tc.steps}
 			installScriptedCaller(t, caller)
-			ctx := context.Background()
+			ctx := legacyTestContext()
 			if tc.cancel {
 				cancelled, cancel := context.WithCancel(ctx)
 				cancel()
@@ -267,9 +267,9 @@ func TestCrossPlatformCoverageAitableRetryAndPaginationCoverage(t *testing.T) {
 	} {
 		caller := &scriptedToolCaller{steps: steps, format: "json"}
 		installScriptedCaller(t, caller)
-		_ = callAitableToolContext(context.Background(), "get_base", nil)
+		_ = callAitableToolContext(legacyTestContext(), "get_base", nil)
 		caller.index = 0
-		_ = callAitableHelperToolContext(context.Background(), "list_workflows", nil)
+		_ = callAitableHelperToolContext(legacyTestContext(), "list_workflows", nil)
 	}
 
 	for _, steps := range [][]scriptedToolStep{
@@ -282,7 +282,7 @@ func TestCrossPlatformCoverageAitableRetryAndPaginationCoverage(t *testing.T) {
 	} {
 		caller := &scriptedToolCaller{steps: steps, format: "json"}
 		installScriptedCaller(t, caller)
-		_ = recordQueryFetchAll(context.Background(), map[string]any{}, 1)
+		_ = recordQueryFetchAll(legacyTestContext(), map[string]any{}, 1)
 	}
 	for _, steps := range [][]scriptedToolStep{
 		{{text: `{"data":{"records":[{"id":"one"}],"nextCursor":"next"}}`}, {err: errors.New("second page failed")}},
@@ -292,6 +292,6 @@ func TestCrossPlatformCoverageAitableRetryAndPaginationCoverage(t *testing.T) {
 	} {
 		caller := &scriptedToolCaller{steps: steps, format: "json"}
 		installScriptedCaller(t, caller)
-		_ = recordQueryFetchAll(context.Background(), map[string]any{}, 0)
+		_ = recordQueryFetchAll(legacyTestContext(), map[string]any{}, 0)
 	}
 }

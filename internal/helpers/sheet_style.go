@@ -547,7 +547,7 @@ func newRangeSetStyleCmd() *cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = node
-			return callMCPTool("set_cell_range", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_cell_range", toolArgs)
 		},
 	}
 	cmd.Flags().String("node", "", "表格文档 ID 或 URL (必填)")
@@ -676,7 +676,7 @@ func newRangeBatchSetStyleCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("batch_update", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "batch_update", toolArgs)
 		},
 	}
 	cmd.Flags().String("node", "", "表格文档 ID 或 URL (必填)")

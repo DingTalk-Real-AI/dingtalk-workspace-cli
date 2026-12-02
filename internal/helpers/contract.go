@@ -117,7 +117,7 @@ func newContractCommand() *cobra.Command {
 				return err
 			}
 			req["type"] = scope
-			return callMCPToolOnServer("contract", "queryContracts", req)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "queryContracts", req)
 		},
 	}
 
@@ -134,7 +134,7 @@ func newContractCommand() *cobra.Command {
 			if id == "" {
 				return fmt.Errorf("--contract-id 为必填参数")
 			}
-			return callMCPToolOnServer("contract", "queryContractDetails", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "queryContractDetails", map[string]any{
 				"contractId": id,
 			})
 		},
@@ -155,7 +155,7 @@ func newContractCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "queryContractQuantityByType", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "queryContractQuantityByType", map[string]any{
 				"type": scope,
 			})
 		},
@@ -181,7 +181,7 @@ sealTypes（印章类型）: contract_seal(合同章), common_seal(公章), lega
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "createContract", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "createContract", map[string]any{
 				"ImportContractInfoRequest": payload,
 			})
 		},
@@ -212,7 +212,7 @@ sealTypes（印章类型）: contract_seal(合同章), common_seal(公章), lega
 			if spaceID == "" {
 				return fmt.Errorf("--space-id 为必填（模版文件所在钉盘空间的 spaceId）")
 			}
-			return callMCPToolOnServer("contract", "batchImportContractAsync", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "batchImportContractAsync", map[string]any{
 				"fileId":  fileID,
 				"spaceId": spaceID,
 			})
@@ -230,7 +230,7 @@ sealTypes（印章类型）: contract_seal(合同章), common_seal(公章), lega
 			if taskID == "" {
 				return fmt.Errorf("--task-id 为必填参数")
 			}
-			return callMCPToolOnServer("contract", "getBatchImportContractResult", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "getBatchImportContractResult", map[string]any{
 				"taskId": taskID,
 			})
 		},
@@ -245,7 +245,7 @@ sealTypes（印章类型）: contract_seal(合同章), common_seal(公章), lega
 无额外必填参数，与 MCP 空对象或默认入参一致。`,
 		Example: `  dws contract process-templates --format json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("contract", "queryContractProcessContent", map[string]any{})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "queryContractProcessContent", map[string]any{})
 		},
 	}
 
@@ -258,7 +258,7 @@ sealTypes（印章类型）: contract_seal(合同章), common_seal(公章), lega
 		Example: `  dws contract file-directories --format json
   dws contract directories --format json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("contract", "getAllFileDirectory", map[string]any{})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "getAllFileDirectory", map[string]any{})
 		},
 	}
 
@@ -300,7 +300,7 @@ sealTypes（印章类型）: contract_seal(合同章), common_seal(公章), lega
 				toolArgs["templateContent"] = templateContent
 			}
 
-			return callMCPToolOnServer("contract", "draft_contract_by_minutes", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "draft_contract_by_minutes", toolArgs)
 		},
 	}
 
@@ -427,7 +427,7 @@ remark            账款备注（String(64)，可选）`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "createAccountInfo", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "createAccountInfo", map[string]any{
 				"CreateContractAccountRequest": payload,
 			})
 		},
@@ -460,7 +460,7 @@ remark            账款备注（String(64)，可选）`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "updateAccountInfo", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "updateAccountInfo", map[string]any{
 				"UpdateContractAccountRequest": payload,
 			})
 		},
@@ -477,7 +477,7 @@ remark            账款备注（String(64)，可选）`,
 			if accountEntryID == 0 {
 				return fmt.Errorf("--account-id 为必填参数")
 			}
-			return callMCPToolOnServer("contract", "getAccountEntryInfo", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "getAccountEntryInfo", map[string]any{
 				"QueryContractAccountEntryRequest": map[string]any{
 					"accountEntryId": accountEntryID,
 				},
@@ -544,7 +544,7 @@ remark            账款备注（String(64)，可选）`,
 			if v, _ := cmd.Flags().GetInt("page-size"); v > 0 {
 				req["pageSize"] = v
 			}
-			return callMCPToolOnServer("contract", "listAccountInfo", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "listAccountInfo", map[string]any{
 				"QueryContractAccountListRequest": req,
 			})
 		},
@@ -572,7 +572,7 @@ remark            账款备注（String(64)，可选）`,
 			if accountEntryID == 0 {
 				return fmt.Errorf("--account-id 为必填参数")
 			}
-			return callMCPToolOnServer("contract", "deleteAccountEntryInfo", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "deleteAccountEntryInfo", map[string]any{
 				"DeleteContractAccountEntryRequest": map[string]any{
 					"accountEntryId": accountEntryID,
 				},
@@ -630,7 +630,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "contractOpenArchive", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "contractOpenArchive", map[string]any{
 				"ContractOpenArchiveRequest": payload,
 			})
 		},
@@ -680,7 +680,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if v := strings.TrimSpace(MustGetStringFlag(cmd, "source")); v != "" {
 				req["source"] = v
 			}
-			return callMCPToolOnServer("contract", "addProject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "addProject", map[string]any{
 				"AddProjectOpenRequest": req,
 			})
 		},
@@ -701,7 +701,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if err != nil {
 				return fmt.Errorf("--project-ids 须为逗号分隔的整数: %w", err)
 			}
-			return callMCPToolOnServer("contract", "deleteProject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "deleteProject", map[string]any{
 				"DeleteProjectOpenRequest": map[string]any{
 					"projectIds": ids,
 				},
@@ -748,7 +748,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 				}
 				req["contractIds"] = ids
 			}
-			return callMCPToolOnServer("contract", "updateProject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "updateProject", map[string]any{
 				"UpdateProjectOpenRequest": req,
 			})
 		},
@@ -769,7 +769,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if status == "" {
 				return fmt.Errorf("--status 为必填参数")
 			}
-			return callMCPToolOnServer("contract", "setProjectStatus", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "setProjectStatus", map[string]any{
 				"UpdateProjectStatusOpenRequest": map[string]any{
 					"projectId": projectID,
 					"status":    status,
@@ -827,7 +827,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if err := appendContractCreateTimeFromISO(req, cmd, "end-date-right", "endDateRight"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "queryProjects", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "queryProjects", map[string]any{
 				"QueryProjectOpenRequest": req,
 			})
 		},
@@ -881,7 +881,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if err := appendContractCreateTimeFromISO(req, cmd, "end-date-right", "endDateRight"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "queryProjectDigests", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "queryProjectDigests", map[string]any{
 				"QueryProjectOpenRequest": req,
 			})
 		},
@@ -898,7 +898,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if err != nil || projectID == 0 {
 				return fmt.Errorf("--project-id 为必填参数（整数）")
 			}
-			return callMCPToolOnServer("contract", "queryProjectDetail", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "queryProjectDetail", map[string]any{
 				"QueryProjectDetailOpenRequest": map[string]any{
 					"projectId": projectID,
 				},
@@ -925,7 +925,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if v := strings.TrimSpace(MustGetStringFlag(cmd, "process-code")); v != "" {
 				req["processCode"] = v
 			}
-			return callMCPToolOnServer("contract", "exportProject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "exportProject", map[string]any{
 				"ExportProjectOpenRequest": req,
 			})
 		},
@@ -937,7 +937,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 		Long:    `获取项目批量导入的 Excel 模板下载链接（MCP getImportProjectTemplate）。`,
 		Example: `  dws contract project import-template --format json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("contract", "getImportProjectTemplate", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "getImportProjectTemplate", map[string]any{
 				"BaseProjectOpenRequest": map[string]any{},
 			})
 		},
@@ -967,7 +967,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if fileSize, err := cmd.Flags().GetInt64("file-size"); err == nil && fileSize != 0 {
 				req["fileSize"] = fileSize
 			}
-			return callMCPToolOnServer("contract", "importProject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "importProject", map[string]any{
 				"ImportProjectOpenRequest": req,
 			})
 		},
@@ -984,7 +984,7 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 			if taskID == "" {
 				return fmt.Errorf("--task-id 为必填参数")
 			}
-			return callMCPToolOnServer("contract", "getImportProjectResult", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "getImportProjectResult", map[string]any{
 				"GetImportProjectResultOpenRequest": map[string]any{
 					"taskId": taskID,
 				},
@@ -1096,7 +1096,7 @@ source: contract(智能合同), oa(OA审批)`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "addSubject", map[string]any{"AddSubjectOpenRequest": payload})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "addSubject", map[string]any{"AddSubjectOpenRequest": payload})
 		},
 	}
 
@@ -1132,7 +1132,7 @@ source: contract(智能合同), oa(OA审批)`,
 			if v := strings.TrimSpace(MustGetStringFlag(cmd, "source")); v != "" {
 				req["source"] = v
 			}
-			return callMCPToolOnServer("contract", "querySubjects", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "querySubjects", map[string]any{
 				"QuerySubjectOpenRequest": req,
 			})
 		},
@@ -1149,7 +1149,7 @@ source: contract(智能合同), oa(OA审批)`,
 			if err != nil || subjectID == 0 {
 				return fmt.Errorf("--subject-id 为必填参数（整数）")
 			}
-			return callMCPToolOnServer("contract", "querySubjectDetail", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "querySubjectDetail", map[string]any{
 				"QuerySubjectDetailOpenRequest": map[string]any{
 					"subjectId": subjectID,
 				},
@@ -1176,7 +1176,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("contract", "updateSubject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "updateSubject", map[string]any{
 				"UpdateSubjectOpenRequest": payload,
 			})
 		},
@@ -1193,7 +1193,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if err != nil || subjectID == 0 {
 				return fmt.Errorf("--subject-id 为必填参数（整数）")
 			}
-			return callMCPToolOnServer("contract", "deleteSubject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "deleteSubject", map[string]any{
 				"DeleteSubjectOpenRequest": map[string]any{
 					"subjectId": subjectID,
 				},
@@ -1219,7 +1219,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if len(ids) > 1000 {
 				return fmt.Errorf("--subject-ids 最多允许 1000 个，收到 %d 个", len(ids))
 			}
-			return callMCPToolOnServer("contract", "batchDeleteSubject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "batchDeleteSubject", map[string]any{
 				"BatchDeleteSubjectOpenRequest": map[string]any{
 					"subjectIdList": ids,
 				},
@@ -1242,7 +1242,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if err != nil {
 				return fmt.Errorf("--subject-ids 须为逗号分隔的整数: %w", err)
 			}
-			return callMCPToolOnServer("contract", "sortSubjects", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "sortSubjects", map[string]any{
 				"SortSubjectOpenRequest": map[string]any{
 					"subjectIdList": ids,
 				},
@@ -1265,7 +1265,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if subjectID, err := cmd.Flags().GetInt64("subject-id"); err == nil && subjectID != 0 {
 				req["subjectId"] = subjectID
 			}
-			return callMCPToolOnServer("contract", "detectSubjectRisk", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "detectSubjectRisk", map[string]any{
 				"SubjectRiskOpenRequest": req,
 			})
 		},
@@ -1286,7 +1286,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if subjectID, err := cmd.Flags().GetInt64("subject-id"); err == nil && subjectID != 0 {
 				req["subjectId"] = subjectID
 			}
-			return callMCPToolOnServer("contract", "querySubjectBaseInfo", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "querySubjectBaseInfo", map[string]any{
 				"SubjectRiskOpenRequest": req,
 			})
 		},
@@ -1307,7 +1307,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if subjectID, err := cmd.Flags().GetInt64("subject-id"); err == nil && subjectID != 0 {
 				req["subjectId"] = subjectID
 			}
-			return callMCPToolOnServer("contract", "autoFillSubjectInfo", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "autoFillSubjectInfo", map[string]any{
 				"SubjectRiskOpenRequest": req,
 			})
 		},
@@ -1332,7 +1332,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if v := strings.TrimSpace(MustGetStringFlag(cmd, "process-code")); v != "" {
 				req["processCode"] = v
 			}
-			return callMCPToolOnServer("contract", "exportSubject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "exportSubject", map[string]any{
 				"ExportSubjectOpenRequest": req,
 			})
 		},
@@ -1350,7 +1350,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if v := strings.TrimSpace(MustGetStringFlag(cmd, "type")); v != "" {
 				req["type"] = v
 			}
-			return callMCPToolOnServer("contract", "getImportSubjectTemplate", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "getImportSubjectTemplate", map[string]any{
 				"GetImportSubjectTemplateOpenRequest": req,
 			})
 		},
@@ -1380,7 +1380,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if fileSize, err := cmd.Flags().GetInt64("file-size"); err == nil && fileSize != 0 {
 				req["fileSize"] = fileSize
 			}
-			return callMCPToolOnServer("contract", "importSubject", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "importSubject", map[string]any{
 				"ImportSubjectOpenRequest": req,
 			})
 		},
@@ -1397,7 +1397,7 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 			if taskID == "" {
 				return fmt.Errorf("--task-id 为必填参数")
 			}
-			return callMCPToolOnServer("contract", "getImportSubjectResult", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "contract", "getImportSubjectResult", map[string]any{
 				"GetImportSubjectResultOpenRequest": map[string]any{
 					"taskId": taskID,
 				},

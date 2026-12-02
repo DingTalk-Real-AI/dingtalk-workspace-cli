@@ -227,7 +227,7 @@ func remoteMirrorEntryName(it driveItem, relBase string) (string, bool, error) {
 // callDriveListFiles 让文件夹同步族在 --dry-run 下仍可通过受控只读通道获取
 // 远端现状；普通 CallTool 在 dry-run 下只会返回执行计划，不能被当作业务数据解析。
 func callDriveListFiles(ctx context.Context, args map[string]any) (string, error) {
-	if deps.Caller.DryRun() {
+	if Caller(ctx).DryRun() {
 		return callMCPReadToolReturnTextOnServer(ctx, "drive", "list_files", args)
 	}
 	return callMCPToolReturnText(ctx, "list_files", args)
@@ -657,7 +657,7 @@ func runDriveStatus(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("扫描本地目录失败: %w", err)
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	remoteIndex, err := fetchRemoteDriveTree(ctx, spaceID, remoteDirID, quick)
 	if err != nil {
 		return err
@@ -667,5 +667,5 @@ func runDriveStatus(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return deps.Out.PrintJSON(result)
+	return Out(cmd).PrintJSON(result)
 }

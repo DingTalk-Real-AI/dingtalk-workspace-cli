@@ -312,20 +312,20 @@ func TestCrossPlatformCoverageFloatImageHTTPPut(t *testing.T) {
 
 	t.Run("nil client", func(t *testing.T) {
 		local := openFloatImageFixture(t, path)
-		if err := putFloatImageFileWithClient(context.Background(), nil, "https://upload.invalid", local); err == nil {
+		if err := putFloatImageFileWithClient(legacyTestContext(), nil, "https://upload.invalid", local); err == nil {
 			t.Fatal("nil client succeeded")
 		}
 	})
 	t.Run("closed file", func(t *testing.T) {
 		local := openFloatImageFixture(t, path)
 		_ = local.file.Close()
-		if err := putFloatImageFileWithClient(context.Background(), http.DefaultClient, "https://upload.invalid", local); err == nil || !strings.Contains(err.Error(), "无法读取本地文件") {
+		if err := putFloatImageFileWithClient(legacyTestContext(), http.DefaultClient, "https://upload.invalid", local); err == nil || !strings.Contains(err.Error(), "无法读取本地文件") {
 			t.Fatalf("closed file error = %v", err)
 		}
 	})
 	t.Run("invalid request", func(t *testing.T) {
 		local := openFloatImageFixture(t, path)
-		if err := putFloatImageFileWithClient(context.Background(), http.DefaultClient, ":", local); err == nil || !strings.Contains(err.Error(), "无法创建请求") {
+		if err := putFloatImageFileWithClient(legacyTestContext(), http.DefaultClient, ":", local); err == nil || !strings.Contains(err.Error(), "无法创建请求") {
 			t.Fatalf("request error = %v", err)
 		}
 	})
@@ -334,14 +334,14 @@ func TestCrossPlatformCoverageFloatImageHTTPPut(t *testing.T) {
 		client := &http.Client{Transport: floatImageRoundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("transport signed-secret https://upload.invalid")
 		})}
-		err := putFloatImageFileWithClient(context.Background(), client, "https://upload.invalid/signed-secret", local)
+		err := putFloatImageFileWithClient(legacyTestContext(), client, "https://upload.invalid/signed-secret", local)
 		if err == nil || strings.Contains(err.Error(), "signed-secret") || !strings.Contains(err.Error(), "网络请求失败") {
 			t.Fatalf("transport error = %v", err)
 		}
 	})
 	t.Run("cancel", func(t *testing.T) {
 		local := openFloatImageFixture(t, path)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		cancel()
 		client := &http.Client{Transport: floatImageRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 			return nil, request.Context().Err()
@@ -356,7 +356,7 @@ func TestCrossPlatformCoverageFloatImageHTTPPut(t *testing.T) {
 		client := &http.Client{Transport: floatImageRoundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, context.DeadlineExceeded
 		})}
-		err := putFloatImageFileWithClient(context.Background(), client, "https://upload.invalid/path", local)
+		err := putFloatImageFileWithClient(legacyTestContext(), client, "https://upload.invalid/path", local)
 		if err == nil || !strings.Contains(err.Error(), "超过传输时限") {
 			t.Fatalf("deadline error = %v", err)
 		}
@@ -368,7 +368,7 @@ func TestCrossPlatformCoverageFloatImageHTTPPut(t *testing.T) {
 			_, _ = io.WriteString(response, "response-body-secret")
 		}))
 		defer server.Close()
-		err := putFloatImageFileWithClient(context.Background(), server.Client(), server.URL+"/signed-secret", local)
+		err := putFloatImageFileWithClient(legacyTestContext(), server.Client(), server.URL+"/signed-secret", local)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "response-body-secret") || strings.Contains(err.Error(), "signed-secret") {
 			t.Fatalf("status error = %v", err)
 		}
@@ -386,7 +386,7 @@ func TestCrossPlatformCoverageFloatImageHTTPPut(t *testing.T) {
 			response.WriteHeader(http.StatusOK)
 		}))
 		defer server.Close()
-		if err := putFloatImageFileWithClient(context.Background(), server.Client(), server.URL, local); err != nil {
+		if err := putFloatImageFileWithClient(legacyTestContext(), server.Client(), server.URL, local); err != nil {
 			t.Fatal(err)
 		}
 		if method != http.MethodPut || contentType != "image/png" || contentLength != int64(len("streamed-image")) || body != "streamed-image" {
@@ -407,7 +407,7 @@ func TestCrossPlatformCoverageFloatImageHTTPPut(t *testing.T) {
 		if client.Timeout != filePutClientTimeout {
 			t.Fatalf("timeout = %v", client.Timeout)
 		}
-		err := putFloatImageFileWithClient(context.Background(), client, source.URL, local)
+		err := putFloatImageFileWithClient(legacyTestContext(), client, source.URL, local)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 302") || strings.Contains(err.Error(), "location-secret") || destinationCalls != 0 {
 			t.Fatalf("redirect error/calls = %v/%d", err, destinationCalls)
 		}
@@ -684,7 +684,7 @@ func TestCrossPlatformCoverageResolveFloatImageUploadInfo(t *testing.T) {
 		return floatImageCredentialResult("https://upload.invalid/path", false), nil
 	}}
 	installFloatImageDeps(t, caller, io.Discard)
-	info, err := resolveFloatImageUploadInfo(context.Background(), "node-1", local)
+	info, err := resolveFloatImageUploadInfo(legacyTestContext(), "node-1", local)
 	if err != nil || info.resourceID != "rid-1" {
 		t.Fatalf("resolve info = %#v/%v", info, err)
 	}
@@ -693,11 +693,11 @@ func TestCrossPlatformCoverageResolveFloatImageUploadInfo(t *testing.T) {
 	caller.call = func(context.Context, string, string, map[string]any, int) (*edition.ToolResult, error) {
 		return nil, cause
 	}
-	if _, err := resolveFloatImageUploadInfo(context.Background(), "node-1", local); !errors.Is(err, cause) {
+	if _, err := resolveFloatImageUploadInfo(legacyTestContext(), "node-1", local); !errors.Is(err, cause) {
 		t.Fatalf("resolve error = %v", err)
 	}
 
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	caller.call = func(ctx context.Context, _ string, _ string, _ map[string]any, _ int) (*edition.ToolResult, error) {
 		if !errors.Is(ctx.Err(), context.Canceled) {

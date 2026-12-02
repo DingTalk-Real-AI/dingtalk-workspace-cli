@@ -68,7 +68,7 @@ func newDevdocArticleSearchCommand() *cobra.Command {
 			if size < 1 {
 				size = 10
 			}
-			return callMCPTool("search_open_platform_docs", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "search_open_platform_docs", map[string]any{
 				"keyword": flagOrFallback(cmd, "query", "keyword"),
 				"page":    page,
 				"size":    size,
@@ -158,7 +158,7 @@ func newDevDocSearchCommand(_ ...executor.Runner) *cobra.Command {
 			if size < 1 {
 				size = 10
 			}
-			return callMCPTool("search_open_platform_docs", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "search_open_platform_docs", map[string]any{
 				"keyword": flagOrFallback(cmd, "query", "keyword"),
 				"page":    page,
 				"size":    size,

@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"strings"
 	"testing"
 
@@ -620,7 +620,7 @@ func TestCrossPlatformCoverageFrameworkDevAppMapperBoundaryMatrix(t *testing.T) 
 		{Invocation: executor.Invocation{Implemented: true, Kind: "helper_invocation"}, Response: map[string]any{"content": map[string]any{"items": []any{}, "hasMore": false}}},
 	} {
 		cmd := &cobra.Command{Use: "legacy-envelope"}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		cmd.SetOut(&bytes.Buffer{})
 		if err := writeDevAppEnvelope(cmd, result); err != nil {
 			t.Fatal(err)
@@ -628,19 +628,19 @@ func TestCrossPlatformCoverageFrameworkDevAppMapperBoundaryMatrix(t *testing.T) 
 	}
 
 	legacy := &cobra.Command{Use: "legacy"}
-	legacy.SetContext(context.Background())
+	legacy.SetContext(legacyTestContext())
 	legacy.SetOut(&bytes.Buffer{})
 	if err := writeDevRolloutResult(legacy, output.Success(nil), output.NewSuccessEnvelope(nil), output.FormatJSON); err != nil {
 		t.Fatal(err)
 	}
 	dual := &cobra.Command{Use: "dual"}
-	dual.SetContext(context.Background())
+	dual.SetContext(legacyTestContext())
 	dual.SetOut(&bytes.Buffer{})
 	output.SetCommandRollout(dual, output.RolloutDualValidate)
 	if err := writeDevRolloutResult(dual, output.Pending(nil, nil), output.NewSuccessEnvelope(nil), output.FormatJSON); err == nil {
 		t.Fatal("dual validate accepted malformed shadow result")
 	}
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	active := &cobra.Command{Use: "active"}
 	active.SetContext(ctx)
 	output.SetCommandRollout(active, output.RolloutUnifiedActive)

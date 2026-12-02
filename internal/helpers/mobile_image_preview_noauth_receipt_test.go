@@ -97,7 +97,7 @@ func TestCrossPlatformCoverageMobileImagePreviewNoauthWrongURLRemainsPartial(t *
 			testseam.Swap(t, &docMediaVerifyWait, func(context.Context, time.Duration) error { waits++; return nil })
 			file := writeTempImage(t, "asset.png")
 			command := &cobra.Command{Use: "insert"}
-			command.SetContext(context.Background())
+			command.SetContext(legacyTestContext())
 			emitted := false
 			err := InsertDocMediaFile(command, "node-1", file, func(any) error { emitted = true; return nil })
 			var typed *apperrors.Error

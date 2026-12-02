@@ -159,7 +159,7 @@ func inferExportFormatFromDocInfo(ctx context.Context, nodeID string) string {
 
 // runDriveExport is the RunE for `dws drive export`.
 func runDriveExport(cmd *cobra.Command, _ []string) error {
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	node, err := mustFlagOrFallback(cmd, "node", "url", "id", "node-id", "doc-id", "file-id")
 	if err != nil {
 		return err
@@ -204,19 +204,19 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 	// ── DryRun preview ──
 	// 必须位于格式自动探测之前：探测会真实调用远端 get_document_info，而
 	// dry-run 不允许任何远端调用。未显式指定格式时只标注自动探测语义。
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "导出通用文档（提交+轮询+下载）")
-		deps.Out.PrintKeyValue("通用文档", node)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "导出通用文档（提交+轮询+下载）")
+		Out(cmd).PrintKeyValue("通用文档", node)
 		if outputPath != "" {
-			deps.Out.PrintKeyValue("输出", outputPath)
+			Out(cmd).PrintKeyValue("输出", outputPath)
 		}
 		if formatExplicit {
-			deps.Out.PrintKeyValue("格式", format)
+			Out(cmd).PrintKeyValue("格式", format)
 		} else {
-			deps.Out.PrintKeyValue("格式", "自动探测（执行时按文档类型推断）")
+			Out(cmd).PrintKeyValue("格式", "自动探测（执行时按文档类型推断）")
 		}
 		if asyncMode {
-			deps.Out.PrintKeyValue("异步模式", "是")
+			Out(cmd).PrintKeyValue("异步模式", "是")
 		}
 		return nil
 	}
@@ -258,7 +258,7 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 		// return deps.Out.PrintJSON(...) 惯例，避免管道破裂时静默吞错）。
 		printTaskProgress("异步模式：使用以下命令查询状态：")
 		printTaskProgress(fmt.Sprintf("  dws drive task get --type export --id %s", jobID))
-		return deps.Out.PrintJSON(result)
+		return Out(cmd).PrintJSON(result)
 	}
 
 	// ── Step 2: progressive backoff polling ──
@@ -274,16 +274,16 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 	// {"success":true,...,"downloadUrl":...} 既有惯例。时效性提示始终走
 	// stderr（printTaskProgress），不污染 stdout。
 	if outputPath == "" {
-		if deps.Caller.Format() == "json" {
+		if Caller(CommandContext(cmd)).Format() == "json" {
 			printTaskProgress("导出完成。downloadUrl 具有时效性，请尽快下载。")
-			return deps.Out.PrintJSON(map[string]any{
+			return Out(cmd).PrintJSON(map[string]any{
 				"success":     true,
 				"taskId":      jobID,
 				"downloadUrl": downloadURL,
 			})
 		}
-		deps.Out.PrintKeyValue("taskId", jobID)
-		deps.Out.PrintKeyValue("downloadUrl", downloadURL)
+		Out(cmd).PrintKeyValue("taskId", jobID)
+		Out(cmd).PrintKeyValue("downloadUrl", downloadURL)
 		printTaskProgress("导出完成。downloadUrl 具有时效性，请尽快下载。")
 		return nil
 	}
@@ -299,8 +299,8 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 	// json 模式下 stdout 输出单一结果对象（taskId/outputPath/downloadUrl，
 	// camelCase），保持机器可解析；结构对齐 sheet export 下载完成分支的
 	// {"success":true,...} 既有惯例。进度提示始终走 stderr（printTaskProgress）。
-	if deps.Caller.Format() == "json" {
-		return deps.Out.PrintJSON(map[string]any{
+	if Caller(CommandContext(cmd)).Format() == "json" {
+		return Out(cmd).PrintJSON(map[string]any{
 			"success":     true,
 			"taskId":      jobID,
 			"outputPath":  outputPath,
@@ -317,19 +317,19 @@ func runDriveExportGet(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "查询导出任务状态")
-		deps.Out.PrintKeyValue("Task ID", taskID)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "查询导出任务状态")
+		Out(cmd).PrintKeyValue("Task ID", taskID)
 		return nil
 	}
 
 	// query_task is registered on the drive (dingpan) MCP server; route there
 	// explicitly to avoid resolveProductID misrouting under doc/sheet context.
-	result, err := QueryTask(cmd.Context(), taskID, "export")
+	result, err := QueryTask(CommandContext(cmd), taskID, "export")
 	if err != nil {
 		return err
 	}
-	return deps.Out.PrintJSON(result)
+	return Out(cmd).PrintJSON(result)
 }
 
 // inferExportFilename extracts a safe local filename from a download URL.

@@ -291,7 +291,7 @@ func newEmployeeBindingCommand() *cobra.Command {
 				return err
 			}
 			policy := employeeBindingAccessPolicy(b)
-			selfID, err := employeeBindingSelfIdentity(cmd.Context(), b, policy == "platform")
+			selfID, err := employeeBindingSelfIdentity(CommandContext(cmd), b, policy == "platform")
 			if err != nil {
 				return err
 			}
@@ -345,7 +345,7 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 		return writeDWSMachinePlan(cmd, map[string]any{"status": "planned", "agentUuid": b.AgentUUID, "channel": channel, "steps": steps})
 	}
 	dir := digitalEmployeeRuntimeDir(b.DWSProfile)
-	lock, err := auth.AcquireDualLock(cmd.Context(), filepath.Join(dir, "operation"))
+	lock, err := auth.AcquireDualLock(CommandContext(cmd), filepath.Join(dir, "operation"))
 	if err != nil {
 		return err
 	}
@@ -364,7 +364,7 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 		if err := consumeEmployeeServerOperation(b.DWSProfile); err != nil {
 			return err
 		}
-		return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(cmd.Context(), b))
+		return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(CommandContext(cmd), b))
 	}
 	if b.RuntimeBindingID == "" {
 		return fmt.Errorf("绑定记录缺少 runtimeBindingId，无法确认解绑目标；请核对服务端绑定记录")
@@ -390,11 +390,11 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 	if err := updateEmployeeBinding(b); err != nil {
 		return err
 	}
-	if err := stopEmployeeRuntime(cmd.Context(), b); err != nil {
+	if err := stopEmployeeRuntime(CommandContext(cmd), b); err != nil {
 		return err
 	}
 	if bindingChannel(b) == "dsh" {
-		r, err := employeeDSHControl(cmd.Context(), b, "release")
+		r, err := employeeDSHControl(CommandContext(cmd), b, "release")
 		if err != nil {
 			return err
 		}
@@ -416,5 +416,5 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 	if err := consumeEmployeeServerOperation(b.DWSProfile); err != nil {
 		return err
 	}
-	return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(cmd.Context(), b))
+	return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(CommandContext(cmd), b))
 }

@@ -97,7 +97,7 @@ func newFloatImageCmds() []*cobra.Command {
 				return err
 			}
 			sharedArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPToolContext(cmd.Context(), "create_float_image", sharedArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_float_image", sharedArgs)
 		},
 	}
 	DeclareLeafMetadata(createFloatImageCmd, LeafSpec{
@@ -152,7 +152,7 @@ func newFloatImageCmds() []*cobra.Command {
 floatImageId 可通过 list-float-images 获取。`,
 		Example: `  dws sheet get-float-image --node NODE_ID --sheet-id SHEET_ID --float-image-id FI_ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_float_image", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_float_image", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"floatImageId": mustGetFlag(cmd, "float-image-id"),
@@ -201,7 +201,7 @@ floatImageId 可通过 list-float-images 获取。`,
 返回每个浮动图片的 ID、图片 URL、锚点位置、尺寸和偏移量等信息，以及总数。`,
 		Example: `  dws sheet list-float-images --node NODE_ID --sheet-id SHEET_ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("list_float_images", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_float_images", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 			})
@@ -346,7 +346,7 @@ floatImageId 可通过 list-float-images 获取。`,
 				return err
 			}
 			sharedArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPToolContext(cmd.Context(), "update_float_image", sharedArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_float_image", sharedArgs)
 		},
 	}
 	DeclareLeafMetadata(updateFloatImageCmd, LeafSpec{
@@ -402,7 +402,7 @@ floatImageId 可通过 list-float-images 获取。`,
 floatImageId 可通过 list-float-images 获取。`,
 		Example: `  dws sheet delete-float-image --node NODE_ID --sheet-id SHEET_ID --float-image-id FI_ID --yes`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("delete_float_image", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_float_image", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"floatImageId": mustGetFlag(cmd, "float-image-id"),

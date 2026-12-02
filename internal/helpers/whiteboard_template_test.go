@@ -17,7 +17,7 @@ func prepareWhiteboardTemplateTestCommand() *cobra.Command {
 	cmd := newWhiteboardCommand()
 	cmd.PersistentFlags().Bool("yes", false, "")
 	cmd.PersistentFlags().Bool("dry-run", false, "")
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	return cmd
 }

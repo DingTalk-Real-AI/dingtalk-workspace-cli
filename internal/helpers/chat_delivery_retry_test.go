@@ -72,7 +72,7 @@ func TestCrossPlatformCoverageChatDeliveryReceipt1001Window(t *testing.T) {
 			// 虚拟时钟同时推进网络等待和轮询间隔，避免真实睡眠和时间边界抖动。
 			synctest.Test(t, func(t *testing.T) {
 				started := time.Now()
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(legacyTestContext())
 				defer cancel()
 				if tc.parentTimeout > 0 {
 					var stop context.CancelFunc

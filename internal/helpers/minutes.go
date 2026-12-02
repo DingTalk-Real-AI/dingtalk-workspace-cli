@@ -200,7 +200,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlagWithAliases(cmd, "id", "url", "task-uuid", "uuid"); err != nil {
 				return err
 			}
-			return callMCPTool("get_minutes_basic_info", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_minutes_basic_info", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 			})
 		},
@@ -246,7 +246,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlagWithAliases(cmd, "id", "url", "task-uuid", "uuid"); err != nil {
 				return err
 			}
-			return callMCPTool("get_minutes_ai_summary", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_minutes_ai_summary", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 			})
 		},
@@ -296,7 +296,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlagWithAliases(cmd, "id", "url", "task-uuid", "uuid"); err != nil {
 				return err
 			}
-			return callMCPTool("get_minutes_keywords", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_minutes_keywords", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 			})
 		},
@@ -363,7 +363,7 @@ func newMinutesCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "next-token"); v != "" {
 				toolArgs["nextToken"] = v
 			}
-			return callMCPTool("get_minutes_transcription", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_minutes_transcription", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(minutesGetTranscriptionCmd, LeafSpec{
@@ -411,7 +411,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlagWithAliases(cmd, "id", "url", "task-uuid", "uuid"); err != nil {
 				return err
 			}
-			return callMCPTool("list_minutes_todos", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_minutes_todos", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 			})
 		},
@@ -472,7 +472,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlagWithAliases(cmd, "id", "url", "task-uuid", "uuid"); err != nil {
 				return err
 			}
-			return callMCPToolUnescaped("query_minutes_audio_url", map[string]any{
+			return callMCPToolUnescapedContext(cmd.Context(), "query_minutes_audio_url", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 			})
 		},
@@ -518,7 +518,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "ids"); err != nil {
 				return err
 			}
-			return callMCPTool("batch_get_minutes_details", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "batch_get_minutes_details", map[string]any{
 				"requestBody": map[string]any{
 					"taskUuids": parseCSVValues(mustGetFlag(cmd, "ids")),
 				},
@@ -569,7 +569,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "id", "title"); err != nil {
 				return err
 			}
-			return callMCPTool("update_minutes_title", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_minutes_title", map[string]any{
 				"taskUuid": mustGetFlag(cmd, "id"),
 				"title":    mustGetFlag(cmd, "title"),
 			})
@@ -686,7 +686,7 @@ func newMinutesCommand() *cobra.Command {
 			if v := mustGetFlag(cmd, "session-id"); v != "" {
 				toolArgs["sessionId"] = v
 			}
-			return callMCPTool(listeningNoteCmdTool, toolArgs)
+			return callMCPToolContext(CommandContext(cmd), listeningNoteCmdTool, toolArgs)
 		},
 	}
 	DeclareLeafMetadata(minutesRecordStartCmd, LeafSpec{
@@ -736,7 +736,7 @@ func newMinutesCommand() *cobra.Command {
 			if v := mustGetFlag(cmd, "session-id"); v != "" {
 				toolArgs["sessionId"] = v
 			}
-			return callMCPTool(listeningNoteCmdTool, toolArgs)
+			return callMCPToolContext(CommandContext(cmd), listeningNoteCmdTool, toolArgs)
 		},
 	}
 	DeclareLeafMetadata(minutesRecordPauseCmd, LeafSpec{
@@ -789,7 +789,7 @@ func newMinutesCommand() *cobra.Command {
 			if v := mustGetFlag(cmd, "session-id"); v != "" {
 				toolArgs["sessionId"] = v
 			}
-			return callMCPTool(listeningNoteCmdTool, toolArgs)
+			return callMCPToolContext(CommandContext(cmd), listeningNoteCmdTool, toolArgs)
 		},
 	}
 	DeclareLeafMetadata(minutesRecordResumeCmd, LeafSpec{
@@ -842,7 +842,7 @@ func newMinutesCommand() *cobra.Command {
 			if v := mustGetFlag(cmd, "session-id"); v != "" {
 				toolArgs["sessionId"] = v
 			}
-			return callMCPTool(listeningNoteCmdTool, toolArgs)
+			return callMCPToolContext(CommandContext(cmd), listeningNoteCmdTool, toolArgs)
 		},
 	}
 	DeclareLeafMetadata(minutesRecordStopCmd, LeafSpec{
@@ -908,7 +908,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "id", "content"); err != nil {
 				return err
 			}
-			return callMCPTool("update_minutes_summary", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_minutes_summary", map[string]any{
 				"taskUuid":    mustGetFlag(cmd, "id"),
 				"summaryText": mustGetFlag(cmd, "content"),
 			})
@@ -969,7 +969,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlagWithAliases(cmd, "id", "url", "task-uuid", "uuid"); err != nil {
 				return err
 			}
-			return callMCPTool("create_mind_graph", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "create_mind_graph", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 			})
 		},
@@ -1025,7 +1025,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlagWithAliases(cmd, "id", "url", "task-uuid", "uuid"); err != nil {
 				return err
 			}
-			return callMCPTool("query_mind_graph_status", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "query_mind_graph_status", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 			})
 		},
@@ -1095,7 +1095,7 @@ func newMinutesCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("target-uid"); v != "" {
 				toolArgs["targetUid"] = v
 			}
-			return callMCPTool("replace_speaker", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "replace_speaker", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(speakerReplaceCmd, LeafSpec{
@@ -1157,7 +1157,7 @@ func newMinutesCommand() *cobra.Command {
 			if v == "" {
 				return fmt.Errorf("flag --ids (or --task-uuids) is required")
 			}
-			return callMCPTool("create_speaker_summary", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "create_speaker_summary", map[string]any{
 				"uuids": parseCSVValues(v),
 			})
 		},
@@ -1212,7 +1212,7 @@ func newMinutesCommand() *cobra.Command {
 			if v == "" {
 				return fmt.Errorf("flag --ids (or --task-uuids) is required")
 			}
-			return callMCPTool("get_speaker_summary", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_speaker_summary", map[string]any{
 				"uuids": parseCSVValues(v),
 			})
 		},
@@ -1271,7 +1271,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "words"); err != nil {
 				return err
 			}
-			return callMCPTool("add_personal_hot_word", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_personal_hot_word", map[string]any{
 				"hotWordList": parseCSVValues(mustGetFlag(cmd, "words")),
 			})
 		},
@@ -1322,7 +1322,7 @@ func newMinutesCommand() *cobra.Command {
 返回用户已添加的全部热词，适用于查看已有热词、去重检查等场景。`,
 		Example: `  dws minutes hot-word list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("list_my_hotwords", map[string]any{})
+			return callMCPToolContext(CommandContext(cmd), "list_my_hotwords", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(hotWordListCmd, LeafSpec{
@@ -1367,7 +1367,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "words"); err != nil {
 				return err
 			}
-			return callMCPTool("delete_personal_hotword", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_personal_hotword", map[string]any{
 				"hotWordList": parseCSVValues(mustGetFlag(cmd, "words")),
 			})
 		},
@@ -1423,7 +1423,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "id", "search", "replace"); err != nil {
 				return err
 			}
-			return callMCPTool("replace_minutes_text", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "replace_minutes_text", map[string]any{
 				"taskUuid":     mustGetFlag(cmd, "id"),
 				"originalText": mustGetFlag(cmd, "search"),
 				"replacedText": mustGetFlag(cmd, "replace"),
@@ -1609,7 +1609,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "session-id"); err != nil {
 				return err
 			}
-			return callMCPToolUnescaped("complete_upload_session", map[string]any{
+			return callMCPToolUnescapedContext(cmd.Context(), "complete_upload_session", map[string]any{
 				"sessionId": mustGetFlag(cmd, "session-id"),
 			})
 		},
@@ -1661,7 +1661,7 @@ func newMinutesCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "session-id"); err != nil {
 				return err
 			}
-			return callMCPToolUnescaped("cancel_upload_session", map[string]any{
+			return callMCPToolUnescapedContext(cmd.Context(), "cancel_upload_session", map[string]any{
 				"sessionId": mustGetFlag(cmd, "session-id"),
 			})
 		},
@@ -1779,7 +1779,7 @@ func newMinutesCommand() *cobra.Command {
 				toolArgs["roleSubResourceIds"] = parseCSVValues(sv)
 			}
 
-			return callMCPTool("add_member_permission", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_member_permission", toolArgs)
 		},
 		Contract: LeafContract{
 			Identity: contract.ToolIdentitySpec{
@@ -1833,7 +1833,7 @@ func newMinutesCommand() *cobra.Command {
 			v := flagOrFallback(cmd, "ids", "uuids", "task-uuids")
 			memberUids := parseCSVValues(mustGetFlag(cmd, "member-uids"))
 
-			return callMCPTool("remove_member_permission", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_member_permission", map[string]any{
 				"uuids":      parseCSVValues(v),
 				"memberUids": memberUids,
 			})
@@ -1900,7 +1900,7 @@ func newMinutesCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			policyID, _ := cmd.Flags().GetInt("policy")
 
-			return callMCPTool("apply_minutes_permission", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "apply_minutes_permission", map[string]any{
 				"taskUuid": flagOrFallback(cmd, "id", "url", "task-uuid", "uuid"),
 				"policyId": float64(policyID),
 			})
@@ -1974,7 +1974,7 @@ func newMinutesCommand() *cobra.Command {
 获取到 tagId 后，可使用 dws minutes tag query --tag-id <tagId> 查询该标签下的听记列表。`,
 		Example: `  dws minutes tag list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("query_user_tag_list", map[string]any{})
+			return callMCPToolContext(CommandContext(cmd), "query_user_tag_list", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(tagListCmd, LeafSpec{
@@ -2033,7 +2033,7 @@ func newMinutesCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "next-token"); v != "" {
 				toolArgs["nextToken"] = v
 			}
-			return callMCPTool("query_minutes_by_tag_id", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "query_minutes_by_tag_id", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(tagQueryCmd, LeafSpec{
@@ -2140,7 +2140,7 @@ func newMinutesCommand() *cobra.Command {
 				}
 			}
 
-			return callMCPToolUnescaped("list_audio_memos", toolArgs)
+			return callMCPToolUnescapedContext(cmd.Context(), "list_audio_memos", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(audioMemoListCmd, LeafSpec{
@@ -2230,7 +2230,7 @@ func runMinutesUploadCreate(cmd *cobra.Command, enableMessageCard bool) error {
 	if len(minutesOption) > 0 {
 		toolArgs["minutesOption"] = minutesOption
 	}
-	return callMCPToolUnescaped("create_upload_session", toolArgs)
+	return callMCPToolUnescapedContext(cmd.Context(), "create_upload_session", toolArgs)
 }
 
 func validateMinutesPermissionAdd(cmd *cobra.Command, _ []string) error {
@@ -2319,7 +2319,7 @@ func callListByKeywordRange(cmd *cobra.Command, filterType string) error {
 	if v := flagOrFallback(cmd, "cursor", "next-token", "offset"); v != "" {
 		toolArgs["nextToken"] = v
 	}
-	return callMCPToolOnServer("minutes", "list_by_keyword_and_time_range", toolArgs)
+	return CallMCPToolOnServerContext(CommandContext(cmd), "minutes", "list_by_keyword_and_time_range", toolArgs)
 }
 
 func newMinutesTemplateCommand() *cobra.Command {
@@ -2683,10 +2683,10 @@ func callMinutesMCPResult(cmd *cobra.Command, tool string, args map[string]any) 
 	if tool == "update_custom_template" && !cmd.Flags().Changed("brief-intro") {
 		delete(args, "briefIntro")
 	}
-	if corecmd.BoolFlag(cmd, "dry-run") || (deps != nil && deps.Caller != nil && deps.Caller.DryRun()) {
+	if corecmd.BoolFlag(cmd, "dry-run") || (Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun()) {
 		return output.Success(map[string]any{"tool": tool, "arguments": args, "executed": false}, output.WithDryRun()), nil
 	}
-	text, err := CallMCPToolTextOnServerContext(cmd.Context(), "minutes", tool, args)
+	text, err := CallMCPToolTextOnServerContext(CommandContext(cmd), "minutes", tool, args)
 	if err != nil {
 		// The shared text parser retains an outer ServiceResult error as raw
 		// JSON in the legacy error. Reuse the established classifier to keep

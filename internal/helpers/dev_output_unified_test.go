@@ -31,7 +31,7 @@ func (r *countingDevUnifiedRunner) Run(_ context.Context, invocation executor.In
 
 func newDevUnifiedRoot(runner executor.Runner) *cobra.Command {
 	root := &cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true}
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root.SetContext(ctx)
 	root.PersistentFlags().String("format", "json", "")
 	root.PersistentFlags().String("fields", "", "")

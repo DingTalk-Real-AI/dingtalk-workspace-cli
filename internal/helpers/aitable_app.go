@@ -466,7 +466,7 @@ func callAitableAppWidgetMutationResult(cmd *cobra.Command, tool string, args ma
 }
 
 func callAitableAppResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	raw, err := CallMCPToolDataOnServer(cmd.Context(), aitableAppMCPServer, tool, args)
+	raw, err := CallMCPToolDataOnServer(CommandContext(cmd), aitableAppMCPServer, tool, args)
 	if err != nil {
 		return nil, err
 	}

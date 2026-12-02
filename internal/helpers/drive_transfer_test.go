@@ -573,7 +573,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_RangedParts(t *testing.T) {
 	// knownSize=1000 ≥ 2×300 → 分片
 	opts := smallPartOpts(300, 3)
 	opts.knownSize = 1000
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("分片下载失败: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -597,7 +597,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_SmallFileSingleStream(t *tes
 	dest := filepath.Join(t.TempDir(), "small.bin")
 	opts := smallPartOpts(1<<20, 4)
 	opts.knownSize = 100 // < 2MB 阈值
-	if err := driveTransferDownload(context.Background(), nil, "https://x.example.com/f", nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, "https://x.example.com/f", nil, dest, opts); err != nil {
 		t.Fatalf("整流下载失败: %v", err)
 	}
 	if calls.Load() != 1 {
@@ -626,7 +626,7 @@ func TestCrossPlatformCoverageDownloadSingleWithAuthRetry(t *testing.T) {
 		return "https://new.example.com/f", map[string]string{"dentry-token": "new-token"}, 0, nil
 	}
 	dest := filepath.Join(t.TempDir(), "auth.bin")
-	if err := downloadSingleWithAuthRetry(context.Background(), fetch, "https://old.example.com/f", nil, dest, false); err != nil {
+	if err := downloadSingleWithAuthRetry(legacyTestContext(), fetch, "https://old.example.com/f", nil, dest, false); err != nil {
 		t.Fatalf("401 重试后应成功: %v", err)
 	}
 	if !fetched || calls.Load() != 2 {
@@ -644,7 +644,7 @@ func TestCrossPlatformCoverageDownloadSingleWithAuthRetry_StillFails(t *testing.
 	fetch := func(ctx context.Context) (string, map[string]string, int, error) {
 		return "https://new.example.com/f", nil, 0, nil
 	}
-	err := downloadSingleWithAuthRetry(context.Background(), fetch, "https://old.example.com/f", nil, filepath.Join(t.TempDir(), "x"), false)
+	err := downloadSingleWithAuthRetry(legacyTestContext(), fetch, "https://old.example.com/f", nil, filepath.Join(t.TempDir(), "x"), false)
 	if err == nil || !isAuthStatusError(err) {
 		t.Fatalf("应返回原始鉴权错误: %v", err)
 	}
@@ -663,7 +663,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_FallbackWhenNoRangeSupport(t
 	dest := filepath.Join(t.TempDir(), "fallback.bin")
 	opts := smallPartOpts(300, 4)
 	opts.knownSize = 900 // ≥ 阈值，进入探测
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("回退整流失败: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -693,7 +693,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeValidation(t *testing.T
 			t.Fatal(err)
 		}
 		part := driveDownloadPart{index: 1, offset: 300, length: 300}
-		if err := fetchRangeInto(context.Background(), srv.URL, nil, f, part, 0); err != nil {
+		if err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 0); err != nil {
 			t.Fatalf("正常匹配不应报错: %v", err)
 		}
 	})
@@ -717,7 +717,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeValidation(t *testing.T
 			t.Fatal(err)
 		}
 		part := driveDownloadPart{index: 1, offset: 300, length: 300}
-		err = fetchRangeInto(context.Background(), srv.URL, nil, f, part, 0)
+		err = fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 0)
 		if err == nil {
 			t.Fatal("Content-Range 错位应返回错误")
 		}
@@ -746,7 +746,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeValidation(t *testing.T
 			t.Fatal(err)
 		}
 		part := driveDownloadPart{index: 0, offset: 0, length: 300}
-		err = fetchRangeInto(context.Background(), srv.URL, nil, f, part, 0)
+		err = fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 0)
 		if err == nil {
 			t.Fatal("Content-Range 缺失应返回错误")
 		}
@@ -773,7 +773,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeValidation(t *testing.T
 			t.Fatal(err)
 		}
 		part := driveDownloadPart{index: 0, offset: 0, length: 300}
-		err = fetchRangeInto(context.Background(), srv.URL, nil, f, part, 0)
+		err = fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 0)
 		if err == nil {
 			t.Fatal("Content-Range 格式异常应返回错误")
 		}
@@ -806,7 +806,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_AuthRefreshDuringParts(t *te
 		// 探测完成前不轮换：用探测本身消耗第 0 代，随后轮换
 		tokenGen.Store(1)
 	}()
-	if err := driveTransferDownload(context.Background(), fetch, srv.URL, initial, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), fetch, srv.URL, initial, dest, opts); err != nil {
 		t.Fatalf("凭证刷新续传失败: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -861,7 +861,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_ResumeSkipsCompletedParts(t 
 	opts := smallPartOpts(partSize, 1) // 串行便于断言
 	opts.knownSize = 1000
 	opts.nodeID = resumeNodeID
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("续传失败: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -897,7 +897,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_NoResume(t *testing.T) {
 	}
 
 	opts := driveDownloadOptions{partSize: 300, parallel: 2, resume: false, knownSize: 1000}
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("no-resume 下载失败: %v", err)
 	}
 	verifyFile(t, dest, content) // 内容正确说明确实重下而非采信陈旧 checkpoint
@@ -934,7 +934,7 @@ func TestCrossPlatformCoverageDownloadOnePart_RetryOnTransientError(t *testing.T
 		t.Fatal(err)
 	}
 	creds := &driveCredentialState{url: srv.URL}
-	if err := downloadOnePart(context.Background(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 600}, 0); err != nil {
+	if err := downloadOnePart(legacyTestContext(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 600}, 0); err != nil {
 		t.Fatalf("瞬时错误重试后应成功: %v", err)
 	}
 	if hits.Load() != 3 {
@@ -957,7 +957,7 @@ func TestCrossPlatformCoverageDownloadOnePart_ExhaustsRetries(t *testing.T) {
 	}
 	defer f.Close()
 	creds := &driveCredentialState{url: srv.URL}
-	err = downloadOnePart(context.Background(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 10}, 0)
+	err = downloadOnePart(legacyTestContext(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 10}, 0)
 	if err == nil {
 		t.Fatal("超过重试上限应失败")
 	}
@@ -980,7 +980,7 @@ func TestCrossPlatformCoverageDriveUploadPut_Success(t *testing.T) {
 	defer SetHTTPPutFile(nil)
 
 	cred := `{"result":{"uploadType":"httpToCenterWithToken","resourceUrl":"https://c.example.com/attachment/token/upload/single?file_size=5&spaceId=s1&upload_key=k1","uploadId":"k1","headers":{"dentry-token":"tk"}}}`
-	uploadID, err := driveUploadPut(context.Background(), cred, nil, "/tmp/f.bin", 5)
+	uploadID, err := driveUploadPut(legacyTestContext(), cred, nil, "/tmp/f.bin", 5)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1012,7 +1012,7 @@ func TestCrossPlatformCoverageDriveUploadPut_AuthRetryWithNewCredential(t *testi
 	cred2 := `{"result":{"uploadType":"httpToCenterWithToken","resourceUrl":"https://c.example.com/u?upload_key=k2","uploadId":"k2","headers":{"dentry-token":"tk2"}}}`
 	refetch := func(ctx context.Context) (string, error) { return cred2, nil }
 
-	uploadID, err := driveUploadPut(context.Background(), cred1, refetch, "/tmp/f.bin", 5)
+	uploadID, err := driveUploadPut(legacyTestContext(), cred1, refetch, "/tmp/f.bin", 5)
 	if err != nil {
 		t.Fatalf("401 重试后应成功: %v", err)
 	}
@@ -1032,7 +1032,7 @@ func TestCrossPlatformCoverageDriveUploadPut_AuthRetryStillFails(t *testing.T) {
 
 	cred := `{"result":{"resourceUrl":"https://c.example.com/u","uploadId":"k1"}}`
 	refetch := func(ctx context.Context) (string, error) { return cred, nil }
-	if _, err := driveUploadPut(context.Background(), cred, refetch, "/tmp/f.bin", 5); err == nil {
+	if _, err := driveUploadPut(legacyTestContext(), cred, refetch, "/tmp/f.bin", 5); err == nil {
 		t.Fatal("重试仍失败应返回错误")
 	}
 }
@@ -1044,7 +1044,7 @@ func TestCrossPlatformCoverageDriveUploadPut_SizeLimitHint(t *testing.T) {
 	defer SetHTTPPutFile(nil)
 
 	cred := `{"result":{"uploadType":"httpToCenterWithToken","resourceUrl":"https://c.example.com/u","uploadId":"k1","headers":{"dentry-token":"tk"}}}`
-	_, err := driveUploadPut(context.Background(), cred, nil, "/tmp/f.bin", 5)
+	_, err := driveUploadPut(legacyTestContext(), cred, nil, "/tmp/f.bin", 5)
 	if err == nil || !strings.Contains(err.Error(), "提示") {
 		t.Fatalf("超限错误应含可读提示: %v", err)
 	}
@@ -1084,10 +1084,10 @@ func TestCrossPlatformCoverageDriveCredentialStateSingleFlightRefresh(t *testing
 	}
 	_, _, gen0 := cs.current()
 	// 两个并发分片都持第 0 代请求刷新：只应真正 fetch 一次
-	if err := cs.refresh(context.Background(), gen0); err != nil {
+	if err := cs.refresh(legacyTestContext(), gen0); err != nil {
 		t.Fatal(err)
 	}
-	if err := cs.refresh(context.Background(), gen0); err != nil {
+	if err := cs.refresh(legacyTestContext(), gen0); err != nil {
 		t.Fatal(err)
 	}
 	if fetches.Load() != 1 {
@@ -1098,7 +1098,7 @@ func TestCrossPlatformCoverageDriveCredentialStateSingleFlightRefresh(t *testing
 		t.Errorf("刷新后 url=%q gen=%d", url, gen1)
 	}
 	// 持新代再刷新 → 再 fetch 一次
-	if err := cs.refresh(context.Background(), gen1); err != nil {
+	if err := cs.refresh(legacyTestContext(), gen1); err != nil {
 		t.Fatal(err)
 	}
 	if fetches.Load() != 2 {
@@ -1110,7 +1110,7 @@ func TestCrossPlatformCoverageDriveCredentialStateSingleFlightRefresh(t *testing
 func TestCrossPlatformCoverageDriveCredentialStateRefreshNilFetch(t *testing.T) {
 	cs := &driveCredentialState{url: "u0", fetch: nil}
 	_, _, gen := cs.current()
-	err := cs.refresh(context.Background(), gen)
+	err := cs.refresh(legacyTestContext(), gen)
 	if err == nil || !strings.Contains(err.Error(), "无法自动刷新") {
 		t.Errorf("fetch==nil 应报错, got %v", err)
 	}
@@ -1125,7 +1125,7 @@ func TestCrossPlatformCoverageDriveCredentialStateRefreshFetchError(t *testing.T
 		},
 	}
 	_, _, gen := cs.current()
-	err := cs.refresh(context.Background(), gen)
+	err := cs.refresh(legacyTestContext(), gen)
 	if err == nil || !strings.Contains(err.Error(), "network") {
 		t.Errorf("fetch 报错应传播, got %v", err)
 	}
@@ -1195,7 +1195,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_DefaultOpts(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "default.bin")
 	// knownSize < 2*defaultPartSize → 整流; partSize=0, parallel=0 用默认值
 	opts := driveDownloadOptions{knownSize: 100}
-	if err := driveTransferDownload(context.Background(), nil, "https://x.example.com/f", nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, "https://x.example.com/f", nil, dest, opts); err != nil {
 		t.Fatalf("默认 opts 应正常: %v", err)
 	}
 }
@@ -1204,7 +1204,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_DefaultOpts(t *testing.T) {
 func TestCrossPlatformCoverageDriveTransferDownload_ProbeError(t *testing.T) {
 	// 使用无效 URL 触发 probeRangeSupport 错误
 	opts := driveDownloadOptions{partSize: 10, parallel: 2, knownSize: 100}
-	err := driveTransferDownload(context.Background(), nil, "://invalid-url", nil, filepath.Join(t.TempDir(), "x"), opts)
+	err := driveTransferDownload(legacyTestContext(), nil, "://invalid-url", nil, filepath.Join(t.TempDir(), "x"), opts)
 	if err == nil {
 		t.Fatal("无效 URL 的 probe 应失败")
 	}
@@ -1229,7 +1229,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_ProbeTotalBelowThreshold(t *
 
 	dest := filepath.Join(t.TempDir(), "small-probe.bin")
 	opts := driveDownloadOptions{partSize: 10, parallel: 2, knownSize: 100}
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("totalSize < threshold 应回退整流: %v", err)
 	}
 	if called.Load() == 0 {
@@ -1247,7 +1247,7 @@ func TestCrossPlatformCoverageDownloadSingleWithAuthRetry_NilFetch(t *testing.T)
 	})
 	defer SetHTTPGetFile(nil)
 	// fetch==nil → 不重试，直接返回原始错误
-	err := downloadSingleWithAuthRetry(context.Background(), nil, "https://old.example.com/f", nil, filepath.Join(t.TempDir(), "x"), false)
+	err := downloadSingleWithAuthRetry(legacyTestContext(), nil, "https://old.example.com/f", nil, filepath.Join(t.TempDir(), "x"), false)
 	if err == nil || !isAuthStatusError(err) {
 		t.Fatalf("fetch==nil 应直接返回鉴权错误: %v", err)
 	}
@@ -1264,7 +1264,7 @@ func TestCrossPlatformCoverageDownloadSingleWithAuthRetry_FetchError(t *testing.
 	fetch := func(ctx context.Context) (string, map[string]string, int, error) {
 		return "", nil, 0, fmt.Errorf("fetch failed")
 	}
-	err := downloadSingleWithAuthRetry(context.Background(), fetch, "https://old.example.com/f", nil, filepath.Join(t.TempDir(), "x"), false)
+	err := downloadSingleWithAuthRetry(legacyTestContext(), fetch, "https://old.example.com/f", nil, filepath.Join(t.TempDir(), "x"), false)
 	if err == nil || !isAuthStatusError(err) {
 		t.Fatalf("fetch 报错应返回原始鉴权错误: %v", err)
 	}
@@ -1290,7 +1290,7 @@ func TestCrossPlatformCoverageProbeRangeSupport_AuthRefreshFail(t *testing.T) {
 			return "", nil, 0, fmt.Errorf("refresh-fail")
 		},
 	}
-	_, _, err := probeRangeSupport(context.Background(), creds)
+	_, _, err := probeRangeSupport(legacyTestContext(), creds)
 	if err == nil || !strings.Contains(err.Error(), "重新获取下载凭证失败") {
 		t.Fatalf("401+refresh 失败应报凭证错误: %v", err)
 	}
@@ -1304,7 +1304,7 @@ func TestCrossPlatformCoverageProbeRangeSupport_NonRetryableError(t *testing.T) 
 	defer srv.Close()
 
 	creds := &driveCredentialState{url: srv.URL}
-	_, _, err := probeRangeSupport(context.Background(), creds)
+	_, _, err := probeRangeSupport(legacyTestContext(), creds)
 	if err == nil {
 		t.Fatal("404 应返回错误")
 	}
@@ -1328,7 +1328,7 @@ func TestCrossPlatformCoverageProbeRangeSupport_AuthExhausted(t *testing.T) {
 		url:   srv.URL,
 		fetch: func(ctx context.Context) (string, map[string]string, int, error) { return srv.URL, nil, 0, nil },
 	}
-	_, _, err := probeRangeSupport(context.Background(), creds)
+	_, _, err := probeRangeSupport(legacyTestContext(), creds)
 	if err == nil {
 		t.Fatal("持续 403 应报错")
 	}
@@ -1342,7 +1342,7 @@ func TestCrossPlatformCoverageProbeRangeSupport_AuthExhausted(t *testing.T) {
 
 func TestCrossPlatformCoverageProbeRangeSupport_InvalidURL(t *testing.T) {
 	creds := &driveCredentialState{url: "://bad"}
-	_, _, err := probeRangeSupport(context.Background(), creds)
+	_, _, err := probeRangeSupport(legacyTestContext(), creds)
 	if err == nil {
 		t.Fatal("无效 URL 应报错")
 	}
@@ -1354,7 +1354,7 @@ func TestCrossPlatformCoverageProbeRangeSupport_NetworkError(t *testing.T) {
 	srv.Close()
 
 	creds := &driveCredentialState{url: srv.URL}
-	_, _, err := probeRangeSupport(context.Background(), creds)
+	_, _, err := probeRangeSupport(legacyTestContext(), creds)
 	if err == nil {
 		t.Fatal("网络错误应传播")
 	}
@@ -1370,7 +1370,7 @@ func TestCrossPlatformCoverageProbeRangeSupport_ContentRangeParseError(t *testin
 	defer srv.Close()
 
 	creds := &driveCredentialState{url: srv.URL}
-	total, resp, err := probeRangeSupport(context.Background(), creds)
+	total, resp, err := probeRangeSupport(legacyTestContext(), creds)
 	if err != nil {
 		t.Fatalf("Content-Range 异常不应报 error: %v", err)
 	}
@@ -1444,7 +1444,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_LockCreateError(t *testing.T) 
 	// destPath 指向不存在的目录 → 锁文件创建失败
 	dest := "/no-such-dir/sub/out.bin"
 	opts := driveDownloadOptions{partSize: 10, parallel: 1, resume: false}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "锁文件") {
 		t.Fatalf("锁创建失败应报错: %v", err)
 	}
@@ -1461,7 +1461,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_OpenFileError(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(partPath, 0o644) })
 	// resume=true：不触发 --no-resume 清理分支，直接在 OpenFile 撞只读占用
 	opts := driveDownloadOptions{partSize: 10, parallel: 1, resume: true}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "分片临时文件失败") {
 		t.Fatalf("OpenFile 失败应报错: %v", err)
 	}
@@ -1483,7 +1483,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_ContextCancelDuringDispatch(t 
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 
 	creds := &driveCredentialState{url: srv.URL}
@@ -1516,7 +1516,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_LogfBranches(t *testing.T) {
 			logs = append(logs, fmt.Sprintf(format, args...))
 		},
 	}
-	if err := downloadRangedParts(context.Background(), creds, dest, 100, opts); err != nil {
+	if err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts); err != nil {
 		t.Fatalf("logf 测试下载失败: %v", err)
 	}
 	if len(logs) == 0 {
@@ -1567,7 +1567,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_ResumeLogf(t *testing.T) {
 			logs = append(logs, fmt.Sprintf(format, args...))
 		},
 	}
-	if err := downloadRangedParts(context.Background(), creds, dest, 100, opts); err != nil {
+	if err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts); err != nil {
 		t.Fatalf("续传 logf 失败: %v", err)
 	}
 	// 应包含"断点续传"字样
@@ -1603,7 +1603,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_CheckpointPartFileMissing(t *t
 
 	creds := &driveCredentialState{url: srv.URL}
 	opts := driveDownloadOptions{partSize: 30, parallel: 2, resume: true, knownSize: 100}
-	if err := downloadRangedParts(context.Background(), creds, dest, 100, opts); err != nil {
+	if err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts); err != nil {
 		t.Fatalf("checkpoint 无分片文件应从头下载: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -1634,7 +1634,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_CheckpointPartFileSizeMismatch
 
 	creds := &driveCredentialState{url: srv.URL}
 	opts := driveDownloadOptions{partSize: 30, parallel: 2, resume: true, knownSize: 100}
-	if err := downloadRangedParts(context.Background(), creds, dest, 100, opts); err != nil {
+	if err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts); err != nil {
 		t.Fatalf("分片大小不符应从头下载: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -1653,7 +1653,7 @@ func TestCrossPlatformCoverageDownloadOnePart_ContextCanceled(t *testing.T) {
 	f, _ := os.Create(filepath.Join(t.TempDir(), "ctx-cancel.tmp"))
 	defer f.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel() // 立即取消
 
 	creds := &driveCredentialState{url: srv.URL}
@@ -1681,7 +1681,7 @@ func TestCrossPlatformCoverageDownloadOnePart_AuthRefreshFail(t *testing.T) {
 			return "", nil, 0, fmt.Errorf("refresh-fail")
 		},
 	}
-	err := downloadOnePart(context.Background(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 10}, 0)
+	err := downloadOnePart(legacyTestContext(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 10}, 0)
 	if err == nil || !strings.Contains(err.Error(), "重新获取下载凭证失败") {
 		t.Fatalf("auth refresh 失败应报凭证错误: %v", err)
 	}
@@ -1694,7 +1694,7 @@ func TestCrossPlatformCoverageDownloadOnePart_AuthRefreshFail(t *testing.T) {
 func TestCrossPlatformCoverageFetchRangeInto_InvalidURL(t *testing.T) {
 	f, _ := os.Create(filepath.Join(t.TempDir(), "inv.tmp"))
 	defer f.Close()
-	err := fetchRangeInto(context.Background(), "://bad", nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
+	err := fetchRangeInto(legacyTestContext(), "://bad", nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
 	if err == nil {
 		t.Fatal("无效 URL 应报错")
 	}
@@ -1706,7 +1706,7 @@ func TestCrossPlatformCoverageFetchRangeInto_NetworkError(t *testing.T) {
 
 	f, _ := os.Create(filepath.Join(t.TempDir(), "net.tmp"))
 	defer f.Close()
-	err := fetchRangeInto(context.Background(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
+	err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
 	if err == nil {
 		t.Fatal("网络错误应传播")
 	}
@@ -1726,7 +1726,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ShortRead(t *testing.T) {
 	if err := f.Truncate(100); err != nil {
 		t.Fatal(err)
 	}
-	err := fetchRangeInto(context.Background(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
+	err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
 	if err == nil || !strings.Contains(err.Error(), "分片长度不符") {
 		t.Fatalf("短读应报错: %v", err)
 	}
@@ -1749,7 +1749,7 @@ func TestCrossPlatformCoverageFetchRangeInto_CopyError(t *testing.T) {
 	if err := f.Truncate(100); err != nil {
 		t.Fatal(err)
 	}
-	err := fetchRangeInto(context.Background(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 100}, 0)
+	err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 100}, 0)
 	// 应有 error（io.Copy 失败或短读）
 	if err == nil {
 		t.Fatal("连接中断应报错")
@@ -1908,7 +1908,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_ProbeTotalBelowThreshold_Wit
 	dest := filepath.Join(t.TempDir(), "nil-fetch-threshold.bin")
 	opts := driveDownloadOptions{partSize: 10, parallel: 2, knownSize: 100}
 	// fetch=nil: 当 totalSize<threshold 整流时，401/403 不会再重取凭证
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("fetch==nil totalSize<threshold 应正常整流: %v", err)
 	}
 }
@@ -1933,7 +1933,7 @@ func TestCrossPlatformCoverageFetchRangeInto_HeadersPassThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	headers := map[string]string{"dentry-token": "tk123", "x-custom": "val"}
-	err := fetchRangeInto(context.Background(), srv.URL, headers, f, driveDownloadPart{offset: 0, length: 50}, 0)
+	err := fetchRangeInto(legacyTestContext(), srv.URL, headers, f, driveDownloadPart{offset: 0, length: 50}, 0)
 	if err != nil {
 		t.Fatalf("headers 透传测试失败: %v", err)
 	}
@@ -1988,7 +1988,7 @@ func TestCrossPlatformCoverageDownloadOnePart_AuthRefreshSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := downloadOnePart(context.Background(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 50}, 0)
+	err := downloadOnePart(legacyTestContext(), creds, f, driveDownloadPart{index: 0, offset: 0, length: 50}, 0)
 	if err != nil {
 		t.Fatalf("auth refresh 成功后应下载成功: %v", err)
 	}
@@ -2011,7 +2011,7 @@ func TestCrossPlatformCoverageDownloadOnePart_ContextCancelDuringBackoff(t *test
 	f, _ := os.Create(filepath.Join(t.TempDir(), "backoff-cancel.tmp"))
 	defer f.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 
 	creds := &driveCredentialState{url: srv.URL}
@@ -2061,7 +2061,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_WorkersCapToRemaining(t *testi
 
 	creds := &driveCredentialState{url: srv.URL}
 	opts := driveDownloadOptions{partSize: 30, parallel: 4, resume: true, knownSize: 100}
-	if err := downloadRangedParts(context.Background(), creds, dest, 100, opts); err != nil {
+	if err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts); err != nil {
 		t.Fatalf("workers cap 测试失败: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -2092,7 +2092,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_AllCompleted(t *testing.T) {
 
 	creds := &driveCredentialState{url: srv.URL}
 	opts := driveDownloadOptions{partSize: 30, parallel: 4, resume: true, knownSize: 100}
-	if err := downloadRangedParts(context.Background(), creds, dest, 100, opts); err != nil {
+	if err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts); err != nil {
 		t.Fatalf("全部完成应直接成功: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -2125,7 +2125,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_ProbeTotalBelowThreshold_Fet
 
 	dest := filepath.Join(t.TempDir(), "threshold-fetch.bin")
 	opts := driveDownloadOptions{partSize: 10, parallel: 2, knownSize: 100}
-	if err := driveTransferDownload(context.Background(), fetch, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), fetch, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("totalSize<threshold + 401 重取应成功: %v", err)
 	}
 	if fetchCalls.Load() == 0 {
@@ -2150,7 +2150,7 @@ func TestCrossPlatformCoverageDriveTransferDownload_ProbeTotalBelowThreshold_Fet
 	dest := filepath.Join(t.TempDir(), "nil-fetch-auth.bin")
 	opts := driveDownloadOptions{partSize: 10, parallel: 2, knownSize: 100}
 	// fetch=nil → 401 时内部 lambda 中 fetch==nil 返回 "无法自动刷新" → downloadSingleWithAuthRetry 返回原始错误
-	err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts)
+	err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts)
 	if err == nil || !isAuthStatusError(err) {
 		t.Fatalf("fetch==nil + 401 应返回鉴权错误: %v", err)
 	}
@@ -2196,7 +2196,7 @@ func TestCrossPlatformCoverageDriveTransferTruncateFailure(t *testing.T) {
 	creds := &driveCredentialState{url: srv.URL}
 	dest := filepath.Join(t.TempDir(), "truncate-fail.bin")
 	opts := driveDownloadOptions{partSize: 30, parallel: 2, resume: false, knownSize: 100}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "预分配分片临时文件失败") {
 		t.Fatalf("Truncate 失败应报错: %v", err)
 	}
@@ -2214,7 +2214,7 @@ func TestCrossPlatformCoverageDriveTransferSyncFailure(t *testing.T) {
 	creds := &driveCredentialState{url: srv.URL}
 	dest := filepath.Join(t.TempDir(), "sync-fail.bin")
 	opts := driveDownloadOptions{partSize: 30, parallel: 2, resume: false, knownSize: 100}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "injected sync failure") {
 		t.Fatalf("Sync 失败应传播: %v", err)
 	}
@@ -2232,7 +2232,7 @@ func TestCrossPlatformCoverageDriveTransferStatFailure(t *testing.T) {
 	creds := &driveCredentialState{url: srv.URL}
 	dest := filepath.Join(t.TempDir(), "stat-fail.bin")
 	opts := driveDownloadOptions{partSize: 30, parallel: 2, resume: false, knownSize: 100}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "injected stat failure") {
 		t.Fatalf("Stat 失败应传播: %v", err)
 	}
@@ -2264,7 +2264,7 @@ func TestCrossPlatformCoverageDriveTransferSizeMismatch(t *testing.T) {
 	creds := &driveCredentialState{url: srv.URL}
 	dest := filepath.Join(t.TempDir(), "size-mismatch.bin")
 	opts := driveDownloadOptions{partSize: 30, parallel: 2, resume: false, knownSize: 100}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "下载完成但文件长度不符") {
 		t.Fatalf("文件大小不符应报错: %v", err)
 	}
@@ -2288,7 +2288,7 @@ func TestCrossPlatformCoverageDriveTransferFinalRenameFailure(t *testing.T) {
 	creds := &driveCredentialState{url: srv.URL}
 	dest := filepath.Join(t.TempDir(), "rename-fail.bin")
 	opts := driveDownloadOptions{partSize: 30, parallel: 2, resume: false, knownSize: 100, overwrite: true}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "重命名下载文件失败") {
 		t.Fatalf("最终 rename 失败应报错: %v", err)
 	}
@@ -2313,7 +2313,7 @@ func TestCrossPlatformCoverageDriveTransferCheckpointSaveFailure(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "cp-save-fail.bin")
 	// resume=true 才会在分片完成后调用 cp.save
 	opts := driveDownloadOptions{partSize: 30, parallel: 1, resume: true, knownSize: 100}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil || !strings.Contains(err.Error(), "写入下载断点信息失败") {
 		t.Fatalf("checkpoint save 失败应报错: %v", err)
 	}
@@ -2334,7 +2334,7 @@ func TestCrossPlatformCoverageDriveTransferProbeAuthExhausted(t *testing.T) {
 			return srv.URL, nil, 0, nil
 		},
 	}
-	_, _, err := probeRangeSupport(context.Background(), creds)
+	_, _, err := probeRangeSupport(legacyTestContext(), creds)
 	if err == nil || !strings.Contains(err.Error(), "下载凭证刷新后仍鉴权失败") {
 		t.Fatalf("连续 401 应报凭证刷新后失败: %v", err)
 	}
@@ -2364,7 +2364,7 @@ func TestCrossPlatformCoverageDriveTransferDownloadOnePartBackoffCtxDone(t *test
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	// 第一次失败后，在退避 sleep 中取消
 	go func() {
 		for hits.Load() < 1 {
@@ -2406,7 +2406,7 @@ func TestCrossPlatformCoverageDriveTransferFetchRangeIntoCopyError(t *testing.T)
 		t.Fatal(err)
 	}
 
-	err := fetchRangeInto(context.Background(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
+	err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, driveDownloadPart{offset: 0, length: 10}, 0)
 	// 应产生 io.Copy 错误或短读错误
 	if err == nil {
 		t.Fatal("中断的 body 应产生错误")
@@ -2440,7 +2440,7 @@ func TestCrossPlatformCoverageDriveTransferWorkerCtxAlreadyCancelled(t *testing.
 	dest := filepath.Join(t.TempDir(), "worker-ctx.bin")
 	// 大量分片，多 worker：确保某个 worker 失败后其他 worker 在取 part 时触发 runCtx.Err()
 	opts := driveDownloadOptions{partSize: 5, parallel: 4, resume: false, knownSize: 100}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil {
 		t.Fatal("分片失败应报错")
 	}
@@ -2470,7 +2470,7 @@ func TestCrossPlatformCoverageDriveTransferDownloadOnePartSelectCtxDone(t *testi
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 
 	creds := &driveCredentialState{url: srv.URL}
@@ -2545,7 +2545,7 @@ func TestCrossPlatformCoverageDriveTransferWorkerRunCtxAlreadyCancelled(t *testi
 	dest := filepath.Join(t.TempDir(), "worker-runctx.bin")
 	// 10 分片 * 10 bytes = 100 bytes；parallel=2
 	opts := driveDownloadOptions{partSize: 10, parallel: 2, resume: false, knownSize: 100}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil {
 		t.Fatal("worker 失败应报错")
 	}
@@ -2922,7 +2922,7 @@ func TestCrossPlatformCoverageDriveTransferWorkerCtxCancelBeforeProcess(t *testi
 	creds := &driveCredentialState{url: "http://127.0.0.1:1/fake"}
 	dest := filepath.Join(t.TempDir(), "worker-context-guard.bin")
 	opts := driveDownloadOptions{partSize: 1, parallel: 1, resume: false, knownSize: 1}
-	if err := downloadRangedParts(context.Background(), creds, dest, 1, opts); err != nil {
+	if err := downloadRangedParts(legacyTestContext(), creds, dest, 1, opts); err != nil {
 		t.Fatalf("downloadRangedParts context guard: %v", err)
 	}
 	if checks.Load() != 1 {
@@ -2947,7 +2947,7 @@ func TestCrossPlatformCoverageRefreshVersionMatch(t *testing.T) {
 		},
 	}
 	_, _, gen := cs.current()
-	if err := cs.refresh(context.Background(), gen); err != nil {
+	if err := cs.refresh(legacyTestContext(), gen); err != nil {
 		t.Fatalf("版本一致应成功: %v", err)
 	}
 	url, _, _ := cs.current()
@@ -2966,7 +2966,7 @@ func TestCrossPlatformCoverageRefreshVersionMismatch(t *testing.T) {
 		},
 	}
 	_, _, gen := cs.current()
-	err := cs.refresh(context.Background(), gen)
+	err := cs.refresh(legacyTestContext(), gen)
 	if err == nil {
 		t.Fatal("版本变更应返回错误")
 	}
@@ -2993,7 +2993,7 @@ func TestCrossPlatformCoverageRefreshVersionZeroInitial(t *testing.T) {
 		},
 	}
 	_, _, gen := cs.current()
-	err := cs.refresh(context.Background(), gen)
+	err := cs.refresh(legacyTestContext(), gen)
 	if !errors.Is(err, errCredentialRefreshVersionUnknown) {
 		t.Fatalf("initialVersion=0 应返回 errCredentialRefreshVersionUnknown, got: %v", err)
 	}
@@ -3014,7 +3014,7 @@ func TestCrossPlatformCoverageRefreshVersionZeroReturned(t *testing.T) {
 		},
 	}
 	_, _, gen := cs.current()
-	err := cs.refresh(context.Background(), gen)
+	err := cs.refresh(legacyTestContext(), gen)
 	if !errors.Is(err, errCredentialRefreshVersionUnknown) {
 		t.Fatalf("version=0 应返回 errCredentialRefreshVersionUnknown, got: %v", err)
 	}
@@ -3051,7 +3051,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_VersionMismatchAbort(t *testin
 	}
 	dest := filepath.Join(t.TempDir(), "version-abort.bin")
 	opts := driveDownloadOptions{partSize: 50, parallel: 1, resume: false}
-	err := downloadRangedParts(context.Background(), creds, dest, 100, opts)
+	err := downloadRangedParts(legacyTestContext(), creds, dest, 100, opts)
 	if err == nil {
 		t.Fatal("版本变更应导致下载失败")
 	}
@@ -3085,7 +3085,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeTotalMatch(t *testing.T
 		t.Fatal(err)
 	}
 	part := driveDownloadPart{index: 0, offset: 0, length: 50}
-	if err := fetchRangeInto(context.Background(), srv.URL, nil, f, part, 200); err != nil {
+	if err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 200); err != nil {
 		t.Fatalf("total 一致不应报错: %v", err)
 	}
 }
@@ -3112,7 +3112,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeTotalMismatch(t *testin
 		t.Fatal(err)
 	}
 	part := driveDownloadPart{index: 0, offset: 0, length: 50}
-	err = fetchRangeInto(context.Background(), srv.URL, nil, f, part, 200)
+	err = fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 200)
 	if err == nil {
 		t.Fatal("total 不匹配应返回错误")
 	}
@@ -3146,7 +3146,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeTotalSkipWhenZeroExpect
 	}
 	part := driveDownloadPart{index: 0, offset: 0, length: 50}
 	// expectedTotal=0 → 不校验 total
-	if err := fetchRangeInto(context.Background(), srv.URL, nil, f, part, 0); err != nil {
+	if err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 0); err != nil {
 		t.Fatalf("expectedTotal=0 应跳过 total 校验: %v", err)
 	}
 }
@@ -3174,7 +3174,7 @@ func TestCrossPlatformCoverageFetchRangeInto_ContentRangeTotalUnknown(t *testing
 	}
 	part := driveDownloadPart{index: 0, offset: 0, length: 50}
 	// crTotal=-1 (不 > 0) → 跳过 total 校验
-	if err := fetchRangeInto(context.Background(), srv.URL, nil, f, part, 200); err != nil {
+	if err := fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 200); err != nil {
 		t.Fatalf("total=* 应跳过校验: %v", err)
 	}
 }
@@ -3203,7 +3203,7 @@ func TestCrossPlatformCoverageFetchRangeIntoMissingContentRange(t *testing.T) {
 	}
 
 	part := driveDownloadPart{index: 0, offset: 0, length: 512}
-	err = fetchRangeInto(context.Background(), srv.URL, nil, f, part, 1024)
+	err = fetchRangeInto(legacyTestContext(), srv.URL, nil, f, part, 1024)
 	if err == nil {
 		t.Fatal("应当返回错误：分片响应缺少 Content-Range")
 	}
@@ -3288,7 +3288,7 @@ func TestCrossPlatformCoverageRefreshVersionBothZero(t *testing.T) {
 		},
 	}
 	_, _, gen := cs.current()
-	err := cs.refresh(context.Background(), gen)
+	err := cs.refresh(legacyTestContext(), gen)
 	if !errors.Is(err, errCredentialRefreshVersionUnknown) {
 		t.Fatalf("双方 version=0 应返回 sentinel error, got: %v", err)
 	}
@@ -3337,7 +3337,7 @@ func TestCrossPlatformCoverageDownloadRangedParts_VersionUnknownCleansCheckpoint
 	opts := driveDownloadOptions{partSize: 30, parallel: 1, resume: true, knownSize: 100}
 	// initialVersion 来自 opts.version（默认 0）
 
-	err := driveTransferDownload(context.Background(), fetch, srv.URL, nil, dest, opts)
+	err := driveTransferDownload(legacyTestContext(), fetch, srv.URL, nil, dest, opts)
 	if err == nil {
 		t.Fatal("version=0 刷新应导致下载失败")
 	}
@@ -3379,7 +3379,7 @@ func TestCrossPlatformCoverageProbeRangeSupport_VersionUnknownNonFatal(t *testin
 			return srv.URL, nil, 0, nil // 仍然未知
 		},
 	}
-	total, resp, err := probeRangeSupport(context.Background(), creds)
+	total, resp, err := probeRangeSupport(legacyTestContext(), creds)
 	if err != nil {
 		t.Fatalf("探测阶段 version=0 不应报错: %v", err)
 	}

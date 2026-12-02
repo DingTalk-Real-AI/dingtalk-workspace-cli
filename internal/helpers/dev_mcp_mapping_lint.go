@@ -347,7 +347,7 @@ func devMCPPublishPreflight(runner executor.Runner, cmd *cobra.Command, locator 
 		"mcpId":  locator["mcpId"],
 		"toolId": locator["toolId"],
 	})
-	res, err := runner.Run(cmd.Context(), inv)
+	res, err := runner.Run(CommandContext(cmd), inv)
 	if err != nil {
 		return fmt.Errorf("发布前读回工具详情失败（mcp_tool_get）：%w", err)
 	}
@@ -376,7 +376,7 @@ func devMCPPublishPreflight(runner executor.Runner, cmd *cobra.Command, locator 
 func runDevMCPURLGet(runner executor.Runner, cmd *cobra.Command, params map[string]any) error {
 	inv := executor.NewHelperInvocation(cobracmd.LegacyCommandPath(cmd), devMCPProduct, devMCPServerURLGetTool, params)
 	inv.DryRun = commandDryRun(cmd)
-	res, err := runner.Run(cmd.Context(), inv)
+	res, err := runner.Run(CommandContext(cmd), inv)
 	if err != nil {
 		return err
 	}

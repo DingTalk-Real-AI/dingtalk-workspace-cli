@@ -1,5 +1,7 @@
 package helpers
 
+import "context"
+
 import (
 	"encoding/json"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 // applyGlobalFilter applies the global --jq / --fields output filters to data
@@ -16,15 +19,19 @@ import (
 // internal/output (the same ones used by `dws api`); the helper Formatter used
 // by product commands previously ignored these flags, making them no-ops.
 func (f *Formatter) applyGlobalFilter(data any) (handled bool, err error) {
-	if deps == nil || deps.Caller == nil {
+	caller := f.caller
+	if caller == nil {
+		caller = GetCaller()
+	}
+	if caller == nil {
 		return false, nil
 	}
-	jq := strings.TrimSpace(deps.Caller.JQ())
-	fields := strings.TrimSpace(deps.Caller.Fields())
+	jq := strings.TrimSpace(caller.JQ())
+	fields := strings.TrimSpace(caller.Fields())
 	if jq == "" && fields == "" {
 		return false, nil
 	}
-	format := output.Format(strings.TrimSpace(deps.Caller.Format()))
+	format := output.Format(strings.TrimSpace(caller.Format()))
 	if format == "" {
 		format = output.FormatJSON
 	}
@@ -33,8 +40,9 @@ func (f *Formatter) applyGlobalFilter(data any) (handled bool, err error) {
 
 // Formatter provides output formatting compatible with the old Wukong CLI.
 type Formatter struct {
-	w    io.Writer
-	errW io.Writer
+	caller edition.ToolCaller
+	w      io.Writer
+	errW   io.Writer
 }
 
 func NewFormatter() *Formatter {
@@ -182,12 +190,12 @@ func (f *Formatter) PrintDim(msg string)      { fmt.Fprintf(f.w, "  %s\n", msg) 
 // printJSONSafeInfo keeps command progress out of stdout when the caller
 // requested JSON. A successful JSON command must leave stdout parseable; its
 // human-readable progress belongs on stderr instead.
-func printJSONSafeInfo(msg string) {
-	if deps != nil && deps.Caller != nil && strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
-		deps.Out.PrintProgress("[INFO] " + msg)
+func printJSONSafeInfo(ctx context.Context, msg string) {
+	if Caller(ctx) != nil && strings.EqualFold(strings.TrimSpace(Caller(ctx).Format()), "json") {
+		OutContext(ctx).PrintProgress("[INFO] " + msg)
 		return
 	}
-	deps.Out.PrintInfo(msg)
+	OutContext(ctx).PrintInfo(msg)
 }
 
 func (f *Formatter) PrintKeyValue(key, value string) {

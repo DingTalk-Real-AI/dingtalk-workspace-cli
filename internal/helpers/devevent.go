@@ -825,7 +825,7 @@ func devEventCallWithPayloadFile(runner executor.Runner) func(*cobra.Command, st
 func runDevEventTool(runner executor.Runner, cmd *cobra.Command, tool string, params map[string]any) error {
 	invocation := executor.NewHelperInvocation(cobracmd.LegacyCommandPath(cmd), devEventProduct, tool, params)
 	invocation.DryRun = commandDryRun(cmd)
-	result, err := runner.Run(cmd.Context(), invocation)
+	result, err := runner.Run(CommandContext(cmd), invocation)
 	if err != nil {
 		return devEventRunnerError(err)
 	}

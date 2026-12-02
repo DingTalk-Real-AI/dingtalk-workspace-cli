@@ -168,11 +168,11 @@ func validateAicardTemplate(data []byte, reports ...*map[string]any) (string, er
 
 func aicardTemplateInvoke(cmd *cobra.Command, service, tool string, args map[string]any) (map[string]any, publishedmcp.ValidatedInvocationResult, error) {
 	var empty publishedmcp.ValidatedInvocationResult
-	caller, ok := GetCaller().(AicardTemplateCaller)
+	caller, ok := Caller(CommandContext(cmd)).(AicardTemplateCaller)
 	if !ok {
 		return nil, empty, apperrors.NewInternal("The DWS published-template caller is unavailable; install a compatible AICard module")
 	}
-	invocation, err := caller.InvokeAicardTemplate(cmd.Context(), service, tool, args)
+	invocation, err := caller.InvokeAicardTemplate(CommandContext(cmd), service, tool, args)
 	if err != nil {
 		var classified *apperrors.Error
 		if errors.As(err, &classified) {
@@ -260,7 +260,7 @@ func runAicardTemplateWrite(cmd *cobra.Command, tool, id string) error {
 		result["templateId"] = id
 	}
 	if commandDryRun(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(result, output.WithDryRun()))
+		return output.StoreResult(CommandContext(cmd), output.Success(result, output.WithDryRun()))
 	}
 	args := map[string]any{"file": wire}
 	if id != "" {
@@ -277,7 +277,7 @@ func runAicardTemplateWrite(cmd *cobra.Command, tool, id string) error {
 	}
 	result["executed"], result["templateId"], result["version"] = true, returnedID, version
 	aicardTemplateEvidence(result, service, invocation)
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 
 func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
@@ -307,7 +307,7 @@ func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
 	result := map[string]any{"executed": false, "templateId": id, "requestedVersion": version,
 		"versionConfirmed": false, "filePath": path, "versionWarning": aicardTemplateVersionWarning}
 	if commandDryRun(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(result, output.WithDryRun()))
+		return output.StoreResult(CommandContext(cmd), output.Success(result, output.WithDryRun()))
 	}
 	payload, invocation, err := aicardTemplateInvoke(cmd, service, "get_aicard_template", map[string]any{"templateId": id, "version": version})
 	if err != nil {
@@ -332,7 +332,7 @@ func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
 	result["executed"], result["templateDigest"], result["digestAlgorithm"] = true, digest, aicardTemplateDigestAlgorithm
 	result["preflight"] = preflight
 	aicardTemplateEvidence(result, service, invocation)
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 
 func writeAicardTemplateFile(path string, data []byte, commandOutput string) (err error) {

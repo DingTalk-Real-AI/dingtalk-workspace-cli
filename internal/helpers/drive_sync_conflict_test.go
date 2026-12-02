@@ -113,7 +113,7 @@ func TestCrossPlatformCoverageSyncKeepBoth_escapingRelIsFailed(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 	res := &driveSyncResult{}
-	syncKeepBoth(res, context.Background(), "", &remoteFile{RelPath: "sub/f.txt", FileID: "FID12345678"},
+	syncKeepBoth(res, legacyTestContext(), "", &remoteFile{RelPath: "sub/f.txt", FileID: "FID12345678"},
 		root, "sub/f.txt", map[string]bool{})
 	if res.Summary.Failed != 1 {
 		t.Fatalf("failed = %d, want 1", res.Summary.Failed)
@@ -129,7 +129,7 @@ func TestCrossPlatformCoverageSyncKeepBoth_reserveFailureIsFailed(t *testing.T) 
 	})
 
 	res := &driveSyncResult{}
-	syncKeepBoth(res, context.Background(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
+	syncKeepBoth(res, legacyTestContext(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
 		root, "f.txt", map[string]bool{})
 	if res.Summary.Failed != 1 {
 		t.Fatalf("failed = %d, want 1", res.Summary.Failed)
@@ -145,7 +145,7 @@ func TestCrossPlatformCoverageSyncKeepBoth_linkFailureLeavesOriginal(t *testing.
 	})
 	res := &driveSyncResult{}
 	occupied := map[string]bool{}
-	syncKeepBoth(res, context.Background(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
+	syncKeepBoth(res, legacyTestContext(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
 		root, "f.txt", occupied)
 
 	if res.Summary.Failed != 1 {
@@ -170,7 +170,7 @@ func TestCrossPlatformCoverageSyncKeepBoth_pullFailurePreservesCandidate(t *test
 	swapPullDownloadPath(t, func(context.Context, string, map[string]string, string) error { return errTestDownload })
 
 	res := &driveSyncResult{}
-	syncKeepBoth(res, context.Background(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
+	syncKeepBoth(res, legacyTestContext(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
 		root, "f.txt", map[string]bool{})
 
 	if res.Summary.Failed != 1 {
@@ -201,7 +201,7 @@ func TestCrossPlatformCoverageSyncKeepBoth_pullFailureDoesNotReportRenamed(t *te
 	swapPullDownloadPath(t, func(context.Context, string, map[string]string, string) error { return errTestDownload })
 
 	res := &driveSyncResult{}
-	syncKeepBoth(res, context.Background(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
+	syncKeepBoth(res, legacyTestContext(), "", &remoteFile{RelPath: "f.txt", FileID: "FID12345678"},
 		root, "f.txt", map[string]bool{})
 
 	if res.Summary.Failed != 1 {

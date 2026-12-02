@@ -14,6 +14,7 @@
 package chat
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -33,10 +34,11 @@ type LeafSpec struct {
 }
 
 type Deps struct {
-	GroupRunE            func(*cobra.Command, []string) error
-	CallMCPToolOnServer  func(string, string, map[string]any) error
-	DeclareLeafMetadata  func(*cobra.Command, LeafSpec) *cobra.Command
-	ValidateRequiredFlag func(*cobra.Command, ...string) error
+	CallMCPToolOnServerContext func(context.Context, string, string, map[string]any) error
+	GroupRunE                  func(*cobra.Command, []string) error
+	CallMCPToolOnServer        func(string, string, map[string]any) error
+	DeclareLeafMetadata        func(*cobra.Command, LeafSpec) *cobra.Command
+	ValidateRequiredFlag       func(*cobra.Command, ...string) error
 }
 
 var deps = Deps{
@@ -53,6 +55,9 @@ var deps = Deps{
 }
 
 func SetDeps(next Deps) {
+	if next.CallMCPToolOnServer != nil || next.CallMCPToolOnServerContext != nil {
+		deps.CallMCPToolOnServerContext = next.CallMCPToolOnServerContext
+	}
 	if next.GroupRunE != nil {
 		deps.GroupRunE = next.GroupRunE
 	}
@@ -141,4 +146,11 @@ func commandBoolFlag(cmd *cobra.Command, name string) bool {
 
 func boolPtr(v bool) *bool {
 	return &v
+}
+
+func callMCPToolOnServerContext(ctx context.Context, server, tool string, args map[string]any) error {
+	if deps.CallMCPToolOnServerContext != nil {
+		return deps.CallMCPToolOnServerContext(ctx, server, tool, args)
+	}
+	return callMCPToolOnServer(server, tool, args)
 }

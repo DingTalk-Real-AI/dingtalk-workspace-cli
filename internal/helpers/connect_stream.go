@@ -1407,7 +1407,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			// request, route it to the gate (decide → execute/decline, with
 			// private owner ack + requester outcome) instead of forwarding it to
 			// the agent. Returns true only when it consumed the message.
-			if extras.approval.handleOwnerDecision(context.Background(),
+			if extras.approval.handleOwnerDecision(ctx,
 				strings.TrimSpace(callbackData.SenderStaffId), text) {
 				return
 			}
@@ -1424,7 +1424,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 					// drops the local mapping so the old session stays resumable.
 					if action.name == "clear" {
 						if c, canClear := fwd.(sessionClearer); canClear {
-							cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+							cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 							if err := c.clearSession(cctx, convID); err != nil {
 								fmt.Fprintf(os.Stderr, "[connect] /clear 删除会话失败 (%s, msgId=%s): %v\n", channel, msgID, err)
 							}
@@ -1440,7 +1440,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 						}
 					}
 				}
-				if serr := replier.SimpleReplyText(context.Background(), webhook, []byte(ackText)); serr != nil {
+				if serr := replier.SimpleReplyText(ctx, webhook, []byte(ackText)); serr != nil {
 					fmt.Fprintf(os.Stderr, "[connect] 指令回复发送失败 (%s, msgId=%s): %v\n", channel, msgID, serr)
 				}
 				return
@@ -1484,7 +1484,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			canReact := !strings.EqualFold(msgtype, "interactiveCard")
 			thinking := false
 			if cardCli != nil && canReact {
-				if terr := cardCli.markThinking(context.Background(), callbackData.ConversationId, msgID); terr != nil {
+				if terr := cardCli.markThinking(ctx, callbackData.ConversationId, msgID); terr != nil {
 					fmt.Fprintf(os.Stderr, "[connect][card] Thinking 表态失败（不影响回复）: %v\n", terr)
 				} else {
 					thinking = true
@@ -1498,19 +1498,19 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			var onDelta func(string)
 			sf, streamable := fwd.(streamingForwarder)
 			if cardCli != nil && cardCli.hasTemplate() && streamable && sf.canStream() && !gateOn {
-				if ci, cerr := cardCli.createAndDeliver(context.Background(), callbackData); cerr != nil {
+				if ci, cerr := cardCli.createAndDeliver(ctx, callbackData); cerr != nil {
 					fmt.Fprintf(os.Stderr, "[connect][card] 预投卡片失败，降级一次性回复: %v\n", cerr)
 				} else {
 					cardInst = ci
 					onDelta = func(sofar string) {
-						if serr := cardCli.streamFrame(context.Background(), ci, sofar, false); serr != nil {
+						if serr := cardCli.streamFrame(ctx, ci, sofar, false); serr != nil {
 							fmt.Fprintf(os.Stderr, "[connect][card] 流式帧失败: %v\n", serr)
 						}
 					}
 				}
 			}
 
-			reply, err := forwardConnectTurn(context.Background(), fwd, convID, prompt, attachments, onDelta)
+			reply, err := forwardConnectTurn(ctx, fwd, convID, prompt, attachments, onDelta)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[connect] 转发失败 (%s, 耗时 %s): %v\n", channel, time.Since(started).Round(time.Millisecond), err)
 				if errors.Is(err, context.DeadlineExceeded) {
@@ -1536,10 +1536,10 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			// gate owns the reply and the normal delivery below is skipped.
 			if err == nil && gateOn {
 				groupReply := connectApprovalGroupReply(replier, webhook, channel)
-				out, handled := extras.approval.handleReply(context.Background(), strings.TrimSpace(callbackData.SenderStaffId), convID, reply, groupReply)
+				out, handled := extras.approval.handleReply(ctx, strings.TrimSpace(callbackData.SenderStaffId), convID, reply, groupReply)
 				if handled {
 					if thinking {
-						cardCli.swapThinkingToDone(context.Background(), callbackData.ConversationId, msgID)
+						cardCli.swapThinkingToDone(ctx, callbackData.ConversationId, msgID)
 					}
 					return
 				}
@@ -1550,18 +1550,18 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			if cardCli != nil && cardCli.hasTemplate() {
 				if cardInst == nil {
 					// One-shot path: card only appears with the final content.
-					if ci, cerr := cardCli.createAndDeliver(context.Background(), callbackData); cerr != nil {
+					if ci, cerr := cardCli.createAndDeliver(ctx, callbackData); cerr != nil {
 						fmt.Fprintf(os.Stderr, "[connect][card] 投放卡片失败，回退普通消息: %v\n", cerr)
 					} else {
 						cardInst = ci
 					}
 				}
 				if cardInst != nil {
-					if ferr := cardCli.finish(context.Background(), cardInst, reply); ferr != nil {
+					if ferr := cardCli.finish(ctx, cardInst, reply); ferr != nil {
 						// A stuck card is the worst UX: mark it failed
 						// (best-effort) and fall through to the plain reply.
 						fmt.Fprintf(os.Stderr, "[connect][card] 卡片完成失败，回退普通消息: %v\n", ferr)
-						cardCli.markFailed(context.Background(), cardInst)
+						cardCli.markFailed(ctx, cardInst)
 					} else {
 						fmt.Fprintf(os.Stderr, "[connect][card] 卡片已完成 outTrackId=%s\n", cardInst.outTrackID)
 						delivered = true
@@ -1569,7 +1569,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 						// the burst and shows "内容加载失败"; a delayed repair
 						// frame triggers a re-render.
 						runConnectCardRepair(func() {
-							cardCli.repair(context.Background(), cardInst, reply)
+							cardCli.repair(ctx, cardInst, reply)
 						})
 					}
 				}
@@ -1583,9 +1583,9 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 				backoffs := []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second}
 				for attempt := 0; attempt <= len(backoffs); attempt++ {
 					if len([]rune(reply)) > 200 {
-						sendErr = replier.SimpleReplyMarkdown(context.Background(), webhook, []byte(channel), []byte(reply))
+						sendErr = replier.SimpleReplyMarkdown(ctx, webhook, []byte(channel), []byte(reply))
 					} else {
-						sendErr = replier.SimpleReplyText(context.Background(), webhook, []byte(reply))
+						sendErr = replier.SimpleReplyText(ctx, webhook, []byte(reply))
 					}
 					if sendErr == nil {
 						break
@@ -1607,7 +1607,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 
 			if thinking {
 				if delivered {
-					cardCli.swapThinkingToDone(context.Background(), callbackData.ConversationId, msgID)
+					cardCli.swapThinkingToDone(ctx, callbackData.ConversationId, msgID)
 				} else {
 					fmt.Fprintf(os.Stderr, "[connect] 回复发送失败，保留思考表态不切换完成 (%s, msgId=%s)\n", channel, msgID)
 				}

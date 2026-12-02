@@ -291,8 +291,8 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 	// --dry-run：本地校验读取已完成，在远程调用前 early return 输出 plan 预览。
 	// 本命令是 RolloutUnifiedActive，必须经 output.StoreResult 存入统一结果；
 	// 不伪造 mediaIdV2——它只能由远程调用返回。
-	if deps.Caller.DryRun() {
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 			"dry_run":      true,
 			"executed":     false,
 			"preview_kind": "plan",
@@ -312,7 +312,7 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 		}, output.WithDryRun()))
 	}
 
-	text, err := uploadImageMedia(cmd.Context(), spec, image)
+	text, err := uploadImageMedia(CommandContext(cmd), spec, image)
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 	result["size"] = image.size
 	result["compressed"] = image.compressed
 	result["file"] = filePath
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 
 // imageUploadFlagUsage 生成 --file flag 的 usage 文案（由各业务域的叶子声明引用）。

@@ -18,16 +18,16 @@ import (
 // without turning a snippet, a backend candidate, or one returned page into a
 // stronger business claim.
 func runAisearchWithEvidence(cmd *cobra.Command, toolName string, args map[string]any) error {
-	data, err := CallMCPToolDataOnServer(cmd.Context(), "aisearch", toolName, args)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), "aisearch", toolName, args)
 	if err != nil {
 		return err
 	}
 	if toolName == "search_enterprise" {
-		data = resolveAisearchExactCandidates(cmd.Context(), data, args, time.Now())
+		data = resolveAisearchExactCandidates(CommandContext(cmd), data, args, time.Now())
 	} else if toolName == "search_enterprise_behavior" {
-		data = resolveAisearchBehaviorMessages(cmd.Context(), data, args, time.Now())
+		data = resolveAisearchBehaviorMessages(CommandContext(cmd), data, args, time.Now())
 	}
-	return GetFormatter().PrintJSON(enrichAisearchResponse(data, args, time.Now()))
+	return Out(cmd).PrintJSON(enrichAisearchResponse(data, args, time.Now()))
 }
 
 // resolveAisearchBehaviorMessages verifies person-directed IM behavior inside
@@ -434,12 +434,12 @@ func containsAisearchString(values []string, want string) bool {
 }
 
 func runAisearchPersonWithEvidence(cmd *cobra.Command, args map[string]any) error {
-	data, err := CallMCPToolDataOnServer(cmd.Context(), "aisearch", "enterprise_person_search", args)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), "aisearch", "enterprise_person_search", args)
 	if err != nil {
 		return err
 	}
-	data = resolveAisearchPersonRelation(cmd.Context(), data, args)
-	return GetFormatter().PrintJSON(enrichAisearchPersonResponse(data, args))
+	data = resolveAisearchPersonRelation(CommandContext(cmd), data, args)
+	return Out(cmd).PrintJSON(enrichAisearchPersonResponse(data, args))
 }
 
 func resolveAisearchPersonRelation(ctx context.Context, data any, args map[string]any) any {

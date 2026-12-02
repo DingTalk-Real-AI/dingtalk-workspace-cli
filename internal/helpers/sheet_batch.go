@@ -1411,7 +1411,7 @@ func requireSheetMutationConfirmation(cmd *cobra.Command, operation, targetHint 
 	// Let dry-run reach callMCPTool so it emits the exact translated preview.
 	// The ToolCaller is the authoritative execution boundary and mirrors the
 	// root --dry-run flag; do not bypass confirmation on a flag-only mismatch.
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun() {
 		return nil
 	}
 	if commandBoolFlag(cmd, "yes") {
@@ -1599,7 +1599,7 @@ number/boolean 类型；--dry-run 展示的是这个带转义的实际远端参�
 			if err != nil {
 				return err
 			}
-			err = callMCPTool("batch_update", toolArgs)
+			err = callMCPToolContext(CommandContext(cmd), "batch_update", toolArgs)
 			if err == nil || continueOnError {
 				return err
 			}
@@ -1658,7 +1658,7 @@ func newRangeBatchClearCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("batch_update", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "batch_update", toolArgs)
 		},
 	}
 }

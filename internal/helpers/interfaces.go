@@ -67,12 +67,17 @@ func RegisterPublicNamed(name string, factory Factory) {
 }
 
 func NewPublicCommands(runner executor.Runner) []*cobra.Command {
-	return buildCommands(publicFactories, runner)
+	commands := buildCommands(publicFactories, runner)
+	for _, cmd := range commands {
+		bindCommandInvocation(cmd)
+	}
+	return commands
 }
 
 func buildCommands(factories []registeredFactory, runner executor.Runner) []*cobra.Command {
 	registryMu.Lock()
-	defer registryMu.Unlock()
+	factories = append([]registeredFactory(nil), factories...)
+	registryMu.Unlock()
 
 	out := make([]*cobra.Command, 0, len(factories))
 	for _, registered := range factories {

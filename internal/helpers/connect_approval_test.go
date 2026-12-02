@@ -14,7 +14,6 @@
 package helpers
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -82,7 +81,7 @@ func TestApprovalGate_AwaitWakesOnDecide(t *testing.T) {
 		g.Decide(app.ID, true, "owner")
 	}()
 
-	decided, got := g.Await(context.Background(), app.ID, time.Second)
+	decided, got := g.Await(legacyTestContext(), app.ID, time.Second)
 	if !got || decided == nil || !decided.approved() {
 		t.Fatalf("Await = %+v got=%v, want approved", decided, got)
 	}
@@ -94,7 +93,7 @@ func TestApprovalGate_AwaitTimeout(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	g := newApprovalGate("client-D")
 	app := g.Submit(ApprovalRequest{Summary: "nobody decides"})
-	decided, got := g.Await(context.Background(), app.ID, 10*time.Millisecond)
+	decided, got := g.Await(legacyTestContext(), app.ID, 10*time.Millisecond)
 	if got {
 		t.Fatal("Await should report no decision on timeout")
 	}

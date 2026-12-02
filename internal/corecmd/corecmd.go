@@ -69,6 +69,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/runtimeannotate"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/wait"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
@@ -1907,6 +1908,9 @@ func ConfirmSafety(cmd *cobra.Command, safety contract.SafetySpec) error {
 	if strings.TrimSpace(safety.Confirmation) != "user_required" ||
 		confirmationBypass(cmd) {
 		return nil
+	}
+	if execctx.IsServerMode(cmd.Context()) {
+		return confirmationRequiredError(cmd.CommandPath())
 	}
 	// Only print the interactive prompt on a real terminal. In non-interactive
 	// environments (agent/CI: pipe, closed stdin, /dev/null) the prompt is

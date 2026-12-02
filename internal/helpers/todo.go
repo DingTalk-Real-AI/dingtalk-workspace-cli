@@ -128,7 +128,7 @@ func newTodoCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("recurrence"); v != "" {
 				toolArgs["PersonalTodoCreateVO"].(map[string]any)["recurrence"] = v
 			}
-			return callMCPTool("create_personal_todo", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_personal_todo", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(todoTaskCreateCmd, LeafSpec{
@@ -228,7 +228,7 @@ func newTodoCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("recurrence"); v != "" {
 				toolArgs["PersonalTodoCreateVO"].(map[string]any)["recurrence"] = v
 			}
-			return callMCPTool("create_personal_sub_todo", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_personal_sub_todo", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(todoTaskCreateSubCmd, LeafSpec{
@@ -299,7 +299,7 @@ func newTodoCommand() *cobra.Command {
 				if queryAll, _ := cmd.Flags().GetBool("query-all"); queryAll {
 					toolName = "get_user_todos"
 				}
-				return callMCPTool(toolName, toolArgs)
+				return callMCPToolContext(CommandContext(cmd), toolName, toolArgs)
 			}
 			return todoListAutoPage(cmd, pageStr, size)
 		},
@@ -356,7 +356,7 @@ func newTodoCommand() *cobra.Command {
 			toolArgs := map[string]any{
 				"taskId": taskId,
 			}
-			return callMCPTool("list_sub_tasks", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_sub_tasks", map[string]any{
 				"todoSubTaskListRequest": toolArgs,
 			})
 		},
@@ -400,7 +400,7 @@ func newTodoCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("done"); v != "" {
 				inner["isDone"] = v == "true"
 			}
-			return callMCPTool("update_todo_task", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_todo_task", map[string]any{
 				"TodoUpdateRequest": inner,
 			})
 		},
@@ -458,12 +458,12 @@ func newTodoCommand() *cobra.Command {
 				return err
 			}
 			taskID := mustGetFlag(cmd, "task-id")
-			if !deps.Caller.DryRun() {
-				if err := ensureTodoTaskExists(cmd.Context(), taskID); err != nil {
+			if !Caller(CommandContext(cmd)).DryRun() {
+				if err := ensureTodoTaskExists(CommandContext(cmd), taskID); err != nil {
 					return err
 				}
 			}
-			return callMCPTool("update_todo_done_status", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_todo_done_status", map[string]any{
 				"taskId": taskID,
 				"isDone": mustGetFlag(cmd, "status"),
 			})
@@ -521,7 +521,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if err := validateRequiredFlags(cmd, "task-id"); err != nil {
 				return err
 			}
-			raw, err := callMCPToolReturnText(context.Background(), "get_todo_detail", map[string]any{
+			raw, err := callMCPToolReturnText(CommandContext(cmd), "get_todo_detail", map[string]any{
 				"taskId": mustGetFlag(cmd, "task-id"),
 			})
 			if err != nil {
@@ -532,7 +532,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			}
 			var parsed map[string]any
 			if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-				deps.Out.PrintRaw(raw)
+				Out(cmd).PrintRaw(raw)
 				return nil
 			}
 			// Transform detailUrl appUrl and pcUrl to dingtalk protocol links
@@ -549,7 +549,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 					}
 				}
 			}
-			return deps.Out.PrintJSON(parsed)
+			return Out(cmd).PrintJSON(parsed)
 		},
 	}
 	DeclareLeafMetadata(todoTaskGetCmd, LeafSpec{
@@ -600,7 +600,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 				return err
 			}
 			taskId := mustGetFlag(cmd, "task-id")
-			return callMCPTool("delete_todo", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_todo", map[string]any{
 				"taskId": taskId,
 			})
 		},
@@ -651,7 +651,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if err != nil {
 				return err
 			}
-			return callMCPTool("add_task_executors", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_task_executors", map[string]any{
 				"todoExecutorsAddRequest": map[string]any{
 					"taskId":      mustGetFlag(cmd, "task-id"),
 					"executorIds": executorIds,
@@ -712,7 +712,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if err != nil {
 				return err
 			}
-			return callMCPTool("remove_task_executors", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_task_executors", map[string]any{
 				"todoExecutorsRemoveRequest": map[string]any{
 					"taskId":      mustGetFlag(cmd, "task-id"),
 					"executorIds": executorIds,
@@ -769,7 +769,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			}
 			participantsStr := mustGetFlag(cmd, "participants")
 			participantIds := parseExecutorIds(participantsStr)
-			return callMCPTool("add_task_participants", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_task_participants", map[string]any{
 				"todoParticipantsAddRequest": map[string]any{
 					"taskId":         mustGetFlag(cmd, "task-id"),
 					"participantIds": participantIds,
@@ -827,7 +827,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			}
 			participantsStr := mustGetFlag(cmd, "participants")
 			participantIds := parseExecutorIds(participantsStr)
-			return callMCPTool("remove_task_participants", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_task_participants", map[string]any{
 				"todoParticipantsRemoveRequest": map[string]any{
 					"taskId":         mustGetFlag(cmd, "task-id"),
 					"participantIds": participantIds,
@@ -912,7 +912,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			default:
 				return fmt.Errorf("--base-time must be one of dueTime or customTime, got %q", baseTime)
 			}
-			return callMCPTool("add_todo_reminder", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_todo_reminder", map[string]any{
 				"todoReminderAddRequest": map[string]any{
 					"taskId":            mustGetFlag(cmd, "task-id"),
 					"baseTime":          baseTime,
@@ -988,7 +988,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 				}
 				reminderRules = parsedRules
 			}
-			return callMCPTool("reset_todo_reminder", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "reset_todo_reminder", map[string]any{
 				"todoReminderUpdateRequest": map[string]any{
 					"taskId":        mustGetFlag(cmd, "task-id"),
 					"reminderRules": reminderRules,
@@ -1059,14 +1059,14 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 				return err
 			}
 
-			if deps.Caller.DryRun() {
-				deps.Out.PrintKeyValue("操作", "上传本地文件并添加为待办附件")
-				deps.Out.PrintKeyValue("文件", meta.LocalPath)
-				deps.Out.PrintKeyValue("名称", meta.FileName)
-				deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", meta.FileSize))
+			if Caller(CommandContext(cmd)).DryRun() {
+				Out(cmd).PrintKeyValue("操作", "上传本地文件并添加为待办附件")
+				Out(cmd).PrintKeyValue("文件", meta.LocalPath)
+				Out(cmd).PrintKeyValue("名称", meta.FileName)
+				Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", meta.FileSize))
 				return nil
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), filePutFlowTimeout())
+			ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 			defer cancel()
 			commitText, err := uploadTodoLocalFile(ctx, meta)
 			if err != nil {
@@ -1085,7 +1085,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 				"spaceId":  strconv.FormatInt(spaceId, 10),
 				"fileType": meta.FileType,
 			})
-			return callMCPTool("add_todo_attachment", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_todo_attachment", map[string]any{
 				"todoAttachmentAddRequest": map[string]any{
 					"taskId":         mustGetFlag(cmd, "task-id"),
 					"attachmentList": attachments,
@@ -1141,12 +1141,12 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 				return err
 			}
 			taskID := mustGetFlag(cmd, "task-id")
-			if !deps.Caller.DryRun() {
-				if err := ensureTodoTaskExists(cmd.Context(), taskID); err != nil {
+			if !Caller(CommandContext(cmd)).DryRun() {
+				if err := ensureTodoTaskExists(CommandContext(cmd), taskID); err != nil {
 					return err
 				}
 			}
-			return callMCPTool("list_todo_attachment", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_todo_attachment", map[string]any{
 				"todoAttachmentListRequest": map[string]any{
 					"taskId": taskID,
 				},
@@ -1199,10 +1199,10 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			}
 			taskId := mustGetFlag(cmd, "task-id")
 			attachmentId := mustGetFlag(cmd, "attachment-id")
-			if !commandDryRun(cmd) && !confirmDelete("附件", attachmentId) {
+			if !commandDryRun(cmd) && !confirmDelete(CommandContext(cmd), "附件", attachmentId) {
 				return nil
 			}
-			return callMCPTool("remove_todo_attachment", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_todo_attachment", map[string]any{
 				"todoAttachmentRemoveRequest": map[string]any{
 					"taskId":       taskId,
 					"attachmentId": attachmentId,
@@ -1320,7 +1320,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if err := validateRequiredFlags(cmd, "task-id", "content"); err != nil {
 				return err
 			}
-			return callMCPTool("add_todo_comment", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_todo_comment", map[string]any{
 				"taskId":  mustGetFlag(cmd, "task-id"),
 				"content": mustGetFlag(cmd, "content"),
 			})
@@ -1371,7 +1371,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if err := validateRequiredFlags(cmd, "task-id"); err != nil {
 				return err
 			}
-			return callMCPTool("list_todo_comment", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_todo_comment", map[string]any{
 				"taskId":   mustGetFlag(cmd, "task-id"),
 				"page":     mustGetFlag(cmd, "page"),
 				"pageSize": mustGetFlag(cmd, "size"),
@@ -1427,7 +1427,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 				return err
 			}
 			commentId := mustGetFlag(cmd, "comment-id")
-			return callMCPTool("delete_todo_comment", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_todo_comment", map[string]any{
 				"taskId":    mustGetFlag(cmd, "task-id"),
 				"commentId": commentId,
 			})
@@ -1495,7 +1495,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if len(tagCodes) == 0 {
 				return apperrors.NewValidation("--tag-codes must contain at least one non-empty code")
 			}
-			return callMCPTool("tag_todo", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "tag_todo", map[string]any{
 				"TodoTagRequest": map[string]any{
 					"taskId":   mustGetFlag(cmd, "task-id"),
 					"tagCodes": tagCodes,
@@ -1549,7 +1549,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if len(tagCodes) == 0 {
 				return apperrors.NewValidation("--tag-codes must contain at least one non-empty code")
 			}
-			return callMCPTool("delete_todo_tag", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_todo_tag", map[string]any{
 				"UserTagDeleteRequest": map[string]any{
 					"tagCodes": tagCodes,
 				},
@@ -1608,7 +1608,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if userTags == nil {
 				return apperrors.NewValidation("--user-tags must be a JSON array")
 			}
-			return callMCPTool("update_todo_tag", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_todo_tag", map[string]any{
 				"UserTagAddRequest": map[string]any{
 					"userTags": userTags,
 				},
@@ -1651,7 +1651,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 		Short:   "查询待办标签列表",
 		Example: `  dws todo tag list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("list_todo_tags", map[string]any{})
+			return callMCPToolContext(CommandContext(cmd), "list_todo_tags", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(todoTagListCmd, LeafSpec{
@@ -1694,7 +1694,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if name == "" {
 				return apperrors.NewValidation("--name must not be blank")
 			}
-			return callMCPTool("create_todo_tag", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "create_todo_tag", map[string]any{
 				"UserTagAddRequest": map[string]any{
 					"userTags": []map[string]any{{"name": name}},
 				},
@@ -1837,17 +1837,17 @@ func invalidTodoReminderRules(code, message string, cause error) error {
 
 // todoListAutoPage 当 size > 20 时自动分页请求并合并结果。pageStr 为起始页码，wantSize 为期望条数。
 func todoListAutoPage(cmd *cobra.Command, pageStr string, wantSize int) error {
-	ctx := context.Background()
+	ctx := CommandContext(cmd)
 	toolName := "get_user_todos_in_current_org"
 	if queryAll, _ := cmd.Flags().GetBool("query-all"); queryAll {
 		toolName = "get_user_todos"
 	}
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		numPages := (wantSize + todoListPageSizeMax - 1) / todoListPageSizeMax
 		bold := color.New(color.FgYellow, color.Bold)
 		bold.Println("[DRY-RUN] 自动分页待办列表:")
-		deps.Out.PrintKeyValue("Tool", toolName)
-		deps.Out.PrintKeyValue("预计请求次数", fmt.Sprintf("%d (每页最多 %d 条)", numPages, todoListPageSizeMax))
+		Out(cmd).PrintKeyValue("Tool", toolName)
+		Out(cmd).PrintKeyValue("预计请求次数", fmt.Sprintf("%d (每页最多 %d 条)", numPages, todoListPageSizeMax))
 		return nil
 	}
 	startPage, _ := strconv.Atoi(pageStr)
@@ -1891,12 +1891,12 @@ func todoListAutoPage(cmd *cobra.Command, pageStr string, wantSize int) error {
 		}
 	}
 	out := map[string]any{"result": map[string]any{"todoCards": merged}}
-	flagFormat := deps.Caller.Format()
+	flagFormat := Caller(CommandContext(cmd)).Format()
 	if flagFormat == "json" {
-		return deps.Out.PrintJSON(out)
+		return Out(cmd).PrintJSON(out)
 	}
 	raw, _ := json.MarshalIndent(out, "", "  ")
-	deps.Out.PrintRaw(string(raw))
+	Out(cmd).PrintRaw(string(raw))
 	return nil
 }
 

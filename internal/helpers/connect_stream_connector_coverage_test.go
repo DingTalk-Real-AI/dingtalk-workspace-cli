@@ -240,13 +240,13 @@ func runConnectorScenarioWithCard(t *testing.T, messages []*chatbot.BotCallbackD
 	if len(wantTurnCalls) > 0 {
 		wantTurns = wantTurnCalls[0]
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	stream.start = func(_ context.Context, handler chatbot.IChatBotMessageHandler) error {
 		if handler == nil {
 			return errors.New("chat handler was not registered")
 		}
 		for _, message := range messages {
-			if _, err := handler(context.Background(), message); err != nil {
+			if _, err := handler(legacyTestContext(), message); err != nil {
 				return err
 			}
 		}
@@ -473,7 +473,7 @@ func TestCrossPlatformCoverageRunStreamConnectorControlAndLifecycleEdges(t *test
 		newConnectStreamClient = func(string, string, time.Duration) connectStreamClient { return stream }
 		newConnectChatReplier = func() connectChatReplier { return &fakeConnectReplier{events: make(chan struct{}, 1)} }
 		newConnectMediaClient = func(string, string) connectMediaClient { return &fakeConnectMedia{} }
-		if err := runStreamConnector(context.Background(), "custom", "start-error", "secret", &basicConnectorForwarder{}, nil, nil); err == nil {
+		if err := runStreamConnector(legacyTestContext(), "custom", "start-error", "secret", &basicConnectorForwarder{}, nil, nil); err == nil {
 			t.Fatal("stream start error was ignored")
 		}
 	})
@@ -486,7 +486,7 @@ func TestCrossPlatformCoverageRunStreamConnectorControlAndLifecycleEdges(t *test
 			t.Fatal(err)
 		}
 		defer release()
-		if err := runStreamConnector(context.Background(), "custom", "duplicate-client", "secret", &basicConnectorForwarder{}, nil, nil); err == nil {
+		if err := runStreamConnector(legacyTestContext(), "custom", "duplicate-client", "secret", &basicConnectorForwarder{}, nil, nil); err == nil {
 			t.Fatal("duplicate connector lock was ignored")
 		}
 	})
@@ -501,7 +501,7 @@ func TestCrossPlatformCoverageRunStreamConnectorControlAndLifecycleEdges(t *test
 		if stream.cardHandler == nil || !strings.Contains(prompts[0], "ACTION") {
 			t.Fatalf("approval registration=%v prompt=%q", stream.cardHandler != nil, prompts[0])
 		}
-		_, _ = stream.cardHandler(context.Background(), &card.CardRequest{})
+		_, _ = stream.cardHandler(legacyTestContext(), &card.CardRequest{})
 	})
 
 	t.Run("owner decision consumed", func(t *testing.T) {
@@ -520,10 +520,10 @@ func TestCrossPlatformCoverageRunStreamConnectorControlAndLifecycleEdges(t *test
 	t.Run("approval group reply helper", func(t *testing.T) {
 		replier := &fakeConnectReplier{events: make(chan struct{}, 2)}
 		groupReply := connectApprovalGroupReply(replier, "webhook", "custom")
-		if err := groupReply(context.Background(), "conv", "short"); err != nil {
+		if err := groupReply(legacyTestContext(), "conv", "short"); err != nil {
 			t.Fatal(err)
 		}
-		if err := groupReply(context.Background(), "conv", strings.Repeat("x", 201)); err != nil {
+		if err := groupReply(legacyTestContext(), "conv", strings.Repeat("x", 201)); err != nil {
 			t.Fatal(err)
 		}
 		if len(replier.kinds) != 2 || replier.kinds[0] != "text" || replier.kinds[1] != "markdown" {

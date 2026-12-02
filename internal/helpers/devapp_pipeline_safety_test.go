@@ -15,7 +15,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -57,7 +57,7 @@ func runDevAppFamilyProdAligned(t *testing.T, runner executor.Runner, args ...st
 // 供真实命令路径用 StoredExitCode 断言进程退出码。
 func runDevAppFamilyProdAlignedWithStore(t *testing.T, runner executor.Runner, args ...string) (*bytes.Buffer, *bytes.Buffer, *output.ResultStore, error) {
 	t.Helper()
-	ctx, store := output.WithResultStore(context.Background())
+	ctx, store := output.WithResultStore(legacyTestContext())
 	root := newDevAppTestRoot(runner)
 	root.SetContext(ctx)
 	root.SilenceUsage = true

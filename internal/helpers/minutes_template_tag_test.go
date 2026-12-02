@@ -71,7 +71,7 @@ func executeMinutesTemplateTag(t *testing.T, caller *minutesTemplateTagCaller, i
 	root.SetErr(&stderr)
 	root.SetIn(strings.NewReader(input))
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	result := minutesTemplateTagExecution{err: err}
 	if err == nil {

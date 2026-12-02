@@ -15,6 +15,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 )
 
 // ──────────────────────────────────────────────────────────
@@ -40,7 +41,7 @@ var mailRuleAllowedOperations = map[string]map[string]bool{
 }
 
 var (
-	mailHTTPClient    = func() *http.Client { return &http.Client{Timeout: filePutClientTimeout} }
+	mailHTTPClient    = func() *http.Client { return &http.Client{Timeout: FilePutClientTimeout()} }
 	mailPutAttachment = httpPutMailAttachment
 	mailGetAttachment = httpGetMailAttachment
 )
@@ -140,7 +141,7 @@ func newMailCommand() *cobra.Command {
   domain.notFound  该用户的邮箱不是由钉钉邮箱托管，无法完成操作`,
 		Example: `  dws mail mailbox list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("list_user_mailboxes", nil)
+			return callMCPToolContext(CommandContext(cmd), "list_user_mailboxes", nil)
 		},
 	}
 	DeclareLeafMetadata(mailboxListCmd, LeafSpec{
@@ -194,7 +195,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email"); err != nil {
 				return err
 			}
-			return callMCPTool("get_mailbox_profile", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_mailbox_profile", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 			})
 		},
@@ -228,9 +229,9 @@ func newMailCommand() *cobra.Command {
 				toolArgs["offset"] = offset
 			}
 			if len(toolArgs) == 0 {
-				return callMCPTool("list_shared_with_me", nil)
+				return callMCPToolContext(CommandContext(cmd), "list_shared_with_me", nil)
 			}
-			return callMCPTool("list_shared_with_me", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_shared_with_me", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(mailboxSharedWithMeCmd, LeafSpec{
@@ -334,7 +335,7 @@ func newMailCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPTool("search_emails", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_emails", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(messageSearchCmd, LeafSpec{
@@ -406,7 +407,7 @@ func newMailCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPTool("search_emails", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_emails", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(messageListCmd, LeafSpec{
@@ -461,7 +462,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("get_email_by_message_id", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_email_by_message_id", map[string]any{
 				"email":     mustGetFlag(cmd, "email"),
 				"messageId": mustGetFlag(cmd, "id"),
 			})
@@ -555,7 +556,7 @@ func newMailCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("cc"); v != "" {
 				toolArgs["ccRecipients"] = parseRecipients(v)
 			}
-			return callMCPTool("send_email", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "send_email", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(messageSendCmd, LeafSpec{
@@ -624,7 +625,7 @@ func newMailCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "folder", "folder-id"); v != "" {
 				toolArgs["folderId"] = v
 			}
-			return callMCPTool("list_folders", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_folders", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(folderListCmd, LeafSpec{
@@ -690,7 +691,7 @@ func newMailCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "folder", "parent-id", "parent-node-id", "parent-folder-id"); v != "" {
 				toolArgs["folder"] = v
 			}
-			return callMCPTool("create_mail_folder", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_mail_folder", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(folderCreateCmd, LeafSpec{
@@ -739,7 +740,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("delete_mail_folder", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_mail_folder", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 			})
@@ -794,7 +795,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email", "id", "name"); err != nil {
 				return err
 			}
-			return callMCPTool("update_mail_folder", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_mail_folder", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 				"name":  mustGetFlag(cmd, "name"),
@@ -869,7 +870,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email"); err != nil {
 				return err
 			}
-			return callMCPTool("list_tags", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_tags", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 			})
 		},
@@ -929,7 +930,7 @@ func newMailCommand() *cobra.Command {
 			if v := mustGetFlag(cmd, "parent-id"); v != "" {
 				toolArgs["parentId"] = v
 			}
-			return callMCPTool("create_mail_tag", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_mail_tag", toolArgs)
 		},
 	}
 
@@ -952,7 +953,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("delete_mail_tag", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_mail_tag", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 			})
@@ -978,7 +979,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email", "id", "name"); err != nil {
 				return err
 			}
-			return callMCPTool("update_mail_tag", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_mail_tag", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 				"name":  mustGetFlag(cmd, "name"),
@@ -1057,7 +1058,7 @@ func newMailCommand() *cobra.Command {
 				ascending, _ := cmd.Flags().GetBool("ascending")
 				toolArgs["isAscending"] = ascending
 			}
-			return callMCPTool("list_mailbox_threads", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_mailbox_threads", toolArgs)
 		},
 	}
 
@@ -1086,7 +1087,7 @@ func newMailCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("get_thread", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_thread", map[string]any{
 				"email":          mustGetFlag(cmd, "email"),
 				"conversationId": mustGetFlag(cmd, "id"),
 			})
@@ -1162,7 +1163,7 @@ func newMailCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "tag-ids", "tags"); v != "" {
 				toolArgs["tagIds"] = parseRecipients(v)
 			}
-			return callMCPTool("update_mailbox_thread", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_mailbox_thread", toolArgs)
 		},
 	}
 
@@ -1209,7 +1210,7 @@ func newMailCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "tag-ids", "tags"); v != "" {
 				toolArgs["tagIds"] = parseRecipients(v)
 			}
-			return callMCPTool("batch_update_mailbox_threads", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "batch_update_mailbox_threads", toolArgs)
 		},
 	}
 
@@ -1237,7 +1238,7 @@ func newMailCommand() *cobra.Command {
 			if !yes && !commandDryRun(cmd) {
 				return fmt.Errorf("此操作将删除会话且不可撤销，请添加 --yes 确认执行")
 			}
-			return callMCPTool("trash_mailbox_thread", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "trash_mailbox_thread", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 			})
@@ -1272,7 +1273,7 @@ func newMailCommand() *cobra.Command {
 			if len(ids) > 100 {
 				return fmt.Errorf("--ids 最多支持 100 个会话 ID，收到: %d", len(ids))
 			}
-			return callMCPTool("batch_trash_mailbox_threads", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "batch_trash_mailbox_threads", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"ids":   ids,
 			})
@@ -1344,7 +1345,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if err := validateRequiredFlags(cmd, "email", "internet-message-id"); err != nil {
 				return err
 			}
-			return callMCPTool("get_email_by_internet_message_id", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_email_by_internet_message_id", map[string]any{
 				"email":             mustGetFlag(cmd, "email"),
 				"internetMessageId": mustGetFlag(cmd, "internet-message-id"),
 			})
@@ -1388,11 +1389,11 @@ internetMessageId 来源：message send / draft send / message reply / message r
 				body = v
 				toolArgs["body"] = v
 			}
-			messageId, err := runMailDraftWithAttachment("create_reply_draft", toolArgs, "", body, attachments, inlineAttachments)
+			messageId, err := runMailDraftWithAttachment(CommandContext(cmd), "create_reply_draft", toolArgs, "", body, attachments, inlineAttachments)
 			if err != nil {
 				return err
 			}
-			return callMCPTool("send_draft", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "send_draft", map[string]any{
 				"email":           flagOrFallback(cmd, "from", "sender"),
 				"messageId":       messageId,
 				"saveToSentItems": true,
@@ -1468,11 +1469,11 @@ internetMessageId 来源：message send / draft send / message reply / message r
 				body = v
 				toolArgs["body"] = v
 			}
-			messageId, err := runMailDraftWithAttachment("create_replyall_draft", toolArgs, "", body, attachments, inlineAttachments)
+			messageId, err := runMailDraftWithAttachment(CommandContext(cmd), "create_replyall_draft", toolArgs, "", body, attachments, inlineAttachments)
 			if err != nil {
 				return err
 			}
-			return callMCPTool("send_draft", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "send_draft", map[string]any{
 				"email":           flagOrFallback(cmd, "from", "sender"),
 				"messageId":       messageId,
 				"saveToSentItems": true,
@@ -1549,11 +1550,11 @@ internetMessageId 来源：message send / draft send / message reply / message r
 				body = v
 				toolArgs["body"] = v
 			}
-			messageId, err := runMailDraftWithAttachment("create_forward_draft", toolArgs, "", body, attachments, inlineAttachments)
+			messageId, err := runMailDraftWithAttachment(CommandContext(cmd), "create_forward_draft", toolArgs, "", body, attachments, inlineAttachments)
 			if err != nil {
 				return err
 			}
-			return callMCPTool("send_draft", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "send_draft", map[string]any{
 				"email":           flagOrFallback(cmd, "from", "sender"),
 				"messageId":       messageId,
 				"saveToSentItems": true,
@@ -1607,7 +1608,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if err := validateRequiredFlags(cmd, "email", "ids", "folder"); err != nil {
 				return err
 			}
-			return callMCPTool("batch_move_message", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "batch_move_message", map[string]any{
 				"email":               mustGetFlag(cmd, "email"),
 				"ids":                 parseRecipients(mustGetFlag(cmd, "ids")),
 				"destinationFolderId": mustGetFlag(cmd, "folder"),
@@ -1657,7 +1658,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if err := validateRequiredFlags(cmd, "email", "ids"); err != nil {
 				return err
 			}
-			return callMCPTool("batch_delete_message", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "batch_delete_message", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"ids":   parseRecipients(mustGetFlag(cmd, "ids")),
 			})
@@ -1740,7 +1741,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if v := mustGetFlag(cmd, "tags"); v != "" {
 				toolArgs["tags"] = parseRecipients(v)
 			}
-			return callMCPTool("batch_update_message", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "batch_update_message", toolArgs)
 		},
 	}
 
@@ -1769,7 +1770,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if len(ids) > 20 {
 				return fmt.Errorf("--ids 单次最多支持 20 个邮件 ID，当前: %d", len(ids))
 			}
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				fmt.Printf("[DRY-RUN] Preview only, not executed:\n")
 				fmt.Printf("Operation:    batch-get (loop get_email_by_message_id x%d)\n", len(ids))
 				fmt.Printf("Arguments:\n")
@@ -1779,7 +1780,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			}
 			items := make([]map[string]any, 0, len(ids))
 			for _, id := range ids {
-				text, err := callMCPToolReturnText(context.Background(), "get_email_by_message_id", map[string]any{
+				text, err := callMCPToolReturnText(CommandContext(cmd), "get_email_by_message_id", map[string]any{
 					"email":     email,
 					"messageId": id,
 				})
@@ -1795,7 +1796,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 					"result": payload,
 				})
 			}
-			return deps.Out.PrintJSON(map[string]any{
+			return Out(cmd).PrintJSON(map[string]any{
 				"email":    email,
 				"messages": items,
 			})
@@ -1846,16 +1847,16 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			}
 
 			if len(attachments) > 0 || len(inlineAttachments) > 0 {
-				msgId, err := runMailDraftWithAttachment("create_draft", toolArgs, "", body, attachments, inlineAttachments)
+				msgId, err := runMailDraftWithAttachment(CommandContext(cmd), "create_draft", toolArgs, "", body, attachments, inlineAttachments)
 				if err != nil {
 					return err
 				}
-				return callMCPTool("get_email_by_message_id", map[string]any{
+				return callMCPToolContext(CommandContext(cmd), "get_email_by_message_id", map[string]any{
 					"email":     from,
 					"messageId": msgId,
 				})
 			}
-			return callMCPTool("create_draft", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_draft", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(draftCreateCmd, LeafSpec{
@@ -1936,16 +1937,16 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			}
 
 			if len(attachments) > 0 || len(inlineAttachments) > 0 {
-				msgId, err := runMailDraftWithAttachment("update_draft", toolArgs, messageId, body, attachments, inlineAttachments)
+				msgId, err := runMailDraftWithAttachment(CommandContext(cmd), "update_draft", toolArgs, messageId, body, attachments, inlineAttachments)
 				if err != nil {
 					return err
 				}
-				return callMCPTool("get_email_by_message_id", map[string]any{
+				return callMCPToolContext(CommandContext(cmd), "get_email_by_message_id", map[string]any{
 					"email":     from,
 					"messageId": msgId,
 				})
 			}
-			return callMCPTool("update_draft", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_draft", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(draftUpdateCmd, LeafSpec{
@@ -2001,7 +2002,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("list_mail_attachments", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_mail_attachments", map[string]any{
 				"email":     mustGetFlag(cmd, "email"),
 				"messageId": mustGetFlag(cmd, "id"),
 			})
@@ -2224,21 +2225,21 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			filename := mustGetFlag(cmd, "filename")
 			overwrite, _ := cmd.Flags().GetBool("overwrite")
 
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				// Human plan summary (no "[DRY-RUN]" tag): Schema dry-run
 				// evidence classifies "操作:" + audited DryRun() as plan.
-				deps.Out.PrintKeyValue("操作", "导出邮件为 EML 文件")
-				deps.Out.PrintKeyValue("email", email)
-				deps.Out.PrintKeyValue("messageId", messageID)
+				Out(cmd).PrintKeyValue("操作", "导出邮件为 EML 文件")
+				Out(cmd).PrintKeyValue("email", email)
+				Out(cmd).PrintKeyValue("messageId", messageID)
 				if filename != "" {
-					deps.Out.PrintKeyValue("filename", filename)
+					Out(cmd).PrintKeyValue("filename", filename)
 				}
-				deps.Out.PrintKeyValue("overwrite", fmt.Sprintf("%v", overwrite))
-				deps.Out.PrintKeyValue("编排", "get_email_by_message_id → export_message_mime → 写入本地 .eml 文件")
+				Out(cmd).PrintKeyValue("overwrite", fmt.Sprintf("%v", overwrite))
+				Out(cmd).PrintKeyValue("编排", "get_email_by_message_id → export_message_mime → 写入本地 .eml 文件")
 				return nil
 			}
 
-			ctx := cmd.Context()
+			ctx := CommandContext(cmd)
 			if filename == "" {
 				msgText, err := callMCPToolReturnText(ctx, "get_email_by_message_id", map[string]any{
 					"email":     email,
@@ -2291,7 +2292,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 				}
 				return fmt.Errorf("保存文件失败: %w", err)
 			}
-			deps.Out.PrintInfo(fmt.Sprintf("邮件已导出到: %s", destPath))
+			Out(cmd).PrintInfo(fmt.Sprintf("邮件已导出到: %s", destPath))
 			return nil
 		},
 	}
@@ -2360,17 +2361,17 @@ internetMessageId 来源：message send / draft send / message reply / message r
 				mcpArgs["uids"] = parseRecipients(users)
 			}
 			yes, _ := cmd.Flags().GetBool("yes")
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				// Human plan summary (no "[DRY-RUN]" tag): Schema dry-run
 				// evidence classifies "操作:" + audited DryRun() as plan.
-				deps.Out.PrintKeyValue("操作", "分享邮件至 IM 聊天")
-				deps.Out.PrintKeyValue("email", mustGetFlag(cmd, "email"))
-				deps.Out.PrintKeyValue("messageId", mustGetFlag(cmd, "id"))
+				Out(cmd).PrintKeyValue("操作", "分享邮件至 IM 聊天")
+				Out(cmd).PrintKeyValue("email", mustGetFlag(cmd, "email"))
+				Out(cmd).PrintKeyValue("messageId", mustGetFlag(cmd, "id"))
 				if users := flagOrFallback(cmd, "users", "uids"); users != "" {
-					deps.Out.PrintKeyValue("users", users)
+					Out(cmd).PrintKeyValue("users", users)
 				}
-				deps.Out.PrintKeyValue("yes", fmt.Sprintf("%v", yes))
-				deps.Out.PrintKeyValue("说明", "仅预览分享计划，不发起真实分享请求")
+				Out(cmd).PrintKeyValue("yes", fmt.Sprintf("%v", yes))
+				Out(cmd).PrintKeyValue("说明", "仅预览分享计划，不发起真实分享请求")
 				return nil
 			}
 			if !commandBoolFlag(cmd, "yes") {
@@ -2381,7 +2382,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 					apperrors.WithActions("确认目标用户与邮件", "获得用户确认后使用 --yes 执行"),
 				)
 			}
-			ctx := cmd.Context()
+			ctx := CommandContext(cmd)
 			firstText, err := callMCPToolReturnText(ctx, "share_message_to_chat", mcpArgs)
 			if err != nil {
 				return fmt.Errorf("分享邮件失败: %w", err)
@@ -2395,13 +2396,13 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			}
 			if sign, ok := firstResult["sign"].(string); ok && sign != "" {
 				if riskMsg, _ := firstResult["riskMessage"].(string); riskMsg != "" {
-					deps.Out.PrintInfo(fmt.Sprintf("[风险提示] %s", riskMsg))
+					Out(cmd).PrintInfo(fmt.Sprintf("[风险提示] %s", riskMsg))
 				}
 				mcpArgs["sign"] = sign
-				return callMCPTool("share_message_to_chat", mcpArgs)
+				return callMCPToolContext(CommandContext(cmd), "share_message_to_chat", mcpArgs)
 			}
 			// firstResult is already a parsed object (possibly unwrapped from result).
-			return deps.Out.PrintJSON(firstResult)
+			return Out(cmd).PrintJSON(firstResult)
 		},
 	}
 	DeclareLeafMetadata(messageShareToChatCmd, LeafSpec{
@@ -2470,10 +2471,10 @@ internetMessageId 来源：message send / draft send / message reply / message r
 				return err
 			}
 			yes, _ := cmd.Flags().GetBool("yes")
-			if !yes && !deps.Caller.DryRun() {
+			if !yes && !Caller(CommandContext(cmd)).DryRun() {
 				return fmt.Errorf("此操作为危险操作，需要传入 --yes 确认执行")
 			}
-			return callMCPTool("recall_sent_message", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "recall_sent_message", map[string]any{
 				"email":   mustGetFlag(cmd, "email"),
 				"id":      mustGetFlag(cmd, "id"),
 				"subject": mustGetFlag(cmd, "subject"),
@@ -2505,7 +2506,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("get_recall_detail", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_recall_detail", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 			})
@@ -2562,7 +2563,7 @@ internetMessageId 来源：message send / draft send / message reply / message r
 			if err := validateRequiredFlags(cmd, "id"); err != nil {
 				return err
 			}
-			return callMCPTool("send_draft", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "send_draft", map[string]any{
 				"email":           flagOrFallback(cmd, "from", "sender"),
 				"messageId":       mustGetFlag(cmd, "id"),
 				"saveToSentItems": true,
@@ -2666,7 +2667,7 @@ user 对象字段：
 			if v := flagOrFallback(cmd, "limit", "size"); v != "" {
 				toolArgs["size"] = v
 			}
-			return callMCPTool("search_mail_users", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_mail_users", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(userSearchCmd, LeafSpec{
@@ -2751,7 +2752,7 @@ user 对象字段：
 			}
 			isDraft, _ := cmd.Flags().GetBool("is-draft")
 			toolArgs["isDraft"] = isDraft
-			return callMCPTool("create_user_message_template", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_user_message_template", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateCreateCmd, LeafSpec{
@@ -2824,7 +2825,7 @@ user 对象字段：
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPTool("list_user_message_templates", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_user_message_templates", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateListCmd, LeafSpec{
@@ -2879,7 +2880,7 @@ user 对象字段：
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("get_user_message_template", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_user_message_template", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 			})
@@ -2957,7 +2958,7 @@ user 对象字段：
 			if !hasNonEmptyMailTemplateUpdate(toolArgs) {
 				return fmt.Errorf("至少需要指定一个更新字段：--from / --subject / --content（或 --body）/ --name / --to / --cc")
 			}
-			err := callMCPTool("update_user_message_template", toolArgs)
+			err := callMCPToolContext(CommandContext(cmd), "update_user_message_template", toolArgs)
 			if cliErr, ok := err.(*CLIError); ok && strings.Contains(cliErr.Message, "Invalid parameter") {
 				cliErr.Suggestion = "邮箱服务端仅支持更新草稿模板 (创建时带 --is-draft)；非草稿模板不可修改，请先 dws mail template delete 后用 --is-draft 重建"
 			}
@@ -3022,7 +3023,7 @@ user 对象字段：
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("delete_user_message_template", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_user_message_template", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 			})
@@ -3094,7 +3095,7 @@ user 对象字段：
 			if v, _ := cmd.Flags().GetString("display-name"); v != "" {
 				toolArgs["displayName"] = v
 			}
-			return callMCPTool("create_user_mail_contact", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_user_mail_contact", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(contactCreateCmd, LeafSpec{
@@ -3158,7 +3159,7 @@ user 对象字段：
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPTool("list_user_mail_contacts", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_user_mail_contacts", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(contactListCmd, LeafSpec{
@@ -3230,7 +3231,7 @@ user 对象字段：
 			if v, _ := cmd.Flags().GetString("display-name"); v != "" {
 				toolArgs["displayName"] = v
 			}
-			return callMCPTool("update_user_mail_contact", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_user_mail_contact", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(contactUpdateCmd, LeafSpec{
@@ -3281,7 +3282,7 @@ user 对象字段：
 			if err := validateRequiredFlags(cmd, "email", "contact-ids"); err != nil {
 				return err
 			}
-			return callMCPTool("batch_delete_user_mail_contacts", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "batch_delete_user_mail_contacts", map[string]any{
 				"email":      mustGetFlag(cmd, "email"),
 				"contactIds": parseRecipients(mustGetFlag(cmd, "contact-ids")),
 			})
@@ -3342,7 +3343,7 @@ user 对象字段：
 			if err := validateRequiredFlags(cmd, "email"); err != nil {
 				return err
 			}
-			return callMCPTool("get_auto_reply", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_auto_reply", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 			})
 		},
@@ -3384,7 +3385,7 @@ user 对象字段：
 				"scope":     mustGetFlag(cmd, "scope"),
 				"content":   mustGetFlag(cmd, "content"),
 			}
-			return callMCPTool("update_auto_reply", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_auto_reply", toolArgs)
 		},
 	}
 
@@ -3417,7 +3418,7 @@ user 对象字段：
 			if err := validateRequiredFlags(cmd, "email"); err != nil {
 				return err
 			}
-			return callMCPTool("list_mail_rules", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_mail_rules", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 			})
 		},
@@ -3476,7 +3477,7 @@ object 与 operation 合法组合：
 				return fmt.Errorf("--actions JSON 格式错误: %w", err)
 			}
 			toolArgs["actions"] = actions
-			return callMCPTool("create_mail_rule", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_mail_rule", toolArgs)
 		},
 	}
 
@@ -3519,7 +3520,7 @@ object 与 operation 合法组合：
 				return fmt.Errorf("--actions JSON 格式错误: %w", err)
 			}
 			toolArgs["actions"] = actions
-			return callMCPTool("update_mail_rule", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_mail_rule", toolArgs)
 		},
 	}
 
@@ -3535,7 +3536,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email", "id"); err != nil {
 				return err
 			}
-			return callMCPTool("delete_mail_rule", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_mail_rule", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 				"id":    mustGetFlag(cmd, "id"),
 			})
@@ -3555,7 +3556,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email", "id", "direction"); err != nil {
 				return err
 			}
-			return callMCPTool("adjust_mail_rule", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "adjust_mail_rule", map[string]any{
 				"email":     mustGetFlag(cmd, "email"),
 				"id":        mustGetFlag(cmd, "id"),
 				"direction": mustGetFlag(cmd, "direction"),
@@ -3601,7 +3602,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email"); err != nil {
 				return err
 			}
-			return callMCPTool("list_mailbox_allowlist", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_mailbox_allowlist", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 			})
 		},
@@ -3619,7 +3620,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email", "entries"); err != nil {
 				return err
 			}
-			return callMCPTool("add_mailbox_allowlist", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_mailbox_allowlist", map[string]any{
 				"email":   mustGetFlag(cmd, "email"),
 				"entries": parseRecipients(mustGetFlag(cmd, "entries")),
 			})
@@ -3638,7 +3639,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email", "entries"); err != nil {
 				return err
 			}
-			return callMCPTool("remove_mailbox_allowlist", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_mailbox_allowlist", map[string]any{
 				"email":   mustGetFlag(cmd, "email"),
 				"entries": parseRecipients(mustGetFlag(cmd, "entries")),
 			})
@@ -3669,7 +3670,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email"); err != nil {
 				return err
 			}
-			return callMCPTool("list_mailbox_blocklist", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_mailbox_blocklist", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 			})
 		},
@@ -3687,7 +3688,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email", "entries"); err != nil {
 				return err
 			}
-			return callMCPTool("add_mailbox_blocklist", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_mailbox_blocklist", map[string]any{
 				"email":   mustGetFlag(cmd, "email"),
 				"entries": parseRecipients(mustGetFlag(cmd, "entries")),
 			})
@@ -3706,7 +3707,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email", "entries"); err != nil {
 				return err
 			}
-			return callMCPTool("remove_mailbox_blocklist", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_mailbox_blocklist", map[string]any{
 				"email":   mustGetFlag(cmd, "email"),
 				"entries": parseRecipients(mustGetFlag(cmd, "entries")),
 			})
@@ -3730,7 +3731,7 @@ object 与 operation 合法组合：
 			if err := validateRequiredFlags(cmd, "email"); err != nil {
 				return err
 			}
-			return callMCPTool("list_mailbox_calendars", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_mailbox_calendars", map[string]any{
 				"email": mustGetFlag(cmd, "email"),
 			})
 		},
@@ -3791,7 +3792,7 @@ object 与 operation 合法组合：
 			if cursor := mustGetFlag(cmd, "cursor"); cursor != "" {
 				toolArgs["cursor"] = cursor
 			}
-			return callMCPTool("list_mailbox_calendar_events", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_mailbox_calendar_events", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(calendarEventListCmd, LeafSpec{
@@ -3924,7 +3925,7 @@ func injectInlineCids(body string, inlineFiles []inlineAttachInfo) string {
 // update_draft 更新已有草稿（draftTool 参数此时忽略）。
 //
 // 调用方负责决定后续操作（发送或仅保留草稿）。
-func runMailDraftWithAttachment(draftTool string, draftArgs map[string]any, messageId string, body string, attachments []string, inlineAttachments []string) (string, error) {
+func runMailDraftWithAttachment(ctx context.Context, draftTool string, draftArgs map[string]any, messageId string, body string, attachments []string, inlineAttachments []string) (string, error) {
 	// 预校验普通附件文件
 	type attachInfo struct {
 		path string
@@ -3976,7 +3977,7 @@ func runMailDraftWithAttachment(draftTool string, draftArgs map[string]any, mess
 
 	from, _ := draftArgs["from"].(string)
 
-	ctx, cancel := context.WithTimeout(context.Background(), filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(ctx, filePutFlowTimeout(ctx))
 	defer cancel()
 
 	// Step 0: 查询邮箱类型（个人/企业），用于确定附件上传域名
@@ -4073,11 +4074,11 @@ func runMailSendWithAttachment(cmd *cobra.Command, attachments []string, inlineA
 		draftArgs["ccRecipients"] = parseRecipients(v)
 	}
 
-	messageId, err := runMailDraftWithAttachment("create_draft", draftArgs, "", body, attachments, inlineAttachments)
+	messageId, err := runMailDraftWithAttachment(CommandContext(cmd), "create_draft", draftArgs, "", body, attachments, inlineAttachments)
 	if err != nil {
 		return err
 	}
-	return callMCPTool("send_draft", map[string]any{
+	return callMCPToolContext(CommandContext(cmd), "send_draft", map[string]any{
 		"email":           from,
 		"messageId":       messageId,
 		"saveToSentItems": true,
@@ -4190,7 +4191,12 @@ func httpPutMailAttachment(ctx context.Context, accountType string, uploadURL st
 	req.ContentLength = fileSize
 	req.Header.Set("Content-Type", "application/octet-stream")
 
-	client := mailHTTPClient()
+	client := mailClientForContext(ctx)
+	if _, ok := execctx.From(ctx); ok && client != nil {
+		copy := *client
+		copy.Timeout = FilePutClientTimeout(ctx)
+		client = &copy
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("attachment upload failed: %w", err)
@@ -4306,7 +4312,12 @@ func httpGetMailAttachment(ctx context.Context, accountType string, downloadURL 
 		return fmt.Errorf("failed to create download request: %w", err)
 	}
 
-	client := mailHTTPClient()
+	client := mailClientForContext(ctx)
+	if _, ok := execctx.From(ctx); ok && client != nil {
+		copy := *client
+		copy.Timeout = FilePutClientTimeout(ctx)
+		client = &copy
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("attachment download failed: %w", err)
@@ -4343,7 +4354,7 @@ func runMailAttachmentDownload(cmd *cobra.Command) error {
 
 	destPath := filepath.Join(outputDir, name)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), 10*time.Minute)
 	defer cancel()
 
 	// Step 1: 查询邮箱类型（个人/企业），用于确定附件下载域名
@@ -4373,7 +4384,7 @@ func runMailAttachmentDownload(cmd *cobra.Command) error {
 		return fmt.Errorf("下载附件失败: %w", err)
 	}
 
-	deps.Out.PrintInfo(fmt.Sprintf("附件已保存到: %s", destPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("附件已保存到: %s", destPath))
 	return nil
 }
 
@@ -4432,4 +4443,11 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode, overwrite bool)
 	_ = atomicRemove(tmpName)
 	success = true
 	return nil
+}
+
+func mailClientForContext(ctx context.Context) *http.Client {
+	if execctx.IsServerMode(ctx) {
+		return &http.Client{Timeout: FilePutClientTimeout(ctx)}
+	}
+	return mailHTTPClient()
 }

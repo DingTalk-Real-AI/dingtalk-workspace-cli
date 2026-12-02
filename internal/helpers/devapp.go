@@ -943,7 +943,7 @@ func devAppFetchAppName(runner executor.Runner, cmd *cobra.Command, locator map[
 		devAppGetTool,
 		locator,
 	)
-	result, err := runner.Run(cmd.Context(), inv)
+	result, err := runner.Run(CommandContext(cmd), inv)
 	if err != nil {
 		return "", err
 	}
@@ -2028,7 +2028,7 @@ func runDevAppTool(runner executor.Runner, cmd *cobra.Command, tool string, para
 		params,
 	)
 	invocation.DryRun = commandDryRun(cmd)
-	result, err := runner.Run(cmd.Context(), invocation)
+	result, err := runner.Run(CommandContext(cmd), invocation)
 	if err != nil {
 		return err
 	}
@@ -2134,7 +2134,7 @@ func DevAppCommandResultFromPayload(tool string, payload any, dryRun bool) outpu
 // remains active only for commands that have not advanced to unified_active.
 func writeDevRolloutResult(cmd *cobra.Command, result output.CommandResult, legacy *output.Envelope, fallback output.Format) error {
 	if output.UsesUnifiedResult(cmd) {
-		return output.StoreResult(cmd.Context(), result)
+		return output.StoreResult(CommandContext(cmd), result)
 	}
 	if output.CommandRollout(cmd) == output.RolloutDualValidate {
 		// Shadow-build/validate the unified result without a second business invocation and

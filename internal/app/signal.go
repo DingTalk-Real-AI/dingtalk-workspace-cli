@@ -19,7 +19,7 @@ var rootEscalateSignal = func(sig os.Signal) {
 }
 var (
 	rootFindProcess = os.FindProcess
-	rootExitProcess = os.Exit
+	rootExitProcess = func(int) {}
 )
 
 func redeliverProcessSignal(sig os.Signal) {

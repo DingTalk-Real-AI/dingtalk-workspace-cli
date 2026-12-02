@@ -81,7 +81,7 @@ func installMarkdownDriveDeps(t *testing.T, caller *markdownDriveCaller) (*bytes
 
 func executeMarkdownDriveCommand(t *testing.T, product *cobra.Command, input io.Reader, args ...string) error {
 	t.Helper()
-	root := &cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true}
+	root := legacyCommand(&cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true})
 	root.PersistentFlags().Bool("dry-run", false, "preview only")
 	root.PersistentFlags().BoolP("yes", "y", false, "skip confirmation")
 	root.AddCommand(product)
@@ -90,18 +90,18 @@ func executeMarkdownDriveCommand(t *testing.T, product *cobra.Command, input io.
 		input = strings.NewReader("")
 	}
 	root.SetIn(input)
-	root.SetOut(io.Discard)
+	root.SetOut(GetFormatter().w)
 	if deps != nil && deps.Out != nil {
 		root.SetErr(deps.Out.errW)
 	} else {
-		root.SetErr(io.Discard)
+		root.SetErr(GetFormatter().errW)
 	}
 	return corecmd.ExecuteForTest(root)
 }
 
 func executeMarkdownGlobalDryRun(t *testing.T, product *cobra.Command, args ...string) error {
 	t.Helper()
-	root := &cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true}
+	root := legacyCommand(&cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true})
 	root.PersistentFlags().Bool("dry-run", false, "preview only")
 	root.PersistentFlags().BoolP("yes", "y", false, "skip confirmation")
 	if err := root.PersistentFlags().Set("dry-run", "true"); err != nil {
@@ -110,7 +110,7 @@ func executeMarkdownGlobalDryRun(t *testing.T, product *cobra.Command, args ...s
 	root.AddCommand(product)
 	root.SetArgs(args)
 	root.SetIn(strings.NewReader(""))
-	root.SetOut(io.Discard)
+	root.SetOut(GetFormatter().w)
 	if deps != nil && deps.Out != nil {
 		root.SetErr(deps.Out.errW)
 	}
@@ -581,7 +581,7 @@ func TestCrossPlatformCoverageMarkdownCreateFolderAutoRouting(t *testing.T) {
 
 func TestCrossPlatformCoverageMarkdownCreateTargetExplicitRoutesBypassFolderProbe(t *testing.T) {
 	t.Run("conflicting explicit routes fail closed", func(t *testing.T) {
-		got, err := resolveTextCreateTarget(context.Background(), markdownTextFileSpec, "folder", "space", "workspace")
+		got, err := resolveTextCreateTarget(legacyTestContext(), markdownTextFileSpec, "folder", "space", "workspace")
 		if err == nil || got {
 			t.Fatalf("useDoc=%v err=%v, want false with an error", got, err)
 		}
@@ -602,7 +602,7 @@ func TestCrossPlatformCoverageMarkdownCreateTargetExplicitRoutesBypassFolderProb
 		t.Run(test.name, func(t *testing.T) {
 			caller := &markdownDriveCaller{format: "json"}
 			installMarkdownDriveDeps(t, caller)
-			got, err := resolveTextCreateTarget(context.Background(), markdownTextFileSpec, test.folderID, test.spaceID, test.workspaceID)
+			got, err := resolveTextCreateTarget(legacyTestContext(), markdownTextFileSpec, test.folderID, test.spaceID, test.workspaceID)
 			if err != nil || got != test.wantDoc {
 				t.Fatalf("useDoc=%v err=%v, want useDoc=%v", got, err, test.wantDoc)
 			}
@@ -909,7 +909,7 @@ func TestMarkdownDownloadHelpersCoverFailuresAndFallbackNames(t *testing.T) {
 	t.Run("drive MCP error", func(t *testing.T) {
 		caller := &markdownDriveCaller{steps: []markdownDriveStep{{err: boom}}}
 		installMarkdownDriveDeps(t, caller)
-		if _, _, err := downloadFromDrive(context.Background(), "file-1", "space-1"); !errors.Is(err, boom) {
+		if _, _, err := downloadFromDrive(legacyTestContext(), "file-1", "space-1"); !errors.Is(err, boom) {
 			t.Fatalf("error = %v, want %v", err, boom)
 		}
 	})
@@ -917,7 +917,7 @@ func TestMarkdownDownloadHelpersCoverFailuresAndFallbackNames(t *testing.T) {
 	t.Run("doc MCP error", func(t *testing.T) {
 		caller := &markdownDriveCaller{steps: []markdownDriveStep{{err: boom}}}
 		installMarkdownDriveDeps(t, caller)
-		if _, _, err := downloadFromDoc(context.Background(), "node-1"); !errors.Is(err, boom) {
+		if _, _, err := downloadFromDoc(legacyTestContext(), "node-1"); !errors.Is(err, boom) {
 			t.Fatalf("error = %v, want %v", err, boom)
 		}
 	})
@@ -926,7 +926,7 @@ func TestMarkdownDownloadHelpersCoverFailuresAndFallbackNames(t *testing.T) {
 		caller := &markdownDriveCaller{steps: []markdownDriveStep{{text: downloadPayload}}}
 		installMarkdownDriveDeps(t, caller)
 		installMarkdownHTTPGet(t, "drive body")
-		content, name, err := downloadFromDrive(context.Background(), "file-1", "space-1")
+		content, name, err := downloadFromDrive(legacyTestContext(), "file-1", "space-1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -939,7 +939,7 @@ func TestMarkdownDownloadHelpersCoverFailuresAndFallbackNames(t *testing.T) {
 		caller := &markdownDriveCaller{steps: []markdownDriveStep{{text: downloadPayload}}}
 		installMarkdownDriveDeps(t, caller)
 		installMarkdownHTTPGet(t, "doc body")
-		content, name, err := downloadFromDoc(context.Background(), "node-1")
+		content, name, err := downloadFromDoc(legacyTestContext(), "node-1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -955,14 +955,14 @@ func TestMarkdownDownloadHelpersCoverFailuresAndFallbackNames(t *testing.T) {
 		{
 			name: "drive",
 			run: func() error {
-				_, _, err := downloadFromDrive(context.Background(), "file-1", "")
+				_, _, err := downloadFromDrive(legacyTestContext(), "file-1", "")
 				return err
 			},
 		},
 		{
 			name: "doc",
 			run: func() error {
-				_, _, err := downloadFromDoc(context.Background(), "node-1")
+				_, _, err := downloadFromDoc(legacyTestContext(), "node-1")
 				return err
 			},
 		},
@@ -1002,7 +1002,7 @@ func TestMarkdownFetchRemoteFileNamePropagatesLookupError(t *testing.T) {
 	boom := errors.New("metadata failed")
 	caller := &markdownDriveCaller{steps: []markdownDriveStep{{err: boom}}}
 	installMarkdownDriveDeps(t, caller)
-	if _, err := fetchRemoteFileName(context.Background(), "node-1", true); !errors.Is(err, boom) {
+	if _, err := fetchRemoteFileName(legacyTestContext(), "node-1", true); !errors.Is(err, boom) {
 		t.Fatalf("error = %v, want %v", err, boom)
 	}
 }
@@ -1067,7 +1067,7 @@ func TestMarkdownPublishesTypedConstraints(t *testing.T) {
 func TestMarkdownContentSourcesAndHumanDiffs(t *testing.T) {
 	caller := &markdownDriveCaller{format: "raw"}
 	stdout, _ := installMarkdownDriveDeps(t, caller)
-	cmd := &cobra.Command{Use: "source"}
+	cmd := legacyCommand(&cobra.Command{Use: "source"})
 	cmd.SetIn(strings.NewReader("from stdin"))
 
 	if got, err := resolveMarkdownContentSource(cmd, "-"); err != nil || got != "from stdin" {
@@ -1093,14 +1093,14 @@ func TestMarkdownContentSourcesAndHumanDiffs(t *testing.T) {
 	if !strings.Contains(overwriteDiff, "... (") || !strings.Contains(overwriteDiff, "No write performed") {
 		t.Fatalf("overwrite diff did not truncate safely:\n%s", overwriteDiff)
 	}
-	if err := printTextPatchDiff("node-1", "old", "new", 1, markdownTextFileSpec); err != nil {
+	if err := printTextPatchDiff(legacyTestContext(), "node-1", "old", "new", 1, markdownTextFileSpec); err != nil {
 		t.Fatal(err)
 	}
 	if text := stdout.String(); !strings.Contains(text, "markdown patch") || !strings.Contains(text, "- old") || !strings.Contains(text, "+ new") {
 		t.Fatalf("human patch diff = %q", text)
 	}
 	stdout.Reset()
-	if err := printMarkdownDryRun(map[string]any{"operation": "fetch"}, "获取 Markdown 内容", "node-1"); err != nil {
+	if err := printMarkdownDryRun(legacyTestContext(), map[string]any{"operation": "fetch"}, "获取 Markdown 内容", "node-1"); err != nil {
 		t.Fatal(err)
 	}
 	if text := stdout.String(); !strings.Contains(text, "获取 Markdown 内容") || !strings.Contains(text, "node-1") {
@@ -1296,7 +1296,7 @@ func TestCrossPlatformCoverageMarkdownDomainResolutionErrorsAreActionable(t *tes
 				steps:  test.steps,
 			}
 			installMarkdownDriveDeps(t, caller)
-			_, err := resolveFileDomain(context.Background(), "node-1")
+			_, err := resolveFileDomain(legacyTestContext(), "node-1")
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error = %v, want substring %q", err, test.want)
 			}
@@ -1315,7 +1315,7 @@ func TestCrossPlatformCoverageMarkdownDomainResolutionErrorsAreActionable(t *tes
 			steps:  []markdownDriveStep{{text: `{"result":{"fileName":"a.md"}}`}},
 		}
 		installMarkdownDriveDeps(t, caller)
-		domain, err := resolveFileDomain(context.Background(), "node-1")
+		domain, err := resolveFileDomain(legacyTestContext(), "node-1")
 		if err != nil || domain != "drive" || len(caller.calls) != 1 {
 			t.Fatalf("domain=%q err=%v calls=%#v", domain, err, caller.calls)
 		}

@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -85,7 +84,7 @@ func TestCrossPlatformCoverageReportHandlerRemainingCoverage(t *testing.T) {
 func TestCrossPlatformCoverageReportReadableRemainingCoverage(t *testing.T) {
 	caller := &reportTestCaller{format: "json", response: "{"}
 	installReportTestDeps(t, caller)
-	if got := reportDetailForListRow(context.Background(), "report", true); got.markdownLink != "查看详情" {
+	if got := reportDetailForListRow(legacyTestContext(), "report", true); got.markdownLink != "查看详情" {
 		t.Fatalf("invalid detail fallback = %#v", got)
 	}
 	if got := reportMarkdownLinkFromResponse(map[string]any{"dingtalkOpenMarkdownLink": " [open](url) "}); got != "[open](url)" {

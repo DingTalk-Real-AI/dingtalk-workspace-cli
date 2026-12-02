@@ -28,7 +28,7 @@ func TestCrossPlatformCoverageEmployeeApprovalCards(t *testing.T) {
 			if err := saveDigitalEmployeeBinding(r.dir, r.cfg.Binding); err != nil {
 				t.Fatal(err)
 			}
-			runtimeCtx, stopRuntime := context.WithTimeout(context.Background(), 3*time.Second)
+			runtimeCtx, stopRuntime := context.WithTimeout(legacyTestContext(), 3*time.Second)
 			defer stopRuntime()
 			r.ctx = runtimeCtx
 			// 回合结束不等于员工退出；超时后仍需使用员工上下文更新原卡。
@@ -212,7 +212,7 @@ func TestCrossPlatformCoverageEmployeeApprovalBoundaries(t *testing.T) {
 	// 原生操作者解析失败、空 token 均须保守拒绝。
 	for _, token := range []*auth.TokenData{nil, {AccessToken: "employee-token"}} {
 		testseam.Swap(t, &employeeSelfIdentityToken, func(context.Context, string) (*auth.TokenData, error) { return token, errors.New("unavailable") })
-		if _, err := employeeApprovalOperator(context.Background(), digitalEmployeeBinding{}, "443102"); err == nil {
+		if _, err := employeeApprovalOperator(legacyTestContext(), digitalEmployeeBinding{}, "443102"); err == nil {
 			t.Fatal("identity failure accepted")
 		}
 	}
@@ -240,7 +240,7 @@ func TestCrossPlatformCoverageEmployeeApprovalSchemaAndOperator(t *testing.T) {
 	testseam.Swap(t, &employeeSelfIdentityToken, func(context.Context, string) (*auth.TokenData, error) {
 		return &auth.TokenData{AccessToken: "employee-token"}, nil
 	})
-	got, err := employeeApprovalOperator(context.Background(), digitalEmployeeBinding{DWSProfile: "corp:employee"}, "443102")
+	got, err := employeeApprovalOperator(legacyTestContext(), digitalEmployeeBinding{DWSProfile: "corp:employee"}, "443102")
 	if err != nil || got != "owner" {
 		t.Fatalf("wrong scoped operator: %q %v", got, err)
 	}

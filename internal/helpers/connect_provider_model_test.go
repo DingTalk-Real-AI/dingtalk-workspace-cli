@@ -14,7 +14,6 @@
 package helpers
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,7 +114,7 @@ func TestForwardReturnsHintOnAPIError(t *testing.T) {
 	bin := writeShellExecutable(t, stub, "fakeagent", "echo 'API Error: 422 未找到匹配的自定义供应商配置，请检查模型名称'\nexit 0\n")
 
 	f := &execForwarder{name: "claudecode", argv: []string{bin}, timeout: 10_000_000_000}
-	got, err := f.forward(context.Background(), "conv-1", "hi")
+	got, err := f.forward(legacyTestContext(), "conv-1", "hi")
 	if err != nil {
 		t.Fatalf("forward returned err: %v", err)
 	}
@@ -129,7 +128,7 @@ func TestForwardReturnsHintOnAPIError(t *testing.T) {
 	// A normal reply is untouched.
 	okBin := writeShellExecutable(t, stub, "okagent", "echo '你好，这是正常回复'\n")
 	f2 := &execForwarder{name: "claudecode", argv: []string{okBin}, timeout: 10_000_000_000}
-	got2, err := f2.forward(context.Background(), "conv-2", "hi")
+	got2, err := f2.forward(legacyTestContext(), "conv-2", "hi")
 	if err != nil {
 		t.Fatalf("forward (normal) err: %v", err)
 	}

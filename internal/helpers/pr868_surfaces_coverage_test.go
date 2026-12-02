@@ -25,8 +25,8 @@ func executePR868Command(t *testing.T, root *cobra.Command, args ...string) erro
 	t.Cleanup(func() { os.Args = oldArgs })
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
 	return corecmd.ExecuteForTest(root)
 }
@@ -445,7 +445,7 @@ func TestCrossPlatformCoverageDriveLatestHelpers(t *testing.T) {
 
 	installScriptedCaller(t, &scriptedToolCaller{dry: true, format: "json"})
 	listCmd := &cobra.Command{Use: "list"}
-	listCmd.SetContext(context.Background())
+	listCmd.SetContext(legacyTestContext())
 	if err := runDriveListLatest(listCmd, map[string]any{"spaceId": "s"}, "folder", 2, "*.md", true); err != nil {
 		t.Fatalf("dry-run latest: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestCrossPlatformCoverageDriveLatestHelpers(t *testing.T) {
 	os.Args = []string{"dws", "drive", "list"}
 	t.Cleanup(func() { os.Args = oldArgs })
 	listCmd2 := &cobra.Command{Use: "list"}
-	listCmd2.SetContext(context.Background())
+	listCmd2.SetContext(legacyTestContext())
 	if err := runDriveListLatest(listCmd2, nil, "", 5, "*.md", false); err != nil {
 		t.Fatalf("latest scan: %v", err)
 	}
@@ -472,8 +472,8 @@ func executeWhiteboardCommand(t *testing.T, args ...string) error {
 	root := newDocWhiteboardCommand()
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
 	return corecmd.ExecuteForTest(root)
 }
@@ -524,27 +524,27 @@ func TestCrossPlatformCoverageWhiteboardInsertPaths(t *testing.T) {
 			t.Fatal("extract id")
 		}
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{err: context.Canceled}}})
-		if _, err := queryWhiteboardCardNode(context.Background(), "n", "b"); err == nil {
+		if _, err := queryWhiteboardCardNode(legacyTestContext(), "n", "b"); err == nil {
 			t.Fatal("expected query error")
 		}
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{`}}})
-		if _, err := queryWhiteboardCardNode(context.Background(), "n", "b"); err == nil {
+		if _, err := queryWhiteboardCardNode(legacyTestContext(), "n", "b"); err == nil {
 			t.Fatal("expected parse error")
 		}
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"blocks":[{"blockId":"other","jsonml":"[]"}]}`}}})
-		if _, err := queryWhiteboardCardNode(context.Background(), "n", "b"); err == nil {
+		if _, err := queryWhiteboardCardNode(legacyTestContext(), "n", "b"); err == nil {
 			t.Fatal("expected missing block")
 		}
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"blocks":[{"blockId":"b","jsonml":"not-json"}]}`}}})
-		if _, err := queryWhiteboardCardNode(context.Background(), "n", "b"); err == nil {
+		if _, err := queryWhiteboardCardNode(legacyTestContext(), "n", "b"); err == nil {
 			t.Fatal("expected jsonml parse error")
 		}
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":{"blocks":[{"blockId":"b","jsonml":"[\"card\"]"}]}}`}}})
-		if _, err := queryWhiteboardCardAttrs(context.Background(), "n", "b"); err == nil {
+		if _, err := queryWhiteboardCardAttrs(legacyTestContext(), "n", "b"); err == nil {
 			t.Fatal("expected missing attrs")
 		}
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"blocks":[{"blockId":"b","jsonml":"[\"card\",null]"}]}`}}})
-		if _, err := queryWhiteboardCardAttrs(context.Background(), "n", "b"); err == nil {
+		if _, err := queryWhiteboardCardAttrs(legacyTestContext(), "n", "b"); err == nil {
 			t.Fatal("expected nil attrs")
 		}
 	})
