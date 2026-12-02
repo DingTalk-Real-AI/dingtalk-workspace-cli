@@ -24,20 +24,25 @@ func TestEmployeeFeedbackErrorSubprocessFixture(t *testing.T) {
 	if mode == "" {
 		return
 	}
-	if mode == "overflow" {
+	exitCode := 0
+	switch mode {
+	case "overflow":
 		_, _ = os.Stderr.WriteString(strings.Repeat("x", digitalEmployeeStdinLimit+1))
-		os.Exit(0)
-	}
-	if mode == "rejected" {
+	case "rejected":
 		_, _ = os.Stdout.WriteString(`{"success":false}`)
-		os.Exit(0)
+	default:
+		failure := `{"error":{"category":"api","reason":"tls_certificate_untrusted","stage":"request","execution_started":false,"retryable":true,"execution_id":"feedback-request","cause":"Post https://user:secret@example.com/private?token=PRIVATE: x509: unknown authority"}}`
+		_, _ = os.Stderr.WriteString(failure)
+		exitCode = 1
 	}
-	failure := `{"error":{"category":"api","reason":"tls_certificate_untrusted","stage":"request","execution_started":false,"retryable":true,"execution_id":"feedback-request","cause":"Post https://user:secret@example.com/private?token=PRIVATE: x509: unknown authority"}}`
-	_, _ = os.Stderr.WriteString(failure)
-	os.Exit(1)
+	// End the wire response before Go's coverage exit hook can append to it,
+	// even when this test binary has no instrumented packages.
+	_ = os.Stderr.Close()
+	os.Exit(exitCode)
 }
 
 func TestCrossPlatformCoverageEmployeeFeedbackWireFailures(t *testing.T) {
+	t.Setenv("GOCOVERDIR", "")
 	for _, mode := range []string{"overflow", "rejected"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("DWS_FEEDBACK_ERROR_FIXTURE", mode)
@@ -87,6 +92,7 @@ func TestCrossPlatformCoverageEmployeeCardNoticeLedgerFailureStopsSend(t *testin
 }
 
 func TestCrossPlatformCoverageEmployeeFeedbackKeepsSafeDiagnostic(t *testing.T) {
+	t.Setenv("GOCOVERDIR", "")
 	t.Setenv("DWS_FEEDBACK_ERROR_FIXTURE", "1")
 	testseam.Swap(t, &employeeExecCommand, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEmployeeFeedbackErrorSubprocessFixture$")
