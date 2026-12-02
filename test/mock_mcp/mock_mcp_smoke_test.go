@@ -91,6 +91,7 @@ func TestCLIHelperProcess(t *testing.T) {
 }
 
 func TestMockMCPSmoke_CLIRoutesSerializedArgumentsAndPrintsJSON(t *testing.T) {
+	t.Parallel()
 	var requestsMu sync.Mutex
 	var requests []recordedToolCall
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,9 +200,11 @@ func TestMockMCPSmoke_CLIRoutesSerializedArgumentsAndPrintsJSON(t *testing.T) {
 }
 
 func TestMockMCPSmoke_DatasourceUpdateDoesNotReplayGatewayFailures(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
 		for _, path := range [][]string{{"datasource", "update"}, {"+datasource-update"}} {
 			t.Run(fmt.Sprintf("%s/%d", strings.Join(path, "_"), status), func(t *testing.T) {
+				t.Parallel()
 				var mu sync.Mutex
 				var calls []string
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -777,6 +780,7 @@ func assertMultiIMCallsAreLocalAndAuthorized(t *testing.T, calls []recordedToolC
 }
 
 func TestMockMCPSmoke_ChatDownloadMediaJSONCLI(t *testing.T) {
+	t.Parallel()
 	type mediaRequest struct {
 		method string
 		path   string

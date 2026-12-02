@@ -30,7 +30,7 @@ import "testing"
 // Swap cannot forget the restore. Like the manual pattern it replaces, Swap
 // mutates process-global state and is therefore NOT safe for t.Parallel tests
 // — sequential tests only.
-func Swap[T any](t *testing.T, ptr *T, next T) {
+func Swap[T any](t testing.TB, ptr *T, next T) {
 	t.Helper()
 	prev := *ptr
 	*ptr = next
