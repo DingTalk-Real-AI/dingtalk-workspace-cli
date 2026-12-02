@@ -83,7 +83,7 @@ def run_tests(cover, targets, profile, pattern=SUPPORTING):
 
 
 def covered_by_fast_targets(cover, module):
-    args = ["go", "run", str(CI.parent / "policy/coverage-gate/main.go"), "--changed-only",
+    args = ["go", "run", str(CI.parent / "policy/coverage-gate/main.go"), "--changed-only", "--scope-buildable",
             "--base-ref", os.environ["COVERAGE_BASE_REF"], "--module", module,
             "--diff-profile", str(PROFILE)]
     for package in cover:

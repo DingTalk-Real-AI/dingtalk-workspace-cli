@@ -144,6 +144,7 @@ exec "$REAL_GO" "$@"
 		writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/operations.go", "package drive\nimport \"example.com/fixture/internal/helpers\"\nfunc Value() int { return 2 * helpers.Value() }\n")
 		writeChangedTestPackagesFixture(t, repo, "skills/multi/dingtalk-drive/SKILL.md", "Updated drive commands\n")
 		writeChangedTestPackagesFixture(t, repo, "internal/cli/run.go", "package cli\nfunc Run() int { return 2 }\n")
+		writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/excluded.go", "//go:build fixture_disabled_tag\n\npackage drive\nfunc Excluded() int { return 1 }\n")
 		mixed := commitChangedTestPackagesFixture(t, repo, "drive implementation and embedded skill")
 		run(t, next, mixed, "", "./internal/shortcut/drive", consumers)
 	})
