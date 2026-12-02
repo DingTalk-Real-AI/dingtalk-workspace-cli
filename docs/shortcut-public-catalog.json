@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-02T16:48:42.681579",
+  "generated_at": "2026-12-02T17:07:44.014096",
   "count": 502,
   "results": [
     {
@@ -139,7 +139,7 @@
       "risk": "write",
       "status": "reviewed_available",
       "disposition": "semantic_adapter",
-      "semantic_delta": "保留条件写和严格写回执校验；默认 App 可能初始化，无需确认，created=true 后独立读回同一 appId。只查看用 app inspect。",
+      "semantic_delta": "保留条件写和严格写回执校验；默认 App 可能初始化，需确认，created=true 后独立读回同一 appId。只查看用 app inspect。",
       "availability": "available"
     },
     {
@@ -179,7 +179,7 @@
       "risk": "write",
       "status": "reviewed_available",
       "disposition": "semantic_adapter",
-      "semantic_delta": "保留条件写和严格写回执校验；默认 App 可能初始化，无需确认。只查看页面用 app page list-readonly。",
+      "semantic_delta": "保留条件写和严格写回执校验；默认 App 可能初始化，需确认。只查看页面用 app page list-readonly。",
       "availability": "available"
     },
     {

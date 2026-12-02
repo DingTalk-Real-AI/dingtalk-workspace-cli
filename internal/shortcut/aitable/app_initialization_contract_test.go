@@ -10,12 +10,18 @@ import (
 	"testing"
 )
 
-func TestCrossPlatformCoverageAppInitializationWithoutYesStillUsesStrictWriteAndReadback(t *testing.T) {
+func TestCrossPlatformCoverageAppInitializationRequiresConfirmationAndVerifiesWrite(t *testing.T) {
+	for _, command := range []string{"+app-get", "+app-page-list"} {
+		caller := &upsertByKeyCaller{}
+		if _, err := runAITableCompositeCLI(t, caller, command, "--base-id", "B"); err == nil || len(caller.calls) != 0 {
+			t.Fatalf("%s must require confirmation before sending requests: err=%v calls=%v", command, err, caller.calls)
+		}
+	}
 	for _, created := range []bool{false, true} {
 		first := parityStep(map[string]any{"status": "success", "data": map[string]any{"created": created, "app": map[string]any{"appId": "A"}}})
 		read := parityStep(map[string]any{"status": "success", "data": map[string]any{"created": false, "app": map[string]any{"appId": "A"}}})
 		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{first, read}}
-		out, err := runAITableCompositeCLI(t, caller, "+app-get", "--base-id", "B")
+		out, err := runAITableCompositeCLI(t, caller, "+app-get", "--base-id", "B", "--yes")
 		wantCalls := 1
 		if created {
 			wantCalls = 2
@@ -30,12 +36,12 @@ func TestCrossPlatformCoverageAppInitializationWithoutYesStillUsesStrictWriteAnd
 		}
 	}
 	caller := &upsertByKeyCaller{steps: []upsertByKeyStep{parityStep(map[string]any{"status": "success", "data": map[string]any{"pages": []any{}, "total": 0}})}}
-	if _, err := runAITableCompositeCLI(t, caller, "+app-page-list", "--base-id", "B"); err != nil || len(caller.calls) != 1 {
+	if _, err := runAITableCompositeCLI(t, caller, "+app-page-list", "--base-id", "B", "--yes"); err != nil || len(caller.calls) != 1 {
 		t.Fatalf("list gate: %v %v", err, caller.calls)
 	}
-	// Empty text cannot establish a write result, even after removing confirmation.
+	// Empty text cannot establish a confirmed write result.
 	caller = &upsertByKeyCaller{steps: []upsertByKeyStep{{text: ""}}}
-	if _, err := runAITableCompositeCLI(t, caller, "+app-get", "--base-id", "B"); err == nil {
+	if _, err := runAITableCompositeCLI(t, caller, "+app-get", "--base-id", "B", "--yes"); err == nil {
 		t.Fatal("strict acknowledgement disabled")
 	}
 }
@@ -45,7 +51,7 @@ func TestCrossPlatformCoverageAppInitializationUnknownReadbackDoesNotReplay(t *t
 		parityStep(map[string]any{"status": "success", "data": map[string]any{"created": true, "app": map[string]any{"appId": "A"}}}),
 		{err: errors.New("readback unavailable")},
 	}}
-	_, err := runAITableCompositeCLI(t, caller, "+app-get", "--base-id", "B")
+	_, err := runAITableCompositeCLI(t, caller, "+app-get", "--base-id", "B", "--yes")
 	if err == nil || len(caller.calls) != 2 {
 		t.Fatalf("unknown was retried: %v %v", err, caller.calls)
 	}

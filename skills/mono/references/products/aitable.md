@@ -413,7 +413,7 @@ dws aitable app widget list --base-id <BASE_ID> --page-id <PAGE_ID> --format jso
 dws aitable app widget get --base-id <BASE_ID> --page-id <PAGE_ID> --widget-id <WIDGET_ID> --format json
 ```
 
-只有明确接受无 App 时初始化，才用 `app get` / `app page list` 或 `+app-get` / `+app-page-list`；四入口均为 `effect=write`、`risk=low`、`confirmation=not_required`、`idempotency=idempotent`，不要求 `--yes`。向用户解释 App 查询契约时，四项 Safety 一并说明，不省略 `risk=low`；low 不表示纯读。纯读两入口为 `read/low/not_required/idempotent`。能力未知时停止，不删 false、不改成字符串，也不回退初始化。列表回执没有 created/appId，不能从空列表判断是否静默初始化。
+只有明确接受无 App 时初始化，才用 `app get` / `app page list` 或 `+app-get` / `+app-page-list`；四入口均为 `effect=write`、`idempotency=idempotent`。原子入口为 `risk=low`、`confirmation=not_required`；Shortcut 为 `risk=medium`、`confirmation=user_required`，确认后使用 `--yes`。解释时一并说明四项 Safety。纯读两入口为 `read/low/not_required/idempotent`。能力未知时停止，不删 false、不改成字符串，也不回退初始化。列表回执没有 created/appId，不能从空列表判断是否静默初始化。
 
 纯读能力预检针对上游 `get_app` / `list_app_pages` 的 MCP tools/list `inputSchema.autoCreate`，不是 CLI flags。CLI 不暴露该参数是预期行为，不能据此判断上游是否支持 boolean false。上游参数能力缺失、类型不明或不接受 false 时停止，零业务调用。
 

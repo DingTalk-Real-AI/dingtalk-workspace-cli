@@ -262,7 +262,11 @@ func TestCrossPlatformCoverageAppQuerySchemaAndSelection(t *testing.T) {
 	}
 	for _, path := range []string{"aitable app get", "aitable app page list", "aitable +app-get", "aitable +app-page-list"} {
 		tool := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
-		if tool["effect"] != "write" || tool["risk"] != "low" || tool["confirmation"] != "not_required" || tool["idempotency"] != "idempotent" {
+		risk, confirmation := "low", "not_required"
+		if strings.HasPrefix(path, "aitable +") {
+			risk, confirmation = "medium", "user_required"
+		}
+		if tool["effect"] != "write" || tool["risk"] != risk || tool["confirmation"] != confirmation || tool["idempotency"] != "idempotent" {
 			t.Fatalf("legacy conditional write: %s %+v", path, tool)
 		}
 		if path == "aitable app page list" {

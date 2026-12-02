@@ -85,7 +85,7 @@ func TestCrossPlatformCoverageSchemaAitableBetaWaitAndSafetyDelivery(t *testing.
 	}
 	for _, path := range []string{"aitable +app-get", "aitable +app-page-list"} {
 		tool := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
-		if tool["effect"] != "write" || tool["risk"] != "low" || tool["confirmation"] != "not_required" || tool["idempotency"] != "idempotent" {
+		if tool["effect"] != "write" || tool["risk"] != "medium" || tool["confirmation"] != "user_required" || tool["idempotency"] != "idempotent" {
 			t.Fatalf("conditional write delivery %s: %#v", path, tool)
 		}
 	}
