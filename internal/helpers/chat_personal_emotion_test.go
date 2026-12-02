@@ -14,6 +14,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -402,10 +403,10 @@ func writeLargePersonalEmotionGIF(t *testing.T) (string, []byte) {
 	}
 	anim := &gif.GIF{LoopCount: 0}
 	seed := uint32(7)
-	for frameIndex := 0; frameIndex < 30; frameIndex++ {
-		frame := image.NewPaletted(image.Rect(0, 0, 360, 360), palette)
-		for y := 0; y < 360; y++ {
-			for x := 0; x < 360; x++ {
+	for frameIndex := 0; frameIndex < 6; frameIndex++ {
+		frame := image.NewPaletted(image.Rect(0, 0, 96, 96), palette)
+		for y := 0; y < 96; y++ {
+			for x := 0; x < 96; x++ {
 				seed = seed*1664525 + 1013904223
 				frame.SetColorIndex(x, y, uint8(seed>>24))
 			}
@@ -418,8 +419,8 @@ func writeLargePersonalEmotionGIF(t *testing.T) (string, []byte) {
 	if err := gif.EncodeAll(&buf, anim); err != nil {
 		t.Fatal(err)
 	}
-	if buf.Len() <= int(personalEmotionImageMaxBytes) {
-		t.Fatalf("test GIF size = %d, want > %d", buf.Len(), personalEmotionImageMaxBytes)
+	if buf.Len() <= int(personalEmotionImageMaxBytesLimit) {
+		t.Fatalf("test GIF size = %d, want > %d", buf.Len(), personalEmotionImageMaxBytesLimit)
 	}
 	filePath := filepath.Join(t.TempDir(), "large.gif")
 	if err := os.WriteFile(filePath, buf.Bytes(), 0o600); err != nil {
@@ -565,7 +566,8 @@ func TestChatEmotionFavoriteFilePathCompressesLargePNGBeforeUpload(t *testing.T)
 }
 
 func TestChatEmotionFavoriteFilePathCompressesLargeGIFKeepingAnimation(t *testing.T) {
-	// AC-01c: 超过 2MB 的 GIF 压缩后仍以 gif 上传，并保留多帧动图。
+	// AC-01c: 超过大小限制 的 GIF 压缩后仍以 gif 上传，并保留多帧动图。
+	testseam.Swap(t, &personalEmotionImageMaxBytesLimit, int64(64<<10))
 	imagePath, original := writeLargePersonalEmotionGIF(t)
 	caller := &personalEmotionUploadCaller{uploadText: `{"success":true,"mediaIdV2":"$v2-media"}`}
 	err := executePersonalEmotionCallerCommand(t, caller, "emotion", "favorite", "--file-path", imagePath)
@@ -582,8 +584,8 @@ func TestChatEmotionFavoriteFilePathCompressesLargeGIFKeepingAnimation(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(content) > int(personalEmotionImageMaxBytes) || len(content) >= len(original) {
-		t.Fatalf("compressed size = %d original = %d limit = %d", len(content), len(original), personalEmotionImageMaxBytes)
+	if len(content) > int(personalEmotionImageMaxBytesLimit) || len(content) >= len(original) {
+		t.Fatalf("compressed size = %d original = %d limit = %d", len(content), len(original), personalEmotionImageMaxBytesLimit)
 	}
 	anim, err := gif.DecodeAll(bytes.NewReader(content))
 	if err != nil {
@@ -963,7 +965,7 @@ func TestPersonalEmotionCompressionRejectsUnknownLargeImageType(t *testing.T) {
 	}
 }
 
-func TestPersonalEmotionLoadImageFileCompressesLargeWebPAndBMP(t *testing.T) {
+func TestCrossPlatformCoveragePersonalEmotionLoadImageFileCompressesLargeWebPAndBMP(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		imageType string
@@ -1426,9 +1428,9 @@ func requirePersonalEmotionGIFTransparentEntry(t *testing.T, frame *image.Palett
 	t.Fatalf("frame palette = %v, want transparent entry", frame.Palette)
 }
 
-func TestPersonalEmotionGIFSnapshotPaletteBoundaries(t *testing.T) {
+func TestCrossPlatformCoveragePersonalEmotionGIFSnapshotPaletteBoundaries(t *testing.T) {
 	transparent := image.NewRGBA(image.Rect(0, 0, 1, 1))
-	colors, transparentIndex := personalEmotionGIFSnapshotPalette(transparent)
+	colors, transparentIndex, _ := personalEmotionGIFSnapshotPalette(transparent)
 	if len(colors) != 1 || transparentIndex != 0 {
 		t.Fatalf("transparent palette len=%d transparentIndex=%d", len(colors), transparentIndex)
 	}
@@ -1437,7 +1439,7 @@ func TestPersonalEmotionGIFSnapshotPaletteBoundaries(t *testing.T) {
 	for i := 0; i < 17*16; i++ {
 		overflowOpaque.SetRGBA(i%17, i/17, color.RGBA{R: uint8(i), G: uint8(i >> 8), B: uint8(i >> 4), A: 255})
 	}
-	colors, transparentIndex = personalEmotionGIFSnapshotPalette(overflowOpaque)
+	colors, transparentIndex, _ = personalEmotionGIFSnapshotPalette(overflowOpaque)
 	if len(colors) != 256 || transparentIndex != -1 {
 		t.Fatalf("opaque overflow palette len=%d transparentIndex=%d", len(colors), transparentIndex)
 	}
@@ -1450,13 +1452,13 @@ func TestPersonalEmotionGIFSnapshotPaletteBoundaries(t *testing.T) {
 		}
 		overflowTransparent.SetRGBA(i%17, i/17, color.RGBA{R: uint8(i), G: uint8(i >> 8), B: uint8(i >> 4), A: alpha})
 	}
-	colors, transparentIndex = personalEmotionGIFSnapshotPalette(overflowTransparent)
+	colors, transparentIndex, _ = personalEmotionGIFSnapshotPalette(overflowTransparent)
 	if len(colors) != 256 || transparentIndex != 0 {
 		t.Fatalf("transparent overflow palette len=%d transparentIndex=%d", len(colors), transparentIndex)
 	}
 }
 
-func TestPersonalEmotionGIFCompressionPreservesPartialFrameOffsets(t *testing.T) {
+func TestCrossPlatformCoveragePersonalEmotionGIFCompressionPreservesPartialFrameOffsets(t *testing.T) {
 	// 非 (0,0) 局部帧必须先合成到逻辑画布再整体缩放，不能把帧矩形自身拉成整幅。
 	red := color.RGBA{R: 255, A: 255}
 	blue := color.RGBA{B: 255, A: 255}
@@ -1746,10 +1748,10 @@ func writeLargePersonalEmotionPartialFrameGIF(t *testing.T) (string, []byte) {
 	}
 	anim := &gif.GIF{LoopCount: 0}
 	seed := uint32(7)
-	for frameIndex := 0; frameIndex < 30; frameIndex++ {
-		frame := image.NewPaletted(image.Rect(0, 0, 360, 360), noisePalette)
-		for y := 0; y < 360; y++ {
-			for x := 0; x < 360; x++ {
+	for frameIndex := 0; frameIndex < 6; frameIndex++ {
+		frame := image.NewPaletted(image.Rect(0, 0, 96, 96), noisePalette)
+		for y := 0; y < 96; y++ {
+			for x := 0; x < 96; x++ {
 				seed = seed*1664525 + 1013904223
 				frame.SetColorIndex(x, y, uint8(seed>>24))
 			}
@@ -1758,9 +1760,9 @@ func writeLargePersonalEmotionPartialFrameGIF(t *testing.T) (string, []byte) {
 		anim.Delay = append(anim.Delay, 8)
 		anim.Disposal = append(anim.Disposal, gif.DisposalBackground)
 	}
-	redFrame := image.NewPaletted(image.Rect(0, 0, 360, 360), color.Palette{color.RGBA{R: 255, A: 255}})
-	for y := 0; y < 360; y++ {
-		for x := 0; x < 360; x++ {
+	redFrame := image.NewPaletted(image.Rect(0, 0, 96, 96), color.Palette{color.RGBA{R: 255, A: 255}})
+	for y := 0; y < 96; y++ {
+		for x := 0; x < 96; x++ {
 			redFrame.SetColorIndex(x, y, 0)
 		}
 	}
@@ -1776,13 +1778,13 @@ func writeLargePersonalEmotionPartialFrameGIF(t *testing.T) (string, []byte) {
 	anim.Image = append(anim.Image, magentaFrame)
 	anim.Delay = append(anim.Delay, 8)
 	anim.Disposal = append(anim.Disposal, gif.DisposalNone)
-	anim.Config = image.Config{Width: 360, Height: 360}
+	anim.Config = image.Config{Width: 96, Height: 96}
 	var buf bytes.Buffer
 	if err := gif.EncodeAll(&buf, anim); err != nil {
 		t.Fatal(err)
 	}
-	if buf.Len() <= int(personalEmotionImageMaxBytes) {
-		t.Fatalf("test partial-frame GIF size = %d, want > %d", buf.Len(), personalEmotionImageMaxBytes)
+	if buf.Len() <= int(personalEmotionImageMaxBytesLimit) {
+		t.Fatalf("test partial-frame GIF size = %d, want > %d", buf.Len(), personalEmotionImageMaxBytesLimit)
 	}
 	filePath := filepath.Join(t.TempDir(), "large-partial.gif")
 	if err := os.WriteFile(filePath, buf.Bytes(), 0o600); err != nil {
@@ -1792,7 +1794,8 @@ func writeLargePersonalEmotionPartialFrameGIF(t *testing.T) (string, []byte) {
 }
 
 func TestChatEmotionFavoriteFilePathCompressesPartialFrameGIF(t *testing.T) {
-	// >2MB 且含非零偏移局部帧的 GIF 压缩后输出整幅快照，局部帧不得被拉成整幅。
+	// 超过大小限制 且含非零偏移局部帧的 GIF 压缩后输出整幅快照，局部帧不得被拉成整幅。
+	testseam.Swap(t, &personalEmotionImageMaxBytesLimit, int64(64<<10))
 	imagePath, original := writeLargePersonalEmotionPartialFrameGIF(t)
 	caller := &personalEmotionUploadCaller{uploadText: `{"success":true,"mediaIdV2":"$v2-media"}`}
 	err := executePersonalEmotionCallerCommand(t, caller, "emotion", "favorite", "--file-path", imagePath)
@@ -1809,8 +1812,8 @@ func TestChatEmotionFavoriteFilePathCompressesPartialFrameGIF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(content) > int(personalEmotionImageMaxBytes) || len(content) >= len(original) {
-		t.Fatalf("compressed size = %d original = %d limit = %d", len(content), len(original), personalEmotionImageMaxBytes)
+	if len(content) > int(personalEmotionImageMaxBytesLimit) || len(content) >= len(original) {
+		t.Fatalf("compressed size = %d original = %d limit = %d", len(content), len(original), personalEmotionImageMaxBytesLimit)
 	}
 	anim, err := gif.DecodeAll(bytes.NewReader(content))
 	if err != nil {
@@ -1847,5 +1850,52 @@ func TestChatEmotionFavoriteFilePathCompressesPartialFrameGIF(t *testing.T) {
 	}
 	if magentaFrames == 0 {
 		t.Fatal("no output frame contains the partial magenta block")
+	}
+}
+
+func TestCrossPlatformCoverageGIFPaletteQuantization(t *testing.T) {
+	// The fast table chooses the nearest color at the center of an 8x8x8 cell.
+	// Twice the cell radius bounds the additional RGB distance by 14.
+	distance := func(a, b color.RGBA) float64 {
+		r, g, blue := float64(a.R)-float64(b.R), float64(a.G)-float64(b.G), float64(a.B)-float64(b.B)
+		return math.Sqrt(r*r + g*g + blue*blue)
+	}
+	for _, transparent := range []bool{false, true} {
+		img := image.NewRGBA(image.Rect(5, 3, 38, 36))
+		for y := 3; y < 36; y++ {
+			for x := 5; x < 38; x++ {
+				img.SetRGBA(x, y, color.RGBA{R: uint8(7 * x), G: uint8(7 * y), B: uint8(x * y), A: 255})
+			}
+		}
+		if transparent {
+			img.SetRGBA(5, 3, color.RGBA{})
+		}
+		got := personalEmotionGIFPalettizeSnapshot(img)
+		for y := 3; y < 36; y++ {
+			for x := 5; x < 38; x++ {
+				src := img.RGBAAt(x, y)
+				actual := color.RGBAModel.Convert(got.At(x, y)).(color.RGBA)
+				if actual.A != src.A {
+					t.Fatalf("pixel (%d,%d) alpha = %d, want %d", x, y, actual.A, src.A)
+				}
+				if src.A == 0 {
+					continue
+				}
+				exact := color.RGBAModel.Convert(got.Palette.Convert(src)).(color.RGBA)
+				if distance(src, actual) > distance(src, exact)+14 {
+					t.Fatalf("pixel (%d,%d) source %v mapped to %v, nearest %v", x, y, src, actual, exact)
+				}
+			}
+		}
+	}
+	// A custom palette can distinguish adjacent colors within one lookup cell.
+	img := image.NewRGBA(image.Rect(0, 0, 3, 1))
+	img.SetRGBA(1, 0, color.RGBA{R: 40, A: 255})
+	img.SetRGBA(2, 0, color.RGBA{R: 41, A: 255})
+	got := personalEmotionGIFPalettizeSnapshot(img)
+	for x := range 3 {
+		if actual := got.At(x, 0); actual != img.RGBAAt(x, 0) {
+			t.Fatalf("exact palette pixel %d = %v, want %v", x, actual, img.RGBAAt(x, 0))
+		}
 	}
 }

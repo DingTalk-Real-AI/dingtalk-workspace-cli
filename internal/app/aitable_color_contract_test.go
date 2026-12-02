@@ -11,7 +11,7 @@ import (
 )
 
 // Assert final delivery, so help/Schema precedence cannot silently erase the color contract.
-func TestCrossPlatformCoverageAitableColorContractDelivery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableColorContractDelivery(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		for _, tc := range []struct{ path, parameter, text string }{
 			{"aitable view update timebar", "color-configs", "SINGLE_OPTION"},

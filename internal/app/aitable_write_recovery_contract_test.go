@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestCrossPlatformCoverageAitableAttachmentFileModeDelivery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableAttachmentFileModeDelivery(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		for _, tc := range []struct{ path, parameter string }{
 			{"aitable record create", ""},
@@ -62,7 +62,7 @@ func TestCrossPlatformCoverageAitableAttachmentFileModeDelivery(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAitableUpdateRecoveryDiscovery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableUpdateRecoveryDiscovery(t *testing.T) {
 	for _, test := range []struct {
 		entry    string
 		required []string
@@ -106,7 +106,7 @@ func TestCrossPlatformCoverageAitableUpdateRecoveryDiscovery(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAitableShortcutAttachmentRecoveryBoundary(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableShortcutAttachmentRecoveryBoundary(t *testing.T) {
 	for _, path := range []string{
 		"aitable +record-update", "aitable +record-upsert", "aitable +record-upsert-by-key",
 		"aitable +record-batch-create", "aitable +record-bulk-patch",
@@ -154,7 +154,7 @@ func TestCrossPlatformCoverageAitableShortcutAttachmentRecoveryBoundary(t *testi
 	}
 }
 
-func TestCrossPlatformCoverageAitableWriteIntentRejectionDiscovery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableWriteIntentRejectionDiscovery(t *testing.T) {
 	const path = "aitable +record-write-result"
 	root := NewRootCommand()
 	cmd, _, err := root.Find(strings.Fields(path))

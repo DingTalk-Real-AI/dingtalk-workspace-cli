@@ -88,7 +88,7 @@ func TestCrossPlatformCoverageMindSchemaAndSafetyDeliveredInFullAndCompact(t *te
 	}
 }
 
-func TestCrossPlatformCoverageMindAndWikiCreateSelectionDistinguishesInitialContent(t *testing.T) {
+func TestCrossPlatformCoverageSchemaMindAndWikiCreateSelectionDistinguishesInitialContent(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		for _, path := range []string{"mind create", "wiki node create"} {
 			args := []string{"--cli-path", path}

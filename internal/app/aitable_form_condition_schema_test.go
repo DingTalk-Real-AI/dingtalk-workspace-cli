@@ -4,7 +4,7 @@ package app
 
 import "testing"
 
-func TestCrossPlatformCoverageAitableFormConditionOptionalUpdates(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableFormConditionOptionalUpdates(t *testing.T) {
 	for _, path := range []string{"aitable form field update", "aitable +form-field-update"} {
 		for _, compact := range []bool{false, true} {
 			args := []string{"--cli-path", path}
