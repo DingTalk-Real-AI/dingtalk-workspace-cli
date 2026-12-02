@@ -1,0 +1,126 @@
+// Copyright 2026 Alibaba Group
+// Licensed under the Apache License, Version 2.0 (the "License");
+
+package scripts_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSupportingCoverage(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	repo := newChangedTestPackagesRepository(t)
+	for path, body := range map[string]string{
+		".gitignore":                              "coverage*.txt\n",
+		"internal/helpers/helpers.go":             "package helpers\nfunc Value() int { return 1 }\n",
+		"internal/shortcut/drive/drive.go":        "package drive\nimport \"example.com/fixture/internal/helpers\"\nfunc Value() int {return helpers.Value()}\n",
+		"internal/shortcut/builtin/builtin.go":    "package builtin\nimport \"example.com/fixture/internal/shortcut/drive\"\nvar _ = drive.Value\n",
+		"internal/app/app.go":                     "package app\nimport _ \"example.com/fixture/internal/shortcut/builtin\"\n",
+		"internal/shortcut/reader/reader.go":      "package reader\n",
+		"internal/shortcut/reader/reader_test.go": "package reader_test\nimport (\"testing\"; \"example.com/fixture/internal/shortcut/drive\")\nfunc TestCrossPlatformCoverageReader(t *testing.T) { drive.Value() }\n",
+		"internal/helpers/nested/other.go":        "package nested\n",
+		"internal/shortcut/unrelated/other.go":    "package unrelated\n",
+	} {
+		writeChangedTestPackagesFixture(t, repo, path, body)
+	}
+	base := commitChangedTestPackagesFixture(t, repo, "cross-package fixture")
+
+	// Record the real invocation, and allow just the dependency query to fail.
+	bin := t.TempDir()
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(bin, "go"), []byte(`#!/bin/sh
+if [ "$1" = list ] && [ "$2" = -test ]; then
+  case "$GRAPH" in empty) exit 0;; failed) exit 1;; esac
+fi
+if [ "$1" = test ]; then printf '%s\n' "$*" > "$ARGS"; fi
+exec "$REAL_GO" "$@"
+`), 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(t *testing.T, baseRef, head, graph, cover, targets string) {
+		t.Helper()
+		log := filepath.Join(t.TempDir(), "args")
+		summary := filepath.Join(t.TempDir(), "summary")
+		cmd := exec.Command("python3", filepath.Join(root, "scripts/ci/run-supporting-coverage.py"))
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "REAL_GO="+goBin, "ARGS="+log, "GRAPH="+graph,
+			"COVERAGE_BASE_REF="+baseRef, "COVERAGE_HEAD_REF="+head, "GITHUB_STEP_SUMMARY="+summary)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("supporting coverage: %v\n%s", err, out)
+		}
+		got, err := os.ReadFile(log)
+		if cover == "" {
+			if !os.IsNotExist(err) {
+				t.Fatalf("unexpected go test: %s (%v)", got, err)
+			}
+			data, err := os.ReadFile(filepath.Join(repo, "coverage-shortcut.txt"))
+			if err != nil || string(data) != "mode: atomic\n" {
+				t.Fatalf("empty profile = %q (%v)", data, err)
+			}
+		} else {
+			want := "test -count=1 -run ^(TestAllShortcuts|TestCrossPlatformCoverage) -coverpkg=" + cover + " -coverprofile=coverage-shortcut.txt -covermode=atomic " + targets
+			if err != nil || strings.TrimSpace(string(got)) != want {
+				t.Fatalf("got %s (%v)\nwant %s", got, err, want)
+			}
+		}
+		if data, err := os.ReadFile(summary); err != nil || len(data) == 0 {
+			t.Fatalf("missing step summary: %v", err)
+		}
+	}
+
+	t.Run("outside scope and test-only changes", func(t *testing.T) {
+		writeChangedTestPackagesFixture(t, repo, ".github/workflows/ci.yml", "name: CI\n")
+		writeChangedTestPackagesFixture(t, repo, "internal/cli/run.go", "package cli\nfunc Run() int { return 1 }\n")
+		writeChangedTestPackagesFixture(t, repo, "internal/app/app_test.go", "package app\n")
+		writeChangedTestPackagesFixture(t, repo, "internal/helpers/nested/other.go", "package nested\n// revised\n")
+		head := commitChangedTestPackagesFixture(t, repo, "no cross-scope production change")
+		run(t, base, head, "", "", "")
+
+		checker := filepath.Join(t.TempDir(), "coverage-gate")
+		runChangedTestPackagesCommand(t, root, "go", "build", "-o", checker, "./scripts/policy/coverage-gate")
+		writeChangedTestPackagesFixture(t, repo, "coverage.txt", "mode: atomic\nexample.com/fixture/internal/cli/run.go:2.16,2.28 1 1\n")
+		out := runChangedTestPackagesCommand(t, repo, checker, "--base-ref", base, "--module", "example.com/fixture",
+			"--overall-profile", "coverage.txt", "--baseline-overall", "100", "--diff-profile", "coverage.txt", "--diff-profile", "coverage-shortcut.txt")
+		if !strings.Contains(out, "changed code coverage: 100.0000% (1 executable statements") {
+			t.Fatal(out)
+		}
+		// A header-only supplement supplies no evidence for an executable change.
+		cmd := exec.Command(checker, "--changed-only", "--base-ref", base, "--module", "example.com/fixture",
+			"--diff-profile", "coverage-shortcut.txt")
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "missing from coverage profiles: internal/cli/run.go") {
+			t.Fatalf("empty profile alone should fail the changed-code gate: %v\n%s", err, out)
+		}
+	})
+
+	const consumers = "./internal/app ./internal/shortcut/builtin ./internal/shortcut/drive ./internal/shortcut/reader"
+	const full = "./internal/app ./internal/helpers ./internal/shortcut/..."
+	previous := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+	writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/extra.go", "package drive\nconst Extra = true\n")
+	head := commitChangedTestPackagesFixture(t, repo, "drive change")
+	t.Run("drive includes external test consumer", func(t *testing.T) { run(t, previous, head, "", "./internal/shortcut/drive", consumers) })
+	for _, scenario := range []struct{ name, base, graph string }{
+		{"unresolvable base", "unknown-revision", ""},
+		{"unresolved merge base", "", ""},
+		{"dependency command failed", previous, "failed"},
+		{"empty target set", previous, "empty"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			run(t, scenario.base, head, scenario.graph, strings.ReplaceAll(full, " ", ","), full)
+		})
+	}
+
+	writeChangedTestPackagesFixture(t, repo, "internal/helpers/extra.go", "package helpers\nconst Extra = true\n")
+	next := commitChangedTestPackagesFixture(t, repo, "helpers change")
+	t.Run("helpers includes all transitive consumers", func(t *testing.T) {
+		run(t, head, next, "", "./internal/helpers", strings.Replace(consumers, "./internal/app", "./internal/app ./internal/helpers", 1))
+	})
+}

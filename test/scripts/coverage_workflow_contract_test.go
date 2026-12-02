@@ -204,6 +204,18 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		t.Error("coverage-current-full must delegate app partition balancing to the shared shard runner")
 	}
 
+	supportingJob := admission[supportingStart:baselineStart]
+	for _, want := range []string{
+		"name: Coverage (supporting)", "fetch-depth: 0", "continue-on-error: true", "run: *resolve-coverage-refs",
+		"go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic ./pkg/... ./scripts/policy/...",
+		"python3 scripts/ci/run-supporting-coverage.py", "name: coverage-supporting-profiles",
+		"            coverage-policy.txt\n            coverage-shortcut.txt",
+	} {
+		if !strings.Contains(supportingJob, want) {
+			t.Errorf("coverage-supporting missing %q", want)
+		}
+	}
+
 	baselineJob := admission[baselineStart:metadataStart]
 	if !strings.Contains(baselineJob, "timeout-minutes: 45") {
 		t.Error("coverage-baseline must retain enough headroom for an authoritative cold-cache fallback")
