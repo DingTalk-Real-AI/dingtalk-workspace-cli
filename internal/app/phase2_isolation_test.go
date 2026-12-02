@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	httpserver "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/server"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -57,6 +59,29 @@ func TestPhase2SEC01SentinelNoFallback(t *testing.T) {
 		r := ExecuteRequest(context.Background(), ExecRequest{Runtime: runtime, Argv: argv})
 		if r.ExitCode != 2 || !strings.Contains(r.Stdout+r.Stderr, "AUTH_NOT_CONFIGURED") {
 			t.Fatalf("%v: %+v", argv, r)
+		}
+	}
+	backend, err := NewServerBackend(runtime, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := httpserver.New(httpserver.DefaultConfig(), backend, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontend := httptest.NewServer(service)
+	defer frontend.Close()
+	for _, argv := range [][]string{{"todo", "task", "create", "--title", "request", "--executors", "fixture"}, {"api", "GET", "/v1.0/test"}} {
+		body, _ := json.Marshal(map[string]any{"argv": argv})
+		resp, err := frontend.Client().Post(frontend.URL+"/v1/exec", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result ExecResponse
+		err = json.NewDecoder(resp.Body).Decode(&result)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || result.ExitCode != 2 {
+			t.Fatal(resp.StatusCode, result, err)
 		}
 	}
 	ctx := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer})

@@ -174,7 +174,10 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 	// Construction may invoke edition registration/static-server hooks and load
 	// plugin PreParse handlers, so PersistentPreRunE alone is too late for the
 	// process entry point. Retain this exact pair for the eventual invocation.
-	agentMetadata := readAgentMetadataSnapshot()
+	agentMetadata := agentMetadataSnapshot{}
+	if !isServeInvocation(args) {
+		agentMetadata = readAgentMetadataSnapshot()
+	}
 	if err := agentMetadata.validationError(); err != nil {
 		emitEarlyAgentMetadataValidationError(err, args)
 		errorMessage = telemetryErrorSummary(err)
@@ -201,7 +204,12 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 	ctx, resultStore = output.WithResultStore(ctx)
 	var signalState *processSignalState
 	var stopSignals func()
-	ctx, signalState, stopSignals = rootInstallProcessSignalContext(ctx, resultStore)
+	if isServeInvocation(args) {
+		signalState = &processSignalState{}
+		stopSignals = func() {}
+	} else {
+		ctx, signalState, stopSignals = rootInstallProcessSignalContext(ctx, resultStore)
+	}
 	defer stopSignals()
 
 	initStart := time.Now()
@@ -1011,6 +1019,11 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	if _, ok := execctx.From(rootCtx); !ok && !declarationOnly {
 		rootCtx = execctx.With(rootCtx, &execctx.Context{Mode: execctx.ModeCLI, Argv: processArgvSnapshot(), Auth: execctx.AuthContext{AllowLocalFallback: true}, IO: execctx.IOStreams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}})
 	}
+	serveProcess := isServeInvocation(execctx.Argv(rootCtx))
+	if serveProcess {
+		declarationOnly = true
+		loadRuntimeExtensions = false
+	}
 	flags := &GlobalFlags{delegatorInvocation: &delegatorInvocation{}}
 	profileSelector := ""
 	if !declarationOnly && !serverMode {
@@ -1053,6 +1066,9 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) (preRunErr error) {
 			if serverMode {
 				return prepareRequestCommand(cmd, flags, patCaller)
+			}
+			if cmd.Name() == "serve" {
+				return nil
 			}
 			if ec, ok := execctx.From(cmd.Context()); ok {
 				copy := *ec
@@ -1284,6 +1300,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		navigationGroup(newAuthCommand(patCaller)),
 		navigationGroup(newProfileCommand()),
 		newAPICommand(flags),
+		newServeCommand(),
 		navigationGroup(newSkillCommand()),
 		hybridGroup(newCacheCommand()),
 		newCatalogCommand(),
@@ -1330,7 +1347,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	// PAT authorization commands (open-source core)
 	pat.RegisterCommands(root, patCaller)
 
-	if !presentationOnly && !readonlyStatusInvocation && !serverMode {
+	if !presentationOnly && !readonlyStatusInvocation && !serverMode && !serveProcess {
 		if fn := edition.Get().RegisterExtraCommands; fn != nil {
 			caller := newToolCallerAdapter(runner, flags)
 			fn(root, caller)
@@ -1359,7 +1376,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	// constrains those overlay hooks from touching credentials or acquiring
 	// the auth lock before the read-only leaf runs. The read-only tree loads
 	// no dynamic products, so the visibility pass has no effect on it.
-	if !presentationOnly && !readonlyStatusInvocation && !serverMode {
+	if !presentationOnly && !readonlyStatusInvocation && !serverMode && !serveProcess {
 		hideNonDirectRuntimeCommands(root)
 	}
 	for _, mount := range assemble {
@@ -1374,7 +1391,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	if err := corecmd.PrepareCommandTree(root); err != nil {
 		panic(fmt.Sprintf("prepare command tree: %v", err))
 	}
-	if !serverMode {
+	if !serverMode && !serveProcess {
 		installInvocationExitHandlers(root, flags, &credentialInvocationSeen, &rootVersionRequested)
 	}
 	root.SetContext(rootCtx)
@@ -1594,7 +1611,7 @@ var builtinCommandNames = map[string]bool{
 	"aicard": true, "auth": true, "api": true, "audit": true, "cache": true, "config": true,
 	"doctor": true, "event": true, "completion": true, "skill": true,
 	"plugin": true, "profile": true, "recovery": true, "version": true, "help": true,
-	"schema": true, "mcp": true, "upgrade": true,
+	"schema": true, "mcp": true, "upgrade": true, "serve": true,
 }
 
 // commandNameSet returns a new set containing every name in base plus extras.

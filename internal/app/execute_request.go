@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pipeline"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/server"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
 )
@@ -25,16 +27,17 @@ import (
 // construction; Cobra trees, flags, callers, result stores and IO are per request.
 // Construct it before admitting requests. Do not run the process CLI concurrently.
 type ServerRuntime struct {
-	network        *netpolicy.Policy
-	trustedDomains []string
-	allowHTTP      bool
-	initErr        error
-	engine         *pipeline.Engine
-	transport      *http.Transport
-	mu             sync.Mutex
-	closed         bool
-	active         sync.WaitGroup
-	closeOnce      sync.Once
+	network         *netpolicy.Policy
+	trustedDomains  []string
+	visibleProducts map[string]bool
+	allowHTTP       bool
+	initErr         error
+	engine          *pipeline.Engine
+	transport       *http.Transport
+	mu              sync.Mutex
+	closed          bool
+	active          sync.WaitGroup
+	closeOnce       sync.Once
 }
 
 func NewServerRuntime() *ServerRuntime {
@@ -42,7 +45,7 @@ func NewServerRuntime() *ServerRuntime {
 	injectStaticServers()
 	ensureCorpIDRuntimeDefault()
 	network, err := netpolicy.Resolve(netpolicy.Settings{}, netpolicy.Overrides{}, netpolicy.SnapshotEnvironment())
-	return &ServerRuntime{network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
+	return &ServerRuntime{visibleProducts: resolveVisibleProducts(), network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
 		MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: time.Second,
 	}}
@@ -79,21 +82,12 @@ type ExecRequest struct {
 	Timeout        time.Duration
 	MaxOutputBytes int
 	// Caller is an in-process injection boundary, never an HTTP JSON field.
-	// Phase 1 requires it for business execution; Phase 2 supplies stateless auth.
+	// Production HTTP requests use the stateless runtime caller.
 	Caller edition.ToolCaller
 	Env    map[string]string
 }
-type ExecResponse struct {
-	RequestID       string `json:"request_id"`
-	CommandPath     string `json:"command_path"`
-	ExitCode        int    `json:"exit_code"`
-	Stdout          string `json:"stdout"`
-	Stderr          string `json:"stderr"`
-	StdoutTruncated bool   `json:"stdout_truncated"`
-	StderrTruncated bool   `json:"stderr_truncated"`
-	ErrorType       string `json:"error_type"`
-	DurationMS      int64  `json:"duration_ms"`
-}
+type ExecResponse = server.Response
+
 type requestCallerKey struct{}
 
 // ExecuteRequest never changes process argv, environment, cwd or signal handlers.
@@ -191,6 +185,7 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	}
 	ec.Env = execctx.FilterEnv(values, execctx.RequestEnvAllowlist())
 	if ec.FS.Mode == execctx.FSModeEphemeral {
+		requestedWorkDir := ec.FS.WorkDir
 		dir, err := os.MkdirTemp("", "dws-request-*")
 		if err != nil {
 			response.ExitCode = 5
@@ -205,6 +200,23 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 				fmt.Fprintln(stderr, "ephemeral cleanup failed")
 			}
 		}()
+		if requestedWorkDir != "" {
+			resolved, err := execctx.ResolvePath(execctx.With(ctx, &ec), requestedWorkDir)
+			if err != nil {
+				response.ExitCode = 3
+				response.ErrorType = "validation"
+				fmt.Fprintln(stderr, "invalid ephemeral cwd")
+				return
+			}
+			if err := os.MkdirAll(resolved, 0700); err != nil {
+				response.ExitCode = 3
+				response.ErrorType = "validation"
+				fmt.Fprintln(stderr, "invalid ephemeral cwd")
+				return
+			}
+			ec.FS.WorkDir = resolved
+		}
+
 	}
 	// Registered after ephemeral cleanup so open output descriptors close first
 	// on every terminal path, including panics on Windows.
@@ -222,6 +234,11 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	}
 	ctx, _ = output.WithResultStore(ctx)
 	root := newRootCommandWithMode(ctx, r.engine, false, true, false)
+	for _, command := range root.Commands() {
+		if !command.Hidden && !staticCommands[command.Name()] && !r.visibleProducts[command.Name()] {
+			command.Hidden = true
+		}
+	}
 	root.SetIn(ec.IO.In)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
@@ -243,7 +260,7 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		response.CommandPath = target.CommandPath()
 		if err := requestCommandAllowed(target); err != nil {
 			response.ExitCode = apperrors.ExitCode(err)
-			response.ErrorType = "validation"
+			response.ErrorType = "forbidden"
 			_ = printExecutionError(target, stdout, stderr, err, nil)
 			return
 		}
@@ -257,6 +274,10 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	if err != nil {
 		response.ExitCode = apperrors.ExitCode(err)
 		response.ErrorType = requestErrorType(response.ExitCode)
+		var typed *apperrors.Error
+		if errors.As(err, &typed) && typed.Reason == "FORBIDDEN_IN_SERVER_MODE" {
+			response.ErrorType = "forbidden"
+		}
 		_ = printExecutionError(executed, stdout, stderr, err, nil)
 		return
 	}
@@ -266,7 +287,7 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	} else if emitted {
 		response.ExitCode = code
 		response.ErrorType = requestErrorType(code)
-	} else if output.UsesUnifiedResult(executed) {
+	} else if help, _ := executed.Flags().GetBool("help"); output.UsesUnifiedResult(executed) && !help {
 		response.ExitCode = 5
 		response.ErrorType = "internal"
 		fmt.Fprintln(stderr, "framework command returned without a CommandResult")
@@ -397,13 +418,15 @@ func requestMetadataCommand(cmd *cobra.Command) bool {
 }
 func requestCommandAllowed(cmd *cobra.Command) error {
 	path := strings.TrimPrefix(cmd.CommandPath(), "dws ")
-	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor", "dev", "devapp", "drive sync", "drive status", "drive pull", "drive push"} {
+	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor", "dev", "devapp", "drive sync", "drive status", "drive pull", "drive push", "serve"} {
 		if path == denied || strings.HasPrefix(path, denied+" ") {
-			return apperrors.NewValidation("command is unavailable in request execution")
+			return apperrors.NewValidation("FORBIDDEN_IN_SERVER_MODE", apperrors.WithReason("FORBIDDEN_IN_SERVER_MODE"))
 		}
 	}
 	if ec, ok := execctx.From(cmd.Context()); ok && ec.CommandPolicyCheck != nil {
-		return ec.CommandPolicyCheck(path)
+		if err := ec.CommandPolicyCheck(path); err != nil {
+			return apperrors.NewValidation("FORBIDDEN_IN_SERVER_MODE", apperrors.WithReason("FORBIDDEN_IN_SERVER_MODE"))
+		}
 	}
 	return nil
 }

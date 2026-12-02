@@ -47,6 +47,10 @@ func prepareRequestFiles(cmd *cobra.Command) error {
 }
 
 func requestPathFlag(name string) bool {
+	// Schema cli-path is a command identity, not a filesystem pathname.
+	if name == "cli-path" {
+		return false
+	}
 	if strings.HasSuffix(name, "-file") || strings.HasSuffix(name, "-path") || strings.HasSuffix(name, "-dir") {
 		return true
 	}
