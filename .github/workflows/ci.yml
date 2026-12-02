@@ -2134,8 +2134,14 @@ jobs:
     needs: lint
     if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true' }}
     runs-on: ubuntu-latest
-    # 冷缓存会串行运行五个完整分片；实测 30 分钟在最后一个分片被取消。
     timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      base_ref: ${{ steps.base.outputs.base_ref }}
+      go_version: ${{ steps.setup-go.outputs.go-version }}
+      cache_hit: ${{ steps.probe.outputs.cache_hit }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -2150,6 +2156,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Resolve authoritative coverage base
+        id: base
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -2163,7 +2170,9 @@ jobs:
           if [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
             base_ref="$(git rev-parse HEAD^)"
           fi
-          git rev-parse --verify "${base_ref}^{commit}" >/dev/null
+          base_ref="$(git rev-parse --verify "${base_ref}^{commit}")"
+          [[ "$base_ref" =~ ^[0-9a-f]{40}$ ]]
+          echo "base_ref=$base_ref" >> "$GITHUB_OUTPUT"
           echo "COVERAGE_BASE_REF=$base_ref" >> "$GITHUB_ENV"
 
       # The merge-base full-suite profile is a pure function of the base
@@ -2180,46 +2189,51 @@ jobs:
           path: coverage-cache.txt
           key: dws-coverage-full-v2-${{ env.COVERAGE_BASE_REF }}-go${{ steps.setup-go.outputs.go-version }}
 
+      - name: Wait for an in-flight main cache producer
+        id: wait
+        if: github.event_name == 'pull_request' && needs.lint.outputs.full_suite == 'true' && steps.baseline-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/wait-for-baseline-cache.py >> "$GITHUB_OUTPUT"
+
+      - name: Retry exact merge-base coverage cache
+        id: second-cache
+        if: steps.wait.outputs.retry == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: coverage-cache.txt
+          key: dws-coverage-full-v2-${{ env.COVERAGE_BASE_REF }}-go${{ steps.setup-go.outputs.go-version }}
+
+      - name: Record exact cache result
+        id: probe
+        env:
+          EXACT_HIT: ${{ steps.baseline-cache.outputs.cache-hit == 'true' || steps.second-cache.outputs.cache-hit == 'true' }}
+        run: echo "cache_hit=$EXACT_HIT" >> "$GITHUB_OUTPUT"
+
       - name: Materialize cached merge-base coverage profile
-        if: needs.lint.outputs.full_suite == 'true' && steps.baseline-cache.outputs.cache-hit == 'true'
+        if: steps.probe.outputs.cache_hit == 'true'
         run: |
-          set -eu
           test -s coverage-cache.txt
           test "$(head -n 1 coverage-cache.txt)" = "mode: atomic"
           cp coverage-cache.txt coverage-base.txt
 
-      - name: Install archive tooling
-        if: needs.lint.outputs.full_suite == 'true' && steps.baseline-cache.outputs.cache-hit != 'true'
-        run: |
-          if command -v zip >/dev/null && command -v unzip >/dev/null; then
-            echo "zip and unzip are already available"
-          else
-            sudo apt-get update
-            sudo apt-get install -y zip unzip
-          fi
-
-      - name: Run baseline unit tests with coverage
-        if: steps.baseline-cache.outputs.cache-hit != 'true'
+      - name: Run scoped baseline unit tests with coverage
+        if: needs.lint.outputs.full_suite != 'true'
         shell: bash
         env:
           DWS_PACKAGE_VERSION: 0.0.0-test
-          FULL_SUITE: ${{ needs.lint.outputs.full_suite }}
         run: |
           set -euo pipefail
-          changed_output=
-          impacted_output=
-          if [ "$FULL_SUITE" != true ]; then
-            changed_output="$(
-              ./scripts/ci/changed-test-packages.sh \
-                changed "$COVERAGE_BASE_REF" HEAD
-            )"
-            impacted_output="$(
-              # Keep the baseline plan symmetric with Coverage (current).
-              ./scripts/ci/changed-test-packages.sh \
-                list "$COVERAGE_BASE_REF" HEAD |
-                awk '$0 != "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/test/smoke"'
-            )"
-          fi
+          changed_output="$(
+            ./scripts/ci/changed-test-packages.sh \
+              changed "$COVERAGE_BASE_REF" HEAD
+          )"
+          impacted_output="$(
+            # Keep the baseline plan symmetric with Coverage (current).
+            ./scripts/ci/changed-test-packages.sh \
+              list "$COVERAGE_BASE_REF" HEAD |
+              awk '$0 != "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/test/smoke"'
+          )"
           base_worktree="$(mktemp -d "${RUNNER_TEMP}/dws-coverage-base.XXXXXX")"
           rmdir "$base_worktree"
           cleanup() {
@@ -2229,11 +2243,7 @@ jobs:
           git worktree add --detach "$base_worktree" "$COVERAGE_BASE_REF"
           (
             cd "$base_worktree"
-            if [ "$FULL_SUITE" = true ]; then
-              DWS_COVERAGE_ROOT="$base_worktree" \
-                "$GITHUB_WORKSPACE/scripts/ci/run-full-coverage.sh" \
-                "$GITHUB_WORKSPACE/coverage-base.txt"
-            elif [ -z "$changed_output" ] || [ -z "$impacted_output" ]; then
+            if [ -z "$changed_output" ] || [ -z "$impacted_output" ]; then
               printf 'mode: atomic\n' > "$GITHUB_WORKSPACE/coverage-base.txt"
             else
               mapfile -t changed_packages <<< "$changed_output"
@@ -2249,26 +2259,58 @@ jobs:
             fi
           )
 
-      - name: Prepare merge-base coverage profile cache
-        if: needs.lint.outputs.full_suite == 'true' && steps.baseline-cache.outputs.cache-hit != 'true'
-        run: |
-          set -eu
-          test -s coverage-base.txt
-          test "$(head -n 1 coverage-base.txt)" = "mode: atomic"
-          cp coverage-base.txt coverage-cache.txt
-
-      - name: Save merge-base coverage profile cache
-        if: needs.lint.outputs.full_suite == 'true' && steps.baseline-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: coverage-cache.txt
-          key: dws-coverage-full-v2-${{ env.COVERAGE_BASE_REF }}-go${{ steps.setup-go.outputs.go-version }}
-
       - name: Upload baseline coverage profile
+        if: needs.lint.outputs.full_suite != 'true' || steps.probe.outputs.cache_hit == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: coverage-baseline-profile
           path: coverage-base.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-baseline-shards:
+    name: "Coverage (baseline: ${{ matrix.shard }})"
+    needs:
+      - lint
+      - coverage-baseline
+    if: needs.coverage-baseline.result == 'success' && needs.lint.outputs.full_suite == 'true' && needs.coverage-baseline.outputs.cache_hit != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - app
+          - cli
+          - generators
+          - helpers
+          - remaining
+    steps:
+      - name: Check out exact coverage base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.coverage-baseline.outputs.base_ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ needs.coverage-baseline.outputs.go_version }}
+
+      - name: Run baseline shard
+        env:
+          DWS_PACKAGE_VERSION: 0.0.0-test
+          SHARD: ${{ matrix.shard }}
+          BASE_REF: ${{ needs.coverage-baseline.outputs.base_ref }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_REF"
+          ./scripts/ci/run-coverage-shard.sh run "$SHARD" "coverage-base-shard-$SHARD.txt"
+
+      - name: Upload baseline shard
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-base-shard-${{ matrix.shard }}
+          path: coverage-base-shard-${{ matrix.shard }}.txt
+          if-no-files-found: error
           retention-days: 1
 
   # Metadata-only pushes promote an exact predecessor profile. A protected
@@ -2497,12 +2539,15 @@ jobs:
       - coverage-current-full
       - coverage-supporting
       - coverage-baseline
+      - coverage-baseline-shards
       - coverage-main-metadata
       - coverage-darwin
       - coverage-windows
     if: ${{ always() && needs.lint.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      COVERAGE_BASE_REF: ${{ needs.coverage-baseline.outputs.base_ref }}
     steps:
       - name: Verify coverage profile jobs
         env:
@@ -2515,6 +2560,8 @@ jobs:
           CURRENT_RESULT: ${{ needs.coverage-current.result }}
           CURRENT_FULL_RESULT: ${{ needs.coverage-current-full.result }}
           SUPPORTING_RESULT: ${{ needs.coverage-supporting.result }}
+          BASELINE_CACHE_HIT: ${{ needs.coverage-baseline.outputs.cache_hit }}
+          BASELINE_SHARDS_RESULT: ${{ needs.coverage-baseline-shards.result }}
           BASELINE_RESULT: ${{ needs.coverage-baseline.result }}
           MAIN_METADATA_RESULT: ${{ needs.coverage-main-metadata.result }}
           DARWIN_RESULT: ${{ needs.coverage-darwin.result }}
@@ -2525,6 +2572,7 @@ jobs:
           current_full_expected=skipped
           supporting_expected=skipped
           baseline_expected=success
+          baseline_shards_expected=skipped
           main_metadata_expected=skipped
           native_expected=skipped
           if [ "$ADMITTED_MERGE" = true ]; then
@@ -2545,6 +2593,9 @@ jobs:
             current_expected=skipped
             current_full_expected=success
             supporting_expected=success
+            if [ "$BASELINE_CACHE_HIT" != true ]; then
+              baseline_shards_expected=success
+            fi
           fi
           if [ "$CHANGELOG_ONLY" != true ] &&
              [ "$DOCS_ONLY" != true ] &&
@@ -2556,6 +2607,7 @@ jobs:
             "current:$CURRENT_RESULT:$current_expected" \
             "current shards:$CURRENT_FULL_RESULT:$current_full_expected" \
             "supporting:$SUPPORTING_RESULT:$supporting_expected" \
+            "baseline shards:$BASELINE_SHARDS_RESULT:$baseline_shards_expected" \
             "baseline:$BASELINE_RESULT:$baseline_expected" \
             "main metadata cache:$MAIN_METADATA_RESULT:$main_metadata_expected"
           do
@@ -2597,24 +2649,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Resolve authoritative coverage base
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -eu
-          base_ref="$PUSH_BEFORE_SHA"
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            base_ref="$(git merge-base "$PR_HEAD_SHA" "$PR_BASE_SHA")"
-          fi
-          if [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
-            base_ref="$(git rev-parse HEAD^)"
-          fi
-          git rev-parse --verify "${base_ref}^{commit}" >/dev/null
-          echo "COVERAGE_BASE_REF=$base_ref" >> "$GITHUB_ENV"
-
       - name: Download current coverage profiles
         if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         uses: actions/download-artifact@v4
@@ -2631,11 +2665,37 @@ jobs:
           path: .
 
       - name: Download baseline coverage profile
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.coverage-baseline.result == 'success' && needs.coverage-baseline-shards.result == 'skipped'
         uses: actions/download-artifact@v4
         with:
           name: coverage-baseline-profile
           path: .
+
+      - name: Download cold baseline shards
+        if: needs.coverage-baseline-shards.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-base-shard-*
+          path: ${{ runner.temp }}/baseline-shards
+
+      - name: Merge cold baseline shards
+        if: needs.coverage-baseline-shards.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          profiles=()
+          for shard in app cli generators helpers remaining; do
+            profiles+=("$RUNNER_TEMP/baseline-shards/coverage-base-shard-$shard/coverage-base-shard-$shard.txt")
+          done
+          ./scripts/ci/merge-coverage-profiles.sh coverage-base.txt "${profiles[@]}"
+          cp coverage-base.txt coverage-cache.txt
+
+      - name: Save exact cold baseline
+        if: needs.coverage-baseline-shards.result == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: coverage-cache.txt
+          key: dws-coverage-full-v2-${{ env.COVERAGE_BASE_REF }}-go${{ needs.coverage-baseline.outputs.go_version }}
 
       # Each package belongs to one shard, while internal/app test partitions
       # are balanced across the same five jobs. Union duplicate app source
@@ -3407,6 +3467,29 @@ jobs:
       actions: write
     steps:
       - name: Cancel run after baseline coverage failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # This job deliberately skips checkout, so gh has no git working
+          # directory to infer the repository from; bind it explicitly.
+          if ! cancel_output="$(gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" 2>&1)"; then
+            printf '%s\n' "$cancel_output"
+            echo "::warning::fail-fast cancel request did not complete: ${cancel_output}"
+          fi
+
+  fail-fast-coverage-baseline-shards:
+    name: Fail fast (baseline coverage shards)
+    needs:
+      - lint
+      - coverage-baseline-shards
+    if: failure() && needs.lint.result == 'success' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel run after baseline coverage shards failed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
