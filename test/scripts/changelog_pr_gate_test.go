@@ -1367,8 +1367,8 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
 		`go test -v -race -count=1 -timeout="$timeout_budget" "${packages[@]}"`,
-		"- smoke",
-		"- release-scripts",
+		`"smoke"`,
+		`"release-scripts"`,
 	} {
 		if !strings.Contains(focusedJob, want) {
 			t.Errorf("focused test job missing shard contract %q", want)
@@ -1657,5 +1657,61 @@ func TestChangelogPRGateRejectsUnsafeChanges(t *testing.T) {
 				t.Fatalf("gate output missing %q:\n%s", test.wantOutput, output)
 			}
 		})
+	}
+}
+
+func TestHighRiskGoPackageShapeAndSkillDocs(t *testing.T) {
+	classifier := readWorkflowGitHubScript(t, ".github/workflows/ci.yml", "lint", "Classify revision scope")
+	definitions, _, ok := strings.Cut(classifier, "if (context.eventName === 'pull_request') {")
+	if !ok {
+		t.Fatal("missing classifier event dispatch")
+	}
+	// Exercise the workflow predicates with the same file records returned by listFiles.
+	const scenarios = `
+const assert = require('node:assert/strict');
+const file = (filename, status = 'modified', patch = '') => ({filename, status, patch});
+const ordinary = 'internal/output/extra_test.go';
+const skill = file('skills/mono/references/nested/example.md', 'added');
+const multi = file('skills/multi/dingtalk-doc/SKILL.md');
+for (const [entry, full, native] of [
+  [file(ordinary, 'added', '+package output'), false, false],
+  [file(ordinary, 'removed'), true, false],
+  [file(ordinary, 'renamed'), true, false],
+  [file('internal/output/extra.go', 'added'), true, false],
+  [file('internal/output/extra_darwin_test.go', 'added'), true, true],
+  [file(ordinary, 'added', '+//go:build custom_tag'), true, true],
+  [{filename: ordinary, status: 'added'}, true, true],
+]) {
+  files = [entry];
+  classifyFiles(true);
+  assert.deepEqual([fullSuite, platformSensitive, skillsOnly], [full, native, false], entry.filename);
+}
+files = [skill, multi];
+classifyFiles(true);
+assert.deepEqual([skillsOnly, interfaceSensitive, fullSuite, platformSensitive, releaseSensitive, mcpSensitive, editionSensitive],
+                 [true, true, false, false, false, false, false]);
+classifyFiles(false);
+assert.ok(!skillsOnly && fullSuite);
+for (const entry of [
+  file('skills/embed.go'), file('skills/multi/dingtalk-doc/fixture.json'),
+  file('skills/content-qa/example.md'), file('skills/mono/scripts/example.md'),
+  file('skills/multi/dingtalk-aicard/references/example.md'), file(ordinary),
+  {...multi, status: 'removed'}, {...multi, status: 'renamed', previous_filename: skill.filename},
+]) {
+  files = [skill, entry];
+  classifyFiles(true);
+  assert.ok(!skillsOnly && fullSuite, JSON.stringify(entry));
+}
+files = [];
+classifyFiles(true);
+assert.equal(skillsOnly, false);
+context.eventName = 'push';
+files = [multi];
+classifyFiles(true);
+assert.ok(!skillsOnly && fullSuite);
+`
+	cmd := exec.Command("node", "-e", "const context = {eventName: 'pull_request'};\n"+definitions+scenarios)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("revision classifier: %v\n%s", err, out)
 	}
 }

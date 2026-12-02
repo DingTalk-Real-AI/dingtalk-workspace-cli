@@ -476,7 +476,7 @@ func TestCrossPlatformCoverageEmployeeAccessPolicyBindingFinalSchema(t *testing.
 }
 
 // 旧机器协议仍交付兼容入口，新能力协商仅推荐通用 chat。
-func TestCrossPlatformCoverageEmployeeChannelCompatibilitySurface(t *testing.T) {
+func TestCrossPlatformCoverageSchemaEmployeeChannelCompatibilitySurface(t *testing.T) {
 	root := NewRootCommand()
 	for _, name := range []string{"reply", "operator-private"} {
 		cmd, rest, err := root.Find([]string{"dingtalk-tag", "channel", name})

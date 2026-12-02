@@ -582,11 +582,13 @@ func TestMultiIME2E_NaturalTargetsCompletenessAndWriteBoundaries(t *testing.T) {
 
 	t.Run("reply returns continuation context", func(t *testing.T) {
 		reset()
+		const target = "DAQEBAQEBAQEiE"
 		stdout, stderr, err := runCLI(t, env,
 			"--token", "ci-smoke-token", "--format", "json",
 			"chat", "+messages-reply",
 			"--conversation-id", "cid-1", "--message-id", "msg-1",
 			"--ref-sender", mockCurrentDOpenID, "--text", "收到",
+			"--at-open-dingtalk-ids", target, "--at-all",
 			"--idempotency-key", "reply-key", "--yes",
 		)
 		if err != nil {
@@ -595,6 +597,18 @@ func TestMultiIME2E_NaturalTargetsCompletenessAndWriteBoundaries(t *testing.T) {
 		calls := snapshot()
 		if len(calls) != 2 || calls[0].tool != "list_messages_by_ids" || calls[1].tool != "send_personal_message" {
 			t.Fatalf("reply calls = %#v", calls)
+		}
+		args := calls[1].arguments
+		wire := args["content"].(string)
+		var quote map[string]any
+		if err := json.Unmarshal([]byte(wire), &quote); err != nil {
+			t.Fatal(err)
+		}
+		wantText := "<@all> <@" + target + "> 收到"
+		if !strings.Contains(wire, wantText) || quote["content"] != wantText || quote["srcMsgSendOpenDingTalkId"] != mockCurrentDOpenID ||
+			args["atAll"] != true || quote["atAll"] != true || !reflect.DeepEqual(args["atOpenDingTalkIds"], []any{target}) ||
+			!reflect.DeepEqual(quote["atOpenDingTalkIds"], args["atOpenDingTalkIds"]) {
+			t.Fatalf("reply arguments = %#v", args)
 		}
 		var payload map[string]any
 		if err := json.Unmarshal([]byte(stdout), &payload); err != nil {

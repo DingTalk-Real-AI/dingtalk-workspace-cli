@@ -33,24 +33,9 @@ func TestCrossPlatformCoverageProductionSchemaSourcePipeline(t *testing.T) {
 	if len(snapshot.Tools) == 0 {
 		t.Fatal("production Schema snapshot contains no tools")
 	}
-	registry, err := cli.AssembleSchemaRegistry(app.NewSchemaSourceRootCommand())
-	if err != nil {
-		t.Fatalf("AssembleSchemaRegistry() error = %v", err)
-	}
+	bound, registry := resolved.RegistriesForTest()
 	if len(registry.Products) == 0 {
 		t.Fatal("assembled production Schema registry contains no products")
-	}
-	if err := cli.ValidateRuntimeSchemaCompleteness(app.NewSchemaSourceRootCommand()); err != nil {
-		t.Fatalf("ValidateRuntimeSchemaCompleteness() error = %v", err)
-	}
-	root = app.NewSchemaSourceRootCommand()
-	effective, err := cli.BuildEffectiveCommandRegistry(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bound, err := cli.BindEffectiveCommandRegistry(root, effective)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if _, err := cli.ValidateAgentSelectionContract(bound); err != nil {
 		t.Fatalf("ValidateAgentSelectionContract() error = %v", err)

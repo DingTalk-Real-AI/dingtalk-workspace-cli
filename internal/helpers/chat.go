@@ -2436,31 +2436,32 @@ func NormalizeMessageMentions(text string, ids []string, atAll, wrapAngle bool) 
 
 // applyCurrentUserGroupMentions keeps the body placeholders and
 // send_personal_message mention arguments aligned for send and reply.
-func applyCurrentUserGroupMentions(params map[string]any, text, rawOpenIDs string, atAll bool) string {
-	var atOpenIDs []string
-	if rawOpenIDs != "" {
-		atOpenIDs = strings.Split(rawOpenIDs, ",")
-	}
+func applyCurrentUserGroupMentions(params map[string]any, text string, atOpenIDs []string, atAll bool) string {
 	if atAll && !strings.Contains(text, "<@all>") {
 		text = "<@all> " + text
 	}
 	text = normalizeAtPlaceholders(text, atOpenIDs, true)
+	SetChatGroupMentionParams(params, atOpenIDs, atAll)
+	return text
+}
+
+// SetChatGroupMentionParams writes the optional fields for current-user group messages.
+func SetChatGroupMentionParams(params map[string]any, atOpenIDs []string, atAll bool) {
 	if atAll {
 		params["atAll"] = true
 	}
 	if len(atOpenIDs) > 0 {
 		params["atOpenDingTalkIds"] = atOpenIDs
 	}
-	return text
 }
 
-func addMissingCurrentUserMentionPlaceholders(text, rawOpenIDs string) string {
-	if rawOpenIDs == "" {
+func addMissingCurrentUserMentionPlaceholders(text string, ids []string) string {
+	if len(ids) == 0 {
 		return text
 	}
 	missing := make([]string, 0)
 	probeText := text
-	for _, id := range parseCSVValues(rawOpenIDs) {
+	for _, id := range ids {
 		placeholder := "<@" + id + ">"
 		if strings.Contains(probeText, placeholder) {
 			continue
@@ -4503,7 +4504,11 @@ func newChatCommand() *cobra.Command {
 					"msgType":            "markdown",
 					"clawType":           clawType,
 				}
-				text = applyCurrentUserGroupMentions(newParams, text, atOpenIdsStr, atAll)
+				var atOpenIDs []string
+				if atOpenIdsStr != "" {
+					atOpenIDs = strings.Split(atOpenIdsStr, ",")
+				}
+				text = applyCurrentUserGroupMentions(newParams, text, atOpenIDs, atAll)
 				contentJSON, _ := marshalJSONRaw(map[string]string{"title": title, "text": text})
 				newParams["content"] = string(contentJSON)
 				if msgUuid != "" {
@@ -8491,7 +8496,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				"clawType":           clawType,
 			}
 			atAll, _ := cmd.Flags().GetBool("at-all")
-			atOpenIDs := mustGetFlag(cmd, "at-open-dingtalk-ids")
+			atOpenIDs := parseCSVValues(mustGetFlag(cmd, "at-open-dingtalk-ids"))
 			replyText := applyCurrentUserGroupMentions(
 				toolArgs,
 				mustGetFlag(cmd, "content"),
@@ -8499,14 +8504,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				atAll,
 			)
 			replyText = addMissingCurrentUserMentionPlaceholders(replyText, atOpenIDs)
-			replyContent := map[string]string{
-				"referenceOpenMessageId":   mustGetFlag(cmd, "ref-msg-id"),
-				"srcMsgSendOpenDingTalkId": refSender,
-				"replyMsgType":             "text",
-				"content":                  replyText,
-			}
-			contentJSON, _ := marshalJSONRaw(replyContent)
-			toolArgs["content"] = string(contentJSON)
+			toolArgs["content"] = ChatQuoteContent(mustGetFlag(cmd, "ref-msg-id"), refSender, replyText, atOpenIDs, atAll)
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
 			}

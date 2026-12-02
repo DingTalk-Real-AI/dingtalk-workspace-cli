@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestCrossPlatformCoverageAitableNavigationFullAndCompactResult(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableNavigationFullAndCompactResult(t *testing.T) {
 	paths := []string{"aitable table create", "aitable table get", "aitable +table-get", "aitable +table-bootstrap", "aitable dashboard create", "aitable dashboard get", "aitable +dashboard-get", "aitable +dashboard-create", "aitable field create", "aitable field update", "aitable view create", "aitable view update name", "aitable form create", "aitable form update", "aitable workflow create", "aitable workflow update", "aitable app get", "aitable app update", "aitable app page create", "aitable app page update", "aitable +field-create", "aitable +field-update", "aitable +view-update", "aitable +view-preset-apply", "aitable +form-update", "aitable +workflow-deploy", "aitable +app-page-create", "aitable +form-create"}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
@@ -156,8 +156,8 @@ func TestCrossPlatformCoverageAitableWriteNavigationPublished(t *testing.T) {
 	}
 }
 
-// TestCrossPlatformCoverageAitableBaseNavigationFallbackPublished keeps conditional Base fallback on read leaves and their aliases only.
-func TestCrossPlatformCoverageAitableBaseNavigationFallbackPublished(t *testing.T) {
+// TestCrossPlatformCoverageSchemaAitableBaseNavigationFallbackPublished keeps conditional Base fallback on read leaves and their aliases only.
+func TestCrossPlatformCoverageSchemaAitableBaseNavigationFallbackPublished(t *testing.T) {
 	for _, path := range []string{"aitable base list", "aitable base search", "aitable list", "aitable search", "aitable +base-list", "aitable +base-search"} {
 		t.Run(path, func(t *testing.T) {
 			root := NewRootCommand()

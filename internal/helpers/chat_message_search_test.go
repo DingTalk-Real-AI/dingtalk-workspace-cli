@@ -21,6 +21,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1091,13 +1092,13 @@ func TestCrossPlatformCoverageChatCurrentUserSendAndReplyMentions(t *testing.T) 
 				"--ref-msg-id", "mid",
 				"--ref-sender", helperCurrentDOpenID,
 				"--text", "请大家确认",
-				"--at-open-dingtalk-ids", helperCurrentDOpenID,
+				"--at-open-dingtalk-ids", helperCurrentDOpenID2,
 				"--at-all",
 			},
 			contentField: "content",
-			wantContent:  "<@all> <@" + helperCurrentDOpenID + "> 请大家确认",
+			wantContent:  "<@all> <@" + helperCurrentDOpenID2 + "> 请大家确认",
 			wantAtAll:    true,
-			wantOpenIDs:  []string{helperCurrentDOpenID},
+			wantOpenIDs:  []string{helperCurrentDOpenID2},
 		},
 		{
 			name: "reply at-all preserves alliance word",
@@ -1154,12 +1155,33 @@ func TestCrossPlatformCoverageChatCurrentUserSendAndReplyMentions(t *testing.T) 
 			} else if hasOpenIDs {
 				t.Fatalf("atOpenDingTalkIds = %#v; want absent", gotOpenIDs)
 			}
-			var content map[string]string
-			if err := json.Unmarshal([]byte(args["content"].(string)), &content); err != nil {
+			wire := args["content"].(string)
+			var content map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(wire), &content); err != nil {
 				t.Fatal(err)
 			}
-			if got := content[tc.contentField]; got != tc.wantContent {
-				t.Fatalf("content[%q] = %q; want %q", tc.contentField, got, tc.wantContent)
+			if tc.contentField == "content" {
+				if string(content["srcMsgSendOpenDingTalkId"]) != strconv.Quote(helperCurrentDOpenID) || strings.Contains(wire, `\u003c`) {
+					t.Fatalf("invalid quote sender or escaped placeholder: %s", wire)
+				}
+				for _, key := range []string{"atAll", "atOpenDingTalkIds"} {
+					outer, present := args[key]
+					got, innerPresent := content[key]
+					want, err := json.Marshal(outer)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if present != innerPresent || (present && string(got) != string(want)) {
+						t.Fatalf("quote[%s] = %s, outer = %s", key, got, want)
+					}
+				}
+			}
+			var body string
+			if err := json.Unmarshal(content[tc.contentField], &body); err != nil {
+				t.Fatal(err)
+			}
+			if body != tc.wantContent {
+				t.Fatalf("content[%q] = %q; want %q", tc.contentField, body, tc.wantContent)
 			}
 		})
 	}

@@ -40,6 +40,7 @@ jobs:
       changelog_only: ${{ steps.classify.outputs.changelog_only }}
       release_seal_only: ${{ steps.classify.outputs.release_seal_only }}
       changelog_changed: ${{ steps.classify.outputs.changelog_changed }}
+      skills_only: ${{ steps.classify.outputs.skills_only }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
       full_suite: ${{ steps.classify.outputs.full_suite }}
       release_sensitive: ${{ steps.classify.outputs.release_sensitive }}
@@ -61,6 +62,7 @@ jobs:
             let changelogOnly = false;
             let releaseSealOnly = false;
             let changelogChanged = false;
+            let skillsOnly = false;
             let docsOnly = false;
             let fullSuite = context.eventName === 'push';
             let releaseSensitive = context.eventName === 'push';
@@ -87,6 +89,11 @@ jobs:
               'Mock MCP',
             ];
 
+            const isSkillDocOnly = (filename) =>
+              typeof filename === 'string' &&
+              /^skills\/(mono|multi)\/.+\.md$/.test(filename) &&
+              !filename.startsWith('skills/multi/dingtalk-aicard/') &&
+              !filename.split('/').includes('scripts');
             const isDocsOnly = (filename) =>
               typeof filename === 'string' &&
               (
@@ -142,7 +149,7 @@ jobs:
                 return true;
               }
               return (
-                /\/\/go:build[^\n]*(darwin|windows|linux|unix)/.test(patch) ||
+                /\/\/go:build\s/.test(patch) ||
                 /runtime\.GO(OS|ARCH)/.test(patch)
               );
             };
@@ -190,9 +197,7 @@ jobs:
                 filename === '.github/actionlint.yaml' ||
                 filename.startsWith('scripts/') ||
                 filename.startsWith('verify/') ||
-                // Skills are embedded into the shipped binary. Their reverse
-                // dependencies must use the bounded full-suite shards rather
-                // than one focused coverage runner.
+                // Mixed skill changes still affect the embedded command surface.
                 filename.startsWith('skills/') ||
                 filename.startsWith('internal/helpers/') ||
                 // Shortcut declarations feed the live command tree and Schema
@@ -268,16 +273,22 @@ jobs:
               );
               const structuralChange = files.some(
                 ({ status, previous_filename }) =>
-                  status === 'removed' || Boolean(previous_filename)
+                  ['removed', 'renamed'].includes(status) || Boolean(previous_filename)
               );
               const goPackageShapeChange = files.some(
                 ({ filename, previous_filename, status }) =>
                   ['added', 'removed'].includes(status) &&
                   [filename, previous_filename].some(
                     (value) =>
-                      typeof value === 'string' && value.endsWith('.go')
+                      typeof value === 'string' && value.endsWith('.go') && !value.endsWith('_test.go')
                   )
               );
+              skillsOnly =
+                context.eventName === 'pull_request' &&
+                complete && files.length > 0 && !structuralChange &&
+                files.every(({ filename, status }) =>
+                  ['added', 'modified'].includes(status) && isSkillDocOnly(filename)
+                );
               docsOnly =
                 complete &&
                 files.length > 0 &&
@@ -298,7 +309,7 @@ jobs:
               fullSuite =
                 !complete ||
                 (
-                  !docsOnly &&
+                  !docsOnly && !skillsOnly &&
                   (
                     context.eventName === 'push' ||
                     structuralChange ||
@@ -366,11 +377,13 @@ jobs:
                 ? releaseSealOnly
                   ? 'exact release-seal fragment archival and synthetic merge policy'
                   : 'exact CHANGELOG-only revision and synthetic merge policy'
-                : docsOnly
-                  ? 'documentation-only focused admission'
-                  : fullSuite
-                    ? 'high-risk full admission'
-                    : 'changed-package focused admission';
+                : skillsOnly
+                  ? 'skill documentation and command-reference admission'
+                  : docsOnly
+                    ? 'documentation-only focused admission'
+                    : fullSuite
+                      ? 'high-risk full admission'
+                      : 'changed-package focused admission';
             } else if (context.eventName === 'push') {
               const expectedBefore = context.payload.before;
               const expectedAfter = context.payload.after;
@@ -915,6 +928,7 @@ jobs:
             core.setOutput('changelog_only', String(changelogOnly));
             core.setOutput('release_seal_only', String(releaseSealOnly));
             core.setOutput('changelog_changed', String(changelogChanged));
+            core.setOutput('skills_only', String(skillsOnly));
             core.setOutput('docs_only', String(docsOnly));
             core.setOutput('full_suite', String(fullSuite));
             core.setOutput('release_sensitive', String(releaseSensitive));
@@ -934,6 +948,7 @@ jobs:
               .addRaw(`- Release-seal fragments only: \`${releaseSealOnly}\`\n`)
               .addRaw(`- CHANGELOG touched: \`${changelogChanged}\`\n`)
               .addRaw(`- Documentation-only: \`${docsOnly}\`\n`)
+              .addRaw(`- PR skill documentation only: \`${skillsOnly}\`\n`)
               .addRaw(`- Full suite: \`${fullSuite}\`\n`)
               .addRaw(`- Release-sensitive: \`${releaseSensitive}\`\n`)
               .addRaw(`- Interface-sensitive: \`${interfaceSensitive}\`\n`)
@@ -1062,16 +1077,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          - app-lane-1
-          - app-lane-2
-          - app-lane-3
-          - generators
-          - helpers
-          - cli
-          - smoke
-          - remaining
-          - release-scripts
+        shard: ${{ fromJSON(needs.lint.outputs.skills_only == 'true' && '["remaining"]' || '["app-lane-1","app-lane-2","app-lane-3","generators","helpers","cli","smoke","remaining","release-scripts"]') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -1100,7 +1106,23 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Test skill documentation
+        if: needs.lint.outputs.skills_only == 'true' && matrix.shard == 'remaining'
+        run: |
+          go test -count=1 -tags=skill_verify ./skills/... ./test/unit/... ./test/skill_static/... . \
+            ./internal/corecmd/contract ./internal/generator/agentmetadata ./internal/generator/outputguard \
+            ./scripts/policy/multi-doc-skill-chain ./scripts/policy/multi-im-skill-chain \
+            ./scripts/policy/skill-command-check
+          go test -count=1 -run='Skill|AitableRedWorkflow|ChatRoutine|AitableAllFlagDocumentation|AITableShareForm|MonoDangerousCalendar|PublicServicesDeclareExistingHelpReferences|OATableFieldDocumentedPayloads' \
+            ./internal/app ./internal/helpers ./internal/shortcut/builtin ./internal/upgrade
+          go test -count=1 -run='ValidateCatalogStructure|CatalogFormatAlternatives|Validate.*OutputIsolation' \
+            ./internal/cli ./internal/generator/cmd_schema_agent_metadata \
+            ./internal/generator/cmd_schema_catalog
+          go test -count=1 -run='SourceMode|BackupFailureKeepsOriginalDir|PrunePreservesUnmarked|Caches?Multi|CacheCopyFailure|EventScript(StaticExpectations|InstallsBinaryAndEventSkills)|FlattenedSkillsSourceRoot|SkillDoc|AdmittedMergeClassifier' \
+            ./test/scripts
+
       - name: Select impacted packages for shard
+        if: needs.lint.outputs.skills_only != 'true'
         id: select
         shell: bash
         env:
@@ -1327,7 +1349,7 @@ jobs:
   test-cross-platform:
     name: Test (cross-platform compile)
     needs: lint
-    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true' }}
+    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1376,6 +1398,7 @@ jobs:
         env:
           CHANGELOG_ONLY: ${{ needs.lint.outputs.changelog_only }}
           DOCS_ONLY: ${{ needs.lint.outputs.docs_only }}
+          SKILLS_ONLY: ${{ needs.lint.outputs.skills_only }}
           ADMITTED_MERGE: ${{ needs.lint.outputs.admitted_merge }}
           FULL_SUITE: ${{ needs.lint.outputs.full_suite }}
           RELEASE_SENSITIVE: ${{ needs.lint.outputs.release_sensitive }}
@@ -1409,6 +1432,10 @@ jobs:
             exit
           fi
 
+          cross_expected=success
+          if [ "$SKILLS_ONLY" = true ]; then
+            cross_expected=skipped
+          fi
           focused_expected=success
           race_expected=skipped
           if [ "$FULL_SUITE" = true ]; then
@@ -1423,7 +1450,7 @@ jobs:
             "focused shards:$FOCUSED_RESULT:$focused_expected" \
             "race shards:$RACE_RESULT:$race_expected" \
             "release scripts:$RELEASE_SCRIPTS_RESULT:$release_expected" \
-            "cross-platform compile:$CROSS_PLATFORM_RESULT:success"
+            "cross-platform compile:$CROSS_PLATFORM_RESULT:$cross_expected"
           do
             name="${shard%%:*}"
             remainder="${shard#*:}"
@@ -1898,7 +1925,7 @@ jobs:
   coverage-current:
     name: Coverage (current)
     needs: lint
-    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true' && needs.lint.outputs.full_suite != 'true' }}
+    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true' && needs.lint.outputs.full_suite != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -2086,7 +2113,7 @@ jobs:
   coverage-baseline:
     name: Coverage (baseline)
     needs: lint
-    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true' }}
+    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true' }}
     runs-on: ubuntu-latest
     # 冷缓存会串行运行五个完整分片；实测 30 分钟在最后一个分片被取消。
     timeout-minutes: 45
@@ -2462,6 +2489,7 @@ jobs:
         env:
           CHANGELOG_ONLY: ${{ needs.lint.outputs.changelog_only }}
           DOCS_ONLY: ${{ needs.lint.outputs.docs_only }}
+          SKILLS_ONLY: ${{ needs.lint.outputs.skills_only }}
           ADMITTED_MERGE: ${{ needs.lint.outputs.admitted_merge }}
           FULL_SUITE: ${{ needs.lint.outputs.full_suite }}
           PLATFORM_SENSITIVE: ${{ needs.lint.outputs.platform_sensitive }}
@@ -2484,6 +2512,10 @@ jobs:
             current_expected=skipped
             baseline_expected=skipped
             main_metadata_expected=success
+          elif [ "$SKILLS_ONLY" = true ]; then
+            test "$GITHUB_EVENT_NAME" = pull_request || exit 1
+            current_expected=skipped
+            baseline_expected=skipped
           elif [ "$CHANGELOG_ONLY" = true ] || [ "$DOCS_ONLY" = true ]; then
             current_expected=skipped
             baseline_expected=skipped
@@ -2533,7 +2565,7 @@ jobs:
           test "$failed" -eq 0
 
       - name: Check out repository
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -2541,13 +2573,13 @@ jobs:
 
       - name: Set up Go
         id: setup-go
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
 
       - name: Resolve authoritative coverage base
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -2565,7 +2597,7 @@ jobs:
           echo "COVERAGE_BASE_REF=$base_ref" >> "$GITHUB_ENV"
 
       - name: Download current coverage profiles
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: coverage-current-*
@@ -2573,14 +2605,14 @@ jobs:
           path: .
 
       - name: Download supporting coverage profiles
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true' && needs.lint.outputs.full_suite == 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true' && needs.lint.outputs.full_suite == 'true'
         uses: actions/download-artifact@v4
         with:
           name: coverage-supporting-profiles
           path: .
 
       - name: Download baseline coverage profile
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         uses: actions/download-artifact@v4
         with:
           name: coverage-baseline-profile
@@ -2591,7 +2623,7 @@ jobs:
       # blocks by their greatest atomic count. Every expected shard must be
       # present; a missing shard would silently shrink the comparison.
       - name: Assemble full-suite coverage profile
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true' && needs.lint.outputs.full_suite == 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true' && needs.lint.outputs.full_suite == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -2606,7 +2638,7 @@ jobs:
           ./scripts/ci/merge-coverage-profiles.sh coverage.txt "${profiles[@]}"
 
       - name: Enforce coverage gate
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         env:
           FULL_SUITE: ${{ needs.lint.outputs.full_suite }}
           COVERAGE_TARGET: "100"
@@ -2662,7 +2694,7 @@ jobs:
         run: test "$EXACT_CACHE_HIT" = true
 
       - name: Generate coverage report
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         run: |
           if [ "$(wc -l < coverage.txt)" -gt 1 ]; then
             go tool cover -html=coverage.txt -o coverage.html
@@ -2672,7 +2704,7 @@ jobs:
           fi
 
       - name: Record coverage admission metadata
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         shell: bash
         env:
           COVERAGE_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -2701,7 +2733,7 @@ jobs:
             }' > coverage-admission.json
 
       - name: Upload coverage artifact
-        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
+        if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
@@ -2857,12 +2889,22 @@ jobs:
           echo "Policy used the scoped content/source admission path." \
             >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Validate skill documentation
+        if: needs.lint.outputs.skills_only == 'true'
+        run: |
+          ./scripts/policy/check-open-source-assets.sh
+          ./scripts/policy/check-skill-context-budget.sh
+          ./scripts/policy/check-multi-im-skill-chain.sh
+          ./scripts/policy/check-multi-doc-skill-chain.sh
+          ./scripts/policy/check-mono-multi-skill-content.sh
+          python3 scripts/run_chat_shortcut_live_audit_test.py
+
       - name: Build
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: make build
 
       - name: Policy
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: make policy
 
   interface-integrity:
@@ -2885,11 +2927,11 @@ jobs:
           go-version-file: go.mod
 
       - name: Build
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: make build
 
       - name: Resolve authoritative compatibility merge-base
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -2930,7 +2972,7 @@ jobs:
             "COMPATIBILITY_CANDIDATE_REF=$candidate_ref" >> "$GITHUB_ENV"
 
       - name: Check historical commands, help, and complete CLI compatibility
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: |
           make authoritative-interface-integrity \
             BASE_REF="$COMPATIBILITY_BASE_REF" \
@@ -2938,7 +2980,7 @@ jobs:
             CANDIDATE_REF="$COMPATIBILITY_CANDIDATE_REF"
 
       - name: Check complete Schema compatibility
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: |
           make schema-compatibility \
             BASE_REF="$COMPATIBILITY_BASE_REF" \
@@ -2969,21 +3011,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         uses: actions/checkout@v4
 
       - name: Set up Go
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
 
       - name: Build
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: make build
 
       - name: Check public top-level commands
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: make cli-smoke
 
       - name: Record admitted-merge reuse
@@ -2996,7 +3038,7 @@ jobs:
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record scoped fast path
-        if: ${{ needs.lint.outputs.admitted_merge != 'true' && (needs.lint.outputs.changelog_only == 'true' || needs.lint.outputs.docs_only == 'true' || (needs.lint.outputs.full_suite != 'true' && needs.lint.outputs.interface_sensitive != 'true')) }}
+        if: ${{ needs.lint.outputs.admitted_merge != 'true' && (needs.lint.outputs.changelog_only == 'true' || needs.lint.outputs.docs_only == 'true' || needs.lint.outputs.skills_only == 'true' || (needs.lint.outputs.full_suite != 'true' && needs.lint.outputs.interface_sensitive != 'true')) }}
         run: echo "CLI Smoke is unaffected by this classified revision." >> "$GITHUB_STEP_SUMMARY"
 
   mock-mcp-smoke:

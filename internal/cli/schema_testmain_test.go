@@ -36,6 +36,19 @@ var packageCLIAssembledDelivery *loadedSchemaCatalog
 // internal/app (cycle); the generator subprocess owns the app root factory.
 // Production binaries never use this path — only RegisterSchemaSourceRoot from app.
 func TestMain(m *testing.M) {
+	// These subprocesses measure first use. Install only their input source,
+	// leaving the production lazy loaders and counters in their initial state.
+	switch {
+	case os.Getenv(schemaLazyMetadataChildEnv) == "1":
+		os.Exit(m.Run())
+	case os.Getenv(schemaLazyCatalogChildEnv) == "1", os.Getenv(schemaLazyMetaIndexChildEnv) == "1", os.Getenv(schemaLazyMetaIndexOnceChildEnv) == "1":
+		storeSchemaSourceRootFn(func() *cobra.Command { return &cobra.Command{Use: "dws"} })
+		assembleDeliverySchemaCatalogFn = func(*cobra.Command) (loadedSchemaCatalog, error) {
+			snapshot := schemaDeliveryTestSnapshot(schemaDeliveryTestTool{Canonical: "dev.delete_app", CLIPath: "dev app delete"})
+			return loadSchemaCatalogSnapshot(snapshot)
+		}
+		os.Exit(m.Run())
+	}
 	cleanup, err := installAssembledSchemaDeliveryForPackageCLITests()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "schema package-cli TestMain: %v\n", err)

@@ -382,7 +382,7 @@ func TestCrossPlatformCoverageMCPPublishedInvokeUsesPublishedClientForLaterPageV
 	}
 }
 
-func TestCrossPlatformCoverageMCPPublishedInvokeResultContractMatchesPayload(t *testing.T) {
+func TestCrossPlatformCoverageSchemaMCPPublishedInvokeResultContractMatchesPayload(t *testing.T) {
 	cmd := newMCPPublishedInvokeCommand(nil, func(context.Context) (mcpPublishedTransport, error) {
 		return &mcpPublishedTestTransport{}, nil
 	})
