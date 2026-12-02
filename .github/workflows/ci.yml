@@ -1185,6 +1185,10 @@ jobs:
             }
           done
           case "$TEST_SHARD" in
+            cli)
+              ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;
             app-lane-*)
               # Each lane invokes several logical partitions sequentially, and
               # every partition remains a fresh Go test process so framework
@@ -1201,12 +1205,9 @@ jobs:
             go test -v -count=1 -timeout=10m "${packages[@]}"
             exit 0
           fi
-          # cli/smoke 的 Schema 装配和 helpers 的命令矩阵、图片压缩在
-          # -race 下耗时较长；helpers 在 run 38711691277 耗尽了 12m。
-          # 给这些分片 18m，保留完整测试集合和 race 检测。
+          # Allow headroom for smoke setup and the helpers command matrix.
           timeout_budget=12m
-          if [ "$TEST_SHARD" = "cli" ] ||
-             [ "$TEST_SHARD" = "smoke" ] ||
+          if [ "$TEST_SHARD" = "smoke" ] ||
              [ "$TEST_SHARD" = "helpers" ]; then
             timeout_budget=18m
           fi
@@ -1221,7 +1222,7 @@ jobs:
     # across three physical app lanes. The lane names and exact partition union
     # are pinned to the helper by TestCIAppRaceLaneMatrixMatchesHelper. This
     # preserves registry release while reducing hosted-runner fan-out by six
-    # jobs. cli/smoke retain extra timeout headroom for setup + assembly.
+    # jobs. The CLI shard runs its own verified serial/race partition plan.
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -1267,6 +1268,10 @@ jobs:
           mapfile -t packages <<< "$package_output"
           test "${#packages[@]}" -gt 0
           case "$TEST_SHARD" in
+            cli)
+              ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;
             app-lane-*)
               # Each lane invokes several logical partitions sequentially, and
               # every partition remains a fresh Go test process so framework
@@ -1277,12 +1282,9 @@ jobs:
               exit 0
               ;;
           esac
-          # cli/smoke 的 Schema 装配和 helpers 的命令矩阵、图片压缩在
-          # -race 下耗时较长；helpers 在 run 38711691277 耗尽了 12m。
-          # 给这些分片 18m，保留完整测试集合和 race 检测。
+          # Allow headroom for smoke setup and the helpers command matrix.
           timeout_budget=12m
-          if [ "$TEST_SHARD" = "cli" ] ||
-             [ "$TEST_SHARD" = "smoke" ] ||
+          if [ "$TEST_SHARD" = "smoke" ] ||
              [ "$TEST_SHARD" = "helpers" ]; then
             timeout_budget=18m
           fi

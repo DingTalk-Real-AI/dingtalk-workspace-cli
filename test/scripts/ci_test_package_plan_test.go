@@ -2,9 +2,13 @@ package scripts_test
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -85,6 +89,93 @@ func TestCITestPackagePlanRoutesPublicTestSuites(t *testing.T) {
 	}
 	if !containsPackageSuffix(releaseScripts, "/test/scripts") {
 		t.Error("release-scripts shard does not contain /test/scripts")
+	}
+}
+
+func TestCICLIRacePartitionsCoverTopLevelTestsExactlyOnce(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	cmd := exec.Command("sh", "./scripts/ci/run-cli-race-tests.sh", "verify", "./internal/cli")
+	cmd.Dir = root
+	output, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "top-level tests exactly once (schema-serial=15 race=") {
+		t.Fatalf("verify CLI partitions: %v\n%s", err, output)
+	}
+}
+
+func TestCICLIRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	data, err := os.ReadFile(filepath.Join(root, "scripts/ci/run-cli-race-tests.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?m)^CLI_SCHEMA_SERIAL_PATTERN='\^\((Test\w+(?:\|Test\w+)*)\)\$'$`).FindStringSubmatch(string(data))
+	if match == nil {
+		t.Fatal("expected an anchored alternation of literal CLI test names")
+	}
+	names := strings.Split(match[1], "|")
+	if len(names) != 15 {
+		t.Fatalf("serial allowlist contains %d entries", len(names))
+	}
+
+	// Follow references as well as calls: a helper can be passed to t.Run,
+	// t.Cleanup, or a package-level function variable. Index both test packages
+	// and every platform variant so a build tag cannot hide concurrency.
+	fset := token.NewFileSet()
+	files, err := filepath.Glob(filepath.Join(root, "internal/cli/*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, filepath.Join(root, "internal/cli/fortest.go"))
+	decls := map[string][]ast.Node{}
+	for _, path := range files {
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				decls[d.Name.Name] = append(decls[d.Name.Name], d.Body)
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					if v, ok := spec.(*ast.ValueSpec); ok {
+						for _, name := range v.Names {
+							decls[name.Name] = append(decls[name.Name], v)
+						}
+					}
+				}
+			}
+		}
+	}
+	visited := map[string]bool{}
+	var check func(name, path string)
+	check = func(name, path string) {
+		if visited[name] {
+			return
+		}
+		visited[name] = true
+		for _, body := range decls[name] {
+			ast.Inspect(body, func(node ast.Node) bool {
+				switch n := node.(type) {
+				case *ast.GoStmt:
+					t.Errorf("%s: %s starts a goroutine", fset.Position(n.Pos()), path)
+				case *ast.Ident:
+					switch {
+					case n.Name == "Parallel", n.Name == "WaitGroup", n.Name == "PrewarmSchemaCache", strings.Contains(n.Name, "RaceInstrumentation"):
+						t.Errorf("%s: %s references %s", fset.Position(n.Pos()), path, n.Name)
+					case decls[n.Name] != nil && !visited[n.Name]:
+						check(n.Name, path+" -> "+n.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	for _, name := range names {
+		if len(decls[name]) == 0 {
+			t.Errorf("missing serial test %s", name)
+		}
+		check(name, name)
 	}
 }
 
