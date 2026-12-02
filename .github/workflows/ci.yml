@@ -1118,7 +1118,7 @@ jobs:
           go test -count=1 -run='ValidateCatalogStructure|CatalogFormatAlternatives|Validate.*OutputIsolation' \
             ./internal/cli ./internal/generator/cmd_schema_agent_metadata \
             ./internal/generator/cmd_schema_catalog
-          go test -count=1 -run='SourceMode|BackupFailureKeepsOriginalDir|PrunePreservesUnmarked|Caches?Multi|CacheCopyFailure|EventScript(StaticExpectations|InstallsBinaryAndEventSkills)|FlattenedSkillsSourceRoot|SkillDoc|AdmittedMergeClassifier' \
+          go test -count=1 -run='SourceMode|BackupFailureKeepsOriginalDir|PrunePreservesUnmarked|Caches?Multi|CacheCopyFailure|EventScript(StaticExpectations|InstallsBinaryAndEventSkills)|FlattenedSkillsSourceRoot|SkillDoc|AdmittedMergeClassifier|SupportingCoverage' \
             ./test/scripts
 
       - name: Select impacted packages for shard
