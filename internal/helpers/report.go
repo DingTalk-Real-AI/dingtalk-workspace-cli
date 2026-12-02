@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -1676,11 +1677,11 @@ func reportDingtalkOpenLink(url string) map[string]any {
 func resolveReportContentsFromFlags(cmd *cobra.Command) (string, error) {
 	filePath, _ := cmd.Flags().GetString("contents-file")
 	if filePath != "" {
-		safePath, err := resolveSafeReportContentsFilePath(filePath)
+		safePath, err := resolveSafeReportContentsFilePathContext(CommandContext(cmd), filePath)
 		if err != nil {
 			return "", err
 		}
-		return readReportContentsFile(safePath)
+		return readReportContentsFileContext(CommandContext(cmd), safePath)
 	}
 	raw, _ := cmd.Flags().GetString("contents")
 	if raw == "-" {
@@ -1690,7 +1691,16 @@ func resolveReportContentsFromFlags(cmd *cobra.Command) (string, error) {
 }
 
 func readReportContentsFile(filePath string) (string, error) {
-	file, err := reportOpenFile(filePath)
+	return readReportContentsFileContext(context.Background(), filePath)
+}
+func readReportContentsFileContext(ctx context.Context, filePath string) (string, error) {
+	var file *os.File
+	var err error
+	if execctx.IsServerMode(ctx) {
+		file, err = execctx.OpenFile(ctx, filePath, os.O_RDONLY, 0)
+	} else {
+		file, err = reportOpenFile(filePath)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", &CLIError{
@@ -1746,6 +1756,12 @@ func reportContentsTooLargeError(source string) error {
 }
 
 func resolveSafeReportContentsFilePath(filePath string) (string, error) {
+	return resolveSafeReportContentsFilePathContext(context.Background(), filePath)
+}
+func resolveSafeReportContentsFilePathContext(ctx context.Context, filePath string) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		return execctx.ResolvePath(ctx, filePath)
+	}
 	cleanPath := filepath.Clean(filePath)
 	if cleanPath == "." || cleanPath == "-" {
 		return "", reportContentsFilePathError(filePath, "must be a file path under the current working directory")

@@ -16,8 +16,8 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cobracmd"
@@ -999,7 +999,7 @@ func devMCPCredentialContent(cmd *cobra.Command) (map[string]any, error) {
 		if path == "-" {
 			data, err = io.ReadAll(cmd.InOrStdin())
 		} else {
-			data, err = os.ReadFile(path)
+			data, err = execctx.ReadFile(CommandContext(cmd), path)
 		}
 		if err != nil {
 			return nil, apperrors.NewValidation(fmt.Sprintf("读取 --content-file 失败: %v", err))

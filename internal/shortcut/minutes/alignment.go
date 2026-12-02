@@ -484,7 +484,7 @@ func executeMinutesApplyPermission(rt *shortcut.RuntimeContext) error {
 
 func executeMinutesSummary(rt *shortcut.RuntimeContext) error {
 	id := rt.Str("id")
-	after, err := localio.ReadTextInput(rt.Str("content"), rt.Command().InOrStdin(), 8<<20)
+	after, err := localio.ReadTextInputContext(rt.Command().Context(), rt.Str("content"), rt.Command().InOrStdin(), 8<<20)
 	if err != nil {
 		return apperrors.NewValidation(err.Error())
 	}

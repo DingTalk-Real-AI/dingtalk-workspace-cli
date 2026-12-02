@@ -15,6 +15,7 @@ package app
 
 import (
 	"context"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"log/slog"
 	"sort"
 	"strings"
@@ -134,7 +135,15 @@ func ensureCorpIDRuntimeDefault() {
 // the non-sensitive profiles.json metadata. Resolution is best-effort:
 // missing, invalid, or unreadable auth data returns ("", false) so callers
 // gracefully fall back (the legacy permission format then omits targetMembers).
-func resolveCorpIDRuntimeDefault(_ context.Context) (string, bool) {
+func resolveCorpIDRuntimeDefault(ctx context.Context) (string, bool) {
+	if ec, ok := execctx.From(ctx); ok {
+		if id := strings.TrimSpace(ec.Auth.CorpID); id != "" {
+			return id, true
+		}
+		if ec.Mode == execctx.ModeServer || !ec.Auth.AllowLocalFallback {
+			return "", false
+		}
+	}
 	profile, err := resolveProfileMetadata(defaultConfigDir(), authpkg.RuntimeProfile())
 	if err != nil || profile == nil {
 		return "", false

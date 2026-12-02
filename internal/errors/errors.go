@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"net/url"
 	"strings"
@@ -459,6 +460,11 @@ func PrintJSONWithNotice(w io.Writer, err error, notice any) error {
 		"code":     ExitCode(err),
 		"category": category(err),
 		"message":  err.Error(),
+	}
+	var fsErr *execctx.PathError
+	if stderrors.As(err, &fsErr) {
+		errorPayload["category"] = "validation"
+		errorPayload["reason"] = fsErr.Code
 	}
 	var typed *Error
 	if stderrors.As(err, &typed) {

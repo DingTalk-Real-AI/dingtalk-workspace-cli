@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"math"
 	"os"
@@ -214,7 +215,7 @@ func resolveRecordsFlag(cmd *cobra.Command) (string, error) {
 	// Priority 1: --records-file (read JSON from file, best for Windows/long payloads)
 	if filePath, _ := cmd.Flags().GetString("records-file"); filePath != "" {
 		filePath = strings.TrimSpace(filePath)
-		data, err := os.ReadFile(filePath)
+		data, err := execctx.ReadFile(CommandContext(cmd), filePath)
 		if err != nil {
 			return "", fmt.Errorf("--records-file read failed: %w\n  hint: ensure the file path is correct and the file contains valid JSON", err)
 		}
@@ -255,7 +256,7 @@ func resolveWorkflowDSL(cmd *cobra.Command) (map[string]any, error) {
 		if path == "" {
 			return nil, fmt.Errorf("--dsl file path must not be empty\n  hint: use --dsl @workflow.json")
 		}
-		data, err := os.ReadFile(path)
+		data, err := execctx.ReadFile(CommandContext(cmd), path)
 		if err != nil {
 			return nil, fmt.Errorf("--dsl file read failed: %w\n  hint: ensure the file exists and contains a workflow-dsl/v1 JSON object", err)
 		}

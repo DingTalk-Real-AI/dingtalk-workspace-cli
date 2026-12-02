@@ -3,8 +3,10 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"strings"
@@ -179,7 +181,16 @@ func newAicardChartCommand() *cobra.Command {
 }
 
 func chartWriteNew(path string, data []byte) error {
-	f, err := aicardChartOpenNew(path)
+	return chartWriteNewContext(context.Background(), path, data)
+}
+func chartWriteNewContext(ctx context.Context, path string, data []byte) error {
+	var f chartWriteCloser
+	var err error
+	if execctx.IsServerMode(ctx) {
+		f, err = execctx.OpenFile(ctx, path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	} else {
+		f, err = aicardChartOpenNew(path)
+	}
 	if err != nil {
 		return err
 	}
@@ -206,7 +217,13 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 	if file == "-" {
 		reader = aicardChartStdin
 	} else {
-		f, err := aicardChartOpenInput(file)
+		var f io.ReadCloser
+		var err error
+		if execctx.IsServerMode(CommandContext(cmd)) {
+			f, err = execctx.OpenFile(CommandContext(cmd), file, os.O_RDONLY, 0)
+		} else {
+			f, err = aicardChartOpenInput(file)
+		}
 		if err != nil {
 			return aicardFailure(cmd, "validation", err.Error(), nil)
 		}
@@ -263,10 +280,10 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return aicardFailure(cmd, "internal", err.Error(), nil)
 	}
-	if err := chartWriteNew(out, append(card, '\n')); err != nil {
+	if err := chartWriteNewContext(CommandContext(cmd), out, append(card, '\n')); err != nil {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
-	if err := chartWriteNew(artifactPath, append(artifactBytes, '\n')); err != nil {
+	if err := chartWriteNewContext(CommandContext(cmd), artifactPath, append(artifactBytes, '\n')); err != nil {
 		_ = aicardChartRemove(out)
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}

@@ -235,7 +235,7 @@ func resolveMarkdownContentSource(cmd *cobra.Command, raw string) (string, error
 		if path == "" {
 			return "", fmt.Errorf("@file 内容源缺少文件路径")
 		}
-		data, err := os.ReadFile(path)
+		data, err := execctx.ReadFile(CommandContext(cmd), path)
 		if err != nil {
 			return "", fmt.Errorf("从文件 %q 读取失败: %w", path, err)
 		}

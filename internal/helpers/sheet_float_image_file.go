@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"net/http"
 	"net/url"
@@ -66,7 +67,7 @@ func validateFloatImageUpdateInput(cmd *cobra.Command) (string, string, error) {
 }
 
 func runFloatImageFileMode(cmd *cobra.Command, toolName, filePath string, toolArgs map[string]any) error {
-	local, err := openFloatImageLocalFile(filePath)
+	local, err := openFloatImageLocalFileNamedContext(CommandContext(cmd), filePath, "--file")
 	if err != nil {
 		return err
 	}
@@ -116,6 +117,16 @@ func openFloatImageLocalFileWith(path string, stat func(string) (os.FileInfo, er
 	return openFloatImageLocalFileWithFlag(path, "--file", stat, open)
 }
 
+func openFloatImageLocalFileNamedContext(ctx context.Context, path, flagName string) (*floatImageLocalFile, error) {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return openFloatImageLocalFileWithFlag(resolved, flagName, func(p string) (os.FileInfo, error) { return execctx.Stat(ctx, p) }, func(p string) (*os.File, error) { return execctx.OpenFile(ctx, p, os.O_RDONLY, 0) })
+	}
+	return openFloatImageLocalFileNamed(path, flagName)
+}
 func openFloatImageLocalFileNamed(path, flagName string) (*floatImageLocalFile, error) {
 	return openFloatImageLocalFileWithFlag(path, flagName, os.Stat, os.Open)
 }

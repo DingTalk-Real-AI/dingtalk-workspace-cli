@@ -16,8 +16,8 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -182,7 +182,7 @@ func readTableJSONFlag(cmd *cobra.Command, flagName string) (string, error) {
 		}
 		return string(data), nil
 	case strings.HasPrefix(value, "@"):
-		data, err := os.ReadFile(strings.TrimPrefix(value, "@"))
+		data, err := execctx.ReadFile(CommandContext(cmd), strings.TrimPrefix(value, "@"))
 		if err != nil {
 			return "", fmt.Errorf("读取 JSON 文件失败: %w", err)
 		}

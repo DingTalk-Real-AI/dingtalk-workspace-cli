@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -3055,7 +3056,10 @@ func putChatChmodParam(params map[string]string, key, value string) {
 }
 
 func fileMD5Hex(filePath string) (string, error) {
-	file, err := os.Open(filePath)
+	return fileMD5HexContext(context.Background(), filePath)
+}
+func fileMD5HexContext(ctx context.Context, filePath string) (string, error) {
+	file, err := execctx.OpenFile(ctx, filePath, os.O_RDONLY, 0)
 	if err != nil {
 		return "", fmt.Errorf("failed to open file for md5: %w", err)
 	}
@@ -3113,6 +3117,16 @@ type conversationLocalFileMeta struct {
 var chatFileMD5 = fileMD5Hex
 
 func buildConversationLocalFileMeta(filePath, fileName, md5Value string) (conversationLocalFileMeta, error) {
+	return buildConversationLocalFileMetaContext(context.Background(), filePath, fileName, md5Value)
+}
+func buildConversationLocalFileMetaContext(ctx context.Context, filePath, fileName, md5Value string) (conversationLocalFileMeta, error) {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, filePath)
+		if err != nil {
+			return conversationLocalFileMeta{}, err
+		}
+		filePath = resolved
+	}
 	fi, err := os.Stat(filePath)
 	if err != nil {
 		return conversationLocalFileMeta{}, fmt.Errorf("cannot read file %s: %w", filePath, err)
@@ -3125,7 +3139,11 @@ func buildConversationLocalFileMeta(filePath, fileName, md5Value string) (conver
 	}
 	fileType := strings.TrimPrefix(filepath.Ext(fileName), ".")
 	if md5Value == "" {
-		md5Value, err = chatFileMD5(filePath)
+		if execctx.IsServerMode(ctx) {
+			md5Value, err = fileMD5HexContext(ctx, filePath)
+		} else {
+			md5Value, err = chatFileMD5(filePath)
+		}
 		if err != nil {
 			return conversationLocalFileMeta{}, err
 		}
@@ -3173,13 +3191,13 @@ func uploadConversationLocalFile(ctx context.Context, targetArgs map[string]any,
 }
 
 func uploadConversationFileOnlyResult(cmd *cobra.Command, _ string, args map[string]any) (output.CommandResult, error) {
-	filePath, err := apperrors.SafeInputPath(stringFromJSONScalar(args["filePath"]))
+	filePath, err := apperrors.SafeInputPathContext(CommandContext(cmd), stringFromJSONScalar(args["filePath"]))
 	if err != nil {
 		return nil, err
 	}
 	fileName := stringFromJSONScalar(args["fileName"])
 	md5Value := stringFromJSONScalar(args["md5"])
-	meta, err := buildConversationLocalFileMeta(filePath, fileName, md5Value)
+	meta, err := buildConversationLocalFileMetaContext(CommandContext(cmd), filePath, fileName, md5Value)
 	if err != nil {
 		return nil, err
 	}
@@ -4372,7 +4390,7 @@ func newChatCommand() *cobra.Command {
 						)
 					}
 					if filePath != "" {
-						meta, err := buildConversationLocalFileMeta(filePath, "", "")
+						meta, err := buildConversationLocalFileMetaContext(CommandContext(cmd), filePath, "", "")
 						if err == nil && dentryId != 0 && spaceId != 0 {
 							contentJSON, _ = buildConversationFileContent(dentryId, spaceId, meta)
 						} else if err == nil {

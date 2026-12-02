@@ -4178,7 +4178,7 @@ func httpPutMailAttachment(ctx context.Context, accountType string, uploadURL st
 		fullURL = mailUploadBaseURL(accountType) + uploadURL
 	}
 
-	file, err := os.Open(filePath)
+	file, err := execctx.OpenFile(ctx, filePath, os.O_RDONLY, 0)
 	if err != nil {
 		return fmt.Errorf("failed to open file: %w", err)
 	}
@@ -4329,7 +4329,7 @@ func httpGetMailAttachment(ctx context.Context, accountType string, downloadURL 
 		return fmt.Errorf("attachment download failed: HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
-	out, err := os.Create(destPath)
+	out, err := execctx.OpenFile(ctx, destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return fmt.Errorf("failed to create local file %s: %w", destPath, err)
 	}

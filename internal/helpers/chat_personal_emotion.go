@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"image"
 	"image/color"
 	"image/color/palette"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	_ "image/png"
 
@@ -175,7 +177,7 @@ func runChatEmotionFavorite(cmd *cobra.Command, _ []string) error {
 	}
 
 	if filePath != "" {
-		image, err := loadPersonalEmotionImageFile(filePath)
+		image, err := loadPersonalEmotionImageFileContext(CommandContext(cmd), filePath)
 		if err != nil {
 			return err
 		}
@@ -366,11 +368,26 @@ func validatePersonalEmotionImageFile(filePath string) (int64, string, error) {
 }
 
 func loadPersonalEmotionImageFile(filePath string) (*personalEmotionImage, error) {
+	return loadPersonalEmotionImageFileContext(context.Background(), filePath)
+}
+func loadPersonalEmotionImageFileContext(ctx context.Context, filePath string) (*personalEmotionImage, error) {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, filePath)
+		if err != nil {
+			return nil, err
+		}
+		filePath = resolved
+	}
 	size, imageType, err := validatePersonalEmotionImageFile(filePath)
 	if err != nil {
 		return nil, err
 	}
-	file, err := personalEmotionOpenFile(filePath)
+	var file personalEmotionReadableFile
+	if execctx.IsServerMode(ctx) {
+		file, err = execctx.OpenFile(ctx, filePath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	} else {
+		file, err = personalEmotionOpenFile(filePath)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("--file-path cannot read local image %s: %w", filePath, err)
 	}

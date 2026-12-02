@@ -5,9 +5,11 @@ package helpers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"strings"
@@ -284,7 +286,10 @@ func loadWhiteboardUpdateFile(path string) (*whiteboardUpdateFile, string, error
 }
 
 func loadWhiteboardSourceFile(path string) (*whiteboardUpdateFile, string, error) {
-	data, err := os.ReadFile(path)
+	return loadWhiteboardSourceFileContext(context.Background(), path)
+}
+func loadWhiteboardSourceFileContext(ctx context.Context, path string) (*whiteboardUpdateFile, string, error) {
+	data, err := execctx.ReadFile(ctx, path)
 	if err != nil {
 		code := CodeInvalidPath
 		if os.IsNotExist(err) {

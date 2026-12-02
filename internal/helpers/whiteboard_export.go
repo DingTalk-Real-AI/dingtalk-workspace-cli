@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"net/url"
 	"os"
@@ -98,7 +99,7 @@ func runStandaloneWhiteboardExport(cmd *cobra.Command, _ []string) error {
 	if Caller(CommandContext(cmd)).DryRun() {
 		return CallMCPToolOnServerContext(CommandContext(cmd), whiteboardServerID, whiteboardcore.StandaloneExportTool, map[string]any{"nodeId": node, "exportFormat": format})
 	}
-	if err := validateWhiteboardExportDirectory(outputDir); err != nil {
+	if err := validateWhiteboardExportDirectoryContext(CommandContext(cmd), outputDir); err != nil {
 		return err
 	}
 	response, err := callWhiteboardToolResult(cmd, whiteboardcore.StandaloneExportTool, map[string]any{"nodeId": node, "exportFormat": format})
@@ -125,7 +126,7 @@ func runStandaloneWhiteboardExportGet(cmd *cobra.Command, _ []string) error {
 	if Caller(CommandContext(cmd)).DryRun() {
 		return CallMCPToolOnServerContext(CommandContext(cmd), whiteboardServerID, whiteboardcore.StandaloneExportQueryTool, map[string]any{"jobId": jobID})
 	}
-	if err := validateWhiteboardExportDirectory(outputDir); err != nil {
+	if err := validateWhiteboardExportDirectoryContext(CommandContext(cmd), outputDir); err != nil {
 		return whiteboardExportRecoveryError(err, jobID, format, outputDir)
 	}
 	return pollAndDownloadWhiteboardExport(cmd, jobID, format, outputDir)
@@ -206,10 +207,22 @@ func downloadWhiteboardExport(ctx context.Context, jobID, format, outputDir, dow
 	} else if !strings.EqualFold(ext, "."+format) {
 		return whiteboardExportFormatMismatch(jobID, format, strings.TrimPrefix(strings.ToLower(ext), "."))
 	}
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+	if execctx.IsServerMode(ctx) {
+		var err error
+		outputDir, err = execctx.ResolvePath(ctx, outputDir)
+		if err != nil {
+			return err
+		}
+	}
+	if err := execctx.MkdirAll(ctx, outputDir, 0o755); err != nil {
 		return fmt.Errorf("创建白板导出目录失败: %w", err)
 	}
-	outputPath, err := whiteboardExportAbs(filepath.Join(outputDir, fileName))
+	var outputPath string
+	if execctx.IsServerMode(ctx) {
+		outputPath, err = execctx.ResolvePath(ctx, filepath.Join(outputDir, fileName))
+	} else {
+		outputPath, err = whiteboardExportAbs(filepath.Join(outputDir, fileName))
+	}
 	if err != nil {
 		return fmt.Errorf("解析白板导出路径失败: %w", err)
 	}
@@ -222,7 +235,7 @@ func downloadWhiteboardExport(ctx context.Context, jobID, format, outputDir, dow
 			return err
 		}
 		var err error
-		size, err = validateWhiteboardExportFile(tmpPath, format)
+		size, err = validateWhiteboardExportFileContext(ctx, tmpPath, format)
 		return err
 	}); err != nil {
 		return fmt.Errorf("下载白板导出文件失败: %w", whiteboardExportDownloadError(err))
@@ -261,7 +274,10 @@ func whiteboardExportResultSpec() *contract.ResultSpec {
 
 // Validate the temporary file before publishing it, so failed downloads remain retryable.
 func validateWhiteboardExportFile(path, format string) (int64, error) {
-	file, err := os.Open(path)
+	return validateWhiteboardExportFileContext(context.Background(), path, format)
+}
+func validateWhiteboardExportFileContext(ctx context.Context, path, format string) (int64, error) {
+	file, err := execctx.OpenFile(ctx, path, os.O_RDONLY, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -293,7 +309,16 @@ func whiteboardExportDownloadError(err error) error {
 
 // Inspect existing ancestors without creating anything during validation.
 func validateWhiteboardExportDirectory(directory string) error {
-	path, err := whiteboardExportAbs(directory)
+	return validateWhiteboardExportDirectoryContext(context.Background(), directory)
+}
+func validateWhiteboardExportDirectoryContext(ctx context.Context, directory string) error {
+	var path string
+	var err error
+	if execctx.IsServerMode(ctx) {
+		path, err = execctx.ResolvePath(ctx, directory)
+	} else {
+		path, err = whiteboardExportAbs(directory)
+	}
 	if err != nil {
 		return err
 	}

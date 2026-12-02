@@ -16,6 +16,7 @@ package helpers
 import (
 	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -70,13 +71,16 @@ func mergeTextFileDryRunDetails(details map[string]any, extra map[string]any) ma
 }
 
 func writeTextFileUploadTempFile(prefix, fileName string, content []byte) (string, func(), error) {
-	tmpDir, err := os.MkdirTemp("", prefix)
+	return writeTextFileUploadTempFileContext(context.Background(), prefix, fileName, content)
+}
+func writeTextFileUploadTempFileContext(ctx context.Context, prefix, fileName string, content []byte) (string, func(), error) {
+	tmpDir, err := execctx.MkdirTemp(ctx, "", prefix)
 	if err != nil {
 		return "", nil, fmt.Errorf("创建临时目录失败: %w", err)
 	}
-	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+	cleanup := func() { _ = execctx.RemoveAll(ctx, tmpDir) }
 	uploadPath := filepath.Join(tmpDir, sanitizeFileName(fileName))
-	if err := os.WriteFile(uploadPath, content, 0o600); err != nil {
+	if err := execctx.WriteFile(ctx, uploadPath, content, 0o600); err != nil {
 		cleanup()
 		return "", nil, fmt.Errorf("写入临时文件失败: %w", err)
 	}
@@ -159,11 +163,11 @@ func runTextFileCreateWithOptions(cmd *cobra.Command, spec textFileSpec, options
 			nameFlag = filepath.Base(fileFlag)
 		}
 		if options.transform != nil {
-			source, err := textLocalReadFile(fileFlag)
+			source, err := textLocalReadFileContext(CommandContext(cmd), fileFlag)
 			if err != nil {
 				return fmt.Errorf("无法读取文件 %s: %w", fileFlag, err)
 			}
-			uploadPath, cleanup, err = writeTextFileUploadTempFile(
+			uploadPath, cleanup, err = writeTextFileUploadTempFileContext(CommandContext(cmd),
 				spec.tmpPrefix("create")+"*",
 				nameFlag,
 				options.transform(source),
@@ -185,7 +189,7 @@ func runTextFileCreateWithOptions(cmd *cobra.Command, spec textFileSpec, options
 		if options.transform != nil {
 			contentBytes = options.transform(contentBytes)
 		}
-		uploadPath, cleanup, err = writeTextFileUploadTempFile(
+		uploadPath, cleanup, err = writeTextFileUploadTempFileContext(CommandContext(cmd),
 			spec.tmpPrefix("create")+"*",
 			nameFlag,
 			contentBytes,
@@ -355,7 +359,7 @@ func runTextFileFetch(cmd *cobra.Command, spec textFileSpec) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(savedTo, []byte(content), 0o644); err != nil {
+		if err := execctx.WriteFile(CommandContext(cmd), savedTo, []byte(content), 0o644); err != nil {
 			return fmt.Errorf("保存到 %s 失败: %w", savedTo, err)
 		}
 	}
@@ -519,7 +523,7 @@ func runTextFileOverwriteWithOptions(cmd *cobra.Command, spec textFileSpec, opti
 		if options.transform != nil {
 			contentBytes = options.transform(contentBytes)
 		}
-		uploadPath, cleanup, err = writeTextFileUploadTempFile(
+		uploadPath, cleanup, err = writeTextFileUploadTempFileContext(CommandContext(cmd),
 			spec.tmpPrefix("overwrite")+"*",
 			nameFlag,
 			contentBytes,
@@ -528,11 +532,11 @@ func runTextFileOverwriteWithOptions(cmd *cobra.Command, spec textFileSpec, opti
 			return err
 		}
 	} else if options.transform != nil {
-		source, err := textLocalReadFile(fileFlag)
+		source, err := textLocalReadFileContext(CommandContext(cmd), fileFlag)
 		if err != nil {
 			return fmt.Errorf("无法读取文件 %s: %w", fileFlag, err)
 		}
-		uploadPath, cleanup, err = writeTextFileUploadTempFile(
+		uploadPath, cleanup, err = writeTextFileUploadTempFileContext(CommandContext(cmd),
 			spec.tmpPrefix("overwrite")+"*",
 			nameFlag,
 			options.transform(source),
@@ -551,7 +555,7 @@ func runTextFileOverwriteWithOptions(cmd *cobra.Command, spec textFileSpec, opti
 
 	localDryRun, _ := cmd.Flags().GetBool("dry-run")
 	if localDryRun {
-		newContent, err := textLocalReadFile(uploadPath)
+		newContent, err := textLocalReadFileContext(CommandContext(cmd), uploadPath)
 		if err != nil {
 			return fmt.Errorf("读取新内容失败: %w", err)
 		}
@@ -687,13 +691,13 @@ func runTextFilePatch(cmd *cobra.Command, spec textFileSpec) error {
 		return err
 	}
 
-	tmpDir, err := os.MkdirTemp("", spec.tmpPrefix("patch")+"*")
+	tmpDir, err := execctx.MkdirTemp(CommandContext(cmd), "", spec.tmpPrefix("patch")+"*")
 	if err != nil {
 		return fmt.Errorf("创建临时目录失败: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer execctx.RemoveAll(ctx, tmpDir)
 	uploadPath := filepath.Join(tmpDir, sanitizeFileName(fileName))
-	if err := os.WriteFile(uploadPath, []byte(newContent), 0o600); err != nil {
+	if err := execctx.WriteFile(CommandContext(cmd), uploadPath, []byte(newContent), 0o600); err != nil {
 		return fmt.Errorf("写入临时文件失败: %w", err)
 	}
 	info, err := markdownUploadStat(uploadPath)
@@ -766,4 +770,11 @@ func textRemoteNameWithContext(ctx context.Context, nodeID string, useDocServer 
 		return "", fmt.Errorf("远程文件不是 %s 文件，当前文件名: %s", spec.ExtLabel, name)
 	}
 	return name, nil
+}
+
+func textLocalReadFileContext(ctx context.Context, path string) ([]byte, error) {
+	if execctx.IsServerMode(ctx) {
+		return execctx.ReadFile(ctx, path)
+	}
+	return textLocalReadFile(path)
 }

@@ -447,6 +447,13 @@ func errorInfoFromExecutionError(err error) *output.ErrorInfo {
 	if stderrors.Is(err, context.DeadlineExceeded) {
 		info.Subtype = "deadline_exceeded"
 	}
+	var fsErr *execctx.PathError
+	if stderrors.As(err, &fsErr) {
+		info.Type = "validation"
+		info.Subtype = fsErr.Code
+		info.UpstreamCode = fsErr.Code
+		return info
+	}
 	var cliErr *helpers.CLIError
 	if stderrors.As(err, &cliErr) && cliErr != nil {
 		info.UpstreamCode = cliErr.Code
@@ -1010,7 +1017,12 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		profileSelector = preparseProfileFlag(execctx.Argv(rootCtx))
 		authpkg.SetRuntimeProfile(profileSelector)
 	}
-	runner := rootNewCommandRunnerWithFlags(flags)
+	var runner executor.Runner
+	if serverMode {
+		runner = newCommandRunnerForContext(rootCtx, flags)
+	} else {
+		runner = rootNewCommandRunnerWithFlags(flags)
+	}
 	var patCaller edition.ToolCaller = newRecordingToolCaller(newToolCallerAdapter(runner, flags))
 	if serverMode {
 		patCaller = newToolCallerAdapter(runner, flags)
@@ -1718,6 +1730,7 @@ type outputSinkState struct {
 	tempPath string
 	target   string
 	finished bool
+	root     *os.Root
 }
 
 type outputPublicationError struct {
@@ -1760,7 +1773,7 @@ func emitOutputPublicationFailure(cmd *cobra.Command, err error) (code int, hand
 }
 
 func configureOutputSink(cmd *cobra.Command) error {
-	if local := cmd.LocalFlags().Lookup("output"); local != nil {
+	if local := cmd.LocalFlags().Lookup("output"); local != nil && !(execctx.IsServerMode(cmd.Context()) && cmd == cmd.Root()) {
 		return nil
 	}
 	outputPath, err := cmd.Flags().GetString("output")
@@ -1782,8 +1795,18 @@ func configureOutputSink(cmd *cobra.Command) error {
 			return nil
 		}
 	}
+	if execctx.IsServerMode(cmd.Context()) {
+		resolved, err := execctx.ResolvePath(cmd.Context(), outputPath)
+		if err != nil {
+			return err
+		}
+		outputPath = resolved
+	}
 	if err := validateOptionalPath("--output", outputPath); err != nil {
 		return err
+	}
+	if execctx.IsServerMode(cmd.Context()) {
+		return configureRequestOutputSink(cmd, outputPath)
 	}
 	if err := rootMkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		return apperrors.NewInternal(fmt.Sprintf("failed to prepare output directory: %v", err))
@@ -1795,6 +1818,11 @@ func configureOutputSink(cmd *cobra.Command) error {
 	}
 	originalOut := cmd.OutOrStdout()
 	cmd.SetOut(file)
+	if ec, ok := execctx.From(cmd.Context()); ok && ec.Mode == execctx.ModeServer {
+		copy := *ec
+		copy.IO.Out = file
+		cmd.SetContext(execctx.With(cmd.Context(), &copy))
+	}
 	cmd.SetContext(context.WithValue(cmd.Context(), outputFileContextKey{}, &outputSinkState{
 		file:     file,
 		original: originalOut,
@@ -1893,17 +1921,18 @@ func closeOutputSink(cmd *cobra.Command) error {
 		return nil
 	}
 	state.finished = true
+	defer state.closeRoot()
 	if err := rootSyncFile(state.file); err != nil {
 		_ = rootCloseFile(state.file)
-		_ = rootRemoveFile(state.tempPath)
+		_ = state.removeTemp()
 		return newOutputPublicationError("failed to sync output file", err)
 	}
 	if err := rootCloseFile(state.file); err != nil {
-		_ = rootRemoveFile(state.tempPath)
+		_ = state.removeTemp()
 		return newOutputPublicationError("failed to close output file", err)
 	}
-	if err := rootRenameFile(state.tempPath, state.target); err != nil {
-		_ = rootRemoveFile(state.tempPath)
+	if err := state.publish(); err != nil {
+		_ = state.removeTemp()
 		return newOutputPublicationError("failed to publish output file", err)
 	}
 	return nil
@@ -1920,6 +1949,7 @@ func abortOutputSink(cmd *cobra.Command) error {
 		return nil
 	}
 	state.finished = true
+	defer state.closeRoot()
 	// A business error still needs the root execution boundary to publish one
 	// typed failure envelope. Restore the pre-transaction writer before closing
 	// and unlinking the temporary file so that failure emission cannot target a
@@ -1928,7 +1958,7 @@ func abortOutputSink(cmd *cobra.Command) error {
 		cmd.SetOut(state.original)
 	}
 	closeErr := rootCloseFile(state.file)
-	removeErr := rootRemoveFile(state.tempPath)
+	removeErr := state.removeTemp()
 	if closeErr != nil {
 		return apperrors.NewInternal(fmt.Sprintf("failed to close output file: %v", closeErr))
 	}

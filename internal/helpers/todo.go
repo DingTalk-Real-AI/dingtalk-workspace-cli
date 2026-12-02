@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1054,7 +1055,7 @@ reset-reminder 写入的提醒规则。提醒写命令的成功响应只能作�
 			if filePath == "" {
 				return validateRequiredFlags(cmd, "file")
 			}
-			meta, err := buildTodoLocalFileMeta(filePath, "", "")
+			meta, err := buildTodoLocalFileMetaContext(CommandContext(cmd), filePath, "", "")
 			if err != nil {
 				return err
 			}
@@ -1967,6 +1968,16 @@ func parseTodoFileSendIDs(text string) (int64, int64, error) {
 }
 
 func buildTodoLocalFileMeta(filePath, fileName, md5Value string) (todoLocalFileMeta, error) {
+	return buildTodoLocalFileMetaContext(context.Background(), filePath, fileName, md5Value)
+}
+func buildTodoLocalFileMetaContext(ctx context.Context, filePath, fileName, md5Value string) (todoLocalFileMeta, error) {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, filePath)
+		if err != nil {
+			return todoLocalFileMeta{}, err
+		}
+		filePath = resolved
+	}
 	fi, err := os.Stat(filePath)
 	if err != nil {
 		return todoLocalFileMeta{}, fmt.Errorf("cannot read file %s: %w", filePath, err)
@@ -1979,7 +1990,11 @@ func buildTodoLocalFileMeta(filePath, fileName, md5Value string) (todoLocalFileM
 	}
 	fileType := strings.TrimPrefix(filepath.Ext(fileName), ".")
 	if md5Value == "" {
-		md5Value, err = todoFileMD5Hex(filePath)
+		if execctx.IsServerMode(ctx) {
+			md5Value, err = fileMD5HexContext(ctx, filePath)
+		} else {
+			md5Value, err = todoFileMD5Hex(filePath)
+		}
 		if err != nil {
 			return todoLocalFileMeta{}, err
 		}

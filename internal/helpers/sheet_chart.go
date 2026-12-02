@@ -3,7 +3,7 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -230,7 +230,7 @@ position.col 使用列字母表示法（如 "A"、"AA"），不支持数字形�
 				return fmt.Errorf("--properties 为必填参数")
 			}
 			if strings.HasPrefix(propsStr, "@") {
-				data, err := os.ReadFile(strings.TrimPrefix(propsStr, "@"))
+				data, err := execctx.ReadFile(CommandContext(cmd), strings.TrimPrefix(propsStr, "@"))
 				if err != nil {
 					return fmt.Errorf("读取文件失败: %w", err)
 				}
@@ -313,7 +313,7 @@ position.col 使用列字母表示法（如 "A"、"AA"），不支持数字形�
 				return fmt.Errorf("--properties 为必填参数")
 			}
 			if strings.HasPrefix(propsStr, "@") {
-				data, err := os.ReadFile(strings.TrimPrefix(propsStr, "@"))
+				data, err := execctx.ReadFile(CommandContext(cmd), strings.TrimPrefix(propsStr, "@"))
 				if err != nil {
 					return fmt.Errorf("读取文件失败: %w", err)
 				}

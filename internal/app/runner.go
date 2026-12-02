@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"log/slog"
 	"net/http"
@@ -126,18 +127,26 @@ func logHostOwnedPATDecisionOnce() {
 }
 
 func newCommandRunnerWithFlags(flags *GlobalFlags) executor.Runner {
+	return newCommandRunnerForContext(context.Background(), flags)
+}
+func newCommandRunnerForContext(ctx context.Context, flags *GlobalFlags) executor.Runner {
 	var httpClient *http.Client
 	if flags != nil && flags.Timeout > 0 {
 		httpClient = &http.Client{Timeout: time.Duration(flags.Timeout) * time.Second}
 	}
-	transportClient := transport.NewClient(httpClient)
-	transportClient.FileLogger = FileLoggerInstance()
+	transportClient := transport.NewClientForContext(ctx, httpClient)
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		transportClient.Stderr = ec.IO.Err
+	}
+	if !execctx.IsServerMode(ctx) {
+		transportClient.FileLogger = FileLoggerInstance()
+	}
 	return &runtimeRunner{
 		transport:          transportClient,
 		globalFlags:        flags,
-		scanner:            newRuntimeContentScanner(),
-		enforceContentScan: runtimeFlagEnabled(os.Getenv(runtimeContentScanEnforceEnv), false),
-		includeScanReport:  runtimeFlagEnabled(os.Getenv(runtimeContentScanReportOutputEnv), false),
+		scanner:            newRuntimeContentScannerContext(ctx),
+		enforceContentScan: runtimeFlagEnabled(envValue(ctx, runtimeContentScanEnforceEnv), false),
+		includeScanReport:  runtimeFlagEnabled(envValue(ctx, runtimeContentScanReportOutputEnv), false),
 	}
 }
 
@@ -158,6 +167,12 @@ var scopedAuthTokenKey = scopedAuthTokenKeyType{}
 
 func scopedAuthToken(ctx context.Context) (string, bool) {
 	if ctx == nil {
+		return "", false
+	}
+	if ec, ok := execctx.From(ctx); ok && strings.TrimSpace(ec.Auth.AccessToken) != "" {
+		return strings.TrimSpace(ec.Auth.AccessToken), true
+	}
+	if execctx.IsServerMode(ctx) {
 		return "", false
 	}
 	token, ok := ctx.Value(scopedAuthTokenKey).(string)
@@ -188,7 +203,12 @@ func (r *runtimeRunner) RunWithToken(ctx context.Context, invocation executor.In
 			clone.transport = clone.transport.WithMaxRetries(0).WithRedirectsDisabled()
 		}
 	}
-	ctx = context.WithValue(ctx, scopedAuthTokenKey, strings.TrimSpace(token))
+	ec := execctx.Context{Mode: execctx.ModeCLI, Auth: execctx.AuthContext{AllowLocalFallback: true}}
+	if previous, ok := execctx.From(ctx); ok {
+		ec = *previous
+	}
+	ec.Auth.AccessToken = strings.TrimSpace(token)
+	ctx = execctx.With(ctx, &ec)
 	return clone.runSingle(ctx, invocation, false)
 }
 
@@ -205,17 +225,28 @@ func (r *runtimeRunner) ResolveToolProduct(ctx context.Context, productIDs []str
 	if toolName == "" {
 		return "", apperrors.NewValidation("MCP tool name is required for capability routing")
 	}
+	if execctx.IsServerMode(ctx) {
+		if _, err := authpkg.RequestToken(ctx); err != nil {
+			return "", err
+		}
+	}
 	if r != nil && r.globalFlags != nil && r.globalFlags.Mock {
 		if len(productIDs) == 0 {
 			return "", apperrors.NewDiscovery(fmt.Sprintf("no MCP product candidates for tool %q", toolName))
 		}
 		return productIDs[0], nil
 	}
+
 	// Tool capabilities are server-scoped, not account-scoped. For a
 	// multi-profile invocation, discover once with the first resolved profile;
 	// the subsequent runner still executes exactly once per selected profile.
-	rawProfile := authpkg.RuntimeProfile()
-	selections, multi, err := runnerResolveMultiProfileSelections(defaultConfigDir(), rawProfile)
+	rawProfile := runtimeProfileForContext(ctx)
+	var selections []multiProfileSelection
+	var multi bool
+	var err error
+	if !execctx.IsServerMode(ctx) {
+		selections, multi, err = runnerResolveMultiProfileSelections(defaultConfigDir(), rawProfile)
+	}
 	if err != nil {
 		return "", apperrors.NewValidation(err.Error())
 	}
@@ -298,10 +329,14 @@ func (r *runtimeRunner) listProductTools(ctx context.Context, productID, toolNam
 	}
 	if !hasDirectRuntimeEndpointOverride(productID) && isDingTalkMCPGatewayEndpoint(endpoint) &&
 		(snapshot.LoginRegionKnown || authpkg.MCPBaseURLOverride() != "") {
-		endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, snapshot.LoginRegion)
+		if execctx.IsServerMode(ctx) {
+			endpoint = requestGatewayEndpoint(ctx, endpoint)
+		} else {
+			endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, snapshot.LoginRegion)
+		}
 	}
 	invocation := executor.NewHelperInvocation("overlay."+productID+".tools-list", productID, toolName, nil)
-	headers := resolveMCPRequestHeadersForInvocation(invocation)
+	headers := requestHeaders(ctx, invocation)
 	client := publishedmcp.New(r.transport, snapshot.AccessToken, headers)
 	tools, err := client.Tools(ctx, endpoint)
 	if err != nil {
@@ -339,6 +374,12 @@ func (r *runtimeRunner) Run(ctx context.Context, invocation executor.Invocation)
 	if r == nil {
 		return executor.Result{}, fmt.Errorf("runtime runner is not configured")
 	}
+	if execctx.IsServerMode(ctx) {
+		if _, err := authpkg.RequestToken(ctx); err != nil {
+			return executor.Result{}, err
+		}
+		return r.runSingle(ctx, invocation, false)
+	}
 	ctx = r.withDelegatorContext(ctx)
 	// Emit the one-shot host-owned PAT decision log. Placed here (not in
 	// the constructor) so it fires AFTER PersistentPreRunE has configured
@@ -346,7 +387,7 @@ func (r *runtimeRunner) Run(ctx context.Context, invocation executor.Invocation)
 	// invocations within the same process free.
 	logHostOwnedPATDecisionOnce()
 
-	rawProfile := authpkg.RuntimeProfile()
+	rawProfile := runtimeProfileForContext(ctx)
 	selections, multi, err := runnerResolveMultiProfileSelections(defaultConfigDir(), rawProfile)
 	if err != nil {
 		return executor.Result{}, apperrors.NewValidation(err.Error())
@@ -394,7 +435,7 @@ func (r *runtimeRunner) RunReadOnly(ctx context.Context, invocation executor.Inv
 
 func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invocation, prefetchToken bool) (executor.Result, error) {
 	var networkErr error
-	ctx, networkErr = r.withNetworkContext(ctx, authpkg.RuntimeProfile())
+	ctx, networkErr = r.withNetworkContext(ctx, runtimeProfileForContext(ctx))
 	if networkErr != nil {
 		return executor.Result{}, networkErr
 	}
@@ -493,7 +534,7 @@ func (r *runtimeRunner) runMultiProfile(ctx context.Context, invocation executor
 			apperrors.WithExecutionStarted(false),
 		)
 	}
-	previousProfile := authpkg.RuntimeProfile()
+	previousProfile := runtimeProfileForContext(ctx)
 	defer authpkg.SetRuntimeProfile(previousProfile)
 
 	entries := make([]any, 0, len(selections))
@@ -668,12 +709,17 @@ func endpointNotResolvedError(productID, toolName, detail string) error {
 }
 
 func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, invocation executor.Invocation) (result executor.Result, retErr error) {
-	ctx, retErr = r.withNetworkContext(ctx, authpkg.RuntimeProfile())
+	ctx, retErr = r.withNetworkContext(ctx, runtimeProfileForContext(ctx))
 	if retErr != nil {
 		return executor.Result{}, retErr
 	}
-	ctx = r.withDelegatorContext(ctx)
+	if !execctx.IsServerMode(ctx) {
+		ctx = r.withDelegatorContext(ctx)
+	}
 	// Route stdio:// endpoints to the local StdioClient — no HTTP, no auth.
+	if IsStdioEndpoint(endpoint) && execctx.IsServerMode(ctx) {
+		return executor.Result{}, apperrors.NewValidation("stdio execution is unavailable in Server mode")
+	}
 	if IsStdioEndpoint(endpoint) {
 		return r.executeStdioInvocationAtEndpoint(ctx, endpoint, invocation)
 	}
@@ -684,7 +730,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	// leave an audit lock handle behind (which prevents TempDir cleanup on
 	// Windows). Keep an injected sink when tests or editions provide one.
 	auditSink := r.auditSink
-	if auditSink == nil {
+	if auditSink == nil && !execctx.IsServerMode(ctx) {
 		auditSink = setupAuditSink()
 	}
 
@@ -696,7 +742,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 
 	// Lazy bind FileLogger: it may be nil at construction time because
 	// configureLogLevel runs later in PersistentPreRunE.
-	if invocationTransport.FileLogger == nil {
+	if invocationTransport.FileLogger == nil && !execctx.IsServerMode(ctx) {
 		invocationTransport.FileLogger = FileLoggerInstance()
 	}
 
@@ -736,6 +782,15 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	// optional. Plugin requests never fall back to the default DingTalk OAuth.
 	pluginAuth, hasPluginAuth := LookupPluginAuth(invocation.CanonicalProduct)
 	requestToken, hasRequestToken := scopedAuthToken(ctx)
+	if execctx.IsServerMode(ctx) {
+		var err error
+		requestToken, err = authpkg.RequestToken(ctx)
+		if err != nil {
+			return executor.Result{}, err
+		}
+		hasRequestToken = true
+		hasPluginAuth = false
+	}
 	nonRefreshableAuth := hasPluginAuth || hasRequestToken
 
 	authToken := ""
@@ -743,7 +798,11 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		authToken = requestToken
 		// Login enriches identity before the new profile and MCP URL are saved.
 		// Apply its temporary endpoint without resolving the previous profile.
-		if !hasPluginAuth && !hasDirectRuntimeEndpointOverride(invocation.CanonicalProduct) &&
+		if execctx.IsServerMode(ctx) {
+			if isDingTalkMCPGatewayEndpoint(endpoint) {
+				endpoint = requestGatewayEndpoint(ctx, endpoint)
+			}
+		} else if !hasPluginAuth && !hasDirectRuntimeEndpointOverride(invocation.CanonicalProduct) &&
 			isDingTalkMCPGatewayEndpoint(endpoint) && authpkg.MCPBaseURLOverride() != "" {
 			endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, authpkg.LoginRegionDefault)
 		}
@@ -832,7 +891,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		if r.agentMetadata != nil {
 			tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForInvocation(invocation, *r.agentMetadata))
 		} else {
-			tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForInvocation(invocation))
+			tc = invocationTransport.WithAuth(authToken, requestHeaders(ctx, invocation))
 		}
 	}
 
@@ -896,7 +955,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		}
 	}
 	callResult, err := runnerCallTool(tc.WithMaxRetries(0), callCtx, endpoint, invocation.Tool, wireParams)
-	traceWhiteboardTransportResponse(invocation, callResult, err)
+	if !execctx.IsServerMode(ctx) {
+		traceWhiteboardTransportResponse(invocation, callResult, err)
+	}
 	RecordNestedTiming(ctx, "mcp_call", time.Since(callStart))
 	// A sent credential request must not enter authentication replay paths.
 	if aitableprotocol.IsSQLSheetKeyOperation(invocation.CanonicalProduct, invocation.Tool) {
@@ -1170,10 +1231,16 @@ func (r *runtimeRunner) resolveAuthToken(ctx context.Context) (string, error) {
 }
 
 func (r *runtimeRunner) resolveAuthSnapshot(ctx context.Context) (AccessTokenSnapshot, error) {
-	return r.resolveAuthSnapshotForProfile(ctx, authpkg.RuntimeProfile())
+	if execctx.IsServerMode(ctx) {
+		return requestAuthSnapshot(ctx)
+	}
+	return r.resolveAuthSnapshotForProfile(ctx, runtimeProfileForContext(ctx))
 }
 
 func (r *runtimeRunner) resolveAuthSnapshotForProfile(ctx context.Context, profile string) (AccessTokenSnapshot, error) {
+	if execctx.IsServerMode(ctx) {
+		return requestAuthSnapshot(ctx)
+	}
 	var networkErr error
 	ctx, networkErr = r.withNetworkContext(ctx, profile)
 	if networkErr != nil {
@@ -1195,6 +1262,9 @@ func resolveRuntimeAuthToken(ctx context.Context, explicitToken string) (string,
 }
 
 func resolveRuntimeAuthSnapshot(ctx context.Context, explicitToken string) (AccessTokenSnapshot, error) {
+	if execctx.IsServerMode(ctx) {
+		return requestAuthSnapshot(ctx)
+	}
 	return runtimeTokenManager.Get(ctx, defaultConfigDir(), explicitToken)
 }
 
@@ -1243,7 +1313,10 @@ func ResetRuntimeTokenCache() {
 }
 
 func newRuntimeContentScanner() safety.Scanner {
-	if !runtimeFlagEnabled(os.Getenv(runtimeContentScanEnv), true) {
+	return newRuntimeContentScannerContext(context.Background())
+}
+func newRuntimeContentScannerContext(ctx context.Context) safety.Scanner {
+	if !runtimeFlagEnabled(envValue(ctx, runtimeContentScanEnv), true) {
 		return nil
 	}
 	return &lazyRuntimeContentScanner{}
@@ -1517,4 +1590,9 @@ func logBusinessError(logger *slog.Logger, reason string, inv executor.Invocatio
 		attrs = append(attrs, "message", msg)
 	}
 	logger.Warn("business_error", attrs...)
+}
+
+func envValue(ctx context.Context, key string) string {
+	value, _ := execctx.LookupEnv(ctx, key)
+	return value
 }

@@ -151,7 +151,11 @@ func buildTestHelper(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		binPath += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", binPath, serverSrc)
+	buildArgs := []string{"build", "-o", binPath, serverSrc}
+	if runtime.GOOS == "darwin" {
+		buildArgs = []string{"build", "-buildmode=pie", "-o", binPath, serverSrc}
+	}
+	cmd := exec.Command("go", buildArgs...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("failed to build test helper: %v\n%s", err, out)
@@ -188,7 +192,7 @@ func TestStdioProtocolNewlineDelimited(t *testing.T) {
 	fmt.Fprint(stdin, req)
 
 	if !scanner.Scan() {
-		t.Fatal("no response from server")
+		t.Fatalf("no response from server (process: %v, read: %v)", cmd.Wait(), scanner.Err())
 	}
 	var resp struct {
 		JSONRPC string          `json:"jsonrpc"`

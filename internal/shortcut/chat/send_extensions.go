@@ -87,7 +87,7 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 			if count != 1 {
 				return apperrors.NewValidation("Bot 本地文件上传绑定会话，必须且只能指定一个群或单聊接收者")
 			}
-			safe, err := apperrors.SafeInputPath(rt.StrFirst("file", "file-path"))
+			safe, err := apperrors.SafeInputPathContext(rt.Command().Context(), rt.StrFirst("file", "file-path"))
 			if err != nil {
 				return err
 			}
@@ -165,7 +165,7 @@ func executeMessagesSendBotMedia(rt *shortcut.RuntimeContext, kind string) error
 		args["photoURL"] = rt.Str("image-url")
 	} else {
 		key = "sampleDingtalkDriveFile"
-		safe, err := apperrors.SafeInputPath(rt.StrFirst("file", "file-path"))
+		safe, err := apperrors.SafeInputPathContext(rt.Command().Context(), rt.StrFirst("file", "file-path"))
 		if err != nil {
 			return err
 		}

@@ -14,8 +14,10 @@
 package errors
 
 import (
+	"context"
 	stderrors "errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -280,4 +282,17 @@ func StripQueryFragment(path string) string {
 		}
 	}
 	return path
+}
+
+func SafeInputPathContext(ctx context.Context, path string) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		return execctx.ResolvePath(ctx, path)
+	}
+	return SafeInputPath(path)
+}
+func SafeOutputPathContext(ctx context.Context, path string) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		return execctx.ResolvePath(ctx, path)
+	}
+	return SafeOutputPath(path)
 }

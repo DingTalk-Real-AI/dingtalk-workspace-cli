@@ -149,7 +149,7 @@ func RunAitableFormShareUpdate(cmd *cobra.Command, params map[string]any, update
 	if !cmd.Flags().Changed("form-cover-file") {
 		return update(params)
 	}
-	local, err := openFloatImageLocalFileNamed(mustGetFlag(cmd, "form-cover-file"), "--form-cover-file")
+	local, err := openFloatImageLocalFileNamedContext(CommandContext(cmd), mustGetFlag(cmd, "form-cover-file"), "--form-cover-file")
 	if err != nil {
 		// Missing paths are invalid input; permission and other I/O errors retain their classification.
 		if errors.Is(err, os.ErrNotExist) {

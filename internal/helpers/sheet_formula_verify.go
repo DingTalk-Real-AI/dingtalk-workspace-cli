@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -166,7 +166,7 @@ func parseFormulaVerifyTargets(cmd *cobra.Command, raw string) ([]map[string]any
 	data := raw
 	if strings.HasPrefix(raw, "@") {
 		filePath := strings.TrimPrefix(raw, "@")
-		content, err := os.ReadFile(filePath)
+		content, err := execctx.ReadFile(CommandContext(cmd), filePath)
 		if err != nil {
 			return nil, fmt.Errorf("读取 --targets 文件失败: %w", err)
 		}

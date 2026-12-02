@@ -1,9 +1,10 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -665,7 +666,7 @@ func newRangeBatchSetStyleCmd() *cobra.Command {
 			if rangesStr != "" {
 				operations, err = buildBatchStyleOpsFromRanges(cmd, rangesStr)
 			} else {
-				operations, err = buildBatchStyleOpsFromFile(batchPath)
+				operations, err = buildBatchStyleOpsFromFileContext(CommandContext(cmd), batchPath)
 			}
 			if err != nil {
 				return err
@@ -799,7 +800,10 @@ func buildBatchStyleOpsFromRanges(cmd *cobra.Command, rangesStr string) ([]any, 
 
 // buildBatchStyleOpsFromFile 把配置文件里的多条「range + 各自样式」翻成 batch_update 的 operations。
 func buildBatchStyleOpsFromFile(batchPath string) ([]any, error) {
-	data, err := os.ReadFile(batchPath)
+	return buildBatchStyleOpsFromFileContext(context.Background(), batchPath)
+}
+func buildBatchStyleOpsFromFileContext(ctx context.Context, batchPath string) ([]any, error) {
+	data, err := execctx.ReadFile(ctx, batchPath)
 	if err != nil {
 		return nil, fmt.Errorf("读取 --batch 文件失败: %w", err)
 	}

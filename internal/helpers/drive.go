@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -5015,7 +5016,7 @@ func downloadFromDrive(ctx context.Context, fileID, spaceID string) (content, fi
 	if err := httpGetFile(ctx, resourceURL, headers, destPath); err != nil {
 		return "", "", err
 	}
-	data, err := os.ReadFile(destPath)
+	data, err := execctx.ReadFile(ctx, destPath)
 	if err != nil {
 		return "", "", fmt.Errorf("读取下载内容失败: %w", err)
 	}
@@ -5045,7 +5046,7 @@ func downloadFromDoc(ctx context.Context, nodeID string) (content, filename stri
 	if err := httpGetFile(ctx, resourceURL, headers, destPath); err != nil {
 		return "", "", err
 	}
-	data, err := os.ReadFile(destPath)
+	data, err := execctx.ReadFile(ctx, destPath)
 	if err != nil {
 		return "", "", fmt.Errorf("读取下载内容失败: %w", err)
 	}

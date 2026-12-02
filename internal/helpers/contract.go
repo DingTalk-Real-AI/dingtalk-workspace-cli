@@ -6,6 +6,7 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"strconv"
@@ -1552,7 +1553,7 @@ func readContractJSONPayload(cmd *cobra.Command) (map[string]any, error) {
 	if path == "-" {
 		r = cmd.InOrStdin()
 	} else {
-		f, err := os.Open(path)
+		f, err := execctx.OpenFile(CommandContext(cmd), path, os.O_RDONLY, 0)
 		if err != nil {
 			return nil, fmt.Errorf("打开 JSON 文件: %w", err)
 		}

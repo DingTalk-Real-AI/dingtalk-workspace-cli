@@ -15,8 +15,8 @@ package corecmd
 
 import (
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -172,7 +172,7 @@ func resolveInputFlags(cmd *cobra.Command, flags []FlagSpec) error {
 				return apperrors.NewValidation(
 					fmt.Sprintf("参数 --%s：@ 后的文件路径不能为空", flag.Name))
 			}
-			data, err := os.ReadFile(path)
+			data, err := execctx.ReadFile(cmd.Context(), path)
 			if err != nil {
 				var opts []apperrors.Option
 				if inputSupports(flag, InputStdin) {

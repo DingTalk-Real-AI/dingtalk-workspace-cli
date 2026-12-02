@@ -3,6 +3,7 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"strings"
@@ -330,7 +331,13 @@ range update 与合并区域冲突时返回 MERGED_CELLS_CONFLICT 的行为。
 				}
 				csvContent = string(data)
 			case strings.HasPrefix(csvContent, "@"):
-				data, err := sheetCSVReadFile(strings.TrimPrefix(csvContent, "@"))
+				var data []byte
+				var err error
+				if execctx.IsServerMode(CommandContext(cmd)) {
+					data, err = execctx.ReadFile(CommandContext(cmd), strings.TrimPrefix(csvContent, "@"))
+				} else {
+					data, err = sheetCSVReadFile(strings.TrimPrefix(csvContent, "@"))
+				}
 				if err != nil {
 					return fmt.Errorf("读取 CSV 文件失败: %w", err)
 				}

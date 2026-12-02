@@ -6,6 +6,7 @@ package localio
 import (
 	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
@@ -79,7 +80,13 @@ func putFileWithClient(ctx context.Context, rawURL, path string, maxBytes int64,
 	if maxBytes <= 0 {
 		maxBytes = defaultUploadLimit
 	}
-	file, err := openUploadFile(path)
+	var file *os.File
+	var err error
+	if execctx.IsServerMode(ctx) {
+		file, err = execctx.OpenFile(ctx, path, os.O_RDONLY, 0)
+	} else {
+		file, err = openUploadFile(path)
+	}
 	if err != nil {
 		return UploadResult{}, fmt.Errorf("打开上传文件失败: %w", err)
 	}

@@ -84,7 +84,7 @@ func TestExecuteRequestConcurrentIsolation(t *testing.T) {
 				caller.panicCall = true
 				expected = 5
 			}
-			ec := &execctx.Context{Trace: execctx.TraceContext{RequestID: tenant}, Auth: execctx.AuthContext{AccessToken: tenant, AllowLocalFallback: true}}
+			ec := &execctx.Context{Trace: execctx.TraceContext{RequestID: tenant}, Auth: execctx.AuthContext{AccessToken: "secret-token-" + tenant, AllowLocalFallback: true}}
 			response := ExecuteRequest(context.Background(), ExecRequest{Runtime: runtime, Argv: args, ExecCtx: ec, Caller: caller})
 			if response.ExitCode != expected {
 				t.Errorf("%s exit=%d expected=%d out=%q err=%q", tenant, response.ExitCode, expected, response.Stdout, response.Stderr)

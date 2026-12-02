@@ -4,8 +4,8 @@ package helpers
 
 import (
 	"encoding/json"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io/fs"
-	"os"
 	"strings"
 	"sync"
 
@@ -81,7 +81,7 @@ func runAicardLint(cmd *cobra.Command, _ []string) error {
 		}
 		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{"ready": true, "manifest": p.Manifest(), "renderingVerified": false}))
 	}
-	data, err := os.ReadFile(file)
+	data, err := execctx.ReadFile(CommandContext(cmd), file)
 	if err != nil {
 		return aicardFailure(cmd, "validation", "Cannot read file: "+err.Error(), nil)
 	}
@@ -166,7 +166,7 @@ func runAicardPreview(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return aicardFailure(cmd, "internal", err.Error(), nil)
 	}
-	data, err := os.ReadFile(file)
+	data, err := execctx.ReadFile(CommandContext(cmd), file)
 	if err != nil {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}

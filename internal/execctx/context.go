@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,9 @@ type FSContext struct {
 	WorkDir, AllowedRoot string
 }
 type Context struct {
+	HTTPTransport      *http.Transport
+	HTTPTrustedDomains []string
+	AllowHTTPEndpoints bool
 	Yes                bool
 	Mode               ExecutionMode
 	IO                 IOStreams
@@ -78,6 +82,7 @@ func With(parent context.Context, value *Context) context.Context {
 	}
 	copy := *value
 	copy.Argv = append([]string(nil), value.Argv...)
+	copy.HTTPTrustedDomains = append([]string(nil), value.HTTPTrustedDomains...)
 	if copy.Mode == ModeServer {
 		copy.Auth.AllowLocalFallback = false
 		copy.IO.IsTTY = false
@@ -98,6 +103,9 @@ func IsInteractive(ctx context.Context) bool {
 }
 func LookupEnv(ctx context.Context, name string) (string, bool) {
 	if v, ok := From(ctx); ok {
+		if v.Mode == ModeServer && DeniedEnv(name) {
+			return "", false
+		}
 		if v.Env != nil {
 			if value, found := v.Env(name); found || v.Mode == ModeServer {
 				return value, found
@@ -209,4 +217,20 @@ func physicalPath(path string) (string, error) {
 		suffix = append(suffix, filepath.Base(path))
 		path = parent
 	}
+}
+
+// Redact removes request credentials from diagnostics and audit projections.
+func Redact(ctx context.Context, text string) string {
+	if ec, ok := From(ctx); ok {
+		secrets := []string{ec.Auth.AccessToken, ec.Auth.ClientSecret}
+		if len(secrets[0]) < len(secrets[1]) {
+			secrets[0], secrets[1] = secrets[1], secrets[0]
+		}
+		for _, secret := range secrets {
+			if secret != "" {
+				text = strings.ReplaceAll(text, secret, "[REDACTED]")
+			}
+		}
+	}
+	return text
 }

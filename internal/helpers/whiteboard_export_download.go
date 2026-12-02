@@ -6,6 +6,8 @@ package helpers
 import (
 	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net"
 	"net/http"
@@ -72,7 +74,17 @@ func downloadWhiteboardExportLimited(ctx context.Context, client *http.Client, r
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer && ec.HTTPTransport != nil {
+		copy := *client
+		copy.Transport = ec.HTTPTransport
+		client = &copy
+	}
+	var resp *http.Response
+	if execctx.IsServerMode(ctx) {
+		resp, err = netpolicy.Do(client, req)
+	} else {
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		return fmt.Errorf("白板下载请求失败: %w", err)
 	}
@@ -83,7 +95,7 @@ func downloadWhiteboardExportLimited(ctx context.Context, client *http.Client, r
 	if resp.ContentLength > limit {
 		return fmt.Errorf("白板导出文件超过大小上限 %d 字节", limit)
 	}
-	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_TRUNC, 0600)
+	file, err := execctx.OpenFile(ctx, destination, os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}

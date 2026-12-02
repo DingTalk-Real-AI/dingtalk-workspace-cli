@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
 	"net/url"
@@ -357,7 +358,7 @@ func parseUploadInfo(text string) (resourceURL, uploadKey string, headers map[st
 }
 
 func defaultHTTPPutFile(ctx context.Context, url string, headers map[string]string, filePath string, fileSize int64) error {
-	file, err := os.Open(filePath)
+	file, err := execctx.OpenFile(ctx, filePath, os.O_RDONLY, 0)
 	if err != nil {
 		return fmt.Errorf("failed to open file: %w", err)
 	}
@@ -524,6 +525,13 @@ func inferFilename(rawURL string) string {
 }
 
 func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]string, destPath string) error {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, destPath)
+		if err != nil {
+			return err
+		}
+		destPath = resolved
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -533,7 +541,15 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 	}
 
 	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Do(req)
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		client.Transport = ec.HTTPTransport
+	}
+	var resp *http.Response
+	if execctx.IsServerMode(ctx) {
+		resp, err = netpolicy.Do(client, req)
+	} else {
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		return err
 	}
@@ -545,7 +561,12 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 		return &httpStatusError{StatusCode: resp.StatusCode, Body: string(body)}
 	}
 
-	outFile, err := docCreateDestination(destPath)
+	var outFile io.WriteCloser
+	if execctx.IsServerMode(ctx) {
+		outFile, err = execctx.OpenFile(ctx, destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	} else {
+		outFile, err = docCreateDestination(destPath)
+	}
 	if err != nil {
 		return err
 	}
@@ -5226,7 +5247,7 @@ func runDocReadJsonML(ctx context.Context, nodeID, outputPath, password string, 
 	output := string(outputBytes)
 
 	if outputPath != "" {
-		if err := os.WriteFile(outputPath, []byte(output), 0644); err != nil {
+		if err := execctx.WriteFile(ctx, outputPath, []byte(output), 0644); err != nil {
 			return fmt.Errorf("failed to write output file %s: %w", outputPath, err)
 		}
 		OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] JSONML 已写入 %s", outputPath))
@@ -5294,7 +5315,7 @@ func runDocReadScope(ctx context.Context, nodeID, scope, tags string, maxDepth i
 	}
 
 	if outputPath != "" {
-		if err := os.WriteFile(outputPath, []byte(output), 0o644); err != nil {
+		if err := execctx.WriteFile(ctx, outputPath, []byte(output), 0o644); err != nil {
 			return fmt.Errorf("failed to write output file %s: %w", outputPath, err)
 		}
 		if Caller(ctx).Format() == "json" {
@@ -5321,7 +5342,7 @@ func runDocReadScope(ctx context.Context, nodeID, scope, tags string, maxDepth i
 func resolveContentFromFlags(cmd *cobra.Command) (string, error) {
 	filePath := flagOrFallback(cmd, "content-file", "content-path")
 	if filePath != "" {
-		b, err := os.ReadFile(filePath)
+		b, err := execctx.ReadFile(CommandContext(cmd), filePath)
 		if err != nil {
 			return "", fmt.Errorf("--content-file: 读取文件 %q 失败: %w", filePath, err)
 		}

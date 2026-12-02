@@ -4,7 +4,9 @@
 package helpers
 
 import (
+	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"strconv"
@@ -56,7 +58,7 @@ func newMindCreateCommand() *cobra.Command {
 		Server: "mind", Tool: "create_mind", OutputRollout: output.RolloutUnifiedActive,
 		Flags: []LeafFlag{
 			{Name: "name", Bind: "name", Usage: "脑图名称，最多 128 个 UTF-16 单元（必填）", Required: true, MarkRequired: true, Transform: validateMindName},
-			{Name: "source", Bind: "source", Usage: "OpenNodes mind-v1 JSON 或 JSON 文件路径；远端调用前完成格式和树结构校验（必填）", Required: true, MarkRequired: true, Trim: true, Transform: loadMindSource},
+			{Name: "source", Bind: "source", Usage: "OpenNodes mind-v1 JSON 或 JSON 文件路径；远端调用前完成格式和树结构校验（必填）", Required: true, MarkRequired: true, Trim: true, TransformContext: loadMindSourceContext},
 			{Name: "folder", Bind: "folderId", Usage: "目标文件夹节点 ID/URL", Trim: true, OmitEmpty: true},
 			{Name: "workspace", Bind: "workspaceId", Usage: "目标知识库 ID/URL", Trim: true, OmitEmpty: true},
 			{Name: "request-id", Bind: "requestId", Usage: "稳定幂等键；恢复必须复用（必填）", Required: true, MarkRequired: true, Trim: true, Transform: validateMindRequestID},
@@ -129,7 +131,7 @@ func newMindNodeCreateCommand() *cobra.Command {
 			{Name: "request-id", Bind: "requestId", Usage: "稳定幂等键；恢复必须复用（必填）", Required: true, MarkRequired: true, Trim: true, Transform: validateMindRequestID},
 			{Name: "parent-topic-id", Bind: "parentTopicId", Usage: "真实父主题 ID（必填）", Required: true, MarkRequired: true, Trim: true},
 			{Name: "before-topic-id", Bind: "beforeTopicId", Usage: "插入到指定真实兄弟主题之前", Trim: true, OmitEmpty: true},
-			{Name: "topic", Bind: "node", Usage: "主题 JSON 或文件：id、type、text（必填）", Required: true, MarkRequired: true, Trim: true, Transform: loadMindTopic},
+			{Name: "topic", Bind: "node", Usage: "主题 JSON 或文件：id、type、text（必填）", Required: true, MarkRequired: true, Trim: true, TransformContext: loadMindTopicContext},
 			{Name: "expected-version", Bind: "expectedVersion", Usage: "可选的期望版本；十进制字符串", Trim: true, OmitEmpty: true, Transform: validateMindVersion},
 		},
 		Safety: contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "idempotent"},
@@ -243,7 +245,8 @@ func parseMindInteger(raw string, max int) (any, error) {
 	}
 	return n, nil
 }
-func readMindJSON(raw string) ([]byte, error) {
+func readMindJSON(raw string) ([]byte, error) { return readMindJSONContext(context.Background(), raw) }
+func readMindJSONContext(ctx context.Context, raw string) ([]byte, error) {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "{") {
 		if len(raw) > mindcore.MaxSourceBytes {
@@ -251,7 +254,7 @@ func readMindJSON(raw string) ([]byte, error) {
 		}
 		return []byte(raw), nil
 	}
-	file, err := os.Open(raw)
+	file, err := execctx.OpenFile(ctx, raw, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, fmt.Errorf("read JSON file %q: %w", raw, err)
 	}
@@ -265,8 +268,9 @@ func readMindJSON(raw string) ([]byte, error) {
 	}
 	return data, nil
 }
-func loadMindSource(raw string) (any, error) {
-	data, err := readMindJSON(raw)
+func loadMindSource(raw string) (any, error) { return loadMindSourceContext(context.Background(), raw) }
+func loadMindSourceContext(ctx context.Context, raw string) (any, error) {
+	data, err := readMindJSONContext(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -277,8 +281,9 @@ func loadMindSource(raw string) (any, error) {
 	// in the tool arguments, not an object or a checkpoint.
 	return string(data), nil
 }
-func loadMindTopic(raw string) (any, error) {
-	data, err := readMindJSON(raw)
+func loadMindTopic(raw string) (any, error) { return loadMindTopicContext(context.Background(), raw) }
+func loadMindTopicContext(ctx context.Context, raw string) (any, error) {
+	data, err := readMindJSONContext(ctx, raw)
 	if err != nil {
 		return nil, err
 	}

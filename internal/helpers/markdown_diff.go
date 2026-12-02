@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"net/http"
 	"os"
@@ -308,7 +309,7 @@ func newMarkdownDiffCmd() *cobra.Command {
 			if localFile != "" {
 				// remote_vs_local: 读取本地文件（大小已校验）
 				progress("[2/3] 读取本地文件...")
-				data, err := os.ReadFile(localFile)
+				data, err := execctx.ReadFile(CommandContext(cmd), localFile)
 				if err != nil {
 					return fmt.Errorf("读取本地文件失败: %w", err)
 				}

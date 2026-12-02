@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"fmt"
+	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +14,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pipeline"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
@@ -22,19 +25,24 @@ import (
 // construction; Cobra trees, flags, callers, result stores and IO are per request.
 // Construct it before admitting requests. Do not run the process CLI concurrently.
 type ServerRuntime struct {
-	engine    *pipeline.Engine
-	transport *http.Transport
-	mu        sync.Mutex
-	closed    bool
-	active    sync.WaitGroup
-	closeOnce sync.Once
+	network        *netpolicy.Policy
+	trustedDomains []string
+	allowHTTP      bool
+	initErr        error
+	engine         *pipeline.Engine
+	transport      *http.Transport
+	mu             sync.Mutex
+	closed         bool
+	active         sync.WaitGroup
+	closeOnce      sync.Once
 }
 
 func NewServerRuntime() *ServerRuntime {
 	registerSchemaRuntimeDelivery()
 	injectStaticServers()
 	ensureCorpIDRuntimeDefault()
-	return &ServerRuntime{engine: newPipelineEngine(), transport: &http.Transport{
+	network, err := netpolicy.Resolve(netpolicy.Settings{}, netpolicy.Overrides{}, netpolicy.SnapshotEnvironment())
+	return &ServerRuntime{network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
 		MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: time.Second,
 	}}
@@ -51,7 +59,15 @@ func (r *ServerRuntime) Close(ctx context.Context) error {
 		return ctx.Err()
 	case <-done:
 	}
-	r.closeOnce.Do(func() { r.transport.CloseIdleConnections(); StopAllStdioClients(); CloseAuditSink(); CloseFileLogger() })
+	r.closeOnce.Do(func() {
+		if r.network != nil {
+			r.network.CloseIdleConnections()
+		}
+		r.transport.CloseIdleConnections()
+		StopAllStdioClients()
+		CloseAuditSink()
+		CloseFileLogger()
+	})
 	return nil
 }
 
@@ -65,6 +81,7 @@ type ExecRequest struct {
 	// Caller is an in-process injection boundary, never an HTTP JSON field.
 	// Phase 1 requires it for business execution; Phase 2 supplies stateless auth.
 	Caller edition.ToolCaller
+	Env    map[string]string
 }
 type ExecResponse struct {
 	RequestID       string `json:"request_id"`
@@ -84,6 +101,7 @@ type requestCallerKey struct{}
 // caller. No HTTP frontend is exposed until Phase 2 auth/FS isolation is complete.
 func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse) {
 	start := time.Now()
+	var target *cobra.Command
 	limit := req.MaxOutputBytes
 	if limit <= 0 {
 		limit = 16 << 20
@@ -91,12 +109,27 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	stdout, stderr := &requestBuffer{limit: limit}, &requestBuffer{limit: limit}
 	defer func() {
 		if recover() != nil {
+			if target != nil {
+				_ = abortOutputSink(target)
+			}
 			response.ExitCode = 5
 			response.ErrorType = "internal"
 			fmt.Fprintln(stderr, "internal panic")
 		}
 		response.Stdout, response.StdoutTruncated = stdout.snapshot()
 		response.Stderr, response.StderrTruncated = stderr.snapshot()
+		if target != nil {
+			response.Stdout = execctx.Redact(target.Context(), response.Stdout)
+			response.Stderr = execctx.Redact(target.Context(), response.Stderr)
+		}
+		if req.ExecCtx != nil {
+			for _, secret := range []string{req.ExecCtx.Auth.AccessToken, req.ExecCtx.Auth.ClientSecret} {
+				if secret != "" {
+					response.Stdout = strings.ReplaceAll(response.Stdout, secret, "[REDACTED]")
+					response.Stderr = strings.ReplaceAll(response.Stderr, secret, "[REDACTED]")
+				}
+			}
+		}
 		response.DurationMS = time.Since(start).Milliseconds()
 	}()
 	if req.Runtime == nil {
@@ -106,6 +139,13 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		return
 	}
 	r := req.Runtime
+	if r.initErr != nil {
+		response.ExitCode = 5
+		response.ErrorType = "internal"
+		fmt.Fprintln(stderr, "server network policy unavailable")
+		return
+	}
+	ctx = netpolicy.WithPolicy(ctxOrBackground(ctx), r.network)
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -135,6 +175,44 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		ec = *req.ExecCtx
 	}
 	ec.Mode = execctx.ModeServer
+	ec.HTTPTransport = r.transport
+	ec.HTTPTrustedDomains = append([]string(nil), r.trustedDomains...)
+	ec.AllowHTTPEndpoints = r.allowHTTP
+	values := map[string]string{}
+	if ec.Env != nil {
+		for _, name := range execctx.RequestEnvAllowlist() {
+			if value, ok := ec.Env(name); ok {
+				values[name] = value
+			}
+		}
+	}
+	for name, value := range req.Env {
+		values[name] = value
+	}
+	ec.Env = execctx.FilterEnv(values, execctx.RequestEnvAllowlist())
+	if ec.FS.Mode == execctx.FSModeEphemeral {
+		dir, err := os.MkdirTemp("", "dws-request-*")
+		if err != nil {
+			response.ExitCode = 5
+			response.ErrorType = "internal"
+			return
+		}
+		ec.FS.AllowedRoot, ec.FS.WorkDir = dir, dir
+		defer func() {
+			if err := os.RemoveAll(dir); err != nil {
+				response.ExitCode = 5
+				response.ErrorType = "internal"
+				fmt.Fprintln(stderr, "ephemeral cleanup failed")
+			}
+		}()
+	}
+	// Registered after ephemeral cleanup so open output descriptors close first
+	// on every terminal path, including panics on Windows.
+	defer func() {
+		if target != nil {
+			_ = abortOutputSink(target)
+		}
+	}()
 	ec.Argv, _ = normalizeProfileFlagArgs(append([]string(nil), req.Argv...))
 	ec.IO = execctx.IOStreams{In: strings.NewReader(req.Stdin), Out: stdout, Err: stderr}
 	response.RequestID = ec.Trace.RequestID
@@ -160,7 +238,8 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	if parsed != nil {
 		args = parsed.Args
 	}
-	if target, _, findErr := root.Find(args); findErr == nil {
+	if found, _, findErr := root.Find(args); findErr == nil {
+		target = found
 		response.CommandPath = target.CommandPath()
 		if err := requestCommandAllowed(target); err != nil {
 			response.ExitCode = apperrors.ExitCode(err)
@@ -170,6 +249,7 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		}
 	}
 	executed, err := root.ExecuteC()
+	target = executed
 	if executed == nil {
 		executed = root
 	}
@@ -190,6 +270,11 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		response.ExitCode = 5
 		response.ErrorType = "internal"
 		fmt.Fprintln(stderr, "framework command returned without a CommandResult")
+	}
+	if err := closeOutputSink(executed); err != nil {
+		response.ExitCode = 5
+		response.ErrorType = "internal"
+		fmt.Fprintln(stderr, "output publication failed")
 	}
 	return
 }
@@ -279,6 +364,9 @@ func prepareRequestCommand(cmd *cobra.Command, flags *GlobalFlags, caller editio
 		return err
 	}
 	ec, _ := execctx.From(cmd.Context())
+	if err := validateRequestHeaders(cmd.Context()); err != nil {
+		return err
+	}
 	copy := *ec
 	copy.CommandPath = cmd.CommandPath()
 	copy.Yes = flags.Yes
@@ -287,9 +375,20 @@ func prepareRequestCommand(cmd *cobra.Command, flags *GlobalFlags, caller editio
 	if provided, ok := ctx.Value(requestCallerKey{}).(edition.ToolCaller); ok {
 		caller = requestFlagsCaller{ToolCaller: provided, flags: flags}
 	} else if !flags.DryRun && !requestMetadataCommand(cmd) {
-		return apperrors.NewAuth("request business caller is required", apperrors.WithReason("not_authenticated"))
+		token, err := authpkg.RequestToken(ctx)
+		if err != nil {
+			return err
+		}
+		copy.Auth.AccessToken = token
+		ctx = execctx.With(ctx, &copy)
 	}
 	cmd.SetContext(helpers.WithCaller(ctx, caller))
+	if err := prepareRequestFiles(cmd); err != nil {
+		return err
+	}
+	if cmd.Name() != "api" {
+		installOutputSinkRunBoundary(cmd)
+	}
 	return nil
 }
 func requestMetadataCommand(cmd *cobra.Command) bool {
@@ -298,7 +397,7 @@ func requestMetadataCommand(cmd *cobra.Command) bool {
 }
 func requestCommandAllowed(cmd *cobra.Command) error {
 	path := strings.TrimPrefix(cmd.CommandPath(), "dws ")
-	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor"} {
+	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor", "dev", "devapp", "drive sync", "drive status", "drive pull", "drive push"} {
 		if path == denied || strings.HasPrefix(path, denied+" ") {
 			return apperrors.NewValidation("command is unavailable in request execution")
 		}
@@ -307,4 +406,11 @@ func requestCommandAllowed(cmd *cobra.Command) error {
 		return ec.CommandPolicyCheck(path)
 	}
 	return nil
+}
+
+func ctxOrBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }

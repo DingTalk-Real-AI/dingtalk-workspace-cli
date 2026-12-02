@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net"
@@ -89,7 +90,37 @@ func downloadWithClientLimit(ctx context.Context, rawURL string, opts DownloadOp
 	if err != nil {
 		return DownloadResult{}, err
 	}
-	target, err := openDownloadTargetMode(opts.BaseDir, opts.Output, parsed.String(), opts.PreferredName, opts.Overwrite)
+	if execctx.IsServerMode(ctx) {
+		ec, _ := execctx.From(ctx)
+		base := opts.BaseDir
+		if base == "" {
+			base = ec.FS.WorkDir
+		}
+		if base == "" {
+			base = ec.FS.AllowedRoot
+		}
+		resolvedBase, err := execctx.ResolvePath(ctx, base)
+		if err != nil {
+			return DownloadResult{}, err
+		}
+		output := opts.Output
+		if output == "" {
+			output = "."
+		}
+		if !filepath.IsAbs(output) {
+			output = filepath.Join(resolvedBase, output)
+		}
+		resolved, err := execctx.ResolvePath(ctx, output)
+		if err != nil {
+			return DownloadResult{}, err
+		}
+		rel, err := filepath.Rel(resolvedBase, resolved)
+		if err != nil {
+			return DownloadResult{}, err
+		}
+		opts.BaseDir, opts.Output = resolvedBase, rel
+	}
+	target, err := openDownloadTargetMode(opts.BaseDir, opts.Output, parsed.String(), opts.PreferredName, opts.Overwrite, ctx)
 	if err != nil {
 		return DownloadResult{}, err
 	}
@@ -212,20 +243,29 @@ func openDownloadTarget(baseDir, output, rawURL, preferredName string) (*downloa
 	return openDownloadTargetMode(baseDir, output, rawURL, preferredName, false)
 }
 
-func openDownloadTargetMode(baseDir, output, rawURL, preferredName string, overwrite bool) (*downloadTarget, error) {
+func openDownloadTargetMode(baseDir, output, rawURL, preferredName string, overwrite bool, contexts ...context.Context) (*downloadTarget, error) {
 	if err := ValidateOutput(output); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(baseDir) == "" {
-		var err error
-		baseDir, err = localGetwd()
+	var absBase string
+	var err error
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		absBase, err = execctx.ResolvePath(contexts[0], baseDir)
 		if err != nil {
-			return nil, fmt.Errorf("读取工作目录失败: %w", err)
+			return nil, err
 		}
-	}
-	absBase, err := localAbs(baseDir)
-	if err != nil {
-		return nil, fmt.Errorf("解析工作目录失败: %w", err)
+	} else {
+		if strings.TrimSpace(baseDir) == "" {
+			var err error
+			baseDir, err = localGetwd()
+			if err != nil {
+				return nil, fmt.Errorf("读取工作目录失败: %w", err)
+			}
+		}
+		absBase, err = localAbs(baseDir)
+		if err != nil {
+			return nil, fmt.Errorf("解析工作目录失败: %w", err)
+		}
 	}
 	realBase, err := localEvalSymlinks(absBase)
 	if err != nil {

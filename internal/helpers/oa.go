@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"math"
 	"os"
@@ -284,7 +285,11 @@ func runOAAttachmentUpload(cmd *cobra.Command, _ []string) error {
 
 	md5Hex := strings.TrimSpace(mustGetFlag(cmd, "md5"))
 	if md5Hex == "" {
-		md5Hex, err = computeFileMD5(filePath)
+		if execctx.IsServerMode(CommandContext(cmd)) {
+			md5Hex, err = fileMD5HexContext(CommandContext(cmd), filePath)
+		} else {
+			md5Hex, err = computeFileMD5(filePath)
+		}
 		if err != nil {
 			return apperrors.NewInternal(fmt.Sprintf("计算文件 MD5 失败: %v", err))
 		}
@@ -959,7 +964,7 @@ func oaTemplateDocumentArgs(cmd *cobra.Command) (map[string]any, error) {
 	if !filepath.IsAbs(path) {
 		return nil, apperrors.NewValidation("--from-document 必须是 JSON 文档的绝对路径（不加 @）")
 	}
-	file, err := os.Open(path)
+	file, err := execctx.OpenFile(CommandContext(cmd), path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, apperrors.NewValidation("无法读取 --from-document: " + err.Error())
 	}
