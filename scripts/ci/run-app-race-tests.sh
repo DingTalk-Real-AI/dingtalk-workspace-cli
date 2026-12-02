@@ -6,6 +6,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 usage() {
 	printf '%s\n' \
 		"usage: $0 verify <app-package>" \
+		"       $0 list-supporting <app-package>" \
 		"       $0 run <app-package> [partition]" \
 		"       $0 run-lane <app-package> <lane>" \
 		"       $0 coverage <app-package> <output-profile> [partition]" \
@@ -92,7 +93,7 @@ case "$mode" in
 		app_lane_partitions "$2"
 		exit 0
 		;;
-	verify)
+	verify|list-supporting)
 		[ "$#" -eq 2 ] || usage
 		app_package="$2"
 		;;
@@ -158,24 +159,34 @@ unmatched_count=0
 
 while IFS= read -r test_name; do
 	case "$test_name" in
-		Test*Schema*) schema_count=$((schema_count + 1)) ;;
-		Test[A-B]*) ab_count=$((ab_count + 1)) ;;
-		TestCrossPlatformCoverage[A-L]*) cal_count=$((cal_count + 1)) ;;
-		TestCrossPlatformCoverage[M-O]*) cmo_count=$((cmo_count + 1)) ;;
-		TestCrossPlatformCoverage[P-R]*) cpr_count=$((cpr_count + 1)) ;;
-		TestCrossPlatformCoverage[S-Z]*) csz_count=$((csz_count + 1)) ;;
-		TestC*) cother_count=$((cother_count + 1)) ;;
-		Test[D-R]*) dr_count=$((dr_count + 1)) ;;
-		Test[S-Z]*|Example*|Fuzz*) sz_count=$((sz_count + 1)) ;;
+		Test*Schema*) group=schema; schema_count=$((schema_count + 1)) ;;
+		Test[A-B]*) group=a-b; ab_count=$((ab_count + 1)) ;;
+		TestCrossPlatformCoverage[A-L]*) group=c-a-l; cal_count=$((cal_count + 1)) ;;
+		TestCrossPlatformCoverage[M-O]*) group=c-m-o; cmo_count=$((cmo_count + 1)) ;;
+		TestCrossPlatformCoverage[P-R]*) group=c-p-r; cpr_count=$((cpr_count + 1)) ;;
+		TestCrossPlatformCoverage[S-Z]*) group=c-s-z; csz_count=$((csz_count + 1)) ;;
+		TestC*) group=c-other; cother_count=$((cother_count + 1)) ;;
+		Test[D-R]*) group=d-r; dr_count=$((dr_count + 1)) ;;
+		Test[S-Z]*|Example*|Fuzz*) group=s-z-example-fuzz; sz_count=$((sz_count + 1)) ;;
 		*)
 			printf 'unmatched app race test: %s\n' "$test_name" >&2
 			unmatched_count=$((unmatched_count + 1))
+			continue
 			;;
 	esac
+	if [ "$mode" = list-supporting ]; then
+		case "$test_name" in
+			TestAllShortcuts*|TestCrossPlatformCoverage*) printf '%s %s\n' "$group" "$test_name" ;;
+		esac
+	fi
 done < "$tests"
 
 if [ "$unmatched_count" -ne 0 ]; then
 	exit 1
+fi
+
+if [ "$mode" = list-supporting ]; then
+	exit 0
 fi
 
 # The loop variable is deliberately not named "partition": that name holds the

@@ -2116,8 +2116,13 @@ jobs:
         run: *resolve-coverage-refs
 
       - name: Run policy and shortcut coverage
+        shell: bash
         run: |
-          go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic ./pkg/... ./scripts/policy/...
+          set -euo pipefail
+          packages="$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' ./pkg/... ./scripts/policy/...)"
+          mapfile -t policy_pkgs < <(sed '/^$/d' <<< "$packages")
+          test "${#policy_pkgs[@]}" -gt 0
+          go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic "${policy_pkgs[@]}"
           python3 scripts/ci/run-supporting-coverage.py
 
       - name: Upload supporting coverage profiles
