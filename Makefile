@@ -249,7 +249,7 @@ check-schema-cache-proto:
 	@SCHEMA_CACHE_PROTO_CHECK=1 ./scripts/generate-schema-cache-proto.sh --check
 
 generate-schema-catalog:
-	$(GO) run -a ./internal/generator/cmd_schema_catalog \
+	$(GO) run ./internal/generator/cmd_schema_catalog \
 		-root . \
 		-output "$(SCHEMA_CATALOG_OUTPUT)" \
 		-meta-index "$(SCHEMA_META_INDEX_OUTPUT)"

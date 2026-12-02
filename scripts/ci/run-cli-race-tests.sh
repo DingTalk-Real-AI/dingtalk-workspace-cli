@@ -10,27 +10,7 @@ usage() {
 }
 
 verify() {
-	# Capture before piping so a failed go test cannot produce a partial plan.
-	listing=$(go test "$1" -list '^(Test|Example|Fuzz)')
-	printf '%s\n' "$listing" | awk -v pattern="$CLI_SCHEMA_SERIAL_PATTERN" '
-		BEGIN {
-			n = split(substr(pattern, 3, length(pattern)-4), names, /[|]/)
-			for (i = 1; i <= n; i++) {
-				if (names[i] !~ /^Test[[:alnum:]_]+$/ || expected[names[i]]++)
-					bad = 1
-			}
-		}
-		/^(Test|Example|Fuzz)/ {
-			if (seen[$0]++) { print "duplicate top-level name:", $0; bad = 1 }
-			if ($0 ~ pattern) serial++; else race++
-		}
-		END {
-			for (name in expected) if (!(name in seen)) {
-				print "missing serial test:", name; bad = 1
-			}
-			if (bad || n != 15 || serial != n || !race) exit 1
-			printf "cli partitions cover %d top-level tests exactly once (schema-serial=%d race=%d)\n", serial+race, serial, race
-		}'
+	"$(dirname "$0")/verify-race-partitions.sh" "$1" "$CLI_SCHEMA_SERIAL_PATTERN" 15 cli
 }
 
 stage() {

@@ -1189,6 +1189,10 @@ jobs:
               ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
               exit 0
               ;;
+            generators)
+              ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;
             app-lane-*)
               # Each lane invokes several logical partitions sequentially, and
               # every partition remains a fresh Go test process so framework
@@ -1270,6 +1274,10 @@ jobs:
           case "$TEST_SHARD" in
             cli)
               ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;
+            generators)
+              ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
               exit 0
               ;;
             app-lane-*)
@@ -2031,18 +2039,6 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-
-      - name: Install archive tooling
-        run: |
-          if command -v zip >/dev/null && command -v unzip >/dev/null; then
-            echo "zip and unzip are already available"
-          else
-            sudo apt-get update
-            sudo apt-get install -y zip unzip
-          fi
-
-      - name: Build
-        run: make build
 
       # Keep the matrix at five hosted runners. The shared runner balances the
       # existing internal/app test partitions across those jobs, bounds package
@@ -2903,10 +2899,6 @@ jobs:
           ./scripts/policy/check-multi-doc-skill-chain.sh
           ./scripts/policy/check-mono-multi-skill-content.sh
           python3 scripts/run_chat_shortcut_live_audit_test.py
-
-      - name: Build
-        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
-        run: make build
 
       - name: Policy
         if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}

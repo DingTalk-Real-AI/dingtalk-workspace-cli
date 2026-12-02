@@ -1185,6 +1185,9 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		t.Fatal("Code Admission workflow missing Policy job boundaries")
 	}
 	policyJob := admission[policyStart:policyEnd]
+	if !strings.Contains(policyJob, "run: make policy") || strings.Contains(policyJob, "run: make build") {
+		t.Error("make policy must own its prerequisite build")
+	}
 	if !strings.Contains(policyJob, "timeout-minutes: 15") {
 		t.Error("Policy job must retain enough headroom for full Schema policy validation")
 	}
@@ -1366,6 +1369,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
               ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
               exit 0
               ;;`,
+		`generators)
+              ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
 		`if [ "$TEST_SHARD" = "smoke" ] ||`,
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
@@ -1397,6 +1404,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		"timeout_budget=12m",
 		`cli)
               ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`generators)
+              ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
               exit 0
               ;;`,
 		`if [ "$TEST_SHARD" = "smoke" ] ||`,
