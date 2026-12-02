@@ -44,8 +44,8 @@ def plan():
         return [], []
 
     module, = output("go", "list", "-m", "-f", "{{.Path}}").splitlines()
-    owners = set(output("./scripts/ci/changed-test-packages.sh", "changed", base, head).splitlines())
-    owners.update(f"{module}/{directory}" for directory in changed)
+    # Only consumers of instrumented packages can contribute to this profile.
+    owners = {f"{module}/{directory}" for directory in changed}
     # Ask Go for transitive dependencies of only the candidate test targets.
     # Group ordinary packages, external/internal test variants and test mains
     # by source directory. Go decorates rewritten imports as 'pkg [pkg.test]'.

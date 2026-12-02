@@ -15,15 +15,17 @@ func TestSupportingCoverage(t *testing.T) {
 	root := testPackagePlanRoot(t)
 	repo := newChangedTestPackagesRepository(t)
 	for path, body := range map[string]string{
-		".gitignore":                              "coverage*.txt\n",
-		"internal/helpers/helpers.go":             "package helpers\nfunc Value() int { return 1 }\n",
-		"internal/shortcut/drive/drive.go":        "package drive\nimport \"example.com/fixture/internal/helpers\"\nfunc Value() int {return helpers.Value()}\n",
-		"internal/shortcut/builtin/builtin.go":    "package builtin\nimport \"example.com/fixture/internal/shortcut/drive\"\nvar _ = drive.Value\n",
-		"internal/app/app.go":                     "package app\nimport _ \"example.com/fixture/internal/shortcut/builtin\"\n",
-		"internal/shortcut/reader/reader.go":      "package reader\n",
-		"internal/shortcut/reader/reader_test.go": "package reader_test\nimport (\"testing\"; \"example.com/fixture/internal/shortcut/drive\")\nfunc TestCrossPlatformCoverageReader(t *testing.T) { drive.Value() }\n",
-		"internal/helpers/nested/other.go":        "package nested\n",
-		"internal/shortcut/unrelated/other.go":    "package unrelated\n",
+		".gitignore":                             "coverage*.txt\n",
+		"skills/embed.go":                        "package skills\nimport _ \"embed\"\n//go:embed multi/dingtalk-drive/SKILL.md\nvar document string\n",
+		"skills/multi/dingtalk-drive/SKILL.md":   "Drive commands\n",
+		"internal/helpers/helpers.go":            "package helpers\nimport _ \"example.com/fixture/skills\"\nfunc Value() int { return 1 }\n",
+		"internal/shortcut/drive/operations.go":  "package drive\nimport \"example.com/fixture/internal/helpers\"\nfunc Value() int {return helpers.Value()}\n",
+		"internal/shortcut/builtin/builtin.go":   "package builtin\nimport \"example.com/fixture/internal/shortcut/drive\"\nvar _ = drive.Value\n",
+		"internal/app/app.go":                    "package app\nimport _ \"example.com/fixture/internal/shortcut/builtin\"\n",
+		"internal/shortcut/usage/reader.go":      "package usage\n",
+		"internal/shortcut/usage/reader_test.go": "package usage_test\nimport (\"testing\"; \"example.com/fixture/internal/shortcut/drive\")\nfunc TestCrossPlatformCoverageUsage(t *testing.T) { drive.Value() }\n",
+		"internal/helpers/nested/other.go":       "package nested\n",
+		"internal/shortcut/unrelated/other.go":   "package unrelated\nimport _ \"example.com/fixture/skills\"\n",
 	} {
 		writeChangedTestPackagesFixture(t, repo, path, body)
 	}
@@ -101,7 +103,7 @@ exec "$REAL_GO" "$@"
 		}
 	})
 
-	const consumers = "./internal/app ./internal/shortcut/builtin ./internal/shortcut/drive ./internal/shortcut/reader"
+	const consumers = "./internal/app ./internal/shortcut/builtin ./internal/shortcut/drive ./internal/shortcut/usage"
 	const full = "./internal/app ./internal/helpers ./internal/shortcut/..."
 	previous := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
 	writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/extra.go", "package drive\nconst Extra = true\n")
@@ -122,5 +124,11 @@ exec "$REAL_GO" "$@"
 	next := commitChangedTestPackagesFixture(t, repo, "helpers change")
 	t.Run("helpers includes all transitive consumers", func(t *testing.T) {
 		run(t, head, next, "", "./internal/helpers", strings.Replace(consumers, "./internal/app", "./internal/app ./internal/helpers", 1))
+	})
+	t.Run("drive and embedded skill change", func(t *testing.T) {
+		writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/operations.go", "package drive\nimport \"example.com/fixture/internal/helpers\"\nfunc Value() int { return 2 * helpers.Value() }\n")
+		writeChangedTestPackagesFixture(t, repo, "skills/multi/dingtalk-drive/SKILL.md", "Updated drive commands\n")
+		mixed := commitChangedTestPackagesFixture(t, repo, "drive implementation and embedded skill")
+		run(t, next, mixed, "", "./internal/shortcut/drive", consumers)
 	})
 }
