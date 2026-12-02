@@ -448,8 +448,7 @@ func TestCrossPlatformCoveragePublishGeneratedResultBranches(t *testing.T) {
 		t.Fatal("expected validation error on empty result")
 	}
 
-	loaded := deliverySchemaCatalog()
-	artifacts, err := buildSchemaCacheArtifactsFromLoaded(loaded)
+	artifacts, err := clonePackageCLIArtifacts()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,8 +528,7 @@ func TestCrossPlatformCoverageRepairWithIsolatedBuilderBranches(t *testing.T) {
 		t.Fatal("expected publish error")
 	}
 
-	loaded := deliverySchemaCatalog()
-	artifacts, err := buildSchemaCacheArtifactsFromLoaded(loaded)
+	artifacts, err := clonePackageCLIArtifacts()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,8 +568,7 @@ func TestCrossPlatformCoverageRepairUncertainSwitchesToUserCacheOnOpenError(t *t
 	}
 	t.Cleanup(func() { _ = RegisterSchemaCacheOptions(SchemaCacheOptions{}) })
 
-	loaded := deliverySchemaCatalog()
-	artifacts, err := buildSchemaCacheArtifactsFromLoaded(loaded)
+	artifacts, err := clonePackageCLIArtifacts()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,8 +671,7 @@ func TestCrossPlatformCoverageRepairUncertainFallsBackToUserCacheBuilder(t *test
 	}
 	t.Cleanup(func() { _ = RegisterSchemaCacheOptions(SchemaCacheOptions{}) })
 
-	loaded := deliverySchemaCatalog()
-	artifacts, err := buildSchemaCacheArtifactsFromLoaded(loaded)
+	artifacts, err := clonePackageCLIArtifacts()
 	if err != nil {
 		t.Fatal(err)
 	}

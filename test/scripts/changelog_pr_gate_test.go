@@ -1362,8 +1362,11 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		`if [ "$TEST_SHARD" = "release-scripts" ]; then`,
 		`go test -v -count=1 -timeout=10m "${packages[@]}"`,
 		"timeout_budget=12m",
-		`if [ "$TEST_SHARD" = "cli" ] ||`,
-		`[ "$TEST_SHARD" = "smoke" ] ||`,
+		`cli)
+              ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`if [ "$TEST_SHARD" = "smoke" ] ||`,
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
 		`go test -v -race -count=1 -timeout="$timeout_budget" "${packages[@]}"`,
@@ -1384,7 +1387,7 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 	// internal/app is carried by three balanced lanes. Process-global command
 	// registries are still released with each logical partition process, and each
 	// lane resolves back to the same single internal/app package.
-	// 其他 race 分片默认 12m；cli/smoke 的 Schema 装配以及 helpers 的
+	// 其他 race 分片默认 12m；smoke 的 Schema 装配以及 helpers 的
 	// 命令矩阵和图片压缩使用 18m。锁定预算和完整 race 命令，避免超时
 	// 修复意外改变测试范围或关闭 race 检测。
 	for _, want := range []string{
@@ -1392,8 +1395,11 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		`test "${#packages[@]}" -eq 1`,
 		`./scripts/ci/run-app-race-tests.sh run-lane "${packages[0]}" "${TEST_SHARD#app-}"`,
 		"timeout_budget=12m",
-		`if [ "$TEST_SHARD" = "cli" ] ||`,
-		`[ "$TEST_SHARD" = "smoke" ] ||`,
+		`cli)
+              ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`if [ "$TEST_SHARD" = "smoke" ] ||`,
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
 		`go test -v -race -count=1 -timeout="$timeout_budget" "${packages[@]}"`,
