@@ -200,6 +200,9 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 			t.Errorf("coverage-current-full missing shard contract %q", want)
 		}
 	}
+	if strings.Contains(fullJob, "run: make build") || strings.Contains(fullJob, "name: Install archive tooling") {
+		t.Error("coverage shards must run from source without the release-suite setup")
+	}
 	if strings.Contains(fullJob, "go test -count=1 -p 1") {
 		t.Error("coverage-current-full must delegate app partition balancing to the shared shard runner")
 	}

@@ -2,6 +2,7 @@ package scripts_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -93,44 +94,87 @@ func TestCITestPackagePlanRoutesPublicTestSuites(t *testing.T) {
 }
 
 func TestCICLIRacePartitionsCoverTopLevelTestsExactlyOnce(t *testing.T) {
-	root := testPackagePlanRoot(t)
-	cmd := exec.Command("sh", "./scripts/ci/run-cli-race-tests.sh", "verify", "./internal/cli")
-	cmd.Dir = root
+	checkRacePartitions(t, "run-cli-race-tests.sh", "./internal/cli", 15)
+}
+
+func TestCIGeneratorsRacePartitionsCoverTopLevelTestsExactlyOnce(t *testing.T) {
+	checkRacePartitions(t, "run-generators-race-tests.sh", "./internal/generator/cmd_schema_catalog", 2)
+}
+
+func checkRacePartitions(t *testing.T, script, pkg string, count int) {
+	t.Helper()
+	cmd := exec.Command("sh", "./scripts/ci/"+script, "verify", pkg)
+	cmd.Dir = testPackagePlanRoot(t)
 	output, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(output), "top-level tests exactly once (schema-serial=15 race=") {
-		t.Fatalf("verify CLI partitions: %v\n%s", err, output)
+	if err != nil || !strings.Contains(string(output), fmt.Sprintf("top-level tests exactly once (schema-serial=%d race=", count)) {
+		t.Fatalf("verify %s partitions: %v\n%s", pkg, err, output)
 	}
 }
 
 func TestCICLIRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
-	root := testPackagePlanRoot(t)
-	data, err := os.ReadFile(filepath.Join(root, "scripts/ci/run-cli-race-tests.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`(?m)^CLI_SCHEMA_SERIAL_PATTERN='\^\((Test\w+(?:\|Test\w+)*)\)\$'$`).FindStringSubmatch(string(data))
-	if match == nil {
-		t.Fatal("expected an anchored alternation of literal CLI test names")
-	}
-	names := strings.Split(match[1], "|")
+	names := serialRaceAllowlist(t, "run-cli-race-tests.sh", "CLI_SCHEMA_SERIAL_PATTERN")
 	if len(names) != 15 {
 		t.Fatalf("serial allowlist contains %d entries", len(names))
 	}
+	checkSerialTestConcurrency(t, names, "internal/cli/*_test.go", "internal/cli/fortest.go")
+}
 
+func TestCIGeneratorsRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
+	names := serialRaceAllowlist(t, "run-generators-race-tests.sh", "GENERATOR_SCHEMA_SERIAL_PATTERN")
+	want := []string{"TestCrossPlatformCoverageMainGeneratesCatalogToTemporaryFile", "TestCrossPlatformCoverageGenerateSchemaCatalogResolvesBuildExactlyOnce"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("catalog generator serial allowlist = %v, want %v", names, want)
+	}
+	checkSerialTestConcurrency(t, names, "internal/generator/cmd_schema_catalog/*.go")
+}
+
+func serialRaceAllowlist(t *testing.T, script, variable string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(testPackagePlanRoot(t), "scripts/ci", script))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?m)^` + variable + `='\^\((Test\w+(?:\|Test\w+)*)\)\$'$`).FindStringSubmatch(string(data))
+	if match == nil {
+		t.Fatalf("%s: expected an anchored alternation of literal test names", variable)
+	}
+	return strings.Split(match[1], "|")
+}
+
+func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string) {
+	t.Helper()
 	// Follow references as well as calls: a helper can be passed to t.Run,
 	// t.Cleanup, or a package-level function variable. Index both test packages
 	// and every platform variant so a build tag cannot hide concurrency.
 	fset := token.NewFileSet()
-	files, err := filepath.Glob(filepath.Join(root, "internal/cli/*_test.go"))
-	if err != nil {
-		t.Fatal(err)
+	root := testPackagePlanRoot(t)
+	var files []string
+	for _, pattern := range patterns {
+		matches, err := filepath.Glob(filepath.Join(root, pattern))
+		if err != nil || len(matches) == 0 {
+			t.Fatalf("resolve %s: %v", pattern, err)
+		}
+		files = append(files, matches...)
 	}
-	files = append(files, filepath.Join(root, "internal/cli/fortest.go"))
+	// Any reachable helper compiled specifically for race or !race can change
+	// behavior between partitions, even if its name does not mention race.
+	raceTag := regexp.MustCompile(`^//(?:go:build| *\+build)\s+.*\brace\b`)
+	raceFiles := map[string]bool{}
 	decls := map[string][]ast.Node{}
 	for _, path := range files {
-		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			t.Fatal(err)
+		}
+		for _, group := range file.Comments {
+			if group.Pos() > file.Package {
+				break
+			}
+			for _, comment := range group.List {
+				if raceTag.MatchString(comment.Text) {
+					raceFiles[path] = true
+				}
+			}
 		}
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
@@ -155,6 +199,10 @@ func TestCICLIRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
 		}
 		visited[name] = true
 		for _, body := range decls[name] {
+			position := fset.Position(body.Pos())
+			if raceFiles[position.Filename] {
+				t.Errorf("%s: %s depends on the race build tag", position, path)
+			}
 			ast.Inspect(body, func(node ast.Node) bool {
 				switch n := node.(type) {
 				case *ast.GoStmt:
