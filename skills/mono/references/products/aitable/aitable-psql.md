@@ -2,14 +2,14 @@
 
 ## 适用场景
 
-仅当用户明确要求 SQL / PostgreSQL / `SELECT` 且目标需要以下任一 psql 专属能力，或需求本身包含以下任一复杂服务端分析时，使用 `dws aitable psql`：
+自然语言分析（含 SQL/JOIN 及写表/看板所需计算）先执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json`。仅用户明确要求执行已写 SQL/指定 psql 命令，或 ask 明确失败且非认证/权限拒绝、已说明原因并按原意图降级为复杂服务端分析时，使用 `dws aitable psql`。JSON `outcome=pending` 或 `data.status=pending` 时只按 `meta.operation.next_command` 用同一 `askId` 续等并保持 JSON，缺少命令则保留 pending 并说明缺口，不重新问、不降级；超时或状态未知不作为明确失败。任一入口认证/权限失败均停止并修复，不跨入口规避。本页后续分析路由、案例和 SQL 流程均受此入口条件约束；以下为 psql 能力范围，不是跳过 ask 的条件：
 
 - 查看 PostgreSQL 逻辑表清单或逻辑列类型
 - 最多 8 张同 Base 数据表的 `INNER`、`LEFT`、`RIGHT`、`FULL OUTER JOIN`；`CROSS JOIN` 仅支持两张表
 - 字段间算术、`CASE`、聚合后派生指标、汇总结果 Top N 或排名
 - `ROW_NUMBER`、`RANK`、`DENSE_RANK` 等窗口函数，或必须依赖 PostgreSQL 类型语义的计算
 
-原始记录筛选、排序和 Top N 使用 `record query`；单表直接标量、分组或去重统计使用 `record stats` / `record group-stats`。读取字段配置、选项、公式配置时仍使用 `field get`；只有用户关心 SQL 可查询列及 PostgreSQL 类型时才使用 `psql -t`。
+非分析原始记录筛选、排序和 Top N 使用 `record query`；自然语言统计先走 `aitable ask --format json`，仅明确指定底层命令，或 ask 明确失败且非认证/权限拒绝并说明原因后，单表直接标量、分组或去重统计才使用 `record stats` / `record group-stats`。读取字段配置、选项、公式配置时仍使用 `field get`；只有用户关心 SQL 可查询列及 PostgreSQL 类型时才使用 `psql -t`。
 
 ## 查询路由与降级
 
@@ -21,7 +21,7 @@
 | 完整数据导出 | `dws aitable export data` | 导出是文件交付，不得把记录拉到 Agent 上下文做分析。 |
 | 同 Base 多表关联、字段间算术、CASE、聚合后派生、汇总结果 Top N 或排名、窗口函数 | `psql` | 先核对表和列，再用 SQL 在服务端完成原生接口无法直接表达的分析。 |
 
-当需求需要 `psql` 的复杂分析能力时，即使用户没有明确说 SQL，也必须使用 `psql`。`psql` 执行失败后，先保留真实错误并从原始用户意图重新判定：仅当需求完全是单表原始记录筛选、排序、Top N 或逐条操作时，才可重新发起 `record query`；仅当需求完全是单表直接标量、分组或去重统计时，才可重新发起 `record stats` / `record group-stats`。切换时必须说明原因、丢弃 psql 的未完成结果，且不合并两类结果；不得用这些接口拆分或模拟 JOIN、字段计算、CASE、聚合后派生、汇总排名、窗口计算或本地分析。
+仅在满足上述直达/失败降级条件后，复杂服务端分析才使用 `psql`，不能因涉及复杂分析跳过 ask。`psql` 明确失败且非认证/权限拒绝后，先保留真实错误并从原始用户意图重新判定：仅当需求完全是单表非分析原始记录筛选、排序、Top N 或逐条操作时，才可重新发起 `record query`；仅当需求完全是单表直接标量、分组或去重统计且符合上述直达/降级条件时，才可重新发起 `record stats` / `record group-stats`。认证/权限失败停止并修复，不跨入口规避；超时或状态未知不得降级。切换时必须说明原因、丢弃 psql 的未完成结果，且不合并两类结果；不得用这些接口拆分或模拟 JOIN、字段计算、CASE、聚合后派生、汇总排名、窗口计算或本地分析。
 
 ### 正反边界案例
 
@@ -41,7 +41,7 @@
 - 全程固定使用一个已验证可执行的 DWS 二进制或包装脚本，不得混用内置 shim、本地版或其他版本。依次执行 `psql -l`、每张目标表的 `psql -t`、使用真实 `Name` 的 `LIMIT 3` 最小查询；最小查询成功后才执行正式 SQL。
 - 按业务主题拆分 SQL；同一事实粒度、同一关联链的过滤、JOIN、聚合和派生指标应合并到一条 SQL。关键结论必须用独立 SQL 在服务端复核。
 - 出现 `pending-post-tool-use`、`host-side execution`、`PostToolUse hook did not activate` 或 `real result was not produced`，属于客户端或宿主执行失败：切换到正确的同一 DWS 入口后重试原 psql 命令。网络、认证或权限失败也必须先修复后重试；这些故障不得以其他查询接口绕过。
-- SQL 或 psql 能力失败时，先缩减为最小查询，再逐步加入 WHERE、JOIN、GROUP BY 和窗口计算；语法或函数不支持时先在服务端改写或拆成多条 SQL。仅当回看原始意图后完全符合单表原始记录，或单表直接统计时，才允许丢弃 psql 未完成结果并重新发起 `record query`，或 `record stats` / `record group-stats`；必须说明切换原因，禁止合并结果或本地补算。对 JOIN、字段间算术、CASE、聚合后派生、汇总结果 Top N 或排名、窗口计算，始终先修复或在服务端等价改写，禁止降级。已获用户明确许可的非分析完整逐行明细不依赖也不触发此 psql 门禁，按 `record query --all` 的规则执行；即使获准，也必须服务端过滤、只取必要字段、先取小样本；预计超过 5,000 条、20 个字段、20MB 或需要 `--all` 时，必须再次确认。
+- SQL 或 psql 能力失败时，先缩减为最小查询，再逐步加入 WHERE、JOIN、GROUP BY 和窗口计算；语法或函数不支持时先在服务端改写或拆成多条 SQL。仅在明确失败且非认证/权限拒绝、符合上述直达/降级条件，且回看原始意图后完全符合单表非分析记录或单表直接统计时，才允许丢弃 psql 未完成结果并重新发起 `record query`，或 `record stats` / `record group-stats`；必须说明切换原因，禁止合并结果或本地补算。对 JOIN、字段间算术、CASE、聚合后派生、汇总结果 Top N 或排名、窗口计算，始终先修复或在服务端等价改写，禁止降级。已获用户明确许可的非分析完整逐行明细不依赖也不触发此 psql 门禁，按 `record query --all` 的规则执行；即使获准，也必须服务端过滤、只取必要字段、先取小样本；预计超过 5,000 条、20 个字段、20MB 或需要 `--all` 时，必须再次确认。
 
 ## 命令模式
 
@@ -81,6 +81,8 @@ dws aitable psql -d <BASE_ID> \
 - 后续步骤确实需要另一种模型时，必须从原始用户意图重新发起对应查询，并明确说明切换原因和结果来源；不得合并两类结果后再做关联、聚合、类型推导或权限判断。需要 SQL 列和类型时先执行 `psql -t`；需要记录 ID、字段 ID、cells、status 或 cursor 时使用 `record query` / `field get`。
 
 ## 自然语言路由
+
+下表仅说明满足上述入口条件后的底层选路，不是自然语言分析的第一步；普通问数仍先 ask。表中泛称“要求 SQL”不等于要求执行已写 SQL/指定 psql 命令；后者可直达 psql，不因属于单表直接聚合或原始记录而改走 record。
 
 | 用户意图 | 执行方式 |
 |---|---|
@@ -131,7 +133,7 @@ dws aitable psql \
 1. 固定一个已验证可执行的 DWS 二进制或包装脚本；从用户提供且已确认是 AI 表格的 URL 提取 `baseId`，没有 URL 或 ID 时按现有 Base 搜索流程定位。
 2. 执行 `psql -d <baseId> -l`，获取真实表名与 `tableId`；SQL 的 `FROM`/`JOIN` 只能使用返回的 `Name`。
 3. 对 SQL 涉及的每张表执行 `psql -d <baseId> -t <tableId>`，默认仅查看与页面一致的基础字段；仅当用户显式要求查看全部扩展属性时增加 `--all-properties`。
-4. 先执行 `LIMIT 3` 的最小 PostgreSQL 只读查询；失败时按服务端分析强制规则分类并缩减 SQL。仅当从原始意图重新判定为单表原始记录或单表直接统计时，才可丢弃未完成的 psql 结果并重新发起对应原生接口；复杂分析禁止降级。
+4. 先执行 `LIMIT 3` 的最小 PostgreSQL 只读查询；失败时按服务端分析强制规则分类并缩减 SQL。仅在明确失败且非认证/权限拒绝、符合上述直达/降级条件，且从原始意图重新判定为单表非分析记录或单表直接统计时，才可丢弃未完成的 psql 结果并重新发起对应原生接口；复杂分析禁止降级。
 5. 最小查询成功后，根据用户自然语言生成正式 SQL；用户没有明确限制条数时必须添加 `LIMIT 200`，遇到重名或语义不明确先询问；同一事实粒度和关联链尽量合并为一条 SQL。
 6. 执行 `psql -d ... -c ...`，由 SQL 中的 `FROM` / `JOIN` 确定目标表；关键结果使用独立 SQL 在服务端复核，并将原始 psql 表格结果返回用户。
 7. 查询结果展示完成后，追加高级权限温馨提示，提醒用户开启高级权限后字段和数据均会受权限影响。

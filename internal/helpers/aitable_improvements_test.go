@@ -43,7 +43,11 @@ func TestCrossPlatformCoverageAitableImprovementLeavesRejectBadBatchBeforeDispat
 func TestCrossPlatformCoverageAitableImprovementTemplateDocumentationReachesCLI(t *testing.T) {
 	common := "// 公共说明\n"
 	line := "{\n// 原始注释\n\"LINE\":{\"chartType\":\"LINE\",\"url\":\"https://example.com/a//b\"}\n}"
-	for _, name := range []string{"with documentation", "old server", "malformed documentation", "malformed object", "malformed common", "malformed byType", "malformed type text", "incomplete documentation", "wrong data type", "missing template", "invalid template"} {
+	for _, name := range []string{
+		"with documentation", "old server", "malformed documentation", "malformed object", "malformed common",
+		"malformed byType", "malformed type text", "incomplete documentation", "wrong data type", "missing template", "invalid template",
+		"unsolicited contract", "unsolicited invalid contract", "requested contract", "requested invalid contract",
+	} {
 		t.Run(name, func(t *testing.T) {
 			body := map[string]any{"LINE": map[string]any{"chartType": "LINE"}}
 			var data any = body
@@ -72,6 +76,10 @@ func TestCrossPlatformCoverageAitableImprovementTemplateDocumentationReachesCLI(
 				delete(body, "LINE")
 			case "invalid template":
 				body["LINE"] = map[string]any{"chartType": "PIE"}
+			case "unsolicited contract", "requested contract":
+				body["contracts"] = map[string]any{"version": "1.0.0"}
+			case "unsolicited invalid contract", "requested invalid contract":
+				body["contracts"] = "bad contract"
 			}
 			receipt, err := json.Marshal(map[string]any{"status": "success", "data": data})
 			if err != nil {
@@ -89,9 +97,13 @@ func TestCrossPlatformCoverageAitableImprovementTemplateDocumentationReachesCLI(
 			root.SetContext(ctx)
 			root.SetOut(&stdout)
 			root.SetErr(&stderr)
-			root.SetArgs([]string{"chart", "templates", "--chart-types", chartTypes})
+			args := []string{"chart", "templates", "--chart-types", chartTypes}
+			if strings.HasPrefix(name, "requested") {
+				args = append(args, "--include-schema=true")
+			}
+			root.SetArgs(args)
 			cmd, err := corecmd.ExecuteCForTest(root)
-			wantErr := name == "wrong data type" || name == "missing template" || name == "invalid template"
+			wantErr := name == "wrong data type" || name == "missing template" || name == "invalid template" || name == "requested invalid contract"
 			if (err != nil) != wantErr || len(caller.calls) != 1 || caller.calls[0].toolName != "get_dashboard_widget_templates" {
 				t.Fatalf("err=%v calls=%#v", err, caller.calls)
 			}
@@ -119,6 +131,9 @@ func TestCrossPlatformCoverageAitableImprovementTemplateDocumentationReachesCLI(
 			result := envelope["data"].(map[string]any)
 			if envelope["ok"] != true || envelope["outcome"] != "success" || len(result["templates"].(map[string]any)) != wantTemplates {
 				t.Fatalf("unexpected result: %#v", envelope)
+			}
+			if _, exists := result["contracts"]; exists != (name == "requested contract") {
+				t.Fatalf("contract projection ignored the opt-in: %#v", result)
 			}
 			documentation, exists := result["documentation"]
 			if exists != (name == "with documentation") {

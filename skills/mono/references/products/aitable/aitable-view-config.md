@@ -3,6 +3,15 @@
 按属性局部读/写视图配置。每个属性独立子命令，typed flag 友好，agent 不必拼 JSON。
 向后兼容：`view update --config '{...}'` 一次多属性入口仍可用。
 
+## 看板分组
+
+数据表 `Kanban` 视图的分组通过公共 `group` 配置创建或更新，不直接写内部 `custom`，也不使用仪表盘 `KANBAN_VIEW` 图表替代。
+
+- 分组只支持一条规则，使用当前表的真实 `fieldId`，`direction=asc`；不支持多层分组、降序或空数组清除分组。
+- 分组字段必须支持看板（单选、多选或已有流程字段）。普通文本字段须保留原列，在任务授权范围内创建或复用类型及含义一致的单选辅助列，按原值建立选项并填充全部目标记录后再绑定；不能只建空字段，也不能直接改变原列类型。
+- 回读的有效 `group` 应与 `custom.groupBase.baseFieldId` 一致；只有通用 `group`、缺少实际分组依据的旧配置尚未生效。更新原视图修复，不重复创建替代视图。
+- 页面验收核对分组数量、各组卡片及总记录数；空值记录单独核对，不能在辅助列映射时丢失。汇总完成率按完成条数合计除以总条数合计计算。
+
 ## viewType × 支持矩阵
 
 | viewType | card | timebar | aggregate | filter / sort / group | visible-fields | field-widths | name |

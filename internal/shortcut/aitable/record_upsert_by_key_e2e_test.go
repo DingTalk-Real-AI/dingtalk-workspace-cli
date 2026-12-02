@@ -130,6 +130,16 @@ func TestCrossPlatformCoverageRecordUpsertByKeyUpdateE2E(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRecordUpsertByKeySkipsNullOnlyUpdateE2E(t *testing.T) {
+	caller := &upsertByKeyCaller{steps: []upsertByKeyStep{
+		{text: `{"records":[{"recordId":"r1","cells":{"fldKey":"TASK-1","fldText":"旧"}}]}`},
+	}}
+	out, err := runUpsertByKeyCLI(t, caller, "--cells", `{"fldText":null}`)
+	if err != nil || len(caller.calls) != 1 || !strings.Contains(out, `"action": "unchanged"`) {
+		t.Fatalf("null-only upsert = output:%q err:%v calls:%#v", out, err, caller.calls)
+	}
+}
+
 func TestCrossPlatformCoverageRecordUpsertByKeyLoadsTypesOnlyForSelectProjectionE2E(t *testing.T) {
 	caller := &upsertByKeyCaller{steps: []upsertByKeyStep{
 		{text: `{"records":[]}`},
@@ -945,6 +955,93 @@ func TestCrossPlatformCoverageRecordUpdateAutoChunksAndVerifiesE2E(t *testing.T)
 	secondBatch := caller.calls[6].args["records"].([]any)
 	if len(firstBatch) != 100 || len(secondBatch) != 1 {
 		t.Fatalf("batch sizes = %d/%d", len(firstBatch), len(secondBatch))
+	}
+}
+
+func TestCrossPlatformCoverageRecordShortcutsVerifyExplicitClearsE2E(t *testing.T) {
+	const patch = `{"fldIgnored":null,"fldText":"","fldTags":[]}`
+	const fields = `{"fields":[{"fieldId":"fldText","type":"text"},{"fieldId":"fldTags","type":"multiSelect"}]}`
+	for _, command := range []string{"+record-update", "+record-upsert", "+record-bulk-patch"} {
+		t.Run(command, func(t *testing.T) {
+			readback := `{"records":[{"recordId":"r1","cells":{"fldIgnored":"保留"}}]}`
+			if command == "+record-upsert" {
+				readback = `{"records":[{"recordId":"r1","cells":{"fldIgnored":"保留","fldText":null}}]}`
+			}
+			caller := &upsertByKeyCaller{steps: []upsertByKeyStep{
+				{text: `{"updatedRecords":[{"recordId":"r1"}]}`},
+				{text: readback},
+				{text: fields},
+			}}
+			var out string
+			var err error
+			writeIndex := 0
+			if command == "+record-bulk-patch" {
+				caller.steps = append([]upsertByKeyStep{{text: readback}}, caller.steps...)
+				writeIndex++
+				out, err = runAITableCompositeCLI(t, caller, command, "--base-id", "base", "--table-id", "table",
+					"--record-ids", "r1", "--patch", patch, "--yes")
+			} else {
+				records := []map[string]any{
+					{"recordId": "rSkip", "cells": map[string]any{"fldIgnored": nil}},
+					{"recordId": "r1", "cells": map[string]any{"fldIgnored": nil, "fldText": "", "fldTags": []any{}}},
+				}
+				out, err = runRecordBatchCLI(t, caller, command, records)
+			}
+			if err != nil || !strings.Contains(out, `"verifiedCount": 1`) || len(caller.calls) != writeIndex+3 {
+				t.Fatalf("clear = output:%q err:%v calls:%#v", out, err, caller.calls)
+			}
+			written := caller.calls[writeIndex].args["records"].([]any)
+			if len(written) != 1 || recordID(written[0].(map[string]any)) != "r1" {
+				t.Fatalf("written records = %#v", written)
+			}
+			cells := written[0].(map[string]any)["cells"].(map[string]any)
+			if len(cells) != 2 || cells["fldText"] != "" || !isEmptyJSONList(cells["fldTags"]) {
+				t.Fatalf("written cells = %#v", cells)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordUpdateSkipsNullOnlyBatchE2E(t *testing.T) {
+	caller := &upsertByKeyCaller{}
+	records := []map[string]any{{"recordId": "r1", "cells": map[string]any{"fldText": nil}}}
+	out, err := runRecordBatchCLI(t, caller, "+record-update", records)
+	if err != nil || len(caller.calls) != 0 || !strings.Contains(out, `"executed": false`) ||
+		!strings.Contains(out, `"verifiedCount": 0`) {
+		t.Fatalf("null-only update = output:%q err:%v calls:%#v", out, err, caller.calls)
+	}
+}
+
+func TestCrossPlatformCoverageRecordTextClearRequiresEmptyText(t *testing.T) {
+	expected := map[string]any{"fldText": ""}
+	for _, test := range []struct {
+		name      string
+		fieldType string
+		cells     map[string]any
+	}{
+		{name: "old text", fieldType: "text", cells: map[string]any{"fldText": "旧"}},
+		{name: "missing non-text", fieldType: "number", cells: map[string]any{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := map[string]any{"cells": test.cells}
+			if err := verifyRecordCells(record, expected, map[string]string{"fldText": test.fieldType}); err == nil {
+				t.Fatal("unexpected successful verification")
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordTextClearWithExplicitNullReadback(t *testing.T) {
+	caller := &upsertByKeyCaller{steps: []upsertByKeyStep{
+		{text: `{"recordIds":["r1"]}`},
+		{text: `{"records":[{"recordId":"r1","cells":{"fldText":null}}]}`},
+		{text: `{"fields":[{"fieldId":"fldText","type":"text"}]}`},
+	}}
+	out, err := runRecordBatchCLI(t, caller, "+record-update", []map[string]any{
+		{"recordId": "r1", "cells": map[string]any{"fldText": ""}},
+	})
+	if err != nil || !strings.Contains(out, `"status": "verified"`) || len(caller.calls) != 3 {
+		t.Fatalf("text clear verification: output=%s err=%v calls=%v", out, err, caller.calls)
 	}
 }
 

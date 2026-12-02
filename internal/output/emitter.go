@@ -150,7 +150,7 @@ func emitResult(cmd *cobra.Command, result CommandResult) (int, bool, error) {
 	}
 	var buf bytes.Buffer
 	var renderErr error
-	if presentation != nil && presentation.renderTable != nil && env.Outcome == OutcomeSuccess && format == FormatTable && strings.TrimSpace(fields) == "" && strings.TrimSpace(jq) == "" {
+	if presentation != nil && presentation.renderTable != nil && (env.Outcome == OutcomeSuccess || env.Outcome == OutcomePending) && format == FormatTable && strings.TrimSpace(fields) == "" && strings.TrimSpace(jq) == "" {
 		renderErr = presentation.renderTable(&buf, env.Data)
 	} else {
 		renderErr = renderEnvelope(&buf, stderr, env, format, fields, jq)

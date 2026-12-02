@@ -24,6 +24,14 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 )
 
+// Individual Cobra executions close their audit sink at command completion.
+// This test process owns one writer across all executions; keep it open until
+// TestMain cleanup so later tests do not append through a closed lock handle.
+// Tests of shutdown semantics still inject their own closeable sinks.
+type processOwnedTestAuditSink struct{ audit.Sink }
+
+func (processOwnedTestAuditSink) Close() error { return nil }
+
 // TestMain isolates the on-disk keychain storage to a process-wide
 // temporary directory for the entire internal/app test binary.
 //
@@ -87,7 +95,8 @@ func TestMain(m *testing.M) {
 	// Keep the process-wide audit sink outside per-test TempDir trees. Cobra
 	// skips PersistentPostRunE on expected command errors, and Windows cannot
 	// remove a TempDir while the audit lock is still open.
-	setupAuditSink()
+	processAudit := setupAuditSink()
+	sharedAuditSink = processOwnedTestAuditSink{processAudit}
 	runtimeContextResolve = func() runtimecontext.Result { return runtimecontext.Result{} }
 	openBrowserFunc = func(string) error { return nil }
 	// App tests may run in filtered CI processes. Install the same lazy Schema
@@ -97,6 +106,12 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	StopAllStdioClients()
 	CloseAuditSink()
+	if err := processAudit.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "internal/app audit cleanup: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
 	CloseFileLogger()
 	if err := keychain.RemoveAuthTokenEntries(keychain.Service); err != nil {
 		fmt.Fprintf(os.Stderr, "internal/app keychain cleanup: %v\n", err)

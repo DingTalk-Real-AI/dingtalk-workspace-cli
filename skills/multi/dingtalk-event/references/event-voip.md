@@ -53,11 +53,10 @@ dws event consume user_voip_call_receive_invite \
   "subscribe_id": "...",
   "biz_id": "VOIP_<roomId>_<calleeUid>",
   "corp_id": "ding...",
-  "org_id": 0,
-  "target_uid": 0,
   "call_id": "...",
   "caller_uid": "0147333457361236773",
   "caller_corp_id": "ding...",
+  "caller_open_dingtalk_id": "D...",
   "callee_uid": "digital-3559506650",
   "callee_corp_id": "ding...",
   "call_type": "conference",
@@ -70,8 +69,8 @@ dws event consume user_voip_call_receive_invite \
 ```
 
 - `event_id` 是 transport 事件 ID；`biz_id` 是业务事件唯一 ID，同一事件重试时保持不变，业务去重优先使用 `biz_id`。
-- `target_uid` 是订阅并接收邀请的用户；正常情况下与 `callee_uid` 指向同一被叫用户。
 - `caller_uid` 读取服务端 `body.callerUserId`；滚动发布期间仍兼容旧的 `body.callerUid`。它与 `callee_uid` 均以字符串输出，必须保留前导 `0`、连字符等原始内容，不要转换为数字。
+- `caller_open_dingtalk_id` 来自 `body.callerOpenDingTalkId`，是主叫在订阅者视角的 openDingTalkId（`D` 前缀）；服务端未提供时不输出该字段。
 - `sdk_app_id` 与 `sdk_expire_time` 来自非敏感的 `body.sdkAuth`；`sdk_expire_time` 是 Unix 秒。
 - 完整 `sdkToken` 来自 `body.sdkAuth.sdkToken`；滚动发布期间兼容旧消息属性 `X-Mozi-Agent-Sdk-Token`，新 body 字段优先。默认输出会删除 body 与 header 中的 token，`--flatten` 也不输出 `sdk_token`；只有显式 `--include-voip-sdk-token` 才会提供它。数字员工使用 `sdk_app_id + sdk_token` 登录 MeetingSDK，并应在 `sdk_expire_time` 前完成使用。
 - `--flatten` 默认不输出敏感入会码 `room_code`，避免终端记录、`tee` 文件或 Agent 上下文意外泄露。

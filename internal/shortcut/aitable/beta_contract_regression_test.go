@@ -37,7 +37,7 @@ func TestCrossPlatformCoverageAitableAppIdempotencyDeclarations(t *testing.T) {
 		if command.Safety.Idempotency != want[command.Command] {
 			t.Fatalf("%s: %#v", command.Command, command.Safety)
 		}
-		if (command.Command == "+app-get" || command.Command == "+app-page-list") && (command.Safety.Effect != "write" || command.Safety.Confirmation != "user_required") {
+		if (command.Command == "+app-get" || command.Command == "+app-page-list") && (command.Safety.Effect != "write" || command.Safety.Risk != "low" || command.Safety.Confirmation != "not_required" || command.Risk != shortcut.RiskWrite) {
 			t.Fatalf("conditional write guard lost: %#v", command.Safety)
 		}
 		delete(want, command.Command)

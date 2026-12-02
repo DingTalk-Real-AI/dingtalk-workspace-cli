@@ -17,7 +17,9 @@ Flags:
       --table-id string       Table ID (必填)
 ```
 
-只需传入需修改的字段，未传入的保持原值。每条记录必须含 recordId 和 cells。
+只需传入需修改的字段。更新时省略字段或传 `null` 都保留原值。普通文本用 `""` 清空，附件用 `[]` 清空。每条记录必须含 recordId 和 cells。
+
+`+record-update` 对只含 `null`、没有实际字段变更的输入不发起写入，返回 `status=success`、`executed=false` 和 `verification.status=skipped`；这表示无需修改，不表示字段已清空。
 
 
 ## cells key：优先使用 fieldId，也支持唯一字段名
@@ -66,7 +68,7 @@ dws aitable record query --base-id <BASE_ID> --table-id <TABLE_ID> \
 
 节点附件默认保存链接；显式文件模式传 `[{"url":"https://alidocs.dingtalk.com/i/nodes/节点ID","isLink":false}]`，保留 JSON 布尔 `false`，不要省略、改为链接模式或编造文件元数据。源权限与下载/转存由服务端校验，失败保留原错误，不自动回退链接；写后独立回读。
 
-附件清空优先使用 `[]`。同一批 `update_records` 不能同时包含附件清空（值为 `[]` 或 `null`）与附件新增/替换。有这两类变更时必须拆成两次 `record update` 调用，每次分别回读；DWS 不会根据 cell 形状猜测字段类型并自动拆批。
+同一批 `update_records` 不能同时包含附件清空（值为 `[]`）与附件新增/替换。有这两类变更时必须拆成两次 `record update` 调用，每次分别回读；DWS 不会根据 cell 形状猜测字段类型并自动拆批。
 
 ## 已提交更新的只读恢复
 

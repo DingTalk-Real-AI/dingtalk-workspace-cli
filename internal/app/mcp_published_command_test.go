@@ -929,3 +929,85 @@ func TestCrossPlatformCoverageMCPPublishedClientConfigCreatesDefaultTransport(t 
 		t.Fatalf("token = %q, want explicit-token", token)
 	}
 }
+
+func TestCrossPlatformCoverageAitableAskPublishedResult(t *testing.T) {
+	root := NewRootCommand()
+	cmd, _, err := root.Find([]string{"aitable", "ask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptions := []string{cmd.Long}
+	full := executeShortcutSchemaQuery(t, "--cli-path", "aitable ask")
+	compact := executeShortcutSchemaQuery(t, "--cli-path", "aitable ask", "--compact")
+	result, ok := full["result"].(map[string]any)
+	if !ok || !schemaContractJSONEqual(result, compact["result"]) || !schemaContractJSONEqual(result["outcomes"], []string{"success", "pending", "failure"}) {
+		t.Fatalf("missing or divergent ask Result: full=%v compact=%v", full["result"], compact["result"])
+	}
+	for _, schema := range []map[string]any{full, compact} {
+		dataSchema := schema["result"].(map[string]any)["data_schema"].(map[string]any)
+		business := dataSchema["oneOf"].([]any)[0].(map[string]any)
+		claims := business["properties"].(map[string]any)["claims"].(map[string]any)
+		descriptions = append(descriptions, schema["description"].(string), schema["agent_summary"].(string),
+			business["description"].(string), claims["description"].(string))
+		params := schema["parameters"].(map[string]any)
+		for _, name := range []string{"question", "ask-id"} {
+			if params[name].(map[string]any)["required"] != false {
+				t.Fatalf("%s must be optional individually: %v", name, params[name])
+			}
+		}
+		constraints := schema["constraints"].(map[string]any)
+		if !schemaContractJSONEqual(constraints["require_one_of"], [][]string{{"ask-id", "question"}}) {
+			t.Fatalf("missing ask input choice: %v", constraints)
+		}
+		if !schemaContractJSONEqual(constraints["mutually_exclusive"], [][]string{{"ask-id", "question"}, {"ask-id", "table-id"}}) {
+			t.Fatalf("missing ask mutual exclusions: %v", constraints)
+		}
+	}
+	for _, description := range descriptions {
+		for _, required := range []string{"附加语义核对失败时可能保留已有结论", "不能声称所有结论均已通过语义核验"} {
+			if !strings.Contains(description, required) {
+				t.Errorf("ask description missing verification boundary %q: %s", required, description)
+			}
+		}
+		for _, forbidden := range []string{"逐句核对过的结论", "已核对的结论", "返回服务端核对过的结论"} {
+			if strings.Contains(description, forbidden) {
+				t.Errorf("ask description overclaims verification: %s", description)
+			}
+		}
+	}
+}
+
+func TestCrossPlatformCoverageHelperCallerAlignsWithCallDeadline(t *testing.T) {
+	base := transport.NewClient(nil)
+	runner := &runtimeRunner{transport: base}
+	caller := newRecordingToolCaller(newToolCallerAdapter(runner, &GlobalFlags{}))
+	aligner, ok := caller.(helpers.CallDeadlineAligner)
+	if !ok {
+		t.Fatal("helper caller does not implement CallDeadlineAligner")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	recording, ok := aligner.WithCallDeadline(ctx).(recordingToolCaller)
+	if !ok {
+		t.Fatal("recording wrapper was not preserved")
+	}
+	adapter := recording.inner.(*toolCallerAdapter)
+	if _, ok := any(adapter).(helpers.CallDeadlineAligner); !ok {
+		t.Fatal("adapter does not implement CallDeadlineAligner")
+	}
+	got := adapter.runner.(*runtimeRunner).transport.HTTPClient
+	header := got.Transport.(*http.Transport).ResponseHeaderTimeout
+	if header <= 44*time.Second || header != got.Timeout {
+		t.Fatalf("response-header timeout=%s http timeout=%s", header, got.Timeout)
+	}
+	if base.HTTPClient.Transport.(*http.Transport).ResponseHeaderTimeout != 20*time.Second {
+		t.Fatal("shared transport default was mutated")
+	}
+
+	// The bare adapter aligns the same way when it is not wrapped for usage recording.
+	bare := newToolCallerAdapter(runner, &GlobalFlags{}).(helpers.CallDeadlineAligner).WithCallDeadline(ctx)
+	bareClient := bare.(*toolCallerAdapter).runner.(*runtimeRunner).transport.HTTPClient
+	if bareClient.Transport.(*http.Transport).ResponseHeaderTimeout <= 44*time.Second {
+		t.Fatalf("bare adapter response-header timeout=%s", bareClient.Transport.(*http.Transport).ResponseHeaderTimeout)
+	}
+}

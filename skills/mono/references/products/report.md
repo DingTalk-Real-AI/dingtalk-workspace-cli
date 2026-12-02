@@ -25,6 +25,9 @@
 - `dws report entry get --report-id <reportId>` = 读取单份日报正文 + 钉钉跳转链接。
 - `dws report entry stats --report-id <reportId>` = 读取单份日报的已读统计。
 - `dws report entry submit --template-id ... --contents-file ... --to-user-ids ...` = 按模版提交一份新日报（--to-user-ids 必填：无接收人的日志对任何人都不可见）。
+- `dws report entry submit ... --scheduled-send-time "<ISO>"` = 创建定时日志（到点自动发送；过远时间会被服务端静默拒绝，此时命令以结构化错误失败而非成功）。
+- `dws report scheduled list` = 列出我**未发送**的定时日志。
+- `dws report scheduled cancel --report-id <reportId>` = 取消一条未发送的定时日志。
 - `dws report template list` = 列出可用日报模版。
 - `dws report template get --name "<模版名>"` = 读取单个模版的字段定义（contents 拼装来源）。
 
@@ -37,6 +40,9 @@
 | 查某条日志统计 / 已读统计 | `dws report entry stats --report-id <reportId> --format json` | 如果用户没给 `reportId`，先用 `outbox list` 或 `inbox list` 找候选 |
 | 查日志模版 / 有哪些周报模板 | `dws report template list --format json` | 需要字段定义时继续 `dws report template get --name "<模版名>" --format json` |
 | 提交 / 填写 / 创建钉钉日志 | `dws report template list --format json` | 再 `template get` 取字段定义，最后 `entry submit`；禁止直接编 contents |
+| 创建定时日志 / 明天九点自动发日报 | `dws report entry submit --template-id <id> --contents-file ./report.json --to-user-ids <userId> --scheduled-send-time "2026-10-21T09:00:00+08:00" --format json` | 过远时间会被服务端静默拒绝（返回空响应且不创建），此时命令以结构化错误失败而非成功；成功响应携带稳定 reportId，需要查看待发送列表用 `dws report scheduled list --format json` |
+| 查我待发送的定时日志 | `dws report scheduled list --cursor 0 --size 20 --format json` | 需要取消时取 `reportId` 执行 `dws report scheduled cancel --report-id <reportId> --format json` |
+| 取消定时日志 | `dws report scheduled cancel --report-id <reportId> --format json` | `reportId` 必须来自 `scheduled list`；`cancelResult=ALREADY_SENT` 表示该日志已不在待发送状态，本次无变更 |
 
 效率约束：
 
@@ -142,6 +148,8 @@ CLI 列表命令只返回 JSON-first 数据，不把 Markdown 表作为裸文本
 
 推荐：Agent 在多轮场景中应在内存里持久化第 1/2 步的结果，避免每轮重新跑。
 
+定时发送变体：第 3 步追加 `--scheduled-send-time "<ISO-8601 带时区>"`（如 `2026-10-21T09:00:00+08:00`）即创建定时日志，到点由服务端自动发送，其余链路步骤不变。**过远的计划时间会被服务端静默拒绝**——服务端返回空响应且不创建记录，此时命令以结构化错误失败（reason=empty_tool_response，不会以退出码 0 冒充成功），应先用 `dws report scheduled list --format json` 核对待发送列表，确认未创建后再换更近的计划时间重新提交；成功响应携带稳定 `reportId` 即已创建的可验证回执，需要复核时用 `dws report scheduled list --format json`。定时日志内容不支持修改，只能取消后重新提交。
+
 ## 命令总览
 
 ### 获取日志模版列表
@@ -178,6 +186,10 @@ Example:
   dws report entry submit --template-id <templateId> \
     --contents '[{"key":"今日完成","sort":"0","content":"完成了需求评审","contentType":"markdown","type":"1"}]' \
     --to-user-ids <userId1> --format json
+
+  # 定时发送（到点自动发送；过远时间被服务端静默拒绝时命令以结构化错误失败）
+  dws report entry submit --template-id <templateId> --contents-file ./report.json \
+    --to-user-ids <userId1> --scheduled-send-time "2026-10-21T09:00:00+08:00" --format json
 Flags:
       --template-id string    日志模版 ID (必填)，从 template list 返回中取
       --contents string       日志内容 JSON 数组 (必填，或用 --contents-file)；传 `-` 表示从 stdin 读取
@@ -185,6 +197,7 @@ Flags:
       --dd-from string        创建来源标识 (默认 dws)
       --to-chat               是否发送到日志接收人单聊 (默认 false，传本 flag 则为 true)
       --to-user-ids string    接收人 userId，逗号分隔 (必填)；无接收人的日志提交后对任何人都不可见
+      --scheduled-send-time string  定时发送时间 ISO-8601 带时区（如 2026-10-21T09:00:00+08:00）(可选)；传入后创建定时日志，到点自动发送；过远的时间会被服务端静默拒绝（返回空响应且不创建），此时命令以结构化错误失败，可用 dws report scheduled list 核对待发送列表
 ```
 
 
@@ -201,6 +214,31 @@ Flags:
 **字段名对齐**：`template get` 返回 `result.report_template_fields[].{field_name, field_sort, field_type}`（snake_case），拼 `--contents` 时 **逐一映射**：`field_name → key`、`field_sort → sort`、`field_type → type`，再填 `content` 与 `contentType`。**不要自己编 key 名**，必须从 get 返回值取，否则服务端会返回不可定位的 `PARAM_ERROR`。
 
 **长内容传参优先级**：`--contents-file <path>` > `--contents -` (stdin) > `--contents '<json>'`。任何含中文换行 / Markdown / 引号的场景都应走 `--contents-file` 避免 shell 引号转义。
+
+### 定时日志：列出我未发送的定时日志
+```
+Usage:
+  dws report scheduled list [flags]
+Example:
+  dws report scheduled list --cursor 0 --size 20
+Flags:
+      --cursor int   分页游标，首次传 0 (默认 0)
+      --size int     每页条数，最大 20 (默认 20)
+```
+
+返回 `reports[]`：`reportId` / `title` / `templateId` / `templateName` / `scheduledSendTime`（毫秒时间戳整数，展示时转本地可读时间）。只包含**尚未发送**的定时日志；已发出的日志走 `outbox list`。取消某条时把 `reportId` 传给 `scheduled cancel`。
+
+### 取消一条未发送的定时日志
+```
+Usage:
+  dws report scheduled cancel [flags]
+Example:
+  dws report scheduled cancel --report-id <reportId>
+Flags:
+      --report-id string   要取消的定时日志 reportId (必填)；从 scheduled list 获取
+```
+
+`cancelResult=CANCELLED` 表示本次已取消；`ALREADY_SENT` 表示该日志已不在待发送状态（已发出或已被取消过），是合法终态而非错误。定时日志内容不支持修改，只能取消后重新提交。写操作需用户确认。
 
 ### 读取单份日报正文（含字段明细 + 跳转链接）
 ```
@@ -304,6 +342,7 @@ Flags:
 用户说"写日报/提交周报/发日志/填日志" → 先 `template list` / `template get` 取 `templateId` 与各控件 `key`/`sort`/类型，拼 `--contents` JSON，再 `entry submit`
 用户说"日志统计/已读统计" → `entry stats`
 用户说"有什么日志模版" → `template list` 或 `template get`
+用户说"定时日志 / 明天九点自动发日报 / 待发送的日志 / 取消定时" → `entry submit --scheduled-send-time` 创建、`scheduled list` 查询、`scheduled cancel` 取消
 用户说"我发过的日志/我创建的日志" → `outbox list`
 用户说"别人发给我的日志/我收到的日志" → `inbox list`
 
@@ -326,6 +365,12 @@ dws report entry submit --template-id <templateId> --contents-file ./report.json
 # 2c. 仅当 submit 返回中缺少 dingtalkOpenUrl 时，手动补取 dingtalk:// 跳转链接
 dws report entry get --report-id <submit 返回的 reportId> --format json
 # → 取 result.url，final reply: [在钉钉中查看日志](result.url)
+
+# 2d. 创建定时日志（到点自动发送）；过远时间被服务端静默拒绝时命令以结构化错误失败
+dws report entry submit --template-id <templateId> --contents-file ./report.json --to-user-ids <userId1> \
+  --scheduled-send-time "2026-10-21T09:00:00+08:00" --format json
+dws report scheduled list --cursor 0 --size 20 --format json
+# 取消定时日志：dws report scheduled cancel --report-id <reportId> --format json
 
 # 3. 查看收到的日报列表 — 提取 reportId
 dws report inbox list --start "2026-03-10T00:00:00+08:00" --end "2026-03-10T23:59:59+08:00" \
@@ -350,6 +395,7 @@ dws report outbox list --cursor 0 --size 20 --format json
 | `template get` | `result.report_template_fields[].field_name` / `field_sort` / `field_type` | 拼 `entry submit` 的 --contents JSON（按下表映射）|
 | `entry submit` | `reportId`、`dingtalkOpenMarkdownLink`、`dingtalkOpenUrl`（CLI 自动反查详情后追加）| final reply 优先直接使用 `dingtalkOpenMarkdownLink`；需要结构化展示时用 `dingtalkOpenLink.title` + `dingtalkOpenLink.url` |
 | `inbox list` / `outbox list` | `reportId` | `entry get` / `entry stats` 的 --report-id |
+| `scheduled list` | `reports[].reportId`、`reports[].scheduledSendTime`（毫秒时间戳）| `scheduled cancel` 的 --report-id；展示计划发送时间时把毫秒时间戳转本地可读时间 |
 | `entry get` | `result.url`（`dingtalk://...`）| `entry submit` 未返回 `dingtalkOpenUrl` 或查看已有日志时，final reply 中以 markdown link 形式给用户：`[在钉钉中查看日志](result.url)` |
 
 **`template get` → `entry submit --contents` 字段映射**（必须严格对齐，不要自己改写字段名）：
@@ -370,6 +416,7 @@ dws report outbox list --cursor 0 --size 20 --format json
 - `inbox list` / `outbox list` 默认用于筛选目标日志，不保证返回完整正文；读取正文请继续调用 `entry get`
 - `outbox list` 不传时间窗口默认最近 20 天（服务端单次查询跨度上限 20 天，超过会被拒绝），CLI 会在 stderr 输出 informational 提示；查更早数据需多次滚动调用，每次跨度 ≤ 20 天
 - `entry submit` 的 contents JSON 大小限制为 **10MB**，**不支持分批次提交**。超出限制时需精简内容或将内容拆分为多个独立日志分别提交
+- 定时日志通过 `entry submit --scheduled-send-time` 创建；过远的计划时间会被服务端静默拒绝（返回空响应且不创建），此时命令以结构化错误失败而非成功，成功响应携带稳定 reportId。定时日志内容不支持修改，只能 `scheduled cancel` 后重新提交；`scheduled cancel` 的 `cancelResult=ALREADY_SENT` 表示该日志已不在待发送状态，是合法终态而非错误
 
 ## 常见错误诊断（CLI Code → 真实含义 → 建议动作）
 
@@ -382,7 +429,7 @@ dws report outbox list --cursor 0 --size 20 --format json
 | `INPUT_INVALID_PATH` | 3 | `--contents-file` 路径越出当前工作目录（如 `/tmp`、`os.tmpdir()`、`../` 或指向目录外的符号链接）| **不要**用 `/tmp` / `os.tmpdir()` / `../`；把 contents JSON 写到当前工作目录之下再传 |
 | `INPUT_MISSING_PARAM` | 3 | `--template-id` / `--contents` 必填缺失 | 显式传值；从 `template list` 取合法 templateId |
 | `INPUT_TOO_LARGE` | 3 | contents JSON 超过 10MB 限制 | **不支持分批次提交**。需精简内容或拆分为多个独立日志分别提交 |
-| `MCP_TOOL_ERROR` / `[UNCLASSIFIED] business error` | 1 | 服务端业务错，`success=false`、`code=1`。覆盖：submit 时 templateId 错 / 字段名错 / 字段值错 / contents 空（`server_error_code: PARAM_ERROR`）；`entry get` / `entry stats` 传了不存在的 reportId（`server_error_code: BUSINESS_ERROR`，technical_detail 含 `report not exist`）；`template get` 传了不存在的模版名（`server_error_code: PARAM_ERROR`）| 查看 `server_error_code` / `technical_detail`；reportId / 模版名找不到时先用 `inbox list` / `outbox list` / `template list` 重新取合法值，不要猜；submit 类错误按链路重走 `template list → template get → entry submit`，连续 ≥ 2 次仍失败必须停止重试，降级 final_reply |
+| `MCP_TOOL_ERROR` / `[UNCLASSIFIED] business error` | 1 | 服务端业务错，`success=false`、`code=1`。覆盖：submit 时 templateId 错 / 字段名错 / 字段值错 / contents 空（`server_error_code: PARAM_ERROR`）；`entry get` / `entry stats` 传了不存在的 reportId（`server_error_code: BUSINESS_ERROR`，technical_detail 含 `report not exist`）；`scheduled cancel` 传了不存在或已处理的 reportId（errorMsg 含 `日志不存在`）；`template get` 传了不存在的模版名（`server_error_code: PARAM_ERROR`）| 查看 `server_error_code` / `technical_detail`；reportId / 模版名找不到时先用 `inbox list` / `outbox list` / `scheduled list` / `template list` 重新取合法值，不要猜；submit 类错误按链路重走 `template list → template get → entry submit`，连续 ≥ 2 次仍失败必须停止重试，降级 final_reply |
 
 ## 何时停止重试
 

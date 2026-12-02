@@ -5373,6 +5373,7 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 		Short: "创建视图",
 		Long: `在指定数据表（Table）下创建一个新视图（View）。
 当前稳定支持的 viewType：Grid、FormDesigner、Gantt、Calendar、Kanban、Gallery。
+按状态等字段分列、以记录卡片管理和流转的看板使用 --view-type Kanban；指标趋势分析使用 dashboard create，已有仪表盘或 App 页面内的看板组件使用 chart create 或 app widget create。
 若未传 --name，则会按视图类型自动生成不重名名称。
 首列字段是每条数据的索引，不支持删除、移动或隐藏。`,
 		Example: `  dws aitable view create --base-id BASE_ID --table-id TABLE_ID --view-type Grid
@@ -5433,14 +5434,17 @@ fieldId 必须是 primaryDoc 类型的字段。`,
 				CLIPath:        "aitable view create",
 				PrimaryCLIPath: "aitable view create",
 			},
-			Description: "创建视图（Grid/Kanban/Gantt/Calendar/Gallery/FormDesigner）。 返回携带目标标识的对象访问链接；实际定位由 Web 页面处理。",
+			Description: viewCreateCmd.Long,
 			Result:      aitableNavigationResultSpec(false),
 			Interface:   aitableMCPInterface("create_view"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "创建视图（Grid/Kanban/Gantt/Calendar/Gallery/FormDesigner）。",
-				UseWhen:      []string{"需要新建某种类型的视图时；创建表单也可用 form create"},
-				AvoidWhen:    []string{"更新视图配置用对应 view update-*；删除用 view delete"},
-				Examples:     []string{"dws aitable view create --base-id <BASE_ID> --table-id <TABLE_ID> --view-type Grid --name \"默认表格\""},
+				AgentSummary: "创建数据表视图；按列管理记录卡片的看板使用 Kanban。",
+				UseWhen:      []string{"需要新建 Grid/Kanban/Gantt/Calendar/Gallery/FormDesigner 视图；按状态等字段分列管理记录卡片时选 Kanban；创建表单也可用 form create"},
+				AvoidWhen:    []string{"指标趋势分析的仪表盘用 dashboard create；已有仪表盘或 App 页面内的 KANBAN_VIEW 组件用 chart create 或 app widget create", "更新视图配置用对应 view update-*；删除用 view delete"},
+				Examples: []string{
+					"dws aitable view create --base-id <BASE_ID> --table-id <TABLE_ID> --view-type Grid --name \"默认表格\"",
+					"dws aitable view create --base-id <BASE_ID> --table-id <TABLE_ID> --view-type Kanban --name \"项目状态看板\"",
+				},
 			},
 			Parameters: []contract.ParamDecl{
 				{Name: "desc", Property: "viewDescription"},
@@ -7914,10 +7918,11 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 		Use:   "create",
 		Short: "创建仪表盘",
 		Long: `在指定 Base 下创建 dashboard。
+适用于汇总指标、趋势和多张分析图。按状态等字段分列管理记录卡片的看板视图使用 view create --view-type Kanban；已有仪表盘或 App 页面内加组件使用 chart create 或 app widget create，不另建仪表盘。
 调用前建议先调用 dashboard config-example 了解 --config 入参结构和要求。
 返回新创建的 dashboard 详情。`,
-		Example: `  dws aitable dashboard create --base-id BASE_ID --name "销售看板"
-  dws aitable dashboard create --base-id BASE_ID --config '{"name":"销售看板",...}'
+		Example: `  dws aitable dashboard create --base-id BASE_ID --name "销售分析仪表盘"
+  dws aitable dashboard create --base-id BASE_ID --config '{"name":"销售分析仪表盘",...}'
   # 先获取配置示例: dws aitable dashboard config-example`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var cfg map[string]any
@@ -7959,14 +7964,14 @@ valid=false 仍表示 DSL 校验或发布未通过，必须读取 issues 修正�
 				CLIPath:        "aitable dashboard create",
 				PrimaryCLIPath: "aitable dashboard create",
 			},
-			Description: "创建仪表盘。",
+			Description: dashboardCreateCmd.Long,
 			Result:      AitableObjectNavigationResultSpec(),
 			Interface:   aitableMCPInterface("create_dashboard"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "创建仪表盘。",
-				UseWhen:      []string{"需要新建仪表盘时"},
-				AvoidWhen:    []string{"配置模板先看 config-example；删仪表盘用 delete"},
-				Examples:     []string{"dws aitable dashboard create --base-id <BASE_ID> --name \"运营看板\""},
+				AgentSummary: "创建汇总指标、趋势和多张分析图的仪表盘。",
+				UseWhen:      []string{"明确需要新建仪表盘/Dashboard 汇总指标和展示趋势；名称可以含“看板”，按目标类型和用途选择"},
+				AvoidWhen:    []string{"按状态等字段分列管理记录卡片的看板视图用 view create --view-type Kanban；已有仪表盘或 App 页面内加组件用 chart create 或 app widget create", "配置模板先看 config-example；删仪表盘用 delete"},
+				Examples:     []string{"dws aitable dashboard create --base-id <BASE_ID> --name \"运营分析仪表盘\""},
 			},
 			// Agent prefers --name; runtime still accepts --config alone.
 			Parameters: []contract.ParamDecl{
@@ -8339,6 +8344,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 		Short: "创建图表",
 		Long: `在指定 dashboard 下创建 chart。
 调用前建议先调用 chart widgets-example 了解 --config 入参结构和要求。
+可选 --component-contract-version 仅使用当前服务返回的真实版本；DWS 会先读取所选类型契约确认支持，再提交顶层版本参数。省略保持旧行为，显式绑定失败不自动降级。
 --layout 为必填参数，指定图表在 dashboard 中的位置和大小。写布局前必须先读取目标 Dashboard 的 meta.schemaVersion 和 schemaVersionTypeVerified。
 
 布局说明：
@@ -8377,17 +8383,20 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			}
 			isAppMode, _ := cmd.Flags().GetBool("is-app-mode")
 			dashboardID := mustGetFlag(cmd, "dashboard-id")
-			if err := validateAitableChartLayout(cmd.Context(), baseID, dashboardID, layout, isAppMode); err != nil {
-				return err
-			}
 			params := map[string]any{
 				"baseId":      baseID,
 				"dashboardId": dashboardID,
 				"config":      config,
 				"layout":      layout,
 			}
+			if err := prepareAitableComponentContract(cmd, params); err != nil {
+				return err
+			}
+			if err := validateAitableChartLayout(cmd.Context(), baseID, dashboardID, layout, isAppMode); err != nil {
+				return err
+			}
 			params["isAppMode"] = isAppMode
-			return callMCPToolContext(cmd.Context(), "create_chart", params)
+			return callAitableChartWriteWithContract(cmd.Context(), "create_chart", params)
 		},
 	}
 	DeclareLeafMetadata(chartCreateCmd, LeafSpec{
@@ -8401,8 +8410,9 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				PrimaryCLIPath: "aitable chart create",
 			},
 			Description: "创建图表。",
+			Parameters:  []contract.ParamDecl{{Name: "component-contract-version", Property: "componentContractVersion", InterfaceType: "string"}},
 			Interface: aitableCompositeInterface(
-				"Reviewed read-before-write flow: get_dashboard verifies the target and root grid protocol before create_chart."),
+				"Reviewed read-before-write flow: an explicit component version first checks get_dashboard_widget_templates; get_dashboard verifies the target and root grid before create_chart."),
 			Selection: contract.SelectionSpec{
 				AgentSummary: "创建图表。",
 				UseWhen:      []string{"在仪表盘下新建图表时；先参考 widgets-example"},
@@ -8419,6 +8429,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 --config 为必填参数，按完整替换语义处理：先用 chart get 取完整 config，把目标变更应用到完整副本后提交。
 空对象 {} 会被拒绝；除当前 Widget Schema 明确免除外，必须保留 name、大写 chartType 和真实 sheet。
 --layout 可选；只更新 config 时必须完全省略 layout，由服务端保留旧位置。传 layout 时 DWS 会先读取 Dashboard 并按与 create 相同的规则强制校验；已确认应用模式时传 --is-app-mode=true。
+可选 --component-contract-version 先只读确认所选类型和版本支持，再提交顶层版本参数；省略保持旧行为，显式绑定失败不自动降级。
 缺少配置结构时每个任务只读一次 +chart-widgets-example，不使用历史字段名、小写类型或其他旧结构。`,
 		Example: `  dws aitable chart update --base-id BASE_ID --dashboard-id DASHBOARD_ID --chart-id CHART_ID \
     --config "$CONFIG_JSON"
@@ -8447,6 +8458,9 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				"chartId":     mustGetFlag(cmd, "chart-id"),
 				"config":      config,
 			}
+			if err := prepareAitableComponentContract(cmd, toolArgs); err != nil {
+				return err
+			}
 			if v, _ := cmd.Flags().GetString("layout"); v != "" {
 				layout, err := parseAitableJSONObjectFlag("layout", v, true)
 				if err != nil {
@@ -8463,7 +8477,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 				toolArgs["layout"] = layout
 				toolArgs["isAppMode"] = isAppMode
 			}
-			return callAitableToolContext(cmd.Context(), "update_chart", toolArgs)
+			return callAitableChartWriteWithContract(cmd.Context(), "update_chart", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chartUpdateCmd, LeafSpec{
@@ -8478,7 +8492,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			},
 			Description: "更新图表。",
 			Interface: aitableCompositeInterface(
-				"Reviewed conditional read-before-write flow: layout updates call get_dashboard before update_chart; config-only updates call update_chart directly."),
+				"Reviewed conditional read-before-write flow: explicit component versions check get_dashboard_widget_templates; layout updates also check get_dashboard; legacy config-only updates call update_chart directly."),
 			Selection: contract.SelectionSpec{
 				AgentSummary: "更新图表。",
 				UseWhen:      []string{"调整已有图表 widgets/配置时"},
@@ -8490,6 +8504,7 @@ layout 数组里每项含图表的新位置（row/col/width/height）。`,
 			},
 			Parameters: []contract.ParamDecl{
 				{Name: "config", Required: boolPtr(true), InterfaceType: "object"},
+				{Name: "component-contract-version", Property: "componentContractVersion", InterfaceType: "string"},
 			},
 		},
 	})
@@ -8721,10 +8736,12 @@ export-format 可选值：excel、attachment、excel_and_attachment、excel_with
 					toolArgs["viewId"] = v
 				}
 			}
+			explicitTimeoutMS := false
 			if v, _ := cmd.Flags().GetInt("timeout-ms"); v > 0 {
 				toolArgs["timeoutMs"] = v
+				explicitTimeoutMS = true
 			}
-			return callAitableToolContext(cmd.Context(), "export_data", toolArgs)
+			return RunAitableExportData(cmd, cmd.Context(), toolArgs, explicitTimeoutMS)
 		},
 	}
 	DeclareLeafMetadata(exportDataCmd, LeafSpec{
@@ -10258,12 +10275,14 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	chartCreateCmd.Flags().String("config", "", "图表配置 JSON，结构参考 chart widgets-example (必填)")
 	chartCreateCmd.Flags().String("layout", "", "图表布局 JSON，如 {\"x\":0,\"y\":0,\"w\":6,\"h\":4} (必填)")
 	chartCreateCmd.Flags().Bool("is-app-mode", false, "只读应用模式上下文：仅已确认应用模式时传 --is-app-mode=true，强制按 48 列校验；不写入图表配置")
+	chartCreateCmd.Flags().String("component-contract-version", "", "可选，显式绑定当前 MCP contracts.version；写前只读确认版本和类型支持，旧 MCP 不支持时停止，不自动降级")
 	chartUpdateCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	chartUpdateCmd.Flags().String("dashboard-id", "", "所属 Dashboard ID (必填)")
 	chartUpdateCmd.Flags().String("chart-id", "", "目标 Chart ID (必填)")
 	chartUpdateCmd.Flags().String("config", "", "图表配置 JSON (必填)")
 	chartUpdateCmd.Flags().String("layout", "", "图表布局更新 JSON")
 	chartUpdateCmd.Flags().Bool("is-app-mode", false, "只读应用模式上下文：仅已确认应用模式且更新 layout 时传 --is-app-mode=true，强制按 48 列校验；不写入图表配置")
+	chartUpdateCmd.Flags().String("component-contract-version", "", "可选，显式绑定当前 MCP contracts.version；写前只读确认版本和类型支持，旧 MCP 不支持时停止，不自动降级")
 	chartDeleteCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	chartDeleteCmd.Flags().String("dashboard-id", "", "所属 Dashboard ID (必填)")
 	chartDeleteCmd.Flags().String("chart-id", "", "目标 Chart ID (必填)")
@@ -10292,7 +10311,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	exportDataCmd.Flags().String("task-id", "", "已有导出任务 ID，传入后继续等待（不要同时提供 scope/export-format/table-id/view-id）")
 	exportDataCmd.Flags().String("table-id", "", "Table ID，scope=table 或 scope=view 时必填")
 	exportDataCmd.Flags().String("view-id", "", "View ID，scope=view 时必填")
-	exportDataCmd.Flags().Int("timeout-ms", 0, "单次等待超时（毫秒），默认 30000，最大 30000")
+	exportDataCmd.Flags().Int("timeout-ms", 0, "单次等待超时（毫秒）；未指定时默认使用网关安全的 5000ms 并按 --timeout 预算自动续等，显式指定时按单次等待执行（最大 30000）")
 	exportCmd.AddCommand(exportDataCmd)
 
 	// import
@@ -10953,6 +10972,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	infoAliasCmd.Flags().String("base-id", "", "Base 唯一标识。优先使用 base search / base list 返回值 (必填)")
 	root.AddCommand(infoAliasCmd)
 	root.AddCommand(newAitablePsqlCommand())
+	root.AddCommand(newAitableAskCommand())
 	supabase, legacyAPIKey := newAitableAPIKeyCommands()
 	root.AddCommand(supabase, legacyAPIKey)
 	// hint: dws aitable doc search → dws aitable base search

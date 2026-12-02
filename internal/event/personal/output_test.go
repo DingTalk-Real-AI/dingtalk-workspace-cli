@@ -225,6 +225,7 @@ func personalVoIPData() string {
 				"callId":"call-1",
 				"callerUserId":"0147333457361236773",
 				"callerCorpId":"ding-caller-corp",
+				"callerOpenDingTalkId":"DxA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0u1V2w3x4Y5z6A7B8c9D0e1F2g3",
 				"calleeUid":"digital-3559506650",
 				"calleeCorpId":"ding-callee-corp",
 				"callType":"conference",
@@ -821,25 +822,24 @@ func TestCrossPlatformCoverageProjectOutputVoIPCallReceiveInvite(t *testing.T) {
 		t.Fatalf("ProjectOutput() error = %v", err)
 	}
 	want := VoIPCallReceiveInviteOutput{
-		Type:          EventVoIPCallReceiveInvite,
-		EventID:       "voip-event",
-		Timestamp:     1780630479124,
-		SubscribeID:   "outer-sub",
-		BizID:         "VOIP_room-1_3559506650",
-		CorpID:        "ding-callee-corp",
-		OrgID:         21001,
-		TargetUID:     3559506650,
-		CallID:        "call-1",
-		CallerUID:     "0147333457361236773",
-		CallerCorpID:  "ding-caller-corp",
-		CalleeUID:     "digital-3559506650",
-		CalleeCorpID:  "ding-callee-corp",
-		CallType:      "conference",
-		RoomID:        "room-1",
-		SDKAppID:      "meeting-sdk-app",
-		SDKExpireTime: 1780634079,
-		CreateTime:    1780630479000,
-		EventTime:     1780630479123,
+		Type:                 EventVoIPCallReceiveInvite,
+		EventID:              "voip-event",
+		Timestamp:            1780630479124,
+		SubscribeID:          "outer-sub",
+		BizID:                "VOIP_room-1_3559506650",
+		CorpID:               "ding-callee-corp",
+		CallID:               "call-1",
+		CallerUID:            "0147333457361236773",
+		CallerCorpID:         "ding-caller-corp",
+		CallerOpenDingTalkID: "DxA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0u1V2w3x4Y5z6A7B8c9D0e1F2g3",
+		CalleeUID:            "digital-3559506650",
+		CalleeCorpID:         "ding-callee-corp",
+		CallType:             "conference",
+		RoomID:               "room-1",
+		SDKAppID:             "meeting-sdk-app",
+		SDKExpireTime:        1780634079,
+		CreateTime:           1780630479000,
+		EventTime:            1780630479123,
 	}
 	if !reflect.DeepEqual(projected, want) {
 		t.Fatalf("ProjectOutput() = %#v, want %#v", projected, want)
@@ -854,6 +854,9 @@ func TestCrossPlatformCoverageProjectOutputVoIPCallReceiveInvite(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), `"caller_uid":"0147333457361236773"`) || !strings.Contains(string(encoded), `"callee_uid":"digital-3559506650"`) {
 		t.Fatalf("flattened VoIP output = %s, want string caller_uid/callee_uid", encoded)
+	}
+	if !strings.Contains(string(encoded), `"caller_open_dingtalk_id":"DxA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0u1V2w3x4Y5z6A7B8c9D0e1F2g3"`) {
+		t.Fatalf("flattened VoIP output = %s, want caller_open_dingtalk_id", encoded)
 	}
 	if !strings.Contains(string(encoded), `"sdk_app_id":"meeting-sdk-app"`) || !strings.Contains(string(encoded), `"sdk_expire_time":1780634079`) || strings.Contains(string(encoded), "sdk_token") {
 		t.Fatalf("flattened VoIP output = %s, want sdkAuth without sdkToken by default", encoded)
@@ -901,6 +904,26 @@ func TestCrossPlatformCoverageProjectOutputVoIPAcceptsLegacyNumericUserIdentifie
 	}
 	if got.CallerUID != "1000000001" || got.CalleeUID != "3559506650" {
 		t.Fatalf("ProjectOutput() legacy identifiers = %q/%q", got.CallerUID, got.CalleeUID)
+	}
+}
+
+func TestCrossPlatformCoverageProjectOutputVoIPOmitsMissingCallerOpenDingTalkID(t *testing.T) {
+	withoutOpenID := strings.Replace(personalVoIPData(),
+		`"callerOpenDingTalkId":"DxA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0u1V2w3x4Y5z6A7B8c9D0e1F2g3",`, "", 1)
+
+	projected, err := ProjectOutput(transport.Event{EventType: EventVoIPCallReceiveInvite, Data: withoutOpenID})
+	if err != nil {
+		t.Fatalf("ProjectOutput() missing callerOpenDingTalkId error = %v", err)
+	}
+	if got, ok := projected.(VoIPCallReceiveInviteOutput); !ok || got.CallerOpenDingTalkID != "" {
+		t.Fatalf("ProjectOutput() missing callerOpenDingTalkId = %#v, want empty", projected)
+	}
+	encoded, err := json.Marshal(projected)
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+	if strings.Contains(string(encoded), "caller_open_dingtalk_id") {
+		t.Fatalf("flattened VoIP output = %s, want caller_open_dingtalk_id omitted", encoded)
 	}
 }
 

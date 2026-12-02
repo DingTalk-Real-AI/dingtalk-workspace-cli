@@ -19,6 +19,7 @@ type parityAppOperation struct {
 	write, create                                                   bool
 	idempotency                                                     string // Reviewed per operation; independent of risk and confirmation.
 	flags                                                           []shortcut.Flag
+	safety                                                          *contract.SafetySpec
 }
 
 func parityAppShortcuts() []shortcut.Shortcut {
@@ -29,8 +30,8 @@ func parityAppShortcuts() []shortcut.Shortcut {
 	name := str("name", "显示名称", true)
 	widget := str("widget-id", "Widget ID", true)
 	ops := []parityAppOperation{
-		{command: "+app-get", idempotency: "idempotent", tool: "get_app", description: "获取 Base 唯一应用模式 App；不存在时自动创建，需确认", write: true},
-		{command: "+app-page-list", idempotency: "idempotent", tool: "list_app_pages", description: "列出 Base 应用页面；不存在 App 时会创建默认 App，需确认", collection: "pages", idKey: "pageId", write: true},
+		{command: "+app-get", idempotency: "idempotent", tool: "get_app", description: "获取 Base 唯一应用模式 App；不存在时可能初始化默认 App，无需确认；只查看用 app inspect", write: true, safety: appInitializationSafety()},
+		{command: "+app-page-list", idempotency: "idempotent", tool: "list_app_pages", description: "列出 Base 应用页面；不存在时可能初始化默认 App，无需确认；只查看用 app page list-readonly", collection: "pages", idKey: "pageId", write: true, safety: appInitializationSafety()},
 		{command: "+app-page-get", idempotency: "idempotent", tool: "get_app_page", description: "读取准确应用页面及组件摘要", idFlag: "page-id", idKey: "pageId", flags: []shortcut.Flag{page}},
 		{command: "+app-page-create", idempotency: "non_idempotent", tool: "create_app_page", description: "新建应用仪表盘页面并按返回 ID 读回名称；result.url/links 携带完整目标，定位由 Web 处理", idKey: "pageId", readTool: "get_app_page", write: true, create: true, flags: []shortcut.Flag{name}},
 		{command: "+app-page-update", idempotency: "idempotent", tool: "update_app_page", description: "重命名应用页面并按准确 ID 读回；result.url/links 携带完整目标，定位由 Web 处理", idFlag: "page-id", idKey: "pageId", readTool: "get_app_page", write: true, flags: []shortcut.Flag{page, name}},
@@ -78,10 +79,22 @@ func buildParityAppShortcuts(ops []parityAppOperation) []shortcut.Shortcut {
 			}
 		}
 		s := shortcut.Shortcut{Service: "aitable", Command: op.command, Product: serverMain, Description: op.description, Intent: op.description + "；仅支持 Base 应用模式仪表盘页面/Widget，旧原子入口保留。", Risk: risk, Safety: contract.SafetySpec{Effect: effect, Risk: safetyRisk, Confirmation: confirmation, Idempotency: op.idempotency}, Contract: aitableCompositeContractWithResult(op.command, op.description, op.description+"时", "独立 Workspace BaseApp 或 AI Page JSON 不使用这些入口；其他属性仍可用 aitable app 原子命令", example, parityCompositeResultSpec()), Flags: flags}
+		if op.safety != nil {
+			s.Safety = *op.safety
+		}
+		if op.command == "+app-get" || op.command == "+app-page-list" {
+			s.Contract.Selection.AgentSummary = op.description + "。Safety：effect=write、risk=low、confirmation=not_required、idempotency=idempotent；无需 --yes，low 不表示没有初始化副作用。"
+			s.Contract.Selection.UseWhen = []string{"明确接受无 App 时初始化默认 App，并需要" + op.description + "时"}
+			s.Contract.Selection.AvoidWhen = []string{"只查看且不接受初始化时，用 app inspect 或 app page list-readonly；独立 Workspace BaseApp 与 AI Page JSON 不使用此入口"}
+		}
 		s.Execute = func(rt *shortcut.RuntimeContext) error { return executeParityApp(rt, op) }
 		out = append(out, withAITableParityAliases(s))
 	}
 	return out
+}
+
+func appInitializationSafety() *contract.SafetySpec {
+	return &contract.SafetySpec{Effect: "write", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"}
 }
 func parityResponseObject(raw map[string]any) map[string]any {
 	if v, ok := raw["data"].(map[string]any); ok {

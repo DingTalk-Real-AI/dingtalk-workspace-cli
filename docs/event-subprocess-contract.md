@@ -94,8 +94,8 @@ Ownership-based cleanup:
 
 ### 5. Subscription-create retry orchestration and local guard
 
-This policy covers all 33 public personal-event keys (16 IM, 7 OA, 1 VoIP, 3 Todo, 2 contact,
-1 card, 2 Minutes, and 1 calendar) and every logical
+This policy covers all 60 public personal-event keys (16 IM, 7 OA, 1 VoIP, 3 Todo, 3 contact,
+1 card, 2 Minutes, 1 calendar, 15 AI table, and 11 document node) and every logical
 subscription in a multi-event command. It applies only before the ready
 marker; reconnecting an established Stream remains a separate mechanism.
 

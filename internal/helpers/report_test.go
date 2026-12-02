@@ -39,7 +39,7 @@ func (c *reportTestCaller) DryRun() bool   { return c.dry }
 func (*reportTestCaller) Fields() string   { return "" }
 func (*reportTestCaller) JQ() string       { return "" }
 
-func installReportTestDeps(t *testing.T, caller *reportTestCaller) (*bytes.Buffer, *bytes.Buffer) {
+func installReportTestDeps(t *testing.T, caller edition.ToolCaller) (*bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	testseam.Protect(t, &deps)
 	InitDeps(caller)

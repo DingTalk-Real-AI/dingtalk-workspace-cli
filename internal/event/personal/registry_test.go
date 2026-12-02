@@ -60,9 +60,36 @@ func TestCatalogEnabledEvents(t *testing.T) {
 		EventCardAction,
 		EventFriendRequestReceived,
 		EventFriendAdded,
+		EventContactEmpModify,
 		EventMinutesTaskCreated,
 		EventMinutesSummaryGenerated,
 		EventCalendarEventChanged,
+		EventDriveNodeCreate,
+		EventDriveNodeEdit,
+		EventDriveNodeRecycle,
+		EventDriveNodeRename,
+		EventDriveNodeCommentCreate,
+		EventDriveNodeCommentModify,
+		EventDriveNodeCommentDelete,
+		EventDriveNodeMemberAdd,
+		EventDriveNodeMemberModify,
+		EventDriveNodeMemberRemove,
+		EventDriveNodeShareScopeChange,
+		EventAITableRecordCreated,
+		EventAITableRecordUpdated,
+		EventAITableRecordDeleted,
+		EventAITableFieldCreated,
+		EventAITableFieldUpdated,
+		EventAITableFieldDeleted,
+		EventAITableViewCreated,
+		EventAITableViewUpdated,
+		EventAITableViewDeleted,
+		EventAITableTableCreated,
+		EventAITableTableUpdated,
+		EventAITableTableDeleted,
+		EventAITableDashboardCreated,
+		EventAITableDashboardUpdated,
+		EventAITableDashboardDeleted,
 	}
 	if !reflect.DeepEqual(keys, want) {
 		t.Fatalf("keys = %#v, want %#v", keys, want)
@@ -251,8 +278,8 @@ func TestCrossPlatformCoverageVoIPEventCatalogDefinitionAndSchema(t *testing.T) 
 		t.Fatalf("schema.properties = %#v", doc.Schema["properties"])
 	}
 	wantProperties := []string{
-		"type", "event_id", "timestamp", "subscribe_id", "biz_id", "corp_id", "org_id", "target_uid",
-		"call_id", "caller_uid", "caller_corp_id", "callee_uid", "callee_corp_id", "call_type",
+		"type", "event_id", "timestamp", "subscribe_id", "biz_id", "corp_id",
+		"call_id", "caller_uid", "caller_corp_id", "caller_open_dingtalk_id", "callee_uid", "callee_corp_id", "call_type",
 		"room_id", "sdk_app_id", "sdk_expire_time", "sdk_token", "create_time", "event_time",
 	}
 	if len(properties) != len(wantProperties) {
@@ -353,6 +380,7 @@ func TestSchemaDocumentsDefaultToTransportEnvelope(t *testing.T) {
 		EventCardAction,
 		EventFriendRequestReceived,
 		EventFriendAdded,
+		EventContactEmpModify,
 		EventMinutesTaskCreated,
 		EventMinutesSummaryGenerated,
 	} {

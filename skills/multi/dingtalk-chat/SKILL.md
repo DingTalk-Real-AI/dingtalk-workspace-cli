@@ -54,7 +54,7 @@ metadata:
 | <!-- dws-intent: chat.send.advanced -->图文/文件/Bot/Webhook/复杂 @ | `dws chat +messages-send` | 本地图文先读[资源](references/chat/message-media.md)；Bot 多群检查逐项 ledger |
 | 全部会话 | `dws chat +conversation-list --page-all` | 含群聊/单聊，非正文 |
 | 查加入/管理的群 | `+my-groups --page-all` / `+chat-list-mine` | 后者无 `--page-all`；flag 不跨 leaf |
-| 搜群或查看全部成员 | `+chat-search --query <词>` / `+chat-members-list --group <群名或ID>` | 多候选停止；检查 buckets/完整性 |
+| 搜群/全部成员 | `+chat-search --query <词> [--group-type <类型>]` / `+chat-members-list --group <群/ID>` | 多候选停止；核 buckets/完整性 |
 | 查群资料/Bot/邀请链接 | `+conversation-info` / `+chat-bots` / `+chat-invite-url` | 只读 |
 | <!-- dws-intent: chat.create.group -->创建/清理临时群 | `dws chat +chat-create --name <名称> --member-query <姓名列表>` → 保存 CID → `+chat-dismiss --group <cid>` | 已知 ID 用 `--users`；清理须确认、验证 |
 | 改群资料/设置/禁言/管理员 | `+chat-update` / `+chat-update-settings` / `+chat-mute` / `+chat-mute-member` / `+chat-set-admin` | 用真实群/用户 ID；写后读回 |
@@ -91,7 +91,7 @@ metadata:
 
 | 场景 | Reference |
 |---|---|
-| 消息 | [查询](references/chat/message-query.md) / [动作](references/chat/message-actions.md) / [资源](references/chat/message-media.md) |
+| 消息 | [查询](references/chat/message-query.md) / [动作](references/chat/message-actions.md) / [资源/文件夹](references/chat/message-media.md) |
 | 群 | [读取](references/chat/group-discovery.md) / [治理](references/chat/group-admin.md) |
 | 会话/Bot | [会话](references/chat/chat-conversation.md) / [Bot](references/chat/chat-bot.md) |
 | 组合/话题/表情/卡片 | [组合](references/01-messaging.md) / [话题](references/chat/thread.md) / [表情](references/chat-emoji-list.md) / [卡片/A2UI流式](references/card/schema.md) |

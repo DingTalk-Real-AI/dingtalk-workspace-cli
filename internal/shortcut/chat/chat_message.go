@@ -2584,5 +2584,6 @@ func init() {
 		MessagesListPin,
 		MessagesSetTop,
 		MessagesUnsetTop,
+		MessagesResourceFolder,
 	)...)
 }

@@ -1,8 +1,10 @@
 # export & import — 导入导出
 
-## 导出数据（两阶段轮询）
+## 导出数据（默认自动续等）
 
-`export data` 为异步任务：首次调用可能只返回 `taskId`，需要继续轮询。
+`export data` 与 `+export-data` 使用异步任务。省略 `--timeout-ms` 时，单跳默认等待 `5000ms`；收到 `status=pending` 且带 `taskId` 后，在全局 `--timeout` 总预算内自动续等（默认 `30` 秒）。续等请求只传 `baseId + taskId + timeoutMs`，不再发送创建参数。
+
+显式传入正值 `--timeout-ms` 时保持单跳行为（最大 `30000ms`），由调用方按返回的 `taskId` 继续等待；以下示例使用这种手动两阶段方式。总预算耗尽或不足以发起下一跳时，保留最近的 `pending` 回执与 `taskId`，不代表导出完成。后续仅用同一 `baseId + taskId` 续等，不重传 `scope/export-format/table-id/view-id`、不重新创建任务。权限、业务、传输失败及预算尚有剩余的单跳超时仍返回错误，不伪装成 pending。
 
 > ⚠️ **两种 format 严格分工**：业务导出格式只用 `--export-format`（excel/attachment 等）；全局 `--format` 只控制 CLI 输出格式，推荐保持 `--format json`。旧写法 `--format excel` 仅用于兼容历史脚本，新调用不要使用。
 
@@ -147,7 +149,7 @@ dws aitable import data --import-id <importId> --table-id <TABLE_ID> --format js
 
 ## 大表 / 长任务超时续等
 
-单次等待窗口很短：`export data` 只有 `--timeout-ms`（默认且**上限 30000 = 30 秒**，没有 `--timeout-sec`，传了会报 unknown flag）；`import data` 用 `--timeout`（秒，默认且推荐最大值 30）。窗口内没跑完，命令会返回 `taskId` / `importId`。此时先查询目标任务的真实状态；仅当当前 Runtime Schema / Help 明确把“带原 ID 再调用”定义为续等时，才复用原 ID 继续等待，不要重新 prepare、重复 PUT 或更换 ID：
+`export data` / `+export-data` 省略 `--timeout-ms` 时使用 `5000ms` 单跳等待，并按全局 `--timeout`（秒，默认 `30`）自动续等；显式正值 `--timeout-ms` 则只调用一次，上限 `30000ms`。导出没有 `--timeout-sec`。预算结束仍 pending 时保留 `taskId`，可只带同一 `baseId + taskId` 再次续等，不重新创建导出任务。`import data` 用 `--timeout`（秒，默认且推荐最大值 30）；超时保留 `importId`，先查询目标任务的真实状态，仅当当前 Runtime Schema / Help 明确允许原 ID 续等时继续，不重新 prepare、重复 PUT 或更换 ID：
 
 ```bash
 # 续等导出：拿到 downloadUrl 后再 curl 下载（见下方警告）

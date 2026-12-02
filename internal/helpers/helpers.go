@@ -104,6 +104,25 @@ type Deps struct {
 // deps is the package-level dependency holder, set during registration.
 var deps *Deps
 
+// CallDeadlineAligner is implemented by callers that can align their HTTP
+// timeouts (including the response-header timeout) with a context deadline.
+// Without it a slow tool is cut off by the shared transport's 20s
+// response-header timeout even when the operation allows longer.
+type CallDeadlineAligner interface {
+	WithCallDeadline(ctx context.Context) edition.ToolCaller
+}
+
+// callerForContext returns deps.Caller, aligned with ctx's deadline when the
+// context carries one and the caller supports it.
+func callerForContext(ctx context.Context) edition.ToolCaller {
+	if _, ok := ctx.Deadline(); ok {
+		if aligner, ok := deps.Caller.(CallDeadlineAligner); ok {
+			return aligner.WithCallDeadline(ctx)
+		}
+	}
+	return deps.Caller
+}
+
 // InitDeps initializes shared dependencies for all product commands.
 // Must be called before any product command's RunE executes (typically
 // during command tree construction in newLegacyPublicCommands).

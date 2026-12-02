@@ -34,6 +34,22 @@
       "availability": "available",
       "public": true,
       "reviewed": true
+    },
+    "+scheduled-list": {
+      "disposition": "semantic_adapter",
+      "semantic_delta": "严格验证 success（实测为字符串 \"true\"，兼容布尔编码）、result.report_list、稳定 reportId 去重与 scheduledSendTime 毫秒时间戳字符串投影；分页 hasMore 与 cursor 终止证据齐全才宣称 complete，终止页回显 cursor 只作收据不发布 next_token。探测回环已知页为 4 项且 hasMore=false 明确终止，取消回环复用同批 reportId 身份一致；与 owning atomic report scheduled list 共享同一响应契约与投影。",
+      "risk": "read",
+      "availability": "available",
+      "public": true,
+      "reviewed": true
+    },
+    "+scheduled-cancel": {
+      "disposition": "semantic_adapter",
+      "semantic_delta": "严格验证布尔 success、cancelResult 枚举（CANCELLED=本次已取消，ALREADY_SENT=已不在待发送态的合法终态）与 reportId 回显一致性后才宣称取消结果；探测创建-取消回环净影响为零，无效 reportId 由 errcode 400002 业务错误兜底；与 owning atomic report scheduled cancel 共享同一响应契约与投影。",
+      "risk": "write",
+      "availability": "available",
+      "public": true,
+      "reviewed": true
     }
   }
 }

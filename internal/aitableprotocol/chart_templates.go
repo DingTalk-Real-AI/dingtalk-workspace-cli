@@ -14,6 +14,7 @@ const ChartTemplateDataSchema = `{
   "description":"按请求类型投影的结构化图表模板及可用的原文说明；不代表图表已创建或示例 ID 已绑定",
   "properties":{
     "templates":{"type":"object","description":"按请求大写 chartType 索引的配置模板，写入前须绑定真实表和字段 ID","additionalProperties":{"type":"object","additionalProperties":true}},
+    "contracts":{"type":"object","description":"显式启用 --include-schema 且服务端返回时保留的组件契约，包含版本、所选类型 Schema/摘要及版本绑定能力；不是业务 config","additionalProperties":true},
     "documentation":{
       "type":"object","description":"服务端提供的增强说明；旧服务端或旧全量投影路径可能不提供，缺失时可依据随包指南与模板继续语义明确的配置，仅具体必需信息无法确认时停止；异常或不完整说明整体丢弃，保留合法 templates，并向 stderr 写入非阻断诊断，不伪造原文，不得提交为 config",
       "properties":{
@@ -25,6 +26,26 @@ const ChartTemplateDataSchema = `{
   },
   "required":["templates"]
 }`
+
+// SupportsChartComponentContract checks the advertised version and schema for
+// every chart type that will be submitted under that version.
+func SupportsChartComponentContract(data map[string]any, version string, chartTypes []string) bool {
+	contracts, _ := data["contracts"].(map[string]any)
+	validation, _ := contracts["validation"].(map[string]any)
+	if contracts["version"] != version || validation["versionBinding"] != true {
+		return false
+	}
+	byType, _ := contracts["byType"].(map[string]any)
+	for _, chartType := range chartTypes {
+		entry, _ := byType[chartType].(map[string]any)
+		schema, _ := entry["schema"].(map[string]any)
+		digest, _ := entry["schemaDigest"].(string)
+		if len(schema) == 0 || digest == "" {
+			return false
+		}
+	}
+	return true
+}
 
 // ParseJSONC removes comments outside strings and trailing commas. It does not
 // repair invalid JSON or change URLs, escaped quotes or comment-like text.
@@ -143,7 +164,7 @@ func ProjectChartTemplates(raw string, types []string) (map[string]any, error) {
 	return selected, nil
 }
 
-func ProjectChartTemplateResponse(body map[string]any, types []string) (map[string]any, string, error) {
+func ProjectChartTemplateResponse(body map[string]any, types []string, includeSchema bool) (map[string]any, string, error) {
 	configurations := make(map[string]any, len(types))
 	for _, name := range types {
 		name = strings.TrimSpace(name)
@@ -154,6 +175,13 @@ func ProjectChartTemplateResponse(body map[string]any, types []string) (map[stri
 		return nil, "", err
 	}
 	result := map[string]any{"templates": templates}
+	if value, exists := body["contracts"]; includeSchema && exists {
+		contracts, ok := value.(map[string]any)
+		if !ok {
+			return nil, "", fmt.Errorf("contracts 必须是对象，不能忽略契约错误后继续写入")
+		}
+		result["contracts"] = contracts
+	}
 	value, exists := body["documentation"]
 	if !exists {
 		return result, "", nil

@@ -16,9 +16,9 @@ import (
 
 const (
 	aitablePsqlAgentSummary     = "使用 PostgreSQL 在服务端完成 AI 表格复杂分析。"
-	aitablePsqlUseWhen          = "同 Base JOIN、字段间算术、CASE、聚合后派生、汇总结果 Top N 或排名、窗口计算等原生记录接口无法直接表达的分析。"
+	aitablePsqlUseWhen          = "用户明确提供 SQL 或指定 psql 时执行只读查询；同 Base JOIN、字段间算术、CASE、聚合后派生、汇总结果 Top N 或排名、窗口计算等自然语言复杂分析，仅在 aitable ask 明确失败且非认证/权限拒绝后使用，超时或状态未知不降级。"
 	aitablePsqlAvoidRecordQuery = "需要 recordId、cells 或 cursor，或仅对单表原始记录筛选、排序、取 Top N、逐条后续操作时，使用 record query；psql 执行失败后仅当原始意图完全属于这些场景时，才可重新发起 record query。"
-	aitablePsqlAvoidStats       = "即使明确要求 SQL，单表直接标量、分组或去重统计仍使用 record stats 或 record group-stats；psql 执行失败后仅当原始意图完全属于这些场景时，才可重新发起对应统计。"
+	aitablePsqlAvoidStats       = "自然语言统计优先使用 aitable ask；只有 ask 明确失败且非认证/权限拒绝，才按原意图用 record stats 或 record group-stats 完成单表直接聚合。明确提供 SQL 或指定 psql 时不改写为 stats。"
 	aitablePsqlAvoidExport      = "交付完整原始数据文件时，使用 export data。"
 	aitablePsqlAvoidWriteOrDDL  = "新增、更新、删除记录或执行 DDL 时不可使用。"
 )
@@ -199,10 +199,16 @@ func runAitablePsql(cmd *cobra.Command, _ []string) error {
 }
 
 func callAitablePsqlTool(ctx context.Context, toolName string, args map[string]any) (any, error) {
+	return callAitableEnvelopeToolOnServer(ctx, "aitable", toolName, args)
+}
+
+// callAitableEnvelopeToolOnServer calls a read tool that returns the unified
+// {"status","data","error"} envelope on the given server and returns data.
+func callAitableEnvelopeToolOnServer(ctx context.Context, serverID, toolName string, args map[string]any) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	result, err := deps.Caller.CallTool(ctx, "aitable", toolName, args)
+	result, err := callerForContext(ctx).CallTool(ctx, serverID, toolName, args)
 	if err != nil {
 		return nil, err
 	}

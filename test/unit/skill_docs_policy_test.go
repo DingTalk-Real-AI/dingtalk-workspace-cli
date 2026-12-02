@@ -439,8 +439,9 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"<!-- dws-intent: event.listen.contact -->",
 		"<!-- dws-intent: event.listen.minutes -->",
 		"<!-- dws-intent: event.listen.calendar -->",
+		"<!-- dws-intent: event.listen.drive -->",
 		"16 个 EventKey",
-		"33 个公开个人 EventKey",
+		"60 个公开个人 EventKey",
 	} {
 		if !strings.Contains(string(skillContent), required) {
 			t.Errorf("%s missing standalone event contract %q", skillPath, required)
@@ -448,6 +449,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 	}
 
 	wantReferences := []string{
+		"event-aitable.md",
 		"event-app.md",
 		"event-im-keys.md",
 		"event-im-lifecycle.md",
@@ -461,6 +463,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"event-contact.md",
 		"event-minutes.md",
 		"event-calendar.md",
+		"event-drive.md",
 	}
 	var combined strings.Builder
 	combined.Write(skillContent)
@@ -518,9 +521,36 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"user_card_action_triggered",
 		"user_contact_friend_request_received",
 		"user_contact_friend_added",
+		"user_contact_emp_modify",
 		"user_minutes_task_created",
 		"user_minutes_summary_generated",
 		"user_calendar_event_changed",
+		"user_drive_node_create",
+		"user_drive_node_edit",
+		"user_drive_node_recycle",
+		"user_drive_node_rename",
+		"user_drive_node_comment_create",
+		"user_drive_node_comment_modify",
+		"user_drive_node_comment_delete",
+		"user_drive_node_member_add",
+		"user_drive_node_member_modify",
+		"user_drive_node_member_remove",
+		"user_drive_node_share_scope_change",
+		"user_aitable_record_created",
+		"user_aitable_record_updated",
+		"user_aitable_record_deleted",
+		"user_aitable_field_created",
+		"user_aitable_field_updated",
+		"user_aitable_field_deleted",
+		"user_aitable_view_created",
+		"user_aitable_view_updated",
+		"user_aitable_view_deleted",
+		"user_aitable_table_created",
+		"user_aitable_table_updated",
+		"user_aitable_table_deleted",
+		"user_aitable_dashboard_created",
+		"user_aitable_dashboard_updated",
+		"user_aitable_dashboard_deleted",
 	}
 	for _, eventKey := range allEventKeys {
 		if !strings.Contains(combined.String(), eventKey) {

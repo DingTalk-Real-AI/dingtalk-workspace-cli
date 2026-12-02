@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -2136,6 +2138,28 @@ func chatListAllConversationsPagedConfig() PagedMCPCommandConfig {
 	}
 }
 
+// normalizeChatGroupTypeFlag normalizes the optional --group-type filter
+// shared by the chat group-search entry points. The value is case/whitespace
+// normalized; an explicitly empty or unknown value is a validation error. An
+// absent flag returns "" and must not send groupType, keeping the legacy
+// unfiltered behavior.
+func normalizeChatGroupTypeFlag(cmd *cobra.Command) (string, error) {
+	if !cmd.Flags().Changed("group-type") {
+		return "", nil
+	}
+	value, _ := cmd.Flags().GetString("group-type")
+	normalized := strings.ToUpper(strings.TrimSpace(value))
+	if normalized == "" {
+		return "", apperrors.NewValidation("--group-type 显式为空；不传该参数保持原范围，或指定 INTERNAL/EXTERNAL/NORMAL")
+	}
+	switch normalized {
+	case "INTERNAL", "EXTERNAL", "NORMAL":
+		return normalized, nil
+	default:
+		return "", apperrors.NewValidation("--group-type 仅支持 INTERNAL、EXTERNAL、NORMAL")
+	}
+}
+
 func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	keyword := flagOrFallback(cmd, "query", "keyword", "name", "group")
 	if len(args) == 1 {
@@ -2147,6 +2171,10 @@ func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	if keyword == "" {
 		return apperrors.NewValidation("flag --query is required\n  hint: dws chat search --query \"test\"")
 	}
+	groupType, err := normalizeChatGroupTypeFlag(cmd)
+	if err != nil {
+		return err
+	}
 	limit := chatIntFlagOrFallback(cmd, "limit", "size")
 	cursor, _ := cmd.Flags().GetString("cursor")
 	toolArgs := map[string]any{
@@ -2156,6 +2184,9 @@ func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	}
 	if v, _ := cmd.Flags().GetBool("exclude-muted"); v {
 		toolArgs["excludeMuted"] = true
+	}
+	if groupType != "" {
+		toolArgs["groupType"] = groupType
 	}
 	return callMCPToolOnServer("im", "search_groups", toolArgs)
 }
@@ -2169,10 +2200,12 @@ func newChatGroupSearchCommand(hidden bool) *cobra.Command {
 
 注意：
 1. query 不要拆分得太细，应使用群名称中连续的核心词作为关键词（如群名"项目冲刺群"应搜"项目冲刺"而非拆成"项目"+"冲刺"分别搜索）。
-2. 当搜索结果返回多个群聊时，应列出候选群让用户确认目标群聊，不要自行假定并直接进行后续操作。`,
+2. 当搜索结果返回多个群聊时，应列出候选群让用户确认目标群聊，不要自行假定并直接进行后续操作。
+3. --group-type 按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；大小写与首尾空白自动归一化；不传保持原范围。`,
 		Example: `  dws chat search --query "项目冲刺"
   dws chat search "项目冲刺"
-  dws chat search --query "项目冲刺" --limit 20 --cursor 0`,
+  dws chat search --query "项目冲刺" --limit 20 --cursor 0
+  dws chat search --query "项目冲刺" --group-type INTERNAL`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: runChatGroupSearch,
 	}
@@ -2188,6 +2221,7 @@ func newChatGroupSearchCommand(hidden bool) *cobra.Command {
 	_ = cmd.Flags().MarkHidden("size")
 	cmd.Flags().String("cursor", "0", "分页游标（默认 \"0\"，翻页传 nextCursor）")
 	cmd.Flags().Bool("exclude-muted", false, "是否排除已设置免打扰的群聊（默认 false）")
+	cmd.Flags().String("group-type", "", "按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；不传保持原范围")
 	return cmd
 }
 
@@ -2205,6 +2239,10 @@ func runChatSearchCommon(cmd *cobra.Command, _ []string) error {
 			if err := validateRequiredFlags(cmd, "nicks"); err != nil {
 				return nil, err
 			}
+			groupType, err := normalizeChatGroupTypeFlag(cmd)
+			if err != nil {
+				return nil, err
+			}
 			toolArgs := map[string]any{
 				"nicks":     parseCSVValues(mustGetFlag(cmd, "nicks")),
 				"matchMode": mustGetFlag(cmd, "match-mode"),
@@ -2213,6 +2251,9 @@ func runChatSearchCommon(cmd *cobra.Command, _ []string) error {
 			}
 			if v, _ := cmd.Flags().GetBool("exclude-muted"); v {
 				toolArgs["excludeMuted"] = true
+			}
+			if groupType != "" {
+				toolArgs["groupType"] = groupType
 			}
 			return toolArgs, nil
 		},
@@ -2432,6 +2473,46 @@ func NormalizeMessageMentions(text string, ids []string, atAll, wrapAngle bool) 
 		text = allPlaceholder + " " + text
 	}
 	return text
+}
+
+const GroupRoleMentionFlag = "at-open-group-role-ids"
+
+var bracketedMention = regexp.MustCompile(`<@([^>]+)>`)
+
+// ValidateGroupRoleMentions returns normalized role IDs and a copy of the body
+// without role-only tokens, for callers that also validate member mentions.
+func ValidateGroupRoleMentions(body string, rawRoleIDs, userIDs []string, atAll bool) ([]string, string, error) {
+	if len(rawRoleIDs) == 0 {
+		return nil, "", apperrors.NewValidation("--at-open-group-role-ids 不接受空值或空白元素")
+	}
+	roles := make([]string, 0, len(rawRoleIDs))
+	for _, id := range rawRoleIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || id == "all" {
+			return nil, "", apperrors.NewValidation("--at-open-group-role-ids 不接受空值、空白元素或保留值 all")
+		}
+		if slices.Contains(roles, id) {
+			continue
+		}
+		token := "<@" + id + ">"
+		if !strings.Contains(body, token) {
+			return nil, "", apperrors.NewValidation(fmt.Sprintf("正文缺少群身份占位符 %s", token))
+		}
+		roles = append(roles, id)
+		if !slices.Contains(userIDs, id) {
+			body = strings.ReplaceAll(body, token, " ")
+		}
+	}
+	for _, match := range bracketedMention.FindAllStringSubmatch(body, -1) {
+		if match[1] == "all" {
+			if !atAll {
+				return nil, "", apperrors.NewValidation("正文中的 <@all> 占位符必须同时指定 --at-all")
+			}
+		} else if !slices.Contains(userIDs, match[1]) {
+			return nil, "", apperrors.NewValidation(fmt.Sprintf("正文占位符 %s 未声明，请指定对应的群身份或成员 ID", match[0]))
+		}
+	}
+	return roles, body, nil
 }
 
 // applyCurrentUserGroupMentions keeps the body placeholders and
@@ -4245,6 +4326,7 @@ func newChatCommand() *cobra.Command {
 		Example: `  dws chat message send --conversation-id <openconversation_id> --content "hello"
   dws chat message send --user <userId> --content "请查收"
   dws chat message send --open-dingtalk-id <openDingTalkId> --content "请查收"
+  dws chat message send --conversation-id <openconversation_id> --content "<@roleId> 请确认" --at-open-group-role-ids roleId
   dws chat message send --conversation-id <openconversation_id> --title "周报提醒" --content "请大家本周五前提交周报"
   dws chat message send --conversation-id <openconversation_id> --content $'部署结果：\n![截图](./console.png)\n请确认'
   # 图文混排 Markdown：公网图片 URL 需要写成 ![图片标题](URL) 才会以内联图片展示
@@ -4268,6 +4350,11 @@ func newChatCommand() *cobra.Command {
 			userID, _ := cmd.Flags().GetString("user")
 			openDingTalkID, _ := cmd.Flags().GetString("open-dingtalk-id")
 			msgUuid := flagOrFallback(cmd, "idempotency-key", "uuid")
+			msgType, _ := cmd.Flags().GetString("msg-type")
+			hasGroupRoles := cmd.Flags().Changed(GroupRoleMentionFlag)
+			if hasGroupRoles && (groupID == "" || (msgType != "" && msgType != "text" && msgType != "markdown")) {
+				return apperrors.NewValidation("--at-open-group-role-ids 仅支持群聊的文本或 Markdown")
+			}
 			specified := 0
 			if groupID != "" {
 				specified++
@@ -4319,7 +4406,6 @@ func newChatCommand() *cobra.Command {
 			}
 
 			mediaId, _ := cmd.Flags().GetString("media-id")
-			msgType, _ := cmd.Flags().GetString("msg-type")
 			clawType := ""
 			aiTag, _ := cmd.Flags().GetBool("ai-tag")
 			if aiTag {
@@ -4466,6 +4552,16 @@ func newChatCommand() *cobra.Command {
 					apperrors.WithReason("require_one_of"),
 				)
 			}
+			atAll, _ := cmd.Flags().GetBool("at-all")
+			atOpenIDs := parseCSVValues(mustGetFlag(cmd, "at-open-dingtalk-ids"))
+			var groupRoleIDs []string
+			if hasGroupRoles {
+				raw, _ := cmd.Flags().GetStringSlice(GroupRoleMentionFlag)
+				groupRoleIDs, _, err = ValidateGroupRoleMentions(text, raw, atOpenIDs, atAll)
+				if err != nil {
+					return err
+				}
+			}
 			title, _ := cmd.Flags().GetString("title")
 			titleExplicit := title != ""
 			if title == "" {
@@ -4496,19 +4592,16 @@ func newChatCommand() *cobra.Command {
 				text = resolved
 			}
 			if groupID != "" {
-				atAll, _ := cmd.Flags().GetBool("at-all")
-				atOpenIdsStr, _ := cmd.Flags().GetString("at-open-dingtalk-ids")
 				// 群聊统一走 openDingTalkId @ 人接口。
 				newParams := map[string]any{
 					"openConversationId": groupID,
 					"msgType":            "markdown",
 					"clawType":           clawType,
 				}
-				var atOpenIDs []string
-				if atOpenIdsStr != "" {
-					atOpenIDs = strings.Split(atOpenIdsStr, ",")
-				}
 				text = applyCurrentUserGroupMentions(newParams, text, atOpenIDs, atAll)
+				if len(groupRoleIDs) > 0 {
+					newParams["atOpenGroupRoleIds"] = groupRoleIDs
+				}
 				contentJSON, _ := marshalJSONRaw(map[string]string{"title": title, "text": text})
 				newParams["content"] = string(contentJSON)
 				if msgUuid != "" {
@@ -4563,6 +4656,7 @@ func newChatCommand() *cobra.Command {
 			Parameters: []contract.ParamDecl{
 				{Name: "ai-tag", Property: "clawType", InterfaceType: "string"},
 				{Name: "at-open-dingtalk-ids", Property: "atOpenDingTalkIds"},
+				{Name: GroupRoleMentionFlag, Property: "atOpenGroupRoleIds"},
 				{Name: "group", Property: "openConversationId", Required: boolPtr(false)},
 				{Name: "idempotency-key", Property: "uuid"},
 				{Name: "open-dingtalk-id", Property: "receiverOpenDingTalkId"},
@@ -5762,9 +5856,10 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	chatSearchCommonCmd := &cobra.Command{
 		Use:   "search-common",
 		Short: "搜索共同群（查询指定人共同所在的群聊）",
-		Long:  `根据昵称列表搜索共同群聊。--nicks 指定要搜索的人员昵称（逗号分隔，必填）。--match-mode 控制匹配模式：AND 表示所有人都在群里，OR 表示任一人在群里（默认 AND）。--limit 是每页数量，--cursor 是单页续游标；要求“最多 N 个”时使用 --page-all --max-items N，CLI 会自动续页、按 openConversationId 去重，并通过 paging.requestSatisfied/sourceExhausted 区分“已满足用户上限”和“已穷尽服务端”。`,
+		Long:  `根据昵称列表搜索共同群聊。--nicks 指定要搜索的人员昵称（逗号分隔，必填）。--match-mode 控制匹配模式：AND 表示所有人都在群里，OR 表示任一人在群里（默认 AND）。--limit 是每页数量，--cursor 是单页续游标；要求“最多 N 个”时使用 --page-all --max-items N，CLI 会自动续页、按 openConversationId 去重，并通过 paging.requestSatisfied/sourceExhausted 区分“已满足用户上限”和“已穷尽服务端”。--group-type 按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；大小写与首尾空白自动归一化；不传保持原范围。`,
 		Example: `  dws chat search-common --nicks "风雷,山乔" --limit 20 --cursor 0
-  dws chat search-common --nicks "天鸡,乐函" --match-mode OR --limit 100 --page-all --max-items 20 --page-delay 0`,
+  dws chat search-common --nicks "天鸡,乐函" --match-mode OR --limit 100 --page-all --max-items 20 --page-delay 0
+  dws chat search-common --nicks "风雷,山乔" --group-type INTERNAL`,
 		RunE: runChatSearchCommon,
 	}
 	DeclareLeafMetadata(chatSearchCommonCmd, LeafSpec{
@@ -5950,6 +6045,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	}
 	chatMessageSendCmd.Flags().Bool("at-all", false, "@所有人（仅群聊时生效，可选）,设置时，消息内容中一定要包含对应的占位符<@all>")
 	chatMessageSendCmd.Flags().String("at-open-dingtalk-ids", "", "@指定成员的 openDingTalkId 列表，逗号分隔（仅群聊时生效，可选）,设置--at-open-dingtalk-ids openDingTalkId1,openDingTalkId2时，消息内容中一定要包含对应格式的占位符<@openDingTalkId1> <@openDingTalkId2>")
+	chatMessageSendCmd.Flags().StringSlice(GroupRoleMentionFlag, nil, "要 @ 的群身份 ID，逗号分隔（仅群聊文本或 Markdown）；正文须有对应的 <@openGroupRoleId>")
 	chatMessageSendCmd.Flags().String("media-id", "", "上游已提供的图片 mediaId（仅独立 msgType=image；Markdown 内联本地图片请写在 --content 中）")
 	chatMessageSendCmd.Flags().String("msg-type", "", "独立富媒体消息类型: image/file/audio/video/location/profile（内联本地图文无需此 flag；附件用 file --file）")
 	chatMessageSendCmd.Flags().String("latitude", "", "位置消息纬度（msgType=location 时必填）")
@@ -6138,6 +6234,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	_ = chatSearchCommonCmd.Flags().MarkHidden("size")
 	chatSearchCommonCmd.Flags().String("cursor", "0", "分页游标（默认 \"0\"，翻页传 nextCursor）")
 	chatSearchCommonCmd.Flags().Bool("exclude-muted", false, "是否排除已设置免打扰的群聊（默认 false）")
+	chatSearchCommonCmd.Flags().String("group-type", "", "按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；不传保持原范围")
 	AddPagedMCPFlags(chatSearchCommonCmd)
 	chatMessageSearchCommonCmd.Flags().String("nicks", "", "要搜索的昵称列表，逗号分隔 (必填)")
 	_ = chatMessageSearchCommonCmd.MarkFlagRequired("nicks")
@@ -6147,6 +6244,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	_ = chatMessageSearchCommonCmd.Flags().MarkHidden("size")
 	chatMessageSearchCommonCmd.Flags().String("cursor", "0", "分页游标（默认 \"0\"，翻页传 nextCursor）")
 	chatMessageSearchCommonCmd.Flags().Bool("exclude-muted", false, "是否排除已设置免打扰的群聊（默认 false）")
+	chatMessageSearchCommonCmd.Flags().String("group-type", "", "按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；不传保持原范围")
 	AddPagedMCPFlags(chatMessageSearchCommonCmd)
 	chatMessageSearchCommonCmd.Flags().String("group", "", "")
 	_ = chatMessageSearchCommonCmd.Flags().MarkHidden("group")
@@ -7600,6 +7698,10 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err != nil {
 				return err
 			}
+			xpnContent := mustGetFlag(cmd, "xpn-content")
+			if err := ValidateChatA2UIXpnContent(xpnContent, cmd.Flags().Changed("xpn-content")); err != nil {
+				return err
+			}
 			if atAll {
 				messages = cardmentions.RewriteMentionAllTags(messages)
 			}
@@ -7611,6 +7713,9 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				"flowStatus":      defaultA2UIFlowStatus,
 				"a2uiMessages":    messages,
 				"summary":         summary,
+			}
+			if cmd.Flags().Changed("xpn-content") {
+				toolArgs["xpnContent"] = xpnContent
 			}
 			if len(atIDs) > 0 {
 				toolArgs["atOpenDingTalkIds"] = atIDs
@@ -7674,6 +7779,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				{Name: "a2ui-annotations", Property: "a2uiAnnotations", Required: boolPtr(false), InterfaceType: "array"},
 				{Name: "support-forward", Property: "supportForward", Required: boolPtr(false), InterfaceType: "boolean"},
 				{Name: "summary", Property: "summary", Required: boolPtr(false), InterfaceType: "string", Description: "卡片无法渲染时的降级文案；省略时为“互动卡片”，显式空白会被拒绝"},
+				{Name: "xpn-content", Property: "xpnContent", Required: boolPtr(false), InterfaceType: "string", Description: "可选通知文案，与 summary 独立；省略沿用默认通知行为，显式空白会被拒绝"},
 				{Name: "conversation-id", Property: "openConversationId", Required: boolPtr(false)},
 				{Name: "open-dingtalk-id", Property: "receiverOpenDingTalkId", Required: boolPtr(false)},
 				{Name: "reference-open-message-id", Property: "replyTo.referenceOpenMessageId", Required: boolPtr(false), InterfaceType: "string", Description: "被回复消息的加密 openMessageId（可选）"},
@@ -7691,6 +7797,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 	chatMessageSendA2UICardCmd.Flags().StringSlice("at-open-dingtalk-ids", nil, "@ 的成员 openDingTalkId（仅群聊；检查静态 Markdown 与同批绑定值，合法绑定可延后填充；透传 atOpenDingTalkIds，声明总数含重复不超过 100）")
 	chatMessageSendA2UICardCmd.Flags().Bool("at-all", false, "@所有人（仅群聊；静态正文须含 <a atId=\"all\">，合法绑定可延后填充；线上传 atAll 并改写已知标签为高亮别名）")
 	chatMessageSendA2UICardCmd.Flags().String("summary", "", "卡片无法渲染时的降级文案；省略时为“互动卡片”，显式传入时不能为空")
+	chatMessageSendA2UICardCmd.Flags().String("xpn-content", "", "可选通知文案，与 --summary 独立；省略沿用默认通知行为，显式空白会被拒绝")
 	chatMessageSendA2UICardCmd.Flags().String("content", "", "A2UI 卡片消息 JSON 字符串数组，或 - 从 stdin 读取 (必填)")
 	_ = chatMessageSendA2UICardCmd.MarkFlagRequired("content")
 	cli.AnnotateRuntimeConstraints(chatMessageSendA2UICardCmd, cli.RuntimeSchemaConstraints{
@@ -10467,6 +10574,116 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 		},
 	})
 
+	// ── group batch-audit-join-validation: 批量审批入群验证 ─────────────────
+
+	chatGroupBatchAuditJoinValidationCmd := &cobra.Command{
+		Use:   "batch-audit-join-validation",
+		Short: "批量审批入群验证（同一群 1-50 条，通过/拒绝）",
+		Long: `对同一群的多条入群申请一次批量审批（通过/拒绝），服务端按输入顺序逐项执行并返回逐项结果。
+
+--items 为 JSON array（1-50 项）或 @工作目录内相对文件；每项包含:
+  applyRecordId    — 申请记录 ID（int64 正整数，同批去重）
+  status           — 审批动作：AuditApprove(通过) / AuditRefuse(拒绝)
+  auditDescription — 审批说明（可选）
+  身份字段二选一互斥、同批必须统一: applicantUserId+inviterUserId（字符串组织 userId，MCP 换算 UID）或 applicantOpenDingTalkId+inviterOpenDingTalkId（字符串开放 ID）
+
+整批预检在写前完成（预检失败 0 写）。部分失败时成功项仍然生效：
+  - status=success / already_handled  — 已生效（already_handled 表示记录此前已有终态）
+  - status=failed + executionState=confirmed_failed / not_started — 确认未完成
+  - status=failed + executionState=unknown — 已发起但终态未确认，先回查再决定，不要盲目重试`,
+		Example: `  dws chat group batch-audit-join-validation --conversation-id <openConversationId> --items '[{"applyRecordId":123,"status":"AuditApprove","applicantUserId":"1001","inviterUserId":"2002"}]'
+  dws chat group batch-audit-join-validation --group <openConversationId> --items '[{"applyRecordId":123,"status":"AuditRefuse","applicantOpenDingTalkId":"D-a","inviterOpenDingTalkId":"D-b"}]'
+  dws chat group batch-audit-join-validation --group <openConversationId> --items @batch-items.json
+  # 查询待审批记录: dws chat +chat-list-join-requests`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateRequiredFlagWithAliases(cmd, "conversation-id", "group"); err != nil {
+				return err
+			}
+			if err := validateRequiredFlags(cmd, "items"); err != nil {
+				return err
+			}
+			items, err := ParseBatchAuditJoinItems(mustGetFlag(cmd, "items"))
+			if err != nil {
+				return err
+			}
+			toolArgs := map[string]any{
+				"openConversationId": flagOrFallback(cmd, "conversation-id", "group"),
+				"items":              items,
+			}
+			if deps.Caller.DryRun() {
+				return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+					"tool": "batch_audit_join_group", "arguments": toolArgs, "executed": false,
+				}, output.WithDryRun()))
+			}
+			return StoreBatchAuditJoinResult(cmd.Context(), toolArgs)
+		},
+	}
+	corecmd.RegisterFlags(chatGroupBatchAuditJoinValidationCmd, []LeafFlag{{
+		Name:     "conversation-id",
+		Usage:    "群 openConversationId (必填)",
+		Required: true,
+		Aliases:  []string{"group"},
+	}})
+	// conversation-id 带 --group 别名：cobra MarkFlagRequired 只认主名，
+	// 走 RunE 的 validateRequiredFlagWithAliases 校验；items 同样在 RunE
+	// 校验以保持 validation/3 退出码一致。
+	chatGroupBatchAuditJoinValidationCmd.Flags().String("items", "", batchAuditJoinItemsDescription+" (必填)")
+	DeclareLeafMetadata(chatGroupBatchAuditJoinValidationCmd, LeafSpec{
+		OutputRollout: output.RolloutUnifiedActive,
+		Safety: contract.SafetySpec{
+			Effect: "write", Risk: "medium",
+			Confirmation: "user_required", Idempotency: "unknown",
+		},
+		Contract: LeafContract{
+			Identity: contract.ToolIdentitySpec{
+				ProductID:      "chat",
+				Name:           "batch_audit_join_group",
+				CanonicalPath:  "chat.batch_audit_join_group",
+				CLIPath:        "chat group batch-audit-join-validation",
+				PrimaryCLIPath: "chat group batch-audit-join-validation",
+			},
+			Description: "批量审批同一群 1-50 条入群验证申请：服务端顺序执行，返回逐项结果（success/already_handled/failed 三态与 executionState）；部分完成以 partial_failure 收口",
+			Interface: &contract.InterfaceSpec{
+				Mode:         "mcp",
+				Availability: "available",
+				Ref:          &contract.InterfaceRefSpec{ProductID: "im", RPCName: "batch_audit_join_group"},
+			},
+			Selection: contract.SelectionSpec{
+				AgentSummary: "批量审批同一群的入群申请（通过/拒绝）",
+				UseWhen:      []string{"同一群有多条待审批的入群申请，需要一次通过或拒绝多条时"},
+				AvoidWhen:    []string{"单条审批使用 chat +chat-audit-join；查看待审批列表先用 chat +chat-list-join-requests；同群多条批量审批优先选用 chat +chat-batch-audit-join"},
+				Examples:     []string{`dws chat group batch-audit-join-validation --conversation-id <openConversationId> --items '[{"applyRecordId":123,"status":"AuditApprove","applicantUserId":"1001","inviterUserId":"2002"}]'`},
+			},
+			Parameters: []contract.ParamDecl{
+				{Name: "conversation-id", Property: "openConversationId", Required: boolPtr(true)},
+				{Name: "items", Property: "items", Required: boolPtr(true), InterfaceType: "array", Description: batchAuditJoinItemsDescription},
+			},
+			Result: &contract.ResultSpec{
+				Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomePartialFailure, contract.ResultOutcomeFailure},
+				DataSchema: json.RawMessage(`{
+					"type":"object","description":"批量审批汇总与逐项有序结果；outcome=success 表示全部 success/already_handled，partial_failure 表示部分完成（exit 7，三通道明细在 data），failure 表示全部失败或请求级失败（已生成结果在 error.details.batchResult）",
+					"properties":{
+						"batchStatus":{"type":"string","enum":["success","partial_failure","failure"],"description":"服务端整批结论"},
+						"totalCount":{"type":"integer","description":"恒等于 successCount+failCount+alreadyHandledCount"},
+						"successCount":{"type":"integer","description":"status=success 的行数"},
+						"failCount":{"type":"integer","description":"status=failed 的行数（含 executionState=unknown）"},
+						"alreadyHandledCount":{"type":"integer","description":"status=already_handled 的行数"},
+						"results":{"type":"array","description":"与输入等长有序；partial 时按 succeeded/failed/unknown 三通道划分","items":{"type":"object","properties":{
+							"index":{"type":"integer","description":"对应输入 items 下标（从 0 开始）"},
+							"applyRecordId":{"type":"string","description":"十进制文本，避免 int64 精度丢失"},
+							"status":{"type":"string","enum":["success","already_handled","failed"],"description":"该申请记录的审批结果：success 本次生效 / already_handled 此前已有终态 / failed 未完成"},
+							"handledStatus":{"type":"string","description":"already_handled 时记录的原终态：AuditApprove/AuditDelete/AuditIgnore/AuditRefuse/AuditBlock"},
+							"errorCode":{"type":["string","number","null"],"description":"下游业务错误码"},
+							"errorMsg":{"type":["string","null"],"description":"下游业务错误信息"},
+							"executionState":{"type":"string","enum":["confirmed_failed","unknown","not_started"],"description":"failed 行的执行状态；unknown 表示已发起未确认，需回查"}
+						},"additionalProperties":true}}
+					},
+					"additionalProperties":true
+				}`),
+			},
+		},
+	})
+
 	// callChatGroupJoinTool invokes one IM group-join tool. Under the unified
 	// rollout it stores a CommandResult so the declared Result contract reaches
 	// the Schema delivery path; the legacy rollout keeps the print path.
@@ -12157,7 +12374,7 @@ pl_PL, sv_SE, fi_FI, cs_CZ, ar_SA, tl_PH, he_IL, nl_NL, lo_LA, it_IT`,
 	})
 	chatTextCmd.AddCommand(chatTextTranslateCmd)
 
-	chatGroupCmd.AddCommand(chatGroupBotsCmd, chatGroupDismissCmd, chatGroupSetHistoryCmd, chatGroupListMyGroupsCmd, chatGroupUpdateNickCmd, chatGroupUpdateAliasCmd, chatGroupListAllCmd, chatGroupListJoinValidationsCmd, chatGroupAuditJoinValidationCmd, chatGroupJoinByGroupIdCmd, chatGroupGetInfoByInviteUrlCmd, chatGroupJoinByInviteUrlCmd, chatGroupNoticeCmd, chatGroupShareInviteCmd, chatGroupUpgradeToExternalCmd)
+	chatGroupCmd.AddCommand(chatGroupBotsCmd, chatGroupDismissCmd, chatGroupSetHistoryCmd, chatGroupListMyGroupsCmd, chatGroupUpdateNickCmd, chatGroupUpdateAliasCmd, chatGroupListAllCmd, chatGroupListJoinValidationsCmd, chatGroupAuditJoinValidationCmd, chatGroupBatchAuditJoinValidationCmd, chatGroupJoinByGroupIdCmd, chatGroupGetInfoByInviteUrlCmd, chatGroupJoinByInviteUrlCmd, chatGroupNoticeCmd, chatGroupShareInviteCmd, chatGroupUpgradeToExternalCmd)
 
 	// ── chat group user-settings ──
 	chatGroupUserSettingsCmd := newGroupCommand(&cobra.Command{

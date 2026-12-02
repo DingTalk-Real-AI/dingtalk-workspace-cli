@@ -36,6 +36,9 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 		if _, err := helpers.NormalizeChatA2UISummary("card-summary", rt.Str("card-summary"), rt.Command().Flags().Changed("card-summary")); err != nil {
 			return err
 		}
+		if err := helpers.ValidateChatA2UIXpnContent(rt.Str("xpn-content"), rt.Command().Flags().Changed("xpn-content")); err != nil {
+			return err
+		}
 		if len(rt.StrSlice("at-open-dingtalk-ids")) > 0 || rt.Bool("at-all") {
 			if err := cardmentions.ValidateMentionConsistency(messages, uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")), rt.Bool("at-all")); err != nil {
 				return apperrors.NewValidation(err.Error())
@@ -43,7 +46,8 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 		}
 	} else if rt.Str("card-summary") != "" || rt.Str("biz-card-id") != "" || rt.Str("request-id") != "" ||
 		rt.Command().Flags().Changed("card-summary") || rt.Command().Flags().Changed("support-forward") ||
-		rt.Command().Flags().Changed("biz-card-id") || rt.Command().Flags().Changed("request-id") {
+		rt.Command().Flags().Changed("biz-card-id") || rt.Command().Flags().Changed("request-id") ||
+		rt.Command().Flags().Changed("xpn-content") {
 		return apperrors.NewValidation("卡片参数仅用于 --a2ui-messages")
 	}
 	if rt.Str("image-url") != "" {
@@ -116,10 +120,17 @@ func executeMessagesSendUserShare(rt *shortcut.RuntimeContext, group, openID, ki
 		if err != nil {
 			return err
 		}
+		xpnContent, _ := rt.Command().Flags().GetString("xpn-content")
+		if err := helpers.ValidateChatA2UIXpnContent(xpnContent, rt.Command().Flags().Changed("xpn-content")); err != nil {
+			return err
+		}
 		if rt.Bool("at-all") {
 			messages = cardmentions.RewriteMentionAllTags(messages)
 		}
 		args := map[string]any{"requestId": requestID, "bizCardId": cardID, "a2uiMessages": messages, "summary": summary, "supportForward": rt.Bool("support-forward"), "protocolVersion": "1.0", "flowStatus": "PROCESSING"}
+		if rt.Command().Flags().Changed("xpn-content") {
+			args["xpnContent"] = xpnContent
+		}
 		if ids := uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")); len(ids) > 0 {
 			args["atOpenDingTalkIds"] = ids
 		}
