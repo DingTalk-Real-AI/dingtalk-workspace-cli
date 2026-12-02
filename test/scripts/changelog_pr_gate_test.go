@@ -1443,6 +1443,7 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 			"            policy_profile=\n" +
 			"          fi",
 		`COVERAGE_DIFF_PROFILE="$policy_profile"`,
+		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 	} {
 		if !strings.Contains(coverageJob, want) {
 			t.Errorf("Code Admission workflow missing scoped coverage contract %q", want)

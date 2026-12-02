@@ -1945,7 +1945,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
+        run: &resolve-coverage-refs |
           set -eu
           base_ref="$PUSH_BEFORE_SHA"
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
@@ -2068,13 +2068,13 @@ jobs:
     needs: lint
     if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.full_suite == 'true' }}
     runs-on: ubuntu-latest
-    # The unchanged base already needs about nine minutes on hosted runners.
-    # Keep both complete coverage passes and allow for the expanded command tree.
+    # Allow the original full pass when the diff or dependency graph is unavailable.
     timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Go
@@ -2091,15 +2091,18 @@ jobs:
             sudo apt-get install -y zip unzip
           fi
 
+      - name: Resolve authoritative coverage base
+        continue-on-error: true
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: *resolve-coverage-refs
+
       - name: Run policy and shortcut coverage
         run: |
           go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic ./pkg/... ./scripts/policy/...
-          go test -count=1 \
-            -run '^(TestAllShortcuts|TestCrossPlatformCoverage)' \
-            -coverpkg=./internal/app,./internal/helpers,./internal/shortcut/... \
-            -coverprofile=coverage-shortcut.txt \
-            -covermode=atomic \
-            ./internal/app ./internal/helpers ./internal/shortcut/...
+          python3 scripts/ci/run-supporting-coverage.py
 
       - name: Upload supporting coverage profiles
         uses: actions/upload-artifact@v4
