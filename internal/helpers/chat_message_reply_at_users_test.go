@@ -102,12 +102,21 @@ func TestChatMessageReplyAtUsersFlagAndPayload(t *testing.T) {
 			if _, exists := call.args["atUserIds"]; exists {
 				t.Fatalf("unsupported atUserIds unexpectedly forwarded: %#v", call.args)
 			}
-			var content map[string]string
+			var content map[string]any
 			if err := json.Unmarshal([]byte(call.args["content"].(string)), &content); err != nil {
 				t.Fatalf("reply content is invalid JSON: %v", err)
 			}
-			if content["content"] != tt.wantText {
-				t.Fatalf("reply text = %q, want %q", content["content"], tt.wantText)
+			if got, _ := content["content"].(string); got != tt.wantText {
+				t.Fatalf("reply text = %q, want %q", got, tt.wantText)
+			}
+			wantIDs := make([]any, len(tt.wantOpenIDs))
+			for i, id := range tt.wantOpenIDs {
+				wantIDs[i] = id
+			}
+			// main delivers the merged mentions as a JSON array; --at-users must
+			// fold its resolved ids into that array, not rebuild a CSV string.
+			if got := content["atOpenDingTalkIds"]; !reflect.DeepEqual(got, wantIDs) {
+				t.Fatalf("content atOpenDingTalkIds = %#v, want %#v", got, wantIDs)
 			}
 		})
 	}
