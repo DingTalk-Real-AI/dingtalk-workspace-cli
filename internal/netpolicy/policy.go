@@ -101,7 +101,7 @@ func Resolve(s Settings, o Overrides, e Environment) (*Policy, error) {
 	}
 	if p.mode != "direct" {
 		var err error
-		if p.rules, p.all, err = parseBypass(p.noProxy); err != nil {
+		if p.rules, p.all, err = parseBypass(p.noProxy, p.noProxySource != "NO_PROXY", p.noProxySource); err != nil {
 			return nil, err
 		}
 		if p.mode == "auto" {
@@ -173,7 +173,7 @@ func parseProxy(raw string, legacy bool) (*url.URL, error) {
 	return u, nil
 }
 
-func parseBypass(raw string) ([]bypassRule, bool, error) {
+func parseBypass(raw string, strict bool, source string) ([]bypassRule, bool, error) {
 	var rules []bypassRule
 	for _, entry := range strings.Split(raw, ",") {
 		entry = strings.ToLower(strings.TrimSpace(entry))
@@ -183,38 +183,72 @@ func parseBypass(raw string) ([]bypassRule, bool, error) {
 		if entry == "*" {
 			return nil, true, nil
 		}
-		r := bypassRule{}
-		if prefix, err := netip.ParsePrefix(entry); err == nil {
-			r.network = prefix
-			rules = append(rules, r)
+		rule, kind, ok := parseBypassEntry(entry)
+		if !ok {
+			if strict {
+				return nil, false, fmt.Errorf("network: invalid NO_PROXY %s from %s (value omitted)", kind, source)
+			}
 			continue
 		}
-		if ip, err := netip.ParseAddr(entry); err == nil {
-			r.ip = ip.Unmap()
-			rules = append(rules, r)
-			continue
-		}
-		host, port, err := net.SplitHostPort(entry)
-		if err == nil {
-			portNumber, portErr := strconv.Atoi(port)
-			if portErr != nil || portNumber < 1 || portNumber > 65535 {
-				return nil, false, fmt.Errorf("network: invalid NO_PROXY port (value omitted)")
-			}
-			r.port = port
-			entry = host
-		}
-		if ip, err := netip.ParseAddr(entry); err == nil {
-			r.ip = ip.Unmap()
-		} else {
-			r.host = strings.TrimPrefix(strings.TrimPrefix(entry, "*."), ".")
-			r.subdomains = strings.HasPrefix(entry, ".") || strings.HasPrefix(entry, "*.")
-			if r.host == "" || strings.ContainsAny(r.host, "/:*[] \t\r\n") {
-				return nil, false, fmt.Errorf("network: invalid NO_PROXY entry (value omitted)")
-			}
-		}
-		rules = append(rules, r)
+		rules = append(rules, rule)
 	}
 	return rules, false, nil
+}
+
+func parseBypassEntry(entry string) (bypassRule, string, bool) {
+	var r bypassRule
+	if prefix, ok := parseBypassPrefix(entry); ok {
+		r.network = prefix
+		return r, "", true
+	}
+	if ip, ok := parseBypassIP(entry); ok {
+		r.ip = ip
+		return r, "", true
+	}
+	if host, port, err := net.SplitHostPort(entry); err == nil {
+		portNumber, portErr := strconv.Atoi(port)
+		if portErr != nil || portNumber < 1 || portNumber > 65535 {
+			return bypassRule{}, "port", false
+		}
+		r.port = port
+		entry = host
+	}
+	if ip, err := netip.ParseAddr(entry); err == nil {
+		r.ip = ip.Unmap()
+		return r, "", true
+	}
+	r.subdomains = strings.HasPrefix(entry, ".") || strings.HasPrefix(entry, "*.")
+	r.host = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(entry, "*."), "."), ".")
+	if r.host == "" || strings.ContainsAny(r.host, "/:*[] \t\r\n") {
+		return bypassRule{}, "entry", false
+	}
+	return r, "", true
+}
+
+func parseBypassPrefix(entry string) (netip.Prefix, bool) {
+	if prefix, err := netip.ParsePrefix(entry); err == nil {
+		return prefix, true
+	}
+	if strings.HasPrefix(entry, "[") {
+		if end := strings.Index(entry, "]/"); end > 1 {
+			if prefix, err := netip.ParsePrefix(entry[1:end] + entry[end+1:]); err == nil && prefix.Addr().Is6() {
+				return prefix, true
+			}
+		}
+	}
+	return netip.Prefix{}, false
+}
+
+func parseBypassIP(entry string) (netip.Addr, bool) {
+	if ip, err := netip.ParseAddr(entry); err == nil {
+		return ip.Unmap(), true
+	}
+	if strings.HasPrefix(entry, "[") && strings.HasSuffix(entry, "]") {
+		if ip, err := netip.ParseAddr(entry[1 : len(entry)-1]); err == nil && ip.Is6() {
+			return ip.Unmap(), true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 func (p *Policy) route(u *url.URL) (*url.URL, string, error) {

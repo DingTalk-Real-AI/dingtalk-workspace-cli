@@ -42,7 +42,7 @@ func TestAssembledSchemaMetaIndexMatchesCatalog(t *testing.T) {
 
 func TestResolveMetaLazilyAssemblesRegisteredSourceRoot(t *testing.T) {
 	if os.Getenv(schemaLazyMetaIndexChildEnv) == "1" {
-		// Child process starts fresh; TestMain installs assembled delivery.
+		// The child starts with a lazy, single-tool delivery source.
 		// MCP/parameter embeds may load from unrelated package init — only
 		// Catalog/MetaIndex must stay at zero until ResolveMeta.
 		counts := RuntimeSchemaMetadataLoadCounts()
@@ -99,9 +99,10 @@ func TestResolveMetaFailsClosedWithoutSourceRoot(t *testing.T) {
 	ResolveMeta("dev app delete")
 }
 
+const schemaLazyMetaIndexOnceChildEnv = "DWS_SCHEMA_LAZY_META_INDEX_ONCE_CHILD"
+
 func TestResolveMetaLoadsOnlyOnce(t *testing.T) {
-	const childEnv = "DWS_SCHEMA_LAZY_META_INDEX_ONCE_CHILD"
-	if os.Getenv(childEnv) == "1" {
+	if os.Getenv(schemaLazyMetaIndexOnceChildEnv) == "1" {
 		var wait sync.WaitGroup
 		for range 32 {
 			wait.Add(1)
@@ -118,7 +119,7 @@ func TestResolveMetaLoadsOnlyOnce(t *testing.T) {
 	}
 
 	command := exec.Command(os.Args[0], "-test.run=^TestResolveMetaLoadsOnlyOnce$", "-test.count=1")
-	command.Env = append(os.Environ(), childEnv+"=1")
+	command.Env = append(os.Environ(), schemaLazyMetaIndexOnceChildEnv+"=1")
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("meta index once child failed: %v\n%s", err, strings.TrimSpace(string(output)))

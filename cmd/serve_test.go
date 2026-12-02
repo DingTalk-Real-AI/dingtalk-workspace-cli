@@ -15,12 +15,16 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
@@ -267,5 +271,148 @@ func decodeServe(t *testing.T, response *httptest.ResponseRecorder, target any) 
 	t.Helper()
 	if err := json.Unmarshal(response.Body.Bytes(), target); err != nil {
 		t.Fatalf("decode response: %v", err)
+	}
+}
+
+func TestServeRunRejectsInvalidAddress(t *testing.T) {
+	testseam.Swap(t, &os.Args, []string{"dws", "serve", "--addr", "127.0.0.1"})
+	if code := run(); code != 2 {
+		t.Fatalf("run() = %d, want 2", code)
+	}
+}
+
+func TestServeRunReportsListenFailure(t *testing.T) {
+	t.Setenv("DWS_NO_UPDATE_CHECK", "")
+	t.Setenv("DWS_AUDIT", "")
+	_, code := maybeServe([]string{"serve", "--addr", "127.0.0.1:65536"})
+	if code != 4 {
+		t.Fatalf("exit code = %d, want 4", code)
+	}
+}
+
+func TestServeSendEndpoint(t *testing.T) {
+	want := []string{
+		"chat", "message", "send", "--conversation-id", "test-conversation",
+		"--content", "hello world", "-f", "json", "--yes", "--ai-tag=false",
+	}
+	mux := newServeMux(func(args []string) serveResponse {
+		if !slices.Equal(args, want) {
+			t.Fatalf("executor args = %q, want %q", args, want)
+		}
+		return serveResponse{OK: true, Stdout: "receipt"}
+	})
+	body := `{"conversationId":"test-conversation","text":"hello world","aiTag":false}`
+	response := serveRequestTo(t, mux, "/send", body)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", response.Code)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	var payload serveResponse
+	decodeServe(t, response, &payload)
+	if !payload.OK || payload.Stdout != "receipt" {
+		t.Fatalf("payload = %+v", payload)
+	}
+}
+
+func TestServeSendRejectsInvalidRequest(t *testing.T) {
+	cases := []struct {
+		name   string
+		method string
+		body   string
+		want   int
+	}{
+		{name: "wrong method", method: http.MethodGet, want: http.StatusMethodNotAllowed},
+		{name: "malformed body", method: http.MethodPost, body: `{"text":`, want: http.StatusBadRequest},
+	}
+	mux := newServeMux(func(args []string) serveResponse {
+		t.Fatalf("executor must not run, got %v", args)
+		return serveResponse{}
+	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(tc.method, "/send", strings.NewReader(tc.body))
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != tc.want {
+				t.Fatalf("status = %d, want %d", response.Code, tc.want)
+			}
+		})
+	}
+}
+
+func TestServeRunServesHealth(t *testing.T) {
+	t.Setenv("DWS_NO_UPDATE_CHECK", "")
+	t.Setenv("DWS_AUDIT", "")
+	type runningServer struct {
+		server *http.Server
+		addr   string
+	}
+	started := make(chan runningServer, 1)
+	testseam.Swap(t, &serveHTTP, func(server *http.Server, listener net.Listener) error {
+		started <- runningServer{server: server, addr: listener.Addr().String()}
+		return server.Serve(listener)
+	})
+	testseam.Swap(t, &os.Args, []string{"dws", "serve", "--addr", "127.0.0.1:0"})
+	done := make(chan int, 1)
+	go func() { done <- run() }()
+
+	var running runningServer
+	select {
+	case running = <-started:
+	case code := <-done:
+		t.Fatalf("run() returned %d before serving", code)
+	}
+	defer func() {
+		if err := running.server.Close(); err != nil {
+			t.Errorf("close HTTP server: %v", err)
+		}
+		if code := <-done; code != 0 {
+			t.Errorf("run() after HTTP server closes = %d, want 0", code)
+		}
+	}()
+
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	response, err := client.Get("http://" + running.addr + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var health struct {
+		OK  bool `json:"ok"`
+		PID int  `json:"pid"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&health); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || !health.OK || health.PID != os.Getpid() {
+		t.Fatalf("status = %d, body = %+v", response.StatusCode, health)
+	}
+}
+
+func TestServeRunReportsServerFailure(t *testing.T) {
+	t.Setenv("DWS_NO_UPDATE_CHECK", "")
+	t.Setenv("DWS_AUDIT", "")
+	testseam.Swap(t, &serveHTTP, func(_ *http.Server, listener net.Listener) error {
+		_ = listener.Close()
+		return errors.New("HTTP server stopped unexpectedly")
+	})
+	if code := runServe([]string{"--addr", "127.0.0.1:0"}); code != 4 {
+		t.Fatalf("runServe() = %d, want 4", code)
+	}
+}
+
+func TestExecuteArgsReportsPipeFailure(t *testing.T) {
+	previous := os.Args
+	testseam.Swap(t, &servePipe, func() (*os.File, *os.File, error) {
+		return nil, nil, errors.New("pipe unavailable")
+	})
+	result := executeArgs([]string{"version"})
+	if result.OK || result.Error != "pipe unavailable" {
+		t.Fatalf("result = %+v", result)
+	}
+	if !slices.Equal(os.Args, previous) {
+		t.Fatalf("process argv = %q, want %q", os.Args, previous)
 	}
 }

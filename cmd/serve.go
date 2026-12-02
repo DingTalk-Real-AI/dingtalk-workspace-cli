@@ -80,6 +80,9 @@ func maybeServe(args []string) (bool, int) {
 	return true, runServe(args[1:])
 }
 
+var serveHTTP = (*http.Server).Serve
+var servePipe = os.Pipe
+
 func runServe(args []string) int {
 	addr, ok := serveAddr(args)
 	if !ok {
@@ -108,7 +111,7 @@ func runServe(args []string) int {
 	}
 
 	fmt.Printf("[serve] listening on http://%s (pid %d)\n", listener.Addr().String(), os.Getpid())
-	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+	if err := serveHTTP(server, listener); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "[serve] exit: %v\n", err)
 		return 4
 	}
@@ -221,7 +224,7 @@ func executeArgs(args []string) serveResponse {
 	os.Args = append([]string{previous[0]}, args...)
 	defer func() { os.Args = previous }()
 
-	reader, writer, err := os.Pipe()
+	reader, writer, err := servePipe()
 	if err != nil {
 		return serveResponse{OK: false, Error: err.Error()}
 	}

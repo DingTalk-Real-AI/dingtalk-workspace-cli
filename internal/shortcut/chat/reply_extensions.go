@@ -125,23 +125,20 @@ func replyMentionBody(rt *shortcut.RuntimeContext, user bool) string {
 	return helpers.PrepareChatReplyMentions(rt.StrFirst("text", "markdown", "content"), uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")), rt.Bool("at-all"), user)
 }
 
-func addReplyMentionParams(rt *shortcut.RuntimeContext, args map[string]any, bot bool) {
+func addReplyMentionParams(rt *shortcut.RuntimeContext, args map[string]any, bot bool) ([]string, bool) {
 	ids := uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids"))
+	atAll := rt.Bool("at-all")
 	if bot {
 		if len(ids) > 0 {
 			args["atOpendingtalkIds"] = ids
 		}
-		if rt.Bool("at-all") {
+		if atAll {
 			args["isAtAll"] = "true"
 		}
 	} else {
-		if len(ids) > 0 {
-			args["atOpenDingTalkIds"] = ids
-		}
-		if rt.Bool("at-all") {
-			args["atAll"] = true
-		}
+		helpers.SetChatGroupMentionParams(args, ids, atAll)
 	}
+	return ids, atAll
 }
 
 func executeReplyExtensions(rt *shortcut.RuntimeContext, target replyTarget) error {

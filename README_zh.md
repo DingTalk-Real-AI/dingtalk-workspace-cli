@@ -35,6 +35,7 @@
 - [功能特性](#功能特性)
 - [核心服务](#核心服务)
 - [安全设计](#安全设计)
+- [复用本机 DWS 进程](#复用本机-dws-进程)
 - [参考与文档](#参考与文档)
 - [OpenHarmony 构建](#openharmony-构建)
 - [贡献指南](#贡献指南)
@@ -889,6 +890,18 @@ dws dev connect --channel auto --robot-client-id <id> --robot-client-secret <sec
 </details>
 
 > 发现安全漏洞？请通过 [GitHub Security Advisories](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/security/advisories/new) 报告，详见 [SECURITY.md](./SECURITY.md)。
+
+## 复用本机 DWS 进程
+
+可信的本机应用频繁调用 DWS 时，可以用 `dws serve` 启动常驻进程。默认监听 `127.0.0.1:7799`，可用 `--addr` 指定其他回环地址和端口。服务没有 HTTP 身份验证，请在可信的机器上使用，避免通过代理或端口转发对外开放。
+
+| 接口 | 请求 |
+| --- | --- |
+| `GET /health` | 返回进程编号和 DWS 版本。 |
+| `POST /invoke` | 传入 JSON 格式的命令参数数组 `args`，例如 `{"args":["version"]}`。 |
+| `POST /send` | 传入包含 `conversationId` 和 `text` 的 JSON 对象。请求会直接发送群消息，无需二次确认。 |
+
+请求逐条执行。收到 HTTP 200 后，仍需查看 JSON 中的 `ok` 和 `exitCode` 确认命令结果。常驻进程会跳过逐次版本检查并关闭本地审计日志。需要保留审计记录时，请使用普通命令行调用。
 
 ## 参考与文档
 

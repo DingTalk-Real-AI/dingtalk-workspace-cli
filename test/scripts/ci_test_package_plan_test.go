@@ -1,9 +1,11 @@
 package scripts_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -173,29 +175,31 @@ func TestCIAppRaceLaneMatrixMatchesHelper(t *testing.T) {
 		}
 		body := admission[start:end]
 
-		for _, lane := range lanes {
-			want := "- app-" + lane
-			if !strings.Contains(body, want) {
-				t.Errorf("%s matrix is missing helper lane shard %q", job.name, want)
+		var shards []string
+		if job.name == "test-focused" {
+			const prefix = `shard: ${{ fromJSON(needs.lint.outputs.skills_only == 'true' && '["remaining"]' || '`
+			_, rest, ok := strings.Cut(body, prefix)
+			matrix, _, closed := strings.Cut(rest, `') }}`)
+			if !ok || !closed || json.Unmarshal([]byte(matrix), &shards) != nil {
+				t.Fatal("focused matrix must select only remaining for skill docs and a complete default shard list")
 			}
-		}
-
-		for _, line := range strings.Split(body, "\n") {
-			shard := strings.TrimSpace(line)
-			if !strings.HasPrefix(shard, "- app-") {
-				continue
-			}
-			name := strings.TrimPrefix(shard, "- app-")
-			matched := false
-			for _, lane := range lanes {
-				if lane == name {
-					matched = true
-					break
+		} else {
+			for _, line := range strings.Split(body, "\n") {
+				if shard, ok := strings.CutPrefix(strings.TrimSpace(line), "- app-"); ok {
+					shards = append(shards, "app-"+shard)
 				}
 			}
-			if !matched {
-				t.Errorf("%s matrix shard %q has no matching helper lane", job.name, shard)
+		}
+		var matrixLanes []string
+		for _, shard := range shards {
+			if lane, ok := strings.CutPrefix(shard, "app-"); ok {
+				matrixLanes = append(matrixLanes, lane)
 			}
+		}
+		slices.Sort(matrixLanes)
+		slices.Sort(lanes)
+		if !slices.Equal(matrixLanes, lanes) {
+			t.Errorf("%s app lanes = %v, want %v", job.name, matrixLanes, lanes)
 		}
 	}
 }
@@ -239,8 +243,8 @@ printf '%s\n' "$*" >> "$FAKE_GO_LOG"
 	if err != nil {
 		t.Fatalf("run lane-2 failed: %v\n%s", err, output)
 	}
-	for _, partition := range []string{"c-p-r", "c-m-o", "c-s-z"} {
-		want := "running internal/app race partition " + partition
+	for _, partition := range []string{"race partition c-p-r", "race partition c-m-o", "no-race partition schema"} {
+		want := "running internal/app " + partition
 		if !strings.Contains(string(output), want) {
 			t.Errorf("run-lane output missing %q:\n%s", want, output)
 		}

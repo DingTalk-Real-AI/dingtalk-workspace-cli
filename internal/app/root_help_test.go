@@ -341,7 +341,7 @@ func TestPublicServicesDeclareExistingHelpReferences(t *testing.T) {
 	}
 }
 
-func TestAgentVisibleLeavesHaveCompleteRenderableSafetyAndReferences(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAgentVisibleLeavesHaveCompleteRenderableSafetyAndReferences(t *testing.T) {
 	registry, err := cli.AssembleSchemaRegistry(NewSchemaSourceRootCommand())
 	if err != nil {
 		t.Fatalf("assemble Schema registry: %v", err)

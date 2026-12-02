@@ -98,7 +98,7 @@ func TestCrossPlatformCoverageReplyOptionalConversationAndMentionsReachSchema(t 
 	}
 }
 
-func TestCrossPlatformCoverageThreadTimeKeepsHistoricalFormat(t *testing.T) {
+func TestCrossPlatformCoverageSchemaThreadTimeKeepsHistoricalFormat(t *testing.T) {
 	tool := executeShortcutSchemaQuery(t, "--cli-path", "chat +thread-replies")
 	parameters := schemaContractMap(tool["parameters"])
 	if got := schemaContractString(parameters["time"]["format"]); got != "" {

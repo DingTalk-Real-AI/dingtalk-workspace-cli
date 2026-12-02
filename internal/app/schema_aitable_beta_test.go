@@ -53,7 +53,7 @@ func TestCrossPlatformCoverageAitableCreateUnknownErrorDelivery(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAitableBetaWaitAndSafetyDelivery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableBetaWaitAndSafetyDelivery(t *testing.T) {
 	for _, path := range []string{
 		"aitable base create", "aitable base copy", "aitable record create", "aitable record create-sub",
 		"aitable view create", "aitable view duplicate", "aitable form submit", "aitable dashboard create",

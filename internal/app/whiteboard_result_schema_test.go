@@ -81,7 +81,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateLanguageSchema(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageWhiteboardTemplateScopeSelectionDelivered(t *testing.T) {
+func TestCrossPlatformCoverageSchemaWhiteboardTemplateScopeSelectionDelivered(t *testing.T) {
 	tests := []struct {
 		path     string
 		useTerms []string
@@ -170,7 +170,7 @@ func TestCrossPlatformCoverageWhiteboardDiffContractDeliveredInFullAndCompactSch
 	}
 }
 
-func TestCrossPlatformCoverageWhiteboardNativeRoutingAndCreateContractsDelivered(t *testing.T) {
+func TestCrossPlatformCoverageSchemaWhiteboardNativeRoutingAndCreateContractsDelivered(t *testing.T) {
 	query := executeShortcutSchemaQuery(t, "--cli-path", "whiteboard query", "--compact")
 	queryParams := schemaContractMap(query["parameters"])
 	if required, _ := queryParams["part-id"]["required"].(bool); required {
@@ -270,7 +270,7 @@ func containsSchemaContractString(values []string, expected string) bool {
 	return false
 }
 
-func TestCrossPlatformCoverageWhiteboardExportDryRunContractsDelivered(t *testing.T) {
+func TestCrossPlatformCoverageSchemaWhiteboardExportDryRunContractsDelivered(t *testing.T) {
 	for _, path := range []string{"whiteboard export", "whiteboard export-get"} {
 		full := executeShortcutSchemaQuery(t, "--cli-path", path)
 		compact := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
@@ -289,7 +289,7 @@ func TestCrossPlatformCoverageWhiteboardExportDryRunContractsDelivered(t *testin
 	}
 }
 
-func TestCrossPlatformCoverageWhiteboardMergedCapabilities(t *testing.T) {
+func TestCrossPlatformCoverageSchemaWhiteboardMergedCapabilities(t *testing.T) {
 	for _, path := range []string{
 		"whiteboard render", "whiteboard +diff", "whiteboard +query", "whiteboard +update",
 		"whiteboard create-with-content", "whiteboard export", "whiteboard export-get",

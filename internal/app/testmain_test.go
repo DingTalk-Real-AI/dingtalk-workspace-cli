@@ -21,6 +21,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 )
 
 // TestMain isolates the on-disk keychain storage to a process-wide
@@ -87,6 +88,7 @@ func TestMain(m *testing.M) {
 	// skips PersistentPostRunE on expected command errors, and Windows cannot
 	// remove a TempDir while the audit lock is still open.
 	setupAuditSink()
+	runtimeContextResolve = func() runtimecontext.Result { return runtimecontext.Result{} }
 	openBrowserFunc = func(string) error { return nil }
 	// App tests may run in filtered CI processes. Install the same lazy Schema
 	// source factory as NewRootCommand without constructing a root so ResolveMeta

@@ -13,7 +13,7 @@ import (
 
 // 群号/邀请链接三命令必须经最终 Schema 投递路径发布非空 Result，
 // 且 full 与 compact 投影一致、运行时确实处于统一输出。
-func TestCrossPlatformCoverageChatGroupJoinResultDelivery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaChatGroupJoinResultDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		path       string
 		effect     string

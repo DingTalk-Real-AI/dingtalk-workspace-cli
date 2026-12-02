@@ -267,14 +267,13 @@ var MessagesReply = shortcut.Shortcut{
 			return executeReplyExtensions(rt, target)
 		}
 		refSender := target.sender
-		body := replyMentionBody(rt, true)
-		content := helpers.ChatQuoteContent(replyMessageID(rt), refSender, body)
 		params := rt.AddAIMessageTag(map[string]any{
 			"openConversationId": target.conversationID,
 			"msgType":            "reply",
-			"content":            string(content),
 		})
-		addReplyMentionParams(rt, params, false)
+		ids, atAll := addReplyMentionParams(rt, params, false)
+		body := helpers.PrepareChatReplyMentions(rt.StrFirst("text", "markdown", "content"), ids, atAll, true)
+		params["content"] = helpers.ChatQuoteContent(replyMessageID(rt), refSender, body, ids, atAll)
 		if value := rt.StrFirst("idempotency-key", "uuid"); value != "" {
 			params["uuid"] = value
 		}
