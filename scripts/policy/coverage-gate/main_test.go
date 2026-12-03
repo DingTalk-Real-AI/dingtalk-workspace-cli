@@ -202,6 +202,24 @@ func TestCrossPlatformCoverageRunUnionsRepeatedOverallProfiles(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageChangedPackageProbe(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "probe.out")
+	if err := os.WriteFile(profile, []byte("mode: atomic\nexample.org/pkg/a.go:2.1,2.15 1 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(string) (map[string][]lineRange, error) {
+		return map[string][]lineRange{"pkg/a.go": {{2, 2}}, "pkg/child/b.go": {{2, 2}}}, nil
+	}
+	args := []string{"--changed-package", "./pkg", "--module", "example.org", "--base-ref", "base", "--diff-profile", profile}
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr, load, nil); code != 2 || !strings.Contains(stderr.String(), "requires --changed-only") {
+		t.Fatalf("overall gate accepted scope: %d %s", code, stderr.String())
+	}
+	if code := run(append(args, "--changed-only"), &stdout, &stderr, load, nil); code != 0 || !strings.Contains(stdout.String(), "100.0000% (1 executable statements") {
+		t.Fatalf("scoped gate: %d %s %s", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestRunChangedOnlyWithBuildableScope(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "coverage.out")
 	body := "mode: atomic\nexample.com/project/internal/a.go:10.1,12.2 5 1\n"

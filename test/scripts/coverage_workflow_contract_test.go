@@ -218,7 +218,9 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 	supportingJob := admission[supportingStart:baselineStart]
 	for _, want := range []string{
 		"name: Coverage (supporting)", "fetch-depth: 0", "continue-on-error: true", "run: *resolve-coverage-refs",
-		"go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic ./pkg/... ./scripts/policy/...",
+		`packages="$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' ./pkg/... ./scripts/policy/...)"`,
+		`mapfile -t policy_pkgs < <(sed '/^$/d' <<< "$packages")`, `test "${#policy_pkgs[@]}" -gt 0`,
+		`go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic "${policy_pkgs[@]}"`,
 		"python3 scripts/ci/run-supporting-coverage.py", "name: coverage-supporting-profiles",
 		"            coverage-policy.txt\n            coverage-shortcut.txt",
 	} {
@@ -331,6 +333,8 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		"main_metadata_expected=success",
 		`"main metadata cache:$MAIN_METADATA_RESULT:$main_metadata_expected"`,
 		"pattern: coverage-current-*",
+		"additional_profile=coverage-shortcut.txt",
+		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 		"merge-multiple: true",
 		"for shard in app cli generators helpers remaining; do",
 		"test ! -f coverage.txt",

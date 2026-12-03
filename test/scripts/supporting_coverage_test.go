@@ -31,7 +31,7 @@ func TestSupportingCoverage(t *testing.T) {
 	}
 	base := commitChangedTestPackagesFixture(t, repo, "cross-package fixture")
 
-	// Record the real invocation, and allow just the dependency query to fail.
+	// Record actual test invocations and inject failures in planning or the early-exit probe.
 	bin := t.TempDir()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
@@ -41,7 +41,8 @@ func TestSupportingCoverage(t *testing.T) {
 if [ "$1" = list ] && [ "$2" = -test ]; then
   case "$GRAPH" in empty) exit 0;; failed) exit 1;; esac
 fi
-if [ "$1" = test ]; then printf '%s\n' "$*" > "$ARGS"; fi
+if [ "$1" = run ] && [ "$GRAPH" = probe-error ]; then exit 2; fi
+if [ "$1" = test ]; then printf '%s\n' "$*" >> "$ARGS"; fi
 exec "$REAL_GO" "$@"
 `), 0o755)
 	if err != nil {
@@ -69,8 +70,22 @@ exec "$REAL_GO" "$@"
 			}
 		} else {
 			want := "test -count=1 -run ^(TestAllShortcuts|TestCrossPlatformCoverage) -coverpkg=" + cover + " -coverprofile=coverage-shortcut.txt -covermode=atomic " + targets
-			if err != nil || strings.TrimSpace(string(got)) != want {
+			lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+			if err != nil || lines[0] != want {
 				t.Fatalf("got %s (%v)\nwant %s", got, err, want)
+			}
+			if graph == "probe-error" || graph == "app-needed" {
+				if len(lines) != 4 || !strings.Contains(string(got), "-list ") ||
+					strings.Count(string(got), "-covermode=atomic ./internal/app") != 2 ||
+					!strings.Contains(string(got), "^(TestCrossPlatformCoverageApp)$") ||
+					!strings.Contains(string(got), "^(TestCrossPlatformCoverageAppSchema)$") {
+					t.Fatalf("expected two isolated app partitions: %s", got)
+				}
+				checker := filepath.Join(root, "scripts/policy/coverage-gate/main.go")
+				runChangedTestPackagesCommand(t, repo, "go", "run", checker, "--changed-only",
+					"--module", "example.com/fixture", "--base-ref", baseRef, "--diff-profile", "coverage-shortcut.txt")
+			} else if len(lines) != 1 {
+				t.Fatalf("unexpected extra tests: %s", got)
 			}
 		}
 		if data, err := os.ReadFile(summary); err != nil || len(data) == 0 {
@@ -103,7 +118,7 @@ exec "$REAL_GO" "$@"
 		}
 	})
 
-	const consumers = "./internal/app ./internal/shortcut/builtin ./internal/shortcut/drive ./internal/shortcut/usage"
+	const consumers = "./internal/shortcut/builtin ./internal/shortcut/drive ./internal/shortcut/usage"
 	const full = "./internal/app ./internal/helpers ./internal/shortcut/..."
 	previous := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
 	writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/extra.go", "package drive\nconst Extra = true\n")
@@ -123,12 +138,32 @@ exec "$REAL_GO" "$@"
 	writeChangedTestPackagesFixture(t, repo, "internal/helpers/extra.go", "package helpers\nconst Extra = true\n")
 	next := commitChangedTestPackagesFixture(t, repo, "helpers change")
 	t.Run("helpers includes all transitive consumers", func(t *testing.T) {
-		run(t, head, next, "", "./internal/helpers", strings.Replace(consumers, "./internal/app", "./internal/app ./internal/helpers", 1))
+		run(t, head, next, "", "./internal/helpers", "./internal/helpers "+consumers)
 	})
 	t.Run("drive and embedded skill change", func(t *testing.T) {
 		writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/operations.go", "package drive\nimport \"example.com/fixture/internal/helpers\"\nfunc Value() int { return 2 * helpers.Value() }\n")
 		writeChangedTestPackagesFixture(t, repo, "skills/multi/dingtalk-drive/SKILL.md", "Updated drive commands\n")
+		writeChangedTestPackagesFixture(t, repo, "internal/cli/run.go", "package cli\nfunc Run() int { return 2 }\n")
+		writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/excluded.go", "//go:build fixture_disabled_tag\n\npackage drive\nfunc Excluded() int { return 1 }\n")
 		mixed := commitChangedTestPackagesFixture(t, repo, "drive implementation and embedded skill")
 		run(t, next, mixed, "", "./internal/shortcut/drive", consumers)
+	})
+	previous = strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+	t.Run("app alone reuses current full coverage", func(t *testing.T) {
+		writeChangedTestPackagesFixture(t, repo, "internal/app/only.go", "package app\nfunc Only() int { return 1 }\n")
+		head = commitChangedTestPackagesFixture(t, repo, "app only")
+		run(t, previous, head, "", "", "")
+	})
+	t.Run("app fills the missing changed statement", func(t *testing.T) {
+		writeChangedTestPackagesFixture(t, repo, "internal/shortcut/drive/operations.go", "package drive\nimport \"example.com/fixture/internal/helpers\"\nfunc Value() int { return 3 * helpers.Value() }\nfunc AppOnly() int { return 9 }\n")
+		writeChangedTestPackagesFixture(t, repo, "internal/app/app_test.go", `package app
+import ("testing"; "example.com/fixture/internal/shortcut/drive")
+func TestCrossPlatformCoverageApp(t *testing.T) { drive.AppOnly() }
+func TestCrossPlatformCoverageAppSchema(t *testing.T) {}
+func TestUnrelated(t *testing.T) { t.Fatal("unexpected unrelated test") }
+`)
+		mixed := commitChangedTestPackagesFixture(t, repo, "two changed statements with different consumers")
+		run(t, head, mixed, "app-needed", "./internal/shortcut/drive", consumers)
+		run(t, head, mixed, "probe-error", "./internal/shortcut/drive", consumers)
 	})
 }
