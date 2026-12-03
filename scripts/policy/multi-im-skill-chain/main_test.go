@@ -20,8 +20,9 @@ func TestCrossPlatformCoverageRunRepositoryAndSetupFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	commandRoot := app.NewRootCommand()
 	var stdout, stderr bytes.Buffer
-	if code := run(root, app.NewRootCommand(), &stdout, &stderr); code != 0 {
+	if code := run(root, commandRoot, &stdout, &stderr); code != 0 {
 		t.Fatalf("repository policy run = %d, stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "multi IM Skill chain check: ok") {
@@ -47,7 +48,7 @@ func TestCrossPlatformCoverageRunRepositoryAndSetupFailures(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := run(root, app.NewRootCommand(), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "build effective CommandRegistry") {
+	if code := run(root, commandRoot, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "build effective CommandRegistry") {
 		t.Fatalf("registry-build-failure run = %d, stderr=%s", code, stderr.String())
 	}
 	buildEffective = oldBuild
@@ -57,7 +58,7 @@ func TestCrossPlatformCoverageRunRepositoryAndSetupFailures(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := run(root, app.NewRootCommand(), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bind effective CommandRegistry") {
+	if code := run(root, commandRoot, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bind effective CommandRegistry") {
 		t.Fatalf("binding-failure run = %d, stderr=%s", code, stderr.String())
 	}
 	bindEffective = oldBind
@@ -66,7 +67,7 @@ func TestCrossPlatformCoverageRunRepositoryAndSetupFailures(t *testing.T) {
 	writeTestFile(t, failureRoot, manifestRelativePath, `{"version":1}`)
 	stdout.Reset()
 	stderr.Reset()
-	if code := run(failureRoot, app.NewRootCommand(), &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "multi IM Skill chain check failed") {
+	if code := run(failureRoot, commandRoot, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "multi IM Skill chain check failed") {
 		t.Fatalf("validation-failure run = %d, stderr=%s", code, stderr.String())
 	}
 }

@@ -1373,6 +1373,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
               ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
               exit 0
               ;;`,
+		`remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
 		`if [ "$TEST_SHARD" = "smoke" ] ||`,
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
@@ -1408,6 +1412,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
               ;;`,
 		`generators)
               ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
               exit 0
               ;;`,
 		`if [ "$TEST_SHARD" = "smoke" ] ||`,

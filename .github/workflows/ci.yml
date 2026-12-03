@@ -1211,6 +1211,10 @@ jobs:
               ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
               exit 0
               ;;
+            remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;
             app-lane-*)
               # Each lane invokes several logical partitions sequentially, and
               # every partition remains a fresh Go test process so framework
@@ -1296,6 +1300,10 @@ jobs:
               ;;
             generators)
               ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;
+            remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
               exit 0
               ;;
             app-lane-*)
