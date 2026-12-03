@@ -128,6 +128,131 @@ func TestCIGeneratorsRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
 	checkSerialTestConcurrency(t, names, "internal/generator/cmd_schema_catalog/*.go")
 }
 
+var remainingSerialPackages = []string{
+	"cmd/interface-snapshot",
+	"scripts/build/runtime-payload",
+	"scripts/policy/multi-doc-skill-chain",
+	"scripts/policy/multi-im-skill-chain",
+	"scripts/policy/commandcompat",
+	"scripts/policy/schemacompat",
+}
+
+func TestCIRemainingRacePackagesRunExactlyOnce(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	const module = "github.com/DingTalk-Real-AI/dingtalk-workspace-cli"
+	planned := strings.Fields(runTestPackagePlan(t, root, "list", "remaining"))
+	for _, path := range remainingSerialPackages {
+		if !slices.Contains(planned, module+"/"+path) {
+			t.Fatalf("%s missing from remaining shard", path)
+		}
+	}
+
+	bin := t.TempDir()
+	fakeGo := "#!/bin/sh\nif [ \"$*\" = 'list -m' ]; then echo " + module + "; else echo \"$*\"; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise full and focused lists, including both single-partition cases
+	// and paths that resemble an exception but must retain instrumentation.
+	for name, packages := range map[string][]string{
+		"full":        planned,
+		"serial only": {"./cmd/interface-snapshot"},
+		"race only":   {"./cmd/interface-snapshot/sub", "example.org/cmd/interface-snapshot"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var serial, race []string
+			for _, pkg := range packages {
+				if slices.Contains(remainingSerialPackages, strings.TrimPrefix(strings.TrimPrefix(pkg, module+"/"), "./")) {
+					serial = append(serial, pkg)
+				} else {
+					race = append(race, pkg)
+				}
+			}
+			var want []string
+			if len(serial) > 0 {
+				want = append(want, "test -v -count=1 -timeout=12m "+strings.Join(serial, " "))
+			}
+			if len(race) > 0 {
+				want = append(want, "test -v -race -count=1 -timeout=12m "+strings.Join(race, " "))
+			}
+			cmd := exec.Command("bash", append([]string{"./scripts/ci/run-remaining-race-tests.sh", "run"}, packages...)...)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != strings.Join(want, "\n") {
+				t.Fatalf("remaining test invocations: %v\ngot %s\nwant %v", err, out, want)
+			}
+		})
+	}
+}
+
+func TestCIRemainingRaceExemptPackageEligibility(t *testing.T) {
+	// These two tests parallelize independent subprocess fixtures. Only their
+	// existing parallel table driver is exempt from the serial AST guard.
+	parallelDriver := map[string]string{
+		"scripts/policy/commandcompat": "TestCrossPlatformCoverageCommandCompatibilityUsesBaseOwnedAuthority",
+		"scripts/policy/schemacompat":  "TestCrossPlatformCoverageSchemaCompatibilityUsesBaseOwnedAuthority",
+	}
+	for _, pkg := range remainingSerialPackages {
+		t.Run(pkg, func(t *testing.T) {
+			driver := parallelDriver[pkg]
+			files, err := filepath.Glob(filepath.Join(testPackagePlanRoot(t), pkg, "*.go"))
+			if err != nil || len(files) == 0 {
+				t.Fatalf("resolve package files: %v", err)
+			}
+			fset := token.NewFileSet()
+			parallelSites := 0
+			hasExec := false
+			for _, path := range files {
+				file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if driver != "" && !strings.HasSuffix(path, "_test.go") {
+					t.Errorf("subprocess contract has production source %s", path)
+				}
+				if usesRaceBuildTag(file) {
+					t.Errorf("%s: race-specific source in exempt package", path)
+				}
+				if driver != "" {
+					// Contract tests invoke repository code through os/exec.
+					// Linking a project package would bring it into this process.
+					for _, imp := range file.Imports {
+						path := strings.Trim(imp.Path.Value, `"`)
+						first, _, _ := strings.Cut(path, "/")
+						if strings.Contains(first, ".") {
+							t.Errorf("subprocess contract imports %s in-process", path)
+						}
+						if path == "os/exec" && imp.Name == nil {
+							hasExec = true
+						}
+					}
+				}
+				for _, decl := range file.Decls {
+					gen, ok := decl.(*ast.GenDecl)
+					if driver != "" && ok && gen.Tok == token.VAR {
+						t.Errorf("%s: package variable in subprocess contract", fset.Position(gen.Pos()))
+					}
+					fn, isFunc := decl.(*ast.FuncDecl)
+					ast.Inspect(decl, func(node ast.Node) bool {
+						if id, ok := node.(*ast.Ident); ok && id.Name == "Parallel" && isFunc && fn.Name.Name == driver {
+							parallelSites++
+							return true
+						}
+						if issue := serialConcurrencyIssue(node); issue != "" {
+							t.Errorf("%s: %s", fset.Position(node.Pos()), issue)
+						}
+						return true
+					})
+				}
+			}
+			if driver != "" && (parallelSites > 1 || !hasExec) {
+				t.Errorf("subprocess contract: %d parallel sites, os/exec imported=%t", parallelSites, hasExec)
+			}
+		})
+	}
+}
+
 func serialRaceAllowlist(t *testing.T, script, variable string) []string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(testPackagePlanRoot(t), "scripts/ci", script))
@@ -139,6 +264,34 @@ func serialRaceAllowlist(t *testing.T, script, variable string) []string {
 		t.Fatalf("%s: expected an anchored alternation of literal test names", variable)
 	}
 	return strings.Split(match[1], "|")
+}
+
+var raceBuildTag = regexp.MustCompile(`^//(?:go:build| *\+build)\s+.*\brace\b`)
+
+func usesRaceBuildTag(file *ast.File) bool {
+	for _, group := range file.Comments {
+		if group.Pos() > file.Package {
+			break
+		}
+		for _, comment := range group.List {
+			if raceBuildTag.MatchString(comment.Text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func serialConcurrencyIssue(node ast.Node) string {
+	switch n := node.(type) {
+	case *ast.GoStmt:
+		return "starts a goroutine"
+	case *ast.Ident:
+		if n.Name == "Parallel" || n.Name == "WaitGroup" || n.Name == "PrewarmSchemaCache" || strings.Contains(n.Name, "RaceInstrumentation") {
+			return "references " + n.Name
+		}
+	}
+	return ""
 }
 
 func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string) {
@@ -158,7 +311,6 @@ func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string
 	}
 	// Any reachable helper compiled specifically for race or !race can change
 	// behavior between partitions, even if its name does not mention race.
-	raceTag := regexp.MustCompile(`^//(?:go:build| *\+build)\s+.*\brace\b`)
 	raceFiles := map[string]bool{}
 	decls := map[string][]ast.Node{}
 	for _, path := range files {
@@ -166,15 +318,8 @@ func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, group := range file.Comments {
-			if group.Pos() > file.Package {
-				break
-			}
-			for _, comment := range group.List {
-				if raceTag.MatchString(comment.Text) {
-					raceFiles[path] = true
-				}
-			}
+		if usesRaceBuildTag(file) {
+			raceFiles[path] = true
 		}
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
@@ -204,16 +349,11 @@ func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string
 				t.Errorf("%s: %s depends on the race build tag", position, path)
 			}
 			ast.Inspect(body, func(node ast.Node) bool {
-				switch n := node.(type) {
-				case *ast.GoStmt:
-					t.Errorf("%s: %s starts a goroutine", fset.Position(n.Pos()), path)
-				case *ast.Ident:
-					switch {
-					case n.Name == "Parallel", n.Name == "WaitGroup", n.Name == "PrewarmSchemaCache", strings.Contains(n.Name, "RaceInstrumentation"):
-						t.Errorf("%s: %s references %s", fset.Position(n.Pos()), path, n.Name)
-					case decls[n.Name] != nil && !visited[n.Name]:
-						check(n.Name, path+" -> "+n.Name)
-					}
+				if issue := serialConcurrencyIssue(node); issue != "" {
+					t.Errorf("%s: %s %s", fset.Position(node.Pos()), path, issue)
+				}
+				if id, ok := node.(*ast.Ident); ok && decls[id.Name] != nil && !visited[id.Name] {
+					check(id.Name, path+" -> "+id.Name)
 				}
 				return true
 			})
