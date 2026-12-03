@@ -22,10 +22,8 @@ func TestCrossPlatformCoverageAitableChartLocalReasonIsPersisted(t *testing.T) {
 	previousProfile := auth.RuntimeProfile()
 	auth.SetRuntimeProfile("")
 	t.Cleanup(func() { auth.SetRuntimeProfile(previousProfile) })
-	resetAuditIdentityCache()
-	t.Cleanup(resetAuditIdentityCache)
-	testseam.Swap(t, &loadTokenForProfile, func(string, string) (*auth.TokenData, error) {
-		return &auth.TokenData{UserID: "review-user", CorpID: "review-org"}, nil
+	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
+		return &auth.ProfileMetadata{UserID: "review-user", CorpID: "review-org"}, nil
 	})
 
 	dir := t.TempDir()

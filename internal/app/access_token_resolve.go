@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -42,14 +43,16 @@ type profileAccessTokenSnapshotGetter interface {
 	GetTokenSnapshotForProfile(context.Context, string) (*authpkg.TokenData, error)
 }
 
-// AccessTokenSnapshot is the minimal bearer view needed by the process cache.
-// Refresh-token material never leaves the auth package.
+// AccessTokenSnapshot carries the bearer and its request metadata.
+// The snapshot never holds refresh-token material.
 type AccessTokenSnapshot struct {
 	AccessToken      string
 	ExpiresAt        time.Time
 	Source           string
 	LoginRegion      authpkg.LoginRegion
 	LoginRegionKnown bool
+	Actor            audit.Actor
+	ActorKnown       bool
 }
 
 type tokenManagerKey struct {
@@ -58,7 +61,7 @@ type tokenManagerKey struct {
 }
 
 type tokenManagerEntry struct {
-	mu       sync.Mutex
+	loadMu   sync.Mutex
 	snapshot AccessTokenSnapshot
 	revision string
 }
@@ -67,7 +70,8 @@ type tokenManagerEntry struct {
 // are isolated by config directory and profile, expiry-aware, and invalidated
 // by the credential publication marker written by auth storage.
 type TokenManager struct {
-	mu      sync.Mutex
+	// mu protects the map and published snapshots. Credential I/O holds only loadMu.
+	mu      sync.RWMutex
 	entries map[tokenManagerKey]*tokenManagerEntry
 	now     func() time.Time
 }
@@ -106,24 +110,29 @@ func (m *TokenManager) GetForProfile(ctx context.Context, configDir, explicitTok
 	if strings.TrimSpace(configDir) == "" {
 		return AccessTokenSnapshot{}, fmt.Errorf("config directory is empty")
 	}
-	key := tokenManagerKey{
-		configDir: canonicalTokenConfigDir(configDir),
-		profile:   strings.TrimSpace(profile),
-	}
+	key := newTokenManagerKey(configDir, profile)
 	entry := m.entry(key)
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
+	entry.loadMu.Lock()
+	defer entry.loadMu.Unlock()
 
 	now := time.Now()
 	if m != nil && m.now != nil {
 		now = m.now()
 	}
 	revision, present, err := authpkg.ReadTokenMarkerRevision(configDir)
+	m.mu.Lock()
+	cached := entry.snapshot
+	reusable := err == nil && tokenSnapshotUsable(cached, now) && present && revision != "" && revision == entry.revision
+	if !reusable {
+		entry.snapshot = AccessTokenSnapshot{}
+		entry.revision = ""
+	}
+	m.mu.Unlock()
 	if err != nil {
 		return AccessTokenSnapshot{}, err
 	}
-	if tokenSnapshotUsable(entry.snapshot, now) && present && revision != "" && revision == entry.revision {
-		return entry.snapshot, nil
+	if reusable {
+		return cached, nil
 	}
 
 	// Treat the marker and credential as one optimistic snapshot. A concurrent
@@ -149,15 +158,43 @@ func (m *TokenManager) GetForProfile(ctx context.Context, configDir, explicitTok
 			return AccessTokenSnapshot{}, noCredentialsError()
 		}
 		if tokenSnapshotUsable(snapshot, now) && afterPresent && afterRevision != "" {
+			m.mu.Lock()
 			entry.snapshot = snapshot
 			entry.revision = afterRevision
-		} else {
-			entry.snapshot = AccessTokenSnapshot{}
-			entry.revision = ""
+			m.mu.Unlock()
 		}
 		return snapshot, nil
 	}
 	return AccessTokenSnapshot{}, fmt.Errorf("token publication changed repeatedly while resolving credentials")
+}
+
+// CachedActorForProfile returns an unexpired actor only while its credential
+// publication marker still matches. It never opens the credential store.
+func (m *TokenManager) CachedActorForProfile(configDir, profile string) (audit.Actor, bool) {
+	if m == nil || !filepath.IsAbs(configDir) {
+		return audit.Actor{}, false
+	}
+	key := newTokenManagerKey(configDir, profile)
+	m.mu.RLock()
+	entry := m.entries[key]
+	if entry == nil {
+		m.mu.RUnlock()
+		return audit.Actor{}, false
+	}
+	snapshot, revision := entry.snapshot, entry.revision
+	m.mu.RUnlock()
+	if !snapshot.ActorKnown || !snapshot.ExpiresAt.After(time.Now()) {
+		return audit.Actor{}, false
+	}
+	currentRevision, _, err := authpkg.ReadTokenMarkerRevision(configDir)
+	if err != nil || currentRevision == "" || currentRevision != revision {
+		return audit.Actor{}, false
+	}
+	return snapshot.Actor, true
+}
+
+func newTokenManagerKey(configDir, profile string) tokenManagerKey {
+	return tokenManagerKey{configDir: canonicalTokenConfigDir(configDir), profile: strings.TrimSpace(profile)}
 }
 
 func (m *TokenManager) entry(key tokenManagerKey) *tokenManagerEntry {
@@ -250,6 +287,13 @@ func resolveAccessTokenSnapshotFromDir(ctx context.Context, configDir, profile s
 				Source:           "oauth",
 				LoginRegion:      authpkg.LoginRegion(strings.TrimSpace(data.LoginRegion)),
 				LoginRegionKnown: true,
+				Actor: audit.Actor{
+					UserID:   data.UserID,
+					Name:     data.UserName,
+					CorpID:   data.CorpID,
+					CorpName: data.CorpName,
+				},
+				ActorKnown: true,
 			}, nil
 		}
 		if err != nil && !errors.Is(err, authpkg.ErrTokenDataNotFound) {

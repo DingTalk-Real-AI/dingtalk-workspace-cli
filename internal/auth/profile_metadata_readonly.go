@@ -39,6 +39,7 @@ func ResolveProfileMetadataReadOnly(configDir, selector string) (*ProfileMetadat
 		UserID:   profile.UserID,
 		UserName: profile.UserName,
 		CorpID:   profile.CorpID,
+		CorpName: profile.CorpName,
 	}, nil
 }
 

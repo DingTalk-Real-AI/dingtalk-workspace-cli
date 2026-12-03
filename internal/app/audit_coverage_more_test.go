@@ -18,6 +18,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 type auditCoverageSink struct {
@@ -200,10 +201,9 @@ func TestCrossPlatformCoverageAuditCommandsAndFileHelpersCoverage(t *testing.T) 
 }
 
 func TestCrossPlatformCoverageAuditRuntimeCoverage(t *testing.T) {
-	previousSink, previousLoader := sharedAuditSink, loadTokenForProfile
+	previousSink := sharedAuditSink
 	t.Cleanup(func() {
 		sharedAuditSink = previousSink
-		loadTokenForProfile = previousLoader
 		auditSinkOnce, auditCloseOnce = sync.Once{}, sync.Once{}
 		// The process-wide sink was initialized by TestMain. Preserve that
 		// initialized state when restoring it: leaving auditSinkOnce unused
@@ -213,7 +213,6 @@ func TestCrossPlatformCoverageAuditRuntimeCoverage(t *testing.T) {
 		if got := setupAuditSink(); got != previousSink {
 			t.Errorf("restored audit sink = %T, want original %T", got, previousSink)
 		}
-		resetAuditIdentityCache()
 	})
 
 	sharedAuditSink = nil
@@ -245,9 +244,11 @@ func TestCrossPlatformCoverageAuditRuntimeCoverage(t *testing.T) {
 		}
 	})
 	auditReport("coverage %d", 1)
-	loadTokenForProfile = func(string, string) (*auth.TokenData, error) { return nil, errors.New("identity") }
-	resetAuditIdentityCache()
-	if actor, _ := auditIdentity(); actor.UserID != "" {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
+		return nil, errors.New("identity")
+	})
+	if actor, _ := auditIdentity(defaultConfigDir(), "", audit.Actor{}, false); actor != (audit.Actor{}) {
 		t.Fatalf("auditIdentity(error) = %+v", actor)
 	}
 

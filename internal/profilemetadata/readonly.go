@@ -22,12 +22,13 @@ import (
 )
 
 // ProfileMetadata is the minimal, non-sensitive identity projection exposed to
-// telemetry callers. It intentionally excludes profile names, client IDs,
-// organization names, token material, and credential status.
+// telemetry and audit callers. It excludes profile names, client IDs, token
+// material, and credential status.
 type ProfileMetadata struct {
 	UserID   string
 	UserName string
 	CorpID   string
+	CorpName string
 }
 
 // ResolveReadOnly resolves one identity exclusively from the
@@ -73,5 +74,6 @@ func ResolveReadOnlyWithReader(configDir, selector string, readFile func(string)
 		UserID:   profile.UserID,
 		UserName: profile.UserName,
 		CorpID:   profile.CorpID,
+		CorpName: profile.CorpName,
 	}, nil
 }

@@ -27,7 +27,7 @@ func TestCrossPlatformCoverageResolveProfileMetadataReadOnly(t *testing.T) {
   "version": 3,
   "currentProfile": "corp-a:user-a",
   "profiles": [
-    {"name":"alpha","corpId":"corp-a","userId":"user-a","userName":"Alice"},
+    {"name":"alpha","corpId":"corp-a","corpName":"Org A","userId":"user-a","userName":"Alice"},
     {"name":"beta","corpId":"corp-b","userId":"user-b","userName":"Bob"}
   ]
 }`
@@ -41,7 +41,7 @@ func TestCrossPlatformCoverageResolveProfileMetadataReadOnly(t *testing.T) {
 	})
 
 	current, err := ResolveProfileMetadataReadOnly("/config", "")
-	if err != nil || current == nil || current.UserID != "user-a" || current.UserName != "Alice" || current.CorpID != "corp-a" {
+	if err != nil || current == nil || current.UserID != "user-a" || current.UserName != "Alice" || current.CorpID != "corp-a" || current.CorpName != "Org A" {
 		t.Fatalf("current metadata profile = %#v, %v", current, err)
 	}
 	explicit, err := ResolveProfileMetadataReadOnly("/config", "beta")
