@@ -22,6 +22,9 @@ const (
 	// ReasonBatchDecryptFailed marks a batch decrypt call that returned no
 	// per-message results at all.
 	ReasonBatchDecryptFailed = "batch_decrypt_failed"
+	// ReasonUnmatchedDecryptResult marks a policy-allowed decrypt request that
+	// could not be attributed to any unambiguous item in the batch response.
+	ReasonUnmatchedDecryptResult = "unmatched_decrypt_result"
 )
 
 // DecryptPolicyFailureReason maps a policy decision to the stable ledger reason.
@@ -46,9 +49,170 @@ type decryptItemKey struct {
 	messageID      string
 }
 
-type decryptTarget struct {
-	message    map[string]any
-	contentKey string
+// DecryptTarget is a ciphertext occurrence in the original message payload.
+type DecryptTarget struct {
+	Message    map[string]any
+	ContentMap map[string]any
+	ContentKey string
+}
+
+// DecryptTargets indexes every ciphertext occurrence by conversation and message.
+type DecryptTargets struct {
+	byKey       map[decryptItemKey][]DecryptTarget
+	byMessageID map[string][]decryptItemKey
+}
+
+// CollectDecryptItems gathers each message and its immediate quote. The chat
+// shortcut also opts in to its existing traversal of forwarded messages.
+func CollectDecryptItems(messages []map[string]any, includeForwarded bool) ([]messagecrypto.BatchDecryptItem, DecryptTargets) {
+	items := make([]messagecrypto.BatchDecryptItem, 0)
+	targets := DecryptTargets{
+		byKey:       map[decryptItemKey][]DecryptTarget{},
+		byMessageID: map[string][]decryptItemKey{},
+	}
+	add := func(message map[string]any, conversationID string, quoted bool) {
+		messageID := decryptID(MessageID(message))
+		if messageID == "" {
+			return
+		}
+		contentMap, contentKey, ciphertext := encryptedItemContent(message, quoted)
+		if contentKey == "" {
+			return
+		}
+		key := decryptItemKey{conversationID: conversationID, messageID: messageID}
+		if len(targets.byKey[key]) == 0 {
+			targets.byMessageID[messageID] = append(targets.byMessageID[messageID], key)
+			items = append(items, messagecrypto.BatchDecryptItem{
+				MessageID:      messageID,
+				ConversationID: conversationID,
+				Ciphertext:     ciphertext,
+			})
+		}
+		targets.byKey[key] = append(targets.byKey[key], DecryptTarget{
+			Message:    message,
+			ContentMap: contentMap,
+			ContentKey: contentKey,
+		})
+	}
+	var walk func(map[string]any)
+	walk = func(message map[string]any) {
+		conversationID := decryptID(ConversationID(message))
+		add(message, conversationID, false)
+		if quote := quotedMessageMap(message); quote != nil {
+			quoteConversationID := decryptID(ConversationID(quote))
+			if quoteConversationID == "" {
+				quoteConversationID = conversationID
+			}
+			add(quote, quoteConversationID, true)
+		}
+		if includeForwarded {
+			forwarded, _ := message["forwardMessages"].([]any)
+			for _, entry := range forwarded {
+				if child, ok := entry.(map[string]any); ok {
+					walk(child)
+				}
+			}
+		}
+	}
+	for _, message := range messages {
+		walk(message)
+	}
+	return items, targets
+}
+
+func (targets DecryptTargets) resolveKey(messageID, conversationID string) (decryptItemKey, bool) {
+	if conversationID == "" {
+		keys := targets.byMessageID[messageID]
+		if len(keys) != 1 {
+			return decryptItemKey{}, false
+		}
+		return keys[0], true
+	}
+	key := decryptItemKey{conversationID: conversationID, messageID: messageID}
+	if len(targets.byKey[key]) == 0 {
+		return decryptItemKey{}, false
+	}
+	return key, true
+}
+
+// Matching accepts legacy decrypt responses without a conversation ID only
+// when the message ID identifies a single candidate.
+func (targets DecryptTargets) Matching(messageID, conversationID string) []DecryptTarget {
+	key, ok := targets.resolveKey(messageID, conversationID)
+	if !ok {
+		return nil
+	}
+	return targets.byKey[key]
+}
+
+func (targets DecryptTargets) rewriteKey(item messagecrypto.BatchDecryptItemResult) (decryptItemKey, bool) {
+	key, ok := targets.resolveKey(item.MessageID, item.ConversationID)
+	if !ok {
+		return decryptItemKey{}, false
+	}
+	for _, target := range targets.byKey[key] {
+		target.ContentMap[target.ContentKey] = item.PlaintextContent
+		target.Message["contentDecrypted"] = true
+		target.Message["cryptoLayer"] = "ding+safechat"
+		if item.KeyVersion > 0 {
+			target.Message["dingKeyVersion"] = item.KeyVersion
+		}
+	}
+	return key, true
+}
+
+// ApplyBatchDecryptResult rewrites matched plaintext results into targets and
+// reconciles every policy-allowed request against the batch response so an
+// ambiguous or omitted backend item is recorded as a failure rather than
+// disappearing from the ledger.
+func (targets DecryptTargets) ApplyBatchDecryptResult(
+	allowed []messagecrypto.BatchDecryptItem,
+	result messagecrypto.BatchDecryptResult,
+) (int, []map[string]any) {
+	decryptedCount := 0
+	failures := make([]map[string]any, 0, len(result.Failures))
+	accounted := make(map[decryptItemKey]bool, len(allowed))
+	for _, item := range result.Items {
+		if item.Status != "" && item.Status != "success" {
+			failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, item.Reason))
+			if key, ok := targets.resolveKey(item.MessageID, item.ConversationID); ok {
+				accounted[key] = true
+			}
+			continue
+		}
+		if strings.TrimSpace(item.PlaintextContent) == "" {
+			failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
+			if key, ok := targets.resolveKey(item.MessageID, item.ConversationID); ok {
+				accounted[key] = true
+			}
+			continue
+		}
+		if key, ok := targets.rewriteKey(item); ok {
+			decryptedCount++
+			accounted[key] = true
+		}
+	}
+	for _, item := range result.Failures {
+		failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, item.Reason))
+		if key, ok := targets.resolveKey(item.MessageID, item.ConversationID); ok {
+			accounted[key] = true
+		}
+	}
+	for _, req := range allowed {
+		key := decryptItemKey{conversationID: req.ConversationID, messageID: req.MessageID}
+		if !accounted[key] {
+			failures = append(failures, decryptFailure(req.MessageID, req.ConversationID, ReasonUnmatchedDecryptResult))
+		}
+	}
+	return decryptedCount, failures
+}
+
+func decryptID(value any) string {
+	id := strings.TrimSpace(fmt.Sprint(value))
+	if id == "<nil>" {
+		return ""
+	}
+	return id
 }
 
 // SetMessageDecryptClient injects the app-owned SafeChat/Ding crypto client
@@ -73,29 +237,7 @@ func DecryptChatMessageItems(ctx context.Context, rt messagecrypto.Runtime, item
 		messageDecryptClient == nil || messageDecryptClient.BackendReady == nil || !messageDecryptClient.BackendReady() {
 		return nil
 	}
-	batchItems := make([]messagecrypto.BatchDecryptItem, 0)
-	targets := map[decryptItemKey][]decryptTarget{}
-	for _, item := range items {
-		messageID := strings.TrimSpace(fmt.Sprint(MessageID(item)))
-		if messageID == "" || messageID == "<nil>" {
-			continue
-		}
-		contentKey, ciphertext := encryptedItemContent(item)
-		if contentKey == "" {
-			continue
-		}
-		conversationID := strings.TrimSpace(fmt.Sprint(ConversationID(item)))
-		if conversationID == "<nil>" {
-			conversationID = ""
-		}
-		key := newDecryptItemKey(messageID, conversationID)
-		targets[key] = append(targets[key], decryptTarget{message: item, contentKey: contentKey})
-		batchItems = append(batchItems, messagecrypto.BatchDecryptItem{
-			MessageID:      messageID,
-			ConversationID: conversationID,
-			Ciphertext:     ciphertext,
-		})
-	}
+	batchItems, targets := CollectDecryptItems(items, false)
 	decryptCandidateCount := len(batchItems)
 	batchItems, policyFailures := filterDecryptItemsByPolicy(ctx, rt, batchItems)
 	ledger := map[string]any{
@@ -124,34 +266,7 @@ func DecryptChatMessageItems(ctx context.Context, rt messagecrypto.Runtime, item
 		ledger["partial"] = true
 		return ledger
 	}
-	decryptedCount := 0
-	failures := make([]map[string]any, 0)
-	for _, item := range result.Items {
-		if item.Status != "" && item.Status != "success" {
-			failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, item.Reason))
-			continue
-		}
-		if strings.TrimSpace(item.PlaintextContent) == "" {
-			failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
-			continue
-		}
-		matched := targets[newDecryptItemKey(item.MessageID, item.ConversationID)]
-		if len(matched) == 0 {
-			continue
-		}
-		for _, target := range matched {
-			target.message[target.contentKey] = item.PlaintextContent
-			target.message["contentDecrypted"] = true
-			target.message["cryptoLayer"] = "ding+safechat"
-			if item.KeyVersion > 0 {
-				target.message["dingKeyVersion"] = item.KeyVersion
-			}
-		}
-		decryptedCount++
-	}
-	for _, item := range result.Failures {
-		failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, item.Reason))
-	}
+	decryptedCount, failures := targets.ApplyBatchDecryptResult(batchItems, result)
 	failures = append(policyFailures, failures...)
 	ledger["decryptedCount"] = decryptedCount
 	ledger["decryptFailedCount"] = len(failures)
@@ -160,13 +275,6 @@ func DecryptChatMessageItems(ctx context.Context, rt messagecrypto.Runtime, item
 		ledger["partial"] = true
 	}
 	return ledger
-}
-
-func newDecryptItemKey(messageID, conversationID string) decryptItemKey {
-	return decryptItemKey{
-		conversationID: strings.TrimSpace(conversationID),
-		messageID:      strings.TrimSpace(messageID),
-	}
 }
 
 // MergeDecryptLedger adds the decrypt ledger fields into an output payload.
@@ -243,21 +351,25 @@ func decryptFailureWithHint(messageID, conversationID, reason, hint string) map[
 	return failure
 }
 
-// encryptedItemContent mirrors the atomic path's content probe: the first
-// present key of content/text wins, and only a ciphertext-bearing value is a
-// decrypt candidate. The key is returned so the plaintext rewrite lands where
-// the smart projections read it back (they prefer text over content).
-func encryptedItemContent(item map[string]any) (string, string) {
-	for _, key := range []string{"content", "text"} {
-		if value, ok := item[key]; ok {
-			content := strings.TrimSpace(fmt.Sprint(value))
-			if IsEncrypted(content) {
-				return key, content
-			}
-			return "", ""
-		}
+var messageContentFieldKeys = []string{"content", "text"}
+
+func encryptedItemContent(item map[string]any, quoted bool) (map[string]any, string, string) {
+	// QuotedMessage projects text using textFieldKeys (including one-level
+	// nested objects such as content.text). Reuse the same locator so every
+	// ciphertext that projection masks also enters policy check and decryption.
+	keys := messageContentFieldKeys
+	if quoted {
+		keys = textFieldKeys
 	}
-	return "", ""
+	container, key, raw, ok := locateTextField(item, keys)
+	if !ok {
+		return nil, "", ""
+	}
+	content := strings.TrimSpace(raw)
+	if !IsEncrypted(content) {
+		return nil, "", ""
+	}
+	return container, key, content
 }
 
 func firstNonEmptyDecryptReason(values ...string) string {
