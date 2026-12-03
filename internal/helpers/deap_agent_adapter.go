@@ -38,6 +38,7 @@ type digitalEmployeeAdapterConfig struct {
 	Name                string                 `json:"name,omitempty"`
 	ReplyMode           string                 `json:"replyMode,omitempty"`
 	ReplyCardForward    bool                   `json:"replyCardForward,omitempty"`
+	ProactiveRecipients []string               `json:"proactiveRecipients,omitempty"`
 }
 
 // digitalEmployeeAdapter 接收已经完成身份准备的非敏感配置。
@@ -171,7 +172,7 @@ func validateDigitalEmployeeAdapter(cmd *cobra.Command) error {
 }
 
 func digitalEmployeeAdapterFlagNames() []string {
-	return []string{"agent-cmd", "agent-model", "agent-workdir", "agent-memory", "agent-timeout", "agent-permission-mode", "agent-approval-mode", "yolo", "allowed-users", "allowed-groups", "reply-mode", "reply-card-forward", "daemon", "alwayson", "local-worker", "local-supervise"}
+	return []string{"agent-cmd", "agent-model", "agent-workdir", "agent-memory", "agent-timeout", "agent-permission-mode", "agent-approval-mode", "yolo", "allowed-users", "allowed-groups", "proactive-user-ids", "reply-mode", "reply-card-forward", "daemon", "alwayson", "local-worker", "local-supervise"}
 }
 
 func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {

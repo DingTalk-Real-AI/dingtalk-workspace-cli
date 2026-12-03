@@ -93,6 +93,7 @@ func newDeapConnectCommand() *cobra.Command {
 			{Name: "agent-uuid", Usage: "已存在且已发布的数字员工 ID", Required: true, Trim: true},
 			{Name: "channel", Usage: "本地 Agent 类型；省略或 auto 时自动探测", Trim: true, Enum: append([]string{"auto"}, digitalEmployeeChannels()...)},
 			{Name: "client-id", Usage: "传给 DEAP 的选应用提示；最终换票始终使用授权响应中的 dwsClientId", Trim: true, OmitEmpty: true},
+			{Name: "proactive-user-ids", Usage: "允许员工主动私聊的组织内 userId，逗号分隔，仅本地 Agent 接入"},
 		}, append(digitalEmployeeAgentFlags(), employeeServerFlags()...)...),
 		Safety: contract.SafetySpec{
 			Effect: "write", Risk: "high", Confirmation: "user_required", Idempotency: "idempotent",
@@ -134,6 +135,7 @@ func newDeapConnectCommand() *cobra.Command {
 				{Name: "agent-uuid", Property: "agentUuid"},
 				{Name: "channel", Property: "channel", Enum: append([]string{"auto"}, digitalEmployeeChannels()...)},
 				{Name: "client-id", Property: "clientId"},
+				{Name: "proactive-user-ids", Property: "proactiveUserIds"},
 				{Name: "agent-cmd", Property: "agentCommand"},
 				{Name: "agent-model", Property: "agentModel"},
 				{Name: "agent-workdir", Property: "agentWorkdir"},
@@ -179,6 +181,7 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	proactiveUsers := splitCommaList(devAppStringFlag(cmd, "proactive-user-ids"))
 	if commandDryRun(cmd) {
 		steps := []string{"validate_draft", "validate_published", "request_auth_code", "managed_exchange", "persist_profile", "resolve_operator", "server_bind", "save_binding_receipt"}
 		if channel == "dsh" {
@@ -193,6 +196,9 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 		}
 		if channel != "" {
 			plan["channel"] = channel
+		}
+		if len(proactiveUsers) > 0 {
+			plan["proactiveUserIds"] = proactiveUsers
 		}
 		return writeDWSMachinePlan(cmd, plan)
 	}
@@ -275,6 +281,15 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 		cfg.Options, err = prepareDigitalEmployeeLocal(cmd, binding, token.AccessToken)
 		if err != nil {
 			return err
+		}
+		for _, userID := range proactiveUsers {
+			recipient, err := resolveExactOperatorOpenDingTalkID(cmd.Context(), token.AccessToken, userID)
+			if err != nil {
+				return apperrors.NewValidation(fmt.Sprintf("主动私聊收件人 %q 无法在员工身份下精确解析", userID))
+			}
+			if !employeeContains(cfg.ProactiveRecipients, recipient) {
+				cfg.ProactiveRecipients = append(cfg.ProactiveRecipients, recipient)
+			}
 		}
 	}
 	device, err := employeeBindingDeviceID(cmd.Context(), binding, devAppStringFlag(cmd, "device-id"))
