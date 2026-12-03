@@ -35,6 +35,7 @@
 - [Features](#features)
 - [Key Services](#key-services)
 - [Security by Design](#security-by-design)
+- [Reuse a local DWS process](#reuse-a-local-dws-process)
 - [Reference & Docs](#reference--docs)
 - [OpenHarmony build](#openharmony-build)
 - [Contributing](#contributing)
@@ -927,6 +928,20 @@ See [`docs/robot-quickstart.md`](./docs/robot-quickstart.md) for the full 4-step
 </details>
 
 > Found a vulnerability? Report via [GitHub Security Advisories](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/security/advisories/new). See [SECURITY.md](./SECURITY.md).
+
+## Reuse a local DWS process
+
+Run `dws serve` to reuse one process for repeated calls from a trusted local application.
+The default address is `127.0.0.1:7799`. Use `--addr` to select another loopback address and port.
+The listener has no HTTP authentication. Keep it on a trusted machine and avoid exposing it through a proxy or port forward.
+
+| Endpoint | Request |
+| --- | --- |
+| `GET /health` | Returns the process ID and DWS version. |
+| `POST /invoke` | Takes a JSON `args` array of command-line arguments, for example `{"args":["version"]}`. |
+| `POST /send` | Takes a JSON object with `conversationId` and `text`. This sends a real group message without a confirmation prompt. |
+
+Requests execute one at a time. For a command that ran, check the JSON `ok` and `exitCode` fields even when the response status is HTTP 200. Serve mode skips per-command update checks and turns off local audit logging for that process. Use ordinary CLI calls for operations that require an audit record.
 
 ## Reference & Docs
 
