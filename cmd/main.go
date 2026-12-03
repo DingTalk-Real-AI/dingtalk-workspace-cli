@@ -41,18 +41,22 @@ func main() {
 }
 
 func run() int {
-	if handled, code := runSchemaCacheBuilder(os.Args[1:], os.Stdout); handled {
+	args := os.Args[1:]
+	if handled, code := runSchemaCacheBuilder(args, os.Stdout); handled {
 		return code
 	}
-	if telemetry.RunWorker(os.Args[1:], os.Stdin) {
+	if telemetry.RunWorker(args, os.Stdin) {
 		return 0
+	}
+	if handled, code := runServerProxy(args); handled {
+		return code
 	}
 	// Only public CLI invocations collect ancestry; private workers return above.
 	agentInfo := resolveAgentInfo()
 	optedOut := telemetry.OptedOut()
 	var identity <-chan app.TelemetryIdentity
 	if !optedOut {
-		identity = snapshotTelemetryIdentity(os.Args[1:])
+		identity = snapshotTelemetryIdentity(args)
 	}
 	command := filepath.Base(os.Args[0])
 	start := time.Now()

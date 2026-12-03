@@ -97,6 +97,7 @@ try:
                    DWS_ALLOW_HTTP_ENDPOINTS='1',
                    DINGTALK_TODO_MCP_URL=f'http://127.0.0.1:{mock.server_port}')
         env.pop('CODEX_HOME', None)
+        env.pop('DWS_SERVER_URL', None)  # EQ baseline must exercise local CLI, not an ambient proxy
         for key in ('DWS_TOKEN', 'DWS_CLIENT_ID', 'DWS_CLIENT_SECRET'):
             env.pop(key, None)
         argv = ['todo', 'task', 'create', '--title', 'fixture', '--executors', 'fixture-user', '-f', 'json']

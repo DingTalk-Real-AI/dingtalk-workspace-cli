@@ -234,7 +234,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		auth.AccessToken = parts[1]
 	}
-	if auth.Type == "" {
+	if auth.Type == "" || auth.Type == "user" {
 		auth.Type = execctx.AuthTypeOAuth
 	}
 	if auth.Type != execctx.AuthTypeOAuth && auth.Type != execctx.AuthTypePAT && auth.Type != execctx.AuthTypeApp {

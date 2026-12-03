@@ -4,7 +4,7 @@
 保持草稿。**本地技术收口不等于允许合入或发布：当前发布结论为 NO-GO**，原因是
 草稿 Code Admission / 人工 Review 与 Stage 3 真实环境灰度尚未完成。
 
-- 最终提交：本报告所属的 Phase 4 提交，可用
+- 最终提交：本报告所属的 CLI Client 增量提交，可用
   `git log -1 --format=%H -- docs/acceptance/server-mode-final-report.md` 精确解析。
   完整 SHA 同步写入 DWSH-7408 原触发线程、PR 与外置验证 manifest；不将报告写入前的
   父提交冒充最终提交（文件不能自包含其所属 Git commit 的散列）。
@@ -22,7 +22,7 @@
 | Phase 1 | `94c43686cc0521fb67745c867c536dcf85931b19` | 标准库 execctx、ServerRuntime/ExecuteRequest、请求 caller/output/timeout、argv/exit 解耦；50 并发 race 隔离。 |
 | Phase 2 | `b54158148fa663cba7a00d928a2cd94b449467e8` | 请求 OAuth/PAT/App、四支路零宿主回退、Env hard-deny、FS 三档、共享 HTTP 池；SEC-01–04、TLS复用11/12。 |
 | Phase 3 | `002042271440ee8642ef5a0ce3dd0352fc31070f` | HTTP/0600 UDS、serve 参数/Schema排除、协议/准入/排空、Suite1–3、Stage2双预设44项；全平台编译。 |
-| Phase 4 | 本报告所属提交，最终 SHA 见提交元数据/交付 manifest | 长尾业务流迁移；只读 admission 元数据复用与全新请求路由树；Suite4、完整回归及本报告。 |
+| Phase 4 | `2ace898b24c67485ee64cf07a2783adf52b05f98` | 长尾业务流迁移；只读 admission 元数据复用与全新请求路由树；Suite4、完整回归及本报告。 |
 
 ## Phase 4 优化与兼容性边界
 
@@ -161,3 +161,53 @@ RLIMIT_NOFILE；不可观测时返回-1并拒绝宣布资源验收通过。原�
 - 本地技术交付结论：Phase0–4本地实施与列明验证通过，独立提交推送更新草稿PR；生产灰度、人工Review及正式准入仍待维护者。
 - 原始日志、完整SHA、命令退出码、缓存复用与失败探测：DWSH-7408本阶段交付附件。
 - 仓库内数值摘要：`docs/acceptance/server-mode-suite4-results.json`。
+
+
+## 2026-12-03 增补：原生 CLI Client 代理（DWSH-7408）
+
+上文Phase0–4实测数据对应`2ace898b`，保留历史验收含义；本次增量只按V1–V4范围重跑相关race、双预设与策略，不将历史164包普通测试冒称最新增量全仓重跑。
+
+在 Phase4 提交 `2ace898b` 后增量提供 `DWS_SERVER_URL`：
+
+```sh
+# 服务端不受 DWS_SERVER_URL 影响
+./dws serve --listen unix:///absolute/dws.sock --fs-mode disabled
+# 另一个终端；未设置该变量时仍走原CLI完整树
+DWS_SERVER_URL=unix:///absolute/dws.sock ./dws contact user --help
+DWS_SERVER_URL=http://127.0.0.1:8080 DWS_TOKEN=... ./dws todo task get --task-id ...
+```
+
+支持HTTP、HTTPS（正常系统TLS证书校验）和绝对路径UDS。代理在CLI入口、worker分流之后、
+本地身份/遥测与CLI构树之前执行；不读取Keychain、profile、runtime token缓存。
+CLI `--token`/`--access-token`、`--client-id`/`--client-secret`（含等号和camelCase兼容拼写）
+从argv移除并进入Header。凭证优先级：显式CLI Token；显式CLI App覆盖环境Token；否则
+`DWS_TOKEN`、`DWS_ACCESS_TOKEN`，或`DWS_CLIENT_ID`+`DWS_CLIENT_SECRET`。不同时发送Token与App secret。
+`DWS_AUTH_TYPE`默认`user`，服务端入口将`user`规范化为已有`oauth`；也接受`oauth|pat|app`。
+`DWS_CORP_ID`、`DWS_USER_ID`、`DWS_LOGIN_REGION`映射身份Header；不把整个客户端环境发给服务。
+
+当前进程物理CWD与非TTY stdin透传；stdin/完整编码请求上限4MiB，响应读取有界。
+远程/jailed服务必须允许该CWD下的文件访问；客户端不规避服务端FS策略。
+`--timeout`或`DWS_SERVER_TIMEOUT`支持秒数或Go duration（1ms–5m），默认30s；
+映射timeout_ms，HTTP预算额外2s以接收服务端504诊断。未设置URL或serve/内部worker保持原路径。
+
+HTTP200按字节还原stdout/stderr和业务exit_code；截断增加stderr提示。协议拒绝为非零，
+504映射4，连接失败/429/5xx不可用映射5，其他协议拒绝通常3。非JSON错误不回显原文；
+诊断不回显URL/凭证，拒绝携带userinfo/query的URL、不跟随重定向、不使用环境HTTP代理。
+没有静默本地执行回退；服务未启动时明确失败。
+
+新增 `internal/server/client_test.go`、`cmd/server_proxy_test.go` 与
+`test/servermode/client_test.go` 覆盖三协议、输出/退出码、stdin/CWD、显式凭证、
+无本地回退、大小/超时/重定向/不可用与入口绕过；
+`scripts/acceptance/verify-server-client.py ./dws` 用真实服务演示local/proxy help及auth拒绝，
+结束后SIGTERM清理，未进行真实业务调用。实测命令、提交完整SHA与结果回填本次触发线程。
+
+隔离基线1024→1029（净+5）：新增读取仅在`cmd`入口；复用既有argv快照减少重复读取。
+`internal/server/client.go`注入环境/IO/CWD，不读取任何进程全局；`ExecuteRequest`/`ServerRuntime`未改。
+原Stage3人工灰度、Review和Draft准入条件仍未完成，本增补不改变NO-GO发布结论。
+
+
+本次V1–V4初轮实测：相关cmd/server/execctx/servermode全包race与app相关用例通过；
+双预设44/44 PASS；构建、六项策略与三平台编译exit0。独立V4演示中，本地/代理help
+均exit0、stdout3202字节；代理auth status为HTTP403/exit3，本地auth status为exit0；
+缺失socket为exit5，服务SIGTERM退出0。演示耗时与完整stdout/stderr、最终SHA补跑结果
+以DWSH-7408本次触发线程附件为准；不把单次演示耗时作为生产SLA。
