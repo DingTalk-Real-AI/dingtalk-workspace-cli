@@ -21,6 +21,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/mcptypes"
 )
@@ -105,30 +106,7 @@ func defaultPATGatewayBaseURLForLoginRegion(region authpkg.LoginRegion) string {
 }
 
 func mcpGatewayBaseURL(raw string) string {
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return strings.TrimRight(raw, "/")
-	}
-
-	host := parsed.Hostname()
-	switch {
-	case host == "mcp.dingtalk.com":
-		host = "mcp-gw.dingtalk.com"
-	case strings.HasPrefix(host, "pre-mcp."):
-		host = strings.Replace(host, "pre-mcp.", "pre-mcp-gw.", 1)
-	case strings.HasPrefix(host, "mcp."):
-		host = strings.Replace(host, "mcp.", "mcp-gw.", 1)
-	}
-
-	if port := parsed.Port(); port != "" {
-		parsed.Host = net.JoinHostPort(host, port)
-	} else {
-		parsed.Host = host
-	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	parsed.RawQuery = ""
-	parsed.Fragment = ""
-	return strings.TrimRight(parsed.String(), "/")
+	return config.Active().GatewayBaseURL(raw)
 }
 
 func mcpBaseURLForLoginRegion(raw string, region authpkg.LoginRegion) string {
@@ -401,12 +379,7 @@ func activeDingTalkGatewayEndpointWithBase(endpoint, gatewayBaseURL string) stri
 }
 
 func isDingTalkMCPGatewayHost(host string) bool {
-	switch strings.ToLower(strings.TrimSpace(host)) {
-	case "mcp-gw.dingtalk.com", "pre-mcp-gw.dingtalk.com", "mcp-gw.dingtalk.io", "pre-mcp-gw.dingtalk.io":
-		return true
-	default:
-		return false
-	}
+	return config.IsMCPGatewayHost(host)
 }
 
 func isDingTalkMCPGatewayEndpoint(endpoint string) bool {

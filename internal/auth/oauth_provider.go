@@ -164,6 +164,20 @@ func runtimeCredentialValues() (string, string, string, error) {
 	return id, secret, string(CredentialSourceFlag), ErrFlagCredentialPairIncomplete
 }
 
+func (p *OAuthProvider) useDeploymentCredentialPair() error {
+	if p == nil || p.credentials != nil {
+		return nil
+	}
+	pair, err := deploymentCredentialPair()
+	if err != nil || pair == nil {
+		return err
+	}
+	p.credentials = pair
+	p.clientID = pair.ClientID
+	clearMCPRuntimeCredentials()
+	return nil
+}
+
 func (p *OAuthProvider) snapshotCredentialPair() {
 	pair, err := resolveOAuthCredentialPair(p.configDir)
 	p.credentials = nil
@@ -196,6 +210,9 @@ func (p *OAuthProvider) output() io.Writer {
 // 2. If all silent methods fail (or force=true), fall back to browser OAuth flow
 func (p *OAuthProvider) Login(ctx context.Context, force bool) (*TokenData, error) {
 	p.snapshotCredentialPair()
+	if err := p.useDeploymentCredentialPair(); err != nil {
+		return nil, err
+	}
 	if p.credentialErr != nil {
 		return nil, fmt.Errorf("应用凭证配置无效: %w", p.credentialErr)
 	}

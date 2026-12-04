@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
 type appEventPushRequest struct {
@@ -32,14 +33,10 @@ type appEventPushResult struct {
 }
 
 func appEventPushURL(configDir string) (string, error) {
-	switch personalEventMCPBaseURL(configDir) {
-	case "https://pre-mcp.dingtalk.com":
-		return "https://pre-api.dingtalk.com/v1.0/event/user/push", nil
-	case "https://mcp.dingtalk.com":
-		return "https://api.dingtalk.com/v1.0/event/user/push", nil
-	default:
-		return "", apperrors.NewValidation("事件上报只支持已知的正式或预发环境")
+	if endpoint, ok := config.EventPushURL(personalEventMCPBaseURL(configDir)); ok {
+		return endpoint, nil
 	}
+	return "", apperrors.NewValidation("事件上报只支持已知的正式或预发环境")
 }
 
 // pushAppEvent performs one request. Both callers retain ownership of retries

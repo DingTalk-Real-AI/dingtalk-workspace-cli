@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
@@ -94,7 +95,11 @@ func resolveExternalExchangeClient(ctx context.Context, configDir, requestedID, 
 		}
 		candidates = append(candidates, credentials{cfg.ClientID, secret, "app", false})
 	}
-	candidates = append(candidates, credentials{os.Getenv("DWS_CLIENT_ID"), os.Getenv("DWS_CLIENT_SECRET"), "env", false}, credentials{defaultAuthClientID, defaultAuthSecret, "default", false})
+	candidates = append(candidates, credentials{os.Getenv("DWS_CLIENT_ID"), os.Getenv("DWS_CLIENT_SECRET"), "env", false})
+	if config.Active().RequireClientSecret {
+		candidates = append(candidates, credentials{deploymentClientID(), deploymentClientSecret(), "deployment", false})
+	}
+	candidates = append(candidates, credentials{defaultAuthClientID, defaultAuthSecret, "default", false})
 	var configured credentials
 	for _, c := range candidates {
 		c.id = strings.TrimSpace(c.id)

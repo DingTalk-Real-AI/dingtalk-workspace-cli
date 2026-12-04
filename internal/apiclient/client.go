@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
 const (
@@ -125,7 +126,7 @@ type APIClient struct {
 // NewClient creates an APIClient with sensible defaults.
 func NewClient(token, baseURL string) *APIClient {
 	if strings.TrimSpace(baseURL) == "" {
-		baseURL = DefaultBaseURL
+		baseURL = config.APIBaseURL()
 	}
 	return &APIClient{
 		BaseURL:         strings.TrimRight(baseURL, "/"),
@@ -477,7 +478,7 @@ func NormalisePath(path, baseURL string) string {
 	}
 
 	if strings.TrimSpace(baseURL) == "" {
-		baseURL = DefaultBaseURL
+		baseURL = config.APIBaseURL()
 	}
 	return strings.TrimRight(baseURL, "/") + path
 }

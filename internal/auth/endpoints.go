@@ -143,7 +143,7 @@ func AuthorizeURLForLoginRegion(region LoginRegion) string {
 	if region.IsInternational() {
 		return InternationalAuthorizeURL
 	}
-	return AuthorizeURL
+	return config.LoginBaseURL() + "/oauth2/auth"
 }
 
 func DeviceBaseURLForLoginRegion(region LoginRegion) string {
@@ -153,7 +153,7 @@ func DeviceBaseURLForLoginRegion(region LoginRegion) string {
 	if region.IsInternational() {
 		return InternationalDeviceBaseURL
 	}
-	return DefaultDeviceBaseURL
+	return config.LoginBaseURL()
 }
 
 func MCPBaseURLForLoginRegion(region LoginRegion) string {
@@ -173,7 +173,25 @@ func UserAccessTokenURLForLoginRegion(region LoginRegion) string {
 	if region.IsInternational() {
 		return InternationalUserAccessTokenURL
 	}
-	return UserAccessTokenURL
+	return directUserAccessTokenURL()
+}
+
+func directUserAccessTokenURL() string {
+	return config.APIBaseURL() + "/v1.0/oauth2/userAccessToken"
+}
+
+func effectiveLogoutURL() string {
+	if tokenLogoutURL != LogoutURL {
+		return tokenLogoutURL
+	}
+	return config.LoginBaseURL() + "/oauth2/logout"
+}
+
+func effectiveLogoutContinueURL() string {
+	if tokenLogoutContinueURL != LogoutContinueURL {
+		return tokenLogoutContinueURL
+	}
+	return config.LoginBaseURL()
 }
 
 // GetTerminalBaseURL returns the terminal base URL with priority:
@@ -312,7 +330,7 @@ func GetUserAccessTokenURL() string {
 	if IsClientIDFromMCP() {
 		return GetMCPBaseURL() + MCPOAuthTokenPath
 	}
-	return UserAccessTokenURL
+	return directUserAccessTokenURL()
 }
 
 // GetRefreshTokenURL returns the appropriate token refresh URL.
@@ -321,7 +339,7 @@ func GetRefreshTokenURL() string {
 	if IsClientIDFromMCP() {
 		return GetMCPBaseURL() + MCPRefreshTokenPath
 	}
-	return UserAccessTokenURL // DingTalk uses same endpoint for refresh
+	return directUserAccessTokenURL()
 }
 
 // GetRevokeTokenURL returns the token revocation URL (MCP only).
@@ -397,6 +415,9 @@ func ClientID() string {
 		return v
 	}
 	// Only return default if it's not a placeholder
+	if id := deploymentClientID(); id != "" {
+		return id
+	}
 	if !strings.HasPrefix(defaultAuthClientID, "<") {
 		return defaultAuthClientID
 	}
@@ -421,6 +442,9 @@ func ClientSecret() string {
 	}
 	if v := os.Getenv("DWS_CLIENT_SECRET"); v != "" {
 		return v
+	}
+	if secret := deploymentClientSecret(); secret != "" {
+		return secret
 	}
 	return defaultAuthSecret
 }

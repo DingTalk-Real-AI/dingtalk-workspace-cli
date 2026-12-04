@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
 var appCredentialsBeforeMigrationLock = func() {}
@@ -94,6 +95,50 @@ func credentialPairFromValues(clientID, clientSecret, source string, incompleteE
 	}
 	pair, err := validateAppCredentialPair(clientID, clientSecret, source)
 	return pair, true, err
+}
+
+func deploymentClientID() string {
+	id := strings.TrimSpace(config.Active().ClientID)
+	if id == "" || strings.HasPrefix(id, "<") {
+		return ""
+	}
+	return id
+}
+
+func deploymentClientSecret() string {
+	secret := strings.TrimSpace(config.Active().ClientSecret)
+	if secret == "" || strings.HasPrefix(secret, "<") {
+		return ""
+	}
+	return secret
+}
+
+// deploymentCredentialPair is the fallback application identity declared by
+// the active deployment. The open-source deployment has none. A private
+// deployment that requires a secret fails closed until both values exist:
+// the client ID comes from the deployment, and the secret may be in that
+// same deployment or omitted so the operator supplies the env pair instead.
+func deploymentCredentialPair() (*AppCredentialPair, error) {
+	if !config.Active().RequireClientSecret {
+		return nil, nil
+	}
+	pair, err := validateAppCredentialPair(deploymentClientID(), deploymentClientSecret(), "deployment")
+	if err != nil {
+		return nil, fmt.Errorf("私有化登录需要显式提供 clientId 和 clientSecret，开源 PAT 应用不会注入 secret: %w", err)
+	}
+	return &pair, nil
+}
+
+func explicitClientSecret(clientID string) string {
+	if !config.Active().RequireClientSecret {
+		return ""
+	}
+	secret := deploymentClientSecret()
+	id := deploymentClientID()
+	if secret == "" || strings.TrimSpace(clientID) == "" || (id != "" && id != strings.TrimSpace(clientID)) {
+		return ""
+	}
+	return secret
 }
 
 func validateAppCredentialPair(clientID, clientSecret, source string) (AppCredentialPair, error) {

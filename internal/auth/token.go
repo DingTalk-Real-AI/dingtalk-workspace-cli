@@ -1384,14 +1384,14 @@ func RevokeTokenRemoteForData(ctx context.Context, tokenData *TokenData) error {
 	}
 
 	// Direct mode: use DingTalk logout endpoint.
-	logoutURL, err := tokenParseURL(tokenLogoutURL)
+	logoutURL, err := tokenParseURL(effectiveLogoutURL())
 	if err != nil {
 		return fmt.Errorf("parsing logout URL: %w", err)
 	}
 
 	q := logoutURL.Query()
 	q.Set("client_id", clientID)
-	q.Set("continue", tokenLogoutContinueURL)
+	q.Set("continue", effectiveLogoutContinueURL())
 	logoutURL.RawQuery = q.Encode()
 
 	req, err := tokenNewRequest(ctx, http.MethodGet, logoutURL.String(), nil)

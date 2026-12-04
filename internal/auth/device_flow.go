@@ -112,7 +112,7 @@ func NewDeviceFlowProvider(configDir string, logger *slog.Logger) *DeviceFlowPro
 		configDir:       configDir,
 		credentialErr:   err,
 		scope:           DefaultScopes,
-		baseURL:         DefaultDeviceBaseURL,
+		baseURL:         config.LoginBaseURL(),
 		terminalBaseURL: GetMCPBaseURL(),
 		logger:          logger,
 		Output:          os.Stderr,
@@ -235,6 +235,12 @@ func (p *DeviceFlowProvider) Login(ctx context.Context) (*TokenData, error) {
 		copy := *pair
 		p.credentials = &copy
 		p.clientID = copy.ClientID
+	} else if bundled, err := deploymentCredentialPair(); err != nil {
+		return nil, err
+	} else if bundled != nil {
+		p.credentials = bundled
+		p.clientID = bundled.ClientID
+		clearMCPRuntimeCredentials()
 	}
 	if p.credentialErr != nil {
 		return nil, fmt.Errorf("应用凭证配置无效: %w", p.credentialErr)
@@ -423,6 +429,9 @@ func (p *DeviceFlowProvider) loginOnce(ctx context.Context, attempt int) (*Token
 
 func (p *DeviceFlowProvider) requestDeviceCode(ctx context.Context) (*DeviceAuthResponse, error) {
 	params := url.Values{"client_id": {p.clientID}}
+	if secret := explicitClientSecret(p.clientID); secret != "" {
+		params.Set("client_secret", secret)
+	}
 	if p.scope != "" {
 		params.Set("scope", p.scope)
 	}
@@ -461,6 +470,9 @@ func (p *DeviceFlowProvider) pollDeviceToken(ctx context.Context, deviceCode str
 		"grant_type":  {DeviceGrantType},
 		"device_code": {deviceCode},
 		"client_id":   {p.clientID},
+	}
+	if secret := explicitClientSecret(p.clientID); secret != "" {
+		params.Set("client_secret", secret)
 	}
 	endpoint := p.baseURL + DeviceTokenPath
 	body, err := p.postForm(ctx, endpoint, params)

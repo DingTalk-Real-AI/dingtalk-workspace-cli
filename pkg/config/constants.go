@@ -207,7 +207,13 @@ func GetMCPBaseURL() string {
 			return u
 		}
 	}
-	return DefaultMCPBaseURL
+	return RuntimeMCPBaseURL()
+}
+
+// RuntimeMCPBaseURL is the MCP portal used when no mcp_url file is set.
+// A deployment file can replace the open-source portal.
+func RuntimeMCPBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(Active().MCPBaseURL), "/")
 }
 
 // GetTerminalBaseURL returns the terminal base URL with priority:
