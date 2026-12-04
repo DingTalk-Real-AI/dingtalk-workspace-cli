@@ -239,6 +239,88 @@ func TestCrossPlatformCoverageAuditFallbackReadsLatestProfile(t *testing.T) {
 	assertActor(audit.Actor{})
 }
 
+func TestCrossPlatformCoverageAuditManualTokenFallback(t *testing.T) {
+	installAuthRefreshRunnerSeams(t)
+	dir := t.TempDir()
+	t.Setenv("DWS_CONFIG_DIR", dir)
+	manager := NewTokenManager()
+	testseam.Swap(t, &runtimeTokenManager, manager)
+	oldOrg := audit.Actor{UserID: "ua", Name: "Alice", CorpID: "ca", CorpName: "CorpA"}
+	manualActor := audit.Actor{UserID: "manual-user", Name: "Manual user"}
+	const metadata = `{"version":3,"currentProfile":"ca:ua","profiles":[{"name":"alpha","userId":"ua","userName":"Alice","corpId":"ca","corpName":"CorpA"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(metadata), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.WriteManualTokenMarker(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	loads := 0
+	installTokenManagerFakes(t, func() (*auth.TokenData, error) {
+		loads++
+		return &auth.TokenData{
+			AccessToken: "manual", ExpiresAt: time.Now().Add(time.Hour),
+			UserID: manualActor.UserID, UserName: manualActor.Name,
+		}, nil
+	})
+	metadataReads := 0
+	testseam.Swap(t, &auditResolveProfileMetadata, func(configDir, profile string) (*auth.ProfileMetadata, error) {
+		metadataReads++
+		return auth.ResolveProfileMetadataReadOnly(configDir, profile)
+	})
+	runner := authRefreshTestRunner(nil)
+	sink := &auditCoverageSink{}
+	runner.auditSink = sink
+	invocation := authRefreshTestInvocation()
+	invocation.DryRun = true
+	if _, err := runner.executeInvocation(t.Context(), "https://example.test", invocation); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.events) != 1 || loads != 0 {
+		t.Fatalf("dry-run events = %d, credential loads = %d", len(sink.events), loads)
+	}
+	if got := sink.events[0].Actor; got != (audit.Actor{}) {
+		t.Fatalf("dry-run actor = %+v, want empty", got)
+	}
+
+	assertActor := func(profile string, want audit.Actor) {
+		t.Helper()
+		if got, _ := auditIdentity(dir, profile, audit.Actor{}, false); got != want {
+			t.Fatalf("audit actor for %q = %+v, want %+v", profile, got, want)
+		}
+	}
+	if _, err := manager.Get(t.Context(), dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertActor("  ", manualActor)
+	assertActor("alpha", oldOrg)
+	if err := auth.WriteManualTokenMarker(dir); err != nil {
+		t.Fatal(err)
+	}
+	assertActor("", audit.Actor{})
+	if loads != 1 || metadataReads != 1 {
+		t.Fatalf("credential loads = %d, metadata reads = %d, want 1 each", loads, metadataReads)
+	}
+}
+
+func TestCrossPlatformCoverageAuditManualTokenMarkerReadError(t *testing.T) {
+	dir := t.TempDir()
+	testseam.Swap(t, &auditManualTokenMarkerActive, func(configDir string) (bool, error) {
+		if configDir != dir {
+			t.Fatalf("marker config directory = %q, want %q", configDir, dir)
+		}
+		return false, errors.New("unreadable marker")
+	})
+	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
+		t.Fatal("unreadable default marker must skip organization metadata")
+		return nil, nil
+	})
+	got, _ := auditIdentity(dir, "", audit.Actor{UserID: "unknown"}, false)
+	if got != (audit.Actor{}) {
+		t.Fatalf("audit actor = %+v, want empty", got)
+	}
+}
+
 func TestCrossPlatformCoverageAuditCachedActorValidity(t *testing.T) {
 	dir := t.TempDir()
 	var nilManager *TokenManager

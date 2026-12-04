@@ -333,6 +333,12 @@ func ReadTokenMarkerRevision(configDir string) (revision string, present bool, e
 	return strings.TrimSpace(marker.Revision), true, nil
 }
 
+// ManualTokenMarkerActive reports whether the local token.json marker selects
+// the manually supplied credential. It does not read the credential store.
+func ManualTokenMarkerActive(configDir string) (bool, error) {
+	return manualTokenMarkerActive(configDir)
+}
+
 func manualTokenMarkerActive(configDir string) (bool, error) {
 	data, err := tokenReadFile(filepath.Join(configDir, tokenJSONFile))
 	if err != nil {

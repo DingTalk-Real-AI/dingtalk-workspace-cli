@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +23,8 @@ var (
 	auditCloseOnce  sync.Once
 	sharedAuditSink audit.Sink
 
-	auditResolveProfileMetadata = auth.ResolveProfileMetadataReadOnly
+	auditManualTokenMarkerActive = auth.ManualTokenMarkerActive
+	auditResolveProfileMetadata  = auth.ResolveProfileMetadataReadOnly
 )
 
 // setupAuditSink builds the process-wide audit sink once and caches it so the
@@ -71,21 +73,7 @@ func auditReport(format string, args ...any) {
 // auditIdentity resolves attribution without opening the credential store.
 func auditIdentity(configDir, profile string, actor audit.Actor, actorKnown bool) (audit.Actor, string) {
 	if !actorKnown {
-		metadata, err := auditResolveProfileMetadata(configDir, profile)
-		switch {
-		case err != nil:
-			actor = audit.Actor{}
-			auditReport("resolve actor for profile %q failed: %v", profile, err)
-		case metadata != nil:
-			actor = audit.Actor{
-				UserID:   metadata.UserID,
-				Name:     metadata.UserName,
-				CorpID:   metadata.CorpID,
-				CorpName: metadata.CorpName,
-			}
-		default:
-			actor, _ = runtimeTokenManager.CachedActorForProfile(configDir, profile)
-		}
+		actor = auditFallbackActor(configDir, profile)
 	}
 
 	agentID := ""
@@ -94,6 +82,38 @@ func auditIdentity(configDir, profile string, actor audit.Actor, actorKnown bool
 	}
 
 	return actor, agentID
+}
+
+func auditFallbackActor(configDir, profile string) audit.Actor {
+	if strings.TrimSpace(profile) == "" {
+		manual, err := auditManualTokenMarkerActive(configDir)
+		if err != nil {
+			auditReport("read manual token marker failed: %v", err)
+			return audit.Actor{}
+		}
+		// A manual login replaces the default credential while leaving the
+		// organization profiles on disk.
+		if manual {
+			actor, _ := runtimeTokenManager.CachedActorForProfile(configDir, profile)
+			return actor
+		}
+	}
+
+	metadata, err := auditResolveProfileMetadata(configDir, profile)
+	if err != nil {
+		auditReport("resolve actor for profile %q failed: %v", profile, err)
+		return audit.Actor{}
+	}
+	if metadata != nil {
+		return audit.Actor{
+			UserID:   metadata.UserID,
+			Name:     metadata.UserName,
+			CorpID:   metadata.CorpID,
+			CorpName: metadata.CorpName,
+		}
+	}
+	actor, _ := runtimeTokenManager.CachedActorForProfile(configDir, profile)
+	return actor
 }
 
 func emitAudit(ctx context.Context, sink audit.Sink, execID string, invokeStart time.Time, invocation executor.Invocation, endpoint string, retErr error, cliVersion string) {
