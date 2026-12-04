@@ -16,6 +16,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 var (
@@ -85,6 +86,9 @@ func auditIdentity(configDir, profile string, actor audit.Actor, actorKnown bool
 }
 
 func auditFallbackActor(configDir, profile string) audit.Actor {
+	if hasOpaqueEditionTokenStorage(edition.Get()) {
+		return audit.Actor{}
+	}
 	if strings.TrimSpace(profile) == "" {
 		manual, err := auditManualTokenMarkerActive(configDir)
 		if err != nil {

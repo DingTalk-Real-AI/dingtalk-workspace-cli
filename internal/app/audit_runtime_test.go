@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/authretry"
@@ -28,11 +30,8 @@ func TestCrossPlatformCoverageAuditInvocationUsesOAuthActor(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "identity.json"), []byte(`{"agentId":"test-agent"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	credentialReads := 0
-	edition.Override(&edition.Hooks{LoadToken: func(string) ([]byte, error) {
-		credentialReads++
-		return nil, errors.New("unexpected reread of stored token")
-	}})
+	edition.Override(&edition.Hooks{})
+	t.Setenv(keychain.DisableKeychainEnv, "1")
 	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
 		t.Fatal("a known OAuth actor must skip profile metadata")
 		return nil, nil
@@ -65,8 +64,8 @@ func TestCrossPlatformCoverageAuditInvocationUsesOAuthActor(t *testing.T) {
 	if len(sink.events) != 1 || sink.events[0].Actor != want || sink.events[0].AgentID != "test-agent" {
 		t.Fatalf("events = %+v, want one event for %+v and test-agent", sink.events, want)
 	}
-	if authReads != 1 || credentialReads != 0 {
-		t.Fatalf("request token reads = %d, audit credential reads = %d, want 1 and 0", authReads, credentialReads)
+	if authReads != 1 {
+		t.Fatalf("token resolver calls = %d, want one for request auth", authReads)
 	}
 }
 
@@ -136,11 +135,8 @@ func TestCrossPlatformCoverageAuditInvocationUsesReadOnlyProfileFallback(t *test
 	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(metadata), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	credentialReads := 0
-	edition.Override(&edition.Hooks{LoadToken: func(string) ([]byte, error) {
-		credentialReads++
-		return nil, errors.New("unexpected read of stored token")
-	}})
+	edition.Override(&edition.Hooks{})
+	t.Setenv(keychain.DisableKeychainEnv, "1")
 	testseam.Swap(t, &runnerCallTool, func(*transport.Client, context.Context, string, string, map[string]any) (transport.ToolCallResult, error) {
 		return transport.ToolCallResult{Content: map[string]any{"value": "ok"}}, nil
 	})
@@ -190,8 +186,98 @@ func TestCrossPlatformCoverageAuditInvocationUsesReadOnlyProfileFallback(t *test
 			if len(sink.events) != 1 || sink.events[0].Actor != want || sink.events[0].Result != wantResult {
 				t.Fatalf("events = %+v, want one %s event for %+v", sink.events, wantResult, want)
 			}
-			if authReads != wantReads || credentialReads != 0 {
-				t.Fatalf("request auth reads = %d, audit credential reads = %d, want %d and 0", authReads, credentialReads, wantReads)
+			if authReads != wantReads {
+				t.Fatalf("token resolver calls = %d, want %d for request auth", authReads, wantReads)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAuditInvocationDoesNotReuseForeignProfile(t *testing.T) {
+	installAuthRefreshRunnerSeams(t)
+	dir := t.TempDir()
+	t.Setenv("DWS_CONFIG_DIR", dir)
+	t.Setenv(keychain.DisableKeychainEnv, "1")
+	const oldProfile = `{"version":3,"currentProfile":"org-b:user-b","profiles":[{"name":"old","userId":"user-b","userName":"Bob","corpId":"org-b","corpName":"Old Org"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(oldProfile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	actorA := audit.Actor{UserID: "user-a", Name: "Alice", CorpID: "org-a", CorpName: "Current Org"}
+	token, err := json.Marshal(auth.TokenData{
+		AccessToken: "custom-token", ExpiresAt: time.Now().Add(time.Hour),
+		UserID: actorA.UserID, UserName: actorA.Name, CorpID: actorA.CorpID, CorpName: actorA.CorpName,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadErr := errors.New("custom backend unavailable")
+	for _, tc := range []struct {
+		name       string
+		dryRun     bool
+		mock       bool
+		loadError  error
+		wantActor  audit.Actor
+		wantLoads  int
+		wantBearer string
+		hooks      *edition.Hooks
+	}{
+		{name: "custom request", wantActor: actorA, wantLoads: 1, wantBearer: "custom-token"},
+		{name: "custom dry-run", dryRun: true},
+		{name: "custom mock", mock: true},
+		{name: "custom load failure", loadError: loadErr, wantLoads: 1},
+		{name: "save-only backend", dryRun: true, hooks: &edition.Hooks{SaveToken: func(string, []byte) error { return nil }}},
+		{name: "delete-only backend", dryRun: true, hooks: &edition.Hooks{DeleteToken: func(string) error { return nil }}},
+		{name: "direct edition provider", wantBearer: "edition-token", hooks: &edition.Hooks{
+			TokenProvider: func(context.Context, func() (string, error)) (string, error) { return "edition-token", nil },
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loads := 0
+			hooks := tc.hooks
+			if hooks == nil {
+				hooks = &edition.Hooks{LoadToken: func(string) ([]byte, error) {
+					loads++
+					return token, tc.loadError
+				}}
+			}
+			edition.Override(hooks)
+			metadataReads, markerReads := 0, 0
+			testseam.Swap(t, &auditResolveProfileMetadata, func(configDir, profile string) (*auth.ProfileMetadata, error) {
+				metadataReads++
+				return auth.ResolveProfileMetadataReadOnly(configDir, profile)
+			})
+			testseam.Swap(t, &auditManualTokenMarkerActive, func(configDir string) (bool, error) {
+				markerReads++
+				return auth.ManualTokenMarkerActive(configDir)
+			})
+			calls := 0
+			testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, _, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+				calls++
+				if client.AuthToken != tc.wantBearer {
+					t.Error("request used an unexpected bearer")
+				}
+				return transport.ToolCallResult{Content: map[string]any{"value": "ok"}}, nil
+			})
+			runner := authRefreshTestRunner(&GlobalFlags{Mock: tc.mock})
+			sink := &auditCoverageSink{}
+			runner.auditSink = sink
+			invocation := authRefreshTestInvocation()
+			invocation.DryRun = tc.dryRun
+			_, err := runner.executeInvocation(t.Context(), "https://example.test", invocation)
+			if !errors.Is(err, tc.loadError) {
+				t.Fatalf("request error = %v, want %v", err, tc.loadError)
+			}
+			if len(sink.events) != 1 {
+				t.Fatalf("audit events = %d, want 1", len(sink.events))
+			}
+			if got := sink.events[0].Actor; got != tc.wantActor {
+				t.Errorf("audit actor = %+v, want %+v", got, tc.wantActor)
+			}
+			if loads != tc.wantLoads || metadataReads != 0 || markerReads != 0 {
+				t.Errorf("custom loads = %d, profile reads = %d, marker reads = %d, want %d, 0, 0", loads, metadataReads, markerReads, tc.wantLoads)
+			}
+			if wantCall := tc.wantBearer != ""; (calls == 1) != wantCall || calls > 1 {
+				t.Errorf("transport calls = %d, want one call = %v", calls, wantCall)
 			}
 		})
 	}

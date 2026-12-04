@@ -220,9 +220,13 @@ func (m *TokenManager) Invalidate() {
 	m.mu.Unlock()
 }
 
+func hasOpaqueEditionTokenStorage(hooks *edition.Hooks) bool {
+	return hooks.LoadToken != nil || hooks.SaveToken != nil || hooks.DeleteToken != nil
+}
+
 func resolveTokenSnapshotWithEdition(ctx context.Context, configDir, profile string) (AccessTokenSnapshot, error) {
 	hooks := edition.Get()
-	opaqueStorage := hooks.LoadToken != nil || hooks.SaveToken != nil || hooks.DeleteToken != nil
+	opaqueStorage := hasOpaqueEditionTokenStorage(hooks)
 	provider := hooks.TokenProvider
 	if provider == nil {
 		snapshot, err := resolveAccessTokenSnapshotFromDir(ctx, configDir, profile)
@@ -263,7 +267,8 @@ func resolveTokenSnapshotWithEdition(ctx context.Context, configDir, profile str
 	}
 	// Edition providers expose no lifetime metadata, so resolve them on every
 	// logical request instead of recreating a process-lifetime string cache.
-	return AccessTokenSnapshot{AccessToken: token, Source: "edition"}, nil
+	// A bearer issued outside the profile store has no local audit actor.
+	return AccessTokenSnapshot{AccessToken: token, Source: "edition", ActorKnown: true}, nil
 }
 
 func resolveAccessTokenSnapshotFromDir(ctx context.Context, configDir, profile string) (AccessTokenSnapshot, error) {
