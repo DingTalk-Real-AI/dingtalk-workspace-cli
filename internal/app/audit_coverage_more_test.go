@@ -13,12 +13,10 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 type auditCoverageSink struct {
@@ -245,11 +243,8 @@ func TestCrossPlatformCoverageAuditRuntimeCoverage(t *testing.T) {
 	})
 	auditReport("coverage %d", 1)
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
-	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
-		return nil, errors.New("identity")
-	})
 	if actor, _ := auditIdentity(defaultConfigDir(), "", audit.Actor{}, false); actor != (audit.Actor{}) {
-		t.Fatalf("auditIdentity(error) = %+v", actor)
+		t.Fatalf("auditIdentity(empty cache) = %+v", actor)
 	}
 
 	invocation := executor.Invocation{CanonicalProduct: "calendar", Tool: "list", Params: map[string]any{"token": "secret"}}

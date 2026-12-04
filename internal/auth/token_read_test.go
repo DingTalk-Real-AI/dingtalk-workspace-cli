@@ -30,40 +30,6 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
-func TestCrossPlatformCoverageManualTokenMarkerActive(t *testing.T) {
-	dir := t.TempDir()
-	testseam.Swap(t, &tokenLoadKeychain, func() (*TokenData, error) {
-		t.Fatal("marker check accessed Keychain")
-		return nil, nil
-	})
-	testseam.Swap(t, &profilesAcquireDualLock, func(context.Context, string) (*DualLock, error) {
-		t.Fatal("marker check acquired the auth lock")
-		return nil, nil
-	})
-	assertMarker := func(want bool) {
-		t.Helper()
-		if active, err := ManualTokenMarkerActive(dir); err != nil || active != want {
-			t.Fatalf("manual marker = %v, err = %v, want %v", active, err, want)
-		}
-	}
-
-	assertMarker(false)
-	if err := WriteTokenMarker(dir); err != nil {
-		t.Fatal(err)
-	}
-	assertMarker(false)
-	if err := WriteManualTokenMarker(dir); err != nil {
-		t.Fatal(err)
-	}
-	assertMarker(true)
-
-	readErr := errors.New("marker read failed")
-	testseam.Swap(t, &tokenReadFile, func(string) ([]byte, error) { return nil, readErr })
-	if active, err := ManualTokenMarkerActive(dir); active || !errors.Is(err, readErr) {
-		t.Fatalf("unreadable manual marker = %v, err = %v, want false and %v", active, err, readErr)
-	}
-}
-
 func TestCrossPlatformCoverageTokenReadDoesNotAcquireLock(t *testing.T) {
 	t.Setenv(keychain.DisableKeychainEnv, "1")
 	cleanupKeychain(t)

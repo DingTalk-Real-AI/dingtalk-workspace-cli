@@ -11,21 +11,12 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 func TestCrossPlatformCoverageAitableChartLocalReasonIsPersisted(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	t.Setenv("DINGTALK_AITABLE_MCP_URL", "https://mock-mcp-aitable.dingtalk.com")
-	previousProfile := auth.RuntimeProfile()
-	auth.SetRuntimeProfile("")
-	t.Cleanup(func() { auth.SetRuntimeProfile(previousProfile) })
-	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
-		return &auth.ProfileMetadata{UserID: "review-user", CorpID: "review-org"}, nil
-	})
-
 	dir := t.TempDir()
 	writer, err := audit.NewDateRotatingWriter(dir, 0)
 	if err != nil {

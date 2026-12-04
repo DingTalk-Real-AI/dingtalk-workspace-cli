@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,9 +22,6 @@ var (
 	auditSinkOnce   sync.Once
 	auditCloseOnce  sync.Once
 	sharedAuditSink audit.Sink
-
-	auditManualTokenMarkerActive = auth.ManualTokenMarkerActive
-	auditResolveProfileMetadata  = auth.ResolveProfileMetadataReadOnly
 )
 
 // setupAuditSink builds the process-wide audit sink once and caches it so the
@@ -89,33 +85,6 @@ func auditFallbackActor(configDir, profile string) audit.Actor {
 	if hasOpaqueEditionTokenStorage(edition.Get()) {
 		return audit.Actor{}
 	}
-	if strings.TrimSpace(profile) == "" {
-		manual, err := auditManualTokenMarkerActive(configDir)
-		if err != nil {
-			auditReport("read manual token marker failed: %v", err)
-			return audit.Actor{}
-		}
-		// A manual login replaces the default credential while leaving the
-		// organization profiles on disk.
-		if manual {
-			actor, _ := runtimeTokenManager.CachedActorForProfile(configDir, profile)
-			return actor
-		}
-	}
-
-	metadata, err := auditResolveProfileMetadata(configDir, profile)
-	if err != nil {
-		auditReport("resolve actor for profile %q failed: %v", profile, err)
-		return audit.Actor{}
-	}
-	if metadata != nil {
-		return audit.Actor{
-			UserID:   metadata.UserID,
-			Name:     metadata.UserName,
-			CorpID:   metadata.CorpID,
-			CorpName: metadata.CorpName,
-		}
-	}
 	actor, _ := runtimeTokenManager.CachedActorForProfile(configDir, profile)
 	return actor
 }
@@ -132,7 +101,7 @@ func emitAuditWithActor(ctx context.Context, sink audit.Sink, execID string, inv
 		return
 	}
 
-	actor, agentID := auditIdentity(defaultConfigDir(), profile, resolvedActor, actorKnown)
+	actor, agentID := auditIdentity(defaultConfigDir(), profile, resolvedActor, actorKnown || retErr != nil)
 
 	result := "success"
 	var errCat, errReason string

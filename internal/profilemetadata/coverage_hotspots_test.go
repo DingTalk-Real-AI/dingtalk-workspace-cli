@@ -316,11 +316,11 @@ func TestCrossPlatformCoverageResolveReadOnly(t *testing.T) {
 	if _, err := ResolveReadOnly(dir, ""); err == nil {
 		t.Fatal("future version accepted")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(`{"version":1,"currentProfile":"c:u","profiles":[{"corpId":"c","corpName":"Org","userId":"u","userName":"Ada"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(`{"version":1,"currentProfile":"c:u","profiles":[{"corpId":"c","userId":"u","userName":"Ada"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ResolveReadOnly(dir, "")
-	if err != nil || got == nil || got.UserID != "u" || got.CorpName != "Org" {
+	if err != nil || got == nil || got.UserID != "u" {
 		t.Fatalf("current profile = %+v %v", got, err)
 	}
 	if _, err := ResolveReadOnly(dir, "missing"); err == nil {

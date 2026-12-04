@@ -16,6 +16,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
@@ -32,11 +33,6 @@ func TestCrossPlatformCoverageAuditInvocationUsesOAuthActor(t *testing.T) {
 	}
 	edition.Override(&edition.Hooks{})
 	t.Setenv(keychain.DisableKeychainEnv, "1")
-	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
-		t.Fatal("a known OAuth actor must skip profile metadata")
-		return nil, nil
-	})
-
 	token := &auth.TokenData{
 		AccessToken: "oauth-access", RefreshToken: "oauth-refresh",
 		UserID: "ua", UserName: "Alice", CorpID: "ca", CorpName: "CorpA",
@@ -127,67 +123,113 @@ func TestCrossPlatformCoverageAuditInvocationSwitchesProfiles(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAuditInvocationUsesReadOnlyProfileFallback(t *testing.T) {
+const staleAuditProfile = `{"version":3,"currentProfile":"org-b:user-b","profiles":[{"name":"old","userId":"user-b","userName":"Bob","corpId":"org-b","corpName":"Old Org"}]}`
+
+func TestCrossPlatformCoverageAuditInvocationWithoutTrustedActor(t *testing.T) {
 	installAuthRefreshRunnerSeams(t)
 	dir := t.TempDir()
 	t.Setenv("DWS_CONFIG_DIR", dir)
-	const metadata = `{"version":3,"currentProfile":"ca:ua","profiles":[{"name":"alpha","userId":"ua","userName":"Alice","corpId":"ca","corpName":"CorpA"}]}`
-	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(metadata), 0o600); err != nil {
+	t.Setenv(keychain.DisableKeychainEnv, "1")
+	t.Setenv(keychain.StorageDirEnv, filepath.Join(dir, "empty-credentials"))
+	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(staleAuditProfile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	edition.Override(&edition.Hooks{})
-	t.Setenv(keychain.DisableKeychainEnv, "1")
-	testseam.Swap(t, &runnerCallTool, func(*transport.Client, context.Context, string, string, map[string]any) (transport.ToolCallResult, error) {
-		return transport.ToolCallResult{Content: map[string]any{"value": "ok"}}, nil
+	if err := auth.WriteTokenMarker(dir); err != nil {
+		t.Fatal(err)
+	}
+	cached := audit.Actor{UserID: "cached-user", CorpID: "cached-org"}
+	loads := 0
+	installTokenManagerFakes(t, func() (*auth.TokenData, error) {
+		loads++
+		return &auth.TokenData{
+			AccessToken: "primed-token", ExpiresAt: time.Now().Add(time.Hour),
+			UserID: cached.UserID, CorpID: cached.CorpID,
+		}, nil
 	})
-	authFailure := errors.New("request auth failed")
+
 	for _, tc := range []struct {
-		name      string
-		flags     *GlobalFlags
-		dryRun    bool
-		plugin    bool
-		authError bool
+		name            string
+		flags           *GlobalFlags
+		dryRun          bool
+		scopedToken     string
+		plugin          bool
+		bearerOnly      bool
+		wantErr         error
+		wantBearer      string
+		warmCache       bool
+		wantResolutions int
 	}{
-		{name: "explicit token", flags: &GlobalFlags{Token: "explicit-token"}},
-		{name: "dry run", dryRun: true},
-		{name: "mock", flags: &GlobalFlags{Mock: true}},
-		{name: "plugin", plugin: true},
-		{name: "auth failure", authError: true},
+		{name: "explicit token", flags: &GlobalFlags{Token: "explicit-token"}, wantBearer: "explicit-token", warmCache: true, wantResolutions: 1},
+		{name: "scoped token", scopedToken: "scoped-token", wantBearer: "scoped-token", warmCache: true},
+		{name: "plugin token", plugin: true, wantBearer: "plugin-token", warmCache: true},
+		{name: "missing OAuth credential", wantErr: auth.ErrTokenDataNotFound, warmCache: true, wantResolutions: 1},
+		{name: "bearer-only credential", bearerOnly: true, wantBearer: "legacy-token", warmCache: true, wantResolutions: 1},
+		{name: "cold dry-run", dryRun: true},
+		{name: "cold mock", flags: &GlobalFlags{Mock: true}},
+		{name: "explicit token dry-run", flags: &GlobalFlags{Token: "explicit-token"}, dryRun: true, warmCache: true},
+		{name: "explicit token mock", flags: &GlobalFlags{Token: "explicit-token", Mock: true}, warmCache: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			authReads := 0
-			testseam.Swap(t, &newAccessTokenProvider, func(string) accessTokenGetter {
-				authReads++
-				return tokenManagerSnapshotProvider{load: func() (*auth.TokenData, error) {
-					return nil, authFailure
-				}}
+			manager := NewTokenManager()
+			testseam.Swap(t, &runtimeTokenManager, manager)
+			if tc.warmCache {
+				if _, err := manager.Get(t.Context(), dir, ""); err != nil {
+					t.Fatal(err)
+				}
+				if actor, ok := manager.CachedActorForProfile(dir, ""); !ok || actor != cached {
+					t.Fatalf("primed cache = %+v, present = %v", actor, ok)
+				}
+			}
+			initialLoads := loads
+			resolutions := 0
+			testseam.Swap(t, &runnerResolveAuthSnapshot, func(r *runtimeRunner, ctx context.Context) (AccessTokenSnapshot, error) {
+				resolutions++
+				if tc.bearerOnly {
+					return AccessTokenSnapshot{AccessToken: "legacy-token"}, nil
+				}
+				if tc.wantErr != nil {
+					return AccessTokenSnapshot{}, tc.wantErr
+				}
+				return r.resolveAuthSnapshot(ctx)
+			})
+			calls := 0
+			testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, _, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+				calls++
+				if client.AuthToken != tc.wantBearer {
+					t.Error("request used an unexpected bearer")
+				}
+				return transport.ToolCallResult{Content: map[string]any{"value": "ok"}}, nil
 			})
 			runner := authRefreshTestRunner(tc.flags)
 			sink := &auditCoverageSink{}
 			runner.auditSink = sink
 			invocation := authRefreshTestInvocation()
+			invocation.Tool = "update_record"
 			invocation.DryRun = tc.dryRun
 			if tc.plugin {
 				RegisterPluginAuth(invocation.CanonicalProduct, &PluginAuth{Token: "plugin-token"})
 				t.Cleanup(func() { ClearPluginAuth(invocation.CanonicalProduct) })
 			}
-			_, err := runner.executeInvocation(context.Background(), "https://example.test", invocation)
-			wantResult := "success"
-			wantReads := 0
-			if tc.authError {
-				wantResult, wantReads = "error", 1
-				if !errors.Is(err, authFailure) {
-					t.Fatalf("error = %v, want %v", err, authFailure)
-				}
-			} else if err != nil {
-				t.Fatal(err)
+			ctx := t.Context()
+			if tc.scopedToken != "" {
+				ctx = context.WithValue(ctx, scopedAuthTokenKey, tc.scopedToken)
 			}
-			want := audit.Actor{UserID: "ua", Name: "Alice", CorpID: "ca", CorpName: "CorpA"}
-			if len(sink.events) != 1 || sink.events[0].Actor != want || sink.events[0].Result != wantResult {
-				t.Fatalf("events = %+v, want one %s event for %+v", sink.events, wantResult, want)
+			_, err := runner.executeInvocation(ctx, "https://example.test", invocation)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("request error = %v, want %v", err, tc.wantErr)
 			}
-			if authReads != wantReads {
-				t.Fatalf("token resolver calls = %d, want %d for request auth", authReads, wantReads)
+			if len(sink.events) != 1 {
+				t.Fatalf("audit events = %d, want 1", len(sink.events))
+			}
+			if actor := sink.events[0].Actor; actor != (audit.Actor{}) {
+				t.Errorf("audit actor = %+v, want empty", actor)
+			}
+			wantCalls := 0
+			if tc.wantBearer != "" {
+				wantCalls = 1
+			}
+			if calls != wantCalls || resolutions != tc.wantResolutions || loads != initialLoads {
+				t.Errorf("transport calls = %d, auth resolutions = %d, extra credential loads = %d, want %d, %d, 0", calls, resolutions, loads-initialLoads, wantCalls, tc.wantResolutions)
 			}
 		})
 	}
@@ -198,8 +240,7 @@ func TestCrossPlatformCoverageAuditInvocationDoesNotReuseForeignProfile(t *testi
 	dir := t.TempDir()
 	t.Setenv("DWS_CONFIG_DIR", dir)
 	t.Setenv(keychain.DisableKeychainEnv, "1")
-	const oldProfile = `{"version":3,"currentProfile":"org-b:user-b","profiles":[{"name":"old","userId":"user-b","userName":"Bob","corpId":"org-b","corpName":"Old Org"}]}`
-	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(oldProfile), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(staleAuditProfile), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	actorA := audit.Actor{UserID: "user-a", Name: "Alice", CorpID: "org-a", CorpName: "Current Org"}
@@ -241,15 +282,6 @@ func TestCrossPlatformCoverageAuditInvocationDoesNotReuseForeignProfile(t *testi
 				}}
 			}
 			edition.Override(hooks)
-			metadataReads, markerReads := 0, 0
-			testseam.Swap(t, &auditResolveProfileMetadata, func(configDir, profile string) (*auth.ProfileMetadata, error) {
-				metadataReads++
-				return auth.ResolveProfileMetadataReadOnly(configDir, profile)
-			})
-			testseam.Swap(t, &auditManualTokenMarkerActive, func(configDir string) (bool, error) {
-				markerReads++
-				return auth.ManualTokenMarkerActive(configDir)
-			})
 			calls := 0
 			testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, _, _ string, _ map[string]any) (transport.ToolCallResult, error) {
 				calls++
@@ -273,8 +305,8 @@ func TestCrossPlatformCoverageAuditInvocationDoesNotReuseForeignProfile(t *testi
 			if got := sink.events[0].Actor; got != tc.wantActor {
 				t.Errorf("audit actor = %+v, want %+v", got, tc.wantActor)
 			}
-			if loads != tc.wantLoads || metadataReads != 0 || markerReads != 0 {
-				t.Errorf("custom loads = %d, profile reads = %d, marker reads = %d, want %d, 0, 0", loads, metadataReads, markerReads, tc.wantLoads)
+			if loads != tc.wantLoads {
+				t.Errorf("custom loads = %d, want %d", loads, tc.wantLoads)
 			}
 			if wantCall := tc.wantBearer != ""; (calls == 1) != wantCall || calls > 1 {
 				t.Errorf("transport calls = %d, want one call = %v", calls, wantCall)
@@ -283,137 +315,18 @@ func TestCrossPlatformCoverageAuditInvocationDoesNotReuseForeignProfile(t *testi
 	}
 }
 
-func TestCrossPlatformCoverageAuditFallbackReadsLatestProfile(t *testing.T) {
-	dir := t.TempDir()
-	cached := audit.Actor{UserID: "ua", Name: "Alice", CorpID: "ca", CorpName: "CorpA"}
-	current := audit.Actor{UserID: "ub", Name: "Bob", CorpID: "cb", CorpName: "CorpB"}
-	manager := NewTokenManager()
-	testseam.Swap(t, &runtimeTokenManager, manager)
-	installTokenManagerFakes(t, func() (*auth.TokenData, error) {
-		return &auth.TokenData{
-			AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour),
-			UserID: cached.UserID, UserName: cached.Name, CorpID: cached.CorpID, CorpName: cached.CorpName,
-		}, nil
-	})
-	if err := auth.WriteTokenMarker(dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.Get(t.Context(), dir, ""); err != nil {
-		t.Fatal(err)
-	}
-	assertActor := func(want audit.Actor) {
-		t.Helper()
-		if got, _ := auditIdentity(dir, "", audit.Actor{}, false); got != want {
-			t.Fatalf("audit actor = %+v, want %+v", got, want)
-		}
-	}
-
-	assertActor(cached)
-	profilesPath := filepath.Join(dir, "profiles.json")
-	profiles := `{"version":3,"currentProfile":"cb:ub","profiles":[{"name":"beta","userId":"ub","userName":"Bob","corpId":"cb","corpName":"CorpB"}]}`
-	if err := os.WriteFile(profilesPath, []byte(profiles), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The profile file can become visible before the updated token marker.
-	assertActor(current)
-	if err := os.Remove(profilesPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := auth.DeleteTokenMarker(dir); err != nil {
-		t.Fatal(err)
-	}
-	assertActor(audit.Actor{})
-}
-
-func TestCrossPlatformCoverageAuditManualTokenFallback(t *testing.T) {
-	installAuthRefreshRunnerSeams(t)
-	dir := t.TempDir()
-	t.Setenv("DWS_CONFIG_DIR", dir)
-	manager := NewTokenManager()
-	testseam.Swap(t, &runtimeTokenManager, manager)
-	oldOrg := audit.Actor{UserID: "ua", Name: "Alice", CorpID: "ca", CorpName: "CorpA"}
-	manualActor := audit.Actor{UserID: "manual-user", Name: "Manual user"}
-	const metadata = `{"version":3,"currentProfile":"ca:ua","profiles":[{"name":"alpha","userId":"ua","userName":"Alice","corpId":"ca","corpName":"CorpA"}]}`
-	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(metadata), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := auth.WriteManualTokenMarker(dir); err != nil {
-		t.Fatal(err)
-	}
-
-	loads := 0
-	installTokenManagerFakes(t, func() (*auth.TokenData, error) {
-		loads++
-		return &auth.TokenData{
-			AccessToken: "manual", ExpiresAt: time.Now().Add(time.Hour),
-			UserID: manualActor.UserID, UserName: manualActor.Name,
-		}, nil
-	})
-	metadataReads := 0
-	testseam.Swap(t, &auditResolveProfileMetadata, func(configDir, profile string) (*auth.ProfileMetadata, error) {
-		metadataReads++
-		return auth.ResolveProfileMetadataReadOnly(configDir, profile)
-	})
-	runner := authRefreshTestRunner(nil)
-	sink := &auditCoverageSink{}
-	runner.auditSink = sink
-	invocation := authRefreshTestInvocation()
-	invocation.DryRun = true
-	if _, err := runner.executeInvocation(t.Context(), "https://example.test", invocation); err != nil {
-		t.Fatal(err)
-	}
-	if len(sink.events) != 1 || loads != 0 {
-		t.Fatalf("dry-run events = %d, credential loads = %d", len(sink.events), loads)
-	}
-	if got := sink.events[0].Actor; got != (audit.Actor{}) {
-		t.Fatalf("dry-run actor = %+v, want empty", got)
-	}
-
-	assertActor := func(profile string, want audit.Actor) {
-		t.Helper()
-		if got, _ := auditIdentity(dir, profile, audit.Actor{}, false); got != want {
-			t.Fatalf("audit actor for %q = %+v, want %+v", profile, got, want)
-		}
-	}
-	if _, err := manager.Get(t.Context(), dir, ""); err != nil {
-		t.Fatal(err)
-	}
-	assertActor("  ", manualActor)
-	assertActor("alpha", oldOrg)
-	if err := auth.WriteManualTokenMarker(dir); err != nil {
-		t.Fatal(err)
-	}
-	assertActor("", audit.Actor{})
-	if loads != 1 || metadataReads != 1 {
-		t.Fatalf("credential loads = %d, metadata reads = %d, want 1 each", loads, metadataReads)
-	}
-}
-
-func TestCrossPlatformCoverageAuditManualTokenMarkerReadError(t *testing.T) {
-	dir := t.TempDir()
-	testseam.Swap(t, &auditManualTokenMarkerActive, func(configDir string) (bool, error) {
-		if configDir != dir {
-			t.Fatalf("marker config directory = %q, want %q", configDir, dir)
-		}
-		return false, errors.New("unreadable marker")
-	})
-	testseam.Swap(t, &auditResolveProfileMetadata, func(string, string) (*auth.ProfileMetadata, error) {
-		t.Fatal("unreadable default marker must skip organization metadata")
-		return nil, nil
-	})
-	got, _ := auditIdentity(dir, "", audit.Actor{UserID: "unknown"}, false)
-	if got != (audit.Actor{}) {
-		t.Fatalf("audit actor = %+v, want empty", got)
-	}
-}
-
 func TestCrossPlatformCoverageAuditCachedActorValidity(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("DWS_CONFIG_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "profiles.json"), []byte(staleAuditProfile), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var nilManager *TokenManager
 	if actor, ok := nilManager.CachedActorForProfile(dir, ""); ok || actor != (audit.Actor{}) {
 		t.Fatalf("nil manager returned actor %+v, known=%v", actor, ok)
 	}
 	manager := NewTokenManager()
+	testseam.Swap(t, &runtimeTokenManager, manager)
 	if actor, ok := manager.CachedActorForProfile("relative", ""); ok || actor != (audit.Actor{}) {
 		t.Fatalf("relative path returned actor %+v, known=%v", actor, ok)
 	}
@@ -430,12 +343,41 @@ func TestCrossPlatformCoverageAuditCachedActorValidity(t *testing.T) {
 	if actor, ok := manager.CachedActorForProfile(dir, ""); !ok || actor.UserID != "user" {
 		t.Fatalf("current marker returned actor %+v, known=%v", actor, ok)
 	}
+	assertAuditActor := func(want audit.Actor) {
+		t.Helper()
+		if actor, _ := auditIdentity(dir, "", audit.Actor{}, false); actor != want {
+			t.Fatalf("audit actor = %+v, want %+v", actor, want)
+		}
+	}
+	assertAuditActor(audit.Actor{UserID: "user"})
+	sink := &auditCoverageSink{}
+	emitAuditWithActor(t.Context(), sink, "failed-local", time.Now(), executor.Invocation{}, "", errors.New("local failure"), "test", "", audit.Actor{}, false)
+	if len(sink.events) != 1 || sink.events[0].Actor != (audit.Actor{}) {
+		t.Fatalf("failed local audit did not leave the actor empty")
+	}
+	t.Run("opaque storage cannot inherit the cache", func(t *testing.T) {
+		previousHooks := edition.Get()
+		t.Cleanup(func() { edition.Override(previousHooks) })
+		edition.Override(&edition.Hooks{DeleteToken: func(string) error { return nil }})
+		if actor, _ := auditIdentity(dir, "", audit.Actor{}, false); actor != (audit.Actor{}) {
+			t.Fatalf("opaque storage returned cached actor %+v", actor)
+		}
+	})
 	if err := auth.WriteTokenMarker(dir); err != nil {
 		t.Fatal(err)
 	}
 	if actor, ok := manager.CachedActorForProfile(dir, ""); ok || actor != (audit.Actor{}) {
 		t.Fatalf("superseded marker returned actor %+v, known=%v", actor, ok)
 	}
+	assertAuditActor(audit.Actor{})
+	if _, err := manager.Get(t.Context(), dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertAuditActor(audit.Actor{UserID: "user"})
+	if err := auth.WriteManualTokenMarker(dir); err != nil {
+		t.Fatal(err)
+	}
+	assertAuditActor(audit.Actor{})
 	// Publish a snapshot that was fresh at load time, but is expired now.
 	manager.now = func() time.Time { return expiresAt.Add(-2 * time.Hour) }
 	expiresAt = time.Now().Add(-time.Minute)
@@ -445,6 +387,7 @@ func TestCrossPlatformCoverageAuditCachedActorValidity(t *testing.T) {
 	if actor, ok := manager.CachedActorForProfile(dir, ""); ok || actor != (audit.Actor{}) {
 		t.Fatalf("expired snapshot returned actor %+v, known=%v", actor, ok)
 	}
+	assertAuditActor(audit.Actor{})
 }
 
 func TestCrossPlatformCoverageAuditInvocationUsesRefreshedActor(t *testing.T) {

@@ -707,7 +707,9 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 
 	fl := invocationTransport.FileLogger
 	var resolvedActor audit.Actor
-	var resolvedActorKnown bool
+	// Explicit credentials cannot inherit a local actor when dry-run or mock
+	// skips the token resolver.
+	resolvedActorKnown := r.globalFlags != nil && strings.TrimSpace(r.globalFlags.Token) != ""
 
 	defer func() {
 		auditErr := retErr
@@ -747,6 +749,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 
 	authToken := ""
 	if hasRequestToken {
+		resolvedActorKnown = true
 		authToken = requestToken
 		// Login enriches identity before the new profile and MCP URL are saved.
 		// Apply its temporary endpoint without resolving the previous profile.
@@ -755,14 +758,21 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 			endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, authpkg.LoginRegionDefault)
 		}
 	} else if hasPluginAuth {
+		resolvedActorKnown = true
 		authToken = pluginAuth.Token
 	} else if !invocation.DryRun && (r.globalFlags == nil || !r.globalFlags.Mock) {
 		snapshot, tokenErr := runnerResolveAuthSnapshot(r, ctx)
 		if tokenErr != nil {
+			resolvedActorKnown = true
 			return executor.Result{}, tokenResolutionError(tokenErr)
 		}
 		authToken = snapshot.AccessToken
-		resolvedActor, resolvedActorKnown = snapshot.Actor, snapshot.ActorKnown
+		// Only local executions that skip authentication may reuse a cached
+		// actor. Bearer-only compatibility snapshots carry no request identity.
+		resolvedActorKnown = true
+		if snapshot.ActorKnown {
+			resolvedActor = snapshot.Actor
+		}
 		if reportActor != nil {
 			reportActor(resolvedActor, resolvedActorKnown)
 		}

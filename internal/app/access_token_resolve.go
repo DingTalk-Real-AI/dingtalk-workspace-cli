@@ -105,7 +105,7 @@ func (m *TokenManager) Get(ctx context.Context, configDir, explicitToken string)
 // reading or mutating the process-wide runtime profile.
 func (m *TokenManager) GetForProfile(ctx context.Context, configDir, explicitToken, profile string) (AccessTokenSnapshot, error) {
 	if token := strings.TrimSpace(explicitToken); token != "" {
-		return AccessTokenSnapshot{AccessToken: token, Source: "explicit"}, nil
+		return AccessTokenSnapshot{AccessToken: token, Source: "explicit", ActorKnown: true}, nil
 	}
 	if strings.TrimSpace(configDir) == "" {
 		return AccessTokenSnapshot{}, fmt.Errorf("config directory is empty")
