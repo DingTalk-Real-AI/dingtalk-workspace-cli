@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
@@ -52,13 +53,11 @@ var authRetryingKey = authRetryingKeyType{}
 
 var (
 	runnerForceRefreshRejectedAccessToken = forceRefreshRejectedAccessToken
-	runnerExecuteAuthRetry                func(*runtimeRunner, context.Context, string, executor.Invocation) (executor.Result, error)
+	runnerExecuteAuthRetry                func(*runtimeRunner, context.Context, string, executor.Invocation, func(audit.Actor, bool)) (executor.Result, error)
 )
 
 func init() {
-	runnerExecuteAuthRetry = func(r *runtimeRunner, ctx context.Context, endpoint string, invocation executor.Invocation) (executor.Result, error) {
-		return r.executeInvocation(ctx, endpoint, invocation)
-	}
+	runnerExecuteAuthRetry = (*runtimeRunner).executeInvocationWithRetryActor
 }
 
 // IsAuthRetrying reports whether the current context is already inside an
@@ -102,6 +101,7 @@ func (r *runtimeRunner) retryAuthRefreshRequired(
 	rejectedAccessToken string,
 	markerErr error,
 	hasPluginAuth bool,
+	reportActor func(audit.Actor, bool),
 ) (executor.Result, error, bool) {
 	marker, marked := authretry.As(markerErr)
 	if !marked {
@@ -156,7 +156,7 @@ func (r *runtimeRunner) retryAuthRefreshRequired(
 		"product", invocation.CanonicalProduct,
 		"tool", invocation.Tool,
 	)
-	result, err := runnerExecuteAuthRetry(r, withAuthRetrying(ctx), endpoint, invocation)
+	result, err := runnerExecuteAuthRetry(r, withAuthRetrying(ctx), endpoint, invocation, reportActor)
 	return result, err, true
 }
 
