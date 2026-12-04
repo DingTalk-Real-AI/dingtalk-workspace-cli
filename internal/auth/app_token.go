@@ -142,7 +142,7 @@ func FetchAppToken(ctx context.Context, appKey, appSecret string) (token string,
 		return "", 0, fmt.Errorf("marshal request body: %w", err)
 	}
 
-	req, err := appTokenNewRequest(ctx, http.MethodPost, AppAccessTokenURL, bytes.NewReader(bodyBytes))
+	req, err := appTokenNewRequest(ctx, http.MethodPost, config.APIBaseURL()+"/v1.0/oauth2/accessToken", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return "", 0, fmt.Errorf("creating request: %w", err)
 	}

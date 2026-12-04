@@ -168,6 +168,9 @@ func (p *OAuthProvider) exchangeCodeViaMCPClientID(ctx context.Context, code, cl
 		"authCode":  code,
 		"grantType": "authorization_code",
 	}
+	if secret := explicitClientSecret(clientID); secret != "" {
+		body["clientSecret"] = secret
+	}
 	resp, err := p.postJSON(ctx, url, body)
 	if err != nil {
 		return nil, err
@@ -291,6 +294,9 @@ func (p *OAuthProvider) refreshViaMCP(ctx context.Context, data *TokenData) (*To
 		"clientId":     clientID,
 		"refreshToken": data.RefreshToken,
 		"grantType":    "refresh_token",
+	}
+	if secret := explicitClientSecret(clientID); secret != "" {
+		body["clientSecret"] = secret
 	}
 	if oidcSession && data.MCPClientSecretRequired {
 		secret, err := LoadClientSecretStrict(clientID)

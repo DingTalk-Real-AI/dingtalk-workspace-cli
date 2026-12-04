@@ -2357,7 +2357,7 @@ func personalEventMCPBaseURL(configDir string) string {
 	if v := configuredMCPBaseURL(configDir); v != "" {
 		return strings.TrimRight(v, "/")
 	}
-	return strings.TrimRight(config.DefaultMCPBaseURL, "/")
+	return strings.TrimRight(config.RuntimeMCPBaseURL(), "/")
 }
 
 func configuredMCPBaseURL(configDir string) string {

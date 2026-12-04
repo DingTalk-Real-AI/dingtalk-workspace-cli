@@ -33,6 +33,9 @@ func ClientIDMetadata(configDir string) string {
 	if id := strings.TrimSpace(os.Getenv("DWS_CLIENT_ID")); id != "" {
 		return id
 	}
+	if id := deploymentClientID(); id != "" {
+		return id
+	}
 	if id := strings.TrimSpace(defaultAuthClientID); !strings.HasPrefix(id, "<") {
 		return id
 	}

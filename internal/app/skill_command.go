@@ -31,6 +31,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/configmeta"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
@@ -562,6 +563,9 @@ func skillAuthError() error {
 func skillAPIHost() string {
 	if override := strings.TrimSpace(os.Getenv("DWS_SKILL_API_HOST")); override != "" {
 		return strings.TrimRight(override, "/")
+	}
+	if config.Active().SkillAPIUsesMCP {
+		return strings.TrimRight(config.GetMCPBaseURL(), "/")
 	}
 	return legacySkillAPIHost
 }

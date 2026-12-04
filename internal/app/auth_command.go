@@ -1370,7 +1370,7 @@ func authLoginMCPBaseURLForConfig(cfg authLoginConfig, preOverrides authLoginEnd
 	if cfg.International {
 		return authpkg.InternationalMCPBaseURL, authLoginMCPUseManagedRegion, nil
 	}
-	return authpkg.DefaultMCPBaseURL, authLoginMCPUseDefault, nil
+	return config.RuntimeMCPBaseURL(), authLoginMCPUseDefault, nil
 }
 
 func persistAuthLoginMCPBaseURL(configDir, mcpBaseURL string, persistence authLoginMCPPersistence) error {

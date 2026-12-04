@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
 // AllowedHosts is the set of trusted DingTalk API hosts.
@@ -51,15 +52,13 @@ func ValidateTargetHost(fullURL string) error {
 		return fmt.Errorf("安全限制: 请求 URL 仅允许默认 HTTPS 端口 443，当前端口为 %q", port)
 	}
 	host := strings.ToLower(parsed.Hostname())
-	if !AllowedHosts[host] {
+	if !allowedAPIHost(host) {
 		return fmt.Errorf(
 			"安全限制: 目标域名 %q 不在允许列表中。\n"+
 				"dws api 仅允许向以下域名发起请求:\n"+
-				"  - api.dingtalk.com  (新版 API)\n"+
-				"  - oapi.dingtalk.com (旧版 API)\n"+
-				"  - api-deap.dingtalk.com / pre-api-deap.dingtalk.com (DEAP API)\n"+
+				"%s"+
 				"请检查 URL 或 --base-url 参数是否正确。",
-			host,
+			host, allowedAPIHostMessage(),
 		)
 	}
 	return nil
@@ -83,6 +82,23 @@ func ValidateRedirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("安全限制: 拒绝跨域或 HTTPS 降级重定向 (%s -> %s)", netpolicy.Origin(origin), netpolicy.Origin(req.URL))
 	}
 	return nil
+}
+
+func allowedAPIHost(host string) bool {
+	if AllowedHosts[host] {
+		return true
+	}
+	return config.AllowsAPIHost(host)
+}
+
+func allowedAPIHostMessage() string {
+	message := "  - api.dingtalk.com  (新版 API)\n" +
+		"  - oapi.dingtalk.com (旧版 API)\n" +
+		"  - api-deap.dingtalk.com / pre-api-deap.dingtalk.com (DEAP API)\n"
+	if apiHost := strings.ToLower(config.APIHost()); apiHost != "" && !AllowedHosts[apiHost] {
+		message += "  - " + apiHost + " (当前部署)\n"
+	}
+	return message
 }
 
 func sameHTTPSOrigin(a, b *url.URL) bool {

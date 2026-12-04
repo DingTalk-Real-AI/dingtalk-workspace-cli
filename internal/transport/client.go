@@ -61,8 +61,7 @@ func init() {
 }
 
 const (
-	trustedDomainsEnv     = "DWS_TRUSTED_DOMAINS"
-	defaultTrustedDomains = "*.dingtalk.com,*.dingtalk.io"
+	trustedDomainsEnv = "DWS_TRUSTED_DOMAINS"
 
 	// defaultHTTPTimeout is the default timeout for HTTP transport requests.
 	defaultHTTPTimeout = 30 * time.Second
@@ -1017,12 +1016,7 @@ func shouldPreserveEndpointQuery(parsed *url.URL) bool {
 	if parsed == nil || !strings.EqualFold(parsed.Scheme, "https") {
 		return false
 	}
-	switch strings.ToLower(parsed.Hostname()) {
-	case "mcp-gw.dingtalk.com", "pre-mcp-gw.dingtalk.com", "mcp-gw.dingtalk.io", "pre-mcp-gw.dingtalk.io":
-		return true
-	default:
-		return false
-	}
+	return config.IsMCPGatewayHost(parsed.Hostname())
 }
 
 func retryable(statusCode int) bool {
@@ -1199,7 +1193,7 @@ func (c *Client) trustedDomainsList() []string {
 	if envVal := strings.TrimSpace(os.Getenv(trustedDomainsEnv)); envVal != "" {
 		return strings.Split(envVal, ",")
 	}
-	return strings.Split(defaultTrustedDomains, ",")
+	return strings.Split(config.TrustedDomains(), ",")
 }
 
 func (c *Client) warnWildcardDomains() {
