@@ -59,7 +59,12 @@ type AppTokenData struct {
 	// Associated app credentials
 	ClientID  string    `json:"client_id"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// APIBaseURL is the OpenAPI origin that issued this token. Empty is the
+	// historical public cache and is not valid for any other origin.
+	APIBaseURL string `json:"api_base_url,omitempty"`
 }
+
+const publicAppTokenOrigin = "https://api.dingtalk.com"
 
 // IsTokenValid returns true if the access token has not expired.
 func (d *AppTokenData) IsTokenValid() bool {
@@ -69,11 +74,15 @@ func (d *AppTokenData) IsTokenValid() bool {
 	return time.Now().Before(d.ExpiresAt.Add(-tokenExpiryBuffer))
 }
 
-// SaveAppTokenData persists AppTokenData to keychain, keyed by clientID.
+// SaveAppTokenData persists AppTokenData to keychain.
+// The public origin keeps the historical client-ID account. Any other origin
+// uses its own account so a later deployment cannot reuse this token.
 func SaveAppTokenData(data *AppTokenData) error {
-	if data.ClientID == "" {
+	if data == nil || data.ClientID == "" {
 		return fmt.Errorf("clientID is required for saving app token data")
 	}
+	origin := appTokenOriginFor(data)
+	data.APIBaseURL = origin
 	data.UpdatedAt = time.Now()
 	jsonData, err := appTokenMarshalIndent(data, "", "  ")
 	if err != nil {
@@ -85,20 +94,43 @@ func SaveAppTokenData(data *AppTokenData) error {
 		}
 	}()
 
-	account := appTokenPrefix + data.ClientID
+	account := appTokenAccount(data.ClientID, origin)
 	if err := appTokenKeychainSet(keychain.Service, account, string(jsonData)); err != nil {
 		return fmt.Errorf("save app token to keychain: %w", err)
 	}
 	return nil
 }
 
-// LoadAppTokenData loads AppTokenData from keychain for the given clientID.
-// Returns nil, nil if no data exists.
+// LoadAppTokenData loads the historical public-origin token for clientID.
+// Returns nil, nil if no data exists. Tokens issued by another API origin are
+// not visible here.
 func LoadAppTokenData(clientID string) (*AppTokenData, error) {
 	if clientID == "" {
 		return nil, fmt.Errorf("clientID is required for loading app token data")
 	}
-	account := appTokenPrefix + clientID
+	return loadAppTokenAccount(appTokenAccount(clientID, publicAppTokenOrigin))
+}
+
+func loadAppTokenForOrigin(clientID, origin string) (*AppTokenData, error) {
+	data, err := loadAppTokenAccount(appTokenAccount(clientID, origin))
+	if err != nil || data == nil {
+		return nil, err
+	}
+	recorded := strings.TrimRight(strings.TrimSpace(data.APIBaseURL), "/")
+	if recorded == "" {
+		// A record with no origin is the pre-deployment public cache.
+		if !isPublicAppTokenOrigin(origin) {
+			return nil, nil
+		}
+		return data, nil
+	}
+	if !strings.EqualFold(recorded, strings.TrimRight(strings.TrimSpace(origin), "/")) {
+		return nil, nil
+	}
+	return data, nil
+}
+
+func loadAppTokenAccount(account string) (*AppTokenData, error) {
 	jsonStr, err := appTokenKeychainGet(keychain.Service, account)
 	if err != nil {
 		return nil, nil // Not found is not an error
@@ -112,6 +144,34 @@ func LoadAppTokenData(clientID string) (*AppTokenData, error) {
 		return nil, fmt.Errorf("parse app token data: %w", err)
 	}
 	return &data, nil
+}
+
+func currentAppTokenOrigin() string {
+	origin := strings.TrimRight(strings.TrimSpace(config.APIBaseURL()), "/")
+	if origin == "" {
+		return publicAppTokenOrigin
+	}
+	return origin
+}
+
+func appTokenOriginFor(data *AppTokenData) string {
+	if data != nil {
+		if origin := strings.TrimRight(strings.TrimSpace(data.APIBaseURL), "/"); origin != "" {
+			return origin
+		}
+	}
+	return currentAppTokenOrigin()
+}
+
+func isPublicAppTokenOrigin(origin string) bool {
+	return strings.EqualFold(strings.TrimRight(strings.TrimSpace(origin), "/"), publicAppTokenOrigin)
+}
+
+func appTokenAccount(clientID, origin string) string {
+	if isPublicAppTokenOrigin(origin) {
+		return appTokenPrefix + clientID
+	}
+	return appTokenPrefix + strings.TrimRight(strings.TrimSpace(origin), "/") + ":" + clientID
 }
 
 // DeleteAppTokenData removes AppTokenData from keychain for the given clientID.
@@ -199,8 +259,10 @@ func (p *AppTokenProvider) GetToken(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("缺少应用凭证 (appKey/appSecret)，请通过 --client-id/--client-secret 指定或先执行 dws auth login")
 	}
 
-	// Load cached token data.
-	data, err := LoadAppTokenData(p.AppKey)
+	// Load the token issued by the current API origin. A historical cache entry
+	// has no origin and is readable only while that origin is the public API.
+	origin := currentAppTokenOrigin()
+	data, err := loadAppTokenForOrigin(p.AppKey, origin)
 	if err != nil {
 		data = nil // Treat load errors as cache miss
 	}
@@ -212,8 +274,9 @@ func (p *AppTokenProvider) GetToken(ctx context.Context) (string, error) {
 
 	// Slow path: fetch a new token.
 	if data == nil {
-		data = &AppTokenData{ClientID: p.AppKey}
+		data = &AppTokenData{ClientID: p.AppKey, APIBaseURL: origin}
 	}
+	data.APIBaseURL = origin
 
 	now := time.Now()
 	token, expiresIn, fetchErr := FetchAppToken(ctx, p.AppKey, p.AppSecret)

@@ -69,7 +69,11 @@ func (p *OAuthProvider) exchangeCodeWithClient(ctx context.Context, code, client
 		"code":         code,
 		"grantType":    "authorization_code",
 	}
-	resp, err := p.postJSON(ctx, UserAccessTokenURLForLoginRegion(p.loginRegion()), body)
+	tokenURL := UserAccessTokenURLForLoginRegion(p.loginRegion())
+	if err := p.ensureDeploymentExchangeTarget(); err != nil {
+		return nil, err
+	}
+	resp, err := p.postJSON(ctx, tokenURL, body)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +83,7 @@ func (p *OAuthProvider) exchangeCodeWithClient(ctx context.Context, code, client
 	}
 	// Snapshot credentials used for this token (for refresh)
 	data.ClientID = clientID
+	data.APIBaseURL = directAPIOrigin(tokenURL)
 	p.applyLoginRegionToToken(data)
 	// The caller supplies the resolved provenance; explicit arguments alone do not
 	// imply credentials originated from command-line flags.
@@ -124,6 +129,49 @@ func ExchangeCodeForToken(ctx context.Context, configDir, code string) (*TokenDa
 	p.persistAppConfigIfNeeded()
 	data.FreshAuthorization = true
 	return data, nil
+}
+
+// directSessionRefreshURL returns the OpenAPI token endpoint bound to the
+// session. A historical record has no origin and stays on the public host for
+// its login region, including when a deployment file is active now.
+func directSessionRefreshURL(data *TokenData, region LoginRegion) (string, error) {
+	if data != nil && strings.TrimSpace(data.APIBaseURL) != "" {
+		origin := directAPIOrigin(data.APIBaseURL)
+		if origin == "" {
+			return "", fmt.Errorf("无法刷新 token: 会话的 API 来源无效，请重新登录")
+		}
+		return origin + "/v1.0/oauth2/userAccessToken", nil
+	}
+	return historicalDirectUserAccessTokenURL(region), nil
+}
+
+func historicalDirectUserAccessTokenURL(region LoginRegion) string {
+	if override := strings.TrimRight(strings.TrimSpace(LoginBaseURLOverride()), "/"); override != "" {
+		return override + "/v1.0/oauth2/userAccessToken"
+	}
+	if region.IsInternational() {
+		return InternationalUserAccessTokenURL
+	}
+	return UserAccessTokenURL
+}
+
+func directAPIOrigin(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func ensureDeploymentLoginTarget(region LoginRegion) error {
+	return rejectDeploymentCredentialTarget(UserAccessTokenURLForLoginRegion(region), config.Active().APIBaseURL)
+}
+
+func (p *OAuthProvider) ensureDeploymentExchangeTarget() error {
+	if p == nil || p.credentials == nil || p.credentials.Source != "deployment" {
+		return nil
+	}
+	return ensureDeploymentLoginTarget(p.loginRegion())
 }
 
 func (p *OAuthProvider) loginRegion() LoginRegion {
@@ -241,7 +289,13 @@ func (p *OAuthProvider) refreshWithRefreshToken(ctx context.Context, data *Token
 		"refreshToken": data.RefreshToken,
 		"grantType":    "refresh_token",
 	}
-	resp, err := p.postJSON(ctx, UserAccessTokenURLForLoginRegion(p.loginRegion()), body)
+	// The refresh target is the origin that issued this session. A deployment
+	// selected later must not receive an older session's refresh token.
+	refreshURL, refreshErr := directSessionRefreshURL(data, p.loginRegion())
+	if refreshErr != nil {
+		return nil, refreshErr
+	}
+	resp, err := p.postJSON(ctx, refreshURL, body)
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +306,7 @@ func (p *OAuthProvider) refreshWithRefreshToken(ctx context.Context, data *Token
 	// Preserve original credentials info
 	updated.ClientID = data.ClientID
 	updated.Source = data.Source
+	updated.APIBaseURL = directAPIOrigin(refreshURL)
 	updated.LoginRegion = data.LoginRegion
 	updated.PersistentCode = data.PersistentCode
 	updated.CorpID = data.CorpID
@@ -295,14 +350,17 @@ func (p *OAuthProvider) refreshViaMCP(ctx context.Context, data *TokenData) (*To
 		"refreshToken": data.RefreshToken,
 		"grantType":    "refresh_token",
 	}
-	if secret := explicitClientSecret(clientID); secret != "" {
-		body["clientSecret"] = secret
-	}
-	if oidcSession && data.MCPClientSecretRequired {
-		secret, err := LoadClientSecretStrict(clientID)
-		if err != nil || strings.TrimSpace(secret) == "" {
-			return nil, fmt.Errorf("cannot load the saved OIDC application secret; log in again")
+	if oidcSession {
+		// Only the session binding may add a secret. A deployment that happens
+		// to reuse this client ID must not attach its secret to another Portal.
+		if data.MCPClientSecretRequired {
+			secret, err := LoadClientSecretStrict(clientID)
+			if err != nil || strings.TrimSpace(secret) == "" {
+				return nil, fmt.Errorf("cannot load the saved OIDC application secret; log in again")
+			}
+			body["clientSecret"] = secret
 		}
+	} else if secret := explicitClientSecret(clientID); secret != "" {
 		body["clientSecret"] = secret
 	}
 	var resp []byte

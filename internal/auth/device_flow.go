@@ -150,6 +150,26 @@ func (p *DeviceFlowProvider) SetScope(scope string) {
 	}
 }
 
+// selectedClientSecret is the secret chosen when login started. Device code
+// requests must not read the deployment file again: an environment pair can
+// be newer than the secret still stored for the same client ID.
+func (p *DeviceFlowProvider) selectedClientSecret() string {
+	if p == nil || p.credentials == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(p.credentials.ClientID); id != "" && id != strings.TrimSpace(p.clientID) {
+		return ""
+	}
+	return p.credentials.ClientSecret
+}
+
+func (p *DeviceFlowProvider) ensureDeploymentCredentialTarget() error {
+	if p == nil || p.credentials == nil || p.credentials.Source != "deployment" {
+		return nil
+	}
+	return rejectDeploymentCredentialTarget(p.baseURL, config.Active().LoginBaseURL)
+}
+
 func (p *DeviceFlowProvider) output() io.Writer {
 	if p != nil && p.Output != nil {
 		return p.Output
@@ -240,6 +260,9 @@ func (p *DeviceFlowProvider) Login(ctx context.Context) (*TokenData, error) {
 	} else if bundled != nil {
 		p.credentials = bundled
 		p.clientID = bundled.ClientID
+		if err := p.ensureDeploymentCredentialTarget(); err != nil {
+			return nil, err
+		}
 		clearMCPRuntimeCredentials()
 	}
 	if p.credentialErr != nil {
@@ -428,8 +451,11 @@ func (p *DeviceFlowProvider) loginOnce(ctx context.Context, attempt int) (*Token
 }
 
 func (p *DeviceFlowProvider) requestDeviceCode(ctx context.Context) (*DeviceAuthResponse, error) {
+	if err := p.ensureDeploymentCredentialTarget(); err != nil {
+		return nil, err
+	}
 	params := url.Values{"client_id": {p.clientID}}
-	if secret := explicitClientSecret(p.clientID); secret != "" {
+	if secret := p.selectedClientSecret(); secret != "" {
 		params.Set("client_secret", secret)
 	}
 	if p.scope != "" {
@@ -466,12 +492,15 @@ func (p *DeviceFlowProvider) requestDeviceCode(ctx context.Context) (*DeviceAuth
 }
 
 func (p *DeviceFlowProvider) pollDeviceToken(ctx context.Context, deviceCode string) (*DeviceTokenResponse, error) {
+	if err := p.ensureDeploymentCredentialTarget(); err != nil {
+		return nil, err
+	}
 	params := url.Values{
 		"grant_type":  {DeviceGrantType},
 		"device_code": {deviceCode},
 		"client_id":   {p.clientID},
 	}
-	if secret := explicitClientSecret(p.clientID); secret != "" {
+	if secret := p.selectedClientSecret(); secret != "" {
 		params.Set("client_secret", secret)
 	}
 	endpoint := p.baseURL + DeviceTokenPath

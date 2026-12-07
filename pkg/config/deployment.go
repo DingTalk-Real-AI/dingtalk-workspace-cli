@@ -277,21 +277,21 @@ func (d Deployment) rewritesPortal(host string) bool {
 }
 
 // EventPushURL maps an MCP portal onto the app event push endpoint.
-// The public production and pre-release portals keep their fixed API hosts.
-// Any other portal uses the active deployment API host when it is that
-// deployment's portal.
+// An explicit deployment that uses this portal wins, even when the portal is
+// a public production or pre-release host with a private API. Otherwise the
+// public production and pre-release portals keep their fixed API hosts.
 func EventPushURL(mcpBase string) (string, bool) {
+	mcpBase = strings.TrimRight(strings.TrimSpace(mcpBase), "/")
+	if deployment := selectedDeployment.Load(); deployment != nil && mcpBase == deployment.MCPBaseURL {
+		return deployment.APIBaseURL + "/v1.0/event/user/push", true
+	}
 	switch mcpBase {
 	case DefaultMCPBaseURL:
 		return "https://api.dingtalk.com/v1.0/event/user/push", true
 	case "https://pre-mcp.dingtalk.com":
 		return "https://pre-api.dingtalk.com/v1.0/event/user/push", true
 	}
-	deployment := selectedDeployment.Load()
-	if deployment == nil || mcpBase != deployment.MCPBaseURL {
-		return "", false
-	}
-	return deployment.APIBaseURL + "/v1.0/event/user/push", true
+	return "", false
 }
 
 func deploymentHostname(raw string) string {

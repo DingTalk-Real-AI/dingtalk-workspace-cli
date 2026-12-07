@@ -97,6 +97,10 @@ type TokenData struct {
 	UserName       string    `json:"user_name,omitempty"`
 	CorpName       string    `json:"corp_name,omitempty"`
 	ClientID       string    `json:"client_id,omitempty"` // Associated app client ID for refresh
+	// APIBaseURL is the OpenAPI origin that issued this direct session.
+	// Empty marks a historical record: refresh stays on the public origin for
+	// its login region and does not follow a deployment file selected later.
+	APIBaseURL string `json:"api_base_url,omitempty"`
 	// OIDCProvider is the sole OIDC session discriminator; endpoint and secret
 	// mode fields below do not identify the login source.
 	OIDCProvider string `json:"oidc_provider,omitempty"`

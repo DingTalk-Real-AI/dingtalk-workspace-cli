@@ -172,6 +172,9 @@ func (p *OAuthProvider) useDeploymentCredentialPair() error {
 	if err != nil || pair == nil {
 		return err
 	}
+	if err := ensureDeploymentLoginTarget(p.loginRegion()); err != nil {
+		return err
+	}
 	p.credentials = pair
 	p.clientID = pair.ClientID
 	clearMCPRuntimeCredentials()

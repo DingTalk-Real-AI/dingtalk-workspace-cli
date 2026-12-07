@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 
@@ -127,6 +128,42 @@ func deploymentCredentialPair() (*AppCredentialPair, error) {
 		return nil, fmt.Errorf("私有化登录需要显式提供 clientId 和 clientSecret，开源 PAT 应用不会注入 secret: %w", err)
 	}
 	return &pair, nil
+}
+
+// rejectDeploymentCredentialTarget reports when a deployment credential would
+// be sent to an origin other than the one that credential is bound to.
+func rejectDeploymentCredentialTarget(requestBase, boundBase string) error {
+	if sameHTTPSOrigin(requestBase, boundBase) {
+		return nil
+	}
+	host := requestHostname(requestBase)
+	if host == "" {
+		host = "未知地址"
+	}
+	return fmt.Errorf("私有化部署凭据不能发送到 %s", host)
+}
+
+func sameHTTPSOrigin(left, right string) bool {
+	leftHost, leftPort := httpsHostPort(left)
+	rightHost, rightPort := httpsHostPort(right)
+	return leftHost != "" && strings.EqualFold(leftHost, rightHost) && leftPort == rightPort
+}
+
+func httpsHostPort(raw string) (string, string) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return "", ""
+	}
+	port := parsed.Port()
+	if port == "" {
+		port = "443"
+	}
+	return parsed.Hostname(), port
+}
+
+func requestHostname(raw string) string {
+	host, _ := httpsHostPort(raw)
+	return host
 }
 
 func explicitClientSecret(clientID string) string {

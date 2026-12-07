@@ -127,6 +127,43 @@ func TestActiveReportsInvalidExplicitDeploymentFiles(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageEventPushURLPrefersExplicitDeployment(t *testing.T) {
+	previous := selectedDeployment.Load()
+	t.Cleanup(func() { selectedDeployment.Store(previous) })
+	path := writeDeploymentFixture(t, `{
+		"name": "private",
+		"login_base_url": "https://login.private.example",
+		"api_base_url": "https://api.private.example",
+		"mcp_base_url": "https://mcp.dingtalk.com",
+		"trusted_domains": ["*.private.example"]
+	}`)
+	t.Setenv(DeploymentFileEnv, path)
+	if err := InitializeDeployment(); err != nil {
+		t.Fatal(err)
+	}
+	if endpoint, ok := EventPushURL("https://mcp.dingtalk.com"); !ok || endpoint != "https://api.private.example/v1.0/event/user/push" {
+		t.Fatalf("public portal with a private API routed to %q, %v", endpoint, ok)
+	}
+	if endpoint, ok := EventPushURL("https://pre-mcp.dingtalk.com"); !ok || endpoint != "https://pre-api.dingtalk.com/v1.0/event/user/push" {
+		t.Fatalf("unselected pre-release portal routed to %q, %v", endpoint, ok)
+	}
+
+	pre := writeDeploymentFixture(t, `{
+		"name": "pre-private",
+		"login_base_url": "https://login.private.example",
+		"api_base_url": "https://api.private.example",
+		"mcp_base_url": "https://pre-mcp.dingtalk.com",
+		"trusted_domains": ["*.private.example"]
+	}`)
+	t.Setenv(DeploymentFileEnv, pre)
+	if err := InitializeDeployment(); err != nil {
+		t.Fatal(err)
+	}
+	if endpoint, ok := EventPushURL("https://pre-mcp.dingtalk.com"); !ok || endpoint != "https://api.private.example/v1.0/event/user/push" {
+		t.Fatalf("public pre-release portal with a private API routed to %q, %v", endpoint, ok)
+	}
+}
+
 func TestLoadDeploymentFileRejectsHTTP(t *testing.T) {
 	path := writeDeploymentFixture(t, strings.Replace(exampleDeploymentJSON, "https://login.", "http://login.", 1))
 	if _, err := LoadDeploymentFile(path); err == nil || !strings.Contains(err.Error(), "login_base_url must use https") {
