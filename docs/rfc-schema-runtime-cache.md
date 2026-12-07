@@ -79,7 +79,7 @@ Schema 的唯一语义源是 declarations，经 `ResolveSchemaBuild` 生成 type
 
 ### 1.4 Telemetry 退出不等待：有界管道交接 + 分离 sender
 
-命令进程完全不初始化遥测 SDK。完成事件 JSON（≤4096 字节，不含参数/stdout/cwd/凭据）经具名管道交接给同一 `dws` 二进制以私有 argv `--_dws-telemetry-worker=1` 启动的分离 sender 进程；交接预算 10ms（`handoffTimeout`），超时即关闭管道并终止 sender，事件丢弃。sender 侧硬生命周期 6s、并发槽位 ≤8（用户缓存目录文件锁），由官方 SDK 异步投递。末条事件因此可丢失（交接超时或 sender 崩溃均不重试）。这是把命令退出延迟置于遥测投递之上的明确取舍。`FlushTimeout` 仍保留在 SDK `Config` 上（未设置时默认约 300ms），供接受有界 best-effort 等待的接入使用；本 CLI 默认路径不触碰 SDK。可靠且不阻塞的投递需要另立持久 outbox RFC。
+命令进程完全不初始化遥测 SDK。完成事件 JSON（≤4096 字节，不含参数/stdout/cwd/凭据）经具名管道交接给同一 `dws` 二进制以私有 argv `--_dws-telemetry-worker=1` 启动的分离 sender 进程；交接预算 10ms（`handoffTimeout`），超时即关闭管道并终止 sender，事件丢弃。sender 侧硬生命周期 6s、并发槽位 ≤8（用户缓存目录文件锁），由官方 SDK 异步投递。末条事件因此可丢失（交接超时或 sender 崩溃均不重试）。Windows 上 sender 可能在进入 Go runtime 之前被挂起，进程内 6s 定时器与槽位锁都不会执行；每次进程启动（含 `DO_NOT_TRACK`）按墙钟清理残留：可执行路径必须与当前进程相同，命令行必须恰好是 `--_dws-telemetry-worker=1`，创建时间必须早于 6s 再加 2s 余量，清理失败不影响命令。这不延长 10ms 交接，也不改变 Unix。Job Object 的 CPU 时间上限不能代替该清理：Suspended 进程不累积 CPU 时间。由命令进程持有的 `KILL_ON_JOB_CLOSE` 会在父进程退出时杀掉仍需短活发数的 sender，因此不用。这是把命令退出延迟置于遥测投递之上的明确取舍。`FlushTimeout` 仍保留在 SDK `Config` 上（未设置时默认约 300ms），供接受有界 best-effort 等待的接入使用；本 CLI 默认路径不触碰 SDK。可靠且不阻塞的投递需要另立持久 outbox RFC。
 
 本 RFC 不承诺 at-least-once。统一结果提交、output sink 关闭、stdio child 停止、audit drain、signal handler 卸载和 timing report 仍同步完成。
 

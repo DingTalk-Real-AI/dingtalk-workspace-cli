@@ -232,3 +232,56 @@ func TestCrossPlatformCoverageMainCollectsAgentBeforeHelpAndVersion(t *testing.T
 		})
 	}
 }
+
+func TestCrossPlatformCoverageMainReapsStaleTelemetryWorkersFirst(t *testing.T) {
+	calls := 0
+	testseam.Swap(t, &reapTelemetryWorkers, func() { calls++ })
+	t.Run("schema builder", func(t *testing.T) {
+		calls = 0
+		testseam.Swap(t, &runSchemaCacheBuilder, func([]string, io.Writer) (bool, int) {
+			if calls != 1 {
+				t.Fatalf("reap calls=%d", calls)
+			}
+			return true, 9
+		})
+		if code := run(); code != 9 {
+			t.Fatal(code)
+		}
+	})
+	t.Run("opted out", func(t *testing.T) {
+		calls = 0
+		t.Setenv("DO_NOT_TRACK", "1")
+		testseam.Swap(t, &os.Args, []string{"dws", "version"})
+		testseam.Swap(t, &runSchemaCacheBuilder, func([]string, io.Writer) (bool, int) { return false, 0 })
+		testseam.Swap(t, &resolveAgentInfo, func() runtimecontext.AgentSnapshot {
+			return runtimecontext.AgentSnapshot{State: runtimecontext.StateUnavailable}
+		})
+		testseam.Swap(t, &appExecute, func() (int, string, string) {
+			if calls != 1 {
+				t.Fatalf("reap calls=%d", calls)
+			}
+			return 0, "version", ""
+		})
+		testseam.Swap(t, &submitTelemetry, func(telemetry.Event) { t.Fatal("opted out reported") })
+		if code := run(); code != 0 || calls != 1 {
+			t.Fatalf("code=%d calls=%d", code, calls)
+		}
+	})
+	t.Run("worker", func(t *testing.T) {
+		calls = 0
+		t.Setenv("DO_NOT_TRACK", "1")
+		testseam.Swap(t, &os.Args, []string{"dws", "--_dws-telemetry-worker=1"})
+		testseam.Swap(t, &runSchemaCacheBuilder, func([]string, io.Writer) (bool, int) { return false, 0 })
+		testseam.Swap(t, &resolveAgentInfo, func() runtimecontext.AgentSnapshot {
+			t.Fatal("worker collected agent info")
+			return runtimecontext.AgentSnapshot{}
+		})
+		testseam.Swap(t, &appExecute, func() (int, string, string) {
+			t.Fatal("worker entered app")
+			return 0, "", ""
+		})
+		if code := run(); code != 0 || calls != 1 {
+			t.Fatalf("code=%d calls=%d", code, calls)
+		}
+	})
+}

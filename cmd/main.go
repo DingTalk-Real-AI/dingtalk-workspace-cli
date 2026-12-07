@@ -31,6 +31,7 @@ var (
 	resolveTelemetryIdentity  = app.ResolveTelemetryIdentity
 	submitTelemetry           = telemetry.Submit
 	snapshotTelemetryIdentity = startTelemetryIdentity
+	reapTelemetryWorkers      = telemetry.ReapStaleTelemetryWorkers
 	exitProcess               = os.Exit
 )
 
@@ -41,6 +42,9 @@ func main() {
 }
 
 func run() int {
+	// Suspended telemetry workers never reach their in-process 6s deadline.
+	// Reap before dispatch, including DO_NOT_TRACK and private workers.
+	reapTelemetryWorkers()
 	if handled, code := runSchemaCacheBuilder(os.Args[1:], os.Stdout); handled {
 		return code
 	}
