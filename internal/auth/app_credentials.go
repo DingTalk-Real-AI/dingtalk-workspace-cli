@@ -144,9 +144,7 @@ func rejectDeploymentCredentialTarget(requestBase, boundBase string) error {
 }
 
 func sameHTTPSOrigin(left, right string) bool {
-	leftHost, leftPort := httpsHostPort(left)
-	rightHost, rightPort := httpsHostPort(right)
-	return leftHost != "" && strings.EqualFold(leftHost, rightHost) && leftPort == rightPort
+	return config.SameHTTPSOrigin(left, right)
 }
 
 func httpsHostPort(raw string) (string, string) {

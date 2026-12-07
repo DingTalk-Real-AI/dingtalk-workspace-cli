@@ -23,30 +23,38 @@ func TestCrossPlatformCoverageMCPRefreshDoesNotInferOIDC(t *testing.T) {
 		t.Run(binding, func(t *testing.T) {
 			dir := externalExchangeTestConfig(t)
 			testseam.Swap(t, &runtimeClientID, "ordinary-mcp-app")
-			requests := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests++
+			check := func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]string
 				if r.URL.Path != MCPRefreshTokenPath || json.NewDecoder(r.Body).Decode(&body) != nil || body["clientId"] != "ordinary-mcp-app" || body["clientSecret"] != "" {
 					t.Error("ordinary MCP refresh used OIDC application bindings")
 				}
 				_ = json.NewEncoder(w).Encode(map[string]string{"errorCode": legacyMCPRefreshRejectedCode, "errorMsg": "ordinary MCP rejection"})
+			}
+			serverHits, recordedHits := 0, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				serverHits++
+				check(w, r)
 			}))
 			defer server.Close()
 			t.Cleanup(PushMCPBaseURLOverride(server.URL))
-			trap := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-				t.Error("a Portal field alone selected the OIDC refresh path")
+			recorded := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				recordedHits++
+				check(w, r)
 			}))
-			defer trap.Close()
+			defer recorded.Close()
 			data := &TokenData{Source: "mcp", RefreshToken: "refresh"}
 			if binding != "secret-mode" {
-				data.MCPBaseURL = trap.URL
+				data.MCPBaseURL = recorded.URL
 			}
 			data.MCPClientSecretRequired = binding != "portal"
 			_, err := (&OAuthProvider{configDir: dir, httpClient: server.Client()}).refreshWithRefreshToken(t.Context(), data)
 			var rejected *MCPTokenExchangeError
-			if requests != 1 || !errors.As(err, &rejected) || rejected.Message != "ordinary MCP rejection" {
-				t.Fatalf("non-OIDC session entered OIDC refresh handling: requests=%d error=%v", requests, err)
+			wantServer, wantRecorded := 1, 0
+			if binding != "secret-mode" {
+				wantServer, wantRecorded = 0, 1
+			}
+			if !errors.As(err, &rejected) || rejected.Message != "ordinary MCP rejection" || serverHits != wantServer || recordedHits != wantRecorded {
+				t.Fatalf("non-OIDC refresh server=%d recorded=%d error=%v", serverHits, recordedHits, err)
 			}
 		})
 	}

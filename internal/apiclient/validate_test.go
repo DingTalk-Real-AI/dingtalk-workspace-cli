@@ -14,8 +14,12 @@
 package apiclient
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
 func TestValidateMethod(t *testing.T) {
@@ -121,6 +125,48 @@ func TestMaskToken(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("MaskToken(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageValidateTargetHostAllowsDeploymentPort(t *testing.T) {
+	t.Cleanup(func() {
+		_ = os.Unsetenv(config.DeploymentFileEnv)
+		_ = config.InitializeDeployment()
+	})
+	if err := ValidateTargetHost("https://api.dingtalk.com:8443/v1.0/x"); err == nil {
+		t.Fatal("public non-443 port was allowed")
+	}
+	if err := ValidateTargetHost("https://oapi.dingtalk.com/topapi/v2/user/get"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTargetHost("https://pre-api-deap.dingtalk.com/v1.0/x"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "deployment.json")
+	body := `{
+		"name": "private",
+		"login_base_url": "https://login.private.example",
+		"api_base_url": "https://api.private.example:8443",
+		"mcp_base_url": "https://mcp.private.example",
+		"trusted_domains": ["*.private.example"],
+		"require_client_secret": true,
+		"client_id": "private-app"
+	}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.DeploymentFileEnv, path)
+	if err := config.InitializeDeployment(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTargetHost("https://api.private.example:8443/v1.0/x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTargetHost("https://api.dingtalk.com/v1.0/x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTargetHost("https://evil.example:8443/x"); err == nil {
+		t.Fatal("unrelated non-443 host was allowed")
 	}
 }
 

@@ -32,6 +32,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
 // oauthHTTPClient is a dedicated HTTP client for OAuth operations with
@@ -1316,6 +1317,11 @@ func (p *OAuthProvider) persistAppConfigIfNeeded() {
 
 	// Skip if using default placeholder credentials
 	if clientID == DefaultClientID {
+		return
+	}
+	// Deployment credentials stay with the deployment file. Writing them into
+	// app.json would make a later public or international login send them.
+	if p.credentials.Source == "deployment" || config.DeploymentFileSelected() {
 		return
 	}
 

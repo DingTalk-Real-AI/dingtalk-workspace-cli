@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -279,5 +280,154 @@ func TestCrossPlatformCoverageAppTokenCacheIsolatesAPIOrigin(t *testing.T) {
 	}
 	if got, err := provider.GetToken(context.Background()); err != nil || got != "public-token" || calls != 1 {
 		t.Fatalf("public cache after switching back = %q, calls = %d, err = %v", got, calls, err)
+	}
+}
+
+func TestCrossPlatformCoveragePublicDeviceFlowOmitsClientSecret(t *testing.T) {
+	t.Setenv(config.DeploymentFileEnv, "")
+	if err := os.Unsetenv(config.DeploymentFileEnv); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.InitializeDeployment(); err != nil {
+		t.Fatal(err)
+	}
+	var forms []url.Values
+	provider := &DeviceFlowProvider{
+		clientID:    "public-app",
+		credentials: &AppCredentialPair{ClientID: "public-app", ClientSecret: "flag-secret", Source: "flag"},
+		baseURL:     "https://login.dingtalk.com",
+		Output:      io.Discard,
+		httpClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if err := r.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			forms = append(forms, r.PostForm)
+			payload := `{"success":true,"result":{"deviceCode":"device","userCode":"USER","verificationUri":"https://login.dingtalk.com/verify","expiresIn":900,"interval":1}}`
+			if strings.Contains(r.URL.Path, "token") {
+				payload = `{"success":true,"result":{"authCode":"auth-code"}}`
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload)), Request: r}, nil
+		})},
+	}
+	if _, err := provider.requestDeviceCode(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.pollDeviceToken(context.Background(), "device"); err != nil {
+		t.Fatal(err)
+	}
+	if len(forms) != 2 {
+		t.Fatalf("forms = %d", len(forms))
+	}
+	for _, form := range forms {
+		if form.Get("client_secret") != "" {
+			t.Fatalf("public device form included client_secret: %v", form)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageDeviceFormRejectsCrossOriginSecretRedirect(t *testing.T) {
+	hits := 0
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer other.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", other.URL)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+	provider := &DeviceFlowProvider{httpClient: origin.Client(), Output: io.Discard}
+	_, err := provider.postForm(context.Background(), origin.URL, url.Values{"client_id": {"app"}, "client_secret": {"secret"}})
+	if err == nil || hits != 0 {
+		t.Fatalf("redirect error = %v, cross-origin hits = %d", err, hits)
+	}
+}
+
+func TestCrossPlatformCoverageDeploymentSecretStaysOffPublicRefresh(t *testing.T) {
+	isolateAppCredentialKeychain(t)
+	testseam.Swap(t, &oauthSaveTokenLocked, func(string, *TokenData) error { return nil })
+	dir := t.TempDir()
+	initializeTestDeployment(t, `{
+		"name": "private",
+		"login_base_url": "https://login.private.example",
+		"api_base_url": "https://api.private.example",
+		"mcp_base_url": "https://mcp.private.example",
+		"trusted_domains": ["*.private.example"],
+		"client_id": "private-app",
+		"client_secret": "private-secret",
+		"require_client_secret": true
+	}`)
+	loggedIn := &OAuthProvider{configDir: dir, credentials: &AppCredentialPair{ClientID: "private-app", ClientSecret: "private-secret", Source: "deployment"}}
+	loggedIn.persistAppConfigIfNeeded()
+	if _, err := os.Stat(GetAppConfigPath(dir)); !os.IsNotExist(err) {
+		t.Fatalf("private credentials were written to app.json: %v", err)
+	}
+
+	sawSecret := false
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["clientSecret"] == "private-secret" {
+			sawSecret = true
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"accessToken":"new","refreshToken":"next","expiresIn":7200}`)), Request: r}, nil
+	})
+	if err := os.Unsetenv(config.DeploymentFileEnv); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.InitializeDeployment(); err != nil {
+		t.Fatal(err)
+	}
+	public := &OAuthProvider{configDir: dir, httpClient: &http.Client{Transport: transport}}
+	if _, err := public.refreshWithRefreshToken(context.Background(), &TokenData{ClientID: "private-app", RefreshToken: "old", Source: "direct"}); err == nil || sawSecret {
+		t.Fatalf("public refresh error = %v, saw secret = %v", err, sawSecret)
+	}
+
+	initializeTestDeployment(t, `{
+		"name": "private",
+		"login_base_url": "https://login.private.example",
+		"api_base_url": "https://api.private.example",
+		"mcp_base_url": "https://mcp.private.example",
+		"trusted_domains": ["*.private.example"],
+		"client_id": "private-app",
+		"client_secret": "private-secret",
+		"require_client_secret": true
+	}`)
+	sawSecret = false
+	international := &OAuthProvider{configDir: dir, LoginRegion: LoginRegionInternational, httpClient: &http.Client{Transport: transport}}
+	if _, err := international.refreshWithRefreshToken(context.Background(), &TokenData{ClientID: "private-app", RefreshToken: "old", Source: "direct"}); err == nil || sawSecret {
+		t.Fatalf("international refresh error = %v, saw secret = %v", err, sawSecret)
+	}
+}
+
+func TestCrossPlatformCoverageMCPRefreshDoesNotFollowNewDeployment(t *testing.T) {
+	initializeTestDeployment(t, `{
+		"name": "private",
+		"login_base_url": "https://login.private.example",
+		"api_base_url": "https://api.private.example",
+		"mcp_base_url": "https://mcp.private.example",
+		"trusted_domains": ["*.private.example"],
+		"client_id": "shared-app",
+		"client_secret": "deployment-secret",
+		"require_client_secret": true
+	}`)
+	testseam.Swap(t, &oauthSaveTokenLocked, func(string, *TokenData) error { return nil })
+	var gotURL string
+	var body map[string]string
+	provider := &OAuthProvider{configDir: t.TempDir(), httpClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		gotURL = r.URL.String()
+		body = map[string]string{}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"accessToken":"new","refreshToken":"next","expiresIn":7200}`)), Request: r}, nil
+	})}}
+	if _, err := provider.refreshWithRefreshToken(context.Background(), &TokenData{Source: "mcp", ClientID: "shared-app", RefreshToken: "old-refresh"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(gotURL, "mcp.private.example") || !strings.HasPrefix(gotURL, DefaultMCPBaseURL) || body["clientSecret"] != "" {
+		t.Fatalf("historical MCP refresh url=%q body=%#v", gotURL, body)
+	}
+	if _, err := provider.refreshWithRefreshToken(context.Background(), &TokenData{Source: "mcp", ClientID: "shared-app", RefreshToken: "old-refresh", MCPBaseURL: "https://mcp.other.example"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(gotURL, "https://mcp.other.example") || body["clientSecret"] != "" {
+		t.Fatalf("other portal refresh url=%q body=%#v", gotURL, body)
 	}
 }

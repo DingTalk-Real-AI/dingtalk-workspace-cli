@@ -164,6 +164,23 @@ func TestCrossPlatformCoverageEventPushURLPrefersExplicitDeployment(t *testing.T
 	}
 }
 
+func TestCrossPlatformCoverageGatewayBaseURLKeepsPort(t *testing.T) {
+	deployment := Deployment{
+		MCPBaseURL:        "https://mcp.example.com:8443",
+		MCPGatewayBaseURL: "https://gw.example.com:9443",
+	}
+	if got := deployment.GatewayBaseURL("https://mcp.example.com:8443/server/contact"); got != "https://gw.example.com:9443/server/contact" {
+		t.Fatalf("GatewayBaseURL() = %q", got)
+	}
+	if got := deployment.GatewayBaseURL("https://mcp.example.com/server/contact"); strings.Contains(got, "gw.example.com:9443") {
+		t.Fatalf("different portal port used the deployment gateway: %q", got)
+	}
+	sameHost := Deployment{MCPBaseURL: "https://mcp.example.com:8443", MCPGatewayBaseURL: "https://mcp.example.com:9443"}
+	if got := sameHost.GatewayBaseURL("https://mcp.example.com:8443/server/contact"); got != "https://mcp.example.com:9443/server/contact" {
+		t.Fatalf("same-host gateway port = %q", got)
+	}
+}
+
 func TestLoadDeploymentFileRejectsHTTP(t *testing.T) {
 	path := writeDeploymentFixture(t, strings.Replace(exampleDeploymentJSON, "https://login.", "http://login.", 1))
 	if _, err := LoadDeploymentFile(path); err == nil || !strings.Contains(err.Error(), "login_base_url must use https") {

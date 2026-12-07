@@ -26,6 +26,7 @@ import (
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/spf13/cobra"
 )
 
@@ -254,6 +255,9 @@ func runAPI(cmd *cobra.Command, args []string, gf *GlobalFlags, af *apiFlags) er
 	}
 
 	// 9. Resolve app-level token (with timeout).
+	if err := rejectCrossOriginDeploymentAppToken(fullURL, gf.Token); err != nil {
+		return err
+	}
 	tokenCtx, tokenCancel := context.WithTimeout(ctx, 15*time.Second)
 	defer tokenCancel()
 	token, err := resolveRawAPIToken(tokenCtx, gf.Token, gf.ClientID, gf.ClientSecret)
@@ -362,6 +366,16 @@ func parseQueryStringToJSON(rawQuery string) string {
 // It uses AppTokenProvider to fetch from the unified POST /v1.0/oauth2/accessToken
 // endpoint. The same token works for both api.dingtalk.com and oapi.dingtalk.com.
 // Tokens are cached in keychain and auto-refreshed when expired.
+func rejectCrossOriginDeploymentAppToken(target, explicitToken string) error {
+	if strings.TrimSpace(explicitToken) != "" || !config.DeploymentFileSelected() || !config.Active().RequireClientSecret {
+		return nil
+	}
+	if config.SameHTTPSOrigin(target, config.APIBaseURL()) {
+		return nil
+	}
+	return apperrors.NewValidation("显式部署签发的应用令牌不能发往不同源的地址")
+}
+
 func resolveRawAPIToken(ctx context.Context, explicitToken, flagClientID, flagClientSecret string) (string, error) {
 	// Hidden compatibility flag: the caller supplies a temporary App Token.
 	// It is never persisted and must not be interpreted as an OAuth User Token.

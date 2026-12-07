@@ -145,6 +145,24 @@ func directSessionRefreshURL(data *TokenData, region LoginRegion) (string, error
 	return historicalDirectUserAccessTokenURL(region), nil
 }
 
+func mcpSessionBaseURL(data *TokenData, region LoginRegion, oidcSession bool) string {
+	if oidcSession {
+		return strings.TrimRight(strings.TrimSpace(data.MCPBaseURL), "/")
+	}
+	if data != nil {
+		if base := strings.TrimRight(strings.TrimSpace(data.MCPBaseURL), "/"); base != "" {
+			return base
+		}
+	}
+	if config.DeploymentFileSelected() {
+		if region.IsInternational() {
+			return InternationalMCPBaseURL
+		}
+		return DefaultMCPBaseURL
+	}
+	return strings.TrimRight(MCPBaseURLForLoginRegion(region), "/")
+}
+
 func historicalDirectUserAccessTokenURL(region LoginRegion) string {
 	if override := strings.TrimRight(strings.TrimSpace(LoginBaseURLOverride()), "/"); override != "" {
 		return override + "/v1.0/oauth2/userAccessToken"
@@ -210,14 +228,17 @@ func (p *OAuthProvider) exchangeCodeViaMCP(ctx context.Context, code string) (*T
 // ClientID state so employee login cannot mutate the supervisor login context.
 func (p *OAuthProvider) exchangeCodeViaMCPClientID(ctx context.Context, code, clientID string) (*TokenData, error) {
 	clientID = strings.TrimSpace(clientID)
-	url := MCPBaseURLForLoginRegion(p.loginRegion()) + MCPOAuthTokenPath
+	baseURL := MCPBaseURLForLoginRegion(p.loginRegion())
+	url := baseURL + MCPOAuthTokenPath
 	body := map[string]string{
 		"clientId":  clientID,
 		"authCode":  code,
 		"grantType": "authorization_code",
 	}
-	if secret := explicitClientSecret(clientID); secret != "" {
-		body["clientSecret"] = secret
+	if sameHTTPSOrigin(baseURL, config.Active().MCPBaseURL) {
+		if secret := explicitClientSecret(clientID); secret != "" {
+			body["clientSecret"] = secret
+		}
 	}
 	resp, err := p.postJSON(ctx, url, body)
 	if err != nil {
@@ -230,6 +251,9 @@ func (p *OAuthProvider) exchangeCodeViaMCPClientID(ctx context.Context, code, cl
 	// Snapshot credentials used for this token (for refresh)
 	data.ClientID = clientID
 	data.Source = "mcp"
+	if origin := directAPIOrigin(baseURL); origin != "" {
+		data.MCPBaseURL = origin
+	}
 	p.applyLoginRegionToToken(data)
 	// MCP mode doesn't need to save clientSecret (server-side managed)
 	return data, nil
@@ -262,9 +286,19 @@ func (p *OAuthProvider) refreshWithRefreshToken(ctx context.Context, data *Token
 	if secretErr != nil {
 		return nil, fmt.Errorf("无法刷新 token: Client Secret 存储冲突或不可读，请重新登录: %w", secretErr)
 	}
+	refreshURL, refreshErr := directSessionRefreshURL(data, p.loginRegion())
+	if refreshErr != nil {
+		return nil, refreshErr
+	}
 	if clientSecret == "" {
 		pair, pairErr := resolveAppCredentialPairWithoutMigration(p.configDir, "", "")
 		if pairErr == nil && (clientID == "" || pair.ClientID == clientID) {
+			clientID = pair.ClientID
+			clientSecret = pair.ClientSecret
+		}
+	}
+	if clientSecret == "" && config.DeploymentFileSelected() && sameHTTPSOrigin(refreshURL, config.Active().APIBaseURL) {
+		if pair, pairErr := deploymentCredentialPair(); pairErr == nil && pair != nil && (clientID == "" || pair.ClientID == clientID) {
 			clientID = pair.ClientID
 			clientSecret = pair.ClientSecret
 		}
@@ -288,12 +322,6 @@ func (p *OAuthProvider) refreshWithRefreshToken(ctx context.Context, data *Token
 		"clientSecret": clientSecret,
 		"refreshToken": data.RefreshToken,
 		"grantType":    "refresh_token",
-	}
-	// The refresh target is the origin that issued this session. A deployment
-	// selected later must not receive an older session's refresh token.
-	refreshURL, refreshErr := directSessionRefreshURL(data, p.loginRegion())
-	if refreshErr != nil {
-		return nil, refreshErr
 	}
 	resp, err := p.postJSON(ctx, refreshURL, body)
 	if err != nil {
@@ -339,11 +367,7 @@ func (p *OAuthProvider) refreshViaMCP(ctx context.Context, data *TokenData) (*To
 		return nil, fmt.Errorf("无法刷新 token: 缺少 clientId，请重新登录")
 	}
 
-	baseURL := MCPBaseURLForLoginRegion(p.loginRegion())
-	if oidcSession {
-		// refreshWithRefreshToken validated the original application and Portal.
-		baseURL = data.MCPBaseURL
-	}
+	baseURL := mcpSessionBaseURL(data, p.loginRegion(), oidcSession)
 	url := baseURL + MCPRefreshTokenPath
 	body := map[string]string{
 		"clientId":     clientID,
@@ -360,8 +384,10 @@ func (p *OAuthProvider) refreshViaMCP(ctx context.Context, data *TokenData) (*To
 			}
 			body["clientSecret"] = secret
 		}
-	} else if secret := explicitClientSecret(clientID); secret != "" {
-		body["clientSecret"] = secret
+	} else if sameHTTPSOrigin(baseURL, config.Active().MCPBaseURL) {
+		if secret := explicitClientSecret(clientID); secret != "" {
+			body["clientSecret"] = secret
+		}
 	}
 	var resp []byte
 	var err error

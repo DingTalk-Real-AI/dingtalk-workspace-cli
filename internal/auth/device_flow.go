@@ -157,6 +157,11 @@ func (p *DeviceFlowProvider) selectedClientSecret() string {
 	if p == nil || p.credentials == nil {
 		return ""
 	}
+	// Public device login must not send a caller secret. Only an explicit
+	// deployment whose login origin is the request target may.
+	if !config.Active().RequireClientSecret || !sameHTTPSOrigin(p.baseURL, config.Active().LoginBaseURL) {
+		return ""
+	}
 	if id := strings.TrimSpace(p.credentials.ClientID); id != "" && id != strings.TrimSpace(p.clientID) {
 		return ""
 	}
@@ -673,7 +678,26 @@ func (p *DeviceFlowProvider) postForm(ctx context.Context, endpoint string, para
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := netpolicy.Do(p.httpClient, req)
+	client := p.httpClient
+	if params.Get("client_secret") != "" {
+		base := client
+		if base == nil {
+			base = http.DefaultClient
+		}
+		copy := *base
+		previous := copy.CheckRedirect
+		copy.CheckRedirect = func(redirect *http.Request, via []*http.Request) error {
+			if len(via) > 0 && !sameHTTPSOrigin(redirect.URL.String(), via[0].URL.String()) {
+				return fmt.Errorf("拒绝把 client_secret 重定向到 %s", redirect.URL.Host)
+			}
+			if previous != nil {
+				return previous(redirect, via)
+			}
+			return nil
+		}
+		client = &copy
+	}
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("发送请求失败"), err)
 	}

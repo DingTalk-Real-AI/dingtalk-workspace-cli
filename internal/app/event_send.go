@@ -158,6 +158,9 @@ func runEventSend(cmd *cobra.Command, flags *GlobalFlags, args map[string]any) (
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 	defer cancel()
+	if err := rejectCrossOriginDeploymentAppToken(endpoint, ""); err != nil {
+		return nil, err
+	}
 	token, err := eventSendToken(ctx, flags.ClientID, flags.ClientSecret)
 	if err != nil {
 		return nil, err

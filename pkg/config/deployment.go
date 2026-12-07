@@ -70,6 +70,28 @@ var publicDeployment = Deployment{
 
 var selectedDeployment atomic.Pointer[Deployment]
 
+// DeploymentFileSelected reports whether InitializeDeployment loaded an explicit file.
+func DeploymentFileSelected() bool {
+	return selectedDeployment.Load() != nil
+}
+
+// SameHTTPSOrigin reports whether both values are the same https host and port.
+func SameHTTPSOrigin(left, right string) bool {
+	return httpsOriginKey(left) != "" && httpsOriginKey(left) == httpsOriginKey(right)
+}
+
+func httpsOriginKey(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return ""
+	}
+	port := parsed.Port()
+	if port == "" {
+		port = "443"
+	}
+	return strings.ToLower(parsed.Hostname()) + ":" + port
+}
+
 // InitializeDeployment validates and caches the deployment at CLI startup.
 func InitializeDeployment() error {
 	path, ok := os.LookupEnv(DeploymentFileEnv)
@@ -244,6 +266,17 @@ func (d Deployment) GatewayBaseURL(raw string) string {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return strings.TrimRight(raw, "/")
+	}
+	if SameHTTPSOrigin(raw, d.MCPBaseURL) && d.MCPGatewayBaseURL != "" && !SameHTTPSOrigin(d.MCPBaseURL, d.MCPGatewayBaseURL) {
+		gateway, err := url.Parse(d.MCPGatewayBaseURL)
+		if err == nil && strings.EqualFold(gateway.Scheme, "https") && gateway.Host != "" {
+			parsed.Scheme = gateway.Scheme
+			parsed.Host = gateway.Host
+			parsed.Path = strings.TrimRight(parsed.Path, "/")
+			parsed.RawQuery = ""
+			parsed.Fragment = ""
+			return strings.TrimRight(parsed.String(), "/")
+		}
 	}
 	host := parsed.Hostname()
 	switch {

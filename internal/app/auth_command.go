@@ -1437,6 +1437,12 @@ func persistAuthLoginMCPBaseURL(configDir, mcpBaseURL string, persistence authLo
 		if strings.TrimSpace(string(currentURL)) != strings.TrimSpace(string(managedURL)) {
 			return removeAuthLoginManagedMCPRegion(managedRegionPath)
 		}
+		if config.DeploymentFileSelected() {
+			if err := authRemove(mcpURLPath); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove managed MCP URL: %w", err)
+			}
+			return removeAuthLoginManagedMCPRegion(managedRegionPath)
+		}
 		if err := authAtomicWrite(mcpURLPath, []byte(mcpBaseURL), config.FilePerm); err != nil {
 			return fmt.Errorf("restore default MCP URL: %w", err)
 		}

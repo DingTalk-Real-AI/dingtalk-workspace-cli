@@ -48,6 +48,9 @@ func ValidateTargetHost(fullURL string) error {
 	if parsed.Fragment != "" {
 		return fmt.Errorf("安全限制: 请求 URL 不能包含 fragment")
 	}
+	if config.DeploymentFileSelected() && config.SameHTTPSOrigin(fullURL, config.APIBaseURL()) {
+		return nil
+	}
 	if port := parsed.Port(); port != "" && port != "443" {
 		return fmt.Errorf("安全限制: 请求 URL 仅允许默认 HTTPS 端口 443，当前端口为 %q", port)
 	}
