@@ -80,6 +80,12 @@ func TestOpenSourceDeploymentAddsNoCredentialPair(t *testing.T) {
 
 func initializeTestDeployment(t *testing.T, body string) {
 	t.Helper()
+	// ClientID reads a process-wide app-config cache before the deployment
+	// client id. Other tests, including ones that only set a runtime client id
+	// and then persist it, leave that cache populated. Drop it for this
+	// deployment and again on the way out so a later test cannot observe it.
+	resetAppConfigCache()
+	t.Cleanup(resetAppConfigCache)
 	path := filepath.Join(t.TempDir(), "deployment.json")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
