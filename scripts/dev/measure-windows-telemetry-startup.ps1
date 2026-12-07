@@ -1,4 +1,5 @@
 # Run from Windows PowerShell 5.1 or PowerShell 7 on Windows.
+# The legacy and guarded trials use the CLI's regular telemetry destination.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$Exe,
@@ -6,6 +7,9 @@ param(
     [string]$Csv = ".\telemetry-startup.csv"
 )
 $ErrorActionPreference = 'Stop'
+if (-not [string]::IsNullOrWhiteSpace($env:DO_NOT_TRACK)) {
+    throw 'DO_NOT_TRACK is set. No telemetry trials were started.'
+}
 $binary = (Get-Item -LiteralPath $Exe).FullName
 $name = [IO.Path]::GetFileName($binary)
 $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
@@ -15,7 +19,6 @@ Write-Host "OS build=$build CLI SHA256=$hash"
 function Measure-Invocation([string]$Arm, [int]$Round) {
     $start = [Diagnostics.ProcessStartInfo]::new($binary, '--version')
     $start.UseShellExecute = $false
-    $start.EnvironmentVariables.Remove('DO_NOT_TRACK')
     $start.EnvironmentVariables['DWS_TELEMETRY_STARTUP_EXPERIMENT'] = $Arm
     if ($Arm -eq 'optout') {
         $start.EnvironmentVariables['DWS_TELEMETRY_STARTUP_EXPERIMENT'] = 'guarded'
