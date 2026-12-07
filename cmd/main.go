@@ -41,6 +41,11 @@ func main() {
 }
 
 func run() int {
+	// Serve mode keeps this process alive and runs commands in-process, so it
+	// takes over before the single-shot telemetry path below.
+	if handled, code := maybeServe(os.Args[1:]); handled {
+		return code
+	}
 	if handled, code := runSchemaCacheBuilder(os.Args[1:], os.Stdout); handled {
 		return code
 	}
