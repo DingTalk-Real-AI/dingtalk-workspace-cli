@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -325,7 +327,7 @@ func TestCrossPlatformCoverageAuditCachedActorValidity(t *testing.T) {
 	if actor, ok := nilManager.CachedActorForProfile(dir, ""); ok || actor != (audit.Actor{}) {
 		t.Fatalf("nil manager returned actor %+v, known=%v", actor, ok)
 	}
-	manager := NewTokenManager()
+	manager := &TokenManager{} // A zero-value manager uses the wall clock.
 	testseam.Swap(t, &runtimeTokenManager, manager)
 	if actor, ok := manager.CachedActorForProfile("relative", ""); ok || actor != (audit.Actor{}) {
 		t.Fatalf("relative path returned actor %+v, known=%v", actor, ok)
@@ -378,12 +380,14 @@ func TestCrossPlatformCoverageAuditCachedActorValidity(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAuditActor(audit.Actor{})
-	// Publish a snapshot that was fresh at load time, but is expired now.
-	manager.now = func() time.Time { return expiresAt.Add(-2 * time.Hour) }
-	expiresAt = time.Now().Add(-time.Minute)
+	// Advance the manager clock while the snapshot is still valid by wall time.
+	now := expiresAt.Add(-time.Hour)
+	manager.now = func() time.Time { return now }
 	if _, err := manager.Get(t.Context(), dir, ""); err != nil {
 		t.Fatal(err)
 	}
+	assertAuditActor(audit.Actor{UserID: "user"})
+	now = expiresAt
 	if actor, ok := manager.CachedActorForProfile(dir, ""); ok || actor != (audit.Actor{}) {
 		t.Fatalf("expired snapshot returned actor %+v, known=%v", actor, ok)
 	}
@@ -451,6 +455,165 @@ func TestCrossPlatformCoverageAuditInvocationUsesRefreshedActor(t *testing.T) {
 			for _, event := range sink.events {
 				if event.Actor != want || event.Result != "success" {
 					t.Fatalf("event = %+v, want success for %+v", event, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAuditInvocationUsesPATRetryActor(t *testing.T) {
+	const endpoint = "https://example.test"
+	actorA := audit.Actor{UserID: "ua", Name: "Alice", CorpID: "ca", CorpName: "Org A"}
+	actorB := audit.Actor{UserID: "ub", Name: "Bob", CorpID: "cb", CorpName: "Org B"}
+	actorC := audit.Actor{UserID: "uc", Name: "Carol", CorpID: "cc", CorpName: "Org C"}
+	missingCredentials := errors.New("retry credentials unavailable")
+	for _, tc := range []struct {
+		name       string
+		trigger    string
+		refresh    bool
+		wantErr    error
+		wantActor  audit.Actor
+		wantEvents int
+		wantTokens []string
+	}{
+		{name: "preflight PAT check", trigger: "preflight", wantActor: actorB, wantEvents: 2, wantTokens: []string{"new"}},
+		{name: "edition PAT check", trigger: "edition", wantActor: actorB, wantEvents: 2, wantTokens: []string{"old", "new"}},
+		{name: "open source PAT check", trigger: "structured", wantActor: actorB, wantEvents: 2, wantTokens: []string{"old", "new"}},
+		{name: "transport PAT scope", trigger: "transport", wantActor: actorB, wantEvents: 2, wantTokens: []string{"old", "new"}},
+		{name: "field read PAT scope", trigger: "field", wantActor: actorB, wantEvents: 2, wantTokens: []string{"old", "new"}},
+		{name: "business PAT scope", trigger: "business", wantActor: actorB, wantEvents: 2, wantTokens: []string{"old", "new"}},
+		{name: "PAT followed by OAuth refresh", trigger: "structured", refresh: true, wantActor: actorC, wantEvents: 3, wantTokens: []string{"old", "new", "refreshed"}},
+		{name: "retry loses credentials", trigger: "transport", wantErr: missingCredentials, wantEvents: 2, wantTokens: []string{"old"}},
+		{name: "authorization cancelled before retry", trigger: "transport", wantErr: context.Canceled, wantActor: actorA, wantEvents: 1, wantTokens: []string{"old"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installAuthRefreshRunnerSeams(t)
+			dir := t.TempDir()
+			t.Setenv("DWS_CONFIG_DIR", dir)
+			t.Setenv(auth.AgentCodeEnv, "")
+			if err := auth.WriteTokenMarker(dir); err != nil {
+				t.Fatal(err)
+			}
+			tokenFor := func(bearer string, actor audit.Actor) *auth.TokenData {
+				return &auth.TokenData{
+					AccessToken: bearer, ExpiresAt: time.Now().Add(time.Hour),
+					UserID: actor.UserID, UserName: actor.Name, CorpID: actor.CorpID, CorpName: actor.CorpName,
+				}
+			}
+			currentToken := tokenFor("old", actorA)
+			approvalGranted := false
+			prefetchStarted := make(chan struct{})
+			testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {
+				close(prefetchStarted)
+				return "", nil
+			})
+			installTokenManagerFakes(t, func() (*auth.TokenData, error) {
+				if approvalGranted {
+					<-prefetchStarted // Run starts prefetch before resolving the retry token.
+					if tc.wantErr != nil {
+						return nil, tc.wantErr
+					}
+				}
+				return currentToken, nil
+			})
+			testseam.Swap(t, &patPollDeviceFlowWithInterval, func(context.Context, string, string, io.Writer, time.Duration) (string, string, error) {
+				return auth.StatusApproved, "test-auth-code", nil
+			})
+			testseam.Swap(t, &patExchangeCodeForToken, func(context.Context, string, string) (*auth.TokenData, error) {
+				return tokenFor("new", actorB), nil
+			})
+			testseam.Swap(t, &patSaveTokenData, func(_ string, token *auth.TokenData) error {
+				currentToken = token
+				approvalGranted = true
+				return nil
+			})
+			testseam.Swap(t, &patSleep, func(time.Duration) {})
+			testseam.Swap(t, &patWaitForAuthorization, func(context.Context, string, io.Writer) (bool, error) {
+				if tc.wantErr == context.Canceled {
+					return false, context.Canceled
+				}
+				currentToken = tokenFor("new", actorB)
+				approvalGranted = true
+				return true, nil
+			})
+
+			patCheck := &apperrors.PATError{RawJSON: makePATErrorJSON("test-flow", "")}
+			testseam.Swap(t, &runnerPreflightDocDownload, func(_ *runtimeRunner, _ context.Context, client *transport.Client, _ string, _ executor.Invocation) error {
+				if tc.trigger == "preflight" && client.AuthToken == "old" {
+					return patCheck
+				}
+				return nil
+			})
+			edition.Override(&edition.Hooks{
+				ClassifyToolResult: func(content map[string]any) error {
+					if content["pat_check"] == true {
+						return patCheck
+					}
+					return nil
+				},
+				OnAuthError: func(_ string, err error) error { return &authretry.AuthRefreshRequired{Cause: err} },
+			})
+			testseam.Swap(t, &runnerForceRefreshRejectedAccessToken, func(_ context.Context, _, rejected string) (string, error) {
+				if rejected != "new" {
+					t.Fatalf("refresh rejected bearer = %q, want new", rejected)
+				}
+				currentToken = tokenFor("refreshed", actorC)
+				ResetRuntimeTokenCache()
+				return currentToken.AccessToken, nil
+			})
+
+			const scopeMessage = "missing_scope: calendar:write"
+			var callTokens []string
+			testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, _, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+				callTokens = append(callTokens, client.AuthToken)
+				if client.AuthToken == "old" {
+					switch tc.trigger {
+					case "edition":
+						return transport.ToolCallResult{Content: map[string]any{"pat_check": true}}, nil
+					case "structured":
+						return transport.ToolCallResult{Content: map[string]any{
+							"code": "AGENT_CODE_NOT_EXISTS", "data": map[string]any{"flowId": "test-flow"},
+						}}, nil
+					case "transport":
+						return transport.ToolCallResult{}, apperrors.NewAuth(scopeMessage)
+					case "field":
+						return transport.ToolCallResult{Content: map[string]any{
+							"status": "error", "error": map[string]any{"code": "missing_scope", "message": scopeMessage},
+						}}, nil
+					case "business":
+						return transport.ToolCallResult{IsError: true, Content: map[string]any{"message": scopeMessage}}, nil
+					}
+				}
+				if tc.refresh && client.AuthToken == "new" {
+					return transport.ToolCallResult{}, apperrors.NewAuth("unauthorized", apperrors.WithReason("http_401"))
+				}
+				return transport.ToolCallResult{Content: map[string]any{"value": "ok"}}, nil
+			})
+
+			invocation := authRefreshTestInvocation()
+			invocation.Kind = "helper_invocation"
+			t.Setenv("DINGTALK_AUTH_RETRY_TEST_PRODUCT_MCP_URL", endpoint)
+			if tc.trigger == "field" {
+				invocation.CanonicalProduct, invocation.Tool = "aitable", "list_field_groups"
+				t.Setenv("DINGTALK_AITABLE_MCP_URL", endpoint)
+			}
+			runner := authRefreshTestRunner(nil)
+			sink := &auditCoverageSink{}
+			runner.auditSink = sink
+			_, err := runner.executeInvocation(t.Context(), endpoint, invocation)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("invocation error = %v, want %v", err, tc.wantErr)
+			}
+			if !slices.Equal(callTokens, tc.wantTokens) || len(sink.events) != tc.wantEvents {
+				t.Fatalf("transport bearers = %v, audit events = %d, want %v and %d", callTokens, len(sink.events), tc.wantTokens, tc.wantEvents)
+			}
+			wantResult := "success"
+			if tc.wantErr != nil {
+				wantResult = "error"
+			}
+			for i, event := range sink.events {
+				if event.Actor != tc.wantActor || event.Result != wantResult {
+					t.Errorf("event %d: actor = %+v, result = %s, want %+v and %s", i, event.Actor, event.Result, tc.wantActor, wantResult)
 				}
 			}
 		})

@@ -667,11 +667,9 @@ func endpointNotResolvedError(productID, toolName, detail string) error {
 	)
 }
 
-func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, invocation executor.Invocation) (executor.Result, error) {
-	return r.executeInvocationWithRetryActor(ctx, endpoint, invocation, nil)
-}
+type auditActorReporterKey struct{}
 
-func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, endpoint string, invocation executor.Invocation, reportActor func(audit.Actor, bool)) (result executor.Result, retErr error) {
+func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, invocation executor.Invocation) (result executor.Result, retErr error) {
 	profile := authpkg.RuntimeProfile()
 	ctx, retErr = r.withNetworkContext(ctx, profile)
 	if retErr != nil {
@@ -710,6 +708,16 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 	// Explicit credentials cannot inherit a local actor when dry-run or mock
 	// skips the token resolver.
 	resolvedActorKnown := r.globalFlags != nil && strings.TrimSpace(r.globalFlags.Token) != ""
+	parentReport, _ := ctx.Value(auditActorReporterKey{}).(func(audit.Actor, bool))
+	reportActor := func(actor audit.Actor, known bool) {
+		resolvedActor, resolvedActorKnown = actor, known
+		if parentReport != nil {
+			parentReport(actor, known)
+		}
+	}
+	// A retry can resolve a different actor. Send its decision to every
+	// invocation whose deferred audit will use the retry's result.
+	retryCtx := context.WithValue(ctx, auditActorReporterKey{}, reportActor)
 
 	defer func() {
 		auditErr := retErr
@@ -749,7 +757,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 
 	authToken := ""
 	if hasRequestToken {
-		resolvedActorKnown = true
+		reportActor(audit.Actor{}, true)
 		authToken = requestToken
 		// Login enriches identity before the new profile and MCP URL are saved.
 		// Apply its temporary endpoint without resolving the previous profile.
@@ -758,24 +766,22 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 			endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, authpkg.LoginRegionDefault)
 		}
 	} else if hasPluginAuth {
-		resolvedActorKnown = true
+		reportActor(audit.Actor{}, true)
 		authToken = pluginAuth.Token
 	} else if !invocation.DryRun && (r.globalFlags == nil || !r.globalFlags.Mock) {
 		snapshot, tokenErr := runnerResolveAuthSnapshot(r, ctx)
 		if tokenErr != nil {
-			resolvedActorKnown = true
+			reportActor(audit.Actor{}, true)
 			return executor.Result{}, tokenResolutionError(tokenErr)
 		}
 		authToken = snapshot.AccessToken
 		// Only local executions that skip authentication may reuse a cached
 		// actor. Bearer-only compatibility snapshots carry no request identity.
-		resolvedActorKnown = true
+		var actor audit.Actor
 		if snapshot.ActorKnown {
-			resolvedActor = snapshot.Actor
+			actor = snapshot.Actor
 		}
-		if reportActor != nil {
-			reportActor(resolvedActor, resolvedActorKnown)
-		}
+		reportActor(actor, true)
 		if !hasDirectRuntimeEndpointOverride(invocation.CanonicalProduct) &&
 			isDingTalkMCPGatewayEndpoint(endpoint) &&
 			(snapshot.LoginRegionKnown || authpkg.MCPBaseURLOverride() != "") {
@@ -784,10 +790,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 	}
 
 	retryAuth := func(err error) (executor.Result, error, bool) {
-		return r.retryAuthRefreshRequired(ctx, endpoint, invocation, authToken, err, nonRefreshableAuth, func(actor audit.Actor, known bool) {
-			// The retry resolved its own token. Attribute the outer result to it too.
-			resolvedActor, resolvedActorKnown = actor, known
-		})
+		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth)
 	}
 
 	var timeoutSec int
@@ -881,7 +884,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 			if IsPatRetrying(ctx) {
 				return executor.Result{}, patCheck
 			}
-			return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
+			return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 		}
 		if result, retryErr, handled := retryAuth(err); handled {
 			if retryErr != nil {
@@ -958,7 +961,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 			}
 			scopeErr := extractPatScopeError(err)
 			runnerCaptureRuntimeFailure(invocation, err, err)
-			return runnerRetryWithPatAuthRetry(ctx, r, invocation, scopeErr, defaultConfigDir(), os.Stderr)
+			return runnerRetryWithPatAuthRetry(retryCtx, r, invocation, scopeErr, defaultConfigDir(), os.Stderr)
 		}
 		runnerCaptureRuntimeFailure(invocation, err, err)
 		return executor.Result{}, err
@@ -974,7 +977,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 				if IsPatRetrying(ctx) {
 					return executor.Result{}, patCheck // already retried once, don't loop
 				}
-				return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
+				return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 			}
 			if result, retryErr, handled := retryAuth(editionErr); handled {
 				if retryErr != nil {
@@ -994,7 +997,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 		if IsPatRetrying(ctx) {
 			return executor.Result{}, patCheck // already retried once, don't loop
 		}
-		return runnerHandlePatAuthCheck(ctx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
+		return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 	}
 
 	// Keep the two field-capability read contracts before generic isError handling
@@ -1005,7 +1008,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 		logBusinessError(fl, serverFailureReason(readErr, "mcp_tool_error"), invocation, callResult.Content, diag)
 		runnerCaptureRuntimeFailure(invocation, readErr, readErr)
 		if isPatScopeError(readErr) && !hasRequestToken {
-			return runnerRetryWithPatAuthRetry(ctx, r, invocation, extractPatScopeError(readErr), defaultConfigDir(), os.Stderr)
+			return runnerRetryWithPatAuthRetry(retryCtx, r, invocation, extractPatScopeError(readErr), defaultConfigDir(), os.Stderr)
 		}
 		return executor.Result{}, readErr
 	}
@@ -1052,7 +1055,7 @@ func (r *runtimeRunner) executeInvocationWithRetryActor(ctx context.Context, end
 			}
 			scopeErr := extractPatScopeError(mcpErr)
 			runnerCaptureRuntimeFailure(invocation, mcpErr, mcpErr)
-			return runnerRetryWithPatAuthRetry(ctx, r, invocation, scopeErr, defaultConfigDir(), os.Stderr)
+			return runnerRetryWithPatAuthRetry(retryCtx, r, invocation, scopeErr, defaultConfigDir(), os.Stderr)
 		}
 		runnerCaptureRuntimeFailure(invocation, mcpErr, mcpErr)
 		return executor.Result{}, mcpErr

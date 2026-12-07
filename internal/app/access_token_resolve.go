@@ -80,6 +80,13 @@ func NewTokenManager() *TokenManager {
 	return &TokenManager{entries: make(map[tokenManagerKey]*tokenManagerEntry), now: time.Now}
 }
 
+func (m *TokenManager) currentTime() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
 var runtimeTokenManager = NewTokenManager()
 
 var (
@@ -115,10 +122,7 @@ func (m *TokenManager) GetForProfile(ctx context.Context, configDir, explicitTok
 	entry.loadMu.Lock()
 	defer entry.loadMu.Unlock()
 
-	now := time.Now()
-	if m != nil && m.now != nil {
-		now = m.now()
-	}
+	now := m.currentTime()
 	revision, present, err := authpkg.ReadTokenMarkerRevision(configDir)
 	m.mu.Lock()
 	cached := entry.snapshot
@@ -183,7 +187,7 @@ func (m *TokenManager) CachedActorForProfile(configDir, profile string) (audit.A
 	}
 	snapshot, revision := entry.snapshot, entry.revision
 	m.mu.RUnlock()
-	if !snapshot.ActorKnown || !snapshot.ExpiresAt.After(time.Now()) {
+	if !snapshot.ActorKnown || !snapshot.ExpiresAt.After(m.currentTime()) {
 		return audit.Actor{}, false
 	}
 	currentRevision, _, err := authpkg.ReadTokenMarkerRevision(configDir)
