@@ -16,6 +16,7 @@
 package telemetry
 
 import (
+	"context"
 	"os/exec"
 	"syscall"
 )
@@ -23,3 +24,5 @@ import (
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
+
+func platformLauncher() func(context.Context, []byte) error { return launchDetached }
