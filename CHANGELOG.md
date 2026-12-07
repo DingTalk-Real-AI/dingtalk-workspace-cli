@@ -6,6 +6,19 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+## [1.0.72-beta.1] - 2026-12-07
+
+### Fixed
+
+- **SafeChat chat reads** (#1671) — decrypt quoted messages in chat shortcuts, smart reads, and native chat commands, with per-message failure reporting when a quote remains unreadable.
+
+- **Windows telemetry workers** (#1687) — Windows commands now start a best-effort background cleanup of expired senders from the same installation, including workers suspended before their own timer starts.
+
+- **审计身份解析** — 复用请求 OAuth 快照中的用户和组织信息，避免命令结束时再次读取 Keychain。跳过鉴权的本地执行只会复用凭据版本一致且未过期的 OAuth 缓存。外部令牌、自定义后端缺少身份快照或鉴权失败时，审计身份留空。
+
+- **临时凭证状态检查** — `dws --token "$TOKEN" auth status` 使用注入凭证进行只读身份验证，成功后返回已认证；区分认证拒绝、无法判断和未验证状态，支持 `--readonly`，不持久化或刷新临时凭证。
+
+
 ## [1.0.71] - 2026-12-03
 
 本版本将已交付的 `v1.0.71-beta.1` 晋级正式版，并纳入冻结基线前已合入的 beta 后变更。
