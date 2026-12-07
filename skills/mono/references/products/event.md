@@ -21,6 +21,7 @@ dws event send --event-key app_user_order_created --event-id order-1001-created 
 - bus 后台进程持有对钉钉的个人 Stream 长连；`+listen-im` 把高层意图编译为 EventKey，再复用 consume 的订阅、ready、NDJSON、取消、回滚和清理生命周期。监听本身不发消息；回复使用 `dws chat +messages-send`。
 - 没有 bus 时监听命令自动拉起；普通任务只跑 `+listen-im`。
 - 一个组织一个 bus，互不干扰、可同时跑；同组织内多个 consume 共享一个 bus。
+- bus 只在本机分发：同一身份在多台设备上同时 consume，各设备各自建立 Stream 长连，钉钉服务端每条事件只投递给其中一条连接，事件会在设备间分摊，而不是每台都收到。需要多处处理时只在一台设备上 consume，再由宿主自行转发。
 - 非默认组织加全局 `--profile <corpId 或 profile 名>`；漏传会退回默认 profile 而失败。
 
 ## 监听的 AppKey 与认证排障
