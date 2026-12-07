@@ -42,8 +42,8 @@ function Measure-Invocation([string]$Arm, [int]$Round) {
                 if ($child.Name -ine $name -or $child.CreationDate -lt $since) { continue }
                 $id = $child.ProcessId
                 if (!$child.CommandLine -or !$child.ExecutablePath) { $unknown[$id] = 1; continue }
-                if ($child.ExecutablePath -cne $binary -or
-                    $child.CommandLine -notmatch '^(?:"[^"]+"|[^"\s]+)\s+--_dws-telemetry-worker=1\s*$') { continue }
+                if ($child.ExecutablePath -cne $binary) { $unknown[$id] = 1; continue }
+                if ($child.CommandLine -notmatch '^(?:"[^"]+"|[^"\s]+)\s+--_dws-telemetry-worker=1\s*$') { continue }
                 $seen[$id] = 1
                 if ($null -eq $afterExit -or $afterExit.Elapsed.TotalSeconds -lt 7) { continue }
                 $late[$id] = 1

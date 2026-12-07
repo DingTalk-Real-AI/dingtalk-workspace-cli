@@ -252,7 +252,10 @@ func TestWindowsTelemetryBudgetAB(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			time.Sleep(workerLifetime)
+			// The control uses a test executable, so there is no subsequent CLI
+			// startup to reap a legacy reader stuck before entering TestMain.
+			time.Sleep(workerLifetime + 100*time.Millisecond)
+			reapWorkersSafely()
 			t.Logf("mode=%s attempts=%d loopback_requests=%d", mode, attempts, received.Load())
 		})
 	}
