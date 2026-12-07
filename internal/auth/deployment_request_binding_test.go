@@ -431,3 +431,31 @@ func TestCrossPlatformCoverageMCPRefreshDoesNotFollowNewDeployment(t *testing.T)
 		t.Fatalf("other portal refresh url=%q body=%#v", gotURL, body)
 	}
 }
+
+func TestCrossPlatformCoverageSameOriginRefreshUsesDeploymentSecret(t *testing.T) {
+	isolateAppCredentialKeychain(t)
+	testseam.Swap(t, &oauthSaveTokenLocked, func(string, *TokenData) error { return nil })
+	initializeTestDeployment(t, `{
+		"name": "private",
+		"login_base_url": "https://login.private.example",
+		"api_base_url": "https://api.private.example",
+		"mcp_base_url": "https://mcp.private.example",
+		"trusted_domains": ["*.private.example"],
+		"client_id": "private-app",
+		"client_secret": "private-secret",
+		"require_client_secret": true
+	}`)
+	var gotURL string
+	var body map[string]string
+	provider := &OAuthProvider{configDir: t.TempDir(), httpClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		gotURL = r.URL.String()
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"accessToken":"new","refreshToken":"next","expiresIn":7200}`)), Request: r}, nil
+	})}}
+	updated, err := provider.refreshWithRefreshToken(context.Background(), &TokenData{
+		ClientID: "private-app", RefreshToken: "old", Source: "direct", APIBaseURL: "https://api.private.example",
+	})
+	if err != nil || gotURL != "https://api.private.example/v1.0/oauth2/userAccessToken" || body["clientSecret"] != "private-secret" || updated.APIBaseURL != "https://api.private.example" {
+		t.Fatalf("same-origin refresh url=%q body=%#v updated=%#v err=%v", gotURL, body, updated, err)
+	}
+}
