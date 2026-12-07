@@ -19,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 	"unsafe"
@@ -290,11 +291,23 @@ func TestCrossPlatformCoverageWindowsTelemetryQueryEdges(t *testing.T) {
 		}
 	})
 	t.Run("command denied", func(t *testing.T) {
+		installQuerySeams(t, image)
 		testseam.Swap(t, &winQueryInfo, func(windows.Handle, int32, unsafe.Pointer, uint32, *uint32) error {
 			return windows.STATUS_ACCESS_DENIED
 		})
-		if _, err := queryCommandLine(1); err == nil {
-			t.Fatal("accepted denied command line")
+		if _, err := readTelemetryProcess(1, 42); !errors.Is(err, windows.STATUS_ACCESS_DENIED) {
+			t.Fatalf("command line query error = %v", err)
+		}
+	})
+	t.Run("large size hint then grow to cap", func(t *testing.T) {
+		var sizes []uint32
+		testseam.Swap(t, &winQueryInfo, func(_ windows.Handle, _ int32, _ unsafe.Pointer, size uint32, needed *uint32) error {
+			sizes = append(sizes, size)
+			*needed = 96000
+			return windows.STATUS_BUFFER_TOO_SMALL
+		})
+		if _, err := queryCommandLine(1); err == nil || !slices.Equal(sizes, []uint32{512, 96000, maxCommandLineBytes}) {
+			t.Fatalf("sizes=%v err=%v", sizes, err)
 		}
 	})
 	t.Run("empty image", func(t *testing.T) {
@@ -486,4 +499,97 @@ func installQuerySeams(t *testing.T, image string) {
 	})
 	testseam.Swap(t, &winQueryInfo, commandLineQuery(image, 0, 0, nil))
 	testseam.Swap(t, &winProcessTimes, createdQuery(time.Now()))
+}
+
+// A stalled process query must not hold up dispatch, even for --version.
+func TestCrossPlatformCoverageWindowsReaperReturnsWhileQueryBlocked(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	exited := make(chan struct{})
+	testseam.Swap(t, &telemetrySelfExecutable, func() (string, error) {
+		close(entered)
+		<-release
+		defer close(exited)
+		return "", windows.ERROR_ACCESS_DENIED
+	})
+	returned := make(chan struct{})
+	go func() {
+		StartStaleWorkerReaper()
+		close(returned)
+	}()
+	<-entered
+	defer func() { close(release); <-exited }()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("command startup waited for a blocked image query")
+	}
+}
+
+// CREATE_SUSPENDED leaves the initial thread stopped before the Go runtime
+// can start the worker timer or acquire a slot. Keep the original handles so
+// that both termination and survival assertions refer to the created processes.
+func TestCrossPlatformCoverageReapSuspendedWindowsWorker(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherInstall := filepath.Join(t.TempDir(), filepath.Base(exe))
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherInstall, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreignExe := filepath.Join(t.TempDir(), "unrelated.exe")
+	if err := os.WriteFile(foreignExe, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	worker := createSuspendedProcess(t, exe, workerArgument)
+	foreign := createSuspendedProcess(t, foreignExe, workerArgument)
+	other := createSuspendedProcess(t, otherInstall, workerArgument)
+	public := createSuspendedProcess(t, exe, "version")
+	assertState := func(label string, proc windows.ProcessInformation, timeout, want uint32) {
+		t.Helper()
+		got, err := windows.WaitForSingleObject(proc.Process, timeout)
+		if err != nil || got != want {
+			t.Fatalf("%s (pid %d): wait=%d want=%d err=%v", label, proc.ProcessId, got, want, err)
+		}
+	}
+	reapWorkersSafely()
+	assertState("young worker", worker, 0, uint32(windows.WAIT_TIMEOUT))
+	time.Sleep(workerLifetime + 100*time.Millisecond)
+	reapWorkersSafely()
+	assertState("expired worker", worker, 3000, windows.WAIT_OBJECT_0)
+	assertState("unrelated executable", foreign, 0, uint32(windows.WAIT_TIMEOUT))
+	assertState("other installation", other, 0, uint32(windows.WAIT_TIMEOUT))
+	assertState("normal command", public, 0, uint32(windows.WAIT_TIMEOUT))
+}
+
+func createSuspendedProcess(t *testing.T, exe string, arg string) windows.ProcessInformation {
+	t.Helper()
+	app, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{exe, arg}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var si windows.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+	if err := windows.CreateProcess(app, line, nil, nil, false, windows.CREATE_SUSPENDED, nil, nil, &si, &pi); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		windows.CloseHandle(pi.Thread)
+		defer windows.CloseHandle(pi.Process)
+		windows.TerminateProcess(pi.Process, 1)
+		if state, err := windows.WaitForSingleObject(pi.Process, 5000); err != nil || state != windows.WAIT_OBJECT_0 {
+			t.Errorf("cleanup pid %d: state=%d err=%v", pi.ProcessId, state, err)
+		}
+	})
+	return pi
 }

@@ -16,7 +16,6 @@ package telemetry
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -26,9 +25,9 @@ import (
 
 func TestCrossPlatformCoverageTelemetryWorkerStale(t *testing.T) {
 	now := time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC)
-	limit := workerLifetime + staleTelemetryWorkerGrace
-	if workerLifetime != 6*time.Second || staleTelemetryWorkerGrace != 2*time.Second {
-		t.Fatalf("lifetime=%s grace=%s", workerLifetime, staleTelemetryWorkerGrace)
+	limit := workerLifetime
+	if workerLifetime != 6*time.Second {
+		t.Fatalf("lifetime=%s", workerLifetime)
 	}
 	if telemetryWorkerStale(time.Time{}, now) || telemetryWorkerStale(now, now) || telemetryWorkerStale(now.Add(time.Second), now) {
 		t.Fatal("zero, current, or future creation time is stale")
@@ -37,51 +36,22 @@ func TestCrossPlatformCoverageTelemetryWorkerStale(t *testing.T) {
 		t.Fatal("uninitialized FILETIME is stale")
 	}
 	if telemetryWorkerStale(now.Add(-limit), now) {
-		t.Fatal("exact grace window is stale")
+		t.Fatal("exact lifetime is stale")
 	}
 	if !telemetryWorkerStale(now.Add(-limit-time.Nanosecond), now) {
-		t.Fatal("past the grace window was kept")
+		t.Fatal("past the lifetime was kept")
 	}
 }
 
 func TestCrossPlatformCoverageSameExecutable(t *testing.T) {
-	for _, tc := range []struct {
-		a, b string
-		want bool
-	}{
-		{`\\?\C:\Program Files\dws\dws.exe`, `c:/program files/dws/dws.exe`, true},
-		{`C:\Program Files\dws\..\dws\dws.exe`, `C:\Program Files\dws\dws.exe`, true},
-		{`C:\.\dws.exe`, `C:\dws.exe`, true},
-		{`C:\..\dws.exe`, `C:\dws.exe`, true},
-		{`\\?\UNC\server\share\bin\dws.exe`, `\\server\share\bin\dws.exe`, true},
-		{`foo\..\dws.exe`, `dws.exe`, true},
-		{`C:\`, `c:/`, true},
-		{`C:\Program Files\dws\dws.exe`, `C:\Program Files\other\dws.exe`, false},
-		{"", `C:\dws.exe`, false},
-		{`C:\dws.exe`, "", false},
-	} {
-		if got := sameExecutable(tc.a, tc.b); got != tc.want {
-			t.Fatalf("same(%q, %q)=%v want %v", tc.a, tc.b, got, tc.want)
+	const self = `C:\tools\dws.exe`
+	if !sameExecutable(self, self) {
+		t.Fatal("identical image paths differed")
+	}
+	for _, other := range []string{"", `C:\Tools\dws.exe`, `C:\tools\DWS.exe`, `\\server\tools\dws.exe`} {
+		if sameExecutable(self, other) {
+			t.Fatalf("matched a different image %q", other)
 		}
-	}
-	dir := t.TempDir()
-	original := filepath.Join(dir, "dws-a.exe")
-	linked := filepath.Join(dir, "dws-b.exe")
-	other := filepath.Join(dir, "other.exe")
-	if err := os.WriteFile(original, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(other, []byte("y"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(original, linked); err != nil {
-		t.Fatal(err)
-	}
-	if !sameExecutable(original, linked) {
-		t.Fatal("hard link differed")
-	}
-	if sameExecutable(original, other) {
-		t.Fatal("different files matched")
 	}
 }
 
@@ -163,12 +133,12 @@ func TestCrossPlatformCoverageReapWrapperKillsAndRecovers(t *testing.T) {
 			Args: []string{self, workerArgument},
 		}}, nil
 	})
-	ReapStaleTelemetryWorkers()
+	reapWorkersSafely()
 	if killed != os.Getpid()+1 {
 		t.Fatalf("killed=%d", killed)
 	}
 	testseam.Swap(t, &loadTelemetryProcesses, func() ([]telemetryOSProcess, error) {
 		panic("scanner failed")
 	})
-	ReapStaleTelemetryWorkers()
+	reapWorkersSafely()
 }

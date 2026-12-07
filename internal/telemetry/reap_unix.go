@@ -15,6 +15,12 @@
 
 package telemetry
 
+import "os"
+
+var platformSelfExecutable = os.Executable
+
+func StartStaleWorkerReaper() {}
+
 func platformTelemetryProcesses() ([]telemetryOSProcess, error) { return nil, nil }
 
 func platformKillTelemetryProcess(int) error { return nil }

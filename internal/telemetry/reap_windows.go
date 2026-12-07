@@ -36,7 +36,7 @@ const (
 )
 
 var (
-	winExecutable     = os.Executable
+	winExecutable     = platformSelfExecutable
 	winCreateSnapshot = windows.CreateToolhelp32Snapshot
 	winClose          = windows.CloseHandle
 	winProcess32First = windows.Process32First
@@ -48,6 +48,16 @@ var (
 	winDecompose      = windows.DecomposeCommandLine
 	winTerminate      = windows.TerminateProcess
 )
+
+// StartStaleWorkerReaper never waits for the snapshot or for process access.
+// If a short command exits first, another invocation can retry.
+func StartStaleWorkerReaper() {
+	go reapWorkersSafely()
+}
+
+func platformSelfExecutable() (string, error) {
+	return queryFullImage(windows.CurrentProcess())
+}
 
 func platformTelemetryProcesses() ([]telemetryOSProcess, error) {
 	self, err := winExecutable()

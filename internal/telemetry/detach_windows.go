@@ -25,7 +25,7 @@ func detach(cmd *exec.Cmd) {
 	// Standard handles are explicitly supplied by os/exec (stdin pipe / NUL).
 	// DETACHED_PROCESS prevents console creation; HideWindow is redundant here.
 	// A sender suspended before the Go runtime never runs its 6s timer.
-	// ReapStaleTelemetryWorkers is the wall-clock backstop. Do not replace it
+	// StartStaleWorkerReaper is the wall-clock backstop. Do not replace it
 	// with a job CPU-time limit: a Suspended process does not accumulate one.
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008 | 0x00000200, HideWindow: true}
 }

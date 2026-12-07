@@ -233,9 +233,9 @@ func TestCrossPlatformCoverageMainCollectsAgentBeforeHelpAndVersion(t *testing.T
 	}
 }
 
-func TestCrossPlatformCoverageMainReapsStaleTelemetryWorkersFirst(t *testing.T) {
+func TestCrossPlatformCoverageMainStartsTelemetryReaper(t *testing.T) {
 	calls := 0
-	testseam.Swap(t, &reapTelemetryWorkers, func() { calls++ })
+	testseam.Swap(t, &startTelemetryReaper, func() { calls++ })
 	t.Run("schema builder", func(t *testing.T) {
 		calls = 0
 		testseam.Swap(t, &runSchemaCacheBuilder, func([]string, io.Writer) (bool, int) {
