@@ -1,0 +1,97 @@
+{
+  "tested_production_commit": "be05c318ee720f77bdaca173a774ba5fd39796a4",
+  "acceptance_complete": false,
+  "commands": [
+    {
+      "command": "make build",
+      "exit_code": 0,
+      "log": "all-commands-build-current.log",
+      "log_sha256": "e22a2a3a4249cba0670cc536d58f1ad971236f2ff338b2d640e0c49dc8230aed"
+    },
+    {
+      "command": "full dual-mode matrix --jobs 8 --adapt 6",
+      "exit_code": 1,
+      "log": "all-commands-round4.log",
+      "log_sha256": "5ca149908625ba7c88694239a434b94076ccf0c1c46be1c2c3ac02c48f38478c"
+    },
+    {
+      "command": "go test -race ./internal/execctx/... ./internal/server/... ./internal/app/... ./internal/pipeline/... ./test/servermode/...",
+      "exit_code": 1,
+      "log": "all-commands-race.log",
+      "log_sha256": "845d520ac33b3f250128c8ceca97449078bd349fe71526e16941acc03c71d792"
+    },
+    {
+      "command": "go test -race ./internal/pipeline/... ./internal/app -run Test(Fuzzy|AllCommandsRetired|AllCommandsAdmission|RequestImageURL|ExecuteRequest|ServerRoute) -count=1",
+      "exit_code": 0,
+      "log": "all-commands-fixes-race-final.log",
+      "log_sha256": "714c823259f111570231a7302135cbdc1848391ed5171e7678d13d51846f8584"
+    },
+    {
+      "command": "python3 scripts/acceptance/test_all_commands.py",
+      "exit_code": 0,
+      "log": "all-commands-accounting-tests.log",
+      "log_sha256": "888a0c0ed615e57d32cf72be501b0c355f33b8613c81dfdaa99db33d7959487e"
+    },
+    {
+      "command": "./scripts/policy/check-server-isolation.sh",
+      "exit_code": 0,
+      "log": "all-commands-check-server-isolation.log",
+      "log_sha256": "a2f50029b38dcb0322011709111b1d6a7fc02939bf23597ce0335216ae756955"
+    },
+    {
+      "command": "./scripts/policy/check-manual-cobra-parsing.sh",
+      "exit_code": 0,
+      "log": "all-commands-check-manual-cobra-parsing.log",
+      "log_sha256": "577c4a3d00400dbb6629a73ab2c1f326550f274ea2ed655b0e510365d397fbd4"
+    },
+    {
+      "command": "./scripts/policy/check-typed-validation-errors.sh",
+      "exit_code": 0,
+      "log": "all-commands-check-typed-validation-errors.log",
+      "log_sha256": "d6713d1e233bc4d49098cf464e14d2f7bbab4b32cf15c071bbc9068f486cc0d0"
+    },
+    {
+      "command": "./scripts/policy/check-generated-drift.sh",
+      "exit_code": 0,
+      "log": "all-commands-check-generated-drift.log",
+      "log_sha256": "7e9f734bb5dbec66c323c2da6924f6b868e41b1d5b487ae86126a5d5d1419f69"
+    },
+    {
+      "command": "./scripts/policy/check-cobra-patch.sh",
+      "exit_code": 0,
+      "log": "all-commands-check-cobra-patch.log",
+      "log_sha256": "e48519730c9380f3a7ba8d5c40dec8e731dfd833c3f28dc1c3e26a72c77d0a28"
+    },
+    {
+      "command": "./scripts/policy/check-schema-catalog.sh",
+      "exit_code": 0,
+      "log": "all-commands-check-schema-catalog.log",
+      "log_sha256": "5a76b2d15f91c8de39b572a11fc1b887809387056281d4f9912fb08ffd6aa3ea"
+    },
+    {
+      "command": "./scripts/acceptance/verify-server-mode.sh",
+      "exit_code": 0,
+      "log": "all-commands-acceptance-mode.log",
+      "log_sha256": "2eebeede86684b0e11ea8ffecd26f131a7ea0e1cb81d443bd4b3e56515ac0754"
+    },
+    {
+      "command": "python3 ./scripts/acceptance/verify-server-client.py ./dws",
+      "exit_code": 0,
+      "log": "all-commands-acceptance-client.log",
+      "log_sha256": "41e335c033c765147a0d782bc239457ad8904c9d5f1c37423ff2e161099a3c08"
+    },
+    {
+      "command": "go test -race ./internal/app -run 'Test(AllCommandsRetired|AllCommandsAdmission|RequestImageURL|ExecuteRequest|ServerRoute|Phase2|Serve)' -count=1 -timeout=5m",
+      "exit_code": 0,
+      "log": "all-commands-app-focused-race.log",
+      "log_sha256": "c9fc1b435ffb9b9531772afc2596ce376b7694d2823d10379c2e9a556eb5a73e"
+    },
+    {
+      "command": "explicit --discovery smoke --match ^(contact user profile get|dev mcp tool create|chat thread promote|api)$",
+      "exit_code": 1,
+      "scope": "4 selected records; 3 passed, api fixture failed; omitted records keep overall nonzero",
+      "log": "all-commands-explicit-discovery.log",
+      "log_sha256": "73fec720ec3b65eac137541f6e46b7dfc306bb9d097c4a7baaf842222c9c9469"
+    }
+  ]
+}

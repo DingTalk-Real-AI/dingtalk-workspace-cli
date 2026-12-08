@@ -211,3 +211,7 @@ HTTP200按字节还原stdout/stderr和业务exit_code；截断增加stderr提示
 均exit0、stdout3202字节；代理auth status为HTTP403/exit3，本地auth status为exit0；
 缺失socket为exit5，服务SIGTERM退出0。演示耗时与完整stdout/stderr、最终SHA补跑结果
 以DWSH-7408本次触发线程附件为准；不把单次演示耗时作为生产SLA。
+
+## 后续全指令审计（DWSH-7408，未收口）
+
+后续扩大到全部公开叶子与 Schema 兼容入口的审计发现，本报告原有有限验收套件通过不能外推为全部命令均兼容。完整 1,735 条执行记录中当前仅 1,367 条通过、368 条未通过，并发现宿主 PAT 策略写入与 Webhook 凭证协议的待决策安全边界。详见 [全指令审计报告](server-mode-all-commands-report.md) 和完整矩阵。当前仍为 NO-GO；不得以历史 Phase/Client 套件绿灯代替全指令验收。
