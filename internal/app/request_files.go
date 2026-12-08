@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
@@ -25,6 +26,13 @@ func prepareRequestFiles(cmd *cobra.Command) error {
 		}
 		if path == "" || path == "-" {
 			return
+		}
+		// --image is a reviewed URL-or-local-file input. A remote URL is not a
+		// host pathname; the owning command retains its network URL validation.
+		if prefix == "" && flag.Name == "image" {
+			if parsed, err := url.Parse(path); err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != "" {
+				return
+			}
 		}
 		// Raw API multipart accepts field=path.
 		if flag.Name == "file" {

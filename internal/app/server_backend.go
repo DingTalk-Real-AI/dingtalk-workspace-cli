@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
@@ -43,6 +44,7 @@ func admissionTree(cmd *cobra.Command) *admissionNode {
 }
 func (n *admissionNode) resolve(args []string) (*admissionNode, bool, bool) {
 	yes, dry := false, false
+	pathDone := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -51,19 +53,29 @@ func (n *admissionNode) resolve(args []string) (*admissionNode, bool, bool) {
 		if strings.HasPrefix(arg, "-") {
 			name, value, hasValue := strings.Cut(arg, "=")
 			if name == "--yes" || name == "-y" || name == "--user-say-yes" {
-				yes = !hasValue || value == "true"
+				yes = !hasValue
+				if hasValue {
+					yes, _ = strconv.ParseBool(value)
+				}
 			}
 			if name == "--dry-run" {
-				dry = !hasValue || value == "true"
+				dry = !hasValue
+				if hasValue {
+					dry, _ = strconv.ParseBool(value)
+				}
 			}
 			if takes, ok := n.flags[name]; ok && takes && !hasValue {
 				i++
 			}
 			continue
 		}
+		if pathDone {
+			continue
+		}
 		child, ok := n.children[arg]
 		if !ok {
-			break
+			pathDone = true
+			continue
 		}
 		n = child
 	}

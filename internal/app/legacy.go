@@ -78,7 +78,11 @@ func mountLegacyPublicCommands(runner executor.Runner, loadUserShortcuts bool, r
 	}
 	merged := mergeTopLevelCommands(commands)
 	annotatePreferredShortcutOwners(merged)
-	annotateChatRecentConversationsCompatibility(merged)
+	// Only the complete tree mounts both shortcut compatibility endpoints.
+	// A routed raw-helper tree deliberately contains neither endpoint.
+	if route == "" {
+		annotateChatRecentConversationsCompatibility(merged)
+	}
 	return merged
 }
 

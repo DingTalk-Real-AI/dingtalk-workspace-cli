@@ -239,7 +239,8 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	if req.Caller != nil {
 		ctx = context.WithValue(ctx, requestCallerKey{}, req.Caller)
 	}
-	ctx, _ = output.WithResultStore(ctx)
+	var resultStore *output.ResultStore
+	ctx, resultStore = output.WithResultStore(ctx)
 	ctx = context.WithValue(ctx, requestRouteKey{}, r.requestRoute(ec.Argv))
 	root := newRootCommandWithMode(ctx, r.engine, false, true, false)
 	for _, command := range root.Commands() {
@@ -273,6 +274,15 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 			return
 		}
 	}
+	// Cobra's legacy Printf uses the configured Out writer for deprecation
+	// notices. CLI leaves Out unset until execution and prints that notice on
+	// stderr; explicitly reproduce it before executing this request-owned tree.
+	if target != nil && target.Deprecated != "" {
+		deprecatedTarget, notice := target, target.Deprecated
+		fmt.Fprintf(stderr, "Command %q is deprecated, %s\n", target.Name(), notice)
+		deprecatedTarget.Deprecated = ""
+		defer func() { deprecatedTarget.Deprecated = notice }()
+	}
 	executed, err := root.ExecuteC()
 	target = executed
 	if executed == nil {
@@ -285,6 +295,33 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		var typed *apperrors.Error
 		if errors.As(err, &typed) && typed.Reason == "FORBIDDEN_IN_SERVER_MODE" {
 			response.ErrorType = "forbidden"
+		}
+		// Match the CLI boundary: preserve an already emitted result and use
+		// the unified failure envelope for commands enrolled in that rollout.
+		if code, attempted, _, _ := output.StoredEmissionState(resultStore); attempted {
+			var publicationErr *outputPublicationError
+			if errors.As(err, &publicationErr) {
+				if failureCode, handled, emitErr := emitOutputPublicationFailure(executed, publicationErr); handled && emitErr == nil {
+					response.ExitCode = failureCode
+					response.ErrorType = requestErrorType(failureCode)
+					return
+				}
+				response.ExitCode = apperrors.ExitCode(publicationErr)
+				response.ErrorType = requestErrorType(response.ExitCode)
+				return
+			}
+			fmt.Fprintf(stderr, "Warning: command hook failed after result emission: %v\n", err)
+			response.ExitCode = code
+			response.ErrorType = requestErrorType(code)
+			return
+		}
+		var raw apperrors.RawStderrError
+		if output.UsesUnifiedResult(executed) && !errors.As(err, &raw) {
+			if code, emitErr := emitFailureWithVersionNotice(executed, err, nil); emitErr == nil {
+				response.ExitCode = code
+				response.ErrorType = requestErrorType(code)
+				return
+			}
 		}
 		_ = printExecutionError(executed, stdout, stderr, err, nil)
 		return
