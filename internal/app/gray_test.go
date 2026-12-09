@@ -22,9 +22,9 @@ import (
 )
 
 func TestCrossPlatformCoverageGrayExplicitDispatch(t *testing.T) {
-	t.Cleanup(CloseFileLogger)
 	config := t.TempDir()
 	t.Setenv("DWS_CONFIG_DIR", config)
+	t.Cleanup(CloseFileLogger)
 	t.Setenv("DWS_ALLOW_HTTP_ENDPOINTS", "1")
 	var calls atomic.Int32
 	var revoked atomic.Bool

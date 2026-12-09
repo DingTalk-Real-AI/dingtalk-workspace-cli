@@ -31,6 +31,7 @@ func TestCrossPlatformCoverageContextCommandNames(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv("DWS_CONFIG_DIR", filepath.Join(dir, "config"))
+	t.Cleanup(CloseFileLogger)
 	t.Setenv("DWS_SCHEMA_CACHE_DIR", filepath.Join(dir, "schema"))
 	t.Setenv("DO_NOT_TRACK", "1")
 	for name, content := range map[string]string{

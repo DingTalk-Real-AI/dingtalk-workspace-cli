@@ -733,7 +733,6 @@ func TestCrossPlatformCoverageGraySyncAfterLoginAndLogout(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageCachedGrayCommandsDispatch(t *testing.T) {
-	t.Cleanup(CloseFileLogger)
 	t.Setenv("DWS_ALLOW_HTTP_ENDPOINTS", "1")
 	t.Setenv("DWS_TRUSTED_DOMAINS", "127.0.0.1")
 	for _, tc := range []struct {
@@ -758,6 +757,7 @@ func TestCrossPlatformCoverageCachedGrayCommandsDispatch(t *testing.T) {
 			t.Cleanup(server.Close)
 			t.Cleanup(auth.PushMCPBaseURLOverride(server.URL))
 			_, cache := grayTestProfile(t)
+			t.Cleanup(CloseFileLogger)
 			if tc.expired {
 				writeTestGraySnapshot(t, cache, cli.GrayGrants{Products: []string{product}}, time.Now().Add(-time.Second))
 			}

@@ -22,6 +22,7 @@ import (
 
 func executeContextInit(t *testing.T, args ...string) (map[string]any, error) {
 	t.Helper()
+	defer CloseFileLogger()
 	root := newECTrialTestRoot()
 	var out bytes.Buffer
 	root.SetOut(&out)
@@ -259,6 +260,7 @@ func TestCrossPlatformCoverageECEntryAndFirstUseGuidance(t *testing.T) {
 
 func TestCrossPlatformCoverageECProductAndGroupSchemaNavigation(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Cleanup(CloseFileLogger)
 	for path, level := range map[string]string{
 		"ec":                     "product",
 		"ec acl":                 "group",

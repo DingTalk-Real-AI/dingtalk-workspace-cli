@@ -123,9 +123,9 @@ func TestCrossPlatformCoverageEventListenYidaProcessOutput(t *testing.T) {
 		fmt.Fprint(w, `{"success":false,"errorCode":"TEMPORARY","errorMsg":"fixture create rejected"}`)
 	}))
 	t.Cleanup(server.Close)
-	run := func(t *testing.T, wantCode int, args ...string) (string, string) {
+	run := func(t *testing.T, wantCode int, timeout time.Duration, args ...string) (string, string) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, os.Args[0], args...)
 		// An instrumented child needs its own coverage directory to keep stderr JSON clean.
@@ -135,7 +135,7 @@ func TestCrossPlatformCoverageEventListenYidaProcessOutput(t *testing.T) {
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()
 		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode {
-			t.Fatalf("%v: exit=%v, want %d; stdout=%q stderr=%q", args, err, wantCode, &stdout, &stderr)
+			t.Fatalf("%v: exit=%v, want %d, context=%v; stdout=%q stderr=%q", args, err, wantCode, ctx.Err(), &stdout, &stderr)
 		}
 		return stdout.String(), stderr.String()
 	}
@@ -145,7 +145,8 @@ func TestCrossPlatformCoverageEventListenYidaProcessOutput(t *testing.T) {
 		if compact {
 			args = append(args, "--compact")
 		}
-		stdout, _ := run(t, 0, args...)
+		// Each subprocess builds a cold catalog, which is substantially slower under -race.
+		stdout, _ := run(t, 0, 90*time.Second, args...)
 		var leaf map[string]any
 		if err := json.Unmarshal([]byte(stdout), &leaf); err != nil {
 			t.Fatalf("schema compact=%v: %v", compact, err)
@@ -162,15 +163,16 @@ func TestCrossPlatformCoverageEventListenYidaProcessOutput(t *testing.T) {
 	}
 
 	listen := []string{"--token", "fixture-token", "--client-id", "fixture-client", "event", "+listen-yida", "--personal-event-base-url", server.URL}
-	stdout, stderr := run(t, 0, slices.Concat(listen, []string{"--dry-run"})...)
+	const listenerTimeout = 20 * time.Second
+	stdout, stderr := run(t, 0, listenerTimeout, slices.Concat(listen, []string{"--dry-run"})...)
 	if stdout != "" || strings.Contains(stderr, "[event] ready") || strings.Count(stderr, "subscription[") != len(yidaEventKeysForTest()) {
 		t.Fatalf("dry-run stdout=%q stderr=%q", stdout, stderr)
 	}
-	stdout, stderr = run(t, apperrors.ExitCodeValidation, slices.Concat(listen, []string{"--subscribe-id", "fixture-sub"})...)
+	stdout, stderr = run(t, apperrors.ExitCodeValidation, listenerTimeout, slices.Concat(listen, []string{"--subscribe-id", "fixture-sub"})...)
 	if stdout != "" || !strings.Contains(stderr, "unknown flag: --subscribe-id") || requests.Load() != 0 {
 		t.Fatalf("validation stdout=%q stderr=%q; requests=%d, want zero", stdout, stderr, requests.Load())
 	}
-	stdout, stderr = run(t, apperrors.ExitCodeAPI, slices.Concat(listen, []string{"--format", "json", "--duration", "2s"})...)
+	stdout, stderr = run(t, apperrors.ExitCodeAPI, listenerTimeout, slices.Concat(listen, []string{"--format", "json", "--duration", "2s"})...)
 	var diagnostic map[string]any
 	err := json.Unmarshal([]byte(stderr), &diagnostic)
 	fields := schemaContractMap(diagnostic)["error"]
