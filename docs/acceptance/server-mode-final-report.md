@@ -178,7 +178,7 @@ DWS_SERVER_URL=http://127.0.0.1:8080 DWS_TOKEN=... ./dws todo task get --task-id
 ```
 
 支持HTTP、HTTPS（正常系统TLS证书校验）和绝对路径UDS。代理在CLI入口、worker分流之后、
-本地身份/遥测与CLI构树之前执行；不读取Keychain、profile、runtime token缓存。
+本地身份采集和CLI构树之前执行；不读取Keychain、profile、runtime token缓存。同步上游后，进程入口会先启动一次尽力而为的遥测清理；这是进程级维护动作，不是代理请求身份解析。
 CLI `--token`/`--access-token`、`--client-id`/`--client-secret`（含等号和camelCase兼容拼写）
 从argv移除并进入Header。凭证优先级：显式CLI Token；显式CLI App覆盖环境Token；否则
 `DWS_TOKEN`、`DWS_ACCESS_TOKEN`，或`DWS_CLIENT_ID`+`DWS_CLIENT_SECRET`。不同时发送Token与App secret。
@@ -221,3 +221,49 @@ Webhook 两入口按用户决定禁用；PAT 浏览器策略仅读写请求沙�
 指定完整 race（app 1916.254s）及扩展包、18 个 Python 回归全部通过；双预设 **44/44 PASS**、CLI Client、6 项策略、3 平台编译全部 exit0。完整逐命令合法 argv / Mock 参数 / 双端命中、退出码、stdout/stderr 与修复记录见 [全量收口报告](server-mode-all-commands-report.md)、[1,735 条索引](server-mode-all-commands-matrix.json)、[原始 JSON 无损归档](server-mode-all-commands-transcripts.json.gz)、[精确命令回执](server-mode-all-commands-receipts.json)。原始 JSON 602,671,823 B，gzip 12,865,125 B，解压 SHA 一致。
 
 本节为本次扩大范围后的真实回归，不把 Phase0–4 的历史性能/Soak 数值改称最新重跑；历史数据和 Stage3 人工真实环境清单保留。PR仍为Draft，Stage3、人工审查和合入/发布准入仍待维护者，本地验收不撤销原 NO-GO 发布结论。最终交付SHA绑定本资料提交与任务线程回执。
+
+## DWSH-7831：同步 main 与验证 SOP
+
+合并代码基线为 `3a6eb5ba4cdca5c7dae1204b7e286680f19a7eec`，其父提交分别为原 Server head `65f4e01a21cd17baaab729ddd3550204f0ccc363` 和上游 main `94fe317f83faa57b74401513a6494c9b70e248f1`。合入保留上游功能和请求级调用器、审计、上下文和文件隔离。`chat crypto` 涉及宿主密钥库，Server 对该入口返回 403，其他路径也不得通过 Server 打开该本地密钥库。批量审批的 `@file` 在 Server 中使用请求文件系统；CLI 原有文件处理保持不变。隔离清单只增加经核查的 CLI 文件读取、进程启动代码和 Server 已拦截的本地密钥库清理项。
+
+### 本地验证流程
+
+1. 锁定源代码完整 SHA 与目标 main；执行 `make build`。
+2. 执行 `env -u CODEX_HOME DWS_PACKAGE_VERSION=0.0.0-test go test -race -timeout=60m ./cmd ./internal/execctx/... ./internal/server/... ./internal/app/... ./internal/pipeline/... ./internal/pat/... ./test/servermode/...`。
+3. 运行 `./scripts/acceptance/verify-server-mode.sh`、`./scripts/acceptance/verify-server-client.py ./dws`、`go test -v ./internal/server/perfprobe -run TestQuickSoak`。
+4. 按 [全量命令报告](server-mode-all-commands-report.md) 的复现流程生成最新命令树与 Schema，在 Darwin loopback-only 沙箱及本地 Mock 中逐条执行双模式比较；核对总数、失败数、未执行数、业务命中和新增命令。不得在生产网络或使用真实凭证执行。
+5. 运行 `scripts/policy/check-server-isolation.sh`、`check-manual-cobra-parsing.sh`、`check-typed-validation-errors.sh`、`check-generated-drift.sh`、`check-cobra-patch.sh`、`check-schema-catalog.sh`；分别记录退出码和 Schema 数量。对 `linux/amd64`、`darwin/arm64`、`windows/amd64` 分别设置 `GOOS`、`GOARCH`、`CGO_ENABLED=0` 执行 `go build ./...`。
+6. 保存各命令原始输出、退出码、耗时、工具链、完整 SHA 与工作树状态；失败或未执行项必须显式标记，修复后复测受影响范围。
+
+### PR 合入及 Stage 3 灰度 SOP
+
+1. 推送经核验的分支，回读 PR 的 head、base、Draft、冲突状态和检查；若 base 更新或出现冲突，重新核对并验证。保持 Draft，交由人工 Review。
+2. 维护者审核隔离变更、失败项和回退方案，并按仓库合入策略确认批准与必要检查；仅经明确授权后由维护者合并，不以本地通过代替审批。
+3. 灰度前由发布负责人确认目标环境、隔离策略、凭证、观察指标与回滚责任，按已批准的 Stage 3 方案从小范围开始；真实业务操作需另行授权。
+4. 监控错误率、超时、资源、跨租户隔离与凭证泄露信号；异常时按预定开关或版本回退，保留日志并复核恢复。灰度结果、正式发布与回滚均需独立记录，不能由本地测试推断。
+
+### DWSH-7831 本地实测回执
+
+代码快照 `3a6eb5ba4cdca5c7dae1204b7e286680f19a7eec`；模拟契约修正提交 `0270bb79f0d68106763c3812b7327e244811be6d` 只更改验收驱动与模拟工具清单。Go 1.26.7，Darwin/arm64。耗时为墙钟秒数；以下不代表 CI 或人工审批。
+
+| 验证 | 退出码 / 耗时 | 结果 |
+|---|---|---|
+| `make build` | 0 / 5s | darwin/arm64 |
+| `env -u CODEX_HOME DWS_PACKAGE_VERSION=0.0.0-test go test -race -timeout=60m ./cmd ./internal/execctx/... ./internal/server/... ./internal/app/... ./internal/pipeline/... ./internal/pat/... ./test/servermode/...` | 0 / 1,519s | 全部指定包通过；app 1,503.710s；部分未改变包使用 Go 测试缓存 |
+| 双预设 `verify-server-mode.sh` | 0 / 18s | 44/44，脚本计时 17,334.4ms |
+| `verify-server-client.py ./dws` | 0 / 1s | 本地/代理帮助一致、403、缺失 socket、SIGTERM |
+| `go test -v ./internal/server/perfprobe -run TestQuickSoak` | 0 / 9s | 1 个测试通过 |
+| `check-server-isolation.sh` | 0 / 1s | 1,024 词法项，无新增未审项 |
+| `check-manual-cobra-parsing.sh` | 0 / 1s | 通过 |
+| `check-typed-validation-errors.sh` | 0 / 8s | 通过 |
+| `SCHEMA_CACHE_PROTO_CHECK=1 ./scripts/policy/check-generated-drift.sh` | 0 / 58s | 通过，含固定版本 protoc 生成一致性；初次默认检查 0 / 82s 但跳过该子项 |
+| `check-cobra-patch.sh` | 0 / 4s | 通过 |
+| `check-schema-catalog.sh` | 0 / 159s | 37 产品、1,628 工具 |
+| `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` | 0 / 8s | 通过 |
+| `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...` | 0 / 7s | 通过 |
+| `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` | 0 / 12s | 通过 |
+| 全命令双模式回归 | 0 / 210s | 1,745 执行、1,745 通过、0 失败；本地和 Server 各 1,987 次本地 Mock 命中 |
+
+全量分母包括业务 1,539、Server 禁用 177、本地操作 29；较历史 1,735 增加 10。首次执行 1,745 条中 10 条因上游新增能力的 Mock 声明或响应缺失失败，修复模拟契约后全量重跑，而非只跑失败子集。回归逐条结果及请求参数为合成夹具，见 [压缩记录](server-mode-dwsh-7831-transcripts.json.gz)；原始 JSON SHA-256 `9a1776ffc3fa9833da287f53086c4afd7c109860e896d88716774d211b237742`，压缩文件 SHA-256 `7cf7c9a21ebaa3b48862cb4a351c680233a45a4ccdd8e6d29d391d5bae1efc7e`。模拟网络隔离自检通过，未向真实钉钉发送写请求。
+
+[原始验证日志](server-mode-dwsh-7831-logs.tar.gz)包含构建、race、验收、各策略、三平台编译与全量回归输出；SHA-256 `3ce3498b49d1cf1f332f9e9e667d99794af0e239ba2bc8321f84a92fe993343a`。最终资料提交仅增加文档和验证产物；测试执行时的代码树与合并代码提交相同，回归驱动使用上述模拟契约提交。执行前曾因源码变化主动中止一次旧快照 race；不将中止结果算作通过。
