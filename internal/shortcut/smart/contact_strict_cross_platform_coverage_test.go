@@ -193,7 +193,7 @@ func TestCrossPlatformCoverageByMobileUsesDedicatedExactLookupBeforeDetail(t *te
 	}
 	declaration := ByMobile
 	declaration.OutputRollout = output.RolloutLegacyOnly
-	if err := declaration.Execute(shortcut.RuntimeContextForTest(command, declaration)); err != nil {
+	if err := shortcut.ExecuteDeclarationForTest(declaration, shortcut.RuntimeContextForTest(command, declaration)); err != nil {
 		t.Fatalf("by-mobile known execution: %v", err)
 	}
 	if len(caller.calls) != 2 || caller.calls[0].tool != "search_user_by_mobile" || caller.calls[0].args["mobile"] != "8613800138000" || caller.calls[1].tool != "get_user_info_by_user_ids" {
@@ -202,7 +202,7 @@ func TestCrossPlatformCoverageByMobileUsesDedicatedExactLookupBeforeDetail(t *te
 
 	caller.calls = nil
 	caller.searchZero = true
-	if err := declaration.Execute(shortcut.RuntimeContextForTest(command, declaration)); err == nil {
+	if err := shortcut.ExecuteDeclarationForTest(declaration, shortcut.RuntimeContextForTest(command, declaration)); err == nil {
 		t.Fatal("explicit zero unexpectedly became a successful detail")
 	}
 	if len(caller.calls) != 1 || caller.calls[0].tool != "search_user_by_mobile" {
@@ -212,7 +212,7 @@ func TestCrossPlatformCoverageByMobileUsesDedicatedExactLookupBeforeDetail(t *te
 	caller.searchZero = false
 	caller.calls = nil
 	caller.payloads = map[string]string{"search_user_by_mobile": `{"success":true,"result":null}`}
-	if err := declaration.Execute(shortcut.RuntimeContextForTest(command, declaration)); err == nil {
+	if err := shortcut.ExecuteDeclarationForTest(declaration, shortcut.RuntimeContextForTest(command, declaration)); err == nil {
 		t.Fatal("malformed exact-mobile result returned success")
 	}
 	if len(caller.calls) != 1 || caller.calls[0].tool != "search_user_by_mobile" {
@@ -229,7 +229,7 @@ func TestCrossPlatformCoverageByMobileUsesDedicatedExactLookupBeforeDetail(t *te
 				"search_user_by_mobile":     `{"success":true,"result":{"userId":"stable-user"}}`,
 				"get_user_info_by_user_ids": detail,
 			}
-			if err := declaration.Execute(shortcut.RuntimeContextForTest(command, declaration)); err == nil {
+			if err := shortcut.ExecuteDeclarationForTest(declaration, shortcut.RuntimeContextForTest(command, declaration)); err == nil {
 				t.Fatal("unverified mobile profile returned success")
 			}
 			if len(caller.calls) != 2 {
@@ -469,7 +469,7 @@ func TestCrossPlatformCoverageContactSmartExecutors(t *testing.T) {
 				}
 			}
 			rt := shortcut.RuntimeContextForTest(command, declaration)
-			if err := declaration.Execute(rt); err != nil {
+			if err := shortcut.ExecuteDeclarationForTest(declaration, rt); err != nil {
 				t.Fatalf("success execution: %v; calls=%#v", err, caller.calls)
 			}
 			caller.calls = nil
@@ -480,7 +480,7 @@ func TestCrossPlatformCoverageContactSmartExecutors(t *testing.T) {
 				firstTool = "search_contact_by_key_word"
 			}
 			caller.errors[firstTool] = errors.New("transport")
-			if err := declaration.Execute(rt); err == nil {
+			if err := shortcut.ExecuteDeclarationForTest(declaration, rt); err == nil {
 				t.Fatal("first transport error returned success")
 			}
 		})
@@ -504,7 +504,7 @@ func TestCrossPlatformCoverageContactSmartExecutors(t *testing.T) {
 		if err := command.Flags().Set(flag, value); err != nil {
 			t.Fatal(err)
 		}
-		if err := copy.Execute(shortcut.RuntimeContextForTest(command, copy)); err == nil {
+		if err := shortcut.ExecuteDeclarationForTest(copy, shortcut.RuntimeContextForTest(command, copy)); err == nil {
 			t.Errorf("%s second transport error returned success", copy.Command)
 		}
 	}
@@ -522,7 +522,7 @@ func TestCrossPlatformCoverageContactSmartExecutors(t *testing.T) {
 		if err := command.Flags().Set(flag, "fixture"); err != nil {
 			t.Fatal(err)
 		}
-		if err := copy.Execute(shortcut.RuntimeContextForTest(command, copy)); err == nil {
+		if err := shortcut.ExecuteDeclarationForTest(copy, shortcut.RuntimeContextForTest(command, copy)); err == nil {
 			t.Errorf("%s final transport error returned success", copy.Command)
 		}
 	}
@@ -543,7 +543,7 @@ func TestCrossPlatformCoverageContactSmartExecutors(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := declaration.Execute(shortcut.RuntimeContextForTest(command, declaration)); err == nil {
+		if err := shortcut.ExecuteDeclarationForTest(declaration, shortcut.RuntimeContextForTest(command, declaration)); err == nil {
 			t.Fatalf("%s malformed downstream response returned success", declaration.Command)
 		}
 	}

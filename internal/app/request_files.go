@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
@@ -49,6 +50,20 @@ func prepareRequestFiles(cmd *cobra.Command) error {
 			failure = err
 			return
 		}
+		// This command already uses request-root IO and exposes the original
+		// relative output spelling in its receipt. Validate without rewriting it.
+		if cmd.CommandPath() == "dws aicard chart build" {
+			return
+		}
+		if ec, ok := execctx.From(cmd.Context()); ok && ec.Mode == execctx.ModeServer {
+			if ec.PathLabels == nil {
+				ec.PathLabels = map[string]execctx.PathLabel{}
+			}
+			ec.PathLabels[flag.Name] = execctx.PathLabel{Original: path, Resolved: resolved}
+		}
+		if strings.HasSuffix(path, "/") || strings.HasSuffix(path, string(filepath.Separator)) {
+			resolved += string(filepath.Separator)
+		}
 		failure = flag.Value.Set(prefix + resolved)
 	})
 	return failure
@@ -63,7 +78,7 @@ func requestPathFlag(name string) bool {
 		return true
 	}
 	switch name {
-	case "file", "output", "out", "image", "attachment", "directory":
+	case "plan", "checkpoint", "file", "output", "out", "image", "attachment", "directory":
 		return true
 	}
 	return false

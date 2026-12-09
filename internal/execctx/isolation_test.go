@@ -68,3 +68,20 @@ func TestRootedFileOperations(t *testing.T) {
 		t.Fatal("outside changed")
 	}
 }
+
+func TestRequestRenameRejectsOutsideTarget(t *testing.T) {
+	root := t.TempDir()
+	ctx := With(context.Background(), &Context{Mode: ModeServer, FS: FSContext{Mode: FSModeJailed, AllowedRoot: root, WorkDir: root}})
+	if err := WriteFile(ctx, "source", []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rename(ctx, "source", filepath.Join(t.TempDir(), "outside")); err == nil {
+		t.Fatal("outside rename allowed")
+	}
+	if err := Rename(ctx, "source", "target"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := ReadFile(ctx, "target"); err != nil || string(b) != "fixture" {
+		t.Fatalf("%q %v", b, err)
+	}
+}

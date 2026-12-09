@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -212,4 +213,71 @@ func Stat(ctx context.Context, path string) (os.FileInfo, error) {
 	}
 	defer root.Close()
 	return root.Stat(rel)
+}
+
+// Rename publishes a request-owned directory/file without leaving the root.
+func Rename(ctx context.Context, oldPath, newPath string) error {
+	if !IsServerMode(ctx) {
+		return os.Rename(oldPath, newPath)
+	}
+	root, oldName, err := rootPath(ctx, oldPath)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	target, err := ResolvePath(ctx, newPath)
+	if err != nil {
+		return err
+	}
+	ec, _ := From(ctx)
+	base, err := filepath.EvalSymlinks(ec.FS.AllowedRoot)
+	if err != nil {
+		return err
+	}
+	newName, err := filepath.Rel(base, target)
+	if err != nil {
+		return err
+	}
+	return root.Rename(oldName, newName)
+}
+
+// Link atomically publishes a request-owned file without clobbering an existing target.
+func Link(ctx context.Context, oldPath, newPath string) error {
+	if !IsServerMode(ctx) {
+		return os.Link(oldPath, newPath)
+	}
+	root, oldName, err := rootPath(ctx, oldPath)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	target, err := ResolvePath(ctx, newPath)
+	if err != nil {
+		return err
+	}
+	ec, _ := From(ctx)
+	base, err := filepath.EvalSymlinks(ec.FS.AllowedRoot)
+	if err != nil {
+		return err
+	}
+	newName, err := filepath.Rel(base, target)
+	if err != nil {
+		return err
+	}
+	return root.Link(oldName, newName)
+}
+
+// CreateTemp creates an exclusive regular file anchored to the request root.
+func CreateTemp(ctx context.Context, dir, pattern string) (*os.File, error) {
+	if !IsServerMode(ctx) {
+		return os.CreateTemp(dir, pattern)
+	}
+	if dir == "" {
+		dir = "."
+	}
+	prefix, suffix, found := strings.Cut(pattern, "*")
+	if !found {
+		suffix = ""
+	}
+	return OpenFile(ctx, filepath.Join(dir, prefix+rand.Text()+suffix), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 }

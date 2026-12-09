@@ -196,11 +196,19 @@ func chartWriteNewContext(ctx context.Context, path string, data []byte) error {
 	}
 	if _, err = f.Write(data); err != nil {
 		_ = f.Close()
-		_ = aicardChartRemove(path)
+		if execctx.IsServerMode(ctx) {
+			_ = execctx.Remove(ctx, path)
+		} else {
+			_ = aicardChartRemove(path)
+		}
 		return err
 	}
 	if err = f.Close(); err != nil {
-		_ = aicardChartRemove(path)
+		if execctx.IsServerMode(ctx) {
+			_ = execctx.Remove(ctx, path)
+		} else {
+			_ = aicardChartRemove(path)
+		}
 		return err
 	}
 	return nil
@@ -266,12 +274,16 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 		return output.StoreResult(CommandContext(cmd), output.Success(result, output.WithDryRun()))
 	}
 	artifactPath := out + ".artifact.json"
-	if _, err := aicardChartStat(out); err == nil {
+	stat := aicardChartStat
+	if execctx.IsServerMode(CommandContext(cmd)) {
+		stat = func(path string) (os.FileInfo, error) { return execctx.Stat(CommandContext(cmd), path) }
+	}
+	if _, err := stat(out); err == nil {
 		return aicardFailure(cmd, "validation", "Output already exists: "+out, nil)
 	} else if !os.IsNotExist(err) {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
-	if _, err := aicardChartStat(artifactPath); err == nil {
+	if _, err := stat(artifactPath); err == nil {
 		return aicardFailure(cmd, "validation", "Artifact already exists: "+artifactPath, nil)
 	} else if !os.IsNotExist(err) {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
@@ -284,7 +296,11 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
 	if err := chartWriteNewContext(CommandContext(cmd), artifactPath, append(artifactBytes, '\n')); err != nil {
-		_ = aicardChartRemove(out)
+		if execctx.IsServerMode(CommandContext(cmd)) {
+			_ = execctx.Remove(CommandContext(cmd), out)
+		} else {
+			_ = aicardChartRemove(out)
+		}
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
 	result["written"], result["cardPath"], result["artifactPath"] = true, out, artifactPath

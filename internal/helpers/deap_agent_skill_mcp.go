@@ -23,6 +23,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/apiclient"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/spf13/cobra"
 )
@@ -385,8 +386,8 @@ func (e *deapAgentSkillStageError) Unwrap() error {
 
 var deapAgentSkillUploader deapAgentSkillPackageUploader = deapAgentOpenAPISkillUploader{}
 
-func deapAgentValidateSkillPackage(rawPath string) (deapAgentSkillPackage, error) {
-	pkg, err := deapAgentOpenSkillPackage(rawPath)
+func deapAgentValidateSkillPackage(rawPath string, contexts ...context.Context) (deapAgentSkillPackage, error) {
+	pkg, err := deapAgentOpenSkillPackage(rawPath, contexts...)
 	if err == nil {
 		pkg.file.Close()
 		pkg.file = nil
@@ -396,20 +397,30 @@ func deapAgentValidateSkillPackage(rawPath string) (deapAgentSkillPackage, error
 
 // The caller owns the returned file until upload completes. ZIP validation uses
 // ReadAt on this handle, so it cannot validate one inode and upload another.
-func deapAgentOpenSkillPackage(rawPath string) (deapAgentSkillPackage, error) {
+func deapAgentOpenSkillPackage(rawPath string, contexts ...context.Context) (deapAgentSkillPackage, error) {
 	if !strings.EqualFold(filepath.Ext(strings.TrimSpace(rawPath)), ".zip") {
 		return deapAgentSkillPackage{}, apperrors.NewValidation("参数 --file 必须使用 .zip 扩展名")
 	}
-	resolved, err := apperrors.SafeInputPath(strings.TrimSpace(rawPath))
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	var resolved string
+	var err error
+	if execctx.IsServerMode(ctx) {
+		resolved, err = execctx.ResolvePath(ctx, strings.TrimSpace(rawPath))
+	} else {
+		resolved, err = apperrors.SafeInputPath(strings.TrimSpace(rawPath))
+	}
 	if err != nil {
 		return deapAgentSkillPackage{}, apperrors.NewValidation(fmt.Sprintf("参数 --file 路径不安全: %v", err))
 	}
 	// Reject special files before a potentially blocking open. The handle is
 	// checked again below; path metadata is not used to validate the ZIP bytes.
-	if info, err := os.Stat(resolved); err == nil && !info.Mode().IsRegular() {
+	if info, err := execctx.Stat(ctx, resolved); err == nil && !info.Mode().IsRegular() {
 		return deapAgentSkillPackage{}, apperrors.NewValidation("参数 --file 必须是普通文件")
 	}
-	file, err := os.Open(resolved)
+	file, err := execctx.OpenFile(ctx, resolved, os.O_RDONLY, 0)
 	if err != nil {
 		return deapAgentSkillPackage{}, apperrors.NewValidation("参数 --file 文件不可读")
 	}
@@ -543,7 +554,7 @@ func newDeapAgentSkillCreateCommand() *cobra.Command {
 		Safety: contract.SafetySpec{Effect: "write", Risk: "high", Confirmation: "user_required", Idempotency: "non_idempotent"},
 		Validate: func(cmd *cobra.Command, _ []string) error {
 			rawPath, _ := cmd.Flags().GetString("file")
-			if _, err := deapAgentValidateSkillPackage(rawPath); err != nil {
+			if _, err := deapAgentValidateSkillPackage(rawPath, CommandContext(cmd)); err != nil {
 				return &deapAgentSkillStageError{Stage: "validate", Err: err}
 			}
 			return nil
@@ -566,7 +577,7 @@ func newDeapAgentSkillCreateCommand() *cobra.Command {
 func deapAgentCallSkillCreate(cmd *cobra.Command, _ string, args map[string]any) error {
 	agentUUID, _ := args["agentUuid"].(string)
 	rawPath, _ := args["file"].(string)
-	pkg, err := deapAgentOpenSkillPackage(rawPath)
+	pkg, err := deapAgentOpenSkillPackage(rawPath, CommandContext(cmd))
 	if err != nil {
 		return &deapAgentSkillStageError{Stage: "validate", Err: err}
 	}
@@ -633,7 +644,7 @@ func newDeapAgentSkillUpdateCommand() *cobra.Command {
 				return apperrors.NewValidation("--file 与 --enabled 互斥：替换 Skill 包请单独使用 --file，切换启停请单独使用 --enabled，不能同时提供")
 			}
 			if hasFile {
-				if _, err := deapAgentValidateSkillPackage(rawPath); err != nil {
+				if _, err := deapAgentValidateSkillPackage(rawPath, CommandContext(cmd)); err != nil {
 					return &deapAgentSkillStageError{Operation: "update", Stage: "validate", Err: err}
 				}
 			}
@@ -661,7 +672,7 @@ func deapAgentCallSkillUpdate(cmd *cobra.Command, tool string, args map[string]a
 	if strings.TrimSpace(rawPath) == "" {
 		return deapAgentWithPermissionGuidance(CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args))
 	}
-	pkg, err := deapAgentOpenSkillPackage(rawPath)
+	pkg, err := deapAgentOpenSkillPackage(rawPath, CommandContext(cmd))
 	if err != nil {
 		return &deapAgentSkillStageError{Operation: "update", Stage: "validate", Err: err}
 	}
@@ -862,7 +873,7 @@ func newDeapAgentMCPDeleteCommand() *cobra.Command {
 
 func deapAgentCallMCPCreateFromFile(cmd *cobra.Command, tool string, args map[string]any) error {
 	rawPath, _ := args["configFile"].(string)
-	config, err := deapAgentReadJSONObjectFile(rawPath, "config-file")
+	config, err := deapAgentReadJSONObjectFile(rawPath, "config-file", CommandContext(cmd))
 	if err != nil {
 		return err
 	}
@@ -911,7 +922,7 @@ func deapAgentCallMCPUpdate(cmd *cobra.Command, tool string, args map[string]any
 	if strings.TrimSpace(rawPath) == "" {
 		return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 	}
-	config, err := deapAgentReadJSONObjectFile(rawPath, "config-file")
+	config, err := deapAgentReadJSONObjectFile(rawPath, "config-file", CommandContext(cmd))
 	if err != nil {
 		return err
 	}
@@ -963,8 +974,8 @@ func deapAgentCheckMCP(ctx context.Context, agentUUID string, config map[string]
 	return nil
 }
 
-func deapAgentReadJSONObjectFile(rawPath, flagName string) (map[string]any, error) {
-	value, err := deapAgentReadJSONFile(rawPath, flagName)
+func deapAgentReadJSONObjectFile(rawPath, flagName string, contexts ...context.Context) (map[string]any, error) {
+	value, err := deapAgentReadJSONFile(rawPath, flagName, contexts...)
 	if err != nil {
 		return nil, err
 	}
@@ -975,12 +986,22 @@ func deapAgentReadJSONObjectFile(rawPath, flagName string) (map[string]any, erro
 	return object, nil
 }
 
-func deapAgentReadJSONFile(rawPath, flagName string) (any, error) {
-	path, err := apperrors.SafeInputPath(strings.TrimSpace(rawPath))
+func deapAgentReadJSONFile(rawPath, flagName string, contexts ...context.Context) (any, error) {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	var path string
+	var err error
+	if execctx.IsServerMode(ctx) {
+		path, err = execctx.ResolvePath(ctx, strings.TrimSpace(rawPath))
+	} else {
+		path, err = apperrors.SafeInputPath(strings.TrimSpace(rawPath))
+	}
 	if err != nil {
 		return nil, apperrors.NewValidation(fmt.Sprintf("参数 --%s 路径不安全: %v", flagName, err))
 	}
-	info, err := os.Stat(path)
+	info, err := execctx.Stat(ctx, path)
 	if err != nil {
 		return nil, apperrors.NewValidation(fmt.Sprintf("参数 --%s 文件不可读", flagName))
 	}
@@ -990,7 +1011,12 @@ func deapAgentReadJSONFile(rawPath, flagName string) (any, error) {
 	if info.Size() > deapAgentConfigFileMaxSize {
 		return nil, apperrors.NewValidation(fmt.Sprintf("参数 --%s 文件不能超过 1 MiB", flagName))
 	}
-	data, err := deapAgentReadFile(path)
+	var data []byte
+	if execctx.IsServerMode(ctx) {
+		data, err = execctx.ReadFile(ctx, path)
+	} else {
+		data, err = deapAgentReadFile(path)
+	}
 	if err != nil {
 		return nil, apperrors.NewValidation(fmt.Sprintf("参数 --%s 文件不可读", flagName))
 	}

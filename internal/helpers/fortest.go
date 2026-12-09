@@ -39,3 +39,14 @@ func SwapHTTPPutFileForTest(t *testing.T, fn func(context.Context, string, map[s
 	t.Helper()
 	testseam.Swap(t, &httpPutFile, fn)
 }
+
+// RestoreCallerForTest removes an observer's caller overlay without discarding
+// execution metadata/context values installed by the command itself.
+func RestoreCallerForTest(ctx, previous context.Context) context.Context {
+	if previous != nil {
+		if c, ok := previous.Value(callerKey{}).(edition.ToolCaller); ok {
+			return context.WithValue(ctx, callerKey{}, c)
+		}
+	}
+	return context.WithValue(ctx, callerKey{}, struct{}{})
+}

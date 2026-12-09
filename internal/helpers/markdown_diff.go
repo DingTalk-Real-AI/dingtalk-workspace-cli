@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
 	"os"
@@ -112,7 +113,7 @@ func defaultDiffDownloadLimited(ctx context.Context, url string, headers map[str
 	}
 
 	client := &http.Client{Timeout: diffDownloadTimeout}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return nil, err
 	}

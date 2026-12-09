@@ -61,7 +61,7 @@ func executeAttendanceResponse(t *testing.T, declaration shortcut.Shortcut, valu
 	t.Helper()
 	caller := &attendanceCoverageCaller{text: response}
 	helpers.InitDepsForTest(t, caller)
-	err := declaration.Execute(attendanceRuntimeForTest(t, declaration, values))
+	err := shortcut.ExecuteDeclarationForTest(declaration, attendanceRuntimeForTest(t, declaration, values))
 	return caller, err
 }
 
@@ -69,7 +69,7 @@ func executeAttendanceTransportError(t *testing.T, declaration shortcut.Shortcut
 	t.Helper()
 	caller := &attendanceCoverageCaller{err: errors.New("transport unavailable")}
 	helpers.InitDepsForTest(t, caller)
-	return declaration.Execute(attendanceRuntimeForTest(t, declaration, values))
+	return shortcut.ExecuteDeclarationForTest(declaration, attendanceRuntimeForTest(t, declaration, values))
 }
 
 func TestCrossPlatformCoverageAttendanceRequestBindingMatrices(t *testing.T) {

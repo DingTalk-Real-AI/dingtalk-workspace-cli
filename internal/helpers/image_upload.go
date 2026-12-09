@@ -314,7 +314,7 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 			"preview_kind": "plan",
 			"operation":    spec.Identity.Name,
 			"source":       spec.Identity.ProductID,
-			"file":         filePath,
+			"file":         execctx.DisplayPath(CommandContext(cmd), "file", filePath),
 			"image_type":   image.imageType,
 			"size":         image.size,
 			"compressed":   image.compressed,
@@ -340,7 +340,7 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 	result["imageType"] = image.imageType
 	result["size"] = image.size
 	result["compressed"] = image.compressed
-	result["file"] = filePath
+	result["file"] = execctx.DisplayPath(CommandContext(cmd), "file", filePath)
 	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 

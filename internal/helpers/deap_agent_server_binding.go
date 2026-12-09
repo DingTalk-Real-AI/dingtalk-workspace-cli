@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -351,8 +352,14 @@ func consumeEmployeeServerOperation(profile string) error {
 
 // 仅本地提交与服务端回执完全一致时，允许恢复启动。没有回执的 #9 旧连接
 // 仍可执行既有 stop/restart；登记由 connect 处理。
-func checkEmployeeServerOperation(b digitalEmployeeBinding) error {
-	raw, err := os.ReadFile(employeeServerOperationPath(b.DWSProfile))
+func checkEmployeeServerOperation(b digitalEmployeeBinding, contexts ...context.Context) error {
+	var raw []byte
+	var err error
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		raw, err = execctx.ReadFile(contexts[0], employeeMetadataPath(b.DWSProfile, "server-binding-operation.json"))
+	} else {
+		raw, err = os.ReadFile(employeeServerOperationPath(b.DWSProfile))
+	}
 	if os.IsNotExist(err) {
 		return nil
 	}

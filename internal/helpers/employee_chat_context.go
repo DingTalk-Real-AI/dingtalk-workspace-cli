@@ -9,7 +9,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -39,11 +38,11 @@ func ValidateEmployeeChatContext(cmd *cobra.Command, operation, conversation, re
 	if !bodyStdin || !waitDelivery || !validMachineString(key) {
 		return fmt.Errorf("employee chat requires --body-stdin, --wait-delivery and an idempotency key")
 	}
-	profile := strings.TrimSpace(auth.RuntimeProfile())
+	profile := employeeCommandProfile(cmd)
 	if profile == "" {
 		return fmt.Errorf("employee chat requires an explicit digital employee --profile")
 	}
-	b, err := deapChannelLoadBinding(deapConnectConfigDir(), profile)
+	b, err := employeeCommandBinding(cmd)
 	if err != nil || b.DWSProfile != profile || b.AgentUUID != in.AgentUUID || bindingChannel(b) != in.Channel || b.BindingRevision != in.BindingRevision || employeeBindingState(b) != "bound" || employeeDesiredState(b) != "running" {
 		return fmt.Errorf("employee chat binding is no longer authorized")
 	}

@@ -10109,6 +10109,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	// but must not share flag pointers: field create ParamDecl annotates --fields as
 	// required+array, and sharing would leak that into form_questions_create and break
 	// merge-base schema-compatibility (fields was optional / no interface_type there).
+	declareAitableCreateWaitFlags(formQuestionsCreateCmd)
 	formQuestionsCreateCmd.Flags().String("base-id", "", "Base ID（通过 base list 获取）(必填)")
 	formQuestionsCreateCmd.Flags().String("table-id", "", "Table ID（通过 base get 获取）(必填)")
 	formQuestionsCreateCmd.Flags().String("fields", "", "待新增字段列表 JSON 数组，至少包含 1 个字段，单次最多 15 个。系统会按数组顺序依次创建，返回结果顺序与入参保持一致，并逐项标明成功/失败状态。若是单个字段可直接使用 --name/--type/--config")

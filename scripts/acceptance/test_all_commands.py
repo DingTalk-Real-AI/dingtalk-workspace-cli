@@ -29,8 +29,8 @@ class MatrixAccountingTest(unittest.TestCase):
 
     def test_pending_secrets_are_never_reclassified_as_pass(self):
         case = runner.make_case({'Path': 'chat message send-by-webhook'}, None)
-        self.assertEqual(case['pending_decision'], 'webhook_operand_boundary')
-        self.assertEqual(case['category'], 'business')
+        self.assertIsNone(case['pending_decision'])
+        self.assertEqual(case['category'], 'server-forbidden')
 
     def test_retirement_is_retained_not_removed(self):
         case = runner.make_case({'Path': 'chat thread promote'}, None)

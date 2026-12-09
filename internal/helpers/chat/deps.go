@@ -29,6 +29,7 @@ import (
 type LeafContract = corecmd.ContractDecl
 
 type LeafSpec struct {
+	Validate func(*cobra.Command, []string) error
 	Safety   contract.SafetySpec
 	Contract LeafContract
 }

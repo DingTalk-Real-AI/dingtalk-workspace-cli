@@ -73,6 +73,16 @@ func newToolbarRemoveCustomCommand() *cobra.Command {
 	cmd.DisableAutoGenTag = true
 
 	DeclareLeafMetadata(cmd, LeafSpec{
+		Validate: func(c *cobra.Command, _ []string) error {
+			if _, err := toolbarConversationID(c); err != nil {
+				return err
+			}
+			id, _ := c.Flags().GetInt64("shortcut-id")
+			if id <= 0 {
+				return apperrors.NewValidation("--shortcut-id must be positive")
+			}
+			return nil
+		},
 		Safety: contract.SafetySpec{
 			Effect: "destructive", Risk: "high",
 			Confirmation: "user_required", Idempotency: "idempotent",

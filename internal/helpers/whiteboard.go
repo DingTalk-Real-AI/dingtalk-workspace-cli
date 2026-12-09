@@ -163,7 +163,7 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 				return err
 			}
 
-			input, nodesJSON, err := loadWhiteboardUpdateFile(mustGetFlag(cmd, "source"))
+			input, nodesJSON, err := loadWhiteboardUpdateFile(mustGetFlag(cmd, "source"), CommandContext(cmd))
 			if err != nil {
 				return err
 			}
@@ -274,8 +274,12 @@ func rejectWhiteboardOutputFilters(cmd *cobra.Command) error {
 	return nil
 }
 
-func loadWhiteboardUpdateFile(path string) (*whiteboardUpdateFile, string, error) {
-	input, nodesJSON, err := loadWhiteboardSourceFile(path)
+func loadWhiteboardUpdateFile(path string, contexts ...context.Context) (*whiteboardUpdateFile, string, error) {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	input, nodesJSON, err := loadWhiteboardSourceFileContext(ctx, path)
 	if err != nil {
 		return nil, "", err
 	}

@@ -47,13 +47,22 @@ type AuthContext struct {
 	AccessToken, ClientID, ClientSecret, CorpID, UserID, LoginRegion string
 	AllowLocalFallback                                               bool
 }
-type TraceContext struct{ RequestID, AgentName, AgentHost, AgentProduct, TraceID, SessionID, MessageID string }
+type TraceContext struct{ RequestID, AgentName, AgentHost, AgentProduct, AgentCode, TraceID, SessionID, MessageID string }
 type EnvLookup func(string) (string, bool)
 type FSContext struct {
 	Mode                 FSMode
 	WorkDir, AllowedRoot string
 }
+
+// PathLabel preserves the user's presentation independently of rooted IO.
+type PathLabel struct{ Original, Resolved string }
+
+// RoutingContext snapshots trusted process routing at server startup.
+type RoutingContext struct{ BaseURL, Override, AITableURL, AITableHelperURL string }
+
 type Context struct {
+	Routing            RoutingContext
+	PathLabels         map[string]PathLabel
 	HTTPTransport      *http.Transport
 	HTTPTrustedDomains []string
 	AllowHTTPEndpoints bool
@@ -82,6 +91,12 @@ func With(parent context.Context, value *Context) context.Context {
 	}
 	copy := *value
 	copy.Argv = append([]string(nil), value.Argv...)
+	if value.PathLabels != nil {
+		copy.PathLabels = make(map[string]PathLabel, len(value.PathLabels))
+		for k, v := range value.PathLabels {
+			copy.PathLabels[k] = v
+		}
+	}
 	copy.HTTPTrustedDomains = append([]string(nil), value.HTTPTrustedDomains...)
 	if copy.Mode == ModeServer {
 		copy.Auth.AllowLocalFallback = false
@@ -233,4 +248,24 @@ func Redact(ctx context.Context, text string) string {
 		}
 	}
 	return text
+}
+
+// DisplayPath affects receipts only. IO must always use ResolvePath/OpenFile.
+func DisplayPath(ctx context.Context, flag, path string) string {
+	ec, ok := From(ctx)
+	if !ok || ec.Mode != ModeServer {
+		return path
+	}
+	label, ok := ec.PathLabels[flag]
+	if !ok {
+		return path
+	}
+	if filepath.Clean(path) == filepath.Clean(label.Resolved) {
+		return label.Original
+	}
+	rel, err := filepath.Rel(label.Resolved, path)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		return filepath.Join(label.Original, rel)
+	}
+	return path
 }

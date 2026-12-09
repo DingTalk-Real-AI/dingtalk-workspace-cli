@@ -1,9 +1,10 @@
 package helpers
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"path/filepath"
 	"strings"
 
@@ -185,7 +186,7 @@ func runSheetExportCsv(cmd *cobra.Command, _ []string) error {
 		Out(cmd).PrintRaw(csvContent)
 		return nil
 	}
-	if fi, statErr := os.Stat(outputPath); statErr == nil && fi.IsDir() {
+	if fi, statErr := execctx.Stat(CommandContext(cmd), outputPath); statErr == nil && fi.IsDir() {
 		outputPath = filepath.Join(outputPath, "sheet-export.csv")
 	}
 	// 必须原子替换：os.WriteFile 会先把已存在的 CSV 截断，写入中途失败（磁盘满、
@@ -193,17 +194,23 @@ func runSheetExportCsv(cmd *cobra.Command, _ []string) error {
 	// 失败时原文件保持不变。
 	// AtomicWrite 会 MkdirAll 父目录，先探一次，保持与 sheet export 一致的「父目录
 	// 不存在即报错」语义，避免把拼错的路径悄悄建成目录。
-	if _, statErr := os.Stat(filepath.Dir(outputPath)); statErr != nil {
+	if _, statErr := execctx.Stat(CommandContext(cmd), filepath.Dir(outputPath)); statErr != nil {
 		return fmt.Errorf("写入 CSV 文件失败: %w", statErr)
 	}
-	if err := AtomicWrite(outputPath, []byte(csvContent), 0o644); err != nil {
+	var writeErr error
+	if execctx.IsServerMode(CommandContext(cmd)) {
+		_, writeErr = execctx.WriteStreamAtomic(CommandContext(cmd), outputPath, bytes.NewBufferString(csvContent))
+	} else {
+		writeErr = AtomicWrite(outputPath, []byte(csvContent), 0o644)
+	}
+	if err := writeErr; err != nil {
 		return fmt.Errorf("写入 CSV 文件失败: %w", err)
 	}
 	if hasMore {
-		Out(cmd).PrintInfo(fmt.Sprintf("导出完成（数据已截断，不是完整表格）: %s", outputPath))
+		Out(cmd).PrintInfo(fmt.Sprintf("导出完成（数据已截断，不是完整表格）: %s", execctx.DisplayPath(CommandContext(cmd), "output", outputPath)))
 		return nil
 	}
-	Out(cmd).PrintInfo(fmt.Sprintf("导出完成: %s", outputPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("导出完成: %s", execctx.DisplayPath(CommandContext(cmd), "output", outputPath)))
 	return nil
 }
 

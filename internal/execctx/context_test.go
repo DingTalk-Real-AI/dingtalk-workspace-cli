@@ -108,3 +108,24 @@ func TestResolvePathModesAndSymlinkEscape(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestDisplayPathKeepsUserSpelling(t *testing.T) {
+	root := t.TempDir()
+	ctx := With(context.Background(), &Context{Mode: ModeServer, PathLabels: map[string]PathLabel{
+		"file":      {Original: "./report.pdf", Resolved: filepath.Join(root, "report.pdf")},
+		"directory": {Original: ".", Resolved: root},
+	}})
+	if got := DisplayPath(ctx, "file", filepath.Join(root, "report.pdf")); got != "./report.pdf" {
+		t.Fatal(got)
+	}
+	if got := DisplayPath(ctx, "directory", filepath.Join(root, "report.pdf")); got != "report.pdf" {
+		t.Fatal(got)
+	}
+	outside := filepath.Join(t.TempDir(), "report.pdf")
+	if got := DisplayPath(ctx, "directory", outside); got != outside {
+		t.Fatal("outside presentation rewritten")
+	}
+	if got := DisplayPath(context.Background(), "file", "input"); got != "input" {
+		t.Fatal(got)
+	}
+}

@@ -8040,7 +8040,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				return Out(cmd).PrintJSONUnescaped(map[string]any{
 					"success":     true,
 					"downloadUrl": resourceURL,
-					"output":      outputPath,
+					"output":      execctx.DisplayPath(ctx, "output", outputPath),
 				})
 			}
 			Out(cmd).PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))

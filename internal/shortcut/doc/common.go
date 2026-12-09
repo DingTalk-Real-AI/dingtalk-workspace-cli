@@ -4,6 +4,7 @@
 package doc
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +15,9 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -73,6 +76,13 @@ func readShortcutContent(rt *shortcut.RuntimeContext, flag string) (string, erro
 	if !strings.HasPrefix(input, "@") {
 		return normalizeDocInputLineEndings(raw), nil
 	}
+	if execctx.IsServerMode(rt.Command().Context()) {
+		if err := localio.ValidateOutputContext(rt.Command().Context(), strings.TrimPrefix(input, "@")); err != nil {
+			return "", err
+		}
+		text, err := localio.ReadTextInputContext(rt.Command().Context(), input, rt.Command().InOrStdin(), 8<<20)
+		return normalizeDocInputLineEndings(text), err
+	}
 	path := strings.TrimSpace(strings.TrimPrefix(input, "@"))
 	if path == "" || filepath.IsAbs(path) {
 		return "", apperrors.NewValidation(fmt.Sprintf("--%s 的 @file 只接受工作目录内的相对路径；请先暂存到工作目录后传 @相对路径，或改用 --%s - 从 stdin 读取", flag, flag))
@@ -104,7 +114,14 @@ func normalizeDocInputLineEndings(content string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n")
 }
 
-func validateWorkspaceInputPath(flag, raw string) error {
+func validateWorkspaceInputPath(flag, raw string, contexts ...context.Context) error {
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		if err := localio.ValidateOutputContext(contexts[0], raw); err != nil {
+			return err
+		}
+		_, err := execctx.Stat(contexts[0], raw)
+		return err
+	}
 	path := strings.TrimSpace(raw)
 	if path == "" || filepath.IsAbs(path) {
 		return apperrors.NewValidation(fmt.Sprintf("--%s 只接受工作目录内已暂存文件的相对路径", flag))
@@ -428,4 +445,11 @@ func validateDocResourceID(raw string) error {
 		return apperrors.NewValidation("--resource-id 应为 UUID 格式（来自 +media-list 返回的 resourceId 字段），不要从 OSS/URL 链接中提取；请先执行 dws doc +media-list --node <DOC_ID> --format json 获取")
 	}
 	return nil
+}
+
+func docWorkingDir(rt *shortcut.RuntimeContext) (string, error) {
+	if execctx.IsServerMode(rt.Command().Context()) {
+		return execctx.ResolvePath(rt.Command().Context(), ".")
+	}
+	return docGetwd()
 }

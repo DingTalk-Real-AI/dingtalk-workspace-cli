@@ -54,28 +54,89 @@ def summarize(cases, source):
     return records
 
 
+def iter_cases(path, chunk_size=1 << 20):
+    """Read one complete JSON array member at a time; reject truncation."""
+    decoder = json.JSONDecoder()
+    with Path(path).open(encoding='utf-8') as stream:
+        buffer = ''; eof = False
+        def more():
+            nonlocal buffer, eof
+            part = stream.read(chunk_size)
+            buffer += part
+            if not part: eof = True
+        more()
+        buffer = buffer.lstrip()
+        while not buffer and not eof:
+            more(); buffer=buffer.lstrip()
+        if not buffer.startswith('['): raise ValueError('matrix must be an array')
+        buffer = buffer[1:]; first = True; need_value = True
+        while True:
+            buffer = buffer.lstrip()
+            while not buffer and not eof:
+                more(); buffer = buffer.lstrip()
+            if not buffer: raise ValueError('truncated matrix')
+            if buffer.startswith(']'):
+                if need_value and not first: raise ValueError('trailing comma')
+                if buffer[1:].strip(): raise ValueError('trailing data')
+                while not eof:
+                    buffer = ''; more()
+                    if buffer.strip(): raise ValueError('trailing data')
+                return
+            if not need_value:
+                if not buffer.startswith(','): raise ValueError('missing comma')
+                buffer = buffer[1:]; need_value = True; continue
+            while True:
+                try: value, end = decoder.raw_decode(buffer); break
+                except json.JSONDecodeError:
+                    if eof: raise
+                    more()
+            if not isinstance(value, dict): raise ValueError('matrix member must be an object')
+            yield value
+            buffer = buffer[end:]; first = False; need_value = False
+
+
+def file_digest(path):
+    h = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b''): h.update(chunk)
+    return h.hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('input')
-    parser.add_argument('output')
+    parser.add_argument('input'); parser.add_argument('output')
+    parser.add_argument('--source-reference')
+    parser.add_argument('--expected-count',type=int,default=1735)
     args = parser.parse_args()
-    raw = Path(args.input).read_bytes()
-    cases = json.loads(raw)
+    seen=set()
+    records = []; categories = collections.Counter(); passed = canonical = presentations = 0
+    source = args.source_reference or Path(args.input).name
+    for case in iter_cases(args.input):
+        if case['path'] in seen:raise ValueError('duplicate command path')
+        seen.add(case['path'])
+        if case['category']=='server-forbidden' and case.get('pass') is True and not (case['local']['exit_code']==0 and case['server']['http_status']==403 and case['server']['upstream_hits']==0):raise ValueError('invalid forbidden-command receipt')
+        if case['category'] == 'business' and case.get('pass') is True:
+            if not all(case[mode]['exit_code'] == 0 and case[mode]['upstream_hits'] > 0 for mode in ('local', 'server')):
+                raise ValueError('business success without actual upstream execution')
+        categories[case['category']] += 1
+        passed += case.get('pass') is True
+        if case.get('record_kind') == 'runtime-presentation': presentations += 1
+        else: canonical += 1
+        records.extend(summarize([case], source))
+    if len(records)!=args.expected_count:raise ValueError('unexpected matrix denominator')
     result = {
-        'format_version': 1,
-        'acceptance_complete': all(c.get('pass') is True for c in cases),
-        'raw_matrix_sha256': hashlib.sha256(raw).hexdigest(),
-        'canonical_records': sum(c.get('record_kind') != 'runtime-presentation' for c in cases),
-        'runtime_presentation_records': sum(c.get('record_kind') == 'runtime-presentation' for c in cases),
-        'categories': dict(collections.Counter(c['category'] for c in cases)),
-        'passed': sum(c.get('pass') is True for c in cases),
-        'failed_or_unexecuted': sum(c.get('pass') is not True for c in cases),
-        'records': summarize(cases, Path(args.input).name),
+        'format_version': 2,
+        'acceptance_complete': passed == len(records),
+        'raw_matrix_sha256': file_digest(args.input),
+        'canonical_records': canonical,
+        'runtime_presentation_records': presentations,
+        'categories': dict(categories),
+        'passed': passed, 'failed_or_unexecuted': len(records) - passed,
+        'records': records,
     }
     Path(args.output).write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps({k: v for k, v in result.items() if k != 'records'}))
     return 0
 
 
-if __name__ == '__main__':
-    raise SystemExit(main())
+if __name__ == '__main__': raise SystemExit(main())

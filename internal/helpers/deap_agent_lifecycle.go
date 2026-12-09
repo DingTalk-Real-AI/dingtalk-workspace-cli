@@ -256,7 +256,7 @@ func validateEmployeeMachineRevision(cmd *cobra.Command, id string, revision uin
 	if err := validateEmployeeMachineBinding(cmd, id); err != nil {
 		return err
 	}
-	b, err := deapChannelLoadBinding(deapConnectConfigDir(), auth.RuntimeProfile())
+	b, err := employeeCommandBinding(cmd)
 	if err != nil || b.BindingRevision != revision || employeeBindingState(b) != "bound" {
 		return fmt.Errorf("employee binding revision is no longer authorized")
 	}
@@ -280,14 +280,14 @@ func newEmployeeBindingCommand() *cobra.Command {
 			if err := validateEmployeeMachineRevision(cmd, in.AgentUUID, in.BindingRevision); err != nil {
 				return err
 			}
-			b, err := deapChannelLoadBinding(deapConnectConfigDir(), auth.RuntimeProfile())
+			b, err := employeeCommandBinding(cmd)
 			if err != nil {
 				return err
 			}
-			if b.AgentUUID != in.AgentUUID || b.DWSProfile != auth.RuntimeProfile() || bindingChannel(b) != devAppStringFlag(cmd, "channel") || b.BindingRevision != in.BindingRevision || employeeBindingState(b) != "bound" {
+			if b.AgentUUID != in.AgentUUID || b.DWSProfile != employeeCommandProfile(cmd) || bindingChannel(b) != devAppStringFlag(cmd, "channel") || b.BindingRevision != in.BindingRevision || employeeBindingState(b) != "bound" {
 				return fmt.Errorf("employee binding revision is no longer authorized")
 			}
-			if err := checkEmployeeServerOperation(b); err != nil {
+			if err := checkEmployeeServerOperation(b, CommandContext(cmd)); err != nil {
 				return err
 			}
 			policy := employeeBindingAccessPolicy(b)
@@ -296,11 +296,11 @@ func newEmployeeBindingCommand() *cobra.Command {
 				return err
 			}
 			// 自身份初始化可能访问员工自己的通讯录；返回前重新核对整个绑定。
-			current, err := deapChannelLoadBinding(deapConnectConfigDir(), auth.RuntimeProfile())
+			current, err := employeeCommandBinding(cmd)
 			if err != nil || current != b {
 				return fmt.Errorf("employee binding changed during identity initialization")
 			}
-			if err := checkEmployeeServerOperation(current); err != nil {
+			if err := checkEmployeeServerOperation(current, CommandContext(cmd)); err != nil {
 				return err
 			}
 			result := map[string]any{"agentUuid": b.AgentUUID, "dwsProfile": b.DWSProfile, "channel": bindingChannel(b), "bindingRevision": b.BindingRevision, "bindingState": employeeBindingState(b), "desiredState": employeeDesiredState(b), "accessPolicy": policy}

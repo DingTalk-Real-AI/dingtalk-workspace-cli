@@ -1054,7 +1054,7 @@ result.fileId。`,
 					"success":   true,
 					"nodeId":    fileID,
 					"version":   dlOpts.version,
-					"savedPath": outputPath,
+					"savedPath": execctx.DisplayPath(CommandContext(cmd), "output", outputPath),
 					"sizeBytes": info.Size(),
 				})
 			}
@@ -1265,7 +1265,7 @@ result.fileId。`,
 					"success":   true,
 					"nodeId":    fileID,
 					"version":   versionNum,
-					"savedPath": outputPath,
+					"savedPath": execctx.DisplayPath(CommandContext(cmd), "output", outputPath),
 					"sizeBytes": info.Size(),
 				})
 			}
@@ -5007,11 +5007,11 @@ func downloadFromDrive(ctx context.Context, fileID, spaceID string) (content, fi
 		filename = "download.md"
 	}
 
-	tmpDir, err := os.MkdirTemp("", "dws-drive-download-*")
+	tmpDir, err := execctx.MkdirTemp(ctx, "", "dws-drive-download-*")
 	if err != nil {
 		return "", "", fmt.Errorf("创建临时目录失败: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer execctx.RemoveAll(ctx, tmpDir)
 	destPath := filepath.Join(tmpDir, sanitizeFileName(filename))
 	if err := httpGetFile(ctx, resourceURL, headers, destPath); err != nil {
 		return "", "", err
@@ -5037,11 +5037,11 @@ func downloadFromDoc(ctx context.Context, nodeID string) (content, filename stri
 		filename = "download.md"
 	}
 
-	tmpDir, err := os.MkdirTemp("", "dws-doc-download-*")
+	tmpDir, err := execctx.MkdirTemp(ctx, "", "dws-doc-download-*")
 	if err != nil {
 		return "", "", fmt.Errorf("创建临时目录失败: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer execctx.RemoveAll(ctx, tmpDir)
 	destPath := filepath.Join(tmpDir, sanitizeFileName(filename))
 	if err := httpGetFile(ctx, resourceURL, headers, destPath); err != nil {
 		return "", "", err

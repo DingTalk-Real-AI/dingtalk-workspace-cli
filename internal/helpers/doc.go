@@ -375,7 +375,10 @@ func defaultHTTPPutFile(ctx context.Context, url string, headers map[string]stri
 	}
 
 	client := &http.Client{Timeout: FilePutClientTimeout(ctx)}
-	resp, err := client.Do(req)
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		client.Transport = ec.HTTPTransport
+	}
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("file upload failed: %w", err)
 	}
@@ -448,13 +451,13 @@ func runDocDownload(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Step 2: HTTP GET to download file
-	Out(cmd).PrintInfo(fmt.Sprintf("[2/2] 下载文件到 %s ...", outputPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("[2/2] 下载文件到 %s ...", execctx.DisplayPath(ctx, "output", outputPath)))
 
 	if err := httpGetFile(ctx, resourceURL, dlHeaders, outputPath); err != nil {
 		return err
 	}
 
-	Out(cmd).PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("下载完成: %s", execctx.DisplayPath(ctx, "output", outputPath)))
 	return nil
 }
 
@@ -545,11 +548,7 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 		client.Transport = ec.HTTPTransport
 	}
 	var resp *http.Response
-	if execctx.IsServerMode(ctx) {
-		resp, err = netpolicy.Do(client, req)
-	} else {
-		resp, err = client.Do(req)
-	}
+	resp, err = netpolicy.Do(client, req)
 	if err != nil {
 		return err
 	}

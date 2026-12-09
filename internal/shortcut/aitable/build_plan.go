@@ -22,7 +22,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
-	filelock "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/lock"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -112,9 +112,9 @@ func buildPlanShortcut(verifyOnly bool) shortcut.Shortcut {
 	}
 }
 
-func readBuildPlan(path string) (buildPlan, string, error) {
+func readBuildPlan(path string, contexts ...context.Context) (buildPlan, string, error) {
 	var plan buildPlan
-	f, err := os.Open(path)
+	f, err := execctx.OpenFile(taskContext(contexts), path, os.O_RDONLY, 0)
 	if err != nil {
 		return plan, "", err
 	}
@@ -303,6 +303,15 @@ func preflightPlanStep(step buildPlanStep) error {
 }
 
 func buildPlanIdentity(rt *shortcut.RuntimeContext) (string, error) {
+	if ec, ok := execctx.From(rt.Command().Context()); ok && ec.Mode == execctx.ModeServer {
+		if ec.Auth.CorpID == "" || ec.Auth.UserID == "" {
+			return "", fmt.Errorf("cannot bind request account and organization")
+		}
+		scope, _ := json.Marshal([]string{ec.Auth.CorpID, ec.Auth.UserID, strings.TrimSpace(ec.Auth.AccessToken), ec.Routing.Override, ec.Routing.AITableURL})
+		sum := sha256.Sum256(scope)
+		return hex.EncodeToString(sum[:]), nil
+	}
+
 	selector, _ := rt.Command().Flags().GetString("profile")
 	if selector == "" {
 		selector = auth.RuntimeProfile()
@@ -323,17 +332,17 @@ func buildPlanIdentity(rt *shortcut.RuntimeContext) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func saveBuildPlanState(path string, state *buildPlanState) error {
+func saveBuildPlanState(path string, state *buildPlanState, contexts ...context.Context) error {
 	raw, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}
-	return aitableTaskWriteJSON(path, append(raw, '\n'))
+	return taskWriteJSON(taskContext(contexts), path, append(raw, '\n'))
 }
 
-func loadBuildPlanState(path string, plan buildPlan, digest, identity string) (buildPlanState, error) {
+func loadBuildPlanState(path string, plan buildPlan, digest, identity string, contexts ...context.Context) (buildPlanState, error) {
 	var state buildPlanState
-	raw, err := os.ReadFile(path)
+	raw, err := execctx.ReadFile(taskContext(contexts), path)
 	if err != nil {
 		return state, err
 	}
@@ -365,7 +374,7 @@ func loadBuildPlanState(path string, plan buildPlan, digest, identity string) (b
 }
 
 func executeBuildPlan(rt *shortcut.RuntimeContext, verifyOnly bool) error {
-	plan, digest, err := readBuildPlan(rt.Str("plan"))
+	plan, digest, err := readBuildPlan(rt.Str("plan"), rt.Command().Context())
 	if err != nil {
 		return apperrors.NewValidation(err.Error())
 	}
@@ -385,40 +394,40 @@ func executeBuildPlan(rt *shortcut.RuntimeContext, verifyOnly bool) error {
 		return err
 	}
 	state.Identity = identity
-	path, err := aitableTaskAbsPath(rt.Str("checkpoint"))
+	path, err := taskAbsPath(rt.Command().Context(), rt.Str("checkpoint"))
 	if err != nil {
 		return err
 	}
-	planPath, err := aitableTaskAbsPath(rt.Str("plan"))
+	planPath, err := taskAbsPath(rt.Command().Context(), rt.Str("plan"))
 	if err != nil {
 		return err
 	}
 	if path == planPath {
 		return apperrors.NewValidation("检查点不能覆盖计划文件")
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err = execctx.MkdirAll(rt.Command().Context(), filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	// OS-backed locks release on process death, so an interrupted task can resume
 	// without deleting a stale marker and risking a concurrent live owner.
-	checkpointLock, err := filelock.TryAcquire(path + ".lock")
+	checkpointLock, err := taskLock(rt.Command().Context(), path+".lock")
 	if err != nil {
 		return fmt.Errorf("检查点正在使用或无法加锁: %w", err)
 	}
 	defer checkpointLock.Close()
 
 	if verifyOnly || rt.Bool("resume") {
-		state, err = loadBuildPlanState(path, plan, digest, identity)
+		state, err = loadBuildPlanState(path, plan, digest, identity, rt.Command().Context())
 		if err != nil {
 			return err
 		}
 	} else {
-		f, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		f, createErr := execctx.OpenFile(rt.Command().Context(), path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if createErr != nil {
 			return fmt.Errorf("新任务拒绝覆盖已有检查点: %w", createErr)
 		}
 		f.Close()
-		if err = saveBuildPlanState(path, &state); err != nil {
+		if err = saveBuildPlanState(path, &state, rt.Command().Context()); err != nil {
 			return err
 		}
 	}
@@ -428,7 +437,7 @@ func executeBuildPlan(rt *shortcut.RuntimeContext, verifyOnly bool) error {
 	state.InvocationComplete = false
 	persist := func() error {
 		state.ElapsedMS = previousElapsed + time.Since(started).Milliseconds()
-		return saveBuildPlanState(path, &state)
+		return saveBuildPlanState(path, &state, rt.Command().Context())
 	}
 	ctx, cancel := context.WithTimeout(rt.Command().Context(), duration)
 	defer cancel()
@@ -707,7 +716,7 @@ func reconcileBuildPlanRecords(rt *shortcut.RuntimeContext, state *buildPlanStat
 		wire[i] = id
 	}
 	current.Resources = map[string]any{"newRecordIds": wire, "recordIds": wire, "clientToken": token, "reconciled": true}
-	return saveBuildPlanState(rt.Str("checkpoint"), state)
+	return saveBuildPlanState(rt.Str("checkpoint"), state, rt.Command().Context())
 }
 
 // Cell keys cannot use value references. A plan-only alias dictionary maps them

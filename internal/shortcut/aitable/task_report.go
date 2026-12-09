@@ -4,10 +4,12 @@
 package aitable
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 
@@ -60,12 +62,12 @@ var TaskReport = shortcut.Shortcut{
 		if rt.Str("baseline-model-metrics") != "" && rt.Str("baseline") == "" {
 			return apperrors.NewValidation("baseline-model-metrics 需要 baseline")
 		}
-		report, err := loadAitableTaskReport(rt.Str("checkpoint"), rt.Str("model-metrics"))
+		report, err := loadAitableTaskReport(rt.Str("checkpoint"), rt.Str("model-metrics"), rt.Command().Context())
 		if err != nil {
 			return apperrors.NewValidation(err.Error())
 		}
 		if path := rt.Str("baseline"); path != "" {
-			baseline, err := loadAitableTaskReport(path, rt.Str("baseline-model-metrics"))
+			baseline, err := loadAitableTaskReport(path, rt.Str("baseline-model-metrics"), rt.Command().Context())
 			if err != nil {
 				return apperrors.NewValidation(err.Error())
 			}
@@ -93,8 +95,8 @@ var TaskReport = shortcut.Shortcut{
 	},
 }
 
-func readAitableTaskFile(path string, target any) error {
-	f, err := os.Open(path)
+func readAitableTaskFile(path string, target any, contexts ...context.Context) error {
+	f, err := execctx.OpenFile(taskContext(contexts), path, os.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
@@ -109,10 +111,10 @@ func readAitableTaskFile(path string, target any) error {
 	return json.Unmarshal(raw, target)
 }
 
-func loadAitableTaskReport(path, modelPath string) (aitableTaskReport, error) {
+func loadAitableTaskReport(path, modelPath string, contexts ...context.Context) (aitableTaskReport, error) {
 	var raw map[string]json.RawMessage
 	report := aitableTaskReport{}
-	if err := readAitableTaskFile(path, &raw); err != nil {
+	if err := readAitableTaskFile(path, &raw, contexts...); err != nil {
 		return report, err
 	}
 	if kind := string(raw["kind"]); kind != "" && kind != `"ai_wait"` && kind != `"build_plan"` {
@@ -166,7 +168,7 @@ func loadAitableTaskReport(path, modelPath string) (aitableTaskReport, error) {
 	}
 	if modelPath != "" {
 		var model aitableModelMetrics
-		if err := readAitableTaskFile(modelPath, &model); err != nil {
+		if err := readAitableTaskFile(modelPath, &model, contexts...); err != nil {
 			return report, err
 		}
 		if model.Model == "" || model.Environment == "" || model.InputDigest != report.InputDigest {

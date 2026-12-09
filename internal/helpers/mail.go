@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
 	"os"
@@ -4197,7 +4198,7 @@ func httpPutMailAttachment(ctx context.Context, accountType string, uploadURL st
 		copy.Timeout = FilePutClientTimeout(ctx)
 		client = &copy
 	}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("attachment upload failed: %w", err)
 	}
@@ -4318,7 +4319,7 @@ func httpGetMailAttachment(ctx context.Context, accountType string, downloadURL 
 		copy.Timeout = FilePutClientTimeout(ctx)
 		client = &copy
 	}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("attachment download failed: %w", err)
 	}
@@ -4384,7 +4385,7 @@ func runMailAttachmentDownload(cmd *cobra.Command) error {
 		return fmt.Errorf("下载附件失败: %w", err)
 	}
 
-	Out(cmd).PrintInfo(fmt.Sprintf("附件已保存到: %s", destPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("附件已保存到: %s", execctx.DisplayPath(CommandContext(cmd), "output", destPath)))
 	return nil
 }
 

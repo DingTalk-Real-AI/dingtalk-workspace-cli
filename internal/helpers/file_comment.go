@@ -303,7 +303,7 @@ func runFileCommentList(cmd *cobra.Command, tool string, args map[string]any) er
 	}
 
 	if !fetchAll {
-		page, err := fetchFileCommentPage(tool, request)
+		page, err := fetchFileCommentPage(tool, request, CommandContext(cmd))
 		if err != nil {
 			return err
 		}
@@ -324,7 +324,7 @@ func runFileCommentList(cmd *cobra.Command, tool string, args map[string]any) er
 		} else {
 			request["nextToken"] = currentCursor
 		}
-		page, err := fetchFileCommentPage(tool, request)
+		page, err := fetchFileCommentPage(tool, request, CommandContext(cmd))
 		if err != nil {
 			return err
 		}
@@ -394,8 +394,12 @@ func fileCommentMCPArgs(args map[string]any) map[string]any {
 	return out
 }
 
-func fetchFileCommentPage(tool string, request map[string]any) (fileCommentPage, error) {
-	raw, err := callMCPToolReturnTextOnServer(context.Background(), fileCommentServer, tool, request)
+func fetchFileCommentPage(tool string, request map[string]any, contexts ...context.Context) (fileCommentPage, error) {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	raw, err := callMCPToolReturnTextOnServer(ctx, fileCommentServer, tool, request)
 	if err != nil {
 		return fileCommentPage{}, err
 	}

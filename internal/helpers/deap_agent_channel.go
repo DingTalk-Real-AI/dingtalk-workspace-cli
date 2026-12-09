@@ -503,11 +503,11 @@ func runDeapChannelOperatorPrivate(cmd *cobra.Command, _ []string) error {
 	if err := validateEmployeeMachineRevision(cmd, input.AgentUUID, input.BindingRevision); err != nil {
 		return err
 	}
-	profile := strings.TrimSpace(auth.RuntimeProfile())
+	profile := employeeCommandProfile(cmd)
 	if profile == "" {
 		return apperrors.NewValidation("operator-private requires an explicit digital employee --profile")
 	}
-	binding, err := deapChannelLoadBinding(deapConnectConfigDir(), profile)
+	binding, err := employeeCommandBinding(cmd)
 	if err != nil || binding.AgentUUID != input.AgentUUID || binding.OperatorOpenDingTalkID != input.OperatorOpenDingTalkID {
 		return apperrors.NewValidation("operator-private target does not match the operator fixed by connect")
 	}

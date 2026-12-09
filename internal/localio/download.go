@@ -118,6 +118,9 @@ func downloadWithClientLimit(ctx context.Context, rawURL string, opts DownloadOp
 		if err != nil {
 			return DownloadResult{}, err
 		}
+		if strings.HasSuffix(opts.Output, "/") || strings.HasSuffix(opts.Output, string(filepath.Separator)) {
+			rel += string(filepath.Separator)
+		}
 		opts.BaseDir, opts.Output = resolvedBase, rel
 	}
 	target, err := openDownloadTargetMode(opts.BaseDir, opts.Output, parsed.String(), opts.PreferredName, opts.Overwrite, ctx)
@@ -186,6 +189,27 @@ func downloadWithClientLimit(ctx context.Context, rawURL string, opts DownloadOp
 		return DownloadResult{}, err
 	}
 	return DownloadResult{AbsolutePath: target.absolutePath, RelativePath: filepath.ToSlash(target.relativePath), SizeBytes: size, SHA256: hex.EncodeToString(digest.Sum(nil))}, nil
+}
+
+// ValidateOutputContext checks the request path while preserving the CLI's
+// relative-workspace contract, including when request preprocessing expanded it.
+func ValidateOutputContext(ctx context.Context, output string) error {
+	if !execctx.IsServerMode(ctx) {
+		return ValidateOutput(output)
+	}
+	base, err := execctx.ResolvePath(ctx, ".")
+	if err != nil {
+		return err
+	}
+	target, err := execctx.ResolvePath(ctx, output)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return err
+	}
+	return ValidateOutput(rel)
 }
 
 // ValidateOutput rejects absolute paths and portable `..` escapes.
@@ -501,4 +525,52 @@ func replaceDownloadFile(root *os.Root, tempName, destinationName string) error 
 		return fmt.Errorf("发布覆盖文件失败: %w", err)
 	}
 	return nil
+}
+
+// ResolveOutputPathContext validates and resolves an artifact inside the request root.
+func ResolveOutputPathContext(ctx context.Context, base, output, rawURL, name string) (string, string, error) {
+	base, output, err := normalizeRequestOutput(ctx, base, output)
+	if err != nil {
+		return "", "", err
+	}
+	target, err := openDownloadTargetMode(base, output, rawURL, name, false, ctx)
+	if err != nil {
+		return "", "", err
+	}
+	defer target.close()
+	return target.absolutePath, target.relativePath, nil
+}
+func normalizeRequestOutput(ctx context.Context, base, output string) (string, string, error) {
+	if !execctx.IsServerMode(ctx) {
+		return base, output, nil
+	}
+	if base == "" {
+		base = "."
+	}
+	resolvedBase, err := execctx.ResolvePath(ctx, base)
+	if err != nil {
+		return "", "", err
+	}
+	if output == "" {
+		output = "."
+	}
+	input := output
+	if !filepath.IsAbs(input) {
+		input = filepath.Join(resolvedBase, input)
+	}
+	resolved, err := execctx.ResolvePath(ctx, input)
+	if err != nil {
+		return "", "", err
+	}
+	rel, err := filepath.Rel(resolvedBase, resolved)
+	if err != nil {
+		return "", "", err
+	}
+	if strings.HasSuffix(output, "/") {
+		rel += "/"
+	}
+	if err := ValidateOutput(rel); err != nil {
+		return "", "", err
+	}
+	return resolvedBase, rel, nil
 }

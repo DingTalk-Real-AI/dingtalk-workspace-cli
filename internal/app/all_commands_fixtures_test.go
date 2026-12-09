@@ -111,6 +111,11 @@ func TestAllCommandsExportMockCandidates(t *testing.T) {
 			if len(e.Args) == 1 {
 				return eval(e.Args[0], env)
 			}
+			if len(e.Args) == 2 {
+				if id, ok := e.Args[0].(*ast.Ident); ok && id.Name == "t" {
+					return eval(e.Args[1], env)
+				}
+			}
 		}
 		return nil, false
 	}
@@ -186,7 +191,7 @@ func TestAllCommandsExportMockCandidates(t *testing.T) {
 							}
 						}
 						plausible := false
-						for _, key := range []string{"success", "result", "data", "content", "items", "records", "id", "code"} {
+						for _, key := range []string{"success", "result", "data", "content", "items", "records", "id", "code", "status", "jobId", "versions", "blocks", "templates", "downloadUrl", "url", "fields", "tools", "messageId", "value", "dataList", "scope", "messages", "hasNext"} {
 							if _, ok := value[key]; ok {
 								plausible = true
 							}

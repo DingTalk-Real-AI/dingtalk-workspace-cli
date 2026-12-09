@@ -20,6 +20,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pipeline"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/server"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
 )
@@ -28,6 +29,7 @@ import (
 // construction; Cobra trees, flags, callers, result stores and IO are per request.
 // Construct it before admitting requests. Do not run the process CLI concurrently.
 type ServerRuntime struct {
+	routing         execctx.RoutingContext
 	network         *netpolicy.Policy
 	trustedDomains  []string
 	visibleProducts map[string]bool
@@ -52,7 +54,7 @@ func NewServerRuntime() *ServerRuntime {
 		products[name] = true
 	}
 	network, err := netpolicy.Resolve(netpolicy.Settings{}, netpolicy.Overrides{}, netpolicy.SnapshotEnvironment())
-	return &ServerRuntime{requestProducts: products, visibleProducts: resolveVisibleProducts(), network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
+	return &ServerRuntime{routing: execctx.RoutingContext{BaseURL: config.GetMCPBaseURL(), Override: authpkg.MCPBaseURLOverride(), AITableURL: os.Getenv("DINGTALK_AITABLE_MCP_URL"), AITableHelperURL: os.Getenv("DINGTALK_AITABLE_HELPER_MCP_URL")}, requestProducts: products, visibleProducts: resolveVisibleProducts(), network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
 		MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: time.Second,
 	}}
@@ -176,6 +178,7 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 		ec = *req.ExecCtx
 	}
 	ec.Mode = execctx.ModeServer
+	ec.Routing = r.routing
 	ec.HTTPTransport = r.transport
 	ec.HTTPTrustedDomains = append([]string(nil), r.trustedDomains...)
 	ec.AllowHTTPEndpoints = r.allowHTTP
@@ -235,6 +238,7 @@ func ExecuteRequest(ctx context.Context, req ExecRequest) (response ExecResponse
 	ec.Argv, _ = normalizeProfileFlagArgs(append([]string(nil), req.Argv...))
 	ec.IO = execctx.IOStreams{In: strings.NewReader(req.Stdin), Out: stdout, Err: stderr}
 	response.RequestID = ec.Trace.RequestID
+	ec.PathLabels = map[string]execctx.PathLabel{}
 	ctx = execctx.With(ctx, &ec)
 	if req.Caller != nil {
 		ctx = context.WithValue(ctx, requestCallerKey{}, req.Caller)

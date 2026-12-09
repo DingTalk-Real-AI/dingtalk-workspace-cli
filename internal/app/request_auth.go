@@ -41,7 +41,7 @@ func requestHeaders(ctx context.Context, invocation executor.Invocation) map[str
 	}
 	for name, value := range map[string]string{
 		"x-dingtalk-agent": ec.Trace.AgentName, "x-dingtalk-trace-id": ec.Trace.TraceID,
-		"x-dingtalk-session-id": ec.Trace.SessionID, "x-dingtalk-message-id": ec.Trace.MessageID,
+		"x-dingtalk-session-id": ec.Trace.SessionID, "x-dingtalk-dws-agent-code": ec.Trace.AgentCode, "x-dingtalk-message-id": ec.Trace.MessageID,
 	} {
 		if value != "" {
 			headers[name] = value

@@ -27,6 +27,7 @@ func init() {
 		DeclareLeafMetadata: func(cmd *cobra.Command, spec chathelpers.LeafSpec) *cobra.Command {
 			return DeclareLeafMetadata(cmd, LeafSpec{
 				Safety:   spec.Safety,
+				Validate: spec.Validate,
 				Contract: spec.Contract,
 			})
 		},

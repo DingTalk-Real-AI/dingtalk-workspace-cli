@@ -13,7 +13,10 @@
 
 package shortcut
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	"github.com/spf13/cobra"
+)
 
 // Cross-package test helpers. Production code must not call these; the
 // ForTest suffix is the boundary.
@@ -21,4 +24,20 @@ import "github.com/spf13/cobra"
 // RuntimeContextForTest constructs a RuntimeContext for cross-package tests.
 func RuntimeContextForTest(cmd *cobra.Command, s Shortcut) *RuntimeContext {
 	return &RuntimeContext{cmd: cmd, shortcut: s}
+}
+
+// ExecuteDeclarationForTest preserves direct test invocation and optional
+// acceptance recording without changing the production Shortcut runtime.
+func ExecuteDeclarationForTest(s Shortcut, rt *RuntimeContext) error {
+	cmd := rt.Command()
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+	cmd.Annotations["dws.acceptance.capture.path"] = s.Service + " " + s.Command
+	end := corecmd.BeginExecutionCaptureForTest(cmd, nil)
+	err := s.Execute(rt)
+	if end != nil {
+		end(err)
+	}
+	return err
 }
