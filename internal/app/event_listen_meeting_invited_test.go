@@ -6,12 +6,14 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/consume"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/personal"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
@@ -63,8 +65,10 @@ func TestCrossPlatformCoverageListenMeetingInvitedRejectsPositionalsAndUnknownFl
 		cmd.SetOut(io.Discard)
 		cmd.SetErr(io.Discard)
 		cmd.SetArgs(args)
-		if err := corecmd.ExecuteForTest(cmd); err == nil {
-			t.Fatalf("args %v unexpectedly accepted", args)
+		err := corecmd.ExecuteForTest(cmd)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Category != apperrors.CategoryValidation || apperrors.ExitCode(err) != 3 {
+			t.Fatalf("args %v should fail validation with exit code 3: %v", args, err)
 		}
 	}
 }
@@ -76,7 +80,7 @@ func TestPersonalMeetingInvitedListSchemaAndDryRun(t *testing.T) {
 	var listOut bytes.Buffer
 	list.SetOut(&listOut)
 	list.SetArgs([]string{"--category", "meeting"})
-	if err := list.Execute(); err != nil {
+	if err := corecmd.ExecuteForTest(list); err != nil {
 		t.Fatalf("event list --category meeting error = %v", err)
 	}
 	if !strings.Contains(listOut.String(), personal.EventMeetingInvited) {
@@ -89,7 +93,7 @@ func TestPersonalMeetingInvitedListSchemaAndDryRun(t *testing.T) {
 	var schemaOut bytes.Buffer
 	schema.SetOut(&schemaOut)
 	schema.SetArgs([]string{personal.EventMeetingInvited, "--flatten"})
-	if err := schema.Execute(); err != nil {
+	if err := corecmd.ExecuteForTest(schema); err != nil {
 		t.Fatalf("event schema invitation error = %v", err)
 	}
 	for _, field := range []string{"biz_id", "event_time", "corp_id", "room_id", "invite_time", "inviter_nick_name", "sdk_app_id", "sdk_app_uid", "sdk_token", "sdk_expire_time", "projection_error"} {
@@ -130,7 +134,7 @@ func TestPersonalMeetingInvitedListSchemaAndDryRun(t *testing.T) {
 	testseam.Swap(t, &personalResolveEventIdentity, func(context.Context, string, string, ...personalIdentityOptions) (personal.Identity, error) {
 		return personal.Identity{AccessToken: "token", LocalSubject: "subject", ClientID: "client", SourceID: "open"}, nil
 	})
-	if err := cmd.Execute(); err != nil {
+	if err := corecmd.ExecuteForTest(cmd); err != nil {
 		t.Fatalf("invitation dry-run error = %v", err)
 	}
 	if !strings.Contains(stderr.String(), "event_types      : "+personal.EventMeetingInvited) ||

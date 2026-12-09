@@ -117,7 +117,7 @@ func NewSchemaCommandWithGray(surface *GraySurface) *cobra.Command {
 			if err := schemaCommandCatalogError(); err != nil {
 				return fmt.Errorf("load typed Schema registry: %w", err)
 			}
-			filter := surface != nil && len(surface.nodes) > 0
+			filter := !all && surface != nil && len(surface.nodes) > 0
 			var grants GrayGrants
 			if filter && len(args) == 1 {
 				path := args[0]

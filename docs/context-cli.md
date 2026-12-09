@@ -81,7 +81,7 @@ SPEC 指导发现、筛选、确认、编译和核验，不是执行引擎或新
 
 ## EC Skill 与灰度资格
 
-CLI 内嵌 [dingtalk-ec Skill](../internal/app/context_skill/dingtalk-ec/SKILL.md)。默认账号具有 EC 灰度资格时，普通 DWS 命令可将它同步到 multi Skill 安装位置。灰度资格决定命令、Help、Schema 和补全是否可见，知识空间业务权限仍由服务端独立校验。
+CLI 内嵌 [dingtalk-ec Skill](../internal/app/context_skill/dingtalk-ec/SKILL.md)。默认账号具有 EC 灰度资格时，普通 DWS 命令可将它同步到 multi Skill 安装位置。Help、补全和 Schema 发现视图使用当前账号的灰度缓存；直接执行已知命令时可刷新过期资格。`schema --all` 始终导出完整的编译时接口契约。知识空间业务权限仍由服务端独立校验。
 
 ## 创建与添加
 

@@ -30,8 +30,8 @@ schema_binary() {
 
 schema_binary list --format json >"$tmp/anonymous-list.json"
 schema_binary --all --format json >"$tmp/anonymous-all.json"
-if ! jq -es 'all(.[]; all(.products[]; .id != "ec"))' "$tmp/anonymous-list.json" "$tmp/anonymous-all.json" >/dev/null; then
-	printf '%s\n' 'built dws exposes EC Schema without an EC gray grant' >&2
+if ! jq -e 'all(.products[]; .id != "ec")' "$tmp/anonymous-list.json" >/dev/null; then
+	printf '%s\n' 'built dws lists EC in discovery without an EC gray grant' >&2
 	exit 1
 fi
 
@@ -42,6 +42,11 @@ mkdir "$config_dir"
 DWS_EC_GRAY_TEST_CONFIG_DIR="$config_dir" go test -count=1 ./internal/app -run '^TestContextWriteGrayPolicyFixture$'
 schema_binary list --format json >"$tmp/list.json"
 schema_binary --all --format json >"$tmp/all.json"
+if ! jq -es '.[0] == .[1] and any(.[0].products[]; .id == "ec")' \
+	"$tmp/anonymous-all.json" "$tmp/all.json" >/dev/null; then
+	printf '%s\n' 'built dws --all is incomplete or depends on the EC gray grant' >&2
+	exit 1
+fi
 
 if ! jq -e '
   .version == 1 and

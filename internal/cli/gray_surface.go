@@ -17,40 +17,13 @@ type GraySurface struct {
 	leaves map[string]map[string]grayRule
 }
 
-// PruneCachedProducts removes unavailable commands from the process tree before
-// argument dispatch. Bind keeps the rules needed to filter the shared Schema.
-func (s *GraySurface) PruneCachedProducts(root *cobra.Command, useCache bool) {
-	var denied []*cobra.Command
-	var grants GrayGrants
-	read := false
-	for command, rule := range s.nodes {
-		if !rule.cachedProduct || command == root {
-			continue
-		}
-		if useCache && !read {
-			grants = s.cached(root)
-			read = true
-		}
-		if rule.allows(grants) {
-			continue
-		}
-		parentRule := ruleFor(command.Parent())
-		if !parentRule.cachedProduct || parentRule.allows(grants) {
-			denied = append(denied, command)
-		}
-	}
-	for _, command := range denied {
-		command.Parent().RemoveCommand(command)
-	}
-}
-
 // ProtectArgumentDiscovery runs only at the process boundary, while the
 // arguments for completion and spelling suggestions are still available.
 func (s *GraySurface) ProtectArgumentDiscovery(root *cobra.Command, args []string) {
 	if len(s.nodes) == 0 || len(args) == 0 {
 		return
 	}
-	complete := args[0] == "__complete" || args[0] == "__completeNoDesc"
+	complete := args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd
 	if !complete {
 		target, rest, err := root.Find(args)
 		if err == nil && (len(rest) == 0 || target.Runnable() && !target.HasSubCommands()) {
@@ -61,10 +34,26 @@ func (s *GraySurface) ProtectArgumentDiscovery(root *cobra.Command, args []strin
 	for c, r := range s.nodes {
 		if c.Root() == root && !r.allows(g) {
 			c.Hidden = true
-			if complete && (c.Parent() == root || ruleFor(c.Parent()).allows(g)) {
-				// Completion of an exact, previously seen path can otherwise
-				// enumerate flags even on a Hidden command.
-				c.Parent().RemoveCommand(c)
+		}
+	}
+	if complete && len(args) > 1 {
+		// Cobra lists flags on an exact completion target even when that
+		// target is hidden. Suppress its reply without removing the command.
+		target, _, err := root.Find(args[1 : len(args)-1])
+		if err == nil && target != nil && !ruleFor(target).allows(g) {
+			previous := root.PersistentPreRunE
+			root.PersistentPreRunE = func(cmd *cobra.Command, runArgs []string) error {
+				if cmd.Name() != cobra.ShellCompRequestCmd {
+					if previous != nil {
+						return previous(cmd, runArgs)
+					}
+					return nil
+				}
+				cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+					_, err := fmt.Fprintf(cmd.OutOrStdout(), ":%d\n", cobra.ShellCompDirectiveNoFileComp)
+					return err
+				}
+				return nil
 			}
 		}
 	}

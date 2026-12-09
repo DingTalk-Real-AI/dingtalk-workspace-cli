@@ -14,8 +14,8 @@ import (
 const GrayProduct = "dws.gray.product"
 const GrayCommand = "dws.gray.command"
 
-// GrayCachedProduct opts a product into account-specific command registration
-// and local-only execution checks.
+// GrayCachedProduct opts a product into cached discovery and execution with a
+// refresh when the account has no current decision.
 const GrayCachedProduct = "dws.gray.cached-product"
 
 type GrayGrants struct {
@@ -75,7 +75,12 @@ func CheckGrayExecution(cmd *cobra.Command, access GrayAccess) error {
 	}
 	mode := GrayExecute
 	if r.cachedProduct {
-		mode = GrayCached
+		mode = GrayDiscover
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		mock, _ := cmd.Flags().GetBool("mock")
+		if dryRun || mock {
+			mode = GrayCached
+		}
 	}
 	g, err := access(cmd, mode)
 	if err != nil {

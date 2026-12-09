@@ -123,11 +123,17 @@ for command in $current_commands; do
   fi
 done
 
-# EC is in the declaration tree but requires a grant in the shipped binary.
+# EC stays in the declaration tree. Help is filtered separately from dispatch.
+if printf '%s\n' "$root_help" | grep -Eq '^[[:space:]]+ec[[:space:]]' ||
+	run_command_help ec >/dev/null 2>&1; then
+	printf '%s\n' 'error: dws help must hide EC without an EC gray grant' >&2
+	exit 1
+fi
 denied_status=0
-denied="$(capture_help ec --format json)" || denied_status=$?
-if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.reason == "unknown_subcommand" and .error.details.input == "ec"' >/dev/null; then
-  printf '%s\n' 'error: dws ec help must report an unknown subcommand without an EC gray grant' >&2
+denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
+  "$BIN" ec ls --mock --format json)" || denied_status=$?
+if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.reason == "gray_not_enabled"' >/dev/null; then
+  printf '%s\n' 'error: offline EC execution must fail closed without an EC gray grant' >&2
   exit 1
 fi
 DWS_CONFIG_DIR="$SNAPSHOT_HOME/ec-fixture"

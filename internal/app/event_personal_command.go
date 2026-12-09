@@ -1295,6 +1295,7 @@ func validatePersonalUnfilteredEventOptions(eventKey string, opts personalConsum
 		"card":    "card",
 		"drive":   "文档",
 		"yida":    "宜搭",
+		"meeting": "meeting",
 	}[def.Category]
 	if categoryName == "" {
 		return nil

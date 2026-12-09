@@ -164,9 +164,17 @@ func TestCrossPlatformCoverageGrayPresentation(t *testing.T) {
 	if !alias.Hidden || !leaf.Hidden {
 		t.Fatal("private spelling suggestions")
 	}
-	surface.ProtectArgumentDiscovery(root, []string{"__complete", "sample", "find", "--"})
-	if leaf.Parent() != nil || alias.Parent() != nil {
-		t.Fatal("exact completion still exposes private command")
+	for _, name := range []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd} {
+		output.Reset()
+		args := []string{name, "sample", "find", "--"}
+		surface.ProtectArgumentDiscovery(root, args)
+		root.SetArgs(args)
+		if err := root.Execute(); err != nil || strings.TrimSpace(output.String()) != ":4" {
+			t.Fatalf("exact completion exposed private flags: %q, %v", output.String(), err)
+		}
+	}
+	if leaf.Parent() != product || alias.Parent() != root {
+		t.Fatal("completion removed executable commands")
 	}
 }
 
@@ -294,14 +302,13 @@ func TestCrossPlatformCoverageGrayHelpAfterProductGraduates(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageGrayCachedPruningAndSummary(t *testing.T) {
+func TestCrossPlatformCoverageGrayCachedSummary(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		useCache, enrolled bool
+		name     string
+		enrolled bool
 	}{
-		{name: "without active identity"},
-		{name: "unenrolled", useCache: true},
-		{name: "enrolled", useCache: true, enrolled: true},
+		{name: "unenrolled"},
+		{name: "enrolled", enrolled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, sample, alias := grayTestCommands()
@@ -325,41 +332,18 @@ func TestCrossPlatformCoverageGrayCachedPruningAndSummary(t *testing.T) {
 				}
 				return GrayGrants{}, nil
 			}
-			// A separately gated ordinary product remains mounted when
-			// pruning only cached product rules.
-			ordinary := &cobra.Command{Use: "ordinary", Annotations: map[string]string{GrayProduct: "ordinary"}}
-			root.AddCommand(ordinary)
 			surface.Bind(root, access)
 			if alias.Annotations[GrayCachedProduct] != "sample" {
 				t.Fatal("legacy alias lost its cached rule")
 			}
-			surface.PruneCachedProducts(root, tc.useCache)
-			wantCalls := 0
-			if tc.useCache {
-				wantCalls = 1
+			root.SetArgs([]string{"schema", "sample", "--summary"})
+			if err := corecmd.ExecuteForTest(root); err != nil || calls != 1 ||
+				strings.Contains(out.String(), "list") != tc.enrolled || strings.Contains(out.String(), "find") {
+				t.Fatalf("summary: %s, %v, lookups=%d", out.String(), err, calls)
 			}
-			if calls != wantCalls || ordinary.Parent() != root || (sample.Parent() == root) != tc.enrolled || alias.HasParent() {
-				t.Fatalf("cache reads=%d product attached=%v alias attached=%v", calls, sample.HasParent(), alias.HasParent())
-			}
-			if tc.enrolled {
-				allowed, _, _ := sample.Find([]string{"list"})
-				if err := CheckGrayExecution(allowed, func(*cobra.Command, GrayMode) (GrayGrants, error) {
-					return GrayGrants{}, nil
-				}); err == nil || !strings.Contains(err.Error(), "unknown command") {
-					t.Fatalf("expired account still executes: %v", err)
-				}
-				// Summary still filters using this account's local grant.
-				root.SetArgs([]string{"schema", "sample", "--summary"})
-				if err := corecmd.ExecuteForTest(root); err != nil || !strings.Contains(out.String(), "list") || strings.Contains(out.String(), "find") {
-					t.Fatalf("summary: %s, %v", out.String(), err)
-				}
-				if calls != wantCalls+1 {
-					t.Fatalf("summary made %d local reads", calls-wantCalls)
-				}
-				out.Reset()
-				if err := schemaProductSummary(schema, []string{"sample"}, nil); err != nil || strings.TrimSpace(out.String()) != "[]" {
-					t.Fatalf("unavailable grants: %s, %v", out.String(), err)
-				}
+			out.Reset()
+			if err := schemaProductSummary(schema, []string{"sample"}, nil); err != nil || strings.TrimSpace(out.String()) != "[]" {
+				t.Fatalf("unavailable grants: %s, %v", out.String(), err)
 			}
 		})
 	}

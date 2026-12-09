@@ -6,21 +6,6 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
-### Added
-
-- **EC 知识空间**支持来源接入、检索、Wiki 回读和图谱展开。CLI 和配套 Skill 按账号灰度资格开放。
-- **个人事件**新增宜搭审批和表单变化监听，以及会议开始、入会、结束和邀请事件。
-
-### Changed
-
-- **消息发送**接受普通用户 ID，继续支持开放用户 ID。
-- **语音记录**在 Help 和 Skill 中明确语音备忘、AI 通话和 AI 对话的查询入口。
-
-### Fixed
-
-- **白板**在并发编辑推进版本时回读本次 append 的提交版本。
-- **OSS 传输**把结构化错误转换成可读诊断，补充 403 授权排查信息。
-
 ## [1.0.72-beta.1] - 2026-12-07
 
 ### Fixed

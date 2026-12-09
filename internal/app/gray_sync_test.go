@@ -333,7 +333,7 @@ func TestCrossPlatformCoverageGrayNormalSetupAndPreviewMigration(t *testing.T) {
 	base := filepath.Join(home, ".agents", "skills")
 	checkInstalledTrial(t, base, true)
 	installed, ok, err := skillstate.Read(home)
-	if err != nil || !ok || len(installed.MultiTargets) != 1 {
+	if err != nil || !ok || len(installed.MultiTargets) != 2 {
 		t.Fatal(installed, ok, err)
 	}
 	// Older installers persisted provenance but omitted the actual roots.
@@ -718,58 +718,52 @@ func TestCrossPlatformCoverageGraySyncAfterLoginAndLogout(t *testing.T) {
 
 func TestCrossPlatformCoverageCachedGrayCommandsDispatch(t *testing.T) {
 	t.Cleanup(CloseFileLogger)
+	t.Setenv("DWS_ALLOW_HTTP_ENDPOINTS", "1")
+	t.Setenv("DWS_TRUSTED_DOMAINS", "127.0.0.1")
 	for _, tc := range []struct {
-		name                        string
-		mount, execute, declaration bool
+		name             string
+		expired, granted bool
 	}{
-		{name: "unknown"},
-		{name: "available alias", mount: true, execute: true},
-		{name: "expires while starting", mount: true},
-		{name: "declaration", declaration: true},
+		{name: "cold allowed", granted: true},
+		{name: "expired allowed", expired: true, granted: true},
+		{name: "expired denied", expired: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const product = "fixture-gray"
-			called := false
-			reads := 0
+			calls := make(chan string, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls <- r.Header.Get("x-user-access-token")
+				products := []string{}
+				if tc.granted {
+					products = []string{product}
+				}
+				_ = json.NewEncoder(w).Encode(cli.GrayGrants{Products: products, Commands: []string{}, TTL: 60})
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(auth.PushMCPBaseURLOverride(server.URL))
+			_, cache := grayTestProfile(t)
+			if tc.expired {
+				writeTestGraySnapshot(t, cache, cli.GrayGrants{Products: []string{product}}, time.Now().Add(-time.Second))
+			}
 			args := []string{"fixture-gray-alias"}
 			ctx := context.WithValue(context.Background(), grayProcessArgsKey{}, args)
-			root := newRootWithGrayAccess(ctx, pipeline.NewEngine(), false, tc.declaration, false, func(*GlobalFlags) cli.GrayAccess {
-				return func(_ *cobra.Command, mode cli.GrayMode) (cli.GrayGrants, error) {
-					if mode != cli.GrayCached {
-						t.Fatal("registration or execution queried Portal")
-					}
-					reads++
-					if reads == 1 && tc.mount || tc.execute {
-						return cli.GrayGrants{Products: []string{product}}, nil
-					}
-					return cli.GrayGrants{}, nil
-				}
-			}, func(root *cobra.Command) {
+			ran := false
+			root := newRootWithGrayAccess(ctx, pipeline.NewEngine(), false, false, false, newGrayAccess, func(root *cobra.Command) {
 				root.AddCommand(&cobra.Command{Use: product, Aliases: args,
 					Annotations: map[string]string{cli.GrayProduct: product, cli.GrayCachedProduct: product},
-					Run:         func(*cobra.Command, []string) { called = true }})
+					Run:         func(*cobra.Command, []string) { ran = true }})
 			})
 			found, _, err := root.Find(args)
-			if (err == nil && found.Name() == product) != (tc.mount || tc.declaration) {
-				t.Fatalf("command registration: %v, %v", found, err)
-			}
-			if !describeGrayRoot(root).cachedProducts {
-				t.Fatal("lost product declaration needed by ordinary refresh")
-			}
-			if tc.declaration {
-				if reads != 0 {
-					t.Fatal("declaration root read account data")
-				}
-				return
+			if err != nil || found.Name() != product || len(calls) != 0 || !describeGrayRoot(root).cachedProducts {
+				t.Fatalf("unexpected registration or early discovery: %v, %v, calls=%d", found, err, len(calls))
 			}
 			root.SetArgs(args)
 			err = root.Execute()
-			if tc.execute {
-				if err != nil || !called || reads < 2 {
-					t.Fatalf("execute result %v, ran=%v, cache reads=%d", err, called, reads)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), "unknown ") || called {
-				t.Fatalf("denial result %v, ran=%v", err, called)
+			if ran != tc.granted || (err == nil) != tc.granted {
+				t.Fatalf("dispatch result %v, ran=%v, want allowed=%v", err, ran, tc.granted)
+			}
+			if len(calls) != 1 || <-calls != "test-gray-token" {
+				t.Fatal("dispatch did not refresh exactly once with the current identity")
 			}
 		})
 	}

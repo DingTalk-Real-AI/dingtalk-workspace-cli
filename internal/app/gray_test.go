@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,11 +16,13 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/spf13/cobra"
 )
 
 func TestCrossPlatformCoverageGrayExplicitDispatch(t *testing.T) {
+	t.Cleanup(CloseFileLogger)
 	config := t.TempDir()
 	t.Setenv("DWS_CONFIG_DIR", config)
 	t.Setenv("DWS_ALLOW_HTTP_ENDPOINTS", "1")
@@ -44,17 +47,22 @@ func TestCrossPlatformCoverageGrayExplicitDispatch(t *testing.T) {
 
 	visible := func(args ...string) bool {
 		t.Helper()
-		ctx := context.WithValue(context.Background(), grayProcessArgsKey{}, args)
+		ctx, _ := output.WithResultStore(context.WithValue(context.Background(), grayProcessArgsKey{}, args))
+		var out strings.Builder
+		ran := false
 		root := newRootWithGrayAccess(ctx, nil, false, false, false, newGrayAccess, func(root *cobra.Command) {
 			trial := &cobra.Command{
 				Use: "trial", Aliases: []string{"trial-alias"},
 				Annotations: map[string]string{cli.GrayProduct: "trial", cli.GrayCachedProduct: "trial"},
 			}
-			trial.AddCommand(&cobra.Command{Use: "read", Run: func(*cobra.Command, []string) {}})
+			trial.AddCommand(&cobra.Command{Use: "read", Run: func(*cobra.Command, []string) { ran = true }})
 			root.AddCommand(trial)
 		})
-		cmd, _, err := root.Find([]string{"trial", "read"})
-		return err == nil && cmd.Name() == "read"
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		err := root.Execute()
+		return err == nil && (ran || strings.Contains(out.String(), "Usage:"))
 	}
 	if visible("--token", "managed-a", "trial", "read", "-h") || calls.Load() != 0 {
 		t.Fatal("cold help must not call the Portal or expose the controlled leaf")
@@ -65,7 +73,7 @@ func TestCrossPlatformCoverageGrayExplicitDispatch(t *testing.T) {
 		}
 	}
 	if !visible("--token=managed-a", "trial-alias", "read") || calls.Load() != 1 {
-		t.Fatal("cold aliased execution must warm the managed grant before dispatch")
+		t.Fatal("cold aliased execution must refresh at the execution boundary")
 	}
 	if !visible("--token", "managed-a", "trial", "read", "--help") || calls.Load() != 1 {
 		t.Fatal("hot help must use the existing grant without a Portal request")
@@ -97,7 +105,7 @@ func TestCrossPlatformCoverageGrayExplicitDispatch(t *testing.T) {
 	}
 	unavailable.Store(true)
 	if visible("--token=managed-unavailable", "trial", "read") || calls.Load() != 5 {
-		t.Fatal("a cold Portal failure must leave the controlled leaf hidden")
+		t.Fatal("a cold Portal failure must deny execution")
 	}
 }
 
@@ -116,10 +124,7 @@ func TestCrossPlatformCoverageGrayExplicitStartupFlags(t *testing.T) {
 			root.SetContext(context.Background())
 			root.PersistentFlags().String("token", "", "")
 			root.AddCommand(&cobra.Command{Use: "__complete", DisableFlagParsing: true, Run: func(*cobra.Command, []string) {}})
-			prepareExplicitGray(root, tc.args, func(*cobra.Command, cli.GrayMode) (cli.GrayGrants, error) {
-				t.Fatal("completion or malformed arguments must not refresh grants")
-				return cli.GrayGrants{}, nil
-			})
+			prepareExplicitGray(root, tc.args)
 			token, _ := root.Context().Value(grayStartupTokenKey{}).(string)
 			if token != tc.wantToken || root.PersistentFlags().Changed("token") {
 				t.Fatalf("startup token=%q, executable flag changed=%v", token, root.PersistentFlags().Changed("token"))

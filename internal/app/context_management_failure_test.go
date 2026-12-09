@@ -154,16 +154,63 @@ func TestCrossPlatformCoverageContextManagementUnknownResultReplaysSameRequest(t
 }
 
 func TestCrossPlatformCoverageContextManagementConfirmationAndDiscovery(t *testing.T) {
-	for _, input := range []string{"no\n", ""} {
-		f := &contextManagementFixture{input: &input}
-		if _, err := f.run(t, false, "rm", "--context-set", "cs-test"); err == nil || f.discoveries != 0 {
-			t.Fatalf("confirmation bypassed: %v", err)
-		}
-	}
 	want := errors.New("discovery unavailable")
 	f := &contextManagementFixture{sessionErr: want}
 	if _, err := f.run(t, false, "stat", "--context-set", "cs-test"); !errors.Is(err, want) {
 		t.Fatal(err)
+	}
+}
+
+func TestCrossPlatformCoverageContextDestructiveConfirmation(t *testing.T) {
+	const space, request = "cs-test", "confirmation-fixture"
+	for _, tc := range []struct {
+		tool, versionArg string
+		argv             []string
+		params           map[string]any
+	}{
+		{"context_set_delete", "expectedGeneration", []string{"rm", "--expected-generation", "3"}, nil},
+		{contextSourceRemoveTool, "expectedGeneration", []string{"source", "rm", "--source-id", "source-1", "--expected-generation", "3"}, map[string]any{"sourceScopeId": "source-1"}},
+		{contextACLRevokeTool, "expectedAccessVersion", []string{"acl", "revoke", "--grant-id", "grant-1,grant-2", "--expected-access-version", "3"}, map[string]any{"grantIds": []any{"grant-1", "grant-2"}}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			wantArgs := map[string]any{"contextSetId": space, "idempotencyKey": request, tc.versionArg: int64(3)}
+			for key, value := range tc.params {
+				wantArgs[key] = value
+			}
+			for _, input := range []string{"no\n", "", "yes\n"} {
+				discoveries, calls := 0, 0
+				runtime := &contextRuntime{flags: &GlobalFlags{}, sessionFn: func(_ context.Context, service string, scope []string) (contextSession, error) {
+					discoveries++
+					if service != contextSourceMCPID || !reflect.DeepEqual(scope, []string{space}) {
+						t.Fatalf("wrong service or scope: %s %v", service, scope)
+					}
+					return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+						calls++
+						if tool != tc.tool || !reflect.DeepEqual(args, wantArgs) {
+							t.Fatalf("unexpected request: %s %v, want %s %v", tool, args, tc.tool, wantArgs)
+						}
+						return contextTestResult(t, map[string]any{"success": true, "result": map[string]any{
+							"contextSetId": space, "deleted": true, "status": "READY", "outcome": "COMMITTED", "contractVersion": 1,
+							"committedAccessVersion": 4, "grantIds": []any{"grant-1", "grant-2"},
+						}}), nil
+					}}, nil
+				}}
+				root := newContextCommandWithRuntime(runtime)
+				root.PersistentFlags().Bool("yes", false, "确认写操作")
+				root.SetIn(strings.NewReader(input))
+				root.SetOut(io.Discard)
+				root.SetErr(io.Discard)
+				root.SetArgs(append(tc.argv, "--context-set", space, "--idempotency-key", request))
+				err := corecmd.ExecuteForTest(root)
+				if input == "yes\n" {
+					if err != nil || discoveries != 1 || calls != 1 {
+						t.Fatalf("confirmation: err=%v discoveries=%d calls=%d", err, discoveries, calls)
+					}
+				} else if err == nil || discoveries != 0 || calls != 0 {
+					t.Fatalf("input %q bypassed confirmation: err=%v discoveries=%d calls=%d", input, err, discoveries, calls)
+				}
+			}
+		})
 	}
 }
 

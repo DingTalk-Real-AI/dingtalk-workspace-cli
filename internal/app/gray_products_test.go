@@ -93,8 +93,13 @@ func TestCrossPlatformCoverageGrayProductsRootAndSkill(t *testing.T) {
 		})
 		for _, id := range []string{"calendar", "contact"} {
 			node, _, err := root.Find([]string{id})
-			if found := err == nil && node.Name() == id; found != hit {
-				t.Fatalf("product %s, found=%v, hit=%v", id, found, hit)
+			if err != nil || node.Name() != id {
+				t.Fatalf("product %s missing from the executable tree: %v", id, err)
+			}
+			var help strings.Builder
+			node.SetOut(&help)
+			if err := node.Help(); err != nil || strings.Contains(help.String(), "Usage:") != hit {
+				t.Fatalf("product %s, enrollment=%v, help=%q, err=%v", id, hit, help.String(), err)
 			}
 		}
 		got := describeGrayRoot(root)

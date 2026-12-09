@@ -1382,11 +1382,8 @@ func newRootWithGrayAccess(rootCtx context.Context, engine *pipeline.Engine, loa
 	grayDeclarations.skills = append(grayDeclarations.skills, productGraySkills...)
 	rootGrayDeclarations.Store(root, grayDeclarations)
 	root.SetContext(rootCtx)
-	if args, process := rootCtx.Value(grayProcessArgsKey{}).([]string); process && !declarationOnly {
-		if !readonlyStatusInvocation && grayDeclarations.cachedProducts {
-			prepareExplicitGray(root, args, grayAccess)
-		}
-		graySurface.PruneCachedProducts(root, !readonlyStatusInvocation)
+	if args, process := rootCtx.Value(grayProcessArgsKey{}).([]string); process && !declarationOnly && !readonlyStatusInvocation {
+		prepareExplicitGray(root, args)
 	}
 	presentHelp := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {

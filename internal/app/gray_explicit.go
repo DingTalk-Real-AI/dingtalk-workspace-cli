@@ -31,9 +31,9 @@ func grayTokenArgument(args []string) bool {
 	return false
 }
 
-// prepareExplicitGray runs before pruning. It reads the real command's flag
-// shapes without changing the flags that Cobra will parse for execution.
-func prepareExplicitGray(root *cobra.Command, args []string, access cli.GrayAccess) {
+// prepareExplicitGray records the account for offline presentation ahead of
+// Cobra's flag parsing. Execution resolves grants after parsing.
+func prepareExplicitGray(root *cobra.Command, args []string) {
 	if !grayTokenArgument(args) {
 		return
 	}
@@ -41,30 +41,19 @@ func prepareExplicitGray(root *cobra.Command, args []string, access cli.GrayAcce
 	if err != nil || target.DisableFlagParsing {
 		// Cobra adds its default help and shell-completion commands after
 		// root construction. Their global flags still select the right
-		// cached view, while the fallback root never triggers a refresh.
+		// cached view.
 		target, remaining = root, args
 	}
 	flags := pflag.NewFlagSet("gray-startup", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	token := flags.String("token", "", "")
-	help := flags.BoolP("help", "h", false, "")
-	mock := flags.Bool("mock", false, "")
-	dryRun := flags.Bool("dry-run", false, "")
+	flags.BoolP("help", "h", false, "")
 	copyStartupFlagShapes(target, flags)
 	if err := flags.Parse(remaining); err != nil || strings.TrimSpace(*token) == "" {
 		return
 	}
 	ctx := context.WithValue(root.Context(), grayStartupTokenKey{}, strings.TrimSpace(*token))
 	root.SetContext(ctx)
-	if *help || *mock || *dryRun || !target.Runnable() {
-		return
-	}
-	for cmd := target; cmd != nil; cmd = cmd.Parent() {
-		if cmd.Annotations[cli.GrayCachedProduct] != "" {
-			refreshExplicitGray(root, access)
-			return
-		}
-	}
 }
 
 func refreshExplicitGray(cmd *cobra.Command, access cli.GrayAccess) {
