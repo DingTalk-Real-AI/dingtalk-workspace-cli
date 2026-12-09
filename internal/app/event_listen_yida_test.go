@@ -128,8 +128,9 @@ func TestCrossPlatformCoverageEventListenYidaProcessOutput(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, os.Args[0], args...)
+		// An instrumented child needs its own coverage directory to keep stderr JSON clean.
 		cmd.Env = append(cmd.Environ(), listenYidaProcessChildEnv+"=1", "DWS_CONFIG_DIR="+t.TempDir(), "DO_NOT_TRACK=1", "DWS_AUDIT=0",
-			"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=127.0.0.1")
+			"GOCOVERDIR="+t.TempDir(), "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=127.0.0.1")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()

@@ -113,6 +113,9 @@ func TestCrossPlatformCoverageGrayProductsRootAndSkill(t *testing.T) {
 	builtin := &cobra.Command{Use: "calendar"}
 	minimal := &cobra.Command{Use: "dws"}
 	minimal.AddCommand(builtin)
+	if skills, err := mountGrayProducts(minimal, nil, false); err != nil || len(skills) != 0 || len(builtin.Annotations) != 0 {
+		t.Fatalf("empty configuration touched the built-in command: %v, %v, %v", skills, builtin.Annotations, err)
+	}
 	if _, err := mountGrayProducts(minimal, products, true); err != nil || builtin.Annotations[cli.GrayCachedProduct] != "calendar" {
 		t.Fatalf("did not annotate declared product: %v, %v", builtin.Annotations, err)
 	}

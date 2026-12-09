@@ -852,9 +852,12 @@ func TestCrossPlatformCoverageGrayCachedInvocationOverrides(t *testing.T) {
 		name    string
 		args    []string
 		token   string
+		parsed  bool
 		allowed bool
 	}{
 		{name: "direct token", token: "override"},
+		{name: "blank direct token", token: " "},
+		{name: "parsed empty token", args: []string{"--token="}, parsed: true},
 		{name: "token argument", args: []string{"--token=override"}},
 		{name: "argument separator", args: []string{"--profile=" + profile, "--", "--token=argument"}, allowed: true},
 		{name: "invalid profile", args: []string{"--profile="}},
@@ -863,6 +866,12 @@ func TestCrossPlatformCoverageGrayCachedInvocationOverrides(t *testing.T) {
 			root := &cobra.Command{Use: "dws"}
 			root.SetContext(context.WithValue(context.Background(), grayProcessArgsKey{}, tc.args))
 			access := newGrayAccess(&GlobalFlags{Profile: profile, Token: tc.token})
+			root.Flags().String("token", "", "")
+			if tc.parsed {
+				if err := root.ParseFlags(tc.args); err != nil {
+					t.Fatal(err)
+				}
+			}
 			grants, err := access(root, cli.GrayCached)
 			if err != nil || (len(grants.Products) != 0) != tc.allowed {
 				t.Fatalf("unexpected grants: %+v, %v", grants, err)

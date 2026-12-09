@@ -10,6 +10,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/spf13/cobra"
 )
 
@@ -99,6 +100,54 @@ func TestCrossPlatformCoverageGrayCommandOnReleasedProductAndPromotion(t *testin
 	}
 }
 
+func TestCrossPlatformCoverageGrayCachedExecutionModes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		flag    string
+		mode    GrayMode
+		granted bool
+	}{
+		{name: "online", mode: GrayDiscover, granted: true},
+		{name: "dry run", flag: "dry-run", mode: GrayCached, granted: true},
+		{name: "mock without grant", flag: "mock", mode: GrayCached},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := &cobra.Command{Use: "dws"}
+			product := &cobra.Command{Use: "sample", Annotations: map[string]string{GrayProduct: "sample", GrayCachedProduct: "sample"}}
+			leaf := &cobra.Command{Use: "read"}
+			root.AddCommand(product)
+			product.AddCommand(leaf)
+			leaf.Flags().Bool("dry-run", false, "")
+			leaf.Flags().Bool("mock", false, "")
+			if tc.flag != "" {
+				if err := leaf.Flags().Set(tc.flag, "true"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			err := CheckGrayExecution(leaf, func(_ *cobra.Command, mode GrayMode) (GrayGrants, error) {
+				calls++
+				if mode != tc.mode {
+					t.Fatalf("discovery mode = %v, want %v", mode, tc.mode)
+				}
+				if tc.granted {
+					return GrayGrants{Products: []string{"sample"}}, nil
+				}
+				return GrayGrants{}, nil
+			})
+			if calls != 1 || (err == nil) != tc.granted {
+				t.Fatalf("access called %d times, result %v", calls, err)
+			}
+			if !tc.granted {
+				var denied *apperrors.Error
+				if !errors.As(err, &denied) || denied.Reason != "gray_not_enabled" || denied.ExecutionStarted == nil || *denied.ExecutionStarted {
+					t.Fatalf("unexpected denial: %#v", err)
+				}
+			}
+		})
+	}
+}
+
 func grayTestCommands() (*cobra.Command, *cobra.Command, *cobra.Command) {
 	root := &cobra.Command{Use: "dws"}
 	product := &cobra.Command{Use: "sample"}
@@ -175,6 +224,26 @@ func TestCrossPlatformCoverageGrayPresentation(t *testing.T) {
 	}
 	if leaf.Parent() != product || alias.Parent() != root {
 		t.Fatal("completion removed executable commands")
+	}
+}
+
+func TestCrossPlatformCoverageGrayCompletionLeavesOrdinaryPreRunIntact(t *testing.T) {
+	blocked := errors.New("ordinary pre-run failed")
+	for _, previous := range []func(*cobra.Command, []string) error{
+		nil,
+		func(*cobra.Command, []string) error { return blocked },
+	} {
+		root, _, _ := grayTestCommands()
+		root.SilenceErrors, root.SilenceUsage = true, true
+		root.PersistentPreRunE = previous
+		var surface GraySurface
+		surface.Bind(root, nil)
+		surface.ProtectArgumentDiscovery(root, []string{cobra.ShellCompRequestCmd, "sample", "find", "--"})
+		root.SetArgs([]string{"sample", "list"})
+		err := root.Execute()
+		if previous == nil && err != nil || previous != nil && !errors.Is(err, blocked) {
+			t.Fatalf("ordinary command pre-run returned %v", err)
+		}
 	}
 }
 
