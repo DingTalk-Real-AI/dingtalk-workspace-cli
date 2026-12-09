@@ -1,94 +1,111 @@
-# Server 全指令双模式验证记录（未验收完成）
+# Server 全指令双模式闭环验收
 
-任务：[DWSH-7408](https://costack.alibaba-inc.com/dws-harness/workbench/tasks/DWSH-7408)；交付对象：[Draft PR #1682](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pull/1682)。日期：2026-12-08～09。
+任务：[DWSH-7408](https://costack.alibaba-inc.com/dws-harness/workbench/tasks/DWSH-7408)；[Draft PR #1682](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pull/1682)。
 
-**结论：完整清单已执行，100% 可执行/一致性目标尚未达到。不得据此将 PR 转为 Ready 或声明 V1–V4 全通过。** 基于 `aeceea749fcb655fd96436dc9d8d2e6cb9b1d4c7`，独立生产修复提交为 `be05c318ee720f77bdaca173a774ba5fd39796a4`。后续提交保存本报告、夹具及失败矩阵；最终提交号以 PR head 和任务回复回读为准。
+本轮在 `feat/server-mode`、`0ae31353f071eb518216d2a6b08c625c4337793d` 基础上继续修复原 368 个未通过项。当前二进制与实时 Cobra/完整 Schema 的独立完整重跑为 **1,735 / 1,735，失败 0**；未用历史通过项相加充当最终验收。
 
-## 清单与计分口径
+## 清单与执行结果
 
-`TestAllCommandsExportInventory` 遍历实时完整 Cobra 树，导出 2,116 个节点、1,609 个公开可执行叶子。真实 `./dws schema` 导出 37 产品、1,618 个唯一工具路径。两者取并集得到 **1,732 个规范路径**（包括 114 个非 Schema 公开叶子、123 个非公开叶子集合中的 Schema 兼容/父级/隐藏入口），另加 `help`、`--help`、`--version` 三条运行时展示入口，共 **1,735 条矩阵记录**。别名保存在对应规范路径记录中，不重复充当新工具计数。
+Cobra 2,116 个节点、1,609 个公开可运行叶子；完整 Schema 37 个产品、1,618 个工具/唯一路径。并集 1,732 个规范路径，加 `help` / `--help` / `--version` 3 个运行时入口，共 **1,735**。别名保留在规范路径行，不重复计数。相对旧清单无新增、无删除；实时节点差异仅为表单题目创建等待参数、工具栏删除校验元数据。
 
-| 分类 | 总数 | 本轮通过 | 未通过 |
-|---|---:|---:|---:|
-| 业务执行候选 | 1,543 | 1,178 | 365 |
-| 本地操作/明确退役入口/展示 | 19 | 16 | 3 |
-| 既有 Server 策略禁用 | 173 | 173 | 0 |
-| 合计 | **1,735** | **1,367** | **368** |
+| 分类 | 条数 | 本地 | Server | 判定 |
+|---|---:|---|---|---|
+| 可执行业务 | 1,530 | 全部 exit 0，1,975 次真实 Mock HTTP 命中 | 全部 exit 0，1,975 次真实 Mock HTTP 命中 | 返回与请求参数一致，零未命中 |
+| 本地操作、展示、既有退役/能力保护 | 29 | 17 条 exit 0；12 条按既有拒绝契约返回 | 同本地 | 29/29、上游 0 |
+| Server 策略禁用 | 176 | 仅执行真实二进制 `--help`，全部 exit 0 | 实际禁用路径 HTTP 403、上游 0 | 176/176 符合策略 |
+| 合计 | **1,735** | | | **1,735 通过 / 0 失败** |
 
-业务成功必须同时满足：两端 exit 0、两端有实际 Mock HTTP 请求、归一化 stdout 相同、实际上游 method/path/tool/arguments 相同。两端同样报错仍失败；“零命中但 exit 0”仍失败。本轮这种零命中成功记录为 0。现有 `pass` 不能解释为所有夹具均已合法：仍有必填参数、枚举、复合流程响应形状等夹具缺口，因此 V1 仅清单覆盖完成，合法可执行用例覆盖未完成。
+每端 1,975 次命中包含：1,831 次 `tools/call`、95 次 `tools/list`、24 次 PUT、24 次 GET、1 次流式 multipart POST。除原生 `api` 的实际 HTTP GET 外，每条业务命令均有真实 MCP 工具调用，未将仅服务发现当成业务成功。`+build-plan-verify` 先在两端分别真实执行构建计划生成检查点，前置调用单独留档，不混入目标指令命中。
 
-业务本地模式：1,193 条 exit 0、1,486 条有命中，共 1,776 次最终尝试上游命中；Server：1,192 条 exit 0、1,473 条有命中，共 1,751 次。上述命中包含实际发现/编排步骤，不能把发现请求单独解释为成功的业务写入；最终通过仍要求整个命令 exit 0 及两端请求序列一致。自适应失败尝试另外保留在原始记录，不混入最终尝试次数。
+业务通过必须同时满足两端 exit 0、上游命中 >0、规范化 stdout 相同，以及全部上游 method/path/tool/关键参数序列相同。二进制上传比较原始字节 SHA-256；multipart 比较字段、文件名、大小与内容 SHA-256，不比较随机 MIME boundary。8 个已声明 `pending` 的异步/状态读取结果保留其 pending 语义，不据此宣称远端异步操作完成。策略禁用行的原始比较可为 different，预期就是本地帮助与 Server 403 的差异，不算业务等价成功。
 
-禁用命令的本地侧仅执行 `--help`，避免修改宿主认证、安装软件、启动监听等副作用；Server 侧使用实际禁用路径，全部 HTTP 403、上游 0。此结果证明策略拒绝与本地帮助兼容，**不证明这些管理命令在本地实际执行了修改动作**。五条明确退役命令保留并要求 `command_retired`、exit 3、上游 0，不恢复已退役能力、不算业务成功。
+## 分类审查：分母保持 1,735
 
-## 真实执行环境
+按本次用户拍板，`chat message send-by-webhook` / `chat +messages-send-by-webhook` 加入 Server 禁用，CLI 保持原样。另将会换票并持久化宿主 Profile 的 `dingtalk-tag manage login` 纳入既有 auth/profile 禁用策略，补齐登录别名入口；没有禁用其余数字员工业务。
 
-macOS Darwin；官方 `make build` 产出的真实二进制；本地临时 jailed 工作区。每条命令拥有独立 CWD，两模式之间重置输入文件。CLI 用隔离 `local-home` 的合成 file-keychain 凭证；Server 使用另一份 HOME，并由 Header 注入合成 Token/CorpID/UserID/Trace。不会从执行人的真实配置或 Keychain 取凭证。
+根据实际实现，原候选中的 `aitable +task-report`、`dingtalk-tag channel binding`、`whiteboard render` 属于本地操作；以下七条有既有、无条件的能力/退役保护，保留行并要求两端相同错误、非零退出、上游 0：
 
-所有批量 CLI 子进程和 Server 进程均套 Darwin `sandbox-exec`：仅允许 loopback 出站、拒绝浏览器/osascript 执行与 Apple Event。启动前对 TEST-NET 地址的 connect 自检得到 EPERM。Mock 代理对 CONNECT 使用自建临时 CA 的本地 TLS 终止，**不连接目标主机**；仅在子进程的 `DWS_CA_BUNDLE` 信任，未修改系统信任或 Keychain。上传使用符合现有域名/443 校验的假 OSS URL，没有放宽上传 URL、TLS 或 SSRF 门禁。批量子进程环境采用白名单，不继承执行人的代理、凭证或 Agent 配置。
+- `aisearch +search-behavior` / `aisearch +search-enterprise`：`aisearch/aisearch.go` 的 capability_unavailable。
+- `chat media upload`：`helpers/chat.go` 已下线保护。
+- `ding +send-by-message`：`ding/common.go` 的 write_fixture_unavailable。
+- `live +list-my-lives`：`live/live.go` 的 capability_unavailable。
+- `pat +authorize`：`pat/pat.go` 的既有 routed 保护。
+- `todo +upload-attachment`：`todo/lifecycle.go` 明确未复制原子上传事务。
 
-## 已落实的生产修复
+加上原有 5 条 command_retired，合计 12 条按拒绝契约验收；没有恢复退役能力。分类从业务 1,543 / 本地 19 / 禁用 173，调整为 1,530 / 29 / 176，全部原路径仍在矩阵。
 
-| 位置 | 根因及修复 | 回归 |
+## 生产修复与回归
+
+| 具体指令/链路 | 根因及修复 | 主要文件 |
 |---|---|---|
-| `internal/app/legacy.go` | Server 薄 chat 路由不含完整 shortcut 叶子，却执行完整树兼容注解，触发构树 panic。仅完整树执行该严格注解，CLI/Schema 完整树断言不变。 | `TestAllCommandsRetiredChatPreservesFailureContract`；全量 chat 路由实测 |
-| `internal/app/execute_request.go` | 请求错误边界遗漏 CLI 的统一 ResultStore/错误 envelope；弃用提示因绑定 Out 混入 stdout。对齐 CLI 已发结果处理与统一错误封装，将请求自有命令的弃用提示还原到 stderr。 | 退役 chat JSON、ExecuteRequest 隔离回归 |
-| `internal/app/request_files.go` | URL-or-file 的 `--image` 被错误解析为本地路径，导致 URL 改写或 disabled 模式误拒绝。保留有效 HTTP(S) URL，由所属命令继续做网络校验，本地文件仍执行 FS 检查。 | `TestRequestImageURLIsNotAHostPath` |
-| `internal/app/server_backend.go` | admission 路径遇位置参数后停止，遗漏其后的 `--yes`。停止路径匹配后仍扫描已知 flag；不把其他 flag 的值当确认；bool 与 Cobra ParseBool 一致。 | `TestAllCommandsAdmissionReadsTrailingConfirmation` |
-| `internal/pipeline/flagmatch.go` | Cobra 延迟安装的 `--help` 被模糊纠错成 `dev mcp tool` 的 `--http`。保留 help 控制 flag，其余纠错保持。 | `TestFuzzyMatchPreservesLazyCobraHelp`；173 条禁用路径帮助/403 实测 |
+| 两条 Webhook | 按用户决定在归一化前后拒绝，显式 allow-list 不能绕过 | `internal/server/config.go`、`webhook_policy_test.go` |
+| `pat browser-policy`、`pat +browser-policy` | 改为请求沙箱 pat_policy.json，disabled 拒绝，不读取宿主 patConfigDir | `internal/pat/browser_policy.go`、`internal/shortcut/pat/pat.go` |
+| 文档媒体、下载/导出、钉盘文件、闪记导出 | 请求绝对路径与仅接受相对路径的旧 helper 冲突；统一请求根、保留目录意图与用户路径显示；临时文件、发布/清理使用 os.Root | `internal/app/request_files.go`、`internal/execctx/*`、`internal/localio/*`、doc/drive/minutes helpers/shortcuts |
+| 文档/HTML/Markdown/邮件/白板/AI 表附件的实际传输 | 旧 GET/PUT 绕过已配置网络策略，部分 CLI 下载 DNS 失败；全部遵循可信 netpolicy，保留 TLS、重定向与 URL 校验 | `helpers/doc.go`、`markdown_diff.go`、`mail.go`、`whiteboard_export_download.go`、`aitable/attachment_composite.go` |
+| `drive comment list` | 丢弃命令 Context，Server 调到默认 Caller 并 panic；传递请求 Context | `helpers/file_comment.go` |
+| `chat toolbar remove-custom` | 旧委托调用的确认校验标记缺失；在 LeafSpec.Validate 完成参数校验，保持 --yes 保护 | `helpers/chat/toolbar_remove_custom.go`、`chat_toolbar.go` |
+| `aitable form questions create` | 复用字段创建 RunE，却漏挂 wait / wait-timeout，默认 0 导致未发请求；补齐独立 flag | `helpers/aitable.go` |
+| 数字员工 binding/reply/operator-private | 请求路径读取全局 Profile 与宿主元数据；改为请求 profile 参数、AuthContext 与沙箱 .dws 元数据 | `helpers/deap_agent_binding.go`、相关 channel / lifecycle / access_policy helper |
+| AI 表构建计划、检查点、恢复日志、导出 | 宿主身份/路径依赖；运行时冻结可信路由，身份绑定请求凭证与组织；沙箱文件、锚定 fd 的 OS 锁、原子发布 | `app/execute_request.go`、`event/lock/lock.go`、`shortcut/aitable/*` |
+| `pat chmod` | Server 输出落到进程 stdout；兼容授权还临时修改进程 Env；改用请求输出和 Trace Context，CLI 原输出语义保留 | `internal/pat/chmod.go`、`app/request_auth.go` |
+| `chat +messages-resource-download` | 校验和发布依赖进程 CWD；改为请求相对/绝对路径、临时文件、原子覆盖或 no-clobber Link | `shortcut/chat/resource_download.go`、`resource_recovery.go` |
+| `whiteboard +insert-image` | 图片快照与恢复回执使用宿主目录；改为请求根内读写、清理和回执更新 | `shortcut/whiteboard/insert_image.go` |
+| 图片上传/下载输出路径 | Server 回执暴露内部展开路径，与 CLI 用户原输入不同；IO 使用解析后路径，回执用 PathLabels 恢复原拼写 | `helpers/image_upload.go`、`sheet_export_csv.go`、`mail.go`、`drive.go` 等 |
 
-这些修复未修改禁用集合、未删工具、未削弱安全校验。矩阵中的失败也可能是夹具问题，不能据此随意改变生产校验让假数据通过。
+新增隔离测试覆盖 PAT/数字员工/AI 表文件、身份与锁、消息资源无覆盖发布、白板图片回执；所有临时 package-var 替换使用 testseam.Swap。本轮新增/调整的 Cobra 执行测试通过 corecmd.*ForTest。测试录制器仅经 ForTest 边界启用，CLI/Server 生产路径不读取录制开关、不调用录制器。
 
-## 尚未解决的差距与待决策项
+## 夹具、严格比较与原始证据
 
-两个结构化问题已在原触发线程发出，尚无用户选择：
+259 条业务用例使用成功单测录制的 argv、输入文件和 MCP 响应；其余 1,271 条使用声明/示例构造及逐项审核的正向 Mock 形状。录制成功本身不计分，全部仍须真实二进制双端执行通过；选中响应无显式 success=false / IsError 负向回执。复杂写入包含真实本地 HTTP 文件传输与读回，记录实际工具与参数。
 
-1. `pat browser-policy`、`pat +browser-policy` 是宿主策略管理。隔离实测确认会向 jail 外的测试 HOME 配置写 `pat_policy.json`。推荐明确 Server 403；另一方案需设计请求级策略存储及生命周期。当前两条均强制失败，未擅自扩大禁用集合，也未把宿主落盘当成功。
-2. `chat +messages-send-by-webhook`、`chat message send-by-webhook` 的自身必填 `--token` 是机器人业务凭证，会遮蔽根 OAuth flag。现有 SEC-03 禁止 argv 明文 Token，现有 Client 会将其误映射为 OAuth Authorization。推荐独立业务凭证 Header/请求上下文与全链路脱敏；另一方案是明确 Server 403。未放宽 SEC-03、未把 OAuth Token 冒充 Webhook Token。
+比较只处理具名临时差异：自动 UUID（校验格式与命令范围）、两个“当前时间”查询的等宽窗口（偏移 <=5s）、任务耗时、已记录的请求/trace 时间字段。身份摘要、凭证绑定、业务字段、文件内容仍严格比较。图表/预览/白板图片回执有实际文件 SHA 或内容见证，不删除业务载荷来制造一致。
 
-仍有独立于上述决策的未完成工作：旧文档/文件 helper 读取进程 CWD，和请求预处理改写成绝对路径后的相对路径校验冲突；部分下载返回路径基准不同；部分 SDK/legacy 安全确认或错误结果不一致；复合流程 Mock 返回形状、枚举/DSL/文件内容夹具尚需逐项完善。它们仍保留为失败，不能把全部 368 项归因于这两个待决策问题。
+首轮完整重跑为 1,734/1,735；唯一剩余项是 ZIP 默认时间戳导致两端上传内容 SHA 不同。固定合成 ZIP 时间戳后，基于最新实时清单独立完整重跑 **1,735/1,735**。比较器、逐字节上传见证与流式矩阵读取器共有 18 个 Python 回归测试，包含错身份、错载荷、时间窗变化、截断/漏行、目录逃逸的拒绝测试。
 
-本轮业务 exit_code 不同的路径为：`aitable +workflow-disable`（本地 -9，原因未确认）、`chat +messages-send-by-webhook`、`chat message download-media`、`chat message send-by-webhook`、`chat toolbar remove-custom`、`doc +checkpoint-update`、`doc +download-overwrite`、`doc +export`、`doc +import`、`doc +media-insert`、`doc +media-upload`、`doc +resource-download`、`doc download`、`drive comment list`、`drive download`、`drive download-version`、`html fetch`、`html patch`、`markdown fetch`、`markdown patch`、`minutes +download`、`minutes +export-pack`。其余失败及两端具体 argv、exit、请求、错误摘要全部见矩阵，不能把“exit 相同”当作业务一致成功。
+完整原始 JSON 为 602,671,823 字节，gzip 无损归档为 12,865,125 字节。解压后 SHA-256 与原始文件一致：`cad23d662c46171579d7854921267b6c232ef9b5d2c9826d2170152fbab0bfe4`。
 
-## 回执与证据
+- `server-mode-all-commands-matrix.json`：1,735 条可检索索引，保留 argv、分类、Mock 参数、请求序列、双端退出码/命中/返回摘要、完整 stdout/stderr 的 SHA 与引用。
+- `server-mode-all-commands-transcripts.json.gz`：上述完整 JSON（含全部 stdout/stderr 与原始响应），未因体积删行。
+- `server-mode-all-commands-fixtures.json`：可独立复现的全部正向输入/嵌入录制响应；不需要原机器上数万个临时录制文件。
+- `server-mode-all-commands-receipts.json`、`server-mode-all-commands-validation.log`：逐条验证命令、退出码、原始日志和校验和。
 
-- `make build`：exit 0。
-- 新全量双模式验证：exit **1**，1,367/1,735 通过；完整清单执行率 100%，业务一致成功率 1,178/1,543。
-- 定向修复 `go test -race ./internal/pipeline/... ./internal/app -run 'Test(Fuzzy|AllCommandsRetired|AllCommandsAdmission|RequestImageURL|ExecuteRequest|ServerRoute)' -count=1`：exit 0。
-- 扩大包回归 `go test -race ./internal/execctx/... ./internal/server/... ./internal/app/... ./internal/pipeline/... ./test/servermode/...`：exit **1**。execctx/server/perfprobe/pipeline/handlers/servermode 全过；app 包在默认 10m 总超时处终止，不能记为通过。未观察到 DATA RACE 报告不能替代完整通过。
-- app 请求/路由/Phase 2/serve 定向 `-race`：exit 0，30.344s；此结果不抹掉扩大包回归的总超时。
-- `verify-server-mode.sh`：exit 0，双预设 44/44 PASS，44,074.8ms。
-- `verify-server-client.py ./dws`：exit 0，HTTP/UDS/真实二进制演示与 Client 单元契约通过，4.164s。
-- 六项策略 `check-server-isolation`、`check-manual-cobra-parsing`、`check-typed-validation-errors`、`check-generated-drift`、`check-cobra-patch`、`check-schema-catalog`：全部 exit 0。隔离基线 1,029，无新增；Schema 37 产品/1,618 工具。
-- Python 计分/留档契约单测：5 项，exit 0。显式 discovery 参数的二进制抽验 4 条中 3 条通过，api 夹具仍 exit 3/零命中，整体 exit 1；未把抽验当全量复验。
+## 安全与范围
 
-详细命令/退出码/日志校验值见 `server-mode-all-commands-receipts.json`。机器矩阵为 `server-mode-all-commands-matrix.json`：每条含路径、分类、argv、Mock 参数/候选来源、两模式命中次数/实际请求/exit/success、比较结论、待决策标记；大 stdout/stderr 保留摘要与 SHA-256，并引用原始 transcript。完整原始 JSON、库存、Schema、响应候选、Mock discovery、逐命令日志通过原任务附件归档；临时 TLS 私钥、测试 HOME、软件/二进制不进附件或仓库。
+所有批量 CLI 子进程与 Server 都在仅允许 loopback 出站的 Darwin sandbox-exec 中，启动前非 loopback connect 自检为 EPERM。Mock 对 CONNECT 使用自建临时 CA 本地终止，绝不向目标主机转发；CA 仅注入测试子进程，未修改系统信任。CLI / Server 使用不同隔离 HOME；凭证全部合成，未读取真实 Keychain 或发送真实钉钉业务请求。请求 Env 的 Hard-Deny、URL/TLS/SSRF 策略未放宽。白板下载仅允许当前宿主可信网络策略指定的那个代理端点走代理连接；直连仍按公网 IP 校验，保留重定向凭据清理，复用进程连接池。
+
+隔离基线 **1,029 → 1,009（净减 20）**。新增词法项仅为测试录制器的 4 处本地文件 IO、ServerRuntime 构造时冻结可信路由的 2 处 Env 读取；请求路径不得写进程 Env。既有 CLI/宿主管理入口保留原语义；基线是回归指标，SEC/race 才是执行隔离证据。
+
+## 完整验证回执
+
+源码修复提交：`86efe3b655cf95f6217ee18a79a0e4bb301896ef`；验收资料单独提交，完整交付 SHA 以 PR head / 本文件 Git 历史及 DWSH-7408 触发线程回读为准。验证时工作树源码与修复提交一致；原始日志见 validation.log，精确命令与 SHA-256 见 receipts.json。
+
+| 命令/套件 | 实测结果 |
+|---|---|
+| `make build` | exit 0；官方 darwin/arm64 runtime payload 签名/附加成功 |
+| 指定 `-race -timeout=60m` 完整命令 | exit 0；app 1916.254s；test/servermode 35.486s；无 race / fail |
+| helpers/corecmd/localio/execctx/锁/变更 shortcuts 扩展 race | exit 0；helpers 687.606s |
+| 全部 1,735 条实际双模式比较 | 1735 PASS / 0 FAIL / 0 未执行；每端业务命中 1975 |
+| `verify-server-mode.sh` | 44/44 PASS，31930.5ms；UDS+jailed / TCP+disabled |
+| `verify-server-client.py ./dws` | exit 0；真实二进制 local/proxy help、403、missing socket、SIGTERM |
+| 6 项指定策略门禁 | 全部 exit 0；Schema catalog 37 产品 / 1618 工具 |
+| 3 平台 `go build ./...` | linux/amd64 19.224s、darwin/arm64 21.132s、windows/amd64 22.603s，全部 exit 0 |
+| Python 夹具/比较器/流式读取回归 | 5+9+4 = 18 tests，全部 PASS |
+
+stderr 全量保留在原始留档；逐指令业务比较按约定核对 exit/stdout/上游参数，CLI Client 的字节还原另由其回归验证。
 
 ## 复现
 
-先使用仓库 Go 工具链及 Node 完整安装目录，将 `CODEX_HOME` 从执行环境移除，设置 `DWS_PACKAGE_VERSION=0.0.0-test DWS_CONNECT_NO_INSTALL=1`。所有 evidence 输出放仓库外，不提交完整生成的 Schema 目录。
+Go 实测版本 1.26.7。先 make build；用 TestAllCommandsExportInventory 生成当前 Cobra 清单与临时 CA，用隔离 HOME 的 `./dws schema --all -f json` 导出完整 Schema，然后执行：
 
 ```sh
-make build
-DWS_ALL_COMMANDS_INVENTORY=/absolute/evidence/all-commands-inventory.json \
-DWS_ALL_COMMANDS_TLS=/absolute/evidence/all-commands-mock-ca \
-go test ./internal/app -run '^TestAllCommandsExportInventory$' -count=1
-# 在隔离 HOME/config 中执行真实 ./dws schema，保存 all-commands-schema.json。
-DWS_ALL_COMMANDS_FIXTURES=/absolute/evidence/all-commands-candidates.json \
-go test ./internal/app -run '^TestAllCommandsExportMockCandidates$' -count=1
 python3 scripts/acceptance/verify_all_commands.py \
-  --inventory /absolute/evidence/all-commands-inventory.json \
-  --schema /absolute/evidence/all-commands-schema.json \
-  --tls /absolute/evidence/all-commands-mock-ca \
-  --candidates /absolute/evidence/all-commands-candidates.json \
-  --discovery /absolute/evidence/all-commands-discovery.json \
-  --output /absolute/evidence/all-commands-next.json \
-  --binary ./dws --execute --jobs 8 --adapt 6
-python3 scripts/acceptance/summarize_all_commands.py \
-  /absolute/evidence/all-commands-next.json /absolute/evidence/matrix.json
-python3 scripts/acceptance/test_all_commands.py
+  --inventory "$OUT/inventory.json" --schema "$OUT/schema.json" \
+  --tls "$OUT/mock-ca" --binary ./dws --execute \
+  --case-seed docs/acceptance/server-mode-all-commands-fixtures.json \
+  --discovery docs/acceptance/server-mode-all-commands-mock-tools.json \
+  --output "$OUT/matrix.json" --jobs 8 --go go
 ```
 
-`--discovery` 明确传入本轮从实际工具调用和 missing-tool 诊断提取的 648 个 Mock 广告名，与第四轮原先读取 round1 transcript 的工具集合相同；不代表这些工具全部执行成功。响应候选为 309 个工具的 1,634 个测试字面量，必须经真实命令成功才选用。基于预定义成功条件判定，不自动把观察结果改为预期。当前执行器仅声明支持带出站隔离的 Darwin；其他平台拒绝运行，未假称跨平台测试通过。
+录制输入由 corecmd/shortcut 的 ForTest 接缝提取；正式验收不要求开启录制环境变量。驱动在非 Darwin 环境拒绝启动，避免没有等价网络隔离时执行批量命令；普通 Go 安全回归和跨平台编译不受此限制。
 
-下一步须先确认两项安全协议取舍，继续修复文件上下文/响应夹具等余项，重跑完整矩阵至失败数为 0，并重新取得未通过/超时的回归结果；本报告保留当前失败证据，不作为最终收官报告。
+PR 保持 Draft；Stage3 真实钉钉环境灰度仍按原收官报告的人工清单执行。本轮技术验收不代表正式评审、合并或发布，任务保留待合并状态。

@@ -1,97 +1,289 @@
 {
-  "tested_production_commit": "be05c318ee720f77bdaca173a774ba5fd39796a4",
-  "acceptance_complete": false,
-  "commands": [
-    {
-      "command": "make build",
-      "exit_code": 0,
-      "log": "all-commands-build-current.log",
-      "log_sha256": "e22a2a3a4249cba0670cc536d58f1ad971236f2ff338b2d640e0c49dc8230aed"
+  "implementation_commit": "86efe3b655cf95f6217ee18a79a0e4bb301896ef",
+  "implementation_base": "0ae31353f071eb518216d2a6b08c625c4337793d",
+  "source_matches_implementation_commit": true,
+  "evidence_commit_reference": "git log -1 --format=%H -- docs/acceptance/server-mode-all-commands-report.md",
+  "go_version": "go1.26.7 darwin/arm64",
+  "acceptance_complete": true,
+  "coverage": {
+    "cobra_nodes": 2116,
+    "public_runnable_leaves": 1609,
+    "products": 37,
+    "schema_tools": 1618,
+    "schema_unique_paths": 1618,
+    "union": 1735,
+    "missing": [],
+    "extra": [],
+    "changed_node_paths": [
+      "aitable form questions create",
+      "chat toolbar remove-custom"
+    ]
+  },
+  "matrix": {
+    "total": 1735,
+    "passed": 1735,
+    "failed": 0,
+    "categories": {
+      "local": 29,
+      "business": 1530,
+      "server-forbidden": 176
     },
-    {
-      "command": "full dual-mode matrix --jobs 8 --adapt 6",
-      "exit_code": 1,
-      "log": "all-commands-round4.log",
-      "log_sha256": "5ca149908625ba7c88694239a434b94076ccf0c1c46be1c2c3ac02c48f38478c"
-    },
-    {
-      "command": "go test -race ./internal/execctx/... ./internal/server/... ./internal/app/... ./internal/pipeline/... ./test/servermode/...",
-      "exit_code": 1,
-      "log": "all-commands-race.log",
-      "log_sha256": "845d520ac33b3f250128c8ceca97449078bd349fe71526e16941acc03c71d792"
-    },
-    {
-      "command": "go test -race ./internal/pipeline/... ./internal/app -run Test(Fuzzy|AllCommandsRetired|AllCommandsAdmission|RequestImageURL|ExecuteRequest|ServerRoute) -count=1",
-      "exit_code": 0,
-      "log": "all-commands-fixes-race-final.log",
-      "log_sha256": "714c823259f111570231a7302135cbdc1848391ed5171e7678d13d51846f8584"
-    },
-    {
-      "command": "python3 scripts/acceptance/test_all_commands.py",
-      "exit_code": 0,
-      "log": "all-commands-accounting-tests.log",
-      "log_sha256": "888a0c0ed615e57d32cf72be501b0c355f33b8613c81dfdaa99db33d7959487e"
-    },
+    "business_commands": 1530,
+    "upstream_hits_per_mode": 1975,
+    "upstream_mcp_calls_per_mode": 1831,
+    "discovery_requests_per_mode": 95,
+    "business_without_execution_calls": 0,
+    "forbidden_http403": 176,
+    "forbidden_upstream_hits": 0,
+    "local_contracts": 29,
+    "pure_local_exit0": 17,
+    "existing_rejection_contracts": 12
+  },
+  "initial_full_rerun": {
+    "passed": 1734,
+    "failed": 1,
+    "root_cause": "synthetic Skill ZIP per-mode modification timestamp changed upload SHA; fixed by explicit ZipInfo timestamp"
+  },
+  "transcripts": {
+    "raw_sha256": "cad23d662c46171579d7854921267b6c232ef9b5d2c9826d2170152fbab0bfe4",
+    "archive_sha256": "61fe1904b32b93b5efaacb48af90509060c5b8760ce78eff4a1b72f401284cbc",
+    "raw_bytes": 602671823,
+    "archive_bytes": 12865125,
+    "duration_s": 2.027
+  },
+  "baseline": {
+    "before": 1029,
+    "after": 1009
+  },
+  "race": {
+    "main_exit_code": 0,
+    "app_duration_s": 1916.254,
+    "servermode_duration_s": 35.486,
+    "extra_exit_code": 0,
+    "helpers_duration_s": 687.606
+  },
+  "stage2": {
+    "passed": 44,
+    "failed": 0,
+    "duration_ms": 31930.5
+  },
+  "client_exit_code": 0,
+  "policies": [
     {
       "command": "./scripts/policy/check-server-isolation.sh",
       "exit_code": 0,
-      "log": "all-commands-check-server-isolation.log",
-      "log_sha256": "a2f50029b38dcb0322011709111b1d6a7fc02939bf23597ce0335216ae756955"
+      "duration_s": 0.659,
+      "log": "../evidence/all-commands-final-policy-server-isolation.log"
     },
     {
       "command": "./scripts/policy/check-manual-cobra-parsing.sh",
       "exit_code": 0,
-      "log": "all-commands-check-manual-cobra-parsing.log",
-      "log_sha256": "577c4a3d00400dbb6629a73ab2c1f326550f274ea2ed655b0e510365d397fbd4"
+      "duration_s": 0.379,
+      "log": "../evidence/all-commands-final-policy-manual-cobra-parsing.log"
     },
     {
       "command": "./scripts/policy/check-typed-validation-errors.sh",
       "exit_code": 0,
-      "log": "all-commands-check-typed-validation-errors.log",
-      "log_sha256": "d6713d1e233bc4d49098cf464e14d2f7bbab4b32cf15c071bbc9068f486cc0d0"
+      "duration_s": 7.536,
+      "log": "../evidence/all-commands-final-policy-typed-validation-errors.log"
     },
     {
       "command": "./scripts/policy/check-generated-drift.sh",
       "exit_code": 0,
-      "log": "all-commands-check-generated-drift.log",
-      "log_sha256": "7e9f734bb5dbec66c323c2da6924f6b868e41b1d5b487ae86126a5d5d1419f69"
+      "duration_s": 67.529,
+      "log": "../evidence/all-commands-final-policy-generated-drift.log"
     },
     {
       "command": "./scripts/policy/check-cobra-patch.sh",
       "exit_code": 0,
-      "log": "all-commands-check-cobra-patch.log",
-      "log_sha256": "e48519730c9380f3a7ba8d5c40dec8e731dfd833c3f28dc1c3e26a72c77d0a28"
+      "duration_s": 11.162,
+      "log": "../evidence/all-commands-final-policy-cobra-patch.log"
     },
     {
       "command": "./scripts/policy/check-schema-catalog.sh",
       "exit_code": 0,
-      "log": "all-commands-check-schema-catalog.log",
-      "log_sha256": "5a76b2d15f91c8de39b572a11fc1b887809387056281d4f9912fb08ffd6aa3ea"
+      "duration_s": 170.184,
+      "log": "../evidence/all-commands-final-policy-schema-catalog.log"
+    }
+  ],
+  "cross_builds": [
+    {
+      "command": "GOOS=linux GOARCH=amd64 go build ./...",
+      "exit_code": 0,
+      "duration_s": 19.224,
+      "log": "../evidence/all-commands-final-build-linux-amd64.log"
+    },
+    {
+      "command": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "exit_code": 0,
+      "duration_s": 21.132,
+      "log": "../evidence/all-commands-final-build-darwin-arm64.log"
+    },
+    {
+      "command": "GOOS=windows GOARCH=amd64 go build ./...",
+      "exit_code": 0,
+      "duration_s": 22.603,
+      "log": "../evidence/all-commands-final-build-windows-amd64.log"
+    }
+  ],
+  "commands": [
+    {
+      "command": "make build",
+      "exit_code": 0,
+      "source_log": "all-commands-committed-build.log",
+      "log_bytes": 465,
+      "sha256": "cc232e688c5433cb9969a6cef3a2d1a102b48ebcabb4e6a73342ae0df17a7b46",
+      "log_mtime": "2026-12-09T14:53:35.190603+08:00"
+    },
+    {
+      "command": "env -u CODEX_HOME DWS_PACKAGE_VERSION=0.0.0-test go test -race -timeout=60m ./internal/execctx/... ./internal/server/... ./internal/app/... ./internal/pipeline/... ./internal/pat/... ./test/servermode/...",
+      "exit_code": 0,
+      "source_log": "all-commands-frozen-v2-race.log",
+      "log_bytes": 666,
+      "sha256": "017feb7a713bec820bb28695b2c76f0c5b47a3a97a3ec2ba904b89d0c080d2a5",
+      "log_mtime": "2026-12-09T14:43:38.402219+08:00"
+    },
+    {
+      "command": "go test -race -timeout=60m (helpers/corecmd/localio/acceptancecapture/event-lock and changed shortcut packages)",
+      "exit_code": 0,
+      "source_log": "all-commands-frozen-v2-extra-race.log",
+      "log_bytes": 1773,
+      "sha256": "702dded9e5937a5ca758903b966f29e673342639e757ad1815f63c13ab5844be",
+      "log_mtime": "2026-12-09T14:23:17.821936+08:00"
+    },
+    {
+      "command": "verify_all_commands.py: fresh inventory/schema + independent 1735-case actual CLI/HTTP execution",
+      "exit_code": 0,
+      "source_log": "all-commands-final-v2-full.log",
+      "log_bytes": 91882,
+      "sha256": "0f3cdd4b8c9ed9db8299202b7cababb5a355774f7b1a6abbe41149107202cf1c",
+      "log_mtime": "2026-12-09T14:25:42.222880+08:00"
     },
     {
       "command": "./scripts/acceptance/verify-server-mode.sh",
       "exit_code": 0,
-      "log": "all-commands-acceptance-mode.log",
-      "log_sha256": "2eebeede86684b0e11ea8ffecd26f131a7ea0e1cb81d443bd4b3e56515ac0754"
+      "source_log": "all-commands-final-stage2.log",
+      "log_bytes": 1818,
+      "sha256": "a63ae5e5afe672069e6f2a5d5246a045fe80d35e003d75e0315b8d556507214f",
+      "log_mtime": "2026-12-09T14:13:22.022818+08:00"
     },
     {
-      "command": "python3 ./scripts/acceptance/verify-server-client.py ./dws",
+      "command": "./scripts/acceptance/verify-server-client.py ./dws",
       "exit_code": 0,
-      "log": "all-commands-acceptance-client.log",
-      "log_sha256": "41e335c033c765147a0d782bc239457ad8904c9d5f1c37423ff2e161099a3c08"
+      "source_log": "all-commands-final-client.log",
+      "log_bytes": 7377,
+      "sha256": "e0ff7ac4d829c31cce2b62ecb3076138c7a5313b0f70c9bb219baf0cd20e6097",
+      "log_mtime": "2026-12-09T14:12:53.902957+08:00"
     },
     {
-      "command": "go test -race ./internal/app -run 'Test(AllCommandsRetired|AllCommandsAdmission|RequestImageURL|ExecuteRequest|ServerRoute|Phase2|Serve)' -count=1 -timeout=5m",
+      "command": "test_all_commands.py (5 tests)",
       "exit_code": 0,
-      "log": "all-commands-app-focused-race.log",
-      "log_sha256": "c9fc1b435ffb9b9531772afc2596ce376b7694d2823d10379c2e9a556eb5a73e"
+      "source_log": "all-commands-final-python-tests.log",
+      "log_bytes": 103,
+      "sha256": "888a0c0ed615e57d32cf72be501b0c355f33b8613c81dfdaa99db33d7959487e",
+      "log_mtime": "2026-12-09T14:26:25.661254+08:00"
     },
     {
-      "command": "explicit --discovery smoke --match ^(contact user profile get|dev mcp tool create|chat thread promote|api)$",
-      "exit_code": 1,
-      "scope": "4 selected records; 3 passed, api fixture failed; omitted records keep overall nonzero",
-      "log": "all-commands-explicit-discovery.log",
-      "log_sha256": "73fec720ec3b65eac137541f6e46b7dfc306bb9d097c4a7baaf842222c9c9469"
+      "command": "test_all_commands_compare.py (9 tests)",
+      "exit_code": 0,
+      "source_log": "all-commands-final-compare-tests.log",
+      "log_bytes": 107,
+      "sha256": "8aed598952aeef4e742c2d551da0fd3d722cfc8a7f83f6389c2d60f7c9030dc7",
+      "log_mtime": "2026-12-09T14:18:09.370360+08:00"
+    },
+    {
+      "command": "test_all_commands_summary.py (4 tests)",
+      "exit_code": 0,
+      "source_log": "all-commands-final-summary-tests.log",
+      "log_bytes": 102,
+      "sha256": "e73c3805f810fdcf3d0167ced7085c48306c9482a952ffb710551d230cdb3e51",
+      "log_mtime": "2026-12-09T14:30:12.859274+08:00"
+    },
+    {
+      "command": "./scripts/policy/check-server-isolation.sh",
+      "exit_code": 0,
+      "source_log": "all-commands-final-policy-server-isolation.log",
+      "log_bytes": 59,
+      "sha256": "ac32ba451d227468aec9881ac9a9441c94bd7895207f86d65196d85fe278aaba",
+      "log_mtime": "2026-12-09T14:13:18.270921+08:00"
+    },
+    {
+      "command": "./scripts/policy/check-manual-cobra-parsing.sh",
+      "exit_code": 0,
+      "source_log": "all-commands-final-policy-manual-cobra-parsing.log",
+      "log_bytes": 59,
+      "sha256": "577c4a3d00400dbb6629a73ab2c1f326550f274ea2ed655b0e510365d397fbd4",
+      "log_mtime": "2026-12-09T14:13:18.652625+08:00"
+    },
+    {
+      "command": "./scripts/policy/check-typed-validation-errors.sh",
+      "exit_code": 0,
+      "source_log": "all-commands-final-policy-typed-validation-errors.log",
+      "log_bytes": 403,
+      "sha256": "ec4c495f097e12fc00d9160408535e2798536c02ec8e495111c0a5ad7c16faa6",
+      "log_mtime": "2026-12-09T14:13:26.189019+08:00"
+    },
+    {
+      "command": "./scripts/policy/check-generated-drift.sh",
+      "exit_code": 0,
+      "source_log": "all-commands-final-policy-generated-drift.log",
+      "log_bytes": 1769,
+      "sha256": "afccbdb1745ddb42c3f8b3c80210025555a76fed7619d29adcb28adf8ea9c419",
+      "log_mtime": "2026-12-09T14:14:33.703252+08:00"
+    },
+    {
+      "command": "./scripts/policy/check-cobra-patch.sh",
+      "exit_code": 0,
+      "source_log": "all-commands-final-policy-cobra-patch.log",
+      "log_bytes": 179,
+      "sha256": "720399a58d35b5f94683afcc8ecdb7c1e5d8e8b3803b1eb0d8fa316d32419b2d",
+      "log_mtime": "2026-12-09T14:14:44.860060+08:00"
+    },
+    {
+      "command": "./scripts/policy/check-schema-catalog.sh",
+      "exit_code": 0,
+      "source_log": "all-commands-final-policy-schema-catalog.log",
+      "log_bytes": 1024,
+      "sha256": "fb7039a9fca741f1f3fc34049b262bdee6e61be798ee3d99059275147b9e27ef",
+      "log_mtime": "2026-12-09T14:17:35.048530+08:00"
+    },
+    {
+      "command": "GOOS=linux GOARCH=amd64 go build ./...",
+      "exit_code": 0,
+      "source_log": "all-commands-final-build-linux-amd64.log",
+      "log_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "log_mtime": "2026-12-09T14:18:06.728072+08:00"
+    },
+    {
+      "command": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "exit_code": 0,
+      "source_log": "all-commands-final-build-darwin-arm64.log",
+      "log_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "log_mtime": "2026-12-09T14:18:25.952453+08:00"
+    },
+    {
+      "command": "GOOS=windows GOARCH=amd64 go build ./...",
+      "exit_code": 0,
+      "source_log": "all-commands-final-build-windows-amd64.log",
+      "log_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "log_mtime": "2026-12-09T14:18:47.084781+08:00"
     }
-  ]
+  ],
+  "artifact_sha256": {
+    "server-mode-all-commands-matrix.json": "180afcff5c31944308bd0b55d79558dc345e9a4ade99e6e13e7e58589414839d",
+    "server-mode-all-commands-fixtures.json": "663304c1a3cd5d49a8dab11d75aa1167c984196a968561bcab420e5d3b79d029",
+    "server-mode-all-commands-mock-tools.json": "b56ab086532b397208054b368fd954b752d759a1e7ba30f4e81c6f58dd550e5f",
+    "server-mode-all-commands-transcripts.json.gz": "61fe1904b32b93b5efaacb48af90509060c5b8760ce78eff4a1b72f401284cbc",
+    "server-mode-all-commands-validation.log": "27ce028f7c040666ba6d5fd73fa614bd2d579d6684110451824cbb5cfbcc017b"
+  },
+  "code_link": {
+    "url": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pull/1682",
+    "draft": true,
+    "platform_link_id": "8053043b-bd64-4656-aa05-76c68df8c6d2",
+    "platform_snapshot_available": false
+  },
+  "scope": "synthetic local Mock only; live Stage3 and remote CI are not asserted"
 }

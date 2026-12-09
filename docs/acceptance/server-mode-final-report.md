@@ -212,6 +212,12 @@ HTTP200按字节还原stdout/stderr和业务exit_code；截断增加stderr提示
 缺失socket为exit5，服务SIGTERM退出0。演示耗时与完整stdout/stderr、最终SHA补跑结果
 以DWSH-7408本次触发线程附件为准；不把单次演示耗时作为生产SLA。
 
-## 后续全指令审计（DWSH-7408，未收口）
+## 后续全指令审计已收口（2026-12-09，DWSH-7408）
 
-后续扩大到全部公开叶子与 Schema 兼容入口的审计发现，本报告原有有限验收套件通过不能外推为全部命令均兼容。完整 1,735 条执行记录中当前仅 1,367 条通过、368 条未通过，并发现宿主 PAT 策略写入与 Webhook 凭证协议的待决策安全边界。详见 [全指令审计报告](server-mode-all-commands-report.md) 和完整矩阵。当前仍为 NO-GO；不得以历史 Phase/Client 套件绿灯代替全指令验收。
+原 `be05c318` / `0ae31353` 阶段为 1,367/1,735；本轮按用户拍板继续完成，源码修复提交 `86efe3b655cf95f6217ee18a79a0e4bb301896ef`。独立完整重跑 **1,735/1,735、0 失败、0 未执行**。1,530 条可执行业务两端全部 exit 0，分别实际命中本地 Mock 1,975 次、请求/返回一致；176 条禁用入口全部 HTTP403/上游0；29 条本地/既有拒绝契约保持一致。未删减公开命令分母。
+
+Webhook 两入口按用户决定禁用；PAT 浏览器策略仅读写请求沙箱，disabled 拒绝；补齐旧 helper Context、标准流、真实文件传输、请求路径/检查点/锁、数字员工元数据与白板图片恢复回执隔离。隔离基线 **1029 → 1009**。
+
+指定完整 race（app 1916.254s）及扩展包、18 个 Python 回归全部通过；双预设 **44/44 PASS**、CLI Client、6 项策略、3 平台编译全部 exit0。完整逐命令合法 argv / Mock 参数 / 双端命中、退出码、stdout/stderr 与修复记录见 [全量收口报告](server-mode-all-commands-report.md)、[1,735 条索引](server-mode-all-commands-matrix.json)、[原始 JSON 无损归档](server-mode-all-commands-transcripts.json.gz)、[精确命令回执](server-mode-all-commands-receipts.json)。原始 JSON 602,671,823 B，gzip 12,865,125 B，解压 SHA 一致。
+
+本节为本次扩大范围后的真实回归，不把 Phase0–4 的历史性能/Soak 数值改称最新重跑；历史数据和 Stage3 人工真实环境清单保留。PR仍为Draft，Stage3、人工审查和合入/发布准入仍待维护者，本地验收不撤销原 NO-GO 发布结论。最终交付SHA绑定本资料提交与任务线程回执。
