@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -333,8 +334,12 @@ func TestCrossPlatformCoverageGrayNormalSetupAndPreviewMigration(t *testing.T) {
 	base := filepath.Join(home, ".agents", "skills")
 	checkInstalledTrial(t, base, true)
 	installed, ok, err := skillstate.Read(home)
-	if err != nil || !ok || len(installed.MultiTargets) != 2 {
-		t.Fatal(installed, ok, err)
+	if err != nil || !ok {
+		t.Fatalf("read installation state: present=%t err=%v", ok, err)
+	}
+	canonicalTarget := skillstate.MultiTarget{Path: base, Method: skillstate.SkillCopy, Canonical: base}
+	if !slices.Contains(installed.MultiTargets, canonicalTarget) {
+		t.Fatalf("canonical installation target is missing: %v", installed.MultiTargets)
 	}
 	// Older installers persisted provenance but omitted the actual roots.
 	installed.MultiTargets = nil
