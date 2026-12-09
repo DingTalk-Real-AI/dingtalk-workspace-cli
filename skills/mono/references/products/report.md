@@ -24,7 +24,8 @@
 - `dws report outbox list` = 列出**我发出**的日报（我创建或提交的）。
 - `dws report entry get --report-id <reportId>` = 读取单份日报正文 + 钉钉跳转链接。
 - `dws report entry stats --report-id <reportId>` = 读取单份日报的已读统计。
-- `dws report entry submit --template-id ... --contents-file ... --to-user-ids ...` = 按模版提交一份新日报（--to-user-ids 必填：无接收人的日志对任何人都不可见）。
+- `dws report entry submit --template-id ... --contents-file ... --to-user-ids ...` = 按模版提交一份新日报（`--to-user-ids` 必填：无接收人的日志对任何人都不可见）。
+- `dws report entry submit ... --to-user-ids <userId> --to-cids <cid1>,<cid2>` = 在个人接收人之外追加发到日志模板「默认发送范围」里已配置的接收群；CID 可从模板详情的 `conversation_id` 获取，群未预先配置时服务端不会投递。
 - `dws report entry submit ... --scheduled-send-time "<ISO>"` = 创建定时日志（到点自动发送；过远时间会被服务端静默拒绝，此时命令以结构化错误失败而非成功）。
 - `dws report scheduled list` = 列出我**未发送**的定时日志。
 - `dws report scheduled cancel --report-id <reportId>` = 取消一条未发送的定时日志。
@@ -134,7 +135,7 @@ CLI 列表命令只返回 JSON-first 数据，不把 Markdown 表作为裸文本
 
 1. `dws report template list --format json` — 取 `report_template_id` 与可见模版名
 2. `dws report template get --name "<模版名>" --format json` — 取 `result.report_template_fields[]`，每项含 `field_name` / `field_sort` / `field_type`
-3. `dws report entry submit --template-id <id> --contents-file <tmp.json> --to-user-ids <userId1>,<userId2> --format json` — contents 数组按上面「字段映射」严格对齐第 2 步：`field_name → key`，`field_sort → sort`，`field_type → type`，再填 `content` 与 `contentType`；`--to-user-ids` 必填：无接收人的提交服务端仍返回成功但日志对任何人都不可见；CLI 提交成功后会自动反查详情并追加钉钉打开链接字段，返回中直接取 `reportId` 与 `dingtalkOpenMarkdownLink` / `dingtalkOpenUrl`
+3. `dws report entry submit --template-id <id> --contents-file <tmp.json> --to-user-ids <userId1>,<userId2> --format json` — contents 数组按上面「字段映射」严格对齐第 2 步：`field_name → key`，`field_sort → sort`，`field_type → type`，再填 `content` 与 `contentType`；`--to-user-ids` 必填：无接收人的提交服务端仍返回成功但日志对任何人都不可见；需要同时发群时追加 `--to-cids <cid1>,<cid2>`，群须先在模板「默认发送范围」配置；CLI 提交成功后会自动反查详情并追加钉钉打开链接字段，返回中直接取 `reportId` 与 `dingtalkOpenMarkdownLink` / `dingtalkOpenUrl`
 4. 仅当第 3 步返回中缺少 `dingtalkOpenUrl` 时，执行 `dws report entry get --report-id <reportId> --format json` 补取 `result.url`（`dingtalk://...` 协议深链接）。final reply 中优先使用 `dingtalkOpenMarkdownLink`，否则用 `[在钉钉中查看日志](dingtalkOpenUrl)`。**禁止把 raw `dingtalk://...` URL 原样写进回复**，必须包成 markdown link 让用户可点击跳转钉钉客户端
 
 跳步风险（已实证）：
@@ -190,12 +191,17 @@ Example:
   # 定时发送（到点自动发送；过远时间被服务端静默拒绝时命令以结构化错误失败）
   dws report entry submit --template-id <templateId> --contents-file ./report.json \
     --to-user-ids <userId1> --scheduled-send-time "2026-10-21T09:00:00+08:00" --format json
+
+  # 同时发到模板默认发送范围里已配置的接收群（CID）
+  dws report entry submit --template-id <templateId> --contents-file ./report.json \
+    --to-user-ids <userId1> --to-cids <cid1>,<cid2> --format json
 Flags:
       --template-id string    日志模版 ID (必填)，从 template list 返回中取
       --contents string       日志内容 JSON 数组 (必填，或用 --contents-file)；传 `-` 表示从 stdin 读取
       --contents-file string  从文件读取 contents JSON（推荐用于含中文/换行/Markdown 的长内容）
       --dd-from string        创建来源标识 (默认 dws)
       --to-chat               是否发送到日志接收人单聊 (默认 false，传本 flag 则为 true)
+      --to-cids string        接收群 CID，逗号分隔 (可选)；群需先在日志模板「默认发送范围」配置，可与 --to-user-ids 同时使用
       --to-user-ids string    接收人 userId，逗号分隔 (必填)；无接收人的日志提交后对任何人都不可见
       --scheduled-send-time string  定时发送时间 ISO-8601 带时区（如 2026-10-21T09:00:00+08:00）(可选)；传入后创建定时日志，到点自动发送；过远的时间会被服务端静默拒绝（返回空响应且不创建），此时命令以结构化错误失败，可用 dws report scheduled list 核对待发送列表
 ```
@@ -357,7 +363,7 @@ dws report template list --format json
 # 2. 按名称读取模版字段定义
 dws report template get --name "日报" --format json
 
-# 2b. 提交日志（从步骤 1/2 取 templateId 与 contents 字段）— 推荐 --contents-file 传入避免 shell 引号；--to-user-ids 必填
+# 2b. 提交日志（从步骤 1/2 取 templateId 与 contents 字段）— 推荐 --contents-file 传入避免 shell 引号；--to-user-ids 必填，可选 --to-cids 追加接收群
 dws report entry submit --template-id <templateId> --contents-file ./report.json --to-user-ids <userId1>,<userId2> --format json
 # submit 成功会自动反查详情并追加 dingtalkOpenMarkdownLink / dingtalkOpenUrl；
 # final reply 直接使用 dingtalkOpenMarkdownLink: [在钉钉中查看日志](dingtalk://...)

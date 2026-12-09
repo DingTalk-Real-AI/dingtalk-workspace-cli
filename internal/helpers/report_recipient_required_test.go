@@ -45,11 +45,15 @@ func TestReportEntrySubmitRequiresRecipientFlag(t *testing.T) {
 	t.Cleanup(func() { contract.ClearProductDeclForTest("report") })
 	root := newReportCommand()
 	// 主命令与废弃别名共用 addReportCreateFlags，两侧的 Cobra required
-	// 标记必须同时存在（NativeRequired 一致性校验要求严格相等）。
+	// 标记必须同时存在（NativeRequired 一致性校验要求严格相等）；新增的
+	// --to-cids 也必须同时注册。
 	for _, path := range [][]string{{"entry", "submit"}, {"create"}} {
 		leaf, _, err := root.Find(path)
 		if err != nil || leaf == nil {
 			t.Fatalf("%v command missing: %v", path, err)
+		}
+		if leaf.Flags().Lookup("to-cids") == nil {
+			t.Fatalf("%v missing --to-cids", path)
 		}
 		flag := leaf.Flags().Lookup("to-user-ids")
 		if flag == nil {
@@ -114,6 +118,41 @@ func TestReportCreatePassesRecipientsToCreateReport(t *testing.T) {
 	}
 	got, _ := recorder.args["toUserIds"].([]string)
 	if len(got) != 2 || got[0] != "userA" || got[1] != "userB" {
+		t.Fatalf("toUserIds = %#v", recorder.args["toUserIds"])
+	}
+	if _, exists := recorder.args["toCids"]; exists {
+		t.Fatalf("toCids must be omitted when --to-cids is not set: %#v", recorder.args["toCids"])
+	}
+}
+
+func TestReportCreatePassesCidsToCreateReport(t *testing.T) {
+	t.Cleanup(func() { contract.ClearProductDeclForTest("report") })
+	recorder := &reportCreateArgsRecorder{
+		format:   "json",
+		response: `{"reportId":"id","url":"dingtalk://direct"}`,
+	}
+	testseam.Protect(t, &deps)
+	InitDeps(recorder)
+	out := &bytes.Buffer{}
+	errOut := &bytes.Buffer{}
+	deps.Out.w = out
+	deps.Out.errW = errOut
+
+	root := newReportCommand()
+	submit, _, _ := root.Find([]string{"entry", "submit"})
+	_ = submit.Flags().Set("template-id", "TPL")
+	_ = submit.Flags().Set("contents", `[{"key":"k","sort":"0","content":"c","contentType":"markdown","type":"1"}]`)
+	_ = submit.Flags().Set("to-user-ids", "userA")
+	_ = submit.Flags().Set("to-cids", " cidA , cidB ")
+	if err := runReportCreate(submit, nil); err != nil {
+		t.Fatalf("runReportCreate: %v", err)
+	}
+	got, _ := recorder.args["toCids"].([]string)
+	if len(got) != 2 || got[0] != "cidA" || got[1] != "cidB" {
+		t.Fatalf("toCids = %#v", recorder.args["toCids"])
+	}
+	users, _ := recorder.args["toUserIds"].([]string)
+	if len(users) != 1 || users[0] != "userA" {
 		t.Fatalf("toUserIds = %#v", recorder.args["toUserIds"])
 	}
 }
