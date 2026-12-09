@@ -296,7 +296,7 @@ func newReportCommand() *cobra.Command {
 contents[].type 直接填 template get 返回的 field_type 数值（含 1/2/3/5/7/8/9 之外的取值，如 13/15/16），
 也支持常用名称别名（text/number/single/date/multi/image/attachment）；type=1 时 contentType=markdown，其余类型用 origin。
 
---to-user-ids 必填：无接收人的提交服务端仍会返回成功，但日志实际对任何人都不可见，因此 dws 侧强制要求接收人。
+--to-user-ids 必填：无接收人的提交服务端仍会返回成功，但日志实际对任何人都不可见，因此 dws 侧强制要求接收人。--to-cids 可选：发到日志模板「默认发送范围」中已配置的接收群 CID（可从模板详情的 conversation_id 获取），可与 --to-user-ids 同时使用。
 长内容（含中文换行 / Markdown）建议走 --contents-file 避免 shell 引号问题；
 也可用 --contents - 从 stdin 读取。
 提交成功后会自动反查详情，并在返回中追加 dingtalkOpenUrl / dingtalkOpenMarkdownLink 跳转链接字段。`,
@@ -305,7 +305,9 @@ contents[].type 直接填 template get 返回的 field_type 数值（含 1/2/3/5
   dws report entry submit --template-id TPL_ID --contents-file ./report.json --to-user-ids userId1,userId2
   # 或 stdin
   cat report.json | dws report entry submit --template-id TPL_ID --contents - --to-user-ids userId1
-  dws report entry submit --template-id TPL_ID --contents '[...]' --to-chat --to-user-ids userId1,userId2`,
+  dws report entry submit --template-id TPL_ID --contents '[...]' --to-chat --to-user-ids userId1,userId2
+  # 同时发到模板默认发送范围里已配置的接收群
+  dws report entry submit --template-id TPL_ID --contents-file ./report.json --to-user-ids userId1 --to-cids cid1,cid2`,
 		RunE: runReportCreate,
 	}
 	DeclareLeafMetadata(entrySubmitCmd, LeafSpec{
@@ -332,7 +334,7 @@ contents[].type 直接填 template get 返回的 field_type 数值（含 1/2/3/5
 				AgentSummary: "按模版提交一份新日报",
 				UseWhen: []string{
 					"已取得 templateId 与字段定义，需要按模版提交日报/周报（contents[].key 必须等于模板 field_name）时",
-					"提交时必须通过 --to-user-ids 指定至少一个接收人；无接收人的日志提交后对任何人都不可见",
+					"提交时必须通过 --to-user-ids 指定至少一个接收人（可用 --to-cids 追加模板已配置的接收群）；无接收人的日志提交后对任何人都不可见",
 				},
 				AvoidWhen: []string{
 					"尚未读取模板字段时先用 dws report template list / template get",
@@ -341,10 +343,12 @@ contents[].type 直接填 template get 返回的 field_type 数值（含 1/2/3/5
 				Examples: []string{
 					"dws report entry submit --template-id <templateId> --contents-file ./report.json --to-user-ids <userId1>,<userId2> --format json",
 					"dws report entry submit --template-id <templateId> --contents '[{\"key\":\"今日完成\",\"sort\":\"0\",\"content\":\"完成了需求评审\",\"contentType\":\"markdown\",\"type\":\"1\"}]' --to-user-ids <userId1> --format json",
+					"dws report entry submit --template-id <templateId> --contents-file ./report.json --to-user-ids <userId1> --to-cids <cid1>,<cid2> --format json",
 				},
 			},
 			Parameters: []contract.ParamDecl{
 				{Name: "to-chat", Required: boolPtr(false)},
+				{Name: "to-cids", Required: boolPtr(false)},
 			},
 		},
 	})
@@ -476,14 +480,15 @@ contents[].type 直接填 template get 返回的 field_type 数值（含 1/2/3/5
 		RunE:    withReportDeprecationWarning("create", "entry submit", runReportCreate),
 	}
 	addReportCreateFlags(createCmd)
-	// Mirror entry submit's reviewed --to-chat ParamDecl onto the deprecated
-	// create alias. Schema assembly still reads ContractFinal from the primary
-	// leaf; this keeps compatibility-equivalence NativeRequired annotations
-	// symmetric instead of relying only on one-sided tolerance.
-	// addReportCreateFlags always registers --to-chat; ApplyParamDecls cannot
+	// Mirror entry submit's reviewed --to-chat / --to-cids ParamDecls onto the
+	// deprecated create alias. Schema assembly still reads ContractFinal from
+	// the primary leaf; this keeps compatibility-equivalence NativeRequired
+	// annotations symmetric instead of relying only on one-sided tolerance.
+	// addReportCreateFlags always registers both flags; ApplyParamDecls cannot
 	// fail for this reviewed alias mirror.
 	_ = cli.ApplyParamDecls(createCmd, []contract.ParamDecl{
 		{Name: "to-chat", Required: boolPtr(false)},
+		{Name: "to-cids", Required: boolPtr(false)},
 	})
 
 	detailCmd := &cobra.Command{
@@ -633,6 +638,7 @@ func runReportCreate(cmd *cobra.Command, args []string) error {
 			Operation:  "report.create",
 		}
 	}
+	toCids := parseReportCIDs(mustGetFlag(cmd, "to-cids"))
 	// --scheduled-send-time：ISO-8601 字符串原样透传给 create_report 的
 	// scheduledSendTime（服务端到点自动发送）。CLI 只做格式 fail-closed，
 	// 不猜测时间上限；过远的定时时间会被服务端静默拒绝（返回空响应且
@@ -650,6 +656,11 @@ func runReportCreate(cmd *cobra.Command, args []string) error {
 		"ddFrom":     ddFrom,
 		"toChat":     toChat,
 		"toUserIds":  toUserIDs,
+	}
+	// 只在显式给出接收群时透传 toCids，映射到服务端 create_report 的 to_cids；
+	// 群必须先在日志模板「默认发送范围」配置，否则服务端不会投递。
+	if len(toCids) > 0 {
+		toolArgs["toCids"] = toCids
 	}
 	if scheduledSendTime != "" {
 		toolArgs["scheduledSendTime"] = scheduledSendTime
@@ -1413,9 +1424,10 @@ func addReportCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("to-chat", false, "是否发送到日志接收人单聊")
 	// 无接收人的 create_report 服务端仍返回成功但日志不可见；openAPI 历史参数
 	// 保持可选，dws 侧强制必填（dws report entry submit 与废弃别名 report create
-	// 共用本函数，两侧 required 标记保持一致）。
+	// 共用本函数，两侧 required 标记保持一致）。--to-cids 为可选附加接收群。
 	cmd.Flags().String("to-user-ids", "", "接收人 userId，逗号分隔 (必填)；无接收人的日志提交后对任何人都不可见")
 	_ = cmd.MarkFlagRequired("to-user-ids")
+	cmd.Flags().String("to-cids", "", "接收群 CID，逗号分隔 (可选)；群需先在日志模板「默认发送范围」配置，可与 --to-user-ids 同时使用")
 	cmd.Flags().String("scheduled-send-time", "", "定时发送时间 ISO-8601 带时区（如 2026-10-21T09:00:00+08:00）(可选)；传入后创建定时日志，到点自动发送；过远的时间会被服务端静默拒绝（返回空响应且不创建），此时命令以结构化错误失败，可用 dws report scheduled list 核对待发送列表")
 }
 
@@ -1442,6 +1454,12 @@ func parseReportUserIDs(s string) []string {
 		}
 	}
 	return out
+}
+
+// parseReportCIDs 将 "cid1,cid2" 转为 []string，供 create_report 的 toCids 使用。
+// 逗号分隔与去空白规则与接收人 userId 保持一致。
+func parseReportCIDs(s string) []string {
+	return parseReportUserIDs(s)
 }
 
 func callReportListReadable(toolName, operation string, toolArgs map[string]any) error {

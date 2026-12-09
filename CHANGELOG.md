@@ -6,6 +6,10 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+### Added
+
+- **日志接收群** — `dws report entry submit` 与废弃别名 `dws report create` 新增 `--to-cids`，逗号分隔传入日志模板「默认发送范围」中已配置的接收群 CID，透传为 `create_report` 的 `toCids`（对应服务端 `to_cids`）。`--to-user-ids` 的必填规则不变，可与 `--to-cids` 同时使用（#1697）。
+
 ## [1.0.72-beta.1] - 2026-12-07
 
 ### Fixed
