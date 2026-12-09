@@ -48,7 +48,7 @@ func meetingOutputFields(t *testing.T, value any) map[string]any {
 	return fields
 }
 
-func TestMeetingEventDefinitions(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventDefinitions(t *testing.T) {
 	for _, key := range []string{EventMeetingStarted, EventMeetingMemberJoined, EventMeetingEnded, EventMeetingInvited} {
 		t.Run(key, func(t *testing.T) {
 			def, ok := Lookup(key)
@@ -72,7 +72,7 @@ func TestMeetingEventDefinitions(t *testing.T) {
 	}
 }
 
-func TestMeetingEventSchemaFields(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventSchemaFields(t *testing.T) {
 	common := []string{"type", "event_id", "timestamp", "subscribe_id", "biz_id", "event_time", "corp_id", "status", "title", "room_code", "scheduled_start_time", "scheduled_end_time", "projection_error"}
 	cases := map[string]struct {
 		want   []string
@@ -118,7 +118,7 @@ func TestMeetingEventSchemaFields(t *testing.T) {
 	}
 }
 
-func TestMeetingEventProjectionFull(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventProjectionFull(t *testing.T) {
 	started, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingStarted, meetingStartedPayload)})
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestMeetingEventProjectionFull(t *testing.T) {
 	}
 }
 
-func TestMeetingEventProjectionMinimalOmitsOptional(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventProjectionMinimalOmitsOptional(t *testing.T) {
 	cases := map[string]string{
 		EventMeetingStarted:      `{"bizid":"BIZ","event_time":10,"body":{"corpId":"CORP_PLACEHOLDER","status":"OPEN","startedTime":5}}`,
 		EventMeetingMemberJoined: `{"bizid":"BIZ","event_time":10,"body":{"corpId":"CORP_PLACEHOLDER","status":"OPEN","member":{"joinTime":5}}}`,
@@ -199,7 +199,7 @@ func TestMeetingEventProjectionMinimalOmitsOptional(t *testing.T) {
 	}
 }
 
-func TestMeetingEventProjectionOptionalRoomCode(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventProjectionOptionalRoomCode(t *testing.T) {
 	for _, tc := range []struct {
 		key     string
 		payload string
@@ -235,7 +235,7 @@ func TestMeetingEventProjectionOptionalRoomCode(t *testing.T) {
 	}
 }
 
-func TestMeetingInvitedProjectionFull(t *testing.T) {
+func TestCrossPlatformCoverageMeetingInvitedProjectionFull(t *testing.T) {
 	out, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingInvited, meetingInvitedPayload)})
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestMeetingInvitedProjectionFull(t *testing.T) {
 	}
 }
 
-func TestMeetingInvitedProjectionWithoutCorpIDAndCredentials(t *testing.T) {
+func TestCrossPlatformCoverageMeetingInvitedProjectionWithoutCorpIDAndCredentials(t *testing.T) {
 	payload := `{"bizid":"BIZ_INVITED","event_time":10,"body":{"status":"OPEN","roomId":"ROOM_PLACEHOLDER","inviteTime":9,"sdkAuth":{"appId":"APP_PLACEHOLDER","appUid":"STAFF_PLACEHOLDER","sdkToken":"TOKEN_PLACEHOLDER","expireTime":1700003600}}}`
 	out, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingInvited, payload)})
 	if err != nil {
@@ -288,7 +288,7 @@ func TestMeetingInvitedProjectionWithoutCorpIDAndCredentials(t *testing.T) {
 	}
 }
 
-func TestMeetingFieldPath(t *testing.T) {
+func TestCrossPlatformCoverageMeetingFieldPath(t *testing.T) {
 	common := []struct {
 		field string
 		want  string
@@ -339,7 +339,7 @@ func TestMeetingFieldPath(t *testing.T) {
 	}
 }
 
-func TestMeetingEventProjectionErrors(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventProjectionErrors(t *testing.T) {
 	cases := []struct {
 		name    string
 		key     string
@@ -427,7 +427,7 @@ func TestMeetingEventProjectionErrors(t *testing.T) {
 	}
 }
 
-func TestMeetingEventProjectionUnknownType(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventProjectionUnknownType(t *testing.T) {
 	base := baseEventOutput{
 		Type:        "unknown_meeting_event",
 		EventID:     "platform-event",
@@ -455,7 +455,7 @@ func TestMeetingEventProjectionUnknownType(t *testing.T) {
 	}
 }
 
-func TestMeetingEventProjectionInvalidData(t *testing.T) {
+func TestCrossPlatformCoverageMeetingEventProjectionInvalidData(t *testing.T) {
 	out, err := ProjectOutput(transport.Event{EventType: EventMeetingEnded, Data: `{`})
 	if err == nil {
 		t.Fatal("expected error")
@@ -466,7 +466,7 @@ func TestMeetingEventProjectionInvalidData(t *testing.T) {
 	}
 }
 
-func TestMeetingInvitedIncompleteSdkAuthOmittedWholeGroup(t *testing.T) {
+func TestCrossPlatformCoverageMeetingInvitedIncompleteSdkAuthOmittedWholeGroup(t *testing.T) {
 	cases := []struct {
 		name    string
 		sdkAuth string
@@ -500,7 +500,7 @@ func TestMeetingInvitedIncompleteSdkAuthOmittedWholeGroup(t *testing.T) {
 	}
 }
 
-func TestMeetingTransportOutputRedaction(t *testing.T) {
+func TestCrossPlatformCoverageMeetingTransportOutputRedaction(t *testing.T) {
 	cases := []struct {
 		name    string
 		key     string

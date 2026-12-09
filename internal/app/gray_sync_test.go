@@ -205,6 +205,17 @@ func TestCrossPlatformCoverageGrayBusinessRefresh(t *testing.T) {
 		if _, ok := readGrayCache(localCache); ok {
 			t.Fatal("managed call populated the local account's gray cache")
 		}
+		calls := 0
+		syncBusinessGraySkills(ordinary, &GlobalFlags{Token: "unavailable-fixture"}, func(cmd *cobra.Command, mode cli.GrayMode) (cli.GrayGrants, error) {
+			calls++
+			if cmd != ordinary || mode != cli.GrayDiscover {
+				t.Fatalf("unexpected refresh for %v in mode %v", cmd, mode)
+			}
+			return cli.GrayGrants{}, errors.New("discovery unavailable")
+		})
+		if _, ok := readGrayCache(localCache); calls != 1 || ok {
+			t.Fatalf("failed explicit refresh calls=%d, local cache present=%t", calls, ok)
+		}
 		_, scope, _ := installedGraySkillScope()
 		if receipt, err := readInstalledGraySkills(scope); err != nil || receipt.Owner != "" {
 			t.Fatalf("managed call changed the installation receipt: %+v, %v", receipt, err)
