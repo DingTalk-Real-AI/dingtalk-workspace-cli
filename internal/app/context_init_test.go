@@ -77,7 +77,7 @@ func TestCrossPlatformCoverageContextInitCreatesIndependentMemoryOffline(t *test
 	}
 	steps, _ := data["agentNextSteps"].([]any)
 	stepsText := fmt.Sprint(steps)
-	for _, want := range []string{"独立文件入口", "无需用户", "原生 memory", "回读", data["memoryPath"].(string)} {
+	for _, want := range []string{"独立文件入口", "无需用户", "原生 memory", "回读", fmt.Sprintf("%q", data["memoryPath"])} {
 		if !strings.Contains(stepsText, want) {
 			t.Errorf("Agent next steps missing %q: %s", want, stepsText)
 		}
