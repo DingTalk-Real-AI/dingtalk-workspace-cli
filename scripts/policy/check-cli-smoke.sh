@@ -2,8 +2,8 @@
 set -eu
 
 # Verify that the shipped binary can render help for every public top-level
-# command without login state or network access. Interface Integrity checks
-# the complete tree; this smoke test checks the actual compiled artifact.
+# command with isolated local state and no network access. Interface Integrity
+# checks the complete tree; this smoke test checks the compiled artifact.
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 BIN="${DWS_BIN:-$ROOT/dws}"
@@ -24,6 +24,7 @@ CURRENT="$(mktemp)"
 trap 'rm -rf "$CURRENT" "$SNAPSHOT_HOME" "$SNAPSHOT_BIN"' EXIT
 
 cd "$ROOT"
+export DWS_CONFIG_DIR="$SNAPSHOT_HOME/.dws" DWS_DISABLE_KEYCHAIN=1
 go build -o "$SNAPSHOT_BIN" ./scripts/policy/interface-baseline
 HOME="$SNAPSHOT_HOME" DWS_DISABLE_KEYCHAIN=1 DWS_LANG=zh "$SNAPSHOT_BIN" >"$CURRENT"
 
@@ -77,7 +78,7 @@ fi
 # HOME triggers a GUI Keychain authorization prompt that blocks the
 # non-interactive smoke test indefinitely. Linux CI already uses the file DEK.
 capture_help() {
-  HOME="$SNAPSHOT_HOME" DWS_DISABLE_KEYCHAIN=1 DWS_LANG=zh "$BIN" "$@" --help 2>&1
+  HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 DWS_LANG=zh "$BIN" "$@" --help 2>&1
 }
 
 root_help="$(capture_help)" || {
@@ -86,7 +87,7 @@ root_help="$(capture_help)" || {
 }
 
 run_command_help() {
-  output="$(HOME="$SNAPSHOT_HOME" DWS_DISABLE_KEYCHAIN=1 DWS_LANG=zh "$BIN" "$@" --help 2>&1)" || {
+  output="$(capture_help "$@")" || {
     printf 'error: dws %s --help exited non-zero\n%s\n' "$*" "$output" >&2
     return 1
   }
@@ -116,8 +117,23 @@ fi
 
 count=0
 for command in $current_commands; do
-  run_command_help "$command"
-  count=$((count + 1))
+  if [ "$command" != ec ]; then
+    run_command_help "$command"
+    count=$((count + 1))
+  fi
 done
 
-printf 'CLI smoke check: ok (root + %s public top-level commands)\n' "$count"
+# EC is in the declaration tree but requires a grant in the shipped binary.
+denied_status=0
+denied="$(capture_help ec --format json)" || denied_status=$?
+if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.reason == "unknown_subcommand" and .error.details.input == "ec"' >/dev/null; then
+  printf '%s\n' 'error: dws ec help must report an unknown subcommand without an EC gray grant' >&2
+  exit 1
+fi
+DWS_CONFIG_DIR="$SNAPSHOT_HOME/ec-fixture"
+mkdir "$DWS_CONFIG_DIR"
+DWS_EC_GRAY_TEST_CONFIG_DIR="$DWS_CONFIG_DIR" go test -count=1 ./internal/app -run '^TestContextWriteGrayPolicyFixture$'
+root_help="$(capture_help)"
+run_command_help ec
+
+printf 'CLI smoke check: ok (root + %s public top-level commands + EC gray grant)\n' "$count"

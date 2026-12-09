@@ -37,6 +37,10 @@ coverage:
     multi_skill: dingtalk-misc
     multi_refs:
       - references/outbound-call.md
+  - mono: voip
+    multi_skill: dingtalk-misc
+    multi_refs:
+      - references/voip.md
   - mono: sport
     multi_skill: dingtalk-misc
     multi_refs:
@@ -70,6 +74,7 @@ coverage:
     multi_refs:
       - references/event-im.md
       - references/event-oa.md
+      - references/event-meeting.md
   - mono: hrbrain
     multi_skill: dingtalk-misc
     multi_refs:

@@ -89,11 +89,13 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 				contract.SkillDocumentation("互动卡片回调事件", "dingtalk-event", "references/event-card.md"),
 				contract.SkillDocumentation("日历个人事件", "dingtalk-event", "references/event-calendar.md"),
 				contract.SkillDocumentation("AI 表格对象事件", "dingtalk-event", "references/event-aitable.md"),
+				contract.SkillDocumentation("宜搭个人事件", "dingtalk-event", "references/event-yida.md"),
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
-			AgentSummary: "实时监听当前用户相关的个人 IM、OA 审批、VoIP、待办、日历、互动卡片回调、听记与 AI 表格对象事件，管理订阅生命周期，并用企业自建应用身份上报三方事件",
+			AgentSummary: "实时监听当前用户相关的个人 IM、OA 审批、宜搭、VoIP、待办、日历、互动卡片回调、听记、会议与 AI 表格对象事件，管理订阅生命周期，并用企业自建应用身份上报三方事件",
 			UseWhen: []string{
+				"需要一键监听或按事件码选择订阅宜搭个人审批和表单事件",
 				"需要用企业自建应用凭证向指定企业内 userId 发送该应用的三方事件",
 				"需要实时监听未来发生的个人消息、消息动作、群生命周期、OA 审批任务/实例、VoIP 通话邀请、待办创建/更新/删除、日程创建/新增参与/修改/取消、user_card_action_triggered 互动卡片回调或听记创建/纪要生成事件，或管理个人事件订阅生命周期",
 				"需要监听 AI 表格记录、字段、视图、内部表或仪表盘已提交的增删改通知；查询当前态使用 aitable",
@@ -115,6 +117,8 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	cmd.AddCommand(
 		newEventSendCommand(globalFlags...),
 		newEventListenIMCommand(globalFlags...),
+		newEventListenMeetingInvitedCommand(globalFlags...),
+		newEventListenYidaCommand(globalFlags...),
 		newEventConsumeCommand(globalFlags...),
 		newEventListCommand(globalFlags...),
 		newEventSchemaCommand(globalFlags...),
@@ -166,6 +170,9 @@ func newEventConsumeCommand(globalFlags ...*GlobalFlags) *cobra.Command {
   ndjson/json/pretty 默认保持 transport envelope（type/event_type/data/headers）
   --flatten          结构化格式输出稳定的顶层业务字段，适合 Agent / 脚本直接消费
 
+宜搭审批与表单事件使用 user_yida_* 事件码，不传目标或业务过滤参数；全量监听用
+dws event +listen-yida，选择部分事件时显式传入对应事件码。
+
 AI 表格对象事件为 user_aitable_<record|field|view|table|dashboard>_<created|updated|deleted>，
 必须传 --preflight-base-id；DWS 使用当前用户身份先检查监听能力，通过后再创建订阅并开始监听。
 执行人及可选委托人均须为文档管理员，只有读取或编辑权限不能启动监听。
@@ -200,6 +207,20 @@ payload.body.actionData.context，完整字段先用 event schema 查看。
 省略任一维度表示通配；显式空值表示空数组（不匹配）；* 不可与具体值混用。
 主日历支持创建及新增参与、修改和取消；取消日程不会取消订阅。
 
+会议使用 user_meeting_started、user_meeting_member_joined、user_meeting_ended，
+无需目标参数，业务消费使用 --flatten。默认 transport 会移除敏感投递字段；
+原始投递仅用于排查，须显式使用 --debug-raw-events。按 biz_id 去重、按
+event_time 排序；三类事件的 biz_id 互不相同，不支持串联同一场会议。flatten 输出
+含 projection_error 的记录为协议异常记录，不作为业务事件处理，以该字段判断而非
+stderr 告警。
+
+会议邀请使用 user_meeting_invited（等价入口 event +listen-meeting-invited），同样
+无需目标参数、必须加 --flatten。room_id 是 MeetingSDK 入会用的会议实例 ID，不要用
+room_code 代替；corp_id 可选，会议无所属组织时省略；sdk_token 是敏感入会凭证且默认
+输出，只把 stdout 安全管道传给入会进程，服务端未签发凭证时整组 sdk_* 字段省略。
+邀请覆盖外部组织成员与 AI 数字员工，不含仅日程邀请；语音通话邀请用
+user_voip_call_receive_invite。
+
 文档节点事件使用 user_drive_node_* 系列（创建/编辑/回收/重命名、评论增删改、
 成员增删改、共享范围变化），--resource-type 指定订阅场域：my_file/my_wiki 无需
 资源 ID，team_file/team_wiki 传空间根 dentryUuid，node 传节点 dentryUuid，group
@@ -210,7 +231,9 @@ wiki +node-get 取 #ROOT# 节点；不要传数字 spaceId。订阅需目标资�
 doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去重、按 event_time 排序。`,
 		Example: `  dws event consume user_card_action_triggered --flatten -f ndjson
   dws event consume user_drive_node_create --resource-type my_file --flatten -f ndjson
-  dws event consume user_im_group_member_added --group cid-example --flatten --max-events 1 -f ndjson`,
+  dws event consume user_im_group_member_added --group cid-example --flatten --max-events 1 -f ndjson
+  dws event consume user_meeting_started user_meeting_member_joined user_meeting_ended --flatten --duration 5m -f ndjson
+  dws event consume user_meeting_invited --flatten --duration 5m -f ndjson`,
 		Args:              cobra.ArbitraryArgs,
 		DisableAutoGenTag: true,
 		RunE: func(c *cobra.Command, args []string) error {
@@ -473,20 +496,24 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
 				Reason:       "Reviewed composite workflow: the command creates or reuses a remote personal-event subscription and coordinates the local event bus and Stream consumer; no single pinned RPC represents the workflow.",
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "消费 OA、待办、日历、互动卡片、群生命周期、听记、文档节点、AI 表格或需要底层控制的个人事件流；Agent 通常使用 --flatten 输出 NDJSON",
+				AgentSummary: "消费 OA、宜搭、待办、日历、互动卡片、群生命周期、听记、会议、文档节点、AI 表格或需要底层控制的个人事件流；Agent 通常使用 --flatten 输出 NDJSON",
 				UseWhen: []string{
 					"需要监听七个公开 OA 审批任务/实例 EventKey 中的一个或多个事件",
+					"需要按显式 user_yida_* 事件码选择订阅宜搭审批或表单个人事件",
 					"需要按 creator、executor 或 participant 角色监听待办创建、更新或删除事件",
 					"需要监听主日历日程创建/新增参与、修改或取消事件，用 user_calendar_event_changed 和 calendar-ids/change-types 指定范围",
 					"需要监听互动卡片提交或操作回调，并读取回答、问题、操作者及业务上下文",
 					"需要监听指定群的标题变更、成员进退群或群解散事件",
 					"需要监听听记创建（user_minutes_task_created）或纪要首次生成（user_minutes_summary_generated）事件",
 					"需要监听 AI 表格记录、字段、视图、内部表或仪表盘的增删改：user_aitable_<record|field|view|table|dashboard>_<created|updated|deleted>；必须传 --preflight-base-id，由同一身份预检管理员资格与服务端支持范围；按 all 订阅；notification.after 输出创建/更新后的源值，value_format=notable_core，删除仅保留对象标识；按 notification.base_id 关联公开 Base；仅旧消息的 document_id 是内部 docId，不能当 MCP baseId；公开 1.0 正文按 resource.baseId 筛选，遇 projection_error 不处理业务",
+					"需要监听当前用户所在会议的开始（user_meeting_started）、参会人入会（user_meeting_member_joined）或会议结束（user_meeting_ended）通知，必须加 --flatten，按 biz_id 去重，不支持串联同一场会议",
+					"需要接收发给当前用户的会议邀请（user_meeting_invited）并据 room_id 入会，必须加 --flatten；只要邀请意图时优先 event +listen-meeting-invited，sdk_token 默认输出且敏感",
 					"需要监听文档节点创建、编辑、重命名、评论、成员变动或共享范围变化（user_drive_node_*），用 --resource-type 指定订阅场域，node_id 可直接对接后续 doc/wiki 操作；订阅需目标资源 manager 及以上权限",
 					"用户显式给出原始 EventKey、Filter DSL、subscribe_id，要求原始 transport envelope，或需要普通 IM facade 不提供的高级多事件控制",
 				},
 				AvoidWhen: []string{
 					"普通 @我、指定发送人/群、全部单聊/群聊及 message/reaction/read/recall 监听优先使用 event +listen-im",
+					"一键监听全部宜搭审批与表单个人事件用 event +listen-yida",
 					"只查历史聊天记录时用 chat 查询命令",
 					"查询、同意、拒绝、转交、撤销或发起审批时用 oa；配置应用事件回调时用 dev app event",
 					"只看事件目录/字段时用 event list / event schema",
@@ -883,7 +910,7 @@ func newEventListCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "list",
 		Short:             "列出个人事件目录",
-		Long:              "列出个人事件目录：官方事件来自 CLI 内置定义（离线可用），自建应用事件登录后从远端目录获取；--category card 只看互动卡片，--category appEvent 只看应用事件。",
+		Long:              "列出个人事件目录：官方事件来自 CLI 内置定义（离线可用），自建应用事件登录后从远端目录获取；--category yida 只看宜搭，--category card 只看互动卡片，--category appEvent 只看应用事件。",
 		Example:           "  dws event list --category card --format json",
 		Args:              cobra.NoArgs,
 		DisableAutoGenTag: true,
@@ -926,7 +953,7 @@ func newEventListCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	cmd.Flags().StringVar(&clientIDOver, "client-id", "", "指定具体 ClientID（覆盖凭证解析）")
 	cmd.Flags().StringVarP(&formatRaw, "format", "f", "table", "输出格式: table|json")
 	cmd.Flags().StringVar(&asIdentity, "as", "user", "事件身份: user")
-	cmd.Flags().StringVar(&category, "category", "", "个人事件目录分类：im|oa|voip|todo|card|contact|minutes|calendar|drive|aitable|appEvent；远端目录可能返回其他分类")
+	cmd.Flags().StringVar(&category, "category", "", "个人事件目录分类：im|oa|yida|voip|todo|card|contact|minutes|calendar|meeting|drive|aitable|appEvent；远端目录可能返回其他分类")
 	cmd.Flags().StringVar(&keyword, "keyword", "", "按 eventKey 精确匹配（忽略大小写，登录后由远端目录执行）")
 	cmd.Flags().StringVar(&producerAppID, "producer-app-id", "", "按事件生产者应用 ID 筛选应用事件")
 	cmd.Flags().BoolVar(&enabledOnly, "enabled-only", false, "个人事件目录只显示 enabled")

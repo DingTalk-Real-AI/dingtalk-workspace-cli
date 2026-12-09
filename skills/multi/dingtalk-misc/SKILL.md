@@ -56,7 +56,7 @@ Attendance 任务直接按产品索引读取一份最匹配的 `attendance*.md`�
 | 钉钉运动 / 企业运动健康 / 步数榜 / 步数排行 / 部门步数 / 挑战赛 / 运动比赛 / 我的比赛 / 比赛排行榜 / 我的达标 / 开赛播报 / 比赛报名参与达标 / 比赛邀请 / 编辑删除审批比赛 / 比赛导出 / 步数报表 | 企业步数榜、企业与我的比赛及排行、比赛创建与管理邀请审批、统计及异步数据导出 | `dws sport` | [sport.md](references/sport.md) |
 | VoIP通话纪要自动开启 / 通话纪要自动开启 / 自动听记开关 / 通话自动纪要 | 个人 VoIP 通话（1v1 音视频通话）纪要自动开启设置（开启/关闭；目标用户按登录身份，需用户确认后写入） | `dws voip minutes auto-start` | [voip.md](references/voip.md) |
 | 切换组织 / 换组织 / 跨组织 / 多组织 / profile / 看登录了哪些组织 | 多组织 / profile 管理与跨组织取数 | `dws profile` / `dws auth` / `--profile` | [profile.md](references/profile.md) |
-| 宜搭 / AI应用脚本 / 财务辅助脚本（未产品化） | **无**稳定命令面；仅仓库内辅助脚本 | （非默认路由） | [unsupported-scripts.md](references/unsupported-scripts.md) |
+| 创建或配置宜搭表单、查询已有记录 / AI应用脚本 / 财务辅助脚本（未产品化） | **无**稳定命令面；仅仓库内辅助脚本 | （非默认路由） | [unsupported-scripts.md](references/unsupported-scripts.md) |
 
 ## 说明
 

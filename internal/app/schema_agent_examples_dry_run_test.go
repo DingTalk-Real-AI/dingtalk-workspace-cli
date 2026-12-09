@@ -102,6 +102,9 @@ func TestAgentExamplesDryRun(t *testing.T) {
 		selected++
 		execution := execution
 		t.Run(fmt.Sprintf("%s/%d", strings.ReplaceAll(execution.CanonicalPath, ".", "/"), execution.Index), func(t *testing.T) {
+			if strings.HasPrefix(execution.CanonicalPath, "ec.") {
+				seedECGrayDiscoveryFixture(t, t.TempDir())
+			}
 			argv, err := cli.ParseAgentExampleArgv(execution.Example)
 			if err != nil {
 				t.Fatalf("parse example %q: %v", execution.Example, err)
@@ -385,8 +388,8 @@ func materializeAgentExampleArgv(argv []string, files agentExampleFiles) []strin
 				return `[{"remindType":"minute","remindTime":10}]`
 			case "filepath", "file-path":
 				return files.binary
-			case "key_id":
-				// SQL Sheet 凭据 ID 在请求预览中也必须是规范 UUID。
+			case "key_id", "空间uuid":
+				// SQL Sheet 凭据和 Dataset 空间在请求预览中也必须使用规范 UUID。
 				return "00000000-0000-4000-8000-000000000001"
 			case "uuid1,uuid2":
 				return "uuid1,uuid2"

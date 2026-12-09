@@ -300,6 +300,7 @@ func buildSkillCommand() *cobra.Command {
 		newSkillFindHintCommand(),
 		newSkillAddHintCommand(),
 		newSkillSetupCommand(),
+		newSkillSyncInstalledCommand(),
 	)
 	return cmd
 }

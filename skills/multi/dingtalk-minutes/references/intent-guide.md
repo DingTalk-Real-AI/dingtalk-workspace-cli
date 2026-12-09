@@ -20,7 +20,8 @@
 | “看看可用纪要模板” | `dws minutes template list-system --format json` / `dws minutes template list-custom --format json` | 系统 templateId 与个人 templateKey 分开；空页仍按 meta.pagination 判断是否续页 |
 | “创建、修改或删除我的纪要模板” | `template create` / `template update` / `template delete`（前缀 `dws minutes`） | 用户确认标题和提示词后创建；update/delete使用真实 templateKey，不重新生成已有听记 |
 | “以后听记默认用这个模板” | `dws minutes template set-default --template-id <真实id>` 或 `--template-key <真实key>` | 必须二选一，不用空串占位；只影响后续听记 |
-| “查语音备忘” | `dws minutes audio-memo list --format json` | 属于独立原子查询；需要时间范围或分页参数时读取该 compact leaf Schema |
+| “读取语音备忘数据” | `dws minutes audio-memo list --format json` | 与 AI 通话、AI 对话使用同一列表命令；需要时间范围或分页参数时读取该 compact leaf Schema |
+| “读取AI通话数据 / 读取AI对话数据 / 对讲记录” | `dws minutes audio-memo list --format json` | 无需用户指定 type；可见范围取决于服务端和当前账号。未返回目标记录时按实际结果说明，不将备忘结果冒称全部记录 |
 
 需要根据逐字稿总结指定发言人的内容时读取 [发言人匹配流程](10-minutes-speaker-match.md)；用户已经确认“匿名发言人 → 姓名”的对应关系、准备执行标注替换时读取 [发言人纠正流程](11-minutes-speaker-correct.md)。两者都不能凭职位、语言风格或列表顺序自动认定身份。
 

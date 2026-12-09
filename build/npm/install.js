@@ -1625,7 +1625,7 @@ function publishManagedMonoSkillSetAtomically(
   }
 }
 
-function writeSkillsState(homeDir, multiRoot, skills) {
+function writeSkillsState(homeDir, multiRoot, skills, multiTargets) {
   const version = process.env.npm_package_version || process.env.DWS_PACKAGE_VERSION || "unknown";
   const managedSkills = [...skills].sort().map((name) => ({
     name,
@@ -1639,6 +1639,7 @@ function writeSkillsState(homeDir, multiRoot, skills) {
     official_skills: [...skills].sort(),
     updated_skills: [...skills].sort(),
     managed_skills: managedSkills,
+    multi_targets: multiTargets,
     updated_at: new Date().toISOString(),
   };
   const stateDir = skillStateDir(homeDir);
@@ -1724,9 +1725,15 @@ function installMultiSkillsToHomes(multiRoot) {
   };
 
   const canonicalBase = path.join(homeDir, ".agents", "skills");
+  const multiTargets = [];
+  const record = (base, method) => multiTargets.push({
+    path: fs.realpathSync(base), method, canonical: fs.realpathSync(canonicalBase),
+  });
   attempted += 1;
-  if (installToBase(canonicalBase)) installed += 1;
-  else failed += 1;
+  if (installToBase(canonicalBase)) {
+    installed += 1;
+    record(canonicalBase, "copy");
+  } else failed += 1;
 
   if (installed > 0) {
     for (const target of resolvedAgentTargets(homeDir)) {
@@ -1759,6 +1766,7 @@ function installMultiSkillsToHomes(multiRoot) {
       try {
         publishCanonicalLinksAtomically(homeDir, canonicalBase, baseDir, skills, victims);
         installed += 1;
+        record(baseDir, "link");
       } catch (linkErr) {
         if (installToBase(baseDir)) {
           console.log(`ℹ️  ${baseDir} 已自动使用兼容方式安装，可正常使用`);
@@ -1773,7 +1781,7 @@ function installMultiSkillsToHomes(multiRoot) {
   if (failed > 0) {
     throw new Error(`有 ${failed} 个 Agent 目标安装 multi Skill 失败`);
   }
-  writeSkillsState(homeDir, multiRoot, skills);
+  writeSkillsState(homeDir, multiRoot, skills, multiTargets);
   console.log(`✅ DWS Skills 安装完成`);
   console.log(`   统一安装位置：${canonicalBase}`);
   console.log(`   已自动适配本机上检测到的 Agent`);
@@ -1903,6 +1911,8 @@ function main() {
     }
   }
   cacheUserSkills(skillsStaging);
+  const binary = path.join(vendorDir, process.platform === "win32" ? "dws.exe" : "dws");
+  childProcess.spawnSync(binary, ["skill", "sync-installed"], { stdio: "ignore", timeout: 15000 });
 }
 
 if (require.main === module) {

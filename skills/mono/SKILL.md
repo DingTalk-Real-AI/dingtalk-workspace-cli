@@ -1,6 +1,6 @@
 ---
 name: dws
-description: 独立脑图的带内容创建与主题读写使用 dws mind；空白脑图走 wiki，听记内置思维导图走 minutes。 AI 表格记录输入草稿（含附件文件/链接模式）、写入恢复或合成回执契约评审使用本 Skill；此场景用户指定唯一 Schema 命令时，“可以读取指南”只授予读取许可，不要求先查找或读取；下一步直接执行获准 Schema 命令一次并答复，资料不足只说明缺口。不追加 ls 等 shell 探测。 管理钉钉产品能力(AI语音外呼/Agoal目标管理/AI表格/AI搜问/日历/通讯录/群聊与机器人/待办/审批/法务智能合同/考勤/日志/DING消息/开放平台文档/钉钉文档/钉钉云盘/原生Markdown文件/AI听记/邮箱/在线电子表格/知识库等)。当用户需要查询战略解码、经营合约字段、目标规则周期、个人目标、目标模板或周月报规则的按时/迟交/未提交统计与跟催，操作表格数据、管理日程会议、模糊找人/查谁负责某事项、查询通讯录、管理群聊、机器人发消息、创建待办、提交审批、查询或创建合同台账、批量导入合同、按听记起草合同、归档合同、管理合同项目/相对方/账款、查看考勤、提交日报周报（钉钉日志模版）、读写钉钉文档、上传下载云盘文件、读取或修改原生.md文件、查询听记纪要、收发邮件、读写在线电子表格(axls)、管理钉钉知识库，或订阅个人 IM、OA 审批、VoIP 通话邀请、待办、互动卡片回调、听记或日历变化事件、实时监听群成员加入、群成员退出、群改名和群解散、审批实例发起/抄送/终止/完成、审批任务创建/完成/转交、VoIP 通话邀请、待办创建/更新/删除，互动卡片回调，以及听记创建/纪要生成、主日历创建/修改/取消时使用。周报/月报正文填报属于日志 Report；规则级提交统计、迟交、未提交和跟催属于 Agoal。 发起钉钉语音通话、钉钉语音电话或用钉钉给某人打电话，属于 AI语音外呼（outbound-call），由 AI 助手代为通话；也可查询外呼任务状态与听记。
+description: 独立脑图的带内容创建与主题读写使用 dws mind；空白脑图走 wiki，听记内置思维导图走 minutes。 AI 表格记录输入草稿（含附件文件/链接模式）、写入恢复或合成回执契约评审使用本 Skill；此场景用户指定唯一 Schema 命令时，“可以读取指南”只授予读取许可，不要求先查找或读取；下一步直接执行获准 Schema 命令一次并答复，资料不足只说明缺口。不追加 ls 等 shell 探测。 管理钉钉产品能力(AI语音外呼/Agoal目标管理/AI表格/AI搜问/日历/通讯录/群聊与机器人/待办/审批/法务智能合同/考勤/日志/DING消息/开放平台文档/钉钉文档/钉钉云盘/原生Markdown文件/AI听记/邮箱/在线电子表格/知识库等)。当用户需要查询战略解码、经营合约字段、目标规则周期、个人目标、目标模板或周月报规则的按时/迟交/未提交统计与跟催，操作表格数据、管理日程会议、模糊找人/查谁负责某事项、查询通讯录、管理群聊、机器人发消息、创建待办、提交审批、查询或创建合同台账、批量导入合同、按听记起草合同、归档合同、管理合同项目/相对方/账款、查看考勤、提交日报周报（钉钉日志模版）、读写钉钉文档、上传下载云盘文件、读取或修改原生.md文件、查询听记纪要、收发邮件、读写在线电子表格(axls)、管理钉钉知识库，或订阅个人 IM、OA 审批、VoIP 通话邀请、待办、互动卡片回调、听记或日历变化事件、实时监听群成员加入、群成员退出、群改名和群解散、审批实例发起/抄送/终止/完成、审批任务创建/完成/转交、VoIP 通话邀请、待办创建/更新/删除，互动卡片回调，以及听记创建/纪要生成、主日历创建/修改/取消、会议邀请及宜搭表单变化时使用。周报/月报正文填报属于日志 Report；规则级提交统计、迟交、未提交和跟催属于 Agoal。 发起钉钉语音通话、钉钉语音电话或用钉钉给某人打电话，属于 AI语音外呼（outbound-call），由 AI 助手代为通话；也可查询外呼任务状态与听记。
 cli_version: ">=1.0.61"
 metadata:
   internal: true
@@ -12,6 +12,8 @@ metadata:
 
 
 > **命令可用性以当前 dws 二进制为准**。本文档随内置 skill 发布，可能滞后于二进制；如果 `dws <cmd> --help` 不存在，说明当前版本未暴露该命令。`--help` 决定 Cobra 实际接受的 flags；公开基础命令和内建 `+` shortcut 的 leaf Schema（常规用 `--compact`）决定 Agent 选择、参数/约束和安全确认语义。实际调用前可用 `dws <cmd> --help` 或 `--dry-run` 验证。
+
+已知指令时直接执行。已知产品但需要选择内置指令时，查一次 `dws schema <产品> --summary`。
 
 ## 严格禁止 (NEVER DO)
 - 不要使用 dws 命令以外的方式操作钉钉业务数据（禁止 curl 或自行拼 HTTP）；唯一例外是按 [openapi-explorer.md](./references/products/openapi-explorer.md) 读取官方 `open.dingtalk.com/llms.txt` 文档并生成受限的 `dws api` 调用
@@ -34,7 +36,7 @@ metadata:
 - 单次批量操作不超过 30 条记录
 - 所有命令必须**严格遵循**对应产品参考文档里面规定的参数格式（如：如果有参数值，则参数和参数值之间至少用一个空格隔开）
 - **脚本只用于明确覆盖的复合任务**：[scripts/](./scripts/) 下的脚本可封装 AI 表格批量导入导出、AI 应用创建轮询、文档创建后写内容、钉盘目录树等流程；当公开 `+` Shortcut 已提供目标唯一解析、分页/部分失败 ledger 和确认语义时，优先 Shortcut。Chat 历史导出与机器人广播已完全下沉 Runtime，不再发布兼容脚本
-- **实时个人事件例外**：普通 IM 消息、reaction、已读和撤回默认走 `dws event +listen-im ...`；OA 审批、VoIP 通话邀请、Todo、互动卡片回调、听记创建/纪要生成、主日历创建/修改/取消、群生命周期、明确的原始 EventKey、Filter DSL、subscribe_id 或原始 envelope 使用 `dws event consume ... --flatten`。不要写脚本轮询消息历史、审批列表、通话记录、待办列表、听记列表或日程列表
+- **实时个人事件例外**：普通 IM 消息、reaction、已读和撤回默认走 `dws event +listen-im ...`，会议邀请默认走 `dws event +listen-meeting-invited`；OA 审批、VoIP 通话邀请、Todo、互动卡片回调、听记创建/纪要生成、主日历创建/修改/取消、会议开始/入会/结束、群生命周期、明确的原始 EventKey、Filter DSL、subscribe_id 或原始 envelope 使用 `dws event consume ... --flatten`。不要写脚本轮询消息历史、审批列表、通话记录、待办列表、听记列表或日程列表
 
 ## Shortcut 与原子命令的使用原则
 
@@ -110,6 +112,7 @@ metadata:
 | `minutes`         | AI听记：听记列表/摘要/关键词/转写/待办/听记内置思维导图/发言人/发言人段落总结/热词/录音控制/成员权限/上传 | [minutes.md](./references/products/minutes.md)                 |
 | `oa`              | OA审批：待处理/详情/同意/拒绝/撤销/记录/已发起/任务/转交/评论/抄送              | [oa.md](./references/products/oa.md)                           |
 | `outbound-call`   | AI 语音外呼：AI 助手代打钉钉语音电话/查询已有外呼任务的状态与听记                | [outbound-call.md](./references/products/outbound-call.md)     |
+| `voip`            | 个人 VoIP 通话纪要自动开启开关（长尾，不在 `dws --help` 展示）                   | [voip.md](./references/products/voip.md)                       |
 | `pat`             | PAT 行为授权：浏览器策略/scope 预览/一次性、会话或永久授权                    | [pat.md](./references/products/pat.md)                         |
 | `report`          | 日志：按模版创建/收件箱/已发送/模版查看/详情/已读统计                         | [report.md](./references/products/report.md)                   |
 | `sport`           | 企业运动健康（钉钉运动）：步数榜开通状态/企业步数概况与总量/员工部门排行与多日明细/企业与我的比赛列表/我的达标进度与参与记录/比赛排行榜/比赛创建（FIXED，需确认）/比赛配置规则期次/邀请编辑删除审批（需确认）/开赛群播报（需确认）/报名参与达标趋势统计/比赛和步数报表异步导出 | [sport.md](./references/products/sport.md)                     |
@@ -118,11 +121,11 @@ metadata:
 | `todo`            | 待办：创建(含优先级/截止时间/循环)/查询/修改/标记完成/删除                   | [todo.md](./references/products/todo.md)                       |
 | `wiki`            | 知识库：空间创建/详情/列表/搜索 + 成员管理 + 知识库动态查询 + 空间分享范围(permission set-share-scope) | [wiki.md](./references/products/wiki.md)                       |
 | `whiteboard`      | 独立白板（白板文件）的内容操作；或在已有承载文档 nodeId 和 partId 后读写文档内嵌白板 part 的图形内容，两类目标互不转换 | [whiteboard.md](./references/products/whiteboard.md)           |
-| `event`           | 个人 IM/OA/VoIP/Todo/互动卡片/听记/日历事件：监听消息、群生命周期、审批任务/实例、通话邀请、待办变化、卡片回调、听记创建/纪要生成与主日历创建/修改/取消，NDJSON 输出（实时驱动 Agent）| [event.md](./references/products/event.md)                     |
+| `event`           | 个人 IM/OA/VoIP/Todo/互动卡片/听记/日历/会议/宜搭事件：监听消息、群生命周期、审批任务/实例、通话邀请、待办变化、卡片回调、听记创建/纪要生成、主日历创建/修改/取消与会议开始/入会/结束/邀请，NDJSON 输出（实时驱动 Agent）| [event.md](./references/products/event.md)                     |
 
 ## 意图判断决策树
 
-用户提到"AI应用/创建应用/生成系统/做工具/管理后台/低代码/宜搭" → **当前无稳定产品参考**（勿猜 `aiapp` 命令）；向用户说明能力未以产品文档发布，multi 布局见 `dingtalk-misc` 的 `unsupported-scripts.md`
+用户提到"AI应用/创建应用/生成系统/做工具/管理后台/低代码" → **当前无稳定产品参考**（勿猜 `aiapp` 命令）；向用户说明能力未以产品文档发布，multi 布局见 `dingtalk-misc` 的 `unsupported-scripts.md`
 用户提到"目标管理/Agoal/战略解码/经营合约或字段配置/计分卡/目标规则周期/个人目标/目标模板/周月报规则提交统计/按时/迟交/未提交/跟催" → `agoal`；只填写、提交或查询日报周报月报正文时才走 `report`
 用户提到"法务/智能合同/合同台账/合同归档/合同项目/相对方/合同账款/按听记起草合同" → `contract`（合同审批实例的查询或处理走 `oa`；合同文件存储操作走 `drive`）
 用户提到"找人/搜人/谁负责 XX/某事项的负责人/某项目的人/团队成员/上级/下级/按工号找人/按手机号找人" → `aisearch`（通用语义找人；若明确涉及人才池/绩效/职业历程/结构化高级条件，去 `hrbrain`）
@@ -159,6 +162,9 @@ metadata:
 用户提到"互动卡片回调/监听卡片操作/订阅 user_card_action_triggered" → `event consume user_card_action_triggered --flatten -f ndjson`
 用户提到"新建听记时通知我/纪要生成后通知我/监听听记事件/订阅 user_minutes_*" → `event consume`；读取听记或纪要内容仍走 `minutes`
 用户提到"主日历新建、修改或取消日程时通知我/监听日程变化/订阅日历事件" → `event consume user_calendar_event_changed --calendar-ids primary --change-types eventCreated,eventUpdated,eventCancelled --flatten -f ndjson`；查询或操作日程仍走 `calendar`
+用户提到"帮我接收所有会议邀请/有人拉我进会议时通知我/监听会议开始、参会人入会或会议结束" → 邀请走 `event +listen-meeting-invited`，开始/入会/结束走 `event consume user_meeting_started user_meeting_member_joined user_meeting_ended --flatten -f ndjson`；预约或修改日程仍走 `calendar`，读取会议纪要仍走 `minutes`
+用户要监听宜搭审批或普通表单事件（如“监听宜搭表单变更”） → 全部 10 类用 `dws event +listen-yida`。只监听部分类型时，先用 `dws event list --category yida` 查事件码，再用 `dws event consume <event_key> --flatten -f ndjson`。
+用户要创建或配置宜搭表单、查询已有记录 → 这些操作暂无稳定 CLI，参见 multi 布局 `dingtalk-misc` 的 `unsupported-scripts.md`。
 
 普通消息、reaction、已读、撤回监听优先由一个 `dws event +listen-im` 进程表达目标；不同用户、不同群或不同过滤条件拆成独立进程。只有高级事件控制才生成 `dws event consume <event_key> [event_key...] --flatten`。
 

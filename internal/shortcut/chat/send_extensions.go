@@ -137,13 +137,13 @@ func executeMessagesSendUserShare(rt *shortcut.RuntimeContext, group, openID, ki
 		if rt.Bool("at-all") {
 			args["atAll"] = true
 		}
-		addMessagesSendUserTarget(args, group, openID)
+		addMessagesSendUserTarget(args, group, openID, "")
 		return executeUnifiedMessageWrite(rt, "im", "create_and_send_a2ui_card", args)
 	}
 	if kind == "profile" {
 		content, _ := json.Marshal(map[string]string{"openDingTalkId": rt.Str("contact-id")})
 		args := rt.AddAIMessageTag(map[string]any{"msgType": "profile", "content": string(content)})
-		addMessagesSendUserTarget(args, group, openID)
+		addMessagesSendUserTarget(args, group, openID, "")
 		if key := messagesSendIdempotencyKey(rt); key != "" {
 			args["uuid"] = key
 		}

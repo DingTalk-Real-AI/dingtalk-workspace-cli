@@ -266,23 +266,31 @@ var ObjectTemplateList = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		page, pageOK := agoalNonNegativeInt(content["page"])
-		pageSize, pageSizeOK := agoalNonNegativeInt(content["pageSize"])
-		total, totalOK := agoalNonNegativeInt(content["totalCount"])
-		if !pageOK || !pageSizeOK || !totalOK {
-			return agoalResponseError("agoal/list_obj_template", "malformed_pagination", "分页响应缺少非负整数 page/pageSize/totalCount")
-		}
-		if page != wantPage || pageSize != wantSize {
-			return agoalResponseError("agoal/list_obj_template", "pagination_mismatch", "服务端分页回显与请求不一致")
-		}
-		if total < len(items) {
-			return agoalResponseError("agoal/list_obj_template", "impossible_total", "totalCount 小于当前页记录数")
+		page, pageSize, total, err := validateAgoalPageFacts(content, wantPage, wantSize, len(items), "agoal/list_obj_template")
+		if err != nil {
+			return err
 		}
 		return rt.Output(map[string]any{
 			"count": len(items), "templates": items,
 			"page": page, "pageSize": pageSize, "totalCount": total,
 		})
 	},
+}
+
+func validateAgoalPageFacts(content map[string]any, wantPage, wantSize, itemCount int, operation string) (page, pageSize, total int, err error) {
+	page, pageOK := agoalNonNegativeInt(content["page"])
+	pageSize, pageSizeOK := agoalNonNegativeInt(content["pageSize"])
+	total, totalOK := agoalNonNegativeInt(content["totalCount"])
+	if !pageOK || !pageSizeOK || !totalOK {
+		return 0, 0, 0, agoalResponseError(operation, "malformed_pagination", "分页响应缺少非负整数 page/pageSize/totalCount")
+	}
+	if page != wantPage || pageSize != wantSize {
+		return 0, 0, 0, agoalResponseError(operation, "pagination_mismatch", "服务端分页回显与请求不一致")
+	}
+	if total < itemCount {
+		return 0, 0, 0, agoalResponseError(operation, "impossible_total", "totalCount 小于当前页记录数")
+	}
+	return page, pageSize, total, nil
 }
 
 var ContractFields = shortcut.Shortcut{
@@ -505,17 +513,9 @@ func readAgoalSubmissionPage(rt *shortcut.RuntimeContext, baseParams map[string]
 	if err != nil {
 		return nil, 0, err
 	}
-	gotPage, pageOK := agoalNonNegativeInt(content["page"])
-	gotSize, sizeOK := agoalNonNegativeInt(content["pageSize"])
-	total, totalOK := agoalNonNegativeInt(content["totalCount"])
-	if !pageOK || !sizeOK || !totalOK {
-		return nil, 0, agoalResponseError("agoal/get_submit_detail", "malformed_pagination", "分页响应缺少非负整数 page/pageSize/totalCount")
-	}
-	if gotPage != page || gotSize != pageSize {
-		return nil, 0, agoalResponseError("agoal/get_submit_detail", "pagination_mismatch", "服务端分页回显与请求不一致")
-	}
-	if total < len(items) {
-		return nil, 0, agoalResponseError("agoal/get_submit_detail", "impossible_total", "totalCount 小于当前页记录数")
+	_, _, total, err := validateAgoalPageFacts(content, page, pageSize, len(items), "agoal/get_submit_detail")
+	if err != nil {
+		return nil, 0, err
 	}
 	return items, total, nil
 }

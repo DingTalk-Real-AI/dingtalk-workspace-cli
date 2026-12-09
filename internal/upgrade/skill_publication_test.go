@@ -642,3 +642,72 @@ func TestCrossPlatformCoverageSkillPublicationPinCloseError(t *testing.T) {
 		t.Fatalf("release changed published content: content=%q err=%v", content, err)
 	}
 }
+
+func TestCrossPlatformCoverageSkillReceiptRetirement(t *testing.T) {
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "staged")
+	live := filepath.Join(dir, "live")
+	if err := os.WriteFile(staged, []byte("bundled skill"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := ReadSkillPathReceipt(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := PublishSkillPathNoReplace(staged, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReleaseSkillPathPublications([]SkillPathPublication{published}); err != nil {
+		t.Fatal(err)
+	}
+	current, ok := ReconcileSkillPathReceipt(live, before)
+	if !ok || current != published.Receipt() || !current.MatchesPath(live) {
+		t.Fatalf("cannot recover committed path: %+v, %v", current, ok)
+	}
+	missing := filepath.Join(dir, "missing")
+	if _, err := ReadSkillPathReceipt(missing); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := RetireSkillPath(missing, current); err != nil {
+		t.Fatal(err)
+	}
+	errDenied := errors.New("cannot inspect skill")
+	t.Run("inspect error", func(t *testing.T) {
+		testseam.Swap(t, &skillPathLstat, func(string) (os.FileInfo, error) { return nil, errDenied })
+		if err := RetireSkillPath(live, current); !errors.Is(err, errDenied) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("proof error", func(t *testing.T) {
+		lstat := skillPathLstat
+		calls := 0
+		testseam.Swap(t, &skillPathLstat, func(path string) (os.FileInfo, error) {
+			calls++
+			if calls == 3 {
+				return nil, errDenied
+			}
+			return lstat(path)
+		})
+		if err := RetireSkillPath(live, current); !errors.Is(err, errDenied) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("pin error", func(t *testing.T) {
+		testseam.Swap(t, &skillPathPinIdentity, func(string) (*os.File, error) { return nil, errDenied })
+		if err := RetireSkillPath(live, current); !errors.Is(err, errDenied) {
+			t.Fatal(err)
+		}
+	})
+	foreign := current
+	foreign.Fingerprint[0] ^= 1
+	if err := RetireSkillPath(live, foreign); err != nil || !current.MatchesPath(live) {
+		t.Fatalf("unexpected removal of a path with a different receipt: %v", err)
+	}
+	if err := RetireSkillPath(live, current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(live); !os.IsNotExist(err) {
+		t.Fatalf("owned path was not retired: %v", err)
+	}
+}

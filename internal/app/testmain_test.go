@@ -59,6 +59,9 @@ func TestMain(m *testing.M) {
 	if code, ok := runRuntimeTokenDetachedE2EChild(); ok {
 		os.Exit(code)
 	}
+	if code, ok := runListenYidaProcessChild(); ok {
+		os.Exit(code)
+	}
 
 	tmpDir, err := os.MkdirTemp("", "dws-app-test-keychain-")
 	if err != nil {

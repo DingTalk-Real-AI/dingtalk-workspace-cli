@@ -1,6 +1,6 @@
 ---
 name: dingtalk-event
-description: 企业自建应用三方事件发送与个人 IM 等事件监听。Use when 发送三方事件或监听消息/@我/某人/某群/全部消息、已读/撤回/reaction、群成员加入/群成员退出，监听审批任务创建/完成/转交、审批实例发起/抄送/终止/完成、收到的 VoIP 通话邀请、待办创建/更新/删除、日程创建/新增参与/修改/取消、好友申请/好友添加成功、员工职位/部门变更、听记创建/纪要生成，互动卡片回调、AI 表格记录/字段/视图/数据表/仪表盘创建修改删除、文档节点/评论/成员/共享范围事件，应用事件发现、Schema 查询与消费。前缀：dws event。
+description: 企业自建应用三方事件发送与个人事件监听。Use when 发送三方事件或监听消息/@我/某人/某群/全部消息、已读/撤回/reaction、群成员加入/退出、审批任务或实例变化、VoIP 通话邀请、待办创建/更新/删除、日程创建/新增参与/修改/取消、好友申请/添加、员工职位/部门变更、听记创建/纪要生成、互动卡片回调、AI 表格对象、文档节点/评论/成员/共享范围、宜搭个人审批/表单变化、会议开始/入会/结束/邀请，或发现应用事件、查询 Schema、消费事件。前缀：dws event。
 metadata:
   cli_version: ">=0.2.14"
   category: product
@@ -36,12 +36,15 @@ metadata:
 | 监听收到的 VoIP 通话邀请 | [来电邀请监听](references/event-voip.md)：`event consume`，不发起通话 |
 | 待办创建/更新/删除 | [Todo 参考](references/event-todo.md)：`event consume` 与 `--role-types` |
 | 日程创建/新增参与/修改/取消 | [日历参考](references/event-calendar.md)：`event consume user_calendar_event_changed` |
+| 监听全部宜搭审批/普通表单变化 | [`dws event +listen-yida`](references/event-yida.md) |
 | 好友/员工变更 | [通讯录参考](references/event-contact.md)：`event consume` |
 | 互动卡片回调 | [卡片参考](references/event-card.md) |
 | 听记创建/纪要生成 | <!-- dws-intent: event.listen.minutes -->`dws event consume`，见 [听记参考](references/event-minutes.md) |
 | AI 表格记录/字段/视图/内部表/仪表盘增删改 | `dws event consume`，先用 `event list --category aitable`，见 [AI 表格参考](references/event-aitable.md) |
 | 应用事件发现 → 事件 Schema → 消费 | [event-app.md](references/event-app.md)：`event list --category appEvent`、`event schema`、`event consume` |
 | 企业自建应用上报三方事件 | `dws event send`，见 [发送参考](references/event-send.md) |
+| 会议开始/入会/结束 | `dws event consume user_meeting_started user_meeting_member_joined user_meeting_ended --flatten -f ndjson` |
+| 接收会议邀请 | <!-- dws-intent: event.listen.meeting.invited -->`dws event +listen-meeting-invited`，见 [会议参考](references/event-meeting.md) |
 | 文档节点/评论/成员/共享范围变化 | <!-- dws-intent: event.listen.drive -->`dws event consume user_drive_node_* --resource-type <场域>`，[文档参考](references/event-drive.md) |
 | 查看事件目录 | `dws event list --category <分类>` |
 | 已知 EventKey 或需订阅控制 | `dws event consume`；参数与约束以 leaf Schema 为准 |
@@ -57,6 +60,8 @@ OA/好友/员工变更/听记/AI 表格各 EventKey 用 `ruleType=all`、`filter
 
 <!-- dws-intent: event.listen.calendar -->主日历创建/新增参与/修改/取消用 `dws event consume user_calendar_event_changed --flatten -f ndjson`。
 
+会议事件见[会议参考](references/event-meeting.md)：`--flatten`、`biz_id` 去重、`event_time` 排序、`projection_error` 判异常，邀请 `sdk_token` 敏感。
+
 姓名/群名零命中或多候选时停止；解析、监听、状态、停止用同一 `--profile`，不得跨组织搬运 ID。
 
 ### EventKey 索引
@@ -71,9 +76,8 @@ OA/好友/员工变更/听记/AI 表格各 EventKey 用 `ruleType=all`、`filter
 - 多事件先逐条输出 subscription，全部就绪后输出 `[event] ready event_count=<n> bus_pid=<pid>`；等 ready，不用 `sleep` 猜测。
 - 有界任务用 `--max-events N`/`--duration 10m`，干净退出取消本次新订阅；无界任务用 SIGTERM 或 bounded exit，不用 `kill -9`。
 - 自发消息会被 self-loop 过滤；回复用真实 `conversation_id`/`sender_open_dingtalk_id`，见[回复交接](references/event-im-output.md)。
-- 扁平消息/动作字段按事件类型读取：已读为 `reader_open_dingtalk_id`，撤回为 `recaller_open_dingtalk_id`，回应为 `reaction_name`、`operation_type`。媒体优先通过聊天读取命令加 `--download-resources`，已知消息 ID 用 `dws chat message download-media`。
-- OA/Todo 扁平事件提供审批实例/任务与 `task_id` 等字段；稳定 ID 交接见对应 reference。
-- 互动卡片输出 `type/event_id/timestamp/subscribe_id/payload`；操作者 `operatorDTO.uid`，`triggerTimestamp` 等三个时间戳照原样保留；回退见 [互动卡片参考](references/event-card.md)。
+- 消息字段按事件读取：`reader_open_dingtalk_id`、`recaller_open_dingtalk_id`、`reaction_name`、`operation_type`。媒体用 `--download-resources` 或 `dws chat message download-media`。
+- 卡片操作者和触发时间读取 `operatorDTO.uid`、`triggerTimestamp`。
 
 ## 安全与失败处理
 
@@ -81,7 +85,7 @@ OA/好友/员工变更/听记/AI 表格各 EventKey 用 `ruleType=all`、`filter
 
 - `event stop` 取消订阅并影响本地 consumer：先 `--dry-run`，确认后 `--yes`。
 - 多事件属于一次原始操作；任一订阅启动失败时 Runtime 回滚本次已创建项，不拆成新命令绕过重试预算。
-- 全部 60 个公开个人 EventKey（16 IM + 7 OA + 1 VoIP + 3 Todo + 1 卡片 + 3 通讯录 + 2 听记 + 1 日历 + 15 AI 表格 + 11 文档）遵循 Agent/host `0/2/1`：`retryable=false`→`max_additional_attempts=0`；`retryable=true`→`max_additional_attempts=2`；`retryable=unknown`→`max_additional_attempts=1`。它不是 CLI 持久化硬总次数上限；进程内不会自动重试，也不持久化或计算跨调用的 Agent/host 尝试次数。
+- 全部 74 个公开个人 EventKey 遵循 Agent/host `0/2/1`：`retryable=false`→`max_additional_attempts=0`；`retryable=true`→`max_additional_attempts=2`；`retryable=unknown`→`max_additional_attempts=1`。它不是 CLI 持久化硬总次数上限；进程内不会自动重试，也不持久化或计算跨调用的 Agent/host 尝试次数。
 - 遵守 `retry_after_seconds`/`next_retry_at`；`in_flight`、`cooldown`、`terminal_hold` 时不并发或换 `subscribe_id`/`trace_id` 绕过。
 - 认证、profile、订阅保护状态和 bus 排障按失败类型读取 [订阅运维](references/event-im-operations.md)。
 
@@ -89,7 +93,7 @@ OA/好友/员工变更/听记/AI 表格各 EventKey 用 `ruleType=all`、`filter
 
 默认记录为 `~/.dws/events/open/personal_stream/<identity_hash>/personal_subscription_attempts.json`，`DWS_CONFIG_DIR` 改变根目录。identity 目录权限 `0700`，JSON 与 `personal_subscription_attempts.lock` 为 `0600`；连续 24h 无失败后重置，`terminal_hold` 为 1h。
 
-紧急恢复前确认没有创建进程，只删除 `personal_subscription_attempts.json`，不要删除 lock 文件；这会清空该 identity 的全部保护记录，随后仅尝试一次原始操作。详见 [订阅运维](references/event-im-operations.md)。
+紧急恢复前确认无创建进程，只删除 `personal_subscription_attempts.json`，不要删除 lock 文件；会清空该 identity 的全部保护记录，随后只试一次。见[订阅运维](references/event-im-operations.md)。
 
 ## 何时查询 Schema
 
@@ -99,10 +103,4 @@ OA/好友/员工变更/听记/AI 表格各 EventKey 用 `ruleType=all`、`filter
 
 ## Reference
 
-| 何时读取 | Reference |
-|---|---|
-| 任务索引 | [event-im.md](references/event-im.md) |
-| EventKey、目标规则与底层 consume | [event-im-keys.md](references/event-im-keys.md) |
-| ready、bounded consume 与退出清理 | [event-im-lifecycle.md](references/event-im-lifecycle.md) |
-| 扁平字段与事件到 Chat 交接 | [event-im-output.md](references/event-im-output.md) |
-| Filter、status/stop、重试与排障 | [event-im-operations.md](references/event-im-operations.md) |
+[IM 索引](references/event-im.md) · [事件码与规则](references/event-im-keys.md) · [ready 与退出](references/event-im-lifecycle.md) · [输出字段](references/event-im-output.md) · [过滤、状态和排障](references/event-im-operations.md)

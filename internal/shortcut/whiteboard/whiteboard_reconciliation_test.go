@@ -144,6 +144,81 @@ func TestCrossPlatformCoverageWhiteboardStandaloneCommittedFailurePreservesRecei
 	}
 }
 
+func TestCrossPlatformCoverageWhiteboardStandaloneCommittedExactRead(t *testing.T) {
+	const source = `{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"text"}]}}`
+	const nodes = `[{"id":"real-1","type":"text"}]`
+	latest := validStandaloneWhiteboardQueryResponse("wb", "page", 14, nodes)
+	exact := validStandaloneWhiteboardQueryResponse("wb", "page", 13, nodes)
+
+	for _, test := range []struct {
+		name      string
+		responses []string
+		wantError bool
+	}{
+		{name: "committed snapshot", responses: []string{latest, exact}},
+		{name: "historical read unavailable", responses: []string{latest}, wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caller := &whiteboardCoverageCaller{responses: map[string][]string{
+				toolUpdateStandalone: {validStandaloneWhiteboardUpdateResponse("wb", "append", 12, 13, []string{"n1"}, []string{"real-1"}, 0)},
+				toolQueryStandalone:  test.responses,
+			}}
+			err := runWhiteboardCoverage(t, Update, caller, "", "--node", "wb", "--expected-revision", "12",
+				"--request-id", "req-1", "--source", source, "--yes")
+			if test.wantError {
+				var failure *apperrors.Error
+				if !errors.As(err, &failure) || failure.Details["commitState"] != "committed" || failure.Retryable {
+					t.Fatalf("expected committed verification error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			calls := caller.calls
+			if len(calls) != 3 || calls[0].tool != toolUpdateStandalone || calls[1].tool != toolQueryStandalone || calls[2].tool != toolQueryStandalone {
+				t.Fatalf("expected a single write followed by two reads, got %#v", calls)
+			}
+			if !reflect.DeepEqual(calls[1].args, map[string]any{"nodeId": "wb", "pageId": "page-1", "view": "page"}) ||
+				!reflect.DeepEqual(calls[2].args, map[string]any{"nodeId": "wb", "pageId": "page-1", "view": "page", "revision": 13}) {
+				t.Fatalf("unexpected read targets: %#v", calls[1:])
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageWhiteboardStandaloneCommittedPageSummary(t *testing.T) {
+	for _, test := range []struct {
+		name                            string
+		pages, nodes, readOnly, unknown int
+		wantReason                      string
+	}{
+		{name: "other pages have no nodes", pages: 2, nodes: 1},
+		{name: "whole board metadata", pages: 2, nodes: 3, readOnly: 2, unknown: 2},
+		{name: "no pages", nodes: 1, wantReason: "summary_count_mismatch"},
+		{name: "below projected node count", pages: 2, wantReason: "summary_count_mismatch"},
+		{name: "single page count drift", pages: 1, nodes: 2, wantReason: "summary_count_mismatch"},
+		{name: "read only count above board total", pages: 2, nodes: 3, readOnly: 4, wantReason: "malformed_read_only_count"},
+		{name: "unknown count above board total", pages: 2, nodes: 3, unknown: 4, wantReason: "malformed_unknown_count"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateStandaloneAppendPageSummary(map[string]any{
+				"pageCount": test.pages, "nodeCount": test.nodes,
+				"readOnlyNodeCount": test.readOnly, "unknownNodeCount": test.unknown,
+				"resultBytes": 20, "resultSha256": "digest",
+			}, 1)
+			if test.wantReason == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var failure *apperrors.Error
+			if !errors.As(err, &failure) || failure.Reason != test.wantReason {
+				t.Fatalf("error = %v, want %q", err, test.wantReason)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageWhiteboardNoReceiptDoesNotClaimCommitted(t *testing.T) {
 	validSource := `{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"group","x":40}]}}`
 	for _, tc := range []struct {

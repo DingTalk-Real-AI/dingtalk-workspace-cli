@@ -414,6 +414,10 @@ func runUpgradeRollbackPreview(yes, dryRun bool) error {
 	return nil
 }
 
+var upgradeRunSkillSync = func(ctx context.Context, path string) error {
+	return exec.CommandContext(ctx, path, "skill", "sync-installed").Run()
+}
+
 // --- dws upgrade (full) ---
 //
 // The upgrade flow is split into two phases for atomicity:
@@ -724,6 +728,8 @@ func runUpgrade(ctx context.Context, opts upgradeOptions) error {
 
 	// --- Step 5: Replace binary + install skills ---
 	fmt.Printf("  %s 替换并安装...", stepFmt(5))
+	selfPath, _ := executablePath()
+	oldExecutable, _ := os.Stat(selfPath)
 	if err := replaceUpgradeSelf(binaryPath); err != nil {
 		fmt.Printf(" %s\n", ugRed("✗"))
 		return fmt.Errorf("替换二进制失败: %w", err)
@@ -764,6 +770,15 @@ func runUpgrade(ctx context.Context, opts upgradeOptions) error {
 
 	// Discovery cache purge removed — static endpoint mode has no discovery cache.
 
+	// Only the newly installed executable can publish its embedded packages.
+	if hasSkills && oldExecutable != nil {
+		if installed, err := os.Stat(selfPath); err == nil && (!os.SameFile(oldExecutable, installed) ||
+			oldExecutable.Size() != installed.Size() || !oldExecutable.ModTime().Equal(installed.ModTime())) {
+			syncCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			_ = upgradeRunSkillSync(syncCtx, selfPath)
+			cancel()
+		}
+	}
 	// Cleanup old backups
 	rm.Cleanup(5)
 

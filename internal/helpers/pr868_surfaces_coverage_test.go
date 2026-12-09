@@ -137,6 +137,9 @@ func TestCrossPlatformCoverageMinutesNewSurfaces(t *testing.T) {
 		if caller.args["pageSize"] != float64(200) {
 			t.Fatalf("pageSize=%#v", caller.args["pageSize"])
 		}
+		if _, ok := caller.args["types"]; ok {
+			t.Fatalf("default list must leave types unset: %#v", caller.args["types"])
+		}
 	})
 	t.Run("audio-memo list with range and cursor", func(t *testing.T) {
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"items":[]}`}}}

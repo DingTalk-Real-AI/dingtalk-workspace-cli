@@ -4,6 +4,7 @@
 package agoal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ type agoalCoverageCall struct {
 type agoalCoverageCaller struct {
 	responses map[string][]map[string]any
 	calls     []agoalCoverageCall
+	dryRun    bool
 }
 
 func (c *agoalCoverageCaller) CallTool(_ context.Context, _, tool string, params map[string]any) (*edition.ToolResult, error) {
@@ -47,25 +49,30 @@ func (c *agoalCoverageCaller) CallTool(_ context.Context, _, tool string, params
 }
 
 func (*agoalCoverageCaller) Format() string { return "json" }
-func (*agoalCoverageCaller) DryRun() bool   { return false }
+func (c *agoalCoverageCaller) DryRun() bool { return c.dryRun }
 func (*agoalCoverageCaller) Fields() string { return "" }
 func (*agoalCoverageCaller) JQ() string     { return "" }
 
 func runAgoalCoverage(t *testing.T, declaration shortcut.Shortcut, caller *agoalCoverageCaller, args ...string) error {
 	t.Helper()
-	helpers.InitDeps(caller)
+	helpers.InitDepsForTest(t, caller)
+	root := newAgoalCoverageRoot()
+	service := &cobra.Command{Use: productAgoal}
+	service.AddCommand(corecmd.New(shortcut.FromShortcut(declaration)))
+	root.AddCommand(service)
+	root.SetArgs(append([]string{productAgoal, declaration.Command}, args...))
+	return corecmd.ExecuteForTest(root)
+}
+
+func newAgoalCoverageRoot() *cobra.Command {
 	root := &cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true}
 	root.PersistentFlags().Bool("yes", false, "")
 	root.PersistentFlags().Bool("dry-run", false, "")
 	root.PersistentFlags().String("format", "json", "")
-	service := &cobra.Command{Use: productAgoal}
-	service.AddCommand(corecmd.New(shortcut.FromShortcut(declaration)))
-	root.AddCommand(service)
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
 	root.SetIn(strings.NewReader(""))
-	root.SetArgs(append([]string{productAgoal, declaration.Command}, args...))
-	return corecmd.ExecuteForTest(root)
+	return root
 }
 
 func agoalRegistered(command string) (shortcut.Shortcut, bool) {
@@ -162,6 +169,146 @@ func TestCrossPlatformCoverageAgoalPublicReadsUseExactToolsAndShapes(t *testing.
 			t.Fatal("impossible pagination total was accepted")
 		}
 	})
+}
+
+func TestCrossPlatformCoverageAgoalTemplatePaginationContract(t *testing.T) {
+	fallback := map[string]any{"templateId": "fallback", "title": "same"}
+	original := map[string]any{"id": "original", "title": "same"}
+	items := []any{fallback, original, original}
+
+	for _, tc := range []struct {
+		name        string
+		args        []string
+		page        any
+		size        any
+		total       any
+		items       []any
+		wantParams  map[string]any
+		wantReason  string
+		wantMessage string
+	}{
+		{name: "default and omitted keyword", page: 1, size: 20, total: 3, items: items},
+		{name: "explicit empty keyword and empty page", args: []string{"--keyword="}, page: 1, size: 20, total: 0,
+			items: []any{}, wantParams: map[string]any{"page": 1, "pageSize": 20, "keyword": ""}},
+		{name: "trimmed keyword and explicit page", args: []string{"--keyword", "  target  ", "--page", "2", "--page-size", "5"},
+			page: 2, size: 5, total: 6, items: []any{fallback},
+			wantParams: map[string]any{"page": 2, "pageSize": 5, "keyword": "target"}},
+		{name: "dry run read", args: []string{"--dry-run"}, page: 1, size: 20, total: 3, items: items},
+		{name: "array validated before page facts", page: "1", size: 5, total: 0,
+			items: []any{fallback, map[string]any{"title": "same"}}, wantReason: "missing_item_id",
+			wantMessage: "业务集合第 1 项缺少稳定身份字段"},
+		{name: "numeric string before echo and total", page: "1", size: 5, total: 0, items: items, wantReason: "malformed_pagination"},
+		{name: "negative size", page: 1, size: -1, total: 3, items: items, wantReason: "malformed_pagination"},
+		{name: "fractional total", page: 1, size: 20, total: 3.5, items: items, wantReason: "malformed_pagination"},
+		{name: "missing page", size: 20, total: 3, items: items, wantReason: "malformed_pagination"},
+		{name: "echo before total", page: 2, size: 20, total: 0, items: items, wantReason: "pagination_mismatch"},
+		{name: "impossible total", page: 1, size: 20, total: 2, items: items, wantReason: "impossible_total"},
+		{name: "invalid page before invalid size", args: []string{"--page=0", "--page-size=0"}, wantMessage: "--page 必须大于等于 1"},
+		{name: "invalid page", args: []string{"--page=0"}, wantMessage: "--page 必须大于等于 1"},
+		{name: "zero page size", args: []string{"--page-size=0"}, wantMessage: "--page-size 必须在 1 到 100 之间"},
+		{name: "oversized page", args: []string{"--page-size=101"}, wantMessage: "--page-size 必须在 1 到 100 之间"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const tool = "list_obj_template"
+			page := map[string]any{"pageSize": tc.size, "totalCount": tc.total, "result": tc.items}
+			if tc.page != nil {
+				page["page"] = tc.page
+			}
+			pageBefore, err := json.Marshal(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			caller := &agoalCoverageCaller{responses: map[string][]map[string]any{
+				tool: {{"success": true, "content": page}},
+			}}
+			helpers.InitDepsForTest(t, caller)
+			declaration, ok := agoalRegistered("+obj-template-list")
+			if !ok {
+				t.Fatal("missing registered template shortcut")
+			}
+			root := &cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true}
+			root.PersistentFlags().Bool("yes", false, "")
+			root.PersistentFlags().Bool("dry-run", false, "")
+			root.PersistentFlags().String("format", "json", "")
+			service := &cobra.Command{Use: productAgoal}
+			service.AddCommand(corecmd.New(shortcut.FromShortcut(declaration)))
+			root.AddCommand(service)
+			var stdout bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(io.Discard)
+			root.SetArgs(append([]string{"agoal", "+obj-template-list"}, tc.args...))
+			var exitCode int
+			root.PersistentPostRunE = func(executed *cobra.Command, _ []string) error {
+				code, emitted, err := output.EmitStoredResult(executed)
+				exitCode = code
+				if err == nil && !emitted {
+					return errors.New("template result was not emitted")
+				}
+				return err
+			}
+
+			err = corecmd.ExecuteForTest(root)
+			if tc.wantReason == "" && tc.wantMessage != "" {
+				if err == nil || apperrors.ExitCode(err) != 3 || !strings.Contains(err.Error(), tc.wantMessage) {
+					t.Fatalf("validation error = %v, want exit 3 and %q", err, tc.wantMessage)
+				}
+				if len(caller.calls) != 0 || stdout.Len() != 0 {
+					t.Fatalf("invalid input yielded calls=%v, stdout=%q", caller.calls, stdout.String())
+				}
+				return
+			}
+
+			wantParams := tc.wantParams
+			if wantParams == nil {
+				wantParams = map[string]any{"page": 1, "pageSize": 20}
+			}
+			if want := []agoalCoverageCall{{tool: tool, params: wantParams}}; !reflect.DeepEqual(caller.calls, want) {
+				t.Fatalf("calls = %#v, want %#v", caller.calls, want)
+			}
+			pageAfter, marshalErr := json.Marshal(page)
+			if marshalErr != nil || !bytes.Equal(pageBefore, pageAfter) {
+				t.Fatalf("fixture changed from %s to %s (%v)", pageBefore, pageAfter, marshalErr)
+			}
+
+			if tc.wantReason != "" {
+				messages := map[string]string{
+					"malformed_pagination": "分页响应缺少非负整数 page/pageSize/totalCount",
+					"pagination_mismatch":  "服务端分页回显与请求不一致",
+					"impossible_total":     "totalCount 小于当前页记录数",
+				}
+				wantMessage := tc.wantMessage
+				if wantMessage == "" {
+					wantMessage = messages[tc.wantReason]
+				}
+				var typed *apperrors.Error
+				if !errors.As(err, &typed) || typed.Reason != tc.wantReason ||
+					typed.Operation != "agoal/list_obj_template" || typed.Message != wantMessage ||
+					apperrors.ExitCode(err) != 1 || stdout.Len() != 0 {
+					t.Fatalf("error = %#v, stdout = %q, want %s / %s", typed, stdout.String(), tc.wantReason, wantMessage)
+				}
+				return
+			}
+
+			if err != nil || exitCode != 0 {
+				t.Fatalf("execution error = %v, exit = %d", err, exitCode)
+			}
+			var envelope output.Envelope
+			if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+				t.Fatalf("decode stdout %q: %v", stdout.String(), err)
+			}
+			wantData, err := json.Marshal(map[string]any{
+				"count": len(tc.items), "templates": tc.items, "page": tc.page, "pageSize": tc.size, "totalCount": tc.total,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotData, err := json.Marshal(envelope.Data)
+			if err != nil || !envelope.OK || envelope.Outcome != output.OutcomeSuccess || envelope.Error != nil ||
+				!bytes.Equal(gotData, wantData) {
+				t.Fatalf("stdout = %q, want success with data %s", stdout.String(), wantData)
+			}
+		})
+	}
 }
 
 func TestCrossPlatformCoverageAgoalResidualReads(t *testing.T) {
@@ -430,5 +577,119 @@ func TestCrossPlatformCoverageAgoalUnavailableCommandsMakeZeroCalls(t *testing.T
 		if len(caller.calls) != 0 {
 			t.Errorf("%s unavailable command called MCP: %#v", spec.command, caller.calls)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageAgoalC0002ContractGetUnavailable(t *testing.T) {
+	const command = "+contract-get"
+	const refusal = "raw 对不存在 contractId 返回 null 且无 success 终态，列表又无非空 fixture，无法绑定稳定身份"
+	declaration, found := agoalRegistered(command)
+	if !found {
+		t.Fatal("C0002 shortcut is missing")
+	}
+	if declaration.Availability != shortcut.AvailabilityUnavailable || shortcut.InPublicCatalog(productAgoal, command) {
+		t.Fatal("C0002 must remain unavailable and excluded from the public catalog")
+	}
+
+	cases := []struct {
+		name   string
+		args   []string
+		dryRun bool
+		want   string
+	}{
+		{name: "known_id", args: []string{"--contract-id", "C"}, want: refusal},
+		{name: "missing_object", args: []string{"--contract-id", "MISSING"}, want: refusal},
+		{name: "yes", args: []string{"--contract-id", "C", "--yes"}, want: refusal},
+		{name: "dry_run", args: []string{"--contract-id", "C", "--dry-run"}, dryRun: true, want: refusal},
+		{name: "yes_and_dry_run", args: []string{"--contract-id", "C", "--yes", "--dry-run"}, dryRun: true, want: refusal},
+		{name: "missing_required_flag", want: "缺少必填参数 --contract-id"},
+		{name: "unknown_flag", args: []string{"--contract-id", "C", "--unknown-c0002"}, want: "unknown flag: --unknown-c0002"},
+		{name: "unknown_flag_before_missing_required", args: []string{"--unknown-c0002"}, want: "unknown flag: --unknown-c0002"},
+		{name: "atomic_only_flag", args: []string{"--contract-id", "C", "--request-id", "fixture"}, want: "unknown flag: --request-id"},
+		{name: "shortcut_help", args: []string{"--help"}},
+		{name: "group_help", args: []string{"--help"}},
+		{name: "atomic_help", args: []string{"contract", "detail", "--help"}},
+		{name: "atomic_dry_run", args: []string{"contract", "detail", "--contract-id", "C", "--request-id", "fixture", "--dry-run"}, dryRun: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &agoalCoverageCaller{dryRun: tc.dryRun}
+			helpers.InitDepsForTest(t, caller)
+			var stdout, stderr bytes.Buffer
+			helpers.GetFormatter().SetWriters(&stdout, &stderr)
+			root := newAgoalCoverageRoot()
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			for _, service := range helpers.NewPublicCommands(nil) {
+				if service.Name() == productAgoal {
+					root.AddCommand(service)
+					leaf := corecmd.New(shortcut.FromShortcut(declaration))
+					if !leaf.Hidden {
+						t.Fatal("C0002 leaf is visible in Cobra discovery")
+					}
+					service.AddCommand(leaf)
+					break
+				}
+			}
+			args := []string{productAgoal}
+			if tc.want != "" || tc.name == "shortcut_help" {
+				args = append(args, command)
+			}
+			root.SetArgs(append(args, tc.args...))
+			executed, err := corecmd.ExecuteCForTest(root)
+			if len(caller.calls) != 0 {
+				t.Fatalf("MCP calls = %#v, want zero reads and writes", caller.calls)
+			}
+			if tc.want != "" {
+				var typed *apperrors.Error
+				if !errors.As(err, &typed) || typed.Category != apperrors.CategoryValidation ||
+					apperrors.ExitCode(err) != 3 || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("error = %v, want validation/3 containing %q", err, tc.want)
+				}
+				if tc.want != refusal && strings.Contains(err.Error(), refusal) {
+					t.Fatalf("leaf refusal masked the first error: %v", err)
+				}
+				if _, stored, emitErr := output.EmitStoredResult(executed); stored || emitErr != nil {
+					t.Fatalf("unexpected stored result: stored=%v, error=%v", stored, emitErr)
+				}
+				if stdout.Len() != 0 || stderr.Len() != 0 {
+					t.Fatalf("unexpected output before error rendering: stdout=%q stderr=%q", &stdout, &stderr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			help := stdout.String()
+			switch tc.name {
+			case "shortcut_help":
+				if !strings.Contains(help, command) || !strings.Contains(help, "--contract-id") || strings.Contains(help, "--request-id") {
+					t.Fatalf("unexpected shortcut help: %s", help)
+				}
+			case "group_help":
+				if strings.Contains(help, command) || !strings.Contains(help, "contract") {
+					t.Fatalf("unexpected Agoal help: %s", help)
+				}
+			case "atomic_help":
+				if executed.CommandPath() != "dws agoal contract detail" ||
+					!strings.Contains(help, "--request-id") || !strings.Contains(help, "--contract-id") {
+					t.Fatalf("unexpected atomic route or help: %s", help)
+				}
+			case "atomic_dry_run":
+				var preview struct {
+					DryRun    bool              `json:"dry_run"`
+					Executed  bool              `json:"executed"`
+					Tool      string            `json:"tool"`
+					Arguments map[string]string `json:"arguments"`
+				}
+				if err := json.Unmarshal(stdout.Bytes(), &preview); err != nil {
+					t.Fatalf("decode atomic dry-run preview: %v", err)
+				}
+				if !preview.DryRun || preview.Executed || preview.Tool != "get_op_contract_detail" ||
+					preview.Arguments["contractId"] != "C" || preview.Arguments["requestId"] != "fixture" {
+					t.Fatalf("unexpected atomic preview: %+v", preview)
+				}
+			}
+		})
 	}
 }

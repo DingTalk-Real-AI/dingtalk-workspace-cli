@@ -288,6 +288,13 @@ digest_skill_dir() {
   printf 'sha256:%s' "$_digest"
 }
 
+record_multi_skill_target() {
+  _target_path="$(cd "$1" && pwd -P)" || return 1
+  _target_origin="$(cd "$3" && pwd -P)" || return 1
+  _target_json="$(printf '{"path":"%s","method":"%s","canonical":"%s"}' "$(json_escape "$_target_path")" "$2" "$(json_escape "$_target_origin")")"
+  multi_skill_targets="${multi_skill_targets}${multi_skill_targets:+, }${_target_json}"
+}
+
 write_skills_state() {
   _state_multi="$1"
   _state_source="$2"
@@ -321,7 +328,8 @@ write_skills_state() {
       printf '    {"name":"%s","version":"%s","source":"%s","digest":"%s","digest_scope":"%s"}' "$(json_escape "$_state_name")" "$_state_version" "$_state_source" "$_state_digest" "$MANAGED_SKILL_DIGEST_SCOPE"
       _state_first=0
     done
-    printf '\n  ],\n  "updated_at": "%s"\n}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '\n  ],\n  "multi_targets": [%s],\n' "${multi_skill_targets:-}"
+    printf '  "updated_at": "%s"\n}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   } > "$_state_tmp" || { rm -f "$_state_tmp"; return 1; }
   mv "$_state_tmp" "$DWS_STATE_ROOT/skills-state.json"
 }
@@ -1053,11 +1061,17 @@ link_canonical_skills_to_base() {
 install_multi_skills_to_root() {
   multi_src="$1"
   root="$2"
+  multi_skill_targets=""
   installed=0
   attempted=1
   failed=0
   retire_failed=0
-  if _install_multi_to_base "$multi_src" "$root/.agents/skills" "$root" ".agents/skills"; then installed=1; else failed=1; fi
+  if _install_multi_to_base "$multi_src" "$root/.agents/skills" "$root" ".agents/skills"; then
+    installed=1
+    record_multi_skill_target "$root/.agents/skills" copy "$root/.agents/skills" || return 1
+  else
+    failed=1
+  fi
   [ "$installed" -gt 0 ] || { printf '  ⚠️  未安装任何 multi Skill：所有检测到的 Agent 目标均失败\n'; return 1; }
   for agent_dir in $(agent_skill_dirs)
   do
@@ -1071,10 +1085,12 @@ install_multi_skills_to_root() {
     fi
     if link_canonical_skills_to_base "$root" "$base_dir" multi "$multi_src"; then
       installed=$((installed + 1))
+      record_multi_skill_target "$base_dir" link "$root/.agents/skills" || return 1
     else
       if _install_multi_to_base "$multi_src" "$base_dir" "$root" "$agent_dir"; then
         printf '  ℹ️  %s 已自动使用兼容方式安装，可正常使用\n' "$base_dir"
         installed=$((installed + 1))
+        record_multi_skill_target "$base_dir" copy "$root/.agents/skills" || return 1
       else
         failed=$((failed + 1))
       fi
@@ -1333,6 +1349,10 @@ main() {
       exit 1
     fi
     install_skills_to_root "$SKILL_SRC" "$ROOT"
+  fi
+
+  if command -v dws >/dev/null 2>&1; then
+    DWS_CONFIG_DIR="$DWS_STATE_ROOT" dws skill sync-installed >/dev/null 2>&1 || true
   fi
 
   # Cache multi/ (and a mono copy) under ~/.dws/skills so that subsequent

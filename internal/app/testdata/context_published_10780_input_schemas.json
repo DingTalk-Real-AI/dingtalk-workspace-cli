@@ -1,0 +1,1484 @@
+{
+  "tools": [
+    {
+      "name": "context_file_prepare",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "algorithms": {
+            "description": "显式算法选择，algorithmId须来自实际支持契约，options为字符串值",
+            "items": {
+              "properties": {
+                "algorithmId": {
+                  "description": "algorithmId",
+                  "title": "algorithmId",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "options",
+                  "properties": {},
+                  "required": [],
+                  "title": "options",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "algorithmId"
+              ],
+              "type": "object"
+            },
+            "title": "algorithms",
+            "type": "array"
+          },
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。可省略以查询全局能力或准备新空间文件。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "ext": {
+            "description": "空间业务元数据；不接受身份、凭据或服务端保留字段",
+            "properties": {},
+            "required": [],
+            "title": "ext",
+            "type": "object"
+          },
+          "files": {
+            "description": "已选择的本地文件元信息列表，不含字节、路径、Base64或凭据",
+            "items": {
+              "properties": {
+                "byteSize": {
+                  "description": "byteSize",
+                  "title": "byteSize",
+                  "type": "integer"
+                },
+                "clientFileId": {
+                  "description": "clientFileId",
+                  "title": "clientFileId",
+                  "type": "string"
+                },
+                "declaredContentType": {
+                  "description": "declaredContentType",
+                  "title": "declaredContentType",
+                  "type": "string"
+                },
+                "originalName": {
+                  "description": "originalName",
+                  "title": "originalName",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "clientFileId",
+                "originalName",
+                "byteSize"
+              ],
+              "type": "object"
+            },
+            "title": "files",
+            "type": "array"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "mcpQueryEnabled": {
+            "description": "空间MCP查询目标状态，不授予资源权限",
+            "title": "mcpQueryEnabled",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "空间名称，更新时省略表示保持原值",
+            "title": "name",
+            "type": "string"
+          },
+          "sources": {
+            "description": "完整明确来源引用；支持DOCUMENT/DOCUMENT_DIRECTORY/KNOWLEDGE_BASE/IM/FLASH_NOTE/CALENDAR/MAIL/FEISHU_ARCHIVE/APPROVAL/TODO。平台DINGTALK/FEISHU/BUSINESS_SYSTEM按实际来源匹配。本地文件字节仅走直传；禁止正文、凭据或随意URL。",
+            "items": {
+              "properties": {
+                "accessMode": {
+                  "description": "accessMode",
+                  "title": "accessMode",
+                  "type": "string"
+                },
+                "approvalInstances": {
+                  "description": "approvalInstances",
+                  "items": {
+                    "properties": {
+                      "processInstanceId": {
+                        "description": "processInstanceId",
+                        "title": "processInstanceId",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "processInstanceId"
+                    ],
+                    "type": "object"
+                  },
+                  "title": "approvalInstances",
+                  "type": "array"
+                },
+                "calendarEvents": {
+                  "description": "calendarEvents",
+                  "items": {
+                    "properties": {
+                      "calendarId": {
+                        "description": "calendarId",
+                        "title": "calendarId",
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "description": "eventId",
+                        "title": "eventId",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "calendarId",
+                      "eventId"
+                    ],
+                    "type": "object"
+                  },
+                  "title": "calendarEvents",
+                  "type": "array"
+                },
+                "externalSourceId": {
+                  "description": "externalSourceId",
+                  "title": "externalSourceId",
+                  "type": "string"
+                },
+                "feishuArchive": {
+                  "description": "feishuArchive",
+                  "properties": {
+                    "calendarRanges": {
+                      "description": "calendarRanges",
+                      "items": {
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "endDateTime": {
+                            "description": "RFC3339日期时间，必须包含明确时区",
+                            "format": "date-time",
+                            "title": "endDateTime",
+                            "type": "string"
+                          },
+                          "startDateTime": {
+                            "description": "RFC3339日期时间，必须包含明确时区",
+                            "format": "date-time",
+                            "title": "startDateTime",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "calendarId"
+                        ],
+                        "type": "object"
+                      },
+                      "title": "calendarRanges",
+                      "type": "array"
+                    },
+                    "resourceDomain": {
+                      "description": "resourceDomain",
+                      "title": "resourceDomain",
+                      "type": "string"
+                    },
+                    "resources": {
+                      "description": "resources",
+                      "items": {
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "chatType": {
+                            "description": "chatType",
+                            "title": "chatType",
+                            "type": "string"
+                          },
+                          "documentType": {
+                            "description": "documentType",
+                            "title": "documentType",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "id",
+                            "title": "id",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "title": "resources",
+                      "type": "array"
+                    },
+                    "startDateTime": {
+                      "description": "RFC3339日期时间，必须包含明确时区",
+                      "format": "date-time",
+                      "title": "startDateTime",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "resourceDomain"
+                  ],
+                  "title": "feishuArchive",
+                  "type": "object"
+                },
+                "memberIds": {
+                  "description": "memberIds",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "memberIds",
+                  "type": "array"
+                },
+                "platform": {
+                  "description": "platform",
+                  "title": "platform",
+                  "type": "string"
+                },
+                "publicLink": {
+                  "description": "publicLink",
+                  "properties": {
+                    "url": {
+                      "description": "url",
+                      "title": "url",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ],
+                  "title": "publicLink",
+                  "type": "object"
+                },
+                "selection": {
+                  "description": "selection",
+                  "properties": {},
+                  "required": [],
+                  "title": "selection",
+                  "type": "object"
+                },
+                "selectionFingerprint": {
+                  "description": "selectionFingerprint",
+                  "title": "selectionFingerprint",
+                  "type": "string"
+                },
+                "sourceScopeId": {
+                  "description": "sourceScopeId",
+                  "title": "sourceScopeId",
+                  "type": "string"
+                },
+                "sourceType": {
+                  "description": "sourceType",
+                  "title": "sourceType",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sourceType",
+                "platform"
+              ],
+              "type": "object"
+            },
+            "title": "sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "files"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_create",
+      "inputSchema": {
+        "description": "请求",
+        "properties": {
+          "algorithms": {
+            "description": "显式算法选择，algorithmId须来自实际支持契约，options为字符串值",
+            "items": {
+              "properties": {
+                "algorithmId": {
+                  "description": "algorithmId",
+                  "title": "algorithmId",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "options",
+                  "properties": {},
+                  "required": [],
+                  "title": "options",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "algorithmId"
+              ],
+              "type": "object"
+            },
+            "title": "algorithms",
+            "type": "array"
+          },
+          "contextType": {
+            "description": "现有空间类型，缺省由服务端解析，不是权限声明",
+            "title": "contextType",
+            "type": "string"
+          },
+          "ext": {
+            "description": "空间业务元数据；不接受身份、凭据或服务端保留字段",
+            "properties": {},
+            "required": [],
+            "title": "ext",
+            "type": "object"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "mcpQueryEnabled": {
+            "description": "空间MCP查询目标状态，不授予资源权限",
+            "title": "mcpQueryEnabled",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "空间名称，更新时省略表示保持原值",
+            "title": "name",
+            "type": "string"
+          },
+          "sources": {
+            "description": "完整明确来源引用；支持DOCUMENT/DOCUMENT_DIRECTORY/KNOWLEDGE_BASE/IM/FLASH_NOTE/CALENDAR/MAIL/FEISHU_ARCHIVE/APPROVAL/TODO。平台DINGTALK/FEISHU/BUSINESS_SYSTEM按实际来源匹配。本地文件字节仅走直传；禁止正文、凭据或随意URL。",
+            "items": {
+              "properties": {
+                "accessMode": {
+                  "description": "accessMode",
+                  "title": "accessMode",
+                  "type": "string"
+                },
+                "approvalInstances": {
+                  "description": "approvalInstances",
+                  "items": {
+                    "properties": {
+                      "processInstanceId": {
+                        "description": "processInstanceId",
+                        "title": "processInstanceId",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "processInstanceId"
+                    ],
+                    "type": "object"
+                  },
+                  "title": "approvalInstances",
+                  "type": "array"
+                },
+                "calendarEvents": {
+                  "description": "calendarEvents",
+                  "items": {
+                    "properties": {
+                      "calendarId": {
+                        "description": "calendarId",
+                        "title": "calendarId",
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "description": "eventId",
+                        "title": "eventId",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "calendarId",
+                      "eventId"
+                    ],
+                    "type": "object"
+                  },
+                  "title": "calendarEvents",
+                  "type": "array"
+                },
+                "externalSourceId": {
+                  "description": "externalSourceId",
+                  "title": "externalSourceId",
+                  "type": "string"
+                },
+                "feishuArchive": {
+                  "description": "feishuArchive",
+                  "properties": {
+                    "calendarRanges": {
+                      "description": "calendarRanges",
+                      "items": {
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "endDateTime": {
+                            "description": "RFC3339日期时间，必须包含明确时区",
+                            "format": "date-time",
+                            "title": "endDateTime",
+                            "type": "string"
+                          },
+                          "startDateTime": {
+                            "description": "RFC3339日期时间，必须包含明确时区",
+                            "format": "date-time",
+                            "title": "startDateTime",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "calendarId"
+                        ],
+                        "type": "object"
+                      },
+                      "title": "calendarRanges",
+                      "type": "array"
+                    },
+                    "resourceDomain": {
+                      "description": "resourceDomain",
+                      "title": "resourceDomain",
+                      "type": "string"
+                    },
+                    "resources": {
+                      "description": "resources",
+                      "items": {
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "chatType": {
+                            "description": "chatType",
+                            "title": "chatType",
+                            "type": "string"
+                          },
+                          "documentType": {
+                            "description": "documentType",
+                            "title": "documentType",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "id",
+                            "title": "id",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "title": "resources",
+                      "type": "array"
+                    },
+                    "startDateTime": {
+                      "description": "RFC3339日期时间，必须包含明确时区",
+                      "format": "date-time",
+                      "title": "startDateTime",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "resourceDomain"
+                  ],
+                  "title": "feishuArchive",
+                  "type": "object"
+                },
+                "memberIds": {
+                  "description": "memberIds",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "memberIds",
+                  "type": "array"
+                },
+                "platform": {
+                  "description": "platform",
+                  "title": "platform",
+                  "type": "string"
+                },
+                "publicLink": {
+                  "description": "publicLink",
+                  "properties": {
+                    "url": {
+                      "description": "url",
+                      "title": "url",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ],
+                  "title": "publicLink",
+                  "type": "object"
+                },
+                "selection": {
+                  "description": "selection",
+                  "properties": {},
+                  "required": [],
+                  "title": "selection",
+                  "type": "object"
+                },
+                "selectionFingerprint": {
+                  "description": "selectionFingerprint",
+                  "title": "selectionFingerprint",
+                  "type": "string"
+                },
+                "sourceScopeId": {
+                  "description": "sourceScopeId",
+                  "title": "sourceScopeId",
+                  "type": "string"
+                },
+                "sourceType": {
+                  "description": "sourceType",
+                  "title": "sourceType",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sourceType",
+                "platform"
+              ],
+              "type": "object"
+            },
+            "title": "sources",
+            "type": "array"
+          },
+          "wikiDirectoryInstructions": {
+            "description": "Wiki目录生成指令",
+            "title": "wikiDirectoryInstructions",
+            "type": "string"
+          },
+          "wikiInstructions": {
+            "description": "Wiki生成指令",
+            "title": "wikiInstructions",
+            "type": "string"
+          },
+          "wikiPageInstructions": {
+            "description": "Wiki页面生成指令",
+            "title": "wikiPageInstructions",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "idempotencyKey"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_sources_add",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "description": "最新空间读取返回的配置代次，不是来源学习代次",
+            "title": "expectedGeneration",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "sources": {
+            "description": "完整明确来源引用；支持DOCUMENT/DOCUMENT_DIRECTORY/KNOWLEDGE_BASE/IM/FLASH_NOTE/CALENDAR/MAIL/FEISHU_ARCHIVE/APPROVAL/TODO。平台DINGTALK/FEISHU/BUSINESS_SYSTEM按实际来源匹配。本地文件字节仅走直传；禁止正文、凭据或随意URL。",
+            "items": {
+              "properties": {
+                "accessMode": {
+                  "description": "accessMode",
+                  "title": "accessMode",
+                  "type": "string"
+                },
+                "approvalInstances": {
+                  "description": "approvalInstances",
+                  "items": {
+                    "properties": {
+                      "processInstanceId": {
+                        "description": "processInstanceId",
+                        "title": "processInstanceId",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "processInstanceId"
+                    ],
+                    "type": "object"
+                  },
+                  "title": "approvalInstances",
+                  "type": "array"
+                },
+                "calendarEvents": {
+                  "description": "calendarEvents",
+                  "items": {
+                    "properties": {
+                      "calendarId": {
+                        "description": "calendarId",
+                        "title": "calendarId",
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "description": "eventId",
+                        "title": "eventId",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "calendarId",
+                      "eventId"
+                    ],
+                    "type": "object"
+                  },
+                  "title": "calendarEvents",
+                  "type": "array"
+                },
+                "externalSourceId": {
+                  "description": "externalSourceId",
+                  "title": "externalSourceId",
+                  "type": "string"
+                },
+                "feishuArchive": {
+                  "description": "feishuArchive",
+                  "properties": {
+                    "calendarRanges": {
+                      "description": "calendarRanges",
+                      "items": {
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "endDateTime": {
+                            "description": "RFC3339日期时间，必须包含明确时区",
+                            "format": "date-time",
+                            "title": "endDateTime",
+                            "type": "string"
+                          },
+                          "startDateTime": {
+                            "description": "RFC3339日期时间，必须包含明确时区",
+                            "format": "date-time",
+                            "title": "startDateTime",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "calendarId"
+                        ],
+                        "type": "object"
+                      },
+                      "title": "calendarRanges",
+                      "type": "array"
+                    },
+                    "resourceDomain": {
+                      "description": "resourceDomain",
+                      "title": "resourceDomain",
+                      "type": "string"
+                    },
+                    "resources": {
+                      "description": "resources",
+                      "items": {
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "chatType": {
+                            "description": "chatType",
+                            "title": "chatType",
+                            "type": "string"
+                          },
+                          "documentType": {
+                            "description": "documentType",
+                            "title": "documentType",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "id",
+                            "title": "id",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "title": "resources",
+                      "type": "array"
+                    },
+                    "startDateTime": {
+                      "description": "RFC3339日期时间，必须包含明确时区",
+                      "format": "date-time",
+                      "title": "startDateTime",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "resourceDomain"
+                  ],
+                  "title": "feishuArchive",
+                  "type": "object"
+                },
+                "memberIds": {
+                  "description": "memberIds",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "memberIds",
+                  "type": "array"
+                },
+                "platform": {
+                  "description": "platform",
+                  "title": "platform",
+                  "type": "string"
+                },
+                "publicLink": {
+                  "description": "publicLink",
+                  "properties": {
+                    "url": {
+                      "description": "url",
+                      "title": "url",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ],
+                  "title": "publicLink",
+                  "type": "object"
+                },
+                "selection": {
+                  "description": "selection",
+                  "properties": {},
+                  "required": [],
+                  "title": "selection",
+                  "type": "object"
+                },
+                "selectionFingerprint": {
+                  "description": "selectionFingerprint",
+                  "title": "selectionFingerprint",
+                  "type": "string"
+                },
+                "sourceScopeId": {
+                  "description": "sourceScopeId",
+                  "title": "sourceScopeId",
+                  "type": "string"
+                },
+                "sourceType": {
+                  "description": "sourceType",
+                  "title": "sourceType",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sourceType",
+                "platform"
+              ],
+              "type": "object"
+            },
+            "title": "sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "expectedGeneration",
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_sources_add",
+      "inputSchema": {
+        "description": "请求",
+        "properties": {
+          "contextSetId": {
+            "description": "contextSetId",
+            "title": "contextSetId",
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "description": "expectedGeneration",
+            "title": "expectedGeneration",
+            "type": "number"
+          },
+          "idempotencyKey": {
+            "description": "idempotencyKey",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "sources": {
+            "description": "sources",
+            "items": {
+              "description": "来源项",
+              "properties": {
+                "clientItemId": {
+                  "description": "clientItemId",
+                  "title": "clientItemId",
+                  "type": "string"
+                },
+                "localGeneration": {
+                  "description": "localGeneration",
+                  "title": "localGeneration",
+                  "type": "number"
+                },
+                "localObjectIds": {
+                  "description": "localObjectIds",
+                  "items": {
+                    "description": "来源项",
+                    "title": "来源项",
+                    "type": "string"
+                  },
+                  "title": "localObjectIds",
+                  "type": "array"
+                },
+                "source": {
+                  "description": "source",
+                  "properties": {
+                    "calendarEvents": {
+                      "description": "calendarEvents",
+                      "items": {
+                        "description": "来源项",
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "eventId": {
+                            "description": "eventId",
+                            "title": "eventId",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "calendarId",
+                          "eventId"
+                        ],
+                        "title": "来源项",
+                        "type": "object"
+                      },
+                      "title": "calendarEvents",
+                      "type": "array"
+                    },
+                    "externalSourceId": {
+                      "description": "externalSourceId",
+                      "title": "externalSourceId",
+                      "type": "string"
+                    },
+                    "feishuArchive": {
+                      "description": "feishuArchive",
+                      "properties": {
+                        "calendarRanges": {
+                          "description": "calendarRanges",
+                          "items": {
+                            "description": "来源项",
+                            "properties": {
+                              "calendarId": {
+                                "description": "calendarId",
+                                "title": "calendarId",
+                                "type": "string"
+                              },
+                              "endDateTime": {
+                                "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                                "format": "date-time",
+                                "title": "日历终点",
+                                "type": "string"
+                              },
+                              "startDateTime": {
+                                "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                                "format": "date-time",
+                                "title": "日历起点",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "calendarId",
+                              "startDateTime",
+                              "endDateTime"
+                            ],
+                            "title": "来源项",
+                            "type": "object"
+                          },
+                          "title": "calendarRanges",
+                          "type": "array"
+                        },
+                        "resourceDomain": {
+                          "description": "resourceDomain",
+                          "title": "resourceDomain",
+                          "type": "string"
+                        },
+                        "resources": {
+                          "description": "resources",
+                          "items": {
+                            "description": "来源项",
+                            "properties": {
+                              "calendarId": {
+                                "description": "calendarId",
+                                "title": "calendarId",
+                                "type": "string"
+                              },
+                              "chatType": {
+                                "description": "chatType",
+                                "title": "chatType",
+                                "type": "string"
+                              },
+                              "documentType": {
+                                "description": "documentType",
+                                "title": "documentType",
+                                "type": "string"
+                              },
+                              "id": {
+                                "description": "id",
+                                "title": "id",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id"
+                            ],
+                            "title": "来源项",
+                            "type": "object"
+                          },
+                          "title": "resources",
+                          "type": "array"
+                        },
+                        "startDateTime": {
+                          "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                          "format": "date-time",
+                          "title": "消息归档起点",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resourceDomain"
+                      ],
+                      "title": "feishuArchive",
+                      "type": "object"
+                    },
+                    "memberIds": {
+                      "description": "memberIds",
+                      "items": {
+                        "description": "来源项",
+                        "title": "来源项",
+                        "type": "string"
+                      },
+                      "title": "memberIds",
+                      "type": "array"
+                    },
+                    "platform": {
+                      "description": "platform",
+                      "title": "platform",
+                      "type": "string"
+                    },
+                    "selectionFingerprint": {
+                      "description": "selectionFingerprint",
+                      "title": "selectionFingerprint",
+                      "type": "string"
+                    },
+                    "sourceScopeId": {
+                      "description": "sourceScopeId",
+                      "title": "sourceScopeId",
+                      "type": "string"
+                    },
+                    "sourceType": {
+                      "description": "sourceType",
+                      "title": "sourceType",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sourceType",
+                    "platform"
+                  ],
+                  "title": "source",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "clientItemId",
+                "source"
+              ],
+              "title": "来源项",
+              "type": "object"
+            },
+            "title": "sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "expectedGeneration",
+          "idempotencyKey"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_sources_validate",
+      "inputSchema": {
+        "description": "请求",
+        "properties": {
+          "contextSetId": {
+            "description": "contextSetId",
+            "title": "contextSetId",
+            "type": "string"
+          },
+          "sources": {
+            "description": "sources",
+            "items": {
+              "description": "来源项",
+              "properties": {
+                "clientItemId": {
+                  "description": "clientItemId",
+                  "title": "clientItemId",
+                  "type": "string"
+                },
+                "localGeneration": {
+                  "description": "localGeneration",
+                  "title": "localGeneration",
+                  "type": "number"
+                },
+                "localObjectIds": {
+                  "description": "localObjectIds",
+                  "items": {
+                    "description": "来源项",
+                    "title": "来源项",
+                    "type": "string"
+                  },
+                  "title": "localObjectIds",
+                  "type": "array"
+                },
+                "source": {
+                  "description": "source",
+                  "properties": {
+                    "calendarEvents": {
+                      "description": "calendarEvents",
+                      "items": {
+                        "description": "来源项",
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "eventId": {
+                            "description": "eventId",
+                            "title": "eventId",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "calendarId",
+                          "eventId"
+                        ],
+                        "title": "来源项",
+                        "type": "object"
+                      },
+                      "title": "calendarEvents",
+                      "type": "array"
+                    },
+                    "externalSourceId": {
+                      "description": "externalSourceId",
+                      "title": "externalSourceId",
+                      "type": "string"
+                    },
+                    "feishuArchive": {
+                      "description": "feishuArchive",
+                      "properties": {
+                        "calendarRanges": {
+                          "description": "calendarRanges",
+                          "items": {
+                            "description": "来源项",
+                            "properties": {
+                              "calendarId": {
+                                "description": "calendarId",
+                                "title": "calendarId",
+                                "type": "string"
+                              },
+                              "endDateTime": {
+                                "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                                "format": "date-time",
+                                "title": "日历终点",
+                                "type": "string"
+                              },
+                              "startDateTime": {
+                                "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                                "format": "date-time",
+                                "title": "日历起点",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "calendarId",
+                              "startDateTime",
+                              "endDateTime"
+                            ],
+                            "title": "来源项",
+                            "type": "object"
+                          },
+                          "title": "calendarRanges",
+                          "type": "array"
+                        },
+                        "resourceDomain": {
+                          "description": "resourceDomain",
+                          "title": "resourceDomain",
+                          "type": "string"
+                        },
+                        "resources": {
+                          "description": "resources",
+                          "items": {
+                            "description": "来源项",
+                            "properties": {
+                              "calendarId": {
+                                "description": "calendarId",
+                                "title": "calendarId",
+                                "type": "string"
+                              },
+                              "chatType": {
+                                "description": "chatType",
+                                "title": "chatType",
+                                "type": "string"
+                              },
+                              "documentType": {
+                                "description": "documentType",
+                                "title": "documentType",
+                                "type": "string"
+                              },
+                              "id": {
+                                "description": "id",
+                                "title": "id",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id"
+                            ],
+                            "title": "来源项",
+                            "type": "object"
+                          },
+                          "title": "resources",
+                          "type": "array"
+                        },
+                        "startDateTime": {
+                          "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                          "format": "date-time",
+                          "title": "消息归档起点",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resourceDomain"
+                      ],
+                      "title": "feishuArchive",
+                      "type": "object"
+                    },
+                    "memberIds": {
+                      "description": "memberIds",
+                      "items": {
+                        "description": "来源项",
+                        "title": "来源项",
+                        "type": "string"
+                      },
+                      "title": "memberIds",
+                      "type": "array"
+                    },
+                    "platform": {
+                      "description": "platform",
+                      "title": "platform",
+                      "type": "string"
+                    },
+                    "selectionFingerprint": {
+                      "description": "selectionFingerprint",
+                      "title": "selectionFingerprint",
+                      "type": "string"
+                    },
+                    "sourceScopeId": {
+                      "description": "sourceScopeId",
+                      "title": "sourceScopeId",
+                      "type": "string"
+                    },
+                    "sourceType": {
+                      "description": "sourceType",
+                      "title": "sourceType",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sourceType",
+                    "platform"
+                  ],
+                  "title": "source",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "clientItemId",
+                "source"
+              ],
+              "title": "来源项",
+              "type": "object"
+            },
+            "title": "sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_spaces_create",
+      "inputSchema": {
+        "description": "请求",
+        "properties": {
+          "idempotencyKey": {
+            "description": "idempotencyKey",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "name": {
+            "description": "name",
+            "title": "name",
+            "type": "string"
+          },
+          "sources": {
+            "description": "首批来源",
+            "items": {
+              "description": "来源项",
+              "properties": {
+                "clientItemId": {
+                  "description": "clientItemId",
+                  "title": "clientItemId",
+                  "type": "string"
+                },
+                "localGeneration": {
+                  "description": "localGeneration",
+                  "title": "localGeneration",
+                  "type": "number"
+                },
+                "localObjectIds": {
+                  "description": "localObjectIds",
+                  "items": {
+                    "description": "来源项",
+                    "title": "来源项",
+                    "type": "string"
+                  },
+                  "title": "localObjectIds",
+                  "type": "array"
+                },
+                "source": {
+                  "description": "source",
+                  "properties": {
+                    "calendarEvents": {
+                      "description": "calendarEvents",
+                      "items": {
+                        "description": "来源项",
+                        "properties": {
+                          "calendarId": {
+                            "description": "calendarId",
+                            "title": "calendarId",
+                            "type": "string"
+                          },
+                          "eventId": {
+                            "description": "eventId",
+                            "title": "eventId",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "calendarId",
+                          "eventId"
+                        ],
+                        "title": "来源项",
+                        "type": "object"
+                      },
+                      "title": "calendarEvents",
+                      "type": "array"
+                    },
+                    "externalSourceId": {
+                      "description": "externalSourceId",
+                      "title": "externalSourceId",
+                      "type": "string"
+                    },
+                    "feishuArchive": {
+                      "description": "feishuArchive",
+                      "properties": {
+                        "calendarRanges": {
+                          "description": "calendarRanges",
+                          "items": {
+                            "description": "来源项",
+                            "properties": {
+                              "calendarId": {
+                                "description": "calendarId",
+                                "title": "calendarId",
+                                "type": "string"
+                              },
+                              "endDateTime": {
+                                "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                                "format": "date-time",
+                                "title": "日历终点",
+                                "type": "string"
+                              },
+                              "startDateTime": {
+                                "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                                "format": "date-time",
+                                "title": "日历起点",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "calendarId",
+                              "startDateTime",
+                              "endDateTime"
+                            ],
+                            "title": "来源项",
+                            "type": "object"
+                          },
+                          "title": "calendarRanges",
+                          "type": "array"
+                        },
+                        "resourceDomain": {
+                          "description": "resourceDomain",
+                          "title": "resourceDomain",
+                          "type": "string"
+                        },
+                        "resources": {
+                          "description": "resources",
+                          "items": {
+                            "description": "来源项",
+                            "properties": {
+                              "calendarId": {
+                                "description": "calendarId",
+                                "title": "calendarId",
+                                "type": "string"
+                              },
+                              "chatType": {
+                                "description": "chatType",
+                                "title": "chatType",
+                                "type": "string"
+                              },
+                              "documentType": {
+                                "description": "documentType",
+                                "title": "documentType",
+                                "type": "string"
+                              },
+                              "id": {
+                                "description": "id",
+                                "title": "id",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id"
+                            ],
+                            "title": "来源项",
+                            "type": "object"
+                          },
+                          "title": "resources",
+                          "type": "array"
+                        },
+                        "startDateTime": {
+                          "description": "RFC3339日期时间，须含秒及明确时区；例如2026-10-14T08:00:00+08:00。",
+                          "format": "date-time",
+                          "title": "消息归档起点",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resourceDomain"
+                      ],
+                      "title": "feishuArchive",
+                      "type": "object"
+                    },
+                    "memberIds": {
+                      "description": "memberIds",
+                      "items": {
+                        "description": "来源项",
+                        "title": "来源项",
+                        "type": "string"
+                      },
+                      "title": "memberIds",
+                      "type": "array"
+                    },
+                    "platform": {
+                      "description": "platform",
+                      "title": "platform",
+                      "type": "string"
+                    },
+                    "selectionFingerprint": {
+                      "description": "selectionFingerprint",
+                      "title": "selectionFingerprint",
+                      "type": "string"
+                    },
+                    "sourceScopeId": {
+                      "description": "sourceScopeId",
+                      "title": "sourceScopeId",
+                      "type": "string"
+                    },
+                    "sourceType": {
+                      "description": "sourceType",
+                      "title": "sourceType",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sourceType",
+                    "platform"
+                  ],
+                  "title": "source",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "clientItemId",
+                "source"
+              ],
+              "title": "来源项",
+              "type": "object"
+            },
+            "title": "首批来源",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "idempotencyKey",
+          "sources"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    }
+  ]
+}

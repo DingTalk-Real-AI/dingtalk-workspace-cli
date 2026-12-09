@@ -13,6 +13,8 @@ metadata:
 
 本文件只在泛称 DWS、跨产品流程、URL 预检或意图不清时作为入口。明确单产品请求直接使用对应 `dingtalk-*` skill；已经内嵌最小执行契约的产品根 Skill 不需要先完整读取本文件。
 
+已知指令时直接执行。已知产品但需要选择内置指令时，查一次 `dws schema <产品> --summary`。
+
 <!-- DWS_RUNTIME_CONTRACT_START -->
 ## 最小 DWS 执行契约
 

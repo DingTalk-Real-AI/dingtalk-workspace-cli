@@ -62,7 +62,7 @@ var MessagesSend = shortcut.Shortcut{
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
-			Reason:       "Reviewed composite send adapter: it selects current-user, bot, or webhook transport; current-user additionally supports live-compatible contact search with exact userId matching, mediaId images, and the native init/upload/commit local-file flow.",
+			Reason:       "Reviewed composite send adapter: it selects current-user, bot, or webhook transport; current-user passes userId targets directly as receiverUserId (server-side conversion) while explicit openDingTalkId and name resolution keep the openDingTalkId path, and supports mediaId images and the native init/upload/commit local-file flow.",
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "按身份和目标统一发送消息，Bot 多群返回逐目标 ledger",
@@ -82,7 +82,7 @@ var MessagesSend = shortcut.Shortcut{
 		{Name: "groups", Type: shortcut.FlagStringSlice, Desc: "多个群 openConversationId（仅 bot；受发送身份能力矩阵约束，逐群返回 typed ledger，最多 100 个）"},
 		{Name: "groups-file", Type: shortcut.FlagString, Desc: "工作目录内相对文本文件（仅 bot；受发送身份能力矩阵约束），每行或逗号分隔一个群 openConversationId"},
 		{Name: "chat-query", Type: shortcut.FlagString, Desc: "按群名解析唯一群聊（仅 user 的高级发送场景）；受发送身份能力矩阵约束"},
-		{Name: "user", Type: shortcut.FlagString, Desc: "单聊接收者 userId（user；包括 --dry-run 也会先通过通讯录搜索精确匹配 openDingTalkId）；受发送身份能力矩阵约束"},
+		{Name: "user", Type: shortcut.FlagString, Desc: "单聊接收者 userId（user；直传 receiverUserId 由 MCP 服务端转换，无需通讯录解析，字符串保留前导零）；受发送身份能力矩阵约束"},
 		{Name: "user-query", Type: shortcut.FlagString, Desc: "按姓名解析唯一 openDingTalkId（仅 user 的高级发送场景）；受发送身份能力矩阵约束"},
 		{Name: "open-dingtalk-id", Type: shortcut.FlagString, Aliases: []string{"user-id"}, Desc: "单聊接收者 openDingTalkId（user）；受发送身份能力矩阵约束"},
 		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "批量单聊接收者 userId（bot）；受发送身份能力矩阵约束"},
@@ -377,11 +377,17 @@ func executeMessagesSend(rt *shortcut.RuntimeContext) error {
 		if err != nil {
 			return err
 		}
-		group, openID, err := messagesSendUserTarget(rt)
+		group, openID, userID, err := messagesSendUserTarget(rt)
 		if err != nil {
 			return err
 		}
 		if contentType == "profile" || contentType == "share-chat" || contentType == "a2ui" {
+			if userID != "" {
+				openID, err = resolveUserOpenDingTalkID(rt, userID)
+				if err != nil {
+					return err
+				}
+			}
 			return executeMessagesSendUserShare(rt, group, openID, contentType)
 		}
 		if contentType == "image" {
@@ -390,20 +396,20 @@ func executeMessagesSend(rt *shortcut.RuntimeContext) error {
 				"msgType": "image",
 				"content": string(content),
 			})
-			addMessagesSendUserTarget(params, group, openID)
+			addMessagesSendUserTarget(params, group, openID, userID)
 			if value := messagesSendIdempotencyKey(rt); value != "" {
 				params["uuid"] = value
 			}
 			return executeUnifiedMessageWrite(rt, "chat", "send_personal_message", params)
 		}
 		if contentType == "file" || contentType == "audio" || contentType == "video" {
-			return executeMessagesSendUserFile(rt, group, openID, contentType)
+			return executeMessagesSendUserFile(rt, group, openID, userID, contentType)
 		}
 		if contentType == "text" {
 			body = helpers.NormalizeMessageMentions(body, uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")), rt.Bool("at-all"), true)
 			content, _ := jsonutil.Marshal(map[string]string{"content": body})
 			params := rt.AddAIMessageTag(map[string]any{"msgType": "text", "content": string(content)})
-			addMessagesSendUserTarget(params, group, openID)
+			addMessagesSendUserTarget(params, group, openID, userID)
 			if ids := uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")); len(ids) > 0 {
 				params["atOpenDingTalkIds"] = ids
 			}
@@ -442,6 +448,7 @@ func executeMessagesSend(rt *shortcut.RuntimeContext) error {
 		params := resolvedUserMarkdownParams(rt, ResolvedUserMessageTarget{
 			GroupID:        group,
 			OpenDingTalkID: openID,
+			UserID:         userID,
 		}, title, body, uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")), rt.Bool("at-all"), messagesSendIdempotencyKey(rt))
 		if ids := uniqueShortcutStrings(rt.StrSlice(helpers.GroupRoleMentionFlag)); len(ids) > 0 {
 			params["atOpenGroupRoleIds"] = ids
@@ -663,31 +670,31 @@ func messagesSendContentType(rt *shortcut.RuntimeContext) (string, error) {
 	}
 }
 
-func messagesSendUserTarget(rt *shortcut.RuntimeContext) (group, openID string, err error) {
+func messagesSendUserTarget(rt *shortcut.RuntimeContext) (group, openID, userID string, err error) {
 	group = rt.StrFirst("chat-id", "group")
 	openID = rt.StrFirst("open-dingtalk-id", "user-id")
 	if openID != "" || group != "" {
-		return group, openID, nil
+		return group, openID, "", nil
 	}
 	if query := rt.Str("chat-query"); query != "" {
 		resolved, resolveErr := targetresolver.ResolveChat(rt, query)
 		if resolveErr != nil {
-			return "", "", resolveErr
+			return "", "", "", resolveErr
 		}
-		return resolved.Selected.OpenConversationID, "", nil
+		return resolved.Selected.OpenConversationID, "", "", nil
 	}
 	if query := rt.Str("user-query"); query != "" {
 		resolved, resolveErr := targetresolver.ResolveUser(rt, query, targetresolver.IdentityOpenDingTalkID)
 		if resolveErr != nil {
-			return "", "", resolveErr
+			return "", "", "", resolveErr
 		}
-		return "", resolved.Selected.OpenDingTalkID, nil
+		return "", resolved.Selected.OpenDingTalkID, "", nil
 	}
-	openID, err = resolveUserOpenDingTalkID(rt, rt.Str("user"))
-	if err != nil {
-		return "", "", err
+	userValue := rt.Str("user")
+	if targetresolver.LooksLikeCurrentDOpenDingTalkID(userValue) {
+		return "", userValue, "", nil
 	}
-	return "", openID, nil
+	return "", "", userValue, nil
 }
 
 // ResolvedUserMessageTarget is the stable target accepted by the shared user
@@ -695,6 +702,7 @@ func messagesSendUserTarget(rt *shortcut.RuntimeContext) (group, openID string, 
 type ResolvedUserMessageTarget struct {
 	GroupID        string
 	OpenDingTalkID string
+	UserID         string
 }
 
 // ExecuteResolvedUserMarkdown lets narrow semantic shortcuts such as +dm and
@@ -733,7 +741,7 @@ func resolvedUserMarkdownParams(
 		"msgType": "markdown",
 		"content": string(content),
 	})
-	addMessagesSendUserTarget(params, target.GroupID, target.OpenDingTalkID)
+	addMessagesSendUserTarget(params, target.GroupID, target.OpenDingTalkID, target.UserID)
 	if target.GroupID != "" {
 		if len(atOpenIDs) > 0 {
 			params["atOpenDingTalkIds"] = atOpenIDs
@@ -791,7 +799,7 @@ func resolveUserOpenDingTalkID(rt *shortcut.RuntimeContext, userID string) (stri
 
 func executeMessagesSendUserFile(
 	rt *shortcut.RuntimeContext,
-	group, openID, requestedType string,
+	group, openID, userID, requestedType string,
 ) error {
 	rawPath := rt.StrFirst("file", "file-path")
 	safePath, err := apperrors.SafeInputPath(rawPath)
@@ -803,9 +811,9 @@ func executeMessagesSendUserFile(
 		return err
 	}
 	uploadTargetArgs := map[string]any{}
-	addMessagesSendUserUploadTarget(uploadTargetArgs, group, openID)
+	addMessagesSendUserUploadTarget(uploadTargetArgs, group, openID, userID)
 	sendTargetArgs := map[string]any{}
-	addMessagesSendUserTarget(sendTargetArgs, group, openID)
+	addMessagesSendUserTarget(sendTargetArgs, group, openID, userID)
 	idempotencyKey := messagesSendIdempotencyKey(rt)
 	if rt.DryRun() {
 		return rt.Output(map[string]any{
@@ -852,7 +860,7 @@ func executeMessagesSendUserFile(
 		"msgType": "file",
 		"content": content,
 	})
-	addMessagesSendUserTarget(params, group, openID)
+	addMessagesSendUserTarget(params, group, openID, userID)
 	if idempotencyKey != "" {
 		params["uuid"] = idempotencyKey
 	}
@@ -877,20 +885,28 @@ func executeMessagesSendUserFile(
 	return rt.Output(payload)
 }
 
-func addMessagesSendUserTarget(params map[string]any, group, openID string) {
+func addMessagesSendUserTarget(params map[string]any, group, openID, userID string) {
 	if group != "" {
 		params["openConversationId"] = group
 		return
 	}
-	params["receiverOpenDingTalkId"] = openID
+	if openID != "" {
+		params["receiverOpenDingTalkId"] = openID
+		return
+	}
+	params["receiverUserId"] = userID
 }
 
-func addMessagesSendUserUploadTarget(params map[string]any, group, openID string) {
+func addMessagesSendUserUploadTarget(params map[string]any, group, openID, userID string) {
 	if group != "" {
 		params["openConversationId"] = group
 		return
 	}
-	params["openDingTalkId"] = openID
+	if openID != "" {
+		params["openDingTalkId"] = openID
+		return
+	}
+	params["userId"] = userID
 }
 
 func nonEmptyStringCount(values ...string) int {

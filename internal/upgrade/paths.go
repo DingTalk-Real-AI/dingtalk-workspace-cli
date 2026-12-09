@@ -378,6 +378,17 @@ func UpgradeSkillLocationsWithOptions(extractedDir string, opts SkillUpgradeOpti
 				ManagedSkills:  managedSkills,
 				UpdatedAt:      upgradeNow().UTC().Format(time.RFC3339),
 			}
+			if previous, ok, _ := skillstate.Read(homeDir); ok {
+				state.MultiTargets = previous.MultiTargets
+			}
+			canonical := filepath.Join(homeDir, ".agents", "skills")
+			var targets []skillstate.MultiTarget
+			for _, dir := range result.Succeeded() {
+				if target, ok := skillstate.ObserveMultiTarget(dir.Dir, canonical, "dingtalk-shared"); ok {
+					targets = append(targets, target)
+				}
+			}
+			state.MultiTargets = skillstate.MergeMultiTargets(state.MultiTargets, targets)
 			if writeErr := upgradeWriteSkillState(homeDir, state); writeErr != nil {
 				return result, fmt.Errorf("skill 已同步但状态未写入: %w", writeErr)
 			}

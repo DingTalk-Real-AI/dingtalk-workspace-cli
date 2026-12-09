@@ -95,3 +95,76 @@ func TestCrossPlatformCoverageIsLegacyOfficialSkillName(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformCoverageMultiTargetObservation(t *testing.T) {
+	const anchor = "dingtalk-shared"
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical := filepath.Join(parent, "canonical")
+	destination := filepath.Join(parent, "adapter")
+	for _, root := range []string{canonical, destination} {
+		skill := filepath.Join(root, anchor)
+		if err := os.MkdirAll(skill, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, input := range [][3]string{
+		{destination, canonical, ""},
+		{filepath.Join(parent, "missing"), canonical, anchor},
+		{destination, canonical, "missing-anchor"},
+		{destination, filepath.Join(parent, "missing"), anchor},
+	} {
+		if target, ok := ObserveMultiTarget(input[0], input[1], input[2]); ok {
+			t.Fatalf("accepted invalid destination: %+v", target)
+		}
+	}
+	copied, ok := ObserveMultiTarget(destination, canonical, anchor)
+	if !ok || copied.Method != SkillCopy || !SameMultiTargetPath(copied.Path, destination) {
+		t.Fatalf("copy receipt: %+v, %v", copied, ok)
+	}
+
+	// Exercise relative links without requiring the Windows symlink privilege.
+	relative, err := filepath.Rel(destination, filepath.Join(canonical, anchor))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("canonical link", func(t *testing.T) {
+		testseam.Swap(t, &skillStateReadlink, func(string) (string, error) { return relative, nil })
+		linked, ok := ObserveMultiTarget(destination, canonical, anchor)
+		if !ok || linked.Method != SkillLink || !SameMultiTargetPath(linked.Canonical, canonical) {
+			t.Fatalf("link receipt: %+v, %v", linked, ok)
+		}
+		merged := MergeMultiTargets([]MultiTarget{copied}, []MultiTarget{linked, {Path: canonical, Method: SkillCopy}})
+		if len(merged) != 2 || merged[0] != linked || merged[1].Path != canonical {
+			t.Fatalf("merged receipts: %+v", merged)
+		}
+	})
+	t.Run("foreign link", func(t *testing.T) {
+		testseam.Swap(t, &skillStateReadlink, func(string) (string, error) { return filepath.Join(parent, "other", anchor), nil })
+		if _, ok := ObserveMultiTarget(destination, canonical, anchor); ok {
+			t.Fatal("accepted foreign link")
+		}
+	})
+	if !SameMultiTargetPath(filepath.Join(canonical, "..", "canonical"), canonical) ||
+		SameMultiTargetPath(destination, canonical) ||
+		SameMultiTargetPath(strings.ToUpper(canonical), canonical) != (filepath.Separator == '\\') {
+		t.Fatal("incorrect native path equivalence")
+	}
+	t.Run("case-insensitive target", func(t *testing.T) {
+		testseam.Swap(t, &multiTargetFoldPathCase, true)
+		if !SameMultiTargetPath(strings.ToUpper(canonical), canonical) {
+			t.Fatal("case variants should refer to the same Windows install target")
+		}
+	})
+	t.Run("case-sensitive target", func(t *testing.T) {
+		testseam.Swap(t, &multiTargetFoldPathCase, false)
+		if SameMultiTargetPath(strings.ToUpper(canonical), canonical) {
+			t.Fatal("case variants should remain separate on a case-sensitive target")
+		}
+	})
+}
