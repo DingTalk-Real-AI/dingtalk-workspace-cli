@@ -149,7 +149,7 @@ func TestCrossPlatformCoverageDeapAgentProfileHelpersAndInvalidType(t *testing.T
 
 	caller, _ := newDeapAgentTestTree(t, false)
 	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	if err := deapAgentCallWithProfile(cmd, deapAgentDetailTool, map[string]any{"agentUuid": "a-1"}); err != nil {
 		t.Fatalf("CallWithProfile err=%v", err)
 	}
@@ -178,7 +178,7 @@ func TestCrossPlatformCoverageDeapAgentCreateAvatarCallBranches(t *testing.T) {
 	t.Run("validate error", func(t *testing.T) {
 		newDeapAgentTestTree(t, false)
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		err := deapAgentCallCreateWithAvatar(cmd, deapAgentCreateTool, map[string]any{"avatarUrl": "http://"})
 		if err == nil || !strings.Contains(err.Error(), "avatar-url") {
 			t.Fatalf("err=%v", err)
@@ -190,7 +190,7 @@ func TestCrossPlatformCoverageDeapAgentCreateAvatarCallBranches(t *testing.T) {
 		uploader := &deapAgentAvatarUploaderStub{fileURL: "https://oss/a.png"}
 		testseam.Swap(t, &deapAgentAvatarFileUploader, deapAgentAvatarUploader(uploader))
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		if err := deapAgentCallCreateWithAvatar(cmd, deapAgentCreateTool, map[string]any{"avatarUrl": rel, "name": "n"}); err != nil {
 			t.Fatalf("dry-run err=%v", err)
 		}
@@ -207,7 +207,7 @@ func TestCrossPlatformCoverageDeapAgentCreateAvatarCallBranches(t *testing.T) {
 		caller.err = errors.New("create transport down")
 		testseam.Swap(t, &deapAgentAvatarFileUploader, deapAgentAvatarUploader(&deapAgentAvatarUploaderStub{fileURL: "https://oss/a.png"}))
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		if err := deapAgentCallCreateWithAvatar(cmd, deapAgentCreateTool, map[string]any{"avatarUrl": rel}); err == nil {
 			t.Fatal("create transport error not propagated")
 		}
@@ -218,7 +218,7 @@ func TestCrossPlatformCoverageDeapAgentCreateAvatarCallBranches(t *testing.T) {
 		caller.resultText = "{"
 		testseam.Swap(t, &deapAgentAvatarFileUploader, deapAgentAvatarUploader(&deapAgentAvatarUploaderStub{fileURL: "https://oss/a.png"}))
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		err := deapAgentCallCreateWithAvatar(cmd, deapAgentCreateTool, map[string]any{"avatarUrl": rel})
 		if err == nil || !strings.Contains(err.Error(), "创建结果解析") {
 			t.Fatalf("err=%v", err)
@@ -230,7 +230,7 @@ func TestCrossPlatformCoverageDeapAgentCreateAvatarCallBranches(t *testing.T) {
 		caller.resultText = `{"data":{"agentUuid":"agent-x"}}`
 		testseam.Swap(t, &deapAgentAvatarFileUploader, deapAgentAvatarUploader(&deapAgentAvatarUploaderStub{err: errors.New("upload denied")}))
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		err := deapAgentCallCreateWithAvatar(cmd, deapAgentCreateTool, map[string]any{"avatarUrl": rel})
 		if err == nil || !strings.Contains(err.Error(), "上传") || !strings.Contains(err.Error(), "agent-x") {
 			t.Fatalf("err=%v", err)
@@ -242,7 +242,7 @@ func TestCrossPlatformCoverageDeapAgentSaveAvatarCallBranches(t *testing.T) {
 	t.Run("validate error", func(t *testing.T) {
 		newDeapAgentTestTree(t, false)
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		err := deapAgentCallSaveWithAvatar(cmd, deapAgentSaveDraftTool, map[string]any{"avatarUrl": "http://"})
 		if err == nil || !strings.Contains(err.Error(), "avatar-url") {
 			t.Fatalf("err=%v", err)
@@ -254,7 +254,7 @@ func TestCrossPlatformCoverageDeapAgentSaveAvatarCallBranches(t *testing.T) {
 		uploader := &deapAgentAvatarUploaderStub{fileURL: "https://oss/a.png"}
 		testseam.Swap(t, &deapAgentAvatarFileUploader, deapAgentAvatarUploader(uploader))
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		if err := deapAgentCallSaveWithAvatar(cmd, deapAgentSaveDraftTool, map[string]any{"avatarUrl": rel, "agentUuid": "a-1"}); err != nil {
 			t.Fatalf("dry-run err=%v", err)
 		}
@@ -267,7 +267,7 @@ func TestCrossPlatformCoverageDeapAgentSaveAvatarCallBranches(t *testing.T) {
 		newDeapAgentTestTree(t, false)
 		testseam.Swap(t, &deapAgentAvatarFileUploader, deapAgentAvatarUploader(&deapAgentAvatarUploaderStub{err: errors.New("upload denied")}))
 		cmd := &cobra.Command{}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		err := deapAgentCallSaveWithAvatar(cmd, deapAgentSaveDraftTool, map[string]any{"avatarUrl": rel, "agentUuid": "a-1"})
 		if err == nil || !strings.Contains(err.Error(), "上传") {
 			t.Fatalf("err=%v", err)
@@ -293,7 +293,7 @@ func TestCrossPlatformCoverageDeapAgentAvatarUploaderDelegates(t *testing.T) {
 			return "fixture-credential", nil
 		},
 	}
-	got, err := deapAgentOpenAPIAvatarUploader{delegate: delegate}.Upload(context.Background(), "agent-1", file)
+	got, err := deapAgentOpenAPIAvatarUploader{delegate: delegate}.Upload(legacyTestContext(), "agent-1", file)
 	if err != nil || got != "https://oss.example/avatar.png" {
 		t.Fatalf("avatar uploader delegate got=%q err=%v", got, err)
 	}
@@ -306,7 +306,7 @@ func TestCrossPlatformCoverageDeapAgentSkillUploadCredentialMCPBranches(t *testi
 
 	// MCP call error preserves the server-side cause (no credential exists yet).
 	caller.err = errors.New("credential tool unavailable")
-	if _, err := uploader.temporaryCredential(context.Background(), "agent-1"); err == nil ||
+	if _, err := uploader.temporaryCredential(legacyTestContext(), "agent-1"); err == nil ||
 		!strings.Contains(err.Error(), "获取上传凭证失败") {
 		t.Fatalf("mcp call error not preserved: %v", err)
 	}
@@ -314,13 +314,13 @@ func TestCrossPlatformCoverageDeapAgentSkillUploadCredentialMCPBranches(t *testi
 	// Success parses the credential envelope.
 	caller.err = nil
 	caller.resultText = `{"success":true,"data":{"temporaryApiKey":"sk-fixture","expireAt":123}}`
-	if got, err := uploader.temporaryCredential(context.Background(), "agent-1"); err != nil || got != "sk-fixture" {
+	if got, err := uploader.temporaryCredential(legacyTestContext(), "agent-1"); err != nil || got != "sk-fixture" {
 		t.Fatalf("credential parse got=%q err=%v", got, err)
 	}
 
 	// Incomplete credential surfaces the parse failure through the same wrapper.
 	caller.resultText = `{"success":true,"data":{}}`
-	if _, err := uploader.temporaryCredential(context.Background(), "agent-1"); err == nil ||
+	if _, err := uploader.temporaryCredential(legacyTestContext(), "agent-1"); err == nil ||
 		!strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("incomplete credential err=%v", err)
 	}

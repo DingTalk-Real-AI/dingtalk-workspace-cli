@@ -245,7 +245,7 @@ func TestCrossPlatformCoveragePullOneFile_mkdirFailureIsFailed(t *testing.T) {
 	testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
 	rf := &remoteFile{RelPath: "sub/x.txt", FileID: "X"}
-	action, err := pullOneFile(context.Background(), "", rf, filepath.Join(root, "sub", "x.txt"), ifExistsOverwrite)
+	action, err := pullOneFile(legacyTestContext(), "", rf, filepath.Join(root, "sub", "x.txt"), ifExistsOverwrite)
 	if action != pullActionFailed || err == nil {
 		t.Fatalf("action=%q err=%v, want failed + error", action, err)
 	}

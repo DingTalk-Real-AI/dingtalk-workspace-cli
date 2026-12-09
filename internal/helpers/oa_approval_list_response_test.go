@@ -150,7 +150,7 @@ func TestCrossPlatformCoverageOAApprovalListInvalidResponse(t *testing.T) {
 			installScriptedCaller(t, &scriptedToolCaller{format: "json"})
 			var out bytes.Buffer
 			deps.Out.w = &out
-			if err := renderOAApprovalListResponse(raw); err == nil {
+			if err := renderOAApprovalListResponse(legacyTestContext(), raw); err == nil {
 				t.Fatal("invalid response accepted")
 			}
 			if out.Len() != 0 {
@@ -171,7 +171,7 @@ func TestCrossPlatformCoverageOAApprovalListUnrelatedResponses(t *testing.T) {
 			installScriptedCaller(t, caller)
 			var out bytes.Buffer
 			deps.Out.w = &out
-			if err := callMCPToolOnServer(tc.server, tc.tool, nil); err != nil {
+			if err := CallMCPToolOnServerContext(legacyTestContext(), tc.server, tc.tool, nil); err != nil {
 				t.Fatal(err)
 			}
 			var body map[string]any

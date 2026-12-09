@@ -432,11 +432,19 @@ fi
 exit 2
 `)
 
+	// Keep the real signer in this packaging test. go run uses the host Go
+	// execution path rather than a second unsigned temporary executable.
+	signer := filepath.Join(toolDir, "signer")
+	writeVerifierTool(t, signer, fmt.Sprintf("#!/bin/sh\nexec %q run -buildmode=pie ./cmd/binary-sign-tool \"$@\"\n", realGo))
 	pkgScript := filepath.Join(root, "scripts", "dev", "package-openharmony.sh")
 	env := withEnv(os.Environ(), map[string]string{
-		"OHOS_GO":             fakeOhosGo,
-		"DWS_PACKAGE_VERSION": "v1.2.3",
-		"PATH":                toolDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"OHOS_GO":          fakeOhosGo,
+		"BINARY_SIGN_TOOL": signer,
+		// The fake static ELF fixture is CGO-free; never provision a real NDK.
+		"DWS_OPENHARMONY_CGO":    "0",
+		"DWS_PROVISION_OHOS_NDK": "0",
+		"DWS_PACKAGE_VERSION":    "v1.2.3",
+		"PATH":                   toolDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 	})
 
 	runPkg := func() ([]byte, string) {
@@ -677,12 +685,15 @@ esac
 `)
 
 	buildEnv := withEnv(os.Environ(), map[string]string{
-		"OHOS_GO_ARCHIVE":     "",
-		"OHOS_GO_ROOT":        provisionRoot,
-		"OHOS_GO_WORK":        filepath.Join(t.TempDir(), "work3"),
-		"OHOS_OUTPUT":         builtPath,
-		"DWS_PACKAGE_VERSION": "v1.2.3",
-		"PATH":                shimDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		// This provision test installs a fake static toolchain, not a real NDK.
+		"DWS_OPENHARMONY_CGO":    "0",
+		"DWS_PROVISION_OHOS_NDK": "0",
+		"OHOS_GO_ARCHIVE":        "",
+		"OHOS_GO_ROOT":           provisionRoot,
+		"OHOS_GO_WORK":           filepath.Join(t.TempDir(), "work3"),
+		"OHOS_OUTPUT":            builtPath,
+		"DWS_PACKAGE_VERSION":    "v1.2.3",
+		"PATH":                   shimDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 	})
 	// Strip OHOS_GO so the build must provision.
 	filtered := make([]string, 0, len(buildEnv))

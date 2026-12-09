@@ -18,7 +18,7 @@ import (
 )
 
 func newDevAppTestRoot(runner executor.Runner) *cobra.Command {
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root := &cobra.Command{
 		Use:               "dws",
 		DisableAutoGenTag: true,
@@ -41,7 +41,7 @@ func newDevAppTestRoot(runner executor.Runner) *cobra.Command {
 }
 
 func prepareUnifiedTestCommand(cmd *cobra.Command) *cobra.Command {
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true

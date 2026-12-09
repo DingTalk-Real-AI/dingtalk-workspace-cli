@@ -111,7 +111,7 @@ func TestCrossPlatformCoveragePiChannelWiring(t *testing.T) {
 	if err := f.close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.forward(context.Background(), "conversation", "hello"); err == nil {
+	if _, err := f.forward(legacyTestContext(), "conversation", "hello"); err == nil {
 		t.Fatal("closed forwarder accepted turn")
 	}
 	if got := connectAgentOptionsPayload("pi", connectAgentOptions{Memory: true})["memory"]; got != "per-conversation-pi-session" {
@@ -142,7 +142,7 @@ func TestCrossPlatformCoveragePiDefaultTimeoutClose(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", root)
 	bin := writeShellExecutable(t, root, "pi", `exec python3 -c 'import json,time; print(json.dumps({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"started"}}),flush=True); time.sleep(60)'`+"\n")
 	f := newPiForwarder(bin, nil, 0, connectAgentOptions{WorkDir: root}, "default-timeout").(*piForwarder)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	// 未修复的实现也必须由测试父 context 回收，不能留下挂起进程。
 	t.Cleanup(func() { cancel(); _ = f.close() })
 	started := make(chan struct{})
@@ -185,7 +185,7 @@ func TestCrossPlatformCoveragePiConversationConcurrency(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", root)
 	bin := writeShellExecutable(t, root, "pi", `exec python3 -c 'import json,sys,time; text=sys.stdin.read(); print(json.dumps({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"started"}}),flush=True); time.sleep(60) if text=="hang" else None; print(json.dumps({"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}})); print(json.dumps({"type":"agent_end"}))' "$@"`+"\n")
 	f := newPiForwarder(bin, nil, 0, connectAgentOptions{Memory: true, WorkDir: root}, "concurrent").(*piForwarder)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	t.Cleanup(func() { cancel(); _ = f.close() })
 	startHang := func(conv string) <-chan error {
 		t.Helper()
@@ -305,7 +305,7 @@ func TestCrossPlatformCoveragePiEmptyScope(t *testing.T) {
 	if err != nil || path != "" || !strings.Contains(strings.Join(args, " "), "--no-session") {
 		t.Errorf("empty scope must disable session persistence: args=%v path=%q err=%v", args, path, err)
 	}
-	if reply, err := f.forward(context.Background(), "A", "hello"); err != nil || reply != "ok" {
+	if reply, err := f.forward(legacyTestContext(), "A", "hello"); err != nil || reply != "ok" {
 		t.Fatalf("reply=%q err=%v", reply, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "connect")); !os.IsNotExist(err) {
@@ -352,7 +352,7 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 	f := makeForwarder(true)
 	defer f.close()
 	for i := 1; i <= 2; i++ {
-		reply, err := f.forward(context.Background(), "A", "hello")
+		reply, err := f.forward(legacyTestContext(), "A", "hello")
 		if err != nil || reply != fmt.Sprintf("轮数:%d", i) {
 			t.Fatalf("reply=%q err=%v", reply, err)
 		}
@@ -360,7 +360,7 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 	stateless := makeForwarder(false)
 	defer stateless.close()
 	for i := 0; i < 2; i++ {
-		if reply, err := stateless.forward(context.Background(), "A", "hello"); err != nil || reply != "轮数:1" {
+		if reply, err := stateless.forward(legacyTestContext(), "A", "hello"); err != nil || reply != "轮数:1" {
 			t.Fatalf("stateless=%q %v", reply, err)
 		}
 	}
@@ -368,17 +368,17 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 	if err := os.WriteFile(attachment, []byte("附件正文"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if reply, err := f.forwardWithAttachments(context.Background(), "file", "read", []connectMediaAttachment{{LocalPath: attachment, MediaType: "file"}}); err != nil || reply != "附件正文" {
+	if reply, err := f.forwardWithAttachments(legacyTestContext(), "file", "read", []connectMediaAttachment{{LocalPath: attachment, MediaType: "file"}}); err != nil || reply != "附件正文" {
 		t.Fatalf("attachment=%q %v", reply, err)
 	}
 	for _, a := range []connectMediaAttachment{{LocalPath: attachment, MediaType: "audio"}, {LocalPath: ""}} {
-		if _, err := f.forwardWithAttachments(context.Background(), "file", "read", []connectMediaAttachment{a}); err == nil {
+		if _, err := f.forwardWithAttachments(legacyTestContext(), "file", "read", []connectMediaAttachment{a}); err == nil {
 			t.Fatal("invalid attachment accepted")
 		}
 	}
 	for _, prompt := range []string{"FAIL", "EXIT", "BROKEN"} {
 		previous := f.sessions.id("failure")
-		if _, err := f.forward(context.Background(), "failure", prompt); err == nil {
+		if _, err := f.forward(legacyTestContext(), "failure", prompt); err == nil {
 			t.Fatalf("accepted %s", prompt)
 		}
 		if _, ok := f.sessions.m[convSessionKey("failure")]; ok {
@@ -391,11 +391,11 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 		if f.sessions.id("failure") == previous {
 			t.Fatalf("%s reused failed session", prompt)
 		}
-		if reply, err := f.forward(context.Background(), "failure", "hello"); err != nil || reply != "轮数:1" {
+		if reply, err := f.forward(legacyTestContext(), "failure", "hello"); err != nil || reply != "轮数:1" {
 			t.Fatalf("%s recovery=%q %v", prompt, reply, err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := f.forward(ctx, "timeout", "SLEEP"); err == nil {
 		t.Fatal("timeout accepted")
@@ -407,7 +407,7 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 	done := make(chan error, 1)
 	var once sync.Once
 	go func() {
-		_, err := f.forwardStream(context.Background(), "close", "SLEEP", func(string) { once.Do(func() { close(started) }) })
+		_, err := f.forwardStream(legacyTestContext(), "close", "SLEEP", func(string) { once.Do(func() { close(started) }) })
 		done <- err
 	}()
 	select {
@@ -429,7 +429,7 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 	// 连接后的启动失败和存储异常不能降级为成功。
 	broken := makeForwarder(false)
 	broken.bin = filepath.Join(root, "missing")
-	if _, err := broken.forward(context.Background(), "A", "hello"); err == nil {
+	if _, err := broken.forward(legacyTestContext(), "A", "hello"); err == nil {
 		t.Fatal("missing binary accepted")
 	}
 	broken = makeForwarder(true)
@@ -437,7 +437,7 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 	if _, _, err := broken.commandArgs("A"); err == nil {
 		t.Fatal("unsafe session ID accepted")
 	}
-	if _, err := broken.forward(context.Background(), "A", "hello"); err == nil {
+	if _, err := broken.forward(legacyTestContext(), "A", "hello"); err == nil {
 		t.Fatal("unsafe session ID accepted during turn")
 	}
 	broken.sessionDir = attachment
@@ -446,7 +446,7 @@ print(json.dumps({'type':'agent_end'}),flush=True)
 	}
 	broken = makeForwarder(false)
 	broken.opts.WorkDir = ""
-	if _, err := broken.forward(context.Background(), "A", "hello"); err != nil {
+	if _, err := broken.forward(legacyTestContext(), "A", "hello"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -552,7 +552,7 @@ func TestPiOfficialCLI(t *testing.T) {
 	check := func(f *piForwarder, conv, prompt, want string) {
 		t.Helper()
 		var updates []string
-		reply, err := f.forwardStream(context.Background(), conv, prompt, func(s string) { updates = append(updates, s) })
+		reply, err := f.forwardStream(legacyTestContext(), conv, prompt, func(s string) { updates = append(updates, s) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -575,10 +575,10 @@ func TestPiOfficialCLI(t *testing.T) {
 	defer stateless.close()
 	check(stateless, "A", "stateless 1", "用户轮数:1")
 	check(stateless, "A", "stateless 2", "用户轮数:1")
-	if _, err := f.forward(context.Background(), "failure", "FAIL_PROVIDER"); err == nil || strings.Contains(err.Error(), "private-provider-error") {
+	if _, err := f.forward(legacyTestContext(), "failure", "FAIL_PROVIDER"); err == nil || strings.Contains(err.Error(), "private-provider-error") {
 		t.Fatalf("provider error=%v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 2*time.Second)
 	defer cancel()
 	if _, err := f.forward(ctx, "timeout", "TIMEOUT_PROVIDER"); err == nil {
 		t.Fatal("timeout accepted")
@@ -588,7 +588,7 @@ func TestPiOfficialCLI(t *testing.T) {
 	if err := os.WriteFile(attachment, []byte("pi-attachment-body"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := forwardConnectTurn(context.Background(), f, "B", "READ_ATTACHMENT", []connectMediaAttachment{{LocalPath: attachment, MediaType: "file"}}, nil)
+	reply, err := forwardConnectTurn(legacyTestContext(), f, "B", "READ_ATTACHMENT", []connectMediaAttachment{{LocalPath: attachment, MediaType: "file"}}, nil)
 	if err != nil || reply != "用户轮数:3" {
 		t.Fatalf("official attachment=%q %v", reply, err)
 	}
@@ -606,7 +606,7 @@ func TestPiOfficialCLI(t *testing.T) {
 		t.Helper()
 		done := make(chan error, 1)
 		go func() {
-			_, err := parallel.forward(context.Background(), conv, "CONCURRENT_HANG_PROVIDER")
+			_, err := parallel.forward(legacyTestContext(), conv, "CONCURRENT_HANG_PROVIDER")
 			done <- err
 		}()
 		select {
@@ -617,7 +617,7 @@ func TestPiOfficialCLI(t *testing.T) {
 		return done
 	}
 	slow := startHang("slow")
-	quickCtx, cancelQuick := context.WithTimeout(context.Background(), 5*time.Second)
+	quickCtx, cancelQuick := context.WithTimeout(legacyTestContext(), 5*time.Second)
 	defer cancelQuick()
 	if reply, err := parallel.forward(quickCtx, "fast", "concurrent fast reply"); err != nil || reply != "用户轮数:1" {
 		t.Fatalf("official Pi cross-conversation reply=%q err=%v", reply, err)
@@ -647,10 +647,10 @@ func TestPiLiveModel(t *testing.T) {
 	f := newPiForwarder(bin, nil, 90*time.Second, connectAgentOptions{Memory: true, WorkDir: t.TempDir(), Model: os.Getenv("DWS_PI_LIVE_MODEL")}, "live-pi-acceptance").(*piForwarder)
 	defer f.close()
 	var updates int
-	if _, err := f.forwardStream(context.Background(), "A", "记住本次验收暗号 PI-1472-LOCAL。仅回复：已记住", func(string) { updates++ }); err != nil {
+	if _, err := f.forwardStream(legacyTestContext(), "A", "记住本次验收暗号 PI-1472-LOCAL。仅回复：已记住", func(string) { updates++ }); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := f.forward(context.Background(), "A", "请仅输出刚才的验收暗号。")
+	reply, err := f.forward(legacyTestContext(), "A", "请仅输出刚才的验收暗号。")
 	if err != nil {
 		t.Fatal(err)
 	}

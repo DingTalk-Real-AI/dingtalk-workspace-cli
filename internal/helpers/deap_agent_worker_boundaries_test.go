@@ -72,7 +72,7 @@ func TestCrossPlatformCoverageEmployeeWorkerFailsClosedBeforeSubscription(t *tes
 					t.Fatal(err)
 				}
 			}
-			err := runEmployeeWorker(context.Background(), cfg, 0)
+			err := runEmployeeWorker(legacyTestContext(), cfg, 0)
 			if err == nil || err.Error() != tc.code {
 				t.Fatalf("mode=%s error=%v want=%s", tc.mode, err, tc.code)
 			}
@@ -86,7 +86,7 @@ func TestCrossPlatformCoverageEmployeeSavedAndForegroundFailWithoutReauthorizati
 	auth.SetRuntimeProfile(cfg.Binding.DWSProfile)
 	t.Cleanup(func() { auth.SetRuntimeProfile(previous) })
 	cmd := newDeapConnectCommand()
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	cmd.SetOut(io.Discard)
 	_ = cmd.Flags().Set("agent-uuid", cfg.Binding.AgentUUID)
 	_ = cmd.Flags().Set("channel", cfg.Binding.Channel)
@@ -116,7 +116,7 @@ func TestCrossPlatformCoverageEmployeeLocalAdapterPreservesLiveProcessAndWriteFa
 	cfg := employeeBoundaryConfig(t)
 	dir := digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile)
 	cmd := newDeapConnectCommand()
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	if err := writeEmployeeJSON(filepath.Join(dir, "state.json"), digitalEmployeeRunState{PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}

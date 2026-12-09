@@ -2,7 +2,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"math"
 	"reflect"
@@ -429,7 +429,7 @@ func TestCrossPlatformCoverageAitableShareFormAtomicTerminalEnvelope(t *testing.
 				root.SetOut(stdout)
 				root.SetErr(stderr)
 				root.SetArgs([]string{"form", "share", "update", "--base-id=b", "--table-id=t", "--view-id=v", "--enabled=true", "--format=json"})
-				ctx, _ := output.WithResultStore(context.Background())
+				ctx, _ := output.WithResultStore(legacyTestContext())
 				cmd, err := corecmd.ExecuteContextCForTest(root, ctx)
 				if err != nil {
 					t.Fatal(err)
@@ -471,7 +471,7 @@ func TestCrossPlatformCoverageAitableShareFormAtomicRequestTarget(t *testing.T) 
 			root.SetOut(stdout)
 			root.SetErr(stderr)
 			root.SetArgs([]string{"form", "share", "update", "--base-id=b", "--table-id=t", "--view-id=v", "--enabled=false", "--format=json"})
-			ctx, _ := output.WithResultStore(context.Background())
+			ctx, _ := output.WithResultStore(legacyTestContext())
 			cmd, err := corecmd.ExecuteContextCForTest(root, ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -541,7 +541,7 @@ func TestCrossPlatformCoverageAitableShareFormAtomicRequestedValue(t *testing.T)
 			root.SetOut(stdout)
 			root.SetErr(stderr)
 			root.SetArgs([]string{"form", "share", "update", "--base-id=b", "--table-id=t", "--view-id=v", tc.flag, "--format=json"})
-			ctx, _ := output.WithResultStore(context.Background())
+			ctx, _ := output.WithResultStore(legacyTestContext())
 			cmd, err := corecmd.ExecuteContextCForTest(root, ctx)
 			if err != nil {
 				t.Fatal(err)

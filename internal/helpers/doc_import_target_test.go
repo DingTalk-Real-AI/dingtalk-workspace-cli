@@ -54,13 +54,13 @@ func executeDocImportCommand(t *testing.T, caller *sheetImportCaller, cfg import
 	os.Args = []string{"dws", "doc"}
 	SetHTTPPutFile(func(context.Context, string, map[string]string, string, int64) error { return nil })
 
-	command := &cobra.Command{
+	command := legacyCommand(&cobra.Command{
 		Use:          "import",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, positional []string) error {
 			return runImportCommand(cmd, positional, cfg)
 		},
-	}
+	})
 	command.Flags().String("file", "", "")
 	command.Flags().String("folder", "", "")
 	command.Flags().String("folder-id", "", "")
@@ -265,7 +265,7 @@ func TestCrossPlatformCoverageDocImportTargetDefensiveBranches(t *testing.T) {
 			responses["get_document_info"] = []string{response}
 		}
 		InitDeps(&sheetImportCaller{responses: responses})
-		if _, _, err := verifyImportedDocumentPlacement(context.Background(), file, "task-1", documentURL); err == nil {
+		if _, _, err := verifyImportedDocumentPlacement(legacyTestContext(), file, "task-1", documentURL); err == nil {
 			t.Fatal("placement verification unexpectedly succeeded")
 		}
 	}
@@ -295,7 +295,7 @@ func TestCrossPlatformCoverageDocImportGetVerifiesOriginalTarget(t *testing.T) {
 	deps.Out.w = &output
 	deps.Out.errW = &output
 
-	cmd := &cobra.Command{Use: "get"}
+	cmd := legacyCommand(&cobra.Command{Use: "get"})
 	cmd.Flags().String("task-id", "task-2", "")
 	cmd.Flags().String("folder", "", "")
 	cmd.Flags().String("workspace", "space-2", "")
@@ -351,7 +351,7 @@ func TestCrossPlatformCoverageDocImportGetCompletedWithoutTargetIsUnverified(t *
 	InitDeps(caller)
 	var output bytes.Buffer
 	deps.Out.w = &output
-	cmd := &cobra.Command{Use: "get"}
+	cmd := legacyCommand(&cobra.Command{Use: "get"})
 	cmd.Flags().String("task-id", "task-2", "")
 	cmd.Flags().String("folder", "", "")
 	cmd.Flags().String("workspace", "", "")
@@ -382,7 +382,7 @@ func TestCrossPlatformCoverageDocImportGetInvalidJSONFailsClosed(t *testing.T) {
 		"query_import_task": {`not-json`},
 	}}
 	InitDeps(caller)
-	cmd := &cobra.Command{Use: "get"}
+	cmd := legacyCommand(&cobra.Command{Use: "get"})
 	cmd.Flags().String("task-id", "task-2", "")
 	cmd.Flags().String("folder", "", "")
 	cmd.Flags().String("workspace", "space-2", "")
@@ -408,7 +408,7 @@ func TestCrossPlatformCoverageDocImportGetDryRunIncludesTarget(t *testing.T) {
 	var output bytes.Buffer
 	deps.Out.w = &output
 
-	cmd := &cobra.Command{Use: "get"}
+	cmd := legacyCommand(&cobra.Command{Use: "get"})
 	cmd.Flags().String("task-id", "task-2", "")
 	cmd.Flags().String("folder", "", "")
 	cmd.Flags().String("workspace", "space-2", "")

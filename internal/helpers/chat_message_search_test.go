@@ -163,7 +163,7 @@ func TestCrossPlatformCoverageChatMessageSearchUsesMCPContracts(t *testing.T) {
 			cmd := newChatCommand()
 			cmd.SilenceErrors = true
 			cmd.SilenceUsage = true
-			cmd.SetOut(io.Discard)
+			cmd.SetOut(GetFormatter().w)
 			cmd.SetArgs(tt.args)
 			if err := corecmd.ExecuteForTest(cmd); err != nil {
 				t.Fatalf("chat search returned error: %v", err)
@@ -527,7 +527,7 @@ func TestCrossPlatformCoverageNativeScopedSearchFailureAndPaginationBranches(t *
 		if err := cmd.Flags().Set("page-delay", "60000"); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		cancel()
 		cmd.SetContext(ctx)
 		err := runConversationScopedMessageSearch(
@@ -730,7 +730,7 @@ func executeChatChangedContract(t *testing.T, caller *chatChangedContractCaller,
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	cmd.SetArgs(append(append([]string(nil), args...), "--yes"))
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(cmd, ctx)
 	if err != nil {
 		return err

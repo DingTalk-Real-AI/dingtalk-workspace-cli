@@ -49,8 +49,8 @@ func newAitableAppReadonlyCommand(pages bool) *cobra.Command {
 
 func requireAitableReadonlyCapability(ctx context.Context, tool string) error {
 	var supported bool
-	if deps != nil && deps.Caller != nil {
-		if reader, ok := deps.Caller.(interface {
+	if caller := Caller(ctx); caller != nil {
+		if reader, ok := caller.(interface {
 			SupportsMCPBooleanParameter(context.Context, string, string, string) (bool, error)
 		}); ok {
 			var err error
@@ -74,8 +74,8 @@ func callAitableAppReadonlyResult(cmd *cobra.Command, tool string, args map[stri
 	selector := strings.TrimSpace(invocationProfileSelector(cmd))
 	if strings.Contains(selector, ",") {
 		var validator interface{ ValidateAitableAppReadonlyProfile(string) error }
-		if deps != nil && deps.Caller != nil {
-			validator, _ = deps.Caller.(interface{ ValidateAitableAppReadonlyProfile(string) error })
+		if caller := Caller(CommandContext(cmd)); caller != nil {
+			validator, _ = caller.(interface{ ValidateAitableAppReadonlyProfile(string) error })
 		}
 		if validator == nil {
 			return nil, apperrors.NewDiscovery("调用器无法确认 App 只读请求的单一身份；未执行能力发现或业务调用",
@@ -86,7 +86,7 @@ func callAitableAppReadonlyResult(cmd *cobra.Command, tool string, args map[stri
 		}
 	}
 	// A preview must not resolve credentials or discover live capabilities.
-	if corecmd.BoolFlag(cmd, "dry-run") || (deps != nil && deps.Caller != nil && deps.Caller.DryRun()) {
+	if corecmd.BoolFlag(cmd, "dry-run") || Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{"server": aitableAppMCPServer, "tool": tool, "arguments": args, "executed": false}, output.WithDryRun()), nil
 	}
 	if err := requireAitableReadonlyCapability(cmd.Context(), tool); err != nil {

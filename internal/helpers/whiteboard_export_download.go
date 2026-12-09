@@ -6,6 +6,8 @@ package helpers
 import (
 	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net"
 	"net/http"
@@ -58,11 +60,45 @@ func whiteboardDownloadRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func downloadWhiteboardExportHTTP(ctx context.Context, rawURL string, _ map[string]string, destination string) error {
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 30 * time.Second, Control: whiteboardDownloadControl}).DialContext, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 10 * time.Minute, CheckRedirect: whiteboardDownloadRedirect}
+	policy, err := netpolicy.Current(ctx)
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	proxy, err := policy.Proxy(request)
+	if err != nil {
+		return err
+	}
+	trustedProxy := ""
+	if proxy != nil {
+		port := proxy.Port()
+		if port == "" {
+			port = "80"
+			if proxy.Scheme == "https" {
+				port = "443"
+			}
+		}
+		trustedProxy = net.JoinHostPort(proxy.Hostname(), port)
+	}
+	ctx = context.WithValue(ctx, whiteboardTrustedProxyKey{}, trustedProxy)
+	client := &http.Client{Transport: whiteboardTransferBaseTransport, Timeout: 10 * time.Minute, CheckRedirect: whiteboardDownloadRedirect}
 	return downloadWhiteboardExportLimited(ctx, client, rawURL, destination, whiteboardExportMaxBytes)
 }
+
+// One immutable base transport gives the process policy one reusable pool.
+// The context carries only the proxy resolved from that trusted policy.
+type whiteboardTrustedProxyKey struct{}
+
+var whiteboardTransferBaseTransport = &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 30 * time.Second, Control: whiteboardDownloadControl}
+	if trusted, _ := ctx.Value(whiteboardTrustedProxyKey{}).(string); trusted != "" && address == trusted {
+		dialer.Control = nil
+	}
+	return dialer.DialContext(ctx, network, address)
+}, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second, MaxIdleConns: 64, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second}
 
 func downloadWhiteboardExportLimited(ctx context.Context, client *http.Client, rawURL, destination string, limit int64) error {
 	if err := validateWhiteboardDownloadURL(rawURL); err != nil {
@@ -72,7 +108,8 @@ func downloadWhiteboardExportLimited(ctx context.Context, client *http.Client, r
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	var resp *http.Response
+	resp, err = netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("白板下载请求失败: %w", err)
 	}
@@ -83,7 +120,7 @@ func downloadWhiteboardExportLimited(ctx context.Context, client *http.Client, r
 	if resp.ContentLength > limit {
 		return fmt.Errorf("白板导出文件超过大小上限 %d 字节", limit)
 	}
-	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_TRUNC, 0600)
+	file, err := execctx.OpenFile(ctx, destination, os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}

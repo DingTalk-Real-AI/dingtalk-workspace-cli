@@ -41,8 +41,8 @@ func TestCrossPlatformCoverageProxyParseValidationBoundary(t *testing.T) {
 			})
 			doc.AddCommand(read)
 			root := newProxyTestRoot(proxy, doc)
-			root.SetOut(io.Discard)
-			root.SetErr(io.Discard)
+			root.SetOut(GetFormatter().w)
+			root.SetErr(GetFormatter().errW)
 			root.SilenceErrors = true
 			root.SilenceUsage = true
 			if err := corecmd.PrepareCommandTree(root); err != nil {
@@ -185,8 +185,8 @@ func executeWikiEdgeWithCaller(t *testing.T, args ...string) (*scriptedToolCalle
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetIn(os.Stdin)
 	root.SetArgs(args)
 	os.Args = append([]string{"dws", "wiki"}, args...)

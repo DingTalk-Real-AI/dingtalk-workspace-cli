@@ -87,7 +87,7 @@ func newAitableFieldGroupUpdateCommand(spec LeafSpec) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return output.StoreResult(cmd.Context(), result)
+		return output.StoreResult(CommandContext(cmd), result)
 	}
 	return DeclareLeafMetadata(cmd, LeafSpec{Safety: spec.Safety, OutputRollout: spec.OutputRollout, Contract: spec.Contract, Validate: func(cmd *cobra.Command, _ []string) error {
 		if err := corecmd.ValidateRequired(cmd, flags); err != nil {
@@ -145,10 +145,10 @@ func aitableFieldGroupResultSpec(write bool) *contract.ResultSpec {
 }
 
 func callAitableFieldGroupResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if preview, ok := aitableUnifiedDryRunResult(tool, args); ok {
+	if preview, ok := aitableUnifiedDryRunResult(CommandContext(cmd), tool, args); ok {
 		return preview, nil
 	}
-	data, err := callAitableUnifiedDataContext(cmd.Context(), tool, args)
+	data, err := callAitableUnifiedDataContext(CommandContext(cmd), tool, args)
 	if err != nil {
 		return nil, err
 	}

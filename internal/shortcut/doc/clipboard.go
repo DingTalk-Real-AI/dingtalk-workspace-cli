@@ -115,7 +115,7 @@ func validateDocImageInput(rt *shortcut.RuntimeContext) error {
 		return nil
 	}
 	if rt.Str("file") != "" {
-		return validateWorkspaceInputPath("file", rt.Str("file"))
+		return validateWorkspaceInputPath("file", rt.Str("file"), rt.Command().Context())
 	}
 	if rt.StrFirst("image", "url") == "" {
 		return apperrors.NewValidation("需要file、from-clipboard或封面image")

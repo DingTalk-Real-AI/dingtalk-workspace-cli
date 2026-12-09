@@ -1,5 +1,7 @@
 package helpers
 
+import "context"
+
 import (
 	"encoding/json"
 	"fmt"
@@ -48,18 +50,18 @@ func normalizeOAApprovalListResponse(text string) (map[string]json.RawMessage, e
 	return body, nil
 }
 
-func renderOAApprovalListResponse(text string) error {
+func renderOAApprovalListResponse(ctx context.Context, text string) error {
 	body, err := normalizeOAApprovalListResponse(text)
 	if err != nil {
 		return err
 	}
-	if deps.Caller.Format() == "json" {
-		return deps.Out.PrintJSON(body)
+	if Caller(ctx).Format() == "json" {
+		return OutContext(ctx).PrintJSON(body)
 	}
 	// Normalization preserves validated RawMessages and only inserts valid
 	// boolean/integer literals, so this map is always JSON-serializable.
 	raw, _ := json.Marshal(body)
-	deps.Out.PrintRaw(string(raw))
+	OutContext(ctx).PrintRaw(string(raw))
 	return nil
 }
 

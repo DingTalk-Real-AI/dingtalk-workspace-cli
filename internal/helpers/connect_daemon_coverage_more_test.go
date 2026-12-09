@@ -389,7 +389,7 @@ func TestCrossPlatformCoverageRunSupervisorLifecycleEdges(t *testing.T) {
 		t.Setenv("DWS_CONNECT_DAEMON_DIRKEY", "key")
 		t.Setenv("DWS_CONNECT_DAEMON_DIR", base)
 		daemonSignalContext = func() (context.Context, context.CancelFunc) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			cancel()
 			return ctx, func() {}
 		}
@@ -470,7 +470,7 @@ func TestCrossPlatformCoverageRunSupervisorLifecycleEdges(t *testing.T) {
 			return baseTime
 		}
 		daemonSignalContext = func() (context.Context, context.CancelFunc) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			go func() {
 				<-secondWorker
 				cancel()
@@ -500,7 +500,7 @@ func TestCrossPlatformCoverageRunSupervisorLifecycleEdges(t *testing.T) {
 			return never
 		}
 		daemonSignalContext = func() (context.Context, context.CancelFunc) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			go func() {
 				<-enteredBackoff
 				cancel()
@@ -520,7 +520,7 @@ func TestCrossPlatformCoverageSuperviseWaitForcedKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(30 * time.Millisecond)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	helperAfter = instantAfter
 	_ = superviseWait(ctx, worker)
@@ -959,7 +959,7 @@ func TestCrossPlatformCoverageDaemonControlCommandEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := &cobra.Command{Use: "dws"}
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root.SetContext(ctx)
 	root.PersistentFlags().String("profile", "", "")
 	root.PersistentFlags().String("format", "json", "")

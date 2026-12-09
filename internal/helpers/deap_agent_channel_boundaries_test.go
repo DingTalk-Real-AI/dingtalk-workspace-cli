@@ -30,7 +30,7 @@ func TestCrossPlatformCoverageEmployeePrivateResultValidation(t *testing.T) {
 		{{Type: "image"}, {Type: "text", Text: " "}}, {{Type: "text", Text: "{"}}, {{Type: "text", Text: `{"success":false}`}},
 	} {
 		InitDepsForTest(t, &employeeOrdinaryBlocksCaller{blocks: blocks})
-		if _, err := callPrivateMCPJSON(context.Background(), "test", "fixture", nil); err == nil {
+		if _, err := callPrivateMCPJSON(legacyTestContext(), "test", "fixture", nil); err == nil {
 			t.Fatal("untrusted result accepted")
 		}
 	}
@@ -72,7 +72,7 @@ func TestCrossPlatformCoverageEmployeeSupervisorSnapshotFailures(t *testing.T) {
 					return &auth.TokenData{CorpID: "other", UserID: "other", AccessToken: "fixture-token"}, nil
 				})
 			}
-			if _, _, err := currentSupervisorProfile(context.Background(), t.TempDir()); err == nil {
+			if _, _, err := currentSupervisorProfile(legacyTestContext(), t.TempDir()); err == nil {
 				t.Fatal("unverified supervisor snapshot accepted")
 			}
 		})
@@ -95,7 +95,7 @@ func TestCrossPlatformCoverageEmployeeChannelFailureBoundaries(t *testing.T) {
 					cmd = newDeapChannelOperatorPrivateCommand()
 					input = digitalEmployeeOperatorInput{SchemaVersion: 1, ProtocolVersion: 1, AgentUUID: "agent-1", OperatorOpenDingTalkID: "operator-open", Text: "private body", IdempotencyKey: "unique"}
 				}
-				cmd.SetContext(context.Background())
+				cmd.SetContext(legacyTestContext())
 				cmd.SetOut(&bytes.Buffer{})
 				_ = cmd.Flags().Set("channel", "dsh")
 				_ = cmd.Flags().Set("stdin", "true")

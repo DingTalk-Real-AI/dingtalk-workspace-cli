@@ -62,12 +62,12 @@ func digitalEmployeeAdapterFor(channel string) (digitalEmployeeAdapter, error) {
 
 func (digitalEmployeeDSHAdapter) Connect(cmd *cobra.Command, cfg digitalEmployeeAdapterConfig) error {
 	b := cfg.Binding
-	status, err := registerEmployeeDSH(cmd.Context(), cfg)
+	status, err := registerEmployeeDSH(CommandContext(cmd), cfg)
 	if err != nil {
 		return err
 	}
-	if runtime, e := employeeDSHControl(cmd.Context(), b, "start"); e == nil && runtime.RuntimeState == "running" && runtime.TransportReady && runtime.ExecutorReady {
-		return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(cmd.Context(), b))
+	if runtime, e := employeeDSHControl(CommandContext(cmd), b, "start"); e == nil && runtime.RuntimeState == "running" && runtime.TransportReady && runtime.ExecutorReady {
+		return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(CommandContext(cmd), b))
 	}
 	return writeDWSMachineEnvelope(cmd, digitalEmployeeConnectResult{RuntimeBindingID: b.RuntimeBindingID, DeviceID: b.DeviceID, Status: status, AgentUUID: b.AgentUUID, Channel: "dsh", DWSProfile: b.DWSProfile, OperatorOpenDingTalkID: b.OperatorOpenDingTalkID, ProtocolVersion: 1, RestartRequired: true})
 }
@@ -262,7 +262,7 @@ func prepareDigitalEmployeeLocal(cmd *cobra.Command, binding digitalEmployeeBind
 	}
 	users := []string{binding.OperatorOpenDingTalkID}
 	for _, uid := range opts.AllowedUsers {
-		id, e := resolveExactOperatorOpenDingTalkID(cmd.Context(), accessToken, uid)
+		id, e := resolveExactOperatorOpenDingTalkID(CommandContext(cmd), accessToken, uid)
 		if e != nil {
 			return opts, fmt.Errorf("allowed-users 无法精确解析: %w", e)
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto"
@@ -622,3 +623,14 @@ func (appSafeChatFakeCipher) DecryptMessage(context.Context, string, string, []b
 }
 
 func (appSafeChatFakeCipher) Close() error { return nil }
+
+func TestServerMessageCryptoNeverFallsBackToHost(t *testing.T) {
+	testseam.Swap(t, &appMessageCryptoCurrentIdentity, func(context.Context, string) (msgcrypto.Identity, error) {
+		t.Fatal("host identity accessed")
+		return msgcrypto.Identity{}, nil
+	})
+	ctx := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer})
+	if _, err := newAppMessageCryptoClient().Identity(ctx, ""); err == nil {
+		t.Fatal("missing request token must fail closed")
+	}
+}

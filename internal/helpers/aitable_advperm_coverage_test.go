@@ -25,10 +25,10 @@ func runAITableAdvpermCommand(t *testing.T, caller *aitableTestCaller, args ...s
 	installExampleGlobalFlags(cmd)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetArgs(append([]string{"--yes", "advperm"}, args...))
-	return corecmd.ExecuteContextForTest(cmd, context.Background())
+	return corecmd.ExecuteContextForTest(cmd, legacyTestContext())
 }
 
 func TestCrossPlatformCoverageAITableAdvpermRoleMemberCommandsDispatchExactParameters(t *testing.T) {
@@ -176,8 +176,8 @@ func TestCrossPlatformCoverageAITableAdvpermDirectRouteSafety(t *testing.T) {
 				cmd := newAitableCommand()
 				installExampleGlobalFlags(cmd)
 				cmd.SilenceErrors, cmd.SilenceUsage = true, true
-				cmd.SetOut(io.Discard)
-				cmd.SetErr(io.Discard)
+				cmd.SetOut(GetFormatter().w)
+				cmd.SetErr(GetFormatter().errW)
 				args := append([]string{"advperm"}, tc.args...)
 				wantCalls, wantErr := 1, ""
 				switch mode {
@@ -196,7 +196,7 @@ func TestCrossPlatformCoverageAITableAdvpermDirectRouteSafety(t *testing.T) {
 					wantErr = "MCP unavailable"
 				}
 				cmd.SetArgs(args)
-				err := corecmd.ExecuteContextForTest(cmd, context.Background())
+				err := corecmd.ExecuteContextForTest(cmd, legacyTestContext())
 				if wantErr == "confirmation_required" {
 					if !apperrors.IsConfirmationRequired(err) {
 						t.Fatalf("error = %v, want confirmation_required", err)

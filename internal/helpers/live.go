@@ -40,7 +40,7 @@ func newLiveCommand() *cobra.Command {
 		Short:   "查看我的直播列表",
 		Example: `  dws live stream list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_my_lives", nil)
+			return callMCPToolContext(CommandContext(cmd), "get_my_lives", nil)
 		},
 	}
 	DeclareLeafMetadata(streamListCmd, LeafSpec{

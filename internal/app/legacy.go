@@ -15,6 +15,7 @@ package app
 
 import (
 	"context"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"log/slog"
 	"sort"
 	"strings"
@@ -52,8 +53,12 @@ var resolveProfileMetadata = authpkg.ResolveProfileMetadataReadOnly
 // mutating process-global MCP deps or dynamic server endpoints. Used by the
 // Schema source root (declaration-only) path so assembly cannot clobber a live
 // runtime's InitDeps caller or plugin endpoints.
-func mountLegacyPublicCommands(runner executor.Runner, loadUserShortcuts bool) []*cobra.Command {
-	commands := helpers.NewPublicCommands(runner)
+func mountLegacyPublicCommands(runner executor.Runner, loadUserShortcuts bool, routes ...string) []*cobra.Command {
+	route := ""
+	if len(routes) > 0 {
+		route = routes[0]
+	}
+	commands := helpers.NewPublicCommandsForRoute(runner, route)
 	// Load user-defined shortcuts (~/.dws/shortcuts/*.yaml) BEFORE compiling the
 	// command tree, so distilled high-frequency operations mount alongside the
 	// built-ins. Conflicts with built-ins are skipped inside Load.
@@ -68,12 +73,16 @@ func mountLegacyPublicCommands(runner executor.Runner, loadUserShortcuts bool) [
 	// subcommands.
 	if loadUserShortcuts {
 		commands = append(commands, builtin.Commands()...)
-	} else {
+	} else if route == "" {
 		commands = append(commands, builtin.BaseCommands()...)
 	}
 	merged := mergeTopLevelCommands(commands)
 	annotatePreferredShortcutOwners(merged)
-	annotateChatRecentConversationsCompatibility(merged)
+	// Only the complete tree mounts both shortcut compatibility endpoints.
+	// A routed raw-helper tree deliberately contains neither endpoint.
+	if route == "" {
+		annotateChatRecentConversationsCompatibility(merged)
+	}
 	return merged
 }
 
@@ -134,7 +143,15 @@ func ensureCorpIDRuntimeDefault() {
 // the non-sensitive profiles.json metadata. Resolution is best-effort:
 // missing, invalid, or unreadable auth data returns ("", false) so callers
 // gracefully fall back (the legacy permission format then omits targetMembers).
-func resolveCorpIDRuntimeDefault(_ context.Context) (string, bool) {
+func resolveCorpIDRuntimeDefault(ctx context.Context) (string, bool) {
+	if ec, ok := execctx.From(ctx); ok {
+		if id := strings.TrimSpace(ec.Auth.CorpID); id != "" {
+			return id, true
+		}
+		if ec.Mode == execctx.ModeServer || !ec.Auth.AllowLocalFallback {
+			return "", false
+		}
+	}
 	profile, err := resolveProfileMetadata(defaultConfigDir(), authpkg.RuntimeProfile())
 	if err != nil || profile == nil {
 		return "", false

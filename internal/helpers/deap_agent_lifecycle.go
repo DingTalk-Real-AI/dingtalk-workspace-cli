@@ -256,7 +256,7 @@ func validateEmployeeMachineRevision(cmd *cobra.Command, id string, revision uin
 	if err := validateEmployeeMachineBinding(cmd, id); err != nil {
 		return err
 	}
-	b, err := deapChannelLoadBinding(deapConnectConfigDir(), auth.RuntimeProfile())
+	b, err := employeeCommandBinding(cmd)
 	if err != nil || b.BindingRevision != revision || employeeBindingState(b) != "bound" {
 		return fmt.Errorf("employee binding revision is no longer authorized")
 	}
@@ -280,27 +280,27 @@ func newEmployeeBindingCommand() *cobra.Command {
 			if err := validateEmployeeMachineRevision(cmd, in.AgentUUID, in.BindingRevision); err != nil {
 				return err
 			}
-			b, err := deapChannelLoadBinding(deapConnectConfigDir(), auth.RuntimeProfile())
+			b, err := employeeCommandBinding(cmd)
 			if err != nil {
 				return err
 			}
-			if b.AgentUUID != in.AgentUUID || b.DWSProfile != auth.RuntimeProfile() || bindingChannel(b) != devAppStringFlag(cmd, "channel") || b.BindingRevision != in.BindingRevision || employeeBindingState(b) != "bound" {
+			if b.AgentUUID != in.AgentUUID || b.DWSProfile != employeeCommandProfile(cmd) || bindingChannel(b) != devAppStringFlag(cmd, "channel") || b.BindingRevision != in.BindingRevision || employeeBindingState(b) != "bound" {
 				return fmt.Errorf("employee binding revision is no longer authorized")
 			}
-			if err := checkEmployeeServerOperation(b); err != nil {
+			if err := checkEmployeeServerOperation(b, CommandContext(cmd)); err != nil {
 				return err
 			}
 			policy := employeeBindingAccessPolicy(b)
-			selfID, err := employeeBindingSelfIdentity(cmd.Context(), b, policy == "platform")
+			selfID, err := employeeBindingSelfIdentity(CommandContext(cmd), b, policy == "platform")
 			if err != nil {
 				return err
 			}
 			// 自身份初始化可能访问员工自己的通讯录；返回前重新核对整个绑定。
-			current, err := deapChannelLoadBinding(deapConnectConfigDir(), auth.RuntimeProfile())
+			current, err := employeeCommandBinding(cmd)
 			if err != nil || current != b {
 				return fmt.Errorf("employee binding changed during identity initialization")
 			}
-			if err := checkEmployeeServerOperation(current); err != nil {
+			if err := checkEmployeeServerOperation(current, CommandContext(cmd)); err != nil {
 				return err
 			}
 			result := map[string]any{"agentUuid": b.AgentUUID, "dwsProfile": b.DWSProfile, "channel": bindingChannel(b), "bindingRevision": b.BindingRevision, "bindingState": employeeBindingState(b), "desiredState": employeeDesiredState(b), "accessPolicy": policy}
@@ -345,7 +345,7 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 		return writeDWSMachinePlan(cmd, map[string]any{"status": "planned", "agentUuid": b.AgentUUID, "channel": channel, "steps": steps})
 	}
 	dir := digitalEmployeeRuntimeDir(b.DWSProfile)
-	lock, err := auth.AcquireDualLock(cmd.Context(), filepath.Join(dir, "operation"))
+	lock, err := auth.AcquireDualLock(CommandContext(cmd), filepath.Join(dir, "operation"))
 	if err != nil {
 		return err
 	}
@@ -364,7 +364,7 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 		if err := consumeEmployeeServerOperation(b.DWSProfile); err != nil {
 			return err
 		}
-		return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(cmd.Context(), b))
+		return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(CommandContext(cmd), b))
 	}
 	if b.RuntimeBindingID == "" {
 		return fmt.Errorf("绑定记录缺少 runtimeBindingId，无法确认解绑目标；请核对服务端绑定记录")
@@ -390,11 +390,11 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 	if err := updateEmployeeBinding(b); err != nil {
 		return err
 	}
-	if err := stopEmployeeRuntime(cmd.Context(), b); err != nil {
+	if err := stopEmployeeRuntime(CommandContext(cmd), b); err != nil {
 		return err
 	}
 	if bindingChannel(b) == "dsh" {
-		r, err := employeeDSHControl(cmd.Context(), b, "release")
+		r, err := employeeDSHControl(CommandContext(cmd), b, "release")
 		if err != nil {
 			return err
 		}
@@ -416,5 +416,5 @@ func runEmployeeUnbind(cmd *cobra.Command) (runErr error) {
 	if err := consumeEmployeeServerOperation(b.DWSProfile); err != nil {
 		return err
 	}
-	return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(cmd.Context(), b))
+	return writeDWSMachineEnvelope(cmd, employeeLifecycleStatus(CommandContext(cmd), b))
 }

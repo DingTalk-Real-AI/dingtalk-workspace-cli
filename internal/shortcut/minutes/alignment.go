@@ -96,9 +96,9 @@ var Download = shortcut.Shortcut{
 			return apperrors.NewValidation("批量下载不能使用 --output，请使用 --output-dir")
 		}
 		if rt.Changed("output") {
-			return localio.ValidateOutput(rt.Str("output"))
+			return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output"))
 		}
-		return localio.ValidateOutput(rt.Str("output-dir"))
+		return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output-dir"))
 	},
 	Execute: executeMinutesDownload,
 }
@@ -484,7 +484,7 @@ func executeMinutesApplyPermission(rt *shortcut.RuntimeContext) error {
 
 func executeMinutesSummary(rt *shortcut.RuntimeContext) error {
 	id := rt.Str("id")
-	after, err := localio.ReadTextInput(rt.Str("content"), rt.Command().InOrStdin(), 8<<20)
+	after, err := localio.ReadTextInputContext(rt.Command().Context(), rt.Str("content"), rt.Command().InOrStdin(), 8<<20)
 	if err != nil {
 		return apperrors.NewValidation(err.Error())
 	}

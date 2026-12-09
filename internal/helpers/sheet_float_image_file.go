@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"net/http"
 	"net/url"
@@ -66,40 +67,40 @@ func validateFloatImageUpdateInput(cmd *cobra.Command) (string, string, error) {
 }
 
 func runFloatImageFileMode(cmd *cobra.Command, toolName, filePath string, toolArgs map[string]any) error {
-	local, err := openFloatImageLocalFile(filePath)
+	local, err := openFloatImageLocalFileNamedContext(CommandContext(cmd), filePath, "--file")
 	if err != nil {
 		return err
 	}
 	defer local.file.Close()
 
-	if deps.Caller.DryRun() {
-		return printFloatImageFileDryRun(toolName, toolArgs, local)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return printFloatImageFileDryRun(CommandContext(cmd), toolName, toolArgs, local)
 	}
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	jsonMode := strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json")
+	jsonMode := strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json")
 	if !jsonMode {
-		deps.Out.PrintInfo(fmt.Sprintf("[1/3] 获取浮动图片上传凭证 (%s, %d bytes)...", local.name, local.size))
+		Out(cmd).PrintInfo(fmt.Sprintf("[1/3] 获取浮动图片上传凭证 (%s, %d bytes)...", local.name, local.size))
 	}
 	uploadInfo, err := resolveFloatImageUploadInfo(ctx, toolArgs["nodeId"], local)
 	if err != nil {
 		return err
 	}
 	if !jsonMode {
-		deps.Out.PrintKeyValue("resourceId", uploadInfo.resourceID)
-		deps.Out.PrintKeyValue("resourceUrl", uploadInfo.resourceURL)
-		deps.Out.PrintInfo("[2/3] 上传本地图片...")
+		Out(cmd).PrintKeyValue("resourceId", uploadInfo.resourceID)
+		Out(cmd).PrintKeyValue("resourceUrl", uploadInfo.resourceURL)
+		Out(cmd).PrintInfo("[2/3] 上传本地图片...")
 	}
-	client := newFloatImageUploadClient()
+	client := newFloatImageUploadClient(ctx)
 	if err := putFloatImageFileWithClient(ctx, client, uploadInfo.uploadURL, local); err != nil {
 		return err
 	}
 
 	if !jsonMode {
-		deps.Out.PrintInfo("[3/3] 提交浮动图片变更...")
+		Out(cmd).PrintInfo("[3/3] 提交浮动图片变更...")
 	}
 	toolArgs["src"] = uploadInfo.resourceURL
 	if err := callMCPToolContext(ctx, toolName, toolArgs); err != nil {
@@ -116,6 +117,16 @@ func openFloatImageLocalFileWith(path string, stat func(string) (os.FileInfo, er
 	return openFloatImageLocalFileWithFlag(path, "--file", stat, open)
 }
 
+func openFloatImageLocalFileNamedContext(ctx context.Context, path, flagName string) (*floatImageLocalFile, error) {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return openFloatImageLocalFileWithFlag(resolved, flagName, func(p string) (os.FileInfo, error) { return execctx.Stat(ctx, p) }, func(p string) (*os.File, error) { return execctx.OpenFile(ctx, p, os.O_RDONLY, 0) })
+	}
+	return openFloatImageLocalFileNamed(path, flagName)
+}
 func openFloatImageLocalFileNamed(path, flagName string) (*floatImageLocalFile, error) {
 	return openFloatImageLocalFileWithFlag(path, flagName, os.Stat, os.Open)
 }
@@ -162,15 +173,15 @@ func validateFloatImageFileInfoNamed(info os.FileInfo, flagName string) error {
 	return nil
 }
 
-func printFloatImageFileDryRun(toolName string, toolArgs map[string]any, local *floatImageLocalFile) error {
+func printFloatImageFileDryRun(ctx context.Context, toolName string, toolArgs map[string]any, local *floatImageLocalFile) error {
 	arguments := make(map[string]any, len(toolArgs)+1)
 	for key, value := range toolArgs {
 		arguments[key] = value
 	}
 	arguments["src"] = floatImagePlannedResource
 	stages := []string{"validate_local_file", "get_upload_credentials", "upload_file", toolName}
-	if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
-		return deps.Out.PrintJSON(map[string]any{
+	if strings.EqualFold(strings.TrimSpace(Caller(ctx).Format()), "json") {
+		return OutContext(ctx).PrintJSON(map[string]any{
 			"dry_run":   true,
 			"executed":  false,
 			"tool":      toolName,
@@ -181,18 +192,18 @@ func printFloatImageFileDryRun(toolName string, toolArgs map[string]any, local *
 			"stages": stages,
 		})
 	}
-	deps.Out.PrintKeyValue("操作", "上传本地图片并提交浮动图片变更")
-	deps.Out.PrintKeyValue("文件", local.path)
-	deps.Out.PrintKeyValue("名称", local.name)
-	deps.Out.PrintKeyValue("类型", local.mimeType)
-	deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", local.size))
-	deps.Out.PrintKeyValue("Tool", toolName)
-	deps.Out.PrintKeyValue("阶段", strings.Join(stages, " -> "))
+	OutContext(ctx).PrintKeyValue("操作", "上传本地图片并提交浮动图片变更")
+	OutContext(ctx).PrintKeyValue("文件", local.path)
+	OutContext(ctx).PrintKeyValue("名称", local.name)
+	OutContext(ctx).PrintKeyValue("类型", local.mimeType)
+	OutContext(ctx).PrintKeyValue("大小", fmt.Sprintf("%d bytes", local.size))
+	OutContext(ctx).PrintKeyValue("Tool", toolName)
+	OutContext(ctx).PrintKeyValue("阶段", strings.Join(stages, " -> "))
 	return nil
 }
 
 func resolveFloatImageUploadInfo(ctx context.Context, nodeID any, local *floatImageLocalFile) (floatImageUploadInfo, error) {
-	result, err := deps.Caller.CallTool(ctx, "doc", "get_doc_attachment_upload_info", map[string]any{
+	result, err := Caller(ctx).CallTool(ctx, "doc", "get_doc_attachment_upload_info", map[string]any{
 		"nodeId":   nodeID,
 		"fileName": local.name,
 		"fileSize": float64(local.size),
@@ -297,9 +308,9 @@ func invalidFloatImageUploadURLError() error {
 	}
 }
 
-func newFloatImageUploadClient() *http.Client {
+func newFloatImageUploadClient(contexts ...context.Context) *http.Client {
 	return &http.Client{
-		Timeout: filePutClientTimeout,
+		Timeout: FilePutClientTimeout(contexts...),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

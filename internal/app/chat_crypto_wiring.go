@@ -15,6 +15,7 @@ import (
 	"time"
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto"
 	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
@@ -112,6 +113,9 @@ func newAppMessageCryptoClient() *messagecrypto.Client {
 	resolveIdentity := func(ctx context.Context, rt messagecrypto.Runtime, configDir string) (messagecrypto.Identity, error) {
 		if authCtx, ok := messageCryptoAuthFromContext(ctx); ok {
 			return resolveStatelessTokenMessageCryptoIdentity(ctx, rt, authCtx.ExplicitToken, identityCache)
+		}
+		if execctx.IsServerMode(ctx) {
+			return messagecrypto.Identity{}, fmt.Errorf("request-scoped SafeChat credentials required")
 		}
 		identity, err := appMessageCryptoCurrentIdentity(ctx, configDir)
 		return messagecrypto.Identity{CorpID: identity.CorpID, StaffID: identity.StaffID}, err

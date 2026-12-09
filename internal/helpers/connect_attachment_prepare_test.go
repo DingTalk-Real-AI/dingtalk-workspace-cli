@@ -36,7 +36,7 @@ func TestPrepareOpenCodeAttachmentsUsesStoryboardAndTranscript(t *testing.T) {
 		return storyboard, nil
 	}
 
-	prompt, attachments := prepareOpenCodeAttachments(context.Background(),
+	prompt, attachments := prepareOpenCodeAttachments(legacyTestContext(),
 		"视频路径 /tmp/original.mov；语音路径 /tmp/original.ogg；转写：你是谁？",
 		[]connectMediaAttachment{
 			{LocalPath: "/tmp/picture.jpg", FileName: "picture.jpg", MediaType: "image"},
@@ -65,7 +65,7 @@ func TestPrepareOpenCodeAttachmentsDoesNotSubmitVideoWhenStoryboardFails(t *test
 	testseam.Swap(t, &generateConnectVideoStoryboard, func(context.Context, string) (string, error) {
 		return "", os.ErrNotExist
 	})
-	prompt, attachments := prepareOpenCodeAttachments(context.Background(), "请看视频", []connectMediaAttachment{
+	prompt, attachments := prepareOpenCodeAttachments(legacyTestContext(), "请看视频", []connectMediaAttachment{
 		{LocalPath: "/tmp/original.mov", FileName: "demo.mov", MediaType: "video"},
 	})
 	if len(attachments) != 0 || !strings.Contains(prompt, "未能读取视频画面") {

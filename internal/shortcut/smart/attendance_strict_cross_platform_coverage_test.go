@@ -95,7 +95,7 @@ func TestCrossPlatformCoverageSmartAttendanceInvalidProfileMakesZeroAttendanceCa
 		caller.arguments = nil
 		caller.profile = `{"success":false,"result":{"userId":"stale"}}`
 		rt := shortcut.RuntimeContextForTest(&cobra.Command{Use: declaration.Command}, *declaration)
-		if err := declaration.Execute(rt); err == nil {
+		if err := shortcut.ExecuteDeclarationForTest(*declaration, rt); err == nil {
 			t.Errorf("%s accepted success=false profile", declaration.Command)
 		}
 		if len(caller.calls) != 1 || !strings.HasSuffix(caller.calls[0], "/get_current_user_profile") {
@@ -205,7 +205,7 @@ func TestCrossPlatformCoverageSmartAttendanceExecuteSuccessAndFailures(t *testin
 			caller := &smartAttendanceProfileCaller{profile: validProfile, attendance: validAttendance}
 			helpers.InitDepsForTest(t, caller)
 			rt := shortcut.RuntimeContextForTest(&cobra.Command{Use: declaration.Command}, *declaration)
-			if err := declaration.Execute(rt); err != nil {
+			if err := shortcut.ExecuteDeclarationForTest(*declaration, rt); err != nil {
 				t.Fatal(err)
 			}
 			if len(caller.calls) != 2 || !strings.HasSuffix(caller.calls[1], "/query_check_record") {
@@ -221,7 +221,7 @@ func TestCrossPlatformCoverageSmartAttendanceExecuteSuccessAndFailures(t *testin
 			caller := &smartAttendanceProfileCaller{profileErr: fmt.Errorf("profile unavailable")}
 			helpers.InitDepsForTest(t, caller)
 			rt := shortcut.RuntimeContextForTest(&cobra.Command{Use: declaration.Command}, *declaration)
-			if err := declaration.Execute(rt); err == nil || len(caller.calls) != 1 {
+			if err := shortcut.ExecuteDeclarationForTest(*declaration, rt); err == nil || len(caller.calls) != 1 {
 				t.Fatalf("err=%v calls=%#v", err, caller.calls)
 			}
 		})
@@ -229,7 +229,7 @@ func TestCrossPlatformCoverageSmartAttendanceExecuteSuccessAndFailures(t *testin
 			caller := &smartAttendanceProfileCaller{profile: validProfile, attendanceErr: fmt.Errorf("attendance unavailable")}
 			helpers.InitDepsForTest(t, caller)
 			rt := shortcut.RuntimeContextForTest(&cobra.Command{Use: declaration.Command}, *declaration)
-			if err := declaration.Execute(rt); err == nil || len(caller.calls) != 2 {
+			if err := shortcut.ExecuteDeclarationForTest(*declaration, rt); err == nil || len(caller.calls) != 2 {
 				t.Fatalf("err=%v calls=%#v", err, caller.calls)
 			}
 		})
@@ -237,7 +237,7 @@ func TestCrossPlatformCoverageSmartAttendanceExecuteSuccessAndFailures(t *testin
 			caller := &smartAttendanceProfileCaller{profile: validProfile, attendance: `{"success":true,"result":null}`}
 			helpers.InitDepsForTest(t, caller)
 			rt := shortcut.RuntimeContextForTest(&cobra.Command{Use: declaration.Command}, *declaration)
-			if err := declaration.Execute(rt); err == nil || len(caller.calls) != 2 {
+			if err := shortcut.ExecuteDeclarationForTest(*declaration, rt); err == nil || len(caller.calls) != 2 {
 				t.Fatalf("err=%v calls=%#v", err, caller.calls)
 			}
 		})

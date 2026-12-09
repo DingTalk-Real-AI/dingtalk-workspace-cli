@@ -4,11 +4,13 @@ package helpers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -60,6 +62,24 @@ func aicardTemplateVersion(value string) bool {
 }
 
 func readAicardTemplateFile(path string) ([]byte, error) {
+	return readAicardTemplateFileContext(context.Background(), path)
+}
+func readAicardTemplateFileContext(ctx context.Context, path string) ([]byte, error) {
+	if execctx.IsServerMode(ctx) {
+		f, err := execctx.OpenFile(ctx, path, os.O_RDONLY, 0)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > aicardTemplateMaxBytes {
+			return nil, apperrors.NewValidation("invalid template size")
+		}
+		return io.ReadAll(io.LimitReader(f, aicardTemplateMaxBytes+1))
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, apperrors.NewValidation("Cannot inspect template file", apperrors.WithCause(err))
@@ -168,11 +188,11 @@ func validateAicardTemplate(data []byte, reports ...*map[string]any) (string, er
 
 func aicardTemplateInvoke(cmd *cobra.Command, service, tool string, args map[string]any) (map[string]any, publishedmcp.ValidatedInvocationResult, error) {
 	var empty publishedmcp.ValidatedInvocationResult
-	caller, ok := GetCaller().(AicardTemplateCaller)
+	caller, ok := Caller(CommandContext(cmd)).(AicardTemplateCaller)
 	if !ok {
 		return nil, empty, apperrors.NewInternal("The DWS published-template caller is unavailable; install a compatible AICard module")
 	}
-	invocation, err := caller.InvokeAicardTemplate(cmd.Context(), service, tool, args)
+	invocation, err := caller.InvokeAicardTemplate(CommandContext(cmd), service, tool, args)
 	if err != nil {
 		var classified *apperrors.Error
 		if errors.As(err, &classified) {
@@ -242,7 +262,7 @@ func runAicardTemplateUpdate(cmd *cobra.Command, _ []string) error {
 func runAicardTemplateWrite(cmd *cobra.Command, tool, id string) error {
 	service := aicardTemplateService(cmd)
 	path, _ := cmd.Flags().GetString("file")
-	data, err := readAicardTemplateFile(strings.TrimSpace(path))
+	data, err := readAicardTemplateFileContext(CommandContext(cmd), strings.TrimSpace(path))
 	if err != nil {
 		return err
 	}
@@ -260,7 +280,7 @@ func runAicardTemplateWrite(cmd *cobra.Command, tool, id string) error {
 		result["templateId"] = id
 	}
 	if commandDryRun(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(result, output.WithDryRun()))
+		return output.StoreResult(CommandContext(cmd), output.Success(result, output.WithDryRun()))
 	}
 	args := map[string]any{"file": wire}
 	if id != "" {
@@ -277,7 +297,7 @@ func runAicardTemplateWrite(cmd *cobra.Command, tool, id string) error {
 	}
 	result["executed"], result["templateId"], result["version"] = true, returnedID, version
 	aicardTemplateEvidence(result, service, invocation)
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 
 func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
@@ -290,7 +310,13 @@ func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
 		return apperrors.NewValidation("--version must be a positive decimal int64 string without leading zeros")
 	}
 	out, _ := cmd.Flags().GetString("out")
-	path, err := aicardTemplateAbs(strings.TrimSpace(out))
+	var path string
+	var err error
+	if execctx.IsServerMode(CommandContext(cmd)) {
+		path, err = execctx.ResolvePath(CommandContext(cmd), strings.TrimSpace(out))
+	} else {
+		path, err = aicardTemplateAbs(strings.TrimSpace(out))
+	}
 	if err != nil {
 		return apperrors.NewValidation("Cannot resolve --out", apperrors.WithCause(err))
 	}
@@ -307,7 +333,7 @@ func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
 	result := map[string]any{"executed": false, "templateId": id, "requestedVersion": version,
 		"versionConfirmed": false, "filePath": path, "versionWarning": aicardTemplateVersionWarning}
 	if commandDryRun(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(result, output.WithDryRun()))
+		return output.StoreResult(CommandContext(cmd), output.Success(result, output.WithDryRun()))
 	}
 	payload, invocation, err := aicardTemplateInvoke(cmd, service, "get_aicard_template", map[string]any{"templateId": id, "version": version})
 	if err != nil {
@@ -323,7 +349,7 @@ func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
 		return apperrors.NewAPI("The retrieved template is not a valid complete A2UI file", apperrors.WithCause(err), apperrors.WithRetryable(false))
 	}
 	file = strings.TrimPrefix(file, "\ufeff")
-	if err := writeAicardTemplateFile(path, []byte(file), commandOutput); err != nil {
+	if err := writeAicardTemplateFileContext(CommandContext(cmd), path, []byte(file), commandOutput); err != nil {
 		if errors.Is(err, errAicardTemplateOutputConflict) {
 			return apperrors.NewValidation(aicardTemplateOutputConflictMessage)
 		}
@@ -332,11 +358,14 @@ func runAicardTemplateGet(cmd *cobra.Command, _ []string) error {
 	result["executed"], result["templateDigest"], result["digestAlgorithm"] = true, digest, aicardTemplateDigestAlgorithm
 	result["preflight"] = preflight
 	aicardTemplateEvidence(result, service, invocation)
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 
 func writeAicardTemplateFile(path string, data []byte, commandOutput string) (err error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	return writeAicardTemplateFileContext(context.Background(), path, data, commandOutput)
+}
+func writeAicardTemplateFileContext(ctx context.Context, path string, data []byte, commandOutput string) (err error) {
+	file, err := execctx.OpenFile(ctx, path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}

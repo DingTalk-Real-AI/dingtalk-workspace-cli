@@ -15,7 +15,6 @@ package helpers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -501,7 +500,7 @@ func TestContactOrgListStoreEmission(t *testing.T) {
 			InitDeps(caller)
 			os.Args = append([]string{"dws", "contact"}, tc.args...)
 
-			ctx, _ := output.WithResultStore(context.Background())
+			ctx, _ := output.WithResultStore(legacyTestContext())
 			cmd := newContactCommand()
 			output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
 			cmd.SilenceErrors = true

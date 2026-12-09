@@ -55,6 +55,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"math"
 	"os"
@@ -146,7 +147,8 @@ type FlagSpec struct {
 	// Transform converts a string effective value into the arg value; nil sends
 	// it as-is. Returning (nil, nil) skips the key (for "nullable numeric: skip
 	// on empty or parse failure" semantics).
-	Transform func(raw string) (any, error)
+	Transform        func(raw string) (any, error)
+	TransformContext func(context.Context, string) (any, error)
 	// OmitEmpty, when true, drops an empty effective value from toolArgs (KindInt
 	// is always "non-zero only" and ignores this field).
 	OmitEmpty bool
@@ -1472,7 +1474,7 @@ func validateEnum(cmd *cobra.Command, flag FlagSpec) error {
 		// tokens only), and a value invalid for the flag kind — e.g. a
 		// non-integer env value on KindInt — is left to the integer parse
 		// path, which reports the precise error.
-		if env := strings.TrimSpace(os.Getenv(flag.EnvVar)); env != "" {
+		if env := strings.TrimSpace(requestEnvValue(cmd, flag.EnvVar)); env != "" {
 			values = []string{env}
 		}
 	}
@@ -1651,8 +1653,14 @@ func BuildArgs(cmd *cobra.Command, flags []FlagSpec) (map[string]any, error) {
 		if effective == "" && flag.OmitEmpty {
 			continue
 		}
-		if flag.Transform != nil {
-			value, err := flag.Transform(effective)
+		if flag.Transform != nil || flag.TransformContext != nil {
+			var value any
+			var err error
+			if flag.TransformContext != nil {
+				value, err = flag.TransformContext(cmd.Context(), effective)
+			} else {
+				value, err = flag.Transform(effective)
+			}
 			if err != nil {
 				return nil, apperrors.NormalizeValidation(
 					err,
@@ -1736,7 +1744,7 @@ func rawValue(cmd *cobra.Command, flag FlagSpec) string {
 		}
 	}
 	if flag.EnvVar != "" {
-		if v := os.Getenv(flag.EnvVar); usable(v) {
+		if v := requestEnvValue(cmd, flag.EnvVar); usable(v) {
 			return v
 		}
 	}
@@ -1838,7 +1846,7 @@ func constraintProvided(cmd *cobra.Command, flag FlagSpec) bool {
 			return true
 		}
 	}
-	return flag.EnvVar != "" && usable(os.Getenv(flag.EnvVar))
+	return flag.EnvVar != "" && usable(requestEnvValue(cmd, flag.EnvVar))
 }
 
 // ValidateConstraints enforces the relationship constraints. Error wording
@@ -1907,6 +1915,9 @@ func ConfirmSafety(cmd *cobra.Command, safety contract.SafetySpec) error {
 	if strings.TrimSpace(safety.Confirmation) != "user_required" ||
 		confirmationBypass(cmd) {
 		return nil
+	}
+	if execctx.IsServerMode(cmd.Context()) {
+		return confirmationRequiredError(cmd.CommandPath())
 	}
 	// Only print the interactive prompt on a real terminal. In non-interactive
 	// environments (agent/CI: pipe, closed stdin, /dev/null) the prompt is
@@ -2367,4 +2378,9 @@ func sliceHasValue(values []string) bool {
 		}
 	}
 	return false
+}
+
+func requestEnvValue(cmd *cobra.Command, key string) string {
+	value, _ := execctx.LookupEnv(cmd.Context(), key)
+	return value
 }

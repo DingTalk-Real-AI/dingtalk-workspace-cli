@@ -1,9 +1,9 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers/doc"
@@ -173,7 +173,7 @@ func prepareJsonMLBody(cmd *cobra.Command, raw string) (string, error) {
 			if repairErr != nil {
 				return "", fmt.Errorf("JSON 语法错误且自动修复失败: %w\n原始错误: %v", repairErr, err)
 			}
-			fmt.Fprintf(os.Stderr, "[FIX] JSON 语法已自动修复（括号/逗号等结构性错误）\n")
+			fmt.Fprintf(cmd.ErrOrStderr(), "[FIX] JSON 语法已自动修复（括号/逗号等结构性错误）\n")
 			raw = result
 			repaired = true
 		}
@@ -181,7 +181,7 @@ func prepareJsonMLBody(cmd *cobra.Command, raw string) (string, error) {
 
 	// Step 2: Coerce shape — bare array → {"jsonml": [...]} wrapper.
 	coerced, coerceNotes, _ := coerceJsonMLBodyShape(raw)
-	emitFixNotes(coerceNotes)
+	emitFixNotes(coerceNotes, commandDiagnosticContext(cmd))
 	raw = coerced
 
 	// Step 3: Parse into wrapper map.
@@ -214,7 +214,7 @@ func prepareJsonMLBody(cmd *cobra.Command, raw string) (string, error) {
 	bodyArr, fragmentCount := stripBodyFragments(bodyArr)
 	if fragmentCount > 0 {
 		fmt.Fprintf(
-			os.Stderr,
+			cmd.ErrOrStderr(),
 			"[WARN] 已自动移除 %d 处 fragment 只读容器外层（fragment 是 doc read --scope/--tags 的查询结果，不能写回文档），保留其子节点。请确认这是你想写入的内容。\n",
 			fragmentCount,
 		)
@@ -243,7 +243,7 @@ func prepareJsonMLBody(cmd *cobra.Command, raw string) (string, error) {
 			vr.Summary())
 	}
 	if summary := vr.Summary(); summary != "" {
-		fmt.Fprintf(os.Stderr, "[WARN] %s\n", summary)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[WARN] %s\n", summary)
 	}
 
 	out, _ := json.Marshal(bodyArr)
@@ -293,7 +293,7 @@ func prepareJsonMLBlockInput(cmd *cobra.Command, rawElement string, sequence *bo
 			if repairErr != nil {
 				return "", fmt.Errorf("JSON 语法错误且自动修复失败: %w\n原始错误: %v", repairErr, err)
 			}
-			fmt.Fprintf(os.Stderr, "[FIX] JSON 语法已自动修复（括号/逗号等结构性错误）\n")
+			fmt.Fprintf(cmd.ErrOrStderr(), "[FIX] JSON 语法已自动修复（括号/逗号等结构性错误）\n")
 			rawElement = result
 			repaired = true
 		}
@@ -304,7 +304,7 @@ func prepareJsonMLBlockInput(cmd *cobra.Command, rawElement string, sequence *bo
 	if err != nil {
 		return "", err
 	}
-	emitFixNotes(coerceNotes)
+	emitFixNotes(coerceNotes, commandDiagnosticContext(cmd))
 	rawElement = coerced
 
 	// Step 3: Parse.
@@ -341,7 +341,7 @@ func prepareJsonMLBlockInput(cmd *cobra.Command, rawElement string, sequence *bo
 	}
 	if fragmentCount > 0 {
 		fmt.Fprintf(
-			os.Stderr,
+			cmd.ErrOrStderr(),
 			"[WARN] 已自动移除 %d 处 fragment 只读容器外层（fragment 是 doc read --scope/--tags 的查询结果，不能写回文档），保留其子节点。\n",
 			fragmentCount,
 		)
@@ -362,7 +362,7 @@ func prepareJsonMLBlockInput(cmd *cobra.Command, rawElement string, sequence *bo
 			vr.Summary())
 	}
 	if summary := vr.Summary(); summary != "" {
-		fmt.Fprintf(os.Stderr, "[WARN] %s\n", summary)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[WARN] %s\n", summary)
 	}
 
 	if err := prepareSuggestionNodeUUIDs(cmd, strippedNode, fixJSON); err != nil {
@@ -380,12 +380,12 @@ func PrepareDocJSONMLNode(cmd *cobra.Command, raw string) (string, error) {
 	return prepareJsonMLNode(cmd, raw)
 }
 
-func emitFixNotes(notes []string) {
+func emitFixNotes(notes []string, contexts ...context.Context) {
 	if len(notes) == 0 {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "[FIX] JSONML 自动修复（%d 项）:\n", len(notes))
+	fmt.Fprintf(diagnosticWriter(contexts...), "[FIX] JSONML 自动修复（%d 项）:\n", len(notes))
 	for i, n := range notes {
-		fmt.Fprintf(os.Stderr, "  %d. %s\n", i+1, n)
+		fmt.Fprintf(diagnosticWriter(contexts...), "  %d. %s\n", i+1, n)
 	}
 }

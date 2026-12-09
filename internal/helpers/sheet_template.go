@@ -34,7 +34,7 @@ func newSheetTemplateCmd() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "page-token", "next-token"); v != "" {
 				toolArgs["nextCursor"] = v
 			}
-			return callMCPToolOnServer("sheet", "list_sheet_templates", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "sheet", "list_sheet_templates", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateListCmd, LeafSpec{
@@ -95,7 +95,7 @@ func newSheetTemplateCmd() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "page-token", "next-token"); v != "" {
 				toolArgs["nextCursor"] = v
 			}
-			return callMCPToolOnServer("sheet", "search_sheet_templates", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "sheet", "search_sheet_templates", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateSearchCmd, LeafSpec{
@@ -157,7 +157,7 @@ func newSheetTemplateCmd() *cobra.Command {
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("sheet", "apply_sheet_template", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "sheet", "apply_sheet_template", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateApplyCmd, LeafSpec{

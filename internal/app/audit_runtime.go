@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"runtime"
 	"sync"
@@ -81,7 +82,7 @@ func auditIdentity(configDir, profile string, actor audit.Actor, actorKnown bool
 	return actor, agentID
 }
 
-func auditFallbackActor(configDir, profile string) audit.Actor {
+var auditFallbackActor = func(configDir, profile string) audit.Actor {
 	if hasOpaqueEditionTokenStorage(edition.Get()) {
 		return audit.Actor{}
 	}
@@ -101,7 +102,14 @@ func emitAuditWithActor(ctx context.Context, sink audit.Sink, execID string, inv
 		return
 	}
 
-	actor, agentID := auditIdentity(defaultConfigDir(), profile, resolvedActor, actorKnown || retErr != nil)
+	var actor audit.Actor
+	var agentID string
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		actor = audit.Actor{UserID: ec.Auth.UserID, CorpID: ec.Auth.CorpID}
+		agentID = ec.Trace.AgentName
+	} else {
+		actor, agentID = auditIdentity(defaultConfigDir(), profile, resolvedActor, actorKnown || retErr != nil)
+	}
 
 	result := "success"
 	var errCat, errReason string
@@ -120,7 +128,11 @@ func emitAuditWithActor(ctx context.Context, sink audit.Sink, execID string, inv
 		}
 		params["_local"] = map[string]any{"reason": reason}
 	}
-	paramsSummary := logging.SanitizeArguments(params, 1024)
+	if execctx.IsServerMode(ctx) {
+		params = redactRequestArguments(ctx, params).(map[string]any)
+	}
+	paramsSummary := execctx.Redact(ctx, logging.SanitizeArguments(params, 1024))
+	errReason = execctx.Redact(ctx, errReason)
 
 	evt := &audit.Event{
 		Timestamp:     invokeStart,
@@ -154,4 +166,39 @@ func classifyAuditError(err error) (category, reason string) {
 		return string(typed.Category), typed.Reason
 	}
 	return "unknown", err.Error()
+}
+
+// Scrub before serialization/truncation so escaped or long credentials cannot
+// survive as partial secrets in an audit summary. The input is never mutated.
+func redactRequestArguments(ctx context.Context, value any) any {
+	switch v := value.(type) {
+	case string:
+		return execctx.Redact(ctx, v)
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			out[execctx.Redact(ctx, k)] = redactRequestArguments(ctx, x)
+		}
+		return out
+	case map[string]string:
+		out := make(map[string]string, len(v))
+		for k, x := range v {
+			out[execctx.Redact(ctx, k)] = execctx.Redact(ctx, x)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, x := range v {
+			out[i] = redactRequestArguments(ctx, x)
+		}
+		return out
+	case []string:
+		out := make([]string, len(v))
+		for i, x := range v {
+			out[i] = execctx.Redact(ctx, x)
+		}
+		return out
+	default:
+		return value
+	}
 }

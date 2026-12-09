@@ -29,14 +29,14 @@ func TestCrossPlatformCoverageEmployeeCIBindingReadBoundaries(t *testing.T) {
 			auth.SetRuntimeProfile(b.DWSProfile)
 			t.Cleanup(func() { auth.SetRuntimeProfile(previous) })
 			if scenario == "optional-self" {
-				id, err := employeeBindingSelfIdentity(context.Background(), b, false)
+				id, err := employeeBindingSelfIdentity(legacyTestContext(), b, false)
 				if err != nil || id != "" {
 					t.Fatalf("非受管旧配置: %q %v", id, err)
 				}
 				return
 			}
 			if scenario == "token-provider" {
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(legacyTestContext())
 				cancel()
 				if _, err := employeeSelfIdentityToken(ctx, b.DWSProfile); err == nil {
 					t.Fatal("缺失员工 Token 被接受")
@@ -65,7 +65,7 @@ func TestCrossPlatformCoverageEmployeeCIBindingReadBoundaries(t *testing.T) {
 			})
 			InitDepsForTest(t, &digitalEmployeeProtocolCaller{responses: map[string][]string{"contact/search_contact_by_key_word": {`{"result":[{"userId":"employee","openDingTalkId":"self"}]}`}}})
 			cmd := newEmployeeBindingCommand()
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			_ = cmd.Flags().Set("channel", "dsh")
 			_ = cmd.Flags().Set("stdin", "true")
 			cmd.SetIn(strings.NewReader(fmt.Sprintf(`{"agentUuid":%q,"bindingRevision":7}`, b.AgentUUID)))
@@ -109,12 +109,12 @@ func TestCrossPlatformCoverageEmployeeCILifecycleFailures(t *testing.T) {
 	})
 	t.Run("worker-activation", func(t *testing.T) {
 		cfg := employeeBoundaryConfig(t)
-		lock, err := auth.AcquireDualLock(context.Background(), filepath.Join(digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile), "activation"))
+		lock, err := auth.AcquireDualLock(legacyTestContext(), filepath.Join(digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile), "activation"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer lock.Release()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		ctx, cancel := context.WithTimeout(legacyTestContext(), 20*time.Millisecond)
 		defer cancel()
 		if err := runEmployeeWorker(ctx, cfg, 0); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("activation 未保留取消: %v", err)
@@ -125,7 +125,7 @@ func TestCrossPlatformCoverageEmployeeCILifecycleFailures(t *testing.T) {
 		if err := writeEmployeeJSON(employeeServerOperationPath(cfg.Binding.DWSProfile), employeeServerOperation{Phase: "requested"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := runEmployeeWorker(context.Background(), cfg, 0); err == nil || !strings.Contains(err.Error(), "server_binding_unknown") {
+		if err := runEmployeeWorker(legacyTestContext(), cfg, 0); err == nil || !strings.Contains(err.Error(), "server_binding_unknown") {
 			t.Fatalf("未完成服务端操作仍启动: %v", err)
 		}
 	})
@@ -137,7 +137,7 @@ func TestCrossPlatformCoverageEmployeeCILifecycleFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		testseam.Swap(t, &employeeSelfIdentityToken, func(context.Context, string) (*auth.TokenData, error) { return nil, errors.New("fixture unavailable") })
-		if err := runEmployeeWorker(context.Background(), cfg, 0); err == nil || err.Error() != "self_identity_unavailable" {
+		if err := runEmployeeWorker(legacyTestContext(), cfg, 0); err == nil || err.Error() != "self_identity_unavailable" {
 			t.Fatalf("自身身份失败未阻断: %v", err)
 		}
 	})
@@ -147,7 +147,7 @@ func TestCrossPlatformCoverageEmployeeCILifecycleFailures(t *testing.T) {
 		auth.SetRuntimeProfile(b.DWSProfile)
 		t.Cleanup(func() { auth.SetRuntimeProfile(previous) })
 		cmd := newDeapConnectCommand()
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		for k, v := range map[string]string{"agent-uuid": b.AgentUUID, "channel": "dsh", "binding-revision": "7", "runtime-instance-id": "00000000-0000-4000-8000-000000000001", "local-lease": "true"} {
 			if err := cmd.Flags().Set(k, v); err != nil {
 				t.Fatal(err)
@@ -177,7 +177,7 @@ func TestCrossPlatformCoverageEmployeeCIReceiptBoundaries(t *testing.T) {
 					}
 					return marker
 				})
-				_, err := ResolveChatDelivery(context.Background(), map[string]any{"openTaskId": "task"}, "", "key")
+				_, err := ResolveChatDelivery(legacyTestContext(), map[string]any{"openTaskId": "task"}, "", "key")
 				if deadline {
 					var typed *apperrors.Error
 					if !errors.As(err, &typed) || typed.Reason != "delivery_unknown" {
@@ -190,7 +190,7 @@ func TestCrossPlatformCoverageEmployeeCIReceiptBoundaries(t *testing.T) {
 		})
 	}
 	cmd := newDeapChannelReplyCommand()
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	if err := WriteChatDelivery(cmd, map[string]any{"openMessageId": "sent"}, "conversation", "key"); err != nil {
 		t.Fatal(err)

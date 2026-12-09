@@ -5,6 +5,7 @@ package doc
 
 import (
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -81,7 +82,7 @@ var MediaDownload = shortcut.Shortcut{
 		if err := validateDocResourceID(rt.Str("resource-id")); err != nil {
 			return err
 		}
-		return localio.ValidateOutput(rt.Str("output"))
+		return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output"))
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"resource-id"}, Description: "--resource-id 必须是附件回执返回的 UUID"},
@@ -110,7 +111,7 @@ var MediaPreview = shortcut.Shortcut{
 			return err
 		}
 		if rt.Changed("output") {
-			return localio.ValidateOutput(rt.Str("output"))
+			return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output"))
 		}
 		return nil
 	},
@@ -127,17 +128,30 @@ var MediaPreview = shortcut.Shortcut{
 		if err != nil {
 			return docMediaRecoveryError("doc_media_resolve_failed", "resolve_download", rt.Str("node"), rt.Str("resource-id"), err)
 		}
-		dir, err := docMkdirTemp("", "dws-doc-preview-*")
+		var dir string
+		if execctx.IsServerMode(rt.Command().Context()) {
+			dir, err = execctx.MkdirTemp(rt.Command().Context(), "", "dws-doc-preview-*")
+		} else {
+			dir, err = docMkdirTemp("", "dws-doc-preview-*")
+		}
 		if err != nil {
 			return err
 		}
 		result, err := downloadResolvedResource(rt, data, dir, ".")
 		if err != nil {
-			_ = docRemoveAll(dir)
+			if execctx.IsServerMode(rt.Command().Context()) {
+				_ = execctx.RemoveAll(rt.Command().Context(), dir)
+			} else {
+				_ = docRemoveAll(dir)
+			}
 			return docMediaRecoveryError("doc_media_preview_failed", "download", rt.Str("node"), rt.Str("resource-id"), err)
 		}
 		if result.SizeBytes <= 0 {
-			_ = docRemoveAll(dir)
+			if execctx.IsServerMode(rt.Command().Context()) {
+				_ = execctx.RemoveAll(rt.Command().Context(), dir)
+			} else {
+				_ = docRemoveAll(dir)
+			}
 			return docMediaRecoveryError("doc_media_empty_download", "verify", rt.Str("node"), rt.Str("resource-id"), fmt.Errorf("下载结果为空"))
 		}
 		return rt.Output(docEnvelope("doc.media_preview", map[string]any{"nodeId": rt.Str("node"), "resourceId": rt.Str("resource-id"), "previewPath": result.AbsolutePath, "sizeBytes": result.SizeBytes, "verified": true}))
@@ -184,7 +198,9 @@ var ResourceDownload = shortcut.Shortcut{
 		{Name: "node", Type: shortcut.FlagString, Desc: "文档 ID 或 URL", Required: true},
 		{Name: "output", Type: shortcut.FlagString, Default: ".", Desc: "工作目录内相对路径（文件或目录）"},
 	},
-	Validate:    func(rt *shortcut.RuntimeContext) error { return localio.ValidateOutput(rt.Str("output")) },
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output"))
+	},
 	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"output"}, Description: "--output 必须是工作目录内相对路径；默认 no-clobber"}},
 	Tips:        []string{`dws doc +resource-download --node <DOC_ID> --output ./cover.png`},
 	Execute:     executeResourceDownload,
@@ -267,7 +283,7 @@ func executeMediaDownload(rt *shortcut.RuntimeContext) error {
 	if err != nil {
 		return docMediaRecoveryError("doc_media_resolve_failed", "resolve_download", rt.Str("node"), rt.Str("resource-id"), err)
 	}
-	cwd, err := docGetwd()
+	cwd, err := docWorkingDir(rt)
 	if err != nil {
 		return err
 	}
@@ -326,7 +342,7 @@ func executeResourceDownload(rt *shortcut.RuntimeContext) error {
 	if nestedStringDeep(data, "downloadUrl", "resourceUrl", "imageUrl", "url") == "" {
 		return apperrors.NewAPI("当前文档没有可下载的封面，或 style 响应缺少资源地址")
 	}
-	cwd, err := docGetwd()
+	cwd, err := docWorkingDir(rt)
 	if err != nil {
 		return err
 	}

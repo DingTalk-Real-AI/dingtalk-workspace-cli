@@ -104,7 +104,7 @@ func newDeapConnectCommand() *cobra.Command {
 			if commandDryRun(cmd) {
 				return nil
 			}
-			if deps == nil || deps.Caller == nil {
+			if Caller(CommandContext(cmd)) == nil {
 				return apperrors.NewInternal("MCP caller is not initialized")
 			}
 			return nil
@@ -198,7 +198,7 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 	}
 
 	configDir := deapConnectConfigDir()
-	draft, err := callDeapJSON(cmd.Context(), deapAgentDetailTool, map[string]any{"agentUuid": agentUUID, "snapshot": "draft"}, false)
+	draft, err := callDeapJSON(CommandContext(cmd), deapAgentDetailTool, map[string]any{"agentUuid": agentUUID, "snapshot": "draft"}, false)
 	if err != nil {
 		return fmt.Errorf("query digital employee draft: %w", err)
 	}
@@ -210,7 +210,7 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 	if agentType != "local_agent" {
 		return apperrors.NewValidation("数字员工不是 local_agent；请先完整读取 draft，保留全部配置并将 type 修改为 local_agent 后再 connect")
 	}
-	published, err := queryPublishedDigitalEmployee(cmd.Context(), agentUUID)
+	published, err := queryPublishedDigitalEmployee(CommandContext(cmd), agentUUID)
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 	}
 	profile := auth.ProfileSelector(auth.Profile{CorpID: publishedIdentity.CorpID, UserID: publishedIdentity.UserID})
 	// 同一员工的检查、换票、binding 和 Adapter 提交必须在同一注册事务内。
-	lock, err := auth.AcquireDualLock(cmd.Context(), filepath.Join(digitalEmployeeRuntimeDir(profile), "operation"))
+	lock, err := auth.AcquireDualLock(CommandContext(cmd), filepath.Join(digitalEmployeeRuntimeDir(profile), "operation"))
 	if err != nil {
 		return err
 	}
@@ -234,18 +234,18 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("数字员工连接已运行，请先停止后重新 connect")
 		}
 	} else if previous, e := loadDigitalEmployeeBinding(configDir, profile); e == nil && employeeBindingState(previous) != "unbound" {
-		r, e := employeeDSHControl(cmd.Context(), previous, "status")
+		r, e := employeeDSHControl(CommandContext(cmd), previous, "status")
 		if e != nil || !r.Released {
 			return fmt.Errorf("已有 DSH 绑定尚未确认停止；只刷新 Profile 请使用 dingtalk-tag manage login，换绑请先 connect unbind，再 connect")
 		}
 	}
 
-	session, err := loginDigitalEmployee(cmd.Context(), configDir, agentUUID, requestedClientID, published)
+	session, err := loginDigitalEmployee(CommandContext(cmd), configDir, agentUUID, requestedClientID, published)
 	if err != nil {
 		return err
 	}
 	digitalProfile, token := session.DigitalProfile, session.DigitalToken
-	operatorID, err := resolveExactOperatorOpenDingTalkID(cmd.Context(), token.AccessToken, session.SupervisorToken.UserID)
+	operatorID, err := resolveExactOperatorOpenDingTalkID(CommandContext(cmd), token.AccessToken, session.SupervisorToken.UserID)
 	if err != nil {
 		return err
 	}
@@ -266,7 +266,7 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 	cfg.ReplyMode = devAppStringFlag(cmd, "reply-mode")
 	cfg.ReplyCardForward = commandBoolFlag(cmd, "reply-card-forward")
 	// 入站发送者 ID 随员工 Token 上下文变化，不能复用主管查询的发布详情 ID。
-	cfg.SelfOpenDingTalkID, err = resolveExactOperatorOpenDingTalkID(cmd.Context(), token.AccessToken, token.UserID)
+	cfg.SelfOpenDingTalkID, err = resolveExactOperatorOpenDingTalkID(CommandContext(cmd), token.AccessToken, token.UserID)
 	if err != nil || !validEmployeeSelfIdentity(cfg.SelfOpenDingTalkID) {
 		return fmt.Errorf("员工自身 userId 未能在员工身份下精确解析，无法安全过滤自发消息")
 	}
@@ -277,7 +277,7 @@ func runDeapConnect(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 	}
-	device, err := employeeBindingDeviceID(cmd.Context(), binding, devAppStringFlag(cmd, "device-id"))
+	device, err := employeeBindingDeviceID(CommandContext(cmd), binding, devAppStringFlag(cmd, "device-id"))
 	if err != nil {
 		return err
 	}
@@ -463,7 +463,7 @@ func runDeapChannelReply(cmd *cobra.Command, _ []string) error {
 	if err := validateEmployeeMachineRevision(cmd, input.AgentUUID, input.BindingRevision); err != nil {
 		return err
 	}
-	lookup, err := callMachineMCPJSON(cmd.Context(), "im", "list_messages_by_ids", map[string]any{"openMsgIds": []string{input.ReferenceMessageID}})
+	lookup, err := callMachineMCPJSON(CommandContext(cmd), "im", "list_messages_by_ids", map[string]any{"openMsgIds": []string{input.ReferenceMessageID}})
 	if err != nil {
 		return fmt.Errorf("resolve referenced message sender: %w", err)
 	}
@@ -478,13 +478,13 @@ func runDeapChannelReply(cmd *cobra.Command, _ []string) error {
 		"referenceOpenMessageId": input.ReferenceMessageID, "srcMsgSendOpenDingTalkId": sender,
 		"replyMsgType": "text", "content": input.Text,
 	})
-	result, err := callMachineMCPJSON(cmd.Context(), "chat", "send_personal_message", map[string]any{
+	result, err := callMachineMCPJSON(CommandContext(cmd), "chat", "send_personal_message", map[string]any{
 		"openConversationId": input.ConversationID, "msgType": "reply", "content": string(content), "uuid": input.IdempotencyKey,
 	})
 	if err != nil {
 		return fmt.Errorf("send digital employee reply: %w", err)
 	}
-	delivery, err := resolveDigitalEmployeeDelivery(cmd.Context(), result, input.ConversationID, input.IdempotencyKey)
+	delivery, err := resolveDigitalEmployeeDelivery(CommandContext(cmd), result, input.ConversationID, input.IdempotencyKey)
 	if err != nil {
 		return fmt.Errorf("resolve digital employee reply receipt: %w", err)
 	}
@@ -503,22 +503,22 @@ func runDeapChannelOperatorPrivate(cmd *cobra.Command, _ []string) error {
 	if err := validateEmployeeMachineRevision(cmd, input.AgentUUID, input.BindingRevision); err != nil {
 		return err
 	}
-	profile := strings.TrimSpace(auth.RuntimeProfile())
+	profile := employeeCommandProfile(cmd)
 	if profile == "" {
 		return apperrors.NewValidation("operator-private requires an explicit digital employee --profile")
 	}
-	binding, err := deapChannelLoadBinding(deapConnectConfigDir(), profile)
+	binding, err := employeeCommandBinding(cmd)
 	if err != nil || binding.AgentUUID != input.AgentUUID || binding.OperatorOpenDingTalkID != input.OperatorOpenDingTalkID {
 		return apperrors.NewValidation("operator-private target does not match the operator fixed by connect")
 	}
 	content, _ := json.Marshal(map[string]string{"title": "数字员工审批", "text": input.Text})
-	result, err := callMachineMCPJSON(cmd.Context(), "chat", "send_personal_message", map[string]any{
+	result, err := callMachineMCPJSON(CommandContext(cmd), "chat", "send_personal_message", map[string]any{
 		"receiverOpenDingTalkId": input.OperatorOpenDingTalkID, "msgType": "markdown", "content": string(content), "uuid": input.IdempotencyKey,
 	})
 	if err != nil {
 		return fmt.Errorf("send digital employee operator message: %w", err)
 	}
-	delivery, err := resolveDigitalEmployeeDelivery(cmd.Context(), result, findJSONScalar(result, "openConvThreadId"), input.IdempotencyKey)
+	delivery, err := resolveDigitalEmployeeDelivery(CommandContext(cmd), result, findJSONScalar(result, "openConvThreadId"), input.IdempotencyKey)
 	if err != nil {
 		return fmt.Errorf("resolve digital employee operator message receipt: %w", err)
 	}
@@ -569,7 +569,7 @@ func writeDWSMachinePlan(cmd *cobra.Command, data map[string]any) error {
 }
 
 func writeDWSMachineResult(cmd *cobra.Command, result output.CommandResult) error {
-	ctx, _ := output.WithResultStore(cmd.Context())
+	ctx, _ := output.WithResultStore(CommandContext(cmd))
 	cmd.SetContext(ctx)
 	if err := output.StoreResult(ctx, result); err != nil {
 		return err
@@ -596,10 +596,10 @@ func callMachineMCPJSON(ctx context.Context, server, tool string, args map[strin
 }
 
 func callPrivateMCPJSON(ctx context.Context, server, tool string, args map[string]any) (map[string]any, error) {
-	if deps == nil || deps.Caller == nil {
+	if Caller(ctx) == nil {
 		return nil, apperrors.NewInternal("MCP caller is not initialized")
 	}
-	result, err := deps.Caller.CallTool(ctx, server, tool, args)
+	result, err := Caller(ctx).CallTool(ctx, server, tool, args)
 	if server == "im" && tool == "query_message_send_status" && isEmployeeReceiptNotVisible(err) {
 		// 只保留可重查回执的安全分类，不携带原始诊断、正文或凭据。
 		return nil, errEmployeeReceiptNotVisible

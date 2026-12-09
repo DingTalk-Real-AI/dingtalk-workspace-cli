@@ -77,7 +77,7 @@ dws sheet info --node NODE_ID --sheet-id SHEET_ID --format json，并读取 merg
 			if v, _ := cmd.Flags().GetString("value-render-option"); v != "" {
 				toolArgs["valueRenderOption"] = v
 			}
-			return callMCPToolCellInfos(toolArgs)
+			return callMCPToolCellInfos(CommandContext(cmd), toolArgs)
 		},
 	}
 	DeclareLeafMetadata(rangeReadCmd, LeafSpec{
@@ -248,7 +248,7 @@ dws sheet info --node NODE_ID --sheet-id SHEET_ID --format json，并读取 merg
 					}
 				}
 			}
-			return callMCPTool("set_cell_range", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "set_cell_range", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"rangeAddress": mustGetFlag(cmd, "range"),
@@ -323,7 +323,7 @@ dws sheet info --node NODE_ID --sheet-id SHEET_ID --format json，并读取 merg
 			if v, _ := cmd.Flags().GetString("type"); v != "" {
 				toolArgs["type"] = v
 			}
-			return callMCPTool("clear_range", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "clear_range", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(rangeClearCmd, LeafSpec{
@@ -400,7 +400,7 @@ column 使用字母列名（如 "A"、"B"、"AA"），表示排序的目标列�
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("sort_range", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "sort_range", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(rangeSortCmd, LeafSpec{
@@ -468,7 +468,7 @@ column 使用字母列名（如 "A"、"B"、"AA"），表示排序的目标列�
 			if v, _ := cmd.Flags().GetString("fill-type"); v != "" {
 				toolArgs["fillType"] = v
 			}
-			return callMCPTool("fill_range", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "fill_range", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(rangeFillCmd, LeafSpec{
@@ -541,7 +541,7 @@ column 使用字母列名（如 "A"、"B"、"AA"），表示排序的目标列�
 			if v, _ := cmd.Flags().GetString("paste-type"); v != "" {
 				toolArgs["pasteType"] = v
 			}
-			return callMCPTool("copy_range", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "copy_range", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(rangeCopyCmd, LeafSpec{
@@ -616,7 +616,7 @@ column 使用字母列名（如 "A"、"B"、"AA"），表示排序的目标列�
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("move_range", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "move_range", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(rangeMoveCmd, LeafSpec{

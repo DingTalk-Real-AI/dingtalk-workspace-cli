@@ -108,7 +108,7 @@ func TestQoderForwarderUsesNativeAttachmentFlag(t *testing.T) {
 		name: "qoderwork", bin: bin,
 		timeout: 5 * time.Second, sessions: newConvSessions(""),
 	}
-	reply, err := f.forwardWithAttachments(context.Background(), "conv", "分析视频", []connectMediaAttachment{{LocalPath: attachmentPath, FileName: "forwarded.mov", MediaType: "video"}})
+	reply, err := f.forwardWithAttachments(legacyTestContext(), "conv", "分析视频", []connectMediaAttachment{{LocalPath: attachmentPath, FileName: "forwarded.mov", MediaType: "video"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestQoderForwarderKeepsStreamJSONProcessAlive(t *testing.T) {
 		t.Fatalf("qoder forwarder should support streaming, got %T", fwd)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 5*time.Second)
 	defer cancel()
 	got1, err := sf.forwardStream(ctx, "conv-a", "first", func(string) {})
 	if err != nil {
@@ -195,7 +195,7 @@ func TestQoderForwarderSurfacesResultErrors(t *testing.T) {
 		defer closer.close()
 	}
 
-	reply, err := fwd.forward(context.Background(), "conv", "trigger backend failure")
+	reply, err := fwd.forward(legacyTestContext(), "conv", "trigger backend failure")
 	if err != nil {
 		t.Fatalf("forward returned error: %v", err)
 	}

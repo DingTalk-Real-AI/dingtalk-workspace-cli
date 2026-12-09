@@ -79,7 +79,7 @@ func TestCrossPlatformCoverageEmployeeAdapterInvalidOptions(t *testing.T) {
 	if _, err := digitalEmployeeAdapterFor("codex"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, err := digitalEmployeeNewForwarder(ctx, digitalEmployeeAdapterConfig{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestCrossPlatformCoverageEmployeeLocalConfigurationMustMatchBinding(t *test
 		}
 	}
 	cmd := newDeapConnectCommand()
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	_ = cmd.Flags().Set("channel", "custom")
 	if _, err := prepareDigitalEmployeeLocal(cmd, digitalEmployeeBinding{}, "token"); err == nil {
 		t.Fatal("missing custom command accepted")
@@ -196,7 +196,7 @@ func (f *employeeClearForwarder) clearSession(_ context.Context, id string) erro
 }
 
 func TestCrossPlatformCoverageEmployeeTurnControls(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	f := &employeeBoundaryForwarder{answer: "answer"}
 	if err := prepareEmployeeForwarder(ctx, f); err != nil {
 		t.Fatal(err)

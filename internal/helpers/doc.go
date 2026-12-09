@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -62,7 +64,15 @@ func SetFilePutClientTimeout(d time.Duration) {
 
 // FilePutClientTimeout exposes the current direct-upload PUT budget for app
 // assembly regression tests.
-func FilePutClientTimeout() time.Duration {
+func FilePutClientTimeout(contexts ...context.Context) time.Duration {
+	if len(contexts) > 0 {
+		if ec, ok := execctx.From(contexts[0]); ok {
+			if ec.FilePutTimeout > DefaultFilePutTimeout {
+				return ec.FilePutTimeout
+			}
+			return DefaultFilePutTimeout
+		}
+	}
 	return filePutClientTimeout
 }
 
@@ -70,8 +80,8 @@ func FilePutClientTimeout() time.Duration {
 // direct file-storage PUT. Historically 10 minutes against a 5-minute PUT
 // client: the gap is headroom for the surrounding credential and commit RPCs,
 // and the headroom is preserved when --timeout raises the PUT budget.
-func filePutFlowTimeout() time.Duration {
-	return filePutClientTimeout + 5*time.Minute
+func filePutFlowTimeout(contexts ...context.Context) time.Duration {
+	return FilePutClientTimeout(contexts...) + 5*time.Minute
 }
 
 func docVersionExists(ctx context.Context, nodeID string, version int) (bool, error) {
@@ -175,7 +185,7 @@ func docVersionNumberMatches(v any, target int) bool {
 
 func runDocUpload(cmd *cobra.Command, _ []string) error {
 	if workspace := flagOrFallback(cmd, "workspace", "workspace-id"); workspace != "" {
-		deps.Out.PrintWarning("⚠️  'dws doc upload --workspace' is deprecated, use 'dws drive upload --workspace <workspaceId>' instead.")
+		Out(cmd).PrintWarning("⚠️  'dws doc upload --workspace' is deprecated, use 'dws drive upload --workspace <workspaceId>' instead.")
 	}
 
 	filePath := mustGetFlag(cmd, "file")
@@ -207,21 +217,21 @@ func runDocUpload(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		// dry-run 委托预检：与真实执行首个 get_file_upload_info 调用共用
 		// docFileUploadInfoArgs，被拒/校验失败则直接返回错误、不出预览。
 		precheckArgs := docFileUploadInfoArgs(name, fileSize, folder, workspace, "")
 		if err := markdownDryRunDelegationPrecheck(cmd, "doc", "get_file_upload_info", precheckArgs); err != nil {
 			return err
 		}
-		deps.Out.PrintKeyValue("操作", "上传文件到钉钉文档")
-		deps.Out.PrintKeyValue("文件", filePath)
-		deps.Out.PrintKeyValue("名称", name)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
+		Out(cmd).PrintKeyValue("操作", "上传文件到钉钉文档")
+		Out(cmd).PrintKeyValue("文件", filePath)
+		Out(cmd).PrintKeyValue("名称", name)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 	defer cancel()
 
 	// Step 1: get upload credentials。与 dry-run 预检共用 docFileUploadInfoArgs，
@@ -258,7 +268,7 @@ func runDocUpload(cmd *cobra.Command, _ []string) error {
 		commitArgs["convertToOnlineDoc"] = true
 	}
 
-	return callMCPTool("commit_uploaded_file", commitArgs)
+	return callMCPToolContext(CommandContext(cmd), "commit_uploaded_file", commitArgs)
 }
 
 // docSpaceUploadCommitText 执行文档空间三步上传（凭证 → PUT → 入库）并
@@ -348,7 +358,7 @@ func parseUploadInfo(text string) (resourceURL, uploadKey string, headers map[st
 }
 
 func defaultHTTPPutFile(ctx context.Context, url string, headers map[string]string, filePath string, fileSize int64) error {
-	file, err := os.Open(filePath)
+	file, err := execctx.OpenFile(ctx, filePath, os.O_RDONLY, 0)
 	if err != nil {
 		return fmt.Errorf("failed to open file: %w", err)
 	}
@@ -364,8 +374,11 @@ func defaultHTTPPutFile(ctx context.Context, url string, headers map[string]stri
 		req.Header.Set(k, v)
 	}
 
-	client := &http.Client{Timeout: filePutClientTimeout}
-	resp, err := client.Do(req)
+	client := &http.Client{Timeout: FilePutClientTimeout(ctx)}
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		client.Transport = ec.HTTPTransport
+	}
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("file upload failed: %w", err)
 	}
@@ -406,17 +419,17 @@ func runDocDownload(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("flag --output is required")
 	}
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "下载钉钉文件")
-		deps.Out.PrintKeyValue("节点", nodeID)
-		deps.Out.PrintKeyValue("输出", outputPath)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "下载钉钉文件")
+		Out(cmd).PrintKeyValue("节点", nodeID)
+		Out(cmd).PrintKeyValue("输出", outputPath)
 		return nil
 	}
 
-	ctx := context.Background()
+	ctx := CommandContext(cmd)
 
 	// Step 1: get download URL and signed headers
-	deps.Out.PrintInfo("[1/2] 获取下载链接...")
+	Out(cmd).PrintInfo("[1/2] 获取下载链接...")
 
 	text, err := callMCPToolReturnText(ctx, "download_file", map[string]any{
 		"nodeId": nodeID,
@@ -438,13 +451,13 @@ func runDocDownload(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Step 2: HTTP GET to download file
-	deps.Out.PrintInfo(fmt.Sprintf("[2/2] 下载文件到 %s ...", outputPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("[2/2] 下载文件到 %s ...", execctx.DisplayPath(ctx, "output", outputPath)))
 
 	if err := httpGetFile(ctx, resourceURL, dlHeaders, outputPath); err != nil {
 		return err
 	}
 
-	deps.Out.PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
+	Out(cmd).PrintInfo(fmt.Sprintf("下载完成: %s", execctx.DisplayPath(ctx, "output", outputPath)))
 	return nil
 }
 
@@ -515,6 +528,13 @@ func inferFilename(rawURL string) string {
 }
 
 func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]string, destPath string) error {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, destPath)
+		if err != nil {
+			return err
+		}
+		destPath = resolved
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -524,7 +544,11 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 	}
 
 	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Do(req)
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		client.Transport = ec.HTTPTransport
+	}
+	var resp *http.Response
+	resp, err = netpolicy.Do(client, req)
 	if err != nil {
 		return err
 	}
@@ -536,7 +560,12 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 		return &httpStatusError{StatusCode: resp.StatusCode, Body: string(body)}
 	}
 
-	outFile, err := docCreateDestination(destPath)
+	var outFile io.WriteCloser
+	if execctx.IsServerMode(ctx) {
+		outFile, err = execctx.OpenFile(ctx, destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	} else {
+		outFile, err = docCreateDestination(destPath)
+	}
 	if err != nil {
 		return err
 	}
@@ -555,7 +584,7 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 //  3. insert_document_block with attachment element
 //  4. list_document_blocks → prove the uploaded resource is visible in the document
 func runMediaInsert(cmd *cobra.Command, _ []string) error {
-	return insertDocMediaFile(cmd, "", "", deps.Out.PrintJSON)
+	return insertDocMediaFile(cmd, "", "", Out(cmd).PrintJSON)
 }
 
 // InsertDocMediaFile inserts one file into an explicitly selected document for
@@ -614,7 +643,7 @@ func insertDocMediaFile(cmd *cobra.Command, nodeID, filePath string, emit func(a
 		}
 	}
 
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return emit(map[string]any{
 			"contractVersion": "doc.operation.v1",
 			"dry_run":         true,
@@ -631,7 +660,7 @@ func insertDocMediaFile(cmd *cobra.Command, nodeID, filePath string, emit func(a
 		})
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 
 	// Step 1: get upload credentials (uploadUrl + resourceId)
 	fmt.Fprintln(cmd.ErrOrStderr(), fmt.Sprintf("[1/4] 获取附件上传凭证 (%s, %d bytes)...", fileName, fileSize))
@@ -1226,7 +1255,7 @@ func buildNodeTransferRunE(mcpToolName string) func(cmd *cobra.Command, args []s
 		if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 			toolArgs["workspaceId"] = v
 		}
-		return callMCPTool(mcpToolName, toolArgs)
+		return callMCPToolContext(CommandContext(cmd), mcpToolName, toolArgs)
 	}
 }
 
@@ -1379,7 +1408,7 @@ func newDocCommand() *cobra.Command {
 				toolArgs["keyword"] = v
 			}
 			if (cmd.Flags().Changed("query") || cmd.Flags().Changed("keyword")) && len(toolArgs) == 0 {
-				fmt.Fprintf(os.Stderr, "hint: --query 值为空已忽略，将返回最近访问的文档\n")
+				fmt.Fprintf(cmd.ErrOrStderr(), "hint: --query 值为空已忽略，将返回最近访问的文档\n")
 			}
 			if v, _ := cmd.Flags().GetStringSlice("extensions"); len(v) > 0 {
 				toolArgs["extensions"] = v
@@ -1424,7 +1453,7 @@ func newDocCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "page-token"); v != "" {
 				toolArgs["pageToken"] = v
 			}
-			return callMCPTool("search_documents", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_documents", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(searchCmd, LeafSpec{
@@ -1497,7 +1526,7 @@ func newDocCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "cursor", "page-token"); v != "" {
 				toolArgs["pageToken"] = v
 			}
-			return callMCPTool("list_nodes", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_nodes", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(listCmd, LeafSpec{
@@ -1549,7 +1578,7 @@ func newDocCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_document_info", map[string]any{"nodeId": nodeID})
+			return callMCPToolContext(CommandContext(cmd), "get_document_info", map[string]any{"nodeId": nodeID})
 		},
 	}
 	DeclareLeafMetadata(infoCmd, LeafSpec{
@@ -1654,7 +1683,7 @@ func newDocCommand() *cobra.Command {
 				}
 				maxDepth, _ := cmd.Flags().GetInt("max-depth")
 				outputPath, _ := cmd.Flags().GetString("output")
-				return runDocReadScope(
+				return runDocReadScope(CommandContext(cmd),
 					nodeID,
 					scope,
 					tags,
@@ -1671,11 +1700,11 @@ func newDocCommand() *cobra.Command {
 			}
 			if format == "jsonml" {
 				outputPath, _ := cmd.Flags().GetString("output")
-				return runDocReadJsonML(nodeID, outputPath, password, historyVersion, historyVersionSet, docSuggestionEnabled(cmd))
+				return runDocReadJsonML(CommandContext(cmd), nodeID, outputPath, password, historyVersion, historyVersionSet, docSuggestionEnabled(cmd))
 			}
 			toolArgs := map[string]any{"nodeId": nodeID}
 			applyDocReadAccessParams(toolArgs, password, historyVersion, historyVersionSet)
-			return callMCPTool("get_document_content", withDocSuggestion(cmd, toolArgs))
+			return callMCPToolContext(CommandContext(cmd), "get_document_content", withDocSuggestion(cmd, toolArgs))
 		},
 	}
 	DeclareLeafMetadata(readCmd, LeafSpec{
@@ -1772,8 +1801,8 @@ func newDocCommand() *cobra.Command {
 			}
 			format, _ := cmd.Flags().GetString("content-format")
 			if format != "jsonml" && md != "" && sniffJsonMLLike(md) {
-				deps.Out.PrintWarning(`输入内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
-				deps.Out.PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 markdown 解析。`)
+				Out(cmd).PrintWarning(`输入内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
+				Out(cmd).PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 markdown 解析。`)
 			}
 			if format == "jsonml" && md != "" {
 				jsonmlStr, err := prepareJsonMLBody(cmd, md)
@@ -1787,7 +1816,7 @@ func newDocCommand() *cobra.Command {
 				if v, ok := toolArgs["workspaceId"]; ok {
 					createArgs["workspaceId"] = v
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				ctx, cancel := context.WithTimeout(CommandContext(cmd), 2*time.Minute)
 				defer cancel()
 				resultText, err := callMCPToolReturnText(ctx, "create_document", createArgs)
 				if err != nil {
@@ -1797,7 +1826,7 @@ func newDocCommand() *cobra.Command {
 				if newNodeID == "" {
 					return fmt.Errorf("创建文档成功但无法提取 nodeId")
 				}
-				return callMCPTool("update_document", map[string]any{
+				return callMCPToolContext(CommandContext(cmd), "update_document", map[string]any{
 					"nodeId": newNodeID,
 					"format": "jsonml",
 					"jsonml": jsonmlStr,
@@ -1813,7 +1842,7 @@ func newDocCommand() *cobra.Command {
 			if md != "" {
 				return docWritePipeline(cmd, "create_document", toolArgs, md, "doc create")
 			}
-			return callMCPTool("create_document", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_document", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(createCmd, LeafSpec{
@@ -1913,7 +1942,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
 			if mode == "overwrite" {
 				if dryRun {
-					return previewDocOverwriteDiff(cmd.Context(), cmd, nodeID, md)
+					return previewDocOverwriteDiff(CommandContext(cmd), cmd, nodeID, md)
 				}
 				if !yes {
 					return fmt.Errorf("--mode overwrite 为破坏性写入，请加 --yes 显式确认，或加 --dry-run 预览差异 (不调远端)")
@@ -1921,8 +1950,8 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			}
 			format, _ := cmd.Flags().GetString("content-format")
 			if format != "jsonml" && md != "" && sniffJsonMLLike(md) {
-				deps.Out.PrintWarning(`输入内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
-				deps.Out.PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 markdown 解析。`)
+				Out(cmd).PrintWarning(`输入内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
+				Out(cmd).PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 markdown 解析。`)
 			}
 			if format == "jsonml" {
 				jsonmlStr, err := prepareJsonMLBody(cmd, md)
@@ -1945,13 +1974,13 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 					}
 					// This leaf's local flag shadows the global dry-run barrier.
 					if dryRun {
-						return deps.Out.PrintJSON(map[string]any{
+						return Out(cmd).PrintJSON(map[string]any{
 							"dry_run": true, "executed": false,
 							"tool": "update_document", "arguments": updateArgs,
 						})
 					}
 				}
-				return callMCPTool("update_document", updateArgs)
+				return callMCPToolContext(CommandContext(cmd), "update_document", updateArgs)
 			}
 			toolArgs := map[string]any{
 				"nodeId":   nodeID,
@@ -1966,7 +1995,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			// shadows the global ToolCaller barrier. Guard append explicitly.
 			if dryRun {
 				toolArgs["markdown"] = stripInputUnsafeChars(md)
-				return deps.Out.PrintJSON(map[string]any{
+				return Out(cmd).PrintJSON(map[string]any{
 					"dry_run": true, "executed": false,
 					"tool": "update_document", "arguments": toolArgs,
 				})
@@ -2058,7 +2087,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPTool("create_file", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_file", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(fileCreateCmd, LeafSpec{
@@ -2121,7 +2150,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPTool("create_folder", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_folder", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(folderCreateCmd, LeafSpec{
@@ -2296,7 +2325,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if v, _ := cmd.Flags().GetString("block-id"); v != "" {
 				toolArgs["blockId"] = v
 			}
-			return callMCPTool("list_document_blocks", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_document_blocks", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(blockListCmd, LeafSpec{
@@ -2400,12 +2429,12 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 				if err := docBlockSequenceContent(cmd, params); err != nil {
 					return err
 				}
-				return callMCPTool("insert_document_block", withDocSuggestion(cmd, params))
+				return callMCPToolContext(CommandContext(cmd), "insert_document_block", withDocSuggestion(cmd, params))
 			}
 			if format != "jsonml" {
 				if el, _ := cmd.Flags().GetString("element"); el != "" && sniffJsonMLLike(el) {
-					deps.Out.PrintWarning(`--element 内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
-					deps.Out.PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 element 解析。`)
+					Out(cmd).PrintWarning(`--element 内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
+					Out(cmd).PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 element 解析。`)
 				}
 			}
 			if format == "jsonml" {
@@ -2431,7 +2460,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 					idx, _ := cmd.Flags().GetInt("index")
 					toolArgs["index"] = idx
 				}
-				return callMCPTool("insert_document_block", withDocSuggestion(cmd, toolArgs))
+				return callMCPToolContext(CommandContext(cmd), "insert_document_block", withDocSuggestion(cmd, toolArgs))
 			}
 			element, err := buildBlockElement(cmd)
 			if err != nil {
@@ -2450,7 +2479,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if v, _ := cmd.Flags().GetString("ref-block"); v != "" {
 				toolArgs["referenceBlockId"] = v
 			}
-			return callMCPTool("insert_document_block", withDocSuggestion(cmd, toolArgs))
+			return callMCPToolContext(CommandContext(cmd), "insert_document_block", withDocSuggestion(cmd, toolArgs))
 		},
 	}
 	DeclareLeafMetadata(blockInsertCmd, LeafSpec{
@@ -2527,12 +2556,12 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 				if err := docBlockSequenceContent(cmd, params); err != nil {
 					return err
 				}
-				return callMCPTool("update_document_block", withDocSuggestion(cmd, params))
+				return callMCPToolContext(CommandContext(cmd), "update_document_block", withDocSuggestion(cmd, params))
 			}
 			if format != "jsonml" {
 				if el, _ := cmd.Flags().GetString("element"); el != "" && sniffJsonMLLike(el) {
-					deps.Out.PrintWarning(`--element 内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
-					deps.Out.PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 element 解析。`)
+					Out(cmd).PrintWarning(`--element 内容看起来是 JSONML 结构（首字符 '[' 后紧跟 JSON 字符串）。`)
+					Out(cmd).PrintWarning(`若要按 JSONML 解析，请加 --content-format jsonml；否则将按 element 解析。`)
 				}
 			}
 			if format == "jsonml" {
@@ -2541,7 +2570,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 				if err != nil {
 					return err
 				}
-				return callMCPTool("update_document_block", withDocSuggestion(cmd, map[string]any{
+				return callMCPToolContext(CommandContext(cmd), "update_document_block", withDocSuggestion(cmd, map[string]any{
 					"nodeId":  nodeID,
 					"blockId": blockID,
 					"jsonml":  normalized,
@@ -2552,7 +2581,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("update_document_block", withDocSuggestion(cmd, map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_document_block", withDocSuggestion(cmd, map[string]any{
 				"nodeId":  nodeID,
 				"blockId": blockID,
 				"element": element,
@@ -2619,7 +2648,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("delete_document_block", withDocSuggestion(cmd, map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_document_block", withDocSuggestion(cmd, map[string]any{
 				"nodeId":  nodeID,
 				"blockId": strings.Join(blockIDs, ","),
 			}))
@@ -2793,7 +2822,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("rename_document", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "rename_document", map[string]any{
 				"nodeId":  nodeID,
 				"newName": flagOrFallback(cmd, "name", "title"),
 			})
@@ -2854,7 +2883,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("delete_document", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_document", map[string]any{
 				"nodeId": nodeID,
 			})
 		},
@@ -3123,7 +3152,7 @@ resourceId 需通过 dws doc +media-list --node <DOC_ID> 获取（返回的 reso
 			if _, err := uuid.Parse(strings.TrimSpace(resourceID)); err != nil {
 				return fmt.Errorf("--resource-id 应为 UUID 格式（来自 +media-list 返回的 resourceId 字段），不要从 OSS/URL 链接中提取；请先执行 dws doc +media-list --node <DOC_ID> --format json 获取")
 			}
-			return callMCPToolUnescaped("download_doc_attachment", map[string]any{
+			return callMCPToolUnescapedContext(cmd.Context(), "download_doc_attachment", map[string]any{
 				"nodeId":     nodeID,
 				"resourceId": resourceID,
 			})
@@ -3337,7 +3366,7 @@ resourceId 需通过 dws doc +media-list --node <DOC_ID> 获取（返回的 reso
 			if v, _ := cmd.Flags().GetString("resolve-status"); v != "" {
 				toolArgs["resolveStatus"] = v
 			}
-			return callMCPToolOnServer("doc-comment", "list_comments", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "list_comments", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentListCmd, LeafSpec{
@@ -3418,7 +3447,7 @@ resourceId 需通过 dws doc +media-list --node <DOC_ID> 获取（返回的 reso
 			if err := appendCommentGroupMentions(cmd, toolArgs); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("doc-comment", "create_comment", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "create_comment", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentCreateCmd, LeafSpec{
@@ -3516,7 +3545,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 			if err := appendCommentGroupMentions(cmd, toolArgs); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("doc-comment", "reply_comment", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "reply_comment", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentReplyCmd, LeafSpec{
@@ -3593,7 +3622,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 			if err := appendCommentGroupMentions(cmd, toolArgs); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("doc-comment", "update_comment", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "update_comment", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentUpdateCmd, LeafSpec{
@@ -3653,7 +3682,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 				return err
 			}
 			commentKey := mustGetFlag(cmd, "comment-key")
-			return callMCPToolOnServer("doc-comment", "delete_comment", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "delete_comment", map[string]any{
 				"nodeId":     nodeID,
 				"commentKey": commentKey,
 			})
@@ -3734,7 +3763,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 			if v, _ := cmd.Flags().GetString("mention"); v != "" {
 				toolArgs["mentionedUserIds"] = parseCommentMentionIds(v)
 			}
-			return callMCPToolOnServer("doc-comment", "create_inline_comment", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "create_inline_comment", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentCreateInlineCmd, LeafSpec{
@@ -3875,7 +3904,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPTool("add_permission", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(permissionAddCmd, LeafSpec{
@@ -3993,7 +4022,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPTool("update_permission", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(permissionUpdateCmd, LeafSpec{
@@ -4077,7 +4106,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPTool("list_permission", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(permissionListCmd, LeafSpec{
@@ -4180,7 +4209,7 @@ commentKey可从 dws doc comment create 或 dws doc comment list 返回结果中
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPTool("remove_permission", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "remove_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(permissionRemoveCmd, LeafSpec{
@@ -4316,9 +4345,9 @@ CLI 内部自动完成全部流程：
 				"exportFormat": format,
 			}
 
-			if deps.Caller.DryRun() {
-				if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
-					return deps.Out.PrintJSON(map[string]any{
+			if Caller(CommandContext(cmd)).DryRun() {
+				if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
+					return Out(cmd).PrintJSON(map[string]any{
 						"dry_run":      true,
 						"executed":     false,
 						"preview_kind": "plan",
@@ -4328,17 +4357,17 @@ CLI 内部自动完成全部流程：
 						"savedPath":    outputPath,
 					})
 				}
-				deps.Out.PrintKeyValue("操作", "导出文档（提交+轮询+下载）")
-				deps.Out.PrintKeyValue("文档", node)
-				deps.Out.PrintKeyValue("输出", outputPath)
-				deps.Out.PrintKeyValue("格式", format)
+				Out(cmd).PrintKeyValue("操作", "导出文档（提交+轮询+下载）")
+				Out(cmd).PrintKeyValue("文档", node)
+				Out(cmd).PrintKeyValue("输出", outputPath)
+				Out(cmd).PrintKeyValue("格式", format)
 				return nil
 			}
 
-			ctx := context.Background()
+			ctx := CommandContext(cmd)
 
 			// ── Step 1: 提交导出任务 ──
-			printJSONSafeInfo("[1/3] 提交导出任务...")
+			printJSONSafeInfo(CommandContext(cmd), "[1/3] 提交导出任务...")
 			submitText, err := callMCPToolReturnText(ctx, "submit_export_job", submitArgs)
 			if err != nil {
 				return fmt.Errorf("提交导出任务失败: %w", err)
@@ -4350,13 +4379,13 @@ CLI 内部自动完成全部流程：
 			}
 			jobID, _ := submitResult["jobId"].(string)
 			if jobID == "" {
-				deps.Out.PrintRaw(submitText)
+				Out(cmd).PrintRaw(submitText)
 				return fmt.Errorf("提交导出任务成功但未返回 jobId")
 			}
-			printJSONSafeInfo(fmt.Sprintf("    任务已提交，jobId: %s", jobID))
+			printJSONSafeInfo(CommandContext(cmd), fmt.Sprintf("    任务已提交，jobId: %s", jobID))
 
 			// ── Step 2: 渐进式退避轮询 ──
-			printJSONSafeInfo("[2/3] 等待导出完成...")
+			printJSONSafeInfo(CommandContext(cmd), "[2/3] 等待导出完成...")
 			downloadURL, err := pollDocExportJob(ctx, jobID)
 			if err != nil {
 				return err
@@ -4375,17 +4404,17 @@ CLI 内部自动完成全部流程：
 				outputPath = filepath.Join(outputPath, filename)
 			}
 
-			printJSONSafeInfo(fmt.Sprintf("[3/3] 下载文件到 %s ...", outputPath))
+			printJSONSafeInfo(CommandContext(cmd), fmt.Sprintf("[3/3] 下载文件到 %s ...", outputPath))
 			if err := httpGetFile(ctx, downloadURL, nil, outputPath); err != nil {
 				return fmt.Errorf("文件下载失败 (jobId=%s): %w", jobID, err)
 			}
 
-			if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
+			if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
 				info, err := os.Stat(outputPath)
 				if err != nil {
 					return fmt.Errorf("读取导出产物信息失败 (jobId=%s): %w", jobID, err)
 				}
-				return deps.Out.PrintJSON(map[string]any{
+				return Out(cmd).PrintJSON(map[string]any{
 					"success":      true,
 					"nodeId":       node,
 					"exportFormat": format,
@@ -4397,7 +4426,7 @@ CLI 内部自动完成全部流程：
 				})
 			}
 
-			deps.Out.PrintInfo(fmt.Sprintf("导出完成: %s", outputPath))
+			Out(cmd).PrintInfo(fmt.Sprintf("导出完成: %s", outputPath))
 			return nil
 		},
 	}
@@ -4428,13 +4457,13 @@ CLI 内部自动完成全部流程：
 				return err
 			}
 
-			if deps.Caller.DryRun() {
-				deps.Out.PrintKeyValue("操作", "查询导出任务结果")
-				deps.Out.PrintKeyValue("任务ID", jobID)
+			if Caller(CommandContext(cmd)).DryRun() {
+				Out(cmd).PrintKeyValue("操作", "查询导出任务结果")
+				Out(cmd).PrintKeyValue("任务ID", jobID)
 				return nil
 			}
 
-			ctx := context.Background()
+			ctx := CommandContext(cmd)
 			text, err := callMCPToolReturnText(ctx, "query_export_job", map[string]any{"jobId": jobID})
 			if err != nil {
 				return err
@@ -4442,7 +4471,7 @@ CLI 内部自动完成全部流程：
 
 			var result map[string]any
 			if err := json.Unmarshal([]byte(text), &result); err != nil {
-				deps.Out.PrintRaw(text)
+				Out(cmd).PrintRaw(text)
 				return nil
 			}
 
@@ -4452,13 +4481,13 @@ CLI 内部自动完成全部流程：
 
 			switch normalizedStatus {
 			case "SUCCESS":
-				deps.Out.PrintJSON(result)
+				Out(cmd).PrintJSON(result)
 				return nil
 			case "PROCESSING":
-				deps.Out.PrintJSON(result)
+				Out(cmd).PrintJSON(result)
 				return nil
 			default:
-				deps.Out.PrintJSON(result)
+				Out(cmd).PrintJSON(result)
 				if message != "" {
 					return fmt.Errorf("导出任务失败 (status=%s): %s", status, message)
 				}
@@ -4636,7 +4665,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("doc", "save_doc_version", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "save_doc_version", map[string]any{
 				"nodeId": nodeID,
 			})
 		},
@@ -4688,7 +4717,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 			if v := flagOrFallback(cmd, "cursor", "page-token", "next-token"); v != "" {
 				toolArgs["nextCursor"] = v
 			}
-			return callMCPToolOnServer("doc", "list_doc_versions", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "list_doc_versions", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(versionListCmd, LeafSpec{
@@ -4742,7 +4771,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 			}
 			version, _ := cmd.Flags().GetInt("version")
 			if !commandDryRun(cmd) {
-				exists, err := docVersionExists(cmd.Context(), nodeID, version)
+				exists, err := docVersionExists(CommandContext(cmd), nodeID, version)
 				if err != nil {
 					return err
 				}
@@ -4758,7 +4787,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 					)
 				}
 			}
-			return callMCPToolOnServer("doc", "revert_doc_version", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "revert_doc_version", map[string]any{
 				"nodeId":  nodeID,
 				"version": version,
 			})
@@ -4832,7 +4861,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 			if v := flagOrFallback(cmd, "cursor", "page-token", "next-token"); v != "" {
 				toolArgs["nextCursor"] = v
 			}
-			return callMCPToolOnServer("doc", "list_doc_templates", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "list_doc_templates", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateListCmd, LeafSpec{
@@ -4896,7 +4925,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 			if v := flagOrFallback(cmd, "cursor", "page-token", "next-token"); v != "" {
 				toolArgs["nextCursor"] = v
 			}
-			return callMCPToolOnServer("doc", "search_doc_templates", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "search_doc_templates", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateSearchCmd, LeafSpec{
@@ -4961,7 +4990,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("doc", "apply_doc_template", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "apply_doc_template", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(templateApplyCmd, LeafSpec{
@@ -5083,11 +5112,11 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 // printDocDeprecationWarning emits a deprecation warning when shared deps are
 // initialized. Schema declaration-only roots skip InitDeps; homology and other
 // Execute probes must remain nil-safe on that path.
-func printDocDeprecationWarning(msg string) {
-	if deps == nil || deps.Out == nil {
+func printDocDeprecationWarning(ctx context.Context, msg string) {
+	if deps == nil || OutContext(ctx) == nil {
 		return
 	}
-	deps.Out.PrintWarning(msg)
+	OutContext(ctx).PrintWarning(msg)
 }
 
 // wrapDocDeprecated wraps a doc command's RunE to print a deprecation warning
@@ -5097,7 +5126,7 @@ func wrapDocDeprecated(cmd *cobra.Command, driveSubCmd string) {
 	originalRunE := cmd.RunE
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if strings.HasPrefix(c.CommandPath(), "dws doc ") {
-			printDocDeprecationWarning(fmt.Sprintf(
+			printDocDeprecationWarning(CommandContext(c), fmt.Sprintf(
 				"⚠️  'dws doc %s' is deprecated, use 'dws drive %s' instead.",
 				c.CommandPath()[8:], // strip "dws doc " prefix
 				driveSubCmd,
@@ -5113,7 +5142,7 @@ func wrapDocDeprecatedToWiki(cmd *cobra.Command, wikiSubCmd string) {
 	originalRunE := cmd.RunE
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if strings.HasPrefix(c.CommandPath(), "dws doc ") {
-			printDocDeprecationWarning(fmt.Sprintf(
+			printDocDeprecationWarning(CommandContext(c), fmt.Sprintf(
 				"⚠️  'dws doc %s' is deprecated, use 'dws %s' instead.",
 				c.CommandPath()[8:],
 				wikiSubCmd,
@@ -5129,7 +5158,7 @@ func wrapDocDeprecatedToTarget(cmd *cobra.Command, targetCmd string) {
 	originalRunE := cmd.RunE
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if strings.HasPrefix(c.CommandPath(), "dws doc ") {
-			printDocDeprecationWarning(fmt.Sprintf(
+			printDocDeprecationWarning(CommandContext(c), fmt.Sprintf(
 				"⚠️  'dws doc %s' is deprecated, use 'dws %s' instead.",
 				c.CommandPath()[8:],
 				targetCmd,
@@ -5166,8 +5195,8 @@ func applyDocReadAccessParams(args map[string]any, password string, historyVersi
 
 // resolveContentFromFlags 从 --content-file / --content-path / --content / --markdown 获取文档内容。
 // 优先级：--content-file/--content-path > --content > --markdown（已弃用别名，向后兼容）。
-func runDocReadJsonML(nodeID, outputPath, password string, historyVersion int, historyVersionSet bool, suggestion bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+func runDocReadJsonML(ctx context.Context, nodeID, outputPath, password string, historyVersion int, historyVersionSet bool, suggestion bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
 	toolArgs := map[string]any{
@@ -5217,21 +5246,21 @@ func runDocReadJsonML(nodeID, outputPath, password string, historyVersion int, h
 	output := string(outputBytes)
 
 	if outputPath != "" {
-		if err := os.WriteFile(outputPath, []byte(output), 0644); err != nil {
+		if err := execctx.WriteFile(ctx, outputPath, []byte(output), 0644); err != nil {
 			return fmt.Errorf("failed to write output file %s: %w", outputPath, err)
 		}
-		deps.Out.PrintInfo(fmt.Sprintf("[INFO] JSONML 已写入 %s", outputPath))
+		OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] JSONML 已写入 %s", outputPath))
 		return nil
 	}
 
-	deps.Out.PrintRaw(output)
+	OutContext(ctx).PrintRaw(output)
 	return nil
 }
 
 // runDocReadScope calls get_document_content with JSONML filtering parameters
 // and preserves the returned read-only fragment container.
-func runDocReadScope(nodeID, scope, tags string, maxDepth int, maxDepthSet bool, startBlockID, endBlockID, outputPath, password string, historyVersion int, historyVersionSet bool, suggestion bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+func runDocReadScope(ctx context.Context, nodeID, scope, tags string, maxDepth int, maxDepthSet bool, startBlockID, endBlockID, outputPath, password string, historyVersion int, historyVersionSet bool, suggestion bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
 	args := map[string]any{"nodeId": nodeID, "format": "jsonml"}
@@ -5266,13 +5295,13 @@ func runDocReadScope(nodeID, scope, tags string, maxDepth int, maxDepthSet bool,
 	}
 	fragmentJSON, _ := mcpResp["jsonml"].(string)
 	if fragmentJSON == "" {
-		if deps.Caller.Format() == "json" {
-			return deps.Out.PrintJSON(map[string]any{
+		if Caller(ctx).Format() == "json" {
+			return OutContext(ctx).PrintJSON(map[string]any{
 				"matched": false,
 				"jsonml":  nil,
 			})
 		}
-		deps.Out.PrintInfo("[INFO] 未匹配到节点")
+		OutContext(ctx).PrintInfo("[INFO] 未匹配到节点")
 		return nil
 	}
 	if !json.Valid([]byte(fragmentJSON)) {
@@ -5285,20 +5314,20 @@ func runDocReadScope(nodeID, scope, tags string, maxDepth int, maxDepthSet bool,
 	}
 
 	if outputPath != "" {
-		if err := os.WriteFile(outputPath, []byte(output), 0o644); err != nil {
+		if err := execctx.WriteFile(ctx, outputPath, []byte(output), 0o644); err != nil {
 			return fmt.Errorf("failed to write output file %s: %w", outputPath, err)
 		}
-		if deps.Caller.Format() == "json" {
-			return deps.Out.PrintJSON(map[string]any{
+		if Caller(ctx).Format() == "json" {
+			return OutContext(ctx).PrintJSON(map[string]any{
 				"success": true,
 				"output":  outputPath,
 			})
 		}
-		deps.Out.PrintInfo(fmt.Sprintf("[INFO] JSONML fragment 已写入 %s", outputPath))
+		OutContext(ctx).PrintInfo(fmt.Sprintf("[INFO] JSONML fragment 已写入 %s", outputPath))
 		return nil
 	}
 
-	deps.Out.PrintRaw(output)
+	OutContext(ctx).PrintRaw(output)
 	return nil
 }
 
@@ -5312,7 +5341,7 @@ func runDocReadScope(nodeID, scope, tags string, maxDepth int, maxDepthSet bool,
 func resolveContentFromFlags(cmd *cobra.Command) (string, error) {
 	filePath := flagOrFallback(cmd, "content-file", "content-path")
 	if filePath != "" {
-		b, err := os.ReadFile(filePath)
+		b, err := execctx.ReadFile(CommandContext(cmd), filePath)
 		if err != nil {
 			return "", fmt.Errorf("--content-file: 读取文件 %q 失败: %w", filePath, err)
 		}
@@ -5338,18 +5367,18 @@ func resolveContentFromFlags(cmd *cobra.Command) (string, error) {
 				}
 				return string(data), nil
 			}
-			return unescapeLiteralContent(md), nil
+			return unescapeLiteralContent(CommandContext(cmd), md), nil
 		}
 	}
 
-	return unescapeLiteralContent(raw), nil
+	return unescapeLiteralContent(CommandContext(cmd), raw), nil
 }
 
 // unescapeLiteralContent 将命令行字面量中的转义序列转换为对应字符。
 // 使用 strconv.Unquote 处理所有标准转义: \n \t \r \\ \uXXXX 等。
 // 仅用于 --content / --markdown 字面量输入场景；文件和 stdin 输入已含真实换行，无需处理。
 // 当发生转义时会打印 warning 提示用户。
-func unescapeLiteralContent(s string) string {
+func unescapeLiteralContent(ctx context.Context, s string) string {
 	if s == "" || !strings.Contains(s, "\\") {
 		return s
 	}
@@ -5361,7 +5390,7 @@ func unescapeLiteralContent(s string) string {
 		return s
 	}
 	if unquoted != s {
-		deps.Out.PrintInfo("[WARN] 检测到转义序列 (\\n, \\t 等)，已自动转换为对应字符。如需保留字面反斜杠，请使用 \\\\ 或改用 --content-file")
+		OutContext(ctx).PrintInfo("[WARN] 检测到转义序列 (\\n, \\t 等)，已自动转换为对应字符。如需保留字面反斜杠，请使用 \\\\ 或改用 --content-file")
 	}
 	return unquoted
 }
@@ -5394,7 +5423,7 @@ func pollDocExportJob(ctx context.Context, jobID string) (downloadURL string, er
 
 	for attempt := 1; attempt <= maxPolls; attempt++ {
 		interval := pollInterval(attempt)
-		printJSONSafeInfo(fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, maxPolls, interval))
+		printJSONSafeInfo(ctx, fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, maxPolls, interval))
 
 		select {
 		case <-ctx.Done():

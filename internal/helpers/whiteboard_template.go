@@ -344,7 +344,7 @@ func whiteboardTemplateResultCall(cmd *cobra.Command, tool string, args map[stri
 		return callWhiteboardTemplateListResult(cmd, tool, args)
 	}
 	callArgs := cloneWhiteboardTemplateArgs(args)
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		callArgs["dryRun"] = true
 		response, err := callWhiteboardTemplatePreview(cmd, tool, callArgs)
 		if err != nil {
@@ -677,12 +677,12 @@ func callWhiteboardTemplatePreview(cmd *cobra.Command, tool string, args map[str
 	if err := whiteboardcore.ValidateTemplatePreviewCall(whiteboardServerID, tool, args); err != nil {
 		return nil, err
 	}
-	caller, ok := deps.Caller.(edition.WhiteboardTemplatePreviewCaller)
+	caller, ok := Caller(CommandContext(cmd)).(edition.WhiteboardTemplatePreviewCaller)
 	if !ok {
 		return nil, fmt.Errorf("当前运行时不支持白板模板服务端预检；请升级 CLI，不会执行实际写入")
 	}
-	result, err := caller.CallWhiteboardTemplatePreview(cmd.Context(), tool, args)
-	text, err := parseMCPToolTextResult(whiteboardServerID, tool, result, err)
+	result, err := caller.CallWhiteboardTemplatePreview(CommandContext(cmd), tool, args)
+	text, err := parseMCPToolTextResult(whiteboardServerID, tool, result, err, commandDiagnosticContext(cmd))
 	if err != nil {
 		return nil, err
 	}

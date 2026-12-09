@@ -31,7 +31,7 @@ func newToolbarListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "list_chat_toolbar_shortcuts", map[string]any{
+			return callMCPToolOnServerContext(cmd.Context(), "im", "list_chat_toolbar_shortcuts", map[string]any{
 				"openConversationId": cid,
 			})
 		},

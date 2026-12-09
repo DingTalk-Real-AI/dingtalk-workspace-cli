@@ -149,7 +149,7 @@ func (f *employeeFeedback) run(item *employeeFeedbackItem) {
 		if err != nil {
 			// 仅输出结构化白名单诊断；原始 stderr、业务正文及凭据不进入日志。
 			data, _ := json.Marshal(map[string]any{"code": "message_feedback_failed", "diagnostic": record.LastError, "task": filepath.Base(f.path(item.e))})
-			fmt.Fprintln(os.Stderr, string(data))
+			fmt.Fprintln(diagnosticWriter(f.ctx), string(data))
 		}
 		if terminal || stopping {
 			return

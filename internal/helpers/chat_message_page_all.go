@@ -81,8 +81,8 @@ func runChatMessageListPageAll(cmd *cobra.Command, opts pagedCommandOptions) err
 // source is complete or a reviewed safety bound stops it. Mirrors the shortcut
 // layer readAllDirectMessages semantics; the single-page path stays in RunE.
 func readAllConversationMessages(cmd *cobra.Command, opts pagedCommandOptions, serverID, toolName string, params map[string]any, direction string) error {
-	if deps.Caller.DryRun() {
-		return deps.Out.PrintJSON(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return Out(cmd).PrintJSON(map[string]any{
 			"dry_run": true,
 			"request": map[string]any{"server": serverID, "name": toolName, "args": params},
 			"paging": map[string]any{
@@ -119,7 +119,7 @@ func readAllConversationMessages(cmd *cobra.Command, opts pagedCommandOptions, s
 				params["limit"] = remaining
 			}
 		}
-		raw, err := CallMCPToolDataOnServer(cmd.Context(), serverID, toolName, params)
+		raw, err := CallMCPToolDataOnServer(CommandContext(cmd), serverID, toolName, params)
 		if err != nil {
 			if pagesFetched == 0 {
 				return err
@@ -206,7 +206,7 @@ func readAllConversationMessages(cmd *cobra.Command, opts pagedCommandOptions, s
 			break
 		}
 		if opts.delayMS > 0 {
-			if err := sleepPagedCommandDelay(cmd.Context(), time.Duration(opts.delayMS)*time.Millisecond); err != nil {
+			if err := sleepPagedCommandDelay(CommandContext(cmd), time.Duration(opts.delayMS)*time.Millisecond); err != nil {
 				failures = append(failures, map[string]any{
 					"page": pagesFetched + 1, "stage": "delay", "error": err.Error(),
 				})

@@ -200,7 +200,9 @@ type LeafSpec struct {
 // 闭包（callMCPTool/OnServer/Call）。所有 LeafSpec 命令（含 devapp 全部叶子）
 // 由此统一流经 command 单一 spec 路径。
 func NewLeafCommand(spec LeafSpec) *cobra.Command {
-	return corecmd.New(FromLeafSpec(spec))
+	cmd := corecmd.New(FromLeafSpec(spec))
+	bindCommandInvocation(cmd)
+	return cmd
 }
 
 // DeclareLeafMetadata 是命令框架的「声明元数据模式」：把 LeafSpec 的声明面
@@ -282,6 +284,7 @@ func DeclareLeafMetadata(cmd *cobra.Command, spec LeafSpec) *cobra.Command {
 	}
 	storeContractRuntime(cmd, rt)
 	installContractRunEPipeline(cmd, rt)
+	bindCommandInvocation(cmd)
 	return cmd
 }
 
@@ -301,7 +304,7 @@ func installContractRunEPipeline(cmd *cobra.Command, rt *contractRuntime) {
 		}
 		// OR across flagsets (root persistent --dry-run must not be shadowed by
 		// a leaf-local --dry-run defaulting to false).
-		if corecmd.BoolFlag(c, "dry-run") || (deps != nil && deps.Caller != nil && deps.Caller.DryRun()) {
+		if corecmd.BoolFlag(c, "dry-run") || (Caller(CommandContext(c)) != nil && Caller(CommandContext(c)).DryRun()) {
 			return inner(c, args)
 		}
 		if rt.validate != nil {
@@ -314,16 +317,17 @@ func installContractRunEPipeline(cmd *cobra.Command, rt *contractRuntime) {
 		// No Validate: defer confirm to first deps.Caller.CallTool so RunE-local
 		// mustFlag checks can fail first. Without a caller, fall back to
 		// confirm-then-run (commands on this path should add Validate).
-		if deps == nil || deps.Caller == nil {
+		if Caller(CommandContext(c)) == nil {
 			if err := corecmd.ConfirmSafety(c, rt.safety); err != nil {
 				return err
 			}
 			return inner(c, args)
 		}
-		prev := deps.Caller
+		prev := Caller(CommandContext(c))
 		gate := &contractConfirmCaller{inner: prev, cmd: c, safety: rt.safety}
-		deps.Caller = wrapContractConfirmCaller(gate, prev)
-		defer func() { deps.Caller = prev }()
+		previousContext := CommandContext(c)
+		c.SetContext(WithCaller(previousContext, wrapContractConfirmCaller(gate, prev)))
+		defer c.SetContext(previousContext)
 		if err := inner(c, args); err != nil {
 			return err
 		}
@@ -437,9 +441,9 @@ func FromLeafSpec(spec LeafSpec) corecmd.Spec {
 					return spec.Call(c.Command(), spec.Tool, toolArgs)
 				}
 				if spec.Server != "" {
-					return callMCPToolOnServer(spec.Server, spec.Tool, toolArgs)
+					return CallMCPToolOnServerContext(CommandContext(c.Command()), spec.Server, spec.Tool, toolArgs)
 				}
-				return callMCPTool(spec.Tool, toolArgs)
+				return callMCPToolContext(CommandContext(c.Command()), spec.Tool, toolArgs)
 			}
 		}
 	}

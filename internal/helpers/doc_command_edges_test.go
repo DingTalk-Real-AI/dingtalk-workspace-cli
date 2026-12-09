@@ -30,10 +30,10 @@ func runDocCoverageCommand(t *testing.T, caller edition.ToolCaller, args ...stri
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	return corecmd.ExecuteContextForTest(root, context.Background())
+	return corecmd.ExecuteContextForTest(root, legacyTestContext())
 }
 
 func TestCrossPlatformCoverageDocTransferAndDiffEdges(t *testing.T) {
@@ -54,12 +54,12 @@ func TestCrossPlatformCoverageDocTransferAndDiffEdges(t *testing.T) {
 	previewCmd := root
 	var out bytes.Buffer
 	previewCmd.SetOut(&out)
-	if err := previewDocOverwriteDiff(context.Background(), previewCmd, "node", "after"); err != nil {
+	if err := previewDocOverwriteDiff(legacyTestContext(), previewCmd, "node", "after"); err != nil {
 		t.Fatal(err)
 	}
 	caller.steps = []scriptedToolStep{{err: errors.New("read")}}
 	caller.index = 0
-	if err := previewDocOverwriteDiff(context.Background(), previewCmd, "node", "after"); err == nil {
+	if err := previewDocOverwriteDiff(legacyTestContext(), previewCmd, "node", "after"); err == nil {
 		t.Fatal("preview read failure returned nil")
 	}
 	if got := extractMarkdownField(`{"markdown":"body"}`); got != "body" {
@@ -276,7 +276,7 @@ func TestCrossPlatformCoverageDefaultDocHTTPTransportEdges(t *testing.T) {
 	if err := os.WriteFile(file, []byte("body"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := defaultHTTPPutFile(cancelled, "http://127.0.0.1:1", nil, file, 4); err == nil {
 		t.Fatal("cancelled upload returned nil")
@@ -292,12 +292,12 @@ func TestCrossPlatformCoverageDefaultDocHTTPTransportEdges(t *testing.T) {
 		_, _ = io.WriteString(w, "body")
 	}))
 	t.Cleanup(server.Close)
-	if err := defaultHTTPGetFile(context.Background(), server.URL, nil, filepath.Join(t.TempDir(), "out")); err == nil {
+	if err := defaultHTTPGetFile(legacyTestContext(), server.URL, nil, filepath.Join(t.TempDir(), "out")); err == nil {
 		t.Fatal("destination creation failure returned nil")
 	}
 	docCreateDestination = os.Create
 	docCopyContent = func(io.Writer, io.Reader) (int64, error) { return 0, errors.New("copy") }
-	if err := defaultHTTPGetFile(context.Background(), server.URL, nil, filepath.Join(t.TempDir(), "out")); err == nil {
+	if err := defaultHTTPGetFile(legacyTestContext(), server.URL, nil, filepath.Join(t.TempDir(), "out")); err == nil {
 		t.Fatal("copy failure returned nil")
 	}
 }
@@ -305,7 +305,7 @@ func TestCrossPlatformCoverageDefaultDocHTTPTransportEdges(t *testing.T) {
 func TestCrossPlatformCoverageDocMediaReadbackDefensiveEdges(t *testing.T) {
 	testseam.Swap(t, &helperSleep, func(time.Duration) {})
 	testseam.Swap(t, &docMediaVerifyWait, func(context.Context, time.Duration) error { return nil })
-	ctx := context.Background()
+	ctx := legacyTestContext()
 
 	for _, tc := range []struct {
 		name  string
@@ -461,7 +461,7 @@ func TestCrossPlatformCoverageDocMediaReadbackStopsOnCancellation(t *testing.T) 
 	if err := waitForDocVerification(nil, time.Nanosecond); err != nil {
 		t.Fatalf("completed verification wait = %v", err)
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := waitForDocVerification(cancelled, time.Hour); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled verification wait = %v, want context.Canceled", err)

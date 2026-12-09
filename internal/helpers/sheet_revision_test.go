@@ -70,7 +70,7 @@ func executeSheetRevisionCommand(t *testing.T, caller *sheetRevisionTestCaller, 
 	deps.Out.errW = io.Discard
 	command = prepareUnifiedTestCommand(command)
 	command.SetOut(&stdout)
-	command.SetErr(io.Discard)
+	command.SetErr(GetFormatter().errW)
 	command.SilenceErrors = true
 	command.SilenceUsage = true
 	command.SetArgs(args)

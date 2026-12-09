@@ -24,7 +24,7 @@ type mailUserBatchItem struct {
 }
 
 func callMailUserBatchLookupResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{"tool": tool, "arguments": args, "executed": false}, output.WithDryRun()), nil
 	}
 	// Read the original flags: the framework's RPC binding drops empty entries.
@@ -68,7 +68,7 @@ func callMailUserBatchLookupResult(cmd *cobra.Command, tool string, args map[str
 			if item.failure != nil {
 				continue
 			}
-			if contextErr := cmd.Context().Err(); contextErr != nil {
+			if contextErr := CommandContext(cmd).Err(); contextErr != nil {
 				return mailUserBatchResult(items, contextErr)
 			}
 			single, singleErr := fetchMailUserLookupData(cmd, "get_user_by_org_email", map[string]any{"orgEmail": item.email})

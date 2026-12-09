@@ -20,7 +20,7 @@ import (
 
 func employeeLedgerFixture(t *testing.T) (*employeeRuntime, employeeEvent) {
 	t.Helper()
-	r := &employeeRuntime{dir: t.TempDir(), ctx: context.Background(), fwd: &employeeBoundaryForwarder{}, queues: map[string]chan employeeEvent{}, fatal: make(chan error, 1)}
+	r := &employeeRuntime{dir: t.TempDir(), ctx: legacyTestContext(), fwd: &employeeBoundaryForwarder{}, queues: map[string]chan employeeEvent{}, fatal: make(chan error, 1)}
 	r.cfg.Options.AllowedUsers = []string{"sender"}
 	e := employeeEvent{Type: "user_im_message_receive_o2o_all", EventID: "event", MessageID: "message", ConversationID: "conversation", SenderID: "sender", Content: "private input"}
 	return r, e
@@ -30,7 +30,7 @@ func TestCrossPlatformCoverageEmployeeQueueCapacityAndPersistence(t *testing.T) 
 	for _, scenario := range []string{"rejected", "audit", "ledger", "conversation-capacity", "queue-capacity", "fatal", "cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
 			r, e := employeeLedgerFixture(t)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer func() { cancel(); r.wg.Wait() }()
 			r.ctx = ctx
 			switch scenario {
@@ -95,7 +95,7 @@ func TestCrossPlatformCoverageEmployeeTaskFailureStates(t *testing.T) {
 			}
 			switch scenario {
 			case "cancelled":
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(legacyTestContext())
 				cancel()
 				r.ctx = ctx
 			case "corrupt":
@@ -157,7 +157,7 @@ func TestCrossPlatformCoverageEmployeeCapacityRejectionAllowsRedelivery(t *testi
 	// already handled and the user's message would be permanently lost.
 	t.Run("queue-capacity", func(t *testing.T) {
 		r, e := employeeLedgerFixture(t)
-		r.ctx = context.Background()
+		r.ctx = legacyTestContext()
 		// Occupy the only queue slot with an unrelated event so the target
 		// event is rejected purely on single-queue capacity.
 		q := make(chan employeeEvent, 1)
@@ -183,7 +183,7 @@ func TestCrossPlatformCoverageEmployeeCapacityRejectionAllowsRedelivery(t *testi
 	})
 	t.Run("conversation-capacity", func(t *testing.T) {
 		r, e := employeeLedgerFixture(t)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		r.ctx = ctx
 		defer func() { cancel(); r.wg.Wait() }()
 		for i := 0; i < 128; i++ {
@@ -209,7 +209,7 @@ func TestCrossPlatformCoverageEmployeeCapacityRejectionAllowsRedelivery(t *testi
 
 func TestCrossPlatformCoverageEmployeeMachinePayloadAndAuditEncoding(t *testing.T) {
 	for _, payload := range []any{make(chan int), strings.Repeat("x", digitalEmployeeStdinLimit+1)} {
-		if _, err := employeeMachineCall(context.Background(), "corp:employee", payload); err == nil || err.Error() != "invalid_payload" {
+		if _, err := employeeMachineCall(legacyTestContext(), "corp:employee", payload); err == nil || err.Error() != "invalid_payload" {
 			t.Fatalf("payload error=%v", err)
 		}
 	}

@@ -25,6 +25,8 @@ import (
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 )
 
@@ -52,7 +54,11 @@ func batchAuditJoinParseError(format string, args ...any) error {
 // 小数、非正数、超 int64、缺失/双填/混用身份字段、同批身份路径不统一、重复
 // applyRecordId 一律报错并引用原始下标 items[i]。预检不发起任何网络调用。
 func ParseBatchAuditJoinItems(itemsFlag string) ([]map[string]any, error) {
-	raw, err := readBatchAuditJoinItemsInput(itemsFlag)
+	return ParseBatchAuditJoinItemsContext(context.Background(), itemsFlag)
+}
+
+func ParseBatchAuditJoinItemsContext(ctx context.Context, itemsFlag string) ([]map[string]any, error) {
+	raw, err := readBatchAuditJoinItemsInputContext(ctx, itemsFlag)
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +228,17 @@ func batchAuditJoinString(row map[string]any, index int, field string) (string, 
 // @相对文件在读取前做工作目录边界校验（词法 + 符号链接真路径），拒绝绝对
 // 路径与逃逸路径。
 func readBatchAuditJoinItemsInput(itemsFlag string) (string, error) {
+	return readBatchAuditJoinItemsInputContext(context.Background(), itemsFlag)
+}
+
+func readBatchAuditJoinItemsInputContext(ctx context.Context, itemsFlag string) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		raw, err := localio.ReadTextInputContext(ctx, itemsFlag, nil, 8<<20)
+		if err != nil {
+			return "", batchAuditJoinParseError("--items 文件读取失败: %v", err)
+		}
+		return raw, nil
+	}
 	raw := strings.TrimSpace(itemsFlag)
 	if raw == "" {
 		return "", batchAuditJoinParseError("--items 不能为空\n  hint: 传内联 JSON array，或 --items @items.json 相对文件")

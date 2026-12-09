@@ -19,16 +19,18 @@ import (
 	chathelpers "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers/chat"
 )
 
-func newChatToolbarCommand() *cobra.Command {
+func init() {
 	chathelpers.SetDeps(chathelpers.Deps{
-		GroupRunE:           GroupRunE,
-		CallMCPToolOnServer: CallMCPToolOnServer,
+		GroupRunE:                  GroupRunE,
+		CallMCPToolOnServer:        CallMCPToolOnServer,
+		CallMCPToolOnServerContext: CallMCPToolOnServerContext,
 		DeclareLeafMetadata: func(cmd *cobra.Command, spec chathelpers.LeafSpec) *cobra.Command {
 			return DeclareLeafMetadata(cmd, LeafSpec{
 				Safety:   spec.Safety,
+				Validate: spec.Validate,
 				Contract: spec.Contract,
 			})
 		},
 	})
-	return chathelpers.NewChatToolbarCommand()
 }
+func newChatToolbarCommand() *cobra.Command { return chathelpers.NewChatToolbarCommand() }

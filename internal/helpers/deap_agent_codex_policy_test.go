@@ -29,7 +29,7 @@ func TestCrossPlatformCoverageEmployeeCodexToolPolicy(t *testing.T) {
 			Binding: digitalEmployeeBinding{Channel: "codex", DWSProfile: "corp:employee"},
 			Options: connectAgentOptions{Memory: true, WorkDir: filepath.Clean(t.TempDir()), Yolo: yolo},
 		}
-		fwd, err := digitalEmployeeNewForwarder(context.Background(), cfg)
+		fwd, err := digitalEmployeeNewForwarder(legacyTestContext(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,12 +78,12 @@ func TestCrossPlatformCoverageEmployeeCodexToolPolicy(t *testing.T) {
 		cf.resetSession("conversation")
 		for turn := 0; turn < 2; turn++ {
 			if turn == 1 {
-				fwd, err = digitalEmployeeNewForwarder(context.Background(), cfg)
+				fwd, err = digitalEmployeeNewForwarder(legacyTestContext(), cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, err := fwd.forward(context.Background(), "conversation", "请使用本地技能"); err != nil {
+			if _, err := fwd.forward(legacyTestContext(), "conversation", "请使用本地技能"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -162,7 +162,7 @@ func TestCrossPlatformCoverageEmployeeCodexResumePreservesContext(t *testing.T) 
 			codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"replacement-thread","turn":{"status":"completed","items":[{"type":"agentMessage","text":"done"}]}}`)},
 		), nil
 	})
-	if _, err := f.forward(context.Background(), "conversation", "继续之前的任务"); !errors.Is(err, errCodexEmployeeResumeFailed) {
+	if _, err := f.forward(legacyTestContext(), "conversation", "继续之前的任务"); !errors.Is(err, errCodexEmployeeResumeFailed) {
 		t.Fatal("恢复失败后静默新建了会话，或缺少可识别的恢复失败结果", err)
 	}
 	if f.sessions.threadID("conversation") != "locked-thread" {

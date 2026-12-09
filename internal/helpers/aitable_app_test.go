@@ -73,7 +73,7 @@ func runAitableAppCommandWithCaller(t *testing.T, caller *aitableAppCaller, args
 	cmd.PersistentFlags().Bool("dry-run", false, "preview only")
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SetArgs(args)
 	cmd.SetIn(strings.NewReader(""))

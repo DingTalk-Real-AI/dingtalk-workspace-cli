@@ -99,7 +99,7 @@ func TestLoadWikiKnowledgeBaseRetrieves(t *testing.T) {
 		},
 	}
 	src := knowledgeSource{kind: knowledgeSourceWiki, ref: "SPACE123"}
-	kb := loadWikiKnowledgeBase(context.Background(), fetcher, src, t.TempDir(), io.Discard)
+	kb := loadWikiKnowledgeBase(legacyTestContext(), fetcher, src, t.TempDir(), io.Discard)
 	if kb == nil || len(kb.chunks) == 0 {
 		t.Fatalf("expected a non-empty knowledge base, got %+v", kb)
 	}
@@ -117,7 +117,7 @@ func TestLoadWikiKnowledgeBaseSingleDoc(t *testing.T) {
 		},
 	}
 	src := knowledgeSource{kind: knowledgeSourceDoc, ref: "NODE9"}
-	kb := loadWikiKnowledgeBase(context.Background(), fetcher, src, t.TempDir(), io.Discard)
+	kb := loadWikiKnowledgeBase(legacyTestContext(), fetcher, src, t.TempDir(), io.Discard)
 	if kb == nil || len(kb.chunks) == 0 {
 		t.Fatalf("expected a non-empty knowledge base, got %+v", kb)
 	}
@@ -131,7 +131,7 @@ func TestLoadWikiKnowledgeBaseSingleDoc(t *testing.T) {
 func TestLoadWikiKnowledgeBaseFailNoCacheEmpty(t *testing.T) {
 	fetcher := fakeWikiFetcher{listErr: errors.New("network down")}
 	src := knowledgeSource{kind: knowledgeSourceWiki, ref: "SPACE123"}
-	kb := loadWikiKnowledgeBase(context.Background(), fetcher, src, t.TempDir(), io.Discard)
+	kb := loadWikiKnowledgeBase(legacyTestContext(), fetcher, src, t.TempDir(), io.Discard)
 	if kb == nil {
 		t.Fatal("expected a non-nil empty base, got nil")
 	}
@@ -154,13 +154,13 @@ func TestLoadWikiKnowledgeBaseFailUsesStaleCache(t *testing.T) {
 		nodes:   []wikiNode{{id: "n1", name: "缓存问题"}},
 		content: map[string]string{"n1": "# 缓存问题\n\n服务发现已下线。出现 endpoint_not_resolved 时，检查静态端点目录并升级到包含该能力的 dws 版本。"},
 	}
-	if kb := loadWikiKnowledgeBase(context.Background(), good, src, cacheRoot, io.Discard); len(kb.chunks) == 0 {
+	if kb := loadWikiKnowledgeBase(legacyTestContext(), good, src, cacheRoot, io.Discard); len(kb.chunks) == 0 {
 		t.Fatal("warm-up pull should have populated the cache")
 	}
 
 	// Second pull fails; must fall back to the stale cache, not go empty.
 	bad := fakeWikiFetcher{listErr: errors.New("permission denied")}
-	kb := loadWikiKnowledgeBase(context.Background(), bad, src, cacheRoot, io.Discard)
+	kb := loadWikiKnowledgeBase(legacyTestContext(), bad, src, cacheRoot, io.Discard)
 	if kb == nil || len(kb.chunks) == 0 {
 		t.Fatalf("expected stale-cache fallback to keep chunks, got %+v", kb)
 	}
@@ -179,7 +179,7 @@ func TestPullWikiDocsSkipsUnreadableNodes(t *testing.T) {
 		},
 		readErrFor: map[string]error{"bad": errors.New("403")},
 	}
-	docs, err := pullWikiDocs(context.Background(), fetcher, knowledgeSource{kind: knowledgeSourceWiki, ref: "S"})
+	docs, err := pullWikiDocs(legacyTestContext(), fetcher, knowledgeSource{kind: knowledgeSourceWiki, ref: "S"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -237,20 +237,20 @@ func TestRunnerWikiFetcherCoverage(t *testing.T) {
 		}},
 	}}
 	fetcher := runnerWikiFetcher{runner: runner}
-	nodes, err := fetcher.listNodes(context.Background(), "space")
+	nodes, err := fetcher.listNodes(legacyTestContext(), "space")
 	if err != nil || len(nodes) != 2 || nodes[1].id != "n2" {
 		t.Fatalf("listNodes() = %#v, %v", nodes, err)
 	}
 	reader := runnerWikiFetcher{runner: connectResponseRunner{response: map[string]any{"result": map[string]any{"markdown": "# body"}}}}
-	if text, err := reader.readContent(context.Background(), "n1"); err != nil || text != "# body" {
+	if text, err := reader.readContent(legacyTestContext(), "n1"); err != nil || text != "# body" {
 		t.Fatalf("readContent() = %q, %v", text, err)
 	}
 
 	failed := runnerWikiFetcher{runner: connectResponseRunner{err: errors.New("runner failed")}}
-	if _, err := failed.listNodes(context.Background(), "space"); err == nil {
+	if _, err := failed.listNodes(legacyTestContext(), "space"); err == nil {
 		t.Fatal("listNodes runner error was ignored")
 	}
-	if _, err := failed.readContent(context.Background(), "node"); err == nil {
+	if _, err := failed.readContent(legacyTestContext(), "node"); err == nil {
 		t.Fatal("readContent runner error was ignored")
 	}
 }

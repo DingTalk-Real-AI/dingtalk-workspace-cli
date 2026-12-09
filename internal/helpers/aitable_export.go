@@ -30,7 +30,7 @@ func RunAitableExportData(cmd *cobra.Command, ctx context.Context, args map[stri
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
+	if Caller(ctx).DryRun() {
 		previewArgs := cloneAitableExportArgs(args)
 		if !explicitTimeoutMS {
 			previewArgs["timeoutMs"] = AitableExportGatewaySafeTimeoutMS
@@ -46,7 +46,7 @@ func RunAitableExportData(cmd *cobra.Command, ctx context.Context, args map[stri
 		if err != nil {
 			return err
 		}
-		return renderLegacyMCPText("export_data", text, false)
+		return renderLegacyMCPText(ctx, "export_data", text, false)
 	}
 
 	budget := aitableExportOperationBudget(cmd)
@@ -58,7 +58,7 @@ func RunAitableExportData(cmd *cobra.Command, ctx context.Context, args map[stri
 	for {
 		remaining := opDeadline.Sub(aitableExportNow())
 		if lastPendingText != "" && remaining < aitableExportMinRemainingForPoll {
-			return renderLegacyMCPText("export_data", lastPendingText, false)
+			return renderLegacyMCPText(ctx, "export_data", lastPendingText, false)
 		}
 
 		hopBudget := aitableExportHopHTTPBudget
@@ -72,14 +72,14 @@ func RunAitableExportData(cmd *cobra.Command, ctx context.Context, args map[stri
 		cancel()
 		if err != nil {
 			if lastPendingText != "" && ctx.Err() == nil && remaining <= aitableExportHopHTTPBudget && isAitableExportBudgetExpired(err, opDeadline) {
-				return renderLegacyMCPText("export_data", lastPendingText, false)
+				return renderLegacyMCPText(ctx, "export_data", lastPendingText, false)
 			}
 			return err
 		}
 
 		taskID, isPending := extractAitableExportPendingTaskID(text)
 		if !isPending {
-			return renderLegacyMCPText("export_data", text, false)
+			return renderLegacyMCPText(ctx, "export_data", text, false)
 		}
 		lastPendingText = text
 

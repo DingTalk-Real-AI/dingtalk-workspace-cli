@@ -255,7 +255,7 @@ func connectExternalCommand(channel string) []string {
 func launchConnector(cmd *cobra.Command, runner executor.Runner, channel, clientID, clientSecret string, opts connectAgentOptions) error {
 	if argv := connectExternalCommand(channel); len(argv) > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "[connect] channel=%s 启动外部连接器: %s\n", channel, strings.Join(argv, " "))
-		proc := exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
+		proc := exec.CommandContext(CommandContext(cmd), argv[0], argv[1:]...)
 		proc.Env = append(os.Environ(),
 			"CID="+clientID,
 			"SEC="+clientSecret,
@@ -378,7 +378,7 @@ func launchConnector(cmd *cobra.Command, runner executor.Runner, channel, client
 				// Background auto-retry: a deferred backlog (e.g. queued while the
 				// dws login was not yet the owner) drains by itself once the identity
 				// is back — no manual "重试" needed. Silent unless something completes.
-				orch.startAutoRetry(cmd.Context(), 2*time.Minute)
+				orch.startAutoRetry(CommandContext(cmd), 2*time.Minute)
 				fmt.Fprintf(cmd.ErrOrStderr(), "[connect] 确认闸已开启：主人=%s（文本审批：执行类请求私聊主人，主人回复「同意」/「拒绝」确认，请求人无感；积压请求每2分钟自动重试，也可回「重试」立即补做；配 --approval-card-template 可升级为卡片按钮）\n", opts.OwnerUserID)
 			}
 		}
@@ -390,7 +390,7 @@ func launchConnector(cmd *cobra.Command, runner executor.Runner, channel, client
 			fmt.Fprintf(cmd.ErrOrStderr(), "[connect] 提示：机器人默认在空白临时目录里跑、不带你本地项目的上下文，回答可能不如终端准。要对齐终端：加 --agent-workdir <你的项目目录> 让它读到同样的文件，或 --knowledge-dir/--knowledge-source 挂资料。\n")
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "[connect] channel=%s Go 原生 Stream 建联，转发到 %s，回复样式=%s（Ctrl-C 退出）\n", channel, fwd.label(), replyStyle)
-		return devAppRunStreamConnector(cmd.Context(), channel, clientID, clientSecret, fwd, cardCli, extras)
+		return devAppRunStreamConnector(CommandContext(cmd), channel, clientID, clientSecret, fwd, cardCli, extras)
 	}
 
 	// hermes / openclaw run their own official bot provisioning + reply logic
@@ -877,7 +877,7 @@ func devAppFetchCredentials(runner executor.Runner, cmd *cobra.Command, unifiedA
 		devAppCredentialsGetTool,
 		map[string]any{"unifiedAppId": unifiedAppID},
 	)
-	res, err := runner.Run(cmd.Context(), invocation)
+	res, err := runner.Run(CommandContext(cmd), invocation)
 	if err != nil {
 		return "", "", err
 	}

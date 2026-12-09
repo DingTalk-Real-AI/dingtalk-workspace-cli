@@ -18,6 +18,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -115,12 +116,13 @@ type CallDeadlineAligner interface {
 // callerForContext returns deps.Caller, aligned with ctx's deadline when the
 // context carries one and the caller supports it.
 func callerForContext(ctx context.Context) edition.ToolCaller {
+	caller := Caller(ctx)
 	if _, ok := ctx.Deadline(); ok {
-		if aligner, ok := deps.Caller.(CallDeadlineAligner); ok {
+		if aligner, ok := caller.(CallDeadlineAligner); ok {
 			return aligner.WithCallDeadline(ctx)
 		}
 	}
-	return deps.Caller
+	return caller
 }
 
 // InitDeps initializes shared dependencies for all product commands.
@@ -128,14 +130,14 @@ func callerForContext(ctx context.Context) edition.ToolCaller {
 // during command tree construction in newLegacyPublicCommands).
 func InitDeps(caller edition.ToolCaller) {
 	deps = &Deps{
-		Caller: caller,
+		Caller: contextAwareToolCaller{caller},
 		Out:    NewFormatter(),
 	}
 }
 
 // GetFormatter returns the shared output formatter for use by sibling packages.
 func GetFormatter() *Formatter {
-	if deps == nil {
+	if deps == nil || deps.Out == nil {
 		return NewFormatter()
 	}
 	return deps.Out
@@ -155,6 +157,9 @@ func copyFlags(src, dst *cobra.Command, flagNames ...string) {
 func GetCaller() edition.ToolCaller {
 	if deps == nil {
 		return nil
+	}
+	if proxy, ok := deps.Caller.(contextAwareToolCaller); ok {
+		return proxy.ToolCaller
 	}
 	return deps.Caller
 }
@@ -195,14 +200,18 @@ var cmdToProduct = map[string]string{
 }
 
 // resolveProductID determines the MCP server ID from the CLI args.
-// It scans os.Args for the first known product command name.
-func resolveProductID() string {
-	for _, arg := range os.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if pid, ok := cmdToProduct[arg]; ok {
-			return pid
+// It reads the current command path from the invocation snapshot.
+func resolveProductID(contexts ...context.Context) string {
+	if len(contexts) == 0 {
+		return ""
+	}
+	ec, ok := execctx.From(contexts[0])
+	if !ok {
+		return ""
+	}
+	for _, part := range strings.Fields(ec.CommandPath) {
+		if id, ok := cmdToProduct[part]; ok {
+			return id
 		}
 	}
 	return ""
@@ -211,7 +220,7 @@ func resolveProductID() string {
 // callMCPToolReturnText calls an MCP tool and returns the first text content,
 // used when the caller needs to parse the result (e.g. extracting an eventId).
 func callMCPToolReturnText(ctx context.Context, toolName string, args map[string]any) (string, error) {
-	serverID := resolveProductID()
+	serverID := resolveProductID(ctx)
 	if serverID == "" {
 		return "", &CLIError{
 			Code:    CodeMCPToolError,
@@ -228,8 +237,8 @@ func callMCPToolReturnTextOnServer(ctx context.Context, serverID, toolName strin
 	}
 	serverID = resolvedServerID
 	args = withDocEditExtraInfo(serverID, toolName, args)
-	result, err := deps.Caller.CallTool(ctx, serverID, toolName, args)
-	text, err := parseMCPToolTextResult(serverID, toolName, result, err)
+	result, err := Caller(ctx).CallTool(ctx, serverID, toolName, args)
+	text, err := parseMCPToolTextResult(serverID, toolName, result, err, ctx)
 	if err == nil {
 		err = validateDocBlockSequenceReceipt(toolName, args, text)
 	}
@@ -244,10 +253,10 @@ type compatibleToolRouteResolver interface {
 // without discovery support retains the legacy path; discovery errors do not
 // authorize fallback. No tools/call is used to probe write availability.
 func MCPToolAvailable(ctx context.Context, product, tool string) (bool, error) {
-	if deps == nil || deps.Caller == nil {
+	if Caller(ctx) == nil {
 		return false, nil
 	}
-	resolver, ok := deps.Caller.(interface {
+	resolver, ok := Caller(ctx).(interface {
 		SupportsMCPTool(context.Context, string, string) (bool, error)
 	})
 	if !ok {
@@ -262,10 +271,10 @@ func MCPToolAvailable(ctx context.Context, product, tool string) (bool, error) {
 // before any tools/call request, which is required for writes: an error after a
 // write-shaped tools/call is never used as permission to replay it elsewhere.
 func resolveCompatibleToolServer(ctx context.Context, serverID, toolName string) (string, error) {
-	if serverID != "aitable-helper" || deps == nil || deps.Caller == nil {
+	if serverID != "aitable-helper" || Caller(ctx) == nil {
 		return serverID, nil
 	}
-	resolver, ok := deps.Caller.(compatibleToolRouteResolver)
+	resolver, ok := Caller(ctx).(compatibleToolRouteResolver)
 	if !ok {
 		return serverID, nil
 	}
@@ -299,13 +308,13 @@ func callMCPReadToolReturnTextOnServer(ctx context.Context, serverID, toolName s
 			Message: fmt.Sprintf("tool %q is not allowed on the dry-run read channel", toolName),
 		}
 	}
-	if deps == nil || deps.Caller == nil {
+	if Caller(ctx) == nil {
 		return "", &CLIError{
 			Code:    CodeMCPToolError,
 			Message: "MCP caller is not initialized",
 		}
 	}
-	if !deps.Caller.DryRun() {
+	if !Caller(ctx).DryRun() {
 		return callMCPToolReturnTextOnServer(ctx, serverID, toolName, args)
 	}
 	resolvedServerID, err := resolveCompatibleToolServer(ctx, serverID, toolName)
@@ -313,7 +322,7 @@ func callMCPReadToolReturnTextOnServer(ctx context.Context, serverID, toolName s
 		return "", err
 	}
 	serverID = resolvedServerID
-	readCaller, ok := deps.Caller.(edition.ReadToolCaller)
+	readCaller, ok := Caller(ctx).(edition.ReadToolCaller)
 	if !ok {
 		return "", &CLIError{
 			Code:    CodeMCPToolError,
@@ -321,7 +330,7 @@ func callMCPReadToolReturnTextOnServer(ctx context.Context, serverID, toolName s
 		}
 	}
 	result, err := readCaller.CallReadTool(ctx, serverID, toolName, args)
-	return parseMCPToolTextResult(serverID, toolName, result, err)
+	return parseMCPToolTextResult(serverID, toolName, result, err, ctx)
 }
 
 // IsReadToolName is the fail-closed naming contract for the dry-run read
@@ -343,7 +352,7 @@ func IsReadToolName(toolName string) bool {
 	return false
 }
 
-func parseMCPToolTextResult(serverID, toolName string, result *edition.ToolResult, err error) (string, error) {
+func parseMCPToolTextResult(serverID, toolName string, result *edition.ToolResult, err error, contexts ...context.Context) (string, error) {
 	if err != nil {
 		if patErr := reclassifyPATFromError(err); patErr != nil {
 			return "", patErr
@@ -360,7 +369,7 @@ func parseMCPToolTextResult(serverID, toolName string, result *edition.ToolResul
 	}
 	for _, c := range result.Content {
 		if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
-			dumpRawToolResponse(serverID, toolName, c.Text)
+			dumpRawToolResponse(serverID, toolName, c.Text, contexts...)
 			var errBody map[string]any
 			if json.Unmarshal([]byte(c.Text), &errBody) == nil {
 				if _, ok := getDWSGatewayErrorCode(errBody); ok {
@@ -477,7 +486,10 @@ func callMCPToolContext(ctx context.Context, toolName string, args map[string]an
 // 适用于返回值中包含 URL（如 presignedUrl）的接口，避免 & 被转义为 \u0026。
 // 当前仅 minutes upload 的三个命令使用此函数。
 func callMCPToolUnescaped(toolName string, args map[string]any) error {
-	return callMCPToolInternalOpts("", toolName, args, true)
+	return callMCPToolUnescapedContext(context.Background(), toolName, args)
+}
+func callMCPToolUnescapedContext(ctx context.Context, toolName string, args map[string]any) error {
+	return callMCPToolInternalOptsContext(ctx, "", toolName, args, true)
 }
 
 // callMCPToolOnServer 在指定的 MCP Server 上调用工具，跳过 resolveProductID() 的自动路由。
@@ -536,24 +548,24 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 	}
 	serverID := explicitServerID
 	if serverID == "" {
-		serverID = resolveProductID()
+		serverID = resolveProductID(ctx)
 	}
 	args = withDocEditExtraInfo(serverID, toolName, args)
 
 	// DryRun 模式：仅预览工具名和参数，不实际调用 MCP Server
-	if deps.Caller.DryRun() {
+	if Caller(ctx).DryRun() {
 		// Pre-check: let decoration layers (e.g. delegation auth) validate
 		// before rendering the preview. Only fires when the caller implements
 		// the package-internal dryRunValidator interface (i.e. the delegation
 		// auth decorator is installed); undecorated callers skip this entirely.
-		if v, ok := deps.Caller.(dryRunValidator); ok {
+		if v, ok := Caller(ctx).(dryRunValidator); ok {
 			if err := v.ensureDelegationAuth(ctx, serverID, toolName, args); err != nil {
 				return err
 			}
 		}
 
-		if deps.Caller.Format() == "json" {
-			return deps.Out.PrintJSON(map[string]any{
+		if Caller(ctx).Format() == "json" {
+			return OutContext(ctx).PrintJSON(map[string]any{
 				"dry_run":   true,
 				"executed":  false,
 				"tool":      toolName,
@@ -561,11 +573,11 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 			})
 		}
 		bold := color.New(color.FgYellow, color.Bold)
-		bold.Println("[DRY-RUN] Preview only, not executed:")
-		deps.Out.PrintKeyValue("Tool", toolName)
+		bold.Fprintln(OutContext(ctx).w, "[DRY-RUN] Preview only, not executed:")
+		OutContext(ctx).PrintKeyValue("Tool", toolName)
 		if args != nil {
 			argsJSON, _ := json.MarshalIndent(args, "  ", "  ")
-			deps.Out.PrintKeyValue("Arguments", "\n  "+string(argsJSON))
+			OutContext(ctx).PrintKeyValue("Arguments", "\n  "+string(argsJSON))
 		}
 		return nil
 	}
@@ -581,11 +593,11 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 		if err != nil {
 			return err
 		}
-		return renderLegacyMCPText(toolName, text, unescapeHTML)
+		return renderLegacyMCPText(ctx, toolName, text, unescapeHTML)
 	}
 
 	// 调用 MCP Server
-	result, err := deps.Caller.CallTool(ctx, serverID, toolName, args)
+	result, err := Caller(ctx).CallTool(ctx, serverID, toolName, args)
 	if err != nil {
 		if patErr := reclassifyPATFromError(err); patErr != nil {
 			return patErr
@@ -596,14 +608,14 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 	// 根据 unescapeHTML 选择 JSON 输出函数：
 	// - false（默认）：使用 PrintJSON，& 会被转义为 \u0026
 	// - true：使用 PrintJSONUnescaped，保留原始字符（适用于含 URL 的返回值）
-	printJSON := deps.Out.PrintJSON
+	printJSON := OutContext(ctx).PrintJSON
 	if unescapeHTML {
-		printJSON = deps.Out.PrintJSONUnescaped
+		printJSON = OutContext(ctx).PrintJSONUnescaped
 	}
 
 	for _, c := range result.Content {
 		if c.Type == "text" {
-			dumpRawToolResponse(serverID, toolName, c.Text)
+			dumpRawToolResponse(serverID, toolName, c.Text, ctx)
 			// 尝试将返回文本解析为 JSON，进行错误分类
 			var errBody map[string]any
 			if json.Unmarshal([]byte(c.Text), &errBody) == nil {
@@ -613,13 +625,13 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 				// 合法 null 保持原样输出，不改变未版本化的机器输出契约。
 				if errBody == nil {
 					if nullOnSuccessTools[toolName] {
-						if deps.Caller.Format() == "json" {
+						if Caller(ctx).Format() == "json" {
 							return printJSON(map[string]any{})
 						}
-						deps.Out.PrintRaw("{}")
+						OutContext(ctx).PrintRaw("{}")
 						return nil
 					}
-					return renderLegacyMCPText(toolName, c.Text, unescapeHTML)
+					return renderLegacyMCPText(ctx, toolName, c.Text, unescapeHTML)
 				}
 				// 网关层错误（如 token 过期）
 				if _, ok := getDWSGatewayErrorCode(errBody); ok {
@@ -660,9 +672,9 @@ func callMCPToolInternalOptsContext(ctx context.Context, explicitServerID, toolN
 			}
 
 			if hasOAApprovalListEnvelope(serverID, toolName) {
-				return renderOAApprovalListResponse(c.Text)
+				return renderOAApprovalListResponse(ctx, c.Text)
 			}
-			return renderLegacyMCPText(toolName, c.Text, unescapeHTML)
+			return renderLegacyMCPText(ctx, toolName, c.Text, unescapeHTML)
 		}
 	}
 	// 无 text 类型内容时，将整个 result 对象序列化为 JSON 输出
@@ -685,15 +697,19 @@ var nullOnSuccessTools = map[string]bool{
 // exact legacy formatter. It lets dual validation execute the business request
 // once, validate a shadow unified result, and still preserve legacy bytes.
 func RenderLegacyMCPText(toolName, text string) error {
-	return renderLegacyMCPText(toolName, text, false)
+	return RenderLegacyMCPTextContext(context.Background(), toolName, text)
 }
 
-func renderLegacyMCPText(toolName, text string, unescapeHTML bool) error {
-	printJSON := deps.Out.PrintJSON
+func RenderLegacyMCPTextContext(ctx context.Context, toolName, text string) error {
+	return renderLegacyMCPText(ctx, toolName, text, false)
+}
+
+func renderLegacyMCPText(ctx context.Context, toolName, text string, unescapeHTML bool) error {
+	printJSON := OutContext(ctx).PrintJSON
 	if unescapeHTML {
-		printJSON = deps.Out.PrintJSONUnescaped
+		printJSON = OutContext(ctx).PrintJSONUnescaped
 	}
-	flagFormat := deps.Caller.Format()
+	flagFormat := Caller(ctx).Format()
 	if flagFormat == "json" {
 		var parsed any
 		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
@@ -701,7 +717,7 @@ func renderLegacyMCPText(toolName, text string, unescapeHTML bool) error {
 		}
 	}
 	if toolName == "search_open_platform_docs" && flagFormat == "table" {
-		if formatted := formatDevdocSearchTable(text); formatted {
+		if formatted := formatDevdocSearchTable(ctx, text); formatted {
 			return nil
 		}
 	}
@@ -711,18 +727,18 @@ func renderLegacyMCPText(toolName, text string, unescapeHTML bool) error {
 			return printJSON(parsed)
 		}
 	}
-	deps.Out.PrintRaw(text)
+	OutContext(ctx).PrintRaw(text)
 	return nil
 }
 
 // dumpRawToolResponse emits one opt-in lower-layer record for live projection
 // audits. Responses may contain business data, so normal CLI runs never emit
 // this line; an auditor must explicitly set DWS_DUMP_RAW.
-func dumpRawToolResponse(serverID, toolName, text string) {
-	if strings.TrimSpace(os.Getenv("DWS_DUMP_RAW")) == "" {
+func dumpRawToolResponse(serverID, toolName, text string, contexts ...context.Context) {
+	if strings.TrimSpace(rawDumpSetting(contexts...)) == "" {
 		return
 	}
-	fmt.Fprintln(os.Stderr, formatRawDumpLine(serverID, toolName, text))
+	fmt.Fprintln(diagnosticWriter(contexts...), formatRawDumpLine(serverID, toolName, text))
 }
 
 func formatRawDumpLine(serverID, toolName, text string) string {
@@ -740,7 +756,7 @@ func formatRawDumpLine(serverID, toolName, text string) string {
 
 // formatDevdocSearchTable formats devdoc search JSON results as a table.
 // Returns true on success, false if the JSON cannot be parsed.
-func formatDevdocSearchTable(raw string) bool {
+func formatDevdocSearchTable(ctx context.Context, raw string) bool {
 	var resp struct {
 		Result struct {
 			Items       []struct{ Title, URL string }
@@ -754,7 +770,7 @@ func formatDevdocSearchTable(raw string) bool {
 	}
 	items := resp.Result.Items
 	if len(items) == 0 {
-		deps.Out.PrintInfo("no matching documents")
+		OutContext(ctx).PrintInfo("no matching documents")
 		return true
 	}
 	headers := []string{"标题", "URL"}
@@ -763,12 +779,12 @@ func formatDevdocSearchTable(raw string) bool {
 		title := stripHTMLEm(it.Title)
 		rows[i] = []string{title, it.URL}
 	}
-	deps.Out.PrintTable(headers, rows)
+	OutContext(ctx).PrintTable(headers, rows)
 	pageInfo := fmt.Sprintf("page %d, total %d", resp.Result.CurrentPage, resp.Result.TotalCount)
 	if resp.Result.HasMore {
 		pageInfo += ", use --page " + fmt.Sprintf("%d", resp.Result.CurrentPage+1) + " for more"
 	}
-	deps.Out.PrintDim(pageInfo)
+	OutContext(ctx).PrintDim(pageInfo)
 	return true
 }
 
@@ -781,7 +797,7 @@ func stripHTMLEm(s string) string {
 
 // getCurrentUserID fetches the current user's userId via the contact MCP server.
 func getCurrentUserID(ctx context.Context) (string, error) {
-	result, err := deps.Caller.CallTool(ctx, "contact", "get_current_user_profile", nil)
+	result, err := Caller(ctx).CallTool(ctx, "contact", "get_current_user_profile", nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to get current user: %w", err)
 	}
@@ -1124,27 +1140,28 @@ func isNoPermissionError(body map[string]any) bool {
 }
 
 // confirmDelete is a convenience wrapper around cmdutil.ConfirmDelete that
-// checks os.Args for --yes/-y (for callers that don't pass *cobra.Command).
-func confirmDelete(resourceType, resourceName string) bool {
-	for _, arg := range os.Args[1:] {
-		if arg == "--yes" || arg == "-y" {
-			return true
-		}
+// reads the parsed --yes decision from the explicit invocation context.
+func confirmDelete(ctx context.Context, resourceType, resourceName string) bool {
+	ec, ok := execctx.From(ctx)
+	if ok && ec.Yes {
+		return true
 	}
-
-	warning := color.New(color.FgRed, color.Bold)
-	warning.Printf("About to delete %s: %s\n", resourceType, resourceName)
-	fmt.Print("Confirm deletion? (yes/no): ")
-
-	reader := bufio.NewReader(os.Stdin)
-	answer, _ := reader.ReadString('\n')
+	if execctx.IsServerMode(ctx) {
+		OutContext(ctx).PrintWarning("confirmation required; pass --yes")
+		return false
+	}
+	out := OutContext(ctx)
+	fmt.Fprintf(out.errW, "About to delete %s: %s\nConfirm deletion? (yes/no): ", resourceType, resourceName)
+	in := io.Reader(os.Stdin)
+	if ok && ec.IO.In != nil {
+		in = ec.IO.In
+	}
+	answer, _ := bufio.NewReader(in).ReadString('\n')
 	answer = strings.TrimSpace(strings.ToLower(answer))
-
 	if answer == "yes" || answer == "y" {
 		return true
 	}
-
-	deps.Out.PrintInfo("Operation cancelled")
+	out.PrintInfo("Operation cancelled")
 	return false
 }
 
@@ -1159,6 +1176,9 @@ func confirmDangerousAction(cmd *cobra.Command, action, resourceName string) boo
 		return true
 	}
 
+	if execctx.IsServerMode(CommandContext(cmd)) {
+		return false
+	}
 	output := cmd.ErrOrStderr()
 	fmt.Fprintf(output, "About to %s: %s\n", action, resourceName)
 	fmt.Fprint(output, "Confirm action? (yes/no): ")
@@ -1219,4 +1239,9 @@ func RegisterCamelCaseAliases(cmd *cobra.Command) {
 	for _, child := range cmd.Commands() {
 		RegisterCamelCaseAliases(child)
 	}
+}
+
+func rawDumpSetting(contexts ...context.Context) string {
+	value, _ := execctx.LookupEnv(diagnosticContext(contexts...), "DWS_DUMP_RAW")
+	return value
 }

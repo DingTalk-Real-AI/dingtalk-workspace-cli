@@ -195,7 +195,7 @@ func TestCrossPlatformCoverageWhiteboardExportRejectsInvalidDownloadAndAllowsRet
 				return os.WriteFile(path, []byte(body), 0600)
 			})
 			dir := t.TempDir()
-			err := downloadWhiteboardExport(context.Background(), "job", "png", dir, "https://example.test/board.png", nil)
+			err := downloadWhiteboardExport(legacyTestContext(), "job", "png", dir, "https://example.test/board.png", nil)
 			if err == nil {
 				t.Fatal("invalid download succeeded")
 			}
@@ -204,7 +204,7 @@ func TestCrossPlatformCoverageWhiteboardExportRejectsInvalidDownloadAndAllowsRet
 				t.Fatalf("failed download left files: %v %v", entries, err)
 			}
 			body = "\x89PNG\r\n\x1a\nbody"
-			if err := downloadWhiteboardExport(context.Background(), "job", "png", dir, "https://example.test/board.png", nil); err != nil {
+			if err := downloadWhiteboardExport(legacyTestContext(), "job", "png", dir, "https://example.test/board.png", nil); err != nil {
 				t.Fatalf("retry failed: %v", err)
 			}
 		})
@@ -220,13 +220,13 @@ func TestCrossPlatformCoverageWhiteboardExportSignedFilenameAndConflict(t *testi
 	})
 	dir := t.TempDir()
 	url := "https://example.test/%E7%99%BD%E6%9D%BF.pdf?Signature=abc/def#fragment"
-	if err := downloadWhiteboardExport(context.Background(), "job", "pdf", dir, url, nil); err != nil {
+	if err := downloadWhiteboardExport(legacyTestContext(), "job", "pdf", dir, url, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "白板.pdf")); err != nil {
 		t.Fatal(err)
 	}
-	err := downloadWhiteboardExport(context.Background(), "job", "pdf", dir, url, nil)
+	err := downloadWhiteboardExport(legacyTestContext(), "job", "pdf", dir, url, nil)
 	if err == nil || strings.Contains(err.Error(), "--overwrite") || !strings.Contains(err.Error(), "--output") {
 		t.Fatalf("conflict error: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestCrossPlatformCoverageWhiteboardExportPollingFailuresPreserveRecovery(t 
 			installWhiteboardTestCaller(t, caller)
 			testseam.Swap(t, &whiteboardExportAfter, func(time.Duration) <-chan time.Time { ch := make(chan time.Time, 1); ch <- time.Now(); return ch })
 			cmd := newWhiteboardCommand()
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			if status == "cancelled-context" {
 				cancel()
@@ -333,7 +333,7 @@ func TestCrossPlatformCoverageWhiteboardExportErrorBranches(t *testing.T) {
 func TestCrossPlatformCoverageWhiteboardExportDownloadFailureBranches(t *testing.T) {
 	installWhiteboardTestCaller(t, &whiteboardTestCaller{format: "json"})
 	for _, raw := range []string{"https://example.test/%xx", "https://example.test/", "https://example.test/unnamed", "https://example.test/a.pdf"} {
-		if err := downloadWhiteboardExport(context.Background(), "job", "png", t.TempDir(), raw, nil); err == nil {
+		if err := downloadWhiteboardExport(legacyTestContext(), "job", "png", t.TempDir(), raw, nil); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
@@ -342,18 +342,18 @@ func TestCrossPlatformCoverageWhiteboardExportDownloadFailureBranches(t *testing
 	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := downloadWhiteboardExport(context.Background(), "job", "png", file, "https://example.test/a.png", nil); err == nil {
+	if err := downloadWhiteboardExport(legacyTestContext(), "job", "png", file, "https://example.test/a.png", nil); err == nil {
 		t.Fatal("file directory accepted")
 	}
 	testseam.Swap(t, &whiteboardExportHTTPGet, func(context.Context, string, map[string]string, string) error { return context.Canceled })
-	if err := downloadWhiteboardExport(context.Background(), "job", "png", dir, "https://example.test/a", nil); err == nil {
+	if err := downloadWhiteboardExport(legacyTestContext(), "job", "png", dir, "https://example.test/a", nil); err == nil {
 		t.Fatal("download failure lost")
 	}
 	if _, err := validateWhiteboardExportFile(filepath.Join(dir, "absent"), "png"); err == nil {
 		t.Fatal("missing file accepted")
 	}
 	testseam.Swap(t, &whiteboardExportAbs, func(string) (string, error) { return "", context.Canceled })
-	if err := downloadWhiteboardExport(context.Background(), "job", "png", dir, "https://example.test/a.png", nil); err == nil {
+	if err := downloadWhiteboardExport(legacyTestContext(), "job", "png", dir, "https://example.test/a.png", nil); err == nil {
 		t.Fatal("abs failure lost")
 	}
 	if err := validateWhiteboardExportDirectory(dir); err == nil {
@@ -384,7 +384,7 @@ func TestCrossPlatformCoverageWhiteboardExportFilesystemAndCancellation(t *testi
 	})
 	t.Run("cancel-during-delay", func(t *testing.T) {
 		installWhiteboardTestCaller(t, &whiteboardTestCaller{format: "json", response: func(whiteboardTestCall, int) string { return `{"status":"PROCESSING"}` }})
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		defer cancel()
 		testseam.Swap(t, &whiteboardExportAfter, func(time.Duration) <-chan time.Time { cancel(); return make(chan time.Time) })
 		cmd := newWhiteboardCommand()
@@ -397,7 +397,7 @@ func TestCrossPlatformCoverageWhiteboardExportFilesystemAndCancellation(t *testi
 	t.Run("cancelled-after-delay-does-not-query-again", func(t *testing.T) {
 		caller := &whiteboardTestCaller{format: "json", response: func(whiteboardTestCall, int) string { return `{"status":"PROCESSING"}` }}
 		installWhiteboardTestCaller(t, caller)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		defer cancel()
 		testseam.Swap(t, &whiteboardExportWait, func(context.Context, time.Duration) error {
 			cancel()

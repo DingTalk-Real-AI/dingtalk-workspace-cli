@@ -14,7 +14,6 @@
 package helpers
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +48,7 @@ echo fresh-ok
 		sessions: sessions,
 	}
 
-	reply, err := f.forward(context.Background(), "conv-1", "hello")
+	reply, err := f.forward(legacyTestContext(), "conv-1", "hello")
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -92,7 +91,7 @@ printf '%s\n' '{"type":"result","result":"fresh-stream-ok"}'
 		sessions:   sessions,
 	}
 
-	reply, err := f.forwardStream(context.Background(), "conv-1", "hello", func(string) {})
+	reply, err := f.forwardStream(legacyTestContext(), "conv-1", "hello", func(string) {})
 	if err != nil {
 		t.Fatalf("forwardStream: %v", err)
 	}
@@ -128,7 +127,7 @@ exit 1
 		sessions: sessions,
 	}
 
-	if _, err := f.forward(context.Background(), "conv-1", "hello"); err == nil {
+	if _, err := f.forward(legacyTestContext(), "conv-1", "hello"); err == nil {
 		t.Fatal("forward error = nil, want error")
 	}
 	calls := readCallLog(t, logPath)

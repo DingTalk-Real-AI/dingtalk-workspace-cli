@@ -94,7 +94,7 @@ func TestCrossPlatformCoveragePullOneFile_tempFileCreationFailure(t *testing.T) 
 	testseam.Swap(t, &deps, &Deps{Caller: pullListingCaller(""), Out: &Formatter{w: io.Discard}})
 	testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
-	action, err := pullOneFile(context.Background(), "", &remoteFile{RelPath: "a.txt", FileID: "A"},
+	action, err := pullOneFile(legacyTestContext(), "", &remoteFile{RelPath: "a.txt", FileID: "A"},
 		filepath.Join(root, "a.txt"), ifExistsOverwrite)
 	if action != pullActionFailed || err == nil {
 		t.Fatalf("action=%q err=%v, want failed + error", action, err)
@@ -115,7 +115,7 @@ func TestCrossPlatformCoveragePullOneFile_renameOntoDirectoryFails(t *testing.T)
 		return os.WriteFile(dest, []byte("payload"), 0o644)
 	})
 
-	action, err := pullOneFile(context.Background(), "", &remoteFile{RelPath: "a.txt", FileID: "A"},
+	action, err := pullOneFile(legacyTestContext(), "", &remoteFile{RelPath: "a.txt", FileID: "A"},
 		target, ifExistsOverwrite)
 	if action != pullActionFailed || err == nil {
 		t.Fatalf("action=%q err=%v, want failed + error", action, err)

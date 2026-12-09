@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,7 +66,7 @@ func TestCrossPlatformCoverageDrivePush_remoteNonFileEntriesAreSkipped(t *testin
 	testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 	testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
-	files, _, err := fetchRemoteTreeForPush(context.Background(), "", "ROOT")
+	files, _, err := fetchRemoteTreeForPush(legacyTestContext(), "", "ROOT")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

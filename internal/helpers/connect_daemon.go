@@ -29,6 +29,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cobracmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
@@ -297,7 +298,7 @@ func startDaemon(cmd *cobra.Command, dirKey, clientID, unifiedAppID, channel, no
 	if err != nil {
 		return apperrors.NewInternal("stage daemon executable: " + err.Error())
 	}
-	superviseArgs := buildSuperviseArgs(os.Args[1:])
+	superviseArgs := buildSuperviseArgs(execctx.Argv(CommandContext(cmd)))
 
 	logPath := daemonLogPath(dir)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, config.FilePerm)
@@ -440,7 +441,7 @@ func runSupervisor(cmd *cobra.Command) error {
 	ctx, stop := daemonSignalContext()
 	defer stop()
 
-	workerArgs := buildWorkerArgs(os.Args[1:])
+	workerArgs := buildWorkerArgs(execctx.Argv(CommandContext(cmd)))
 	exe, err := daemonExecutable()
 	if err != nil {
 		return apperrors.NewInternal("resolve executable: " + err.Error())
@@ -1077,7 +1078,7 @@ func devAppNameMap(cmd *cobra.Command, runner executor.Runner) (map[string]strin
 			params["cursor"] = cursor
 		}
 		inv := executor.NewHelperInvocation(cobracmd.LegacyCommandPath(cmd), devAppProduct, devAppListTool, params)
-		res, err := runner.Run(cmd.Context(), inv)
+		res, err := runner.Run(CommandContext(cmd), inv)
 		if err != nil {
 			return out, err
 		}

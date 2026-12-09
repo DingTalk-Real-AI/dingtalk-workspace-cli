@@ -21,7 +21,7 @@ func TestCrossPlatformCoverageOpencodePublicToolEvents(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			events := make(chan string, 16)
 			running := make(chan struct{}, 1)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 5*time.Second)
 			defer cancel()
 			var posts atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -202,12 +202,12 @@ func TestCrossPlatformCoverageOpencodeProgressForwarder(t *testing.T) {
 	defer server.Close()
 	f := &opencodeForwarder{timeout: time.Second, server: &opencodeServer{baseURL: server.URL, httpClient: server.Client()}}
 	var events []agentProgress
-	answer, err := f.forwardProgress(context.Background(), "conv", "消息", func(p agentProgress) { events = append(events, p) })
+	answer, err := f.forwardProgress(legacyTestContext(), "conv", "消息", func(p agentProgress) { events = append(events, p) })
 	if err != nil || answer != "正文" || len(events) != 1 || events[0].Status != "completed" {
 		t.Fatalf("普通员工进度入口未传递本轮工具结果：%q %v %+v", answer, err, events)
 	}
 	c := &opencodeHTTPClient{baseURL: "\x00", httpClient: server.Client()}
-	if err := c.messageWithProgress(context.Background(), "ses", map[string]any{}, &opencodeMessageResponse{}, func(agentProgress) {}); err == nil {
+	if err := c.messageWithProgress(legacyTestContext(), "ses", map[string]any{}, &opencodeMessageResponse{}, func(agentProgress) {}); err == nil {
 		t.Fatal("无效事件地址没有报错")
 	}
 }
@@ -215,11 +215,11 @@ func TestCrossPlatformCoverageOpencodeProgressForwarder(t *testing.T) {
 func TestCrossPlatformCoverageOpencodeSSEBoundaries(t *testing.T) {
 	input := ": keepalive\n\ndata: {\ndata: \"type\":\"message.updated\"}\n\ndata: " + strings.Repeat("x", 256*1024) + "\n\ndata: {\"type\":\"last\"}\n\n"
 	events := make(chan string, 3)
-	readOpencodeProgressEvents(context.Background(), strings.NewReader(input), events)
+	readOpencodeProgressEvents(legacyTestContext(), strings.NewReader(input), events)
 	if len(events) != 2 || !json.Valid([]byte(<-events)) || !json.Valid([]byte(<-events)) {
 		t.Fatal("SSE 多行或超大事件边界处理错误")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	readOpencodeProgressEvents(ctx, io.LimitReader(strings.NewReader("data: {}\n\n"), 20), make(chan string))
 }

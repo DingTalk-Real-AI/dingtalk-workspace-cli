@@ -44,7 +44,7 @@ func connectCoverageCommand(t *testing.T) (*cobra.Command, *bytes.Buffer) {
 	buf := &bytes.Buffer{}
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	return cmd, buf
 }
 
@@ -185,7 +185,7 @@ func TestCrossPlatformCoverageLaunchConnectorFullStreamAssemblyCoverage(t *testi
 
 	// No card template selects the text-approval path and also covers the
 	// card-enabled/plain-template reply style. A cancelled context stops retry.
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cmd.SetContext(ctx)
 	if err := launchConnector(cmd, &captureRunner{}, "custom", "id", "secret", connectAgentOptions{
 		ReplyCard: true, OwnerUserID: "owner", WorkDir: t.TempDir(),

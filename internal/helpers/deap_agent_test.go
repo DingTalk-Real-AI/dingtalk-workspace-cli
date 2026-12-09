@@ -478,7 +478,7 @@ func TestCrossPlatformCoverageDeapAgentOpenAPISkillUploaderStreamsMultipartAndRe
 		t.Fatal(err)
 	}
 	defer file.Close()
-	fileURL, err := uploader.Upload(context.Background(), "agent-1", filePath, file)
+	fileURL, err := uploader.Upload(legacyTestContext(), "agent-1", filePath, file)
 	if err != nil {
 		t.Fatalf("Upload() error = %v", err)
 	}
@@ -517,7 +517,7 @@ func TestCrossPlatformCoverageDeapAgentTemporaryCredentialUsesPublishedToolName(
 	caller.resultText = `{"success":true,"data":{"temporaryApiKey":"sk-upload","expireAt":2}}`
 
 	credential, err := (deapAgentOpenAPISkillUploader{}).
-		temporaryCredential(context.Background(), "agent-1")
+		temporaryCredential(legacyTestContext(), "agent-1")
 	if err != nil {
 		t.Fatalf("temporaryCredential() error = %v", err)
 	}
@@ -1503,7 +1503,7 @@ func TestCrossPlatformCoverageDevDeapAgentHelpExplainsFullReplacementAndTraceAut
 	caller, _ := newDeapAgentTestTree(t, false)
 	root := deapHandler{}.Command(&captureRunner{})
 	save := deapFindLeaf(t, root, "save-draft")
-	save.SetOut(io.Discard)
+	save.SetOut(GetFormatter().w)
 	if helpErr := save.Help(); helpErr != nil {
 		t.Fatal(helpErr)
 	}

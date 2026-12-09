@@ -113,12 +113,21 @@ func generatePackageCLISchemaDump(tmp, outDir string) error {
 	if runtime.GOOS == "windows" {
 		generator += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", generator, "./internal/generator/cmd_schema_catalog")
-	build.Dir = repoRoot
-	if out, err := build.CombinedOutput(); err != nil {
-		return fmt.Errorf("build cmd_schema_catalog: %w\n%s", err, out)
+	var run *exec.Cmd
+	runArgs := []string{"-root", repoRoot, "-output", outDir, "-meta-index", filepath.Join(tmp, "schema_meta_index.gob")}
+	if runtime.GOOS == "darwin" {
+		// Keep native fixture execution owned by the Go tool. Directly launching
+		// an adhoc binary in a temporary directory can be denied by macOS ASP.
+		args := append([]string{"run", "-buildmode=pie", "./internal/generator/cmd_schema_catalog"}, runArgs...)
+		run = exec.Command("go", args...)
+	} else {
+		build := exec.Command("go", "build", "-o", generator, "./internal/generator/cmd_schema_catalog")
+		build.Dir = repoRoot
+		if out, err := build.CombinedOutput(); err != nil {
+			return fmt.Errorf("build cmd_schema_catalog: %w\n%s", err, out)
+		}
+		run = exec.Command(generator, runArgs...)
 	}
-	run := exec.Command(generator, "-root", repoRoot, "-output", outDir, "-meta-index", filepath.Join(tmp, "schema_meta_index.gob"))
 	run.Dir = repoRoot
 	if out, err := run.CombinedOutput(); err != nil {
 		return fmt.Errorf("run cmd_schema_catalog: %w\n%s", err, out)

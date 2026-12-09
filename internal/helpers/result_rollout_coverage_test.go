@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"errors"
 	"testing"
@@ -30,7 +30,7 @@ func TestCrossPlatformCoverageProjectedChatUnifiedResultBoundaries(t *testing.T)
 	t.Run("valid response stores projected result", func(t *testing.T) {
 		cmd := &cobra.Command{Use: "project"}
 		output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
-		ctx, _ := output.WithResultStore(context.Background())
+		ctx, _ := output.WithResultStore(legacyTestContext())
 		cmd.SetContext(ctx)
 		if err := writeProjectedChatPayload(cmd, "im/project", `{"id":"m1"}`, func(value map[string]any) map[string]any {
 			return map[string]any{"messageId": value["id"]}
@@ -50,7 +50,7 @@ func TestCrossPlatformCoverageChatMessageRangeFallbackRolloutBoundaries(t *testi
 		t.Cleanup(func() { deps = oldDeps })
 		InitDeps(&pagedCommandCaller{steps: []scriptedToolStep{{text: response}}})
 		cmd := &cobra.Command{Use: "range"}
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		output.SetCommandRollout(cmd, rollout)
 		return cmd, pagedChatMessageRangeAllConfig(cmd)
 	}
@@ -184,7 +184,7 @@ func TestCrossPlatformCoverageIncompleteResultCategoryAndPagedWriterBoundaries(t
 	t.Run("unified stores successful result", func(t *testing.T) {
 		cmd := &cobra.Command{Use: "paged"}
 		output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
-		ctx, _ := output.WithResultStore(context.Background())
+		ctx, _ := output.WithResultStore(legacyTestContext())
 		cmd.SetContext(ctx)
 		if err := writePagedCommandResult(cmd, map[string]any{"result": map[string]any{}}, cfg, collection, pagingMetadata{Pages: 1, Total: 1}); err != nil {
 			t.Fatal(err)

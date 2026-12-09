@@ -31,11 +31,11 @@ func executeDriveEdge(t *testing.T, caller *scriptedToolCaller, args ...string) 
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
 	os.Args = append([]string{"dws", "drive"}, args...)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		return err
@@ -193,7 +193,7 @@ func TestCrossPlatformCoverageUploadDriveFileDataStrictTransaction(t *testing.T)
 		installScriptedCaller(t, caller)
 		SetHTTPPutFile(func(context.Context, string, map[string]string, string, int64) error { return nil })
 		t.Cleanup(func() { SetHTTPPutFile(nil) })
-		result, err := UploadDriveFileData(context.Background(), request)
+		result, err := UploadDriveFileData(legacyTestContext(), request)
 		if err != nil || result["success"] != true || caller.calls != 2 {
 			t.Fatalf("result=%v calls=%d error=%v", result, caller.calls, err)
 		}
@@ -210,7 +210,7 @@ func TestCrossPlatformCoverageUploadDriveFileDataStrictTransaction(t *testing.T)
 		overwrite := request
 		overwrite.ParentID = "ignored"
 		overwrite.OverwriteFile = "existing"
-		if _, err := UploadDriveFileData(context.Background(), overwrite); err != nil {
+		if _, err := UploadDriveFileData(legacyTestContext(), overwrite); err != nil {
 			t.Fatal(err)
 		}
 		if caller.args["overwriteFileId"] != "existing" {
@@ -230,7 +230,7 @@ func TestCrossPlatformCoverageUploadDriveFileDataStrictTransaction(t *testing.T)
 			return nil
 		})
 		t.Cleanup(func() { SetHTTPPutFile(nil) })
-		if _, err := UploadDriveFileData(context.Background(), request); err != nil {
+		if _, err := UploadDriveFileData(legacyTestContext(), request); err != nil {
 			t.Fatal(err)
 		}
 		if caller.calls != 3 || putCalls != 2 {
@@ -258,7 +258,7 @@ func TestCrossPlatformCoverageUploadDriveFileDataStrictTransaction(t *testing.T)
 			installScriptedCaller(t, caller)
 			SetHTTPPutFile(func(context.Context, string, map[string]string, string, int64) error { return tc.putErr })
 			t.Cleanup(func() { SetHTTPPutFile(nil) })
-			_, err := UploadDriveFileData(context.Background(), tc.request)
+			_, err := UploadDriveFileData(legacyTestContext(), tc.request)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error=%v, want %q", err, tc.want)
 			}
@@ -280,7 +280,7 @@ func TestCrossPlatformCoverageUploadDocSpaceFileDataStrictTransaction(t *testing
 			return nil
 		})
 		t.Cleanup(func() { SetHTTPPutFile(nil) })
-		result, err := UploadDocSpaceFileData(context.Background(), request)
+		result, err := UploadDocSpaceFileData(legacyTestContext(), request)
 		if err != nil || result["success"] != true || caller.calls != 2 {
 			t.Fatalf("result=%v calls=%d error=%v", result, caller.calls, err)
 		}
@@ -304,7 +304,7 @@ func TestCrossPlatformCoverageUploadDocSpaceFileDataStrictTransaction(t *testing
 		overwrite.FolderID = ""
 		overwrite.OverwriteNode = "existing"
 		overwrite.Convert = true
-		if _, err := UploadDocSpaceFileData(context.Background(), overwrite); err != nil {
+		if _, err := UploadDocSpaceFileData(legacyTestContext(), overwrite); err != nil {
 			t.Fatal(err)
 		}
 		for index, args := range caller.argsLog {
@@ -341,7 +341,7 @@ func TestCrossPlatformCoverageUploadDocSpaceFileDataStrictTransaction(t *testing
 			installScriptedCaller(t, caller)
 			SetHTTPPutFile(func(context.Context, string, map[string]string, string, int64) error { return tc.putErr })
 			t.Cleanup(func() { SetHTTPPutFile(nil) })
-			_, err := UploadDocSpaceFileData(context.Background(), tc.request)
+			_, err := UploadDocSpaceFileData(legacyTestContext(), tc.request)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error=%v, want %q", err, tc.want)
 			}
@@ -444,7 +444,7 @@ func TestCrossPlatformCoverageDriveInfoDocFallbackCoverage(t *testing.T) {
 			deps.Out.w = &bytes.Buffer{}
 			deps.Out.errW = io.Discard
 			t.Cleanup(func() { deps = old })
-			err := driveInfoWithDocFallback("fallback-node", map[string]any{"fileId": "fallback-node"})
+			err := driveInfoWithDocFallback(legacyTestContext(), "fallback-node", map[string]any{"fileId": "fallback-node"})
 			if (err != nil) != tc.err {
 				t.Fatalf("error=%v, wantErr=%v", err, tc.err)
 			}

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
@@ -113,6 +114,9 @@ func CurrentIdentity(ctx context.Context, configDir string) (Identity, error) {
 // OpenSession opens a SafeChat cipher for the current login organization, or
 // for an explicit stateless access token when opts.AccessToken is set.
 func OpenSession(ctx context.Context, opts SessionOptions) (*Session, error) {
+	if execctx.IsServerMode(ctx) {
+		return nil, fmt.Errorf("SafeChat local keystore is unavailable in Server mode")
+	}
 	if !sessionAvailable() {
 		return nil, ErrUnavailable
 	}

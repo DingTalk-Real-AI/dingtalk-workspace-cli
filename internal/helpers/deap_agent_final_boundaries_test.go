@@ -23,7 +23,7 @@ func TestCrossPlatformCoverageEmployeeSupervisorFinalFailures(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			cfg := employeeBoundaryConfig(t)
 			dir := digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 5*time.Second)
 			defer cancel()
 			if scenario == "saved-lock" {
 				previous := auth.RuntimeProfile()
@@ -32,7 +32,7 @@ func TestCrossPlatformCoverageEmployeeSupervisorFinalFailures(t *testing.T) {
 				if err := writeEmployeeJSON(filepath.Join(dir, "adapter.json"), cfg); err != nil {
 					t.Fatal(err)
 				}
-				lock, err := auth.AcquireDualLock(context.Background(), filepath.Join(dir, "activation"))
+				lock, err := auth.AcquireDualLock(legacyTestContext(), filepath.Join(dir, "activation"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -105,7 +105,7 @@ func TestCrossPlatformCoverageEmployeeDefaultCredentialBoundaries(t *testing.T) 
 	t.Setenv("DWS_ACCESS_TOKEN", "")
 	t.Setenv("DWS_TOKEN", "")
 	t.Setenv("DWS_CONFIG_DIR", dir)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, err := deapConnectLoadSupervisorToken(ctx, dir); err == nil {
 		t.Fatal("missing supervisor credential accepted")
@@ -123,7 +123,7 @@ func TestCrossPlatformCoverageEmployeeDefaultCredentialBoundaries(t *testing.T) 
 func TestCrossPlatformCoverageEmployeeLocalDaemonDispatch(t *testing.T) {
 	cfg := employeeBoundaryConfig(t)
 	cmd := newDeapConnectCommand()
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	cmd.SetOut(io.Discard)
 	_ = cmd.Flags().Set("daemon", "true")
 	testseam.Swap(t, &daemonDetachEnabled, false)
@@ -138,7 +138,7 @@ func TestCrossPlatformCoverageEmployeeStopTimeoutRetainsBinding(t *testing.T) {
 	if err := writeEmployeeJSON(filepath.Join(dir, "state.json"), digitalEmployeeRunState{PID: os.Getpid(), RunID: "fixture", Profile: cfg.Binding.DWSProfile, AgentUUID: cfg.Binding.AgentUUID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := stopEmployeeRuntime(context.Background(), cfg.Binding); err == nil || !strings.Contains(err.Error(), "超时") {
+	if err := stopEmployeeRuntime(legacyTestContext(), cfg.Binding); err == nil || !strings.Contains(err.Error(), "超时") {
 		t.Fatal(err)
 	}
 	if _, err := loadDigitalEmployeeBinding(deapConnectConfigDir(), cfg.Binding.DWSProfile); err != nil {

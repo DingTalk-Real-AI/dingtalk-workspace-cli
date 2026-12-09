@@ -88,10 +88,10 @@ func runAitableCoverageCommand(t *testing.T, caller edition.ToolCaller, args ...
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	return corecmd.ExecuteContextForTest(root, context.Background())
+	return corecmd.ExecuteContextForTest(root, legacyTestContext())
 }
 
 func TestCrossPlatformCoverageAitableRecordIDsProjectsUnifiedPagination(t *testing.T) {
@@ -132,7 +132,7 @@ func TestCrossPlatformCoverageAitableRecordIDsRejectsMalformedResult(t *testing.
 func TestCrossPlatformCoverageAitableUnifiedResultBoundaryBranches(t *testing.T) {
 	caller := &aitableTestCaller{responses: []string{`[]`}}
 	installAitableDeps(t, caller)
-	if _, err := callAitableUnifiedDataContext(context.Background(), "create_comment", map[string]any{}); err == nil || !strings.Contains(err.Error(), "不是 JSON 对象") {
+	if _, err := callAitableUnifiedDataContext(legacyTestContext(), "create_comment", map[string]any{}); err == nil || !strings.Contains(err.Error(), "不是 JSON 对象") {
 		t.Fatalf("non-object envelope error = %v", err)
 	}
 
@@ -196,7 +196,7 @@ func TestCrossPlatformCoverageAitableDryRunEmitterDataMatchesFinalResultSchema(t
 			root.SetArgs(append(append([]string(nil), test.args...), "--dry-run"))
 			root.SilenceErrors = true
 			root.SilenceUsage = true
-			ctx, _ := output.WithResultStore(context.Background())
+			ctx, _ := output.WithResultStore(legacyTestContext())
 			executed, err := root.ExecuteContextC(ctx)
 			if err == nil {
 				_, _, err = output.EmitStoredResult(executed)
@@ -315,19 +315,19 @@ func TestCrossPlatformCoverageAitableRetryWrappersExhaustAndRecover(t *testing.T
 	retryable := fmt.Errorf("timeout: retryable: true")
 	caller := &aitableTestCaller{errors: []error{retryable, retryable, retryable, retryable}}
 	installAitableDeps(t, caller)
-	if err := callAitableToolContext(context.Background(), "get_base", nil); err == nil {
+	if err := callAitableToolContext(legacyTestContext(), "get_base", nil); err == nil {
 		t.Fatal("exhausted aitable retries returned nil")
 	}
 
 	caller = &aitableTestCaller{errors: []error{retryable, retryable}}
 	installAitableDeps(t, caller)
-	if err := callAitableHelperToolContext(context.Background(), "list_workflows", nil); err != nil {
+	if err := callAitableHelperToolContext(legacyTestContext(), "list_workflows", nil); err != nil {
 		t.Fatalf("helper retry did not recover: %v", err)
 	}
 
 	caller = &aitableTestCaller{errors: []error{retryable, retryable, retryable, retryable}}
 	installAitableDeps(t, caller)
-	if err := callAitableHelperToolContext(context.Background(), "list_workflows", nil); err == nil {
+	if err := callAitableHelperToolContext(legacyTestContext(), "list_workflows", nil); err == nil {
 		t.Fatal("exhausted helper retries returned nil")
 	}
 
@@ -344,9 +344,9 @@ func TestCrossPlatformCoverageAitableRetryWrappersExhaustAndRecover(t *testing.T
 			installAitableDeps(t, writeCaller)
 			var err error
 			if tc.helper {
-				err = callAitableHelperToolContext(context.Background(), tc.tool, nil)
+				err = callAitableHelperToolContext(legacyTestContext(), tc.tool, nil)
 			} else {
-				err = callAitableToolContext(context.Background(), tc.tool, nil)
+				err = callAitableToolContext(legacyTestContext(), tc.tool, nil)
 			}
 			if err == nil {
 				t.Fatal("write timeout should remain unknown to the caller")
@@ -366,7 +366,7 @@ func TestCrossPlatformCoverageAitableRetryWrappersExhaustAndRecover(t *testing.T
 
 	caller = &aitableTestCaller{errors: []error{retryable}}
 	installAitableDeps(t, caller)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	backoffPending := make(chan time.Time)
 	testseam.Swap(t, &helperAfter, func(time.Duration) <-chan time.Time {
 		cancel()
@@ -389,10 +389,10 @@ func TestCrossPlatformCoverageAitableFieldListPreservesCommandContext(t *testing
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs([]string{"field", "list", "--base-id=b", "--table-id=t"})
-	ctx := context.WithValue(context.Background(), aitableCommandContextKey{}, "field-list-context")
+	ctx := context.WithValue(legacyTestContext(), aitableCommandContextKey{}, "field-list-context")
 	if err := corecmd.ExecuteContextForTest(root, ctx); err == nil {
 		t.Fatal("field list context probe unexpectedly succeeded")
 	}
@@ -1245,7 +1245,7 @@ func TestCrossPlatformCoverageAitableViewFilterFailureAndShapeEdges(t *testing.T
 		t.Run("load fields "+tc.name, func(t *testing.T) {
 			caller := &aitableTestCaller{responses: []string{tc.response}, errors: []error{tc.callErr}}
 			installAitableDeps(t, caller)
-			if _, err := loadAitableFieldTypes(context.Background(), "b", "t"); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+			if _, err := loadAitableFieldTypes(legacyTestContext(), "b", "t"); err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("load fields error = %v, want %q", err, tc.wantError)
 			}
 		})
@@ -1253,7 +1253,7 @@ func TestCrossPlatformCoverageAitableViewFilterFailureAndShapeEdges(t *testing.T
 	t.Run("load legacy field keys", func(t *testing.T) {
 		caller := &aitableTestCaller{responses: []string{`{"fieldList":[{"id":"legacy","fieldType":"text"}]}`}}
 		installAitableDeps(t, caller)
-		got, err := loadAitableFieldTypes(context.Background(), "b", "t")
+		got, err := loadAitableFieldTypes(legacyTestContext(), "b", "t")
 		if err != nil || got["legacy"] != "text" {
 			t.Fatalf("legacy field keys = %#v, %v", got, err)
 		}
@@ -1618,13 +1618,13 @@ func TestCrossPlatformCoverageAitableAtomicDeletesPassServiceConfirmation(t *tes
 func TestCrossPlatformCoverageAitableHistoricalHelperRouting(t *testing.T) {
 	caller := &aitableTestCaller{}
 	installAitableDeps(t, caller)
-	if err := callAitableHelperToolContext(context.Background(), "list_form_views", map[string]any{"baseId": "b", "tableId": "t"}); err != nil {
+	if err := callAitableHelperToolContext(legacyTestContext(), "list_form_views", map[string]any{"baseId": "b", "tableId": "t"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := callAitableHelperToolContext(context.Background(), "get_cell_doc", map[string]any{"baseId": "b", "tableId": "t", "recordId": "r"}); err != nil {
+	if err := callAitableHelperToolContext(legacyTestContext(), "get_cell_doc", map[string]any{"baseId": "b", "tableId": "t", "recordId": "r"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := callAitableHelperToolContext(context.Background(), "create_cell_doc", map[string]any{"baseId": "b", "tableId": "t", "fieldId": "f", "recordId": "r"}); err != nil {
+	if err := callAitableHelperToolContext(legacyTestContext(), "create_cell_doc", map[string]any{"baseId": "b", "tableId": "t", "fieldId": "f", "recordId": "r"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(caller.calls) != 3 || caller.calls[0].server != "aitable-helper" || caller.calls[1].server != "aitable-helper" || caller.calls[2].server != "aitable-helper" {

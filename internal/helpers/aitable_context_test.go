@@ -40,7 +40,7 @@ func TestCrossPlatformCoverageAitableRetryPreservesContext(t *testing.T) {
 		{"helper", "list_workflows", callAitableHelperToolContext},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), aitableCommandContextKey{}, "invocation"))
+			ctx, cancel := context.WithCancel(context.WithValue(legacyTestContext(), aitableCommandContextKey{}, "invocation"))
 			defer cancel()
 			retryable := fmt.Errorf("timeout: retryable: true")
 			caller := &aitableContextRetryCaller{aitableTestCaller: aitableTestCaller{errors: []error{retryable, retryable}}}
@@ -207,7 +207,7 @@ func TestCrossPlatformCoverageAitableCommandContextChains(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), aitableCommandContextKey{}, tc.name), time.Minute)
+			ctx, cancel := context.WithTimeout(context.WithValue(legacyTestContext(), aitableCommandContextKey{}, tc.name), time.Minute)
 			defer cancel()
 			caller := &aitableInvocationContextCaller{aitableContextRetryCaller: aitableContextRetryCaller{
 				aitableTestCaller: aitableTestCaller{responses: tc.responses, errors: tc.errors},
@@ -218,8 +218,8 @@ func TestCrossPlatformCoverageAitableCommandContextChains(t *testing.T) {
 			root := newAitableCommand()
 			installExampleGlobalFlags(root)
 			root.SilenceErrors, root.SilenceUsage = true, true
-			root.SetOut(io.Discard)
-			root.SetErr(io.Discard)
+			root.SetOut(GetFormatter().w)
+			root.SetErr(GetFormatter().errW)
 			root.SetArgs(append(append([]string{}, tc.args...), "--yes"))
 			if err := corecmd.ExecuteContextForTest(root, ctx); err != nil {
 				t.Fatal(err)

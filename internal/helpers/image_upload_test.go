@@ -5,7 +5,6 @@ package helpers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -73,7 +72,7 @@ func executeImageUploadLeaf(t *testing.T, caller *scriptedToolCaller, spec image
 	root.PersistentFlags().Bool("yes", false, "跳过确认")
 	root.PersistentFlags().Bool("dry-run", false, "仅预览不执行")
 	root.PersistentFlags().String("format", caller.Format(), "输出格式")
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root.SetContext(ctx)
 	root.PersistentPostRunE = func(executed *cobra.Command, _ []string) error {
 		_, _, err := output.EmitStoredResult(executed)
@@ -82,7 +81,7 @@ func executeImageUploadLeaf(t *testing.T, caller *scriptedToolCaller, spec image
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	root.SetOut(&stdout)
-	root.SetErr(io.Discard)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
 	err := corecmd.ExecuteForTest(root)
 	return stdout.String(), err

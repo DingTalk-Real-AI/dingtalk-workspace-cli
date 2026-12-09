@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
 	"os"
@@ -111,7 +113,7 @@ func defaultDiffDownloadLimited(ctx context.Context, url string, headers map[str
 	}
 
 	client := &http.Client{Timeout: diffDownloadTimeout}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return nil, err
 	}
@@ -252,31 +254,31 @@ func newMarkdownDiffCmd() *cobra.Command {
 				return fmt.Errorf("remote_vs_remote 模式至少需要指定 --version 或 --version2 之一")
 			}
 
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				dServer, dTool, dArgs := markdownFetchRouteTarget(nodeID, "", "")
 				if err := markdownDryRunDelegationPrecheck(cmd, dServer, dTool, dArgs); err != nil {
 					return err
 				}
-				deps.Out.PrintKeyValue("操作", "Markdown 内容 Diff")
-				deps.Out.PrintKeyValue("模式", mode)
-				deps.Out.PrintKeyValue("节点ID", nodeID)
+				Out(cmd).PrintKeyValue("操作", "Markdown 内容 Diff")
+				Out(cmd).PrintKeyValue("模式", mode)
+				Out(cmd).PrintKeyValue("节点ID", nodeID)
 				if version1 > 0 {
-					deps.Out.PrintKeyValue("左侧版本", fmt.Sprintf("%d", version1))
+					Out(cmd).PrintKeyValue("左侧版本", fmt.Sprintf("%d", version1))
 				} else {
-					deps.Out.PrintKeyValue("左侧版本", "最新")
+					Out(cmd).PrintKeyValue("左侧版本", "最新")
 				}
 				if localFile != "" {
-					deps.Out.PrintKeyValue("右侧", localFile)
+					Out(cmd).PrintKeyValue("右侧", localFile)
 				} else if version2 > 0 {
-					deps.Out.PrintKeyValue("右侧版本", fmt.Sprintf("%d", version2))
+					Out(cmd).PrintKeyValue("右侧版本", fmt.Sprintf("%d", version2))
 				} else {
-					deps.Out.PrintKeyValue("右侧版本", "最新")
+					Out(cmd).PrintKeyValue("右侧版本", "最新")
 				}
 				return nil
 			}
 
 			// 下载超时 context（与项目其他下载命令一致：10 分钟）
-			ctx, cancel := context.WithTimeout(context.Background(), diffDownloadTimeout)
+			ctx, cancel := context.WithTimeout(CommandContext(cmd), diffDownloadTimeout)
 			defer cancel()
 
 			// 类型守卫置于 dry-run 之后，确保 dry-run 不产生任何服务端调用
@@ -292,9 +294,9 @@ func newMarkdownDiffCmd() *cobra.Command {
 			}
 
 			// 输出格式读全局 --format（默认 json），json 时输出结构化结果，其余输出文本摘要
-			isJSON := deps.Caller.Format() == "json"
+			isJSON := Caller(CommandContext(cmd)).Format() == "json"
 			// 进度属带外诊断信息，统一写入 stderr，保证 stdout 在两种模式下都是纯净输出
-			progress := func(msg string) { fmt.Fprintln(os.Stderr, msg) }
+			progress := func(msg string) { fmt.Fprintln(cmd.ErrOrStderr(), msg) }
 
 			// 下载左侧内容
 			progress("[1/3] 获取左侧内容...")
@@ -308,7 +310,7 @@ func newMarkdownDiffCmd() *cobra.Command {
 			if localFile != "" {
 				// remote_vs_local: 读取本地文件（大小已校验）
 				progress("[2/3] 读取本地文件...")
-				data, err := os.ReadFile(localFile)
+				data, err := execctx.ReadFile(CommandContext(cmd), localFile)
 				if err != nil {
 					return fmt.Errorf("读取本地文件失败: %w", err)
 				}
@@ -358,20 +360,20 @@ func newMarkdownDiffCmd() *cobra.Command {
 					if err != nil {
 						return fmt.Errorf("JSON 序列化失败: %w", err)
 					}
-					deps.Out.PrintRaw(string(data))
+					Out(cmd).PrintRaw(string(data))
 				} else {
-					deps.Out.PrintKeyValue("模式", result.Mode)
+					Out(cmd).PrintKeyValue("模式", result.Mode)
 					if result.Changed {
-						deps.Out.PrintKeyValue("是否有变更", "是")
+						Out(cmd).PrintKeyValue("是否有变更", "是")
 					} else {
-						deps.Out.PrintKeyValue("是否有变更", "否")
+						Out(cmd).PrintKeyValue("是否有变更", "否")
 					}
-					deps.Out.PrintKeyValue("新增行数", fmt.Sprintf("%d", result.AddedLines))
-					deps.Out.PrintKeyValue("删除行数", fmt.Sprintf("%d", result.DeletedLines))
-					deps.Out.PrintKeyValue("差异块数", fmt.Sprintf("%d", result.Hunks))
+					Out(cmd).PrintKeyValue("新增行数", fmt.Sprintf("%d", result.AddedLines))
+					Out(cmd).PrintKeyValue("删除行数", fmt.Sprintf("%d", result.DeletedLines))
+					Out(cmd).PrintKeyValue("差异块数", fmt.Sprintf("%d", result.Hunks))
 					if result.Changed {
-						deps.Out.PrintRaw("")
-						deps.Out.PrintRaw(result.Diff)
+						Out(cmd).PrintRaw("")
+						Out(cmd).PrintRaw(result.Diff)
 					}
 				}
 			case <-time.After(diffComputeTimeout):

@@ -21,10 +21,10 @@ import (
 var outboundCallQuoteScopeValue = driveLatestScopeValue
 
 func outboundCallResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if corecmd.BoolFlag(cmd, "dry-run") || deps.Caller.DryRun() {
+	if corecmd.BoolFlag(cmd, "dry-run") || Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{"tool": tool, "arguments": args, "executed": false}, output.WithDryRun()), nil
 	}
-	result, err := deps.Caller.CallTool(cmd.Context(), outboundCallServer, tool, args)
+	result, err := Caller(CommandContext(cmd)).CallTool(CommandContext(cmd), outboundCallServer, tool, args)
 	if err != nil {
 		if tool == outboundCallCreateTool && outboundCallSubmissionUncertain(err) {
 			return outboundCallUnknown(), nil

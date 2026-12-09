@@ -6,6 +6,7 @@ package pat
 
 import (
 	"encoding/json"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"regexp"
 	"strings"
 
@@ -97,12 +98,21 @@ var BrowserPolicy = shortcut.Shortcut{
 		if rt.DryRun() {
 			return rt.Output(map[string]any{"scope": scope, "openBrowser": enabled, "executed": false, "verified": false})
 		}
-		configDir := patBrowserPolicyConfigDir()
-		written, err := patSetBrowserPolicy(configDir, agentCode, enabled)
-		if err != nil {
-			return err
+		var written, stored patcore.BrowserPolicySelection
+		var err error
+		ctx := rt.Command().Context()
+		if execctx.IsServerMode(ctx) {
+			written, err = patcore.SetRequestBrowserPolicy(ctx, agentCode, enabled)
+			if err == nil {
+				stored, err = patcore.ReadRequestBrowserPolicy(ctx, agentCode)
+			}
+		} else {
+			configDir := patBrowserPolicyConfigDir()
+			written, err = patSetBrowserPolicy(configDir, agentCode, enabled)
+			if err == nil {
+				stored, err = patReadBrowserPolicy(configDir, agentCode)
+			}
 		}
-		stored, err := patReadBrowserPolicy(configDir, agentCode)
 		if err != nil {
 			return err
 		}

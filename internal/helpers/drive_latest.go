@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -142,15 +141,15 @@ func runDriveListLatest(cmd *cobra.Command, baseArgs map[string]any, rootFolder 
 		}
 		return args
 	}
-	if deps.Caller.DryRun() {
-		return deps.Out.PrintJSON(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return Out(cmd).PrintJSON(map[string]any{
 			"tool":   "list_files",
 			"args":   buildArgs(""),
 			"latest": latest,
 			"note":   "dry-run：latest 为客户端能力，凑够 N 条即停，最多扫描 1000 条",
 		})
 	}
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -186,7 +185,7 @@ func runDriveListLatest(cmd *cobra.Command, baseArgs map[string]any, rootFolder 
 		}
 		pageToken = next
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "[drive-list] latest 扫描中: 已扫 %d 条，命中 %d/%d\n", scanned, len(collected), latest)
+			fmt.Fprintf(cmd.ErrOrStderr(), "[drive-list] latest 扫描中: 已扫 %d 条，命中 %d/%d\n", scanned, len(collected), latest)
 		}
 	}
 	if len(collected) < latest {
@@ -194,7 +193,7 @@ func runDriveListLatest(cmd *cobra.Command, baseArgs map[string]any, rootFolder 
 		if pattern != "" {
 			hint = fmt.Sprintf("dws drive list --folder <子目录ID> --pattern %q --latest %d", pattern, latest)
 		}
-		fmt.Fprintf(os.Stderr, "[drive-list] 已扫描 %d 条，找到 %d/%d 条；建议缩小范围：%s\n", scanned, len(collected), latest, hint)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[drive-list] 已扫描 %d 条，找到 %d/%d 条；建议缩小范围：%s\n", scanned, len(collected), latest, hint)
 	}
-	return deps.Out.PrintJSON(map[string]any{"items": collected})
+	return Out(cmd).PrintJSON(map[string]any{"items": collected})
 }

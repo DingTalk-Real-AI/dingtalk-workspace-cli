@@ -8,8 +8,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -118,7 +118,7 @@ func runChatCryptoDecrypt(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	layer, _ := cmd.Flags().GetString("layer")
-	result, err := chatCryptoClient.DecryptInbound(cmd.Context(), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{
+	result, err := chatCryptoClient.DecryptInbound(CommandContext(cmd), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{
 		Layer:      layer,
 		Ciphertext: string(ciphertext),
 	})
@@ -156,11 +156,11 @@ func readChatCryptoInput(cmd *cobra.Command) ([]byte, error) {
 	if strings.TrimSpace(filePath) == "-" {
 		raw, err = io.ReadAll(cmd.InOrStdin())
 	} else if strings.TrimSpace(filePath) != "" {
-		safePath, safeErr := apperrors.SafeInputPath(filePath)
+		safePath, safeErr := apperrors.SafeInputPathContext(CommandContext(cmd), filePath)
 		if safeErr != nil {
 			return nil, safeErr
 		}
-		raw, err = os.ReadFile(safePath)
+		raw, err = execctx.ReadFile(CommandContext(cmd), safePath)
 	} else {
 		raw = []byte(text)
 	}

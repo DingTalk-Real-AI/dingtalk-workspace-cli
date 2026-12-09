@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -78,14 +77,14 @@ func TestCrossPlatformCoverageDownloadMessageFileRemainingCoverage(t *testing.T)
 	})
 
 	client := mediaCoverageClient(func(*http.Request) (*http.Response, error) { return nil, boom })
-	if _, err := client.downloadMessageFile(context.Background(), "robot", "code"); err == nil {
+	if _, err := client.downloadMessageFile(legacyTestContext(), "robot", "code"); err == nil {
 		t.Fatal("API error returned nil")
 	}
 
 	client = mediaCoverageClient(func(req *http.Request) (*http.Response, error) {
 		return mediaCoverageResponse(200, `{"downloadUrl":":"}`, nil), nil
 	})
-	if _, err := client.downloadMessageFile(context.Background(), "robot", "code"); err == nil {
+	if _, err := client.downloadMessageFile(legacyTestContext(), "robot", "code"); err == nil {
 		t.Fatal("invalid download URL returned nil")
 	}
 
@@ -95,7 +94,7 @@ func TestCrossPlatformCoverageDownloadMessageFileRemainingCoverage(t *testing.T)
 		}
 		return nil, boom
 	})
-	if _, err := client.downloadMessageFile(context.Background(), "robot", "code"); err == nil {
+	if _, err := client.downloadMessageFile(legacyTestContext(), "robot", "code"); err == nil {
 		t.Fatal("download transport error returned nil")
 	}
 
@@ -107,22 +106,22 @@ func TestCrossPlatformCoverageDownloadMessageFileRemainingCoverage(t *testing.T)
 			return mediaCoverageResponse(status, "body", map[string]string{"Content-Type": "image/png"}), nil
 		})
 	}
-	if _, err := statusClient(500).downloadMessageFile(context.Background(), "robot", "code"); err == nil {
+	if _, err := statusClient(500).downloadMessageFile(legacyTestContext(), "robot", "code"); err == nil {
 		t.Fatal("HTTP status error returned nil")
 	}
 
 	mediaMkdirAll = func(string, os.FileMode) error { return boom }
-	if _, err := statusClient(200).downloadMessageFile(context.Background(), "robot", "code"); err == nil {
+	if _, err := statusClient(200).downloadMessageFile(legacyTestContext(), "robot", "code"); err == nil {
 		t.Fatal("mkdir error returned nil")
 	}
 	mediaMkdirAll = originalMkdir
 	mediaCreate = func(string) (*os.File, error) { return nil, boom }
-	if _, err := statusClient(200).downloadMessageFile(context.Background(), "robot", "code"); err == nil {
+	if _, err := statusClient(200).downloadMessageFile(legacyTestContext(), "robot", "code"); err == nil {
 		t.Fatal("create error returned nil")
 	}
 	mediaCreate = originalCreate
 	mediaCopy = func(io.Writer, io.Reader) (int64, error) { return 0, boom }
-	if _, err := statusClient(200).downloadMessageFile(context.Background(), "robot", "code"); err == nil {
+	if _, err := statusClient(200).downloadMessageFile(legacyTestContext(), "robot", "code"); err == nil {
 		t.Fatal("copy error returned nil")
 	}
 	mediaCopy = originalCopy
@@ -133,30 +132,30 @@ func TestCrossPlatformCoverageDentryMediaRemainingCoverage(t *testing.T) {
 	boom := errors.New("dentry failure")
 
 	client := mediaCoverageClient(func(*http.Request) (*http.Response, error) { return nil, boom })
-	if _, err := client.getUserUnionID(context.Background(), "user"); err == nil {
+	if _, err := client.getUserUnionID(legacyTestContext(), "user"); err == nil {
 		t.Fatal("union API error returned nil")
 	}
 	client = mediaCoverageClient(func(*http.Request) (*http.Response, error) {
 		return mediaCoverageResponse(200, `{}`, nil), nil
 	})
-	if _, err := client.getUserUnionID(context.Background(), "user"); err == nil {
+	if _, err := client.getUserUnionID(legacyTestContext(), "user"); err == nil {
 		t.Fatal("missing union ID returned nil")
 	}
 
 	client = mediaCoverageClient(func(*http.Request) (*http.Response, error) { return nil, boom })
-	if _, err := client.downloadDentryFile(context.Background(), 1, 2, "union", "file"); err == nil {
+	if _, err := client.downloadDentryFile(legacyTestContext(), 1, 2, "union", "file"); err == nil {
 		t.Fatal("download info API error returned nil")
 	}
 	client = mediaCoverageClient(func(*http.Request) (*http.Response, error) {
 		return mediaCoverageResponse(200, `{}`, nil), nil
 	})
-	if _, err := client.downloadDentryFile(context.Background(), 1, 2, "union", "file"); err == nil {
+	if _, err := client.downloadDentryFile(legacyTestContext(), 1, 2, "union", "file"); err == nil {
 		t.Fatal("missing resource URL returned nil")
 	}
 	client = mediaCoverageClient(func(*http.Request) (*http.Response, error) {
 		return mediaCoverageResponse(200, `{"resourceUrl":":"}`, nil), nil
 	})
-	if _, err := client.downloadDentryFile(context.Background(), 1, 2, "union", "file"); err == nil {
+	if _, err := client.downloadDentryFile(legacyTestContext(), 1, 2, "union", "file"); err == nil {
 		t.Fatal("invalid resource URL returned nil")
 	}
 
@@ -174,13 +173,13 @@ func TestCrossPlatformCoverageDentryMediaRemainingCoverage(t *testing.T) {
 			return mediaCoverageResponse(status, "body", map[string]string{"Content-Type": "image/gif"}), nil
 		})
 	}
-	if _, err := dentryClient(200, boom).downloadDentryFile(context.Background(), 1, 2, "union", "file"); err == nil {
+	if _, err := dentryClient(200, boom).downloadDentryFile(legacyTestContext(), 1, 2, "union", "file"); err == nil {
 		t.Fatal("download transport error returned nil")
 	}
-	if _, err := dentryClient(500, nil).downloadDentryFile(context.Background(), 1, 2, "union", "file"); err == nil {
+	if _, err := dentryClient(500, nil).downloadDentryFile(legacyTestContext(), 1, 2, "union", "file"); err == nil {
 		t.Fatal("download HTTP status returned nil")
 	}
-	path, err := dentryClient(200, nil).downloadDentryFile(context.Background(), 1, 2, "union", "")
+	path, err := dentryClient(200, nil).downloadDentryFile(legacyTestContext(), 1, 2, "union", "")
 	if err != nil {
 		t.Fatalf("extension fallback success: %v", err)
 	}
@@ -195,17 +194,17 @@ func TestCrossPlatformCoverageDentryMediaRemainingCoverage(t *testing.T) {
 		mediaCopy = originalCopy
 	})
 	mediaMkdirAll = func(string, os.FileMode) error { return boom }
-	if _, err := dentryClient(200, nil).downloadDentryFile(context.Background(), 1, 2, "union", ""); err == nil {
+	if _, err := dentryClient(200, nil).downloadDentryFile(legacyTestContext(), 1, 2, "union", ""); err == nil {
 		t.Fatal("dentry mkdir error returned nil")
 	}
 	mediaMkdirAll = originalMkdir
 	mediaCreate = func(string) (*os.File, error) { return nil, boom }
-	if _, err := dentryClient(200, nil).downloadDentryFile(context.Background(), 1, 2, "union", "file.txt"); err == nil {
+	if _, err := dentryClient(200, nil).downloadDentryFile(legacyTestContext(), 1, 2, "union", "file.txt"); err == nil {
 		t.Fatal("dentry create error returned nil")
 	}
 	mediaCreate = originalCreate
 	mediaCopy = func(io.Writer, io.Reader) (int64, error) { return 0, boom }
-	if _, err := dentryClient(200, nil).downloadDentryFile(context.Background(), 1, 2, "union", "file.txt"); err == nil {
+	if _, err := dentryClient(200, nil).downloadDentryFile(legacyTestContext(), 1, 2, "union", "file.txt"); err == nil {
 		t.Fatal("dentry copy error returned nil")
 	}
 }

@@ -15,7 +15,7 @@ func TestCrossPlatformCoverageAttendanceResponseAndDateCoverage(t *testing.T) {
 	deps.Out.w = io.Discard
 	deps.Out.errW = io.Discard
 
-	printGroupModifyDeeplink(nil)
+	printGroupModifyDeeplink(legacyTestContext(), nil)
 	for _, value := range []map[string]any{
 		{},
 		{"corpId": "corp"},
@@ -24,7 +24,7 @@ func TestCrossPlatformCoverageAttendanceResponseAndDateCoverage(t *testing.T) {
 		{"result": map[string]any{"groupSettingVO": map[string]any{"corpId": "corp", "groupId": float64(3)}}},
 		{"result": map[string]any{"groupVO": map[string]any{"corpId": "corp", "groupId": int64(4)}}},
 	} {
-		printGroupModifyDeeplink(value)
+		printGroupModifyDeeplink(legacyTestContext(), value)
 		_ = pickStringField(value, "corpId")
 		_ = pickInt64StringField(value, "missing", "groupId", "id")
 	}

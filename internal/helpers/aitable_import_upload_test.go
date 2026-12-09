@@ -5,7 +5,6 @@
 package helpers
 
 import (
-	"context"
 	"io"
 	"reflect"
 	"strings"
@@ -24,10 +23,10 @@ func runAitableImportUploadCommand(t *testing.T, args ...string) (*aitableTestCa
 	cmd := newAitableCommand()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetArgs(append([]string{"import", "upload"}, args...))
-	return caller, corecmd.ExecuteContextForTest(cmd, context.Background())
+	return caller, corecmd.ExecuteContextForTest(cmd, legacyTestContext())
 }
 
 func TestAitableImportUploadRequiresPositiveFileSize(t *testing.T) {

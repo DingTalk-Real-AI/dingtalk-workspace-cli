@@ -10,7 +10,7 @@ package helpers
 import (
 	"bytes"
 	"context"
-	"io"
+
 	"strings"
 	"testing"
 
@@ -60,8 +60,8 @@ func TestReportEntrySubmitRequiresRecipientFlag(t *testing.T) {
 		}
 	}
 
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	// Cobra 的 Execute 会跳回 Root 执行，必须携带完整命令路径；

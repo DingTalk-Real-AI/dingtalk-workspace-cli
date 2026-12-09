@@ -32,7 +32,7 @@ func TestCrossPlatformCoverageAITableRecordViewIdentityAndFilter(t *testing.T) {
 	c := &parityViewCaller{payload: `{"data":{"views":[{"viewId":"unrelated"},{"viewId":"v","viewType":"Grid","baseId":"b","tableId":"t","filter":{"operator":"and","operands":[{"operator":"eq","operands":["f","A"]}]},"sort":[{"fieldId":"n","direction":"desc"}]}]}}`}
 	InitDepsForTest(t, c)
 	p := map[string]any{"baseId": "b", "tableId": "t"}
-	got, err := AITableQueryWithView(context.Background(), p, "v", false)
+	got, err := AITableQueryWithView(legacyTestContext(), p, "v", false)
 	if err != nil || c.calls != 1 || got["filters"] == nil || got["sort"] == nil {
 		t.Fatal(got, err)
 	}
@@ -44,17 +44,17 @@ func TestCrossPlatformCoverageAITableRecordViewIdentityAndFilter(t *testing.T) {
 	}
 	explicit := map[string]any{"operator": "and", "operands": []any{map[string]any{"operator": "gt", "operands": []any{"n", float64(10)}}}}
 	p["filters"] = explicit
-	got, err = AITableQueryWithView(context.Background(), p, "v", false)
+	got, err = AITableQueryWithView(legacyTestContext(), p, "v", false)
 	if err != nil || !reflect.DeepEqual(got["filters"], explicit) {
 		t.Fatal(got, err)
 	}
-	got, err = AITableQueryWithView(context.Background(), p, "v", true)
+	got, err = AITableQueryWithView(legacyTestContext(), p, "v", true)
 	if err != nil || len(got["filters"].(map[string]any)["operands"].([]any)) != 2 {
 		t.Fatal(got, err)
 	}
 	p["recordIds"] = []string{"r"}
 	before := c.calls
-	if _, err = AITableQueryWithView(context.Background(), p, "v", true); err == nil || c.calls != before {
+	if _, err = AITableQueryWithView(legacyTestContext(), p, "v", true); err == nil || c.calls != before {
 		t.Fatal("ID selector combined unsafely")
 	}
 }
@@ -62,7 +62,7 @@ func TestCrossPlatformCoverageAITableRecordViewRejectsUnknown(t *testing.T) {
 	for _, payload := range []string{`null`, `{"success":true}`, `{"views":{}}`, `{"views":[null]}`, `{"views":[{}]}`, `{"views":[{"viewId":"other"}]}`, `{"views":[{"viewId":"v"},{"viewId":"v"}]}`, `{"views":[{"viewId":"v","baseId":"wrong"}]}`, `{"views":[{"viewId":"v"}]}`, `{"views":[{"viewId":"v","filter":[]}]}`} {
 		c := &parityViewCaller{payload: payload}
 		InitDepsForTest(t, c)
-		if _, err := AITableQueryWithView(context.Background(), map[string]any{"baseId": "b", "tableId": "t"}, "v", false); err == nil {
+		if _, err := AITableQueryWithView(legacyTestContext(), map[string]any{"baseId": "b", "tableId": "t"}, "v", false); err == nil {
 			t.Fatal(payload)
 		}
 	}
@@ -89,7 +89,7 @@ func TestCrossPlatformCoverageAITableRecordViewNeverTreatsFormAsAllRows(t *testi
 		b, _ := json.Marshal(map[string]any{"views": []any{map[string]any{"viewId": "v", "viewType": kind, "filter": []any{}, "sort": []any{}}}})
 		c := &parityViewCaller{payload: string(b)}
 		InitDepsForTest(t, c)
-		if _, err := AITableQueryWithView(context.Background(), map[string]any{"baseId": "b", "tableId": "t"}, "v", true); err == nil || c.calls != 1 {
+		if _, err := AITableQueryWithView(legacyTestContext(), map[string]any{"baseId": "b", "tableId": "t"}, "v", true); err == nil || c.calls != 1 {
 			t.Fatal(kind, err, c.calls)
 		}
 	}
@@ -133,13 +133,13 @@ func TestCrossPlatformCoverageAITableViewScopeFailures(t *testing.T) {
 	} {
 		c := &parityViewCaller{payload: `{"result":{"views":[` + tc.view + `]}}`}
 		InitDepsForTest(t, c)
-		if _, err := AITableQueryWithView(context.Background(), tc.params, "v", tc.restrict); err == nil {
+		if _, err := AITableQueryWithView(legacyTestContext(), tc.params, "v", tc.restrict); err == nil {
 			t.Fatal(tc.view, tc.params)
 		}
 	}
 	c := &parityViewCaller{}
 	InitDepsForTest(t, c)
-	if _, err := AITableQueryWithView(context.Background(), nil, " ", false); err == nil || c.calls != 0 {
+	if _, err := AITableQueryWithView(legacyTestContext(), nil, " ", false); err == nil || c.calls != 0 {
 		t.Fatal(err, c.calls)
 	}
 	var multi any
@@ -152,7 +152,7 @@ func TestCrossPlatformCoverageAITableViewScopeFailures(t *testing.T) {
 func TestCrossPlatformCoverageAITableViewReadFailureAndAtomicCompleteness(t *testing.T) {
 	c := &recordQueryE2ECaller{steps: []recordQueryE2EStep{{err: fmt.Errorf("offline")}}}
 	InitDepsForTest(t, c)
-	if _, err := AITableQueryWithView(context.Background(), nil, "v", false); err == nil {
+	if _, err := AITableQueryWithView(legacyTestContext(), nil, "v", false); err == nil {
 		t.Fatal("ignored MCP error")
 	}
 	for _, raw := range []string{`{"records":[null],"hasMore":false}`, `{"records":[{}],"hasMore":false}`, `{"records":[{"recordId":"r"},{"recordId":"r"}],"hasMore":false}`} {

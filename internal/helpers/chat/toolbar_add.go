@@ -40,7 +40,7 @@ func newToolbarAddCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--shortcut-ids: %w", err)
 			}
-			err = callMCPToolOnServer("im", "add_shortcut_to_bar", map[string]any{
+			err = callMCPToolOnServerContext(cmd.Context(), "im", "add_shortcut_to_bar", map[string]any{
 				"openConversationId": cid,
 				"shortcutIds":        ids,
 			})

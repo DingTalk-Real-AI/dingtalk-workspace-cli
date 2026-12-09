@@ -545,7 +545,7 @@ var sportCreateFlatKeys = []string{
 // dry-run 在本地返回请求预览，并由 output.WithDryRun 标记统一信封；
 // 不调用 ToolCaller，避免将 adapter 的 JSON-RPC 回显当作业务结果。
 func sportCallResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	caller := GetCaller()
+	caller := Caller(CommandContext(cmd))
 	if caller == nil {
 		return nil, apperrors.NewInternal("MCP caller is not initialized")
 	}
@@ -554,7 +554,7 @@ func sportCallResult(cmd *cobra.Command, tool string, args map[string]any) (outp
 			"tool": tool, "arguments": args, "executed": false,
 		}, output.WithDryRun()), nil
 	}
-	data, err := CallMCPToolDataOnServer(cmd.Context(), sportServerID, tool, args)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), sportServerID, tool, args)
 	if err != nil {
 		return nil, err
 	}

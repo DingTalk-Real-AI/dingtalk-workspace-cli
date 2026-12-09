@@ -14,9 +14,10 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -113,8 +114,11 @@ func validatePivotFieldArray(props map[string]any, name string) error {
 }
 
 func readPivotProperties(raw string, requireValues bool) (map[string]any, error) {
+	return readPivotPropertiesContext(context.Background(), raw, requireValues)
+}
+func readPivotPropertiesContext(ctx context.Context, raw string, requireValues bool) (map[string]any, error) {
 	if strings.HasPrefix(raw, "@") {
-		data, err := os.ReadFile(strings.TrimPrefix(raw, "@"))
+		data, err := execctx.ReadFile(ctx, strings.TrimPrefix(raw, "@"))
 		if err != nil {
 			return nil, fmt.Errorf("读取 properties 文件失败: %w", err)
 		}
@@ -156,7 +160,7 @@ func newPivotTableCmd() *cobra.Command {
 			if value, _ := cmd.Flags().GetString("pivot-table-id"); value != "" {
 				args["pivotTableId"] = value
 			}
-			return callMCPTool("list_pivot_tables", args)
+			return callMCPToolContext(CommandContext(cmd), "list_pivot_tables", args)
 		},
 	}
 	DeclareLeafMetadata(listCmd, LeafSpec{
@@ -207,7 +211,7 @@ func newPivotTableCmd() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "node", "source", "properties"); err != nil {
 				return err
 			}
-			properties, err := readPivotProperties(mustGetFlag(cmd, "properties"), true)
+			properties, err := readPivotPropertiesContext(CommandContext(cmd), mustGetFlag(cmd, "properties"), true)
 			if err != nil {
 				return err
 			}
@@ -222,7 +226,7 @@ func newPivotTableCmd() *cobra.Command {
 			if value, _ := cmd.Flags().GetString("target-position"); value != "" {
 				args["targetPosition"] = value
 			}
-			return callMCPTool("create_pivot_table", args)
+			return callMCPToolContext(CommandContext(cmd), "create_pivot_table", args)
 		},
 	}
 	DeclareLeafMetadata(createCmd, LeafSpec{
@@ -271,11 +275,11 @@ func newPivotTableCmd() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "node", "sheet-id", "pivot-table-id", "properties"); err != nil {
 				return err
 			}
-			properties, err := readPivotProperties(mustGetFlag(cmd, "properties"), false)
+			properties, err := readPivotPropertiesContext(CommandContext(cmd), mustGetFlag(cmd, "properties"), false)
 			if err != nil {
 				return err
 			}
-			return callMCPTool("update_pivot_table", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_pivot_table", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"pivotTableId": mustGetFlag(cmd, "pivot-table-id"),
@@ -334,7 +338,7 @@ func newPivotTableCmd() *cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("delete_pivot_table", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_pivot_table", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(deleteCmd, LeafSpec{

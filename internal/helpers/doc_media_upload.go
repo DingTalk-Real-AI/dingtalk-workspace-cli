@@ -15,7 +15,7 @@ import (
 // runDocMediaUpload 上传绑定到文档 nodeId 的可复用媒体资源，但不插入正文块。
 // 白板 Vector/SVG 使用返回的 resourceId 与 resourceUrl 引用同一文档下的资源。
 func runDocMediaUpload(cmd *cobra.Command, _ []string) error {
-	return RunDocMediaUploadWithResult(cmd, func(data map[string]any) error { return deps.Out.PrintJSON(data) })
+	return RunDocMediaUploadWithResult(cmd, func(data map[string]any) error { return Out(cmd).PrintJSON(data) })
 }
 
 // RunDocMediaUploadWithResult shares the existing upload without coupling the
@@ -56,8 +56,8 @@ func RunDocMediaUploadWithFile(cmd *cobra.Command, filePath, originalName string
 		mimeType = inferMimeType(fileName)
 	}
 
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer("doc", "get_doc_attachment_upload_info", map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "get_doc_attachment_upload_info", map[string]any{
 			"nodeId":   nodeID,
 			"fileName": fileName,
 			"fileSize": float64(fileInfo.Size()),
@@ -68,7 +68,7 @@ func RunDocMediaUploadWithFile(cmd *cobra.Command, filePath, originalName string
 	// 用户确认由 DeclareLeafMetadata(user_required) 的 ConfirmSafety 门控接管：
 	// 推迟到首次 deps.Caller.CallTool（下方 get_doc_attachment_upload_info），
 	// 避免与门控双读 stdin。--yes / --dry-run 经 confirmationBypass 跳过。
-	text, err := callMCPToolReturnTextOnServer(cmd.Context(), "doc", "get_doc_attachment_upload_info", map[string]any{
+	text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "doc", "get_doc_attachment_upload_info", map[string]any{
 		"nodeId":   nodeID,
 		"fileName": fileName,
 		"fileSize": float64(fileInfo.Size()),
@@ -84,7 +84,7 @@ func RunDocMediaUploadWithFile(cmd *cobra.Command, filePath, originalName string
 	if strings.TrimSpace(resourceURL) == "" {
 		return fmt.Errorf("incomplete attachment upload info: missing resourceUrl")
 	}
-	if err := httpPutFile(cmd.Context(), uploadURL, map[string]string{"Content-Type": mimeType}, filePath, fileInfo.Size()); err != nil {
+	if err := httpPutFile(CommandContext(cmd), uploadURL, map[string]string{"Content-Type": mimeType}, filePath, fileInfo.Size()); err != nil {
 		message := strings.ReplaceAll(err.Error(), uploadURL, "<redacted upload URL>")
 		return fmt.Errorf("document media upload failed: %s", message)
 	}

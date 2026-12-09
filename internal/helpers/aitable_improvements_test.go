@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"io"
 	"strings"
@@ -24,7 +24,7 @@ func executeAitableImprovementForTest(t *testing.T, caller *aitableAppCaller, ar
 	root.PersistentFlags().String("format", "json", "output")
 	root.PersistentFlags().Bool("dry-run", false, "preview")
 	root.SetIn(strings.NewReader(""))
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root.SetContext(ctx)
 	root.SetArgs(args)
 	return corecmd.ExecuteForTest(root)
@@ -93,7 +93,7 @@ func TestCrossPlatformCoverageAitableImprovementTemplateDocumentationReachesCLI(
 			root.SilenceErrors = true
 			root.SilenceUsage = true
 			root.PersistentFlags().String("format", "json", "output")
-			ctx, _ := output.WithResultStore(context.Background())
+			ctx, _ := output.WithResultStore(legacyTestContext())
 			root.SetContext(ctx)
 			root.SetOut(&stdout)
 			root.SetErr(&stderr)

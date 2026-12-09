@@ -40,7 +40,7 @@ func newToolbarHideCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--shortcut-ids: %w", err)
 			}
-			err = callMCPToolOnServer("im", "hide_shortcut_from_bar", map[string]any{
+			err = callMCPToolOnServerContext(cmd.Context(), "im", "hide_shortcut_from_bar", map[string]any{
 				"openConversationId": cid,
 				"shortcutIds":        ids,
 			})

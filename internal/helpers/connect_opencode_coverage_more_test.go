@@ -25,7 +25,7 @@ func TestCrossPlatformCoverageOpencodeForwarderRemainingEdges(t *testing.T) {
 		client, closeServer := opencodeTestClient(t, func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "failed", http.StatusInternalServerError) })
 		defer closeServer()
 		f := &opencodeForwarder{server: &opencodeServer{}, sessions: newOpencodeSessions("")}
-		if _, err := f.forwardWithClient(context.Background(), client, "conv", "text", nil); err == nil {
+		if _, err := f.forwardWithClient(legacyTestContext(), client, "conv", "text", nil); err == nil {
 			t.Fatal("create error returned nil")
 		}
 	})
@@ -44,11 +44,11 @@ func TestCrossPlatformCoverageOpencodeForwarderRemainingEdges(t *testing.T) {
 		})
 		defer closeServer()
 		f := &opencodeForwarder{server: &opencodeServer{}}
-		if _, err := f.forwardWithClient(context.Background(), client, "conv", "text", nil); err == nil {
+		if _, err := f.forwardWithClient(legacyTestContext(), client, "conv", "text", nil); err == nil {
 			t.Fatal("message error returned nil")
 		}
 		response = "backend"
-		if reply, err := f.forwardWithClient(context.Background(), client, "conv", "text", nil); err != nil || !strings.Contains(reply, "backend") {
+		if reply, err := f.forwardWithClient(legacyTestContext(), client, "conv", "text", nil); err != nil || !strings.Contains(reply, "backend") {
 			t.Fatalf("backend reply=%q error=%v", reply, err)
 		}
 	})
@@ -65,16 +65,16 @@ func TestCrossPlatformCoverageOpencodeForwarderRemainingEdges(t *testing.T) {
 		t.Fatalf("absolute cwd = %q", got)
 	}
 
-	if err := (&opencodeForwarder{}).clearSession(context.Background(), "conv"); err != nil {
+	if err := (&opencodeForwarder{}).clearSession(legacyTestContext(), "conv"); err != nil {
 		t.Fatal(err)
 	}
 	f.sessions = newOpencodeSessions("")
-	if err := f.clearSession(context.Background(), "conv"); err != nil {
+	if err := f.clearSession(legacyTestContext(), "conv"); err != nil {
 		t.Fatal(err)
 	}
 	f.sessions.set("conv", "session")
 	f.server = newOpencodeServer(filepath.Join(t.TempDir(), "missing"), nil, "", false)
-	if err := f.clearSession(context.Background(), "conv"); err == nil {
+	if err := f.clearSession(legacyTestContext(), "conv"); err == nil {
 		t.Fatal("server ensure error returned nil")
 	}
 }
@@ -96,21 +96,21 @@ func TestCrossPlatformCoverageOpencodeServerEnsureAndCloseEdges(t *testing.T) {
 	}))
 	defer healthy.Close()
 	s := &opencodeServer{baseURL: healthy.URL}
-	if _, err := s.ensure(context.Background()); err != nil || s.httpClient == nil {
+	if _, err := s.ensure(legacyTestContext()); err != nil || s.httpClient == nil {
 		t.Fatalf("existing server ensure: %v", err)
 	}
 
 	opencodeFreeLocalPort = func() (int, error) { return 0, errors.New("port") }
-	if _, err := newOpencodeServer("bin", nil, "", false).ensure(context.Background()); err == nil {
+	if _, err := newOpencodeServer("bin", nil, "", false).ensure(legacyTestContext()); err == nil {
 		t.Fatal("port error returned nil")
 	}
 	opencodeFreeLocalPort = origPort
-	if _, err := newOpencodeServer(filepath.Join(t.TempDir(), "missing"), nil, "", false).ensure(context.Background()); err == nil {
+	if _, err := newOpencodeServer(filepath.Join(t.TempDir(), "missing"), nil, "", false).ensure(legacyTestContext()); err == nil {
 		t.Fatal("start error returned nil")
 	}
 
 	opencodeExecCommand = func(string, ...string) *exec.Cmd { return exec.Command("sh", "-c", "sleep 5") }
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	s = newOpencodeServer("ignored", nil, t.TempDir(), false)
 	if _, err := s.ensure(ctx); err == nil {
@@ -125,7 +125,7 @@ func TestCrossPlatformCoverageOpencodeServerEnsureAndCloseEdges(t *testing.T) {
 	opencodeWaitHealthy = func(*opencodeServer, context.Context, *opencodeHTTPClient) error { return nil }
 	opencodeExecCommand = func(string, ...string) *exec.Cmd { return exec.Command("sh", "-c", "sleep 5") }
 	s = newOpencodeServer("ignored", nil, "", false)
-	if client, err := s.ensure(context.Background()); err != nil || client == nil {
+	if client, err := s.ensure(legacyTestContext()); err != nil || client == nil {
 		t.Fatalf("successful startup: client=%v err=%v", client, err)
 	}
 	_ = s.close()
@@ -139,7 +139,7 @@ func TestCrossPlatformCoverageOpencodeServerEnsureAndCloseEdges(t *testing.T) {
 	go func(cmd *exec.Cmd) { done <- cmd.Wait() }(proc)
 	s = &opencodeServer{cmd: proc, done: done, baseURL: "http://127.0.0.1:1", httpClient: &http.Client{}}
 	opencodeFreeLocalPort = func() (int, error) { return 0, errors.New("after-close") }
-	if _, err := s.ensure(context.Background()); err == nil {
+	if _, err := s.ensure(legacyTestContext()); err == nil {
 		t.Fatal("replacement error returned nil")
 	}
 	opencodeFreeLocalPort = origPort
@@ -165,7 +165,7 @@ func TestCrossPlatformCoverageOpencodeWaitHealthyRemainingEdges(t *testing.T) {
 	})
 	helperSleep = func(time.Duration) { time.Sleep(time.Millisecond) }
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	s := &opencodeServer{}
 	if err := s.waitHealthy(ctx, &opencodeHTTPClient{}); !errors.Is(err, context.Canceled) {
@@ -175,24 +175,24 @@ func TestCrossPlatformCoverageOpencodeWaitHealthyRemainingEdges(t *testing.T) {
 	for _, processErr := range []error{errors.New("exit"), nil} {
 		s = &opencodeServer{done: make(chan error, 1)}
 		s.done <- processErr
-		if err := s.waitHealthy(context.Background(), &opencodeHTTPClient{}); err == nil {
+		if err := s.waitHealthy(legacyTestContext(), &opencodeHTTPClient{}); err == nil {
 			t.Fatal("process exit returned nil")
 		}
 	}
 
 	opencodeServerStartupWait = 3 * time.Millisecond
 	bad := &opencodeHTTPClient{baseURL: "http://127.0.0.1:1", httpClient: &http.Client{}}
-	if err := s.waitHealthy(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "超时") {
+	if err := s.waitHealthy(legacyTestContext(), bad); err == nil || !strings.Contains(err.Error(), "超时") {
 		t.Fatalf("health timeout=%v", err)
 	}
 	opencodeServerStartupWait = 0
-	if err := s.waitHealthy(context.Background(), bad); err == nil {
+	if err := s.waitHealthy(legacyTestContext(), bad); err == nil {
 		t.Fatal("empty timeout returned nil")
 	}
 }
 
 func TestCrossPlatformCoverageOpencodeHTTPClientRemainingEdges(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	empty := &opencodeHTTPClient{httpClient: &http.Client{}}
 	if err := empty.health(ctx); err == nil {
 		t.Fatal("empty URL health returned nil")
@@ -241,7 +241,7 @@ func TestCrossPlatformCoverageOpencodeHTTPClientRemainingEdges(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageOpencodeDoJSONAndPartsEdges(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	client := &opencodeHTTPClient{baseURL: "http://example.invalid", httpClient: &http.Client{}}
 	if err := client.doJSON(ctx, http.MethodPost, "/x", make(chan int), nil); err == nil {
 		t.Fatal("marshal error returned nil")

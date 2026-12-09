@@ -97,7 +97,7 @@ func TestCrossPlatformCoverageAtMentionPollerStartAndPollCoverage(t *testing.T) 
 		return ch, func() {}
 	}
 	atPollExecutable = func() (string, error) { return "", errors.New("executable") }
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	p := newAtPollForTest(&atPollSignalForwarder{done: make(chan struct{}, 1)}, &connectExtras{})
 	stopped := p.start(ctx)
 	select {
@@ -108,12 +108,12 @@ func TestCrossPlatformCoverageAtMentionPollerStartAndPollCoverage(t *testing.T) 
 	cancel()
 	waitAtPollStop(t, stopped)
 
-	p.poll(context.Background())
+	p.poll(legacyTestContext())
 	atPollExecutable = func() (string, error) { return "test", nil }
 	atPollCommandContext = func(context.Context, string, ...string) *exec.Cmd {
 		return exec.Command("sh", "-c", "exit 3")
 	}
-	p.poll(context.Background())
+	p.poll(legacyTestContext())
 
 	outputs := []string{
 		`{`,
@@ -128,7 +128,7 @@ func TestCrossPlatformCoverageAtMentionPollerStartAndPollCoverage(t *testing.T) 
 			cmd.Env = append(cmd.Environ(), "AT_POLL_OUTPUT="+value)
 			return cmd
 		}
-		p.poll(context.Background())
+		p.poll(legacyTestContext())
 	}
 }
 
@@ -138,11 +138,11 @@ func TestCrossPlatformCoverageAtMentionPollerHandleCoverage(t *testing.T) {
 	p := newAtPollForTest(&atPollSignalForwarder{done: make(chan struct{}, 1)}, &connectExtras{})
 	empty := base
 	empty.Content = ""
-	p.handleMessage(context.Background(), empty)
+	p.handleMessage(legacyTestContext(), empty)
 
 	denied := &atPollSignalForwarder{done: make(chan struct{}, 1)}
 	p = newAtPollForTest(denied, &connectExtras{gate: newConnectGate([]string{"other"}, nil, 0)})
-	p.handleMessage(context.Background(), base)
+	p.handleMessage(legacyTestContext(), base)
 	time.Sleep(20 * time.Millisecond)
 	select {
 	case <-denied.done:
@@ -156,12 +156,12 @@ func TestCrossPlatformCoverageAtMentionPollerHandleCoverage(t *testing.T) {
 	fallback := base
 	fallback.SenderNick = ""
 	fallback.OpenConversationID = ""
-	p.handleMessage(context.Background(), fallback)
+	p.handleMessage(legacyTestContext(), fallback)
 	waitAtPollForward(t, plain)
 
 	failing := &atPollSignalForwarder{err: errors.New("agent failed"), done: make(chan struct{}, 1)}
 	p = newAtPollForTest(failing, &connectExtras{})
-	p.handleMessage(context.Background(), fallback)
+	p.handleMessage(legacyTestContext(), fallback)
 	waitAtPollForward(t, failing)
 
 	origBase := dingtalkCardAPIBase
@@ -180,20 +180,20 @@ func TestCrossPlatformCoverageAtMentionPollerHandleCoverage(t *testing.T) {
 	streamBase := &atPollSignalForwarder{reply: "reply", done: make(chan struct{}, 2)}
 	stream := &atPollStreamingForwarder{atPollSignalForwarder: streamBase}
 	p = newAtPollForTest(stream, &connectExtras{})
-	p.handleMessage(context.Background(), base)
+	p.handleMessage(legacyTestContext(), base)
 	waitAtPollForward(t, streamBase)
 
 	slow := &atPollSignalForwarder{delay: 30 * time.Millisecond, done: make(chan struct{}, 4)}
 	p = newAtPollForTest(slow, &connectExtras{})
-	p.handleMessage(context.Background(), base)
+	p.handleMessage(legacyTestContext(), base)
 	second := base
 	second.MsgID = "m2"
 	second.Content = `{"text":"second"}`
 	third := base
 	third.MsgID = "m3"
 	third.Content = `{"text":"third"}`
-	p.handleMessage(context.Background(), second)
-	p.handleMessage(context.Background(), third)
+	p.handleMessage(legacyTestContext(), second)
+	p.handleMessage(legacyTestContext(), third)
 	waitAtPollForward(t, slow)
 	waitAtPollForward(t, slow)
 }
@@ -212,24 +212,24 @@ func TestCrossPlatformCoverageAtMentionPollerSendGroupReplyCoverage(t *testing.T
 		}
 	}))
 	dingtalkCardAPIBase = server.URL
-	if err := p.sendGroupReply(context.Background(), "conv", "reply"); err != nil {
+	if err := p.sendGroupReply(legacyTestContext(), "conv", "reply"); err != nil {
 		t.Fatalf("send success: %v", err)
 	}
 	server.Close()
-	if err := p.sendGroupReply(context.Background(), "conv", "reply"); err == nil {
+	if err := p.sendGroupReply(legacyTestContext(), "conv", "reply"); err == nil {
 		t.Fatal("transport error returned nil")
 	}
 
 	p.botClient.token = "token"
 	p.botClient.tokenExp = time.Now().Add(time.Hour)
 	dingtalkCardAPIBase = "%"
-	if err := p.sendGroupReply(context.Background(), "conv", "reply"); err == nil {
+	if err := p.sendGroupReply(legacyTestContext(), "conv", "reply"); err == nil {
 		t.Fatal("invalid request URL returned nil")
 	}
 
 	p.botClient.token = ""
 	p.botClient.tokenExp = time.Time{}
-	if err := p.sendGroupReply(context.Background(), "conv", "reply"); err == nil {
+	if err := p.sendGroupReply(legacyTestContext(), "conv", "reply"); err == nil {
 		t.Fatal("token request error returned nil")
 	}
 }

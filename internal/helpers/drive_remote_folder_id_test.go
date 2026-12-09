@@ -25,7 +25,7 @@ func TestCrossPlatformCoverageDriveRemoteTree_folderIDFallbacks(t *testing.T) {
 			testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 			testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
-			if _, err := fetchRemoteDriveTree(context.Background(), "", "ROOT", true); err != nil {
+			if _, err := fetchRemoteDriveTree(legacyTestContext(), "", "ROOT", true); err != nil {
 				t.Fatalf("fetch with %s: %v", key, err)
 			}
 			if got := len(caller.callsFor("list_files")); got != 2 {
@@ -65,7 +65,7 @@ func TestCrossPlatformCoverageDriveRemoteTree_missingFolderIDFailsClosed(t *test
 			testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 			testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
-			err := fetcher.fetch(context.Background())
+			err := fetcher.fetch(legacyTestContext())
 			if err == nil || !strings.Contains(err.Error(), "目录 ID") || !strings.Contains(err.Error(), "sub") {
 				t.Fatalf("error = %v, want missing folder ID for sub", err)
 			}

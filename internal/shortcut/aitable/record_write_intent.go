@@ -4,10 +4,12 @@
 package aitable
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,8 +62,17 @@ func persistRecordWriteIntent(rt *shortcut.RuntimeContext, batch []map[string]an
 		RequestDigest: hex.EncodeToString(digest[:]), BatchOffset: offset,
 		RecordCount: len(batch), CreateCount: creates, State: "prepared"}
 	raw, _ = json.MarshalIndent(intent, "", "  ")
-	path := filepath.Join(config.DefaultConfigDir(), "aitable", "write-intents", uuid.NewString()+".json")
-	if err := aitableTaskWriteJSON(path, append(raw, '\n')); err != nil {
+	directory := ""
+	if execctx.IsServerMode(rt.Command().Context()) {
+		directory = filepath.Join(".dws", "aitable", "write-intents")
+	} else {
+		directory = filepath.Join(config.DefaultConfigDir(), "aitable", "write-intents")
+	}
+	if err := execctx.MkdirAll(rt.Command().Context(), directory, 0700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(directory, uuid.NewString()+".json")
+	if err := taskWriteJSON(rt.Command().Context(), path, append(raw, '\n')); err != nil {
 		return "", fmt.Errorf("cannot persist original write token before dispatch: %w", err)
 	}
 	return path, nil
@@ -71,7 +82,7 @@ func persistRecordWriteIntent(rt *shortcut.RuntimeContext, batch []map[string]an
 // gateway configuration and selectors. It never authorizes replaying the payload.
 func validateRecordWriteIntent(rt *shortcut.RuntimeContext, path, token string) error {
 	var intent recordWriteIntent
-	if err := readAitableTaskFile(path, &intent); err != nil {
+	if err := readAitableTaskFile(path, &intent, rt.Command().Context()); err != nil {
 		return err
 	}
 	if (intent.Version != 1 && intent.Version != 2) || intent.Operation != "record_upsert" ||
@@ -97,7 +108,7 @@ func validateRecordWriteIntent(rt *shortcut.RuntimeContext, path, token string) 
 // 仅外部凭据缺少稳定身份时查询一次；调用者在本次批次循环内复用结果。
 // 显式 Token 优先于 profile，不能借用本地其他账号的身份或信任环境变量。
 func recordWriteIdentity(rt *shortcut.RuntimeContext) (string, error) {
-	if rt.Str("token") == "" {
+	if rt.Str("token") == "" && !execctx.IsServerMode(rt.Command().Context()) {
 		return legacyRecordWriteIdentity(rt)
 	}
 	body, err := rt.CallMCPData("contact", "get_current_user_profile", nil)
@@ -124,7 +135,7 @@ func recordWriteIdentity(rt *shortcut.RuntimeContext) (string, error) {
 		return "", fmt.Errorf("cannot bind record recovery: %w", err)
 	}
 	principal, _ := json.Marshal([]string{identity.CorpID, identity.UserID})
-	return recordWriteScopeIdentity("principal:" + string(principal)), nil
+	return recordWriteScopeIdentity("principal:"+string(principal), rt.Command().Context()), nil
 }
 
 // 保留 v1 恢复文件的原校验；profile 路径仍复用本地身份，不新增网络调用。
@@ -138,10 +149,16 @@ func legacyRecordWriteIdentity(rt *shortcut.RuntimeContext) (string, error) {
 		}
 		credential = "profile:" + identity
 	}
-	return recordWriteScopeIdentity(credential), nil
+	return recordWriteScopeIdentity(credential, rt.Command().Context()), nil
 }
 
-func recordWriteScopeIdentity(credential string) string {
+func recordWriteScopeIdentity(credential string, contexts ...context.Context) string {
+	if ec, ok := execctx.From(taskContext(contexts)); ok && ec.Mode == execctx.ModeServer {
+		scope, _ := json.Marshal([]string{credential, ec.Routing.BaseURL, ec.Routing.Override, ec.Routing.AITableURL, ec.Routing.AITableHelperURL})
+		digest := sha256.Sum256(scope)
+		return hex.EncodeToString(digest[:])
+	}
+
 	// Both logical products can carry an explicit endpoint. The configured MCP
 	// base also rewrites their gateway host, even when no process override exists.
 	// Keep this journal's binding separate from older build-plan checkpoints.

@@ -22,10 +22,10 @@ type managedIdentityTokenCaller interface {
 func resolveDigitalEmployeeManagedIdentity(ctx context.Context, accessToken, expectedCorpID string) (auth.ManagedIdentity, error) {
 	accessToken = strings.TrimSpace(accessToken)
 	expectedCorpID = strings.TrimSpace(expectedCorpID)
-	if accessToken == "" || expectedCorpID == "" || deps == nil || deps.Caller == nil {
+	if accessToken == "" || expectedCorpID == "" || Caller(ctx) == nil {
 		return auth.ManagedIdentity{}, fmt.Errorf("managed identity lookup is unavailable")
 	}
-	caller, ok := deps.Caller.(managedIdentityTokenCaller)
+	caller, ok := Caller(ctx).(managedIdentityTokenCaller)
 	if !ok {
 		return auth.ManagedIdentity{}, fmt.Errorf("managed identity lookup is unavailable")
 	}

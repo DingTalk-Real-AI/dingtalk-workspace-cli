@@ -5,9 +5,11 @@ package helpers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"strings"
@@ -161,7 +163,7 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 				return err
 			}
 
-			input, nodesJSON, err := loadWhiteboardUpdateFile(mustGetFlag(cmd, "source"))
+			input, nodesJSON, err := loadWhiteboardUpdateFile(mustGetFlag(cmd, "source"), CommandContext(cmd))
 			if err != nil {
 				return err
 			}
@@ -272,8 +274,12 @@ func rejectWhiteboardOutputFilters(cmd *cobra.Command) error {
 	return nil
 }
 
-func loadWhiteboardUpdateFile(path string) (*whiteboardUpdateFile, string, error) {
-	input, nodesJSON, err := loadWhiteboardSourceFile(path)
+func loadWhiteboardUpdateFile(path string, contexts ...context.Context) (*whiteboardUpdateFile, string, error) {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	input, nodesJSON, err := loadWhiteboardSourceFileContext(ctx, path)
 	if err != nil {
 		return nil, "", err
 	}
@@ -284,7 +290,10 @@ func loadWhiteboardUpdateFile(path string) (*whiteboardUpdateFile, string, error
 }
 
 func loadWhiteboardSourceFile(path string) (*whiteboardUpdateFile, string, error) {
-	data, err := os.ReadFile(path)
+	return loadWhiteboardSourceFileContext(context.Background(), path)
+}
+func loadWhiteboardSourceFileContext(ctx context.Context, path string) (*whiteboardUpdateFile, string, error) {
+	data, err := execctx.ReadFile(ctx, path)
 	if err != nil {
 		code := CodeInvalidPath
 		if os.IsNotExist(err) {
@@ -407,8 +416,8 @@ func invalidWhiteboardSourceParam(message string) error {
 }
 
 func callWhiteboardTool(cmd *cobra.Command, toolName string, args map[string]any) error {
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer(whiteboardServerID, toolName, args)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), whiteboardServerID, toolName, args)
 	}
 	response, err := callWhiteboardToolResult(cmd, toolName, args)
 	if err != nil {
@@ -417,11 +426,11 @@ func callWhiteboardTool(cmd *cobra.Command, toolName string, args map[string]any
 	if response == nil {
 		return nil
 	}
-	return deps.Out.PrintJSON(response)
+	return Out(cmd).PrintJSON(response)
 }
 
 func callWhiteboardToolResult(cmd *cobra.Command, toolName string, args map[string]any) (map[string]any, error) {
-	text, err := callMCPToolReturnTextOnServer(cmd.Context(), whiteboardServerID, toolName, args)
+	text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), whiteboardServerID, toolName, args)
 	if err != nil {
 		return nil, WithWhiteboardRecovery(err)
 	}

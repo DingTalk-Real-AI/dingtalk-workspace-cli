@@ -30,7 +30,7 @@ func (f *attachmentRecordingForwarder) forwardWithAttachments(_ context.Context,
 func TestForwardConnectTurnPreservesAttachmentsForCapableAgent(t *testing.T) {
 	fwd := &attachmentRecordingForwarder{}
 	want := []connectMediaAttachment{{LocalPath: "/tmp/original.mov", FileName: "original.mov", MediaType: "video"}}
-	reply, err := forwardConnectTurn(context.Background(), fwd, "conv", "prompt", want, nil)
+	reply, err := forwardConnectTurn(legacyTestContext(), fwd, "conv", "prompt", want, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestExecForwarderAllowsOnlyAttachmentDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &execForwarder{name: "workbuddy", argv: []string{stub, "-p"}, env: []string{"DWS_ARGS_LOG=" + logPath}, timeout: time.Second}
-	reply, err := f.forwardWithAttachments(context.Background(), "conv", "read it", []connectMediaAttachment{{LocalPath: attachmentPath, FileName: "report.md", MediaType: "file"}})
+	reply, err := f.forwardWithAttachments(legacyTestContext(), "conv", "read it", []connectMediaAttachment{{LocalPath: attachmentPath, FileName: "report.md", MediaType: "file"}})
 	if err != nil {
 		t.Fatal(err)
 	}

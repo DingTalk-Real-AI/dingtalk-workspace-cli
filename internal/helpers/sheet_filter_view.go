@@ -9,8 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func fetchFilterViews(nodeID, sheetID string) ([]map[string]any, error) {
-	ctx := context.Background()
+func fetchFilterViews(ctx context.Context, nodeID, sheetID string) ([]map[string]any, error) {
 	rawText, err := callMCPToolReturnText(ctx, "get_filter_views", map[string]any{
 		"nodeId":  nodeID,
 		"sheetId": sheetID,
@@ -63,15 +62,15 @@ func runFilterViewInfo(cmd *cobra.Command, _ []string) error {
 	sheetID := mustGetFlag(cmd, "sheet-id")
 	filterViewID := mustGetFlag(cmd, "filter-view-id")
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "获取单个筛选视图详情")
-		deps.Out.PrintKeyValue("表格", nodeID)
-		deps.Out.PrintKeyValue("工作表", sheetID)
-		deps.Out.PrintKeyValue("筛选视图", filterViewID)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "获取单个筛选视图详情")
+		Out(cmd).PrintKeyValue("表格", nodeID)
+		Out(cmd).PrintKeyValue("工作表", sheetID)
+		Out(cmd).PrintKeyValue("筛选视图", filterViewID)
 		return nil
 	}
 
-	filterViews, err := fetchFilterViews(nodeID, sheetID)
+	filterViews, err := fetchFilterViews(cmd.Context(), nodeID, sheetID)
 	if err != nil {
 		return err
 	}
@@ -81,7 +80,7 @@ func runFilterViewInfo(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	return deps.Out.PrintJSON(view)
+	return Out(cmd).PrintJSON(view)
 }
 
 func runFilterViewListCriteria(cmd *cobra.Command, _ []string) error {
@@ -89,15 +88,15 @@ func runFilterViewListCriteria(cmd *cobra.Command, _ []string) error {
 	sheetID := mustGetFlag(cmd, "sheet-id")
 	filterViewID := mustGetFlag(cmd, "filter-view-id")
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "列出筛选视图所有列条件")
-		deps.Out.PrintKeyValue("表格", nodeID)
-		deps.Out.PrintKeyValue("工作表", sheetID)
-		deps.Out.PrintKeyValue("筛选视图", filterViewID)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "列出筛选视图所有列条件")
+		Out(cmd).PrintKeyValue("表格", nodeID)
+		Out(cmd).PrintKeyValue("工作表", sheetID)
+		Out(cmd).PrintKeyValue("筛选视图", filterViewID)
 		return nil
 	}
 
-	filterViews, err := fetchFilterViews(nodeID, sheetID)
+	filterViews, err := fetchFilterViews(cmd.Context(), nodeID, sheetID)
 	if err != nil {
 		return err
 	}
@@ -109,10 +108,10 @@ func runFilterViewListCriteria(cmd *cobra.Command, _ []string) error {
 
 	criteria, ok := view["criteria"].(map[string]any)
 	if !ok || len(criteria) == 0 {
-		return deps.Out.PrintJSON(map[string]any{})
+		return Out(cmd).PrintJSON(map[string]any{})
 	}
 
-	return deps.Out.PrintJSON(criteria)
+	return Out(cmd).PrintJSON(criteria)
 }
 
 func runFilterViewGetCriteria(cmd *cobra.Command, _ []string) error {
@@ -128,16 +127,16 @@ func runFilterViewGetCriteria(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("--column 不能为负数，当前值: %d", column)
 	}
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "获取单列筛选条件")
-		deps.Out.PrintKeyValue("表格", nodeID)
-		deps.Out.PrintKeyValue("工作表", sheetID)
-		deps.Out.PrintKeyValue("筛选视图", filterViewID)
-		deps.Out.PrintKeyValue("列偏移量", fmt.Sprintf("%d", column))
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "获取单列筛选条件")
+		Out(cmd).PrintKeyValue("表格", nodeID)
+		Out(cmd).PrintKeyValue("工作表", sheetID)
+		Out(cmd).PrintKeyValue("筛选视图", filterViewID)
+		Out(cmd).PrintKeyValue("列偏移量", fmt.Sprintf("%d", column))
 		return nil
 	}
 
-	filterViews, err := fetchFilterViews(nodeID, sheetID)
+	filterViews, err := fetchFilterViews(cmd.Context(), nodeID, sheetID)
 	if err != nil {
 		return err
 	}
@@ -158,7 +157,7 @@ func runFilterViewGetCriteria(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("筛选视图 %q 的第 %d 列没有设置筛选条件（可通过 list-criteria 查看已设置条件的列）", filterViewID, column)
 	}
 
-	return deps.Out.PrintJSON(columnCriteria)
+	return Out(cmd).PrintJSON(columnCriteria)
 }
 
 // ── filter + filter-view 命令定义 ──────────────────────────────────────────────
@@ -176,7 +175,7 @@ func newFilterCmd() *cobra.Command {
 		Example: `  dws sheet filter get --node NODE_ID --sheet-id SHEET_ID
   dws sheet filter get --node "https://alidocs.dingtalk.com/i/nodes/<DOC_UUID>" --sheet-id "Sheet1"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_filter", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_filter", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 			})
@@ -250,7 +249,7 @@ func newFilterCmd() *cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("create_filter", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_filter", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(filterCreateCmd, LeafSpec{
@@ -302,7 +301,7 @@ func newFilterCmd() *cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("delete_filter", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_filter", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(filterDeleteCmd, LeafSpec{
@@ -371,7 +370,7 @@ func newFilterCmd() *cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("update_filter", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_filter", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(filterUpdateCmd, LeafSpec{
@@ -423,7 +422,7 @@ func newFilterCmd() *cobra.Command {
   dws sheet filter clear-criteria --node NODE_ID --sheet-id SHEET_ID --column 0`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			column, _ := cmd.Flags().GetInt("column")
-			return callMCPTool("clear_filter_criteria", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "clear_filter_criteria", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 				"column":  column,
@@ -479,7 +478,7 @@ func newFilterCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			column, _ := cmd.Flags().GetInt("column")
 			ascending, _ := cmd.Flags().GetBool("ascending")
-			return callMCPTool("sort_filter", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "sort_filter", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 				"field": map[string]any{
@@ -554,7 +553,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
   # 使用文档链接和工作表名称
   dws sheet filter-view list --node "https://alidocs.dingtalk.com/i/nodes/<DOC_UUID>" --sheet-id "Sheet1"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_filter_views", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_filter_views", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 			})
@@ -643,7 +642,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("create_filter_view", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_filter_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(filterViewCreateCmd, LeafSpec{
@@ -742,7 +741,7 @@ filterViewId 可通过 filter-view list 获取。
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("update_filter_view", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_filter_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(filterViewUpdateCmd, LeafSpec{
@@ -808,7 +807,7 @@ filterViewId 可通过 filter-view list 获取。`,
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("delete_filter_view", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_filter_view", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(filterViewDeleteCmd, LeafSpec{
@@ -917,7 +916,7 @@ condition 类型支持的 operator（必须使用 kebab-case 格式）：
 			if err := json.Unmarshal([]byte(filterCriteriaStr), &filterCriteria); err != nil {
 				return fmt.Errorf("--filter-criteria JSON 解析失败: %w", err)
 			}
-			return callMCPTool("set_filter_view_criteria", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "set_filter_view_criteria", map[string]any{
 				"nodeId":         mustGetFlag(cmd, "node"),
 				"sheetId":        mustGetFlag(cmd, "sheet-id"),
 				"filterViewId":   mustGetFlag(cmd, "filter-view-id"),
@@ -990,7 +989,7 @@ filterViewId 可通过 filter-view list 获取。
 			if column < 0 {
 				return fmt.Errorf("--column 不能为负数，当前值: %d", column)
 			}
-			return callMCPTool("clear_filter_view_criteria", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "clear_filter_view_criteria", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"filterViewId": mustGetFlag(cmd, "filter-view-id"),

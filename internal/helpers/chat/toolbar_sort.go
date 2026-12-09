@@ -64,7 +64,7 @@ func newToolbarSortCommand() *cobra.Command {
 				toolArgs["unsortedShortcutIds"] = unsortedIds
 			}
 
-			err = callMCPToolOnServer("im", "sort_shortcut_bar", toolArgs)
+			err = callMCPToolOnServerContext(cmd.Context(), "im", "sort_shortcut_bar", toolArgs)
 			if isSystemBusy(err) {
 				return toolbarNewSystemBusyError()
 			}

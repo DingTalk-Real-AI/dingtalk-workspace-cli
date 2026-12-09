@@ -86,7 +86,7 @@ func pollDriveExportJob(ctx context.Context, jobID string) (downloadURL string, 
 
 	for attempt := 1; attempt <= maxPolls; attempt++ {
 		interval := taskPollInterval(attempt)
-		printTaskProgress(fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, maxPolls, interval))
+		printTaskProgress(fmt.Sprintf("    第 %d/%d 次查询，等待 %v ...", attempt, maxPolls, interval), ctx)
 
 		select {
 		case <-ctx.Done():
@@ -100,13 +100,13 @@ func pollDriveExportJob(ctx context.Context, jobID string) (downloadURL string, 
 				return "", "", fmt.Errorf("查询导出任务失败 (taskId=%s): %w", jobID, queryErr)
 			}
 			lastQueryErr = queryErr
-			printTaskProgress(fmt.Sprintf("  [%d/%d] 查询失败，将继续轮询: %v", attempt, maxPolls, queryErr))
+			printTaskProgress(fmt.Sprintf("  [%d/%d] 查询失败，将继续轮询: %v", attempt, maxPolls, queryErr), ctx)
 			continue
 		}
 
 		switch result.Status {
 		case TaskStatusSuccess:
-			printTaskProgress(fmt.Sprintf("  [%d/%d] 状态: SUCCESS", attempt, maxPolls))
+			printTaskProgress(fmt.Sprintf("  [%d/%d] 状态: SUCCESS", attempt, maxPolls), ctx)
 			if result.ResultURL == "" {
 				return "", "", fmt.Errorf("导出成功但 downloadUrl 为空 (taskId=%s)", jobID)
 			}
@@ -122,7 +122,7 @@ func pollDriveExportJob(ctx context.Context, jobID string) (downloadURL string, 
 		case TaskStatusPending, TaskStatusProcessing:
 			// NormalizeStatus only ever produces the six enum values handled
 			// by the cases above, so no default branch is reachable.
-			printTaskProgress(fmt.Sprintf("  [%d/%d] 状态: PROCESSING", attempt, maxPolls))
+			printTaskProgress(fmt.Sprintf("  [%d/%d] 状态: PROCESSING", attempt, maxPolls), ctx)
 		}
 	}
 
@@ -159,7 +159,7 @@ func inferExportFormatFromDocInfo(ctx context.Context, nodeID string) string {
 
 // runDriveExport is the RunE for `dws drive export`.
 func runDriveExport(cmd *cobra.Command, _ []string) error {
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	node, err := mustFlagOrFallback(cmd, "node", "url", "id", "node-id", "doc-id", "file-id")
 	if err != nil {
 		return err
@@ -204,19 +204,19 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 	// ── DryRun preview ──
 	// 必须位于格式自动探测之前：探测会真实调用远端 get_document_info，而
 	// dry-run 不允许任何远端调用。未显式指定格式时只标注自动探测语义。
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "导出通用文档（提交+轮询+下载）")
-		deps.Out.PrintKeyValue("通用文档", node)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "导出通用文档（提交+轮询+下载）")
+		Out(cmd).PrintKeyValue("通用文档", node)
 		if outputPath != "" {
-			deps.Out.PrintKeyValue("输出", outputPath)
+			Out(cmd).PrintKeyValue("输出", outputPath)
 		}
 		if formatExplicit {
-			deps.Out.PrintKeyValue("格式", format)
+			Out(cmd).PrintKeyValue("格式", format)
 		} else {
-			deps.Out.PrintKeyValue("格式", "自动探测（执行时按文档类型推断）")
+			Out(cmd).PrintKeyValue("格式", "自动探测（执行时按文档类型推断）")
 		}
 		if asyncMode {
-			deps.Out.PrintKeyValue("异步模式", "是")
+			Out(cmd).PrintKeyValue("异步模式", "是")
 		}
 		return nil
 	}
@@ -231,7 +231,7 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 	fileExt := supportedExportFormats[format]
 
 	// ── Step 1: submit export job ──
-	printTaskProgress("[1/3] 提交导出任务...")
+	printTaskProgress("[1/3] 提交导出任务...", commandDiagnosticContext(cmd))
 	submitText, err := driveExportCallTool(ctx, "submit_export_job", map[string]any{
 		"nodeId":       node,
 		"exportFormat": format,
@@ -243,7 +243,7 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	printTaskProgress(fmt.Sprintf("    任务已提交，taskId: %s", jobID))
+	printTaskProgress(fmt.Sprintf("    任务已提交，taskId: %s", jobID), commandDiagnosticContext(cmd))
 
 	// ── --async: return immediately ──
 	if asyncMode {
@@ -256,13 +256,13 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 		// 后续查询提示走 stderr（printTaskProgress），不污染 stdout；结构化
 		// TaskResult 打印到 stdout 并将其写错误上抛（对齐仓库
 		// return deps.Out.PrintJSON(...) 惯例，避免管道破裂时静默吞错）。
-		printTaskProgress("异步模式：使用以下命令查询状态：")
-		printTaskProgress(fmt.Sprintf("  dws drive task get --type export --id %s", jobID))
-		return deps.Out.PrintJSON(result)
+		printTaskProgress("异步模式：使用以下命令查询状态：", commandDiagnosticContext(cmd))
+		printTaskProgress(fmt.Sprintf("  dws drive task get --type export --id %s", jobID), commandDiagnosticContext(cmd))
+		return Out(cmd).PrintJSON(result)
 	}
 
 	// ── Step 2: progressive backoff polling ──
-	printTaskProgress("[2/3] 等待导出完成...")
+	printTaskProgress("[2/3] 等待导出完成...", commandDiagnosticContext(cmd))
 	downloadURL, fileName, err := pollDriveExportJob(ctx, jobID)
 	if err != nil {
 		return err
@@ -274,33 +274,33 @@ func runDriveExport(cmd *cobra.Command, _ []string) error {
 	// {"success":true,...,"downloadUrl":...} 既有惯例。时效性提示始终走
 	// stderr（printTaskProgress），不污染 stdout。
 	if outputPath == "" {
-		if deps.Caller.Format() == "json" {
-			printTaskProgress("导出完成。downloadUrl 具有时效性，请尽快下载。")
-			return deps.Out.PrintJSON(map[string]any{
+		if Caller(CommandContext(cmd)).Format() == "json" {
+			printTaskProgress("导出完成。downloadUrl 具有时效性，请尽快下载。", commandDiagnosticContext(cmd))
+			return Out(cmd).PrintJSON(map[string]any{
 				"success":     true,
 				"taskId":      jobID,
 				"downloadUrl": downloadURL,
 			})
 		}
-		deps.Out.PrintKeyValue("taskId", jobID)
-		deps.Out.PrintKeyValue("downloadUrl", downloadURL)
-		printTaskProgress("导出完成。downloadUrl 具有时效性，请尽快下载。")
+		Out(cmd).PrintKeyValue("taskId", jobID)
+		Out(cmd).PrintKeyValue("downloadUrl", downloadURL)
+		printTaskProgress("导出完成。downloadUrl 具有时效性，请尽快下载。", commandDiagnosticContext(cmd))
 		return nil
 	}
 
 	// ── Step 3: resolve output path and download ──
 	outputPath = resolveDriveExportOutputPath(outputPath, downloadURL, fileName, fileExt, jobID)
-	printTaskProgress(fmt.Sprintf("[3/3] 下载文件到 %s ...", outputPath))
+	printTaskProgress(fmt.Sprintf("[3/3] 下载文件到 %s ...", outputPath), commandDiagnosticContext(cmd))
 	if err := httpGetFile(ctx, downloadURL, nil, outputPath); err != nil {
 		return fmt.Errorf("文件下载失败 (taskId=%s): %w", jobID, err)
 	}
-	printTaskProgress(fmt.Sprintf("导出完成: %s", outputPath))
+	printTaskProgress(fmt.Sprintf("导出完成: %s", outputPath), commandDiagnosticContext(cmd))
 
 	// json 模式下 stdout 输出单一结果对象（taskId/outputPath/downloadUrl，
 	// camelCase），保持机器可解析；结构对齐 sheet export 下载完成分支的
 	// {"success":true,...} 既有惯例。进度提示始终走 stderr（printTaskProgress）。
-	if deps.Caller.Format() == "json" {
-		return deps.Out.PrintJSON(map[string]any{
+	if Caller(CommandContext(cmd)).Format() == "json" {
+		return Out(cmd).PrintJSON(map[string]any{
 			"success":     true,
 			"taskId":      jobID,
 			"outputPath":  outputPath,
@@ -317,19 +317,19 @@ func runDriveExportGet(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "查询导出任务状态")
-		deps.Out.PrintKeyValue("Task ID", taskID)
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "查询导出任务状态")
+		Out(cmd).PrintKeyValue("Task ID", taskID)
 		return nil
 	}
 
 	// query_task is registered on the drive (dingpan) MCP server; route there
 	// explicitly to avoid resolveProductID misrouting under doc/sheet context.
-	result, err := QueryTask(cmd.Context(), taskID, "export")
+	result, err := QueryTask(CommandContext(cmd), taskID, "export")
 	if err != nil {
 		return err
 	}
-	return deps.Out.PrintJSON(result)
+	return Out(cmd).PrintJSON(result)
 }
 
 // inferExportFilename extracts a safe local filename from a download URL.

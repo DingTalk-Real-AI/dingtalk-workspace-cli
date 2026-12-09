@@ -189,7 +189,7 @@ func TestCrossPlatformCoverageAuditCommandsAndFileHelpersCoverage(t *testing.T) 
 	auditVerify = func(string) (bool, int, error) { return false, 1, nil }
 	verify = newAuditVerifyCommand()
 	verify.SetArgs([]string{"--file", broken})
-	if err := corecmd.ExecuteForTest(verify); err != nil || exitCode != 1 {
+	if err := corecmd.ExecuteForTest(verify); err == nil || exitCode != 1 {
 		t.Fatalf("audit verify(broken) = %v, exit=%d", err, exitCode)
 	}
 	t.Setenv(audit.EnvAuditDir, "")

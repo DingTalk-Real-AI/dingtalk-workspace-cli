@@ -42,7 +42,7 @@ func TestEmployeeCardAcceptanceLive(t *testing.T) {
 		t.Fatal("员工运行配置不可读或主管未确认")
 	}
 	testseam.Swap(t, &daemonExecutable, func() (string, error) { return bin, nil })
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 6*time.Minute)
 	defer cancel()
 	r := &employeeRuntime{cfg: cfg, dir: dir, ctx: ctx}
 	sequence := 0

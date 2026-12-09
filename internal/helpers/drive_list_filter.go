@@ -184,9 +184,9 @@ func applyDriveListFilter(items []map[string]any, route driveDepthRoute, filter 
 // 纯透传分支此前未消费 pattern，flag 文案承诺的客户端过滤静默失效）。
 // callMCPTool 透传即打印、无夹过滤的钩子，故取回解析后页内筛再输出；
 // 输出保留原 body 形态（nextToken 等分页字段不动），仅条目数组被筛。
-func callDriveListPageWithPattern(argsMap map[string]any, pattern string) error {
-	if deps.Caller.DryRun() {
-		return deps.Out.PrintJSON(map[string]any{
+func callDriveListPageWithPattern(ctx context.Context, argsMap map[string]any, pattern string) error {
+	if Caller(ctx).DryRun() {
+		return OutContext(ctx).PrintJSON(map[string]any{
 			"dry_run":   true,
 			"executed":  false,
 			"tool":      "list_files",
@@ -195,14 +195,14 @@ func callDriveListPageWithPattern(argsMap map[string]any, pattern string) error 
 			"note":      "pattern 为客户端过滤，仅作用于本页返回条目",
 		})
 	}
-	text, err := callMCPToolReturnText(context.Background(), "list_files", argsMap)
+	text, err := callMCPToolReturnText(ctx, "list_files", argsMap)
 	if err != nil {
 		return err
 	}
 	var body map[string]any
 	if json.Unmarshal([]byte(text), &body) != nil {
 		// 非 JSON 返回无法筛，原样输出（与透传分支的兜底形态一致）。
-		deps.Out.PrintRaw(text)
+		OutContext(ctx).PrintRaw(text)
 		return nil
 	}
 	target := body
@@ -228,5 +228,5 @@ func callDriveListPageWithPattern(argsMap map[string]any, pattern string) error 
 		}
 		target[key] = filtered
 	}
-	return deps.Out.PrintJSON(body)
+	return OutContext(ctx).PrintJSON(body)
 }

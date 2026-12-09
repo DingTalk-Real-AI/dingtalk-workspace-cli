@@ -156,20 +156,20 @@ func runWhiteboardInsert(cmd *cobra.Command, _ []string) error {
 		toolArgs["index"] = index
 	}
 
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer("doc", "insert_document_block", toolArgs)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "insert_document_block", toolArgs)
 	}
 
 	// 用户确认由 DeclareLeafMetadata(user_required) 的 ConfirmSafety 门控接管：
 	// 推迟到首次 deps.Caller.CallTool（下方 insert_document_block），避免与
 	// 门控双读 stdin。--yes / --dry-run 经 confirmationBypass 跳过。
-	ctx := cmd.Context()
-	deps.Out.PrintProgress("[1/2] 插入白板卡片...")
+	ctx := CommandContext(cmd)
+	Out(cmd).PrintProgress("[1/2] 插入白板卡片...")
 	if _, err := callMCPToolReturnTextOnServer(ctx, "doc", "insert_document_block", toolArgs); err != nil {
 		return err
 	}
 
-	deps.Out.PrintProgress("[2/2] 验证白板资源 ID 落库...")
+	Out(cmd).PrintProgress("[2/2] 验证白板资源 ID 落库...")
 	persistedID := ""
 	for attempt := 0; attempt <= len(whiteboardRetryDelays); attempt++ {
 		attrs, queryErr := queryWhiteboardCardAttrs(ctx, nodeID, blockUUID)
@@ -197,13 +197,13 @@ func runWhiteboardInsert(cmd *cobra.Command, _ []string) error {
 	result := map[string]any{"blockId": blockUUID}
 	if persistedID == "" {
 		result["whiteboardId"] = nil
-		deps.Out.PrintWarning(fmt.Sprintf(
+		Out(cmd).PrintWarning(fmt.Sprintf(
 			"白板已插入但未验证到 whiteboardId 落库，可稍后回查: dws doc block list --node %s --content-format jsonml --block-id %s",
 			nodeID, blockUUID))
 	} else {
 		result["whiteboardId"] = persistedID
 	}
-	return deps.Out.PrintJSON(map[string]any{"success": true, "result": result})
+	return Out(cmd).PrintJSON(map[string]any{"success": true, "result": result})
 }
 
 func newDocWhiteboardCommand() *cobra.Command {

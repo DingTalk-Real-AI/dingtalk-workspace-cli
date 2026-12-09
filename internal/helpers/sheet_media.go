@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -46,27 +45,27 @@ func runSheetMediaUpload(cmd *cobra.Command, _ []string) error {
 
 	fileSize := fileInfo.Size()
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "上传附件到表格")
-		deps.Out.PrintKeyValue("表格", nodeID)
-		deps.Out.PrintKeyValue("文件", filePath)
-		deps.Out.PrintKeyValue("名称", fileName)
-		deps.Out.PrintKeyValue("类型", mimeType)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "上传附件到表格")
+		Out(cmd).PrintKeyValue("表格", nodeID)
+		Out(cmd).PrintKeyValue("文件", filePath)
+		Out(cmd).PrintKeyValue("名称", fileName)
+		Out(cmd).PrintKeyValue("类型", mimeType)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
 		return nil
 	}
 
-	ctx := context.Background()
+	ctx := CommandContext(cmd)
 
 	// json 模式下进度提示会污染 stdout（PrintInfo/PrintKeyValue 都写 stdout），
 	// 使得 agent 无法按 JSON 解析。故 json 模式抑制进度、末尾统一输出结果 JSON。
-	jsonMode := deps.Caller.Format() == "json"
+	jsonMode := Caller(CommandContext(cmd)).Format() == "json"
 
 	if !jsonMode {
-		deps.Out.PrintInfo(fmt.Sprintf("[1/2] 获取附件上传凭证 (%s, %d bytes)...", fileName, fileSize))
+		Out(cmd).PrintInfo(fmt.Sprintf("[1/2] 获取附件上传凭证 (%s, %d bytes)...", fileName, fileSize))
 	}
 
-	result, err := deps.Caller.CallTool(ctx, "doc", "get_doc_attachment_upload_info", map[string]any{
+	result, err := Caller(CommandContext(cmd)).CallTool(ctx, "doc", "get_doc_attachment_upload_info", map[string]any{
 		"nodeId":   nodeID,
 		"fileName": fileName,
 		"fileSize": float64(fileSize),
@@ -99,9 +98,9 @@ func runSheetMediaUpload(cmd *cobra.Command, _ []string) error {
 	}
 
 	if !jsonMode {
-		deps.Out.PrintKeyValue("resourceId", resourceID)
-		deps.Out.PrintKeyValue("resourceUrl", resourceURL)
-		deps.Out.PrintInfo("[2/2] 上传文件到 OSS...")
+		Out(cmd).PrintKeyValue("resourceId", resourceID)
+		Out(cmd).PrintKeyValue("resourceUrl", resourceURL)
+		Out(cmd).PrintInfo("[2/2] 上传文件到 OSS...")
 	}
 
 	ossHeaders := map[string]string{
@@ -112,7 +111,7 @@ func runSheetMediaUpload(cmd *cobra.Command, _ []string) error {
 	}
 
 	if jsonMode {
-		return deps.Out.PrintJSON(map[string]any{
+		return Out(cmd).PrintJSON(map[string]any{
 			"success":     true,
 			"resourceId":  resourceID,
 			"resourceUrl": resourceURL,
@@ -120,7 +119,7 @@ func runSheetMediaUpload(cmd *cobra.Command, _ []string) error {
 			"fileSize":    fileSize,
 		})
 	}
-	deps.Out.PrintInfo(fmt.Sprintf("附件已上传: %s (resourceId=%s)", fileName, resourceID))
+	Out(cmd).PrintInfo(fmt.Sprintf("附件已上传: %s (resourceId=%s)", fileName, resourceID))
 	return nil
 }
 
@@ -169,29 +168,29 @@ func runSheetWriteImage(cmd *cobra.Command, _ []string) error {
 
 	fileSize := fileInfo.Size()
 
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "上传图片并写入表格")
-		deps.Out.PrintKeyValue("表格", nodeID)
-		deps.Out.PrintKeyValue("工作表", sheetID)
-		deps.Out.PrintKeyValue("单元格", rangeAddress)
-		deps.Out.PrintKeyValue("文件", filePath)
-		deps.Out.PrintKeyValue("名称", fileName)
-		deps.Out.PrintKeyValue("类型", mimeType)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "上传图片并写入表格")
+		Out(cmd).PrintKeyValue("表格", nodeID)
+		Out(cmd).PrintKeyValue("工作表", sheetID)
+		Out(cmd).PrintKeyValue("单元格", rangeAddress)
+		Out(cmd).PrintKeyValue("文件", filePath)
+		Out(cmd).PrintKeyValue("名称", fileName)
+		Out(cmd).PrintKeyValue("类型", mimeType)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
 		return nil
 	}
 
-	ctx := context.Background()
+	ctx := CommandContext(cmd)
 
 	// json 模式下进度提示会污染 stdout（PrintInfo/PrintKeyValue 都写 stdout），
 	// 使 write_image 的 JSON 响应无法被单独解析。故 json 模式抑制进度。
-	jsonMode := deps.Caller.Format() == "json"
+	jsonMode := Caller(CommandContext(cmd)).Format() == "json"
 
 	if !jsonMode {
-		deps.Out.PrintInfo(fmt.Sprintf("[1/3] 获取附件上传凭证 (%s, %d bytes)...", fileName, fileSize))
+		Out(cmd).PrintInfo(fmt.Sprintf("[1/3] 获取附件上传凭证 (%s, %d bytes)...", fileName, fileSize))
 	}
 
-	result, err := deps.Caller.CallTool(ctx, "doc", "get_doc_attachment_upload_info", map[string]any{
+	result, err := Caller(CommandContext(cmd)).CallTool(ctx, "doc", "get_doc_attachment_upload_info", map[string]any{
 		"nodeId":   nodeID,
 		"fileName": fileName,
 		"fileSize": float64(fileSize),
@@ -224,9 +223,9 @@ func runSheetWriteImage(cmd *cobra.Command, _ []string) error {
 	}
 
 	if !jsonMode {
-		deps.Out.PrintKeyValue("resourceId", resourceID)
-		deps.Out.PrintKeyValue("resourceUrl", resourceURL)
-		deps.Out.PrintInfo("[2/3] 上传图片到 OSS...")
+		Out(cmd).PrintKeyValue("resourceId", resourceID)
+		Out(cmd).PrintKeyValue("resourceUrl", resourceURL)
+		Out(cmd).PrintInfo("[2/3] 上传图片到 OSS...")
 	}
 
 	ossHeaders := map[string]string{
@@ -237,7 +236,7 @@ func runSheetWriteImage(cmd *cobra.Command, _ []string) error {
 	}
 
 	if !jsonMode {
-		deps.Out.PrintInfo("[3/3] 写入图片到表格单元格...")
+		Out(cmd).PrintInfo("[3/3] 写入图片到表格单元格...")
 	}
 
 	writeArgs := map[string]any{
@@ -256,12 +255,12 @@ func runSheetWriteImage(cmd *cobra.Command, _ []string) error {
 
 	if jsonMode {
 		// json 模式：write_image 的 JSON 响应就是唯一 stdout 输出。
-		return callMCPTool("write_image", writeArgs)
+		return callMCPToolContext(CommandContext(cmd), "write_image", writeArgs)
 	}
-	if err := callMCPTool("write_image", writeArgs); err != nil {
+	if err := callMCPToolContext(CommandContext(cmd), "write_image", writeArgs); err != nil {
 		return err
 	}
-	deps.Out.PrintInfo(fmt.Sprintf("图片已写入表格: %s → %s (resourceId=%s)", fileName, rangeAddress, resourceID))
+	Out(cmd).PrintInfo(fmt.Sprintf("图片已写入表格: %s → %s (resourceId=%s)", fileName, rangeAddress, resourceID))
 	return nil
 }
 

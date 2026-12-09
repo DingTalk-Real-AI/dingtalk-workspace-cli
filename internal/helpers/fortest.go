@@ -31,11 +31,22 @@ import (
 func InitDepsForTest(t *testing.T, caller edition.ToolCaller) {
 	t.Helper()
 	testseam.Protect(t, &deps)
-	InitDeps(caller)
+	deps = &Deps{Caller: caller, Out: NewFormatter()}
 }
 
 // SwapHTTPPutFileForTest injects upload outcomes without contacting a live OSS URL.
 func SwapHTTPPutFileForTest(t *testing.T, fn func(context.Context, string, map[string]string, string, int64) error) {
 	t.Helper()
 	testseam.Swap(t, &httpPutFile, fn)
+}
+
+// RestoreCallerForTest removes an observer's caller overlay without discarding
+// execution metadata/context values installed by the command itself.
+func RestoreCallerForTest(ctx, previous context.Context) context.Context {
+	if previous != nil {
+		if c, ok := previous.Value(callerKey{}).(edition.ToolCaller); ok {
+			return context.WithValue(ctx, callerKey{}, c)
+		}
+	}
+	return context.WithValue(ctx, callerKey{}, struct{}{})
 }

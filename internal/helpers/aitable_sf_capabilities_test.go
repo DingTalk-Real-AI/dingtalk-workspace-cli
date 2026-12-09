@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +26,7 @@ func runAitableSFCommand(t *testing.T, caller *aitableTestCaller, args ...string
 	root.SetOut(buf)
 	root.SetErr(buf)
 	root.SetArgs(args)
-	leaf, err := corecmd.ExecuteContextCForTest(root, context.Background())
+	leaf, err := corecmd.ExecuteContextCForTest(root, legacyTestContext())
 	if err != nil {
 		return nil, err
 	}

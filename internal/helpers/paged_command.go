@@ -47,6 +47,7 @@ type PagedMCPCommandConfig struct {
 	AggregationMode  PagedAggregationMode
 	BuildArgs        func(*cobra.Command) (map[string]any, error)
 	Fallback         func(map[string]any) error
+	FallbackContext  func(context.Context, map[string]any) error
 	// ParsePage lets a command normalize documented response variants into its
 	// canonical ItemPath/CursorPath/HasMorePath before aggregation.
 	ParsePage     func(string) (map[string]any, []any, any, bool, error)
@@ -79,7 +80,7 @@ func RunPagedMCPCommand(cmd *cobra.Command, cfg PagedMCPCommandConfig) error {
 	if err != nil {
 		return err
 	}
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		if err := validatePagedConfig(cfg); err != nil {
 			return err
 		}
@@ -88,7 +89,7 @@ func RunPagedMCPCommand(cmd *cobra.Command, cfg PagedMCPCommandConfig) error {
 			output.WithDryRun(),
 		)
 		if output.UsesUnifiedResult(cmd) {
-			return output.StoreResult(cmd.Context(), previewResult)
+			return output.StoreResult(CommandContext(cmd), previewResult)
 		}
 		if output.CommandRollout(cmd) == output.RolloutDualValidate {
 			if err := validateRuntimeResult(previewResult); err != nil {
@@ -96,12 +97,12 @@ func RunPagedMCPCommand(cmd *cobra.Command, cfg PagedMCPCommandConfig) error {
 			}
 		}
 		if !opts.pageAll {
-			return cfg.Fallback(args)
+			return cfg.callFallback(CommandContext(cmd), args)
 		}
-		return deps.Out.PrintJSON(pagedCommandPreview(cfg, args, opts))
+		return Out(cmd).PrintJSON(pagedCommandPreview(cfg, args, opts))
 	}
 	if !opts.pageAll {
-		return cfg.Fallback(args)
+		return cfg.callFallback(CommandContext(cmd), args)
 	}
 	if err := validatePagedConfig(cfg); err != nil {
 		return err
@@ -170,7 +171,7 @@ func validatePagedConfig(cfg PagedMCPCommandConfig) error {
 
 func runPagedMCPCommand(cmd *cobra.Command, cfg PagedMCPCommandConfig, opts pagedCommandOptions, args map[string]any) error {
 	var envelope map[string]any
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	items := newPagedCollection(cfg)
 	seenCursors := map[string]bool{}
 	currentCursor := cursorValueKey(args[cfg.CursorArg], cfg.CursorKind)
@@ -374,7 +375,7 @@ func handlePagedCommandError(
 		typedErr,
 		err,
 		func() error {
-			if outputErr := deps.Out.PrintJSON(legacyPartial); outputErr != nil {
+			if outputErr := Out(cmd).PrintJSON(legacyPartial); outputErr != nil {
 				return errors.Join(err, outputErr)
 			}
 			return nil
@@ -474,19 +475,19 @@ func writePagedCommandResult(cmd *cobra.Command, envelope map[string]any, cfg Pa
 			output.Success(resultEnvelope),
 			typedErr,
 			nil,
-			func() error { return deps.Out.PrintJSON(legacyEnvelope) },
+			func() error { return Out(cmd).PrintJSON(legacyEnvelope) },
 		)
 	}
 	result := output.Success(resultEnvelope, output.WithMeta(frameworkMeta))
 	if output.UsesUnifiedResult(cmd) {
-		return output.StoreResult(cmd.Context(), result)
+		return output.StoreResult(CommandContext(cmd), result)
 	}
 	if output.CommandRollout(cmd) == output.RolloutDualValidate {
 		if err := validateRuntimeResult(result); err != nil {
 			return err
 		}
 	}
-	return deps.Out.PrintJSON(legacyEnvelope)
+	return Out(cmd).PrintJSON(legacyEnvelope)
 }
 
 func pagedCommandResultProjection(legacy map[string]any, cfg PagedMCPCommandConfig) map[string]any {
@@ -810,4 +811,11 @@ func normalizeCursorArg(value any, kind PagedCursorKind) (any, error) {
 		return nil, fmt.Errorf("paged response cursor must be a base-10 int64 string, got %q", v)
 	}
 	return nil, fmt.Errorf("paged response cursor must be int64-compatible, got %T", value)
+}
+
+func (cfg PagedMCPCommandConfig) callFallback(ctx context.Context, args map[string]any) error {
+	if cfg.FallbackContext != nil {
+		return cfg.FallbackContext(ctx, args)
+	}
+	return cfg.Fallback(args)
 }

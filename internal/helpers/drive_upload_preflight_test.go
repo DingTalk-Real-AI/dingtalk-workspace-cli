@@ -49,7 +49,7 @@ func TestCrossPlatformCoverageUploadDocSpaceFileDataFirstCallMetadata(t *testing
 				}
 				return nil
 			})
-			result, err := UploadDocSpaceFileData(context.Background(), request)
+			result, err := UploadDocSpaceFileData(legacyTestContext(), request)
 			if err != nil || result["dentryUuid"] != "node-created" || putCalls != 1 || caller.calls != 2 {
 				t.Fatalf("result=%v error=%v PUTs=%d calls=%v", result, err, putCalls, caller.toolLog)
 			}
@@ -109,7 +109,7 @@ func TestCrossPlatformCoverageUploadDocSpaceFileDataDelegationBeforePut(t *testi
 					}
 					return nil
 				})
-				result, err := UploadDocSpaceFileData(context.Background(), request)
+				result, err := UploadDocSpaceFileData(legacyTestContext(), request)
 				assertFirstCheck()
 				if !decision.allowed {
 					if err == nil || !strings.HasPrefix(err.Error(), "[DELEGATION_AUTH_DENIED]") || result != nil || putCalls != 0 || len(inner.calls) != 1 {

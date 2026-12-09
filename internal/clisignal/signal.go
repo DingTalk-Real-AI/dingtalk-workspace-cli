@@ -13,7 +13,7 @@ import (
 
 var (
 	escalateFindProcess = os.FindProcess
-	escalateExit        = os.Exit
+	escalateExit        = func(int) {}
 )
 
 func Escalate(sig os.Signal) {
@@ -25,14 +25,16 @@ func Escalate(sig os.Signal) {
 // with the platform's default semantics. Platforms that cannot deliver the
 // requested signal through os.Process.Signal fall back to the conventional
 // CLI exit status instead of leaving the process running after escalation.
-func Redeliver(sig os.Signal, findProcess func(int) (*os.Process, error), exitProcess func(int)) {
+func Redeliver(sig os.Signal, findProcess func(int) (*os.Process, error), exitProcess func(int)) error {
 	process, err := findProcess(os.Getpid())
 	if err == nil {
 		err = process.Signal(sig)
 	}
 	if err != nil {
 		exitProcess(ExitCode(sig))
+		return NewInterruption(sig)
 	}
+	return nil
 }
 
 func ExitCode(sig os.Signal) int {

@@ -67,7 +67,7 @@ func TestCrossPlatformCoverageUploadTodoLocalFileCoverage(t *testing.T) {
 			caller := &scriptedToolCaller{steps: tc.steps}
 			installScriptedCaller(t, caller)
 			httpPutFile = func(context.Context, string, map[string]string, string, int64) error { return tc.put }
-			_, _ = uploadTodoLocalFile(context.Background(), meta)
+			_, _ = uploadTodoLocalFile(legacyTestContext(), meta)
 		})
 	}
 }

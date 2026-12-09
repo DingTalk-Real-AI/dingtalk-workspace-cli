@@ -89,7 +89,7 @@ func TestCrossPlatformCoverageAitableExplicitRetryableFalseStopsRead(t *testing.
 		fmt.Errorf("wrapped: %w", apperrors.NewAPI("SYSTEM_ERROR", apperrors.WithRetryable(false))),
 	} {
 		calls := 0
-		_, got := callAitableReadWithRetry(context.Background(), "get_base", func(context.Context) (int, error) { calls++; return 0, err })
+		_, got := callAitableReadWithRetry(legacyTestContext(), "get_base", func(context.Context) (int, error) { calls++; return 0, err })
 		if got == nil || calls != 1 {
 			t.Fatalf("error=%v calls=%d, want one call", got, calls)
 		}

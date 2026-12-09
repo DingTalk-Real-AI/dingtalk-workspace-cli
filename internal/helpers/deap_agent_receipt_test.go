@@ -50,7 +50,7 @@ func TestCrossPlatformCoverageEmployeeReceiptRetryBoundaryAndPrivacy(t *testing.
 			t.Setenv("DWS_DUMP_RAW", "1")
 			caller := &receiptErrorOnlyCaller{err: tc.err}
 			InitDepsForTest(t, caller)
-			_, err := callPrivateMCPJSON(context.Background(), tc.server, tc.tool, map[string]any{"openTaskId": "task-1"})
+			_, err := callPrivateMCPJSON(legacyTestContext(), tc.server, tc.tool, map[string]any{"openTaskId": "task-1"})
 			if err == nil || errors.Is(err, errEmployeeReceiptNotVisible) != tc.wantRetry {
 				t.Fatalf("classification = %v", err)
 			}
@@ -84,7 +84,7 @@ func TestCrossPlatformCoverageEmployeeReceiptNotVisibleExhaustionIsUnknownAndNev
 	InitDepsForTest(t, caller)
 	waits := 0
 	testseam.Swap(t, &deapChannelReceiptWait, func(context.Context, time.Duration) error { waits++; return nil })
-	_, err := resolveDigitalEmployeeDelivery(context.Background(), map[string]any{"openTaskId": "task-1"}, "conversation-1", "idem-1")
+	_, err := resolveDigitalEmployeeDelivery(legacyTestContext(), map[string]any{"openTaskId": "task-1"}, "conversation-1", "idem-1")
 	var typed *apperrors.Error
 	if !errors.As(err, &typed) || typed.Reason != "delivery_unknown" || typed.Retryable || !typed.RetryableSet {
 		t.Fatalf("exhaustion = %v", err)
@@ -103,7 +103,7 @@ func TestCrossPlatformCoverageEmployeeReceiptPermanentFailureStopsPolling(t *tes
 	caller := &employeeReceiptCaller{digitalEmployeeProtocolCaller: &digitalEmployeeProtocolCaller{}, receiptErrors: []error{errors.New("private-error")}}
 	InitDepsForTest(t, caller)
 	testseam.Swap(t, &deapChannelReceiptWait, func(context.Context, time.Duration) error { t.Fatal("permanent failure retried"); return nil })
-	_, err := resolveDigitalEmployeeDelivery(context.Background(), map[string]any{"openTaskId": "task-1"}, "conversation-1", "idem-1")
+	_, err := resolveDigitalEmployeeDelivery(legacyTestContext(), map[string]any{"openTaskId": "task-1"}, "conversation-1", "idem-1")
 	if err == nil || len(caller.calls) != 1 || strings.Contains(err.Error(), "private-error") {
 		t.Fatalf("failure=%v calls=%d", err, len(caller.calls))
 	}
@@ -112,7 +112,7 @@ func TestCrossPlatformCoverageEmployeeReceiptPermanentFailureStopsPolling(t *tes
 func TestCrossPlatformCoverageEmployeeReceiptCancellationStopsQueries(t *testing.T) {
 	for _, beforeFirst := range []bool{true, false} {
 		t.Run(fmt.Sprint(beforeFirst), func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			caller := &employeeReceiptCaller{digitalEmployeeProtocolCaller: &digitalEmployeeProtocolCaller{}, receiptErrors: []error{receiptNotVisibleError()}}
 			InitDepsForTest(t, caller)
@@ -166,7 +166,7 @@ func TestCrossPlatformCoverageChatDeliveryRetriesNotVisibleReceiptWithoutResendi
 	waits := 0
 	testseam.Swap(t, &deapChannelReceiptWait, func(context.Context, time.Duration) error { waits++; return nil })
 	leaf := &cobra.Command{}
-	leaf.SetContext(context.Background())
+	leaf.SetContext(legacyTestContext())
 	var out, stderr bytes.Buffer
 	leaf.SetOut(&out)
 	leaf.SetErr(&stderr)

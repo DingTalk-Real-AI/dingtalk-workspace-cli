@@ -15,7 +15,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"testing"
 
@@ -29,7 +29,7 @@ import (
 // 从 store 读回。
 func prepareDevEventDryRunLeaf(t *testing.T, cmd *cobra.Command) (*cobra.Command, *bytes.Buffer, *output.ResultStore) {
 	t.Helper()
-	ctx, store := output.WithResultStore(context.Background())
+	ctx, store := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	stdout := &bytes.Buffer{}
 	cmd.SetOut(stdout)

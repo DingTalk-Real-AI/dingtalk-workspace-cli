@@ -62,8 +62,8 @@ func TestCrossPlatformCoverageChatDownloadMediaJSONPreservesLegacyResult(t *test
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs([]string{
 		"message", "download-media",
 		"--type=mediaId",
@@ -72,7 +72,7 @@ func TestCrossPlatformCoverageChatDownloadMediaJSONPreservesLegacyResult(t *test
 		"--open-conversation-id=conversation",
 		"--output=" + outputDir,
 	})
-	if err := corecmd.ExecuteContextForTest(root, context.Background()); err != nil {
+	if err := corecmd.ExecuteContextForTest(root, legacyTestContext()); err != nil {
 		t.Fatal(err)
 	}
 

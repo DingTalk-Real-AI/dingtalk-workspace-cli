@@ -162,7 +162,7 @@ func runAitableAsk(cmd *cobra.Command, _ []string) error {
 
 // callAitableAsk 调用服务端 otable_ask 并输出结果；pending 时按 pending 结果返回续等命令。
 func callAitableAsk(cmd *cobra.Command, baseID string, args map[string]any) error {
-	if result, ok := aitableUnifiedDryRunResult(aitableAskToolName, args); ok {
+	if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), aitableAskToolName, args); ok {
 		return output.StoreResult(cmd.Context(), result)
 	}
 	ctx, cancel := aitableAskOperationContext(cmd)

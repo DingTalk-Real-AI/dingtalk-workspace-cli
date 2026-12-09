@@ -79,7 +79,7 @@ func TestCrossPlatformCoverageFormCoverUploadFailureRecovery(t *testing.T) {
 				})
 				testseam.Swap(t, &http.DefaultTransport, transport)
 				cmd := &cobra.Command{}
-				cmd.SetContext(context.Background())
+				cmd.SetContext(legacyTestContext())
 				cmd.Flags().String("form-cover-file", "", "")
 				if err := cmd.Flags().Set("form-cover-file", file); err != nil {
 					t.Fatal(err)

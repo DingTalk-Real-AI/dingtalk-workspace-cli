@@ -113,8 +113,8 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 		installExampleGlobalFlags(root)
 		root.SilenceErrors = true
 		root.SilenceUsage = true
-		root.SetOut(io.Discard)
-		root.SetErr(io.Discard)
+		root.SetOut(GetFormatter().w)
+		root.SetErr(GetFormatter().errW)
 		os.Args = []string{"dws", root.Name(), "--yes"}
 
 		walkCommandMatrix(root, nil, func(command *cobra.Command, path []string) {
@@ -215,7 +215,7 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 				}
 				resetCommandPathFlags(command)
 				root.SetArgs(invocation)
-				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+				ctx, cancel := context.WithTimeout(legacyTestContext(), 25*time.Millisecond)
 				_ = corecmd.ExecuteContextForTest(root, ctx)
 				cancel()
 
@@ -224,7 +224,7 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 						caller.mode = mode
 						resetCommandPathFlags(command)
 						root.SetArgs(invocation)
-						ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+						ctx, cancel := context.WithTimeout(legacyTestContext(), 10*time.Millisecond)
 						_ = corecmd.ExecuteContextForTest(root, ctx)
 						cancel()
 					}
@@ -239,7 +239,7 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 				caller.dry = false
 				resetCommandPathFlags(command)
 				root.SetArgs(noYes)
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+				ctx, cancel := context.WithTimeout(legacyTestContext(), 10*time.Millisecond)
 				_ = corecmd.ExecuteContextForTest(root, ctx)
 				cancel()
 			}
@@ -247,7 +247,7 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 			caller.dry = true
 			resetCommandPathFlags(command)
 			root.SetArgs(base)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 10*time.Millisecond)
 			_ = corecmd.ExecuteContextForTest(root, ctx)
 			cancel()
 			caller.dry = false

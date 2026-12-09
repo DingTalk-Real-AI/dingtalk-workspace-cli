@@ -77,7 +77,7 @@ func TestCrossPlatformCoverageConcurrentStreamWritersPublishIntactFile(t *testin
 			defer wg.Done()
 			<-start
 			url := fmt.Sprintf("https://writer-%c.example.com/f", 'a'+i)
-			errs[i] = downloadSingleWithAuthRetry(context.Background(), nil, url, nil, dest, false)
+			errs[i] = downloadSingleWithAuthRetry(legacyTestContext(), nil, url, nil, dest, false)
 		}(i)
 	}
 	close(start)
@@ -127,7 +127,7 @@ func TestCrossPlatformCoverageRangedDownloadLockExcludesSecondProcess(t *testing
 
 	opts := smallPartOpts(300, 3)
 	opts.knownSize = 1000
-	err = driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts)
+	err = driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts)
 	if err == nil || !strings.Contains(err.Error(), "另一个下载进程") {
 		t.Fatalf("持锁期间第二个写者应被拒绝: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestCrossPlatformCoverageRangedDownloadLockExcludesSecondProcess(t *testing
 
 	release()
 
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("锁释放后重跑应成功: %v", err)
 	}
 	verifyFile(t, dest, content)
@@ -171,7 +171,7 @@ func TestCrossPlatformCoverageConcurrentRangedWritersSingleIntactPublish(t *test
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			errs[i] = driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts)
+			errs[i] = driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts)
 		}(i)
 	}
 	close(start)

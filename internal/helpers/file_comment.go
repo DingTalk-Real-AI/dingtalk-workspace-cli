@@ -298,12 +298,12 @@ func runFileCommentList(cmd *cobra.Command, tool string, args map[string]any) er
 		request["maxResults"] = fileCommentMaxPageSize
 		delete(request, "nextToken")
 	}
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
-		return callMCPToolOnServer(fileCommentServer, tool, request)
+	if Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), fileCommentServer, tool, request)
 	}
 
 	if !fetchAll {
-		page, err := fetchFileCommentPage(tool, request)
+		page, err := fetchFileCommentPage(tool, request, CommandContext(cmd))
 		if err != nil {
 			return err
 		}
@@ -324,7 +324,7 @@ func runFileCommentList(cmd *cobra.Command, tool string, args map[string]any) er
 		} else {
 			request["nextToken"] = currentCursor
 		}
-		page, err := fetchFileCommentPage(tool, request)
+		page, err := fetchFileCommentPage(tool, request, CommandContext(cmd))
 		if err != nil {
 			return err
 		}
@@ -352,10 +352,10 @@ func runFileCommentList(cmd *cobra.Command, tool string, args map[string]any) er
 
 func runFileCommentCreate(cmd *cobra.Command, tool string, args map[string]any) error {
 	request := fileCommentMCPArgs(args)
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
-		return callMCPToolOnServer(fileCommentServer, tool, request)
+	if Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), fileCommentServer, tool, request)
 	}
-	raw, err := callMCPToolReturnTextOnServer(context.Background(), fileCommentServer, tool, request)
+	raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), fileCommentServer, tool, request)
 	if err != nil {
 		return err
 	}
@@ -394,8 +394,12 @@ func fileCommentMCPArgs(args map[string]any) map[string]any {
 	return out
 }
 
-func fetchFileCommentPage(tool string, request map[string]any) (fileCommentPage, error) {
-	raw, err := callMCPToolReturnTextOnServer(context.Background(), fileCommentServer, tool, request)
+func fetchFileCommentPage(tool string, request map[string]any, contexts ...context.Context) (fileCommentPage, error) {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	raw, err := callMCPToolReturnTextOnServer(ctx, fileCommentServer, tool, request)
 	if err != nil {
 		return fileCommentPage{}, err
 	}

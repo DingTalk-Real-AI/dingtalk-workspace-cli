@@ -26,7 +26,7 @@ import (
 
 func importCoverageCommand(t *testing.T, filePath string) *cobra.Command {
 	t.Helper()
-	cmd := &cobra.Command{Use: "import"}
+	cmd := legacyCommand(&cobra.Command{Use: "import"})
 	cmd.Flags().String("file", "", "")
 	cmd.Flags().String("name", "", "")
 	cmd.Flags().String("folder", "", "")
@@ -39,7 +39,7 @@ func importCoverageCommand(t *testing.T, filePath string) *cobra.Command {
 
 func TestCrossPlatformCoverageImportFlowRemainingBranches(t *testing.T) {
 	t.Run("missing flag aliases are skipped", func(t *testing.T) {
-		cmd := &cobra.Command{Use: "import"}
+		cmd := legacyCommand(&cobra.Command{Use: "import"})
 		cmd.Flags().String("folder", "", "")
 		if err := cmd.Flags().Set("folder", "folder-1"); err != nil {
 			t.Fatal(err)
@@ -51,7 +51,7 @@ func TestCrossPlatformCoverageImportFlowRemainingBranches(t *testing.T) {
 
 	t.Run("zero poll policy falls back and honors cancellation", func(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{})
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		cancel()
 		_, err := pollImportTask(ctx, "task-cancelled", importFlowConfig{serverID: "doc"})
 		if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
@@ -104,7 +104,7 @@ func TestCrossPlatformCoverageImportFlowRemainingBranches(t *testing.T) {
 		t.Cleanup(func() { os.Args = oldArgs })
 
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"status":"processing"}`}}})
-		cmd := &cobra.Command{Use: "get"}
+		cmd := legacyCommand(&cobra.Command{Use: "get"})
 		cmd.Flags().String("task-id", "task-1", "")
 		cmd.Flags().String("folder", "", "")
 		cmd.Flags().String("workspace", "workspace-1", "")

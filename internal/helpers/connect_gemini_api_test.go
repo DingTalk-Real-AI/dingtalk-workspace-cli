@@ -14,7 +14,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -67,7 +66,7 @@ func TestGeminiAPIForwarderSendsSmallAttachmentInline(t *testing.T) {
 	}))
 	defer ts.Close()
 	f := &geminiAPIForwarder{model: "gemini-test", apiKey: "key", baseURL: ts.URL, httpClient: ts.Client()}
-	_, err := f.forwardWithAttachments(context.Background(), "conv", "转写", []connectMediaAttachment{{LocalPath: path, FileName: "voice.mp3", MediaType: "audio"}})
+	_, err := f.forwardWithAttachments(legacyTestContext(), "conv", "转写", []connectMediaAttachment{{LocalPath: path, FileName: "voice.mp3", MediaType: "audio"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +106,7 @@ func TestGeminiAPIForwarderUploadsLargeAttachment(t *testing.T) {
 	}))
 	defer ts.Close()
 	f := &geminiAPIForwarder{model: "gemini-test", apiKey: "key", baseURL: ts.URL + "/v1beta", httpClient: ts.Client()}
-	_, err := f.forwardWithAttachments(context.Background(), "conv", "分析", []connectMediaAttachment{{LocalPath: path, FileName: "video.mp4", MediaType: "video"}})
+	_, err := f.forwardWithAttachments(legacyTestContext(), "conv", "分析", []connectMediaAttachment{{LocalPath: path, FileName: "video.mp4", MediaType: "video"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +139,7 @@ func TestGeminiAPIForwarderForward(t *testing.T) {
 	if err != nil {
 		t.Fatalf("forwarderForChannel(gemini): %v", err)
 	}
-	reply, err := fwd.forward(context.Background(), "conv-1", "你好")
+	reply, err := fwd.forward(legacyTestContext(), "conv-1", "你好")
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}

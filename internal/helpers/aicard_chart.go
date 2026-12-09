@@ -3,8 +3,10 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"strings"
@@ -131,7 +133,7 @@ func newAicardChartCommand() *cobra.Command {
 		for _, p := range presets {
 			items = append(items, chartRecord(p))
 		}
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{"registryVersion": "1.0", "presets": items, "rendererVerified": false}))
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{"registryVersion": "1.0", "presets": items, "rendererVerified": false}))
 	}}
 	chartLeaf(
 		list,
@@ -147,7 +149,7 @@ func newAicardChartCommand() *cobra.Command {
 		if err != nil {
 			return aicardFailure(cmd, "validation", err.Error(), nil)
 		}
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{"preset": chartRecord(p), "specVersion": "1.0", "chartSpecExample": map[string]any{"specVersion": "1.0", "presetId": p.ID, "title": "Business title", "data": chartExample(p)}, "rendererVerified": false}))
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{"preset": chartRecord(p), "specVersion": "1.0", "chartSpecExample": map[string]any{"specVersion": "1.0", "presetId": p.ID, "title": "Business title", "data": chartExample(p)}, "rendererVerified": false}))
 	}}
 	chartLeaf(
 		explain,
@@ -179,17 +181,34 @@ func newAicardChartCommand() *cobra.Command {
 }
 
 func chartWriteNew(path string, data []byte) error {
-	f, err := aicardChartOpenNew(path)
+	return chartWriteNewContext(context.Background(), path, data)
+}
+func chartWriteNewContext(ctx context.Context, path string, data []byte) error {
+	var f chartWriteCloser
+	var err error
+	if execctx.IsServerMode(ctx) {
+		f, err = execctx.OpenFile(ctx, path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	} else {
+		f, err = aicardChartOpenNew(path)
+	}
 	if err != nil {
 		return err
 	}
 	if _, err = f.Write(data); err != nil {
 		_ = f.Close()
-		_ = aicardChartRemove(path)
+		if execctx.IsServerMode(ctx) {
+			_ = execctx.Remove(ctx, path)
+		} else {
+			_ = aicardChartRemove(path)
+		}
 		return err
 	}
 	if err = f.Close(); err != nil {
-		_ = aicardChartRemove(path)
+		if execctx.IsServerMode(ctx) {
+			_ = execctx.Remove(ctx, path)
+		} else {
+			_ = aicardChartRemove(path)
+		}
 		return err
 	}
 	return nil
@@ -206,7 +225,13 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 	if file == "-" {
 		reader = aicardChartStdin
 	} else {
-		f, err := aicardChartOpenInput(file)
+		var f io.ReadCloser
+		var err error
+		if execctx.IsServerMode(CommandContext(cmd)) {
+			f, err = execctx.OpenFile(CommandContext(cmd), file, os.O_RDONLY, 0)
+		} else {
+			f, err = aicardChartOpenInput(file)
+		}
 		if err != nil {
 			return aicardFailure(cmd, "validation", err.Error(), nil)
 		}
@@ -246,15 +271,19 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 	result := map[string]any{"presetId": artifact.PresetID, "presetAlias": artifact.PresetAlias, "surfaceId": artifact.SurfaceID, "summary": artifact.Summary, "preflight": preflight, "rendererVerified": false, "sent": false}
 	if dry {
 		result["written"] = false
-		return output.StoreResult(cmd.Context(), output.Success(result, output.WithDryRun()))
+		return output.StoreResult(CommandContext(cmd), output.Success(result, output.WithDryRun()))
 	}
 	artifactPath := out + ".artifact.json"
-	if _, err := aicardChartStat(out); err == nil {
+	stat := aicardChartStat
+	if execctx.IsServerMode(CommandContext(cmd)) {
+		stat = func(path string) (os.FileInfo, error) { return execctx.Stat(CommandContext(cmd), path) }
+	}
+	if _, err := stat(out); err == nil {
 		return aicardFailure(cmd, "validation", "Output already exists: "+out, nil)
 	} else if !os.IsNotExist(err) {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
-	if _, err := aicardChartStat(artifactPath); err == nil {
+	if _, err := stat(artifactPath); err == nil {
 		return aicardFailure(cmd, "validation", "Artifact already exists: "+artifactPath, nil)
 	} else if !os.IsNotExist(err) {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
@@ -263,13 +292,17 @@ func runAicardChartBuild(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return aicardFailure(cmd, "internal", err.Error(), nil)
 	}
-	if err := chartWriteNew(out, append(card, '\n')); err != nil {
+	if err := chartWriteNewContext(CommandContext(cmd), out, append(card, '\n')); err != nil {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
-	if err := chartWriteNew(artifactPath, append(artifactBytes, '\n')); err != nil {
-		_ = aicardChartRemove(out)
+	if err := chartWriteNewContext(CommandContext(cmd), artifactPath, append(artifactBytes, '\n')); err != nil {
+		if execctx.IsServerMode(CommandContext(cmd)) {
+			_ = execctx.Remove(CommandContext(cmd), out)
+		} else {
+			_ = aicardChartRemove(out)
+		}
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
 	result["written"], result["cardPath"], result["artifactPath"] = true, out, artifactPath
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }

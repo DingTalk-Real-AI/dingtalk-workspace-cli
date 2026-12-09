@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/spf13/cobra"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -234,7 +235,7 @@ func resolveMarkdownContentSource(cmd *cobra.Command, raw string) (string, error
 		if path == "" {
 			return "", fmt.Errorf("@file 内容源缺少文件路径")
 		}
-		data, err := os.ReadFile(path)
+		data, err := execctx.ReadFile(CommandContext(cmd), path)
 		if err != nil {
 			return "", fmt.Errorf("从文件 %q 读取失败: %w", path, err)
 		}
@@ -390,7 +391,7 @@ func runMarkdownPatch(cmd *cobra.Command, _ []string) error {
 }
 
 func markdownGlobalDryRun(cmd *cobra.Command) bool {
-	if deps != nil && deps.Caller != nil && deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)) != nil && Caller(CommandContext(cmd)).DryRun() {
 		return true
 	}
 	if cmd == nil || cmd.Root() == nil {
@@ -412,17 +413,18 @@ func markdownGlobalDryRun(cmd *cobra.Command) bool {
 	// Preserve the argv position to distinguish that no-network global plan
 	// from `dws markdown overwrite ... --dry-run`, which intentionally reads
 	// the remote file to produce a diff.
+	argv := execctx.Argv(CommandContext(cmd))
 	pathParts := strings.Fields(cmd.CommandPath())
 	if len(pathParts) < 2 {
 		return false
 	}
 	firstSubcommand := pathParts[1]
-	for i := 1; i < len(os.Args); i++ {
-		if os.Args[i] != firstSubcommand {
+	for i, arg := range argv {
+		if arg != firstSubcommand {
 			continue
 		}
-		for j := 1; j < i; j++ {
-			if os.Args[j] == "--dry-run" {
+		for _, value := range argv[:i] {
+			if value == "--dry-run" {
 				return true
 			}
 		}
@@ -523,17 +525,17 @@ func markdownDryRunDelegationPrecheck(cmd *cobra.Command, serverID, toolName str
 	if strings.TrimSpace(principalID) == "" {
 		return nil
 	}
-	validator, ok := deps.Caller.(dryRunValidator)
+	validator, ok := Caller(CommandContext(cmd)).(dryRunValidator)
 	if !ok {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), 30*time.Second)
 	defer cancel()
 	return validator.ensureDelegationAuth(ctx, serverID, toolName, args)
 }
 
-func printMarkdownDryRun(details map[string]any, operation, target string) error {
-	if markdownJSONOutput() {
+func printMarkdownDryRun(ctx context.Context, details map[string]any, operation, target string) error {
+	if markdownJSONOutput(ctx) {
 		payload := map[string]any{
 			"dry_run":      true,
 			"executed":     false,
@@ -545,21 +547,21 @@ func printMarkdownDryRun(details map[string]any, operation, target string) error
 				payload[key] = value
 			}
 		}
-		return deps.Out.PrintJSON(payload)
+		return OutContext(ctx).PrintJSON(payload)
 	}
-	deps.Out.PrintKeyValue("操作", operation)
+	OutContext(ctx).PrintKeyValue("操作", operation)
 	if target != "" {
-		deps.Out.PrintKeyValue("目标", target)
+		OutContext(ctx).PrintKeyValue("目标", target)
 	}
 	if themeID, _ := details["theme"].(string); themeID != "" {
-		deps.Out.PrintKeyValue("主题", themeID)
+		OutContext(ctx).PrintKeyValue("主题", themeID)
 	}
-	deps.Out.PrintInfo("（dry-run 模式，未实际执行）")
+	OutContext(ctx).PrintInfo("（dry-run 模式，未实际执行）")
 	return nil
 }
 
-func markdownJSONOutput() bool {
-	return deps != nil && deps.Caller != nil && strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json")
+func markdownJSONOutput(ctx context.Context) bool {
+	return Caller(ctx) != nil && strings.EqualFold(strings.TrimSpace(Caller(ctx).Format()), "json")
 }
 
 func markdownRouteName(useDocServer bool) string {

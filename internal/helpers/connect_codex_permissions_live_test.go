@@ -24,7 +24,7 @@ func TestEmployeeCodexPermissionInheritanceLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 4*time.Minute)
 	defer cancel()
 	// 模拟本机默认完全访问；只改本测试子进程 argv，不改用户配置。
 	testseam.Swap(t, &codexExecCommandContext, func(ctx context.Context, bin string, args ...string) *exec.Cmd {

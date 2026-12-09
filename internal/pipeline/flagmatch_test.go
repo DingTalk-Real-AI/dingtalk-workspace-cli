@@ -99,3 +99,14 @@ func TestFuzzyMatchFlagDirectContract(t *testing.T) {
 		}
 	}
 }
+
+func TestFuzzyMatchPreservesLazyCobraHelp(t *testing.T) {
+	for _, arg := range []string{"--help", "--help=true", "--HELP"} {
+		if corrected, changed := FuzzyMatchFlag(arg, map[string]bool{"http": true}, []string{"http"}); changed {
+			t.Fatalf("%s rewritten to %s", arg, corrected)
+		}
+	}
+	if corrected, changed := FuzzyMatchFlag("--htp=fixture", map[string]bool{"http": true}, []string{"http"}); !changed || corrected != "--http=fixture" {
+		t.Fatalf("ordinary typo correction lost: %s %v", corrected, changed)
+	}
+}

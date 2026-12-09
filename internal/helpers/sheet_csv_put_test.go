@@ -39,8 +39,8 @@ func executeCSVPutContractCommand(t *testing.T, args ...string) {
 	root.AddCommand(newDataCmds()...)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(append([]string{"csv-put"}, args...))
 	if err := corecmd.ExecuteForTest(root); err != nil {
 		t.Fatalf("execute csv-put: %v", err)

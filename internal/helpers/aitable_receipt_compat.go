@@ -14,7 +14,7 @@ import (
 // Additive projections only: existing consumers retain newRecordIds and the
 // entire original MCP envelope. Never derive filtered counts from prose.
 func callAitableCompatibleReceipt(ctx context.Context, tool string, args map[string]any) error {
-	if deps.Caller.DryRun() {
+	if Caller(ctx).DryRun() {
 		return callMCPToolContext(ctx, tool, args)
 	}
 	call := func(callCtx context.Context) (any, error) {
@@ -52,7 +52,7 @@ func callAitableCompatibleReceipt(ctx context.Context, tool string, args map[str
 			}
 		}
 	}
-	return renderAitableReceipt(tool, receipt)
+	return renderAitableReceipt(ctx, tool, receipt)
 }
 
 func validateAitableViewType(value string) error {

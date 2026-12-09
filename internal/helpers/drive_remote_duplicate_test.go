@@ -75,7 +75,7 @@ func TestCrossPlatformCoverageDriveRemoteTree_duplicatePathsFail(t *testing.T) {
 					testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 					testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
-					err := fetcher.fetch(context.Background())
+					err := fetcher.fetch(legacyTestContext())
 					if err == nil || !strings.Contains(err.Error(), "重复远端路径") || !strings.Contains(err.Error(), tt.path) {
 						t.Fatalf("error = %v, want duplicate remote path %q", err, tt.path)
 					}

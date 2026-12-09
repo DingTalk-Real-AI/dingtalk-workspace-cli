@@ -139,6 +139,8 @@ func (*productExampleCaller) Fields() string { return "" }
 func (*productExampleCaller) JQ() string     { return "" }
 
 func TestCrossPlatformCoverageProductCommandExamplesAreExecutableContracts(t *testing.T) {
+	// Example syntax coverage must never install a real host Agent.
+	t.Setenv("DWS_CONNECT_NO_INSTALL", "1")
 	// These examples use a synthetic caller, but real RunE paths can still read
 	// profile credentials. Isolate both config and secure storage so the test
 	// cannot read a developer's accounts or wait for an interactive Keychain.
@@ -212,8 +214,8 @@ func TestCrossPlatformCoverageProductCommandExamplesAreExecutableContracts(t *te
 		installExampleGlobalFlags(root)
 		root.SilenceErrors = true
 		root.SilenceUsage = true
-		root.SetOut(io.Discard)
-		root.SetErr(io.Discard)
+		root.SetOut(GetFormatter().w)
+		root.SetErr(GetFormatter().errW)
 		os.Args = []string{"dws", root.Name(), "--yes"}
 
 		for _, invocation := range commandExampleInvocations(root) {
@@ -221,7 +223,7 @@ func TestCrossPlatformCoverageProductCommandExamplesAreExecutableContracts(t *te
 			caller.mode = ""
 			resetCommandFlags(root)
 			root.SetArgs(invocation)
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 100*time.Millisecond)
 			err := corecmd.ExecuteContextForTest(root, ctx)
 			cancel()
 			if isCommandSyntaxError(err) {
@@ -232,7 +234,7 @@ func TestCrossPlatformCoverageProductCommandExamplesAreExecutableContracts(t *te
 				caller.mode = mode
 				resetCommandFlags(root)
 				root.SetArgs(invocation)
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				ctx, cancel := context.WithTimeout(legacyTestContext(), 20*time.Millisecond)
 				_ = corecmd.ExecuteContextForTest(root, ctx)
 				cancel()
 			}
@@ -242,7 +244,7 @@ func TestCrossPlatformCoverageProductCommandExamplesAreExecutableContracts(t *te
 				malformedExecuted++
 				resetCommandFlags(root)
 				root.SetArgs(malformed)
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				ctx, cancel := context.WithTimeout(legacyTestContext(), 20*time.Millisecond)
 				_ = corecmd.ExecuteContextForTest(root, ctx)
 				cancel()
 			}

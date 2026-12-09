@@ -34,34 +34,34 @@ func TestCrossPlatformCoverageDefaultFileHTTPTransfersCoverage(t *testing.T) {
 	}))
 	defer server.Close()
 
-	if err := defaultHTTPPutFile(context.Background(), server.URL, map[string]string{"X-Test": "yes"}, file, 7); err != nil {
+	if err := defaultHTTPPutFile(legacyTestContext(), server.URL, map[string]string{"X-Test": "yes"}, file, 7); err != nil {
 		t.Fatal(err)
 	}
 	status = http.StatusBadRequest
-	if err := defaultHTTPPutFile(context.Background(), server.URL, nil, file, 7); err == nil {
+	if err := defaultHTTPPutFile(legacyTestContext(), server.URL, nil, file, 7); err == nil {
 		t.Fatal("failed upload succeeded")
 	}
-	if err := defaultHTTPPutFile(context.Background(), server.URL, nil, filepath.Join(t.TempDir(), "missing"), 0); err == nil {
+	if err := defaultHTTPPutFile(legacyTestContext(), server.URL, nil, filepath.Join(t.TempDir(), "missing"), 0); err == nil {
 		t.Fatal("missing upload file succeeded")
 	}
-	if err := defaultHTTPPutFile(context.Background(), ":", nil, file, 7); err == nil {
+	if err := defaultHTTPPutFile(legacyTestContext(), ":", nil, file, 7); err == nil {
 		t.Fatal("invalid upload URL succeeded")
 	}
 
 	status = http.StatusOK
 	destination := filepath.Join(t.TempDir(), "download.txt")
-	if err := defaultHTTPGetFile(context.Background(), server.URL, map[string]string{"X-Test": "yes"}, destination); err != nil {
+	if err := defaultHTTPGetFile(legacyTestContext(), server.URL, map[string]string{"X-Test": "yes"}, destination); err != nil {
 		t.Fatal(err)
 	}
 	status = http.StatusNotFound
-	if err := defaultHTTPGetFile(context.Background(), server.URL, nil, destination); err == nil {
+	if err := defaultHTTPGetFile(legacyTestContext(), server.URL, nil, destination); err == nil {
 		t.Fatal("failed download succeeded")
 	}
-	if err := defaultHTTPGetFile(context.Background(), ":", nil, destination); err == nil {
+	if err := defaultHTTPGetFile(legacyTestContext(), ":", nil, destination); err == nil {
 		t.Fatal("invalid download URL succeeded")
 	}
 	status = http.StatusOK
-	if err := defaultHTTPGetFile(context.Background(), server.URL, nil, filepath.Join(t.TempDir(), "missing", "file")); err == nil {
+	if err := defaultHTTPGetFile(legacyTestContext(), server.URL, nil, filepath.Join(t.TempDir(), "missing", "file")); err == nil {
 		t.Fatal("uncreatable download path succeeded")
 	}
 
@@ -83,34 +83,34 @@ func TestCrossPlatformCoverageMailHTTPTransfersCoverage(t *testing.T) {
 	}))
 	defer server.Close()
 
-	if err := httpPutMailAttachment(context.Background(), "PERSONAL", server.URL, file, 4); err != nil {
+	if err := httpPutMailAttachment(legacyTestContext(), "PERSONAL", server.URL, file, 4); err != nil {
 		t.Fatal(err)
 	}
 	status = http.StatusBadRequest
-	if err := httpPutMailAttachment(context.Background(), "ENTERPRISE", server.URL, file, 4); err == nil {
+	if err := httpPutMailAttachment(legacyTestContext(), "ENTERPRISE", server.URL, file, 4); err == nil {
 		t.Fatal("failed mail upload succeeded")
 	}
-	if err := httpPutMailAttachment(context.Background(), "PERSONAL", server.URL, "missing", 0); err == nil {
+	if err := httpPutMailAttachment(legacyTestContext(), "PERSONAL", server.URL, "missing", 0); err == nil {
 		t.Fatal("missing mail upload file succeeded")
 	}
-	if err := httpPutMailAttachment(context.Background(), "PERSONAL", ":", file, 4); err == nil {
+	if err := httpPutMailAttachment(legacyTestContext(), "PERSONAL", ":", file, 4); err == nil {
 		t.Fatal("invalid mail upload URL succeeded")
 	}
 
 	status = http.StatusOK
 	destination := filepath.Join(t.TempDir(), "mail.bin")
-	if err := httpGetMailAttachment(context.Background(), "PERSONAL", server.URL, destination); err != nil {
+	if err := httpGetMailAttachment(legacyTestContext(), "PERSONAL", server.URL, destination); err != nil {
 		t.Fatal(err)
 	}
 	status = http.StatusBadRequest
-	if err := httpGetMailAttachment(context.Background(), "ENTERPRISE", server.URL, destination); err == nil {
+	if err := httpGetMailAttachment(legacyTestContext(), "ENTERPRISE", server.URL, destination); err == nil {
 		t.Fatal("failed mail download succeeded")
 	}
-	if err := httpGetMailAttachment(context.Background(), "PERSONAL", ":", destination); err == nil {
+	if err := httpGetMailAttachment(legacyTestContext(), "PERSONAL", ":", destination); err == nil {
 		t.Fatal("invalid mail download URL succeeded")
 	}
 	status = http.StatusOK
-	if err := httpGetMailAttachment(context.Background(), "PERSONAL", server.URL, filepath.Join(t.TempDir(), "missing", "file")); err == nil {
+	if err := httpGetMailAttachment(legacyTestContext(), "PERSONAL", server.URL, filepath.Join(t.TempDir(), "missing", "file")); err == nil {
 		t.Fatal("uncreatable mail path succeeded")
 	}
 }
@@ -147,9 +147,9 @@ func TestCrossPlatformCoverageRunDocReadJsonMLCoverage(t *testing.T) {
 		`{"jsonml":"{\"type\":\"doc\"}","revision":"bad"}`,
 	} {
 		caller.result = &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: text}}}
-		_ = runDocReadJsonML("node", "", "", 0, false, false)
+		_ = runDocReadJsonML(legacyTestContext(), "node", "", "", 0, false, false)
 	}
 	caller.result = &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: `{"jsonml":"{\"type\":\"doc\"}"}`}}}
-	_ = runDocReadJsonML("node", filepath.Join(t.TempDir(), "out.json"), "", 0, false, false)
-	_ = runDocReadJsonML("node", filepath.Join(t.TempDir(), "missing", "out.json"), "pw", 3, true, false)
+	_ = runDocReadJsonML(legacyTestContext(), "node", filepath.Join(t.TempDir(), "out.json"), "", 0, false, false)
+	_ = runDocReadJsonML(legacyTestContext(), "node", filepath.Join(t.TempDir(), "missing", "out.json"), "pw", 3, true, false)
 }

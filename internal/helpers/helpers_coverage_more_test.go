@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -37,7 +36,7 @@ func TestCrossPlatformCoverageMCPInternalClassificationAndUnescapeRemainingCover
 func TestCrossPlatformCoverageCurrentUserMalformedTailFallbackCoverage(t *testing.T) {
 	caller := &helpersCoreCaller{result: textToolResult(`{"result":[{"orgEmployeeModel":{"userId":"fallback-user"}},{"orgEmployeeModel":"malformed"}]}`)}
 	installHelpersCoreDeps(t, caller)
-	if got, err := getCurrentUserID(context.Background()); err != nil || got != "fallback-user" {
+	if got, err := getCurrentUserID(legacyTestContext()); err != nil || got != "fallback-user" {
 		t.Fatalf("fallback user=%q err=%v", got, err)
 	}
 }

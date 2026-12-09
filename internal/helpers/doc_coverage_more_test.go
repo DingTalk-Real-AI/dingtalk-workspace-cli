@@ -45,16 +45,16 @@ func TestCrossPlatformCoverageDocVersionTraversalCoverage(t *testing.T) {
 		{text: `{"versions":[{"version":3}]}`},
 	}}
 	installScriptedCaller(t, caller)
-	found, err := docVersionExists(context.Background(), "node", 3)
+	found, err := docVersionExists(legacyTestContext(), "node", 3)
 	if err != nil || !found {
 		t.Fatalf("docVersionExists() = %v, %v", found, err)
 	}
 	caller.steps = []scriptedToolStep{{text: `{`}}
 	caller.index = 0
-	_, _ = docVersionExists(context.Background(), "node", 3)
+	_, _ = docVersionExists(legacyTestContext(), "node", 3)
 	caller.steps = []scriptedToolStep{{err: errors.New("failed")}}
 	caller.index = 0
-	_, _ = docVersionExists(context.Background(), "node", 3)
+	_, _ = docVersionExists(legacyTestContext(), "node", 3)
 }
 
 func TestCrossPlatformCoverageDocUploadDownloadParsingCoverage(t *testing.T) {
@@ -116,7 +116,7 @@ func TestCrossPlatformCoverageResolveDocContentCoverage(t *testing.T) {
 		_, _ = resolveContentFromFlags(cmd)
 	}
 	for _, value := range []string{"", "plain", `line\nnext`, `bad\q`} {
-		_ = unescapeLiteralContent(value)
+		_ = unescapeLiteralContent(legacyTestContext(), value)
 	}
 }
 
@@ -144,7 +144,7 @@ func TestCrossPlatformCoverageRunDocReadJSONMLCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &scriptedToolCaller{steps: []scriptedToolStep{tc.step}}
 			installScriptedCaller(t, caller)
-			err := runDocReadJsonML("node", tc.output, "", 0, false, false)
+			err := runDocReadJsonML(legacyTestContext(), "node", tc.output, "", 0, false, false)
 			if tc.wantFail && err == nil {
 				t.Fatal("expected failure")
 			}

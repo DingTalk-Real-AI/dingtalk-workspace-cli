@@ -46,7 +46,7 @@ func TestCrossPlatformCoverageCodexDesktopWriterRouting(t *testing.T) {
 			}
 			key := codexManagedConversationKey("conv")
 			f.sessions.setThreadID(key, "old")
-			ctx := context.WithValue(context.Background(), agentProgressKey{}, func(agentProgress) {})
+			ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(agentProgress) {})
 			answer, err := f.forwardAppServer(ctx, "conv", "next", []connectMediaAttachment{{LocalPath: "image"}}, nil)
 			if scenario == "shared" {
 				if err != nil || answer != "same context" || called != 1 || f.sessions.threadID(key) != "old" || strings.Contains(writer.String(), `"turn/start"`) {
@@ -78,7 +78,7 @@ func TestCrossPlatformCoverageCodexDesktopSharedTurn(t *testing.T) {
 			if strings.HasSuffix(scenario, "timeout") {
 				timeout = 80 * time.Millisecond
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), timeout)
 			defer cancel()
 			client, server := net.Pipe()
 			defer server.Close()
@@ -288,7 +288,7 @@ func TestCrossPlatformCoverageCodexDesktopSharedTurn(t *testing.T) {
 func TestCrossPlatformCoverageCodexDesktopFrames(t *testing.T) {
 	for _, scenario := range []string{"zero", "large", "invalid-json", "short-body", "closed", "cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			a, b := net.Pipe()
 			defer a.Close()
@@ -319,7 +319,7 @@ func TestCrossPlatformCoverageCodexDesktopFrames(t *testing.T) {
 			}
 		})
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if !errors.Is(codexDesktopPause(ctx), context.Canceled) {
 		t.Fatal("等待无法取消")
@@ -331,7 +331,7 @@ func TestCrossPlatformCoverageCodexDesktopFrames(t *testing.T) {
 		t.Fatal("桌面端不可用时不能伪造共享连接")
 	}
 	testseam.Swap(t, &codexDesktopDial, func(context.Context) (net.Conn, error) { return nil, errors.New("private path") })
-	_, err := forwardCodexDesktopTurn(context.Background(), "t", "x", nil, nil, "employee")
+	_, err := forwardCodexDesktopTurn(legacyTestContext(), "t", "x", nil, nil, "employee")
 	if err == nil || err.Error() != "codex_desktop_unavailable" {
 		t.Fatal("底层错误应保持本地安全分类")
 	}
@@ -345,7 +345,7 @@ type codexDesktopWriteConn struct {
 func (c codexDesktopWriteConn) Write(b []byte) (int, error) { return c.write(b) }
 
 func TestCrossPlatformCoverageCodexDesktopProtocolErrors(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	c := &codexDesktopClient{frames: make(chan codexDesktopFrame, 4), thread: "thread", owner: "desktop"}
 	c.conn = codexDesktopWriteConn{write: func(b []byte) (int, error) { return len(b), nil }}
 	if err := c.send(codexDesktopMessage{Params: make(chan int)}); err == nil {

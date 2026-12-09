@@ -160,7 +160,7 @@ func TestCrossPlatformCoverageAgentOpenAPIViaChunkedWritesKeepSourceAndContent(t
 			deps.Out.errW = io.Discard
 			// Fixed, hand-derived chunk boundaries keep the content assertion
 			// independent of the production splitter.
-			out, err := chunkedWrite(context.Background(), tc.tool, tc.args, "aaa\n\nbbb\n\nccc", "doc update", 5)
+			out, err := chunkedWrite(legacyTestContext(), tc.tool, tc.args, "aaa\n\nbbb\n\nccc", "doc update", 5)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -224,7 +224,7 @@ func TestCrossPlatformCoverageAgentOpenAPIViaSharedCallPathsScopeAndKeepObjects(
 				caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{}`}}}
 				installScriptedCaller(t, caller)
 				args := map[string]any{"nodeId": "node", "content": "body"}
-				if err := path.call(context.Background(), tc.server, tc.tool, args); err != nil {
+				if err := path.call(legacyTestContext(), tc.server, tc.tool, args); err != nil {
 					t.Fatal(err)
 				}
 				if caller.calls != 1 || caller.server != tc.server || caller.tool != tc.tool || caller.args["content"] != "body" {
@@ -243,7 +243,7 @@ func TestCrossPlatformCoverageAgentOpenAPIViaSharedCallPathsScopeAndKeepObjects(
 			caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{}`}}}
 			installScriptedCaller(t, caller)
 			args := map[string]any{"nodeId": "node", "extraInfo": map[string]any{"agentName": "Snapshot-Agent"}}
-			if err := path.call(context.Background(), "doc", "update_document", args); err != nil {
+			if err := path.call(legacyTestContext(), "doc", "update_document", args); err != nil {
 				t.Fatal(err)
 			}
 			agentOpenAPIViaAssertExtraInfo(t, caller.args, "Snapshot-Agent")

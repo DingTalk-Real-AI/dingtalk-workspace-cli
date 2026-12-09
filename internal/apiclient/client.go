@@ -22,6 +22,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"mime/multipart"
@@ -165,7 +166,13 @@ func (c *APIClient) Do(ctx context.Context, req RawAPIRequest) (*RawAPIResponse,
 		}
 		fileReader := req.File.Reader
 		if fileReader == nil {
-			file, openErr := os.Open(req.File.Path)
+			var file *os.File
+			var openErr error
+			if execctx.IsServerMode(ctx) {
+				file, openErr = execctx.OpenFile(ctx, req.File.Path, os.O_RDONLY, 0)
+			} else {
+				file, openErr = os.Open(req.File.Path)
+			}
 			if openErr != nil {
 				return nil, fmt.Errorf("打开上传文件失败: %w", openErr)
 			}

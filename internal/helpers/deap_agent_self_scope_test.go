@@ -53,7 +53,7 @@ func TestCrossPlatformCoverageEmployeeWorkerRepairsLegacySelfIdentityScope(t *te
 		}
 		return nil, errors.New("controlled stop after self identity verification")
 	})
-	if err := runEmployeeWorker(context.Background(), cfg, 0); !called || err == nil || err.Error() != "agent_unavailable" {
+	if err := runEmployeeWorker(legacyTestContext(), cfg, 0); !called || err == nil || err.Error() != "agent_unavailable" {
 		t.Fatalf("旧配置自身身份修复失败: called=%v err=%v", called, err)
 	}
 	after, err := os.ReadFile(adapterPath)
