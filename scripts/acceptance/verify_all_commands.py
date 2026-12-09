@@ -226,7 +226,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
         chosen=self.overrides.get(ident,{}).get(params.get('name'))
         if chosen is not None:payload=adapt_candidate(chosen['value'],arguments,url)
         if body.get('method')=='initialize':self.reply(200,{'jsonrpc':'2.0','id':body.get('id'),'result':{'protocolVersion':'2024-11-05','capabilities':{},'serverInfo':{'name':'fixture','version':'1'}}});return
-        if body.get('method')=='tools/list':self.reply(200,{'jsonrpc':'2.0','id':body.get('id'),'result':{'tools':[{'name':n,'description':'owned mock operation','inputSchema':{'type':'object'}} for n in sorted(self.tools)]}});return
+        if body.get('method')=='tools/list':self.reply(200,{'jsonrpc':'2.0','id':body.get('id'),'result':{'tools':[{'name':n,'description':'owned mock operation','inputSchema':{'type':'object','properties':{'autoCreate':{'type':'boolean'}}} if n in ('get_app','list_app_pages') else {'type':'object'}} for n in sorted(self.tools)]}});return
         if body.get('jsonrpc') or body.get('method')=='tools/call':self.reply(200,{'jsonrpc':'2.0','id':body.get('id',3),'result':{'content':[{'type':'text','text':json.dumps(payload)}]}});return
         if self.path=='/v1.0/assistant/skills/upload':self.reply(200,{'success':True,'data':{'fileUrl':url}});return
         if self.command=='GET' and self.path.startswith('/artifact/'):self.reply(200,self.artifacts.get(resource.group(1),fixtures_mock.artifact(current_path)) if resource else fixtures_mock.artifact(current_path),'application/octet-stream');return

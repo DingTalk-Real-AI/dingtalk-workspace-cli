@@ -5,6 +5,15 @@ comparison evidence. State is separate for each case and mode.
 """
 
 def response(path,tool,args,url,state):
+    if tool=='get_scheduled_reports':return {'success':True,'result':{'report_list':[{'report_id':'1001','scheduledSendTime':'1792576800000','report_name':'fixture','report_template_id':'1001','report_template_name':'fixture'}]},'hasMore':False}
+    if tool=='cancel_scheduled_report':return {'success':True,'reportId':args['reportId'],'cancelResult':'CANCELLED'}
+    if path=='aitable app inspect' and tool=='get_app':return {'status':'success','data':{'created':False,'app':{'appId':'1001','pages':[]}}}
+    if path=='aitable app page list-readonly' and tool=='list_app_pages':return {'status':'success','data':{'pages':[],'total':0}}
+    if tool=='otable_ask':return {'status':'success','data':{'markdown':'fixture answer','claims':[]}}
+    if tool=='batch_audit_join_group':
+        rows=[{'index':i,'applyRecordId':item['applyRecordId'],'status':'success'} for i,item in enumerate(args['items'])]
+        return {'success':True,'result':{'batchStatus':'success','totalCount':len(rows),'successCount':len(rows),'failCount':0,'alreadyHandledCount':0,'results':rows}}
+    if tool=='list_message_resource_folder':return {'complete':True,'truncated':False,'stopReason':'none','root':{'fileId':'1001','name':'fixture','type':'folder'},'children':[]}
     if tool=='set_range_from_csv':
         state['csv']=args.get('csv',args.get('csvData',args.get('data','')))
     if tool=='get_range_as_csv':return {'csv':state.get('csv','fixture\n'),'hasMore':False}

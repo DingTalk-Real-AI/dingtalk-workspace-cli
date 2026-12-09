@@ -660,6 +660,7 @@
   "oa_cc_noticer",
   "oa_ding_user",
   "org_create",
+  "otable_ask",
   "otable_pg_list_tables",
   "outbound_call_detail",
   "pat.batch_plan",
@@ -1041,5 +1042,5 @@
   "upload_url",
   "user_ownness_update",
   "verify_formula",
-  "\u6267\u884c\u542c\u8bb0\u6307\u4ee4-\u53d1\u8d77AI\u542c\u8bb0\u5f55\u97f3"
+  "执行听记指令-发起AI听记录音"
 ]
