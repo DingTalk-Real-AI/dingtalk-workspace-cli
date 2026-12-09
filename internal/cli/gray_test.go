@@ -273,8 +273,8 @@ func TestCrossPlatformCoverageGraySchemaDeliveryFilter(t *testing.T) {
 			cmd.SilenceUsage = true
 			err := corecmd.ExecuteForTest(cmd)
 			if args[0] == "--all" {
-				if err != nil || strings.Contains(out.String(), `"canonical_path": "`+path+`"`) {
-					t.Fatal("failed to filter --all", err)
+				if err != nil || !strings.Contains(out.String(), `"canonical_path": "`+path+`"`) {
+					t.Fatalf("complete export lost gray tool %q: %v", path, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), "当前账号无可见指令") {
 				t.Fatalf("%v: %v", args, err)
