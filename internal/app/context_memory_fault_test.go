@@ -23,6 +23,17 @@ func TestCrossPlatformCoverageContextMemoryReportsFilesystemFailures(t *testing.
 			t.Fatalf("lost absolute path error: %v", err)
 		}
 	})
+	t.Run("inspect memory directory", func(t *testing.T) {
+		config := t.TempDir()
+		dir := filepath.Join(config, "invalid\x00")
+		testseam.Swap(t, &contextMemoryAbs, func(string) (string, error) { return dir, nil })
+		_, err := initializeContextMemory(config, true, false)
+		requireContextReason(t, err, "context_init_io_failed")
+		var lookup *os.PathError
+		if !errors.As(err, &lookup) || lookup.Path != dir {
+			t.Fatalf("lost directory lookup error: %v", err)
+		}
+	})
 	t.Run("create memory directory", func(t *testing.T) {
 		dir := t.TempDir()
 		testseam.Swap(t, &contextMemoryMkdirAll, func(path string, mode fs.FileMode) error {
