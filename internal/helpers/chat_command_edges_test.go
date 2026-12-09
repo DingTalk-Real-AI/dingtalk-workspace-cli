@@ -603,6 +603,43 @@ func TestCrossPlatformCoverageChatCreateAndMessageSendEdges(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageChatNativeSendGroupRoles(t *testing.T) {
+	previousDeps, previousArgs := deps, os.Args
+	os.Args = []string{"dws", "chat"}
+	t.Cleanup(func() { deps, os.Args = previousDeps, previousArgs })
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		roles   []string
+		wantErr string
+	}{
+		{name: "group role arrays", args: []string{"--conversation-id=cid", "--content=<@roleA> <@roleB>", "--at-open-group-role-ids=roleA, roleB,roleA"}, roles: []string{"roleA", "roleB"}},
+		{name: "omitted flag", args: []string{"--conversation-id=cid", "--content=hi"}},
+		{name: "direct message", args: []string{"--open-dingtalk-id=" + helperCurrentDOpenID, "--content=<@roleA>", "--at-open-group-role-ids=roleA"}, wantErr: "仅支持群聊"},
+		{name: "image", args: []string{"--conversation-id=cid", "--msg-type=image", "--media-id=media", "--at-open-group-role-ids=roleA"}, wantErr: "仅支持群聊"},
+		{name: "mismatched placeholder", args: []string{"--conversation-id=cid", "--content=hi", "--at-open-group-role-ids=roleA"}, wantErr: "缺少群身份占位符"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &scriptedToolCaller{}
+			err := runChatCoverageCommand(t, caller, append([]string{"message", "send"}, tc.args...)...)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || caller.calls != 0 {
+					t.Fatalf("expected %q before any call, got error=%v calls=%d", tc.wantErr, err, caller.calls)
+				}
+				return
+			}
+			if err != nil || caller.calls != 1 || caller.tool != "send_personal_message" {
+				t.Fatalf("expected one send_personal_message call, got error=%v calls=%d tool=%s", err, caller.calls, caller.tool)
+			}
+			got, present := caller.args["atOpenGroupRoleIds"]
+			if present != (tc.roles != nil) || (present && !reflect.DeepEqual(got, tc.roles)) {
+				t.Fatalf("atOpenGroupRoleIds = %#v (present=%t), want %v", got, present, tc.roles)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageChatNativeSendCardMentions(t *testing.T) {
 	previousDeps, previousArgs := deps, os.Args
 	os.Args = []string{"dws", "chat"}

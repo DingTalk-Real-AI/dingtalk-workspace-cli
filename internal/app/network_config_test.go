@@ -335,3 +335,46 @@ func TestCrossPlatformCoverageNetworkRootAndRunnerRejectInvalidPolicy(t *testing
 		}
 	})
 }
+
+func TestCrossPlatformCoverageAmbientNoProxyDoesNotBreakCLI(t *testing.T) {
+	clearNetworkEnv(t)
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Cleanup(CloseFileLogger)
+	t.Setenv("HTTPS_PROXY", "http://proxy.example:80")
+	t.Setenv("NO_PROXY", "localhost,.localhost,127.0.0.1,127.0.0.0/8,[::1],169.254/16,192.168.*,corp.example")
+
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		root := NewRootCommand()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		err := root.Execute()
+		return out.String(), err
+	}
+
+	out, err := run("--format", "json", "auth", "status", "--readonly")
+	if err != nil {
+		t.Fatalf("auth status --readonly failed with ambient NO_PROXY: %s, %v", out, err)
+	}
+	out, err = run("config", "network", "show", "--effective")
+	if err != nil || !strings.Contains(out, `"no_proxy_source": "NO_PROXY"`) {
+		t.Fatalf("show --effective failed with ambient NO_PROXY: %s, %v", out, err)
+	}
+	out, err = run("config", "network", "explain", "--url", "https://corp.example/resource")
+	if err != nil || !strings.Contains(out, `"route": "direct"`) {
+		t.Fatalf("explain did not honor valid entry alongside ambient dialects: %s, %v", out, err)
+	}
+	out, err = run("config", "network", "explain", "--url", "https://169.254.1.2/resource")
+	if err != nil || !strings.Contains(out, `"route": "proxy"`) {
+		t.Fatalf("skipped ambient entry should fail closed to proxy: %s, %v", out, err)
+	}
+	if out, err := run("config", "network", "set", "--no-proxy", "[::1],[2001:db8::2],[2001:db8:1::]/48"); err != nil {
+		t.Fatalf("config network set rejected bracketed IPv6 bypass: %s, %v", out, err)
+	}
+	t.Setenv("DWS_NO_PROXY", "169.254/16")
+	if out, err := run("config", "network", "show", "--effective"); err == nil || !strings.Contains(err.Error(), "from DWS_NO_PROXY") {
+		t.Fatalf("explicit DWS_NO_PROXY should fail closed with source: %s, %v", out, err)
+	}
+}

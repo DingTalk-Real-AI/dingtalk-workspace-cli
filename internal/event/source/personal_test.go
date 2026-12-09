@@ -75,7 +75,6 @@ func TestPersonalSourceFetchTicketConnectsAndACKs(t *testing.T) {
 			Type: "event",
 			Headers: payload.DataFrameHeader{
 				payload.DataFrameHeaderKMessageId:         "msg-1",
-				streamevent.DataFrameHeaderKEventId:       "evt-1",
 				streamevent.DataFrameHeaderKEventBornTime: "1234",
 				streamevent.DataFrameHeaderKEventCorpId:   "corp-1",
 				streamevent.DataFrameHeaderKEventType:     "user_im_message_receive_at",
@@ -84,7 +83,7 @@ func TestPersonalSourceFetchTicketConnectsAndACKs(t *testing.T) {
 				"sourceId":                                "open",
 				"accessToken":                             "header-secret-token",
 			},
-			Data: `{"message":{"text":"hi"},"access_token":"data-secret-token","client_secret":"data-secret","ticket":"data-ticket","Authorization":"Bearer data-auth"}`,
+			Data: `{"eventId":"evt-1","message":{"text":"hi"},"access_token":"data-secret-token","client_secret":"data-secret","ticket":"data-ticket","Authorization":"Bearer data-auth"}`,
 		}
 		if err := conn.WriteJSON(df); err != nil {
 			t.Fatalf("write dataframe: %v", err)
@@ -566,6 +565,23 @@ func TestPersonalSourceParsesDataFallbackWithoutChangingData(t *testing.T) {
 	}
 	if raw.Data != data {
 		t.Fatalf("Data changed: %q", raw.Data)
+	}
+}
+
+func TestPersonalSourcePreservesExplicitEventIDForConflictChecks(t *testing.T) {
+	src := personalSourceForRawEventTests()
+	data := `{"eventKey":"user_aitable_record_updated","eventId":"business-body"}`
+	for _, header := range []string{streamevent.DataFrameHeaderKEventId, "EVENT_ID"} {
+		raw := src.rawEventFromDataFrame(&payload.DataFrame{
+			Headers: payload.DataFrameHeader{
+				payload.DataFrameHeaderKMessageId: "transport-frame",
+				header:                            "business-header",
+			},
+			Data: data,
+		})
+		if raw.EventID != "business-header" || raw.Data != data {
+			t.Fatalf("explicit event header and original body must reach conflict checks: %#v", raw)
+		}
 	}
 }
 

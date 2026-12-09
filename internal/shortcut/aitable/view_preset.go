@@ -321,7 +321,8 @@ func normalizePresetViewConfig(config map[string]any) map[string]any {
 			if value == nil {
 				out[key] = []any{}
 			} else {
-				out[key] = value
+				// MCP may project stored ASC/DESC to the standard lowercase spelling.
+				out[key] = normalizeFieldOrderDirections(value)
 			}
 		default:
 			out[key] = value

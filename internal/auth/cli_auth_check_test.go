@@ -33,11 +33,14 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
+func immediateAfter(time.Duration) <-chan time.Time { return time.After(0) }
+
 // setupMCPConfigDir creates a temp config dir with mcp_url pointing to the
 // given test server and sets DWS_CONFIG_DIR via t.Setenv.
 // NOTE: tests calling this must NOT use t.Parallel().
 func setupMCPConfigDir(t *testing.T, srvURL string) string {
 	t.Helper()
+	testseam.Swap(t, &oauthRetryAfter, immediateAfter)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "mcp_url"), []byte(srvURL), 0o600)
 	t.Setenv("DWS_CONFIG_DIR", dir)
@@ -123,14 +126,17 @@ func TestCheckCLIAuthEnabled_MalformedJSON_FailClosed(t *testing.T) {
 
 func TestCheckCLIAuthEnabled_Timeout_FailClosed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(5 * time.Second)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Second):
+		}
 	}))
 	defer srv.Close()
 
 	configDir := setupMCPConfigDir(t, srv.URL)
 	p := &OAuthProvider{
 		configDir:  configDir,
-		httpClient: &http.Client{Timeout: 200 * time.Millisecond},
+		httpClient: &http.Client{Timeout: 50 * time.Millisecond},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -493,6 +499,7 @@ func TestOAuthCallback_CLIAuthDisabledByServer_ShowsNotEnabledPage(t *testing.T)
 // ---------------------------------------------------------------------------
 
 func TestDeviceFlow_LoginOnce_CLIAuthError_FailClosed(t *testing.T) {
+	testseam.Swap(t, &deviceFlowAfter, immediateAfter)
 	SetClientIDFromMCP("test-client-id")
 	t.Cleanup(func() {
 		SetClientID("")
@@ -564,6 +571,7 @@ func TestDeviceFlow_LoginOnce_CLIAuthError_FailClosed(t *testing.T) {
 }
 
 func TestDeviceFlow_LoginOnce_CLIAuthDisabled_ShowsError(t *testing.T) {
+	testseam.Swap(t, &deviceFlowAfter, immediateAfter)
 	SetClientIDFromMCP("test-client-id")
 	t.Cleanup(func() {
 		SetClientID("")
@@ -641,6 +649,7 @@ func TestDeviceFlow_LoginOnce_CLIAuthDisabled_ShowsError(t *testing.T) {
 }
 
 func TestDeviceFlow_LoginOnce_CLIAuthEnabled_Success(t *testing.T) {
+	testseam.Swap(t, &deviceFlowAfter, immediateAfter)
 	SetClientIDFromMCP("test-client-id")
 	t.Cleanup(func() {
 		SetClientID("")

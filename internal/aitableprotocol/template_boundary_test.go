@@ -62,6 +62,64 @@ func TestCrossPlatformCoverageRegionCoverageRejectsInvalidCardsAndRealGaps(t *te
 	}
 }
 
+// Keep projection assertions in the owning package so the normal package
+// coverage shard exercises contracts without cross-package instrumentation.
+func TestCrossPlatformCoverageTemplateComponentContractProjection(t *testing.T) {
+	contract := map[string]any{"version": "1.0.0", "byType": map[string]any{"SUMMARY": map[string]any{"schema": map[string]any{"enum": []any{"00123", false, float64(0), nil}}}}}
+	template := map[string]any{"chartType": "SUMMARY"}
+	body := map[string]any{"SUMMARY": template, "contracts": contract}
+	projected, diagnostic, err := ProjectChartTemplateResponse(body, []string{"SUMMARY"}, true)
+	if err != nil || diagnostic != "" || !reflect.DeepEqual(projected["contracts"], contract) {
+		t.Fatal("contract changed or dropped", projected, diagnostic, err)
+	}
+	if !reflect.DeepEqual(projected["templates"], map[string]any{"SUMMARY": template}) || len(projected) != 2 {
+		t.Fatal("contract polluted business templates", projected)
+	}
+	for _, unsolicited := range []any{contract, "broken"} {
+		body["contracts"] = unsolicited
+		projected, diagnostic, err := ProjectChartTemplateResponse(body, []string{"SUMMARY"}, false)
+		want := map[string]any{"templates": map[string]any{"SUMMARY": template}}
+		if err != nil || diagnostic != "" || !reflect.DeepEqual(projected, want) {
+			t.Fatal("unsolicited contract changed the default projection", projected, diagnostic, err)
+		}
+	}
+	body["contracts"] = "broken"
+	if projected, _, err := ProjectChartTemplateResponse(body, []string{"SUMMARY"}, true); err == nil || projected != nil {
+		t.Fatal("invalid contract silently downgraded", projected, err)
+	}
+}
+
+func TestCrossPlatformCoverageSupportsChartComponentContract(t *testing.T) {
+	const version = "1.0.0"
+	schema := map[string]any{"type": "object"}
+	validation := map[string]any{"versionBinding": true}
+	byType := map[string]any{
+		"SUMMARY": map[string]any{"schema": schema, "schemaDigest": "summary"},
+		"LINE":    map[string]any{"schema": schema, "schemaDigest": "line"},
+		"PIE":     map[string]any{"schema": schema},
+		"BAR":     map[string]any{"schemaDigest": "bar"},
+	}
+	data := map[string]any{"contracts": map[string]any{
+		"version": version, "validation": validation, "byType": byType,
+	}}
+	types := []string{"SUMMARY", "LINE"}
+	if !SupportsChartComponentContract(data, version, types) {
+		t.Fatal("contract with schemas and digests for both types was rejected")
+	}
+	if SupportsChartComponentContract(data, "2.0.0", types) {
+		t.Fatal("a different contract version was accepted")
+	}
+	for _, chartType := range []string{"PIE", "BAR", "FUNNEL"} {
+		if SupportsChartComponentContract(data, version, []string{"SUMMARY", chartType}) {
+			t.Errorf("incomplete contract for %s was accepted", chartType)
+		}
+	}
+	delete(validation, "versionBinding")
+	if SupportsChartComponentContract(data, version, types) {
+		t.Fatal("contract without version binding was accepted")
+	}
+}
+
 func TestCrossPlatformCoverageTemplateDocumentationProjection(t *testing.T) {
 	common := "// 公共说明 {含括号}\r\n"
 	line := "{\n// 图表注释\n\"LINE\":{\"chartType\":\"LINE\",\"url\":\"https://example.com/a//b\",\"text\":\"\\\"quoted\\\"\"}\n}"
@@ -73,7 +131,7 @@ func TestCrossPlatformCoverageTemplateDocumentationProjection(t *testing.T) {
 		},
 		"extra": true,
 	}
-	got, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE"})
+	got, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE"}, false)
 	if err != nil || diagnostic != "" {
 		t.Fatalf("err=%v diagnostic=%s", err, diagnostic)
 	}
@@ -99,7 +157,7 @@ func TestCrossPlatformCoverageTemplateDocumentationProjection(t *testing.T) {
 		t.Fatal("projection exposed source documentation maps")
 	}
 	delete(body, "documentation")
-	got, diagnostic, err = ProjectChartTemplateResponse(body, []string{"LINE"})
+	got, diagnostic, err = ProjectChartTemplateResponse(body, []string{"LINE"}, false)
 	if err != nil || diagnostic != "" || len(got) != 1 || got["templates"] == nil {
 		t.Fatalf("old response no longer works: %#v %v", got, err)
 	}
@@ -118,7 +176,7 @@ func TestCrossPlatformCoverageTemplateDocumentationIsolatesMalformedPresentField
 		map[string]any{"common": "common", "byType": map[string]any{"LINE": "\n\t"}},
 	} {
 		body := map[string]any{"LINE": map[string]any{"chartType": "LINE"}, "documentation": documentation}
-		result, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE"})
+		result, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE"}, false)
 		if err != nil || diagnostic == "" || len(result) != 1 || !reflect.DeepEqual(result["templates"], map[string]any{"LINE": body["LINE"]}) {
 			t.Fatalf("documentation failure was not isolated: result=%#v diagnostic=%s err=%v", result, diagnostic, err)
 		}
@@ -127,17 +185,17 @@ func TestCrossPlatformCoverageTemplateDocumentationIsolatesMalformedPresentField
 		"LINE": map[string]any{"chartType": "LINE"}, "PIE": map[string]any{"chartType": "PIE"},
 		"documentation": map[string]any{"common": "common", "byType": map[string]any{"LINE": "raw"}},
 	}
-	result, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE", "PIE"})
+	result, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE", "PIE"}, false)
 	if err != nil || diagnostic == "" || len(result) != 1 || !reflect.DeepEqual(result["templates"], map[string]any{"LINE": body["LINE"], "PIE": body["PIE"]}) {
 		t.Fatalf("incomplete documentation leaked or lost templates: %#v %s %v", result, diagnostic, err)
 	}
 	for _, config := range []any{nil, "text", map[string]any{"chartType": "PIE"}, map[string]any{"chartType": "LINE", "invalid": make(chan int)}} {
 		body["LINE"] = config
-		if result, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE"}); err == nil || result != nil || diagnostic != "" {
+		if result, diagnostic, err := ProjectChartTemplateResponse(body, []string{"LINE"}, false); err == nil || result != nil || diagnostic != "" {
 			t.Fatal("invalid configuration produced a success or documentation-only diagnostic")
 		}
 	}
-	if result, diagnostic, err := ProjectChartTemplateResponse(map[string]any{"PIE": map[string]any{"chartType": "PIE"}}, []string{"LINE"}); err == nil || result != nil || diagnostic != "" {
+	if result, diagnostic, err := ProjectChartTemplateResponse(map[string]any{"PIE": map[string]any{"chartType": "PIE"}}, []string{"LINE"}, false); err == nil || result != nil || diagnostic != "" {
 		t.Fatal("missing configuration produced a partial result")
 	}
 }

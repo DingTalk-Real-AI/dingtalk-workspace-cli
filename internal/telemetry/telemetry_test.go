@@ -344,6 +344,11 @@ func TestCrossPlatformCoverageDetachedSenderPreservesEOF(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageLaunchDetachedDirectly(t *testing.T) {
+	exerciseDetachedLaunch(t, launchDetached)
+}
+
+func exerciseDetachedLaunch(t *testing.T, launch func(context.Context, []byte) error) {
+	t.Helper()
 	t.Setenv("DO_NOT_TRACK", "")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
@@ -362,7 +367,7 @@ func TestCrossPlatformCoverageLaunchDetachedDirectly(t *testing.T) {
 	event.AgentInfo = AgentInfoFromSnapshot(runtimecontext.AgentSnapshotForTest(raw, 0))
 	payload, _ := json.Marshal(event)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	if err := launchDetached(ctx, payload); err != nil {
+	if err := launch(ctx, payload); err != nil {
 		cancel()
 		t.Fatal(err)
 	}
@@ -381,7 +386,7 @@ func TestCrossPlatformCoverageLaunchDetachedDirectly(t *testing.T) {
 	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if err := launchDetached(ctx, payload); !errors.Is(err, context.Canceled) {
+	if err := launch(ctx, payload); !errors.Is(err, context.Canceled) {
 		t.Fatalf("pre-cancelled launch=%v", err)
 	}
 }

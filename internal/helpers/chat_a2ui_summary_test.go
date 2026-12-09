@@ -64,6 +64,42 @@ func TestCrossPlatformCoverageA2UICardSummary(t *testing.T) {
 	})
 }
 
+func TestCrossPlatformCoverageA2UICardXpnContent(t *testing.T) {
+	for _, target := range [][]string{{"--conversation-id", "group-1"}, {"--open-dingtalk-id", "DAAAAAAAAAAAiE"}} {
+		for _, tc := range []struct {
+			name    string
+			flags   []string
+			want    string
+			invalid bool
+		}{
+			{name: "omitted"},
+			{name: "custom", flags: []string{"--xpn-content", " 通知\"结果\"\n已完成 🐳 "}, want: " 通知\"结果\"\n已完成 🐳 "},
+			{name: "empty", flags: []string{"--xpn-content", ""}, invalid: true},
+			{name: "whitespace", flags: []string{"--xpn-content", "\t\n\u3000"}, invalid: true},
+		} {
+			t.Run(target[0]+"/"+tc.name, func(t *testing.T) {
+				caller := &scriptedToolCaller{}
+				args := append([]string{"message", "send-a2ui-card", "--content", `["{\"version\":\"v1.0\"}"]`, "--summary", "独立摘要"}, target...)
+				args = append(args, tc.flags...)
+				err := runNativeCardUpdate(t, caller, args...)
+				if tc.invalid {
+					if err == nil || caller.calls != 0 {
+						t.Fatalf("err=%v calls=%d", err, caller.calls)
+					}
+					return
+				}
+				if err != nil || caller.calls != 1 || caller.args["summary"] != "独立摘要" {
+					t.Fatalf("err=%v caller=%#v", err, caller)
+				}
+				value, exists := caller.args["xpnContent"]
+				if exists != (tc.want != "") || (exists && value != tc.want) {
+					t.Fatalf("notification=%v present=%v", value, exists)
+				}
+			})
+		}
+	}
+}
+
 func TestCrossPlatformCoverageA2UICardSummaryPreservesLongContent(t *testing.T) {
 	message := `{"version":"v1.0","createSurface":{"surfaceId":"long-summary","catalogId":"https://dingtalk.com/card/a2ui/catalogs/public/catalog.json","components":[{"id":"root","component":"Text","text":"` + strings.Repeat("Public result. ", 8192) + `[END]"}],"dataModel":{}}}`
 	payload, err := json.Marshal([]string{message})

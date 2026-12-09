@@ -58,6 +58,7 @@ var MessagesSend = shortcut.Shortcut{
 			PrimaryCLIPath: "chat +messages-send",
 		},
 		Description: "按身份和目标统一发送消息，Bot 多群返回逐目标 ledger",
+		Parameters:  []contract.ParamDecl{{Name: helpers.GroupRoleMentionFlag, Property: "atOpenGroupRoleIds"}},
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
@@ -65,10 +66,10 @@ var MessagesSend = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "按身份和目标统一发送消息，Bot 多群返回逐目标 ledger",
-			UseWhen:      []string{"以 user、bot 或 webhook 身份发送消息；user 的 Markdown 正文需要内联本地图片时先上传并发送单条富文本"},
+			UseWhen:      []string{"以 user、bot 或 webhook 身份发送消息；user 的 Markdown 正文可内联本地图片，群聊 Markdown 可 @群身份"},
 			AvoidWhen:    []string{"Bot 原生音视频、Webhook 富媒体及任意 Lark Card JSON 未接入；Thread 直接回复使用 +messages-reply --reply-in-thread，A2UI 创建可用 --a2ui-messages，更新仍用 chat message update-a2ui-card"},
 			Examples: []string{
-				"dws chat +messages-send --as user --chat-id <openConversationId> --markdown \"## 周报\" --idempotency-key <key>",
+				`dws chat +messages-send --as user --chat-id <openConversationId> --markdown "<@roleId> 请确认" --at-open-group-role-ids roleId`,
 				"dws chat +messages-send --as user --chat-id <openConversationId> --markdown \"结果：![截图](./console.png)\"",
 			},
 		},
@@ -99,6 +100,7 @@ var MessagesSend = shortcut.Shortcut{
 		{Name: "file", Type: shortcut.FlagString, Desc: "工作目录内安全相对文件路径（user 的 file/audio/video；bot 仅单目标 file）"},
 		{Name: "a2ui-messages", Type: shortcut.FlagString, Input: []string{"file", "stdin"}, Desc: "user 的 A2UI JSON 字符串数组；与正文/媒体互斥，不接受 Lark Card JSON"},
 		{Name: "card-summary", Type: shortcut.FlagString, Desc: "A2UI 卡片无法渲染时的降级文案；省略时为“互动卡片”，显式空白会被拒绝"},
+		{Name: "xpn-content", Type: shortcut.FlagString, Desc: "A2UI 可选通知文案，与 --card-summary 独立；省略沿用默认通知行为，显式空白会被拒绝；仅用于 --a2ui-messages"},
 		{Name: "support-forward", Type: shortcut.FlagBool, Default: "false", Desc: "允许转发 A2UI 卡片，默认 false；仅用于 --a2ui-messages"},
 		{Name: "biz-card-id", Type: shortcut.FlagString, Desc: "A2UI 业务标识，省略生成；不承诺消息幂等"},
 		{Name: "request-id", Type: shortcut.FlagString, Desc: "A2UI 链路追踪标识，省略生成；不是幂等键"},
@@ -110,6 +112,7 @@ var MessagesSend = shortcut.Shortcut{
 		{Name: "uuid", Type: shortcut.FlagString, Desc: "幂等键（仅 user）；受发送身份能力矩阵约束"},
 		{Name: "idempotency-key", Type: shortcut.FlagString, Desc: "--uuid 的 lark-cli 对齐别名（仅 user）；受发送身份能力矩阵约束"},
 		{Name: "at-open-dingtalk-ids", Type: shortcut.FlagStringSlice, Desc: "@ 的 openDingTalkId（user/bot 群聊；user 的 a2ui 卡片须与正文 <a atId> 一致）"},
+		{Name: helpers.GroupRoleMentionFlag, Type: shortcut.FlagStringSlice, Desc: "@ 的群身份 ID（仅 user 群聊的 --markdown）；用 chat +chat-role-list 查询，正文须有对应的 <@openGroupRoleId>"},
 		{Name: "at-user-ids", Type: shortcut.FlagStringSlice, Desc: "@ 的 userId（bot/webhook）"},
 		{Name: "at-mobiles", Type: shortcut.FlagStringSlice, Desc: "@ 的手机号（webhook）"},
 		{Name: "at-all", Type: shortcut.FlagBool, Desc: "@所有人（user 的 a2ui 卡片须与正文 <a atId=\"all\"> 同时出现）"},
@@ -192,6 +195,10 @@ func validateMessagesSend(rt *shortcut.RuntimeContext) error {
 	if err := validateSendExtensions(rt, identity, contentType); err != nil {
 		return err
 	}
+	if rt.Changed(helpers.GroupRoleMentionFlag) && (identity != "user" ||
+		(group == "" && chatQuery == "") || contentType != "markdown") {
+		return apperrors.NewValidation("--at-open-group-role-ids 仅支持 user 群聊的 Markdown，请用 --markdown 提供正文")
+	}
 	switch identity {
 	case "user":
 		targetCount := nonEmptyStringCount(group, chatQuery, userID, userQuery, openID)
@@ -211,10 +218,14 @@ func validateMessagesSend(rt *shortcut.RuntimeContext) error {
 			return apperrors.NewValidation("user image/file/audio/video 当前不接受 @ 参数")
 		}
 		if (group != "" || chatQuery != "") && (contentType == "text" || contentType == "markdown") {
-			if err := validateCurrentUserMentionConsistency(
-				messagesSendBody(rt), atOpenIDs, rt.Bool("at-all")); err != nil {
-				return err
+			body := messagesSendBody(rt)
+			if rt.Changed(helpers.GroupRoleMentionFlag) {
+				_, body, err = helpers.ValidateGroupRoleMentions(body, rt.StrSlice(helpers.GroupRoleMentionFlag), atOpenIDs, rt.Bool("at-all"))
+				if err != nil {
+					return err
+				}
 			}
+			return validateCurrentUserMentionConsistency(body, atOpenIDs, rt.Bool("at-all"))
 		}
 	case "bot":
 		if chatQuery != "" || userQuery != "" {
@@ -432,6 +443,9 @@ func executeMessagesSend(rt *shortcut.RuntimeContext) error {
 			GroupID:        group,
 			OpenDingTalkID: openID,
 		}, title, body, uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")), rt.Bool("at-all"), messagesSendIdempotencyKey(rt))
+		if ids := uniqueShortcutStrings(rt.StrSlice(helpers.GroupRoleMentionFlag)); len(ids) > 0 {
+			params["atOpenGroupRoleIds"] = ids
+		}
 		return executeUnifiedMessageWrite(rt, "chat", "send_personal_message", params)
 	case "bot":
 		contentType, err := messagesSendContentType(rt)

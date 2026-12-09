@@ -7,9 +7,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/security"
 )
 
 func TestSaveSecureTokenData_FixesUnsafePermissions(t *testing.T) {
+	security.SwapPBKDF2IterationsForTest(t, 1000)
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows enforces directory access through ACLs, not POSIX mode bits")
 	}
@@ -41,6 +44,7 @@ func TestSaveSecureTokenData_FixesUnsafePermissions(t *testing.T) {
 }
 
 func TestSaveSecureTokenData_PlaintextZeroed(t *testing.T) {
+	security.SwapPBKDF2IterationsForTest(t, 1000)
 	configDir := t.TempDir()
 	data := &TokenData{
 		AccessToken:  "at_zero_save",
@@ -67,6 +71,7 @@ func TestSaveSecureTokenData_PlaintextZeroed(t *testing.T) {
 }
 
 func TestLoadSecureTokenData_PlaintextZeroed(t *testing.T) {
+	security.SwapPBKDF2IterationsForTest(t, 1000)
 	configDir := t.TempDir()
 	data := &TokenData{
 		AccessToken:  "at_zero_load",
@@ -93,6 +98,7 @@ func TestLoadSecureTokenData_PlaintextZeroed(t *testing.T) {
 }
 
 func TestSaveSecureTokenData_TmpFileCleanedOnSuccess(t *testing.T) {
+	security.SwapPBKDF2IterationsForTest(t, 1000)
 	configDir := t.TempDir()
 	data := &TokenData{
 		AccessToken:  "at_tmp",
@@ -121,6 +127,7 @@ func TestSaveSecureTokenData_TmpFileCleanedOnSuccess(t *testing.T) {
 }
 
 func TestSaveSecureTokenData_ConcurrentSaves(t *testing.T) {
+	security.SwapPBKDF2IterationsForTest(t, 1000)
 	configDir := t.TempDir()
 	const goroutines = 10
 

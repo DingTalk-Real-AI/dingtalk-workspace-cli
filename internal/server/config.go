@@ -73,7 +73,7 @@ func (c Config) Validate() error {
 // Forbidden uses segment boundaries, never a string-prefix authorization match.
 func Forbidden(path string, allow []string) bool {
 	path = strings.TrimPrefix(strings.TrimSpace(path), "dws ")
-	for _, p := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "cache", "completion", "event", "dev", "devapp", "serve", "audit", "doctor", "recovery", "dingtalk-tag connect", "drive sync", "drive status", "drive pull", "drive push", "chat message send-by-webhook", "chat +messages-send-by-webhook", "dingtalk-tag manage login"} {
+	for _, p := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "cache", "completion", "event", "dev", "devapp", "serve", "audit", "doctor", "recovery", "dingtalk-tag connect", "drive sync", "drive status", "drive pull", "drive push", "chat message send-by-webhook", "chat +messages-send-by-webhook", "chat crypto", "dingtalk-tag manage login"} {
 		if path == p || strings.HasPrefix(path, p+" ") {
 			return true
 		}

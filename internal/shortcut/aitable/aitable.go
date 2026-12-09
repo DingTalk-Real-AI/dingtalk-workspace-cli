@@ -2923,7 +2923,7 @@ var ExportData = shortcut.Shortcut{
 			Enum: []string{"excel", "attachment", "excel_and_attachment", "excel_with_inline_images"}},
 		{Name: "table-id", Type: shortcut.FlagString, Desc: "Table ID（scope=table/view 时）"},
 		{Name: "view-id", Type: shortcut.FlagString, Desc: "View ID（scope=view 时）"},
-		{Name: "timeout-ms", Type: shortcut.FlagInt, Desc: "同步等待超时（毫秒，可选）"},
+		{Name: "timeout-ms", Type: shortcut.FlagInt, Desc: "单次等待超时（毫秒）；未指定时默认 5000ms 并按 --timeout 自动续等（可选）"},
 	},
 	Tips: []string{`dws aitable +export-data --base-id B --scope all --format excel`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
@@ -2943,10 +2943,12 @@ var ExportData = shortcut.Shortcut{
 		if rt.Changed("view-id") {
 			params["viewId"] = rt.Str("view-id")
 		}
-		if rt.Changed("timeout-ms") {
+		explicitTimeoutMS := false
+		if rt.Changed("timeout-ms") && rt.Int("timeout-ms") > 0 {
 			params["timeoutMs"] = rt.Int("timeout-ms")
+			explicitTimeoutMS = true
 		}
-		return rt.CallMCP("export_data", params)
+		return helpers.RunAitableExportData(rt.Command(), rt.Command().Context(), params, explicitTimeoutMS)
 	},
 }
 

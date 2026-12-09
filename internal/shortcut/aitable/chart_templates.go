@@ -6,6 +6,7 @@ package aitable
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -24,26 +25,51 @@ var ChartTemplates = shortcut.Shortcut{
 		Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		DataSchema: json.RawMessage(aitableprotocol.ChartTemplateDataSchema),
 	}),
-	Flags: []shortcut.Flag{{Name: "chart-types", Type: shortcut.FlagStringSlice, Desc: "需要的图表类型，使用大写 chartType，多个用逗号分隔", Required: true}, {Name: "server-filter", Type: shortcut.FlagBool, Desc: "默认发现能力后优先按类型读取；false 强制全量 JSONC 客户端投影，true 显式选择新接口"}},
+	Flags: []shortcut.Flag{
+		{Name: "chart-types", Type: shortcut.FlagStringSlice, Desc: "需要的图表类型，使用大写 chartType，多个用逗号分隔", Required: true},
+		{Name: "server-filter", Type: shortcut.FlagBool, Desc: "默认发现能力后优先按类型读取；false 强制全量 JSONC 客户端投影，true 显式选择新接口"},
+		{Name: "include-schema", Type: shortcut.FlagBool, Desc: "同时读取指定类型的 Schema 和可绑定版本；缺少契约时停止，不回退全量模板"},
+	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		useServer, err := preferServerChartTool(rt, "server-filter", "get_dashboard_widget_templates")
 		if err != nil {
 			return err
 		}
+		includeSchema := rt.Bool("include-schema")
 		if useServer {
-			raw, err := rt.CallMCPData(serverMain, "get_dashboard_widget_templates", map[string]any{"chartTypes": rt.StrSlice("chart-types")})
+			types := rt.StrSlice("chart-types")
+			params := map[string]any{"chartTypes": types}
+			if includeSchema {
+				params["includeSchema"] = true
+			}
+			raw, err := rt.CallMCPData(serverMain, "get_dashboard_widget_templates", params)
 			if err != nil {
 				return err
 			}
 			body := parityResponseObject(raw)
-			result, diagnostic, err := aitableprotocol.ProjectChartTemplateResponse(body, rt.StrSlice("chart-types"))
+			result, diagnostic, err := aitableprotocol.ProjectChartTemplateResponse(body, types, includeSchema)
 			if err != nil {
 				return apperrors.NewInternal(err.Error())
+			}
+			if includeSchema {
+				contracts, _ := result["contracts"].(map[string]any)
+				version := stringValue(contracts, "version")
+				normalizedTypes := make([]string, len(types))
+				for i, kind := range types {
+					normalizedTypes[i] = strings.TrimSpace(kind)
+				}
+				if version == "" || !aitableprotocol.SupportsChartComponentContract(result, version, normalizedTypes) {
+					return apperrors.NewAPI("服务端未返回完整的可绑定组件契约；请核对服务端版本",
+						apperrors.WithReason("component_contract_unavailable"), apperrors.WithRetryable(false))
+				}
 			}
 			if diagnostic != "" {
 				rt.Command().PrintErrln("警告: 图表模板说明已整体丢弃，已保留合法 templates:", diagnostic)
 			}
 			return rt.Output(result)
+		}
+		if includeSchema {
+			return apperrors.NewValidation("--include-schema requires server chart templates")
 		}
 		raw, err := rt.CallMCPData(serverMain, "get_dashboard_widgets_example", map[string]any{})
 		if err != nil {

@@ -21,10 +21,11 @@ import (
 )
 
 type productExampleCaller struct {
-	calls  int
-	mode   string
-	dry    bool
-	format string
+	calls        int
+	mode         string
+	dry          bool
+	format       string
+	responseText map[string]string
 }
 
 func (c *productExampleCaller) CallTool(_ context.Context, _, _ string, _ map[string]any) (*edition.ToolResult, error) {
@@ -38,6 +39,9 @@ func (c *productExampleCaller) CallTool(_ context.Context, _, _ string, _ map[st
 		return &edition.ToolResult{}, nil
 	case "non-text":
 		return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "image"}}}, nil
+	}
+	if text, ok := c.responseText[c.mode]; ok {
+		return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: text}}}, nil
 	}
 	record := map[string]any{
 		"id": "item-id", "openId": "open-id", "unionId": "union-id", "name": "Example",
@@ -117,7 +121,11 @@ func (c *productExampleCaller) CallTool(_ context.Context, _, _ string, _ map[st
 	if err != nil {
 		return nil, err
 	}
-	return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: string(raw)}}}, nil
+	text := string(raw)
+	if c.responseText != nil {
+		c.responseText[c.mode] = text
+	}
+	return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: text}}}, nil
 }
 
 func (c *productExampleCaller) Format() string {
@@ -424,15 +432,25 @@ func unsupportedExampleTokens(tokens []string) bool {
 }
 
 func resetCommandFlags(command *cobra.Command) {
+	resetLocalCommandFlags(command)
+	for _, child := range command.Commands() {
+		resetCommandFlags(child)
+	}
+}
+
+func resetCommandPathFlags(command *cobra.Command) {
+	for ; command != nil; command = command.Parent() {
+		resetLocalCommandFlags(command)
+	}
+}
+
+func resetLocalCommandFlags(command *cobra.Command) {
 	reset := func(flag *pflag.Flag) {
 		_ = flag.Value.Set(flag.DefValue)
 		flag.Changed = false
 	}
 	command.Flags().VisitAll(reset)
 	command.PersistentFlags().VisitAll(reset)
-	for _, child := range command.Commands() {
-		resetCommandFlags(child)
-	}
 }
 
 func isCommandSyntaxError(err error) bool {

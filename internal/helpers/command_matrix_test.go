@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 // TestProductCommandMatrixCoverage complements the curated examples by walking
@@ -75,7 +77,15 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 		httpGetFile = previousGet
 	})
 
-	caller := &productExampleCaller{}
+	tick := make(chan time.Time)
+	close(tick)
+	testseam.Swap(t, &helperAfter, func(time.Duration) <-chan time.Time { return tick })
+	noSleep := func(time.Duration) {}
+	testseam.Swap(t, &helperSleep, noSleep)
+	testseam.Swap(t, &aitableViewFilterReadbackSleep, noSleep)
+	testseam.Swap(t, &whiteboardSleep, noSleep)
+
+	caller := &productExampleCaller{responseText: make(map[string]string)}
 	InitDeps(caller)
 	deps.Out.w = io.Discard
 	deps.Out.errW = io.Discard
@@ -158,8 +168,16 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 					variants = append(variants, append(append([]string(nil), withoutFlag...), semantic))
 				}
 			})
+			selectors := matrixPairSelectors[root.Name()]
 			for left := 0; left < len(localFlags); left++ {
 				for right := left + 1; right < len(localFlags); right++ {
+					// Small flag sets are cheap to exhaust. On wider commands,
+					// keep adjacent pairs and every declared flag-group relationship.
+					if len(localFlags) > 4 && right != left+1 &&
+						!slices.Contains(selectors, localFlags[left].Name) && !slices.Contains(selectors, localFlags[right].Name) &&
+						!matrixFlagsGrouped(localFlags[left], localFlags[right]) {
+						continue
+					}
 					withoutPair := matrixWithoutFlag(matrixWithoutFlag(base, localFlags[left].Name), localFlags[right].Name)
 					variants = append(variants, append(withoutPair,
 						matrixFlagArg(localFlags[left], fixture),
@@ -175,10 +193,27 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 			}
 			variants = append(variants, allFlags, append(append([]string(nil), allFlags...), "item-id"))
 
+			variantMode := "flat-record"
+			switch command.CommandPath() {
+			case "drive list", "chat message list-all":
+				// Filtering files and stripping reactions operate on nested page results.
+				variantMode = ""
+			}
+			seen := make(map[string]bool, len(variants))
 			for index, invocation := range variants {
+				key := strings.Join(invocation, "\x00")
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
 				invocations++
-				caller.mode = ""
-				resetCommandFlags(root)
+				// Exercise the full response matrix on the first invocation. The
+				// flag variants reuse the successful response shape for this leaf.
+				caller.mode = variantMode
+				if index == 0 {
+					caller.mode = ""
+				}
+				resetCommandPathFlags(command)
 				root.SetArgs(invocation)
 				ctx, cancel := context.WithTimeout(legacyTestContext(), 25*time.Millisecond)
 				_ = corecmd.ExecuteContextForTest(root, ctx)
@@ -187,7 +222,7 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 				if index == 0 {
 					for _, mode := range []string{"list-shapes", "flat-record", "nested-data", "empty-result", "empty-content", "non-text", "invalid-json", "transport-error"} {
 						caller.mode = mode
-						resetCommandFlags(root)
+						resetCommandPathFlags(command)
 						root.SetArgs(invocation)
 						ctx, cancel := context.WithTimeout(legacyTestContext(), 10*time.Millisecond)
 						_ = corecmd.ExecuteContextForTest(root, ctx)
@@ -202,7 +237,7 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 				os.Stdin = input
 				caller.mode = ""
 				caller.dry = false
-				resetCommandFlags(root)
+				resetCommandPathFlags(command)
 				root.SetArgs(noYes)
 				ctx, cancel := context.WithTimeout(legacyTestContext(), 10*time.Millisecond)
 				_ = corecmd.ExecuteContextForTest(root, ctx)
@@ -210,7 +245,7 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 			}
 			os.Stdin = stdin
 			caller.dry = true
-			resetCommandFlags(root)
+			resetCommandPathFlags(command)
 			root.SetArgs(base)
 			ctx, cancel := context.WithTimeout(legacyTestContext(), 10*time.Millisecond)
 			_ = corecmd.ExecuteContextForTest(root, ctx)
@@ -218,9 +253,38 @@ func TestCrossPlatformCoverageProductCommandMatrixCoverage(t *testing.T) {
 			caller.dry = false
 		})
 	}
+	t.Logf("executed %d distinct command variants", invocations)
 	if invocations < 1500 {
 		t.Fatalf("command matrix executed %d invocations", invocations)
 	}
+}
+
+// Several products validate resource selectors, aliases and mutually exclusive
+// modes inside RunE. Pair these flags with each option so validation reaches
+// the product-specific branches even when Cobra has no flag-group annotation.
+var matrixPairSelectors = map[string][]string{
+	"aitable":    {"base", "table-id", "workflow-id"},
+	"attendance": {"users", "class-id", "group-id", "leave-code"},
+	"calendar":   {"event"},
+	"chat":       {"user", "sender", "keyword", "chat"},
+	"doc":        {"doc-id"},
+	"drive":      {"latest", "workspace", "doc-id", "keyword"},
+	"sheet":      {"sheets", "sheet-id", "node"},
+	"wiki":       {"workspace"},
+}
+
+func matrixFlagsGrouped(left, right *pflag.Flag) bool {
+	for key, groups := range left.Annotations {
+		if !strings.HasPrefix(key, "cobra_annotation_") {
+			continue
+		}
+		for _, group := range groups {
+			if slices.Contains(strings.Fields(group), right.Name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func matrixWithoutFlag(args []string, name string) []string {

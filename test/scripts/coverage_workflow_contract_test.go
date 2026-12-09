@@ -8,6 +8,13 @@ import (
 	"testing"
 )
 
+func TestWaitForBaselineCache(t *testing.T) {
+	cmd := exec.Command("python3", "-B", "wait_for_baseline_cache_test.py")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("offline baseline producer tests: %v\n%s", err, output)
+	}
+}
+
 func TestCoverageGatePolicyProfileCanBeExplicitlyOmitted(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -156,11 +163,12 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 	fullStart := strings.Index(admission, "\n  coverage-current-full:\n")
 	supportingStart := strings.Index(admission, "\n  coverage-supporting:\n")
 	baselineStart := strings.Index(admission, "\n  coverage-baseline:\n")
+	shardStart := strings.Index(admission, "\n  coverage-baseline-shards:\n")
 	metadataStart := strings.Index(admission, "\n  coverage-main-metadata:\n")
 	gateStart := strings.Index(admission, "\n  coverage:\n")
 	policyStart := strings.Index(admission, "\n  policy:\n")
 	if currentStart < 0 || fullStart <= currentStart || supportingStart <= fullStart ||
-		baselineStart <= supportingStart || metadataStart <= baselineStart || gateStart <= metadataStart || policyStart <= gateStart {
+		baselineStart <= supportingStart || shardStart <= baselineStart || metadataStart <= shardStart || gateStart <= metadataStart || policyStart <= gateStart {
 		t.Fatal("CI workflow missing ordered coverage job boundaries")
 	}
 
@@ -200,44 +208,72 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 			t.Errorf("coverage-current-full missing shard contract %q", want)
 		}
 	}
+	if strings.Contains(fullJob, "run: make build") || strings.Contains(fullJob, "name: Install archive tooling") {
+		t.Error("coverage shards must run from source without the release-suite setup")
+	}
 	if strings.Contains(fullJob, "go test -count=1 -p 1") {
 		t.Error("coverage-current-full must delegate app partition balancing to the shared shard runner")
 	}
 
-	baselineJob := admission[baselineStart:metadataStart]
-	if !strings.Contains(baselineJob, "timeout-minutes: 45") {
-		t.Error("coverage-baseline must retain enough headroom for an authoritative cold-cache fallback")
-	}
-	cachePath := "coverage-cache.txt"
-	baselineKey := "dws-coverage-full-v2-${{ env.COVERAGE_BASE_REF }}-go${{ steps.setup-go.outputs.go-version }}"
+	supportingJob := admission[supportingStart:baselineStart]
 	for _, want := range []string{
-		"uses: actions/cache/restore@v4",
-		"uses: actions/cache/save@v4",
-		"path: " + cachePath,
-		"key: " + baselineKey,
-		"if: steps.baseline-cache.outputs.cache-hit != 'true'",
-		"cp coverage-cache.txt coverage-base.txt",
-		"cp coverage-base.txt coverage-cache.txt",
+		"name: Coverage (supporting)", "fetch-depth: 0", "continue-on-error: true", "run: *resolve-coverage-refs",
+		`packages="$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' ./pkg/... ./scripts/policy/...)"`,
+		`mapfile -t policy_pkgs < <(sed '/^$/d' <<< "$packages")`, `test "${#policy_pkgs[@]}" -gt 0`,
+		`go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic "${policy_pkgs[@]}"`,
+		"python3 scripts/ci/run-supporting-coverage.py", "name: coverage-supporting-profiles",
+		"            coverage-policy.txt\n            coverage-shortcut.txt",
 	} {
-		if !strings.Contains(baselineJob, want) {
-			t.Errorf("coverage-baseline missing cache contract %q", want)
+		if !strings.Contains(supportingJob, want) {
+			t.Errorf("coverage-supporting missing %q", want)
 		}
 	}
-	if strings.Count(baselineJob, "key: "+baselineKey) != 2 {
-		t.Error("coverage-baseline restore and save must use the identical exact cache key")
+
+	baselineJob := admission[baselineStart:shardStart]
+	cachePath := "coverage-cache.txt"
+	baselineKey := "dws-coverage-full-v2-${{ env.COVERAGE_BASE_REF }}-go${{ steps.setup-go.outputs.go-version }}"
+	exactRestore := "uses: actions/cache/restore@v4\n        with:\n          path: " + cachePath + "\n          key: " + baselineKey + "\n"
+	if strings.Count(baselineJob, exactRestore) != 2 {
+		t.Error("both baseline restores must use the identical exact SHA, Go version and cache path")
 	}
-	if strings.Count(baselineJob, "path: "+cachePath) != 2 {
-		t.Error("coverage-baseline restore and save must use the identical cache path/version")
+	for _, want := range []string{
+		"permissions:\n      actions: read\n      contents: read",
+		"base_ref: ${{ steps.base.outputs.base_ref }}",
+		"go_version: ${{ steps.setup-go.outputs.go-version }}",
+		"cache_hit: ${{ steps.probe.outputs.cache_hit }}",
+		`[[ "$base_ref" =~ ^[0-9a-f]{40}$ ]]`,
+		"if: github.event_name == 'pull_request' && needs.lint.outputs.full_suite == 'true' && steps.baseline-cache.outputs.cache-hit != 'true'",
+		"python3 scripts/ci/wait-for-baseline-cache.py",
+		"if: steps.wait.outputs.retry == 'true'",
+		"steps.baseline-cache.outputs.cache-hit == 'true' || steps.second-cache.outputs.cache-hit == 'true'",
+		"cp coverage-cache.txt coverage-base.txt",
+		"if: needs.lint.outputs.full_suite != 'true' || steps.probe.outputs.cache_hit == 'true'",
+		"name: coverage-baseline-profile",
+	} {
+		if !strings.Contains(baselineJob, want) {
+			t.Errorf("baseline probe missing %q", want)
+		}
 	}
-	if strings.Contains(baselineJob, "restore-keys") {
-		t.Error("coverage baseline cache must stay exact-key; prefix restore-keys can resurrect a wrong-commit baseline")
+
+	coldJob := admission[shardStart:metadataStart]
+	for _, want := range []string{
+		"needs:\n      - lint\n      - coverage-baseline",
+		"if: needs.coverage-baseline.result == 'success' && needs.lint.outputs.full_suite == 'true' && needs.coverage-baseline.outputs.cache_hit != 'true'",
+		"fail-fast: false", exactCoverageMatrix,
+		"ref: ${{ needs.coverage-baseline.outputs.base_ref }}",
+		"go-version: ${{ needs.coverage-baseline.outputs.go_version }}",
+		`test "$(git rev-parse HEAD)" = "$BASE_REF"`,
+		`./scripts/ci/run-coverage-shard.sh run "$SHARD" "coverage-base-shard-$SHARD.txt"`,
+		"name: coverage-base-shard-${{ matrix.shard }}", "if-no-files-found: error",
+	} {
+		if !strings.Contains(coldJob, want) {
+			t.Errorf("cold baseline shards missing %q", want)
+		}
 	}
-	if !strings.Contains(baselineJob, `"$GITHUB_WORKSPACE/scripts/ci/run-full-coverage.sh"`) ||
-		!strings.Contains(baselineJob, `"$GITHUB_WORKSPACE/coverage-base.txt"`) {
-		t.Error("coverage-baseline cold fallback must reuse the bounded in-job partition runner")
-	}
-	if strings.Contains(baselineJob, "./ ./cmd/... ./internal/... ./skills/...") {
-		t.Error("coverage-baseline must not retain one long-lived full-suite go test process")
+	for _, forbidden := range []string{"restore-keys", "run-full-coverage.sh", "name: Install archive tooling", "run: make build"} {
+		if strings.Contains(baselineJob+coldJob, forbidden) {
+			t.Errorf("baseline probe/shards retain %q", forbidden)
+		}
 	}
 
 	metadataJob := admission[metadataStart:gateStart]
@@ -279,11 +315,26 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 
 	gateJob := admission[gateStart:policyStart]
 	for _, want := range []string{
+		"- coverage-baseline-shards",
+		"COVERAGE_BASE_REF: ${{ needs.coverage-baseline.outputs.base_ref }}",
+		"BASELINE_CACHE_HIT: ${{ needs.coverage-baseline.outputs.cache_hit }}",
+		"BASELINE_SHARDS_RESULT: ${{ needs.coverage-baseline-shards.result }}",
+		`if [ "$BASELINE_CACHE_HIT" != true ]; then`,
+		"baseline_shards_expected=success", "baseline_shards_expected=skipped",
+		`"baseline shards:$BASELINE_SHARDS_RESULT:$baseline_shards_expected"`,
+		"if: needs.coverage-baseline.result == 'success' && needs.coverage-baseline-shards.result == 'skipped'",
+		"pattern: coverage-base-shard-*",
+		`profiles+=("$RUNNER_TEMP/baseline-shards/coverage-base-shard-$shard/coverage-base-shard-$shard.txt")`,
+		`./scripts/ci/merge-coverage-profiles.sh coverage-base.txt "${profiles[@]}"`,
+		"cp coverage-base.txt coverage-cache.txt",
+		"key: dws-coverage-full-v2-${{ env.COVERAGE_BASE_REF }}-go${{ needs.coverage-baseline.outputs.go_version }}",
 		"- coverage-main-metadata",
 		"MAIN_METADATA_RESULT: ${{ needs.coverage-main-metadata.result }}",
 		"main_metadata_expected=success",
 		`"main metadata cache:$MAIN_METADATA_RESULT:$main_metadata_expected"`,
 		"pattern: coverage-current-*",
+		"additional_profile=coverage-shortcut.txt",
+		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 		"merge-multiple: true",
 		"for shard in app cli generators helpers remaining; do",
 		"test ! -f coverage.txt",
@@ -306,8 +357,8 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		}
 	}
 
-	if strings.Count(gateJob, "path: "+cachePath) != 2 {
-		t.Error("green main push must save and verify the candidate profile through the same cache path/version as baseline restore")
+	if strings.Count(gateJob, "path: "+cachePath) != 3 {
+		t.Error("cold baseline save and main push save/verify must share the baseline cache path/version")
 	}
 }
 
@@ -396,8 +447,20 @@ func TestCoverageWorkflowReusesExactAdmittedMergeEvidence(t *testing.T) {
 			t.Errorf("Lint admitted-merge classifier missing %q", want)
 		}
 	}
+	// Only the disposable Go build cache may use a prefix. Pin the action,
+	// path and key together and reject a second prefix anywhere in CI.
+	const lintPrefix = "dws-lint-gocache-v1-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-"
+	lintRestore := strings.Join([]string{
+		"        uses: actions/cache/restore@v4",
+		"        with:",
+		"          path: ~/.cache/go-build",
+		"          key: " + lintPrefix + "${{ github.sha }}",
+		"          restore-keys: " + lintPrefix,
+	}, "\n") + "\n"
+	if strings.Count(admission, "restore-keys") != 1 || !strings.Contains(lintJob, lintRestore) {
+		t.Error("only Lint's Go build cache may restore by prefix")
+	}
 	for _, forbidden := range []string{
-		"restore-keys",
 		"targetCommit.parents.length === 1",
 		"comparison.files.every",
 	} {

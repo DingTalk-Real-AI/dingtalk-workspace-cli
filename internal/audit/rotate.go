@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,6 +55,10 @@ func NewDateRotatingWriter(dir string, retentionDays int) (*DateRotatingWriter, 
 // when another dws process appends concurrently.
 func (w *DateRotatingWriter) beginAppend() (*os.File, func(), error) {
 	w.mu.Lock()
+	if w.lock == nil {
+		w.mu.Unlock()
+		return nil, nil, errors.New("audit: writer is closed")
+	}
 	if err := w.acquireLock(); err != nil {
 		w.mu.Unlock()
 		return nil, nil, err

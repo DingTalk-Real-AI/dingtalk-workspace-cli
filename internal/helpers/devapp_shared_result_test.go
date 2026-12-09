@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"bytes"
-
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -317,8 +317,11 @@ func TestCrossPlatformCoverageDevAppSharedResultMapperClassifiesServiceOutcomes(
 	})
 
 	for name, payload := range map[string]map[string]any{
-		"missing cursor":  {"items": []any{}, "hasMore": true},
-		"wrong flag type": {"items": []any{}, "hasMore": "false"},
+		"missing cursor":             {"items": []any{}, "hasMore": true},
+		"wrong flag type":            {"items": []any{}, "hasMore": "false"},
+		"object continuation":        {"items": []any{}, "hasMore": true, "nextCursor": map[string]any{}},
+		"fractional continuation":    {"items": []any{}, "hasMore": true, "nextCursor": json.Number("2.5")},
+		"object cursor without flag": {"items": []any{}, "nextCursor": map[string]any{}},
 	} {
 		t.Run("pagination inconsistent "+name, func(t *testing.T) {
 			result := DevAppCommandResultFromPayload("", payload, false)

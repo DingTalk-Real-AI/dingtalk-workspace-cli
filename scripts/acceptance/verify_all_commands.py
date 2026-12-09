@@ -6,7 +6,7 @@ import all_commands_mock as fixtures_mock
 import all_commands_compare as compare
 import ssl, struct, zlib, shutil, io, zipfile
 import argparse, collections, concurrent.futures, hashlib, http.server, json, os, pathlib, re, shlex, signal, socket, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
-FORBIDDEN=('auth','profile','upgrade','plugin','skill','config','cache','completion','event','dev','devapp','serve','audit','doctor','recovery','dingtalk-tag connect','drive sync','drive status','drive pull','drive push','chat message send-by-webhook','chat +messages-send-by-webhook','dingtalk-tag manage login')
+FORBIDDEN=('auth','profile','upgrade','plugin','skill','config','cache','completion','event','dev','devapp','serve','audit','doctor','recovery','dingtalk-tag connect','drive sync','drive status','drive pull','drive push','chat message send-by-webhook','chat +messages-send-by-webhook','chat crypto','dingtalk-tag manage login')
 RETIRED={'chat thread promote','contract review analysis','contract review benefit','contract review create','contract review result'}
 GLOBAL={'token','client-id','client-secret','debug','dry-run','fields','format','jq','mock','no-proxy','proxy','output','profile','timeout','verbose','yes','delegator-user-id','delegator-corp-id','delegator-open-dingtalk-id'}
 def forbidden(path):return any(path==p or path.startswith(p+' ') for p in FORBIDDEN)

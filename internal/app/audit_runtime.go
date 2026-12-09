@@ -16,23 +16,13 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 var (
 	auditSinkOnce   sync.Once
 	auditCloseOnce  sync.Once
 	sharedAuditSink audit.Sink
-
-	auditIDMu      sync.Mutex
-	cachedActor    audit.Actor
-	cachedAgentID  string
-	cachedProfile  string
-	identityLoaded bool
-
-	// loadTokenForProfile is the profile-scoped token loader. It is a package
-	// variable so profile-switch Actor attribution can be tested deterministically
-	// without touching the OS keychain.
-	loadTokenForProfile = auth.LoadTokenDataForProfile
 )
 
 // setupAuditSink builds the process-wide audit sink once and caches it so the
@@ -78,29 +68,10 @@ func auditReport(format string, args ...any) {
 	}
 }
 
-// auditIdentity resolves the Actor for the active runtime profile. The result
-// is cached per-profile so a profile switch within a long-running process (e.g.
-// serve mode) re-resolves rather than reusing a stale identity.
-func auditIdentity() (audit.Actor, string) {
-	profile := auth.RuntimeProfile()
-
-	auditIDMu.Lock()
-	defer auditIDMu.Unlock()
-	if identityLoaded && profile == cachedProfile {
-		return cachedActor, cachedAgentID
-	}
-
-	configDir := defaultConfigDir()
-	var actor audit.Actor
-	if td, err := loadTokenForProfile(configDir, profile); err == nil && td != nil {
-		actor = audit.Actor{
-			UserID:   td.UserID,
-			Name:     td.UserName,
-			CorpID:   td.CorpID,
-			CorpName: td.CorpName,
-		}
-	} else if err != nil {
-		auditReport("resolve actor for profile %q failed: %v", profile, err)
+// auditIdentity resolves attribution without opening the credential store.
+func auditIdentity(configDir, profile string, actor audit.Actor, actorKnown bool) (audit.Actor, string) {
+	if !actorKnown {
+		actor = auditFallbackActor(configDir, profile)
 	}
 
 	agentID := ""
@@ -108,11 +79,22 @@ func auditIdentity() (audit.Actor, string) {
 		agentID = id.AgentID
 	}
 
-	cachedActor, cachedAgentID, cachedProfile, identityLoaded = actor, agentID, profile, true
 	return actor, agentID
 }
 
+var auditFallbackActor = func(configDir, profile string) audit.Actor {
+	if hasOpaqueEditionTokenStorage(edition.Get()) {
+		return audit.Actor{}
+	}
+	actor, _ := runtimeTokenManager.CachedActorForProfile(configDir, profile)
+	return actor
+}
+
 func emitAudit(ctx context.Context, sink audit.Sink, execID string, invokeStart time.Time, invocation executor.Invocation, endpoint string, retErr error, cliVersion string) {
+	emitAuditWithActor(ctx, sink, execID, invokeStart, invocation, endpoint, retErr, cliVersion, auth.RuntimeProfile(), audit.Actor{}, false)
+}
+
+func emitAuditWithActor(ctx context.Context, sink audit.Sink, execID string, invokeStart time.Time, invocation executor.Invocation, endpoint string, retErr error, cliVersion, profile string, resolvedActor audit.Actor, actorKnown bool) {
 	if sink == nil {
 		return
 	}
@@ -126,7 +108,7 @@ func emitAudit(ctx context.Context, sink audit.Sink, execID string, invokeStart 
 		actor = audit.Actor{UserID: ec.Auth.UserID, CorpID: ec.Auth.CorpID}
 		agentID = ec.Trace.AgentName
 	} else {
-		actor, agentID = auditIdentity()
+		actor, agentID = auditIdentity(defaultConfigDir(), profile, resolvedActor, actorKnown || retErr != nil)
 	}
 
 	result := "success"

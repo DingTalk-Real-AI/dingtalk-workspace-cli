@@ -42,6 +42,8 @@ func TestAdmittedMergeClassifierFailsClosed(t *testing.T) {
 		{name: "failed predecessor admission recomputes full suite", scenario: "predecessor-check-failure", admitted: "false"},
 		{name: "AI status for another PR recomputes full suite", scenario: "ai-target-mismatch", admitted: "false"},
 		{name: "post-merge CI result recomputes full suite", scenario: "stale-ci", admitted: "false"},
+		{name: "skill documentation PR with green required contexts and no coverage artifact recomputes full suite", scenario: "skills-only", admitted: "false"},
+		{name: "missing artifact recomputes full suite even with successful coverage checks", scenario: "missing-artifact", admitted: "false"},
 		{name: "duplicate artifact recomputes full suite", scenario: "duplicate-artifact", admitted: "false"},
 	}
 	for _, test := range tests {
@@ -75,6 +77,7 @@ func TestAdmittedMergeClassifierFailsClosed(t *testing.T) {
 			for _, key := range []string{
 				"changelog_only",
 				"docs_only",
+				"skills_only",
 			} {
 				if got := result.Outputs[key]; got != "false" {
 					t.Errorf("fail-closed %s = %q, want false", key, got)
@@ -185,7 +188,7 @@ const checks = [...requiredContexts, ...fullCoverageContexts].map((name, index) 
   head_sha: head,
   app: {slug: 'github-actions'},
   status: 'completed',
-  conclusion: 'success',
+  conclusion: scenario === 'skills-only' && fullCoverageContexts.includes(name) ? 'skipped' : 'success',
   completed_at: completedAt,
   details_url: name === 'AI Behavior'
     ? 'https://github.com/' + repository + '/actions/runs/' + aiRunID + '/job/2001'
@@ -244,6 +247,7 @@ const endpoints = {
         behind_by: 0, ahead_by: 1, total_commits: 1,
         files: scenario.startsWith('predecessor-')
           ? [{filename: 'CHANGELOG.md', status: 'modified'}]
+          : scenario === 'skills-only' ? [{filename: 'skills/multi/dingtalk-doc/SKILL.md', status: 'modified'}]
           : [{filename: 'internal/app/root.go', status: 'modified'}],
       }};
     },
@@ -302,7 +306,7 @@ const endpoints = {
     getWorkflowRun: async () => ({data: aiRun}),
     listWorkflowRuns: async () => ({data: {workflow_runs: [ciRun]}}),
     listWorkflowRunArtifacts: async () => ({data: {artifacts:
-      scenario === 'duplicate-artifact' ? [artifact, {...artifact, id: 301}] : [artifact],
+      ['skills-only', 'missing-artifact'].includes(scenario) ? [] : scenario === 'duplicate-artifact' ? [artifact, {...artifact, id: 301}] : [artifact],
     }}),
   },
 };

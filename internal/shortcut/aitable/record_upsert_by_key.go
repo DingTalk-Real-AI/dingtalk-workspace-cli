@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -73,7 +74,7 @@ var RecordUpsertByKey = shortcut.Shortcut{
 		{Name: "key-field-id", Type: shortcut.FlagString, Desc: "具有唯一语义的字段 ID", Required: true},
 		{Name: "key-value", Type: shortcut.FlagString, Desc: "字符串键值；与 --key-value-json 二选一"},
 		{Name: "key-value-json", Type: shortcut.FlagString, Desc: "JSON 类型键值；与 --key-value 二选一"},
-		{Name: "cells", Type: shortcut.FlagString, Desc: "要写入的 cells JSON 对象", Required: true},
+		{Name: "cells", Type: shortcut.FlagString, Desc: "要写入的 cells JSON 对象。" + aitableprotocol.RecordUpdateCellsHelp, Required: true},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintExactlyOne, Flags: []string{"key-value", "key-value-json"}, Description: "必须且只能提供一种键值表示"},
@@ -105,19 +106,23 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 			apperrors.WithExecutionStarted(false),
 		)
 	}
-	cells[keyFieldID] = keyValue
-
 	baseID, tableID := rt.Str("base-id"), rt.Str("table-id")
 	preflight, err := queryUniqueRecordByKey(rt, baseID, tableID, keyFieldID, keyValue)
 	if err != nil {
 		return err
 	}
 	action, tool := "create", "create_records"
-	writeRecord := map[string]any{"cells": cells}
+	writeRecord := map[string]any{}
+	noUpdate := false
 	if preflight != nil {
 		action, tool = "update", "update_records"
 		writeRecord["recordId"] = recordID(preflight)
+		cells = recordUpdateCells(cells)
+		// The implicit lookup key must not turn a null-only patch into a write.
+		noUpdate = len(cells) == 0
 	}
+	cells[keyFieldID] = keyValue
+	writeRecord["cells"] = cells
 	params := map[string]any{
 		"baseId": baseID, "tableId": tableID,
 		"records": []any{writeRecord},
@@ -129,9 +134,20 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 	}
 	result.RequestedCount = 1
 	result.Plan = []compositeStep{{Index: 1, Name: action + " record", Tool: tool, Status: "planned", Count: 1, Arguments: params}}
+	if noUpdate {
+		result.Plan[0].Status = "skipped"
+		result.Plan[0].Arguments = nil
+	}
 	if rt.DryRun() {
 		result.Status = "planned"
 		result.Executed = false
+		return rt.Output(result)
+	}
+	if noUpdate {
+		result.Executed = false
+		result.CompletedCount = 1
+		result.CompletedSteps = append(result.CompletedSteps, result.Plan[0])
+		result.Result = map[string]any{"action": "unchanged", "recordId": recordID(preflight), "record": preflight}
 		return rt.Output(result)
 	}
 
@@ -379,6 +395,9 @@ func verifyRecordCells(record map[string]any, expected map[string]any, fieldType
 			if (isMultiSelectFieldType(fieldType) || strings.EqualFold(fieldType, "attachment")) && isEmptyJSONList(want) {
 				continue
 			}
+			if strings.EqualFold(fieldType, "text") && isEmptyRecordText(want) {
+				continue
+			}
 			return &recordReadbackMismatchError{fieldID: fieldID}
 		}
 		if !recordCellValueEqual(got, want, fieldType) {
@@ -400,6 +419,9 @@ func recordCellValueEqual(got, want any, fieldType string) bool {
 		return recordAttachmentValueEqual(got, want)
 	}
 	if reflect.DeepEqual(got, want) {
+		return true
+	}
+	if got == nil && strings.EqualFold(fieldType, "text") && isEmptyRecordText(want) {
 		return true
 	}
 	if isMultiSelectFieldType(fieldType) && got == nil && isEmptyJSONList(want) {
@@ -495,6 +517,9 @@ func recordCellsMayNeedFields(record map[string]any, expected map[string]any) bo
 		if isEmptyJSONList(want) && (!exists || got == nil) {
 			return true
 		}
+		if got == nil && isEmptyRecordText(want) {
+			return true
+		}
 		if exists && !reflect.DeepEqual(got, want) && (selectionProjectionShapes(got, want) || scalarProjectionShapes(got, want)) {
 			return true
 		}
@@ -509,6 +534,11 @@ func isMultiSelectFieldType(fieldType string) bool {
 func isEmptyJSONList(value any) bool {
 	items, ok := value.([]any)
 	return ok && len(items) == 0
+}
+
+func isEmptyRecordText(value any) bool {
+	text, ok := value.(string)
+	return ok && text == ""
 }
 
 // Limit schema reads to scalar pairs that could be number/date projections.

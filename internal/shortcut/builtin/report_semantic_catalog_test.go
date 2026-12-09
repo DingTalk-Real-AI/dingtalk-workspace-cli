@@ -29,8 +29,8 @@ func TestCrossPlatformCoverageReportSemanticCatalogExactlyCoversRegisteredSurfac
 			registered[item.Command] = item
 		}
 	}
-	if source.Service != "report" || len(registered) != 4 || len(source.Shortcuts) != 4 {
-		t.Fatalf("service/registered/catalog=%s/%d/%d, want report/4/4", source.Service, len(registered), len(source.Shortcuts))
+	if source.Service != "report" || len(registered) != 6 || len(source.Shortcuts) != 6 {
+		t.Fatalf("service/registered/catalog=%s/%d/%d, want report/6/6", source.Service, len(registered), len(source.Shortcuts))
 	}
 	public, unavailable := 0, 0
 	var missing, stale []string
@@ -77,7 +77,7 @@ func TestCrossPlatformCoverageReportSemanticCatalogExactlyCoversRegisteredSurfac
 	if len(missing) > 0 || len(stale) > 0 {
 		t.Fatalf("catalog mismatch: missing=%v stale=%v", missing, stale)
 	}
-	if public != 4 || unavailable != 0 {
-		t.Fatalf("public/unavailable=%d/%d, want 4/0", public, unavailable)
+	if public != 6 || unavailable != 0 {
+		t.Fatalf("public/unavailable=%d/%d, want 6/0", public, unavailable)
 	}
 }

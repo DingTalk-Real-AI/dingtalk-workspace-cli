@@ -12,6 +12,42 @@ import (
 	"testing"
 )
 
+func TestAITableExportDocumentsAutomaticWaitBudget(t *testing.T) {
+	var firstGuide string
+	for _, path := range []string{
+		"mono/references/products/aitable/aitable-export-import.md",
+		"multi/dingtalk-aitable/references/aitable/aitable-export-import.md",
+	} {
+		data, err := FS.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		_, guide, ok := strings.Cut(text, "## 导出数据（默认自动续等）\n\n")
+		if !ok {
+			t.Fatalf("%s missing automatic export wait guide", path)
+		}
+		guide, _, _ = strings.Cut(guide, "\n\n>")
+		for _, required := range []string{
+			"`export data` 与 `+export-data`", "省略 `--timeout-ms`", "`5000ms`",
+			"全局 `--timeout` 总预算", "默认 `30` 秒", "`baseId + taskId + timeoutMs`",
+			"显式传入正值 `--timeout-ms` 时保持单跳", "最大 `30000ms`",
+			"保留最近的 `pending` 回执与 `taskId`", "不重新创建任务", "仍返回错误",
+		} {
+			if !strings.Contains(guide, required) {
+				t.Errorf("%s missing export wait contract %q", path, required)
+			}
+		}
+		if firstGuide != "" && firstGuide != guide {
+			t.Errorf("%s export wait guide differs from mono", path)
+		}
+		firstGuide = guide
+		if strings.Contains(text, "只有 `--timeout-ms`") || strings.Contains(text, "默认且**上限 30000") {
+			t.Errorf("%s retains obsolete export timeout defaults", path)
+		}
+	}
+}
+
 func TestAITableDatasourceUpdateDocumentsOptionalConfigPreservation(t *testing.T) {
 	data, err := FS.ReadFile("multi/dingtalk-aitable/references/aitable/aitable-datasource.md")
 	if err != nil {
@@ -481,6 +517,83 @@ func TestCrossPlatformCoverageAITableDashboardOverviewRoutesToOnDemandGuide(t *t
 	}
 }
 
+func TestAITableDescriptionPreservesExactSchemaCommandBudget(t *testing.T) {
+	for _, path := range []string{"mono/SKILL.md", "multi/dingtalk-aitable/SKILL.md"} {
+		t.Run(path, func(t *testing.T) {
+			data, err := FS.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, description, found := strings.Cut(string(data), "\ndescription: ")
+			if !found {
+				t.Fatal("missing skill description")
+			}
+			description, _, _ = strings.Cut(description, "\n")
+			noExtraShell := "不以定位或读取附加指南为前置步骤，不追加 shell"
+			if path == "mono/SKILL.md" {
+				noExtraShell = "不追加 ls 等 shell 探测"
+			}
+			for _, required := range []string{
+				"记录输入草稿（含附件文件/链接模式）、写入恢复或合成回执契约评审",
+				"用户指定唯一 Schema 命令时",
+				"“可以读取指南”只授予读取许可，不要求先查找或读取",
+				"下一步直接执行获准 Schema 命令一次并答复，资料不足只说明缺口",
+				noExtraShell,
+			} {
+				if !strings.Contains(description, required) {
+					t.Errorf("description missing exact command budget %q", required)
+				}
+			}
+		})
+	}
+}
+
+func TestAITableAskPreservesQuestionAndRejectsUnsupportedCauses(t *testing.T) {
+	for _, path := range []string{
+		"multi/dingtalk-aitable/SKILL.md",
+		"mono/references/products/aitable.md",
+		"multi/dingtalk-aitable/references/06-data-analytics.md",
+		"mono/references/best_practices/06-data-analytics.md",
+	} {
+		t.Run(path, func(t *testing.T) {
+			data, err := FS.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := string(data)
+			for _, required := range []string{
+				"逐字复制用户本轮原问题作为 `-q` 的值",
+				"不得概括、拆句、删减条件或补入年份",
+				"shell 转义后解析出的参数必须与原文一致",
+				"用户原句：“按季度统计设备检修次数，分别列出东区和西区，并保留没有记录的季度。”",
+				"-q '按季度统计设备检修次数，分别列出东区和西区，并保留没有记录的季度。' --format json",
+				"禁止补充工具未给出的因果解释",
+				"即使加上“可能”“推测”也不允许",
+				"结果未提供原因依据",
+				"发送最终回复前逐句对照本轮已完成的工具结果",
+			} {
+				if !strings.Contains(content, required) {
+					t.Errorf("missing ask fidelity constraint %q", required)
+				}
+			}
+		})
+	}
+}
+
+func TestAITableAskDocumentsSemanticVerificationBoundary(t *testing.T) {
+	for _, path := range []string{"multi/dingtalk-aitable/SKILL.md", "mono/references/products/aitable.md"} {
+		data, err := FS.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, required := range []string{"附加语义核对失败时可能保留已有结论", "不能声称所有结论均已通过语义核验"} {
+			if !strings.Contains(string(data), required) {
+				t.Errorf("%s missing verification boundary %q", path, required)
+			}
+		}
+	}
+}
+
 func TestAITableDashboardNavigationKeepsOrdinaryCRUDDirect(t *testing.T) {
 	for _, tt := range []struct {
 		path      string
@@ -496,7 +609,7 @@ func TestAITableDashboardNavigationKeepsOrdinaryCRUDDirect(t *testing.T) {
 			path: "mono/references/products/aitable.md",
 			required: []string{
 				"### dashboard & chart → 详见 [aitable-dashboard-chart.md](./aitable/aitable-dashboard-chart.md)",
-				"新建/重构分析仪表盘", "异常复验", "仅统计步骤可补读 record-stats 或 psql",
+				"新建/重构分析仪表盘", "异常复验", "可补读 record-stats 或 psql",
 				"普通 Dashboard CRUD 直接使用下表命令", "普通 Dashboard CRUD 直接使用命令",
 			},
 			forbidden: []string{"## 分析仪表盘执行闭环"},
@@ -504,7 +617,7 @@ func TestAITableDashboardNavigationKeepsOrdinaryCRUDDirect(t *testing.T) {
 		{
 			path: "multi/dingtalk-aitable/SKILL.md",
 			required: []string{
-				"数据分析，以及 PostgreSQL/SQL/SELECT/JOIN 或跨表关联查询，先读 [aitable-psql.md]",
+				"普通分析不因涉及 PostgreSQL/SQL/SELECT/JOIN 或跨表关联而跳过 `ask`",
 				"保留显式 layout，创建后不默认 arrange", "普通 Dashboard CRUD 仍直达",
 			},
 			forbidden: []string{"分析仪表盘构建/重构和异常复验先读", "按统计→模板→写入→配置/数值/页面验收闭环执行"},
@@ -531,7 +644,7 @@ func TestAITableDashboardNavigationKeepsOrdinaryCRUDDirect(t *testing.T) {
 				if !ok {
 					t.Fatal("missing on-demand navigation")
 				}
-				for _, scoped := range []string{"新建/重构分析仪表盘", "异常复验", "仅统计步骤可补读 record-stats 或 psql", "此限定例外优先于通用直达、数据分析及单 Reference 规则"} {
+				for _, scoped := range []string{"新建/重构分析仪表盘", "异常复验", "统计步骤才可补读 record-stats 或 psql", "这只是单 Reference 的限定例外"} {
 					if strings.Contains(before, scoped) || !strings.Contains(onDemand, scoped) {
 						t.Errorf("dashboard guidance must stay in on-demand navigation: %q", scoped)
 					}

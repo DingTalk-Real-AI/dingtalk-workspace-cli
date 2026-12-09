@@ -12,7 +12,7 @@
 | 我加入的全部群 | `dws chat +my-groups --page-all` |
 | 我创建或管理的群 | `dws chat +chat-list-mine` |
 | 只看群主群或管理员群 | `+chat-list-mine --role OWNER|ADMIN` |
-| 按关键词搜索群 | `dws chat +chat-search --query <关键词>` |
+| 按关键词搜索群（可按群类型过滤） | `dws chat +chat-search --query <关键词> [--group-type INTERNAL\|EXTERNAL\|NORMAL]` |
 | 查看指定群全部成员 | `dws chat +chat-members-list --group <群名或ID>` |
 | 已知成员 openDingTalkId 批量查群内详情 | `dws chat +chat-members-get --id <cid> --users <ids>` |
 | 获取群邀请链接 | `dws chat +chat-invite-url --group <群名或ID>` |
@@ -64,12 +64,23 @@ dws chat +chat-list-mine --role ADMIN --exclude-muted --format json
 dws chat +chat-search --query "项目冲刺" --page-all --format json
 ```
 
+用户按群类型收敛候选时追加 `--group-type`：`INTERNAL` 内部群、`EXTERNAL` 外部群（含新旧
+外部群）、`NORMAL` 普通群。取值大小写与首尾空白自动归一化；显式传空或非法值是参数错误；
+不传保持原搜索范围。过滤与服务端既有条件取交集，手工翻页、`--page-all` 与 `--dry-run`
+预览均携带同一取值，结果 `filter` 回显请求携带的过滤条件（服务端统一过滤上线前仅代表透传值，不代表结果已按类型过滤）；空页且 `hasMore=true` 仍表示有后续页。
+
+```bash
+dws chat +chat-search --query "项目冲刺" --group-type INTERNAL --format json
+```
+
 只有数字群号时，使用 `+chat-get-by-id --group-id <数字>` 转换为
 `openConversationId`。需要搜索共同群时使用原子 `chat search-common`；`AND` 表示所有人
-都在群里，`OR` 表示任一人在群里。自然人员必须先解析为当前 profile 的真实身份。
+都在群里，`OR` 表示任一人在群里。`search-common` 同样支持 `--group-type`，语义与
+`+chat-search` 一致。自然人员必须先解析为当前 profile 的真实身份。
 
 ```bash
 dws chat search-common --nicks "测试用户甲,测试用户乙" --match-mode AND --limit 20 --cursor 0
+dws chat search-common --nicks "测试用户甲,测试用户乙" --group-type NORMAL
 ```
 
 ## 群成员
@@ -105,7 +116,7 @@ dws chat +chat-members-get --id <openConversationId> \
 
 | 原子命令 | 仅用于 |
 |---|---|
-| `chat search` / `search-common` | Shortcut 未发布的搜索字段或共同群 |
+| `chat search` / `search-common` | Shortcut 未发布的搜索字段或共同群；两者均支持 `--group-type` |
 | `chat group get-by-group-id` | Shortcut 未公开字段或原始响应 |
 | `chat group members` | 需要原始成员分页响应 |
 | `chat group members list-by-ids` | 需要原始批量成员详情 |

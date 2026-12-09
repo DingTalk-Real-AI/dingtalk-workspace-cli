@@ -7,7 +7,7 @@ import (
 
 // Agent guidance is delivered through the final Schema, while the digest stays
 // optional for existing CLI scripts. Neither guidance nor a digest is approval.
-func TestCrossPlatformCoverageWhiteboardCreatePreviewWorkflowDelivery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaWhiteboardCreatePreviewWorkflowDelivery(t *testing.T) {
 	root := NewRootCommand()
 	leaf, _, err := root.Find([]string{"whiteboard", "create-with-content"})
 	if err != nil {

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/security"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -2330,6 +2331,7 @@ func TestCrossPlatformCoverageProfilesCoverageEdges(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageSecureIdentityKeychainAndLockEdges(t *testing.T) {
+	security.SwapPBKDF2IterationsForTest(t, 1000)
 	t.Run("secure store", func(t *testing.T) {
 		oldGetMAC := secureGetMAC
 		oldMkdir := secureMkdirAll

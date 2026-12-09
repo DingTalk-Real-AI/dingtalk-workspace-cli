@@ -450,6 +450,16 @@ type messageDecryptLedger struct {
 
 var messageReadCryptoClient = newMessageReadCryptoClient()
 
+// SetMessageReadCryptoClient injects the app-owned SafeChat/Ding crypto client
+// for chat message read shortcuts. nil restores the package default client.
+func SetMessageReadCryptoClient(client *messagecrypto.Client) {
+	if client == nil {
+		messageReadCryptoClient = newMessageReadCryptoClient()
+		return
+	}
+	messageReadCryptoClient = client
+}
+
 var (
 	messageReadCurrentIdentity = msgcrypto.CurrentIdentity
 	messageReadOpenSession     = msgcrypto.OpenSession
@@ -490,13 +500,13 @@ func decryptMessageItemsIfRequested(rt *shortcut.RuntimeContext, messages []map[
 		!messageReadCryptoClient.BackendReady() {
 		return messageDecryptLedger{}
 	}
-	items := collectEncryptedMessageItems(messages)
+	items, targets := chatmsg.CollectDecryptItems(messages, true)
 	if len(items) == 0 {
 		return messageDecryptLedger{}
 	}
 	filtered, ledger := filterMessageDecryptItemsByPolicy(rt, items)
 	if len(filtered) == 0 {
-		markMessageDecryptFailures(messages, ledger.failures)
+		markMessageDecryptFailures(targets, ledger.failures)
 		return ledger
 	}
 	result, err := messageReadCryptoClient.BatchDecryptInbound(rt.Command().Context(), rt, messagecrypto.Options{}, filtered)
@@ -505,33 +515,13 @@ func decryptMessageItemsIfRequested(rt *shortcut.RuntimeContext, messages []map[
 			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID,
 				chatmsg.ReasonBatchDecryptFailed))
 		}
-		markMessageDecryptFailures(messages, ledger.failures)
+		markMessageDecryptFailures(targets, ledger.failures)
 		return ledger
 	}
-	index := indexMessageMapsByID(messages)
-	for _, item := range result.Items {
-		if item.Status != "" && item.Status != "success" {
-			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-			continue
-		}
-		if strings.TrimSpace(item.PlaintextContent) == "" {
-			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
-			continue
-		}
-		for _, message := range index[item.MessageID] {
-			message["content"] = item.PlaintextContent
-			message["contentDecrypted"] = true
-			message["cryptoLayer"] = "ding+safechat"
-			if item.KeyVersion > 0 {
-				message["dingKeyVersion"] = item.KeyVersion
-			}
-		}
-		ledger.decryptedCount++
-	}
-	for _, item := range result.Failures {
-		ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-	}
-	markMessageDecryptFailures(messages, ledger.failures)
+	decryptedCount, failures := targets.ApplyBatchDecryptResult(filtered, result)
+	ledger.decryptedCount += decryptedCount
+	ledger.failures = append(ledger.failures, failures...)
+	markMessageDecryptFailures(targets, ledger.failures)
 	return ledger
 }
 
@@ -568,76 +558,13 @@ func filterMessageDecryptItemsByPolicy(
 	return filtered, ledger
 }
 
-func collectEncryptedMessageItems(messages []map[string]any) []messagecrypto.BatchDecryptItem {
-	items := make([]messagecrypto.BatchDecryptItem, 0)
-	var walk func(map[string]any)
-	walk = func(message map[string]any) {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
-		if messageID == "" || messageID == "<nil>" {
-			messageID = strings.TrimSpace(fmt.Sprint(firstMessageDecryptValue(message, "openMessageId", "messageId", "msgId")))
-		}
-		conversationID := strings.TrimSpace(fmt.Sprint(chatmsg.ConversationID(message)))
-		if conversationID == "<nil>" {
-			conversationID = ""
-		}
-		content := firstMessageDecryptString(message, "content", "text")
-		if messageID != "" && chatmsg.IsEncrypted(content) {
-			items = append(items, messagecrypto.BatchDecryptItem{
-				MessageID:      messageID,
-				ConversationID: conversationID,
-				Ciphertext:     content,
-			})
-		}
-		if forwarded, ok := message["forwardMessages"].([]any); ok {
-			for _, item := range forwarded {
-				if child, ok := item.(map[string]any); ok {
-					walk(child)
-				}
-			}
-		}
-	}
-	for _, message := range messages {
-		walk(message)
-	}
-	return items
-}
-
-func indexMessageMapsByID(messages []map[string]any) map[string][]map[string]any {
-	index := map[string][]map[string]any{}
-	var walk func(map[string]any)
-	walk = func(message map[string]any) {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
-		if messageID != "" && messageID != "<nil>" {
-			index[messageID] = append(index[messageID], message)
-		}
-		if forwarded, ok := message["forwardMessages"].([]any); ok {
-			for _, item := range forwarded {
-				if child, ok := item.(map[string]any); ok {
-					walk(child)
-				}
-			}
-		}
-	}
-	for _, message := range messages {
-		walk(message)
-	}
-	return index
-}
-
-func markMessageDecryptFailures(messages []map[string]any, failures []map[string]any) {
-	if len(failures) == 0 {
-		return
-	}
-	index := indexMessageMapsByID(messages)
+func markMessageDecryptFailures(targets chatmsg.DecryptTargets, failures []map[string]any) {
 	for _, failure := range failures {
-		messageID := strings.TrimSpace(fmt.Sprint(failure["messageId"]))
-		if messageID == "" {
-			continue
-		}
-		for _, message := range index[messageID] {
-			content := firstMessageDecryptString(message, "content", "text")
-			if chatmsg.IsEncrypted(content) {
-				message[messageDecryptFailedOriginalContentKey] = content
+		messageID, _ := failure["messageId"].(string)
+		conversationID, _ := failure["conversationId"].(string)
+		for _, target := range targets.Matching(messageID, conversationID) {
+			if content, ok := target.ContentMap[target.ContentKey].(string); ok && chatmsg.IsEncrypted(content) {
+				target.Message[messageDecryptFailedOriginalContentKey] = strings.TrimSpace(content)
 			}
 		}
 	}
@@ -684,23 +611,6 @@ func firstNonEmptyShortcutString(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func firstMessageDecryptString(message map[string]any, keys ...string) string {
-	value := firstMessageDecryptValue(message, keys...)
-	if value == nil {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprint(value))
-}
-
-func firstMessageDecryptValue(message map[string]any, keys ...string) any {
-	for _, key := range keys {
-		if value, ok := message[key]; ok {
-			return value
-		}
-	}
-	return nil
 }
 
 // MessagesListDirect pulls messages of a single chat (list_individual_chat_message, chat server).
@@ -2574,5 +2484,6 @@ func init() {
 		MessagesListPin,
 		MessagesSetTop,
 		MessagesUnsetTop,
+		MessagesResourceFolder,
 	)...)
 }

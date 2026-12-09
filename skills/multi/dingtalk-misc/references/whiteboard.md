@@ -125,6 +125,7 @@ diff 不可用、失败或存在 blocker 时停止，不换原子 update 绕过�
 | Shortcut | 风险 | 适用场景 |
 |---|---|---|
 | `dws whiteboard +diff` | read | 读取当前白板并预览 proposed OpenNodes 更新的节点、媒体与风险变化 |
+| `dws whiteboard +insert-image` | high-risk-write | 把本地 PNG/JPEG 插入已有文档内嵌或独立白板 |
 | `dws whiteboard +query` | read | 严格读取文档内嵌或独立白板的 OpenNodes 快照 |
 | `dws whiteboard +update` | high-risk-write | 确认后更新文档内嵌或独立白板并精确读回 |
 <!-- VISIBLE_SHORTCUTS_END -->

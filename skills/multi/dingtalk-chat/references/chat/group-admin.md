@@ -120,7 +120,7 @@ dws chat group user-settings set \
 ## 入群审批与群身份
 
 先用 `+chat-list-join-requests` 取得真实 `record-id/applicant/inviter`，再执行
-`+chat-audit-join`。对应原子命令只作未公开字段或原始响应 fallback；审批状态只用 leaf Schema 发布值。
+`+chat-audit-join`；同一群多条申请一次审批用 `+chat-batch-audit-join`。对应原子命令只作未公开字段或原始响应 fallback；审批状态只用 leaf Schema 发布值。
 
 群身份生命周期默认使用 Shortcut：
 

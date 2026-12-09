@@ -1,8 +1,10 @@
 # export & import — 导入导出
 
-## 导出数据（两阶段轮询）
+## 导出数据（默认自动续等）
 
-`export data` 为异步任务：首次调用可能只返回 `taskId`，需要继续轮询。
+`export data` 与 `+export-data` 使用异步任务。省略 `--timeout-ms` 时，单跳默认等待 `5000ms`；收到 `status=pending` 且带 `taskId` 后，在全局 `--timeout` 总预算内自动续等（默认 `30` 秒）。续等请求只传 `baseId + taskId + timeoutMs`，不再发送创建参数。
+
+显式传入正值 `--timeout-ms` 时保持单跳行为（最大 `30000ms`），由调用方按返回的 `taskId` 继续等待；以下示例使用这种手动两阶段方式。总预算耗尽或不足以发起下一跳时，保留最近的 `pending` 回执与 `taskId`，不代表导出完成。后续仅用同一 `baseId + taskId` 续等，不重传 `scope/export-format/table-id/view-id`、不重新创建任务。权限、业务、传输失败及预算尚有剩余的单跳超时仍返回错误，不伪装成 pending。
 
 > ⚠️ **`--format` 冲突警告**：`export data` 的 `--format` 是**导出格式**（excel/attachment 等），不是全局输出格式。**此命令禁止追加全局 `--format json`**，否则会覆盖导出格式导致 `INVALID_EXPORT_FORMAT` 错误。输出默认就是 JSON，无需额外指定。
 

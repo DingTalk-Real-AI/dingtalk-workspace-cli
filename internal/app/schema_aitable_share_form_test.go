@@ -48,7 +48,7 @@ func assertAITableShareFinalStateFields(t testing.TB, body, label string) {
 	}
 }
 
-func TestCrossPlatformCoverageAITableShareFormResultContracts(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAITableShareFormResultContracts(t *testing.T) {
 	tests := []struct {
 		paths    []string
 		outcomes []any
@@ -142,7 +142,7 @@ func TestCrossPlatformCoverageAITableShareFormResultContracts(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAITableShareFormUpdateConstraints(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAITableShareFormUpdateConstraints(t *testing.T) {
 	want := map[string][][]string{"require_one_of": {{
 		"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit",
 		"form-start-time", "form-end-time", "form-name", "form-desc", "anonymous-submit",
@@ -192,7 +192,7 @@ func TestCrossPlatformCoverageAITableShareFormUpdateConstraints(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAITableShareFormNotifyIdentity(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAITableShareFormNotifyIdentity(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		args := []string{"--cli-path", "aitable form share notify"}
 		if compact {
@@ -213,7 +213,7 @@ func TestCrossPlatformCoverageAITableShareFormNotifyIdentity(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAITableShareFormUsageAnswerContract(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAITableShareFormUsageAnswerContract(t *testing.T) {
 	root := NewRootCommand()
 	paths := []string{"aitable form share update", "aitable +form-share-update"}
 	for _, path := range paths {

@@ -141,7 +141,7 @@ func TestWaitForAuthorizationSucceedsAfterPending(t *testing.T) {
 	resp, err := provider.waitForAuthorization(context.Background(), &DeviceAuthResponse{
 		FlowID:    "test-flow-id",
 		ExpiresIn: 10,
-		Interval:  1,
+		Interval:  0,
 	})
 	if err != nil {
 		t.Fatalf("waitForAuthorization() error = %v", err)
@@ -188,7 +188,7 @@ func TestWaitForAuthorizationAcceptsResultEnvelope(t *testing.T) {
 	resp, err := provider.waitForAuthorization(context.Background(), &DeviceAuthResponse{
 		FlowID:    "test-flow-id-result",
 		ExpiresIn: 10,
-		Interval:  1,
+		Interval:  0,
 	})
 	if err != nil {
 		t.Fatalf("waitForAuthorization() error = %v", err)
@@ -282,7 +282,7 @@ func TestWaitForAuthorizationFallsBackToDeviceCodeWhenFlowIDMissing(t *testing.T
 	resp, err := provider.waitForAuthorization(context.Background(), &DeviceAuthResponse{
 		DeviceCode: "legacy-device-code",
 		ExpiresIn:  10,
-		Interval:   1,
+		Interval:   0,
 	})
 	if err != nil {
 		t.Fatalf("waitForAuthorization() error = %v", err)
@@ -318,13 +318,13 @@ func TestWaitForAuthorizationHonorsContextCancellation(t *testing.T) {
 	provider.Output = io.Discard
 	provider.SetTerminalBaseURL(server.URL)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
 	if _, err := provider.waitForAuthorization(ctx, &DeviceAuthResponse{
 		FlowID:    "test-flow-id-2",
 		ExpiresIn: 60,
-		Interval:  1,
+		Interval:  0,
 	}); err == nil {
 		t.Fatal("waitForAuthorization() error = nil, want context cancellation")
 	}
@@ -342,13 +342,13 @@ func TestWaitForAuthorizationByDeviceCodeHonorsContextCancellation(t *testing.T)
 	provider.Output = io.Discard
 	provider.SetBaseURL(server.URL)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
 	_, err := provider.waitForAuthorization(ctx, &DeviceAuthResponse{
 		DeviceCode: "legacy-device-code",
 		ExpiresIn:  60,
-		Interval:   1,
+		Interval:   0,
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("waitForAuthorization() error = %v, want context deadline exceeded", err)

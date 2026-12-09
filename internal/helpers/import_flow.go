@@ -221,12 +221,10 @@ func sheetImportFlowConfig() importFlowConfig {
 }
 
 func waitForImportPoll(ctx context.Context, duration time.Duration) error {
-	timer := time.NewTimer(duration)
-	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-timer.C:
+	case <-helperAfter(duration):
 		return nil
 	}
 }

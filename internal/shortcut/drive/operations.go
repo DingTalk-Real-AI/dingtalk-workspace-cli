@@ -274,17 +274,55 @@ var Rename = shortcut.Shortcut{
 		}
 		name := firstString(verified, "name", "fileName", "title", "documentName")
 		if name == "" || !expectedNames[name] {
-			return driveResponseError("doc/rename_document", "readback_mismatch", fmt.Sprintf("重命名读回名称 %q 与请求 %q 不一致", name, rt.Str("name")))
+			if verifiedService != "drive" || isDriveRenameFolder(preflight) || isDriveRenameFolder(verified) {
+				return driveResponseError("doc/rename_document", "readback_mismatch", fmt.Sprintf("重命名读回名称 %q 与请求 %q 不一致", name, rt.Str("name")))
+			}
+			// Wiki files can retain a storage filename after the node's display name changes.
+			node := rt.Str("node")
+			doc, err := rt.CallMCPData("doc", "get_document_info", map[string]any{"nodeId": node})
+			if err != nil {
+				return err
+			}
+			verified, err = verifyRenamedDriveNode(doc, node, expectedNames)
+			if err != nil {
+				return driveResponseError("doc/rename_document", "readback_mismatch", fmt.Sprintf("Drive 存储名 %q 与请求 %q 不一致，Doc 补读核验失败：%v", name, rt.Str("name"), err))
+			}
 		}
 		return rt.Output(map[string]any{"success": true, "nodeId": rt.Str("node"), "file": verified})
 	},
 }
 
+func verifyRenamedDriveNode(data map[string]any, node string, expectedNames map[string]bool) (map[string]any, error) {
+	doc, err := requireDriveObject(data, "doc/get_document_info")
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	for _, key := range []string{"nodeId", "id", "fileId", "dentryUuid"} {
+		if id, _ = doc[key].(string); id != "" {
+			break
+		}
+	}
+	if id == "" || id != node {
+		return nil, fmt.Errorf("节点 ID %q 与请求 %q 不一致", id, node)
+	}
+	name := firstString(doc, "name", "title", "nodeName", "fileName", "documentName")
+	extension := strings.TrimLeft(strings.ToLower(firstString(doc, "extension", "fileExtension", "ext")), ".")
+	if name != "" && (expectedNames[name] || (extension != "" && expectedNames[name+"."+extension])) {
+		return doc, nil
+	}
+	return nil, fmt.Errorf("展示名 %q（扩展名 %q）与请求不一致", name, extension)
+}
+
+func isDriveRenameFolder(info map[string]any) bool {
+	nodeType := strings.ToLower(firstString(info, "type", "nodeType", "fileType"))
+	return nodeType == "folder" || nodeType == "dir" || nodeType == "directory"
+}
+
 func normalizedDriveRename(name string, info map[string]any) (string, map[string]bool) {
 	name = strings.TrimSpace(name)
 	expected := map[string]bool{name: true}
-	nodeType := strings.ToLower(firstString(info, "type", "nodeType", "fileType"))
-	if nodeType == "folder" || nodeType == "dir" || nodeType == "directory" {
+	if isDriveRenameFolder(info) {
 		return name, expected
 	}
 	extension := strings.TrimLeft(strings.ToLower(firstString(info, "extension", "fileExtension", "ext")), ".")

@@ -194,9 +194,9 @@ func TestCrossPlatformCoverageChatHelpUsesShortcutFirstTiers(t *testing.T) {
 		"Featured Shortcuts:",
 		"Atomic API Resources:",
 		"More Chat Shortcuts:",
-		"当前有 97 个 canonical Shortcut",
+		"当前有 99 个 canonical Shortcut",
 		"本页展示 27 个高频入口",
-		"另有 70 个低频正式入口",
+		"另有 72 个低频正式入口",
 		"dws shortcut list --service chat --format json",
 		`dws schema --cli-path "chat +<command>" --compact -f json`,
 		"+dm",
@@ -341,7 +341,7 @@ func TestPublicServicesDeclareExistingHelpReferences(t *testing.T) {
 	}
 }
 
-func TestAgentVisibleLeavesHaveCompleteRenderableSafetyAndReferences(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAgentVisibleLeavesHaveCompleteRenderableSafetyAndReferences(t *testing.T) {
 	registry, err := cli.AssembleSchemaRegistry(NewSchemaSourceRootCommand())
 	if err != nil {
 		t.Fatalf("assemble Schema registry: %v", err)

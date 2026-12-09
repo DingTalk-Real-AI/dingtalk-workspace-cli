@@ -14,6 +14,7 @@ import (
 // Exercise the production CLI process, HTTP MCP transport and business-error
 // adapter together. All identities, emails and credentials are synthetic.
 func TestMockMCPSmoke_MailEmployeeLookups(t *testing.T) {
+	t.Parallel()
 	const employee = `{"uid":9223372036854775806,"orgId":456,"staffId":"mock-staff","name":"Mock Employee","orgEmail":"a@example.com"}`
 	for _, tc := range []struct {
 		name        string
@@ -103,6 +104,7 @@ func TestMockMCPSmoke_MailEmployeeLookups(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var mu sync.Mutex
 			var calls []recordedToolCall
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

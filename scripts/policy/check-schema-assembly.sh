@@ -15,7 +15,7 @@ exec_tmp="$(policy_runtime_mktemp_dir dws-schema-assembly)"
 catalog_generator="$exec_tmp/schema-catalog"
 trap 'rm -rf "$tmp" "$exec_tmp"' EXIT HUP INT TERM
 
-go build -a -o "$catalog_generator" ./internal/generator/cmd_schema_catalog
+go build -o "$catalog_generator" ./internal/generator/cmd_schema_catalog
 
 catalog_a="$tmp/schema_catalog_a"
 catalog_b="$tmp/schema_catalog_b"

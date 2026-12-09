@@ -53,7 +53,7 @@ func TestCrossPlatformCoverageAitableCreateUnknownErrorDelivery(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAitableBetaWaitAndSafetyDelivery(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAitableBetaWaitAndSafetyDelivery(t *testing.T) {
 	for _, path := range []string{
 		"aitable base create", "aitable base copy", "aitable record create", "aitable record create-sub",
 		"aitable view create", "aitable view duplicate", "aitable form submit", "aitable dashboard create",
@@ -85,7 +85,7 @@ func TestCrossPlatformCoverageAitableBetaWaitAndSafetyDelivery(t *testing.T) {
 	}
 	for _, path := range []string{"aitable +app-get", "aitable +app-page-list"} {
 		tool := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
-		if tool["effect"] != "write" || tool["confirmation"] != "user_required" || tool["idempotency"] != "idempotent" {
+		if tool["effect"] != "write" || tool["risk"] != "medium" || tool["confirmation"] != "user_required" || tool["idempotency"] != "idempotent" {
 			t.Fatalf("conditional write delivery %s: %#v", path, tool)
 		}
 	}

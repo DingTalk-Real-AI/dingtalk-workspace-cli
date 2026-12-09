@@ -1138,6 +1138,12 @@ if (!isHighRisk("internal/shortcut/wiki/wiki.go")) {
 if (isHighRisk("internal/shortcuts/wiki/wiki.go")) {
   throw new Error("shortcut high-risk classification must respect the path boundary");
 }
+if (!isHighRisk("internal/netpolicy/policy.go")) {
+  throw new Error("netpolicy changes must use the sharded full suite");
+}
+if (isHighRisk("internal/netpolicyx/policy.go")) {
+  throw new Error("netpolicy high-risk classification must respect the path boundary");
+}
 for (const filename of [
   "internal/cli/param_concepts.json",
   "internal/cli/param_concepts.schema.json",
@@ -1179,6 +1185,9 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		t.Fatal("Code Admission workflow missing Policy job boundaries")
 	}
 	policyJob := admission[policyStart:policyEnd]
+	if !strings.Contains(policyJob, "run: make policy") || strings.Contains(policyJob, "run: make build") {
+		t.Error("make policy must own its prerequisite build")
+	}
 	if !strings.Contains(policyJob, "timeout-minutes: 15") {
 		t.Error("Policy job must retain enough headroom for full Schema policy validation")
 	}
@@ -1356,13 +1365,24 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		`if [ "$TEST_SHARD" = "release-scripts" ]; then`,
 		`go test -v -count=1 -timeout=10m "${packages[@]}"`,
 		"timeout_budget=12m",
-		`if [ "$TEST_SHARD" = "cli" ] ||`,
-		`[ "$TEST_SHARD" = "smoke" ] ||`,
+		`cli)
+              ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`generators)
+              ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`if [ "$TEST_SHARD" = "smoke" ] ||`,
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
 		`go test -v -race -count=1 -timeout="$timeout_budget" "${packages[@]}"`,
-		"- smoke",
-		"- release-scripts",
+		`"smoke"`,
+		`"release-scripts"`,
 	} {
 		if !strings.Contains(focusedJob, want) {
 			t.Errorf("focused test job missing shard contract %q", want)
@@ -1378,7 +1398,7 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 	// internal/app is carried by three balanced lanes. Process-global command
 	// registries are still released with each logical partition process, and each
 	// lane resolves back to the same single internal/app package.
-	// 其他 race 分片默认 12m；cli/smoke 的 Schema 装配以及 helpers 的
+	// 其他 race 分片默认 12m；smoke 的 Schema 装配以及 helpers 的
 	// 命令矩阵和图片压缩使用 18m。锁定预算和完整 race 命令，避免超时
 	// 修复意外改变测试范围或关闭 race 检测。
 	for _, want := range []string{
@@ -1386,8 +1406,19 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		`test "${#packages[@]}" -eq 1`,
 		`./scripts/ci/run-app-race-tests.sh run-lane "${packages[0]}" "${TEST_SHARD#app-}"`,
 		"timeout_budget=12m",
-		`if [ "$TEST_SHARD" = "cli" ] ||`,
-		`[ "$TEST_SHARD" = "smoke" ] ||`,
+		`cli)
+              ./scripts/ci/run-cli-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`generators)
+              ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`if [ "$TEST_SHARD" = "smoke" ] ||`,
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
 		`go test -v -race -count=1 -timeout="$timeout_budget" "${packages[@]}"`,
@@ -1437,6 +1468,7 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 			"            policy_profile=\n" +
 			"          fi",
 		`COVERAGE_DIFF_PROFILE="$policy_profile"`,
+		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 	} {
 		if !strings.Contains(coverageJob, want) {
 			t.Errorf("Code Admission workflow missing scoped coverage contract %q", want)
@@ -1651,5 +1683,61 @@ func TestChangelogPRGateRejectsUnsafeChanges(t *testing.T) {
 				t.Fatalf("gate output missing %q:\n%s", test.wantOutput, output)
 			}
 		})
+	}
+}
+
+func TestHighRiskGoPackageShapeAndSkillDocs(t *testing.T) {
+	classifier := readWorkflowGitHubScript(t, ".github/workflows/ci.yml", "lint", "Classify revision scope")
+	definitions, _, ok := strings.Cut(classifier, "if (context.eventName === 'pull_request') {")
+	if !ok {
+		t.Fatal("missing classifier event dispatch")
+	}
+	// Exercise the workflow predicates with the same file records returned by listFiles.
+	const scenarios = `
+const assert = require('node:assert/strict');
+const file = (filename, status = 'modified', patch = '') => ({filename, status, patch});
+const ordinary = 'internal/output/extra_test.go';
+const skill = file('skills/mono/references/nested/example.md', 'added');
+const multi = file('skills/multi/dingtalk-doc/SKILL.md');
+for (const [entry, full, native] of [
+  [file(ordinary, 'added', '+package output'), false, false],
+  [file(ordinary, 'removed'), true, false],
+  [file(ordinary, 'renamed'), true, false],
+  [file('internal/output/extra.go', 'added'), true, false],
+  [file('internal/output/extra_darwin_test.go', 'added'), true, true],
+  [file(ordinary, 'added', '+//go:build custom_tag'), true, true],
+  [{filename: ordinary, status: 'added'}, true, true],
+]) {
+  files = [entry];
+  classifyFiles(true);
+  assert.deepEqual([fullSuite, platformSensitive, skillsOnly], [full, native, false], entry.filename);
+}
+files = [skill, multi];
+classifyFiles(true);
+assert.deepEqual([skillsOnly, interfaceSensitive, fullSuite, platformSensitive, releaseSensitive, mcpSensitive, editionSensitive],
+                 [true, true, false, false, false, false, false]);
+classifyFiles(false);
+assert.ok(!skillsOnly && fullSuite);
+for (const entry of [
+  file('skills/embed.go'), file('skills/multi/dingtalk-doc/fixture.json'),
+  file('skills/content-qa/example.md'), file('skills/mono/scripts/example.md'),
+  file('skills/multi/dingtalk-aicard/references/example.md'), file(ordinary),
+  {...multi, status: 'removed'}, {...multi, status: 'renamed', previous_filename: skill.filename},
+]) {
+  files = [skill, entry];
+  classifyFiles(true);
+  assert.ok(!skillsOnly && fullSuite, JSON.stringify(entry));
+}
+files = [];
+classifyFiles(true);
+assert.equal(skillsOnly, false);
+context.eventName = 'push';
+files = [multi];
+classifyFiles(true);
+assert.ok(!skillsOnly && fullSuite);
+`
+	cmd := exec.Command("node", "-e", "const context = {eventName: 'pull_request'};\n"+definitions+scenarios)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("revision classifier: %v\n%s", err, out)
 	}
 }

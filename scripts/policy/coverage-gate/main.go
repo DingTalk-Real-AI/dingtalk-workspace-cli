@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,7 +84,7 @@ func run(
 ) int {
 	var overallPaths stringList
 	var baselinePaths stringList
-	var diffPaths stringList
+	var diffPaths, changedPackages stringList
 	var baseRef string
 	var modulePath string
 	var baselineOverall float64
@@ -97,6 +98,7 @@ func run(
 	flags.Var(&overallPaths, "overall-profile", "coverage profile used for overall coverage (repeatable)")
 	flags.Var(&baselinePaths, "baseline-profile", "merge-base coverage profile evaluated with the same model as the candidate (repeatable)")
 	flags.Var(&diffPaths, "diff-profile", "coverage profile used for changed-code coverage (repeatable)")
+	flags.Var(&changedPackages, "changed-package", "limit changed-only probe to this ./package directory (repeatable)")
 	flags.StringVar(&baseRef, "base-ref", "", "Git merge-base or previous main SHA")
 	flags.StringVar(&modulePath, "module", "", "Go module path used to normalize profile filenames")
 	flags.Float64Var(&baselineOverall, "baseline-overall", -1, "authoritative overall coverage percentage")
@@ -109,6 +111,10 @@ func run(
 		return 2
 	}
 
+	if len(changedPackages) > 0 && !changedOnly {
+		fmt.Fprintln(stderr, "--changed-package requires --changed-only")
+		return 2
+	}
 	if len(diffPaths) == 0 || baseRef == "" || modulePath == "" ||
 		(!changedOnly && (len(overallPaths) == 0 || (len(baselinePaths) == 0 && baselineOverall < 0))) {
 		fmt.Fprintln(stderr, "coverage-gate requires --diff-profile, --base-ref, and --module; overall mode also requires --overall-profile and either --baseline-profile or --baseline-overall")
@@ -147,6 +153,13 @@ func run(
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
+	}
+	if len(changedPackages) > 0 {
+		for path := range changed {
+			if !slices.Contains(changedPackages, "./"+filepath.ToSlash(filepath.Dir(path))) {
+				delete(changed, path)
+			}
+		}
 	}
 	if scopeBuildable {
 		buildable, err := buildableLoader()

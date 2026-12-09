@@ -72,6 +72,7 @@ type personalConsumeOptions struct {
 	Flatten             bool
 	DebugRawEvents      bool
 	IncludeVoIPSDKToken bool
+	PreflightBaseID     string
 	SubscribeID         string
 	Rule                string
 	Name                string
@@ -85,6 +86,8 @@ type personalConsumeOptions struct {
 	RoleTypes           []string
 	CalendarIDs         []string
 	ChangeTypes         []string
+	ResourceType        string
+	ResourceID          string
 	ControlBaseURL      string
 	StreamTicketMode    string
 	StreamTicketURL     string
@@ -256,7 +259,7 @@ DRAFT、超长或从未发布的版本由服务端返回错误且不回退最新
 			Selection: contract.SelectionSpec{
 				AgentSummary: "查询指定个人事件码的输出字段结构；Agent 应查询 --flatten 模式；应用事件可用 --payload-schema-version 查历史已发布版本",
 				UseWhen: []string{
-					"已知任一公开个人 IM、OA、VoIP、Todo、日历、互动卡片或听记 event_key，消费前需要理解 --flatten 输出字段或 payload 契约",
+					"已知任一公开个人 IM、OA、VoIP、Todo、日历、互动卡片、听记或 AI 表格 event_key，消费前需要理解 --flatten 输出字段或 payload 契约；AI 表格默认模式也提供解码后的 body 契约与 projection_error 异常结构",
 					"已知应用事件 eventKey，需要当前或指定已发布 payloadSchemaVersion 的业务 Schema",
 				},
 				AvoidWhen: []string{
@@ -495,6 +498,7 @@ func runPersonalEventConsume(c *cobra.Command, opts personalConsumeOptions) erro
 	if len(keys) == 0 && strings.TrimSpace(opts.EventKey) != "" {
 		keys = []string{strings.TrimSpace(opts.EventKey)}
 	}
+	opts.EventKeys = keys
 	if len(keys) <= 1 {
 		if len(keys) == 1 {
 			opts.EventKey = keys[0]
@@ -512,6 +516,9 @@ func runPersonalEventConsumeSingle(c *cobra.Command, opts personalConsumeOptions
 	}
 	if err := validatePersonalBusinessEventOptions(opts.EventKey, opts); err != nil {
 		return fmt.Errorf("event consume --as user: %w", personalSubscriptionValidationError(err))
+	}
+	if err := validatePersonalAITablePreflightTarget(opts); err != nil {
+		return personalSubscriptionValidationError(err)
 	}
 	rawFormat := ""
 	if f := c.Flags().Lookup("format"); f != nil && f.Changed {
@@ -567,6 +574,12 @@ func runPersonalEventConsumeSingle(c *cobra.Command, opts personalConsumeOptions
 				return fmt.Errorf("event consume --as user: %w", personalSubscriptionValidationError(err))
 			}
 			opts.EventKey = eventKey
+		}
+		if err := validatePersonalAITablePreflightTarget(opts); err != nil {
+			return personalSubscriptionValidationError(err)
+		}
+		if opts.PreflightBaseID != "" {
+			fmt.Fprintf(c.ErrOrStderr(), "[event] dry-run：预检目标=%q；仅预览计划，服务端能力预检尚未执行\n", strings.TrimSpace(opts.PreflightBaseID))
 		}
 		cfg := consume.Config{
 			WorkDir:        workDir,
@@ -629,6 +642,14 @@ func runPersonalEventConsumeSingle(c *cobra.Command, opts personalConsumeOptions
 		}
 	}
 
+	if strings.TrimSpace(opts.SubscribeID) == "" {
+		if err := validatePersonalSubscriptionOptions(opts); err != nil {
+			return personalSubscriptionValidationError(err)
+		}
+		if err := preflightPersonalAITable(ctx, identity, opts); err != nil {
+			return err
+		}
+	}
 	var (
 		foregroundSource *source.PersonalSource
 		foregroundBroker *runtimecred.Broker
@@ -698,6 +719,13 @@ func runPersonalEventConsumeSingle(c *cobra.Command, opts personalConsumeOptions
 	}
 	if err := validatePersonalEventOutputModeWithOptions([]string{eventKey}, opts.Flatten, opts.DebugRawEvents, opts.IncludeVoIPSDKToken, normalised); err != nil {
 		return fmt.Errorf("event consume --as user: %w", personalSubscriptionValidationError(err))
+	}
+	if strings.TrimSpace(opts.SubscribeID) != "" {
+		resolved := opts
+		resolved.EventKey, resolved.EventKeys = eventKey, nil
+		if err := preflightPersonalAITable(ctx, identity, resolved); err != nil {
+			return err
+		}
 	}
 	selfCreated := strings.TrimSpace(opts.SubscribeID) == ""
 	ownsSubscription := selfCreated || opts.Ephemeral
@@ -781,6 +809,9 @@ func runPersonalEventConsumeMany(c *cobra.Command, opts personalConsumeOptions) 
 	if err != nil {
 		return fmt.Errorf("event consume --as user: %w", personalSubscriptionValidationError(err))
 	}
+	if err := validatePersonalAITablePreflightTarget(opts); err != nil {
+		return personalSubscriptionValidationError(err)
+	}
 	rawFormat := ""
 	if f := c.Flags().Lookup("format"); f != nil && f.Changed {
 		rawFormat = opts.Common.FormatRaw
@@ -839,12 +870,18 @@ func runPersonalEventConsumeMany(c *cobra.Command, opts personalConsumeOptions) 
 		}
 	}
 	if opts.Common.DryRun {
+		if opts.PreflightBaseID != "" {
+			fmt.Fprintf(c.ErrOrStderr(), "[event] dry-run：预检目标=%q；仅预览计划，服务端能力预检尚未执行\n", strings.TrimSpace(opts.PreflightBaseID))
+		}
 		printPersonalMultiDryRun(c.ErrOrStderr(), baseCfg, plans)
 		return nil
 	}
 	baseCfg.RuntimeToken = strings.TrimSpace(opts.ExplicitToken)
 
 	client := newPersonalEventControlClient(configDir, personalEventControlBaseURL(opts.ControlBaseURL, configDir), identity, opts.ExplicitToken)
+	if err := preflightPersonalAITable(ctx, identity, opts); err != nil {
+		return err
+	}
 	attempt, err := reservePersonalSubscriptionAttempts(
 		workDir,
 		client,
@@ -1086,6 +1123,8 @@ func printPersonalMultiDryRun(w io.Writer, cfg consume.Config, plans []personalC
 			UserID:         plan.UserID,
 			OpenDingTalkID: plan.OpenDingTalkID,
 			GroupID:        plan.GroupID,
+			ResourceType:   plan.ResourceType,
+			ResourceID:     plan.ResourceID,
 			RoleTypes:      plan.RoleTypes,
 			CalendarIDs:    plan.CalendarIDs,
 			ChangeTypes:    plan.ChangeTypes,
@@ -1187,6 +1226,8 @@ func validatePersonalSubscriptionOptions(opts personalConsumeOptions) error {
 		UserID:         opts.UserID,
 		OpenDingTalkID: opts.OpenDingTalkID,
 		GroupID:        opts.GroupID,
+		ResourceType:   opts.ResourceType,
+		ResourceID:     opts.ResourceID,
 		RoleTypes:      opts.RoleTypes,
 		CalendarIDs:    opts.CalendarIDs,
 		ChangeTypes:    opts.ChangeTypes,
@@ -1200,6 +1241,14 @@ func validatePersonalSubscriptionOptions(opts personalConsumeOptions) error {
 func validatePersonalBusinessEventOptions(eventKey string, opts personalConsumeOptions) error {
 	if strings.TrimSpace(opts.SubscribeID) != "" && (opts.CalendarIDs != nil || opts.ChangeTypes != nil) {
 		return fmt.Errorf("--calendar-ids/--change-types are not supported when reusing --subscribe-id")
+	}
+	if !personal.IsDriveNodeEvent(eventKey) && (strings.TrimSpace(opts.ResourceType) != "" || strings.TrimSpace(opts.ResourceID) != "") {
+		return fmt.Errorf("--resource-type/--resource-id 仅支持文档事件（user_drive_node_*），不支持 %s", eventKey)
+	}
+	if personal.IsDriveNodeEvent(eventKey) {
+		if err := personal.ValidateDriveTargetOptions(eventKey, opts.UserID, opts.OpenDingTalkID, opts.GroupID); err != nil {
+			return err
+		}
 	}
 	if eventKey == personal.EventCalendarEventChanged {
 		if strings.TrimSpace(opts.QueryCSV) != "" || strings.TrimSpace(opts.FilterJSON) != "" {
@@ -1242,10 +1291,12 @@ func validatePersonalUnfilteredEventOptions(eventKey string, opts personalConsum
 		return fmt.Errorf("%s not supported for application event %s", strings.Join(changed, ", "), eventKey)
 	}
 	categoryName := map[string]string{
+		"aitable": "aitable",
 		"minutes": "minutes",
 		"oa":      "OA",
 		"voip":    "VoIP",
 		"card":    "card",
+		"drive":   "文档",
 	}[def.Category]
 	if categoryName == "" {
 		return nil
@@ -1327,6 +1378,8 @@ func preparePersonalSubscription(identity personal.Identity, opts personalConsum
 		UserID:         opts.UserID,
 		OpenDingTalkID: opts.OpenDingTalkID,
 		GroupID:        opts.GroupID,
+		ResourceType:   opts.ResourceType,
+		ResourceID:     opts.ResourceID,
 		RoleTypes:      opts.RoleTypes,
 		CalendarIDs:    opts.CalendarIDs,
 		ChangeTypes:    opts.ChangeTypes,
@@ -1399,6 +1452,12 @@ func ensurePersonalSubscription(ctx context.Context, client *personal.Client, id
 		}
 		if len(opts.RoleTypes) > 0 {
 			return nil, "", "", fmt.Errorf("--role-types is not supported when reusing --subscribe-id")
+		}
+		if strings.TrimSpace(opts.ResourceType) != "" || strings.TrimSpace(opts.ResourceID) != "" {
+			// Type at the source: both the normal and dry-run callers only wrap
+			// with %w, so an untyped error here would exit 5 (internal) instead
+			// of 3 (validation) for a pure parameter conflict.
+			return nil, "", "", personalSubscriptionValidationError(fmt.Errorf("--resource-type/--resource-id is not supported when reusing --subscribe-id"))
 		}
 		if err := validatePersonalBusinessEventOptions(eventKey, opts); err != nil {
 			return nil, "", "", err

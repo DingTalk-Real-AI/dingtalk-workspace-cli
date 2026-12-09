@@ -293,7 +293,7 @@ func TestSuite3HTTPAndUDSSecurity(t *testing.T) {
 				t.Fatal("sentinel changed")
 			}
 			before := entered.Load()
-			for _, args := range [][]string{{"auth", "login"}, {"auth", "logout"}, {"auth", "import"}, {"auth", "reset"}, {"auth", "migrate-keychain"}, {"auth", "exchange"}, {"config", "network"}, {"cache", "clear"}, {"completion", "bash"}, {"-f", "json", "auth", "export"}, {"--format=json", "profile", "list"}, {"upgrade"}, {"plugin", "install"}, {"skill", "setup"}, {"event", "listen"}, {"dev", "connect"}, {"serve"}, {"todo", "task", "create", "--token=secret_xyz"}, {"--clientSecret", "sec_123", "todo"}} {
+			for _, args := range [][]string{{"chat", "crypto", "decrypt"}, {"auth", "login"}, {"auth", "logout"}, {"auth", "import"}, {"auth", "reset"}, {"auth", "migrate-keychain"}, {"auth", "exchange"}, {"config", "network"}, {"cache", "clear"}, {"completion", "bash"}, {"-f", "json", "auth", "export"}, {"--format=json", "profile", "list"}, {"upgrade"}, {"plugin", "install"}, {"skill", "setup"}, {"event", "listen"}, {"dev", "connect"}, {"serve"}, {"todo", "task", "create", "--token=secret_xyz"}, {"--clientSecret", "sec_123", "todo"}} {
 				status, _, err := request(client, url, args, "secret_abc", "fixture", "", 0)
 				if err != nil || status != 403 {
 					t.Fatal(args, status, err)

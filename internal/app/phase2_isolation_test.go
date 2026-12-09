@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
@@ -236,9 +237,9 @@ func TestPhase2SEC03CredentialDiagnosticsRedacted(t *testing.T) {
 
 func TestPhase2SEC03AuditAndLoggerIsolation(t *testing.T) {
 	var hostReads int
-	testseam.Swap(t, &loadTokenForProfile, func(string, string) (*authpkg.TokenData, error) {
+	testseam.Swap(t, &auditFallbackActor, func(string, string) audit.Actor {
 		hostReads++
-		return nil, fmt.Errorf("host identity read")
+		return audit.Actor{}
 	})
 	ctx := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer, Auth: execctx.AuthContext{AccessToken: "request-secret-token", ClientSecret: "request-secret-pair", UserID: "request-user", CorpID: "request-corp"}, Trace: execctx.TraceContext{AgentName: "request-agent"}})
 	sink := &auditCoverageSink{}

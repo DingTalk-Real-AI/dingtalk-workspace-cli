@@ -535,6 +535,10 @@ func ClassifyToolResultContent(content map[string]any) error {
 		}
 	}
 
+	if projected := classifyAitableComponentError(content); projected != nil {
+		return projected
+	}
+
 	if pending := classifyDocOverwriteError(content); pending != nil {
 		return pending
 	}

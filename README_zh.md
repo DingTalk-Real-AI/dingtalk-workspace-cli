@@ -542,7 +542,7 @@ multi setup 或 upgrade 后，DWS 会把官方 bundle 快照和统一所有权�
 <details>
 <summary><strong>个人事件订阅</strong> — 实时接收钉钉消息，驱动事件触发的 Agent</summary>
 
-`dws event consume` 使用当前 OAuth 登录用户建立托管的 Stream WebSocket 长连接，并把每条事件以 NDJSON 一行输出到 stdout。当前 33 个公开事件覆盖指定范围和全量单聊/群消息、指定发送人、已读/撤回/表情回应、群生命周期、七个 OA 审批任务/实例事件、一个 VoIP 通话邀请事件、三个待办生命周期事件、互动卡片回调事件、两个好友事件，两个听记事件（创建听记、纪要生成），以及一个主日历变化事件（创建及新增参与、修改、取消）。日历投递需平台完成事件登记与路由配置，CLI 目录可见不代表当前环境已开通；生产可用性和预发修改/取消收件仍待验收。
+`dws event consume` 使用当前 OAuth 登录用户建立托管的 Stream WebSocket 长连接，并把每条事件以 NDJSON 一行输出到 stdout。当前 60 个公开事件覆盖指定范围和全量单聊/群消息、指定发送人、已读/撤回/表情回应、群生命周期、七个 OA 审批任务/实例事件、一个 VoIP 通话邀请事件、三个待办生命周期事件、互动卡片回调事件、两个好友事件、一个通讯录员工职位/部门变更事件，两个听记事件（创建听记、纪要生成）、一个主日历变化事件（创建及新增参与、修改、取消），15 个 AI 表格对象事件和 11 个文档节点事件。日历投递需平台完成事件登记与路由配置，CLI 目录可见不代表当前环境已开通；生产可用性和预发修改/取消收件仍待验收。
 
 默认 `ndjson`、`json`、`pretty` 输出保留兼容 transport envelope（`type`、`event_type`、字符串 `data`、`headers`），`compact` 继续沿用原 processor。Agent 或新脚本显式加 `--flatten` 后，输出稳定的顶层业务字段。`--format` 控制 JSON 序列化，`--flatten` 控制数据结构，且不能与 `-f raw` 或 `--debug-raw-events` 同时使用。
 

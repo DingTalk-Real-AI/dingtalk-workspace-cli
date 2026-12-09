@@ -452,6 +452,7 @@ func prepareRequestCommand(cmd *cobra.Command, flags *GlobalFlags, caller editio
 		copy.Auth.AccessToken = token
 		ctx = execctx.With(ctx, &copy)
 	}
+	ctx = withMessageCryptoAuthContext(ctx, copy.Auth.AccessToken, copy.Auth.ClientID)
 	cmd.SetContext(helpers.WithCaller(ctx, caller))
 	if err := prepareRequestFiles(cmd); err != nil {
 		return err
@@ -467,7 +468,7 @@ func requestMetadataCommand(cmd *cobra.Command) bool {
 }
 func requestCommandAllowed(cmd *cobra.Command) error {
 	path := strings.TrimPrefix(cmd.CommandPath(), "dws ")
-	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor", "dev", "devapp", "drive sync", "drive status", "drive pull", "drive push", "serve"} {
+	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor", "dev", "devapp", "drive sync", "drive status", "drive pull", "drive push", "chat crypto", "serve"} {
 		if path == denied || strings.HasPrefix(path, denied+" ") {
 			return apperrors.NewValidation("FORBIDDEN_IN_SERVER_MODE", apperrors.WithReason("FORBIDDEN_IN_SERVER_MODE"))
 		}

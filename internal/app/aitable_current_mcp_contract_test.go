@@ -9,6 +9,46 @@ import (
 	"testing"
 )
 
+func TestCrossPlatformCoverageAitableObjectBoundariesReachHelpAndSchema(t *testing.T) {
+	for _, tc := range []struct {
+		path, purpose, alternative, example string
+	}{
+		{"aitable view create", "记录卡片", "dashboard create", "--view-type Kanban"},
+		{"aitable dashboard create", "汇总指标", "view create --view-type Kanban", "运营分析仪表盘"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			root := NewRootCommand()
+			var help bytes.Buffer
+			root.SetOut(&help)
+			root.SetErr(&help)
+			root.SetArgs(append(strings.Fields(tc.path), "--help"))
+			if err := root.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			for _, boundary := range []string{tc.purpose, tc.alternative, "chart create", "app widget create"} {
+				if !strings.Contains(help.String(), boundary) {
+					t.Fatalf("help lost object boundary %q: %s", boundary, help.String())
+				}
+			}
+			for _, flags := range [][]string{nil, {"--compact"}} {
+				tool := executeShortcutSchemaQuery(t, append([]string{"--cli-path", tc.path}, flags...)...)
+				description, _ := tool["description"].(string)
+				positive := strings.Join(schemaContractStringSlice(tool["use_when"]), " ")
+				negative := strings.Join(schemaContractStringSlice(tool["avoid_when"]), " ")
+				examples := strings.Join(schemaContractStringSlice(tool["examples"]), " ")
+				if !strings.Contains(description, tc.purpose) || !strings.Contains(positive, tc.purpose) || !strings.Contains(negative, tc.alternative) || !strings.Contains(examples, tc.example) {
+					t.Fatalf("schema lost selection guidance (flags=%v): %#v", flags, tool)
+				}
+				for _, embedded := range []string{"chart create", "app widget create"} {
+					if !strings.Contains(description, embedded) || !strings.Contains(negative, embedded) {
+						t.Fatalf("schema lost existing-container alternative %q: %#v", embedded, tool)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageAitableChartCreateLayoutGuidanceReachesHelpAndSchema(t *testing.T) {
 	root := NewRootCommand()
 	var help bytes.Buffer
@@ -151,6 +191,10 @@ func TestCrossPlatformCoverageAitableTemplateDocumentationReachesCompactSchema(t
 			t.Fatalf("%s no longer allows old templates-only results", path)
 		}
 		properties := schema["properties"].(map[string]any)
+		contracts, ok := properties["contracts"].(map[string]any)
+		if !ok || contracts["type"] != "object" || contracts["description"] == "" {
+			t.Fatalf("%s lost optional component contract result: %#v", path, properties)
+		}
 		docs, ok := properties["documentation"].(map[string]any)
 		if !ok || docs["type"] != "object" || docs["description"] == "" || !schemaContractJSONEqual(docs["required"], []string{"common", "byType"}) {
 			t.Fatalf("%s missing documentation contract: %#v", path, properties)
@@ -166,6 +210,30 @@ func TestCrossPlatformCoverageAitableTemplateDocumentationReachesCompactSchema(t
 		entry := byType["additionalProperties"].(map[string]any)
 		if common["type"] != "string" || common["description"] == "" || byType["type"] != "object" || byType["description"] == "" || entry["type"] != "string" {
 			t.Fatalf("%s lost preserved-string documentation schema: %#v", path, fields)
+		}
+	}
+}
+
+// Verify the final public projection, not only the leaf's source declaration.
+func TestCrossPlatformCoverageAitableComponentVersionParametersReachSchema(t *testing.T) {
+	for _, tc := range []struct{ path, flag, property string }{
+		{"aitable chart create", "component-contract-version", "componentContractVersion"},
+		{"aitable chart update", "component-contract-version", "componentContractVersion"},
+		{"aitable chart templates", "include-schema", "includeSchema"},
+	} {
+		for _, compact := range []bool{false, true} {
+			args := []string{"--cli-path", tc.path}
+			if compact {
+				args = append(args, "--compact")
+			}
+			tool := executeShortcutSchemaQuery(t, args...)
+			parameter, ok := tool["parameters"].(map[string]any)[tc.flag].(map[string]any)
+			if !ok || parameter["required"] == true || parameter["description"] == "" {
+				t.Fatalf("new opt-in parameter missing or made mandatory: %s %#v", tc.path, parameter)
+			}
+			if !compact && parameter["property"] != tc.property {
+				t.Fatal("MCP binding changed", tc.path, parameter)
+			}
 		}
 	}
 }

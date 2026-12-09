@@ -17,7 +17,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-func TestCrossPlatformCoverageAITableFieldCreatePublishesPendingReadbackGuidance(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAITableFieldCreatePublishesPendingReadbackGuidance(t *testing.T) {
 	full := executeShortcutSchemaQuery(t, "--cli-path", "aitable +field-create")
 	compact := executeShortcutSchemaQuery(t, "--cli-path", "aitable +field-create", "--compact")
 	for name, leaf := range map[string]map[string]any{"full": full, "compact": compact} {
@@ -35,7 +35,7 @@ func TestCrossPlatformCoverageAITableFieldCreatePublishesPendingReadbackGuidance
 	}
 }
 
-func TestCrossPlatformCoverageAITableWriteResultPublishesReadContract(t *testing.T) {
+func TestCrossPlatformCoverageSchemaAITableWriteResultPublishesReadContract(t *testing.T) {
 	leaf := executeShortcutSchemaQuery(t, "--cli-path", "aitable +record-write-result")
 	result, _ := leaf["result"].(map[string]any)
 	if result == nil {

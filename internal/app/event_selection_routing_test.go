@@ -11,7 +11,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 )
 
-func TestCrossPlatformCoverageEventAgentSelectionBoundaries(t *testing.T) {
+func TestCrossPlatformCoverageSchemaEventAgentSelectionBoundaries(t *testing.T) {
 	_ = NewRootCommand()
 
 	eventProduct, ok := contract.LookupProductDecl("event")
