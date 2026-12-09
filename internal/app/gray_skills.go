@@ -193,6 +193,8 @@ func publishGraySkillView(dir string, g cli.GrayGrants, catalog []graySkill) (st
 		if !filepath.IsAbs(old) {
 			old = filepath.Join(dir, old)
 		}
+		// Windows junctions store a trailing separator in the target path.
+		old = filepath.Clean(old)
 		if !samePhysicalSkillSetupPath(filepath.Dir(old), filepath.Dir(dest)) || !strings.HasPrefix(filepath.Base(old), "view-") {
 			return "", errors.New("拒绝覆盖非 DWS 管理的 Skill 链接")
 		}
@@ -229,6 +231,7 @@ func hasGraySkillView(active string) bool {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(dir, target)
 	}
+	target = filepath.Clean(target)
 	return samePhysicalSkillSetupPath(filepath.Dir(target), dir) && strings.HasPrefix(filepath.Base(target), "view-")
 }
 

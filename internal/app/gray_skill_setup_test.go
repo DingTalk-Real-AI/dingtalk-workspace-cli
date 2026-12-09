@@ -310,6 +310,15 @@ func TestCrossPlatformCoverageGrayLegacyMigrationPreservesViewOnFailure(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	readlink := skillSetupReadlink
+	testseam.Swap(t, &skillSetupReadlink, func(path string) (string, error) {
+		target, err := readlink(path)
+		if err == nil && path == view {
+			// Windows junction targets include a trailing separator.
+			target = filepath.Clean(target) + string(filepath.Separator)
+		}
+		return target, err
+	})
 	_, scope, _ := installedGraySkillScope()
 	if !hasInstalledGraySkillWork(home, scope, false) {
 		t.Fatal("did not detect the old account Skill")

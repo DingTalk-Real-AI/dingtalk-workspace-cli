@@ -325,6 +325,14 @@ func TestCrossPlatformCoverageGrayNormalSetupAndPreviewMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	readlink := skillSetupReadlink
+	testseam.Swap(t, &skillSetupReadlink, func(path string) (string, error) {
+		target, err := readlink(path)
+		if err == nil && path == view {
+			target = filepath.Clean(target) + string(filepath.Separator)
+		}
+		return target, err
+	})
 	checkInstalledTrial(t, filepath.Join(view, "multi"), true)
 	skill := &cobra.Command{Use: "skill"}
 	root.AddCommand(skill)
