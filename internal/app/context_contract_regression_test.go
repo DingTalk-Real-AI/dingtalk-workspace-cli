@@ -206,7 +206,9 @@ func TestCrossPlatformCoverageContextMemoryAndRecommendationsLeaveInvalidFilesUn
 	}
 	_, err := initializeContextMemory(filepath.Join(other, "file"), false, false)
 	requireContextReason(t, err, "context_init_io_failed")
-	_, err = ensureContextMemoryFile(filepath.Join(other, "file"), "memory.md", "sample", false, false)
+	// A path containing NUL fails lookup on every platform. A child of a regular
+	// file is reported as a missing path on Windows.
+	_, err = ensureContextMemoryFile(other, "memory\x00.md", "sample", false, false)
 	requireContextReason(t, err, "context_init_io_failed")
 	if err := os.Remove(filepath.Join(dir, "context")); err != nil {
 		t.Fatal(err)
