@@ -168,12 +168,15 @@ func TestCrossPlatformCoverageContextDestructiveConfirmation(t *testing.T) {
 		argv             []string
 		params           map[string]any
 	}{
-		{"context_set_delete", "expectedGeneration", []string{"rm", "--expected-generation", "3"}, nil},
+		{"context_set_delete", "", []string{"rm"}, nil},
 		{contextSourceRemoveTool, "expectedGeneration", []string{"source", "rm", "--source-id", "source-1", "--expected-generation", "3"}, map[string]any{"sourceScopeId": "source-1"}},
 		{contextACLRevokeTool, "expectedAccessVersion", []string{"acl", "revoke", "--grant-id", "grant-1,grant-2", "--expected-access-version", "3"}, map[string]any{"grantIds": []any{"grant-1", "grant-2"}}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
-			wantArgs := map[string]any{"contextSetId": space, "idempotencyKey": request, tc.versionArg: int64(3)}
+			wantArgs := map[string]any{"contextSetId": space, "idempotencyKey": request}
+			if tc.versionArg != "" {
+				wantArgs[tc.versionArg] = int64(3)
+			}
 			for key, value := range tc.params {
 				wantArgs[key] = value
 			}
@@ -191,7 +194,7 @@ func TestCrossPlatformCoverageContextDestructiveConfirmation(t *testing.T) {
 						}
 						return contextTestResult(t, map[string]any{"success": true, "result": map[string]any{
 							"contextSetId": space, "deleted": true, "status": "READY", "outcome": "COMMITTED", "contractVersion": 1,
-							"committedAccessVersion": 4, "grantIds": []any{"grant-1", "grant-2"},
+							"accessVersion": 4, "committedAccessVersion": 4, "organizationWideEnabled": false, "grantIds": []any{"grant-1", "grant-2"},
 						}}), nil
 					}}, nil
 				}}

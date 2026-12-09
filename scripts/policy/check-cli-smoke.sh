@@ -132,7 +132,7 @@ fi
 denied_status=0
 denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
   "$BIN" ec ls --mock --format json)" || denied_status=$?
-if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.reason == "gray_not_enabled"' >/dev/null; then
+if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type == "validation" and .error.subtype == "gray_not_enabled" and .error.execution_started == false' >/dev/null; then
   printf '%s\n' 'error: offline EC execution must fail closed without an EC gray grant' >&2
   exit 1
 fi
