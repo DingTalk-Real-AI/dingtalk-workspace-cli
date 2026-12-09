@@ -71,3 +71,20 @@ func TestCrossPlatformCoverageAccountSkillViews(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformCoverageGrayCommandRouteAcceptsWindowsMarkdown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	const existing = "---\r\nname: dingtalk-calendar\r\ndescription: Calendar\r\n---\r\nCalendar body\r\n"
+	if err := os.WriteFile(path, []byte(existing), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const guide = "references/gray/calendar.trial/guide.md"
+	if err := addGraySkillRoute(path, graySkill{Name: "dingtalk-calendar", Description: "Trial"}, guide); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if text := string(data); err != nil || !strings.Contains(text, "description: Trial Calendar") ||
+		!strings.Contains(text, "Calendar body") || !strings.Contains(text, "[使用说明]("+guide+")") {
+		t.Fatalf("rewritten command Skill = %q, error %v", data, err)
+	}
+}

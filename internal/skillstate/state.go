@@ -156,6 +156,7 @@ func ObserveMultiTarget(path, canonical, anchor string) (MultiTarget, bool) {
 	if !filepath.IsAbs(link) {
 		link = filepath.Join(root, link)
 	}
+	link = filepath.Clean(link)
 	if resolved, err := filepath.EvalSymlinks(filepath.Dir(link)); err == nil {
 		link = filepath.Join(resolved, filepath.Base(link))
 	}

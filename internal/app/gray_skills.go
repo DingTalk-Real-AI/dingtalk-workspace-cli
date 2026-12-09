@@ -302,7 +302,8 @@ func addGraySkillRoute(path string, s graySkill, guide string) error {
 	meta := map[string]any{"name": s.Name, "description": ""}
 	body := ""
 	if err == nil {
-		rest, ok := strings.CutPrefix(string(data), "---\n")
+		normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
+		rest, ok := strings.CutPrefix(normalized, "---\n")
 		header, content, end := strings.Cut(rest, "\n---\n")
 		if !ok || !end {
 			return fmt.Errorf("无效 Skill 描述: %s", path)

@@ -150,6 +150,14 @@ func TestCrossPlatformCoverageMultiTargetObservation(t *testing.T) {
 			t.Fatal("accepted foreign link")
 		}
 	})
+	t.Run("junction target", func(t *testing.T) {
+		junction := filepath.Join(canonical, anchor) + string(filepath.Separator)
+		testseam.Swap(t, &skillStateReadlink, func(string) (string, error) { return junction, nil })
+		linked, ok := ObserveMultiTarget(destination, canonical, anchor)
+		if !ok || linked.Method != SkillLink || !SameMultiTargetPath(linked.Canonical, canonical) {
+			t.Fatalf("junction receipt: %+v, %v", linked, ok)
+		}
+	})
 	if !SameMultiTargetPath(filepath.Join(canonical, "..", "canonical"), canonical) ||
 		SameMultiTargetPath(destination, canonical) ||
 		SameMultiTargetPath(strings.ToUpper(canonical), canonical) != (filepath.Separator == '\\') {
