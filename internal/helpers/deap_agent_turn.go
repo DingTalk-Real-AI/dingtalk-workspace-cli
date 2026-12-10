@@ -146,6 +146,8 @@ func employeeOrcaTurnFailure(e *orcaTurnError) *employeeTurnFailure {
 		Reply: "暂时无法连接 Orca，本轮消息未发送。请确认 Orca 桌面端正在运行、工作目录已在 Orca 中打开后重试。",
 	}
 	switch e.Code {
+	case orcaCodeBotRefused:
+		failure.Reply = "Orca Bot 本轮消息未发送。请确认 Orca 桌面端和专用普通 shell 终端仍在运行，并检查 Bot 与终端配置。"
 	case orcaCodeChatUnavailable:
 		failure.Reply = "Orca 未能以聊天方式运行该 Agent，本轮消息未发送。请在 Orca 设置中为该 Agent 选择 Chat 模式后重试。"
 	case orcaCodeTurnFailed:

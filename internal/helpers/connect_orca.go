@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,6 +156,8 @@ type orcaForwarder struct {
 	env                []string
 	timeout            time.Duration
 	workDir            string
+	bot                string
+	terminal           string
 	agent              string
 	model              string
 	privateDiagnostics bool
@@ -163,31 +166,55 @@ type orcaForwarder struct {
 }
 
 func newOrcaForwarder(bin string, env []string, timeout time.Duration, opts connectAgentOptions, clientID string) (forwarder, error) {
+	if err := validateOrcaOptions(opts); err != nil {
+		return nil, err
+	}
 	workDir := strings.TrimSpace(opts.WorkDir)
-	if workDir == "" {
-		return nil, apperrors.NewValidation("orca 渠道需要 --agent-workdir 指向已在 Orca 中打开的文件夹或 worktree")
+	if workDir != "" {
+		if abs, err := filepath.Abs(workDir); err == nil {
+			workDir = abs
+		}
 	}
-	if abs, err := filepath.Abs(workDir); err == nil {
-		workDir = abs
-	}
-	agent := strings.TrimSpace(opts.OrcaAgent)
-	if agent != "" && !orcaAgentIDPattern.MatchString(agent) {
-		return nil, apperrors.NewValidation(fmt.Sprintf("%s 不是有效的 Orca Agent ID（取值见 orca agent installed）", orcaAgentEnv))
-	}
+	bot := strings.TrimSpace(opts.OrcaBot)
 	var sessions *opencodeSessions
 	if opts.Memory {
-		sessions = newOpencodeSessions(orcaSessionStorePath(clientID))
+		path := orcaSessionStorePath(clientID)
+		if bot != "" && path != "" {
+			path = filepath.Join(filepath.Dir(path), "orca-bot-sessions.json")
+		}
+		sessions = newOpencodeSessions(path)
 	}
 	return &orcaForwarder{
 		bin:                bin,
 		env:                env,
 		timeout:            timeout,
 		workDir:            workDir,
-		agent:              agent,
+		agent:              strings.TrimSpace(opts.OrcaAgent),
+		bot:                bot,
+		terminal:           strings.TrimSpace(opts.OrcaTerminal),
 		model:              strings.TrimSpace(opts.Model),
 		privateDiagnostics: opts.PrivateDiagnostics,
 		sessions:           sessions,
 	}, nil
+}
+
+func validateOrcaOptions(opts connectAgentOptions) error {
+	if bot := strings.TrimSpace(opts.OrcaBot); bot != "" {
+		if strings.ContainsAny(bot, "\r\n\x00") {
+			return apperrors.NewValidation(orcaBotEnv + " 必须是 orca bot list 中的 Bot 名称")
+		}
+		if !orcaTerminalPattern.MatchString(strings.TrimSpace(opts.OrcaTerminal)) {
+			return apperrors.NewValidation(orcaTerminalEnv + " 需要指定 Orca 中保持打开的普通 shell 终端句柄（term_…）")
+		}
+		return nil
+	}
+	if strings.TrimSpace(opts.WorkDir) == "" {
+		return apperrors.NewValidation("orca 渠道需要 --agent-workdir 指向已在 Orca 中打开的文件夹或 worktree")
+	}
+	if agent := strings.TrimSpace(opts.OrcaAgent); agent != "" && !orcaAgentIDPattern.MatchString(agent) {
+		return apperrors.NewValidation(fmt.Sprintf("%s 不是有效的 Orca Agent ID（取值见 orca agent installed）", orcaAgentEnv))
+	}
+	return nil
 }
 
 // orcaSessionStorePath returns <config dir>/connect/<scope>/orca-sessions.json;
@@ -203,6 +230,9 @@ func (f *orcaForwarder) label() string {
 	memo := "stateless"
 	if f.sessions != nil {
 		memo = "chat-session-memory"
+	}
+	if f.bot != "" {
+		return fmt.Sprintf("orca-cli:%s (bot=%s, %s)", f.bin, f.bot, memo)
 	}
 	agent := f.agent
 	if agent == "" {
@@ -229,6 +259,10 @@ func (f *orcaForwarder) forwardWithAttachments(ctx context.Context, convID, text
 // the next message launches a new chat. Backs /new and /clear.
 func (f *orcaForwarder) resetSession(convID string) {
 	if f.sessions != nil {
+		if f.bot != "" {
+			f.rememberBotChat(f.sessionKey(convID), "")
+			return
+		}
 		f.sessions.reset(convID)
 	}
 }
@@ -236,6 +270,10 @@ func (f *orcaForwarder) resetSession(convID string) {
 func (f *orcaForwarder) forward(ctx context.Context, convID, text string) (string, error) {
 	ctx, cancel := applyTimeout(ctx, f.timeout)
 	defer cancel()
+
+	if f.bot != "" {
+		return f.forwardBot(ctx, convID, text)
+	}
 
 	sessionID, fresh, err := f.sessionFor(ctx, convID)
 	if err != nil {
@@ -537,6 +575,9 @@ func (f *orcaForwarder) read(ctx context.Context, orcaSessionID string) (string,
 // preflight checks that the Orca CLI can reach a running Orca and that an
 // agent can be resolved, without launching anything.
 func (f *orcaForwarder) preflight(ctx context.Context) error {
+	if f.bot != "" {
+		return f.checkBotTerminal(ctx)
+	}
 	res := f.call(ctx, []string{"status"})
 	if !res.parsed || !res.env.OK {
 		return &orcaTurnError{Code: orcaCodeUnavailable, Detail: f.detail("Orca 未运行或 CLI 不可用；请先启动 Orca 桌面端（orca open）", res)}
@@ -551,9 +592,14 @@ func (f *orcaForwarder) preflight(ctx context.Context) error {
 // call runs `orca <args> --json` and parses the JSON envelope Orca prints on
 // stdout (also for non-zero exits such as agent wait's timed_out = 2).
 func (f *orcaForwarder) call(ctx context.Context, args []string) orcaCallResult {
+	return f.callWithInput(ctx, args, nil)
+}
+
+func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin io.Reader) orcaCallResult {
 	argv := append(append([]string(nil), args...), "--json")
 	cmd := orcaExecCommand(ctx, f.bin, argv...)
 	cmd.Dir = f.workDir
+	cmd.Stdin = stdin
 	cmd.Env = append(os.Environ(), f.env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

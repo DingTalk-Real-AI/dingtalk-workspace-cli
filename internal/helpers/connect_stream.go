@@ -183,7 +183,9 @@ type connectAgentOptions struct {
 	Command string
 	// OrcaAgent 是 orca 渠道用 `orca agent launch --agent` 启动的 Agent ID
 	// （env DWS_ORCA_AGENT）；空值使用 Orca 设置里的默认 Agent。
-	OrcaAgent string `json:",omitempty"`
+	OrcaAgent    string `json:",omitempty"`
+	OrcaBot      string `json:",omitempty"`
+	OrcaTerminal string `json:",omitempty"`
 	// PrivateDiagnostics 禁止原始 Agent 错误进入数字员工运行日志。
 	PrivateDiagnostics bool
 	// Model overrides the channel CLI's model (flag --agent-model /
@@ -1009,7 +1011,7 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	// override because its channel is app-server only; custom commands belong on
 	// --channel custom.
 	userPickedModel := opts.Model != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_MODEL")) != ""
-	if opts.PrivateDiagnostics {
+	if opts.PrivateDiagnostics || channel == "orca" {
 		// extra env 覆盖继承值，数字员工 Agent 不接收 DWS 应用或 Token 凭据。
 		env = append(env, "DWS_CLIENT_ID=", "DWS_CLIENT_SECRET=", "DWS_ACCESS_TOKEN=", "DWS_TOKEN=", "DWS_DUMP_RAW=0")
 	}

@@ -197,12 +197,12 @@ func buildConnectPlan(channel, clientID, robotCode string) map[string]any {
 		if channel == "orca" {
 			return map[string]any{
 				"method":  "stream-bridge-orca-cli",
-				"summary": "Go 原生 Stream 建联，通过 Orca CLI 驱动本地 Orca 中的 chat Agent",
+				"summary": "Go 原生 Stream 建联，通过 Orca CLI 驱动本地 Orca 中的 chat Agent 或 Bot",
 				"steps": []string{
 					"定位 Orca CLI（PATH；Linux 为 orca-ide），要求 Orca 桌面端正在运行",
 					"用 clientId/clientSecret 起 Stream，注册 TOPIC_ROBOT 回调",
-					"收到消息 → 按 conversationId 映射/新建 Orca chat（orca agent launch --surface chat）→ orca agent send → orca agent wait → orca agent read 取回复",
-					"经 sessionWebhook/AI 卡片把回复发回钉钉；send 结果未知时只用 --retry-request 回放，不重发",
+					"默认通过 orca agent launch/send/wait/read；配置 DWS_ORCA_BOT 后通过 orca orchestration send/inbox",
+					"经 sessionWebhook/AI 卡片把回复发回钉钉；send 结果未知时不重发",
 				},
 			}
 		}
@@ -513,6 +513,11 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if channel == "orca" && opts.OrcaBot != "" {
+				if err := validateOrcaOptions(opts); err != nil {
+					return err
+				}
+			}
 			daemonMode, _ := cmd.Flags().GetBool(daemonFlag)
 
 			// Credential resolution: explicit pair wins; otherwise reuse dev app's
@@ -759,7 +764,10 @@ func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, er
 		RoleConfigPath:       roleConfig,
 		AuditSheetNode:       auditSheet,
 		AuditSheetTab:        auditSheetTab,
-		OrcaAgent:            strings.TrimSpace(os.Getenv(orcaAgentEnv))}, nil
+		OrcaAgent:            strings.TrimSpace(os.Getenv(orcaAgentEnv)),
+		OrcaBot:              strings.TrimSpace(os.Getenv(orcaBotEnv)),
+		OrcaTerminal:         strings.TrimSpace(os.Getenv(orcaTerminalEnv)),
+	}, nil
 }
 
 func resolveAgentYoloMode(cmd *cobra.Command) (bool, error) {
@@ -874,7 +882,10 @@ func connectAgentOptionsPayload(channel string, opts connectAgentOptions) map[st
 	if opts.Yolo {
 		payload["yolo"] = "enabled"
 	}
-	if channel == "orca" {
+	if channel == "orca" && opts.OrcaBot != "" {
+		payload["orcaBot"] = opts.OrcaBot
+		payload["orcaTerminal"] = opts.OrcaTerminal
+	} else if channel == "orca" {
 		agent := opts.OrcaAgent
 		if agent == "" {
 			agent = "(orca default)"
