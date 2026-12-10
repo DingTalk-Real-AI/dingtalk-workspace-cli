@@ -37,6 +37,9 @@ func TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries(t *testing.T
 			if name == "custom" {
 				_ = cmd.Flags().Set("agent-cmd", "echo")
 			}
+			if name == "orca" {
+				_ = cmd.Flags().Set("agent-workdir", t.TempDir())
+			}
 			if err := validateDigitalEmployeeAdapter(cmd); err != nil {
 				t.Fatal(err)
 			}

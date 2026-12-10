@@ -181,6 +181,9 @@ type connectAgentOptions struct {
 	CodexInitialPermissionMode string `json:",omitempty"`
 	// Command 是显式 custom argv；数字员工无需修改进程级环境变量。
 	Command string
+	// OrcaAgent 是 orca 渠道用 `orca agent launch --agent` 启动的 Agent ID
+	// （env DWS_ORCA_AGENT）；空值使用 Orca 设置里的默认 Agent。
+	OrcaAgent string `json:",omitempty"`
 	// PrivateDiagnostics 禁止原始 Agent 错误进入数字员工运行日志。
 	PrivateDiagnostics bool
 	// Model overrides the channel CLI's model (flag --agent-model /
@@ -793,6 +796,12 @@ var agentSpecs = map[string]agentSpec{
 	"opencode": {app: "opencode", bins: []string{"opencode"},
 		install: []string{"npm", "i", "-g", "opencode-ai"}, hint: "npm i -g opencode-ai",
 		modelFlag: "-m"},
+	// orca drives a chat agent inside the local Orca ADE through the Orca CLI
+	// (agent launch / send / wait / read, see connect_orca.go). The CLI ships
+	// with the desktop app (Linux: orca-ide), so it is hint-only.
+	"orca": {app: "Orca（本地 ADE）", bins: orcaCLINames(),
+		hint:      "安装并启动 Orca 桌面端（https://onorca.dev），在 Settings → General → Orca CLI 注册命令行（Linux 为 orca-ide）",
+		modelFlag: "--model"},
 	// desktop-app-bundled CLIs — hint only (can't silently install a GUI app); the
 	// bundled CLI is used automatically once the app is installed.
 	// qodercli supports addressable sessions; DWS persists the conversation
@@ -1052,6 +1061,11 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	// conversation→session mapping and sends one-shot group replies.
 	if channel == "opencode" && !overridden {
 		return newOpencodeForwarder(argv[0], env, timeout, opts, clientID), nil
+	}
+	// orca keeps the conversation→Orca chat mapping and drives the chat with
+	// orca agent send / wait / read.
+	if channel == "orca" && !overridden {
+		return newOrcaForwarder(argv[0], env, timeout, opts, clientID)
 	}
 	if (channel == "qoder" || channel == "qoderwork") && !overridden {
 		return newQoderStreamForwarder(channel, argv[0], env, timeout, opts, sessions), nil

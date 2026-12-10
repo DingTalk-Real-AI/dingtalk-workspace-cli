@@ -224,6 +224,17 @@ func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {
 			return opts, fmt.Errorf("agent-workdir 必须是存在的目录")
 		}
 	}
+	if channel == "orca" {
+		// Orca chat 必须运行在 Orca 已打开的工作区里；Agent ID 写入 adapter.json，重启后沿用。
+		if opts.WorkDir == "" {
+			return opts, fmt.Errorf("orca 需要 --agent-workdir 指向已在 Orca 中打开的文件夹或 worktree")
+		}
+		if opts.OrcaAgent != "" && !orcaAgentIDPattern.MatchString(opts.OrcaAgent) {
+			return opts, fmt.Errorf("%s 不是有效的 Orca Agent ID", orcaAgentEnv)
+		}
+	} else {
+		opts.OrcaAgent = ""
+	}
 	// 不继承机器人白名单环境变量：staffId 与员工开放 ID 不可混用。
 	opts.AllowedUsers = splitCommaList(devAppStringFlag(cmd, "allowed-users"))
 	opts.AllowedGroups = splitCommaList(devAppStringFlag(cmd, "allowed-groups"))
