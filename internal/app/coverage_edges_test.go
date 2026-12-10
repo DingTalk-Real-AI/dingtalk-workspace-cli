@@ -2186,6 +2186,15 @@ func TestCrossPlatformCoverageSkillSetupRuntimeCoverage(t *testing.T) {
 	if output, _, err := run("--mode", "multi", "--source", multi, "--target", "agents", "--yes", "--dry-run", "--exclude", "b"); err != nil || !strings.Contains(output, "DRY-RUN") {
 		t.Fatalf("multi dry run = %q, %v", output, err)
 	}
+	if output, _, err := run("--source", multi, "--target", "agents", "--yes", "--exclude", "b"); err != nil || !strings.Contains(output, "installed=2") {
+		t.Fatalf("multi setup with exclude = %q, %v", output, err)
+	}
+	if body, err := os.ReadFile(filepath.Join(legacy, "SKILL.md")); err != nil || string(body) != "old dws Skill" {
+		t.Fatalf("filtered setup did not preserve the legacy dws Skill: %q, %v", body, err)
+	}
+	if output, _, err := run("--source", multi, "--target", "agents", "--yes"); err != nil || !strings.Contains(output, "installed=3") {
+		t.Fatalf("full multi setup = %q, %v", output, err)
+	}
 	if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
 		t.Fatalf("legacy dws Skill remains installed: %v", err)
 	}

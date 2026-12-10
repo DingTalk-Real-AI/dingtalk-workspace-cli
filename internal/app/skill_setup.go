@@ -234,8 +234,8 @@ Skill 按产品拆分为独立的 dingtalk-* 目录，可按产品挑选：
   setup 成功后记录本次官方清单；后续每次 dws upgrade 都按新版本官方清单
   全量覆盖预制 skill，因此本地删除或 setup 时排除的预制 skill 会在升级时恢复。
 清理与备份（本命令可能移除的目录）：
-  · 安装时清理旧的 <agent-home>/dws/；全量安装还会清理不在 bundle 内的
-    过期受管 Skill。仅有 dingtalk-* 前缀的市场/用户 Skill 不会被清理。
+  · 全量安装时清理旧的 <agent-home>/dws/ 和不在 bundle 内的过期受管 Skill。
+    仅有 dingtalk-* 前缀的市场/用户 Skill 不会被清理。
   · 被移除的目录与同名旧 skill 会先备份到 ~/.dws/skill-backups/<时间戳>/；
     备份失败时保留原目录并跳过该目标，绝不静默删除。
   · 所有将被移除的目录都会在确认前逐条列出。
@@ -329,8 +329,8 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	// filtered 决定 multi 安装的清理语义：带 -s/--skill 或 -x/--exclude
-	// 时保持 additive（不动未列出的 sibling）；全量安装与 install.sh /
-	// install.js 对齐，清掉不在 bundle 内且有明确 DWS 所有权记录的过期 Skill。
+	// 时保留未选中的 Skill 和仍提供其他产品的旧 dws/。全量安装与安装脚本
+	// 一致，备份清理旧 dws/ 和已确认由 DWS 管理的过期 Skill。
 	filtered := len(includeRaw) > 0 || len(excludeRaw) > 0
 	plan, err := skillSetupBuildPlan(target, skillSrc, dests, multiSkillNames, filtered)
 	if err != nil {
@@ -398,7 +398,10 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if len(migrateEventMiscTargets) > 0 {
-		retiredNames := append([]string{"dws"}, multiSkillNames...)
+		retiredNames := append([]string(nil), multiSkillNames...)
+		if !filtered {
+			retiredNames = append(retiredNames, "dws")
+		}
 		if installsEventMiscCompanion && !containsSkillName(retiredNames, multiMiscSkill) {
 			retiredNames = append(retiredNames, multiMiscSkill)
 		}
@@ -1232,14 +1235,14 @@ func buildSkillSetupPlanForTarget(targetName, src string, dests, multiSkillNames
 			seen[path] = true
 			target.Backups = append(target.Backups, skillSetupBackup{Path: path, Reason: reason})
 		}
-		legacy, err := legacySkillVictims(dest)
-		if err != nil {
-			return nil, err
-		}
-		for _, path := range legacy {
-			add(path, skillSetupBackupLegacy)
-		}
 		if !filtered {
+			legacy, err := legacySkillVictims(dest)
+			if err != nil {
+				return nil, err
+			}
+			for _, path := range legacy {
+				add(path, skillSetupBackupLegacy)
+			}
 			stale, staleErr := staleMultiSkillVictimsWithError(dest, multiSkillNames, managedNames)
 			if staleErr != nil {
 				return nil, staleErr
@@ -1422,8 +1425,8 @@ func legacySkillVictims(dest string) ([]string, error) {
 	return nil, nil
 }
 
-// cleanupLegacyDwsSkill backs up the old dws entry before replacing the
-// folded Event/misc pair. A failed backup aborts the migration.
+// cleanupLegacyDwsSkill backs up the old dws entry during full installation
+// of a folded Event/misc target. A failed backup aborts the migration.
 func cleanupLegacyDwsSkill(dest string, out, errOut io.Writer) error {
 	victims, scanErr := legacySkillVictims(dest)
 	if scanErr != nil {
@@ -1533,9 +1536,11 @@ func installMultiSkillsWithEventMigration(
 	// The folded pair is excluded from the ordinary best-effort installer. All
 	// other selected skills (especially dingtalk-shared) must succeed before the
 	// old Event route is touched.
-	for _, dest := range physicalMigrationTargets {
-		if cleanupErr := cleanupLegacyDwsSkill(dest, out, errOut); cleanupErr != nil {
-			return installed, skipped + len(skillNames), cleanupErr
+	if !filtered {
+		for _, dest := range physicalMigrationTargets {
+			if cleanupErr := cleanupLegacyDwsSkill(dest, out, errOut); cleanupErr != nil {
+				return installed, skipped + len(skillNames), cleanupErr
+			}
 		}
 	}
 	var prerequisiteNames []string

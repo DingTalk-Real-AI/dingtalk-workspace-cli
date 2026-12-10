@@ -127,7 +127,7 @@ func hasInstalledGraySkillWork(home, scope string, mayInstall bool) bool {
 	return false
 }
 
-func migratePreviewGraySkills(scope string, state *installedGraySkills) error {
+func migratePreviewGraySkills(home, scope string, state *installedGraySkills) error {
 	if state.LegacyMigrated {
 		return nil
 	}
@@ -143,12 +143,48 @@ func migratePreviewGraySkills(scope string, state *installedGraySkills) error {
 		if !hasGraySkillView(filepath.Join(dir, "active")) {
 			continue
 		}
+		if err := retireLegacyGrayPreviewLinks(home, dir); err != nil {
+			return err
+		}
 		if _, err := publishGraySkillView(dir, cli.GrayGrants{}, nil); err != nil {
 			return err
 		}
 	}
 	state.LegacyMigrated = true
 	return saveInstalledGraySkills(scope, state)
+}
+
+// Retire links to the old preview before switching active to a multi-only
+// view. Keep the old view active if a matching link cannot be backed up.
+func retireLegacyGrayPreviewLinks(home, dir string) error {
+	for _, base := range detectExistingAgentHomes(home) {
+		link := filepath.Join(base, "dws")
+		info, err := skillSetupLstat(link)
+		if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+			continue
+		}
+		if target, err := skillSetupReadlink(link); err == nil && isLegacyGrayPreviewTarget(base, target, dir) {
+			if _, err := skillSetupBackupAndRemove(home, link); err != nil {
+				return fmt.Errorf("备份旧灰度 Skill 链接失败 %s: %w", link, err)
+			}
+		}
+	}
+	return nil
+}
+
+func isLegacyGrayPreviewTarget(base, target, dir string) bool {
+	if !filepath.IsAbs(target) {
+		physicalBase, err := skillSetupEvalSymlinks(base)
+		if err != nil {
+			return false
+		}
+		target = filepath.Join(physicalBase, target)
+	}
+	view := filepath.Dir(filepath.Dir(filepath.Clean(target)))
+	name := skillSetupPathKey(filepath.Base(view))
+	return (name == "active" || strings.HasPrefix(name, "view-")) &&
+		sameSkillSetupPath(target, filepath.Join(view, "mono", "dws")) &&
+		samePhysicalSkillSetupPath(filepath.Dir(view), dir)
 }
 
 func retireInstalledGraySkills(scope string, state *installedGraySkills, keep map[string]string) error {
@@ -195,7 +231,7 @@ func beginInstalledGraySkillIdentityChange(ctx context.Context) (func(), error) 
 	}
 	state, err := readInstalledGraySkills(scope)
 	if err == nil {
-		err = migratePreviewGraySkills(scope, &state)
+		err = migratePreviewGraySkills(home, scope, &state)
 	}
 	if err == nil {
 		err = retireInstalledGraySkills(scope, &state, nil)
@@ -228,7 +264,7 @@ func syncInstalledGraySkills(cmd *cobra.Command, access cli.GrayAccess) error {
 	if err != nil {
 		return err
 	}
-	if err := migratePreviewGraySkills(scope, &state); err != nil {
+	if err := migratePreviewGraySkills(home, scope, &state); err != nil {
 		return err
 	}
 	var targets []skillstate.MultiTarget

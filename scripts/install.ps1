@@ -1196,11 +1196,12 @@ function Write-Banner {
 }
 
 function Assert-SkillMode {
+    if ($NoSkills -and !$SkillsOnly) { return }
     $mode = ([string]$env:DWS_SKILL_MODE).Trim()
     if ($mode -eq "mono") {
         Write-Err "DWS_SKILL_MODE=mono: mono mode has been retired. The multi Skill set is installed by default."
     }
-    if (!$NoSkills -and $mode -ne "" -and $mode -ne "multi") {
+    if ($mode -ne "" -and $mode -ne "multi") {
         Write-Err "Invalid DWS_SKILL_MODE='$mode'. Use multi."
     }
 }

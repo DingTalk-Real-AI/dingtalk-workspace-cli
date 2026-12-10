@@ -2534,6 +2534,54 @@ func TestReleaseArtifactVerificationRequiresEveryChecksum(t *testing.T) {
 	}
 }
 
+func TestReleaseArtifactVerificationSelectsSkillArchiveContractFromTag(t *testing.T) {
+	r := newReleaseTestRepo(t)
+	verifier := filepath.Join(r.root, "scripts", "release", filepath.Base(r.verify))
+	mustWriteFile(t, verifier, []byte(readTextFile(t, r.verify)), 0o755)
+	embed := filepath.Join(r.root, "skills", "embed.go")
+	for _, tc := range []struct{ tag, pattern string }{
+		{tag: "v1.0.1", pattern: "all:mono all:multi"},
+		{tag: "v1.0.2", pattern: "all:multi"},
+	} {
+		mustWriteFile(t, embed, []byte("package skills\n\n//go:embed "+tc.pattern+"\n"), 0o644)
+		mustRun(t, r.root, "git", "add", "skills/embed.go")
+		mustRun(t, r.root, "git", "commit", "-m", tc.pattern)
+		mustRun(t, r.root, "git", "tag", "-a", tc.tag, "-m", tc.tag)
+	}
+
+	// A valid checksum set around a historical Skill archive isolates the
+	// layout gate. The first platform binary intentionally fails the next gate.
+	dist := t.TempDir()
+	writeTarGz(t, filepath.Join(dist, releasePlatformAssets[0]), map[string]string{"dws": "wrong version"})
+	for _, asset := range append(append([]string(nil), releasePlatformAssets[1:]...), "dws-openharmony-arm64.tar.gz") {
+		mustWriteFile(t, filepath.Join(dist, asset), []byte("unused"), 0o644)
+	}
+	writeZip(t, filepath.Join(dist, "dws-skills.zip"), map[string]string{"SKILL.md": "legacy dws Skill"})
+	writeReleaseChecksums(t, dist, true)
+	for _, tc := range []struct {
+		name, version string
+		acceptLegacy  bool
+	}{
+		{name: "tag before embed.go", version: "v1.0.0", acceptLegacy: true},
+		{name: "mono tag", version: "v1.0.1", acceptLegacy: true},
+		{name: "multi-only tag", version: "v1.0.2"},
+		{name: "untagged release", version: "v1.0.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("sh", verifier, tc.version)
+			cmd.Env = append(os.Environ(), "DWS_PACKAGE_DIST_DIR="+dist)
+			out, err := cmd.CombinedOutput()
+			want := "dws-skills.zip must contain multi Skills"
+			if tc.acceptLegacy {
+				want = "dws-darwin-amd64.tar.gz binary does not embed expected version"
+			}
+			if err == nil || !strings.Contains(string(out), want) {
+				t.Fatalf("artifact verification did not reach %q: %v\n%s", want, err, out)
+			}
+		})
+	}
+}
+
 func TestReleaseCommandValidatesThenPushesAnnotatedTag(t *testing.T) {
 	r := newReleaseTestRepo(t)
 	installReleaseCommandFixture(t, r)

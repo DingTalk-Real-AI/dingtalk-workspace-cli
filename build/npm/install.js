@@ -1620,12 +1620,15 @@ function validateSkillMode(value, option) {
   if (mode === "mono") {
     throw new Error(`${option}: mono mode has been retired. The multi Skill set is installed by default.`);
   }
-  if (mode !== "" && mode !== "multi" && process.env.DWS_NO_SKILLS !== "1") {
+  if (mode !== "" && mode !== "multi") {
     throw new Error(`Invalid ${option}='${value}'. Use multi.`);
   }
 }
 
 function validateSkillModeOptions() {
+  if (process.env.DWS_NO_SKILLS === "1") {
+    return;
+  }
   validateSkillMode(process.env.DWS_SKILL_MODE || "", "DWS_SKILL_MODE");
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i += 1) {

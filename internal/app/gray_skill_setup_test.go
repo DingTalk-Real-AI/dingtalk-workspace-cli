@@ -115,7 +115,7 @@ func TestCrossPlatformCoverageGrayInstalledStateFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if err := migratePreviewGraySkills(filepath.Join(t.TempDir(), "missing", "scope"), &installedGraySkills{}); !errors.Is(err, fs.ErrNotExist) {
+	if err := migratePreviewGraySkills(home, filepath.Join(t.TempDir(), "missing", "scope"), &installedGraySkills{}); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing migration scope: %v", err)
 	}
 }
@@ -313,6 +313,120 @@ func TestCrossPlatformCoverageGrayLegacyMigrationPreservesViewOnFailure(t *testi
 		t.Fatalf("legacy migration failure was suppressed: %v", err)
 	}
 	checkInstalledTrial(t, filepath.Join(view, "multi"), true)
+}
+
+func TestCrossPlatformCoverageGrayLegacyMigrationBacksUpPreviewLinks(t *testing.T) {
+	_, _, _, ordinary := grayInstallFixture(t)
+	home, scope, _ := installedGraySkillScope()
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	viewRoot := filepath.Join(filepath.Dir(scope), strings.Repeat("a", 64), "skill-view")
+	oldView := filepath.Join(viewRoot, "view-previous")
+	oldSkill := filepath.Join(oldView, "mono", "dws")
+	active := filepath.Join(viewRoot, "active")
+	writeSkill := func(dir, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSkill(oldSkill, "old gray preview")
+	if err := skillSetupSymlink(oldView, active); err != nil {
+		t.Fatal(err)
+	}
+
+	activeLink := filepath.Join(home, ".agents", "skills", "dws")
+	revisionLink := filepath.Join(home, ".claude", "skills", "dws")
+	foreignLink := filepath.Join(home, ".cursor", "skills", "dws")
+	ordinarySkill := filepath.Join(home, ".openclaw", "skills", "dws")
+	foreignSkill := filepath.Join(filepath.Dir(viewRoot), "unrelated", "skill-view", "active", "mono", "dws")
+	writeSkill(foreignSkill, "other preview")
+	writeSkill(ordinarySkill, "user skill")
+	originalTargets := map[string]string{}
+	for link, target := range map[string]string{
+		activeLink: filepath.Join(active, "mono", "dws"), revisionLink: oldSkill, foreignLink: foreignSkill,
+	} {
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := skillSetupSymlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.Readlink(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		originalTargets[link] = got
+	}
+	relative, err := filepath.Rel(filepath.Dir(revisionLink), oldSkill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise relative preview link resolution even on Windows, where setup
+	// creates absolute directory junctions.
+	readlink := skillSetupReadlink
+	testseam.Swap(t, &skillSetupReadlink, func(path string) (string, error) {
+		if sameSkillSetupPath(path, revisionLink) {
+			return relative, nil
+		}
+		return readlink(path)
+	})
+
+	t.Run("backup failure preserves the active view for retry", func(t *testing.T) {
+		testseam.Swap(t, &skillSetupBackupAndRemove, func(string, string) (string, error) {
+			return "", fs.ErrPermission
+		})
+		if err := syncInstalledGraySkills(ordinary, nil); !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("gray migration did not stop on backup failure: %v", err)
+		}
+		if got, err := os.Readlink(active); err != nil || !sameSkillSetupPath(got, oldView) {
+			t.Fatalf("active view changed after backup failure: %q, %v", got, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(activeLink, "SKILL.md")); err != nil || string(got) != "old gray preview" {
+			t.Fatalf("preview link no longer works after backup failure: %q, %v", got, err)
+		}
+	})
+
+	if err := syncInstalledGraySkills(ordinary, nil); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readInstalledGraySkills(scope)
+	if err != nil || !state.LegacyMigrated {
+		t.Fatalf("migration state = %+v, %v", state, err)
+	}
+	if _, err := os.Stat(filepath.Join(active, "multi", multiSharedSkill, "SKILL.md")); err != nil {
+		t.Fatalf("missing multi preview: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(active, "mono")); !os.IsNotExist(err) {
+		t.Fatalf("new preview still includes the retired layout: %v", err)
+	}
+	for link, name := range map[string]string{activeLink: ".agents-skills-dws", revisionLink: ".claude-skills-dws"} {
+		if _, err := os.Lstat(link); !os.IsNotExist(err) {
+			t.Errorf("preview link remains at %s: %v", link, err)
+		}
+		backups, err := filepath.Glob(filepath.Join(home, ".dws", "skill-backups", "*", name))
+		if err != nil || len(backups) != 1 {
+			t.Fatalf("want one backup for %s, got %v: %v", link, backups, err)
+		}
+		if got, err := os.Readlink(backups[0]); err != nil || got != originalTargets[link] {
+			t.Errorf("backup target for %s = %q, %v", link, got, err)
+		}
+	}
+	if got, err := os.Readlink(foreignLink); err != nil || got != originalTargets[foreignLink] {
+		t.Errorf("unrelated preview link changed: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(ordinarySkill, "SKILL.md")); err != nil || string(got) != "user skill" {
+		t.Errorf("ordinary dws Skill changed: %q, %v", got, err)
+	}
+}
+
+func TestCrossPlatformCoverageGrayPreviewTargetRequiresExistingRelativeBase(t *testing.T) {
+	dir := t.TempDir()
+	if isLegacyGrayPreviewTarget(filepath.Join(dir, "missing"), filepath.Join("..", "active", "mono", "dws"), dir) {
+		t.Fatal("accepted preview target from a missing Agent directory")
+	}
 }
 
 func TestCrossPlatformCoverageGraySwitchDoesNotPublishWhileRetirementFails(t *testing.T) {

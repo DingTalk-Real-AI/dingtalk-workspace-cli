@@ -1924,11 +1924,13 @@ install_skills() {
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 main() {
-  case "$(printf '%s' "${DWS_SKILL_MODE:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" in
-    ""|multi) ;;
-    mono) err "DWS_SKILL_MODE=mono: mono mode has been retired. The multi Skill set is installed by default." ;;
-    *) [ "$NO_SKILLS" = "1" ] || err "Invalid DWS_SKILL_MODE=${DWS_SKILL_MODE}. Use multi." ;;
-  esac
+  if [ "$NO_SKILLS" != "1" ] || [ "$SKILLS_ONLY" = "1" ]; then
+    case "$(printf '%s' "${DWS_SKILL_MODE:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" in
+      ""|multi) ;;
+      mono) err "DWS_SKILL_MODE=mono: mono mode has been retired. The multi Skill set is installed by default." ;;
+      *) err "Invalid DWS_SKILL_MODE=${DWS_SKILL_MODE}. Use multi." ;;
+    esac
+  fi
   source_root=""
   if [ "$SKILLS_ONLY" != "1" ] && [ "$VERSION" = "latest" ]; then
     source_root="$(resolve_source_root || true)"

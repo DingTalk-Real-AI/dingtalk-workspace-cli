@@ -493,23 +493,25 @@ scenario("multi install lays out sibling skills and caches", () => {
   }
 });
 
-scenario("DWS_NO_SKILLS=1 installs only the CLI and ignores Skill inputs", () => {
-  const { tmp, pkg, home } = stagePkg({
-    "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
+for (const mode of ["bogus", "mono"]) {
+  scenario(`DWS_NO_SKILLS=1 installs only the CLI and ignores Skill mode ${mode}`, () => {
+    const { tmp, pkg, home } = stagePkg({
+      "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
+    });
+    try {
+      const res = runInstall(pkg, home, mode, { DWS_NO_SKILLS: "1" });
+      assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
+      assert.match(res.stdout, /DWS_NO_SKILLS=1.*skipping bundled Skill/s);
+      assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")), "binary installed into vendor/");
+      assert.ok(!fs.existsSync(path.join(pkg, "share", "skills")), "skills archive was not extracted");
+      assert.ok(!fs.existsSync(path.join(home, ".agents", "skills")), "Agent skill directories were not touched");
+      assert.ok(!fs.existsSync(path.join(home, ".dws", "skills-state.json")), "skill state was not written");
+      assert.ok(!fs.existsSync(path.join(home, ".dws", "skills")), "user cache was not written");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
-  try {
-    const res = runInstall(pkg, home, "bogus", { DWS_NO_SKILLS: "1" });
-    assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-    assert.match(res.stdout, /DWS_NO_SKILLS=1.*skipping bundled Skill/s);
-    assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")), "binary installed into vendor/");
-    assert.ok(!fs.existsSync(path.join(pkg, "share", "skills")), "skills archive was not extracted");
-    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills")), "Agent skill directories were not touched");
-    assert.ok(!fs.existsSync(path.join(home, ".dws", "skills-state.json")), "skill state was not written");
-    assert.ok(!fs.existsSync(path.join(home, ".dws", "skills")), "user cache was not written");
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
+}
 
 for (const [label, prepareSkillsArchive] of [
   ["missing", (skillsArchive) => fs.rmSync(skillsArchive)],

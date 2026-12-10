@@ -167,6 +167,67 @@ func TestInstallScriptSourceModeInstallsBinary(t *testing.T) {
 	}
 }
 
+func TestInstallScriptSourceModeCLIOnlyIgnoresRetiredSkillMode(t *testing.T) {
+	t.Parallel()
+
+	fixture := newInstallSourceFixture(t)
+	installDir := filepath.Join(fixture.root, "bin")
+	legacy := seedAgentHome(t, fixture.fakeHome, "dws", "old dws Skill\n")
+	runInstallScript(t, fixture.scriptPath, fixture.envWithSkillMode("mono",
+		"DWS_INSTALL_DIR="+installDir, "DWS_NO_SKILLS=1",
+	))
+	if body, err := os.ReadFile(filepath.Join(installDir, "dws")); err != nil || string(body) != "fake-binary\n" {
+		t.Fatalf("CLI-only install binary = %q, %v", body, err)
+	}
+	if body, err := os.ReadFile(legacy); err != nil || string(body) != "old dws Skill\n" {
+		t.Fatalf("CLI-only install changed the old dws Skill: %q, %v", body, err)
+	}
+	if _, err := os.Lstat(filepath.Join(fixture.fakeHome, ".dws", "skills")); !os.IsNotExist(err) {
+		t.Fatalf("CLI-only install wrote the Skill cache: %v", err)
+	}
+}
+
+func TestInstallPowerShellCLIOnlyIgnoresRetiredSkillMode(t *testing.T) {
+	pwsh := lookPowerShellForScripts(t)
+	script := readTextFile(t, filepath.Join("..", "..", "scripts", "install.ps1"))
+	cut := strings.LastIndex(script, "# ── Main")
+	if cut < 0 {
+		t.Fatal("install.ps1 main section not found")
+	}
+	stubs := `
+function Resolve-SourceRoot { return $null }
+function Resolve-Source {}
+function Build-SharedSchemaCache {}
+function Install-Binary { Write-Host 'Installed fixture CLI' }
+function Install-Skills { throw 'Unexpected Skill installation' }
+`
+	harness := filepath.Join(t.TempDir(), "install.ps1")
+	mustWriteFile(t, harness, []byte("\xef\xbb\xbf"+script[:cut]+stubs+script[cut:]), 0o644)
+	for _, tt := range []struct {
+		name, noSkills, skillsOnly string
+		installsCLI                bool
+	}{
+		{name: "CLI only", noSkills: "1", skillsOnly: "0", installsCLI: true},
+		{name: "full install", noSkills: "0", skillsOnly: "0"},
+		{name: "skills-only takes precedence", noSkills: "1", skillsOnly: "1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", harness)
+			cmd.Env = append(os.Environ(),
+				"DWS_SKILL_MODE=mono", "DWS_NO_SKILLS="+tt.noSkills, "DWS_SKILLS_ONLY="+tt.skillsOnly,
+			)
+			out, err := cmd.CombinedOutput()
+			if tt.installsCLI {
+				if err != nil || !strings.Contains(string(out), "Installed fixture CLI") {
+					t.Fatalf("CLI-only install failed: %v\n%s", err, out)
+				}
+			} else if err == nil || !strings.Contains(string(out), "mono mode has been retired") {
+				t.Fatalf("install should reject retired mode: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 func TestInstallScriptRemoteModeAllowsArchiveWithoutRuntimePayload(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell semantics are unavailable")

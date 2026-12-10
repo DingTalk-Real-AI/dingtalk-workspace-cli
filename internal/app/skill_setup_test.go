@@ -96,7 +96,7 @@ func TestCrossPlatformCoverageSkillSetupExamplesDoNotBypassConfirmation(t *testi
 
 func TestCrossPlatformCoverageSkillSetupHelpDescribesFullUpgradeRefresh(t *testing.T) {
 	help := newSkillSetupCommand().Long
-	for _, want := range []string{"每次 dws upgrade", "全量覆盖预制 skill", "本地删除", "会在升级时恢复"} {
+	for _, want := range []string{"每次 dws upgrade", "全量覆盖预制 skill", "本地删除", "会在升级时恢复", "全量安装时清理旧的 <agent-home>/dws/"} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("skill setup help missing full-refresh contract %q:\n%s", want, help)
 		}
@@ -1409,7 +1409,7 @@ func TestSkillSetupFullEventMigrationIsAtomicAndPreservesSiblings(t *testing.T) 
 	assertNoEventMigrationStages(t, home)
 }
 
-func TestSkillSetupEventMigrationWithoutSharedStillCleansMonoLeftover(t *testing.T) {
+func TestSkillSetupSelectiveEventMigrationWithoutSharedKeepsLegacyDws(t *testing.T) {
 	src := writeMultiSkillSource(t, []string{multiEventSkill, multiMiscSkill})
 	home := filepath.Join(t.TempDir(), "skills")
 	writeFoldedEventMisc(t, home)
@@ -1425,8 +1425,8 @@ func TestSkillSetupEventMigrationWithoutSharedStillCleansMonoLeftover(t *testing
 	if err != nil {
 		t.Fatalf("migration without shared failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
-	if _, err := os.Stat(monoLeftover); !os.IsNotExist(err) {
-		t.Fatalf("migration without prerequisites retained mono leftover: %v", err)
+	if body, err := os.ReadFile(filepath.Join(monoLeftover, "SKILL.md")); err != nil || string(body) != "old mono\n" {
+		t.Fatalf("selective migration did not preserve legacy dws: %q, %v", body, err)
 	}
 	for _, name := range []string{multiEventSkill, multiMiscSkill} {
 		if _, err := os.Stat(filepath.Join(home, name, "SKILL.md")); err != nil {

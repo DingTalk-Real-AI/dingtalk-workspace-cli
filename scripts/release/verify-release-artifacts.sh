@@ -75,8 +75,10 @@ fi
 
 # Mirror repair and release withdrawal also verify immutable older assets.
 # Those tags retain their original archive contract and checksum verification.
-if ! git -C "$ROOT" show "refs/tags/v${SEMVER}:skills/embed.go" 2>/dev/null |
-    grep -Eq '^//go:embed .*all:mono([[:space:]]|$)'; then
+tag="refs/tags/v${SEMVER}"
+if ! git -C "$ROOT" rev-parse --verify --quiet "${tag}^{commit}" >/dev/null ||
+    { tagged_embed="$(git -C "$ROOT" show "${tag}:skills/embed.go" 2>/dev/null)" &&
+      ! printf '%s\n' "$tagged_embed" | grep -Eq '^//go:embed .*all:mono([[:space:]]|$)'; }; then
   skills_archive="$DIST_DIR/dws-skills.zip"
   unzip -Z -1 "$skills_archive" > "$tmp/skill-entries"
   awk '
