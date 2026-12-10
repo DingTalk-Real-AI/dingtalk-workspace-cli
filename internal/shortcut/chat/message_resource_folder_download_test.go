@@ -23,6 +23,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 func runFolderResourceLedger(t *testing.T, command string, fake *larkAlignmentCaller, message map[string]any) map[string]any {
@@ -48,7 +49,7 @@ func runFolderResourceLedger(t *testing.T, command string, fake *larkAlignmentCa
 
 func stubResourceDownloadWritesURL(t *testing.T) {
 	t.Helper()
-	resourceDownload = func(
+	testseam.Swap(t, &resourceDownload, func(
 		_ context.Context,
 		_ *http.Client,
 		resourceURL string,
@@ -60,7 +61,7 @@ func stubResourceDownloadWritesURL(t *testing.T) {
 			return 0, err
 		}
 		return int64(len(resourceURL)), nil
-	}
+	})
 }
 
 func TestCrossPlatformCoverageMessageFolderResourceDownloadsTree(t *testing.T) {
@@ -97,7 +98,7 @@ func TestCrossPlatformCoverageMessageFolderResourceDownloadsTree(t *testing.T) {
 		t.Fatalf("ledger = %#v", ledger)
 	}
 	for path, want := range map[string]string{
-		filepath.Join("downloads", "项目资料", "README.md"):       "https://download.dingtalk.com/readme",
+		filepath.Join("downloads", "项目资料", "README.md"):        "https://download.dingtalk.com/readme",
 		filepath.Join("downloads", "项目资料", "docs", "spec.txt"): "https://download.dingtalk.com/spec",
 	} {
 		got, err := os.ReadFile(path)
