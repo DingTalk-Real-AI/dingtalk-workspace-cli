@@ -247,6 +247,8 @@ overlayfs 家目录会以 `EINVAL` 拒绝该 flag。这些文件系统不得让�
 | npm `install.js` | multi | 任一检测到的目标失败则 postinstall 失败 |
 | `scripts/install-event.sh` / `install-devapp.*` | 产品 multi 子集 | 同样使用 canonical 与 Agent 兼容层 |
 
+事件专用安装器只替换 Event 和所需的 Shared、Misc Skill。现有 `dws/` 继续提供其余产品，完整执行 `dws skill setup` 或 `dws upgrade` 时再进行备份迁移。
+
 Homebrew 不直接向 Agent home 铺设 Skill；安装 CLI 后由 setup 执行相同流程。
 
 ## 12. 验收与回归门禁

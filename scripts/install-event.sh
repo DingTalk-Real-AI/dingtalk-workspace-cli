@@ -6,6 +6,8 @@
 # Downloads the official dws binary and installs:
 #   - multi skill: dingtalk-event (personal IM/OA/Todo event routing)
 #   - multi prerequisites: dingtalk-shared + clean dingtalk-misc
+# Existing dws/ entries still provide the other products until a full setup
+# or upgrade publishes their replacement.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace-cli/main/scripts/install-event.sh | sh
@@ -639,23 +641,6 @@ find_multi_skill_src() {
   return 1
 }
 
-# Retire the old dws/ entry only after the replacement Skills are published.
-retire_legacy_dws_skills() {
-  _rds_canonical="$HOME/.agents/skills"
-  backup_skill_dir "$_rds_canonical/dws" >/dev/null || return 1
-  _rds_failed=0
-  for _rds_agent in $(agent_skill_dirs); do
-    _rds_base="$(resolve_agent_skill_base "$_rds_agent")"
-    agent_skill_base_detected "$_rds_agent" "$_rds_base" || continue
-    same_physical_skill "$_rds_base" "$_rds_canonical" && continue
-    if ! backup_skill_dir "$_rds_base/dws" >/dev/null; then
-      printf '  ⚠️  Could not back up old dws Skill at %s\n' "$_rds_base/dws" >&2
-      _rds_failed=1
-    fi
-  done
-  return "$_rds_failed"
-}
-
 install_skills_from_bundle() {
   bundle="$1"
 
@@ -682,7 +667,6 @@ install_skills_from_bundle() {
     || err "${SHARED_SKILL_NAME} 分发到 Agent 目录失败，详见上方告警"
   misc_installed="$(install_skill_to_homes "$misc_src" "$MISC_SKILL_NAME")" \
     || err "${MISC_SKILL_NAME} 分发到 Agent 目录失败，详见上方告警"
-  retire_legacy_dws_skills || err "Could not retire the old dws Skill. Check the backup errors and retry."
 
   say "Skill ${EVENT_SKILL_NAME} -> ${event_installed} agent dir(s)"
   say "Skill ${SHARED_SKILL_NAME} -> ${shared_installed} agent dir(s)"

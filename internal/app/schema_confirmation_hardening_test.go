@@ -7,9 +7,11 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 )
 
@@ -64,14 +66,68 @@ func TestCrossPlatformCoverageSkillCalendarDeletePathsAreCanonical(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc := string(content)
+	lines := strings.Split(doc, "\n")
 	root := NewRootCommand()
 	for _, path := range []string{"calendar event delete", "calendar attendee delete", "calendar room delete"} {
-		if !strings.Contains(string(content), "dws "+path+" [flags]") {
+		if !strings.Contains(doc, "dws "+path+" [flags]") {
 			t.Errorf("Calendar reference is missing %s", path)
 		}
 		cmd := exactCommandForTest(root, path)
 		if cmd == nil || strings.TrimPrefix(cmd.CommandPath(), root.CommandPath()+" ") != path {
 			t.Errorf("Calendar reference must use a canonical CLI path: %s", path)
 		}
+		for _, line := range lines {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "dws "+path+" ") && strings.Contains(line, "--yes") {
+				t.Errorf("Calendar example bypasses confirmation: %s", line)
+			}
+		}
+	}
+}
+
+func TestCrossPlatformCoverageCalendarDeleteConfirmationAndPayload(t *testing.T) {
+	for _, tc := range []struct {
+		group    string
+		flags    []string
+		tool     string
+		wantArgs map[string]any
+	}{
+		{
+			group:    "event",
+			flags:    []string{"--id", "event-1"},
+			tool:     "delete_calendar_event",
+			wantArgs: map[string]any{"eventId": "event-1", "calendarId": "shared-1"},
+		},
+		{
+			group: "attendee",
+			flags: []string{"--event", "event-1", "--attendees", "user-1,user-2"},
+			tool:  "remove_calendar_participant",
+			wantArgs: map[string]any{
+				"eventId": "event-1", "calendarId": "shared-1", "attendeesToRemove": []string{"user-1", "user-2"},
+			},
+		},
+		{
+			group: "room",
+			flags: []string{"--event", "event-1", "--rooms", "room-1,room-2"},
+			tool:  "delete_meeting_room",
+			wantArgs: map[string]any{
+				"eventId": "event-1", "calendarId": "shared-1", "roomIds": []string{"room-1", "room-2"},
+			},
+		},
+	} {
+		t.Run(tc.group, func(t *testing.T) {
+			cliArgs := append([]string{"calendar", tc.group, "delete", "--calendar-id", "shared-1"}, tc.flags...)
+			caller := &paramAliasCaptureCaller{}
+			if _, err := executeParamAliasE2E(t, caller, cliArgs...); !apperrors.IsConfirmationRequired(err) || len(caller.calls) != 0 {
+				t.Fatalf("unconfirmed invocation error = %v, calls = %#v", err, caller.calls)
+			}
+			if _, err := executeParamAliasE2E(t, caller, append(cliArgs, "--yes")...); err != nil {
+				t.Fatalf("confirmed invocation failed: %v", err)
+			}
+			want := []paramAliasToolCall{{server: "calendar", tool: tc.tool, args: tc.wantArgs}}
+			if !reflect.DeepEqual(caller.calls, want) {
+				t.Fatalf("confirmed invocation calls = %#v, want %#v", caller.calls, want)
+			}
+		})
 	}
 }

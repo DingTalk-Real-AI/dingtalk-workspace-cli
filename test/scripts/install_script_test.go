@@ -4288,6 +4288,7 @@ func TestInstallEventScriptInstallsBinaryAndEventSkills(t *testing.T) {
 	}
 	seedAgentHome(t, fakeHome, "dws", "old canonical dws Skill\n")
 	mustWriteFile(t, filepath.Join(fakeHome, ".codex", "skills", "dws", "SKILL.md"), []byte("old Codex dws Skill\n"), 0o644)
+	mustWriteFile(t, filepath.Join(fakeHome, ".claude", "skills", "dws", "SKILL.md"), []byte("old Claude dws Skill\n"), 0o644)
 	// Simulate both upgrade shapes: an old standalone Event skill and the
 	// short-lived folded Event-in-misc layout. An unrelated sibling must stay.
 	mustWriteFile(t, filepath.Join(fakeHome, ".agents", "skills", "dingtalk-event", "SKILL.md"), []byte("old standalone event\n"), 0o644)
@@ -4343,21 +4344,18 @@ func TestInstallEventScriptInstallsBinaryAndEventSkills(t *testing.T) {
 		".agents/skills/dingtalk-event/SKILL.md":     "user_im_message_receive_o2o",
 		".agents/skills/dingtalk-shared/SKILL.md":    "shared prerequisite",
 		".agents/skills/dingtalk-misc/SKILL.md":      "clean misc oa routing",
+		".agents/skills/dws/SKILL.md":                "old canonical dws Skill\n",
+		".claude/skills/dingtalk-event/SKILL.md":     "user_im_message_receive_o2o",
+		".claude/skills/dws/SKILL.md":                "old Claude dws Skill\n",
+		".codex/skills/dws/SKILL.md":                 "old Codex dws Skill\n",
 		".dws/skills/multi/dingtalk-event/SKILL.md":  "user_im_message_receive_o2o",
 		".dws/skills/multi/dingtalk-shared/SKILL.md": "shared prerequisite",
 		".dws/skills/multi/dingtalk-misc/SKILL.md":   "clean misc oa routing",
 	}
-	for _, old := range []string{"old canonical dws Skill\n", "old Codex dws Skill\n"} {
-		if findSkillBackupContent(fakeHome, old) == "" {
-			t.Errorf("old dws Skill not backed up: %q", old)
-		}
-	}
 	for _, duplicate := range []string{
-		filepath.Join(fakeHome, ".agents", "skills", "dws"),
 		filepath.Join(fakeHome, ".dws", "skills", "mono"),
 		filepath.Join(fakeHome, ".codex", "skills", "dingtalk-event"),
 		filepath.Join(fakeHome, ".config", "opencode", "skills", "dingtalk-event"),
-		filepath.Join(fakeHome, ".codex", "skills", "dws"),
 	} {
 		if _, err := os.Lstat(duplicate); !os.IsNotExist(err) {
 			t.Fatalf("universal Agent duplicate remains at %s: %v", duplicate, err)
