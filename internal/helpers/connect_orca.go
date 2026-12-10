@@ -16,6 +16,7 @@ package helpers
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -157,7 +158,9 @@ type orcaForwarder struct {
 	timeout            time.Duration
 	workDir            string
 	bot                string
-	terminal           string
+	terminalOverride   string
+	mailboxTitle       string
+	mailboxHandles     *opencodeSessions
 	agent              string
 	model              string
 	privateDiagnostics bool
@@ -176,12 +179,26 @@ func newOrcaForwarder(bin string, env []string, timeout time.Duration, opts conn
 		}
 	}
 	bot := strings.TrimSpace(opts.OrcaBot)
-	var sessions *opencodeSessions
-	if opts.Memory {
-		path := orcaSessionStorePath(clientID)
-		if bot != "" && path != "" {
+	path := orcaSessionStorePath(clientID)
+	var sessions, mailboxHandles *opencodeSessions
+	var mailboxTitle string
+	terminalOverride := strings.TrimSpace(opts.OrcaTerminal)
+	if bot != "" {
+		if terminalOverride == "" {
+			// The title is stable across restarts and distinct across scopes, bots and workdirs.
+			digest := sha256.Sum256([]byte(path + "\x00" + bot + "\x00" + workDir))
+			mailboxTitle = fmt.Sprintf("dws-orca-bot-%x", digest[:8])
+			mailboxPath := ""
+			if path != "" {
+				mailboxPath = filepath.Join(filepath.Dir(path), "orca-bot-mailboxes.json")
+			}
+			mailboxHandles = newOpencodeSessions(mailboxPath)
+		}
+		if path != "" {
 			path = filepath.Join(filepath.Dir(path), "orca-bot-sessions.json")
 		}
+	}
+	if opts.Memory {
 		sessions = newOpencodeSessions(path)
 	}
 	return &orcaForwarder{
@@ -191,7 +208,9 @@ func newOrcaForwarder(bin string, env []string, timeout time.Duration, opts conn
 		workDir:            workDir,
 		agent:              strings.TrimSpace(opts.OrcaAgent),
 		bot:                bot,
-		terminal:           strings.TrimSpace(opts.OrcaTerminal),
+		terminalOverride:   terminalOverride,
+		mailboxTitle:       mailboxTitle,
+		mailboxHandles:     mailboxHandles,
 		model:              strings.TrimSpace(opts.Model),
 		privateDiagnostics: opts.PrivateDiagnostics,
 		sessions:           sessions,
@@ -203,7 +222,7 @@ func validateOrcaOptions(opts connectAgentOptions) error {
 		if strings.ContainsAny(bot, "\r\n\x00") {
 			return apperrors.NewValidation(orcaBotEnv + " 必须是 orca bot list 中的 Bot 名称")
 		}
-		if !orcaTerminalPattern.MatchString(strings.TrimSpace(opts.OrcaTerminal)) {
+		if terminal := strings.TrimSpace(opts.OrcaTerminal); terminal != "" && !orcaTerminalPattern.MatchString(terminal) {
 			return apperrors.NewValidation(orcaTerminalEnv + " 需要指定 Orca 中保持打开的普通 shell 终端句柄（term_…）")
 		}
 		return nil
@@ -572,11 +591,12 @@ func (f *orcaForwarder) read(ctx context.Context, orcaSessionID string) (string,
 	return strings.Join(parts, "\n\n"), nil
 }
 
-// preflight checks that the Orca CLI can reach a running Orca and that an
-// agent can be resolved, without launching anything.
+// preflight prepares the Bot mailbox or checks chat-mode connectivity and
+// agent resolution without launching an agent.
 func (f *orcaForwarder) preflight(ctx context.Context) error {
 	if f.bot != "" {
-		return f.checkBotTerminal(ctx)
+		_, err := f.botMailbox(ctx)
+		return err
 	}
 	res := f.call(ctx, []string{"status"})
 	if !res.parsed || !res.env.OK {

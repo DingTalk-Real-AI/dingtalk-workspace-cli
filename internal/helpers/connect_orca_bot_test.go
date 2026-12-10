@@ -31,7 +31,30 @@ if [ -n "$DWS_CLIENT_SECRET$DWS_ACCESS_TOKEN" ]; then
   exit 1
 fi
 case "$1 $2" in
-"terminal show") echo '{"ok":true,"result":{"terminal":{"handle":"term_test"}}}';;
+"worktree ps")
+  echo '{"ok":true,"result":{"worktrees":[
+    {"hostId":"ssh:remote","address":{"environment":"local","worktree":"id:remote"}},
+    {"hostId":"local","isArchived":true,"address":{"environment":"local","worktree":"id:archived"}},
+    {"hostId":"local","address":{"environment":"local","worktree":"folder:workspace"}}
+  ]}}';;
+"terminal list")
+  if [ -f "$d/handle" ]; then
+    printf '{"ok":true,"result":{"terminals":[{"handle":"%s","title":"%s","connected":true}]}}\n' "$(cat "$d/handle")" "$(cat "$d/title")"
+  else
+    echo '{"ok":true,"result":{"terminals":[]}}'
+  fi;;
+"terminal create")
+  test "$3" = --worktree && test "$5" = --title && test "$7" = --environment || exit 1
+  printf '%s' "$6" > "$d/title"
+  printf '%s' term_created > "$d/handle"
+  echo '{"ok":true,"result":{"terminal":{"handle":"term_created"}}}';;
+"terminal show")
+  if [ "$4" = term_test ] || { [ -f "$d/handle" ] && [ "$4" = "$(cat "$d/handle")" ]; }; then
+    printf '{"ok":true,"result":{"terminal":{"handle":"%s","connected":true,"agentIdentity":null}}}\n' "$4"
+  else
+    echo '{"ok":false,"error":{"code":"terminal_handle_stale","message":"private backend details"}}'
+    exit 1
+  fi;;
 "orchestration send")
   chat="$8"
   cat > "$d/prompt"
@@ -102,8 +125,8 @@ func TestOrcaBotConnectSelection(t *testing.T) {
 	if opts := restored.Options; opts.OrcaBot != "Example Bot" || opts.OrcaTerminal != "term_test" || opts.WorkDir != "" {
 		t.Fatalf("restored options: %+v", opts)
 	}
-	if _, err := newOrcaForwarder("orca", nil, 0, connectAgentOptions{OrcaBot: "bot"}, ""); err == nil {
-		t.Fatal("accepted bot mode without a terminal")
+	if _, err := newOrcaForwarder("orca", nil, 0, connectAgentOptions{OrcaBot: "bot", OrcaTerminal: "--invalid"}, ""); err == nil {
+		t.Fatal("accepted an invalid terminal override")
 	}
 	if _, err := digitalEmployeeOptions(cmd); err == nil {
 		t.Fatal("unset bot should restore chat mode's workdir requirement")
@@ -152,8 +175,117 @@ func TestOrcaBotReplyAndPersistedChat(t *testing.T) {
 	if strings.Count(log, "--chat new ") != 3 || strings.Count(log, "--chat chat-1 ") != 1 ||
 		!strings.Contains(log, "orchestration send --to bot:Example Bot --from term_test --chat new --type question --subject DingTalk --body-file - --full --environment local --json") ||
 		!strings.Contains(log, "orchestration inbox --terminal term_test --full --limit 100 --environment local --json") ||
-		o.count("agent ") != 0 {
+		o.count("agent ") != 0 || o.count("terminal create ") != 0 || o.count("terminal list ") != 0 {
 		t.Fatal(log)
+	}
+}
+
+func TestOrcaBotManagedMailbox(t *testing.T) {
+	for _, entry := range []string{"employee", "dev"} {
+		t.Run(entry, func(t *testing.T) {
+			o := fakeOrcaBot(t, "")
+			t.Setenv(orcaBotEnv, "Example Bot")
+			t.Setenv(orcaTerminalEnv, "")
+			t.Setenv("DWS_AGENT_CMD", "")
+			t.Setenv("DWS_AGENT_WORKDIR", "")
+			t.Setenv("DWS_CLIENT_SECRET", "secret")
+			t.Setenv("DWS_ACCESS_TOKEN", "token")
+
+			var opts connectAgentOptions
+			var err error
+			selector := "folder:workspace"
+			if entry == "employee" {
+				cmd := newDeapConnectCommand()
+				if err := cmd.Flags().Set("channel", "orca"); err != nil {
+					t.Fatal(err)
+				}
+				opts, err = digitalEmployeeOptions(cmd)
+				// Exercise the background adapter's serialized options.
+				if err == nil {
+					config, marshalErr := json.Marshal(digitalEmployeeAdapterConfig{Options: opts})
+					if marshalErr != nil {
+						t.Fatal(marshalErr)
+					}
+					var restored digitalEmployeeAdapterConfig
+					err = json.Unmarshal(config, &restored)
+					opts = restored.Options
+				}
+			} else {
+				cmd := newDevAppRobotConnectCommand(nil)
+				if err := cmd.Flags().Set("agent-workdir", o.dir); err != nil {
+					t.Fatal(err)
+				}
+				opts, err = connectAgentOptionsFromCommand(cmd)
+				selector = "path:" + o.dir
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts.Memory = false
+			newForwarder := func() forwarder {
+				t.Helper()
+				f, err := forwarderForChannel("orca", "test-mailbox", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return f
+			}
+			turn := func(f forwarder, handle string) {
+				t.Helper()
+				sends := o.count("orchestration send ")
+				got, err := f.forward(context.Background(), "conv", "question")
+				lines := strings.Split(strings.TrimSpace(o.log()), "\n")
+				if err != nil || got != "bot reply" || o.count("orchestration send ") != sends+1 ||
+					!strings.Contains(lines[len(lines)-2], "--from "+handle+" ") ||
+					!strings.Contains(lines[len(lines)-1], "--terminal "+handle+" ") {
+					t.Fatalf("reply=%q err=%v\n%s", got, err, o.log())
+				}
+			}
+			f := newForwarder()
+			if log := o.log(); log != "" {
+				t.Fatal(log)
+			}
+			if entry == "employee" {
+				if err := prepareEmployeeForwarder(context.Background(), f); err != nil {
+					t.Fatal(err)
+				}
+				if o.count("terminal create ") != 1 || o.count("orchestration send ") != 0 {
+					t.Fatal(o.log())
+				}
+			}
+			turn(f, "term_created")
+			turn(f, "term_created")
+			turn(newForwarder(), "term_created")
+			if o.count("terminal list ") != 1 || o.count("terminal create ") != 1 ||
+				!strings.Contains(o.log(), "terminal create --worktree "+selector+" --title dws-orca-bot-") {
+				t.Fatal(o.log())
+			}
+
+			// Orca restarted and reminted the same titled terminal's handle.
+			handleFile := filepath.Join(o.dir, "handle")
+			if err := os.WriteFile(handleFile, []byte("term_reminted"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			turn(newForwarder(), "term_reminted")
+			if o.count("terminal list ") != 2 || o.count("terminal create ") != 1 {
+				t.Fatal(o.log())
+			}
+			turn(newForwarder(), "term_reminted")
+			if o.count("terminal list ") != 2 {
+				t.Fatal(o.log())
+			}
+
+			// The terminal was closed. Recreate it once, then persist the new handle.
+			if err := os.Remove(handleFile); err != nil {
+				t.Fatal(err)
+			}
+			turn(newForwarder(), "term_created")
+			turn(newForwarder(), "term_created")
+			if o.count("terminal list ") != 3 || o.count("terminal create ") != 2 ||
+				o.count("terminal close ") != 0 || strings.Contains(o.log(), "unexpected credentials") {
+				t.Fatal(o.log())
+			}
+		})
 	}
 }
 

@@ -52,7 +52,7 @@ dws dingtalk-tag connect restart --agent-uuid <agentUuid> --format json
 
 Orca 使用 `--channel orca --agent-workdir <Orca 中已打开的目录>`，要求 Orca 桌面端运行且 Orca CLI 已注册（Linux 为 `orca-ide`）；用环境变量 `DWS_ORCA_AGENT` 指定 Orca Agent ID（取值见 `orca agent installed`），未设置时用 Orca 默认 Agent，该 Agent 需能以 Chat 方式运行。不接受 `--agent-cmd`。结果未确认时提示到 Orca 查看，不自动重发。
 
-若通过 Orca Bot 接入，设置 `DWS_ORCA_BOT=<orca bot list 中的名称>`，并将 Orca 专用普通 shell 内的 `ORCA_TERMINAL_HANDLE` 设为 DWS 启动环境的 `DWS_ORCA_TERMINAL`。然后使用 `dws dingtalk-tag connect --agent-uuid <agentUuid> --channel orca`，可省略 `--agent-workdir`。Bot 名称和终端句柄随员工配置保存。DWS 可以在 Orca 外运行，但 Orca 桌面端和该终端须保持运行。启用会话记忆时，每个钉钉会话沿用其 Bot chat，`/new` 和 `/clear` 清除映射。
+若通过 Orca Bot 接入，设置 `DWS_ORCA_BOT=<orca bot list 中的名称>`，运行 `dws dingtalk-tag connect --agent-uuid <agentUuid> --channel orca`。DWS 在运行中的本机 Orca 创建并复用 `dws-orca-bot-…` 普通 shell 作为收件终端，重启后核验句柄并按标题找回已恢复的终端。可用 `--agent-workdir` 指定收件终端所在工作区，省略时使用 Orca 中首个可寻址、未归档的本机工作区。也可设置 `DWS_ORCA_TERMINAL` 使用现有专用普通 shell 的 `ORCA_TERMINAL_HANDLE`。启用会话记忆时，每个钉钉会话沿用其 Bot chat，`/new` 和 `/clear` 清除映射。
 
 Pi 使用 `--channel pi`，按员工与会话隔离记忆；需要禁用工具时显式使用 `--agent-permission-mode ask`，或在未配置权限模式及其环境变量时使用 `--agent-approval-mode ask`。不存在 `--ask` 参数，`--yolo=false` 也不会关闭默认高权限模式。Pi 尚未适配公开进度接口，数字员工按既有回退路径发送最终文本；不提供 A2UI 工具进度。Pi 直接音频、视频输入会被明确拒绝。
 

@@ -42,26 +42,122 @@ func (f *orcaForwarder) sessionKey(convID string) string {
 	return f.bot + "\x00" + convID
 }
 
-func (f *orcaForwarder) checkBotTerminal(ctx context.Context) error {
-	res := f.call(ctx, []string{"terminal", "show", "--terminal", f.terminal, "--environment", "local"})
+type orcaBotTerminal struct {
+	Handle        string          `json:"handle"`
+	Title         string          `json:"title"`
+	PaneTitle     string          `json:"paneTitle"`
+	Connected     bool            `json:"connected"`
+	AgentIdentity json.RawMessage `json:"agentIdentity"`
+}
+
+func (f *orcaForwarder) showBotTerminal(ctx context.Context, handle string, managed bool) bool {
+	res := f.botTerminalCall(ctx, "terminal", "show", "--terminal", handle)
 	var out struct {
-		Terminal struct {
-			Handle        string          `json:"handle"`
-			AgentIdentity json.RawMessage `json:"agentIdentity"`
-		} `json:"terminal"`
+		Terminal orcaBotTerminal `json:"terminal"`
 	}
-	if res.runErr != nil || !res.env.OK || json.Unmarshal(res.env.Result, &out) != nil ||
-		out.Terminal.Handle != f.terminal ||
-		(len(out.Terminal.AgentIdentity) > 0 && string(out.Terminal.AgentIdentity) != "null") {
-		return &orcaTurnError{Code: orcaCodeBotRefused, Detail: "请在 Orca 中保持专用普通 shell 终端打开，并检查 " + orcaTerminalEnv}
+	return res.runErr == nil && res.env.OK && json.Unmarshal(res.env.Result, &out) == nil &&
+		out.Terminal.Handle == handle && (!managed || out.Terminal.Connected) &&
+		(len(out.Terminal.AgentIdentity) == 0 || string(out.Terminal.AgentIdentity) == "null")
+}
+
+func (f *orcaForwarder) botTerminalCall(ctx context.Context, args ...string) orcaCallResult {
+	callCtx, cancel := context.WithTimeout(ctx, orcaShortCallTimeout)
+	defer cancel()
+	return f.call(callCtx, append(args, "--environment", "local"))
+}
+
+func (f *orcaForwarder) botMailbox(ctx context.Context) (string, error) {
+	if f.terminalOverride != "" {
+		if f.showBotTerminal(ctx, f.terminalOverride, false) {
+			return f.terminalOverride, nil
+		}
+		return "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "请在 Orca 中保持专用普通 shell 终端打开，并检查 " + orcaTerminalEnv}
 	}
-	return nil
+
+	// Share one mailbox across conversation queues. Each turn pins its own
+	// handle for both send and inbox even if another turn later replaces it.
+	f.launchMu.Lock()
+	defer f.launchMu.Unlock()
+	if handle := f.mailboxHandles.id(f.mailboxTitle); orcaTerminalPattern.MatchString(handle) &&
+		f.showBotTerminal(ctx, handle, true) {
+		return handle, nil
+	}
+
+	unavailable := &orcaTurnError{Code: orcaCodeBotRefused, Detail: "无法准备 Orca Bot 收件终端，请检查本机 Orca 和工作区"}
+	list := f.botTerminalCall(ctx, "terminal", "list", "--limit", "1000")
+	var listed struct {
+		Terminals []orcaBotTerminal `json:"terminals"`
+		Truncated bool              `json:"truncated"`
+	}
+	if list.runErr != nil || !list.env.OK || json.Unmarshal(list.env.Result, &listed) != nil || listed.Terminals == nil {
+		return "", unavailable
+	}
+	for _, terminal := range listed.Terminals {
+		if (terminal.Title == f.mailboxTitle || terminal.PaneTitle == f.mailboxTitle) &&
+			terminal.Connected && orcaTerminalPattern.MatchString(terminal.Handle) {
+			if !f.showBotTerminal(ctx, terminal.Handle, true) {
+				return "", unavailable
+			}
+			f.mailboxHandles.set(f.mailboxTitle, terminal.Handle)
+			return terminal.Handle, nil
+		}
+	}
+	// An incomplete listing cannot establish that the mailbox is gone.
+	if listed.Truncated {
+		return "", unavailable
+	}
+
+	worktree := f.botMailboxWorktree(ctx)
+	if worktree == "" {
+		return "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "Orca 中没有可用的本机工作区，请打开工作区或设置 --agent-workdir"}
+	}
+	// Omitting --command starts Orca's default shell without an agent.
+	created := f.botTerminalCall(ctx, "terminal", "create", "--worktree", worktree, "--title", f.mailboxTitle)
+	var out struct {
+		Terminal orcaBotTerminal `json:"terminal"`
+	}
+	if created.runErr != nil || !created.env.OK || json.Unmarshal(created.env.Result, &out) != nil ||
+		!orcaTerminalPattern.MatchString(out.Terminal.Handle) {
+		return "", unavailable
+	}
+	// Persist the receipt even if the shell is still starting. The next turn
+	// can verify it without creating a second mailbox.
+	f.mailboxHandles.set(f.mailboxTitle, out.Terminal.Handle)
+	if !f.showBotTerminal(ctx, out.Terminal.Handle, true) {
+		return "", unavailable
+	}
+	return out.Terminal.Handle, nil
+}
+
+func (f *orcaForwarder) botMailboxWorktree(ctx context.Context) string {
+	if f.workDir != "" {
+		return "path:" + f.workDir
+	}
+	res := f.botTerminalCall(ctx, "worktree", "ps")
+	var out struct {
+		Worktrees []struct {
+			HostID     string `json:"hostId"`
+			IsArchived bool   `json:"isArchived"`
+			Address    struct {
+				Environment string `json:"environment"`
+				Worktree    string `json:"worktree"`
+			} `json:"address"`
+		} `json:"worktrees"`
+	}
+	if res.runErr != nil || !res.env.OK || json.Unmarshal(res.env.Result, &out) != nil {
+		return ""
+	}
+	for _, workspace := range out.Worktrees {
+		if workspace.HostID == "local" && !workspace.IsArchived &&
+			workspace.Address.Environment == "local" && workspace.Address.Worktree != "" {
+			return workspace.Address.Worktree
+		}
+	}
+	return ""
 }
 
 func (f *orcaForwarder) forwardBot(ctx context.Context, convID, text string) (string, error) {
-	checkCtx, cancel := context.WithTimeout(ctx, orcaShortCallTimeout)
-	err := f.checkBotTerminal(checkCtx)
-	cancel()
+	terminal, err := f.botMailbox(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -73,11 +169,11 @@ func (f *orcaForwarder) forwardBot(ctx context.Context, convID, text string) (st
 			chat = id
 		}
 	}
-	requestID, admittedChat, err := f.sendBot(ctx, chat, text)
+	requestID, admittedChat, err := f.sendBot(ctx, terminal, chat, text)
 	if chat != "new" && errors.Is(err, errOrcaSessionMissing) {
 		f.resetSession(convID)
 		chat = "new"
-		requestID, admittedChat, err = f.sendBot(ctx, chat, text)
+		requestID, admittedChat, err = f.sendBot(ctx, terminal, chat, text)
 	}
 	if errors.Is(err, errOrcaSessionMissing) {
 		return "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "Orca Bot chat 不接受消息"}
@@ -92,7 +188,7 @@ func (f *orcaForwarder) forwardBot(ctx context.Context, convID, text string) (st
 			f.rememberBotChat(key, chat)
 		}
 	}
-	reply, session, err := f.waitBot(ctx, requestID, chat)
+	reply, session, err := f.waitBot(ctx, terminal, requestID, chat)
 	if f.sessions != nil && session != "" && session != chat {
 		f.rememberBotChat(key, session)
 	}
@@ -107,13 +203,13 @@ func (f *orcaForwarder) rememberBotChat(key, chat string) {
 	f.sessions.set(key, chat)
 }
 
-func (f *orcaForwarder) sendBot(ctx context.Context, chat, text string) (string, string, error) {
+func (f *orcaForwarder) sendBot(ctx context.Context, terminal, chat, text string) (string, string, error) {
 	if ctx.Err() != nil {
 		return "", "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "Orca Bot 发送前等待超时"}
 	}
 	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orcaShortCallTimeout)
 	defer cancel()
-	args := []string{"orchestration", "send", "--to", "bot:" + f.bot, "--from", f.terminal,
+	args := []string{"orchestration", "send", "--to", "bot:" + f.bot, "--from", terminal,
 		"--chat", chat, "--type", "question", "--subject", "DingTalk", "--body-file", "-", "--full", "--environment", "local"}
 	res := f.callWithInput(callCtx, args, strings.NewReader(text))
 	if res.exitCode > 0 && res.parsed && !res.env.OK {
@@ -154,10 +250,10 @@ func (f *orcaForwarder) sendBot(ctx context.Context, chat, text string) (string,
 	return receipt.Message.ID, session, nil
 }
 
-func (f *orcaForwarder) waitBot(ctx context.Context, requestID, chat string) (string, string, error) {
+func (f *orcaForwarder) waitBot(ctx context.Context, terminal, requestID, chat string) (string, string, error) {
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
-	args := []string{"orchestration", "inbox", "--terminal", f.terminal, "--full",
+	args := []string{"orchestration", "inbox", "--terminal", terminal, "--full",
 		"--limit", strconv.Itoa(orcaBotInboxLimit), "--environment", "local"}
 	for ctx.Err() == nil {
 		callCtx, cancel := context.WithTimeout(ctx, orcaShortCallTimeout)
