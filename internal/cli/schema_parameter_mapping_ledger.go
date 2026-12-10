@@ -23,6 +23,12 @@ package cli
 // that must not deliver a direct interface property (provenance
 // reviewed_mapping_exclusion). Edit only with an exact reviewed reason.
 var reviewedSchemaParameterMappingExclusions = map[string]string{
+	"ec.ask --context-set":                                               "Checks the query service discovery list; newly created IDs absent there are verified through the owner-scoped source service. Each explicit ID is sent as a top-level contextSetId in its own query MCP call.",
+	"ec.set_create --source":                                             "Document links are checked with doc/get_document_info and converted to the MCP sources array; the CLI generates idempotencyKey.",
+	"ec.source_validate --source":                                        "Document links are checked with doc/get_document_info and converted to the MCP sources array.",
+	"ec.source_add --source":                                             "Document links are checked with doc/get_document_info; the CLI validates each source, reads generation, then constructs MCP sources and idempotencyKey.",
+	"ec.source_status --wait":                                            "Local bounded polling request; never sent to context_sources_status.",
+	"ec.source_status --wait-timeout":                                    "Local polling deadline in seconds; never sent to context_sources_status or global HTTP timeout.",
 	"dingtalk-tag.create_mcp --config-file":                              "Local JSON file expands into create_mcp root fields name, configString and optional MCP settings; neither configFile nor config is a direct RPC property.",
 	"aitable.table_create --wait":                                        "Local read-back capability; never sent to create_table.",
 	"aitable.table_create --wait-timeout":                                "Local bounded read-back deadline in seconds; never sent to create_table.",
@@ -309,7 +315,7 @@ var reviewedSchemaParameterMappingExclusions = map[string]string{
 	"chat.send_personal_message --media-id":                              "serialized into the aggregate content payload",
 	"chat.send_personal_message --content":                               "serialized into the aggregate content payload",
 	"chat.send_personal_message --title":                                 "serialized into the aggregate content payload",
-	"chat.send_personal_message --user":                                  "resolves a userId to receiverOpenDingTalkId when possible and otherwise uses the unpinned receiverUserId compatibility property",
+	"chat.send_personal_message --user":                                  "conditional compatibility input: userId is passed as receiverUserId, while current-D openDingTalkId inputs are passed as receiverOpenDingTalkId; there is no single RPC property for this flag",
 	"chat.set_group_member_mute_list --user":                             "conditional wrapper/alias of --users: userIds are remotely resolved to openDingTalkIds outside dry-run and otherwise may be sent as uids; openDingTalkId inputs are sent as openDingTalkIds, so one exact property would misdescribe execution",
 	"chat.transfer_group_owner --user":                                   "conditional compatibility input: a userId is sent as newOwnerUid, while an openDingTalkId is sent as newOwnerOpenDingTalkId; the runtime ID-shape branch has no single RPC property",
 	"chat.update_conv_member_roles --user":                               "conditional wrapper/alias of --users: splitChatIDValues sends userIds as uids and openDingTalkIds as openDingTalkIds; there is no single RPC property for this flag",

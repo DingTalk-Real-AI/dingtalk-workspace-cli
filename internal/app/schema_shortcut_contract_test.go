@@ -16,6 +16,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -872,7 +873,11 @@ func TestCrossPlatformCoverageSchemaDeliveryDocCommentExportImportContractsAreCa
 
 func executeShortcutSchemaQuery(t testing.TB, args ...string) map[string]any {
 	t.Helper()
-	root := NewRootCommand()
+	return executeSchemaQueryWithRoot(t, NewRootCommand(), args...)
+}
+
+func executeSchemaQueryWithRoot(t testing.TB, root *cobra.Command, args ...string) map[string]any {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)

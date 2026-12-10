@@ -404,6 +404,13 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	if mode == skillSetupModeMono {
+		unlock, err := beginInstalledGraySkillIdentityChange(cmd.Context())
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	var installed, skipped int
 	if mode == skillSetupModeMulti && len(migrateEventMiscTargets) > 0 {
 		installed, skipped, err = installMultiSkillsWithEventMigration(
@@ -458,9 +465,26 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 				ManagedSkills:  managedSkills,
 				UpdatedAt:      skillSetupNow().UTC().Format(time.RFC3339),
 			}
+			if previous, ok, _ := skillSetupReadState(home); ok {
+				state.MultiTargets = previous.MultiTargets
+			}
+			if !filtered && plan.Source != "" && containsSkillName(updatedSkillNames, multiSharedSkill) {
+				canonical := filepath.Join(home, ".agents", "skills")
+				var targets []skillstate.MultiTarget
+				for _, target := range plan.Targets {
+					if target.CleanupOnly {
+						continue
+					}
+					if installed, ok := skillstate.ObserveMultiTarget(target.Destination, canonical, multiSharedSkill); ok {
+						targets = append(targets, installed)
+					}
+				}
+				state.MultiTargets = skillstate.MergeMultiTargets(state.MultiTargets, targets)
+			}
 			if stateErr := skillSetupWriteState(home, state); stateErr != nil {
 				return fmt.Errorf("skill 已安装，但保存官方 Skill 信息快照失败: %w", stateErr)
 			}
+			refreshInstalledGraySkills(cmd)
 		} else if stateErr := skillSetupRemoveState(home); stateErr != nil {
 			return fmt.Errorf("mono Skill 已安装，但清理 multi 更新状态失败: %w", stateErr)
 		}

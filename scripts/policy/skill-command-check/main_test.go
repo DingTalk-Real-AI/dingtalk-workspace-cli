@@ -405,6 +405,7 @@ func testCrossPlatformCoverageSchemaProjectionIssue(t *testing.T) {
 		{command: `dws schema`, wantErr: false},
 		{command: `dws schema --all --format json`, wantErr: false},
 		{command: `dws schema calendar`, wantErr: true},
+		{command: `dws schema calendar --summary`, wantErr: false},
 		{command: `dws schema "calendar event create" -f json`, wantErr: true},
 		{command: `dws schema "calendar event create" --compact -f json`, wantErr: false},
 		{command: `dws schema --cli-path "chat +messages-send" --compact --format json`, wantErr: false},

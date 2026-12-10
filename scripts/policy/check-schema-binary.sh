@@ -22,8 +22,31 @@ fi
 
 go run ./internal/generator/cmd_schema_registry_smoke >"$tmp/smoke-vector.json"
 
-"$BIN" schema list --format json >"$tmp/list.json"
-"$BIN" schema --all --format json >"$tmp/all.json"
+config_dir="$tmp/anonymous"
+schema_binary() {
+	HOME="$tmp" DWS_DISABLE_KEYCHAIN=1 DWS_CONFIG_DIR="$config_dir" DWS_KEYCHAIN_DIR="$config_dir/keychain" \
+		DO_NOT_TRACK=1 DWS_AUDIT=0 "$BIN" schema "$@"
+}
+
+schema_binary list --format json >"$tmp/anonymous-list.json"
+schema_binary --all --format json >"$tmp/anonymous-all.json"
+if ! jq -e 'all(.products[]; .id != "ec")' "$tmp/anonymous-list.json" >/dev/null; then
+	printf '%s\n' 'built dws lists EC in discovery without an EC gray grant' >&2
+	exit 1
+fi
+
+# Catalog and the registry are account-independent. Compare the real binary's
+# enrolled view to the entire catalog using the normal local discovery cache.
+config_dir="$tmp/ec-fixture"
+mkdir "$config_dir"
+DWS_EC_GRAY_TEST_CONFIG_DIR="$config_dir" go test -count=1 ./internal/app -run '^TestContextWriteGrayPolicyFixture$'
+schema_binary list --format json >"$tmp/list.json"
+schema_binary --all --format json >"$tmp/all.json"
+if ! jq -es '.[0] == .[1] and any(.[0].products[]; .id == "ec")' \
+	"$tmp/anonymous-all.json" "$tmp/all.json" >/dev/null; then
+	printf '%s\n' 'built dws --all is incomplete or depends on the EC gray grant' >&2
+	exit 1
+fi
 
 if ! jq -e '
   .version == 1 and
@@ -122,8 +145,8 @@ while IFS= read -r command; do
 	canonical="$(printf '%s\n' "$command" | jq -r '.canonical_path')"
 	primary="$(printf '%s\n' "$command" | jq -r '.primary_cli_path')"
 
-	"$BIN" schema "$canonical" --format json >"$tmp/canonical.json"
-	"$BIN" schema --cli-path "$primary" --format json >"$tmp/primary.json"
+	schema_binary "$canonical" --format json >"$tmp/canonical.json"
+	schema_binary --cli-path "$primary" --format json >"$tmp/primary.json"
 	jq -S --arg canonical "$canonical" '
       [.products[].tools[] | select(.canonical_path == $canonical)] |
       if length == 1 then .[0] else null end
@@ -143,8 +166,8 @@ alias_command="$(jq -c 'first(.commands[] | select((.alias_cli_paths | length) >
 if [ -n "$alias_command" ]; then
 	canonical="$(printf '%s\n' "$alias_command" | jq -r '.canonical_path')"
 	alias_path="$(printf '%s\n' "$alias_command" | jq -r '.alias_cli_paths[0]')"
-	"$BIN" schema "$canonical" --format json >"$tmp/canonical.json"
-	"$BIN" schema --cli-path "$alias_path" --format json >"$tmp/alias.json"
+	schema_binary "$canonical" --format json >"$tmp/canonical.json"
+	schema_binary --cli-path "$alias_path" --format json >"$tmp/alias.json"
 	jq -S 'del(.cli_path, .is_alias)' "$tmp/canonical.json" >"$tmp/canonical-content.json"
 	jq -S 'del(.cli_path, .is_alias)' "$tmp/alias.json" >"$tmp/alias-content.json"
 	if ! cmp -s "$tmp/canonical-content.json" "$tmp/alias-content.json"; then

@@ -140,6 +140,7 @@ func TestCrossPlatformCoverageAuthStatusTokenTextOutput(t *testing.T) {
 
 func TestCrossPlatformCoverageAuthStatusExplicitTokenRealRoot(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Cleanup(CloseFileLogger)
 	testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
 		t.Fatal("resolved stored token")
 		return AccessTokenSnapshot{}, nil

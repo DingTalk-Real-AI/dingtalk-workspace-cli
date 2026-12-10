@@ -6,3 +6,6 @@ third_party/cobra/README.md whitespace=-blank-at-eol
 
 # 内嵌解释资源由 validator 固定原始字节摘要，Windows 检出也保持 LF。
 internal/card/a2ui/*.json text eol=lf
+
+# EC 场景按内嵌 Markdown 的原始字节发布 SHA-256。
+internal/app/context_scenarios/*.md text eol=lf

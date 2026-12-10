@@ -268,6 +268,13 @@
       ]
     },
     {
+      "id": "event.listen.yida",
+      "preferred_tool": "event.listen_yida",
+      "references": [
+        "skills/multi/dingtalk-event/references/event-yida.md"
+      ]
+    },
+    {
       "id": "event.listen.drive",
       "preferred_tool": "event.consume",
       "forbidden_default_tools": [
@@ -276,6 +283,17 @@
       "references": [
         "skills/multi/dingtalk-event/SKILL.md",
         "skills/multi/dingtalk-event/references/event-drive.md"
+      ]
+    },
+    {
+      "id": "event.listen.meeting.invited",
+      "preferred_tool": "event.listen_meeting_invited",
+      "forbidden_default_tools": [
+        "event.listen_im"
+      ],
+      "references": [
+        "skills/multi/dingtalk-event/SKILL.md",
+        "skills/multi/dingtalk-event/references/event-meeting.md"
       ]
     }
   ]

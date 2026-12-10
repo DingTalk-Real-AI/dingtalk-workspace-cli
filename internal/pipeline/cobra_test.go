@@ -453,3 +453,12 @@ type rejectingPresentationString struct {
 func (v *rejectingPresentationString) Set(string) error { return errors.New("rejected") }
 func (v *rejectingPresentationString) String() string   { return v.value }
 func (*rejectingPresentationString) Type() string       { return "string" }
+
+func TestCrossPlatformCoverageCompletionBypassesPreParse(t *testing.T) {
+	for _, request := range []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd} {
+		ctx, err := RunPreParseArgs(&cobra.Command{Use: "dws"}, NewEngine(), []string{request, "typo", "--unfinished"})
+		if err != nil || ctx != nil {
+			t.Fatalf("partial completion parsed: %v, %v", ctx, err)
+		}
+	}
+}

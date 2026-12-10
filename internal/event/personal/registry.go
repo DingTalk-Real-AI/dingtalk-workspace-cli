@@ -63,6 +63,16 @@ const (
 	EventOAApprovalInstanceCC         = "user_oa_approval_instance_cc"
 	EventOAApprovalInstanceTerminated = "user_oa_approval_instance_terminated"
 	EventOAApprovalInstanceFinished   = "user_oa_approval_instance_finished"
+	EventYidaApprovalTaskCreated      = "user_yida_approval_task_created"
+	EventYidaApprovalTaskFinished     = "user_yida_approval_task_finished"
+	EventYidaApprovalTaskRedirected   = "user_yida_approval_task_redirected"
+	EventYidaApprovalInstanceStarted  = "user_yida_approval_instance_started"
+	EventYidaApprovalInstanceCC       = "user_yida_approval_instance_cc"
+	EventYidaApprovalInstanceFinished = "user_yida_approval_instance_finished"
+	EventYidaFormRecordCreated        = "user_yida_form_record_created"
+	EventYidaFormRecordEdited         = "user_yida_form_record_edited"
+	EventYidaFormRecordDeleted        = "user_yida_form_record_deleted"
+	EventYidaFormRecordCommented      = "user_yida_form_record_commented"
 	EventVoIPCallReceiveInvite        = "user_voip_call_receive_invite"
 	EventTodoTaskCreated              = "user_todo_task_create"
 	EventTodoTaskUpdated              = "user_todo_task_update"
@@ -72,6 +82,10 @@ const (
 	EventFriendAdded                  = "user_contact_friend_added"
 	EventContactEmpModify             = "user_contact_emp_modify"
 	EventCalendarEventChanged         = "user_calendar_event_changed"
+	EventMeetingStarted               = "user_meeting_started"
+	EventMeetingMemberJoined          = "user_meeting_member_joined"
+	EventMeetingEnded                 = "user_meeting_ended"
+	EventMeetingInvited               = "user_meeting_invited"
 	EventDriveNodeCreate              = "user_drive_node_create"
 	EventDriveNodeEdit                = "user_drive_node_edit"
 	EventDriveNodeRecycle             = "user_drive_node_recycle"
@@ -403,6 +417,16 @@ var definitions = []Definition{
 		Auth:           map[string]any{"identity": "user"},
 		Public:         true,
 	},
+	yidaEventDefinition(EventYidaApprovalTaskCreated, "宜搭审批任务创建", "审批任务创建，发送给当前处理人"),
+	yidaEventDefinition(EventYidaApprovalTaskFinished, "宜搭审批任务完成", "审批任务完成，发送给已完成任务的原处理人"),
+	yidaEventDefinition(EventYidaApprovalTaskRedirected, "宜搭审批任务转交", "审批任务转交，发送给原任务处理人"),
+	yidaEventDefinition(EventYidaApprovalInstanceStarted, "宜搭审批单发起", "审批单发起，发送给发起人"),
+	yidaEventDefinition(EventYidaApprovalInstanceCC, "宜搭审批单抄送", "审批单抄送，发送给实际抄送人"),
+	yidaEventDefinition(EventYidaApprovalInstanceFinished, "宜搭审批单完成", "审批单完成，发送给发起人"),
+	yidaEventDefinition(EventYidaFormRecordCreated, "宜搭表单记录创建", "表单记录创建，发送给有查看权限的操作者"),
+	yidaEventDefinition(EventYidaFormRecordEdited, "宜搭表单记录编辑", "表单记录编辑，发送给有查看权限的操作者"),
+	yidaEventDefinition(EventYidaFormRecordDeleted, "宜搭表单记录删除", "表单记录删除，发送给有权限访问该记录的操作者"),
+	yidaEventDefinition(EventYidaFormRecordCommented, "宜搭表单记录评论", "表单记录收到评论，发送给有查看权限的评论人"),
 	{
 		EventKey:       EventVoIPCallReceiveInvite,
 		DisplayName:    "语音通话接收邀请",
@@ -516,6 +540,46 @@ var definitions = []Definition{
 		DisplayName: "日程变化",
 		Description: "当前用户的主日历日程变化：创建及新增参与 eventCreated、修改 eventUpdated、取消 eventCancelled；需平台完成事件登记与日历路由配置，CLI 目录可见不代表当前环境已开通",
 		Category:    "calendar",
+		RuleType:    "all",
+		Status:      StatusEnabled,
+		Auth:        map[string]any{"identity": "user"},
+		Public:      true,
+	},
+	{
+		EventKey:    EventMeetingStarted,
+		DisplayName: "会议开始",
+		Description: "当前用户所在的会议开始",
+		Category:    "meeting",
+		RuleType:    "all",
+		Status:      StatusEnabled,
+		Auth:        map[string]any{"identity": "user"},
+		Public:      true,
+	},
+	{
+		EventKey:    EventMeetingMemberJoined,
+		DisplayName: "参会人入会",
+		Description: "当前用户所在的会议有成员加入（含本人），重新入会也会通知；仅限会议所属组织成员",
+		Category:    "meeting",
+		RuleType:    "all",
+		Status:      StatusEnabled,
+		Auth:        map[string]any{"identity": "user"},
+		Public:      true,
+	},
+	{
+		EventKey:    EventMeetingEnded,
+		DisplayName: "会议结束",
+		Description: "当前用户所在的会议结束",
+		Category:    "meeting",
+		RuleType:    "all",
+		Status:      StatusEnabled,
+		Auth:        map[string]any{"identity": "user"},
+		Public:      true,
+	},
+	{
+		EventKey:    EventMeetingInvited,
+		DisplayName: "会议邀请",
+		Description: "当前用户被邀请加入会议；含外部组织成员与 AI 数字员工，不含仅日程邀请，也不含语音通话邀请",
+		Category:    "meeting",
 		RuleType:    "all",
 		Status:      StatusEnabled,
 		Auth:        map[string]any{"identity": "user"},
@@ -761,6 +825,31 @@ func Lookup(eventKey string) (Definition, bool) {
 func IsPublic(eventKey string) bool {
 	def, ok := Lookup(eventKey)
 	return ok && def.Public
+}
+
+func isYidaEvent(eventKey string) bool {
+	if !strings.HasPrefix(eventKey, "user_yida_") {
+		return false
+	}
+	for _, def := range definitions {
+		if def.EventKey == eventKey {
+			return def.Category == "yida"
+		}
+	}
+	return false
+}
+
+func yidaEventDefinition(eventKey, displayName, description string) Definition {
+	return Definition{
+		EventKey:    eventKey,
+		DisplayName: displayName,
+		Description: description,
+		Category:    "yida",
+		RuleType:    "all",
+		Status:      StatusEnabled,
+		Auth:        map[string]any{"identity": "user"},
+		Public:      true,
+	}
 }
 
 func PublicAvailabilityError(eventKey string) error {

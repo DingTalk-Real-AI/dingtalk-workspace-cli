@@ -1,0 +1,415 @@
+// Copyright 2026 Alibaba Group
+// Licensed under the Apache License, Version 2.0 (the "License");
+
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"strings"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/jsonutil"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
+	"github.com/spf13/cobra"
+)
+
+const (
+	contextSourceMCPID = "10780"
+	contextScopeHeader = "x-dingtalk-context-set-ids"
+
+	contextServiceFailureReportGuidance = "遇到服务错误时，Agent 应在当前任务目录生成 Markdown 执行报告并给出路径。记录 CLI 版本、环境、带时区的调用时间、脱敏命令、实际调用链路与失败阶段、错误码、脱敏后的原始错误信息和每次请求返回的 Trace ID。优先保留 --format json 回执中的 error.trace_id、error.upstream_code、error.stage 和 error.details.mcp_tool。链路按 dws ec → 已观察到的 MCP 工具 → 有证据的下游接口记录，未知环节标为未确认。Trace ID 缺失时写明未返回，并列出可取得的请求、空间或任务 ID。注明写请求是否发出、是否受理及回读结果；结果未确认时先只读核对原任务。报告去掉令牌、凭据、签名链接和无关正文。"
+
+	contextProductGrayDeniedCode    = "ENTERPRISE_NOT_ENABLED"
+	contextProductGrayDeniedMessage = "你不在企业上下文产品功能内测名单内，无法使用相关能力。"
+)
+
+type contextSession struct {
+	invoke func(context.Context, string, map[string]any) (transport.ToolCallResult, error)
+}
+
+type contextRuntime struct {
+	caller    edition.ToolCaller
+	runner    executor.Runner
+	flags     *GlobalFlags
+	sessionFn func(context.Context, string, []string) (contextSession, error)
+	transfer  func(context.Context, contextUploadInput, map[string]any) error
+	keyFn     func() (string, error)
+}
+
+func (r *contextRuntime) session(ctx context.Context, mcpID string, scope []string) (contextSession, error) {
+	if r.sessionFn != nil {
+		return r.sessionFn(ctx, mcpID, scope)
+	}
+	base, token, headers, err := resolveMCPPublishedClientConfig(ctx, r.runner, r.flags)
+	if err != nil {
+		return contextSession{}, err
+	}
+	endpoint, err := contextSourceMCPEndpoint(ctx, base, token, headers)
+	if err != nil {
+		return contextSession{}, err
+	}
+	if len(scope) > 0 {
+		headers[contextScopeHeader] = strings.Join(scope, ",")
+	}
+	client := publishedmcp.New(base, token, headers)
+	return contextPublishedSession(client, endpoint), nil
+}
+
+// Resolve 10780 through mcp-meta with the current OAuth identity. Both the
+// meta call and the returned service route follow the configured MCP base URL.
+func contextSourceMCPEndpoint(ctx context.Context, base *transport.Client, token string, headers map[string]string) (string, error) {
+	metaEndpoint, ok := directRuntimeEndpoint(mcpMetaServerID, mcpMetaURLTool)
+	if !ok {
+		return "", apperrors.NewDiscovery("Context 元服务地址不可用", apperrors.WithReason("context_source_meta_endpoint_missing"))
+	}
+	metaEndpoint, err := contextSourceEndpointForActiveEnvironment(metaEndpoint)
+	if err != nil {
+		return "", err
+	}
+	client := base.WithAuth(token, headers).WithRedirectsDisabled()
+	if err := client.ValidateTrustedEndpoint(metaEndpoint); err != nil {
+		return "", err
+	}
+	result, err := client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, map[string]any{"mcpId": contextSourceMCPID})
+	if err != nil {
+		return "", fmt.Errorf("获取 Context MCP 服务地址: %w", err)
+	}
+	payload, err := contextBusinessResult(result)
+	if err != nil {
+		return "", fmt.Errorf("获取 Context MCP 服务地址: %w", err)
+	}
+	endpoint := stringMapValue(payload, "mcpURL")
+	if endpoint == "" {
+		return "", apperrors.NewAPI("Context 元服务响应缺少 mcpURL", apperrors.WithReason("context_source_meta_url_missing"))
+	}
+	return contextSourceEndpointForActiveEnvironment(endpoint)
+}
+
+// Keep the identity-specific path and key from mcp-meta, but select the
+// gateway host from the active MCP environment. Only DingTalk gateway URLs
+// may be supplied by mcp-meta or selected from the local configuration.
+func contextSourceEndpointForActiveEnvironment(endpoint string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || !isDingTalkMCPGatewayHost(parsed.Hostname()) {
+		return "", apperrors.NewAPI("Context 来源服务地址无效", apperrors.WithReason("context_source_endpoint_invalid"))
+	}
+	selected := activeDingTalkGatewayEndpoint(parsed.String())
+	selectedURL, err := url.Parse(selected)
+	if err != nil || selectedURL.Scheme != "https" || selectedURL.User != nil || !isDingTalkMCPGatewayHost(selectedURL.Hostname()) {
+		return "", apperrors.NewAPI("Context 当前 MCP 环境不是可信的钉钉网关", apperrors.WithReason("context_source_endpoint_invalid"))
+	}
+	return selected, nil
+}
+
+// Context's published tools currently have no outputSchema. Keep the original
+// business object, reject malformed or empty responses, and never infer success
+// from a transport-level tools/call success alone.
+func contextBusinessPayload(result transport.ToolCallResult) (map[string]any, error) {
+	if result.IsError {
+		if len(result.StructuredContent) > 0 {
+			if err := contextClassifyBusinessObject(result.StructuredContent); err != nil {
+				return nil, err
+			}
+		}
+		if len(result.Content) > 0 {
+			if err := contextClassifyBusinessObject(result.Content); err != nil {
+				return nil, err
+			}
+		}
+		for _, block := range result.Blocks {
+			if block.Type == "text" {
+				if err := contextClassifyBusinessText(block.Text); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return nil, apperrors.NewAPI("Context MCP 返回错误: "+extractMCPErrorMessage(result),
+			apperrors.WithReason("context_tool_error"),
+			apperrors.WithTraceID(contextBusinessTraceID(result.StructuredContent, result.Content)))
+	}
+	var payload map[string]any
+	if len(result.StructuredContent) > 0 {
+		payload = result.StructuredContent
+	} else {
+		for _, block := range result.Blocks {
+			if block.Type != "text" || strings.TrimSpace(block.Text) == "" {
+				continue
+			}
+			if err := contextClassifyBusinessText(block.Text); err != nil {
+				return nil, err
+			}
+			if err := jsonutil.RejectDuplicateObjectKeys([]byte(block.Text)); err != nil {
+				return nil, apperrors.NewAPI("Context MCP 返回了重复字段", apperrors.WithReason("context_invalid_response"))
+			}
+			decoder := json.NewDecoder(strings.NewReader(block.Text))
+			decoder.UseNumber()
+			if err := decoder.Decode(&payload); err != nil {
+				return nil, apperrors.NewAPI("Context MCP 返回了无效 JSON", apperrors.WithReason("context_invalid_response"))
+			}
+			break
+		}
+		if len(payload) == 0 {
+			payload = result.Content
+		}
+	}
+	if len(payload) == 0 {
+		return nil, apperrors.NewAPI("Context MCP 返回空业务对象，无法确认结果", apperrors.WithReason("context_empty_response"))
+	}
+	// Text blocks are classified above before decoding. The same business
+	// error checks must apply when MCP returns structuredContent or an object
+	// content value, otherwise ask can report an error object as a success.
+	if encoded, err := json.Marshal(payload); err != nil {
+		return nil, apperrors.NewAPI("Context MCP 返回了无法编码的业务对象", apperrors.WithReason("context_invalid_response"))
+	} else if err := contextClassifyBusinessText(string(encoded)); err != nil {
+		return nil, err
+	}
+	return payload, nil
+}
+
+func contextBusinessResult(result transport.ToolCallResult) (map[string]any, error) {
+	payload, err := contextBusinessPayload(result)
+	if err != nil {
+		return nil, err
+	}
+	return contextUnwrapBusinessPayload(payload)
+}
+
+func contextUnwrapBusinessPayload(payload map[string]any) (map[string]any, error) {
+	if raw, exists := payload["result"]; exists {
+		inner, ok := raw.(map[string]any)
+		if !ok || len(inner) == 0 {
+			return nil, apperrors.NewAPI("Context MCP 未返回可确认的业务结果", apperrors.WithReason("context_empty_response"))
+		}
+		return inner, nil
+	}
+	if _, exists := payload["success"]; exists {
+		return nil, apperrors.NewAPI("Context MCP 返回成功标记但缺少业务结果", apperrors.WithReason("context_output_contract_missing"))
+	}
+	return payload, nil
+}
+
+func contextClassifyBusinessObject(payload map[string]any) error {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return apperrors.NewAPI("Context MCP 返回了无法编码的业务对象", apperrors.WithReason("context_invalid_response"))
+	}
+	return contextClassifyBusinessText(string(encoded))
+}
+
+func contextClassifyBusinessText(value string) error {
+	err := apperrors.ClassifyMCPResponseText(value)
+	if err == nil {
+		return nil
+	}
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) || typed.Reason != "business_error" {
+		return err
+	}
+	var payload map[string]any
+	// ClassifyMCPResponseText returns business_error only after decoding
+	// the same bytes into a map[string]any.
+	_ = json.Unmarshal([]byte(value), &payload)
+	if success, ok := payload["success"].(bool); !ok || success {
+		return err
+	}
+	code := stringMapValue(payload, "errorCode")
+	message := "Context MCP 业务调用失败: " + contextErrorMessage(payload)
+	if code == contextProductGrayDeniedCode {
+		message = contextProductGrayDeniedMessage
+	}
+	diagnostics := transport.ExtractServerDiagnosticsFromMap(payload)
+	return apperrors.NewAPI(message,
+		apperrors.WithReason("context_business_error"),
+		apperrors.WithServerDiag(apperrors.ServerDiagnostics{
+			TraceID: contextBusinessTraceID(payload), ServerErrorCode: code,
+			ErrorStage: diagnostics.ErrorStage, ServerRetryable: diagnostics.ServerRetryable,
+		}))
+}
+
+// EC business results report a trace separately from request and operation IDs.
+func contextBusinessTraceID(payloads ...map[string]any) string {
+	for _, payload := range payloads {
+		for _, key := range []string{"traceId", "trace_id"} {
+			if traceID := stringMapValue(payload, key); traceID != "" {
+				return traceID
+			}
+		}
+	}
+	return ""
+}
+
+func isContextProductGrayDenied(err error) bool {
+	var typed *apperrors.Error
+	return errors.As(err, &typed) && typed.ServerDiag.ServerErrorCode == contextProductGrayDeniedCode
+}
+
+func contextErrorMessage(payload map[string]any) string {
+	for _, key := range []string{"errorMsg", "message", "errorCode"} {
+		if value, ok := payload[key].(string); ok && strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return "未提供错误详情"
+}
+
+func (s contextSession) call(ctx context.Context, tool string, args map[string]any) (map[string]any, error) {
+	if s.invoke == nil {
+		return nil, fmt.Errorf("Context MCP session is not configured")
+	}
+	result, err := s.invoke(ctx, tool, contextTenantArgs(ctx, tool, args))
+	if err != nil {
+		return nil, contextMCPToolError(err, tool)
+	}
+	var payload map[string]any
+	switch tool {
+	case contextSaveRecommendationsTool:
+		payload, err = contextRecommendationReceipt(result)
+	case contextCompleteAddTool:
+		payload, err = contextCompleteAddPayload(result)
+	case contextDatasetRefreshPolicyGetTool, contextDatasetRefreshPolicySetTool:
+		// OpenDev maps these outputs to top-level fields, including success.
+		payload, err = contextBusinessPayload(result)
+	default:
+		payload, err = contextBusinessResult(result)
+	}
+	return payload, contextMCPToolError(err, tool)
+}
+
+func contextMCPToolError(err error, tool string) error {
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) {
+		return err
+	}
+	withTool := *typed
+	withTool.Cause = err
+	withTool.Details = maps.Clone(typed.Details)
+	if withTool.Details == nil {
+		withTool.Details = map[string]any{}
+	}
+	withTool.Details["mcp_tool"] = tool
+	return &withTool
+}
+
+// A Context write has a service-side idempotency key. If the first execution
+// result is unknown, replay only the identical request with that same key.
+// Other errors, including business failures, are never retried here.
+func (s contextSession) callIdempotent(ctx context.Context, tool string, args map[string]any) (map[string]any, error) {
+	result, err := s.call(ctx, tool, args)
+	if err == nil || ctx.Err() != nil || strings.TrimSpace(stringMapValue(args, "idempotencyKey")) == "" {
+		return result, err
+	}
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) || typed.Reason != "published_mcp_execution_unknown" {
+		return result, err
+	}
+	return s.call(ctx, tool, args)
+}
+
+func newContextCommand(caller edition.ToolCaller, runner executor.Runner, flags *GlobalFlags) *cobra.Command {
+	return newContextCommandWithRuntime(&contextRuntime{caller: caller, runner: runner, flags: flags})
+}
+
+func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
+	guidance := contextScenarioRouting + "\n\n" + contextInitGuidance + "\n\n" + contextTenantRoutingGuidance + "\n\n" + contextUploadBatchGuidance + "\n\n" + contextServiceFailureReportGuidance
+	contract.RegisterProductDecl(contract.ProductDecl{
+		ID: "ec",
+		HelpReferences: contract.HelpReferences{
+			// The product Skill ships through gray-products.json. RelatedSkills
+			// points to the public multi bundle.
+			RelatedSkills: []string{"dingtalk-shared", "dingtalk-misc"},
+			Documentation: []contract.HelpDocumentation{
+				contract.SkillDocumentation("DWS Schema 使用指南", "dingtalk-shared", "references/schema-usage.md"),
+				contract.SkillDocumentation("已发布 MCP 调用指南", "dingtalk-misc", "references/dev/mcp.md"),
+			},
+		},
+		Selection: contract.ProductSelectionDecl{
+			AgentSummary: guidance,
+			UseWhen:      []string{contextScenarioRouting, contextInitGuidance, contextUploadBatchGuidance},
+			AvoidWhen:    []string{"AI 表格结构化查询使用 aitable；普通钉钉文档读取使用 doc"},
+		},
+	})
+	root := contextGroup("ec", "企业 Context 知识接入与检索")
+	root.Long = guidance
+	task := contextGroup("task", "任务与订阅")
+	watch := contextGroup("watch", "自动刷新策略")
+	watch.Hidden = true
+	watch.AddCommand(newContextSetRefreshPolicyCommand(runtime))
+	refreshPolicy := contextGroup("refresh-policy", "Dataset 知识空间定时刷新")
+	refreshPolicy.AddCommand(newContextDatasetRefreshPolicyGetCommand(runtime), newContextDatasetRefreshPolicySetCommand(runtime))
+	task.AddCommand(newContextFileOperationCommand(runtime), newContextFileOperationBatchCommand(runtime), watch, refreshPolicy)
+	file := contextGroup("file", "本地文件接入")
+	file.AddCommand(newContextFileCapabilitiesCommand(runtime))
+
+	sources := contextGroup("source", "知识来源")
+	sources.AddCommand(
+		newContextSourceListCommand(runtime),
+		newContextSourceValidateCommand(runtime),
+		newContextSourceStatusCommand(runtime),
+		newContextSourceChangeListCommand(runtime),
+		newContextSourceChangeRefreshCommand(runtime),
+		newContextSourceRemoveCommand(runtime),
+	)
+	items := contextGroup("item", "学习条目及进度")
+	items.AddCommand(newContextItemProgressCommand(runtime), newContextItemListCommand(runtime), newContextItemGetCommand(runtime))
+	root.AddCommand(
+		newContextMemoryCommand(), newContextScenarioCommand(),
+		newContextSetCreateCommand(runtime), newContextSetListCommand(runtime), newContextSetGetCommand(runtime),
+		newContextSourceAddCommand(runtime), newContextFileUploadCommand(runtime),
+		newContextFileUploadBatchCommand(runtime), newContextItemRetryCommand(runtime),
+		task, file, sources, items,
+	)
+	mountContextMaterials(root, runtime)
+	mountContextManagement(root, runtime)
+	mountContextWiki(root, runtime)
+	mountContextRetrieval(root, runtime)
+	return root
+}
+
+func contextGroup(use, short string) *cobra.Command {
+	group := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs}
+	corecmd.ApplyGroupPolicy(group, corecmd.GroupPolicy{
+		Mode: corecmd.GroupNavigationOnly, Positionals: corecmd.PositionalsReject, Recovery: corecmd.RecoverySibling,
+	})
+	return group
+}
+
+func contextResultSpec(outcomes []contract.ResultOutcome, properties map[string]any, required ...string) *contract.ResultSpec {
+	definition := map[string]any{"type": "object", "properties": properties}
+	if len(required) > 0 {
+		definition["required"] = required
+	}
+	schema, err := json.Marshal(definition)
+	if err != nil {
+		panic(err)
+	}
+	return &contract.ResultSpec{Outcomes: outcomes, DataSchema: schema}
+}
+
+func contextCompositeInterface(reason string) *contract.InterfaceSpec {
+	return &contract.InterfaceSpec{
+		Mode: contract.InterfaceModeComposite, Availability: contract.InterfaceAvailable,
+		Reason: reason,
+	}
+}
+
+func contextReadSafety() contract.SafetySpec {
+	return contract.SafetySpec{Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"}
+}
+
+func contextSuccess(data any, count int, pages int) output.CommandResult {
+	return output.Success(data, output.WithMeta(&output.Meta{
+		Count:      output.NewCount(count),
+		Pagination: &output.Pagination{EndpointExhausted: true, Pages: pages, Items: count},
+	}))
+}

@@ -477,11 +477,13 @@ func TestCrossPlatformCoverageRunPersonalEventConsumeSinglePersistsLocalFailureB
 	}
 }
 
-func TestCrossPlatformCoverageRunPersonalEventConsumeManyCancellationReleasesBeforeCanceledCleanup(t *testing.T) {
+func TestCrossPlatformCoverageRunPersonalEventConsumeManyCancellationReleasesBeforeBoundedCleanup(t *testing.T) {
 	restore := installPersonalManySeams(t)
 	defer restore()
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	var order []string
 	personalNewSubscriptionAttemptStore = func(string) personalSubscriptionAttemptStore {
 		return &personalOrderingAttemptStore{order: &order}
@@ -503,14 +505,15 @@ func TestCrossPlatformCoverageRunPersonalEventConsumeManyCancellationReleasesBef
 	) (*personal.Subscription, string, string, error) {
 		calls++
 		if calls == 2 {
+			cancel()
 			return nil, "", "", context.Canceled
 		}
 		return &personal.Subscription{SubscribeID: "sub-first"}, opts.EventKey, "all", nil
 	}
 	personalUpsertRunState = func(string, personal.RunState) error { return nil }
 	personalDeleteSubscription = func(_ *personal.Client, cleanupCtx context.Context, _ string) error {
-		if cleanupCtx.Err() == nil {
-			t.Fatal("cancellation cleanup received a live context")
+		if deadline, ok := cleanupCtx.Deadline(); !ok || time.Until(deadline) <= 0 || cleanupCtx.Err() != nil {
+			t.Fatal("cancellation rollback must have a live context with a deadline")
 		}
 		order = append(order, "delete")
 		return cleanupCtx.Err()
@@ -519,8 +522,6 @@ func TestCrossPlatformCoverageRunPersonalEventConsumeManyCancellationReleasesBef
 	personalValidateConsumeConfig = func(consume.Config) error { return nil }
 
 	cmd := newPersonalCoverageCommand()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
 	cmd.SetContext(ctx)
 	err := runPersonalEventConsume(cmd, personalConsumeOptions{
 		EventKeys: []string{personal.EventMention, personal.EventAllSingleChat},
@@ -529,7 +530,7 @@ func TestCrossPlatformCoverageRunPersonalEventConsumeManyCancellationReleasesBef
 		t.Fatalf("cancellation error = %v", err)
 	}
 	if !reflect.DeepEqual(order, []string{"release", "delete"}) {
-		t.Fatalf("release/canceled-cleanup order = %#v", order)
+		t.Fatalf("release/cleanup order = %#v", order)
 	}
 }
 
@@ -718,8 +719,18 @@ func TestCrossPlatformCoverageRunPersonalEventConsumeManySetupAndCleanupEdges(t 
 		personalUpsertRunState = func(string, personal.RunState) error { return nil }
 		personalValidateConsumeConfig = func(consume.Config) error { return nil }
 		cleanupErr := errors.New("cleanup")
-		personalDeleteSubscription = func(*personal.Client, context.Context, string) error { return cleanupErr }
-		personalRemoveRunStates = func(string, []string) error { return cleanupErr }
+		personalDeleteSubscription = func(_ *personal.Client, _ context.Context, id string) error {
+			if id == "sub-"+personal.EventMention {
+				return cleanupErr
+			}
+			return nil
+		}
+		personalRemoveRunStates = func(_ string, ids []string) error {
+			if !reflect.DeepEqual(ids, []string{"sub-" + personal.EventAllSingleChat}) {
+				t.Errorf("removed local states = %v", ids)
+			}
+			return cleanupErr
+		}
 		runErr := errors.New("run many")
 		personalConsumeRunMany = func(context.Context, consume.Config, []consume.ConsumerSpec) error { return runErr }
 

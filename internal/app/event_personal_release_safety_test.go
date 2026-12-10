@@ -14,16 +14,194 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	dwsevent "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/consume"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/personal"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/source"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
+
+func TestCrossPlatformCoveragePersonalBatchCleanupContinuesAfterTimeout(t *testing.T) {
+	const slowID, healthyID = "slow-sub", "healthy-sub"
+	workDir := t.TempDir()
+	for _, id := range []string{slowID, healthyID} {
+		if err := personal.UpsertRunState(workDir, personal.RunState{SubscribeID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var received atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			SubID string `json:"subId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || r.Method != http.MethodPost || r.URL.Path != "/subscription/cancel" || payload.SubID != healthyID {
+			t.Errorf("unexpected unsubscribe request: %s %s subId=%q, decode error=%v", r.Method, r.URL.Path, payload.SubID, err)
+			http.Error(w, "unexpected unsubscribe request", http.StatusBadRequest)
+			return
+		}
+		received.Add(1)
+		io.WriteString(w, `{"success":true}`)
+	}))
+	t.Cleanup(server.Close)
+
+	var stderr bytes.Buffer
+	var firstErr error
+	synctest.Test(t, func(t *testing.T) {
+		client := personal.NewClient(server.URL, personal.Identity{AccessToken: "fixture-token"})
+		// Drive the first timeout from the cleanup context, without waiting in real time.
+		client.HTTPClient.Timeout = 0
+		transport := &http.Transport{DisableKeepAlives: true}
+		client.HTTPClient.Transport = personalRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if firstErr != nil {
+				return transport.RoundTrip(r)
+			}
+			if _, ok := r.Context().Deadline(); !ok {
+				t.Error("first unsubscribe request has no deadline")
+				return nil, context.Canceled
+			}
+			<-r.Context().Done()
+			firstErr = r.Context().Err()
+			return nil, firstErr
+		})
+		cmd := newPersonalCoverageCommand()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		cmd.SetContext(ctx)
+		cmd.SetErr(&stderr)
+		cleanupPersonalSubscriptions(cmd, client, workDir, []string{healthyID, slowID})
+	})
+
+	if !errors.Is(firstErr, context.DeadlineExceeded) || received.Load() != 1 {
+		t.Fatalf("first unsubscribe error=%v, healthy requests=%d, stderr=%s", firstErr, received.Load(), &stderr)
+	}
+	states, err := personal.LoadRunStates(workDir)
+	if err != nil || len(states) != 1 || states[0].SubscribeID != slowID {
+		t.Fatalf("run states = %+v, error=%v, want only %s", states, err, slowID)
+	}
+	if !strings.Contains(stderr.String(), "WARN: failed to clean personal subscription "+slowID) {
+		t.Fatalf("timed-out subscription is missing from stderr: %s", &stderr)
+	}
+}
+
+func TestCrossPlatformCoveragePersonalConsumeSingleCleanup(t *testing.T) {
+	const subID = "test-sub"
+	const eventKey = personal.EventYidaApprovalTaskCreated
+	for _, tc := range []struct {
+		name        string
+		borrow      bool
+		ephemeral   bool
+		deleteFails bool
+	}{
+		{name: "interrupted listener unsubscribes with a fresh context"},
+		{name: "failed unsubscribe retains a new subscription", deleteFails: true},
+		{name: "failed unsubscribe retains an explicit ephemeral subscription", borrow: true, ephemeral: true, deleteFails: true},
+		{name: "borrowed subscription is kept", borrow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configDir := t.TempDir()
+			t.Setenv("DWS_CONFIG_DIR", configDir)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			identity := personal.Identity{ClientID: "test-client", SourceID: "open", CorpID: "test-corp", UserID: "test-user"}
+			testseam.Swap(t, &personalResolveEventIdentity, func(context.Context, string, string, ...personalIdentityOptions) (personal.Identity, error) {
+				return identity, nil
+			})
+			testseam.Swap(t, &personalResolveAuxiliaryAccessToken, func(context.Context, string, string) (string, error) {
+				return "fixture-token", nil
+			})
+			testseam.Swap(t, &personalConsumeRun, func(context.Context, consume.Config) error {
+				cancel()
+				return nil
+			})
+			var deletes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "POST /subscription/user":
+					fmt.Fprintf(w, `{"success":true,"result":[%q]}`, subID)
+				case "GET /event/sublist":
+					if !tc.borrow {
+						t.Error("creating a subscription unexpectedly looked up existing subscriptions")
+						http.NotFound(w, r)
+						return
+					}
+					fmt.Fprintf(w, `{"success":true,"result":{"items":[{"subId":%q,"eventKey":%q}]}}`, subID, eventKey)
+				case "POST /subscription/cancel":
+					var payload struct {
+						SubID string `json:"subId"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.SubID != subID {
+						t.Errorf("unsubscribe target = %q, error = %v", payload.SubID, err)
+						http.Error(w, "invalid unsubscribe target", http.StatusBadRequest)
+						return
+					}
+					deletes.Add(1)
+					if tc.deleteFails {
+						http.Error(w, "fixture cancel rejected", http.StatusServiceUnavailable)
+						return
+					}
+					io.WriteString(w, `{"success":true}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			args := []string{eventKey, "--personal-event-base-url", server.URL}
+			if tc.borrow {
+				args = append(args, "--subscribe-id", subID)
+			}
+			if tc.ephemeral {
+				args = append(args, "--ephemeral")
+			}
+			cmd := newEventConsumeCommand()
+			var stderr bytes.Buffer
+			cmd.SetArgs(args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(&stderr)
+			if err := corecmd.ExecuteContextForTest(cmd, ctx); err != nil {
+				t.Fatal(err)
+			}
+			workDir := eventWorkDir(configDir, editionNameOrDefault(), dwsevent.SourceKindPersonalStream, dwsevent.IdentityHash(identity.Key()))
+			states, err := personal.LoadRunStates(workDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantDeletes := int32(1)
+			if tc.borrow && !tc.ephemeral {
+				wantDeletes = 0
+			}
+			if deletes.Load() != wantDeletes {
+				t.Fatalf("unsubscribe requests = %d, want %d", deletes.Load(), wantDeletes)
+			}
+			if tc.deleteFails || wantDeletes == 0 {
+				if len(states) != 1 || states[0].SubscribeID != subID {
+					t.Fatalf("retained subscription state = %+v, want %s", states, subID)
+				}
+			} else if len(states) != 0 {
+				t.Fatalf("unexpected retained subscription state = %+v", states)
+			}
+			if warned := strings.Contains(stderr.String(), "WARN: failed to clean personal subscription "+subID); warned != tc.deleteFails {
+				t.Fatalf("cleanup warning present=%t, want %t: %s", warned, tc.deleteFails, stderr.String())
+			}
+		})
+	}
+}
 
 func TestPersonalConsumeCleanupOwnershipRuntimeMatrix(t *testing.T) {
 	runErr := errors.New("runtime failed")

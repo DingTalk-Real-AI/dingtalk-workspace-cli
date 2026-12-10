@@ -2895,6 +2895,10 @@ func buildConversationTargetArgs(cmd *cobra.Command) (map[string]any, error) {
 		userID = ""
 	}
 
+	return conversationUploadTargetArgs(groupID, openDingTalkID, userID), nil
+}
+
+func conversationUploadTargetArgs(groupID, openDingTalkID, userID string) map[string]any {
 	toolArgs := map[string]any{}
 	if groupID != "" {
 		toolArgs["openConversationId"] = groupID
@@ -2905,7 +2909,7 @@ func buildConversationTargetArgs(cmd *cobra.Command) (map[string]any, error) {
 	if openDingTalkID != "" {
 		toolArgs["openDingTalkId"] = openDingTalkID
 	}
-	return toolArgs, nil
+	return toolArgs
 }
 
 var chatValidGrantTypes = map[string]bool{
@@ -4266,7 +4270,7 @@ func newChatCommand() *cobra.Command {
 
 目标选择（三选一，必填）：
   --conversation-id    群聊 openconversation_id
-  --user               单聊接收人 userId
+  --user               单聊接收人 userId（直传发送，由服务端转换为接收人身份；无需先解析 openDingTalkId，按字符串保留前导零）
   --open-dingtalk-id   单聊接收人 openDingTalkId
 
 纯文本 / Markdown 消息（默认）：
@@ -4351,21 +4355,6 @@ func newChatCommand() *cobra.Command {
 				openDingTalkID = userID
 				userID = ""
 			}
-			// 数字 userId 尝试 lookup 转换为 openDingTalkId，让所有消息类型（文本/媒体）都走 openDingTalkId 路径。
-			// 真实后端的 send_personal_message 单聊路径稳定接受 receiverOpenDingTalkId；
-			// userId/uid 直传会被服务端判定为空，因此解析失败时直接返回明确错误。
-			if userID != "" {
-				resolved, err := resolveOpenDingTalkID(cmd.Context(), userID)
-				if err != nil {
-					return fmt.Errorf("cannot resolve --user %q to openDingTalkId: %w; pass --open-dingtalk-id instead", userID, err)
-				} else {
-					if commandBoolFlag(cmd, "debug") || commandBoolFlag(cmd, "verbose") {
-						fmt.Fprintf(os.Stderr, "[debug] resolved userID=%q to openDingTalkId=%q\n", userID, resolved)
-					}
-					openDingTalkID = resolved
-					userID = ""
-				}
-			}
 			if commandBoolFlag(cmd, "debug") || commandBoolFlag(cmd, "verbose") {
 				fmt.Fprintf(os.Stderr, "[debug] message send after normalization: groupID=%q userID=%q openDingTalkID=%q\n", groupID, userID, openDingTalkID)
 			}
@@ -4410,7 +4399,7 @@ func newChatCommand() *cobra.Command {
 						if err == nil && dentryId != 0 && spaceId != 0 {
 							contentJSON, _ = buildConversationFileContent(dentryId, spaceId, meta)
 						} else if err == nil {
-							targetArgs, _ := buildConversationTargetArgs(cmd)
+							targetArgs := conversationUploadTargetArgs(groupID, openDingTalkID, userID)
 							if deps.Caller.DryRun() {
 								if output.UsesUnifiedResult(cmd) {
 									previewArgs := map[string]any{
@@ -4497,8 +4486,10 @@ func newChatCommand() *cobra.Command {
 				}
 				if groupID != "" {
 					params["openConversationId"] = groupID
-				} else {
+				} else if openDingTalkID != "" {
 					params["receiverOpenDingTalkId"] = openDingTalkID
+				} else {
+					params["receiverUserId"] = userID
 				}
 				if msgUuid != "" {
 					params["uuid"] = msgUuid
@@ -4549,8 +4540,10 @@ func newChatCommand() *cobra.Command {
 					preview := map[string]any{"msgType": "markdown", "imageCount": report.LocalCount, "uniquePathCount": report.UniqueCount, "content": "[本地图文内容已脱敏]"}
 					if groupID != "" {
 						preview["openConversationId"] = groupID
-					} else {
+					} else if openDingTalkID != "" {
 						preview["receiverOpenDingTalkId"] = openDingTalkID
+					} else {
+						preview["receiverUserId"] = userID
 					}
 					return storeChatThreadDryRun(cmd, resolveProductID(), "send_personal_message", preview)
 				}
@@ -4574,13 +4567,17 @@ func newChatCommand() *cobra.Command {
 				}
 				return sendPersonalMessageForCommand(cmd, newParams)
 			}
-			// 单聊：统一走 openDingTalkId
+			// 单聊：显式 openDingTalkId 直传；userId 直传 receiverUserId，由 MCP 服务端转换。
 			directContentJSON, _ := marshalJSONRaw(map[string]string{"title": title, "text": text})
 			newDirectParams := map[string]any{
-				"receiverOpenDingTalkId": openDingTalkID,
-				"msgType":                "markdown",
-				"content":                string(directContentJSON),
-				"clawType":               clawType,
+				"msgType":  "markdown",
+				"content":  string(directContentJSON),
+				"clawType": clawType,
+			}
+			if openDingTalkID != "" {
+				newDirectParams["receiverOpenDingTalkId"] = openDingTalkID
+			} else {
+				newDirectParams["receiverUserId"] = userID
 			}
 			if msgUuid != "" {
 				newDirectParams["uuid"] = msgUuid
@@ -5996,7 +5993,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	_ = chatMessageListDirectCmd.Flags().MarkHidden("size")
 
 	chatMessageSendCmd.Flags().String("conversation-id", "", "群聊 openconversation_id（群聊时必填）")
-	chatMessageSendCmd.Flags().String("user", "", "单聊接收人 userId（单聊时与 --open-dingtalk-id 二选一）")
+	chatMessageSendCmd.Flags().String("user", "", "单聊接收人 userId（直传发送，无需先解析 openDingTalkId；单聊时与 --open-dingtalk-id 二选一）")
 	chatMessageSendCmd.Flags().String("open-dingtalk-id", "", "单聊接收人 openDingTalkId（单聊时与 --user 二选一）")
 	chatMessageSendCmd.Flags().String("title", "", "消息标题，显示在消息列表（可选，未指定时使用消息内容）")
 	corecmd.RegisterFlags(chatMessageSendCmd, []corecmd.FlagSpec{{

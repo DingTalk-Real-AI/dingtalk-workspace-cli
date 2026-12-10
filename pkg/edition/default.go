@@ -116,7 +116,7 @@ func openStaticServers() []ServerInfo {
 
 func openVisibleProducts() []string {
 	servers := openStaticServers()
-	out := make([]string, 0, len(servers))
+	out := make([]string, 0, len(servers)+1)
 	seen := make(map[string]bool, len(servers))
 	for _, server := range servers {
 		if server.ID == "" || seen[server.ID] {
@@ -124,6 +124,11 @@ func openVisibleProducts() []string {
 		}
 		seen[server.ID] = true
 		out = append(out, server.ID)
+	}
+	// Context is a reviewed composite product over two published MCP services.
+	// It has no single static endpoint but still belongs in product navigation.
+	if !seen["ec"] {
+		out = append(out, "ec")
 	}
 	return out
 }

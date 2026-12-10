@@ -53,6 +53,16 @@ func TestCatalogEnabledEvents(t *testing.T) {
 		EventOAApprovalInstanceCC,
 		EventOAApprovalInstanceTerminated,
 		EventOAApprovalInstanceFinished,
+		EventYidaApprovalTaskCreated,
+		EventYidaApprovalTaskFinished,
+		EventYidaApprovalTaskRedirected,
+		EventYidaApprovalInstanceStarted,
+		EventYidaApprovalInstanceCC,
+		EventYidaApprovalInstanceFinished,
+		EventYidaFormRecordCreated,
+		EventYidaFormRecordEdited,
+		EventYidaFormRecordDeleted,
+		EventYidaFormRecordCommented,
 		EventVoIPCallReceiveInvite,
 		EventTodoTaskCreated,
 		EventTodoTaskUpdated,
@@ -64,6 +74,10 @@ func TestCatalogEnabledEvents(t *testing.T) {
 		EventMinutesTaskCreated,
 		EventMinutesSummaryGenerated,
 		EventCalendarEventChanged,
+		EventMeetingStarted,
+		EventMeetingMemberJoined,
+		EventMeetingEnded,
+		EventMeetingInvited,
 		EventDriveNodeCreate,
 		EventDriveNodeEdit,
 		EventDriveNodeRecycle,
@@ -252,6 +266,42 @@ func TestOAEventCatalogDefinitions(t *testing.T) {
 		}
 		if item.Auth["identity"] != "user" {
 			t.Fatalf("Catalog(oa)[%d].auth = %#v, want user identity", i, item.Auth)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageYidaEventCatalogDefinitions(t *testing.T) {
+	// These keys are the producer's MQ tags.
+	wantKeys := []string{
+		"user_yida_approval_task_created",
+		"user_yida_approval_task_finished",
+		"user_yida_approval_task_redirected",
+		"user_yida_approval_instance_started",
+		"user_yida_approval_instance_cc",
+		"user_yida_approval_instance_finished",
+		"user_yida_form_record_created",
+		"user_yida_form_record_edited",
+		"user_yida_form_record_deleted",
+		"user_yida_form_record_commented",
+	}
+	items := Catalog("yida", true, false)
+	if len(items) != len(wantKeys) {
+		t.Fatalf("Catalog(yida) has %d events, want %d", len(items), len(wantKeys))
+	}
+	for i, item := range items {
+		if item.EventKey != wantKeys[i] {
+			t.Fatalf("Catalog(yida)[%d].event_key = %q, want %q", i, item.EventKey, wantKeys[i])
+		}
+		if !isYidaEvent(item.EventKey) || item.Category != "yida" || item.RuleType != "all" || item.Status != StatusEnabled || !item.Public {
+			t.Fatalf("Catalog(yida)[%d] = %#v, want public enabled yida/all event", i, item)
+		}
+		if len(item.RequiredParams) != 0 || item.Constraints != nil || item.Auth["identity"] != "user" {
+			t.Fatalf("Catalog(yida)[%d] = %#v, want user identity without product parameters", i, item)
+		}
+	}
+	for _, key := range []string{EventOAApprovalTaskCreated, "user_yida_approval_instance_terminated", "user_yida_unknown"} {
+		if isYidaEvent(key) {
+			t.Fatalf("isYidaEvent(%q) = true, want false", key)
 		}
 	}
 }
@@ -909,6 +959,7 @@ func TestBuildRuleParamAllEvents(t *testing.T) {
 		EventOAApprovalInstanceCC,
 		EventOAApprovalInstanceTerminated,
 		EventOAApprovalInstanceFinished,
+		EventYidaApprovalTaskCreated,
 		EventVoIPCallReceiveInvite,
 	} {
 		t.Run(eventKey, func(t *testing.T) {

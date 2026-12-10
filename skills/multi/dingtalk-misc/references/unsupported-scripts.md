@@ -18,6 +18,8 @@
 
 ## 宜搭（yida）
 
+监听宜搭审批或普通表单的后续变化，使用 [`dingtalk-event`](../../dingtalk-event/SKILL.md)。创建或配置宜搭表单、查询已有记录等操作暂无稳定 CLI；下表的辅助脚本按上方使用规则处理。
+
 | 脚本 | 说明 |
 |---|---|
 | `yida_form_builder.py` | 表单 schema 构造 |
@@ -36,8 +38,6 @@
 | `yida_report_charts.py` | 报表图表组件 |
 | `yida_report_update.py` | 报表 schema 更新编排 |
 | `yida_schema_common.py` | schema 公共工具 |
-
-`routing.md` 可将「宜搭」粗分到 `dingtalk-misc`，但**产品索引表无宜搭正式产品行**；在补齐正式 reference 前，宜搭请求应向用户说明「仅有未产品化脚本，无稳定命令面」。
 
 ## 财务辅助（finance）
 

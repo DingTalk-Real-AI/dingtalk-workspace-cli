@@ -218,7 +218,7 @@ function Get-SkillDirectoryDigest {
 }
 
 function Write-SkillsState {
-    param([string]$MultiSrc)
+    param([string]$MultiSrc, [array]$MultiTargets)
     $stateDir = $SkillStateRoot
     New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
     $versionValue = if ([string]::IsNullOrWhiteSpace($Version)) { "unknown" } else { $Version }
@@ -240,6 +240,7 @@ function Write-SkillsState {
         official_skills = $names
         updated_skills = $names
         managed_skills = $managed
+        multi_targets = @($MultiTargets)
         updated_at = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
     }
     $statePath = Join-Path $stateDir "skills-state.json"
@@ -1559,6 +1560,7 @@ function Install-MultiSkillsToHomes {
         [string]$Root = $HOME
     )
 
+    $multiTargets = @()
     $installed = 0
     $attempted = 1
     $failed = 0
@@ -1568,7 +1570,10 @@ function Install-MultiSkillsToHomes {
     $bundleNames = @(Get-ChildItem -Path $MultiSrc -Directory -ErrorAction SilentlyContinue | Where-Object {
         Test-Path (Join-Path $_.FullName "SKILL.md")
     } | ForEach-Object { $_.Name })
-    if (Install-MultiToBase -MultiSrc $MultiSrc -BaseDir $canonical -Root $Root -AgentDir ".agents\skills") { $installed++ } else { $failed++ }
+    if (Install-MultiToBase -MultiSrc $MultiSrc -BaseDir $canonical -Root $Root -AgentDir ".agents\skills") {
+        $installed++
+        $multiTargets += @{ path = $canonical; method = "copy"; canonical = $canonical }
+    } else { $failed++ }
     if ($installed -eq 0) { return $false }
     $seenBases = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($agent in @($AgentRegistry) + @($LegacyAgentCleanupTargets)) {
@@ -1589,10 +1594,12 @@ function Install-MultiSkillsToHomes {
         }
         if (Publish-CanonicalSkillLinks -Root $Root -BaseDir $baseDir -Mode "multi" -BundleNames $bundleNames) {
             $installed++
+            $multiTargets += @{ path = $baseDir; method = "link"; canonical = $canonical }
         } else {
             if (Install-MultiToBase -MultiSrc $MultiSrc -BaseDir $baseDir -Root $Root -AgentDir $agent.Dir) {
                 Write-Say "ℹ️  $baseDir 已自动使用兼容方式安装，可正常使用"
                 $installed++
+                $multiTargets += @{ path = $baseDir; method = "copy"; canonical = $canonical }
             } else { $failed++ }
         }
     }
@@ -1604,7 +1611,7 @@ function Install-MultiSkillsToHomes {
         Write-Say "⚠️  有 $failed 个 Agent 目标安装 multi Skill 失败"
         return $false
     }
-    Write-SkillsState -MultiSrc $MultiSrc
+    Write-SkillsState -MultiSrc $MultiSrc -MultiTargets $multiTargets
     Write-Say "✅ DWS Skills 安装完成"
     Write-Say "   统一安装位置：$canonical"
     Write-Say "   已自动适配本机上检测到的 Agent"
@@ -2562,6 +2569,14 @@ if ($SourceRoot -and !$SkillsOnly -and ($Version -eq "latest")) {
     Install-Binary
     Install-Skills
     Build-SharedSchemaCache
+}
+
+
+if (-not $NoSkills) {
+        $syncBin = Join-Path $InstallDir "$BinName.exe"
+        if (Test-Path -LiteralPath $syncBin -PathType Leaf) {
+            try { & $syncBin skill sync-installed 2>$null | Out-Null } catch { }
+        }
 }
 
 Write-Host ""

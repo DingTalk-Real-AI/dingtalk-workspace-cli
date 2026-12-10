@@ -186,12 +186,12 @@ func schemaProjectionIssue(raw string) string {
 	if len(tokens) < 2 || tokens[0] != "dws" || tokens[1] != "schema" {
 		return ""
 	}
-	var targeted, compact, selected, all bool
+	var targeted, bounded, selected, all bool
 	for i := 2; i < len(tokens); i++ {
 		token := tokens[i]
 		switch {
-		case token == "--compact":
-			compact = true
+		case token == "--compact" || token == "--summary":
+			bounded = true
 		case token == "--all":
 			all = true
 		case token == "--cli-path":
@@ -222,8 +222,8 @@ func schemaProjectionIssue(raw string) string {
 			targeted = true
 		}
 	}
-	if targeted && !all && !compact && !selected {
-		return "targeted Schema queries in Agent instructions must use --compact (or an explicit --jq/--fields projection)"
+	if targeted && !all && !bounded && !selected {
+		return "targeted Schema queries in Agent instructions must use --compact, a product --summary (or an explicit --jq/--fields projection)"
 	}
 	return ""
 }

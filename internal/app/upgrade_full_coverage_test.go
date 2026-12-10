@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	upgradepkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/upgrade"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
@@ -339,6 +340,30 @@ func TestCrossPlatformCoverageRunUpgradeAllStagesCoverage(t *testing.T) {
 			}
 			if stage == "success-no-skills" {
 				opts.skipSkills = true
+			}
+			if stage == "success" {
+				exe := filepath.Join(t.TempDir(), "installed-dws")
+				if err := os.WriteFile(exe, []byte("old"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				testseam.Swap(t, &executablePath, func() (string, error) { return exe, nil })
+				testseam.Swap(t, &replaceUpgradeSelf, func(string) error {
+					return os.WriteFile(exe, []byte("new contents"), 0700)
+				})
+				run := upgradeRunSkillSync
+				calls := 0
+				testseam.Swap(t, &upgradeRunSkillSync, func(ctx context.Context, path string) error {
+					calls++
+					if path != exe {
+						t.Fatalf("unexpected sync executable %q", path)
+					}
+					return run(ctx, filepath.Join(filepath.Dir(exe), "missing-executable"))
+				})
+				t.Cleanup(func() {
+					if calls != 1 {
+						t.Fatalf("expected one post-upgrade sync, got %d", calls)
+					}
+				})
 			}
 			err := runUpgrade(context.Background(), opts)
 			wantError := stage != "not-needed" && stage != "cancel" && stage != "backup" && stage != "checksum-download" && stage != "checksum-read" && stage != "success" && stage != "success-no-skills" && stage != "install-retire-warning"

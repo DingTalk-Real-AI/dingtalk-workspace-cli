@@ -1,0 +1,7 @@
+{
+  "products": {
+    "ec": {
+      "skill": "context_skill/dingtalk-ec"
+    }
+  }
+}

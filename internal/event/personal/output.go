@@ -638,14 +638,14 @@ func ProjectTransportOutput(ev transport.Event) (any, error) {
 }
 
 // ProjectTransportOutputWithOptions preserves the transport envelope while
-// applying the VoIP credential disclosure policy selected by the caller.
+// applying the VoIP and meeting sensitive-field disclosure policies.
 func ProjectTransportOutputWithOptions(ev transport.Event, options ProjectionOptions) (any, error) {
 	data, err := decodePersonalEventData(ev.Data)
 	if err != nil {
 		if isAITableEvent(ev.EventType) || isAITableRawEventData(ev.Data) {
 			return aitableProjectionFailure(ev, "invalid_event_data")
 		}
-		if isVoIPEvent(ev.EventType) {
+		if isVoIPEvent(ev.EventType) || IsMeetingEvent(ev.EventType) {
 			return baseEventOutput{
 				Type:        ev.EventType,
 				EventID:     ev.EventID,
@@ -659,18 +659,27 @@ func ProjectTransportOutputWithOptions(ev transport.Event, options ProjectionOpt
 	if isAITableOutputEvent(ev.EventType, data) {
 		return projectAITableOutput(ev, data, false)
 	}
-	if !isVoIPEvent(ev.EventType) && !isVoIPEvent(data.EventKey) {
+	voip := isVoIPEvent(ev.EventType) || isVoIPEvent(data.EventKey)
+	meeting := !voip && (IsMeetingEvent(ev.EventType) || IsMeetingEvent(data.EventKey))
+	if !voip && !meeting {
 		return ev, nil
 	}
 
-	sanitizedPayload, err := redactVoIPSensitiveFields(data.Payload, options.IncludeVoIPSDKToken)
+	kind := "VoIP"
+	var sanitizedPayload json.RawMessage
+	if voip {
+		sanitizedPayload, err = redactVoIPSensitiveFields(data.Payload, options.IncludeVoIPSDKToken)
+	} else {
+		kind = "meeting"
+		sanitizedPayload, err = redactMeetingTransportPayload(data.Payload)
+	}
 	if err != nil {
 		return baseEventOutput{
 			Type:        firstNonEmptyOutput(ev.EventType, data.EventKey),
 			EventID:     firstNonEmptyOutput(data.EventID, ev.EventID),
 			Timestamp:   firstNonZeroOutput(data.OccurredAtMS, ev.EventBornTime),
 			SubscribeID: firstNonEmptyOutput(ev.SubscribeID, data.SubID),
-		}, fmt.Errorf("redact personal VoIP payload for safe transport output: %w", err)
+		}, fmt.Errorf("redact personal %s payload for safe transport output: %w", kind, err)
 	}
 	data.Payload = sanitizedPayload
 	encoded, err := marshalPersonalTransportData(data)
@@ -680,12 +689,12 @@ func ProjectTransportOutputWithOptions(ev transport.Event, options ProjectionOpt
 			EventID:     firstNonEmptyOutput(data.EventID, ev.EventID),
 			Timestamp:   firstNonZeroOutput(data.OccurredAtMS, ev.EventBornTime),
 			SubscribeID: firstNonEmptyOutput(ev.SubscribeID, data.SubID),
-		}, fmt.Errorf("encode redacted personal VoIP transport data: %w", err)
+		}, fmt.Errorf("encode redacted personal %s transport data: %w", kind, err)
 	}
 
 	safe := ev
 	safe.Data = string(encoded)
-	if !options.IncludeVoIPSDKToken {
+	if meeting || !options.IncludeVoIPSDKToken {
 		safe.Headers = removeHeaderEqualFold(ev.Headers, VoIPSDKTokenHeader)
 	}
 	return safe, nil
@@ -715,8 +724,22 @@ func headerValueEqualFold(headers map[string]string, name string) string {
 }
 
 func redactVoIPSensitiveFields(raw json.RawMessage, includeSDKToken bool) (json.RawMessage, error) {
+	return redactSensitivePayloadFields(raw, false, func(normalized string) bool {
+		return normalized == "roomcode" || (normalized == "sdktoken" && !includeSDKToken)
+	})
+}
+
+func redactSensitivePayloadFields(raw json.RawMessage, allowNestedNull bool, shouldDrop func(normalizedKey string) bool) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, fmt.Errorf("payload is missing")
+	}
+	return redactPayloadJSONValue(trimmed, allowNestedNull, shouldDrop)
+}
+
+func redactPayloadJSONValue(trimmed json.RawMessage, allowNestedNull bool, shouldDrop func(normalizedKey string) bool) (json.RawMessage, error) {
+	trimmed = bytes.TrimSpace(trimmed)
+	if len(trimmed) == 0 || (!allowNestedNull && bytes.Equal(trimmed, []byte("null"))) {
 		return nil, fmt.Errorf("payload is missing")
 	}
 
@@ -728,11 +751,11 @@ func redactVoIPSensitiveFields(raw json.RawMessage, includeSDKToken bool) (json.
 		}
 		for key, value := range object {
 			normalized := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
-			if normalized == "roomcode" || (normalized == "sdktoken" && !includeSDKToken) {
+			if shouldDrop(normalized) {
 				delete(object, key)
 				continue
 			}
-			redacted, err := redactVoIPSensitiveFields(value, includeSDKToken)
+			redacted, err := redactPayloadJSONValue(value, allowNestedNull, shouldDrop)
 			if err != nil {
 				return nil, err
 			}
@@ -745,7 +768,7 @@ func redactVoIPSensitiveFields(raw json.RawMessage, includeSDKToken bool) (json.
 			return nil, err
 		}
 		for i, value := range values {
-			redacted, err := redactVoIPSensitiveFields(value, includeSDKToken)
+			redacted, err := redactPayloadJSONValue(value, allowNestedNull, shouldDrop)
 			if err != nil {
 				return nil, err
 			}
@@ -997,7 +1020,7 @@ func (b *personalGroupMemberBody) UnmarshalJSON(data []byte) error {
 }
 
 // ProjectOutput converts the transport envelope into the stable personal
-// event output. On malformed VoIP, calendar, card or AI table data it returns a safe typed output
+// event output. On malformed VoIP, calendar, card, meeting, AI table or YiDA data it returns a safe typed output
 // so sensitive transport fields cannot leak through the projection fallback;
 // legacy event families keep their original-envelope fallback behavior.
 func ProjectOutput(ev transport.Event) (any, error) {
@@ -1009,6 +1032,11 @@ func ProjectOutput(ev transport.Event) (any, error) {
 func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (any, error) {
 	data, err := decodePersonalEventData(ev.Data)
 	if err != nil {
+		if isYidaEvent(ev.EventType) {
+			return yidaProjectionError(baseEventOutput{
+				Type: ev.EventType, EventID: ev.EventID, Timestamp: ev.EventBornTime, SubscribeID: ev.SubscribeID,
+			}, "invalid_data")
+		}
 		if isAITableEvent(ev.EventType) || isAITableRawEventData(ev.Data) {
 			return aitableProjectionFailure(ev, "invalid_event_data")
 		}
@@ -1029,6 +1057,15 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 				Payload:     map[string]any{},
 			}, fmt.Errorf("decode personal event data: %w", err)
 		}
+		if IsMeetingEvent(ev.EventType) {
+			output, _ := meetingProjectionError(baseEventOutput{
+				Type:        ev.EventType,
+				EventID:     ev.EventID,
+				Timestamp:   ev.EventBornTime,
+				SubscribeID: ev.SubscribeID,
+			}, "", meetingErrInvalidData)
+			return output, fmt.Errorf("decode personal event data: %w", err)
+		}
 		if IsDriveNodeEvent(ev.EventType) {
 			output, _ := driveProjectionError(baseEventOutput{
 				Type:        ev.EventType,
@@ -1041,9 +1078,6 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 		return ev, fmt.Errorf("decode personal event data: %w", err)
 	}
 
-	if isAITableOutputEvent(ev.EventType, data) {
-		return projectAITableOutput(ev, data, true)
-	}
 	eventType := firstNonEmptyOutput(ev.EventType, data.EventKey)
 	eventID := firstNonEmptyOutput(data.EventID, ev.EventID)
 	timestamp := data.OccurredAtMS
@@ -1051,6 +1085,24 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 		timestamp = ev.EventBornTime
 	}
 	subscribeID := firstNonEmptyOutput(ev.SubscribeID, data.SubID)
+	base := baseEventOutput{
+		Type:        eventType,
+		EventID:     eventID,
+		Timestamp:   timestamp,
+		SubscribeID: subscribeID,
+	}
+	if isYidaEvent(ev.EventType) || isYidaEvent(data.EventKey) {
+		if ev.EventType != "" && data.EventKey != "" && ev.EventType != data.EventKey {
+			if !isYidaEvent(base.Type) {
+				base.Type = data.EventKey
+			}
+			return yidaProjectionError(base, "event_key_mismatch")
+		}
+		return projectYidaEvent(base, data.Payload)
+	}
+	if isAITableOutputEvent(ev.EventType, data) {
+		return projectAITableOutput(ev, data, true)
+	}
 
 	if isMessageReceiveEvent(eventType) {
 		var payload personalMessagePayload
@@ -1086,17 +1138,13 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 		}, nil
 	}
 
-	base := baseEventOutput{
-		Type:        eventType,
-		EventID:     eventID,
-		Timestamp:   timestamp,
-		SubscribeID: subscribeID,
-	}
 	switch {
 	case eventType == EventCalendarEventChanged:
 		return projectCalendarEvent(base, data.Payload)
 	case isMinutesEvent(eventType):
 		return projectMinutesEvent(ev, base, data.Payload)
+	case IsMeetingEvent(eventType):
+		return projectMeetingEvent(base, data.Payload)
 	case IsDriveNodeEvent(eventType):
 		return projectDriveNodeEvent(base, data.Payload)
 	case isReadEvent(eventType):
@@ -1745,6 +1793,9 @@ func outputSchema(eventKey string) map[string]any {
 	if isAITableEvent(eventKey) {
 		return aitableOutputSchema(eventKey)
 	}
+	if isYidaEvent(eventKey) {
+		return yidaOutputSchema(eventKey)
+	}
 	outputType := outputTypeForEvent(eventKey)
 	schema := schemaForStruct(outputType)
 	properties := schema["properties"].(map[string]any)
@@ -1865,6 +1916,14 @@ func outputTypeForEvent(eventKey string) reflect.Type {
 		return reflect.TypeOf(CalendarEventOutput{})
 	case isMinutesEvent(eventKey):
 		return reflect.TypeOf(MinutesEventOutput{})
+	case eventKey == EventMeetingStarted:
+		return reflect.TypeOf(MeetingStartedEventOutput{})
+	case eventKey == EventMeetingMemberJoined:
+		return reflect.TypeOf(MeetingMemberJoinedEventOutput{})
+	case eventKey == EventMeetingEnded:
+		return reflect.TypeOf(MeetingEndedEventOutput{})
+	case eventKey == EventMeetingInvited:
+		return reflect.TypeOf(MeetingInvitedEventOutput{})
 	case IsDriveNodeEvent(eventKey):
 		return reflect.TypeOf(DriveNodeEventOutput{})
 	case isMessageReceiveEvent(eventKey):

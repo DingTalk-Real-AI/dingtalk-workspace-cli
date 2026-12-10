@@ -829,6 +829,7 @@ func newRootCommandWithAssembly(rootCtx context.Context, engine *pipeline.Engine
 func newProcessRootCommandWithEngine(rootCtx context.Context, engine *pipeline.Engine) *cobra.Command {
 	registerSchemaRuntimeDelivery()
 	rootCtx, _ = output.WithResultStore(rootCtx)
+	rootCtx = context.WithValue(rootCtx, grayProcessArgsKey{}, os.Args[1:])
 	return newRootCommandWithMode(rootCtx, engine, true, false, false)
 }
 
@@ -1013,10 +1014,15 @@ func installInvocationExitHandlers(root *cobra.Command, flags *GlobalFlags, cred
 }
 
 func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, loadRuntimeExtensions bool, declarationOnly bool, presentationOnly bool, assemble ...func(*cobra.Command)) *cobra.Command {
+	return newRootWithGrayAccess(rootCtx, engine, loadRuntimeExtensions, declarationOnly, presentationOnly, newGrayAccess, assemble...)
+}
+
+func newRootWithGrayAccess(rootCtx context.Context, engine *pipeline.Engine, loadRuntimeExtensions bool, declarationOnly bool, presentationOnly bool, grayFactory func(*GlobalFlags) cli.GrayAccess, assemble ...func(*cobra.Command)) *cobra.Command {
 	if rootCtx == nil {
 		rootCtx = context.Background()
 	}
 	flags := &GlobalFlags{delegatorInvocation: &delegatorInvocation{}}
+	grayAccess := grayFactory(flags)
 	profileSelector := ""
 	if !declarationOnly {
 		profileSelector = preparseProfileFlag(os.Args[1:])
@@ -1033,6 +1039,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	credentialInvocationSeen := false
 	rootVersionRequested := false
 	rootVersionShortCircuit := false
+	processStartup, _ := rootCtx.Value(authStatusProcessStartupKey{}).(bool)
 	root := &cobra.Command{
 		Use:               "dws",
 		Short:             "DWS CLI",
@@ -1149,6 +1156,12 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 			if err := configureNetworkInvocation(cmd, flags, networkOverrides); err != nil {
 				return err
 			}
+			if err := cli.CheckGrayExecution(cmd, grayAccess); err != nil {
+				return err
+			}
+			if processStartup && !presentationOnly && !declarationOnly {
+				syncBusinessGraySkills(cmd, flags, grayAccess)
+			}
 
 			// Configure global slog level based on --debug / --verbose flags.
 			configureLogLevel(flags)
@@ -1167,7 +1180,7 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 			installOutputSinkRunBoundary(cmd)
 			// 输出初始化在业务 RunE 外层，也可能失败；清理必须包住整个执行入口。
 			cmd.RunE = wrapDelegatorInvocationHook(flags.delegatorInvocation, cmd.RunE, false)
-			if fn := edition.Get().AfterPersistentPreRun; fn != nil && !isAuthStatusReadOnlyCommand(cmd) {
+			if fn := edition.Get().AfterPersistentPreRun; fn != nil && !isAuthStatusReadOnlyCommand(cmd) && !isContextScenarioCommand(cmd) && !isContextInitCommand(cmd) {
 				if err := fn(cmd, args); err != nil {
 					return err
 				}
@@ -1239,7 +1252,8 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	}
 
 	bindPersistentFlags(root, flags)
-	schemaCmd := cli.NewSchemaCommand()
+	graySurface := &cli.GraySurface{}
+	schemaCmd := cli.NewSchemaCommandWithGray(graySurface)
 	mcpCmd := cli.NewMCPCommand()
 	// Wrap the caller so every MCP tool call's shape is recorded to the local
 	// usage log (privacy-preserving; see internal/shortcut/usage). Powers
@@ -1288,12 +1302,12 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		navigationGroup(mcpCmd),
 	}
 	root.AddCommand(utilityCommands...)
+	root.AddCommand(newContextCommand(patCaller, runner, flags))
 
 	// The process argv is available before runtime extension initialization.
 	// Read-only status is local: do not let plugin user-context
 	// preloads or edition extension hooks acquire auth locks before its leaf.
 	readonlyStatusInvocation := false
-	processStartup, _ := rootCtx.Value(authStatusProcessStartupKey{}).(bool)
 	if loadRuntimeExtensions && processStartup {
 		if target, args, err := root.Find(os.Args[1:]); err == nil && target.Name() == "status" && target.Parent() != nil && target.Parent().Name() == "auth" {
 			// Parse with Cobra/pflag semantics (including explicit false, last
@@ -1323,6 +1337,14 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 			fn(root, caller)
 			deduplicateCommands(root)
 		}
+	}
+	grayProducts, err := packagedGrayProducts()
+	if err != nil {
+		panic(fmt.Errorf("%s: %w", grayProductsConfig, err))
+	}
+	productGraySkills, err := mountGrayProducts(root, grayProducts, presentationOnly || readonlyStatusInvocation)
+	if err != nil {
+		panic(fmt.Errorf("%s: %w", grayProductsConfig, err))
 	}
 	if loadRuntimeExtensions {
 		// Resolve plugins only after the complete distribution command tree is
@@ -1355,6 +1377,18 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		}
 	}
 	configureRootHelp(root)
+	graySurface.Bind(root, grayAccess)
+	grayDeclarations := describeGrayRoot(root)
+	grayDeclarations.skills = append(grayDeclarations.skills, productGraySkills...)
+	rootGrayDeclarations.Store(root, grayDeclarations)
+	root.SetContext(rootCtx)
+	if args, process := rootCtx.Value(grayProcessArgsKey{}).([]string); process && !declarationOnly && !readonlyStatusInvocation {
+		prepareExplicitGray(root, args)
+	}
+	presentHelp := root.HelpFunc()
+	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		graySurface.WithPresentation(cmd, func() { presentHelp(cmd, args) })
+	})
 	// Set custom flag error handler for better UX.
 	root.SetFlagErrorFunc(flagErrorWithSuggestions)
 	installReviewedFlagProtectionHandlers(root)
@@ -1362,7 +1396,10 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 		panic(fmt.Sprintf("prepare command tree: %v", err))
 	}
 	installInvocationExitHandlers(root, flags, &credentialInvocationSeen, &rootVersionRequested)
-	root.SetContext(rootCtx)
+
+	if args, ok := rootCtx.Value(grayProcessArgsKey{}).([]string); ok {
+		graySurface.ProtectArgumentDiscovery(root, args)
+	}
 
 	return root
 }
