@@ -6,6 +6,73 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+## [1.0.72] - 2026-12-10
+
+本版本将已交付的 `v1.0.72-beta.1` 晋级正式版，并纳入 beta 后合入的变更。
+
+### Changed
+
+- **SafeChat 引用消息** — 群聊快捷指令、智能读取和原生指令支持解密引用消息；解密失败按消息报告（#1671）。
+- **Windows 遥测进程** — 命令会尽力在后台清理同一安装中超时的发送进程，包括在计时器启动前被挂起的进程（#1687）。
+- **审计身份解析** — 复用请求 OAuth 快照，减少命令结束时的 Keychain 读取；本地缓存仅在凭据版本一致且未过期时使用。
+- **临时凭证状态** — `dws --token "$TOKEN" auth status` 支持只读验证注入凭证，区分认证拒绝和未验证状态。
+
+### Changes since `v1.0.72-beta.1`
+
+### Added
+
+- **EC knowledge spaces** (#1719) — Manage sources, search, read Wiki pages, and expand graphs. The CLI and its Skill follow the account's rollout grants.
+
+- **Context refresh management** — Add `ec stat --view metadata`, `ec task watch update`, `ec source log`, and `ec source refresh`. Refresh policies support default and DingTalk/Feishu category schedules plus DingTalk knowledge-base event toggles. Change lists retain all pages and availability fields; source refresh reports acceptance as pending.
+
+- **Context 空间管理**（DINGEC-94）：新增空间元数据读取、资料更新、增量/全量刷新、归档/恢复、删除、空间 MCP 开关，以及组织访问和成员授权管理。写操作保留版本检查与幂等键，支持离线预览。
+
+- **Meeting invitation event** — `dws event +listen-meeting-invited` (equivalent
+  to `dws event consume user_meeting_invited --flatten`) receives invitations
+  addressed to the current user. The flattened output projects `room_id` for
+  MeetingSDK join, `invite_time`, the optional `inviter_nick_name`, and the
+  MeetingSDK credential group `sdk_app_id`/`sdk_app_uid`/`sdk_expire_time`/
+  `sdk_token`. `sdk_token` is sensitive and emitted by default: pipe stdout
+  directly into the joining process instead of logging or forwarding it, and
+  treat the whole `sdk_*` group as absent when the server did not sign a
+  credential. `corp_id` stays optional because invitations also reach members
+  outside the meeting organization and meetings without an organization.
+  Invitations exclude calendar-only invites; VoIP call invitations remain
+  `user_voip_call_receive_invite`.
+
+- **宜搭个人事件**。使用 `dws event +listen-yida` 一次订阅审批任务、审批单和普通表单的 10 类个人事件。`dws event list --category yida` 可查看目录，`event schema` 和 `event consume` 支持按事件码查询字段及监听。
+
+### Changed
+
+- **Personal chat sends** (#1719) — Accept ordinary user IDs while retaining the open-ID route.
+
+- **Speech records** (#1719) — Document the existing entry point for audio memos, AI calls, and AI conversations.
+
+### Removed
+
+- **Meeting member joined identity fields** — `user_meeting_member_joined`
+  flattened output no longer carries `member.user_id` or `member.corp_id`;
+  `member` keeps only the required `join_time` and the optional `nick_name`.
+  The server no longer resolves the joining member's staffId in the meeting
+  organization, so joins by members outside that organization are delivered
+  instead of dropped. Read the meeting organization from the top-level
+  `corp_id`.
+
+### Fixed
+
+- Add an opt-in Windows telemetry startup experiment that contains a sender until its pipe handoff completes. Set `DWS_TELEMETRY_STARTUP_EXPERIMENT=guarded` to compare it with the default sender on machines affected by #1687.
+
+- **Whiteboard and OSS** (#1719) — Verify appends at the committed revision and show readable OSS errors with 403 authorization guidance.
+
+- **EC source wait** — Wait for the selected sources to publish, preserving their IDs and the server's space summary in the result.
+
+- **EC space creation and deletion** (DINGEC-1266) — preserve the original request key when the write receipt is incomplete and use the known space ID to check the original operation. Creation guidance asks assistants to use one key from the first submission through recovery.
+
+- **Context 创建恢复**（DINGEC-94）：空空间、来源清单和 adoc 创建入口支持显式幂等键，便于记录和恢复中断请求；预览保留同一操作键。补充覆盖全部 12 个管理工具及写后回读的回环 TLS/HTTP 集成验收。
+
+- **EC file upload** — Use `text/markdown` for Markdown files and validate HTTPS storage endpoints before transferring a file.
+
+
 ## [1.0.72-beta.1] - 2026-12-07
 
 ### Fixed
