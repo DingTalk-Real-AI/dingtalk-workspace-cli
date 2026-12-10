@@ -19,7 +19,7 @@ func TestAITableExportDocumentsAutomaticWaitBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := string(data)
+		text := strings.ReplaceAll(string(data), "\r\n", "\n")
 		_, guide, ok := strings.Cut(text, "## 导出数据（默认自动续等）\n\n")
 		if !ok {
 			t.Fatalf("%s missing automatic export wait guide", path)
@@ -332,7 +332,7 @@ func TestAITableDashboardWorkflowIsEmbedded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, workflow, ok := strings.Cut(string(data), "## 分析仪表盘执行闭环\n")
+		_, workflow, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "## 分析仪表盘执行闭环\n")
 		if !ok {
 			t.Fatalf("%s missing dashboard workflow", path)
 		}
@@ -411,7 +411,7 @@ func TestCrossPlatformCoverageAITableDashboardOverviewRoutesToOnDemandGuide(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		index, complex, ok := strings.Cut(string(data), "## 复杂操作\n")
+		index, complex, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "## 复杂操作\n")
 		if !ok {
 			t.Fatalf("%s missing complex operation boundary", overviewPath)
 		}
@@ -562,7 +562,7 @@ func TestAITableDashboardNavigationKeepsOrdinaryCRUDDirect(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			content := string(data)
+			content := strings.ReplaceAll(string(data), "\r\n", "\n")
 			for _, required := range tt.required {
 				if !strings.Contains(content, required) {
 					t.Errorf("missing scoped dashboard navigation %q", required)
