@@ -28,6 +28,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto"
 	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
@@ -1302,31 +1303,48 @@ func DownloadMessageResourcesWithCause(
 			continue
 		}
 
+		recordFailure := func(err error, extra map[string]any) {
+			if firstCause == nil {
+				firstCause = err
+			}
+			row := map[string]any{
+				"resourceType": resourceType,
+				"resourceId":   resourceID,
+				"messageId":    messageID,
+				"error":        err.Error(),
+			}
+			for key, value := range extra {
+				row[key] = value
+			}
+			failures = append(failures, row)
+		}
+
 		data, callErr := resolveMessageResourceDownloadData(
 			rt, resourceType, resourceID, messageID, conversationID)
-		if callErr != nil {
-			if firstCause == nil {
-				firstCause = callErr
-			}
-			failures = append(failures, map[string]any{
-				"resourceType": resourceType,
-				"resourceId":   resourceID,
-				"messageId":    messageID,
-				"error":        callErr.Error(),
-			})
-			continue
+		var resourceURL string
+		var headers map[string]string
+		lookupErr := callErr
+		if lookupErr == nil {
+			resourceURL, headers, lookupErr = resourceDownloadInfo(data)
 		}
-		resourceURL, headers, infoErr := resourceDownloadInfo(data)
-		if infoErr != nil {
-			if firstCause == nil {
-				firstCause = infoErr
+		if lookupErr != nil {
+			// A folder shared in a message also surfaces as a fileId, but the
+			// drive download leaf cannot return a single file for it. Only
+			// after that lookup fails, probe the folder listing; a non-folder
+			// keeps the original download error.
+			if resourceType == "fileId" {
+				if folder, ok := probeMessageResourceFolder(rt, resourceID); ok {
+					folderDownloads, folderFailures, folderCause := downloadMessageResourceFolder(
+						rt, cwd, outputDir, folder, resourceID, messageID, downloadedNames)
+					if firstCause == nil && folderCause != nil {
+						firstCause = folderCause
+					}
+					downloads = append(downloads, folderDownloads...)
+					failures = append(failures, folderFailures...)
+					continue
+				}
 			}
-			failures = append(failures, map[string]any{
-				"resourceType": resourceType,
-				"resourceId":   resourceID,
-				"messageId":    messageID,
-				"error":        infoErr.Error(),
-			})
+			recordFailure(lookupErr, nil)
 			continue
 		}
 		preferredName := resourceDownloadPreferredName(data)
@@ -1345,29 +1363,13 @@ func DownloadMessageResourcesWithCause(
 			preferredName,
 		)
 		if pathErr != nil {
-			if firstCause == nil {
-				firstCause = pathErr
-			}
-			failures = append(failures, map[string]any{
-				"resourceType": resourceType,
-				"resourceId":   resourceID,
-				"messageId":    messageID,
-				"error":        pathErr.Error(),
-			})
+			recordFailure(pathErr, nil)
 			continue
 		}
 		size, downloadErr := resourceDownload(
 			rt.Command().Context(), nil, resourceURL, headers, destPath, rt.Bool("overwrite"))
 		if downloadErr != nil {
-			if firstCause == nil {
-				firstCause = downloadErr
-			}
-			failures = append(failures, map[string]any{
-				"resourceType": resourceType,
-				"resourceId":   resourceID,
-				"messageId":    messageID,
-				"error":        downloadErr.Error(),
-			})
+			recordFailure(downloadErr, nil)
 			continue
 		}
 		downloadedNames[strings.ToLower(filepath.Base(relativePath))] = true
@@ -1390,6 +1392,126 @@ func DownloadMessageResourcesWithCause(
 		"downloads":         downloads,
 		"failures":          failures,
 	}, firstCause
+}
+
+// probeMessageResourceFolder asks the IM folder browser whether fileID is a
+// folder. Any lookup error or non-folder payload reports ok=false.
+func probeMessageResourceFolder(rt *shortcut.RuntimeContext, fileID string) (helpers.MessageResourceFolderExpansion, bool) {
+	data, err := rt.CallMCPData("im", helpers.MessageResourceFolderToolName,
+		helpers.MessageResourceFolderArgs(fileID, true))
+	if err != nil {
+		return helpers.MessageResourceFolderExpansion{}, false
+	}
+	return helpers.ExpandMessageResourceFolder(data)
+}
+
+// downloadMessageResourceFolder downloads every file of an expanded folder
+// under <outputDir>/<folder name>/..., preserving the directory structure.
+// Every path segment is server-provided and is reduced to a safe portable
+// name; the final path still goes through resolveResourceDownloadPath, which
+// confines it to the working directory. An incomplete listing is reported as
+// a failure so callers never mistake a partial folder for the whole folder.
+func downloadMessageResourceFolder(
+	rt *shortcut.RuntimeContext,
+	cwd, outputDir string,
+	folder helpers.MessageResourceFolderExpansion,
+	folderID, messageID string,
+	topLevelNames map[string]bool,
+) (downloads, failures []map[string]any, firstCause error) {
+	rootName := safeFolderSegment(folder.RootName, folder.RootID)
+	rootName = disambiguateResourceDownloadFilename(rootName, topLevelNames)
+	topLevelNames[strings.ToLower(rootName)] = true
+	folderDir := filepath.Join(outputDir, rootName)
+
+	fail := func(err error, extra map[string]any) {
+		if firstCause == nil {
+			firstCause = err
+		}
+		row := map[string]any{
+			"resourceType": "fileId",
+			"resourceId":   folderID,
+			"messageId":    messageID,
+			"folderId":     folderID,
+			"error":        err.Error(),
+		}
+		for key, value := range extra {
+			row[key] = value
+		}
+		failures = append(failures, row)
+	}
+	for _, reason := range folder.Incomplete {
+		fail(apperrors.NewAPI("文件夹内容不完整: "+reason), map[string]any{"stage": "folder-list"})
+	}
+
+	namesByDir := map[string]map[string]bool{}
+	for _, file := range folder.Files {
+		segments := make([]string, 0, len(file.Dir))
+		for _, segment := range file.Dir {
+			segments = append(segments, safeFolderSegment(segment, "folder"))
+		}
+		dir := filepath.Join(append([]string{folderDir}, segments...)...)
+		childExtra := map[string]any{
+			"stage":      "folder-file",
+			"resourceId": file.FileID,
+			"folderPath": strings.Join(append(segments, file.Name), "/"),
+		}
+		data, err := rt.CallMCPData("drive", "download_file", map[string]any{"fileId": file.FileID})
+		var resourceURL string
+		var headers map[string]string
+		if err == nil {
+			resourceURL, headers, err = resourceDownloadInfo(data)
+		}
+		if err != nil {
+			fail(err, childExtra)
+			continue
+		}
+		preferredName := resourceDownloadPreferredName(data)
+		if preferredName == "" {
+			preferredName = file.Name
+		}
+		names := namesByDir[strings.ToLower(dir)]
+		if names == nil {
+			names = map[string]bool{}
+			namesByDir[strings.ToLower(dir)] = names
+		}
+		filename := disambiguateResourceDownloadFilename(
+			resourceDownloadFilename(resourceURL, preferredName), names)
+		destPath, relativePath, err := resolveResourceDownloadPath(
+			cwd, filepath.Join(dir, filename), resourceURL, rt.Bool("overwrite"), preferredName)
+		if err != nil {
+			fail(err, childExtra)
+			continue
+		}
+		size, err := resourceDownload(
+			rt.Command().Context(), nil, resourceURL, headers, destPath, rt.Bool("overwrite"))
+		if err != nil {
+			fail(err, childExtra)
+			continue
+		}
+		names[strings.ToLower(filepath.Base(relativePath))] = true
+		downloads = append(downloads, map[string]any{
+			"resourceType": "fileId",
+			"resourceId":   file.FileID,
+			"messageId":    messageID,
+			"folderId":     folderID,
+			"folderPath":   childExtra["folderPath"],
+			"localPath":    filepath.ToSlash(relativePath),
+			"sizeBytes":    size,
+		})
+	}
+	return downloads, failures, firstCause
+}
+
+// safeFolderSegment reduces an untrusted server folder name to one portable
+// path segment, falling back to the stable ID when the name is unusable.
+func safeFolderSegment(name, fallback string) string {
+	if safe := safeResourceDownloadFilename(name); safe != "" {
+		return safe
+	}
+	if safe := safeResourceDownloadFilename(fallback); safe != "" {
+		return safe
+	}
+	return "folder"
 }
 
 // AttachMessageResourceDownloads publishes the download ledger and folds any

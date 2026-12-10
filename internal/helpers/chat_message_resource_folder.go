@@ -97,6 +97,99 @@ func UnwrapMessageResourceFolderPayload(data map[string]any) map[string]any {
 	return data
 }
 
+// MessageResourceFolderFile 是文件夹树中一个可下载的文件节点。Dir 是从根文件夹
+// 到该文件父目录的原始名称段（服务端返回、未经清洗），调用方落盘前必须自行清洗。
+type MessageResourceFolderFile struct {
+	FileID string
+	Name   string
+	Dir    []string
+}
+
+// MessageResourceFolderExpansion 是一次递归浏览展开后的扁平文件清单。
+// Complete=false 表示服务端快照不完整（预算/深度截断或节点错误）或存在
+// 未展开的子目录，调用方不得把它当作完整文件夹内容。
+type MessageResourceFolderExpansion struct {
+	RootID     string
+	RootName   string
+	Files      []MessageResourceFolderFile
+	Complete   bool
+	StopReason string
+	// Incomplete 逐项说明不完整原因（节点错误、未展开目录、截断），供账本披露。
+	Incomplete []string
+}
+
+// ExpandMessageResourceFolder 把 list_message_resource_folder 的递归快照展开为
+// 文件清单。只有载荷带 root.fileId 且 children 为数组时才认定为文件夹；
+// 其余形态返回 ok=false，调用方应保留原始下载错误，不得把普通文件误判为文件夹。
+func ExpandMessageResourceFolder(data map[string]any) (MessageResourceFolderExpansion, bool) {
+	payload := UnwrapMessageResourceFolderPayload(data)
+	root, _ := payload["root"].(map[string]any)
+	rootID := resourceFolderStringValue(root["fileId"])
+	children, isList := payload["children"].([]any)
+	if rootID == "" || !isList {
+		return MessageResourceFolderExpansion{}, false
+	}
+	expansion := MessageResourceFolderExpansion{
+		RootID:     rootID,
+		RootName:   resourceFolderStringValue(root["name"]),
+		Complete:   payload["complete"] == true,
+		StopReason: resourceFolderStringValue(payload["stopReason"]),
+	}
+	if !expansion.Complete {
+		reason := expansion.StopReason
+		if reason == "" {
+			reason = "unknown"
+		}
+		expansion.Incomplete = append(expansion.Incomplete, "文件夹浏览不完整 stopReason="+reason)
+	}
+	for _, failure := range messageResourceFolderPartialFailures(payload) {
+		expansion.Incomplete = append(expansion.Incomplete, failure.ID+": "+failure.Error.Message)
+	}
+	expandMessageResourceFolderNodes(children, nil, 0, &expansion)
+	return expansion, true
+}
+
+// maxMessageResourceFolderDepth 只防御畸形或循环载荷；服务端自身另有深度预算。
+const maxMessageResourceFolderDepth = 64
+
+func expandMessageResourceFolderNodes(nodes []any, dir []string, depth int, expansion *MessageResourceFolderExpansion) {
+	for _, item := range nodes {
+		node, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		fileID := resourceFolderStringValue(node["fileId"])
+		name := resourceFolderStringValue(node["name"])
+		if name == "" {
+			name = fileID
+		}
+		switch resourceFolderStringValue(node["type"]) {
+		case "file":
+			if fileID == "" {
+				expansion.Complete = false
+				expansion.Incomplete = append(expansion.Incomplete, "文件节点缺少 fileId: "+strings.Join(append(append([]string{}, dir...), name), "/"))
+				continue
+			}
+			expansion.Files = append(expansion.Files, MessageResourceFolderFile{
+				FileID: fileID, Name: name, Dir: append([]string(nil), dir...),
+			})
+		case "folder":
+			childPath := append(append([]string(nil), dir...), name)
+			children, expanded := node["children"].([]any)
+			if !expanded || depth+1 >= maxMessageResourceFolderDepth {
+				expansion.Complete = false
+				expansion.Incomplete = append(expansion.Incomplete, "子目录未展开: "+strings.Join(childPath, "/"))
+				continue
+			}
+			if node["childrenComplete"] == false {
+				expansion.Complete = false
+				expansion.Incomplete = append(expansion.Incomplete, "子目录内容不完整: "+strings.Join(childPath, "/"))
+			}
+			expandMessageResourceFolderNodes(children, childPath, depth+1, expansion)
+		}
+	}
+}
+
 // MessageResourceFolderCommandResult 按契约映射结果 outcome：
 // complete=true → success；complete=false 且服务端 errors 非空 → partial
 // （统一 partial 信封，已获取快照进 succeeded，服务端 errors 逐项进 failed，

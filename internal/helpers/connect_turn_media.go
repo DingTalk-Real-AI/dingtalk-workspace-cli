@@ -92,6 +92,22 @@ func assembleConnectTurnMedia(prompt, clientID, senderID string, mediaCli connec
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[connect][media] 第 %d 个转发%s原始内容下载失败: %v\n", i+1, mediaLabel, err)
 			}
+			// A shared folder also arrives as a fileId, but the drive download
+			// leaf cannot return a single file for it. Probe the folder browser
+			// only after that failure so ordinary files keep their fast path.
+			if err != nil && strings.TrimSpace(fileInfo.FileID) != "" {
+				if folderCli, ok := mediaCli.(connectFolderDownloader); ok {
+					folderCtx, cancel := context.WithTimeout(context.Background(), mediaDownloadTimeout)
+					folder, isFolder := folderCli.downloadMessageFolder(folderCtx, strings.TrimSpace(fileInfo.FileID))
+					cancel()
+					if isFolder {
+						fmt.Fprintf(os.Stderr, "[connect][media] 第 %d 个附件是文件夹，已下载 %d 个文件到 %s（未完成 %d 项）\n", i+1, len(folder.Files), folder.Dir, len(folder.Notes))
+						attachments = append(attachments, folder.Files...)
+						prompt = appendConnectPrompt(prompt, connectFolderPrompt(fileName, folder))
+						continue
+					}
+				}
+			}
 		}
 		switch {
 		case localPath != "":
@@ -142,4 +158,46 @@ func assembleConnectTurnMedia(prompt, clientID, senderID string, mediaCli connec
 		}
 	}
 	return prompt, attachments
+}
+
+func appendConnectPrompt(prompt, addition string) string {
+	if strings.TrimSpace(prompt) == "" {
+		return addition
+	}
+	return prompt + "\n" + addition
+}
+
+// maxConnectFolderPromptFiles keeps the prompt readable; every file is still
+// on disk under the reported directory.
+const maxConnectFolderPromptFiles = 30
+
+func connectFolderPrompt(fallbackName string, folder connectFolderDownload) string {
+	name := strings.TrimSpace(folder.Name)
+	if name == "" {
+		name = fallbackName
+	}
+	var b strings.Builder
+	if len(folder.Files) == 0 && len(folder.Notes) == 0 {
+		fmt.Fprintf(&b, "（用户发来一个文件夹「%s」，该文件夹为空。", name)
+	} else if len(folder.Files) == 0 {
+		fmt.Fprintf(&b, "（用户发来一个文件夹「%s」，但没有成功读取到其中的任何文件。", name)
+	} else {
+		fmt.Fprintf(&b, "（用户发来一个文件夹「%s」，其中 %d 个文件已下载到本地目录 %s，目录结构与原文件夹一致。请读取文件夹中的文件并回答。", name, len(folder.Files), folder.Dir)
+		b.WriteString("文件列表：")
+		for index, file := range folder.Files {
+			if index == maxConnectFolderPromptFiles {
+				fmt.Fprintf(&b, "\n- ……其余 %d 个文件见上述目录", len(folder.Files)-index)
+				break
+			}
+			b.WriteString("\n- " + file.FileName)
+		}
+	}
+	if len(folder.Notes) > 0 {
+		b.WriteString("\n以下内容未能读取，请明确告知用户：")
+		for _, note := range folder.Notes {
+			b.WriteString("\n- " + note)
+		}
+	}
+	b.WriteString("）")
+	return b.String()
 }
