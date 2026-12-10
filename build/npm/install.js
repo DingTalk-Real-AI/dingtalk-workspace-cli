@@ -937,94 +937,10 @@ function publishCacheAtomically(sourceDir, cacheDir, copyFn = copyChildren) {
   }
 }
 
-function installSkillsToHomes(skillRoot) {
-  const homeDir = os.homedir();
-  const managedNames = readManagedSkillNames(homeDir);
-  let installed = 0;
-  let attempted = 0;
-  let failed = 0;
-
-  const installToBase = (baseDir) => {
-    const victims = [path.join(baseDir, "dws")];
-    if (fs.existsSync(baseDir)) {
-      for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
-        if ((entry.isDirectory() || entry.isSymbolicLink()) && isManagedMultiSkillDir(path.join(baseDir, entry.name), managedNames)) {
-          victims.push(path.join(baseDir, entry.name));
-        }
-      }
-    }
-    try {
-      publishManagedMonoSkillSetAtomically(homeDir, skillRoot, baseDir, victims);
-    } catch (err) {
-      console.warn(`⚠️  跳过 ${baseDir}（mono 集合发布失败，已回滚）: ${err.message}`);
-      return false;
-    }
-    return true;
-  };
-
-  const canonicalBase = path.join(homeDir, ".agents", "skills");
-  attempted += 1;
-  if (installToBase(canonicalBase)) {
-    installed += 1;
-  } else {
-    failed += 1;
-  }
-
-  if (installed > 0) {
-    for (const target of resolvedAgentTargets(homeDir)) {
-      const { agentDir, baseDir, universal } = target;
-      if (!agentTargetDetected(target) || samePhysicalDir(baseDir, canonicalBase)) continue;
-      attempted += 1;
-      if (universal) {
-        // Cleanup-only migration: universal Agents read the canonical store
-        // directly, so nothing is installed here. A retire failure leaves an
-        // obsolete copy in place — worth a warning, never a reason to fail an
-        // install whose canonical store and links all succeeded.
-        try {
-          retireManagedSkillRoot(homeDir, baseDir, managedNames);
-        } catch (err) {
-          console.warn(`⚠️  Agent Skill 旧副本迁移失败（不影响本次安装）${baseDir}: ${err.message}`);
-        }
-        continue;
-      }
-      const victims = [path.join(baseDir, "dws")];
-      if (fs.existsSync(baseDir)) {
-        for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
-          if ((entry.isDirectory() || entry.isSymbolicLink()) && isManagedMultiSkillDir(path.join(baseDir, entry.name), managedNames)) {
-            victims.push(path.join(baseDir, entry.name));
-          }
-        }
-      }
-      try {
-        publishCanonicalLinksAtomically(homeDir, canonicalBase, baseDir, ["dws"], victims);
-        installed += 1;
-      } catch (linkErr) {
-        if (installToBase(baseDir)) {
-          console.log(`ℹ️  ${baseDir} 已自动使用兼容方式安装，可正常使用`);
-          installed += 1;
-        } else failed += 1;
-      }
-    }
-  }
-  if (installed === 0) {
-    throw new Error("未安装任何 mono Skill：所有检测到的 Agent 目标均失败");
-  }
-  if (failed > 0) {
-    throw new Error(`有 ${failed} 个 Agent 目标安装 mono Skill 失败`);
-  }
-  fs.rmSync(path.join(skillStateDir(homeDir), "skills-state.json"), { force: true });
-  console.log(`✅ DWS Skills 安装完成`);
-  console.log(`   统一安装位置：${canonicalBase}`);
-  console.log(`   已自动适配本机上检测到的 Agent`);
-  console.log(`ℹ️  下一步：请重启已打开的 Agent，使新 Skills 生效`);
-}
-
 // multiTreeHasSkills mirrors multi_tree_has_skills in scripts/install.sh and
 // Test-MultiTreeHasSkills in scripts/install.ps1: true only when the multi
 // bundle carries at least one product skill (a subdir with SKILL.md). An
-// empty or corrupt multi/ tree must never select the multi branch nor refresh
-// the multi cache — installing it would wipe existing skills and lay down
-// nothing.
+// empty or corrupt tree must fail before any installed Skill is changed.
 function multiTreeHasSkills(dir) {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
     return false;
@@ -1538,93 +1454,6 @@ function publishManagedMultiSkillSetAtomically(
   }
 }
 
-// Publish mono plus every mutually-exclusive managed multi victim as one
-// transaction. The complete dws/ tree is staged before any live directory is
-// moved; a later backup or publish failure restores the exact previous set.
-function publishManagedMonoSkillSetAtomically(
-  homeDir,
-  monoRoot,
-  baseDir,
-  victims,
-  options = {},
-) {
-  const copyFn = options.copyFn || copyChildren;
-  const removeFn = options.removeFn || ((dir) => fs.rmSync(dir, { recursive: true, force: true }));
-  const rollbackRenameFn = options.rollbackRenameFn || ((source, target) => renamePathNoReplaceSync(source, target));
-  const moveOptions = skillMoveOptions(options);
-  fs.mkdirSync(baseDir, { recursive: true });
-  const stageRoot = fs.mkdtempSync(path.join(baseDir, ".dws-mono-set.tmp-"));
-  const stagedDir = path.join(stageRoot, "dws");
-  const destDir = path.join(baseDir, "dws");
-  const backups = [];
-  const published = [];
-
-  const restore = () => {
-    const restoreErrors = [];
-    for (let i = published.length - 1; i >= 0; i -= 1) {
-      try {
-        rollbackPublishedSkillPath(published[i], { restoreRenameFn: rollbackRenameFn, removeFn });
-      } catch (err) {
-        restoreErrors.push(`remove ${published[i].destination}: ${err.message}`);
-      }
-    }
-    for (let i = backups.length - 1; i >= 0; i -= 1) {
-      const item = backups[i];
-      try {
-        fs.mkdirSync(path.dirname(item.original), { recursive: true });
-        movePathRecoverablySync(item.backup, item.original, moveOptions);
-      } catch (err) {
-        restoreErrors.push(`restore ${item.original} from ${item.backup}: ${err.message}`);
-      }
-    }
-    if (restoreErrors.length > 0) {
-      throw new Error(restoreErrors.join("; "));
-    }
-  };
-
-  try {
-    copyFn(monoRoot, stagedDir);
-
-    const seen = new Set();
-    for (const victim of victims) {
-      const normalized = path.resolve(victim);
-      if (seen.has(normalized)) {
-        continue;
-      }
-      seen.add(normalized);
-      backupAndRemoveSkillDir(homeDir, victim, backups, moveOptions);
-    }
-
-    const publication = publishSkillDirNoReplace(stagedDir, destDir, options);
-    if (!skillPublicationMatches(destDir, publication)) {
-      let live = null;
-      try {
-        live = fs.lstatSync(destDir, { bigint: true });
-      } catch (_) {
-        live = null;
-      }
-      if (live && live.dev.toString() === publication.device && live.ino.toString() === publication.inode) {
-        try {
-          rollbackPublishedSkillPath(publication, { restoreRenameFn: rollbackRenameFn, removeFn });
-        } catch (retractErr) {
-          throw new Error(`Skill publish state uncertain: dest ${destDir} confirmation failed; retract failed: ${retractErr.message}`);
-        }
-      }
-      throw new Error(`published Skill identity changed before confirmation: ${destDir}`);
-    }
-    published.push(publication);
-  } catch (err) {
-    try {
-      restore();
-    } catch (restoreErr) {
-      throw new Error(`${err.message}; rollback failed: ${restoreErr.message}`);
-    }
-    throw err;
-  } finally {
-    removeFn(stageRoot);
-  }
-}
-
 function writeSkillsState(homeDir, multiRoot, skills, multiTargets) {
   const version = process.env.npm_package_version || process.env.DWS_PACKAGE_VERSION || "unknown";
   const managedSkills = [...skills].sort().map((name) => ({
@@ -1679,10 +1508,8 @@ function writeSkillsState(homeDir, multiRoot, skills, multiTargets) {
   }
 }
 
-// installMultiSkillsToHomes mirrors installSkillsToHomes for the multi bundle:
-// every product skill becomes a sibling directory of the agent home. Mutual
-// exclusion: the mono leftover (dws/) and stale, proven DWS-managed skills not
-// present in the new bundle are removed first.
+// Publish each product Skill, backing up the old dws/ entry and stale managed
+// Skills as part of the same per-target transaction.
 function installMultiSkillsToHomes(multiRoot) {
   const homeDir = os.homedir();
   const skills = fs
@@ -1701,7 +1528,7 @@ function installMultiSkillsToHomes(multiRoot) {
   const installToBase = (baseDir) => {
     fs.mkdirSync(baseDir, { recursive: true });
     const victims = [path.join(baseDir, "dws")];
-    // Mutual exclusion: include the mono leftover and stale managed skills in
+    // Include the old dws/ entry and stale managed Skills in
     // the same transaction as every replaced bundled skill.
     for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
       if (
@@ -1741,7 +1568,7 @@ function installMultiSkillsToHomes(multiRoot) {
       if (!agentTargetDetected(target) || samePhysicalDir(baseDir, canonicalBase)) continue;
       attempted += 1;
       if (universal) {
-        // Cleanup-only migration (see installSkillsToHomes): nothing is
+        // Cleanup-only migration: nothing is
         // installed in a universal root, so a retire failure must not fail an
         // otherwise complete install. Go records the same case as a failed
         // directory yet still returns success for the run.
@@ -1788,78 +1615,53 @@ function installMultiSkillsToHomes(multiRoot) {
   console.log(`ℹ️  下一步：请重启已打开的 Agent，使新 Skills 生效`);
 }
 
-// resolveSkillMode mirrors scripts/install.sh: DWS_SKILL_MODE (mono|multi)
-// wins; multi is the default. The --skill-mode flag accepts both the space
-// form (`--skill-mode mono`) and the equals form (`--skill-mode=mono`).
-function resolveSkillMode() {
-  const raw = (process.env.DWS_SKILL_MODE || "").trim().toLowerCase();
-  if (raw === "mono" || raw === "multi") {
-    return raw;
+function validateSkillMode(value, option) {
+  const mode = value.trim().toLowerCase();
+  if (mode === "mono") {
+    throw new Error(`${option}: mono mode has been retired. The multi Skill set is installed by default.`);
   }
-  if (raw !== "") {
-    throw new Error(`invalid DWS_SKILL_MODE='${process.env.DWS_SKILL_MODE}'. Use 'mono' or 'multi'.`);
+  if (mode !== "" && mode !== "multi" && process.env.DWS_NO_SKILLS !== "1") {
+    throw new Error(`Invalid ${option}='${value}'. Use multi.`);
   }
-  let fromFlag;
-  const flagIndex = process.argv.indexOf("--skill-mode");
-  if (flagIndex !== -1 && process.argv[flagIndex + 1]) {
-    fromFlag = process.argv[flagIndex + 1];
-  } else {
-    const equalsArg = process.argv.find((arg) => arg.startsWith("--skill-mode="));
-    if (equalsArg) {
-      fromFlag = equalsArg.slice("--skill-mode=".length);
-    }
-  }
-  if (fromFlag !== undefined) {
-    const mode = fromFlag.trim().toLowerCase();
-    if (mode === "mono" || mode === "multi") {
-      return mode;
-    }
-    throw new Error(`invalid --skill-mode '${fromFlag}'. Use 'mono' or 'multi'.`);
-  }
-  return "multi";
 }
 
-// cacheUserSkills copies the mono and multi trees out of the freshly extracted
-// dws-skills.zip into ~/.dws/skills/{mono,multi}/ so that `dws skill setup`
-// can fall back to a user-local cache when --source is not provided. A cache
-// is only refreshed when the new bundle actually carries that tree — an
-// empty/corrupt multi/ (or a missing mono tree) must never wipe a previously
-// good cache.
-function cacheUserSkills(extractedSkillsRoot, publishFn = publishCacheAtomically, homeDir = os.homedir()) {
-  const cacheBase = path.join(homeDir, ".dws", "skills");
-
-  const refreshCache = (label, sourceDir, cacheDir) => {
-    try {
-      publishFn(sourceDir, cacheDir);
-    } catch (err) {
-      console.warn(
-        `⚠️  ${label} Skill cache refresh failed at ${cacheDir}; the CLI is installed. ` +
-          `Run 'dws skill setup' to refresh Skills: ${err.message}`,
-      );
+function validateSkillModeOptions() {
+  validateSkillMode(process.env.DWS_SKILL_MODE || "", "DWS_SKILL_MODE");
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--skill-mode") {
+      validateSkillMode(args[i + 1] || "", "--skill-mode");
+      i += 1;
+    } else if (arg.startsWith("--skill-mode=")) {
+      validateSkillMode(arg.slice("--skill-mode=".length), "--skill-mode");
     }
-  };
+  }
+}
 
-  const monoSource = fs.existsSync(path.join(extractedSkillsRoot, "mono", "SKILL.md"))
-    ? path.join(extractedSkillsRoot, "mono")
-    : extractedSkillsRoot;
-  if (fs.existsSync(path.join(monoSource, "SKILL.md"))) {
-    const monoCache = path.join(cacheBase, "mono");
-    refreshCache("Mono", monoSource, monoCache);
+// Refresh the optional local cache only after validating the multi tree.
+function cacheUserSkills(extractedSkillsRoot, publishFn = publishCacheAtomically, homeDir = os.homedir()) {
+  const multiSource = path.join(extractedSkillsRoot, "multi");
+  if (!multiTreeHasSkills(multiSource)) {
+    return;
   }
 
-  const multiSource = path.join(extractedSkillsRoot, "multi");
-  if (multiTreeHasSkills(multiSource)) {
-    const multiCache = path.join(cacheBase, "multi");
-    refreshCache("Multi", multiSource, multiCache);
+  const cacheDir = path.join(homeDir, ".dws", "skills", "multi");
+  try {
+    publishFn(multiSource, cacheDir);
+  } catch (err) {
+    console.warn(
+      `⚠️  Multi Skill cache refresh failed at ${cacheDir}; the CLI is installed. ` +
+        `Run 'dws skill setup' to refresh Skills: ${err.message}`,
+    );
   }
 }
 
 function main() {
+  validateSkillModeOptions();
   const packageRoot = __dirname;
   const assetsDir = path.join(packageRoot, "assets");
   const vendorDir = path.join(packageRoot, "vendor");
-  // Extract dws-skills.zip into a staging directory so we can split mono/
-  // (installed to agent homes) from multi/ (cached for later setup use).
   const skillsStaging = path.join(packageRoot, "share", "skills");
   const assetName = PLATFORM_MAP[`${process.platform}-${process.arch}`];
   if (!assetName) {
@@ -1885,31 +1687,11 @@ function main() {
 
   extractSkills(skillsPath, skillsStaging);
 
-  // For backward compatibility, the zip root carries a copy of mono content
-  // (SKILL.md + references/ + scripts/). Prefer the explicit mono/ subdir
-  // when present; fall back to the staging root otherwise.
-  const monoRoot = fs.existsSync(path.join(skillsStaging, "mono", "SKILL.md"))
-    ? path.join(skillsStaging, "mono")
-    : skillsStaging;
-  // A mono install requires an actual SKILL.md at the root of monoRoot. On a
-  // multi-only zip monoRoot would degrade to the staging root and copy the
-  // whole bundle (multi/ included) into a dws/ directory — skip instead.
-  const monoHasSkill = fs.existsSync(path.join(monoRoot, "SKILL.md"));
   const multiRoot = path.join(skillsStaging, "multi");
-  const skillMode = resolveSkillMode();
-  if (skillMode === "multi" && multiTreeHasSkills(multiRoot)) {
-    console.log(`Skill mode: multi — installing per-product skills`);
-    installMultiSkillsToHomes(multiRoot);
-  } else {
-    if (skillMode === "multi") {
-      console.log("multi skill tree not found or empty in bundle; falling back to mono.");
-    }
-    if (monoHasSkill) {
-      installSkillsToHomes(monoRoot);
-    } else {
-      console.log("mono skill tree not found in bundle; skipping skill install.");
-    }
+  if (!multiTreeHasSkills(multiRoot)) {
+    throw new Error("No installable multi Skills found in dws-skills.zip.");
   }
+  installMultiSkillsToHomes(multiRoot);
   cacheUserSkills(skillsStaging);
   const binary = path.join(vendorDir, process.platform === "win32" ? "dws.exe" : "dws");
   childProcess.spawnSync(binary, ["skill", "sync-installed"], { stdio: "ignore", timeout: 15000 });
@@ -1931,7 +1713,6 @@ module.exports = {
   publishCacheAtomically,
   cacheUserSkills,
   publishCanonicalLinksAtomically,
-  publishManagedMonoSkillSetAtomically,
   publishManagedMultiSkillSetAtomically,
   recordSkillPathPublicationSync,
   rollbackPublishedSkillPath,

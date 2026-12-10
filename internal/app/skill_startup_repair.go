@@ -24,7 +24,7 @@ func detectNestedMultiSkillLayout() (bool, error) {
 	}
 	for _, rel := range skillSetupAgentHomes {
 		nested := filepath.Join(home, rel, "dws", "multi")
-		if isSkillSourceRoot(nested, skillSetupModeMulti) {
+		if isSkillSourceRoot(nested) {
 			return true, nil
 		}
 	}

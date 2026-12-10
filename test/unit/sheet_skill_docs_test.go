@@ -17,7 +17,6 @@ func TestCrossPlatformCoverageSheetSkillRoutesImportTemplatesAndValidation(t *te
 
 	rootReferences := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "sheet.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "sheet.md"),
 	}
 	for _, path := range rootReferences {
 		content, err := os.ReadFile(path)
@@ -50,7 +49,6 @@ func TestCrossPlatformCoverageSheetSkillRoutesImportTemplatesAndValidation(t *te
 
 	writeReferences := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "sheet", "sheet-write-data.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "sheet", "sheet-write-data.md"),
 	}
 	for _, path := range writeReferences {
 		content, err := os.ReadFile(path)
@@ -72,7 +70,6 @@ func TestCrossPlatformCoverageSheetSkillRoutesImportTemplatesAndValidation(t *te
 
 	chartReferences := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "sheet", "sheet-chart.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "sheet", "sheet-chart.md"),
 	}
 	for _, path := range chartReferences {
 		content, err := os.ReadFile(path)

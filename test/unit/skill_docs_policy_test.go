@@ -111,7 +111,6 @@ func TestDevScopeSkillDocumentsExposeScopeCommands(t *testing.T) {
 		t.Errorf("scope skill doc must label --dry-run as local preview, not server precheck")
 	}
 	for _, path := range []string{
-		filepath.Join(root, "skills", "mono", "references", "products", "dev.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "dev", "dev-index.md"),
 	} {
 		navContent, err := os.ReadFile(path)
@@ -134,7 +133,6 @@ func TestEventSkillUsesFlatOutputContract(t *testing.T) {
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-im.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -189,7 +187,6 @@ func TestEventSkillDocumentsReviewedCardCallbackContract(t *testing.T) {
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-card.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -267,7 +264,6 @@ func TestCrossPlatformCoverageEventSkillPinsSubscriptionRetryOrchestrationContra
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-im.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 		filepath.Join(root, "docs", "event-subprocess-contract.md"),
 	}
 	for _, path := range paths {
@@ -333,7 +329,6 @@ func TestCrossPlatformCoverageEventSkillDocumentsSubscriptionGuardOperations(t *
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-im.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 		filepath.Join(root, "docs", "event-subprocess-contract.md"),
 	}
 	for _, path := range paths {
@@ -390,7 +385,6 @@ func TestEventSkillFrontmatterAdvertisesGroupMemberLifecycle(t *testing.T) {
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
 	paths := []string{
-		filepath.Join(root, "skills", "mono", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 	}
 	for _, path := range paths {
@@ -685,7 +679,6 @@ func TestCrossPlatformCoverageDocSkillPinsExactVersionRoutesAndHelpBudget(t *tes
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-doc", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-doc", "references", "doc.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "doc.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -763,7 +756,6 @@ func TestCrossPlatformCoverageDocSkillReferenceLoadingBudget(t *testing.T) {
 	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-doc", "SKILL.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "doc.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -794,7 +786,6 @@ func TestMinutesPermissionAddRequiresExplicitPolicy(t *testing.T) {
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
 	paths := []string{
-		filepath.Join(root, "skills", "mono", "references", "products", "minutes.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-minutes", "references", "minutes.md"),
 	}
 	for _, path := range paths {
@@ -827,7 +818,6 @@ func TestAITablePsqlSkillDocumentsReadOnlyDiscoveryFlow(t *testing.T) {
 		filepath.Join(root, "skills", "multi", "dingtalk-aitable", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-aitable", "references", "aitable.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-aitable", "references", "aitable", "aitable-psql.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "aitable.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)

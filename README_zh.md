@@ -66,26 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace
 irm https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace-cli/main/scripts/install.ps1 | iex
 ```
 
-<details>
-<summary><strong>Skill 模式：mono 与 multi</strong></summary>
-
-安装时可以选择两种 skill 组织方式。两种模式下 CLI 命令完全一样（`dws aitable ...` / `dws calendar ...`），区别只在 Agent 那边读到的 skill 文档结构。
-
-| 模式 | 安装内容 | 适合场景 |
-|------|----------|----------|
-| **multi**（默认） | 按产品拆分的独立 skill（`dingtalk-aitable` / `dingtalk-calendar` / `dingtalk-chat` ...） | 单产品任务；每次召唤上下文更小 |
-| **mono**（legacy） | 一个 `dws` skill，覆盖全部产品 | 跨产品组合操作；单一入口召唤 |
-
-> 安装与升级默认均为 multi。mono 仍可通过 `DWS_SKILL_MODE=mono` 或 `dws skill setup --mode mono` 使用。问题请提 issue 反馈。
-
-怎么选：
-
-- **快速安装**（上方一行 curl）：非交互，默认装 `multi`。
-- **TTY 安装**（先下载再执行）：`curl -O .../install.sh && bash install.sh`，会弹出 `1) multi  2) mono` 选项（默认 1）。
-- **环境变量覆盖**：`curl -fsSL ... | DWS_SKILL_MODE=mono sh`。
-- **装完之后再切换**：`dws skill setup --mode mono`（或 `--mode multi`），核对列出的路径后交互确认。
-
-</details>
+安装与升级统一使用按产品拆分的 Skill。旧版 `dws/` Skill 会在迁移时备份到 `~/.dws/skill-backups/`。
 
 <details>
 <summary>其他安装方式</summary>
@@ -396,7 +377,7 @@ dws whiteboard template public list --query "复盘" --format json
 
 `whiteboard.json` 为 OpenNodes 源文件。SVG 是本地预览，需要查看还原程度和警告，并确认当前预览后再创建白板；更新前使用 `+diff` 检查拟写入内容，再执行 `+update`。模板 `save`／`create` 命令的 `--dry-run` 是可选的服务端预检，不实际保存模板或创建白板。
 
-详见[白板参考](./skills/mono/references/products/whiteboard.md)、[Diff 指南](./skills/mono/references/products/whiteboard/diff.md)和 [SVG 预渲染指南](./skills/mono/references/products/whiteboard/render.md)。
+详见[白板参考](./skills/multi/dingtalk-misc/references/whiteboard.md)、[Diff 指南](./skills/multi/dingtalk-misc/references/whiteboard/diff.md)和 [SVG 预渲染指南](./skills/multi/dingtalk-misc/references/whiteboard/render.md)。
 
 ## 在 Agent 中使用
 
@@ -452,16 +433,9 @@ npx skills add DingTalk-Real-AI/dingtalk-workspace-cli -g
 
 该命令发现 `skills/multi/dingtalk-*/SKILL.md`（`skills/` 下三层的目录布局，正是 `npx skills add` 已支持的扫描深度），并把 `dingtalk-calendar`、`dingtalk-chat` 等安装到 [vercel-labs/skills](https://github.com/vercel-labs/skills) 已识别的 Agent 目录：默认是项目 `.agents/skills/`，加 `-g` 则装到用户全局 `.agents/skills`，并链接到 `~/.cursor/skills`、`~/.claude/skills` 等已登记的 Agent home。
 
-不带 `-y` 时，安装器会先列出要安装的 skill、目标目录以及对已存在同名内容的处理方式，经确认后才写入。交互式安装和首次全局安装请保留该确认。`-y` 仅用于自动化场景：只有在用户明确确认了安装目标与覆盖行为之后才应加上——该路径不维护 `dws skill setup` 的所有权、备份与 mono↔multi 互斥清理状态，跳过确认可能在未经用户同意的情况下替换用户文件。
+不带 `-y` 时，安装器会先列出要安装的 skill、目标目录以及对已存在同名内容的处理方式，经确认后才写入。交互式安装和首次全局安装请保留该确认。`-y` 仅用于自动化场景：只有在用户明确确认了安装目标与覆盖行为之后才应加上——该路径不维护 `dws skill setup` 的所有权、备份与 旧版 `dws/` 清理状态，跳过确认可能在未经用户同意的情况下替换用户文件。
 
-一体式 mono skill（`skills/mono`，frontmatter 名为 `dws`）标了 `metadata.internal: true`，**不是**默认可安装 skill，因此 Agent 不会在 `dws` 与各产品 skill 之间双重路由。
-
-`dws skill setup` 仍是进阶用户 / 国内 / 升级路径：负责 Gitee 回退、升级时刷新 skill、`~/.dws/skills-state.json` 所有权，以及 mono↔multi 互斥清理。
-
-仓库仍保留两棵源树：
-
-- `skills/multi/` — 每个产品一个独立 skill（`dingtalk-aitable/` / `dingtalk-calendar/` / `dingtalk-chat/` ...），每个 skill 自带 `SKILL.md`。`npx skills add` 与 `dws skill setup` 的默认源。
-- `skills/mono/` — 单 skill 布局（一个 `SKILL.md` + `references/products/`），legacy。对 `npx skills add` 隐藏；`dws skill setup --mode mono` 以及 curl / zip 安装器仍会安装它。
+公共发现和内置安装都使用 `skills/multi/`。每个产品目录（如 `dingtalk-aitable/`、`dingtalk-calendar/`、`dingtalk-chat/`）各有一个 `SKILL.md`。
 
 Schema 生成的叶子 safety/参数/选型文案由 Go 中的 ProductDecl / ContractFinal 声明驱动。原 `internal/cli/schema_hints/` HintFile 目录已完全退役，不得重新引入。
 
@@ -472,14 +446,9 @@ Schema 生成的叶子 safety/参数/选型文案由 Go 中的 ProductDecl / Con
 **进阶用户 / 国内 / 升级：`dws skill setup`**
 
 ```bash
-# 交互式：提示选模式 + 目标 Agent
+# 预览全部已检测的 Agent 及待备份目录，再交互确认
+dws skill setup --dry-run
 dws skill setup
-
-# 先预览 mono setup 将备份和替换的精确目录
-dws skill setup --mode mono --target all --dry-run
-
-# 交互执行并确认列出的目录
-dws skill setup --mode mono --target all
 
 # 先预览，再交互确认装到某一个 Agent home
 dws skill setup --mode multi --target cursor --dry-run
@@ -492,30 +461,21 @@ DWS_SKILL_SOURCE=/绝对路径/dws-skills-解压目录 dws skill setup --mode mu
 
 | 参数 | 取值 | 说明 |
 |------|------|------|
-| `--mode` | `mono` \| `multi` | skill 布局，不指定则交互式询问 |
-| `--target` | `all` \| `claude` \| `cursor` \| `codex` \| `zcode` \| `opencode` \| `qoder` | 安装目标；`all` 表示铺到检测到的具体 Agent home（ZCode 为 `~/.zcode/skills`），仅在未检测到具体 Agent 时回退到 `~/.agents/skills` |
-| `--source` | 路径 | 本地源目录（覆盖内置 skills）；支持模式目录、`dws-skills.zip` 解压根目录或包含 `skills/` 的源码仓库根目录 |
+| `--mode` | `multi` | 可省略 |
+| `--target` | `all` \| `claude` \| `cursor` \| `codex` \| `zcode` \| `opencode` \| `qoder` | 安装目标；`all` 表示使用 `~/.agents/skills` 并适配检测到的 Agent（ZCode 为 `~/.zcode/skills`） |
+| `--source` | 路径 | 本地源目录（覆盖内置 skills）；支持 `multi/` 目录、`dws-skills.zip` 解压根目录或包含 `skills/` 的源码仓库根目录 |
 | `--yes` | — | 仅供脚本使用：跳过确认提示。删除操作仍会先备份到 `~/.dws/skill-backups/` |
 
-> setup 命令可能移除对面模式残留（装 multi 删 `dws/`，装 mono 清理统一状态中登记或属于状态上线前精确官方名称集合的 multi Skill）以及不在 bundle 内的过期受管 Skill。DWS 在 `~/.dws/skills-state.json`（或 `$DWS_CONFIG_DIR/skills-state.json`）集中记录所有权、安装版本、来源和内容摘要。仅有 `dingtalk-*` 前缀不能触发清理，因此其他同前缀市场/用户 Skill 会保留。所有删除都会先列入确认预览，并备份到 `~/.dws/skill-backups/<时间戳>/`；备份失败的目录会保留原样、绝不删除。非交互环境应先用 `--dry-run` 核对输出，再由调用方显式决定是否使用仅供脚本的确认跳过参数。
+> setup 命令可能移除旧版 `dws/` 目录以及不在 bundle 内的过期受管 Skill。DWS 在 `~/.dws/skills-state.json`（或 `$DWS_CONFIG_DIR/skills-state.json`）集中记录所有权、安装版本、来源和内容摘要。仅有 `dingtalk-*` 前缀不能触发清理，因此其他同前缀市场/用户 Skill 会保留。所有删除都会先列入确认预览，并备份到 `~/.dws/skill-backups/<时间戳>/`；备份失败的目录会保留原样、绝不删除。非交互环境应先用 `--dry-run` 核对输出，再由调用方显式决定是否使用仅供脚本的确认跳过参数。
 
 multi setup 或 upgrade 后，DWS 会把官方 bundle 快照和统一所有权元数据写入 `~/.dws/skills-state.json`（或 `$DWS_CONFIG_DIR/skills-state.json`）。每次 upgrade 都会安装并覆盖该版本的全部预制 Skill；手工删除或通过 setup 排除预制 Skill 不会永久保留，下次 upgrade 会恢复。`dws upgrade --force` 还允许在没有新版本时重装当前 CLI 版本。
 
-环境变量：`DWS_SKILL_MODE=mono|multi`（`install.sh` / `install.ps1` 也认）、`DWS_SKILL_SOURCE=<路径>`。
+使用 `DWS_SKILL_SOURCE=<路径>` 可指定本地 Skill 源。
 
-**包含内容（mono 布局）：**
-
-| 组件 | 路径 | 说明 |
-|------|------|------|
-| 主 Skill | `skills/mono/SKILL.md` | 意图路由、决策树、安全规则、错误处理 |
-| 产品参考 | `skills/mono/references/products/*.md` | 各产品命令详细参考（aitable、chat、calendar 等） |
-| 意图指南 | `skills/mono/references/intent-guide.md` | 易混淆场景消歧（如 report vs todo） |
-| 全局参考 | `skills/mono/references/global-reference.md` | 认证、输出格式、全局 flag |
-| 错误码 | `skills/mono/references/error-codes.md` | 错误码 + 调试流程 |
-| 现成脚本 | `skills/mono/scripts/*.py` | 13 个批量操作脚本（见下方） |
+[共享 Skill](./skills/multi/dingtalk-shared/SKILL.md)维护跨产品路由、认证、输出与错误处理规则。产品参考与自动化脚本位于对应 Skill 目录。
 
 <details>
-<summary><strong>现成脚本</strong> — 13 个 Python 脚本，覆盖常见多步工作流</summary>
+<summary><strong>现成脚本</strong> — 常见多步工作流的 Python 脚本</summary>
 
 | 脚本 | 说明 |
 |------|------|
@@ -531,7 +491,7 @@ multi setup 或 upgrade 后，DWS 会把官方 bundle 快照和统一所有权�
 | `contact_dept_members.py` | 按部门名称搜索并列出所有成员 |
 | `attendance_my_record.py` | 查看我今天/本周/指定日期的考勤记录 |
 | `attendance_team_shift.py` | 查询团队成员本周排班和出勤统计 |
-| `report_inbox_today.py` | 查看今天收到的日志列表及详情 |
+| [`report_received_today.py`](./skills/multi/dingtalk-misc/scripts/report_received_today.py) | 汇总收到的日志，使用 `dws report entry get` 读取指定正文 |
 
 </details>
 
@@ -709,7 +669,7 @@ dws api POST https://oapi.dingtalk.com/media/upload \
 | 域名白名单 | 仅允许 `api.dingtalk.com` 和 `oapi.dingtalk.com`，防止 Token 泄露 |
 | 自动分页 | `--page-all` 自动遍历所有分页。`--page-limit` 控制翻页上限（默认 10，设为 0 不限制，硬上限 500 防止死循环） |
 | 安全传输 | 仅允许 HTTPS/443 和同源 HTTPS 重定向；JSON/错误响应有限读取，二进制流式原子下载 |
-| Agent 发现 | 现有产品命令未覆盖时，内置 misc/mono Skill 指导 Agent 从 `https://open.dingtalk.com/llms.txt` 分层定位官方接口；Raw `api` 本身不进入 Agent Schema |
+| Agent 发现 | 现有产品命令未覆盖时，内置 `dingtalk-misc` Skill 指导 Agent 从 `https://open.dingtalk.com/llms.txt` 分层定位官方接口；Raw `api` 本身不进入 Agent Schema |
 
 `dws api` 只自动使用企业内部应用的 App Token，不读取 OAuth User Token，也不提供 `--as user` / `--user`。优先使用已有 DWS 产品命令；只有未封装的企业内部应用服务端 OpenAPI 才使用 Raw 逃生舱。写、删、撤销等操作须在 dry-run 核对并确认后执行。
 
@@ -841,7 +801,7 @@ dws dev connect --channel auto --robot-client-id <id> --robot-client-secret <sec
 <summary>即将推出</summary>
 
 - `conference`（视频会议）
-- 多 skill 模式（默认）— 每产品一个独立 skill，位于 `skills/multi/`，安装与升级默认启用；`dws skill setup --mode mono` 交互确认后可切回单 skill
+- 按产品组织的 Skills，源位于 `skills/multi/`
 
 </details>
 

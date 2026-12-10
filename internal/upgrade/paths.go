@@ -315,36 +315,11 @@ func (r *SkillUpgradeResult) RetireWarnings() []SkillDirResult {
 	return out
 }
 
-// UpgradeSkillLocations refreshes skills from extractedDir into agent homes.
-// extractedDir may be a multi-skill bundle root (subdirectories each containing
-// SKILL.md) or a legacy mono root (SKILL.md at its top level). Callers that
-// resolve a release zip usually pass LocateSkillsRoot's result (multi/
-// preferred when present).
-//
-// Package-driven layout:
-//   - release zip has multi/ → install and overwrite the complete official
-//     bundle. Locally deleted bundled skills are restored on the next upgrade;
-//     local absence is never treated as a persistent exclusion.
-//   - dingtalk-shared is mandatory whenever it exists in the bundle.
-//   - legacy zip with no multi tree → mono refresh path (unchanged fallback)
-//
-// Fresh install defaults to multi with opt-in mono via the interactive
-// `dws skill setup --mode mono` flow.
-//
-// Strategy (matches npm install.js installSkillsToHomes):
-//   - ~/.agents/skills/ is always the canonical global store
-//   - universal Agents (Codex, Cursor, Gemini, Cline, Amp, Copilot) read the
-//     canonical store directly, so old agent-specific copies are retired
-//   - detected non-universal Agents receive relative links to canonical;
-//     filesystems that reject links receive a direct-copy fallback
-//   - ~/.real/ and other blacklisted paths are NEVER touched
-//   - canonical publication is mandatory and fails the upgrade loudly
-//
-// Opposite-mode leftovers are backed up to ~/.dws/skill-backups/ and then
-// removed so mono and multi never co-exist after an upgrade; a leftover that
-// cannot be backed up is never removed and fails that home. Same-name bundle
-// skills are refreshed in place (verified DWS-managed overwrite). Caches
-// under ~/.dws/skills/{multi,mono} are refreshed best-effort.
+// UpgradeSkillLocations publishes the complete multi Skill bundle. It restores
+// any locally removed official Skills, backs up the old dws/ entry and stale
+// managed Skills, and refreshes the multi cache on a best-effort basis.
+// Universal Agents read ~/.agents/skills directly; detected non-universal
+// Agents receive links to that store or a copy where links are unavailable.
 func UpgradeSkillLocations(extractedDir string) (*SkillUpgradeResult, error) {
 	return UpgradeSkillLocationsWithOptions(extractedDir, SkillUpgradeOptions{})
 }
@@ -360,46 +335,42 @@ func UpgradeSkillLocationsWithOptions(extractedDir string, opts SkillUpgradeOpti
 	}
 
 	multiRoot, skills := resolveMultiBundle(extractedDir)
-	if len(skills) > 0 {
-		official := append([]string(nil), skills...)
-		managedSkills, provenanceErr := buildUpgradeProvenanceRecords(multiRoot, official, opts.Version)
-		if provenanceErr != nil {
-			return nil, fmt.Errorf("生成统一 Skill provenance 失败: %w", provenanceErr)
-		}
-		result, installErr := upgradeMultiSkillLocations(homeDir, multiRoot, official)
-		if installErr != nil {
-			return result, installErr
-		}
-		if len(result.Failed()) == 0 && len(result.Succeeded()) > 0 {
-			state := skillstate.State{
-				Version:        opts.Version,
-				OfficialSkills: official,
-				UpdatedSkills:  official,
-				ManagedSkills:  managedSkills,
-				UpdatedAt:      upgradeNow().UTC().Format(time.RFC3339),
-			}
-			if previous, ok, _ := skillstate.Read(homeDir); ok {
-				state.MultiTargets = previous.MultiTargets
-			}
-			canonical := filepath.Join(homeDir, ".agents", "skills")
-			var targets []skillstate.MultiTarget
-			for _, dir := range result.Succeeded() {
-				if target, ok := skillstate.ObserveMultiTarget(dir.Dir, canonical, "dingtalk-shared"); ok {
-					targets = append(targets, target)
-				}
-			}
-			state.MultiTargets = skillstate.MergeMultiTargets(state.MultiTargets, targets)
-			if writeErr := upgradeWriteSkillState(homeDir, state); writeErr != nil {
-				return result, fmt.Errorf("skill 已同步但状态未写入: %w", writeErr)
-			}
-		}
-		return result, nil
+	if len(skills) == 0 {
+		return nil, fmt.Errorf("升级包中找不到可安装的 multi Skill")
 	}
-	monoSrc := resolveMonoSkillSrc(extractedDir)
-	if monoSrc != "" {
-		return upgradeMonoSkillLocations(homeDir, monoSrc)
+	official := append([]string(nil), skills...)
+	managedSkills, provenanceErr := buildUpgradeProvenanceRecords(multiRoot, official, opts.Version)
+	if provenanceErr != nil {
+		return nil, fmt.Errorf("生成统一 Skill provenance 失败: %w", provenanceErr)
 	}
-	return nil, fmt.Errorf("升级包中找不到可安装的 skill 源")
+	result, installErr := upgradeMultiSkillLocations(homeDir, multiRoot, official)
+	if installErr != nil {
+		return result, installErr
+	}
+	if len(result.Failed()) == 0 && len(result.Succeeded()) > 0 {
+		state := skillstate.State{
+			Version:        opts.Version,
+			OfficialSkills: official,
+			UpdatedSkills:  official,
+			ManagedSkills:  managedSkills,
+			UpdatedAt:      upgradeNow().UTC().Format(time.RFC3339),
+		}
+		if previous, ok, _ := skillstate.Read(homeDir); ok {
+			state.MultiTargets = previous.MultiTargets
+		}
+		canonical := filepath.Join(homeDir, ".agents", "skills")
+		var targets []skillstate.MultiTarget
+		for _, dir := range result.Succeeded() {
+			if target, ok := skillstate.ObserveMultiTarget(dir.Dir, canonical, "dingtalk-shared"); ok {
+				targets = append(targets, target)
+			}
+		}
+		state.MultiTargets = skillstate.MergeMultiTargets(state.MultiTargets, targets)
+		if writeErr := upgradeWriteSkillState(homeDir, state); writeErr != nil {
+			return result, fmt.Errorf("skill 已同步但状态未写入: %w", writeErr)
+		}
+	}
+	return result, nil
 }
 
 func buildUpgradeProvenanceRecords(root string, names []string, version string) ([]skillprovenance.Record, error) {
@@ -502,36 +473,14 @@ func pruneSkillBackups(homeDir string) error {
 // extractedDir is itself a bundle, or when a multi/ child of the parent
 // extract root carries one (LocateSkillsRoot already prefers that child).
 func resolveMultiBundle(extractedDir string) (string, []string) {
-	if skills := bundleSkillNames(extractedDir); len(skills) > 0 {
-		return extractedDir, skills
-	}
 	child := filepath.Join(extractedDir, "multi")
 	if skills := bundleSkillNames(child); len(skills) > 0 {
 		return child, skills
 	}
+	if skills := bundleSkillNames(extractedDir); len(skills) > 0 {
+		return extractedDir, skills
+	}
 	return "", nil
-}
-
-// resolveMonoSkillSrc finds a mono skill tree for the legacy mono-only
-// package fallback: the path itself, a sibling mono/ next to a multi root,
-// or the extract-root SKILL.md copy that release zips still ship.
-func resolveMonoSkillSrc(extractedDir string) string {
-	if skillTreeHasRoot(extractedDir) {
-		return extractedDir
-	}
-	sibling := filepath.Join(filepath.Dir(extractedDir), "mono")
-	if skillTreeHasRoot(sibling) {
-		return sibling
-	}
-	parent := filepath.Dir(extractedDir)
-	if skillTreeHasRoot(parent) {
-		return parent
-	}
-	child := filepath.Join(extractedDir, "mono")
-	if skillTreeHasRoot(child) {
-		return child
-	}
-	return ""
 }
 
 type skillStageSpec struct {
@@ -652,16 +601,8 @@ func publishStagedSkillSet(homeDir string, staged []stagedSkillDir, victims []st
 	return nil
 }
 
-func monoUpgradeVictims(baseDir, destDir string, managed ...map[string]bool) ([]string, error) {
-	victims, err := managedMultiSkillVictims(baseDir, managed...)
-	if err != nil {
-		return nil, err
-	}
-	return append(victims, destDir), nil
-}
-
 func multiUpgradeVictims(destBase string, skillSet map[string]bool, skills []string, managed ...map[string]bool) ([]string, error) {
-	victims, err := oppositeModeSkillVictims(destBase, skillSet, managed...)
+	victims, err := legacyAndStaleSkillVictims(destBase, skillSet, managed...)
 	if err != nil {
 		return nil, err
 	}
@@ -669,20 +610,6 @@ func multiUpgradeVictims(destBase string, skillSet map[string]bool, skills []str
 		victims = append(victims, filepath.Join(destBase, name))
 	}
 	return victims, nil
-}
-
-func publishMonoUpgradeTarget(homeDir, destBase, skillSrc string, managed ...map[string]bool) error {
-	destDir := filepath.Join(destBase, "dws")
-	victims, err := monoUpgradeVictims(destBase, destDir, managed...)
-	if err != nil {
-		return err
-	}
-	stageRoot, staged, err := stageSkillSet(destBase, ".dws-upgrade-mono-", []skillStageSpec{{src: skillSrc, dest: destDir}})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = upgradeRemoveAll(stageRoot) }()
-	return publishStagedSkillSet(homeDir, staged, victims)
 }
 
 func publishMultiUpgradeTarget(homeDir, destBase, multiRoot string, skills []string, skillSet map[string]bool, managed ...map[string]bool) error {
@@ -909,88 +836,8 @@ func publishLinkedUpgradeTarget(homeDir, destBase, canonicalBase string, names [
 	return publishStagedSkillSet(homeDir, staged, filteredVictims)
 }
 
-// upgradeMonoSkillLocations is the legacy mono behavior: one dws/ directory
-// per agent home.
-func upgradeMonoSkillLocations(homeDir, skillSrc string) (*SkillUpgradeResult, error) {
-	result := &SkillUpgradeResult{}
-	managedNames := readManagedSkillNames(homeDir)
-	canonicalBase := filepath.Join(homeDir, ".agents", "skills")
-	canonicalDest := filepath.Join(canonicalBase, "dws")
-	if err := publishMonoUpgradeTarget(homeDir, canonicalBase, skillSrc, managedNames); err != nil {
-		result.Results = append(result.Results, SkillDirResult{Dir: canonicalDest, Status: SkillDirFailed, Err: err})
-		// Canonical is the mandatory store: universal agents read it directly, so a
-		// failed canonical publish means nobody received the upgrade. Always fail
-		// loud — including universal-only machines — instead of reporting success
-		// with nothing installed.
-		return result, fmt.Errorf("canonical Skill 安装失败: %w", err)
-	}
-	result.Results = append(result.Results, SkillDirResult{Dir: canonicalDest, Status: SkillDirOK})
-
-	for _, root := range configuredSkillRoots(homeDir) {
-		if root.canonical {
-			continue
-		}
-		destBase := root.base
-		destDir := filepath.Join(destBase, "dws")
-		if isBlacklisted(root.label) {
-			result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirBlacklisted})
-			continue
-		}
-		if !skillRootDetectedBase(root) {
-			result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirSkipped})
-			continue
-		}
-		if samePhysicalSkillRoot(destBase, canonicalBase) {
-			result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirSkipped})
-			continue
-		}
-		if root.universal {
-			if err := retireManagedSkillRoot(homeDir, destBase, managedNames); err != nil {
-				// Nothing is installed below a universal root, so a stale copy that
-				// resists retirement is a warning, not an install failure.
-				result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirRetireWarning, Err: err})
-			} else {
-				result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirSkipped})
-			}
-			continue
-		}
-		victims, victimErr := monoUpgradeVictims(destBase, destDir, managedNames)
-		if victimErr != nil {
-			result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirFailed, Err: victimErr})
-			continue
-		}
-		if err := publishLinkedUpgradeTarget(homeDir, destBase, canonicalBase, []string{"dws"}, victims); err != nil {
-			// An uncertain destination may belong to a concurrent writer.
-			// The copy fallback below would back that object aside and
-			// replace it — exactly what the sentinel forbids — so surface
-			// the uncertain state instead of retrying over it.
-			if errors.Is(err, ErrSkillPathPublicationUncertain) {
-				result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirFailed, Err: err})
-				continue
-			}
-			// Match the upstream installer: platforms/filesystems that reject
-			// links receive a direct copy rather than losing Agent support.
-			if copyErr := publishMonoUpgradeTarget(homeDir, destBase, skillSrc, managedNames); copyErr != nil {
-				result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirFailed, Err: errors.Join(err, copyErr)})
-				continue
-			}
-		}
-		result.Results = append(result.Results, SkillDirResult{Dir: destDir, Status: SkillDirOK})
-	}
-
-	// Best-effort: refresh the user-level mono cache so that
-	// `dws skill setup --mode mono` fallbacks stay on the upgraded version
-	// (symmetric with the multi cache refresh in upgradeMultiSkillLocations).
-	_ = refreshSkillCache(homeDir, "mono", skillSrc)
-
-	return result, nil
-}
-
-// upgradeMultiSkillLocations installs every skill of the multi bundle into
-// each agent home as sibling directories and backs up + removes the
-// opposite-mode leftovers. A home is marked failed (and multi is NOT
-// installed into it) when leftover backup/removal fails, so mono and multi
-// never co-exist.
+// upgradeMultiSkillLocations stages the replacement set before backing up
+// the old dws entry and stale managed Skills at each target.
 func upgradeMultiSkillLocations(homeDir, multiRoot string, skills []string) (*SkillUpgradeResult, error) {
 	skillSet := make(map[string]bool, len(skills))
 	for _, s := range skills {
@@ -1002,7 +849,7 @@ func upgradeMultiSkillLocations(homeDir, multiRoot string, skills []string) (*Sk
 	canonicalBase := filepath.Join(homeDir, ".agents", "skills")
 	if err := publishMultiUpgradeTarget(homeDir, canonicalBase, multiRoot, skills, skillSet, managedNames); err != nil {
 		result.Results = append(result.Results, SkillDirResult{Dir: canonicalBase, Status: SkillDirFailed, Err: err})
-		// Canonical is the mandatory store (see the mono branch): fail loud even
+		// Canonical is the mandatory store: fail loud even
 		// on universal-only machines instead of reporting success with nothing
 		// installed.
 		return result, fmt.Errorf("canonical Skill 安装失败: %w", err)
@@ -1043,7 +890,7 @@ func upgradeMultiSkillLocations(homeDir, multiRoot string, skills []string) (*Sk
 		}
 		if err := publishLinkedUpgradeTarget(homeDir, destBase, canonicalBase, skills, victims); err != nil {
 			// An uncertain destination may belong to a concurrent writer;
-			// the copy fallback must not displace it (see the mono branch).
+			// the copy fallback must not displace it.
 			if errors.Is(err, ErrSkillPathPublicationUncertain) {
 				result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: err})
 				continue
@@ -1056,14 +903,8 @@ func upgradeMultiSkillLocations(homeDir, multiRoot string, skills []string) (*Sk
 		result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirOK})
 	}
 
-	// Best-effort: refresh the user-level caches so that `dws skill setup`
-	// fallbacks stay on the upgraded version. The release zip ships both
-	// trees, so when the sibling mono/ tree is present the mono cache is
-	// refreshed as well.
+	// Agent installation is complete even if the optional cache cannot refresh.
 	_ = refreshSkillCache(homeDir, "multi", multiRoot)
-	if monoSrc := filepath.Join(filepath.Dir(multiRoot), "mono"); skillTreeHasRoot(monoSrc) {
-		_ = refreshSkillCache(homeDir, "mono", monoSrc)
-	}
 
 	return result, nil
 }
@@ -1123,12 +964,6 @@ func refreshSkillCache(homeDir, name, src string) error {
 	return nil
 }
 
-// skillTreeHasRoot reports whether dir carries a top-level SKILL.md.
-func skillTreeHasRoot(dir string) bool {
-	info, err := os.Stat(filepath.Join(dir, "SKILL.md"))
-	return err == nil && !info.IsDir()
-}
-
 func managedMultiSkillVictims(baseDir string, managed ...map[string]bool) ([]string, error) {
 	entries, err := upgradeReadDir(baseDir)
 	if err != nil {
@@ -1147,7 +982,7 @@ func managedMultiSkillVictims(baseDir string, managed ...map[string]bool) ([]str
 	return victims, nil
 }
 
-func oppositeModeSkillVictims(destBase string, skillSet map[string]bool, managed ...map[string]bool) ([]string, error) {
+func legacyAndStaleSkillVictims(destBase string, skillSet map[string]bool, managed ...map[string]bool) ([]string, error) {
 	victims := []string{filepath.Join(destBase, "dws")}
 	entries, err := upgradeReadDir(destBase)
 	if err != nil {
@@ -1183,8 +1018,7 @@ func readManagedSkillNames(homeDir string) map[string]bool {
 }
 
 // bundleSkillNames returns the sorted names of subdirectories of dir that
-// contain a SKILL.md. It returns nil when dir itself carries a top-level
-// SKILL.md (mono layout) so callers can distinguish the two layouts.
+// contain a SKILL.md. Old bundle containers are excluded from discovery.
 func bundleSkillNames(dir string) []string {
 	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil {
 		return nil
@@ -1198,7 +1032,11 @@ func bundleSkillNames(dir string) []string {
 		if !e.IsDir() {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(dir, e.Name(), "SKILL.md")); err == nil {
+		switch strings.ToLower(e.Name()) {
+		case "dws", "mono", "multi":
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(dir, e.Name(), "SKILL.md")); err == nil && !info.IsDir() {
 			names = append(names, e.Name())
 		}
 	}
@@ -1206,32 +1044,13 @@ func bundleSkillNames(dir string) []string {
 	return names
 }
 
-// LocateSkillsRoot resolves the skill root inside an extracted dws-skills.zip,
-// preferring the multi bundle ({extractDir}/multi) over the legacy mono
-// layouts handled by LocateSkillMD.
+// LocateSkillsRoot finds the installable multi/ tree inside an extracted
+// dws-skills.zip. A missing or empty tree makes the release unusable.
 func LocateSkillsRoot(extractDir string) string {
 	multiRoot := filepath.Join(extractDir, "multi")
 	if skills := bundleSkillNames(multiRoot); len(skills) > 0 {
 		return multiRoot
 	}
-	return LocateSkillMD(extractDir)
-}
-
-// LocateSkillMD finds the directory containing SKILL.md in an extracted zip.
-// It handles both flat layouts (SKILL.md at root) and nested layouts (dws/SKILL.md).
-func LocateSkillMD(extractDir string) string {
-	// Check nested: {extractDir}/dws/SKILL.md
-	nested := filepath.Join(extractDir, "dws", "SKILL.md")
-	if _, err := os.Stat(nested); err == nil {
-		return filepath.Join(extractDir, "dws")
-	}
-
-	// Check flat: {extractDir}/SKILL.md
-	flat := filepath.Join(extractDir, "SKILL.md")
-	if _, err := os.Stat(flat); err == nil {
-		return extractDir
-	}
-
 	return ""
 }
 

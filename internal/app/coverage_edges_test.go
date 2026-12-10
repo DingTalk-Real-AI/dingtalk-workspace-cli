@@ -2146,17 +2146,13 @@ func TestCrossPlatformCoverageSkillSetupRuntimeCoverage(t *testing.T) {
 	oldSetupHome := skillSetupUserHomeDir
 	skillSetupUserHomeDir = func() (string, error) { return home, nil }
 	t.Cleanup(func() { skillSetupUserHomeDir = oldSetupHome })
-	mono := filepath.Join(t.TempDir(), "mono")
-	if err := os.MkdirAll(filepath.Join(mono, "references"), 0o755); err != nil {
+	legacy := filepath.Join(home, ".agents", "skills", "dws")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(mono, "SKILL.md"), []byte("# mono"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(legacy, "SKILL.md"), []byte("old dws Skill"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(mono, "references", "ref.md"), []byte("ref"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.Symlink(filepath.Join(mono, "SKILL.md"), filepath.Join(mono, "linked.md"))
 	multi := filepath.Join(t.TempDir(), "multi")
 	for _, name := range []string{"dingtalk-shared", "dingtalk-a", "dingtalk-b"} {
 		dir := filepath.Join(multi, name)
@@ -2177,12 +2173,6 @@ func TestCrossPlatformCoverageSkillSetupRuntimeCoverage(t *testing.T) {
 		err := corecmd.ExecuteForTest(cmd)
 		return out.String(), errOut.String(), err
 	}
-	if output, _, err := run("--mode", "mono", "--source", mono, "--target", "agents", "--yes"); err != nil || !strings.Contains(output, "installed=1") {
-		t.Fatalf("mono setup = %q, %v", output, err)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "dws", "SKILL.md")); err != nil {
-		t.Fatal(err)
-	}
 	if output, _, err := run("--mode", "multi", "--source", multi, "--target", "agents", "--yes", "--skill", "a"); err != nil || !strings.Contains(output, "installed=2") {
 		t.Fatalf("multi setup = %q, %v", output, err)
 	}
@@ -2196,20 +2186,20 @@ func TestCrossPlatformCoverageSkillSetupRuntimeCoverage(t *testing.T) {
 	if output, _, err := run("--mode", "multi", "--source", multi, "--target", "agents", "--yes", "--dry-run", "--exclude", "b"); err != nil || !strings.Contains(output, "DRY-RUN") {
 		t.Fatalf("multi dry run = %q, %v", output, err)
 	}
+	if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy dws Skill remains installed: %v", err)
+	}
 	for _, args := range [][]string{
-		{"--mode", "bad", "--source", mono, "--yes"},
-		{"--mode", "mono", "--source", mono, "--yes", "--skill", "a"},
-		{"--mode", "mono", "--source", filepath.Join(home, "missing"), "--yes"},
-		{"--mode", "mono", "--source", mono, "--target", "missing", "--yes"},
+		{"--mode", "bad", "--source", multi, "--yes"},
+		{"--mode", "mono", "--source", multi, "--yes"},
+		{"--source", filepath.Join(home, "missing"), "--yes"},
+		{"--source", multi, "--target", "missing", "--yes"},
 		{"--mode", "multi", "--source", multi, "--yes", "--skill", "missing"},
 		{"--mode", "multi", "--source", multi, "--yes", "--skill", "a", "--exclude", "b"},
 	} {
 		if _, _, err := run(args...); err == nil {
 			t.Fatalf("invalid setup %#v succeeded", args)
 		}
-	}
-	if _, _, err := run("--mode", "mono", "--source", mono, "--target", "agents", "--yes", "--dry-run"); err != nil {
-		t.Fatalf("mono setup: %v", err)
 	}
 	if output, _, err := run("--source", multi, "--target", "agents", "--yes", "--dry-run"); err != nil || !strings.Contains(output, "mode=multi") {
 		t.Fatalf("default mode should be multi: %q, %v", output, err)
@@ -2245,68 +2235,41 @@ func TestCrossPlatformCoverageSkillSetupPureCoverage(t *testing.T) {
 	if _, err := listMultiSkillNames(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing multi source succeeded")
 	}
-	if mode, err := resolveSkillSetupMode("", true, io.Discard); err != nil || mode != skillSetupModeMulti {
-		t.Fatalf("default setup mode = %q, %v", mode, err)
-	}
-	if _, err := resolveSkillSetupMode("bad", true, io.Discard); err == nil {
-		t.Fatal("bad setup mode succeeded")
-	}
-	for _, mode := range []string{skillSetupModeMono, skillSetupModeMulti} {
-		if got, err := resolveSkillSetupMode(mode, false, io.Discard); err != nil || got != mode {
-			t.Fatalf("setup mode %s = %q, %v", mode, got, err)
-		}
-	}
-
 	root := t.TempDir()
-	mono := filepath.Join(root, "skills", "mono")
 	multi := filepath.Join(root, "skills", "multi", "dingtalk-a")
 	if err := os.MkdirAll(multi, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(mono, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(filepath.Join(mono, "SKILL.md"), []byte("x"), 0o600)
 	_ = os.WriteFile(filepath.Join(multi, "SKILL.md"), []byte("x"), 0o600)
-	for _, tc := range []struct{ explicit, mode string }{{root, skillSetupModeMono}, {root, skillSetupModeMulti}, {mono, skillSetupModeMono}} {
-		if got, err := resolveSkillSetupSource(tc.explicit, tc.mode); err != nil || got == "" {
-			t.Fatalf("skill source %#v = %q, %v", tc, got, err)
-		}
+	if got, err := resolveSkillSetupSource(root); err != nil || got != filepath.Dir(multi) {
+		t.Fatalf("skill source = %q, %v", got, err)
 	}
-	if _, err := resolveSkillSetupSource(filepath.Join(root, "missing"), skillSetupModeMono); err == nil {
+	if _, err := resolveSkillSetupSource(filepath.Join(root, "missing")); err == nil {
 		t.Fatal("bad explicit source succeeded")
 	}
-	_ = skillSourceCandidates(root, skillSetupModeMono)
-	for _, tc := range []struct{ path, mode string }{{"", skillSetupModeMono}, {mono, skillSetupModeMono}, {filepath.Dir(multi), skillSetupModeMulti}, {root, "bad"}} {
-		_ = isSkillSourceRoot(tc.path, tc.mode)
-	}
+	_ = isSkillSourceRoot("")
 	setTestHome(t, t.TempDir())
-	for _, tc := range []struct{ target, mode string }{{"agents", skillSetupModeMono}, {"agents", skillSetupModeMulti}, {"all", skillSetupModeMono}, {"missing", skillSetupModeMono}} {
-		_, _ = resolveSkillSetupTargets(tc.target, tc.mode)
+	for _, target := range []string{"agents", "all", "missing"} {
+		_, _ = resolveSkillSetupTargets(target)
 	}
-	_ = agentHomeForMode("base", skillSetupModeMono)
-	_ = agentHomeForMode("base", skillSetupModeMulti)
-	_ = detectExistingAgentHomes(t.TempDir(), skillSetupModeMono)
-	for _, mode := range []string{skillSetupModeMono, skillSetupModeMulti, "bad"} {
-		_, _ = confirmSkillSetup(io.Discard, mode, root, []string{root}, all, false)
-		_, _ = mutualExclusionVictims(root, mode)
+	_ = detectExistingAgentHomes(t.TempDir())
+	plan, err := buildSkillSetupPlan(root, []string{root}, all, false)
+	if err != nil {
+		t.Fatal(err)
 	}
+	_, _ = confirmSkillSetupPlan(io.Discard, plan)
 	if isCharDevice(nil) || isInteractiveTerminal() {
 		t.Fatal("test process unexpectedly interactive")
 	}
 
-	monoDest := filepath.Join(t.TempDir(), "agent", "dws")
-	_ = os.MkdirAll(filepath.Join(filepath.Dir(monoDest), "dingtalk-old"), 0o755)
-	_, _ = mutualExclusionVictims(monoDest, skillSetupModeMono)
-	multiDest := filepath.Join(t.TempDir(), "agent")
-	_ = os.MkdirAll(filepath.Join(multiDest, "dws"), 0o755)
-	_, _ = mutualExclusionVictims(multiDest, skillSetupModeMulti)
-	cleanupMutualExclusion(monoDest, skillSetupModeMono, io.Discard, io.Discard)
-	cleanupMutualExclusion(multiDest, skillSetupModeMulti, io.Discard, io.Discard)
+	dest := filepath.Join(t.TempDir(), "agent")
+	_ = os.MkdirAll(filepath.Join(dest, "dws"), 0o755)
+	if err := cleanupLegacyDwsSkill(dest, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
 
 	badParent := filepath.Join(t.TempDir(), "file")
 	_ = os.WriteFile(badParent, []byte("x"), 0o600)
-	_, _, _ = installSkillToHomes(root, []string{filepath.Join(badParent, "dest")}, io.Discard, io.Discard)
 	_, _, _ = installMultiSkillToHomes(root, []string{"missing"}, []string{filepath.Join(badParent, "dest")}, io.Discard, io.Discard, true)
 	if err := copyDir(filepath.Join(root, "missing"), t.TempDir()); err == nil {
 		t.Fatal("copy missing directory succeeded")
@@ -2315,17 +2278,7 @@ func TestCrossPlatformCoverageSkillSetupPureCoverage(t *testing.T) {
 		t.Fatal("copy missing file succeeded")
 	}
 
-	for _, mode := range []string{skillSetupModeMono, skillSetupModeMulti} {
-		src, cleanup, err := materializeEmbeddedSkillSource(mode)
-		if err != nil || src == "" {
-			t.Fatalf("embedded %s = %q, %v", mode, src, err)
-		}
-		cleanup()
-	}
-	if _, _, err := materializeEmbeddedSkillSource("missing"); err == nil {
-		t.Fatal("missing embedded setup source succeeded")
-	}
-	if src, cleanup, err := resolveSkillSetupSourceOrEmbedded(root, skillSetupModeMono); err != nil || src == "" {
+	if src, cleanup, err := resolveSkillSetupSourceOrEmbedded(root); err != nil || src == "" {
 		t.Fatalf("explicit embedded wrapper = %q, %v", src, err)
 	} else {
 		cleanup()

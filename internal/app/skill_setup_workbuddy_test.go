@@ -46,75 +46,64 @@ func TestCrossPlatformCoverageSkillSetupClassificationProtectsCanonicalAndUnknow
 func TestCrossPlatformCoverageWorkBuddyCustomRootWithUniversalSuffix(t *testing.T) {
 	for _, suffix := range []string{".cursor", ".codex", ".config/opencode", ".agents"} {
 		for _, location := range []string{"external", "home"} {
-			for _, mode := range []string{skillSetupModeMono, skillSetupModeMulti} {
-				for _, target := range []string{"workbuddy", "all"} {
-					t.Run(location+"/"+suffix+"/"+mode+"/"+target, func(t *testing.T) {
-						home := t.TempDir()
-						config := filepath.Join(t.TempDir(), "profile", filepath.FromSlash(suffix))
-						if location == "home" {
-							config = filepath.Join(home, filepath.FromSlash(suffix))
+			for _, target := range []string{"workbuddy", "all"} {
+				t.Run(location+"/"+suffix+"/"+target, func(t *testing.T) {
+					home := t.TempDir()
+					config := filepath.Join(t.TempDir(), "profile", filepath.FromSlash(suffix))
+					if location == "home" {
+						config = filepath.Join(home, filepath.FromSlash(suffix))
+					}
+					if err := os.MkdirAll(config, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
+					testseam.Swap(t, &skillSetupGetenv, func(key string) string {
+						if key == "WORKBUDDY_CONFIG_DIR" {
+							return config
 						}
-						if err := os.MkdirAll(config, 0o755); err != nil {
-							t.Fatal(err)
-						}
-						testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
-						testseam.Swap(t, &skillSetupGetenv, func(key string) string {
-							if key == "WORKBUDDY_CONFIG_DIR" {
-								return config
-							}
-							return ""
-						})
-						testseam.Swap(t, &skillSetupAgentHomes, []string{".agents/skills", ".workbuddy/skills"})
-						dests, err := resolveSkillSetupTargets(target, mode)
-						if err != nil {
-							t.Fatal(err)
-						}
-						src := t.TempDir()
-						var names []string
-						if mode == skillSetupModeMulti {
-							names = []string{"dingtalk-chat"}
-							if err := os.MkdirAll(filepath.Join(src, names[0]), 0o755); err != nil {
-								t.Fatal(err)
-							}
-						}
-						leaf := ""
-						if len(names) > 0 {
-							leaf = names[0]
-						}
-						if err := os.WriteFile(filepath.Join(src, leaf, "SKILL.md"), []byte("new skill"), 0o644); err != nil {
-							t.Fatal(err)
-						}
-						dest := agentHomeForMode(filepath.Join(config, "skills"), mode)
-						if err := os.MkdirAll(filepath.Join(dest, leaf), 0o755); err != nil {
-							t.Fatal(err)
-						}
-						if err := os.WriteFile(filepath.Join(dest, leaf, "SKILL.md"), []byte("old skill"), 0o644); err != nil {
-							t.Fatal(err)
-						}
-						plan, err := buildSkillSetupPlanForTarget(target, mode, src, dests, names, false)
-						if err != nil {
-							t.Fatal(err)
-						}
-						found := false
-						for _, entry := range plan.Targets {
-							if sameSkillSetupPath(entry.Destination, dest) {
-								found = entry.LinkCanonical && !entry.CleanupOnly
-								if sameSkillSetupPath(dest, agentHomeForMode(filepath.Join(home, ".agents", "skills"), mode)) {
-									found = !entry.CleanupOnly && !entry.LinkCanonical
-								}
-							}
-						}
-						if !found {
-							t.Fatalf("WorkBuddy must receive an adapter, plan = %#v", plan.Targets)
-						}
-						if _, _, err := executeSkillSetupPlan(plan, io.Discard, io.Discard); err != nil {
-							t.Fatal(err)
-						}
-						if body, err := os.ReadFile(filepath.Join(dest, leaf, "SKILL.md")); err != nil || string(body) != "new skill" {
-							t.Fatalf("WorkBuddy Skill was retired instead of installed: %q, %v", body, err)
-						}
+						return ""
 					})
-				}
+					testseam.Swap(t, &skillSetupAgentHomes, []string{".agents/skills", ".workbuddy/skills"})
+					dests, err := resolveSkillSetupTargets(target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					const leaf = "dingtalk-chat"
+					names := []string{leaf}
+					src := writeMultiSkillSource(t, names)
+					if err := os.WriteFile(filepath.Join(src, leaf, "SKILL.md"), []byte("new skill"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					dest := filepath.Join(config, "skills")
+					if err := os.MkdirAll(filepath.Join(dest, leaf), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dest, leaf, "SKILL.md"), []byte("old skill"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					plan, err := buildSkillSetupPlanForTarget(target, src, dests, names, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					found := false
+					for _, entry := range plan.Targets {
+						if sameSkillSetupPath(entry.Destination, dest) {
+							found = entry.LinkCanonical && !entry.CleanupOnly
+							if sameSkillSetupPath(dest, filepath.Join(home, ".agents", "skills")) {
+								found = !entry.CleanupOnly && !entry.LinkCanonical
+							}
+						}
+					}
+					if !found {
+						t.Fatalf("WorkBuddy must receive an adapter, plan = %#v", plan.Targets)
+					}
+					if _, _, err := executeSkillSetupPlan(plan, io.Discard, io.Discard); err != nil {
+						t.Fatal(err)
+					}
+					if body, err := os.ReadFile(filepath.Join(dest, leaf, "SKILL.md")); err != nil || string(body) != "new skill" {
+						t.Fatalf("WorkBuddy Skill was retired instead of installed: %q, %v", body, err)
+					}
+				})
 			}
 		}
 	}
@@ -167,26 +156,20 @@ func TestCrossPlatformCoverageWorkBuddySkillTargetsWithoutConnector(t *testing.T
 			if isUniversalSkillSetupBase(base) {
 				t.Fatal("WorkBuddy must receive a client adapter")
 			}
-			for _, mode := range []string{skillSetupModeMono, skillSetupModeMulti} {
-				want := agentHomeForMode(base, mode)
-				// Explicit targeting must work before the client config exists.
-				dests, err := resolveSkillSetupTargets("workbuddy", mode)
-				if err != nil || len(dests) != 2 || dests[1] != want {
-					t.Fatalf("explicit %s targets = %v, %v; want canonical + %s", mode, dests, err, want)
-				}
-				if containsSkillName(detectExistingAgentHomes(home, mode), want) {
-					t.Fatalf("absent WorkBuddy detected for %s", mode)
-				}
+			// Explicit targeting must work before the client config exists.
+			dests, err := resolveSkillSetupTargets("workbuddy")
+			if err != nil || len(dests) != 2 || dests[1] != base {
+				t.Fatalf("explicit targets = %v, %v; want canonical + %s", dests, err, base)
+			}
+			if containsSkillName(detectExistingAgentHomes(home), base) {
+				t.Fatal("absent WorkBuddy detected")
 			}
 			// A plain config root is enough; no connector or plugin is installed.
 			if err := os.MkdirAll(config, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			for _, mode := range []string{skillSetupModeMono, skillSetupModeMulti} {
-				want := agentHomeForMode(base, mode)
-				if !containsSkillName(detectExistingAgentHomes(home, mode), want) {
-					t.Fatalf("existing WorkBuddy not detected for %s: %s", mode, want)
-				}
+			if !containsSkillName(detectExistingAgentHomes(home), base) {
+				t.Fatalf("existing WorkBuddy not detected: %s", base)
 			}
 		})
 	}

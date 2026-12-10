@@ -13,7 +13,7 @@ set -eu
 # Environment variables (optional):
 #   DWS_VERSION        — release tag (default: latest)
 #   DWS_SKILLS_ROOT    — base path for agent dirs (default: $PWD)
-#   DWS_SKILL_MODE     — mono | multi (default: multi)
+#   DWS_SKILL_MODE     — multi (default)
 #   DWS_GITEE_REPO     — "owner/repo" on Gitee; resolve version + assets via the
 #                        Gitee API instead of GitHub (China mirror)
 
@@ -28,11 +28,6 @@ ROOT="${DWS_SKILLS_ROOT:-$PWD}"
 DWS_CACHE_ROOT="${DWS_CACHE_ROOT:-$HOME/.dws}"
 DWS_STATE_ROOT="${DWS_CONFIG_DIR:-$DWS_CACHE_ROOT}"
 MANAGED_SKILL_DIGEST_SCOPE="skill-directory-v1"
-SKILL_MODE="$(printf '%s' "${DWS_SKILL_MODE:-multi}" | tr '[:upper:]' '[:lower:]')"
-case "$SKILL_MODE" in
-  mono|multi) ;;
-  *) printf '❌ Invalid DWS_SKILL_MODE=%s. Use mono or multi.\n' "${DWS_SKILL_MODE:-}" >&2; exit 1 ;;
-esac
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -748,66 +743,9 @@ extract_zip() {
   exit 1
 }
 
-# One-line summary copy (2nd+ targets).
-_copy_skill_summary() {
-  _src="$1"
-  _dest="$2"
-  _label="$3"
-
-  if [ -d "$_dest" ]; then
-    backup_and_remove_skill_dir "$_dest" || {
-      printf '  ⚠️  跳过 %s（保留原目录）\n' "$_dest"
-      return 1
-    }
-  fi
-
-  mkdir -p "$_dest" || return 1
-  if ! cp -R "$_src/"* "$_dest/" 2>/dev/null && ! cp -r "$_src/"* "$_dest/"; then
-    printf '  ⚠️  Skill 复制失败，目标未计为安装成功: %s\n' "$_dest"
-    return 1
-  fi
-  file_count="$(find "$_dest" -type f | wc -l | tr -d ' ')"
-
-  printf '  ✅ Skills → %s (%s files)\n' "$_label" "$file_count"
-}
-
-# Full copy with top-level listing (1st target).
-_copy_skill() {
-  _src="$1"
-  _dest="$2"
-  _label="$3"
-
-  if [ -d "$_dest" ]; then
-    backup_and_remove_skill_dir "$_dest" || {
-      printf '  ⚠️  跳过 %s（保留原目录）\n' "$_dest"
-      return 1
-    }
-  fi
-
-  mkdir -p "$_dest" || return 1
-  if ! cp -R "$_src/"* "$_dest/" 2>/dev/null && ! cp -r "$_src/"* "$_dest/"; then
-    printf '  ⚠️  Skill 复制失败，目标未计为安装成功: %s\n' "$_dest"
-    return 1
-  fi
-  file_count="$(find "$_dest" -type f | wc -l | tr -d ' ')"
-
-  printf '  ✅ Skills → %s (%s files)\n' "$_label" "$file_count"
-
-  for entry in "$_dest"/*; do
-    entry_name="$(basename "$entry")"
-    if [ -d "$entry" ]; then
-      sub_count="$(find "$entry" -type f | wc -l | tr -d ' ')"
-      printf '     📁 %s/ (%s files)\n' "$entry_name" "$sub_count"
-    else
-      printf '     📄 %s\n' "$entry_name"
-    fi
-  done
-}
-
 # multi_tree_has_skills returns 0 only when the given multi bundle directory
 # contains at least one product skill (a subdirectory with a SKILL.md). An
-# empty or corrupt multi/ tree must never select the multi branch: installing
-# it would delete existing dws/ + dingtalk-* skills and lay down nothing.
+# empty or corrupt tree must fail before any installed Skill is changed.
 # (Go bundleSkillNames and install.js multiTreeHasSkills guard the same way.)
 multi_tree_has_skills() {
   _dir="$1"
@@ -948,30 +886,25 @@ retire_agent_skill_root() {
   rm -rf "$_rgs_stage"
 }
 
-# link_canonical_skills_to_base <root> <base> <mode> [bundle-src]
-# <bundle-src> is the installed multi bundle and is REQUIRED in multi mode: the
-# link set must come from the bundle, never from the whole canonical store.
+# link_canonical_skills_to_base <root> <base> <bundle-src>
+# Use the installed bundle to determine which Skills to link.
 # ~/.agents/skills is now shared, so third-party/user Skills live there too and
 # must not be published into every detected Agent root (they are absent from
 # skills-state.json, so nothing could ever reclaim those links). Go
 # publishLinkedUpgradeTarget and build/npm/install.js pass the bundle skill list
 # the same way.
 link_canonical_skills_to_base() {
-  _lcs_root="$1"; _lcs_base="$2"; _lcs_mode="$3"; _lcs_bundle="${4-}"
+  _lcs_root="$1"; _lcs_base="$2"; _lcs_bundle="$3"
   _lcs_canonical="$_lcs_root/.agents/skills"
   mkdir -p "$_lcs_base" || return 1
   same_physical_skill_root "$_lcs_base" "$_lcs_canonical" && return 0
-  if [ "$_lcs_mode" = "mono" ]; then
-    _lcs_names="dws"
-  else
-    [ -n "$_lcs_bundle" ] && [ -d "$_lcs_bundle" ] || return 1
-    _lcs_names=""
-    for _lcs_skill in "$_lcs_bundle"/*/; do
-      [ -f "${_lcs_skill}SKILL.md" ] || continue
-      _lcs_names="$_lcs_names $(basename "$_lcs_skill")"
-    done
-    [ -n "$_lcs_names" ] || return 1
-  fi
+  [ -n "$_lcs_bundle" ] && [ -d "$_lcs_bundle" ] || return 1
+  _lcs_names=""
+  for _lcs_skill in "$_lcs_bundle"/*/; do
+    [ -f "${_lcs_skill}SKILL.md" ] || continue
+    _lcs_names="$_lcs_names $(basename "$_lcs_skill")"
+  done
+  [ -n "$_lcs_names" ] || return 1
   # Collision pre-flight: the victim loop below deliberately refuses to back up
   # entries that are not DWS-managed, and publication must never replace them.
   # Report the exact colliding paths before touching anything, so the fall back
@@ -981,7 +914,6 @@ link_canonical_skills_to_base() {
     _lcs_dest="$_lcs_base/$_lcs_name"
     { [ -e "$_lcs_dest" ] || [ -L "$_lcs_dest" ]; } || continue
     same_physical_skill_root "$_lcs_dest" "$_lcs_canonical/$_lcs_name" && continue
-    [ "$_lcs_name" = "dws" ] && continue
     is_managed_multi_skill_dir "$_lcs_dest" && continue
     printf '  ⚠️  %s 已存在且不是 DWS 安装的 Skill，无法在此建立指向 %s 的共享链接\n' "$_lcs_dest" "$_lcs_canonical/$_lcs_name"
     _lcs_collision=1
@@ -1083,7 +1015,7 @@ install_multi_skills_to_root() {
       retire_agent_skill_root "$root" "$base_dir" || retire_failed=$((retire_failed + 1))
       continue
     fi
-    if link_canonical_skills_to_base "$root" "$base_dir" multi "$multi_src"; then
+    if link_canonical_skills_to_base "$root" "$base_dir" "$multi_src"; then
       installed=$((installed + 1))
       record_multi_skill_target "$base_dir" link "$root/.agents/skills" || return 1
     else
@@ -1140,7 +1072,7 @@ _install_multi_to_base() {
     fi
   done
 
-  # Mutual exclusion: back up + remove the mono leftover.
+  # Back up the old dws/ entry before installing per-product Skills.
   if ! backup_and_record_skill_dir "$_base/$SKILL_NAME" "$_ms_backups"; then
     restore_multi_skill_set "$_ms_published" "$_ms_backups" || true
     rm -rf "$_ms_stage"
@@ -1204,105 +1136,14 @@ _install_multi_to_base() {
   printf '  ✅ Skills → %s (%s product skills)\n' "$_label" "$_count"
 }
 
-# Publish mono and all mutually-exclusive managed multi directories as one
-# transaction. The complete dws/ tree is staged before any visible directory
-# moves; any later backup or publish failure restores the exact old set.
-_install_mono_to_base() {
-  _mono_src="$1"
-  _mono_base="$2"
-  _mono_label="$3"
-
-  mkdir -p "$_mono_base" || return 1
-  _mono_stage="$(mktemp -d "$_mono_base/.dws-mono-set.XXXXXX")" || return 1
-  _mono_backups="$_mono_stage/.backups"
-  _mono_published="$_mono_stage/.published"
-  : > "$_mono_backups" || { rm -rf "$_mono_stage"; return 1; }
-  : > "$_mono_published" || { rm -rf "$_mono_stage"; return 1; }
-  mkdir -p "$_mono_stage/$SKILL_NAME" || { rm -rf "$_mono_stage"; return 1; }
-  if ! cp -R "$_mono_src/." "$_mono_stage/$SKILL_NAME/" 2>/dev/null && ! cp -r "$_mono_src/." "$_mono_stage/$SKILL_NAME/"; then
-    rm -rf "$_mono_stage"
-    return 1
-  fi
-
-  if ! backup_and_record_skill_dir "$_mono_base/$SKILL_NAME" "$_mono_backups"; then
-    restore_multi_skill_set "$_mono_published" "$_mono_backups" || true
-    rm -rf "$_mono_stage"
-    return 1
-  fi
-  for existing in "$_mono_base"/*/; do
-    [ -d "$existing" ] || continue
-    is_managed_multi_skill_dir "$existing" || continue
-    if ! backup_and_record_skill_dir "$existing" "$_mono_backups"; then
-      restore_multi_skill_set "$_mono_published" "$_mono_backups" || true
-      rm -rf "$_mono_stage"
-      return 1
-    fi
-  done
-
-  _mono_dest="$_mono_base/$SKILL_NAME"
-  if ! publish_skill_dir_no_replace "$_mono_stage/$SKILL_NAME" "$_mono_dest" "$_mono_published"; then
-    printf '  ⚠️  mono Skill 集合发布失败，正在恢复原集合: %s\n' "$_mono_dest"
-    restore_multi_skill_set "$_mono_published" "$_mono_backups" || printf '  ⚠️  原 Skill 集合自动恢复不完整，请检查上方备份路径\n'
-    rm -rf "$_mono_stage"
-    return 1
-  fi
-  rm -rf "$_mono_stage" || return 1
-  _mono_count="$(find "$_mono_dest" -type f | wc -l | tr -d ' ')"
-  printf '  ✅ Skills → %s (%s files)\n' "$_mono_label" "$_mono_count"
-}
-
-# Same semantics as build/npm/install.js installSkillsToHomes (root = DWS_SKILLS_ROOT or PWD).
-install_skills_to_root() {
-  skill_src="$1"
-  root="$2"
-  installed=0
-  attempted=1
-  failed=0
-  retire_failed=0
-  if _install_mono_to_base "$skill_src" "$root/.agents/skills" "$root/.agents/skills/$SKILL_NAME"; then installed=1; else failed=1; fi
-  [ "$installed" -gt 0 ] || { printf '  ⚠️  未安装任何 mono Skill：所有检测到的 Agent 目标均失败\n'; return 1; }
-  for agent_dir in $(agent_skill_dirs)
-  do
-    base_dir="$(resolve_agent_skill_base "$root" "$agent_dir")"
-    agent_skill_base_detected "$agent_dir" "$base_dir" || continue
-    same_physical_skill_root "$base_dir" "$root/.agents/skills" && continue
-    attempted=$((attempted + 1))
-    if is_universal_agent_dir "$agent_dir"; then
-      retire_agent_skill_root "$root" "$base_dir" || retire_failed=$((retire_failed + 1))
-      continue
-    fi
-    if link_canonical_skills_to_base "$root" "$base_dir" mono; then
-      installed=$((installed + 1))
-    else
-      if _install_mono_to_base "$skill_src" "$base_dir" "$base_dir/$SKILL_NAME"; then
-        printf '  ℹ️  %s 已自动使用兼容方式安装，可正常使用\n' "$base_dir"
-        installed=$((installed + 1))
-      else
-        failed=$((failed + 1))
-      fi
-    fi
-  done
-  if [ "$installed" -eq 0 ]; then
-    printf '  ⚠️  未安装任何 mono Skill：所有检测到的 Agent 目标均失败\n'
-    return 1
-  fi
-  if [ "$retire_failed" -gt 0 ]; then
-    printf '  ⚠️  有 %s 个 Agent 旧副本未能迁移（安装已完成，可稍后手动删除）\n' "$retire_failed"
-  fi
-  if [ "$failed" -gt 0 ]; then
-    printf '  ⚠️  有 %s 个 Agent 目标安装 mono Skill 失败\n' "$failed"
-    return 1
-  fi
-  rm -f "$DWS_STATE_ROOT/skills-state.json"
-  printf '  ✅ DWS Skills 安装完成\n'
-  printf '     统一安装位置：%s/.agents/skills\n' "$root"
-  printf '     已自动适配本机上检测到的 Agent\n'
-  printf '  ℹ️  下一步：请重启已打开的 Agent，使新 Skills 生效\n'
-}
-
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 main() {
+  case "$(printf '%s' "${DWS_SKILL_MODE:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" in
+    ""|multi) ;;
+    mono) printf '❌ %s\n' "DWS_SKILL_MODE=mono: mono mode has been retired. The multi Skill set is installed by default." >&2; return 1 ;;
+    *) printf '❌ %s\n' "Invalid DWS_SKILL_MODE=${DWS_SKILL_MODE}. Use multi." >&2; return 1 ;;
+  esac
   need_cmd curl
   pick_source
   resolve_version
@@ -1324,54 +1165,25 @@ main() {
   verify_release_asset_checksum "dws-skills.zip" "$TMPDIR_WORK/dws-skills.zip" "$TMPDIR_WORK"
   extract_zip "$TMPDIR_WORK/dws-skills.zip" "$TMPDIR_WORK/extracted"
 
-  # Prefer the explicit mono/ subtree; fall back to legacy nested or zip root.
-  SKILL_SRC="$TMPDIR_WORK/extracted"
-  if [ -d "$TMPDIR_WORK/extracted/mono" ] && [ -f "$TMPDIR_WORK/extracted/mono/SKILL.md" ]; then
-    SKILL_SRC="$TMPDIR_WORK/extracted/mono"
-  elif [ -f "$TMPDIR_WORK/extracted/${SKILL_NAME}/SKILL.md" ]; then
-    SKILL_SRC="$TMPDIR_WORK/extracted/${SKILL_NAME}"
+  multi_src="$TMPDIR_WORK/extracted/multi"
+  if ! multi_tree_has_skills "$multi_src"; then
+    printf '  ❌ No installable multi Skills found in dws-skills.zip.\n' >&2
+    return 1
   fi
 
-  printf '\n'
-  printf '  Installing under root: %s (mode: %s)\n' "$ROOT" "$SKILL_MODE"
-  # Multi first: a release may ship only the multi/ tree without the root
-  # mono copy, so the mono SKILL.md gate must never block a multi install.
-  # An empty/corrupt multi/ tree (no */SKILL.md) falls back to mono with a
-  # warning — installing it would wipe existing skills and lay down nothing.
-  if [ "$SKILL_MODE" = "multi" ] && multi_tree_has_skills "$TMPDIR_WORK/extracted/multi"; then
-    install_multi_skills_to_root "$TMPDIR_WORK/extracted/multi" "$ROOT"
-  else
-    if [ "$SKILL_MODE" = "multi" ]; then
-      printf '  ⚠️  Multi skill tree not found or empty in release asset; falling back to mono.\n'
-    fi
-    if [ ! -f "$SKILL_SRC/SKILL.md" ]; then
-      printf '  ❌ Skill source not found in release asset\n' >&2
-      exit 1
-    fi
-    install_skills_to_root "$SKILL_SRC" "$ROOT"
-  fi
+  printf '\n  Installing under root: %s\n' "$ROOT"
+  install_multi_skills_to_root "$multi_src" "$ROOT" || return 1
 
   if command -v dws >/dev/null 2>&1; then
     DWS_CONFIG_DIR="$DWS_STATE_ROOT" dws skill sync-installed >/dev/null 2>&1 || true
   fi
 
-  # Cache multi/ (and a mono copy) under ~/.dws/skills so that subsequent
-  # `dws skill setup --mode multi|mono` invocations can find a source. An
-  # empty/corrupt tree must never wipe a previously good cache.
-  if multi_tree_has_skills "$TMPDIR_WORK/extracted/multi"; then
-    cache_dir="${DWS_CACHE_ROOT}/skills/multi"
-    if publish_skill_cache "$TMPDIR_WORK/extracted/multi" "$cache_dir"; then
-      file_count="$(find "$cache_dir" -type f | wc -l | tr -d ' ')"
-      printf '  ✅ Cached multi skills → %s (%s files)\n' "$cache_dir" "$file_count"
-    else
-      printf '  ⚠️ Multi Skill 缓存刷新失败，未覆盖原缓存: %s\n' "$cache_dir"
-    fi
-  fi
-  if [ -f "$SKILL_SRC/SKILL.md" ]; then
-    mono_cache="${DWS_CACHE_ROOT}/skills/mono"
-    if ! publish_skill_cache "$SKILL_SRC" "$mono_cache"; then
-      printf '  ⚠️ Mono Skill 缓存刷新失败，未覆盖原缓存: %s\n' "$mono_cache"
-    fi
+  cache_dir="${DWS_CACHE_ROOT}/skills/multi"
+  if publish_skill_cache "$multi_src" "$cache_dir"; then
+    file_count="$(find "$cache_dir" -type f | wc -l | tr -d ' ')"
+    printf '  ✅ Cached multi skills → %s (%s files)\n' "$cache_dir" "$file_count"
+  else
+    printf '  ⚠️ Multi Skill 缓存刷新失败，未覆盖原缓存: %s\n' "$cache_dir"
   fi
 
   # Every transaction of this run has finished, so old stamped archives can no

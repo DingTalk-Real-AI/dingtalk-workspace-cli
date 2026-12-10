@@ -89,7 +89,7 @@ func TestPackageManagerVersionVerificationReadsRawBinary(t *testing.T) {
 		"broken canonical Skill link",
 		"Skill link does not resolve to canonical source",
 		"Skill copy fallback differs from canonical source",
-		"unexpected mono Skill layout",
+		"old dws Skill was not retired",
 		`verify_npm_install "$tarball_path" "specific-agent-roots"`,
 		`verify_npm_install "$tarball_path" "generic-fallback"`,
 	} {
@@ -767,7 +767,9 @@ func TestPostGoreleaserBuildsExpectedArtifacts(t *testing.T) {
 		"class DingtalkWorkspaceCliLocal < Formula",
 		"resource \"skills\" do",
 		"Install locally built DingTalk workspace CLI artifacts for verification",
-		"Agent Skills are bundled in #{pkgshare}/skills/dws",
+		`skill_dest = pkgshare/"skills"`,
+		`skill_dest.install "multi"`,
+		"Agent Skills are bundled in #{pkgshare}/skills/multi",
 	} {
 		if !strings.Contains(formulaText, want) {
 			t.Fatalf("formula missing %q:\n%s", want, formulaText)
@@ -786,6 +788,8 @@ func TestPostGoreleaserBuildsExpectedArtifacts(t *testing.T) {
 		`version "1.2.3"`,
 		"on_macos do",
 		"on_linux do",
+		`skill_dest = pkgshare/"skills"`,
+		`skill_dest.install "multi"`,
 		"https://downloads.example.com/dws/releases/v1.2.3/dws-darwin-amd64.tar.gz",
 		"https://downloads.example.com/dws/releases/v1.2.3/dws-darwin-arm64.tar.gz",
 		"https://downloads.example.com/dws/releases/v1.2.3/dws-linux-amd64.tar.gz",
@@ -1043,42 +1047,7 @@ func TestPostGoreleaserAllPlatformNpmAssets(t *testing.T) {
 	}
 }
 
-func TestPostGoreleaserUsesFlattenedSkillsSourceRoot(t *testing.T) {
-	t.Parallel()
-
-	scriptPath, err := filepath.Abs(filepath.Join("..", "..", "scripts", "release", "post-goreleaser.sh"))
-	if err != nil {
-		t.Fatalf("Abs(post-goreleaser.sh) error = %v", err)
-	}
-
-	data, err := os.ReadFile(scriptPath)
-	if err != nil {
-		t.Fatalf("ReadFile(%s) error = %v", scriptPath, err)
-	}
-
-	text := string(data)
-	// The new layout copies skills/mono/ to staging root + staging/mono/, so we
-	// no longer have a single `cd "$ROOT/skills/mono"`. Instead verify the
-	// staging-based create_skills_zip references both source trees explicitly.
-	for _, want := range []string{
-		`cp -R "$ROOT/skills/mono/." "$staging/"`,
-		`cp -R "$ROOT/skills/mono/." "$staging/mono/"`,
-		`cp -R "$ROOT/skills/multi/." "$staging/multi/"`,
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("post-goreleaser.sh missing skills layout line %q:\n%s", want, text)
-		}
-	}
-	if strings.Contains(text, `cd "$ROOT/skills/dws"`) {
-		t.Fatalf("post-goreleaser.sh still references legacy nested skills root:\n%s", text)
-	}
-}
-
-// TestPostGoreleaserSkillsZipLayout exercises create_skills_zip end-to-end:
-// runs post-goreleaser.sh against a tempdir, unzips dws-skills.zip, and
-// verifies that the new zip layout contains (a) mono content at the root for
-// backward compatibility, (b) an explicit mono/ subtree, and (c) a multi/
-// subtree carrying per-product skills.
+// Verify the contents of the release Skill archive, including its notices.
 func TestPostGoreleaserSkillsZipLayout(t *testing.T) {
 	t.Parallel()
 
@@ -1130,27 +1099,25 @@ func TestPostGoreleaserSkillsZipLayout(t *testing.T) {
 		t.Fatalf("unzip dws-skills.zip error = %v: %s", err, string(out))
 	}
 
-	// Backward compat: zip root must carry mono content.
-	for _, rel := range []string{"SKILL.md", "references", "scripts"} {
-		if _, err := os.Stat(filepath.Join(extractDir, rel)); err != nil {
-			t.Fatalf("zip root missing %s (backward compat broken): %v", rel, err)
+	entries, err := os.ReadDir(extractDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if got := strings.Join(names, " "); got != "LICENSE NOTICE multi" {
+		t.Fatalf("Skill archive root = %s, want LICENSE NOTICE multi", got)
+	}
+	for _, name := range []string{"LICENSE", "NOTICE"} {
+		want, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	// Explicit mono/ subdir.
-	if _, err := os.Stat(filepath.Join(extractDir, "mono", "SKILL.md")); err != nil {
-		t.Fatalf("zip missing mono/SKILL.md: %v", err)
-	}
-	// Schema hints are shared build-only inputs, not mono Skill content. They
-	// must not leak into either backward-compatible copy of the mono bundle.
-	for _, rel := range []string{
-		"schema-hints",
-		filepath.Join("mono", "schema-hints"),
-		filepath.Join("multi", "schema-hints"),
-	} {
-		if _, err := os.Stat(filepath.Join(extractDir, rel)); err == nil {
-			t.Fatalf("zip unexpectedly contains build-only %s", rel)
-		} else if !os.IsNotExist(err) {
-			t.Fatalf("Stat(%s) error = %v", rel, err)
+		got, err := os.ReadFile(filepath.Join(extractDir, name))
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("Skill archive does not preserve root %s: %v", name, err)
 		}
 	}
 	// multi/ subtree with at least one per-product skill.
@@ -1182,7 +1149,6 @@ func TestPostGoreleaserSkillsZipLayout(t *testing.T) {
 	for _, rel := range []string{
 		filepath.Join("multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join("multi", "dingtalk-event", "references", "event-oa.md"),
-		filepath.Join("mono", "references", "products", "contract.md"),
 		filepath.Join("multi", "dingtalk-misc", "references", "contract.md"),
 	} {
 		if _, err := os.Stat(filepath.Join(extractDir, rel)); err != nil {

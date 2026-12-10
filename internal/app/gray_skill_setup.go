@@ -302,7 +302,7 @@ func recoverMultiTargets(home string, installed *skillstate.State) []skillstate.
 	expected := installed.ManagedSkills[anchor]
 	canonical := filepath.Join(home, ".agents", "skills")
 	var targets []skillstate.MultiTarget
-	for _, path := range detectExistingAgentHomes(home, skillSetupModeMulti) {
+	for _, path := range detectExistingAgentHomes(home) {
 		target, ok := skillstate.ObserveMultiTarget(path, canonical, multiSharedSkill)
 		if !ok {
 			continue

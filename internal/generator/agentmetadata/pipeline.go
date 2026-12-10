@@ -24,6 +24,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const (
+	DefaultProductsDir     = "skills/multi"
+	DefaultSkillPath       = DefaultProductsDir + "/dingtalk-shared/SKILL.md"
+	DefaultIntentGuidePath = DefaultProductsDir + "/dingtalk-shared/references/intent-guide.md"
+)
+
 // RegistryProjection is the EffectiveCommandRegistry view required by Generate.
 // Catalog assembly and the optional diagnostic Agent-metadata CLI both build
 // this in-memory; neither path reads schema_agent_metadata/ from disk.
@@ -175,13 +181,13 @@ func GenerateFromCommandRoot(rootPath string, commandRoot *cobra.Command, opts O
 
 	opts.Root = rootPath
 	if strings.TrimSpace(opts.SkillPath) == "" {
-		opts.SkillPath = "skills/mono/SKILL.md"
+		opts.SkillPath = DefaultSkillPath
 	}
 	if strings.TrimSpace(opts.ProductsDir) == "" {
-		opts.ProductsDir = "skills/mono/references/products"
+		opts.ProductsDir = DefaultProductsDir
 	}
 	if strings.TrimSpace(opts.IntentGuidePath) == "" {
-		opts.IntentGuidePath = "skills/mono/references/intent-guide.md"
+		opts.IntentGuidePath = DefaultIntentGuidePath
 	}
 	// HintsDir must stay empty: schema_hints/ is retired and non-empty values fail closed.
 	// InterfaceMetadataPath is optional diagnostic input only. The committed

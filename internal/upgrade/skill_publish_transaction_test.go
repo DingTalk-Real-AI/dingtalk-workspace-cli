@@ -123,55 +123,6 @@ func TestCrossPlatformCoverageMultiUpgradeTransactionPreservesOldSet(t *testing.
 	})
 }
 
-func TestCrossPlatformCoverageMonoUpgradeTransactionPreservesOldSet(t *testing.T) {
-	failure := errors.New("injected mono transaction failure")
-	seed := func(t *testing.T) (home, base, monoRoot string) {
-		t.Helper()
-		home = t.TempDir()
-		base = filepath.Join(home, ".agents", "skills")
-		seedUpgradeSkill(t, filepath.Join(base, "dws"), "old mono", false)
-		seedUpgradeSkill(t, filepath.Join(base, "dingtalk-a"), "old multi", true)
-		useUpgradeManagedNames(t, "dingtalk-a")
-		monoRoot = t.TempDir()
-		if err := os.WriteFile(filepath.Join(monoRoot, "SKILL.md"), []byte("new mono"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return home, base, monoRoot
-	}
-	assertOld := func(t *testing.T, base string) {
-		t.Helper()
-		assertUpgradeSkillContent(t, filepath.Join(base, "dws"), "old mono")
-		assertUpgradeSkillContent(t, filepath.Join(base, "dingtalk-a"), "old multi")
-		assertNoUpgradeStaging(t, base)
-	}
-
-	t.Run("copy failure before backup", func(t *testing.T) {
-		home, base, monoRoot := seed(t)
-		testseam.Swap(t, &upgradeCopyDir, func(string, string) error { return failure })
-		if err := publishMonoUpgradeTarget(home, base, monoRoot); !errors.Is(err, failure) {
-			t.Fatalf("copy failure = %v, want injected failure", err)
-		}
-		assertOld(t, base)
-	})
-
-	t.Run("publish failure rolls back mono and multi", func(t *testing.T) {
-		home, base, monoRoot := seed(t)
-		originalPublish := upgradePublishSkillPath
-		failed := false
-		testseam.Swap(t, &upgradePublishSkillPath, func(src, dest string) (SkillPathPublication, error) {
-			if !failed && strings.Contains(src, ".dws-upgrade-mono-") && filepath.Base(dest) == "dws" {
-				failed = true
-				return SkillPathPublication{}, failure
-			}
-			return originalPublish(src, dest)
-		})
-		if err := publishMonoUpgradeTarget(home, base, monoRoot); !errors.Is(err, failure) {
-			t.Fatalf("publish failure = %v, want injected failure", err)
-		}
-		assertOld(t, base)
-	})
-}
-
 func TestCrossPlatformCoverageSkillPublishTransactionFailureEdges(t *testing.T) {
 	failure := errors.New("injected failure")
 	restoreFailure := errors.New("injected restore failure")
@@ -278,9 +229,6 @@ func TestCrossPlatformCoverageSkillPublishTransactionFailureEdges(t *testing.T) 
 	t.Run("victim scans fail closed", func(t *testing.T) {
 		testseam.Swap(t, &upgradeReadDir, func(string) ([]os.DirEntry, error) { return nil, failure })
 		base := t.TempDir()
-		if _, err := monoUpgradeVictims(base, filepath.Join(base, "dws")); !errors.Is(err, failure) {
-			t.Fatalf("mono victim scan error = %v", err)
-		}
 		if _, err := multiUpgradeVictims(base, map[string]bool{}, []string{"dingtalk-a"}); !errors.Is(err, failure) {
 			t.Fatalf("multi victim scan error = %v", err)
 		}

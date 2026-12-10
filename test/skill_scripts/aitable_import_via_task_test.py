@@ -11,7 +11,6 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MONO_SCRIPT = ROOT / "skills" / "mono" / "scripts" / "aitable_import_via_task.py"
 MULTI_SCRIPT = (
     ROOT
     / "skills"
@@ -20,7 +19,7 @@ MULTI_SCRIPT = (
     / "scripts"
     / "aitable_import_via_task.py"
 )
-SPEC = importlib.util.spec_from_file_location("aitable_import_via_task", MONO_SCRIPT)
+SPEC = importlib.util.spec_from_file_location("aitable_import_via_task", MULTI_SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
@@ -91,7 +90,7 @@ class AITableImportViaTaskTest(unittest.TestCase):
             MODULE.build_dws_command(missing_file)
 
     def test_main_replaces_process_without_parsing_dws_output(self) -> None:
-        argv = [str(MONO_SCRIPT), "base12345", "records.csv", "--confirmed"]
+        argv = [str(MULTI_SCRIPT), "base12345", "records.csv", "--confirmed"]
         with mock.patch.object(sys, "argv", argv), mock.patch.object(
             MODULE.os, "execvp"
         ) as execvp:
@@ -99,10 +98,6 @@ class AITableImportViaTaskTest(unittest.TestCase):
         command = execvp.call_args.args[1]
         self.assertEqual(command[0], execvp.call_args.args[0])
         self.assertEqual(["dws", "aitable", "+import-file"], command[:3])
-
-    def test_mono_and_multi_wrappers_stay_identical(self) -> None:
-        self.assertEqual(MONO_SCRIPT.read_bytes(), MULTI_SCRIPT.read_bytes())
-
 
 if __name__ == "__main__":
     unittest.main()

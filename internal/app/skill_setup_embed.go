@@ -47,28 +47,28 @@ var (
 //
 // The returned cleanup func removes any temp dir created for the embedded
 // bundle; it is a no-op when an on-disk source is used. Always call it.
-func resolveSkillSetupSourceOrEmbedded(explicit, mode string) (string, func(), error) {
+func resolveSkillSetupSourceOrEmbedded(explicit string) (string, func(), error) {
 	noop := func() {}
 	explicit = strings.TrimSpace(explicit)
 	env := strings.TrimSpace(os.Getenv("DWS_SKILL_SOURCE"))
 	if explicit != "" || env != "" {
-		dir, err := resolveSkillSetupSource(explicit, mode)
+		dir, err := resolveSkillSetupSource(explicit, env)
 		return dir, noop, err
 	}
-	return materializeEmbeddedSkillSource(mode)
+	return materializeEmbeddedSkillSource()
 }
 
-// materializeEmbeddedSkillSource extracts the embedded skills/<mode> subtree
+// materializeEmbeddedSkillSource extracts the embedded skills/multi subtree
 // into a fresh temp dir and returns its path plus a cleanup func. Reusing a
 // real directory lets the existing dir-based install/copy logic stay unchanged.
-func materializeEmbeddedSkillSource(mode string) (string, func(), error) {
+func materializeEmbeddedSkillSource() (string, func(), error) {
 	noop := func() {}
-	sub := "skills/" + mode // embed.FS always uses forward slashes
+	const sub = "skills/multi"
 	if _, err := embeddedSkillStat(sub); err != nil {
 		return "", noop, fmt.Errorf("内嵌 skill 不含 %q（二进制可能未随 skills/ 重新构建）: %w", sub, err)
 	}
 
-	tmp, err := embeddedSkillMkdirTemp("", "dws-skill-"+mode+"-")
+	tmp, err := embeddedSkillMkdirTemp("", "dws-skill-multi-")
 	if err != nil {
 		return "", noop, fmt.Errorf("创建临时 skill 目录失败: %w", err)
 	}

@@ -67,7 +67,7 @@ func main() {
 }
 
 func run(rootPath string, root *cobra.Command, stdout, stderr io.Writer) int {
-	refs, err := extractReferences(filepath.Join(rootPath, "skills"))
+	refs, err := extractReferences(filepath.Join(rootPath, "skills", "multi"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -130,10 +130,6 @@ func enforceVisibleFlags(rootPath, path string) bool {
 		if relative == skillRoot || strings.HasPrefix(relative, skillRoot+string(filepath.Separator)) {
 			return true
 		}
-	}
-	aitableMono := filepath.Join("skills", "mono", "references", "products", "aitable")
-	if strings.HasPrefix(relative, aitableMono+string(filepath.Separator)) {
-		return true
 	}
 	return false
 }
@@ -304,9 +300,6 @@ func qualifiedShortcutProduct(path string) string {
 		if strings.Contains(cleaned, "/skills/multi/dingtalk-"+product+"/") {
 			return product
 		}
-	}
-	if strings.Contains(cleaned, "/skills/mono/references/products/aitable/") {
-		return "aitable"
 	}
 	return ""
 }

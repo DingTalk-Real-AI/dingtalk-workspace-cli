@@ -717,7 +717,7 @@ func runUpgrade(ctx context.Context, opts upgradeOptions) error {
 		skillSrc = locateUpgradeSkill(skillsExtractDir)
 		if skillSrc == "" {
 			fmt.Println()
-			return fmt.Errorf("技能包结构异常 (未找到 SKILL.md)，请反馈到 GitHub Issues")
+			return fmt.Errorf("技能包结构异常 (未找到可安装的 multi Skill)，请反馈到 GitHub Issues")
 		}
 	}
 	fmt.Printf(" %s\n", ugGreen("✓"))

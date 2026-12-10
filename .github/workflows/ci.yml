@@ -91,7 +91,7 @@ jobs:
 
             const isSkillDocOnly = (filename) =>
               typeof filename === 'string' &&
-              /^skills\/(mono|multi)\/.+\.md$/.test(filename) &&
+              /^skills\/multi\/.+\.md$/.test(filename) &&
               !filename.startsWith('skills/multi/dingtalk-aicard/') &&
               !filename.split('/').includes('scripts');
             const isDocsOnly = (filename) =>
@@ -1127,16 +1127,16 @@ jobs:
       - name: Test skill documentation
         if: needs.lint.outputs.skills_only == 'true' && matrix.shard == 'remaining'
         run: |
-          go test -count=1 -tags=skill_verify ./skills/... ./test/unit/... ./test/skill_static/... . \
+          go test -count=1 -tags=skill_verify ./skills/... ./test/unit/... ./test/skill_static/... ./test/skill_e2e/... . \
             ./internal/corecmd/contract ./internal/generator/agentmetadata ./internal/generator/outputguard \
             ./scripts/policy/multi-doc-skill-chain ./scripts/policy/multi-im-skill-chain \
             ./scripts/policy/skill-command-check
-          go test -count=1 -run='Skill|AitableRedWorkflow|ChatRoutine|AitableAllFlagDocumentation|AITableShareForm|MonoDangerousCalendar|PublicServicesDeclareExistingHelpReferences|OATableFieldDocumentedPayloads' \
+          go test -count=1 -run='Skill|AitableRedWorkflow|ChatRoutine|AitableAllFlagDocumentation|AITableShareForm|PublicServicesDeclareExistingHelpReferences|OATableFieldDocumentedPayloads' \
             ./internal/app ./internal/helpers ./internal/shortcut/builtin ./internal/upgrade
           go test -count=1 -run='ValidateCatalogStructure|CatalogFormatAlternatives|Validate.*OutputIsolation' \
             ./internal/cli ./internal/generator/cmd_schema_agent_metadata \
             ./internal/generator/cmd_schema_catalog
-          go test -count=1 -run='SourceMode|BackupFailureKeepsOriginalDir|PrunePreservesUnmarked|Caches?Multi|CacheCopyFailure|EventScript(StaticExpectations|InstallsBinaryAndEventSkills)|FlattenedSkillsSourceRoot|SkillDoc|AdmittedMergeClassifier|SupportingCoverage' \
+          go test -count=1 -run='SourceMode|BackupFailureKeepsOriginalDir|PrunePreservesUnmarked|Caches?Multi|CacheCopyFailure|EventScript(StaticExpectations|InstallsBinaryAndEventSkills)|FlattenedSkillsSourceRoot|SkillDoc|AdmittedMergeClassifier|SupportingCoverage|PostGoreleaser(BuildsExpectedArtifacts|SkillsZipLayout)|ShellInstallersRejectRetiredSkillMode' \
             ./test/scripts
 
       - name: Select impacted packages for shard
@@ -2988,7 +2988,6 @@ jobs:
           ./scripts/policy/check-skill-context-budget.sh
           ./scripts/policy/check-multi-im-skill-chain.sh
           ./scripts/policy/check-multi-doc-skill-chain.sh
-          ./scripts/policy/check-mono-multi-skill-content.sh
           python3 scripts/run_chat_shortcut_live_audit_test.py
 
       - name: Policy

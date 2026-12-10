@@ -88,7 +88,7 @@ func TestCrossPlatformCoverageWindowsJunctionCleanupSelectors(t *testing.T) {
 	}
 	defer os.Remove(oppositePath)
 	useUpgradeManagedNames(t, "dingtalk-opposite")
-	victims, err := oppositeModeSkillVictims(base, map[string]bool{}, readManagedSkillNames(t.TempDir()))
+	victims, err := legacyAndStaleSkillVictims(base, map[string]bool{}, readManagedSkillNames(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

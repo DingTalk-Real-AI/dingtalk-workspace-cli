@@ -45,7 +45,7 @@
 - `pkg/edition`: edition detection (oss vs enterprise)
 - `pkg/mcptypes`: MCP protocol type definitions
 - `internal/syncdata`: generated static endpoint and command-routing data synced from the Wukong baseline
-- `skills/`: bundled agent skills (mono/ and multi/ layouts)
+- `skills/multi/`: product and shared Agent Skills bundled with the CLI
 - `test/`: CLI, integration, contract, unit, and skill E2E tests
 - `scripts/`: install scripts, policy checks, and CI helpers
 

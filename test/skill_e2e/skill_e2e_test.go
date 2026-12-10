@@ -148,21 +148,12 @@ type cmdRef struct {
 }
 
 func extract(root string) ([]cmdRef, error) {
-	dir := filepath.Join(root, "skills")
-	var files []string
-	for _, pat := range []string{
-		dir + "/mono/SKILL.md",
-		dir + "/mono/references/products/*.md",
-		dir + "/multi/*/SKILL.md",
-	} {
-		m, err := filepath.Glob(pat)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, m...)
+	multiRoot := filepath.Join(root, "skills", "multi")
+	files, err := filepath.Glob(filepath.Join(multiRoot, "*", "SKILL.md"))
+	if err != nil {
+		return nil, err
 	}
-	var err error
-	files, err = appendMultiReferenceMarkdown(files, filepath.Join(dir, "multi"))
+	files, err = appendMultiReferenceMarkdown(files, multiRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -326,6 +317,8 @@ func TestSkillCommandsMockDispatch(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	t.Setenv("DWS_DISABLE_KEYCHAIN", "1")
 	t.Setenv("DWS_KEYCHAIN_DIR", t.TempDir())
+	t.Setenv("DO_NOT_TRACK", "1")
+	t.Setenv("DWS_NO_UPDATE_CHECK", "1")
 
 	refs, err := extract(root)
 	if err != nil {

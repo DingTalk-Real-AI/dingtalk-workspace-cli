@@ -67,9 +67,9 @@ func main() {
 	var validateRegistry bool
 	var legacyValidateSurface bool
 	flag.StringVar(&root, "root", ".", "Repository root")
-	flag.StringVar(&skillPath, "skill", "skills/mono/SKILL.md", "Main DWS SKILL.md path")
-	flag.StringVar(&productsDir, "products", "skills/mono/references/products", "Product skill reference directory")
-	flag.StringVar(&intentGuidePath, "intent-guide", "skills/mono/references/intent-guide.md", "Cross-product intent guide path")
+	flag.StringVar(&skillPath, "skill", agentmetadata.DefaultSkillPath, "Shared DWS SKILL.md path")
+	flag.StringVar(&productsDir, "products", agentmetadata.DefaultProductsDir, "Bundled Skill source directory")
+	flag.StringVar(&intentGuidePath, "intent-guide", agentmetadata.DefaultIntentGuidePath, "Cross-product intent guide path")
 	// Flag name "-hints" is retained as a fail-closed anti-regression valve
 	// (historical CLI compatibility). Non-empty values are rejected below;
 	// do not remove the flag or silently ignore it.
@@ -102,9 +102,7 @@ func main() {
 	// in-memory agentmetadata pipeline and does not consume schema_agent_metadata/.
 	writeRequested := strings.TrimSpace(outputDir) != "" || strings.TrimSpace(outputPath) != ""
 	protectedInputs := []outputguard.Input{
-		{Name: "canonical main Skill input", Path: "skills/mono/SKILL.md"},
-		{Name: "canonical product Skill input directory", Path: "skills/mono/references/products"},
-		{Name: "canonical intent guide input", Path: "skills/mono/references/intent-guide.md"},
+		{Name: "bundled Skill source directory", Path: agentmetadata.DefaultProductsDir},
 		{Name: "main Skill input", Path: skillPath},
 		{Name: "product Skill input directory", Path: productsDir},
 		{Name: "intent guide input", Path: intentGuidePath},

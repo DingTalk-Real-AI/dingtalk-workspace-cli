@@ -343,7 +343,7 @@ func TestCrossPlatformCoverageGrayNormalSetupAndPreviewMigration(t *testing.T) {
 	root.SetArgs([]string{"skill", "setup", "--mode", "multi", "--target", "codex", "--yes"})
 	legacyBase := filepath.Join(home, ".codex", "skills")
 	makeGrayInstallTarget(t, legacyBase)
-	testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) {
+	testseam.Swap(t, &skillSetupResolveTargets, func(string) ([]string, error) {
 		return []string{filepath.Join(home, ".agents", "skills"), legacyBase}, nil
 	})
 	if err := corecmd.ExecuteForTest(root); err != nil {
@@ -356,8 +356,8 @@ func TestCrossPlatformCoverageGrayNormalSetupAndPreviewMigration(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read installation state: present=%t err=%v", ok, err)
 	}
-	canonicalTarget := skillstate.MultiTarget{Path: base, Method: skillstate.SkillCopy, Canonical: base}
-	if !slices.Contains(installed.MultiTargets, canonicalTarget) {
+	canonicalTarget, observed := skillstate.ObserveMultiTarget(base, base, multiSharedSkill)
+	if !observed || !slices.Contains(installed.MultiTargets, canonicalTarget) {
 		t.Fatalf("canonical installation target is missing: %v", installed.MultiTargets)
 	}
 	// Older installers persisted provenance but omitted the actual roots.
@@ -677,13 +677,13 @@ func TestCrossPlatformCoverageGrayDiscoveryLock(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageGrayInvalidProductSkill(t *testing.T) {
-	for _, step := range []string{"mono copy", "directory name", "colliding entry", "invalid frontmatter"} {
+	for _, step := range []string{"multi copy", "directory name", "colliding entry", "invalid frontmatter"} {
 		t.Run(step, func(t *testing.T) {
 			stage := t.TempDir()
 			rule := graySkill{Product: "trial", Name: "dingtalk-trial", Files: fstest.MapFS{"SKILL.md": {Data: []byte("invalid metadata")}}}
 			switch step {
-			case "mono copy":
-				if err := os.WriteFile(filepath.Join(stage, "mono"), nil, 0600); err != nil {
+			case "multi copy":
+				if err := os.WriteFile(filepath.Join(stage, "multi"), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
 			case "directory name":

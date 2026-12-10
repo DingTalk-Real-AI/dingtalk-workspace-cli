@@ -26,7 +26,7 @@ func canonicalFailurePlan(t *testing.T) (string, *skillSetupPlan) {
 	}
 	canonical := filepath.Join(home, ".agents", "skills")
 	dependent := filepath.Join(home, ".claude", "skills")
-	plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, dependent}, []string{"dingtalk-chat"}, true)
+	plan, err := buildSkillSetupPlan(src, []string{canonical, dependent}, []string{"dingtalk-chat"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -281,10 +281,7 @@ func TestCrossPlatformCoverageUpgradePathsAndSkillsEdges(t *testing.T) {
 
 	home := filepath.ToSlash(t.TempDir())
 	upgradeUserHomeDir = func() (string, error) { return home, nil }
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	source := writeMultiBundle(t, t.TempDir(), "dingtalk-chat")
 	if err := os.MkdirAll(filepath.Join(home, ".present"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -618,10 +615,7 @@ func TestCrossPlatformCoverageUpgradePathInjectedFailures(t *testing.T) {
 		}
 		return originalCopy(src, dst)
 	}
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	source := writeMultiBundle(t, t.TempDir(), "dingtalk-chat")
 	result, err := UpgradeSkillLocations(source)
 	if err == nil || len(result.Failed()) != 1 || len(result.Succeeded()) != 0 {
 		t.Fatalf("canonical failure = %#v, %v", result, err)

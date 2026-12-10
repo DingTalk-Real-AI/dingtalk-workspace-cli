@@ -59,36 +59,19 @@ func TestCrossPlatformCoverageDangerousConfirmationFinalSchema(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageMonoDangerousCalendarPathsAreCanonical(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "skills", "mono", "SKILL.md"))
+func TestCrossPlatformCoverageSkillCalendarDeletePathsAreCanonical(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "skills", "multi", "dingtalk-calendar", "references", "calendar.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Git checkouts may use CRLF on Windows; parse the same Markdown section
-	// independently of the working tree's line endings.
-	text := strings.ReplaceAll(string(content), "\r\n", "\n")
-	_, section, ok := strings.Cut(text, "## 危险操作确认\n")
-	if !ok {
-		t.Fatal("mono skill has no dangerous-operation table")
-	}
-	section, _, _ = strings.Cut(section, "### 确认流程")
 	root := NewRootCommand()
-	paths := map[string]bool{}
-	for _, line := range strings.Split(section, "\n") {
-		cells := strings.Split(line, "|")
-		if len(cells) < 4 || strings.TrimSpace(cells[1]) != "`calendar`" {
-			continue
+	for _, path := range []string{"calendar event delete", "calendar attendee delete", "calendar room delete"} {
+		if !strings.Contains(string(content), "dws "+path+" [flags]") {
+			t.Errorf("Calendar reference is missing %s", path)
 		}
-		path := "calendar " + strings.Trim(strings.TrimSpace(cells[2]), "`")
 		cmd := exactCommandForTest(root, path)
 		if cmd == nil || strings.TrimPrefix(cmd.CommandPath(), root.CommandPath()+" ") != path {
-			t.Errorf("dangerous-operation table must use a canonical CLI path: %s", path)
-		}
-		paths[path] = true
-	}
-	for _, path := range []string{"calendar event delete", "calendar attendee delete", "calendar room delete"} {
-		if !paths[path] {
-			t.Errorf("dangerous-operation table is missing %s", path)
+			t.Errorf("Calendar reference must use a canonical CLI path: %s", path)
 		}
 	}
 }

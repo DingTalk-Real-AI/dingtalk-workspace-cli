@@ -19,60 +19,19 @@ import (
 	"testing"
 )
 
-// TestMaterializeEmbeddedSkillSourceMono verifies that the mono skill bundle
-// baked into the binary can be extracted to a temp dir and is a valid skill
-// source root (so `dws skill setup` works with zero local checkout). The
-// nested-reference and _common checks guard against the embed dropping nested
-// docs or the `all:` prefix being lost (which would silently skip
-// dot/underscore dirs).
-func TestMaterializeEmbeddedSkillSourceMono(t *testing.T) {
-	dir, cleanup, err := materializeEmbeddedSkillSource(skillSetupModeMono)
-	if err != nil {
-		t.Fatalf("materializeEmbeddedSkillSource: %v", err)
-	}
-	defer cleanup()
-
-	if !isSkillSourceRoot(dir, skillSetupModeMono) {
-		t.Fatalf("extracted dir %s is not a valid mono skill source root", dir)
-	}
-	for _, rel := range []string{
-		"SKILL.md",
-		filepath.Join("references", "global-reference.md"),
-		filepath.Join("references", "products", "contract.md"),
-		filepath.Join("references", "products", "mind.md"),
-		filepath.Join("references", "products", "mind", "open-nodes-v1.md"),
-		filepath.Join("references", "best_practices", "_common"),
-	} {
-		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
-			t.Errorf("expected embedded skill to contain %s: %v", rel, err)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(dir, "schema-hints")); err == nil {
-		t.Fatal("embedded mono skill must not contain build-only schema-hints")
-	} else if !os.IsNotExist(err) {
-		t.Fatalf("stat embedded mono schema-hints: %v", err)
-	}
-
-	// cleanup must actually remove the temp dir.
-	cleanup()
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("cleanup did not remove temp dir %s (err=%v)", dir, err)
-	}
-}
-
-// TestMaterializeEmbeddedSkillSourceMulti verifies that the peer multi bundle
+// TestMaterializeEmbeddedSkillSourceMulti verifies that the embedded bundle
 // contains the standalone Event skill, shared routing skill, and clean misc
 // (including PAT docs and the Contract product reference, which is a misc
 // product rather than a first-level Skill). Structured Schema hints are build
-// inputs and must not become a third installable mode.
+// inputs and must stay outside the Skill bundle.
 func TestMaterializeEmbeddedSkillSourceMulti(t *testing.T) {
-	dir, cleanup, err := materializeEmbeddedSkillSource(skillSetupModeMulti)
+	dir, cleanup, err := materializeEmbeddedSkillSource()
 	if err != nil {
 		t.Fatalf("materializeEmbeddedSkillSource: %v", err)
 	}
 	defer cleanup()
 
-	if !isSkillSourceRoot(dir, skillSetupModeMulti) {
+	if !isSkillSourceRoot(dir) {
 		t.Fatalf("extracted dir %s is not a valid multi skill source root", dir)
 	}
 	for _, rel := range []string{
@@ -118,12 +77,12 @@ func TestMaterializeEmbeddedSkillSourceMulti(t *testing.T) {
 // rather than probing the current working directory (the stale-skill footgun).
 func TestResolveSkillSetupSourceOrEmbeddedFallsBackToEmbedded(t *testing.T) {
 	t.Setenv("DWS_SKILL_SOURCE", "")
-	dir, cleanup, err := resolveSkillSetupSourceOrEmbedded("", skillSetupModeMono)
+	dir, cleanup, err := resolveSkillSetupSourceOrEmbedded("")
 	if err != nil {
 		t.Fatalf("resolveSkillSetupSourceOrEmbedded: %v", err)
 	}
 	defer cleanup()
-	if !isSkillSourceRoot(dir, skillSetupModeMono) {
+	if !isSkillSourceRoot(dir) {
 		t.Fatalf("embedded fallback returned non-source-root dir %s", dir)
 	}
 }

@@ -110,44 +110,6 @@ func TestDLinkSkillRoutingContract(t *testing.T) {
 			},
 			forbidden: []string{"当用户指令中已明确指定产品", "快捷方式nodeId", "返回的顶层 nodeId"},
 		},
-		{
-			path: filepath.Join("skills", "mono", "references", "url-patterns.md"),
-			required: []string{
-				"快捷方式解析边界", "linkSourceInfo.nodeId", "请求失败", "nodeId 重复",
-				"快捷方式入口本身", "顶层 nodeId",
-			},
-			forbidden: []string{"当用户指令中已明确指定产品"},
-		},
-		{
-			path: filepath.Join("skills", "mono", "references", "products", "doc", "doc-info.md"),
-			required: []string{
-				"linkSourceInfo.nodeId", "只返回一跳目标", "逐跳记录已访问 nodeId",
-				"移动、重命名或删除入口本身", "顶层 nodeId",
-			},
-		},
-		{
-			path: filepath.Join("skills", "mono", "references", "products", "drive.md"),
-			required: []string{
-				"`dlink` 不能按普通文件下载", "linkSourceInfo.nodeId", "逐跳", "nodeId 重复",
-				"移动、重命名或删除快捷方式入口本身", "顶层 nodeId",
-			},
-		},
-		{
-			path: filepath.Join("skills", "mono", "references", "products", "sheet.md"),
-			required: []string{
-				"extension=dlink", "result.fileId", "linkSourceInfo.nodeId",
-				"最终目标 `extension=axls`", "ID 重复", "快捷方式入口",
-			},
-			forbidden: []string{"快捷方式nodeId", "入口管理仍用顶层 nodeId"},
-		},
-		{
-			path: filepath.Join("skills", "mono", "references", "products", "aitable.md"),
-			required: []string{
-				"URL/节点 ID → baseId 规范化", "extension=dlink", "linkSourceInfo",
-				"禁止直接把 dlink 快捷方式入口",
-			},
-			forbidden: []string{"提取 `/nodes/` 后的路径段作为 `baseId`"},
-		},
 	}
 
 	for _, test := range tests {

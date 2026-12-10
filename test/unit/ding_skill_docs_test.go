@@ -5,14 +5,12 @@ package unit_test
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestDingReferencePublishesStableFailureAndCompletionRules(t *testing.T) {
 	for _, path := range []string{
-		"../../skills/mono/references/products/ding.md",
 		"../../skills/multi/dingtalk-misc/references/ding.md",
 	} {
 		t.Run(path, func(t *testing.T) {
@@ -101,40 +99,6 @@ func assertDingReferenceContract(t *testing.T, content string) {
 			if strings.Contains(fence, forbidden) {
 				t.Errorf("DING stored route contains forbidden discovery/replay %q:\n%s", forbidden, fence)
 			}
-		}
-	}
-}
-
-func TestDingReferencesKeepTheSameContractAcrossSkillSurfaces(t *testing.T) {
-	monoPath := "../../skills/mono/references/products/ding.md"
-	mono, err := os.ReadFile(monoPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	multi, err := os.ReadFile("../../skills/multi/dingtalk-misc/references/ding.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Only packaging/navigation differs. The generated public-shortcut block
-	// belongs to multi; all authored command, safety and completion rules match.
-	common, _, _ := strings.Cut(string(multi), "<!-- VISIBLE_SHORTCUTS_START -->")
-	normalized := strings.NewReplacer(
-		"完成 shared 前置读取后", "完成根 Skill 前置要求后",
-		"| `dingtalk-chat` | Chat 拥有群资源", "| [chat.md](./chat.md) | Chat 拥有群资源",
-		"这类跨产品任务只为群生命周期加载 `dingtalk-chat` 的 `group-admin.md`；不加载聊天消息\n查询、搜索或消息动作 Reference，除非用户另外要求操作源聊天消息。人员只使用\n`dingtalk-aisearch` 根 Skill 的 person 入口，不加载其二级 Reference；按“身份与稳定 ID”",
-		"这类跨产品任务只按需读取 [Chat Reference](./chat.md) 的群生命周期章节；不加载聊天消息\n查询、搜索或消息动作章节，除非用户另外要求操作源聊天消息。人员只使用本页已给出的\nperson 入口；其他搜人意图才读取 [AISearch Reference](./aisearch.md)。按“身份与稳定 ID”",
-	).Replace(common)
-	if strings.TrimSpace(normalized) != strings.TrimSpace(string(mono)) {
-		t.Fatal("mono/multi DING authored contracts diverged beyond packaging/navigation")
-	}
-	for _, target := range []string{"chat.md", "aisearch.md"} {
-		if _, err := os.Stat(filepath.Join(filepath.Dir(monoPath), target)); err != nil {
-			t.Fatalf("mono navigation target %s: %v", target, err)
-		}
-	}
-	for _, multiOnly := range []string{"dingtalk-chat", "dingtalk-aisearch", "group-admin.md"} {
-		if strings.Contains(string(mono), multiOnly) {
-			t.Errorf("mono depends on unavailable multi-only navigation %q", multiOnly)
 		}
 	}
 }

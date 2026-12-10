@@ -13,11 +13,8 @@ import (
 )
 
 func TestAITableExportDocumentsAutomaticWaitBudget(t *testing.T) {
-	var firstGuide string
-	for _, path := range []string{
-		"mono/references/products/aitable/aitable-export-import.md",
-		"multi/dingtalk-aitable/references/aitable/aitable-export-import.md",
-	} {
+	{
+		const path = "multi/dingtalk-aitable/references/aitable/aitable-export-import.md"
 		data, err := FS.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -38,10 +35,6 @@ func TestAITableExportDocumentsAutomaticWaitBudget(t *testing.T) {
 				t.Errorf("%s missing export wait contract %q", path, required)
 			}
 		}
-		if firstGuide != "" && firstGuide != guide {
-			t.Errorf("%s export wait guide differs from mono", path)
-		}
-		firstGuide = guide
 		if strings.Contains(text, "只有 `--timeout-ms`") || strings.Contains(text, "默认且**上限 30000") {
 			t.Errorf("%s retains obsolete export timeout defaults", path)
 		}
@@ -92,10 +85,8 @@ func TestAITableAppendImportRoutesUseServerSideMapping(t *testing.T) {
 			t.Errorf("append import route missing %q", required)
 		}
 	}
-	for _, path := range []string{
-		"multi/dingtalk-aitable/references/aitable/aitable-export-import.md",
-		"mono/references/products/aitable/aitable-export-import.md",
-	} {
+	{
+		const path = "multi/dingtalk-aitable/references/aitable/aitable-export-import.md"
 		data, err := FS.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -120,10 +111,8 @@ func TestAITableAppendImportRoutesUseServerSideMapping(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{
-		"mono/references/best_practices/06-data-analytics.md",
-		"multi/dingtalk-aitable/references/06-data-analytics.md",
-	} {
+	{
+		const path = "multi/dingtalk-aitable/references/06-data-analytics.md"
 		data, err := FS.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -197,11 +186,10 @@ func TestAITableImportGoldenRoutesDoNotBypassConfirmation(t *testing.T) {
 			},
 		},
 		{
-			path: "mono/references/products/aitable/aitable-export-import.md",
+			path: "multi/dingtalk-aitable/references/aitable/aitable-export-import.md",
 			required: []string{
-				"dws aitable +import-file --base-id <BASE_ID> --file data.xlsx",
-				"首次调用先触发 Runtime 确认门禁",
-				"再由执行方追加 `--yes`",
+				"dws aitable +import-file --base-id <BASE_ID> --file ./data.xlsx",
+				"获得这次迁移的专门确认",
 			},
 		},
 	}
@@ -258,8 +246,6 @@ func TestAITableCommentDeleteGoldenRoutesDoNotBypassConfirmation(t *testing.T) {
 	for _, path := range []string{
 		"multi/dingtalk-aitable/references/aitable.md",
 		"multi/dingtalk-aitable/references/aitable/aitable-comment.md",
-		"mono/references/products/aitable.md",
-		"mono/references/products/aitable/aitable-comment.md",
 	} {
 		t.Run(path, func(t *testing.T) {
 			data, err := FS.ReadFile(path)
@@ -309,24 +295,7 @@ func TestAITableCommentPaginationGuidanceUsesUnifiedEnvelope(t *testing.T) {
 			},
 		},
 		{
-			path: "mono/references/products/aitable/aitable-comment.md",
-			required: []string{
-				"`data.comments=[]` 不代表结束",
-				"只有 `meta.pagination.endpoint_exhausted=true` 才能停止",
-				"将 `meta.pagination.next_token` 原样作为下一次 `--cursor`",
-				"不要从业务 `data` 读取已移除的 `hasMore` 或 `nextToken`",
-			},
-		},
-		{
 			path: "multi/dingtalk-aitable/references/aitable.md",
-			required: []string{
-				"空 `data.comments` 不代表结束",
-				"仅 `meta.pagination.endpoint_exhausted=true` 时停止",
-				"按 `meta.pagination.next_token` 续页",
-			},
-		},
-		{
-			path: "mono/references/products/aitable.md",
 			required: []string{
 				"空 `data.comments` 不代表结束",
 				"仅 `meta.pagination.endpoint_exhausted=true` 时停止",
@@ -356,12 +325,9 @@ func TestAITableCommentPaginationGuidanceUsesUnifiedEnvelope(t *testing.T) {
 }
 
 // Embedded guidance tests guard usage contracts; Agent evals verify behavior.
-func TestAITableDashboardWorkflowIsSynchronizedAndEmbedded(t *testing.T) {
-	var workflows []string
-	for _, path := range []string{
-		"multi/dingtalk-aitable/references/aitable/aitable-dashboard-chart.md",
-		"mono/references/products/aitable/aitable-dashboard-chart.md",
-	} {
+func TestAITableDashboardWorkflowIsEmbedded(t *testing.T) {
+	{
+		const path = "multi/dingtalk-aitable/references/aitable/aitable-dashboard-chart.md"
 		data, err := FS.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -374,7 +340,6 @@ func TestAITableDashboardWorkflowIsSynchronizedAndEmbedded(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s missing workflow boundary", path)
 		}
-		workflows = append(workflows, workflow)
 		for _, rule := range []struct {
 			name  string
 			terms []string
@@ -431,13 +396,8 @@ func TestAITableDashboardWorkflowIsSynchronizedAndEmbedded(t *testing.T) {
 			}
 		}
 	}
-	if workflows[0] != workflows[1] {
-		t.Fatal("mono/multi dashboard usage rules have drifted")
-	}
-	for _, path := range []string{
-		"multi/dingtalk-aitable/scripts/extract_chart_template.py",
-		"mono/scripts/extract_chart_template.py",
-	} {
+	{
+		const path = "multi/dingtalk-aitable/scripts/extract_chart_template.py"
 		if _, err := fs.Stat(FS, path); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("superseded dashboard extractor must not be embedded: %s (err=%v)", path, err)
 		}
@@ -445,11 +405,8 @@ func TestAITableDashboardWorkflowIsSynchronizedAndEmbedded(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageAITableDashboardOverviewRoutesToOnDemandGuide(t *testing.T) {
-	var navigations []string
-	for _, overviewPath := range []string{
-		"mono/references/products/aitable.md",
-		"multi/dingtalk-aitable/references/aitable.md",
-	} {
+	{
+		const overviewPath = "multi/dingtalk-aitable/references/aitable.md"
 		data, err := FS.ReadFile(overviewPath)
 		if err != nil {
 			t.Fatal(err)
@@ -475,7 +432,6 @@ func TestCrossPlatformCoverageAITableDashboardOverviewRoutesToOnDemandGuide(t *t
 		if !ok {
 			t.Fatalf("%s missing dashboard navigation boundary", overviewPath)
 		}
-		navigations = append(navigations, navigation)
 		for _, required := range []string{
 			"按需读取 [aitable-dashboard-chart.md](./aitable/aitable-dashboard-chart.md)",
 			"普通 Dashboard CRUD 直接使用命令，不进入复杂配置流程",
@@ -512,13 +468,10 @@ func TestCrossPlatformCoverageAITableDashboardOverviewRoutesToOnDemandGuide(t *t
 			t.Errorf("%s retains unconditional template guidance", guidePath)
 		}
 	}
-	if navigations[0] != navigations[1] {
-		t.Fatal("mono/multi dashboard overview navigation has drifted")
-	}
 }
 
 func TestAITableDescriptionPreservesExactSchemaCommandBudget(t *testing.T) {
-	for _, path := range []string{"mono/SKILL.md", "multi/dingtalk-aitable/SKILL.md"} {
+	for _, path := range []string{"multi/dingtalk-aitable/SKILL.md"} {
 		t.Run(path, func(t *testing.T) {
 			data, err := FS.ReadFile(path)
 			if err != nil {
@@ -530,9 +483,6 @@ func TestAITableDescriptionPreservesExactSchemaCommandBudget(t *testing.T) {
 			}
 			description, _, _ = strings.Cut(description, "\n")
 			noExtraShell := "不以定位或读取附加指南为前置步骤，不追加 shell"
-			if path == "mono/SKILL.md" {
-				noExtraShell = "不追加 ls 等 shell 探测"
-			}
 			for _, required := range []string{
 				"记录输入草稿（含附件文件/链接模式）、写入恢复或合成回执契约评审",
 				"用户指定唯一 Schema 命令时",
@@ -551,9 +501,7 @@ func TestAITableDescriptionPreservesExactSchemaCommandBudget(t *testing.T) {
 func TestAITableAskPreservesQuestionAndRejectsUnsupportedCauses(t *testing.T) {
 	for _, path := range []string{
 		"multi/dingtalk-aitable/SKILL.md",
-		"mono/references/products/aitable.md",
 		"multi/dingtalk-aitable/references/06-data-analytics.md",
-		"mono/references/best_practices/06-data-analytics.md",
 	} {
 		t.Run(path, func(t *testing.T) {
 			data, err := FS.ReadFile(path)
@@ -581,7 +529,7 @@ func TestAITableAskPreservesQuestionAndRejectsUnsupportedCauses(t *testing.T) {
 }
 
 func TestAITableAskDocumentsSemanticVerificationBoundary(t *testing.T) {
-	for _, path := range []string{"multi/dingtalk-aitable/SKILL.md", "mono/references/products/aitable.md"} {
+	for _, path := range []string{"multi/dingtalk-aitable/SKILL.md"} {
 		data, err := FS.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -600,20 +548,6 @@ func TestAITableDashboardNavigationKeepsOrdinaryCRUDDirect(t *testing.T) {
 		required  []string
 		forbidden []string
 	}{
-		{
-			path:      "mono/SKILL.md",
-			required:  []string{"[aitable.md](./references/products/aitable.md)"},
-			forbidden: []string{"dashboard-chart", "分析仪表盘执行闭环"},
-		},
-		{
-			path: "mono/references/products/aitable.md",
-			required: []string{
-				"### dashboard & chart → 详见 [aitable-dashboard-chart.md](./aitable/aitable-dashboard-chart.md)",
-				"新建/重构分析仪表盘", "异常复验", "可补读 record-stats 或 psql",
-				"普通 Dashboard CRUD 直接使用下表命令", "普通 Dashboard CRUD 直接使用命令",
-			},
-			forbidden: []string{"## 分析仪表盘执行闭环"},
-		},
 		{
 			path: "multi/dingtalk-aitable/SKILL.md",
 			required: []string{

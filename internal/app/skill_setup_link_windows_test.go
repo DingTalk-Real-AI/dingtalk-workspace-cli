@@ -226,7 +226,7 @@ func TestCrossPlatformCoverageSkillSetupWindowsCanonicalPhysicalAlias(t *testing
 	defer os.Remove(aliasParent)
 
 	src := writeMultiSkillSource(t, []string{"dingtalk-chat"})
-	plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, filepath.Join(aliasParent, "skills")}, []string{"dingtalk-chat"}, false)
+	plan, err := buildSkillSetupPlan(src, []string{canonical, filepath.Join(aliasParent, "skills")}, []string{"dingtalk-chat"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestCrossPlatformCoverageSkillSetupWindowsJunctionCleanupSelectors(t *testi
 	testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return t.TempDir(), nil })
 	agentHome := t.TempDir()
 	base := filepath.Join(agentHome, "skills")
-	monoDest := filepath.Join(agentHome, "dws")
+	legacyDest := filepath.Join(base, "dws")
 	canonical := filepath.Join(t.TempDir(), "canonical")
 	if err := os.MkdirAll(canonical, 0o755); err != nil {
 		t.Fatal(err)
@@ -329,7 +329,7 @@ func TestCrossPlatformCoverageSkillSetupWindowsJunctionCleanupSelectors(t *testi
 	if err := os.WriteFile(filepath.Join(canonical, "SKILL.md"), []byte("chat"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(base), 0o755); err != nil {
+	if err := os.MkdirAll(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	junctionPath := filepath.Join(base, "dingtalk-chat")
@@ -343,8 +343,12 @@ func TestCrossPlatformCoverageSkillSetupWindowsJunctionCleanupSelectors(t *testi
 	if err != nil || len(stale) != 1 || stale[0] != junctionPath {
 		t.Fatalf("stale junction victims = %v, %v", stale, err)
 	}
-	mutual, err := mutualExclusionVictims(monoDest, skillSetupModeMono, managed)
-	if err != nil || len(mutual) != 1 || mutual[0] != junctionPath {
-		t.Fatalf("mutual junction victims = %v, %v", mutual, err)
+	if err := createSkillSetupDirLink(canonical, legacyDest); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(legacyDest)
+	legacy, err := legacySkillVictims(base)
+	if err != nil || len(legacy) != 1 || legacy[0] != legacyDest {
+		t.Fatalf("legacy junction victims = %v, %v", legacy, err)
 	}
 }

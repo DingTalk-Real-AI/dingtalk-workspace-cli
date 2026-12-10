@@ -11,69 +11,6 @@ import (
 	"testing"
 )
 
-func TestWhiteboardReferencesAreDeliveredToBothSkillSurfaces(t *testing.T) {
-	pairs := [][2]string{
-		{"../../skills/mono/references/products/whiteboard.md", "../../skills/multi/dingtalk-misc/references/whiteboard.md"},
-		{"../../skills/mono/references/products/whiteboard/compose.md", "../../skills/multi/dingtalk-misc/references/whiteboard/compose.md"},
-		{"../../skills/mono/references/products/whiteboard/vector.md", "../../skills/multi/dingtalk-misc/references/whiteboard/vector.md"},
-		{"../../skills/mono/references/products/whiteboard/replace.md", "../../skills/multi/dingtalk-misc/references/whiteboard/replace.md"},
-		{"../../skills/mono/references/products/whiteboard/open-nodes-v1.md", "../../skills/multi/dingtalk-misc/references/whiteboard/open-nodes-v1.md"},
-	}
-	for _, pair := range pairs {
-		mono, err := os.ReadFile(pair[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		multi, err := os.ReadFile(pair[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(mono) != string(multi) {
-			t.Errorf("mono and multi whiteboard reference differ: %s", filepath.Base(pair[0]))
-		}
-	}
-
-	root, err := os.ReadFile(pairs[0][0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	content := string(root)
-	for _, required := range []string{
-		"./whiteboard/compose.md",
-		"./whiteboard/vector.md",
-		"./whiteboard/replace.md",
-		"每个普通任务最多读取一份操作",
-		"append 和 overwrite 的 `verified=true` 均包含独立读回证据",
-		"## 调用与上下文预算",
-		"投影只减少重复上下文，不删除业务信息",
-		"成功结果只返回稳定目标、mode、验证节点",
-		"不返回 `source.pages[].nodes` 完整快照",
-		"更新后完整快照时，再执行一次 `+query`",
-		"几何、样式、文本、关系必须保留",
-		"query/export/audit 需要完整快照时原样",
-		"不得因丢字段而重发远端请求",
-		"## 坐标读回与稳定结构",
-		"0.5 像素",
-		"已有成功回执或已读到真实节点时，停止重提并只读对账",
-		"append 会创建新节点，不会修正已有节点",
-		"commitState=committed",
-		"**提交状态不明**",
-		"都不能证明未提交",
-		"**明确未提交**",
-		"须先对账并另行确认范围和授权",
-		"不是已落库节点的修复手段",
-	} {
-		if !strings.Contains(content, required) {
-			t.Errorf("whiteboard root reference missing %q", required)
-		}
-	}
-	for _, forbidden := range []string{"recipes.md", "## Golden Routes", "立即改用", "稳定结构只再提交一次", "第一次出现相同节点"} {
-		if strings.Contains(content, forbidden) {
-			t.Errorf("whiteboard root contains retired routing %q", forbidden)
-		}
-	}
-}
-
 func TestWhiteboardSkillTopLevelDescriptionsPreserveContainerRouting(t *testing.T) {
 	readDescription := func(path string) string {
 		t.Helper()
@@ -123,8 +60,6 @@ func TestWhiteboardSkillTopLevelDescriptionsPreserveContainerRouting(t *testing.
 	}
 
 	paths := []string{
-		"../../skills/mono/SKILL.md",
-		"../../skills/mono/references/products/whiteboard.md",
 		"../../skills/multi/dingtalk-misc/SKILL.md",
 		"../../skills/multi/dingtalk-misc/references/whiteboard.md",
 		"../../skills/multi/dingtalk-shared/references/routing.md",
@@ -168,7 +103,6 @@ func TestWhiteboardSkillTopLevelDescriptionsPreserveContainerRouting(t *testing.
 
 func TestWhiteboardProtocolDocumentsLocalAndServerValidationBoundaries(t *testing.T) {
 	for _, path := range []string{
-		"../../skills/mono/references/products/whiteboard/open-nodes-v1.md",
 		"../../skills/multi/dingtalk-misc/references/whiteboard/open-nodes-v1.md",
 	} {
 		data, err := os.ReadFile(path)

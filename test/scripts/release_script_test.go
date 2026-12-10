@@ -172,7 +172,14 @@ func seedVersionedReleaseArtifacts(t *testing.T, dist, version string) {
 		writeVersionedReleaseArchive(t, dist, asset, version)
 	}
 	writeOpenHarmonyReleaseArchive(t, dist, version)
-	mustWriteFile(t, filepath.Join(dist, "dws-skills.zip"), []byte("fake skills\n"), 0o644)
+	skillStage := t.TempDir()
+	sourceRoot := repoRoot(t)
+	for _, entry := range []string{"LICENSE", "NOTICE"} {
+		mustWriteFile(t, filepath.Join(skillStage, entry), []byte(readTextFile(t, filepath.Join(sourceRoot, entry))), 0o644)
+	}
+	sharedSkill := filepath.Join("multi", "dingtalk-shared", "SKILL.md")
+	mustWriteFile(t, filepath.Join(skillStage, sharedSkill), []byte(readTextFile(t, filepath.Join(sourceRoot, "skills", sharedSkill))), 0o644)
+	mustRun(t, skillStage, "zip", "-qr", filepath.Join(dist, "dws-skills.zip"), "LICENSE", "NOTICE", "multi")
 	writeReleaseChecksums(t, dist, true)
 }
 

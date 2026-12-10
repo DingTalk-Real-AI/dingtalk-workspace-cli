@@ -1697,7 +1697,7 @@ func TestHighRiskGoPackageShapeAndSkillDocs(t *testing.T) {
 const assert = require('node:assert/strict');
 const file = (filename, status = 'modified', patch = '') => ({filename, status, patch});
 const ordinary = 'internal/output/extra_test.go';
-const skill = file('skills/mono/references/nested/example.md', 'added');
+const skill = file('skills/multi/dingtalk-misc/references/nested/example.md', 'added');
 const multi = file('skills/multi/dingtalk-doc/SKILL.md');
 for (const [entry, full, native] of [
   [file(ordinary, 'added', '+package output'), false, false],
@@ -1720,7 +1720,7 @@ classifyFiles(false);
 assert.ok(!skillsOnly && fullSuite);
 for (const entry of [
   file('skills/embed.go'), file('skills/multi/dingtalk-doc/fixture.json'),
-  file('skills/content-qa/example.md'), file('skills/mono/scripts/example.md'),
+  file('skills/content-qa/example.md'), file('skills/multi/dingtalk-misc/scripts/example.md'),
   file('skills/multi/dingtalk-aicard/references/example.md'), file(ordinary),
   {...multi, status: 'removed'}, {...multi, status: 'renamed', previous_filename: skill.filename},
 ]) {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	dwserrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillpaths"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillprovenance"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillstate"
@@ -38,13 +39,9 @@ var universalSkillSetupRoots = map[string]bool{
 	".cline/skills": true, ".amp/skills": true,
 }
 
-const (
-	skillSetupModeMono  = "mono"
-	skillSetupModeMulti = "multi"
-)
+const skillSetupModeMulti = "multi"
 
 var (
-	skillSetupResolveMode             = resolveSkillSetupMode
 	skillSetupResolveSource           = resolveSkillSetupSourceOrEmbedded
 	skillSetupResolveTargets          = resolveSkillSetupTargets
 	skillSetupListMulti               = listMultiSkillNames
@@ -66,8 +63,6 @@ var (
 	skillSetupGetenv                  = os.Getenv
 	skillSetupSymlink                 = createSkillSetupDirLink
 	skillSetupLinkTargetForPlatform   = skillSetupLinkTarget
-	skillSetupExecutable              = os.Executable
-	skillSetupGetwd                   = os.Getwd
 	skillSetupUserHomeDir             = os.UserHomeDir
 	skillSetupRemoveAll               = os.RemoveAll
 	skillSetupRemove                  = os.Remove
@@ -85,7 +80,6 @@ var (
 	skillSetupCopy                    = io.Copy
 	skillSetupReadState               = skillstate.Read
 	skillSetupWriteState              = skillstate.Write
-	skillSetupRemoveState             = skillstate.Remove
 	skillSetupPublishPath             = upgrade.PublishSkillPathNoReplace
 	skillSetupRollbackPaths           = upgrade.RollbackSkillPathPublications
 	skillSetupNow                     = time.Now
@@ -109,7 +103,6 @@ type skillSetupTargetPlan struct {
 }
 
 type skillSetupPlan struct {
-	Mode                       string
 	Source                     string
 	MultiSkillNames            []string
 	Filtered                   bool
@@ -221,7 +214,7 @@ type skillSetupBackedUpDir struct {
 }
 
 const (
-	skillSetupBackupMutual  = "opposite layout"
+	skillSetupBackupLegacy  = "legacy dws skill"
 	skillSetupBackupStale   = "stale official Skill"
 	skillSetupBackupReplace = "same-name Skill"
 )
@@ -232,11 +225,7 @@ func newSkillSetupCommand() *cobra.Command {
 		Short: "安装 dws 自身 skill 到 Agent 目录",
 		Long: `安装 dws 自身 skill 文档到 AI Agent 目录（如 ~/.claude/skills/、~/.cursor/skills/ 等）。
 
-支持两种模式：
-  multi                 多 skill（默认）—— 按产品拆 N 个独立 skill（dingtalk-*）
-  mono                  单 skill（legacy）—— 总入口 SKILL.md + references/products/
-
-multi 模式支持按产品挑选：
+Skill 按产品拆分为独立的 dingtalk-* 目录，可按产品挑选：
   -s/--skill   只装指定子 skill（可重复，短名 aitable 或全名 dingtalk-aitable 均可）
   -x/--exclude 从全装里剔除指定子 skill（可重复，与 --skill 互斥）
   用 -s/-x 挑选时未列出的已有 dingtalk-* skill 会保留（additive 叠加语义）；
@@ -245,25 +234,23 @@ multi 模式支持按产品挑选：
   setup 成功后记录本次官方清单；后续每次 dws upgrade 都按新版本官方清单
   全量覆盖预制 skill，因此本地删除或 setup 时排除的预制 skill 会在升级时恢复。
 清理与备份（本命令可能移除的目录）：
-  · 安装任一模式前会清理对面模式残留：装 mono 移除统一状态中登记，或属于
-    状态上线前精确官方名称集合的 multi Skill，
-    装 multi 移除 <agent-home>/dws/；全量 multi 安装还会移除不在 bundle 内的
+  · 安装时清理旧的 <agent-home>/dws/；全量安装还会清理不在 bundle 内的
     过期受管 Skill。仅有 dingtalk-* 前缀的市场/用户 Skill 不会被清理。
   · 被移除的目录与同名旧 skill 会先备份到 ~/.dws/skill-backups/<时间戳>/；
     备份失败时保留原目录并跳过该目标，绝不静默删除。
   · 所有将被移除的目录都会在确认前逐条列出。
 
-不带 --mode 时进入交互式询问；Skill 统一安装到 ~/.agents/skills。
+Skill 统一安装到 ~/.agents/skills，--mode multi 可省略。
 DWS 会自动适配本机上检测到的 Agent；共享安装方式不可用时会自动改用兼容安装，
 无需用户手动处理，也不会让同一个 Skill 重复出现。
 skill 源默认取二进制内嵌的版本（升级二进制即升级 skill）；--source / DWS_SKILL_SOURCE 可显式覆盖，
-既可指向 mono/multi 模式目录，也可指向 dws-skills.zip 解压根目录或包含 skills/ 的源码仓库根目录。`,
+既可指向 multi 目录，也可指向 dws-skills.zip 解压根目录或包含 skills/ 的源码仓库根目录。`,
 		Example: `  dws skill setup --mode multi --target claude --dry-run
   dws skill setup --mode multi --target claude`,
 		DisableAutoGenTag: true,
 		RunE:              runSkillSetup,
 	}
-	cmd.Flags().String("mode", "", "skill 模式：mono | multi（不指定则交互询问）")
+	cmd.Flags().String("mode", "", "skill 模式：multi（默认）")
 	cmd.Flags().String("target", "all", "目标 Agent：all | "+supportedTargets())
 	cmd.Flags().String("source", "", "skill 源、dws-skills.zip 解压或源码仓库目录（默认使用当前二进制内嵌版本）")
 	cmd.Flags().Bool("yes", false, "跳过确认提示（仅供脚本使用；删除操作仍会先备份到 ~/.dws/skill-backups/）")
@@ -283,77 +270,69 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 	out := cmd.OutOrStdout()
 	errOut := cmd.ErrOrStderr()
 
-	mode, err := skillSetupResolveMode(mode, autoYes, out)
-	if err != nil {
+	if err := validateSkillSetupMode(mode, "--mode"); err != nil {
+		return err
+	}
+	if err := validateSkillSetupMode(skillSetupGetenv("DWS_SKILL_MODE"), "DWS_SKILL_MODE"); err != nil {
 		return err
 	}
 
-	if mode == skillSetupModeMono && (len(includeRaw) > 0 || len(excludeRaw) > 0) {
-		return fmt.Errorf("--skill / --exclude 仅在 --mode multi 下有效（mono 只有一个 skill，无需挑选）")
-	}
-
-	skillSrc, srcCleanup, err := skillSetupResolveSource(source, mode)
+	skillSrc, srcCleanup, err := skillSetupResolveSource(source)
 	if err != nil {
 		return err
 	}
 	defer srcCleanup()
 
-	dests, err := skillSetupResolveTargets(target, mode)
+	dests, err := skillSetupResolveTargets(target)
 	if err != nil {
 		return err
 	}
 
-	// multi 模式枚举 src 下的子 skill 名，供确认信息与安装步骤共用
-	var multiSkillNames, allMultiSkillNames []string
-	var foldedEventMiscTargets []string
+	allMultiSkillNames, err := skillSetupListMulti(skillSrc)
+	if err != nil {
+		return err
+	}
+	if len(allMultiSkillNames) == 0 {
+		return fmt.Errorf("multi Skill 源 %s 内未发现含 SKILL.md 的子目录", skillSrc)
+	}
+	selectedSkills, err := skillSetupFilterMulti(allMultiSkillNames, includeRaw, excludeRaw)
+	if err != nil {
+		return err
+	}
 	var migrateEventMiscTargets []string
 	var installsEventMiscCompanion bool
-	if mode == skillSetupModeMulti {
-		var listErr error
-		allMultiSkillNames, listErr = skillSetupListMulti(skillSrc)
-		if listErr != nil {
-			return listErr
-		}
-		if len(allMultiSkillNames) == 0 {
-			return fmt.Errorf("multi 模式下 %s 内未发现含 SKILL.md 的子目录", skillSrc)
-		}
-		filtered, filterErr := skillSetupFilterMulti(allMultiSkillNames, includeRaw, excludeRaw)
-		if filterErr != nil {
-			return filterErr
-		}
-		// dingtalk-shared carries the global rules every product skill declares as a
-		// PREREQUISITE; it must ship even when --skill / --exclude narrows the set.
-		multiSkillNames = ensureMandatorySharedSkill(filtered, allMultiSkillNames)
+	// dingtalk-shared carries the global rules every product skill declares as a
+	// PREREQUISITE; it must ship even when --skill / --exclude narrows the set.
+	multiSkillNames := ensureMandatorySharedSkill(selectedSkills, allMultiSkillNames)
 
-		foldedEventMiscTargets = findFoldedEventMiscTargets(dests)
-		if len(foldedEventMiscTargets) > 0 {
-			hasEvent := containsSkillName(multiSkillNames, multiEventSkill)
-			hasMisc := containsSkillName(multiSkillNames, multiMiscSkill)
-			switch {
-			case normalizedSkillListContains(excludeRaw, multiEventSkill):
-				return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由；不能显式 --exclude event，请先完成 dingtalk-event 迁移")
-			case hasMisc && !hasEvent:
-				return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由；不能只覆盖 dingtalk-misc，必须同时迁移 dingtalk-event")
-			case hasEvent:
-				if normalizedSkillListContains(excludeRaw, multiMiscSkill) {
-					return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由；本次安装 dingtalk-event 必须同时迁移 dingtalk-misc，不能显式 --exclude misc")
-				}
-				if !containsSkillName(allMultiSkillNames, multiMiscSkill) {
-					return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由，但当前 multi 源缺少迁移所需的 %s", multiMiscSkill)
-				}
-				if err := validateEventMiscMigrationSource(skillSrc); err != nil {
-					return err
-				}
-				migrateEventMiscTargets = append(migrateEventMiscTargets, foldedEventMiscTargets...)
-				installsEventMiscCompanion = !hasMisc
+	foldedEventMiscTargets := findFoldedEventMiscTargets(dests)
+	if len(foldedEventMiscTargets) > 0 {
+		hasEvent := containsSkillName(multiSkillNames, multiEventSkill)
+		hasMisc := containsSkillName(multiSkillNames, multiMiscSkill)
+		switch {
+		case normalizedSkillListContains(excludeRaw, multiEventSkill):
+			return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由；不能显式 --exclude event，请先完成 dingtalk-event 迁移")
+		case hasMisc && !hasEvent:
+			return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由；不能只覆盖 dingtalk-misc，必须同时迁移 dingtalk-event")
+		case hasEvent:
+			if normalizedSkillListContains(excludeRaw, multiMiscSkill) {
+				return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由；本次安装 dingtalk-event 必须同时迁移 dingtalk-misc，不能显式 --exclude misc")
 			}
+			if !containsSkillName(allMultiSkillNames, multiMiscSkill) {
+				return fmt.Errorf("检测到已有 dingtalk-misc 仍承载个人 Event 路由，但当前 multi 源缺少迁移所需的 %s", multiMiscSkill)
+			}
+			if err := validateEventMiscMigrationSource(skillSrc); err != nil {
+				return err
+			}
+			migrateEventMiscTargets = append(migrateEventMiscTargets, foldedEventMiscTargets...)
+			installsEventMiscCompanion = !hasMisc
 		}
 	}
 	// filtered 决定 multi 安装的清理语义：带 -s/--skill 或 -x/--exclude
 	// 时保持 additive（不动未列出的 sibling）；全量安装与 install.sh /
 	// install.js 对齐，清掉不在 bundle 内且有明确 DWS 所有权记录的过期 Skill。
 	filtered := len(includeRaw) > 0 || len(excludeRaw) > 0
-	plan, err := skillSetupBuildPlan(target, mode, skillSrc, dests, multiSkillNames, filtered)
+	plan, err := skillSetupBuildPlan(target, skillSrc, dests, multiSkillNames, filtered)
 	if err != nil {
 		return fmt.Errorf("无法完整计算 Skill 安装计划: %w", err)
 	}
@@ -362,7 +341,7 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 	// --dry-run 与交互确认消费同一份计划，所以展示的备份路径
 	// 与执行阶段传给 BackupAndRemove 的路径完全一致。
 	if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
-		fmt.Fprintf(out, "[DRY-RUN] 预览（不写入任何文件）：mode=%s\n", plan.Mode)
+		fmt.Fprintf(out, "[DRY-RUN] 预览（不写入任何文件）：mode=%s\n", skillSetupModeMulti)
 		renderSkillSetupPlan(out, plan)
 		return nil
 	}
@@ -378,41 +357,31 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	var managedSkills []skillprovenance.Record
-	if mode == skillSetupModeMulti {
-		updatedSkillNames := append([]string(nil), multiSkillNames...)
-		if installsEventMiscCompanion && !containsSkillName(updatedSkillNames, multiMiscSkill) {
-			updatedSkillNames = append(updatedSkillNames, multiMiscSkill)
-			sort.Strings(updatedSkillNames)
+	updatedSkillNames := append([]string(nil), multiSkillNames...)
+	if installsEventMiscCompanion && !containsSkillName(updatedSkillNames, multiMiscSkill) {
+		updatedSkillNames = append(updatedSkillNames, multiMiscSkill)
+		sort.Strings(updatedSkillNames)
+	}
+	managedSkills, err := buildSkillProvenanceRecords(plan.Source, updatedSkillNames, RawVersion(), skillprovenance.SourceSkillSetup)
+	if err != nil {
+		return fmt.Errorf("生成统一 Skill provenance 失败: %w", err)
+	}
+	if filtered {
+		home, homeErr := skillSetupUserHomeDir()
+		if homeErr != nil {
+			return fmt.Errorf("无法解析 HOME 以读取 Skill 统一状态: %w", homeErr)
 		}
-		managedSkills, err = buildSkillProvenanceRecords(plan.Source, updatedSkillNames, RawVersion(), skillprovenance.SourceSkillSetup)
-		if err != nil {
-			return fmt.Errorf("生成统一 Skill provenance 失败: %w", err)
+		previous, readable, readErr := skillSetupReadState(home)
+		if readErr != nil {
+			return fmt.Errorf("读取 Skill 统一状态失败: %w", readErr)
 		}
-		if filtered {
-			home, homeErr := skillSetupUserHomeDir()
-			if homeErr != nil {
-				return fmt.Errorf("无法解析 HOME 以读取 Skill 统一状态: %w", homeErr)
-			}
-			previous, readable, readErr := skillSetupReadState(home)
-			if readErr != nil {
-				return fmt.Errorf("读取 Skill 统一状态失败: %w", readErr)
-			}
-			if readable {
-				managedSkills = skillprovenance.Merge(previous.ManagedSkills, managedSkills)
-			}
+		if readable {
+			managedSkills = skillprovenance.Merge(previous.ManagedSkills, managedSkills)
 		}
 	}
 
-	if mode == skillSetupModeMono {
-		unlock, err := beginInstalledGraySkillIdentityChange(cmd.Context())
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
 	var installed, skipped int
-	if mode == skillSetupModeMulti && len(migrateEventMiscTargets) > 0 {
+	if len(migrateEventMiscTargets) > 0 {
 		installed, skipped, err = installMultiSkillsWithEventMigration(
 			skillSrc,
 			multiSkillNames,
@@ -428,8 +397,8 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if mode == skillSetupModeMulti && len(migrateEventMiscTargets) > 0 {
-		retiredNames := append([]string(nil), multiSkillNames...)
+	if len(migrateEventMiscTargets) > 0 {
+		retiredNames := append([]string{"dws"}, multiSkillNames...)
 		if installsEventMiscCompanion && !containsSkillName(retiredNames, multiMiscSkill) {
 			retiredNames = append(retiredNames, multiMiscSkill)
 		}
@@ -442,7 +411,7 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 	if skipped > 0 {
 		return fmt.Errorf(
 			"Skill 安装不完整（mode=%s, installed=%d, skipped=%d）；修复失败原因后请重试 setup，或运行普通 upgrade 全量刷新预制 Skill",
-			mode,
+			skillSetupModeMulti,
 			installed,
 			skipped,
 		)
@@ -452,44 +421,35 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 		if homeErr != nil {
 			return fmt.Errorf("skill 已安装，但无法解析 HOME 以保存更新状态: %w", homeErr)
 		}
-		if mode == skillSetupModeMulti {
-			updatedSkillNames := append([]string(nil), multiSkillNames...)
-			if installsEventMiscCompanion && !containsSkillName(updatedSkillNames, multiMiscSkill) {
-				updatedSkillNames = append(updatedSkillNames, multiMiscSkill)
-				sort.Strings(updatedSkillNames)
-			}
-			state := skillstate.State{
-				Version:        RawVersion(),
-				OfficialSkills: allMultiSkillNames,
-				UpdatedSkills:  updatedSkillNames,
-				ManagedSkills:  managedSkills,
-				UpdatedAt:      skillSetupNow().UTC().Format(time.RFC3339),
-			}
-			if previous, ok, _ := skillSetupReadState(home); ok {
-				state.MultiTargets = previous.MultiTargets
-			}
-			if !filtered && plan.Source != "" && containsSkillName(updatedSkillNames, multiSharedSkill) {
-				canonical := filepath.Join(home, ".agents", "skills")
-				var targets []skillstate.MultiTarget
-				for _, target := range plan.Targets {
-					if target.CleanupOnly {
-						continue
-					}
-					if installed, ok := skillstate.ObserveMultiTarget(target.Destination, canonical, multiSharedSkill); ok {
-						targets = append(targets, installed)
-					}
-				}
-				state.MultiTargets = skillstate.MergeMultiTargets(state.MultiTargets, targets)
-			}
-			if stateErr := skillSetupWriteState(home, state); stateErr != nil {
-				return fmt.Errorf("skill 已安装，但保存官方 Skill 信息快照失败: %w", stateErr)
-			}
-			refreshInstalledGraySkills(cmd)
-		} else if stateErr := skillSetupRemoveState(home); stateErr != nil {
-			return fmt.Errorf("mono Skill 已安装，但清理 multi 更新状态失败: %w", stateErr)
+		state := skillstate.State{
+			Version:        RawVersion(),
+			OfficialSkills: allMultiSkillNames,
+			UpdatedSkills:  updatedSkillNames,
+			ManagedSkills:  managedSkills,
+			UpdatedAt:      skillSetupNow().UTC().Format(time.RFC3339),
 		}
+		if previous, ok, _ := skillSetupReadState(home); ok {
+			state.MultiTargets = previous.MultiTargets
+		}
+		if !filtered && plan.Source != "" && containsSkillName(updatedSkillNames, multiSharedSkill) {
+			canonical := filepath.Join(home, ".agents", "skills")
+			var targets []skillstate.MultiTarget
+			for _, target := range plan.Targets {
+				if target.CleanupOnly {
+					continue
+				}
+				if installed, ok := skillstate.ObserveMultiTarget(target.Destination, canonical, multiSharedSkill); ok {
+					targets = append(targets, installed)
+				}
+			}
+			state.MultiTargets = skillstate.MergeMultiTargets(state.MultiTargets, targets)
+		}
+		if stateErr := skillSetupWriteState(home, state); stateErr != nil {
+			return fmt.Errorf("skill 已安装，但保存官方 Skill 信息快照失败: %w", stateErr)
+		}
+		refreshInstalledGraySkills(cmd)
 	}
-	fmt.Fprintf(out, "\n✅ Skill 安装完成（mode=%s, installed=%d, skipped=%d）\n", mode, installed, skipped)
+	fmt.Fprintf(out, "\n✅ Skill 安装完成（mode=%s, installed=%d, skipped=%d）\n", skillSetupModeMulti, installed, skipped)
 	fmt.Fprintln(out, "   统一安装位置：~/.agents/skills")
 	fmt.Fprintln(out, "   已自动适配本机上检测到的 Agent")
 	fmt.Fprintln(out, "ℹ️  下一步：请重启已打开的 Agent，使新 Skills 生效。")
@@ -509,7 +469,7 @@ const multiSharedSkill = "dingtalk-shared"
 // legacySharedSkill is the pre-rename directory name of the shared skill.
 // Installations created before the dws-shared -> dingtalk-shared rename keep a
 // dws-shared directory on disk; cleanup paths must still recognize it so a
-// full install / mode switch removes it instead of leaving an orphaned,
+// full install removes it instead of leaving an orphaned,
 // unreferenced skill next to the new dingtalk-shared.
 const legacySharedSkill = "dws-shared"
 
@@ -903,10 +863,10 @@ func listMultiSkillNames(src string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if !e.IsDir() || isSkillReleaseLayoutDir(e.Name()) {
+		if !e.IsDir() || isSkillBundleContainer(e.Name()) {
 			continue
 		}
-		if _, err := skillSetupStat(filepath.Join(src, e.Name(), "SKILL.md")); err == nil {
+		if info, err := skillSetupStat(filepath.Join(src, e.Name(), "SKILL.md")); err == nil && !info.IsDir() {
 			names = append(names, e.Name())
 		}
 	}
@@ -914,171 +874,66 @@ func listMultiSkillNames(src string) ([]string, error) {
 	return names, nil
 }
 
-func isSkillReleaseLayoutDir(name string) bool {
-	return strings.EqualFold(name, skillSetupModeMono) || strings.EqualFold(name, skillSetupModeMulti)
+// Ignore container and retired layout names when probing an extracted bundle.
+func isSkillBundleContainer(name string) bool {
+	switch strings.ToLower(name) {
+	case "dws", "mono", "multi":
+		return true
+	}
+	return false
 }
 
-// resolveSkillSetupMode resolves the mode either from the flag or via an
-// interactive prompt. If no TTY is available and no mode was given, returns
-// an error rather than silently picking a default.
-func resolveSkillSetupMode(mode string, autoYes bool, out io.Writer) (string, error) {
-	mode = strings.ToLower(strings.TrimSpace(mode))
-	switch mode {
-	case skillSetupModeMono, skillSetupModeMulti:
-		return mode, nil
-	case "":
-		// fall through to interactive prompt
-	default:
-		return "", fmt.Errorf("不支持的 --mode 值: %s（可选 mono / multi）", mode)
-	}
-
-	if autoYes || !skillSetupInteractive() {
-		fmt.Fprintln(out, "未指定 --mode，非交互环境下默认使用 multi")
-		return skillSetupModeMulti, nil
-	}
-
-	var choice string
-	form := huh.NewForm(
-		huh.NewGroup(
-			huh.NewSelect[string]().
-				Title("选择 dws skill 安装模式").
-				Description("multi = 按产品拆分（默认）\nmono = 单 skill 入口（legacy）").
-				Options(
-					huh.NewOption("multi — 多 skill（默认）", skillSetupModeMulti),
-					huh.NewOption("mono — 单 skill（legacy）", skillSetupModeMono),
-				).
-				Value(&choice),
-		),
-	)
-	if err := skillSetupRunForm(form); err != nil {
-		return "", fmt.Errorf("交互式选择中止: %w", err)
-	}
-	return choice, nil
-}
-
-// resolveSkillSetupSource finds the local skill source directory for the
-// given mode ("mono" or "multi"). Explicit overrides (--source flag or
-// DWS_SKILL_SOURCE) win and never fall back to another source; without an
-// override the ordered candidate list (binary-adjacent, working directory,
-// ~/.dws/skills user cache) is probed for a valid skill root of that mode.
-func resolveSkillSetupSource(explicit, mode string) (string, error) {
-	subdir := mode // "mono" or "multi"
-
-	// An explicit override (--source flag or DWS_SKILL_SOURCE) wins, and an
-	// override that does not contain a skill root is an error — never a
-	// silent fallback to another source the user did not ask for.
-	var overrides []string
-	if explicit != "" {
-		overrides = append(overrides, skillSourceOverrideCandidates(explicit, subdir)...)
-	}
-	if env := strings.TrimSpace(os.Getenv("DWS_SKILL_SOURCE")); env != "" {
-		overrides = append(overrides, skillSourceOverrideCandidates(env, subdir)...)
-	}
-	if len(overrides) > 0 {
-		for _, c := range overrides {
-			if isSkillSourceRoot(c, mode) {
-				return c, nil
-			}
-		}
-		hint := strings.Join(overrides, "\n  - ")
-		return "", fmt.Errorf("未找到 %s 模式的 skill 源目录（--source / DWS_SKILL_SOURCE 显式指定时不回退到内嵌源），已尝试：\n  - %s", mode, hint)
-	}
-
-	// No explicit override: legacy fallback only — embedded materialization
-	// is handled by resolveSkillSetupSourceOrEmbedded (skill_setup_embed.go),
-	// the wrapper that callers use. This branch is reachable only when the
-	// wrapper passes through with an empty explicit/env (legacy direct call).
-	candidates := skillSourceCandidates("", subdir)
-	for _, c := range candidates {
-		if isSkillSourceRoot(c, mode) {
-			return c, nil
-		}
-	}
-
-	hint := strings.Join(candidates, "\n  - ")
-	return "", fmt.Errorf("未找到 %s 模式的 skill 源目录，已尝试：\n  - %s\n\n请用 --source 指定模式目录、dws-skills.zip 解压根目录，或包含 skills/%s 的仓库根目录", mode, hint, mode)
-}
-
-// skillSourceOverrideCandidates supports the three public on-disk shapes in
-// specificity order. The raw root must come last: a release bundle root also
-// contains mono/SKILL.md for compatibility and must not be mistaken for a
-// one-entry MultiSkill source before <root>/multi is considered.
-func skillSourceOverrideCandidates(root, subdir string) []string {
-	root = strings.TrimSpace(root)
-	if root == "" {
+func validateSkillSetupMode(value, option string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", skillSetupModeMulti:
 		return nil
-	}
-	return []string{
-		filepath.Join(root, subdir),
-		filepath.Join(root, "skills", subdir),
-		root,
+	case "mono":
+		return dwserrors.NewValidation(option + ": mono 模式已退役，默认安装 multi Skill 集")
+	default:
+		return dwserrors.NewValidation(fmt.Sprintf("不支持的 %s 值: %q（仅支持 multi）", option, value))
 	}
 }
 
-// skillSourceCandidates returns the ordered list of paths to probe for a
-// skill source root, given an optional explicit override and the mode
-// subdir (mono or multi).
-func skillSourceCandidates(explicit, subdir string) []string {
-	var roots []string
-	if explicit != "" {
-		roots = append(roots, skillSourceOverrideCandidates(explicit, subdir)...)
+// resolveSkillSetupSource validates an explicit multi source. Accept a multi
+// directory, an extracted release, or a source checkout. Prefer the explicit
+// multi subtree when the override is a container.
+func resolveSkillSetupSource(roots ...string) (string, error) {
+	var candidates []string
+	for _, root := range roots {
+		if root = strings.TrimSpace(root); root != "" {
+			candidates = append(candidates, filepath.Join(root, "multi"), filepath.Join(root, "skills", "multi"), root)
+		}
 	}
-	if env := strings.TrimSpace(os.Getenv("DWS_SKILL_SOURCE")); env != "" {
-		roots = append(roots, skillSourceOverrideCandidates(env, subdir)...)
+	for _, candidate := range candidates {
+		if isSkillSourceRoot(candidate) {
+			return candidate, nil
+		}
 	}
-	if exe, err := skillSetupExecutable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		roots = append(roots,
-			filepath.Join(exeDir, "skills", subdir),
-			filepath.Join(exeDir, "..", "skills", subdir),
-			filepath.Join(exeDir, "..", "share", "skills", "dws"),
-		)
-	}
-	if wd, err := skillSetupGetwd(); err == nil {
-		roots = append(roots, filepath.Join(wd, "skills", subdir))
-	}
-	// User-level cache populated by install.sh / install.ps1 / npm install.js
-	// from the dws-skills.zip release asset. Lets `dws skill setup` find a
-	// source even when the user has no source checkout on disk.
-	if home, err := skillSetupUserHomeDir(); err == nil {
-		roots = append(roots, filepath.Join(home, ".dws", "skills", subdir))
-	}
-	return roots
+	return "", fmt.Errorf("未找到 multi Skill 源目录（显式指定时不回退到内嵌源），已尝试：\n  - %s", strings.Join(candidates, "\n  - "))
 }
 
-func isSkillSourceRoot(path, mode string) bool {
+func isSkillSourceRoot(path string) bool {
 	if path == "" {
 		return false
 	}
-	switch mode {
-	case skillSetupModeMono:
-		fi, err := skillSetupStat(filepath.Join(path, "SKILL.md"))
-		return err == nil && !fi.IsDir()
-	case skillSetupModeMulti:
-		names, err := listMultiSkillNames(path)
-		return err == nil && len(names) > 0
-	}
-	return false
+	names, err := listMultiSkillNames(path)
+	return err == nil && len(names) > 0
 }
 
 // resolveSkillSetupTargets returns the list of absolute Agent home destinations.
 // The canonical ~/.agents/skills destination is always first. If target ==
 // "all", detected concrete Agent roots follow it. A specific target follows
 // canonical as well so unknown/future Agents retain the universal copy.
-//
-// 末段约定：
-//   - mono  → <agent-home>/dws   （单 skill，整个 src 拷成一个 dws 目录）
-//   - multi → <agent-home>       （安装时把 src 下每个子目录拷成兄弟 skill）
-func resolveSkillSetupTargets(target, mode string) ([]string, error) {
+func resolveSkillSetupTargets(target string) ([]string, error) {
 	home, err := skillSetupUserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("无法解析用户 HOME: %w", err)
 	}
 
 	target = strings.ToLower(strings.TrimSpace(target))
-	canonical := agentHomeForMode(filepath.Join(home, skillSetupAgentHomes[0]), mode)
+	canonical := filepath.Join(home, skillSetupAgentHomes[0])
 	if target == "" || target == "all" {
-		return detectExistingAgentHomes(home, mode), nil
+		return detectExistingAgentHomes(home), nil
 	}
 
 	if reason, unsupported := unsupportedGlobalAgentTargets[target]; unsupported {
@@ -1088,7 +943,7 @@ func resolveSkillSetupTargets(target, mode string) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("不支持的 --target 值: %s（可选 all, %s）", target, supportedTargets())
 	}
-	dest := agentHomeForMode(resolveSkillSetupBase(home, target), mode)
+	dest := resolveSkillSetupBase(home, target)
 	if sameSkillSetupPath(dest, canonical) {
 		return []string{canonical}, nil
 	}
@@ -1164,16 +1019,8 @@ func resolveSkillSetupBase(home, target string) string {
 	return filepath.Join(home, agentSkillPaths[target])
 }
 
-// agentHomeForMode appends the mode-specific tail segment to an agent home base.
-func agentHomeForMode(base, mode string) string {
-	if mode == skillSetupModeMulti {
-		return base
-	}
-	return filepath.Join(base, "dws")
-}
-
-func detectExistingAgentHomes(home, mode string) []string {
-	canonical := agentHomeForMode(filepath.Join(home, skillSetupAgentHomes[0]), mode)
+func detectExistingAgentHomes(home string) []string {
+	canonical := filepath.Join(home, skillSetupAgentHomes[0])
 	dests := []string{canonical}
 	canonicalKey := skillSetupPathKey(canonical)
 	seen := map[string]bool{canonicalKey: true}
@@ -1198,11 +1045,10 @@ func detectExistingAgentHomes(home, mode string) []string {
 				return
 			}
 		}
-		dest := agentHomeForMode(base, mode)
-		key := skillSetupPathKey(dest)
+		key := skillSetupPathKey(base)
 		if !seen[key] {
 			seen[key] = true
-			dests = append(dests, dest)
+			dests = append(dests, base)
 		}
 	}
 	for i, rel := range skillSetupAgentHomes {
@@ -1246,13 +1092,6 @@ func detectExistingAgentHomes(home, mode string) []string {
 		addDetected(agentSkillPaths[target], resolveSkillSetupBase(home, target))
 	}
 	return dests
-}
-
-func skillSetupBaseForMode(dest, mode string) string {
-	if mode == skillSetupModeMono {
-		return filepath.Dir(dest)
-	}
-	return dest
 }
 
 func isUniversalSkillSetupBase(base string) bool {
@@ -1327,11 +1166,11 @@ func skillSetupPathKey(path string) string {
 	return clean
 }
 
-func canonicalSkillSetupBase(dests []string, mode string) string {
+func canonicalSkillSetupBase(dests []string) string {
 	for _, dest := range dests {
-		base := filepath.ToSlash(filepath.Clean(skillSetupBaseForMode(dest, mode)))
+		base := filepath.ToSlash(filepath.Clean(dest))
 		if strings.HasSuffix(base, "/.agents/skills") {
-			return skillSetupBaseForMode(dest, mode)
+			return dest
 		}
 	}
 	return ""
@@ -1348,16 +1187,12 @@ func samePhysicalSkillSetupPath(left, right string) bool {
 	return leftErr == nil && rightErr == nil && sameSkillSetupPath(leftReal, rightReal)
 }
 
-func buildSkillSetupPlan(mode, src string, dests, multiSkillNames []string, filtered bool) (*skillSetupPlan, error) {
-	return buildSkillSetupPlanForTarget("all", mode, src, dests, multiSkillNames, filtered)
+func buildSkillSetupPlan(src string, dests, multiSkillNames []string, filtered bool) (*skillSetupPlan, error) {
+	return buildSkillSetupPlanForTarget("all", src, dests, multiSkillNames, filtered)
 }
 
-func buildSkillSetupPlanForTarget(targetName, mode, src string, dests, multiSkillNames []string, filtered bool) (*skillSetupPlan, error) {
-	if mode != skillSetupModeMono && mode != skillSetupModeMulti {
-		return nil, fmt.Errorf("内部错误：未知 mode %q", mode)
-	}
+func buildSkillSetupPlanForTarget(targetName, src string, dests, multiSkillNames []string, filtered bool) (*skillSetupPlan, error) {
 	plan := &skillSetupPlan{
-		Mode:            mode,
 		Source:          src,
 		MultiSkillNames: append([]string(nil), multiSkillNames...),
 		Filtered:        filtered,
@@ -1365,12 +1200,12 @@ func buildSkillSetupPlanForTarget(targetName, mode, src string, dests, multiSkil
 	sort.Strings(plan.MultiSkillNames)
 	// Resolution puts the canonical store first. Preserve that identity before
 	// sorting: a custom client root can itself end in /.agents/skills.
-	canonicalBase := canonicalSkillSetupBase(dests, mode)
+	canonicalBase := canonicalSkillSetupBase(dests)
 	capabilities := skillSetupRootCapabilities(filepath.Dir(filepath.Dir(canonicalBase)), targetName)
 	sortedDests := append([]string(nil), dests...)
 	sort.Slice(sortedDests, func(i, j int) bool {
-		leftCanonical := sameSkillSetupPath(skillSetupBaseForMode(sortedDests[i], mode), canonicalBase)
-		rightCanonical := sameSkillSetupPath(skillSetupBaseForMode(sortedDests[j], mode), canonicalBase)
+		leftCanonical := sameSkillSetupPath(sortedDests[i], canonicalBase)
+		rightCanonical := sameSkillSetupPath(sortedDests[j], canonicalBase)
 		if leftCanonical != rightCanonical {
 			return leftCanonical
 		}
@@ -1378,13 +1213,12 @@ func buildSkillSetupPlanForTarget(targetName, mode, src string, dests, multiSkil
 	})
 	managedNames := currentManagedSkillNames()
 	for _, dest := range sortedDests {
-		base := skillSetupBaseForMode(dest, mode)
 		target := skillSetupTargetPlan{Destination: dest, CanonicalBase: canonicalBase}
-		if canonicalBase != "" && !sameSkillSetupPath(base, canonicalBase) && samePhysicalSkillSetupPath(base, canonicalBase) {
+		if canonicalBase != "" && !sameSkillSetupPath(dest, canonicalBase) && samePhysicalSkillSetupPath(dest, canonicalBase) {
 			continue
 		}
-		if canonicalBase != "" && !sameSkillSetupPath(base, canonicalBase) {
-			if capabilities[skillSetupPathKey(base)] {
+		if canonicalBase != "" && !sameSkillSetupPath(dest, canonicalBase) {
+			if capabilities[skillSetupPathKey(dest)] {
 				target.CleanupOnly = true
 			} else {
 				target.LinkCanonical = true
@@ -1398,14 +1232,14 @@ func buildSkillSetupPlanForTarget(targetName, mode, src string, dests, multiSkil
 			seen[path] = true
 			target.Backups = append(target.Backups, skillSetupBackup{Path: path, Reason: reason})
 		}
-		mutual, err := mutualExclusionVictims(dest, mode, managedNames)
+		legacy, err := legacySkillVictims(dest)
 		if err != nil {
 			return nil, err
 		}
-		for _, path := range mutual {
-			add(path, skillSetupBackupMutual)
+		for _, path := range legacy {
+			add(path, skillSetupBackupLegacy)
 		}
-		if mode == skillSetupModeMulti && !filtered {
+		if !filtered {
 			stale, staleErr := staleMultiSkillVictimsWithError(dest, multiSkillNames, managedNames)
 			if staleErr != nil {
 				return nil, staleErr
@@ -1414,7 +1248,7 @@ func buildSkillSetupPlanForTarget(targetName, mode, src string, dests, multiSkil
 				add(path, skillSetupBackupStale)
 			}
 		}
-		if mode == skillSetupModeMulti && filtered && containsSkillName(plan.MultiSkillNames, multiSharedSkill) {
+		if filtered && containsSkillName(plan.MultiSkillNames, multiSharedSkill) {
 			legacyPath := filepath.Join(dest, legacySharedSkill)
 			info, statErr := skillSetupStat(legacyPath)
 			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
@@ -1424,15 +1258,8 @@ func buildSkillSetupPlanForTarget(targetName, mode, src string, dests, multiSkil
 				add(legacyPath, skillSetupBackupStale)
 			}
 		}
-		var replacements []string
-		if mode == skillSetupModeMono {
-			replacements = []string{dest}
-		} else {
-			for _, name := range plan.MultiSkillNames {
-				replacements = append(replacements, filepath.Join(dest, name))
-			}
-		}
-		for _, path := range replacements {
+		for _, name := range plan.MultiSkillNames {
+			path := filepath.Join(dest, name)
 			if target.LinkCanonical && skillSetupCurrentCanonicalAdapter(path, filepath.Join(target.CanonicalBase, filepath.Base(path))) {
 				continue
 			}
@@ -1520,12 +1347,10 @@ func retireMigratedUniversalSkills(targets, names []string, out io.Writer) error
 }
 
 func renderSkillSetupPlan(out io.Writer, plan *skillSetupPlan) {
-	fmt.Fprintf(out, "📦 将安装 skill：\n  mode: %s\n  source: %s\n", plan.Mode, plan.Source)
-	if plan.Mode == skillSetupModeMulti {
-		fmt.Fprintf(out, "  将装 %d 个独立 skill（按子目录平铺到 <agent-home>/<skill-name>/）：\n", len(plan.MultiSkillNames))
-		for _, name := range plan.MultiSkillNames {
-			fmt.Fprintf(out, "    · %s\n", name)
-		}
+	fmt.Fprintf(out, "📦 将安装 skill：\n  mode: %s\n  source: %s\n", skillSetupModeMulti, plan.Source)
+	fmt.Fprintf(out, "  将装 %d 个独立 skill（按子目录平铺到 <agent-home>/<skill-name>/）：\n", len(plan.MultiSkillNames))
+	for _, name := range plan.MultiSkillNames {
+		fmt.Fprintf(out, "    · %s\n", name)
 	}
 	fmt.Fprintln(out, "  安装与适配位置:")
 	for _, target := range plan.Targets {
@@ -1542,8 +1367,8 @@ func renderSkillSetupPlan(out io.Writer, plan *skillSetupPlan) {
 	for _, target := range plan.Targets {
 		for _, backup := range target.Backups {
 			switch backup.Reason {
-			case skillSetupBackupMutual:
-				fmt.Fprintf(out, "    × 将备份并移除对面模式残留 %s\n", backup.Path)
+			case skillSetupBackupLegacy:
+				fmt.Fprintf(out, "    × 将备份并移除旧版 dws Skill %s\n", backup.Path)
 			case skillSetupBackupStale:
 				fmt.Fprintf(out, "    × 将备份并移除过期 skill %s\n", backup.Path)
 			default:
@@ -1559,14 +1384,6 @@ func renderSkillSetupPlan(out io.Writer, plan *skillSetupPlan) {
 		fmt.Fprint(out, "  ")
 		printEventMiscMigrationPreview(out, plan.EventMiscMigrationTargets, plan.InstallsEventMiscCompanion)
 	}
-}
-
-func confirmSkillSetup(out io.Writer, mode, src string, dests []string, multiSkillNames []string, filtered bool) (bool, error) {
-	plan, err := buildSkillSetupPlan(mode, src, dests, multiSkillNames, filtered)
-	if err != nil {
-		return false, err
-	}
-	return confirmSkillSetupPlan(out, plan)
 }
 
 func confirmSkillSetupPlan(out io.Writer, plan *skillSetupPlan) (bool, error) {
@@ -1593,57 +1410,22 @@ func confirmSkillSetupPlan(out io.Writer, plan *skillSetupPlan) (bool, error) {
 	return confirm, nil
 }
 
-// mutualExclusionVictims returns the paths that should be removed before
-// installing into dest under the given mode, to prevent leftover files from
-// the opposite mode from co-existing.
-//
-//   - mono dest is <agent-home>/dws  → multi 残留是统一状态中登记的兄弟目录
-//   - multi dest is <agent-home>     → mono 残留是 <agent-home>/dws
-//
-// A scan failure (e.g. unreadable agent home) is returned as a non-nil error
-// so callers can surface a warning instead of silently skipping cleanup.
-func mutualExclusionVictims(dest, mode string, managed ...map[string]bool) ([]string, error) {
-	switch mode {
-	case skillSetupModeMono:
-		// dest = <agent-home>/dws → agent-home = parent
-		agentHome := filepath.Dir(dest)
-		entries, err := skillSetupReadDir(agentHome)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil, nil
-			}
-			return nil, fmt.Errorf("扫描 multi 残留失败 %s: %w", agentHome, err)
-		}
-		var victims []string
-		for _, e := range entries {
-			path := filepath.Join(agentHome, e.Name())
-			if skillSetupEntryIsDirLike(e) && isManagedDWSMultiSkillDir(path, managed...) {
-				victims = append(victims, path)
-			}
-		}
-		sort.Strings(victims)
-		return victims, nil
-	case skillSetupModeMulti:
-		// dest = <agent-home> → mono 残留是 dest/dws
-		monoPath := filepath.Join(dest, "dws")
-		if _, err := skillSetupStat(monoPath); err == nil {
-			return []string{monoPath}, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("检查 mono 残留失败 %s: %w", monoPath, err)
-		}
-		return nil, nil
+// legacySkillVictims finds the retired dws entry under an Agent root, including
+// a dangling link left by an earlier managed install.
+func legacySkillVictims(dest string) ([]string, error) {
+	path := filepath.Join(dest, "dws")
+	if _, err := skillSetupLstat(path); err == nil {
+		return []string{path}, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("检查旧版 dws Skill 失败 %s: %w", path, err)
 	}
 	return nil, nil
 }
 
-// cleanupMutualExclusion backs up + removes the opposite-mode
-// leftovers. Removals are reversible: each victim is moved to
-// ~/.dws/skill-backups/<stamp>/ first (skillSetupBackupAndRemove), and a
-// victim whose backup fails is left in place with a warning instead of being
-// destroyed. A failure is returned so the caller skips the complete Agent
-// target and never installs both layouts together.
-func cleanupMutualExclusion(dest, mode string, out, errOut io.Writer) error {
-	victims, scanErr := mutualExclusionVictims(dest, mode, currentManagedSkillNames())
+// cleanupLegacyDwsSkill backs up the old dws entry before replacing the
+// folded Event/misc pair. A failed backup aborts the migration.
+func cleanupLegacyDwsSkill(dest string, out, errOut io.Writer) error {
+	victims, scanErr := legacySkillVictims(dest)
 	if scanErr != nil {
 		fmt.Fprintf(errOut, "  ⚠️  互斥清理扫描失败（跳过整个 Agent 目标） %s: %v\n", dest, scanErr)
 		return scanErr
@@ -1664,7 +1446,7 @@ func cleanupMutualExclusion(dest, mode string, out, errOut io.Writer) error {
 			fmt.Fprintf(errOut, "  ⚠️  互斥清理失败（保留原目录，跳过整个 Agent 目标） %s: %v\n", victim, err)
 			return err
 		}
-		fmt.Fprintf(out, "  × 已备份并清理对面模式残留 %s → %s\n", victim, backup)
+		fmt.Fprintf(out, "  × 已备份并清理旧版 dws Skill %s → %s\n", victim, backup)
 	}
 	return nil
 }
@@ -1682,14 +1464,6 @@ func cleanupLegacyMultiSharedSkill(dest string, out, errOut io.Writer) {
 		return
 	}
 	fmt.Fprintf(out, "  × 已清理已退役 Skill 残留 %s\n", legacyPath)
-}
-
-func installSkillToHomes(src string, dests []string, out, errOut io.Writer) (installed, skipped int, err error) {
-	plan, planErr := buildSkillSetupPlan(skillSetupModeMono, src, dests, nil, false)
-	if planErr != nil {
-		return 0, len(dests), planErr
-	}
-	return executeSkillSetupPlan(plan, out, errOut)
 }
 
 func installMultiSkillsWithEventMigration(
@@ -1721,7 +1495,7 @@ func installMultiSkillsWithEventMigration(
 
 	var canonicalTargets, otherOrdinaryTargets []string
 	for _, dest := range ordinaryTargets {
-		base := filepath.ToSlash(filepath.Clean(skillSetupBaseForMode(dest, skillSetupModeMulti)))
+		base := filepath.ToSlash(filepath.Clean(dest))
 		if strings.HasSuffix(base, "/.agents/skills") {
 			canonicalTargets = append(canonicalTargets, dest)
 		} else {
@@ -1760,7 +1534,7 @@ func installMultiSkillsWithEventMigration(
 	// other selected skills (especially dingtalk-shared) must succeed before the
 	// old Event route is touched.
 	for _, dest := range physicalMigrationTargets {
-		if cleanupErr := cleanupMutualExclusion(dest, skillSetupModeMulti, out, errOut); cleanupErr != nil {
+		if cleanupErr := cleanupLegacyDwsSkill(dest, out, errOut); cleanupErr != nil {
 			return installed, skipped + len(skillNames), cleanupErr
 		}
 	}
@@ -2026,7 +1800,7 @@ func skillSetupPathExists(path string) (bool, error) {
 // proven DWS-managed directories that are no longer in the bundle,
 // matching install.sh / install.ps1 / install.js / upgrade paths.
 func installMultiSkillToHomes(src string, skillNames []string, dests []string, out, errOut io.Writer, filtered bool) (installed, skipped int, err error) {
-	plan, planErr := buildSkillSetupPlan(skillSetupModeMulti, src, dests, skillNames, filtered)
+	plan, planErr := buildSkillSetupPlan(src, dests, skillNames, filtered)
 	if planErr != nil {
 		return 0, len(skillNames) * len(dests), planErr
 	}
@@ -2037,9 +1811,6 @@ func installMultiSkillToHomes(src string, skillNames []string, dests []string, o
 // destination before any Agent-visible directory is moved.
 func stageSkillSetupTarget(plan *skillSetupPlan, target skillSetupTargetPlan) (root skillSetupStagedRoot, staged []skillSetupStagedDir, err error) {
 	stageParent := target.Destination
-	if plan.Mode == skillSetupModeMono {
-		stageParent = filepath.Dir(target.Destination)
-	}
 	if err := skillSetupMkdirAll(stageParent, 0o755); err != nil {
 		return skillSetupStagedRoot{}, nil, fmt.Errorf("创建 Skill 目标父目录失败 %s: %w", stageParent, err)
 	}
@@ -2139,12 +1910,6 @@ func stageSkillSetupTarget(plan *skillSetupPlan, target skillSetupTargetPlan) (r
 		return nil
 	}
 
-	if plan.Mode == skillSetupModeMono {
-		if err := stageOne(plan.Source, target.Destination); err != nil {
-			return root, staged, err
-		}
-		return root, staged, nil
-	}
 	for _, name := range plan.MultiSkillNames {
 		if err := stageOne(filepath.Join(plan.Source, name), filepath.Join(target.Destination, name)); err != nil {
 			return root, staged, err
@@ -2216,8 +1981,8 @@ func backupSkillSetupTarget(home string, planned []skillSetupBackup, out io.Writ
 			backups = append(backups, skillSetupBackedUpDir{original: item.Path, backup: backup})
 		}
 		switch item.Reason {
-		case skillSetupBackupMutual:
-			fmt.Fprintf(out, "  × 已备份并清理对面模式残留 %s → %s\n", item.Path, backup)
+		case skillSetupBackupLegacy:
+			fmt.Fprintf(out, "  × 已备份并清理旧版 dws Skill %s → %s\n", item.Path, backup)
 		case skillSetupBackupStale:
 			fmt.Fprintf(out, "  × 已备份并清理过期 skill %s → %s\n", item.Path, backup)
 		default:
@@ -2253,17 +2018,14 @@ func executeSkillSetupPlan(plan *skillSetupPlan, out, errOut io.Writer) (install
 	home, homeErr := skillSetupUserHomeDir()
 	hasCanonicalDependents := false
 	for _, candidate := range plan.Targets {
-		if candidate.CanonicalBase != "" && !sameSkillSetupPath(skillSetupBaseForMode(candidate.Destination, plan.Mode), candidate.CanonicalBase) {
+		if candidate.CanonicalBase != "" && !sameSkillSetupPath(candidate.Destination, candidate.CanonicalBase) {
 			hasCanonicalDependents = true
 			break
 		}
 	}
 	for _, target := range plan.Targets {
-		perTarget := 1
-		if plan.Mode == skillSetupModeMulti {
-			perTarget = len(plan.MultiSkillNames)
-		}
-		isCanonical := target.CanonicalBase != "" && sameSkillSetupPath(skillSetupBaseForMode(target.Destination, plan.Mode), target.CanonicalBase)
+		perTarget := len(plan.MultiSkillNames)
+		isCanonical := target.CanonicalBase != "" && sameSkillSetupPath(target.Destination, target.CanonicalBase)
 		if target.CleanupOnly {
 			// Nothing is installed below a universal root, so a stale copy that
 			// resists retirement must not count as a skipped install: any skipped
@@ -2281,11 +2043,7 @@ func executeSkillSetupPlan(plan *skillSetupPlan, out, errOut io.Writer) (install
 			if isCanonical && hasCanonicalDependents {
 				return installed, skipped + perTarget, fmt.Errorf("无法解析 HOME，canonical Skill 刷新中止 %s: %w", target.Destination, homeErr)
 			}
-			if plan.Mode == skillSetupModeMono {
-				fmt.Fprintf(errOut, "  ✗ 无法解析 HOME，跳过刷新（保留原目录） %s: %v\n", target.Destination, homeErr)
-			} else {
-				fmt.Fprintf(errOut, "  ✗ 无法解析 HOME，跳过整个 Agent 目标 %s: %v\n", target.Destination, homeErr)
-			}
+			fmt.Fprintf(errOut, "  ✗ 无法解析 HOME，跳过整个 Agent 目标 %s: %v\n", target.Destination, homeErr)
 			skipped += perTarget
 			continue
 		}

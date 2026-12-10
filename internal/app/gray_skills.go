@@ -241,11 +241,6 @@ func renderGraySkillView(stage string, selected []graySkill) error {
 	if err := os.CopyFS(multi, multiSource); err != nil {
 		return err
 	}
-	// Preserve the path of preview mono links while removing their trial routes.
-	monoSource, _ := fs.Sub(bundled.FS, "mono")
-	if err := os.CopyFS(filepath.Join(stage, "mono", "dws"), monoSource); err != nil {
-		return err
-	}
 	// Install the product first so a separately gated command can extend it.
 	for _, s := range selected {
 		if s.Command != "" {

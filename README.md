@@ -66,26 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace
 irm https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace-cli/main/scripts/install.ps1 | iex
 ```
 
-<details>
-<summary><strong>Skill mode: mono vs multi</strong></summary>
-
-The installer ships skills in one of two layouts. CLI commands (`dws aitable ...`, `dws calendar ...`) are identical in both modes — only the agent-side skill layout differs.
-
-| Mode | What gets installed | Best for |
-|------|----------------------|----------|
-| **multi** (default) | Per-product skills (`dingtalk-aitable`, `dingtalk-calendar`, `dingtalk-chat`, ...) | Single-product tasks; smaller context per call |
-| **mono** (legacy) | One `dws` skill covering all products | Cross-product workflows; single entry point |
-
-> Installs and upgrades default to `multi`. `mono` remains available via `DWS_SKILL_MODE=mono` or `dws skill setup --mode mono`. File issues if you hit problems.
-
-How to pick:
-
-- **Quick install** (one-liner above): non-interactive, installs `multi`.
-- **TTY install** (download then run): `curl -O .../install.sh && bash install.sh` — prompts `1) multi  2) mono` (default 1).
-- **Override via env**: `curl -fsSL ... | DWS_SKILL_MODE=mono sh`.
-- **Switch later**: `dws skill setup --mode mono` (or `--mode multi`) — review the listed paths and confirm interactively.
-
-</details>
+Install and upgrade use per-product Skills. Migration backs up the old `dws/` Skill under `~/.dws/skill-backups/`.
 
 <details>
 <summary>Other install methods</summary>
@@ -440,7 +421,7 @@ dws whiteboard template public list --query "retrospective" --format json
 
 `whiteboard.json` is an OpenNodes source file. SVG rendering is a local preview; review its fidelity and warnings, then confirm the current preview before creating the whiteboard. Use `+diff` to inspect the proposed update before `+update`. For template `save` / `create` commands, `--dry-run` performs an optional server-side preflight without saving a template or creating a whiteboard.
 
-See the [whiteboard reference](./skills/mono/references/products/whiteboard.md), [Diff guide](./skills/mono/references/products/whiteboard/diff.md), and [SVG preview guide](./skills/mono/references/products/whiteboard/render.md).
+See the [whiteboard reference](./skills/multi/dingtalk-misc/references/whiteboard.md), [Diff guide](./skills/multi/dingtalk-misc/references/whiteboard/diff.md), and [SVG preview guide](./skills/multi/dingtalk-misc/references/whiteboard/render.md).
 
 ## Using with Agents
 
@@ -496,16 +477,9 @@ npx skills add DingTalk-Real-AI/dingtalk-workspace-cli -g
 
 This discovers `skills/multi/dingtalk-*/SKILL.md` (catalog layout, three levels under `skills/`, the depth `npx skills add` already walks) and installs `dingtalk-calendar`, `dingtalk-chat`, … into the agent directories [vercel-labs/skills](https://github.com/vercel-labs/skills) already knows: project `.agents/skills/` by default, user-global `.agents/skills` with `-g`, plus links into `~/.cursor/skills`, `~/.claude/skills`, and the other registered homes.
 
-Without `-y`, the installer lists the skills, target directories, and existing same-named content handling for confirmation before it writes. Keep that prompt for interactive and first-time global installs. `-y` exists for automation only: add it after the user has explicitly confirmed the install targets and overwrite behavior — this path does not maintain `dws skill setup`'s ownership, backup, or mono↔multi mutual-exclusion cleanup state, so a skipped prompt can replace user files without consent.
+Without `-y`, the installer lists the skills, target directories, and existing same-named content handling for confirmation before it writes. Keep that prompt for interactive and first-time global installs. `-y` exists for automation only: add it after the user has explicitly confirmed the install targets and overwrite behavior — this path does not maintain `dws skill setup`'s ownership, backup, or legacy `dws/` cleanup state, so a skipped prompt can replace user files without consent.
 
-The all-in-one mono skill (`skills/mono`, frontmatter name `dws`) is marked `metadata.internal: true`, so it is **not** a default installable skill. Agents therefore do not double-route between `dws` and the per-product skills.
-
-`dws skill setup` remains the power-user / China / upgrade path. It still owns Gitee fallback, upgrade-time skill refresh, ownership in `~/.dws/skills-state.json`, and mono↔multi mutual-exclusion cleanup.
-
-The repo ships two source trees:
-
-- `skills/multi/` — per-product skills (`dingtalk-aitable/`, `dingtalk-calendar/`, `dingtalk-chat/`, ...), each with its own `SKILL.md`. Default for both `npx skills add` and `dws skill setup`.
-- `skills/mono/` — single-skill layout (one `SKILL.md` + `references/products/`), legacy. Hidden from `npx skills add`. Still installed by `dws skill setup --mode mono` and the curl / zip installers.
+Public discovery and bundled installation use `skills/multi/`. Each product directory, such as `dingtalk-aitable/`, `dingtalk-calendar/`, or `dingtalk-chat/`, has its own `SKILL.md`.
 
 Leaf safety/parameters/selection prose for Schema generation come from ProductDecl / ContractFinal declarations in Go. The former `internal/cli/schema_hints/` HintFile tree is fully retired and must not reappear.
 
@@ -516,14 +490,9 @@ After installing, AI tools like Claude Code / Cursor can operate DingTalk direct
 **Power-user / China / upgrade: `dws skill setup`**
 
 ```bash
-# Interactive: prompts for mode + target agents
+# Preview all detected agents and backups, then confirm interactively
+dws skill setup --dry-run
 dws skill setup
-
-# Preview the exact directories that mono setup would back up and replace
-dws skill setup --mode mono --target all --dry-run
-
-# Run interactively and confirm the listed directories
-dws skill setup --mode mono --target all
 
 # Preview, then install multi skills to a single agent home with interactive confirmation
 dws skill setup --mode multi --target cursor --dry-run
@@ -536,30 +505,21 @@ DWS_SKILL_SOURCE=/absolute/path/to/extracted-dws-skills dws skill setup --mode m
 
 | Flag | Values | Description |
 |------|--------|-------------|
-| `--mode` | `mono` \| `multi` | Skill layout; defaults to interactive prompt |
+| `--mode` | `multi` | Optional |
 | `--target` | `all` \| `claude` \| `cursor` \| `codex` \| `zcode` \| `opencode` \| `qoder` | Where to install; `all` covers every detected agent home, including ZCode at `~/.zcode/skills` |
-| `--source` | path | Local source directory (overrides bundled skills); accepts a mode directory, an extracted `dws-skills.zip` root, or a source checkout containing `skills/` |
+| `--source` | path | Local source directory (overrides bundled skills); accepts a `multi/` directory, an extracted `dws-skills.zip` root, or a source checkout containing `skills/` |
 | `--yes` | — | Scripting-only: skip the confirmation prompt. Removals are still backed up to `~/.dws/skill-backups/` first |
 
-> The setup command can remove the opposite-mode layout (`dws/` for multi, DWS-managed multi Skills for mono) and stale managed Skills not in the bundle. DWS records ownership, installer version, source, and content digest centrally in `~/.dws/skills-state.json` (or `$DWS_CONFIG_DIR/skills-state.json`). Exact official names shipped before the centralized state remain a frozen migration list. A `dingtalk-*` prefix alone never authorizes cleanup, so other same-prefix market/user Skills are preserved. Every removal is previewed before confirmation and preserved under `~/.dws/skill-backups/<timestamp>/`; a directory that cannot be backed up is never removed. In a non-interactive shell, first run `--dry-run` and inspect its output; only then may the caller explicitly choose the scripting-only confirmation bypass.
+> The setup command can remove the old `dws/` Skill and stale managed Skills not in the bundle. DWS records ownership, installer version, source, and content digest centrally in `~/.dws/skills-state.json` (or `$DWS_CONFIG_DIR/skills-state.json`). Exact official names shipped before the centralized state remain a frozen migration list. A `dingtalk-*` prefix alone never authorizes cleanup, so other same-prefix market/user Skills are preserved. Every removal is previewed before confirmation and preserved under `~/.dws/skill-backups/<timestamp>/`; a directory that cannot be backed up is never removed. In a non-interactive shell, first run `--dry-run` and inspect its output; only then may the caller explicitly choose the scripting-only confirmation bypass.
 
 After a multi setup or upgrade, DWS stores the official bundle snapshot and centralized ownership metadata in `~/.dws/skills-state.json` (or `$DWS_CONFIG_DIR/skills-state.json`). Every upgrade installs and overwrites the complete bundled Skill set from that release. Deleting or excluding a bundled Skill is not sticky: the next upgrade restores it. `dws upgrade --force` additionally allows reinstalling the current CLI version when no newer version is available.
 
-Env vars: `DWS_NO_SKILLS=1` (npm, `install.sh`, and `install.ps1`; skips the complete Skill path), `DWS_SKILL_MODE=mono|multi` (also honored by `install.sh` / `install.ps1`), `DWS_SKILL_SOURCE=<path>`.
+Env vars: `DWS_NO_SKILLS=1` (npm, `install.sh`, and `install.ps1`; skips the complete Skill path), `DWS_SKILL_SOURCE=<path>`.
 
-**What's included (mono layout):**
-
-| Component | Path | Description |
-|-----------|------|-------------|
-| Master Skill | `skills/mono/SKILL.md` | Intent routing, decision tree, safety rules, error handling |
-| Product references | `skills/mono/references/products/*.md` | Per-product command reference (aitable, chat, calendar, etc.) |
-| Intent guide | `skills/mono/references/intent-guide.md` | Disambiguation for confusing scenarios (e.g. report vs todo) |
-| Global reference | `skills/mono/references/global-reference.md` | Auth, output formats, global flags |
-| Error codes | `skills/mono/references/error-codes.md` | Error codes + debugging workflows |
-| Ready-made scripts | `skills/mono/scripts/*.py` | 13 batch operation scripts (see below) |
+The [shared Skill](./skills/multi/dingtalk-shared/SKILL.md) covers routing, authentication, output, and error handling. Product references and workflow scripts live with their respective Skills.
 
 <details>
-<summary><strong>Ready-made scripts</strong> — 13 Python scripts for common multi-step workflows</summary>
+<summary><strong>Ready-made scripts</strong> — Python scripts for common multi-step workflows</summary>
 
 | Script | Description |
 |--------|-------------|
@@ -575,7 +535,7 @@ Env vars: `DWS_NO_SKILLS=1` (npm, `install.sh`, and `install.ps1`; skips the com
 | `contact_dept_members.py` | Search department by name and list all members |
 | `attendance_my_record.py` | View my attendance records for today/this week/specific date |
 | `attendance_team_shift.py` | Query team shift schedules and attendance statistics |
-| `report_inbox_today.py` | View today's received reports with details |
+| [`report_received_today.py`](./skills/multi/dingtalk-misc/scripts/report_received_today.py) | Summarize received reports and use `dws report entry get` to read a selected report |
 
 </details>
 
@@ -753,7 +713,7 @@ dws api POST https://oapi.dingtalk.com/media/upload \
 | Domain allowlist | Only `api.dingtalk.com` and `oapi.dingtalk.com` permitted — prevents token leakage |
 | Auto-pagination | `--page-all` iterates all pages. `--page-limit` caps the maximum (default 10, set to 0 for unlimited, hard cap at 500 to prevent infinite loops) |
 | Secure transport | HTTPS/443 and same-origin HTTPS redirects only; bounded JSON/error reads and streamed atomic binary downloads |
-| Agent discovery | When product commands do not cover an API, the bundled misc/mono Skill follows `https://open.dingtalk.com/llms.txt` to the official endpoint docs; raw `api` remains excluded from Agent Schema |
+| Agent discovery | When product commands do not cover an API, the bundled `dingtalk-misc` Skill follows `https://open.dingtalk.com/llms.txt` to the official endpoint docs; raw `api` remains excluded from Agent Schema |
 
 `dws api` automatically uses only an internal-app App Token. It does not read OAuth User Tokens and does not expose `--as user` / `--user`. Prefer an existing DWS product command; use this escape hatch only for an uncovered internal-app server OpenAPI. Review a dry-run and confirm before create, update, delete, revoke, or send operations.
 
@@ -890,7 +850,7 @@ See [`docs/robot-quickstart.md`](./docs/robot-quickstart.md) for the full 4-step
 <summary>Coming soon</summary>
 
 - `conference` (video meetings)
-- Multi-skill mode (default) — per-product skills under `skills/multi/`; installs and upgrades default to it, `dws skill setup --mode mono` switches back after interactive confirmation
+- Per-product Skills under `skills/multi/`
 
 </details>
 

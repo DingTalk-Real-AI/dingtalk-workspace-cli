@@ -73,6 +73,29 @@ else
   exit 1
 fi
 
+# Mirror repair and release withdrawal also verify immutable older assets.
+# Those tags retain their original archive contract and checksum verification.
+if ! git -C "$ROOT" show "refs/tags/v${SEMVER}:skills/embed.go" 2>/dev/null |
+    grep -Eq '^//go:embed .*all:mono([[:space:]]|$)'; then
+  skills_archive="$DIST_DIR/dws-skills.zip"
+  unzip -Z -1 "$skills_archive" > "$tmp/skill-entries"
+  awk '
+    $0 == "LICENSE" { license++; next }
+    $0 == "NOTICE" { notice++; next }
+    $0 == "multi/dingtalk-shared/SKILL.md" { shared++; next }
+    /^multi\// { next }
+    { unexpected = 1; print "Unexpected Skill archive entry: " $0 > "/dev/stderr" }
+    END { if (unexpected || license != 1 || notice != 1 || shared != 1) exit 1 }
+  ' "$tmp/skill-entries" || {
+    printf 'dws-skills.zip must contain multi Skills and the root LICENSE and NOTICE\n' >&2
+    exit 1
+  }
+  for entry in LICENSE NOTICE; do
+    unzip -p "$skills_archive" "$entry" > "$tmp/$entry"
+    cmp "$ROOT/$entry" "$tmp/$entry"
+  done
+fi
+
 verify_binary_version() {
   asset="$1"
   extract_dir="$tmp/extract-${asset}"

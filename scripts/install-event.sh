@@ -6,7 +6,6 @@
 # Downloads the official dws binary and installs:
 #   - multi skill: dingtalk-event (personal IM/OA/Todo event routing)
 #   - multi prerequisites: dingtalk-shared + clean dingtalk-misc
-#   - mono skill:  dws
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace-cli/main/scripts/install-event.sh | sh
@@ -29,7 +28,6 @@ BIN_NAME="dws"
 EVENT_SKILL_NAME="dingtalk-event"
 SHARED_SKILL_NAME="dingtalk-shared"
 MISC_SKILL_NAME="dingtalk-misc"
-MONO_SKILL_NAME="dws"
 
 if [ "$EVENT_VERSION" = "latest" ]; then
   EVENT_VERSION=""
@@ -641,20 +639,21 @@ find_multi_skill_src() {
   return 1
 }
 
-find_mono_skill_src() {
-  bundle="$1"
-  for c in \
-    "$bundle/mono" \
-    "$bundle/skills/mono" \
-    "$bundle/$MONO_SKILL_NAME" \
-    "$bundle"
-  do
-    if [ -f "$c/SKILL.md" ]; then
-      printf '%s\n' "$c"
-      return 0
+# Retire the old dws/ entry only after the replacement Skills are published.
+retire_legacy_dws_skills() {
+  _rds_canonical="$HOME/.agents/skills"
+  backup_skill_dir "$_rds_canonical/dws" >/dev/null || return 1
+  _rds_failed=0
+  for _rds_agent in $(agent_skill_dirs); do
+    _rds_base="$(resolve_agent_skill_base "$_rds_agent")"
+    agent_skill_base_detected "$_rds_agent" "$_rds_base" || continue
+    same_physical_skill "$_rds_base" "$_rds_canonical" && continue
+    if ! backup_skill_dir "$_rds_base/dws" >/dev/null; then
+      printf '  ⚠️  Could not back up old dws Skill at %s\n' "$_rds_base/dws" >&2
+      _rds_failed=1
     fi
   done
-  return 1
+  return "$_rds_failed"
 }
 
 install_skills_from_bundle() {
@@ -669,8 +668,6 @@ install_skills_from_bundle() {
   [ -n "$shared_src" ] || err "${SHARED_SKILL_NAME} not found in dws-skills.zip"
   misc_src="$(find_multi_skill_src "$bundle" "$MISC_SKILL_NAME" || true)"
   [ -n "$misc_src" ] || err "${MISC_SKILL_NAME} not found in dws-skills.zip"
-  mono_src="$(find_mono_skill_src "$bundle" || true)"
-  [ -n "$mono_src" ] || err "mono ${MONO_SKILL_NAME} skill not found in dws-skills.zip"
 
   event_cache="$HOME/.dws/skills/multi/$EVENT_SKILL_NAME"
   shared_cache="$HOME/.dws/skills/multi/$SHARED_SKILL_NAME"
@@ -679,26 +676,20 @@ install_skills_from_bundle() {
   refresh_cache_tree "$shared_src" "$shared_cache" || err "${SHARED_SKILL_NAME} 缓存刷新失败: ${shared_cache}"
   refresh_cache_tree "$misc_src" "$misc_cache" || err "${MISC_SKILL_NAME} 缓存刷新失败: ${misc_cache}"
 
-  mono_cache="$HOME/.dws/skills/mono"
-  refresh_cache_tree "$mono_src" "$mono_cache" || err "mono ${MONO_SKILL_NAME} 缓存刷新失败: ${mono_cache}"
-
   event_installed="$(install_skill_to_homes "$event_src" "$EVENT_SKILL_NAME")" \
     || err "${EVENT_SKILL_NAME} 分发到 Agent 目录失败，详见上方告警"
   shared_installed="$(install_skill_to_homes "$shared_src" "$SHARED_SKILL_NAME")" \
     || err "${SHARED_SKILL_NAME} 分发到 Agent 目录失败，详见上方告警"
   misc_installed="$(install_skill_to_homes "$misc_src" "$MISC_SKILL_NAME")" \
     || err "${MISC_SKILL_NAME} 分发到 Agent 目录失败，详见上方告警"
-  mono_installed="$(install_skill_to_homes "$mono_src" "$MONO_SKILL_NAME")" \
-    || err "mono ${MONO_SKILL_NAME} 分发到 Agent 目录失败，详见上方告警"
+  retire_legacy_dws_skills || err "Could not retire the old dws Skill. Check the backup errors and retry."
 
   say "Skill ${EVENT_SKILL_NAME} -> ${event_installed} agent dir(s)"
   say "Skill ${SHARED_SKILL_NAME} -> ${shared_installed} agent dir(s)"
   say "Skill ${MISC_SKILL_NAME} -> ${misc_installed} agent dir(s)"
-  say "Skill ${MONO_SKILL_NAME} -> ${mono_installed} agent dir(s)"
   say "Cached ${EVENT_SKILL_NAME} -> ${event_cache}"
   say "Cached ${SHARED_SKILL_NAME} -> ${shared_cache}"
   say "Cached ${MISC_SKILL_NAME} -> ${misc_cache}"
-  say "Cached mono ${MONO_SKILL_NAME} -> ${mono_cache}"
 }
 
 install_binary() {

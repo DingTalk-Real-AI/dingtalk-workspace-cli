@@ -118,7 +118,6 @@ func TestInstallPowerShellUsesAbsoluteJunctionTargetsAndCopyFallback(t *testing.
 		`$absoluteTarget = [System.IO.Path]::GetFullPath((Join-Path $canonical $name))`,
 		`New-Item -ItemType Junction -Path (Join-Path $stageRoot $name) -Target $absoluteTarget`,
 		`Install-MultiToBase -MultiSrc $MultiSrc -BaseDir $baseDir`,
-		`Install-MonoToBase -SkillSrc $SkillSrc -BaseDir $baseDir`,
 	} {
 		if !strings.Contains(installPS, want) {
 			t.Errorf("install.ps1 missing Windows junction/fallback contract %q", want)

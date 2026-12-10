@@ -29,95 +29,6 @@ func TestIsBlacklisted(t *testing.T) {
 	}
 }
 
-func TestLocateSkillMD(t *testing.T) {
-	// Flat layout
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# skill"), 0644)
-
-	result := LocateSkillMD(dir)
-	if result != dir {
-		t.Errorf("flat layout: LocateSkillMD() = %q, want %q", result, dir)
-	}
-
-	// Nested layout
-	dir2 := t.TempDir()
-	os.MkdirAll(filepath.Join(dir2, "dws"), 0755)
-	os.WriteFile(filepath.Join(dir2, "dws", "SKILL.md"), []byte("# skill"), 0644)
-
-	result2 := LocateSkillMD(dir2)
-	want2 := filepath.Join(dir2, "dws")
-	if result2 != want2 {
-		t.Errorf("nested layout: LocateSkillMD() = %q, want %q", result2, want2)
-	}
-
-	// No SKILL.md
-	dir3 := t.TempDir()
-	result3 := LocateSkillMD(dir3)
-	if result3 != "" {
-		t.Errorf("empty dir: LocateSkillMD() = %q, want empty", result3)
-	}
-}
-
-func TestUpgradeSkillLocations(t *testing.T) {
-	// Fake HOME: the mono path refreshes ~/.dws/skills/mono best-effort, and
-	// the test must never touch the real user cache.
-	homeDir := withFakeHome(t)
-
-	skillSrc := t.TempDir()
-	os.WriteFile(filepath.Join(skillSrc, "SKILL.md"), []byte("# test skill"), 0644)
-	os.MkdirAll(filepath.Join(skillSrc, "references"), 0755)
-	os.WriteFile(filepath.Join(skillSrc, "references", "guide.md"), []byte("# guide"), 0644)
-
-	result, err := UpgradeSkillLocations(skillSrc)
-	if err != nil {
-		t.Fatalf("UpgradeSkillLocations() error = %v", err)
-	}
-
-	succeeded := result.Succeeded()
-	if len(succeeded) == 0 {
-		t.Fatal("UpgradeSkillLocations() returned 0 succeeded locations")
-	}
-
-	primaryDest := filepath.Join(homeDir, ".agents", "skills", "dws")
-
-	found := false
-	for _, d := range succeeded {
-		if d.Dir == primaryDest {
-			found = true
-			break
-		}
-	}
-	if !found {
-		dirs := make([]string, len(succeeded))
-		for i, d := range succeeded {
-			dirs[i] = d.Dir
-		}
-		t.Errorf("primary location %s not in succeeded list: %v", primaryDest, dirs)
-	}
-
-	skillMDPath := filepath.Join(primaryDest, "SKILL.md")
-	if _, err := os.Stat(skillMDPath); os.IsNotExist(err) {
-		t.Errorf("SKILL.md not found at %s", skillMDPath)
-	}
-
-	guidePath := filepath.Join(primaryDest, "references", "guide.md")
-	if _, err := os.Stat(guidePath); os.IsNotExist(err) {
-		t.Errorf("references/guide.md not found at %s", guidePath)
-	}
-
-	// Verify that failed list is empty for a normal install
-	if len(result.Failed()) != 0 {
-		t.Errorf("expected 0 failures, got %d", len(result.Failed()))
-	}
-
-	// Verify total results contain at least one entry for each known (non-blacklisted) dir
-	if len(result.Results) == 0 {
-		t.Error("expected non-empty Results")
-	}
-
-	os.RemoveAll(primaryDest)
-}
-
 func TestBlacklistPreventsRealDir(t *testing.T) {
 	for _, dir := range knownSkillDirs {
 		if isBlacklisted(dir) {
@@ -227,20 +138,6 @@ func TestBinaryName(t *testing.T) {
 	name := BinaryName()
 	if name != "dws" && name != "dws.exe" {
 		t.Errorf("BinaryName() = %q, want dws or dws.exe", name)
-	}
-}
-
-func TestLocateSkillMD_NestedBeatsFlat(t *testing.T) {
-	dir := t.TempDir()
-	// Create both flat and nested layouts; nested should take priority
-	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("flat"), 0644)
-	os.MkdirAll(filepath.Join(dir, "dws"), 0755)
-	os.WriteFile(filepath.Join(dir, "dws", "SKILL.md"), []byte("nested"), 0644)
-
-	result := LocateSkillMD(dir)
-	want := filepath.Join(dir, "dws")
-	if result != want {
-		t.Errorf("LocateSkillMD() = %q, want nested %q", result, want)
 	}
 }
 

@@ -91,21 +91,6 @@ func TestCrossPlatformCoverageGrayInstalledStateFailures(t *testing.T) {
 		if err := switchProfileAndWrite(ordinary, config, "gray-org:first", false); err == nil {
 			t.Fatal("profile switch continued despite a corrupt receipt")
 		}
-		mono := newSkillSetupCommand()
-		if err := mono.Flags().Set("mode", "mono"); err != nil {
-			t.Fatal(err)
-		}
-		if err := mono.Flags().Set("target", "codex"); err != nil {
-			t.Fatal(err)
-		}
-		if err := mono.Flags().Set("yes", "true"); err != nil {
-			t.Fatal(err)
-		}
-		testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) { return []string{base}, nil })
-		mono.SetContext(ordinary.Context())
-		if err := runSkillSetup(mono, nil); err == nil {
-			t.Fatal("mono install continued despite a corrupt receipt")
-		}
 	})
 	t.Run("migration and login receipt writes", func(t *testing.T) {
 		testseam.Swap(t, &writeGraySkillState, func(string, []byte) error { return fs.ErrPermission })

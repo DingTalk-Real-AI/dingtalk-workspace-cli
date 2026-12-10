@@ -22,7 +22,7 @@ import (
 
 func TestGenerateCompilesSkillSemantics(t *testing.T) {
 	root := t.TempDir()
-	writeFixture(t, root, "skills/mono/SKILL.md", "# DWS\n"+
+	writeFixture(t, root, "testdata/SKILL.md", "# DWS\n"+
 		"## 意图判断决策树\n"+
 		"用户提到\"日程/会议室\" → `calendar`\n"+
 		"用户提到\"待办/任务提醒\" → `todo`\n"+
@@ -32,12 +32,12 @@ func TestGenerateCompilesSkillSemantics(t *testing.T) {
 		"|---|---|---|\n"+
 		"| `calendar` | `event delete` | 删除日程，不可逆 |\n\n"+
 		"### 确认流程\n")
-	writeFixture(t, root, "skills/mono/references/intent-guide.md", "# 意图路由指南\n"+
+	writeFixture(t, root, "testdata/intent-guide.md", "# 意图路由指南\n"+
 		"## 易混淆场景快速对照表\n"+
 		"| 用户说... | 真实意图 | 应该用 | 不要用 | 理由 |\n"+
 		"|---|---|---|---|---|\n"+
 		"| \"建项目跟踪表\" | 结构化数据 | `aitable` | `todo` | 有行列 |\n")
-	writeFixture(t, root, "skills/mono/references/products/calendar.md", "# 日历\n"+
+	writeFixture(t, root, "testdata/product-guides/calendar.md", "# 日历\n"+
 		"### 查询日程\nUsage:\n  dws calendar event list [flags]\n"+
 		"Example:\n  dws calendar event list --start 2026-01-01 --end 2026-01-02\n\n"+
 		"### 搜索会议室\nUsage:\n  dws calendar room search [flags]\n"+
@@ -49,7 +49,7 @@ func TestGenerateCompilesSkillSemantics(t *testing.T) {
 		"- 查看 → `event list`\n"+
 		"- 创建/约会 → `event create`\n"+
 		"- 取消/删除 → `event delete`\n")
-	writeFixture(t, root, "skills/mono/references/products/dev.md", "# dev\n"+
+	writeFixture(t, root, "testdata/product-guides/dev.md", "# dev\n"+
 		"```bash\n"+
 		"# 创建/更新机器人配置（upsert）\n"+
 		"dws dev app robot config --unified-app-id app --name bot\n"+
@@ -60,9 +60,9 @@ func TestGenerateCompilesSkillSemantics(t *testing.T) {
 
 	metadata, stats, err := generateFromSources(Options{
 		Root:            root,
-		SkillPath:       "skills/mono/SKILL.md",
-		ProductsDir:     "skills/mono/references/products",
-		IntentGuidePath: "skills/mono/references/intent-guide.md",
+		SkillPath:       "testdata/SKILL.md",
+		ProductsDir:     "testdata/product-guides",
+		IntentGuidePath: "testdata/intent-guide.md",
 		MaxExamples:     2,
 	})
 	if err != nil {
@@ -111,9 +111,9 @@ func TestGenerateCompilesSkillSemantics(t *testing.T) {
 
 	again, _, err := generateFromSources(Options{
 		Root:            root,
-		SkillPath:       "skills/mono/SKILL.md",
-		ProductsDir:     "skills/mono/references/products",
-		IntentGuidePath: "skills/mono/references/intent-guide.md",
+		SkillPath:       "testdata/SKILL.md",
+		ProductsDir:     "testdata/product-guides",
+		IntentGuidePath: "testdata/intent-guide.md",
 	})
 	if err != nil {
 		t.Fatalf("second Generate() error = %v", err)
@@ -144,10 +144,10 @@ func TestClassifyEffectVerbIncludesLocalPolicyCommands(t *testing.T) {
 
 func TestGenerateRecursesProductReferencesAndJoinsMultilineExamples(t *testing.T) {
 	root := t.TempDir()
-	writeFixture(t, root, "skills/mono/SKILL.md", "# DWS\n## 意图判断决策树\n用户提到\"表格\" → `sheet`\n")
-	writeFixture(t, root, "skills/mono/references/intent-guide.md", "# Intent guide\n")
-	writeFixture(t, root, "skills/mono/references/products/sheet.md", "# Sheet\n")
-	writeFixture(t, root, "skills/mono/references/products/sheet/sheet-style.md", "# Style\n"+
+	writeFixture(t, root, "testdata/SKILL.md", "# DWS\n## 意图判断决策树\n用户提到\"表格\" → `sheet`\n")
+	writeFixture(t, root, "testdata/intent-guide.md", "# Intent guide\n")
+	writeFixture(t, root, "testdata/product-guides/sheet.md", "# Sheet\n")
+	writeFixture(t, root, "testdata/product-guides/sheet/sheet-style.md", "# Style\n"+
 		"## 使用场景\n"+
 		"用户说\"设置样式\":\n"+
 		"- 只改样式 → `range set-style`\n\n"+
@@ -159,9 +159,9 @@ func TestGenerateRecursesProductReferencesAndJoinsMultilineExamples(t *testing.T
 
 	metadata, stats, err := generateFromSources(Options{
 		Root:            root,
-		SkillPath:       "skills/mono/SKILL.md",
-		ProductsDir:     "skills/mono/references/products",
-		IntentGuidePath: "skills/mono/references/intent-guide.md",
+		SkillPath:       "testdata/SKILL.md",
+		ProductsDir:     "testdata/product-guides",
+		IntentGuidePath: "testdata/intent-guide.md",
 		ToolPaths: map[string]string{
 			"sheet range set-style": "sheet range set-style",
 		},
@@ -192,10 +192,10 @@ func TestGenerateRecursesProductReferencesAndJoinsMultilineExamples(t *testing.T
 
 func TestGenerateReportsUnmatchedReferenceLocationsAndCandidates(t *testing.T) {
 	root := t.TempDir()
-	writeFixture(t, root, "skills/mono/SKILL.md", "# DWS\n## 意图判断决策树\n用户提到\"表格\" → `sheet`\n")
-	writeFixture(t, root, "skills/mono/references/intent-guide.md", "# Intent guide\n")
-	writeFixture(t, root, "skills/mono/references/products/sheet.md", "# Sheet\n")
-	writeFixture(t, root, "skills/mono/references/products/sheet/style.md", "# Style\n"+
+	writeFixture(t, root, "testdata/SKILL.md", "# DWS\n## 意图判断决策树\n用户提到\"表格\" → `sheet`\n")
+	writeFixture(t, root, "testdata/intent-guide.md", "# Intent guide\n")
+	writeFixture(t, root, "testdata/product-guides/sheet.md", "# Sheet\n")
+	writeFixture(t, root, "testdata/product-guides/sheet/style.md", "# Style\n"+
 		"## 使用场景\n"+
 		"用户说\"使用旧样式命令\":\n"+
 		"- 设置样式 → `range set-styles`\n\n"+
@@ -204,9 +204,9 @@ func TestGenerateReportsUnmatchedReferenceLocationsAndCandidates(t *testing.T) {
 
 	metadata, stats, err := generateFromSources(Options{
 		Root:            root,
-		SkillPath:       "skills/mono/SKILL.md",
-		ProductsDir:     "skills/mono/references/products",
-		IntentGuidePath: "skills/mono/references/intent-guide.md",
+		SkillPath:       "testdata/SKILL.md",
+		ProductsDir:     "testdata/product-guides",
+		IntentGuidePath: "testdata/intent-guide.md",
 		ToolPaths: map[string]string{
 			"sheet range set-style": "sheet range set-style",
 		},
@@ -223,7 +223,7 @@ func TestGenerateReportsUnmatchedReferenceLocationsAndCandidates(t *testing.T) {
 	if unmatched.ToolPath != "sheet range set-styles" || unmatched.Line != 4 {
 		t.Fatalf("unmatched reference = %#v", unmatched)
 	}
-	if unmatched.Source != "skills/mono/references/products/sheet/style.md" {
+	if unmatched.Source != "testdata/product-guides/sheet/style.md" {
 		t.Fatalf("unmatched source = %q", unmatched.Source)
 	}
 	if len(unmatched.Candidates) == 0 || unmatched.Candidates[0] != "sheet range set-style" {

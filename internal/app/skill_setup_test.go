@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	dwserrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillprovenance"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillstate"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
@@ -27,6 +28,48 @@ func TestSkillSetupCommandRegistered(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("dws skill setup not registered as subcommand")
+	}
+}
+
+func TestCrossPlatformCoverageSkillSetupRejectsRetiredMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, flag, env, want string
+	}{
+		{"flag", "mono", "", "--mode: mono 模式已退役"},
+		{"env", "", " MONO ", "DWS_SKILL_MODE: mono 模式已退役"},
+		{"env with explicit multi", "multi", "mono", "DWS_SKILL_MODE: mono 模式已退役"},
+		{"unsupported value", "hybrid", "", "仅支持 multi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DWS_SKILL_MODE", tc.env)
+			testseam.Swap(t, &skillSetupResolveSource, func(string) (string, func(), error) {
+				t.Fatal("invalid mode reached source resolution")
+				return "", nil, nil
+			})
+			cmd := skillSetupCoverageCommand(t, tc.flag, true)
+			err := cmd.RunE(cmd, nil)
+			var validation *dwserrors.Error
+			if !errors.As(err, &validation) || validation.ExitCode() != dwserrors.ExitCodeValidation ||
+				!strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected validation error %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageSkillSetupRejectsLegacyBundleSource(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"dws", "mono", "multi"} {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("old dws Skill"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := resolveSkillSetupSource(root); got != "" || err == nil {
+		t.Fatalf("legacy bundle resolved as a product Skill source: %q, %v", got, err)
 	}
 }
 
@@ -142,7 +185,7 @@ func TestCrossPlatformCoverageSkillSetupDeclinedConfirmationNeverRemoves(t *test
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("confirmed setup must preserve victims under %s (entries=%v, err=%v)", backupRoot, entries, err)
 	}
-	if !strings.Contains(out.String(), "已备份并清理对面模式残留") || !strings.Contains(out.String(), "已备份并清理过期 skill") {
+	if !strings.Contains(out.String(), "已备份并清理旧版 dws Skill") || !strings.Contains(out.String(), "已备份并清理过期 skill") {
 		t.Fatalf("expected backup-and-remove log lines, got %q", out.String())
 	}
 }
@@ -213,31 +256,6 @@ func TestCrossPlatformCoverageSkillSetupNonInteractiveRequiresYes(t *testing.T) 
 	}
 }
 
-func TestResolveSkillSetupModeFlagDirect(t *testing.T) {
-	got, err := resolveSkillSetupMode("mono", true, &bytes.Buffer{})
-	if err != nil || got != skillSetupModeMono {
-		t.Fatalf("expected mono no-error, got %q err=%v", got, err)
-	}
-	got, err = resolveSkillSetupMode("MULTI", true, &bytes.Buffer{})
-	if err != nil || got != skillSetupModeMulti {
-		t.Fatalf("expected multi case-insensitive, got %q err=%v", got, err)
-	}
-	if _, err = resolveSkillSetupMode("hybrid", true, &bytes.Buffer{}); err == nil {
-		t.Fatalf("expected error on invalid mode")
-	}
-}
-
-func TestResolveSkillSetupModeNonInteractiveDefaultsMulti(t *testing.T) {
-	var buf bytes.Buffer
-	got, err := resolveSkillSetupMode("", true, &buf)
-	if err != nil || got != skillSetupModeMulti {
-		t.Fatalf("non-interactive empty mode should default to multi, got %q err=%v", got, err)
-	}
-	if !strings.Contains(buf.String(), "multi") {
-		t.Fatalf("expected output to mention multi fallback, got %q", buf.String())
-	}
-}
-
 func TestIsCharDeviceRejectsNilAndRegularFiles(t *testing.T) {
 	if isCharDevice(nil) {
 		t.Fatal("nil file must not be treated as interactive")
@@ -254,25 +272,6 @@ func TestIsCharDeviceRejectsNilAndRegularFiles(t *testing.T) {
 	}
 }
 
-func TestResolveSkillSetupSourceFindsMonoRoot(t *testing.T) {
-	tmp := t.TempDir()
-	monoDir := filepath.Join(tmp, "skills", "mono")
-	if err := os.MkdirAll(monoDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(monoDir, "SKILL.md"), []byte("# test"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := resolveSkillSetupSource(tmp, skillSetupModeMono)
-	if err != nil {
-		t.Fatalf("expected to find mono source, got err=%v", err)
-	}
-	if got != monoDir {
-		t.Fatalf("expected %s, got %s", monoDir, got)
-	}
-}
-
 func TestResolveSkillSetupSourceErrorWhenMissing(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("DWS_SKILL_SOURCE", "")
@@ -280,7 +279,7 @@ func TestResolveSkillSetupSourceErrorWhenMissing(t *testing.T) {
 	// pipeline cache work) does not pick up real cached content on the
 	// developer machine.
 	setTestHome(t, t.TempDir())
-	_, err := resolveSkillSetupSource(tmp, skillSetupModeMono)
+	_, err := resolveSkillSetupSource(tmp)
 	if err == nil {
 		t.Fatalf("expected error when source missing")
 	}
@@ -289,26 +288,8 @@ func TestResolveSkillSetupSourceErrorWhenMissing(t *testing.T) {
 	}
 }
 
-func TestResolveSkillSetupTargetsSingleAgent(t *testing.T) {
-	home := t.TempDir()
-	originalHome := skillSetupUserHomeDir
-	skillSetupUserHomeDir = func() (string, error) { return home, nil }
-	t.Cleanup(func() { skillSetupUserHomeDir = originalHome })
-	got, err := resolveSkillSetupTargets("claude", skillSetupModeMono)
-	if err != nil {
-		t.Fatalf("unexpected err: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("expected canonical + Claude, got %d", len(got))
-	}
-	want := filepath.Join(home, ".claude", "skills", "dws")
-	if filepath.Clean(got[1]) != filepath.Clean(want) {
-		t.Fatalf("expected %s, got %s", want, got[1])
-	}
-}
-
 func TestResolveSkillSetupTargetsUnknown(t *testing.T) {
-	if _, err := resolveSkillSetupTargets("nonsense", skillSetupModeMono); err == nil {
+	if _, err := resolveSkillSetupTargets("nonsense"); err == nil {
 		t.Fatalf("expected error for unknown target")
 	}
 }
@@ -318,7 +299,7 @@ func TestResolveSkillSetupTargetsMultiOmitsDwsTail(t *testing.T) {
 	originalHome := skillSetupUserHomeDir
 	skillSetupUserHomeDir = func() (string, error) { return home, nil }
 	t.Cleanup(func() { skillSetupUserHomeDir = originalHome })
-	got, err := resolveSkillSetupTargets("claude", skillSetupModeMulti)
+	got, err := resolveSkillSetupTargets("claude")
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -339,7 +320,7 @@ func TestCrossPlatformCoverageResolveSkillSetupTargetsPrefersSpecificAgentRoot(t
 		t.Fatal(err)
 	}
 
-	got, err := resolveSkillSetupTargets("all", skillSetupModeMulti)
+	got, err := resolveSkillSetupTargets("all")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +351,7 @@ func TestCrossPlatformCoverageResolveSkillSetupTargetsDetectsZCode(t *testing.T)
 		return originalStat(path)
 	})
 
-	got, err := resolveSkillSetupTargets("all", skillSetupModeMulti)
+	got, err := resolveSkillSetupTargets("all")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,46 +360,12 @@ func TestCrossPlatformCoverageResolveSkillSetupTargetsDetectsZCode(t *testing.T)
 		t.Fatalf("targets = %v, want canonical + %s", got, want)
 	}
 
-	explicit, err := resolveSkillSetupTargets("zcode", skillSetupModeMono)
+	explicit, err := resolveSkillSetupTargets("zcode")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantMono := filepath.Join(want, "dws")
-	if len(explicit) != 2 || filepath.Clean(explicit[1]) != filepath.Clean(wantMono) {
-		t.Fatalf("explicit zcode targets = %v, want canonical + %s", explicit, wantMono)
-	}
-}
-
-func TestCrossPlatformCoverageInstallSkillToHomesEndToEnd(t *testing.T) {
-	src := t.TempDir()
-	if err := os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("# test"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(src, "references"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(src, "references", "x.md"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	dst1 := filepath.Join(t.TempDir(), "a", "dws")
-	dst2 := filepath.Join(t.TempDir(), "b", "dws")
-
-	var stdout, stderr bytes.Buffer
-	installed, skipped, err := installSkillToHomes(src, []string{dst1, dst2}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("install err: %v", err)
-	}
-	if installed != 2 || skipped != 0 {
-		t.Fatalf("expected installed=2 skipped=0, got %d/%d", installed, skipped)
-	}
-	for _, d := range []string{dst1, dst2} {
-		if _, err := os.Stat(filepath.Join(d, "SKILL.md")); err != nil {
-			t.Fatalf("missing SKILL.md in %s: %v", d, err)
-		}
-		if _, err := os.Stat(filepath.Join(d, "references", "x.md")); err != nil {
-			t.Fatalf("missing references/x.md in %s: %v", d, err)
-		}
+	if len(explicit) != 2 || filepath.Clean(explicit[1]) != filepath.Clean(want) {
+		t.Fatalf("explicit zcode targets = %v, want canonical + %s", explicit, want)
 	}
 }
 
@@ -513,7 +460,7 @@ func TestCrossPlatformCoverageSkillSetupMutualExclusion(t *testing.T) {
 	}
 
 	// Confirm mutualExclusionVictims sees the leftover
-	victims, vErr := mutualExclusionVictims(agentHome, skillSetupModeMulti)
+	victims, vErr := legacySkillVictims(agentHome)
 	if vErr != nil {
 		t.Fatalf("mutualExclusionVictims err: %v", vErr)
 	}
@@ -541,104 +488,11 @@ func TestCrossPlatformCoverageSkillSetupMutualExclusion(t *testing.T) {
 		}
 	}
 	// the cleanup line should appear in stdout (best-effort observability)
-	if !strings.Contains(stdout.String(), "已备份并清理对面模式残留") {
+	if !strings.Contains(stdout.String(), "已备份并清理旧版 dws Skill") {
 		t.Fatalf("expected cleanup log line, got stdout=%q", stdout.String())
 	}
-
-	// Now test the reverse: pre-existing multi → installing mono cleans dingtalk-*
-	monoSrc := t.TempDir()
-	if err := os.WriteFile(filepath.Join(monoSrc, "SKILL.md"), []byte("# mono"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	monoDest := filepath.Join(agentHome, "dws")
-	stdout.Reset()
-	stderr.Reset()
-	installed2, skipped2, err := installSkillToHomes(monoSrc, []string{monoDest}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("mono install err: %v", err)
-	}
-	if installed2 != 1 || skipped2 != 0 {
-		t.Fatalf("expected mono installed=1 skipped=0, got %d/%d", installed2, skipped2)
-	}
-	// All dingtalk-* siblings should be gone after mono install
-	for _, n := range names {
-		if _, err := os.Stat(filepath.Join(agentHome, n)); !os.IsNotExist(err) {
-			t.Fatalf("expected %s removed by mutual exclusion, stat err=%v", n, err)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(monoDest, "SKILL.md")); err != nil {
-		t.Fatalf("mono SKILL.md missing: %v", err)
-	}
-	if !strings.Contains(stdout.String(), "已备份并清理对面模式残留") {
-		t.Fatalf("expected cleanup log line on mono install, got stdout=%q", stdout.String())
-	}
 }
 
-func TestCrossPlatformCoverageSkillSetupMonoPreservesUnregisteredDingtalkSkill(t *testing.T) {
-	home := t.TempDir()
-	setTestHome(t, home)
-	base := filepath.Join(home, ".agents", "skills")
-	managed := filepath.Join(base, "dingtalk-managed-old")
-	legacyOfficial := filepath.Join(base, "dingtalk-aitable")
-	custom := filepath.Join(base, "dingtalk-custom")
-	for _, dir := range []string{managed, legacyOfficial, custom} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(filepath.Base(dir)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	useManagedSkillNames(t, filepath.Base(managed))
-
-	monoSrc := t.TempDir()
-	if err := os.WriteFile(filepath.Join(monoSrc, "SKILL.md"), []byte("mono"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var out, errOut bytes.Buffer
-	installed, skipped, err := installSkillToHomes(monoSrc, []string{filepath.Join(base, "dws")}, &out, &errOut)
-	if err != nil || installed != 1 || skipped != 0 {
-		t.Fatalf("mono install = (%d, %d, %v), stderr=%s", installed, skipped, err, errOut.String())
-	}
-	if _, err := os.Stat(managed); !os.IsNotExist(err) {
-		t.Fatalf("centrally managed DWS multi Skill must be removed during mono switch: %v", err)
-	}
-	if _, err := os.Stat(legacyOfficial); !os.IsNotExist(err) {
-		t.Fatalf("pre-state official multi Skill must be removed during mono switch: %v", err)
-	}
-	if got, err := os.ReadFile(filepath.Join(custom, "SKILL.md")); err != nil || string(got) != "dingtalk-custom" {
-		t.Fatalf("unregistered market/user dingtalk-* Skill changed: data=%q err=%v", got, err)
-	}
-}
-
-// TestSkillSourceCandidatesIncludesUserCache verifies that the user-level
-// cache populated by install.sh / install.ps1 / npm install.js is part of the
-// fallback candidate list, so `dws skill setup` can find a source on a fresh
-// machine without --source.
-func TestSkillSourceCandidatesIncludesUserCache(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("UserHomeDir error = %v", err)
-	}
-
-	for _, subdir := range []string{"mono", "multi"} {
-		got := skillSourceCandidates("", subdir)
-		want := filepath.Join(home, ".dws", "skills", subdir)
-		found := false
-		for _, c := range got {
-			if c == want {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("skillSourceCandidates(%q) missing %q; got %v", subdir, want, got)
-		}
-	}
-}
-
-// TestResolveSkillSetupSourceFallsBackToUserCache verifies that when no
-// --source / DWS_SKILL_SOURCE / source checkout is available, the resolver
 func TestNormalizeMultiSkillName(t *testing.T) {
 	cases := []struct {
 		in, want string
@@ -813,22 +667,6 @@ func TestCrossPlatformCoverageSkillSetupMultiAdditivePreservesSiblings(t *testin
 	}
 }
 
-// TestRunSkillSetupRejectsSkillFlagInMonoMode verifies that the new
-// -s/--skill and -x/--exclude flags are gated on --mode multi.
-func TestRunSkillSetupRejectsSkillFlagInMonoMode(t *testing.T) {
-	cmd := newSkillSetupCommand()
-	cmd.SetArgs([]string{"--mode", "mono", "--yes", "--skill", "aitable"})
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetErr(&bytes.Buffer{})
-	err := corecmd.ExecuteForTest(cmd)
-	if err == nil {
-		t.Fatal("expected error for --skill in mono mode")
-	}
-	if !strings.Contains(err.Error(), "multi") {
-		t.Fatalf("error should mention multi gating, got: %v", err)
-	}
-}
-
 func TestResolveSkillSetupSourceMultiFinds(t *testing.T) {
 	tmp := t.TempDir()
 	multiDir := filepath.Join(tmp, "skills", "multi")
@@ -841,7 +679,7 @@ func TestResolveSkillSetupSourceMultiFinds(t *testing.T) {
 		}
 	}
 
-	got, err := resolveSkillSetupSource(tmp, skillSetupModeMulti)
+	got, err := resolveSkillSetupSource(tmp)
 	if err != nil {
 		t.Fatalf("expected to find multi source, got err=%v", err)
 	}
@@ -851,9 +689,6 @@ func TestResolveSkillSetupSourceMultiFinds(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageResolveSkillSetupSourceAcceptsReleaseBundleRoot(t *testing.T) {
-	if candidates := skillSourceOverrideCandidates("  ", skillSetupModeMulti); candidates != nil {
-		t.Fatalf("blank source override candidates = %v, want nil", candidates)
-	}
 	bundleRoot := t.TempDir()
 	writeSkill := func(dir, name string) {
 		t.Helper()
@@ -866,36 +701,31 @@ func TestCrossPlatformCoverageResolveSkillSetupSourceAcceptsReleaseBundleRoot(t 
 		}
 	}
 
-	// Mirror the exact public dws-skills.zip shape: backward-compatible mono
-	// content at root, an explicit mono tree, and installable skills in multi.
-	writeSkill(bundleRoot, "dws")
-	monoDir := filepath.Join(bundleRoot, skillSetupModeMono)
-	writeSkill(monoDir, "dws")
+	// The public release wraps all product Skills under multi/.
 	multiDir := filepath.Join(bundleRoot, skillSetupModeMulti)
 	for _, name := range []string{"dingtalk-doc", "dingtalk-misc"} {
 		writeSkill(filepath.Join(multiDir, name), name)
 	}
 
 	t.Setenv("DWS_SKILL_SOURCE", "")
-	if got, err := resolveSkillSetupSource(bundleRoot, skillSetupModeMulti); err != nil || got != multiDir {
+	if got, err := resolveSkillSetupSource(bundleRoot); err != nil || got != multiDir {
 		t.Fatalf("release root multi source = %q, %v; want %q", got, err, multiDir)
 	}
-	if got, err := resolveSkillSetupSource(bundleRoot, skillSetupModeMono); err != nil || got != monoDir {
-		t.Fatalf("release root mono source = %q, %v; want %q", got, err, monoDir)
-	}
-	if got, err := resolveSkillSetupSource(multiDir, skillSetupModeMulti); err != nil || got != multiDir {
+	if got, err := resolveSkillSetupSource(multiDir); err != nil || got != multiDir {
 		t.Fatalf("direct multi source = %q, %v; want %q", got, err, multiDir)
 	}
 
 	t.Setenv("DWS_SKILL_SOURCE", bundleRoot)
-	if got, err := resolveSkillSetupSource("", skillSetupModeMulti); err != nil || got != multiDir {
+	got, cleanup, err := resolveSkillSetupSourceOrEmbedded("")
+	t.Cleanup(cleanup)
+	if err != nil || got != multiDir {
 		t.Fatalf("environment release root multi source = %q, %v; want %q", got, err, multiDir)
 	}
 
 	if names, err := listMultiSkillNames(bundleRoot); err != nil || len(names) != 0 {
 		t.Fatalf("release root must not expose container dirs as MultiSkills: names=%v err=%v", names, err)
 	}
-	if isSkillSourceRoot(bundleRoot, skillSetupModeMulti) {
+	if isSkillSourceRoot(bundleRoot) {
 		t.Fatal("release root must resolve through its multi child, not qualify as a raw MultiSkill source")
 	}
 }
@@ -962,38 +792,32 @@ func TestCrossPlatformCoverageSkillSetupMultiFullInstallCleansStale(t *testing.T
 
 // TestSkillSetupMutualExclusionScanWarning verifies that a victim-scan failure
 // surfaces as an errOut warning instead of silently skipping cleanup.
-func TestCrossPlatformCoverageSkillSetupMutualExclusionScanWarning(t *testing.T) {
-	oldReadDir := skillSetupReadDir
-	t.Cleanup(func() { skillSetupReadDir = oldReadDir })
-	scanFail := errors.New("scan boom")
-	skillSetupReadDir = func(string) ([]os.DirEntry, error) { return nil, scanFail }
-
-	monoDest := filepath.Join(t.TempDir(), "agent", "dws")
-	if _, err := mutualExclusionVictims(monoDest, skillSetupModeMono); err == nil {
-		t.Fatal("scan failure should surface as an error")
-	}
-
+func TestCrossPlatformCoverageSkillSetupLegacyCleanupScanWarning(t *testing.T) {
+	failure := errors.New("stat denied")
+	testseam.Swap(t, &skillSetupLstat, func(string) (os.FileInfo, error) { return nil, failure })
 	var out, errOut bytes.Buffer
-	cleanupMutualExclusion(monoDest, skillSetupModeMono, &out, &errOut)
-	if !strings.Contains(errOut.String(), "互斥清理扫描失败") {
-		t.Fatalf("expected scan warning on errOut, got %q", errOut.String())
+	if err := cleanupLegacyDwsSkill(t.TempDir(), &out, &errOut); !errors.Is(err, failure) {
+		t.Fatalf("legacy cleanup error = %v", err)
 	}
+	if !strings.Contains(errOut.String(), "清理扫描失败") {
+		t.Fatalf("legacy cleanup warning = %q", errOut.String())
+	}
+
 }
 
 // TestRunSkillSetupThreadsFilteredFlag verifies runSkillSetup tells
 // installMultiSkillToHomes whether -s/--skill or -x/--exclude was used, so a
 // full install cleans stale siblings while a filtered install stays additive.
 func TestRunSkillSetupThreadsFilteredFlag(t *testing.T) {
-	oldMode, oldSource, oldTargets := skillSetupResolveMode, skillSetupResolveSource, skillSetupResolveTargets
+	oldSource, oldTargets := skillSetupResolveSource, skillSetupResolveTargets
 	oldList, oldFilter, oldExecute := skillSetupListMulti, skillSetupFilterMulti, skillSetupExecutePlan
 	t.Cleanup(func() {
-		skillSetupResolveMode, skillSetupResolveSource, skillSetupResolveTargets = oldMode, oldSource, oldTargets
+		skillSetupResolveSource, skillSetupResolveTargets = oldSource, oldTargets
 		skillSetupListMulti, skillSetupFilterMulti, skillSetupExecutePlan = oldList, oldFilter, oldExecute
 	})
 
-	skillSetupResolveMode = func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil }
-	skillSetupResolveSource = func(string, string) (string, func(), error) { return "source", func() {}, nil }
-	skillSetupResolveTargets = func(string, string) ([]string, error) {
+	skillSetupResolveSource = func(string) (string, func(), error) { return "source", func() {}, nil }
+	skillSetupResolveTargets = func(string) ([]string, error) {
 		return []string{filepath.Join(t.TempDir(), "dest")}, nil
 	}
 	skillSetupListMulti = func(string) ([]string, error) { return []string{"dingtalk-aitable", "dws-shared"}, nil }
@@ -1032,7 +856,7 @@ func TestRunSkillSetupThreadsFilteredFlag(t *testing.T) {
 func executeMultiSkillSetupTest(t *testing.T, src string, dests []string, args ...string) (string, string, error) {
 	t.Helper()
 	originalTargets := skillSetupResolveTargets
-	skillSetupResolveTargets = func(string, string) ([]string, error) {
+	skillSetupResolveTargets = func(string) ([]string, error) {
 		return append([]string(nil), dests...), nil
 	}
 	t.Cleanup(func() { skillSetupResolveTargets = originalTargets })
@@ -1194,24 +1018,32 @@ func TestCrossPlatformCoverageSkillSetupEventMigrationDryRunAndExplicitExclude(t
 		}
 	})
 
-	t.Run("excluding required misc fails before writes", func(t *testing.T) {
-		home := filepath.Join(t.TempDir(), "skills")
-		writeFoldedEventMisc(t, home)
-		_, _, err := executeMultiSkillSetupTest(t, src, []string{home}, "--exclude", "misc", "--yes")
-		if err == nil || !strings.Contains(err.Error(), "不能显式 --exclude misc") {
-			t.Fatalf("expected clear migration exclusion error, got %v", err)
-		}
-		if _, statErr := os.Stat(filepath.Join(home, multiEventSkill)); !os.IsNotExist(statErr) {
-			t.Fatalf("failed migration installed event, stat err=%v", statErr)
-		}
-		body, readErr := os.ReadFile(filepath.Join(home, multiMiscSkill, "SKILL.md"))
-		if readErr != nil || !strings.Contains(string(body), "dws event") {
-			t.Fatalf("failed migration changed misc: body=%q err=%v", body, readErr)
-		}
-	})
+	for _, tc := range []struct {
+		name, flag, skill, want string
+	}{
+		{"exclude required misc", "--exclude", "misc", "不能显式 --exclude misc"},
+		{"exclude required event", "--exclude", "event", "不能显式 --exclude event"},
+		{"replace only folded misc", "--skill", "misc", "不能只覆盖 dingtalk-misc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "skills")
+			writeFoldedEventMisc(t, home)
+			_, _, err := executeMultiSkillSetupTest(t, src, []string{home}, tc.flag, tc.skill, "--yes")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected clear migration error %q, got %v", tc.want, err)
+			}
+			if _, statErr := os.Stat(filepath.Join(home, multiEventSkill)); !os.IsNotExist(statErr) {
+				t.Fatalf("failed migration installed event, stat err=%v", statErr)
+			}
+			body, readErr := os.ReadFile(filepath.Join(home, multiMiscSkill, "SKILL.md"))
+			if readErr != nil || !strings.Contains(string(body), "dws event") {
+				t.Fatalf("failed migration changed misc: body=%q err=%v", body, readErr)
+			}
+		})
+	}
 }
 
-func TestSkillSetupEventMigrationRequiresCleanMiscInSource(t *testing.T) {
+func TestCrossPlatformCoverageSkillSetupEventMigrationRequiresCleanMiscInSource(t *testing.T) {
 	src := writeMultiSkillSource(t, []string{multiEventSkill, multiSharedSkill})
 	home := filepath.Join(t.TempDir(), "skills")
 	writeFoldedEventMisc(t, home)
@@ -1236,7 +1068,7 @@ func TestSkillSetupEventMigrationAcceptsShippedMultiBundle(t *testing.T) {
 	}
 }
 
-func TestSkillSetupEventMigrationRejectsInvalidSkillBundlesBeforeWrites(t *testing.T) {
+func TestCrossPlatformCoverageSkillSetupEventMigrationRejectsInvalidSkillBundlesBeforeWrites(t *testing.T) {
 	tests := []struct {
 		name   string
 		mutate func(t *testing.T, src string)

@@ -375,10 +375,5 @@ class CalendarAgendaTest(unittest.TestCase):
         self.assertIn("不能判断是否有日程", result)
         self.assertNotIn("自由安排", result)
 
-    def test_mono_and_multi_installations_receive_identical_script(self):
-        mono = ROOT / "skills/mono/scripts/calendar_today_agenda.py"
-        self.assertEqual(mono.read_bytes(), SCRIPT.read_bytes())
-
-
 if __name__ == "__main__":
     unittest.main()
