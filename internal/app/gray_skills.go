@@ -226,16 +226,24 @@ func switchGraySkillLink(link, active, previous string, windows bool) error {
 }
 
 func hasGraySkillView(active string) bool {
+	return graySkillViewRevision(active) != ""
+}
+
+func graySkillViewRevision(active string) string {
 	target, err := skillSetupReadlink(active)
 	if err != nil {
-		return false
+		return ""
 	}
 	dir := filepath.Dir(active)
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(dir, target)
 	}
 	target = filepath.Clean(target)
-	return samePhysicalSkillSetupPath(filepath.Dir(target), dir) && strings.HasPrefix(filepath.Base(target), "view-")
+	name := filepath.Base(target)
+	if !samePhysicalSkillSetupPath(filepath.Dir(target), dir) || !strings.HasPrefix(name, "view-") {
+		return ""
+	}
+	return filepath.Join(dir, name)
 }
 
 func renderGraySkillView(stage string, selected []graySkill) error {

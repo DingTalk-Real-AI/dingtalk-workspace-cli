@@ -13,7 +13,9 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillprovenance"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillstate"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
@@ -323,22 +325,8 @@ func TestCrossPlatformCoverageGrayLegacyMigrationKeepsOnlyPreviewEntry(t *testin
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	base := filepath.Join(home, ".agents", "skills")
 	viewRoot := filepath.Join(filepath.Dir(scope), strings.Repeat("a", 64), "skill-view")
-	oldView := filepath.Join(viewRoot, "view-previous")
-	oldSkill := filepath.Join(oldView, "mono", "dws")
-	active, legacy := filepath.Join(viewRoot, "active"), filepath.Join(base, "dws")
-	for _, dir := range []string{oldSkill, base} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(oldSkill, "SKILL.md"), []byte("old gray preview"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, link := range [][2]string{{oldView, active}, {filepath.Join(active, "mono", "dws"), legacy}} {
-		if err := skillSetupSymlink(link[0], link[1]); err != nil {
-			t.Fatal(err)
-		}
-	}
+	active, legacy := makeLegacyGrayPreview(t, viewRoot, base)
+	checkLegacyGrayPreview(t, active, legacy, true)
 
 	var warnings bytes.Buffer
 	ordinary.SetErr(&warnings)
@@ -348,12 +336,7 @@ func TestCrossPlatformCoverageGrayLegacyMigrationKeepsOnlyPreviewEntry(t *testin
 		if err := syncInstalledGraySkills(ordinary, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := os.ReadFile(filepath.Join(legacy, "SKILL.md")); err != nil || string(got) != "old gray preview" {
-			t.Errorf("preview-only Agent lost its readable Skill: %q, %v", got, err)
-		}
-		if got, err := os.Readlink(active); err != nil || !sameSkillSetupPath(got, oldView) {
-			t.Errorf("active view changed while the old link was needed: %q, %v", got, err)
-		}
+		checkLegacyGrayPreview(t, active, legacy, false)
 		state, err := readInstalledGraySkills(scope)
 		if err != nil || state.LegacyMigrated {
 			t.Errorf("deferred migration was marked complete: %+v, %v", state, err)
@@ -366,8 +349,10 @@ func TestCrossPlatformCoverageGrayLegacyMigrationKeepsOnlyPreviewEntry(t *testin
 	t.Run("complete in another root and partial in this root", func(t *testing.T) {
 		otherBase := filepath.Join(home, ".claude", "skills")
 		copyGrayPreviewReplacementSkills(t, otherBase)
+		directView := filepath.Join(viewRoot, "view-direct")
+		writeLegacyGrayPreview(t, directView)
 		otherLink := filepath.Join(otherBase, "dws")
-		if err := skillSetupSymlink(filepath.Join(active, "mono", "dws"), otherLink); err != nil {
+		if err := skillSetupSymlink(filepath.Join(directView, "mono", "dws"), otherLink); err != nil {
 			t.Fatal(err)
 		}
 		makeGrayInstallTarget(t, base)
@@ -379,10 +364,241 @@ func TestCrossPlatformCoverageGrayLegacyMigrationKeepsOnlyPreviewEntry(t *testin
 			t.Fatal(err)
 		}
 		assertDeferred(t)
-		if got, err := os.ReadFile(filepath.Join(otherLink, "SKILL.md")); err != nil || string(got) != "old gray preview" {
-			t.Errorf("deferred view lost the other Agent's link: %q, %v", got, err)
+		checkLegacyGrayPreview(t, directView, otherLink, false)
+	})
+	t.Run("full setup in both roots allows retirement", func(t *testing.T) {
+		for _, name := range []string{multiSharedSkill, "dingtalk-event"} {
+			if err := os.RemoveAll(filepath.Join(base, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		copyGrayPreviewReplacementSkills(t, base)
+		if err := syncInstalledGraySkills(ordinary, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(legacy); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("old entry was not retired after full setup: %v", err)
+		}
+		backups, err := filepath.Glob(filepath.Join(home, ".dws", "skill-backups", "*", ".agents-skills-dws"))
+		if err != nil || len(backups) != 1 {
+			t.Fatalf("want a backup of the old entry, got %v: %v", backups, err)
 		}
 	})
+}
+
+func TestCrossPlatformCoverageGrayLegacyMigrationRetiresGrayOnIdentityChange(t *testing.T) {
+	for _, action := range []string{"logout", "switch"} {
+		t.Run(action, func(t *testing.T) {
+			home, config, root, _ := grayInstallFixture(t)
+			if action == "switch" {
+				grayInstallLogin(t, config, "second")
+			}
+			cache := grayInstallLogin(t, config, "first")
+			active, legacy := makeLegacyGrayPreview(t, filepath.Join(cache, "skill-view"), filepath.Join(home, ".agents", "skills"))
+			checkLegacyGrayPreview(t, active, legacy, true)
+
+			if action == "logout" {
+				testseam.Swap(t, &authRevokeTokenForData, func(context.Context, *auth.TokenData) error { return nil })
+				authCommand := &cobra.Command{Use: "auth"}
+				authCommand.AddCommand(newAuthLogoutCommand())
+				root.AddCommand(authCommand)
+				root.SetArgs([]string{"auth", "logout"})
+			} else {
+				profileCommand := &cobra.Command{Use: "profile"}
+				profileCommand.AddCommand(newProfileSwitchCommand())
+				root.AddCommand(profileCommand)
+				root.SetArgs([]string{"profile", "switch", "gray-org:second"})
+			}
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			if err := corecmd.ExecuteForTest(root); err != nil {
+				t.Fatal(err)
+			}
+			data, err := auth.LoadTokenDataForProfile(config, "")
+			if action == "logout" && (err == nil || data != nil) {
+				t.Fatal("logout did not clear the local account")
+			}
+			if action == "switch" && (err != nil || data == nil || data.UserID != "second") {
+				t.Fatalf("profile did not switch to the second account: %v", err)
+			}
+			checkLegacyGrayPreview(t, active, legacy, false)
+		})
+	}
+}
+
+func TestCrossPlatformCoverageGrayLegacyMigrationRetriesRetainedView(t *testing.T) {
+	for _, step := range []string{"staging", "withdrawal", "activation"} {
+		t.Run(step, func(t *testing.T) {
+			_, _, _, ordinary := grayInstallFixture(t)
+			home, scope, _ := installedGraySkillScope()
+			viewRoot := filepath.Join(filepath.Dir(scope), strings.Repeat("a", 64), "skill-view")
+			active, legacy := makeLegacyGrayPreview(t, viewRoot, filepath.Join(home, ".agents", "skills"))
+			t.Run("failure", func(t *testing.T) {
+				switch step {
+				case "staging":
+					testseam.Swap(t, &skillSetupPublishTemp, func(string, string) (string, error) {
+						return "", fs.ErrPermission
+					})
+				case "withdrawal":
+					testseam.Swap(t, &skillSetupPublishRename, func(string, string) error {
+						return fs.ErrPermission
+					})
+				case "activation":
+					testseam.Swap(t, &skillSetupPublishPath, func(string, string) (upgrade.SkillPathPublication, error) {
+						return upgrade.SkillPathPublication{}, fs.ErrPermission
+					})
+				}
+				if err := syncInstalledGraySkills(ordinary, nil); !errors.Is(err, fs.ErrPermission) {
+					t.Fatalf("expected %s to fail, got %v", step, err)
+				}
+				checkLegacyGrayPreview(t, active, legacy, true)
+			})
+			if err := syncInstalledGraySkills(ordinary, nil); err != nil {
+				t.Fatal(err)
+			}
+			checkLegacyGrayPreview(t, active, legacy, false)
+		})
+	}
+}
+
+func TestCrossPlatformCoverageGrayLegacyReplacementErrors(t *testing.T) {
+	view := filepath.Join(t.TempDir(), "view-previous")
+	if err := replaceLegacyGrayPreviewMulti(view); err != nil {
+		t.Fatalf("a missing revision has no gray content: %v", err)
+	}
+	writeLegacyGrayPreview(t, view)
+	t.Run("cannot inspect revision", func(t *testing.T) {
+		testseam.Swap(t, &skillSetupLstat, func(string) (os.FileInfo, error) { return nil, fs.ErrPermission })
+		if err := replaceLegacyGrayPreviewMulti(view); !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("expected revision read failure, got %v", err)
+		}
+	})
+	t.Run("will not replace a redirected revision", func(t *testing.T) {
+		redirect := filepath.Join(filepath.Dir(view), "view-redirect")
+		if err := skillSetupSymlink(view, redirect); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceLegacyGrayPreviewMulti(redirect); err == nil {
+			t.Fatal("accepted a redirected revision")
+		}
+		checkInstalledTrial(t, filepath.Join(view, "multi"), true)
+	})
+	for _, blocked := range []string{"multi", publicLegacyGrayPreviewMarker} {
+		t.Run("cannot prepare "+blocked, func(t *testing.T) {
+			stage := t.TempDir()
+			if blocked == "multi" {
+				if err := os.WriteFile(filepath.Join(stage, "multi"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.MkdirAll(filepath.Join(stage, "multi", blocked), 0700); err != nil {
+				t.Fatal(err)
+			}
+			testseam.Swap(t, &skillSetupPublishTemp, func(string, string) (string, error) { return stage, nil })
+			if err := replaceLegacyGrayPreviewMulti(view); err == nil {
+				t.Fatal("published an incomplete public tree")
+			}
+			checkInstalledTrial(t, filepath.Join(view, "multi"), true)
+		})
+	}
+	t.Run("a concurrent activation blocks restoration", func(t *testing.T) {
+		var stage string
+		testseam.Swap(t, &skillSetupPublishPath, func(staged, dest string) (upgrade.SkillPathPublication, error) {
+			stage = filepath.Dir(staged)
+			if err := os.Mkdir(dest, 0700); err != nil {
+				return upgrade.SkillPathPublication{}, err
+			}
+			return upgrade.SkillPathPublication{}, fs.ErrExist
+		})
+		if err := replaceLegacyGrayPreviewMulti(view); !errors.Is(err, fs.ErrExist) || !strings.Contains(err.Error(), "恢复失败") {
+			t.Fatalf("expected collision while restoring previous content, got %v", err)
+		}
+		checkInstalledTrial(t, filepath.Join(stage, "previous"), true)
+	})
+}
+
+func TestCrossPlatformCoverageGrayPreviewIgnoresUnmanagedLinks(t *testing.T) {
+	grayInstallFixture(t)
+	home, scope, _ := installedGraySkillScope()
+	viewRoot := filepath.Join(filepath.Dir(scope), strings.Repeat("a", 64), "skill-view")
+	_, legacy := makeLegacyGrayPreview(t, viewRoot, filepath.Join(home, ".agents", "skills"))
+	readlink := skillSetupReadlink
+	testseam.Swap(t, &skillSetupReadlink, func(path string) (string, error) {
+		if sameSkillSetupPath(path, legacy) {
+			return "", fs.ErrPermission
+		}
+		return readlink(path)
+	})
+	if links, _ := legacyGrayPreviewLinks(home, viewRoot); len(links) != 0 {
+		t.Fatalf("unreadable link was treated as managed: %v", links)
+	}
+	foreignView := filepath.Join(t.TempDir(), "view-foreign")
+	if err := os.Mkdir(foreignView, 0755); err != nil {
+		t.Fatal(err)
+	}
+	foreignActive := filepath.Join(viewRoot, "foreign-active")
+	if err := skillSetupSymlink(foreignView, foreignActive); err != nil {
+		t.Fatal(err)
+	}
+	if got := graySkillViewRevision(foreignActive); got != "" {
+		t.Fatalf("accepted an active link outside its cache: %s", got)
+	}
+}
+
+func makeLegacyGrayPreview(t *testing.T, viewRoot, base string) (active, legacy string) {
+	t.Helper()
+	oldView := filepath.Join(viewRoot, "view-previous")
+	writeLegacyGrayPreview(t, oldView)
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	active, legacy = filepath.Join(viewRoot, "active"), filepath.Join(base, "dws")
+	if err := skillSetupSymlink(oldView, active); err != nil {
+		t.Fatal(err)
+	}
+	if err := skillSetupSymlink(filepath.Join(active, "mono", "dws"), legacy); err != nil {
+		t.Fatal(err)
+	}
+	return active, legacy
+}
+
+func writeLegacyGrayPreview(t *testing.T, view string) {
+	t.Helper()
+	for name, body := range map[string]string{
+		"mono/dws/SKILL.md":                                    "old gray preview",
+		"multi/dingtalk-trial/references/guide.md":             "完整说明",
+		"multi/dingtalk-shared/SKILL.md":                       "old trial command route",
+		"multi/dingtalk-shared/references/gray/trial/guide.md": "old trial command guide",
+	} {
+		path := filepath.Join(view, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func checkLegacyGrayPreview(t *testing.T, view, legacy string, grayPresent bool) {
+	t.Helper()
+	if got, err := os.ReadFile(filepath.Join(legacy, "SKILL.md")); err != nil || string(got) != "old gray preview" {
+		t.Fatalf("legacy entry is no longer readable: %q, %v", got, err)
+	}
+	multi := filepath.Join(view, "multi")
+	checkInstalledTrial(t, multi, grayPresent)
+	path := filepath.Join(multi, multiSharedSkill, "references", "gray", "trial", "guide.md")
+	if _, err := os.Stat(path); grayPresent && err != nil || !grayPresent && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("gray command guide presence want %v: %v", grayPresent, err)
+	}
+	if !grayPresent {
+		want, err := fs.ReadFile(bundled.FS, "multi/"+multiSharedSkill+"/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actual, err := os.ReadFile(filepath.Join(multi, multiSharedSkill, "SKILL.md")); err != nil || !bytes.Equal(actual, want) {
+			t.Fatalf("public Skill was not restored to bundled content: %v", err)
+		}
+	}
 }
 
 func copyGrayPreviewReplacementSkills(t *testing.T, base string) {
@@ -539,7 +755,7 @@ func TestCrossPlatformCoverageGrayLegacyMigrationBacksUpPreviewLinks(t *testing.
 
 func TestCrossPlatformCoverageGrayPreviewTargetRequiresExistingRelativeBase(t *testing.T) {
 	dir := t.TempDir()
-	if isLegacyGrayPreviewTarget(filepath.Join(dir, "missing"), filepath.Join("..", "active", "mono", "dws"), dir) {
+	if got := legacyGrayPreviewTargetView(filepath.Join(dir, "missing"), filepath.Join("..", "active", "mono", "dws"), dir); got != "" {
 		t.Fatal("accepted preview target from a missing Agent directory")
 	}
 }

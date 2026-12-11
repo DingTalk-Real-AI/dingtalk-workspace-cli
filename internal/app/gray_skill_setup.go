@@ -143,15 +143,21 @@ func migratePreviewGraySkills(home, scope string, state *installedGraySkills, wa
 			continue
 		}
 		dir := filepath.Join(filepath.Dir(scope), entry.Name(), "skill-view")
-		if !hasGraySkillView(filepath.Join(dir, "active")) {
+		activeView := graySkillViewRevision(filepath.Join(dir, "active"))
+		if activeView == "" {
 			continue
 		}
-		links := legacyGrayPreviewLinks(home, dir)
+		links, linkedViews := legacyGrayPreviewLinks(home, dir)
 		missing := slices.IndexFunc(links, func(link skillSetupBackup) bool {
 			return !hasGrayPreviewReplacementSkills(filepath.Dir(link.Path))
 		})
 		if missing >= 0 {
 			fmt.Fprintf(warnings, "  ⚠️  保留旧灰度 Skill 入口 %s。请运行 dws skill setup 全量安装 multi Skills。\n", links[missing].Path)
+			for _, view := range append([]string{activeView}, linkedViews...) {
+				if err := replaceLegacyGrayPreviewMulti(view); err != nil {
+					return fmt.Errorf("撤下旧视图的灰度 Skill 失败 %s: %w", view, err)
+				}
+			}
 			deferred = true
 			continue
 		}
@@ -166,19 +172,81 @@ func migratePreviewGraySkills(home, scope string, state *installedGraySkills, wa
 	return saveInstalledGraySkills(scope, state)
 }
 
-func legacyGrayPreviewLinks(home, dir string) []skillSetupBackup {
-	var links []skillSetupBackup
+func legacyGrayPreviewLinks(home, dir string) (links []skillSetupBackup, linkedViews []string) {
 	for _, base := range detectExistingAgentHomes(home) {
 		link := filepath.Join(base, "dws")
 		info, err := skillSetupLstat(link)
 		if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
 			continue
 		}
-		if target, err := skillSetupReadlink(link); err == nil && isLegacyGrayPreviewTarget(base, target, dir) {
-			links = append(links, skillSetupBackup{Path: link, Reason: skillSetupBackupLegacy})
+		target, err := skillSetupReadlink(link)
+		if err != nil {
+			continue
+		}
+		view := legacyGrayPreviewTargetView(base, target, dir)
+		if view == "" {
+			continue
+		}
+		links = append(links, skillSetupBackup{Path: link, Reason: skillSetupBackupLegacy})
+		if skillSetupPathKey(filepath.Base(view)) != "active" {
+			linkedViews = append(linkedViews, view)
 		}
 	}
-	return links
+	return links, linkedViews
+}
+
+const publicLegacyGrayPreviewMarker = ".dws-public-only"
+
+// Direct revision links and links via active share the same on-disk layout.
+// Replace its multi subtree so the old dws entry stays readable throughout.
+func replaceLegacyGrayPreviewMulti(view string) (err error) {
+	info, err := skillSetupLstat(view)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode().Type() != os.ModeDir {
+		return fmt.Errorf("旧灰度 Skill 视图不是实际目录 %s", view)
+	}
+	multi := filepath.Join(view, "multi")
+	if _, err := os.Lstat(filepath.Join(multi, publicLegacyGrayPreviewMarker)); err == nil {
+		return nil
+	}
+	stage, err := skillSetupPublishTemp(filepath.Dir(view), ".public-")
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			err = errors.Join(err, os.RemoveAll(stage))
+		}
+	}()
+	if err := renderGraySkillView(stage, nil); err != nil {
+		return err
+	}
+	next := filepath.Join(stage, "multi")
+	if err := os.WriteFile(filepath.Join(next, publicLegacyGrayPreviewMarker), nil, 0600); err != nil {
+		return err
+	}
+	previous := filepath.Join(stage, "previous")
+	moveErr := skillSetupPublishRename(multi, previous)
+	if moveErr != nil && !errors.Is(moveErr, fs.ErrNotExist) {
+		return moveErr
+	}
+	publication, err := skillSetupPublishPath(next, multi)
+	if err != nil {
+		if moveErr == nil {
+			if restoreErr := upgrade.RestoreSkillPath(previous, multi); restoreErr != nil {
+				cleanup = false
+				return errors.Join(err, fmt.Errorf("原视图内容保留于 %s，恢复失败: %w", previous, restoreErr))
+			}
+		}
+		return err
+	}
+	return upgrade.ReleaseSkillPathPublications([]upgrade.SkillPathPublication{publication})
 }
 
 // A partial install or a full install in another root leaves products that
@@ -210,19 +278,22 @@ func retireLegacyGrayPreviewLinks(home, dir string, links []skillSetupBackup) er
 	return nil
 }
 
-func isLegacyGrayPreviewTarget(base, target, dir string) bool {
+func legacyGrayPreviewTargetView(base, target, dir string) string {
 	if !filepath.IsAbs(target) {
 		physicalBase, err := skillSetupEvalSymlinks(base)
 		if err != nil {
-			return false
+			return ""
 		}
 		target = filepath.Join(physicalBase, target)
 	}
 	view := filepath.Dir(filepath.Dir(filepath.Clean(target)))
 	name := skillSetupPathKey(filepath.Base(view))
-	return (name == "active" || strings.HasPrefix(name, "view-")) &&
+	if (name == "active" || strings.HasPrefix(name, "view-")) &&
 		sameSkillSetupPath(target, filepath.Join(view, "mono", "dws")) &&
-		samePhysicalSkillSetupPath(filepath.Dir(view), dir)
+		samePhysicalSkillSetupPath(filepath.Dir(view), dir) {
+		return filepath.Join(dir, filepath.Base(view))
+	}
+	return ""
 }
 
 func retireInstalledGraySkills(scope string, state *installedGraySkills, keep map[string]string) error {
