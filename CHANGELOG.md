@@ -6,6 +6,13 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+## [1.0.73-beta.1] - 2026-12-12
+
+### Added
+
+- **Local Runner** (#1720) — eligible users can connect local agents to 小钉 with `dws dev runner connect`. Use `dws dev runner detect` to find available DWS agents, including Codex and Claude Code.
+
+
 ## [1.0.72] - 2026-12-10
 
 本版本将已交付的 `v1.0.72-beta.1` 晋级正式版，并纳入 beta 后合入的变更。
