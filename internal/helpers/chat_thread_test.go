@@ -37,13 +37,19 @@ type chatThreadCaller struct {
 	responses      map[string]string
 	responseQueues map[string][]string
 	errors         map[string]error
+	errorQueues    map[string][]error
 	dryRun         bool
 }
 
 func (c *chatThreadCaller) CallTool(_ context.Context, product, tool string, args map[string]any) (*edition.ToolResult, error) {
 	c.calls = append(c.calls, chatThreadCall{product: product, tool: tool, args: args})
 	key := product + "/" + tool
-	if err := c.errors[key]; err != nil {
+	if queue := c.errorQueues[key]; len(queue) > 0 {
+		c.errorQueues[key] = queue[1:]
+		if queue[0] != nil {
+			return nil, queue[0]
+		}
+	} else if err := c.errors[key]; err != nil {
 		return nil, err
 	}
 	text := ""
