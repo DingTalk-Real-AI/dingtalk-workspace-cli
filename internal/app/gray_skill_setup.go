@@ -133,23 +133,32 @@ func migratePreviewGraySkills(home, scope string, state *installedGraySkills, wa
 	if state.LegacyMigrated {
 		return nil
 	}
-	entries, err := os.ReadDir(filepath.Dir(scope))
+	grayRoot := filepath.Dir(scope)
+	entries, err := os.ReadDir(grayRoot)
 	if err != nil {
 		return err
+	}
+	bases := detectExistingAgentHomes(home)
+	productLinks, productViews := legacyGrayProductPreviewLinks(bases, grayRoot)
+	// A product link can bypass active and keep an older revision discoverable.
+	for _, view := range productViews {
+		if err := replaceLegacyGrayPreviewMulti(view); err != nil {
+			return fmt.Errorf("撤下旧视图的灰度 Skill 失败 %s: %w", view, err)
+		}
 	}
 	deferred := false
 	for _, entry := range entries {
 		if !entry.IsDir() || len(entry.Name()) != 64 {
 			continue
 		}
-		dir := filepath.Join(filepath.Dir(scope), entry.Name(), "skill-view")
+		dir := filepath.Join(grayRoot, entry.Name(), "skill-view")
 		activeView := graySkillViewRevision(filepath.Join(dir, "active"))
 		if activeView == "" {
 			continue
 		}
-		links, linkedViews := legacyGrayPreviewLinks(home, dir)
+		links, linkedViews := legacyGrayPreviewLinks(bases, dir)
 		missing := slices.IndexFunc(links, func(link skillSetupBackup) bool {
-			return !hasGrayPreviewReplacementSkills(filepath.Dir(link.Path))
+			return !hasGrayPreviewReplacementSkills(filepath.Dir(link.Path), productLinks)
 		})
 		if missing >= 0 {
 			fmt.Fprintf(warnings, "  ⚠️  保留旧灰度 Skill 入口 %s。请运行 dws skill setup 全量安装 multi Skills。\n", links[missing].Path)
@@ -172,8 +181,8 @@ func migratePreviewGraySkills(home, scope string, state *installedGraySkills, wa
 	return saveInstalledGraySkills(scope, state)
 }
 
-func legacyGrayPreviewLinks(home, dir string) (links []skillSetupBackup, linkedViews []string) {
-	for _, base := range detectExistingAgentHomes(home) {
+func legacyGrayPreviewLinks(bases []string, dir string) (links []skillSetupBackup, linkedViews []string) {
+	for _, base := range bases {
 		link := filepath.Join(base, "dws")
 		info, err := skillSetupLstat(link)
 		if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
@@ -193,6 +202,43 @@ func legacyGrayPreviewLinks(home, dir string) (links []skillSetupBackup, linkedV
 		}
 	}
 	return links, linkedViews
+}
+
+func legacyGrayProductPreviewLinks(bases []string, grayRoot string) (links map[string]bool, views map[string]string) {
+	links, views = make(map[string]bool), make(map[string]string)
+	for _, base := range bases {
+		entries, _ := os.ReadDir(base)
+		for _, entry := range entries {
+			if !entry.IsDir() && entry.Type()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+				continue
+			}
+			path := filepath.Join(base, entry.Name())
+			if view := legacyGrayProductPreviewView(path, grayRoot); view != "" {
+				links[skillSetupPathKey(path)] = true
+				views[skillSetupPathKey(view)] = view
+			}
+		}
+	}
+	return links, views
+}
+
+func legacyGrayProductPreviewView(skill, grayRoot string) string {
+	marker, err := resolveSkillSetupFilePath(filepath.Join(skill, "SKILL.md"))
+	if err != nil {
+		return ""
+	}
+	multi := filepath.Dir(filepath.Dir(marker))
+	view := filepath.Dir(multi)
+	viewRoot := filepath.Dir(view)
+	account := filepath.Dir(viewRoot)
+	if skillSetupPathKey(filepath.Base(multi)) == "multi" &&
+		strings.HasPrefix(skillSetupPathKey(filepath.Base(view)), "view-") &&
+		skillSetupPathKey(filepath.Base(viewRoot)) == "skill-view" &&
+		len(filepath.Base(account)) == 64 &&
+		samePhysicalSkillSetupPath(filepath.Dir(account), grayRoot) {
+		return view
+	}
+	return ""
 }
 
 const publicLegacyGrayPreviewMarker = ".dws-public-only"
@@ -251,12 +297,13 @@ func replaceLegacyGrayPreviewMulti(view string) (err error) {
 
 // A partial install or a full install in another root leaves products that
 // this Agent can still discover only through its old dws entry.
-func hasGrayPreviewReplacementSkills(base string) bool {
+func hasGrayPreviewReplacementSkills(base string, previewProducts map[string]bool) bool {
 	entries, _ := fs.ReadDir(bundled.FS, "multi")
 	replacements := 0
 	for _, entry := range entries {
 		if entry.IsDir() {
-			if err := validateSkillSetupLink(filepath.Join(base, entry.Name())); err != nil {
+			path := filepath.Join(base, entry.Name())
+			if previewProducts[skillSetupPathKey(path)] || validateSkillSetupLink(path) != nil {
 				return false
 			}
 			replacements++

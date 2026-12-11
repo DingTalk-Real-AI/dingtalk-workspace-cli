@@ -13,6 +13,34 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestCrossPlatformCoverageWindowsSkillSetupFilePathErrors(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "SKILL.md")
+	if _, err := resolveSkillSetupFilePath(marker); !os.IsNotExist(err) {
+		t.Fatalf("expected missing file, got %v", err)
+	}
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		size uint32
+		err  error
+		want error
+	}{
+		{"query failure", 0, windows.ERROR_ACCESS_DENIED, windows.ERROR_ACCESS_DENIED},
+		{"too long", windows.MAX_LONG_PATH, nil, windows.ERROR_INSUFFICIENT_BUFFER},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testseam.Swap(t, &windowsFinalPathName, func(windows.Handle, *uint16, uint32, uint32) (uint32, error) {
+				return tc.size, tc.err
+			})
+			if _, err := resolveSkillSetupFilePath(marker); !errors.Is(err, tc.want) {
+				t.Fatalf("want %v, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageSkillSetupWindowsJunctionReadable(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "canonical", "dingtalk-chat")
 	link := filepath.Join(t.TempDir(), "agent", "dingtalk-chat")

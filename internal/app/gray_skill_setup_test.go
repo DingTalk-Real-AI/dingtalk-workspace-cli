@@ -396,33 +396,110 @@ func TestCrossPlatformCoverageGrayLegacyMigrationRetiresGrayOnIdentityChange(t *
 			cache := grayInstallLogin(t, config, "first")
 			active, legacy := makeLegacyGrayPreview(t, filepath.Join(cache, "skill-view"), filepath.Join(home, ".agents", "skills"))
 			checkLegacyGrayPreview(t, active, legacy, true)
-
-			if action == "logout" {
-				testseam.Swap(t, &authRevokeTokenForData, func(context.Context, *auth.TokenData) error { return nil })
-				authCommand := &cobra.Command{Use: "auth"}
-				authCommand.AddCommand(newAuthLogoutCommand())
-				root.AddCommand(authCommand)
-				root.SetArgs([]string{"auth", "logout"})
-			} else {
-				profileCommand := &cobra.Command{Use: "profile"}
-				profileCommand.AddCommand(newProfileSwitchCommand())
-				root.AddCommand(profileCommand)
-				root.SetArgs([]string{"profile", "switch", "gray-org:second"})
-			}
-			root.SetOut(io.Discard)
-			root.SetErr(io.Discard)
-			if err := corecmd.ExecuteForTest(root); err != nil {
-				t.Fatal(err)
-			}
-			data, err := auth.LoadTokenDataForProfile(config, "")
-			if action == "logout" && (err == nil || data != nil) {
-				t.Fatal("logout did not clear the local account")
-			}
-			if action == "switch" && (err != nil || data == nil || data.UserID != "second") {
-				t.Fatalf("profile did not switch to the second account: %v", err)
-			}
+			executeLegacyGrayIdentityChange(t, root, config, action)
 			checkLegacyGrayPreview(t, active, legacy, false)
 		})
+	}
+}
+
+func TestCrossPlatformCoverageGrayLegacyMigrationExcludesPreviewReplacementLinks(t *testing.T) {
+	for _, action := range []string{"logout", "switch"} {
+		t.Run(action, func(t *testing.T) {
+			home, config, root, _ := grayInstallFixture(t)
+			if action == "switch" {
+				grayInstallLogin(t, config, "second")
+			}
+			cache := grayInstallLogin(t, config, "first")
+			base := filepath.Join(home, ".agents", "skills")
+			viewRoot := filepath.Join(cache, "skill-view")
+			active, legacy := makeLegacyGrayPreview(t, viewRoot, base)
+			copyGrayPreviewReplacementSkills(t, base)
+			linkedView := filepath.Join(viewRoot, "view-linked-product")
+			writeLegacyGrayPreview(t, linkedView)
+			shared := filepath.Join(base, multiSharedSkill)
+			if err := os.RemoveAll(shared); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{multiSharedSkill, "dingtalk-trial"} {
+				if err := skillSetupSymlink(filepath.Join(linkedView, "multi", name), filepath.Join(base, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkInstalledTrial(t, base, true)
+			executeLegacyGrayIdentityChange(t, root, config, action)
+			checkLegacyGrayPreview(t, active, legacy, false)
+			checkInstalledTrial(t, base, false)
+			if got, err := os.ReadFile(filepath.Join(shared, "SKILL.md")); err != nil || bytes.Contains(got, []byte("old trial command route")) {
+				t.Fatalf("direct product entry still has old account content: %v", err)
+			}
+			_, scope, _ := installedGraySkillScope()
+			state, err := readInstalledGraySkills(scope)
+			if err != nil || state.LegacyMigrated {
+				t.Fatalf("preview links counted as full replacements: %+v, %v", state, err)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageGrayLegacyMigrationRetiresLinkedGrayWithFullSetup(t *testing.T) {
+	_, _, _, ordinary := grayInstallFixture(t)
+	home, scope, _ := installedGraySkillScope()
+	base := filepath.Join(home, ".agents", "skills")
+	viewRoot := filepath.Join(filepath.Dir(scope), strings.Repeat("a", 64), "skill-view")
+	_, legacy := makeLegacyGrayPreview(t, viewRoot, base)
+	copyGrayPreviewReplacementSkills(t, base)
+	linkedView := filepath.Join(viewRoot, "view-linked-product")
+	writeLegacyGrayPreview(t, linkedView)
+	if err := skillSetupSymlink(filepath.Join(linkedView, "multi", "dingtalk-trial"), filepath.Join(base, "dingtalk-trial")); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("cannot activate public tree for directly linked revision", func(t *testing.T) {
+		testseam.Swap(t, &skillSetupPublishPath, func(string, string) (upgrade.SkillPathPublication, error) {
+			return upgrade.SkillPathPublication{}, fs.ErrPermission
+		})
+		if err := syncInstalledGraySkills(ordinary, nil); !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("expected linked revision publication error, got %v", err)
+		}
+		checkLegacyGrayPreview(t, linkedView, legacy, true)
+	})
+	if err := syncInstalledGraySkills(ordinary, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkInstalledTrial(t, base, false)
+	if _, err := os.Lstat(legacy); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("full multi installation did not retire old dws: %v", err)
+	}
+	state, err := readInstalledGraySkills(scope)
+	if err != nil || !state.LegacyMigrated {
+		t.Fatalf("full setup migration did not complete: %+v, %v", state, err)
+	}
+}
+
+func executeLegacyGrayIdentityChange(t *testing.T, root *cobra.Command, config, action string) {
+	t.Helper()
+	if action == "logout" {
+		testseam.Swap(t, &authRevokeTokenForData, func(context.Context, *auth.TokenData) error { return nil })
+		authCommand := &cobra.Command{Use: "auth"}
+		authCommand.AddCommand(newAuthLogoutCommand())
+		root.AddCommand(authCommand)
+		root.SetArgs([]string{"auth", "logout"})
+	} else {
+		profileCommand := &cobra.Command{Use: "profile"}
+		profileCommand.AddCommand(newProfileSwitchCommand())
+		root.AddCommand(profileCommand)
+		root.SetArgs([]string{"profile", "switch", "gray-org:second"})
+	}
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	if err := corecmd.ExecuteForTest(root); err != nil {
+		t.Fatal(err)
+	}
+	data, err := auth.LoadTokenDataForProfile(config, "")
+	if action == "logout" && (err == nil || data != nil) {
+		t.Fatal("logout did not clear the local account")
+	}
+	if action == "switch" && (err != nil || data == nil || data.UserID != "second") {
+		t.Fatalf("profile did not switch to the second account: %v", err)
 	}
 }
 
@@ -521,6 +598,12 @@ func TestCrossPlatformCoverageGrayPreviewIgnoresUnmanagedLinks(t *testing.T) {
 	home, scope, _ := installedGraySkillScope()
 	viewRoot := filepath.Join(filepath.Dir(scope), strings.Repeat("a", 64), "skill-view")
 	_, legacy := makeLegacyGrayPreview(t, viewRoot, filepath.Join(home, ".agents", "skills"))
+	if err := os.WriteFile(filepath.Join(filepath.Dir(legacy), "README.md"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if links, _ := legacyGrayProductPreviewLinks([]string{filepath.Dir(legacy)}, filepath.Dir(scope)); len(links) != 0 {
+		t.Fatalf("ordinary file or mono entry was treated as a multi link: %v", links)
+	}
 	readlink := skillSetupReadlink
 	testseam.Swap(t, &skillSetupReadlink, func(path string) (string, error) {
 		if sameSkillSetupPath(path, legacy) {
@@ -528,7 +611,7 @@ func TestCrossPlatformCoverageGrayPreviewIgnoresUnmanagedLinks(t *testing.T) {
 		}
 		return readlink(path)
 	})
-	if links, _ := legacyGrayPreviewLinks(home, viewRoot); len(links) != 0 {
+	if links, _ := legacyGrayPreviewLinks(detectExistingAgentHomes(home), viewRoot); len(links) != 0 {
 		t.Fatalf("unreadable link was treated as managed: %v", links)
 	}
 	foreignView := filepath.Join(t.TempDir(), "view-foreign")
@@ -565,6 +648,7 @@ func writeLegacyGrayPreview(t *testing.T, view string) {
 	t.Helper()
 	for name, body := range map[string]string{
 		"mono/dws/SKILL.md":                                    "old gray preview",
+		"multi/dingtalk-trial/SKILL.md":                        "old gray product",
 		"multi/dingtalk-trial/references/guide.md":             "完整说明",
 		"multi/dingtalk-shared/SKILL.md":                       "old trial command route",
 		"multi/dingtalk-shared/references/gray/trial/guide.md": "old trial command guide",

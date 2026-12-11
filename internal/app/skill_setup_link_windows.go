@@ -18,6 +18,7 @@ var (
 	windowsCreateFile         = windows.CreateFile
 	windowsDeviceIoControl    = windows.DeviceIoControl
 	windowsOsRemove           = os.Remove
+	windowsFinalPathName      = windows.GetFinalPathNameByHandle
 )
 
 func createSkillSetupDirLink(target, link string) error {
@@ -49,6 +50,25 @@ func mountPointReparseBuffer(substitute, printName string) ([]byte, error) {
 
 func skillSetupLinkTarget(realTarget, relativeTarget string) string {
 	return realTarget
+}
+
+func resolveSkillSetupFilePath(path string) (string, error) {
+	// EvalSymlinks does not follow Windows junctions. Query the opened file
+	// so junctions in any part of the Skill path are resolved.
+	file, err := skillSetupOpen(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	var buffer [windows.MAX_LONG_PATH]uint16
+	n, err := windowsFinalPathName(windows.Handle(file.Fd()), &buffer[0], uint32(len(buffer)), 0)
+	if err != nil {
+		return "", err
+	}
+	if n >= uint32(len(buffer)) {
+		return "", windows.ERROR_INSUFFICIENT_BUFFER
+	}
+	return windows.UTF16ToString(buffer[:n]), nil
 }
 
 func isSkillSetupCurrentCanonicalAdapter(path, canonicalTarget string) bool {

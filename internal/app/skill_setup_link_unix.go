@@ -12,6 +12,10 @@ func skillSetupLinkTarget(realTarget, relativeTarget string) string {
 	return relativeTarget
 }
 
+func resolveSkillSetupFilePath(path string) (string, error) {
+	return skillSetupEvalSymlinks(path)
+}
+
 func isSkillSetupCurrentCanonicalAdapter(path, canonicalTarget string) bool {
 	if !samePhysicalSkillSetupPath(path, canonicalTarget) {
 		return false
