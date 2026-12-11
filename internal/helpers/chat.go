@@ -11740,7 +11740,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 		Long: `在指定群聊中发布群公告，正文为 Markdown 格式。
 支持标题、加粗、斜体、删除线、行内代码、链接、代码块、有序/无序/任务列表、表格、引用、分割线、图片、段落、换行。
 即时公告可传 --no-card 静默更新群公告，--must-read 设为新人必看。
-定时发布：传 --run-at 指定执行时间点，ISO-8601 格式（建议带时区偏移，不带时按北京时区处理）。`,
+定时发布：传 --run-at 指定执行时间点，支持 ISO-8601（建议带时区偏移，不带时按北京时区处理）或 "yyyy-MM-dd HH:mm:ss"（按北京时区）；\nCLI 会统一换算为北京时间 "yyyy-MM-dd HH:mm:ss" 提交。`,
 		Example: `  dws chat group notice create --conversation-id <openConversationId> --content "今晚 22 点系统维护，请提前保存工作内容"
   dws chat group notice create --conversation-id <openConversationId> --content "# 重要通知\n请大家查收" --sticky --send-ding
   dws chat group notice create --conversation-id <openConversationId> --content "明早九点例会" --run-at "2026-07-03T09:00:00+08:00"
@@ -11766,8 +11766,12 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				toolArgs["mustRead"], _ = cmd.Flags().GetBool("must-read")
 			}
 			if v, _ := cmd.Flags().GetString("run-at"); v != "" {
+				runAtText, err := formatGroupNoticeRunAt(v)
+				if err != nil {
+					return err
+				}
 				toolArgs["scheduled"] = true
-				toolArgs["runAtText"] = v
+				toolArgs["runAtText"] = runAtText
 			}
 			return callMCPToolOnServer("im", "create_group_notice", toolArgs)
 		},
@@ -11780,7 +11784,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 	chatGroupNoticeCreateCmd.Flags().Bool("send-ding", false, "是否发 DING 提醒（默认 false）")
 	chatGroupNoticeCreateCmd.Flags().Bool("no-card", false, "仅发布公告，不发送群聊公告卡片")
 	chatGroupNoticeCreateCmd.Flags().Bool("must-read", false, "设为新人必看")
-	chatGroupNoticeCreateCmd.Flags().String("run-at", "", "定时发布时间 ISO-8601（如 2026-07-03T09:00:00+08:00，传入则定时发布）")
+	chatGroupNoticeCreateCmd.Flags().String("run-at", "", "定时发布时间，ISO-8601（如 2026-07-03T09:00:00+08:00）或北京时间 \"2026-07-03 09:00:00\"，传入则定时发布")
 	DeclareLeafMetadata(chatGroupNoticeCreateCmd, LeafSpec{
 		Safety: contract.SafetySpec{
 			Effect: "write", Risk: "medium",
@@ -12468,4 +12472,30 @@ pl_PL, sv_SE, fi_FI, cs_CZ, ar_SA, tl_PH, he_IL, nl_NL, lo_LA, it_IT`,
 
 	installChatIMIDFlagAliases(root)
 	return root
+}
+
+// groupNoticeRunAtZone 是群公告定时发布 runAtText 的时区。中国标准时间无夏令时，
+// 使用 FixedZone 避免依赖系统 zoneinfo（Windows 上 time.LoadLocation 可能不可用）。
+var groupNoticeRunAtZone = time.FixedZone("Asia/Shanghai", 8*3600)
+
+// groupNoticeRunAtLayout 是 im/create_group_notice 在 scheduled=true 时要求的 runAtText 格式
+// （yyyy-MM-dd HH:mm:ss，北京时间）。
+const groupNoticeRunAtLayout = "2006-01-02 15:04:05"
+
+// formatGroupNoticeRunAt 将 --run-at 解析为北京时间并格式化为后端 runAtText 格式。
+// 接受带偏移的 ISO-8601（RFC3339）、不带偏移的 ISO-8601 以及 "yyyy-MM-dd HH:mm:ss"，
+// 后两者按北京时区解释。无法解析时返回参数校验错误。
+func formatGroupNoticeRunAt(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value != "" {
+		if t, err := time.Parse(time.RFC3339, value); err == nil {
+			return t.In(groupNoticeRunAtZone).Format(groupNoticeRunAtLayout), nil
+		}
+		for _, layout := range []string{"2006-01-02T15:04:05", groupNoticeRunAtLayout} {
+			if t, err := time.ParseInLocation(layout, value, groupNoticeRunAtZone); err == nil {
+				return t.Format(groupNoticeRunAtLayout), nil
+			}
+		}
+	}
+	return "", apperrors.NewValidation(fmt.Sprintf("--run-at 时间格式无效: %q（支持 ISO-8601 如 2026-07-03T09:00:00+08:00，或北京时间 2026-07-03 09:00:00）", raw))
 }
