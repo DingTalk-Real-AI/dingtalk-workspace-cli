@@ -81,7 +81,7 @@ def verify(folder):
                DWS_DOMAIN_MAP_ENABLED="1", DWS_DOMAIN_MAP_STRICT="1",
                DWS_PROXY="http://127.0.0.1:%d"%sink.server_port, DWS_CA_BUNDLE=str(cert))
     def run(*args, success=True):
-        proc = subprocess.run(["./dws",*args],env=env,capture_output=True,text=True,timeout=30)
+        proc = subprocess.run([str(Path("./dws").resolve()),*args],cwd=folder,env=env,capture_output=True,text=True,timeout=30)
         print((proc.stdout+proc.stderr).replace("dummy-demo-token","[redacted]"),flush=True)
         assert (proc.returncode==0)==success, proc.returncode
         return proc.stdout+proc.stderr
