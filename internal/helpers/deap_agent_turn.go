@@ -51,6 +51,8 @@ func prepareEmployeeForwarder(parent context.Context, fwd forwarder) error {
 	case *opencodeForwarder:
 		_, err := f.server.ensure(ctx)
 		return err
+	case *orcaForwarder:
+		return f.preflight(ctx)
 	case *execForwarder:
 		if len(f.argv) == 0 {
 			return fmt.Errorf("missing agent executable")
@@ -116,6 +118,10 @@ type employeeTurnFailure struct {
 
 // 文本与卡片必须使用同一执行结果分类，已提交但未知的任务不能提示重跑。
 func employeeSharedTurnFailure(err error) *employeeTurnFailure {
+	var orca *orcaTurnError
+	if errors.As(err, &orca) {
+		return employeeOrcaTurnFailure(orca)
+	}
 	var shared *codexDesktopTurnError
 	if !errors.As(err, &shared) {
 		return nil
@@ -129,6 +135,33 @@ func employeeSharedTurnFailure(err error) *employeeTurnFailure {
 		failure.Reply = "本轮消息可能已提交到 Codex，结果暂未确认。请先查看 Codex 中的任务状态，避免重复执行。"
 	} else if shared.Code == "codex_desktop_turn_failed" {
 		failure.Reply = "Codex 中的本轮任务执行失败或已中断，请在同一会话中查看任务状态。"
+	}
+	return failure
+}
+
+// Orca 消息可能已进入 Orca 时标记为待确认，提示到 Orca 查看而不是重发。
+func employeeOrcaTurnFailure(e *orcaTurnError) *employeeTurnFailure {
+	failure := &employeeTurnFailure{
+		Title: "任务未完成，已保留现有结果", Execution: "failure", Code: e.Code,
+		Reply: "暂时无法连接 Orca，本轮消息未发送。请确认 Orca 桌面端正在运行、工作目录已在 Orca 中打开后重试。",
+	}
+	switch e.Code {
+	case orcaCodeBotRefused:
+		failure.Reply = "Orca Bot 本轮消息未发送。请确认 Orca 桌面端和专用普通 shell 终端仍在运行，并检查 Bot 与终端配置。"
+	case orcaCodeChatUnavailable:
+		failure.Reply = "Orca 未能以聊天方式运行该 Agent，本轮消息未发送。请在 Orca 设置中为该 Agent 选择 Chat 模式后重试。"
+	case orcaCodeTurnFailed:
+		failure.Reply = "Orca 中的本轮任务执行失败或已取消，请在 Orca 的同一会话中查看任务状态。"
+	case orcaCodeTurnRefused:
+		failure.Reply = "Orca Agent 拒绝了本轮消息，请在 Orca 的同一会话中查看原因。"
+	case orcaCodeReplyUnreadable:
+		failure.Execution, failure.Title = "unknown", "任务结果待确认"
+		failure.Reply = "Orca 已完成本轮任务，但暂时无法读取回复，请在 Orca 中查看结果，避免重复执行。"
+	default:
+		if e.Submitted {
+			failure.Execution, failure.Title = "unknown", "任务结果待确认"
+			failure.Reply = "本轮消息可能已提交到 Orca，结果暂未确认。请先在 Orca 中查看该会话的任务状态，避免重复执行。"
+		}
 	}
 	return failure
 }

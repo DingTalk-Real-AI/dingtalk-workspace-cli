@@ -23,6 +23,7 @@ DWS 直接托管本地 Agent 时，回复模式默认是 `--reply-mode a2ui`；�
 | `codex` | 支持 | 支持，含桌面共享会话 | 支持 |
 | `qoder`、`qoderwork`、`claudecode`、`codebuddy`、`workbuddy` | 支持 | 支持 | 支持原生工具事件 |
 | `opencode` | 支持 | 原生事件流可用时支持 | 支持原生工具事件；事件流不可用时使用本轮响应中的工具结果 |
+| `orca` | 支持 | 执行期间保留占位，完成后更新最终答案 | 通过 Orca CLI 一次性取回最终回复，不转发工具事件 |
 | `gemini`（API）、`custom` | 支持 | 执行期间保留占位，完成后更新最终答案 | Gemini API 接入未执行本地工具；custom 纯 stdout 协议未提供工具事件 |
 
 流式正文使用 Agent 提供的公开文本快照，卡片按 250 毫秒间隔合并刷新（实际速度受 Agent 事件及发送耗时影响），最终答案替换预览。更新粒度由 Agent 协议决定：Qoder 按公开 assistant 消息片段更新，单段回答可能只产生一次预览；Claude Code 等按公开正文增量更新。展开区按真实工具标识更新同一执行项，显示命令执行、文件读取/修改/搜索、网页检索、MCP 或协作 Agent 等固定类型，不显示任意工具名、参数、结果或内部推理；未知工具只显示“工具调用”。工具输入块结束不代表执行完成，收到原生结果后才显示完成或失败；回合取消时收尾为取消，缺少工具结果时只确认结束，不推断成功。OpenCode 在提交前建立事件订阅，并同时按会话、本轮用户消息和对应 assistant 消息过滤；断流不会重放请求。图片及引用消息保留原生附件协议和精确权限参数，支持的渠道可同时更新正文与工具状态。执行面板在思考中、处理中默认展开，过程内容使用浅色文字；运行期间保留用户的展开/收起选择，结束时切换到默认收起的终态面板并移除生成动画；最终答案在面板外展示；超出单批容量的正文分段写入同一卡片，全部成功后才完结。会话控制命令仍使用最终文本。DSH 等外部宿主接入由宿主负责回复。
@@ -47,7 +48,11 @@ dws dingtalk-tag connect restart --agent-uuid <agentUuid> --format json
 
 连接使用数字员工 Profile 启动 Event Consumer，调用与 dev connect 共用的 Agent 协议，以员工身份按回复模式更新 A2UI 卡片，或引用回复最终文本。后台结果只有在 ready 后才返回运行成功；不支持的 Agent 或缺失的依赖必须明确报错。
 
-支持 `qoder/qoderwork/workbuddy/claudecode/codebuddy/codex/gemini/opencode/pi/custom`；custom 使用 `--agent-cmd`，问题作为最后一个参数、stdout 作为答案。模型、工作目录、会话和权限参数沿用 dev connect，模型推理是否远端执行由 Agent 自身决定。
+支持 `qoder/qoderwork/workbuddy/claudecode/codebuddy/codex/gemini/opencode/orca/pi/custom`；custom 使用 `--agent-cmd`，问题作为最后一个参数、stdout 作为答案。模型、工作目录、会话和权限参数沿用 dev connect，模型推理是否远端执行由 Agent 自身决定。
+
+Orca 使用 `--channel orca --agent-workdir <Orca 中已打开的目录>`，要求 Orca 桌面端运行且 Orca CLI 已注册（Linux 为 `orca-ide`）；用环境变量 `DWS_ORCA_AGENT` 指定 Orca Agent ID（取值见 `orca agent installed`），未设置时用 Orca 默认 Agent，该 Agent 需能以 Chat 方式运行。不接受 `--agent-cmd`。结果未确认时提示到 Orca 查看，不自动重发。
+
+若通过 Orca Bot 接入，设置 `DWS_ORCA_BOT=<orca bot list 中的名称>`，运行 `dws dingtalk-tag connect --agent-uuid <agentUuid> --channel orca`。DWS 在运行中的本机 Orca 创建并复用 `dws-orca-bot-…` 普通 shell 作为收件终端，重启后核验句柄并按标题找回已恢复的终端。可用 `--agent-workdir` 指定收件终端所在工作区，省略时使用 Orca 中首个可寻址、未归档的本机工作区。也可设置 `DWS_ORCA_TERMINAL` 使用现有专用普通 shell 的 `ORCA_TERMINAL_HANDLE`。启用会话记忆时，每个钉钉会话沿用其 Bot chat，`/new` 和 `/clear` 清除映射。
 
 Pi 使用 `--channel pi`，按员工与会话隔离记忆；需要禁用工具时显式使用 `--agent-permission-mode ask`，或在未配置权限模式及其环境变量时使用 `--agent-approval-mode ask`。不存在 `--ask` 参数，`--yolo=false` 也不会关闭默认高权限模式。Pi 尚未适配公开进度接口，数字员工按既有回退路径发送最终文本；不提供 A2UI 工具进度。Pi 直接音频、视频输入会被明确拒绝。
 
