@@ -80,7 +80,8 @@ dws chat +messages-query-send-status --open-task-id <openTaskId> --format json
 临时落盘再原子发布。覆盖必须由用户显式传 `--overwrite`，读取和下载不需要 `--yes`。
 
 任务要求从某条消息中定位并下载资源时，优先在限定会话、消息或时间范围的查询中加
-`--download-resources --output-dir <目录>`，并检查下载 ledger。`+messages-resource-download`
+`--download-resources --output-dir <目录>`，并检查下载 ledger。消息中的文件夹会按原目录结构下载到
+`<目录>/<文件夹名>/`，ledger 行带 `folderId`/`folderPath`；文件夹不完整时以 `stage=folder-list` 记为失败。`+messages-resource-download`
 只用于已经持有完整、真实且属于当前组织/profile 的独立资源引用、无需再定位消息的场景。
 若 `fileId` 返回 `RESOURCE_NOT_FOUND`，不得把同一个 ID 改称 `mediaId` 重试，也不得原样
 重复调用；应回到消息查询并使用 `--download-resources`。

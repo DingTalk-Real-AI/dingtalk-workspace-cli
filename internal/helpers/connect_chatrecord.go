@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 )
 
 // chatRecordLookup records which entries DingTalk erased to unknownMsgType in
@@ -63,7 +65,7 @@ type chatRecordEnrichment struct {
 var (
 	chatRecordMediaIDPattern      = regexp.MustCompile(`\(?mediaId=([^\s)]+)\)?`)
 	chatRecordFileIDPattern       = regexp.MustCompile(`(?i)\bfileId:\s*([^\s]+)`)
-	chatRecordFileNamePattern     = regexp.MustCompile(`(?m)^\[文件\]\s*(.*?)(?:\s+fileId:|$)`)
+	chatRecordFileNamePattern     = regexp.MustCompile(`(?m)^\[文件夹?\]\s*(.*?)(?:\s+fileId:|$)`)
 	chatRecordDownloadHintPattern = regexp.MustCompile(`\s*注意：如需下载使用dws\s+(?:chat message download-media|drive download)命令下载\s*`)
 	chatRecordMkdirAll            = os.MkdirAll
 )
@@ -309,8 +311,11 @@ func chatRecordFileName(content string) string {
 	return strings.TrimSpace(match[1])
 }
 
+// looksLikeForwardedFile also accepts shared folders ("[文件夹]") and any
+// entry carrying a fileId locator; folders are expanded after download fails.
 func looksLikeForwardedFile(content string) bool {
-	return strings.Contains(content, "[文件]")
+	return strings.Contains(content, "[文件]") || strings.Contains(content, "[文件夹]") ||
+		chatRecordFileID(content) != ""
 }
 
 func looksLikeForwardedAttachment(content string) bool {
@@ -374,6 +379,25 @@ func (c *aiCardClient) downloadRecoveredChatRecordFileWithCall(ctx context.Conte
 }
 
 func downloadConnectURLToTemp(ctx context.Context, client *http.Client, resourceURL string, headers map[string]string, fileName string) (string, error) {
+	dir := filepath.Join(os.TempDir(), "dws-connect-media")
+	if err := chatRecordMkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	ext := ""
+	if name := strings.TrimSpace(fileName); name != "" {
+		ext = filepath.Ext(filepath.Base(name))
+	}
+	return downloadConnectURLToPath(ctx, client, resourceURL, headers, func(contentType string) string {
+		if ext == "" {
+			ext = mediaExt(resourceURL, contentType)
+		}
+		return filepath.Join(dir, uuid.NewString()+ext)
+	})
+}
+
+// downloadConnectURLToPath downloads resourceURL to the path chosen by dest,
+// which receives the response Content-Type once headers arrive.
+func downloadConnectURLToPath(ctx context.Context, client *http.Client, resourceURL string, headers map[string]string, dest func(contentType string) string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resourceURL, nil)
 	if err != nil {
 		return "", err
@@ -392,20 +416,119 @@ func downloadConnectURLToTemp(ctx context.Context, client *http.Client, resource
 	if resp.ContentLength > mediaMaxDownloadBytes {
 		return "", fmt.Errorf("转发附件过大：%d 字节，最大允许 %d 字节", resp.ContentLength, mediaMaxDownloadBytes)
 	}
-	dir := filepath.Join(os.TempDir(), "dws-connect-media")
-	if err := chatRecordMkdirAll(dir, 0o755); err != nil {
+	path := dest(resp.Header.Get("Content-Type"))
+	if err := writeCompleteMediaFile(path, resp.Body); err != nil {
 		return "", err
 	}
-	ext := ""
-	if name := strings.TrimSpace(fileName); name != "" {
-		ext = filepath.Ext(filepath.Base(name))
+	return path, nil
+}
+
+// connectFolderDownload is a message folder materialized under one private
+// directory below dws-connect-media. Files keep the folder structure; each is
+// also handed to the backend as an ordinary file attachment.
+type connectFolderDownload struct {
+	Dir   string
+	Name  string
+	Files []connectMediaAttachment
+	Notes []string
+}
+
+// connectFolderDownloader is optional so existing media clients and test
+// doubles without folder support keep the original file-only behavior.
+type connectFolderDownloader interface {
+	downloadMessageFolder(context.Context, string) (connectFolderDownload, bool)
+}
+
+// maxConnectFolderFiles bounds one turn's prompt and attachment fan-out; the
+// server's own recursion budget still applies first.
+const maxConnectFolderFiles = 100
+
+func (c *aiCardClient) downloadMessageFolder(ctx context.Context, fileID string) (connectFolderDownload, bool) {
+	return c.downloadMessageFolderWithCall(ctx, fileID, chatRecordDownloadToolCall)
+}
+
+// downloadMessageFolderWithCall reports ok=false when fileID is not a folder
+// (or the folder browser is unavailable), so the caller keeps the original
+// file download failure. Per-file failures become Notes, never silent drops.
+func (c *aiCardClient) downloadMessageFolderWithCall(ctx context.Context, fileID string, call chatRecordToolCall) (connectFolderDownload, bool) {
+	raw, err := call(ctx, messageResourceFolderServerID, MessageResourceFolderToolName,
+		MessageResourceFolderArgs(fileID, true))
+	if err != nil {
+		return connectFolderDownload{}, false
 	}
-	if ext == "" {
-		ext = mediaExt(resourceURL, resp.Header.Get("Content-Type"))
+	var data map[string]any
+	if json.Unmarshal([]byte(raw), &data) != nil {
+		return connectFolderDownload{}, false
 	}
-	dest := filepath.Join(dir, uuid.NewString()+ext)
-	if err := writeCompleteMediaFile(dest, resp.Body); err != nil {
-		return "", err
+	folder, ok := ExpandMessageResourceFolder(data)
+	if !ok {
+		return connectFolderDownload{}, false
 	}
-	return dest, nil
+	result := connectFolderDownload{
+		Name:  folder.RootName,
+		Dir:   filepath.Join(os.TempDir(), "dws-connect-media", uuid.NewString(), connectPathSegment(folder.RootName, folder.RootID)),
+		Notes: append([]string(nil), folder.Incomplete...),
+	}
+	if result.Name == "" {
+		result.Name = folder.RootID
+	}
+	files := folder.Files
+	if len(files) > maxConnectFolderFiles {
+		result.Notes = append(result.Notes, fmt.Sprintf("文件夹共 %d 个文件，只下载了前 %d 个", len(files), maxConnectFolderFiles))
+		files = files[:maxConnectFolderFiles]
+	}
+	used := map[string]bool{}
+	for _, file := range files {
+		segments := make([]string, 0, len(file.Dir)+1)
+		for _, segment := range file.Dir {
+			segments = append(segments, connectPathSegment(segment, "folder"))
+		}
+		name := connectPathSegment(file.Name, file.FileID)
+		relative := filepath.Join(append(segments, name)...)
+		for sequence := 2; used[strings.ToLower(relative)]; sequence++ {
+			ext := filepath.Ext(name)
+			relative = filepath.Join(append(segments, fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), sequence, ext))...)
+		}
+		used[strings.ToLower(relative)] = true
+		display := filepath.ToSlash(relative)
+		dest := filepath.Join(result.Dir, relative)
+		if err := chatRecordMkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			result.Notes = append(result.Notes, fmt.Sprintf("%s 下载失败: %v", display, err))
+			continue
+		}
+		raw, err := call(ctx, "drive", "download_file", map[string]any{"fileId": file.FileID})
+		var resourceURL string
+		var headers map[string]string
+		if err == nil {
+			resourceURL, headers, err = parseDownloadInfo(raw)
+		}
+		if err == nil {
+			_, err = downloadConnectURLToPath(ctx, c.httpClient, resourceURL, headers, func(string) string { return dest })
+		}
+		if err != nil {
+			result.Notes = append(result.Notes, fmt.Sprintf("%s 下载失败: %v", display, err))
+			// No attachment references this path, so cleanup would never
+			// reach directories created only for it.
+			removeEmptyConnectDirs(filepath.Dir(dest), filepath.Join(os.TempDir(), "dws-connect-media"))
+			continue
+		}
+		result.Files = append(result.Files, connectMediaAttachment{
+			LocalPath: dest, FileName: display, MediaType: mediaTypeFromFileName(name),
+		})
+	}
+	return result, true
+}
+
+// connectPathSegment reduces an untrusted server name to one portable path
+// segment, falling back to the stable ID when the name is unusable.
+func connectPathSegment(name, fallback string) string {
+	for _, candidate := range []string{name, fallback} {
+		if candidate = strings.TrimSpace(candidate); candidate == "" {
+			continue
+		}
+		if safe := localio.SafeFilename(candidate, ""); safe != "download" || candidate == "download" {
+			return safe
+		}
+	}
+	return "file"
 }

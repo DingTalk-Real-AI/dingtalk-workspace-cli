@@ -767,10 +767,34 @@ func cleanupConnectMediaAttachments(attachments []connectMediaAttachment) {
 	root := filepath.Join(os.TempDir(), "dws-connect-media")
 	for _, attachment := range attachments {
 		path := filepath.Clean(strings.TrimSpace(attachment.LocalPath))
-		if path == "." || filepath.Dir(path) != root {
+		if path == "." {
 			continue
 		}
-		_ = os.Remove(path)
+		if filepath.Dir(path) == root {
+			_ = os.Remove(path)
+			continue
+		}
+		// Folder downloads keep their structure below root/<id>/. Remove the
+		// file, then every directory it leaves empty, never climbing past root.
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			continue
+		}
+		if os.Remove(path) != nil {
+			continue
+		}
+		removeEmptyConnectDirs(filepath.Dir(path), root)
+	}
+}
+
+// removeEmptyConnectDirs removes dir and its ancestors while they are empty,
+// stopping before stop. os.Remove refuses non-empty directories, so sibling
+// files that are still in use are never touched.
+func removeEmptyConnectDirs(dir, stop string) {
+	for ; dir != stop && strings.HasPrefix(dir, stop+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil {
+			return
+		}
 	}
 }
 
