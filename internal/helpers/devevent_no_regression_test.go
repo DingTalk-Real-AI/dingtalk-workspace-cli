@@ -44,8 +44,7 @@ func devEventSubCommand(t *testing.T, root *cobra.Command, path ...string) *cobr
 }
 
 // TestDevTreeChildrenUnchangedByEventGroup 验证新增 dev event 组没有挤掉或改名
-// 任何既有 dev 子命令：dev 的直接子命令集合仍是 app/connect/doc/liteapp/mcp
-// （liteapp 随 main 的轻应用工作合入），加上本次新增的 event。
+// 任何既有 dev 子命令，并校验完整的直接子命令集合。
 func TestDevTreeChildrenUnchangedByEventGroup(t *testing.T) {
 	root := newDevAppTestRoot(&fakeDevEventRunner{})
 	dev := devEventSubCommand(t, root, "dev")
@@ -54,13 +53,14 @@ func TestDevTreeChildrenUnchangedByEventGroup(t *testing.T) {
 	for _, child := range dev.Commands() {
 		got = append(got, child.Name())
 	}
-	for _, name := range []string{"app", "connect", "doc", "liteapp", "mcp", "event"} {
+	wantChildren := []string{"app", "connect", "doc", "event", "liteapp", "mcp", "runner"}
+	for _, name := range wantChildren {
 		if !containsString(got, name) {
 			t.Fatalf("dev children = %v, want %q present", got, name)
 		}
 	}
-	if len(got) != 6 {
-		t.Fatalf("dev children = %v, want exactly app/connect/doc/liteapp/mcp/event", got)
+	if len(got) != len(wantChildren) {
+		t.Fatalf("dev children = %v, want %v", got, wantChildren)
 	}
 
 	group := devEventSubCommand(t, root, "dev", "event")

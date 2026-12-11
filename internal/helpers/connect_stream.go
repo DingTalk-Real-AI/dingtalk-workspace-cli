@@ -375,6 +375,9 @@ func (f *execForwarder) forward(ctx context.Context, convID, text string) (strin
 		cmd := exec.CommandContext(ctx, f.argv[0], args...)
 		f.configureCommand(cmd)
 		out, err := cmd.Output()
+		if _, runner := runnerTurnFrom(ctx); runner && err != nil {
+			return runnerExecFailure(ctx, out, err)
+		}
 		s := strings.TrimSpace(string(out))
 		// Guard against a backend error being mistaken for the answer: some agent
 		// CLIs (claude) print "API Error: 4xx ..." to stdout and still exit 0, so a
@@ -388,7 +391,8 @@ func (f *execForwarder) forward(ctx context.Context, convID, text string) (strin
 			if f.hasSession(convID) {
 				f.sessions.reset(convID)
 			}
-			return agentBackendErrorReply(s), "", nil
+			reply, backendErr := backendReply(ctx, s)
+			return reply, "", backendErr
 		}
 		if err != nil {
 			msg := execErrorMessage(err)
@@ -401,7 +405,9 @@ func (f *execForwarder) forward(ctx context.Context, convID, text string) (strin
 	if err == nil {
 		return reply, nil
 	}
-
+	if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
+		return "", failure
+	}
 	if f.hasSession(convID) && agentSessionMissingError(msg) {
 		f.sessions.reset(convID)
 		reply, msg, err = run()
@@ -416,6 +422,9 @@ func (f *execForwarder) forward(ctx context.Context, convID, text string) (strin
 		// drop the mapping so the next message starts a fresh session instead
 		// of failing forever.
 		f.sessions.reset(convID)
+	}
+	if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
+		return "", failure
 	}
 	return "", fmt.Errorf("本地 %s agent 调用失败：%s", f.name, truncateRunes(msg, 300))
 }

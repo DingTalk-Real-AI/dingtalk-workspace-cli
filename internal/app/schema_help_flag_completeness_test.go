@@ -37,7 +37,7 @@ func TestFinalSchemaParametersMatchExecutableHelpFlags(t *testing.T) {
 // schema --all command is intentional: a stale generated Catalog must fail
 // even when a fresh source-built snapshot would agree with Cobra Help.
 func TestDeliverySchemaParametersMatchExecutableHelpFlags(t *testing.T) {
-	root := newECTrialTestRoot()
+	root := newAllGrayEnrolledTestRoot()
 	bound := boundSchemaCommandsForHelpFlagTest(t, root)
 	tools := deliverySchemaAllToolsForHelpFlagTest(t, root)
 	assertSchemaParametersMatchExecutableHelpFlags(t, bound, tools, "delivery schema --all")

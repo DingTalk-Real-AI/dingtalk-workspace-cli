@@ -18,6 +18,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -149,6 +150,27 @@ func copyFlags(src, dst *cobra.Command, flagNames ...string) {
 			dst.Flags().AddFlag(f)
 		}
 	}
+}
+
+// InternalPersonalEventCallbacks receives live lifecycle and flattened event
+// JSON lines from an in-process internal personal-event subscription.
+type InternalPersonalEventCallbacks struct {
+	BindingID   string
+	OnReady     func()
+	OnTransport func(transport.StatusSource)
+	OnEvent     func(json.RawMessage)
+}
+
+// InternalPersonalEventConsumer subscribes to a registered non-public personal
+// event key and streams flattened JSON events until ctx is canceled.
+type InternalPersonalEventConsumer func(ctx context.Context, eventKey string, cb InternalPersonalEventCallbacks) error
+
+var internalPersonalEventConsumer InternalPersonalEventConsumer
+
+// SetInternalPersonalEventConsumer wires the host application's in-process
+// consumer for registered non-public personal events.
+func SetInternalPersonalEventConsumer(consumer InternalPersonalEventConsumer) {
+	internalPersonalEventConsumer = consumer
 }
 
 // GetCaller returns the shared ToolCaller for use by sibling packages.

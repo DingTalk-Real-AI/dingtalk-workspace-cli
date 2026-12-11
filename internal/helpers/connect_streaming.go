@@ -146,7 +146,8 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 			if f.hasSession(convID) {
 				f.sessions.reset(convID)
 			}
-			return agentBackendErrorReply(finalText), "", nil
+			reply, backendErr := backendReply(ctx, finalText)
+			return reply, "", backendErr
 		}
 		if finalText != "" {
 			return brandReply(f.name, finalText), "", nil
@@ -157,6 +158,9 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 	reply, msg, err := run()
 	if err == nil {
 		return reply, nil
+	}
+	if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
+		return "", failure
 	}
 	if !producedOutput && ctx.Err() == nil && f.hasSession(convID) && agentSessionMissingError(msg) {
 		f.sessions.reset(convID)
