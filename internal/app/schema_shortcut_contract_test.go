@@ -30,6 +30,24 @@ const (
 	publiclyDeliveredShortcutCount = 501
 )
 
+func TestCrossPlatformCoverageMessagesSendA2UIQuoteReplyContract(t *testing.T) {
+	const path = "chat +messages-send"
+	for _, args := range [][]string{{"--cli-path", path}, {"--cli-path", path, "--compact"}} {
+		params := schemaContractMap(executeShortcutSchemaQuery(t, args...)["parameters"])
+		param, ok := params["reference-open-message-id"]
+		if !ok {
+			t.Fatalf("%v: --reference-open-message-id missing from Schema", args)
+		}
+		if param["required"] == true {
+			t.Fatalf("%v: quote reply must stay optional: %#v", args, param)
+		}
+	}
+	full := schemaContractMap(executeShortcutSchemaQuery(t, "--cli-path", path)["parameters"])
+	if got := full["reference-open-message-id"]["property"]; got != "replyTo.referenceOpenMessageId" {
+		t.Fatalf("quote reply property = %#v", got)
+	}
+}
+
 func TestCrossPlatformCoverageMessageResourceFolderOnlyContract(t *testing.T) {
 	const path = "chat +messages-resource-folder"
 	full := executeShortcutSchemaQuery(t, "--cli-path", path)
