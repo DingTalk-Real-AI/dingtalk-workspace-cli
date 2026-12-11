@@ -105,6 +105,9 @@ func TestAgentExamplesDryRun(t *testing.T) {
 			if strings.HasPrefix(execution.CanonicalPath, "ec.") {
 				seedECGrayDiscoveryFixture(t, t.TempDir())
 			}
+			if strings.HasPrefix(execution.CanonicalPath, "dev.runner_") {
+				seedRunnerGrayDiscoveryFixture(t, t.TempDir())
+			}
 			argv, err := cli.ParseAgentExampleArgv(execution.Example)
 			if err != nil {
 				t.Fatalf("parse example %q: %v", execution.Example, err)

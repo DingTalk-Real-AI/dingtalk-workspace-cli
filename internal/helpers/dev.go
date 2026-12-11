@@ -107,6 +107,7 @@ func (devHandler) Command(runner executor.Runner) *cobra.Command {
 		newDevAppCommand(runner),
 		newLiteappGroup(runner),
 		newDevAppRobotConnectCommand(runner),
+		newDevRunnerCommand(),
 		doc,
 		newDevMCPCommand(runner),
 		newDevEventCommand(runner),

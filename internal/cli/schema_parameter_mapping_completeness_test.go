@@ -92,6 +92,7 @@ func TestDeliveryCatalogLocalInterfacesAreExactAndReviewed(t *testing.T) {
 		"dev.connect_stop":             "命令仅操作本地进程或策略文件，不调用 MCP 接口",
 		"dev.lint_event_definition":    "本地校验：文件预检与结构规则为服务端校验器的 Go 直译，样例校验用内嵌 Draft 2020-12 校验器；不绑定 MCP RPC",
 		"pat.browser_policy":           "命令仅操作本地进程或策略文件，不调用 MCP 接口",
+		"dev.runner_detect":            "扫描本机已安装的本地 Agent CLI 环境，不访问网络",
 	}
 	loaded := mustDeliverySchemaCatalogMaps(t)
 	if !deliverySchemaCatalogAvailable() {

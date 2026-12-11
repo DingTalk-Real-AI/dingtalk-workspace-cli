@@ -1,0 +1,287 @@
+// Copyright 2026 Alibaba Group
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package helpers
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
+	"github.com/spf13/cobra"
+)
+
+func execRunnerCommandForTest(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	root := &cobra.Command{Use: "dws"}
+	root.PersistentFlags().Bool("dry-run", false, "dry run")
+	root.PersistentFlags().Bool("mock", false, "mock")
+	root.PersistentFlags().Bool("yes", false, "confirm")
+	root.PersistentFlags().String("token", "", "token")
+	root.PersistentFlags().StringP("format", "f", "json", "format")
+	root.AddCommand((devHandler{}).Command(nil))
+	var out, errBuf bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errBuf)
+	root.SetArgs(append([]string{"dev", "runner"}, args...))
+	err := corecmd.ExecuteForTest(root)
+	return out.String(), err
+}
+
+func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
+	cfgDir := t.TempDir()
+	testseam.Swap(t, &runnerCurrentOwner, func() (string, error) { return "corp:user", nil })
+	testseam.Swap(t, &runnerConfigDir, func() string { return cfgDir })
+	testseam.Swap(t, &deapConnectConfigDir, func() string { return cfgDir })
+	t.Setenv("DWS_AGENT_CHANNEL", "")
+	t.Setenv("DWS_AGENT_CMD", "")
+	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
+	t.Setenv("DWS_AGENT_APPROVAL_MODE", "")
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("DINGTALK_AGENT", "")
+
+	out, err := execRunnerCommandForTest(t, "detect", "--format", "json")
+	if err != nil || !strings.Contains(out, `"detectedChannel": "claudecode"`) || !strings.Contains(out, `"codex"`) {
+		t.Fatalf("unexpected detect output: (%s, %v)", out, err)
+	}
+
+	// Unsupported host signal degrades detectedChannel to empty.
+	t.Setenv("DINGTALK_AGENT", "DING_DWS_CLAW")
+	out, err = execRunnerCommandForTest(t, "detect", "--format", "json")
+	if err != nil || !strings.Contains(out, `"detectedBy": "undetected"`) {
+		t.Fatalf("unsupported host detect = (%s, %v)", out, err)
+	}
+	t.Setenv("DINGTALK_AGENT", "")
+	t.Setenv("CLAUDECODE", "")
+
+	// Dry-run previews: default ask, derived bindingId when --device-id is set, and auto->custom via --agent-cmd.
+	preview, err := execRunnerCommandForTest(t, "connect", "--type", "dq", "--channel", "codex", "--device-id", "dev-1", "--dry-run")
+	if err != nil || !strings.Contains(preview, `"permissionMode": "ask"`) || !strings.Contains(preview, `"bindingId": "lr-`) {
+		t.Fatalf("unexpected dry-run preview: (%s, %v)", preview, err)
+	}
+	preview, err = execRunnerCommandForTest(t, "connect", "--channel", "auto", "--agent-cmd", "echo hi", "--dry-run")
+	if err != nil || !strings.Contains(preview, `"channel": "custom"`) {
+		t.Fatalf("auto+agent-cmd preview = (%s, %v)", preview, err)
+	}
+
+	// Permission / approval / yolo flag matrix.
+	for _, tc := range []struct {
+		flags  []string
+		bypass bool
+	}{
+		{[]string{"--yolo"}, true},
+		{[]string{"--yolo=false"}, false},
+		{[]string{"--agent-permission-mode", "bypass"}, true},
+		{[]string{"--agent-approval-mode", "yolo"}, true},
+	} {
+		args := append([]string{"connect", "--channel", "codex", "--dry-run"}, tc.flags...)
+		p, err := execRunnerCommandForTest(t, args...)
+		want := `"permissionMode": "ask"`
+		if tc.bypass {
+			want = `"permissionMode": "bypass"`
+		}
+		if err != nil || !strings.Contains(p, want) {
+			t.Fatalf("%v: got (%s, %v), want %s", tc.flags, p, err, want)
+		}
+	}
+
+	// Validation error paths.
+	notDir := filepath.Join(t.TempDir(), "file.txt")
+	_ = os.WriteFile(notDir, []byte("x"), 0o600)
+	for _, badArgs := range [][]string{
+		{"connect", "--channel", "unknown-agent", "--dry-run"},
+		{"connect", "--channel", "codex", "--max-concurrency", "0", "--dry-run"},
+		{"connect", "--channel", "codex", "--device-id", "bad\nid", "--dry-run"},
+		{"connect", "--channel", "codex", "--binding-id", "bad\nid", "--dry-run"},
+		{"connect", "--channel", "custom", "--dry-run"},
+		{"connect", "--channel", "codex", "--agent-cmd", "echo", "--dry-run"},
+		{"connect", "--channel", "codex", "--agent-timeout", "-1", "--dry-run"},
+		{"connect", "--channel", "codex", "--agent-workdir", notDir, "--dry-run"},
+		{"connect", "--channel", "codex", "--token", "ephemeral", "--yes"},
+		{"list", "--token", "ephemeral"},
+	} {
+		if _, err := execRunnerCommandForTest(t, badArgs...); err == nil {
+			t.Fatalf("expected validation error for %v", badArgs)
+		}
+	}
+
+	// Auto-detect fallback when PATH has no known CLI, and hostname fallback.
+	t.Setenv("PATH", t.TempDir())
+	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "auto", "--dry-run"); err == nil {
+		t.Fatal("expected undetected channel error with empty PATH")
+	}
+	testseam.Swap(t, &runnerHostname, func() (string, error) { return "", errors.New("no host") })
+	if got := defaultRunnerDisplayName("codex"); got != "local-codex" {
+		t.Fatalf("defaultRunnerDisplayName fallback = %q", got)
+	}
+	// Auto-detect finds first installed candidate on PATH.
+	binDir := t.TempDir()
+	fakeCodex := filepath.Join(binDir, "codex")
+	_ = os.WriteFile(fakeCodex, []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", binDir)
+	if p, err := execRunnerCommandForTest(t, "connect", "--channel", "auto", "--dry-run"); err != nil || !strings.Contains(p, `"channel": "codex"`) {
+		t.Fatalf("auto fallback with PATH codex = (%s, %v)", p, err)
+	}
+
+	// Invalid DWS_AGENT_PERMISSION_MODE triggers connectAgentOptionsFromCommand error.
+	t.Setenv("DWS_AGENT_PERMISSION_MODE", "invalid-mode")
+	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "codex", "--dry-run"); err == nil {
+		t.Fatal("expected invalid env permission mode error")
+	}
+	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
+
+	// Mock write rejected; missing owner rejected; direct runRunnerConnect error branches.
+	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "codex", "--mock", "--yes"); err == nil {
+		t.Fatal("--mock write should be rejected")
+	} else {
+		var cliErr *apperrors.Error
+		if !errors.As(err, &cliErr) || cliErr.Reason != "mock_not_supported" {
+			t.Fatalf("expected mock_not_supported, got %v", err)
+		}
+	}
+	if _, err := execRunnerCommandForTest(t, "unbind", "--binding-id", "b1", "--mock", "--yes"); err == nil {
+		t.Fatal("unbind --mock should fail")
+	}
+	testseam.Swap(t, &runnerCurrentOwner, func() (string, error) { return "", errors.New("no owner") })
+	if _, err := execRunnerCommandForTest(t, "list"); err == nil {
+		t.Fatal("expected owner resolution error")
+	}
+	// Direct call to runRunnerConnect exercises non-validated branches.
+	cmd := newRunnerConnectCommand()
+	cmd.Flags().Bool("dry-run", false, "")
+	cmd.Flags().Bool("mock", false, "")
+	_ = cmd.Flags().Set("channel", "codex")
+	_ = cmd.Flags().Set("max-concurrency", "0")
+	_ = cmd.Flags().Set("agent-timeout", "-1")
+	if err := runRunnerConnect(cmd, nil); err == nil {
+		t.Fatal("expected parseRunnerAgentOptions error")
+	}
+	t.Setenv("PATH", t.TempDir())
+	_ = cmd.Flags().Set("channel", "auto")
+	if err := runRunnerConnect(cmd, nil); err == nil {
+		t.Fatal("expected resolveRunnerChannel error")
+	}
+	// Non-yes validate prints notice to stderr.
+	cmd2 := newRunnerConnectCommand()
+	cmd2.Flags().Bool("dry-run", false, "")
+	cmd2.Flags().Bool("yes", false, "")
+	var errOut bytes.Buffer
+	cmd2.SetErr(&errOut)
+	_ = cmd2.Flags().Set("channel", "codex")
+	if err := validateRunnerConnect(cmd2, nil); err != nil || !strings.Contains(errOut.String(), "Runner 渠道 codex") {
+		t.Fatalf("validateRunnerConnect notice = (%q, %v)", errOut.String(), err)
+	}
+}
+
+func TestCrossPlatformCoverageRunnerConnectListUnbind(t *testing.T) {
+	t.Setenv("DWS_AGENT_CMD", "")
+	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
+	t.Setenv("DWS_AGENT_APPROVAL_MODE", "")
+	cfgDir := t.TempDir()
+	testseam.Swap(t, &runnerCurrentOwner, func() (string, error) { return "corp:user", nil })
+	testseam.Swap(t, &runnerConfigDir, func() string { return cfgDir })
+	testseam.Swap(t, &deapConnectConfigDir, func() string { return cfgDir })
+
+	var ranBinding runnerBinding
+	var workerErr error
+	testseam.Swap(t, &runnerWorkerFunc, func(_ context.Context, b runnerBinding) error {
+		ranBinding = b
+		return workerErr
+	})
+	bridge := &fakeRunnerBridge{}
+	testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return bridge })
+
+	workDir := t.TempDir()
+	out, err := execRunnerCommandForTest(t, "connect", "--type", "dq", "--channel", "codex", "--name", "MyMac", "--device-id", "dev-1", "--agent-workdir", workDir, "--yes")
+	if err != nil || !strings.Contains(out, `"status": "stopped"`) || ranBinding.Name != "MyMac" {
+		t.Fatalf("connect = (%s, %v) binding=%+v", out, err, ranBinding)
+	}
+	// Max concurrency <= 0 clamp in direct runRunnerConnect + employeeDeviceID error + worker error.
+	cmd := newRunnerConnectCommand()
+	cmd.Flags().Bool("dry-run", false, "")
+	cmd.Flags().Bool("mock", false, "")
+	cmd.SetContext(context.Background())
+	_ = cmd.Flags().Set("channel", "codex")
+	_ = cmd.Flags().Set("max-concurrency", "0")
+	workerErr = errors.New("worker boom")
+	if err := runRunnerConnect(cmd, nil); err == nil {
+		t.Fatal("expected worker error")
+	}
+	workerErr = nil
+	fileAsDir := filepath.Join(t.TempDir(), "blocker")
+	_ = os.WriteFile(fileAsDir, []byte("x"), 0o600)
+	testseam.Swap(t, &deapConnectConfigDir, func() string { return fileAsDir })
+	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "codex", "--yes"); err == nil {
+		t.Fatal("expected employeeDeviceID error")
+	}
+	testseam.Swap(t, &deapConnectConfigDir, func() string { return cfgDir })
+
+	// List success & error.
+	bridge.listResp = runnerListData{Runners: []runnerRemoteInfo{
+		{BindingID: ranBinding.BindingID, Name: "MyMac", Channel: "codex", Online: true},
+	}}
+	listOut, err := execRunnerCommandForTest(t, "list", "--include-offline")
+	if err != nil || !strings.Contains(listOut, ranBinding.BindingID) {
+		t.Fatalf("list = (%s, %v)", listOut, err)
+	}
+	bridge.listErr = errors.New("list failed")
+	if _, err := execRunnerCommandForTest(t, "list"); err == nil {
+		t.Fatal("expected list error")
+	}
+
+	// Unbind validation, dry-run, name lookup errors, live unbind, and unregister errors.
+	if _, err := execRunnerCommandForTest(t, "unbind", "--yes"); err == nil {
+		t.Fatal("unbind without name or binding-id should fail")
+	}
+	if _, err := execRunnerCommandForTest(t, "unbind", "--name", "MyMac", "--yes"); err == nil {
+		t.Fatal("expected list error during unbind by name")
+	}
+	bridge.listErr = nil
+	bridge.listResp = runnerListData{}
+	if _, err := execRunnerCommandForTest(t, "unbind", "--name", "Missing", "--yes"); err == nil {
+		t.Fatal("expected runner_not_found error")
+	}
+	bridge.listResp = runnerListData{Runners: []runnerRemoteInfo{
+		{BindingID: "b1", Name: "Dup"}, {BindingID: "b2", Name: "Dup"},
+	}}
+	if _, err := execRunnerCommandForTest(t, "unbind", "--name", "Dup", "--yes"); err == nil {
+		t.Fatal("expected duplicate name error")
+	}
+	bridge.listResp = runnerListData{Runners: []runnerRemoteInfo{
+		{BindingID: ranBinding.BindingID, Name: "MyMac", Channel: "codex"},
+	}}
+	planOut, err := execRunnerCommandForTest(t, "unbind", "--name", "MyMac", "--reason", "", "--dry-run")
+	if err != nil || !strings.Contains(planOut, `"action": "unbind"`) || len(bridge.unregisters) != 0 {
+		t.Fatalf("unbind dry-run = (%s, %v)", planOut, err)
+	}
+	unbindOut, err := execRunnerCommandForTest(t, "unbind", "--name", "MyMac", "--reason", "", "--yes")
+	if err != nil || !strings.Contains(unbindOut, `"unbound": true`) || len(bridge.unregisters) != 1 {
+		t.Fatalf("unbind = (%s, %v)", unbindOut, err)
+	}
+	bridge.unregisterErr = errors.New("server 500")
+	if _, err := execRunnerCommandForTest(t, "unbind", "--binding-id", "lr-1", "--yes"); err == nil {
+		t.Fatal("expected unregister error")
+	}
+	bridge.unregisterErr = &runnerRPCError{Tool: runnerToolUnregister, Code: runnerErrRunnerNotFound}
+	remoteOut, err := execRunnerCommandForTest(t, "unbind", "--binding-id", "lr-stale-remote", "--yes")
+	if err != nil || !strings.Contains(remoteOut, `"state": "unregistered"`) {
+		t.Fatalf("idempotent not-found unbind = (%s, %v)", remoteOut, err)
+	}
+}

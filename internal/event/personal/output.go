@@ -1197,6 +1197,8 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 		return projectFriendAddedEvent(ev, base, data.Payload)
 	case eventType == EventContactEmpModify:
 		return projectContactEmpChangeEvent(ev, base, data.Payload)
+	case eventType == EventXiaodingTaskAvailable:
+		return projectXiaodingTaskAvailableEvent(ev, base, data.Payload)
 	default:
 		if _, ok := Lookup(eventType); !ok {
 			// Registry-unknown keys are application events (or future official
@@ -1968,6 +1970,8 @@ func outputTypeForEvent(eventKey string) reflect.Type {
 		return reflect.TypeOf(FriendAddedOutput{})
 	case eventKey == EventContactEmpModify:
 		return reflect.TypeOf(ContactEmpChangeOutput{})
+	case eventKey == EventXiaodingTaskAvailable:
+		return reflect.TypeOf(XiaodingTaskAvailableOutput{})
 	default:
 		return reflect.TypeOf(baseEventOutput{})
 	}

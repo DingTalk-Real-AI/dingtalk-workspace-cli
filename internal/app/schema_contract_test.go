@@ -46,7 +46,7 @@ func fullSchemaSnapshotForTest(t testing.TB) cli.SchemaCatalogSnapshot {
 }
 
 func TestDeliverySchemaContractMapsToExecutableTree(t *testing.T) {
-	root := newECTrialTestRoot()
+	root := newAllGrayEnrolledTestRoot()
 	effective, err := cli.BuildEffectiveCommandRegistry(root)
 	if err != nil {
 		t.Fatal(err)
