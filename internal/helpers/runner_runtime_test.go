@@ -171,7 +171,9 @@ func TestCrossPlatformCoverageRunnerWorkerLifecycleAndProgress(t *testing.T) {
 		t.Fatalf("custom forwarder = (%v, %v)", fwd, err)
 	}
 	binDir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o755)
+	if err := os.WriteFile(testExecutablePath(binDir, "codex"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", binDir)
 	if fwd, err := runnerNewForwarder(context.Background(), runnerBinding{Channel: "codex", Options: connectAgentOptions{CodexInitialPermissionMode: "ask"}}); err != nil || fwd == nil {
 		t.Fatalf("codex forwarder = (%v, %v)", fwd, err)
@@ -303,6 +305,55 @@ func TestCrossPlatformCoverageRunnerWorkerLifecycleAndProgress(t *testing.T) {
 	}
 	if !fwd.closed {
 		t.Fatal("expected forwarder close")
+	}
+}
+
+func TestCrossPlatformCoverageRunnerBindingNotFound(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	for _, tool := range []string{runnerToolHeartbeat, runnerToolClaim, runnerToolComplete} {
+		t.Run(tool, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				missing := &runnerRPCError{Tool: tool, Code: runnerErrRunnerNotFound}
+				bridge := &fakeRunnerBridge{}
+				fwd := &fakeRunnerProgressForwarder{}
+				binding := runnerBinding{BindingID: "gone"}
+				pending := runnerCompleteRequest{BindingID: binding.BindingID, TaskID: "t", AssignmentID: "a", Status: "completed"}
+				path := (&runnerWorker{binding: binding}).completionPath(pending)
+				switch tool {
+				case runnerToolHeartbeat:
+					bridge.hbErr = missing
+				case runnerToolClaim:
+					bridge.registerResp.HasPendingTasks = true
+					bridge.claimErr = missing
+				case runnerToolComplete:
+					bridge.completeErr = missing
+					if err := writeEmployeeJSON(path, pending); err != nil {
+						t.Fatal(err)
+					}
+				}
+				testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return bridge })
+				testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) { return fwd, nil })
+				testseam.Swap(t, &internalPersonalEventConsumer, func(ctx context.Context, _ string, cb InternalPersonalEventCallbacks) error {
+					cb.OnReady()
+					cb.OnTransport(transport.StatusSource{Observed: true, State: "connected"})
+					<-ctx.Done()
+					return nil
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), 2*runnerDefaultHeartbeatEvery)
+				defer cancel()
+				if err := runRunnerWorker(ctx, binding); !errors.Is(err, missing) {
+					t.Fatalf("worker returned %v, want %v", err, missing)
+				}
+				if !fwd.closed || len(bridge.unregisters) != 1 || bridge.unregisters[0].BindingID != binding.BindingID {
+					t.Fatalf("cleanup: closed=%v unregisters=%v", fwd.closed, bridge.unregisters)
+				}
+				if tool == runnerToolComplete {
+					if _, err := os.Stat(path + ".rejected"); err != nil || len(bridge.completions) != 1 {
+						t.Fatalf("rejected completion: stat=%v calls=%d", err, len(bridge.completions))
+					}
+				}
+			})
+		})
 	}
 }
 

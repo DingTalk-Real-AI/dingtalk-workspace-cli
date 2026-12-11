@@ -103,7 +103,7 @@ func runnerErrorCode(err error) string {
 
 func isRunnerTerminalRPCError(err error) bool {
 	switch runnerErrorCode(err) {
-	case runnerErrUnauthorized, runnerErrOrgForbidden, runnerErrRunnerRevoked, runnerErrServiceDisabled:
+	case runnerErrUnauthorized, runnerErrOrgForbidden, runnerErrRunnerRevoked, runnerErrRunnerNotFound, runnerErrServiceDisabled:
 		return true
 	default:
 		return false

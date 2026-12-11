@@ -862,6 +862,13 @@ func (w *runnerWorker) deliverCompletion(ctx context.Context, path string, req r
 		if ctx.Err() != nil {
 			return
 		}
+		code := runnerErrorCode(err)
+		rejected := code == runnerErrInvalidArgument || code == runnerErrTaskConflict || code == runnerErrRunnerNotFound
+		if rejected {
+			if err := os.Rename(path, path+".rejected"); err != nil && !os.IsNotExist(err) {
+				fmt.Fprintln(os.Stderr, "[runner] unable to archive rejected completion")
+			}
+		}
 		if isRunnerTerminalRPCError(err) {
 			select {
 			case w.fatal <- err:
@@ -869,11 +876,7 @@ func (w *runnerWorker) deliverCompletion(ctx context.Context, path string, req r
 			}
 			return
 		}
-		code := runnerErrorCode(err)
-		if code == runnerErrInvalidArgument || code == runnerErrTaskConflict || code == runnerErrRunnerNotFound {
-			if err := os.Rename(path, path+".rejected"); err != nil && !os.IsNotExist(err) {
-				fmt.Fprintln(os.Stderr, "[runner] unable to archive rejected completion")
-			}
+		if rejected {
 			return
 		}
 		if attempt < attempts {

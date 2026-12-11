@@ -133,8 +133,9 @@ func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 	}
 	// Auto-detect finds first installed candidate on PATH.
 	binDir := t.TempDir()
-	fakeCodex := filepath.Join(binDir, "codex")
-	_ = os.WriteFile(fakeCodex, []byte("#!/bin/sh\n"), 0o755)
+	if err := os.WriteFile(testExecutablePath(binDir, "codex"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", binDir)
 	if p, err := execRunnerCommandForTest(t, "connect", "--channel", "auto", "--dry-run"); err != nil || !strings.Contains(p, `"channel": "codex"`) {
 		t.Fatalf("auto fallback with PATH codex = (%s, %v)", p, err)
