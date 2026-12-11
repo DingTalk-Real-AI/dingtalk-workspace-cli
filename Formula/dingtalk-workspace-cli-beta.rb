@@ -1,33 +1,33 @@
 class DingtalkWorkspaceCliBeta < Formula
   desc "Automate DingTalk workspace tasks from the terminal (beta channel)"
   homepage "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli"
-  version "1.0.72-beta.1"
+  version "1.0.73-beta.1"
   license "Apache-2.0"
   keg_only "it is the beta channel and conflicts with dingtalk-workspace-cli"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.72-beta.1/dws-darwin-arm64.tar.gz"
-      sha256 "7da43075e3b64f30fba8bd0c0e87296ed09d84845a508c1b82444ba116e826a0"
+      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73-beta.1/dws-darwin-arm64.tar.gz"
+      sha256 "7aac734efd4a90ac4c573dbf24d36668a188042b3a9a5799a7e52c98fbb242ff"
     else
-      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.72-beta.1/dws-darwin-amd64.tar.gz"
-      sha256 "45d05a6468725302a8248a3966c8e321a8186819ecb3ec1cd852496ab2a5931a"
+      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73-beta.1/dws-darwin-amd64.tar.gz"
+      sha256 "1f2e487d8cb324019cfcc574e7a16f0cd756469f7d480c7e8345861b0f01b8e7"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.72-beta.1/dws-linux-arm64.tar.gz"
-      sha256 "740618fc42b399c6c68e2ba00bf1faed18823466aa79929aeae45efa74f09dcf"
+      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73-beta.1/dws-linux-arm64.tar.gz"
+      sha256 "aa37ba67950a602f2a25c06e85eba5d2230f217a352be268db8333412095ea0f"
     else
-      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.72-beta.1/dws-linux-amd64.tar.gz"
-      sha256 "a6e49dab34117ab5028eb4b1522227c8d5598f26f2ed1ec33f2c949ee5de35b7"
+      url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73-beta.1/dws-linux-amd64.tar.gz"
+      sha256 "8a1a47af557011e676527115f44f70a4b023cdc3660e37c804335cac4204f356"
     end
   end
 
   resource "skills" do
-    url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.72-beta.1/dws-skills.zip"
-    sha256 "34957be184831f82ef6419e7ca95c1279155b358ee013e6b42c19c38263228c4"
+    url "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73-beta.1/dws-skills.zip"
+    sha256 "bb1182b9146a15f53547aa716fa81304f4d4fdee9f50bada0789655a7d5de121"
   end
 
   def install
