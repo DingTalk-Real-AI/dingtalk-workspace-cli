@@ -324,3 +324,93 @@ func TestCrossPlatformCoverageTopicQuoteGuardStopsRetryWhenContextCanceled(t *te
 		t.Fatalf("calls = %#v", caller.calls)
 	}
 }
+
+func TestCrossPlatformCoverageTopicQuoteGuardDefaultWait(t *testing.T) {
+	if err := topicQuoteGuardWait(context.Background(), 0); err != nil {
+		t.Fatalf("zero wait = %v", err)
+	}
+	if err := topicQuoteGuardWait(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("elapsed wait = %v", err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := topicQuoteGuardWait(canceled, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled wait = %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageTopicQuoteGuardReadDefaultsNilContext(t *testing.T) {
+	testseam.Protect(t, &deps)
+	caller := &chatThreadCaller{responses: topicQuoteGuardOrdinaryResponses()}
+	InitDeps(caller)
+	var ctx context.Context
+	raw, err := readTopicQuoteGuard(ctx, topicQuoteGuardMessageStep, map[string]any{"openMsgIds": []string{"message-1"}})
+	if err != nil || !strings.Contains(raw, "message-1") {
+		t.Fatalf("raw = %q err = %v", raw, err)
+	}
+}
+
+func TestCrossPlatformCoverageTopicQuoteGuardReadFailedAdaptsUpstreamShapes(t *testing.T) {
+	step := topicQuoteGuardMessageStep
+
+	t.Run("auth and cancellation pass through", func(t *testing.T) {
+		for _, upstream := range []error{
+			&CLIError{Code: CodeAuthTokenExpired, Message: "token expired"},
+			&CLIError{Code: CodeAuthPermission, Message: "no permission"},
+			context.Canceled,
+		} {
+			if got := topicQuoteGuardReadFailed(step, upstream, false, 1); got != upstream {
+				t.Fatalf("got %v, want unchanged %v", got, upstream)
+			}
+		}
+	})
+
+	t.Run("plain error", func(t *testing.T) {
+		err := topicQuoteGuardReadFailed(step, errors.New("boom"), false, 1)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Category != apperrors.CategoryAPI ||
+			typed.Reason != "topic_quote_guard_unavailable" || !typed.Retryable {
+			t.Fatalf("error = %#v", err)
+		}
+		if !strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "回复尚未发送") {
+			t.Fatalf("message = %q", err.Error())
+		}
+	})
+
+	t.Run("typed error without message or category", func(t *testing.T) {
+		next := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+		upstream := &apperrors.Error{
+			Details:     map[string]any{"upstream_key": "kept"},
+			NextRetryAt: &next,
+		}
+		err := topicQuoteGuardReadFailed(step, upstream, false, 1)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Category != apperrors.CategoryAPI {
+			t.Fatalf("error = %#v", err)
+		}
+		if !strings.Contains(err.Error(), "未返回错误信息") || typed.Details["upstream_key"] != "kept" ||
+			typed.NextRetryAt == nil || !typed.NextRetryAt.Equal(next) {
+			t.Fatalf("typed = %#v", typed)
+		}
+	})
+
+	t.Run("CLIError business body", func(t *testing.T) {
+		upstream := &CLIError{
+			Code:       CodeMCPToolError,
+			Message:    `{"success":false,"errorCode":"430104","errorMsg":"操作频繁，请稍后再试"}`,
+			ServerCode: "430104",
+		}
+		rateLimited, _ := topicQuoteGuardRateLimit(upstream)
+		if !rateLimited {
+			t.Fatal("CLIError 430104 must be recognised as rate limiting")
+		}
+		err := topicQuoteGuardReadFailed(step, upstream, rateLimited, 3)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Reason != "rate_limited" || typed.ServerDiag.ServerErrorCode != "430104" {
+			t.Fatalf("error = %#v", err)
+		}
+		if !strings.Contains(err.Error(), "操作频繁，请稍后再试") || strings.Contains(err.Error(), "errorMsg") {
+			t.Fatalf("message = %q", err.Error())
+		}
+	})
+}
