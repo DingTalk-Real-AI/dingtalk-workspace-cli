@@ -87,15 +87,20 @@ def verify(folder):
         return proc.stdout+proc.stderr
     target="https://api.dingtalk.com/v1.0/contact/users/me"
     api=["api","GET","/v1.0/contact/users/me","--params",'{"demo":"a/b"}',"--token","dummy-demo-token"]
+    def write_mapping(mapping):
+        config.write_text(json.dumps(mapping))
+        if os.name != "nt":
+            os.chmod(config, 0o600)
+
     try:
         for value,prefix in [(authority,""),("https://"+authority+"/api","/api")]:
-            config.write_text(json.dumps({"api.dingtalk.com":value}))
+            write_mapping({"api.dingtalk.com": value})
             run("config","network","show","--effective")
             run("config","network","explain","--url",target)
             result=run(*api)
             assert prefix+"/v1.0/contact/users/me?demo=a%2Fb" in result
             assert gateway.events[-1]["raw_query"]=="demo=a%2Fb"
-        config.write_text("{}")
+        write_mapping({})
         assert "strict denied" in run(*api,success=False)
         assert not sink.events
         env["DWS_DOMAIN_MAP_ENABLED"]="0"
