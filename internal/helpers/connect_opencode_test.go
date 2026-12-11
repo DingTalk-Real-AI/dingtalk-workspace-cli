@@ -16,6 +16,7 @@ package helpers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -140,7 +141,7 @@ func TestOpencodeForwarderUsesServerSessionAPI(t *testing.T) {
 	}
 }
 
-func TestOpencodeForwarderRecreatesMissingServerSession(t *testing.T) {
+func TestCrossPlatformCoverageRunnerOpenCodeMissingSession(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "opencode-sessions.json")
 	var created int
@@ -171,6 +172,14 @@ func TestOpencodeForwarderRecreatesMissingServerSession(t *testing.T) {
 		server:   &opencodeServer{baseURL: ts.URL, httpClient: ts.Client()},
 	}
 	f.sessions.set("conv-1", "ses_stale")
+	strict := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{strictID: "ses_stale"})
+	if _, err := f.forwardStream(strict, "conv-1", "again", nil); !errors.Is(err, errRunnerResumeStrictFailed) || created != 0 || f.sessions.id("conv-1") != "ses_stale" {
+		t.Fatalf("strict missing session created=%d err=%v", created, err)
+	}
+
+	if _, err := f.forwardStream(strict, "unbound", "again", nil); !errors.Is(err, errRunnerResumeStrictFailed) || created != 0 {
+		t.Fatalf("strict unbound session created=%d err=%v", created, err)
+	}
 
 	reply, err := f.forwardStream(context.Background(), "conv-1", "again", nil)
 	if err != nil {
@@ -184,6 +193,25 @@ func TestOpencodeForwarderRecreatesMissingServerSession(t *testing.T) {
 	}
 	if created != 1 {
 		t.Fatalf("created sessions = %d, want 1", created)
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOpenCodeStructuredBackendFailure(t *testing.T) {
+	for _, raw := range []string{`{"name":"APIError"}`, `"failure"`, `true`, `null`, `false`} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"info":{"error":%s},"parts":[{"type":"text","text":"output"}]}`, raw)
+		}))
+		client := opencodeHTTPClient{baseURL: server.URL, httpClient: server.Client()}
+		ctx := context.WithValue(t.Context(), runnerTurnKey{}, runnerTurn{})
+		text, err := client.sendMessageWithAttachments(ctx, "ses_test", "test", "", nil)
+		server.Close()
+		failed := raw != "null" && raw != "false"
+		if failed && (!errors.Is(err, errRunnerBackend) || text != "") || !failed && (err != nil || text != "output") {
+			t.Fatalf("error=%s: %q %v", raw, text, err)
+		}
+	}
+	if runnerOpenCodeError(nil) {
+		t.Fatal("absent message metadata reported as error")
 	}
 }
 
