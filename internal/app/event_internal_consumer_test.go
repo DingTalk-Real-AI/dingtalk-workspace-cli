@@ -115,12 +115,12 @@ func TestCrossPlatformCoverageConsumeInternalPersonalEvent(t *testing.T) {
 		if err := consumeInternalPersonalEvent(context.Background(), personal.EventXiaodingTaskAvailable, helpers.InternalPersonalEventCallbacks{}); err == nil || !strings.Contains(err.Error(), "save internal personal run state") {
 			t.Fatalf("expected save run state error, got %v", err)
 		}
-		if !deleted {
-			t.Fatal("expected deferred subscription cleanup on run state failure")
+		if deleted {
+			t.Fatal("state write failure canceled the shared subscription")
 		}
 	})
 
-	t.Run("happy path streams ready transport and event then cleans up", func(t *testing.T) {
+	t.Run("happy path streams ready transport and event", func(t *testing.T) {
 		t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 		testseam.Swap(t, &personalResolveEventIdentity, func(context.Context, string, string, ...personalIdentityOptions) (personal.Identity, error) {
 			return personal.Identity{CorpID: "corp-1", UserID: "user-1", ClientID: "cli-1", SourceID: "src-1"}, nil
@@ -172,43 +172,53 @@ func TestCrossPlatformCoverageConsumeInternalPersonalEvent(t *testing.T) {
 		if !strings.Contains(string(gotEvent), `"assignment_id":"asg-9"`) {
 			t.Fatalf("unexpected event payload: %s", gotEvent)
 		}
-		if deletedID != "sub-xd-1" || len(removedIDs) != 1 || removedIDs[0] != "sub-xd-1" {
-			t.Fatalf("cleanup not invoked: deleted=%q removed=%v", deletedID, removedIDs)
+		if deletedID != "" || len(removedIDs) != 0 {
+			t.Fatalf("consumer removed shared subscription: deleted=%q removed=%v", deletedID, removedIDs)
 		}
 	})
 }
 
-func TestCrossPlatformCoverageRunnerIndependentSubscriptions(t *testing.T) {
+func TestCrossPlatformCoverageRunnerSharedSubscription(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	id := personal.Identity{CorpID: "corp", UserID: "user", ClientID: "client", SourceID: "source"}
 	testseam.Swap(t, &personalResolveEventIdentity, func(context.Context, string, string, ...personalIdentityOptions) (personal.Identity, error) {
 		return id, nil
 	})
-	active := map[string]bool{}
+	const sharedID = "server-subscription"
+	creates := 0
 	testseam.Swap(t, &personalCreateSubscription, func(_ *personal.Client, _ context.Context, req personal.CreateSubscriptionRequest) (*personal.Subscription, error) {
-		if active[req.IdempotencyKey] {
-			t.Fatal("bindings shared subscription")
+		creates++
+		if req.IdempotencyKey != personal.IdempotencyKey(id, req.EventKey, req.RuleType, req.RuleParam, "") {
+			t.Fatal("subscription request must be keyed by identity and rule")
 		}
-		active[req.IdempotencyKey] = true
-		return &personal.Subscription{SubscribeID: req.IdempotencyKey}, nil
+		return &personal.Subscription{SubscribeID: sharedID}, nil
 	})
-	testseam.Swap(t, &personalDeleteSubscription, func(_ *personal.Client, _ context.Context, id string) error { delete(active, id); return nil })
-	testseam.Swap(t, &personalRemoveRunStates, func(string, []string) error { return nil })
-	testseam.Swap(t, &personalUpsertRunState, func(string, personal.RunState) error { return nil })
-	first := true
-	testseam.Swap(t, &personalConsumeRun, func(ctx context.Context, cfg consume.Config) error {
-		if first {
-			first = false
-			if err := consumeInternalPersonalEvent(ctx, personal.EventXiaodingTaskAvailable, helpers.InternalPersonalEventCallbacks{BindingID: "b"}); err != nil {
-				return err
-			}
-			if len(active) != 1 || !active[cfg.SubscribeID] {
-				t.Fatal("second consumer removed first subscription")
-			}
-		}
+	testseam.Swap(t, &personalDeleteSubscription, func(*personal.Client, context.Context, string) error {
+		t.Error("consumer exit canceled the shared subscription")
 		return nil
 	})
-	if err := consumeInternalPersonalEvent(t.Context(), personal.EventXiaodingTaskAvailable, helpers.InternalPersonalEventCallbacks{BindingID: "a"}); err != nil || len(active) != 0 {
-		t.Fatalf("subscriptions after stop: %v %v", active, err)
+	var workDir string
+	testseam.Swap(t, &personalConsumeRun, func(ctx context.Context, cfg consume.Config) error {
+		if cfg.SubscribeID != sharedID {
+			t.Fatalf("listener attached to %q", cfg.SubscribeID)
+		}
+		if creates == 2 {
+			return context.DeadlineExceeded
+		}
+		workDir = cfg.WorkDir
+		if err := consumeInternalPersonalEvent(ctx, cfg.EventKey, helpers.InternalPersonalEventCallbacks{}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("second listener exit: %v", err)
+		}
+		fmt.Fprintln(cfg.Stdout, `{"assignment_id":"still-listening"}`)
+		return nil
+	})
+	var event string
+	cb := helpers.InternalPersonalEventCallbacks{OnEvent: func(raw json.RawMessage) { event = string(raw) }}
+	if err := consumeInternalPersonalEvent(t.Context(), personal.EventXiaodingTaskAvailable, cb); err != nil {
+		t.Fatal(err)
+	}
+	states, err := personal.LoadRunStates(workDir)
+	if err != nil || len(states) != 1 || states[0].SubscribeID != sharedID || event != `{"assignment_id":"still-listening"}` {
+		t.Fatalf("after detach: states=%v, event=%q, err=%v", states, event, err)
 	}
 }

@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	dwsevent "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/consume"
@@ -81,12 +80,16 @@ func consumeInternalPersonalEvent(ctx context.Context, eventKey string, cb helpe
 	spawnArgs := personalBusSpawnArgsForToken(identity, identityHash, "", "", spawnProfileSelector, "")
 
 	client := newPersonalEventControlClient(configDir, personalEventControlBaseURL("", configDir), identity, "")
+	// The service can return the same all-events subscription to multiple
+	// Runners. Use the identity and rule as its key. A listener owns its IPC
+	// connection only; explicit event stop owns deletion of the subscription
+	// and its local run state.
 	req := personal.CreateSubscriptionRequest{
 		EventKey:       eventKey,
 		RuleType:       ruleType,
 		RuleParam:      ruleParam,
 		Delivery:       map[string]any{"mode": "stream"},
-		IdempotencyKey: personal.IdempotencyKey(identity, eventKey, ruleType, ruleParam, cb.BindingID),
+		IdempotencyKey: personal.IdempotencyKey(identity, eventKey, ruleType, ruleParam, ""),
 	}
 	sub, err := personalCreateSubscription(client, ctx, req)
 	if err != nil {
@@ -95,12 +98,6 @@ func consumeInternalPersonalEvent(ctx context.Context, eventKey string, cb helpe
 	if sub == nil || strings.TrimSpace(sub.SubscribeID) == "" {
 		return errors.New("internal personal event: server returned empty subscribe_id")
 	}
-	defer func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = personalDeleteSubscription(client, cleanCtx, sub.SubscribeID)
-		_ = personalRemoveRunStates(workDir, []string{sub.SubscribeID})
-	}()
 	if err := personalUpsertRunState(workDir, personal.RunState{
 		SubscribeID:  sub.SubscribeID,
 		EventKey:     eventKey,

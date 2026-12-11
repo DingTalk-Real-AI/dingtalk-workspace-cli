@@ -193,7 +193,6 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	go func() {
 		defer w.wg.Done()
 		consumerDone <- consumer(ctx, personal.EventXiaodingTaskAvailable, InternalPersonalEventCallbacks{
-			BindingID: binding.BindingID,
 			OnReady: func() {
 				select {
 				case readyCh <- struct{}{}:
@@ -201,7 +200,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 				}
 			},
 			OnTransport: func(status transport.StatusSource) {
-				connected := status.Observed && (status.State == "connected" || status.State == "idle")
+				connected := runnerPersonalTransportReady(status)
 				transportMu.Lock()
 				reconnected := false
 				if connected {
@@ -278,6 +277,14 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 			}
 		}
 	}
+}
+
+func runnerPersonalTransportReady(status transport.StatusSource) bool {
+	// The personal bus infers degraded from a connected WebSocket that has
+	// received no business events since reconnecting. Failed dials and
+	// reconnect backoff report reconnecting instead.
+	return status.Observed && (status.State == "connected" || status.State == "idle" ||
+		(status.State == "degraded" && status.Source == "inferred"))
 }
 
 func runnerConsumerExitError(ctx context.Context, err error) error {
