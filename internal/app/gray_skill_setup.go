@@ -236,7 +236,7 @@ func legacyGrayProductPreviewView(skill, grayRoot string) string {
 		skillSetupPathKey(filepath.Base(viewRoot)) == "skill-view" &&
 		len(filepath.Base(account)) == 64 &&
 		samePhysicalSkillSetupPath(filepath.Dir(account), grayRoot) {
-		return view
+		return filepath.Join(grayRoot, filepath.Base(account), "skill-view", filepath.Base(view))
 	}
 	return ""
 }
