@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/google/uuid"
 	"net/url"
+	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cardmentions"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -39,6 +40,9 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 		if err := helpers.ValidateChatA2UIXpnContent(rt.Str("xpn-content"), rt.Command().Flags().Changed("xpn-content")); err != nil {
 			return err
 		}
+		if _, err := messagesSendA2UIReplyTo(rt); err != nil {
+			return err
+		}
 		if len(rt.StrSlice("at-open-dingtalk-ids")) > 0 || rt.Bool("at-all") {
 			if err := cardmentions.ValidateMentionConsistency(messages, uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")), rt.Bool("at-all")); err != nil {
 				return apperrors.NewValidation(err.Error())
@@ -47,7 +51,7 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 	} else if rt.Str("card-summary") != "" || rt.Str("biz-card-id") != "" || rt.Str("request-id") != "" ||
 		rt.Command().Flags().Changed("card-summary") || rt.Command().Flags().Changed("support-forward") ||
 		rt.Command().Flags().Changed("biz-card-id") || rt.Command().Flags().Changed("request-id") ||
-		rt.Command().Flags().Changed("xpn-content") {
+		rt.Command().Flags().Changed("xpn-content") || rt.Command().Flags().Changed("reference-open-message-id") {
 		return apperrors.NewValidation("卡片参数仅用于 --a2ui-messages")
 	}
 	if rt.Str("image-url") != "" {
@@ -103,6 +107,20 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 	return nil
 }
 
+// messagesSendA2UIReplyTo maps --reference-open-message-id to the nested
+// create_and_send_a2ui_card replyTo object, mirroring send-a2ui-card: the value
+// is trimmed, omission leaves replyTo absent, and an explicit blank is rejected.
+func messagesSendA2UIReplyTo(rt *shortcut.RuntimeContext) (map[string]any, error) {
+	if !rt.Command().Flags().Changed("reference-open-message-id") {
+		return nil, nil
+	}
+	id := strings.TrimSpace(rt.Str("reference-open-message-id"))
+	if id == "" {
+		return nil, apperrors.NewValidation("--reference-open-message-id must not be blank")
+	}
+	return map[string]any{"referenceOpenMessageId": id}, nil
+}
+
 func executeMessagesSendUserShare(rt *shortcut.RuntimeContext, group, openID, kind string) error {
 	if kind == "a2ui" {
 		messages, err := helpers.ParseChatA2UIMessages(rt.Str("a2ui-messages"))
@@ -130,6 +148,13 @@ func executeMessagesSendUserShare(rt *shortcut.RuntimeContext, group, openID, ki
 		args := map[string]any{"requestId": requestID, "bizCardId": cardID, "a2uiMessages": messages, "summary": summary, "supportForward": rt.Bool("support-forward"), "protocolVersion": "1.0", "flowStatus": "PROCESSING"}
 		if rt.Command().Flags().Changed("xpn-content") {
 			args["xpnContent"] = xpnContent
+		}
+		replyTo, err := messagesSendA2UIReplyTo(rt)
+		if err != nil {
+			return err
+		}
+		if replyTo != nil {
+			args["replyTo"] = replyTo
 		}
 		if ids := uniqueShortcutStrings(rt.StrSlice("at-open-dingtalk-ids")); len(ids) > 0 {
 			args["atOpenDingTalkIds"] = ids
