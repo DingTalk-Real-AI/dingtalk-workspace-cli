@@ -801,7 +801,6 @@ dws dev connect --channel auto --robot-client-id <id> --robot-client-secret <sec
 <summary>即将推出</summary>
 
 - `conference`（视频会议）
-- 按产品组织的 Skills，源位于 `skills/multi/`
 
 </details>
 

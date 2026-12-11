@@ -76,8 +76,9 @@ fi
 # Mirror repair and release withdrawal also verify immutable older assets.
 # Those tags retain their original archive contract and checksum verification.
 tag="refs/tags/v${SEMVER}"
-if ! git -C "$ROOT" rev-parse --verify --quiet "${tag}^{commit}" >/dev/null ||
-    { tagged_embed="$(git -C "$ROOT" show "${tag}:skills/embed.go" 2>/dev/null)" &&
+tagged_commit="$(git -C "$ROOT" rev-parse --verify --quiet "${tag}^{commit}" || true)"
+if [ -z "$tagged_commit" ] ||
+    { tagged_embed="$(git -C "$ROOT" show "${tagged_commit}:skills/embed.go" 2>/dev/null)" &&
       ! printf '%s\n' "$tagged_embed" | grep -Eq '^//go:embed .*all:mono([[:space:]]|$)'; }; then
   skills_archive="$DIST_DIR/dws-skills.zip"
   unzip -Z -1 "$skills_archive" > "$tmp/skill-entries"
@@ -94,7 +95,12 @@ if ! git -C "$ROOT" rev-parse --verify --quiet "${tag}^{commit}" >/dev/null ||
   }
   for entry in LICENSE NOTICE; do
     unzip -p "$skills_archive" "$entry" > "$tmp/$entry"
-    cmp "$ROOT/$entry" "$tmp/$entry"
+    expected="$ROOT/$entry"
+    if [ -n "$tagged_commit" ]; then
+      expected="$tmp/tagged-$entry"
+      git -C "$ROOT" show "${tagged_commit}:$entry" > "$expected"
+    fi
+    cmp "$expected" "$tmp/$entry"
   done
 fi
 

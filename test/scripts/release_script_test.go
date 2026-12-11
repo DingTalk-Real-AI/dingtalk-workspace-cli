@@ -2538,16 +2538,24 @@ func TestReleaseArtifactVerificationSelectsSkillArchiveContractFromTag(t *testin
 	r := newReleaseTestRepo(t)
 	verifier := filepath.Join(r.root, "scripts", "release", filepath.Base(r.verify))
 	mustWriteFile(t, verifier, []byte(readTextFile(t, r.verify)), 0o755)
+	const taggedLicense, taggedNotice = "tagged LICENSE\n", "tagged NOTICE\n"
+	const currentLicense, currentNotice = "main LICENSE\n", "main NOTICE\n"
+	mustWriteFile(t, filepath.Join(r.root, "LICENSE"), []byte(taggedLicense), 0o644)
+	mustWriteFile(t, filepath.Join(r.root, "NOTICE"), []byte(taggedNotice), 0o644)
 	embed := filepath.Join(r.root, "skills", "embed.go")
 	for _, tc := range []struct{ tag, pattern string }{
 		{tag: "v1.0.1", pattern: "all:mono all:multi"},
 		{tag: "v1.0.2", pattern: "all:multi"},
 	} {
 		mustWriteFile(t, embed, []byte("package skills\n\n//go:embed "+tc.pattern+"\n"), 0o644)
-		mustRun(t, r.root, "git", "add", "skills/embed.go")
+		mustRun(t, r.root, "git", "add", "skills/embed.go", "LICENSE", "NOTICE")
 		mustRun(t, r.root, "git", "commit", "-m", tc.pattern)
 		mustRun(t, r.root, "git", "tag", "-a", tc.tag, "-m", tc.tag)
 	}
+	mustWriteFile(t, filepath.Join(r.root, "LICENSE"), []byte(currentLicense), 0o644)
+	mustWriteFile(t, filepath.Join(r.root, "NOTICE"), []byte(currentNotice), 0o644)
+	mustRun(t, r.root, "git", "add", "LICENSE", "NOTICE")
+	mustRun(t, r.root, "git", "commit", "-m", "update license files on main")
 
 	// A valid checksum set around a historical Skill archive isolates the
 	// layout gate. The first platform binary intentionally fails the next gate.
@@ -2577,6 +2585,29 @@ func TestReleaseArtifactVerificationSelectsSkillArchiveContractFromTag(t *testin
 			}
 			if err == nil || !strings.Contains(string(out), want) {
 				t.Fatalf("artifact verification did not reach %q: %v\n%s", want, err, out)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, version, license, notice, want string
+	}{
+		{"tagged archive matches tag", "v1.0.2", taggedLicense, taggedNotice, "binary does not embed expected version"},
+		{"tagged archive rejects later LICENSE", "v1.0.2", currentLicense, taggedNotice, "differ"},
+		{"tagged archive rejects later NOTICE", "v1.0.2", taggedLicense, currentNotice, "differ"},
+		{"untagged archive matches current checkout", "v1.0.3", currentLicense, currentNotice, "binary does not embed expected version"},
+		{"untagged archive rejects older LICENSE", "v1.0.3", taggedLicense, currentNotice, "differ"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeZip(t, filepath.Join(dist, "dws-skills.zip"), map[string]string{
+				"LICENSE": tc.license, "NOTICE": tc.notice, "multi/dingtalk-shared/SKILL.md": "shared Skill",
+			})
+			writeReleaseChecksums(t, dist, true)
+			cmd := exec.Command("sh", verifier, tc.version)
+			cmd.Env = append(os.Environ(), "DWS_PACKAGE_DIST_DIR="+dist)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("license verification did not reach %q: %v\n%s", tc.want, err, out)
 			}
 		})
 	}

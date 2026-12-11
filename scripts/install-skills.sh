@@ -6,7 +6,7 @@ set -eu
 #   curl -fsSL https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace-cli/main/scripts/install-skills.sh | sh
 #
 # Downloads dws-skills.zip from GitHub Releases and copies it under each target
-# path using the same rules as build/npm/install.js installSkillsToHomes
+# path using the same rules as installMultiSkillsToHomes in build/npm/install.js
 # (AGENT_DIRS + parent-directory gate), with root defaulting to the current
 # directory. Set DWS_SKILLS_ROOT=$HOME to match npm install layout exactly.
 #

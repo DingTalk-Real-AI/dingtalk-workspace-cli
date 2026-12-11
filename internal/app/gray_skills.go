@@ -199,23 +199,26 @@ func publishGraySkillView(dir string, g cli.GrayGrants, catalog []graySkill) (st
 			return "", errors.New("拒绝覆盖非 DWS 管理的 Skill 链接")
 		}
 	}
-	if err := switchGraySkillLink(link, active, readErr == nil, runtime.GOOS == "windows"); err != nil {
+	if err := switchGraySkillLink(link, active, old, runtime.GOOS == "windows"); err != nil {
 		return "", err
 	}
 	return active, nil
 }
 
-func switchGraySkillLink(link, active string, replacing, windows bool) error {
+func switchGraySkillLink(link, active, previous string, windows bool) error {
 	if err := skillSetupPublishRename(link, active); err != nil {
 		// Windows cannot replace an existing directory junction. Both target
-		// trees are complete. Remove only the managed junction under the lock.
-		if !windows || !replacing {
+		// trees are complete. Restore the old junction if activation fails.
+		if !windows || previous == "" {
 			return err
 		}
 		if err := skillSetupRemove(active); err != nil {
 			return err
 		}
 		if err := skillSetupPublishRename(link, active); err != nil {
+			if restoreErr := skillSetupSymlink(previous, active); restoreErr != nil {
+				return errors.Join(err, fmt.Errorf("恢复旧灰度 Skill 入口 %s 失败: %w", active, restoreErr))
+			}
 			return err
 		}
 	}

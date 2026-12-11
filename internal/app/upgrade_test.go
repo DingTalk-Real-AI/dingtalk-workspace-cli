@@ -41,6 +41,15 @@ func TestCrossPlatformCoverageUpgradeHelpDoesNotMakeFullSkillRefreshForceOnly(t 
 	}
 }
 
+func TestCrossPlatformCoverageUpgradeHelpDescribesBinaryOnlyRollback(t *testing.T) {
+	help := newUpgradeCommand().Long
+	for _, want := range []string{"回滚只更换二进制", "Skill 保持 multi 布局，上一版本同样支持", "~/.dws/skill-backups/"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("upgrade help missing rollback detail %q: %s", want, help)
+		}
+	}
+}
+
 // --- ensureV ---
 
 func TestEnsureV(t *testing.T) {

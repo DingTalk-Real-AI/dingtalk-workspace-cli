@@ -85,7 +85,7 @@ Flags:
       --yes               仅脚本使用：跳过确认（删除仍先备份）
 ```
 
-`--skill` 与 `--exclude` 互斥。未指定 `--source` 时使用当前二进制内置的 skill 版本。setup 会清理对面模式残留与不在 bundle 内的过期 skill；这些目录在确认前逐条列出，删除前先备份到 `~/.dws/skill-backups/`，备份失败的目录保留原样。代用户执行时不要附加 `--yes` 绕过确认。
+`--skill` 与 `--exclude` 互斥。未指定 `--source` 时使用当前二进制内置的 Skill 版本。全量安装时清理旧 `dws/` 和不在 bundle 内的过期受管 Skill。这些目录会在确认前逐条列出，随后备份到 `~/.dws/skill-backups/`，备份成功后才清理。代用户执行时不要附加 `--yes` 绕过确认。
 
 ## 上下文传递
 

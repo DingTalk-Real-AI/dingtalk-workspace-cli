@@ -850,7 +850,6 @@ See [`docs/robot-quickstart.md`](./docs/robot-quickstart.md) for the full 4-step
 <summary>Coming soon</summary>
 
 - `conference` (video meetings)
-- Per-product Skills under `skills/multi/`
 
 </details>
 

@@ -88,6 +88,7 @@ var (
 )
 
 const defaultListLimit = 10
+const upgradeRollbackSkillNotice = "回滚只更换二进制。Skill 保持 multi 布局，上一版本同样支持。旧 dws/ 的备份位于 ~/.dws/skill-backups/。"
 
 func newUpgradeCommand() *cobra.Command {
 	var (
@@ -108,7 +109,8 @@ func newUpgradeCommand() *cobra.Command {
 		Long: `检查并升级 DWS CLI 到最新版本。
 
 独立二进制安装会下载匹配当前平台的二进制和技能包，校验后原子替换。
-独立安装升级前会自动备份，可通过 --rollback 回滚。
+独立安装升级前会自动备份二进制，可通过 --rollback 回滚。
+` + upgradeRollbackSkillNotice + `
 npm/pnpm/Homebrew 安装交由原包管理器升级；不支持 --skip-skills 或 --rollback。
 Windows 包管理器安装会给出手动升级命令，请退出当前进程后执行。
 --source auto（默认）优先 GitHub，网络失败时尝试同版本 npmmirror 分包。
@@ -383,6 +385,7 @@ func runUpgradeRollbackPreview(yes, dryRun bool) error {
 	fmt.Println()
 	fmt.Printf("  当前版本:  %s\n", ugBold(currentVer))
 	fmt.Printf("  回滚目标:  %s  %s\n", ugCyan(targetVer), ugDim("("+target.CreatedAt.Format("2006-01-02 15:04")+")"))
+	fmt.Printf("  %s\n", ugDim(upgradeRollbackSkillNotice))
 
 	if dryRun {
 		fmt.Println("  [dry-run] 仅预览回滚，不修改任何文件")
@@ -790,6 +793,7 @@ func runUpgrade(ctx context.Context, opts upgradeOptions) error {
 	fmt.Println()
 	fmt.Printf("  %s\n", ugDim("运行 dws version 验证当前版本"))
 	fmt.Printf("  %s\n", ugDim("如遇问题，运行 dws upgrade --rollback 回滚"))
+	fmt.Printf("  %s\n", ugDim(upgradeRollbackSkillNotice))
 
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillprovenance"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillstate"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/upgrade"
+	bundled "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/skills"
 	"github.com/spf13/cobra"
 )
 
@@ -127,7 +129,7 @@ func hasInstalledGraySkillWork(home, scope string, mayInstall bool) bool {
 	return false
 }
 
-func migratePreviewGraySkills(home, scope string, state *installedGraySkills) error {
+func migratePreviewGraySkills(home, scope string, state *installedGraySkills, warnings io.Writer) error {
 	if state.LegacyMigrated {
 		return nil
 	}
@@ -135,6 +137,7 @@ func migratePreviewGraySkills(home, scope string, state *installedGraySkills) er
 	if err != nil {
 		return err
 	}
+	deferred := false
 	for _, entry := range entries {
 		if !entry.IsDir() || len(entry.Name()) != 64 {
 			continue
@@ -143,20 +146,28 @@ func migratePreviewGraySkills(home, scope string, state *installedGraySkills) er
 		if !hasGraySkillView(filepath.Join(dir, "active")) {
 			continue
 		}
-		if err := retireLegacyGrayPreviewLinks(home, dir); err != nil {
+		links := legacyGrayPreviewLinks(home, dir)
+		missing := slices.IndexFunc(links, func(link skillSetupBackup) bool {
+			return !hasGrayPreviewReplacementSkills(filepath.Dir(link.Path))
+		})
+		if missing >= 0 {
+			fmt.Fprintf(warnings, "  ⚠️  保留旧灰度 Skill 入口 %s。请运行 dws skill setup 全量安装 multi Skills。\n", links[missing].Path)
+			deferred = true
+			continue
+		}
+		if err := retireLegacyGrayPreviewLinks(home, dir, links); err != nil {
 			return err
 		}
-		if _, err := publishGraySkillView(dir, cli.GrayGrants{}, nil); err != nil {
-			return err
-		}
+	}
+	if deferred {
+		return nil
 	}
 	state.LegacyMigrated = true
 	return saveInstalledGraySkills(scope, state)
 }
 
-// Retire links to the old preview before switching active to a multi-only
-// view. Keep the old view active if a matching link cannot be backed up.
-func retireLegacyGrayPreviewLinks(home, dir string) error {
+func legacyGrayPreviewLinks(home, dir string) []skillSetupBackup {
+	var links []skillSetupBackup
 	for _, base := range detectExistingAgentHomes(home) {
 		link := filepath.Join(base, "dws")
 		info, err := skillSetupLstat(link)
@@ -164,10 +175,37 @@ func retireLegacyGrayPreviewLinks(home, dir string) error {
 			continue
 		}
 		if target, err := skillSetupReadlink(link); err == nil && isLegacyGrayPreviewTarget(base, target, dir) {
-			if _, err := skillSetupBackupAndRemove(home, link); err != nil {
-				return fmt.Errorf("备份旧灰度 Skill 链接失败 %s: %w", link, err)
-			}
+			links = append(links, skillSetupBackup{Path: link, Reason: skillSetupBackupLegacy})
 		}
+	}
+	return links
+}
+
+// A partial install or a full install in another root leaves products that
+// this Agent can still discover only through its old dws entry.
+func hasGrayPreviewReplacementSkills(base string) bool {
+	entries, _ := fs.ReadDir(bundled.FS, "multi")
+	replacements := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			if err := validateSkillSetupLink(filepath.Join(base, entry.Name())); err != nil {
+				return false
+			}
+			replacements++
+		}
+	}
+	return replacements > 0
+}
+
+// Keep the old view active on backup failure and restore the Agent links if
+// the view cannot be published.
+func retireLegacyGrayPreviewLinks(home, dir string, links []skillSetupBackup) error {
+	backups, err := backupSkillSetupTarget(home, links, io.Discard)
+	if err != nil {
+		return fmt.Errorf("备份旧灰度 Skill 链接失败: %w", err)
+	}
+	if _, err := publishGraySkillView(dir, cli.GrayGrants{}, nil); err != nil {
+		return errors.Join(err, restoreSkillSetupTarget(nil, backups))
 	}
 	return nil
 }
@@ -231,7 +269,7 @@ func beginInstalledGraySkillIdentityChange(ctx context.Context) (func(), error) 
 	}
 	state, err := readInstalledGraySkills(scope)
 	if err == nil {
-		err = migratePreviewGraySkills(home, scope, &state)
+		err = migratePreviewGraySkills(home, scope, &state, os.Stderr)
 	}
 	if err == nil {
 		err = retireInstalledGraySkills(scope, &state, nil)
@@ -264,7 +302,7 @@ func syncInstalledGraySkills(cmd *cobra.Command, access cli.GrayAccess) error {
 	if err != nil {
 		return err
 	}
-	if err := migratePreviewGraySkills(home, scope, &state); err != nil {
+	if err := migratePreviewGraySkills(home, scope, &state, cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 	var targets []skillstate.MultiTarget
