@@ -84,6 +84,10 @@ func target(s string) (*url.URL, error) {
 	return u, nil
 }
 func Load(env map[string]string, bypass func(string, string) bool) (*Config, error) {
+	return load(env, bypass, os.Open)
+}
+
+func load(env map[string]string, bypass func(string, string) bool, open func(string) (*os.File, error)) (*Config, error) {
 	enabled, e := flag(env["DWS_DOMAIN_MAP_ENABLED"])
 	if e != nil || !enabled {
 		return nil, e
@@ -115,7 +119,7 @@ func Load(env map[string]string, bypass func(string, string) bool) (*Config, err
 	if e != nil || !safe(before) {
 		return nil, invalid
 	}
-	f, e := os.Open(path)
+	f, e := open(path)
 	if e != nil {
 		return nil, invalid
 	}

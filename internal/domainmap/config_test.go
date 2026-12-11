@@ -80,3 +80,73 @@ func TestCrossPlatformCoverageDomainMapFileValidation(t *testing.T) {
 		t.Fatal("disabled policy read configuration")
 	}
 }
+
+func TestCrossPlatformCoverageDomainMapDefaults(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".dws")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "domain-map.json"), []byte(`{"192.0.2.1":"gateway.example"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"DWS_DOMAIN_MAP_ENABLED": "on"}
+	config, err := Load(env, func(string, string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse("https://other.example/q")
+	if mapped, action, _ := config.Evaluate(u); mapped != u || action != "direct" || config.Count() != 1 {
+		t.Fatal(mapped, action)
+	}
+	for host, want := range map[string]bool{"gateway.example": true, "localhost": true, "unknown.example": false} {
+		if got := config.IsAllowedDialHost(host, "443"); got != want {
+			t.Fatal(host, got)
+		}
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	if _, err = Load(env, nil); err != invalid {
+		t.Fatal("missing home", err)
+	}
+	for _, pair := range [][2]string{{"DWS_DOMAIN_MAP_FILE", "relative.json"}, {"DWS_DOMAIN_MAP_STRICT", "invalid"}, {"DWS_DOMAIN_MAP_ENABLED", "invalid"}} {
+		_, err := Load(map[string]string{"DWS_DOMAIN_MAP_ENABLED": "on", pair[0]: pair[1]}, nil)
+		if err != invalid {
+			t.Fatal(pair[0], err)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageDomainMapReadFailures(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "map.json")
+	env := map[string]string{"DWS_DOMAIN_MAP_ENABLED": "1", "DWS_DOMAIN_MAP_FILE": name}
+	for _, input := range []string{`{"` + strings.Repeat("a", 254) + `":"gw.example"}`, `{"api.example":false}`, `{"api.example":"gw.example"`} {
+		if err := os.WriteFile(name, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(env, nil); err != invalid {
+			t.Fatal("accepted malformed rule", err)
+		}
+	}
+	if err := os.WriteFile(name, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other.json")
+	if err := os.WriteFile(other, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for label, open := range map[string]func(string) (*os.File, error){
+		"removed before open":  func(string) (*os.File, error) { return nil, os.ErrNotExist },
+		"replaced before open": func(string) (*os.File, error) { return os.Open(other) },
+		"read failure":         func(path string) (*os.File, error) { return os.OpenFile(path, os.O_WRONLY, 0) },
+	} {
+		t.Run(label, func(t *testing.T) {
+			if _, err := load(env, nil, open); err != invalid {
+				t.Fatal(err)
+			}
+		})
+	}
+}

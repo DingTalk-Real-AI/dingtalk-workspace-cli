@@ -532,6 +532,47 @@ func bind(p *Policy, client *http.Client) *http.Client {
 	return &copy
 }
 
+func gatewayRedirectPolicy(dm *domainmap.Config, original func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(next *http.Request, via []*http.Request) error {
+		prior := via[len(via)-1]
+		if v, a, prefix := dm.Evaluate(prior.URL); a == "mapped" {
+			dest := next.URL
+			// Go resolves relative Location against the logical request. Check it against the wire URL instead.
+			if next.Response != nil {
+				location, err := url.Parse(next.Response.Header.Get("Location"))
+				if err != nil {
+					return errors.New("network: invalid gateway redirect")
+				}
+				dest = v.ResolveReference(location)
+			}
+			decoded, _ := url.PathUnescape(prefix)
+			clean := path.Clean(dest.Path)
+			if dest.User != nil || dest.Scheme != v.Scheme || !strings.EqualFold(dest.Host, v.Host) || (decoded != "" && clean != decoded && !strings.HasPrefix(clean, decoded+"/")) {
+				return errors.New("network: gateway redirect denied")
+			}
+			// Restore the logical origin for upstream redirect checks and the next hop.
+			escaped := dest.EscapedPath()
+			if prefix != "" && escaped != prefix && !strings.HasPrefix(escaped, prefix+"/") {
+				return errors.New("network: gateway redirect denied")
+			}
+			logical := *dest
+			logical.Scheme = prior.URL.Scheme
+			logical.Host = prior.URL.Host
+			logical.RawPath = strings.TrimPrefix(escaped, prefix)
+			logical.Path, _ = url.PathUnescape(logical.RawPath)
+			next.URL = &logical
+			next.Host = ""
+		}
+		if original != nil {
+			return original(next, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+}
+
 // Do preserves caller injection (including mocks), timeouts and redirects.
 func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	p, err := Current(req.Context())
@@ -539,46 +580,8 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	bound := bind(p, client)
-	if dm := p.domainMap; dm != nil {
-		original := bound.CheckRedirect
-		bound.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			prior := via[len(via)-1]
-			if v, a, prefix := dm.Evaluate(prior.URL); a == "mapped" {
-				dest := next.URL
-				// Go resolves relative Location against the logical request. Check it against the wire URL instead.
-				if next.Response != nil {
-					location, err := url.Parse(next.Response.Header.Get("Location"))
-					if err != nil {
-						return errors.New("network: invalid gateway redirect")
-					}
-					dest = v.ResolveReference(location)
-				}
-				decoded, _ := url.PathUnescape(prefix)
-				clean := path.Clean(dest.Path)
-				if dest.User != nil || dest.Scheme != v.Scheme || !strings.EqualFold(dest.Host, v.Host) || (decoded != "" && clean != decoded && !strings.HasPrefix(clean, decoded+"/")) {
-					return errors.New("network: gateway redirect denied")
-				}
-				// Restore the logical origin for upstream redirect checks and the next hop.
-				escaped := dest.EscapedPath()
-				if prefix != "" && escaped != prefix && !strings.HasPrefix(escaped, prefix+"/") {
-					return errors.New("network: gateway redirect denied")
-				}
-				logical := *dest
-				logical.Scheme = prior.URL.Scheme
-				logical.Host = prior.URL.Host
-				logical.RawPath = strings.TrimPrefix(escaped, prefix)
-				logical.Path, _ = url.PathUnescape(logical.RawPath)
-				next.URL = &logical
-				next.Host = ""
-			}
-			if original != nil {
-				return original(next, via)
-			}
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return nil
-		}
+	if p.domainMap != nil {
+		bound.CheckRedirect = gatewayRedirectPolicy(p.domainMap, bound.CheckRedirect)
 	}
 	resp, err := bound.Do(req)
 	// net/http includes the full request URL in url.Error. Signed resource
