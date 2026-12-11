@@ -80,8 +80,21 @@ func exactChatMessage(rt *shortcut.RuntimeContext, conversationID, messageID str
 			continue
 		}
 		cid := shortcutString(message, "openConversationId", "openconversationId", "conversationId", "openCid")
-		if cid == "" || (conversationID != "" && cid != conversationID) {
-			return nil, apperrors.NewValidation("源消息会话与 --group/--conversation-id 不一致或下游未提供会话身份")
+		// Both branches stop before any write. The messages deliberately
+		// omit conversation IDs and message content (issue #1689).
+		if cid == "" {
+			return nil, apperrors.NewValidation(
+				"下游未返回源消息的会话身份，无法核对源消息所属会话；未执行写入",
+				apperrors.WithReason("source_conversation_missing"),
+				apperrors.WithHint("下游读取结果缺少会话字段，无法据此判断 --group/--conversation-id 是否正确；请稍后重试，或用 dws chat +messages-mget --msg-ids <消息ID> 核对该消息是否返回会话 ID"),
+			)
+		}
+		if conversationID != "" && cid != conversationID {
+			return nil, apperrors.NewValidation(
+				"源消息所属会话与 --group/--conversation-id 不一致；未执行写入",
+				apperrors.WithReason("source_conversation_mismatch"),
+				apperrors.WithHint("请改用源消息所在会话的 ID，或省略 --group/--conversation-id 由源消息自动解析会话"),
+			)
 		}
 		if found != nil {
 			return nil, apperrors.NewValidation("消息 ID 返回重复记录，无法确定唯一源消息")
