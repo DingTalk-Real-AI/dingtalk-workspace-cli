@@ -72,7 +72,7 @@ func newBackend(ctx context.Context, cfg Config) (Cipher, error) {
 	}
 	c := &safechatCipher{codes: cfg.AuthCode, allowedHost: cfg.AllowedRedirectHost, policy: policy}
 	client, err := safechat.New(safechat.Config{
-		HTTPTransport: func(base *http.Transport) http.RoundTripper { return policy.Transport(base) },
+		HTTPTransport: func(base *http.Transport) http.RoundTripper { return policy.RoundTripper(base) },
 		DataPath:      cfg.KeystoreDir,
 		UserID:        cfg.UserID,
 		KeyServer:     cfg.KeyServer,

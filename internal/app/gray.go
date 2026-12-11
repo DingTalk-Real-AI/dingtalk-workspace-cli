@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
 	"os"
@@ -168,7 +169,7 @@ func fetchGray(ctx context.Context, endpoint, token string) (cli.GrayGrants, err
 	}
 	req.Header.Set("x-user-access-token", token)
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
+	res, err := netpolicy.Do(&client, req)
 	if err != nil {
 		return cli.GrayGrants{}, errors.New("暂时无法确认开放状态，请稍后重试")
 	}

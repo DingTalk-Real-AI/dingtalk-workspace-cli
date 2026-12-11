@@ -16,6 +16,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
 	"time"
@@ -35,7 +36,7 @@ var (
 	doctorKeychainDiagnose   = keychain.Diagnose
 	doctorAuthStatus         = (*authpkg.OAuthProvider).Status
 	doctorAuthAccessToken    = (*authpkg.OAuthProvider).GetAccessToken
-	doctorHTTPDo             = (*http.Client).Do
+	doctorHTTPDo             = netpolicy.Do
 	doctorFetchLatestRelease = func() (*upgrade.ReleaseInfo, error) { return upgrade.NewClient().FetchLatestRelease() }
 	doctorNeedsUpgrade       = upgrade.NeedsUpgrade
 	doctorRuntimeContext     = runtimecontext.Resolve
