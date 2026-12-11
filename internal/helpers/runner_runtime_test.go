@@ -1175,6 +1175,39 @@ func TestCrossPlatformCoverageRunnerReceiptStorageFailures(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRunnerReceiptFilesystemErrors(t *testing.T) {
+	t.Run("replay reports unreadable directory", func(t *testing.T) {
+		// A NUL is an invalid path on every platform, even when running as root.
+		testseam.Swap(t, &runnerConfigDir, func() string { return "invalid\x00path" })
+		bridge := &fakeRunnerBridge{}
+		w := runnerWorker{client: bridge}
+		stderr := captureDocFragmentStderr(t, func() {
+			w.startCompletionReplay(t.Context())
+			w.wg.Wait()
+		})
+		if stderr != "[runner] unable to read pending completions\n" || len(bridge.completions) != 0 {
+			t.Fatalf("replay: stderr=%q, completions=%d", stderr, len(bridge.completions))
+		}
+	})
+
+	t.Run("cleanup failure does not resend acknowledged receipt", func(t *testing.T) {
+		// Removing a non-empty directory fails on both Unix and Windows.
+		path := t.TempDir()
+		if err := os.WriteFile(filepath.Join(path, "child"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bridge := &fakeRunnerBridge{}
+		w := runnerWorker{client: bridge}
+		req := runnerCompleteRequest{TaskID: "t", AssignmentID: "a", Status: "completed"}
+		stderr := captureDocFragmentStderr(t, func() {
+			w.deliverCompletion(t.Context(), path, req, 2)
+		})
+		if stderr != "[runner] unable to remove acknowledged completion\n" || len(bridge.completions) != 1 {
+			t.Fatalf("delivery: stderr=%q, completions=%d", stderr, len(bridge.completions))
+		}
+	})
+}
+
 func TestCrossPlatformCoverageRunnerCancelsRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
