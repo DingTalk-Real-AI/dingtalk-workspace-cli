@@ -80,8 +80,13 @@ func exactChatMessage(rt *shortcut.RuntimeContext, conversationID, messageID str
 			continue
 		}
 		cid := shortcutString(message, "openConversationId", "openconversationId", "conversationId", "openCid")
-		if cid == "" || (conversationID != "" && cid != conversationID) {
-			return nil, apperrors.NewValidation("源消息会话与 --group/--conversation-id 不一致或下游未提供会话身份")
+		if cid == "" {
+			return nil, apperrors.NewValidation("下游未返回源消息的会话身份；未执行写入",
+				apperrors.WithReason("source_conversation_missing"))
+		}
+		if conversationID != "" && cid != conversationID {
+			return nil, apperrors.NewValidation("源消息会话与 --group/--conversation-id 不一致；未执行写入",
+				apperrors.WithReason("source_conversation_mismatch"))
 		}
 		if found != nil {
 			return nil, apperrors.NewValidation("消息 ID 返回重复记录，无法确定唯一源消息")
