@@ -238,7 +238,7 @@ verify_skill_base() {
   base="$2"
   need_file "$home_root/$base/dingtalk-shared/SKILL.md"
   need_file "$home_root/$base/dingtalk-misc/SKILL.md"
-  [ ! -e "$home_root/$base/dws" ] || err "unexpected mono Skill layout found in $home_root/$base/dws"
+  [ ! -e "$home_root/$base/dws" ] && [ ! -L "$home_root/$base/dws" ] || err "old dws Skill was not retired in $home_root/$base/dws"
 }
 
 verify_compatible_skill_base() {
@@ -264,7 +264,7 @@ verify_compatible_skill_base() {
       err "canonical Skill compatibility target missing at $target"
     fi
   done
-  [ ! -e "$base/dws" ] && [ ! -L "$base/dws" ] || err "unexpected mono Skill layout found in $base/dws"
+  [ ! -e "$base/dws" ] && [ ! -L "$base/dws" ] || err "old dws Skill was not retired in $base/dws"
 }
 
 # Universal Agents read the canonical store directly, so they must own no copy
@@ -279,7 +279,7 @@ verify_universal_skill_base() {
     { [ ! -e "$base/$name" ] && [ ! -L "$base/$name" ]; } || \
       err "unexpected duplicate Skill found in universal Agent root $base/$name"
   done
-  # The mono layout is absent from a multi canonical store, so gate it directly.
+  # Check the retired dws entry separately from the managed product names.
   { [ ! -e "$base/dws" ] && [ ! -L "$base/dws" ]; } || \
     err "unexpected duplicate Skill found in universal Agent root $base/dws"
 }
@@ -405,7 +405,13 @@ verify_brew() {
     LC_ALL=C grep -aFq "v$EXPECTED_VERSION" "$prefix/bin/dws" || \
       err "Homebrew-installed binary does not contain expected version marker v$EXPECTED_VERSION"
   fi
-  need_file "$prefix/share/dingtalk-workspace-cli-local/skills/dws/SKILL.md"
+  pkgshare="$prefix/share/dingtalk-workspace-cli-local"
+  need_file "$pkgshare/skills/multi/dingtalk-shared/SKILL.md"
+  need_file "$pkgshare/skills/multi/dingtalk-misc/SKILL.md"
+  need_file "$pkgshare/LICENSE"
+  need_file "$pkgshare/NOTICE"
+  [ ! -e "$pkgshare/skills/dws" ] && [ ! -L "$pkgshare/skills/dws" ] || \
+    err "old dws Skill layout found in Homebrew package"
 }
 
 need_file "$DIST_DIR/dws-skills.zip"

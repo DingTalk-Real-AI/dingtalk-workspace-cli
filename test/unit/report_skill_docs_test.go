@@ -14,7 +14,6 @@ func TestCrossPlatformCoverageReportSenderRouteAndHelper(t *testing.T) {
 	root := repoRoot(t)
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "report.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "report.md"),
 	}
 	for _, path := range paths {
 		body, err := os.ReadFile(path)

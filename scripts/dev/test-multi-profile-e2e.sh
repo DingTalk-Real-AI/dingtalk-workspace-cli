@@ -633,17 +633,10 @@ expect_contains "$OUT_DIR/aitable-base-delete-help.txt" "--yes"
 capture "$OUT_DIR/auth-help.txt" "$BIN" auth --help
 expect_not_contains_line_command "$OUT_DIR/auth-help.txt" "switch"
 
-log "checking embedded mono and multi skills"
-MONO_HOME="$WORKDIR/home-mono"
+log "checking embedded multi skills"
 MULTI_HOME="$WORKDIR/home-multi"
-mkdir -p "$MONO_HOME" "$MULTI_HOME"
-capture "$OUT_DIR/skill-mono-setup.txt" env HOME="$MONO_HOME" "$BIN" skill setup --mode mono --target codex --source "$ROOT" --yes
-expect_contains "$MONO_HOME/.agents/skills/dws/SKILL.md" "corpId:userId"
-expect_contains "$MONO_HOME/.agents/skills/dws/SKILL.md" "禁止选择第一项、最近登录或最近使用账号"
-expect_contains "$MONO_HOME/.agents/skills/dws/SKILL.md" "dws auth login --intl"
-expect_contains "$MONO_HOME/.agents/skills/dws/references/global-reference.md" "userId/userName"
-expect_contains "$MONO_HOME/.agents/skills/dws/references/global-reference.md" "dws auth login --intl"
-capture "$OUT_DIR/skill-multi-setup.txt" env HOME="$MULTI_HOME" "$BIN" skill setup --mode multi --target codex --source "$ROOT" --yes
+mkdir -p "$MULTI_HOME"
+capture "$OUT_DIR/skill-multi-setup.txt" env HOME="$MULTI_HOME" "$BIN" skill setup --target codex --yes
 expect_contains "$MULTI_HOME/.agents/skills/dingtalk-shared/SKILL.md" "禁止选择第一项、最近登录或最近使用账号"
 expect_contains "$MULTI_HOME/.agents/skills/dingtalk-shared/SKILL.md" "dws auth login --intl"
 expect_contains "$MULTI_HOME/.agents/skills/dingtalk-shared/references/global-reference.md" "dws auth login --intl"

@@ -66,7 +66,6 @@ func TestCrossPlatformCoverageOAAttachmentDeliveryPolicy(t *testing.T) {
 	}
 
 	docPaths := []string{
-		filepath.Join(root, "skills", "mono", "references", "products", "oa.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "oa-attachments.md"),
 	}
 	for _, docPath := range docPaths {

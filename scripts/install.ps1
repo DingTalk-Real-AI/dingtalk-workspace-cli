@@ -17,7 +17,7 @@
 #   DWS_ARCH          — architecture override          (amd64 or arm64)
 #   DWS_NO_SKILLS     — set to 1 to skip skills install
 #   DWS_SKILLS_ONLY   — set to 1 to install only skills
-#   DWS_SKILL_MODE    — mono | multi (default: prompt if TTY, else multi)
+#   DWS_SKILL_MODE    — multi (default)
 #   DWS_GITEE_REPO    — "owner/repo" on Gitee; resolve version + assets via the
 #                       Gitee API instead of GitHub (China mirror)
 #   DWS_SCHEMA_CACHE_SHARED_DIR — optional shared schema-cache base (default:
@@ -44,7 +44,6 @@ $Version = if ($env:DWS_VERSION) { $env:DWS_VERSION } else { "latest" }
 $NoSkills = $env:DWS_NO_SKILLS -eq "1"
 $SkillsOnly = $env:DWS_SKILLS_ONLY -eq "1"
 $SkillName = "dws"
-$SkillMode = ""
 $SkillStateRoot = if ($env:DWS_CONFIG_DIR) { $env:DWS_CONFIG_DIR } else { Join-Path $HOME ".dws" }
 $ManagedSkillDigestScope = "skill-directory-v1"
 $LegacyOfficialMultiSkills = @(
@@ -1116,7 +1115,7 @@ function Move-AgentSkillRootToBackup {
 }
 
 function Publish-CanonicalSkillLinks {
-    param([string]$Root, [string]$BaseDir, [string]$Mode, [string[]]$BundleNames = @())
+    param([string]$Root, [string]$BaseDir, [string[]]$BundleNames)
     $canonical = Join-Path $Root ".agents\skills"
     if (!(Test-Path $BaseDir)) { New-Item -ItemType Directory -Path $BaseDir -Force | Out-Null }
     if (Test-SamePhysicalSkillRoot -Left $BaseDir -Right $canonical) { return $true }
@@ -1125,20 +1124,10 @@ function Publish-CanonicalSkillLinks {
     $published = @()
     try {
         New-Item -ItemType Directory -Path $stageRoot -Force -ErrorAction Stop | Out-Null
-        if ($Mode -eq "mono") {
-            $names = @($SkillName)
-        } elseif ($BundleNames.Count -gt 0) {
-            # The canonical store is SHARED: enumerate the link set from the
-            # installed bundle, never from ~\.agents\skills, or third-party and
-            # user skills would be republished into every Agent root.
-            $names = @($BundleNames)
-        } else {
-            # No bundle list means we cannot tell DWS skills apart from the
-            # user's own entries in the shared store. Fail this Agent (the
-            # caller degrades to a copy install) instead of guessing, matching
-            # link_canonical_skills_to_base in scripts/install-skills.sh.
-            throw "multi mode requires the installed bundle skill names"
-        }
+        # The link set comes from the bundle. The shared store also contains
+        # user and third-party Skills.
+        if ($BundleNames.Count -eq 0) { throw "multi installation requires bundle skill names" }
+        $names = @($BundleNames)
         $publishNames = @()
         foreach ($name in $names) {
             if (Test-SamePhysicalSkillRoot -Left (Join-Path $BaseDir $name) -Right (Join-Path $canonical $name)) { continue }
@@ -1185,44 +1174,6 @@ function Publish-CanonicalSkillLinks {
     }
 }
 
-function Copy-SkillToDir {
-    param([string]$SkillSrc, [string]$Dest, [string]$Label)
-
-    # Refreshing an existing skill: back it up first; on backup failure keep
-    # the user's copy and skip this target.
-    if (!(Backup-SkillDir -Dir $Dest)) {
-        Write-Say "⚠️  跳过 $Dest（保留原目录）"
-        return $false
-    }
-
-    $fileCount = Copy-DirRecursive -Source $SkillSrc -Destination $Dest
-    Write-Say "✅ Skills → $Label ($fileCount files)"
-
-    # List top-level contents for visibility
-    Get-ChildItem -Path $Dest | ForEach-Object {
-        if ($_.PSIsContainer) {
-            $subCount = (Get-ChildItem -Path $_.FullName -Recurse -File).Count
-            Write-Say "   📁 $($_.Name)/ ($subCount files)"
-        } else {
-            Write-Say "   📄 $($_.Name)"
-        }
-    }
-    return $true
-}
-
-function Copy-SkillToDirSummary {
-    param([string]$SkillSrc, [string]$Dest, [string]$Label)
-
-    if (!(Backup-SkillDir -Dir $Dest)) {
-        Write-Say "⚠️  跳过 $Dest（保留原目录）"
-        return $false
-    }
-
-    $fileCount = Copy-DirRecursive -Source $SkillSrc -Destination $Dest
-    Write-Say "✅ Skills → $Label ($fileCount files)"
-    return $true
-}
-
 function Resolve-SourceRoot {
     $scriptPath = $PSScriptRoot
     if (-not $scriptPath) { return $null }
@@ -1244,52 +1195,15 @@ function Write-Banner {
     Write-Host ""
 }
 
-# ── Skill Mode Resolution ────────────────────────────────────────────────────
-#
-# Priority (highest first):
-#   1. DWS_SKILL_MODE env var (mono | multi, case-insensitive)
-#   2. Interactive prompt when both stdin and stdout are TTYs (default: multi)
-#   3. Fallback: multi (non-TTY without env var, e.g. irm | iex)
-function Resolve-SkillMode {
-    if ($env:DWS_SKILL_MODE) {
-        $normalized = $env:DWS_SKILL_MODE.ToLower()
-        if ($normalized -eq "mono" -or $normalized -eq "multi") {
-            $script:SkillMode = $normalized
-            Write-Say "Skill mode: $SkillMode (from DWS_SKILL_MODE)"
-            return
-        }
-        Write-Err "Invalid DWS_SKILL_MODE='$($env:DWS_SKILL_MODE)'. Use 'mono' or 'multi'."
+function Assert-SkillMode {
+    if ($NoSkills -and !$SkillsOnly) { return }
+    $mode = ([string]$env:DWS_SKILL_MODE).Trim()
+    if ($mode -eq "mono") {
+        Write-Err "DWS_SKILL_MODE=mono: mono mode has been retired. The multi Skill set is installed by default."
     }
-
-    $isInteractive = $false
-    try {
-        $isInteractive = ([Console]::IsInputRedirected -eq $false) -and ([Console]::IsOutputRedirected -eq $false)
-    } catch {
-        $isInteractive = $false
+    if ($mode -ne "" -and $mode -ne "multi") {
+        Write-Err "Invalid DWS_SKILL_MODE='$mode'. Use multi."
     }
-
-    if ($isInteractive) {
-        Write-Host ""
-        Write-Say "Select skill installation mode:"
-        Write-Say "  1) multi (default) — split each product into its own skill (dingtalk-*)"
-        Write-Say "  2) mono            — install one bundled dws skill (legacy)"
-        $choice = Read-Host "  Choice [1]"
-        switch ($choice) {
-            ""      { $script:SkillMode = "multi" }
-            "1"     { $script:SkillMode = "multi" }
-            "multi" { $script:SkillMode = "multi" }
-            "2"     { $script:SkillMode = "mono" }
-            "mono"  { $script:SkillMode = "mono" }
-            default {
-                Write-Say "Unrecognized choice '$choice', defaulting to multi."
-                $script:SkillMode = "multi"
-            }
-        }
-        Write-Say "Skill mode: $SkillMode"
-        return
-    }
-
-    $script:SkillMode = "multi"
 }
 
 # ── Install Binary ───────────────────────────────────────────────────────────
@@ -1354,40 +1268,18 @@ function Install-Binary {
 
 function Install-SkillsLocal {
     param([string]$Root)
-    $skillSrc = Join-Path (Join-Path $Root "skills") "mono"
     $multiSrc = Join-Path (Join-Path $Root "skills") "multi"
-
-    if ($SkillMode -eq "multi" -and (Test-MultiTreeHasSkills $multiSrc)) {
-        Write-Say ""
-        Write-Say "📦 Installing agent skills (multi) from local source: $multiSrc"
-        if (!(Install-MultiSkillsToHomes -MultiSrc $multiSrc -Root $HOME)) {
-            throw "multi Skill installation failed"
-        }
-    } else {
-        if ($SkillMode -eq "multi") {
-            Write-Say "⚠️  multi skill tree not found or empty at $multiSrc; falling back to mono."
-        }
-        if (!(Test-Path $skillSrc)) {
-            throw "Local skills directory not found: $skillSrc. Skills were NOT installed."
-        }
-
-        Write-Say ""
-        Write-Say "📦 Installing agent skills from local source: $skillSrc"
-
-        if (!(Install-SkillsToHomes -SkillSrc $skillSrc -Root $HOME)) {
-            throw "mono Skill installation failed"
-        }
+    if (!(Test-MultiTreeHasSkills $multiSrc)) {
+        throw "No installable multi Skills found at $multiSrc."
     }
-
-    if (Test-Path $multiSrc) {
-        Cache-MultiSkills -Source $multiSrc
+    Write-Say ""
+    Write-Say "📦 Installing agent skills from local source: $multiSrc"
+    if (!(Install-MultiSkillsToHomes -MultiSrc $multiSrc -Root $HOME)) {
+        throw "multi Skill installation failed"
     }
-    Cache-MonoSkills -Source $skillSrc
+    Cache-MultiSkills -Source $multiSrc
 }
 
-# Cache-MultiSkills mirrors install.sh cache_multi_skills: copies the multi/
-# tree to ~/.dws/skills/multi/ so `dws skill setup --mode multi` can find a
-# source without needing the source checkout or a re-download.
 function Cache-MultiSkills {
     param([string]$Source)
 
@@ -1403,144 +1295,6 @@ function Cache-MultiSkills {
     }
 }
 
-function Cache-MonoSkills {
-    param([string]$Source)
-
-    # Only refresh when the new bundle actually carries a mono tree — a
-    # multi-only bundle must never wipe a previously good mono cache.
-    if (!(Test-Path (Join-Path $Source "SKILL.md"))) { return }
-
-    $cacheDir = Join-Path $HOME ".dws\skills\mono"
-    try {
-        Publish-SkillCache -Source $Source -CacheDir $cacheDir | Out-Null
-    } catch {
-        Write-Say "⚠️ Mono Skill 缓存刷新失败，未覆盖原缓存: $cacheDir ($_)"
-    }
-}
-
-function Install-MonoToBase {
-    param(
-        [string]$SkillSrc,
-        [string]$BaseDir,
-        [string]$Label
-    )
-
-    if (!(Test-Path $BaseDir)) {
-        New-Item -ItemType Directory -Path $BaseDir -Force | Out-Null
-    }
-    $stageRoot = Join-Path $BaseDir (".dws-mono-set-" + [guid]::NewGuid().ToString("N"))
-    $stagedSkill = Join-Path $stageRoot $SkillName
-    $dest = Join-Path $BaseDir $SkillName
-    $backups = @()
-    $published = @()
-    try {
-        # Stage the complete mono tree before moving any Agent-visible
-        # directory, including every mutually-exclusive managed multi Skill.
-        New-Item -ItemType Directory -Path $stageRoot -Force -ErrorAction Stop | Out-Null
-        Copy-DirRecursive -Source $SkillSrc -Destination $stagedSkill | Out-Null
-
-        $victims = [System.Collections.Generic.List[string]]::new()
-        $victims.Add($dest)
-        foreach ($existing in Get-ChildItem -Path $BaseDir -Directory -ErrorAction SilentlyContinue) {
-            if ($existing.FullName -eq $stageRoot) { continue }
-            if (Test-ManagedMultiSkillDir -Dir $existing.FullName) {
-                $victims.Add($existing.FullName)
-            }
-        }
-
-        $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($victim in $victims) {
-            if (!$seen.Add($victim)) { continue }
-            $backupPath = ""
-            if (!(Backup-SkillDir -Dir $victim -BackupPath ([ref]$backupPath))) {
-                throw "Skill 备份失败: $victim"
-            }
-            if ($backupPath) {
-                $backups += [pscustomobject]@{ Original = $victim; Backup = $backupPath }
-            }
-        }
-
-        Move-SkillPath -Source $stagedSkill -Destination $dest
-        $published += [pscustomobject]@{ Path = $dest; Source = $SkillSrc }
-        Assert-SkillPathCopy -Source $SkillSrc -Destination $dest
-    } catch {
-        $transactionError = $_
-        if (!(Restore-MultiSkillSet -Published $published -Backups $backups)) {
-            Write-Say "⚠️  原 Skill 集合自动恢复不完整，请检查上方备份路径"
-        }
-        Write-Say "⚠️  mono Skill 集合发布失败，目标已回滚: $BaseDir ($transactionError)"
-        return $false
-    } finally {
-        if (Test-Path $stageRoot) {
-            Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    $fileCount = (Get-ChildItem -Path $dest -Recurse -File).Count
-    Write-Say "✅ Skills → $Label ($fileCount files)"
-    return $true
-}
-
-function Install-SkillsToHomes {
-    param(
-        [string]$SkillSrc,
-        [string]$Root = $HOME
-    )
-
-    $installed = 0
-    $attempted = 1
-    $failed = 0
-    $canonical = Join-Path $Root ".agents\skills"
-    if (Install-MonoToBase -SkillSrc $SkillSrc -BaseDir $canonical -Label "~\.agents\skills\$SkillName") { $installed++ } else { $failed++ }
-    if ($installed -eq 0) { return $false }
-    $seenBases = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($agent in @($AgentRegistry) + @($LegacyAgentCleanupTargets)) {
-        $baseDir = Resolve-AgentSkillBase -Root $Root -Agent $agent
-        if ([string]::IsNullOrWhiteSpace($baseDir)) { continue }
-        $baseKey = [System.IO.Path]::GetFullPath($baseDir).TrimEnd([char[]]@('\', '/'))
-        if (!$seenBases.Add($baseKey)) { continue }
-        if (!(Test-AgentSkillBaseDetected -BaseDir $baseDir -Agent $agent)) { continue }
-        if (Test-SamePhysicalSkillRoot -Left $baseDir -Right $canonical) { continue }
-        $attempted++
-        if ($agent.Universal) {
-            # Cleanup-only migration: universal Agents read the canonical store
-            # directly, so nothing is installed here. Leaving an obsolete copy
-            # behind is a warning, never a reason to fail an install whose
-            # canonical store and links all succeeded.
-            if (!(Move-AgentSkillRootToBackup -Root $Root -BaseDir $baseDir)) {
-                Write-Say "⚠️  Agent Skill 旧副本迁移失败（不影响本次安装）: $baseDir"
-            }
-            continue
-        }
-        if (Publish-CanonicalSkillLinks -Root $Root -BaseDir $baseDir -Mode "mono") {
-            $installed++
-        } else {
-            if (Install-MonoToBase -SkillSrc $SkillSrc -BaseDir $baseDir -Label (Join-Path $baseDir $SkillName)) {
-                Write-Say "ℹ️  $baseDir 已自动使用兼容方式安装，可正常使用"
-                $installed++
-            } else { $failed++ }
-        }
-    }
-    if ($installed -eq 0) {
-        Write-Say "⚠️  未安装任何 mono Skill：所有检测到的 Agent 目标均失败"
-        return $false
-    }
-    if ($failed -gt 0) {
-        Write-Say "⚠️  有 $failed 个 Agent 目标安装 mono Skill 失败"
-        return $false
-    }
-    Remove-Item -LiteralPath (Join-Path $SkillStateRoot "skills-state.json") -Force -ErrorAction SilentlyContinue
-    Write-Say "✅ DWS Skills 安装完成"
-    Write-Say "   统一安装位置：$canonical"
-    Write-Say "   已自动适配本机上检测到的 Agent"
-    Write-Say "ℹ️  下一步：请重启已打开的 Agent，使新 Skills 生效"
-    return $true
-}
-
-# Test-MultiTreeHasSkills returns $true only when the multi bundle directory
-# contains at least one product skill (a subdirectory with a SKILL.md). An
-# empty or corrupt multi\ tree must never select the multi branch: installing
-# it would delete existing dws\ + dingtalk-* skills and lay down nothing.
 function Test-MultiTreeHasSkills {
     param([string]$MultiSrc)
     if (!(Test-Path $MultiSrc)) { return $false }
@@ -1552,7 +1306,7 @@ function Test-MultiTreeHasSkills {
 
 # Install the multi skill bundle (one subdirectory per product skill) into all
 # agent homes as sibling directories, mirroring `dws skill setup --mode multi`.
-# Mutual exclusion: the mono leftover (<home>\dws) and stale DWS-managed Skills
+# The old dws Skill and stale DWS-managed Skills
 # not present in the new bundle are removed first.
 function Install-MultiSkillsToHomes {
     param(
@@ -1585,14 +1339,14 @@ function Install-MultiSkillsToHomes {
         if (Test-SamePhysicalSkillRoot -Left $baseDir -Right $canonical) { continue }
         $attempted++
         if ($agent.Universal) {
-            # Cleanup-only migration (see Install-SkillsToHomes): a retire
+            # Cleanup-only migration: a retirement
             # failure must not fail an otherwise complete install.
             if (!(Move-AgentSkillRootToBackup -Root $Root -BaseDir $baseDir)) {
                 Write-Say "⚠️  Agent Skill 旧副本迁移失败（不影响本次安装）: $baseDir"
             }
             continue
         }
-        if (Publish-CanonicalSkillLinks -Root $Root -BaseDir $baseDir -Mode "multi" -BundleNames $bundleNames) {
+        if (Publish-CanonicalSkillLinks -Root $Root -BaseDir $baseDir -BundleNames $bundleNames) {
             $installed++
             $multiTargets += @{ path = $baseDir; method = "link"; canonical = $canonical }
         } else {
@@ -1802,49 +1556,14 @@ function Install-Skills {
         $extractRoot = Join-Path $tmpDir "skills"
         Expand-Archive -Path $zipPath -DestinationPath $extractRoot -Force
 
-        # Prefer the explicit mono/ subtree; fall back to legacy nested or zip root.
-        $skillSrc = $extractRoot
-        $monoRoot = Join-Path $extractRoot "mono"
-        if ((Test-Path $monoRoot) -and (Test-Path (Join-Path $monoRoot "SKILL.md"))) {
-            $skillSrc = $monoRoot
-        } elseif (Test-Path (Join-Path $extractRoot "$SkillName\SKILL.md")) {
-            $skillSrc = Join-Path $extractRoot $SkillName
-        }
-
-        # Multi first: a release may ship only the multi\ tree without the
-        # root mono copy, so the mono SKILL.md gate must never block a multi
-        # install. An empty/corrupt multi\ tree (no *\SKILL.md) falls back to
-        # mono with a warning — installing it would wipe existing skills and
-        # lay down nothing.
         $multiRoot = Join-Path $extractRoot "multi"
-        if ($SkillMode -eq "multi" -and (Test-MultiTreeHasSkills $multiRoot)) {
-            if (!(Install-MultiSkillsToHomes -MultiSrc $multiRoot -Root $HOME)) {
-                throw "multi Skill installation failed"
-            }
-        } else {
-            if ($SkillMode -eq "multi") {
-                Write-Say "⚠️  multi skill tree not found or empty in release asset; falling back to mono."
-            }
-            if (!(Test-Path (Join-Path $skillSrc "SKILL.md"))) {
-                Write-Say "⚠️  Skills not found in release asset. Trying local source..."
-                $localRoot = Resolve-SourceRoot
-                if ($localRoot) {
-                    Install-SkillsLocal -Root $localRoot
-                    return
-                }
-                throw "No usable skills found in release asset and no local source checkout found. Skills were NOT installed."
-            }
-            if (!(Install-SkillsToHomes -SkillSrc $skillSrc -Root $HOME)) {
-                throw "mono Skill installation failed"
-            }
+        if (!(Test-MultiTreeHasSkills $multiRoot)) {
+            throw "No installable multi Skills found in dws-skills.zip."
         }
-
-        # Cache the multi/ tree (and a mono copy) under ~/.dws/skills so that
-        # subsequent `dws skill setup --mode multi|mono` can find a source.
-        if (Test-Path $multiRoot) {
-            Cache-MultiSkills -Source $multiRoot
+        if (!(Install-MultiSkillsToHomes -MultiSrc $multiRoot -Root $HOME)) {
+            throw "multi Skill installation failed"
         }
-        Cache-MonoSkills -Source $skillSrc
+        Cache-MultiSkills -Source $multiRoot
     } finally {
         Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -2542,6 +2261,7 @@ function Build-SharedSchemaCache {
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
+Assert-SkillMode
 $SourceRoot = Resolve-SourceRoot
 
 Write-Banner
@@ -2549,10 +2269,6 @@ Write-Banner
 # Pick GitHub vs Gitee mirror (auto-fallback when GitHub is unreachable).
 # Skipped when installing from a local source checkout (no download needed).
 if (-not $SourceRoot) { Resolve-Source }
-
-if (!$NoSkills) {
-    Resolve-SkillMode
-}
 
 if ($SourceRoot -and !$SkillsOnly -and ($Version -eq "latest")) {
     Install-BinaryFromSource -Root $SourceRoot

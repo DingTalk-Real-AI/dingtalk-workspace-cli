@@ -43,16 +43,15 @@ class DingtalkWorkspaceCli < Formula
       pkgshare.install source if File.exist?(source)
     end
 
-    skill_dest = pkgshare/"skills/dws"
-    skill_dest.mkpath
+    skill_dest = pkgshare/"skills"
     resource("skills").stage do
-      cp_r(Dir["*"], skill_dest)
+      skill_dest.install "multi"
     end
   end
 
   def caveats
     <<~EOS
-      Agent Skills are bundled in #{pkgshare}/skills/dws.
+      Agent Skills are bundled in #{pkgshare}/skills/multi.
       Run `dws skill setup` to install them into your Agent directories.
 
     EOS

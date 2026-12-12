@@ -24,7 +24,6 @@ func TestShouldHaveNoWriteFallbackWhenChatThreadPromoteRetiredGivenIntentGuides(
 	root := repoRoot(t)
 	want := "| \"把群里这条已有消息转成 Thread/升级成群内话题\" | 消息升级为 Thread（已下线） | — | — | 当前无等价替代；仅当用户改为新建话题时才使用 `chat thread send` |"
 	for _, path := range []string{
-		filepath.Join(root, "skills", "mono", "references", "intent-guide.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-shared", "references", "intent-guide.md"),
 	} {
 		data, err := os.ReadFile(path)

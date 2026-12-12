@@ -219,7 +219,7 @@ func TestCrossPlatformCoverageEmbeddedSkillAndTinyCommandsRemainingCoverage(t *t
 	fail := errors.New("failure")
 	embeddedSkillStat = func(string) (os.FileInfo, error) { return nil, nil }
 	embeddedSkillMkdirTemp = func(string, string) (string, error) { return "", fail }
-	if _, _, err := materializeEmbeddedSkillSource("codex"); !errors.Is(err, fail) {
+	if _, _, err := materializeEmbeddedSkillSource(); !errors.Is(err, fail) {
 		t.Fatalf("embedded mkdir error = %v", err)
 	}
 	embeddedSkillMkdirTemp = func(string, string) (string, error) { return t.TempDir(), nil }
@@ -228,25 +228,25 @@ func TestCrossPlatformCoverageEmbeddedSkillAndTinyCommandsRemainingCoverage(t *t
 	embeddedSkillWalkDir = func(_ string, fn fs.WalkDirFunc) error {
 		return fn("entry", nil, fail)
 	}
-	if _, _, err := materializeEmbeddedSkillSource("codex"); !errors.Is(err, fail) || !removed {
+	if _, _, err := materializeEmbeddedSkillSource(); !errors.Is(err, fail) || !removed {
 		t.Fatalf("embedded walk error = %v, removed=%v", err, removed)
 	}
 	embeddedSkillWalkDir = func(_ string, fn fs.WalkDirFunc) error {
 		return fn("skills/codex/file", fakeSkillDirEntry{}, nil)
 	}
 	embeddedSkillReadFile = func(string) ([]byte, error) { return nil, fail }
-	if _, _, err := materializeEmbeddedSkillSource("codex"); !errors.Is(err, fail) {
+	if _, _, err := materializeEmbeddedSkillSource(); !errors.Is(err, fail) {
 		t.Fatalf("embedded read error = %v", err)
 	}
 	embeddedSkillReadFile = func(string) ([]byte, error) { return []byte("skill"), nil }
 	embeddedSkillMkdirAll = func(string, os.FileMode) error { return fail }
-	if _, _, err := materializeEmbeddedSkillSource("codex"); !errors.Is(err, fail) {
+	if _, _, err := materializeEmbeddedSkillSource(); !errors.Is(err, fail) {
 		t.Fatalf("embedded nested mkdir error = %v", err)
 	}
 	embeddedSkillWalkDir = func(_ string, fn fs.WalkDirFunc) error {
 		return fn("skills/codex/dir", fakeSkillDirEntry{dir: true}, nil)
 	}
-	if _, _, err := materializeEmbeddedSkillSource("codex"); !errors.Is(err, fail) {
+	if _, _, err := materializeEmbeddedSkillSource(); !errors.Is(err, fail) {
 		t.Fatalf("embedded directory mkdir error = %v", err)
 	}
 	embeddedSkillWalkDir = func(_ string, fn fs.WalkDirFunc) error {
@@ -254,7 +254,7 @@ func TestCrossPlatformCoverageEmbeddedSkillAndTinyCommandsRemainingCoverage(t *t
 	}
 	embeddedSkillMkdirAll = func(string, os.FileMode) error { return nil }
 	embeddedSkillWriteFile = func(string, []byte, os.FileMode) error { return fail }
-	if _, _, err := materializeEmbeddedSkillSource("codex"); !errors.Is(err, fail) {
+	if _, _, err := materializeEmbeddedSkillSource(); !errors.Is(err, fail) {
 		t.Fatalf("embedded write error = %v", err)
 	}
 

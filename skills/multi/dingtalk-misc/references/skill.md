@@ -9,7 +9,7 @@
 | "搜索技能 / 找技能" | `dws skill search --query "<关键词>" [--source DingtalkMarket\|OrgInternal]` |
 | "下载技能包" | `dws skill get --skill-id <skillId>` |
 | "安装市场技能" | `dws skill install <skillId> <target>` |
-| "安装 DWS mono/multi skills" | `dws skill setup --mode <mono\|multi> --target <target>` |
+| "安装 DWS 内置 Skill" | `dws skill setup --target <target>` |
 
 ## 约束
 
@@ -73,12 +73,11 @@ Example:
 Usage:
   dws skill setup [flags]
 Example:
-  dws skill setup --mode mono
   dws skill setup --mode multi --target qoder
   dws skill setup --mode multi -s aitable -s calendar --target qoder
   dws skill setup --mode multi -x live -x devdoc --target qoder
 Flags:
-      --mode string       mono | multi
+      --mode string       multi（默认，可省略）
       --target string     目标 Agent，默认 all
       --source string     显式 skill 源目录
   -s, --skill strings     multi 模式只安装指定子 skill
@@ -86,7 +85,7 @@ Flags:
       --yes               仅脚本使用：跳过确认（删除仍先备份）
 ```
 
-`--skill` 与 `--exclude` 互斥。未指定 `--source` 时使用当前二进制内置的 skill 版本。setup 会清理对面模式残留与不在 bundle 内的过期 skill；这些目录在确认前逐条列出，删除前先备份到 `~/.dws/skill-backups/`，备份失败的目录保留原样。代用户执行时不要附加 `--yes` 绕过确认。
+`--skill` 与 `--exclude` 互斥。未指定 `--source` 时使用当前二进制内置的 Skill 版本。全量安装时清理旧 `dws/` 和不在 bundle 内的过期受管 Skill。这些目录会在确认前逐条列出，随后备份到 `~/.dws/skill-backups/`，备份成功后才清理。代用户执行时不要附加 `--yes` 绕过确认。
 
 ## 上下文传递
 
@@ -95,4 +94,4 @@ Flags:
 | `skill search` | `skillId`、版本、来源、安全状态 | 下载或安装 |
 | `skill get` | 临时目录 | 本地检查 |
 | `skill install` | 安装目标与结果 | 确认指定 Agent 已安装 |
-| `skill setup` | 已安装/保留/跳过的 skill 列表 | 验证 mono/multi 部署 |
+| `skill setup` | 已安装/保留/跳过的 skill 列表 | 验证内置 Skill 部署 |

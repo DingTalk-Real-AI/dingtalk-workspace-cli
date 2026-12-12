@@ -26,9 +26,8 @@ func TestCrossPlatformCoverageSkillSetupPlanPreviewDeclineAndExecutionMatch(t *t
 	}
 	useManagedSkillNames(t, "dingtalk-stale")
 
-	testseam.Swap(t, &skillSetupResolveMode, func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil })
-	testseam.Swap(t, &skillSetupResolveSource, func(string, string) (string, func(), error) { return source, func() {}, nil })
-	testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) { return []string{dest}, nil })
+	testseam.Swap(t, &skillSetupResolveSource, func(string) (string, func(), error) { return source, func() {}, nil })
+	testseam.Swap(t, &skillSetupResolveTargets, func(string) ([]string, error) { return []string{dest}, nil })
 	testseam.Swap(t, &skillSetupListMulti, func(string) ([]string, error) {
 		return []string{"dingtalk-a", "dingtalk-shared"}, nil
 	})
@@ -115,11 +114,11 @@ func TestCrossPlatformCoverageSkillSetupPlanPreviewDeclineAndExecutionMatch(t *t
 	}
 
 	// A filtered multi plan replaces only selected same-name skills and leaves
-	// unselected siblings out of the backup set.
+	// unselected siblings and the legacy dws Skill out of the backup set.
 	if err := os.MkdirAll(filepath.Join(dest, "dws"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	filtered, err := buildSkillSetupPlan(skillSetupModeMulti, source, []string{dest}, []string{"dingtalk-a"}, true)
+	filtered, err := buildSkillSetupPlan(source, []string{dest}, []string{"dingtalk-a"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,22 +126,8 @@ func TestCrossPlatformCoverageSkillSetupPlanPreviewDeclineAndExecutionMatch(t *t
 	for _, backup := range filtered.Targets[0].Backups {
 		filteredPaths = append(filteredPaths, backup.Path)
 	}
-	if !reflect.DeepEqual(filteredPaths, []string{filepath.Join(dest, "dingtalk-a"), filepath.Join(dest, "dws")}) {
+	if !reflect.DeepEqual(filteredPaths, []string{filepath.Join(dest, "dingtalk-a")}) {
 		t.Fatalf("filtered backups = %v", filteredPaths)
-	}
-}
-
-func TestCrossPlatformCoverageSkillSetupMonoPlanIncludesSameNameTarget(t *testing.T) {
-	dest := filepath.Join(t.TempDir(), ".agents", "skills", "dws")
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := buildSkillSetupPlan(skillSetupModeMono, "source", []string{dest}, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plan.Targets) != 1 || len(plan.Targets[0].Backups) != 1 || plan.Targets[0].Backups[0].Path != dest || plan.Targets[0].Backups[0].Reason != skillSetupBackupReplace {
-		t.Fatalf("mono plan = %#v", plan)
 	}
 }
 
@@ -158,7 +143,7 @@ func TestCrossPlatformCoverageSkillSetupGenericCleanupDerivesHomeFromConcreteTar
 		return "", errors.New("transient HOME failure")
 	})
 
-	plan, err := buildSkillSetupPlan(skillSetupModeMulti, "source", []string{canonical, dest}, []string{"dingtalk-chat"}, true)
+	plan, err := buildSkillSetupPlan("source", []string{canonical, dest}, []string{"dingtalk-chat"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +167,7 @@ func TestCrossPlatformCoverageSkillSetupCleanupOnlyExecutionBranches(t *testing.
 
 	t.Run("cleanup runs even after an install skip", func(t *testing.T) {
 		testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return t.TempDir(), nil })
-		plan := &skillSetupPlan{Mode: skillSetupModeMono, Source: "missing", Targets: []skillSetupTargetPlan{{Destination: "install"}, cleanup}}
+		plan := &skillSetupPlan{Source: "missing", MultiSkillNames: []string{"dingtalk-chat"}, Targets: []skillSetupTargetPlan{{Destination: filepath.Join(t.TempDir(), "skills")}, cleanup}}
 		installed, skipped, err := executeSkillSetupPlan(plan, io.Discard, io.Discard)
 		if err != nil || installed != 0 || skipped != 1 {
 			t.Fatalf("cleanup after skip = (%d, %d, %v)", installed, skipped, err)
@@ -195,7 +180,7 @@ func TestCrossPlatformCoverageSkillSetupCleanupOnlyExecutionBranches(t *testing.
 	t.Run("home failure keeps generic copy", func(t *testing.T) {
 		testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return "", failure })
 		var stderr bytes.Buffer
-		_, skipped, err := executeSkillSetupPlan(&skillSetupPlan{Mode: skillSetupModeMono, Targets: []skillSetupTargetPlan{cleanup}}, io.Discard, &stderr)
+		_, skipped, err := executeSkillSetupPlan(&skillSetupPlan{Targets: []skillSetupTargetPlan{cleanup}}, io.Discard, &stderr)
 		if err != nil || skipped != 0 || !strings.Contains(stderr.String(), "保留 universal Agent 旧副本") {
 			t.Fatalf("cleanup HOME failure = (%d, %v, %q)", skipped, err, stderr.String())
 		}
@@ -205,7 +190,7 @@ func TestCrossPlatformCoverageSkillSetupCleanupOnlyExecutionBranches(t *testing.
 		testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return t.TempDir(), nil })
 		testseam.Swap(t, &skillSetupBackupAndRemove, func(string, string) (string, error) { return "", failure })
 		var stderr bytes.Buffer
-		_, skipped, err := executeSkillSetupPlan(&skillSetupPlan{Mode: skillSetupModeMono, Targets: []skillSetupTargetPlan{cleanup}}, io.Discard, &stderr)
+		_, skipped, err := executeSkillSetupPlan(&skillSetupPlan{Targets: []skillSetupTargetPlan{cleanup}}, io.Discard, &stderr)
 		if err != nil || skipped != 0 || !strings.Contains(stderr.String(), "迁移失败") {
 			t.Fatalf("cleanup backup failure = (%d, %v, %q)", skipped, err, stderr.String())
 		}
@@ -219,7 +204,7 @@ func TestCrossPlatformCoverageSkillSetupPlanDeduplicatesAndFailsClosed(t *testin
 	}
 	// "dws" is synthetic but makes the mutual-exclusion target and selected
 	// same-name target overlap, pinning path deduplication in the plan itself.
-	plan, err := buildSkillSetupPlan(skillSetupModeMulti, "source", []string{dest}, []string{"dws"}, true)
+	plan, err := buildSkillSetupPlan("source", []string{dest}, []string{"dws"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,58 +213,48 @@ func TestCrossPlatformCoverageSkillSetupPlanDeduplicatesAndFailsClosed(t *testin
 	}
 
 	failure := errors.New("scan denied")
-	monoDest := filepath.Join(t.TempDir(), "agent", "dws")
-	if err := os.MkdirAll(filepath.Dir(monoDest), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	testseam.Swap(t, &skillSetupStat, func(string) (os.FileInfo, error) { return nil, failure })
-	testseam.Swap(t, &skillSetupLstat, func(string) (os.FileInfo, error) { return nil, failure })
-	if _, err := buildSkillSetupPlan(skillSetupModeMono, "source", []string{monoDest}, nil, false); err == nil || !strings.Contains(err.Error(), "\u68c0\u67e5\u5c06\u88ab\u66ff\u6362") {
+	testseam.Swap(t, &skillSetupLstat, func(path string) (os.FileInfo, error) {
+		if filepath.Base(path) == "dingtalk-a" {
+			return nil, failure
+		}
+		return os.Lstat(path)
+	})
+	if _, err := buildSkillSetupPlan("source", []string{dest}, []string{"dingtalk-a"}, true); !errors.Is(err, failure) {
 		t.Fatalf("replacement stat error = %v", err)
 	}
 
 	testseam.Swap(t, &skillSetupStat, func(string) (os.FileInfo, error) { return nil, os.ErrNotExist })
 	testseam.Swap(t, &skillSetupLstat, func(string) (os.FileInfo, error) { return nil, os.ErrNotExist })
 	testseam.Swap(t, &skillSetupReadDir, func(string) ([]os.DirEntry, error) { return nil, failure })
-	if _, err := buildSkillSetupPlan(skillSetupModeMulti, "source", []string{dest}, []string{"dingtalk-a"}, false); err == nil || !strings.Contains(err.Error(), "\u626b\u63cf\u8fc7\u671f") {
+	if _, err := buildSkillSetupPlan("source", []string{dest}, []string{"dingtalk-a"}, false); err == nil || !strings.Contains(err.Error(), "\u626b\u63cf\u8fc7\u671f") {
 		t.Fatalf("stale scan error = %v", err)
 	}
 }
 
 func TestCrossPlatformCoverageSkillSetupInstallWrappersFailOnPlanErrors(t *testing.T) {
-	t.Run("multi mono-leftover stat failure", func(t *testing.T) {
+	t.Run("old dws stat failure", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "skills")
 		failure := errors.New("stat denied")
-		testseam.Swap(t, &skillSetupStat, func(string) (os.FileInfo, error) {
-			return nil, failure
+		testseam.Swap(t, &skillSetupLstat, func(path string) (os.FileInfo, error) {
+			if path == filepath.Join(dest, "dws") {
+				return nil, failure
+			}
+			return os.Lstat(path)
 		})
 
+		if _, err := buildSkillSetupPlan("source", []string{dest}, []string{"dingtalk-a"}, true); err != nil {
+			t.Fatalf("filtered plan checked the legacy dws Skill: %v", err)
+		}
 		installed, skipped, err := installMultiSkillToHomes(
 			"source",
 			[]string{"dingtalk-a"},
-			[]string{filepath.Join(t.TempDir(), "skills")},
+			[]string{dest},
 			io.Discard,
 			io.Discard,
-			true,
+			false,
 		)
 		if installed != 0 || skipped != 1 || !errors.Is(err, failure) {
 			t.Fatalf("installMultiSkillToHomes = (%d, %d, %v), want (0, 1, %v)", installed, skipped, err, failure)
-		}
-	})
-
-	t.Run("mono multi-leftover scan failure", func(t *testing.T) {
-		failure := errors.New("scan denied")
-		testseam.Swap(t, &skillSetupReadDir, func(string) ([]os.DirEntry, error) {
-			return nil, failure
-		})
-
-		installed, skipped, err := installSkillToHomes(
-			"source",
-			[]string{filepath.Join(t.TempDir(), "skills", "dws")},
-			io.Discard,
-			io.Discard,
-		)
-		if installed != 0 || skipped != 1 || !errors.Is(err, failure) {
-			t.Fatalf("installSkillToHomes = (%d, %d, %v), want (0, 1, %v)", installed, skipped, err, failure)
 		}
 	})
 }
@@ -296,7 +271,6 @@ func TestCrossPlatformCoverageSkillSetupMergedEventPlanEdges(t *testing.T) {
 		})
 
 		_, err := buildSkillSetupPlan(
-			skillSetupModeMulti,
 			"source",
 			[]string{dest},
 			[]string{multiSharedSkill},
@@ -345,9 +319,9 @@ func TestCrossPlatformCoverageSkillSetupMergedEventPlanEdges(t *testing.T) {
 		}
 	})
 
-	t.Run("migration cleanup scan failure", func(t *testing.T) {
+	t.Run("full migration cleanup scan failure", func(t *testing.T) {
 		failure := errors.New("cleanup stat denied")
-		testseam.Swap(t, &skillSetupStat, func(string) (os.FileInfo, error) {
+		testseam.Swap(t, &skillSetupLstat, func(string) (os.FileInfo, error) {
 			return nil, failure
 		})
 		dest := filepath.Join(t.TempDir(), "skills")
@@ -357,7 +331,7 @@ func TestCrossPlatformCoverageSkillSetupMergedEventPlanEdges(t *testing.T) {
 			[]string{multiEventSkill, multiSharedSkill},
 			[]string{dest},
 			[]string{dest},
-			true,
+			false,
 			io.Discard,
 			io.Discard,
 		)
@@ -370,7 +344,7 @@ func TestCrossPlatformCoverageSkillSetupMergedEventPlanEdges(t *testing.T) {
 func TestCrossPlatformCoverageSkillSetupEmptyCleanupPlansAreNoOps(t *testing.T) {
 	dest := t.TempDir()
 	var out, errOut bytes.Buffer
-	if err := cleanupMutualExclusion(dest, skillSetupModeMulti, &out, &errOut); err != nil {
+	if err := cleanupLegacyDwsSkill(dest, &out, &errOut); err != nil {
 		t.Fatal(err)
 	}
 	if err := removeStaleMultiSkills(dest, []string{"dingtalk-a"}, &out, &errOut); err != nil {
@@ -385,7 +359,6 @@ func TestCrossPlatformCoverageSkillSetupSameNameBackupFailureSkipsTarget(t *test
 	home := t.TempDir()
 	dest := filepath.Join(home, ".agents", "skills")
 	plan := &skillSetupPlan{
-		Mode:            skillSetupModeMulti,
 		Source:          "source",
 		MultiSkillNames: []string{"dingtalk-a"},
 		Targets: []skillSetupTargetPlan{{

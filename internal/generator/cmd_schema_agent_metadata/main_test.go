@@ -203,7 +203,7 @@ func TestValidateAgentMetadataOutputIsolationAllowsSeparateHintTargets(t *testin
 
 func TestValidateAgentMetadataOutputIsolationProtectsAllSourceKinds(t *testing.T) {
 	root := t.TempDir()
-	skillPath := filepath.Join(root, "skills/mono/SKILL.md")
+	skillPath := filepath.Join(root, "skills/multi/dingtalk-shared/SKILL.md")
 	hintsDir := filepath.Join(root, "internal/cli/schema_hints")
 	if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func TestValidateAgentMetadataOutputIsolationProtectsAllSourceKinds(t *testing.T
 		t.Fatal(err)
 	}
 	inputs := []outputguard.Input{
-		{Name: "main Skill input", Path: "skills/mono/SKILL.md"},
+		{Name: "main Skill input", Path: "skills/multi/dingtalk-shared/SKILL.md"},
 		{Name: "structured hint input directory", Path: "internal/cli/schema_hints"},
 	}
 	for _, test := range []struct {

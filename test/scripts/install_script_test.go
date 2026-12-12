@@ -72,7 +72,6 @@ func newInstallSourceFixture(t *testing.T) *installSourceFixture {
 	// tests need only that layout plus small representative skill trees.
 	mustWriteFile(t, filepath.Join(root, "go.mod"), []byte("module example.com/dws-install-test\n"), 0o644)
 	mustWriteFile(t, filepath.Join(root, "cmd", ".keep"), nil, 0o644)
-	mustWriteFile(t, filepath.Join(root, "skills", "mono", "SKILL.md"), []byte("# Test skill\n"), 0o644)
 	mustWriteFile(t, filepath.Join(root, "skills", "multi", "dingtalk-test", "SKILL.md"), []byte("# Test split skill\n"), 0o644)
 	mustWriteFile(t, filepath.Join(root, "skills", "multi", "dws-shared", "SKILL.md"), []byte("# Test shared skill\n"), 0o644)
 	stubRoot := filepath.Join(root, "stubs")
@@ -99,7 +98,7 @@ done
 }
 
 func (f *installSourceFixture) env(extra ...string) []string {
-	return f.envWithSkillMode("mono", extra...)
+	return f.envWithSkillMode("", extra...)
 }
 
 // envWithSkillMode builds the fixture environment. An empty mode omits
@@ -165,6 +164,67 @@ func TestInstallScriptSourceModeInstallsBinary(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(installDir, ".dws-runtime")); !os.IsNotExist(err) {
 		t.Fatalf("source install published a legacy sidecar: %v", err)
+	}
+}
+
+func TestInstallScriptSourceModeCLIOnlyIgnoresRetiredSkillMode(t *testing.T) {
+	t.Parallel()
+
+	fixture := newInstallSourceFixture(t)
+	installDir := filepath.Join(fixture.root, "bin")
+	legacy := seedAgentHome(t, fixture.fakeHome, "dws", "old dws Skill\n")
+	runInstallScript(t, fixture.scriptPath, fixture.envWithSkillMode("mono",
+		"DWS_INSTALL_DIR="+installDir, "DWS_NO_SKILLS=1",
+	))
+	if body, err := os.ReadFile(filepath.Join(installDir, "dws")); err != nil || string(body) != "fake-binary\n" {
+		t.Fatalf("CLI-only install binary = %q, %v", body, err)
+	}
+	if body, err := os.ReadFile(legacy); err != nil || string(body) != "old dws Skill\n" {
+		t.Fatalf("CLI-only install changed the old dws Skill: %q, %v", body, err)
+	}
+	if _, err := os.Lstat(filepath.Join(fixture.fakeHome, ".dws", "skills")); !os.IsNotExist(err) {
+		t.Fatalf("CLI-only install wrote the Skill cache: %v", err)
+	}
+}
+
+func TestInstallPowerShellCLIOnlyIgnoresRetiredSkillMode(t *testing.T) {
+	pwsh := lookPowerShellForScripts(t)
+	script := readTextFile(t, filepath.Join("..", "..", "scripts", "install.ps1"))
+	cut := strings.LastIndex(script, "# ── Main")
+	if cut < 0 {
+		t.Fatal("install.ps1 main section not found")
+	}
+	stubs := `
+function Resolve-SourceRoot { return $null }
+function Resolve-Source {}
+function Build-SharedSchemaCache {}
+function Install-Binary { Write-Host 'Installed fixture CLI' }
+function Install-Skills { throw 'Unexpected Skill installation' }
+`
+	harness := filepath.Join(t.TempDir(), "install.ps1")
+	mustWriteFile(t, harness, []byte("\xef\xbb\xbf"+script[:cut]+stubs+script[cut:]), 0o644)
+	for _, tt := range []struct {
+		name, noSkills, skillsOnly string
+		installsCLI                bool
+	}{
+		{name: "CLI only", noSkills: "1", skillsOnly: "0", installsCLI: true},
+		{name: "full install", noSkills: "0", skillsOnly: "0"},
+		{name: "skills-only takes precedence", noSkills: "1", skillsOnly: "1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", harness)
+			cmd.Env = append(os.Environ(),
+				"DWS_SKILL_MODE=mono", "DWS_NO_SKILLS="+tt.noSkills, "DWS_SKILLS_ONLY="+tt.skillsOnly,
+			)
+			out, err := cmd.CombinedOutput()
+			if tt.installsCLI {
+				if err != nil || !strings.Contains(string(out), "Installed fixture CLI") {
+					t.Fatalf("CLI-only install failed: %v\n%s", err, out)
+				}
+			} else if err == nil || !strings.Contains(string(out), "mono mode has been retired") {
+				t.Fatalf("install should reject retired mode: %v\n%s", err, out)
+			}
+		})
 	}
 }
 
@@ -2849,7 +2909,7 @@ func TestInstallScriptSourceModeInstallsSkillsIntoAgentsDir(t *testing.T) {
 		t.Fatalf("install.sh error = %v\noutput:\n%s", err, string(output))
 	}
 
-	skillPath := filepath.Join(fixture.fakeHome, ".agents", "skills", "dws", "SKILL.md")
+	skillPath := filepath.Join(fixture.fakeHome, ".agents", "skills", "dingtalk-test", "SKILL.md")
 	if _, err := os.Stat(skillPath); err != nil {
 		t.Fatalf("Stat(%s) error = %v\noutput:\n%s", skillPath, err, string(output))
 	}
@@ -3023,7 +3083,6 @@ func TestInstallEventScriptDegradesFailedAgentLoudly(t *testing.T) {
 		"multi/dingtalk-event/SKILL.md":  "event skill user_im_message_receive_o2o\n",
 		"multi/dingtalk-shared/SKILL.md": "shared prerequisite\n",
 		"multi/dingtalk-misc/SKILL.md":   "clean misc oa routing\n",
-		"mono/SKILL.md":                  "mono skill user_im_message_receive_o2o\n",
 	})
 	writeInstallerFixtureChecksums(t, releaseDir)
 	writeFakeCurl(t, filepath.Join(stubRoot, "curl"))
@@ -3249,7 +3308,7 @@ $restored = Restore-MultiSkillSet -Published @($record) -Backups @()
 if ($restored) { exit 15 }
 if (!(Test-Path -LiteralPath (Join-Path $publishedPath 'concurrent-user-data.txt') -PathType Leaf)) { exit 16 }
 
-# Copied mono/multi publications use the same identity-protected rollback.
+# Copied Skill publications use the same identity-protected rollback.
 $copySource = Join-Path $root 'copy-source'
 $copyPath = Join-Path $root 'published-copy'
 New-Item -ItemType Directory -Path $copySource -Force | Out-Null
@@ -3883,7 +3942,7 @@ readlink() {
   command readlink "$1"
 }
 
-if link_canonical_skills_to_base "$ROOT" "$BASE" multi "$BUNDLE"; then
+if link_canonical_skills_to_base "$ROOT" "$BASE" "$BUNDLE"; then
   printf 'UNEXPECTED-SUCCESS\n'
   exit 1
 fi
@@ -4228,7 +4287,6 @@ func TestInstallEventScriptStaticExpectations(t *testing.T) {
 		"user_im_message_receive_o2o",
 		".config/opencode/skills",
 		"$HOME/.dws/skills/multi/$EVENT_SKILL_NAME",
-		"$HOME/.dws/skills/mono",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("install-event.sh missing %q", want)
@@ -4277,8 +4335,6 @@ func TestInstallEventScriptInstallsBinaryAndEventSkills(t *testing.T) {
 		"multi/dingtalk-event/SKILL.md":  "event skill user_im_message_receive_o2o\n",
 		"multi/dingtalk-shared/SKILL.md": "shared prerequisite\n",
 		"multi/dingtalk-misc/SKILL.md":   "clean misc oa routing\n",
-		"mono/SKILL.md":                  "mono skill user_im_message_receive_o2o\n",
-		"SKILL.md":                       "legacy mono root\n",
 	})
 	writeInstallerFixtureChecksums(t, releaseDir)
 	writeFakeCurl(t, filepath.Join(stubRoot, "curl"))
@@ -4291,6 +4347,9 @@ func TestInstallEventScriptInstallsBinaryAndEventSkills(t *testing.T) {
 			t.Fatalf("MkdirAll(%s) error = %v", dir, err)
 		}
 	}
+	seedAgentHome(t, fakeHome, "dws", "old canonical dws Skill\n")
+	mustWriteFile(t, filepath.Join(fakeHome, ".codex", "skills", "dws", "SKILL.md"), []byte("old Codex dws Skill\n"), 0o644)
+	mustWriteFile(t, filepath.Join(fakeHome, ".claude", "skills", "dws", "SKILL.md"), []byte("old Claude dws Skill\n"), 0o644)
 	// Simulate both upgrade shapes: an old standalone Event skill and the
 	// short-lived folded Event-in-misc layout. An unrelated sibling must stay.
 	mustWriteFile(t, filepath.Join(fakeHome, ".agents", "skills", "dingtalk-event", "SKILL.md"), []byte("old standalone event\n"), 0o644)
@@ -4305,6 +4364,7 @@ func TestInstallEventScriptInstallsBinaryAndEventSkills(t *testing.T) {
 	cmd := exec.Command("sh", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"HOME="+fakeHome,
+		"CODEX_HOME=",
 		"PATH="+stubRoot+":"+os.Getenv("PATH"),
 		"EVENT_VERSION=v1.0.51",
 		"DWS_INSTALL_DIR="+installDir,
@@ -4326,7 +4386,6 @@ func TestInstallEventScriptInstallsBinaryAndEventSkills(t *testing.T) {
 		"Skill dingtalk-event",
 		"Skill dingtalk-shared",
 		"Skill dingtalk-misc",
-		"Skill dws",
 		"dws event consume user_im_message_receive_o2o",
 	} {
 		if !strings.Contains(got, want) {
@@ -4346,16 +4405,18 @@ func TestInstallEventScriptInstallsBinaryAndEventSkills(t *testing.T) {
 		".agents/skills/dingtalk-event/SKILL.md":     "user_im_message_receive_o2o",
 		".agents/skills/dingtalk-shared/SKILL.md":    "shared prerequisite",
 		".agents/skills/dingtalk-misc/SKILL.md":      "clean misc oa routing",
-		".agents/skills/dws/SKILL.md":                "user_im_message_receive_o2o",
+		".agents/skills/dws/SKILL.md":                "old canonical dws Skill\n",
+		".claude/skills/dingtalk-event/SKILL.md":     "user_im_message_receive_o2o",
+		".claude/skills/dws/SKILL.md":                "old Claude dws Skill\n",
+		".codex/skills/dws/SKILL.md":                 "old Codex dws Skill\n",
 		".dws/skills/multi/dingtalk-event/SKILL.md":  "user_im_message_receive_o2o",
 		".dws/skills/multi/dingtalk-shared/SKILL.md": "shared prerequisite",
 		".dws/skills/multi/dingtalk-misc/SKILL.md":   "clean misc oa routing",
-		".dws/skills/mono/SKILL.md":                  "user_im_message_receive_o2o",
 	}
 	for _, duplicate := range []string{
+		filepath.Join(fakeHome, ".dws", "skills", "mono"),
 		filepath.Join(fakeHome, ".codex", "skills", "dingtalk-event"),
 		filepath.Join(fakeHome, ".config", "opencode", "skills", "dingtalk-event"),
-		filepath.Join(fakeHome, ".codex", "skills", "dws"),
 	} {
 		if _, err := os.Lstat(duplicate); !os.IsNotExist(err) {
 			t.Fatalf("universal Agent duplicate remains at %s: %v", duplicate, err)
@@ -4408,7 +4469,6 @@ func TestInstallEventScriptSkillsOnlySkipsBinary(t *testing.T) {
 		"multi/dingtalk-event/SKILL.md":  "event skill user_im_message_receive_o2o\n",
 		"multi/dingtalk-shared/SKILL.md": "shared prerequisite\n",
 		"multi/dingtalk-misc/SKILL.md":   "clean misc oa routing\n",
-		"mono/SKILL.md":                  "mono skill user_im_message_receive_o2o\n",
 	})
 	writeInstallerFixtureChecksums(t, releaseDir)
 	writeFakeCurl(t, filepath.Join(stubRoot, "curl"))
@@ -4434,7 +4494,7 @@ func TestInstallEventScriptSkillsOnlySkipsBinary(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(installDir, "dws")); !os.IsNotExist(err) {
 		t.Fatalf("DWS_SKILLS_ONLY=1 should not install binary, stat err=%v\noutput:\n%s", err, string(output))
 	}
-	for _, name := range []string{"dingtalk-event", "dingtalk-shared", "dingtalk-misc", "dws"} {
+	for _, name := range []string{"dingtalk-event", "dingtalk-shared", "dingtalk-misc"} {
 		if _, err := os.Stat(filepath.Join(fakeHome, ".agents", "skills", name, "SKILL.md")); err != nil {
 			t.Fatalf("skills-only should install %s: %v\noutput:\n%s", name, err, string(output))
 		}
@@ -4454,7 +4514,6 @@ func TestInstallEventScriptPreflightFailureDoesNotChangeSkills(t *testing.T) {
 	writeZip(t, filepath.Join(releaseDir, "dws-skills.zip"), map[string]string{
 		"multi/dingtalk-event/SKILL.md":  "new event\n",
 		"multi/dingtalk-shared/SKILL.md": "new shared\n",
-		"mono/SKILL.md":                  "new mono\n",
 	})
 	writeInstallerFixtureChecksums(t, releaseDir)
 	writeFakeCurl(t, filepath.Join(stubRoot, "curl"))
@@ -4503,7 +4562,6 @@ func TestInstallEventChecksumMismatchPreservesExistingSkills(t *testing.T) {
 		"multi/dingtalk-event/SKILL.md":  "new event\n",
 		"multi/dingtalk-shared/SKILL.md": "new shared\n",
 		"multi/dingtalk-misc/SKILL.md":   "new misc\n",
-		"mono/SKILL.md":                  "new mono\n",
 	})
 	mustWriteFile(t, filepath.Join(releaseDir, "checksums.txt"), []byte(strings.Repeat("0", 64)+"  dws-skills.zip\n"), 0o644)
 	writeFakeCurl(t, filepath.Join(stubRoot, "curl"))
@@ -4646,12 +4704,12 @@ func TestInstallScriptsUseFlattenedSkillsSourceRoot(t *testing.T) {
 	}{
 		{
 			relPath: filepath.Join("..", "..", "scripts", "install.sh"),
-			want:    `skill_src="${root}/skills/mono"`,
+			want:    `multi_src="$1/skills/multi"`,
 			avoid:   `skill_src="${root}/skills/${SKILL_NAME}"`,
 		},
 		{
 			relPath: filepath.Join("..", "..", "scripts", "install.ps1"),
-			want:    `$skillSrc = Join-Path (Join-Path $Root "skills") "mono"`,
+			want:    `$multiSrc = Join-Path (Join-Path $Root "skills") "multi"`,
 			avoid:   `$skillSrc = Join-Path $Root "skills\$SkillName"`,
 		},
 	}
@@ -4673,55 +4731,6 @@ func TestInstallScriptsUseFlattenedSkillsSourceRoot(t *testing.T) {
 		}
 		if strings.Contains(text, tc.avoid) {
 			t.Fatalf("%s still references legacy nested skills root %q", scriptPath, tc.avoid)
-		}
-	}
-}
-
-func TestInstallScriptsExposeSkillModeSelection(t *testing.T) {
-	t.Parallel()
-
-	shPath, err := filepath.Abs(filepath.Join("..", "..", "scripts", "install.sh"))
-	if err != nil {
-		t.Fatalf("Abs(install.sh) error = %v", err)
-	}
-	shData, err := os.ReadFile(shPath)
-	if err != nil {
-		t.Fatalf("ReadFile(%s) error = %v", shPath, err)
-	}
-	shText := string(shData)
-
-	// install.sh must honor DWS_SKILL_MODE, expose mono/multi, and check TTY via [ -t 0 ].
-	for _, want := range []string{
-		"DWS_SKILL_MODE",
-		"mono",
-		"multi",
-		"[ -t 0 ]",
-		"dws skill setup --mode multi",
-	} {
-		if !strings.Contains(shText, want) {
-			t.Fatalf("install.sh missing %q (needed for skill mode selection)", want)
-		}
-	}
-
-	ps1Path, err := filepath.Abs(filepath.Join("..", "..", "scripts", "install.ps1"))
-	if err != nil {
-		t.Fatalf("Abs(install.ps1) error = %v", err)
-	}
-	ps1Data, err := os.ReadFile(ps1Path)
-	if err != nil {
-		t.Fatalf("ReadFile(%s) error = %v", ps1Path, err)
-	}
-	ps1Text := string(ps1Data)
-
-	for _, want := range []string{
-		"DWS_SKILL_MODE",
-		"mono",
-		"multi",
-		"IsInputRedirected",
-		"dws skill setup --mode multi",
-	} {
-		if !strings.Contains(ps1Text, want) {
-			t.Fatalf("install.ps1 missing %q (needed for skill mode selection)", want)
 		}
 	}
 }
@@ -4788,8 +4797,7 @@ func TestPolicyBinaryChecksReuseBuiltDWS(t *testing.T) {
 
 // TestInstallScriptsCacheMultiSkills verifies install.sh / install.ps1 /
 // install-skills.sh / build/npm/install.js all carry the wiring that caches
-// the multi/ tree to ~/.dws/skills/multi/ during install. This is what lets
-// `dws skill setup --mode multi` find a source on a fresh machine.
+// the multi/ tree to ~/.dws/skills/multi/ during install.
 func TestInstallScriptsCacheMultiSkills(t *testing.T) {
 	t.Parallel()
 
@@ -4802,7 +4810,6 @@ func TestInstallScriptsCacheMultiSkills(t *testing.T) {
 			wants: []string{
 				"cache_multi_skills",
 				"${HOME}/.dws/skills/multi",
-				"cache_mono_skills",
 			},
 		},
 		{
@@ -4810,14 +4817,12 @@ func TestInstallScriptsCacheMultiSkills(t *testing.T) {
 			wants: []string{
 				"Cache-MultiSkills",
 				".dws\\skills\\multi",
-				"Cache-MonoSkills",
 			},
 		},
 		{
 			relPath: filepath.Join("..", "..", "scripts", "install-skills.sh"),
 			wants: []string{
 				"${DWS_CACHE_ROOT}/skills/multi",
-				"${DWS_CACHE_ROOT}/skills/mono",
 			},
 		},
 		{
@@ -4826,7 +4831,6 @@ func TestInstallScriptsCacheMultiSkills(t *testing.T) {
 				"cacheUserSkills",
 				".dws",
 				"\"multi\"",
-				"\"mono\"",
 			},
 		},
 	}
@@ -4885,10 +4889,11 @@ func TestInstallScriptCachesMultiEndToEnd(t *testing.T) {
 		t.Fatalf("no dingtalk-* entries under %s: %v\noutput:\n%s", multiCache, entries, string(output))
 	}
 
-	// And verify mono cache.
-	monoCacheSkill := filepath.Join(fixture.fakeHome, ".dws", "skills", "mono", "SKILL.md")
-	if _, err := os.Stat(monoCacheSkill); err != nil {
-		t.Fatalf("missing mono cache SKILL.md at %s: %v", monoCacheSkill, err)
+	if len(entries) == 0 {
+		t.Fatal("multi cache is empty")
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(multiCache), "mono")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected cache for the retired layout: %v", err)
 	}
 }
 
@@ -4935,7 +4940,7 @@ func TestInstallScriptSourceModeDefaultMultiInstall(t *testing.T) {
 		"DWS_NO_SKILLS=0",
 	))
 
-	if !strings.Contains(output, "Installing agent skills (multi) from local source") {
+	if !strings.Contains(output, "Installing agent skills from local source") {
 		t.Fatalf("expected multi install branch, output:\n%s", output)
 	}
 
@@ -4972,120 +4977,21 @@ func TestInstallScriptSourceModeDefaultMultiInstall(t *testing.T) {
 	assertSkillProvenance(t, fixture.fakeHome, filepath.Join(base, "dingtalk-test"), "dingtalk-test", "install.sh")
 }
 
-// TestInstallScriptSourceModeEmptyMultiFallsBackToMono pins the empty-bundle
-// guard: a multi/ tree without any */SKILL.md must fall back to the mono
-// branch (with a warning) instead of wiping the user's existing skills and
-// installing nothing. The outcome must equal a normal mono install: dws/ is
-// replaced with the new mono content and dingtalk-* leftovers are removed by
-// mono mutual exclusion — the failure mode being guarded against is the
-// empty-state wipe.
-func TestInstallScriptSourceModeEmptyMultiFallsBackToMono(t *testing.T) {
+func TestInstallScriptSourceModeEmptyMultiPreservesInstalledSkills(t *testing.T) {
 	t.Parallel()
-
 	fixture := newInstallSourceFixture(t)
-	installDir := filepath.Join(fixture.root, "bin")
-
-	// Corrupt the multi tree: subdirs exist but no SKILL.md anywhere.
-	if err := os.Remove(filepath.Join(fixture.root, "skills", "multi", "dingtalk-test", "SKILL.md")); err != nil {
-		t.Fatalf("Remove(dingtalk-test/SKILL.md) error = %v", err)
+	if err := os.RemoveAll(filepath.Join(fixture.root, "skills", "multi")); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(fixture.root, "skills", "multi", "dws-shared")); err != nil {
-		t.Fatalf("RemoveAll(dws-shared) error = %v", err)
+	old := seedAgentHome(t, fixture.fakeHome, "dws", "old dws Skill\n")
+	cmd := exec.Command("sh", fixture.scriptPath)
+	cmd.Env = fixture.env("DWS_INSTALL_DIR="+filepath.Join(fixture.root, "bin"), "DWS_NO_SKILLS=0")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "No installable multi Skills") {
+		t.Fatalf("empty source result = %v\n%s", err, output)
 	}
-
-	seedAgentHome(t, fixture.fakeHome, "dws", "old mono\n")
-	seedAgentHome(t, fixture.fakeHome, "dingtalk-aitable", "pre-state official\n")
-	seedAgentHome(t, fixture.fakeHome, "dingtalk-keep", "keep\n")
-	seedAgentHome(t, fixture.fakeHome, "other-skill", "not dws\n")
-
-	output := runInstallScript(t, fixture.scriptPath, fixture.envWithSkillMode("multi",
-		"DWS_INSTALL_DIR="+installDir,
-		"DWS_NO_SKILLS=0",
-	))
-
-	if !strings.Contains(output, "falling back to mono") {
-		t.Fatalf("expected mono fallback warning, output:\n%s", output)
-	}
-
-	base := filepath.Join(fixture.fakeHome, ".agents", "skills")
-	data, err := os.ReadFile(filepath.Join(base, "dws", "SKILL.md"))
-	if err != nil || !strings.Contains(string(data), "# Test skill") {
-		t.Fatalf("mono dws/ not (re)installed from skills/mono (data=%q, err=%v) — empty multi must not wipe skills\noutput:\n%s", string(data), err, output)
-	}
-	// An unregistered dingtalk-* directory has unknown ownership and must survive.
-	if _, err := os.Stat(filepath.Join(base, "dingtalk-keep", "SKILL.md")); err != nil {
-		t.Errorf("unregistered dingtalk-keep should survive mono fallback: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(base, "dingtalk-aitable")); !os.IsNotExist(err) {
-		t.Errorf("pre-state official dingtalk-aitable should be migrated during mono fallback: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(base, "dingtalk-test")); !os.IsNotExist(err) {
-		t.Errorf("dingtalk-test must not be installed from the empty multi tree, stat err=%v", err)
-	}
-	if _, err := os.Stat(filepath.Join(base, "other-skill", "SKILL.md")); err != nil {
-		t.Errorf("non-DWS skill must be preserved: %v", err)
-	}
-}
-
-// TestInstallScriptSourceModeMonoMultiMonoExclusion runs mono → multi → mono
-// against the same fake HOME and asserts mutual exclusion in both directions,
-// including the dws-shared shared bundle.
-func TestInstallScriptSourceModeMonoMultiMonoExclusion(t *testing.T) {
-	t.Parallel()
-
-	fixture := newInstallSourceFixture(t)
-	installDir := filepath.Join(fixture.root, "bin")
-	base := filepath.Join(fixture.fakeHome, ".agents", "skills")
-
-	run := func(mode string) string {
-		t.Helper()
-		return runInstallScript(t, fixture.scriptPath, fixture.envWithSkillMode(mode,
-			"DWS_INSTALL_DIR="+installDir,
-			"DWS_NO_SKILLS=0",
-		))
-	}
-	assertPresent := func(rel string) {
-		t.Helper()
-		if _, err := os.Stat(filepath.Join(base, rel, "SKILL.md")); err != nil {
-			t.Errorf("%s/SKILL.md should exist: %v", rel, err)
-		}
-	}
-	assertAbsent := func(rel string) {
-		t.Helper()
-		if _, err := os.Stat(filepath.Join(base, rel)); !os.IsNotExist(err) {
-			t.Errorf("%s should be absent, stat err=%v", rel, err)
-		}
-	}
-
-	run("mono")
-	assertPresent("dws")
-	assertAbsent("dingtalk-test")
-	assertAbsent("dws-shared")
-
-	out := run("multi")
-	if !strings.Contains(out, "Installing agent skills (multi)") {
-		t.Fatalf("expected multi branch, output:\n%s", out)
-	}
-	assertAbsent("dws")
-	assertPresent("dingtalk-test")
-	assertPresent("dws-shared")
-
-	run("mono")
-	assertPresent("dws")
-	assertAbsent("dingtalk-test")
-	assertAbsent("dws-shared")
-
-	// Every mutual-exclusion removal along the mono→multi→mono chain must
-	// surface as a backup under ~/.dws/skill-backups/ with the old content
-	// intact, never as a silent hard delete.
-	if got := findSkillBackup(fixture.fakeHome, "dws", "# Test skill\n"); got == "" {
-		t.Errorf("mono dws/ replaced by the multi run should be backed up")
-	}
-	if got := findSkillBackup(fixture.fakeHome, "dingtalk-test", "# Test split skill\n"); got == "" {
-		t.Errorf("dingtalk-test replaced by the final mono run should be backed up")
-	}
-	if got := findSkillBackup(fixture.fakeHome, "dws-shared", "# Test shared skill\n"); got == "" {
-		t.Errorf("dws-shared replaced by the final mono run should be backed up")
+	if got, err := os.ReadFile(old); err != nil || string(got) != "old dws Skill\n" {
+		t.Fatalf("empty source modified installed Skill: %q, %v", got, err)
 	}
 }
 
@@ -5162,7 +5068,7 @@ func TestInstallScriptPrunePreservesUnmarkedStampDirs(t *testing.T) {
 	}
 	seedAgentHome(t, fixture.fakeHome, "dws", "old mono\n")
 
-	runInstallScript(t, fixture.scriptPath, fixture.envWithSkillMode("mono",
+	runInstallScript(t, fixture.scriptPath, fixture.envWithSkillMode("multi",
 		"DWS_INSTALL_DIR="+installDir,
 		"DWS_NO_SKILLS=0",
 	))
@@ -5206,24 +5112,6 @@ func TestInstallScriptBackupFailureKeepsOriginalDir(t *testing.T) {
 	mustWriteFile(t, filepath.Join(fixture.fakeHome, ".dws", "skill-backups"), []byte("not a directory\n"), 0o644)
 	seedAgentHome(t, fixture.fakeHome, "dws", "old mono\n")
 
-	monoCmd := exec.Command("sh", fixture.scriptPath)
-	monoCmd.Env = fixture.envWithSkillMode("mono",
-		"DWS_INSTALL_DIR="+installDir,
-		"DWS_NO_SKILLS=0",
-	)
-	monoOutput, monoErr := monoCmd.CombinedOutput()
-	if monoErr == nil {
-		t.Fatalf("mono install unexpectedly succeeded after backup failure:\n%s", monoOutput)
-	}
-	out := string(monoOutput)
-	if !strings.Contains(out, "保留原目录") {
-		t.Fatalf("expected backup-failure warning in mono output:\n%s", out)
-	}
-	data, err := os.ReadFile(filepath.Join(base, "dws", "SKILL.md"))
-	if err != nil || string(data) != "old mono\n" {
-		t.Fatalf("mono run must keep the original dws/ untouched on backup failure (data=%q, err=%v)\noutput:\n%s", string(data), err, out)
-	}
-
 	cmd := exec.Command("sh", fixture.scriptPath)
 	cmd.Env = fixture.envWithSkillMode("multi",
 		"DWS_INSTALL_DIR="+installDir,
@@ -5233,11 +5121,11 @@ func TestInstallScriptBackupFailureKeepsOriginalDir(t *testing.T) {
 	if runErr == nil {
 		t.Fatalf("multi install unexpectedly succeeded after backup failure:\n%s", output)
 	}
-	out = string(output)
+	out := string(output)
 	if !strings.Contains(out, "保留原目录") {
 		t.Fatalf("expected backup-failure warning in multi output:\n%s", out)
 	}
-	data, err = os.ReadFile(filepath.Join(base, "dws", "SKILL.md"))
+	data, err := os.ReadFile(filepath.Join(base, "dws", "SKILL.md"))
 	if err != nil || string(data) != "old mono\n" {
 		t.Fatalf("multi run must keep the mono leftover dws/ untouched on backup failure (data=%q, err=%v)\noutput:\n%s", string(data), err, out)
 	}
@@ -5572,7 +5460,7 @@ ln() {
   fi
   command ln "$@"
 }
-if link_canonical_skills_to_base "$HOME" "$DWS_TEST_BASE" multi "$DWS_TEST_BUNDLE"; then
+if link_canonical_skills_to_base "$HOME" "$DWS_TEST_BASE" "$DWS_TEST_BUNDLE"; then
   exit 2
 fi
 identity_dest="$DWS_TEST_BASE/identity-link"
@@ -6273,7 +6161,7 @@ exit 0
 	}
 }
 
-func TestInstallPowerShellMultiMonoSwitchEndToEnd(t *testing.T) {
+func TestInstallPowerShellMigratesLegacyDwsSkill(t *testing.T) {
 	pwsh, err := exec.LookPath("pwsh")
 	if err != nil {
 		if runtime.GOOS == "windows" {
@@ -6298,20 +6186,17 @@ func TestInstallPowerShellMultiMonoSwitchEndToEnd(t *testing.T) {
 	prefix := strings.ReplaceAll(string(data[:cut]), "$HOME", "$env:DWS_TEST_HOME")
 	prefix += `
 if (!(Install-MultiSkillsToHomes -MultiSrc $env:DWS_TEST_MULTI -Root $env:DWS_TEST_HOME)) { exit 2 }
-if (!(Install-SkillsToHomes -SkillSrc $env:DWS_TEST_MONO -Root $env:DWS_TEST_HOME)) { exit 3 }
-if (!(Install-MultiSkillsToHomes -MultiSrc $env:DWS_TEST_MULTI -Root $env:DWS_TEST_HOME)) { exit 4 }
 exit 0
 `
 	harnessPath := filepath.Join(t.TempDir(), "install-switch-harness.ps1")
-	mustWriteFile(t, harnessPath, []byte(prefix), 0o644)
+	mustWriteFile(t, harnessPath, []byte("\xef\xbb\xbf"+prefix), 0o644)
 
 	home := t.TempDir()
 	base := filepath.Join(home, ".agents", "skills")
 	multi := filepath.Join(t.TempDir(), "multi")
-	mono := filepath.Join(t.TempDir(), "mono")
 	mustWriteFile(t, filepath.Join(multi, "dingtalk-test", "SKILL.md"), []byte("new multi\n"), 0o644)
 	mustWriteFile(t, filepath.Join(multi, "dingtalk-shared", "SKILL.md"), []byte("shared\n"), 0o644)
-	mustWriteFile(t, filepath.Join(mono, "SKILL.md"), []byte("new mono\n"), 0o644)
+	seedAgentHome(t, home, "dws", "old dws Skill\n")
 	mustWriteFile(t, filepath.Join(base, "user-owned", "SKILL.md"), []byte("keep\n"), 0o644)
 	mustWriteFile(t, filepath.Join(base, "dingtalk-custom", "SKILL.md"), []byte("market skill\n"), 0o644)
 	mustWriteFile(t, filepath.Join(base, "dingtalk-aitable", "SKILL.md"), []byte("pre-state official\n"), 0o644)
@@ -6320,11 +6205,10 @@ exit 0
 	cmd.Env = append(os.Environ(),
 		"DWS_TEST_HOME="+home,
 		"DWS_TEST_MULTI="+multi,
-		"DWS_TEST_MONO="+mono,
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("PowerShell multi -> mono -> multi harness failed: %v\n%s", err, output)
+		t.Fatalf("PowerShell migration harness failed: %v\n%s", err, output)
 	}
 	for _, name := range []string{"dingtalk-test", "dingtalk-shared"} {
 		if _, err := os.Stat(filepath.Join(base, name, "SKILL.md")); err != nil {
@@ -6344,8 +6228,8 @@ exit 0
 		t.Fatalf("PowerShell switch retained pre-state official Skill: %v", err)
 	}
 	assertSkillProvenance(t, home, filepath.Join(base, "dingtalk-test"), "dingtalk-test", "install.ps1")
-	if matches, err := filepath.Glob(filepath.Join(home, ".dws", "skill-backups", "*", "*")); err != nil || len(matches) == 0 {
-		t.Fatalf("PowerShell switch created no recoverable backups: matches=%v err=%v\n%s", matches, err, output)
+	if findSkillBackupContent(home, "old dws Skill\n") == "" {
+		t.Fatalf("PowerShell migration did not back up dws/\n%s", output)
 	}
 }
 
@@ -6605,143 +6489,6 @@ fi
 	}
 }
 
-func TestInstallerShellMonoCopyFailureReturnsFailure(t *testing.T) {
-	for _, scriptName := range []string{"install.sh", "install-skills.sh"} {
-		scriptName := scriptName
-		t.Run(scriptName, func(t *testing.T) {
-			t.Parallel()
-			scriptPath, err := filepath.Abs(filepath.Join("..", "..", "scripts", scriptName))
-			if err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(scriptPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cut := strings.LastIndex(string(data), "\nmain\n")
-			if cut < 0 {
-				t.Fatalf("%s final main invocation not found", scriptName)
-			}
-			library := filepath.Join(t.TempDir(), scriptName+"-lib.sh")
-			mustWriteFile(t, library, data[:cut], 0o755)
-
-			home := t.TempDir()
-			source := filepath.Join(t.TempDir(), "mono")
-			base := filepath.Join(home, ".agents", "skills")
-			mustWriteFile(t, filepath.Join(source, "SKILL.md"), []byte("new mono\n"), 0o644)
-
-			installCall := `install_skills_to_homes "$DWS_TEST_SOURCE"`
-			if scriptName == "install-skills.sh" {
-				installCall = `install_skills_to_root "$DWS_TEST_SOURCE" "$HOME"`
-			}
-			harness := `. "$DWS_TEST_LIBRARY"
-cp() { return 1; }
-if ` + installCall + `; then
-  exit 2
-fi
-`
-			cmd := exec.Command("sh", "-c", harness)
-			cmd.Env = append(os.Environ(),
-				"HOME="+home,
-				"DWS_TEST_LIBRARY="+library,
-				"DWS_TEST_SOURCE="+source,
-			)
-			output, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("%s mono copy-failure harness failed: %v\n%s", scriptName, err, output)
-			}
-			if strings.Contains(string(output), "✅ Skills") {
-				t.Fatalf("%s reported mono success after copy failure:\n%s", scriptName, output)
-			}
-			if !strings.Contains(string(output), "未安装任何 mono Skill") {
-				t.Fatalf("%s did not report aggregate mono install failure:\n%s", scriptName, output)
-			}
-			if _, err := os.Stat(filepath.Join(base, "dws", "SKILL.md")); !os.IsNotExist(err) {
-				t.Fatalf("%s left a completed mono Skill after copy failure: %v", scriptName, err)
-			}
-		})
-	}
-}
-
-func TestInstallerShellMonoTransactionFailuresRestoreOldSet(t *testing.T) {
-	for _, scriptName := range []string{"install.sh", "install-skills.sh"} {
-		scriptName := scriptName
-		for _, failureKind := range []string{"backup", "publish"} {
-			failureKind := failureKind
-			t.Run(scriptName+"/"+failureKind, func(t *testing.T) {
-				t.Parallel()
-				scriptPath, err := filepath.Abs(filepath.Join("..", "..", "scripts", scriptName))
-				if err != nil {
-					t.Fatal(err)
-				}
-				data, err := os.ReadFile(scriptPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				cut := strings.LastIndex(string(data), "\nmain\n")
-				if cut < 0 {
-					t.Fatalf("%s final main invocation not found", scriptName)
-				}
-				library := filepath.Join(t.TempDir(), scriptName+"-lib.sh")
-				mustWriteFile(t, library, data[:cut], 0o755)
-
-				home := t.TempDir()
-				source := filepath.Join(t.TempDir(), "mono")
-				base := filepath.Join(home, ".agents", "skills")
-				first := filepath.Join(base, "dingtalk-aitable")
-				second := filepath.Join(base, "dingtalk-calendar")
-				mustWriteFile(t, filepath.Join(source, "SKILL.md"), []byte("new mono\n"), 0o644)
-				mustWriteFile(t, filepath.Join(first, "SKILL.md"), []byte("old first\n"), 0o644)
-				mustWriteFile(t, filepath.Join(second, "SKILL.md"), []byte("old second\n"), 0o644)
-
-				installCall := `install_skills_to_homes "$DWS_TEST_SOURCE"`
-				if scriptName == "install-skills.sh" {
-					installCall = `install_skills_to_root "$DWS_TEST_SOURCE" "$HOME"`
-				}
-				harness := `. "$DWS_TEST_LIBRARY"
-mv() {
-  if [ "$DWS_TEST_FAILURE_KIND" = backup ] && [ "${1%/}" = "$DWS_TEST_SECOND" ]; then
-    return 1
-  fi
-  if [ "$DWS_TEST_FAILURE_KIND" = publish ]; then
-    case "$1" in
-      */.dws-mono-set.*/dws/*) return 1 ;;
-    esac
-  fi
-  command mv "$@"
-}
-if ` + installCall + `; then
-  exit 2
-fi
-`
-				cmd := exec.Command("sh", "-c", harness)
-				cmd.Env = append(os.Environ(),
-					"HOME="+home,
-					"DWS_TEST_LIBRARY="+library,
-					"DWS_TEST_SOURCE="+source,
-					"DWS_TEST_SECOND="+second,
-					"DWS_TEST_FAILURE_KIND="+failureKind,
-				)
-				if output, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("%s mono %s-failure harness failed: %v\n%s", scriptName, failureKind, err, output)
-				}
-				if got, err := os.ReadFile(filepath.Join(first, "SKILL.md")); err != nil || string(got) != "old first\n" {
-					t.Fatalf("%s first multi Skill after mono %s failure = %q, err=%v", scriptName, failureKind, got, err)
-				}
-				if got, err := os.ReadFile(filepath.Join(second, "SKILL.md")); err != nil || string(got) != "old second\n" {
-					t.Fatalf("%s second multi Skill after mono %s failure = %q, err=%v", scriptName, failureKind, got, err)
-				}
-				if _, err := os.Stat(filepath.Join(base, "dws")); !os.IsNotExist(err) {
-					t.Fatalf("%s exposed mono dws after %s failure: %v", scriptName, failureKind, err)
-				}
-				if matches, err := filepath.Glob(filepath.Join(base, ".dws-mono-set.*")); err != nil || len(matches) != 0 {
-					t.Fatalf("%s mono staging leftovers after %s failure = %v, err=%v", scriptName, failureKind, matches, err)
-				}
-			})
-		}
-	}
-}
-
 func TestInstallPowerShellMultiTransactionFailuresRestoreOldSet(t *testing.T) {
 	pwsh, err := exec.LookPath("pwsh")
 	if err != nil {
@@ -6823,7 +6570,7 @@ exit 0
 
 // Regression for the Windows multi-Skill install failure (Gitee IK9YBM):
 // Assert-SkillPathCopy used to compare the full Windows SDDL between the staged
-// copy and the destination. The multi/mono staging path copies through
+// copy and the destination. The Skill staging path copies through
 // Copy-DirRecursive, which does not propagate ACLs, so on a real Windows profile
 // the two trees carry different inherited ACEs and a byte-identical publication
 // was rejected. Recovery then failed too, because the publish loop recorded a
@@ -7304,87 +7051,6 @@ exit 0
 	}
 	if backup := findSkillBackup(home, "dingtalk-misc", "old dev skill\n"); backup == "" {
 		t.Fatal("original devapp backup must be retained after publication race")
-	}
-}
-
-func TestInstallPowerShellMonoTransactionFailuresRestoreOldSet(t *testing.T) {
-	pwsh, err := exec.LookPath("pwsh")
-	if err != nil {
-		if runtime.GOOS == "windows" {
-			pwsh, err = exec.LookPath("powershell")
-		}
-		if err != nil {
-			t.Skip("PowerShell is not available")
-		}
-	}
-	scriptPath, err := filepath.Abs(filepath.Join("..", "..", "scripts", "install.ps1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(scriptPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cut := strings.LastIndex(string(data), "# ── Main")
-	if cut < 0 {
-		t.Fatal("install.ps1 main section not found")
-	}
-
-	for _, failureKind := range []string{"backup", "publish"} {
-		failureKind := failureKind
-		t.Run(failureKind, func(t *testing.T) {
-			home := t.TempDir()
-			base := filepath.Join(home, ".agents", "skills")
-			source := filepath.Join(t.TempDir(), "mono")
-			first := filepath.Join(base, "dingtalk-aitable")
-			second := filepath.Join(base, "dingtalk-calendar")
-			mustWriteFile(t, filepath.Join(source, "SKILL.md"), []byte("new mono\n"), 0o644)
-			mustWriteFile(t, filepath.Join(first, "SKILL.md"), []byte("old first\n"), 0o644)
-			mustWriteFile(t, filepath.Join(second, "SKILL.md"), []byte("old second\n"), 0o644)
-
-			prefix := strings.ReplaceAll(string(data[:cut]), "$HOME", "$env:DWS_TEST_HOME")
-			prefix += `
-function Move-SkillPath {
-    param([string]$Source, [string]$Destination)
-    if ($env:DWS_TEST_FAILURE_KIND -eq "backup" -and $Source -eq $env:DWS_TEST_SECOND) {
-        throw "injected second backup failure"
-    }
-    if ($env:DWS_TEST_FAILURE_KIND -eq "publish" -and
-        $Source -match "[\\/].dws-mono-set-[^\\/]+[\\/]dws$") {
-        throw "injected mono publish failure"
-    }
-    Microsoft.PowerShell.Management\Move-Item -LiteralPath $Source -Destination $Destination -ErrorAction Stop
-}
-$ok = Install-SkillsToHomes -SkillSrc $env:DWS_TEST_SOURCE -Root $env:DWS_TEST_HOME
-if ($ok) { exit 2 }
-exit 0
-`
-			harnessPath := filepath.Join(t.TempDir(), "install-mono-transaction-harness.ps1")
-			mustWriteFile(t, harnessPath, []byte(prefix), 0o644)
-
-			cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", harnessPath)
-			cmd.Env = append(os.Environ(),
-				"DWS_TEST_HOME="+home,
-				"DWS_TEST_SOURCE="+source,
-				"DWS_TEST_SECOND="+second,
-				"DWS_TEST_FAILURE_KIND="+failureKind,
-			)
-			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("PowerShell mono %s-failure harness failed: %v\n%s", failureKind, err, output)
-			}
-			if got, err := os.ReadFile(filepath.Join(first, "SKILL.md")); err != nil || string(got) != "old first\n" {
-				t.Fatalf("PowerShell first multi Skill after mono %s failure = %q, err=%v", failureKind, got, err)
-			}
-			if got, err := os.ReadFile(filepath.Join(second, "SKILL.md")); err != nil || string(got) != "old second\n" {
-				t.Fatalf("PowerShell second multi Skill after mono %s failure = %q, err=%v", failureKind, got, err)
-			}
-			if _, err := os.Stat(filepath.Join(base, "dws")); !os.IsNotExist(err) {
-				t.Fatalf("PowerShell exposed mono dws after %s failure: %v", failureKind, err)
-			}
-			if matches, err := filepath.Glob(filepath.Join(base, ".dws-mono-set-*")); err != nil || len(matches) != 0 {
-				t.Fatalf("PowerShell mono staging leftovers after %s failure = %v, err=%v", failureKind, matches, err)
-			}
-		})
 	}
 }
 

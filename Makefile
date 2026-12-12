@@ -182,9 +182,6 @@ multi-im-skill-chain-integrity:
 multi-doc-skill-chain-integrity:
 	@./scripts/policy/check-multi-doc-skill-chain.sh
 
-skill-mono-multi-content:
-	@./scripts/policy/check-mono-multi-skill-content.sh
-
 cli-smoke:
 	@./scripts/policy/check-cli-smoke.sh
 

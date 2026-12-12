@@ -81,14 +81,36 @@ func TestCrossPlatformCoverageLocateSkillsRootPrefersMulti(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageLocateSkillsRootFallsBackToMono(t *testing.T) {
-	extract := t.TempDir()
-	os.WriteFile(filepath.Join(extract, "SKILL.md"), []byte("# mono"), 0o644)
+func TestCrossPlatformCoverageUpgradeRejectsLegacyOrEmptySkillBundle(t *testing.T) {
+	home := withFakeHome(t)
+	canonical := filepath.Join(home, ".agents", "skills")
+	seedUpgradeSkill(t, filepath.Join(canonical, "dws"), "installed legacy Skill", false)
+	seedUpgradeSkill(t, filepath.Join(canonical, "dingtalk-shared"), "installed shared Skill", false)
+	seedUpgradeSkill(t, filepath.Join(home, ".dws", "skills", "multi", "dingtalk-shared"), "cached shared Skill", false)
 
-	got := LocateSkillsRoot(extract)
-	if got != extract {
-		t.Errorf("LocateSkillsRoot() = %q, want mono flat root %q", got, extract)
+	for _, dir := range []string{"", "dws", "mono", "multi/dingtalk-invalid/SKILL.md"} {
+		t.Run("legacy bundle "+dir, func(t *testing.T) {
+			extracted := t.TempDir()
+			root := filepath.Join(extracted, filepath.FromSlash(dir))
+			if filepath.Base(root) == "SKILL.md" {
+				if err := os.MkdirAll(root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				seedUpgradeSkill(t, root, "legacy bundle Skill", false)
+			}
+			if got := LocateSkillsRoot(extracted); got != "" {
+				t.Fatalf("unusable release resolved to %s", got)
+			}
+			if result, err := UpgradeSkillLocations(extracted); result != nil || err == nil ||
+				!strings.Contains(err.Error(), "找不到可安装的 multi Skill") {
+				t.Fatalf("expected invalid multi release error, got %#v, %v", result, err)
+			}
+		})
 	}
+	assertUpgradeSkillContent(t, filepath.Join(canonical, "dws"), "installed legacy Skill")
+	assertUpgradeSkillContent(t, filepath.Join(canonical, "dingtalk-shared"), "installed shared Skill")
+	assertUpgradeSkillContent(t, filepath.Join(home, ".dws", "skills", "multi", "dingtalk-shared"), "cached shared Skill")
 }
 
 func TestCrossPlatformCoverageSwapUserHomeDirForTest(t *testing.T) {
@@ -174,14 +196,6 @@ func TestCrossPlatformCoverageUpgradeSkillLocationsMulti(t *testing.T) {
 
 	extract := t.TempDir()
 	multiRoot := writeMultiBundle(t, extract, "dingtalk-chat", "dws-shared")
-	// The release zip ships both trees; the mono sibling must refresh the
-	// mono cache too, so --mode mono fallbacks stay on the upgraded version.
-	if err := os.MkdirAll(filepath.Join(extract, "mono"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(extract, "mono", "SKILL.md"), []byte("# mono sibling"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	result, err := UpgradeSkillLocations(multiRoot)
 	if err != nil {
@@ -238,10 +252,7 @@ func TestCrossPlatformCoverageUpgradeSkillLocationsMulti(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".dws", "skills", "multi", "dingtalk-chat", "SKILL.md")); err != nil {
 		t.Errorf("multi cache not refreshed: %v", err)
 	}
-	// Mono sibling tree refreshed the mono cache too.
-	if _, err := os.Stat(filepath.Join(home, ".dws", "skills", "mono", "SKILL.md")); err != nil {
-		t.Errorf("mono cache not refreshed from sibling mono tree: %v", err)
-	}
+
 }
 
 func TestCrossPlatformCoverageUpgradeUsesCanonicalRootWithoutCodexDuplicate(t *testing.T) {
@@ -333,45 +344,6 @@ func TestCrossPlatformCoverageUpgradeSkillLocationsMultiFallbackPrimary(t *testi
 	}
 }
 
-func TestCrossPlatformCoverageUpgradeSkillLocationsMonoOnlyPackageStillWorks(t *testing.T) {
-	home := withFakeHome(t)
-	mono := t.TempDir()
-	os.WriteFile(filepath.Join(mono, "SKILL.md"), []byte("# mono"), 0o644)
-
-	// Legacy mono-only package (no multi/): fall back to mono refresh even
-	// when the disk already has dws/.
-	agentsBase := filepath.Join(home, ".agents", "skills")
-	os.MkdirAll(filepath.Join(agentsBase, "dws"), 0o755)
-	os.WriteFile(filepath.Join(agentsBase, "dws", "SKILL.md"), []byte("old mono"), 0o644)
-	os.MkdirAll(filepath.Join(agentsBase, "other-skill"), 0o755)
-	os.WriteFile(filepath.Join(agentsBase, "other-skill", "SKILL.md"), []byte("not dws"), 0o644)
-
-	result, err := UpgradeSkillLocations(mono)
-	if err != nil {
-		t.Fatalf("UpgradeSkillLocations() error = %v", err)
-	}
-	if len(result.Failed()) != 0 {
-		t.Fatalf("expected 0 failures, got %v", result.Failed())
-	}
-	dest := filepath.Join(home, ".agents", "skills", "dws", "SKILL.md")
-	data, err := os.ReadFile(dest)
-	if err != nil {
-		t.Fatalf("mono install missing: %v", err)
-	}
-	if string(data) != "# mono" {
-		t.Errorf("mono content = %q, want refreshed package", data)
-	}
-	if _, err := os.Stat(filepath.Join(agentsBase, "other-skill", "SKILL.md")); err != nil {
-		t.Errorf("non-DWS dir should be preserved: %v", err)
-	}
-
-	// Mono install refreshes the mono cache so --mode mono fallbacks stay on
-	// the upgraded version.
-	if _, err := os.Stat(filepath.Join(home, ".dws", "skills", "mono", "SKILL.md")); err != nil {
-		t.Errorf("mono cache not refreshed: %v", err)
-	}
-}
-
 // TestCrossPlatformCoverageUpgradeSkillLocationsMonoDiskMigratesToMulti pins the 2026-08-05
 // decision: upgrade does NOT stick to disk. A mono-only home is one-shot
 // migrated to multi when the release zip has multi/ (LocateSkillsRoot input).
@@ -385,12 +357,6 @@ func TestCrossPlatformCoverageUpgradeSkillLocationsMonoDiskMigratesToMulti(t *te
 
 	extract := t.TempDir()
 	multiRoot := writeMultiBundle(t, extract, "dingtalk-chat", "dws-shared")
-	if err := os.MkdirAll(filepath.Join(extract, "mono"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(extract, "mono", "SKILL.md"), []byte("# mono sibling"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	result, err := UpgradeSkillLocations(multiRoot)
 	if err != nil {
@@ -488,137 +454,6 @@ func TestCrossPlatformCoverageUpgradeSkillLocationsMultiDiskRefreshes(t *testing
 	}
 	if _, err := os.Stat(filepath.Join(agentsBase, "dingtalk-custom", "SKILL.md")); err != nil {
 		t.Errorf("unregistered market/user dingtalk-* dir must be preserved: %v", err)
-	}
-}
-
-func TestUpgradeMonoCleansPreStateOfficialAndPreservesCustom(t *testing.T) {
-	home := withFakeHome(t)
-	base := filepath.Join(home, ".agents", "skills")
-	legacyOfficial := filepath.Join(base, "dingtalk-aitable")
-	custom := filepath.Join(base, "dingtalk-custom")
-	for _, dir := range []string{legacyOfficial, custom} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(filepath.Base(dir)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mono := t.TempDir()
-	if err := os.WriteFile(filepath.Join(mono, "SKILL.md"), []byte("# mono"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := UpgradeSkillLocations(mono)
-	if err != nil || len(result.Failed()) != 0 {
-		t.Fatalf("mono upgrade = %#v, %v", result, err)
-	}
-	if _, err := os.Stat(legacyOfficial); !os.IsNotExist(err) {
-		t.Fatalf("pre-state official Skill survived mono switch: %v", err)
-	}
-	if got, err := os.ReadFile(filepath.Join(custom, "SKILL.md")); err != nil || string(got) != "dingtalk-custom" {
-		t.Fatalf("custom same-prefix Skill changed: data=%q err=%v", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(base, "dws", "SKILL.md")); err != nil {
-		t.Fatalf("mono Skill missing: %v", err)
-	}
-}
-
-// TestCrossPlatformCoverageUpgradeSkillLocationsMonoFallbackAfterCopyFailure pins the mono primary
-// fallback: when the main-loop copy into ~/.agents/skills/dws fails, the
-// fallback retries the primary location and reports success (legacy
-// mono-only package path).
-func TestCrossPlatformCoverageUpgradeSkillLocationsMonoFallbackAfterCopyFailure(t *testing.T) {
-	home := withFakeHome(t)
-	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	agentsBase := filepath.Join(home, ".agents", "skills")
-	if err := os.MkdirAll(filepath.Join(agentsBase, "dws"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(agentsBase, "dws", "SKILL.md"), []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	origCopy := upgradeCopyDir
-	copyAttempts := 0
-	testseam.Swap(t, &upgradeCopyDir, func(src, dst string) error {
-		copyAttempts++
-		if copyAttempts == 1 {
-			return errors.New("injected copy failure")
-		}
-		return origCopy(src, dst)
-	})
-
-	mono := t.TempDir()
-	if err := os.WriteFile(filepath.Join(mono, "SKILL.md"), []byte("# mono"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := UpgradeSkillLocations(mono)
-	if err == nil || len(result.Failed()) != 1 || len(result.Succeeded()) != 0 {
-		t.Fatalf("canonical copy failure = %#v, %v", result, err)
-	}
-	data, err := os.ReadFile(filepath.Join(agentsBase, "dws", "SKILL.md"))
-	if err != nil {
-		t.Fatalf("mono fallback install missing: %v", err)
-	}
-	if string(data) != "old" {
-		t.Errorf("mono content = %q, want original preserved", data)
-	}
-}
-
-// TestCrossPlatformCoverageUpgradeSkillLocationsMonoReadDirErrorFailsHome pins the F4 fix: a base
-// directory that exists but cannot be read must mark the home failed instead
-// of silently installing mono alongside the multi leftovers.
-func TestCrossPlatformCoverageUpgradeSkillLocationsMonoReadDirErrorFailsHome(t *testing.T) {
-	home := withFakeHome(t)
-
-	// Inject a read failure for .agents/skills on every platform. .claude
-	// installs fine so the primary
-	// fallback never runs and the per-home failure is observable as-is.
-	agentsBase := filepath.Join(home, ".agents", "skills")
-	if err := os.MkdirAll(agentsBase, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	origReadDir := upgradeReadDir
-	testseam.Swap(t, &upgradeReadDir, func(path string) ([]os.DirEntry, error) {
-		if path == agentsBase {
-			return nil, errors.New("injected read failure")
-		}
-		return origReadDir(path)
-	})
-
-	mono := t.TempDir()
-	if err := os.WriteFile(filepath.Join(mono, "SKILL.md"), []byte("# mono"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := UpgradeSkillLocations(mono)
-	if err == nil {
-		t.Fatal("canonical read failure must fail the upgrade")
-	}
-	failed := result.Failed()
-	if len(failed) != 1 {
-		t.Fatalf("Failed() len = %d, want 1 (%v)", len(failed), result.Results)
-	}
-	wantDir := filepath.Join(agentsBase, "dws")
-	if failed[0].Dir != wantDir || failed[0].Err == nil {
-		t.Fatalf("failed entry = %#v, want dir %q with non-nil err", failed[0], wantDir)
-	}
-	if !strings.Contains(failed[0].Err.Error(), "读取技能目录失败") {
-		t.Fatalf("failed err should mention the read failure, got %v", failed[0].Err)
-	}
-	if got := len(result.Succeeded()); got != 0 {
-		t.Fatalf("Succeeded() len = %d, want 0", got)
-	}
-	// Mono must NOT have been laid down next to the unreadable multi state.
-	if _, err := os.Stat(filepath.Join(agentsBase, "dws")); !os.IsNotExist(err) {
-		t.Errorf("mono must not be installed into the unreadable home, stat err=%v", err)
 	}
 }
 
@@ -986,94 +821,6 @@ func TestCrossPlatformCoveragePruneSkillBackupsPreservesUnknown(t *testing.T) {
 	}
 }
 
-// TestCrossPlatformCoverageResolveSkillSrcLayouts pins every fallback branch of
-// the mono-source resolver and the multi-bundle child lookup.
-func TestCrossPlatformCoverageResolveSkillSrcLayouts(t *testing.T) {
-	// (a) extractedDir itself is the mono tree.
-	direct := t.TempDir()
-	os.WriteFile(filepath.Join(direct, "SKILL.md"), []byte("# m"), 0o644)
-	if got := resolveMonoSkillSrc(direct); got != direct {
-		t.Errorf("direct root = %q", got)
-	}
-
-	// (b) sibling mono/ next to a multi/ root.
-	pack := t.TempDir()
-	multiSibling := filepath.Join(pack, "multi")
-	os.MkdirAll(multiSibling, 0o755)
-	monoSibling := filepath.Join(pack, "mono")
-	os.MkdirAll(monoSibling, 0o755)
-	os.WriteFile(filepath.Join(monoSibling, "SKILL.md"), []byte("# m"), 0o644)
-	if got := resolveMonoSkillSrc(multiSibling); got != monoSibling {
-		t.Errorf("sibling mono = %q, want %q", got, monoSibling)
-	}
-
-	// (c) extract root SKILL.md fallback.
-	// 固定使用正斜杠输入，覆盖 Windows 下父目录解析时的分隔符归一化。
-	rootOnly := filepath.ToSlash(t.TempDir())
-	os.WriteFile(filepath.Join(rootOnly, "SKILL.md"), []byte("# m"), 0o644)
-	child := filepath.Join(rootOnly, "extract-child")
-	os.MkdirAll(child, 0o755)
-	if got, want := resolveMonoSkillSrc(child), filepath.Clean(rootOnly); got != want {
-		t.Errorf("parent root = %q, want %q", got, want)
-	}
-
-	// (d) child mono/ inside the extracted dir.
-	childMonoParent := t.TempDir()
-	childMono := filepath.Join(childMonoParent, "mono")
-	os.MkdirAll(childMono, 0o755)
-	os.WriteFile(filepath.Join(childMono, "SKILL.md"), []byte("# m"), 0o644)
-	if got := resolveMonoSkillSrc(childMonoParent); got != childMono {
-		t.Errorf("child mono = %q, want %q", got, childMono)
-	}
-
-	// (e) nothing found.
-	if got := resolveMonoSkillSrc(t.TempDir()); got != "" {
-		t.Errorf("empty package = %q, want empty", got)
-	}
-
-	// resolveMultiBundle: the extracted dir itself is the bundle.
-	directBundle := writeMultiBundle(t, pack, "dingtalk-chat")
-	if root, skills := resolveMultiBundle(directBundle); root != directBundle || len(skills) != 1 {
-		t.Errorf("resolveMultiBundle(direct) = %q %v", root, skills)
-	}
-	// ... or only its multi/ child is.
-	bundleRoot := t.TempDir()
-	childBundle := writeMultiBundle(t, bundleRoot, "dingtalk-chat")
-	if root, skills := resolveMultiBundle(bundleRoot); root != childBundle || len(skills) != 1 {
-		t.Errorf("resolveMultiBundle(child) = %q %v, want %q with 1 skill", root, skills, childBundle)
-	}
-	if root, skills := resolveMultiBundle(t.TempDir()); root != "" || skills != nil {
-		t.Errorf("resolveMultiBundle(empty) = %q %v", root, skills)
-	}
-}
-
-// TestCrossPlatformCoverageMonoUpgradeBackupAndFallbackEdges pins the mono
-// path's fail-loud backup semantics and every primary-fallback outcome.
-func TestCrossPlatformCoverageMonoUpgradeBackupAndFallbackEdges(t *testing.T) {
-	mono := t.TempDir()
-	if err := os.WriteFile(filepath.Join(mono, "SKILL.md"), []byte("# mono"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	home := withFakeHome(t)
-	testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills"})
-	os.MkdirAll(filepath.Join(home, ".agents", "skills", "dws"), 0o755)
-	os.WriteFile(filepath.Join(home, ".agents", "skills", "dws", "SKILL.md"), []byte("old"), 0o644)
-	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	testseam.Swap(t, &skillPathRenameNoReplace, func(src, dst string) (string, error) {
-		if strings.Contains(src, ".agents") {
-			return "", errors.New("backup denied")
-		}
-		return renameSkillPathNoReplace(src, dst)
-	})
-	result, err := UpgradeSkillLocations(mono)
-	if err == nil || len(result.Failed()) != 1 || len(result.Succeeded()) != 0 {
-		t.Fatalf("canonical backup failure = %#v, %v", result, err)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "dws", "SKILL.md")); err != nil {
-		t.Fatalf("failed canonical home must keep its original dws/: %v", err)
-	}
-}
-
 // TestCrossPlatformCoverageMultiUpgradeBackupAndFallbackEdges pins the multi
 // path's blacklisted branch, per-skill backup/copy failures, and the primary
 // fallback outcomes (cleanup OK + backup/copy failure, fresh append).
@@ -1118,7 +865,7 @@ func cleanupMultiLeftoversForTest(homeDir, baseDir string) error {
 }
 
 func cleanupOppositeModeLeftoversForTest(homeDir, destBase string, skillSet map[string]bool) error {
-	victims, err := oppositeModeSkillVictims(destBase, skillSet, readManagedSkillNames(homeDir))
+	victims, err := legacyAndStaleSkillVictims(destBase, skillSet, readManagedSkillNames(homeDir))
 	if err != nil {
 		return err
 	}

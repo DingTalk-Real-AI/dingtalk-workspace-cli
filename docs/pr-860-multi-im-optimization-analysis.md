@@ -664,26 +664,26 @@ SKILL.md
 
 ### 7.1 Mono 文档
 
-#### 1. `skills/mono/SKILL.md`
+#### 1. 原聚合 Skill 入口
 
 - 调整 IM 意图的默认路由和入口说明。
 - 将运行时已具备的统一消息、会话和事件能力呈现给单体 Skill。
 - 强调优先使用稳定 shortcut，底层命令作为高级或兼容入口。
 - 复用价值：任何全产品聚合 Skill 都应只维护意图索引，不复制领域手册。
 
-#### 2. `skills/mono/references/best_practices/01-messaging.md`
+#### 2. 原消息最佳实践参考
 
 - 更新消息发送、回复、读取等最佳实践。
 - 将自然目标解析、身份选择和分页边界纳入标准流程。
 - 复用价值：最佳实践文档应描述决策原则，不只是展示命令样例。
 
-#### 3. `skills/mono/references/products/chat.md`
+#### 3. 原聊天产品参考
 
 - 对齐新的 chat shortcut、统一输出和能力边界。
 - 收敛旧脚本路径，避免文档继续引导 Agent 选择已被 Runtime 吸收的脚本。
 - 复用价值：产品 Reference 必须与 Schema 的可发现能力同步更新。
 
-#### 4. `skills/mono/references/products/event.md`
+#### 4. 原事件产品参考
 
 - 引入 `event +listen-im` 及其生命周期说明。
 - 明确事件监听与普通一次性命令的差异。
@@ -1396,14 +1396,14 @@ Resolver 实现与测试共同固定以下关键语义：
 
 ### 18.5 安全示例收口示例
 
-#### 1. `skills/mono/references/best_practices/01-messaging.md`
+#### 1. 原消息最佳实践参考
 
 - 将发送、机器人批量发送和消息转发示例中的默认 `--yes` 去掉。
 - 明确 Runtime 会先返回确认要求；用户确认后才以相同参数追加 `--yes`。
 - 保留唯一目标解析、同 profile 稳定 ID 和未知投递状态停止重发等规则。
 - 复用价值：所有写操作最佳实践都应展示“安全第一步 + 确认后续步骤”，不能把确认令牌写进首个示例。
 
-#### 2. `skills/mono/references/products/chat.md`
+#### 2. 原聊天产品参考
 
 - 将“普通群升级为外部群”的正式执行示例改为 `--dry-run`。
 - 删除直接带 `--yes` 的示例，保留 extension JSON 的预演方式。

@@ -43,7 +43,7 @@ func TestCrossPlatformCoverageAccountSkillViews(t *testing.T) {
 				t.Fatal("package reference unavailable", err)
 			}
 		}
-		for _, path := range []string{"mono/dws/SKILL.md", "multi/dingtalk-calendar/SKILL.md"} {
+		for _, path := range []string{"multi/dingtalk-calendar/SKILL.md"} {
 			data, err := os.ReadFile(filepath.Join(view, path))
 			if err != nil {
 				t.Fatal(err)

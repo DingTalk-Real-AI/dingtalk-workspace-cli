@@ -199,23 +199,26 @@ func publishGraySkillView(dir string, g cli.GrayGrants, catalog []graySkill) (st
 			return "", errors.New("拒绝覆盖非 DWS 管理的 Skill 链接")
 		}
 	}
-	if err := switchGraySkillLink(link, active, readErr == nil, runtime.GOOS == "windows"); err != nil {
+	if err := switchGraySkillLink(link, active, old, runtime.GOOS == "windows"); err != nil {
 		return "", err
 	}
 	return active, nil
 }
 
-func switchGraySkillLink(link, active string, replacing, windows bool) error {
+func switchGraySkillLink(link, active, previous string, windows bool) error {
 	if err := skillSetupPublishRename(link, active); err != nil {
 		// Windows cannot replace an existing directory junction. Both target
-		// trees are complete. Remove only the managed junction under the lock.
-		if !windows || !replacing {
+		// trees are complete. Restore the old junction if activation fails.
+		if !windows || previous == "" {
 			return err
 		}
 		if err := skillSetupRemove(active); err != nil {
 			return err
 		}
 		if err := skillSetupPublishRename(link, active); err != nil {
+			if restoreErr := skillSetupSymlink(previous, active); restoreErr != nil {
+				return errors.Join(err, fmt.Errorf("恢复旧灰度 Skill 入口 %s 失败: %w", active, restoreErr))
+			}
 			return err
 		}
 	}
@@ -223,27 +226,30 @@ func switchGraySkillLink(link, active string, replacing, windows bool) error {
 }
 
 func hasGraySkillView(active string) bool {
+	return graySkillViewRevision(active) != ""
+}
+
+func graySkillViewRevision(active string) string {
 	target, err := skillSetupReadlink(active)
 	if err != nil {
-		return false
+		return ""
 	}
 	dir := filepath.Dir(active)
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(dir, target)
 	}
 	target = filepath.Clean(target)
-	return samePhysicalSkillSetupPath(filepath.Dir(target), dir) && strings.HasPrefix(filepath.Base(target), "view-")
+	name := filepath.Base(target)
+	if !samePhysicalSkillSetupPath(filepath.Dir(target), dir) || !strings.HasPrefix(name, "view-") {
+		return ""
+	}
+	return filepath.Join(dir, name)
 }
 
 func renderGraySkillView(stage string, selected []graySkill) error {
 	multi := filepath.Join(stage, "multi")
 	multiSource, _ := fs.Sub(bundled.FS, "multi")
 	if err := os.CopyFS(multi, multiSource); err != nil {
-		return err
-	}
-	// Preserve the path of preview mono links while removing their trial routes.
-	monoSource, _ := fs.Sub(bundled.FS, "mono")
-	if err := os.CopyFS(filepath.Join(stage, "mono", "dws"), monoSource); err != nil {
 		return err
 	}
 	// Install the product first so a separately gated command can extend it.

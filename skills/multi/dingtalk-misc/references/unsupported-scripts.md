@@ -14,7 +14,7 @@
 
 | 脚本 | 说明 |
 |---|---|
-| `aiapp_create_and_poll.py` | 创建 AI 应用并轮询；**无** `references/aiapp.md`，mono 产品表历史死链已移除 |
+| `aiapp_create_and_poll.py` | 创建 AI 应用并轮询；**无** `references/aiapp.md` |
 
 ## 宜搭（yida）
 

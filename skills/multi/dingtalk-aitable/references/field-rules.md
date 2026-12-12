@@ -1,6 +1,6 @@
 # Field 兼容规则终点
 
-这是保留给 Mono/Multi 历史内容映射的兼容文件，根 Skill 不主动路由到这里。普通字段操作可直接使用下列事实；AI、关联、lookup、filterUp 或复杂 config 应由根 Skill 直接选择唯一 `references/aitable/aitable-field.md`，不要从本文件继续跳转。
+这是保留给旧版字段参考链接的兼容文件，根 Skill 不主动路由到这里。普通字段操作可直接使用下列事实；AI、关联、lookup、filterUp 或复杂 config 应由根 Skill 直接选择唯一 `references/aitable/aitable-field.md`，不要从本文件继续跳转。
 
 | 用户意图 | 正确命令/边界 |
 |---|---|

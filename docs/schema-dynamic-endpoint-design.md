@@ -38,7 +38,7 @@ live Cobra flag facts / typed parameter metadata
   + ProductDecl (product routing prose; production Agent authority)
   + schema_parameter_mapping_ledger.go (reviewed mapping exclusions / removals)
   + leaf Contract.Interface / ParamDecl (declared interface facts)
-  + skills/mono Markdown              (evidence only; not concatenated)
+  + skills/multi Markdown              (evidence only; not concatenated)
                          |
                          v
               source adapters + resolvers
