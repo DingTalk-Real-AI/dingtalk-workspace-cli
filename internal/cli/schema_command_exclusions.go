@@ -130,8 +130,6 @@ var reviewedRuntimeSchemaExclusionGroups = []runtimeSchemaExclusionGroup{
 			"mail thread update",
 			"oa approval append-task",
 			"oa approval ding-info",
-			"oa approval revert-activities",
-			"oa approval revert-task",
 			"oa approval search-forms",
 			"todo task list-sub",
 			"todo task remove-attachment",
