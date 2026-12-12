@@ -21,6 +21,10 @@ import (
 
 func init() {
 	for _, item := range []configmeta.ConfigItem{
+		{Name: "DWS_DOMAIN_MAP_ENABLED", Category: configmeta.CategoryNetwork, Description: "开启企业网关映射"},
+		{Name: "DWS_DOMAIN_MAP_FILE", Category: configmeta.CategoryNetwork, Description: "本地映射文件绝对路径"},
+		{Name: "DWS_DOMAIN_MAP_STRICT", Category: configmeta.CategoryNetwork, Description: "拒绝未映射公网目标"},
+		{Name: "DWS_DOMAIN_MAP_BYPASS", Category: configmeta.CategoryNetwork, Description: "映射豁免列表"},
 		{Name: "DWS_PROXY", Category: configmeta.CategoryNetwork, Description: "认证/MCP/OpenAPI/SafeChat/localio 出口：auto、direct 或代理 URL", DefaultValue: "auto", Sensitive: true},
 		{Name: "DWS_NO_PROXY", Category: configmeta.CategoryNetwork, Description: "直连目标 CSV；显式空值清空绕过列表"},
 		{Name: "DWS_CA_BUNDLE", Category: configmeta.CategoryNetwork, Description: "追加到系统根证书池的 PEM 文件"},

@@ -170,7 +170,7 @@ func TestInjectPluginConfigEnvDoesNotOverride(t *testing.T) {
 func TestCrossPlatformCoveragePluginCannotInjectCoreNetworkEnvironment(t *testing.T) {
 	loader := &Loader{PluginsDir: t.TempDir(), CLIVersion: "1.0.0"}
 	// Exercise the absent-env branch as well as mixed-case keys on Windows.
-	keys := []string{"DWS_PROXY", "dws_proxy", "DWS_NO_PROXY", "Dws_No_Proxy", "DWS_CA_BUNDLE", "dws_ca_bundle"}
+	keys := []string{"DWS_PROXY", "dws_proxy", "DWS_NO_PROXY", "Dws_No_Proxy", "DWS_CA_BUNDLE", "dws_ca_bundle", "DWS_DOMAIN_MAP_ENABLED", "DWS_DOMAIN_MAP_FILE", "DWS_DOMAIN_MAP_STRICT", "DWS_DOMAIN_MAP_BYPASS", "DWS_CONFIG_DIR"}
 	for _, name := range keys {
 		t.Setenv(name, "restore")
 		if err := os.Unsetenv(name); err != nil {

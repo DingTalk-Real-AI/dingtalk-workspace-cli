@@ -43,7 +43,7 @@ func networkCLI(t *testing.T, args ...string) (string, error) {
 
 func clearNetworkEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"DWS_PROXY", "DWS_NO_PROXY", "DWS_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "ALL_PROXY", "all_proxy", "REQUEST_METHOD"} {
+	for _, k := range []string{"DWS_PROXY", "DWS_NO_PROXY", "DWS_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "ALL_PROXY", "all_proxy", "REQUEST_METHOD", "DWS_DOMAIN_MAP_ENABLED", "DWS_DOMAIN_MAP_FILE", "DWS_DOMAIN_MAP_STRICT", "DWS_DOMAIN_MAP_BYPASS"} {
 		old, exists := os.LookupEnv(k)
 		os.Unsetenv(k)
 		t.Cleanup(func() {
@@ -376,5 +376,19 @@ func TestCrossPlatformCoverageAmbientNoProxyDoesNotBreakCLI(t *testing.T) {
 	t.Setenv("DWS_NO_PROXY", "169.254/16")
 	if out, err := run("config", "network", "show", "--effective"); err == nil || !strings.Contains(err.Error(), "from DWS_NO_PROXY") {
 		t.Fatalf("explicit DWS_NO_PROXY should fail closed with source: %s, %v", out, err)
+	}
+}
+
+func TestCrossPlatformCoverageDomainMapExplainCLI(t *testing.T) {
+	clearNetworkEnv(t)
+	dir := t.TempDir()
+	t.Setenv("DWS_CONFIG_DIR", dir)
+	t.Setenv("DWS_DOMAIN_MAP_ENABLED", "1")
+	if err := os.WriteFile(filepath.Join(dir, "domain-map.json"), []byte(`{"api.dingtalk.com":"https://gw.example/hidden"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := networkCLI(t, "config", "network", "explain", "--url", "https://api.dingtalk.com/path?secret=1")
+	if err != nil || !strings.Contains(out, `"gateway": "https://gw.example"`) || strings.Contains(out, "hidden") || strings.Contains(out, "secret") {
+		t.Fatal(err, out)
 	}
 }
