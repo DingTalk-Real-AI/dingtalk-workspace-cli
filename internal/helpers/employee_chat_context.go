@@ -22,7 +22,9 @@ type EmployeeChatContext struct {
 	BindingRevision uint64 `json:"bindingRevision"`
 }
 
-// ValidateEmployeeChatContext 在通用 chat 写入前重新读取绑定，禁止过期实例和非主管目标。
+var loadEmployeeProactiveConfig = loadDigitalEmployeeConfig
+
+// ValidateEmployeeChatContext 在通用 chat 写入前重新读取绑定并校验发送目标。
 func ValidateEmployeeChatContext(cmd *cobra.Command, operation, conversation, reference, recipient, key string) error {
 	raw := devAppStringFlag(cmd, "employee-context")
 	if raw == "" {
@@ -55,6 +57,13 @@ func ValidateEmployeeChatContext(cmd *cobra.Command, operation, conversation, re
 	case "operator-private":
 		if !validMachineString(recipient) || b.OperatorOpenDingTalkID != recipient {
 			return fmt.Errorf("employee chat target does not match the operator fixed by connect")
+		}
+	case "proactive-private":
+		cfg, err := loadEmployeeProactiveConfig(profile)
+		if err != nil || bindingChannel(b) == "dsh" || !sameEmployeeBinding(cfg.Binding, b) ||
+			cfg.Binding.RuntimeBindingID != b.RuntimeBindingID || cfg.Binding.DeviceID != b.DeviceID ||
+			!validMachineString(recipient) || !employeeContains(cfg.ProactiveRecipients, recipient) {
+			return fmt.Errorf("employee chat target is not configured for proactive private messages")
 		}
 	default:
 		return fmt.Errorf("unsupported employee chat operation")
