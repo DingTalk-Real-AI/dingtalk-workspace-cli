@@ -155,7 +155,6 @@ func copyFlags(src, dst *cobra.Command, flagNames ...string) {
 // InternalPersonalEventCallbacks receives live lifecycle and flattened event
 // JSON lines from an in-process internal personal-event subscription.
 type InternalPersonalEventCallbacks struct {
-	BindingID   string
 	OnReady     func()
 	OnTransport func(transport.StatusSource)
 	OnEvent     func(json.RawMessage)

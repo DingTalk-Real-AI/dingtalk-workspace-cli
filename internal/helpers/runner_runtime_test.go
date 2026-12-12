@@ -258,7 +258,7 @@ func TestCrossPlatformCoverageRunnerWorkerLifecycleAndProgress(t *testing.T) {
 		}
 		cb.OnReady()
 		cb.OnTransport(transport.StatusSource{Observed: false, State: "disconnected"})
-		cb.OnTransport(transport.StatusSource{Observed: true, State: "connected", ReconnectCount: 1})
+		cb.OnTransport(transport.StatusSource{Observed: true, State: "degraded", Source: "inferred", ReconnectCount: 37})
 		for {
 			select {
 			case <-ctx.Done():
@@ -305,6 +305,29 @@ func TestCrossPlatformCoverageRunnerWorkerLifecycleAndProgress(t *testing.T) {
 	}
 	if !fwd.closed {
 		t.Fatal("expected forwarder close")
+	}
+}
+
+func TestCrossPlatformCoverageRunnerPersonalTransportReady(t *testing.T) {
+	for _, tc := range []struct {
+		state, source  string
+		observed, want bool
+	}{
+		{"connected", "", true, true},
+		{"idle", "inferred", true, true},
+		{"degraded", "inferred", true, true},
+		{"degraded", "hook", true, false},
+		{"degraded", "", true, false},
+		{"degraded", "inferred", false, false},
+		{"connected", "inferred", false, false},
+		{"reconnecting", "inferred", true, false},
+		{"disconnected", "inferred", true, false},
+		{"stopped", "inferred", true, false},
+	} {
+		status := transport.StatusSource{Observed: tc.observed, State: tc.state, Source: tc.source}
+		if got := runnerPersonalTransportReady(status); got != tc.want {
+			t.Errorf("ready(%+v) = %v, want %v", status, got, tc.want)
+		}
 	}
 }
 
