@@ -16,6 +16,7 @@ package helpers
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -143,7 +144,9 @@ func TestCrossPlatformCoverageOrcaSendReceipts(t *testing.T) {
 		{orcaStep{"agent send", "not JSON"}, orcaCodeResultUnknown, true},
 		{orcaOK("agent send", "[]"), orcaCodeResultUnknown, true},
 		{orcaOK("agent send", `{"status":"accepted","receipt":{}}`), orcaCodeResultUnknown, true},
+		{orcaOK("agent send", `{"status":"accepted","receipt":{"requestId":"r"}}`), orcaCodeResultUnknown, true},
 		{orcaOK("agent send", `{"status":"refused","code":"denied"}`), orcaCodeSendRefused, false},
+		{orcaOK("agent send", `{"status":"refused","code":"runtime_timeout"}`), orcaCodeResultUnknown, true},
 		{orcaFailure("agent send", "denied"), orcaCodeSendRefused, false},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
@@ -154,8 +157,121 @@ func TestCrossPlatformCoverageOrcaSendReceipts(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageOrcaUnknownWithoutReplayID(t *testing.T) {
+	for _, code := range []string{"runtime_timeout", "runtime_unavailable", "operation_unknown"} {
+		for _, data := range []string{"", `,"data":{"orchestrationRequestId":123}`, `,"data":{"orchestrationRequestId":"  "}`, `,"data":{"orchestrationRequestId":"--invalid"}`} {
+			t.Run(code, func(t *testing.T) {
+				f := scriptedOrca(t, orcaStep{"agent send", `{"ok":false,"error":{"code":"` + code + `"` + data + `}}`})
+				_, _, err := f.send(t.Context(), "s", "q")
+				requireOrcaError(t, err, orcaCodeResultUnknown, true)
+				if failure := employeeSharedTurnFailure(err); failure == nil || failure.Execution != "unknown" {
+					t.Fatalf("unsafe retry hint: %+v", failure)
+				}
+			})
+		}
+	}
+}
+
+func TestCrossPlatformCoverageOrcaReplayDoesNotRecreateChat(t *testing.T) {
+	f := scriptedOrca(t,
+		orcaOK("agent read", `{"orcaSessionId":"s","entries":[]}`),
+		orcaStep{"agent send", `{"ok":false,"error":{"code":"operation_unknown","data":{"orchestrationRequestId":"retry-1"}}}`},
+		orcaOK("agent send --id orca_session_id:s --text q --retry-request retry-1", `{"status":"refused","code":"agent_unknown"}`))
+	f.sessions.set("dm", "s")
+	_, err := f.forward(t.Context(), "dm", "q")
+	requireOrcaError(t, err, orcaCodeResultUnknown, true)
+	if f.sessions.id("dm") != "s" {
+		t.Fatal("replaced chat on unconfirmed send")
+	}
+}
+
+func TestCrossPlatformCoverageOrcaCancelledBeforeSend(t *testing.T) {
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, ctx := range []context.Context{canceledCtx(), expired} {
+		t.Run(ctx.Err().Error(), func(t *testing.T) {
+			f := scriptedOrca(t)
+			f.sessions.set("dm", "cached")
+			if _, err := f.forward(ctx, "dm", "q"); !errors.Is(err, ctx.Err()) {
+				t.Fatalf("cached chat: %v", err)
+			}
+			if _, _, err := f.send(ctx, "s", "q"); !errors.Is(err, ctx.Err()) {
+				t.Fatalf("send: %v", err)
+			}
+		})
+	}
+	for _, cached := range []bool{false, true} {
+		// Cancel immediately after launch persists the new binding. Neither a
+		// first launch nor recovery of a missing chat may start agent send.
+		t.Run(map[bool]string{false: "first", true: "rebuilt"}[cached], func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			steps := []orcaStep{orcaOK("agent launch", `{"outcome":{"kind":"structured","sessionId":"fresh"}}`)}
+			if cached {
+				steps = append([]orcaStep{orcaFailure("agent read orca_session_id:old", "agent_unknown")}, steps...)
+			}
+			f := scriptedOrca(t, steps...)
+			f.sessions = newOpencodeSessions(filepath.Join(t.TempDir(), "sessions.json"))
+			if cached {
+				f.sessions.set("dm", "old")
+			}
+			testseam.Swap(t, &connectSessionRename, func(from, to string) error {
+				err := os.Rename(from, to)
+				if f.sessions.id("dm") == "fresh" {
+					cancel()
+				}
+				return err
+			})
+			if _, err := f.forward(ctx, "dm", "q"); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageOrcaChatReplyOwnership(t *testing.T) {
+	const previous = `{"kind":"message","role":"user","text":"q"},{"kind":"message","role":"assistant","text":"old"}`
+	const own = `{"kind":"message","role":"user","text":"q"},{"kind":"message","role":"assistant","text":"mine"}`
+	const desktop = `{"kind":"message","role":"user","text":"desktop"}`
+	const private = `{"kind":"message","role":"assistant","text":"private"}`
+	read := func(entries string) orcaStep {
+		return orcaOK("agent read orca_session_id:s", `{"orcaSessionId":"s","entries":[`+entries+`]}`)
+	}
+	send := orcaOK("agent send --id orca_session_id:s", `{"status":"accepted","receipt":{"requestId":"r","orcaSessionId":"s"}}`)
+	wait := orcaOK("agent wait r", `{"requestId":"r","orcaSessionId":"s","turn":"own","status":"done","outcome":"success"}`)
+	for _, tc := range []struct {
+		name, added, want string
+	}{
+		{"next question", own + "," + desktop, "mine"},
+		{"next reply", own + "," + desktop + "," + private, "mine"},
+		{"missing prompt", desktop + "," + private, ""},
+		{"ambiguous prompt", own + "," + own, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := scriptedOrca(t, read(previous), send, wait, read(previous+","+tc.added))
+			f.sessions.set("dm", "s")
+			reply, err := f.forward(t.Context(), "dm", "q")
+			if tc.want == "" {
+				requireOrcaError(t, err, orcaCodeReplyUnreadable, true)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if reply != tc.want {
+				t.Fatalf("reply = %q, want %q", reply, tc.want)
+			}
+		})
+	}
+	t.Run("wrong snapshot", func(t *testing.T) {
+		f := scriptedOrca(t, orcaOK("agent read", `{"orcaSessionId":"other","entries":[]}`))
+		f.sessions.set("dm", "s")
+		_, err := f.forward(t.Context(), "dm", "q")
+		requireOrcaError(t, err, orcaCodeUnavailable, false)
+	})
+}
+
 func TestCrossPlatformCoverageOrcaChatRecovery(t *testing.T) {
 	launch := orcaOK("agent launch", `{"outcome":{"kind":"structured","sessionId":"fresh"}}`)
+	before := orcaOK("agent read orca_session_id:old", `{"orcaSessionId":"old","entries":[]}`)
 	gone := orcaOK("agent send", `{"status":"refused","code":"agent_unknown"}`)
 	moved := orcaOK("agent send", `{"status":"accepted","receipt":{"requestId":"r","orcaSessionId":"new"}}`)
 	for _, tc := range []struct {
@@ -167,8 +283,8 @@ func TestCrossPlatformCoverageOrcaChatRecovery(t *testing.T) {
 		{"fresh missing", false, false, []orcaStep{launch, gone}, orcaCodeChatUnavailable},
 		{"runner missing", false, true, []orcaStep{launch, gone}, orcaCodeChatUnavailable},
 		{"runner moved", false, true, []orcaStep{launch, moved}, orcaCodeResultUnknown},
-		{"second refusal", true, false, []orcaStep{gone, launch, gone}, orcaCodeChatUnavailable},
-		{"restart failed", true, false, []orcaStep{gone, orcaFailure("agent launch", "failed")}, orcaCodeLaunchFailed},
+		{"second refusal", true, false, []orcaStep{before, gone, launch, gone}, orcaCodeChatUnavailable},
+		{"restart failed", true, false, []orcaStep{before, gone, orcaFailure("agent launch", "failed")}, orcaCodeLaunchFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := scriptedOrca(t, tc.steps...)
@@ -183,16 +299,18 @@ func TestCrossPlatformCoverageOrcaChatRecovery(t *testing.T) {
 			}
 		})
 	}
-	done := orcaOK("agent wait r", `{"status":"done","outcome":"success"}`)
-	f := scriptedOrca(t, launch, moved, done, orcaOK("agent read orca_session_id:new", `{"entries":[]}`),
-		orcaOK("agent send", `{"status":"accepted","receipt":{"requestId":"r"}}`), done, orcaFailure("agent read orca_session_id:new", "denied"))
+	done := orcaOK("agent wait r", `{"requestId":"r","turn":"own","status":"done","outcome":"success"}`)
+	f := scriptedOrca(t, launch, moved, orcaOK("agent read orca_session_id:fresh", `{"orcaSessionId":"fresh","entries":[]}`),
+		orcaOK("agent send", `{"status":"accepted","receipt":{"requestId":"r","orcaSessionId":"fresh"}}`), done, orcaFailure("agent read orca_session_id:fresh", "denied"))
 	if !strings.Contains(f.label(), "agent=codex, chat-session-memory") {
 		t.Fatal(f.label())
 	}
-	if reply, err := f.forwardStream(t.Context(), "dm", "q", nil); err != nil || reply != orcaNoTextReply || f.sessions.id("dm") != "new" {
+	reply, err := f.forwardStream(t.Context(), "dm", "q", nil)
+	requireOrcaError(t, err, orcaCodeResultUnknown, true)
+	if reply != "" || f.sessions.id("dm") != "fresh" {
 		t.Fatal(reply, err)
 	}
-	_, err := f.forwardWithAttachments(t.Context(), "dm", "follow up", nil)
+	_, err = f.forwardWithAttachments(t.Context(), "dm", "follow up", nil)
 	requireOrcaError(t, err, orcaCodeReplyUnreadable, true)
 }
 
@@ -203,9 +321,12 @@ func TestCrossPlatformCoverageOrcaWaitOutcomes(t *testing.T) {
 	}{
 		{orcaOK("agent wait", "[]"), orcaCodeResultUnknown},
 		{orcaFailure("agent wait", "denied"), orcaCodeResultUnknown},
-		{orcaOK("agent wait", `{"status":"refused"}`), orcaCodeTurnRefused},
-		{orcaOK("agent wait", `{"status":"fenced"}`), orcaCodeTurnFenced},
-		{orcaOK("agent wait", `{"status":"future"}`), orcaCodeResultUnknown},
+		{orcaOK("agent wait", `{"requestId":"r","status":"refused"}`), orcaCodeTurnRefused},
+		{orcaOK("agent wait", `{"requestId":"r","status":"fenced"}`), orcaCodeTurnFenced},
+		{orcaOK("agent wait", `{"requestId":"r","status":"future"}`), orcaCodeResultUnknown},
+		{orcaOK("agent wait", `{"requestId":"other","status":"done","turn":"own","outcome":"success"}`), orcaCodeResultUnknown},
+		{orcaOK("agent wait", `{"requestId":"r","orcaSessionId":"other","status":"done","turn":"own","outcome":"success"}`), orcaCodeResultUnknown},
+		{orcaOK("agent wait", `{"requestId":"r","status":"done","turn":"shared","outcome":"success"}`), orcaCodeResultUnknown},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			f := scriptedOrca(t, tc.step)

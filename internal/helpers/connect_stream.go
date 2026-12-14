@@ -960,7 +960,7 @@ func connectCliStatus(channel string) map[string]any {
 // ignores DWS_AGENT_CMD because its channel is app-server only. Preflighted at
 // connect time, not on the first DingTalk message.
 func resolveExecAgent(channel string) (argv []string, env []string, err error) {
-	if v := strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")); v != "" && channel != "codex" && channel != "opencode2" {
+	if v := strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")); v != "" && channel != "codex" && channel != "opencode2" && channel != "orca" {
 		return strings.Fields(v), nil, nil
 	}
 	if channel == "custom" {
@@ -1017,6 +1017,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 		return nil, apperrors.NewValidation(fmt.Sprintf("渠道 %q 不是 stream-bridge 渠道，无 forwarder", channel))
 	}
 	overridden := (opts.Command != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "") && channel != "codex"
+	if channel == "orca" && overridden {
+		return nil, apperrors.NewValidation(orcaCommandOverrideMessage)
+	}
 	if channel == "opencode2" && overridden {
 		return nil, apperrors.NewValidation("opencode2 仅支持官方 v2 服务，自定义命令请使用 --channel custom")
 	}
@@ -1102,7 +1105,7 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	}
 	// orca keeps the conversation→Orca chat mapping and drives the chat with
 	// orca agent send / wait / read.
-	if channel == "orca" && !overridden {
+	if channel == "orca" {
 		return newOrcaForwarder(argv[0], env, timeout, opts, clientID)
 	}
 	if (channel == "qoder" || channel == "qoderwork") && !overridden {

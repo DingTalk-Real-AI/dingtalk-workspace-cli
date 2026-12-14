@@ -60,6 +60,11 @@ case "$1 $2" in
   else
     case "$mode" in *" send_unknown_always "*) echo '{"ok":false,"error":{"code":"runtime_timeout","message":"lost","data":{"orchestrationRequestId":"rr-1"}}}'; exit 1;; esac
   fi
+  case "$mode" in
+  *" runner "*) ;;
+  *" no_matching_prompt "*) printf '{"kind":"message","role":"user","text":"another"},{"kind":"message","role":"assistant","text":"private"},' >> "$d/turns-$sid";;
+  *) printf '{"kind":"message","role":"user","text":"%s"},{"kind":"tool","name":"Read"},{"kind":"message","role":"assistant","text":"reply from %s"},' "$6" "$sid" >> "$d/turns-$sid";;
+  esac
   echo "{\"ok\":true,\"result\":{\"status\":\"accepted\",\"receipt\":{\"v\":1,\"kind\":\"chat\",\"orcaSessionId\":\"$sid\",\"requestId\":\"req-$sid\",\"delivery\":\"admitted_submitted\"}}}";;
 "agent wait")
   case "$mode" in
@@ -98,8 +103,7 @@ case "$1 $2" in
     printf '{"ok":true,"result":{"orcaSessionId":"%s","entries":[%s]}}' "$sid" "$(sed 's/,$//' "$d/turns-$sid")"
     exit 0
   fi
-  case "$mode" in *" runner "*) printf '{"ok":true,"result":{"orcaSessionId":"%s","entries":[]}}' "$sid"; exit 0;; esac
-  echo "{\"ok\":true,\"result\":{\"orcaSessionId\":\"$sid\",\"kind\":\"chat\",\"source\":\"chat\",\"state\":\"done\",\"entries\":[{\"kind\":\"message\",\"role\":\"user\",\"text\":\"old\"},{\"kind\":\"message\",\"role\":\"assistant\",\"text\":\"old reply\"},{\"kind\":\"message\",\"role\":\"user\",\"text\":\"q\"},{\"kind\":\"tool\",\"name\":\"Read\"},{\"kind\":\"message\",\"role\":\"assistant\",\"text\":\"reply from $sid\"}],\"limited\":false}}";;
+  printf '{"ok":true,"result":{"orcaSessionId":"%s","entries":[]}}' "$sid";;
 *) echo '{"ok":false,"error":{"code":"unknown_command","message":"unsupported"}}'; exit 1;;
 esac
 `
@@ -233,6 +237,47 @@ func TestCrossPlatformCoverageOrcaForwarderStatelessLaunchesPerMessage(t *testin
 	}
 	if o.count("agent installed") != 0 {
 		t.Fatal("explicit agent must not query installed agents")
+	}
+}
+
+func TestCrossPlatformCoverageOrcaChatConcurrentClear(t *testing.T) {
+	o := newFakeOrca(t, "")
+	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+	f.sessions.set("cleared", "old")
+
+	// Start /clear while another conversation is publishing its snapshot.
+	// Both renames must hold the same lock through the final disk write.
+	done := make(chan error, 1)
+	testseam.Swap(t, &connectSessionRename, func(from, to string) error {
+		if f.launchMu.TryLock() {
+			f.launchMu.Unlock()
+			t.Error("session snapshot published outside the write lock")
+		}
+		if f.sessions.id("cleared") != "" {
+			clearing := make(chan struct{})
+			go func() {
+				close(clearing)
+				_, err := forwardEmployeeTurn(t.Context(), f, "cleared", "/clear")
+				done <- err
+			}()
+			<-clearing
+		}
+		return os.Rename(from, to)
+	})
+	if _, _, err := f.sessionFor(t.Context(), "new"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("concurrent clear did not complete")
+	}
+	restored := newOpencodeSessions(f.sessions.path)
+	if restored.id("cleared") != "" || restored.id("new") != "sess-1" {
+		t.Fatal("restart lost the new mapping or resurrected a cleared chat")
 	}
 }
 
