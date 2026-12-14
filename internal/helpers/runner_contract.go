@@ -49,6 +49,7 @@ const (
 	runnerMaxOutputBytes    = 64*1024 - 128
 
 	runnerOpELTaskV1         = "el.task.v1"
+	runnerOpELOrcaBotV1      = "el.orca_bot.v1"
 	runnerCapStreaming       = "streaming"
 	runnerCapCancel          = "cancel"
 	runnerEventKindPhase     = "phase"
@@ -129,6 +130,7 @@ type runnerRegisterRequest struct {
 	Tags            []string `json:"tags"`
 	Capabilities    []string `json:"capabilities"`
 	MaxConcurrency  int      `json:"maxConcurrency"`
+	BotsJSON        string   `json:"botsJson,omitempty"`
 }
 
 type runnerRegisterData struct {
@@ -138,6 +140,7 @@ type runnerRegisterData struct {
 	HeartbeatTTLSeconds      int    `json:"heartbeatTtlSeconds"`
 	HasPendingTasks          bool   `json:"hasPendingTasks"`
 	BindingLimitReached      bool   `json:"bindingLimitReached,omitempty"`
+	OrcaBotsEnabled          bool   `json:"orcaBotsEnabled,omitempty"`
 }
 
 type runnerHeartbeatRequest struct {
@@ -148,6 +151,7 @@ type runnerHeartbeatRequest struct {
 	Tags           []string `json:"tags"`
 	Capabilities   []string `json:"capabilities"`
 	Operations     []string `json:"operations"`
+	BotsJSON       string   `json:"botsJson,omitempty"`
 }
 
 type runnerHeartbeatData struct {
@@ -156,6 +160,7 @@ type runnerHeartbeatData struct {
 	Revoked         bool   `json:"revoked"`
 	HasPendingTasks bool   `json:"hasPendingTasks"`
 	ServerTimeMs    int64  `json:"serverTimeMs"`
+	OrcaBotsEnabled bool   `json:"orcaBotsEnabled,omitempty"`
 }
 
 type runnerListRequest struct {
@@ -182,10 +187,11 @@ type runnerListData struct {
 }
 
 type runnerClaimRequest struct {
-	BindingID      string `json:"bindingId"`
-	AssignmentID   string `json:"assignmentId,omitempty"`
-	ExpectedTaskID string `json:"expectedTaskId,omitempty"`
-	WaitMs         int    `json:"waitMs"`
+	BindingID      string   `json:"bindingId"`
+	AssignmentID   string   `json:"assignmentId,omitempty"`
+	ExpectedTaskID string   `json:"expectedTaskId,omitempty"`
+	WaitMs         int      `json:"waitMs"`
+	Operations     []string `json:"operations,omitempty"`
 }
 
 type runnerClaimedTask struct {
@@ -209,9 +215,10 @@ type runnerClaimData struct {
 }
 
 type runnerStartRequest struct {
-	BindingID    string `json:"bindingId"`
-	TaskID       string `json:"taskId"`
-	AssignmentID string `json:"assignmentId"`
+	BindingID    string   `json:"bindingId"`
+	TaskID       string   `json:"taskId"`
+	AssignmentID string   `json:"assignmentId"`
+	Operations   []string `json:"operations,omitempty"`
 }
 
 type runnerStartData struct {
@@ -247,6 +254,7 @@ type runnerCompleteMeta struct {
 	AgentName         string `json:"agentName,omitempty"`
 	Model             string `json:"model,omitempty"`
 	WorkspaceName     string `json:"workspaceName,omitempty"`
+	SessionTitle      string `json:"sessionTitle,omitempty"`
 }
 
 type runnerCompleteRequest struct {
@@ -562,9 +570,21 @@ func runnerChannelCapabilities(channel string) []string {
 	switch channel {
 	case "codex", "claudecode", "codebuddy", "workbuddy", "qoder", "qoderwork", "opencode", "opencode2", "pi":
 		return []string{runnerCapStreaming, runnerCapCancel}
+	case "orca":
+		if orcaBotLocalEnabled() {
+			return []string{runnerCapCancel, runnerCapOrcaBots}
+		}
+		return []string{runnerCapCancel}
 	default:
 		return []string{runnerCapCancel}
 	}
+}
+
+func runnerChannelOperations(channel string) []string {
+	if channel == "orca" && orcaBotLocalEnabled() {
+		return []string{runnerOpELTaskV1, runnerOpELOrcaBotV1}
+	}
+	return []string{runnerOpELTaskV1}
 }
 
 func sanitizeRunnerSingleLine(raw string, maxRunes int) string {

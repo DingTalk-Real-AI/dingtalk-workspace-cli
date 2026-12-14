@@ -77,7 +77,66 @@ func TestCrossPlatformCoverageRunnerOrcaOptions(t *testing.T) {
 	}
 	t.Setenv("DWS_ORCA_BOT", "other")
 	if _, err := preview(); err == nil {
-		t.Fatal("Runner must not switch to an Orca Bot")
+		t.Fatal("Runner must not accept both DWS_ORCA_AGENT and DWS_ORCA_BOT")
+	}
+
+	// Default main Bot mode: explicit --channel orca without --orca-agent, or --orca-bot.
+	t.Setenv("DWS_ORCA_AGENT", "")
+	t.Setenv("DWS_ORCA_BOT", "")
+	if out, err := preview(); err != nil || !strings.Contains(out, "-orca-home") {
+		t.Fatalf("default Orca Bot preview = %q, %v", out, err)
+	}
+	if out, err := preview("--orca-bot", "codex-bot", "--max-concurrency", "2"); err != nil || !strings.Contains(out, "-orca-home") {
+		t.Fatalf("--orca-bot preview = %q, %v", out, err)
+	}
+	for _, args := range [][]string{
+		{"--orca-bot", "codex-bot", "--orca-agent", "codex"},
+		{"--orca-bot", "codex-bot", "--agent-model", "gpt-5"},
+		{"--orca-bot", "codex-bot", "--agent-memory=false"},
+	} {
+		if _, err := preview(args...); err == nil {
+			t.Fatalf("accepted invalid Orca Bot args %v", args)
+		}
+	}
+	if _, err := execRunnerCommandForTest(t, "connect", "--dry-run", "--channel", "codex", "--orca-bot", "codex-bot"); err == nil {
+		t.Fatal("accepted --orca-bot on a direct channel")
+	}
+	t.Setenv(orcaTerminalEnv, "term_123")
+	if _, err := preview(); err == nil {
+		t.Fatal("accepted DWS_ORCA_TERMINAL in Runner mode")
+	}
+	t.Setenv(orcaTerminalEnv, "")
+	t.Setenv(orcaBotsLocalEnableEnv, "0")
+	if caps := runnerChannelCapabilities("orca"); len(caps) != 1 || caps[0] != runnerCapCancel {
+		t.Fatalf("DWS_ORCA_BOTS=0 caps = %v", caps)
+	}
+	t.Setenv(orcaBotsLocalEnableEnv, "")
+
+	// Live connect in default-bot mode resolves the local Bot before starting the worker.
+	owner := &runnerIdentity{selector: "corp:user", corpID: "corp"}
+	testseam.Swap(t, &runnerCurrentOwner, func() (*runnerIdentity, error) { return owner, nil })
+	testseam.Swap(t, &runnerConfigDir, func() string { return t.TempDir() })
+	o := newFakeOrca(t, "")
+	if err := os.WriteFile(o.bin, []byte(fakeRunnerOrcaMultiBotScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", o.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var gotBinding runnerBinding
+	testseam.Swap(t, &runnerWorkerFunc, func(_ context.Context, b runnerBinding) error {
+		gotBinding = b
+		return nil
+	})
+	testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return &stubRunnerBridgeClient{} })
+
+	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "orca", "--orca-bot", "weekly-report", "--agent-workdir", o.dir, "--yes"); err != nil {
+		t.Fatalf("connect default bot failed: %v", err)
+	}
+	if gotBinding.Options.OrcaBot != "weekly-report" {
+		t.Fatalf("resolved bot = %q", gotBinding.Options.OrcaBot)
+	}
+	t.Setenv("ORCA_FAKE_MODE", "disabled")
+	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "orca", "--orca-bot", "weekly-report", "--agent-workdir", o.dir, "--yes"); err == nil {
+		t.Fatal("expected resolveDefaultOrcaBot error when bots disabled")
 	}
 }
 

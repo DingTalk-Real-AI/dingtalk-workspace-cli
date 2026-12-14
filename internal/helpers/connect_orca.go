@@ -733,7 +733,16 @@ func (f *orcaForwarder) call(ctx context.Context, args []string) orcaCallResult 
 func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin io.Reader) orcaCallResult {
 	argv := append(append([]string(nil), args...), "--json")
 	if f.localRunner {
-		argv = append(argv, "--environment", "local")
+		hasEnvFlag := false
+		for _, a := range args {
+			if a == "--environment" {
+				hasEnvFlag = true
+				break
+			}
+		}
+		if !hasEnvFlag {
+			argv = append(argv, "--environment", "local")
+		}
 	}
 	cmd := orcaExecCommand(ctx, f.bin, argv...)
 	cmd.Dir = f.workDir
