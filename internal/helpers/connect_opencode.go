@@ -130,6 +130,9 @@ func (f *opencodeForwarder) forwardStreamWithAttachments(ctx context.Context, co
 	}
 	reply, err := f.forwardWithClient(ctx, client, convID, text, attachments)
 	if errors.Is(err, errOpencodeSessionMissing) && f.sessions != nil {
+		if turn, _ := runnerTurnFrom(ctx); turn.strictID != "" {
+			return "", errRunnerResumeStrictFailed
+		}
 		f.sessions.reset(convID)
 		reply, err = f.forwardWithClient(ctx, client, convID, text, attachments)
 	}
@@ -140,6 +143,9 @@ func (f *opencodeForwarder) forwardWithClient(ctx context.Context, client *openc
 	sessionID := ""
 	if f.sessions != nil {
 		sessionID = f.sessions.id(convID)
+	}
+	if turn, _ := runnerTurnFrom(ctx); turn.strictID != "" && sessionID != turn.strictID {
+		return "", errRunnerResumeStrictFailed
 	}
 	if sessionID == "" {
 		created, err := client.createSession(ctx)
@@ -156,7 +162,7 @@ func (f *opencodeForwarder) forwardWithClient(ctx context.Context, client *openc
 		return "", err
 	}
 	if agentReplyIsError(reply) {
-		return agentBackendErrorReply(reply), nil
+		return backendReply(ctx, reply)
 	}
 	if strings.TrimSpace(reply) == "" {
 		return opencodeNoTextReply, nil
@@ -213,6 +219,7 @@ func (f *opencodeForwarder) clearSession(ctx context.Context, convID string) err
 }
 
 type opencodeServer struct {
+	restrictRunner     bool
 	privateDiagnostics bool
 	bin                string
 	env                []string
@@ -295,6 +302,9 @@ func (s *opencodeServer) commandEnv(password string) []string {
 	env = append(env, s.env...)
 	env = upsertEnv(env, "OPENCODE_SERVER_USERNAME", opencodeServerUsername)
 	env = upsertEnv(env, "OPENCODE_SERVER_PASSWORD", password)
+	if s.restrictRunner {
+		return runnerOpenCodeEnv(env)
+	}
 	config := opencodeNonInteractiveConfig(envValue(env, opencodeConfigContentEnv))
 	env = upsertEnv(env, opencodeConfigContentEnv, config)
 	env = upsertEnv(env, opencodePermissionEnv, opencodeNonInteractivePermission())
@@ -514,6 +524,9 @@ func (c *opencodeHTTPClient) sendMessageWithAttachments(ctx context.Context, ses
 	if err != nil {
 		return "", err
 	}
+	if _, runner := runnerTurnFrom(ctx); runner && runnerOpenCodeError(out.Info) {
+		return "", errRunnerBackend
+	}
 	return strings.TrimSpace(opencodePartsText(out.Parts)), nil
 }
 
@@ -584,7 +597,8 @@ type opencodePart struct {
 }
 
 type opencodeMessageResponse struct {
-	Parts []opencodePart `json:"parts"`
+	Info  json.RawMessage `json:"info"`
+	Parts []opencodePart  `json:"parts"`
 }
 
 func opencodePartsText(parts []opencodePart) string {

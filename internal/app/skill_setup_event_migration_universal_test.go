@@ -88,6 +88,86 @@ func TestCrossPlatformCoverageSkillSetupUnrelatedSelectionPreservesUniversalFold
 	}
 }
 
+func TestCrossPlatformCoverageSkillSetupEventMigrationRetiresLegacyDwsOnlyOnFullInstall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		full bool
+	}{
+		{name: "event subset", args: []string{"-s", "event"}},
+		{name: "full install", full: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			setTestHome(t, home)
+			t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+			testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
+			canonical := filepath.Join(home, ".agents", "skills")
+			universal := resolveSkillSetupBase(home, "codex")
+			physical := resolveSkillSetupBase(home, "claude-code")
+			writeFoldedEventMisc(t, universal)
+			writeFoldedEventMisc(t, physical)
+			dests := []string{canonical, universal, physical}
+			for _, dest := range dests {
+				legacy := filepath.Join(dest, "dws", "SKILL.md")
+				if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(legacy, []byte("legacy "+dest), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			src := writeMultiSkillSource(t, []string{multiEventSkill, multiSharedSkill, multiMiscSkill, "dingtalk-doc"})
+			preview, stderr, err := executeMultiSkillSetupTest(t, src, dests, append([]string{"--dry-run"}, tc.args...)...)
+			if err != nil {
+				t.Fatalf("preview failed: %v\n%s", err, stderr)
+			}
+			if got := strings.Count(preview, "将备份并移除旧版 dws Skill"); (tc.full && got != len(dests)) || (!tc.full && got != 0) {
+				t.Errorf("preview lists %d legacy cleanups:\n%s", got, preview)
+			}
+			if stdout, stderr, err := executeMultiSkillSetupTest(t, src, dests, append([]string{"--yes"}, tc.args...)...); err != nil {
+				t.Fatalf("setup failed: %v\n%s\n%s", err, stdout, stderr)
+			}
+			for _, dest := range dests {
+				legacy := filepath.Join(dest, "dws")
+				rel, err := filepath.Rel(home, legacy)
+				if err != nil {
+					t.Fatal(err)
+				}
+				name := strings.ReplaceAll(filepath.ToSlash(rel), "/", "-")
+				backups, err := filepath.Glob(filepath.Join(home, ".dws", "skill-backups", "*", name, "SKILL.md"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.full {
+					if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+						t.Errorf("full install retained %s: %v", legacy, err)
+					}
+					if len(backups) != 1 {
+						t.Errorf("want one legacy backup for %s, got %v", legacy, backups)
+						continue
+					}
+					legacy = filepath.Dir(backups[0])
+				} else if len(backups) != 0 {
+					t.Errorf("subset install backed up %s: %v", legacy, backups)
+				}
+				if body, err := os.ReadFile(filepath.Join(legacy, "SKILL.md")); err != nil || string(body) != "legacy "+dest {
+					t.Errorf("legacy content at %s = %q, %v", legacy, body, err)
+				}
+			}
+			for _, dest := range []string{canonical, physical} {
+				if err := validateCleanEventMiscRoot(filepath.Join(dest, multiMiscSkill)); err != nil {
+					t.Errorf("misc in %s was not migrated: %v", dest, err)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(universal, multiMiscSkill)); !os.IsNotExist(err) {
+				t.Errorf("universal misc copy remains: %v", err)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageSkillSetupUniversalRetirementFailures(t *testing.T) {
 	failure := errors.New("retirement denied")
 

@@ -343,7 +343,7 @@ func TestCrossPlatformCoverageGrayNormalSetupAndPreviewMigration(t *testing.T) {
 	root.SetArgs([]string{"skill", "setup", "--mode", "multi", "--target", "codex", "--yes"})
 	legacyBase := filepath.Join(home, ".codex", "skills")
 	makeGrayInstallTarget(t, legacyBase)
-	testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) {
+	testseam.Swap(t, &skillSetupResolveTargets, func(string) ([]string, error) {
 		return []string{filepath.Join(home, ".agents", "skills"), legacyBase}, nil
 	})
 	if err := corecmd.ExecuteForTest(root); err != nil {
@@ -356,8 +356,8 @@ func TestCrossPlatformCoverageGrayNormalSetupAndPreviewMigration(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read installation state: present=%t err=%v", ok, err)
 	}
-	canonicalTarget := skillstate.MultiTarget{Path: base, Method: skillstate.SkillCopy, Canonical: base}
-	if !slices.Contains(installed.MultiTargets, canonicalTarget) {
+	canonicalTarget, observed := skillstate.ObserveMultiTarget(base, base, multiSharedSkill)
+	if !observed || !slices.Contains(installed.MultiTargets, canonicalTarget) {
 		t.Fatalf("canonical installation target is missing: %v", installed.MultiTargets)
 	}
 	// Older installers persisted provenance but omitted the actual roots.
@@ -528,19 +528,25 @@ func TestCrossPlatformCoverageGrayPublishFailures(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageGraySwitchLink(t *testing.T) {
-	for _, step := range []string{"first rename", "remove", "last rename", "replace junction"} {
+	restoreDenied := errors.New("restore denied")
+	for _, step := range []string{"first rename", "remove", "last rename", "restore failure", "replace junction"} {
 		t.Run(step, func(t *testing.T) {
 			dir := t.TempDir()
 			active, link := filepath.Join(dir, "active"), filepath.Join(dir, "next")
-			for path, data := range map[string]string{active: "old", link: "new"} {
-				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			previous := filepath.Join(dir, "old-view")
+			next := filepath.Join(dir, "new-view")
+			for path, target := range map[string]string{active: previous, link: next} {
+				if err := os.Mkdir(target, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := skillSetupSymlink(target, path); err != nil {
 					t.Fatal(err)
 				}
 			}
 			attempts := 0
 			testseam.Swap(t, &skillSetupPublishRename, func(a, b string) error {
 				attempts++
-				if attempts == 1 || step == "last rename" {
+				if attempts == 1 || step == "last rename" || step == "restore failure" {
 					return fs.ErrPermission
 				}
 				return os.Rename(a, b)
@@ -548,14 +554,27 @@ func TestCrossPlatformCoverageGraySwitchLink(t *testing.T) {
 			if step == "remove" {
 				testseam.Swap(t, &skillSetupRemove, func(string) error { return fs.ErrPermission })
 			}
-			err := switchGraySkillLink(link, active, true, step != "first rename")
+			if step == "restore failure" {
+				testseam.Swap(t, &skillSetupSymlink, func(string, string) error { return restoreDenied })
+			}
+			err := switchGraySkillLink(link, active, previous, step != "first rename")
+			want := previous
 			if step == "replace junction" {
-				data, e := os.ReadFile(active)
-				if err != nil || e != nil || string(data) != "new" {
-					t.Fatal(err, e)
+				want = next
+				if err != nil {
+					t.Fatal(err)
 				}
 			} else if !errors.Is(err, fs.ErrPermission) {
 				t.Fatal(err)
+			}
+			if step == "restore failure" {
+				if !errors.Is(err, restoreDenied) {
+					t.Fatalf("activation omitted restoration failure: %v", err)
+				}
+				return
+			}
+			if got, err := os.Readlink(active); err != nil || !sameSkillSetupPath(got, want) {
+				t.Fatalf("active target = %q, %v; want %s", got, err, want)
 			}
 		})
 	}
@@ -677,13 +696,13 @@ func TestCrossPlatformCoverageGrayDiscoveryLock(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageGrayInvalidProductSkill(t *testing.T) {
-	for _, step := range []string{"mono copy", "directory name", "colliding entry", "invalid frontmatter"} {
+	for _, step := range []string{"multi copy", "directory name", "colliding entry", "invalid frontmatter"} {
 		t.Run(step, func(t *testing.T) {
 			stage := t.TempDir()
 			rule := graySkill{Product: "trial", Name: "dingtalk-trial", Files: fstest.MapFS{"SKILL.md": {Data: []byte("invalid metadata")}}}
 			switch step {
-			case "mono copy":
-				if err := os.WriteFile(filepath.Join(stage, "mono"), nil, 0600); err != nil {
+			case "multi copy":
+				if err := os.WriteFile(filepath.Join(stage, "multi"), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
 			case "directory name":

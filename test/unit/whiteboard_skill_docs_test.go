@@ -11,29 +11,8 @@ import (
 	"testing"
 )
 
-func TestWhiteboardReferencesAreDeliveredToBothSkillSurfaces(t *testing.T) {
-	pairs := [][2]string{
-		{"../../skills/mono/references/products/whiteboard.md", "../../skills/multi/dingtalk-misc/references/whiteboard.md"},
-		{"../../skills/mono/references/products/whiteboard/compose.md", "../../skills/multi/dingtalk-misc/references/whiteboard/compose.md"},
-		{"../../skills/mono/references/products/whiteboard/vector.md", "../../skills/multi/dingtalk-misc/references/whiteboard/vector.md"},
-		{"../../skills/mono/references/products/whiteboard/replace.md", "../../skills/multi/dingtalk-misc/references/whiteboard/replace.md"},
-		{"../../skills/mono/references/products/whiteboard/open-nodes-v1.md", "../../skills/multi/dingtalk-misc/references/whiteboard/open-nodes-v1.md"},
-	}
-	for _, pair := range pairs {
-		mono, err := os.ReadFile(pair[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		multi, err := os.ReadFile(pair[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(mono) != string(multi) {
-			t.Errorf("mono and multi whiteboard reference differ: %s", filepath.Base(pair[0]))
-		}
-	}
-
-	root, err := os.ReadFile(pairs[0][0])
+func TestWhiteboardReferencePreservesContentContract(t *testing.T) {
+	root, err := os.ReadFile("../../skills/multi/dingtalk-misc/references/whiteboard.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +102,6 @@ func TestWhiteboardSkillTopLevelDescriptionsPreserveContainerRouting(t *testing.
 	}
 
 	paths := []string{
-		"../../skills/mono/SKILL.md",
-		"../../skills/mono/references/products/whiteboard.md",
 		"../../skills/multi/dingtalk-misc/SKILL.md",
 		"../../skills/multi/dingtalk-misc/references/whiteboard.md",
 		"../../skills/multi/dingtalk-shared/references/routing.md",
@@ -168,7 +145,6 @@ func TestWhiteboardSkillTopLevelDescriptionsPreserveContainerRouting(t *testing.
 
 func TestWhiteboardProtocolDocumentsLocalAndServerValidationBoundaries(t *testing.T) {
 	for _, path := range []string{
-		"../../skills/mono/references/products/whiteboard/open-nodes-v1.md",
 		"../../skills/multi/dingtalk-misc/references/whiteboard/open-nodes-v1.md",
 	} {
 		data, err := os.ReadFile(path)

@@ -13,7 +13,7 @@ import (
 // dingtalk-shared/SKILL.md, so removing it from the embedded skill source must
 // fail at PR time instead of at release time.
 func TestMultiSkillSharedContractKeepsAccountSafetyRule(t *testing.T) {
-	dir, cleanup, err := materializeEmbeddedSkillSource(skillSetupModeMulti)
+	dir, cleanup, err := materializeEmbeddedSkillSource()
 	if err != nil {
 		t.Fatalf("materialize embedded multi skill source: %v", err)
 	}

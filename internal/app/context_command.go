@@ -69,6 +69,10 @@ func (r *contextRuntime) session(ctx context.Context, mcpID string, scope []stri
 // Resolve 10780 through mcp-meta with the current OAuth identity. Both the
 // meta call and the returned service route follow the configured MCP base URL.
 func contextSourceMCPEndpoint(ctx context.Context, base *transport.Client, token string, headers map[string]string) (string, error) {
+	return discoverIdentityMCPEndpoint(ctx, base, token, headers, contextSourceMCPID, "Context")
+}
+
+func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, token string, headers map[string]string, mcpID, name string) (string, error) {
 	metaEndpoint, ok := directRuntimeEndpoint(mcpMetaServerID, mcpMetaURLTool)
 	if !ok {
 		return "", apperrors.NewDiscovery("Context 元服务地址不可用", apperrors.WithReason("context_source_meta_endpoint_missing"))
@@ -78,16 +82,19 @@ func contextSourceMCPEndpoint(ctx context.Context, base *transport.Client, token
 		return "", err
 	}
 	client := base.WithAuth(token, headers).WithRedirectsDisabled()
+	// The meta response carries a credential scoped to this user and organization.
+	client.FileLogger = nil
+	client.SnapshotRecorder = nil
 	if err := client.ValidateTrustedEndpoint(metaEndpoint); err != nil {
 		return "", err
 	}
-	result, err := client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, map[string]any{"mcpId": contextSourceMCPID})
+	result, err := client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, map[string]any{"mcpId": mcpID})
 	if err != nil {
-		return "", fmt.Errorf("获取 Context MCP 服务地址: %w", err)
+		return "", fmt.Errorf("获取 %s MCP 服务地址: %w", name, err)
 	}
 	payload, err := contextBusinessResult(result)
 	if err != nil {
-		return "", fmt.Errorf("获取 Context MCP 服务地址: %w", err)
+		return "", fmt.Errorf("获取 %s MCP 服务地址: %w", name, err)
 	}
 	endpoint := stringMapValue(payload, "mcpURL")
 	if endpoint == "" {

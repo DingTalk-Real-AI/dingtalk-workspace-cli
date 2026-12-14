@@ -79,6 +79,9 @@ func saveGraySnapshot(dir string, snapshot graySnapshot) error {
 
 func newGrayAccess(flags *GlobalFlags) cli.GrayAccess {
 	return func(cmd *cobra.Command, mode cli.GrayMode) (cli.GrayGrants, error) {
+		if mode == cli.GrayExecute && flags.DryRun {
+			mode = cli.GrayCached
+		}
 		dir := defaultConfigDir()
 		profile := flags.Profile
 		token := strings.TrimSpace(flags.Token)

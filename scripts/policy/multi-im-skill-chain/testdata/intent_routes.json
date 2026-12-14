@@ -9,11 +9,7 @@
     "skills/multi/dingtalk-chat/scripts/_chat_message_export_common.py",
     "skills/multi/dingtalk-chat/scripts/chat_export_messages.py",
     "skills/multi/dingtalk-chat/scripts/chat_history_with_user.py",
-    "skills/multi/dingtalk-chat/scripts/bot_broadcast.py",
-    "skills/mono/scripts/_chat_message_export_common.py",
-    "skills/mono/scripts/chat_export_messages.py",
-    "skills/mono/scripts/chat_history_with_user.py",
-    "skills/mono/scripts/bot_broadcast.py"
+    "skills/multi/dingtalk-chat/scripts/bot_broadcast.py"
   ],
   "contract_reference": "skills/multi/dingtalk-chat/references/contracts.md",
   "handoff_reference": "skills/multi/dingtalk-event/references/event-im-output.md",

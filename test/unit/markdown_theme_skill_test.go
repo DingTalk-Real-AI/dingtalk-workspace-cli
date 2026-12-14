@@ -9,11 +9,8 @@ import (
 	"testing"
 )
 
-func TestMarkdownThemeContractIsPublishedOnMonoAndMultiSkills(t *testing.T) {
-	paths := []string{
-		"../../skills/mono/references/products/markdown.md",
-		"../../skills/multi/dingtalk-misc/references/markdown.md",
-	}
+func TestMarkdownThemeContractIsPublished(t *testing.T) {
+	const path = "../../skills/multi/dingtalk-misc/references/markdown.md"
 	required := []string{
 		"### 主题选择（仅 create / overwrite）",
 		"Agent 不手写或手改 Front Matter",
@@ -48,40 +45,18 @@ func TestMarkdownThemeContractIsPublishedOnMonoAndMultiSkills(t *testing.T) {
 		"主题有任何变化都要重新 dry-run",
 	}
 
-	contents := make([]string, 0, len(paths))
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	for _, phrase := range required {
+		if !strings.Contains(content, phrase) {
+			t.Errorf("%s is missing theme contract %q", path, phrase)
 		}
-		content := string(data)
-		contents = append(contents, content)
-		for _, phrase := range required {
-			if !strings.Contains(content, phrase) {
-				t.Errorf("%s is missing theme contract %q", path, phrase)
-			}
-		}
-		if got := strings.Count(content, "--theme string"); got != 2 {
-			t.Errorf("%s publishes --theme in %d flag blocks, want create and overwrite only", path, got)
-		}
+	}
+	if got := strings.Count(content, "--theme string"); got != 2 {
+		t.Errorf("%s publishes --theme in %d flag blocks, want create and overwrite only", path, got)
 	}
 
-	monoSection := markdownThemeSkillSection(t, contents[0])
-	multiSection := markdownThemeSkillSection(t, contents[1])
-	if monoSection != multiSection {
-		t.Fatal("mono and multi Markdown theme contracts diverged")
-	}
-}
-
-func markdownThemeSkillSection(t *testing.T, content string) string {
-	t.Helper()
-	_, after, ok := strings.Cut(content, "### 主题选择（仅 create / overwrite）")
-	if !ok {
-		t.Fatal("Markdown theme section is missing")
-	}
-	section, _, ok := strings.Cut(after, "## 比较 Markdown 差异")
-	if !ok {
-		t.Fatal("Markdown theme section has no stable end marker")
-	}
-	return strings.TrimSpace(section)
 }

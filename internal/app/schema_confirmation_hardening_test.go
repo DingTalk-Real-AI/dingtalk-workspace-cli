@@ -7,9 +7,11 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 )
 
@@ -59,36 +61,73 @@ func TestCrossPlatformCoverageDangerousConfirmationFinalSchema(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageMonoDangerousCalendarPathsAreCanonical(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "skills", "mono", "SKILL.md"))
+func TestCrossPlatformCoverageSkillCalendarDeletePathsAreCanonical(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "skills", "multi", "dingtalk-calendar", "references", "calendar.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Git checkouts may use CRLF on Windows; parse the same Markdown section
-	// independently of the working tree's line endings.
-	text := strings.ReplaceAll(string(content), "\r\n", "\n")
-	_, section, ok := strings.Cut(text, "## 危险操作确认\n")
-	if !ok {
-		t.Fatal("mono skill has no dangerous-operation table")
-	}
-	section, _, _ = strings.Cut(section, "### 确认流程")
+	doc := string(content)
+	lines := strings.Split(doc, "\n")
 	root := NewRootCommand()
-	paths := map[string]bool{}
-	for _, line := range strings.Split(section, "\n") {
-		cells := strings.Split(line, "|")
-		if len(cells) < 4 || strings.TrimSpace(cells[1]) != "`calendar`" {
-			continue
+	for _, path := range []string{"calendar event delete", "calendar attendee delete", "calendar room delete"} {
+		if !strings.Contains(doc, "dws "+path+" [flags]") {
+			t.Errorf("Calendar reference is missing %s", path)
 		}
-		path := "calendar " + strings.Trim(strings.TrimSpace(cells[2]), "`")
 		cmd := exactCommandForTest(root, path)
 		if cmd == nil || strings.TrimPrefix(cmd.CommandPath(), root.CommandPath()+" ") != path {
-			t.Errorf("dangerous-operation table must use a canonical CLI path: %s", path)
+			t.Errorf("Calendar reference must use a canonical CLI path: %s", path)
 		}
-		paths[path] = true
+		for _, line := range lines {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "dws "+path+" ") && strings.Contains(line, "--yes") {
+				t.Errorf("Calendar example bypasses confirmation: %s", line)
+			}
+		}
 	}
-	for _, path := range []string{"calendar event delete", "calendar attendee delete", "calendar room delete"} {
-		if !paths[path] {
-			t.Errorf("dangerous-operation table is missing %s", path)
-		}
+}
+
+func TestCrossPlatformCoverageCalendarDeleteConfirmationAndPayload(t *testing.T) {
+	for _, tc := range []struct {
+		group    string
+		flags    []string
+		tool     string
+		wantArgs map[string]any
+	}{
+		{
+			group:    "event",
+			flags:    []string{"--id", "event-1"},
+			tool:     "delete_calendar_event",
+			wantArgs: map[string]any{"eventId": "event-1", "calendarId": "shared-1"},
+		},
+		{
+			group: "attendee",
+			flags: []string{"--event", "event-1", "--attendees", "user-1,user-2"},
+			tool:  "remove_calendar_participant",
+			wantArgs: map[string]any{
+				"eventId": "event-1", "calendarId": "shared-1", "attendeesToRemove": []string{"user-1", "user-2"},
+			},
+		},
+		{
+			group: "room",
+			flags: []string{"--event", "event-1", "--rooms", "room-1,room-2"},
+			tool:  "delete_meeting_room",
+			wantArgs: map[string]any{
+				"eventId": "event-1", "calendarId": "shared-1", "roomIds": []string{"room-1", "room-2"},
+			},
+		},
+	} {
+		t.Run(tc.group, func(t *testing.T) {
+			cliArgs := append([]string{"calendar", tc.group, "delete", "--calendar-id", "shared-1"}, tc.flags...)
+			caller := &paramAliasCaptureCaller{}
+			if _, err := executeParamAliasE2E(t, caller, cliArgs...); !apperrors.IsConfirmationRequired(err) || len(caller.calls) != 0 {
+				t.Fatalf("unconfirmed invocation error = %v, calls = %#v", err, caller.calls)
+			}
+			if _, err := executeParamAliasE2E(t, caller, append(cliArgs, "--yes")...); err != nil {
+				t.Fatalf("confirmed invocation failed: %v", err)
+			}
+			want := []paramAliasToolCall{{server: "calendar", tool: tc.tool, args: tc.wantArgs}}
+			if !reflect.DeepEqual(caller.calls, want) {
+				t.Fatalf("confirmed invocation calls = %#v, want %#v", caller.calls, want)
+			}
+		})
 	}
 }
