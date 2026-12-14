@@ -1,6 +1,6 @@
 # OpenCode v2 接入验证 · PR #1743
 
-被测代码为 `5fd185bf107210b51119eeba4b5235301d51af0c`，运行环境为 `go version go1.26.7 darwin/arm64`。截图由本次实际 `go test -json` 完成事件生成，限于下方列出的本地用例范围。远端结果见 [GitHub Checks](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pull/1743/checks)。
+被测代码为 `6728977c1953cbcca29d4a70549d3825088512e2`，运行环境为 `go version go1.26.7 darwin/arm64`。截图由本次实际 `go test -json` 完成事件生成，限于下方列出的本地用例范围。远端结果见 [GitHub Checks](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pull/1743/checks)。
 
 ## Agent 测试报告 · dingtalk-tag / tag
 
@@ -10,7 +10,7 @@
 
 ## 指令 CI 集成测试 · connect / deap / devapp / runner
 
-25 个顶层用例与 17 个子用例全部通过，0 失败、0 跳过。在 `-race` 下执行三入口命令与适配器回归。验证预览不启动候选程序、机器人删除失败保留映射且提示重试、员工启动无模型请求，以及 Runner 严格恢复和取消。真实 `@opencode/cli@2.5.1` 使用本地模拟模型，未发起线上调度、真实模型请求或消息投递。
+25 个顶层用例与 17 个子用例全部通过，0 失败、0 跳过。在 `-race` 下执行三入口命令与适配器回归。验证预览不启动候选程序、机器人删除失败保留映射且提示重试、员工启动无模型请求，Runner 按主版本选渠并严格恢复，以及中断失败后执行中和排队中的会话均不可复用。真实 `@opencode/cli@2.5.1` 使用本地模拟模型，未发起线上调度、真实模型请求或消息投递。
 
 ![指令 CI 集成测试 connect deap devapp runner](command-ci.png)
 

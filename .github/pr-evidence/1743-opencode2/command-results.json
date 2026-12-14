@@ -7,47 +7,47 @@
   {
     "Test": "TestRobotConnectDryRunShowsCliStatus",
     "Action": "pass",
-    "Elapsed": 0.07
+    "Elapsed": 0.03
   },
   {
     "Test": "TestOpenCode2OfficialCLI",
     "Action": "pass",
-    "Elapsed": 8.76
+    "Elapsed": 4.37
   },
   {
     "Test": "TestCrossPlatformCoverageOpenCode2ReadOnlyPreviews",
     "Action": "pass",
-    "Elapsed": 0.17
+    "Elapsed": 0.15
   },
   {
     "Test": "TestCrossPlatformCoverageOpenCode2Wiring",
     "Action": "pass",
-    "Elapsed": 1.54
+    "Elapsed": 0.53
   },
   {
     "Test": "TestCrossPlatformCoverageOpenCode2Events",
     "Action": "pass",
-    "Elapsed": 0.02
+    "Elapsed": 0.01
   },
   {
     "Test": "TestCrossPlatformCoverageOpenCode2Startup",
     "Action": "pass",
-    "Elapsed": 1.3
+    "Elapsed": 0.26
   },
   {
     "Test": "TestCrossPlatformCoverageOpenCode2Turns/robot_clear_failure",
     "Action": "pass",
-    "Elapsed": 0.19
+    "Elapsed": 0.03
   },
   {
     "Test": "TestCrossPlatformCoverageOpenCode2Turns",
     "Action": "pass",
-    "Elapsed": 2.21
+    "Elapsed": 1.26
   },
   {
     "Test": "TestCrossPlatformCoverageOpenCode2Errors",
     "Action": "pass",
-    "Elapsed": 2.84
+    "Elapsed": 2.23
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/claudecode",
@@ -57,7 +57,7 @@
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/codebuddy",
     "Action": "pass",
-    "Elapsed": 0.01
+    "Elapsed": 0
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/codex",
@@ -92,17 +92,17 @@
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/pi",
     "Action": "pass",
-    "Elapsed": 0.01
+    "Elapsed": 0
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/qoder",
     "Action": "pass",
-    "Elapsed": 0.01
+    "Elapsed": 0
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/qoderwork",
     "Action": "pass",
-    "Elapsed": 0.01
+    "Elapsed": 0
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/workbuddy",
@@ -112,22 +112,22 @@
   {
     "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries",
     "Action": "pass",
-    "Elapsed": 0.07
+    "Elapsed": 0.05
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeRuntimeScopeAndBindingCompatibility",
     "Action": "pass",
-    "Elapsed": 0.08
+    "Elapsed": 0.03
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeCommonAgentOptionsMatchDevConnect",
     "Action": "pass",
-    "Elapsed": 0.02
+    "Elapsed": 0
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeePrivateDiagnosticsReachOpenCode",
     "Action": "pass",
-    "Elapsed": 0.04
+    "Elapsed": 0
   },
   {
     "Test": "TestCrossPlatformCoverageEmployeeMachineCommandProfileAndPrivateInput",
@@ -147,17 +147,17 @@
   {
     "Test": "TestForwarderForChannel",
     "Action": "pass",
-    "Elapsed": 0.03
+    "Elapsed": 0
   },
   {
     "Test": "TestDevAppRobotConnectRegistered",
     "Action": "pass",
-    "Elapsed": 0
+    "Elapsed": 0.01
   },
   {
     "Test": "TestDevAppRobotConnectValidation/no_credentials_and_no_unified-app-id",
     "Action": "pass",
-    "Elapsed": 0.01
+    "Elapsed": 0.02
   },
   {
     "Test": "TestDevAppRobotConnectValidation/unknown_channel",
@@ -177,36 +177,36 @@
   {
     "Test": "TestDevAppRobotConnectValidation",
     "Action": "pass",
-    "Elapsed": 0.05
+    "Elapsed": 0.06
   },
   {
     "Test": "TestDevAppRobotConnectLocalDebugNotice",
     "Action": "pass",
-    "Elapsed": 0.01
+    "Elapsed": 0
   },
   {
     "Test": "TestCrossPlatformCoverageRunnerDetectAndConnectValidation",
     "Action": "pass",
-    "Elapsed": 0.49
+    "Elapsed": 0.37
   },
   {
     "Test": "TestCrossPlatformCoverageRunnerConnectListUnbind",
     "Action": "pass",
-    "Elapsed": 0.26
+    "Elapsed": 0.18
   },
   {
     "Test": "TestCrossPlatformCoverageRunnerWorkerCancelAndRevoked",
     "Action": "pass",
-    "Elapsed": 0.12
+    "Elapsed": 0.04
   },
   {
     "Test": "TestCrossPlatformCoverageRunnerSessionRoundTripAndStrictResume",
     "Action": "pass",
-    "Elapsed": 0.21
+    "Elapsed": 0.07
   },
   {
     "Test": "TestCrossPlatformCoverageRunnerSessionFailureBoundaries",
     "Action": "pass",
-    "Elapsed": 0.49
+    "Elapsed": 0.28
   }
 ]
