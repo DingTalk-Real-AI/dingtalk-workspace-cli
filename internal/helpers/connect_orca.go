@@ -660,6 +660,7 @@ type orcaEntry struct {
 
 type orcaHistory struct {
 	SessionID string      `json:"orcaSessionId"`
+	State     string      `json:"state"`
 	Limited   bool        `json:"limited"`
 	Entries   []orcaEntry `json:"entries"`
 }

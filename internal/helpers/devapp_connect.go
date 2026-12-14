@@ -688,11 +688,7 @@ func connectOptionsForChannel(cmd *cobra.Command, channel string) (connectAgentO
 		strings.TrimSpace(os.Getenv("DWS_AGENT_PERMISSION_MODE")) != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_APPROVAL_MODE")) != "" {
 		return connectAgentOptions{}, apperrors.NewValidation("Orca 渠道的执行权限与审批由本机 Orca 管理，请移除 --agent-permission-mode、--agent-approval-mode、--yolo 并取消设置 DWS_AGENT_PERMISSION_MODE、DWS_AGENT_APPROVAL_MODE")
 	}
-	opts, err := connectAgentOptionsFromCommand(cmd)
-	if err != nil {
-		return opts, err
-	}
-	opts.Yolo = false
+	opts := readConnectAgentOptions(cmd, false)
 	return opts, validateOrcaOptions(opts)
 }
 
@@ -700,6 +696,14 @@ func connectOptionsForChannel(cmd *cobra.Command, channel string) (connectAgentO
 // the mirrored env vars so connectors run from scripts/services can be
 // configured without flags.
 func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, error) {
+	yolo, err := resolveAgentYoloMode(cmd)
+	if err != nil {
+		return connectAgentOptions{}, err
+	}
+	return readConnectAgentOptions(cmd, yolo), nil
+}
+
+func readConnectAgentOptions(cmd *cobra.Command, yolo bool) connectAgentOptions {
 	model := devAppStringFlag(cmd, "agent-model")
 	if model == "" {
 		model = strings.TrimSpace(os.Getenv("DWS_AGENT_MODEL"))
@@ -710,10 +714,6 @@ func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, er
 	}
 	memory, _ := cmd.Flags().GetBool("agent-memory")
 	agentTimeoutSec, _ := cmd.Flags().GetInt("agent-timeout")
-	yolo, err := resolveAgentYoloMode(cmd)
-	if err != nil {
-		return connectAgentOptions{}, err
-	}
 	replyCard, _ := cmd.Flags().GetBool("reply-card")
 	// Env kill-switch for scripted/service runs: DWS_REPLY_CARD=0 disables
 	// cards regardless of the flag default.
@@ -792,7 +792,7 @@ func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, er
 		OrcaAgent:            strings.TrimSpace(os.Getenv(orcaAgentEnv)),
 		OrcaBot:              strings.TrimSpace(os.Getenv(orcaBotEnv)),
 		OrcaTerminal:         strings.TrimSpace(os.Getenv(orcaTerminalEnv)),
-	}, nil
+	}
 }
 
 func resolveAgentYoloMode(cmd *cobra.Command) (bool, error) {

@@ -269,6 +269,29 @@ func TestCrossPlatformCoverageOrcaChatReplyOwnership(t *testing.T) {
 	})
 }
 
+func TestCrossPlatformCoverageOrcaWorkingHistory(t *testing.T) {
+	read := func(state, text string) orcaStep {
+		return orcaOK("agent read orca_session_id:s", `{"orcaSessionId":"s","state":"`+state+`","entries":[{"kind":"message","role":"user","text":"q"},{"kind":"message","role":"assistant","text":"`+text+`"}]}`)
+	}
+	working := read("working", "partial")
+	t.Run("settled", func(t *testing.T) {
+		f := scriptedOrca(t, working, read("idle", "final"))
+		reply, err := f.read(t.Context(), "s", "q", nil)
+		if err != nil || reply != "final" {
+			t.Fatalf("reply = %q, err = %v", reply, err)
+		}
+	})
+	t.Run("still working", func(t *testing.T) {
+		f := scriptedOrca(t, working, working, working)
+		f.localRunner = true
+		reply, err := f.read(t.Context(), "s", "q", nil)
+		requireOrcaError(t, err, orcaCodeReplyUnreadable, true)
+		if reply != "" {
+			t.Fatalf("returned unfinished text: %q", reply)
+		}
+	})
+}
+
 func TestCrossPlatformCoverageOrcaChatRecovery(t *testing.T) {
 	launch := orcaOK("agent launch", `{"outcome":{"kind":"structured","sessionId":"fresh"}}`)
 	before := orcaOK("agent read orca_session_id:old", `{"orcaSessionId":"old","entries":[]}`)

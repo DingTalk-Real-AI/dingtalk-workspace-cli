@@ -310,8 +310,18 @@ func TestCrossPlatformCoverageRunnerMultiOrgOnboarding(t *testing.T) {
 	if out, err := execRunnerCommandForTest(t, "list", "--include-offline"); err != nil || !strings.Contains(out, "Org A") || !strings.Contains(out, legacy) {
 		t.Fatalf("list: %s %v", out, err)
 	}
-	if out, err := execRunnerCommandForTest(t, "unbind", "--name", "Mac-Codex", "--yes"); err != nil || !strings.Contains(out, "Org A") || caller.calls[len(caller.calls)-1].args["bindingId"] != legacy || auth.RuntimeProfile() != "alpha" {
+	beforeUnbind := len(caller.calls)
+	if _, err := execRunnerCommandForTest(t, "unbind", "--name", "Mac-Codex"); !apperrors.IsConfirmationRequired(err) || len(caller.calls) != beforeUnbind || auth.RuntimeProfile() != "alpha" {
+		t.Fatalf("unconfirmed unbind: %v, calls=%+v", err, caller.calls[beforeUnbind:])
+	}
+	if out, err := execRunnerCommandForTest(t, "unbind", "--name", "Mac-Codex", "--yes"); err != nil || !strings.Contains(out, "Org A") || auth.RuntimeProfile() != "alpha" {
 		t.Fatalf("unbind: %s %v", out, err)
+	}
+	calls := caller.calls[beforeUnbind:]
+	if len(calls) != 2 || calls[0].toolName != runnerToolList || calls[0].profile != "a:u" ||
+		calls[1].toolName != runnerToolUnregister || calls[1].profile != "a:u" || calls[1].productID != xiaodingRunnerServerID ||
+		len(calls[1].args) != 2 || calls[1].args["bindingId"] != legacy || calls[1].args["reason"] != "unbind" {
+		t.Fatalf("expected one unregister for Org A: %+v", calls)
 	}
 	caller.responses[runnerToolList] = []string{`{"success":true,"data":{}}`}
 	before := len(started)

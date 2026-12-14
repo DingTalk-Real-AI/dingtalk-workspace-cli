@@ -580,7 +580,7 @@ func (f *orcaForwarder) runnerHistory(ctx context.Context, id string, submitted 
 }
 
 // A successful wait can precede the final transcript update. Only re-read
-// an unchanged snapshot or an unfinished matching tail. Never re-send.
+// a working chat, an unchanged snapshot or an unfinished matching tail. Never re-send.
 func (f *orcaForwarder) runnerReplyEntries(ctx context.Context, id, prompt string, before []orcaEntry, h orcaHistory) ([]orcaEntry, error) {
 	for attempt := 0; ; attempt++ {
 		turn := h.newTurn(before, prompt)
@@ -592,6 +592,10 @@ func (f *orcaForwarder) runnerReplyEntries(ctx context.Context, id, prompt strin
 				last := turn[len(turn)-1]
 				pending = last.Kind == "tool" || (last.Kind == "message" && strings.EqualFold(last.Role, "assistant") && strings.TrimSpace(last.Text) == "")
 			}
+		}
+		if h.State == "working" {
+			// Even a non-empty assistant message may still be streaming.
+			turn, pending = nil, true
 		}
 		if !pending || attempt == 2 {
 			return turn, nil
@@ -876,7 +880,13 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	<-pollDone
 	meta.ExternalSessionID = id
 
-	if cancelledByServer.Load() || (execErr != nil && errors.Is(execErr, context.Canceled)) {
+	// Cancelling the local wait does not cancel work accepted by Orca.
+	// Keep both a confirmed result and a submitted error authoritative.
+	var orcaErr *orcaTurnError
+	submitted := errors.As(execErr, &orcaErr) && orcaErr.Submitted
+	completedOrca := w.binding.Channel == "orca" && execErr == nil
+	cancelled := cancelledByServer.Load() || errors.Is(execErr, context.Canceled)
+	if cancelled && !submitted && !completedOrca {
 		w.completeTask(task, "cancelled", "", "CANCELLED", "task cancelled", meta)
 		return
 	}
@@ -885,8 +895,7 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	}
 	if execErr != nil {
 		code, msg := "EXECUTION_FAILED", "local agent execution failed"
-		var orcaErr *orcaTurnError
-		if errors.As(execErr, &orcaErr) {
+		if orcaErr != nil {
 			code, msg = strings.ToUpper(orcaErr.Code), employeeOrcaTurnFailure(orcaErr).Reply
 			switch orcaErr.Code {
 			case orcaCodeTurnFenced:
@@ -895,6 +904,9 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 				msg = "Orca 拒绝了本轮消息，请在原会话检查 Agent 状态。本轮未执行。"
 			case orcaCodePermissionPending:
 				msg = "上次检查时 Orca 正等待授权，本轮结果待确认。请到原会话处理，避免重复执行。"
+			}
+			if cancelled {
+				msg = "已收到取消请求，但任务已提交至 Orca，结果待确认。请先在 Orca 原会话核对结果，避免重复执行。"
 			}
 			fmt.Fprintf(os.Stderr, "[runner] orca task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, orcaErr.Submitted)
 		} else if errors.Is(execErr, context.DeadlineExceeded) {
@@ -1040,6 +1052,21 @@ func (w *runnerWorker) rememberSession(s runnerSessionMap, id string) {
 	saveConvSessionMap(s.issuedPath(), w.issued)
 }
 
+// Orca publishes snapshots after releasing the map mutex. Take the same
+// outer lock as sessionFor and resetSession until the disk write finishes.
+func (w *runnerWorker) lockSessionUpdate(s runnerSessionMap) func() {
+	if f, ok := w.fwd.(*orcaForwarder); ok {
+		f.launchMu.Lock()
+		s.mu.Lock()
+		return func() {
+			s.mu.Unlock()
+			f.launchMu.Unlock()
+		}
+	}
+	s.mu.Lock()
+	return s.mu.Unlock
+}
+
 func (w *runnerWorker) prepareRunnerResumeSession(s runnerSessionMap, id string, strict bool) (func(), error) {
 	if s.mu == nil {
 		if strict {
@@ -1047,8 +1074,8 @@ func (w *runnerWorker) prepareRunnerResumeSession(s runnerSessionMap, id string,
 		}
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := w.lockSessionUpdate(s)
+	defer unlock()
 	if w.issued == nil {
 		w.issued = loadConvSessionMap(s.issuedPath())
 		if w.issued == nil {
@@ -1081,8 +1108,8 @@ func (w *runnerWorker) prepareRunnerResumeSession(s runnerSessionMap, id string,
 	s.ids[s.key] = id
 	saveConvSessionMap(s.path, s.ids)
 	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+		unlock := w.lockSessionUpdate(s)
+		defer unlock()
 		if s.ids[s.key] != id {
 			return
 		}

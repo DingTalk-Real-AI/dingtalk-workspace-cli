@@ -996,6 +996,119 @@ func TestCrossPlatformCoverageRunnerBackendErrorFailsTask(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRunnerOrcaServerCancellation(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	task := runnerClaimedTask{TaskID: "task", AssignmentID: "assignment", Instruction: "q"}
+	binding := runnerBinding{Channel: "orca", BindingID: "node"}
+	t.Run("before send", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{startResp: runnerStartData{CancelRequested: true}}
+		w := runnerWorker{binding: binding, client: bridge, fwd: scriptedOrca(t)}
+		w.executeTask(t.Context(), task)
+		if len(bridge.completions) != 1 || bridge.completions[0].Status != "cancelled" || bridge.completions[0].ErrorCode != "CANCELLED" {
+			t.Fatal(bridge.completions)
+		}
+	})
+	for _, tc := range []struct {
+		name, reply, status, code string
+		err                       error
+	}{
+		{"cancelled context", "", "cancelled", "CANCELLED", context.Canceled},
+		{"not submitted", "", "cancelled", "CANCELLED", &orcaTurnError{Code: orcaCodeSendRefused}},
+		{"confirmed result", "done", "completed", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge := &fakeRunnerBridge{eventResp: runnerEventData{CancelRequested: true}}
+			f := &fakeRunnerProgressForwarder{fn: func(ctx context.Context, _, _ string, emit func(agentProgress)) (string, error) {
+				emit(agentProgress{Kind: "orca_phase", Status: "running"})
+				if !errors.Is(ctx.Err(), context.Canceled) {
+					t.Fatal("server did not cancel task context")
+				}
+				return tc.reply, tc.err
+			}}
+			w := runnerWorker{binding: binding, client: bridge, fwd: f}
+			w.executeTask(t.Context(), task)
+			if len(bridge.completions) != 1 || bridge.completions[0].Status != tc.status || bridge.completions[0].ErrorCode != tc.code || bridge.completions[0].OutputText != tc.reply {
+				t.Fatal(bridge.completions)
+			}
+		})
+	}
+	t.Run("after receipt", func(t *testing.T) {
+		f := scriptedOrca(t,
+			orcaOK("agent launch", `{"outcome":{"kind":"structured","sessionId":"s"}}`),
+			orcaOK("agent send --id orca_session_id:s --text q", `{"status":"accepted","receipt":{"requestId":"r","orcaSessionId":"s"}}`),
+			orcaOK("agent wait r", `{"requestId":"r","status":"timed_out","stage":"turn_running"}`),
+			orcaStep{"agent wait r", ""}) // next poll observes the cancelled context
+		f.localRunner = true
+		bridge := &fakeRunnerBridge{eventFn: func(e runnerEventRequest) (runnerEventData, error) {
+			return runnerEventData{CancelRequested: e.Kind == runnerEventKindPhase && e.Phase == "running"}, nil
+		}}
+		w := runnerWorker{binding: binding, client: bridge, fwd: f}
+		w.executeTask(t.Context(), task)
+		if len(bridge.completions) != 1 {
+			t.Fatal(bridge.completions)
+		}
+		got := bridge.completions[0]
+		if got.Status != "failed" || got.ErrorCode != "ORCA_RESULT_UNKNOWN" || got.OutputText != "" ||
+			!strings.Contains(got.ErrorMsg, "取消") || !strings.Contains(got.ErrorMsg, "已提交") ||
+			!strings.Contains(got.ErrorMsg, "原会话") || !strings.Contains(got.ErrorMsg, "避免重复执行") {
+			t.Fatalf("lost submitted state: %+v", got)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageRunnerOrcaResumePersistence(t *testing.T) {
+	o := newFakeOrca(t, "")
+	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+	f.localRunner = true
+	f.sessions.set("current", "old")
+	f.sessions.set("source", "resume")
+	f.sessions.set("cleared", "stale")
+	w := runnerWorker{fwd: f}
+	path := f.sessions.path
+	cleared := make(chan struct{})
+	var once sync.Once
+	testseam.Swap(t, &connectSessionRename, func(from, to string) error {
+		if to == path {
+			if f.launchMu.TryLock() {
+				f.launchMu.Unlock()
+				t.Error("session map published outside the Orca write lock")
+			}
+			once.Do(func() {
+				// Race another conversation's /clear with the resume snapshot.
+				started := make(chan struct{})
+				go func() {
+					close(started)
+					f.resetSession("cleared")
+					close(cleared)
+				}()
+				<-started
+			})
+		}
+		return os.Rename(from, to)
+	})
+	restore, err := w.prepareRunnerResumeSession(runnerSessions(f, "current"), "resume", true)
+	if err != nil || restore == nil {
+		t.Fatalf("prepare resume: %v", err)
+	}
+	select {
+	case <-cleared:
+	case <-time.After(5 * time.Second):
+		t.Fatal("concurrent clear did not finish")
+	}
+	if saved := newOpencodeSessions(path); saved.id("current") != "resume" || saved.id("cleared") != "" {
+		t.Fatal("resume lost a concurrent update")
+	}
+	id, _, err := f.sessionFor(t.Context(), "another")
+	if err != nil || id == "" {
+		t.Fatalf("create chat: %v", err)
+	}
+	restore()
+	saved := newOpencodeSessions(path)
+	if saved.id("current") != "old" || saved.id("source") != "resume" || saved.id("cleared") != "" || saved.id("another") != id {
+		t.Fatal("rollback overwrote an unrelated chat or resurrected a cleared one")
+	}
+}
+
 func TestCrossPlatformCoverageRunnerOrcaFailureEvents(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	for _, tc := range []struct {

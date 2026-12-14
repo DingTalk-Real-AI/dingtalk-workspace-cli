@@ -40,13 +40,14 @@ type runnerFakeMCPCaller struct {
 type runnerMCPCall struct {
 	productID string
 	toolName  string
+	profile   string
 	args      map[string]any
 }
 
 func (c *runnerFakeMCPCaller) DryRun() bool { return false }
 
 func (c *runnerFakeMCPCaller) CallTool(_ context.Context, productID, toolName string, args map[string]any) (*edition.ToolResult, error) {
-	c.calls = append(c.calls, runnerMCPCall{productID: productID, toolName: toolName, args: args})
+	c.calls = append(c.calls, runnerMCPCall{productID: productID, toolName: toolName, profile: auth.RuntimeProfile(), args: args})
 	if err := c.errs[toolName]; err != nil {
 		return nil, err
 	}
