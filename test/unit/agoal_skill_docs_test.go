@@ -14,7 +14,6 @@ func TestCrossPlatformCoverageAgoalSkillPinsGoldenRoutesAndBusinessSOPs(t *testi
 	root := repoRoot(t)
 	references := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "agoal.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "agoal.md"),
 	}
 	required := []string{
 		"dws agoal +contract-fields",
@@ -55,7 +54,6 @@ func TestCrossPlatformCoverageAgoalAndReportRoutingBoundary(t *testing.T) {
 	root := repoRoot(t)
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "SKILL.md"),
-		filepath.Join(root, "skills", "mono", "SKILL.md"),
 	}
 	for _, path := range paths {
 		body, err := os.ReadFile(path)

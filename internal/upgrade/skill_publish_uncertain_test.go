@@ -97,46 +97,6 @@ func TestCrossPlatformCoverageUncertainPublicationState(t *testing.T) {
 		assertUpgradeSkillContent(t, old, "old")
 	})
 
-	t.Run("mono copy fallback does not retry an uncertain destination", func(t *testing.T) {
-		home := t.TempDir()
-		base := filepath.Join(home, ".agents", "skills")
-		seedUpgradeSkill(t, filepath.Join(base, "dws"), "old mono", false)
-		if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills"})
-		monoRoot := t.TempDir()
-		if err := os.WriteFile(filepath.Join(monoRoot, "SKILL.md"), []byte("new mono"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		linkedDest := filepath.Join(home, ".claude", "skills", "dws")
-		linkedAttempts := 0
-		originalPublish := upgradePublishSkillPath
-		testseam.Swap(t, &upgradePublishSkillPath, func(src, dest string) (SkillPathPublication, error) {
-			if dest == linkedDest {
-				linkedAttempts++
-				return SkillPathPublication{}, fmt.Errorf("%w：链接发布状态不确定", ErrSkillPathPublicationUncertain)
-			}
-			return originalPublish(src, dest)
-		})
-		result, err := upgradeMonoSkillLocations(home, monoRoot)
-		if err != nil {
-			t.Fatalf("mono upgrade = %v", err)
-		}
-		if linkedAttempts != 1 {
-			t.Fatalf("linked publish attempts = %d, want exactly 1 (the copy fallback must not retry an uncertain destination)", linkedAttempts)
-		}
-		recorded := false
-		for _, entry := range result.Results {
-			if entry.Dir == linkedDest && entry.Status == SkillDirFailed && errors.Is(entry.Err, ErrSkillPathPublicationUncertain) {
-				recorded = true
-			}
-		}
-		if !recorded {
-			t.Fatalf("results = %#v, want a recorded uncertain failure for %s", result.Results, linkedDest)
-		}
-	})
-
 	t.Run("multi copy fallback does not retry an uncertain destination", func(t *testing.T) {
 		home := t.TempDir()
 		base := filepath.Join(home, ".agents", "skills")

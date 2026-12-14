@@ -159,6 +159,11 @@ func (f *piForwarder) forwardStreamWithAttachments(parent context.Context, convI
 	if err != nil {
 		return "", err
 	}
+	if turn, _ := runnerTurnFrom(ctx); turn.strictID != "" {
+		if info, err := os.Stat(sessionFile); err != nil || !info.Mode().IsRegular() || filepath.Base(sessionFile) != turn.strictID+".jsonl" {
+			return "", errRunnerResumeStrictFailed
+		}
+	}
 	if sessionFile != "" {
 		defer func() { _ = os.Chmod(sessionFile, 0o600) }()
 	}
