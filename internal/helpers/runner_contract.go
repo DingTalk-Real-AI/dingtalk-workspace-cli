@@ -438,7 +438,7 @@ func runnerSupportedChannels() []string {
 
 func runnerChannelCapabilities(channel string) []string {
 	switch channel {
-	case "codex", "claudecode", "codebuddy", "workbuddy", "qoder", "qoderwork", "opencode", "pi":
+	case "codex", "claudecode", "codebuddy", "workbuddy", "qoder", "qoderwork", "opencode", "opencode2", "pi":
 		return []string{runnerCapStreaming, runnerCapCancel}
 	default:
 		return []string{runnerCapCancel}

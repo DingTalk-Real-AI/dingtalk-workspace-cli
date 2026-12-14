@@ -111,7 +111,7 @@ func newRunnerDetectCommand() *cobra.Command {
 				CLIPath:        runnerCLIPath + " detect",
 				PrimaryCLIPath: runnerCLIPath + " detect",
 			},
-			Description: "只读扫描本机已安装的本地 Agent CLI 环境（codex/claudecode/opencode/qoder 等），不执行安装或网络调用。",
+			Description: "只读扫描本机已安装的本地 Agent CLI 环境（codex/claudecode/opencode/opencode2/qoder 等），不执行安装或网络调用。",
 			Result:      runnerResultSpec(runnerDetectSchema),
 			Interface:   &contract.InterfaceSpec{Mode: contract.InterfaceModeLocal, Availability: contract.InterfaceAvailable, Reason: runnerDetectLocalReason},
 			Selection: contract.SelectionSpec{
@@ -168,7 +168,7 @@ func newRunnerConnectCommand() *cobra.Command {
 			Interface:   &contract.InterfaceSpec{Mode: contract.InterfaceModeComposite, Availability: contract.InterfaceAvailable, Reason: "向小钉云端注册本机 Runner、订阅内部任务唤醒事件并托管本地 Agent 执行与回传"},
 			Selection: contract.SelectionSpec{
 				AgentSummary: "注册并启动本机 LocalRunner 连接小钉云端",
-				UseWhen:      []string{"把本机 Codex/Claude Code/OpenCode/Qoder 等接入小钉云端调度"},
+				UseWhen:      []string{"把本机 Codex/Claude Code/OpenCode v1 和 v2/Qoder 等接入小钉云端调度"},
 				AvoidWhen:    []string{"仅探测环境用 detect"},
 				Examples:     []string{fmt.Sprintf("dws %s connect --type dq --channel codex --name WorkMac-Codex --dry-run --format json", runnerCLIPath)},
 			},
@@ -288,7 +288,7 @@ func resolveRunnerChannel(cmd *cobra.Command) (string, error) {
 		return ch, nil
 	}
 	if requested == "" || requested == "auto" {
-		for _, candidate := range []string{"codex", "claudecode", "opencode", "qoder", "qoderwork", "codebuddy", "workbuddy", "pi"} {
+		for _, candidate := range []string{"codex", "claudecode", "opencode", "opencode2", "qoder", "qoderwork", "codebuddy", "workbuddy", "pi"} {
 			if installed, _ := connectCliStatus(candidate)["installed"].(bool); installed {
 				return candidate, nil
 			}
