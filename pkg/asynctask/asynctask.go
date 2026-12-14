@@ -33,6 +33,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // Status 表示异步任务的状态。
@@ -232,7 +234,7 @@ func Download(ctx context.Context, downloadURL, outputPath string) error {
 		return fmt.Errorf("build download request: %w", err)
 	}
 	client := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("download failed: %w", err)
 	}

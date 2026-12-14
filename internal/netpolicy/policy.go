@@ -492,6 +492,11 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func (p *Policy) RoundTripper(base http.RoundTripper) http.RoundTripper {
+	if wrapper, ok := base.(interface {
+		WithNetworkPolicy(*Policy) http.RoundTripper
+	}); ok {
+		return wrapper.WithNetworkPolicy(p)
+	}
 	if base == nil {
 		base = http.DefaultTransport
 	}

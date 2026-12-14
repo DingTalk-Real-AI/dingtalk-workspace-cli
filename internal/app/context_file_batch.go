@@ -18,6 +18,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -213,7 +214,7 @@ func (r *contextRuntime) uploadContextFileBatch(ctx context.Context, space strin
 			return http.ErrUseLastResponse
 		}}
 		transfer = func(ctx context.Context, input contextUploadInput, meta map[string]any) error {
-			return contextTransferUpload(ctx, input, meta, client.Do)
+			return contextTransferUpload(ctx, input, meta, netpolicy.Sender(client))
 		}
 	}
 	batch := &contextBatchUploadSession{session: session, capabilities: caps, transfer: transfer}

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/configmeta"
 )
 
@@ -389,7 +390,7 @@ func (c *Client) getJSONContext(ctx context.Context, url string, target interfac
 		}
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := netpolicy.Do(c.httpClient, req)
 	if err != nil {
 		return fmt.Errorf("无法连接到 GitHub: %w", err)
 	}

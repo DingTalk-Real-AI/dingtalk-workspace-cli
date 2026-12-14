@@ -31,6 +31,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/configmeta"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
@@ -39,7 +40,7 @@ import (
 var (
 	skillLoadAccessToken    = loadSkillAccessToken
 	skillDownloadToTmp      = downloadSkillToTmpDir
-	skillHTTPDo             = func(client *http.Client, req *http.Request) (*http.Response, error) { return client.Do(req) }
+	skillHTTPDo             = netpolicy.Do
 	skillNewRequest         = http.NewRequestWithContext
 	skillResolveAccessToken = ResolveAuxiliaryAccessToken
 	skillResolveTargetPath  = resolveSkillTargetPath

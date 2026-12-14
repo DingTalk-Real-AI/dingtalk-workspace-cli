@@ -19,6 +19,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -365,7 +366,7 @@ func defaultHTTPPutFile(ctx context.Context, url string, headers map[string]stri
 	}
 
 	client := &http.Client{Timeout: filePutClientTimeout}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("file upload failed: %w", err)
 	}
@@ -524,7 +525,7 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 	}
 
 	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return err
 	}

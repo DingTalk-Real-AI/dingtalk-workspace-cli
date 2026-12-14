@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // ==========================================================
@@ -64,7 +66,7 @@ var (
 	pullRemove       = func(root *os.Root, name string) error { return root.Remove(name) }
 	pullDownloadFile = defaultPullDownloadFile
 	pullHTTPDo       = func(request *http.Request) (*http.Response, error) {
-		return (&http.Client{Timeout: 10 * time.Minute}).Do(request)
+		return netpolicy.Do(&http.Client{Timeout: 10 * time.Minute}, request)
 	}
 )
 

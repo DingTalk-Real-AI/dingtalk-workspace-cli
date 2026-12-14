@@ -29,6 +29,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	dwsevent "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 	"github.com/gorilla/websocket"
 	"github.com/open-dingtalk/dingtalk-stream-sdk-go/event"
@@ -179,7 +180,7 @@ func (s *PersonalSource) runAttempt(ctx context.Context, emit dwsevent.EmitFn) (
 	if err != nil {
 		return false, err
 	}
-	conn, _, err := s.cfg.WebSocketDialer.DialContext(ctx, wsURL, nil)
+	conn, _, err := netpolicy.DialWebSocket(ctx, s.cfg.WebSocketDialer, wsURL, nil)
 	if err != nil {
 		return false, retryPersonal(fmt.Errorf("personal source: dial websocket: %w", err))
 	}
@@ -268,7 +269,7 @@ func (s *PersonalSource) fetchTicketAttempt(ctx context.Context, accessToken str
 	req.Header.Set("X-DWS-Client-Id", s.cfg.ClientID)
 	req.Header.Set("X-DWS-Source-Id", s.cfg.SourceID)
 
-	resp, err := s.cfg.HTTPClient.Do(req)
+	resp, err := netpolicy.Do(s.cfg.HTTPClient, req)
 	if err != nil {
 		return nil, 0, retryPersonal(fmt.Errorf("personal source: fetch ticket: %w", err))
 	}

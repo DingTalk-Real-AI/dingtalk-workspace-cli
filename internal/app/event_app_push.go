@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 type appEventPushRequest struct {
@@ -68,7 +70,7 @@ func pushAppEvent(ctx context.Context, endpoint, token string, payload appEventP
 		// The caller's context includes token acquisition and the HTTP request.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	response, err := client.Do(request)
+	response, err := netpolicy.Do(client, request)
 	if err != nil {
 		return fail("事件上报请求失败，接纳结果尚未确认", "admission_unconfirmed", apperrors.WithCause(err))
 	}

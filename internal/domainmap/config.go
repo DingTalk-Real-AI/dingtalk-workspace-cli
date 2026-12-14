@@ -182,11 +182,11 @@ func (c *Config) Evaluate(u *url.URL) (*url.URL, string, string) {
 	if port == "" {
 		port = "443"
 	}
-	if u.Scheme != "https" || local(h) || c.bypass(h, port) {
+	if (u.Scheme != "https" && u.Scheme != "wss") || local(h) || c.bypass(h, port) {
 		return u, "bypass", ""
 	}
 	for _, r := range c.rules {
-		if strings.EqualFold(r.Host, u.Host) && r.Scheme == u.Scheme {
+		if strings.EqualFold(r.Host, u.Host) && (r.Scheme == u.Scheme || u.Scheme == "wss" && r.Scheme == "https") {
 			return u, "gateway", ""
 		}
 	}
@@ -213,6 +213,9 @@ func (c *Config) Evaluate(u *url.URL) (*url.URL, string, string) {
 	prefix = strings.ReplaceAll(prefix, "%7Bhost%7D", url.PathEscape(host))
 	v := *u
 	v.Scheme = r.Scheme
+	if u.Scheme == "wss" {
+		v.Scheme = "ws" + strings.TrimPrefix(r.Scheme, "http")
+	}
 	v.Host = r.Host
 	v.RawPath = prefix + u.EscapedPath()
 	v.Path, _ = url.PathUnescape(v.RawPath)

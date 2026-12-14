@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // chatRecordLookup records which entries DingTalk erased to unknownMsgType in
@@ -381,7 +383,7 @@ func downloadConnectURLToTemp(ctx context.Context, client *http.Client, resource
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	resp, err := connectMediaDownloadClient(client).Do(req)
+	resp, err := netpolicy.Do(connectMediaDownloadClient(client), req)
 	if err != nil {
 		return "", err
 	}

@@ -17,14 +17,25 @@ class Quiet(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status, data):
+    def reply(self, status, data, content_range=None):
         self.send_response(status)
+        if content_range:
+            self.send_header("Content-Range", content_range)
+        self.send_header("Content-Length", str(len(data)))
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(data)
 
 class Upstream(Quiet):
     def do_GET(self):
+        if self.path == "/files/board":
+            return self.reply(200, b"board")
+        if self.path == "/files/range?demo=a%2Fb":
+            if self.headers.get("Range") == "bytes=0-0":
+                return self.reply(206, b"a", "bytes 0-0/4")
+            if self.headers.get("Range") == "bytes=1-3":
+                return self.reply(206, b"bcd", "bytes 1-3/4")
+            return self.reply(416, b"")
         self.reply(200, json.dumps({"received": self.path}).encode())
 
 class Gateway(Quiet):
@@ -32,7 +43,8 @@ class Gateway(Quiet):
         start = time.monotonic()
         conn = http.client.HTTPConnection(*self.server.upstream, timeout=3)
         try:
-            conn.request("GET", self.path)
+            requested = self.headers.get("Range")
+            conn.request("GET", self.path, headers={"Range": requested} if requested else {})
             response = conn.getresponse()
             status, body = response.status, response.read()
         finally:
@@ -47,9 +59,11 @@ class Gateway(Quiet):
         for h in ("Authorization", "x-user-access-token", "x-acs-dingtalk-access-token"):
             if h in self.headers:
                 event[h] = "[present]"
+        if requested in ("bytes=0-0", "bytes=1-3"):
+            event["range"] = requested
         self.server.events.append(event)
         print(json.dumps(event), flush=True)
-        self.reply(status, body)
+        self.reply(status, body, response.getheader("Content-Range"))
 
 class Sink(Quiet):
     def do_CONNECT(self):
@@ -107,6 +121,16 @@ def verify(folder):
         run(*api,success=False)
         assert sink.events==["api.dingtalk.com:443"] and len(gateway.events)==2
         print("PASS: disabled lookup used the original host via the local CONNECT recorder.")
+        write_mapping({"assets.example": "https://"+authority+"/files"})
+        env.update(DWS_DOMAIN_MAP_ENABLED="1", DWS_TEST_DOWNLOAD_GATEWAY="1")
+        tool_env = {k: v for k, v in os.environ.items() if not k.startswith("DWS_")}
+        tool_env.update({k: v for k, v in env.items() if k.startswith("DWS_")})
+        subprocess.run(["go", "test", "-count=1", "-run", "^TestCrossPlatformCoverageGatewayDownloads$",
+                        "./internal/helpers"], env=tool_env, check=True)
+        assert [(e["inbound_path"], e["status"], e.get("range")) for e in gateway.events[2:]] == [
+            ("/files/board", 200, None), ("/files/range", 206, "bytes=0-0"),
+            ("/files/range", 206, "bytes=1-3")]
+        print("PASS: whiteboard and drive Range downloads through HTTPS gateway.")
     finally:
         for server in (gateway,upstream,sink):
             server.shutdown()

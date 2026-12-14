@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
@@ -2002,6 +2003,11 @@ const runtimeTokenControlErrorBody = `{"code":"RUNTIME_TOKEN_REJECTED","message"
 type runtimeTokenControlTransport struct {
 	base  http.RoundTripper
 	token string
+}
+
+func (transport runtimeTokenControlTransport) WithNetworkPolicy(policy *netpolicy.Policy) http.RoundTripper {
+	transport.base = policy.RoundTripper(transport.base)
+	return transport
 }
 
 func (t runtimeTokenControlTransport) RoundTrip(req *http.Request) (*http.Response, error) {

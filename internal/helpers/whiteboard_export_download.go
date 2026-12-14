@@ -14,6 +14,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 const whiteboardExportMaxBytes int64 = 512 << 20
@@ -72,7 +74,7 @@ func downloadWhiteboardExportLimited(ctx context.Context, client *http.Client, r
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.PinnedSender(client)(req)
 	if err != nil {
 		return fmt.Errorf("白板下载请求失败: %w", err)
 	}
