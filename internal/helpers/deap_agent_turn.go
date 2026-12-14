@@ -48,6 +48,8 @@ func prepareEmployeeForwarder(parent context.Context, fwd forwarder) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return f.ensureLocked(ctx)
+	case *opencode2Forwarder:
+		return f.prepare(ctx)
 	case *opencodeForwarder:
 		_, err := f.server.ensure(ctx)
 		return err

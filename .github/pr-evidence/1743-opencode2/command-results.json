@@ -1,0 +1,212 @@
+[
+  {
+    "Test": "TestRobotConnectAgentFlagsInDryRun",
+    "Action": "pass",
+    "Elapsed": 0.03
+  },
+  {
+    "Test": "TestRobotConnectDryRunShowsCliStatus",
+    "Action": "pass",
+    "Elapsed": 0.03
+  },
+  {
+    "Test": "TestOpenCode2OfficialCLI",
+    "Action": "pass",
+    "Elapsed": 4.37
+  },
+  {
+    "Test": "TestCrossPlatformCoverageOpenCode2ReadOnlyPreviews",
+    "Action": "pass",
+    "Elapsed": 0.15
+  },
+  {
+    "Test": "TestCrossPlatformCoverageOpenCode2Wiring",
+    "Action": "pass",
+    "Elapsed": 0.53
+  },
+  {
+    "Test": "TestCrossPlatformCoverageOpenCode2Events",
+    "Action": "pass",
+    "Elapsed": 0.01
+  },
+  {
+    "Test": "TestCrossPlatformCoverageOpenCode2Startup",
+    "Action": "pass",
+    "Elapsed": 0.26
+  },
+  {
+    "Test": "TestCrossPlatformCoverageOpenCode2Turns/robot_clear_failure",
+    "Action": "pass",
+    "Elapsed": 0.03
+  },
+  {
+    "Test": "TestCrossPlatformCoverageOpenCode2Turns",
+    "Action": "pass",
+    "Elapsed": 1.26
+  },
+  {
+    "Test": "TestCrossPlatformCoverageOpenCode2Errors",
+    "Action": "pass",
+    "Elapsed": 2.23
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/claudecode",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/codebuddy",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/codex",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/custom",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/dsh",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/gemini",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/opencode",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/opencode2",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/pi",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/qoder",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/qoderwork",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries/workbuddy",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeAdapterDetectionAndBoundaries",
+    "Action": "pass",
+    "Elapsed": 0.05
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeRuntimeScopeAndBindingCompatibility",
+    "Action": "pass",
+    "Elapsed": 0.03
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeCommonAgentOptionsMatchDevConnect",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeePrivateDiagnosticsReachOpenCode",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageEmployeeMachineCommandProfileAndPrivateInput",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestConnectChannelsKnown",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestBuildConnectPlanMethod",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestForwarderForChannel",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestDevAppRobotConnectRegistered",
+    "Action": "pass",
+    "Elapsed": 0.01
+  },
+  {
+    "Test": "TestDevAppRobotConnectValidation/no_credentials_and_no_unified-app-id",
+    "Action": "pass",
+    "Elapsed": 0.02
+  },
+  {
+    "Test": "TestDevAppRobotConnectValidation/unknown_channel",
+    "Action": "pass",
+    "Elapsed": 0.01
+  },
+  {
+    "Test": "TestDevAppRobotConnectValidation/explicit_credentials_dry-run_emits_plan_and_secret_warning",
+    "Action": "pass",
+    "Elapsed": 0.01
+  },
+  {
+    "Test": "TestDevAppRobotConnectValidation/unified-app-id_dry-run_skips_credentials_get_and_emits_no_secret_warning",
+    "Action": "pass",
+    "Elapsed": 0.01
+  },
+  {
+    "Test": "TestDevAppRobotConnectValidation",
+    "Action": "pass",
+    "Elapsed": 0.06
+  },
+  {
+    "Test": "TestDevAppRobotConnectLocalDebugNotice",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Test": "TestCrossPlatformCoverageRunnerDetectAndConnectValidation",
+    "Action": "pass",
+    "Elapsed": 0.37
+  },
+  {
+    "Test": "TestCrossPlatformCoverageRunnerConnectListUnbind",
+    "Action": "pass",
+    "Elapsed": 0.18
+  },
+  {
+    "Test": "TestCrossPlatformCoverageRunnerWorkerCancelAndRevoked",
+    "Action": "pass",
+    "Elapsed": 0.04
+  },
+  {
+    "Test": "TestCrossPlatformCoverageRunnerSessionRoundTripAndStrictResume",
+    "Action": "pass",
+    "Elapsed": 0.07
+  },
+  {
+    "Test": "TestCrossPlatformCoverageRunnerSessionFailureBoundaries",
+    "Action": "pass",
+    "Elapsed": 0.28
+  }
+]

@@ -802,6 +802,9 @@ var agentSpecs = map[string]agentSpec{
 	"opencode": {app: "opencode", bins: []string{"opencode"},
 		install: []string{"npm", "i", "-g", "opencode-ai"}, hint: "npm i -g opencode-ai",
 		modelFlag: "-m"},
+	"opencode2": {app: "OpenCode v2", bins: []string{"opencode2", "opencode"},
+		install: []string{"npm", "i", "-g", "@opencode/cli"}, hint: "npm i -g @opencode/cli（与 v1 共存时请用独立 prefix）",
+		modelFlag: "--model"},
 	// desktop-app-bundled CLIs — hint only (can't silently install a GUI app); the
 	// bundled CLI is used automatically once the app is installed.
 	// qodercli supports addressable sessions; DWS persists the conversation
@@ -867,6 +870,9 @@ func runAgentInstall(channel string, spec agentSpec) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, spec.install[0], spec.install[1:]...)
+	if channel == "opencode2" {
+		cmd.Env = opencode2Env()
+	}
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -920,7 +926,7 @@ func connectCliStatus(channel string) map[string]any {
 	if !ok {
 		return map[string]any{"required": "", "installed": false}
 	}
-	path, found := locateBinary(spec.bins, spec.globs)
+	path, found := previewAgentBinary(channel, spec)
 	status := map[string]any{
 		"required":    spec.app,
 		"installed":   found,
@@ -929,6 +935,9 @@ func connectCliStatus(channel string) map[string]any {
 	}
 	if found {
 		status["path"] = path
+		if channel == "opencode2" {
+			status["installHint"] = spec.hint + "；仅检测到候选路径，版本将在建联时校验"
+		}
 	}
 	return status
 }
@@ -939,7 +948,7 @@ func connectCliStatus(channel string) map[string]any {
 // ignores DWS_AGENT_CMD because its channel is app-server only. Preflighted at
 // connect time, not on the first DingTalk message.
 func resolveExecAgent(channel string) (argv []string, env []string, err error) {
-	if v := strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")); v != "" && channel != "codex" {
+	if v := strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")); v != "" && channel != "codex" && channel != "opencode2" {
 		return strings.Fields(v), nil, nil
 	}
 	if channel == "custom" {
@@ -951,10 +960,17 @@ func resolveExecAgent(channel string) (argv []string, env []string, err error) {
 	if !ok {
 		return nil, nil, apperrors.NewValidation(fmt.Sprintf("渠道 %q 不是 exec 型渠道", channel))
 	}
-	bin, found := locateBinary(spec.bins, spec.globs)
+	bin, found := locateAgentBinary(channel, spec)
+	if !found && channel == "opencode" && bin != "" {
+		return nil, nil, apperrors.NewValidation("检测到 OpenCode v2，请使用 --channel opencode2 或将 v1 的 opencode 放在 PATH 前面")
+	}
 	if !found && len(spec.install) > 0 && autoInstallEnabled() {
+		if channel == "opencode2" && hasOpenCodeBinary() {
+			// @opencode/cli also exports opencode. Never replace v1's global shim.
+			spec.install = append(spec.install, "--prefix", opencode2Prefix())
+		}
 		if ierr := runAgentInstall(channel, spec); ierr == nil {
-			bin, found = locateBinary(spec.bins, spec.globs)
+			bin, found = locateAgentBinary(channel, spec)
 		}
 	}
 	if !found {
@@ -989,6 +1005,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 		return nil, apperrors.NewValidation(fmt.Sprintf("渠道 %q 不是 stream-bridge 渠道，无 forwarder", channel))
 	}
 	overridden := (opts.Command != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "") && channel != "codex"
+	if channel == "opencode2" && overridden {
+		return nil, apperrors.NewValidation("opencode2 仅支持官方 v2 服务，自定义命令请使用 --channel custom")
+	}
 	if channel == "gemini" && !overridden {
 		return newGeminiAPIForwarder(timeout, opts)
 	}
@@ -1012,6 +1031,13 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	if opts.PrivateDiagnostics {
 		// extra env 覆盖继承值，数字员工 Agent 不接收 DWS 应用或 Token 凭据。
 		env = append(env, "DWS_CLIENT_ID=", "DWS_CLIENT_SECRET=", "DWS_ACCESS_TOKEN=", "DWS_TOKEN=", "DWS_DUMP_RAW=0")
+	}
+	if channel == "opencode2" {
+		f, err := newOpencode2Forwarder(argv[0], timeout, opts, clientID)
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
 	}
 	if !overridden && opts.Model != "" {
 		if spec.modelFlag == "" {
@@ -1436,6 +1462,10 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 							cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 							if err := c.clearSession(cctx, convID); err != nil {
 								fmt.Fprintf(os.Stderr, "[connect] /clear 删除会话失败 (%s, msgId=%s): %v\n", channel, msgID, err)
+								// v2 retains the mapping until deletion is confirmed.
+								if _, v2 := fwd.(*opencode2Forwarder); v2 {
+									ackText = "未能确认删除 OpenCode v2 会话，已保留会话关联。请重试 /clear，或用 /new 开始新会话。"
+								}
 							}
 							cancel()
 							cleared = true
