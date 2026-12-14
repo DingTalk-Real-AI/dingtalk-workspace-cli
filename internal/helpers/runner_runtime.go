@@ -70,6 +70,8 @@ var (
 		case *codexAppServerForwarder:
 			f.developerInstructions = runnerCodexDeveloperInstructions
 			f.initialPermissionMode = opts.CodexInitialPermissionMode
+		case *opencode2Forwarder:
+			f.restrictRunner = !opts.Yolo
 		case *opencodeForwarder:
 			f.server.restrictRunner = !opts.Yolo
 		case *execForwarder:
@@ -677,6 +679,8 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 	case *execForwarder:
 		conv = f.sessions
 	case *piForwarder:
+		conv = f.sessions
+	case *opencode2Forwarder:
 		conv = f.sessions
 	case *codexAppServerForwarder:
 		if s := f.sessions; s != nil {
