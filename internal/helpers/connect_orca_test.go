@@ -112,7 +112,7 @@ type fakeOrca struct {
 
 func newFakeOrca(t *testing.T, mode string) *fakeOrca {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Clean(t.TempDir())
 	bin := testExecutablePath(dir, orcaCLINames(runtime.GOOS)[0])
 	// Windows LookPath needs an .exe name. Invoke the fixture through sh
 	// explicitly so the same script receives every argument on each OS.

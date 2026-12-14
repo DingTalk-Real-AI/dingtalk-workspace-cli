@@ -49,6 +49,7 @@ func scriptedOrca(t *testing.T, steps ...orcaStep) *orcaForwarder {
 			t.Errorf("expected another %s", steps[0].command)
 		}
 	})
+	f := &orcaForwarder{bin: "orca", agent: "codex", sessions: newOpencodeSessions("")}
 	testseam.Swap(t, &orcaExecCommand, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 		if len(steps) == 0 || !strings.HasPrefix(strings.Join(args, " ")+" ", steps[0].command+" ") {
 			t.Fatalf("unexpected Orca command: %v", args)
@@ -59,9 +60,12 @@ func scriptedOrca(t *testing.T, steps ...orcaStep) *orcaForwarder {
 		if strings.HasPrefix(step.output, `{"ok":false`) {
 			status = "1"
 		}
-		return exec.CommandContext(ctx, "sh", "-c", `printf '%s' "$1"; exit "$2"`, "orca", step.output, status)
+		// Git for Windows sh -c reparses quoted JSON arguments. Keep the
+		// response out of argv, and leave stdin for the Bot prompt.
+		f.env = []string{"ORCA_TEST_RESPONSE=" + step.output, "ORCA_TEST_EXIT=" + status}
+		return exec.CommandContext(ctx, "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"; exit "$ORCA_TEST_EXIT"`)
 	})
-	return &orcaForwarder{bin: "orca", agent: "codex", sessions: newOpencodeSessions("")}
+	return f
 }
 
 func TestCrossPlatformCoverageOrcaDiagnostics(t *testing.T) {
