@@ -13,6 +13,64 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestCrossPlatformCoveragePinnedSenderRouting(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.RequestURI() != "/files/a%2Fb" {
+			t.Error("mapped path lost")
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer gateway.Close()
+	file := filepath.Join(t.TempDir(), "map.json")
+	if err := os.WriteFile(file, []byte(`{"assets.example":"`+gateway.URL+`/files"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pinned := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "assets.example" {
+			t.Error("unexpected direct connection")
+		}
+		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+	})
+	send := PinnedSender(&http.Client{Transport: pinned})
+	for _, tc := range []struct {
+		name, enabled, bypass, host string
+		status                      int
+	}{
+		{"disabled", "0", "", "assets.example", 204},
+		{"bypassed", "1", "assets.example", "assets.example", 204},
+		{"mapped", "1", "", "assets.example", 201},
+		{"denied", "1", "", "unknown.example", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := Resolve(Settings{}, Overrides{}, Environment{
+				"DWS_PROXY": "direct", "DWS_DOMAIN_MAP_ENABLED": tc.enabled, "DWS_DOMAIN_MAP_FILE": file,
+				"DWS_DOMAIN_MAP_STRICT": "1", "DWS_DOMAIN_MAP_BYPASS": tc.bypass,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(WithPolicy(t.Context(), policy), "GET", "https://"+tc.host+"/a%2Fb", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := send(req)
+			if tc.status == 0 {
+				if err == nil || !strings.Contains(err.Error(), "strict denied") {
+					t.Fatalf("unexpected denial: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.status || req.URL.Host != tc.host {
+				t.Fatalf("route %v, status %d", req.URL, resp.StatusCode)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageWebSocketGateway(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RequestURI() != "/events/a%2Fb?x=1" || r.Header.Get("X-Test") != "ok" {

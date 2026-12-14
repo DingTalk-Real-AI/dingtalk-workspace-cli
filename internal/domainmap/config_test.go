@@ -11,6 +11,28 @@ import (
 	"testing"
 )
 
+func TestCrossPlatformCoverageWebSocketRewrite(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "map.json")
+	if err := os.WriteFile(file, []byte(`{"stream.example":"https://gateway.example/events/{host}"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(map[string]string{"DWS_DOMAIN_MAP_FILE": file, "DWS_DOMAIN_MAP_ENABLED": "1", "DWS_DOMAIN_MAP_STRICT": "1"}, func(string, string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := url.Parse("wss://stream.example:8443/a%2Fb?q=x%20y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := config.Rewrite(source)
+	if err != nil || target.String() != "wss://gateway.example/events/stream.example:8443/a%2Fb?q=x%20y" {
+		t.Fatalf("unexpected endpoint %v: %v", target, err)
+	}
+	if again, err := config.Rewrite(target); err != nil || again != target {
+		t.Fatalf("gateway rewritten twice: %v, %v", again, err)
+	}
+}
+
 func TestCrossPlatformCoverageDomainMap(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "map.json")
 	if err := os.WriteFile(file, []byte(`{"*.example.com":"https://gateway.example/{host}","*.pre.example.com":"gateway.example:8443","fixed.example.com":"https://gateway.example/api/"}`), 0600); err != nil {
