@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
@@ -45,9 +46,37 @@ func execRunnerCommandForTest(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
+func TestCrossPlatformCoverageRunnerOrcaOptions(t *testing.T) {
+	clearChannelEnv(t)
+	t.Setenv("DWS_ORCA_AGENT", "codex")
+	t.Setenv("DWS_ORCA_BOT", "")
+	t.Setenv("DWS_ORCA_TERMINAL", "")
+	preview := func(args ...string) (string, error) {
+		return execRunnerCommandForTest(t, append([]string{"connect", "--dry-run", "--channel", "orca"}, args...)...)
+	}
+	for _, tc := range []struct{ agent, want string }{{"", "-orca-codex"}, {"opencode2", "-orca-opencode2"}} {
+		out, err := preview("--orca-agent", tc.agent)
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("Orca preview = %q, %v", out, err)
+		}
+	}
+	for _, args := range [][]string{{"--orca-agent", "bad agent"}, {"--agent-permission-mode", "ask"}, {"--yolo"}, {"--agent-cmd", "echo"}} {
+		if _, err := preview(args...); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	if _, err := execRunnerCommandForTest(t, "connect", "--dry-run", "--channel", "codex", "--orca-agent", "codex"); err == nil {
+		t.Fatal("accepted Orca option on a direct channel")
+	}
+	t.Setenv("DWS_ORCA_BOT", "other")
+	if _, err := preview(); err == nil {
+		t.Fatal("Runner must not switch to an Orca Bot")
+	}
+}
+
 func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 	cfgDir := t.TempDir()
-	testseam.Swap(t, &runnerCurrentOwner, func() (string, error) { return "corp:user", nil })
+	testseam.Swap(t, &runnerCurrentOwner, func() (*runnerIdentity, error) { return &runnerIdentity{selector: "corp:user", corpID: "corp"}, nil })
 	testseam.Swap(t, &runnerConfigDir, func() string { return cfgDir })
 	testseam.Swap(t, &deapConnectConfigDir, func() string { return cfgDir })
 	t.Setenv("DWS_AGENT_CHANNEL", "")
@@ -160,7 +189,7 @@ func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 	if _, err := execRunnerCommandForTest(t, "unbind", "--binding-id", "b1", "--mock", "--yes"); err == nil {
 		t.Fatal("unbind --mock should fail")
 	}
-	testseam.Swap(t, &runnerCurrentOwner, func() (string, error) { return "", errors.New("no owner") })
+	testseam.Swap(t, &runnerCurrentOwner, func() (*runnerIdentity, error) { return nil, errors.New("no owner") })
 	if _, err := execRunnerCommandForTest(t, "list"); err == nil {
 		t.Fatal("expected owner resolution error")
 	}
@@ -191,12 +220,138 @@ func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRunnerMultiOrgOnboarding(t *testing.T) {
+	dir := t.TempDir()
+	testseam.Swap(t, &runnerConfigDir, func() string { return dir })
+	testseam.Swap(t, &deapConnectConfigDir, func() string { return dir })
+	t.Setenv("DWS_AGENT_CMD", "")
+	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
+	t.Setenv("DWS_AGENT_APPROVAL_MODE", "")
+	previous := auth.RuntimeProfile()
+	t.Cleanup(func() { auth.SetRuntimeProfile(previous) })
+	auth.SetRuntimeProfile("")
+	var started []runnerBinding
+	testseam.Swap(t, &runnerWorkerFunc, func(_ context.Context, b runnerBinding) error {
+		if b.Profile != auth.RuntimeProfile() {
+			t.Fatalf("identity not pinned: %q", b.Profile)
+		}
+		started = append(started, b)
+		return nil
+	})
+	const empty = `{"success":true,"data":{"runners":[]}}`
+	caller := &runnerFakeMCPCaller{responses: map[string][]string{runnerToolList: {empty}}}
+	InitDepsForTest(t, caller)
+	connect := func(extra ...string) (string, error) {
+		t.Helper()
+		args := []string{"connect", "--name", "Mac-Codex", "--device-id", "dev-1", "--channel", "codex", "--yes"}
+		return execRunnerCommandForTest(t, append(args, extra...)...)
+	}
+	if preview, err := connect("--dry-run"); err != nil || len(caller.calls) != 0 || strings.Contains(preview, `"bindingId": "lr-`) {
+		t.Fatalf("offline preview without identity = %s %v", preview, err)
+	}
+	if _, err := connect(); err == nil || len(caller.calls) != 0 {
+		t.Fatalf("missing identity: %v", err)
+	}
+	const metadata = `{"version":3,"currentProfile":"a:u","profiles":[{"name":"alpha","corpId":"a","corpName":"Org A","userId":"u"},{"name":"beta","corpId":"b","userId":"u"},{"name":"other","corpId":"b","userId":"v"}]}`
+	if err := os.WriteFile(auth.ProfilesPath(dir), []byte(metadata), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connect(); err == nil || !strings.Contains(err.Error(), "--profile") || len(started) != 0 {
+		t.Fatalf("ambiguous first registration = %v", err)
+	}
+	const legacy = "lr-d7b4e45e982b41630bdb0006"
+	for _, state := range []string{"ready", "disabled", "revoked"} {
+		caller.responses[runnerToolList] = []string{`{"success":true,"data":{"runners":[{"bindingId":"` + legacy + `","state":"` + state + `"}]}}`}
+		out, err := connect()
+		if err != nil || !strings.Contains(out, "Org A") || started[len(started)-1].BindingID != legacy || auth.RuntimeProfile() != "" {
+			t.Fatalf("old %s binding = %v %s", state, err, out)
+		}
+	}
+	caller.responses[runnerToolList] = []string{`{"success":true,"data":{"runners":[{"name":"Mac-Codex","bindingId":"same-name-only"}]}}`}
+	got := map[string]string{}
+	for _, selector := range []string{"alpha", "beta", "b:u", "other"} {
+		auth.SetRuntimeProfile(selector)
+		before := len(caller.calls)
+		preview, err := connect("--dry-run")
+		if err != nil || len(caller.calls) != before || !strings.Contains(preview, "check_existing_binding_in_profile") {
+			t.Fatalf("preview=%s %v", preview, err)
+		}
+		if _, err = connect(); err != nil {
+			t.Fatal(err)
+		}
+		b := started[len(started)-1]
+		got[selector] = b.BindingID
+		if !strings.Contains(preview, b.BindingID) || b.BindingID == legacy || b.BindingID == "same-name-only" || auth.RuntimeProfile() != selector {
+			t.Fatalf("binding %+v preview %s", b, preview)
+		}
+	}
+	if got["alpha"] == got["beta"] || got["beta"] != got["b:u"] || got["beta"] == got["other"] {
+		t.Fatalf("identity isolation: %v", got)
+	}
+	for _, call := range caller.calls {
+		if call.toolName != runnerToolList || call.args["includeOffline"] != true || len(call.args) != 1 {
+			t.Fatalf("unexpected lookup %+v", call)
+		}
+	}
+	caller.responses[runnerToolList] = []string{`{"success":true,"data":{"runners":[{"bindingId":"` + legacy + `"},{"bindingId":"` + got["other"] + `"}]}}`}
+	if _, err := connect(); err != nil || started[len(started)-1].BindingID != got["other"] {
+		t.Fatalf("scoped ID should win: %v", err)
+	}
+	auth.SetRuntimeProfile("alpha")
+	caller.responses[runnerToolList] = []string{`{"success":true,"data":{"runners":[{"name":"Mac-Codex","bindingId":"` + legacy + `"}]}}`}
+	caller.responses[runnerToolUnregister] = []string{`{"success":true,"data":{"state":"disabled"}}`}
+	if out, err := execRunnerCommandForTest(t, "list", "--include-offline"); err != nil || !strings.Contains(out, "Org A") || !strings.Contains(out, legacy) {
+		t.Fatalf("list: %s %v", out, err)
+	}
+	if out, err := execRunnerCommandForTest(t, "unbind", "--name", "Mac-Codex", "--yes"); err != nil || !strings.Contains(out, "Org A") || caller.calls[len(caller.calls)-1].args["bindingId"] != legacy || auth.RuntimeProfile() != "alpha" {
+		t.Fatalf("unbind: %s %v", out, err)
+	}
+	caller.responses[runnerToolList] = []string{`{"success":true,"data":{}}`}
+	before := len(started)
+	if _, err := connect(); err == nil || len(started) != before {
+		t.Fatal("invalid list must not create a duplicate")
+	}
+	caller.errs = map[string]error{runnerToolList: errors.New("lookup failed")}
+	if _, err := connect(); err == nil || len(started) != before {
+		t.Fatal("lookup error must not create a duplicate")
+	}
+	n := len(caller.calls)
+	if _, err := connect("--binding-id", "explicit-id"); err != nil || len(caller.calls) != n || started[len(started)-1].BindingID != "explicit-id" {
+		t.Fatalf("explicit binding: %v", err)
+	}
+	if raw, err := os.ReadFile(auth.ProfilesPath(dir)); err != nil || string(raw) != metadata {
+		t.Fatal("profile metadata changed")
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrganizationHelp(t *testing.T) {
+	for _, cmd := range []*cobra.Command{newDevRunnerCommand(), newRunnerConnectCommand(), newRunnerListCommand(), newRunnerUnbindCommand()} {
+		var rendered bytes.Buffer
+		cmd.SetOut(&rendered)
+		if err := cmd.Help(); err != nil {
+			t.Fatalf("%s help: %v", cmd.Name(), err)
+		}
+		if cmd.Name() == "connect" {
+			for _, needle := range []string{"--agent-model", "本机 Agent 配置", "DWS_AGENT_MODEL", "GEMINI_MODEL"} {
+				if !strings.Contains(rendered.String(), needle) {
+					t.Errorf("connect help missing %s", needle)
+				}
+			}
+		}
+		for _, needle := range []string{"profile list", "--profile", "profile switch", "10 个", "离线", "--binding-id", "不会迁移", "unbind"} {
+			if !strings.Contains(rendered.String(), needle) {
+				t.Errorf("%s help missing %s", cmd.Name(), needle)
+			}
+		}
+	}
+}
+
 func TestCrossPlatformCoverageRunnerConnectListUnbind(t *testing.T) {
 	t.Setenv("DWS_AGENT_CMD", "")
 	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
 	t.Setenv("DWS_AGENT_APPROVAL_MODE", "")
 	cfgDir := t.TempDir()
-	testseam.Swap(t, &runnerCurrentOwner, func() (string, error) { return "corp:user", nil })
+	testseam.Swap(t, &runnerCurrentOwner, func() (*runnerIdentity, error) { return &runnerIdentity{selector: "corp:user", corpID: "corp"}, nil })
 	testseam.Swap(t, &runnerConfigDir, func() string { return cfgDir })
 	testseam.Swap(t, &deapConnectConfigDir, func() string { return cfgDir })
 
@@ -222,7 +377,7 @@ func TestCrossPlatformCoverageRunnerConnectListUnbind(t *testing.T) {
 	_ = cmd.Flags().Set("channel", "codex")
 	_ = cmd.Flags().Set("max-concurrency", "0")
 	workerErr = errors.New("worker boom")
-	if err := runRunnerConnect(cmd, nil); err == nil {
+	if err := runRunnerConnect(cmd, &runnerIdentity{selector: "corp:user", corpID: "corp"}); !errors.Is(err, workerErr) {
 		t.Fatal("expected worker error")
 	}
 	workerErr = nil
@@ -239,7 +394,7 @@ func TestCrossPlatformCoverageRunnerConnectListUnbind(t *testing.T) {
 		{BindingID: ranBinding.BindingID, Name: "MyMac", Channel: "codex", Online: true},
 	}}
 	listOut, err := execRunnerCommandForTest(t, "list", "--include-offline")
-	if err != nil || !strings.Contains(listOut, ranBinding.BindingID) {
+	if err != nil || !strings.Contains(listOut, ranBinding.BindingID) || !strings.Contains(listOut, `"organization": "corp"`) {
 		t.Fatalf("list = (%s, %v)", listOut, err)
 	}
 	bridge.listErr = errors.New("list failed")
@@ -273,7 +428,7 @@ func TestCrossPlatformCoverageRunnerConnectListUnbind(t *testing.T) {
 		t.Fatalf("unbind dry-run = (%s, %v)", planOut, err)
 	}
 	unbindOut, err := execRunnerCommandForTest(t, "unbind", "--name", "MyMac", "--reason", "", "--yes")
-	if err != nil || !strings.Contains(unbindOut, `"unbound": true`) || len(bridge.unregisters) != 1 {
+	if err != nil || !strings.Contains(unbindOut, `"unbound": true`) || !strings.Contains(unbindOut, `"organization": "corp"`) || len(bridge.unregisters) != 1 || bridge.unregisters[0].BindingID != ranBinding.BindingID {
 		t.Fatalf("unbind = (%s, %v)", unbindOut, err)
 	}
 	bridge.unregisterErr = errors.New("server 500")

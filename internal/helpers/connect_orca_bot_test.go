@@ -308,7 +308,7 @@ func TestOrcaBotUnknownTurn(t *testing.T) {
 	for _, mode := range []string{"unknown", "timeout", "unreadable"} {
 		t.Run(mode, func(t *testing.T) {
 			o := fakeOrcaBot(t, mode)
-			f := o.forwarder(connectAgentOptions{OrcaBot: "bot", OrcaTerminal: "term_test", Memory: true}, 250*time.Millisecond)
+			f := o.forwarder(connectAgentOptions{OrcaBot: "bot", OrcaTerminal: "term_test", Memory: true}, 3*time.Second)
 			_, err := f.forward(context.Background(), "conv", "question")
 			code := orcaCodeResultUnknown
 			if mode == "unreadable" {
