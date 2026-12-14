@@ -224,6 +224,13 @@ func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {
 			return opts, fmt.Errorf("agent-workdir 必须是存在的目录")
 		}
 	}
+	if channel == "orca" {
+		if err := validateOrcaOptions(opts); err != nil {
+			return opts, err
+		}
+	} else {
+		opts.OrcaAgent, opts.OrcaBot, opts.OrcaTerminal = "", "", ""
+	}
 	// 不继承机器人白名单环境变量：staffId 与员工开放 ID 不可混用。
 	opts.AllowedUsers = splitCommaList(devAppStringFlag(cmd, "allowed-users"))
 	opts.AllowedGroups = splitCommaList(devAppStringFlag(cmd, "allowed-groups"))
