@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/open-dingtalk/dingtalk-stream-sdk-go/chatbot"
 )
 
 func opencode2Fixture(t *testing.T) string {
@@ -41,6 +43,40 @@ func opencode2Fixture(t *testing.T) string {
         read -r ignored
     `)
 	return dir
+}
+
+func TestCrossPlatformCoverageOpenCode2ReadOnlyPreviews(t *testing.T) {
+	clearChannelEnv(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "executed")
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_CONNECT_NO_INSTALL", "1")
+	t.Setenv("OC_PREVIEW_MARKER", marker)
+	t.Setenv("PATH", dir)
+	path := writeShellExecutable(t, dir, "opencode", `echo started > "$OC_PREVIEW_MARKER"; echo v2.5.1`)
+	if connectCliStatus("opencode2")["installed"] != false {
+		t.Fatal("ambiguous alias advertised as v2")
+	}
+	if err := os.Link(path, testExecutablePath(dir, "opencode2")); err != nil {
+		t.Fatal(err)
+	}
+	if connectCliStatus("opencode")["installed"] != false {
+		t.Fatal("same npm executable advertised twice")
+	}
+	for _, name := range []string{"opencode", "opencode2"} {
+		if _, _, err := runDevDomainErrorCase(t, &captureRunner{}, "dev", "connect", "--channel", name, "--unified-app-id", "fixture", "--dry-run"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := execRunnerCommandForTest(t, "detect"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := execRunnerCommandForTest(t, "connect", "--type", "dq", "--channel", "auto", "--dry-run"); err != nil || !strings.Contains(out, `"channel": "opencode2"`) {
+		t.Fatalf("auto preview %v %s", err, out)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("read-only probe executed a candidate: %v", err)
+	}
 }
 
 func TestCrossPlatformCoverageOpenCode2Wiring(t *testing.T) {
@@ -131,8 +167,8 @@ func TestCrossPlatformCoverageOpenCode2Wiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := writeShellExecutable(t, filepath.Join(opencode2Prefix(), "bin"), "opencode2", `echo v2.5.1`)
-	if got := connectCliStatus("opencode2")["path"]; got != bin {
-		t.Fatalf("independent prefix: %v", got)
+	if got, _, err := resolveExecAgent("opencode2"); err != nil || got[0] != bin {
+		t.Fatalf("independent prefix: %v %v", got, err)
 	}
 }
 
@@ -392,17 +428,34 @@ data: {"type":"session.execution.succeeded","data":{"sessionID":"ses_native"}}
 	if err := f.clearSession(ctx, "a"); err == nil || runnerSessions(f, "a").currentID() == "" {
 		t.Fatal("lost mapping on failed delete")
 	}
+	t.Run("robot clear failure", func(t *testing.T) {
+		robot, err := newOpencode2Forwarder(f.bin, 0, opts, "robot")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer robot.close()
+		if err := robot.prepare(ctx); err != nil {
+			t.Fatal(err)
+		}
+		msg := connectorMessage("clear", "/clear")
+		robot.sessions.m[msg.ConversationId] = "ses_native"
+		replier, _ := runConnectorScenario(t, []*chatbot.BotCallbackDataModel{msg}, robot, nil, nil, nil, 1)
+		if robot.sessionID(msg.ConversationId) != "ses_native" || !strings.Contains(replier.payloads[0], "已保留会话关联") {
+			t.Fatalf("failed deletion reply: %q", replier.payloads[0])
+		}
+	})
 	failDelete.Store(false)
 	if _, err := forwardEmployeeTurn(ctx, f, "a", "/clear"); err != nil || deleted.Load() != 1 || runnerSessions(f, "a").currentID() != "" {
 		t.Fatal("clear")
 	}
 	// Restart a dead private process without repeating a submitted prompt.
+	beforeRestart := health.Load()
 	_ = f.server.stdin.Close()
 	<-f.server.done
 	if err := f.server.json(ctx, "GET", "/info", nil, nil); err == nil {
 		t.Fatal("request after process exit")
 	}
-	if err := f.prepare(ctx); err != nil || health.Load() != 2 {
+	if err := f.prepare(ctx); err != nil || health.Load() != beforeRestart+1 {
 		t.Fatalf("restart %v", err)
 	}
 	_ = f.close()

@@ -65,6 +65,32 @@ func isOpencode2(path string) bool {
 	return err == nil && opencode2Version.MatchString(strings.TrimSpace(string(raw)))
 }
 
+func opencode2Names(spec agentSpec) []string {
+	prefix := opencode2Prefix()
+	return []string{spec.bins[0], filepath.Join(prefix, "bin", "opencode2"), filepath.Join(prefix, "opencode2")}
+}
+
+// Detect and dry-run may only inspect paths. Never execute an untrusted
+// --version here, or count a lone "opencode" as a verified v2 installation.
+func previewAgentBinary(channel string, spec agentSpec) (string, bool) {
+	if channel == "opencode2" {
+		return locateBinary(opencode2Names(spec), nil)
+	}
+	path, found := locateBinary(spec.bins, spec.globs)
+	if found && channel == "opencode" {
+		// The official npm aliases can point at the very same executable.
+		// Avoid selecting the v1 channel for this layout in Runner auto mode.
+		if other, err := exec.LookPath("opencode2"); err == nil {
+			one, err1 := os.Stat(opencode2Executable(path))
+			two, err2 := os.Stat(opencode2Executable(other))
+			if err1 == nil && err2 == nil && os.SameFile(one, two) {
+				return "", false
+			}
+		}
+	}
+	return path, found
+}
+
 func locateAgentBinary(channel string, spec agentSpec) (string, bool) {
 	if channel != "opencode2" {
 		bin, ok := locateBinary(spec.bins, spec.globs)
@@ -72,8 +98,7 @@ func locateAgentBinary(channel string, spec agentSpec) (string, bool) {
 		// A confirmed v2 alias must never be handed to v1's serve --pure.
 		return bin, ok && !(channel == "opencode" && isOpencode2(bin))
 	}
-	prefix := opencode2Prefix()
-	for _, name := range []string{spec.bins[0], filepath.Join(prefix, "bin", "opencode2"), filepath.Join(prefix, "opencode2"), spec.bins[1]} {
+	for _, name := range append(opencode2Names(spec), spec.bins[1]) {
 		if bin, err := exec.LookPath(name); err == nil && isOpencode2(bin) {
 			return opencode2Executable(bin), true
 		}

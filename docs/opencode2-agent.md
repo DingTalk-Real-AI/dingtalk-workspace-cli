@@ -6,7 +6,7 @@
 
 单独安装 v2 可运行 `npm i -g @opencode/cli`。这个包同时提供 `opencode2` 和 `opencode`。已有 v1 时，请保留原来的 `opencode`，让 DWS 自动安装到独立的 npm prefix，或手动安装到独立目录并仅将 `opencode2` 暴露到 PATH。不要用 `npm --force` 覆盖旧命令。设置 `DWS_CONNECT_NO_INSTALL=1` 可以禁用自动安装。
 
-`dws dev runner detect` 只检查本地安装。DWS 优先探测 `opencode2`，然后检查独立安装目录，最后检查 `opencode`。候选程序的 `--version` 必须明确报告主版本至少为 2。连接时还会验证服务的 v2 协议。若要使用自定义命令，请选择 `--channel custom`。
+`dws dev runner detect` 和 `--dry-run` 只检查路径，不启动候选程序。预览只把 `opencode2` 和独立安装目录中的同名程序列为 v2 候选。仅有 `opencode` 时，请显式指定 `--channel opencode2` 建联。实际启动前，DWS 按上述顺序查找，最后尝试 `opencode`。任何候选程序的 `--version` 都必须明确报告主版本至少为 2。连接时还会验证服务的 v2 协议。若要使用自定义命令，请选择 `--channel custom`。
 
 ## 三个入口
 

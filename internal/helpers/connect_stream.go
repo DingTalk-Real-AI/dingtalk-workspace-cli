@@ -926,7 +926,7 @@ func connectCliStatus(channel string) map[string]any {
 	if !ok {
 		return map[string]any{"required": "", "installed": false}
 	}
-	path, found := locateAgentBinary(channel, spec)
+	path, found := previewAgentBinary(channel, spec)
 	status := map[string]any{
 		"required":    spec.app,
 		"installed":   found,
@@ -1459,6 +1459,10 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 							cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 							if err := c.clearSession(cctx, convID); err != nil {
 								fmt.Fprintf(os.Stderr, "[connect] /clear 删除会话失败 (%s, msgId=%s): %v\n", channel, msgID, err)
+								// v2 retains the mapping until deletion is confirmed.
+								if _, v2 := fwd.(*opencode2Forwarder); v2 {
+									ackText = "未能确认删除 OpenCode v2 会话，已保留会话关联。请重试 /clear，或用 /new 开始新会话。"
+								}
 							}
 							cancel()
 							cleared = true
