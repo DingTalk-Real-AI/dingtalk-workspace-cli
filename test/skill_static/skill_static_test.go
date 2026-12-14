@@ -15,7 +15,7 @@
 //     checked against the Cobra tree constructed from the current source.
 //  3. Registered aliases are accepted; unknown descendants are rejected.
 //  4. Flags in recursively discovered multi-skill docs are checked against
-//     the registered leaf command. Mono docs retain historical bad-case
+//     the registered leaf command. Skill docs include bad-case
 //     examples and are path-checked only.
 //
 // The test deliberately tolerates a small whitelist of intentional
@@ -110,31 +110,22 @@ type cmdRef struct {
 	Cmd  string
 }
 
-// extractCommands scans skills/**/*.md for every `dws ...` command reference:
+// extractCommands scans skills/multi/**/*.md for every `dws ...` command reference:
 // inline-backtick commands in prose, plus command lines inside fenced ``` code
 // blocks (lines whose trimmed text starts with an optional "$ " prefix
 // followed by "dws "). Backslash-continuation lines inside fenced blocks are
 // joined before parsing so multi-line invocations audit as one command.
 func extractCommands(root string) ([]cmdRef, error) {
-	skillsDir := filepath.Join(root, "skills")
-	var refs []cmdRef
-	files, err := filepath.Glob(skillsDir + "/mono/SKILL.md")
+	multiRoot := filepath.Join(root, "skills", "multi")
+	files, err := filepath.Glob(filepath.Join(multiRoot, "*", "SKILL.md"))
 	if err != nil {
 		return nil, err
 	}
-	var more []string
-	if more, err = filepath.Glob(skillsDir + "/mono/references/products/*.md"); err == nil {
-		files = append(files, more...)
-	}
-	if more, err = filepath.Glob(skillsDir + "/mono/references/*.md"); err == nil {
-		files = append(files, more...)
-	}
-	if more, err = filepath.Glob(skillsDir + "/multi/*/SKILL.md"); err == nil {
-		files = append(files, more...)
-	}
-	if files, err = appendMultiReferenceMarkdown(files, filepath.Join(skillsDir, "multi")); err != nil {
+	files, err = appendMultiReferenceMarkdown(files, multiRoot)
+	if err != nil {
 		return nil, err
 	}
+	var refs []cmdRef
 	for _, f := range files {
 		data, err := readFile(f)
 		if err != nil {

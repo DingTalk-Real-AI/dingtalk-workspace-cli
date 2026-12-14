@@ -288,7 +288,10 @@ func (r *runtimeRunner) listProductTools(ctx context.Context, productID, toolNam
 	}
 	// Resolve by product only. Tool-level fallback would make a missing helper
 	// product appear to own a tool merely because another product registered it.
-	endpoint, ok := directRuntimeEndpoint(productID, "")
+	endpoint, ok, err := r.runtimeEndpoint(ctx, profile, productID, "")
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, endpointNotResolvedError(productID, toolName, "capability discovery endpoint is unavailable")
 	}
@@ -302,7 +305,14 @@ func (r *runtimeRunner) listProductTools(ctx context.Context, productID, toolNam
 	}
 	invocation := executor.NewHelperInvocation("overlay."+productID+".tools-list", productID, toolName, nil)
 	headers := resolveMCPRequestHeadersForInvocation(invocation)
-	client := publishedmcp.New(r.transport, snapshot.AccessToken, headers)
+	base := r.transport
+	if productID == xiaodingRunnerProductID {
+		if err := validateRunnerEndpoint(endpoint); err != nil {
+			return nil, err
+		}
+		base = base.WithRedirectsDisabled()
+	}
+	client := publishedmcp.New(base, snapshot.AccessToken, headers)
 	tools, err := client.Tools(ctx, endpoint)
 	if err != nil {
 		return nil, err
@@ -421,7 +431,11 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 	}
 
 	if shouldUseDirectRuntime(invocation) {
-		if endpoint, ok := directRuntimeEndpoint(invocation.CanonicalProduct, invocation.Tool); ok {
+		endpoint, ok, err := r.runtimeEndpoint(ctx, authpkg.RuntimeProfile(), invocation.CanonicalProduct, invocation.Tool)
+		if err != nil {
+			return executor.Result{}, err
+		}
+		if ok {
 			return r.executeInvocation(ctx, endpoint, invocation)
 		}
 	}
@@ -429,6 +443,23 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 	// Discovery is retired: endpoint resolution is the dynamic server
 	// registry only, so a direct-runtime miss is terminal.
 	return r.handleCatalogMiss(ctx, invocation, "no dynamic endpoint registered for product or tool")
+}
+
+func (r *runtimeRunner) runtimeEndpoint(ctx context.Context, profile, productID, toolName string) (string, bool, error) {
+	endpoint, ok := directRuntimeEndpoint(productID, toolName)
+	if ok || productID != xiaodingRunnerProductID {
+		return endpoint, ok, nil
+	}
+	token, scoped := scopedAuthToken(ctx)
+	if !scoped {
+		snapshot, err := runnerResolveAuthSnapshotForProfile(r, ctx, profile)
+		if err != nil {
+			return "", false, tokenResolutionError(err)
+		}
+		token = snapshot.AccessToken
+	}
+	endpoint, err := discoverIdentityMCPEndpoint(ctx, r.transport, token, resolveIdentityHeaders(), xiaodingRunnerMCPID, "Runner")
+	return endpoint, err == nil, err
 }
 
 // profileRuntimeSelector resolves the runtime profile selector for an
@@ -703,6 +734,12 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		invocationTransport.FileLogger = FileLoggerInstance()
 	}
 
+	isRunner := invocation.CanonicalProduct == xiaodingRunnerProductID
+	if isRunner {
+		invocationTransport = invocationTransport.WithRedirectsDisabled()
+		invocationTransport.FileLogger = nil
+		invocationTransport.SnapshotRecorder = nil
+	}
 	fl := invocationTransport.FileLogger
 	var resolvedActor audit.Actor
 	// Explicit credentials cannot inherit a local actor when dry-run or mock
@@ -730,6 +767,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 				category = typed.Category
 			}
 			auditErr = &apperrors.Error{Category: category, Reason: "outbound_call_failed"}
+		}
+		if isRunner && retErr != nil {
+			auditErr = apperrors.NewAPI("Runner RPC failed", apperrors.WithReason("runner_rpc_failed"))
 		}
 		var errCat, errReason string
 		if auditErr != nil {
@@ -793,6 +833,11 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth)
 	}
 
+	if isRunner {
+		if err := validateRunnerEndpoint(endpoint); err != nil {
+			return executor.Result{}, err
+		}
+	}
 	var timeoutSec int
 	if r.globalFlags != nil {
 		timeoutSec = r.globalFlags.Timeout
@@ -1331,6 +1376,11 @@ func isAuthError(err error) bool {
 
 func productEndpointOverride(productID string) (string, bool) {
 	productID = strings.TrimSpace(productID)
+	if productID == xiaodingRunnerProductID {
+		if value := strings.TrimSpace(os.Getenv("DWS_XIAODING_RUNNER_MCP_URL")); value != "" {
+			return value, true
+		}
+	}
 	key := "DINGTALK_" + strings.ToUpper(strings.ReplaceAll(productID, "-", "_")) + "_MCP_URL"
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" && productID == "doc" {

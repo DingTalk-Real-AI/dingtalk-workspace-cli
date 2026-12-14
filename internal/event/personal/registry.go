@@ -97,6 +97,7 @@ const (
 	EventDriveNodeMemberModify        = "user_drive_node_member_modify"
 	EventDriveNodeMemberRemove        = "user_drive_node_member_remove"
 	EventDriveNodeShareScopeChange    = "user_drive_node_share_scope_change"
+	EventXiaodingTaskAvailable        = "internal_xiaoding_task_available_v1"
 )
 
 const (
@@ -795,6 +796,12 @@ var definitions = []Definition{
 		Description: "接收 AI 表格仪表盘删除通知，包含仪表盘标识，不包含已删除内容。",
 		Category:    "aitable", RuleType: "all", Status: StatusEnabled,
 		Auth: map[string]any{"identity": "user"}, Public: true,
+	},
+	{
+		EventKey: EventXiaodingTaskAvailable, DisplayName: "小钉本地任务唤醒通知",
+		Description: "小钉云端向本机 LocalRunner 发送的轻量任务唤醒信号，仅含 taskId、assignmentId 和 expiresAt，不含任务正文。",
+		Category:    "xiaoding", RuleType: "all", Status: StatusEnabled,
+		Auth: map[string]any{"identity": "user"}, Public: false,
 	},
 }
 

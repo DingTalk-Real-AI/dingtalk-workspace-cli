@@ -171,7 +171,19 @@ func (f *codexAppServerForwarder) forwardAppServer(ctx context.Context, convID, 
 	if f.sessions != nil {
 		threadID = f.sessions.threadID(sessionKey)
 	}
-	if threadID != "" {
+	turn, runner := runnerTurnFrom(ctx)
+	if turn.strictID != "" && threadID != turn.strictID {
+		return "", errRunnerResumeStrictFailed
+	}
+	if runner && threadID != "" {
+		threadID, err = f.resumeRunnerThread(ctx, cli, threadID, turn)
+		if err != nil {
+			return "", err
+		}
+		if threadID == "" {
+			f.sessions.setThreadID(sessionKey, "")
+		}
+	} else if threadID != "" {
 		resumeParams := params(threadID)
 		if f.developerInstructions != "" {
 			resumeParams, err = cli.employeeResumeParams(ctx, threadID)
