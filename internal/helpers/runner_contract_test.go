@@ -267,7 +267,7 @@ func TestCrossPlatformCoverageRunnerMCPBridgeClient(t *testing.T) {
 	}
 }
 
-func TestRunnerTransientBindingLookup(t *testing.T) {
+func TestCrossPlatformCoverageRunnerTransientBindingLookup(t *testing.T) {
 	const missing = `{"success":false,"errorCode":"RUNNER_NOT_FOUND","errorMsg":"runner binding not found"}`
 	const ok = `{"success":true,"data":{"cancelRequested":true}}`
 	caller := &runnerFakeMCPCaller{}
@@ -291,6 +291,11 @@ func TestRunnerTransientBindingLookup(t *testing.T) {
 			if err != nil || !out.CancelRequested || len(caller.calls) != 3 || !reflect.DeepEqual(caller.calls[0], caller.calls[2]) {
 				t.Fatal(tool, err, caller.calls)
 			}
+		}
+		caller.calls = nil
+		caller.responses = map[string][]string{runnerToolUnregister: {missing, ok}}
+		if _, err := newRunnerBridgeClient().Unregister(t.Context(), runnerUnregisterRequest{BindingID: "fixture", Reason: "unbind"}); err == nil || len(caller.calls) != 1 {
+			t.Fatal("explicit unbind must not retry", err, caller.calls)
 		}
 		for _, test := range []struct {
 			code, msg string

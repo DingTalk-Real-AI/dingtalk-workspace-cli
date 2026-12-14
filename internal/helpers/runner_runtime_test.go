@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -208,6 +209,23 @@ func TestCrossPlatformCoverageRunnerLocalModels(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("missing home", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
+		if model, err := runnerSettingsModel("gemini"); err != nil || model != "" {
+			t.Fatal(model, err)
+		}
+	})
+	t.Run("default settings directory", func(t *testing.T) {
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		if model, err := runnerSettingsModel("claudecode"); err != nil || model != "" {
+			t.Fatal(model, err)
+		}
+	})
+	writeSettings(home, `{"model":42}`)
+	if _, err := runnerNewForwarder(t.Context(), runnerBinding{Channel: "claudecode"}); err == nil || !strings.Contains(err.Error(), "模型配置无效") {
+		t.Fatal("invalid model must fail initialization", err)
+	}
 	writeSettings(home, `{"model":"local-model"}`)
 	claude := makeForwarder("claudecode", "").(*execForwarder)
 	if envValue(claude.env, "ANTHROPIC_MODEL") != "local-model" || !slices.Contains(claude.argv, "--strict-mcp-config") || !slices.Contains(claude.streamArgv, "project") {
@@ -295,7 +313,7 @@ func TestCrossPlatformCoverageRunnerOrcaTurns(t *testing.T) {
 	}
 }
 
-func TestRunnerOrcaDefaultAndFreshAfterRestart(t *testing.T) {
+func TestCrossPlatformCoverageRunnerOrcaDefaultAndFreshAfterRestart(t *testing.T) {
 	clearChannelEnv(t)
 	o := newFakeOrca(t, "runner")
 	t.Setenv("PATH", o.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -336,7 +354,7 @@ func TestRunnerOrcaDefaultAndFreshAfterRestart(t *testing.T) {
 	}
 }
 
-func TestRunnerOrcaGoneAtSend(t *testing.T) {
+func TestCrossPlatformCoverageRunnerOrcaGoneAtSend(t *testing.T) {
 	o := newFakeOrca(t, "")
 	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
 	f.localRunner = true
@@ -346,7 +364,7 @@ func TestRunnerOrcaGoneAtSend(t *testing.T) {
 	}
 }
 
-func TestRunnerOrcaReconnectAndProgress(t *testing.T) {
+func TestCrossPlatformCoverageRunnerOrcaReconnectAndProgress(t *testing.T) {
 	o := newFakeOrca(t, "runner reconnect read_reconnect")
 	worker := func() *runnerWorker {
 		f := o.forwarder(connectAgentOptions{Memory: true}, 0)
@@ -640,6 +658,7 @@ func TestCrossPlatformCoverageRunnerBindingNotFound(t *testing.T) {
 				switch tool {
 				case runnerToolHeartbeat:
 					bridge.hbErr = missing
+					bridge.unregisterErr = errors.New("cleanup failed") // Preserve the original heartbeat failure.
 				case runnerToolClaim:
 					bridge.registerResp.HasPendingTasks = true
 					bridge.claimErr = missing
@@ -974,6 +993,49 @@ func TestCrossPlatformCoverageRunnerBackendErrorFailsTask(t *testing.T) {
 	}
 	if len(bridge.completions) != 1 || bridge.completions[0].Status != "failed" || bridge.completions[0].ErrorCode != "AGENT_BACKEND_ERROR" || bridge.completions[0].OutputText != "" {
 		t.Fatalf("unexpected completion: %+v", bridge.completions)
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaFailureEvents(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	for _, tc := range []struct {
+		err        error
+		code, hint string
+	}{
+		{&orcaTurnError{Code: orcaCodeTurnFenced, Submitted: true}, "ORCA_TURN_FENCED", "被替换"},
+		{&orcaTurnError{Code: orcaCodeSendRefused}, "ORCA_SEND_REFUSED", "本轮未执行"},
+		{&orcaTurnError{Code: orcaCodePermissionPending, Submitted: true}, "ORCA_PERMISSION_PENDING", "等待授权"},
+		{errRunnerResumeStrictFailed, "RESUME_FAILED", "新开会话"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			bridge := &fakeRunnerBridge{}
+			f := &fakeRunnerProgressForwarder{fn: func(_ context.Context, _, _ string, emit func(agentProgress)) (string, error) {
+				emit(agentProgress{Kind: "orca_phase", Status: "queued", Text: "waiting"})
+				return "", tc.err
+			}}
+			w := runnerWorker{binding: runnerBinding{Channel: "orca", BindingID: "node"}, client: bridge, fwd: f}
+			w.executeTask(t.Context(), runnerClaimedTask{TaskID: "task", AssignmentID: "assignment", Instruction: "question"})
+			if !slices.ContainsFunc(bridge.events, func(e runnerEventRequest) bool {
+				return e.Kind == runnerEventKindPhase && e.Phase == "queued" && e.Text == "waiting"
+			}) {
+				t.Fatal(bridge.events)
+			}
+			if len(bridge.completions) != 1 || bridge.completions[0].ErrorCode != tc.code || !strings.Contains(bridge.completions[0].ErrorMsg, tc.hint) {
+				t.Fatal(bridge.completions)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRunnerExitDiagnostics(t *testing.T) {
+	if err := runnerBackendFailure("API Error: 503 private"); err.Error() != errRunnerBackend.Error() {
+		t.Fatal("backend details exposed")
+	}
+	w := runnerWorker{binding: runnerBinding{Channel: "orca", Options: connectAgentOptions{Model: "private-model"}}}
+	err := exec.CommandContext(t.Context(), "sh", "-c", "exit 7").Run()
+	logs := captureDocFragmentStderr(t, func() { w.logError("execute", "task", "EXECUTION_FAILED", err) })
+	if !strings.Contains(logs, "model_source=override exit=7") || strings.Contains(logs, "private-model") {
+		t.Fatal(logs)
 	}
 }
 
@@ -1604,7 +1666,7 @@ func TestCrossPlatformCoverageRunnerCancelsRetry(t *testing.T) {
 	})
 }
 
-func TestRunnerOrcaNaturalFollowUpAfterBlankReply(t *testing.T) {
+func TestCrossPlatformCoverageRunnerOrcaNaturalFollowUpAfterBlankReply(t *testing.T) {
 	o := newFakeOrca(t, "runner blank_tail")
 	for _, prompt := range []string{"有多少 bots？", "分别叫什么？"} {
 		f := o.forwarder(connectAgentOptions{Memory: true}, 0)
@@ -1619,7 +1681,7 @@ func TestRunnerOrcaNaturalFollowUpAfterBlankReply(t *testing.T) {
 	}
 }
 
-func TestRunnerReadyHint(t *testing.T) {
+func TestCrossPlatformCoverageRunnerReadyHint(t *testing.T) {
 	hint := runnerReadyHint("办公电脑")
 	if !strings.Contains(hint, "办公电脑") || !strings.Contains(hint, "小钉单聊") || strings.ContainsAny(hint, "\n") {
 		t.Fatal(hint)
@@ -1636,7 +1698,7 @@ func TestRunnerReadyHint(t *testing.T) {
 	}
 }
 
-func TestRunnerOrcaShortenedToolOnFirstTurn(t *testing.T) {
+func TestCrossPlatformCoverageRunnerOrcaShortenedToolOnFirstTurn(t *testing.T) {
 	var h orcaHistory
 	if err := json.Unmarshal([]byte(`{"limited":true,"entries":[
 		{"kind":"message","role":"user","text":"清单里有什么？"},
@@ -1670,7 +1732,7 @@ func TestRunnerOrcaShortenedToolOnFirstTurn(t *testing.T) {
 	}
 }
 
-func TestRunnerOrcaDashPrefixedPromptMatch(t *testing.T) {
+func TestCrossPlatformCoverageRunnerOrcaDashPrefixedPromptMatch(t *testing.T) {
 	prompt := "- 检查待办\n- 汇总进度"
 	sent := orcaSentPrompt(prompt)
 	if sent != "\n"+prompt {

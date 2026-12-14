@@ -17,10 +17,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 // fakeOrcaScript mimics the JSON envelopes of the Orca CLI commands the orca
@@ -108,13 +112,24 @@ type fakeOrca struct {
 
 func newFakeOrca(t *testing.T, mode string) *fakeOrca {
 	t.Helper()
-	requirePOSIXShell(t)
 	dir := t.TempDir()
-	bin := filepath.Join(dir, orcaCLINames()[0])
+	bin := testExecutablePath(dir, orcaCLINames(runtime.GOOS)[0])
+	// Windows LookPath needs an .exe name. Invoke the fixture through sh
+	// explicitly so the same script receives every argument on each OS.
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testseam.Swap(t, &orcaExecCommand, func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if !strings.EqualFold(name, bin) {
+			return exec.CommandContext(ctx, name, args...)
+		}
+		return exec.CommandContext(ctx, shell, append([]string{filepath.ToSlash(name)}, args...)...)
+	})
 	if err := os.WriteFile(bin, []byte(fakeOrcaScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ORCA_FAKE_DIR", dir)
+	t.Setenv("ORCA_FAKE_DIR", filepath.ToSlash(dir))
 	t.Setenv("ORCA_FAKE_MODE", mode)
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	return &fakeOrca{t: t, dir: dir, bin: bin}
@@ -159,7 +174,7 @@ func requireOrcaError(t *testing.T, err error, code string, submitted bool) *orc
 	return oe
 }
 
-func TestOrcaForwarderSendWaitReadAndSessions(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderSendWaitReadAndSessions(t *testing.T) {
 	o := newFakeOrca(t, "")
 	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
 	reply, err := f.forward(context.Background(), "conv-1", "hello")
@@ -205,7 +220,7 @@ func TestOrcaForwarderSendWaitReadAndSessions(t *testing.T) {
 	}
 }
 
-func TestOrcaForwarderStatelessLaunchesPerMessage(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderStatelessLaunchesPerMessage(t *testing.T) {
 	o := newFakeOrca(t, "")
 	f := o.forwarder(connectAgentOptions{Memory: false, OrcaAgent: "codex", Model: "m1"}, 0)
 	for i := 0; i < 2; i++ {
@@ -221,7 +236,7 @@ func TestOrcaForwarderStatelessLaunchesPerMessage(t *testing.T) {
 	}
 }
 
-func TestOrcaForwarderRecreatesMissingSession(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderRecreatesMissingSession(t *testing.T) {
 	o := newFakeOrca(t, "")
 	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
 	f.sessions.set("conv-1", "stale-1")
@@ -234,7 +249,7 @@ func TestOrcaForwarderRecreatesMissingSession(t *testing.T) {
 	}
 }
 
-func TestOrcaForwarderSendUnknownReplaysOnlyWithRetryRequest(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderSendUnknownReplaysOnlyWithRetryRequest(t *testing.T) {
 	o := newFakeOrca(t, "send_unknown")
 	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
 	reply, err := f.forward(context.Background(), "conv-1", "hello")
@@ -260,7 +275,7 @@ func TestOrcaForwarderSendUnknownReplaysOnlyWithRetryRequest(t *testing.T) {
 	}
 }
 
-func TestOrcaForwarderWaitTimeoutIsUnknown(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderWaitTimeoutIsUnknown(t *testing.T) {
 	o := newFakeOrca(t, "wait_timeout")
 	f := o.forwarder(connectAgentOptions{Memory: true}, 3*time.Second)
 	_, err := f.forward(context.Background(), "conv-1", "hello")
@@ -273,7 +288,7 @@ func TestOrcaForwarderWaitTimeoutIsUnknown(t *testing.T) {
 	}
 }
 
-func TestOrcaForwarderTurnFailureAndTerminalLaunch(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderTurnFailureAndTerminalLaunch(t *testing.T) {
 	o := newFakeOrca(t, "wait_failure")
 	_, err := o.forwarder(connectAgentOptions{}, 0).forward(context.Background(), "c", "q")
 	requireOrcaError(t, err, orcaCodeTurnFailed, true)
@@ -289,7 +304,7 @@ func TestOrcaForwarderTurnFailureAndTerminalLaunch(t *testing.T) {
 	}
 }
 
-func TestOrcaForwarderPreflight(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderPreflight(t *testing.T) {
 	o := newFakeOrca(t, "")
 	f := o.forwarder(connectAgentOptions{}, 0)
 	if err := prepareEmployeeForwarder(context.Background(), f); err != nil {
@@ -306,7 +321,7 @@ func TestOrcaForwarderPreflight(t *testing.T) {
 	}
 }
 
-func TestOrcaForwarderValidation(t *testing.T) {
+func TestCrossPlatformCoverageOrcaForwarderValidation(t *testing.T) {
 	if _, err := newOrcaForwarder("orca", nil, 0, connectAgentOptions{}, ""); err == nil {
 		t.Fatal("missing workdir accepted")
 	}
@@ -315,7 +330,7 @@ func TestOrcaForwarderValidation(t *testing.T) {
 	}
 }
 
-func TestOrcaChannelRegistration(t *testing.T) {
+func TestCrossPlatformCoverageOrcaChannelRegistration(t *testing.T) {
 	if _, ok := agentSpecs["orca"]; !ok {
 		t.Fatal("orca missing from agentSpecs")
 	}

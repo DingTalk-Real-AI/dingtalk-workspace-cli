@@ -68,6 +68,13 @@ func TestCrossPlatformCoverageRunnerOrcaOptions(t *testing.T) {
 	if _, err := execRunnerCommandForTest(t, "connect", "--dry-run", "--channel", "codex", "--orca-agent", "codex"); err == nil {
 		t.Fatal("accepted Orca option on a direct channel")
 	}
+	cmd := newRunnerConnectCommand()
+	if err := cmd.Flags().Set("channel", "orca"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRunnerConnect(cmd, nil); err == nil || !strings.Contains(err.Error(), "--profile") {
+		t.Fatal("missing owner must fail before registration", err)
+	}
 	t.Setenv("DWS_ORCA_BOT", "other")
 	if _, err := preview(); err == nil {
 		t.Fatal("Runner must not switch to an Orca Bot")

@@ -25,7 +25,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -86,8 +85,8 @@ var (
 
 // orcaCLINames lists the Orca CLI command names. On Linux the command is
 // `orca-ide` because GNOME's screen reader owns `orca`.
-func orcaCLINames() []string {
-	if runtime.GOOS == "linux" {
+func orcaCLINames(goos string) []string {
+	if goos == "linux" {
 		return []string{"orca-ide", "orca"}
 	}
 	return []string{"orca"}

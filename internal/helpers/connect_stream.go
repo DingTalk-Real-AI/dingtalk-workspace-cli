@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -813,7 +814,7 @@ var agentSpecs = map[string]agentSpec{
 	// orca drives a chat agent inside the local Orca ADE through the Orca CLI
 	// (agent launch / send / wait / read, see connect_orca.go). The CLI ships
 	// with the desktop app (Linux: orca-ide), so it is hint-only.
-	"orca": {app: "Orca（本地 ADE）", bins: orcaCLINames(),
+	"orca": {app: "Orca（本地 ADE）", bins: orcaCLINames(runtime.GOOS),
 		hint:      "安装并启动 Orca 桌面端（https://onorca.dev），在 Settings → General → Orca CLI 注册命令行（Linux 为 orca-ide）",
 		modelFlag: "--model"},
 	// desktop-app-bundled CLIs — hint only (can't silently install a GUI app); the

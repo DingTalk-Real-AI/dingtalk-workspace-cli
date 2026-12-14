@@ -98,7 +98,7 @@ func fakeOrcaBot(t *testing.T, mode string) *fakeOrca {
 	return o
 }
 
-func TestOrcaBotConnectSelection(t *testing.T) {
+func TestCrossPlatformCoverageOrcaBotConnectSelection(t *testing.T) {
 	t.Setenv(orcaBotEnv, " Example Bot ")
 	t.Setenv(orcaTerminalEnv, " term_test ")
 	t.Setenv(orcaAgentEnv, "existing-agent")
@@ -133,7 +133,7 @@ func TestOrcaBotConnectSelection(t *testing.T) {
 	}
 }
 
-func TestOrcaBotReplyAndPersistedChat(t *testing.T) {
+func TestCrossPlatformCoverageOrcaBotReplyAndPersistedChat(t *testing.T) {
 	o := fakeOrcaBot(t, "")
 	t.Setenv(orcaBotEnv, "Example Bot")
 	t.Setenv(orcaTerminalEnv, "term_test")
@@ -180,7 +180,7 @@ func TestOrcaBotReplyAndPersistedChat(t *testing.T) {
 	}
 }
 
-func TestOrcaBotManagedMailbox(t *testing.T) {
+func TestCrossPlatformCoverageOrcaBotManagedMailbox(t *testing.T) {
 	for _, entry := range []string{"employee", "dev"} {
 		t.Run(entry, func(t *testing.T) {
 			o := fakeOrcaBot(t, "")
@@ -289,11 +289,11 @@ func TestOrcaBotManagedMailbox(t *testing.T) {
 	}
 }
 
-func TestOrcaBotStaleChat(t *testing.T) {
+func TestCrossPlatformCoverageOrcaBotStaleChat(t *testing.T) {
 	for _, chat := range []string{"stale", "closed"} {
 		t.Run(chat, func(t *testing.T) {
 			o := fakeOrcaBot(t, "")
-			f := o.forwarder(connectAgentOptions{OrcaBot: "bot", OrcaTerminal: "term_test", Memory: true}, time.Second)
+			f := o.forwarder(connectAgentOptions{OrcaBot: "bot", OrcaTerminal: "term_test", Memory: true}, 10*time.Second)
 			f.sessions.set(f.sessionKey("conv"), chat)
 			got, err := f.forward(context.Background(), "conv", "question")
 			if err != nil || got != "bot reply" || o.count("orchestration send ") != 2 ||
@@ -304,7 +304,7 @@ func TestOrcaBotStaleChat(t *testing.T) {
 	}
 }
 
-func TestOrcaBotUnknownTurn(t *testing.T) {
+func TestCrossPlatformCoverageOrcaBotUnknownTurn(t *testing.T) {
 	for _, mode := range []string{"unknown", "timeout", "unreadable"} {
 		t.Run(mode, func(t *testing.T) {
 			o := fakeOrcaBot(t, mode)
