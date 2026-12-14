@@ -1,8 +1,10 @@
 package netpolicy
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,7 +73,7 @@ func TestCrossPlatformCoveragePinnedSenderRouting(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageWebSocketGateway(t *testing.T) {
+func TestCrossPlatformCoverageWebSocketBypass(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RequestURI() != "/events/a%2Fb?x=1" || r.Header.Get("X-Test") != "ok" {
 			http.NotFound(w, r)
@@ -100,36 +102,52 @@ func TestCrossPlatformCoverageWebSocketGateway(t *testing.T) {
 	t.Setenv("DWS_DOMAIN_MAP_FILE", file)
 	t.Setenv("DWS_CA_BUNDLE", ca)
 	t.Setenv("DWS_DOMAIN_MAP_BYPASS", "")
-	base := &websocket.Dialer{}
-	for _, gateway := range []string{secure.URL, plain.URL} {
-		if err := os.WriteFile(file, []byte(`{"stream.example":"`+gateway+`/events"}`), 0600); err != nil {
-			t.Fatal(err)
+
+	if err := os.WriteFile(file, []byte(`{"*.dingtalk.com":"https://gateway.example/events"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DWS_PROXY", "direct")
+	for _, tc := range []struct{ raw, addr, server string }{
+		{"wss://stream.dingtalk.com", "stream.dingtalk.com:443", secure.Listener.Addr().String()},
+		{"ws://unknown.example", "unknown.example:80", plain.Listener.Addr().String()},
+	} {
+		base := &websocket.Dialer{NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr != tc.addr {
+				t.Errorf("unexpected dial %s", addr)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, tc.server)
+		}}
+		if strings.HasPrefix(tc.raw, "wss:") {
+			base.TLSClientConfig = &tls.Config{ServerName: "example.com"}
 		}
-		conn, _, err := DialWebSocket(t.Context(), base, "wss://stream.example/a%2Fb?x=1", http.Header{"X-Test": {"ok"}})
+		conn, _, err := DialWebSocket(t.Context(), base, tc.raw+"/events/a%2Fb?x=1", http.Header{"X-Test": {"ok"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		conn.Close()
-		if base.TLSClientConfig != nil || base.Proxy != nil {
+		if base.Proxy != nil || base.TLSClientConfig != nil && base.TLSClientConfig.RootCAs != nil {
 			t.Fatal("mutated caller dialer")
 		}
 	}
-	for _, raw := range []string{"http://invalid.example", "wss://unknown.example", "ws://unknown.example"} {
-		if _, _, err := DialWebSocket(t.Context(), base, raw, nil); err == nil {
-			t.Fatal(raw)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "CONNECT" || r.Host != "stream.dingtalk.com:443" {
+			t.Error("unexpected CONNECT destination")
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	t.Setenv("DWS_PROXY", proxy.URL)
+	t.Setenv("DWS_NO_PROXY", "localhost")
+	base := &websocket.Dialer{}
+	if _, _, err := DialWebSocket(t.Context(), base, "wss://stream.dingtalk.com/", nil); err == nil || !strings.Contains(err.Error(), "Forbidden") {
+		t.Fatalf("proxy: %v", err)
+	}
+	for _, raw := range []string{"http://invalid.example", "ws://", "wss://user@host", "ws://%zz"} {
+		if _, _, err := DialWebSocket(t.Context(), base, raw, nil); err == nil || !strings.Contains(err.Error(), "invalid WebSocket") {
+			t.Fatal(raw, err)
 		}
 	}
-	t.Setenv("DWS_CA_BUNDLE", "")
-	t.Setenv("DWS_DOMAIN_MAP_BYPASS", "stream.example")
-	base.TLSClientConfig = &tls.Config{ServerName: "stream.example"}
-	policy, err := Current(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
 	req, _ := http.NewRequest("GET", "wss://stream.example/a", nil)
-	if target, err := policy.domainMap.Rewrite(req.URL); err != nil || target != req.URL {
-		t.Fatal("bypass")
-	}
 	if _, err := PinnedSender(&http.Client{})(req); err == nil {
 		t.Fatal("HTTP accepted wss")
 	}

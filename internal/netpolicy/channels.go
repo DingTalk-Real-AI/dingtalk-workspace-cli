@@ -49,30 +49,15 @@ func DialWebSocket(ctx context.Context, base *websocket.Dialer, raw string, head
 	if err != nil || target.Hostname() == "" || target.User != nil || (target.Scheme != "wss" && target.Scheme != "ws") {
 		return nil, nil, errors.New("network: invalid WebSocket endpoint")
 	}
-	source := target
-	if rules := policy.domainMap; rules != nil {
-		if target.Scheme == "ws" && rules.Strict && !rules.IsAllowedDialHost(target.Hostname(), target.Port()) {
-			return nil, nil, errors.New("network: domain map strict denied WebSocket")
-		}
-		target, err = policy.domainMap.Rewrite(target)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 	dialer := *base
 	dialer.Proxy = policy.Proxy
-	if policy.roots != nil || source != target {
+	if policy.roots != nil {
 		dialer.NetDialTLSContext = nil
 		dialer.TLSClientConfig = dialer.TLSClientConfig.Clone()
 		if dialer.TLSClientConfig == nil {
 			dialer.TLSClientConfig = &tls.Config{}
 		}
-		if source != target {
-			dialer.TLSClientConfig.ServerName = target.Hostname()
-		}
-		if policy.roots != nil {
-			dialer.TLSClientConfig.RootCAs = policy.roots.Clone()
-		}
+		dialer.TLSClientConfig.RootCAs = policy.roots.Clone()
 	}
 	return dialer.DialContext(ctx, target.String(), headers)
 }

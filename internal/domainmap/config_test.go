@@ -11,25 +11,29 @@ import (
 	"testing"
 )
 
-func TestCrossPlatformCoverageWebSocketRewrite(t *testing.T) {
+func TestCrossPlatformCoverageWebSocketBypass(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "map.json")
-	if err := os.WriteFile(file, []byte(`{"stream.example":"https://gateway.example/events/{host}"}`), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(`{"*.dingtalk.com":"https://gateway.example/events/{host}"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	config, err := Load(map[string]string{"DWS_DOMAIN_MAP_FILE": file, "DWS_DOMAIN_MAP_ENABLED": "1", "DWS_DOMAIN_MAP_STRICT": "1"}, func(string, string) bool { return false })
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := url.Parse("wss://stream.example:8443/a%2Fb?q=x%20y")
-	if err != nil {
-		t.Fatal(err)
-	}
-	target, err := config.Rewrite(source)
-	if err != nil || target.String() != "wss://gateway.example/events/stream.example:8443/a%2Fb?q=x%20y" {
-		t.Fatalf("unexpected endpoint %v: %v", target, err)
-	}
-	if again, err := config.Rewrite(target); err != nil || again != target {
-		t.Fatalf("gateway rewritten twice: %v, %v", again, err)
+	for _, scheme := range []string{"ws", "wss"} {
+		for _, host := range []string{"stream.dingtalk.com", "unmapped.example"} {
+			raw := scheme + "://" + host + ":8443/a%2Fb?q=x%20y"
+			source, err := url.Parse(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if target, action, prefix := config.Evaluate(source); target != source || action != "bypass" || prefix != "" {
+				t.Fatalf("evaluate %s: %v %s %q", raw, target, action, prefix)
+			}
+			if target, err := config.Rewrite(source); err != nil || target != source || source.String() != raw {
+				t.Fatalf("rewrite %s: %v %v", raw, target, err)
+			}
+		}
 	}
 }
 

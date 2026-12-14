@@ -240,8 +240,8 @@ func newNetworkConfigCommand(flags *GlobalFlags) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw, _ := cmd.Flags().GetString("url")
 			u, err := url.Parse(raw)
-			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
-				return apperrors.NewValidation("需要合法的 HTTP(S) 目标 URL")
+			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "ws" && u.Scheme != "wss") {
+				return apperrors.NewValidation("需要合法的 HTTP(S) 或 WS(S) 目标 URL")
 			}
 			e, err := netpolicy.FromContext(cmd.Context()).Explain(u)
 			if err != nil {

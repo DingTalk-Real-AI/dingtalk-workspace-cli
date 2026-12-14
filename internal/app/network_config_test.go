@@ -391,4 +391,12 @@ func TestCrossPlatformCoverageDomainMapExplainCLI(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"gateway": "https://gw.example"`) || strings.Contains(out, "hidden") || strings.Contains(out, "secret") {
 		t.Fatal(err, out)
 	}
+
+	t.Setenv("DWS_DOMAIN_MAP_STRICT", "1")
+	for _, raw := range []string{"wss://api.dingtalk.com/path?secret=1", "ws://unknown.example/path"} {
+		out, err := networkCLI(t, "config", "network", "explain", "--url", raw)
+		if err != nil || !strings.Contains(out, `"domain_map_action": "bypass"`) || strings.Contains(out, "gw.example") || strings.Contains(out, "secret") {
+			t.Fatal(err, out)
+		}
+	}
 }
