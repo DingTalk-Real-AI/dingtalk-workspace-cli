@@ -935,6 +935,9 @@ func connectCliStatus(channel string) map[string]any {
 	}
 	if found {
 		status["path"] = path
+		if channel == "opencode2" {
+			status["installHint"] = spec.hint + "；仅检测到候选路径，版本将在建联时校验"
+		}
 	}
 	return status
 }

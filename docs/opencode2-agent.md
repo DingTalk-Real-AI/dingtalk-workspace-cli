@@ -6,7 +6,7 @@
 
 单独安装 v2 可运行 `npm i -g @opencode/cli`。这个包同时提供 `opencode2` 和 `opencode`。已有 v1 时，请保留原来的 `opencode`，让 DWS 自动安装到独立的 npm prefix，或手动安装到独立目录并仅将 `opencode2` 暴露到 PATH。不要用 `npm --force` 覆盖旧命令。设置 `DWS_CONNECT_NO_INSTALL=1` 可以禁用自动安装。
 
-`dws dev runner detect` 和 `--dry-run` 只检查路径，不启动候选程序。预览只把 `opencode2` 和独立安装目录中的同名程序列为 v2 候选。仅有 `opencode` 时，请显式指定 `--channel opencode2` 建联。实际启动前，DWS 按上述顺序查找，最后尝试 `opencode`。任何候选程序的 `--version` 都必须明确报告主版本至少为 2。连接时还会验证服务的 v2 协议。若要使用自定义命令，请选择 `--channel custom`。
+`dws dev runner detect` 和 `--dry-run` 只检查路径，不启动候选程序。预览只把 `opencode2` 和独立安装目录中的同名程序列为 v2 候选。若两个文件名指向同一程序，预览保留两个候选。Runner 自动选渠在真正连接时才根据版本选择渠道。仅有 `opencode` 时，也可显式指定 `--channel opencode2` 建联。实际启动前，DWS 按上述顺序查找，最后尝试 `opencode`。任何候选程序的 `--version` 都必须明确报告主版本至少为 2。连接时还会验证服务的 v2 协议。若要使用自定义命令，请选择 `--channel custom`。
 
 ## 三个入口
 
@@ -22,7 +22,7 @@ dws dev runner connect --type dq --channel opencode2 --name Work-OpenCode2 --dry
 
 ## 协议与验证
 
-适配器使用 `serve --stdio --hostname 127.0.0.1 --port 0`，以随机密码进行 HTTP Basic 认证。启动阶段只请求 `/api/info`。每轮先订阅 `/api/event`，再向 `/api/session/{id}/prompt` 提交消息，收到对应的 `session.inbox.delivered` 后转发正文和工具状态。推理、工具参数和结果不会进入进度卡。受支持的本地普通文件通过文件 URL 传入，超过 20 MB 的文件、音视频和目录会明确提示跳过。取消时调用 `interrupt`，退出时关闭服务的 stdin。
+适配器使用 `serve --stdio --hostname 127.0.0.1 --port 0`，以随机密码进行 HTTP Basic 认证。启动阶段只请求 `/api/info`。每轮先订阅 `/api/event`，再向 `/api/session/{id}/prompt` 提交消息，收到对应的 `session.inbox.delivered` 后转发正文和工具状态。推理、工具参数和结果不会进入进度卡。受支持的本地普通文件通过文件 URL 传入，超过 20 MB 的文件、音视频和目录会明确提示跳过。取消时撤回未投递消息并调用 `interrupt`。续聊前检查 `inbox` 和 `/api/session/active`，上一轮仍在排队、执行或状态无法确认时暂停复用。退出时关闭服务的 stdin。
 
 [官方 OpenAPI](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/protocol/openapi.json) 和 [非交互客户端](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/src/run/noninteractive.ts) 给出了会话与事件定义。下面的可选冒烟测试使用真实 CLI、临时配置和本机模拟模型。
 

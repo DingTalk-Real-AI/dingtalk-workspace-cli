@@ -52,16 +52,20 @@ func TestCrossPlatformCoverageOpenCode2ReadOnlyPreviews(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	t.Setenv("DWS_CONNECT_NO_INSTALL", "1")
 	t.Setenv("OC_PREVIEW_MARKER", marker)
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", dir)
-	path := writeShellExecutable(t, dir, "opencode", `echo started > "$OC_PREVIEW_MARKER"; echo v2.5.1`)
+	path := writeShellExecutable(t, dir, "opencode", `echo started > "$OC_PREVIEW_MARKER"; echo "$OC_ALIAS_VERSION"`)
 	if connectCliStatus("opencode2")["installed"] != false {
 		t.Fatal("ambiguous alias advertised as v2")
 	}
 	if err := os.Link(path, testExecutablePath(dir, "opencode2")); err != nil {
 		t.Fatal(err)
 	}
-	if connectCliStatus("opencode")["installed"] != false {
-		t.Fatal("same npm executable advertised twice")
+	if connectCliStatus("opencode")["installed"] != true || !strings.Contains(connectCliStatus("opencode2")["installHint"].(string), "候选路径") {
+		t.Fatal("a shared path cannot establish the version")
 	}
 	for _, name := range []string{"opencode", "opencode2"} {
 		if _, _, err := runDevDomainErrorCase(t, &captureRunner{}, "dev", "connect", "--channel", name, "--unified-app-id", "fixture", "--dry-run"); err != nil {
@@ -71,11 +75,18 @@ func TestCrossPlatformCoverageOpenCode2ReadOnlyPreviews(t *testing.T) {
 	if _, err := execRunnerCommandForTest(t, "detect"); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := execRunnerCommandForTest(t, "connect", "--type", "dq", "--channel", "auto", "--dry-run"); err != nil || !strings.Contains(out, `"channel": "opencode2"`) {
+	if out, err := execRunnerCommandForTest(t, "connect", "--type", "dq", "--channel", "auto", "--dry-run"); err != nil || !strings.Contains(out, `"channel": "opencode"`) {
 		t.Fatalf("auto preview %v %s", err, out)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("read-only probe executed a candidate: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+filepath.Dir(sh))
+	for version, want := range map[string]string{"v1.19.0": "opencode", "opencode v2.5.1": "opencode2"} {
+		t.Setenv("OC_ALIAS_VERSION", version)
+		if got, err := resolveRunnerChannel(newRunnerConnectCommand()); err != nil || got != want {
+			t.Fatalf("auto channel for %s = %q, %v", version, got, err)
+		}
 	}
 }
 
@@ -182,7 +193,7 @@ func TestCrossPlatformCoverageOpenCode2Events(t *testing.T) {
 		scanner.Buffer(nil, 5<<20)
 		return readOpencode2Turn(t.Context(), scanner, "ses_x", "msg_x", emit)
 	}
-	raw := ": heartbeat\n\n" + frame("session.text.ended", `,"text":"old"`) + admit +
+	raw := ": heartbeat\n\n" + frame("session.execution.interrupted", "") + frame("session.execution.failed", "") + frame("session.text.ended", `,"text":"old"`) + admit +
 		"data: {\"type\":\"session.text.delta\",\ndata: \"data\":{\"sessionID\":\"ses_other\",\"delta\":\"private\"}}\n\n" +
 		frame("session.reasoning.delta", `,"delta":"private"`) + frame("session.instructions.updated", `,"delta":{"value":"private"}`) +
 		frame("session.tool.input.started", `,"id":"a","name":"read","input":"private"`) +
@@ -212,6 +223,9 @@ func TestCrossPlatformCoverageOpenCode2Events(t *testing.T) {
 	}
 	if _, err := run(frame("session.execution.failed", ""), nil); !errors.Is(err, errRunnerBackend) {
 		t.Fatal(err)
+	}
+	if _, err := run(frame("session.execution.started", "")+frame("session.execution.failed", "")+admit+frame("session.execution.succeeded", ""), nil); !errors.Is(err, errRunnerBackend) {
+		t.Fatalf("missed failure before delivery: %v", err)
 	}
 }
 
@@ -283,7 +297,8 @@ func TestCrossPlatformCoverageOpenCode2Startup(t *testing.T) {
 func TestCrossPlatformCoverageOpenCode2Turns(t *testing.T) {
 	dir := opencode2Fixture(t)
 	var created, deleted, interrupted, patches, models, health atomic.Int32
-	var stale, restricted, failDelete atomic.Bool
+	var stale, restricted, failDelete, failInterrupt, busy, queued atomic.Bool
+	var cancelledInbox, submissions atomic.Int32
 	type prompt struct {
 		ID, Text string
 		Files    []map[string]string
@@ -333,7 +348,23 @@ func TestCrossPlatformCoverageOpenCode2Turns(t *testing.T) {
 		case path == "/session/ses_native/model":
 			models.Add(1)
 			w.WriteHeader(204)
+		case path == "/session/active":
+			if busy.Load() {
+				fmt.Fprint(w, `{"data":{"ses_native":{"type":"running"}}}`)
+			} else {
+				fmt.Fprint(w, `{"data":{"ses_other":{"type":"running"}}}`)
+			}
+		case path == "/session/ses_native/inbox":
+			if queued.Load() {
+				fmt.Fprint(w, `{"data":[{}]}`)
+			} else {
+				fmt.Fprint(w, `{"data":[]}`)
+			}
+		case strings.HasPrefix(path, "/session/ses_native/inbox/msg_") && r.Method == "DELETE":
+			cancelledInbox.Add(1)
+			w.WriteHeader(204)
 		case path == "/session/ses_native/prompt":
+			submissions.Add(1)
 			var p prompt
 			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 				t.Error(err)
@@ -368,6 +399,11 @@ data: {"type":"session.execution.succeeded","data":{"sessionID":"ses_native"}}
 `)
 		case path == "/session/ses_native/interrupt":
 			interrupted.Add(1)
+			if failInterrupt.Load() {
+				busy.Store(true)
+				w.WriteHeader(503)
+				return
+			}
 			w.WriteHeader(200)
 		case path == "/session/ses_native" && r.Method == "DELETE":
 			if failDelete.Load() {
@@ -487,8 +523,9 @@ data: {"type":"session.execution.succeeded","data":{"sessionID":"ses_native"}}
 		t.Fatal("missing soft rebuild", err)
 	}
 	stale.Store(false)
+	failInterrupt.Store(true)
 	rf.timeout = 1 * time.Second
-	if _, err := rf.forward(ctx, "key", "hold"); !errors.Is(err, context.DeadlineExceeded) || interrupted.Load() != 1 {
+	if _, err := rf.forward(ctx, "key", "hold"); !errors.Is(err, context.DeadlineExceeded) || interrupted.Load() != 1 || cancelledInbox.Load() != 1 {
 		t.Fatalf("timeout %v", err)
 	}
 	select {
@@ -497,6 +534,16 @@ data: {"type":"session.execution.succeeded","data":{"sessionID":"ses_native"}}
 		t.Fatal("timeout before admission")
 	}
 	rf.timeout = 0
+	failInterrupt.Store(false)
+	previous, permissions := submissions.Load(), patches.Load()
+	for _, blocked := range []string{"active", "queued"} {
+		if _, err := rf.forward(ctx, "key", blocked); !errors.Is(err, errRunnerBackend) || submissions.Load() != previous || patches.Load() != permissions {
+			t.Fatalf("reused %s session after failed interrupt: %v", blocked, err)
+		}
+		busy.Store(false)
+		queued.Store(true)
+	}
+	queued.Store(false)
 	finished := make(chan error, 1)
 	go func() { _, err := rf.forward(ctx, "key", "hold"); finished <- err }()
 	select {
@@ -543,7 +590,21 @@ func TestCrossPlatformCoverageOpenCode2Errors(t *testing.T) {
 			fmt.Fprint(w, `{"_tag":"LocationNotFoundError","message":"private"}`)
 		case "wrong":
 			fmt.Fprint(w, `{"data":{"id":"../wrong"}}`)
+		case "active-error":
+			if r.URL.Path == "/api/session/active" {
+				w.WriteHeader(503)
+				return
+			}
+			fmt.Fprint(w, `{"data":[]}`)
 		case "patch":
+			if r.URL.Path == "/api/session/ses_ok/inbox" {
+				fmt.Fprint(w, `{"data":[]}`)
+				return
+			}
+			if r.URL.Path == "/api/session/active" {
+				fmt.Fprint(w, `{"data":{}}`)
+				return
+			}
 			if r.Method == "PATCH" {
 				w.WriteHeader(400)
 				return
@@ -592,7 +653,12 @@ func TestCrossPlatformCoverageOpenCode2Errors(t *testing.T) {
 	if _, err := f.session(ctx, s, "ses_ok"); !errors.Is(err, errRunnerResumeStrictFailed) {
 		t.Fatal("wrong ID")
 	}
-	mode.Store("missing")
+	for _, response := range []string{"active-error", "missing"} {
+		mode.Store(response)
+		if err := s.requireIdle(ctx, "ses_ok"); !errors.Is(err, errRunnerBackend) {
+			t.Fatal(err)
+		}
+	}
 	if _, err := f.session(ctx, s, "ses_ok"); errors.Is(err, errOpencode2Missing) || !errors.Is(err, errRunnerBackend) || strings.Contains(err.Error(), "private") {
 		t.Fatal(err)
 	}

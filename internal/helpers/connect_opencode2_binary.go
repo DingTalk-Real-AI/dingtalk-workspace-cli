@@ -76,19 +76,8 @@ func previewAgentBinary(channel string, spec agentSpec) (string, bool) {
 	if channel == "opencode2" {
 		return locateBinary(opencode2Names(spec), nil)
 	}
-	path, found := locateBinary(spec.bins, spec.globs)
-	if found && channel == "opencode" {
-		// The official npm aliases can point at the very same executable.
-		// Avoid selecting the v1 channel for this layout in Runner auto mode.
-		if other, err := exec.LookPath("opencode2"); err == nil {
-			one, err1 := os.Stat(opencode2Executable(path))
-			two, err2 := os.Stat(opencode2Executable(other))
-			if err1 == nil && err2 == nil && os.SameFile(one, two) {
-				return "", false
-			}
-		}
-	}
-	return path, found
+	// Two aliases for one executable do not prove which generation it is.
+	return locateBinary(spec.bins, spec.globs)
 }
 
 func locateAgentBinary(channel string, spec agentSpec) (string, bool) {

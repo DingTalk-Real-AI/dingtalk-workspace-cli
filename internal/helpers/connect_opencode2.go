@@ -248,6 +248,11 @@ func (f *opencode2Forwarder) session(ctx context.Context, s *opencode2Server, id
 			if result.Data.ID != id || e1 != nil || e2 != nil || !os.SameFile(expected, actual) {
 				return "", fmt.Errorf("%w: OpenCode v2 会话或工作目录不匹配", errRunnerResumeStrictFailed)
 			}
+			// A previous interrupt can time out or fail. Never steer a still
+			// running turn or change its permissions, even across Runner keys.
+			if err := s.requireIdle(ctx, id); err != nil {
+				return "", err
+			}
 			if err = s.json(ctx, "PATCH", path, body, nil); err != nil {
 				return "", err
 			}

@@ -289,7 +289,13 @@ func resolveRunnerChannel(cmd *cobra.Command) (string, error) {
 	}
 	if requested == "" || requested == "auto" {
 		for _, candidate := range []string{"codex", "claudecode", "opencode", "opencode2", "qoder", "qoderwork", "codebuddy", "workbuddy", "pi"} {
-			if installed, _ := connectCliStatus(candidate)["installed"].(bool); installed {
+			info := connectCliStatus(candidate)
+			if installed, _ := info["installed"].(bool); installed {
+				// Only a real auto-connect may resolve the ambiguous alias.
+				// Explicit channels retain their own version checks.
+				if bin, ok := info["path"].(string); candidate == "opencode" && ok && !commandDryRun(cmd) && isOpencode2(bin) {
+					return "opencode2", nil
+				}
 				return candidate, nil
 			}
 		}

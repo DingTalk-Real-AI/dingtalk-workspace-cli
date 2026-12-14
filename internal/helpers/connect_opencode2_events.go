@@ -49,6 +49,23 @@ func (s *opencode2Server) cleanup(method, path string) {
 	_ = s.json(ctx, method, path, nil, nil)
 }
 
+func (s *opencode2Server) requireIdle(ctx context.Context, id string) error {
+	// Check undelivered items first so a queued message promoted between
+	// these two reads is also caught by the server's active-session map.
+	var inbox struct{ Data []struct{} }
+	if err := s.json(ctx, "GET", "/session/"+id+"/inbox", nil, &inbox); err != nil {
+		return err
+	}
+	var active struct{ Data map[string]struct{} }
+	if err := s.json(ctx, "GET", "/session/active", nil, &active); err != nil {
+		return err
+	}
+	if _, busy := active.Data[id]; busy || active.Data == nil || inbox.Data == nil || len(inbox.Data) != 0 {
+		return fmt.Errorf("%w: OpenCode v2 尚未确认上一轮结束，请稍后重试", errRunnerBackend)
+	}
+	return nil
+}
+
 type opencode2Event struct {
 	Type string
 	Data struct {
@@ -78,7 +95,7 @@ func nextOpencode2Event(scanner *bufio.Scanner) (opencode2Event, error) {
 			data.WriteByte('\n')
 		}
 	}
-	return event, errors.New("OpenCode v2 事件流提前结束")
+	return event, fmt.Errorf("%w: OpenCode v2 事件流提前结束", errRunnerBackend)
 }
 
 func (s *opencode2Server) prompt(ctx context.Context, id, text string, files []connectMediaAttachment, emit func(agentProgress)) (reply string, err error) {
@@ -111,6 +128,8 @@ func (s *opencode2Server) prompt(ctx context.Context, id, text string, files []c
 	path := "/session/" + id
 	defer func() {
 		if err != nil {
+			// The official inbox cancellation is a no-op after delivery.
+			s.cleanup("DELETE", path+"/inbox/"+msg)
 			s.cleanup("POST", path+"/interrupt")
 		}
 	}()
@@ -126,7 +145,7 @@ func (s *opencode2Server) prompt(ctx context.Context, id, text string, files []c
 func readOpencode2Turn(ctx context.Context, scanner *bufio.Scanner, id, msg string, emit func(agentProgress)) (reply string, err error) {
 	tools := agentToolProgress{emit: emit}
 	defer func() { tools.finish(agentToolEndStatus(ctx, err)) }()
-	delivered := false
+	started, delivered := false, false
 	type block struct {
 		message string
 		ordinal int
@@ -146,6 +165,14 @@ func readOpencode2Turn(ctx context.Context, scanner *bufio.Scanner, id, msg stri
 			continue
 		}
 		switch event.Type {
+		case "session.execution.started":
+			started = true
+		case "session.execution.failed", "session.execution.interrupted":
+			// These events have no inbox ID. Ignore a late terminal event
+			// before this execution has started or our message was delivered.
+			if started || delivered {
+				return "", fmt.Errorf("%w: OpenCode v2 执行中断或失败，请检查提供商及模型配置", errRunnerBackend)
+			}
 		case "session.inbox.delivered":
 			if delivered && d.InboxID != msg {
 				return "", errors.New("OpenCode v2 会话收到其他消息")
@@ -155,8 +182,6 @@ func readOpencode2Turn(ctx context.Context, scanner *bufio.Scanner, id, msg stri
 			if d.InboxID == msg {
 				return "", errRunnerBackend
 			}
-		case "session.execution.failed", "session.execution.interrupted":
-			return "", fmt.Errorf("%w: OpenCode v2 执行中断或失败，请检查提供商及模型配置", errRunnerBackend)
 		}
 		if !delivered {
 			continue
