@@ -5,7 +5,7 @@
 本说明约定 AI 表格业务回执的链接保留、阶段展示和最终交付。实现复用既有命令与 MCP 调用，补齐 Base 列表／搜索的导航字段透传，不增加权限或业务写入。
 
 - [Go 指引](../internal/helpers/aitable_navigation.go)由命令声明进入 Help 和 Schema。
-- [Mono 主 Skill](../skills/mono/SKILL.md)发布入口规则；[Mono 产品参考](../skills/mono/references/products/aitable.md)和[Multi Skill](../skills/multi/dingtalk-aitable/SKILL.md)保持公共产品段一致。
+- [AI 表格 Skill](../skills/multi/dingtalk-aitable/SKILL.md)维护产品入口与路由规则。
 - 服务端摘要、CLI 指引和实际加载的 Skill 分别验证，不能假设每条 CLI 回执都会保留 MCP 顶层 summary。统一结果路径提取业务 data；bootstrap 的步骤回执另有原文保留测试。
 
 ## 阶段展示与最终交付
@@ -53,14 +53,14 @@
 - 导入回归覆盖 CSV、XLS、XLSX 不透明字节上传、无 Content-Type 头、两步调用序列及结构化回执的导航保留；工作簿内容解析由模拟服务的边界承担，不据此声称已验证真实解析。
 - 导入导航断言先检查 links 的类型、长度及首项结构；异常时输出完整的合成业务回执诊断，避免索引或类型断言 panic。
 - 配套 Agent 场景分别验证对象自身 URL、仅 links 和真实缺链回退，沿用现有 Judge 判分；CLI loopback 精确核对输出原值，不宣称具有通用的 URL 字面评分约束。
-- 最终正文链接另做 Mono／Multi 定向验收：只检查最后一轮的具名原始链接，覆盖卡片已呈现、多目标含内部对象及填写入口未就绪。合成回执不代替真实宿主呈现验收。
+- 最终正文链接另做 AI 表格 Skill 定向验收：只检查最后一轮的具名原始链接，覆盖卡片已呈现、多目标含内部对象及填写入口未就绪。合成回执不代替真实宿主呈现验收。
 
 从仓库根目录执行：
 
 ```bash
 DWS_PACKAGE_VERSION=0.0.0-test go test -race -count=1 ./internal/shortcut/aitable ./internal/aitablenavigation
 DWS_PACKAGE_VERSION=0.0.0-test go test -count=1 ./internal/helpers ./internal/app -run 'TestCrossPlatformCoverage.*Navigation'
-./scripts/policy/check-mono-multi-skill-content.sh
+make skill-command-integrity
 ./scripts/policy/check-skill-context-budget.sh
 ./scripts/policy/check-skill-commands.sh
 make generate-schema

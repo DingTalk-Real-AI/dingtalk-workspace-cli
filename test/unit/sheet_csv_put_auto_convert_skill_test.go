@@ -6,51 +6,30 @@ package unit_test
 import (
 	"bytes"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestSheetCSVPutAutoConvertSkillContract(t *testing.T) {
-	pairs := [][2]string{
-		{
-			"../../skills/mono/references/products/sheet.md",
-			"../../skills/multi/dingtalk-misc/references/sheet.md",
-		},
-		{
-			"../../skills/mono/references/products/sheet/sheet-write-data.md",
-			"../../skills/multi/dingtalk-misc/references/sheet/sheet-write-data.md",
-		},
-		{
-			"../../skills/mono/references/products/sheet/sheet-formula.md",
-			"../../skills/multi/dingtalk-misc/references/sheet/sheet-formula.md",
-		},
-		{
-			"../../skills/mono/references/products/sheet/sheet-batch-operations.md",
-			"../../skills/multi/dingtalk-misc/references/sheet/sheet-batch-operations.md",
-		},
-	}
-
-	for index, pair := range pairs {
-		mono, err := os.ReadFile(pair[0])
+	const refs = "../../skills/multi/dingtalk-misc/references/"
+	const writeDataPath = refs + "sheet/sheet-write-data.md"
+	const formulaPath = refs + "sheet/sheet-formula.md"
+	const batchPath = refs + "sheet/sheet-batch-operations.md"
+	for _, path := range []string{
+		refs + "sheet.md",
+		writeDataPath,
+		formulaPath,
+		batchPath,
+	} {
+		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		multi, err := os.ReadFile(pair[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The sheet.md router has intentional mono/multi link substitutions;
-		// every file in the paired Sheet reference tree is byte-identical.
-		if index > 0 && !bytes.Equal(mono, multi) {
-			t.Fatalf("mono/multi Sheet skill content differs: %s vs %s", pair[0], pair[1])
-		}
-		if bytes.Contains(mono, []byte("allText")) {
-			t.Fatalf("retired public allText wording remains in %s", pair[0])
+		if bytes.Contains(data, []byte("allText")) {
+			t.Fatalf("retired public allText wording remains in %s", path)
 		}
 	}
 
-	writeDataPath := pairs[1][0]
 	writeData, err := os.ReadFile(writeDataPath)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +56,7 @@ func TestSheetCSVPutAutoConvertSkillContract(t *testing.T) {
 		t.Errorf("%s must retain a normal csv-put example that omits --auto-convert", writeDataPath)
 	}
 
-	formulaData, err := os.ReadFile(pairs[2][0])
+	formulaData, err := os.ReadFile(formulaPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +68,11 @@ func TestSheetCSVPutAutoConvertSkillContract(t *testing.T) {
 		"不禁用公式",
 	} {
 		if !strings.Contains(formula, required) {
-			t.Errorf("%s missing %q", pairs[2][0], required)
+			t.Errorf("%s missing %q", formulaPath, required)
 		}
 	}
 
-	batchData, err := os.ReadFile(pairs[3][0])
+	batchData, err := os.ReadFile(batchPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +84,7 @@ func TestSheetCSVPutAutoConvertSkillContract(t *testing.T) {
 		"缺省或 `true` 保持现有自动类型转换行为",
 	} {
 		if !strings.Contains(batch, required) {
-			t.Errorf("%s missing %q", pairs[3][0], required)
-		}
-	}
-
-	for _, path := range []string{pairs[0][0], pairs[1][0], pairs[2][0], pairs[3][0]} {
-		if filepath.Ext(path) != ".md" {
-			t.Fatalf("unexpected Sheet skill source path %q", path)
+			t.Errorf("%s missing %q", batchPath, required)
 		}
 	}
 }

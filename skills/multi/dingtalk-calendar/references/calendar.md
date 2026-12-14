@@ -302,8 +302,8 @@ Flags:
 Usage:
   dws calendar event delete [flags]
 Example:
-  dws calendar event delete --id <EVENT_ID> --yes
-  dws calendar event delete --id <EVENT_ID> --calendar-id <SHARED_CALENDAR_ID> --yes   # 删除其他日历本下的日程
+  dws calendar event delete --id <EVENT_ID>
+  dws calendar event delete --id <EVENT_ID> --calendar-id <SHARED_CALENDAR_ID>   # 删除其他日历本下的日程
 Flags:
       --id string            日程 ID (必填)
       --calendar-id string   日历 ID (可选，默认 primary 主日历；指定其他日历本时填写，可通过 `book list` 获取)
@@ -344,8 +344,8 @@ Flags:
 Usage:
   dws calendar attendee delete [flags]
 Example:
-  dws calendar attendee delete --event <EVENT_ID> --attendees <USER_ID> --yes
-  dws calendar attendee delete --event <EVENT_ID> --attendees <USER_ID> --calendar-id <SHARED_CALENDAR_ID> --yes   # 移除其他日历本下日程的参会人
+  dws calendar attendee delete --event <EVENT_ID> --attendees <USER_ID>
+  dws calendar attendee delete --event <EVENT_ID> --attendees <USER_ID> --calendar-id <SHARED_CALENDAR_ID>   # 移除其他日历本下日程的参会人
 Flags:
       --event string         日程 ID (必填)
       --attendees string     参会人 userId 列表，逗号分隔 (必填)
@@ -437,8 +437,8 @@ Flags:
 Usage:
   dws calendar room delete [flags]
 Example:
-  dws calendar room delete --event <EVENT_ID> --rooms <ROOM_ID> --yes
-  dws calendar room delete --event <EVENT_ID> --rooms <ROOM_ID> --calendar-id <SHARED_CALENDAR_ID> --yes   # 移除其他日历本下日程的会议室
+  dws calendar room delete --event <EVENT_ID> --rooms <ROOM_ID>
+  dws calendar room delete --event <EVENT_ID> --rooms <ROOM_ID> --calendar-id <SHARED_CALENDAR_ID>   # 移除其他日历本下日程的会议室
 Flags:
       --event string         日程 ID (必填)
       --rooms string         会议室 ID 列表 (必填)

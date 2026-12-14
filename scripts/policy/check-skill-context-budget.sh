@@ -10,7 +10,6 @@ chat_skill="skills/multi/dingtalk-chat/SKILL.md"
 aisearch_skill="skills/multi/dingtalk-aisearch/SKILL.md"
 doc_skill="skills/multi/dingtalk-doc/SKILL.md"
 event_skill="skills/multi/dingtalk-event/SKILL.md"
-mono_skill="skills/mono/SKILL.md"
 runtime_contract="skills/multi/dingtalk-shared/references/runtime-contract.md"
 chat_target_bytes=9500
 chat_max_overage_percent=0
@@ -213,12 +212,6 @@ done
 if grep -Fq "../dingtalk-shared/SKILL.md" "$chat_skill"; then
 	printf '%s\n' \
 		"skill context regression: $chat_skill requires full dingtalk-shared cold-start loading" >&2
-	exit 1
-fi
-
-if grep -Fq "充分阅读产品参考文件" "$mono_skill"; then
-	printf '%s\n' \
-		"skill context budget regression: $mono_skill requires full product-reference loading" >&2
 	exit 1
 fi
 

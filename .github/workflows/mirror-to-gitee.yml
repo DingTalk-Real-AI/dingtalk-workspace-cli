@@ -150,6 +150,7 @@ jobs:
           VERSION: ${{ inputs.sync_release_version }}
         run: |
           set -eu
+          git fetch --no-tags origin "refs/tags/$VERSION:refs/tags/$VERSION"
           DWS_PACKAGE_DIST_DIR="$GITHUB_WORKSPACE/dist" \
             ./scripts/release/verify-release-artifacts.sh "$VERSION"
 
