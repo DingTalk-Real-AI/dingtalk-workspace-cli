@@ -98,6 +98,11 @@ func runnerErrorCode(err error) string {
 	if errors.As(err, &rpcErr) && rpcErr != nil {
 		return strings.TrimSpace(rpcErr.Code)
 	}
+	// The CLI adapter can classify success=false before returning MCP content.
+	var apiErr *apperrors.Error
+	if errors.As(err, &apiErr) && apiErr != nil {
+		return strings.TrimSpace(apiErr.ServerDiag.ServerErrorCode)
+	}
 	return ""
 }
 
@@ -132,6 +137,7 @@ type runnerRegisterData struct {
 	HeartbeatIntervalSeconds int    `json:"heartbeatIntervalSeconds"`
 	HeartbeatTTLSeconds      int    `json:"heartbeatTtlSeconds"`
 	HasPendingTasks          bool   `json:"hasPendingTasks"`
+	BindingLimitReached      bool   `json:"bindingLimitReached,omitempty"`
 }
 
 type runnerHeartbeatRequest struct {
@@ -300,7 +306,13 @@ func (mcpRunnerBridgeClient) Heartbeat(ctx context.Context, req runnerHeartbeatR
 
 func (mcpRunnerBridgeClient) List(ctx context.Context, req runnerListRequest) (runnerListData, error) {
 	var out runnerListData
-	return out, callRunnerMCP(ctx, runnerToolList, req, &out)
+	if err := callRunnerMCP(ctx, runnerToolList, req, &out); err != nil {
+		return out, err
+	}
+	if out.Runners == nil {
+		return out, apperrors.NewAPI("Runner 列表响应缺少 runners，无法确认已有绑定")
+	}
+	return out, nil
 }
 
 func (mcpRunnerBridgeClient) Claim(ctx context.Context, req runnerClaimRequest) (runnerClaimData, error) {
@@ -334,7 +346,52 @@ func (mcpRunnerBridgeClient) Unregister(ctx context.Context, req runnerUnregiste
 	return out, callRunnerMCP(ctx, runnerToolUnregister, req, &out)
 }
 
+// Only retry an explicit pre-operation lookup miss. A transient miss on a
+// running binding otherwise cancels the entire worker (including its replies).
+// Never register again or replay an ambiguous transport error.
 func callRunnerMCP(ctx context.Context, tool string, req any, dest any) error {
+	err := callRunnerMCPOnce(ctx, tool, req, dest)
+	if err == nil {
+		return nil
+	}
+	switch tool {
+	case runnerToolClaim, runnerToolStart, runnerToolHeartbeat, runnerToolEvent, runnerToolComplete:
+	case runnerToolUnregister:
+		if u, ok := req.(runnerUnregisterRequest); !ok || u.Reason != "shutdown" {
+			return err
+		}
+	default:
+		return err
+	}
+	for _, delay := range []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second} {
+		if !runnerBindingLookupMiss(err) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		err = callRunnerMCPOnce(ctx, tool, req, dest)
+	}
+	return err
+}
+
+func runnerBindingLookupMiss(err error) bool {
+	if runnerErrorCode(err) != runnerErrRunnerNotFound {
+		return false
+	}
+	// The same code with "runner binding is not active" is a final denial.
+	const missing = "runner binding not found"
+	var rpc *runnerRPCError
+	if errors.As(err, &rpc) && rpc != nil {
+		return rpc.Message == missing
+	}
+	var api *apperrors.Error
+	return errors.As(err, &api) && api != nil && api.Message == missing
+}
+
+func callRunnerMCPOnce(ctx context.Context, tool string, req any, dest any) error {
 	if deps == nil || deps.Caller == nil {
 		return apperrors.NewInternal("MCP caller is not initialized")
 	}
@@ -352,6 +409,13 @@ func callRunnerMCP(ctx context.Context, tool string, req any, dest any) error {
 
 	result, err := callerForContext(ctx).CallTool(ctx, xiaodingRunnerServerID, tool, args)
 	if err != nil {
+		// Structured output reads the typed message via errors.As.
+		var apiErr *apperrors.Error
+		if errors.As(err, &apiErr) && apiErr != nil && runnerErrorCode(err) == runnerErrOrgForbidden && apiErr.Message == runnerLegacyOrgError {
+			guided := *apiErr
+			guided.Message = runnerLegacyOrgHint
+			return &guided
+		}
 		return err
 	}
 	if result == nil {
@@ -381,7 +445,11 @@ func callRunnerMCP(ctx context.Context, tool string, req any, dest any) error {
 		if code == "" {
 			code = "UNKNOWN_ERROR"
 		}
-		return &runnerRPCError{Tool: tool, Code: code, Message: strings.TrimSpace(env.ErrorMsg)}
+		msg := strings.TrimSpace(env.ErrorMsg)
+		if code == runnerErrOrgForbidden && msg == runnerLegacyOrgError {
+			msg = runnerLegacyOrgHint
+		}
+		return &runnerRPCError{Tool: tool, Code: code, Message: msg}
 	}
 	if dest != nil && len(env.Data) > 0 && strings.TrimSpace(string(env.Data)) != "null" {
 		if err := json.Unmarshal(env.Data, dest); err != nil {
@@ -406,9 +474,45 @@ type runnerBinding struct {
 	Options        connectAgentOptions
 }
 
-func deriveRunnerBindingID(deviceID, name, channel string) string {
+const runnerLegacyOrgError = "runner belongs to another organization"
+const runnerLegacyOrgHint = "此 ID 属于其他企业。请用 dws profile list 核对企业，用 --profile 选择原企业，或在目标企业省略 --binding-id 重新连接。"
+
+func legacyRunnerBindingID(deviceID, name, channel string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(deviceID) + "\x00" + strings.TrimSpace(name) + "\x00" + strings.TrimSpace(channel)))
 	return fmt.Sprintf("lr-%x", sum[:12])
+}
+
+func deriveRunnerBindingID(owner, deviceID, name, channel string) string {
+	sum := sha256.Sum256([]byte("runner-v2\x00" + owner + "\x00" + legacyRunnerBindingID(deviceID, name, channel)))
+	return fmt.Sprintf("lr-%x", sum[:12])
+}
+
+// Only an exact ID in the authenticated owner's current organization may
+// retain its old session/receipt scope. Never match a name or probe another
+// profile. Include disabled and revoked records so neither is bypassed.
+func resolveDefaultRunnerBinding(ctx context.Context, identity *runnerIdentity, deviceID, name, channel string) (string, error) {
+	current := deriveRunnerBindingID(identity.selector, deviceID, name, channel)
+	legacy := legacyRunnerBindingID(deviceID, name, channel)
+	remote, err := runnerNewBridgeClient().List(ctx, runnerListRequest{IncludeOffline: true})
+	if err != nil {
+		return "", fmt.Errorf("无法核对当前企业的历史绑定，未注册 Runner: %w", err)
+	}
+	foundLegacy := false
+	for _, runner := range remote.Runners {
+		switch runner.BindingID {
+		case current:
+			return current, nil
+		case legacy:
+			foundLegacy = true
+		}
+	}
+	if foundLegacy {
+		return legacy, nil
+	}
+	if identity.needsChoice {
+		return "", apperrors.NewValidation("本机有多个登录身份，当前企业 "+identity.organization()+" 未找到该节点。首次连接请用 dws profile list 核对小钉所在企业，在原命令中加 --profile <corpId:userId>。", apperrors.WithReason("runner_profile_required"))
+	}
+	return current, nil
 }
 
 func runnerScopeHash(key string) string {
@@ -416,15 +520,33 @@ func runnerScopeHash(key string) string {
 	return fmt.Sprintf("%x", sum[:16])
 }
 
-var runnerCurrentOwner = func() (string, error) {
-	p, err := auth.ResolveProfileMetadataReadOnly(runnerConfigDir(), auth.RuntimeProfile())
+type runnerIdentity struct {
+	selector    string
+	corpID      string
+	corpName    string
+	needsChoice bool
+}
+
+func (id *runnerIdentity) organization() string {
+	if id == nil {
+		return "未确定"
+	}
+	if id.corpName != "" {
+		return fmt.Sprintf("%q (%s)", id.corpName, id.corpID)
+	}
+	return id.corpID
+}
+
+var runnerCurrentOwner = func() (*runnerIdentity, error) {
+	selector := auth.RuntimeProfile()
+	p, multiple, err := auth.ResolveProfileChoiceReadOnly(runnerConfigDir(), selector)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if p == nil || p.CorpID == "" || p.UserID == "" {
-		return "", apperrors.NewValidation("Runner 需要已登录的精确企业和用户身份，请选择 --profile")
+		return nil, apperrors.NewValidation("Runner 需要已登录的精确企业和用户身份，请用 dws profile list 核对后指定 --profile <corpId:userId>")
 	}
-	return auth.ProfileSelector(auth.Profile{CorpID: p.CorpID, UserID: p.UserID}), nil
+	return &runnerIdentity{selector: auth.ProfileSelector(*p), corpID: p.CorpID, corpName: p.CorpName, needsChoice: multiple && strings.TrimSpace(selector) == ""}, nil
 }
 
 func runnerSupportedChannels() []string {
