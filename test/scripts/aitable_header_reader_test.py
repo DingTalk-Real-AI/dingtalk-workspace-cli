@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = [ROOT / 'skills/mono/scripts/read_import_headers.py', ROOT / 'skills/multi/dingtalk-aitable/scripts/read_import_headers.py']
+SCRIPTS = [ROOT / 'skills/multi/dingtalk-aitable/scripts/read_import_headers.py']
 
 class HeaderReaderTest(unittest.TestCase):
     def run_script(self, script, source, *args):

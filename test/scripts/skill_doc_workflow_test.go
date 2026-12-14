@@ -23,7 +23,7 @@ import (
 var (
 	joinedComponents = regexp.MustCompile(`"\s*,\s*"`)
 	cardDirectory    = regexp.MustCompile(`skills/multi/dingtalk-aicard(?:/|")|fs\.Sub\(skills\.FS,\s*"multi/dingtalk-aicard"\)`)
-	skillDirectory   = regexp.MustCompile(`skills/(mono|multi)\b|skills\.FS\b|materializeEmbeddedSkillSource\(`)
+	skillDirectory   = regexp.MustCompile(`skills/multi\b|skills\.FS\b|materializeEmbeddedSkillSource\(`)
 )
 
 type skillTestSelection struct {
@@ -68,8 +68,8 @@ func skillWorkflowTests(t *testing.T, root string) []skillTestSelection {
 				case strings.HasPrefix(arg, "-run="):
 					names = regexp.MustCompile(strings.Trim(strings.TrimPrefix(arg, "-run="), "'"))
 				case arg == "." || strings.HasPrefix(arg, "./"):
-					if arg == "./test/skill_static/..." && !tagged {
-						t.Fatal("static skill tests require the skill_verify build tag")
+					if (arg == "./test/skill_static/..." || arg == "./test/skill_e2e/...") && !tagged {
+						t.Fatalf("%s requires the skill_verify build tag", arg)
 					}
 					selections = append(selections, skillTestSelection{strings.TrimPrefix(arg, "./"), names})
 				default:

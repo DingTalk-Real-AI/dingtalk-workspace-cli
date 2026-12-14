@@ -16,9 +16,8 @@ import (
 
 func TestCrossPlatformCoverageSkillSetupPersistsOfficialSnapshot(t *testing.T) {
 	home := t.TempDir()
-	testseam.Swap(t, &skillSetupResolveMode, func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil })
-	testseam.Swap(t, &skillSetupResolveSource, func(string, string) (string, func(), error) { return "source", func() {}, nil })
-	testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) { return []string{filepath.Join(home, "skills")}, nil })
+	testseam.Swap(t, &skillSetupResolveSource, func(string) (string, func(), error) { return "source", func() {}, nil })
+	testseam.Swap(t, &skillSetupResolveTargets, func(string) ([]string, error) { return []string{filepath.Join(home, "skills")}, nil })
 	testseam.Swap(t, &skillSetupListMulti, func(string) ([]string, error) {
 		return []string{"dingtalk-a", "dingtalk-b", "dingtalk-shared"}, nil
 	})
@@ -31,9 +30,6 @@ func TestCrossPlatformCoverageSkillSetupPersistsOfficialSnapshot(t *testing.T) {
 		return &skillstate.State{ManagedSkills: []skillprovenance.Record{{Name: "dingtalk-existing"}}}, true, nil
 	})
 	testseam.Swap(t, &skillSetupExecutePlan, func(plan *skillSetupPlan, _ io.Writer, _ io.Writer) (int, int, error) {
-		if plan.Mode == skillSetupModeMono {
-			return 1, 0, nil
-		}
 		return 2, 0, nil
 	})
 	testseam.Swap(t, &skillSetupNow, func() time.Time {
@@ -64,15 +60,8 @@ func TestCrossPlatformCoverageSkillSetupPersistsOfficialSnapshot(t *testing.T) {
 		t.Fatalf("write-state error = %v", err)
 	}
 
-	testseam.Swap(t, &skillSetupRemoveState, func(string) error { return errors.New("denied") })
-	cmd = skillSetupCoverageCommand(t, skillSetupModeMono, true)
-	if err := cmd.RunE(cmd, nil); err == nil || !strings.Contains(err.Error(), "清理 multi") {
-		t.Fatalf("remove-state error = %v", err)
-	}
-
-	testseam.Swap(t, &skillSetupRemoveState, func(string) error { return nil })
 	testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return "", errors.New("no home") })
-	cmd = skillSetupCoverageCommand(t, skillSetupModeMono, true)
+	cmd = skillSetupCoverageCommand(t, skillSetupModeMulti, true)
 	if err := cmd.RunE(cmd, nil); err == nil || !strings.Contains(err.Error(), "无法解析 HOME") {
 		t.Fatalf("home error = %v", err)
 	}
@@ -80,9 +69,8 @@ func TestCrossPlatformCoverageSkillSetupPersistsOfficialSnapshot(t *testing.T) {
 
 func TestCrossPlatformCoverageSkillSetupFilteredUnreadableStateStopsBeforeInstall(t *testing.T) {
 	home := t.TempDir()
-	testseam.Swap(t, &skillSetupResolveMode, func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil })
-	testseam.Swap(t, &skillSetupResolveSource, func(string, string) (string, func(), error) { return "source", func() {}, nil })
-	testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) { return []string{filepath.Join(home, "skills")}, nil })
+	testseam.Swap(t, &skillSetupResolveSource, func(string) (string, func(), error) { return "source", func() {}, nil })
+	testseam.Swap(t, &skillSetupResolveTargets, func(string) ([]string, error) { return []string{filepath.Join(home, "skills")}, nil })
 	testseam.Swap(t, &skillSetupListMulti, func(string) ([]string, error) { return []string{"dingtalk-a", "dingtalk-shared"}, nil })
 	testseam.Swap(t, &skillSetupFilterMulti, filterMultiSkillNames)
 	testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
@@ -119,9 +107,8 @@ func TestCrossPlatformCoverageSkillSetupProvenancePreflightFailures(t *testing.T
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			testseam.Swap(t, &skillSetupResolveMode, func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil })
-			testseam.Swap(t, &skillSetupResolveSource, func(string, string) (string, func(), error) { return "source", func() {}, nil })
-			testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) { return []string{filepath.Join(home, "skills")}, nil })
+			testseam.Swap(t, &skillSetupResolveSource, func(string) (string, func(), error) { return "source", func() {}, nil })
+			testseam.Swap(t, &skillSetupResolveTargets, func(string) ([]string, error) { return []string{filepath.Join(home, "skills")}, nil })
 			testseam.Swap(t, &skillSetupListMulti, func(string) ([]string, error) { return []string{"dingtalk-a", "dingtalk-shared"}, nil })
 			testseam.Swap(t, &skillSetupFilterMulti, filterMultiSkillNames)
 			testseam.Swap(t, &skillSetupBuildProvenance, func(name, _ string, version, source string) (skillprovenance.Record, error) {
@@ -158,9 +145,8 @@ func TestCrossPlatformCoverageSkillSetupProvenancePreflightFailures(t *testing.T
 
 func TestCrossPlatformCoverageSkillSetupPartialInstallDoesNotWriteState(t *testing.T) {
 	home := t.TempDir()
-	testseam.Swap(t, &skillSetupResolveMode, func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil })
-	testseam.Swap(t, &skillSetupResolveSource, func(string, string) (string, func(), error) { return "source", func() {}, nil })
-	testseam.Swap(t, &skillSetupResolveTargets, func(string, string) ([]string, error) {
+	testseam.Swap(t, &skillSetupResolveSource, func(string) (string, func(), error) { return "source", func() {}, nil })
+	testseam.Swap(t, &skillSetupResolveTargets, func(string) ([]string, error) {
 		return []string{filepath.Join(home, "skills")}, nil
 	})
 	testseam.Swap(t, &skillSetupListMulti, func(string) ([]string, error) {

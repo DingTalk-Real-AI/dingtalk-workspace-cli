@@ -28,11 +28,6 @@ func TestDriveCommentSkillIntentRoutesUseV2(t *testing.T) {
 		want string
 	}{
 		{
-			name: "mono",
-			path: filepath.Join(root, "skills", "mono", "references", "products", "drive.md"),
-			want: "→ `comment list-v2/create-v2/reply/update/delete/batch-query/list-replies/resolve/restore/react-reply`",
-		},
-		{
 			name: "multi",
 			path: filepath.Join(root, "skills", "multi", "dingtalk-drive", "references", "intent-guide.md"),
 			want: "Drive `comment list-v2/create-v2/reply/update/delete/batch-query/list-replies/resolve/restore/react-reply`",

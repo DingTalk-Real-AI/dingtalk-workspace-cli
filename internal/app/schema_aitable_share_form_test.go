@@ -253,7 +253,6 @@ func TestCrossPlatformCoverageSchemaAITableShareFormUsageAnswerContract(t *testi
 	for _, path := range []string{
 		"../../skills/multi/dingtalk-aitable/SKILL.md",
 		"../../skills/multi/dingtalk-aitable/references/aitable/aitable-form.md",
-		"../../skills/mono/references/products/aitable/aitable-form.md",
 	} {
 		t.Run(path, func(t *testing.T) {
 			raw, err := os.ReadFile(path)
@@ -410,7 +409,6 @@ func TestCrossPlatformCoverageAITableShareFormDiscoveryRoutesStayAligned(t *test
 	paths := []string{
 		"../../skills/multi/dingtalk-aitable/SKILL.md",
 		"../../skills/multi/dingtalk-aitable/references/aitable/aitable-form.md",
-		"../../skills/mono/references/products/aitable/aitable-form.md",
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {

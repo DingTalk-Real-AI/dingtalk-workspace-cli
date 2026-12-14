@@ -26,7 +26,7 @@ func TestCrossPlatformCoverageSkillSetupCanonicalTargetsAndAgentCapabilities(t *
 		}
 	}
 
-	dests, err := resolveSkillSetupTargets("all", skillSetupModeMulti)
+	dests, err := resolveSkillSetupTargets("all")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestCrossPlatformCoverageSkillSetupCanonicalTargetsAndAgentCapabilities(t *
 		t.Fatal(err)
 	}
 
-	plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, dests, []string{"dingtalk-chat", "dingtalk-shared"}, false)
+	plan, err := buildSkillSetupPlan(src, dests, []string{"dingtalk-chat", "dingtalk-shared"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestCrossPlatformCoverageSkillSetupCanonicalTargetsAndAgentCapabilities(t *
 	}
 	// Re-running setup must recognize the existing links as already correct;
 	// canonical refreshes in place without turning links into copied trees.
-	plan, err = buildSkillSetupPlan(skillSetupModeMulti, src, dests, []string{"dingtalk-chat", "dingtalk-shared"}, false)
+	plan, err = buildSkillSetupPlan(src, dests, []string{"dingtalk-chat", "dingtalk-shared"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestCrossPlatformCoverageSkillSetupCanonicalPhysicalAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := writeMultiSkillSource(t, []string{"dingtalk-chat"})
-	plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, filepath.Join(home, ".claude", "skills")}, []string{"dingtalk-chat"}, false)
+	plan, err := buildSkillSetupPlan(src, []string{canonical, filepath.Join(home, ".claude", "skills")}, []string{"dingtalk-chat"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestCrossPlatformCoverageSkillSetupDetectsShallowAndApplicationAgents(t *te
 		}
 		return originalStat(path)
 	})
-	dests := detectExistingAgentHomes(home, skillSetupModeMulti)
+	dests := detectExistingAgentHomes(home)
 	for _, target := range []string{
 		filepath.Join(home, ".config", "kimchi", "harness", "skills"),
 		filepath.Join(home, ".tabnine", "agent", "skills"),
@@ -227,7 +227,7 @@ func TestCrossPlatformCoverageSkillSetupCustomRootsAliasesAndUniversalTargets(t 
 		}
 	})
 
-	dests, err := resolveSkillSetupTargets("all", skillSetupModeMulti)
+	dests, err := resolveSkillSetupTargets("all")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestCrossPlatformCoverageSkillSetupCanonicalFailureStopsDependentTargets(t 
 		t.Fatal(err)
 	}
 	testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
-	plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-chat"}, true)
+	plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,6 @@ func TestCrossPlatformCoverageSkillSetupCanonicalCopyFallbackMessage(t *testing.
 	testseam.Swap(t, &skillSetupSymlink, func(string, string) error { return errors.New("links unavailable") })
 
 	plan, err := buildSkillSetupPlan(
-		skillSetupModeMulti,
 		src,
 		[]string{canonical, claude},
 		[]string{"dingtalk-chat"},
@@ -336,7 +335,6 @@ func TestCrossPlatformCoverageSkillSetupCanonicalCopyFallbackMessage(t *testing.
 func TestCrossPlatformCoverageSkillSetupLinkValidationFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		mode         string
 		failStat     bool
 		notDir       bool
 		skillStatErr bool
@@ -345,7 +343,6 @@ func TestCrossPlatformCoverageSkillSetupLinkValidationFallback(t *testing.T) {
 		failTemp     bool
 		failSecond   bool
 	}{
-		{name: "mono stat error", mode: skillSetupModeMono, failStat: true},
 		{name: "stat error", failStat: true},
 		{name: "link not a directory", notDir: true},
 		{name: "skill.md stat error", skillStatErr: true},
@@ -367,9 +364,6 @@ func TestCrossPlatformCoverageSkillSetupLinkValidationFallback(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(skillSrc, "SKILL.md"), []byte(name), 0o644); err != nil {
 					t.Fatal(err)
 				}
-			}
-			if err := os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("mono"), 0o644); err != nil {
-				t.Fatal(err)
 			}
 			testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
 			testseam.Swap(t, &skillSetupGetenv, func(string) string { return "" })
@@ -434,28 +428,13 @@ func TestCrossPlatformCoverageSkillSetupLinkValidationFallback(t *testing.T) {
 				})
 			}
 
-			mode := skillSetupModeMulti
-			if tc.mode != "" {
-				mode = tc.mode
-			}
-			canonicalDest := canonical
-			if mode == skillSetupModeMono {
-				canonicalDest = filepath.Join(canonical, "dws")
-			}
-			destClaude := claude
-			if mode == skillSetupModeMono {
-				destClaude = filepath.Join(claude, "dws")
-			}
-			plan, err := buildSkillSetupPlan(mode, src, []string{canonicalDest, destClaude}, []string{"dingtalk-chat", "dingtalk-shared"}, false)
+			plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat", "dingtalk-shared"}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var out, errOut bytes.Buffer
 			installed, skipped, err := executeSkillSetupPlan(plan, &out, &errOut)
 			expectedInstalled := 4
-			if mode == skillSetupModeMono {
-				expectedInstalled = 2
-			}
 			if err != nil || installed != expectedInstalled || skipped != 0 {
 				t.Fatalf("execute = installed %d skipped %d err %v", installed, skipped, err)
 			}
@@ -464,10 +443,6 @@ func TestCrossPlatformCoverageSkillSetupLinkValidationFallback(t *testing.T) {
 			}
 			skillFile := filepath.Join(claude, "dingtalk-chat", "SKILL.md")
 			expectedContent := "dingtalk-chat"
-			if mode == skillSetupModeMono {
-				skillFile = filepath.Join(claude, "dws", "SKILL.md")
-				expectedContent = "mono"
-			}
 			body, err := os.ReadFile(skillFile)
 			if err != nil || string(body) != expectedContent {
 				t.Fatalf("fallback Skill unreadable: %q, %v", body, err)
@@ -517,7 +492,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return origRemove(path)
 		})
 
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -575,7 +550,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return origRemove(path)
 		})
 
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-chat", "dingtalk-shared"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat", "dingtalk-shared"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -615,7 +590,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return origRemove(path)
 		})
 
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -671,7 +646,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return origRemove(path)
 		})
 
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-chat", "dingtalk-shared"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat", "dingtalk-shared"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -719,7 +694,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return origRemoveAll(path)
 		})
 
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -792,7 +767,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return origAdapter(path, target)
 		})
 
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-chat"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1026,7 +1001,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return originalRemove(path)
 		})
 		_, _, err := stageSkillSetupTarget(
-			&skillSetupPlan{Mode: skillSetupModeMulti, Source: src, MultiSkillNames: []string{"dingtalk-a"}},
+			&skillSetupPlan{Source: src, MultiSkillNames: []string{"dingtalk-a"}},
 			skillSetupTargetPlan{Destination: dest},
 		)
 		var cleanupErr *skillSetupStagingCleanupError
@@ -1056,7 +1031,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 		failure := errors.New("mock parent mkdir error")
 		testseam.Swap(t, &skillSetupMkdirAll, func(string, os.FileMode) error { return failure })
 		_, _, err := stageSkillSetupTarget(
-			&skillSetupPlan{Mode: skillSetupModeMulti, Source: t.TempDir(), MultiSkillNames: []string{"dingtalk-a"}},
+			&skillSetupPlan{Source: t.TempDir(), MultiSkillNames: []string{"dingtalk-a"}},
 			skillSetupTargetPlan{Destination: dest},
 		)
 		if !errors.Is(err, failure) || !strings.Contains(err.Error(), "创建 Skill 目标父目录失败") {
@@ -1074,7 +1049,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			return os.MkdirTemp(dir, pattern)
 		})
 		_, _, err := stageSkillSetupTarget(
-			&skillSetupPlan{Mode: skillSetupModeMulti, Source: t.TempDir(), MultiSkillNames: []string{"dingtalk-a"}},
+			&skillSetupPlan{Source: t.TempDir(), MultiSkillNames: []string{"dingtalk-a"}},
 			skillSetupTargetPlan{Destination: dest},
 		)
 		if !errors.Is(err, failure) || !strings.Contains(err.Error(), "创建 Skill staging 失败") {
@@ -1095,7 +1070,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			}
 			return originalLstat(path)
 		})
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical}, []string{"dingtalk-a"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical}, []string{"dingtalk-a"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1134,7 +1109,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 			removed = append(removed, path)
 			return originalRemove(path)
 		})
-		plan, err := buildSkillSetupPlan(skillSetupModeMulti, src, []string{canonical, claude}, []string{"dingtalk-a"}, false)
+		plan, err := buildSkillSetupPlan(src, []string{canonical, claude}, []string{"dingtalk-a"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1250,7 +1225,7 @@ func TestCrossPlatformCoverageUpstreamAgentEnumerationAndEffectiveRoots(t *testi
 		}
 	}
 	for _, target := range []string{"eve", "promptscript"} {
-		if _, err := resolveSkillSetupTargets(target, skillSetupModeMulti); err == nil {
+		if _, err := resolveSkillSetupTargets(target); err == nil {
 			t.Errorf("%s unexpectedly resolved a global setup root", target)
 		}
 		if _, err := resolveSkillTargetPath(target); err == nil {

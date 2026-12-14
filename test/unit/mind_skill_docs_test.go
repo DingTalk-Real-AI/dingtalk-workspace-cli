@@ -35,7 +35,7 @@ func TestCrossPlatformCoverageMindSkillExampleUsesCurrentOpenNodesContract(t *te
 
 func TestCrossPlatformCoverageMindSkillRoutingSeparatesFileCanvasAndMinutes(t *testing.T) {
 	root := repoRoot(t)
-	for _, rel := range []string{"skills/multi/dingtalk-misc/SKILL.md", "skills/mono/SKILL.md"} {
+	for _, rel := range []string{"skills/multi/dingtalk-misc/SKILL.md"} {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatal(err)
@@ -50,7 +50,7 @@ func TestCrossPlatformCoverageMindSkillRoutingSeparatesFileCanvasAndMinutes(t *t
 			t.Errorf("%s still routes generic OpenNodes to whiteboard", rel)
 		}
 	}
-	for _, rel := range []string{"skills/multi/dingtalk-minutes/SKILL.md", "skills/mono/references/products/minutes.md"} {
+	for _, rel := range []string{"skills/multi/dingtalk-minutes/SKILL.md"} {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatal(err)

@@ -111,7 +111,17 @@ func emitAuditWithActor(ctx context.Context, sink audit.Sink, execID string, inv
 	}
 
 	params := invocation.Params
-	if reason := audit.LocalReason(ctx); reason != "" {
+	if invocation.CanonicalProduct == xiaodingRunnerProductID {
+		params = map[string]any{}
+		for _, key := range []string{"bindingId", "assignmentId", "taskId", "status"} {
+			if value, ok := invocation.Params[key]; ok {
+				params[key] = value
+			}
+		}
+		if body, ok := invocation.Params["outputText"].(string); ok {
+			params["outputBytes"] = len(body)
+		}
+	} else if reason := audit.LocalReason(ctx); reason != "" {
 		// Keep CLI-only metadata in its own audit namespace. Never mutate the
 		// invocation: its Params are the actual MCP request arguments.
 		params = make(map[string]any, len(invocation.Params)+1)

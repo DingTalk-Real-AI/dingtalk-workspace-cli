@@ -25,7 +25,6 @@ import gen_shortcut_comparison as shortcut_source  # noqa: E402
 
 CATALOG_PATH = ROOT / "docs" / "shortcut-public-catalog.json"
 CHAT_SEMANTIC_CATALOG = ROOT / "internal" / "shortcut" / "semantic_catalog.json"
-MONO_SKILL = ROOT / "skills" / "mono" / "SKILL.md"
 SHARED_SKILL = ROOT / "skills" / "multi" / "dingtalk-shared" / "SKILL.md"
 RUNTIME_CONTRACT_SOURCE = (
     ROOT / "skills" / "multi" / "dingtalk-shared" / "references" / "runtime-contract.md"
@@ -50,13 +49,6 @@ SERVICE_TO_SKILL = {
     "whiteboard": ROOT / "skills" / "multi" / "dingtalk-misc" / "references" / "whiteboard.md",
     "wiki": ROOT / "skills" / "multi" / "dingtalk-wiki" / "SKILL.md",
 }
-SERVICE_TO_SKILL_MIRRORS = {
-    "sheet": [ROOT / "skills" / "mono" / "references" / "products" / "sheet.md"],
-    "whiteboard": [ROOT / "skills" / "mono" / "references" / "products" / "whiteboard.md"],
-}
-
-MONO_START = "<!-- VISIBLE_SHORTCUTS_OVERVIEW_START -->"
-MONO_END = "<!-- VISIBLE_SHORTCUTS_OVERVIEW_END -->"
 PRODUCT_START = "<!-- VISIBLE_SHORTCUTS_START -->"
 PRODUCT_END = "<!-- VISIBLE_SHORTCUTS_END -->"
 RUNTIME_CONTRACT_START = "<!-- DWS_RUNTIME_CONTRACT_START -->"
@@ -126,30 +118,6 @@ def runtime_contract_block() -> str:
         f"{contract}\n"
         f"{RUNTIME_CONTRACT_END}"
     )
-
-
-def mono_overview(items: list[dict[str, Any]]) -> str:
-    # The source collector cannot see a small number of commands whose final
-    # canonical names are normalized at runtime. Overview counts come from the
-    # reviewed public catalog so they cannot under-report those declarations.
-    counts = Counter(service for service, _ in load_public_catalog())
-    rows = []
-    for service, count in sorted(counts.items()):
-        path = SERVICE_TO_SKILL.get(service)
-        skill = "—"
-        if path:
-            skill = next((part for part in reversed(path.parts) if part.startswith("dingtalk-")), path.parent.name)
-        rows.append(f"| `{md_escape(service)}` | {count} | `{md_escape(skill)}` |")
-    body = "\n".join(rows)
-    return f"""{MONO_START}
-## Shortcut 总览
-
-下面只统计当前公开 catalog 中的 shortcut，不展开完整明细。已知意图先按产品 Skill、意图表或任务 reference 选唯一命令；参数/约束/安全不明时读一次 leaf 窄 Schema。Schema 不可用时才读一次已知 leaf Help；`unknown flag` 用同 leaf Help 修正一次；`unknown command` 不查 Help，先用错误的明确 suggestion，否则用已加载 Skill/reference 的明确兼容入口，仍无则报告漂移，不枚举全 Catalog。仅当现有路由和 reference 都无法定位低频能力时，才用 `dws shortcut list --service <service> --format json` 做最后回退；不要为已知意图加载完整产品 Catalog 或 root/parent Help。
-
-| 服务 | shortcut 数 | multi skill |
-|---|---:|---|
-{body}
-{MONO_END}"""
 
 
 def product_section(service: str, rows: list[dict[str, Any]]) -> str:
@@ -233,18 +201,10 @@ def apply_update(path: Path, text: str, updated: str, check: bool) -> bool:
     return True
 
 
-def update_mono(items: list[dict[str, Any]], check: bool) -> list[Path]:
-    text = MONO_SKILL.read_text(encoding="utf-8")
-    block = mono_overview(items)
-    updated = replace_block(text, MONO_START, MONO_END, block, "## 产品总览")
-    return [MONO_SKILL] if apply_update(MONO_SKILL, text, updated, check) else []
-
-
 def update_runtime_contract(check: bool) -> list[Path]:
     block = runtime_contract_block()
     changed = []
     targets = [
-        ROOT / "skills" / "mono" / "references" / "products" / "sheet.md",
         ROOT / "skills" / "multi" / "dingtalk-chat" / "SKILL.md",
         ROOT / "skills" / "multi" / "dingtalk-doc" / "SKILL.md",
         ROOT / "skills" / "multi" / "dingtalk-drive" / "SKILL.md",
@@ -272,19 +232,17 @@ def update_product_skills(items: list[dict[str, Any]], check: bool) -> list[Path
     for item in items:
         by_service[item["service"]].append(item)
     changed = []
-    for service, primary_path in SERVICE_TO_SKILL.items():
+    for service, path in SERVICE_TO_SKILL.items():
         if service not in by_service:
             continue
-        paths = [primary_path, *SERVICE_TO_SKILL_MIRRORS.get(service, [])]
-        for path in paths:
-            if not path.exists():
-                raise RuntimeError(f"skill file not found for {service}: {path}")
-            text = path.read_text(encoding="utf-8")
-            block = product_section(service, by_service[service])
-            anchor = "## 概念地图" if service == "devapp" else "## 意图表"
-            updated = replace_block(text, PRODUCT_START, PRODUCT_END, block, anchor)
-            if apply_update(path, text, updated, check):
-                changed.append(path)
+        if not path.exists():
+            raise RuntimeError(f"skill file not found for {service}: {path}")
+        text = path.read_text(encoding="utf-8")
+        block = product_section(service, by_service[service])
+        anchor = "## 概念地图" if service == "devapp" else "## 意图表"
+        updated = replace_block(text, PRODUCT_START, PRODUCT_END, block, anchor)
+        if apply_update(path, text, updated, check):
+            changed.append(path)
     return changed
 
 
@@ -299,7 +257,6 @@ def main() -> int:
 
     items = collect_visible()
     changed = update_runtime_contract(args.check)
-    changed.extend(update_mono(items, args.check))
     changed.extend(update_product_skills(items, args.check))
     if args.check and changed:
         print("run: python3 scripts/gen_skill_shortcut_sections.py", file=sys.stderr)
