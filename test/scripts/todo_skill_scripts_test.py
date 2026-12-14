@@ -19,7 +19,6 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[2]
 TODO_ROOT = ROOT / "skills" / "multi" / "dingtalk-todo"
-MONO_SCRIPTS = ROOT / "skills" / "mono" / "scripts"
 TODO_SCRIPT_NAMES = (
     "todo_batch_create.py",
     "todo_daily_summary.py",
@@ -43,12 +42,10 @@ BATCH = load_script("todo_batch_create.py")
 
 
 class TodoSkillAlignmentTest(unittest.TestCase):
-    def test_mono_and_multi_todo_scripts_stay_identical_and_stdlib_only(self):
+    def test_todo_skill_scripts_use_only_stdlib(self):
         for filename in TODO_SCRIPT_NAMES:
             with self.subTest(filename=filename):
                 multi = (TODO_ROOT / "scripts" / filename).read_text(encoding="utf-8")
-                mono = (MONO_SCRIPTS / filename).read_text(encoding="utf-8")
-                self.assertEqual(multi, mono)
                 self.assertNotIn("zoneinfo", multi)
                 self.assertNotIn("ZoneInfo", multi)
 

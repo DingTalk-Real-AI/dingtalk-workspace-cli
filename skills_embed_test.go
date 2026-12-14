@@ -20,13 +20,12 @@ import (
 )
 
 func TestEmbeddedSkillsContainsOnlyInstallableTrees(t *testing.T) {
-	for _, path := range []string{
-		"skills/mono/SKILL.md",
-		"skills/multi/dingtalk-shared/SKILL.md",
-	} {
-		if _, err := fs.Stat(EmbeddedSkills, path); err != nil {
-			t.Fatalf("expected installable skill path %q in embedded FS: %v", path, err)
-		}
+	entries, err := fs.ReadDir(EmbeddedSkills, "skills")
+	if err != nil || len(entries) != 1 || entries[0].Name() != "multi" {
+		t.Fatalf("expected only the multi Skill tree in the embed: %v, %v", entries, err)
+	}
+	if _, err := fs.Stat(EmbeddedSkills, "skills/multi/dingtalk-shared/SKILL.md"); err != nil {
+		t.Fatalf("expected embedded dingtalk-shared Skill: %v", err)
 	}
 
 	if _, err := fs.Stat(EmbeddedSkills, "internal/cli/schema_hints"); !errors.Is(err, fs.ErrNotExist) {

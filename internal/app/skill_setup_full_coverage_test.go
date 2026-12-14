@@ -42,7 +42,6 @@ func skillSetupCoverageCommand(t *testing.T, mode string, yes bool) *cobra.Comma
 }
 
 func TestCrossPlatformCoverageSkillSetupHighLevelRemainingCoverage(t *testing.T) {
-	oldMode := skillSetupResolveMode
 	oldSource := skillSetupResolveSource
 	oldTargets := skillSetupResolveTargets
 	oldList := skillSetupListMulti
@@ -50,7 +49,6 @@ func TestCrossPlatformCoverageSkillSetupHighLevelRemainingCoverage(t *testing.T)
 	oldConfirm := skillSetupConfirmPlan
 	oldExecute := skillSetupExecutePlan
 	t.Cleanup(func() {
-		skillSetupResolveMode = oldMode
 		skillSetupResolveSource = oldSource
 		skillSetupResolveTargets = oldTargets
 		skillSetupListMulti = oldList
@@ -59,9 +57,9 @@ func TestCrossPlatformCoverageSkillSetupHighLevelRemainingCoverage(t *testing.T)
 		skillSetupExecutePlan = oldExecute
 	})
 	fail := errors.New("failure")
-	skillSetupResolveMode = func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil }
-	skillSetupResolveSource = func(string, string) (string, func(), error) { return "source", func() {}, nil }
-	skillSetupResolveTargets = func(string, string) ([]string, error) { return []string{filepath.Join(t.TempDir(), "dest")}, nil }
+	source := writeMultiSkillSource(t, []string{"dingtalk-shared", "dingtalk-doc"})
+	skillSetupResolveSource = func(string) (string, func(), error) { return source, func() {}, nil }
+	skillSetupResolveTargets = func(string) ([]string, error) { return []string{filepath.Join(t.TempDir(), "dest")}, nil }
 	skillSetupFilterMulti = func(all, _, _ []string) ([]string, error) { return all, nil }
 
 	skillSetupListMulti = func(string) ([]string, error) { return nil, fail }
@@ -87,29 +85,23 @@ func TestCrossPlatformCoverageSkillSetupHighLevelRemainingCoverage(t *testing.T)
 	}
 
 	skillSetupConfirmPlan = func(io.Writer, *skillSetupPlan) (bool, error) { return false, fail }
-	cmd = skillSetupCoverageCommand(t, skillSetupModeMono, false)
+	cmd = skillSetupCoverageCommand(t, skillSetupModeMulti, false)
 	if err := cmd.RunE(cmd, nil); err == nil {
 		t.Fatal("confirmation failure should propagate")
 	}
 	skillSetupConfirmPlan = func(io.Writer, *skillSetupPlan) (bool, error) { return false, nil }
-	cmd = skillSetupCoverageCommand(t, skillSetupModeMono, false)
+	cmd = skillSetupCoverageCommand(t, skillSetupModeMulti, false)
 	if err := cmd.RunE(cmd, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	skillSetupResolveMode = func(string, bool, io.Writer) (string, error) { return "unknown", nil }
-	cmd = skillSetupCoverageCommand(t, skillSetupModeMono, true)
-	if err := cmd.RunE(cmd, nil); err == nil {
-		t.Fatal("unknown resolved mode should fail")
-	}
-	skillSetupResolveMode = func(mode string, _ bool, _ io.Writer) (string, error) { return mode, nil }
 	skillSetupExecutePlan = func(*skillSetupPlan, io.Writer, io.Writer) (int, int, error) { return 0, 0, fail }
-	cmd = skillSetupCoverageCommand(t, skillSetupModeMono, true)
+	cmd = skillSetupCoverageCommand(t, skillSetupModeMulti, true)
 	if err := cmd.RunE(cmd, nil); err == nil {
-		t.Fatal("mono install failure should propagate")
+		t.Fatal("install failure should propagate")
 	}
-	skillSetupExecutePlan = func(*skillSetupPlan, io.Writer, io.Writer) (int, int, error) { return 1, 0, nil }
-	cmd = skillSetupCoverageCommand(t, skillSetupModeMono, true)
+	skillSetupExecutePlan = func(*skillSetupPlan, io.Writer, io.Writer) (int, int, error) { return 0, 0, nil }
+	cmd = skillSetupCoverageCommand(t, skillSetupModeMulti, true)
 	if err := cmd.RunE(cmd, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +221,6 @@ func TestCrossPlatformCoverageSkillSetupLegacySharedCleanupFailures(t *testing.T
 func TestCrossPlatformCoverageSkillSetupLowLevelRemainingCoverage(t *testing.T) {
 	oldRunForm, oldInteractive := skillSetupRunForm, skillSetupInteractive
 	oldReadDir, oldStat := skillSetupReadDir, skillSetupStat
-	oldExecutable, oldGetwd, oldHome := skillSetupExecutable, skillSetupGetwd, skillSetupUserHomeDir
 	oldRemove, oldMkdir := skillSetupRemoveAll, skillSetupMkdirAll
 	oldBackup := skillSetupBackupAndRemove
 	oldCopyDir, oldWalk, oldRel := skillSetupCopyDir, skillSetupWalk, skillSetupRel
@@ -238,7 +229,6 @@ func TestCrossPlatformCoverageSkillSetupLowLevelRemainingCoverage(t *testing.T) 
 	t.Cleanup(func() {
 		skillSetupRunForm, skillSetupInteractive = oldRunForm, oldInteractive
 		skillSetupReadDir, skillSetupStat = oldReadDir, oldStat
-		skillSetupExecutable, skillSetupGetwd, skillSetupUserHomeDir = oldExecutable, oldGetwd, oldHome
 		skillSetupRemoveAll, skillSetupMkdirAll = oldRemove, oldMkdir
 		skillSetupBackupAndRemove = oldBackup
 		skillSetupCopyDir, skillSetupWalk, skillSetupRel = oldCopyDir, oldWalk, oldRel
@@ -247,16 +237,9 @@ func TestCrossPlatformCoverageSkillSetupLowLevelRemainingCoverage(t *testing.T) 
 	})
 	fail := errors.New("failure")
 
+	oldHome := skillSetupUserHomeDir
+	t.Cleanup(func() { skillSetupUserHomeDir = oldHome })
 	skillSetupInteractive = func() bool { return true }
-	skillSetupRunForm = func(*huh.Form) error { return fail }
-	if _, err := resolveSkillSetupMode("", false, io.Discard); err == nil {
-		t.Fatal("interactive mode failure should propagate")
-	}
-	skillSetupRunForm = func(*huh.Form) error { return nil }
-	if got, err := resolveSkillSetupMode("", false, io.Discard); err != nil || got != skillSetupModeMulti {
-		t.Fatalf("interactive default choice = %q, %v", got, err)
-	}
-
 	source := writeMultiSkillSource(t, []string{"dingtalk-doc"})
 	if err := os.WriteFile(filepath.Join(source, "README"), []byte("file"), 0o600); err != nil {
 		t.Fatal(err)
@@ -265,84 +248,42 @@ func TestCrossPlatformCoverageSkillSetupLowLevelRemainingCoverage(t *testing.T) 
 		t.Fatalf("listed multi skills = %#v, %v", got, err)
 	}
 	t.Setenv("DWS_SKILL_SOURCE", source)
-	if got, err := resolveSkillSetupSource("", skillSetupModeMulti); err != nil || got != source {
+	if got, _, err := resolveSkillSetupSourceOrEmbedded(""); err != nil || got != source {
 		t.Fatalf("environment skill source = %q, %v", got, err)
 	}
 	t.Setenv("DWS_SKILL_SOURCE", "")
-	legacyRoot := t.TempDir()
-	legacyMono := filepath.Join(legacyRoot, "skills", skillSetupModeMono)
-	if err := os.MkdirAll(legacyMono, 0o755); err != nil {
-		t.Fatal(err)
+	if _, err := resolveSkillSetupSource(filepath.Join(source, "missing")); err == nil {
+		t.Fatal("missing source should fail")
 	}
-	if err := os.WriteFile(filepath.Join(legacyMono, "SKILL.md"), []byte("skill"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	skillSetupExecutable = func() (string, error) { return filepath.Join(legacyRoot, "dws"), nil }
-	skillSetupStat = oldStat
-	if got, err := resolveSkillSetupSource("", skillSetupModeMono); err != nil || got != legacyMono {
-		t.Fatalf("legacy executable source = %q, %v", got, err)
-	}
-	t.Setenv("DWS_SKILL_SOURCE", "env-source")
-	if got := skillSourceCandidates("", skillSetupModeMono); len(got) < 2 {
-		t.Fatalf("environment source candidates = %#v", got)
-	}
-	t.Setenv("DWS_SKILL_SOURCE", "")
-	skillSetupExecutable = func() (string, error) { return "", fail }
-	skillSetupGetwd = func() (string, error) { return "", fail }
-	skillSetupUserHomeDir = func() (string, error) { return "", fail }
-	if _, err := resolveSkillSetupSource("", skillSetupModeMono); err == nil {
-		t.Fatal("missing fallback source should fail")
-	}
-	_ = skillSourceCandidates("explicit", skillSetupModeMono)
 
 	skillSetupReadDir = func(string) ([]os.DirEntry, error) { return nil, fail }
-	if isSkillSourceRoot("missing", skillSetupModeMulti) {
+	if isSkillSourceRoot("missing") {
 		t.Fatal("unreadable multi source accepted")
 	}
 	skillSetupUserHomeDir = func() (string, error) { return "", fail }
-	if _, err := resolveSkillSetupTargets("all", skillSetupModeMono); err == nil {
+	if _, err := resolveSkillSetupTargets("all"); err == nil {
 		t.Fatal("HOME failure should propagate")
 	}
 
-	monoDest := filepath.Join(t.TempDir(), "skills", "dws")
-	multiRoot := filepath.Dir(monoDest)
-	if err := os.MkdirAll(filepath.Join(multiRoot, "dingtalk-doc"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	dest := filepath.Join(t.TempDir(), "skills")
 	skillSetupReadDir, skillSetupStat = oldReadDir, oldStat
 	var out, errOut bytes.Buffer
+	plan, err := buildSkillSetupPlan("src", []string{dest}, []string{"dingtalk-doc"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	skillSetupRunForm = func(*huh.Form) error { return fail }
-	if _, err := confirmSkillSetup(&out, skillSetupModeMulti, "src", []string{monoDest}, []string{"dingtalk-doc"}, false); err == nil {
-		t.Fatal("confirmation form failure should propagate")
+	if _, err := confirmSkillSetupPlan(&out, plan); !errors.Is(err, fail) {
+		t.Fatalf("confirmation form error = %v", err)
 	}
 	skillSetupRunForm = func(*huh.Form) error { return nil }
-	if ok, err := confirmSkillSetup(&out, skillSetupModeMono, "src", []string{monoDest}, nil, false); err != nil || ok {
-		t.Fatalf("EOF confirmation = %v, %v", ok, err)
+	if ok, err := confirmSkillSetupPlan(&out, plan); err != nil || ok {
+		t.Fatalf("declined confirmation = %v, %v", ok, err)
 	}
 	skillSetupUserHomeDir = func() (string, error) { return t.TempDir(), nil }
-	skillSetupBackupAndRemove = func(string, string) (string, error) { return "", fail }
-	cleanupMutualExclusion(monoDest, skillSetupModeMono, &out, &errOut)
-
 	skillSetupCopyDir = func(string, string) error { return fail }
-	skillSetupBackupAndRemove = func(string, string) (string, error) { return "", fail }
-	_, skipped, _ := installSkillToHomes("src", []string{"a"}, &out, &errOut)
-	if skipped != 1 {
-		t.Fatal("mono backup failure not skipped")
-	}
-	skillSetupBackupAndRemove = func(string, string) (string, error) { return "", nil }
 	skillSetupMkdirAll = func(string, os.FileMode) error { return fail }
-	_, skipped, _ = installSkillToHomes("src", []string{"b"}, &out, &errOut)
-	if skipped != 1 {
-		t.Fatal("mono mkdir failure not skipped")
-	}
-	skillSetupMkdirAll = func(string, os.FileMode) error { return nil }
-	_, skipped, _ = installSkillToHomes("src", []string{"c"}, &out, &errOut)
-	if skipped != 1 {
-		t.Fatal("mono copy failure not skipped")
-	}
-
-	skillSetupMkdirAll = func(string, os.FileMode) error { return fail }
-	_, skipped, _ = installMultiSkillToHomes("src", []string{"one", "two"}, []string{filepath.Join(t.TempDir(), "dest")}, &out, &errOut, true)
+	_, skipped, _ := installMultiSkillToHomes("src", []string{"one", "two"}, []string{filepath.Join(t.TempDir(), "dest")}, &out, &errOut, true)
 	if skipped != 2 {
 		t.Fatal("multi mkdir failure count mismatch")
 	}

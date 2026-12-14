@@ -258,8 +258,8 @@ func TestValidateDeprecatedSurfaceAllowsOmittedCompatibilityFlag(t *testing.T) {
 func TestCrossPlatformCoverageValidateCatalogOutputIsolationProtectsEveryInputLayer(t *testing.T) {
 	root := t.TempDir()
 	files := []string{
-		"skills/mono/SKILL.md",
-		"skills/mono/references/intent-guide.md",
+		"skills/multi/dingtalk-shared/SKILL.md",
+		"skills/multi/dingtalk-shared/references/intent-guide.md",
 		"internal/cli/param_concepts.json",
 		"internal/cli/schema_parameter_mapping_ledger.go",
 		"internal/cli/schema_command_exclusions.go",
@@ -274,7 +274,7 @@ func TestCrossPlatformCoverageValidateCatalogOutputIsolationProtectsEveryInputLa
 		}
 	}
 	conceptsPath := filepath.Join(root, "internal/cli/param_concepts.json")
-	for _, relative := range []string{"skills/mono/references/products"} {
+	for _, relative := range []string{"skills/multi"} {
 		if err := os.MkdirAll(filepath.Join(root, relative), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +300,7 @@ func TestCrossPlatformCoverageValidateCatalogOutputIsolationProtectsEveryInputLa
 	if err := validateCatalogOutputIsolation(root, filepath.Join(t.TempDir(), "schema_catalog"), filepath.Join(t.TempDir(), "schema_meta_index.gob")); err != nil {
 		t.Fatalf("external temporary output rejected: %v", err)
 	}
-	if err := validateCatalogOutputIsolation(root, filepath.Join(root, "skills/mono/overwrite.json"), filepath.Join(t.TempDir(), "schema_meta_index.gob")); err == nil || !strings.Contains(err.Error(), "not a canonical generated delivery target") {
+	if err := validateCatalogOutputIsolation(root, filepath.Join(root, "skills/multi/overwrite.json"), filepath.Join(t.TempDir(), "schema_meta_index.gob")); err == nil || !strings.Contains(err.Error(), "bundled Skill source directory") {
 		t.Fatalf("non-canonical repository output error = %v", err)
 	}
 }

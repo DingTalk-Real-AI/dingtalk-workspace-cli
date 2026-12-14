@@ -146,7 +146,7 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 		return brandReply(f.name, reply), nil
 	}
 	if reply != "" {
-		return agentBackendErrorReply(reply), nil
+		return backendReply(ctx, reply)
 	}
 	if err != nil {
 		if f.sessions != nil {
@@ -222,7 +222,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 			if f.sessions != nil {
 				f.sessions.reset(convID)
 			}
-			return agentBackendErrorReply(final), nil
+			return backendReply(ctx, final)
 		}
 		if final == "" {
 			return "（本地 agent 无文本输出）", nil

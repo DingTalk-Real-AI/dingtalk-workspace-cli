@@ -180,7 +180,7 @@ func TestCrossPlatformCoverageValidateRepoTargetAllowlist(t *testing.T) {
 	if err := ValidateRepoTargetAllowlist(root, Target{Name: "--output", Path: allowed}, "internal/cli/schema_catalog"); err != nil {
 		t.Fatalf("canonical output rejected: %v", err)
 	}
-	err := ValidateRepoTargetAllowlist(root, Target{Name: "--output", Path: filepath.Join(root, "skills/mono/SKILL.md")}, "internal/cli/schema_catalog")
+	err := ValidateRepoTargetAllowlist(root, Target{Name: "--output", Path: filepath.Join(root, "skills/multi/dingtalk-shared/SKILL.md")}, "internal/cli/schema_catalog")
 	if err == nil || !strings.Contains(err.Error(), "not a canonical generated delivery target") {
 		t.Fatalf("repository source output error = %v", err)
 	}
