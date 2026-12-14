@@ -17,10 +17,13 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 const fakeOrcaBotScript = `#!/bin/sh
@@ -32,11 +35,16 @@ if [ -n "$DWS_CLIENT_SECRET$DWS_ACCESS_TOKEN" ]; then
 fi
 case "$1 $2" in
 "worktree ps")
-  echo '{"ok":true,"result":{"worktrees":[
-    {"hostId":"ssh:remote","address":{"environment":"local","worktree":"id:remote"}},
-    {"hostId":"local","isArchived":true,"address":{"environment":"local","worktree":"id:archived"}},
-    {"hostId":"local","address":{"environment":"local","worktree":"folder:workspace"}}
-  ]}}';;
+  if [ -f "$d/worktree_ps.json" ]; then
+    cat "$d/worktree_ps.json"
+    if [ -f "$d/worktree_ps_fail" ]; then exit 1; fi
+  else
+    echo '{"ok":true,"result":{"worktrees":[
+      {"hostId":"ssh:remote","address":{"environment":"local","worktree":"id:remote"}},
+      {"hostId":"local","isArchived":true,"address":{"environment":"local","worktree":"id:archived"}},
+      {"hostId":"local","address":{"environment":"local","worktree":"folder:workspace"}}
+    ]}}'
+  fi;;
 "terminal list")
   if [ -f "$d/handle" ]; then
     printf '{"ok":true,"result":{"terminals":[{"handle":"%s","title":"%s","connected":true}]}}\n' "$(cat "$d/handle")" "$(cat "$d/title")"
@@ -45,6 +53,22 @@ case "$1 $2" in
   fi;;
 "terminal create")
   test "$3" = --worktree && test "$5" = --title && test "$7" = --environment || exit 1
+  if [ -f "$d/create_error.json" ]; then
+    cat "$d/create_error.json"
+    exit 1
+  fi
+  if [ -f "$d/reject_selectors" ]; then
+    while IFS='|' read -r sel errjson; do
+      if [ "$4" = "$sel" ]; then
+        if [ -n "$errjson" ]; then
+          printf '%s\n' "$errjson"
+        else
+          echo '{"ok":false,"error":{"code":"selector_not_found","message":"selector_not_found"}}'
+        fi
+        exit 1
+      fi
+    done < "$d/reject_selectors"
+  fi
   printf '%s' "$6" > "$d/title"
   printf '%s' term_created > "$d/handle"
   echo '{"ok":true,"result":{"terminal":{"handle":"term_created"}}}';;
@@ -329,4 +353,205 @@ func TestCrossPlatformCoverageOrcaBotUnknownTurn(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCrossPlatformCoverageOrcaBotMailboxWorktreeFallback(t *testing.T) {
+	t.Run("unopened workdir falls back to existing regular local worktree before botHome and deleted worktree", func(t *testing.T) {
+		o := fakeOrcaBot(t, "")
+		unopenedDir := filepath.Clean(t.TempDir())
+		openRepoDir := filepath.Clean(t.TempDir())
+		openBotDir := filepath.Clean(t.TempDir())
+		deletedDir := filepath.Join(filepath.Clean(t.TempDir()), "deleted-worktree")
+
+		if err := os.WriteFile(filepath.Join(o.dir, "reject_selectors"), []byte("path:"+unopenedDir+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		worktreePS, err := json.Marshal(map[string]any{
+			"ok": true,
+			"result": map[string]any{
+				"worktrees": []map[string]any{
+					{"hostId": "ssh:remote", "isArchived": false, "path": openRepoDir, "address": map[string]any{"environment": "local", "worktree": "id:remote"}},
+					{"hostId": "local", "isArchived": true, "path": openRepoDir, "address": map[string]any{"environment": "local", "worktree": "id:archived"}},
+					{"hostId": "local", "isArchived": false, "path": deletedDir, "botHome": false, "address": map[string]any{"environment": "local", "worktree": "id:stale-deleted"}},
+					{"hostId": "local", "isArchived": false, "path": openBotDir, "botHome": true, "address": map[string]any{"environment": "local", "worktree": "folder:bot-home"}},
+					{"hostId": "local", "isArchived": false, "path": openRepoDir, "botHome": false, "address": map[string]any{"environment": "local", "worktree": "id:repo-open"}},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(o.dir, "worktree_ps.json"), worktreePS, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		f := o.forwarder(connectAgentOptions{OrcaBot: "Example Bot", WorkDir: unopenedDir, Memory: false}, 5*time.Second)
+		got, err := f.forward(context.Background(), "conv", "hello")
+		if err != nil || got != "bot reply" {
+			t.Fatalf("reply=%q err=%v\n%s", got, err, o.log())
+		}
+		log := o.log()
+		if o.count("worktree ps ") != 1 || o.count("terminal create ") != 2 ||
+			!strings.Contains(log, "terminal create --worktree path:"+unopenedDir+" ") ||
+			!strings.Contains(log, "terminal create --worktree id:repo-open ") ||
+			strings.Contains(log, "id:stale-deleted") || strings.Contains(log, "folder:bot-home") {
+			t.Fatalf("unexpected fallback sequence:\n%s", log)
+		}
+
+		// Subsequent turn reuses cached mailbox without calling worktree ps or terminal create again.
+		got, err = f.forward(context.Background(), "conv", "second")
+		if err != nil || got != "bot reply" || o.count("worktree ps ") != 1 || o.count("terminal create ") != 2 {
+			t.Fatalf("second turn reply=%q err=%v\n%s", got, err, o.log())
+		}
+	})
+
+	t.Run("prefers existing botHome over deleted regular worktree and skips rejected candidate with effectsApplied=false", func(t *testing.T) {
+		o := fakeOrcaBot(t, "")
+		unopenedDir := filepath.Clean(t.TempDir())
+		openBotDir := filepath.Clean(t.TempDir())
+		secondBotDir := filepath.Clean(t.TempDir())
+		deletedDir := filepath.Join(filepath.Clean(t.TempDir()), "deleted-worktree")
+
+		reject := strings.Join([]string{
+			"path:" + unopenedDir,
+			`folder:bot-1|{"ok":false,"error":{"code":"worktree_unavailable","message":"busy","data":{"effectsApplied":false}}}`,
+		}, "\n") + "\n"
+		if err := os.WriteFile(filepath.Join(o.dir, "reject_selectors"), []byte(reject), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		worktreePS, err := json.Marshal(map[string]any{
+			"ok": true,
+			"result": map[string]any{
+				"worktrees": []map[string]any{
+					{"hostId": "local", "isArchived": false, "path": deletedDir, "botHome": false, "address": map[string]any{"environment": "local", "worktree": "id:stale-deleted"}},
+					{"hostId": "local", "isArchived": false, "path": openBotDir, "botHome": true, "address": map[string]any{"environment": "local", "worktree": "folder:bot-1"}},
+					{"hostId": "local", "isArchived": false, "path": secondBotDir, "botHome": true, "address": map[string]any{"environment": "local", "worktree": "folder:bot-2"}},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(o.dir, "worktree_ps.json"), worktreePS, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		f := o.forwarder(connectAgentOptions{OrcaBot: "Example Bot", WorkDir: unopenedDir, Memory: false}, 5*time.Second)
+		got, err := f.forward(context.Background(), "conv", "hello")
+		if err != nil || got != "bot reply" {
+			t.Fatalf("reply=%q err=%v\n%s", got, err, o.log())
+		}
+		log := o.log()
+		if o.count("terminal create ") != 3 || !strings.Contains(log, "folder:bot-1") || !strings.Contains(log, "folder:bot-2") ||
+			strings.Contains(log, "id:stale-deleted") {
+			t.Fatalf("unexpected fallback attempts:\n%s", log)
+		}
+	})
+
+	t.Run("fails closed without second terminal create on uncertain error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{name: "runtime_timeout", body: `{"ok":false,"error":{"code":"runtime_timeout","message":"timed out"}}`},
+			{name: "runtime_unavailable", body: `{"ok":false,"error":{"code":"runtime_unavailable","message":"offline","data":{"effectsApplied":false}}}`},
+			{name: "unparsed_output", body: `not-json`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				o := fakeOrcaBot(t, "")
+				if err := os.WriteFile(filepath.Join(o.dir, "create_error.json"), []byte(tc.body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				f := o.forwarder(connectAgentOptions{OrcaBot: "Example Bot", WorkDir: o.dir, Memory: false}, 5*time.Second)
+				_, err := f.forward(context.Background(), "conv", "hello")
+				requireOrcaError(t, err, orcaCodeBotRefused, false)
+				if o.count("terminal create ") != 1 || o.count("worktree ps ") != 0 || o.count("orchestration send ") != 0 {
+					t.Fatalf("must fail closed with 1 create and 0 fallback:\n%s", o.log())
+				}
+			})
+		}
+	})
+
+	t.Run("reports missing workspace when unopened workdir has no local worktree fallback", func(t *testing.T) {
+		o := fakeOrcaBot(t, "")
+		unopenedDir := filepath.Clean(t.TempDir())
+		if err := os.WriteFile(filepath.Join(o.dir, "reject_selectors"), []byte("path:"+unopenedDir+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(o.dir, "worktree_ps.json"), []byte(`{"ok":true,"result":{"worktrees":[]}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f := o.forwarder(connectAgentOptions{OrcaBot: "Example Bot", WorkDir: unopenedDir, Memory: false}, 5*time.Second)
+		_, err := f.forward(context.Background(), "conv", "hello")
+		oe := requireOrcaError(t, err, orcaCodeBotRefused, false)
+		if !strings.Contains(oe.Detail, "没有可用的本机工作区") || o.count("worktree ps ") != 1 || o.count("terminal create ") != 1 {
+			t.Fatalf("err=%+v\n%s", oe, o.log())
+		}
+	})
+
+	t.Run("caps fallback candidates, orders missing botHome last, fails closed on unknown code, and stops on canceled ctx", func(t *testing.T) {
+		if orcaTerminalCreateSelectorRejected(orcaCallResult{
+			parsed: true,
+			env:    orcaEnvelope{OK: false, Error: &orcaCLIError{Code: "custom_error"}},
+		}) {
+			t.Fatal("unknown error without effectsApplied=false must not retry")
+		}
+
+		o := fakeOrcaBot(t, "")
+		unopenedDir := filepath.Clean(t.TempDir())
+		missingBotDir := filepath.Join(filepath.Clean(t.TempDir()), "missing-bot-home")
+		worktreePS, err := json.Marshal(map[string]any{
+			"ok": true,
+			"result": map[string]any{
+				"worktrees": []map[string]any{
+					{"hostId": "local", "isArchived": false, "path": missingBotDir, "botHome": true, "address": map[string]any{"environment": "local", "worktree": "folder:missing-bot"}},
+					{"hostId": "local", "isArchived": false, "address": map[string]any{"environment": "local", "worktree": "id:w1"}},
+					{"hostId": "local", "isArchived": false, "address": map[string]any{"environment": "local", "worktree": "id:w2"}},
+					{"hostId": "local", "isArchived": false, "address": map[string]any{"environment": "local", "worktree": "id:w3"}},
+					{"hostId": "local", "isArchived": false, "address": map[string]any{"environment": "local", "worktree": "id:w4"}},
+					{"hostId": "local", "isArchived": false, "address": map[string]any{"environment": "local", "worktree": "id:w5"}},
+					{"hostId": "local", "isArchived": false, "address": map[string]any{"environment": "local", "worktree": "id:w6"}},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(o.dir, "worktree_ps.json"), worktreePS, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f := o.forwarder(connectAgentOptions{OrcaBot: "Example Bot", WorkDir: unopenedDir, Memory: false}, 5*time.Second)
+		candidates, ok := f.botMailboxFallbackWorktrees(context.Background(), "path:"+unopenedDir)
+		if !ok || len(candidates) != maxBotMailboxFallbackWorktrees || candidates[0] != "id:w1" {
+			t.Fatalf("candidates=%v ok=%v", candidates, ok)
+		}
+
+		// Canceled right after preferred path rejection skips worktree ps.
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		baseExec := orcaExecCommand
+		testseam.Swap(t, &orcaExecCommand, func(c context.Context, name string, args ...string) *exec.Cmd {
+			if len(args) >= 2 && args[0] == "terminal" && args[1] == "create" {
+				cancel1()
+			}
+			return baseExec(context.Background(), name, args...)
+		})
+		if err := os.WriteFile(filepath.Join(o.dir, "reject_selectors"), []byte("path:"+unopenedDir+"\nid:w1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.botMailbox(ctx1); err == nil {
+			t.Fatal("expected error when canceled after preferred worktree rejection")
+		}
+
+		// Canceled right before trying fallback candidate stops loop immediately.
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		testseam.Swap(t, &orcaExecCommand, func(c context.Context, name string, args ...string) *exec.Cmd {
+			if len(args) >= 2 && args[0] == "worktree" && args[1] == "ps" {
+				cancel2()
+			}
+			return baseExec(context.Background(), name, args...)
+		})
+		if _, err := f.botMailbox(ctx2); err == nil {
+			t.Fatal("expected error when canceled before fallback create loop")
+		}
+	})
 }

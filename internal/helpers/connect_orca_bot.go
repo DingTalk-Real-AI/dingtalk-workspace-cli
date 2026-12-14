@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,10 +25,11 @@ import (
 )
 
 const (
-	orcaBotEnv         = "DWS_ORCA_BOT"
-	orcaTerminalEnv    = "DWS_ORCA_TERMINAL"
-	orcaBotInboxLimit  = 100
-	orcaCodeBotRefused = "orca_bot_refused"
+	orcaBotEnv                     = "DWS_ORCA_BOT"
+	orcaTerminalEnv                = "DWS_ORCA_TERMINAL"
+	orcaBotInboxLimit              = 100
+	orcaCodeBotRefused             = "orca_bot_refused"
+	maxBotMailboxFallbackWorktrees = 5
 )
 
 var (
@@ -107,37 +109,89 @@ func (f *orcaForwarder) botMailbox(ctx context.Context) (string, error) {
 		return "", unavailable
 	}
 
-	worktree := f.botMailboxWorktree(ctx)
-	if worktree == "" {
-		return "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "Orca 中没有可用的本机工作区，请打开工作区或设置 --agent-workdir"}
+	var handle string
+	var triedPreferred string
+	if f.workDir != "" {
+		triedPreferred = "path:" + f.workDir
+		var retryable bool
+		handle, retryable = f.createBotMailboxOnWorktree(ctx, triedPreferred)
+		if handle == "" && !retryable {
+			return "", unavailable
+		}
 	}
+	if handle == "" {
+		candidates, ok := f.botMailboxFallbackWorktrees(ctx, triedPreferred)
+		if !ok {
+			return "", unavailable
+		}
+		if len(candidates) == 0 {
+			return "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "Orca 中没有可用的本机工作区，请打开工作区或设置 --agent-workdir"}
+		}
+		for _, worktree := range candidates {
+			var retryable bool
+			handle, retryable = f.createBotMailboxOnWorktree(ctx, worktree)
+			if handle != "" || !retryable {
+				break
+			}
+		}
+		if handle == "" {
+			return "", unavailable
+		}
+	}
+	// Persist the receipt even if the shell is still starting. The next turn
+	// can verify it without creating a second mailbox.
+	f.mailboxHandles.set(f.mailboxTitle, handle)
+	if !f.showBotTerminal(ctx, handle, true) {
+		return "", unavailable
+	}
+	return handle, nil
+}
+
+func (f *orcaForwarder) createBotMailboxOnWorktree(ctx context.Context, worktree string) (string, bool) {
 	// Omitting --command starts Orca's default shell without an agent.
 	created := f.botTerminalCall(ctx, "terminal", "create", "--worktree", worktree, "--title", f.mailboxTitle)
 	var out struct {
 		Terminal orcaBotTerminal `json:"terminal"`
 	}
-	if created.runErr != nil || !created.env.OK || json.Unmarshal(created.env.Result, &out) != nil ||
-		!orcaTerminalPattern.MatchString(out.Terminal.Handle) {
-		return "", unavailable
+	if created.runErr == nil && created.env.OK && json.Unmarshal(created.env.Result, &out) == nil &&
+		orcaTerminalPattern.MatchString(out.Terminal.Handle) {
+		return out.Terminal.Handle, false
 	}
-	// Persist the receipt even if the shell is still starting. The next turn
-	// can verify it without creating a second mailbox.
-	f.mailboxHandles.set(f.mailboxTitle, out.Terminal.Handle)
-	if !f.showBotTerminal(ctx, out.Terminal.Handle, true) {
-		return "", unavailable
-	}
-	return out.Terminal.Handle, nil
+	return "", orcaTerminalCreateSelectorRejected(created)
 }
 
-func (f *orcaForwarder) botMailboxWorktree(ctx context.Context) string {
-	if f.workDir != "" {
-		return "path:" + f.workDir
+// orcaTerminalCreateSelectorRejected reports whether `orca terminal create`
+// rejected the requested --worktree selector before creating a terminal, so
+// trying another open local worktree cannot leak a duplicate mailbox terminal.
+func orcaTerminalCreateSelectorRejected(res orcaCallResult) bool {
+	if !res.parsed || res.env.OK {
+		return false
 	}
+	switch res.errorCode() {
+	case "selector_not_found", "worktree_not_found", "ambiguous_selector", "invalid_selector", "worktree_archived":
+		return true
+	case "runtime_unavailable", "runtime_timeout", "runtime_access_denied", "incompatible_runtime", "operation_unknown":
+		return false
+	}
+	if res.env.Error != nil && len(res.env.Error.Data) > 0 {
+		var data struct {
+			EffectsApplied *bool `json:"effectsApplied"`
+		}
+		if json.Unmarshal(res.env.Error.Data, &data) == nil && data.EffectsApplied != nil && !*data.EffectsApplied {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *orcaForwarder) botMailboxFallbackWorktrees(ctx context.Context, skipSelector string) ([]string, bool) {
 	res := f.botTerminalCall(ctx, "worktree", "ps")
 	var out struct {
 		Worktrees []struct {
 			HostID     string `json:"hostId"`
 			IsArchived bool   `json:"isArchived"`
+			Path       string `json:"path"`
+			BotHome    bool   `json:"botHome"`
 			Address    struct {
 				Environment string `json:"environment"`
 				Worktree    string `json:"worktree"`
@@ -145,15 +199,47 @@ func (f *orcaForwarder) botMailboxWorktree(ctx context.Context) string {
 		} `json:"worktrees"`
 	}
 	if res.runErr != nil || !res.env.OK || json.Unmarshal(res.env.Result, &out) != nil {
-		return ""
+		return nil, false
 	}
+	seen := make(map[string]bool, len(out.Worktrees)+1)
+	if skipSelector != "" {
+		seen[skipSelector] = true
+	}
+	var regularReady, botHomeReady, regularMissing, botHomeMissing []string
 	for _, workspace := range out.Worktrees {
-		if workspace.HostID == "local" && !workspace.IsArchived &&
-			workspace.Address.Environment == "local" && workspace.Address.Worktree != "" {
-			return workspace.Address.Worktree
+		selector := strings.TrimSpace(workspace.Address.Worktree)
+		if workspace.HostID != "local" || workspace.IsArchived ||
+			workspace.Address.Environment != "local" || selector == "" || seen[selector] {
+			continue
+		}
+		seen[selector] = true
+		path := strings.TrimSpace(workspace.Path)
+		dirReady := path == "" || isExistingDir(path)
+		switch {
+		case !workspace.BotHome && dirReady:
+			regularReady = append(regularReady, selector)
+		case workspace.BotHome && dirReady:
+			botHomeReady = append(botHomeReady, selector)
+		case !workspace.BotHome:
+			regularMissing = append(regularMissing, selector)
+		default:
+			botHomeMissing = append(botHomeMissing, selector)
 		}
 	}
-	return ""
+	candidates := make([]string, 0, len(regularReady)+len(botHomeReady)+len(regularMissing)+len(botHomeMissing))
+	candidates = append(candidates, regularReady...)
+	candidates = append(candidates, botHomeReady...)
+	candidates = append(candidates, regularMissing...)
+	candidates = append(candidates, botHomeMissing...)
+	if len(candidates) > maxBotMailboxFallbackWorktrees {
+		candidates = candidates[:maxBotMailboxFallbackWorktrees]
+	}
+	return candidates, true
+}
+
+func isExistingDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func (f *orcaForwarder) forwardBot(ctx context.Context, convID, text string) (string, error) {
