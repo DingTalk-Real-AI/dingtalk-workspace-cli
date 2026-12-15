@@ -93,8 +93,9 @@ func snapshotDarwinKeychainRuntime() darwinKeychainRuntime {
 }
 
 type darwinKeychainResult struct {
-	key []byte
-	err error
+	key       []byte
+	confirmed bool
+	err       error
 }
 
 type darwinKeychainWorker struct {
@@ -102,7 +103,7 @@ type darwinKeychainWorker struct {
 	done   <-chan struct{}
 }
 
-func startDarwinKeychainWorker(operation string, work func() ([]byte, error)) darwinKeychainWorker {
+func startDarwinKeychainWorker(operation string, work func() darwinKeychainResult) darwinKeychainWorker {
 	result := make(chan darwinKeychainResult, 1)
 	done := make(chan struct{})
 	go func() {
@@ -114,22 +115,21 @@ func startDarwinKeychainWorker(operation string, work func() ([]byte, error)) da
 				}
 			}
 		}()
-		key, err := work()
-		result <- darwinKeychainResult{key: key, err: err}
+		result <- work()
 	}()
 	return darwinKeychainWorker{result: result, done: done}
 }
 
-func waitDarwinKeychainWorker(timeout time.Duration, operation string, worker darwinKeychainWorker) ([]byte, error, <-chan struct{}) {
+func waitDarwinKeychainWorker(timeout time.Duration, operation string, worker darwinKeychainWorker) (darwinKeychainResult, <-chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	select {
 	case result := <-worker.result:
 		<-worker.done
-		return result.key, result.err, worker.done
+		return result, worker.done
 	case <-ctx.Done():
-		return nil, NewUnavailableError(operation, ctx.Err()), worker.done
+		return darwinKeychainResult{err: NewUnavailableError(operation, ctx.Err())}, worker.done
 	}
 }
 
@@ -267,11 +267,13 @@ func getSystemDEKReadOnlyWithRuntime(service string, runtime darwinKeychainRunti
 	}
 
 	const operation = "read DEK from macOS Keychain"
-	worker := startDarwinKeychainWorker(operation, func() ([]byte, error) {
-		return readStoredSystemDEK(service, runtime)
+	worker := startDarwinKeychainWorker(operation, func() darwinKeychainResult {
+		key, err := readStoredSystemDEK(service, runtime)
+		return darwinKeychainResult{key: key, err: err}
 	})
 
-	return waitDarwinKeychainWorker(runtime.timeout, operation, worker)
+	result, done := waitDarwinKeychainWorker(runtime.timeout, operation, worker)
+	return result.key, result.err, done
 }
 
 func getOrCreateDEK(service string) ([]byte, error) {
@@ -279,48 +281,49 @@ func getOrCreateDEK(service string) ([]byte, error) {
 		return fileDEK(service)
 	}
 	resetEpoch, generation := darwinSystemDEKs.invalidate(service)
-	key, err, _ := getOrCreateDEKWithRuntime(service, snapshotDarwinKeychainRuntime())
-	if err == nil {
+	key, confirmed, err, _ := getOrCreateDEKWithRuntime(service, snapshotDarwinKeychainRuntime())
+	if confirmed {
 		darwinSystemDEKs.storeIfGeneration(service, resetEpoch, generation, key)
 	}
 	return key, err
 }
 
-func getOrCreateDEKWithRuntime(service string, runtime darwinKeychainRuntime) ([]byte, error, <-chan struct{}) {
+func getOrCreateDEKWithRuntime(service string, runtime darwinKeychainRuntime) ([]byte, bool, error, <-chan struct{}) {
 	if err := runtime.checkAvailable(); err != nil {
-		return nil, err, finishedDarwinKeychainWorker()
+		return nil, false, err, finishedDarwinKeychainWorker()
 	}
 
 	const operation = "read or create DEK in macOS Keychain"
-	worker := startDarwinKeychainWorker(operation, func() ([]byte, error) {
+	worker := startDarwinKeychainWorker(operation, func() darwinKeychainResult {
 		key, err := readStoredSystemDEK(service, runtime)
 		if err == nil {
-			return key, nil
+			return darwinKeychainResult{key: key, confirmed: true}
 		}
 		if !IsDEKMissing(err) {
-			return nil, err
+			return darwinKeychainResult{err: err}
 		}
 
 		// Generate a candidate only when the slot is empty or unreadable.
 		// Concurrent writers must not replace a DEK another process just stored.
 		key = make([]byte, dekBytes)
 		if _, randErr := runtime.randRead(key); randErr != nil {
-			return nil, randErr
+			return darwinKeychainResult{err: randErr}
 		}
 		if setErr := runtime.set(service, "dek", base64.StdEncoding.EncodeToString(key)); setErr != nil {
 			existing, getErr := readStoredSystemDEK(service, runtime)
 			if getErr == nil {
-				return existing, nil
+				return darwinKeychainResult{key: existing, confirmed: true}
 			}
-			return nil, NewUnavailableError("store DEK in macOS Keychain", setErr)
+			return darwinKeychainResult{err: NewUnavailableError("store DEK in macOS Keychain", setErr)}
 		}
 		if existing, getErr := readStoredSystemDEK(service, runtime); getErr == nil {
-			return existing, nil
+			return darwinKeychainResult{key: existing, confirmed: true}
 		}
-		return key, nil
+		return darwinKeychainResult{key: key}
 	})
 
-	return waitDarwinKeychainWorker(runtime.timeout, operation, worker)
+	result, done := waitDarwinKeychainWorker(runtime.timeout, operation, worker)
+	return result.key, result.confirmed, result.err, done
 }
 
 func encryptData(plaintext string, key []byte) ([]byte, error) {
@@ -392,7 +395,7 @@ func decryptWithAvailableDEK(service string, data []byte) (string, []byte, error
 		return plaintext, key, nil
 	}
 
-	systemKey, cacheGen, fromCache, systemKeyErr := getSystemDEKReadOnlyCached(service)
+	systemKey, cacheGen, canRefresh, systemKeyErr := getSystemDEKReadOnlyCached(service)
 	if IsUnavailable(systemKeyErr) {
 		return "", nil, systemKeyErr
 	}
@@ -409,7 +412,7 @@ func decryptWithAvailableDEK(service string, data []byte) (string, []byte, error
 		}
 	}
 
-	if systemKeyErr == nil && fromCache && len(data) >= ivBytes+tagBytes {
+	if systemKeyErr == nil && canRefresh && len(data) >= ivBytes+tagBytes {
 		darwinSystemDEKs.invalidateGeneration(service, cacheGen)
 		systemKey, _, _, systemKeyErr = getSystemDEKReadOnlyCached(service)
 		if IsUnavailable(systemKeyErr) {
@@ -428,6 +431,15 @@ func decryptWithAvailableDEK(service string, data []byte) (string, []byte, error
 	return "", nil, fmt.Errorf("%w: available DEKs cannot decrypt existing entry", ErrCiphertextKeyMismatch)
 }
 
+// keyForExistingEntry selects the key for a write, including writes that
+// inherit the canonical token's backend. A cached key can still decrypt the
+// old ciphertext after it has disappeared from the system Keychain.
+func keyForExistingEntry(service string, ciphertext []byte) ([]byte, error) {
+	InvalidateDEKCache(service)
+	_, key, err := decryptWithAvailableDEK(service, ciphertext)
+	return key, err
+}
+
 // keyForNewEntry preserves the backend used by the canonical auth-token entry
 // when a related account is added from a normal macOS process. This prevents
 // profile-scoped token slots from mixing DEK backends without allowing an
@@ -443,8 +455,7 @@ func keyForNewEntry(service, account string) ([]byte, error) {
 	anchorPath := filepath.Join(StorageDir(service), safeFileName(AccountToken))
 	anchor, err := keychainEntryReadFile(anchorPath)
 	if err == nil {
-		_, key, decryptErr := decryptWithAvailableDEK(service, anchor)
-		return key, decryptErr
+		return keyForExistingEntry(service, anchor)
 	}
 	if !os.IsNotExist(err) {
 		return nil, err
@@ -479,7 +490,7 @@ func platformSet(service, account, data string) error {
 	existing, readErr := keychainEntryReadFile(targetPath)
 	switch {
 	case readErr == nil:
-		_, key, err = decryptWithAvailableDEK(service, existing)
+		key, err = keyForExistingEntry(service, existing)
 	case os.IsNotExist(readErr):
 		key, err = keyForNewEntry(service, account)
 	default:
@@ -515,6 +526,7 @@ func platformValidateAuthTokenEntries(service string) error {
 	if err != nil {
 		return err
 	}
+	InvalidateDEKCache(service)
 	for _, path := range paths {
 		ciphertext, err := keychainEntryReadFile(path)
 		if err != nil {

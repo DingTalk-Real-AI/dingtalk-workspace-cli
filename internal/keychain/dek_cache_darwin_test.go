@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
@@ -155,121 +156,68 @@ func TestCrossPlatformCoverageDarwinDEKCacheReuseAndIsolation(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageDarwinDEKCacheSingleflightAndFailureNotCached(t *testing.T) {
-	resetSystemDEKCache()
-	t.Cleanup(resetSystemDEKCache)
-
-	t.Setenv(StorageDirEnv, t.TempDir())
-	t.Setenv(DisableKeychainEnv, "")
-
-	defaultKeychainPath := filepath.Join(t.TempDir(), "login.keychain-db")
-	if err := os.WriteFile(defaultKeychainPath, nil, 0600); err != nil {
-		t.Fatalf("WriteFile(default keychain) error = %v", err)
-	}
-
-	wantDEK := bytes.Repeat([]byte{0x4c}, dekBytes)
-	encoded := base64.StdEncoding.EncodeToString(wantDEK)
-
-	var defaultCalls atomic.Int32
-	var getCalls atomic.Int32
-	started := make(chan struct{})
-	release := make(chan struct{})
-
-	testseam.Swap(t, &readDefaultKeychain, func() ([]byte, error) {
-		defaultCalls.Add(1)
-		return []byte("\"" + defaultKeychainPath + "\"\n"), nil
-	})
-	testseam.Swap(t, &keyringGet, func(string, string) (string, error) {
-		if getCalls.Add(1) == 1 {
-			close(started)
-			<-release
+	for _, getErr := range []error{nil, keyringpkg.ErrNotFound} {
+		name := "success"
+		if getErr != nil {
+			name = "missing"
 		}
-		return encoded, nil
-	})
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(StorageDirEnv, t.TempDir())
+			t.Setenv(DisableKeychainEnv, "")
+			testseam.Swap(t, &dekCacheNow, func() time.Time { return time.Unix(100, 0) })
+			want := bytes.Repeat([]byte{0x4c}, dekBytes)
+			var calls atomic.Int32
+			var release chan struct{}
+			SwapDarwinKeyringForTest(t, func() (string, error) {
+				if calls.Add(1) == 1 {
+					<-release
+					if getErr != nil {
+						return "", getErr
+					}
+				}
+				return base64.StdEncoding.EncodeToString(want), nil
+			}, func(string) error { return errors.New("unexpected Keychain write") })
 
-	const workers = 10
-	var wg sync.WaitGroup
-	results := make([][]byte, workers)
-	errs := make([]error, workers)
-	wg.Add(workers)
-	for i := 0; i < workers; i++ {
-		idx := i
-		go func() {
-			defer wg.Done()
-			key, err := getSystemDEKReadOnly("svc-concurrent")
-			if key != nil {
-				// Mutate own copy to assert no shared backing array under -race.
-				cp := append([]byte(nil), key...)
-				key[0] ^= byte(idx + 1)
-				results[idx] = cp
+			const service = "svc-concurrent"
+			synctest.Test(t, func(t *testing.T) {
+				release = make(chan struct{})
+				var wg sync.WaitGroup
+				for i := range 10 {
+					wg.Go(func() {
+						key, err := getSystemDEKReadOnly(service)
+						if getErr != nil {
+							if !IsDEKMissing(err) {
+								t.Errorf("worker %d: error = %v, want ErrDEKMissing", i, err)
+							}
+							return
+						}
+						if err != nil || !bytes.Equal(key, want) {
+							t.Errorf("worker %d: wrong key or error: %v", i, err)
+							return
+						}
+						// Caller mutations must not race with other callers or corrupt the cache.
+						key[0] ^= byte(i + 1)
+					})
+				}
+				synctest.Wait()
+				close(release)
+				wg.Wait()
+			})
+			if calls.Load() != 1 {
+				t.Fatalf("coalesced lookup calls = %d, want 1", calls.Load())
 			}
-			errs[idx] = err
-		}()
-	}
-
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for singleflight leader to enter keyringGet")
-	}
-	// Give sibling goroutines time to join the in-flight call.
-	time.Sleep(15 * time.Millisecond)
-	close(release)
-	wg.Wait()
-
-	for i := 0; i < workers; i++ {
-		if errs[i] != nil || !bytes.Equal(results[i], wantDEK) {
-			t.Fatalf("worker %d got %x, %v; want %x", i, results[i], errs[i], wantDEK)
-		}
-	}
-	if defaultCalls.Load() != 1 || getCalls.Load() != 1 {
-		t.Fatalf("singleflight calls: default=%d get=%d, want 1 and 1", defaultCalls.Load(), getCalls.Load())
-	}
-
-	// Concurrent failure is coalesced, NOT cached, and subsequent call retries and succeeds.
-	errStarted := make(chan struct{})
-	errRelease := make(chan struct{})
-	var failCalls atomic.Int32
-	testseam.Swap(t, &keyringGet, func(string, string) (string, error) {
-		n := failCalls.Add(1)
-		if n == 1 {
-			close(errStarted)
-			<-errRelease
-			return "", keyringpkg.ErrNotFound
-		}
-		return encoded, nil
-	})
-
-	var errWG sync.WaitGroup
-	failErrs := make([]error, 2)
-	errWG.Add(2)
-	for i := 0; i < 2; i++ {
-		idx := i
-		go func() {
-			defer errWG.Done()
-			_, failErrs[idx] = getSystemDEKReadOnly("svc-retry")
-		}()
-	}
-	<-errStarted
-	time.Sleep(15 * time.Millisecond)
-	close(errRelease)
-	errWG.Wait()
-
-	for i, err := range failErrs {
-		if !IsDEKMissing(err) {
-			t.Fatalf("coalesced failure[%d] = %v, want ErrDEKMissing", i, err)
-		}
-	}
-	if failCalls.Load() != 1 {
-		t.Fatalf("coalesced failure get calls = %d, want 1", failCalls.Load())
-	}
-
-	// Next call must retry Keychain (failure was not cached) and succeed.
-	got, err := getSystemDEKReadOnly("svc-retry")
-	if err != nil || !bytes.Equal(got, wantDEK) {
-		t.Fatalf("retry after ErrDEKMissing = %x, %v; want %x", got, err, wantDEK)
-	}
-	if failCalls.Load() != 2 {
-		t.Fatalf("post-recovery get calls = %d, want 2", failCalls.Load())
+			got, err := getSystemDEKReadOnly(service)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("next lookup returned wrong key or error: %v", err)
+			}
+			wantCalls := int32(1)
+			if getErr != nil {
+				wantCalls = 2
+			}
+			if calls.Load() != wantCalls {
+				t.Fatalf("total lookup calls = %d, want %d", calls.Load(), wantCalls)
+			}
+		})
 	}
 }
 
@@ -468,4 +416,326 @@ func TestCrossPlatformCoverageDarwinDEKCacheDecryptRefreshEdges(t *testing.T) {
 	if _, _, err := decryptWithAvailableDEK(service, unknownCT); !IsDEKMissing(err) {
 		t.Fatalf("deleted DEK on refresh error = %v, want ErrDEKMissing", err)
 	}
+}
+
+func TestCrossPlatformCoverageDarwinDEKCacheSetRechecksSystemKey(t *testing.T) {
+	const service = "svc-write"
+	oldKey := bytes.Repeat([]byte{1}, dekBytes)
+	newKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, dekBytes))
+	ciphertext, err := encryptData("original", oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		encoded string
+		getErr  error
+		wantErr func(error) bool
+	}{
+		{"rotated", newKey, nil, IsCiphertextKeyMismatch},
+		{"deleted", "", keyringpkg.ErrNotFound, IsDEKMissing},
+		{"unavailable", "", errors.New("keychain locked"), IsUnavailable},
+	} {
+		for _, account := range []string{AccountToken, AccountToken + ":corp"} {
+			t.Run(tc.name+"/"+account, func(t *testing.T) {
+				t.Setenv(StorageDirEnv, t.TempDir())
+				t.Setenv(DisableKeychainEnv, "")
+				setCalls := stubMacOSSystemDEK(t, oldKey, nil)
+				dir := StorageDir(service)
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				anchor := filepath.Join(dir, safeFileName(AccountToken))
+				if err := os.WriteFile(anchor, ciphertext, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := Get(service, AccountToken); err != nil || got != "original" {
+					t.Fatalf("warm Get() = %q, %v", got, err)
+				}
+
+				// Only the Keychain changes. The cached DEK still decrypts the anchor.
+				testseam.Swap(t, &keyringGet, func(string, string) (string, error) {
+					return tc.encoded, tc.getErr
+				})
+				if err := Set(service, account, "replacement"); !tc.wantErr(err) {
+					t.Errorf("unexpected Set error after DEK %s: %v", tc.name, err)
+				}
+				if *setCalls != 0 {
+					t.Errorf("unexpected keyring.Set calls: %d", *setCalls)
+				}
+				if after, err := os.ReadFile(anchor); err != nil || !bytes.Equal(after, ciphertext) {
+					t.Errorf("original ciphertext changed or missing: %v", err)
+				}
+				if account != AccountToken {
+					if _, err := os.Stat(filepath.Join(dir, safeFileName(account))); !os.IsNotExist(err) {
+						t.Errorf("expected absent profile ciphertext, stat error: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCrossPlatformCoverageDarwinDEKCacheRechecksBeforeValidationAndMigration(t *testing.T) {
+	const service = "svc-validate"
+	t.Setenv(StorageDirEnv, t.TempDir())
+	t.Setenv(DisableKeychainEnv, "")
+	stubMacOSSystemDEK(t, bytes.Repeat([]byte{1}, dekBytes), nil)
+	if err := Set(service, AccountToken, "original"); err != nil {
+		t.Fatal(err)
+	}
+	anchor := filepath.Join(StorageDir(service), safeFileName(AccountToken))
+	original, err := os.ReadFile(anchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"validate", "migrate", "migrate-dry-run"} {
+		t.Run(op, func(t *testing.T) {
+			if _, err := Get(service, AccountToken); err != nil {
+				t.Fatal(err)
+			}
+			testseam.Swap(t, &keyringGet, func(string, string) (string, error) {
+				return "", keyringpkg.ErrNotFound
+			})
+			var err error
+			if op == "validate" {
+				err = ValidateAuthTokenEntries(service)
+			} else {
+				_, err = MigrateToFileDEK(service, op == "migrate-dry-run")
+			}
+			if !IsDEKMissing(err) {
+				t.Fatalf("expected missing system DEK, got %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(StorageDir(service), "dek")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected file DEK, stat error: %v", err)
+			}
+			if after, err := os.ReadFile(anchor); err != nil || !bytes.Equal(after, original) {
+				t.Fatalf("original ciphertext changed or went missing: %v", err)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDarwinDEKCacheTTL(t *testing.T) {
+	for _, fill := range []string{"read", "confirmed-create"} {
+		t.Run(fill, func(t *testing.T) {
+			const service = "svc-expiry"
+			t.Setenv(StorageDirEnv, t.TempDir())
+			t.Setenv(DisableKeychainEnv, "")
+			now := time.Unix(100, 0)
+			testseam.Swap(t, &dekCacheNow, func() time.Time { return now })
+
+			want := bytes.Repeat([]byte{1}, dekBytes)
+			var reads int
+			var unavailable bool
+			stored := fill == "read"
+			SwapDarwinKeyringForTest(t, func() (string, error) {
+				reads++
+				switch {
+				case unavailable:
+					return "", errors.New("keychain locked")
+				case !stored:
+					return "", keyringpkg.ErrNotFound
+				default:
+					return base64.StdEncoding.EncodeToString(want), nil
+				}
+			}, func(string) error {
+				stored = true
+				return nil
+			})
+
+			if fill == "confirmed-create" {
+				if _, err := getOrCreateDEK(service); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := getSystemDEKReadOnly(service); err != nil {
+				t.Fatal(err)
+			}
+			initialReads := reads
+			cacheKey := makeDarwinSystemDEKCacheKey(service)
+			original := darwinSystemDEKs.entries[cacheKey].key
+			if !bytes.Equal(original, want) {
+				t.Fatal("expected cached key before expiry")
+			}
+
+			unavailable = true
+			now = now.Add(30*time.Second - time.Nanosecond)
+			if got, err := getSystemDEKReadOnly(service); err != nil || !bytes.Equal(got, want) || reads != initialReads {
+				t.Fatalf("pre-expiry read did not hit cache: reads=%d, err=%v", reads, err)
+			}
+			now = now.Add(time.Nanosecond)
+			if _, err := getSystemDEKReadOnly(service); !IsUnavailable(err) || reads != initialReads+1 {
+				t.Fatalf("read at deadline did not recheck Keychain: reads=%d, err=%v", reads, err)
+			}
+			if _, ok := darwinSystemDEKs.entries[cacheKey]; ok || !bytes.Equal(original, make([]byte, dekBytes)) {
+				t.Fatal("expired entry was not removed and zeroed")
+			}
+
+			now = now.Add(time.Second)
+			unavailable = false
+			want = bytes.Repeat([]byte{2}, dekBytes)
+			if got, err := getSystemDEKReadOnly(service); err != nil || !bytes.Equal(got, want) || reads != initialReads+2 {
+				t.Fatalf("post-expiry recovery failed: reads=%d, err=%v", reads, err)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDarwinDEKCacheFollowerRotation(t *testing.T) {
+	const service = "svc-follower"
+	t.Setenv(StorageDirEnv, t.TempDir())
+	t.Setenv(DisableKeychainEnv, "")
+	testseam.Swap(t, &dekCacheNow, func() time.Time { return time.Unix(100, 0) })
+	key1 := bytes.Repeat([]byte{1}, dekBytes)
+	key2 := bytes.Repeat([]byte{2}, dekBytes)
+	cipher1, err := encryptData("original", key1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher2, err := encryptData("rotated", key2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var reads atomic.Int32
+	var releaseFirst, releaseRefresh chan struct{}
+	SwapDarwinKeyringForTest(t, func() (string, error) {
+		if reads.Add(1) == 1 {
+			<-releaseFirst
+			return base64.StdEncoding.EncodeToString(key1), nil
+		}
+		<-releaseRefresh
+		return base64.StdEncoding.EncodeToString(key2), nil
+	}, func(string) error { return errors.New("unexpected Keychain write") })
+
+	synctest.Test(t, func(t *testing.T) {
+		releaseFirst, releaseRefresh = make(chan struct{}), make(chan struct{})
+		defer close(releaseRefresh)
+		go func() {
+			if got, _, err := decryptWithAvailableDEK(service, cipher1); err != nil || got != "original" {
+				t.Errorf("leader could not read original ciphertext: %v", err)
+			}
+		}()
+		synctest.Wait()
+		if reads.Load() != 1 {
+			close(releaseFirst)
+			t.Fatalf("leader lookup count = %d, want 1", reads.Load())
+		}
+
+		for i := range 6 {
+			go func() {
+				if got, _, err := decryptWithAvailableDEK(service, cipher2); err != nil || got != "rotated" {
+					t.Errorf("follower %d could not read rotated ciphertext: %v", i, err)
+				}
+			}()
+		}
+		synctest.Wait()
+		close(releaseFirst)
+		synctest.Wait()
+		if reads.Load() != 2 {
+			t.Fatalf("followers started %d lookups in total, want 2", reads.Load())
+		}
+	})
+	if got, _, err := decryptWithAvailableDEK(service, cipher2); err != nil || got != "rotated" || reads.Load() != 2 {
+		t.Fatalf("refreshed generation was not cached: reads=%d, err=%v", reads.Load(), err)
+	}
+}
+
+func TestCrossPlatformCoverageDarwinDEKCacheCreateConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		initialRead  bool
+		setErr       error
+		readbackErr  error
+		wantSetCalls int
+		wantReads    int
+	}{
+		{name: "existing", initialRead: true, wantReads: 1},
+		{name: "confirmed-different-key", wantSetCalls: 1, wantReads: 2},
+		{name: "conflict-with-confirmation", setErr: errors.New("duplicate"), wantSetCalls: 1, wantReads: 2},
+		{name: "unconfirmed-write", readbackErr: errors.New("keychain locked"), wantSetCalls: 1, wantReads: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const service = "svc-create"
+			t.Setenv(StorageDirEnv, t.TempDir())
+			t.Setenv(DisableKeychainEnv, "")
+			candidate := bytes.Repeat([]byte{1}, dekBytes)
+			stored := bytes.Repeat([]byte{2}, dekBytes)
+			var reads, writes int
+			testseam.Swap(t, &keychainRandRead, func(out []byte) (int, error) {
+				return copy(out, candidate), nil
+			})
+			SwapDarwinKeyringForTest(t, func() (string, error) {
+				reads++
+				if !tc.initialRead && reads == 1 {
+					return "", keyringpkg.ErrNotFound
+				}
+				if tc.readbackErr != nil {
+					return "", tc.readbackErr
+				}
+				return base64.StdEncoding.EncodeToString(stored), nil
+			}, func(value string) error {
+				writes++
+				if value != base64.StdEncoding.EncodeToString(candidate) {
+					t.Error("Set did not use the generated candidate")
+				}
+				return tc.setErr
+			})
+
+			want := stored
+			if tc.readbackErr != nil {
+				want = candidate
+			}
+			if got, err := getOrCreateDEK(service); err != nil || !bytes.Equal(got, want) || writes != tc.wantSetCalls {
+				t.Fatalf("unexpected key or creation result: writes=%d, err=%v", writes, err)
+			}
+			got, err := getSystemDEKReadOnly(service)
+			if tc.readbackErr != nil {
+				if !IsUnavailable(err) {
+					t.Fatalf("next read hid the Keychain failure: %v", err)
+				}
+			} else if err != nil || !bytes.Equal(got, stored) {
+				t.Fatalf("next read did not reuse confirmed key: %v", err)
+			}
+			if reads != tc.wantReads {
+				t.Fatalf("Keychain reads = %d, want %d", reads, tc.wantReads)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDarwinDEKCacheInvalidateDetachesLookup(t *testing.T) {
+	const service = "svc-invalidate"
+	t.Setenv(StorageDirEnv, t.TempDir())
+	t.Setenv(DisableKeychainEnv, "")
+	oldKey := bytes.Repeat([]byte{1}, dekBytes)
+	newKey := bytes.Repeat([]byte{2}, dekBytes)
+	var release chan struct{}
+	var reads atomic.Int32
+	SwapDarwinKeyringForTest(t, func() (string, error) {
+		if reads.Add(1) == 1 {
+			<-release
+			return base64.StdEncoding.EncodeToString(oldKey), nil
+		}
+		return base64.StdEncoding.EncodeToString(newKey), nil
+	}, func(string) error { return errors.New("unexpected Keychain write") })
+
+	synctest.Test(t, func(t *testing.T) {
+		release = make(chan struct{})
+		go func() { _, _ = getSystemDEKReadOnly(service) }()
+		synctest.Wait()
+
+		InvalidateDEKCache(service)
+		fresh, err := getSystemDEKReadOnly(service)
+		close(release)
+		synctest.Wait()
+
+		if err != nil || !bytes.Equal(fresh, newKey) {
+			t.Fatalf("lookup after invalidation joined an older generation: %v", err)
+		}
+		cached, err := getSystemDEKReadOnly(service)
+		if err != nil || !bytes.Equal(cached, newKey) || reads.Load() != 2 {
+			t.Fatalf("older lookup displaced the fresh key: reads=%d, err=%v", reads.Load(), err)
+		}
+	})
 }

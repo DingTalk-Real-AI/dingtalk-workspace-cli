@@ -17,10 +17,15 @@ package keychain
 
 import (
 	"context"
+	"os"
 	"sync"
+	"time"
 )
 
-const darwinReadDEKOperation = "read DEK from macOS Keychain"
+const (
+	darwinReadDEKOperation = "read DEK from macOS Keychain"
+	darwinSystemDEKTTL     = 30 * time.Second
+)
 
 type darwinSystemDEKCacheKey struct {
 	service    string
@@ -30,6 +35,7 @@ type darwinSystemDEKCacheKey struct {
 type darwinSystemDEKEntry struct {
 	key        []byte
 	generation uint64
+	expiresAt  time.Time
 }
 
 type darwinSystemDEKInflight struct {
@@ -48,7 +54,18 @@ type darwinSystemDEKCache struct {
 	inflight    map[darwinSystemDEKCacheKey]*darwinSystemDEKInflight
 }
 
-var darwinSystemDEKs = newDarwinSystemDEKCache()
+var (
+	darwinSystemDEKs = newDarwinSystemDEKCache()
+	dekCacheNow      = time.Now
+)
+
+// InvalidateDEKCache discards the cached DEK and detaches older lookups for
+// this storage directory. The next read rechecks Keychain without creating a key.
+func InvalidateDEKCache(service string) {
+	if os.Getenv(DisableKeychainEnv) == "" {
+		darwinSystemDEKs.invalidate(service)
+	}
+}
 
 func newDarwinSystemDEKCache() *darwinSystemDEKCache {
 	return &darwinSystemDEKCache{
@@ -76,8 +93,8 @@ func zeroDEKBytes(b []byte) {
 }
 
 func (c *darwinSystemDEKCache) get(service string, runtime darwinKeychainRuntime) ([]byte, uint64, bool, error) {
-	key, gen, fromCache, err, _ := c.getWithDone(service, runtime)
-	return key, gen, fromCache, err
+	key, gen, canRefresh, err, _ := c.getWithDone(service, runtime)
+	return key, gen, canRefresh, err
 }
 
 func (c *darwinSystemDEKCache) getWithDone(service string, runtime darwinKeychainRuntime) ([]byte, uint64, bool, error, <-chan struct{}) {
@@ -85,10 +102,13 @@ func (c *darwinSystemDEKCache) getWithDone(service string, runtime darwinKeychai
 
 	c.mu.Lock()
 	if entry, ok := c.entries[cacheKey]; ok {
-		cloned := cloneDEKBytes(entry.key)
-		gen := entry.generation
-		c.mu.Unlock()
-		return cloned, gen, true, nil, finishedDarwinKeychainWorker()
+		if dekCacheNow().Before(entry.expiresAt) {
+			cloned := cloneDEKBytes(entry.key)
+			c.mu.Unlock()
+			return cloned, entry.generation, true, nil, finishedDarwinKeychainWorker()
+		}
+		zeroDEKBytes(entry.key)
+		delete(c.entries, cacheKey)
 	}
 
 	flight, waiting := c.inflight[cacheKey]
@@ -102,11 +122,12 @@ func (c *darwinSystemDEKCache) getWithDone(service string, runtime darwinKeychai
 		c.inflight[cacheKey] = flight
 		c.mu.Unlock()
 
-		worker := startDarwinKeychainWorker(darwinReadDEKOperation, func() ([]byte, error) {
+		worker := startDarwinKeychainWorker(darwinReadDEKOperation, func() darwinKeychainResult {
 			if err := runtime.checkAvailable(); err != nil {
-				return nil, err
+				return darwinKeychainResult{err: err}
 			}
-			return readStoredSystemDEK(service, runtime)
+			key, err := readStoredSystemDEK(service, runtime)
+			return darwinKeychainResult{key: key, err: err}
 		})
 		go c.completeInflight(cacheKey, flight, worker)
 	} else {
@@ -121,7 +142,8 @@ func (c *darwinSystemDEKCache) getWithDone(service string, runtime darwinKeychai
 		if flight.err != nil {
 			return nil, 0, false, flight.err, flight.done
 		}
-		return cloneDEKBytes(flight.key), flight.generation, false, nil, flight.done
+		// A follower may have joined a lookup that sampled the key before rotation.
+		return cloneDEKBytes(flight.key), flight.generation, waiting, nil, flight.done
 	case <-ctx.Done():
 		c.detachTimedOutInflight(cacheKey, flight)
 		return nil, 0, false, NewUnavailableError(darwinReadDEKOperation, ctx.Err()), flight.done
@@ -138,10 +160,7 @@ func (c *darwinSystemDEKCache) completeInflight(cacheKey darwinSystemDEKCacheKey
 			delete(c.inflight, cacheKey)
 		}
 		if res.err == nil && len(res.key) == dekBytes && c.generations[cacheKey] == flight.generation {
-			c.entries[cacheKey] = darwinSystemDEKEntry{
-				key:        cloneDEKBytes(res.key),
-				generation: flight.generation,
-			}
+			c.storeLocked(cacheKey, flight.generation, res.key)
 		}
 	}
 	if res.err == nil && len(res.key) == dekBytes {
@@ -193,10 +212,15 @@ func (c *darwinSystemDEKCache) storeIfGeneration(service string, resetEpoch, gen
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.resetEpoch == resetEpoch && c.generations[cacheKey] == generation && len(key) == dekBytes {
-		c.entries[cacheKey] = darwinSystemDEKEntry{
-			key:        cloneDEKBytes(key),
-			generation: generation,
-		}
+		c.storeLocked(cacheKey, generation, key)
+	}
+}
+
+func (c *darwinSystemDEKCache) storeLocked(cacheKey darwinSystemDEKCacheKey, generation uint64, key []byte) {
+	c.entries[cacheKey] = darwinSystemDEKEntry{
+		key:        cloneDEKBytes(key),
+		generation: generation,
+		expiresAt:  dekCacheNow().Add(darwinSystemDEKTTL),
 	}
 }
 
