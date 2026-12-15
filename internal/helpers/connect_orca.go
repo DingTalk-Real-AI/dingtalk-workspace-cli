@@ -730,6 +730,34 @@ func (f *orcaForwarder) call(ctx context.Context, args []string) orcaCallResult 
 	return f.callWithInput(ctx, args, nil)
 }
 
+// orcaCallerIdentityEnvKeys lists environment variables injected by Orca into
+// an agent session or terminal pane that identify the parent caller. Stripping
+// them from DWS's own `orca` subprocesses prevents `orca orchestration send
+// --from term_...` from being fenced (`consumer_fenced`) or misattributed when
+// `dws` itself was launched from inside an Orca Agent session or Orca terminal.
+var orcaCallerIdentityEnvKeys = map[string]struct{}{
+	"ORCA_AGENT_SESSION_ID":          {},
+	"ORCA_STRUCTURED_SESSION":        {},
+	"ORCA_AGENT_SESSION_SPAWN_TOKEN": {},
+	"ORCA_TERMINAL_HANDLE":           {},
+	"ORCA_RUN_ID":                    {},
+	"ORCA_DISPATCH_ID":               {},
+	"ORCA_DISPATCH_CAPABILITY":       {},
+}
+
+func orcaSubprocessEnv(base, extra []string) []string {
+	env := make([]string, 0, len(base)+len(extra))
+	for _, entry := range base {
+		if key, _, ok := strings.Cut(entry, "="); ok {
+			if _, strip := orcaCallerIdentityEnvKeys[strings.ToUpper(key)]; strip {
+				continue
+			}
+		}
+		env = append(env, entry)
+	}
+	return append(env, extra...)
+}
+
 func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin io.Reader) orcaCallResult {
 	argv := append(append([]string(nil), args...), "--json")
 	if f.localRunner {
@@ -747,7 +775,7 @@ func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin 
 	cmd := orcaExecCommand(ctx, f.bin, argv...)
 	cmd.Dir = f.workDir
 	cmd.Stdin = stdin
-	cmd.Env = append(os.Environ(), f.env...)
+	cmd.Env = orcaSubprocessEnv(os.Environ(), f.env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

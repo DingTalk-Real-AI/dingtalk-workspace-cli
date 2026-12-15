@@ -418,3 +418,78 @@ func TestCrossPlatformCoverageOrcaChannelRegistration(t *testing.T) {
 		t.Fatal("orca accepted --agent-cmd")
 	}
 }
+
+func TestCrossPlatformCoverageOrcaSubprocessEnvStripsCallerIdentity(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"ORCA_USER_DATA_PATH=/tmp/orca-data",
+		"ORCA_AGENT_SESSION_ID=parent-session",
+		"orca_structured_session=1",
+		"ORCA_AGENT_SESSION_SPAWN_TOKEN=secret-token",
+		"ORCA_TERMINAL_HANDLE=term_parent",
+		"ORCA_RUN_ID=run-1",
+		"ORCA_DISPATCH_ID=dispatch-1",
+		"ORCA_DISPATCH_CAPABILITY=cap-1",
+		"MALFORMED_ENTRY_WITHOUT_EQ",
+	}
+	got := orcaSubprocessEnv(base, []string{"CUSTOM_EXTRA=1"})
+	seen := make(map[string]string, len(got))
+	for _, entry := range got {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			seen[strings.ToUpper(k)] = v
+		} else {
+			seen[entry] = ""
+		}
+	}
+	for key := range orcaCallerIdentityEnvKeys {
+		if _, found := seen[key]; found {
+			t.Fatalf("caller identity env %s leaked into subprocess env: %v", key, got)
+		}
+	}
+	if seen["ORCA_USER_DATA_PATH"] != "/tmp/orca-data" || seen["PATH"] != "/usr/bin" || seen["CUSTOM_EXTRA"] != "1" {
+		t.Fatalf("non-caller env missing: %v", got)
+	}
+	if _, ok := seen["MALFORMED_ENTRY_WITHOUT_EQ"]; !ok {
+		t.Fatalf("unexpectedly dropped non-KV entry: %v", got)
+	}
+
+	// Verify callWithInput strips parent Orca session vars before invoking `orca`.
+	t.Setenv("ORCA_AGENT_SESSION_ID", "parent-chat-1")
+	t.Setenv("ORCA_STRUCTURED_SESSION", "1")
+	t.Setenv("ORCA_AGENT_SESSION_SPAWN_TOKEN", "spawn-tok-1")
+	t.Setenv("ORCA_TERMINAL_HANDLE", "term_parent_1")
+	t.Setenv("ORCA_USER_DATA_PATH", "/tmp/orca-keep")
+	var captured *exec.Cmd
+	testseam.Swap(t, &orcaExecCommand, func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		captured = exec.CommandContext(ctx, "sh", "-c", `printf '{"ok":true,"result":{}}'`)
+		return captured
+	})
+	f := &orcaForwarder{
+		bin:     "orca",
+		env:     []string{"EXTRA_TEST_VAR=ok"},
+		workDir: t.TempDir(),
+	}
+	res := f.call(context.Background(), []string{"status"})
+	if !res.parsed || !res.env.OK || captured == nil {
+		t.Fatalf("call failed: res=%+v captured=%v", res, captured)
+	}
+	for _, entry := range captured.Env {
+		if k, _, ok := strings.Cut(entry, "="); ok {
+			if _, strip := orcaCallerIdentityEnvKeys[strings.ToUpper(k)]; strip {
+				t.Fatalf("callWithInput leaked %s into child process env", k)
+			}
+		}
+	}
+	hasKeep, hasExtra := false, false
+	for _, entry := range captured.Env {
+		if strings.EqualFold(entry, "ORCA_USER_DATA_PATH=/tmp/orca-keep") {
+			hasKeep = true
+		}
+		if entry == "EXTRA_TEST_VAR=ok" {
+			hasExtra = true
+		}
+	}
+	if !hasKeep || !hasExtra {
+		t.Fatalf("callWithInput dropped expected env vars: keep=%v extra=%v", hasKeep, hasExtra)
+	}
+}
