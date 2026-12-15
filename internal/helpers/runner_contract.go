@@ -154,7 +154,7 @@ type runnerRegisterData struct {
 	HasPendingTasks          bool   `json:"hasPendingTasks"`
 	BindingLimitReached      bool   `json:"bindingLimitReached,omitempty"`
 	OrcaBotsEnabled          bool   `json:"orcaBotsEnabled,omitempty"`
-	ProactiveNotifyEnabled   bool   `json:"proactiveNotifyEnabled,omitempty"`
+	ProactiveNotifyEnabled   *bool  `json:"proactiveNotifyEnabled,omitempty"`
 	ConfigJSON               string `json:"configJson,omitempty"`
 }
 
@@ -177,7 +177,7 @@ type runnerHeartbeatData struct {
 	HasPendingTasks        bool   `json:"hasPendingTasks"`
 	ServerTimeMs           int64  `json:"serverTimeMs"`
 	OrcaBotsEnabled        bool   `json:"orcaBotsEnabled,omitempty"`
-	ProactiveNotifyEnabled bool   `json:"proactiveNotifyEnabled,omitempty"`
+	ProactiveNotifyEnabled *bool  `json:"proactiveNotifyEnabled,omitempty"`
 	ConfigJSON             string `json:"configJson,omitempty"`
 }
 

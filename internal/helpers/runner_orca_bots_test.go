@@ -379,6 +379,7 @@ type stubRunnerBridgeClient struct {
 	rejectClaimOps         bool
 	orcaBotsEnabled        bool
 	proactiveNotifyEnabled bool
+	proactiveNotifyOmit    bool
 	registerReqs           []runnerRegisterRequest
 	hbReqs                 []runnerHeartbeatRequest
 	claimReqs              []runnerClaimRequest
@@ -399,12 +400,17 @@ func (c *stubRunnerBridgeClient) Register(_ context.Context, req runnerRegisterR
 	if c.rejectBots && req.BotsJSON != "" {
 		return runnerRegisterData{}, &runnerRPCError{Tool: runnerToolRegister, Code: runnerErrInvalidArgument, Message: "unknown field botsJson"}
 	}
+	var notifyPtr *bool
+	if !c.proactiveNotifyOmit {
+		v := c.proactiveNotifyEnabled
+		notifyPtr = &v
+	}
 	return runnerRegisterData{
 		BindingID:                req.BindingID,
 		State:                    "ready",
 		HeartbeatIntervalSeconds: 25,
 		OrcaBotsEnabled:          c.orcaBotsEnabled,
-		ProactiveNotifyEnabled:   c.proactiveNotifyEnabled,
+		ProactiveNotifyEnabled:   notifyPtr,
 	}, nil
 }
 
@@ -415,11 +421,16 @@ func (c *stubRunnerBridgeClient) Heartbeat(_ context.Context, req runnerHeartbea
 	if c.rejectBots && req.BotsJSON != "" {
 		return runnerHeartbeatData{}, &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrInvalidArgument, Message: "unknown field botsJson"}
 	}
+	var notifyPtr *bool
+	if !c.proactiveNotifyOmit {
+		v := c.proactiveNotifyEnabled
+		notifyPtr = &v
+	}
 	return runnerHeartbeatData{
 		BindingID:              req.BindingID,
 		Online:                 true,
 		OrcaBotsEnabled:        c.orcaBotsEnabled,
-		ProactiveNotifyEnabled: c.proactiveNotifyEnabled,
+		ProactiveNotifyEnabled: notifyPtr,
 	}, nil
 }
 

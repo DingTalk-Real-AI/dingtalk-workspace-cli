@@ -1257,6 +1257,14 @@ func orcaNotifyRetryDelay(attempts int) time.Duration {
 	return delay
 }
 
+func proactiveNotifyChatOrderKey(req runnerNotifyRequest) string {
+	chatID := strings.TrimSpace(req.ChatID)
+	if chatID == "" {
+		return ""
+	}
+	return strings.TrimSpace(req.BotID) + "\x00" + chatID
+}
+
 func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaForwarder, ledger *orcaNotifyLedgerState, ledgerPath string) {
 	if !w.proactiveNotifyEnabled.Load() || !w.botsEnabled.Load() || !w.supportsOrcaProactiveNotify() {
 		return
@@ -1349,12 +1357,20 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		return pendingIDs[i] < pendingIDs[j]
 	})
 
+	blockedChats := make(map[string]bool)
 	for _, id := range pendingIDs {
 		if ctx.Err() != nil || !w.proactiveNotifyEnabled.Load() || !w.botsEnabled.Load() || !w.supportsOrcaProactiveNotify() {
 			break
 		}
 		item := ledger.Pending[id]
+		chatKey := proactiveNotifyChatOrderKey(item.Request)
+		if chatKey != "" && blockedChats[chatKey] {
+			continue
+		}
 		if item.NextAttemptMs > nowMs {
+			if chatKey != "" {
+				blockedChats[chatKey] = true
+			}
 			continue
 		}
 		if item.Request.ChatID != "" {
@@ -1364,6 +1380,9 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 					dirty = true
 				} else {
 					w.scheduleNotifyRetry(ledger, id, item, nowMs, "SESSION_PERSIST_FAILED", err)
+					if chatKey != "" && ledger.Pending[id] != nil {
+						blockedChats[chatKey] = true
+					}
 					dirty = true
 					continue
 				}
@@ -1399,6 +1418,9 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 			continue
 		}
 		w.scheduleNotifyRetry(ledger, id, item, nowMs, "NOTIFY_RPC_FAILED", err)
+		if chatKey != "" && ledger.Pending[id] != nil {
+			blockedChats[chatKey] = true
+		}
 		dirty = true
 	}
 

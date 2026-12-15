@@ -441,7 +441,8 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	}
 	registered = true
 	w.setServerBotsEnabled(regResp.OrcaBotsEnabled)
-	w.setServerProactiveNotifyEnabled(effectiveProactiveNotifyEnabled(regResp.ProactiveNotifyEnabled, regResp.ConfigJSON))
+	proactiveEnabled, _ := effectiveProactiveNotifyEnabled(regResp.ProactiveNotifyEnabled, regResp.ConfigJSON)
+	w.setServerProactiveNotifyEnabled(proactiveEnabled)
 	if regResp.BindingLimitReached {
 		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
 	}
@@ -552,21 +553,22 @@ func (w *runnerWorker) setServerBotsEnabled(enabled bool) {
 	w.proactiveNotifyEnabled.Store(false)
 }
 
-func effectiveProactiveNotifyEnabled(flag bool, configJSON string) bool {
-	if flag {
-		return true
+func effectiveProactiveNotifyEnabled(flag *bool, configJSON string) (bool, bool) {
+	if flag != nil && *flag {
+		return true, true
 	}
-	raw := strings.TrimSpace(configJSON)
-	if raw == "" {
-		return false
+	if raw := strings.TrimSpace(configJSON); raw != "" {
+		var cfg struct {
+			ProactiveNotifyEnabled *bool `json:"proactiveNotifyEnabled"`
+		}
+		if json.Unmarshal([]byte(raw), &cfg) == nil && cfg.ProactiveNotifyEnabled != nil {
+			return *cfg.ProactiveNotifyEnabled, true
+		}
 	}
-	var cfg struct {
-		ProactiveNotifyEnabled bool `json:"proactiveNotifyEnabled"`
+	if flag != nil {
+		return *flag, true
 	}
-	if json.Unmarshal([]byte(raw), &cfg) != nil {
-		return false
-	}
-	return cfg.ProactiveNotifyEnabled
+	return false, false
 }
 
 func (w *runnerWorker) supportsOrcaProactiveNotify() bool {
@@ -779,7 +781,9 @@ func (w *runnerWorker) sendHeartbeat(ctx context.Context, maxConc int, caps, ops
 		return &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrRunnerRevoked, Message: "runner revoked"}
 	}
 	w.setServerBotsEnabled(resp.OrcaBotsEnabled)
-	w.setServerProactiveNotifyEnabled(effectiveProactiveNotifyEnabled(resp.ProactiveNotifyEnabled, resp.ConfigJSON))
+	if proactiveEnabled, known := effectiveProactiveNotifyEnabled(resp.ProactiveNotifyEnabled, resp.ConfigJSON); known {
+		w.setServerProactiveNotifyEnabled(proactiveEnabled)
+	}
 	w.startCompletionReplay(ctx)
 	if resp.HasPendingTasks {
 		w.enqueueWakeup(runnerWakeup{DrainAll: true})
