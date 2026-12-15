@@ -17,11 +17,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -37,13 +40,14 @@ type runnerFakeMCPCaller struct {
 type runnerMCPCall struct {
 	productID string
 	toolName  string
+	profile   string
 	args      map[string]any
 }
 
 func (c *runnerFakeMCPCaller) DryRun() bool { return false }
 
 func (c *runnerFakeMCPCaller) CallTool(_ context.Context, productID, toolName string, args map[string]any) (*edition.ToolResult, error) {
-	c.calls = append(c.calls, runnerMCPCall{productID: productID, toolName: toolName, args: args})
+	c.calls = append(c.calls, runnerMCPCall{productID: productID, toolName: toolName, profile: auth.RuntimeProfile(), args: args})
 	if err := c.errs[toolName]; err != nil {
 		return nil, err
 	}
@@ -61,6 +65,34 @@ func (c *runnerFakeMCPCaller) CallTool(_ context.Context, productID, toolName st
 	return &edition.ToolResult{
 		Content: []edition.ContentBlock{{Type: "text", Text: text}},
 	}, nil
+}
+
+func TestCrossPlatformCoverageRunnerOrgErrorGuidance(t *testing.T) {
+	caller := &runnerFakeMCPCaller{responses: map[string][]string{
+		runnerToolRegister: {`{"success":false,"errorCode":"ORG_FORBIDDEN","errorMsg":"runner belongs to another organization"}`},
+	}}
+	InitDepsForTest(t, caller)
+	cli := newRunnerBridgeClient()
+	_, err := cli.Register(t.Context(), runnerRegisterRequest{BindingID: "old"})
+	if runnerErrorCode(err) != runnerErrOrgForbidden || !strings.Contains(err.Error(), "--profile") {
+		t.Fatalf("legacy MCP result: %v", err)
+	}
+	for _, message := range []string{runnerLegacyOrgError, "当前企业策略禁用", "当前账号尚未开通"} {
+		api := &apperrors.Error{Message: message, ServerDiag: apperrors.ServerDiagnostics{ServerErrorCode: runnerErrOrgForbidden}}
+		caller.errs = map[string]error{runnerToolRegister: api}
+		_, err := cli.Register(t.Context(), runnerRegisterRequest{BindingID: "old"})
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || !isRunnerTerminalRPCError(err) || api.Message != message {
+			t.Fatalf("lost diagnostics: %v", err)
+		}
+		if message == runnerLegacyOrgError {
+			if !strings.Contains(typed.Message, "--binding-id") {
+				t.Fatalf("no recovery guidance: %v", err)
+			}
+		} else if typed.Message != message {
+			t.Fatalf("misclassified policy or gray denial: %v", err)
+		}
+	}
 }
 
 func TestCrossPlatformCoverageRunnerMCPBridgeClient(t *testing.T) {
@@ -167,6 +199,21 @@ func TestCrossPlatformCoverageRunnerMCPBridgeClient(t *testing.T) {
 	if err == nil || runnerErrorCode(err) != runnerErrRunnerRevoked || !isRunnerTerminalRPCError(err) || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("expected terminal RUNNER_REVOKED, got %v", err)
 	}
+	for code, message := range map[string]string{
+		runnerErrOrgForbidden: "请用 --profile 核对企业，省略 --binding-id",
+		runnerErrTaskConflict: "已达到 10 个绑定上限，请用 dev runner unbind",
+	} {
+		caller.responses[runnerToolRegister] = []string{`{"success":false,"errorCode":"` + code + `","errorMsg":"` + message + `"}`}
+		_, err = cli.Register(ctx, runnerRegisterRequest{BindingID: "explicit"})
+		if runnerErrorCode(err) != code || !strings.Contains(err.Error(), message) {
+			t.Fatalf("runner guidance lost: %v", err)
+		}
+	}
+	caller.responses[runnerToolRegister] = []string{`{"success":true,"data":{"bindingId":"last","bindingLimitReached":true}}`}
+	last, err := cli.Register(ctx, runnerRegisterRequest{BindingID: "last"})
+	if err != nil || !last.BindingLimitReached {
+		t.Fatalf("missing limit notice: %+v %v", last, err)
+	}
 	caller.responses[runnerToolRegister] = []string{`{"success":true,"data":"not-an-object"}`}
 	if _, err := cli.Register(ctx, runnerRegisterRequest{}); err == nil {
 		t.Fatal("expected invalid data payload error")
@@ -185,7 +232,7 @@ func TestCrossPlatformCoverageRunnerMCPBridgeClient(t *testing.T) {
 			t.Fatalf("validateRunnerResumeSessionID accepted %q", bad)
 		}
 	}
-	if id := deriveRunnerBindingID("dev-1", "Mac-Codex", "codex"); !strings.HasPrefix(id, "lr-") || len(runnerScopeHash(id)) != 32 {
+	if id := deriveRunnerBindingID("c1:u1", "dev-1", "Mac-Codex", "codex"); !strings.HasPrefix(id, "lr-") || len(runnerScopeHash(id)) != 32 {
 		t.Fatalf("unexpected bindingID/hash %q", id)
 	}
 	if got := sanitizeRunnerSingleLine("line1\nline2", 20); got != "line1" {
@@ -216,7 +263,67 @@ func TestCrossPlatformCoverageRunnerMCPBridgeClient(t *testing.T) {
 	if err := auth.SaveLoginTokenData(cfgDir, &auth.TokenData{CorpID: "c1", UserID: "u1", AccessToken: "tok", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	if owner, err := runnerCurrentOwner(); err != nil || owner != "c1:u1" {
-		t.Fatalf("runnerCurrentOwner = (%q, %v)", owner, err)
+	if owner, err := runnerCurrentOwner(); err != nil || owner.selector != "c1:u1" {
+		t.Fatalf("runnerCurrentOwner = (%+v, %v)", owner, err)
 	}
+}
+
+func TestCrossPlatformCoverageRunnerTransientBindingLookup(t *testing.T) {
+	const missing = `{"success":false,"errorCode":"RUNNER_NOT_FOUND","errorMsg":"runner binding not found"}`
+	const ok = `{"success":true,"data":{"cancelRequested":true}}`
+	caller := &runnerFakeMCPCaller{}
+	InitDepsForTest(t, caller)
+	synctest.Test(t, func(t *testing.T) {
+		for _, tool := range []string{runnerToolClaim, runnerToolStart, runnerToolHeartbeat, runnerToolEvent, runnerToolComplete, runnerToolUnregister, runnerToolRegister, runnerToolList} {
+			caller.calls = nil
+			caller.responses = map[string][]string{tool: {missing, missing, ok}}
+			var req any = runnerEventRequest{BindingID: "fixture", TaskID: "t", AssignmentID: "a", Seq: 2}
+			if tool == runnerToolUnregister {
+				req = runnerUnregisterRequest{BindingID: "fixture", Reason: "shutdown"}
+			}
+			var out runnerEventData
+			err := callRunnerMCP(t.Context(), tool, req, &out)
+			if tool == runnerToolRegister || tool == runnerToolList {
+				if err == nil || len(caller.calls) != 1 {
+					t.Fatal(tool, err)
+				}
+				continue
+			}
+			if err != nil || !out.CancelRequested || len(caller.calls) != 3 || !reflect.DeepEqual(caller.calls[0], caller.calls[2]) {
+				t.Fatal(tool, err, caller.calls)
+			}
+		}
+		caller.calls = nil
+		caller.responses = map[string][]string{runnerToolUnregister: {missing, ok}}
+		if _, err := newRunnerBridgeClient().Unregister(t.Context(), runnerUnregisterRequest{BindingID: "fixture", Reason: "unbind"}); err == nil || len(caller.calls) != 1 {
+			t.Fatal("explicit unbind must not retry", err, caller.calls)
+		}
+		for _, test := range []struct {
+			code, msg string
+			calls     int
+		}{
+			{runnerErrRunnerNotFound, "runner binding not found", 4},
+			{runnerErrRunnerNotFound, "runner binding is not active", 1},
+			{runnerErrRunnerRevoked, "runner binding not found", 1},
+			{runnerErrOrgForbidden, "denied", 1},
+			{runnerErrUnauthorized, "denied", 1},
+		} {
+			caller.calls = nil
+			failure := &apperrors.Error{Message: test.msg, ServerDiag: apperrors.ServerDiagnostics{ServerErrorCode: test.code}}
+			caller.errs = map[string]error{runnerToolEvent: failure}
+			_, err := newRunnerBridgeClient().ReportEvent(t.Context(), runnerEventRequest{BindingID: "fixture"})
+			if !errors.Is(err, failure) || len(caller.calls) != test.calls {
+				t.Fatal(test, err, len(caller.calls))
+			}
+		}
+		caller.errs = nil
+		caller.calls = nil
+		caller.responses = map[string][]string{runnerToolClaim: {missing, ok}}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := newRunnerBridgeClient().Claim(ctx, runnerClaimRequest{BindingID: "fixture"})
+		if !errors.Is(err, context.Canceled) || len(caller.calls) != 1 {
+			t.Fatal("cancelled lookup retried", err)
+		}
+	})
 }

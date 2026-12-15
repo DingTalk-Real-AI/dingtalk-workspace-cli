@@ -176,7 +176,8 @@ func digitalEmployeeAdapterFlagNames() []string {
 
 func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {
 	// 共用 dev connect 的模型/目录/权限解析；未挂载的机器人选项保持零值。
-	opts, err := connectAgentOptionsFromCommand(cmd)
+	channel, _ := resolveDigitalEmployeeChannel(cmd)
+	opts, err := connectOptionsForChannel(cmd, channel)
 	if err != nil {
 		return opts, err
 	}
@@ -184,7 +185,6 @@ func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {
 	if opts.Command == "" {
 		opts.Command = strings.TrimSpace(os.Getenv("DWS_AGENT_CMD"))
 	}
-	channel, _ := resolveDigitalEmployeeChannel(cmd)
 	if channel == "codex" {
 		// 只记住显式模式；旧的 Yolo 布尔默认值不能等价为用户选择完全访问。
 		mode := ""
@@ -223,6 +223,9 @@ func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {
 		if e != nil || !info.IsDir() {
 			return opts, fmt.Errorf("agent-workdir 必须是存在的目录")
 		}
+	}
+	if channel != "orca" {
+		opts.OrcaAgent, opts.OrcaBot, opts.OrcaTerminal = "", "", ""
 	}
 	// 不继承机器人白名单环境变量：staffId 与员工开放 ID 不可混用。
 	opts.AllowedUsers = splitCommaList(devAppStringFlag(cmd, "allowed-users"))

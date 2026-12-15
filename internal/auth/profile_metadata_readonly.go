@@ -24,6 +24,25 @@ import (
 
 type ProfileMetadata = profilemetadata.ProfileMetadata
 
+// ResolveProfileChoiceReadOnly returns the selected profile and whether another
+// active identity is available, from the same read-only metadata snapshot.
+func ResolveProfileChoiceReadOnly(configDir, selector string) (*Profile, bool, error) {
+	cfg, err := loadProfileMetadataReadOnly(configDir)
+	if err != nil || cfg == nil {
+		return nil, false, err
+	}
+	p, err := resolveProfileFromSnapshot(cfg, selector)
+	if err != nil || p == nil {
+		return nil, false, err
+	}
+	for _, other := range cfg.Profiles {
+		if other.Status == ProfileStatusActive && other.UserID != "" && ProfileSelector(other) != ProfileSelector(*p) {
+			return p, true, nil
+		}
+	}
+	return p, false, nil
+}
+
 // ResolveProfileMetadataReadOnly reads only non-sensitive profiles.json metadata.
 // Keep selection and normalization pure so startup checks do not initialize auth.
 func ResolveProfileMetadataReadOnly(configDir, selector string) (*ProfileMetadata, error) {
