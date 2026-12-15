@@ -13,6 +13,10 @@ import (
 
 func TestCrossPlatformCoverageProxyBeforeHostIdentity(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ CWD string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.CWD != "" {
+			t.Error("proxy must default to the server request root", err)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"exit_code": 2, "stderr": ""})
 	}))
 	defer s.Close()

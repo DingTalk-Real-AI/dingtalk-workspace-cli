@@ -16,6 +16,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
@@ -486,5 +487,22 @@ func TestCrossPlatformCoverageAicardTemplateBOMByteLimit(t *testing.T) {
 	}
 	if _, err := validateAicardTemplate(append(withBOM, ' ')); err == nil {
 		t.Fatal("BOM allowed the input byte limit to be exceeded")
+	}
+}
+
+func TestServerAicardTemplateInput(t *testing.T) {
+	dir := t.TempDir()
+	ctx := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer, FS: execctx.FSContext{Mode: execctx.FSModeEphemeral, AllowedRoot: dir, WorkDir: dir}})
+	_, err := readAicardTemplateFileContext(ctx, "missing.json")
+	var classified *apperrors.Error
+	if !errors.As(err, &classified) || classified.Category != apperrors.CategoryValidation {
+		t.Fatalf("missing template: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "template.json"), []byte("\xef\xbb\xbf{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := readAicardTemplateFileContext(ctx, "template.json")
+	if err != nil || string(data) != "{}" {
+		t.Fatalf("BOM: %q %v", data, err)
 	}
 }

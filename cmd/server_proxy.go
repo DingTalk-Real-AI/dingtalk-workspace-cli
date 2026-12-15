@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/server"
@@ -15,11 +14,7 @@ func runServerProxy(args []string) (bool, int) {
 	if endpoint == "" || server.IsServeInvocation(args) {
 		return false, 0
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "dws server client: cannot resolve working directory")
-		return true, 5
-	}
+	// The client directory is outside the server jail. Default to the request root.
 	stdin := os.Stdin
-	return true, server.RunClient(context.Background(), server.ClientOptions{URL: endpoint, Args: args, CWD: cwd, Env: os.Getenv, Stdin: stdin, ReadStdin: !(isatty.IsTerminal(stdin.Fd()) || isatty.IsCygwinTerminal(stdin.Fd())), Stdout: os.Stdout, Stderr: os.Stderr})
+	return true, server.RunClient(context.Background(), server.ClientOptions{URL: endpoint, Args: args, Env: os.Getenv, Stdin: stdin, ReadStdin: !(isatty.IsTerminal(stdin.Fd()) || isatty.IsCygwinTerminal(stdin.Fd())), Stdout: os.Stdout, Stderr: os.Stderr})
 }

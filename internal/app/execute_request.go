@@ -55,7 +55,7 @@ func NewServerRuntime() *ServerRuntime {
 	}
 	network, err := netpolicy.Resolve(netpolicy.Settings{}, netpolicy.Overrides{}, netpolicy.SnapshotEnvironment())
 	return &ServerRuntime{routing: execctx.RoutingContext{BaseURL: config.GetMCPBaseURL(), Override: authpkg.MCPBaseURLOverride(), AITableURL: os.Getenv("DINGTALK_AITABLE_MCP_URL"), AITableHelperURL: os.Getenv("DINGTALK_AITABLE_HELPER_MCP_URL")}, requestProducts: products, visibleProducts: resolveVisibleProducts(), network: network, trustedDomains: strings.Split(os.Getenv("DWS_TRUSTED_DOMAINS"), ","), allowHTTP: os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") == "1", initErr: err, engine: newPipelineEngine(), transport: &http.Transport{
-		MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
+		ForceAttemptHTTP2: true, MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: time.Second,
 	}}
 }

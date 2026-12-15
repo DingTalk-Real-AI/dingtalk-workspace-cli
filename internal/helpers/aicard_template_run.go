@@ -68,17 +68,13 @@ func readAicardTemplateFileContext(ctx context.Context, path string) ([]byte, er
 	if execctx.IsServerMode(ctx) {
 		f, err := execctx.OpenFile(ctx, path, os.O_RDONLY, 0)
 		if err != nil {
-			return nil, err
+			if _, ok := err.(*execctx.PathError); ok {
+				return nil, err
+			}
+			return nil, apperrors.NewValidation("Cannot inspect template file", apperrors.WithCause(err))
 		}
 		defer f.Close()
-		info, err := f.Stat()
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() || info.Size() > aicardTemplateMaxBytes {
-			return nil, apperrors.NewValidation("invalid template size")
-		}
-		return io.ReadAll(io.LimitReader(f, aicardTemplateMaxBytes+1))
+		return readAicardTemplateContent(f)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -92,6 +88,10 @@ func readAicardTemplateFileContext(ctx context.Context, path string) ([]byte, er
 		return nil, apperrors.NewValidation("Cannot open template file", apperrors.WithCause(err))
 	}
 	defer file.Close()
+	return readAicardTemplateContent(file)
+}
+
+func readAicardTemplateContent(file *os.File) ([]byte, error) {
 	data, err := aicardTemplateReadAll(io.LimitReader(file, aicardTemplateMaxBytes+1))
 	if err != nil {
 		return nil, apperrors.NewValidation("Cannot read template file", apperrors.WithCause(err))
