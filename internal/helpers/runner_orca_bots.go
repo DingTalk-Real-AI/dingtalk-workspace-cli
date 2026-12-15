@@ -63,6 +63,7 @@ var (
 	orcaBotRescanInterval      = runnerOrcaBotRescanEvery
 	orcaBotTransientMaxRetries = 3
 	orcaBotsHomeDir            = homeDir
+	orcaBotsReadDir            = os.ReadDir
 	orcaBotsStat               = os.Stat
 	orcaResolveExecAgent       = resolveExecAgent
 )
@@ -360,7 +361,7 @@ func orcaBotsDirFingerprint() string {
 		return ""
 	}
 	root := filepath.Join(home, ".orca", "bots")
-	entries, err := os.ReadDir(root)
+	entries, err := orcaBotsReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "absent"

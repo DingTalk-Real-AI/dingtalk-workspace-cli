@@ -114,6 +114,10 @@ esac
 
 func fakeOrcaBot(t *testing.T, mode string) *fakeOrca {
 	t.Helper()
+	clearChannelEnv(t)
+	t.Setenv("DWS_ORCA_AGENT", "")
+	t.Setenv("DWS_ORCA_BOT", "")
+	t.Setenv("DWS_ORCA_TERMINAL", "")
 	o := newFakeOrca(t, mode)
 	if err := os.WriteFile(o.bin, []byte(fakeOrcaBotScript), 0o755); err != nil {
 		t.Fatal(err)

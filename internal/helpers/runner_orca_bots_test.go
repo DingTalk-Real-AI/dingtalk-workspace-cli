@@ -471,6 +471,11 @@ func setupFakeRunnerOrcaWorker(t *testing.T, mode string) (*fakeOrca, *runnerWor
 		orcaBotRescanInterval = origRescan
 	})
 
+	clearChannelEnv(t)
+	t.Setenv("DWS_ORCA_AGENT", "")
+	t.Setenv("DWS_ORCA_BOT", "")
+	t.Setenv("DWS_ORCA_TERMINAL", "")
+	t.Setenv(orcaBotsLocalEnableEnv, "")
 	o := newFakeOrca(t, mode)
 	if err := os.WriteFile(o.bin, []byte(fakeRunnerOrcaMultiBotScript), 0o755); err != nil {
 		t.Fatal(err)
@@ -1504,6 +1509,11 @@ func TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence
 }
 
 func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
+	clearChannelEnv(t)
+	t.Setenv("DWS_ORCA_AGENT", "")
+	t.Setenv("DWS_ORCA_BOT", "")
+	t.Setenv("DWS_ORCA_TERMINAL", "")
+	t.Setenv(orcaBotsLocalEnableEnv, "")
 	t.Run("turn failure messages, env opt-out, codec, route parsing, notice classification, and RPC error filter", func(t *testing.T) {
 		if f := employeeOrcaTurnFailure(&orcaTurnError{Code: orcaCodeBotNotSupported}); !strings.Contains(f.Reply, "不支持") {
 			t.Fatalf("not supported failure = %+v", f)
@@ -1596,7 +1606,7 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 			t.Fatalf("expected minimal fallback summary: %s", minimal[:120])
 		}
 
-		// Fingerprint edge cases: empty home, absent dir, non-dir bots path, stat failure.
+		// Fingerprint edge cases: empty home, absent dir, non-NotExist read failure, stat failure.
 		testseam.Swap(t, &orcaBotsHomeDir, func() string { return "" })
 		if got := orcaBotsDirFingerprint(); got != "" {
 			t.Fatalf("empty home fingerprint = %q", got)
@@ -1606,20 +1616,14 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 		if got := orcaBotsDirFingerprint(); got != "absent" {
 			t.Fatalf("absent bots dir fingerprint = %q", got)
 		}
-		orcaDir := filepath.Join(tmpHome, ".orca")
-		if err := os.MkdirAll(orcaDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		botsPath := filepath.Join(orcaDir, "bots")
-		if err := os.WriteFile(botsPath, []byte("not-a-dir"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testseam.Swap(t, &orcaBotsReadDir, func(string) ([]os.DirEntry, error) {
+			return nil, errors.New("read dir permission denied")
+		})
 		if got := orcaBotsDirFingerprint(); got != "" {
-			t.Fatalf("file-as-bots-dir fingerprint = %q", got)
+			t.Fatalf("read-dir error fingerprint = %q", got)
 		}
-		if err := os.Remove(botsPath); err != nil {
-			t.Fatal(err)
-		}
+		testseam.Swap(t, &orcaBotsReadDir, os.ReadDir)
+		botsPath := filepath.Join(tmpHome, ".orca", "bots")
 		if err := os.MkdirAll(filepath.Join(botsPath, "b1"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -2046,6 +2050,11 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges(t *testing.T) {
+	clearChannelEnv(t)
+	t.Setenv("DWS_ORCA_AGENT", "")
+	t.Setenv("DWS_ORCA_BOT", "")
+	t.Setenv("DWS_ORCA_TERMINAL", "")
+	t.Setenv(orcaBotsLocalEnableEnv, "")
 	t.Run("runnerNewForwarder default-bot Home check, effectiveOperations, triggerBotsScan, and discovery loop ticks", func(t *testing.T) {
 		t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 		o := newFakeOrca(t, "")
