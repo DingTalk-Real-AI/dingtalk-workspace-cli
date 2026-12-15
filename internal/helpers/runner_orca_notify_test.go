@@ -122,6 +122,127 @@ func TestBuildNeedsYouNotifyRequest(t *testing.T) {
 	}
 }
 
+func TestBuildDoneItemNotifyRequestAndDetail(t *testing.T) {
+	bot := runnerOrcaBotInfo{ID: "bot-1", Name: "Codex Bot"}
+	nowMs := int64(1_700_000_000_000)
+
+	// Invalid status / empty UID ignored.
+	if _, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{UID: "", Status: "done"}, "", nowMs); ok {
+		t.Fatal("empty uid must be ignored")
+	}
+	if _, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{UID: "u1", Status: "in_progress"}, "", nowMs); ok {
+		t.Fatal("non-done status must be ignored")
+	}
+
+	// ClosedAt marker + closeNote + numbered title + chat normalization.
+	req1, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:       "u1",
+		Number:    3,
+		Title:     "预发回归验证",
+		Status:    "done",
+		CloseNote: "全部单测通过。",
+		ClosedAt:  nowMs - 200,
+		Chat: &struct {
+			ID    string `json:"id"`
+			Kind  string `json:"kind"`
+			Title string `json:"title"`
+			Gone  bool   `json:"gone"`
+		}{ID: "chat:chat-done-1"},
+	}, "ignored comment", nowMs)
+	if !ok || req1.Kind != runnerNotifyKindBotReport || !isDoneItemNotifyRequest(req1) ||
+		req1.EventID != fmt.Sprintf("item:u1:done:%d", nowMs-200) || req1.Title != "#3 预发回归验证" ||
+		req1.Summary != "全部单测通过。" || req1.ChatID != "chat-done-1" || req1.OccurredAtMs != nowMs-200 {
+		t.Fatalf("unexpected done item request: %+v", req1)
+	}
+
+	// Fallback markers (lastEventId -> version) and fallback summaries (closeComment -> doneMeans -> desc -> title -> default) + gone chat.
+	req2, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:      "u2",
+		Status:   "done",
+		LastEvID: "e15",
+		Updated:  nowMs - 100,
+		Chat: &struct {
+			ID    string `json:"id"`
+			Kind  string `json:"kind"`
+			Title string `json:"title"`
+			Gone  bool   `json:"gone"`
+		}{ID: "chat-gone", Gone: true},
+	}, "Bot closing summary", nowMs)
+	if !ok || req2.EventID != "item:u2:done:e15" || req2.Summary != "Bot closing summary" || req2.ChatID != "" || req2.OccurredAtMs != nowMs-100 {
+		t.Fatalf("unexpected closeComment fallback: %+v", req2)
+	}
+
+	req3, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:       "u3",
+		Status:    "done",
+		Version:   5,
+		DoneMeans: "验收标准已满足",
+	}, "", nowMs)
+	if !ok || req3.EventID != "item:u3:done:v5" || req3.Summary != "验收标准已满足" || req3.OccurredAtMs != nowMs {
+		t.Fatalf("unexpected doneMeans fallback: %+v", req3)
+	}
+
+	req4, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:    "u4",
+		Status: "done",
+		Desc:   "Item description",
+	}, "", nowMs)
+	if !ok || req4.Summary != "Item description" {
+		t.Fatalf("unexpected desc fallback: %+v", req4)
+	}
+
+	req5, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:    "u5",
+		Status: "done",
+		Title:  "Only title",
+	}, "", nowMs)
+	if !ok || req5.Summary != "Only title" {
+		t.Fatalf("unexpected title fallback: %+v", req5)
+	}
+
+	req6, ok := buildDoneItemNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:    "u6",
+		Status: "done",
+	}, "", nowMs)
+	if !ok || req6.Summary == "" {
+		t.Fatalf("unexpected default summary fallback: %+v", req6)
+	}
+
+	// listBotDoneItems and inspectDoneItemDetail edge cases.
+	f := scriptedOrca(t,
+		orcaFailure("bot item list --bot bot-1 --status done --limit 20", "runtime_error"),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":"bad"}`),
+		orcaFailure("bot item show u-err", "runtime_error"),
+		orcaOK("bot item show u-bad", `{"events":"bad"}`),
+		orcaOK("bot item show u-owner", `{"events":[
+			{"kind":"commented","actor":{"kind":"bot"},"data":{"text":"working"}},
+			{"kind":"status","actor":{"kind":"owner"},"data":{"to":"done"}}
+		]}`),
+		orcaOK("bot item show u-bot", `{"events":[
+			{"kind":"commented","actor":{"kind":"bot"},"data":{"text":"已完成全部验证，可合并。"}},
+			{"kind":"status","actor":{"kind":"bot"},"data":{"to":"done"}}
+		]}`),
+	)
+	if _, ok := f.listBotDoneItems(context.Background(), "bot-1"); ok {
+		t.Fatal("expected failure on done item list error")
+	}
+	if _, ok := f.listBotDoneItems(context.Background(), "bot-1"); ok {
+		t.Fatal("expected failure on done item list malformed json")
+	}
+	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-err"); owner || comment != "" {
+		t.Fatalf("show error = (%v, %q)", owner, comment)
+	}
+	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-bad"); owner || comment != "" {
+		t.Fatalf("show malformed = (%v, %q)", owner, comment)
+	}
+	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-owner"); !owner || comment != "" {
+		t.Fatalf("owner closed = (%v, %q)", owner, comment)
+	}
+	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-bot"); owner || comment != "已完成全部验证，可合并。" {
+		t.Fatalf("bot closed = (%v, %q)", owner, comment)
+	}
+}
+
 func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 	bot := runnerOrcaBotInfo{ID: "bot-1", Name: "Codex Bot"}
 	nowMs := int64(1_700_000_000_000)
@@ -465,23 +586,29 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 
 	// Bots unavailable -> not complete.
 	fUnavail := scriptedOrca(t, orcaFailure("bot list", "runtime_error"))
-	if _, complete := w.collectProactiveEvents(context.Background(), fUnavail, nowMs); complete {
+	if _, complete := w.collectProactiveEvents(context.Background(), fUnavail, nil, nowMs); complete {
 		t.Fatal("unavailable bots must return complete=false")
 	}
 
 	// Only paused bots -> empty, complete=true.
 	fPaused := scriptedOrca(t, orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"Paused","paused":true}]}`))
-	if evs, complete := w.collectProactiveEvents(context.Background(), fPaused, nowMs); !complete || len(evs) != 0 {
+	if evs, complete := w.collectProactiveEvents(context.Background(), fPaused, nil, nowMs); !complete || len(evs) != 0 {
 		t.Fatalf("paused only = (%d, %v)", len(evs), complete)
 	}
 
-	// Partial failures (item list fail + runs fail) & dedup + sorting.
+	// Partial failures (item list fail + done list fail + runs fail) & dedup + sorting.
 	fPartial := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"},{"id":"bot-2","name":"B2"}]}`),
 		orcaFailure("bot item list --bot bot-1 --status needs-you --limit 50", "runtime_error"),
+		orcaFailure("bot item list --bot bot-1 --status done --limit 20", "runtime_error"),
 		orcaOK("bot item list --bot bot-2 --status needs-you --limit 50", `{"items":[
 			{"uid":"u1","status":"needs_you","lastEventId":"e1","title":"T1"},
 			{"uid":"u1","status":"needs_you","lastEventId":"e1","title":"T1 dup"}
+		]}`),
+		orcaOK("bot item list --bot bot-2 --status done --limit 20", `{"items":[
+			{"uid":"d1","status":"done","closedAt":1700000000000,"title":"D1","closeNote":"Done!"},
+			{"uid":"d1","status":"done","closedAt":1700000000000,"title":"D1 dup"},
+			{"uid":"","status":"done","title":"Invalid"}
 		]}`),
 		orcaOK("automations list", `{"automations":[
 			{"id":"a1","name":"A1","enabled":true,"bot":{"botId":"bot-1"}},
@@ -493,8 +620,8 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 			{"id":"r1","trigger":"scheduled","status":"completed","outputSnapshot":"dup"}
 		]}`),
 	)
-	evs, complete := w.collectProactiveEvents(context.Background(), fPartial, nowMs)
-	if complete || len(evs) != 2 || evs[0].EventID != "auto:a2:r1:completed" || evs[1].EventID != "item:u1:e1" {
+	evs, complete := w.collectProactiveEvents(context.Background(), fPartial, nil, nowMs)
+	if complete || len(evs) != 3 || evs[0].EventID != "auto:a2:r1:completed" || evs[1].EventID != "item:d1:done:1700000000000" || evs[2].EventID != "item:u1:e1" {
 		t.Fatalf("partial scan = (%+v, %v)", evs, complete)
 	}
 
@@ -503,9 +630,10 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 	fAutoFail := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaFailure("automations list", "runtime_error"),
 	)
-	if _, complete := wAutoFail.collectProactiveEvents(context.Background(), fAutoFail, nowMs); complete {
+	if _, complete := wAutoFail.collectProactiveEvents(context.Background(), fAutoFail, nil, nowMs); complete {
 		t.Fatal("automations list failure must set complete=false")
 	}
 
@@ -514,21 +642,23 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 	fCache := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations list", `{"automations":[{"id":"a1","name":"A1","enabled":true,"bot":{"botId":"bot-1"}}]}`),
 		orcaOK("automations runs --id a1 --limit 20", `{"runs":[]}`),
 		// Second scan 10s later skips `automations list` and hits cached a1 directly.
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations runs --id a1 --limit 20", `{"runs":[]}`),
 	)
-	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nowMs); !complete {
+	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nil, nowMs); !complete {
 		t.Fatal("initial cached scan must succeed")
 	}
-	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nowMs+10_000); !complete {
+	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nil, nowMs+10_000); !complete {
 		t.Fatal("cached scan within TTL must succeed without calling automations list again")
 	}
 
-	// Context cancellation mid-bot loop and mid-automation loop.
+	// Context cancellation mid-bot loop (before done list and before next bot) and mid-automation loop.
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	fCancel1 := &orcaForwarder{bin: "orca"}
 	step1 := 0
@@ -542,8 +672,28 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 		}
 		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
 	})
-	if _, complete := w.collectProactiveEvents(ctx1, fCancel1, nowMs); complete {
+	if _, complete := w.collectProactiveEvents(ctx1, fCancel1, nil, nowMs); complete {
 		t.Fatal("canceled ctx mid-item loop must return false")
+	}
+
+	ctx1b, cancel1b := context.WithCancel(context.Background())
+	fCancel1b := &orcaForwarder{bin: "orca"}
+	step1b := 0
+	testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		step1b++
+		switch step1b {
+		case 1:
+			fCancel1b.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"bots":[{"id":"bot-1","name":"B1"},{"id":"bot-2","name":"B2"}]}}`}
+		case 2:
+			fCancel1b.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"items":[]}}`}
+		default:
+			cancel1b()
+			fCancel1b.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"items":[]}}`}
+		}
+		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+	})
+	if _, complete := w.collectProactiveEvents(ctx1b, fCancel1b, nil, nowMs); complete {
+		t.Fatal("canceled ctx before second bot must return false")
 	}
 
 	ctx2, cancel2 := context.WithCancel(context.Background())
@@ -554,9 +704,9 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 		switch step {
 		case 1:
 			fCancel2.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"bots":[{"id":"bot-1","name":"B1"}]}}`}
-		case 2:
+		case 2, 3:
 			fCancel2.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"items":[]}}`}
-		case 3:
+		case 4:
 			fCancel2.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"automations":[{"id":"a1","name":"A1","enabled":true,"bot":{"botId":"bot-1"}},{"id":"a2","name":"A2","enabled":true,"bot":{"botId":"bot-1"}}]}}`}
 		default:
 			cancel2()
@@ -564,7 +714,7 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 		}
 		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
 	})
-	if _, complete := w.collectProactiveEvents(ctx2, fCancel2, nowMs); complete {
+	if _, complete := w.collectProactiveEvents(ctx2, fCancel2, nil, nowMs); complete {
 		t.Fatal("canceled ctx mid-runs loop must return false")
 	}
 }
@@ -610,18 +760,52 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 		t.Fatal("incomplete scan must not finish baseline")
 	}
 
-	// Cycle 2: complete baseline records existing item WITHOUT pushing.
+	// Cycle 2: complete baseline records existing items (needs_you + done) WITHOUT pushing.
 	fBase := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"old","status":"needs_you","lastEventId":"e0","title":"Old"}]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[{"uid":"old-done","status":"done","closedAt":1699999999000,"title":"Old Done"}]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	w.runOrcaProactiveNotifyCycle(context.Background(), fBase, ledger, ledgerPath)
-	if !ledger.BaselineDone || len(client.notifies) != 0 || ledger.SeenEvents["item:old:e0"] == 0 {
-		t.Fatalf("baseline failed: done=%v notifies=%d seen=%+v", ledger.BaselineDone, len(client.notifies), ledger.SeenEvents)
+	if !ledger.BaselineDone || !ledger.DoneItemsBaselineDone || len(client.notifies) != 0 || ledger.SeenEvents["item:old:e0"] == 0 || ledger.SeenEvents["item:old-done:done:1699999999000"] == 0 {
+		t.Fatalf("baseline failed: done=%v doneBase=%v notifies=%d seen=%+v", ledger.BaselineDone, ledger.DoneItemsBaselineDone, len(client.notifies), ledger.SeenEvents)
 	}
 
-	// Cycle 3: advance past automation cache TTL -> new needs_you item + new automation completion -> P0-1 registered and delivered!
+	// Cycle 2b: upgraded ledger (BaselineDone=true, DoneItemsBaselineDone=false) must NEVER flood historical done items.
+	now = now.Add(2 * time.Minute)
+	upgraded := &orcaNotifyLedgerState{
+		Version:               orcaNotifyLedgerVersion,
+		BaselineDone:          true,
+		DoneItemsBaselineDone: false,
+		SeenEvents:            map[string]int64{},
+		Pending:               map[string]*orcaNotifyPendingItem{},
+	}
+	// Incomplete scan skips done items without marking DoneItemsBaselineDone.
+	fUpgradeInc := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[{"uid":"hist-done","status":"done","closedAt":1699999998000,"title":"Hist"}]}`),
+		orcaFailure("automations list", "runtime_error"),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fUpgradeInc, upgraded, ledgerPath)
+	if upgraded.DoneItemsBaselineDone || len(client.notifies) != 0 {
+		t.Fatalf("incomplete upgrade scan must not mark done baseline or push: doneBase=%v notifies=%d", upgraded.DoneItemsBaselineDone, len(client.notifies))
+	}
+	// Complete scan seeds historical done items silently and sets DoneItemsBaselineDone=true.
+	now = now.Add(2 * time.Minute)
+	fUpgradeOK := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[{"uid":"hist-done","status":"done","closedAt":1699999998000,"title":"Hist"}]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fUpgradeOK, upgraded, ledgerPath)
+	if !upgraded.DoneItemsBaselineDone || len(client.notifies) != 0 || upgraded.SeenEvents["item:hist-done:done:1699999998000"] == 0 {
+		t.Fatalf("upgrade baseline failed: doneBase=%v notifies=%d seen=%+v", upgraded.DoneItemsBaselineDone, len(client.notifies), upgraded.SeenEvents)
+	}
+
+	// Cycle 3: advance past automation cache TTL -> new needs_you + new bot-closed done item (with bot comment) + owner-closed done item (silently skipped) + new automation completion!
 	now = now.Add(2 * time.Minute)
 	fNew := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
@@ -629,26 +813,44 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 			{"uid":"old","status":"needs_you","lastEventId":"e0","title":"Old"},
 			{"uid":"new1","status":"needs_you","lastEventId":"e1","title":"Need approval","chat":{"id":"chat-new1"}}
 		]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[
+			{"uid":"done-bot","number":3,"status":"done","closedAt":1700000100000,"title":"压测验证","chat":{"id":"chat-done1"}},
+			{"uid":"done-owner","number":4,"status":"done","closedAt":1700000101000,"title":"手动关闭","chat":{"id":"chat-done2"}}
+		]}`),
+		orcaOK("bot item show done-bot", `{"events":[
+			{"kind":"commented","actor":{"kind":"bot"},"data":{"text":"压测指标全部达标，已完成。"}},
+			{"kind":"status","actor":{"kind":"bot"},"data":{"to":"done"}}
+		]}`),
+		orcaOK("bot item show done-owner", `{"events":[
+			{"kind":"status","actor":{"kind":"owner"},"data":{"to":"done"}}
+		]}`),
 		orcaOK("automations list", `{"automations":[{"id":"auto-1","name":"Daily","enabled":true,"bot":{"botId":"bot-1"}}]}`),
 		orcaOK("automations runs --id auto-1 --limit 20", `{"runs":[{"id":"r1","trigger":"scheduled","status":"completed","chatSessionId":"chat-auto1","outputSnapshot":"All green"}]}`),
 	)
 	w.runOrcaProactiveNotifyCycle(context.Background(), fNew, ledger, ledgerPath)
-	if len(client.notifies) != 2 {
-		t.Fatalf("expected 2 notifies, got %+v", client.notifies)
+	if len(client.notifies) != 3 {
+		t.Fatalf("expected 3 notifies (needs_you + bot-done + automation), got %+v", client.notifies)
 	}
-	if w.issued["orca-bot:bot-1:chat-new1"] != "1" || w.issued["orca-bot:bot-1:chat-auto1"] != "1" {
+	if w.issued["orca-bot:bot-1:chat-new1"] != "1" || w.issued["orca-bot:bot-1:chat-done1"] != "1" || w.issued["orca-bot:bot-1:chat-auto1"] != "1" {
 		t.Fatalf("P0-1 issued map missing new chats: %+v", w.issued)
 	}
+	if ledger.SeenEvents["item:done-owner:done:1700000101000"] == 0 {
+		t.Fatal("owner-closed done item should be recorded seen without notifying")
+	}
 
-	// Cycle 4: same events again (advance past cache TTL) -> zero duplicates!
+	// Cycle 4: same events again (advance past cache TTL) -> zero duplicates and zero extra item show calls!
 	now = now.Add(2 * time.Minute)
 	fRepeat := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"new1","status":"needs_you","lastEventId":"e1","title":"Need approval","chat":{"id":"chat-new1"}}]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[
+			{"uid":"done-bot","number":3,"status":"done","closedAt":1700000100000,"title":"压测验证","chat":{"id":"chat-done1"}},
+			{"uid":"done-owner","number":4,"status":"done","closedAt":1700000101000,"title":"手动关闭","chat":{"id":"chat-done2"}}
+		]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	w.runOrcaProactiveNotifyCycle(context.Background(), fRepeat, ledger, ledgerPath)
-	if len(client.notifies) != 2 {
+	if len(client.notifies) != 3 {
 		t.Fatalf("expected no duplicate notifies, got %d", len(client.notifies))
 	}
 
@@ -709,6 +911,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	fEmpty := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"new1","status":"needs_you","lastEventId":"e1","title":"T"}]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	// Also put an already-pending event id into items to cover `_, pending := ledger.Pending[ev.EventID]` skip.
@@ -756,6 +959,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	fEmpty2 := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty2, ledger, ledgerPath)
@@ -778,6 +982,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	fEmpty3 := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty3, ledger, ledgerPath)
@@ -794,6 +999,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	fEmpty4 := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty4, ledger, ledgerPath)
@@ -864,6 +1070,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	fEmpty5 := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	w2.runOrcaProactiveNotifyCycle(ctxMidLoop, fEmpty5, lMid, ledgerPath)
@@ -946,6 +1153,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	fEmpty6 := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
 		orcaOK("automations list", `{"automations":[]}`),
 	)
 	w2.runOrcaProactiveNotifyCycle(context.Background(), fEmpty6, lBreak, ledgerPath)

@@ -32,6 +32,7 @@ const (
 	orcaNotifyErrorSummaryMaxRunes = 320
 	orcaNotifyTitleMaxRunes        = 140
 	orcaNotifyMaxPages             = 10
+	orcaNotifyDoneItemsLimit       = 20
 	orcaNotifyRunsLimit            = 20
 	orcaNotifyMaxOutbox            = 64
 	orcaNotifyMaxSeenEvents        = 2048
@@ -56,16 +57,19 @@ type orcaNotifyAutomationCache struct {
 }
 
 type orcaBotItemRecord struct {
-	UID      string `json:"uid"`
-	Number   int    `json:"number"`
-	Title    string `json:"title"`
-	Desc     string `json:"description"`
-	Status   string `json:"status"`
-	Version  int    `json:"version"`
-	LastEvID string `json:"lastEventId"`
-	SnoozeMs *int64 `json:"snoozedUntil"`
-	Updated  int64  `json:"updatedAt"`
-	Chat     *struct {
+	UID       string `json:"uid"`
+	Number    int    `json:"number"`
+	Title     string `json:"title"`
+	Desc      string `json:"description"`
+	DoneMeans string `json:"doneMeans"`
+	CloseNote string `json:"closeNote"`
+	Status    string `json:"status"`
+	Version   int    `json:"version"`
+	LastEvID  string `json:"lastEventId"`
+	SnoozeMs  *int64 `json:"snoozedUntil"`
+	Updated   int64  `json:"updatedAt"`
+	ClosedAt  int64  `json:"closedAt"`
+	Chat      *struct {
 		ID    string `json:"id"`
 		Kind  string `json:"kind"`
 		Title string `json:"title"`
@@ -79,6 +83,17 @@ type orcaBotItemRecord struct {
 		Text string `json:"text"`
 		At   int64  `json:"at"`
 	} `json:"wait"`
+}
+
+type orcaBotItemEventRecord struct {
+	Kind  string `json:"kind"`
+	Actor *struct {
+		Kind string `json:"kind"`
+	} `json:"actor"`
+	Data struct {
+		To   string `json:"to"`
+		Text string `json:"text"`
+	} `json:"data"`
 }
 
 type orcaAutomationRecord struct {
@@ -143,10 +158,11 @@ type orcaNotifyPendingItem struct {
 }
 
 type orcaNotifyLedgerState struct {
-	Version      int                               `json:"version"`
-	BaselineDone bool                              `json:"baselineDone"`
-	SeenEvents   map[string]int64                  `json:"seenEvents,omitempty"`
-	Pending      map[string]*orcaNotifyPendingItem `json:"pending,omitempty"`
+	Version               int                               `json:"version"`
+	BaselineDone          bool                              `json:"baselineDone"`
+	DoneItemsBaselineDone bool                              `json:"doneItemsBaselineDone,omitempty"`
+	SeenEvents            map[string]int64                  `json:"seenEvents,omitempty"`
+	Pending               map[string]*orcaNotifyPendingItem `json:"pending,omitempty"`
 }
 
 func newOrcaNotifyLedgerState() *orcaNotifyLedgerState {
@@ -299,6 +315,65 @@ func (f *orcaForwarder) listBotNeedsYouItems(ctx context.Context, botID string) 
 	return all, true
 }
 
+func (f *orcaForwarder) listBotDoneItems(ctx context.Context, botID string) ([]orcaBotItemRecord, bool) {
+	callCtx, cancel := context.WithTimeout(ctx, orcaNotifyCallTimeout)
+	res := f.call(callCtx, []string{"bot", "item", "list", "--bot", botID, "--status", "done", "--limit", strconv.Itoa(orcaNotifyDoneItemsLimit)})
+	cancel()
+	if !res.parsed || !res.env.OK {
+		return nil, false
+	}
+	var out struct {
+		Items []orcaBotItemRecord `json:"items"`
+	}
+	if err := json.Unmarshal(res.env.Result, &out); err != nil {
+		return nil, false
+	}
+	return out.Items, true
+}
+
+// inspectDoneItemDetail fetches a newly completed item's event log once to
+// (1) skip items the owner closed manually in Orca, and (2) extract the bot's
+// final closing comment when closeNote is empty.
+func (f *orcaForwarder) inspectDoneItemDetail(ctx context.Context, itemUID string) (closedByOwner bool, closeComment string) {
+	callCtx, cancel := context.WithTimeout(ctx, orcaNotifyCallTimeout)
+	res := f.call(callCtx, []string{"bot", "item", "show", itemUID})
+	cancel()
+	if !res.parsed || !res.env.OK {
+		return false, ""
+	}
+	var out struct {
+		Events []orcaBotItemEventRecord `json:"events"`
+	}
+	if err := json.Unmarshal(res.env.Result, &out); err != nil {
+		return false, ""
+	}
+	checkedDoneActor := false
+	for i := len(out.Events) - 1; i >= 0; i-- {
+		ev := out.Events[i]
+		kind := strings.ToLower(strings.TrimSpace(ev.Kind))
+		actorKind := ""
+		if ev.Actor != nil {
+			actorKind = strings.ToLower(strings.TrimSpace(ev.Actor.Kind))
+		}
+		if !checkedDoneActor && kind == "status" && strings.ToLower(strings.TrimSpace(ev.Data.To)) == "done" {
+			checkedDoneActor = true
+			if actorKind == "owner" {
+				return true, ""
+			}
+			continue
+		}
+		if closeComment == "" && kind == "commented" && actorKind == "bot" {
+			if text := sanitizeOrcaNotifyMultiline(ev.Data.Text, orcaNotifySummaryMaxRunes); text != "" {
+				closeComment = text
+				if checkedDoneActor {
+					break
+				}
+			}
+		}
+	}
+	return false, closeComment
+}
+
 func (f *orcaForwarder) listLocalBotAutomations(ctx context.Context, localBots map[string]runnerOrcaBotInfo) ([]orcaAutomationRecord, bool) {
 	callCtx, cancel := context.WithTimeout(ctx, orcaNotifyCallTimeout)
 	res := f.call(callCtx, []string{"automations", "list"})
@@ -409,6 +484,85 @@ func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item or
 		BindingID:    bindingID,
 		EventID:      eventID,
 		Kind:         runnerNotifyKindNeedsYou,
+		BotID:        bot.ID,
+		BotName:      bot.Name,
+		ChatID:       chatID,
+		Title:        title,
+		Summary:      summary,
+		OccurredAtMs: occurredAt,
+		MetaJSON:     string(metaRaw),
+	}, true
+}
+
+func doneItemNotifyEventID(item orcaBotItemRecord) string {
+	uid := strings.TrimSpace(item.UID)
+	if uid == "" || strings.ToLower(strings.TrimSpace(item.Status)) != "done" {
+		return ""
+	}
+	marker := ""
+	if item.ClosedAt > 0 {
+		marker = strconv.FormatInt(item.ClosedAt, 10)
+	} else if ev := strings.TrimSpace(item.LastEvID); ev != "" {
+		marker = ev
+	} else {
+		marker = fmt.Sprintf("v%d", item.Version)
+	}
+	return fmt.Sprintf("item:%s:done:%s", uid, marker)
+}
+
+func isDoneItemNotifyRequest(req runnerNotifyRequest) bool {
+	return req.Kind == runnerNotifyKindBotReport && strings.Contains(req.MetaJSON, `"source":"orca_bot_item_done"`)
+}
+
+func buildDoneItemNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item orcaBotItemRecord, closeComment string, nowMs int64) (runnerNotifyRequest, bool) {
+	eventID := doneItemNotifyEventID(item)
+	if eventID == "" {
+		return runnerNotifyRequest{}, false
+	}
+	title := sanitizeOrcaBotText(item.Title, orcaNotifyTitleMaxRunes)
+	if item.Number > 0 && title != "" {
+		title = sanitizeOrcaBotText(fmt.Sprintf("#%d %s", item.Number, title), orcaNotifyTitleMaxRunes)
+	}
+	summary := sanitizeOrcaNotifyMultiline(item.CloseNote, orcaNotifySummaryMaxRunes)
+	if summary == "" {
+		summary = sanitizeOrcaNotifyMultiline(closeComment, orcaNotifySummaryMaxRunes)
+	}
+	if summary == "" {
+		summary = sanitizeOrcaNotifyMultiline(item.DoneMeans, orcaNotifySummaryMaxRunes)
+	}
+	if summary == "" {
+		summary = sanitizeOrcaNotifyMultiline(item.Desc, orcaNotifySummaryMaxRunes)
+	}
+	if summary == "" {
+		summary = title
+	}
+	if summary == "" {
+		summary = "任务已完成，可在 Orca 中查看完整记录。"
+	}
+	chatID := ""
+	if item.Chat != nil && !item.Chat.Gone {
+		chatID = normalizeOrcaBotChatID(item.Chat.ID)
+	}
+	occurredAt := item.ClosedAt
+	if occurredAt <= 0 {
+		occurredAt = item.Updated
+	}
+	if occurredAt <= 0 {
+		occurredAt = nowMs
+	}
+	metaRaw, _ := json.Marshal(struct {
+		Source     string `json:"source"`
+		ItemUID    string `json:"itemUid"`
+		ItemNumber int    `json:"itemNumber,omitempty"`
+	}{
+		Source:     "orca_bot_item_done",
+		ItemUID:    strings.TrimSpace(item.UID),
+		ItemNumber: item.Number,
+	})
+	return runnerNotifyRequest{
+		BindingID:    bindingID,
+		EventID:      eventID,
+		Kind:         runnerNotifyKindBotReport,
 		BotID:        bot.ID,
 		BotName:      bot.Name,
 		ChatID:       chatID,
@@ -576,7 +730,7 @@ func (w *runnerWorker) resolveLocalBotAutomations(
 	return autos, true
 }
 
-func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwarder, nowMs int64) ([]runnerNotifyRequest, bool) {
+func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwarder, ledger *orcaNotifyLedgerState, nowMs int64) ([]runnerNotifyRequest, bool) {
 	status, allBots := f.listAllLocalBots(ctx)
 	if status != "ready" {
 		return nil, false
@@ -606,13 +760,42 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 		items, ok := f.listBotNeedsYouItems(ctx, bot.ID)
 		if !ok {
 			complete = false
+		} else {
+			for _, item := range items {
+				req, emit := buildNeedsYouNotifyRequest(w.binding.BindingID, bot, item, nowMs)
+				if !emit || seen[req.EventID] {
+					continue
+				}
+				seen[req.EventID] = true
+				events = append(events, req)
+			}
+		}
+
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		doneItems, doneOK := f.listBotDoneItems(ctx, bot.ID)
+		if !doneOK {
+			complete = false
 			continue
 		}
-		for _, item := range items {
-			req, emit := buildNeedsYouNotifyRequest(w.binding.BindingID, bot, item, nowMs)
-			if !emit || seen[req.EventID] {
+		for _, item := range doneItems {
+			eventID := doneItemNotifyEventID(item)
+			if eventID == "" || seen[eventID] {
 				continue
 			}
+			closeComment := ""
+			if ledger != nil && ledger.BaselineDone && ledger.DoneItemsBaselineDone &&
+				ledger.SeenEvents[eventID] == 0 && ledger.Pending[eventID] == nil {
+				closedByOwner, comment := f.inspectDoneItemDetail(ctx, strings.TrimSpace(item.UID))
+				if closedByOwner {
+					ledger.SeenEvents[eventID] = nowMs
+					seen[eventID] = true
+					continue
+				}
+				closeComment = comment
+			}
+			req, _ := buildDoneItemNotifyRequest(w.binding.BindingID, bot, item, closeComment, nowMs)
 			seen[req.EventID] = true
 			events = append(events, req)
 		}
@@ -698,11 +881,12 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		return
 	}
 	nowMs := runnerNow().UnixMilli()
-	events, complete := w.collectProactiveEvents(ctx, f, nowMs)
+	seenBefore := len(ledger.SeenEvents)
+	events, complete := w.collectProactiveEvents(ctx, f, ledger, nowMs)
 	if ctx.Err() != nil {
 		return
 	}
-	dirty := false
+	dirty := len(ledger.SeenEvents) != seenBefore
 	if !ledger.BaselineDone {
 		if !complete {
 			return
@@ -711,13 +895,26 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 			ledger.SeenEvents[ev.EventID] = nowMs
 		}
 		ledger.BaselineDone = true
+		ledger.DoneItemsBaselineDone = true
 		_ = saveOrcaNotifyLedger(ledgerPath, ledger)
 		return
+	}
+	if !ledger.DoneItemsBaselineDone && complete {
+		for _, ev := range events {
+			if isDoneItemNotifyRequest(ev) {
+				ledger.SeenEvents[ev.EventID] = nowMs
+			}
+		}
+		ledger.DoneItemsBaselineDone = true
+		dirty = true
 	}
 
 	activeEvents := make(map[string]bool, len(events))
 	for _, ev := range events {
 		activeEvents[ev.EventID] = true
+		if isDoneItemNotifyRequest(ev) && !ledger.DoneItemsBaselineDone {
+			continue
+		}
 		if _, seen := ledger.SeenEvents[ev.EventID]; seen {
 			continue
 		}
