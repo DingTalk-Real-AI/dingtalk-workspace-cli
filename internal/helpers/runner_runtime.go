@@ -235,6 +235,7 @@ type runnerWorker struct {
 	botsScanTrigger            chan struct{}
 	proactiveNotifyTrigger     chan struct{}
 	notifyAutoCache            orcaNotifyAutomationCache
+	notifyOwnerClosed          map[string]bool
 	sem                        chan struct{}
 	wakeups                    chan runnerWakeup
 	botsRefresh                chan struct{}
