@@ -52,9 +52,12 @@ type fakeRunnerBridge struct {
 	completeErr   error
 	completeFn    func(runnerCompleteRequest) (runnerCompleteData, error)
 	unregisterErr error
+	notifyErr     error
+	notifyFn      func(runnerNotifyRequest) (runnerNotifyData, error)
 	events        []runnerEventRequest
 	completions   []runnerCompleteRequest
 	unregisters   []runnerUnregisterRequest
+	notifies      []runnerNotifyRequest
 	completeCh    chan runnerCompleteRequest
 }
 
@@ -122,6 +125,16 @@ func (f *fakeRunnerBridge) Unregister(_ context.Context, req runnerUnregisterReq
 		return runnerUnregisterData{}, f.unregisterErr
 	}
 	return runnerUnregisterData{BindingID: req.BindingID, State: "unregistered"}, nil
+}
+func (f *fakeRunnerBridge) NotifyOwner(_ context.Context, req runnerNotifyRequest) (runnerNotifyData, error) {
+	f.mu.Lock()
+	f.notifies = append(f.notifies, req)
+	fn, err := f.notifyFn, f.notifyErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return runnerNotifyData{EventID: req.EventID, DeliveryState: "bridged", BridgeReady: req.ChatID != ""}, err
 }
 
 type fakeRunnerProgressForwarder struct {

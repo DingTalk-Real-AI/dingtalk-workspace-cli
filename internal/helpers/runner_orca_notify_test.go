@@ -1,0 +1,942 @@
+// Copyright 2026 Alibaba Group
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package helpers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
+)
+
+func TestBuildNeedsYouNotifyRequest(t *testing.T) {
+	bot := runnerOrcaBotInfo{ID: "bot-1", Name: "Codex Bot"}
+	nowMs := int64(1_700_000_000_000)
+
+	// Invalid status or empty UID ignored.
+	if _, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{Status: "needs_you"}, nowMs); ok {
+		t.Fatal("empty uid should be ignored")
+	}
+	if _, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{UID: "u1", Status: "done"}, nowMs); ok {
+		t.Fatal("non-needs-you status should be ignored")
+	}
+
+	// Snoozed into the future is skipped.
+	future := nowMs + 60_000
+	if _, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{UID: "u1", Status: "needs_you", SnoozeMs: &future}, nowMs); ok {
+		t.Fatal("future snoozed item should be skipped")
+	}
+
+	// Past snooze + question event + chat: prefix normalization.
+	past := nowMs - 1_000
+	req, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:      "itm_1",
+		Number:   7,
+		Title:    "Confirm deployment",
+		Status:   "needs-you",
+		SnoozeMs: &past,
+		Updated:  nowMs - 500,
+		Chat: &struct {
+			ID    string `json:"id"`
+			Kind  string `json:"kind"`
+			Title string `json:"title"`
+			Gone  bool   `json:"gone"`
+		}{ID: "chat:chat-abc", Kind: "chat", Title: "Deploy"},
+		Question: &struct {
+			EventID string `json:"eventId"`
+			Text    string `json:"text"`
+		}{EventID: "ev_q1", Text: "Line 1\r\nLine 2"},
+	}, nowMs)
+	if !ok {
+		t.Fatal("expected valid needs-you request")
+	}
+	if req.EventID != "item:itm_1:ev_q1" || req.ChatID != "chat-abc" || req.Title != "#7 Confirm deployment" || req.Summary != "Line 1\nLine 2" || req.OccurredAtMs != nowMs-500 {
+		t.Fatalf("unexpected request: %+v", req)
+	}
+
+	// Fallback markers & summaries & gone chat.
+	reqWait, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:      "itm_2",
+		Status:   "needs_you",
+		LastEvID: "ev_last",
+		Chat: &struct {
+			ID    string `json:"id"`
+			Kind  string `json:"kind"`
+			Title string `json:"title"`
+			Gone  bool   `json:"gone"`
+		}{ID: "chat-gone", Gone: true},
+		Wait: &struct {
+			Text string `json:"text"`
+			At   int64  `json:"at"`
+		}{Text: "Waiting for approval"},
+	}, nowMs)
+	if !ok || reqWait.EventID != "item:itm_2:ev_last" || reqWait.ChatID != "" || reqWait.Summary != "Waiting for approval" || reqWait.OccurredAtMs != nowMs {
+		t.Fatalf("unexpected wait fallback request: %+v", reqWait)
+	}
+
+	reqDesc, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:     "itm_3",
+		Status:  "needs_you",
+		Version: 4,
+		Desc:    "Description body",
+	}, nowMs)
+	if !ok || reqDesc.EventID != "item:itm_3:v4" || reqDesc.Summary != "Description body" {
+		t.Fatalf("unexpected desc fallback: %+v", reqDesc)
+	}
+
+	reqTitle, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:    "itm_4",
+		Status: "needs_you",
+		Title:  "Only title",
+	}, nowMs)
+	if !ok || reqTitle.Summary != "Only title" {
+		t.Fatalf("unexpected title fallback: %+v", reqTitle)
+	}
+
+	reqDefault, ok := buildNeedsYouNotifyRequest("b1", bot, orcaBotItemRecord{
+		UID:    "itm_5",
+		Status: "needs_you",
+	}, nowMs)
+	if !ok || reqDefault.Summary == "" {
+		t.Fatalf("unexpected default fallback: %+v", reqDefault)
+	}
+}
+
+func TestBuildAutomationRunNotifyRequest(t *testing.T) {
+	bot := runnerOrcaBotInfo{ID: "bot-1", Name: "Codex Bot"}
+	nowMs := int64(1_700_000_000_000)
+	auto := orcaAutomationRecord{
+		ID:      "auto-1",
+		Name:    "Morning Digest",
+		Enabled: true,
+		Bot: &struct {
+			BotID string `json:"botId"`
+			Chat  *struct {
+				SessionID string `json:"sessionId"`
+				Title     string `json:"title"`
+			} `json:"chat"`
+		}{
+			BotID: "bot-1",
+			Chat: &struct {
+				SessionID string `json:"sessionId"`
+				Title     string `json:"title"`
+			}{SessionID: "chat:fallback-chat"},
+		},
+	}
+
+	// Ignored cases: empty ID, manual trigger, skipped_*, pending, dispatched without waiting, quiet waiting, short waiting.
+	for _, run := range []orcaAutomationRunRecord{
+		{ID: "", Trigger: "scheduled", Status: "completed"},
+		{ID: "r1", Trigger: "manual", Status: "completed"},
+		{ID: "r2", Trigger: "scheduled", Status: "skipped_precheck"},
+		{ID: "r3", Trigger: "scheduled", Status: "pending"},
+		{ID: "r4", Trigger: "scheduled", Status: "dispatched"},
+		{ID: "r5", Trigger: "scheduled", Status: "dispatched", Waiting: &struct {
+			On    string `json:"on"`
+			Since int64  `json:"since"`
+			What  string `json:"what"`
+		}{On: "quiet", Since: nowMs - 120_000}},
+		{ID: "r6", Trigger: "scheduled", Status: "dispatched", Waiting: &struct {
+			On    string `json:"on"`
+			Since int64  `json:"since"`
+			What  string `json:"what"`
+		}{On: "permission", Since: nowMs - 10_000}},
+	} {
+		if _, ok := buildAutomationRunNotifyRequest("b1", bot, auto, run, nowMs); ok {
+			t.Fatalf("expected run %+v to be ignored", run)
+		}
+	}
+
+	// Completed with output snapshot and explicit chatSessionId.
+	reqDone, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
+		ID:             "run-1",
+		Trigger:        "scheduled",
+		Status:         "completed",
+		ScheduledFor:   nowMs - 5_000,
+		ChatSessionID:  "chat:run-chat-1",
+		OutputSnapshot: "  All checks passed.\r\n\r\n2 PRs merged.  ",
+	}, nowMs)
+	if !ok || reqDone.Kind != runnerNotifyKindAutomationCompleted || reqDone.EventID != "auto:auto-1:run-1:completed" ||
+		reqDone.ChatID != "run-chat-1" || reqDone.Summary != "All checks passed.\n2 PRs merged." || reqDone.Title != "Morning Digest" {
+		t.Fatalf("unexpected completed request: %+v", reqDone)
+	}
+
+	// Completed fallback summary + fallback title from run + fallback chat from automation.bot.chat + occurredAt fallback.
+	autoNoName := auto
+	autoNoName.Name = ""
+	reqDoneFallback, ok := buildAutomationRunNotifyRequest("b1", bot, autoNoName, orcaAutomationRunRecord{
+		ID:      "run-2",
+		Title:   "Run Title",
+		Trigger: "event",
+		Status:  "completed",
+	}, nowMs)
+	if !ok || reqDoneFallback.Title != "Run Title" || reqDoneFallback.ChatID != "fallback-chat" || reqDoneFallback.OccurredAtMs != nowMs || reqDoneFallback.Summary == "" {
+		t.Fatalf("unexpected completed fallback: %+v", reqDoneFallback)
+	}
+
+	// dispatch_failed with error and without error.
+	reqFail, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
+		ID:      "run-3",
+		Trigger: "scheduled",
+		Status:  "dispatch_failed",
+		Error:   "agent crashed",
+	}, nowMs)
+	if !ok || reqFail.Kind != runnerNotifyKindAutomationFailed || reqFail.Summary != "agent crashed" {
+		t.Fatalf("unexpected failed request: %+v", reqFail)
+	}
+	reqFailDefault, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
+		ID:      "run-4",
+		Trigger: "scheduled",
+		Status:  "dispatch_failed",
+	}, nowMs)
+	if !ok || reqFailDefault.Summary == "" {
+		t.Fatalf("unexpected failed default: %+v", reqFailDefault)
+	}
+
+	// Waiting permission & question (with and without what).
+	since := nowMs - 60_000
+	reqPerm, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
+		ID:      "run-5",
+		Trigger: "scheduled",
+		Status:  "dispatched",
+		Waiting: &struct {
+			On    string `json:"on"`
+			Since int64  `json:"since"`
+			What  string `json:"what"`
+		}{On: "permission", Since: since},
+	}, nowMs)
+	if !ok || reqPerm.Kind != runnerNotifyKindAutomationWaiting || reqPerm.EventID != fmt.Sprintf("auto:auto-1:run-5:waiting:permission:%d", since) || reqPerm.OccurredAtMs != since || reqPerm.Summary == "" {
+		t.Fatalf("unexpected permission wait: %+v", reqPerm)
+	}
+
+	reqQ, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
+		ID:      "run-6",
+		Trigger: "event",
+		Status:  "dispatched",
+		Waiting: &struct {
+			On    string `json:"on"`
+			Since int64  `json:"since"`
+			What  string `json:"what"`
+		}{On: "question", Since: since},
+	}, nowMs)
+	if !ok || reqQ.Kind != runnerNotifyKindAutomationWaiting || reqQ.Summary == "" {
+		t.Fatalf("unexpected question wait: %+v", reqQ)
+	}
+
+	// Sanitize multiline truncation edge.
+	if got := sanitizeOrcaNotifyMultiline("abcdef", 3); got != "abc…" {
+		t.Fatalf("sanitizeOrcaNotifyMultiline truncate = %q", got)
+	}
+}
+
+func TestRegisterProactiveBotChatSessionP01(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "orca-sessions.json")
+	f := &orcaForwarder{
+		bin:         "orca",
+		bot:         "bot-default",
+		localRunner: true,
+		sessions:    newOpencodeSessions(sessionPath),
+	}
+	w := &runnerWorker{
+		binding: runnerBinding{BindingID: "b1", Channel: "orca", Profile: "p1"},
+		fwd:     f,
+	}
+
+	// Invalid IDs fail.
+	if _, err := w.registerProactiveBotChatSession("bad bot", "chat-1"); err == nil {
+		t.Fatal("expected invalid bot/chat error")
+	}
+
+	// Missing sessions map fails closed.
+	wNoSess := &runnerWorker{fwd: &orcaForwarder{bin: "orca"}}
+	if _, err := wNoSess.registerProactiveBotChatSession("bot-default", "chat-1"); !errors.Is(err, errRunnerResumeStrictFailed) {
+		t.Fatalf("expected strict resume err without sessions, got %v", err)
+	}
+
+	// Disk persistence failure rolls back in-memory issued state.
+	testseam.Swap(t, &connectSessionRename, func(_, _ string) error {
+		return errors.New("disk full")
+	})
+	if _, err := w.registerProactiveBotChatSession("bot-default", "chat-1"); err == nil {
+		t.Fatal("expected persist error")
+	}
+	if w.issued["orca-bot:bot-default:chat-1"] != "" || w.issued["chat-1"] != "" {
+		t.Fatalf("memory state must be rolled back on persist failure: %+v", w.issued)
+	}
+
+	// Restore real rename: persists both full ID and plain default-bot chat ID.
+	testseam.Swap(t, &connectSessionRename, os.Rename)
+	fullID, err := w.registerProactiveBotChatSession("bot-default", "chat:chat-1")
+	if err != nil || fullID != "orca-bot:bot-default:chat-1" {
+		t.Fatalf("registerProactiveBotChatSession = (%q, %v)", fullID, err)
+	}
+	// Idempotent second call succeeds without error.
+	if again, err := w.registerProactiveBotChatSession("bot-default", "chat-1"); err != nil || again != fullID {
+		t.Fatalf("second register = (%q, %v)", again, err)
+	}
+
+	// Fenced chat is never overwritten.
+	w.issued["orca-bot:bot-default:chat-fenced"] = "fenced"
+	if _, err := w.registerProactiveBotChatSession("bot-default", "chat-fenced"); !errors.Is(err, errProactiveBotChatFenced) {
+		t.Fatalf("expected errProactiveBotChatFenced, got %v", err)
+	}
+	if w.issued["orca-bot:bot-default:chat-fenced"] != "fenced" {
+		t.Fatal("fenced marker must remain intact")
+	}
+
+	// Verify disk persistence survives worker restart and passes strict resume lookup.
+	wRestarted := &runnerWorker{
+		binding: runnerBinding{BindingID: "b1", Channel: "orca", Profile: "p1"},
+		fwd: &orcaForwarder{
+			bin:         "orca",
+			bot:         "bot-default",
+			localRunner: true,
+			sessions:    newOpencodeSessions(sessionPath),
+		},
+	}
+	s := runnerSessions(wRestarted.fwd, "")
+	s.mu.Lock()
+	wRestarted.ensureIssuedLoadedLocked(s)
+	gotFull := wRestarted.issued["orca-bot:bot-default:chat-1"]
+	gotPlain := wRestarted.issued["chat-1"]
+	s.mu.Unlock()
+	if gotFull != "1" || gotPlain != "1" {
+		t.Fatalf("restarted issued map missing entries: full=%q plain=%q", gotFull, gotPlain)
+	}
+}
+
+func TestOrcaNotifyLedgerPersistenceAndPruning(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orca-notify-state.json")
+
+	// Missing file -> fresh state.
+	st := loadOrcaNotifyLedger(path)
+	if st.BaselineDone || len(st.SeenEvents) != 0 || len(st.Pending) != 0 {
+		t.Fatalf("unexpected fresh state: %+v", st)
+	}
+
+	// Corrupt JSON / wrong version -> fresh state.
+	if err := os.WriteFile(path, []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if loadOrcaNotifyLedger(path).BaselineDone {
+		t.Fatal("corrupt ledger should reset")
+	}
+	if err := os.WriteFile(path, []byte(`{"version":99,"baselineDone":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if loadOrcaNotifyLedger(path).BaselineDone {
+		t.Fatal("mismatched version should reset")
+	}
+	// Valid JSON with nil maps initializes maps.
+	if err := os.WriteFile(path, []byte(`{"version":1,"baselineDone":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadOrcaNotifyLedger(path)
+	if !loaded.BaselineDone || loaded.SeenEvents == nil || loaded.Pending == nil {
+		t.Fatalf("expected initialized maps: %+v", loaded)
+	}
+
+	// Pruning seen events and pending outbox preserves newest & deterministic order.
+	for i := 0; i < orcaNotifyMaxSeenEvents+5; i++ {
+		ts := int64(i / 2)
+		loaded.SeenEvents[fmt.Sprintf("ev-%04d", i)] = ts
+	}
+	for i := 0; i < orcaNotifyMaxOutbox+5; i++ {
+		ts := int64(i / 2)
+		id := fmt.Sprintf("pend-%03d", i)
+		loaded.Pending[id] = &orcaNotifyPendingItem{
+			Request: runnerNotifyRequest{EventID: id, OccurredAtMs: ts},
+		}
+	}
+	if err := saveOrcaNotifyLedger(path, loaded); err != nil {
+		t.Fatalf("saveOrcaNotifyLedger err = %v", err)
+	}
+	reloaded := loadOrcaNotifyLedger(path)
+	if len(reloaded.SeenEvents) != orcaNotifyMaxSeenEvents || len(reloaded.Pending) != orcaNotifyMaxOutbox {
+		t.Fatalf("pruned sizes = (%d, %d)", len(reloaded.SeenEvents), len(reloaded.Pending))
+	}
+}
+
+func TestOrcaNotifyScannersPaginationAndErrors(t *testing.T) {
+	// Paginated needs-you items + duplicate cursor stop + max pages stop.
+	f := scriptedOrca(t,
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"u1","status":"needs_you"}],"nextCursor":"c1"}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50 --cursor c1", `{"items":[{"uid":"u2","status":"needs_you"}],"nextCursor":"c1"}`),
+	)
+	items, ok := f.listBotNeedsYouItems(context.Background(), "bot-1")
+	if !ok || len(items) != 2 {
+		t.Fatalf("paginated items = (%d, %v)", len(items), ok)
+	}
+
+	// Max pages cap.
+	var maxSteps []orcaStep
+	for i := 0; i < orcaNotifyMaxPages; i++ {
+		cmd := "bot item list --bot bot-1 --status needs-you --limit 50"
+		if i > 0 {
+			cmd += fmt.Sprintf(" --cursor p%d", i)
+		}
+		maxSteps = append(maxSteps, orcaOK(cmd, fmt.Sprintf(`{"items":[{"uid":"u%d","status":"needs_you"}],"nextCursor":"p%d"}`, i, i+1)))
+	}
+	fMax := scriptedOrca(t, maxSteps...)
+	items, ok = fMax.listBotNeedsYouItems(context.Background(), "bot-1")
+	if !ok || len(items) != orcaNotifyMaxPages {
+		t.Fatalf("max pages items = (%d, %v)", len(items), ok)
+	}
+
+	// Error & malformed JSON in items / automations / runs.
+	fBad := scriptedOrca(t,
+		orcaFailure("bot item list --bot bot-1 --status needs-you --limit 50", "runtime_error"),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":"bad"}`),
+		orcaFailure("automations list", "runtime_error"),
+		orcaOK("automations list", `{"automations":"bad"}`),
+		orcaFailure("automations runs --id a1 --limit 20", "runtime_error"),
+		orcaOK("automations runs --id a1 --limit 20", `{"runs":"bad"}`),
+	)
+	if _, ok := fBad.listBotNeedsYouItems(context.Background(), "bot-1"); ok {
+		t.Fatal("expected failure on item list error")
+	}
+	if _, ok := fBad.listBotNeedsYouItems(context.Background(), "bot-1"); ok {
+		t.Fatal("expected failure on item list malformed json")
+	}
+	if _, ok := fBad.listLocalBotAutomations(context.Background(), map[string]runnerOrcaBotInfo{"bot-1": {ID: "bot-1"}}); ok {
+		t.Fatal("expected failure on automations list error")
+	}
+	if _, ok := fBad.listLocalBotAutomations(context.Background(), map[string]runnerOrcaBotInfo{"bot-1": {ID: "bot-1"}}); ok {
+		t.Fatal("expected failure on automations list malformed json")
+	}
+	if _, ok := fBad.listAutomationRuns(context.Background(), "a1"); ok {
+		t.Fatal("expected failure on runs error")
+	}
+	if _, ok := fBad.listAutomationRuns(context.Background(), "a1"); ok {
+		t.Fatal("expected failure on runs malformed json")
+	}
+
+	// Filtering automations: only enabled + owned local bot + non-empty ID.
+	fAuto := scriptedOrca(t, orcaOK("automations list", `{"automations":[
+		{"id":"a-ok","name":"Good","enabled":true,"bot":{"botId":"bot-1"}},
+		{"id":"a-off","name":"Off","enabled":false,"bot":{"botId":"bot-1"}},
+		{"id":"a-nobot","name":"Plain","enabled":true},
+		{"id":"a-foreign","name":"Foreign","enabled":true,"bot":{"botId":"bot-other"}},
+		{"id":"","name":"Empty","enabled":true,"bot":{"botId":"bot-1"}}
+	]}`))
+	autos, ok := fAuto.listLocalBotAutomations(context.Background(), map[string]runnerOrcaBotInfo{"bot-1": {ID: "bot-1"}})
+	if !ok || len(autos) != 1 || autos[0].ID != "a-ok" {
+		t.Fatalf("filtered automations = (%+v, %v)", autos, ok)
+	}
+}
+
+func TestCollectProactiveEventsEdgeCases(t *testing.T) {
+	nowMs := int64(1_700_000_000_000)
+	w := &runnerWorker{binding: runnerBinding{BindingID: "b1", Channel: "orca", Profile: "p1"}}
+
+	// Bots unavailable -> not complete.
+	fUnavail := scriptedOrca(t, orcaFailure("bot list", "runtime_error"))
+	if _, complete := w.collectProactiveEvents(context.Background(), fUnavail, nowMs); complete {
+		t.Fatal("unavailable bots must return complete=false")
+	}
+
+	// Only paused bots -> empty, complete=true.
+	fPaused := scriptedOrca(t, orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"Paused","paused":true}]}`))
+	if evs, complete := w.collectProactiveEvents(context.Background(), fPaused, nowMs); !complete || len(evs) != 0 {
+		t.Fatalf("paused only = (%d, %v)", len(evs), complete)
+	}
+
+	// Partial failures (item list fail + runs fail) & dedup + sorting.
+	fPartial := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"},{"id":"bot-2","name":"B2"}]}`),
+		orcaFailure("bot item list --bot bot-1 --status needs-you --limit 50", "runtime_error"),
+		orcaOK("bot item list --bot bot-2 --status needs-you --limit 50", `{"items":[
+			{"uid":"u1","status":"needs_you","lastEventId":"e1","title":"T1"},
+			{"uid":"u1","status":"needs_you","lastEventId":"e1","title":"T1 dup"}
+		]}`),
+		orcaOK("automations list", `{"automations":[
+			{"id":"a1","name":"A1","enabled":true,"bot":{"botId":"bot-1"}},
+			{"id":"a2","name":"A2","enabled":true,"bot":{"botId":"bot-2"}}
+		]}`),
+		orcaFailure("automations runs --id a1 --limit 20", "runtime_error"),
+		orcaOK("automations runs --id a2 --limit 20", `{"runs":[
+			{"id":"r1","trigger":"scheduled","status":"completed","outputSnapshot":"ok"},
+			{"id":"r1","trigger":"scheduled","status":"completed","outputSnapshot":"dup"}
+		]}`),
+	)
+	evs, complete := w.collectProactiveEvents(context.Background(), fPartial, nowMs)
+	if complete || len(evs) != 2 || evs[0].EventID != "auto:a2:r1:completed" || evs[1].EventID != "item:u1:e1" {
+		t.Fatalf("partial scan = (%+v, %v)", evs, complete)
+	}
+
+	// Automations list failure sets complete=false.
+	fAutoFail := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaFailure("automations list", "runtime_error"),
+	)
+	if _, complete := w.collectProactiveEvents(context.Background(), fAutoFail, nowMs); complete {
+		t.Fatal("automations list failure must set complete=false")
+	}
+
+	// Context cancellation mid-bot loop and mid-automation loop.
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	fCancel1 := &orcaForwarder{bin: "orca"}
+	step1 := 0
+	testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		step1++
+		if step1 == 1 {
+			fCancel1.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"bots":[{"id":"bot-1","name":"B1"},{"id":"bot-2","name":"B2"}]}}`}
+		} else {
+			cancel1()
+			fCancel1.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"items":[]}}`}
+		}
+		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+	})
+	if _, complete := w.collectProactiveEvents(ctx1, fCancel1, nowMs); complete {
+		t.Fatal("canceled ctx mid-item loop must return false")
+	}
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	fCancel2 := &orcaForwarder{bin: "orca"}
+	step := 0
+	testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		step++
+		switch step {
+		case 1:
+			fCancel2.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"bots":[{"id":"bot-1","name":"B1"}]}}`}
+		case 2:
+			fCancel2.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"items":[]}}`}
+		case 3:
+			fCancel2.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"automations":[{"id":"a1","name":"A1","enabled":true,"bot":{"botId":"bot-1"}},{"id":"a2","name":"A2","enabled":true,"bot":{"botId":"bot-1"}}]}}`}
+		default:
+			cancel2()
+			fCancel2.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"runs":[]}}`}
+		}
+		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+	})
+	if _, complete := w.collectProactiveEvents(ctx2, fCancel2, nowMs); complete {
+		t.Fatal("canceled ctx mid-runs loop must return false")
+	}
+}
+
+func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
+	cfgDir := t.TempDir()
+	testseam.Swap(t, &runnerConfigDir, func() string { return cfgDir })
+	now := time.Unix(1_700_000_000, 0)
+	testseam.Swap(t, &runnerNow, func() time.Time { return now })
+	testseam.Swap(t, &orcaNotifyRetryBase, 10*time.Second)
+	testseam.Swap(t, &orcaNotifyRetryMax, 25*time.Second)
+
+	sessionPath := filepath.Join(cfgDir, "orca-sessions.json")
+	client := &stubRunnerBridgeClient{orcaBotsEnabled: true, proactiveNotifyEnabled: true}
+	f := &orcaForwarder{bin: "orca", localRunner: true, sessions: newOpencodeSessions(sessionPath)}
+	w := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b-notify", Channel: "orca", Profile: "p1"},
+		client:                 client,
+		fwd:                    f,
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	ledgerPath := w.proactiveNotifyLedgerPath()
+	ledger := newOrcaNotifyLedgerState()
+
+	// Disabled -> no-op.
+	w.runOrcaProactiveNotifyCycle(context.Background(), f, ledger, ledgerPath)
+	if ledger.BaselineDone {
+		t.Fatal("disabled cycle must no-op")
+	}
+
+	// Enable bots & proactive notify.
+	w.setServerBotsEnabled(true)
+	w.setServerProactiveNotifyEnabled(true)
+	// Trigger when channel already buffered covers default branch.
+	w.triggerProactiveNotifyScan()
+	// Nil trigger channel covers guard branch.
+	(&runnerWorker{}).triggerProactiveNotifyScan()
+
+	// Cycle 1: incomplete baseline scan does NOT mark BaselineDone.
+	fInc := scriptedOrca(t, orcaFailure("bot list", "runtime_error"))
+	w.runOrcaProactiveNotifyCycle(context.Background(), fInc, ledger, ledgerPath)
+	if ledger.BaselineDone {
+		t.Fatal("incomplete scan must not finish baseline")
+	}
+
+	// Cycle 2: complete baseline records existing item WITHOUT pushing.
+	fBase := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"old","status":"needs_you","lastEventId":"e0","title":"Old"}]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fBase, ledger, ledgerPath)
+	if !ledger.BaselineDone || len(client.notifies) != 0 || ledger.SeenEvents["item:old:e0"] == 0 {
+		t.Fatalf("baseline failed: done=%v notifies=%d seen=%+v", ledger.BaselineDone, len(client.notifies), ledger.SeenEvents)
+	}
+
+	// Cycle 3: new needs_you item + new automation completion -> P0-1 registered and delivered!
+	fNew := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[
+			{"uid":"old","status":"needs_you","lastEventId":"e0","title":"Old"},
+			{"uid":"new1","status":"needs_you","lastEventId":"e1","title":"Need approval","chat":{"id":"chat-new1"}}
+		]}`),
+		orcaOK("automations list", `{"automations":[{"id":"auto-1","name":"Daily","enabled":true,"bot":{"botId":"bot-1"}}]}`),
+		orcaOK("automations runs --id auto-1 --limit 20", `{"runs":[{"id":"r1","trigger":"scheduled","status":"completed","chatSessionId":"chat-auto1","outputSnapshot":"All green"}]}`),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fNew, ledger, ledgerPath)
+	if len(client.notifies) != 2 {
+		t.Fatalf("expected 2 notifies, got %+v", client.notifies)
+	}
+	if w.issued["orca-bot:bot-1:chat-new1"] != "1" || w.issued["orca-bot:bot-1:chat-auto1"] != "1" {
+		t.Fatalf("P0-1 issued map missing new chats: %+v", w.issued)
+	}
+
+	// Cycle 4: same events again -> zero duplicates!
+	fRepeat := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"new1","status":"needs_you","lastEventId":"e1","title":"Need approval","chat":{"id":"chat-new1"}}]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fRepeat, ledger, ledgerPath)
+	if len(client.notifies) != 2 {
+		t.Fatalf("expected no duplicate notifies, got %d", len(client.notifies))
+	}
+
+	// Cycle 5: fenced chat degrades to read-only reminder (ChatID cleared),
+	// session persist failure schedules retry, future NextAttemptMs is skipped,
+	// INVALID_ARGUMENT & outcome_unknown drop permanently, RATE_LIMITED retries and hits maxAttempts.
+	w.issued["orca-bot:bot-1:chat-fenced"] = "fenced"
+	ledger.Pending["ev-fenced"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-fenced", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", ChatID: "chat-fenced", Summary: "fenced"},
+		NextAttemptMs: now.UnixMilli(),
+	}
+	ledger.Pending["ev-future"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-future", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "later"},
+		NextAttemptMs: now.UnixMilli() + 60_000,
+	}
+	ledger.Pending["ev-invalid"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-invalid", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "bad"},
+		NextAttemptMs: now.UnixMilli(),
+	}
+	ledger.Pending["ev-unknown"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-unknown", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "unk"},
+		NextAttemptMs: now.UnixMilli(),
+	}
+	ledger.Pending["ev-rate"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-rate", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "rl"},
+		Attempts:      orcaNotifyMaxAttempts - 1,
+		NextAttemptMs: now.UnixMilli(),
+	}
+	ledger.Pending["ev-retry"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-retry", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "tmp"},
+		NextAttemptMs: now.UnixMilli(),
+	}
+	var gotFencedChat string
+	client.notifyFn = func(req runnerNotifyRequest) (runnerNotifyData, error) {
+		switch req.EventID {
+		case "ev-fenced":
+			gotFencedChat = req.ChatID
+			return runnerNotifyData{EventID: req.EventID, DeliveryState: "bridged"}, nil
+		case "ev-invalid":
+			return runnerNotifyData{}, &runnerRPCError{Tool: runnerToolNotify, Code: runnerErrInvalidArgument, Message: "bad"}
+		case "ev-unknown":
+			return runnerNotifyData{}, &runnerRPCError{Tool: runnerToolNotify, Code: runnerErrServiceDisabled, Message: "personal message delivery outcome unknown"}
+		case "ev-rate":
+			return runnerNotifyData{}, &runnerRPCError{Tool: runnerToolNotify, Code: runnerErrRateLimited, Message: "limit"}
+		default:
+			return runnerNotifyData{}, errors.New("network timeout")
+		}
+	}
+	fEmpty := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"new1","status":"needs_you","lastEventId":"e1","title":"T"}]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	// Also put an already-pending event id into items to cover `_, pending := ledger.Pending[ev.EventID]` skip.
+	ledger.Pending["item:new1:e1"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{EventID: "item:new1:e1"},
+		NextAttemptMs: now.UnixMilli() + 60_000,
+	}
+	delete(ledger.SeenEvents, "item:new1:e1")
+	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty, ledger, ledgerPath)
+	if gotFencedChat != "" {
+		t.Fatalf("fenced chat should have cleared ChatID, got %q", gotFencedChat)
+	}
+	if _, ok := ledger.Pending["ev-invalid"]; ok || ledger.SeenEvents["ev-invalid"] == 0 {
+		t.Fatal("invalid event should be dropped and marked seen")
+	}
+	if _, ok := ledger.Pending["ev-unknown"]; ok || ledger.SeenEvents["ev-unknown"] == 0 {
+		t.Fatal("outcome_unknown event should be dropped and marked seen")
+	}
+	if _, ok := ledger.Pending["ev-rate"]; ok || ledger.SeenEvents["ev-rate"] == 0 {
+		t.Fatal("max-attempts event should be dropped and marked seen")
+	}
+	if ledger.Pending["ev-retry"] == nil || ledger.Pending["ev-retry"].Attempts != 1 {
+		t.Fatalf("ev-retry should be scheduled for retry: %+v", ledger.Pending["ev-retry"])
+	}
+	// Verify backoff cap.
+	if d := orcaNotifyRetryDelay(10); d != orcaNotifyRetryMax {
+		t.Fatalf("retry delay cap = %v, want %v", d, orcaNotifyRetryMax)
+	}
+
+	// Cycle 6: P0-1 disk failure retries instead of sending without resume registration.
+	ledger.Pending = map[string]*orcaNotifyPendingItem{
+		"ev-persist": {
+			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-persist", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", ChatID: "chat-unreg", Summary: "hi"},
+			NextAttemptMs: now.UnixMilli(),
+		},
+	}
+	testseam.Swap(t, &connectSessionRename, func(_, _ string) error { return errors.New("ro fs") })
+	fEmpty2 := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty2, ledger, ledgerPath)
+	if ledger.Pending["ev-persist"] == nil || ledger.Pending["ev-persist"].Attempts != 1 {
+		t.Fatalf("persist failure should schedule retry: %+v", ledger.Pending["ev-persist"])
+	}
+	testseam.Swap(t, &connectSessionRename, os.Rename)
+
+	// Cycle 7: SERVICE_DISABLED (proactive notify disabled) flips toggle off without disabling permanently.
+	ledger.Pending = map[string]*orcaNotifyPendingItem{
+		"ev-dis": {
+			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-dis", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "hi"},
+			NextAttemptMs: now.UnixMilli(),
+		},
+	}
+	client.notifyFn = func(runnerNotifyRequest) (runnerNotifyData, error) {
+		return runnerNotifyData{}, &runnerRPCError{Tool: runnerToolNotify, Code: runnerErrServiceDisabled, Message: "orca bot proactive notify is disabled"}
+	}
+	fEmpty3 := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty3, ledger, ledgerPath)
+	if w.proactiveNotifyEnabled.Load() || w.proactiveNotifyUnsupported.Load() {
+		t.Fatal("disabled RPC should turn off toggle without marking unsupported")
+	}
+
+	// Re-enable and test unsupported tool -> permanently disables proactive notify only.
+	w.setServerProactiveNotifyEnabled(true)
+	client.notifyFn = func(runnerNotifyRequest) (runnerNotifyData, error) {
+		return runnerNotifyData{}, errors.New("tool not found: local_runner_notify")
+	}
+	fEmpty4 := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty4, ledger, ledgerPath)
+	if !w.proactiveNotifyUnsupported.Load() || w.proactiveNotifyEnabled.Load() {
+		t.Fatal("unsupported tool must disable proactive notify permanently for this worker")
+	}
+	// Attempting to re-enable stays false.
+	w.setServerProactiveNotifyEnabled(true)
+	if w.proactiveNotifyEnabled.Load() {
+		t.Fatal("unsupported worker must ignore re-enable")
+	}
+
+	// Helper classification coverage.
+	if isRunnerNotifyToolUnsupportedErr(nil) || isRunnerNotifyToolUnsupportedErr(&runnerRPCError{Code: runnerErrUnauthorized, Message: "tool not found"}) {
+		t.Fatal("unexpected unsupported classification")
+	}
+	if isRunnerProactiveNotifyDisabledErr(errors.New("other")) {
+		t.Fatal("non-service-disabled must not match disabled")
+	}
+
+	// Context canceled right after collect and right inside NotifyOwner.
+	w2 := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b-notify", Channel: "orca", Profile: "p1"},
+		client:                 client,
+		fwd:                    f,
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	w2.setServerBotsEnabled(true)
+	w2.setServerProactiveNotifyEnabled(true)
+	ctxAfterCollect, cancelAfterCollect := context.WithCancel(context.Background())
+	fCancelCollect := &orcaForwarder{bin: "orca"}
+	testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		cancelAfterCollect()
+		fCancelCollect.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"bots":[]}}`}
+		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+	})
+	w2.runOrcaProactiveNotifyCycle(ctxAfterCollect, fCancelCollect, newOrcaNotifyLedgerState(), ledgerPath)
+
+	// Cancel mid-pending loop + during NotifyOwner.
+	ctxMidLoop, cancelMidLoop := context.WithCancel(context.Background())
+	client.notifyFn = func(runnerNotifyRequest) (runnerNotifyData, error) {
+		cancelMidLoop()
+		return runnerNotifyData{}, context.Canceled
+	}
+	lMid := &orcaNotifyLedgerState{
+		Version:      orcaNotifyLedgerVersion,
+		BaselineDone: true,
+		SeenEvents:   map[string]int64{},
+		Pending: map[string]*orcaNotifyPendingItem{
+			"a": {Request: runnerNotifyRequest{EventID: "a", BotID: "bot-1", Summary: "1"}, NextAttemptMs: now.UnixMilli()},
+			"b": {Request: runnerNotifyRequest{EventID: "b", BotID: "bot-1", Summary: "2"}, NextAttemptMs: now.UnixMilli()},
+		},
+	}
+	fEmpty5 := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w2.runOrcaProactiveNotifyCycle(ctxMidLoop, fEmpty5, lMid, ledgerPath)
+
+	// Loop goroutine lifecycle: immediate run + trigger + ticker + non-positive period fallback + ctx cancel.
+	testseam.Swap(t, &orcaNotifyPollInterval, 0)
+	var mu sync.Mutex
+	calls := 0
+	doneCh := make(chan struct{}, 4)
+	fLoop := &orcaForwarder{bin: "orca", localRunner: true, sessions: newOpencodeSessions(sessionPath)}
+	testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+		fLoop.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"bots":[{"id":"p1","name":"P","paused":true}]}}`}
+		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+	})
+	wLoop := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b-loop", Channel: "orca", Profile: "p1"},
+		client:                 client,
+		fwd:                    fLoop,
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	wLoop.setServerBotsEnabled(true)
+	wLoop.proactiveNotifyEnabled.Store(true)
+	loopCtx, loopCancel := context.WithCancel(context.Background())
+	wLoop.startOrcaProactiveNotifyLoop(loopCtx, fLoop)
+	<-doneCh // initial scan
+	wLoop.triggerProactiveNotifyScan()
+	<-doneCh // trigger branch
+	loopCancel()
+	wLoop.wg.Wait()
+
+	// Ticker branch with short positive interval (fresh channel so ticker.C definitely fires).
+	testseam.Swap(t, &orcaNotifyPollInterval, 5*time.Millisecond)
+	tickDone := make(chan struct{}, 8)
+	testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		select {
+		case tickDone <- struct{}{}:
+		default:
+		}
+		fLoop.env = []string{`ORCA_TEST_RESPONSE={"ok":true,"result":{"bots":[{"id":"p1","name":"P","paused":true}]}}`}
+		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+	})
+	wTick := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b-tick", Channel: "orca", Profile: "p1"},
+		client:                 client,
+		fwd:                    fLoop,
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	wTick.setServerBotsEnabled(true)
+	wTick.proactiveNotifyEnabled.Store(true) // skip trigger so only initial + ticker fire
+	loopCtx2, loopCancel2 := context.WithCancel(context.Background())
+	wTick.startOrcaProactiveNotifyLoop(loopCtx2, fLoop)
+	<-tickDone
+	<-tickDone
+	loopCancel2()
+	wTick.wg.Wait()
+
+	// Also verify disable-on-second-item loop break branch.
+	lBreak := &orcaNotifyLedgerState{
+		Version:      orcaNotifyLedgerVersion,
+		BaselineDone: true,
+		SeenEvents:   map[string]int64{},
+		Pending: map[string]*orcaNotifyPendingItem{
+			"a": {Request: runnerNotifyRequest{EventID: "a", BotID: "bot-1", Summary: "1"}, NextAttemptMs: now.UnixMilli()},
+			"b": {Request: runnerNotifyRequest{EventID: "b", BotID: "bot-1", Summary: "2"}, NextAttemptMs: now.UnixMilli()},
+		},
+	}
+	client.notifyFn = func(req runnerNotifyRequest) (runnerNotifyData, error) {
+		w2.proactiveNotifyEnabled.Store(false)
+		return runnerNotifyData{EventID: req.EventID, DeliveryState: "bridged"}, nil
+	}
+	w2.setServerProactiveNotifyEnabled(true)
+	fEmpty6 := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+	)
+	w2.runOrcaProactiveNotifyCycle(context.Background(), fEmpty6, lBreak, ledgerPath)
+	if len(lBreak.Pending) != 1 {
+		t.Fatalf("expected second item skipped after toggle turned off mid-loop, pending=%+v", lBreak.Pending)
+	}
+}
+
+func TestRunnerContractNotifyOwnerAndRateLimitLogging(t *testing.T) {
+	caller := &runnerFakeMCPCaller{
+		responses: map[string][]string{
+			runnerToolNotify: {
+				`{"success":true,"data":{"eventId":"ev-1","deliveryState":"bridged","bridgeReady":true}}`,
+			},
+		},
+	}
+	oldDeps := deps
+	deps = &Deps{Caller: caller}
+	t.Cleanup(func() { deps = oldDeps })
+
+	out, err := newRunnerBridgeClient().NotifyOwner(context.Background(), runnerNotifyRequest{
+		BindingID: "b1",
+		EventID:   "ev-1",
+		Kind:      runnerNotifyKindNeedsYou,
+		BotID:     "bot-1",
+		Summary:   "Please review",
+	})
+	if err != nil || out.DeliveryState != "bridged" || !out.BridgeReady {
+		t.Fatalf("NotifyOwner = (%+v, %v)", out, err)
+	}
+	if len(caller.calls) != 1 || caller.calls[0].productID != xiaodingRunnerServerID || caller.calls[0].toolName != runnerToolNotify || caller.calls[0].args["eventId"] != "ev-1" {
+		t.Fatalf("unexpected MCP call: %+v", caller.calls)
+	}
+	if err := devMCPValidateToolName(runnerToolNotify); err != nil {
+		t.Fatalf("devMCPValidateToolName(%q) err = %v", runnerToolNotify, err)
+	}
+
+	// Rate limit error code allowed in logError without panic.
+	w := &runnerWorker{binding: runnerBinding{Channel: "orca"}}
+	w.logError("notify", "", "RPC_FAILED", &runnerRPCError{Tool: runnerToolNotify, Code: runnerErrRateLimited, Message: "limit"})
+
+	// Verify Heartbeat propagates proactiveNotifyEnabled dynamically.
+	client := &stubRunnerBridgeClient{orcaBotsEnabled: true, proactiveNotifyEnabled: true}
+	wHB := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b1", Channel: "orca"},
+		client:                 client,
+		fwd:                    &orcaForwarder{bin: "orca", localRunner: true},
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	if err := wHB.sendHeartbeat(context.Background(), 1, nil, nil); err != nil {
+		t.Fatalf("sendHeartbeat err = %v", err)
+	}
+	if !wHB.proactiveNotifyEnabled.Load() {
+		t.Fatal("heartbeat should enable proactive notify")
+	}
+	client.proactiveNotifyEnabled = false
+	if err := wHB.sendHeartbeat(context.Background(), 1, nil, nil); err != nil {
+		t.Fatalf("sendHeartbeat disable err = %v", err)
+	}
+	if wHB.proactiveNotifyEnabled.Load() {
+		t.Fatal("heartbeat should dynamically disable proactive notify")
+	}
+}

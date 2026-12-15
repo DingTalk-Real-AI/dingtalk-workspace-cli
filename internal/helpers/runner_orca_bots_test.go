@@ -373,17 +373,20 @@ esac
 `
 
 type stubRunnerBridgeClient struct {
-	mu              sync.Mutex
-	rejectBots      bool
-	rejectRegister  error
-	rejectClaimOps  bool
-	orcaBotsEnabled bool
-	registerReqs    []runnerRegisterRequest
-	hbReqs          []runnerHeartbeatRequest
-	claimReqs       []runnerClaimRequest
-	startReqs       []runnerStartRequest
-	events          []runnerEventRequest
-	completes       []runnerCompleteRequest
+	mu                     sync.Mutex
+	rejectBots             bool
+	rejectRegister         error
+	rejectClaimOps         bool
+	orcaBotsEnabled        bool
+	proactiveNotifyEnabled bool
+	registerReqs           []runnerRegisterRequest
+	hbReqs                 []runnerHeartbeatRequest
+	claimReqs              []runnerClaimRequest
+	startReqs              []runnerStartRequest
+	events                 []runnerEventRequest
+	completes              []runnerCompleteRequest
+	notifies               []runnerNotifyRequest
+	notifyFn               func(runnerNotifyRequest) (runnerNotifyData, error)
 }
 
 func (c *stubRunnerBridgeClient) Register(_ context.Context, req runnerRegisterRequest) (runnerRegisterData, error) {
@@ -401,6 +404,7 @@ func (c *stubRunnerBridgeClient) Register(_ context.Context, req runnerRegisterR
 		State:                    "ready",
 		HeartbeatIntervalSeconds: 25,
 		OrcaBotsEnabled:          c.orcaBotsEnabled,
+		ProactiveNotifyEnabled:   c.proactiveNotifyEnabled,
 	}, nil
 }
 
@@ -412,9 +416,10 @@ func (c *stubRunnerBridgeClient) Heartbeat(_ context.Context, req runnerHeartbea
 		return runnerHeartbeatData{}, &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrInvalidArgument, Message: "unknown field botsJson"}
 	}
 	return runnerHeartbeatData{
-		BindingID:       req.BindingID,
-		Online:          true,
-		OrcaBotsEnabled: c.orcaBotsEnabled,
+		BindingID:              req.BindingID,
+		Online:                 true,
+		OrcaBotsEnabled:        c.orcaBotsEnabled,
+		ProactiveNotifyEnabled: c.proactiveNotifyEnabled,
 	}, nil
 }
 
@@ -458,6 +463,17 @@ func (c *stubRunnerBridgeClient) Complete(_ context.Context, req runnerCompleteR
 
 func (c *stubRunnerBridgeClient) Unregister(_ context.Context, req runnerUnregisterRequest) (runnerUnregisterData, error) {
 	return runnerUnregisterData{BindingID: req.BindingID, State: "disabled"}, nil
+}
+
+func (c *stubRunnerBridgeClient) NotifyOwner(_ context.Context, req runnerNotifyRequest) (runnerNotifyData, error) {
+	c.mu.Lock()
+	c.notifies = append(c.notifies, req)
+	fn := c.notifyFn
+	c.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return runnerNotifyData{EventID: req.EventID, DeliveryState: "bridged", BridgeReady: req.ChatID != ""}, nil
 }
 
 func setupFakeRunnerOrcaWorker(t *testing.T, mode string) (*fakeOrca, *runnerWorker, *stubRunnerBridgeClient) {

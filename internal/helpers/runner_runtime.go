@@ -224,23 +224,26 @@ type runnerWorker struct {
 	client  runnerBridgeClient
 	fwd     forwarder
 
-	activeTasks     atomic.Int32
-	botsEnabled     atomic.Bool
-	botsUnsupported atomic.Bool // sticky for this worker if any required gateway field is rejected
-	botsMu          sync.RWMutex
-	botsPayload     string
-	botsContentKey  string
-	botsScanTrigger chan struct{}
-	sem             chan struct{}
-	wakeups         chan runnerWakeup
-	botsRefresh     chan struct{}
-	fatal           chan error
-	replaying       atomic.Bool
-	turns           runnerKeyLocks
-	delivering      runnerKeyLocks
-	issued          map[string]string // protected by the forwarder session mutex
-	deliveryCtx     context.Context
-	wg              sync.WaitGroup
+	activeTasks                atomic.Int32
+	botsEnabled                atomic.Bool
+	botsUnsupported            atomic.Bool // sticky for this worker if any required gateway field is rejected
+	proactiveNotifyEnabled     atomic.Bool
+	proactiveNotifyUnsupported atomic.Bool // sticky if gateway lacks local_runner_notify tool
+	botsMu                     sync.RWMutex
+	botsPayload                string
+	botsContentKey             string
+	botsScanTrigger            chan struct{}
+	proactiveNotifyTrigger     chan struct{}
+	sem                        chan struct{}
+	wakeups                    chan runnerWakeup
+	botsRefresh                chan struct{}
+	fatal                      chan error
+	replaying                  atomic.Bool
+	turns                      runnerKeyLocks
+	delivering                 runnerKeyLocks
+	issued                     map[string]string // protected by the forwarder session mutex
+	deliveryCtx                context.Context
+	wg                         sync.WaitGroup
 }
 
 // Only local labels and allowlisted RPC codes reach stderr. Provider errors,
@@ -255,7 +258,7 @@ func (w *runnerWorker) logError(stage, taskID, code string, err error) {
 	}
 	switch rpc := runnerErrorCode(err); rpc {
 	case runnerErrUnauthorized, runnerErrOrgForbidden, runnerErrRunnerRevoked, runnerErrRunnerNotFound,
-		runnerErrTaskConflict, runnerErrInvalidArgument, runnerErrServiceDisabled:
+		runnerErrTaskConflict, runnerErrInvalidArgument, runnerErrServiceDisabled, runnerErrRateLimited:
 		code = rpc
 	}
 	detail := ""
@@ -292,13 +295,14 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		maxConc = 1
 	}
 	w := &runnerWorker{
-		binding:         binding,
-		client:          runnerNewBridgeClient(),
-		sem:             make(chan struct{}, maxConc),
-		wakeups:         make(chan runnerWakeup, 32),
-		botsRefresh:     make(chan struct{}, 1),
-		botsScanTrigger: make(chan struct{}, 1),
-		fatal:           make(chan error, 4),
+		binding:                binding,
+		client:                 runnerNewBridgeClient(),
+		sem:                    make(chan struct{}, maxConc),
+		wakeups:                make(chan runnerWakeup, 32),
+		botsRefresh:            make(chan struct{}, 1),
+		botsScanTrigger:        make(chan struct{}, 1),
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+		fatal:                  make(chan error, 4),
 	}
 
 	fwd, err := runnerNewForwarder(ctx, binding)
@@ -434,6 +438,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	}
 	registered = true
 	w.setServerBotsEnabled(regResp.OrcaBotsEnabled)
+	w.setServerProactiveNotifyEnabled(regResp.ProactiveNotifyEnabled)
 	if regResp.BindingLimitReached {
 		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
 	}
@@ -456,6 +461,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 
 	if f, isOrca := w.fwd.(*orcaForwarder); isOrca && f.localRunner && orcaBotLocalEnabled() {
 		w.startOrcaBotsDiscoveryLoop(ctx, f)
+		w.startOrcaProactiveNotifyLoop(ctx, f)
 	}
 
 	for {
@@ -540,6 +546,36 @@ func (w *runnerWorker) setServerBotsEnabled(enabled bool) {
 	}
 	w.botsPayload = ""
 	w.botsContentKey = ""
+	w.proactiveNotifyEnabled.Store(false)
+}
+
+func (w *runnerWorker) supportsOrcaProactiveNotify() bool {
+	return w.supportsOrcaBots() && !w.proactiveNotifyUnsupported.Load()
+}
+
+func (w *runnerWorker) setServerProactiveNotifyEnabled(enabled bool) {
+	if _, isOrca := w.fwd.(*orcaForwarder); !isOrca || !w.botsEnabled.Load() || !w.supportsOrcaProactiveNotify() {
+		enabled = false
+	}
+	prev := w.proactiveNotifyEnabled.Swap(enabled)
+	if enabled && !prev {
+		w.triggerProactiveNotifyScan()
+	}
+}
+
+func (w *runnerWorker) disableUnsupportedProactiveNotify() {
+	w.proactiveNotifyUnsupported.Store(true)
+	w.proactiveNotifyEnabled.Store(false)
+}
+
+func (w *runnerWorker) triggerProactiveNotifyScan() {
+	if w.proactiveNotifyTrigger == nil {
+		return
+	}
+	select {
+	case w.proactiveNotifyTrigger <- struct{}{}:
+	default:
+	}
 }
 
 func (w *runnerWorker) supportsOrcaBots() bool {
@@ -723,6 +759,7 @@ func (w *runnerWorker) sendHeartbeat(ctx context.Context, maxConc int, caps, ops
 		return &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrRunnerRevoked, Message: "runner revoked"}
 	}
 	w.setServerBotsEnabled(resp.OrcaBotsEnabled)
+	w.setServerProactiveNotifyEnabled(resp.ProactiveNotifyEnabled)
 	w.startCompletionReplay(ctx)
 	if resp.HasPendingTasks {
 		w.enqueueWakeup(runnerWakeup{DrainAll: true})

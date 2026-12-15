@@ -65,6 +65,12 @@ const (
 	runnerToolEvent      = "local_runner_event"
 	runnerToolComplete   = "local_runner_complete"
 	runnerToolUnregister = "local_runner_unregister"
+	runnerToolNotify     = "local_runner_notify"
+
+	runnerNotifyKindNeedsYou            = "needs_you"
+	runnerNotifyKindAutomationCompleted = "automation_completed"
+	runnerNotifyKindAutomationFailed    = "automation_failed"
+	runnerNotifyKindAutomationWaiting   = "automation_waiting"
 
 	runnerErrUnauthorized    = "UNAUTHORIZED"
 	runnerErrOrgForbidden    = "ORG_FORBIDDEN"
@@ -73,6 +79,7 @@ const (
 	runnerErrTaskConflict    = "TASK_CONFLICT"
 	runnerErrInvalidArgument = "INVALID_ARGUMENT"
 	runnerErrServiceDisabled = "SERVICE_DISABLED"
+	runnerErrRateLimited     = "RATE_LIMITED"
 )
 
 var (
@@ -141,6 +148,7 @@ type runnerRegisterData struct {
 	HasPendingTasks          bool   `json:"hasPendingTasks"`
 	BindingLimitReached      bool   `json:"bindingLimitReached,omitempty"`
 	OrcaBotsEnabled          bool   `json:"orcaBotsEnabled,omitempty"`
+	ProactiveNotifyEnabled   bool   `json:"proactiveNotifyEnabled,omitempty"`
 }
 
 type runnerHeartbeatRequest struct {
@@ -155,12 +163,13 @@ type runnerHeartbeatRequest struct {
 }
 
 type runnerHeartbeatData struct {
-	BindingID       string `json:"bindingId"`
-	Online          bool   `json:"online"`
-	Revoked         bool   `json:"revoked"`
-	HasPendingTasks bool   `json:"hasPendingTasks"`
-	ServerTimeMs    int64  `json:"serverTimeMs"`
-	OrcaBotsEnabled bool   `json:"orcaBotsEnabled,omitempty"`
+	BindingID              string `json:"bindingId"`
+	Online                 bool   `json:"online"`
+	Revoked                bool   `json:"revoked"`
+	HasPendingTasks        bool   `json:"hasPendingTasks"`
+	ServerTimeMs           int64  `json:"serverTimeMs"`
+	OrcaBotsEnabled        bool   `json:"orcaBotsEnabled,omitempty"`
+	ProactiveNotifyEnabled bool   `json:"proactiveNotifyEnabled,omitempty"`
 }
 
 type runnerListRequest struct {
@@ -285,6 +294,26 @@ type runnerUnregisterData struct {
 	State     string `json:"state"`
 }
 
+type runnerNotifyRequest struct {
+	BindingID    string `json:"bindingId"`
+	EventID      string `json:"eventId"`
+	Kind         string `json:"kind"`
+	BotID        string `json:"botId"`
+	BotName      string `json:"botName,omitempty"`
+	ChatID       string `json:"chatId,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Summary      string `json:"summary"`
+	OccurredAtMs int64  `json:"occurredAtMs,omitempty"`
+}
+
+type runnerNotifyData struct {
+	EventID       string `json:"eventId"`
+	DeliveryState string `json:"deliveryState"`
+	Duplicate     bool   `json:"duplicate,omitempty"`
+	MessageID     string `json:"messageId,omitempty"`
+	BridgeReady   bool   `json:"bridgeReady,omitempty"`
+}
+
 // ── Hidden MCP bridge client ─────────────────────────────────────────────────
 
 type runnerBridgeClient interface {
@@ -296,6 +325,7 @@ type runnerBridgeClient interface {
 	ReportEvent(ctx context.Context, req runnerEventRequest) (runnerEventData, error)
 	Complete(ctx context.Context, req runnerCompleteRequest) (runnerCompleteData, error)
 	Unregister(ctx context.Context, req runnerUnregisterRequest) (runnerUnregisterData, error)
+	NotifyOwner(ctx context.Context, req runnerNotifyRequest) (runnerNotifyData, error)
 }
 
 type mcpRunnerBridgeClient struct{}
@@ -352,6 +382,11 @@ func (mcpRunnerBridgeClient) Complete(ctx context.Context, req runnerCompleteReq
 func (mcpRunnerBridgeClient) Unregister(ctx context.Context, req runnerUnregisterRequest) (runnerUnregisterData, error) {
 	var out runnerUnregisterData
 	return out, callRunnerMCP(ctx, runnerToolUnregister, req, &out)
+}
+
+func (mcpRunnerBridgeClient) NotifyOwner(ctx context.Context, req runnerNotifyRequest) (runnerNotifyData, error) {
+	var out runnerNotifyData
+	return out, callRunnerMCP(ctx, runnerToolNotify, req, &out)
 }
 
 // Only retry an explicit pre-operation lookup miss. A transient miss on a
