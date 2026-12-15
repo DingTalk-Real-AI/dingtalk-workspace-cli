@@ -2053,6 +2053,21 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 		}); err == nil {
 			t.Fatal("expected wait cancelled inside poll select")
 		}
+
+		// Mid-probe cancel on the no-answer health-check path (polls == 2).
+		fNoAnsProbe := &orcaForwarder{bin: "orca"}
+		testseam.Swap(t, &orcaBotRoutePollInterval, time.Millisecond)
+		ctxNP, cancelNP := context.WithCancel(context.Background())
+		testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, args ...string) *exec.Cmd {
+			if len(args) >= 2 && args[0] == "agent" {
+				cancelNP()
+				return shResp(fNoAnsProbe, failMsg, "1")
+			}
+			return shResp(fNoAnsProbe, `{"ok":true,"result":{"messages":[]}}`, "0")
+		})
+		if _, _, err := fNoAnsProbe.waitRunnerBot(ctxNP, "term_1", "b1", "r1", "c1", nil); err == nil {
+			t.Fatal("expected wait cancelled on no-answer health-check probe")
+		}
 	})
 }
 
