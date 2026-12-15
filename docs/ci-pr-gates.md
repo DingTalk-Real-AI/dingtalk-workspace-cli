@@ -607,6 +607,15 @@ The aggregate gate requires **75%** overall coverage in the measured scope
 deduplicates candidate and baseline blocks, reports the merge-base comparison
 and signed change in percentage points, and compares unrounded values.
 
+An empty scoped run reports `overall coverage: n/a` and skips only the floor
+when no buildable production Go changes remain and both the candidate and
+the explicit baseline profile contain zero statements. The baseline count
+is taken before filtering to files shared with the candidate. A header-only
+profile such as `mode: atomic` is valid. A zero-byte file is invalid.
+An empty candidate still fails the floor with a nonempty baseline, a numeric
+`--baseline-overall`, or a changed production file. An explicitly enabled
+overall target still applies even when the floor is skipped.
+
 - `COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=false` keeps the trend informational.
   With `true`, a drop beyond `COVERAGE_OVERALL_TOLERANCE` fails the gate
   (0.1 percentage points in CI, zero by default locally).

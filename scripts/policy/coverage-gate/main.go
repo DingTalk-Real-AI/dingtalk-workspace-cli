@@ -65,6 +65,7 @@ type gateInput struct {
 	EnforceOverall              bool
 	EnforceOverallNonRegression bool
 	OverallFloor                float64
+	EmptyScope                  bool
 	ChangedOnly                 bool
 }
 
@@ -136,6 +137,7 @@ func run(
 		return 2
 	}
 	var overall []coverageBlock
+	var overallStatements, baselineRawStatements int
 	if !changedOnly {
 		var err error
 		overall, err = readProfiles(overallPaths, modulePath)
@@ -143,12 +145,15 @@ func run(
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
+		overallStatements = rawStatementCount(overall)
 		if len(baselinePaths) > 0 {
 			baseline, baselineErr := readProfiles(baselinePaths, modulePath)
 			if baselineErr != nil {
 				fmt.Fprintln(stderr, baselineErr)
 				return 2
 			}
+			// An empty candidate would filter out even a nonempty baseline.
+			baselineRawStatements = rawStatementCount(baseline)
 			// Compare overall coverage on the shared file set only.
 			// Deleted packages (for example a retired 100%-covered helper tree)
 			// must not create a false overall regression against merge-base.
@@ -190,6 +195,8 @@ func run(
 	for _, path := range generated {
 		fmt.Fprintf(stderr, "coverage-gate: exempting %s (generated code)\n", path)
 	}
+	emptyScope := !changedOnly && len(changed) == 0 && overallStatements == 0 &&
+		len(baselinePaths) > 0 && baselineRawStatements == 0
 	result := evaluate(gateInput{
 		Overall:                     overall,
 		Diff:                        diff,
@@ -200,10 +207,13 @@ func run(
 		EnforceOverall:              enforceOverall,
 		EnforceOverallNonRegression: enforceOverallNonRegression,
 		OverallFloor:                overallFloor,
+		EmptyScope:                  emptyScope,
 		ChangedOnly:                 changedOnly,
 	})
 
-	if !changedOnly {
+	if emptyScope {
+		fmt.Fprintln(stdout, "overall coverage: n/a (no changed production files or statements in either profile; overall floor skipped)")
+	} else if !changedOnly {
 		fmt.Fprintf(stdout, "overall coverage: %.4f%% (merge-base %.4f%%; delta %+.4fpp; floor %.4f%%; enforce non-regression %t; tolerance %.4fpp; target %.4f%%; enforce target %t)\n",
 			result.Overall, baselineOverall, result.Overall-baselineOverall, overallFloor, enforceOverallNonRegression, overallTolerance, target, enforceOverall)
 	}
@@ -226,7 +236,7 @@ func evaluate(input gateInput) gateResult {
 	result := gateResult{Failures: []string{}}
 	if !input.ChangedOnly {
 		result.Overall = coveragePercent(input.Overall)
-		if input.OverallFloor > 0 && result.Overall < input.OverallFloor {
+		if !input.EmptyScope && input.OverallFloor > 0 && result.Overall < input.OverallFloor {
 			result.Failures = append(result.Failures, fmt.Sprintf("overall coverage %.4f%% is below floor %.4f%%", result.Overall, input.OverallFloor))
 		}
 		if input.EnforceOverallNonRegression && result.Overall+input.OverallTolerance < input.BaselineOverall {
@@ -384,7 +394,7 @@ func readProfiles(paths []string, modulePath string) ([]coverageBlock, error) {
 		for scanner.Scan() {
 			line++
 			text := strings.TrimSpace(scanner.Text())
-			if line == 1 && strings.HasPrefix(text, "mode:") {
+			if line == 1 && (text == "mode: atomic" || text == "mode: count" || text == "mode: set") {
 				continue
 			}
 			match := profileLine.FindStringSubmatch(text)
@@ -415,6 +425,9 @@ func readProfiles(paths []string, modulePath string) ([]coverageBlock, error) {
 		file.Close()
 		if err != nil {
 			return nil, fmt.Errorf("read coverage profile %s: %w", path, err)
+		}
+		if line == 0 {
+			return nil, fmt.Errorf("empty coverage profile %s: missing mode header", path)
 		}
 	}
 	return blocks, nil
@@ -542,6 +555,16 @@ func intersectsAny(block coverageBlock, ranges []lineRange) bool {
 		}
 	}
 	return false
+}
+
+// Only the zero/nonzero distinction matters for an empty scope, so duplicates
+// need not be merged a second time.
+func rawStatementCount(blocks []coverageBlock) int {
+	total := 0
+	for _, block := range blocks {
+		total += block.Statements
+	}
+	return total
 }
 
 func coveragePercent(blocks []coverageBlock) float64 {
