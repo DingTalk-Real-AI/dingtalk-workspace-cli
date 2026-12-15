@@ -95,20 +95,45 @@ type orcaAutomationRecord struct {
 }
 
 type orcaAutomationRunRecord struct {
-	ID             string `json:"id"`
-	AutomationID   string `json:"automationId"`
-	Title          string `json:"title"`
-	Trigger        string `json:"trigger"`
-	Status         string `json:"status"`
-	ScheduledFor   int64  `json:"scheduledFor"`
-	ChatSessionID  string `json:"chatSessionId"`
-	OutputSnapshot string `json:"outputSnapshot"`
-	Error          string `json:"error"`
+	ID             string          `json:"id"`
+	AutomationID   string          `json:"automationId"`
+	Title          string          `json:"title"`
+	Trigger        string          `json:"trigger"`
+	Status         string          `json:"status"`
+	ScheduledFor   int64           `json:"scheduledFor"`
+	ChatSessionID  string          `json:"chatSessionId"`
+	OutputSnapshot json.RawMessage `json:"outputSnapshot"`
+	Error          json.RawMessage `json:"error"`
 	Waiting        *struct {
 		On    string `json:"on"`
 		Since int64  `json:"since"`
 		What  string `json:"what"`
 	} `json:"waiting"`
+}
+
+func extractOrcaRunTextField(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var plain string
+	if json.Unmarshal(raw, &plain) == nil {
+		return plain
+	}
+	var obj struct {
+		Content string `json:"content"`
+		Message string `json:"message"`
+		Text    string `json:"text"`
+		Summary string `json:"summary"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		for _, candidate := range []string{obj.Content, obj.Message, obj.Text, obj.Summary} {
+			if strings.TrimSpace(candidate) != "" {
+				return candidate
+			}
+		}
+	}
+	return ""
 }
 
 type orcaNotifyPendingItem struct {
@@ -424,14 +449,14 @@ func buildAutomationRunNotifyRequest(
 	case "completed":
 		kind = runnerNotifyKindAutomationCompleted
 		eventID = fmt.Sprintf("auto:%s:%s:completed", auto.ID, runID)
-		summary = sanitizeOrcaNotifyMultiline(run.OutputSnapshot, orcaNotifySummaryMaxRunes)
+		summary = sanitizeOrcaNotifyMultiline(extractOrcaRunTextField(run.OutputSnapshot), orcaNotifySummaryMaxRunes)
 		if summary == "" {
 			summary = "任务已完成，可在 Orca 中查看完整记录。"
 		}
 	case "dispatch_failed":
 		kind = runnerNotifyKindAutomationFailed
 		eventID = fmt.Sprintf("auto:%s:%s:failed", auto.ID, runID)
-		summary = sanitizeOrcaNotifyMultiline(run.Error, orcaNotifyErrorSummaryMaxRunes)
+		summary = sanitizeOrcaNotifyMultiline(extractOrcaRunTextField(run.Error), orcaNotifyErrorSummaryMaxRunes)
 		if summary == "" {
 			summary = "任务派发失败，可在 Orca 中查看具体原因。"
 		}
@@ -690,7 +715,9 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		return
 	}
 
+	activeEvents := make(map[string]bool, len(events))
 	for _, ev := range events {
+		activeEvents[ev.EventID] = true
 		if _, seen := ledger.SeenEvents[ev.EventID]; seen {
 			continue
 		}
@@ -703,23 +730,40 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		}
 		dirty = true
 	}
+	if complete {
+		for id, item := range ledger.Pending {
+			if item != nil && (item.Request.Kind == runnerNotifyKindNeedsYou || item.Request.Kind == runnerNotifyKindAutomationWaiting) && !activeEvents[id] {
+				ledger.SeenEvents[id] = nowMs
+				delete(ledger.Pending, id)
+				dirty = true
+			}
+		}
+	}
 	if dirty {
 		_ = saveOrcaNotifyLedger(ledgerPath, ledger)
 		dirty = false
 	}
 
 	pendingIDs := make([]string, 0, len(ledger.Pending))
-	for id := range ledger.Pending {
-		pendingIDs = append(pendingIDs, id)
+	for id, item := range ledger.Pending {
+		if item != nil {
+			pendingIDs = append(pendingIDs, id)
+		}
 	}
-	sort.Strings(pendingIDs)
+	sort.Slice(pendingIDs, func(i, j int) bool {
+		ai, aj := ledger.Pending[pendingIDs[i]], ledger.Pending[pendingIDs[j]]
+		if ai.Request.OccurredAtMs != aj.Request.OccurredAtMs {
+			return ai.Request.OccurredAtMs < aj.Request.OccurredAtMs
+		}
+		return pendingIDs[i] < pendingIDs[j]
+	})
 
 	for _, id := range pendingIDs {
 		if ctx.Err() != nil || !w.proactiveNotifyEnabled.Load() || !w.botsEnabled.Load() || !w.supportsOrcaProactiveNotify() {
 			break
 		}
 		item := ledger.Pending[id]
-		if item == nil || item.NextAttemptMs > nowMs {
+		if item.NextAttemptMs > nowMs {
 			continue
 		}
 		if item.Request.ChatID != "" {

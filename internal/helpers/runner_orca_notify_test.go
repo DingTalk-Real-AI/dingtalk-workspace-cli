@@ -15,6 +15,7 @@ package helpers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -166,18 +167,29 @@ func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 		}
 	}
 
-	// Completed with output snapshot and explicit chatSessionId.
+	// Completed with object outputSnapshot (real Orca format) and explicit chatSessionId.
 	reqDone, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
 		ID:             "run-1",
 		Trigger:        "scheduled",
 		Status:         "completed",
 		ScheduledFor:   nowMs - 5_000,
 		ChatSessionID:  "chat:run-chat-1",
-		OutputSnapshot: "  All checks passed.\r\n\r\n2 PRs merged.  ",
+		OutputSnapshot: json.RawMessage(`{"format":"plain_text","content":"  All checks passed.\r\n\r\n2 PRs merged.  ","truncated":false}`),
 	}, nowMs)
 	if !ok || reqDone.Kind != runnerNotifyKindAutomationCompleted || reqDone.EventID != "auto:auto-1:run-1:completed" ||
 		reqDone.ChatID != "run-chat-1" || reqDone.Summary != "All checks passed.\n2 PRs merged." || reqDone.Title != "Morning Digest" {
 		t.Fatalf("unexpected completed request: %+v", reqDone)
+	}
+
+	// Completed with plain string outputSnapshot & null/non-string fallback.
+	if got := extractOrcaRunTextField(json.RawMessage(`"plain text"`)); got != "plain text" {
+		t.Fatalf("plain outputSnapshot = %q", got)
+	}
+	if got := extractOrcaRunTextField(json.RawMessage(`null`)); got != "" {
+		t.Fatalf("null outputSnapshot = %q", got)
+	}
+	if got := extractOrcaRunTextField(json.RawMessage(`{"format":"plain_text"}`)); got != "" {
+		t.Fatalf("empty object outputSnapshot = %q", got)
 	}
 
 	// Completed fallback summary + fallback title from run + fallback chat from automation.bot.chat + occurredAt fallback.
@@ -193,12 +205,12 @@ func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 		t.Fatalf("unexpected completed fallback: %+v", reqDoneFallback)
 	}
 
-	// dispatch_failed with error and without error.
+	// dispatch_failed with string error, object error, and without error.
 	reqFail, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
 		ID:      "run-3",
 		Trigger: "scheduled",
 		Status:  "dispatch_failed",
-		Error:   "agent crashed",
+		Error:   json.RawMessage(`{"message":"agent crashed"}`),
 	}, nowMs)
 	if !ok || reqFail.Kind != runnerNotifyKindAutomationFailed || reqFail.Summary != "agent crashed" {
 		t.Fatalf("unexpected failed request: %+v", reqFail)
@@ -207,6 +219,7 @@ func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 		ID:      "run-4",
 		Trigger: "scheduled",
 		Status:  "dispatch_failed",
+		Error:   json.RawMessage(`null`),
 	}, nowMs)
 	if !ok || reqFailDefault.Summary == "" {
 		t.Fatalf("unexpected failed default: %+v", reqFailDefault)
@@ -640,38 +653,45 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	}
 
 	// Cycle 5: fenced chat degrades to read-only reminder (ChatID cleared),
+	// stale answered needs_you is pruned on complete scan,
 	// session persist failure schedules retry, future NextAttemptMs is skipped,
 	// INVALID_ARGUMENT, ORG_FORBIDDEN, NOTIFY_OUTCOME_UNKNOWN & NOTIFY_DELIVERY_FAILED drop permanently,
-	// RATE_LIMITED retries and hits maxAttempts.
+	// RATE_LIMITED retries and hits maxAttempts, and pending drains in OccurredAtMs order.
 	now = now.Add(2 * time.Minute)
 	w.issued["orca-bot:bot-1:chat-fenced"] = "fenced"
+	ledger.Pending["ev-stale-answered"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-stale-answered", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "already answered"},
+		NextAttemptMs: now.UnixMilli(),
+	}
 	ledger.Pending["ev-fenced"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-fenced", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", ChatID: "chat-fenced", Summary: "fenced"},
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-fenced", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", ChatID: "chat-fenced", Summary: "fenced", OccurredAtMs: 100},
 		NextAttemptMs: now.UnixMilli(),
 	}
 	ledger.Pending["ev-future"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-future", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "later"},
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-future", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "later", OccurredAtMs: 200},
 		NextAttemptMs: now.UnixMilli() + 60_000,
 	}
 	ledger.Pending["ev-invalid"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-invalid", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "bad"},
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-invalid", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "bad", OccurredAtMs: 300},
 		NextAttemptMs: now.UnixMilli(),
 	}
 	ledger.Pending["ev-unknown"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-unknown", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "unk"},
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-unknown", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "unk", OccurredAtMs: 300},
 		NextAttemptMs: now.UnixMilli(),
 	}
 	ledger.Pending["ev-rate"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-rate", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "rl"},
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-rate", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "rl", OccurredAtMs: 400},
 		Attempts:      orcaNotifyMaxAttempts - 1,
 		NextAttemptMs: now.UnixMilli(),
 	}
 	ledger.Pending["ev-retry"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-retry", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "tmp"},
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-retry", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "tmp", OccurredAtMs: 500},
 		NextAttemptMs: now.UnixMilli(),
 	}
 	var gotFencedChat string
+	var sendOrder []string
 	client.notifyFn = func(req runnerNotifyRequest) (runnerNotifyData, error) {
+		sendOrder = append(sendOrder, req.EventID)
 		switch req.EventID {
 		case "ev-fenced":
 			gotFencedChat = req.ChatID
@@ -693,11 +713,17 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	)
 	// Also put an already-pending event id into items to cover `_, pending := ledger.Pending[ev.EventID]` skip.
 	ledger.Pending["item:new1:e1"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{EventID: "item:new1:e1"},
+		Request:       runnerNotifyRequest{EventID: "item:new1:e1", Kind: runnerNotifyKindNeedsYou},
 		NextAttemptMs: now.UnixMilli() + 60_000,
 	}
 	delete(ledger.SeenEvents, "item:new1:e1")
 	w.runOrcaProactiveNotifyCycle(context.Background(), fEmpty, ledger, ledgerPath)
+	if _, ok := ledger.Pending["ev-stale-answered"]; ok || ledger.SeenEvents["ev-stale-answered"] == 0 {
+		t.Fatal("stale answered needs_you event should be pruned without sending")
+	}
+	if len(sendOrder) < 2 || sendOrder[0] != "ev-fenced" {
+		t.Fatalf("expected chronological send order starting with ev-fenced, got %v", sendOrder)
+	}
 	if gotFencedChat != "" {
 		t.Fatalf("fenced chat should have cleared ChatID, got %q", gotFencedChat)
 	}
@@ -722,7 +748,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	ledger.Pending = map[string]*orcaNotifyPendingItem{
 		"ev-persist": {
-			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-persist", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", ChatID: "chat-unreg", Summary: "hi"},
+			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-persist", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", ChatID: "chat-unreg", Summary: "hi"},
 			NextAttemptMs: now.UnixMilli(),
 		},
 	}
@@ -742,7 +768,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	ledger.Pending = map[string]*orcaNotifyPendingItem{
 		"ev-dis": {
-			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-dis", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "hi"},
+			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-dis", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "hi"},
 			NextAttemptMs: now.UnixMilli(),
 		},
 	}
@@ -831,8 +857,8 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 		BaselineDone: true,
 		SeenEvents:   map[string]int64{},
 		Pending: map[string]*orcaNotifyPendingItem{
-			"a": {Request: runnerNotifyRequest{EventID: "a", BotID: "bot-1", Summary: "1"}, NextAttemptMs: now.UnixMilli()},
-			"b": {Request: runnerNotifyRequest{EventID: "b", BotID: "bot-1", Summary: "2"}, NextAttemptMs: now.UnixMilli()},
+			"a": {Request: runnerNotifyRequest{EventID: "a", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "1"}, NextAttemptMs: now.UnixMilli()},
+			"b": {Request: runnerNotifyRequest{EventID: "b", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "2"}, NextAttemptMs: now.UnixMilli()},
 		},
 	}
 	fEmpty5 := scriptedOrca(t,
@@ -908,8 +934,8 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 		BaselineDone: true,
 		SeenEvents:   map[string]int64{},
 		Pending: map[string]*orcaNotifyPendingItem{
-			"a": {Request: runnerNotifyRequest{EventID: "a", BotID: "bot-1", Summary: "1"}, NextAttemptMs: now.UnixMilli()},
-			"b": {Request: runnerNotifyRequest{EventID: "b", BotID: "bot-1", Summary: "2"}, NextAttemptMs: now.UnixMilli()},
+			"a": {Request: runnerNotifyRequest{EventID: "a", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "1"}, NextAttemptMs: now.UnixMilli()},
+			"b": {Request: runnerNotifyRequest{EventID: "b", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "2"}, NextAttemptMs: now.UnixMilli()},
 		},
 	}
 	client.notifyFn = func(req runnerNotifyRequest) (runnerNotifyData, error) {
