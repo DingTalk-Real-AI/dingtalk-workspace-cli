@@ -461,13 +461,85 @@ func (p *Policy) CloseIdleConnections() {
 	}
 }
 
-// Current returns the invocation policy, or a fresh environment policy for
-// standalone callers.
+// Keep only the latest standalone policy. File identity catches atomic
+// replacement even when size and modification time are preserved.
+type fallbackKey struct {
+	environment, mapPath          string
+	mapping, bundle, bundleTarget os.FileInfo
+}
+
+func snapshotKey(env Environment) fallbackKey {
+	// fmt orders string map keys; %#v quotes keys and values unambiguously.
+	k := fallbackKey{environment: fmt.Sprintf("%#v", env)}
+	// Resolve reports configuration and file errors. Missing metadata never
+	// matches an existing file.
+	k.mapPath, _ = domainmap.FilePath(env)
+	if k.mapPath != "" {
+		k.mapping, _ = os.Lstat(k.mapPath)
+	}
+	if path := env["DWS_CA_BUNDLE"]; path != "" {
+		k.bundle, _ = os.Lstat(path)
+		k.bundleTarget, _ = os.Stat(path) // Also track CA rotation behind a symlink.
+	}
+	return k
+}
+
+func sameFileState(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && os.SameFile(a, b)
+}
+
+func (k fallbackKey) matches(other fallbackKey) bool {
+	return k.environment == other.environment && k.mapPath == other.mapPath &&
+		sameFileState(k.mapping, other.mapping) && sameFileState(k.bundle, other.bundle) && sameFileState(k.bundleTarget, other.bundleTarget)
+}
+
+var fallback struct {
+	sync.Mutex
+	key    fallbackKey
+	policy *Policy
+}
+
+// A nil candidate is a lookup. Recheck on publication so concurrent
+// resolutions of the same snapshot share a single pool.
+func cachedPolicy(key fallbackKey, candidate *Policy) *Policy {
+	fallback.Lock()
+	old := fallback.policy
+	if old != nil && key.matches(fallback.key) {
+		fallback.Unlock()
+		return old
+	}
+	if candidate != nil {
+		fallback.key, fallback.policy = key, candidate
+	}
+	fallback.Unlock()
+	if candidate != nil && old != nil {
+		old.CloseIdleConnections()
+	}
+	return candidate
+}
+
+// Current prefers the invocation policy over the standalone snapshot.
 func Current(ctx context.Context) (*Policy, error) {
 	if p := FromContext(ctx); p != nil {
 		return p, nil
 	}
-	return Resolve(Settings{}, Overrides{}, SnapshotEnvironment())
+	env := SnapshotEnvironment()
+	key := snapshotKey(env)
+	if p := cachedPolicy(key, nil); p != nil {
+		return p, nil
+	}
+	p, err := Resolve(Settings{}, Overrides{}, env)
+	if err != nil {
+		return nil, err
+	}
+	// Do not cache a policy under metadata that changed during resolution.
+	if !key.matches(snapshotKey(env)) {
+		return nil, errors.New("network: configuration changed during resolution")
+	}
+	return cachedPolicy(key, p), nil
 }
 
 func proxyAddress(u *url.URL, addr string) bool {

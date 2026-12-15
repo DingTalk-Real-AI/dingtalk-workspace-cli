@@ -67,6 +67,16 @@ func FilePutClientTimeout() time.Duration {
 	return filePutClientTimeout
 }
 
+// Keep invocation values (especially the shared network policy), but give
+// the upload its own cancellation and deadline.
+func detachedUploadFlowContext(cmd *cobra.Command) (context.Context, context.CancelFunc) {
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(context.WithoutCancel(parent), filePutFlowTimeout())
+}
+
 // filePutFlowTimeout is the flow-level context budget for commands that wrap a
 // direct file-storage PUT. Historically 10 minutes against a 5-minute PUT
 // client: the gap is headroom for the surrounding credential and commit RPCs,
@@ -222,7 +232,7 @@ func runDocUpload(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), filePutFlowTimeout())
+	ctx, cancel := detachedUploadFlowContext(cmd)
 	defer cancel()
 
 	// Step 1: get upload credentials。与 dry-run 预检共用 docFileUploadInfoArgs，

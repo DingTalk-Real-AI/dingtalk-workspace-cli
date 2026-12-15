@@ -88,28 +88,13 @@ func Load(env map[string]string, bypass func(string, string) bool) (*Config, err
 }
 
 func load(env map[string]string, bypass func(string, string) bool, open func(string) (*os.File, error)) (*Config, error) {
-	enabled, e := flag(env["DWS_DOMAIN_MAP_ENABLED"])
-	if e != nil || !enabled {
+	path, e := FilePath(env)
+	if e != nil || path == "" {
 		return nil, e
 	}
 	strict, e := flag(env["DWS_DOMAIN_MAP_STRICT"])
 	if e != nil {
 		return nil, e
-	}
-	path := env["DWS_DOMAIN_MAP_FILE"]
-	if path == "" {
-		dir := env["DWS_CONFIG_DIR"]
-		if dir == "" {
-			home, e := os.UserHomeDir()
-			if e != nil {
-				return nil, invalid
-			}
-			dir = filepath.Join(home, ".dws")
-		}
-		path = filepath.Join(dir, "domain-map.json")
-	}
-	if !filepath.IsAbs(path) {
-		return nil, invalid
 	}
 	const limit = 256 << 10
 	safe := func(i os.FileInfo) bool {
@@ -224,4 +209,28 @@ func (c *Config) Rewrite(u *url.URL) (*url.URL, error) {
 		return nil, errors.New("network: domain map strict denied target")
 	}
 	return v, nil
+}
+
+// FilePath returns the active map path, or an empty path when disabled.
+func FilePath(env map[string]string) (string, error) {
+	enabled, e := flag(env["DWS_DOMAIN_MAP_ENABLED"])
+	if e != nil || !enabled {
+		return "", e
+	}
+	path := env["DWS_DOMAIN_MAP_FILE"]
+	if path == "" {
+		dir := env["DWS_CONFIG_DIR"]
+		if dir == "" {
+			home, e := os.UserHomeDir()
+			if e != nil {
+				return "", invalid
+			}
+			dir = filepath.Join(home, ".dws")
+		}
+		path = filepath.Join(dir, "domain-map.json")
+	}
+	if !filepath.IsAbs(path) {
+		return "", invalid
+	}
+	return path, nil
 }
