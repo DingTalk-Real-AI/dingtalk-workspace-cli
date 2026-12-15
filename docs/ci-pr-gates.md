@@ -6,7 +6,7 @@ The pull-request admission layer has exactly nine required external contexts:
 |---|---|
 | `Lint` | Stable PR revision/risk classification plus applicable formatting, `go vet`, and Actionlint |
 | `Test` | Tier-selected race/unit/release-script tests plus representative cross-platform compilation |
-| `Coverage` | Scope-matched overall non-regression and 100% changed-code coverage |
+| `Coverage` | 80% changed-code coverage, 75% overall floor and a merge-base trend |
 | `Policy` | Repository policy and the fail-closed CHANGELOG contract |
 | `Edition` | Edition contract tests |
 | `Interface Integrity` | CLI, Schema, Skill, and stable-release compatibility |
@@ -591,15 +591,28 @@ but it remains fail-safe: the PR recomputes the authoritative baseline with a
 longer possible for a supported main-advance path to omit its producer
 silently. That PR-scoped fallback save remains a best-effort acceleration and
 does not replace the normal push, metadata, Formula, and merged-PR repair
-producers. Supporting and (when
-platform-selected) native profiles are generated before the aggregate
-`Coverage` context evaluates them. The
-aggregate and native gates require 100% coverage for changed executable Go
-statements. Overall coverage remains an unrounded, zero-tolerance,
-scope-matched merge-base non-regression check. Candidate and baseline profiles
-are evaluated by the same block-deduplicating checker; supporting policy and
-shortcut profiles contribute to changed-code coverage only. The checked-in
-badge is presentation only and is never read as a gate input.
+producers. Supporting and (when selected) native profiles are generated
+before the aggregate `Coverage` check. Supporting policy and shortcut
+profiles contribute only to changed-code coverage. The checked-in badge
+is for display only.
+
+The aggregate and native gates require **80%** coverage of changed executable
+Go statements (`COVERAGE_TARGET`). With no such statements, this check
+reports `n/a` and passes. Native and other `--changed-only` probes skip all
+overall checks.
+
+The aggregate gate requires **75%** overall coverage in the measured scope
+(`COVERAGE_OVERALL_FLOOR`). The Go checker defaults to a disabled floor
+(`--overall-floor=0`), while the wrapper and CI set it to 75. The checker
+deduplicates candidate and baseline blocks, reports the merge-base comparison
+and signed change in percentage points, and compares unrounded values.
+
+- `COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=false` keeps the trend informational.
+  With `true`, a drop beyond `COVERAGE_OVERALL_TOLERANCE` fails the gate
+  (0.1 percentage points in CI, zero by default locally).
+- `COVERAGE_ENFORCE_OVERALL=true` additionally requires overall coverage to
+  reach `COVERAGE_TARGET`. This option defaults to `false`. Neither switch
+  changes the absolute floor.
 
 CLI 兼容检查只使用 modern Interface Snapshot 这一处权威比较 seam，并从 PR
 merge-base 和最近的可达 stable release 生成权威快照。本治理机制合入后，
