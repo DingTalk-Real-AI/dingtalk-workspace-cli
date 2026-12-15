@@ -22,6 +22,7 @@ DWS 直接托管本地 Agent 时，回复模式默认是 `--reply-mode a2ui`；�
 | --- | --- | --- | --- |
 | `codex` | 支持 | 支持，含桌面共享会话 | 支持 |
 | `qoder`、`qoderwork`、`claudecode`、`codebuddy`、`workbuddy` | 支持 | 支持 | 支持原生工具事件 |
+| `opencode2` | 支持 | 支持 SSE 正文流 | 展示工具状态，隐藏推理、参数和结果 |
 | `opencode` | 支持 | 原生事件流可用时支持 | 支持原生工具事件；事件流不可用时使用本轮响应中的工具结果 |
 | `gemini`（API）、`custom` | 支持 | 执行期间保留占位，完成后更新最终答案 | Gemini API 接入未执行本地工具；custom 纯 stdout 协议未提供工具事件 |
 
@@ -47,7 +48,7 @@ dws dingtalk-tag connect restart --agent-uuid <agentUuid> --format json
 
 连接使用数字员工 Profile 启动 Event Consumer，调用与 dev connect 共用的 Agent 协议，以员工身份按回复模式更新 A2UI 卡片，或引用回复最终文本。后台结果只有在 ready 后才返回运行成功；不支持的 Agent 或缺失的依赖必须明确报错。
 
-支持 `qoder/qoderwork/workbuddy/claudecode/codebuddy/codex/gemini/opencode/pi/custom`；custom 使用 `--agent-cmd`，问题作为最后一个参数、stdout 作为答案。模型、工作目录、会话和权限参数沿用 dev connect，模型推理是否远端执行由 Agent 自身决定。
+支持 `qoder/qoderwork/workbuddy/claudecode/codebuddy/codex/gemini/opencode/opencode2/pi/custom`；custom 使用 `--agent-cmd`，问题作为最后一个参数、stdout 作为答案。模型、工作目录、会话和权限参数沿用 dev connect，模型推理是否远端执行由 Agent 自身决定。
 
 Pi 使用 `--channel pi`，按员工与会话隔离记忆；需要禁用工具时显式使用 `--agent-permission-mode ask`，或在未配置权限模式及其环境变量时使用 `--agent-approval-mode ask`。不存在 `--ask` 参数，`--yolo=false` 也不会关闭默认高权限模式。Pi 尚未适配公开进度接口，数字员工按既有回退路径发送最终文本；不提供 A2UI 工具进度。Pi 直接音频、视频输入会被明确拒绝。
 
