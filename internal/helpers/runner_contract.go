@@ -78,9 +78,13 @@ const (
 	runnerErrRunnerRevoked   = "RUNNER_REVOKED"
 	runnerErrRunnerNotFound  = "RUNNER_NOT_FOUND"
 	runnerErrTaskConflict    = "TASK_CONFLICT"
-	runnerErrInvalidArgument = "INVALID_ARGUMENT"
-	runnerErrServiceDisabled = "SERVICE_DISABLED"
-	runnerErrRateLimited     = "RATE_LIMITED"
+	runnerErrInvalidArgument         = "INVALID_ARGUMENT"
+	runnerErrServiceDisabled         = "SERVICE_DISABLED"
+	runnerErrRateLimited             = "RATE_LIMITED"
+	runnerErrProactiveNotifyDisabled = "PROACTIVE_NOTIFY_DISABLED"
+	runnerErrNotifyOutcomeUnknown    = "NOTIFY_OUTCOME_UNKNOWN"
+	runnerErrNotifyDeliveryFailed    = "NOTIFY_DELIVERY_FAILED"
+	runnerErrNotifyRouteUnavailable  = "NOTIFY_ROUTE_UNAVAILABLE"
 )
 
 var (

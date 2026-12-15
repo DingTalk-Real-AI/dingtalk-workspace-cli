@@ -27,25 +27,33 @@ import (
 )
 
 const (
-	orcaNotifyLedgerVersion   = 1
-	orcaNotifySummaryMaxRunes = 1000
-	orcaNotifyTitleMaxRunes   = 140
-	orcaNotifyMaxPages        = 10
-	orcaNotifyRunsLimit       = 20
-	orcaNotifyMaxOutbox       = 64
-	orcaNotifyMaxSeenEvents   = 2048
-	orcaNotifyMaxAttempts     = 12
+	orcaNotifyLedgerVersion        = 1
+	orcaNotifySummaryMaxRunes      = 1000
+	orcaNotifyErrorSummaryMaxRunes = 320
+	orcaNotifyTitleMaxRunes        = 140
+	orcaNotifyMaxPages             = 10
+	orcaNotifyRunsLimit            = 20
+	orcaNotifyMaxOutbox            = 64
+	orcaNotifyMaxSeenEvents        = 2048
+	orcaNotifyMaxAttempts          = 12
 )
 
 var (
 	errProactiveBotChatFenced = errors.New("orca bot chat is fenced")
 
-	orcaNotifyPollInterval     = 15 * time.Second
-	orcaNotifyWaitingThreshold = 45 * time.Second
-	orcaNotifyCallTimeout      = 10 * time.Second
-	orcaNotifyRetryBase        = 15 * time.Second
-	orcaNotifyRetryMax         = 5 * time.Minute
+	orcaNotifyPollInterval       = 30 * time.Second
+	orcaNotifyAutomationCacheTTL = 60 * time.Second
+	orcaNotifyWaitingThreshold   = 45 * time.Second
+	orcaNotifyCallTimeout        = 10 * time.Second
+	orcaNotifyRetryBase          = 15 * time.Second
+	orcaNotifyRetryMax           = 5 * time.Minute
 )
+
+type orcaNotifyAutomationCache struct {
+	botSig    string
+	fetchedMs int64
+	items     []orcaAutomationRecord
+}
 
 type orcaBotItemRecord struct {
 	UID      string `json:"uid"`
@@ -352,7 +360,7 @@ func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item or
 		summary = title
 	}
 	if summary == "" {
-		summary = "有需要你确认或处理的事项"
+		summary = "有事项需要你确认"
 	}
 
 	chatID := ""
@@ -411,21 +419,21 @@ func buildAutomationRunNotifyRequest(
 		title = sanitizeOrcaBotText(run.Title, orcaNotifyTitleMaxRunes)
 	}
 
-	var eventID, kind, summary string
+	var eventID, kind, summary, waitingOn string
 	switch status {
 	case "completed":
 		kind = runnerNotifyKindAutomationCompleted
 		eventID = fmt.Sprintf("auto:%s:%s:completed", auto.ID, runID)
 		summary = sanitizeOrcaNotifyMultiline(run.OutputSnapshot, orcaNotifySummaryMaxRunes)
 		if summary == "" {
-			summary = "定时/事件自动化任务已完成"
+			summary = "任务已完成，可在 Orca 中查看完整记录。"
 		}
 	case "dispatch_failed":
 		kind = runnerNotifyKindAutomationFailed
 		eventID = fmt.Sprintf("auto:%s:%s:failed", auto.ID, runID)
-		summary = sanitizeOrcaNotifyMultiline(run.Error, orcaNotifySummaryMaxRunes)
+		summary = sanitizeOrcaNotifyMultiline(run.Error, orcaNotifyErrorSummaryMaxRunes)
 		if summary == "" {
-			summary = "自动化任务派发失败，请在 Orca 中查看"
+			summary = "任务派发失败，可在 Orca 中查看具体原因。"
 		}
 	case "dispatched":
 		if run.Waiting == nil {
@@ -439,13 +447,14 @@ func buildAutomationRunNotifyRequest(
 			return runnerNotifyRequest{}, false
 		}
 		kind = runnerNotifyKindAutomationWaiting
+		waitingOn = on
 		eventID = fmt.Sprintf("auto:%s:%s:waiting:%s:%d", auto.ID, runID, on, run.Waiting.Since)
 		summary = sanitizeOrcaNotifyMultiline(run.Waiting.What, orcaNotifySummaryMaxRunes)
 		if summary == "" {
 			if on == "permission" {
-				summary = "自动化任务正在等待本机权限审批"
+				summary = "正在等待本机权限确认。"
 			} else {
-				summary = "自动化任务正在等待你的回复"
+				summary = "正在等待你的回复。"
 			}
 		}
 	default:
@@ -468,11 +477,13 @@ func buildAutomationRunNotifyRequest(
 		AutomationID string `json:"automationId"`
 		RunID        string `json:"runId"`
 		Trigger      string `json:"trigger,omitempty"`
+		WaitingOn    string `json:"waitingOn,omitempty"`
 	}{
 		Source:       "orca_automation_run",
 		AutomationID: auto.ID,
 		RunID:        runID,
 		Trigger:      trigger,
+		WaitingOn:    waitingOn,
 	})
 	return runnerNotifyRequest{
 		BindingID:    bindingID,
@@ -506,6 +517,40 @@ func sanitizeOrcaNotifyMultiline(raw string, maxRunes int) string {
 	return joined
 }
 
+func activeBotRosterSignature(bots []runnerOrcaBotInfo) string {
+	ids := make([]string, len(bots))
+	for i, b := range bots {
+		ids[i] = b.ID
+	}
+	sort.Strings(ids)
+	return strings.Join(ids, "\x00")
+}
+
+func (w *runnerWorker) resolveLocalBotAutomations(
+	ctx context.Context,
+	f *orcaForwarder,
+	activeBots []runnerOrcaBotInfo,
+	localBotMap map[string]runnerOrcaBotInfo,
+	nowMs int64,
+) ([]orcaAutomationRecord, bool) {
+	sig := activeBotRosterSignature(activeBots)
+	ttlMs := orcaNotifyAutomationCacheTTL.Milliseconds()
+	if ttlMs > 0 && w.notifyAutoCache.fetchedMs > 0 && w.notifyAutoCache.botSig == sig &&
+		nowMs >= w.notifyAutoCache.fetchedMs && nowMs-w.notifyAutoCache.fetchedMs < ttlMs {
+		return w.notifyAutoCache.items, true
+	}
+	autos, ok := f.listLocalBotAutomations(ctx, localBotMap)
+	if !ok {
+		return nil, false
+	}
+	w.notifyAutoCache = orcaNotifyAutomationCache{
+		botSig:    sig,
+		fetchedMs: nowMs,
+		items:     autos,
+	}
+	return autos, true
+}
+
 func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwarder, nowMs int64) ([]runnerNotifyRequest, bool) {
 	status, allBots := f.listAllLocalBots(ctx)
 	if status != "ready" {
@@ -521,6 +566,7 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 		localBotMap[b.ID] = b
 	}
 	if len(activeBots) == 0 {
+		w.notifyAutoCache = orcaNotifyAutomationCache{}
 		return nil, true
 	}
 
@@ -547,7 +593,7 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 		}
 	}
 
-	autos, ok := f.listLocalBotAutomations(ctx, localBotMap)
+	autos, ok := w.resolveLocalBotAutomations(ctx, f, activeBots, localBotMap, nowMs)
 	if !ok {
 		complete = false
 	} else {
@@ -557,6 +603,7 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 			}
 			runs, runsOK := f.listAutomationRuns(ctx, auto.ID)
 			if !runsOK {
+				w.notifyAutoCache.fetchedMs = 0
 				complete = false
 				continue
 			}
@@ -595,15 +642,16 @@ func isRunnerNotifyToolUnsupportedErr(err error) bool {
 }
 
 func isRunnerProactiveNotifyDisabledErr(err error) bool {
-	if runnerErrorCode(err) != runnerErrServiceDisabled {
-		return false
+	code := runnerErrorCode(err)
+	if code == runnerErrProactiveNotifyDisabled {
+		return true
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "proactive notify is disabled")
+	return code == runnerErrServiceDisabled && strings.Contains(strings.ToLower(err.Error()), "proactive notify is disabled")
 }
 
 func isRunnerNotifyPermanentDropErr(err error) bool {
-	code := runnerErrorCode(err)
-	if code == runnerErrInvalidArgument {
+	switch runnerErrorCode(err) {
+	case runnerErrInvalidArgument, runnerErrOrgForbidden, runnerErrNotifyOutcomeUnknown, runnerErrNotifyDeliveryFailed:
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "outcome unknown")
@@ -743,7 +791,7 @@ func (w *runnerWorker) startOrcaProactiveNotifyLoop(ctx context.Context, f *orca
 		ledger := loadOrcaNotifyLedger(ledgerPath)
 		period := orcaNotifyPollInterval
 		if period <= 0 {
-			period = 15 * time.Second
+			period = 30 * time.Second
 		}
 		ticker := time.NewTicker(period)
 		defer ticker.Stop()

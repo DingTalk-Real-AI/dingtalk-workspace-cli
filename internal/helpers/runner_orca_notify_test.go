@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -211,7 +212,7 @@ func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 		t.Fatalf("unexpected failed default: %+v", reqFailDefault)
 	}
 
-	// Waiting permission & question (with and without what).
+	// Waiting permission & question (with and without what) emit waitingOn metadata.
 	since := nowMs - 60_000
 	reqPerm, ok := buildAutomationRunNotifyRequest("b1", bot, auto, orcaAutomationRunRecord{
 		ID:      "run-5",
@@ -223,7 +224,7 @@ func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 			What  string `json:"what"`
 		}{On: "permission", Since: since},
 	}, nowMs)
-	if !ok || reqPerm.Kind != runnerNotifyKindAutomationWaiting || reqPerm.EventID != fmt.Sprintf("auto:auto-1:run-5:waiting:permission:%d", since) || reqPerm.OccurredAtMs != since || reqPerm.Summary == "" {
+	if !ok || reqPerm.Kind != runnerNotifyKindAutomationWaiting || reqPerm.EventID != fmt.Sprintf("auto:auto-1:run-5:waiting:permission:%d", since) || reqPerm.OccurredAtMs != since || reqPerm.Summary == "" || !strings.Contains(reqPerm.MetaJSON, `"waitingOn":"permission"`) {
 		t.Fatalf("unexpected permission wait: %+v", reqPerm)
 	}
 
@@ -237,7 +238,7 @@ func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 			What  string `json:"what"`
 		}{On: "question", Since: since},
 	}, nowMs)
-	if !ok || reqQ.Kind != runnerNotifyKindAutomationWaiting || reqQ.Summary == "" {
+	if !ok || reqQ.Kind != runnerNotifyKindAutomationWaiting || reqQ.Summary == "" || !strings.Contains(reqQ.MetaJSON, `"waitingOn":"question"`) {
 		t.Fatalf("unexpected question wait: %+v", reqQ)
 	}
 
@@ -484,14 +485,34 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 		t.Fatalf("partial scan = (%+v, %v)", evs, complete)
 	}
 
-	// Automations list failure sets complete=false.
+	// Automations list failure sets complete=false (use fresh worker to bypass cache from previous scan).
+	wAutoFail := &runnerWorker{binding: runnerBinding{BindingID: "b1", Channel: "orca", Profile: "p1"}}
 	fAutoFail := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
 		orcaFailure("automations list", "runtime_error"),
 	)
-	if _, complete := w.collectProactiveEvents(context.Background(), fAutoFail, nowMs); complete {
+	if _, complete := wAutoFail.collectProactiveEvents(context.Background(), fAutoFail, nowMs); complete {
 		t.Fatal("automations list failure must set complete=false")
+	}
+
+	// Automation roster cache avoids redundant automations list calls within TTL.
+	wCache := &runnerWorker{binding: runnerBinding{BindingID: "b1", Channel: "orca", Profile: "p1"}}
+	fCache := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[{"id":"a1","name":"A1","enabled":true,"bot":{"botId":"bot-1"}}]}`),
+		orcaOK("automations runs --id a1 --limit 20", `{"runs":[]}`),
+		// Second scan 10s later skips `automations list` and hits cached a1 directly.
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("automations runs --id a1 --limit 20", `{"runs":[]}`),
+	)
+	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nowMs); !complete {
+		t.Fatal("initial cached scan must succeed")
+	}
+	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nowMs+10_000); !complete {
+		t.Fatal("cached scan within TTL must succeed without calling automations list again")
 	}
 
 	// Context cancellation mid-bot loop and mid-automation loop.
@@ -587,7 +608,8 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 		t.Fatalf("baseline failed: done=%v notifies=%d seen=%+v", ledger.BaselineDone, len(client.notifies), ledger.SeenEvents)
 	}
 
-	// Cycle 3: new needs_you item + new automation completion -> P0-1 registered and delivered!
+	// Cycle 3: advance past automation cache TTL -> new needs_you item + new automation completion -> P0-1 registered and delivered!
+	now = now.Add(2 * time.Minute)
 	fNew := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[
@@ -605,7 +627,8 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 		t.Fatalf("P0-1 issued map missing new chats: %+v", w.issued)
 	}
 
-	// Cycle 4: same events again -> zero duplicates!
+	// Cycle 4: same events again (advance past cache TTL) -> zero duplicates!
+	now = now.Add(2 * time.Minute)
 	fRepeat := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"new1","status":"needs_you","lastEventId":"e1","title":"Need approval","chat":{"id":"chat-new1"}}]}`),
@@ -618,7 +641,9 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 
 	// Cycle 5: fenced chat degrades to read-only reminder (ChatID cleared),
 	// session persist failure schedules retry, future NextAttemptMs is skipped,
-	// INVALID_ARGUMENT & outcome_unknown drop permanently, RATE_LIMITED retries and hits maxAttempts.
+	// INVALID_ARGUMENT, ORG_FORBIDDEN, NOTIFY_OUTCOME_UNKNOWN & NOTIFY_DELIVERY_FAILED drop permanently,
+	// RATE_LIMITED retries and hits maxAttempts.
+	now = now.Add(2 * time.Minute)
 	w.issued["orca-bot:bot-1:chat-fenced"] = "fenced"
 	ledger.Pending["ev-fenced"] = &orcaNotifyPendingItem{
 		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-fenced", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", ChatID: "chat-fenced", Summary: "fenced"},
@@ -694,6 +719,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	}
 
 	// Cycle 6: P0-1 disk failure retries instead of sending without resume registration.
+	now = now.Add(2 * time.Minute)
 	ledger.Pending = map[string]*orcaNotifyPendingItem{
 		"ev-persist": {
 			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-persist", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", ChatID: "chat-unreg", Summary: "hi"},
@@ -712,7 +738,8 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	}
 	testseam.Swap(t, &connectSessionRename, os.Rename)
 
-	// Cycle 7: SERVICE_DISABLED (proactive notify disabled) flips toggle off without disabling permanently.
+	// Cycle 7: PROACTIVE_NOTIFY_DISABLED flips toggle off without disabling permanently.
+	now = now.Add(2 * time.Minute)
 	ledger.Pending = map[string]*orcaNotifyPendingItem{
 		"ev-dis": {
 			Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-dis", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "hi"},
@@ -720,7 +747,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 		},
 	}
 	client.notifyFn = func(runnerNotifyRequest) (runnerNotifyData, error) {
-		return runnerNotifyData{}, &runnerRPCError{Tool: runnerToolNotify, Code: runnerErrServiceDisabled, Message: "orca bot proactive notify is disabled"}
+		return runnerNotifyData{}, &runnerRPCError{Tool: runnerToolNotify, Code: runnerErrProactiveNotifyDisabled, Message: "orca bot proactive notify is disabled"}
 	}
 	fEmpty3 := scriptedOrca(t,
 		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
@@ -733,6 +760,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	}
 
 	// Re-enable and test unsupported tool -> permanently disables proactive notify only.
+	now = now.Add(2 * time.Minute)
 	w.setServerProactiveNotifyEnabled(true)
 	client.notifyFn = func(runnerNotifyRequest) (runnerNotifyData, error) {
 		return runnerNotifyData{}, errors.New("tool not found: local_runner_notify")
@@ -752,12 +780,26 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 		t.Fatal("unsupported worker must ignore re-enable")
 	}
 
-	// Helper classification coverage.
+	// Helper classification coverage (typed codes + rolling-upgrade legacy text).
 	if isRunnerNotifyToolUnsupportedErr(nil) || isRunnerNotifyToolUnsupportedErr(&runnerRPCError{Code: runnerErrUnauthorized, Message: "tool not found"}) {
 		t.Fatal("unexpected unsupported classification")
 	}
-	if isRunnerProactiveNotifyDisabledErr(errors.New("other")) {
-		t.Fatal("non-service-disabled must not match disabled")
+	if !isRunnerProactiveNotifyDisabledErr(&runnerRPCError{Code: runnerErrProactiveNotifyDisabled}) ||
+		!isRunnerProactiveNotifyDisabledErr(&runnerRPCError{Code: runnerErrServiceDisabled, Message: "orca bot proactive notify is disabled"}) ||
+		isRunnerProactiveNotifyDisabledErr(errors.New("other")) {
+		t.Fatal("unexpected proactive notify disabled classification")
+	}
+	if !isRunnerNotifyPermanentDropErr(&runnerRPCError{Code: runnerErrOrgForbidden}) ||
+		!isRunnerNotifyPermanentDropErr(&runnerRPCError{Code: runnerErrNotifyOutcomeUnknown}) ||
+		!isRunnerNotifyPermanentDropErr(&runnerRPCError{Code: runnerErrNotifyDeliveryFailed}) ||
+		isRunnerNotifyPermanentDropErr(&runnerRPCError{Code: runnerErrNotifyRouteUnavailable}) {
+		t.Fatal("unexpected permanent drop classification")
+	}
+	if !effectiveProactiveNotifyEnabled(true, "") ||
+		!effectiveProactiveNotifyEnabled(false, `{"proactiveNotifyEnabled":true}`) ||
+		effectiveProactiveNotifyEnabled(false, "") ||
+		effectiveProactiveNotifyEnabled(false, "{bad") {
+		t.Fatal("unexpected effectiveProactiveNotifyEnabled result")
 	}
 
 	// Context canceled right after collect and right inside NotifyOwner.
@@ -860,6 +902,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	wTick.wg.Wait()
 
 	// Also verify disable-on-second-item loop break branch.
+	now = now.Add(2 * time.Minute)
 	lBreak := &orcaNotifyLedgerState{
 		Version:      orcaNotifyLedgerVersion,
 		BaselineDone: true,
