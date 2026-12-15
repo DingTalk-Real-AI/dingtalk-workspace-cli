@@ -123,26 +123,7 @@ func RunContractTests(t *testing.T, h *edition.Hooks) {
 	})
 
 	t.Run("Restrict_rules_valid_when_set", func(t *testing.T) {
-		if h.Restrict == nil {
-			return
-		}
-		// An invalid rule set does not disable restriction at runtime: it
-		// denies every business command. Catch it at build time instead.
-		rules := h.Restrict()
-		if err := cmdpolicy.ValidateRules(rules); err != nil {
-			t.Fatalf("Restrict() returned an invalid rule set: %v", err)
-		}
-		if len(rules) == 0 {
-			t.Log("Restrict() returns no rules: every business command is denied")
-		}
-		for _, rule := range rules {
-			if cmdpolicy.RuleAllowsAll(rule) {
-				t.Logf("rule %q has no Allow and no effect/risk ceiling: it allows every declared non-channel command", rule.Name)
-			}
-			if len(rule.AllowChannels) > 0 {
-				t.Logf("rule %q opens channel entries %v: these commands can reach operations the rule cannot see", rule.Name, rule.AllowChannels)
-			}
-		}
+		checkRestrictContract(t, h.Restrict)
 	})
 
 	t.Run("DiscoveryURL_valid_when_set", func(t *testing.T) {
@@ -153,4 +134,28 @@ func RunContractTests(t *testing.T, h *edition.Hooks) {
 			t.Errorf("DiscoveryURL must start with https://, got %q", h.DiscoveryURL)
 		}
 	})
+}
+
+func checkRestrictContract(tb testing.TB, restrict func() []edition.CommandRule) {
+	tb.Helper()
+	if restrict == nil {
+		return
+	}
+	// An invalid rule set does not disable restriction at runtime: it
+	// denies every business command. Catch it at build time instead.
+	rules := restrict()
+	if err := cmdpolicy.ValidateRules(rules); err != nil {
+		tb.Fatalf("Restrict() returned an invalid rule set: %v", err)
+	}
+	if len(rules) == 0 {
+		tb.Log("Restrict() returns no rules: every business command is denied")
+	}
+	for _, rule := range rules {
+		if cmdpolicy.RuleAllowsAll(rule) {
+			tb.Logf("rule %q has no Allow and no effect/risk ceiling: it allows every declared non-channel command", rule.Name)
+		}
+		if len(rule.AllowChannels) > 0 {
+			tb.Logf("rule %q opens channel entries %v: these commands can reach operations the rule cannot see", rule.Name, rule.AllowChannels)
+		}
+	}
 }

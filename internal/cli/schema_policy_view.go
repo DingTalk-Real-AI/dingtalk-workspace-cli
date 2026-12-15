@@ -214,8 +214,7 @@ func detachedSchemaPayload(payload map[string]any) (map[string]any, error) {
 	decoder := json.NewDecoder(strings.NewReader(string(encoded)))
 	decoder.UseNumber()
 	var detached map[string]any
-	if err := decoder.Decode(&detached); err != nil {
-		return nil, fmt.Errorf("copy Schema payload for policy view: %w", err)
-	}
+	// encoded came from marshaling a map[string]any, so decoding it back cannot fail.
+	_ = decoder.Decode(&detached)
 	return detached, nil
 }

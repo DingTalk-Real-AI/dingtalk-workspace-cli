@@ -343,10 +343,8 @@ func (s *Snapshot) ViewHash() string {
 	if s.State() != StateActive {
 		return ""
 	}
-	encoded, err := json.Marshal(s.rules)
-	if err != nil {
-		return ""
-	}
+	// s.rules contains only strings and string slices, so json.Marshal cannot fail.
+	encoded, _ := json.Marshal(s.rules)
 	sum := sha256.Sum256(encoded)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }

@@ -321,3 +321,58 @@ func TestCrossPlatformCoverageGroupPolicyForRejectsMalformedPrivateMetadata(t *t
 		})
 	}
 }
+
+func TestCrossPlatformCoverageDenyGroupBusiness(t *testing.T) {
+	if GroupRecoversPositionals(nil) {
+		t.Fatal("GroupRecoversPositionals(nil) must be false")
+	}
+	if GroupRecoversPositionals(&cobra.Command{Use: "plain"}) {
+		t.Fatal("GroupRecoversPositionals on undeclared command must be false")
+	}
+
+	mustPanic := func(name, needle string, fn func()) {
+		t.Helper()
+		t.Run("panic/"+name, func(t *testing.T) {
+			defer func() {
+				got := recover()
+				if got == nil || !strings.Contains(got.(string), needle) {
+					t.Fatalf("panic = %v, want %q", got, needle)
+				}
+			}()
+			fn()
+		})
+	}
+	denial := errors.New("business operation denied")
+	mustPanic("nil cmd", "requires a command and a denial", func() {
+		DenyGroupBusiness(nil, func(*cobra.Command, []string) error { return denial })
+	})
+	mustPanic("nil deny", "requires a command and a denial", func() {
+		DenyGroupBusiness(&cobra.Command{Use: "g"}, nil)
+	})
+	mustPanic("non hybrid", "is not a declared hybrid group", func() {
+		nav := &cobra.Command{Use: "nav"}
+		ApplyGroupPolicy(nav, GroupPolicy{Mode: GroupNavigationOnly, Positionals: PositionalsReject, Recovery: RecoverySibling})
+		DenyGroupBusiness(nav, func(*cobra.Command, []string) error { return denial })
+	})
+
+	group := &cobra.Command{Use: "connect", RunE: func(*cobra.Command, []string) error { return nil }}
+	group.AddCommand(&cobra.Command{Use: "status", RunE: func(*cobra.Command, []string) error { return nil }})
+	ApplyGroupPolicy(group, GroupPolicy{Mode: GroupHybrid, Positionals: PositionalsReject, Recovery: RecoverySibling})
+	if !GroupRecoversPositionals(group) {
+		t.Fatal("declared recovering hybrid group must report GroupRecoversPositionals = true")
+	}
+	DenyGroupBusiness(group, func(*cobra.Command, []string) error { return denial })
+
+	if err := group.PreRunE(group, nil); !errors.Is(err, denial) {
+		t.Fatalf("PreRunE(no args) = %v, want denial", err)
+	}
+	if err := group.RunE(group, nil); !errors.Is(err, denial) {
+		t.Fatalf("RunE(no args) = %v, want denial", err)
+	}
+	if err := group.PreRunE(group, []string{"statu"}); err != nil {
+		t.Fatalf("PreRunE(unknown subcommand) = %v, want nil", err)
+	}
+	if err := group.RunE(group, []string{"statu"}); err == nil || errors.Is(err, denial) {
+		t.Fatalf("RunE(unknown subcommand) = %v, want command resolution error", err)
+	}
+}

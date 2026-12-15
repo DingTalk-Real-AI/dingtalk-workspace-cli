@@ -727,3 +727,40 @@ func TestCrossPlatformCoverageDenyGroupBusinessKeepsGroupContract(t *testing.T) 
 		t.Fatal("the denied business operation ran")
 	}
 }
+
+func TestCrossPlatformCoverageCommandPolicyHelpFlagDenied(t *testing.T) {
+	restrictForTest(t, staticRules(authBasicRule))
+	_, err := executePolicyRoot(t, "calendar", "event", "list", "--help")
+	requireDenied(t, err, "domain_not_allowed")
+
+	groupOut, err := executePolicyRoot(t, "calendar", "--help")
+	if err != nil {
+		t.Fatalf("calendar --help returned error = %v", err)
+	}
+	if !strings.Contains(groupOut, "all_children_denied") {
+		t.Fatalf("calendar --help output = %q, want all_children_denied", groupOut)
+	}
+
+	// Also exercise configureRootHelp's standalone help guard (outside root.go's outer Gray wrapper).
+	mini := &cobra.Command{Use: "dws", SilenceErrors: true, SilenceUsage: true}
+	cal := &cobra.Command{Use: "calendar"}
+	calList := &cobra.Command{Use: "list", RunE: func(*cobra.Command, []string) error { return nil }}
+	cal.AddCommand(calList)
+	mini.AddCommand(cal)
+	snap := cmdpolicy.Resolve(&edition.Hooks{
+		Name:     "help-guard-test",
+		Restrict: staticRules(authBasicRule),
+	})
+	cmdpolicy.Apply(mini, snap)
+	configureRootHelp(mini)
+	var miniErr bytes.Buffer
+	mini.SetOut(&miniErr)
+	mini.SetErr(&miniErr)
+	mini.SetArgs([]string{"calendar", "--help"})
+	if err := corecmd.ExecuteForTest(mini); err != nil {
+		t.Fatalf("mini calendar --help returned error = %v", err)
+	}
+	if !strings.Contains(miniErr.String(), "all_children_denied") {
+		t.Fatalf("mini calendar --help output = %q, want all_children_denied", miniErr.String())
+	}
+}
