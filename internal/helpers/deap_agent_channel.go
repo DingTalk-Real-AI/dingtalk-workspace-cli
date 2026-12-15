@@ -91,7 +91,7 @@ func newDeapConnectCommand() *cobra.Command {
 		Long:          "校验已发布 local_agent，以主管身份换票并保存独立 Profile，不切换主管 Current。--channel dsh 注册并请求当前宿主启动该员工，宿主不可用时提示升级或启动宿主；其他 Agent 通过 Event 收消息并以员工 Profile 回复，默认前台，--daemon --alwayson 后台常驻。只保存数字员工 Profile 请使用 dingtalk-tag manage login。接入 Agent 前登记服务端设备绑定并保存 runtimeBindingId；绑定不代表在线。更换 Agent 或设备时先 connect unbind，再 connect。运行及绑定管理使用 dingtalk-tag connect status/list/stop/restart/unbind。",
 		Flags: append([]LeafFlag{
 			{Name: "agent-uuid", Usage: "已存在且已发布的数字员工 ID", Required: true, Trim: true},
-			{Name: "channel", Usage: "本地 Agent 类型；省略或 auto 时自动探测", Trim: true, Enum: append([]string{"auto"}, digitalEmployeeChannels()...)},
+			{Name: "channel", Usage: "本地 Agent 类型，省略或 auto 时自动探测。" + orcaConnectHelp, Trim: true, Enum: append([]string{"auto"}, digitalEmployeeChannels()...)},
 			{Name: "client-id", Usage: "传给 DEAP 的选应用提示；最终换票始终使用授权响应中的 dwsClientId", Trim: true, OmitEmpty: true},
 		}, append(digitalEmployeeAgentFlags(), employeeServerFlags()...)...),
 		Safety: contract.SafetySpec{
