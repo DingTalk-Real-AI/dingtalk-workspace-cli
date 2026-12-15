@@ -624,6 +624,12 @@ func TestCrossPlatformCoverageFallbackPolicy(t *testing.T) {
 	t.Setenv("DWS_DOMAIN_MAP_ENABLED", "yes")
 	write(mapping, []byte("{}"))
 	empty := current()
+	t.Setenv("DWS_DOMAIN_MAP_STRICT", "invalid")
+	reject()
+	t.Setenv("DWS_DOMAIN_MAP_STRICT", "0")
+	if current() != empty {
+		t.Fatal("invalid strict mode displaced cached policy")
+	}
 	write(mapping, []byte(`{"api.example":"gateway.example"}`))
 	if updated := current(); updated == empty || updated.domainMap.Count() != 1 {
 		t.Fatal("map update ignored")
