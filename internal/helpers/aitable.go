@@ -38,8 +38,6 @@ func parseBoolFlag(cmd *cobra.Command, name string) (bool, error) {
 	return v, nil
 }
 
-const formShareURLPrefix = "https://alidocs.dingtalk.com/notable/share/form/"
-
 const aitableFormShareGetResultSchema = `{
   "type":"object",
   "description":"表单分享配置的服务端真实状态",

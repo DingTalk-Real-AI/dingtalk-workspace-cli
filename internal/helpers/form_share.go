@@ -102,6 +102,7 @@ func writeFormShareURL(cmd *cobra.Command, raw string) error {
 	}
 	var config struct {
 		UUID     string `json:"shareFormUuid"`
+		URL      string `json:"shareFormUrl"`
 		Enabled  bool   `json:"enabled"`
 		Punished bool   `json:"punished"`
 	}
@@ -111,7 +112,11 @@ func writeFormShareURL(cmd *cobra.Command, raw string) error {
 	if !config.Enabled || config.Punished || strings.TrimSpace(config.UUID) == "" {
 		return apperrors.NewValidation("表单分享未开启、被处罚或缺少 shareFormUuid，无法交付填写链接")
 	}
-	link := formShareURLPrefix + url.PathEscape(config.UUID)
+	link := config.URL
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.IndexFunc(link, unicode.IsSpace) >= 0 {
+		return apperrors.NewValidation("服务端返回的 shareFormUrl 不是有效的 HTTPS 链接")
+	}
 	data := map[string]any{"shareFormUuid": config.UUID, "shareUrl": link, "copyableUrl": link}
 	if cmd.Flags().Changed("qr-file") {
 		png, err := qrcode.Encode(link, qrcode.Medium, 512)
