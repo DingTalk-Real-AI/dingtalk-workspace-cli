@@ -1,0 +1,59 @@
+{
+  "agent": {
+    "code_sha": "6728977c1953cbcca29d4a70549d3825088512e2",
+    "go": "go version go1.26.7 darwin/arm64",
+    "environment": {
+      "GOTOOLCHAIN": "go1.26.7",
+      "DWS_PACKAGE_VERSION": "0.0.0-test",
+      "GOMAXPROCS": "4",
+      "DWS_AGENT_EXAMPLES_DRY_RUN": "1"
+    },
+    "command": [
+      "go",
+      "test",
+      "-json",
+      "-count=1",
+      "-timeout=10m",
+      "./internal/app",
+      "-run",
+      "^(TestCrossPlatformCoverageDeapAgentLeavesReachFinalSchema|TestAgentExamplesContract|TestAgentExamplesDryRun|TestAgentSelectionScenariosCoverEveryExecutableSchemaTool)$"
+    ],
+    "start": "2026-12-14T07:32:07+00:00",
+    "finish": "2026-12-14T07:32:46+00:00",
+    "exit_code": 0,
+    "raw_jsonl_sha256": "b4e673ff0548a5196b4e01e9f659695ff0bcd8e262658ce6e7f4e7c6f1921211",
+    "passed": 300,
+    "failed": 0,
+    "skipped": 0,
+    "top_level": 4
+  },
+  "command": {
+    "code_sha": "6728977c1953cbcca29d4a70549d3825088512e2",
+    "go": "go version go1.26.7 darwin/arm64",
+    "environment": {
+      "GOTOOLCHAIN": "go1.26.7",
+      "DWS_PACKAGE_VERSION": "0.0.0-test",
+      "GOMAXPROCS": "4"
+    },
+    "command": [
+      "go",
+      "test",
+      "-json",
+      "-count=1",
+      "-timeout=10m",
+      "-race",
+      "./internal/helpers",
+      "-run",
+      "^(TestCrossPlatformCoverageOpenCode2.*|TestOpenCode2OfficialCLI|TestCrossPlatformCoverageEmployee(AdapterDetectionAndBoundaries|RuntimeScopeAndBindingCompatibility|CommonAgentOptionsMatchDevConnect|PrivateDiagnosticsReachOpenCode|MachineCommandProfileAndPrivateInput)|TestDevAppRobotConnect.*|TestRobotConnectDryRunShowsCliStatus|TestRobotConnectAgentFlagsInDryRun|TestForwarderForChannel|TestConnectChannelsKnown|TestBuildConnectPlanMethod|TestCrossPlatformCoverageRunner(DetectAndConnectValidation|ConnectListUnbind|SessionRoundTripAndStrictResume|SessionFailureBoundaries|WorkerCancelAndRevoked))$"
+    ],
+    "start": "2026-12-14T07:31:19+00:00",
+    "finish": "2026-12-14T07:32:07+00:00",
+    "exit_code": 0,
+    "raw_jsonl_sha256": "3551bbb57dfe94d426c8739d7aefde353d96b9cf7d385240d54c9da57cfb0458",
+    "passed": 42,
+    "failed": 0,
+    "skipped": 0,
+    "top_level": 25,
+    "DWS_OPENCODE2_TEST_BIN": "Isolated @opencode/cli@2.5.1, local loopback model"
+  }
+}

@@ -48,8 +48,11 @@ func TestCrossPlatformCoverageResolveProfileMetadataReadOnly(t *testing.T) {
 	if err != nil || explicit == nil || explicit.UserID != "user-b" || explicit.CorpID != "corp-b" {
 		t.Fatalf("explicit metadata profile = %#v, %v", explicit, err)
 	}
-	if reads != 2 {
-		t.Fatalf("profile metadata reads = %d, want 2", reads)
+	if p, alternate, err := ResolveProfileChoiceReadOnly("/config", ""); err != nil || p == nil || p.UserID != "user-a" || !alternate {
+		t.Fatalf("expected an alternate identity: %v, %t, %v", p, alternate, err)
+	}
+	if reads != 3 {
+		t.Fatalf("profile metadata reads = %d, want 3", reads)
 	}
 }
 
@@ -72,6 +75,10 @@ func TestCrossPlatformCoverageResolveProfileMetadataReadOnlyFailsClosed(t *testi
 				t.Fatal("read-only metadata resolution attempted a quarantine rename")
 				return nil
 			})
+			p, alternate, choiceErr := ResolveProfileChoiceReadOnly("/config", "")
+			if p != nil || alternate || (choiceErr != nil) != (tc.wantErr != "") {
+				t.Fatalf("unexpected profile choice: %v, %t, %v", p, alternate, choiceErr)
+			}
 			got, err := ResolveProfileMetadataReadOnly("/config", "")
 			if tc.wantErr == "" {
 				if err != nil || got != nil {
@@ -90,6 +97,12 @@ func TestCrossPlatformCoverageResolveProfileMetadataReadOnlyRejectsUnknownSelect
 	testseam.Swap(t, &profilesReadFile, func(string) ([]byte, error) {
 		return []byte(`{"version":3,"currentProfile":"corp-a:user-a","profiles":[{"name":"alpha","corpId":"corp-a","userId":"user-a"}]}`), nil
 	})
+	if p, alternate, err := ResolveProfileChoiceReadOnly("/config", "alpha"); err != nil || p == nil || p.UserID != "user-a" || alternate {
+		t.Fatalf("sole identity: %v, %t, %v", p, alternate, err)
+	}
+	if p, alternate, err := ResolveProfileChoiceReadOnly("/config", "missing"); err == nil || p != nil || alternate {
+		t.Fatalf("unknown selector must not suggest a different identity: %v, %t, %v", p, alternate, err)
+	}
 	profile, err := ResolveProfileMetadataReadOnly("/config", "missing")
 	if err == nil || profile != nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("unknown read-only profile = %#v, %v", profile, err)
