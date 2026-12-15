@@ -138,7 +138,7 @@ func TestCrossPlatformCoverageDomainMapDefaults(t *testing.T) {
 		t.Fatal("missing home", err)
 	}
 	for _, pair := range [][2]string{{"DWS_DOMAIN_MAP_FILE", "relative.json"}, {"DWS_DOMAIN_MAP_STRICT", "invalid"}, {"DWS_DOMAIN_MAP_ENABLED", "invalid"}} {
-		_, err := Load(map[string]string{"DWS_DOMAIN_MAP_ENABLED": "on", pair[0]: pair[1]}, nil)
+		_, err := Load(map[string]string{"DWS_DOMAIN_MAP_ENABLED": "on", "DWS_CONFIG_DIR": dir, pair[0]: pair[1]}, nil)
 		if err != invalid {
 			t.Fatal(pair[0], err)
 		}
