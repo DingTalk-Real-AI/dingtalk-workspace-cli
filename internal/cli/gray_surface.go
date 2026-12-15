@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cmdpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
 	"github.com/spf13/cobra"
 )
@@ -203,6 +204,10 @@ func (s *GraySurface) filterTools(row map[string]any, g GrayGrants) int {
 }
 
 func (s *GraySurface) filter(payload map[string]any, g GrayGrants) error {
+	return s.filterWithPolicy(payload, g, nil)
+}
+
+func (s *GraySurface) filterWithPolicy(payload map[string]any, g GrayGrants, policy *cmdpolicy.Snapshot) error {
 	if id, ok := payload["canonical_path"].(string); ok && !s.rule(id).allows(g) {
 		return fmt.Errorf("当前账号无可见指令")
 	}
@@ -219,7 +224,12 @@ func (s *GraySurface) filter(payload map[string]any, g GrayGrants) error {
 				count = s.filterTools(p, g)
 			} else {
 				fmt.Sscan(fmt.Sprint(p["tool_count"]), &count)
-				for _, r := range s.leaves[id] {
+				for canonicalPath, r := range s.leaves[id] {
+					if policy.State() == cmdpolicy.StateActive {
+						if decision, found := policy.Lookup(canonicalPath); !found || !decision.Allowed {
+							continue
+						}
+					}
 					if !r.allows(g) {
 						count--
 					}

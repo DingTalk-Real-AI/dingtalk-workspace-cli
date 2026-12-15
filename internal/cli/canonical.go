@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cmdpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
@@ -90,9 +91,15 @@ func NewSchemaCommandWithGray(surface *GraySurface) *cobra.Command {
 			all, _ := cmd.Flags().GetBool("all")
 			compact, _ := cmd.Flags().GetBool("compact")
 			summary, _ := cmd.Flags().GetBool("summary")
+			policy := cmdpolicy.For(cmd)
 			if summary {
 				if all || compact || cmd.Flags().Changed("cli-path") {
 					return apperrors.NewValidation("摘要发现参数不可与其他 Schema 查询模式组合")
+				}
+				if len(args) == 1 {
+					if err := schemaPolicyQueryDenial(policy, args[0]); err != nil {
+						return err
+					}
 				}
 				var access GrayAccess
 				if surface != nil {
@@ -117,6 +124,14 @@ func NewSchemaCommandWithGray(surface *GraySurface) *cobra.Command {
 			if err := schemaCommandCatalogError(); err != nil {
 				return fmt.Errorf("load typed Schema registry: %w", err)
 			}
+			// The command restriction policy of this tree decides what Schema
+			// may show. A denied path is refused here, before any loader,
+			// gray lookup, or the rendered compact-leaf fast path can run.
+			if !all && len(args) == 1 {
+				if err := schemaPolicyQueryDenial(policy, args[0]); err != nil {
+					return err
+				}
+			}
 			filter := !all && surface != nil && len(surface.nodes) > 0
 			var grants GrayGrants
 			if filter && len(args) == 1 {
@@ -134,7 +149,11 @@ func NewSchemaCommandWithGray(surface *GraySurface) *cobra.Command {
 			if !filter && !all && compact && len(args) == 1 &&
 				output.ResolveFormat(cmd, output.FormatJSON) == output.FormatJSON &&
 				output.ResolveFields(cmd) == "" && output.ResolveJQ(cmd) == "" &&
-				runtimeDeliveryLiveCatalog.Load() == nil {
+				runtimeDeliveryLiveCatalog.Load() == nil &&
+				// Pre-rendered bytes cannot be projected: under an active
+				// policy every leaf goes through schemaPolicyView, which fails
+				// closed on a tool the policy cannot attribute.
+				!policy.Enabled() {
 				auditSchemaDeliveryAccess("query loader")
 				if runtime := activeSchemaCacheRuntime(); runtime != nil {
 					if data, ok := runtime.renderedCompactLeaf(args[0]); ok {
@@ -155,14 +174,18 @@ func NewSchemaCommandWithGray(surface *GraySurface) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if payload, err = schemaPolicyView(policy, payload, deliverySchemaAllPayload); err != nil {
+				return err
+			}
 			if filter {
-				if err := surface.filter(payload, grants); err != nil {
+				if err := surface.filterWithPolicy(payload, grants, policy); err != nil {
 					return err
 				}
 			}
 			if compact {
 				payload = stripSchemaPayloadCompact(payload)
 			}
+			schemaPolicyStampView(policy, payload)
 			return output.WriteFiltered(cmd.OutOrStdout(), output.ResolveFormat(cmd, output.FormatJSON), payload, output.ResolveFields(cmd), output.ResolveJQ(cmd))
 		},
 	}

@@ -197,15 +197,6 @@ func networkContract(name, description string) corecmd.ContractDecl {
 }
 
 func newNetworkConfigCommand(flags *GlobalFlags) *cobra.Command {
-	contract.RegisterProductDecl(contract.ProductDecl{
-		ID: "config",
-		Selection: contract.ProductSelectionDecl{
-			AgentSummary: "查看 CLI 配置元数据，管理核心 HTTP 链路的本地网络配置",
-			UseWhen:      []string{"需要设置代理、直连例外或解释生效配置"},
-			AvoidWhen:    []string{"执行钉钉业务读写时使用对应产品命令；配置解释不证明网络可达"},
-		},
-		HelpReferences: contract.HelpReferences{RelatedSkills: []string{"dingtalk-shared"}, Documentation: []contract.HelpDocumentation{{Label: "核心 HTTP 代理配置", URL: "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/blob/main/docs/network-proxy.md"}}},
-	})
 	group := &cobra.Command{Use: "network", Short: "配置核心 HTTP 出口代理", Long: "配置认证、MCP/OpenAPI、SafeChat 和 localio 下载/上传的统一出口。尚未覆盖白板下载、Stream SDK、安装器或其他独立 HTTP 客户端，不能据此假设全部流量经过代理。"}
 	corecmd.ApplyGroupPolicy(group, corecmd.GroupPolicy{Mode: corecmd.GroupNavigationOnly, Positionals: corecmd.PositionalsReject, Recovery: corecmd.RecoverySibling})
 	readSafety := contract.SafetySpec{Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"}

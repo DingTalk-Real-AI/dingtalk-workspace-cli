@@ -17,12 +17,38 @@ import (
 	"fmt"
 	"text/tabwriter"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/configmeta"
 	"github.com/spf13/cobra"
 )
 
 func newConfigCommand(flags *GlobalFlags) *cobra.Command {
+	// Product-level Agent routing for the config commands in the Agent surface
+	// (config network * and config policy show). config list stays a reviewed
+	// exclusion: it is a user-operated control.
+	contract.RegisterProductDecl(contract.ProductDecl{
+		ID: "config",
+		HelpReferences: contract.HelpReferences{
+			RelatedSkills: []string{"dingtalk-shared"},
+			Documentation: []contract.HelpDocumentation{
+				contract.SkillDocumentation("错误码与恢复指南", "dingtalk-shared", "references/error-codes.md"),
+				contract.SkillDocumentation("Schema 使用指南", "dingtalk-shared", "references/schema-usage.md"),
+				{Label: "核心 HTTP 代理配置", URL: "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/blob/main/docs/network-proxy.md"},
+			},
+		},
+		Selection: contract.ProductSelectionDecl{
+			AgentSummary: "查看当前二进制的本机配置状态与内置指令裁剪策略，管理核心 HTTP 链路的本地网络配置",
+			UseWhen: []string{
+				"命令返回 command_denied，需要确认当前二进制的指令裁剪策略",
+				"需要设置代理、直连例外或解释生效配置",
+			},
+			AvoidWhen: []string{
+				"查询钉钉业务数据或命令用法时使用对应产品命令或 dws schema，不要使用 config",
+				"执行钉钉业务读写时使用对应产品命令；配置解释不证明网络可达",
+			},
+		},
+	})
 	cmd := &cobra.Command{
 		Use:               "config",
 		Short:             "配置管理",
@@ -34,7 +60,7 @@ func newConfigCommand(flags *GlobalFlags) *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newConfigListCommand(), newNetworkConfigCommand(flags))
+	cmd.AddCommand(newConfigListCommand(), newNetworkConfigCommand(flags), newConfigPolicyCommand())
 	return cmd
 }
 

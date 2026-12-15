@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cmdpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
@@ -111,6 +112,7 @@ func schemaProductSummary(cmd *cobra.Command, args []string, access GrayAccess) 
 	if err != nil || start == nil || start.Parent() != root || len(rest) != 0 {
 		return fmt.Errorf("未知产品")
 	}
+	policy := cmdpolicy.For(cmd)
 	out := []grayItem{}
 	var grants GrayGrants
 	loaded := false
@@ -138,7 +140,11 @@ func schemaProductSummary(cmd *cobra.Command, args []string, access GrayAccess) 
 			return nil
 		}
 		if final, ok := contractfinal.RuntimeContractFinal(c); ok && final.Identity != nil && !final.Identity.IsAlias {
-			out = append(out, grayItem{c.Name(), c.Short, c.CommandPath()})
+			if policy.State() != cmdpolicy.StateActive {
+				out = append(out, grayItem{c.Name(), c.Short, c.CommandPath()})
+			} else if decision, found := policy.Lookup(final.Identity.CanonicalPath); found && decision.Allowed {
+				out = append(out, grayItem{c.Name(), c.Short, c.CommandPath()})
+			}
 		}
 		for _, child := range c.Commands() {
 			if err := walk(child); err != nil {
