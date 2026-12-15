@@ -233,8 +233,12 @@ func platformDiagnose() Diagnostic {
 }
 
 func getSystemDEKReadOnly(service string) ([]byte, error) {
-	key, err, _ := getSystemDEKReadOnlyWithRuntime(service, snapshotDarwinKeychainRuntime())
+	key, _, _, err := getSystemDEKReadOnlyCached(service)
 	return key, err
+}
+
+func getSystemDEKReadOnlyCached(service string) ([]byte, uint64, bool, error) {
+	return darwinSystemDEKs.get(service, snapshotDarwinKeychainRuntime())
 }
 
 func decodeSystemDEK(encodedKey string) ([]byte, bool) {
@@ -274,7 +278,11 @@ func getOrCreateDEK(service string) ([]byte, error) {
 	if os.Getenv(DisableKeychainEnv) != "" {
 		return fileDEK(service)
 	}
+	resetEpoch, generation := darwinSystemDEKs.invalidate(service)
 	key, err, _ := getOrCreateDEKWithRuntime(service, snapshotDarwinKeychainRuntime())
+	if err == nil {
+		darwinSystemDEKs.storeIfGeneration(service, resetEpoch, generation, key)
+	}
 	return key, err
 }
 
@@ -384,7 +392,7 @@ func decryptWithAvailableDEK(service string, data []byte) (string, []byte, error
 		return plaintext, key, nil
 	}
 
-	systemKey, systemKeyErr := getSystemDEKReadOnly(service)
+	systemKey, cacheGen, fromCache, systemKeyErr := getSystemDEKReadOnlyCached(service)
 	if IsUnavailable(systemKeyErr) {
 		return "", nil, systemKeyErr
 	}
@@ -398,6 +406,19 @@ func decryptWithAvailableDEK(service string, data []byte) (string, []byte, error
 	if fileKeyErr == nil {
 		if plaintext, err := decryptData(data, fileKey); err == nil {
 			return plaintext, fileKey, nil
+		}
+	}
+
+	if systemKeyErr == nil && fromCache && len(data) >= ivBytes+tagBytes {
+		darwinSystemDEKs.invalidateGeneration(service, cacheGen)
+		systemKey, _, _, systemKeyErr = getSystemDEKReadOnlyCached(service)
+		if IsUnavailable(systemKeyErr) {
+			return "", nil, systemKeyErr
+		}
+		if systemKeyErr == nil {
+			if plaintext, err := decryptData(data, systemKey); err == nil {
+				return plaintext, systemKey, nil
+			}
 		}
 	}
 
