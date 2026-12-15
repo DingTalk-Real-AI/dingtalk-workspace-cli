@@ -71,6 +71,7 @@ const (
 	runnerNotifyKindAutomationCompleted = "automation_completed"
 	runnerNotifyKindAutomationFailed    = "automation_failed"
 	runnerNotifyKindAutomationWaiting   = "automation_waiting"
+	runnerNotifyKindBotReport           = "bot_report"
 
 	runnerErrUnauthorized    = "UNAUTHORIZED"
 	runnerErrOrgForbidden    = "ORG_FORBIDDEN"
@@ -138,6 +139,7 @@ type runnerRegisterRequest struct {
 	Capabilities    []string `json:"capabilities"`
 	MaxConcurrency  int      `json:"maxConcurrency"`
 	BotsJSON        string   `json:"botsJson,omitempty"`
+	ExtJSON         string   `json:"extJson,omitempty"`
 }
 
 type runnerRegisterData struct {
@@ -149,6 +151,7 @@ type runnerRegisterData struct {
 	BindingLimitReached      bool   `json:"bindingLimitReached,omitempty"`
 	OrcaBotsEnabled          bool   `json:"orcaBotsEnabled,omitempty"`
 	ProactiveNotifyEnabled   bool   `json:"proactiveNotifyEnabled,omitempty"`
+	ConfigJSON               string `json:"configJson,omitempty"`
 }
 
 type runnerHeartbeatRequest struct {
@@ -160,6 +163,7 @@ type runnerHeartbeatRequest struct {
 	Capabilities   []string `json:"capabilities"`
 	Operations     []string `json:"operations"`
 	BotsJSON       string   `json:"botsJson,omitempty"`
+	ExtJSON        string   `json:"extJson,omitempty"`
 }
 
 type runnerHeartbeatData struct {
@@ -170,6 +174,7 @@ type runnerHeartbeatData struct {
 	ServerTimeMs           int64  `json:"serverTimeMs"`
 	OrcaBotsEnabled        bool   `json:"orcaBotsEnabled,omitempty"`
 	ProactiveNotifyEnabled bool   `json:"proactiveNotifyEnabled,omitempty"`
+	ConfigJSON             string `json:"configJson,omitempty"`
 }
 
 type runnerListRequest struct {
@@ -298,12 +303,14 @@ type runnerNotifyRequest struct {
 	BindingID    string `json:"bindingId"`
 	EventID      string `json:"eventId"`
 	Kind         string `json:"kind"`
-	BotID        string `json:"botId"`
+	BotID        string `json:"botId,omitempty"`
 	BotName      string `json:"botName,omitempty"`
 	ChatID       string `json:"chatId,omitempty"`
+	SessionID    string `json:"sessionId,omitempty"`
 	Title        string `json:"title,omitempty"`
 	Summary      string `json:"summary"`
 	OccurredAtMs int64  `json:"occurredAtMs,omitempty"`
+	MetaJSON     string `json:"metaJson,omitempty"`
 }
 
 type runnerNotifyData struct {
@@ -312,6 +319,7 @@ type runnerNotifyData struct {
 	Duplicate     bool   `json:"duplicate,omitempty"`
 	MessageID     string `json:"messageId,omitempty"`
 	BridgeReady   bool   `json:"bridgeReady,omitempty"`
+	MetaJSON      string `json:"metaJson,omitempty"`
 }
 
 // ── Hidden MCP bridge client ─────────────────────────────────────────────────

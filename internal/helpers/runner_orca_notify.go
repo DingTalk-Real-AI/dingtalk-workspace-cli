@@ -363,6 +363,15 @@ func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item or
 	if occurredAt <= 0 {
 		occurredAt = nowMs
 	}
+	metaRaw, _ := json.Marshal(struct {
+		Source     string `json:"source"`
+		ItemUID    string `json:"itemUid"`
+		ItemNumber int    `json:"itemNumber,omitempty"`
+	}{
+		Source:     "orca_bot_item",
+		ItemUID:    uid,
+		ItemNumber: item.Number,
+	})
 	return runnerNotifyRequest{
 		BindingID:    bindingID,
 		EventID:      eventID,
@@ -373,6 +382,7 @@ func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item or
 		Title:        title,
 		Summary:      summary,
 		OccurredAtMs: occurredAt,
+		MetaJSON:     string(metaRaw),
 	}, true
 }
 
@@ -453,6 +463,17 @@ func buildAutomationRunNotifyRequest(
 	if occurredAt <= 0 {
 		occurredAt = nowMs
 	}
+	metaRaw, _ := json.Marshal(struct {
+		Source       string `json:"source"`
+		AutomationID string `json:"automationId"`
+		RunID        string `json:"runId"`
+		Trigger      string `json:"trigger,omitempty"`
+	}{
+		Source:       "orca_automation_run",
+		AutomationID: auto.ID,
+		RunID:        runID,
+		Trigger:      trigger,
+	})
 	return runnerNotifyRequest{
 		BindingID:    bindingID,
 		EventID:      eventID,
@@ -463,6 +484,7 @@ func buildAutomationRunNotifyRequest(
 		Title:        title,
 		Summary:      summary,
 		OccurredAtMs: occurredAt,
+		MetaJSON:     string(metaRaw),
 	}, true
 }
 
