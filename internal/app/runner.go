@@ -150,6 +150,23 @@ func newCommandRunnerForContext(ctx context.Context, flags *GlobalFlags) executo
 	}
 }
 
+// applyServerBudget runs after flag defaults are bound and before parsing.
+// The proxy carries --timeout in timeout_ms, not argv. Do not let the
+// runner or its client silently cap a larger accepted deadline at 30s.
+// The parent context still enforces the exact deadline, including fractions.
+func (r *runtimeRunner) applyServerBudget(ctx context.Context) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return
+	}
+	remaining := time.Until(deadline)
+	if remaining <= time.Duration(r.globalFlags.Timeout)*time.Second {
+		return
+	}
+	r.globalFlags.Timeout = int((remaining-1)/time.Second) + 1
+	r.transport = r.transport.WithHTTPTimeout(remaining)
+}
+
 type runtimeRunner struct {
 	transport          *transport.Client
 	globalFlags        *GlobalFlags

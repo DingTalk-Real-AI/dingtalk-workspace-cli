@@ -1300,6 +1300,11 @@ func newRootCommandWithMode(rootCtx context.Context, engine *pipeline.Engine, lo
 	}
 
 	bindPersistentFlags(root, flags)
+	if serverMode {
+		if runtime, ok := runner.(*runtimeRunner); ok {
+			runtime.applyServerBudget(rootCtx)
+		}
+	}
 	schemaCmd := cli.NewSchemaCommand()
 	mcpCmd := cli.NewMCPCommand()
 	// Wrap the caller so every MCP tool call's shape is recorded to the local

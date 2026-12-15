@@ -167,6 +167,7 @@ func callAitableAsk(cmd *cobra.Command, baseID string, args map[string]any) erro
 	}
 	ctx, cancel := aitableAskOperationContext(cmd)
 	defer cancel()
+	ctx = WithCaller(ctx, callerForContext(ctx))
 	// 按能力路由选服务：主服务（aitable）列出了 otable_ask 就用主服务，否则用辅助服务；
 	// 与其它新工具的上线方式一致，工具在哪个 MCP 上架都能调到。
 	server, err := resolveCompatibleToolServer(ctx, "aitable-helper", aitableAskToolName)
