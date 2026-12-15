@@ -1,5 +1,7 @@
 # DWS Server 模式最终验收回执（DWSH-7408）
 
+更新见 [Server Mode 真实只读验证与逐条对照](server-mode-live-read.md)。下文保留历史离线验收记录。
+
 本报告汇总 Phase 0–4 的实现与本地验证。交付分支 `feat/server-mode`，PR #1682
 保持草稿。**本地技术收口不等于允许合入或发布：当前发布结论为 NO-GO**，原因是
 草稿 Code Admission / 人工 Review 与 Stage 3 真实环境灰度尚未完成。
@@ -185,8 +187,8 @@ CLI `--token`/`--access-token`、`--client-id`/`--client-secret`（含等号和c
 `DWS_AUTH_TYPE`默认`user`，服务端入口将`user`规范化为已有`oauth`；也接受`oauth|pat|app`。
 `DWS_CORP_ID`、`DWS_USER_ID`、`DWS_LOGIN_REGION`映射身份Header；不把整个客户端环境发给服务。
 
-当前进程物理CWD与非TTY stdin透传；stdin/完整编码请求上限4MiB，响应读取有界。
-远程/jailed服务必须允许该CWD下的文件访问；客户端不规避服务端FS策略。
+CLI 代理默认使用请求根目录，不发送宿主绝对工作目录。非 TTY stdin 透传，stdin 和完整编码请求上限均为 4 MiB。
+使用 HTTP 接口显式指定 cwd 时，服务端仍执行沙箱路径校验。
 `--timeout`或`DWS_SERVER_TIMEOUT`支持秒数或Go duration（1ms–5m），默认30s；
 映射timeout_ms，HTTP预算额外2s以接收服务端504诊断。未设置URL或serve/内部worker保持原路径。
 
