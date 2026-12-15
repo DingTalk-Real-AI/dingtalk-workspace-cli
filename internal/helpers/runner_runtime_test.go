@@ -19,9 +19,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -156,8 +158,319 @@ func (f *fakeRunnerStreamOnlyForwarder) forwardStream(_ context.Context, _, _ st
 	return f.reply, nil
 }
 
+func TestCrossPlatformCoverageRunnerLocalModels(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("DWS_CONFIG_DIR", home)
+	t.Setenv("DWS_CONNECT_NO_INSTALL", "1")
+	t.Setenv("DWS_AGENT_CMD", "")
+	t.Setenv("DWS_AGENT_MODEL", "")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	t.Setenv("ANTHROPIC_MODEL", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	t.Setenv("GEMINI_API_KEY", "fixture")
+	t.Setenv("GEMINI_MODEL", "")
+	t.Setenv("PATH", home)
+	for _, name := range []string{"claude", "codex", "opencode", "qodercli", "pi", "codebuddy"} {
+		if err := os.WriteFile(testExecutablePath(home, name), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeForwarder := func(channel, model string) forwarder {
+		t.Helper()
+		f, err := runnerNewForwarder(t.Context(), runnerBinding{Channel: channel, Options: connectAgentOptions{Model: model}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	for _, ch := range []string{"claudecode", "codebuddy", "workbuddy"} {
+		f := makeForwarder(ch, "").(*execForwarder)
+		for _, args := range [][]string{f.argv, f.streamArgv} {
+			if slices.Contains(args, "--model") {
+				t.Fatalf("%s pins a default model", ch)
+			}
+		}
+	}
+	if makeForwarder("codex", "").(*codexAppServerForwarder).threadParams("")["model"] != nil ||
+		makeForwarder("opencode", "").(*opencodeForwarder).model != "" ||
+		makeForwarder("pi", "").(*piForwarder).opts.Model != "" ||
+		makeForwarder("qoder", "").(*qoderStreamForwarder).model != "" ||
+		makeForwarder("qoderwork", "").(*qoderStreamForwarder).model != "" {
+		t.Fatal("runner overrode the native agent model")
+	}
+	writeSettings := func(dir, data string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("missing home", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
+		if model, err := runnerSettingsModel("gemini"); err != nil || model != "" {
+			t.Fatal(model, err)
+		}
+	})
+	t.Run("default settings directory", func(t *testing.T) {
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		if model, err := runnerSettingsModel("claudecode"); err != nil || model != "" {
+			t.Fatal(model, err)
+		}
+	})
+	writeSettings(home, `{"model":42}`)
+	if _, err := runnerNewForwarder(t.Context(), runnerBinding{Channel: "claudecode"}); err == nil || !strings.Contains(err.Error(), "模型配置无效") {
+		t.Fatal("invalid model must fail initialization", err)
+	}
+	writeSettings(home, `{"model":"local-model"}`)
+	claude := makeForwarder("claudecode", "").(*execForwarder)
+	if envValue(claude.env, "ANTHROPIC_MODEL") != "local-model" || !slices.Contains(claude.argv, "--strict-mcp-config") || !slices.Contains(claude.streamArgv, "project") {
+		t.Fatal("expected local Claude model with original settings restrictions")
+	}
+	t.Setenv("ANTHROPIC_MODEL", "native-env")
+	if envValue(makeForwarder("claudecode", "").(*execForwarder).env, "ANTHROPIC_MODEL") != "" {
+		t.Fatal("overrode inherited model")
+	}
+	t.Setenv("DWS_AGENT_MODEL", "env-choice")
+	cmd := newRunnerConnectCommand()
+	for _, want := range []string{"env-choice", "flag-choice"} {
+		if want == "flag-choice" {
+			if err := cmd.Flags().Set("agent-model", want); err != nil {
+				t.Fatal(err)
+			}
+		}
+		opts, err := parseRunnerAgentOptions(cmd, "claudecode")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := makeForwarder("claudecode", opts.Model).(*execForwarder)
+		for _, args := range [][]string{f.argv, f.streamArgv} {
+			if i := slices.Index(args, "--model"); i < 0 || i+1 >= len(args) || args[i+1] != want {
+				t.Fatal("explicit model lost")
+			}
+		}
+	}
+	t.Setenv("DWS_AGENT_MODEL", "")
+	gemini := filepath.Join(home, ".gemini")
+	for _, data := range []string{`{}`, `{"model":{"name":"auto"}}`, `{"model":`} {
+		writeSettings(gemini, data)
+		if _, err := runnerNewForwarder(t.Context(), runnerBinding{Channel: "gemini"}); err == nil || !strings.Contains(err.Error(), "--agent-model") {
+			t.Fatalf("expected Gemini model guidance, got %v", err)
+		}
+	}
+	writeSettings(gemini, `{"model":{"name":"local-gemini"}}`)
+	if makeForwarder("gemini", "").(*geminiAPIForwarder).model != "local-gemini" {
+		t.Fatal("Gemini ignored local settings")
+	}
+	t.Setenv("GEMINI_MODEL", "env-gemini")
+	if makeForwarder("gemini", "").(*geminiAPIForwarder).model != "env-gemini" ||
+		makeForwarder("gemini", "explicit").(*geminiAPIForwarder).model != "explicit" {
+		t.Fatal("Gemini model precedence")
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaTurns(t *testing.T) {
+	clearChannelEnv(t)
+	o := newFakeOrca(t, "runner delayed_history")
+	t.Setenv("PATH", o.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	b := runnerBinding{Channel: "orca", BindingID: "node", Profile: "org:user",
+		Options: connectAgentOptions{WorkDir: o.dir, OrcaAgent: "codex", Memory: true}}
+	worker := func() *runnerWorker {
+		f, err := runnerNewForwarder(t.Context(), b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &runnerWorker{binding: b, fwd: f}
+	}
+	// The fixture includes a subsequent desktop turn that must not leak.
+	task := runnerClaimedTask{Instruction: "hello"}
+	reply, id, err := worker().forwardTurn(t.Context(), "first", "", task, nil)
+	if err != nil || reply != "mine" || id != "sess-1" || !strings.Contains(o.log(), "--environment local") {
+		t.Fatalf("first turn = %q %q %v", reply, id, err)
+	}
+	if o.count("agent read") != 2 || o.count("agent send") != 1 {
+		t.Fatal("delayed transcript must retry only the read")
+	}
+	task.ResumeStrict = true
+	reply, resumed, err := worker().forwardTurn(t.Context(), "next", id, task, nil)
+	if err != nil || reply != "mine" || resumed != id || o.count("agent launch") != 1 {
+		t.Fatalf("resume = %q %q %v", reply, resumed, err)
+	}
+	if strings.Count(o.log(), "--text hello --json --environment local") != 2 {
+		t.Fatal("Orca must receive only the task text")
+	}
+	b.Options.OrcaAgent = "claude"
+	if _, _, err := worker().forwardTurn(t.Context(), "next", id, task, nil); !errors.Is(err, errRunnerResumeStrictFailed) || o.count("agent send") != 2 {
+		t.Fatalf("changed agent resumed a different chat: %v", err)
+	}
+	b.Options.OrcaAgent = "missing"
+	if _, err := runnerNewForwarder(t.Context(), b); err == nil {
+		t.Fatal("unknown agent accepted")
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaDefaultAndFreshAfterRestart(t *testing.T) {
+	clearChannelEnv(t)
+	o := newFakeOrca(t, "runner")
+	t.Setenv("PATH", o.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	b := runnerBinding{Channel: "orca", BindingID: "node", Profile: "org:user", Options: connectAgentOptions{WorkDir: o.dir, Memory: true}}
+	worker := func() *runnerWorker {
+		f, err := runnerNewForwarder(t.Context(), b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &runnerWorker{binding: b, fwd: f}
+	}
+	task := runnerClaimedTask{Instruction: "hello"}
+	for _, tc := range []struct{ key, hint, want string }{
+		{"dm", "", "sess-1"}, {"dm", "", "sess-1"},
+		{"new-key", "", "sess-2"}, {"dm", "sess-2", "sess-2"},
+		{"dm", "", "sess-2"}, {"dm", "sess-1", "sess-1"},
+	} {
+		reply, id, err := worker().forwardTurn(t.Context(), tc.key, tc.hint, task, nil)
+		if err != nil || reply != "mine" || id != tc.want {
+			t.Fatalf("%+v: %q %q %v", tc, reply, id, err)
+		}
+	}
+	f := worker().fwd.(*orcaForwarder)
+	f.legacyRunnerChats.set("legacy", "unverified")
+	if _, _, err := worker().forwardTurn(t.Context(), "legacy", "", task, nil); !errors.Is(err, errRunnerResumeStrictFailed) {
+		t.Fatal("legacy chat lost its agent boundary")
+	}
+	b.Options.OrcaAgent = "claude"
+	if _, id, err := worker().forwardTurn(t.Context(), "dm", "", task, nil); err != nil || id != "sess-1" {
+		t.Fatal("same resolved agent lost default chat")
+	}
+	b.Profile = "other:user"
+	if _, _, err := worker().forwardTurn(t.Context(), "dm", "sess-1", task, nil); !errors.Is(err, errRunnerResumeStrictFailed) {
+		t.Fatal("cross-profile implicit resume accepted")
+	}
+	if o.count("agent launch") != 2 || o.count("agent send") != 7 {
+		t.Fatal(o.log())
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaGoneAtSend(t *testing.T) {
+	o := newFakeOrca(t, "")
+	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+	f.localRunner = true
+	f.sessions.set("dm", "stale")
+	if _, err := f.forward(t.Context(), "dm", "hello"); !errors.Is(err, errRunnerResumeStrictFailed) || o.count("agent launch") != 0 || o.count("agent send") != 1 || f.sessions.id("dm") != "stale" {
+		t.Fatalf("silently replaced chat on refusal: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaReconnectAndProgress(t *testing.T) {
+	o := newFakeOrca(t, "runner reconnect read_reconnect")
+	worker := func() *runnerWorker {
+		f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+		f.localRunner = true
+		return &runnerWorker{fwd: f}
+	}
+	w := worker()
+	w.fwd.(*orcaForwarder).sessions.set("dm", "sess-1")
+	var phases []string
+	task := runnerClaimedTask{Instruction: "hello"}
+	reply, id, err := w.forwardTurn(t.Context(), "dm", "", task, func(p agentProgress) {
+		phases = append(phases, p.Status)
+	})
+	if err != nil || id != "sess-1" || reply != "mine" || !slices.Equal(phases, []string{"waiting_permission", "running"}) {
+		t.Fatalf("recovery = %q %q %v %v", reply, id, phases, err)
+	}
+	if o.count("agent wait req-sess-1 --timeout 15") != 5 || o.count("agent send") != 1 || o.count("agent launch") != 0 {
+		t.Fatal(o.log())
+	}
+	t.Setenv("ORCA_FAKE_MODE", "missing_history")
+	for _, hint := range []string{"", id, "foreign"} {
+		_, _, err = worker().forwardTurn(t.Context(), "dm", hint, task, nil)
+		if !errors.Is(err, errRunnerResumeStrictFailed) || o.count("agent send") != 1 || o.count("agent launch") != 0 {
+			t.Fatalf("unexpected fallback for %q: %v", hint, err)
+		}
+	}
+	t.Setenv("ORCA_FAKE_MODE", "runner")
+	if _, got, err := worker().forwardTurn(t.Context(), "dm", "", task, nil); err != nil || got != id || o.count("agent launch") != 0 {
+		t.Fatalf("lost mapping: %q %v", got, err)
+	}
+	t.Setenv("ORCA_FAKE_MODE", "fenced")
+	_, _, err = worker().forwardTurn(t.Context(), "dm", "", task, nil)
+	requireOrcaError(t, err, orcaCodeTurnFenced, true)
+	for _, hint := range []string{"", id} {
+		_, _, err = worker().forwardTurn(t.Context(), "dm", hint, task, nil)
+		if !errors.Is(err, errRunnerResumeStrictFailed) || o.count("agent send") != 3 || o.count("agent launch") != 0 {
+			t.Fatalf("reused replaced chat: %v", err)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaHistory(t *testing.T) {
+	user := orcaEntry{Kind: "message", Role: "user", Text: "1+2"}
+	old := orcaEntry{Kind: "message", Role: "assistant", Text: "old"}
+	reply := orcaEntry{Kind: "message", Role: "assistant", Text: "3"}
+	before := []orcaEntry{user, old}
+	for _, tc := range []struct {
+		name        string
+		limited     bool
+		after, want []orcaEntry
+	}{
+		{"identical prompt", false, []orcaEntry{user, old, user, reply}, []orcaEntry{reply}},
+		{"window shifted", true, []orcaEntry{old, user, reply}, []orcaEntry{reply}},
+		{"unchanged", false, before, nil},
+		{"history replaced", false, []orcaEntry{user, reply}, nil},
+		{"window lost", true, []orcaEntry{user, reply}, nil},
+		{"ambiguous", false, []orcaEntry{user, old, user, reply, user, old}, nil},
+	} {
+		h := orcaHistory{Entries: tc.after, Limited: tc.limited}
+		if got := h.newTurn(before, user.Text); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %#v", tc.name, got)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaPreSendRead(t *testing.T) {
+	for _, mode := range []string{"failed_history", "missing_history"} {
+		o := newFakeOrca(t, mode)
+		f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+		f.localRunner = true
+		f.sessions.set("chat", "sess-1")
+		ctx := context.WithValue(t.Context(), runnerTurnKey{}, runnerTurn{strictID: "sess-1"})
+		_, err := f.forward(ctx, "chat", "same")
+		if mode == "missing_history" {
+			if !errors.Is(err, errRunnerResumeStrictFailed) {
+				t.Fatal(err)
+			}
+		} else {
+			requireOrcaError(t, err, orcaCodeUnavailable, false)
+		}
+		if o.count("agent send") != 0 || o.count("agent launch") != 0 {
+			t.Fatal("sent before confirming history")
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaRejectsUnconfirmedTurns(t *testing.T) {
+	for _, mode := range []string{"shared", "wrong_session", "unknown_no_id", "no_matching_prompt"} {
+		o := newFakeOrca(t, mode)
+		f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+		f.localRunner = true
+		code := orcaCodeResultUnknown
+		if mode == "no_matching_prompt" {
+			code = orcaCodeReplyUnreadable
+		}
+		_, err := f.forward(t.Context(), "chat", "hello")
+		requireOrcaError(t, err, code, true)
+		if _, _, err := f.send(canceledCtx(), "sess-1", "cancel"); !errors.Is(err, context.Canceled) || o.count("agent send") != 1 {
+			t.Fatal("duplicated or cancelled send")
+		}
+	}
+}
+
 func TestCrossPlatformCoverageRunnerWorkerLifecycleAndProgress(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	// Exercise default runnerNewForwarder: canceled ctx, invalid channel, custom, and codex.
 	canceled, cancelNow := context.WithCancel(context.Background())
 	cancelNow()
@@ -345,6 +658,7 @@ func TestCrossPlatformCoverageRunnerBindingNotFound(t *testing.T) {
 				switch tool {
 				case runnerToolHeartbeat:
 					bridge.hbErr = missing
+					bridge.unregisterErr = errors.New("cleanup failed") // Preserve the original heartbeat failure.
 				case runnerToolClaim:
 					bridge.registerResp.HasPendingTasks = true
 					bridge.claimErr = missing
@@ -377,6 +691,37 @@ func TestCrossPlatformCoverageRunnerBindingNotFound(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestCrossPlatformCoverageRunnerBindingLimitNotice(t *testing.T) {
+	dir := t.TempDir()
+	testseam.Swap(t, &runnerConfigDir, func() string { return dir })
+	testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) {
+		return &fakeRunnerStreamOnlyForwarder{}, nil
+	})
+	// Stop after registration without opening a personal event stream.
+	testseam.Swap(t, &internalPersonalEventConsumer, nil)
+	for _, full := range []bool{false, true} {
+		bridge := &fakeRunnerBridge{registerResp: runnerRegisterData{BindingLimitReached: full}}
+		testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return bridge })
+		stderr := captureDocFragmentStderr(t, func() {
+			_ = runRunnerWorker(t.Context(), runnerBinding{BindingID: "last", Name: "test"})
+		})
+		if strings.Contains(stderr, "已连接") {
+			t.Fatal("registration alone cannot establish a ready connection")
+		}
+		if len(bridge.unregisters) != 1 {
+			t.Fatal("worker did not finish registration")
+		}
+		if !strings.Contains(stderr, "stage=stream") || !strings.Contains(stderr, "code=CONSUMER_UNAVAILABLE") {
+			t.Fatalf("missing event stream diagnostic: %q", stderr)
+		}
+		for _, needle := range []string{"跨企业", "10 个", "离线", "--profile", "list --include-offline", "unbind --binding-id"} {
+			if strings.Contains(stderr, needle) != full {
+				t.Errorf("limit reached=%v, expected notice fragment %q only at limit, got %q", full, needle, stderr)
+			}
+		}
 	}
 }
 
@@ -636,12 +981,198 @@ func TestCrossPlatformCoverageRunnerOpenCodeAskPermissions(t *testing.T) {
 func TestCrossPlatformCoverageRunnerBackendErrorFailsTask(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	bridge := &fakeRunnerBridge{}
-	w := runnerWorker{binding: runnerBinding{BindingID: "binding"}, client: bridge, fwd: &fakeRunnerProgressForwarder{fn: func(ctx context.Context, _, _ string, _ func(agentProgress)) (string, error) {
-		return backendReply(ctx, "API Error: test")
+	w := runnerWorker{binding: runnerBinding{Channel: "claudecode", BindingID: "private-binding"}, client: bridge, fwd: &fakeRunnerProgressForwarder{fn: func(ctx context.Context, _, _ string, _ func(agentProgress)) (string, error) {
+		return backendReply(ctx, "API Error: 422 private-provider-response")
 	}}}
-	w.executeTask(context.Background(), runnerClaimedTask{TaskID: "task", AssignmentID: "assignment"})
+	task := runnerClaimedTask{TaskID: "private-task", AssignmentID: "private-assignment", Instruction: "private-prompt"}
+	logs := captureDocFragmentStderr(t, func() { w.executeTask(t.Context(), task) })
+	for _, want := range []string{"stage=execute", "channel=claudecode", "code=AGENT_BACKEND_ERROR", "model_source=local", "http=422", runnerScopeHash(task.TaskID)[:12]} {
+		if !strings.Contains(logs, want) || strings.Contains(logs, "private-") {
+			t.Fatalf("unsafe or incomplete diagnostic: %q", logs)
+		}
+	}
 	if len(bridge.completions) != 1 || bridge.completions[0].Status != "failed" || bridge.completions[0].ErrorCode != "AGENT_BACKEND_ERROR" || bridge.completions[0].OutputText != "" {
 		t.Fatalf("unexpected completion: %+v", bridge.completions)
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaServerCancellation(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	task := runnerClaimedTask{TaskID: "task", AssignmentID: "assignment", Instruction: "q"}
+	binding := runnerBinding{Channel: "orca", BindingID: "node"}
+	t.Run("before send", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{startResp: runnerStartData{CancelRequested: true}}
+		w := runnerWorker{binding: binding, client: bridge, fwd: scriptedOrca(t)}
+		w.executeTask(t.Context(), task)
+		if len(bridge.completions) != 1 || bridge.completions[0].Status != "cancelled" || bridge.completions[0].ErrorCode != "CANCELLED" {
+			t.Fatal(bridge.completions)
+		}
+	})
+	for _, tc := range []struct {
+		name, reply, status, code string
+		err                       error
+	}{
+		{"cancelled context", "", "cancelled", "CANCELLED", context.Canceled},
+		{"not submitted", "", "cancelled", "CANCELLED", &orcaTurnError{Code: orcaCodeSendRefused}},
+		{"confirmed result", "done", "completed", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge := &fakeRunnerBridge{eventResp: runnerEventData{CancelRequested: true}}
+			f := &fakeRunnerProgressForwarder{fn: func(ctx context.Context, _, _ string, emit func(agentProgress)) (string, error) {
+				emit(agentProgress{Kind: "orca_phase", Status: "running"})
+				if !errors.Is(ctx.Err(), context.Canceled) {
+					t.Fatal("server did not cancel task context")
+				}
+				return tc.reply, tc.err
+			}}
+			w := runnerWorker{binding: binding, client: bridge, fwd: f}
+			w.executeTask(t.Context(), task)
+			if len(bridge.completions) != 1 || bridge.completions[0].Status != tc.status || bridge.completions[0].ErrorCode != tc.code || bridge.completions[0].OutputText != tc.reply {
+				t.Fatal(bridge.completions)
+			}
+		})
+	}
+	t.Run("after receipt", func(t *testing.T) {
+		f := scriptedOrca(t,
+			orcaOK("agent launch", `{"outcome":{"kind":"structured","sessionId":"s"}}`),
+			orcaOK("agent send --id orca_session_id:s --text q", `{"status":"accepted","receipt":{"requestId":"r","orcaSessionId":"s"}}`),
+			orcaOK("agent wait r", `{"requestId":"r","status":"timed_out","stage":"turn_running"}`),
+			orcaStep{"agent wait r", ""}) // next poll observes the cancelled context
+		f.localRunner = true
+		bridge := &fakeRunnerBridge{eventFn: func(e runnerEventRequest) (runnerEventData, error) {
+			return runnerEventData{CancelRequested: e.Kind == runnerEventKindPhase && e.Phase == "running"}, nil
+		}}
+		w := runnerWorker{binding: binding, client: bridge, fwd: f}
+		w.executeTask(t.Context(), task)
+		if len(bridge.completions) != 1 {
+			t.Fatal(bridge.completions)
+		}
+		got := bridge.completions[0]
+		if got.Status != "failed" || got.ErrorCode != "ORCA_RESULT_UNKNOWN" || got.OutputText != "" ||
+			!strings.Contains(got.ErrorMsg, "取消") || !strings.Contains(got.ErrorMsg, "已提交") ||
+			!strings.Contains(got.ErrorMsg, "原会话") || !strings.Contains(got.ErrorMsg, "避免重复执行") {
+			t.Fatalf("lost submitted state: %+v", got)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageRunnerOrcaResumePersistence(t *testing.T) {
+	o := newFakeOrca(t, "")
+	f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+	f.localRunner = true
+	f.sessions.set("current", "old")
+	f.sessions.set("source", "resume")
+	f.sessions.set("cleared", "stale")
+	w := runnerWorker{fwd: f}
+	path := f.sessions.path
+	cleared := make(chan struct{})
+	var once sync.Once
+	testseam.Swap(t, &connectSessionRename, func(from, to string) error {
+		if to == path {
+			if f.launchMu.TryLock() {
+				f.launchMu.Unlock()
+				t.Error("session map published outside the Orca write lock")
+			}
+			once.Do(func() {
+				// Race another conversation's /clear with the resume snapshot.
+				started := make(chan struct{})
+				go func() {
+					close(started)
+					f.resetSession("cleared")
+					close(cleared)
+				}()
+				<-started
+			})
+		}
+		return os.Rename(from, to)
+	})
+	restore, err := w.prepareRunnerResumeSession(runnerSessions(f, "current"), "resume", true)
+	if err != nil || restore == nil {
+		t.Fatalf("prepare resume: %v", err)
+	}
+	select {
+	case <-cleared:
+	case <-time.After(5 * time.Second):
+		t.Fatal("concurrent clear did not finish")
+	}
+	if saved := newOpencodeSessions(path); saved.id("current") != "resume" || saved.id("cleared") != "" {
+		t.Fatal("resume lost a concurrent update")
+	}
+	id, _, err := f.sessionFor(t.Context(), "another")
+	if err != nil || id == "" {
+		t.Fatalf("create chat: %v", err)
+	}
+	restore()
+	saved := newOpencodeSessions(path)
+	if saved.id("current") != "old" || saved.id("source") != "resume" || saved.id("cleared") != "" || saved.id("another") != id {
+		t.Fatal("rollback overwrote an unrelated chat or resurrected a cleared one")
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaFailureEvents(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	for _, tc := range []struct {
+		err        error
+		code, hint string
+	}{
+		{&orcaTurnError{Code: orcaCodeTurnFenced, Submitted: true}, "ORCA_TURN_FENCED", "被替换"},
+		{&orcaTurnError{Code: orcaCodeSendRefused}, "ORCA_SEND_REFUSED", "本轮未执行"},
+		{&orcaTurnError{Code: orcaCodePermissionPending, Submitted: true}, "ORCA_PERMISSION_PENDING", "等待授权"},
+		{errRunnerResumeStrictFailed, "RESUME_FAILED", "新开会话"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			bridge := &fakeRunnerBridge{}
+			f := &fakeRunnerProgressForwarder{fn: func(_ context.Context, _, _ string, emit func(agentProgress)) (string, error) {
+				emit(agentProgress{Kind: "orca_phase", Status: "queued", Text: "waiting"})
+				return "", tc.err
+			}}
+			w := runnerWorker{binding: runnerBinding{Channel: "orca", BindingID: "node"}, client: bridge, fwd: f}
+			w.executeTask(t.Context(), runnerClaimedTask{TaskID: "task", AssignmentID: "assignment", Instruction: "question"})
+			if !slices.ContainsFunc(bridge.events, func(e runnerEventRequest) bool {
+				return e.Kind == runnerEventKindPhase && e.Phase == "queued" && e.Text == "waiting"
+			}) {
+				t.Fatal(bridge.events)
+			}
+			if len(bridge.completions) != 1 || bridge.completions[0].ErrorCode != tc.code || !strings.Contains(bridge.completions[0].ErrorMsg, tc.hint) {
+				t.Fatal(bridge.completions)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRunnerExitDiagnostics(t *testing.T) {
+	if err := runnerBackendFailure("API Error: 503 private"); err.Error() != errRunnerBackend.Error() {
+		t.Fatal("backend details exposed")
+	}
+	w := runnerWorker{binding: runnerBinding{Channel: "orca", Options: connectAgentOptions{Model: "private-model"}}}
+	err := exec.CommandContext(t.Context(), "sh", "-c", "exit 7").Run()
+	logs := captureDocFragmentStderr(t, func() { w.logError("execute", "task", "EXECUTION_FAILED", err) })
+	if !strings.Contains(logs, "model_source=override exit=7") || strings.Contains(logs, "private-model") {
+		t.Fatal(logs)
+	}
+}
+
+func TestCrossPlatformCoverageRunnerRPCDiagnostics(t *testing.T) {
+	bridge := &fakeRunnerBridge{
+		hbErr:       errors.New("private-transport-error"),
+		claimErr:    &runnerRPCError{Code: "private-code", Message: "private-message"},
+		startErr:    &runnerRPCError{Code: runnerErrTaskConflict, Message: "private-task"},
+		completeErr: context.DeadlineExceeded,
+	}
+	w := runnerWorker{client: bridge, sem: make(chan struct{}, 1), binding: runnerBinding{Channel: "opencode"}}
+	logs := captureDocFragmentStderr(t, func() {
+		if w.sendHeartbeat(t.Context(), 1, nil, nil) != nil || w.handleWakeup(t.Context(), runnerWakeup{}) != nil {
+			t.Fatal("transient RPC failures should remain non-terminal")
+		}
+		w.executeTask(t.Context(), runnerClaimedTask{TaskID: "private-id"})
+		w.deliverCompletion(t.Context(), "", runnerCompleteRequest{TaskID: "private-id"}, 1)
+		bridge.hbErr = context.Canceled
+		_ = w.sendHeartbeat(t.Context(), 1, nil, nil)
+	})
+	for _, want := range []string{"stage=heartbeat", "stage=claim", "stage=start", "code=TASK_CONFLICT", "stage=complete", "timeout=true"} {
+		if strings.Count(logs, "level=error") != 4 || !strings.Contains(logs, want) || strings.Contains(logs, "private-") {
+			t.Fatalf("unexpected runner diagnostics: %q", logs)
+		}
 	}
 }
 
@@ -1246,4 +1777,95 @@ func TestCrossPlatformCoverageRunnerCancelsRetry(t *testing.T) {
 			t.Fatalf("shutdown sent %d attempts", len(bridge.completions))
 		}
 	})
+}
+
+func TestCrossPlatformCoverageRunnerOrcaNaturalFollowUpAfterBlankReply(t *testing.T) {
+	o := newFakeOrca(t, "runner blank_tail")
+	for _, prompt := range []string{"有多少 bots？", "分别叫什么？"} {
+		f := o.forwarder(connectAgentOptions{Memory: true}, 0)
+		f.localRunner = true
+		reply, err := f.forward(t.Context(), "dm", prompt)
+		if err != nil || reply != "mine" || !strings.Contains(o.log(), "--text "+prompt+" --json") {
+			t.Fatalf("reply %q err %v, calls %s", reply, err, o.log())
+		}
+	}
+	if o.count("agent send") != 2 || o.count("agent launch") != 1 || o.count("agent read") != 4 {
+		t.Fatal(o.log())
+	}
+}
+
+func TestCrossPlatformCoverageRunnerReadyHint(t *testing.T) {
+	hint := runnerReadyHint("办公电脑")
+	if !strings.Contains(hint, "办公电脑") || !strings.Contains(hint, "小钉单聊") || strings.ContainsAny(hint, "\n") {
+		t.Fatal(hint)
+	}
+	for _, extra := range []string{"引用", "1+2", "解绑", "节点", "binding", "换电脑"} {
+		if strings.Contains(hint, extra) {
+			t.Fatal(hint)
+		}
+	}
+	for _, invalid := range []string{"", "name\nother", "name\x1b"} {
+		if runnerReadyHint(invalid) != "" {
+			t.Fatal("unsafe hint")
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaShortenedToolOnFirstTurn(t *testing.T) {
+	var h orcaHistory
+	if err := json.Unmarshal([]byte(`{"limited":true,"entries":[
+		{"kind":"message","role":"user","text":"清单里有什么？"},
+		{"kind":"message","role":"assistant","text":"我查看一下。"},
+		{"kind":"tool","name":"shell","shortened":true},
+		{"kind":"message","role":"assistant","text":"小满、清风、明月"}
+	]}`), &h); err != nil {
+		t.Fatal(err)
+	}
+	prompt := h.Entries[0].Text
+	if got := h.newTurn(nil, prompt); !slices.Equal(got, h.Entries[1:]) {
+		t.Error("lost the complete answer after a shortened tool result")
+	}
+	if h.newTurn(nil, "别的任务") != nil || h.newTurn([]orcaEntry{}, prompt) != nil || h.newTurn(h.Entries[1:2], prompt) != nil {
+		t.Error("accepted an unconfirmed turn")
+	}
+	for _, mutate := range []func(*orcaHistory){
+		func(h *orcaHistory) { h.Entries[2].Shortened = false },
+		func(h *orcaHistory) { h.Entries[0].Shortened = true },
+		func(h *orcaHistory) { h.Entries[3].Shortened = true },
+		func(h *orcaHistory) { h.Entries = append(h.Entries, h.Entries[0]) },
+		func(h *orcaHistory) {
+			h.Entries = append(h.Entries, make([]orcaEntry, orcaReadLimit-len(h.Entries))...)
+		},
+	} {
+		other := orcaHistory{Limited: true, Entries: slices.Clone(h.Entries)}
+		mutate(&other)
+		if other.newTurn(nil, prompt) != nil {
+			t.Error("accepted incomplete or ambiguous history")
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRunnerOrcaDashPrefixedPromptMatch(t *testing.T) {
+	prompt := "- 检查待办\n- 汇总进度"
+	sent := orcaSentPrompt(prompt)
+	if sent != "\n"+prompt {
+		t.Fatalf("unexpected sent prompt: %q", sent)
+	}
+	for _, stored := range []string{prompt, sent} {
+		h := orcaHistory{Entries: []orcaEntry{
+			{Kind: "message", Role: "user", Text: stored},
+			{Kind: "message", Role: "assistant", Text: "已核对"},
+		}}
+		if got := h.newTurn(nil, prompt); !slices.Equal(got, h.Entries[1:]) {
+			t.Fatalf("newTurn missed dash-prefixed prompt stored as %q", stored)
+		}
+		limited := orcaHistory{Limited: true, Entries: []orcaEntry{
+			{Kind: "message", Role: "user", Text: stored},
+			{Kind: "tool", Name: "shell", Shortened: true},
+			{Kind: "message", Role: "assistant", Text: "已核对"},
+		}}
+		if got := limited.newTurn(nil, prompt); !slices.Equal(got, limited.Entries[1:]) {
+			t.Fatalf("freshToolTurn missed dash-prefixed prompt stored as %q", stored)
+		}
+	}
 }

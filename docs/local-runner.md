@@ -18,3 +18,17 @@ dws dev runner connect --type dq --channel codex --name WorkMac-Codex --agent-wo
 [OpenCode v2](opencode2-agent.md) 使用 `--channel opencode2`，支持流式进度、取消和 `externalSessionId` 回传。默认禁用工具，严格续聊要求原生会话属于该绑定且工作目录一致。
 
 Runner 固定使用连接时选择的 DWS 企业账号（多账号电脑可用 `--profile` 指定）。`--agent-workdir` 默认使用当前工作目录，权限模式默认 `ask`，可通过 `--dry-run` 预览生效配置。
+
+## 通过 Orca 接入本机 Chat
+
+在本机启动 Orca 并打开项目目录。在该目录执行 `orca agent installed` 查看可用的 Agent ID，再从 `dws profile list` 复制目标账号的 `corpId:userId`。将下面的占位值替换为实际值。
+
+```sh
+dws --profile '<corpId:userId>' dev runner connect --type dq --channel orca --orca-agent codex --name WorkMac-Codex --agent-workdir .
+```
+
+要同时接入另一个 Agent，在另一个终端将 `--orca-agent` 改为已安装的 ID（如 `opencode2`），并指定不同的节点名。省略 `--orca-agent` 时优先使用 `DWS_ORCA_AGENT`，再使用 Orca 默认值。操作审批由 Orca 管理。
+
+同一会话的后续任务会尝试恢复原 Chat。若提示结果待确认，请先在 Orca 查看执行记录。Runner 不会自动重发已提交的任务。
+
+多账号环境中新建默认绑定时请显式指定 `--profile`。切换默认账号不会改变已有连接。换企业时请使用目标账号重新连接并省略 `--binding-id`，原企业的绑定和会话仍归原账号所有。

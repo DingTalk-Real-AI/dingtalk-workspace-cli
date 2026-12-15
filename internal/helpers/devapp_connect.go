@@ -201,6 +201,18 @@ func buildConnectPlan(channel, clientID, robotCode string) map[string]any {
 				},
 			}
 		}
+		if channel == "orca" {
+			return map[string]any{
+				"method":  "stream-bridge-orca-cli",
+				"summary": "Go 原生 Stream 建联，通过 Orca CLI 驱动本地 Orca 中的 chat Agent 或 Bot",
+				"steps": []string{
+					"定位 Orca CLI（PATH；Linux 为 orca-ide），要求 Orca 桌面端正在运行",
+					"用 clientId/clientSecret 起 Stream，注册 TOPIC_ROBOT 回调",
+					"默认通过 orca agent launch/send/wait/read；配置 DWS_ORCA_BOT 后通过 orca orchestration send/inbox",
+					"经 sessionWebhook/AI 卡片把回复发回钉钉；send 结果未知时不重发",
+				},
+			}
+		}
 		if channel == "qoder" || channel == "qoderwork" {
 			return map[string]any{
 				"method":  "stream-bridge-qoder-stream",
@@ -487,26 +499,27 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 			// be onboarded without a detection signal (issue #37). The intent is
 			// unambiguous, so it forces channel=custom unless the user explicitly chose
 			// a different --channel (then we honour their choice but still pass the cmd).
-			if ac := strings.TrimSpace(devAppStringFlag(cmd, "agent-cmd")); ac != "" {
-				_ = os.Setenv("DWS_AGENT_CMD", ac)
-				if channelFlag == "" || strings.EqualFold(channelFlag, "auto") {
-					channelFlag = "custom"
-				}
+			agentCmd := devAppStringFlag(cmd, "agent-cmd")
+			if agentCmd != "" && (channelFlag == "" || strings.EqualFold(channelFlag, "auto")) {
+				channelFlag = "custom"
 			}
 			channel, detectedBy := resolveConnectChannel(channelFlag)
 			if channel == "" {
-				return apperrors.NewValidation("无法探测 agent 渠道；请用 --channel 指定 (openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|pi)，或用 --agent-cmd \"<命令>\" 接入自研/未支持的 AI（custom 渠道），或设置 DWS_AGENT_CHANNEL")
+				return apperrors.NewValidation("无法探测 agent 渠道；请用 --channel 指定 (openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|pi)，或用 --agent-cmd \"<命令>\" 接入自研/未支持的 AI（custom 渠道），或设置 DWS_AGENT_CHANNEL")
 			}
 			if _, ok := connectChannels[channel]; !ok {
-				return apperrors.NewValidation(fmt.Sprintf("未知渠道 %q（支持 openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|pi|custom）", channel))
+				return apperrors.NewValidation(fmt.Sprintf("未知渠道 %q（支持 openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|pi|custom）", channel))
 			}
 
 			clientID := devAppStringFlag(cmd, "robot-client-id")
 			clientSecret := devAppStringFlag(cmd, "robot-client-secret")
 			unifiedAppID := devAppStringFlag(cmd, "unified-app-id")
-			opts, err := connectAgentOptionsFromCommand(cmd)
+			opts, err := connectOptionsForChannel(cmd, channel)
 			if err != nil {
 				return err
+			}
+			if agentCmd != "" {
+				_ = os.Setenv("DWS_AGENT_CMD", agentCmd)
 			}
 			daemonMode, _ := cmd.Flags().GetBool(daemonFlag)
 
@@ -607,7 +620,7 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 		newDevAppRobotConnectListCommand(runner),
 	)
 	newHybridGroupCommand(cmd)
-	cmd.Flags().String("channel", "auto", "渠道：auto(默认,自动探测)|openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|pi|custom(自研/未支持的 AI，配 --agent-cmd)")
+	cmd.Flags().String("channel", "auto", "渠道：auto(默认,自动探测)|openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|pi|custom(自研/未支持的 AI，配 --agent-cmd)。"+orcaConnectHelp)
 	cmd.Flags().String("agent-cmd", "", "自研/未支持的 AI 工具命令（无头/一次性：问题作为最后一个参数追加，答案打到 stdout）；用来接入内置渠道之外的 AI（如网易有道龙虾 LobsterAI）；等价于 --channel custom + 设 DWS_AGENT_CMD；env: DWS_AGENT_CMD")
 	// 用 robot-client-* 而非 client-id/client-secret：后者是全局 OAuth 客户端覆盖
 	// 持久 flag（见 internal/app/flags.go），同名会 shadow 全局 flag。这里是要建联的
@@ -661,10 +674,36 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 	return cmd
 }
 
+// Both connect commands must reject unsupported overrides before preview,
+// credential resolution or launch. The generic Yolo default is not user intent.
+func connectOptionsForChannel(cmd *cobra.Command, channel string) (connectAgentOptions, error) {
+	if channel != "orca" {
+		return connectAgentOptionsFromCommand(cmd)
+	}
+	flags := cmd.Flags()
+	if flags.Changed("agent-cmd") || strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "" {
+		return connectAgentOptions{}, apperrors.NewValidation(orcaCommandOverrideMessage)
+	}
+	if flags.Changed("agent-permission-mode") || flags.Changed("agent-approval-mode") || flags.Changed("yolo") ||
+		strings.TrimSpace(os.Getenv("DWS_AGENT_PERMISSION_MODE")) != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_APPROVAL_MODE")) != "" {
+		return connectAgentOptions{}, apperrors.NewValidation("Orca 渠道的执行权限与审批由本机 Orca 管理，请移除 --agent-permission-mode、--agent-approval-mode、--yolo 并取消设置 DWS_AGENT_PERMISSION_MODE、DWS_AGENT_APPROVAL_MODE")
+	}
+	opts := readConnectAgentOptions(cmd, false)
+	return opts, validateOrcaOptions(opts)
+}
+
 // connectAgentOptionsFromCommand reads the agent tuning flags, falling back to
 // the mirrored env vars so connectors run from scripts/services can be
 // configured without flags.
 func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, error) {
+	yolo, err := resolveAgentYoloMode(cmd)
+	if err != nil {
+		return connectAgentOptions{}, err
+	}
+	return readConnectAgentOptions(cmd, yolo), nil
+}
+
+func readConnectAgentOptions(cmd *cobra.Command, yolo bool) connectAgentOptions {
 	model := devAppStringFlag(cmd, "agent-model")
 	if model == "" {
 		model = strings.TrimSpace(os.Getenv("DWS_AGENT_MODEL"))
@@ -675,10 +714,6 @@ func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, er
 	}
 	memory, _ := cmd.Flags().GetBool("agent-memory")
 	agentTimeoutSec, _ := cmd.Flags().GetInt("agent-timeout")
-	yolo, err := resolveAgentYoloMode(cmd)
-	if err != nil {
-		return connectAgentOptions{}, err
-	}
 	replyCard, _ := cmd.Flags().GetBool("reply-card")
 	// Env kill-switch for scripted/service runs: DWS_REPLY_CARD=0 disables
 	// cards regardless of the flag default.
@@ -753,7 +788,11 @@ func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, er
 		ApprovalCardTemplate: approvalTemplate,
 		RoleConfigPath:       roleConfig,
 		AuditSheetNode:       auditSheet,
-		AuditSheetTab:        auditSheetTab}, nil
+		AuditSheetTab:        auditSheetTab,
+		OrcaAgent:            strings.TrimSpace(os.Getenv(orcaAgentEnv)),
+		OrcaBot:              strings.TrimSpace(os.Getenv(orcaBotEnv)),
+		OrcaTerminal:         strings.TrimSpace(os.Getenv(orcaTerminalEnv)),
+	}
 }
 
 func resolveAgentYoloMode(cmd *cobra.Command) (bool, error) {
@@ -834,6 +873,12 @@ func connectAgentOptionsPayload(channel string, opts connectAgentOptions) map[st
 		} else {
 			memory = "disabled"
 		}
+	} else if channel == "orca" {
+		if opts.Memory {
+			memory = "per-conversation-orca-chat"
+		} else {
+			memory = "disabled"
+		}
 	} else if channel == "qoder" || channel == "qoderwork" {
 		if opts.Memory {
 			memory = "per-conversation-qoder-stream"
@@ -866,6 +911,16 @@ func connectAgentOptionsPayload(channel string, opts connectAgentOptions) map[st
 	payload := map[string]any{"model": model, "workdir": workDir, "memory": memory, "replyStyle": replyStyle}
 	if opts.Yolo {
 		payload["yolo"] = "enabled"
+	}
+	if channel == "orca" && opts.OrcaBot != "" {
+		payload["orcaBot"] = opts.OrcaBot
+		payload["orcaTerminal"] = opts.OrcaTerminal
+	} else if channel == "orca" {
+		agent := opts.OrcaAgent
+		if agent == "" {
+			agent = "(orca default)"
+		}
+		payload["orcaAgent"] = agent
 	}
 	return payload
 }

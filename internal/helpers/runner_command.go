@@ -32,6 +32,20 @@ import (
 )
 
 const (
+	runnerOrganizationHelp = `
+
+小钉只能查看同一账号在本企业的节点，也只能向这些节点派单。先用 dws profile list 核对小钉所在企业。
+本机有多个登录身份时，新建默认绑定请显式选择 --profile，建议使用 corpId:userId。
+--profile 只对本次命令生效。切换默认企业用 dws profile switch <corpId:userId>，已启动的连接不会随之切换。
+换企业时，在目标企业重新 connect，省略 --binding-id。原企业的节点和会话不会迁移，解绑也不会转移 ID 归属。
+每人跨企业合计最多 10 个 DWS Runner 绑定。离线仍占名额，同一绑定重连不重复计数。
+达到上限后，在闲置节点所属企业查看并解绑，再连接新节点。列表里的 disabled 和 revoked 记录不占名额。
+可对原企业的小钉说“看看我的本机节点”，核对并停止闲置节点后，再说“解绑节点「旧电脑」”。旧版可使用下方命令。
+
+  dws --profile <corpId:userId> dev runner connect --type dq --channel orca --orca-agent codex --name my-mac
+  dws --profile <corpId:userId> dev runner list --include-offline
+  dws --profile <corpId:userId> dev runner unbind --binding-id <ID>`
+
 	runnerGrayCommandID     = "dev.runner_connect"
 	runnerDetectLocalReason = "扫描本机已安装的本地 Agent CLI 环境，不访问网络"
 )
@@ -48,7 +62,7 @@ func newDevRunnerCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:               "runner",
 		Short:             "小钉 LocalRunner 本地执行节点管理",
-		Long:              fmt.Sprintf("管理本机 LocalRunner 节点：detect 扫描本机可用 Agent；connect 注册并在前台启动本地 Agent 接单；list 查看云端与本机节点；unbind 注销绑定。底层通过隐藏 MCP 服务 %s 直调且不暴露身份字段。", xiaodingRunnerServerID),
+		Long:              "管理本机 LocalRunner 节点。detect 探测可用 Agent，connect 前台接单，list 查看当前企业节点，unbind 解绑。" + runnerOrganizationHelp,
 		Annotations:       map[string]string{cli.GrayCommand: runnerGrayCommandID},
 		Args:              cobra.NoArgs,
 		TraverseChildren:  true,
@@ -65,32 +79,33 @@ func newDevRunnerCommand() *cobra.Command {
 	return root
 }
 
-const runnerConnectSchema = `{"type":"object","properties":{"bindingId":{"type":"string","description":"Runner 绑定 ID"},"deviceId":{"type":"string","description":"本机稳定设备标识"},"name":{"type":"string","description":"Runner 展示名称"},"target":{"type":"string","description":"云端编排宿主"},"channel":{"type":"string","description":"本地 Agent 渠道"},"workspaceName":{"type":"string","description":"脱敏工作区目录名（仅 basename）"},"tags":{"description":"节点路由标签","type":["array","null"],"items":{"type":"string"}},"maxConcurrency":{"type":"integer","description":"节点最大并发数"},"location":{"type":"string","description":"节点位置标识"},"status":{"type":"string","description":"运行结果状态"}}}`
-const runnerListSchema = `{"type":"object","properties":{"includeOffline":{"description":"查询是否包含离线节点","type":"boolean"},"items":{"description":"符合查询条件的条目","type":"array","items":{"type":"object","properties":{"bindingId":{"type":"string","description":"Runner 绑定 ID"},"name":{"type":"string","description":"Runner 展示名称"},"channel":{"type":"string","description":"本地 Agent 渠道"},"location":{"type":"string","description":"节点位置标识"},"workspaceName":{"type":"string","description":"脱敏工作区目录名（仅 basename）"},"state":{"type":"string","description":"云端节点状态"},"online":{"type":"boolean","description":"是否在线就绪"},"activeTasks":{"type":"integer","description":"当前执行中的任务数量"},"maxConcurrency":{"type":"integer","description":"节点最大并发数"},"tags":{"description":"节点路由标签","type":["array","null"],"items":{"type":"string"}},"capabilities":{"description":"支持的任务能力","type":["array","null"],"items":{"type":"string"}},"lastHeartbeatMs":{"type":"integer","description":"最近云端心跳时间戳（毫秒）"}}}}}}`
+const runnerConnectSchema = `{"type":"object","properties":{"organization":{"type":"string","description":"当前登录企业"},"bindingId":{"type":"string","description":"Runner 绑定 ID"},"deviceId":{"type":"string","description":"本机稳定设备标识"},"name":{"type":"string","description":"Runner 展示名称"},"target":{"type":"string","description":"云端编排宿主"},"channel":{"type":"string","description":"本地 Agent 渠道"},"workspaceName":{"type":"string","description":"脱敏工作区目录名（仅 basename）"},"tags":{"description":"节点路由标签","type":["array","null"],"items":{"type":"string"}},"maxConcurrency":{"type":"integer","description":"节点最大并发数"},"location":{"type":"string","description":"节点位置标识"},"status":{"type":"string","description":"运行结果状态"}}}`
+const runnerListSchema = `{"type":"object","properties":{"organization":{"type":"string","description":"当前登录企业"},"includeOffline":{"description":"查询是否包含离线节点","type":"boolean"},"items":{"description":"符合查询条件的条目","type":"array","items":{"type":"object","properties":{"bindingId":{"type":"string","description":"Runner 绑定 ID"},"name":{"type":"string","description":"Runner 展示名称"},"channel":{"type":"string","description":"本地 Agent 渠道"},"location":{"type":"string","description":"节点位置标识"},"workspaceName":{"type":"string","description":"脱敏工作区目录名（仅 basename）"},"state":{"type":"string","description":"云端节点状态"},"online":{"type":"boolean","description":"是否在线就绪"},"activeTasks":{"type":"integer","description":"当前执行中的任务数量"},"maxConcurrency":{"type":"integer","description":"节点最大并发数"},"tags":{"description":"节点路由标签","type":["array","null"],"items":{"type":"string"}},"capabilities":{"description":"支持的任务能力","type":["array","null"],"items":{"type":"string"}},"lastHeartbeatMs":{"type":"integer","description":"最近云端心跳时间戳（毫秒）"}}}}}}`
 const runnerDetectSchema = `{"type":"object","properties":{"detectedChannel":{"description":"识别到的 Agent 渠道","type":"string"},"detectedBy":{"description":"宿主环境识别来源","type":"string"},"installedChannels":{"description":"本机已安装的渠道","type":"array","items":{"description":"符合查询条件的条目","type":"string"}},"items":{"description":"符合查询条件的条目","type":"array","items":{"description":"符合查询条件的条目","type":"object","properties":{"channel":{"description":"本地 Agent 渠道","type":"string"},"installed":{"description":"是否已安装","type":"boolean"},"required":{"description":"所需程序或配置","type":"string"},"path":{"description":"本机可执行文件路径","type":"string"},"autoInstall":{"description":"是否可自动安装","type":"boolean"},"installHint":{"description":"安装或配置说明","type":"string"},"command":{"description":"自定义执行命令","type":"string"},"baseURL":{"description":"模型服务地址","type":"string"},"capabilities":{"description":"支持的任务能力","type":"array","items":{"description":"符合查询条件的条目","type":"string"}}}}}}}`
-const runnerUnbindSchema = `{"type":"object","properties":{"bindingId":{"type":"string","description":"Runner 绑定 ID"},"name":{"type":"string","description":"节点展示名称"},"state":{"type":"string","description":"云端节点状态"},"unbound":{"type":"boolean","description":"解绑完成"}}}`
+const runnerUnbindSchema = `{"type":"object","properties":{"organization":{"type":"string","description":"当前登录企业"},"bindingId":{"type":"string","description":"Runner 绑定 ID"},"name":{"type":"string","description":"节点展示名称"},"state":{"type":"string","description":"云端节点状态"},"unbound":{"type":"boolean","description":"解绑完成"}}}`
 
 func runnerResultSpec(schema string) *contract.ResultSpec {
 	return &contract.ResultSpec{Outcomes: []contract.ResultOutcome{"success"}, DataSchema: json.RawMessage(schema)}
 }
 
 // Pin the resolved profile selector for the full command lifecycle.
-func withRunnerProfile(run func(*cobra.Command, []string) error) func(*cobra.Command, []string) error {
-	return func(cmd *cobra.Command, args []string) error {
+func withRunnerProfile(run func(*cobra.Command, *runnerIdentity) error) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, _ []string) error {
 		if devAppStringFlag(cmd, "token") != "" {
 			return apperrors.NewValidation("Runner 需要可持续使用的本机登录身份，请使用 --profile")
 		}
-		if (cmd.Name() == "connect" || cmd.Name() == "unbind") && commandDryRun(cmd) {
-			return run(cmd, args)
-		}
 		owner, err := runnerCurrentOwner()
+		if (cmd.Name() == "connect" || cmd.Name() == "unbind") && commandDryRun(cmd) {
+			// A preview only reads local metadata and can run before login.
+			return run(cmd, owner)
+		}
 		if err != nil {
 			return err
 		}
 		previous := auth.RuntimeProfile()
-		auth.SetRuntimeProfile(owner)
+		auth.SetRuntimeProfile(owner.selector)
 		defer auth.SetRuntimeProfile(previous)
-		return run(cmd, args)
+		return run(cmd, owner)
 	}
 }
 
@@ -127,11 +142,13 @@ func newRunnerDetectCommand() *cobra.Command {
 func newRunnerConnectCommand() *cobra.Command {
 	channels := append([]string{"auto"}, runnerSupportedChannels()...)
 	return NewLeafCommand(LeafSpec{
-		PostMount:     deapAgentNoArgs,
-		Use:           "connect",
-		Short:         "注册并连接本机 Runner 到小钉云端",
-		Long:          "注册本机 Runner、订阅内部任务唤醒事件并在前台启动心跳与本地 Agent 执行循环。支持 --dry-run 预览注册计划。",
-		Example:       "  dws dev runner connect --type dq --channel codex --agent-workdir .",
+		PostMount: deapAgentNoArgs,
+		Use:       "connect",
+		Short:     "注册并连接本机 Runner 到小钉云端",
+		Long:      "注册本机 Runner 并在前台接单。--dry-run 只预览新绑定，实际连接优先复用当前身份已有的对应绑定。" + runnerOrganizationHelp,
+		Example: "  dws dev runner connect --type dq --channel codex --agent-workdir .\n" +
+			"  dws dev runner connect --channel orca --orca-agent codex --name Orca-Codex --agent-workdir .\n" +
+			"  dws dev runner connect --channel orca --orca-agent opencode2 --name Orca-OpenCode --agent-workdir .",
 		OutputRollout: output.RolloutUnifiedActive,
 		Safety:        contract.SafetySpec{Effect: "write", Risk: "high", Confirmation: "user_required", Idempotency: "idempotent"},
 		Validate:      validateRunnerConnect,
@@ -141,13 +158,14 @@ func newRunnerConnectCommand() *cobra.Command {
 			{Name: "type", Default: runnerTypeDQ, Enum: []string{runnerTypeDQ}, Usage: "Runner 接入类型；dq 表示接入小钉", Trim: true},
 			{Name: "tags", Usage: "能力路由标签（逗号分隔，如 macos,dws-repo）", Trim: true},
 			{Name: "device-id", Usage: "稳定设备 ID；省略时复用 DWS 配置目录持久化的本机 UUID", Trim: true},
-			{Name: "binding-id", Usage: "显式指定 Runner bindingId；省略时按 deviceId/name/channel 稳定推导", Trim: true},
+			{Name: "binding-id", Usage: "原样使用指定 ID，不可跨账号或企业复用。省略时按企业、账号、设备、名称和渠道稳定推导，兼容本企业旧绑定", Trim: true},
 			{Name: "location", Usage: "可选设备位置标识（如 office-mac）", Trim: true},
 			{Name: "max-concurrency", Kind: LeafInt, Default: "1", Usage: "单 Runner 最大并发执行任务数（>=1）"},
 			{Name: "channel", Default: "auto", Enum: channels, Usage: "本地 Agent 渠道（默认 auto 自动识别）", Trim: true},
+			{Name: "orca-agent", Usage: "仅 orca 渠道。从 orca agent installed 选 Chat Agent，默认取 DWS_ORCA_AGENT 或 Orca 默认值。工作目录须已在本机 Orca 打开，审批由 Orca 管理。多个 Agent 分别连接并用不同节点名派单", Trim: true},
 			{Name: "agent-workdir", Usage: "Agent 工作目录；省略时默认取当前工作目录，仅向云端上报脱敏目录名", Trim: true},
 			{Name: "agent-cmd", Usage: "custom 渠道可执行命令（无头一次性模式：问题作为末参，stdout 作为输出）", Trim: true},
-			{Name: "agent-model", Usage: "覆盖本地 Agent 模型；省略时沿用各渠道默认模型", Trim: true},
+			{Name: "agent-model", Usage: "默认使用本机 Agent 配置的模型。此参数优先于 DWS_AGENT_MODEL。Gemini API 需要具体模型名，可设置 GEMINI_MODEL 或本机 settings.json 的 model.name", Trim: true},
 			{Name: "agent-timeout", Kind: LeafInt, Usage: "单次任务超时秒数（0 表示不限制，仍受任务 deadlineMs 约束）"},
 			{Name: "agent-memory", Kind: LeafBool, Default: "true", Usage: "启用按会话持久化上下文以支持多轮续聊"},
 			{Name: "agent-permission-mode", Enum: []string{"ask", "bypass"}, Usage: "Agent 权限模式（ask 或 bypass）"},
@@ -180,8 +198,8 @@ func newRunnerListCommand() *cobra.Command {
 	return NewLeafCommand(LeafSpec{
 		PostMount:     deapAgentNoArgs,
 		Use:           "list",
-		Short:         "查看名下所有 Runner 列表",
-		Long:          "调用小钉云端查询当前主人名下已登记的全部 Runner（默认仅在线，可加 --include-offline）。",
+		Short:         "查看当前账号在所选企业的 Runner",
+		Long:          "默认仅列出当前企业的在线节点，--include-offline 也显示离线和已停用的绑定。" + runnerOrganizationHelp,
 		OutputRollout: output.RolloutUnifiedActive,
 		Safety:        contract.SafetySpec{Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"},
 		RunE:          withRunnerProfile(runRunnerList),
@@ -196,12 +214,12 @@ func newRunnerListCommand() *cobra.Command {
 				CLIPath:        runnerCLIPath + " list",
 				PrimaryCLIPath: runnerCLIPath + " list",
 			},
-			Description: "查询当前主人名下云端已注册的所有 Runner 及其在线状态。",
+			Description: "查询当前账号在所选企业的 Runner 及其在线状态。",
 			Result:      runnerResultSpec(runnerListSchema),
 			Interface:   &contract.InterfaceSpec{Mode: contract.InterfaceModeComposite, Availability: contract.InterfaceAvailable, Reason: "查询小钉云端已登记的 Runner 列表"},
 			Parameters:  []contract.ParamDecl{{Name: "include-offline", Property: "includeOffline"}},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "列出主人名下所有云端与本机 Runner",
+				AgentSummary: "列出当前账号在所选企业的 Runner",
 				UseWhen:      []string{"查看当前已注册的所有 Runner 在线状态或查找 bindingId"},
 				AvoidWhen:    []string{"探测本机已安装 Agent 请使用 detect"},
 				Examples:     []string{fmt.Sprintf("dws %s list --include-offline --format json", runnerCLIPath)},
@@ -214,8 +232,8 @@ func newRunnerUnbindCommand() *cobra.Command {
 	return NewLeafCommand(LeafSpec{
 		PostMount:     deapAgentNoArgs,
 		Use:           "unbind",
-		Short:         "彻底解绑并注销 Runner",
-		Long:          "调用云端 local_runner_unregister 彻底注销指定 Runner 节点；支持 --binding-id 或按云端 --name 匹配注销。",
+		Short:         "停用当前企业的 Runner 并释放名额",
+		Long:          "用 --binding-id 或 --name 解绑节点。云端保留停用记录，同一账号在原企业可以重新连接。" + runnerOrganizationHelp,
 		OutputRollout: output.RolloutUnifiedActive,
 		Safety:        contract.SafetySpec{Effect: "destructive", Risk: "medium", Confirmation: "user_required", Idempotency: "idempotent"},
 		RunE:          withRunnerProfile(runRunnerUnbind),
@@ -242,7 +260,7 @@ func newRunnerUnbindCommand() *cobra.Command {
 			},
 			Selection: contract.SelectionSpec{
 				AgentSummary: "解绑并注销指定 Runner",
-				UseWhen:      []string{"彻底移除本机或远端已报废设备的 Runner 注册"},
+				UseWhen:      []string{"停用当前企业的闲置节点并释放名额"},
 				AvoidWhen:    []string{"仅查询节点列表请使用 list"},
 				Examples:     []string{fmt.Sprintf("dws %s unbind --name WorkMac-Codex --dry-run --format json", runnerCLIPath)},
 			},
@@ -339,6 +357,21 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 	if opts.Timeout < 0 {
 		return opts, apperrors.NewValidation("--agent-timeout 不能为负数")
 	}
+	if agent := devAppStringFlag(cmd, "orca-agent"); agent != "" {
+		if channel != "orca" {
+			return opts, apperrors.NewValidation("--orca-agent 仅适用于 --channel orca")
+		}
+		opts.OrcaAgent = agent
+	}
+	if channel == "orca" {
+		if opts.OrcaBot != "" || opts.OrcaTerminal != "" {
+			return opts, apperrors.NewValidation("Runner 仅连接 Orca Chat，请取消 DWS_ORCA_BOT 和 DWS_ORCA_TERMINAL")
+		}
+		if cmd.Flags().Changed("yolo") || permission != "" || approval != "" || os.Getenv("DWS_AGENT_PERMISSION_MODE") != "" || os.Getenv("DWS_AGENT_APPROVAL_MODE") != "" {
+			return opts, apperrors.NewValidation("Orca Chat 的执行权限由 Orca 管理，请取消 DWS 权限参数")
+		}
+		opts.CodexInitialPermissionMode = "orca"
+	}
 	if opts.WorkDir == "" {
 		if wd, wdErr := os.Getwd(); wdErr == nil {
 			opts.WorkDir = wd
@@ -354,6 +387,9 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 	}
 	opts.ReplyCard = false
 	opts.PrivateDiagnostics = true
+	if channel == "orca" {
+		return opts, validateOrcaOptions(opts)
+	}
 	return opts, nil
 }
 
@@ -396,7 +432,7 @@ func rejectRunnerWriteMock(cmd *cobra.Command) error {
 	return nil
 }
 
-func runRunnerConnect(cmd *cobra.Command, _ []string) error {
+func runRunnerConnect(cmd *cobra.Command, owner *runnerIdentity) error {
 	if err := rejectRunnerWriteMock(cmd); err != nil {
 		return err
 	}
@@ -411,6 +447,9 @@ func runRunnerConnect(cmd *cobra.Command, _ []string) error {
 	name := devAppStringFlag(cmd, "name")
 	if name == "" {
 		name = defaultRunnerDisplayName(channel)
+		if channel == "orca" && opts.OrcaAgent != "" {
+			name += "-" + opts.OrcaAgent
+		}
 	}
 	tags := splitCommaList(devAppStringFlag(cmd, "tags"))
 	maxConc, _ := cmd.Flags().GetInt("max-concurrency")
@@ -425,13 +464,17 @@ func runRunnerConnect(cmd *cobra.Command, _ []string) error {
 			deviceID = "<persisted-device-id>"
 		}
 		bindingID := devAppStringFlag(cmd, "binding-id")
+		steps := []string{"register_runner", "subscribe_internal_event", "start_heartbeat_and_claim_loop"}
 		if bindingID == "" {
 			bindingID = "<generated-at-connect>"
-			if devAppStringFlag(cmd, "device-id") != "" {
-				bindingID = deriveRunnerBindingID(deviceID, name, channel)
+			steps = append([]string{"check_existing_binding_in_profile"}, steps...)
+			if owner != nil && devAppStringFlag(cmd, "device-id") != "" {
+				bindingID = deriveRunnerBindingID(owner.selector, deviceID, name, channel)
 			}
 		}
 		return writeDWSMachinePlan(cmd, map[string]any{
+			"organization":   owner.organization(),
+			"profileHint":    "用 dws profile list 核对小钉企业，多个身份首次连接用 --profile <corpId:userId>。预览不查云端，默认 ID 实际连接时可能复用本企业旧绑定。",
 			"status":         "planned",
 			"permissionMode": opts.CodexInitialPermissionMode,
 			"bindingId":      bindingID,
@@ -445,17 +488,24 @@ func runRunnerConnect(cmd *cobra.Command, _ []string) error {
 			"operations":     []string{runnerOpELTaskV1},
 			"capabilities":   runnerChannelCapabilities(channel),
 			"maxConcurrency": maxConc,
-			"steps":          []string{"register_runner", "subscribe_internal_event", "start_heartbeat_and_claim_loop"},
+			"steps":          steps,
 		})
 	}
 
+	if owner == nil {
+		return apperrors.NewValidation("Runner 需要登录身份，请指定 --profile")
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "Runner 当前企业 %s。请与小钉所在企业核对，切换时用 dws profile list 查看并指定 --profile <corpId:userId>。\n", owner.organization())
 	deviceID, err := employeeDeviceID(cmd.Context(), devAppStringFlag(cmd, "device-id"))
 	if err != nil {
 		return err
 	}
 	bindingID := devAppStringFlag(cmd, "binding-id")
 	if bindingID == "" {
-		bindingID = deriveRunnerBindingID(deviceID, name, channel)
+		bindingID, err = resolveDefaultRunnerBinding(cmd.Context(), owner, deviceID, name, channel)
+		if err != nil {
+			return err
+		}
 	}
 	binding := runnerBinding{
 		BindingID:      bindingID,
@@ -466,7 +516,7 @@ func runRunnerConnect(cmd *cobra.Command, _ []string) error {
 		Location:       location,
 		Tags:           tags,
 		MaxConcurrency: maxConc,
-		Profile:        auth.RuntimeProfile(),
+		Profile:        owner.selector,
 		Options:        opts,
 	}
 
@@ -476,6 +526,7 @@ func runRunnerConnect(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	return writeDWSMachineEnvelope(cmd, map[string]any{
+		"organization":   owner.organization(),
 		"bindingId":      binding.BindingID,
 		"deviceId":       binding.DeviceID,
 		"name":           binding.Name,
@@ -489,7 +540,7 @@ func runRunnerConnect(cmd *cobra.Command, _ []string) error {
 	})
 }
 
-func runRunnerList(cmd *cobra.Command, _ []string) error {
+func runRunnerList(cmd *cobra.Command, owner *runnerIdentity) error {
 	includeOffline := commandBoolFlag(cmd, "include-offline")
 	remote, err := runnerNewBridgeClient().List(cmd.Context(), runnerListRequest{IncludeOffline: includeOffline})
 	if err != nil {
@@ -513,12 +564,13 @@ func runRunnerList(cmd *cobra.Command, _ []string) error {
 		})
 	}
 	return writeDWSMachineEnvelope(cmd, map[string]any{
+		"organization":   owner.organization(),
 		"includeOffline": includeOffline,
 		"items":          items,
 	})
 }
 
-func runRunnerUnbind(cmd *cobra.Command, _ []string) error {
+func runRunnerUnbind(cmd *cobra.Command, owner *runnerIdentity) error {
 	if err := rejectRunnerWriteMock(cmd); err != nil {
 		return err
 	}
@@ -540,12 +592,13 @@ func runRunnerUnbind(cmd *cobra.Command, _ []string) error {
 			steps = []string{"resolve_remote_binding_by_name", "unregister_remote_runner"}
 		}
 		return writeDWSMachinePlan(cmd, map[string]any{
-			"status":    "planned",
-			"action":    "unbind",
-			"bindingId": plannedID,
-			"name":      name,
-			"reason":    reason,
-			"steps":     steps,
+			"organization": owner.organization(),
+			"status":       "planned",
+			"action":       "unbind",
+			"bindingId":    plannedID,
+			"name":         name,
+			"reason":       reason,
+			"steps":        steps,
 		})
 	}
 
@@ -582,9 +635,10 @@ func runRunnerUnbind(cmd *cobra.Command, _ []string) error {
 		state = "unregistered"
 	}
 	return writeDWSMachineEnvelope(cmd, map[string]any{
-		"bindingId": bindingID,
-		"name":      name,
-		"state":     state,
-		"unbound":   true,
+		"organization": owner.organization(),
+		"bindingId":    bindingID,
+		"name":         name,
+		"state":        state,
+		"unbound":      true,
 	})
 }

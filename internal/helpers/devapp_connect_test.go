@@ -233,9 +233,9 @@ func TestForwarderForChannel(t *testing.T) {
 	t.Setenv("DWS_AGENT_CMD", "fake-cli --flag")
 	for ch := range agentSpecs {
 		fwd, err := forwarderForChannel(ch, "", connectAgentOptions{})
-		if ch == "opencode2" {
+		if ch == "opencode2" || ch == "orca" {
 			if err == nil || fwd != nil {
-				t.Fatal("opencode2 must reject the generic command override")
+				t.Fatalf("%s must reject the generic command override", ch)
 			}
 			continue
 		}
