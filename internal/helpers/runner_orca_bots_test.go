@@ -1624,8 +1624,15 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 		}
 		testseam.Swap(t, &orcaBotsReadDir, os.ReadDir)
 		botsPath := filepath.Join(tmpHome, ".orca", "bots")
-		if err := os.MkdirAll(filepath.Join(botsPath, "b1"), 0o755); err != nil {
+		botDir := filepath.Join(botsPath, "b1")
+		if err := os.MkdirAll(botDir, 0o755); err != nil {
 			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(botDir, "SOUL.md"), []byte("soul"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := orcaBotsDirFingerprint(); got == "" || got == "absent" {
+			t.Fatalf("populated bots dir fingerprint = %q", got)
 		}
 		testseam.Swap(t, &orcaBotsStat, func(string) (os.FileInfo, error) {
 			return nil, errors.New("stat failed")
@@ -2035,15 +2042,15 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 		ctxSel, cancelSel := context.WithCancel(context.Background())
 		testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, args ...string) *exec.Cmd {
 			if len(args) >= 2 && args[0] == "agent" {
-				go func() {
-					time.Sleep(15 * time.Millisecond)
-					cancelSel()
-				}()
 				return shResp(fSel, `{"ok":true,"result":{"state":"working","entries":[]}}`, "0")
 			}
-			return shResp(fSel, `{"ok":true,"result":{"messages":[]}}`, "0")
+			return shResp(fSel, ackMsg, "0")
 		})
-		if _, _, err := fSel.waitRunnerBot(ctxSel, "term_1", "b1", "r1", "c1", nil); err == nil {
+		if _, _, err := fSel.waitRunnerBot(ctxSel, "term_1", "b1", "r1", "c1", func(p agentProgress) {
+			if p.Status == "running" {
+				cancelSel()
+			}
+		}); err == nil {
 			t.Fatal("expected wait cancelled inside poll select")
 		}
 	})
