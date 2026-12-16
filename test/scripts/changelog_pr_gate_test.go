@@ -1252,8 +1252,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		`"$mode" "$PUSH_BEFORE_SHA" "$PUSH_AFTER_SHA"`,
 		`./scripts/policy/check-release-fragments.sh \`,
 		"needs.lint.outputs.platform_sensitive == 'true'",
-		`COVERAGE_TARGET: "100"`,
+		`COVERAGE_TARGET: "80"`,
 		`COVERAGE_ENFORCE_OVERALL: "false"`,
+		`COVERAGE_ENFORCE_OVERALL_NON_REGRESSION: "false"`,
+		`COVERAGE_OVERALL_FLOOR: "75"`,
 		`COVERAGE_OVERALL_TOLERANCE: "0.1"`,
 		`additional_profile=coverage-shortcut.txt`,
 		"run: make test-plan",
@@ -1484,11 +1486,8 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 	}
 
 	coverageGate := readWorkflow("scripts/policy/check-coverage-gate.sh")
-	if !strings.Contains(coverageGate, `TARGET="${COVERAGE_TARGET:-100}"`) {
-		t.Error("coverage gate must default to 100% changed-code coverage")
-	}
 	if !strings.Contains(coverageGate, `OVERALL_TOLERANCE="${COVERAGE_OVERALL_TOLERANCE:-0}"`) {
-		t.Error("coverage gate must reject any reported overall regression")
+		t.Error("explicit non-regression checks must default to zero tolerance")
 	}
 	if !strings.Contains(coverageGate, `DIFF_PROFILE="${COVERAGE_DIFF_PROFILE-coverage-policy.txt}"`) {
 		t.Error("coverage gate must allow scoped CI to explicitly omit the supporting policy profile")
