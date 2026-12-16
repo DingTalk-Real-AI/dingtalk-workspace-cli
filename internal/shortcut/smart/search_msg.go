@@ -446,7 +446,7 @@ var SearchMsg = shortcut.Shortcut{
 		if hasMore && nextCursor != "" && nextCursor != "<nil>" {
 			payload["nextCursor"] = nextCursor
 		}
-		attachChatMessageContinuation(payload, "chat +search-msg")
+		attachChatMessageContinuation(payload, "chat +search-msg", false)
 		attachSearchMsgEnrichmentRetries(payload, failures)
 		failureCountBeforeDownloads := len(failures)
 		if rt.Bool("download-resources") {

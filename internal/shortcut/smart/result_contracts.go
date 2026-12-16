@@ -112,7 +112,7 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 	}
 }
 
-func attachChatMessageContinuation(payload map[string]any, cliPath string) {
+func attachChatMessageContinuation(payload map[string]any, cliPath string, useHistoryToken bool) {
 	if payload == nil {
 		return
 	}
@@ -122,6 +122,13 @@ func attachChatMessageContinuation(payload map[string]any, cliPath string) {
 		patch := map[string]any{}
 		switch cliPath {
 		case "chat +chat-messages":
+			// A relative window must retain --days and its original absolute bounds.
+			if useHistoryToken {
+				if token, ok := payload["nextPageToken"].(string); ok && token != "" {
+					patch["page-token"] = token
+				}
+				break
+			}
 			if nextPage, ok := payload["nextPage"].(map[string]any); ok {
 				boundary, boundaryKnown := nextPage["time"]
 				queryRange, rangeMode := payload["queryRange"].(map[string]any)

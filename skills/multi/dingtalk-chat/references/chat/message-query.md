@@ -77,12 +77,15 @@ dws chat +recent-conversations --start "2026-09-07T00:00:00+08:00" --format json
 ## 指定会话读取
 
 群聊 `--group` 可传群名或 `openConversationId`；也可用 `--chat-query` 显式解析群名。
-单聊使用 `--user` 或 `--open-dingtalk-id`。
+单聊按姓名先搜索人员，唯一匹配后按返回的稳定 ID 读取历史。同名时先向用户消歧，零命中时核对姓名。已知稳定 ID 可用 `--user` 或 `--open-dingtalk-id`；在指定群里按发送者筛选用 `--group` 加 `--sender-query`。
 
 ```bash
 dws chat +chat-messages --group <群名或openConversationId> --format json
-dws chat +chat-messages --group <openConversationId> --page-all --page-limit 50 --format json
+dws chat +chat-messages --group <openConversationId> --page-all --page-limit 2 --format json
 ```
+
+“读最近 N 页”用 `--page-all --page-limit N`（1～500）；省略时默认单页，单传页限会报错。
+“读最近 N 天”用 `--days N`（1～3650）。续读时用 `--page-token <nextPageToken>` 并重复原目标、`--days`、排序及发送者条件。
 
 可附带非必填的 `--sender-query <姓名>`：未传时返回全部消息；唯一解析出
 userId/openDingTalkId 后，按消息 `senderId` 筛选同一次读取结果，覆盖最终

@@ -14,6 +14,7 @@
 package smart
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -68,7 +69,7 @@ var ChatMessages = shortcut.Shortcut{
 	Description:   "读取指定群聊或单聊的消息记录，支持有界全量分页与原子 JSON 导出" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 	Intent: "当你要读取或导出一个指定群聊或单聊的消息记录时使用；--sender 是可选的姓名、userId 或 openDingTalkId 混合入口：姓名优先唯一解析，稳定 ID 精确路由；通讯录无法分类时仍按原值 userId 筛选并保留 identity_unverified，可交付精确命中但不能把原值升级为已验证身份或作完整否定结论。--sender-query 只按姓名唯一解析，解析失败会抑制未过滤消息并返回错误。不传发送者条件时原样读取会话且不查询发送者身份。sender 展示名不参与身份比较；" +
 		"群聊的 --group 可传群名或 openConversationId，单聊可传 --user 或 --open-dingtalk-id，所有目标参数互斥且必须选一个。自然群名只在唯一解析后读取，多候选会返回结构化 candidates。" +
-		"省略时间参数时默认从当前时间向前读取最近消息；兼容模式可用 --time/--direction，范围模式可用公开可选的 --start/--end/--order（兼容 --start-time/--end-time/--sort），范围语义为 [start,end)。" +
+		"省略时间参数时默认从当前时间向前读取最近消息；兼容模式可用 --time/--direction，范围模式可用公开可选的 --start/--end/--order（兼容 --start-time/--end-time/--sort），范围语义为 [start,end)；也可用 --days N 查询最近 N 个日历日。" +
 		"全量读取用 --page-all，并由 --page-limit/--max-items 保持有界；结果公开 complete、hasMore、nextPage、stopReason、截断和逐页失败，不能把部分结果称为完整。--output 把同一 ledger 原子写为工作目录内 JSON。" +
 		"默认只读；--download-resources 使用工作目录内安全路径、默认不覆盖和原子落盘。",
 	Risk: shortcut.RiskRead,
@@ -95,7 +96,7 @@ var ChatMessages = shortcut.Shortcut{
 			AgentSummary: "读取指定群聊或单聊的消息记录，支持有界全量分页与原子 JSON 导出" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 			UseWhen: []string{"当你要读取或导出一个指定群聊或单聊的消息记录时使用；--sender 是可选的姓名、userId 或 openDingTalkId 混合入口：姓名优先唯一解析，稳定 ID 精确路由；通讯录无法分类时仍按原值 userId 筛选并保留 identity_unverified，可交付精确命中但不能把原值升级为已验证身份或作完整否定结论。--sender-query 只按姓名唯一解析，解析失败会抑制未过滤消息并返回错误。不传发送者条件时原样读取会话且不查询发送者身份。sender 展示名不参与身份比较；" +
 				"群聊的 --group 可传群名或 openConversationId，单聊可传 --user 或 --open-dingtalk-id，所有目标参数互斥且必须选一个。自然群名只在唯一解析后读取，多候选会返回结构化 candidates。" +
-				"省略时间参数时默认从当前时间向前读取最近消息；兼容模式可用 --time/--direction，范围模式可用公开可选的 --start/--end/--order（兼容 --start-time/--end-time/--sort），范围语义为 [start,end)。" +
+				"省略时间参数时默认从当前时间向前读取最近消息；兼容模式可用 --time/--direction，范围模式可用公开可选的 --start/--end/--order（兼容 --start-time/--end-time/--sort），范围语义为 [start,end)；也可用 --days N 查询最近 N 个日历日。" +
 				"全量读取用 --page-all，并由 --page-limit/--max-items 保持有界；结果公开 complete、hasMore、nextPage、stopReason、截断和逐页失败，不能把部分结果称为完整。--output 把同一 ledger 原子写为工作目录内 JSON。" +
 				"默认只读；--download-resources 使用工作目录内安全路径、默认不覆盖和原子落盘。"},
 			AvoidWhen: []string{"以发送者、关键词、@对象或消息类型为主的直接条件检索优先使用 +search-msg；已有一批精确消息 ID 时使用 +messages-mget。已选择会话读取时可在同一次调用附带发送者姓名，不需要再搜索消息"},
@@ -117,9 +118,10 @@ var ChatMessages = shortcut.Shortcut{
 		{Name: "open-dingtalk-id", Type: shortcut.FlagString, Desc: "单聊对方的 openDingTalkId，与 --group/--user 互斥"},
 		{Name: "sender", Type: shortcut.FlagStringSlice, Desc: "单个或多个发送者姓名、userId 或 openDingTalkId；姓名唯一解析，稳定 ID 精确路由，通讯录无法分类时按原值 userId 筛选并保留身份未验证状态"},
 		{Name: "sender-query", Type: shortcut.FlagStringSlice, Desc: "显式按姓名唯一解析发送者的兼容入口；解析失败时抑制未过滤消息并返回错误（可选，可重复或逗号分隔）"},
-		{Name: "page-token", Type: shortcut.FlagString, Desc: "恢复nextPageToken；绑定会话、方向、时间范围与发送者，需重复原筛选；不接受Lark token"},
+		{Name: "page-token", Type: shortcut.FlagString, Desc: "恢复nextPageToken；绑定会话、方向、时间范围与发送者，需重复原筛选；重复 --days 时沿用首次查询的绝对窗口；不接受Lark token"},
 		{Name: "with-threads", Type: shortcut.FlagBool, Desc: "有界补查Thread回复，每Thread10条/总计500条，独立披露enrichment完整性"},
 		{Name: "time", Type: shortcut.FlagString, Desc: "时间边界，如 \"2025-03-01 00:00:00\"；--time 必须是 RFC3339、YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD；省略时从当前时间向前读取最近消息"},
+		{Name: "days", Type: shortcut.FlagInt, Desc: "查询最近 N 个日历日；" + chatMessagesDaysConstraint + "；与 --start/--end 及其别名、--time/--direction 互斥"},
 		{Name: "start", Type: shortcut.FlagString, Desc: "范围开始时间（可选、包含），支持 RFC3339、YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD"},
 		{Name: "start-time", Type: shortcut.FlagString, Desc: "--start 的 lark-cli 对齐别名（可选、包含）"},
 		{Name: "end", Type: shortcut.FlagString, Desc: "范围结束时间（可选、不包含）；仅传开始时间时默认为当前时间"},
@@ -141,6 +143,13 @@ var ChatMessages = shortcut.Shortcut{
 	Constraints: append([]shortcut.Constraint{
 		{Kind: shortcut.ConstraintExactlyOne, Flags: []string{"group", "conversation-id", "id", "open-conversation-id", "chat-query", "user", "user-query", "open-dingtalk-id"}},
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"limit", "size", "page-size"}},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "start"}},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "start-time"}},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "end"}},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "end-time"}},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "time"}},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "direction"}},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"days"}, Description: chatMessagesDaysConstraint},
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"start", "start-time"}},
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"end", "end-time"}},
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"order", "sort"}},
@@ -167,6 +176,7 @@ var ChatMessages = shortcut.Shortcut{
 	}, chatshortcut.MessageResourceDownloadConstraints()...),
 	Tips: []string{
 		`dws chat +chat-messages --group <openconversation_id> --time "2025-03-01 00:00:00"`,
+		`dws chat +chat-messages --group <openconversation_id> --days 3 --page-all --page-limit 2`,
 		`dws chat +chat-messages --group <openconversation_id> --start "2025-03-01T00:00:00+08:00" --end "2025-03-02T00:00:00+08:00" --order asc --page-all`,
 		`dws chat +chat-messages --user <userId> --time "2025-03-01 00:00:00" --page-all --page-limit 50`,
 		`dws chat +chat-messages --group <openconversation_id> --direction older --page-all --output ./exports/messages.json`,
@@ -603,6 +613,20 @@ func resolveChatMessagesRequest(rt *shortcut.RuntimeContext) (chatMessagesReques
 }
 
 func executeChatMessages(rt *shortcut.RuntimeContext) error {
+	ctx := rt.Command().Context()
+	if rt.Bool("page-all") && ctx != nil {
+		if deadline, ok := ctx.Deadline(); ok {
+			// Keep a portion of the caller's budget for projecting and writing
+			// the accumulated result after network work stops.
+			reserve := min(time.Second, time.Until(deadline)/10)
+			if reserve > 0 {
+				readCtx, cancel := context.WithDeadline(ctx, deadline.Add(-reserve))
+				rt.Command().SetContext(readCtx)
+				defer cancel()
+				defer rt.Command().SetContext(ctx)
+			}
+		}
+	}
 	request, err := resolveChatMessagesRequest(rt)
 	if err != nil {
 		return err
@@ -617,7 +641,8 @@ func executeChatMessages(rt *shortcut.RuntimeContext) error {
 	} else {
 		payload, rawItems, err = collectOneChatMessagesPage(rt, request)
 	}
-	attachChatMessageContinuation(payload, "chat +chat-messages")
+	attachHistoryCursor(rt, request, payload)
+	attachChatMessageContinuation(payload, "chat +chat-messages", rt.Changed("days"))
 	if err != nil && (payload == nil || payload["pagesFetched"] == 0) {
 		// A sender name is only an optional post-read filter. If the primary
 		// message read never produced a page, do not make a misleading and
@@ -632,7 +657,6 @@ func executeChatMessages(rt *shortcut.RuntimeContext) error {
 			err = apperrors.NewAPI("消息查询未完整完成，请检查failures", apperrors.WithReason("incomplete_result"))
 		}
 	}
-	attachHistoryCursor(rt, request, payload)
 	senderFilter := resolveOptionalChatMessagesSenderFilter(rt)
 	rawItems = applyOptionalChatMessagesSenderFilter(rt, payload, rawItems, &senderFilter)
 	attachUnfilteredSenderIdentitySemantics(payload, senderFilter)
@@ -826,6 +850,7 @@ func collectAllChatMessages(rt *shortcut.RuntimeContext, request chatMessagesReq
 	var nextPage map[string]any
 	var terminalCause error
 
+	ctx := rt.Command().Context()
 	for pagesFetched < pageLimit {
 		if pagesFetched > 0 {
 			if delayErr := shortcut.WaitAutoPageDelay(rt); delayErr != nil {
@@ -844,7 +869,17 @@ func collectAllChatMessages(rt *shortcut.RuntimeContext, request chatMessagesReq
 				request.params["limit"] = remaining
 			}
 		}
-		data, err := rt.CallMCPData("chat", request.tool, request.params)
+		var data map[string]any
+		var err error
+		if ctx != nil {
+			err = ctx.Err()
+		}
+		if err != nil && pagesFetched == 0 {
+			return nil, nil, helpers.WrapErrorWithOperation(err, "chat/"+request.tool)
+		}
+		if err == nil {
+			data, err = rt.CallMCPData("chat", request.tool, request.params)
+		}
 		if err != nil {
 			if pagesFetched == 0 {
 				return nil, nil, err
@@ -985,6 +1020,10 @@ func collectAllChatMessages(rt *shortcut.RuntimeContext, request chatMessagesReq
 		}
 		request.params["time"] = boundary
 	}
+	if ctx != nil && ctx.Err() == context.DeadlineExceeded &&
+		(stopReason == "delay_interrupted" || stopReason == "read_failure") {
+		stopReason = "deadline"
+	}
 	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit {
 		truncatedByPageLimit = true
 		stopReason = "page_limit"
@@ -1017,15 +1056,15 @@ func collectAllChatMessages(rt *shortcut.RuntimeContext, request chatMessagesReq
 	chatmsg.MergeDecryptLedger(payload, decryptLedger)
 	if len(failures) > 0 {
 		failureStage := "pagination"
-		if stopReason == "read_failure" {
-			failureStage = "read"
+		if stopReason == "read_failure" || stopReason == "deadline" {
+			failureStage, _ = failures[len(failures)-1]["stage"].(string)
 		} else if stopReason == "time_filter_error" {
 			failureStage = "time_filter"
 		}
 		return payload, allItems, helpers.NewIncompleteResultError(
 			fmt.Sprintf("全量消息读取未完成：%d 页成功，%d 个页面失败", pagesFetched, len(failures)),
 			terminalCause,
-			stopReason == "read_failure",
+			stopReason == "read_failure" || stopReason == "deadline",
 			apperrors.WithOperation("chat/"+request.tool),
 			apperrors.WithReason("chat_messages_incomplete"),
 			apperrors.WithOrigin("mcp_gateway"),

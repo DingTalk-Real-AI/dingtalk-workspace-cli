@@ -18,11 +18,13 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"math"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -106,9 +108,11 @@ func TestCrossPlatformCoverageProjectChatMessageExpandsForwarded(t *testing.T) {
 }
 
 type chatMessagesPagingCaller struct {
-	responses []string
-	args      []map[string]any
-	failAt    int
+	responses       []string
+	args            []map[string]any
+	failAt          int
+	waitAt          int
+	cancelAfterPage context.CancelFunc
 }
 
 type chatMessagesFailWriter struct{}
@@ -118,7 +122,7 @@ func (chatMessagesFailWriter) Write([]byte) (int, error) {
 }
 
 func (c *chatMessagesPagingCaller) CallTool(
-	_ context.Context,
+	ctx context.Context,
 	_, _ string,
 	args map[string]any,
 ) (*edition.ToolResult, error) {
@@ -127,12 +131,19 @@ func (c *chatMessagesPagingCaller) CallTool(
 		copied[key] = value
 	}
 	c.args = append(c.args, copied)
+	if len(c.args) == c.waitAt {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	index := len(c.args) - 1
 	if c.failAt > 0 && len(c.args) == c.failAt {
 		return nil, stderrors.New("fixture read failure")
 	}
 	if index >= len(c.responses) {
 		index = len(c.responses) - 1
+	}
+	if c.cancelAfterPage != nil {
+		defer c.cancelAfterPage()
 	}
 	return &edition.ToolResult{Content: []edition.ContentBlock{{
 		Type: "text",
@@ -322,6 +333,11 @@ func TestCrossPlatformCoverageChatMessagesRangeValidationStopsBeforeRead(t *test
 		{"--time", "2026-01-02", "--start", "2026-01-01"},
 		{"--direction", "newer", "--start", "2026-01-01"},
 		{"--start", "2026-01-01", "--start-time", "2026-01-01"},
+		{"--days", "0"},
+		{"--days", "3651"},
+		{"--days", "3", "--end-time", "2026-01-02"},
+		{"--days", "3", "--direction", "older"},
+		{"--page-limit", "2"},
 	} {
 		caller := &chatMessagesPagingCaller{responses: []string{`{"result":{"hasMore":false,"messages":[]}}`}}
 		helpers.InitDeps(caller)
@@ -333,6 +349,181 @@ func TestCrossPlatformCoverageChatMessagesRangeValidationStopsBeforeRead(t *test
 		if len(caller.args) != 0 {
 			t.Errorf("invalid range reached message read: %v calls=%#v", args, caller.args)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageChatMessagesDaysRejectsExplicitTimeInResolver(t *testing.T) {
+	// Cobra rejects this pair before calling the resolver on the CLI path.
+	rt := chatMessagesRuntimeForTest(t, map[string]string{"days": "3", "end-time": "2026-08-07"})
+	_, err := resolveChatMessageTimeRange(rt, time.Date(2026, 8, 7, 4, 0, 0, 0, time.UTC))
+	if apperrors.ExitCode(err) != apperrors.ExitCodeValidation || !strings.Contains(err.Error(), "--days 不能与") {
+		t.Fatalf("conflicting range error = %v, want days validation", err)
+	}
+}
+
+func TestCrossPlatformCoverageChatMessagesResumeRejectsChangedStartBeforeRead(t *testing.T) {
+	rt := chatMessagesRuntimeForTest(t, map[string]string{"conversation-id": "cid", "start": "2026-08-01", "end": "2026-08-07"})
+	request, err := resolveChatMessagesRequest(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{"nextPage": map[string]any{"time": "2026-08-05T00:00:00Z"}}
+	attachHistoryCursor(rt, request, payload)
+	token, ok := payload["nextPageToken"].(string)
+	if !ok || token == "" {
+		t.Fatalf("missing continuation: %#v", payload)
+	}
+
+	caller := &chatMessagesPagingCaller{}
+	helpers.InitDeps(caller)
+	root := newPlatformCoverageRoot()
+	root.SetArgs([]string{"chat", "+chat-messages", "--no-reactions", "--conversation-id", "cid",
+		"--start", "2026-08-02", "--end", "2026-08-07", "--page-token", token})
+	err = corecmd.ExecuteForTest(root)
+	if apperrors.ExitCode(err) != apperrors.ExitCodeValidation || !strings.Contains(err.Error(), "起点") {
+		t.Fatalf("resume error = %v, want cursor binding validation", err)
+	}
+	if len(caller.args) != 0 {
+		t.Fatalf("changed cursor start reached history read: %#v", caller.args)
+	}
+}
+
+func TestCrossPlatformCoverageChatMessagesDaysReplaysPublishedAction(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		pageLimit string
+		failAt    int
+	}{
+		{"page limit", "1", 0},
+		{"partial read", "2", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				boundary := time.Now().Add(-time.Hour).UTC()
+				page := fmt.Sprintf(`{"result":{"hasMore":true,"nextCursor":%d,"messages":[{"openMessageId":"m1","createTime":%q}]}}`, boundary.UnixMilli(), boundary.Format(time.RFC3339))
+				original := []string{"chat", "+chat-messages", "--no-reactions", "--conversation-id", "cid", "--days", "3", "--page-all", "--page-limit", tc.pageLimit}
+				first, _, err := runPaginationKnownCase(t, &chatMessagesPagingCaller{responses: []string{page}, failAt: tc.failAt}, original...)
+				if (err != nil) != (tc.failAt != 0) {
+					t.Fatalf("first read: %v", err)
+				}
+				actions, _ := first["nextActions"].([]any)
+				if len(actions) != 1 {
+					t.Fatalf("continuation actions = %#v", actions)
+				}
+				action := actions[0].(map[string]any)
+				token, _ := first["nextPageToken"].(string)
+				patch := action["arguments"].(map[string]any)
+				if token == "" || action["reuseArguments"] != true || !reflect.DeepEqual(patch, map[string]any{"page-token": token}) {
+					t.Fatalf("unusable continuation: %#v", action)
+				}
+				argv := append([]string{}, original...)
+				for key, value := range patch {
+					argv = append(argv, "--"+key, value.(string))
+				}
+				time.Sleep(48 * time.Hour) // Advance the test clock beyond the next calendar day.
+				resume := &chatMessagesPagingCaller{responses: []string{`{"result":{"hasMore":false,"messages":[]}}`}}
+				second, calls, err := runPaginationKnownCase(t, resume, argv...)
+				if err != nil || calls != 1 || resume.args[0]["time"] != boundary.Format(time.RFC3339Nano) ||
+					second["complete"] != true || first["queryRange"] == nil || !reflect.DeepEqual(second["queryRange"], first["queryRange"]) {
+					t.Fatalf("replayed action: range=%v -> %v calls=%#v error=%v", first["queryRange"], second["queryRange"], resume.args, err)
+				}
+			})
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChatMessagesDaysResumeKeepsAbsoluteWindow(t *testing.T) {
+	now := time.Date(2026, 8, 7, 4, 0, 0, 0, time.UTC)
+	rt := chatMessagesRuntimeForTest(t, map[string]string{"days": "3"})
+	first, err := resolveChatMessageTimeRange(rt, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"startTime": "2026-08-04T12:00:00+08:00",
+		"endTime":   "2026-08-07T12:00:00+08:00",
+		"order":     "desc",
+		"semantics": "[start,end)",
+	}
+	if !reflect.DeepEqual(first.metadata(), want) {
+		t.Fatalf("days range = %#v, want %#v", first.metadata(), want)
+	}
+	request := chatMessagesRequest{
+		tool:      "list_conversation_message_v2",
+		params:    map[string]any{"openconversation_id": "cid"},
+		direction: "older", timeRange: first,
+	}
+	boundary := "2026-08-06T00:00:00Z"
+	payload := map[string]any{"nextPage": map[string]any{"time": boundary}}
+	attachHistoryCursor(rt, request, payload)
+	token, ok := payload["nextPageToken"].(string)
+	if !ok {
+		t.Fatalf("missing nextPageToken: %#v", payload)
+	}
+	resume := chatMessagesRuntimeForTest(t, map[string]string{"days": "3", "page-token": token})
+	request.timeRange, err = resolveChatMessageTimeRange(resume, now.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreHistoryCursor(resume, &request); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(request.timeRange.metadata(), want) || request.params["time"] != boundary {
+		t.Fatalf("resumed range = %#v, boundary = %v", request.timeRange.metadata(), request.params["time"])
+	}
+	mismatch := chatMessagesRuntimeForTest(t, map[string]string{"days": "4", "page-token": token})
+	if err := restoreHistoryCursor(mismatch, &request); err == nil {
+		t.Fatal("page token accepted a different --days value")
+	}
+}
+
+func TestCrossPlatformCoverageChatMessagesDeadlineRetainsFirstPage(t *testing.T) {
+	for _, scenario := range []struct {
+		stage     string
+		args      []string
+		wantCalls int
+	}{
+		{stage: "delay", args: []string{"--page-delay", "5000"}, wantCalls: 1},
+		{stage: "read", wantCalls: 2},
+	} {
+		t.Run(scenario.stage, func(t *testing.T) {
+			caller := &chatMessagesPagingCaller{
+				responses: []string{
+					`{"result":{"hasMore":true,"nextCursor":1767225600123,"messages":[{"openMessageId":"m1","createTime":"2026-01-01 00:00:00"}]}}`,
+				},
+				waitAt: 2,
+			}
+			helpers.InitDeps(caller)
+			root := newPlatformCoverageRoot()
+			var stdout bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetArgs(append([]string{
+				"chat", "+chat-messages", "--no-reactions", "--conversation-id", "cid", "--page-all",
+			}, scenario.args...))
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			err := corecmd.ExecuteContextForTest(root, ctx)
+			var typed *apperrors.Error
+			if !stderrors.As(err, &typed) || typed.Reason != "chat_messages_incomplete" ||
+				typed.FailureStage != scenario.stage || apperrors.ExitCode(err) != 1 {
+				t.Fatalf("deadline error = %#v", err)
+			}
+			var output struct {
+				PagesFetched  int
+				Complete      bool
+				StopReason    string
+				NextPageToken string
+				Messages      []struct{ MessageID string }
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
+				t.Fatalf("decode partial result: %v, stdout = %s", err, &stdout)
+			}
+			if len(caller.args) != scenario.wantCalls || output.PagesFetched != 1 || output.Complete ||
+				output.StopReason != "deadline" || output.NextPageToken == "" ||
+				len(output.Messages) != 1 || output.Messages[0].MessageID != "m1" {
+				t.Fatalf("history calls = %d, partial result = %#v", len(caller.args), output)
+			}
+		})
 	}
 }
 
@@ -958,19 +1149,31 @@ func TestCrossPlatformCoverageChatMessagesAdditionalCollectionEdges(t *testing.T
 		}
 	})
 
+	t.Run("canceled before first page", func(t *testing.T) {
+		caller := &chatMessagesPagingCaller{}
+		rt := runtimeWith(t, caller, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		rt.Command().SetContext(ctx)
+		payload, _, err := collectAllChatMessages(rt, chatMessagesRequest{tool: "list_conversation_message_v2", params: map[string]any{}, direction: "older"})
+		if !stderrors.Is(err, context.Canceled) || payload != nil || len(caller.args) != 0 {
+			t.Fatalf("payload=%#v calls=%d err=%v", payload, len(caller.args), err)
+		}
+	})
+
 	t.Run("canceled delay", func(t *testing.T) {
-		caller := &chatMessagesPagingCaller{responses: []string{
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		caller := &chatMessagesPagingCaller{cancelAfterPage: cancel, responses: []string{
 			`{"result":{"hasMore":true,"nextCursor":1234,"messages":[{"openMessageId":"m1"}]}}`,
 		}}
 		rt := runtimeWith(t, caller, map[string]string{"page-delay": "1"})
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
 		rt.Command().SetContext(ctx)
 		payload, _, err := collectAllChatMessages(
 			rt,
 			chatMessagesRequest{tool: "list_conversation_message_v2", params: map[string]any{}, direction: "older"},
 		)
-		if err == nil || payload["stopReason"] != "delay_interrupted" || payload["failedCount"] != 1 {
+		if len(caller.args) != 1 || payload["pagesFetched"] != 1 || err == nil || payload["stopReason"] != "delay_interrupted" || payload["failedCount"] != 1 {
 			t.Fatalf("payload=%#v err=%v", payload, err)
 		}
 	})
