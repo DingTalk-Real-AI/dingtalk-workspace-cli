@@ -376,7 +376,7 @@ func projectChatThreadsPayload(items []map[string]any, conversationID string) ma
 	topics := make([]map[string]any, 0)
 	for _, item := range items {
 		threadID := strings.TrimSpace(fmt.Sprint(chatmsg.ThreadID(item)))
-		if threadID == "" || threadID == "<nil>" {
+		if threadID == "" || threadID == "<nil>" || item["threadRootMessage"] == false {
 			continue
 		}
 		row := chatmsg.ProjectMessageV1(item, true)

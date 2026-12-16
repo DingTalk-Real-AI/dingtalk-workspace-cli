@@ -328,6 +328,23 @@ func ThreadID(m map[string]any) any {
 	)
 }
 
+// BindThreadReply fills missing membership from a successful reply query.
+func BindThreadReply(message map[string]any, conversationID, threadID string) bool {
+	if cid := ConversationID(message); cid != nil && strings.TrimSpace(fmt.Sprint(cid)) != conversationID {
+		return false
+	}
+	if thread := ThreadID(message); thread != nil && strings.TrimSpace(fmt.Sprint(thread)) != threadID {
+		return false
+	}
+	if message["threadRootMessage"] == true {
+		return false
+	}
+	message["openConversationId"] = conversationID
+	message["openConvThreadId"] = threadID
+	message["threadRootMessage"] = false
+	return true
+}
+
 // MessageType preserves the lower message type when present.
 func MessageType(m map[string]any) any {
 	return firstMessageValue(m, "msgType", "messageType", "message_type", "type")
@@ -431,6 +448,9 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 	}
 	if value := ThreadID(m); value != nil {
 		row["threadId"] = value
+	}
+	if value, ok := m["threadRootMessage"].(bool); ok {
+		row["threadRootMessage"] = value
 	}
 	if value := MessageType(m); value != nil {
 		row["messageType"] = value
