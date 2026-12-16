@@ -1625,14 +1625,15 @@ func chatMessageListFavoritesArgs(cmd *cobra.Command) (map[string]any, error) {
 
 func pagedChatMessagesConfig(toolName string, build func(*cobra.Command) (map[string]any, error)) PagedMCPCommandConfig {
 	return PagedMCPCommandConfig{
-		ServerID:    "chat",
-		ToolName:    toolName,
-		ItemPath:    "result.messages",
-		CursorPath:  "result.nextCursor",
-		HasMorePath: "result.hasMore",
-		CursorArg:   "cursor",
-		CursorKind:  PagedCursorString,
-		BuildArgs:   build,
+		ServerID:          "chat",
+		ToolName:          toolName,
+		ItemPath:          "result.messages",
+		ChatMessageOutput: true,
+		CursorPath:        "result.nextCursor",
+		HasMorePath:       "result.hasMore",
+		CursorArg:         "cursor",
+		CursorKind:        PagedCursorString,
+		BuildArgs:         build,
 		Fallback: func(args map[string]any) error {
 			return callMCPTool(toolName, args)
 		},
@@ -1737,7 +1738,7 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 				output.Success(projected),
 				typedErr,
 				nil,
-				func() error { return writeCommandPayload(cmd, legacyProjected) },
+				func() error { return writeChatRangePayload(cmd, legacyProjected, projected) },
 			)
 		}
 		result := output.Success(projected, output.WithMeta(meta))
@@ -1749,7 +1750,7 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 				return err
 			}
 		}
-		return writeCommandPayload(cmd, legacyProjected)
+		return writeChatRangePayload(cmd, legacyProjected, projected)
 	}
 	legacyProject := cfg.ProjectResult
 	cfg.ProjectResult = func(payload map[string]any) map[string]any {
@@ -1763,6 +1764,15 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 		return projectChatMessageRangeAllPayload(payload, requestArgs, omitReactions)
 	}
 	return cfg
+}
+
+func writeChatRangePayload(cmd *cobra.Command, legacy, projected map[string]any) error {
+	switch resolveCommandFormat(cmd) {
+	case output.FormatMarkdown, output.FormatNDJSONPage:
+		return writeCommandPayload(cmd, projected)
+	default:
+		return writeCommandPayload(cmd, legacy)
+	}
 }
 
 func projectChatMessageRangeAllPayload(payload, requestArgs map[string]any, omitReactions bool) map[string]any {

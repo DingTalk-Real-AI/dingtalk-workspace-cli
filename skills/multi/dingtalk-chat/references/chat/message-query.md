@@ -6,6 +6,14 @@
 Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcut 未发布所需底层字段、
 原始响应或手工 continuation 时才读取精确原子 leaf Schema。
 
+## 聊天记录输出格式
+
+- `--format markdown` 保留多行正文，并将已返回的引用、合并转发和话题回复缩进显示。文末附分页状态。
+- `--format ndjson-page` 在 stdout 逐行输出 JSON。每条消息是 `{"type":"message","message":{...}}`，最后一行是 `{"type":"page",...}`。空结果也有分页行。流式格式复用本次查询结果和原有翻页参数。
+- 分页行包含 `complete`、`hasMore` 和 `failures`。 `hasMore: null` 表示服务端分页状态未知。部分成功时保留已取得的消息，并在分页行报告失败。消费脚本同时检查退出码和分页行，缺少分页行时按流中断处理。
+- 续读复用原查询参数。优先按结果提供的 `nextPageToken`、`nextPage` 或 `nextActions` 续读；例如会话消息沿用 `nextPage.time`，时间范围消息使用 `nextCursor` 传给 `--cursor`。分页状态无法确认时，只使用结果明确发布的续页位置。
+- `--format ndjson` 继续输出原有裸消息行。使用 `--jq` 时仍由表达式决定输出，`--fields` 在新格式中筛选消息字段，分页行仍保留。
+
 ## 入口选择
 
 | 用户终点 | 唯一推荐入口 |

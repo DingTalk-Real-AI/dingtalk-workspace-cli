@@ -1023,3 +1023,22 @@ func TestCrossPlatformCoverageChatMessagesTerminalIncompleteResultKinds(t *testi
 		}
 	})
 }
+
+func TestCrossPlatformCoverageChatMessagesStreamPublishesResumeToken(t *testing.T) {
+	caller := &chatMessagesPagingCaller{responses: []string{
+		`{"result":{"hasMore":true,"nextCursor":1767225600123,"messages":[{"openMessageId":"m1","content":"line one\nline two"}]}}`,
+	}}
+	helpers.InitDeps(caller)
+	root := newPlatformCoverageRoot()
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetArgs([]string{"chat", "+chat-messages", "--no-reactions", "--conversation-id", "cid", "--format", "ndjson-page"})
+	if err := corecmd.ExecuteContextForTest(root, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"messageId":"m1"`) ||
+		!strings.Contains(lines[0], `line one\nline two`) || !strings.Contains(lines[1], `"nextPageToken":"dws-chat-v1.`) {
+		t.Fatalf("unexpected chat stream: %s", stdout.String())
+	}
+}
