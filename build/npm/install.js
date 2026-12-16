@@ -759,7 +759,25 @@ function defaultClaimFns(renameFn) {
   };
 }
 
+// Node has no portable atomic no-replace directory rename. Detect a
+// foreign read-only subtree before touching any sibling, without following
+// links. All per-entry identity and exclusive-create checks still apply.
+function checkSkillDirMoveAccessSync(dir, uid) {
+  const stat = fs.lstatSync(dir, { bigint: true });
+  if (!stat.isDirectory()) return;
+  if (stat.uid !== uid && !(stat.mode & 0o222n)) {
+    throw Object.assign(new Error(
+      `Read-only directory ${dir} belongs to another user. The original Skill is intact. Ask the owner to move it.`
+    ), { code: "EACCES" });
+  }
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) checkSkillDirMoveAccessSync(path.join(dir, entry.name), uid);
+  }
+}
+
 function renamePathNoReplaceSync(source, destination, renameFn, expected) {
+  const uid = process.geteuid?.();
+  if (uid) checkSkillDirMoveAccessSync(source, BigInt(uid));
   return moveChildIntoClaimNoClobberSync(source, destination, defaultClaimFns(renameFn), expected).identity;
 }
 

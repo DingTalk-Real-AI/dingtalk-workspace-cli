@@ -712,6 +712,37 @@ for (const fault of ["final stat", "input close", "final read", "final write"]) 
   });
 }
 
+scenario("foreign read-only directory keeps earlier siblings untouched before a backup", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-owner-"));
+  const src = path.join(tmp, "src");
+  const dest = path.join(tmp, "dest");
+  const sub = path.join(src, "z-readonly");
+  const { geteuid } = process;
+  const { mkdirSync } = fs;
+  try {
+    writeFile(path.join(src, "SKILL.md"), "first");
+    writeFile(path.join(sub, "child"), "last");
+    fs.chmodSync(sub, 0o555);
+    // Simulate another account without chown or a privileged test runner.
+    process.geteuid = () => geteuid() + 1;
+    fs.mkdirSync = (dir, ...args) => {
+      assert.notEqual(dir, dest, "claimed destination before checking the whole source");
+      return mkdirSync(dir, ...args);
+    };
+    assert.throws(() => movePathRecoverablySync(src, dest), err =>
+      err.code === "EACCES" && err.message.includes(sub));
+    assert.equal(fs.readFileSync(path.join(src, "SKILL.md"), "utf8"), "first");
+    assert.equal(fs.readFileSync(path.join(sub, "child"), "utf8"), "last");
+    assert.equal(fs.statSync(sub).mode & 0o777, 0o555);
+    assert.ok(!fs.existsSync(dest));
+  } finally {
+    fs.mkdirSync = mkdirSync;
+    process.geteuid = geteuid;
+    if (fs.existsSync(sub)) fs.chmodSync(sub, 0o755);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 scenario("restore a read-only source by handle even after its path was replaced", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-mode-"));
   const src = path.join(tmp, "src");

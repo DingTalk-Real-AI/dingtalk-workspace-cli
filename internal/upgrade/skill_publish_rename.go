@@ -57,6 +57,9 @@ func renameSkillPathNoReplaceFallback(source, destination string) (string, error
 	}
 	switch {
 	case info.IsDir():
+		if err := checkSkillDirMoveAccess(source, skillPathEffectiveUID()); err != nil {
+			return "", err
+		}
 		dir, err := renameSkillDirNoReplaceFallback(source, destination)
 		return dir.id, err
 	case info.Mode().IsRegular():

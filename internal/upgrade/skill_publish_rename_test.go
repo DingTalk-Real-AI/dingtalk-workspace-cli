@@ -83,6 +83,62 @@ func TestCrossPlatformCoverageChildMoveReadOnlyDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX directory permissions")
 	}
+	t.Run("foreign owner", func(t *testing.T) {
+		root := t.TempDir()
+		src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+		sub := filepath.Join(src, "z-readonly")
+		seedUpgradeSkill(t, src, "first", false)
+		seedUpgradeSkill(t, sub, "last", false)
+		if err := os.Chmod(sub, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = os.Chmod(sub, 0o755)
+			_ = os.Chmod(filepath.Join(dst, "z-readonly"), 0o755)
+		})
+		// Model an ordinary account distinct from the directory owner
+		// without requiring chown or elevated privileges on CI.
+		testseam.Swap(t, &skillPathEffectiveUID, func() int { return os.Geteuid() + 1 })
+		t.Run("unsupported atomic move leaves all originals untouched", func(t *testing.T) {
+			forceChildMove(t)
+			testseam.Swap(t, &skillPathMkdir, func(string, os.FileMode) error {
+				t.Fatal("claimed destination before checking the whole source")
+				return nil
+			})
+			err := moveSkillPathRecoverably(src, dst)
+			if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), sub) {
+				t.Fatalf("foreign owner not reported: %v", err)
+			}
+			assertUpgradeSkillContent(t, src, "first")
+			assertUpgradeSkillContent(t, sub, "last")
+			if info, err := os.Stat(sub); err != nil || info.Mode().Perm() != 0o555 {
+				t.Fatalf("changed foreign mode: %v %v", info, err)
+			}
+			if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+				t.Fatalf("unexpected backup: %v", err)
+			}
+		})
+		t.Run("native exclusive move preserves directory", func(t *testing.T) {
+			testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(from, to string) error {
+				err := renameSkillPathNoReplaceAtomic(from, to)
+				if errors.Is(err, errNoReplaceRenameUnsupported) || isNoReplaceRenameUnsupported(err) {
+					t.Skip("temporary filesystem has no native no-replace rename")
+				}
+				return err
+			})
+			before, err := os.Lstat(sub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := moveSkillPathRecoverably(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.Lstat(filepath.Join(dst, "z-readonly"))
+			if err != nil || !os.SameFile(before, after) || after.Mode().Perm() != 0o555 {
+				t.Fatalf("native move changed read-only directory: %v %v", after, err)
+			}
+		})
+	})
 	t.Run("restore held directory after path replacement", func(t *testing.T) {
 		root := t.TempDir()
 		src, saved := filepath.Join(root, "src"), filepath.Join(root, "saved")

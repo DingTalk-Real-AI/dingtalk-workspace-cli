@@ -40,6 +40,12 @@ Skill copies in `~/.agents/skills` and detected Agent roots that need their own
 copies. Reinstall, `dws skill setup` and upgrade also work without filesystem
 links. npm manages its own global command launcher.
 
+If a Skill contains a read-only directory owned by another account, the
+installer cannot safely move its files one by one. When an atomic
+no-replace move is unavailable, it stops before moving any siblings and
+reports the directory. Ask the owner to move that Skill to a backup
+location before retrying.
+
 ## Build
 
 Set `OHOS_GO` to an executable Go toolchain that reports `openharmony/arm64` from

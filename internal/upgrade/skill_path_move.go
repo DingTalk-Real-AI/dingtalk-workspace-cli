@@ -36,6 +36,7 @@ var (
 	skillPathCopyBytes        = io.Copy
 	skillPathSync             = func(file *os.File) error { return file.Sync() }
 	skillPathWalkDir          = filepath.WalkDir
+	skillPathEffectiveUID     = os.Geteuid
 )
 
 // moveSkillPathRecoverably moves one managed Skill path without weakening the
