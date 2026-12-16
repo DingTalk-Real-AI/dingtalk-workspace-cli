@@ -120,7 +120,7 @@ func moveSkillPathWithFallback(src, dst string, move func(string, string) (strin
 	}
 	stageCleaned = true
 	if err := skillPathVerify(src, dst); err != nil {
-		return fmt.Errorf("校验已发布 Skill 备份失败 %s: %w", dst, err)
+		return fmt.Errorf("%w：校验已发布 Skill 备份失败，保留 %s: %w", ErrSkillPathPublicationUncertain, dst, err)
 	}
 	if current, err := skillPathLstat(src); err != nil || !os.SameFile(original, current) {
 		return errors.Join(fmt.Errorf("%w：跨设备迁移源路径已变化，保留 %s", ErrSkillPathPublicationUncertain, src), err)
@@ -313,22 +313,29 @@ func (s skillFileSource) open(path string) (*os.File, error) {
 	return in, nil
 }
 
-// Reopen after the writer has closed. Matching size and timestamps do not
-// prove that an already copied region was not edited in place.
-func (s skillFileSource) verifyContent(path string, copiedSHA256 []byte) (err error) {
+func (s skillFileSource) digest(path string) (sum []byte, err error) {
 	in, err := s.open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { err = errors.Join(err, in.Close()) }()
 	hash := sha256.New()
 	if _, err := io.Copy(hash, in); err != nil {
+		return nil, err
+	}
+	return hash.Sum(nil), s.verifyPath(path)
+}
+
+// Matching size and timestamps do not prove the bytes are unchanged.
+func (s skillFileSource) verifyContent(path string, expected []byte) error {
+	sum, err := s.digest(path)
+	if err != nil {
 		return err
 	}
-	if !bytes.Equal(copiedSHA256, hash.Sum(nil)) {
+	if !bytes.Equal(expected, sum) {
 		return fmt.Errorf("源文件内容已变化，保留 %s", path)
 	}
-	return s.verifyPath(path)
+	return nil
 }
 
 // For a move, hand the exclusive open's identity to the transaction before
@@ -348,6 +355,12 @@ func copySkillFileExclusive(src, dst string, expected skillFileSource, publicati
 	defer func() {
 		err = errors.Join(err, out.Close(), in.Close())
 		if err != nil && created != nil {
+			if publication != nil && publication.digest != nil {
+				if checkErr := expected.verifyContent(src, publication.digest); checkErr != nil {
+					err = errors.Join(err, fmt.Errorf("%w：无法确认源文件，保留 %s: %w", ErrSkillPathPublicationUncertain, dst, checkErr))
+					return
+				}
+			}
 			if live, e := skillPathLstat(dst); e == nil && os.SameFile(created, live) {
 				err = errors.Join(err, skillPathRemove(dst))
 			}
@@ -368,7 +381,7 @@ func copySkillFileExclusive(src, dst string, expected skillFileSource, publicati
 		return err
 	}
 	if publication != nil {
-		publication.copiedSHA256 = hash.Sum(nil)
+		publication.digest = hash.Sum(nil)
 	}
 	if err := out.Chmod(expected.info.Mode().Perm()); err != nil {
 		return err

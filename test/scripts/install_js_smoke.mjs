@@ -307,6 +307,25 @@ function runCrossDeviceMoveContract() {
       assert.equal(fs.existsSync(dest), false, "post-occupy verify failure retracts dest");
     }
 
+    for (const change of ["missing", "edited", "replaced"]) {
+      const { src, dest } = fixture("dest-verify-" + change);
+      assert.throws(() => movePathRecoverablySync(src, dest, {
+        renameFn: injectedRename,
+        verifyFn(left, right) {
+          if (right !== dest) return;
+          if (change === "missing") fs.unlinkSync(path.join(src, "SKILL.md"));
+          if (change === "edited") fs.writeFileSync(path.join(src, "SKILL.md"), "new skill\n");
+          if (change === "replaced") {
+            fs.renameSync(src, src + ".saved");
+            writeFile(path.join(src, "SKILL.md"), "old skill\n", 0o640);
+          }
+          throw new Error("verification failed");
+        },
+      }), /Skill move state uncertain/);
+      assert.equal(fs.readFileSync(path.join(dest, "SKILL.md"), "utf8"), "old skill\n");
+      assert.ok(fs.existsSync(src));
+    }
+
     {
       const { src, dest } = fixture("dest-chmod");
       assert.throws(
@@ -698,6 +717,8 @@ for (const fault of ["close", "sync", "in-place edit", "destination edit"]) {
       assert.equal(fs.readFileSync(path.join(src, "a"), "utf8"), "first");
       if (fault === "destination edit") {
         assert.equal(fs.readFileSync(path.join(dest, "b"), "utf8"), "edited");
+      } else if (fault === "in-place edit") {
+        assert.equal(fs.readFileSync(path.join(dest, "b"), "utf8"), "before");
       } else {
         assert.ok(!fs.existsSync(dest));
       }
@@ -781,7 +802,8 @@ for (const when of ["before open", "before unlink"]) {
         assert.equal(fs.readFileSync(aside, "utf8"), "original");
         if (type === "symlink") assert.equal(fs.readlinkSync(src), aside);
         else assert.equal(fs.readFileSync(src, "utf8"), "foreign");
-        assert.ok(!fs.existsSync(dest));
+        if (when === "before open") assert.ok(!fs.existsSync(dest));
+        else assert.equal(fs.readFileSync(dest, "utf8"), "original");
       } finally {
         Object.assign(fs, { linkSync, fchmodSync });
         fs.rmSync(tmp, { recursive: true, force: true });
@@ -791,6 +813,71 @@ for (const when of ["before open", "before unlink"]) {
 }
 
 for (const method of ["copy", "hard link"]) {
+  for (const fault of ["before-missing", "before-replaced", "before-edited", "missing", "replaced", "edited", "unreadable", "unchanged"]) {
+    scenario(`${method} protects the last copy at unlink (${fault})`, () => {
+      const before = fault.startsWith("before-");
+      const change = fault.replace(/^before-/, "");
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-retain-"));
+      const src = path.join(tmp, "src");
+      const dest = path.join(tmp, "dest");
+      const source = path.join(src, "b");
+      const published = path.join(dest, "b");
+      const { linkSync, unlinkSync, lstatSync, openSync } = fs;
+      try {
+        writeFile(path.join(src, "a"), "first");
+        writeFile(source, "before");
+        const stamp = new Date(1700000000000);
+        fs.utimesSync(source, stamp, stamp);
+        if (method === "copy") fs.linkSync = () => { throw Object.assign(new Error("no links"), { code: "EPERM" }); };
+        let injected = false;
+        const inject = file => {
+          injected = true;
+          assert.equal(fs.readFileSync(published, "utf8"), "before");
+          if (change === "missing") unlinkSync(file);
+          if (change === "replaced") {
+            fs.renameSync(file, file + ".saved");
+            writeFile(file, "before");
+          }
+          if (change === "edited") fs.writeFileSync(file, "edited");
+          if (change === "edited" || change === "replaced") fs.utimesSync(file, stamp, stamp);
+          if (change === "unreadable") {
+            fs.lstatSync = (p, ...args) => {
+              if (p === file) throw Object.assign(new Error("stat denied"), { code: "EACCES" });
+              return lstatSync(p, ...args);
+            };
+          }
+        };
+        let verifying = false;
+        fs.openSync = (file, flags, ...args) => {
+          if (file === published && typeof flags === "number") verifying = true;
+          if (file === source && before && verifying && !injected) inject(file);
+          return openSync(file, flags, ...args);
+        };
+        fs.unlinkSync = file => {
+          if (file !== source) return unlinkSync(file);
+          assert.ok(!before, "must not unlink a changed source");
+          inject(file);
+          throw new Error("source unlink failed");
+        };
+        assert.throws(() => movePathRecoverablySync(src, dest), before ? /Skill move state uncertain/ : change === "unchanged" ?
+          /^Error: source unlink failed$/ : /Skill move state uncertain.*source unlink failed/);
+        assert.ok(injected);
+        assert.equal(fs.readFileSync(path.join(src, "a"), "utf8"), "first");
+        if (change === "missing") assert.ok(!fs.existsSync(source));
+        else assert.equal(fs.readFileSync(source, "utf8"), change === "edited" ? "edited" : "before");
+        if (change === "unchanged") {
+          assert.ok(!fs.existsSync(dest));
+        } else {
+          const shared = change === "edited" && method === "hard link";
+          assert.equal(fs.readFileSync(published, "utf8"), shared ? "edited" : "before");
+        }
+      } finally {
+        Object.assign(fs, { linkSync, unlinkSync, lstatSync, openSync });
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+  }
+
   scenario(`${method} refuses replacement before the first destination identity check`, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-early-swap-"));
     const source = path.join(tmp, "source");

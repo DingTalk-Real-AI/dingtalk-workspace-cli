@@ -459,6 +459,42 @@ function streamSkillFileSync(source, original, output) {
   }
 }
 
+// A verified publication can be the only remaining copy. Only an actual
+// failed unlink, followed by fresh proof of both names, permits retraction.
+function unlinkMovedSourceSync(source, destination, published, confirm) {
+  try {
+    confirm();
+  } catch (err) {
+    throw new Error(`Skill move state uncertain: retained ${destination}: ${err.message}`);
+  }
+  try {
+    fs.unlinkSync(source);
+  } catch (err) {
+    try {
+      confirm();
+    } catch (changed) {
+      throw new AggregateError([err, changed],
+        `Skill move state uncertain: ${err.message}; retained ${destination}: ${changed.message}`);
+    }
+    retractChildSync(destination, published, err);
+    throw err;
+  }
+}
+
+function finishFileMoveSync(source, destination, original, published, digest) {
+  unlinkMovedSourceSync(source, destination, published, () => {
+    assertMoveSourceSync(destination, published);
+    if (published.size !== original.size || streamSkillFileSync(destination, published) !== digest) {
+      throw new Error(`Skill move destination content changed: ${destination}`);
+    }
+    if (streamSkillFileSync(source, original) !== digest) {
+      throw new Error(`Skill move source content changed: ${source}`);
+    }
+    assertMoveSourceSync(destination, published);
+    assertMoveSourceSync(source, original);
+  });
+}
+
 // The exclusive create is the ownership witness. Flush and close inside the
 // rollback boundary: a delayed write error must never consume the source.
 function copyExclusiveSkillFileSync(source, destination, original, move) {
@@ -486,33 +522,21 @@ function copyExclusiveSkillFileSync(source, destination, original, move) {
     live = fs.lstatSync(destination, { bigint: true });
     if (!sameEntry(published, live)) throw new Error(`Skill move destination identity changed: ${destination}`);
   } catch (err) {
-    retractChildSync(destination, published, err);
-    throw err;
-  }
-  if (!move) return live; // The full staging tree is verified by the caller.
-
-  // Preserve both entries if a writer edited the destination in place.
-  if (live.size !== original.size || streamSkillFileSync(destination, live) !== copiedSHA256) {
-    throw new Error(`Skill move destination content changed: ${destination}`);
-  }
-  try {
-    if (streamSkillFileSync(source, original) !== copiedSHA256) {
-      throw new Error(`Skill move source content changed: ${source}`);
-    }
-    assertMoveSourceSync(destination, live);
-    assertMoveSourceSync(source, original);
-    fs.unlinkSync(source);
-    return live;
-  } catch (err) {
-    // Never retract a file modified while the source was being checked.
-    try {
-      assertMoveSourceSync(destination, live);
-    } catch (changed) {
-      throw new AggregateError([err, changed], `${err.message}; destination retained: ${changed.message}`);
+    // A late sync or close error can coincide with losing the source.
+    if (move && copiedSHA256) {
+      try {
+        if (streamSkillFileSync(source, original) !== copiedSHA256) throw new Error("source content changed");
+        assertMoveSourceSync(source, original);
+      } catch (changed) {
+        throw new AggregateError([err, changed],
+          `Skill move state uncertain: ${err.message}; retained ${destination}: ${changed.message}`);
+      }
     }
     retractChildSync(destination, published, err);
     throw err;
   }
+  if (move) finishFileMoveSync(source, destination, original, live, copiedSHA256);
+  return live; // The full staging tree is verified by the caller for a copy.
 }
 
 // moveChildIntoClaimNoClobberSync moves one staged child into the claimed
@@ -560,18 +584,20 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
     }
     const published = fs.lstatSync(destination, { bigint: true });
     if (!published.isSymbolicLink() || fs.readlinkSync(destination) !== target) throw destinationExistsError(destination);
-    try {
+    unlinkMovedSourceSync(source, destination, published, () => {
+      assertMoveSourceSync(destination, published);
       assertMoveSourceSync(source, sourceStat);
-      fs.unlinkSync(source);
-    } catch (err) {
-      retractChildSync(destination, published, err);
-      throw err;
-    }
+      if (fs.readlinkSync(source) !== target || fs.readlinkSync(destination) !== target) {
+        throw new Error("Skill move link target changed");
+      }
+    });
     return { identity: published, linkTarget: target };
   }
   if (sourceStat.isFile()) {
     const copy = () => ({ identity: copyExclusiveSkillFileSync(source, destination, sourceStat, true) });
     if (process.platform === "openharmony") return copy();
+    // Hard links share bytes, so compare against a digest from before linking.
+    const digest = streamSkillFileSync(source, sourceStat);
     try {
       fns.linkFn(source, destination);
     } catch (err) {
@@ -580,16 +606,7 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
       if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EROFS"].includes(err.code)) throw err;
       return copy();
     }
-    try {
-      if (!sameEntry(sourceStat, fs.lstatSync(destination, { bigint: true }))) {
-        throw new Error(`Skill move destination identity changed: ${destination}`);
-      }
-      assertMoveSourceSync(source, sourceStat);
-      fs.unlinkSync(source);
-    } catch (err) {
-      retractChildSync(destination, sourceStat, err);
-      throw err;
-    }
+    finishFileMoveSync(source, destination, sourceStat, sourceStat, digest);
     return { identity: sourceStat };
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
@@ -755,6 +772,7 @@ function movePathRecoverablySync(src, dest, options = {}) {
   try {
     copyFn(src, stage);
     verifyFn(src, stage);
+    const originalFingerprint = skillPathFingerprint(stage);
     const stageInfo = fs.lstatSync(stage);
     const stageMode = stageInfo.mode & 0o777;
     if (stageInfo.isDirectory()) chmodFn(stage, stageMode | 0o700);
@@ -781,6 +799,16 @@ function movePathRecoverablySync(src, dest, options = {}) {
       verifyFn(src, dest);
       assertMoveSourceSync(src, original);
     } catch (postErr) {
+      // A failed final comparison can mean that the source disappeared
+      // after staging. Do not retract the only verified tree in that case.
+      try {
+        assertMoveSourceSync(src, original);
+        if (skillPathFingerprint(src) !== originalFingerprint) throw new Error("source content changed");
+        assertMoveSourceSync(src, original);
+      } catch (changed) {
+        throw new AggregateError([postErr, changed],
+          `Skill move state uncertain: ${postErr.message}; retained ${dest}: ${changed.message}`);
+      }
       retractUnconfirmedSkillPublicationSync(src, dest, publication, postErr, {
         removeFn,
       });

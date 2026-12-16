@@ -321,11 +321,11 @@ func (dir *movedSkillChild) moveSkillDirChildrenIntoClaim(source, destination st
 // A path lookup after publication cannot establish ownership. Hard links
 // must match the original source, copies the file created with O_EXCL.
 type skillChildPublication struct {
-	source       skillFileSource
-	expected     os.FileInfo
-	copiedSHA256 []byte
-	pin          *os.File
-	linkTarget   string
+	source     skillFileSource
+	expected   os.FileInfo
+	digest     []byte
+	pin        *os.File
+	linkTarget string
 }
 
 func renameSkillFileNoReplaceFallback(source, destination string, info os.FileInfo) (movedSkillChild, error) {
@@ -340,6 +340,12 @@ func renameSkillFileNoReplaceFallback(source, destination string, info os.FileIn
 		if !skillPathPinnedIdentityMatches(pin, info) {
 			return movedSkillChild{}, fmt.Errorf("%w：源文件身份已变化，保留 %s", ErrSkillPathPublicationUncertain, source)
 		}
+	}
+	// A hard link shares the inode: comparing the two names after linking
+	// cannot detect an in-place edit. Capture the original bytes first.
+	originalDigest, err := publication.source.digest(source)
+	if err != nil {
+		return movedSkillChild{}, err
 	}
 	if err := skillPathLink(source, destination); err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -358,6 +364,8 @@ func renameSkillFileNoReplaceFallback(source, destination string, info os.FileIn
 			}
 			return movedSkillChild{}, fmt.Errorf("独占复制 Skill 文件失败 %s: %w", destination, err)
 		}
+	} else {
+		publication.digest = originalDigest
 	}
 	return publication.finish(source, destination)
 }
@@ -391,8 +399,34 @@ func (p skillChildPublication) verify(destination string, live os.FileInfo) erro
 	return nil
 }
 
-// The parent can only roll back children that returned success. If unlinking
-// the source fails, retract this child here, after proving it is still ours.
+// Verify both names before unlink and again if unlink reports failure.
+// Ownership of the destination alone cannot prove it is safe to retract:
+// it may be the last surviving copy.
+func (p skillChildPublication) confirm(source, destination string, output skillFileSource) error {
+	if p.linkTarget != "" {
+		if target, err := skillPathReadlink(source); err != nil || target != p.linkTarget {
+			return errors.Join(errors.New("源链接已变化"), err)
+		}
+		return nil
+	}
+	if err := output.verifyPath(destination); err != nil {
+		return err
+	}
+	if err := output.verifyContent(destination, p.digest); err != nil {
+		return fmt.Errorf("无法确认目标副本内容: %w", err)
+	}
+	if err := p.source.verifyPath(source); err != nil {
+		return err
+	}
+	if err := p.source.verifyContent(source, p.digest); err != nil {
+		return err
+	}
+	if err := output.verifyPath(destination); err != nil {
+		return err
+	}
+	return p.source.verifyPath(source)
+}
+
 func (p skillChildPublication) finish(source, destination string) (movedSkillChild, error) {
 	// Keep the inode alive across the unlink attempt on filesystems where a
 	// replacement could immediately reuse both its number and timestamps.
@@ -414,33 +448,17 @@ func (p skillChildPublication) finish(source, destination string) (movedSkillChi
 	if err := p.verify(destination, published); err != nil {
 		return movedSkillChild{}, err
 	}
-	var removeErr error
-	if p.copiedSHA256 != nil {
-		// The path may still be ours even though another writer has edited
-		// its bytes. Preserve both entries in that case.
-		output := newSkillFileSource(destination, published)
-		if err := output.verifyContent(destination, p.copiedSHA256); err != nil {
-			return movedSkillChild{}, fmt.Errorf("%w：无法确认目标副本内容，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+	output := skillFileSource{info: published, id: fileID}
+	if err := p.confirm(source, destination, output); err != nil {
+		return movedSkillChild{}, fmt.Errorf("%w：无法确认迁移内容，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+	}
+	if removeErr := skillPathRemove(source); removeErr != nil {
+		if err := p.confirm(source, destination, output); err != nil {
+			return movedSkillChild{}, errors.Join(removeErr, fmt.Errorf("%w：无法安全撤回，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err))
 		}
-		removeErr = p.source.verifyContent(source, p.copiedSHA256)
-		if err := output.verifyPath(destination); err != nil {
-			return movedSkillChild{}, errors.Join(removeErr, fmt.Errorf("%w：目标副本已变化，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err))
-		}
+		return movedSkillChild{}, errors.Join(removeErr, p.retract(destination, published, fileID))
 	}
-	if removeErr == nil {
-		if p.source.info != nil {
-			removeErr = p.source.verifyPath(source)
-		} else if target, err := skillPathReadlink(source); err != nil || target != p.linkTarget {
-			removeErr = errors.Join(fmt.Errorf("%w：源链接已变化，保留 %s", ErrSkillPathPublicationUncertain, source), err)
-		}
-	}
-	if removeErr == nil {
-		removeErr = skillPathRemove(source)
-	}
-	if removeErr == nil {
-		return movedSkillChild{id: fileID, info: published, linkTarget: p.linkTarget}, nil
-	}
-	return movedSkillChild{}, errors.Join(removeErr, p.retract(destination, published, fileID))
+	return movedSkillChild{id: fileID, info: published, linkTarget: p.linkTarget}, nil
 }
 
 func (p skillChildPublication) retract(destination string, published os.FileInfo, fileID string) error {

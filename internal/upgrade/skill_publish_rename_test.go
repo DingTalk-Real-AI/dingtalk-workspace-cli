@@ -88,7 +88,7 @@ func TestCrossPlatformCoverageExclusiveCopyInPlaceEdit(t *testing.T) {
 		}
 		return os.Chtimes(file, stamp, stamp)
 	})
-	if _, err := renameSkillDirNoReplaceFallback(src, dst); err == nil || !strings.Contains(err.Error(), "内容已变化") {
+	if _, err := renameSkillDirNoReplaceFallback(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) || !strings.Contains(err.Error(), "内容已变化") {
 		t.Fatalf("accepted in-place source edit: %v", err)
 	}
 	current, err := os.Lstat(file)
@@ -99,8 +99,8 @@ func TestCrossPlatformCoverageExclusiveCopyInPlaceEdit(t *testing.T) {
 		t.Fatalf("lost source edit: %q %v", data, err)
 	}
 	assertUpgradeSkillContent(t, src, "first")
-	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
-		t.Fatalf("failed copy not retracted: %v", err)
+	if data, err := os.ReadFile(filepath.Join(dst, "second")); err != nil || string(data) != "before" {
+		t.Fatalf("lost original copy: %q %v", data, err)
 	}
 }
 
@@ -357,11 +357,16 @@ func TestCrossPlatformCoverageExclusiveCopySourceReplacement(t *testing.T) {
 					swap()
 					return out.Sync()
 				})
-				if _, err := renameSkillPathNoReplaceFallback(src, dst); err == nil {
+				_, err := renameSkillPathNoReplaceFallback(src, dst)
+				if err == nil {
 					t.Fatal("accepted a replaced source")
 				}
-				if _, err := os.Lstat(dst); !os.IsNotExist(err) {
-					t.Fatalf("unconfirmed copy was not retracted: %v", err)
+				if when == "before open" {
+					if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+						t.Fatalf("empty copy was not retracted: %v", err)
+					}
+				} else if data, readErr := os.ReadFile(dst); !errors.Is(err, ErrSkillPathPublicationUncertain) || readErr != nil || string(data) != "original" {
+					t.Fatalf("lost completed copy: %q %v %v", data, readErr, err)
 				}
 				if kind == "symlink" {
 					if target, err := os.Readlink(src); err != nil || target != saved {
@@ -441,6 +446,120 @@ func TestCrossPlatformCoverageChildMoveEarlyReplacement(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageChildMoveRetainsLastCopy(t *testing.T) {
+	for _, kind := range []string{"copy", "hardlink"} {
+		for _, fault := range []string{"before-missing", "before-replaced", "before-edited", "missing", "replaced", "edited", "unreadable", "unchanged"} {
+			t.Run(kind+"/"+fault, func(t *testing.T) {
+				change, before := strings.CutPrefix(fault, "before-")
+				root := t.TempDir()
+				src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+				seedUpgradeSkill(t, src, "first", false)
+				file, published := filepath.Join(src, "second"), filepath.Join(dst, "second")
+				if err := os.WriteFile(file, []byte("before"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				stamp := time.Unix(1700000000, 0)
+				if err := os.Chtimes(file, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+				forceChildMove(t)
+				if kind == "copy" {
+					testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+				}
+				changed := false
+				inject := func() {
+					changed = true
+					if data, err := os.ReadFile(published); err != nil || string(data) != "before" {
+						t.Fatalf("missing publication: %q %v", data, err)
+					}
+					switch change {
+					case "missing":
+						if err := os.Remove(file); err != nil {
+							t.Fatal(err)
+						}
+					case "replaced":
+						if err := os.Rename(file, file+".saved"); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(file, []byte("before"), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					case "edited":
+						if err := os.WriteFile(file, []byte("edited"), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					case "unreadable":
+						testseam.Swap(t, &skillPathLstat, func(name string) (os.FileInfo, error) {
+							if name == file {
+								return nil, os.ErrPermission
+							}
+							return os.Lstat(name)
+						})
+					}
+					if change == "edited" || change == "replaced" {
+						if err := os.Chtimes(file, stamp, stamp); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if before {
+					// First source check after the destination digest has been verified.
+					testseam.Swap(t, &skillPathLstat, func(path string) (os.FileInfo, error) {
+						if path == file && !changed {
+							if _, err := os.Lstat(published); err == nil {
+								inject()
+							}
+						}
+						return os.Lstat(path)
+					})
+				}
+				removeErr := errors.New("source unlink failed")
+				testseam.Swap(t, &skillPathRemove, func(path string) error {
+					if path != file {
+						return os.Remove(path)
+					}
+					if before {
+						t.Fatal("unlink attempted after source changed")
+					}
+					inject()
+					return removeErr
+				})
+				err := moveSkillPathRecoverably(src, dst)
+				if !changed || (!before && !errors.Is(err, removeErr)) || errors.Is(err, ErrSkillPathPublicationUncertain) != (change != "unchanged") {
+					t.Fatalf("unexpected move outcome: %v", err)
+				}
+				assertUpgradeSkillContent(t, src, "first")
+				if change == "missing" {
+					if _, err := os.Lstat(file); !os.IsNotExist(err) {
+						t.Fatalf("unexpected source restoration: %v", err)
+					}
+				} else {
+					want := "before"
+					if change == "edited" {
+						want = "edited"
+					}
+					if data, err := os.ReadFile(file); err != nil || string(data) != want {
+						t.Fatalf("source changed: %q %v", data, err)
+					}
+				}
+				if change == "unchanged" {
+					if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+						t.Fatalf("unchanged source should permit retraction: %v", err)
+					}
+					return
+				}
+				want := "before"
+				if kind == "hardlink" && change == "edited" {
+					want = "edited" // Both names share the same inode.
+				}
+				if data, err := os.ReadFile(published); err != nil || string(data) != want {
+					t.Fatalf("retained destination: %q %v", data, err)
+				}
+			})
+		}
 	}
 }
 
