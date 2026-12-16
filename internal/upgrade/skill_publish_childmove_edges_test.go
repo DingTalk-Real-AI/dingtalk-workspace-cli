@@ -231,7 +231,7 @@ func TestCrossPlatformCoverageChildMoveEdges(t *testing.T) {
 		}
 	})
 
-	t.Run("source shell removal failure surfaces with the destination retained", func(t *testing.T) {
+	t.Run("permission failure removing source restores children", func(t *testing.T) {
 		dir := t.TempDir()
 		source := filepath.Join(dir, "source")
 		destination := filepath.Join(dir, "destination")
@@ -244,10 +244,13 @@ func TestCrossPlatformCoverageChildMoveEdges(t *testing.T) {
 			return os.Remove(path)
 		})
 		_, err := renameSkillPathNoReplace(source, destination)
-		if !strings.Contains(err.Error(), "清理已迁移 Skill 源目录") {
+		if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "清理已迁移 Skill 源目录") {
 			t.Fatalf("shell removal failure = %v", err)
 		}
-		assertUpgradeSkillContent(t, destination, "payload")
+		assertUpgradeSkillContent(t, source, "payload")
+		if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+			t.Fatalf("claim survived rollback: %v", err)
+		}
 	})
 
 	t.Run("nested directories and mixed children publish", func(t *testing.T) {

@@ -127,6 +127,60 @@ func TestCrossPlatformCoverageExclusiveCopyDestinationEdit(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageChildMoveSourceDirRemovalFailure(t *testing.T) {
+	for _, where := range []string{"root", "nested", "same name"} {
+		t.Run(where, func(t *testing.T) {
+			root := t.TempDir()
+			src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+			nested := filepath.Join(src, "nested")
+			seedUpgradeSkill(t, src, "first", false)
+			seedUpgradeSkill(t, nested, "second", false)
+			forceChildMove(t)
+			testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+			blocked := src
+			if where == "nested" {
+				blocked = nested
+			}
+			foreign := filepath.Join(blocked, "concurrent")
+			if where == "same name" {
+				foreign = filepath.Join(src, "SKILL.md")
+			}
+			var removeErr error
+			testseam.Swap(t, &skillPathRemove, func(path string) error {
+				if path == blocked {
+					assertUpgradeSkillContent(t, dst, "first")
+					assertUpgradeSkillContent(t, filepath.Join(dst, "nested"), "second")
+					if err := os.WriteFile(foreign, []byte("new"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					removeErr = os.Remove(path)
+					return removeErr
+				}
+				return os.Remove(path)
+			})
+			err := moveSkillPathRecoverably(src, dst)
+			if removeErr == nil || !errors.Is(err, removeErr) {
+				t.Fatalf("missing source directory removal error: %v", err)
+			}
+			if data, err := os.ReadFile(foreign); err != nil || string(data) != "new" {
+				t.Fatalf("lost concurrent entry: %q %v", data, err)
+			}
+			assertUpgradeSkillContent(t, nested, "second")
+			if where == "same name" {
+				if !errors.Is(err, os.ErrExist) {
+					t.Fatalf("missing restore conflict: %v", err)
+				}
+				assertUpgradeSkillContent(t, dst, "first")
+				return
+			}
+			assertUpgradeSkillContent(t, src, "first")
+			if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+				t.Fatalf("claim survived rollback: %v", err)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageChildMoveCrossDeviceRollback(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		name := "restore"

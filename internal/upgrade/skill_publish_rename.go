@@ -123,13 +123,6 @@ func renameSkillDirNoReplaceFallback(source, destination string) (string, error)
 	if err := moveSkillDirChildrenIntoClaim(source, destination, sourceInfo.Mode().Perm(), verifyClaim); err != nil {
 		return "", fmt.Errorf("降级发布 Skill 目录失败 %s: %w", destination, err)
 	}
-	// Child-move consumed every source entry, so the emptied source shell is
-	// ours by construction. os.Remove refuses a non-empty directory, so a
-	// concurrent writer inside the staging tree fails the publication loudly
-	// instead of being silently discarded with the shell.
-	if err := skillPathRemove(source); err != nil && !os.IsNotExist(err) {
-		return "", fmt.Errorf("清理已迁移 Skill 源目录失败 %s: %w", source, err)
-	}
 	// Child-move succeeded: dest is still the mkdir claim we created.
 	return claimID, nil
 }
@@ -200,7 +193,7 @@ func restoreSkillChildNoReplace(source, destination string) (string, error) {
 // failure moves the already relocated children back and removes the claim
 // only while it is empty, leaving the source intact and foreign entries in
 // place.
-func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.FileMode, verifyClaim func() error) error {
+func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.FileMode, verifyClaim func() error) (err error) {
 	entries, err := skillPathReadDir(source)
 	if err != nil {
 		return errors.Join(
@@ -226,9 +219,17 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 				rollbackErr = errors.Join(rollbackErr, err)
 			}
 		}
-		rollbackErr = errors.Join(rollbackErr, removeClaimIfEmpty(destination, verifyClaim))
-		return rollbackErr
+		return errors.Join(rollbackErr, removeClaimIfEmpty(destination, verifyClaim))
 	}
+	// The parent records this directory only on success. Keep our own list
+	// until the empty source is removed, including for nested directories.
+	defer func() {
+		if err != nil {
+			if restoreErr := rollback(); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("%w：回滚 Skill 目录失败 %s: %w", ErrSkillPathPublicationUncertain, source, restoreErr))
+			}
+		}
+	}()
 	for _, entry := range entries {
 		if err := verifyClaim(); err != nil {
 			return err
@@ -236,33 +237,32 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 		name := entry.Name()
 		id, err := moveSkillDirChildNoReplace(filepath.Join(source, name), filepath.Join(destination, name))
 		if err != nil {
-			return errors.Join(fmt.Errorf("迁移 Skill 目录项失败 %s: %w", name, err), rollback())
+			return fmt.Errorf("迁移 Skill 目录项失败 %s: %w", name, err)
 		}
 		moved = append(moved, movedChild{name, id})
 	}
 	live, liveErr := skillPathReadDir(destination)
 	if liveErr != nil {
-		return errors.Join(
-			fmt.Errorf("确认降级发布目标失败 %s: %w", destination, liveErr),
-			rollback(),
-		)
+		return fmt.Errorf("确认降级发布目标失败 %s: %w", destination, liveErr)
 	}
 	if len(live) > len(entries) {
-		return errors.Join(
-			fmt.Errorf("降级发布中止，目标出现并发目录项 %s: %w", destination, os.ErrExist),
-			rollback(),
-		)
+		return fmt.Errorf("降级发布中止，目标出现并发目录项 %s: %w", destination, os.ErrExist)
 	}
 	if err := verifyClaim(); err != nil {
 		return err
 	}
 	if err := skillPathChmod(destination, sourceMode); err != nil {
-		return errors.Join(
-			fmt.Errorf("恢复已发布 Skill 目录权限失败 %s: %w", destination, err),
-			rollback(),
-		)
+		return fmt.Errorf("恢复已发布 Skill 目录权限失败 %s: %w", destination, err)
 	}
-	return verifyClaim()
+	if err := verifyClaim(); err != nil {
+		return err
+	}
+	// Remove only an empty directory. If a writer added an entry, restore
+	// our own children alongside it without replacing anything it created.
+	if err := skillPathRemove(source); err != nil {
+		return fmt.Errorf("清理已迁移 Skill 源目录失败 %s: %w", source, err)
+	}
+	return nil
 }
 
 // A path lookup after publication cannot establish ownership. Hard links

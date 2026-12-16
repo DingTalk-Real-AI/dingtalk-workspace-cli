@@ -516,6 +516,36 @@ for (const operation of ["publish", "move"]) {
   }
 }
 
+for (const level of ["root", "nested"]) {
+  scenario(`a concurrent write blocking removal of the ${level} directory restores all children`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-rmdir-"));
+    const src = path.join(tmp, "src");
+    const dest = path.join(tmp, "dest");
+    const blocked = level === "root" ? src : path.join(src, "nested");
+    const { rmdirSync } = fs;
+    try {
+      writeFile(path.join(src, "a"), "first");
+      writeFile(path.join(src, "nested", "b"), "second");
+      fs.rmdirSync = (dir, ...args) => {
+        if (dir === blocked) {
+          assert.equal(fs.readFileSync(path.join(dest, "a"), "utf8"), "first");
+          assert.equal(fs.readFileSync(path.join(dest, "nested", "b"), "utf8"), "second");
+          fs.writeFileSync(path.join(dir, "concurrent"), "new", { flag: "wx" });
+        }
+        return rmdirSync(dir, ...args);
+      };
+      assert.throws(() => movePathRecoverablySync(src, dest), /source shell .* removal failed/);
+      assert.equal(fs.readFileSync(path.join(src, "a"), "utf8"), "first");
+      assert.equal(fs.readFileSync(path.join(src, "nested", "b"), "utf8"), "second");
+      assert.equal(fs.readFileSync(path.join(blocked, "concurrent"), "utf8"), "new");
+      assert.ok(!fs.existsSync(dest));
+    } finally {
+      fs.rmdirSync = rmdirSync;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
 scenario("cross-device publication rolls back children through the injected rename", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-rename-"));
   const src = path.join(tmp, "src");
