@@ -148,6 +148,23 @@ func employeeOrcaTurnFailure(e *orcaTurnError) *employeeTurnFailure {
 		Reply: "暂时无法连接 Orca，本轮消息未发送。请确认 Orca 桌面端正在运行、工作目录已在 Orca 中打开后重试。",
 	}
 	switch e.Code {
+	case orcaCodeBotsDisabled:
+		failure.Reply = "本机 Orca 尚未开启 Bots（Settings › Bots › Enable bots），本轮消息未发送。"
+	case orcaCodeBotNotFound:
+		failure.Reply = "本机 Orca 未找到目标 Bot，本轮消息未发送。请确认 Bot 存在且位于本机。"
+	case orcaCodeBotPaused:
+		failure.Reply = "目标 Orca Bot 当前已暂停，本轮消息未发送。请先在 Orca 中恢复该 Bot。"
+	case orcaCodeBotChatClosed:
+		failure.Reply = "原 Orca Bot 会话已关闭或不存在，本轮消息未发送。如需继续处理，请明确说“新开会话”。"
+	case orcaCodeBotTurnFailed:
+		failure.Reply = "Orca Bot 的本轮任务执行失败或已取消，请在 Orca 中查看该 Bot 的会话状态。"
+	case orcaCodeBotSessionMismatch:
+		failure.Reply = "请求的会话与目标 Orca Bot 不匹配，本轮消息未发送。"
+	case orcaCodeBotNotSupported:
+		failure.Reply = "当前节点不支持 Orca Bots 调度，本轮消息未发送。"
+	case orcaCodeWaitCancelled:
+		failure.Execution, failure.Title = "unknown", "已停止等待"
+		failure.Reply = "已停止等待，但本轮消息已提交给本机 Orca，可能仍在继续执行。请到 Orca 原会话确认或手动停止。"
 	case orcaCodeBotRefused:
 		failure.Reply = "Orca Bot 本轮消息未发送。请确认 Orca 桌面端和专用普通 shell 终端仍在运行，并检查 Bot 与终端配置。"
 	case orcaCodeChatUnavailable:
