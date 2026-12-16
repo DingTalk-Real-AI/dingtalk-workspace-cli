@@ -19,15 +19,15 @@ func TestInstallScriptMissingSkillsFailsWithoutSuccessBanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"mono", "multi"} {
+	for _, mode := range []string{"legacy-archive", "empty-archive"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			script := filepath.Join(root, "scripts", "install.sh")
 			mustWriteFile(t, script, data, 0o755)
 			release := filepath.Join(root, "release")
 			files := map[string]string{"README.md": "No usable skills\n"}
-			if mode == "mono" {
-				files["multi/dingtalk-chat/SKILL.md"] = "# Multi only\n"
+			if mode == "legacy-archive" {
+				files["SKILL.md"] = "# old dws Skill\n"
 			}
 			writeZip(t, filepath.Join(release, "dws-skills.zip"), files)
 			writeInstallerFixtureChecksums(t, release)
@@ -35,7 +35,7 @@ func TestInstallScriptMissingSkillsFailsWithoutSuccessBanner(t *testing.T) {
 			writeFakeCurl(t, filepath.Join(stubs, "curl"))
 			fixture := &installSourceFixture{root: root, stubRoot: stubs, fakeHome: filepath.Join(root, "home")}
 			cmd := exec.Command("sh", script)
-			cmd.Env = fixture.envWithSkillMode(mode,
+			cmd.Env = fixture.envWithSkillMode("",
 				"DWS_VERSION=v0.0.0-test", "DWS_SKILLS_ONLY=1", "DWS_NO_SKILLS=0",
 				"DWS_NO_FALLBACK=1", "DWS_GITEE_REPO=", "FAKE_ASSET_NAME=unused",
 				"FAKE_RELEASE_DIR="+release,
@@ -44,7 +44,7 @@ func TestInstallScriptMissingSkillsFailsWithoutSuccessBanner(t *testing.T) {
 			if runErr == nil {
 				t.Fatalf("unusable skills must fail:\n%s", output)
 			}
-			for _, want := range []string{"SHA256 checksum verified", "Skills were NOT installed."} {
+			for _, want := range []string{"SHA256 checksum verified", "No installable multi Skills"} {
 				if !strings.Contains(string(output), want) {
 					t.Fatalf("missing %q:\n%s", want, output)
 				}
@@ -86,7 +86,7 @@ function Invoke-WebRequest {
 }
 function Invoke-RestMethod { throw 'Network access is forbidden in this test' }
 `
-	for _, scenario := range []string{"mono", "multi", "local-missing"} {
+	for _, scenario := range []string{"retired-mode", "legacy-archive", "local-missing"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			home := filepath.Join(root, "home")
@@ -95,15 +95,19 @@ function Invoke-RestMethod { throw 'Network access is forbidden in this test' }
 			}
 			release := filepath.Join(root, "release")
 			files := map[string]string{"README.md": "No usable skills\n"}
-			if scenario == "mono" {
-				files["multi/dingtalk-chat/SKILL.md"] = "# Multi only\n"
+			if scenario == "legacy-archive" {
+				files["SKILL.md"] = "# old dws Skill\n"
 			}
 			writeZip(t, filepath.Join(release, "dws-skills.zip"), files)
 			writeInstallerFixtureChecksums(t, release)
-			mode := scenario
+			mode := ""
+			wantError := "No installable multi Skills"
+			if scenario == "retired-mode" {
+				mode = " MONO "
+				wantError = "mono mode has been retired"
+			}
 			override := ""
 			if scenario == "local-missing" {
-				mode = "mono"
 				override = "\nfunction Install-Skills { Install-SkillsLocal -Root $env:DWS_TEST_SOURCE }\n"
 			}
 			harness := filepath.Join(root, "harness.ps1")
@@ -119,10 +123,10 @@ function Invoke-RestMethod { throw 'Network access is forbidden in this test' }
 			cmd.Env = append(env, "DWS_VERSION=v0.0.0-test", "DWS_SKILLS_ONLY=1", "DWS_SKILL_MODE="+mode,
 				"DWS_TEST_HOME="+home, "DWS_TEST_RELEASE="+release, "DWS_TEST_SOURCE="+filepath.Join(root, "missing-source"))
 			output, runErr := cmd.CombinedOutput()
-			if runErr == nil || !strings.Contains(string(output), "Skills were NOT installed.") {
+			if runErr == nil || !strings.Contains(string(output), wantError) {
 				t.Fatalf("missing skills must fail explicitly: %v\n%s", runErr, output)
 			}
-			if scenario != "local-missing" && !strings.Contains(string(output), "SHA256 checksum verified") {
+			if scenario == "legacy-archive" && !strings.Contains(string(output), "SHA256 checksum verified") {
 				t.Fatalf("fixture did not reach the checked archive path:\n%s", output)
 			}
 			if strings.Contains(string(output), "Installation complete!") {
@@ -130,6 +134,24 @@ function Invoke-RestMethod { throw 'Network access is forbidden in this test' }
 			}
 			if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "dws")); !os.IsNotExist(err) {
 				t.Fatalf("failed installer created a Skill directory: %v", err)
+			}
+		})
+	}
+}
+
+func TestShellInstallersRejectRetiredSkillMode(t *testing.T) {
+	for _, script := range []string{"install.sh", "install-skills.sh"} {
+		t.Run(script, func(t *testing.T) {
+			fixture := newInstallSourceFixture(t)
+			path := filepath.Join("..", "..", "scripts", script)
+			cmd := exec.Command("sh", path)
+			cmd.Env = fixture.envWithSkillMode(" MONO ", "DWS_NO_FALLBACK=1", "DWS_SKILLS_ONLY=1")
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), "mono mode has been retired") {
+				t.Fatalf("retired mode result = %v\n%s", err, output)
+			}
+			if _, err := os.Lstat(fixture.fakeHome); !os.IsNotExist(err) {
+				t.Fatalf("retired mode touched installation home: %v", err)
 			}
 		})
 	}

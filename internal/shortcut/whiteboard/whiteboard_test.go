@@ -885,8 +885,8 @@ func TestCrossPlatformCoverageWhiteboardExecutorErrorsAndExactCallOrder(t *testi
 		{name: "read projection", responses: map[string][]string{
 			toolUpdateStandalone: {standaloneReceipt}, toolQueryStandalone: {`{"success":true}`},
 		}},
-		{name: "revision mismatch", responses: map[string][]string{
-			toolUpdateStandalone: {standaloneReceipt}, toolQueryStandalone: {validStandaloneWhiteboardQueryResponse("wb", "page", 14, `[{"id":"real-1","type":"text"}]`)},
+		{name: "latest behind committed revision", responses: map[string][]string{
+			toolUpdateStandalone: {standaloneReceipt}, toolQueryStandalone: {validStandaloneWhiteboardQueryResponse("wb", "page", 12, `[{"id":"real-1","type":"text"}]`)},
 		}},
 		{name: "content mismatch", responses: map[string][]string{
 			toolUpdateStandalone: {standaloneReceipt}, toolQueryStandalone: {validStandaloneWhiteboardQueryResponse("wb", "page", 13, `[{"id":"real-1","type":"shape"}]`)},

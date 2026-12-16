@@ -62,15 +62,30 @@ var legacyOfficialSkillNames = map[string]struct{}{
 }
 
 var (
-	skillStateReadFile = os.ReadFile
-	skillStateRemove   = os.Remove
+	skillStateReadFile      = os.ReadFile
+	skillStateRemove        = os.Remove
+	skillStateReadlink      = os.Readlink
+	multiTargetFoldPathCase = filepath.Separator == '\\'
 )
+
+const (
+	SkillCopy = "copy"
+	SkillLink = "link"
+)
+
+// MultiTarget records an actual successful multi-Skill installation.
+type MultiTarget struct {
+	Path      string `json:"path"`
+	Method    string `json:"method"`
+	Canonical string `json:"canonical,omitempty"`
+}
 
 type State struct {
 	Version        string                   `json:"version"`
 	OfficialSkills []string                 `json:"official_skills"`
 	UpdatedSkills  []string                 `json:"updated_skills"`
 	ManagedSkills  []skillprovenance.Record `json:"managed_skills"`
+	MultiTargets   []MultiTarget            `json:"multi_targets,omitempty"`
 	UpdatedAt      string                   `json:"updated_at"`
 }
 
@@ -112,6 +127,71 @@ func Write(home string, state State) error {
 		return fmt.Errorf("保存 skill 状态失败: %w", err)
 	}
 	return nil
+}
+
+// ObserveMultiTarget inspects a known successful installer destination to
+// distinguish real links from the installer's copy fallback.
+func ObserveMultiTarget(path, canonical, anchor string) (MultiTarget, bool) {
+	path, err := filepath.Abs(path)
+	if err != nil || anchor == "" {
+		return MultiTarget{}, false
+	}
+	root, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return MultiTarget{}, false
+	}
+	probe := filepath.Join(path, anchor)
+	info, err := os.Stat(filepath.Join(probe, "SKILL.md"))
+	if err != nil || !info.Mode().IsRegular() {
+		return MultiTarget{}, false
+	}
+	origin, err := filepath.EvalSymlinks(canonical)
+	if err != nil {
+		return MultiTarget{}, false
+	}
+	link, err := skillStateReadlink(probe)
+	if err != nil {
+		return MultiTarget{Path: root, Method: SkillCopy, Canonical: origin}, true
+	}
+	if !filepath.IsAbs(link) {
+		link = filepath.Join(root, link)
+	}
+	link = filepath.Clean(link)
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(link)); err == nil {
+		link = filepath.Join(resolved, filepath.Base(link))
+	}
+	if !SameMultiTargetPath(link, filepath.Join(origin, anchor)) {
+		return MultiTarget{}, false
+	}
+	return MultiTarget{Path: root, Method: SkillLink, Canonical: origin}, true
+}
+
+func SameMultiTargetPath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if multiTargetFoldPathCase {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// MergeMultiTargets keeps destinations from earlier targeted installations
+// unless the current installation reports a new result for the same root.
+func MergeMultiTargets(previous, current []MultiTarget) []MultiTarget {
+	results := append([]MultiTarget(nil), previous...)
+	for _, target := range current {
+		replaced := false
+		for i, old := range results {
+			if SameMultiTargetPath(old.Path, target.Path) {
+				results[i] = target
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			results = append(results, target)
+		}
+	}
+	return results
 }
 
 func ManagedSkillNames(state *State) map[string]bool {

@@ -139,7 +139,7 @@ func aicardBoundaryAuth(t *testing.T) {
 func TestCrossPlatformCoverageAicardTemplateRootDiscoveryTimeout(t *testing.T) {
 	for _, shortParent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "configured", true: "shorter-parent"}[shortParent], func(t *testing.T) {
-			t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+			// Use TestMain's isolated config, whose lifetime covers background writes.
 			t.Cleanup(CloseFileLogger)
 			t.Setenv("DINGTALK_MCP_META_MCP_URL", "https://example.test/meta")
 			aicardBoundaryAuth(t)

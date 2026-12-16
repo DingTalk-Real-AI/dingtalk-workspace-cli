@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"math/big"
 	"net/url"
@@ -390,15 +391,23 @@ var Update = shortcut.Shortcut{
 			return err
 		}
 		readArgs := map[string]any{"nodeId": target["nodeId"], "view": "page", "pageId": receipt.PageID}
-		readback, err := rt.CallMCPData(serverWhiteboard, toolQueryStandalone, readArgs)
+		projected, err := readStandaloneWhiteboardPage(rt, readArgs, !parsed.Overwrite)
 		if err != nil {
 			return standaloneWhiteboardCommittedVerificationError(err, call.Args, receipt)
 		}
-		projected, err := projectStandaloneWhiteboardQuery(readback, readArgs)
-		if err != nil {
-			return standaloneWhiteboardCommittedVerificationError(err, call.Args, receipt)
+		revision, ok := nonNegativeInt(projected["revision"])
+		// Historical queries accept a 32-bit revision. Older servers can
+		// ignore the field, so the returned revision still has to match.
+		if ok && !parsed.Overwrite && revision > receipt.CommittedRevision && receipt.CommittedRevision <= math.MaxInt32 {
+			exactReadArgs := maps.Clone(readArgs)
+			exactReadArgs["revision"] = receipt.CommittedRevision
+			projected, err = readStandaloneWhiteboardPage(rt, exactReadArgs, true)
+			if err != nil {
+				return standaloneWhiteboardCommittedVerificationError(err, call.Args, receipt)
+			}
+			revision, ok = nonNegativeInt(projected["revision"])
 		}
-		if revision, ok := nonNegativeInt(projected["revision"]); !ok || revision != receipt.CommittedRevision {
+		if !ok || revision != receipt.CommittedRevision {
 			return standaloneWhiteboardCommittedVerificationError(
 				responsecheck.Error(serverWhiteboard+"/"+toolQueryStandalone, "readback_revision_mismatch", "读回 revision 与 committedRevision 不一致"),
 				call.Args, receipt)
@@ -408,6 +417,14 @@ var Update = shortcut.Shortcut{
 		}
 		return rt.Output(projectStandaloneWhiteboardUpdateSuccess(call.Args, parsed, projected, receipt))
 	},
+}
+
+func readStandaloneWhiteboardPage(rt *shortcut.RuntimeContext, args map[string]any, appendReadback bool) (map[string]any, error) {
+	readback, err := rt.CallMCPData(serverWhiteboard, toolQueryStandalone, args)
+	if err != nil {
+		return nil, err
+	}
+	return projectStandaloneWhiteboardQueryResult(readback, args, appendReadback)
 }
 
 func whiteboardQueryCall(rt *shortcut.RuntimeContext) (whiteboardcore.Call, error) {
@@ -753,6 +770,10 @@ func projectWhiteboardQuery(data map[string]any, nodeID, partID string) (map[str
 }
 
 func projectStandaloneWhiteboardQuery(data, request map[string]any) (map[string]any, error) {
+	return projectStandaloneWhiteboardQueryResult(data, request, false)
+}
+
+func projectStandaloneWhiteboardQueryResult(data, request map[string]any, appendReadback bool) (map[string]any, error) {
 	envelope, err := requireWhiteboardSuccess(data, toolQueryStandalone)
 	if err != nil {
 		return nil, err
@@ -806,7 +827,12 @@ func projectStandaloneWhiteboardQuery(data, request map[string]any) (map[string]
 		if validateErr != nil {
 			return nil, validateErr
 		}
-		if validateErr := validateSummary(summary, len(nodes), len(pages)); validateErr != nil {
+		if appendReadback && view == "page" {
+			validateErr = validateStandaloneAppendPageSummary(summary, len(nodes))
+		} else {
+			validateErr = validateSummary(summary, len(nodes), len(pages))
+		}
+		if validateErr != nil {
 			return nil, validateErr
 		}
 		if view == "page" {
@@ -1333,19 +1359,38 @@ func validateSummary(summary map[string]any, nodeCount, pageCount int) error {
 			return responsecheck.Error(serverWhiteboard+"/"+toolQuery, "summary_count_mismatch", fmt.Sprintf("resultSummary.%s 必须等于显式数组长度 %d", key, expected))
 		}
 	}
+	return validateSummaryMetadata(summary, nodeCount, serverWhiteboard+"/"+toolQuery)
+}
+
+func validateStandaloneAppendPageSummary(summary map[string]any, pageNodeCount int) error {
+	const operation = serverWhiteboard + "/" + toolQueryStandalone
+	// Solution projects resultJson to the target page and keeps the board summary.
+	// The counts are directly comparable when the board has only one page.
+	pageCount, ok := nonNegativeInt(summary["pageCount"])
+	if !ok || pageCount < 1 {
+		return responsecheck.Error(operation, "summary_count_mismatch", "resultSummary.pageCount 必须是正整数")
+	}
+	nodeCount, ok := nonNegativeInt(summary["nodeCount"])
+	if !ok || nodeCount < pageNodeCount || (pageCount == 1 && nodeCount != pageNodeCount) {
+		return responsecheck.Error(operation, "summary_count_mismatch", "resultSummary.nodeCount 必须覆盖目标页节点数，单页白板必须相等")
+	}
+	return validateSummaryMetadata(summary, nodeCount, operation)
+}
+
+func validateSummaryMetadata(summary map[string]any, nodeCount int, operation string) error {
 	readOnly, ok := nonNegativeInt(summary["readOnlyNodeCount"])
 	if !ok || readOnly > nodeCount {
-		return responsecheck.Error(serverWhiteboard+"/"+toolQuery, "malformed_read_only_count", "resultSummary.readOnlyNodeCount 必须是不超过 nodeCount 的非负整数")
+		return responsecheck.Error(operation, "malformed_read_only_count", "resultSummary.readOnlyNodeCount 必须是不超过 nodeCount 的非负整数")
 	}
 	unknown, ok := nonNegativeInt(summary["unknownNodeCount"])
 	if !ok || unknown > nodeCount {
-		return responsecheck.Error(serverWhiteboard+"/"+toolQuery, "malformed_unknown_count", "resultSummary.unknownNodeCount 必须是不超过 nodeCount 的非负整数")
+		return responsecheck.Error(operation, "malformed_unknown_count", "resultSummary.unknownNodeCount 必须是不超过 nodeCount 的非负整数")
 	}
 	if _, ok := nonNegativeInt(summary["resultBytes"]); !ok {
-		return responsecheck.Error(serverWhiteboard+"/"+toolQuery, "malformed_result_bytes", "resultSummary.resultBytes 必须是非负整数")
+		return responsecheck.Error(operation, "malformed_result_bytes", "resultSummary.resultBytes 必须是非负整数")
 	}
 	if _, ok := nonEmptyString(summary["resultSha256"]); !ok {
-		return responsecheck.Error(serverWhiteboard+"/"+toolQuery, "missing_result_digest", "resultSummary.resultSha256 必须是非空字符串")
+		return responsecheck.Error(operation, "missing_result_digest", "resultSummary.resultSha256 必须是非空字符串")
 	}
 	return nil
 }

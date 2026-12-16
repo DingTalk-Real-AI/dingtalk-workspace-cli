@@ -935,20 +935,24 @@ func TestCrossPlatformCoverageChatAuditPropagatesServerErrors(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageChatSendResolvesUserBeforeDispatch(t *testing.T) {
+func TestCrossPlatformCoverageChatSendPassesUserIDDirectlyWithoutLookup(t *testing.T) {
 	caller := &chatChangedContractCaller{resolveUsers: true}
 	err := executeChatChangedContract(t, caller, "message", "send", "--user", "123", "--text", "hello")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(caller.calls) != 2 || caller.calls[1].toolName != "send_personal_message" {
-		t.Fatalf("calls = %#v", caller.calls)
+	if len(caller.calls) != 1 || caller.calls[0].toolName != "send_personal_message" {
+		t.Fatalf("calls = %#v, want direct send without resolution", caller.calls)
 	}
-	if got := caller.calls[1].args["receiverOpenDingTalkId"]; got != "open-123" {
-		t.Fatalf("receiverOpenDingTalkId = %#v, args = %#v", got, caller.calls[1].args)
+	args := caller.calls[0].args
+	if args["receiverUserId"] != "123" {
+		t.Fatalf("receiverUserId = %#v, args = %#v", args["receiverUserId"], args)
 	}
-	if _, leaked := caller.calls[1].args["receiverUid"]; leaked {
-		t.Fatalf("resolved send must not include receiverUid: %#v", caller.calls[1].args)
+	if _, leaked := args["receiverOpenDingTalkId"]; leaked {
+		t.Fatalf("userId send must not include receiverOpenDingTalkId: %#v", args)
+	}
+	if _, leaked := args["receiverUid"]; leaked {
+		t.Fatalf("userId send must not include receiverUid: %#v", args)
 	}
 }
 
@@ -1187,15 +1191,16 @@ func TestCrossPlatformCoverageChatCurrentUserSendAndReplyMentions(t *testing.T) 
 	}
 }
 
-func TestCrossPlatformCoverageChatSendFailsClosedWhenUserCannotResolve(t *testing.T) {
+func TestCrossPlatformCoverageChatSendPreservesLeadingZeroUserID(t *testing.T) {
 	caller := &chatChangedContractCaller{}
-	err := executeChatChangedContract(t, caller, "message", "send", "--user", "123", "--text", "hello")
-	if err == nil || !strings.Contains(err.Error(), "pass --open-dingtalk-id instead") {
-		t.Fatalf("error = %v, want explicit resolution failure", err)
+	err := executeChatChangedContract(t, caller, "message", "send", "--user", "00123456", "--text", "hello")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, call := range caller.calls {
-		if call.toolName == "send_personal_message" {
-			t.Fatalf("unresolved user must not be dispatched: %#v", caller.calls)
-		}
+	if len(caller.calls) != 1 || caller.calls[0].toolName != "send_personal_message" {
+		t.Fatalf("calls = %#v", caller.calls)
+	}
+	if got := caller.calls[0].args["receiverUserId"]; got != "00123456" {
+		t.Fatalf("receiverUserId = %#v, args = %#v", got, caller.calls[0].args)
 	}
 }

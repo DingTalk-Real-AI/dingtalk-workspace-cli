@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,16 @@ func WriteFile(ctx context.Context, path string, data []byte, perm os.FileMode) 
 }
 
 func (e *PathError) ExitCode() int { return 3 }
+
+// ReadDir uses the same rooted filesystem as request file reads.
+func ReadDir(ctx context.Context, path string) ([]os.DirEntry, error) {
+	root, rel, err := rootPath(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return fs.ReadDir(root.FS(), filepath.ToSlash(rel))
+}
 
 func rootPath(ctx context.Context, path string) (*os.Root, string, error) {
 	resolved, err := ResolvePath(ctx, path)

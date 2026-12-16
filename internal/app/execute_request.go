@@ -468,7 +468,7 @@ func requestMetadataCommand(cmd *cobra.Command) bool {
 }
 func requestCommandAllowed(cmd *cobra.Command) error {
 	path := strings.TrimPrefix(cmd.CommandPath(), "dws ")
-	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor", "dev", "devapp", "drive sync", "drive status", "drive pull", "drive push", "chat crypto", "serve"} {
+	for _, denied := range []string{"auth", "profile", "upgrade", "plugin", "skill", "config", "completion", "event", "dingtalk-tag connect", "dev connect", "audit", "cache", "recovery", "doctor", "dev", "devapp", "drive sync", "drive status", "drive pull", "drive push", "chat crypto", "ec memory link", "serve"} {
 		if path == denied || strings.HasPrefix(path, denied+" ") {
 			return apperrors.NewValidation("FORBIDDEN_IN_SERVER_MODE", apperrors.WithReason("FORBIDDEN_IN_SERVER_MODE"))
 		}

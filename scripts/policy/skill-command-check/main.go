@@ -67,7 +67,7 @@ func main() {
 }
 
 func run(rootPath string, root *cobra.Command, stdout, stderr io.Writer) int {
-	refs, err := extractReferences(filepath.Join(rootPath, "skills"))
+	refs, err := extractReferences(filepath.Join(rootPath, "skills", "multi"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -131,10 +131,6 @@ func enforceVisibleFlags(rootPath, path string) bool {
 			return true
 		}
 	}
-	aitableMono := filepath.Join("skills", "mono", "references", "products", "aitable")
-	if strings.HasPrefix(relative, aitableMono+string(filepath.Separator)) {
-		return true
-	}
 	return false
 }
 
@@ -186,12 +182,12 @@ func schemaProjectionIssue(raw string) string {
 	if len(tokens) < 2 || tokens[0] != "dws" || tokens[1] != "schema" {
 		return ""
 	}
-	var targeted, compact, selected, all bool
+	var targeted, bounded, selected, all bool
 	for i := 2; i < len(tokens); i++ {
 		token := tokens[i]
 		switch {
-		case token == "--compact":
-			compact = true
+		case token == "--compact" || token == "--summary":
+			bounded = true
 		case token == "--all":
 			all = true
 		case token == "--cli-path":
@@ -222,8 +218,8 @@ func schemaProjectionIssue(raw string) string {
 			targeted = true
 		}
 	}
-	if targeted && !all && !compact && !selected {
-		return "targeted Schema queries in Agent instructions must use --compact (or an explicit --jq/--fields projection)"
+	if targeted && !all && !bounded && !selected {
+		return "targeted Schema queries in Agent instructions must use --compact, a product --summary (or an explicit --jq/--fields projection)"
 	}
 	return ""
 }
@@ -304,9 +300,6 @@ func qualifiedShortcutProduct(path string) string {
 		if strings.Contains(cleaned, "/skills/multi/dingtalk-"+product+"/") {
 			return product
 		}
-	}
-	if strings.Contains(cleaned, "/skills/mono/references/products/aitable/") {
-		return "aitable"
 	}
 	return ""
 }

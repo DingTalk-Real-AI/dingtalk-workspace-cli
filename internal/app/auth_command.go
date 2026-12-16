@@ -247,6 +247,7 @@ func newAuthLoginCommand(patCaller edition.ToolCaller) *cobra.Command {
 			}
 			ResetRuntimeTokenCache()
 			clearCompatCache()
+			refreshInstalledGraySkills(cmd)
 			w := cmd.OutOrStdout()
 			postLoginSelector := authpkg.TokenProfileSelector(tokenData)
 			if tokenData != nil && strings.TrimSpace(tokenData.CorpID) != "" && strings.TrimSpace(tokenData.UserID) == "" {
@@ -790,13 +791,22 @@ func logoutOneProfile(_ *cobra.Command, ctx context.Context, configDir, selector
 			}
 		}
 	}
+	var cleanupErr error
+	if current, loadErr := authpkg.LoadTokenDataForProfile(configDir, ""); loadErr != nil ||
+		(current != nil && current.CorpID == selected.CorpID && (!exact || current.UserID == selected.UserID)) {
+		unlock, err := beginInstalledGraySkillIdentityChange(ctx)
+		cleanupErr = err
+		if unlock != nil {
+			defer unlock()
+		}
+	}
 	if err := authDeleteProfileToken(configDir, stableSelector); err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			return apperrors.NewValidation(err.Error())
 		}
 		return apperrors.NewInternal(fmt.Sprintf("failed to clear token data: %v", err))
 	}
-	return nil
+	return cleanupErr
 }
 
 func logoutAllProfiles(_ *cobra.Command, ctx context.Context, configDir string) error {
@@ -816,10 +826,14 @@ func logoutAllProfiles(_ *cobra.Command, ctx context.Context, configDir string) 
 			}
 		}
 	}
+	unlock, cleanupErr := beginInstalledGraySkillIdentityChange(ctx)
+	if unlock != nil {
+		defer unlock()
+	}
 	if err := authDeleteAllTokenData(configDir); err != nil {
 		return apperrors.NewInternal(fmt.Sprintf("failed to clear token data: %v", err))
 	}
-	return nil
+	return cleanupErr
 }
 
 func pushRuntimeProfile(selector string) func() {

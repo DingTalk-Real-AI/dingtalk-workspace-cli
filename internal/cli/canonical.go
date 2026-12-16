@@ -74,6 +74,10 @@ func NewMCPCommand() *cobra.Command {
 // A malformed assembly fails closed; the command takes no discovery loader
 // because queries never run service discovery.
 func NewSchemaCommand() *cobra.Command {
+	return NewSchemaCommandWithGray(nil)
+}
+
+func NewSchemaCommandWithGray(surface *GraySurface) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "schema [path]",
 		Short: "渐进查看命令 Schema (产品 / 分组 / 工具参数)",
@@ -85,6 +89,17 @@ func NewSchemaCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			all, _ := cmd.Flags().GetBool("all")
 			compact, _ := cmd.Flags().GetBool("compact")
+			summary, _ := cmd.Flags().GetBool("summary")
+			if summary {
+				if all || compact || cmd.Flags().Changed("cli-path") {
+					return apperrors.NewValidation("摘要发现参数不可与其他 Schema 查询模式组合")
+				}
+				var access GrayAccess
+				if surface != nil {
+					access = surface.access
+				}
+				return schemaProductSummary(cmd, args, access)
+			}
 			cliPath, _ := cmd.Flags().GetString("cli-path")
 			cliPath = strings.TrimSpace(cliPath)
 			if cliPath != "" && len(args) > 0 {
@@ -102,7 +117,21 @@ func NewSchemaCommand() *cobra.Command {
 			if err := schemaCommandCatalogError(); err != nil {
 				return fmt.Errorf("load typed Schema registry: %w", err)
 			}
-			if !all && compact && len(args) == 1 &&
+			filter := !all && surface != nil && len(surface.nodes) > 0
+			var grants GrayGrants
+			if filter && len(args) == 1 {
+				path := args[0]
+				rule := surface.rule(path)
+				product, _, _ := strings.Cut(normalizeSchemaQueryCLIPath(path), " ")
+				filter = rule != (grayRule{}) || len(surface.leaves[product]) > 0
+			}
+			if filter {
+				grants = surface.cached(cmd)
+				if len(args) == 1 && !surface.rule(args[0]).allows(grants) {
+					return fmt.Errorf("当前账号无可见指令")
+				}
+			}
+			if !filter && !all && compact && len(args) == 1 &&
 				output.ResolveFormat(cmd, output.FormatJSON) == output.FormatJSON &&
 				output.ResolveFields(cmd) == "" && output.ResolveJQ(cmd) == "" &&
 				runtimeDeliveryLiveCatalog.Load() == nil {
@@ -126,6 +155,11 @@ func NewSchemaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if filter {
+				if err := surface.filter(payload, grants); err != nil {
+					return err
+				}
+			}
 			if compact {
 				payload = stripSchemaPayloadCompact(payload)
 			}
@@ -133,6 +167,7 @@ func NewSchemaCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().Bool("all", false, "输出全部工具的完整 leaf Schema（包括参数和约束，用于审计/CI）")
+	cmd.Flags().Bool("summary", false, "返回当前账号可用的产品指令摘要")
 	cmd.Flags().Bool("compact", false, "按稳定字段白名单输出 Agent 选参、约束、安全语义和返回契约")
 	cmd.Flags().String("cli-path", "", "按 CLI 命令路径查询")
 	return cmd

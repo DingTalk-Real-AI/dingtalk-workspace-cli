@@ -15,6 +15,37 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
+func TestRunnerCodexStrictResumeLive(t *testing.T) {
+	if os.Getenv("DWS_RUNNER_CODEX_LIVE") != "1" {
+		t.Skip("requires local Codex")
+	}
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	b := runnerBinding{BindingID: "test-runner", Channel: "codex", Options: connectAgentOptions{Memory: true, WorkDir: t.TempDir(), CodexInitialPermissionMode: "ask"}}
+	channel, err := runnerNewForwarder(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge := &fakeRunnerBridge{}
+	w := &runnerWorker{binding: b, client: bridge, fwd: channel}
+	for i, token := range []string{"DWS_LOCAL_A7", "DWS_LOCAL_B8"} {
+		task := runnerClaimedTask{TaskID: token, AssignmentID: token, SessionKey: token, Instruction: "不要调用工具，不要读写文件，只返回这串文本：" + token}
+		if i > 0 {
+			task.ResumeSessionID = bridge.completions[0].Meta.ExternalSessionID
+			task.ResumeStrict = true
+		}
+		w.executeTask(ctx, task)
+		if len(bridge.completions) != i+1 {
+			t.Fatal("missing completion")
+		}
+		reply := bridge.completions[i]
+		if reply.Status != "completed" || strings.TrimSpace(reply.OutputText) != token || reply.Meta.ExternalSessionID == "" || i > 0 && reply.Meta.ExternalSessionID != task.ResumeSessionID {
+			t.Fatalf("turn %d: status=%s error=%s expected text=%v", i+1, reply.Status, reply.ErrorCode, reply.OutputText == token)
+		}
+	}
+}
+
 // 显式启用后使用真实 app-server 和无工具回合，验证跨进程恢复及人工权限变化。
 func TestEmployeeCodexPermissionInheritanceLive(t *testing.T) {
 	if os.Getenv("DWS_CODEX_PERMISSION_LIVE") != "1" {

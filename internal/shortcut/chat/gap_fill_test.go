@@ -59,8 +59,8 @@ func TestCrossPlatformCoverageMessagesSendPublishesCompleteIdentityConstraintInp
 		if !strings.Contains(flag.Desc, "能力矩阵") {
 			t.Errorf("--%s does not publish identity matrix semantics: %q", flag.Name, flag.Desc)
 		}
-		if flag.Name == "user" && !strings.Contains(flag.Desc, "--dry-run") {
-			t.Errorf("--user does not publish dry-run contact resolution: %q", flag.Desc)
+		if flag.Name == "user" && !strings.Contains(flag.Desc, "直传") {
+			t.Errorf("--user does not publish direct receiverUserId passthrough: %q", flag.Desc)
 		}
 	}
 }
@@ -471,49 +471,56 @@ func TestCrossPlatformCoverageSafeResourceDownloadsStayReadOnly(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageMessagesSendCurrentUserImageAndUserResolution(t *testing.T) {
-	fake := &larkAlignmentCaller{}
-	helpers.InitDeps(fake)
-	root := newPlatformCoverageRoot()
-	root.SetArgs([]string{
-		"chat", "+messages-send",
-		"--user", "user-id",
-		"--msg-type", "image",
-		"--media-id", "@image",
-		"--idempotency-key", "image-key",
-		"--yes",
-	})
-	if err := corecmd.ExecuteForTest(root); err != nil {
-		t.Fatal(err)
-	}
-	if len(fake.calls) != 2 {
-		t.Fatalf("calls = %#v, want contact resolution + send", fake.calls)
-	}
-	if fake.calls[0].product != "contact" || fake.calls[0].tool != "search_contact_by_key_word" {
-		t.Fatalf("resolution call = %#v", fake.calls[0])
-	}
-	if got := fake.calls[0].args["keyword"]; got != "user-id" {
-		t.Fatalf("resolution keyword = %#v, want user-id", got)
-	}
-	send := fake.calls[1]
-	if send.product != "chat" || send.tool != "send_personal_message" {
-		t.Fatalf("send call = %#v", send)
-	}
-	for key, want := range map[string]any{
-		"receiverOpenDingTalkId": "D-resolved",
-		"msgType":                "image",
-		"uuid":                   "image-key",
+func TestCrossPlatformCoverageMessagesSendCurrentUserImagePassesUserIDDirectly(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		userID string
+	}{
+		{name: "plain user id", userID: "user-id"},
+		{name: "leading zero user id", userID: "00123456"},
 	} {
-		if !reflect.DeepEqual(send.args[key], want) {
-			t.Errorf("%s = %#v, want %#v", key, send.args[key], want)
-		}
-	}
-	var content map[string]string
-	if err := json.Unmarshal([]byte(send.args["content"].(string)), &content); err != nil {
-		t.Fatal(err)
-	}
-	if content["mediaId"] != "@image" {
-		t.Fatalf("image content = %#v", content)
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &larkAlignmentCaller{}
+			helpers.InitDeps(fake)
+			root := newPlatformCoverageRoot()
+			root.SetArgs([]string{
+				"chat", "+messages-send",
+				"--user", tc.userID,
+				"--msg-type", "image",
+				"--media-id", "@image",
+				"--idempotency-key", "image-key",
+				"--yes",
+			})
+			if err := corecmd.ExecuteForTest(root); err != nil {
+				t.Fatal(err)
+			}
+			if len(fake.calls) != 1 {
+				t.Fatalf("calls = %#v, want direct send without contact resolution", fake.calls)
+			}
+			send := fake.calls[0]
+			if send.product != "chat" || send.tool != "send_personal_message" {
+				t.Fatalf("send call = %#v", send)
+			}
+			for key, want := range map[string]any{
+				"receiverUserId": tc.userID,
+				"msgType":        "image",
+				"uuid":           "image-key",
+			} {
+				if !reflect.DeepEqual(send.args[key], want) {
+					t.Errorf("%s = %#v, want %#v", key, send.args[key], want)
+				}
+			}
+			if _, exists := send.args["receiverOpenDingTalkId"]; exists {
+				t.Errorf("receiverOpenDingTalkId should not be sent for a userId target: %#v", send.args)
+			}
+			var content map[string]string
+			if err := json.Unmarshal([]byte(send.args["content"].(string)), &content); err != nil {
+				t.Fatal(err)
+			}
+			if content["mediaId"] != "@image" {
+				t.Fatalf("image content = %#v", content)
+			}
+		})
 	}
 }
 
@@ -603,11 +610,11 @@ func TestCrossPlatformCoverageMessagesSendCurrentUserDirectLocalFileUsesTranspor
 	t.Cleanup(uploadServer.Close)
 
 	tests := []struct {
-		name            string
-		targetArgs      []string
-		requestedType   string
-		wantOpenID      string
-		wantUserResolve bool
+		name          string
+		targetArgs    []string
+		requestedType string
+		wantOpenID    string
+		wantUserID    string
 	}{
 		{
 			name:          "explicit open id file",
@@ -616,11 +623,10 @@ func TestCrossPlatformCoverageMessagesSendCurrentUserDirectLocalFileUsesTranspor
 			wantOpenID:    fixtureCurrentDOpenID,
 		},
 		{
-			name:            "resolved user audio",
-			targetArgs:      []string{"--user", "user-id"},
-			requestedType:   "audio",
-			wantOpenID:      "D-resolved",
-			wantUserResolve: true,
+			name:          "direct user id audio",
+			targetArgs:    []string{"--user", "user-id"},
+			requestedType: "audio",
+			wantUserID:    "user-id",
 		},
 		{
 			name:          "explicit open id video",
@@ -654,24 +660,24 @@ func TestCrossPlatformCoverageMessagesSendCurrentUserDirectLocalFileUsesTranspor
 			}
 
 			callOffset := 0
-			if tt.wantUserResolve {
-				if len(fake.calls) == 0 || fake.calls[0].product != "contact" ||
-					fake.calls[0].tool != "search_contact_by_key_word" {
-					t.Fatalf("resolution call = %#v", fake.calls)
-				}
-				callOffset = 1
-			}
-			if len(fake.calls) != callOffset+3 {
-				t.Fatalf("calls = %#v, want resolution plus init, commit, send", fake.calls)
+			if len(fake.calls) != 3 {
+				t.Fatalf("calls = %#v, want init, commit, send", fake.calls)
 			}
 			initCall := fake.calls[callOffset]
 			commitCall := fake.calls[callOffset+1]
 			sendCall := fake.calls[callOffset+2]
+			wantUploadKey, wantUploadValue := "openDingTalkId", tt.wantOpenID
+			if tt.wantUserID != "" {
+				wantUploadKey, wantUploadValue = "userId", tt.wantUserID
+			}
 			for _, call := range []larkAlignmentCall{initCall, commitCall} {
-				if call.product != "im" || call.args["openDingTalkId"] != tt.wantOpenID {
-					t.Fatalf("upload call = %#v, want openDingTalkId %q", call, tt.wantOpenID)
+				if call.product != "im" || call.args[wantUploadKey] != wantUploadValue {
+					t.Fatalf("upload call = %#v, want %s %q", call, wantUploadKey, wantUploadValue)
 				}
 				if _, exists := call.args["receiverOpenDingTalkId"]; exists {
+					t.Fatalf("send-only receiver field leaked into upload call: %#v", call.args)
+				}
+				if _, exists := call.args["receiverUserId"]; exists {
 					t.Fatalf("send-only receiver field leaked into upload call: %#v", call.args)
 				}
 			}
@@ -679,12 +685,22 @@ func TestCrossPlatformCoverageMessagesSendCurrentUserDirectLocalFileUsesTranspor
 				commitCall.tool != "commit_conversation_file_upload" {
 				t.Fatalf("upload calls = %#v, %#v", initCall, commitCall)
 			}
-			if sendCall.product != "chat" || sendCall.tool != "send_personal_message" ||
-				sendCall.args["receiverOpenDingTalkId"] != tt.wantOpenID {
-				t.Fatalf("send call = %#v, want receiverOpenDingTalkId %q", sendCall, tt.wantOpenID)
+			wantSendKey, wantSendValue := "receiverOpenDingTalkId", tt.wantOpenID
+			if tt.wantUserID != "" {
+				wantSendKey, wantSendValue = "receiverUserId", tt.wantUserID
 			}
-			if _, exists := sendCall.args["openDingTalkId"]; exists {
-				t.Fatalf("upload-only target field leaked into send call: %#v", sendCall.args)
+			if sendCall.product != "chat" || sendCall.tool != "send_personal_message" ||
+				sendCall.args[wantSendKey] != wantSendValue {
+				t.Fatalf("send call = %#v, want %s %q", sendCall, wantSendKey, wantSendValue)
+			}
+			if tt.wantOpenID != "" {
+				if _, exists := sendCall.args["openDingTalkId"]; exists {
+					t.Fatalf("upload-only target field leaked into send call: %#v", sendCall.args)
+				}
+			} else {
+				if _, exists := sendCall.args["userId"]; exists {
+					t.Fatalf("upload-only target field leaked into send call: %#v", sendCall.args)
+				}
 			}
 
 			var payload map[string]any
@@ -804,38 +820,57 @@ func TestCrossPlatformCoverageMessagesSendCurrentUserLocalFileDryRunAndFailures(
 	}
 }
 
-func TestCrossPlatformCoverageMessagesSendUserResolutionFailures(t *testing.T) {
+func TestCrossPlatformCoverageMessagesSendUserPassesThroughWithoutContactLookup(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		fake *larkAlignmentCaller
+		user string
 	}{
-		{"lookup error", &larkAlignmentCaller{failProductTool: "contact/search_contact_by_key_word"}},
-		{"no exact user id", &larkAlignmentCaller{responses: map[string]string{
-			"contact/search_contact_by_key_word": `{"result":[{"userId":"other-user","openDingTalkId":"D-other"}]}`,
-		}}},
-		{"missing open id", &larkAlignmentCaller{responses: map[string]string{
-			"contact/search_contact_by_key_word": `{"result":[{"userId":"user-id","name":"Resolved User"}]}`,
-		}}},
-		{"ambiguous open id", &larkAlignmentCaller{responses: map[string]string{
-			"contact/search_contact_by_key_word": `{"result":[{"userId":"user-id","openDingTalkId":"D-one"},{"userId":"user-id","openDingTalkId":"D-two"}]}`,
-		}}},
+		{name: "plain user id", user: "user-id"},
+		{name: "leading zero user id", user: "00123456"},
+		{name: "open id shape stays explicit", user: fixtureCurrentDOpenID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			helpers.InitDeps(tc.fake)
+			fake := &larkAlignmentCaller{}
+			helpers.InitDeps(fake)
 			root := newPlatformCoverageRoot()
 			root.SetArgs([]string{
 				"chat", "+messages-send",
-				"--user", "user-id",
+				"--user", tc.user,
 				"--text", "hello",
 				"--yes",
 			})
-			if err := corecmd.ExecuteForTest(root); err == nil {
-				t.Fatal("unresolved user was accepted")
+			if err := corecmd.ExecuteForTest(root); err != nil {
+				t.Fatal(err)
 			}
-			if len(tc.fake.calls) != 1 {
-				t.Fatalf("calls = %#v", tc.fake.calls)
+			if len(fake.calls) != 1 || fake.calls[0].product != "chat" || fake.calls[0].tool != "send_personal_message" {
+				t.Fatalf("calls = %#v", fake.calls)
+			}
+			args := fake.calls[0].args
+			if strings.HasPrefix(tc.user, "D") {
+				if args["receiverOpenDingTalkId"] != tc.user {
+					t.Fatalf("args = %#v", args)
+				}
+			} else if args["receiverUserId"] != tc.user {
+				t.Fatalf("args = %#v", args)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageMessagesSendUserProfileResolvesReceiver(t *testing.T) {
+	run := func(fake *larkAlignmentCaller) error {
+		helpers.InitDeps(fake)
+		root := newPlatformCoverageRoot()
+		root.SetArgs([]string{"chat", "+messages-send", "--user", "user-id", "--contact-id", fixtureCurrentDOpenID, "--yes"})
+		return corecmd.ExecuteForTest(root)
+	}
+	fake := &larkAlignmentCaller{}
+	if err := run(fake); err != nil || len(fake.calls) != 2 || fake.calls[1].args["receiverOpenDingTalkId"] != "D-resolved" {
+		t.Fatalf("expected resolved profile send: %v, %#v", err, fake.calls)
+	}
+	fake = &larkAlignmentCaller{failProductTool: "contact/search_contact_by_key_word"}
+	if err := run(fake); err == nil || len(fake.calls) != 1 || fake.calls[0].product != "contact" {
+		t.Fatalf("resolution failure must stop profile send: %v, %#v", err, fake.calls)
 	}
 }
 

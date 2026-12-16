@@ -59,7 +59,6 @@ func TestCrossPlatformCoverageSchemaAitableColorContractDelivery(t *testing.T) {
 
 func TestCrossPlatformCoverageAitableRedWorkflowMatchesIntent(t *testing.T) {
 	for _, path := range []string{
-		"../../skills/mono/references/products/aitable/aitable-view-extras.md",
 		"../../skills/multi/dingtalk-aitable/references/aitable/aitable-view-extras.md",
 	} {
 		body, err := os.ReadFile(path)

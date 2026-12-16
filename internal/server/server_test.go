@@ -274,3 +274,22 @@ func TestShutdownBudgetDoesNotWaitForUncooperativeBackend(t *testing.T) {
 		t.Fatal(err, time.Since(start))
 	}
 }
+
+func TestServerDeniesHostLifecycleCommands(t *testing.T) {
+	s, err := New(DefaultConfig(), testBackend(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	for _, path := range []string{"ec memory link", "dev runner connect", "dev runner detect", "event listen", "chat crypto decrypt"} {
+		body, err := json.Marshal(Request{Argv: strings.Fields(path)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, result := post(t, ts.Client(), ts.URL+"/v1/exec", string(body))
+		if status != http.StatusForbidden || result.ErrorType != "FORBIDDEN_IN_SERVER_MODE" {
+			t.Errorf("%s: %d %s", path, status, result.ErrorType)
+		}
+	}
+}

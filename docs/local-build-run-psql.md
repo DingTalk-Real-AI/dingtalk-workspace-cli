@@ -194,5 +194,5 @@ SQL 是否可执行还取决于 PostgreSQL 语法、AI 表格逻辑列类型、�
 
 - CLI 入口和 `psql` 参数路由：`internal/helpers/aitable_psql.go`
 - MCP 工具名：`otable_pg_list_tables`、`otable_pg_describe_table`、`otable_pg_execute`
-- AI 表格 PG 查询使用规范：`skills/mono/references/products/aitable/aitable-psql.md`
+- AI 表格 PG 查询使用规范：`skills/multi/dingtalk-aitable/references/aitable/aitable-psql.md`
 - 本地构建约定：`AGENTS.md` 与 `Makefile`

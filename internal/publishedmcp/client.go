@@ -140,6 +140,12 @@ func appendToolPage(aggregate *transport.ToolsListResult, page transport.ToolsLi
 // selection, bounded fail-closed input validation, and one zero-retry call on
 // the same resolved endpoint.
 func (c *Client) InvokeValidated(ctx context.Context, endpoint, tool string, arguments map[string]any) (ValidatedInvocationResult, error) {
+	return c.InvokeValidatedWithInputValidator(ctx, endpoint, tool, arguments, mcpschema.ValidateInputSchema)
+}
+
+// InvokeValidatedWithInputValidator uses the product's input validator with
+// the same discovery, original schema digest, and single-invocation rules.
+func (c *Client) InvokeValidatedWithInputValidator(ctx context.Context, endpoint, tool string, arguments map[string]any, validate func(map[string]any, map[string]any) error) (ValidatedInvocationResult, error) {
 	tools, err := c.Tools(ctx, endpoint)
 	if err != nil {
 		return ValidatedInvocationResult{}, fmt.Errorf("发现已发布 MCP 工具: %w", err)
@@ -170,7 +176,7 @@ func (c *Client) InvokeValidated(ctx context.Context, endpoint, tool string, arg
 	if err != nil {
 		return ValidatedInvocationResult{}, err
 	}
-	if err := mcpschema.ValidateInputSchema(normalized, inputSchema); err != nil {
+	if err := validate(normalized, inputSchema); err != nil {
 		return ValidatedInvocationResult{}, err
 	}
 	digest, err := digestInputSchema(inputSchema)

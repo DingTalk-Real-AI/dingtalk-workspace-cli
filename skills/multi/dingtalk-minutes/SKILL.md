@@ -1,6 +1,6 @@
 ---
 name: dingtalk-minutes
-description: 钉钉 AI 听记。Use when 查询或修改听记摘要、完整逐字稿、关键词、标签、纪要模板及默认模板、行动项、录音、上传、听记内置思维导图、发言人洞察、ASR 热词/识别词配置或分享权限。独立 .amind 脑图文件的创建和主题读写走 dingtalk-misc 的 mind reference；写文档走 dingtalk-doc；建待办走 dingtalk-todo；日程走 dingtalk-calendar。命令前缀：dws minutes。
+description: 钉钉 AI 听记。Use when 查询或修改听记摘要、完整逐字稿、关键词、标签、纪要模板及默认模板、行动项、录音、上传，或读取语音备忘、AI 通话、AI 对话和对讲记录，以及听记内置思维导图、发言人洞察、ASR 热词/识别词配置或分享权限。独立 .amind 脑图文件的创建和主题读写走 dingtalk-misc 的 mind reference；写文档走 dingtalk-doc；建待办走 dingtalk-todo；日程走 dingtalk-calendar。命令前缀：dws minutes。
 metadata:
   cli_version: ">=0.2.14"
   category: product
@@ -41,6 +41,7 @@ metadata:
 |---|---|---|
 | 按标题或时间找听记 | `dws minutes +search --scope all --query "<关键词>" --page-all` | `scope` 可选 `mine/shared/all`；至少提供 query/start/end 之一。`all --page-all` 分别追完 mine/shared 后去重，不把单个 noLimit 端点当完整全集 |
 | 浏览我创建、共享给我或全部可访问听记 | `+list-mine` / `+list-shared` / `+list-all` | 默认是可续拉预览；要声称完整必须加 `--page-all` 并检查 `complete=true`。用户只说“我的听记”不等于明确 `mine`，范围不清时用 `all` |
+| 读取语音备忘、AI 通话、AI 对话记录 | `dws minutes audio-memo list --format json` | 同一入口查询可见语音记录，无需用户指定 type。按真实 `nextCursor` 续页；`items[].text` 是列表展示文本，不是完整对话原话。实际可见范围以服务端已发布版本为准 |
 | 按真实标签找听记 | `dws minutes tag list --format json`，再 `tag query --tag-id <真实tagId>` | 标签不等于关键词；空标签即结束。按标签查找的分页细节见局部意图 |
 | 创建或删除自定义标签，为听记添加或移除标签 | `tag create` / `tag delete` / `tag add` / `tag remove` | 前缀为 `dws minutes`；先锁定真实标签和听记。创建定义不自动关联，删除定义与移除关联含义不同，详见局部意图 |
 | 查询系统或个人纪要模板，维护个人模板及默认模板 | `template list-system` / `template list-custom` / `template create` / `template update` / `template delete` / `template set-default` | 前缀为 `dws minutes`；系统 templateId 与个人 templateKey 分开，变更不重新生成已有听记，详见局部意图 |

@@ -296,32 +296,21 @@ func TestCrossPlatformCoverageConfiguredAgentRootsMatchUpstreamAndCustomHomes(t 
 }
 
 func TestCrossPlatformCoverageUpgradeCanonicalFailureFailsFastUnconditionally(t *testing.T) {
-	for _, mode := range []string{"mono", "multi"} {
-		t.Run(mode, func(t *testing.T) {
-			withFakeHome(t)
-			// Canonical-only configuration (no non-universal dependents): a failed
-			// canonical publish must still fail the whole upgrade. Universal agents
-			// read canonical directly, so silently succeeding here would leave the
-			// machine without any usable Skill while reporting success.
-			testseam.Swap(t, &knownSkillDirs, []string{".agents/skills"})
-			testseam.Swap(t, &upgradeCopyDir, func(string, string) error { return errors.New("canonical denied") })
+	withFakeHome(t)
+	// Canonical-only configuration (no non-universal dependents): a failed
+	// canonical publish must still fail the whole upgrade. Universal agents
+	// read canonical directly, so silently succeeding here would leave the
+	// machine without any usable Skill while reporting success.
+	testseam.Swap(t, &knownSkillDirs, []string{".agents/skills"})
+	testseam.Swap(t, &upgradeCopyDir, func(string, string) error { return errors.New("canonical denied") })
 
-			src := t.TempDir()
-			if mode == "mono" {
-				if err := os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("mono"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				src = writeMultiBundle(t, src, "dingtalk-chat")
-			}
-			result, err := UpgradeSkillLocations(src)
-			if err == nil || !strings.Contains(err.Error(), "canonical Skill 安装失败") {
-				t.Fatalf("canonical publish failure must propagate an error, got (%v)", err)
-			}
-			if result == nil || len(result.Failed()) != 1 || len(result.Succeeded()) != 0 {
-				t.Fatalf("result = %#v", result)
-			}
-		})
+	src := writeMultiBundle(t, t.TempDir(), "dingtalk-chat")
+	result, err := UpgradeSkillLocations(src)
+	if err == nil || !strings.Contains(err.Error(), "canonical Skill 安装失败") {
+		t.Fatalf("canonical publish failure must propagate an error, got (%v)", err)
+	}
+	if result == nil || len(result.Failed()) != 1 || len(result.Succeeded()) != 0 {
+		t.Fatalf("result = %#v", result)
 	}
 }
 
@@ -402,143 +391,123 @@ func TestCrossPlatformCoverageUpgradeLinkStagingFailureEdges(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageUpgradeAgentBranchFailures(t *testing.T) {
-	for _, mode := range []string{"mono", "multi"} {
-		t.Run(mode, func(t *testing.T) {
-			makeSource := func(t *testing.T) string {
-				t.Helper()
-				src := t.TempDir()
-				if mode == "mono" {
-					if err := os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("mono"), 0o644); err != nil {
-						t.Fatal(err)
-					}
-					return src
-				}
-				return writeMultiBundle(t, src, "dingtalk-chat")
-			}
-
-			t.Run("undetected-and-physical-alias", func(t *testing.T) {
-				home := withFakeHome(t)
-				testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills", ".qoder/skills"})
-				if err := os.MkdirAll(filepath.Join(home, ".qoder"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".qoder", "skills")); err != nil {
-					t.Fatal(err)
-				}
-				result, err := UpgradeSkillLocations(makeSource(t))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(result.Results) < 3 || result.Results[1].Status != SkillDirSkipped || result.Results[2].Status != SkillDirSkipped {
-					t.Fatalf("skip branches = %#v", result.Results)
-				}
-			})
-
-			t.Run("universal-retire-failure", func(t *testing.T) {
-				home := withFakeHome(t)
-				testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".cursor/skills"})
-				victimBase := filepath.Join(home, ".cursor", "skills")
-				victim := filepath.Join(victimBase, "dws")
-				if mode == "multi" {
-					victim = filepath.Join(victimBase, "dingtalk-chat")
-				}
-				if err := os.MkdirAll(victim, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if mode == "multi" {
-					useUpgradeManagedNames(t, "dingtalk-chat")
-				}
-				origRename := skillPathRenameNoReplace
-				testseam.Swap(t, &skillPathRenameNoReplace, func(src, dst string) (string, error) {
-					if src == victim {
-						return "", errors.New("retire denied")
-					}
-					return origRename(src, dst)
-				})
-				result, err := UpgradeSkillLocations(makeSource(t))
-				if err != nil {
-					t.Fatalf("retire failure must not fail the upgrade: %v", err)
-				}
-				if len(result.Failed()) != 0 {
-					t.Fatalf("retire failure must not count as an install failure: %#v", result.Failed())
-				}
-				warnings := result.RetireWarnings()
-				if len(warnings) != 1 || warnings[0].Err == nil {
-					t.Fatalf("retire warnings = %#v", warnings)
-				}
-				if len(result.Succeeded()) == 0 {
-					t.Fatalf("canonical must still be published: %#v", result)
-				}
-				if _, statErr := os.Lstat(victim); statErr != nil {
-					t.Fatalf("unretired copy must be preserved: %v", statErr)
-				}
-			})
-
-			t.Run("universal-retire-success", func(t *testing.T) {
-				home := withFakeHome(t)
-				testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".cursor/skills"})
-				victimBase := filepath.Join(home, ".cursor", "skills")
-				victim := filepath.Join(victimBase, "dws")
-				if mode == "multi" {
-					victim = filepath.Join(victimBase, "dingtalk-chat")
-					useUpgradeManagedNames(t, "dingtalk-chat")
-				}
-				if err := os.MkdirAll(victim, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				result, err := UpgradeSkillLocations(makeSource(t))
-				if err != nil || len(result.Failed()) != 0 {
-					t.Fatalf("retire success = %#v, %v", result, err)
-				}
-				if _, err := os.Lstat(victim); !os.IsNotExist(err) {
-					t.Fatalf("universal victim remains: %v", err)
-				}
-			})
-
-			t.Run("victim-scan-and-fallback-copy-failures", func(t *testing.T) {
-				t.Run("victim-scan", func(t *testing.T) {
-					home := withFakeHome(t)
-					testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills"})
-					base := filepath.Join(home, ".claude", "skills")
-					if err := os.MkdirAll(base, 0o755); err != nil {
-						t.Fatal(err)
-					}
-					origReadDir := upgradeReadDir
-					testseam.Swap(t, &upgradeReadDir, func(path string) ([]os.DirEntry, error) {
-						if path == base {
-							return nil, errors.New("scan denied")
-						}
-						return origReadDir(path)
-					})
-					result, err := UpgradeSkillLocations(makeSource(t))
-					if err != nil || len(result.Failed()) != 1 {
-						t.Fatalf("victim scan = %#v, %v", result, err)
-					}
-				})
-
-				t.Run("fallback-copy", func(t *testing.T) {
-					home := withFakeHome(t)
-					testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills"})
-					base := filepath.Join(home, ".claude", "skills")
-					if err := os.MkdirAll(base, 0o755); err != nil {
-						t.Fatal(err)
-					}
-					testseam.Swap(t, &upgradeCreateSkillLink, func(string, string, string) error { return errors.New("link denied") })
-					origCopy := upgradeCopyDir
-					testseam.Swap(t, &upgradeCopyDir, func(src, dst string) error {
-						if strings.HasPrefix(filepath.Clean(dst), filepath.Clean(base)+string(filepath.Separator)) {
-							return errors.New("copy denied")
-						}
-						return origCopy(src, dst)
-					})
-					result, err := UpgradeSkillLocations(makeSource(t))
-					if err != nil || len(result.Failed()) != 1 {
-						t.Fatalf("fallback copy = %#v, %v", result, err)
-					}
-				})
-			})
-		})
+	makeSource := func(t *testing.T) string {
+		t.Helper()
+		return writeMultiBundle(t, t.TempDir(), "dingtalk-chat")
 	}
+
+	t.Run("undetected-and-physical-alias", func(t *testing.T) {
+		home := withFakeHome(t)
+		testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills", ".qoder/skills"})
+		if err := os.MkdirAll(filepath.Join(home, ".qoder"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".qoder", "skills")); err != nil {
+			t.Fatal(err)
+		}
+		result, err := UpgradeSkillLocations(makeSource(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Results) < 3 || result.Results[1].Status != SkillDirSkipped || result.Results[2].Status != SkillDirSkipped {
+			t.Fatalf("skip branches = %#v", result.Results)
+		}
+	})
+
+	t.Run("universal-retire-failure", func(t *testing.T) {
+		home := withFakeHome(t)
+		testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".cursor/skills"})
+		victimBase := filepath.Join(home, ".cursor", "skills")
+		victim := filepath.Join(victimBase, "dingtalk-chat")
+		if err := os.MkdirAll(victim, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		useUpgradeManagedNames(t, "dingtalk-chat")
+		origRename := skillPathRenameNoReplace
+		testseam.Swap(t, &skillPathRenameNoReplace, func(src, dst string) (string, error) {
+			if src == victim {
+				return "", errors.New("retire denied")
+			}
+			return origRename(src, dst)
+		})
+		result, err := UpgradeSkillLocations(makeSource(t))
+		if err != nil {
+			t.Fatalf("retire failure must not fail the upgrade: %v", err)
+		}
+		if len(result.Failed()) != 0 {
+			t.Fatalf("retire failure must not count as an install failure: %#v", result.Failed())
+		}
+		warnings := result.RetireWarnings()
+		if len(warnings) != 1 || warnings[0].Err == nil {
+			t.Fatalf("retire warnings = %#v", warnings)
+		}
+		if len(result.Succeeded()) == 0 {
+			t.Fatalf("canonical must still be published: %#v", result)
+		}
+		if _, statErr := os.Lstat(victim); statErr != nil {
+			t.Fatalf("unretired copy must be preserved: %v", statErr)
+		}
+	})
+
+	t.Run("universal-retire-success", func(t *testing.T) {
+		home := withFakeHome(t)
+		testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".cursor/skills"})
+		victimBase := filepath.Join(home, ".cursor", "skills")
+		victim := filepath.Join(victimBase, "dws")
+		if err := os.MkdirAll(victim, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		result, err := UpgradeSkillLocations(makeSource(t))
+		if err != nil || len(result.Failed()) != 0 {
+			t.Fatalf("retire success = %#v, %v", result, err)
+		}
+		if _, err := os.Lstat(victim); !os.IsNotExist(err) {
+			t.Fatalf("universal victim remains: %v", err)
+		}
+	})
+
+	t.Run("victim-scan-and-fallback-copy-failures", func(t *testing.T) {
+		t.Run("victim-scan", func(t *testing.T) {
+			home := withFakeHome(t)
+			testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills"})
+			base := filepath.Join(home, ".claude", "skills")
+			if err := os.MkdirAll(base, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			origReadDir := upgradeReadDir
+			testseam.Swap(t, &upgradeReadDir, func(path string) ([]os.DirEntry, error) {
+				if path == base {
+					return nil, errors.New("scan denied")
+				}
+				return origReadDir(path)
+			})
+			result, err := UpgradeSkillLocations(makeSource(t))
+			if err != nil || len(result.Failed()) != 1 {
+				t.Fatalf("victim scan = %#v, %v", result, err)
+			}
+		})
+
+		t.Run("fallback-copy", func(t *testing.T) {
+			home := withFakeHome(t)
+			testseam.Swap(t, &knownSkillDirs, []string{".agents/skills", ".claude/skills"})
+			base := filepath.Join(home, ".claude", "skills")
+			if err := os.MkdirAll(base, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			testseam.Swap(t, &upgradeCreateSkillLink, func(string, string, string) error { return errors.New("link denied") })
+			origCopy := upgradeCopyDir
+			testseam.Swap(t, &upgradeCopyDir, func(src, dst string) error {
+				if strings.HasPrefix(filepath.Clean(dst), filepath.Clean(base)+string(filepath.Separator)) {
+					return errors.New("copy denied")
+				}
+				return origCopy(src, dst)
+			})
+			result, err := UpgradeSkillLocations(makeSource(t))
+			if err != nil || len(result.Failed()) != 1 {
+				t.Fatalf("fallback copy = %#v, %v", result, err)
+			}
+		})
+	})
 }
 
 func TestCrossPlatformCoverageUpgradeWindowsPathNormalizationAndRootDedup(t *testing.T) {

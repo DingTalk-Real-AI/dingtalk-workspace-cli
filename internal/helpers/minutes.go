@@ -34,9 +34,10 @@ func newMinutesCommand() *cobra.Command {
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
-			AgentSummary: "查询和维护钉钉听记的转写、摘要、待办、纪要模板、权限、录音、标签、说话人总结、语音备忘及文件上传会话。",
+			AgentSummary: "查询和维护钉钉听记及语音记录，包括语音备忘、AI 通话、AI 对话、转写、摘要、待办、模板和录音。",
 			UseWhen: []string{
 				"用户要查找、读取、编辑或管理钉钉听记及其录音、转写、摘要和衍生内容。",
+				"用户说读取语音备忘数据、读取AI通话数据、读取AI对话数据，或要查看对讲。",
 			},
 			AvoidWhen: []string{
 				"用户要处理普通文档正文、群聊消息或日历会议安排，而不是钉钉听记。",
@@ -2084,14 +2085,16 @@ func newMinutesCommand() *cobra.Command {
 	// 用户身份由网关按登录态注入 uid，agent/CLI 无需传入。
 	// 返回值 items[].audioUrl 为带签名的音频 URL（含 &），因此使用
 	// callMCPToolUnescaped 输出，避免 & 被转义为 \u0026（与 upload 一致）。
-	audioMemoCmd := newGroupCommand(&cobra.Command{Use: "audio-memo", Short: "语音备忘查询", RunE: groupRunE})
+	audioMemoCmd := newGroupCommand(&cobra.Command{Use: "audio-memo", Short: "语音备忘与 AI 语音记录查询", RunE: groupRunE})
 
 	audioMemoListCmd := &cobra.Command{
 		Use:   "list",
-		Short: "查询语音备忘列表",
-		Long: `查询当前用户的语音备忘列表，支持分页和时间范围筛选。
+		Short: "查询语音备忘、AI 通话与 AI 对话列表",
+		Long: `查询当前用户的语音备忘、AI 通话、AI 对话列表，支持分页和时间范围筛选。
 分页：首页 --cursor 留空（或 0），后续把上一页返回的 nextCursor 回填到 --cursor。
-时间范围：--start/--end 为 ISO-8601（可选），不传默认查询近一年。`,
+时间范围：--start/--end 为 ISO-8601（可选），不传默认查询近一年。
+实际记录范围取决于服务端和当前账号。
+列表 item.text 是展示文本，不代表完整对话原话。`,
 		Example: `  dws minutes audio-memo list
   dws minutes audio-memo list --max 500
   dws minutes audio-memo list --start "2026-01-01T00:00:00+08:00" --end "2026-07-21T23:59:59+08:00"
@@ -2112,7 +2115,6 @@ func newMinutesCommand() *cobra.Command {
 				}
 				toolArgs["cursor"] = float64(cursor)
 			}
-
 			startStr, _ := cmd.Flags().GetString("start")
 			endStr, _ := cmd.Flags().GetString("end")
 			// China Standard Time has no DST; FixedZone avoids zoneinfo nil-fallback branches.
@@ -2156,18 +2158,23 @@ func newMinutesCommand() *cobra.Command {
 				CLIPath:        "minutes audio-memo list",
 				PrimaryCLIPath: "minutes audio-memo list",
 			},
-			Description: "查询当前用户的语音备忘列表，支持分页和时间范围筛选。",
+			Description: "查询当前用户的语音备忘、AI 通话、AI 对话列表，支持分页和时间范围筛选；列表文本不代表完整对话原话。",
 			Interface: &contract.InterfaceSpec{
 				Mode:         "mcp",
 				Availability: "available",
 				Ref:          &contract.InterfaceRefSpec{ProductID: "minutes", RPCName: "list_audio_memos"},
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "查询当前用户的语音备忘列表（独立于听记列表与 get audio）。",
-				UseWhen:      []string{"用户要查看语音备忘/录音备忘列表时（可带时间范围或翻页）"},
+				AgentSummary: "读取语音备忘、AI 通话、AI 对话记录；实际记录范围取决于服务端和当前账号，列表文本不是完整原话。",
+				UseWhen: []string{
+					"用户说读取语音备忘数据或查看录音备忘列表时",
+					"用户说读取AI通话数据、读取 AI 通话数据或查看 AI 通话记录时",
+					"用户说读取AI对话数据、读取 AI 语音对话数据或查看对讲记录时",
+				},
 				AvoidWhen: []string{
 					"要查听记列表改用 minutes list",
 					"只要某篇听记的音频地址改用 minutes get audio",
+					"要完整对话原话时，不能把列表展示文本当作完整逐字稿",
 				},
 				Examples: []string{
 					"dws minutes audio-memo list",
@@ -2190,8 +2197,8 @@ func newMinutesCommand() *cobra.Command {
 
 	minutesCmd := newGroupCommand(&cobra.Command{
 		Use:   "minutes",
-		Short: "AI 听记 / 会议纪要",
-		Long:  `管理钉钉AI听记：查询列表、获取详情、摘要、转写、待办、关键字、音频地址、思维导图、发言人管理、文件上传、成员权限、纪要模板、标签、语音备忘，以及修改标题和纪要内容。`,
+		Short: "AI 听记、会议纪要与语音记录",
+		Long:  `管理钉钉AI听记：查询列表、获取详情、摘要、转写、待办、关键字、音频地址、思维导图、发言人管理、文件上传、成员权限、纪要模板、标签、语音备忘、AI 通话、AI 对话，以及修改标题和纪要内容。`,
 		RunE:  groupRunE,
 	})
 	minutesCmd.AddCommand(minutesListCmd, minutesGetCmd, minutesUpdateCmd, minutesRecordCmd, mindGraphCmd, speakerCmd, hotWordCmd, replaceTextCmd, audioMemoCmd, uploadCmd, permissionCmd, tagCmd)

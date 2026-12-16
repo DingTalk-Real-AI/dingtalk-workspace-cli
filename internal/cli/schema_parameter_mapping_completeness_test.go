@@ -73,6 +73,9 @@ func TestDeliveryCatalogLocalInterfacesAreExactAndReviewed(t *testing.T) {
 		"config.network_set":           "命令仅计算或保存本地网络配置，不调用业务 RPC 或联网探测",
 		"config.network_reset":         "命令仅计算或保存本地网络配置，不调用业务 RPC 或联网探测",
 		"config.network_explain":       "命令仅计算或保存本地网络配置，不调用业务 RPC 或联网探测",
+		"ec.init":                      "本地初始化 Context 独立说明与记忆；不调用模型、登录或业务接口，不代写宿主 memory",
+		"ec.scenario_list":             "本地内置注册表；无模型、业务登录或业务调用",
+		"ec.scenario_get":              "本地内置注册表；无模型、业务登录或业务调用",
 		"aicard.explain":               "Reads the protocol index generated into the binary",
 		"aicard.lint":                  "Uses the protocol embedded in the binary; does not access the network or execute card functions",
 		"aicard.chart.build":           "Uses an embedded, source-traceable chart preset registry; never sends a card",
@@ -89,6 +92,7 @@ func TestDeliveryCatalogLocalInterfacesAreExactAndReviewed(t *testing.T) {
 		"dev.connect_stop":             "命令仅操作本地进程或策略文件，不调用 MCP 接口",
 		"dev.lint_event_definition":    "本地校验：文件预检与结构规则为服务端校验器的 Go 直译，样例校验用内嵌 Draft 2020-12 校验器；不绑定 MCP RPC",
 		"pat.browser_policy":           "命令仅操作本地进程或策略文件，不调用 MCP 接口",
+		"dev.runner_detect":            "扫描本机已安装的本地 Agent CLI 环境，不访问网络",
 	}
 	loaded := mustDeliverySchemaCatalogMaps(t)
 	if !deliverySchemaCatalogAvailable() {
