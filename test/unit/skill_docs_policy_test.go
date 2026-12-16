@@ -458,6 +458,39 @@ func TestCrossPlatformCoverageYidaSkillRoutes(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageMailSubscriptionSkillRoutes(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "skills", "multi")
+	const eventSkill = "dingtalk-event/SKILL.md"
+	for _, tc := range []struct {
+		name, path, entry string
+		want              []string
+	}{
+		{"event discovery", eventSkill, "description:", []string{"邮件/日历"}},
+		{"event reference", eventSkill, "| 订阅新邮件 |", []string{"(references/event-mail.md)"}},
+		{"mail handoff", "dingtalk-mail/SKILL.md", "订阅企业邮箱的新邮件通知", []string{"监听新邮件", "(../dingtalk-event/SKILL.md)"}},
+		{"subscription command", "dingtalk-event/references/event-mail.md", "dws event consume user_mail_message_created", []string{"--email-uid"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content, err := os.ReadFile(filepath.Join(root, tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range strings.Split(string(content), "\n") {
+				if !strings.Contains(line, tc.entry) {
+					continue
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(line, want) {
+						t.Errorf("%s route %q missing %q", tc.path, tc.entry, want)
+					}
+				}
+				return
+			}
+			t.Errorf("%s missing route %q", tc.path, tc.entry)
+		})
+	}
+}
+
 func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 	_, filename, _, ok := runtime.Caller(0)
 	if !ok {
@@ -482,7 +515,8 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"<!-- dws-intent: event.listen.drive -->",
 		"<!-- dws-intent: event.listen.meeting.invited -->",
 		"16 个 EventKey",
-		"74 个公开个人 EventKey",
+		"75 个公开个人 EventKey",
+		"references/event-mail.md",
 		"references/event-yida.md",
 	} {
 		if !strings.Contains(string(skillContent), required) {
@@ -502,6 +536,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"event-oa.md",
 		"event-voip.md",
 		"event-todo.md",
+		"event-mail.md",
 		"event-card.md",
 		"event-contact.md",
 		"event-minutes.md",
@@ -562,6 +597,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"user_todo_task_create",
 		"user_todo_task_update",
 		"user_todo_task_delete",
+		"user_mail_message_created",
 		"user_card_action_triggered",
 		"user_contact_friend_request_received",
 		"user_contact_friend_added",
