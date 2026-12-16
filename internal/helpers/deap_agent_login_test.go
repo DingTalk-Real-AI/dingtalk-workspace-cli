@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/spf13/cobra"
 )
@@ -214,4 +216,99 @@ func newManageLoginTestCommand(t *testing.T, dryRun bool) *cobra.Command {
 		}
 	}
 	return leaf
+}
+
+func TestCrossPlatformCoverageDigitalEmployeeAuthCodeFailure(t *testing.T) {
+	setupConnectSupervisorSeams(t)
+	published, err := decodeMCPJSON(successfulPublishedDetail())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const raw = `{"dwsAuthCode":"one-time-secret"}`
+	source := &apperrors.Error{
+		Category: apperrors.CategoryAPI, Reason: "business_error", Message: "当前组织未开通该能力",
+		Hint: "Check employee permissions", Actions: []string{"Contact admin", "Bearer one-time-secret", raw},
+		Details: map[string]any{"body": raw}, RPCData: json.RawMessage(raw), Cause: errors.New(raw),
+		ServerDiag: apperrors.ServerDiagnostics{ServerErrorCode: "ACCESS_DENIED", TraceID: "trace-1741", TechnicalDetail: raw, FriendlyHint: raw},
+	}
+	caller := &receiptErrorOnlyCaller{err: errors.Join(errors.New(raw), source)}
+	InitDepsForTest(t, caller)
+	_, err = loginDigitalEmployee(context.Background(), deapConnectConfigDir(), "agent-1", "", published)
+	var got *apperrors.Error
+	if !errors.As(err, &got) || got.Category != apperrors.CategoryAPI || got.Reason != "business_error" ||
+		got.ServerDiag.ServerErrorCode != "ACCESS_DENIED" || got.ServerDiag.TraceID != "trace-1741" || apperrors.ExitCode(err) != 1 {
+		t.Fatalf("lost classification: %#v (%v)", got, err)
+	}
+	if got.Hint != source.Hint || len(got.Actions) != 1 || got.Actions[0] != "Contact admin" {
+		t.Fatalf("unexpected guidance: %q %q", got.Hint, got.Actions)
+	}
+	if errors.Is(err, source) || got.Cause != nil || got.Details != nil || got.RPCData != nil ||
+		got.ServerDiag.TechnicalDetail != "" || got.ServerDiag.FriendlyHint != "" || strings.Contains(err.Error(), "one-time-secret") {
+		t.Fatal("private diagnostics retained")
+	}
+
+	render := func(message string) string {
+		t.Helper()
+		var buf bytes.Buffer
+		env := output.NewFailureEnvelope(&output.ErrorInfo{Type: "api", ExitCode: 1, Message: message})
+		if err := output.WriteEnvelopeTo(&buf, env, output.FormatJSON, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		var rendered output.Envelope
+		if err := json.Unmarshal(buf.Bytes(), &rendered); err != nil {
+			t.Fatal(err)
+		}
+		return rendered.Error.Message
+	}
+	const prefix = "request digital employee auth code: "
+	if message := render(err.Error()); message != prefix+"当前组织未开通该能力 (ACCESS_DENIED)" {
+		t.Fatalf("rendered login failure = %q", message)
+	}
+	for _, tc := range []struct{ message, code, want string }{
+		{"当前组织未开通该能力", "", "当前组织未开通该能力"},
+		{"business error: code 403", "403", "business error: code 403"},
+		{raw, "ACCESS_DENIED", "business_error (ACCESS_DENIED)"},
+		{"[" + raw + "]", "", "business_error"},
+		{`response: "dwsAuthCode":"one-time-secret"`, "", "business_error"},
+		{"denied dwsAuthCode=one-time-secret", "", "denied [REDACTED]"},
+		{"denied dwsAuthCode: one-time-secret", "", "denied [REDACTED]"},
+		{"denied auth code='one-time-secret value'", "", "denied [REDACTED]"},
+		{"denied credential=one-time-secret", "", "denied [REDACTED]"},
+		{"denied Authorization: Bearer one-time-secret", "", "denied [REDACTED]"},
+		{"denied access_token=one-time-secret", "", "denied [REDACTED]"},
+	} {
+		source.Message = tc.message
+		source.ServerDiag.ServerErrorCode = tc.code
+		source.ServerDiag.TraceID = raw
+		_, err := loginDigitalEmployee(context.Background(), deapConnectConfigDir(), "agent-1", "", published)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.ServerDiag.TraceID != "" || err.Error() != prefix+tc.want || render(err.Error()) != prefix+tc.want {
+			t.Errorf("unexpected auth code failure for %q: %v", tc.message, err)
+		}
+	}
+	for _, message := range []string{"request digital employee authorization: one-time-secret", "Authorization: Bearer one-time-secret", "client_secret=one-time-secret"} {
+		if rendered := render(message); !strings.Contains(rendered, "[REDACTED]") || strings.Contains(rendered, "one-time-secret") {
+			t.Fatalf("expected redaction, got %q", rendered)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageDigitalEmployeePrivateErrors(t *testing.T) {
+	caller := &receiptErrorOnlyCaller{}
+	InitDepsForTest(t, caller)
+	for _, cause := range []error{nil, context.Canceled, context.DeadlineExceeded} {
+		caller.err = errors.Join(errors.New("private-body"), cause)
+		_, err := callDeapJSON(context.Background(), deapAgentAuthCodeTool, nil, true)
+		if err == nil || strings.Contains(err.Error(), "private-body") || (cause != nil && !errors.Is(err, cause)) {
+			t.Fatalf("private error = %v for cause %v", err, cause)
+		}
+	}
+	caller.err = apperrors.NewAPI("private-body", apperrors.WithReason("business_error"), apperrors.WithHint("dwsAuthCode=private-body"))
+	for _, tool := range []string{"send_personal_message", "list_messages_by_ids", "query_message_send_status"} {
+		_, err := callMachineMCPJSON(context.Background(), "im", tool, nil)
+		var typed *apperrors.Error
+		if err == nil || errors.As(err, &typed) || strings.Contains(err.Error(), "private-body") {
+			t.Fatalf("machine error = %v", err)
+		}
+	}
 }

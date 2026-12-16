@@ -5,8 +5,10 @@ package helpers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -82,7 +84,7 @@ func loginDigitalEmployee(ctx context.Context, configDir, agentUUID, requestedCl
 	stage = "request_auth_code"
 	authorization, err := callDeapJSON(ctx, deapAgentAuthCodeTool, authArgs, true)
 	if err != nil {
-		return nil, fmt.Errorf("request digital employee authorization: %w", err)
+		return nil, fmt.Errorf("request digital employee auth code: %w", err)
 	}
 	stage = "authorization_response"
 	authData := businessDataMap(authorization)
@@ -114,4 +116,70 @@ func loginDigitalEmployee(ctx context.Context, configDir, agentUUID, requestedCl
 		DigitalProfile: digitalProfile, DigitalToken: token,
 		SupervisorToken: supervisor,
 	}, nil
+}
+
+var authCodeDiagnosticID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
+var authCodePrivateGuidance = regexp.MustCompile(`(?i)[[:cntrl:]{}\[\]<>:=]|bearer|cookie|token|secret|password|credential|auth[ _-]?code|api[ _-]?key`)
+var authCodePayload = regexp.MustCompile(`[[:cntrl:]{}<>]|^\[|["']\s*:`)
+var authCodeSecret = regexp.MustCompile(`(?i)https?://|bearer\s+|(?:` +
+	`authorization|cookie|umid|x-dws-agent-ext|x-dingtalk-ext|` +
+	`(?:dws[ _-]?)?auth(?:orization)?[ _-]?code|api[ _-]?key|` +
+	`[a-z0-9_-]*(?:token|secret|password|credentials?))["']?\s*[:=：]`)
+
+// Only business errors have a runner-extracted errorMsg. Reject payloads and
+// cut off the entire credential suffix before wrapping, including quoted or
+// multi-word values. The output layer still redacts the final envelope.
+func digitalEmployeeBusinessMessage(message string) string {
+	message = strings.TrimSpace(message)
+	if authCodePayload.MatchString(message) {
+		return ""
+	}
+	if loc := authCodeSecret.FindStringIndex(message); loc != nil {
+		return message[:loc[0]] + "[REDACTED]"
+	}
+	return message
+}
+
+// The runner can source even hints and actions from the server. Drop suspect
+// entries whole, and never retain the original payloads or cause.
+func digitalEmployeeAuthCodeError(err error) error {
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) || typed == nil {
+		switch {
+		case errors.Is(err, context.Canceled):
+			return context.Canceled
+		case errors.Is(err, context.DeadlineExceeded):
+			return context.DeadlineExceeded
+		}
+		return errors.New("private MCP operation deap-dev/get_dws_auth_code failed")
+	}
+
+	safe := &apperrors.Error{Category: typed.Category, Message: "request failed"}
+	if authCodeDiagnosticID.MatchString(typed.Reason) {
+		safe.Reason = typed.Reason
+		safe.Message = typed.Reason
+	}
+	if typed.Category == apperrors.CategoryAPI && typed.Reason == "business_error" {
+		if message := digitalEmployeeBusinessMessage(typed.Message); message != "" {
+			safe.Message = message
+		}
+	}
+	if trace := typed.ServerDiag.TraceID; authCodeDiagnosticID.MatchString(trace) {
+		safe.ServerDiag.TraceID = trace
+	}
+	if code := typed.ServerDiag.ServerErrorCode; authCodeDiagnosticID.MatchString(code) {
+		safe.ServerDiag.ServerErrorCode = code
+		if !strings.Contains(safe.Message, code) {
+			safe.Message += " (" + code + ")"
+		}
+	}
+	if !authCodePrivateGuidance.MatchString(typed.Hint) {
+		safe.Hint = typed.Hint
+	}
+	for _, action := range typed.Actions {
+		if !authCodePrivateGuidance.MatchString(action) {
+			safe.Actions = append(safe.Actions, action)
+		}
+	}
+	return safe
 }
