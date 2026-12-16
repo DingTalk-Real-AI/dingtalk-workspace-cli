@@ -1081,24 +1081,30 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 	if deps.Caller.DryRun() {
 		return nil
 	}
-	raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "list_messages_by_ids", map[string]any{
+	ctx := cmd.Context()
+	raw, err := readTopicQuoteGuard(ctx, topicQuoteGuardMessageStep, map[string]any{
 		"openMsgIds": []string{openMessageID},
 	})
 	if err != nil {
-		return topicQuoteGuardUnavailable("im/list_messages_by_ids", "读取被引用消息失败，无法确认其是否属于话题圈，已阻止发送")
+		return err
 	}
 	messageData := map[string]any{}
 	if err := json.Unmarshal([]byte(raw), &messageData); err != nil {
 		return topicQuoteGuardUnavailable("im/list_messages_by_ids", "被引用消息响应无法解析，已阻止发送")
 	}
-	if err := validateTopicQuoteMessage(messageData, openConversationID, openMessageID); err != nil {
-		return topicQuoteGuardUnavailable("im/list_messages_by_ids", "无法确认被引用消息的会话与话题归属，已阻止发送")
+	if failure, err := validateTopicQuoteMessage(messageData, openConversationID, openMessageID); err != nil {
+		message := "无法确认被引用消息的会话与话题归属，已阻止发送"
+		if failure == "message_not_returned" {
+			message = "未读取到被引用消息（可能不存在、已撤回或当前身份不可见），无法确认其是否属于话题圈，回复尚未发送"
+		}
+		return topicQuoteGuardUnavailable("im/list_messages_by_ids", message,
+			apperrors.WithDetails(map[string]any{"guard_failure": failure, "reply_sent": false}))
 	}
-	raw, err = callMCPToolReturnTextOnServer(cmd.Context(), "chat", "get_conversation_info", map[string]any{
+	raw, err = readTopicQuoteGuard(ctx, topicQuoteGuardConversationStep, map[string]any{
 		"openConversationId": openConversationID,
 	})
 	if err != nil {
-		return topicQuoteGuardUnavailable("chat/get_conversation_info", "无法确认引用回复目标是否属于话题圈，已阻止发送")
+		return err
 	}
 	var data any
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
@@ -1112,13 +1118,13 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 		if !inspection.needsChannelLookup {
 			return topicQuoteGuardUnavailable("chat/get_conversation_info", "会话信息无法确认有效的话题圈标识，已阻止发送")
 		}
-		raw, err = callMCPToolReturnTextOnServer(cmd.Context(), "im", "search_groups", map[string]any{
+		raw, err = readTopicQuoteGuard(ctx, topicQuoteGuardSearchStep, map[string]any{
 			"keyword": inspection.conversationTitle,
 			"limit":   100,
 			"cursor":  "0",
 		})
 		if err != nil {
-			return topicQuoteGuardUnavailable("im/search_groups", "无法读取会话类型，已阻止发送")
+			return err
 		}
 		var searchData any
 		if err := json.Unmarshal([]byte(raw), &searchData); err != nil {
@@ -1134,7 +1140,10 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 	return nil
 }
 
-func validateTopicQuoteMessage(data map[string]any, openConversationID, openMessageID string) error {
+// validateTopicQuoteMessage returns a stable failure kind alongside the error
+// so a message that was not returned (missing, recalled or invisible) stays
+// distinguishable from a conversation mismatch.
+func validateTopicQuoteMessage(data map[string]any, openConversationID, openMessageID string) (string, error) {
 	wantConversationID := strings.TrimSpace(openConversationID)
 	for _, message := range chatmsg.ListMessageItems(data) {
 		if chatmsg.StableMessageID(message) != strings.TrimSpace(openMessageID) {
@@ -1142,14 +1151,14 @@ func validateTopicQuoteMessage(data map[string]any, openConversationID, openMess
 		}
 		messageConversationID := strings.TrimSpace(fmt.Sprint(chatmsg.ConversationID(message)))
 		if messageConversationID == "" || messageConversationID == "<nil>" {
-			return fmt.Errorf("message %s did not include an openConversationId", openMessageID)
+			return "message_conversation_missing", fmt.Errorf("message %s did not include an openConversationId", openMessageID)
 		}
 		if messageConversationID != wantConversationID {
-			return fmt.Errorf("message %s belongs to conversation %s, not %s", openMessageID, messageConversationID, wantConversationID)
+			return "message_conversation_mismatch", fmt.Errorf("message %s belongs to conversation %s, not %s", openMessageID, messageConversationID, wantConversationID)
 		}
-		return nil
+		return "", nil
 	}
-	return fmt.Errorf("message %s was not returned", openMessageID)
+	return "message_not_returned", fmt.Errorf("message %s was not returned", openMessageID)
 }
 
 type topicContainerState uint8
@@ -1306,13 +1315,14 @@ func detectTopicChannelState(value any, openConversationID, conversationTitle st
 	return topicContainerUnknown
 }
 
-func topicQuoteGuardUnavailable(operation, message string) error {
-	return apperrors.NewAPI(
-		message,
+func topicQuoteGuardUnavailable(operation, message string, extra ...apperrors.Option) error {
+	opts := []apperrors.Option{
 		apperrors.WithOperation(operation),
 		apperrors.WithReason("topic_quote_guard_unavailable"),
 		apperrors.WithOrigin("mcp_gateway"),
 		apperrors.WithRetryable(true),
-		apperrors.WithHint("确认消息与会话信息可读取后重试；Thread 回复请使用 chat thread reply"),
-	)
+		apperrors.WithExecutionStarted(false),
+		apperrors.WithHint("回复尚未发送；确认消息与会话信息可读取后重试，Thread 回复请使用 chat thread reply"),
+	}
+	return apperrors.NewAPI(message, append(opts, extra...)...)
 }
