@@ -58,7 +58,7 @@ func renameSkillPathNoReplaceFallback(source, destination string) (string, error
 	case info.IsDir():
 		return renameSkillDirNoReplaceFallback(source, destination)
 	case info.Mode().IsRegular():
-		return "", renameSkillFileNoReplaceFallback(source, destination, info.Mode().Perm())
+		return "", renameSkillFileNoReplaceFallback(source, destination, info)
 	default:
 		return "", &os.LinkError{
 			Op: "rename", Old: source, New: destination,
@@ -174,7 +174,7 @@ func moveSkillDirChildNoReplace(source, destination string) error {
 		_, err := renameSkillDirNoReplaceFallback(source, destination)
 		return err
 	case info.Mode().IsRegular():
-		return renameSkillFileNoReplaceFallback(source, destination, info.Mode().Perm())
+		return renameSkillFileNoReplaceFallback(source, destination, info)
 	case info.Mode()&os.ModeSymlink != 0:
 		return renameSkillSymlinkNoReplaceFallback(source, destination)
 	default:
@@ -262,9 +262,16 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 	return nil
 }
 
-// When hard links are unavailable, copyRegularSkillFile creates the target
-// with O_EXCL, syncs its contents and restores permissions before unlinking.
-func renameSkillFileNoReplaceFallback(source, destination string, mode os.FileMode) error {
+// A path lookup after publication cannot establish ownership. Hard links
+// must match the original source, copies the file created with O_EXCL.
+type skillChildPublication struct {
+	expected   os.FileInfo
+	pin        *os.File
+	linkTarget string
+}
+
+func renameSkillFileNoReplaceFallback(source, destination string, info os.FileInfo) error {
+	publication := skillChildPublication{expected: info}
 	if err := skillPathLink(source, destination); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
@@ -274,11 +281,14 @@ func renameSkillFileNoReplaceFallback(source, destination string, mode os.FileMo
 			!errors.Is(err, syscall.EOPNOTSUPP) && !isCrossDeviceError(err) {
 			return fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
 		}
-		if err := copyRegularSkillFile(source, destination, mode); err != nil {
+		if err := copySkillFileExclusive(source, destination, info.Mode().Perm(), &publication); err != nil {
+			if publication.pin != nil {
+				_ = publication.pin.Close()
+			}
 			return fmt.Errorf("独占复制 Skill 文件失败 %s: %w", destination, err)
 		}
 	}
-	return finishSkillChildMove(source, destination, "")
+	return publication.finish(source, destination)
 }
 
 // renameSkillSymlinkNoReplaceFallback recreates the link at the destination
@@ -294,29 +304,45 @@ func renameSkillSymlinkNoReplaceFallback(source, destination string) error {
 		}
 		return fmt.Errorf("发布 Skill 链接失败 %s: %w", destination, err)
 	}
-	return finishSkillChildMove(source, destination, target)
+	return (skillChildPublication{linkTarget: target}).finish(source, destination)
+}
+
+func (p skillChildPublication) verify(destination string, live os.FileInfo) error {
+	if (p.expected != nil && !os.SameFile(p.expected, live)) || !skillPathPinnedIdentityMatches(p.pin, live) {
+		return fmt.Errorf("%w：已发布目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, destination)
+	}
+	if p.linkTarget != "" {
+		target, err := skillPathReadlink(destination)
+		if err != nil || target != p.linkTarget {
+			return errors.Join(fmt.Errorf("%w：无法确认链接目标，保留 %s", ErrSkillPathPublicationUncertain, destination), err)
+		}
+	}
+	return nil
 }
 
 // The parent can only roll back children that returned success. If unlinking
 // the source fails, retract this child here, after proving it is still ours.
-func finishSkillChildMove(source, destination, linkTarget string) error {
+func (p skillChildPublication) finish(source, destination string) error {
 	// Keep the inode alive across the unlink attempt on filesystems where a
 	// replacement could immediately reuse both its number and timestamps.
-	pin, err := skillPathPinIdentity(destination)
-	if err != nil {
-		return fmt.Errorf("%w：固定已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+	if p.pin == nil {
+		var err error
+		p.pin, err = skillPathPinIdentity(destination)
+		if err != nil {
+			return fmt.Errorf("%w：固定已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+		}
 	}
-	if pin != nil {
-		defer pin.Close()
+	if p.pin != nil {
+		defer p.pin.Close()
 	}
 	published, err := skillPathLstat(destination)
 	if err != nil {
 		return fmt.Errorf("%w：记录已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
 	}
-	if !skillPathPinnedIdentityMatches(pin, published) {
-		return fmt.Errorf("%w：已发布目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, destination)
-	}
 	fileID := skillPathFileIdentity(destination)
+	if err := p.verify(destination, published); err != nil {
+		return err
+	}
 	removeErr := skillPathRemove(source)
 	if removeErr == nil {
 		return nil
@@ -332,11 +358,8 @@ func finishSkillChildMove(source, destination, linkTarget string) error {
 		skillPathFileIncarnation(published) != skillPathFileIncarnation(live) {
 		return errors.Join(removeErr, fmt.Errorf("%w：待撤回目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, destination))
 	}
-	if linkTarget != "" {
-		target, err := skillPathReadlink(destination)
-		if err != nil || target != linkTarget {
-			return errors.Join(removeErr, fmt.Errorf("%w：无法确认链接目标，保留 %s", ErrSkillPathPublicationUncertain, destination), err)
-		}
+	if err := p.verify(destination, live); err != nil {
+		return errors.Join(removeErr, err)
 	}
 	if err := skillPathRemove(destination); err != nil {
 		return errors.Join(removeErr, fmt.Errorf("撤回已发布目录项失败 %s: %w", destination, err))

@@ -415,15 +415,36 @@ function assertDirectoryClaimSync(destination, claim) {
 
 // The parent only records a child after the source has been removed. On
 // failure retract it here, without deleting a concurrent replacement.
-function retractChildSync(destination, published, cause) {
+function retractChildSync(destination, published, cause, fd) {
   try {
-    if (!published) throw new Error("could not establish publication identity");
+    // A transient failure of the first fstat must not orphan a new file.
+    // Only the still-open creation descriptor can supply a missing identity.
+    if (!published) published = fs.fstatSync(fd, { bigint: true });
     const live = fs.lstatSync(destination, { bigint: true, throwIfNoEntry: false });
     if (!live) return;
     if (!sameEntry(live, published)) throw new Error("destination identity changed");
     fs.unlinkSync(destination);
   } catch (err) {
     throw new AggregateError([cause, err], `${cause.message}; retract failed for ${destination}: ${err.message}`);
+  }
+}
+
+// copyFileSync closes the newly created file before returning. Keep the
+// exclusive descriptor instead, including while applying the original mode.
+function copySkillBytesSync(source, sourceStat, output) {
+  const input = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    if (!sameEntry(sourceStat, fs.fstatSync(input, { bigint: true }))) {
+      throw new Error(`Skill move source identity changed: ${source}`);
+    }
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    for (;;) {
+      const count = fs.readSync(input, buffer, 0, buffer.length, null);
+      if (!count) break;
+      fs.writeFileSync(output, buffer.subarray(0, count));
+    }
+  } finally {
+    fs.closeSync(input);
   }
 }
 
@@ -490,30 +511,28 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
         copy = true;
       }
     }
+    let fd;
     if (copy) {
       try {
-        fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+        fd = fs.openSync(destination, "wx", 0o600);
       } catch (err) {
         if (err.code === "EEXIST") throw destinationExistsError(destination);
         throw err;
       }
     }
     let published = copy ? null : sourceStat;
-    let fd;
     try {
       if (copy) {
-        // Keep the copy pinned through rollback. If the path check fails,
-        // fstat still supplies an independent witness for safe retraction.
-        fd = fs.openSync(destination, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-        const held = fs.fstatSync(fd, { bigint: true });
-        if (!held.isFile()) throw destinationExistsError(destination);
-        published = held;
-        if (!sameEntry(published, fs.lstatSync(destination, { bigint: true }))) throw destinationExistsError(destination);
-        fns.chmodFn(destination, mode);
+        published = fs.fstatSync(fd, { bigint: true });
+        copySkillBytesSync(source, sourceStat, fd);
+        fs.fchmodSync(fd, mode);
+      }
+      if (!sameEntry(published, fs.lstatSync(destination, { bigint: true }))) {
+        throw new Error(`Skill move destination identity changed: ${destination}`);
       }
       fs.unlinkSync(source);
     } catch (err) {
-      retractChildSync(destination, published, err);
+      retractChildSync(destination, published, err, fd);
       throw err;
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
@@ -773,8 +792,8 @@ function backupAndRemoveSkillDir(homeDir, dir, backups = null, options = {}) {
   return target;
 }
 
-// Resolve data packages without executing their code. Only an absent optional
-// dependency may fall back: a broken or modified installed package is fatal.
+// Resolution can find another installation's optional dependency higher up
+// the tree. Only use the exact version. Its assets must pass both checks.
 function verifiedAsset(suffix, filename) {
   const name = `dingtalk-workspace-cli-${suffix}`;
   const main = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
@@ -787,9 +806,10 @@ function verifiedAsset(suffix, filename) {
   const anchor = main.dwsUpgrade?.assets?.[filename];
   if (manifestPath) {
     const split = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    if (split.name !== name || split.version !== main.version || !anchor) {
+    if (split.name !== name || !anchor) {
       throw new Error(`unexpected or unanchored npm package: ${name}`);
     }
+    if (split.version !== main.version) manifestPath = undefined;
   }
   const dir = path.join(manifestPath ? path.dirname(manifestPath) : __dirname, "assets");
   const archive = path.join(dir, filename);

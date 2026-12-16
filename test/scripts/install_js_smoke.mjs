@@ -543,16 +543,56 @@ scenario("cross-device publication rolls back children through the injected rena
   }
 });
 
-for (const failure of ["identity", "source removal", "replacement", "retraction"]) {
+for (const method of ["copy", "hard link"]) {
+  scenario(`${method} refuses replacement before the first destination identity check`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-early-swap-"));
+    const source = path.join(tmp, "source");
+    const dest = path.join(tmp, "dest");
+    const aside = path.join(tmp, "aside");
+    const { linkSync, copyFileSync, fchmodSync } = fs;
+    const swap = () => {
+      fs.renameSync(dest, aside);
+      writeFile(dest, "foreign", 0o600);
+    };
+    try {
+      writeFile(source, "staged", 0o755);
+      fs.linkSync = (from, to) => {
+        if (method === "copy") throw Object.assign(new Error("no links"), { code: "EPERM" });
+        linkSync(from, to);
+        swap();
+      };
+      // Cover the old path-only copy and the new descriptor-based copy.
+      fs.copyFileSync = (...args) => { copyFileSync(...args); swap(); };
+      fs.fchmodSync = (fd, mode) => { fchmodSync(fd, mode); swap(); };
+      assert.throws(() => movePathRecoverablySync(source, dest), /identity changed/);
+      assert.equal(fs.readFileSync(source, "utf8"), "staged");
+      assert.equal(fs.readFileSync(aside, "utf8"), "staged");
+      assert.equal(fs.readFileSync(dest, "utf8"), "foreign");
+      assert.equal(fs.statSync(dest).mode & 0o777, 0o600);
+    } finally {
+      Object.assign(fs, { linkSync, copyFileSync, fchmodSync });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const failure of ["descriptor", "identity", "source removal", "replacement", "retraction"]) {
   scenario(`exclusive copy handles failure during ${failure}`, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-retract-"));
     const source = path.join(tmp, "src");
     const base = path.join(tmp, "base");
     const dest = path.join(base, "chat", "SKILL.md");
-    const { lstatSync, unlinkSync } = fs;
+    const { lstatSync, fstatSync, unlinkSync } = fs;
     let checked = false;
     try {
       writeFile(path.join(source, "chat", "SKILL.md"), "staged");
+      fs.fstatSync = (fd, options) => {
+        if (failure === "descriptor" && !checked && fs.existsSync(dest)) {
+          checked = true;
+          throw new Error("identity failed");
+        }
+        return fstatSync(fd, options);
+      };
       fs.lstatSync = (file, options) => {
         const stat = lstatSync(file, options);
         if (file === dest) {
@@ -576,7 +616,7 @@ for (const failure of ["identity", "source removal", "replacement", "retraction"
         }
         return unlinkSync(file);
       };
-      const expected = failure === "identity" ? /identity failed/ :
+      const expected = ["identity", "descriptor"].includes(failure) ? /identity failed/ :
         failure === "retraction" ? /unlink source failed.*unlink target failed/ : /unlink source failed/;
       assert.throws(() => publishManagedMultiSkillSetAtomically(tmp, source, base, ["chat"], [], {
         publishLinkFn() { throw Object.assign(new Error("no links"), { code: "EPERM" }); },
@@ -588,7 +628,7 @@ for (const failure of ["identity", "source removal", "replacement", "retraction"
         assert.ok(!fs.existsSync(path.dirname(dest)), "empty claim must be removed");
       }
     } finally {
-      Object.assign(fs, { lstatSync, unlinkSync });
+      Object.assign(fs, { lstatSync, fstatSync, unlinkSync });
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
@@ -736,12 +776,36 @@ function stageSplit(pkg, suffix, archive) {
   return dir;
 }
 
+scenario("ancestor packages for a different version do not shadow bundled assets", () => {
+  const { tmp, pkg, home } = stagePkg(smokeSkills);
+  try {
+    for (const suffix of [`${process.platform}-${process.arch}`, "skills"]) {
+      const name = `dingtalk-workspace-cli-${suffix}`;
+      const manifest = path.join(tmp, "node_modules", name, "package.json");
+      writeFile(manifest, JSON.stringify({ name, version: "1.2.2" }));
+      assert.equal(createRequire(path.join(pkg, "install.js")).resolve(`${name}/package.json`), fs.realpathSync(manifest));
+    }
+    const res = runInstall(pkg, home);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")));
+    assert.equal(fs.readFileSync(path.join(home, ".agents", "skills", "dingtalk-test", "SKILL.md"), "utf8"), "test\n");
+    fs.appendFileSync(path.join(pkg, "assets", assetName), "tampered");
+    assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 scenario("installed optional assets are verified against their own checksums and the main anchor", () => {
   const { tmp, pkg, home } = stagePkg(smokeSkills);
   try {
     const split = stageSplit(pkg, `${process.platform}-${process.arch}`, assetName);
     const file = path.join(split, assetName);
     const checksums = path.join(split, "checksums.txt");
+    const manifestFile = path.join(pkg, "package.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestFile));
+    manifest.dwsUpgrade.assets[assetName].size++;
+    writeFile(manifestFile, JSON.stringify(manifest));
+    assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+    sealAssets(pkg);
     fs.appendFileSync(file, "modified");
     assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
     const hash = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -755,7 +819,7 @@ scenario("installed optional assets are verified against their own checksums and
 
 for (const platform of ["openharmony", "link-fallback"]) {
   scenario(`${platform} copies executable Skills, records all targets and survives reinstall`, () => {
-    const { tmp, pkg, home } = stagePkg({ ...smokeSkills, "multi/dingtalk-test/run.py": "print(1)\n".repeat(200) });
+    const { tmp, pkg, home } = stagePkg({ ...smokeSkills, "multi/dingtalk-test/run.py": "print(1)\n".repeat(16000) });
     try {
       const assets = path.join(pkg, "assets");
       const runPy = path.join(tmp, "zip-stage", "multi", "dingtalk-test", "run.py");

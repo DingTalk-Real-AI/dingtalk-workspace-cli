@@ -253,7 +253,13 @@ func copySkillPathLexically(src, dst string) error {
 	}
 }
 
-func copyRegularSkillFile(src, dst string, mode os.FileMode) (err error) {
+func copyRegularSkillFile(src, dst string, mode os.FileMode) error {
+	return copySkillFileExclusive(src, dst, mode, nil)
+}
+
+// For a move, hand the exclusive open's identity to the transaction before
+// closing the writer. A plain staging copy needs no persistent witness.
+func copySkillFileExclusive(src, dst string, mode os.FileMode, publication *skillChildPublication) (err error) {
 	in, err := skillPathOpen(src)
 	if err != nil {
 		return err
@@ -276,6 +282,13 @@ func copyRegularSkillFile(src, dst string, mode os.FileMode) (err error) {
 	}()
 	if statErr != nil {
 		return statErr
+	}
+	if publication != nil {
+		publication.expected = created
+		publication.pin, err = skillPathPinIdentity(dst)
+		if err != nil {
+			return err
+		}
 	}
 	if _, err := skillPathCopyBytes(out, in); err != nil {
 		return err

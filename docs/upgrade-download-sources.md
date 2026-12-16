@@ -48,7 +48,7 @@ npm/pnpm 安装支持 `auto` 和 `npmmirror`，后者将镜像 Registry 交给�
 
 主包通过 `optionalDependencies` 固定同版本的 7 个平台包和 1 个跨平台 Skills 包。每个分包只含 `package.json`、一个发布归档及对应的 `assets/checksums.txt`。只有平台包声明 `os` 和 `cpu`。
 
-npm 安装时按平台和 Skills 分别选择分包。若某个分包未安装（镜像同步延迟、离线安装或省略可选依赖），对应归档从主包 `assets/` 读取。已安装分包的包名和版本必须匹配主包声明，归档摘要及大小必须匹配主包 `dwsUpgrade.assets`。Node.js 直接校验 SHA256 并解压，缺少校验记录或校验失败会中止安装。二进制仍放在主包 `vendor/`。主包保留全平台资源，安装体积未缩减。
+npm 安装时分别查找与主包同版本的平台包和 Skills 包。若某个分包未安装，或 Node.js 只在上层目录找到其他版本，安装器从主包 `assets/` 读取对应归档。同版本分包的包名必须匹配主包声明，归档摘要及大小必须匹配主包 `dwsUpgrade.assets`。Node.js 直接校验 SHA256 并解压，缺少校验记录或校验失败会中止安装。二进制仍放在主包 `vendor/`。主包保留全平台资源，安装体积未缩减。
 
 [OpenHarmony 安装说明](openharmony.md#install-and-upgrade-through-npm) 包含镜像安装与升级命令。在该平台上，每个需要单独适配的 Agent 都会收到实体副本，`skills-state.json` 中对应的 `multi_targets` 记录为 `copy`。
 

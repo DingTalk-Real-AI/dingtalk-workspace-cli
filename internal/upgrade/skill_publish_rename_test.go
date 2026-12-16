@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,6 +21,72 @@ func (mockSpecialInfo) Mode() os.FileMode  { return os.ModeNamedPipe }
 func (mockSpecialInfo) ModTime() time.Time { return time.Time{} }
 func (mockSpecialInfo) IsDir() bool        { return false }
 func (mockSpecialInfo) Sys() interface{}   { return nil }
+
+func TestCrossPlatformCoverageChildMoveEarlyReplacement(t *testing.T) {
+	for _, kind := range []string{"copy", "hardlink"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+			if err := os.WriteFile(src, []byte("staged"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// Windows can forbid renaming an open writer. Simulate the same
+			// replacement there by returning the foreign entry from Lstat.
+			foreign := filepath.Join(dir, "foreign")
+			if err := os.WriteFile(foreign, []byte("foreign"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			swap := func() {
+				if runtime.GOOS == "windows" && kind == "copy" {
+					testseam.Swap(t, &skillPathLstat, func(name string) (os.FileInfo, error) {
+						if name == dst {
+							return os.Lstat(foreign)
+						}
+						return os.Lstat(name)
+					})
+					return
+				}
+				if err := os.Rename(dst, dst+".aside"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(foreign, dst); err != nil {
+					t.Fatal(err)
+				}
+				foreign = dst
+			}
+			if kind == "copy" {
+				testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+				testseam.Swap(t, &skillPathSync, func(out *os.File) error {
+					if err := out.Sync(); err != nil {
+						return err
+					}
+					swap()
+					return nil
+				})
+			} else {
+				testseam.Swap(t, &skillPathLink, func(from, to string) error {
+					if err := os.Link(from, to); err != nil {
+						return err
+					}
+					swap()
+					return nil
+				})
+			}
+			testseam.Swap(t, &skillPathRemove, func(name string) error {
+				t.Fatalf("must not remove %s after replacement", name)
+				return os.ErrPermission
+			})
+			if _, err := renameSkillPathNoReplaceFallback(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
+				t.Fatalf("expected an ownership error: %v", err)
+			}
+			for file, want := range map[string]string{src: "staged", foreign: "foreign"} {
+				if data, err := os.ReadFile(file); err != nil || string(data) != want {
+					t.Fatalf("%s: %q, %v", file, data, err)
+				}
+			}
+		})
+	}
+}
 
 func TestCrossPlatformCoverageChildMoveSourceRemovalFailure(t *testing.T) {
 	for _, kind := range []string{"copy", "hardlink", "symlink"} {
@@ -84,8 +151,9 @@ func TestCrossPlatformCoverageChildMoveRetraction(t *testing.T) {
 		dir := t.TempDir()
 		src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
 		removeErr := errors.New("remove source")
+		removed := false
 		testseam.Swap(t, &skillPathReadlink, func(name string) (string, error) {
-			if name == src {
+			if name == src || !removed {
 				return "original", nil
 			}
 			return "foreign", nil
@@ -97,6 +165,7 @@ func TestCrossPlatformCoverageChildMoveRetraction(t *testing.T) {
 			if name != src {
 				t.Fatalf("removing a different link: %s", name)
 			}
+			removed = true
 			return removeErr
 		})
 		err := renameSkillSymlinkNoReplaceFallback(src, dst)

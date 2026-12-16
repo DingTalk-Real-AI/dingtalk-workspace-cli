@@ -28,8 +28,9 @@ dws upgrade --source npmmirror
 
 The main package requests the exact same version of
 `dingtalk-workspace-cli-openharmony-arm64` and `dingtalk-workspace-cli-skills`.
-If a mirror has not synced an optional package, the installer uses the
-corresponding archive bundled in the main package. It verifies SHA256 against
+If a mirror has not synced that version or Node.js finds a different version
+in a parent directory, the installer uses the corresponding archive bundled
+in the main package. It verifies SHA256 against
 `checksums.txt` before extracting with Node.js built-ins. A failed integrity
 check stops installation. These steps need no GitHub download, system archive
 utility or shell installer.
