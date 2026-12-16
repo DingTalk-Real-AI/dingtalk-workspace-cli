@@ -101,10 +101,8 @@ type Config struct {
 	// via env DWS_EVENT_DROP_WARN_PCT (read by the cobra layer).
 	DropWarnPercent int
 
-	// ReadyPipe receives a single byte ('R' on success, 'E' on failure)
-	// once the bus has either come up or failed startup, so the parent
-	// process forked by busctl/spawn can stop polling and either dial or
-	// surface the error. nil disables (foreground mode).
+	// ReadyPipe receives 'R' on success or 'E' followed by up to 4000 bytes
+	// of error text on startup failure, then closes. Nil disables signaling.
 	ReadyPipe *os.File
 
 	// Logger sink. Nil → slog.Default.
@@ -141,14 +139,19 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	log := cfg.Logger.With("component", "bus", "client_id", cfg.ClientID, "edition", cfg.Edition)
 
+	failStartup := func(err error) error {
+		log.Error("bus: startup failed", "err", err)
+		return failReady(cfg.ReadyPipe, err)
+	}
+
 	// 1. Acquire bus.lock
 	if err := daemonMkdirAll(cfg.WorkDir, config.DirPerm); err != nil {
-		return failReady(cfg.ReadyPipe, fmt.Errorf("bus: mkdir workdir: %w", err))
+		return failStartup(fmt.Errorf("bus: mkdir workdir: %w", err))
 	}
 	lockPath := filepath.Join(cfg.WorkDir, LockFileName)
 	lock, err := daemonAcquire(lockPath)
 	if err != nil {
-		return failReady(cfg.ReadyPipe, fmt.Errorf("bus: acquire lock: %w", err))
+		return failStartup(fmt.Errorf("bus: acquire lock: %w", err))
 	}
 	defer lock.Close()
 
@@ -164,13 +167,13 @@ func Run(ctx context.Context, cfg Config) error {
 		BusPID:       os.Getpid(),
 	}
 	if err := daemonWriteMeta(cfg.WorkDir, meta); err != nil {
-		return failReady(cfg.ReadyPipe, fmt.Errorf("bus: write meta: %w", err))
+		return failStartup(fmt.Errorf("bus: write meta: %w", err))
 	}
 
 	// 3. IPC listen
 	listener, err := daemonListen(cfg.IPCEndpoint)
 	if err != nil {
-		return failReady(cfg.ReadyPipe, fmt.Errorf("bus: ipc listen: %w", err))
+		return failStartup(fmt.Errorf("bus: ipc listen: %w", err))
 	}
 	defer listener.Close()
 
@@ -861,12 +864,15 @@ func signalReady(p *os.File) {
 	_ = p.Close()
 }
 
-// failReady writes 'E' to the ready pipe (if provided) and returns err.
-// Used by the startup-failure paths so the parent can distinguish "still
-// starting up" from "failed to start".
+// failReady reports the startup error within busctl.waitReady's 4096-byte limit.
 func failReady(p *os.File, err error) error {
 	if p != nil {
-		_, _ = p.Write([]byte{'E'})
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+			msg = msg[:min(len(msg), 4000)]
+		}
+		_, _ = p.WriteString("E" + msg)
 		_ = p.Close()
 	}
 	return err
