@@ -328,35 +328,6 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		}
 	}()
 
-	caps := runnerChannelCapabilities(binding.Channel)
-	ops := runnerChannelOperations(binding.Channel)
-	// Never discover local Bots or upload SOUL.md summaries before the server
-	// explicitly grants orcaBotsEnabled=true.
-	regReq := runnerRegisterRequest{
-		BindingID:       binding.BindingID,
-		Name:            binding.Name,
-		Channel:         binding.Channel,
-		ProtocolVersion: runnerProtocolVersion,
-		RunnerVersion:   runnerVersionDefault,
-		Location:        binding.Location,
-		WorkspaceName:   sanitizeRunnerWorkspaceName(binding.Options.WorkDir),
-		Operations:      w.effectiveOperations(ops),
-		Tags:            binding.Tags,
-		Capabilities:    w.effectiveCapabilities(caps),
-		MaxConcurrency:  maxConc,
-	}
-	regResp, err := w.client.Register(ctx, regReq)
-	if err != nil {
-		w.logError("register", "", "RPC_FAILED", err)
-		return err
-	}
-	registered = true
-	w.setServerBotsEnabled(regResp.OrcaBotsEnabled)
-	if regResp.BindingLimitReached {
-		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
-	}
-	w.startCompletionReplay(ctx)
-
 	consumer := internalPersonalEventConsumer
 	if consumer == nil {
 		w.logError("stream", "", "CONSUMER_UNAVAILABLE", nil)
@@ -437,7 +408,38 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		}
 	}
 
-	// Show the first useful action only once both sides of the stream are ready.
+	caps := runnerChannelCapabilities(binding.Channel)
+	ops := runnerChannelOperations(binding.Channel)
+	// Register only after both sides of the personal event stream are ready so
+	// cloud status does not report online=true/ready while local bus discovery
+	// is failing. Never discover local Bots or upload SOUL.md summaries before
+	// the server explicitly grants orcaBotsEnabled=true.
+	regReq := runnerRegisterRequest{
+		BindingID:       binding.BindingID,
+		Name:            binding.Name,
+		Channel:         binding.Channel,
+		ProtocolVersion: runnerProtocolVersion,
+		RunnerVersion:   runnerVersionDefault,
+		Location:        binding.Location,
+		WorkspaceName:   sanitizeRunnerWorkspaceName(binding.Options.WorkDir),
+		Operations:      w.effectiveOperations(ops),
+		Tags:            binding.Tags,
+		Capabilities:    w.effectiveCapabilities(caps),
+		MaxConcurrency:  maxConc,
+	}
+	regResp, err := w.client.Register(ctx, regReq)
+	if err != nil {
+		w.logError("register", "", "RPC_FAILED", err)
+		return err
+	}
+	registered = true
+	w.setServerBotsEnabled(regResp.OrcaBotsEnabled)
+	if regResp.BindingLimitReached {
+		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
+	}
+	w.startCompletionReplay(ctx)
+
+	// Show the first useful action only once both the event stream and cloud registration are ready.
 	if hint := runnerReadyHint(binding.Name); hint != "" {
 		fmt.Fprintln(os.Stderr, hint)
 	}

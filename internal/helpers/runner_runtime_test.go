@@ -700,22 +700,46 @@ func TestCrossPlatformCoverageRunnerBindingLimitNotice(t *testing.T) {
 	testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) {
 		return &fakeRunnerStreamOnlyForwarder{}, nil
 	})
-	// Stop after registration without opening a personal event stream.
+	// Missing personal event consumer must fail before cloud registration so the
+	// node is never advertised as online/ready while unable to receive tasks.
 	testseam.Swap(t, &internalPersonalEventConsumer, nil)
+	noStreamBridge := &fakeRunnerBridge{registerResp: runnerRegisterData{BindingLimitReached: true}}
+	testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return noStreamBridge })
+	noStreamStderr := captureDocFragmentStderr(t, func() {
+		_ = runRunnerWorker(t.Context(), runnerBinding{BindingID: "last", Name: "test"})
+	})
+	if strings.Contains(noStreamStderr, "已连接") {
+		t.Fatal("missing event stream cannot establish a ready connection")
+	}
+	if len(noStreamBridge.unregisters) != 0 {
+		t.Fatalf("missing event stream should fail before registration, got %d unregisters", len(noStreamBridge.unregisters))
+	}
+	if !strings.Contains(noStreamStderr, "stage=stream") || !strings.Contains(noStreamStderr, "code=CONSUMER_UNAVAILABLE") {
+		t.Fatalf("missing event stream diagnostic: %q", noStreamStderr)
+	}
+
 	for _, full := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		testseam.Swap(t, &internalPersonalEventConsumer, func(c context.Context, _ string, cb InternalPersonalEventCallbacks) error {
+			cb.OnReady()
+			cb.OnTransport(transport.StatusSource{Observed: true, State: "connected"})
+			<-c.Done()
+			return nil
+		})
 		bridge := &fakeRunnerBridge{registerResp: runnerRegisterData{BindingLimitReached: full}}
 		testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return bridge })
 		stderr := captureDocFragmentStderr(t, func() {
-			_ = runRunnerWorker(t.Context(), runnerBinding{BindingID: "last", Name: "test"})
+			go func() {
+				time.Sleep(15 * time.Millisecond)
+				cancel()
+			}()
+			_ = runRunnerWorker(ctx, runnerBinding{BindingID: "last", Name: "test"})
 		})
-		if strings.Contains(stderr, "已连接") {
-			t.Fatal("registration alone cannot establish a ready connection")
+		if !strings.Contains(stderr, "已连接") {
+			t.Fatalf("ready stream and registration must emit ready hint, got %q", stderr)
 		}
 		if len(bridge.unregisters) != 1 {
 			t.Fatal("worker did not finish registration")
-		}
-		if !strings.Contains(stderr, "stage=stream") || !strings.Contains(stderr, "code=CONSUMER_UNAVAILABLE") {
-			t.Fatalf("missing event stream diagnostic: %q", stderr)
 		}
 		for _, needle := range []string{"跨企业", "10 个", "离线", "--profile", "list --include-offline", "unbind --binding-id"} {
 			if strings.Contains(stderr, needle) != full {
@@ -751,16 +775,11 @@ func TestCrossPlatformCoverageRunnerWorkerErrorAndEdgeBranches(t *testing.T) {
 	testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) {
 		return &fakeRunnerStreamOnlyForwarder{reply: "ok"}, nil
 	})
-	bridge.registerErr = errors.New("reg err")
-	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
-		t.Fatal("expected register error")
-	}
-	bridge.registerErr = nil
 	testseam.Swap(t, &internalPersonalEventConsumer, nil)
 	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
 		t.Fatal("expected nil consumer error")
 	}
-	// Ready timeout.
+	// Ready timeout must fail before cloud registration.
 	testseam.Swap(t, &runnerReadyWaitTimeout, 15*time.Millisecond)
 	testseam.Swap(t, &internalPersonalEventConsumer, func(ctx context.Context, _ string, _ InternalPersonalEventCallbacks) error {
 		<-ctx.Done()
@@ -776,7 +795,7 @@ func TestCrossPlatformCoverageRunnerWorkerErrorAndEdgeBranches(t *testing.T) {
 	if err := runRunnerWorker(preCtx, runnerBinding{BindingID: "b"}); err != nil {
 		t.Fatalf("expected nil on cancel before ready, got %v", err)
 	}
-	// Consumer exits cleanly/with error before ready and after ready.
+	// Consumer exits cleanly/with error before ready (must not register).
 	testseam.Swap(t, &internalPersonalEventConsumer, func(context.Context, string, InternalPersonalEventCallbacks) error {
 		return errors.New("stream died")
 	})
@@ -789,6 +808,21 @@ func TestCrossPlatformCoverageRunnerWorkerErrorAndEdgeBranches(t *testing.T) {
 	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
 		t.Fatal("expected unexpected consumer exit before ready")
 	}
+	if len(bridge.unregisters) != 0 {
+		t.Fatalf("pre-ready stream failures must not register/unregister, got %d unregisters", len(bridge.unregisters))
+	}
+	// Register error after stream becomes ready.
+	bridge.registerErr = errors.New("reg err")
+	testseam.Swap(t, &internalPersonalEventConsumer, func(ctx context.Context, _ string, cb InternalPersonalEventCallbacks) error {
+		cb.OnReady()
+		cb.OnTransport(transport.StatusSource{Observed: true, State: "connected"})
+		<-ctx.Done()
+		return nil
+	})
+	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
+		t.Fatal("expected register error")
+	}
+	bridge.registerErr = nil
 	testseam.Swap(t, &internalPersonalEventConsumer, func(_ context.Context, _ string, cb InternalPersonalEventCallbacks) error {
 		cb.OnReady()
 		cb.OnTransport(transport.StatusSource{Observed: true, State: "connected"})
