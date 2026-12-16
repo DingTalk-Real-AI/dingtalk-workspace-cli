@@ -67,8 +67,8 @@ func TestBinaryClientProxy(t *testing.T) {
 		if e := json.NewDecoder(r.Body).Decode(&req); e != nil {
 			t.Error(e)
 		}
-		if r.Header.Get("Authorization") != "Bearer binary-token" || req.Stdin != "binary-pipe" || req.CWD != home || strings.Contains(strings.Join(req.Argv, " "), "binary-token") {
-			t.Errorf("proxy mapping cwd=%q want=%q stdin=%q argv=%v", req.CWD, home, req.Stdin, req.Argv)
+		if r.Header.Get("Authorization") != "Bearer binary-token" || req.Stdin != "binary-pipe" || req.CWD != "" || strings.Contains(strings.Join(req.Argv, " "), "binary-token") {
+			t.Error("expected sandbox default cwd, forwarded stdin and authorization, and token-free argv")
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"exit_code": 2, "stdout": "binary-out", "stderr": "binary-err"})
 	})
