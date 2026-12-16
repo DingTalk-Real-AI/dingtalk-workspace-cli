@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -212,7 +211,7 @@ func TestCrossPlatformCoverageAitableCommentUnifiedResponseBoundaries(t *testing
 func TestCrossPlatformCoverageAitableUnifiedDryRunPreservesPlan(t *testing.T) {
 	caller := &aitableTestCaller{dryRun: true}
 	installAitableDeps(t, caller)
-	result, ok := aitableUnifiedDryRunResult("create_comment", map[string]any{"baseId": "base-1"})
+	result, ok := aitableUnifiedDryRunResult(legacyTestContext(), "create_comment", map[string]any{"baseId": "base-1"})
 	if !ok {
 		t.Fatal("dry-run result was not selected")
 	}
@@ -232,7 +231,7 @@ func TestCrossPlatformCoverageAitableUnifiedDryRunPreservesPlan(t *testing.T) {
 func TestCrossPlatformCoverageAitableUnifiedDataRequiresDeclaredData(t *testing.T) {
 	caller := &aitableTestCaller{responses: []string{`{"success":true}`}}
 	installAitableDeps(t, caller)
-	if _, err := callAitableUnifiedDataContext(context.Background(), "create_comment", map[string]any{}); err == nil || !strings.Contains(err.Error(), "缺少非空 data") {
+	if _, err := callAitableUnifiedDataContext(legacyTestContext(), "create_comment", map[string]any{}); err == nil || !strings.Contains(err.Error(), "缺少非空 data") {
 		t.Fatalf("missing data error = %v", err)
 	}
 }

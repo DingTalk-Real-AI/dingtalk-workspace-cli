@@ -37,8 +37,8 @@ func executeTodoEdge(t *testing.T, caller *scriptedToolCaller, args ...string) e
 	}
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetIn(os.Stdin)
 	cmd.SetArgs(args)
 	return corecmd.ExecuteForTest(cmd)

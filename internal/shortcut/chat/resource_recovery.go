@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
@@ -21,11 +22,11 @@ func downloadWithRecovery(ctx context.Context, client *http.Client, initialURL s
 	if partSize == 0 {
 		return resourceDownload(ctx, client, initialURL, initialHeaders, dest, overwrite)
 	}
-	temp, err := os.CreateTemp(filepath.Dir(dest), "."+filepath.Base(dest)+".range-*")
+	temp, err := requestResourceTemp(ctx, filepath.Dir(dest), "."+filepath.Base(dest)+".range-*")
 	if err != nil {
 		return 0, err
 	}
-	defer func() { temp.Close(); os.Remove(temp.Name()) }()
+	defer func() { temp.Close(); execctx.Remove(ctx, temp.Name()) }()
 	currentURL, headers := initialURL, initialHeaders
 	var offset, total int64
 	total = -1
@@ -135,9 +136,9 @@ func downloadWithRecovery(ctx context.Context, client *http.Client, initialURL s
 		return 0, err
 	}
 	if overwrite {
-		err = resourceRename(temp.Name(), dest)
+		err = requestResourcePublish(ctx, temp.Name(), dest, true)
 	} else {
-		err = resourceLink(temp.Name(), dest)
+		err = requestResourcePublish(ctx, temp.Name(), dest, false)
 	}
 	if errors.Is(err, os.ErrExist) {
 		return 0, apperrors.NewValidation("目标已存在；需要覆盖时显式--overwrite")

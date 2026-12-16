@@ -6,7 +6,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"testing"
 
@@ -38,7 +38,7 @@ func executeUnifiedProductCommand(t *testing.T, root *cobra.Command, caller *scr
 	root.SetErr(&stderr)
 	root.SetArgs(args)
 
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		t.Fatalf("ExecuteContextC(%v): %v\nstderr:\n%s", args, err, stderr.String())

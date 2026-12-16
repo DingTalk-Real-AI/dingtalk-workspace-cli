@@ -43,7 +43,7 @@ func TestCrossPlatformCoverageRuntimeUserShortcutTakesPrecedenceOverReviewedFall
 			}
 			t.Fatalf("runtime shortcut was not mounted as an executable command: command=%#v user_defined=%v config=%q", runtimeCommand, userDefined, os.Getenv("DWS_CONFIG_DIR"))
 		}
-		root.SetOut(io.Discard)
+		root.SetOut(os.Stdout)
 		root.SetErr(io.Discard)
 		args := []string{"chat", "+members", "--sentinel", "fixture", "--mock", "--format", "json"}
 		root.SetArgs(args)

@@ -448,7 +448,7 @@ func loadConnectKnowledgeSource(cmd *cobra.Command, runner executor.Runner, clie
 	}
 	fetcher := runnerWikiFetcher{runner: runner}
 	cacheRoot := connectKnowledgeCacheRoot(clientID)
-	return loadWikiKnowledgeBase(cmd.Context(), fetcher, src, cacheRoot, logw), nil
+	return loadWikiKnowledgeBase(CommandContext(cmd), fetcher, src, cacheRoot, logw), nil
 }
 
 // connectKnowledgeCacheRoot is the per-robot knowledge cache root:

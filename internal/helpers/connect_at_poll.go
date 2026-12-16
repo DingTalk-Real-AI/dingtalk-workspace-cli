@@ -193,9 +193,9 @@ func (p *atMentionPoller) handleMessage(ctx context.Context, msg atMentionMessag
 		var reply string
 		var err error
 		if sf, ok := p.fwd.(streamingForwarder); ok && sf.canStream() {
-			reply, err = sf.forwardStream(context.Background(), convID, prompt, nil)
+			reply, err = sf.forwardStream(ctx, convID, prompt, nil)
 		} else {
-			reply, err = p.fwd.forward(context.Background(), convID, prompt)
+			reply, err = p.fwd.forward(ctx, convID, prompt)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[connect][at-poll] 转发失败 (%s, 耗时 %s): %v\n",

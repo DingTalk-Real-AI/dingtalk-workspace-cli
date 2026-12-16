@@ -45,6 +45,15 @@ func TryAcquire(path string) (*File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lock: open %s: %w", path, err)
 	}
+	return TryAcquireFile(f)
+}
+
+// TryAcquireFile takes ownership of an already securely opened file, including on failure.
+func TryAcquireFile(f *os.File) (*File, error) {
+	if f == nil {
+		return nil, fmt.Errorf("lock: nil file")
+	}
+	path := f.Name()
 	if err := acquireFileLock(f); err != nil {
 		_ = f.Close()
 		if isBusy(err) {

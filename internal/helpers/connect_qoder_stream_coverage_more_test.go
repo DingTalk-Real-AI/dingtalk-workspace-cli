@@ -44,7 +44,7 @@ func TestCrossPlatformCoverageQoderForwardStreamRemainingEdges(t *testing.T) {
 	installImmediateQoderAfter(t)
 	boom := errors.New("write failed")
 	f := activeQoderForwarder(qoderErrorWriteCloser{err: boom})
-	if _, err := f.forwardStream(context.Background(), "conv", "text", nil); err == nil {
+	if _, err := f.forwardStream(legacyTestContext(), "conv", "text", nil); err == nil {
 		t.Fatal("write error returned nil")
 	}
 
@@ -55,7 +55,7 @@ func TestCrossPlatformCoverageQoderForwardStreamRemainingEdges(t *testing.T) {
 	f.lines <- `{"type":"assistant","message":{"content":[{"type":"text","text":"delta"}]}}`
 	f.lines <- `{"type":"result","subtype":"success"}`
 	var deltas []string
-	reply, err := f.forwardStream(context.Background(), "conv", "text", func(delta string) { deltas = append(deltas, delta) })
+	reply, err := f.forwardStream(legacyTestContext(), "conv", "text", func(delta string) { deltas = append(deltas, delta) })
 	if err != nil || !strings.Contains(reply, "delta") || len(deltas) != 1 {
 		t.Fatalf("reply=%q deltas=%v err=%v", reply, deltas, err)
 	}
@@ -66,7 +66,7 @@ func TestCrossPlatformCoverageQoderForwardStreamRemainingEdges(t *testing.T) {
 	f = activeQoderForwarder(&qoderTestWriteCloser{})
 	f.sessions = sessions
 	f.lines <- `{"type":"result","subtype":"error","error":"API Error: failed"}`
-	if reply, err := f.forwardStream(context.Background(), "conv", "text", nil); err != nil || !strings.Contains(reply, "failed") {
+	if reply, err := f.forwardStream(legacyTestContext(), "conv", "text", nil); err != nil || !strings.Contains(reply, "failed") {
 		t.Fatalf("backend reply=%q err=%v", reply, err)
 	}
 	if sessions.id("conv") == oldID {
@@ -76,7 +76,7 @@ func TestCrossPlatformCoverageQoderForwardStreamRemainingEdges(t *testing.T) {
 	// A completed result with no result text and no deltas returns the no-text hint.
 	f = activeQoderForwarder(&qoderTestWriteCloser{})
 	f.lines <- `{"type":"result","subtype":"success"}`
-	if reply, err := f.forwardStream(context.Background(), "conv", "text", nil); err != nil || reply != "（本地 agent 无文本输出）" {
+	if reply, err := f.forwardStream(legacyTestContext(), "conv", "text", nil); err != nil || reply != "（本地 agent 无文本输出）" {
 		t.Fatalf("empty reply=%q err=%v", reply, err)
 	}
 
@@ -84,7 +84,7 @@ func TestCrossPlatformCoverageQoderForwardStreamRemainingEdges(t *testing.T) {
 	f = activeQoderForwarder(&qoderTestWriteCloser{})
 	f.sessions = sessions
 	close(f.lines)
-	if _, err := f.forwardStream(context.Background(), "conv", "text", nil); err == nil {
+	if _, err := f.forwardStream(legacyTestContext(), "conv", "text", nil); err == nil {
 		t.Fatal("closed output returned nil")
 	}
 }
@@ -110,7 +110,7 @@ func TestCrossPlatformCoverageQoderEnsureLockedRemainingEdges(t *testing.T) {
 	}
 
 	active := activeQoderForwarder(&qoderTestWriteCloser{})
-	if err := active.ensureLocked(context.Background()); err != nil {
+	if err := active.ensureLocked(legacyTestContext()); err != nil {
 		t.Fatalf("active ensure: %v", err)
 	}
 
@@ -125,7 +125,7 @@ func TestCrossPlatformCoverageQoderEnsureLockedRemainingEdges(t *testing.T) {
 		f.done <- tc.err
 		_, _ = f.stderr.Write([]byte(tc.stderr))
 		qoderExecCommand = func(string, ...string) *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) }
-		if err := f.ensureLocked(context.Background()); err == nil {
+		if err := f.ensureLocked(legacyTestContext()); err == nil {
 			t.Fatal("restart failure returned nil")
 		}
 	}
@@ -136,7 +136,7 @@ func TestCrossPlatformCoverageQoderEnsureLockedRemainingEdges(t *testing.T) {
 		cmd.Stdin = strings.NewReader("")
 		return cmd
 	}
-	if err := (&qoderStreamForwarder{name: "qoder"}).ensureLocked(context.Background()); err == nil {
+	if err := (&qoderStreamForwarder{name: "qoder"}).ensureLocked(legacyTestContext()); err == nil {
 		t.Fatal("stdin pipe error returned nil")
 	}
 	qoderExecCommand = func(string, ...string) *exec.Cmd {
@@ -144,7 +144,7 @@ func TestCrossPlatformCoverageQoderEnsureLockedRemainingEdges(t *testing.T) {
 		cmd.Stdout = io.Discard
 		return cmd
 	}
-	if err := (&qoderStreamForwarder{name: "qoder"}).ensureLocked(context.Background()); err == nil {
+	if err := (&qoderStreamForwarder{name: "qoder"}).ensureLocked(legacyTestContext()); err == nil {
 		t.Fatal("stdout pipe error returned nil")
 	}
 }
@@ -156,20 +156,20 @@ func TestCrossPlatformCoverageQoderInitializeAndIOEdges(t *testing.T) {
 	t.Cleanup(func() { qoderUUIDString = origUUID })
 	boom := errors.New("write")
 	f := &qoderStreamForwarder{name: "qoder", stdin: qoderErrorWriteCloser{err: boom}}
-	if err := f.initializeLocked(context.Background()); err == nil {
+	if err := f.initializeLocked(legacyTestContext()); err == nil {
 		t.Fatal("initialize write error returned nil")
 	}
 
 	f = activeQoderForwarder(&qoderTestWriteCloser{})
 	close(f.lines)
-	if err := f.initializeLocked(context.Background()); err == nil {
+	if err := f.initializeLocked(legacyTestContext()); err == nil {
 		t.Fatal("initialize read error returned nil")
 	}
 
 	f = activeQoderForwarder(&qoderTestWriteCloser{})
 	f.lines <- `{"type":"control_request","request_id":"req","request":{"subtype":"permission"}}`
 	f.lines <- `{"type":"control_response","response":{"subtype":"success","request_id":"dws_init_fixed"}}`
-	if err := f.initializeLocked(context.Background()); err != nil {
+	if err := f.initializeLocked(legacyTestContext()); err != nil {
 		t.Fatalf("initialize after control request: %v", err)
 	}
 
@@ -177,7 +177,7 @@ func TestCrossPlatformCoverageQoderInitializeAndIOEdges(t *testing.T) {
 	f.lines <- `{"type":"control_response","response":{"subtype":"error","request_id":"wrong","error":"ignored"}}`
 	// The generated request ID is unknown, so cancel after covering the control and
 	// unmatched-response paths.
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := f.initializeLocked(ctx); err == nil {
 		t.Fatal("cancelled initialize returned nil")
@@ -185,7 +185,7 @@ func TestCrossPlatformCoverageQoderInitializeAndIOEdges(t *testing.T) {
 
 	f = activeQoderForwarder(&qoderTestWriteCloser{})
 	f.lines <- `{"type":"control_response","response":{"subtype":"error","request_id":"dws_init_fixed","error":"initialize failed"}}`
-	if err := f.initializeLocked(context.Background()); err == nil {
+	if err := f.initializeLocked(legacyTestContext()); err == nil {
 		t.Fatal("initialize response error returned nil")
 	}
 
@@ -199,14 +199,14 @@ func TestCrossPlatformCoverageQoderInitializeAndIOEdges(t *testing.T) {
 	f.lines <- ""
 	f.lines <- "noise"
 	f.lines <- `{"ok":true}`
-	if line, err := f.readLineLocked(context.Background()); err != nil || line == "" {
+	if line, err := f.readLineLocked(legacyTestContext()); err != nil || line == "" {
 		t.Fatalf("read JSON line=%q err=%v", line, err)
 	}
 	for _, stderr := range []string{"", "stderr detail"} {
 		f = activeQoderForwarder(&qoderTestWriteCloser{})
 		_, _ = f.stderr.Write([]byte(stderr))
 		close(f.lines)
-		if _, err := f.readLineLocked(context.Background()); err == nil {
+		if _, err := f.readLineLocked(legacyTestContext()); err == nil {
 			t.Fatal("closed lines returned nil")
 		}
 	}
@@ -214,12 +214,12 @@ func TestCrossPlatformCoverageQoderInitializeAndIOEdges(t *testing.T) {
 		f = activeQoderForwarder(&qoderTestWriteCloser{})
 		f.done = make(chan error, 1)
 		f.done <- processErr
-		if _, err := f.readLineLocked(context.Background()); err == nil {
+		if _, err := f.readLineLocked(legacyTestContext()); err == nil {
 			t.Fatal("process exit returned nil")
 		}
 	}
 	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, err := f.readLineLocked(cancelled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel error=%v", err)

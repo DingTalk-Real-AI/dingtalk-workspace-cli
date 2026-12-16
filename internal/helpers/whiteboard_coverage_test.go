@@ -175,9 +175,9 @@ func TestCrossPlatformCoverageWhiteboardDocumentQueryValidation(t *testing.T) {
 			installWhiteboardTestCaller(t, caller)
 			var err error
 			if test.attrs {
-				_, err = queryWhiteboardCardAttrs(context.Background(), "n", "b")
+				_, err = queryWhiteboardCardAttrs(legacyTestContext(), "n", "b")
 			} else {
-				_, err = queryWhiteboardCardNode(context.Background(), "n", "b")
+				_, err = queryWhiteboardCardNode(legacyTestContext(), "n", "b")
 			}
 			if err == nil {
 				t.Fatal("expected query validation error")
@@ -186,7 +186,7 @@ func TestCrossPlatformCoverageWhiteboardDocumentQueryValidation(t *testing.T) {
 	}
 	caller := &whiteboardTestCaller{err: func(whiteboardTestCall, int) error { return errors.New("boom") }}
 	installWhiteboardTestCaller(t, caller)
-	if _, err := queryWhiteboardCardNode(context.Background(), "n", "b"); err == nil {
+	if _, err := queryWhiteboardCardNode(legacyTestContext(), "n", "b"); err == nil {
 		t.Fatal("expected caller error")
 	}
 }

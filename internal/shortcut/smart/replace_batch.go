@@ -278,7 +278,7 @@ func loadReplacePairs(rt *shortcut.RuntimeContext) ([]replacePair, error) {
 		return nil, err
 	}
 	if rt.Changed("json") {
-		text, err := localio.ReadTextInput(rt.Str("json"), rt.Command().InOrStdin(), 8<<20)
+		text, err := localio.ReadTextInputContext(rt.Command().Context(), rt.Str("json"), rt.Command().InOrStdin(), 8<<20)
 		if err != nil {
 			return nil, apperrors.NewValidation(err.Error())
 		}

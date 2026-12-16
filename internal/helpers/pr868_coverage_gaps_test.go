@@ -55,13 +55,13 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{
 			{text: `{"resourceUrl":"https://example.test/a","headers":{"X":"1"}}`},
 		}})
-		if _, err := downloadRemoteContent(context.Background(), "fid", 0); err != nil {
+		if _, err := downloadRemoteContent(legacyTestContext(), "fid", 0); err != nil {
 			t.Fatalf("download latest: %v", err)
 		}
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{
 			{text: `{"resourceUrl":"https://example.test/a"}`},
 		}})
-		if _, err := downloadRemoteContent(context.Background(), "nid", 3); err != nil {
+		if _, err := downloadRemoteContent(legacyTestContext(), "nid", 3); err != nil {
 			t.Fatalf("download version: %v", err)
 		}
 		diffDownloadLimited = func(context.Context, string, map[string]string) ([]byte, error) {
@@ -70,7 +70,7 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{
 			{text: `{"resourceUrl":"https://example.test/a"}`},
 		}})
-		if _, err := downloadRemoteContent(context.Background(), "fid", 0); err == nil {
+		if _, err := downloadRemoteContent(legacyTestContext(), "fid", 0); err == nil {
 			t.Fatal("expected download limited error")
 		}
 
@@ -84,7 +84,7 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 			installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{
 				{text: fmt.Sprintf(`{"result":{"name":"x","extension":%q}}`, tc.ext)},
 			}})
-			err := ensureMarkdownDiffType(context.Background(), "n1")
+			err := ensureMarkdownDiffType(legacyTestContext(), "n1")
 			if tc.ok && err != nil {
 				t.Fatalf("ext %q: %v", tc.ext, err)
 			}
@@ -105,7 +105,7 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 			_, _ = w.Write([]byte("data"))
 		}))
 		t.Cleanup(okSrv.Close)
-		got, err := defaultDiffDownloadLimited(context.Background(), okSrv.URL, map[string]string{"X-Test": "1"})
+		got, err := defaultDiffDownloadLimited(legacyTestContext(), okSrv.URL, map[string]string{"X-Test": "1"})
 		if err != nil || string(got) != "data" {
 			t.Fatalf("ok download: %v %q", err, got)
 		}
@@ -115,7 +115,7 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 			_, _ = w.Write([]byte("nope"))
 		}))
 		t.Cleanup(badStatus.Close)
-		if _, err := defaultDiffDownloadLimited(context.Background(), badStatus.URL, nil); err == nil {
+		if _, err := defaultDiffDownloadLimited(legacyTestContext(), badStatus.URL, nil); err == nil {
 			t.Fatal("expected non-200")
 		}
 
@@ -125,7 +125,7 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 			_, _ = w.Write([]byte("xxxx"))
 		}))
 		t.Cleanup(tooBigHeader.Close)
-		if _, err := defaultDiffDownloadLimited(context.Background(), tooBigHeader.URL, nil); err == nil {
+		if _, err := defaultDiffDownloadLimited(legacyTestContext(), tooBigHeader.URL, nil); err == nil {
 			t.Fatal("expected content-length guard")
 		}
 
@@ -147,7 +147,7 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 			_ = bufrw.Flush()
 		}))
 		t.Cleanup(chunkedBig.Close)
-		if _, err := defaultDiffDownloadLimited(context.Background(), chunkedBig.URL, nil); err == nil {
+		if _, err := defaultDiffDownloadLimited(legacyTestContext(), chunkedBig.URL, nil); err == nil {
 			t.Fatal("expected body size guard")
 		}
 
@@ -166,14 +166,14 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 		}))
 		t.Cleanup(readFail.Close)
 		maxDiffFileSize = 1000
-		if _, err := defaultDiffDownloadLimited(context.Background(), readFail.URL, nil); err == nil {
+		if _, err := defaultDiffDownloadLimited(legacyTestContext(), readFail.URL, nil); err == nil {
 			t.Fatal("expected read error")
 		}
 
-		if _, err := defaultDiffDownloadLimited(context.Background(), "http://%\x00", nil); err == nil {
+		if _, err := defaultDiffDownloadLimited(legacyTestContext(), "http://%\x00", nil); err == nil {
 			t.Fatal("expected bad url")
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		cancel()
 		if _, err := defaultDiffDownloadLimited(ctx, okSrv.URL, nil); err == nil {
 			t.Fatal("expected canceled ctx")
@@ -358,7 +358,7 @@ func TestCrossPlatformCoverageMarkdownDiffCommand(t *testing.T) {
 		installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{
 			{text: `{"extension":".MD","name":"x.md"}`},
 		}})
-		info := fetchFileInfo(context.Background(), "n")
+		info := fetchFileInfo(legacyTestContext(), "n")
 		if info.extension != "md" || info.name != "x.md" {
 			t.Fatalf("info=%+v", info)
 		}
@@ -637,8 +637,8 @@ func TestCrossPlatformCoverageDriveLatestRemaining(t *testing.T) {
 	installScriptedCaller(t, caller)
 	testseam.Protect(t, &os.Args)
 	os.Args = []string{"dws", "drive", "list"}
-	cmd := &cobra.Command{Use: "list"}
-	cmd.SetContext(context.Background())
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
+	cmd.SetContext(legacyTestContext())
 	if err := runDriveListLatest(cmd, map[string]any{"spaceId": "s"}, "folder", 5, "*.md", false); err != nil {
 		t.Fatalf("latest paginate: %v", err)
 	}
@@ -648,7 +648,7 @@ func TestCrossPlatformCoverageDriveLatestRemaining(t *testing.T) {
 		{text: `{"items":[{"name":"a.md","fileId":"1","type":"file"}],"nextToken":""}`},
 	}}
 	installScriptedCaller(t, caller2)
-	cmd2 := &cobra.Command{Use: "list"}
+	cmd2 := legacyCommand(&cobra.Command{Use: "list"})
 	if err := runDriveListLatest(cmd2, nil, "", 1, "", true); err != nil {
 		t.Fatalf("nil ctx: %v", err)
 	}
@@ -674,7 +674,7 @@ func TestCrossPlatformCoverageDriveDepthLatestTruncatedAndSortTime(t *testing.T)
 	sb.WriteString(`]}`)
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: sb.String()}}}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 2, driveListFilter{})
 	if err == nil || !strings.Contains(err.Error(), "LATEST_SCAN_TRUNCATED") {
 		t.Fatalf("err=%v, want LATEST_SCAN_TRUNCATED", err)
@@ -703,7 +703,7 @@ func TestCrossPlatformCoverageWhiteboardSeams(t *testing.T) {
 	installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{
 		{text: `{"blocks":[null,{"blockId":"b","jsonml":"[\"card\",{\"metadata\":{\"id\":\"w\"}}]"}]}`},
 	}})
-	if _, err := queryWhiteboardCardNode(context.Background(), "n", "b"); err != nil {
+	if _, err := queryWhiteboardCardNode(legacyTestContext(), "n", "b"); err != nil {
 		t.Fatalf("nil entry skip: %v", err)
 	}
 }

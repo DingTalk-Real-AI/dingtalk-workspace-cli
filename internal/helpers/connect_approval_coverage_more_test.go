@@ -60,13 +60,13 @@ func TestCrossPlatformCoverageApprovalGateLookupMutationAndAwaitEdges(t *testing
 	if got := g.Get("missing"); got != nil {
 		t.Fatalf("missing get=%v", got)
 	}
-	if got, ok := g.Await(context.Background(), "missing", time.Millisecond); ok || got != nil {
+	if got, ok := g.Await(legacyTestContext(), "missing", time.Millisecond); ok || got != nil {
 		t.Fatalf("missing await=(%v,%v)", got, ok)
 	}
 
 	first := g.Submit(ApprovalRequest{ID: "first", CreatedAt: time.Unix(1, 0)})
 	g.Decide(first.ID, true, "owner")
-	if got, ok := g.Await(context.Background(), first.ID, 0); !ok || got == nil {
+	if got, ok := g.Await(legacyTestContext(), first.ID, 0); !ok || got == nil {
 		t.Fatalf("decided await=(%v,%v)", got, ok)
 	}
 	g.markFailed(first.ID, strings.Repeat("failure", 100))
@@ -75,7 +75,7 @@ func TestCrossPlatformCoverageApprovalGateLookupMutationAndAwaitEdges(t *testing
 	}
 
 	pending := g.Submit(ApprovalRequest{ID: "pending"})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if got, ok := g.Await(ctx, pending.ID, 0); ok || got == nil {
 		t.Fatalf("cancelled await=(%v,%v)", got, ok)

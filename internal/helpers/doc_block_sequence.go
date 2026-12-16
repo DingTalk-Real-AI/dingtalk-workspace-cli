@@ -88,7 +88,7 @@ func prepareDecodedDocJSONMLNodes(cmd *cobra.Command, values []any) (string, err
 	}
 	if docSuggestionEnabled(cmd) {
 		wrapper := append([]any{"sequence", map[string]any{}}, nodes...)
-		if err := prepareInputNodeUUIDs(wrapper, mustGetBool(cmd, "fix-jsonml"), ""); err != nil {
+		if err := prepareInputNodeUUIDs(wrapper, mustGetBool(cmd, "fix-jsonml"), "", commandDiagnosticContext(cmd)); err != nil {
 			return "", err
 		}
 	}

@@ -127,7 +127,7 @@ func TestCrossPlatformCoverageInferExportFormatFromDocInfo(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			installScriptedCaller(t, &scriptedToolCaller{steps: tc.steps})
-			if got := inferExportFormatFromDocInfo(context.Background(), "node-1"); got != tc.want {
+			if got := inferExportFormatFromDocInfo(legacyTestContext(), "node-1"); got != tc.want {
 				t.Fatalf("format = %q, want %q", got, tc.want)
 			}
 		})
@@ -140,7 +140,7 @@ func TestCrossPlatformCoveragePollDriveExportJobTerminalStates(t *testing.T) {
 	installImmediateTiming(t)
 	installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"status":"PROCESSING"}`}}})
 
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, _, err := pollDriveExportJob(cancelled, "job-1"); err == nil || !strings.Contains(err.Error(), "导出轮询被取消") {
 		t.Fatalf("cancelled error = %v", err)
@@ -234,7 +234,7 @@ func TestCrossPlatformCoveragePollDriveExportJobTerminalStates(t *testing.T) {
 	for _, tc := range steps {
 		t.Run(tc.name, func(t *testing.T) {
 			installScriptedCaller(t, &scriptedToolCaller{steps: tc.steps})
-			url, name, err := pollDriveExportJob(context.Background(), "job-1")
+			url, name, err := pollDriveExportJob(legacyTestContext(), "job-1")
 			tc.check(t, url, name, err)
 		})
 	}
@@ -255,8 +255,8 @@ func executeDriveExportFailingWriter(t *testing.T, caller *scriptedToolCaller, a
 	installExampleGlobalFlags(root)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
 	return corecmd.ExecuteForTest(root)
 }

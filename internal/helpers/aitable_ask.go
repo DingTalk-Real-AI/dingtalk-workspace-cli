@@ -162,11 +162,12 @@ func runAitableAsk(cmd *cobra.Command, _ []string) error {
 
 // callAitableAsk 调用服务端 otable_ask 并输出结果；pending 时按 pending 结果返回续等命令。
 func callAitableAsk(cmd *cobra.Command, baseID string, args map[string]any) error {
-	if result, ok := aitableUnifiedDryRunResult(aitableAskToolName, args); ok {
+	if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), aitableAskToolName, args); ok {
 		return output.StoreResult(cmd.Context(), result)
 	}
 	ctx, cancel := aitableAskOperationContext(cmd)
 	defer cancel()
+	ctx = WithCaller(ctx, callerForContext(ctx))
 	// 按能力路由选服务：主服务（aitable）列出了 otable_ask 就用主服务，否则用辅助服务；
 	// 与其它新工具的上线方式一致，工具在哪个 MCP 上架都能调到。
 	server, err := resolveCompatibleToolServer(ctx, "aitable-helper", aitableAskToolName)

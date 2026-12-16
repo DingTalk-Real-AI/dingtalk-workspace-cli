@@ -82,7 +82,7 @@ func executeAtomicThreadCommandOutput(t *testing.T, caller *chatThreadCaller, ar
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		return stdout.Bytes(), err
@@ -104,7 +104,7 @@ func executeAtomicThreadDryRun(t *testing.T, caller *chatThreadCaller, args ...s
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		return stdout.Bytes(), err
@@ -725,7 +725,7 @@ func TestCrossPlatformCoverageAtomicThreadReplyUsesDirectThreadTarget(t *testing
 		t.Fatalf("calls = %#v, want one write", caller.calls)
 	}
 	call := caller.calls[0]
-	if call.product != "" || call.tool != "send_personal_message" || call.args["openConversationId"] != "thread-1" {
+	if call.product != "chat" || call.tool != "send_personal_message" || call.args["openConversationId"] != "thread-1" {
 		t.Fatalf("reply call = %#v", call)
 	}
 	if call.args["referenceOpenMessageId"] != nil || call.args["quotedMessage"] != nil {

@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,7 +24,7 @@ func TestCrossPlatformCoverageEmployeeDeviceIdentityFailureBoundaries(t *testing
 			deviceDir := filepath.Join(dir, "digital-employee-device")
 			switch scenario {
 			case "explicit":
-				id, err := employeeDeviceID(context.Background(), "explicit-device")
+				id, err := employeeDeviceID(legacyTestContext(), "explicit-device")
 				if err != nil || id != "explicit-device" {
 					t.Fatalf("id=%q err=%v", id, err)
 				}
@@ -34,7 +33,7 @@ func TestCrossPlatformCoverageEmployeeDeviceIdentityFailureBoundaries(t *testing
 				}
 				return
 			case "invalid":
-				if _, err := employeeDeviceID(context.Background(), "bad\nidentity"); err == nil {
+				if _, err := employeeDeviceID(legacyTestContext(), "bad\nidentity"); err == nil {
 					t.Fatal("accepted invalid device")
 				}
 				return
@@ -49,7 +48,7 @@ func TestCrossPlatformCoverageEmployeeDeviceIdentityFailureBoundaries(t *testing
 			case "write":
 				testseam.Swap(t, &employeeServerWrite, func(string, any) error { return errors.New("write unavailable") })
 			}
-			if _, err := employeeDeviceID(context.Background(), ""); err == nil {
+			if _, err := employeeDeviceID(legacyTestContext(), ""); err == nil {
 				t.Fatal("failure produced a device identity")
 			}
 		})
@@ -213,7 +212,7 @@ func TestCrossPlatformCoverageEmployeeIdentityLookupFailureBoundaries(t *testing
 			case "rejected":
 				caller.blocks[0].Text = `{"success":false}`
 			}
-			id, err := resolveExactOperatorOpenDingTalkID(context.Background(), token, "target")
+			id, err := resolveExactOperatorOpenDingTalkID(legacyTestContext(), token, "target")
 			if scenario == "keyed-result" {
 				if err != nil || id != "exact" {
 					t.Fatalf("id=%s err=%v", id, err)
@@ -221,7 +220,7 @@ func TestCrossPlatformCoverageEmployeeIdentityLookupFailureBoundaries(t *testing
 			} else if err == nil {
 				t.Fatal("invalid lookup accepted")
 			}
-			if _, err := resolveDigitalEmployeeManagedIdentity(context.Background(), token, "corp"); err == nil {
+			if _, err := resolveDigitalEmployeeManagedIdentity(legacyTestContext(), token, "corp"); err == nil {
 				t.Fatal("unverified managed identity accepted")
 			}
 		})

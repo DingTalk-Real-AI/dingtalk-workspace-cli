@@ -1,5 +1,7 @@
 package helpers
 
+import "context"
+
 import (
 	"encoding/json"
 	"sort"
@@ -189,7 +191,7 @@ func newCalendarCommand() *cobra.Command {
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("get_calendar_detail", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_calendar_detail", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventGetCmd, LeafSpec{
@@ -320,7 +322,7 @@ roomId 必须来自 dws calendar room search 返回；--calendar-id 可指定共
 			if err := applyCalendarEventOptions(cmd, toolArgs); err != nil {
 				return err
 			}
-			return callMCPTool("create_calendar_event", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_calendar_event", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventCreateCmd, LeafSpec{
@@ -434,7 +436,7 @@ eventId 可通过 dws calendar event list 查询。
 			if err := applyCalendarEventOptions(cmd, toolArgs); err != nil {
 				return err
 			}
-			return callMCPTool("update_calendar_event", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_calendar_event", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventUpdateCmd, LeafSpec{
@@ -495,7 +497,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("delete_calendar_event", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_calendar_event", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventDeleteCmd, LeafSpec{
@@ -556,7 +558,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v, _ := cmd.Flags().GetString("duration"); v != "" {
 				toolArgs["durationMinutes"] = v
 			}
-			return callMCPTool("list_suggested_event_times", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_suggested_event_times", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventSuggestCmd, LeafSpec{
@@ -630,7 +632,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("respond", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "respond", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventRespondCmd, LeafSpec{
@@ -697,7 +699,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("get_calendar_participants", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_calendar_participants", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(participantListCmd, LeafSpec{
@@ -759,7 +761,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("add_calendar_participant", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_calendar_participant", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(participantAddCmd, LeafSpec{
@@ -824,7 +826,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("remove_calendar_participant", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "remove_calendar_participant", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(participantDeleteCmd, LeafSpec{
@@ -1052,7 +1054,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("add_meeting_room", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_meeting_room", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(roomAddCmd, LeafSpec{
@@ -1115,7 +1117,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("delete_meeting_room", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_meeting_room", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(roomDeleteCmd, LeafSpec{
@@ -1167,9 +1169,9 @@ eventId 可通过 dws calendar event list 查询。
 				toolArgs["pageIndex"] = v
 			}
 			if len(toolArgs) == 0 {
-				return callMeetingRoomMCPTool("list_meeting_room_groups", nil)
+				return callMeetingRoomMCPTool(cmd.Context(), "list_meeting_room_groups", nil)
 			}
-			return callMeetingRoomMCPTool("list_meeting_room_groups", toolArgs)
+			return callMeetingRoomMCPTool(cmd.Context(), "list_meeting_room_groups", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(roomListGroupsCmd, LeafSpec{
@@ -1343,7 +1345,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
 			}
-			return callMCPTool("add_attachments", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_attachments", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(attachmentAddCmd, LeafSpec{
@@ -1394,7 +1396,7 @@ eventId 可通过 dws calendar event list 查询。
 		Long:    `查询当前用户主日历的访问控制列表——即"我的日历共享给了哪些人、各自什么权限"。注意：这不是查日历本列表（那是 book list）。`,
 		Example: `  dws calendar acl list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("list_acls", nil)
+			return callMCPToolContext(CommandContext(cmd), "list_acls", nil)
 		},
 	}
 	DeclareLeafMetadata(aclListCmd, LeafSpec{
@@ -1455,7 +1457,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v, _ := cmd.Flags().GetBool("no-notification"); v {
 				toolArgs["sendNotification"] = false
 			}
-			return callMCPTool("add_acl", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_acl", toolArgs)
 		},
 	}
 
@@ -1470,7 +1472,7 @@ eventId 可通过 dws calendar event list 查询。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("delete_acl", map[string]any{"aclId": aclID})
+			return callMCPToolContext(CommandContext(cmd), "delete_acl", map[string]any{"aclId": aclID})
 		},
 	}
 
@@ -1486,7 +1488,7 @@ eventId 可通过 dws calendar event list 查询。
 		`,
 		Example: `  dws calendar book list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("list_calendars", nil)
+			return callMCPToolContext(CommandContext(cmd), "list_calendars", nil)
 		},
 	}
 	DeclareLeafMetadata(bookListCmd, LeafSpec{
@@ -1531,7 +1533,7 @@ eventId 可通过 dws calendar event list 查询。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_calendar", map[string]any{"calendarId": calendarID})
+			return callMCPToolContext(CommandContext(cmd), "get_calendar", map[string]any{"calendarId": calendarID})
 		},
 	}
 	DeclareLeafMetadata(bookGetCmd, LeafSpec{
@@ -1582,7 +1584,7 @@ eventId 可通过 dws calendar event list 查询。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("search_calendar", map[string]any{"query": query})
+			return callMCPToolContext(CommandContext(cmd), "search_calendar", map[string]any{"query": query})
 		},
 	}
 	DeclareLeafMetadata(bookSearchCmd, LeafSpec{
@@ -1640,7 +1642,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "desc", "description"); v != "" {
 				toolArgs["description"] = v
 			}
-			return callMCPTool("update_calendar", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_calendar", toolArgs)
 		},
 	}
 
@@ -2141,7 +2143,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v := flagOrFallback(cmd, "language", "lang"); v != "" {
 				toolArgs["language"] = v
 			}
-			return callMCPTool("get_event_share_info", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_event_share_info", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventShareInfoCmd, LeafSpec{
@@ -2577,15 +2579,15 @@ func withMeetingRoomDisabledHint(err error) error {
 // CLI surface is currently `dws calendar room *`. On the upstream
 // "meeting room not enabled" business error (errorCode 400056) the generic
 // suggestion is replaced with a calendar-specific actionable hint.
-func callMeetingRoomMCPTool(toolName string, args map[string]any) error {
-	return withMeetingRoomDisabledHint(callMCPTool(toolName, args))
+func callMeetingRoomMCPTool(ctx context.Context, toolName string, args map[string]any) error {
+	return withMeetingRoomDisabledHint(callMCPToolContext(ctx, toolName, args))
 }
 
 // callSearchRoomsByName calls the search_rooms MCP tool (name-only fuzzy search,
 // no availability check) and injects a `searchMode` hint so callers know the
 // results are not filtered by time availability.
 func callSearchRoomsByName(cmd *cobra.Command, toolArgs map[string]any) error {
-	raw, err := callMCPToolReturnText(cmd.Context(), "search_rooms", toolArgs)
+	raw, err := callMCPToolReturnText(CommandContext(cmd), "search_rooms", toolArgs)
 	if err != nil {
 		return withMeetingRoomDisabledHint(err)
 	}
@@ -2595,7 +2597,7 @@ func callSearchRoomsByName(cmd *cobra.Command, toolArgs map[string]any) error {
 
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		deps.Out.PrintRaw(raw)
+		Out(cmd).PrintRaw(raw)
 		return nil
 	}
 
@@ -2610,17 +2612,17 @@ func callSearchRoomsByName(cmd *cobra.Command, toolArgs map[string]any) error {
 		parsed["hint"] = hint
 	}
 
-	switch deps.Caller.Format() {
+	switch Caller(CommandContext(cmd)).Format() {
 	case "json":
-		return deps.Out.PrintJSON(parsed)
+		return Out(cmd).PrintJSON(parsed)
 	case "raw", "table":
 		b, err := json.MarshalIndent(parsed, "", "  ")
 		if err == nil {
-			deps.Out.PrintRaw(string(b))
+			Out(cmd).PrintRaw(string(b))
 			return nil
 		}
 	}
-	deps.Out.PrintRaw(raw)
+	Out(cmd).PrintRaw(raw)
 	return nil
 }
 
@@ -2630,7 +2632,7 @@ func callSearchRoomsByName(cmd *cobra.Command, toolArgs map[string]any) error {
 // --start/--end are omitted (and also auto-corrects a past --start to now+1min),
 // which is otherwise invisible to the caller.
 func callMeetingRoomSearchResult(cmd *cobra.Command, toolArgs map[string]any, startProvided, endProvided, startCorrected bool) error {
-	raw, err := callMCPToolReturnText(cmd.Context(), "query_available_meeting_room", toolArgs)
+	raw, err := callMCPToolReturnText(CommandContext(cmd), "query_available_meeting_room", toolArgs)
 	if err != nil {
 		return withMeetingRoomDisabledHint(err)
 	}
@@ -2640,7 +2642,7 @@ func callMeetingRoomSearchResult(cmd *cobra.Command, toolArgs map[string]any, st
 
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		deps.Out.PrintRaw(raw)
+		Out(cmd).PrintRaw(raw)
 		return nil
 	}
 
@@ -2656,17 +2658,17 @@ func callMeetingRoomSearchResult(cmd *cobra.Command, toolArgs map[string]any, st
 		parsed["hint"] = hint
 	}
 
-	switch deps.Caller.Format() {
+	switch Caller(CommandContext(cmd)).Format() {
 	case "json":
-		return deps.Out.PrintJSON(parsed)
+		return Out(cmd).PrintJSON(parsed)
 	case "raw", "table":
 		b, err := json.MarshalIndent(parsed, "", "  ")
 		if err == nil {
-			deps.Out.PrintRaw(string(b))
+			Out(cmd).PrintRaw(string(b))
 			return nil
 		}
 	}
-	deps.Out.PrintRaw(raw)
+	Out(cmd).PrintRaw(raw)
 	return nil
 }
 
@@ -2705,7 +2707,7 @@ func attachRoomSearchRange(hint map[string]any, toolArgs map[string]any, startPr
 }
 
 func callFilteredBusyStatus(cmd *cobra.Command, toolArgs map[string]any) error {
-	raw, err := callMCPToolReturnText(cmd.Context(), "query_busy_status", toolArgs)
+	raw, err := callMCPToolReturnText(CommandContext(cmd), "query_busy_status", toolArgs)
 	if err != nil {
 		return err
 	}
@@ -2715,7 +2717,7 @@ func callFilteredBusyStatus(cmd *cobra.Command, toolArgs map[string]any) error {
 
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		deps.Out.PrintRaw(raw)
+		Out(cmd).PrintRaw(raw)
 		return nil
 	}
 
@@ -2738,26 +2740,26 @@ func callFilteredBusyStatus(cmd *cobra.Command, toolArgs map[string]any) error {
 		}
 	}
 
-	switch deps.Caller.Format() {
+	switch Caller(CommandContext(cmd)).Format() {
 	case "json":
-		return deps.Out.PrintJSON(parsed)
+		return Out(cmd).PrintJSON(parsed)
 	case "raw", "table":
 		b, err := json.MarshalIndent(parsed, "", "  ")
 		if err == nil {
-			deps.Out.PrintRaw(string(b))
+			Out(cmd).PrintRaw(string(b))
 			return nil
 		}
 	}
-	deps.Out.PrintRaw(raw)
+	Out(cmd).PrintRaw(raw)
 	return nil
 }
 
 func callSortedCalendarEvents(cmd *cobra.Command, toolName string, toolArgs map[string]any) error {
-	if deps.Caller.DryRun() {
-		return callMCPTool(toolName, toolArgs)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return callMCPToolContext(CommandContext(cmd), toolName, toolArgs)
 	}
 
-	raw, err := callMCPToolReturnText(cmd.Context(), toolName, toolArgs)
+	raw, err := callMCPToolReturnText(CommandContext(cmd), toolName, toolArgs)
 	if err != nil {
 		return err
 	}
@@ -2767,7 +2769,7 @@ func callSortedCalendarEvents(cmd *cobra.Command, toolName string, toolArgs map[
 
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		deps.Out.PrintRaw(raw)
+		Out(cmd).PrintRaw(raw)
 		return nil
 	}
 
@@ -2799,17 +2801,17 @@ func callSortedCalendarEvents(cmd *cobra.Command, toolName string, toolArgs map[
 		}
 	}
 
-	switch deps.Caller.Format() {
+	switch Caller(CommandContext(cmd)).Format() {
 	case "json":
-		return deps.Out.PrintJSON(parsed)
+		return Out(cmd).PrintJSON(parsed)
 	case "raw", "table":
 		b, err := json.MarshalIndent(parsed, "", "  ")
 		if err == nil {
-			deps.Out.PrintRaw(string(b))
+			Out(cmd).PrintRaw(string(b))
 			return nil
 		}
 	}
-	deps.Out.PrintRaw(raw)
+	Out(cmd).PrintRaw(raw)
 	return nil
 }
 

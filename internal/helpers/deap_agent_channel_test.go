@@ -81,7 +81,7 @@ func TestCrossPlatformCoverageDigitalEmployeeManagedIdentityRequiresOneExactUser
 		InitDepsForTest(t, &digitalEmployeeIdentityBlocksCaller{blocks: []edition.ContentBlock{{
 			Type: "text", Text: `{"result":[{"orgEmployeeModel":{"corpId":"employee-corp","orgUserId":"employee-user"}}]}`,
 		}}})
-		if _, err := resolveDigitalEmployeeManagedIdentity(context.Background(), "access-secret", "employee-corp"); err == nil {
+		if _, err := resolveDigitalEmployeeManagedIdentity(legacyTestContext(), "access-secret", "employee-corp"); err == nil {
 			t.Fatal("orgUserId-only identity was accepted")
 		}
 	})
@@ -91,7 +91,7 @@ func TestCrossPlatformCoverageDigitalEmployeeManagedIdentityRequiresOneExactUser
 			{Type: "text", Text: `{"result":[{"orgEmployeeModel":{"corpId":"employee-corp","userId":"employee-one"}}]}`},
 			{Type: "text", Text: `{"result":[{"orgEmployeeModel":{"corpId":"employee-corp","userId":"employee-two"}}]}`},
 		}})
-		if _, err := resolveDigitalEmployeeManagedIdentity(context.Background(), "access-secret", "employee-corp"); err == nil {
+		if _, err := resolveDigitalEmployeeManagedIdentity(legacyTestContext(), "access-secret", "employee-corp"); err == nil {
 			t.Fatal("multiple text-block identities were accepted")
 		}
 	})
@@ -100,7 +100,7 @@ func TestCrossPlatformCoverageDigitalEmployeeManagedIdentityRequiresOneExactUser
 		InitDepsForTest(t, &digitalEmployeeIdentityBlocksCaller{blocks: []edition.ContentBlock{{
 			Type: "text", Text: `{"result":[{"orgEmployeeModel":{"corpId":"employee-corp","userId":"employee-one"}},{"orgEmployeeModel":{"corpId":"employee-corp","userId":"employee-two"}}]}`,
 		}}})
-		if _, err := resolveDigitalEmployeeManagedIdentity(context.Background(), "access-secret", "employee-corp"); err == nil {
+		if _, err := resolveDigitalEmployeeManagedIdentity(legacyTestContext(), "access-secret", "employee-corp"); err == nil {
 			t.Fatal("multiple same-organization identities were accepted")
 		}
 	})
@@ -109,7 +109,7 @@ func TestCrossPlatformCoverageDigitalEmployeeManagedIdentityRequiresOneExactUser
 		InitDepsForTest(t, &digitalEmployeeIdentityBlocksCaller{blocks: []edition.ContentBlock{{
 			Type: "text", Text: `{"result":[{"orgEmployeeModel":{"corpId":"employee-corp","userId":"employee-one"}},{"orgEmployeeModel":{"corpId":"employee-corp"}}]}`,
 		}}})
-		if _, err := resolveDigitalEmployeeManagedIdentity(context.Background(), "access-secret", "employee-corp"); err == nil {
+		if _, err := resolveDigitalEmployeeManagedIdentity(legacyTestContext(), "access-secret", "employee-corp"); err == nil {
 			t.Fatal("same-organization record without UID was ignored")
 		}
 	})
@@ -118,7 +118,7 @@ func TestCrossPlatformCoverageDigitalEmployeeManagedIdentityRequiresOneExactUser
 		InitDepsForTest(t, &digitalEmployeeIdentityBlocksCaller{blocks: []edition.ContentBlock{{
 			Type: "text", Text: `{"result":[{"orgEmployeeModel":{"corpId":"employee-corp","userId":"employee-one","userid":"employee-two"}}]}`,
 		}}})
-		if _, err := resolveDigitalEmployeeManagedIdentity(context.Background(), "access-secret", "employee-corp"); err == nil {
+		if _, err := resolveDigitalEmployeeManagedIdentity(legacyTestContext(), "access-secret", "employee-corp"); err == nil {
 			t.Fatal("conflicting userId aliases were accepted")
 		}
 	})
@@ -212,7 +212,7 @@ func TestCrossPlatformCoverageDigitalEmployeeDeliveryRejectsMissingMessageIDAfte
 	InitDepsForTest(t, caller)
 	testseam.Swap(t, &deapChannelReceiptWait, func(context.Context, time.Duration) error { return nil })
 
-	_, err := resolveDigitalEmployeeDelivery(context.Background(), map[string]any{
+	_, err := resolveDigitalEmployeeDelivery(legacyTestContext(), map[string]any{
 		"result": map[string]any{"openTaskId": "task-1"},
 	}, "conversation-1", "idem-1")
 	if err == nil || !strings.Contains(err.Error(), "openMessageId") {

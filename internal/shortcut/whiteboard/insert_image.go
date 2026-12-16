@@ -22,6 +22,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -117,7 +118,7 @@ func preflightInsertImage(rt *shortcut.RuntimeContext) error {
 	if rt.Changed("part-id") && rt.Str("part-id") == "" || rt.Changed("page-id") && rt.Str("page-id") == "" {
 		return apperrors.NewValidation("目标 part-id/page-id 不能为空")
 	}
-	file, err := inspectLocalImage(rt.Str("file"))
+	file, err := inspectLocalImage(rt.Str("file"), rt.Command().Context())
 	if err != nil {
 		return err
 	}
@@ -153,8 +154,12 @@ func preflightInsertImage(rt *shortcut.RuntimeContext) error {
 	return nil
 }
 
-func inspectLocalImage(path string) (*imagePreflight, error) {
-	f, err := os.Open(path)
+func inspectLocalImage(path string, contexts ...context.Context) (*imagePreflight, error) {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	f, err := execctx.OpenFile(ctx, path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, apperrors.NewValidation("无法打开图片文件: " + err.Error())
 	}
@@ -314,18 +319,18 @@ func executeInsertImage(rt *shortcut.RuntimeContext) error {
 	if rt.DryRun() {
 		return rt.Output(map[string]any{"nodeId": rt.Str("node"), "uploaded": false, "committed": false, "verified": false, "dryRun": true, "preview": preview})
 	}
-	currentFile, err := inspectLocalImage(rt.Str("file"))
+	currentFile, err := inspectLocalImage(rt.Str("file"), rt.Command().Context())
 	if err != nil {
 		return err
 	}
 	if currentFile.fileDigest != preflight.fileDigest || currentFile.fileSize != preflight.fileSize {
 		return apperrors.NewValidation("图片在预览后发生变化；请重新执行插图命令")
 	}
-	privateDir, err := os.MkdirTemp("", "dws-whiteboard-image-")
+	privateDir, err := execctx.MkdirTemp(rt.Command().Context(), "", "dws-whiteboard-image-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(privateDir)
+	defer execctx.RemoveAll(rt.Command().Context(), privateDir)
 	return uploadStagedImage(rt, preflight, privateDir, preview)
 }
 
@@ -335,7 +340,7 @@ func executeInsertImage(rt *shortcut.RuntimeContext) error {
 func uploadStagedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight, privateDir string, preview map[string]any) error {
 	fileName := filepath.Base(rt.Str("file"))
 	privateFile := filepath.Join(privateDir, fileName)
-	if err := os.WriteFile(privateFile, preflight.fileBytes, 0600); err != nil {
+	if err := execctx.WriteFile(rt.Command().Context(), privateFile, preflight.fileBytes, 0600); err != nil {
 		return err
 	}
 	var upload map[string]any
@@ -349,7 +354,7 @@ func uploadStagedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight, p
 	if err != nil {
 		return apperrors.NewAPI("图片资源已上传，但无法保存本地回执（资源 ID "+resourceID+"）: "+err.Error(), apperrors.WithHint("请先核对白板与上传资源状态，勿盲目重复追加"))
 	}
-	postUploadFile, err := inspectLocalImage(rt.Str("file"))
+	postUploadFile, err := inspectLocalImage(rt.Str("file"), rt.Command().Context())
 	if err != nil || postUploadFile.fileDigest != preflight.fileDigest {
 		return imageRecoveryError(apperrors.NewValidation("图片在上传期间发生变化；已停止写入白板"), receiptFile)
 	}
@@ -416,7 +421,13 @@ func commitImageAfterDiff(rt *shortcut.RuntimeContext, preflight *imagePreflight
 }
 
 func persistImageReceipt(rt *shortcut.RuntimeContext, preflight *imagePreflight, upload map[string]any) (string, error) {
-	dir, err := imageReceiptDirectory()
+	var dir string
+	var err error
+	if execctx.IsServerMode(rt.Command().Context()) {
+		dir, err = execctx.ResolvePath(rt.Command().Context(), ".dws/whiteboard-image-receipts")
+	} else {
+		dir, err = imageReceiptDirectory()
+	}
 	if err != nil {
 		return "", err
 	}
@@ -425,14 +436,18 @@ func persistImageReceipt(rt *shortcut.RuntimeContext, preflight *imagePreflight,
 	if err != nil {
 		return "", err
 	}
-	if err := helpers.AtomicWriteJSON(path, data); err != nil {
+	if err := writeImageReceipt(rt.Command().Context(), path, data); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-func updateImageReceipt(path string, committed, verified bool) error {
-	data, err := os.ReadFile(path)
+func updateImageReceipt(path string, committed, verified bool, contexts ...context.Context) error {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	data, err := execctx.ReadFile(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -445,7 +460,7 @@ func updateImageReceipt(path string, committed, verified bool) error {
 	}
 	receipt["committed"], receipt["verified"] = committed, verified
 	data, _ = json.MarshalIndent(receipt, "", "  ") // Values came from JSON plus booleans.
-	return helpers.AtomicWriteJSON(path, data)
+	return writeImageReceipt(ctx, path, data)
 }
 
 func imageRecoveryError(err error, receiptFile string) error {
@@ -463,7 +478,7 @@ func commitInsertedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight,
 		if err != nil {
 			return imageRecoveryError(err, receiptFile)
 		}
-		if err := updateImageReceipt(receiptFile, true, false); err != nil {
+		if err := updateImageReceipt(receiptFile, true, false, rt.Command().Context()); err != nil {
 			return imageRecoveryError(err, receiptFile)
 		}
 		readback, err := rt.CallMCPData(serverWhiteboard, toolQuery, map[string]any{"nodeId": call.Args["nodeId"], "partId": call.Args["partId"]})
@@ -483,7 +498,7 @@ func commitInsertedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight,
 		if err != nil {
 			return imageRecoveryError(err, receiptFile)
 		}
-		if err := updateImageReceipt(receiptFile, true, false); err != nil {
+		if err := updateImageReceipt(receiptFile, true, false, rt.Command().Context()); err != nil {
 			return imageRecoveryError(err, receiptFile)
 		}
 		readArgs := map[string]any{"nodeId": call.Args["nodeId"], "view": "page", "pageId": receipt.PageID}
@@ -503,8 +518,19 @@ func commitInsertedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight,
 		}
 		result = projectStandaloneWhiteboardUpdateSuccess(call.Args, parsed, projected, receipt)
 	}
-	if err := updateImageReceipt(receiptFile, true, true); err != nil {
+	if err := updateImageReceipt(receiptFile, true, true, rt.Command().Context()); err != nil {
 		return imageRecoveryError(err, receiptFile)
 	}
 	return rt.Output(map[string]any{"nodeId": rt.Str("node"), "uploaded": true, "committed": true, "verified": true, "resourceId": resourceID, "receiptFile": receiptFile, "preview": preview, "update": result})
+}
+
+func writeImageReceipt(ctx context.Context, path string, data []byte) error {
+	if execctx.IsServerMode(ctx) {
+		if err := execctx.MkdirAll(ctx, filepath.Dir(path), 0700); err != nil {
+			return err
+		}
+		_, err := execctx.WriteStreamAtomic(ctx, path, bytes.NewReader(data))
+		return err
+	}
+	return helpers.AtomicWriteJSON(path, data)
 }

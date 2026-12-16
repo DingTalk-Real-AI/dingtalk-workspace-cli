@@ -48,6 +48,8 @@ GLOBAL_EXECUTION_CONTROL_FLAGS = frozenset(
         "mock",
         "output",
         "profile",
+        "proxy",
+        "no-proxy",
         "timeout",
         "token",
         "verbose",

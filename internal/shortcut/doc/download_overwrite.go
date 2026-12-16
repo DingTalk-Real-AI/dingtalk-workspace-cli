@@ -44,7 +44,7 @@ var DownloadOverwrite = shortcut.Shortcut{
 		} else if rt.Changed("resource-id") {
 			return apperrors.NewValidation("source=cover不能提供resource-id")
 		}
-		if err := localio.ValidateOutput(rt.Str("output")); err != nil {
+		if err := localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output")); err != nil {
 			return apperrors.NewValidation(err.Error())
 		}
 		return nil

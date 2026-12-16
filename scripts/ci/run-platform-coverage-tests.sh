@@ -14,7 +14,11 @@ coverpkg="$2"
 timeout="$3"
 shift 3
 tools_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-.}}/dws-platform-tests.XXXXXX")"
+# Match other native policy helpers: keep executable artifacts in the owned
+# repository runtime workspace unless the runner explicitly supplies a directory.
+scratch_parent="${RUNNER_TEMP:-${DWS_POLICY_TMPDIR:-$tools_dir/../../.worktrees/policy-tmp}}"
+mkdir -p "$scratch_parent"
+scratch="$(mktemp -d "$scratch_parent/dws-platform-tests.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 scratch="$(CDPATH= cd -- "$scratch" && pwd -P)"
 pattern='^(TestAllShortcuts|TestCrossPlatformCoverage)'
@@ -45,7 +49,9 @@ if [ -n "$app_package" ]; then
 	case "$app_binary" in
 		*.exe) coverage_dir="$(cygpath -am "$scratch")" ;;
 	esac
-	go test -c -coverpkg="$coverpkg" -covermode=atomic -o "$app_binary" "$app_package"
+	app_buildmode=default
+	case "$(go env GOOS)" in darwin) app_buildmode=pie ;; esac
+	go test -c -buildmode="$app_buildmode" -coverpkg="$coverpkg" -covermode=atomic -o "$app_binary" "$app_package"
 	(cd "$app_dir" && "$app_binary" "-test.list=$pattern") </dev/null > "$scratch/list"
 
 	# Exact anchors keep every selected top-level test in just one batch.

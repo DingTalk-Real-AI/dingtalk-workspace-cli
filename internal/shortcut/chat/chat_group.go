@@ -1385,7 +1385,7 @@ var ChatBatchAuditJoin = shortcut.Shortcut{
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		openCid := rt.StrFirst("group", "conversation-id")
-		items, err := helpers.ParseBatchAuditJoinItems(rt.Str("items"))
+		items, err := helpers.ParseBatchAuditJoinItemsContext(rt.Command().Context(), rt.Str("items"))
 		if err != nil {
 			return err
 		}

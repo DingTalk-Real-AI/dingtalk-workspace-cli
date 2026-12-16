@@ -653,8 +653,10 @@ var Export = shortcut.Shortcut{
 		{Name: "output", Type: shortcut.FlagString, Default: ".", Desc: "工作目录内相对路径（文件或目录）"},
 		{Name: "max-polls", Type: shortcut.FlagInt, Default: "30", Desc: "最大轮询次数"},
 	},
-	Tips:        []string{`dws doc +export --node <DOC_ID> --export-format docx --output ./exports/`, `dws doc +export --node <DOC_ID> --export-format markdown --output ./document.md`},
-	Validate:    func(rt *shortcut.RuntimeContext) error { return localio.ValidateOutput(rt.Str("output")) },
+	Tips: []string{`dws doc +export --node <DOC_ID> --export-format docx --output ./exports/`, `dws doc +export --node <DOC_ID> --export-format markdown --output ./document.md`},
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output"))
+	},
 	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"output"}, Description: "--output 必须是工作目录内相对路径；默认 no-clobber"}},
 	Execute:     executeExport,
 }
@@ -679,8 +681,10 @@ var Import = shortcut.Shortcut{
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"file"}, Description: "--file 必须是工作目录内已存在且不通过符号链接逃逸的相对路径"},
 	},
-	Tips:     []string{`dws doc +import --file ./report.docx`, `dws doc +import --file ./notes.md --workspace <WORKSPACE_ID> --name "会议纪要"`},
-	Validate: func(rt *shortcut.RuntimeContext) error { return validateWorkspaceInputPath("file", rt.Str("file")) },
+	Tips: []string{`dws doc +import --file ./report.docx`, `dws doc +import --file ./notes.md --workspace <WORKSPACE_ID> --name "会议纪要"`},
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		return validateWorkspaceInputPath("file", rt.Str("file"), rt.Command().Context())
+	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		if err := helpers.RunDocImportShortcut(rt.Command()); err != nil {
 			return docUnknownWriteError("doc.import", "import", "", err)
@@ -2240,7 +2244,7 @@ func executeExport(rt *shortcut.RuntimeContext) error {
 	if downloadURL == "" {
 		return docExportRecoveryError("doc_export_missing_download_url", "download", "导出任务已完成但响应缺少下载地址；请使用现有 jobId 重新查询", jobID, nil)
 	}
-	cwd, err := docGetwd()
+	cwd, err := docWorkingDir(rt)
 	if err != nil {
 		return err
 	}
@@ -2290,7 +2294,7 @@ func executeExportGet(rt *shortcut.RuntimeContext) error {
 	if downloadURL == "" {
 		return docExportRecoveryError("doc_export_missing_download_url", "download", "导出任务已完成但响应缺少下载地址", jobID, nil)
 	}
-	cwd, err := docGetwd()
+	cwd, err := docWorkingDir(rt)
 	if err != nil {
 		return err
 	}

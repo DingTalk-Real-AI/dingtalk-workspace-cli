@@ -61,11 +61,11 @@ func outputRecordQuery(rt *shortcut.RuntimeContext, records []map[string]any, pa
 	if len(wanted) > 0 {
 		return fmt.Errorf("projected fields are absent from the column catalog")
 	}
-	cwd, err := aitableWorkingDirectory()
+	cwd, err := aitableRequestWorkingDirectory(rt)
 	if err != nil {
 		return err
 	}
-	file, err := localio.PublishBytes(buffer.Bytes(), localio.PublishBytesOptions{BaseDir: cwd, Output: rt.Str("export-output"), PreferredName: "records.ndjson", MaxBytes: maxRecordArtifactBytes})
+	file, err := localio.PublishBytesContext(rt.Command().Context(), buffer.Bytes(), localio.PublishBytesOptions{BaseDir: cwd, Output: rt.Str("export-output"), PreferredName: "records.ndjson", MaxBytes: maxRecordArtifactBytes})
 	if err != nil {
 		return err
 	}

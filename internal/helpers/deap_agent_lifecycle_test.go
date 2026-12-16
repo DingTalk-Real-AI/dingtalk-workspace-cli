@@ -22,7 +22,7 @@ func TestCrossPlatformCoverageEmployeeLeaseHoldsTheSameProfileLockUntilStdinClos
 	auth.SetRuntimeProfile(b.DWSProfile)
 	t.Cleanup(func() { auth.SetRuntimeProfile("") })
 	cmd := newDeapConnectCommand()
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	_ = cmd.Flags().Set("agent-uuid", b.AgentUUID)
 	_ = cmd.Flags().Set("channel", "dsh")
 	_ = cmd.Flags().Set("binding-revision", "7")
@@ -41,7 +41,7 @@ func TestCrossPlatformCoverageEmployeeLeaseHoldsTheSameProfileLockUntilStdinClos
 	if _, err := io.ReadFull(readyOut, buf); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 50*time.Millisecond)
 	defer cancel()
 	if lock, err := auth.AcquireDualLock(ctx, filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "worker")); err == nil {
 		lock.Release()
@@ -52,7 +52,7 @@ func TestCrossPlatformCoverageEmployeeLeaseHoldsTheSameProfileLockUntilStdinClos
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := confirmEmployeeRuntimeReleased(context.Background(), b, ""); err != nil {
+	if err := confirmEmployeeRuntimeReleased(legacyTestContext(), b, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -62,7 +62,7 @@ func lifecycleFixture(t *testing.T) (string, digitalEmployeeBinding) {
 	dir := t.TempDir()
 	testseam.Swap(t, &deapConnectConfigDir, func() string { return dir })
 	b := digitalEmployeeBinding{SchemaVersion: 1, AgentUUID: "employee-test", DWSProfile: "corp:employee", Channel: "dsh", OperatorOpenDingTalkID: "operator", BindingRevision: 7, BindingState: "bound", DesiredState: "running"}
-	device, err := employeeDeviceID(context.Background(), "")
+	device, err := employeeDeviceID(legacyTestContext(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +85,11 @@ func TestCrossPlatformCoverageEmployeeLostLeaseIsQuarantinedUntilExactHostReleas
 		t.Fatal("crashed lease must not allow another worker")
 	}
 	for _, instance := range []string{"", "another-host"} {
-		if err := confirmEmployeeRuntimeReleased(context.Background(), b, instance); err == nil {
+		if err := confirmEmployeeRuntimeReleased(legacyTestContext(), b, instance); err == nil {
 			t.Fatal("foreign or empty runtime confirmation cleared quarantine")
 		}
 	}
-	if err := confirmEmployeeRuntimeReleased(context.Background(), b, guard.InstanceID); err != nil {
+	if err := confirmEmployeeRuntimeReleased(legacyTestContext(), b, guard.InstanceID); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkEmployeeLeaseGuard(b.DWSProfile); err != nil {
@@ -103,7 +103,7 @@ func lifecycleCmd(t *testing.T, action, id string) *cobra.Command {
 	if action == "bind" {
 		cmd = newDeapConnectCommand()
 	}
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.Flags().Bool("dry-run", false, "")
@@ -163,7 +163,7 @@ func TestCrossPlatformCoverageEmployeeUnbindUnknownRuntimePreservesOldBinding(t 
 	if current.BindingRevision != b.BindingRevision || current.Channel != "dsh" || current.BindingState != "unbinding" {
 		t.Fatalf("unsafe overwrite: %+v", current)
 	}
-	status := employeeLifecycleStatus(context.Background(), current)
+	status := employeeLifecycleStatus(legacyTestContext(), current)
 	if status["runtimeState"] != "unknown" || status["operationId"] == nil {
 		t.Fatal(status)
 	}

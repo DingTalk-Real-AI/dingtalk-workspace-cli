@@ -312,11 +312,11 @@ func runDocStyleCoverSet(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		if deps.Caller.DryRun() {
+		if Caller(CommandContext(cmd)).DryRun() {
 			cover["resourceId"] = fmt.Sprintf("(pending upload from --file %s)", filePath)
 		} else {
 			// 使用命令上下文，让 Ctrl-C 能够取消上传凭证获取与 OSS 上传两次网络请求。
-			ctx := cmd.Context()
+			ctx := CommandContext(cmd)
 			if ctx == nil {
 				ctx = context.Background()
 			}
@@ -328,7 +328,7 @@ func runDocStyleCoverSet(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	return callMCPToolOnServer("doc", docStyleToolName, map[string]any{
+	return CallMCPToolOnServerContext(CommandContext(cmd), "doc", docStyleToolName, map[string]any{
 		"nodeId": nodeID,
 		"cover":  cover,
 	})
@@ -339,7 +339,7 @@ func runDocStyleCoverClear(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return callMCPToolOnServer("doc", docStyleToolName, map[string]any{
+	return CallMCPToolOnServerContext(CommandContext(cmd), "doc", docStyleToolName, map[string]any{
 		"nodeId": nodeID,
 		"cover":  map[string]any{"action": "clear"},
 	})
@@ -359,7 +359,7 @@ func runDocStyleBackgroundSet(cmd *cobra.Command, _ []string) error {
 	if !isHexColor(color) {
 		return fmt.Errorf("--color must be a hex color like #E8F2FE, got %q", color)
 	}
-	return callMCPToolOnServer("doc", docStyleToolName, map[string]any{
+	return CallMCPToolOnServerContext(CommandContext(cmd), "doc", docStyleToolName, map[string]any{
 		"nodeId": nodeID,
 		"background": map[string]any{
 			"action":          "set",
@@ -373,7 +373,7 @@ func runDocStyleBackgroundClear(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return callMCPToolOnServer("doc", docStyleToolName, map[string]any{
+	return CallMCPToolOnServerContext(CommandContext(cmd), "doc", docStyleToolName, map[string]any{
 		"nodeId":     nodeID,
 		"background": map[string]any{"action": "clear"},
 	})
@@ -385,7 +385,7 @@ func runDocStyleGet(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return callMCPToolOnServer("doc", docStyleGetToolName, map[string]any{
+	return CallMCPToolOnServerContext(CommandContext(cmd), "doc", docStyleGetToolName, map[string]any{
 		"nodeId": nodeID,
 	})
 }
@@ -435,7 +435,7 @@ func isHexColor(s string) bool {
 // 入参 mimeType/fileSize 由调用方经 validateCoverImageFile 预校验得到；进度写 stderr，
 // 保证 --format json 时 stdout 只含合法 JSON。本函数一定发起网络请求，调用方须自行做 dry-run 短路。
 func uploadDocStyleImage(ctx context.Context, nodeID, filePath, fileName, mimeType string, fileSize int64) (string, error) {
-	deps.Out.PrintProgress(fmt.Sprintf("[1/2] 获取图片上传凭证 (%s, %d bytes)...", fileName, fileSize))
+	OutContext(ctx).PrintProgress(fmt.Sprintf("[1/2] 获取图片上传凭证 (%s, %d bytes)...", fileName, fileSize))
 	credText, err := callMCPToolReturnTextOnServer(ctx, "doc", "get_doc_attachment_upload_info", map[string]any{
 		"nodeId":   nodeID,
 		"fileName": fileName,
@@ -450,7 +450,7 @@ func uploadDocStyleImage(ctx context.Context, nodeID, filePath, fileName, mimeTy
 		return "", err
 	}
 
-	deps.Out.PrintProgress("[2/2] 上传图片到 OSS...")
+	OutContext(ctx).PrintProgress("[2/2] 上传图片到 OSS...")
 	ossHeaders := map[string]string{"Content-Type": mimeType}
 	if err := httpPutFile(ctx, uploadURL, ossHeaders, filePath, fileSize); err != nil {
 		return "", err

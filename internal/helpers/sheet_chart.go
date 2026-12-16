@@ -3,7 +3,7 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -146,7 +146,7 @@ func newChartCmd() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("chart-id"); v != "" {
 				toolArgs["floatChartId"] = v
 			}
-			return callMCPTool("list_float_charts", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_float_charts", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chartListCmd, LeafSpec{
@@ -230,7 +230,7 @@ position.col 使用列字母表示法（如 "A"、"AA"），不支持数字形�
 				return fmt.Errorf("--properties 为必填参数")
 			}
 			if strings.HasPrefix(propsStr, "@") {
-				data, err := os.ReadFile(strings.TrimPrefix(propsStr, "@"))
+				data, err := execctx.ReadFile(CommandContext(cmd), strings.TrimPrefix(propsStr, "@"))
 				if err != nil {
 					return fmt.Errorf("读取文件失败: %w", err)
 				}
@@ -244,7 +244,7 @@ position.col 使用列字母表示法（如 "A"、"AA"），不支持数字形�
 				return err
 			}
 
-			return callMCPTool("create_float_chart", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "create_float_chart", map[string]any{
 				"nodeId":     mustGetFlag(cmd, "node"),
 				"sheetId":    mustGetFlag(cmd, "sheet-id"),
 				"properties": props,
@@ -313,7 +313,7 @@ position.col 使用列字母表示法（如 "A"、"AA"），不支持数字形�
 				return fmt.Errorf("--properties 为必填参数")
 			}
 			if strings.HasPrefix(propsStr, "@") {
-				data, err := os.ReadFile(strings.TrimPrefix(propsStr, "@"))
+				data, err := execctx.ReadFile(CommandContext(cmd), strings.TrimPrefix(propsStr, "@"))
 				if err != nil {
 					return fmt.Errorf("读取文件失败: %w", err)
 				}
@@ -327,7 +327,7 @@ position.col 使用列字母表示法（如 "A"、"AA"），不支持数字形�
 				return err
 			}
 
-			return callMCPTool("update_float_chart", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_float_chart", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"floatChartId": mustGetFlag(cmd, "chart-id"),
@@ -384,7 +384,7 @@ chart-id 可通过 chart list 获取。`,
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("delete_float_chart", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_float_chart", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chartDeleteCmd, LeafSpec{

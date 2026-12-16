@@ -211,7 +211,7 @@ func newContactDeptCreateCommand() *cobra.Command {
 				}
 				toolArgs["superDeptId"] = parentID
 			}
-			return callMCPTool("department_create", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "department_create", toolArgs)
 		},
 	}
 	cmd.Flags().String("name", "", "部门名称 (必填)")
@@ -279,7 +279,7 @@ parentId 不接受 0；-1 仅表示根层级角色组，创建角色时必须传
 			if createType == "group" {
 				parentID = -1
 			}
-			return callMCPTool("add_label", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_label", map[string]any{
 				"parentId": parentID,
 				"labelModel": map[string]any{
 					"name": name,
@@ -328,7 +328,7 @@ func newContactLabelUpdateCommand() *cobra.Command {
 			if name == "" {
 				return fmt.Errorf("--%s 不能为空", contactFirstSetFlagName(cmd, "name", "label-name", "labelName"))
 			}
-			return callMCPTool("update_label", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_label", map[string]any{
 				"labelId": labelID,
 				"label": map[string]any{
 					"name": name,
@@ -362,7 +362,7 @@ func newContactLabelDeleteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("delete_label", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_label", map[string]any{
 				"id": id,
 			})
 		},
@@ -396,7 +396,7 @@ func newContactLabelAddMembersCommand() *cobra.Command {
 			if len(staffIDs) == 0 {
 				return fmt.Errorf("--users 至少需要一个成员 ID")
 			}
-			return callMCPTool("add_label_members", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_label_members", map[string]any{
 				"labelIds": labelIDs,
 				"staffIds": staffIDs,
 			})
@@ -441,7 +441,7 @@ func newContactLabelRemoveMembersCommand() *cobra.Command {
 			if len(staffIDs) == 0 {
 				return fmt.Errorf("--users 至少需要一个成员 ID")
 			}
-			return callMCPTool("remove_label_members", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_label_members", map[string]any{
 				"labelIds": labelIDs,
 				"staffIds": staffIDs,
 			})
@@ -490,7 +490,7 @@ func newContactLabelUpdateMemberScopeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("update_label_member_scope", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_label_member_scope", map[string]any{
 				"staffId": staffID,
 				"labelId": labelID,
 				"deptIds": deptIDs,
@@ -529,7 +529,7 @@ func newContactExtFieldListCommand() *cobra.Command {
 认证信息（corpId、optUserId）由系统自动注入，无需手动传入。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return callMCPTool("get_org_ext_fields", map[string]any{})
+			return callMCPToolContext(CommandContext(cmd), "get_org_ext_fields", map[string]any{})
 		},
 	}
 	return cmd
@@ -551,7 +551,7 @@ func newContactExtFieldCreateCommand() *cobra.Command {
 			if name == "" {
 				return fmt.Errorf("--%s 不能为空", contactFirstSetFlagName(cmd, "name", "field-name", "fieldName"))
 			}
-			return callMCPTool("add_org_ext_attrs", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_org_ext_attrs", map[string]any{
 				"orgEmpAttrModels": []map[string]any{
 					{"name": name, "orgSelfTag": int64(1), "newAdd": true},
 				},
@@ -601,7 +601,7 @@ func newContactExtFieldUpdateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("update_org_ext_attrs", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_org_ext_attrs", map[string]any{
 				"orgEmpAttrModels": []map[string]any{
 					{"code": code, "orgSelfTag": orgSelfTag, "clientDisplay": clientDisplay, "isSearch": isSearch},
 				},
@@ -655,7 +655,7 @@ func newContactExtFieldDeleteCommand() *cobra.Command {
 			} else {
 				orgSelfTag = 1
 			}
-			return callMCPTool("remove_org_ext_attrs", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_org_ext_attrs", map[string]any{
 				"orgEmpAttrModels": []map[string]any{
 					{"code": code, "orgSelfTag": orgSelfTag, "toDelete": true},
 				},
@@ -704,7 +704,7 @@ func newContactDeptUpdateCommand() *cobra.Command {
 				}
 				toolArgs["superDeptId"] = parentID
 			}
-			return callMCPTool("department_update", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "department_update", toolArgs)
 		},
 	}
 	cmd.Flags().String("dept", "", "部门 ID (必填)")
@@ -757,7 +757,7 @@ func newContactUserUpdateCommand() *cobra.Command {
 			if !changed {
 				return fmt.Errorf("至少需要一个修改项：--org-user-name、--depts 或 --master-user-id")
 			}
-			return callMCPTool("employee_update", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "employee_update", toolArgs)
 		},
 	}
 	cmd.Flags().String("user-id", "", "要修改的员工 userId (必填)")
@@ -794,7 +794,7 @@ func newContactUserUpdateSelfCommand() *cobra.Command {
 			if len(toolArgs) == 0 {
 				return fmt.Errorf("至少需要一个修改项：--nick 或 --avatar-file-id")
 			}
-			return callMCPTool("self_user_profile_update", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "self_user_profile_update", toolArgs)
 		},
 	}
 	cmd.Flags().String("nick", "", "新昵称（可选）")
@@ -827,7 +827,7 @@ func newContactUserUpdateOwnnessCommand() *cobra.Command {
 			if ownnessText == "" {
 				return fmt.Errorf("--ownness-text 不能为空")
 			}
-			return callMCPTool("user_ownness_update", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "user_ownness_update", map[string]any{
 				"userId":      userID,
 				"ownnessText": ownnessText,
 			})
@@ -882,7 +882,7 @@ func newContactAccountUpdateCommand() *cobra.Command {
 			if len(toolArgs) == 1 {
 				return fmt.Errorf("至少需要一个修改项：--org-user-name、--depts、--master-user-id、--nick 或 --avatar-file-id")
 			}
-			return callMCPTool("exclusive_account_user_update", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "exclusive_account_user_update", toolArgs)
 		},
 	}
 	cmd.Flags().String("user-id", "", "被修改企业账号的 userId (必填)")
@@ -1038,7 +1038,7 @@ func newContactExclusiveAccountSetStatusCommand(verb, verbLabel, statusValue str
 			if staffID == "" {
 				return fmt.Errorf("--%s 不能为空", contactFirstSetFlagName(cmd, "staff-id", "user-id", "userid", "staffId"))
 			}
-			return callMCPTool("exclusive_account_set_status", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "exclusive_account_set_status", map[string]any{
 				// MCP 工具运行时入参字段名为 uesrId（平台 inputMappings 的历史笔误，
 				// 已发布版本不可改名），CLI 传参必须与其保持一致，勿"修正"为 userId。
 				"uesrId": staffID,
@@ -1090,7 +1090,7 @@ func newContactOrgInviteSwitchCommand() *cobra.Command {
 			} else if v != nil {
 				toolArgs["linkInviteSwitch"] = *v
 			}
-			return callMCPTool("set_org_invite_switch", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_org_invite_switch", toolArgs)
 		},
 	}
 	cmd.Flags().String("open", "", "申请加入企业总开关：true=允许用户申请加入企业 (必填)")
@@ -1120,7 +1120,7 @@ func newContactOrgInviteAuditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("set_org_apply_audit", map[string]any{"auditType": auditType})
+			return callMCPToolContext(CommandContext(cmd), "set_org_apply_audit", map[string]any{"auditType": auditType})
 		},
 	}
 	cmd.Flags().Bool("no-audit", false, "裸传 --no-audit 即开启免审核（auditType=0，申请自动通过），--no-audit=false 恢复需管理员审核（auditType=1）(必填)")
@@ -1159,7 +1159,7 @@ func newContactDeptInviteAuditCommand() *cobra.Command {
 			} else if v != nil {
 				toolArgs["empApplyJoinDept"] = *v
 			}
-			return callMCPTool("set_dept_apply_audit", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_dept_apply_audit", toolArgs)
 		},
 	}
 	cmd.Flags().String("dept", "", "部门 ID (必填)；根部门传 1")
@@ -1237,8 +1237,8 @@ func contactOrgDataWithoutPagination(result map[string]any) map[string]any {
 // contactOrgListResult 调用 MCP 列表工具并投影分页元数据到统一输出。
 // 非 dry-run 路径复用 callMCPToolReturnTextOnServer 完成错误分类，再在此做
 // 统一分页投影；dry-run 路径仅预览真实工具名与参数，不实际调用 Server。
-func contactOrgListResult(toolName string, args map[string]any) (output.CommandResult, error) {
-	if deps.Caller.DryRun() {
+func contactOrgListResult(ctx context.Context, toolName string, args map[string]any) (output.CommandResult, error) {
+	if Caller(ctx).DryRun() {
 		return output.Success(map[string]any{
 			"dry_run":   true,
 			"executed":  false,
@@ -1247,8 +1247,8 @@ func contactOrgListResult(toolName string, args map[string]any) (output.CommandR
 		}, output.WithDryRun()), nil
 	}
 
-	serverID := resolveProductID()
-	text, err := callMCPToolReturnTextOnServer(context.Background(), serverID, toolName, args)
+	serverID := resolveProductID(ctx)
+	text, err := callMCPToolReturnTextOnServer(ctx, serverID, toolName, args)
 	if err != nil {
 		return nil, err
 	}
@@ -1314,11 +1314,11 @@ func newContactOrgInviteListCommand() *cobra.Command {
 			} else if ok {
 				toolArgs["cursor"] = cursor
 			}
-			result, err := contactOrgListResult("list_team_invite", toolArgs)
+			result, err := contactOrgListResult(CommandContext(cmd), "list_team_invite", toolArgs)
 			if err != nil {
 				return err
 			}
-			if err := output.StoreResult(cmd.Context(), result); err != nil {
+			if err := output.StoreResult(CommandContext(cmd), result); err != nil {
 				_, emitErr := output.EmitResult(cmd, result)
 				return emitErr
 			}
@@ -1362,11 +1362,11 @@ hasMore=true 时用 nextCursor 翻页。
 			} else if ok {
 				toolArgs["cursor"] = cursor
 			}
-			result, err := contactOrgListResult("query_org_apply_list", toolArgs)
+			result, err := contactOrgListResult(CommandContext(cmd), "query_org_apply_list", toolArgs)
 			if err != nil {
 				return err
 			}
-			if err := output.StoreResult(cmd.Context(), result); err != nil {
+			if err := output.StoreResult(CommandContext(cmd), result); err != nil {
 				_, emitErr := output.EmitResult(cmd, result)
 				return emitErr
 			}
@@ -1424,7 +1424,7 @@ func newContactOrgApplyDecisionCommand(spec contactOrgApplyDecisionSpec) *cobra.
 				}
 				toolArgs["reason"] = reason
 			}
-			return callMCPTool(spec.toolName, toolArgs)
+			return callMCPToolContext(CommandContext(cmd), spec.toolName, toolArgs)
 		},
 	}
 	cmd.Flags().String("id", "", "申请记录 ID (必填)，来自 contact org apply-list 的 id 字段")
@@ -1509,7 +1509,7 @@ func newContactCommand() *cobra.Command {
   dws contact user self       # 别名（等价）
   dws contact user me         # 别名（等价）`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_current_user_profile", nil)
+			return callMCPToolContext(CommandContext(cmd), "get_current_user_profile", nil)
 		},
 	}
 	DeclareLeafMetadata(contactUserGetSelfCmd, LeafSpec{
@@ -1551,7 +1551,7 @@ func newContactCommand() *cobra.Command {
 		Example: `  dws contact relation list-my-followings`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("list_my_followings", nil)
+			return callMCPToolContext(CommandContext(cmd), "list_my_followings", nil)
 		},
 	}
 	DeclareLeafMetadata(contactRelationListMyFollowingsCmd, LeafSpec{
@@ -1592,7 +1592,7 @@ func newContactCommand() *cobra.Command {
 				return err
 			}
 			kw := flagOrFallback(cmd, "query", "keyword", "name")
-			return callMCPTool("search_contact_by_key_word", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "search_contact_by_key_word", map[string]any{
 				"keyword": kw,
 			})
 		},
@@ -1640,7 +1640,7 @@ func newContactCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "mobile"); err != nil {
 				return err
 			}
-			return callMCPTool("search_user_by_mobile", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "search_user_by_mobile", map[string]any{
 				"mobile": mustGetFlag(cmd, "mobile"),
 			})
 		},
@@ -1690,7 +1690,7 @@ func newContactCommand() *cobra.Command {
 			if dingtalkId == "" {
 				return apperrors.NewValidation(fmt.Sprintf("--%s 不能为空", contactFirstSetFlagName(cmd, "id", "dingtalk-id", "dingtalkId")))
 			}
-			return callMCPTool("get_user_id_by_dingtalk_id", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_user_id_by_dingtalk_id", map[string]any{
 				"dingtalk_id": dingtalkId,
 			})
 		},
@@ -1753,7 +1753,7 @@ user_contact_friend_added）等业务消息体中。
 			if openDingtalkId == "" {
 				return apperrors.NewValidation(fmt.Sprintf("--%s 不能为空", contactFirstSetFlagName(cmd, "id", "open-dingtalk-id", "openDingtalkId")))
 			}
-			return callMCPTool("get_user_id_by_open_dingtalk_id", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_user_id_by_open_dingtalk_id", map[string]any{
 				"open_dingtalk_id": openDingtalkId,
 			})
 		},
@@ -1819,13 +1819,13 @@ user_contact_friend_added）等业务消息体中。
 				return apperrors.NewValidation("--keyword 不能为空")
 			}
 			toolArgs := map[string]any{"keyword": keyword}
-			if deps.Caller.DryRun() {
-				return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+			if Caller(CommandContext(cmd)).DryRun() {
+				return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 					"dry_run": true, "executed": false,
 					"tool": "get_open_dingtalk_id", "arguments": toolArgs,
 				}, output.WithDryRun()))
 			}
-			text, err := callMCPToolReturnText(cmd.Context(), "get_open_dingtalk_id", toolArgs)
+			text, err := callMCPToolReturnText(CommandContext(cmd), "get_open_dingtalk_id", toolArgs)
 			if err != nil {
 				return err
 			}
@@ -1833,7 +1833,7 @@ user_contact_friend_added）等业务消息体中。
 			if err := unmarshalJSONUseNumber(text, &body); err != nil || body == nil {
 				return &CLIError{Code: CodeMCPToolError, Message: "服务端返回非 JSON 对象或 null"}
 			}
-			return output.StoreResult(cmd.Context(), output.Success(body))
+			return output.StoreResult(CommandContext(cmd), output.Success(body))
 		},
 	}
 	DeclareLeafMetadata(contactUserGetOpenDingtalkIdCmd, LeafSpec{
@@ -1908,7 +1908,7 @@ user_contact_friend_added）等业务消息体中。
 					return fmt.Errorf("--ids 需要真实的 userId，不接受 %q 这类占位符\n  hint: 获取当前用户用: dws contact user get-self", part)
 				}
 			}
-			return callMCPTool("get_user_info_by_user_ids", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_user_info_by_user_ids", map[string]any{
 				"user_id_list": parseCSVValues(raw),
 			})
 		},
@@ -1977,14 +1977,14 @@ user_contact_friend_added）等业务消息体中。
 		if len(args) > 0 {
 			return fmt.Errorf("contact label list 不接受位置参数: %s", strings.Join(args, " "))
 		}
-		return callMCPTool("get_org_labels", map[string]any{})
+		return callMCPToolContext(CommandContext(cmd), "get_org_labels", map[string]any{})
 	}
 	runContactLabelGet := func(cmd *cobra.Command, args []string) error {
 		if err := validateRequiredFlagWithAliases(cmd, "names", "name", "query", "keyword"); err != nil {
 			return err
 		}
 		raw := flagOrFallback(cmd, "names", "name", "query", "keyword")
-		return callMCPTool("search_label_by_name", map[string]any{
+		return callMCPToolContext(CommandContext(cmd), "search_label_by_name", map[string]any{
 			"labelNames": parseCSVValues(raw),
 		})
 	}
@@ -1992,7 +1992,7 @@ user_contact_friend_added）等业务消息体中。
 		if err := validateRequiredFlagWithAliases(cmd, "id", "label-id", "role-id"); err != nil {
 			return err
 		}
-		return callMCPTool("get_label_members_by_labelId", map[string]any{
+		return callMCPToolContext(CommandContext(cmd), "get_label_members_by_labelId", map[string]any{
 			"labelId": flagOrFallback(cmd, "id", "label-id", "role-id"),
 		})
 	}
@@ -2306,7 +2306,7 @@ user_contact_friend_added）等业务消息体中。
 			if err := validateRequiredFlagWithAliases(cmd, "query", "keyword", "name"); err != nil {
 				return err
 			}
-			return callMCPTool("search_dept_by_keyword", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "search_dept_by_keyword", map[string]any{
 				"query": flagOrFallback(cmd, "query", "keyword", "name"),
 			})
 		},
@@ -2349,7 +2349,7 @@ user_contact_friend_added）等业务消息体中。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_sub_depts_by_dept_id", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_sub_depts_by_dept_id", map[string]any{
 				"deptId": deptID,
 			})
 		},
@@ -2395,7 +2395,7 @@ user_contact_friend_added）等业务消息体中。
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_dept_info_by_dept_id", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_dept_info_by_dept_id", map[string]any{
 				"deptId": deptID,
 			})
 		},
@@ -2451,7 +2451,7 @@ user_contact_friend_added）等业务消息体中。
 						"flag --%s 包含非法占位符 %q；钉钉根部门 deptId=1，请使用 --%s 1", setName, t, setName)
 				}
 			}
-			return callMCPTool("get_dept_members_by_deptId", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_dept_members_by_deptId", map[string]any{
 				"deptIds": parseCSVValues(raw),
 			})
 		},
@@ -2516,7 +2516,7 @@ user_contact_friend_added）等业务消息体中。
   通常作为 contact user profile get 的前置步骤，用于获取可查询的字段 code 列表。`,
 		Example: `  dws contact user profile fields`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("hrmregister", "list_authorized_roster_fields", map[string]any{})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "hrmregister", "list_authorized_roster_fields", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(contactUserProfileFieldsCmd, LeafSpec{
@@ -2581,7 +2581,7 @@ contact user profile fields 获取可用字段列表。
 					params["fieldCodeList"] = fieldCodes
 				}
 			}
-			return callMCPToolOnServer("hrmregister", "get_authorized_emp_rosterInfo", params)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "hrmregister", "get_authorized_emp_rosterInfo", params)
 		},
 	}
 	DeclareLeafMetadata(contactUserProfileGetCmd, LeafSpec{
@@ -2702,7 +2702,7 @@ contact user profile fields 获取可用字段列表。
 			if v, _ := cmd.Flags().GetInt("limit"); v > 0 {
 				params["pageSize"] = v
 			}
-			return callMCPToolOnServer("hrmregister", "query_dismission_employee_list", params)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "hrmregister", "query_dismission_employee_list", params)
 		},
 	}
 	DeclareLeafMetadata(contactUserDismissionSearchCmd, LeafSpec{
@@ -2784,7 +2784,7 @@ contact user profile fields 获取可用字段列表。
 			if name == "" || mobile == "" {
 				return fmt.Errorf("--org-user-name 和 --org-user-mobile 不能为空")
 			}
-			return callMCPTool("add_employee", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_employee", map[string]any{
 				"orgUserName":   name,
 				"orgUserMobile": mobile,
 				"depts":         depts,
@@ -3155,7 +3155,7 @@ contact user profile fields 获取可用字段列表。
 			if orgName == "" || creatorUsername == "" {
 				return fmt.Errorf("--org-name 和 --creator-username 不能为空")
 			}
-			return callMCPTool("org_create", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "org_create", map[string]any{
 				"orgName":         orgName,
 				"creatorUsername": creatorUsername,
 			})
@@ -3292,7 +3292,7 @@ contact user profile fields 获取可用字段列表。
 		Example: `  dws contact org invite-info`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return callMCPTool("get_org_invite_info", nil)
+			return callMCPToolContext(CommandContext(cmd), "get_org_invite_info", nil)
 		},
 	}
 	DeclareLeafMetadata(contactOrgInviteInfoCmd, LeafSpec{
@@ -3642,7 +3642,7 @@ contact user profile fields 获取可用字段列表。
 				}
 				toolArgs["deptIds"] = ids
 			}
-			return callMCPTool("exclusive_account_create", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "exclusive_account_create", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(contactAccountCreateCmd, LeafSpec{
@@ -4032,7 +4032,7 @@ contact user profile fields 获取可用字段列表。
 				return fmt.Errorf("--ids 需要真实的 userId，不接受 %q 这类占位符\n  hint: 获取当前用户用: dws contact user get-self", part)
 			}
 		}
-		return callMCPTool("get_user_info_by_user_ids", map[string]any{
+		return callMCPToolContext(CommandContext(cmd), "get_user_info_by_user_ids", map[string]any{
 			"user_id_list": parseCSVValues(raw),
 		})
 	}
@@ -4040,7 +4040,7 @@ contact user profile fields 获取可用字段列表。
 		if err := validateRequiredFlagWithAliases(cmd, "query", "keyword", "name"); err != nil {
 			return err
 		}
-		return callMCPTool("search_contact_by_key_word", map[string]any{
+		return callMCPToolContext(CommandContext(cmd), "search_contact_by_key_word", map[string]any{
 			"keyword": flagOrFallback(cmd, "query", "keyword", "name"),
 		})
 	}
@@ -4073,7 +4073,7 @@ contact user profile fields 获取可用字段列表。
 				if err != nil {
 					return err
 				}
-				return callMCPTool("get_dept_info_by_dept_id", map[string]any{"deptId": deptID})
+				return callMCPToolContext(CommandContext(cmd), "get_dept_info_by_dept_id", map[string]any{"deptId": deptID})
 			case contactAnyFlagChanged(cmd, "names", "name", "query", "keyword"):
 				return runContactLabelGet(cmd, args)
 			case contactAnyFlagChanged(cmd, "label-id", "role-id"):
@@ -4107,7 +4107,7 @@ contact user profile fields 获取可用字段列表。
 						return fmt.Errorf("flag --%s 包含非法占位符 %q；钉钉根部门 deptId=1，请使用 --%s 1", setName, t, setName)
 					}
 				}
-				return callMCPTool("get_dept_members_by_deptId", map[string]any{"deptIds": parseCSVValues(raw)})
+				return callMCPToolContext(CommandContext(cmd), "get_dept_members_by_deptId", map[string]any{"deptIds": parseCSVValues(raw)})
 			case contactAnyFlagChanged(cmd, contactUserIDFlagKeys...):
 				return runContactUserGet(cmd, args)
 			case contactAnyFlagChanged(cmd, "names", "name", "query", "keyword"):

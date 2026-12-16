@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"errors"
 	"os"
 	"path/filepath"
@@ -60,34 +60,34 @@ func TestCrossPlatformCoverageFramework2MCPDataEdges(t *testing.T) {
 	}
 
 	InitDeps(&coverageErrorCaller{result: &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: `{"count":7}`}}}})
-	data, err = CallMCPToolDataOnServer(context.Background(), "dev", "get_thing", nil)
+	data, err = CallMCPToolDataOnServer(legacyTestContext(), "dev", "get_thing", nil)
 	if err != nil || data.(map[string]any)["count"] != float64(7) {
 		t.Fatalf("legacy float64 number data=%#v err=%v", data, err)
 	}
 
 	InitDeps(&coverageErrorCaller{err: errors.New("transport failed")})
-	if _, err := CallMCPToolDataOnServer(context.Background(), "dev", "get_thing", nil); err == nil {
+	if _, err := CallMCPToolDataOnServer(legacyTestContext(), "dev", "get_thing", nil); err == nil {
 		t.Fatal("expected transport error")
 	}
 
 	InitDeps(&coverageErrorCaller{result: &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: "   "}}}})
-	data, err = CallMCPToolDataOnServer(context.Background(), "dev", "get_thing", nil)
+	data, err = CallMCPToolDataOnServer(legacyTestContext(), "dev", "get_thing", nil)
 	if err != nil || len(data.(map[string]any)) != 0 {
 		t.Fatalf("empty response data=%#v err=%v", data, err)
 	}
 
 	InitDeps(&coverageErrorCaller{result: &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: "{"}}}})
-	if _, err := CallMCPToolDataOnServer(context.Background(), "dev", "get_thing", nil); err == nil {
+	if _, err := CallMCPToolDataOnServer(legacyTestContext(), "dev", "get_thing", nil); err == nil {
 		t.Fatal("expected invalid JSON error")
 	}
 
 	InitDeps(&coverageErrorCaller{result: &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: `{} {}`}}}})
-	if _, err := CallMCPToolDataOnServer(context.Background(), "dev", "get_thing", nil); err == nil || !strings.Contains(err.Error(), "存在多个 JSON 值") {
+	if _, err := CallMCPToolDataOnServer(legacyTestContext(), "dev", "get_thing", nil); err == nil || !strings.Contains(err.Error(), "存在多个 JSON 值") {
 		t.Fatalf("multiple JSON values error = %v", err)
 	}
 
 	InitDeps(&coverageErrorCaller{result: &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: `{} {`}}}})
-	if _, err := CallMCPToolDataOnServer(context.Background(), "dev", "get_thing", nil); err == nil || !strings.Contains(err.Error(), "解析 get_thing 返回失败") {
+	if _, err := CallMCPToolDataOnServer(legacyTestContext(), "dev", "get_thing", nil); err == nil || !strings.Contains(err.Error(), "解析 get_thing 返回失败") {
 		t.Fatalf("trailing invalid JSON error = %v", err)
 	}
 }
@@ -99,7 +99,7 @@ func TestCrossPlatformCoverageFramework2LegacyTextAdapter(t *testing.T) {
 	InitDeps(caller)
 	var stdout bytes.Buffer
 	deps.Out = NewFormatterWithWriters(&stdout, &bytes.Buffer{})
-	if err := RenderLegacyMCPText("get_thing", `{"id":"x"}`); err != nil {
+	if err := RenderLegacyMCPTextContext(legacyTestContext(), "get_thing", `{"id":"x"}`); err != nil {
 		t.Fatalf("RenderLegacyMCPText: %v", err)
 	}
 	if !strings.Contains(stdout.String(), `"id": "x"`) {

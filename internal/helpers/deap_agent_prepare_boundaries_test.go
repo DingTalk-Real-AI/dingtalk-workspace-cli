@@ -15,7 +15,7 @@ import (
 )
 
 func TestCrossPlatformCoverageEmployeePrepareProtocols(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	boom := errors.New("unavailable")
 	testseam.Swap(t, &codexNewAppServerClient, func(context.Context, string, []string, string) (*codexAppServerClient, error) { return nil, boom })
 	if err := prepareEmployeeForwarder(ctx, &codexAppServerForwarder{}); !errors.Is(err, boom) {
@@ -52,7 +52,7 @@ func TestCrossPlatformCoverageEmployeePrivateAgentStartup(t *testing.T) {
 			f.done = make(chan error, 1)
 			f.done <- exitErr
 			testseam.Swap(t, &qoderExecCommand, func(string, ...string) *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) })
-			if err := prepareEmployeeForwarder(context.Background(), f); err == nil {
+			if err := prepareEmployeeForwarder(legacyTestContext(), f); err == nil {
 				t.Fatal("missing restart executable accepted")
 			}
 		})
@@ -60,10 +60,10 @@ func TestCrossPlatformCoverageEmployeePrivateAgentStartup(t *testing.T) {
 	testseam.Swap(t, &opencodeExecCommand, func(string, ...string) *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) })
 	s := newOpencodeServer("missing", nil, "", false)
 	s.privateDiagnostics = true
-	if _, err := s.ensure(context.Background()); err == nil {
+	if _, err := s.ensure(legacyTestContext()); err == nil {
 		t.Fatal("missing private opencode accepted")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, err := digitalEmployeeNewForwarder(ctx, digitalEmployeeAdapterConfig{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)

@@ -137,14 +137,14 @@ func AitableFormFieldUpdateResultSpec() *contract.ResultSpec {
 func RunAitableFormFieldUpdate(cmd *cobra.Command, params map[string]any) error {
 	// Honour the executable flag even when a host caller has not mirrored it yet.
 	if flag := cmd.Flag("dry-run"); flag != nil && flag.Value.String() == "true" {
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 			"tool": "update_form_field", "arguments": params, "executed": false,
 		}, output.WithDryRun()))
 	}
-	if preview, ok := aitableUnifiedDryRunResult("update_form_field", params); ok {
-		return output.StoreResult(cmd.Context(), preview)
+	if preview, ok := aitableUnifiedDryRunResult(CommandContext(cmd), "update_form_field", params); ok {
+		return output.StoreResult(CommandContext(cmd), preview)
 	}
-	raw, err := CallMCPToolDataOnServer(cmd.Context(), "aitable-helper", "update_form_field", params)
+	raw, err := CallMCPToolDataOnServer(CommandContext(cmd), "aitable-helper", "update_form_field", params)
 	if err != nil {
 		// The common parser preserves the original business envelope in CLIError.Message.
 		// Recover only this tool's typed partial receipt, never arbitrary transport errors.
@@ -152,13 +152,13 @@ func RunAitableFormFieldUpdate(cmd *cobra.Command, params map[string]any) error 
 		var envelope map[string]any
 		if errors.As(err, &cliErr) && json.Unmarshal([]byte(cliErr.Message), &envelope) == nil {
 			if data, ok := envelope["data"].(map[string]any); ok && data["verificationStatus"] != nil {
-				return output.StoreResult(cmd.Context(), AitableFormFieldUpdateResult(envelope, params))
+				return output.StoreResult(CommandContext(cmd), AitableFormFieldUpdateResult(envelope, params))
 			}
 		}
 		return aitableFormFieldUpdateError(err)
 	}
 	envelope, _ := raw.(map[string]any)
-	return output.StoreResult(cmd.Context(), AitableFormFieldUpdateResult(envelope, params))
+	return output.StoreResult(CommandContext(cmd), AitableFormFieldUpdateResult(envelope, params))
 }
 
 // Only these form mutations interpret organization errors; other MCP tools keep their existing classification.

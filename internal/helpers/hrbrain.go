@@ -86,7 +86,7 @@ func newHrbrainCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("labels"); v != "" {
 				toolArgs["labels"] = parseCSVValues(v)
 			}
-			return callMCPTool("list_talent_pools", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_talent_pools", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(talentPoolListCmd, LeafSpec{
@@ -146,7 +146,7 @@ func newHrbrainCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "pool-code"); err != nil {
 				return err
 			}
-			return callMCPTool("get_talent_pool_detail", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_talent_pool_detail", map[string]any{
 				"poolCode": mustGetFlag(cmd, "pool-code"),
 			})
 		},
@@ -194,7 +194,7 @@ func newHrbrainCommand() *cobra.Command {
 			}
 			page, _ := cmd.Flags().GetInt("page")
 			pageSize, _ := cmd.Flags().GetInt("page-size")
-			return callMCPTool("list_pool_employees", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "list_pool_employees", map[string]any{
 				"poolCode":    mustGetFlag(cmd, "pool-code"),
 				"currentPage": page,
 				"pageSize":    pageSize,
@@ -279,7 +279,7 @@ func newHrbrainCommand() *cobra.Command {
 				}
 				toolArgs["poolTags"] = tags
 			}
-			return callMCPTool("create_or_update_pool", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_or_update_pool", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(talentPoolSaveCmd, LeafSpec{
@@ -359,7 +359,7 @@ func newHrbrainCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("remark"); v != "" {
 				toolArgs["remark"] = v
 			}
-			return callMCPTool("entering_or_leaving_pool", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "entering_or_leaving_pool", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(talentPoolMoveMembersCmd, LeafSpec{
@@ -421,7 +421,7 @@ func newHrbrainCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "work-no"); err != nil {
 				return err
 			}
-			return callMCPTool("get_profile_metadata", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_profile_metadata", map[string]any{
 				"workNo": mustGetFlag(cmd, "work-no"),
 			})
 		},
@@ -477,7 +477,7 @@ func newHrbrainCommand() *cobra.Command {
 			if len(queries) == 0 {
 				return fmt.Errorf("--data-queries must be a non-empty JSON array")
 			}
-			return callMCPTool("query_profile_data", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "query_profile_data", map[string]any{
 				"workNo":      mustGetFlag(cmd, "work-no"),
 				"dataQueries": queries,
 			})
@@ -536,7 +536,7 @@ func newHrbrainCommand() *cobra.Command {
 				v, _ := cmd.Flags().GetBool("all-label")
 				toolArgs["allLabel"] = v
 			}
-			return callMCPTool("get_profile_label", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_profile_label", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(profileLabelsCmd, LeafSpec{
@@ -581,7 +581,7 @@ func newHrbrainCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "work-no"); err != nil {
 				return err
 			}
-			return callMCPTool("get_employee_career", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_employee_career", map[string]any{
 				"workNo": mustGetFlag(cmd, "work-no"),
 			})
 		},
@@ -626,7 +626,7 @@ func newHrbrainCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "work-no"); err != nil {
 				return err
 			}
-			return callMCPTool("get_employee_performance", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_employee_performance", map[string]any{
 				"workNo": mustGetFlag(cmd, "work-no"),
 			})
 		},
@@ -697,7 +697,7 @@ func newHrbrainCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("pool-code"); v != "" {
 				toolArgs["poolCode"] = v
 			}
-			return callMCPTool("search_employees", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_employees", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(employeeSearchCmd, LeafSpec{
@@ -788,7 +788,7 @@ func newHrbrainCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("order-by"); v != "" {
 				toolArgs["orderByClauses"] = parseCSVValues(v)
 			}
-			return callMCPTool("search_employees_structured", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "search_employees_structured", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(employeeSearchStructuredCmd, LeafSpec{
@@ -840,7 +840,7 @@ func newHrbrainCommand() *cobra.Command {
 		Long:    `获取当前操作人有权限使用的高级搜索字段列表，用于构造 employees-structured 的参数。`,
 		Example: `  dws hrbrain search fields`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_search_fields", nil)
+			return callMCPToolContext(CommandContext(cmd), "get_search_fields", nil)
 		},
 	}
 	DeclareLeafMetadata(searchFieldsCmd, LeafSpec{

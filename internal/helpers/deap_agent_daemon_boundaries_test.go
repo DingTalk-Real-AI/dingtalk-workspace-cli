@@ -25,7 +25,7 @@ func TestCrossPlatformCoverageEmployeeDaemonStartupFailures(t *testing.T) {
 			cfg := employeeBoundaryConfig(t)
 			dir := digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile)
 			cmd := newDeapConnectCommand()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 20*time.Second)
 			defer cancel()
 			cmd.SetContext(ctx)
 			cmd.SetOut(io.Discard)
@@ -151,7 +151,7 @@ func TestCrossPlatformCoverageEmployeeSupervisorWorkerExit(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			cfg := employeeBoundaryConfig(t)
 			dir := digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile)
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 25*time.Second)
 			defer cancel()
 			t.Setenv("DWS_WORKER_EXIT_SCENARIO", scenario)
 			t.Setenv("DWS_WORKER_EXIT_DIR", dir)
@@ -214,7 +214,7 @@ func TestCrossPlatformCoverageEmployeeLifecycleRestartFailures(t *testing.T) {
 			_, b := lifecycleFixture(t)
 			b.SupervisorProfile = "corp:supervisor"
 			cmd := newDigitalEmployeeRestartCommand()
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(legacyTestContext())
 			defer cancel()
 			cmd.SetContext(ctx)
 			cmd.SetOut(io.Discard)
@@ -223,7 +223,7 @@ func TestCrossPlatformCoverageEmployeeLifecycleRestartFailures(t *testing.T) {
 			case "missing":
 				_ = cmd.Flags().Set("agent-uuid", "missing")
 			case "cancelled":
-				lock, err := auth.AcquireDualLock(context.Background(), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "operation"))
+				lock, err := auth.AcquireDualLock(legacyTestContext(), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "operation"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -294,10 +294,10 @@ func TestCrossPlatformCoverageEmployeeLifecycleRestartFailures(t *testing.T) {
 func TestCrossPlatformCoverageEmployeeExecutableAndSupervisorErrors(t *testing.T) {
 	cfg := employeeBoundaryConfig(t)
 	testseam.Swap(t, &daemonExecutable, func() (string, error) { return "", errors.New("executable unavailable") })
-	if _, err := employeeCommand(context.Background(), cfg.Binding.DWSProfile); err == nil {
+	if _, err := employeeCommand(legacyTestContext(), cfg.Binding.DWSProfile); err == nil {
 		t.Fatal("executable failure ignored")
 	}
-	if err := superviseDigitalEmployee(context.Background(), cfg); err == nil {
+	if err := superviseDigitalEmployee(legacyTestContext(), cfg); err == nil {
 		t.Fatal("supervisor command failure ignored")
 	}
 	previous := auth.RuntimeProfile()
@@ -307,7 +307,7 @@ func TestCrossPlatformCoverageEmployeeExecutableAndSupervisorErrors(t *testing.T
 		t.Fatal(err)
 	}
 	cmd := newDeapConnectCommand()
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	_ = cmd.Flags().Set("agent-uuid", cfg.Binding.AgentUUID)
 	_ = cmd.Flags().Set("channel", cfg.Binding.Channel)
 	_ = cmd.Flags().Set("local-supervise", "true")

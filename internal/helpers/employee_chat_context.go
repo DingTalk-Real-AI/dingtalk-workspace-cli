@@ -9,7 +9,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -39,11 +38,11 @@ func ValidateEmployeeChatContext(cmd *cobra.Command, operation, conversation, re
 	if !bodyStdin || !waitDelivery || !validMachineString(key) {
 		return fmt.Errorf("employee chat requires --body-stdin, --wait-delivery and an idempotency key")
 	}
-	profile := strings.TrimSpace(auth.RuntimeProfile())
+	profile := employeeCommandProfile(cmd)
 	if profile == "" {
 		return fmt.Errorf("employee chat requires an explicit digital employee --profile")
 	}
-	b, err := deapChannelLoadBinding(deapConnectConfigDir(), profile)
+	b, err := employeeCommandBinding(cmd)
 	if err != nil || b.DWSProfile != profile || b.AgentUUID != in.AgentUUID || bindingChannel(b) != in.Channel || b.BindingRevision != in.BindingRevision || employeeBindingState(b) != "bound" || employeeDesiredState(b) != "running" {
 		return fmt.Errorf("employee chat binding is no longer authorized")
 	}
@@ -64,12 +63,12 @@ func ValidateEmployeeChatContext(cmd *cobra.Command, operation, conversation, re
 
 // WriteChatDelivery 保持通用 chat 与兼容 Channel 的机器回执一致。
 func WriteChatDelivery(cmd *cobra.Command, result map[string]any, conversation, key string) error {
-	delivery, err := ResolveChatDelivery(cmd.Context(), result, conversation, key)
+	delivery, err := ResolveChatDelivery(CommandContext(cmd), result, conversation, key)
 	if err != nil {
 		return err
 	}
 	if output.UsesUnifiedResult(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(delivery))
+		return output.StoreResult(CommandContext(cmd), output.Success(delivery))
 	}
 	return output.WriteCommandPayload(cmd, delivery, output.FormatJSON)
 }

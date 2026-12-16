@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"math"
 	"os"
@@ -570,14 +571,14 @@ contents[].type 直接填 template get 返回的 field_type 数值（含 1/2/3/5
 // 与旧命令（list/sent/detail/stats/create/template detail）共用同一份业务实现，保证逐字节等价。
 
 func runReportTemplateList(cmd *cobra.Command, args []string) error {
-	return withReportDispatchHint("template-list", callMCPTool("get_available_report_templates", nil))
+	return withReportDispatchHint(CommandContext(cmd), "template-list", callMCPToolContext(CommandContext(cmd), "get_available_report_templates", nil))
 }
 
 func runReportTemplateDetail(cmd *cobra.Command, args []string) error {
 	if err := validateRequiredFlags(cmd, "name"); err != nil {
 		return err
 	}
-	return withReportDispatchHint("template-detail", callMCPTool("get_template_details_by_name", map[string]any{
+	return withReportDispatchHint(CommandContext(cmd), "template-detail", callMCPToolContext(CommandContext(cmd), "get_template_details_by_name", map[string]any{
 		"report_template_name": mustGetFlag(cmd, "name"),
 	}))
 }
@@ -653,16 +654,16 @@ func runReportCreate(cmd *cobra.Command, args []string) error {
 	}
 	if scheduledSendTime != "" {
 		toolArgs["scheduledSendTime"] = scheduledSendTime
-		return callReportCreateScheduled(toolArgs)
+		return callReportCreateScheduled(CommandContext(cmd), toolArgs)
 	}
-	return callReportCreateWithDetailURL(toolArgs)
+	return callReportCreateWithDetailURL(CommandContext(cmd), toolArgs)
 }
 
 func runReportDetail(cmd *cobra.Command, args []string) error {
 	if err := validateRequiredFlags(cmd, "report-id"); err != nil {
 		return err
 	}
-	return withReportDispatchHint("detail", callMCPTool("get_report_entry_details", map[string]any{
+	return withReportDispatchHint(CommandContext(cmd), "detail", callMCPToolContext(CommandContext(cmd), "get_report_entry_details", map[string]any{
 		"report_id": mustGetFlag(cmd, "report-id"),
 	}))
 }
@@ -699,14 +700,14 @@ func runReportList(cmd *cobra.Command, args []string) error {
 	if senderIDs, _ := cmd.Flags().GetStringSlice("sender-user-ids"); len(senderIDs) > 0 {
 		toolArgs["senderUserIds"] = senderIDs
 	}
-	return callReportListReadable("get_received_report_list", "list", toolArgs)
+	return callReportListReadable(CommandContext(cmd), "get_received_report_list", "list", toolArgs)
 }
 
 func runReportStats(cmd *cobra.Command, args []string) error {
 	if err := validateRequiredFlags(cmd, "report-id"); err != nil {
 		return err
 	}
-	return withReportDispatchHint("stats", callMCPTool("get_report_statistics_by_id", map[string]any{
+	return withReportDispatchHint(CommandContext(cmd), "stats", callMCPToolContext(CommandContext(cmd), "get_report_statistics_by_id", map[string]any{
 		"report_id": mustGetFlag(cmd, "report-id"),
 	}))
 }
@@ -771,7 +772,7 @@ func runReportSent(cmd *cobra.Command, args []string) error {
 	if v, _ := cmd.Flags().GetString("template-name"); v != "" {
 		toolArgs["report_template_name"] = v
 	}
-	return callReportListReadable("get_send_report_list", "sent", toolArgs)
+	return callReportListReadable(CommandContext(cmd), "get_send_report_list", "sent", toolArgs)
 }
 
 // ──────────────────────────────────────────────────────────
@@ -908,7 +909,7 @@ func runReportScheduledList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	toolArgs := map[string]any{"cursor": float64(cursor), "size": float64(size)}
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return storeReportScheduledDryRun(cmd, "get_scheduled_reports", toolArgs)
 	}
 	raw, err := CallMCPToolDataOnServer(cmd.Context(), "report", "get_scheduled_reports", toolArgs)
@@ -944,7 +945,7 @@ func runReportScheduledCancel(cmd *cobra.Command, args []string) error {
 		return apperrors.NewValidation("--report-id 不能为空", apperrors.WithReason("missing_report_id"))
 	}
 	toolArgs := map[string]any{"reportId": reportID}
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return storeReportScheduledDryRun(cmd, "cancel_scheduled_report", toolArgs)
 	}
 	raw, err := CallMCPToolDataOnServer(cmd.Context(), "report", "cancel_scheduled_report", toolArgs)
@@ -998,18 +999,17 @@ func reportScheduledResponseError(operation, reason, message string, opts ...app
 // 会把这次失败当成功退出；定时创建的成败只能由带稳定 reportId 的成功
 // 回执证明，因此空响应、非对象响应、success 非真、缺少 reportId 一律
 // fail-closed，仅在回执可验证时输出成功。
-func callReportCreateScheduled(toolArgs map[string]any) error {
+func callReportCreateScheduled(ctx context.Context, toolArgs map[string]any) error {
 	const operation = "report/create_report"
-	if deps.Caller.DryRun() {
-		return withReportDispatchHint("create", callMCPTool("create_report", toolArgs))
+	if Caller(ctx).DryRun() {
+		return withReportDispatchHint(ctx, "create", callMCPToolContext(ctx, "create_report", toolArgs))
 	}
-	ctx := context.Background()
 	createText, err := callMCPToolReturnTextOnServer(ctx, "report", "create_report", toolArgs)
 	if err != nil {
 		if structured := reportScheduledCreateTransportError(operation, err); structured != nil {
 			return structured
 		}
-		return withReportDispatchHint("create", err)
+		return withReportDispatchHint(ctx, "create", err)
 	}
 	if strings.TrimSpace(createText) == "" {
 		return reportScheduledCreateEmptyError(operation)
@@ -1035,7 +1035,7 @@ func callReportCreateScheduled(toolArgs map[string]any) error {
 			"定时创建成功响应缺少稳定 reportId，无法证明已创建", "用 dws report scheduled list 核对是否实际创建")
 	}
 	enriched := enrichReportCreateWithDetailURL(ctx, body)
-	return deps.Out.PrintJSONUnescaped(enriched)
+	return OutContext(ctx).PrintJSONUnescaped(enriched)
 }
 
 // reportScheduledCreateError 构造定时创建路径的响应校验错误：写请求已
@@ -1444,23 +1444,22 @@ func parseReportUserIDs(s string) []string {
 	return out
 }
 
-func callReportListReadable(toolName, operation string, toolArgs map[string]any) error {
-	if deps.Caller.DryRun() {
-		return withReportDispatchHint(operation, callMCPTool(toolName, toolArgs))
+func callReportListReadable(ctx context.Context, toolName, operation string, toolArgs map[string]any) error {
+	if Caller(ctx).DryRun() {
+		return withReportDispatchHint(ctx, operation, callMCPToolContext(ctx, toolName, toolArgs))
 	}
 
-	ctx := context.Background()
 	text, err := callMCPToolReturnTextOnServer(ctx, "report", toolName, toolArgs)
 	if err != nil {
-		return withReportDispatchHint(operation, err)
+		return withReportDispatchHint(ctx, operation, err)
 	}
 	var parsed any
 	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
-		deps.Out.PrintRaw(text)
+		OutContext(ctx).PrintRaw(text)
 		return nil
 	}
 	enriched := enrichReportListReadable(ctx, operation, parsed)
-	return deps.Out.PrintJSONUnescaped(enriched)
+	return OutContext(ctx).PrintJSONUnescaped(enriched)
 }
 
 func enrichReportListReadable(ctx context.Context, operation string, parsed any) any {
@@ -2058,13 +2057,13 @@ func reportStatusValueToString(v any) string {
 	return ""
 }
 
-func withReportDispatchHint(operation string, err error) error {
+func withReportDispatchHint(ctx context.Context, operation string, err error) error {
 	if err == nil {
-		if deps.Caller.Format() == "json" {
+		if Caller(ctx).Format() == "json" {
 			return nil
 		}
 		if hint := reportDispatchHint(operation, ""); hint != "" {
-			deps.Out.PrintDim(hint)
+			OutContext(ctx).PrintDim(hint)
 		}
 		return nil
 	}
@@ -2143,15 +2142,14 @@ func reportDispatchHint(operation, message string) string {
 	}
 }
 
-func callReportCreateWithDetailURL(toolArgs map[string]any) error {
-	if deps.Caller.DryRun() {
-		return withReportDispatchHint("create", callMCPTool("create_report", toolArgs))
+func callReportCreateWithDetailURL(ctx context.Context, toolArgs map[string]any) error {
+	if Caller(ctx).DryRun() {
+		return withReportDispatchHint(ctx, "create", callMCPToolContext(ctx, "create_report", toolArgs))
 	}
 
-	ctx := context.Background()
 	createText, err := callMCPToolReturnTextOnServer(ctx, "report", "create_report", toolArgs)
 	if err != nil {
-		return withReportDispatchHint("create", err)
+		return withReportDispatchHint(ctx, "create", err)
 	}
 	return printReportCreateWithDetailURL(ctx, createText)
 }
@@ -2159,11 +2157,11 @@ func callReportCreateWithDetailURL(toolArgs map[string]any) error {
 func printReportCreateWithDetailURL(ctx context.Context, createText string) error {
 	var parsed any
 	if err := json.Unmarshal([]byte(createText), &parsed); err != nil {
-		deps.Out.PrintRaw(createText)
+		OutContext(ctx).PrintRaw(createText)
 		return nil
 	}
 	enriched := enrichReportCreateWithDetailURL(ctx, parsed)
-	return deps.Out.PrintJSONUnescaped(enriched)
+	return OutContext(ctx).PrintJSONUnescaped(enriched)
 }
 
 func enrichReportCreateWithDetailURL(ctx context.Context, parsed any) any {
@@ -2303,11 +2301,11 @@ func reportDingtalkOpenLink(url string) map[string]any {
 func resolveReportContentsFromFlags(cmd *cobra.Command) (string, error) {
 	filePath, _ := cmd.Flags().GetString("contents-file")
 	if filePath != "" {
-		safePath, err := resolveSafeReportContentsFilePath(filePath)
+		safePath, err := resolveSafeReportContentsFilePathContext(CommandContext(cmd), filePath)
 		if err != nil {
 			return "", err
 		}
-		return readReportContentsFile(safePath)
+		return readReportContentsFileContext(CommandContext(cmd), safePath)
 	}
 	raw, _ := cmd.Flags().GetString("contents")
 	if raw == "-" {
@@ -2317,7 +2315,16 @@ func resolveReportContentsFromFlags(cmd *cobra.Command) (string, error) {
 }
 
 func readReportContentsFile(filePath string) (string, error) {
-	file, err := reportOpenFile(filePath)
+	return readReportContentsFileContext(context.Background(), filePath)
+}
+func readReportContentsFileContext(ctx context.Context, filePath string) (string, error) {
+	var file *os.File
+	var err error
+	if execctx.IsServerMode(ctx) {
+		file, err = execctx.OpenFile(ctx, filePath, os.O_RDONLY, 0)
+	} else {
+		file, err = reportOpenFile(filePath)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", &CLIError{
@@ -2373,6 +2380,12 @@ func reportContentsTooLargeError(source string) error {
 }
 
 func resolveSafeReportContentsFilePath(filePath string) (string, error) {
+	return resolveSafeReportContentsFilePathContext(context.Background(), filePath)
+}
+func resolveSafeReportContentsFilePathContext(ctx context.Context, filePath string) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		return execctx.ResolvePath(ctx, filePath)
+	}
 	cleanPath := filepath.Clean(filePath)
 	if cleanPath == "." || cleanPath == "-" {
 		return "", reportContentsFilePathError(filePath, "must be a file path under the current working directory")

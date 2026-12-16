@@ -39,7 +39,7 @@ func TestCrossPlatformCoverageDrivePushDryRun_typeConflictsFail(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out.Reset()
-			if err := printDrivePushDryRun(ifExistsSkip, tt.remoteFiles, tt.remoteFolders, tt.localDirs, tt.localFiles); err != nil {
+			if err := printDrivePushDryRun(legacyTestContext(), ifExistsSkip, tt.remoteFiles, tt.remoteFolders, tt.localDirs, tt.localFiles); err != nil {
 				t.Fatalf("printDrivePushDryRun: %v", err)
 			}
 

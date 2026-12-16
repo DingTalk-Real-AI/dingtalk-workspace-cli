@@ -47,7 +47,7 @@ func (*aitableDatasourceCaller) JQ() string     { return "" }
 
 func runAitableDatasourceCommand(t *testing.T, args ...string) (*aitableDatasourceCaller, error) {
 	caller := &aitableDatasourceCaller{}
-	return caller, runAitableDatasourceCommandWithCaller(t, context.Background(), caller, args...)
+	return caller, runAitableDatasourceCommandWithCaller(t, legacyTestContext(), caller, args...)
 }
 
 func runAitableDatasourceCommandWithCaller(t *testing.T, ctx context.Context, caller *aitableDatasourceCaller, args ...string) error {
@@ -60,8 +60,8 @@ func runAitableDatasourceCommandWithCaller(t *testing.T, ctx context.Context, ca
 	os.Args = append([]string{"dws", "aitable", "datasource"}, args...)
 
 	root := newAitableCommand()
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(append([]string{"datasource"}, args...))
 	return corecmd.ExecuteContextForTest(root, ctx)
 }

@@ -4,6 +4,7 @@
 package localio
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 )
@@ -23,6 +24,16 @@ type PublishBytesOptions struct {
 // PublishBytes writes an in-memory artifact through the same symlink-safe,
 // fsync and atomic no-clobber path used by remote downloads.
 func PublishBytes(payload []byte, opts PublishBytesOptions) (DownloadResult, error) {
+	return PublishBytesContext(context.Background(), payload, opts)
+}
+
+// PublishBytesContext anchors request artifacts to the execution filesystem.
+func PublishBytesContext(ctx context.Context, payload []byte, opts PublishBytesOptions) (DownloadResult, error) {
+	var normalizeErr error
+	opts.BaseDir, opts.Output, normalizeErr = normalizeRequestOutput(ctx, opts.BaseDir, opts.Output)
+	if normalizeErr != nil {
+		return DownloadResult{}, normalizeErr
+	}
 	limit := opts.MaxBytes
 	if limit <= 0 {
 		limit = defaultPublishBytesLimit
@@ -30,7 +41,7 @@ func PublishBytes(payload []byte, opts PublishBytesOptions) (DownloadResult, err
 	if int64(len(payload)) > limit {
 		return DownloadResult{}, fmt.Errorf("LOCAL_OUTPUT_TOO_LARGE: 内容大小 %d 超过上限 %d 字节", len(payload), limit)
 	}
-	target, err := openDownloadTarget(opts.BaseDir, opts.Output, "", opts.PreferredName)
+	target, err := openDownloadTargetMode(opts.BaseDir, opts.Output, "", opts.PreferredName, false, ctx)
 	if err != nil {
 		return DownloadResult{}, err
 	}

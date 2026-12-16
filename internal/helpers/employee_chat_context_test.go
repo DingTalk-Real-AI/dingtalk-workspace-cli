@@ -2,7 +2,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"errors"
 	"strings"
@@ -87,7 +87,7 @@ func TestCrossPlatformCoverageChatDeliveryUnifiedReceipt(t *testing.T) {
 	caller := &digitalEmployeeProtocolCaller{responses: map[string][]string{"im/query_message_send_status": {`{"openMessageId":"sent","openConvThreadId":"conversation","sendStatus":"SUCCESS"}`}}}
 	InitDepsForTest(t, caller)
 	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	if err := WriteChatDelivery(cmd, map[string]any{"openTaskId": "task"}, "", "key"); err != nil {

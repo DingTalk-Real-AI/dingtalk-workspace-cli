@@ -111,6 +111,7 @@ fmt:
 	xargs -0 sh -c 'if [ "$$#" -gt 0 ]; then exec gofmt -w -- "$$@"; fi' sh < "$$go_files"
 
 policy: test-aem test-auth-legacy-compat typed-validation-errors shortcut-public-e2e-proof
+	@./scripts/policy/check-server-isolation.sh
 	@mkdir -p "$(POLICY_GOTMPDIR)"
 	@$(POLICY_ENV) ./scripts/policy/check-runtime-payload.sh --allow-unsupported-tools
 	@$(POLICY_ENV) ./scripts/build/generate-runtime-payload-assets.sh --check

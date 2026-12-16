@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"sort"
@@ -214,7 +215,7 @@ var ExportPack = shortcut.Shortcut{
 		if rt.Int("page-limit") <= 0 {
 			return apperrors.NewValidation("--page-limit 必须大于 0")
 		}
-		return localio.ValidateOutput(rt.Str("output"))
+		return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output"))
 	},
 	Execute: executeMinutesExportPack,
 }
@@ -603,18 +604,27 @@ func executeMinutesExportPack(rt *shortcut.RuntimeContext) error {
 		payload := map[string]any{"operation": "minutes.export_pack", "complete": false, "taskUuid": id, "failures": failures, "published": false}
 		return outputWorkflowResult(rt, payload, true, "minutes_export_pack_incomplete", "collect")
 	}
-	target, relative, parent, err := prepareExportTarget(rt.Str("output"))
+	target, relative, parent, err := prepareExportTarget(rt.Str("output"), rt.Command().Context())
 	if err != nil {
 		return err
 	}
-	tempDir, err := minutesMkdirTemp(parent, ".dws-minutes-export-*")
+	var tempDir string
+	if execctx.IsServerMode(rt.Command().Context()) {
+		tempDir, err = execctx.MkdirTemp(rt.Command().Context(), parent, ".dws-minutes-export-*")
+	} else {
+		tempDir, err = minutesMkdirTemp(parent, ".dws-minutes-export-*")
+	}
 	if err != nil {
 		return err
 	}
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = minutesRemoveAll(tempDir)
+			if execctx.IsServerMode(rt.Command().Context()) {
+				_ = execctx.RemoveAll(rt.Command().Context(), tempDir)
+			} else {
+				_ = minutesRemoveAll(tempDir)
+			}
 		}
 	}()
 	files := map[string]map[string]any{}
@@ -628,13 +638,23 @@ func executeMinutesExportPack(rt *shortcut.RuntimeContext) error {
 		totalRedactions += redactionCount
 		if name == "summary" {
 			filename = "summary.md"
-			if err := minutesWriteFile(filepath.Join(tempDir, filename), []byte(value.(string)), 0o600); err != nil {
+			write := minutesWriteFile
+			if execctx.IsServerMode(rt.Command().Context()) {
+				write = func(path string, data []byte, perm os.FileMode) error {
+					return execctx.WriteFile(rt.Command().Context(), path, data, perm)
+				}
+			}
+			if err := write(filepath.Join(tempDir, filename), []byte(value.(string)), 0o600); err != nil {
 				return err
 			}
-		} else if err := writeJSONFile(filepath.Join(tempDir, filename), value); err != nil {
+		} else if err := writeJSONFile(filepath.Join(tempDir, filename), value, rt.Command().Context()); err != nil {
 			return err
 		}
-		info, err := minutesStat(filepath.Join(tempDir, filename))
+		stat := minutesStat
+		if execctx.IsServerMode(rt.Command().Context()) {
+			stat = func(path string) (os.FileInfo, error) { return execctx.Stat(rt.Command().Context(), path) }
+		}
+		info, err := stat(filepath.Join(tempDir, filename))
 		if err != nil {
 			return err
 		}
@@ -659,14 +679,18 @@ func executeMinutesExportPack(rt *shortcut.RuntimeContext) error {
 	if totalRedactions > 0 {
 		manifest["redactionKinds"] = []string{"signed_url_or_credential"}
 	}
-	if err := writeJSONFile(filepath.Join(tempDir, "manifest.json"), manifest); err != nil {
+	if err := writeJSONFile(filepath.Join(tempDir, "manifest.json"), manifest, rt.Command().Context()); err != nil {
 		return err
 	}
 	if err := scanExportCredentials(tempDir, artifacts, rt.Bool("include-media")); err != nil {
 		payload := map[string]any{"operation": "minutes.export_pack", "complete": false, "taskUuid": id, "published": false, "sanitized": false}
 		return outputWorkflowResult(rt, payload, true, "minutes_export_sensitive_content", "sanitize")
 	}
-	if err := minutesRename(tempDir, target); err != nil {
+	rename := minutesRename
+	if execctx.IsServerMode(rt.Command().Context()) {
+		rename = func(a, b string) error { return execctx.Rename(rt.Command().Context(), a, b) }
+	}
+	if err := rename(tempDir, target); err != nil {
 		return fmt.Errorf("发布听记归档目录失败: %w", err)
 	}
 	cleanup = false
@@ -975,7 +999,36 @@ func stringDifference(left, right []string) []string {
 	return out
 }
 
-func prepareExportTarget(output string) (target, relative, parent string, err error) {
+func prepareExportTarget(output string, contexts ...context.Context) (target, relative, parent string, err error) {
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		ctx := contexts[0]
+		if err := localio.ValidateOutputContext(ctx, output); err != nil {
+			return "", "", "", err
+		}
+		target, err = execctx.ResolvePath(ctx, output)
+		if err != nil {
+			return "", "", "", err
+		}
+		base, err := execctx.ResolvePath(ctx, ".")
+		if err != nil {
+			return "", "", "", err
+		}
+		relative, err = filepath.Rel(base, target)
+		if err != nil {
+			return "", "", "", err
+		}
+		parent = filepath.Dir(target)
+		if err = execctx.MkdirAll(ctx, parent, 0700); err != nil {
+			return "", "", "", err
+		}
+		if _, err = execctx.Stat(ctx, target); err == nil {
+			return "", "", "", fmt.Errorf("LOCAL_FILE_EXISTS: 目标目录已存在；请选择新的输出路径")
+		} else if !os.IsNotExist(err) {
+			return "", "", "", err
+		}
+		return target, relative, parent, nil
+	}
+
 	if err := localio.ValidateOutput(output); err != nil {
 		return "", "", "", err
 	}
@@ -1029,12 +1082,15 @@ func ensureExportParent(base, relative string) error {
 	return nil
 }
 
-func writeJSONFile(path string, value any) error {
+func writeJSONFile(path string, value any, contexts ...context.Context) error {
 	raw, err := minutesMarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
 	raw = append(raw, '\n')
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		return execctx.WriteFile(contexts[0], path, raw, 0600)
+	}
 	return minutesWriteFile(path, raw, 0o600)
 }
 

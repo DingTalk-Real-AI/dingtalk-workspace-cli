@@ -157,11 +157,11 @@ func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) erro
 		if !rt.Bool("all") {
 			return fmt.Errorf("--export-output requires --all; incomplete pages are not exported")
 		}
-		cwd, err := aitableWorkingDirectory()
+		cwd, err := aitableRequestWorkingDirectory(rt)
 		if err != nil {
 			return err
 		}
-		artifact, _, err := localio.ResolveOutputPath(cwd, rt.Str("export-output"), "", "records.ndjson")
+		artifact, _, err := localio.ResolveOutputPathContext(rt.Command().Context(), cwd, rt.Str("export-output"), "", "records.ndjson")
 		if err != nil {
 			return err
 		}

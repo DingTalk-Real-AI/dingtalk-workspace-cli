@@ -16,6 +16,7 @@ package corecmd
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -52,7 +53,43 @@ func ExecuteCForTest(cmd *cobra.Command) (*cobra.Command, error) {
 	}
 	ctx, _ = output.WithResultStore(ctx)
 	cmd.SetContext(ctx)
-	return cmd.ExecuteC()
+	observer := executionCaptureForTest.Load()
+	if observer == nil {
+		return cmd.ExecuteC()
+	}
+	type savedRun struct {
+		cmd *cobra.Command
+		run func(*cobra.Command, []string) error
+	}
+	var saved []savedRun
+	var ends []func(error)
+	var decorate func(*cobra.Command)
+	decorate = func(node *cobra.Command) {
+		if node.RunE != nil {
+			inner := node.RunE
+			saved = append(saved, savedRun{node, inner})
+			node.RunE = func(current *cobra.Command, args []string) error {
+				if end := observer.begin(current, args); end != nil {
+					ends = append(ends, end)
+				}
+				return inner(current, args)
+			}
+		}
+		for _, child := range node.Commands() {
+			decorate(child)
+		}
+	}
+	decorate(root)
+	defer func() {
+		for _, entry := range saved {
+			entry.cmd.RunE = entry.run
+		}
+	}()
+	executed, err := cmd.ExecuteC()
+	for _, end := range ends {
+		end(err)
+	}
+	return executed, err
 }
 
 // ExecuteContextForTest prepares and executes with the supplied Cobra context.
@@ -68,4 +105,27 @@ func ExecuteContextCForTest(cmd *cobra.Command, ctx context.Context) (*cobra.Com
 	}
 	cmd.SetContext(ctx)
 	return ExecuteCForTest(cmd)
+}
+
+// Acceptance recording is available only through the standalone test executor.
+// The CLI/Server production execution path never calls this facility.
+type executionCaptureSlot struct {
+	begin func(*cobra.Command, []string) func(error)
+}
+
+var executionCaptureForTest atomic.Pointer[executionCaptureSlot]
+
+func RegisterExecutionCaptureForTest(begin func(*cobra.Command, []string) func(error)) {
+	if begin == nil || !executionCaptureForTest.CompareAndSwap(nil, &executionCaptureSlot{begin: begin}) {
+		panic("execution capture already registered")
+	}
+}
+
+// BeginExecutionCaptureForTest observes direct declaration-level test execution.
+// It is never used by production command construction or execution.
+func BeginExecutionCaptureForTest(cmd *cobra.Command, args []string) func(error) {
+	if observer := executionCaptureForTest.Load(); observer != nil {
+		return observer.begin(cmd, args)
+	}
+	return nil
 }

@@ -81,7 +81,7 @@ func deveventDiagDevappEndpoint(t *testing.T) string {
 func deveventDiagToken(t *testing.T, configDir string) string {
 	t.Helper()
 	provider := authpkg.NewOAuthProvider(configDir, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	data, err := provider.GetTokenSnapshot(context.Background())
+	data, err := provider.GetTokenSnapshot(legacyTestContext())
 	if err == nil && data != nil && strings.TrimSpace(data.AccessToken) != "" {
 		token := strings.TrimSpace(data.AccessToken)
 		t.Logf("token: oauth snapshot len=%d expiresAt=%v loginRegion=%q", len(token), data.ExpiresAt, data.LoginRegion)
@@ -114,7 +114,7 @@ func deveventDiagClient(t *testing.T, configDir, token string) *transport.Client
 // 内容块数量、文本摘要与服务端诊断代码；不输出完整业务响应。
 func deveventDiagLogToolCall(t *testing.T, client *transport.Client, endpoint, tool string, params map[string]any) transport.ToolCallResult {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 60*time.Second)
 	defer cancel()
 	start := time.Now()
 	result, err := client.CallTool(ctx, endpoint, tool, params)
@@ -214,7 +214,7 @@ func TestDevEventDiagLiveToolRegistry(t *testing.T) {
 	endpoint := deveventDiagDevappEndpoint(t)
 	token := deveventDiagToken(t, configDir)
 
-	tools, err := publishedmcp.New(transport.NewClient(nil), token, nil).Tools(context.Background(), endpoint)
+	tools, err := publishedmcp.New(transport.NewClient(nil), token, nil).Tools(legacyTestContext(), endpoint)
 	if err != nil {
 		t.Fatalf("tools/list on %s failed: %+v", endpoint, err)
 	}

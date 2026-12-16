@@ -309,7 +309,7 @@ func TestCrossPlatformCoverageWalkRemoteForPush_paginationRecursionAndSkips(t *t
 	testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 	testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
-	files, folders, err := fetchRemoteTreeForPush(context.Background(), "", "ROOT")
+	files, folders, err := fetchRemoteTreeForPush(legacyTestContext(), "", "ROOT")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestCrossPlatformCoverageWalkRemoteForPush_depthLimitAborts(t *testing.T) {
 	testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 	testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 
-	if _, _, err := fetchRemoteTreeForPush(context.Background(), "", "ROOT"); err == nil ||
+	if _, _, err := fetchRemoteTreeForPush(legacyTestContext(), "", "ROOT"); err == nil ||
 		!strings.Contains(err.Error(), "循环引用") {
 		t.Fatalf("expected depth-limit abort, got %v", err)
 	}
@@ -417,7 +417,7 @@ func TestCrossPlatformCoveragePushUploadFile_failureBranches(t *testing.T) {
 			}
 			testseam.Swap(t, &httpPutFile, put)
 
-			if err := pushUploadFile(context.Background(), "SP", "PARENT", "", "a.txt", p, 7); err == nil {
+			if err := pushUploadFile(legacyTestContext(), "SP", "PARENT", "", "a.txt", p, 7); err == nil {
 				t.Fatal("expected upload failure")
 			}
 		})
@@ -431,7 +431,7 @@ func TestCrossPlatformCoveragePushCreateFolder_errorAndSuccess(t *testing.T) {
 	testseam.Swap(t, &deps, &Deps{Caller: &driveScriptCaller{reply: func(string, map[string]any, int) (string, error) {
 		return "", errTestUpload
 	}}, Out: &Formatter{w: io.Discard}})
-	if _, err := pushCreateFolder(context.Background(), "", "P", "n"); err == nil {
+	if _, err := pushCreateFolder(legacyTestContext(), "", "P", "n"); err == nil {
 		t.Fatal("expected create_folder error to propagate")
 	}
 
@@ -439,7 +439,7 @@ func TestCrossPlatformCoveragePushCreateFolder_errorAndSuccess(t *testing.T) {
 		return `{"result":{"fileId":"FID42"},"success":true}`, nil
 	}}
 	testseam.Swap(t, &deps, &Deps{Caller: ok, Out: &Formatter{w: io.Discard}})
-	got, err := pushCreateFolder(context.Background(), "SP", "P", "n")
+	got, err := pushCreateFolder(legacyTestContext(), "SP", "P", "n")
 	if err != nil || got != "FID42" {
 		t.Fatalf("pushCreateFolder = (%q, %v), want (FID42, nil)", got, err)
 	}

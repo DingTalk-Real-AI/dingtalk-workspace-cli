@@ -153,6 +153,7 @@ func TestCrossPlatformCoverageIdentitySnapshotOwnsArgumentsAndRecovers(t *testin
 }
 
 func TestCrossPlatformCoveragePrivateSchemaBuilderBypassesApp(t *testing.T) {
+	t.Setenv("DWS_SERVER_URL", "http://127.0.0.1:1")
 	testseam.Swap(t, &resolveAgentInfo, func() runtimecontext.AgentSnapshot {
 		t.Fatal("private worker collected agent info")
 		return runtimecontext.AgentSnapshot{}
@@ -166,6 +167,7 @@ func TestCrossPlatformCoveragePrivateSchemaBuilderBypassesApp(t *testing.T) {
 }
 
 func TestCrossPlatformCoveragePrivateWorkerBypassesApp(t *testing.T) {
+	t.Setenv("DWS_SERVER_URL", "http://127.0.0.1:1")
 	testseam.Swap(t, &resolveAgentInfo, func() runtimecontext.AgentSnapshot {
 		t.Fatal("private worker collected agent info")
 		return runtimecontext.AgentSnapshot{}

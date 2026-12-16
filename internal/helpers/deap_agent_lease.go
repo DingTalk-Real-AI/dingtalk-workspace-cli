@@ -22,7 +22,7 @@ import (
 // DSH 与原生 worker 使用同一把本机 Profile 锁。stdin 由宿主持有，只有
 // Consumer、任务及回复全部释放后才关闭；不是跨机器 Presence 或消息 ACK。
 func runEmployeeLease(cmd *cobra.Command) error {
-	ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(CommandContext(cmd), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	profile := auth.RuntimeProfile()
 	revision, err := strconv.ParseUint(devAppStringFlag(cmd, "binding-revision"), 10, 64)

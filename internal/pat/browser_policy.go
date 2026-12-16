@@ -14,6 +14,8 @@
 package pat
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
@@ -249,7 +252,13 @@ func newBrowserPolicyCommand() *cobra.Command {
 			enabled, _ := cmd.Flags().GetBool("enabled")
 			agentCode, _ := cmd.Flags().GetString("agentCode")
 
-			selection, err := SetBrowserPolicy(patConfigDir(), agentCode, enabled)
+			var selection BrowserPolicySelection
+			var err error
+			if execctx.IsServerMode(cmd.Context()) {
+				selection, err = SetRequestBrowserPolicy(cmd.Context(), agentCode, enabled)
+			} else {
+				selection, err = SetBrowserPolicy(patConfigDir(), agentCode, enabled)
+			}
 			if err != nil {
 				return err
 			}
@@ -290,4 +299,76 @@ func newBrowserPolicyCommand() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// SetRequestBrowserPolicy never consults host configuration or process env.
+// CLI callers continue using SetBrowserPolicy and its compatibility seams.
+func SetRequestBrowserPolicy(ctx context.Context, agentCode string, enabled bool) (BrowserPolicySelection, error) {
+	agentCode, err := resolveBrowserPolicyWriteAgentCode(agentCode)
+	if err != nil {
+		return BrowserPolicySelection{}, err
+	}
+	policy, err := loadRequestBrowserPolicy(ctx)
+	if err != nil {
+		return BrowserPolicySelection{}, err
+	}
+	if agentCode == "" {
+		policy.Default = &browserPolicyValue{OpenBrowser: enabled}
+	} else {
+		policy.Agents[agentCode] = browserPolicyValue{OpenBrowser: enabled}
+	}
+	data, err := json.MarshalIndent(policy, "", "  ")
+	if err != nil {
+		return BrowserPolicySelection{}, err
+	}
+	if _, err = execctx.WriteStreamAtomic(ctx, browserPolicyFile, bytes.NewReader(append(data, '\n'))); err != nil {
+		return BrowserPolicySelection{}, err
+	}
+	return selectStoredBrowserPolicy(policy, agentCode)
+}
+
+func loadRequestBrowserPolicy(ctx context.Context) (*BrowserPolicy, error) {
+	if !execctx.IsServerMode(ctx) {
+		return nil, &execctx.PathError{Code: "FS_ACCESS_DISABLED"}
+	}
+	data, err := execctx.ReadFile(ctx, browserPolicyFile)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	policy := &BrowserPolicy{Agents: map[string]browserPolicyValue{}}
+	if err == nil {
+		if err = json.Unmarshal(data, policy); err != nil {
+			return nil, err
+		}
+	}
+	if policy.Agents == nil {
+		policy.Agents = map[string]browserPolicyValue{}
+	}
+	return policy, nil
+}
+
+func ReadRequestBrowserPolicy(ctx context.Context, agentCode string) (BrowserPolicySelection, error) {
+	agentCode, err := resolveBrowserPolicyWriteAgentCode(agentCode)
+	if err != nil {
+		return BrowserPolicySelection{}, err
+	}
+	policy, err := loadRequestBrowserPolicy(ctx)
+	if err != nil {
+		return BrowserPolicySelection{}, err
+	}
+	return selectStoredBrowserPolicy(policy, agentCode)
+}
+
+func selectStoredBrowserPolicy(policy *BrowserPolicy, agentCode string) (BrowserPolicySelection, error) {
+	if agentCode != "" {
+		entry, ok := policy.Agents[agentCode]
+		if !ok {
+			return BrowserPolicySelection{}, fmt.Errorf("PAT browser policy agent entry was not persisted")
+		}
+		return BrowserPolicySelection{Scope: "agent", AgentCode: agentCode, OpenBrowser: entry.OpenBrowser, Source: "agent"}, nil
+	}
+	if policy.Default == nil {
+		return BrowserPolicySelection{}, fmt.Errorf("PAT browser policy default entry was not persisted")
+	}
+	return BrowserPolicySelection{Scope: "default", OpenBrowser: policy.Default.OpenBrowser, Source: "default"}, nil
 }

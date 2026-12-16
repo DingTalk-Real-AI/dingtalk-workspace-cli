@@ -25,7 +25,7 @@ var (
 	auditCSVWrite = func(writer *csv.Writer, record []string) error { return writer.Write(record) }
 	auditCSVFlush = func(writer *csv.Writer) { writer.Flush() }
 	auditCSVError = func(writer *csv.Writer) error { return writer.Error() }
-	auditExit     = os.Exit
+	auditExit     = func(int) {}
 	auditVerify   = audit.VerifyFile
 )
 
@@ -229,6 +229,7 @@ func newAuditVerifyCommand() *cobra.Command {
 				}
 				if !valid {
 					auditExit(1)
+					return commandExitError{code: 1, message: "audit verification failed"}
 				}
 				return nil
 			}
@@ -236,10 +237,11 @@ func newAuditVerifyCommand() *cobra.Command {
 				return fmt.Errorf("校验失败: %w", verifyErr)
 			}
 			if valid {
-				fmt.Printf("✓ %s 哈希链完整（全部通过）\n", filepath.Base(target))
+				fmt.Fprintf(cmd.OutOrStdout(), "✓ %s 哈希链完整（全部通过）\n", filepath.Base(target))
 			} else {
-				fmt.Printf("✗ %s 哈希链在第 %d 行断裂\n", filepath.Base(target), brokenAt)
+				fmt.Fprintf(cmd.OutOrStdout(), "✗ %s 哈希链在第 %d 行断裂\n", filepath.Base(target), brokenAt)
 				auditExit(1)
+				return commandExitError{code: 1, message: "audit verification failed"}
 			}
 			return nil
 		},
@@ -383,3 +385,11 @@ func exportCSV(files []string) error {
 	}
 	return nil
 }
+
+type commandExitError struct {
+	code    int
+	message string
+}
+
+func (e commandExitError) Error() string { return e.message }
+func (e commandExitError) ExitCode() int { return e.code }

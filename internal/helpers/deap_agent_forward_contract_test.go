@@ -69,7 +69,7 @@ func TestCrossPlatformCoverageEmployeeForwardContract(t *testing.T) {
 		r, _ := employeeLedgerFixture(t)
 		r.cfg.Binding.OperatorOpenDingTalkID = "DAAAAAAAAAAAiE"
 		calls := assertEmployeeForwardRequest(t, false)
-		if r.requestApproval(context.Background(), "item/commandExecution/requestApproval", json.RawMessage(`{"command":"echo fixture"}`)) {
+		if r.requestApproval(legacyTestContext(), "item/commandExecution/requestApproval", json.RawMessage(`{"command":"echo fixture"}`)) {
 			t.Fatal("synthetic create failure must not approve an operation")
 		}
 		if *calls != 1 {

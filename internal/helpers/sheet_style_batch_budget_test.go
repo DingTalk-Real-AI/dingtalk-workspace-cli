@@ -185,8 +185,8 @@ func TestBatchSetStyleRejectsStyleFlagsInBatchMode(t *testing.T) {
 	InitDeps(caller)
 
 	cmd := newRangeBatchSetStyleCmd()
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	cmd.SetArgs([]string{"--node", "NODE_ID", "--batch", batchPath, "--bg-color", "#FFF2CC", "--font-family", "Arial"})

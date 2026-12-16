@@ -159,6 +159,13 @@ func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 	}
 
 	// Auto-detect fallback when PATH has no known CLI, and hostname fallback.
+	// macOS application bundles are discovered independently of PATH.
+	pathOnly := make(map[string]agentSpec, len(agentSpecs))
+	for name, spec := range agentSpecs {
+		spec.globs = nil
+		pathOnly[name] = spec
+	}
+	testseam.Swap(t, &agentSpecs, pathOnly)
 	t.Setenv("PATH", t.TempDir())
 	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "auto", "--dry-run"); err == nil {
 		t.Fatal("expected undetected channel error with empty PATH")

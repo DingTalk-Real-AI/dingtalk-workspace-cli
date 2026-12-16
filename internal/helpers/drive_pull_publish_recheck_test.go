@@ -36,7 +36,7 @@ func TestCrossPlatformCoverageDrivePullSmartSkipsWhenTargetCatchesUpDuringDownlo
 		return os.Chtimes(target, fresh, fresh)
 	})
 
-	action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{
+	action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{
 		FileID:            "F",
 		ModifiedTime:      remoteMillis,
 		ModifiedTimeValid: true,
@@ -78,7 +78,7 @@ func TestCrossPlatformCoverageDrivePullFailsWhenPinnedRootMovesAfterPublish(t *t
 		return os.Stat(path)
 	})
 
-	action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
+	action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
 	if err == nil || !strings.Contains(err.Error(), "本地根目录在同步期间被替换") {
 		t.Fatalf("error = %v", err)
 	}

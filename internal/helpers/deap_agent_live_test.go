@@ -21,7 +21,7 @@ func TestEmployeeLiveAgentRoundTrip(t *testing.T) {
 	for _, channel := range strings.Split(channels, ",") {
 		t.Run(channel, func(t *testing.T) {
 			cfg := digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{Channel: channel, DWSProfile: "live-test:isolated-employee"}, Options: connectAgentOptions{WorkDir: t.TempDir(), Memory: true, Timeout: 60 * time.Second}}
-			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 150*time.Second)
 			defer cancel()
 			fwd, err := digitalEmployeeNewForwarder(ctx, cfg)
 			if err != nil {
@@ -58,7 +58,7 @@ func TestEmployeeLivePermissionRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := digitalEmployeeAdapterConfig{Binding: digitalEmployeeBinding{Channel: "codex", DWSProfile: "live-test:permission-employee"}, Options: connectAgentOptions{WorkDir: work, Memory: true, Timeout: 90 * time.Second}}
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 180*time.Second)
 	defer cancel()
 	fwd, err := digitalEmployeeNewForwarder(ctx, cfg)
 	if err != nil {

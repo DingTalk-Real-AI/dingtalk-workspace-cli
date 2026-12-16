@@ -92,17 +92,18 @@ func TestCrossPlatformCoveragePreparseProfileFlagUsesLastOccurrence(t *testing.T
 	}
 }
 
-func TestNormalizeProcessProfileArgsRestoresOriginalArgv(t *testing.T) {
+func TestNormalizeProcessProfileArgsNeverMutatesProcessArgv(t *testing.T) {
 	oldArgs := os.Args
 	t.Cleanup(func() { os.Args = oldArgs })
-
 	os.Args = []string{"dws", "--profile", "corpA,", "corpB", "contact", "user", "get-self"}
+	original := append([]string(nil), os.Args...)
 	restore := normalizeProcessProfileArgs()
-	if want := []string{"dws", "--profile", "corpA,corpB", "contact", "user", "get-self"}; !reflect.DeepEqual(os.Args, want) {
-		t.Fatalf("os.Args after normalize = %#v, want %#v", os.Args, want)
+	normalized, changed := normalizeProfileFlagArgs(processArgvSnapshot())
+	if !changed || !reflect.DeepEqual(normalized, []string{"--profile", "corpA,corpB", "contact", "user", "get-self"}) {
+		t.Fatalf("normalized argv = %#v", normalized)
 	}
 	restore()
-	if want := []string{"dws", "--profile", "corpA,", "corpB", "contact", "user", "get-self"}; !reflect.DeepEqual(os.Args, want) {
-		t.Fatalf("os.Args after restore = %#v, want %#v", os.Args, want)
+	if !reflect.DeepEqual(os.Args, original) {
+		t.Fatal("process argv mutated")
 	}
 }

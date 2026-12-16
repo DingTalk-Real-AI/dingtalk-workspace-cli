@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -105,12 +106,18 @@ var (
 
 // Get resolves an access token for the active runtime profile.
 func (m *TokenManager) Get(ctx context.Context, configDir, explicitToken string) (AccessTokenSnapshot, error) {
+	if execctx.IsServerMode(ctx) {
+		return requestAuthSnapshot(ctx)
+	}
 	return m.GetForProfile(ctx, configDir, explicitToken, authpkg.RuntimeProfile())
 }
 
 // GetForProfile resolves an access token for one explicit profile without
 // reading or mutating the process-wide runtime profile.
 func (m *TokenManager) GetForProfile(ctx context.Context, configDir, explicitToken, profile string) (AccessTokenSnapshot, error) {
+	if execctx.IsServerMode(ctx) {
+		return requestAuthSnapshot(ctx)
+	}
 	if token := strings.TrimSpace(explicitToken); token != "" {
 		return AccessTokenSnapshot{AccessToken: token, Source: "explicit", ActorKnown: true}, nil
 	}

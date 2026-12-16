@@ -31,6 +31,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -97,9 +98,13 @@ const (
 // chmod` session grants, and any stderr / ~/.dws/logs capture of those
 // identifiers can land verbatim in attached troubleshooting bundles. Hosts
 // that need to detect a mismatch must do so before invoking the CLI.
-func resolveSessionIDFromEnv() string {
+func resolveSessionIDFromEnv(contexts ...context.Context) string {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
 	for _, key := range []string{sessionIDEnvDingtalk, sessionIDEnvDWS, sessionIDEnvRewind} {
-		if value := os.Getenv(key); value != "" {
+		if value, _ := execctx.LookupEnv(ctx, key); value != "" {
 			return value
 		}
 	}
@@ -138,7 +143,14 @@ var agentCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // DINGTALK_DWS_AGENTCODE env var. The second return value reports the env name
 // that was consumed (for error attribution); it is "" when the env var is unset
 // or blank.
-func resolveAgentCodeFromEnv() (string, string) {
+func resolveAgentCodeFromEnv(contexts ...context.Context) (string, string) {
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		value, _ := execctx.LookupEnv(contexts[0], "DINGTALK_DWS_AGENTCODE")
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value), "DINGTALK_DWS_AGENTCODE"
+		}
+		return "", ""
+	}
 	return authpkg.AgentCodeFromEnv()
 }
 
@@ -165,11 +177,11 @@ func validateAgentCode(code string) error {
 //
 // Any non-empty resolved value is validated via validateAgentCode, so
 // callers never have to re-validate.
-func resolveAgentCode(flagVal string) (string, error) {
+func resolveAgentCode(flagVal string, contexts ...context.Context) (string, error) {
 	code := strings.TrimSpace(flagVal)
 	envSource := ""
 	if code == "" {
-		code, envSource = resolveAgentCodeFromEnv()
+		code, envSource = resolveAgentCodeFromEnv(contexts...)
 	}
 	if code == "" {
 		return "", nil
@@ -285,7 +297,7 @@ agentCode 配置:
   dws pat chmod --recommend --yes`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flagVal, _ := cmd.Flags().GetString("agentCode")
-			agentCode, err := resolveAgentCode(flagVal)
+			agentCode, err := resolveAgentCode(flagVal, cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -295,7 +307,7 @@ agentCode 配置:
 			grantType, _ := cmd.Flags().GetString("grant-type")
 			sessionID, _ := cmd.Flags().GetString("session-id")
 			if sessionID == "" {
-				sessionID = resolveSessionIDFromEnv()
+				sessionID = resolveSessionIDFromEnv(cmd.Context())
 			}
 
 			if c != nil && c.DryRun() {
@@ -311,15 +323,15 @@ agentCode 配置:
 					return handleToolResult(cmd, c, result)
 				}
 				bold := color.New(color.FgYellow, color.Bold)
-				bold.Println("[DRY-RUN] Preview only, not executed:")
-				fmt.Printf("%-16s%s\n", "Tool:", patBatchGrantToolName)
+				bold.Fprintln(patCommandOutput(cmd), "[DRY-RUN] Preview only, not executed:")
+				fmt.Fprintf(patCommandOutput(cmd), "%-16s%s\n", "Tool:", patBatchGrantToolName)
 				if agentCode != "" {
-					fmt.Printf("%-16s%s\n", "AgentCode:", agentCode)
+					fmt.Fprintf(patCommandOutput(cmd), "%-16s%s\n", "AgentCode:", agentCode)
 				}
-				fmt.Printf("%-16s%v\n", "Scope:", scopes)
-				fmt.Printf("%-16s%s\n", "GrantType:", grantType)
+				fmt.Fprintf(patCommandOutput(cmd), "%-16s%v\n", "Scope:", scopes)
+				fmt.Fprintf(patCommandOutput(cmd), "%-16s%s\n", "GrantType:", grantType)
 				if sessionID != "" {
-					fmt.Printf("%-16s%s\n", "SessionID:", sessionID)
+					fmt.Fprintf(patCommandOutput(cmd), "%-16s%s\n", "SessionID:", sessionID)
 				}
 				return nil
 			}
@@ -378,7 +390,7 @@ agentCode 配置:
 				legacyToolArgs[k] = v
 			}
 
-			ctx := context.Background()
+			ctx := cmd.Context()
 			result, err := callPATBatchGrantWithLegacyFallback(
 				ctx,
 				c,
@@ -438,7 +450,7 @@ agentCode 配置:
 			}
 			sessionID, _ := cmd.Flags().GetString("session-id")
 			if sessionID == "" {
-				sessionID = resolveSessionIDFromEnv()
+				sessionID = resolveSessionIDFromEnv(cmd.Context())
 			}
 			if grantType == "session" && sessionID == "" {
 				return fmt.Errorf("--session-id is required when --grant-type is session\n  hint: dws pat chmod <scope> --grant-type session --session-id <id>")
@@ -522,7 +534,11 @@ func collectChmodProductCodes(groups ...[]string) []string {
 	return result
 }
 
-func withPATContextEnv(agentCode, sessionID string, fn func() (*edition.ToolResult, error)) (*edition.ToolResult, error) {
+func withPATContextEnv(agentCode, sessionID string, fn func() (*edition.ToolResult, error), contexts ...context.Context) (*edition.ToolResult, error) {
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		return fn()
+	}
+
 	restore := map[string]*string{}
 	setEnv := func(key, value string) {
 		if value == "" {
@@ -572,6 +588,7 @@ func callPATBatchGrantWithLegacyFallback(
 	if err != nil && !isPATBatchFallbackError(err) && !isToolNotRegisteredError(err) {
 		return nil, err
 	}
+	ctx = patRequestContext(ctx, agentCode, sessionID)
 	return withPATContextEnv(agentCode, sessionID, func() (*edition.ToolResult, error) {
 		return callPATToolWithLegacyFallback(
 			ctx,
@@ -582,7 +599,7 @@ func callPATBatchGrantWithLegacyFallback(
 			canonicalGrantArgs,
 			legacyGrantArgs,
 		)
-	})
+	}, ctx)
 }
 
 func callPATBatchPlan(ctx context.Context, c edition.ToolCaller, agentCode, sessionID string, args map[string]any) (*edition.ToolResult, error) {
@@ -593,16 +610,17 @@ func callPATBatchPlan(ctx context.Context, c edition.ToolCaller, agentCode, sess
 }
 
 func callPATBatchToolWithIdentityFallback(ctx context.Context, c edition.ToolCaller, agentCode, sessionID, toolName string, args map[string]any) (*edition.ToolResult, error) {
+	ctx = patRequestContext(ctx, agentCode, sessionID)
 	result, err := withPATContextEnv(agentCode, sessionID, func() (*edition.ToolResult, error) {
 		return c.CallTool(ctx, "pat", toolName, args)
-	})
+	}, ctx)
 	if !shouldRetryPATBatchWithoutIdentityArgs(result, err, args) {
 		return result, err
 	}
 	compatArgs := cloneWithoutPATIdentityArgs(args)
 	result, err = withPATContextEnv(agentCode, sessionID, func() (*edition.ToolResult, error) {
 		return c.CallTool(ctx, "pat", toolName, compatArgs)
-	})
+	}, ctx)
 	if err != nil {
 		return result, err
 	}
@@ -1300,6 +1318,10 @@ func containsAny(msg string, needles ...string) bool {
 
 // handleToolResult processes a ToolResult and writes output to stdout.
 func handleToolResult(cmd *cobra.Command, caller edition.ToolCaller, result *edition.ToolResult) error {
+	writer := (&cobra.Command{}).OutOrStdout()
+	if cmd != nil && execctx.IsServerMode(cmd.Context()) {
+		writer = cmd.OutOrStdout()
+	}
 	if result == nil {
 		return fmt.Errorf("empty tool result")
 	}
@@ -1312,11 +1334,11 @@ func handleToolResult(cmd *cobra.Command, caller edition.ToolCaller, result *edi
 		}
 		if !shouldEmitRawPATResult(cmd) {
 			if summary := formatPATAuthorizationSummary(c.Text, caller); summary != "" {
-				fmt.Print(summary)
+				fmt.Fprint(writer, summary)
 				return nil
 			}
 		}
-		fmt.Println(c.Text)
+		fmt.Fprintln(writer, c.Text)
 		return nil
 	}
 	data, _ := json.Marshal(result)
@@ -1488,4 +1510,27 @@ func stringField(data map[string]any, key string) string {
 		return strings.TrimSpace(value)
 	}
 	return ""
+}
+
+func patRequestContext(ctx context.Context, agentCode, sessionID string) context.Context {
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		copy := *ec
+		if agentCode != "" {
+			copy.Trace.AgentCode = agentCode
+		}
+		if sessionID != "" {
+			copy.Trace.SessionID = sessionID
+		}
+		return execctx.With(ctx, &copy)
+	}
+	return ctx
+}
+
+// Preserve the historical standalone CLI sink while request execution always
+// uses the request-bound Cobra writer.
+func patCommandOutput(cmd *cobra.Command) io.Writer {
+	if cmd != nil && execctx.IsServerMode(cmd.Context()) {
+		return cmd.OutOrStdout()
+	}
+	return (&cobra.Command{}).OutOrStdout()
 }

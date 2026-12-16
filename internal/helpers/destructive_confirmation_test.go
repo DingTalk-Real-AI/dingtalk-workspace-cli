@@ -80,7 +80,7 @@ func executeGuardedMutationCommand(t *testing.T, caller *guardedMutationCaller, 
 		root.SetIn(strings.NewReader(""))
 	}
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		return err
@@ -291,7 +291,7 @@ func TestSheetClearRangeRequiresConfirmationBeforeToolCall(t *testing.T) {
 		t.Fatalf("confirmed clear returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "sheet",
 		toolName:  "clear_range",
 		args: map[string]any{
 			"nodeId":  "node-1",
@@ -334,7 +334,7 @@ func TestSheetBatchClearRequiresConfirmationBeforeToolCall(t *testing.T) {
 		t.Fatalf("confirmed batch-clear returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "sheet",
 		toolName:  "batch_update",
 		args: map[string]any{
 			"nodeId": "node-1",
@@ -374,7 +374,7 @@ func TestSheetBatchUpdateRequiresConfirmationBeforeToolCall(t *testing.T) {
 		t.Fatalf("confirmed batch-update returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "sheet",
 		toolName:  "batch_update",
 		args: map[string]any{
 			"nodeId": "node-1",
@@ -416,7 +416,7 @@ func TestCrossPlatformCoverageCalendarEventDeleteRequiresConfirmationBeforeToolC
 		t.Fatalf("confirmed event delete returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "calendar",
 		toolName:  "delete_calendar_event",
 		args:      map[string]any{"eventId": "event-1"},
 	}
@@ -441,7 +441,7 @@ func TestCrossPlatformCoverageCalendarAttendeeDeleteRequiresConfirmationBeforeTo
 		t.Fatalf("confirmed attendee delete returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "calendar",
 		toolName:  "remove_calendar_participant",
 		args: map[string]any{
 			"eventId":           "event-1",
@@ -469,7 +469,7 @@ func TestCrossPlatformCoverageCalendarRoomDeleteRequiresConfirmationBeforeToolCa
 		t.Fatalf("confirmed room delete returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "calendar",
 		toolName:  "delete_meeting_room",
 		args: map[string]any{
 			"eventId": "event-1",
@@ -554,7 +554,7 @@ func TestCrossPlatformCoverageMinutesReplaceTextRequiresConfirmationBeforeToolCa
 		t.Fatalf("confirmed replace-text returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "minutes",
 		toolName:  "replace_minutes_text",
 		args: map[string]any{
 			"taskUuid":     "task-1",
@@ -583,7 +583,7 @@ func TestCrossPlatformCoverageDocPermissionUpdateRequiresConfirmationBeforeToolC
 		t.Fatalf("confirmed permission update returned error: %v", err)
 	}
 	want := guardedMutationCall{
-		productID: "",
+		productID: "doc",
 		toolName:  "update_permission",
 		args: map[string]any{
 			"nodeId":  "node-1",

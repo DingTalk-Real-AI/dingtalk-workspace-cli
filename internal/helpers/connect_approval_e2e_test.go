@@ -57,7 +57,7 @@ func TestApprovalGate_EndToEndApprove(t *testing.T) {
 			track := sender.lastTrack
 			sender.mu.Unlock()
 			if track != "" {
-				_, _ = o.handleCardCallback(context.Background(), &card.CardRequest{
+				_, _ = o.handleCardCallback(legacyTestContext(), &card.CardRequest{
 					OutTrackId: track,
 					UserId:     "owner-007",
 					CardActionData: card.PrivateCardActionData{
@@ -78,7 +78,7 @@ func TestApprovalGate_EndToEndApprove(t *testing.T) {
 	// This is the agent reply for: 群里有人 @机器人 "帮我建个待办：明天下班前交方案".
 	agentReply := `收到，我来帮你建这个待办。[[ACTION:todo.create title="明天下班前交方案" due="2026-06-14T18:00:00+08:00"]]`
 
-	out, handled := o.handleReply(context.Background(), "requester-zhang", "group-conv-9", agentReply, groupReply)
+	out, handled := o.handleReply(legacyTestContext(), "requester-zhang", "group-conv-9", agentReply, groupReply)
 
 	if !handled {
 		t.Fatal("action reply must be handled by the gate")

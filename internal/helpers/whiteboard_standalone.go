@@ -4,8 +4,10 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"strconv"
 	"strings"
@@ -45,7 +47,7 @@ func newStandaloneWhiteboardCreateCommand() *cobra.Command {
 	  dws whiteboard create-with-content --name "项目方案白板" --source ./whiteboard.json --folder FOLDER_ID --request-id wb-create-002 --format json`,
 		Flags: []LeafFlag{
 			{Name: "name", Usage: "独立白板名称（必填）", Bind: "name", Required: true, MarkRequired: true, Trim: true},
-			{Name: "source", Usage: "OpenNodes V1 JSON String 或 JSON 文件路径（必填）", Bind: "source", Required: true, MarkRequired: true, Trim: true, Transform: loadStandaloneWhiteboardCreateSource},
+			{Name: "source", Usage: "OpenNodes V1 JSON String 或 JSON 文件路径（必填）", Bind: "source", Required: true, MarkRequired: true, Trim: true, TransformContext: loadStandaloneWhiteboardCreateSourceContext},
 			{Name: "expected-source-digest", Usage: "可选的 render sourceDigest；确保提交内容与已确认预览一致", Bind: "expectedSourceDigest", Trim: true, OmitEmpty: true, Transform: validateStandaloneWhiteboardExpectedDigest},
 			{Name: "folder", Usage: "目标文件夹节点 ID/URL", Bind: "folderId", Trim: true, OmitEmpty: true},
 			{Name: "workspace", Usage: "目标知识库 ID/URL", Bind: "workspaceId", Trim: true, OmitEmpty: true},
@@ -99,6 +101,9 @@ func newStandaloneWhiteboardCreateCommand() *cobra.Command {
 }
 
 func loadStandaloneWhiteboardCreateSource(sourceValue string) (any, error) {
+	return loadStandaloneWhiteboardCreateSourceContext(context.Background(), sourceValue)
+}
+func loadStandaloneWhiteboardCreateSourceContext(ctx context.Context, sourceValue string) (any, error) {
 	sourceValue = strings.TrimSpace(sourceValue)
 	if sourceValue == "" {
 		return nil, invalidWhiteboardSourceParam("source is required")
@@ -109,7 +114,7 @@ func loadStandaloneWhiteboardCreateSource(sourceValue string) (any, error) {
 		data = []byte(sourceValue)
 	} else {
 		var err error
-		data, err = os.ReadFile(sourceValue)
+		data, err = execctx.ReadFile(ctx, sourceValue)
 		if err != nil {
 			code := CodeInvalidPath
 			if os.IsNotExist(err) {
@@ -198,7 +203,7 @@ func callStandaloneWhiteboardCreateResult(cmd *cobra.Command, _ string, args map
 		}
 	}
 	delete(args, "expectedSourceDigest")
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		var source struct {
 			Nodes []json.RawMessage `json:"nodes"`
 		}

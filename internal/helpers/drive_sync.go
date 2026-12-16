@@ -171,7 +171,7 @@ func runDriveSync(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("扫描本地目录失败: %w", err)
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 
 	// 远端现状：文件（含 hash/mtime/fileId）与目录（rel_path → fileId，"" 即根本身）。
 	remoteFiles, remoteFolders, err := fetchRemoteTreeForPush(ctx, spaceID, remoteDirID)
@@ -278,21 +278,21 @@ func runDriveSync(cmd *cobra.Command, _ []string) error {
 	}
 
 	// --dry-run：只算差异、不执行任何同步动作。
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		if len(preflight) == 0 && res.Summary.Failed == 0 {
 			appendDriveSyncDryRunPlan(&res, driveSyncDryRunPlanInput{
 				LocalDirs: localDirs, LocalByRel: localByRel, RemoteFiles: remoteFiles, RemoteFolders: remoteFolders,
 				NewLocal: newLocal, NewRemote: newRemote, Modified: modified, Unknown: unknown, OnConflict: onConflict,
 			})
 		}
-		return deps.Out.PrintJSON(driveSyncDryRunResult{
+		return Out(cmd).PrintJSON(driveSyncDryRunResult{
 			DryRun: true, Executed: false, PreviewKind: "plan", Operation: "drive sync", Plan: res,
 		})
 	}
 	// 镜像前置检查是整批门禁：发现任一本地非法名称或跨端等价路径歧义后，
 	// sync 不得执行 create/download/upload 等任一写动作。
 	if len(preflight) > 0 {
-		if perr := deps.Out.PrintJSON(res); perr != nil {
+		if perr := Out(cmd).PrintJSON(res); perr != nil {
 			return perr
 		}
 		return &driveSyncFailure{failed: res.Summary.Failed}
@@ -403,7 +403,7 @@ func runDriveSync(cmd *cobra.Command, _ []string) error {
 	}
 
 	// 结构化结果始终打印到 stdout；有失败则额外以非零退出码退出。
-	if perr := deps.Out.PrintJSON(res); perr != nil {
+	if perr := Out(cmd).PrintJSON(res); perr != nil {
 		return perr
 	}
 	if res.Summary.Failed > 0 {

@@ -253,7 +253,7 @@ func TestCrossPlatformCoverageMarkdownCreateEdges(t *testing.T) {
 	})
 
 	t.Run("stdin read failure", func(t *testing.T) {
-		cmd := &cobra.Command{Use: "source"}
+		cmd := legacyCommand(&cobra.Command{Use: "source"})
 		cmd.SetIn(markdownCIFailingReader{})
 		if _, err := resolveMarkdownContentSource(cmd, "-"); err == nil || !strings.Contains(err.Error(), "stdin") {
 			t.Fatalf("error = %v", err)
@@ -630,7 +630,7 @@ func TestCrossPlatformCoverageMarkdownPatchEdges(t *testing.T) {
 func TestCrossPlatformCoverageMarkdownGlobalDryRunAndNames(t *testing.T) {
 	t.Run("caller enables helper dry run", func(t *testing.T) {
 		installMarkdownDriveDeps(t, &markdownDriveCaller{dryRun: true})
-		if !markdownGlobalDryRun(&cobra.Command{Use: "standalone"}) {
+		if !markdownGlobalDryRun(legacyCommand(&cobra.Command{Use: "standalone"})) {
 			t.Fatal("caller dry run was not observed")
 		}
 	})
@@ -644,14 +644,14 @@ func TestCrossPlatformCoverageMarkdownGlobalDryRunAndNames(t *testing.T) {
 
 	t.Run("root without flag", func(t *testing.T) {
 		installMarkdownDriveDeps(t, &markdownDriveCaller{})
-		if markdownGlobalDryRun(&cobra.Command{Use: "standalone"}) {
+		if markdownGlobalDryRun(legacyCommand(&cobra.Command{Use: "standalone"})) {
 			t.Fatal("standalone command unexpectedly enabled dry run")
 		}
 	})
 
 	t.Run("short command path", func(t *testing.T) {
 		installMarkdownDriveDeps(t, &markdownDriveCaller{})
-		root := &cobra.Command{Use: "dws"}
+		root := legacyCommand(&cobra.Command{Use: "dws"})
 		root.PersistentFlags().Bool("dry-run", false, "")
 		if markdownGlobalDryRun(root) {
 			t.Fatal("root command unexpectedly enabled dry run")
@@ -663,10 +663,10 @@ func TestCrossPlatformCoverageMarkdownGlobalDryRunAndNames(t *testing.T) {
 		previousArgs := os.Args
 		os.Args = []string{"dws", "markdown", "patch"}
 		t.Cleanup(func() { os.Args = previousArgs })
-		root := &cobra.Command{Use: "dws"}
+		root := legacyCommand(&cobra.Command{Use: "dws"})
 		root.PersistentFlags().Bool("dry-run", false, "")
-		markdown := &cobra.Command{Use: "markdown"}
-		patch := &cobra.Command{Use: "patch"}
+		markdown := legacyCommand(&cobra.Command{Use: "markdown"})
+		patch := legacyCommand(&cobra.Command{Use: "patch"})
 		root.AddCommand(markdown)
 		markdown.AddCommand(patch)
 		if markdownGlobalDryRun(patch) {
@@ -685,7 +685,7 @@ func TestCrossPlatformCoverageMarkdownGlobalDryRunAndNames(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			installMarkdownDriveDeps(t, &markdownDriveCaller{steps: []markdownDriveStep{test.step}})
-			if _, err := textRemoteNameWithContext(context.Background(), "node-1", false, markdownTextFileSpec); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := textRemoteNameWithContext(legacyTestContext(), "node-1", false, markdownTextFileSpec); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error = %v", err)
 			}
 		})
@@ -700,7 +700,7 @@ func TestCrossPlatformCoverageMarkdownDiffOutputModes(t *testing.T) {
 		}
 		stdout, _ := installMarkdownDriveDeps(t, caller)
 		installMarkdownHTTPGet(t, "before")
-		if err := previewTextOverwriteDiff(context.Background(), "node-1", "space-1", false, "after", markdownTextFileSpec); err != nil {
+		if err := previewTextOverwriteDiff(legacyTestContext(), "node-1", "space-1", false, "after", markdownTextFileSpec); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(stdout.String(), "markdown overwrite") {
@@ -711,7 +711,7 @@ func TestCrossPlatformCoverageMarkdownDiffOutputModes(t *testing.T) {
 	t.Run("JSON patch preview", func(t *testing.T) {
 		caller := &markdownDriveCaller{format: "json"}
 		stdout, _ := installMarkdownDriveDeps(t, caller)
-		if err := printTextPatchDiff("node-1", "before", "after", 1, markdownTextFileSpec); err != nil {
+		if err := printTextPatchDiff(legacyTestContext(), "node-1", "before", "after", 1, markdownTextFileSpec); err != nil {
 			t.Fatal(err)
 		}
 		var payload map[string]any

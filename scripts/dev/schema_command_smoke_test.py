@@ -176,6 +176,8 @@ Global Flags:
       --keyword string     Product-level query keyword
       --mock               mock transport
       --profile string     profile
+      --proxy string       proxy
+      --no-proxy string    bypass
       --timeout int        timeout
   -v, --verbose            verbose
   -y, --yes                confirmation bypass

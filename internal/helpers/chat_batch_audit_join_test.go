@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -888,5 +889,33 @@ func TestCrossPlatformCoverageChatBatchAuditJoinItemsFileReadDenied(t *testing.T
 	_, err = ParseBatchAuditJoinItems("@batch-items.json")
 	if err == nil || !strings.Contains(err.Error(), "文件读取失败") {
 		t.Fatalf("unreadable file err = %v, want 文件读取失败", err)
+	}
+}
+
+func TestBatchAuditJoinRequestFileIsolation(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	data := []byte(`[{"applyRecordId":1,"status":"AuditApprove","applicantUserId":"1","inviterUserId":"2"}]`)
+	if err := os.WriteFile(filepath.Join(root, "items.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "outside.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer, FS: execctx.FSContext{Mode: execctx.FSModeJailed, AllowedRoot: root, WorkDir: root}})
+	if _, err := ParseBatchAuditJoinItemsContext(ctx, "@items.json"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"@../outside.json", "@escape/outside.json"} {
+		if _, err := ParseBatchAuditJoinItemsContext(ctx, path); err == nil {
+			t.Fatalf("accepted %s", path)
+		}
+	}
+	disabled := execctx.With(context.Background(), &execctx.Context{Mode: execctx.ModeServer, FS: execctx.FSContext{Mode: execctx.FSModeDisabled}})
+	if _, err := ParseBatchAuditJoinItemsContext(disabled, "@items.json"); err == nil {
+		t.Fatal("disabled filesystem accepted file")
 	}
 }

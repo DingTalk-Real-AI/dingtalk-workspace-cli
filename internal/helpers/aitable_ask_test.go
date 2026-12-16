@@ -14,6 +14,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
@@ -237,10 +238,16 @@ func (c *deadlineAligningCaller) WithCallDeadline(ctx context.Context) edition.T
 }
 
 func TestCrossPlatformCoverageAitableAskAlignsCallerWithTimeoutFlag(t *testing.T) {
+	t.Run("cli", func(t *testing.T) { checkAskDeadline(t, false) })
+	t.Run("request", func(t *testing.T) { checkAskDeadline(t, true) })
+}
+func checkAskDeadline(t *testing.T, server bool) {
 	testseam.Protect(t, &deps)
 	inner := &recordQueryE2ECaller{steps: []recordQueryE2EStep{{result: textToolResult(aitableAskSuccess)}}}
 	caller := &deadlineAligningCaller{recordQueryE2ECaller: inner}
-	InitDeps(caller)
+	if !server {
+		InitDeps(caller)
+	}
 	cmd := newAitableAskCommand()
 	cmd.PersistentFlags().String("format", "", "test output format")
 	cmd.PersistentFlags().String("jq", "", "test jq expression")
@@ -251,6 +258,9 @@ func TestCrossPlatformCoverageAitableAskAlignsCallerWithTimeoutFlag(t *testing.T
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	ctx, _ := output.WithResultStore(context.Background())
+	if server {
+		ctx = WithCaller(execctx.With(ctx, &execctx.Context{Mode: execctx.ModeServer}), caller)
+	}
 	if _, err := corecmd.ExecuteContextCForTest(cmd, ctx); err != nil {
 		t.Fatalf("ask failed: %v", err)
 	}

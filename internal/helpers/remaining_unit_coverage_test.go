@@ -366,7 +366,7 @@ func TestCrossPlatformCoverageOpenCodeAttachmentFallbackNameAndStat(t *testing.T
 	}
 	storyboard := filepath.Join(t.TempDir(), "storyboard.jpg")
 	generateConnectVideoStoryboard = func(context.Context, string) (string, error) { return storyboard, nil }
-	prompt, attachments := prepareOpenCodeAttachments(context.Background(), video, []connectMediaAttachment{{LocalPath: video, MediaType: "video"}})
+	prompt, attachments := prepareOpenCodeAttachments(legacyTestContext(), video, []connectMediaAttachment{{LocalPath: video, MediaType: "video"}})
 	if len(attachments) != 1 || attachments[0].FileName != "转发视频.storyboard.jpg" || !strings.Contains(prompt, storyboard) {
 		t.Fatalf("prepared = %q, %#v", prompt, attachments)
 	}
@@ -486,7 +486,7 @@ func TestCrossPlatformCoverageChatRecordDownloadWrapperAndWriteEdges(t *testing.
 		return `{"downloadUrl":"` + server.URL + `"}`, nil
 	}
 	client := &aiCardClient{httpClient: server.Client()}
-	path, err := client.downloadRecoveredChatRecordFile(context.Background(), fileInboundInfo{FileID: "file"})
+	path, err := client.downloadRecoveredChatRecordFile(legacyTestContext(), fileInboundInfo{FileID: "file"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +496,7 @@ func TestCrossPlatformCoverageChatRecordDownloadWrapperAndWriteEdges(t *testing.
 	}
 
 	mediaCreate = func(string) (*os.File, error) { return nil, errors.New("create failed") }
-	if _, err := downloadConnectURLToTemp(context.Background(), server.Client(), server.URL, nil, "file.txt"); err == nil {
+	if _, err := downloadConnectURLToTemp(legacyTestContext(), server.Client(), server.URL, nil, "file.txt"); err == nil {
 		t.Fatal("media create failure succeeded")
 	}
 }
@@ -504,7 +504,7 @@ func TestCrossPlatformCoverageChatRecordDownloadWrapperAndWriteEdges(t *testing.
 func TestCrossPlatformCoverageChatRecordEnrichmentInvalidConversationResponse(t *testing.T) {
 	resolved := map[string]chatRecordMessage{"wanted": {OpenMessageID: "wanted", Content: "[文件] old"}}
 	all := []chatRecordMessage{{OpenMessageID: "wanted", OpenConversationID: "conv", CreateTime: "2026-01-01 00:00:00"}}
-	enrichForwardedFileLocators(context.Background(), all, resolved, func(context.Context, string, string, map[string]any) (string, error) {
+	enrichForwardedFileLocators(legacyTestContext(), all, resolved, func(context.Context, string, string, map[string]any) (string, error) {
 		return "invalid", nil
 	})
 }
@@ -513,7 +513,7 @@ func TestCrossPlatformCoverageGeminiRemainingAttachmentEdges(t *testing.T) {
 	origPollInterval := geminiFilePollInterval
 	t.Cleanup(func() { geminiFilePollInterval = origPollInterval })
 	f := &geminiAPIForwarder{model: "model", apiKey: "key", baseURL: "https://example.test/v1beta", timeout: 1, httpClient: http.DefaultClient}
-	if _, err := f.forwardWithAttachments(context.Background(), "", "text", []connectMediaAttachment{{LocalPath: filepath.Join(t.TempDir(), "missing")}}); err == nil {
+	if _, err := f.forwardWithAttachments(legacyTestContext(), "", "text", []connectMediaAttachment{{LocalPath: filepath.Join(t.TempDir(), "missing")}}); err == nil {
 		t.Fatal("missing attachment forward succeeded")
 	}
 
@@ -530,7 +530,7 @@ func TestCrossPlatformCoverageGeminiRemainingAttachmentEdges(t *testing.T) {
 	}
 	invalid := *f
 	invalid.baseURL = "%"
-	if _, err := invalid.partsWithAttachments(context.Background(), "text", []connectMediaAttachment{{LocalPath: large}}); err == nil {
+	if _, err := invalid.partsWithAttachments(legacyTestContext(), "text", []connectMediaAttachment{{LocalPath: large}}); err == nil {
 		t.Fatal("large attachment upload failure succeeded")
 	}
 	if endpoint, err := (&geminiAPIForwarder{}).filesEndpoint(false); err != nil || endpoint == "" {
@@ -541,7 +541,7 @@ func TestCrossPlatformCoverageGeminiRemainingAttachmentEdges(t *testing.T) {
 		return nil, errors.New("request should not run")
 	})}
 	geminiFilePollInterval = 0
-	if _, err := invalidName.waitForUploadedFile(context.Background(), geminiUploadedFile{Name: "%", State: "PROCESSING"}); err == nil {
+	if _, err := invalidName.waitForUploadedFile(legacyTestContext(), geminiUploadedFile{Name: "%", State: "PROCESSING"}); err == nil {
 		t.Fatal("invalid poll file name succeeded")
 	}
 }
@@ -566,7 +566,7 @@ func TestCrossPlatformCoverageCallbackMediaCrossSourceDeduplication(t *testing.T
 
 func TestCrossPlatformCoverageForwarderAttachmentDispatchRemainingEdges(t *testing.T) {
 	streaming := &coverageStreamingAttachmentForwarder{}
-	if reply, err := forwardConnectTurn(context.Background(), streaming, "conv", "prompt", nil, func(string) {}); err != nil || reply != "streamed" || !streaming.called {
+	if reply, err := forwardConnectTurn(legacyTestContext(), streaming, "conv", "prompt", nil, func(string) {}); err != nil || reply != "streamed" || !streaming.called {
 		t.Fatalf("streaming attachment dispatch = %q, %v, called=%v", reply, err, streaming.called)
 	}
 
@@ -581,7 +581,7 @@ func TestCrossPlatformCoverageForwarderAttachmentDispatchRemainingEdges(t *testi
 			path := filepath.Join(t.TempDir(), "file.txt")
 			attachments = []connectMediaAttachment{{LocalPath: ""}, {LocalPath: path}, {LocalPath: path}}
 		}
-		if reply, err := fwd.forwardWithAttachments(context.Background(), "conv", "prompt", attachments); err != nil || reply != "ok" {
+		if reply, err := fwd.forwardWithAttachments(legacyTestContext(), "conv", "prompt", attachments); err != nil || reply != "ok" {
 			t.Fatalf("exec %s = %q, %v", fwd.name, reply, err)
 		}
 	}
@@ -600,7 +600,7 @@ func TestCrossPlatformCoverageForwarderAttachmentDispatchRemainingEdges(t *testi
 }
 
 func TestCrossPlatformCoverageQoderAttachmentForwardingRemainingEdges(t *testing.T) {
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	fwd := &qoderStreamForwarder{name: "qoder", bin: "missing-qoder", timeout: 1}
 	if _, err := fwd.forwardWithAttachments(cancelled, "conv", "text", nil); err == nil {
@@ -610,25 +610,25 @@ func TestCrossPlatformCoverageQoderAttachmentForwardingRemainingEdges(t *testing
 	success := writeShellExecutable(t, t.TempDir(), "qoder-ok", "printf 'answer\\n'\n")
 	sessions := newConvSessions("")
 	fwd = &qoderStreamForwarder{name: "qoderwork", bin: success, timeout: 30 * time.Second, yolo: true, model: "model", sessions: sessions}
-	if reply, err := fwd.forwardWithAttachments(context.Background(), "conv", "text", []connectMediaAttachment{{LocalPath: ""}, {LocalPath: "/tmp/file"}}); err != nil || reply == "" {
+	if reply, err := fwd.forwardWithAttachments(legacyTestContext(), "conv", "text", []connectMediaAttachment{{LocalPath: ""}, {LocalPath: "/tmp/file"}}); err != nil || reply == "" {
 		t.Fatalf("qoder success = %q, %v", reply, err)
 	}
 
 	backend := writeShellExecutable(t, t.TempDir(), "qoder-backend", "printf 'API Error: rejected\\n'\n")
 	fwd = &qoderStreamForwarder{name: "qoder", bin: backend, timeout: 30 * time.Second}
-	if reply, err := fwd.forwardWithAttachments(context.Background(), "conv", "text", []connectMediaAttachment{{LocalPath: "/tmp/file"}}); err != nil || reply == "" {
+	if reply, err := fwd.forwardWithAttachments(legacyTestContext(), "conv", "text", []connectMediaAttachment{{LocalPath: "/tmp/file"}}); err != nil || reply == "" {
 		t.Fatalf("qoder backend error reply = %q, %v", reply, err)
 	}
 
 	failure := writeShellExecutable(t, t.TempDir(), "qoder-fail", "exit 1\n")
 	fwd = &qoderStreamForwarder{name: "qoder", bin: failure, timeout: 30 * time.Second, sessions: sessions}
-	if _, err := fwd.forwardWithAttachments(context.Background(), "conv", "text", []connectMediaAttachment{{LocalPath: "/tmp/file"}}); err == nil {
+	if _, err := fwd.forwardWithAttachments(legacyTestContext(), "conv", "text", []connectMediaAttachment{{LocalPath: "/tmp/file"}}); err == nil {
 		t.Fatal("qoder process failure succeeded")
 	}
 
 	empty := writeShellExecutable(t, t.TempDir(), "qoder-empty", "exit 0\n")
 	fwd = &qoderStreamForwarder{name: "qoder", bin: empty, timeout: 30 * time.Second}
-	if reply, err := fwd.forwardWithAttachments(context.Background(), "conv", "text", []connectMediaAttachment{{LocalPath: "/tmp/file"}}); err != nil || reply == "" {
+	if reply, err := fwd.forwardWithAttachments(legacyTestContext(), "conv", "text", []connectMediaAttachment{{LocalPath: "/tmp/file"}}); err != nil || reply == "" {
 		t.Fatalf("qoder empty = %q, %v", reply, err)
 	}
 }
@@ -647,7 +647,7 @@ func TestCrossPlatformCoverageOpenCodeAndCodexAttachmentWrappers(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &opencodeHTTPClient{baseURL: server.URL, httpClient: server.Client()}
-	if reply, err := client.sendMessageWithAttachments(context.Background(), "session", "text", "", []connectMediaAttachment{{LocalPath: ""}, {LocalPath: file}}); err != nil || reply != "ok" {
+	if reply, err := client.sendMessageWithAttachments(legacyTestContext(), "session", "text", "", []connectMediaAttachment{{LocalPath: ""}, {LocalPath: file}}); err != nil || reply != "ok" {
 		t.Fatalf("opencode attachments = %q, %v", reply, err)
 	}
 	if !strings.Contains(requestBody, filepath.Base(file)) {
@@ -655,7 +655,7 @@ func TestCrossPlatformCoverageOpenCodeAndCodexAttachmentWrappers(t *testing.T) {
 	}
 
 	codex := &codexAppServerForwarder{bin: filepath.Join(t.TempDir(), "missing"), timeout: 1}
-	if _, err := codex.forwardWithAttachments(context.Background(), "conv", "text", nil); err == nil {
+	if _, err := codex.forwardWithAttachments(legacyTestContext(), "conv", "text", nil); err == nil {
 		t.Fatal("codex wrapper unexpectedly succeeded")
 	}
 }
@@ -732,7 +732,7 @@ func TestCrossPlatformCoverageRemainingCommandExecutionBranches(t *testing.T) {
 	t.Run("business error classification", func(t *testing.T) {
 		testseam.Protect(t, &deps)
 		InitDeps(&coverageErrorCaller{result: &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: `{"success":false,"message":"bad"}`}}}})
-		if err := callMCPTool("business", nil); err == nil {
+		if err := callMCPToolContext(legacyTestContext(), "business", nil); err == nil {
 			t.Fatal("business error was not classified")
 		}
 	})
@@ -761,7 +761,7 @@ func TestCrossPlatformCoverageDentryDownloadRejectsDeclaredOversize(t *testing.T
 			Header:        make(http.Header),
 		}, nil
 	})}}
-	if _, err := client.downloadDentryFile(context.Background(), 1, 2, "union", "file"); err == nil || !strings.Contains(err.Error(), "过大") {
+	if _, err := client.downloadDentryFile(legacyTestContext(), 1, 2, "union", "file"); err == nil || !strings.Contains(err.Error(), "过大") {
 		t.Fatalf("oversize dentry error = %v", err)
 	}
 }

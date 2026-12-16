@@ -16,8 +16,8 @@ package helpers
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -54,7 +54,7 @@ func newTableCmds() []*cobra.Command {
 				v, _ := cmd.Flags().GetBool("no-header")
 				toolArgs["noHeader"] = v
 			}
-			return callMCPTool("table_get", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "table_get", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(tableGetCmd, LeafSpec{
@@ -128,7 +128,7 @@ func newTableCmds() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("table_put", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "table_put", map[string]any{
 				"nodeId": nodeID,
 				"sheets": sheets,
 			})
@@ -182,7 +182,7 @@ func readTableJSONFlag(cmd *cobra.Command, flagName string) (string, error) {
 		}
 		return string(data), nil
 	case strings.HasPrefix(value, "@"):
-		data, err := os.ReadFile(strings.TrimPrefix(value, "@"))
+		data, err := execctx.ReadFile(CommandContext(cmd), strings.TrimPrefix(value, "@"))
 		if err != nil {
 			return "", fmt.Errorf("读取 JSON 文件失败: %w", err)
 		}

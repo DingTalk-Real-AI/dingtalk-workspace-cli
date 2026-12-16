@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -63,7 +62,7 @@ func TestCrossPlatformCoverageRolloutWriteForceChunkedOverwrite(t *testing.T) {
 		t.Run(map[bool]string{false: "guarded", true: "forced"}[force], func(t *testing.T) {
 			caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"nodeId":"n"}`}}}
 			installScriptedCaller(t, caller)
-			out, err := chunkedWrite(context.Background(), "update_document", map[string]any{
+			out, err := chunkedWrite(legacyTestContext(), "update_document", map[string]any{
 				"nodeId": "n", "mode": "overwrite", "force": force,
 				"extraInfo": map[string]any{"agentName": "Frozen-Agent"},
 			}, "aaa\n\nbbb\n\nccc", "doc update", 5)
@@ -95,7 +94,7 @@ func TestCrossPlatformCoverageRolloutWriteOverwriteRefusalClassification(t *test
 			installDocReadScopeCaller(t, caller)
 			for _, classifyErr := range []error{
 				ClassifyToolResultContent(body),
-				callMCPToolOnServer("doc", "update_document", map[string]any{"nodeId": "n", "mode": "overwrite"}),
+				CallMCPToolOnServerContext(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n", "mode": "overwrite"}),
 			} {
 				var typed *apperrors.Error
 				if !errors.As(classifyErr, &typed) || typed.Category != apperrors.CategoryAPI || typed.Reason != code || typed.ExecutionStarted == nil || *typed.ExecutionStarted || typed.Retryable || !typed.RetryableSet || len(typed.Actions) == 0 {
@@ -119,7 +118,7 @@ func TestCrossPlatformCoverageRolloutWriteOverwriteRefusalClassification(t *test
 		}
 		caller := &docReadScopeCaller{text: string(raw)}
 		installDocReadScopeCaller(t, caller)
-		for _, classifyErr := range []error{ClassifyToolResultContent(body), callMCPToolOnServer("doc", "update_document", map[string]any{"nodeId": "n"})} {
+		for _, classifyErr := range []error{ClassifyToolResultContent(body), CallMCPToolOnServerContext(legacyTestContext(), "doc", "update_document", map[string]any{"nodeId": "n"})} {
 			var typed *CLIError
 			if !errors.As(classifyErr, &typed) || typed.Code != CodeAuthTokenExpired {
 				t.Fatalf("overwrite classifier replaced gateway authentication: %#v", classifyErr)

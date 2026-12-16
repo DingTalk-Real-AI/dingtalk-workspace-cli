@@ -14,6 +14,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 )
 
 // 正式 connect 仅为已发布 local_agent 建立服务端绑定；无此回执的旧通道
@@ -38,7 +39,13 @@ func validEmployeeSelfIdentity(id string) bool {
 // 旧配置没有作用域标记时，只在启动解析员工自身一次，不查主管或可见范围、不改绑定。
 func employeeBindingSelfIdentity(parent context.Context, b digitalEmployeeBinding, required bool) (string, error) {
 	var cfg digitalEmployeeAdapterConfig
-	raw, err := os.ReadFile(filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "adapter.json"))
+	var raw []byte
+	var err error
+	if execctx.IsServerMode(parent) {
+		raw, err = execctx.ReadFile(parent, employeeMetadataPath(b.DWSProfile, "adapter.json"))
+	} else {
+		raw, err = os.ReadFile(filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "adapter.json"))
+	}
 	if err == nil && json.Unmarshal(raw, &cfg) == nil && sameEmployeeBinding(cfg.Binding, b) && cfg.Binding.RuntimeBindingID == b.RuntimeBindingID && cfg.Binding.DeviceID == b.DeviceID && validEmployeeSelfIdentity(cfg.SelfOpenDingTalkID) && (!required || cfg.SelfIdentityProfile == b.DWSProfile) {
 		return cfg.SelfOpenDingTalkID, nil
 	}
@@ -50,7 +57,12 @@ func employeeBindingSelfIdentity(parent context.Context, b digitalEmployeeBindin
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	token, err := employeeSelfIdentityToken(ctx, b.DWSProfile)
+	var token *auth.TokenData
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+		token = &auth.TokenData{AccessToken: ec.Auth.AccessToken, CorpID: ec.Auth.CorpID, UserID: ec.Auth.UserID}
+	} else {
+		token, err = employeeSelfIdentityToken(ctx, b.DWSProfile)
+	}
 	if err != nil || token == nil || auth.ProfileSelector(auth.Profile{CorpID: token.CorpID, UserID: token.UserID}) != b.DWSProfile {
 		return failure()
 	}

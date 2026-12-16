@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -110,7 +109,7 @@ func TestCrossPlatformCoverageCodexSavedPermissionResume(t *testing.T) {
 	read := codexPermissionReadFixture(t, "thread", settings)
 	writer := &bufferWriteCloser{}
 	c := unitCodexClient(writer, codexRPCMessage{ID: codexIntPtr(1), Result: read})
-	params, err := c.employeeResumeParams(context.Background(), "thread")
+	params, err := c.employeeResumeParams(legacyTestContext(), "thread")
 	if err != nil || params["cwd"] != settings.Cwd || params["approvalsReviewer"] != "user" {
 		t.Fatalf("恢复时丢失人工设置: %v %v", params, err)
 	}
@@ -168,21 +167,21 @@ func TestCrossPlatformCoverageCodexSavedPermissionLatestSettings(t *testing.T) {
 func TestCrossPlatformCoverageCodexSavedPermissionReadErrors(t *testing.T) {
 	for _, result := range []string{`!`, `{}`, `{"thread":{"id":"other","path":"relative"}}`, `{"thread":{"id":"thread","path":"relative"}}`} {
 		c := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(result)})
-		if _, err := c.employeeResumeParams(context.Background(), "thread"); !errors.Is(err, errCodexSavedPermissions) {
+		if _, err := c.employeeResumeParams(legacyTestContext(), "thread"); !errors.Is(err, errCodexSavedPermissions) {
 			t.Fatal("无有效会话不能猜测权限", err)
 		}
 	}
 	missing, _ := json.Marshal(map[string]any{"thread": map[string]string{"id": "thread", "path": filepath.Join(t.TempDir(), "missing")}})
 	unreadable := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{ID: codexIntPtr(1), Result: missing})
-	if _, err := unreadable.employeeResumeParams(context.Background(), "thread"); !errors.Is(err, errCodexSavedPermissions) {
+	if _, err := unreadable.employeeResumeParams(legacyTestContext(), "thread"); !errors.Is(err, errCodexSavedPermissions) {
 		t.Fatal("读取失败不能恢复会话", err)
 	}
 	c := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{ID: codexIntPtr(1), Error: &codexRPCError{Message: "read failed"}})
-	if _, err := c.employeeResumeParams(context.Background(), "thread"); err == nil {
+	if _, err := c.employeeResumeParams(legacyTestContext(), "thread"); err == nil {
 		t.Fatal("RPC 失败被忽略")
 	}
 	c.stdin = failingCodexWriter{}
-	if _, err := c.employeeResumeParams(context.Background(), "thread"); err == nil {
+	if _, err := c.employeeResumeParams(legacyTestContext(), "thread"); err == nil {
 		t.Fatal("写失败被忽略")
 	}
 	if _, err := readCodexSavedSettings(filepath.Join(t.TempDir(), "missing"), "thread"); err == nil {

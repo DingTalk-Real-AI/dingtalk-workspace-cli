@@ -45,14 +45,14 @@ func callAitableCreateWithWait(cmd *cobra.Command, tool string, args map[string]
 	if cmd.Flags().Changed("wait-timeout") && !wait {
 		return apperrors.NewValidation("--wait-timeout requires --wait")
 	}
-	if !wait || deps.Caller.DryRun() {
-		return callMCPToolContext(cmd.Context(), tool, args)
+	if !wait || Caller(CommandContext(cmd)).DryRun() {
+		return callMCPToolContext(CommandContext(cmd), tool, args)
 	}
-	if err := cmd.Context().Err(); err != nil {
+	if err := CommandContext(cmd).Err(); err != nil {
 		return apperrors.NewAPI("创建尚未发送，请检查调用方取消或超时设置",
 			apperrors.WithExecutionStarted(false), apperrors.WithCause(err))
 	}
-	receipt, err := CallMCPToolDataOnServer(cmd.Context(), "aitable", tool, args)
+	receipt, err := CallMCPToolDataOnServer(CommandContext(cmd), "aitable", tool, args)
 	if err != nil {
 		return aitableCreateCallError(tool, args, err)
 	}
@@ -70,7 +70,7 @@ func callAitableCreateWithWait(cmd *cobra.Command, tool string, args map[string]
 		ids, receiptErr = aitableCreatedFieldIDs(data, len(fields))
 	}
 	if receiptErr == nil {
-		ctx, cancel := context.WithTimeout(cmd.Context(), time.Duration(seconds)*time.Second)
+		ctx, cancel := context.WithTimeout(CommandContext(cmd), time.Duration(seconds)*time.Second)
 		defer cancel()
 		receiptErr = waitAitableCreatedFields(ctx, baseID, tableID, ids, fields)
 	}
@@ -87,7 +87,7 @@ func callAitableCreateWithWait(cmd *cobra.Command, tool string, args map[string]
 	// Keep the legacy MCP envelope and its verificationStatus intact. Readiness
 	// is an additive client observation, not a replacement for server truth.
 	data["readiness"] = map[string]any{"status": "observed", "consecutiveReads": 2}
-	return renderAitableReceipt(tool, receipt)
+	return renderAitableReceipt(CommandContext(cmd), tool, receipt)
 }
 
 // Preserve pre-dispatch failures (including confirmation/auth/discovery), but
@@ -276,10 +276,10 @@ func aitableDeclaredSubset(actual, expected any) bool {
 	}
 }
 
-func renderAitableReceipt(tool string, receipt any) error {
+func renderAitableReceipt(ctx context.Context, tool string, receipt any) error {
 	encoded, err := json.Marshal(receipt)
 	if err != nil {
 		return err
 	}
-	return renderLegacyMCPText(tool, string(encoded), false)
+	return renderLegacyMCPText(ctx, tool, string(encoded), false)
 }

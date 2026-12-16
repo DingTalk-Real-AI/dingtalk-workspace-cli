@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,7 +20,7 @@ func TestCrossPlatformCoverageConnectStreamFinalStatementEdges(t *testing.T) {
 			argv:     []string{bin},
 			sessions: sessions,
 		}
-		if reply, err := fwd.forward(context.Background(), "conversation", "question"); err != nil || reply == "" {
+		if reply, err := fwd.forward(legacyTestContext(), "conversation", "question"); err != nil || reply == "" {
 			t.Fatalf("backend reply = %q, %v", reply, err)
 		}
 		if newID := sessions.id("conversation"); newID == oldID {
@@ -32,7 +31,7 @@ func TestCrossPlatformCoverageConnectStreamFinalStatementEdges(t *testing.T) {
 	t.Run("successful command with empty stdout", func(t *testing.T) {
 		bin := writeShellExecutable(t, t.TempDir(), "silent-agent", "exit 0\n")
 		fwd := &execForwarder{name: "test", argv: []string{bin}}
-		if reply, err := fwd.forward(context.Background(), "", "question"); err != nil || reply != "（本地 agent 无文本输出）" {
+		if reply, err := fwd.forward(legacyTestContext(), "", "question"); err != nil || reply != "（本地 agent 无文本输出）" {
 			t.Fatalf("empty stdout reply = %q, %v", reply, err)
 		}
 	})
@@ -51,6 +50,8 @@ func TestCrossPlatformCoverageConnectStreamFinalStatementEdges(t *testing.T) {
 
 func TestCrossPlatformCoverageResolveExecAgentInstallAndForwarderErrors(t *testing.T) {
 	clearChannelEnv(t)
+	// This case installs only its own temporary cp/sh fixtures.
+	t.Setenv("DWS_CONNECT_NO_INSTALL", "")
 	binDir := t.TempDir()
 	originalPath := os.Getenv("PATH")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+originalPath)

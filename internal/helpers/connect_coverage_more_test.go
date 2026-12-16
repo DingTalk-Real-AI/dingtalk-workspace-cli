@@ -58,7 +58,7 @@ func TestCrossPlatformCoverageConnectForwarderPureCoverage(t *testing.T) {
 	qoderStateless := newQoderStreamForwarder("qoder", "bin", nil, time.Second, connectAgentOptions{}, nil).(*qoderStreamForwarder)
 	_ = qoderStateless.label()
 	qoderStateless.resetSession("conversation")
-	_, _ = qoderStateless.forward(context.Background(), "conversation", "hello")
+	_, _ = qoderStateless.forward(legacyTestContext(), "conversation", "hello")
 	var locked lockedStringBuffer
 	_, _ = locked.Write([]byte("stderr"))
 	if locked.String() != "stderr" {
@@ -101,7 +101,7 @@ func TestCrossPlatformCoverageConnectForwarderPureCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	opencodeBroken := newOpencodeForwarder(filepath.Join(t.TempDir(), "missing"), nil, time.Second, connectAgentOptions{}, "").(*opencodeForwarder)
-	_, _ = opencodeBroken.forward(context.Background(), "conversation", "hello")
+	_, _ = opencodeBroken.forward(legacyTestContext(), "conversation", "hello")
 	if port, err := freeLocalPort(); err != nil || port == 0 {
 		t.Fatalf("free port = %d, %v", port, err)
 	}
@@ -151,7 +151,7 @@ func TestCrossPlatformCoverageGeminiAPIForwarderCoverage(t *testing.T) {
 			_, _ = io.WriteString(w, response.body)
 		}))
 		g := &geminiAPIForwarder{model: "models/test/model", apiKey: "key", baseURL: server.URL, timeout: time.Second, httpClient: server.Client()}
-		_, _ = g.forward(context.Background(), "", "hello")
+		_, _ = g.forward(legacyTestContext(), "", "hello")
 		server.Close()
 	}
 	for _, g := range []*geminiAPIForwarder{{baseURL: "%", model: "m"}, {baseURL: "", model: ""}} {
@@ -189,10 +189,10 @@ func TestCrossPlatformCoverageConnectDaemonAndApprovalPureCoverage(t *testing.T)
 	if err := worker.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if err := superviseWait(context.Background(), worker); err != nil {
+	if err := superviseWait(legacyTestContext(), worker); err != nil {
 		t.Fatal(err)
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	worker = exec.Command("sh", "-c", "sleep 10")
 	if err := worker.Start(); err != nil {
 		t.Fatal(err)
@@ -213,9 +213,9 @@ func TestCrossPlatformCoverageConnectDaemonAndApprovalPureCoverage(t *testing.T)
 	gate.markFailed(req.ID, strings.Repeat("failure", 100))
 	gate.markFailed("missing", "failure")
 	sink := &sheetAuditSink{}
-	sink.record(context.Background(), req)
+	sink.record(legacyTestContext(), req)
 	sink = &sheetAuditSink{runner: runner, nodeID: "node", sheetID: "sheet"}
-	sink.record(context.Background(), req)
+	sink.record(legacyTestContext(), req)
 	orchestrator := &approvalOrchestrator{}
 	_ = orchestrator.decorateForActionDetection("prompt")
 	orchestrator = &approvalOrchestrator{ownerUserID: "owner", gate: gate, textMode: true}
@@ -232,7 +232,7 @@ func TestCrossPlatformCoverageAtPollTextAndCancellationCoverage(t *testing.T) {
 	} {
 		_ = extractAtPollText(tc.content, tc.kind)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	poller := &atMentionPoller{}
 	stopped := poller.start(ctx)
@@ -275,7 +275,7 @@ func TestCrossPlatformCoverageConnectStreamRemainingPureEdges(t *testing.T) {
 	if got := envOr("DWS_TEST_ENV_OR", "fallback"); got != "value" {
 		t.Fatalf("envOr value = %q", got)
 	}
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	plain, cancel := applyTimeout(ctx, 0)
 	cancel()
 	if plain != ctx {

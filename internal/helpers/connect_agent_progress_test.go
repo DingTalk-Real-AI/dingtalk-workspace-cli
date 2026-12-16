@@ -39,7 +39,7 @@ func TestCrossPlatformCoverageEmployeeOtherAgentToolProgress(t *testing.T) {
 		t.Run(channel, func(t *testing.T) {
 			f := employeeToolProcessForwarder(t, channel)
 			var tools []agentProgress
-			ctx := context.WithValue(context.Background(), agentProgressKey{}, func(p agentProgress) {
+			ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(p agentProgress) {
 				if p.Kind == "tool" {
 					tools = append(tools, p)
 				}
@@ -96,7 +96,7 @@ func TestCrossPlatformCoverageEmployeeToolAttachments(t *testing.T) {
 				return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEmployeeToolProgressProcess$", "--")
 			})
 			var tools []agentProgress
-			ctx := context.WithValue(context.Background(), agentProgressKey{}, func(p agentProgress) {
+			ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(p agentProgress) {
 				if p.Kind == "tool" {
 					tools = append(tools, p)
 				}
@@ -109,7 +109,7 @@ func TestCrossPlatformCoverageEmployeeToolAttachments(t *testing.T) {
 			// forwardEmployeeTurn's native attachment path. Preserve both the
 			// attachment permissions above and tool events on that entry point.
 			calls, tools = 0, nil
-			answer, err = f.(progressForwarder).forwardProgress(context.Background(), "conversation", "读取图片", func(p agentProgress) {
+			answer, err = f.(progressForwarder).forwardProgress(legacyTestContext(), "conversation", "读取图片", func(p agentProgress) {
 				if p.Kind == "tool" {
 					tools = append(tools, p)
 				}
@@ -150,9 +150,9 @@ func TestCrossPlatformCoverageAgentToolPrivacyAndLifecycle(t *testing.T) {
 	var disabled agentToolProgress
 	disabled.handleJSON(`{"type":"assistant"}`)
 	disabled.update("id", "Bash", "running")
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
-	if agentToolEndStatus(ctx, nil) != "cancelled" || agentToolEndStatus(context.Background(), fmt.Errorf("failure")) != "failed" || agentToolEndStatus(context.Background(), nil) != "ended" {
+	if agentToolEndStatus(ctx, nil) != "cancelled" || agentToolEndStatus(legacyTestContext(), fmt.Errorf("failure")) != "failed" || agentToolEndStatus(legacyTestContext(), nil) != "ended" {
 		t.Fatal("取消、失败和仅确认结束混淆")
 	}
 }
@@ -164,7 +164,7 @@ func TestCrossPlatformCoverageAgentNilProgressKeepsTextMode(t *testing.T) {
 			if channel == "claudecode" {
 				t.Setenv("DWS_EMPLOYEE_TOOL_PLAIN", "1")
 			}
-			answer, err := f.(progressForwarder).forwardProgress(context.Background(), "conv", "消息", nil)
+			answer, err := f.(progressForwarder).forwardProgress(legacyTestContext(), "conv", "消息", nil)
 			if err != nil || answer != "测试完成" {
 				t.Fatalf("无进度接收器时普通回复改变：%q %v", answer, err)
 			}
@@ -177,7 +177,7 @@ func TestCrossPlatformCoverageAgentOversizedCLIProgress(t *testing.T) {
 	f.timeout = 5 * time.Second
 	t.Setenv("DWS_EMPLOYEE_TOOL_OVERSIZE", "1")
 	var tools []agentProgress
-	ctx := context.WithValue(context.Background(), agentProgressKey{}, func(p agentProgress) {
+	ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(p agentProgress) {
 		if p.Kind == "tool" {
 			tools = append(tools, p)
 		}
@@ -203,7 +203,7 @@ func TestEmployeeLiveQoderToolProtocol(t *testing.T) {
 	}
 	argv := []string{bin, "--print", "--output-format", "stream-json", "--tools", "Read", "--allowed-tools", "Read", "--permission-mode", "default", "--system-prompt", "", "--setting-sources", "", "--strict-mcp-config", "-p"}
 	f := &execForwarder{name: "qoder", argv: argv, streamArgv: argv, parser: "qoder", workDir: work, timeout: 90 * time.Second}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 100*time.Second)
 	defer cancel()
 	var tools []agentProgress
 	ctx = context.WithValue(ctx, agentProgressKey{}, func(p agentProgress) {

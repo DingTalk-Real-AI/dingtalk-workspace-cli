@@ -397,15 +397,15 @@ func TestCrossPlatformCoverageEmployeeServerUnbindRetriesExactID(t *testing.T) {
 func TestCrossPlatformCoverageEmployeeDeviceIdentityStableAndPrivate(t *testing.T) {
 	dir := t.TempDir()
 	testseam.Swap(t, &deapConnectConfigDir, func() string { return dir })
-	first, err := employeeDeviceID(context.Background(), "")
+	first, err := employeeDeviceID(legacyTestContext(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := employeeDeviceID(context.Background(), "")
+	second, err := employeeDeviceID(legacyTestContext(), "")
 	if err != nil || first == "" || first != second {
 		t.Fatal("unstable device ID")
 	}
-	if id, err := employeeDeviceID(context.Background(), "explicit-device"); err != nil || id != "explicit-device" {
+	if id, err := employeeDeviceID(legacyTestContext(), "explicit-device"); err != nil || id != "explicit-device" {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "digital-employee-device", "identity.json")
@@ -422,7 +422,7 @@ func TestCrossPlatformCoverageEmployeeDeviceIdentityStableAndPrivate(t *testing.
 	if err := writeEmployeeJSON(path, map[string]string{"deviceId": ""}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := employeeDeviceID(context.Background(), ""); err == nil {
+	if _, err := employeeDeviceID(legacyTestContext(), ""); err == nil {
 		t.Fatal("corrupt ID silently replaced")
 	}
 }
@@ -500,7 +500,7 @@ func TestCrossPlatformCoverageEmployeeServerPendingBlocksWorkerAndLease(t *testi
 	}
 	auth.SetRuntimeProfile(b.DWSProfile)
 	lease := newDeapConnectCommand()
-	lease.SetContext(context.Background())
+	lease.SetContext(legacyTestContext())
 	for name, value := range map[string]string{"agent-uuid": b.AgentUUID, "channel": "dsh", "binding-revision": "7", "runtime-instance-id": "00000000-0000-4000-8000-000000000001"} {
 		_ = lease.Flags().Set(name, value)
 	}
@@ -518,7 +518,7 @@ func TestCrossPlatformCoverageEmployeeServerPendingBlocksWorkerAndLease(t *testi
 	if _, err := loadDigitalEmployeeConfig(b.DWSProfile); err == nil {
 		t.Fatal("worker accepted pending server operation")
 	}
-	if state := employeeLifecycleStatus(context.Background(), b); state["serverBindingState"] != "unknown" {
+	if state := employeeLifecycleStatus(legacyTestContext(), b); state["serverBindingState"] != "unknown" {
 		t.Fatalf("state: %+v", state)
 	}
 }
@@ -531,7 +531,7 @@ func TestCrossPlatformCoverageEmployeeDeviceConcurrentCreation(t *testing.T) {
 	errs := make([]error, 8)
 	for i := range ids {
 		wg.Add(1)
-		go func(i int) { defer wg.Done(); ids[i], errs[i] = employeeDeviceID(context.Background(), "") }(i)
+		go func(i int) { defer wg.Done(); ids[i], errs[i] = employeeDeviceID(legacyTestContext(), "") }(i)
 	}
 	wg.Wait()
 	for i := range ids {
@@ -540,7 +540,7 @@ func TestCrossPlatformCoverageEmployeeDeviceConcurrentCreation(t *testing.T) {
 		}
 	}
 	b := digitalEmployeeBinding{DeviceID: "explicit-saved-device"}
-	if id, err := employeeBindingDeviceID(context.Background(), b, ""); err != nil || id != b.DeviceID {
+	if id, err := employeeBindingDeviceID(legacyTestContext(), b, ""); err != nil || id != b.DeviceID {
 		t.Fatal("explicit device ID not reused")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/jsonutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
@@ -77,7 +78,7 @@ func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, to
 	if !ok {
 		return "", apperrors.NewDiscovery("Context 元服务地址不可用", apperrors.WithReason("context_source_meta_endpoint_missing"))
 	}
-	metaEndpoint, err := contextSourceEndpointForActiveEnvironment(metaEndpoint)
+	metaEndpoint, err := contextSourceEndpointForContext(ctx, metaEndpoint)
 	if err != nil {
 		return "", err
 	}
@@ -100,18 +101,26 @@ func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, to
 	if endpoint == "" {
 		return "", apperrors.NewAPI("Context 元服务响应缺少 mcpURL", apperrors.WithReason("context_source_meta_url_missing"))
 	}
-	return contextSourceEndpointForActiveEnvironment(endpoint)
+	return contextSourceEndpointForContext(ctx, endpoint)
 }
 
 // Keep the identity-specific path and key from mcp-meta, but select the
 // gateway host from the active MCP environment. Only DingTalk gateway URLs
 // may be supplied by mcp-meta or selected from the local configuration.
 func contextSourceEndpointForActiveEnvironment(endpoint string) (string, error) {
+	return contextSourceEndpointForContext(context.Background(), endpoint)
+}
+func contextSourceEndpointForContext(ctx context.Context, endpoint string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil || !isDingTalkMCPGatewayHost(parsed.Hostname()) {
 		return "", apperrors.NewAPI("Context 来源服务地址无效", apperrors.WithReason("context_source_endpoint_invalid"))
 	}
-	selected := activeDingTalkGatewayEndpoint(parsed.String())
+	var selected string
+	if execctx.IsServerMode(ctx) {
+		selected = requestGatewayEndpoint(ctx, parsed.String())
+	} else {
+		selected = activeDingTalkGatewayEndpoint(parsed.String())
+	}
 	selectedURL, err := url.Parse(selected)
 	if err != nil || selectedURL.Scheme != "https" || selectedURL.User != nil || !isDingTalkMCPGatewayHost(selectedURL.Hostname()) {
 		return "", apperrors.NewAPI("Context 当前 MCP 环境不是可信的钉钉网关", apperrors.WithReason("context_source_endpoint_invalid"))

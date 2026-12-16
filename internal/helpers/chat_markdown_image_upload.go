@@ -15,6 +15,9 @@ import (
 )
 
 func prepareMarkdownImages(refs []markdownImageRef) ([]*personalEmotionImage, map[string]int, error) {
+	return prepareMarkdownImagesContext(context.Background(), refs)
+}
+func prepareMarkdownImagesContext(ctx context.Context, refs []markdownImageRef) ([]*personalEmotionImage, map[string]int, error) {
 	images := make([]*personalEmotionImage, 0)
 	paths := make(map[string]int)
 	digests := make(map[[sha256.Size]byte]int)
@@ -25,7 +28,7 @@ func prepareMarkdownImages(refs []markdownImageRef) ([]*personalEmotionImage, ma
 		if _, exists := paths[ref.path]; exists {
 			continue
 		}
-		image, err := loadChatUploadImageFile(ref.path)
+		image, err := loadChatUploadImageFileContext(ctx, ref.path)
 		if err != nil {
 			return nil, nil, markdownImageReadError(err)
 		}

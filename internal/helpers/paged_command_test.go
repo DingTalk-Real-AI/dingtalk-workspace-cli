@@ -72,7 +72,7 @@ func runPagedCommandTestWithSleep(t *testing.T, caller *pagedCommandCaller, cfg 
 
 func executePagedCommandTest(t *testing.T, caller *pagedCommandCaller, cfg PagedMCPCommandConfig, sleep func(time.Duration), stdout io.Writer, args ...string) (string, string, error) {
 	t.Helper()
-	return executePagedCommandTestWithContext(t, context.Background(), caller, cfg, sleep, stdout, args...)
+	return executePagedCommandTestWithContext(t, legacyTestContext(), caller, cfg, sleep, stdout, args...)
 }
 
 func executePagedCommandTestWithContext(t *testing.T, ctx context.Context, caller *pagedCommandCaller, cfg PagedMCPCommandConfig, sleep func(time.Duration), stdout io.Writer, args ...string) (string, string, error) {
@@ -798,7 +798,7 @@ func TestPagedMCPCommandConversationMessagesMaxItemsWithinPageKeepsCurrentCursor
 }
 
 func TestPagedMCPCommandPassesCommandContextToCaller(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"id":"m1"}],"hasMore":false,"nextCursor":""}}`},
@@ -819,7 +819,7 @@ func TestPagedMCPCommandPassesCommandContextToCaller(t *testing.T) {
 }
 
 func TestPagedMCPCommandPageDelayStopsWhenContextCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"id":"m1"}],"hasMore":true,"nextCursor":"c2"}}`},
@@ -868,7 +868,7 @@ func TestCrossPlatformCoverageUnifiedPagedFailureRetainsPartialBusinessData(t *t
 		},
 	}
 	output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -976,7 +976,7 @@ func TestCrossPlatformCoverageUnifiedPagedDryRunStoresPreview(t *testing.T) {
 		},
 	}
 	output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SetOut(&stdout)
 	cmd.Flags().String("cursor", "0", "")
@@ -1022,7 +1022,7 @@ func TestCrossPlatformCoverageUnifiedSinglePageDryRunStoresCommandResult(t *test
 		},
 	}
 	output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.SetOut(&stdout)
 	cmd.Flags().String("cursor", "0", "")

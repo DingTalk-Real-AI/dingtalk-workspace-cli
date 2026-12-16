@@ -14,7 +14,7 @@ func executeSheetExportCoverage(t *testing.T, caller *scriptedToolCaller, args .
 	oldArgs := os.Args
 	os.Args = []string{"dws", "sheet"}
 	t.Cleanup(func() { os.Args = oldArgs })
-	cmd := newExportCmd()
+	cmd := legacyCommand(newExportCmd())
 	for index := 0; index < len(args); index += 2 {
 		if err := cmd.Flags().Set(args[index], args[index+1]); err != nil {
 			t.Fatalf("set %s: %v", args[index], err)

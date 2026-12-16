@@ -40,11 +40,11 @@ func runDeapAgentLogin(cmd *cobra.Command, _ []string) error {
 		})
 	}
 
-	published, err := queryPublishedDigitalEmployee(cmd.Context(), agentUUID)
+	published, err := queryPublishedDigitalEmployee(CommandContext(cmd), agentUUID)
 	if err != nil {
 		return err
 	}
-	session, err := loginDigitalEmployee(cmd.Context(), deapConnectConfigDir(), agentUUID, requestedClientID, published)
+	session, err := loginDigitalEmployee(CommandContext(cmd), deapConnectConfigDir(), agentUUID, requestedClientID, published)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/spf13/cobra"
 )
 
@@ -60,11 +61,14 @@ func saveDigitalEmployeeBinding(configDir string, binding digitalEmployeeBinding
 }
 
 func validateEmployeeMachineBinding(cmd *cobra.Command, agentUUID string) error {
-	profile := strings.TrimSpace(auth.RuntimeProfile())
+	profile := employeeCommandProfile(cmd)
 	if profile == "" {
 		return fmt.Errorf("channel requires an explicit digital employee --profile")
 	}
-	b, err := deapChannelLoadBinding(deapConnectConfigDir(), profile)
+	b, err := employeeCommandBinding(cmd)
+	if err != nil && execctx.IsServerMode(CommandContext(cmd)) {
+		return err
+	}
 	if err != nil || b.DWSProfile != profile || b.AgentUUID != agentUUID || bindingChannel(b) != devAppStringFlag(cmd, "channel") {
 		return fmt.Errorf("channel does not match digital employee binding")
 	}
@@ -77,6 +81,11 @@ func loadDigitalEmployeeBinding(configDir, profile string) (digitalEmployeeBindi
 	if err != nil {
 		return binding, err
 	}
+	return decodeDigitalEmployeeBinding(data, profile)
+}
+
+func decodeDigitalEmployeeBinding(data []byte, profile string) (digitalEmployeeBinding, error) {
+	var binding digitalEmployeeBinding
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&binding); err != nil {
@@ -88,4 +97,31 @@ func loadDigitalEmployeeBinding(configDir, profile string) (digitalEmployeeBindi
 		return digitalEmployeeBinding{}, fmt.Errorf("invalid digital employee binding")
 	}
 	return binding, nil
+}
+
+// Only non-secret employee binding metadata lives in the request filesystem.
+// Credentials always remain the explicit AuthContext; no profile token fallback.
+func employeeCommandProfile(cmd *cobra.Command) string {
+	if execctx.IsServerMode(CommandContext(cmd)) {
+		return strings.TrimSpace(devAppStringFlag(cmd, "profile"))
+	}
+	return strings.TrimSpace(auth.RuntimeProfile())
+}
+func employeeCommandBinding(cmd *cobra.Command) (digitalEmployeeBinding, error) {
+	ctx := CommandContext(cmd)
+	profile := employeeCommandProfile(cmd)
+	if !execctx.IsServerMode(ctx) {
+		return deapChannelLoadBinding(deapConnectConfigDir(), profile)
+	}
+	if profile == "" {
+		return digitalEmployeeBinding{}, fmt.Errorf("channel requires an explicit digital employee --profile")
+	}
+	data, err := execctx.ReadFile(ctx, digitalEmployeeBindingPath(".dws", profile))
+	if err != nil {
+		return digitalEmployeeBinding{}, err
+	}
+	return decodeDigitalEmployeeBinding(data, profile)
+}
+func employeeMetadataPath(profile, name string) string {
+	return filepath.Join(".dws", "digital-employees", digitalEmployeeScope(profile), name)
 }

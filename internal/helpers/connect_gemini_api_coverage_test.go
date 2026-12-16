@@ -22,14 +22,14 @@ func geminiResponse(status int, body string, headers map[string]string) *http.Re
 
 func TestCrossPlatformCoverageGeminiAttachmentAndUploadFailureEdges(t *testing.T) {
 	f := &geminiAPIForwarder{model: "model", apiKey: "key", baseURL: "https://example.test/v1beta", timeout: time.Second, httpClient: http.DefaultClient}
-	parts, err := f.partsWithAttachments(context.Background(), "text", []connectMediaAttachment{{LocalPath: ""}})
+	parts, err := f.partsWithAttachments(legacyTestContext(), "text", []connectMediaAttachment{{LocalPath: ""}})
 	if err != nil || len(parts) != 1 {
 		t.Fatalf("parts(empty path) = %#v, %v", parts, err)
 	}
-	if _, err := f.partsWithAttachments(context.Background(), "text", []connectMediaAttachment{{LocalPath: filepath.Join(t.TempDir(), "missing")}}); err == nil {
+	if _, err := f.partsWithAttachments(legacyTestContext(), "text", []connectMediaAttachment{{LocalPath: filepath.Join(t.TempDir(), "missing")}}); err == nil {
 		t.Fatal("parts(missing path) error = nil")
 	}
-	if _, err := f.uploadFile(context.Background(), filepath.Join(t.TempDir(), "missing"), "text/plain", ""); err == nil {
+	if _, err := f.uploadFile(legacyTestContext(), filepath.Join(t.TempDir(), "missing"), "text/plain", ""); err == nil {
 		t.Fatal("uploadFile(missing) error = nil")
 	}
 	path := filepath.Join(t.TempDir(), "file.txt")
@@ -38,7 +38,7 @@ func TestCrossPlatformCoverageGeminiAttachmentAndUploadFailureEdges(t *testing.T
 	}
 	invalid := *f
 	invalid.baseURL = "%"
-	if _, err := invalid.uploadFile(context.Background(), path, "text/plain", ""); err == nil {
+	if _, err := invalid.uploadFile(legacyTestContext(), path, "text/plain", ""); err == nil {
 		t.Fatal("uploadFile(invalid endpoint) error = nil")
 	}
 
@@ -58,7 +58,7 @@ func TestCrossPlatformCoverageGeminiAttachmentAndUploadFailureEdges(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			candidate := *f
 			candidate.httpClient = &http.Client{Transport: test.transport}
-			if _, err := candidate.uploadFile(context.Background(), path, "text/plain", ""); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := candidate.uploadFile(legacyTestContext(), path, "text/plain", ""); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("uploadFile() error = %v, want %q", err, test.want)
 			}
 		})
@@ -75,7 +75,7 @@ func TestCrossPlatformCoverageGeminiAttachmentAndUploadFailureEdges(t *testing.T
 			}
 			return second, secondErr
 		})}
-		_, err := candidate.uploadFile(context.Background(), path, "text/plain", "")
+		_, err := candidate.uploadFile(legacyTestContext(), path, "text/plain", "")
 		if want == "" {
 			if err != nil {
 				t.Fatal(err)
@@ -103,7 +103,7 @@ func TestCrossPlatformCoverageGeminiAttachmentAndUploadFailureEdges(t *testing.T
 		_ = os.Remove(removable)
 		return geminiResponse(200, "{}", map[string]string{"X-Goog-Upload-URL": "https://upload.test/session"}), nil
 	})}
-	if _, err := removeCandidate.uploadFile(context.Background(), removable, "text/plain", ""); err == nil {
+	if _, err := removeCandidate.uploadFile(legacyTestContext(), removable, "text/plain", ""); err == nil {
 		t.Fatal("uploadFile(open after removal) error = nil")
 	}
 }
@@ -112,7 +112,7 @@ func TestCrossPlatformCoverageGeminiUploadedFilePollingEdges(t *testing.T) {
 	originalInterval := geminiFilePollInterval
 	t.Cleanup(func() { geminiFilePollInterval = originalInterval })
 	f := &geminiAPIForwarder{apiKey: "key", baseURL: "https://example.test/v1beta", httpClient: http.DefaultClient}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	geminiFilePollInterval = time.Hour
 	if _, err := f.waitForUploadedFile(ctx, geminiUploadedFile{State: "PROCESSING"}); !errors.Is(err, context.Canceled) {
@@ -139,7 +139,7 @@ func TestCrossPlatformCoverageGeminiUploadedFilePollingEdges(t *testing.T) {
 			candidate := *f
 			candidate.baseURL = test.baseURL
 			candidate.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return test.response, test.err })}
-			_, err := candidate.waitForUploadedFile(context.Background(), geminiUploadedFile{Name: "/files/1", State: "PROCESSING"})
+			_, err := candidate.waitForUploadedFile(legacyTestContext(), geminiUploadedFile{Name: "/files/1", State: "PROCESSING"})
 			if test.wantError == "" {
 				if err != nil {
 					t.Fatal(err)

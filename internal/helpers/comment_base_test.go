@@ -106,7 +106,7 @@ func executeCommentRepliesCommand(t *testing.T, caller *commentRepliesCaller, su
 	}
 	cmd.PersistentFlags().Bool("yes", false, "skip confirmation")
 	cmd.PersistentFlags().String("format", "json", "output format")
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	cmd.PersistentPostRunE = func(executed *cobra.Command, _ []string) error {
 		_, _, err := output.EmitStoredResult(executed)
@@ -114,7 +114,7 @@ func executeCommentRepliesCommand(t *testing.T, caller *commentRepliesCaller, su
 	}
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
-	cmd.SetErr(io.Discard)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	cmd.SetArgs(args)

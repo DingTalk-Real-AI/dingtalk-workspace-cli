@@ -15,7 +15,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"strings"
 	"testing"
 
@@ -135,7 +135,7 @@ func TestDevAppFetchCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find connect: %v", err)
 	}
-	connectCmd.SetContext(context.Background())
+	connectCmd.SetContext(legacyTestContext())
 
 	id, secret, err := devAppFetchCredentials(runner, connectCmd, "UAID-1")
 	if err != nil {

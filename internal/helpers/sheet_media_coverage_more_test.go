@@ -25,8 +25,8 @@ func executeSheetMediaEdge(t *testing.T, index int, caller *scriptedToolCaller, 
 	cmd := commands[index]
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetArgs(args)
 	return corecmd.ExecuteForTest(cmd)
 }

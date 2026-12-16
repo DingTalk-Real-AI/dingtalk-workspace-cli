@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -67,14 +66,14 @@ func TestCrossPlatformCoverageSheetAndMinutesSmallRemainingBranches(t *testing.T
 
 func TestCrossPlatformCoverageGeminiForwardRemainingFailures(t *testing.T) {
 	invalid := &geminiAPIForwarder{baseURL: "%", model: "model", timeout: time.Second}
-	if _, err := invalid.forward(context.Background(), "", "text"); err == nil {
+	if _, err := invalid.forward(legacyTestContext(), "", "text"); err == nil {
 		t.Fatal("invalid Gemini endpoint returned nil")
 	}
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("transport")
 	})}
 	f := &geminiAPIForwarder{baseURL: "https://example.test", model: "model", apiKey: "key", timeout: time.Second, httpClient: client}
-	if _, err := f.forward(context.Background(), "", "text"); err == nil || !strings.Contains(err.Error(), "transport") {
+	if _, err := f.forward(legacyTestContext(), "", "text"); err == nil || !strings.Contains(err.Error(), "transport") {
 		t.Fatalf("Gemini transport err=%v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -94,17 +95,17 @@ func employeeServerOperationPath(profile string) string {
 // 本地提交失败后的重放。pending 不能自动重放非幂等绑定，且不记录请求扩展信息。
 func mutateEmployeeServerBinding(cmd *cobra.Command, b digitalEmployeeBinding, action string, deviceID string) (string, error) {
 	configDir := deapConnectConfigDir()
-	selector, token, err := currentSupervisorProfile(cmd.Context(), configDir)
+	selector, token, err := currentSupervisorProfile(CommandContext(cmd), configDir)
 	if err != nil {
 		return "", err
 	}
 	if selector == b.DWSProfile {
 		return "", fmt.Errorf("绑定操作需要主管 Profile，不能使用员工 Profile")
 	}
-	if deps == nil || deps.Caller == nil {
+	if Caller(CommandContext(cmd)) == nil {
 		return "", fmt.Errorf("MCP caller is not initialized")
 	}
-	caller, ok := deps.Caller.(managedIdentityTokenCaller)
+	caller, ok := Caller(CommandContext(cmd)).(managedIdentityTokenCaller)
 	if !ok || token.AccessToken == "" {
 		return "", fmt.Errorf("主管身份的 MCP 调用不可用")
 	}
@@ -163,7 +164,7 @@ func mutateEmployeeServerBinding(cmd *cobra.Command, b digitalEmployeeBinding, a
 		return "", err
 	}
 	// identity 由网关根据主管 Token 注入；CLI 不允许覆盖身份，也不 dump 原始响应。
-	result, err := callEmployeeServerBinding(cmd.Context(), caller, configDir, selector, token.AccessToken, action, request)
+	result, err := callEmployeeServerBinding(CommandContext(cmd), caller, configDir, selector, token.AccessToken, action, request)
 	if err != nil {
 		if employeeServerDefinitiveRejection(err) {
 			op.Phase = "rejected"
@@ -351,8 +352,14 @@ func consumeEmployeeServerOperation(profile string) error {
 
 // 仅本地提交与服务端回执完全一致时，允许恢复启动。没有回执的 #9 旧连接
 // 仍可执行既有 stop/restart；登记由 connect 处理。
-func checkEmployeeServerOperation(b digitalEmployeeBinding) error {
-	raw, err := os.ReadFile(employeeServerOperationPath(b.DWSProfile))
+func checkEmployeeServerOperation(b digitalEmployeeBinding, contexts ...context.Context) error {
+	var raw []byte
+	var err error
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		raw, err = execctx.ReadFile(contexts[0], employeeMetadataPath(b.DWSProfile, "server-binding-operation.json"))
+	} else {
+		raw, err = os.ReadFile(employeeServerOperationPath(b.DWSProfile))
+	}
 	if os.IsNotExist(err) {
 		return nil
 	}

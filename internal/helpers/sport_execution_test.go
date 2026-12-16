@@ -61,7 +61,7 @@ func runSportCommandOutput(t *testing.T, args ...string) (map[string]any, error)
 	t.Helper()
 	// 叶子经 RolloutUnifiedActive 把结果写入统一结果存储，必须在 root ctx
 	// 预装 ResultStore（与 app 层执行边界一致）。
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root := newSportCommand()
 	root.SetContext(ctx)
 	// --yes/--dry-run 是 app root 注入的全局 flag；子树独立执行时补注册等价
@@ -607,7 +607,7 @@ func TestSportServiceResultsAndExportStates(t *testing.T) {
 			fake := &sportFakeCaller{text: tc.text, blocks: 1}
 			InitDepsForTest(t, fake)
 			cmd := newSportCommand()
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			cmd.PersistentFlags().String("profile", "fixture:operator", "")
 			result, err := sportServiceCallResult(cmd, tc.tool, tc.args)
 			if tc.wantErr != "" {
@@ -772,7 +772,7 @@ func TestSportReadPaginationAndInvalidResults(t *testing.T) {
 			fake := &sportFakeCaller{text: tc.text, blocks: 1}
 			InitDepsForTest(t, fake)
 			cmd := newSportCommand()
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			if _, err := sportReadServiceCallResult(cmd, tc.tool, tc.args); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("异常回执不得当作空结果，期望%s，实际%v", tc.wantErr, err)
 			}

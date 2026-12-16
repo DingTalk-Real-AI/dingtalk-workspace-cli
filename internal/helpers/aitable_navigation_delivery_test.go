@@ -5,7 +5,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -28,7 +28,7 @@ func executeNavigationLeaf(t *testing.T, caller *aitableTestCaller, args ...stri
 	root.SetErr(&stdout)
 	root.SilenceErrors, root.SilenceUsage = true, true
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	root.SetContext(ctx)
 	leaf, err := corecmd.ExecuteCForTest(root)
 	if err != nil {

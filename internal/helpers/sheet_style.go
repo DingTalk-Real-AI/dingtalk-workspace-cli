@@ -1,9 +1,10 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -547,7 +548,7 @@ func newRangeSetStyleCmd() *cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = node
-			return callMCPTool("set_cell_range", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_cell_range", toolArgs)
 		},
 	}
 	cmd.Flags().String("node", "", "表格文档 ID 或 URL (必填)")
@@ -665,7 +666,7 @@ func newRangeBatchSetStyleCmd() *cobra.Command {
 			if rangesStr != "" {
 				operations, err = buildBatchStyleOpsFromRanges(cmd, rangesStr)
 			} else {
-				operations, err = buildBatchStyleOpsFromFile(batchPath)
+				operations, err = buildBatchStyleOpsFromFileContext(CommandContext(cmd), batchPath)
 			}
 			if err != nil {
 				return err
@@ -676,7 +677,7 @@ func newRangeBatchSetStyleCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("batch_update", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "batch_update", toolArgs)
 		},
 	}
 	cmd.Flags().String("node", "", "表格文档 ID 或 URL (必填)")
@@ -799,7 +800,10 @@ func buildBatchStyleOpsFromRanges(cmd *cobra.Command, rangesStr string) ([]any, 
 
 // buildBatchStyleOpsFromFile 把配置文件里的多条「range + 各自样式」翻成 batch_update 的 operations。
 func buildBatchStyleOpsFromFile(batchPath string) ([]any, error) {
-	data, err := os.ReadFile(batchPath)
+	return buildBatchStyleOpsFromFileContext(context.Background(), batchPath)
+}
+func buildBatchStyleOpsFromFileContext(ctx context.Context, batchPath string) ([]any, error) {
+	data, err := execctx.ReadFile(ctx, batchPath)
 	if err != nil {
 		return nil, fmt.Errorf("读取 --batch 文件失败: %w", err)
 	}

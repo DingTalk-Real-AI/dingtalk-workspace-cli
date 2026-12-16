@@ -19,7 +19,7 @@ import (
 )
 
 func callMindResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		preview := map[string]any{"executed": false, "tool": tool}
 		for _, key := range []string{"requestId", "nodeId", "pageId", "topicId", "parentTopicId", "beforeTopicId", "name", "folderId", "workspaceId", "expectedVersion", "mode", "depth", "maxResults", "deleteMode"} {
 			if value, ok := args[key]; ok {
@@ -45,7 +45,7 @@ func callMindResult(cmd *cobra.Command, tool string, args map[string]any) (outpu
 	if err != nil {
 		return nil, err
 	}
-	text, err := CallMCPToolTextOnServerContext(cmd.Context(), "mind", tool, wireArgs)
+	text, err := CallMCPToolTextOnServerContext(CommandContext(cmd), "mind", tool, wireArgs)
 	if err != nil {
 		// The shared parser retains raw business JSON in CLIError.Message. Keep
 		// gateway/auth/network classification, but expose business diagnostics as

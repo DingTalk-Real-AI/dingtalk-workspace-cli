@@ -73,7 +73,7 @@ func executeAicard(t *testing.T, caller *aicardCaller, args ...string) (map[stri
 	root.SilenceUsage = true
 	root.SilenceErrors = true
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		return nil, -1, err

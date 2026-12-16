@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -140,6 +141,16 @@ func imageUploadContentMatchesImageType(data []byte, imageType string) bool {
 // bytes 与扩展名一致；≤spec.MaxBytes 直传；spec.Compress 为 true 时 >MaxBytes
 // （≤10MB）自动压缩至 ≤MaxBytes，为 false 时超 MaxBytes 直接拒绝。
 func loadImageUploadFile(filePath string, spec imageUploadSpec) (*imageUploadFile, error) {
+	return loadImageUploadFileContext(context.Background(), filePath, spec)
+}
+func loadImageUploadFileContext(ctx context.Context, filePath string, spec imageUploadSpec) (*imageUploadFile, error) {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, filePath)
+		if err != nil {
+			return nil, err
+		}
+		filePath = resolved
+	}
 	imageType, ok := imageUploadExts[strings.ToLower(filepath.Ext(filePath))]
 	if !ok {
 		return nil, apperrors.NewValidation(fmt.Sprintf("--file 仅支持 jpg/jpeg/png/gif/webp/bmp 图片: %s", filePath))
@@ -154,7 +165,12 @@ func loadImageUploadFile(filePath string, spec imageUploadSpec) (*imageUploadFil
 	if !info.Mode().IsRegular() {
 		return nil, apperrors.NewValidation(fmt.Sprintf("--file 指向非普通文件，需要图片文件: %s", filePath))
 	}
-	file, err := imageUploadOpenFile(filePath)
+	var file imageUploadReadableFile
+	if execctx.IsServerMode(ctx) {
+		file, err = execctx.OpenFile(ctx, filePath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	} else {
+		file, err = imageUploadOpenFile(filePath)
+	}
 	if err != nil {
 		return nil, apperrors.NewValidation(fmt.Sprintf("--file 无法读取本地图片 %s: %v", filePath, err))
 	}
@@ -283,7 +299,7 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 	if filePath == "" {
 		return apperrors.NewValidation("--file 不能为空")
 	}
-	image, err := loadImageUploadFile(filePath, spec)
+	image, err := loadImageUploadFileContext(CommandContext(cmd), filePath, spec)
 	if err != nil {
 		return err
 	}
@@ -291,14 +307,14 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 	// --dry-run：本地校验读取已完成，在远程调用前 early return 输出 plan 预览。
 	// 本命令是 RolloutUnifiedActive，必须经 output.StoreResult 存入统一结果；
 	// 不伪造 mediaIdV2——它只能由远程调用返回。
-	if deps.Caller.DryRun() {
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 			"dry_run":      true,
 			"executed":     false,
 			"preview_kind": "plan",
 			"operation":    spec.Identity.Name,
 			"source":       spec.Identity.ProductID,
-			"file":         filePath,
+			"file":         execctx.DisplayPath(CommandContext(cmd), "file", filePath),
 			"image_type":   image.imageType,
 			"size":         image.size,
 			"compressed":   image.compressed,
@@ -312,7 +328,7 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 		}, output.WithDryRun()))
 	}
 
-	text, err := uploadImageMedia(cmd.Context(), spec, image)
+	text, err := uploadImageMedia(CommandContext(cmd), spec, image)
 	if err != nil {
 		return err
 	}
@@ -324,8 +340,8 @@ func runImageUpload(spec imageUploadSpec, cmd *cobra.Command) error {
 	result["imageType"] = image.imageType
 	result["size"] = image.size
 	result["compressed"] = image.compressed
-	result["file"] = filePath
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	result["file"] = execctx.DisplayPath(CommandContext(cmd), "file", filePath)
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 
 // imageUploadFlagUsage 生成 --file flag 的 usage 文案（由各业务域的叶子声明引用）。

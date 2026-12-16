@@ -364,7 +364,7 @@ func TestCrossPlatformCoverageContractConfirmReadCallerDelegatesReads(t *testing
 	if !ok {
 		t.Fatalf("wrapContractConfirmCaller = %T, want *contractConfirmReadCaller", wrapped)
 	}
-	res, err := readWrapped.CallReadTool(context.Background(), "product", "read_tool", nil)
+	res, err := readWrapped.CallReadTool(legacyTestContext(), "product", "read_tool", nil)
 	if err != nil || res == nil {
 		t.Fatalf("CallReadTool() = (%v, %v), want ungated success", res, err)
 	}

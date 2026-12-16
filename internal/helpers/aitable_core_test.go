@@ -356,7 +356,7 @@ func TestCrossPlatformCoverageAitableViewConfigUsesFieldAndEntityValidation(t *t
 		caller := &aitableTestCaller{}
 		installAitableDeps(t, caller)
 		config := map[string]any{"sort": []any{}}
-		if err := normalizeAndValidateViewConfig(context.Background(), "base", "table", config); err != nil {
+		if err := normalizeAndValidateViewConfig(legacyTestContext(), "base", "table", config); err != nil {
 			t.Fatal(err)
 		}
 		if len(caller.calls) != 0 {
@@ -368,7 +368,7 @@ func TestCrossPlatformCoverageAitableViewConfigUsesFieldAndEntityValidation(t *t
 		caller := &aitableTestCaller{}
 		installAitableDeps(t, caller)
 		config := map[string]any{"filter": []any{}}
-		if err := normalizeAndValidateViewConfig(context.Background(), "base", "table", config); err != nil {
+		if err := normalizeAndValidateViewConfig(legacyTestContext(), "base", "table", config); err != nil {
 			t.Fatal(err)
 		}
 		if len(caller.calls) != 0 {
@@ -382,7 +382,7 @@ func TestCrossPlatformCoverageAitableViewConfigUsesFieldAndEntityValidation(t *t
 		config := map[string]any{"filter": []any{map[string]any{
 			"operator": "eq", "operands": []any{"fldMissing", "value"},
 		}}}
-		err := normalizeAndValidateViewConfig(context.Background(), "base", "table", config)
+		err := normalizeAndValidateViewConfig(legacyTestContext(), "base", "table", config)
 		if err == nil || !strings.Contains(err.Error(), "unknown fieldId") || len(caller.calls) != 1 {
 			t.Fatalf("error=%v calls=%#v", err, caller.calls)
 		}
@@ -397,7 +397,7 @@ func TestCrossPlatformCoverageAitableViewConfigUsesFieldAndEntityValidation(t *t
 		config := map[string]any{"filter": []any{map[string]any{
 			"operator": "eq", "operands": []any{"fldDept", map[string]any{"entityName": "客户成功部"}},
 		}}}
-		if err := normalizeAndValidateViewConfig(context.Background(), "base", "table", config); err != nil {
+		if err := normalizeAndValidateViewConfig(legacyTestContext(), "base", "table", config); err != nil {
 			t.Fatal(err)
 		}
 		filter := config["filter"].([]any)
@@ -416,7 +416,7 @@ func TestCrossPlatformCoverageAitableViewConfigUsesFieldAndEntityValidation(t *t
 		config := map[string]any{"filter": []any{map[string]any{
 			"operator": "eq", "operands": []any{"fldDept", map[string]any{"entityName": "客户成功部"}},
 		}}}
-		err := normalizeAndValidateViewConfig(context.Background(), "base", "table", config)
+		err := normalizeAndValidateViewConfig(legacyTestContext(), "base", "table", config)
 		if !errors.Is(err, context.Canceled) || len(caller.calls) != 2 {
 			t.Fatalf("error=%v calls=%#v", err, caller.calls)
 		}
@@ -466,7 +466,7 @@ func TestCrossPlatformCoverageAitableViewConfigFilterShorthandLeaves(t *testing.
 func TestCrossPlatformCoverageAitableToolResponseAndPaginationHelpers(t *testing.T) {
 	caller := &aitableTestCaller{responses: []string{`{"data":{"views":[{"viewId":"v","viewType":"Grid"}]}}`}}
 	installAitableDeps(t, caller)
-	view, viewType, err := getViewRaw(context.Background(), "b", "t", "v")
+	view, viewType, err := getViewRaw(legacyTestContext(), "b", "t", "v")
 	if err != nil || viewType != "Grid" || view["viewId"] != "v" {
 		t.Fatalf("getViewRaw success = %#v, %q, %v", view, viewType, err)
 	}
@@ -474,46 +474,46 @@ func TestCrossPlatformCoverageAitableToolResponseAndPaginationHelpers(t *testing
 	for _, response := range []string{"{", `{"data":{"views":[]}}`, `{"data":{"views":["bad"]}}`} {
 		caller = &aitableTestCaller{responses: []string{response}}
 		installAitableDeps(t, caller)
-		if _, _, err := getViewRaw(context.Background(), "b", "t", "v"); err == nil {
+		if _, _, err := getViewRaw(legacyTestContext(), "b", "t", "v"); err == nil {
 			t.Errorf("getViewRaw(%q) should fail", response)
 		}
 	}
 	caller = &aitableTestCaller{errors: []error{errors.New("offline")}}
 	installAitableDeps(t, caller)
-	if _, _, err := getViewRaw(context.Background(), "b", "t", "v"); err == nil {
+	if _, _, err := getViewRaw(legacyTestContext(), "b", "t", "v"); err == nil {
 		t.Fatal("getViewRaw transport error should fail")
 	}
 
 	caller = &aitableTestCaller{}
 	out := installAitableDeps(t, caller)
-	if err := printViewSubBlock(nil); err != nil || !strings.Contains(out.String(), "status") {
+	if err := printViewSubBlock(legacyTestContext(), nil); err != nil || !strings.Contains(out.String(), "status") {
 		t.Fatalf("print view sub-block = %q, %v", out.String(), err)
 	}
-	if err := callUpdateViewWithBlock(context.Background(), "b", "t", "v", "kanbanCard", map[string]any{"x": 1}, map[string]any{"extra": true}); err != nil {
+	if err := callUpdateViewWithBlock(legacyTestContext(), "b", "t", "v", "kanbanCard", map[string]any{"x": 1}, map[string]any{"extra": true}); err != nil {
 		t.Fatalf("update view block: %v", err)
 	}
-	if err := callUpdateViewWithBlock(context.Background(), "b", "t", "v", "", nil, map[string]any{"newViewName": "name"}); err != nil {
+	if err := callUpdateViewWithBlock(legacyTestContext(), "b", "t", "v", "", nil, map[string]any{"newViewName": "name"}); err != nil {
 		t.Fatalf("update view top-level: %v", err)
 	}
 
 	caller = &aitableTestCaller{responses: []string{`{"data":{"records":[{"id":1}],"totalCount":17}}`}}
 	out = installAitableDeps(t, caller)
-	if err := recordQueryFetchAll(context.Background(), map[string]any{}, 1); err != nil || !strings.Contains(out.String(), `"totalCount": 17`) || !strings.Contains(out.String(), `"fetchedCount": 1`) {
+	if err := recordQueryFetchAll(legacyTestContext(), map[string]any{}, 1); err != nil || !strings.Contains(out.String(), `"totalCount": 17`) || !strings.Contains(out.String(), `"fetchedCount": 1`) {
 		t.Fatalf("paginated records = %q, %v", out.String(), err)
 	}
 	caller = &aitableTestCaller{responses: []string{"not-json"}}
 	out = installAitableDeps(t, caller)
-	if err := recordQueryFetchAll(context.Background(), map[string]any{}, 1); err == nil || out.Len() != 0 {
+	if err := recordQueryFetchAll(legacyTestContext(), map[string]any{}, 1); err == nil || out.Len() != 0 {
 		t.Fatalf("invalid first page must fail without success output = %q, %v", out.String(), err)
 	}
 	caller = &aitableTestCaller{responses: []string{`{"records":[{"id":1}]}`}}
 	installAitableDeps(t, caller)
-	if err := recordQueryFetchAll(context.Background(), map[string]any{}, 0); err != nil {
+	if err := recordQueryFetchAll(legacyTestContext(), map[string]any{}, 0); err != nil {
 		t.Fatalf("flat records pagination: %v", err)
 	}
 	caller = &aitableTestCaller{errors: []error{errors.New("offline")}}
 	installAitableDeps(t, caller)
-	if err := recordQueryFetchAll(context.Background(), map[string]any{}, 1); err == nil {
+	if err := recordQueryFetchAll(legacyTestContext(), map[string]any{}, 1); err == nil {
 		t.Fatal("first-page pagination error should fail")
 	}
 
@@ -559,7 +559,7 @@ func TestCrossPlatformCoverageDashboardGetPreservesSchemaVersionTypeEvidence(t *
 			root.SilenceErrors = true
 			root.SilenceUsage = true
 			root.SetArgs([]string{"dashboard", "get", "--base-id=base", "--dashboard-id=dashboard", "--format=json"})
-			if err := root.ExecuteContext(context.Background()); err != nil {
+			if err := root.ExecuteContext(legacyTestContext()); err != nil {
 				t.Fatalf("dashboard get error = %v", err)
 			}
 			for _, want := range []string{`"schemaVersion": ` + test.schemaVersion, `"schemaVersionTypeVerified": true`} {

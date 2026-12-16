@@ -256,7 +256,7 @@ func TestCrossPlatformCoverageWalkRemoteDir_depthLimitAborts(t *testing.T) {
 	testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 	testseam.Swap(t, &os.Args, []string{"dws", "drive"}) // 工具路由需要命令上下文
 
-	_, err := fetchRemoteDriveTree(context.Background(), "", "ROOT", true)
+	_, err := fetchRemoteDriveTree(legacyTestContext(), "", "ROOT", true)
 	if err == nil || !strings.Contains(err.Error(), "循环引用") {
 		t.Fatalf("expected depth-limit abort, got %v", err)
 	}

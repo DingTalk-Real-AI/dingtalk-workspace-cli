@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
@@ -102,7 +103,7 @@ var MessagesResourceDownload = shortcut.Shortcut{
 		if n := rt.Int("retry-delay"); n < 0 || n > 10000 {
 			return apperrors.NewValidation("--retry-delay 必须为0–10000")
 		}
-		if err := validateResourceDownloadOutput(rt.Str("output")); err != nil {
+		if err := validateResourceRequestOutput(rt.Command().Context(), rt.Str("output")); err != nil {
 			return err
 		}
 		if rt.Str("message-id") == "" && rt.Str("type") != "fileId" {
@@ -149,11 +150,29 @@ var MessagesResourceDownload = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		cwd, err := resourceGetwd()
+		var cwd string
+		if execctx.IsServerMode(rt.Command().Context()) {
+			cwd, err = execctx.ResolvePath(rt.Command().Context(), ".")
+		} else {
+			cwd, err = resourceGetwd()
+		}
 		if err != nil {
 			return apperrors.NewInternal(fmt.Sprintf("读取工作目录失败: %v", err))
 		}
 		requestedOutput := rt.Str("output")
+		if execctx.IsServerMode(rt.Command().Context()) {
+			resolved, e := execctx.ResolvePath(rt.Command().Context(), requestedOutput)
+			if e != nil {
+				return e
+			}
+			requestedOutput, e = filepath.Rel(cwd, resolved)
+			if e != nil {
+				return e
+			}
+			if strings.HasSuffix(rt.Str("output"), "/") {
+				requestedOutput += "/"
+			}
+		}
 		if filepath.Ext(requestedOutput) == "" && requestedOutput != "." && !strings.HasSuffix(requestedOutput, "/") {
 			name := resourceDownloadPreferredName(data)
 			if name == "" {
@@ -162,18 +181,17 @@ var MessagesResourceDownload = shortcut.Shortcut{
 				}
 			}
 			if ext := filepath.Ext(name); ext != "" {
-				if info, e := os.Stat(requestedOutput); e != nil || !info.IsDir() {
+				if info, e := execctx.Stat(rt.Command().Context(), filepath.Join(cwd, requestedOutput)); e != nil || !info.IsDir() {
 					requestedOutput += ext
 				}
 			}
 		}
-		destPath, relativePath, err := resolveResourceDownloadPath(
-			cwd,
-			requestedOutput,
-			resourceURL,
-			rt.Bool("overwrite"),
-			resourceDownloadPreferredName(data),
-		)
+		var destPath, relativePath string
+		if execctx.IsServerMode(rt.Command().Context()) {
+			destPath, relativePath, err = resolveRequestResourcePath(rt.Command().Context(), cwd, requestedOutput, resourceURL, rt.Bool("overwrite"), resourceDownloadPreferredName(data))
+		} else {
+			destPath, relativePath, err = resolveResourceDownloadPath(cwd, requestedOutput, resourceURL, rt.Bool("overwrite"), resourceDownloadPreferredName(data))
+		}
 		if err != nil {
 			return err
 		}
@@ -560,14 +578,14 @@ func downloadResourceAtomically(
 	}
 
 	parent := filepath.Dir(destPath)
-	temp, err := resourceCreateTemp(parent, "."+filepath.Base(destPath)+".part-*")
+	temp, err := requestResourceTemp(ctx, parent, "."+filepath.Base(destPath)+".part-*")
 	if err != nil {
 		return 0, apperrors.NewInternal(fmt.Sprintf("创建下载临时文件失败: %v", err))
 	}
 	tempPath := temp.Name()
 	defer func() {
 		_ = resourceTempClose(temp)
-		_ = os.Remove(tempPath)
+		_ = execctx.Remove(ctx, tempPath)
 	}()
 
 	size, err = resourceCopy(temp, response.Body)
@@ -586,12 +604,12 @@ func downloadResourceAtomically(
 		return 0, apperrors.NewInternal(fmt.Sprintf("关闭消息资源失败: %v", err))
 	}
 	if overwrite {
-		if err := resourceRename(tempPath, destPath); err != nil {
+		if err := requestResourcePublish(ctx, tempPath, destPath, true); err != nil {
 			return 0, apperrors.NewInternal(fmt.Sprintf("发布消息资源失败: %v", err))
 		}
 		return size, nil
 	}
-	if err := resourceLink(tempPath, destPath); err != nil {
+	if err := requestResourcePublish(ctx, tempPath, destPath, false); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return 0, apperrors.NewValidation(
 				"目标文件已存在；如确认覆盖请显式传 --overwrite")
@@ -649,4 +667,72 @@ func scopedResourceHTTPClient(client *http.Client, resourceURL string, headers m
 		return nil
 	}
 	return client, parsedResourceURL, nil
+}
+
+func validateResourceRequestOutput(ctx context.Context, path string) error {
+	if !execctx.IsServerMode(ctx) {
+		return validateResourceDownloadOutput(path)
+	}
+	resolved, err := execctx.ResolvePath(ctx, path)
+	if err != nil {
+		return err
+	}
+	base, err := execctx.ResolvePath(ctx, ".")
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(base, resolved)
+	if err != nil {
+		return err
+	}
+	return validateResourceDownloadOutput(rel)
+}
+func resolveRequestResourcePath(ctx context.Context, base, output, url string, overwrite bool, name string) (string, string, error) {
+	var baseErr error
+	base, baseErr = execctx.ResolvePath(ctx, base)
+	if baseErr != nil {
+		return "", "", baseErr
+	}
+	if err := validateResourceDownloadOutput(output); err != nil {
+		return "", "", err
+	}
+	target := filepath.Join(base, output)
+	info, err := execctx.Stat(ctx, target)
+	if output == "." || strings.HasSuffix(output, "/") || (err == nil && info.IsDir()) {
+		target = filepath.Join(target, resourceDownloadFilename(url, name))
+	}
+	if err := execctx.MkdirAll(ctx, filepath.Dir(target), 0700); err != nil {
+		return "", "", err
+	}
+	target, err = execctx.ResolvePath(ctx, target)
+	if err != nil {
+		return "", "", err
+	}
+	if info, err := execctx.Stat(ctx, target); err == nil {
+		if info.IsDir() || !overwrite {
+			return "", "", apperrors.NewValidation("目标已存在；需要覆盖时显式--overwrite")
+		}
+	} else if !os.IsNotExist(err) {
+		return "", "", err
+	}
+	relative, err := filepath.Rel(base, target)
+	return target, relative, err
+}
+func requestResourceTemp(ctx context.Context, dir, pattern string) (*os.File, error) {
+	if execctx.IsServerMode(ctx) {
+		return execctx.CreateTemp(ctx, dir, pattern)
+	}
+	return resourceCreateTemp(dir, pattern)
+}
+func requestResourcePublish(ctx context.Context, old, new string, overwrite bool) error {
+	if execctx.IsServerMode(ctx) {
+		if overwrite {
+			return execctx.Rename(ctx, old, new)
+		}
+		return execctx.Link(ctx, old, new)
+	}
+	if overwrite {
+		return resourceRename(old, new)
+	}
+	return resourceLink(old, new)
 }

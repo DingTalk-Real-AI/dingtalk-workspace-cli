@@ -15,7 +15,6 @@ package helpers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,7 +63,7 @@ func runAPIKeyCLIPath(t *testing.T, c *recordQueryE2ECaller, legacy bool, args .
 	cmd.SetArgs(args)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(cmd, ctx)
 	if err == nil {
 		_, _, err = output.EmitStoredResult(executed)

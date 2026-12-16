@@ -29,10 +29,10 @@ func runChatCoverageCommand(t *testing.T, caller edition.ToolCaller, args ...str
 	root.PersistentFlags().Bool("verbose", false, "")
 	root.SilenceErrors = true
 	root.SilenceUsage = true
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(append(append([]string(nil), args...), "--yes"))
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		return err
@@ -118,7 +118,7 @@ func TestCrossPlatformCoverageChatPublicTargetAliasesRejectConflictsBeforeBusine
 }
 
 func TestCrossPlatformCoverageChatSearchSpellingsAndNaturalBotTarget(t *testing.T) {
-	if got, err := resolveNativeChatTarget("  cid123456789  "); err != nil || got != "cid123456789" {
+	if got, err := resolveNativeChatTarget(legacyTestContext(), "  cid123456789  "); err != nil || got != "cid123456789" {
 		t.Fatalf("stable native chat target = %q, %v", got, err)
 	}
 	t.Run("group search path accepts query", func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestCrossPlatformCoverageChatStableCompatibilityHintsRemainAvailable(t *tes
 			t.Fatalf("chat %s compatibility contract: hidden=%v runnable=%v", tc.path, command.Hidden, command.Runnable())
 		}
 		root.SetArgs(tc.args)
-		err = corecmd.ExecuteContextForTest(root, context.Background())
+		err = corecmd.ExecuteContextForTest(root, legacyTestContext())
 		var structured *apperrors.Error
 		if !errors.As(err, &structured) {
 			t.Fatalf("chat %s with legacy flags error = %T %v, want structured validation", tc.path, err, err)
@@ -226,7 +226,7 @@ func TestCrossPlatformCoverageChatAliasInstallerRemainingEdges(t *testing.T) {
 	withPreRun.Flags().String("conversation-id", "", "")
 	installChatFlagAliases(withPreRun, "conversation-id", []string{"group"}, requireChatConversationID)
 	withPreRun.SetArgs([]string{"--group", "cid"})
-	if err := corecmd.ExecuteContextForTest(withPreRun, context.Background()); err != nil {
+	if err := corecmd.ExecuteContextForTest(withPreRun, legacyTestContext()); err != nil {
 		t.Fatalf("execute with alias and previous PreRunE: %v", err)
 	}
 	if !preRunCalled {

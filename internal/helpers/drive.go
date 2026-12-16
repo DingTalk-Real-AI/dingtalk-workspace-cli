@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -113,7 +114,7 @@ func runDriveUpload(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		// dry-run 委托预检：与真实执行 (uploadToDrive→get_upload_info) 一致，
 		// 被拒/校验失败则直接返回错误、不出预览。principal 为空时 helper
 		// 内部短路返回 nil。precheckArgs 复刻真实 step1Args 形态，使
@@ -137,8 +138,8 @@ func runDriveUpload(cmd *cobra.Command, _ []string) error {
 		if err := markdownDryRunDelegationPrecheck(cmd, "drive", "get_upload_info", precheckArgs); err != nil {
 			return err
 		}
-		if deps.Caller.Format() == "json" {
-			return deps.Out.PrintJSON(map[string]any{
+		if Caller(CommandContext(cmd)).Format() == "json" {
+			return Out(cmd).PrintJSON(map[string]any{
 				"dry_run":      true,
 				"executed":     false,
 				"preview_kind": "plan",
@@ -152,12 +153,12 @@ func runDriveUpload(cmd *cobra.Command, _ []string) error {
 				"node_id":      overwriteNodeID,
 			})
 		}
-		deps.Out.PrintKeyValue("操作", "上传文件到钉盘")
-		deps.Out.PrintKeyValue("文件", filePath)
-		deps.Out.PrintKeyValue("名称", fileName)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
+		Out(cmd).PrintKeyValue("操作", "上传文件到钉盘")
+		Out(cmd).PrintKeyValue("文件", filePath)
+		Out(cmd).PrintKeyValue("名称", fileName)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
 		if overwriteNodeID != "" {
-			deps.Out.PrintKeyValue("覆盖目标", overwriteNodeID)
+			Out(cmd).PrintKeyValue("覆盖目标", overwriteNodeID)
 		}
 		return nil
 	}
@@ -166,7 +167,7 @@ func runDriveUpload(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 	defer cancel()
 
 	mimeType, _ := cmd.Flags().GetString("mime-type")
@@ -191,7 +192,7 @@ func runDriveUploadToDocSpace(cmd *cobra.Command, filePath, fileName string, fil
 		}
 	}
 
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		// dry-run 委托预检：与真实执行 (uploadToDocSpace→get_file_upload_info)
 		// 一致，被拒/校验失败则直接返回错误、不出预览。precheckArgs 复刻真实
 		// step1Args 形态，使 uploadActionParam{fileName,fileSize} 随预检上送。
@@ -199,8 +200,8 @@ func runDriveUploadToDocSpace(cmd *cobra.Command, filePath, fileName string, fil
 		if err := markdownDryRunDelegationPrecheck(cmd, "doc", "get_file_upload_info", precheckArgs); err != nil {
 			return err
 		}
-		if deps.Caller.Format() == "json" {
-			return deps.Out.PrintJSON(map[string]any{
+		if Caller(CommandContext(cmd)).Format() == "json" {
+			return Out(cmd).PrintJSON(map[string]any{
 				"dry_run":      true,
 				"executed":     false,
 				"preview_kind": "plan",
@@ -214,13 +215,13 @@ func runDriveUploadToDocSpace(cmd *cobra.Command, filePath, fileName string, fil
 				"node_id":      overwriteNodeID,
 			})
 		}
-		deps.Out.PrintKeyValue("操作", "上传文件到文档空间")
-		deps.Out.PrintKeyValue("文件", filePath)
-		deps.Out.PrintKeyValue("名称", fileName)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
-		deps.Out.PrintKeyValue("知识库", workspaceID)
+		Out(cmd).PrintKeyValue("操作", "上传文件到文档空间")
+		Out(cmd).PrintKeyValue("文件", filePath)
+		Out(cmd).PrintKeyValue("名称", fileName)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", fileSize))
+		Out(cmd).PrintKeyValue("知识库", workspaceID)
 		if overwriteNodeID != "" {
-			deps.Out.PrintKeyValue("覆盖目标", overwriteNodeID)
+			Out(cmd).PrintKeyValue("覆盖目标", overwriteNodeID)
 		}
 		return nil
 	}
@@ -229,7 +230,7 @@ func runDriveUploadToDocSpace(cmd *cobra.Command, filePath, fileName string, fil
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 	defer cancel()
 
 	convert, _ := cmd.Flags().GetBool("convert")
@@ -341,7 +342,7 @@ func driveSetShareScopeResultCall(cmd *cobra.Command, tool string, args map[stri
 	}
 
 	// dry-run 预览对 password 掩码，不发业务请求。
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		preview := make(map[string]any, len(toolArgs))
 		for k, v := range toolArgs {
 			preview[k] = v
@@ -354,7 +355,7 @@ func driveSetShareScopeResultCall(cmd *cobra.Command, tool string, args map[stri
 		}, output.WithDryRun()), nil
 	}
 
-	data, err := CallMCPToolDataOnServer(cmd.Context(), "drive", tool, toolArgs)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), "drive", tool, toolArgs)
 	if err != nil {
 		return nil, err
 	}
@@ -665,7 +666,7 @@ func newDriveCommand() *cobra.Command {
 				if v := flagOrFallback(cmd, "cursor", "next-token", "page-token"); v != "" {
 					toolArgs["nextCursor"] = v
 				}
-				return callMCPToolOnServer("drive", "list_file_versions", toolArgs)
+				return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "list_file_versions", toolArgs)
 			}
 
 			if cmd.Flags().Changed("depth") {
@@ -710,7 +711,7 @@ func newDriveCommand() *cobra.Command {
 				if v := flagOrFallback(cmd, "cursor", "next-token", "page-token"); v != "" {
 					toolArgs["pageToken"] = v
 				}
-				return callMCPToolOnServer("doc", "list_nodes", toolArgs)
+				return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "list_nodes", toolArgs)
 			}
 
 			// 钉盘：filter 激活即 depth=1 单层退化态（全量翻完当前目录后 CLI 侧筛）；
@@ -794,9 +795,9 @@ func newDriveCommand() *cobra.Command {
 			// --pattern 页内过滤（现状缺口附带修复：透传即打印无法夹过滤，取回解析后筛）；
 			// 不带 pattern 时保持 callMCPTool 纯透传，存量行为不变。
 			if pattern != "" {
-				return callDriveListPageWithPattern(argsMap, pattern)
+				return callDriveListPageWithPattern(CommandContext(cmd), argsMap, pattern)
 			}
-			return callMCPTool("list_files", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "list_files", argsMap)
 		},
 	}
 	DeclareLeafMetadata(driveListCmd, LeafSpec{
@@ -862,7 +863,7 @@ result.fileId。`,
 			if v, _ := cmd.Flags().GetString("space-id"); v != "" {
 				argsMap["spaceId"] = v
 			}
-			return driveInfoWithDocFallback(fileID, argsMap)
+			return driveInfoWithDocFallback(CommandContext(cmd), fileID, argsMap)
 		},
 	}
 	DeclareLeafMetadata(driveInfoCmd, LeafSpec{
@@ -954,12 +955,12 @@ result.fileId。`,
 				return err
 			}
 			dlOpts.logf = func(format string, a ...any) {
-				printJSONSafeInfo(fmt.Sprintf(format, a...))
+				printJSONSafeInfo(CommandContext(cmd), fmt.Sprintf(format, a...))
 			}
 
-			if deps.Caller.DryRun() {
-				if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
-					return deps.Out.PrintJSON(map[string]any{
+			if Caller(CommandContext(cmd)).DryRun() {
+				if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
+					return Out(cmd).PrintJSON(map[string]any{
 						"dry_run":      true,
 						"executed":     false,
 						"preview_kind": "plan",
@@ -968,20 +969,20 @@ result.fileId。`,
 						"savedPath":    outputPath,
 					})
 				}
-				deps.Out.PrintKeyValue("操作", "下载钉盘文件")
-				deps.Out.PrintKeyValue("文件ID", fileID)
+				Out(cmd).PrintKeyValue("操作", "下载钉盘文件")
+				Out(cmd).PrintKeyValue("文件ID", fileID)
 				if rawOutput, _ := cmd.Flags().GetString("output"); rawOutput != "" {
-					deps.Out.PrintKeyValue("输出", rawOutput)
+					Out(cmd).PrintKeyValue("输出", rawOutput)
 				} else {
-					deps.Out.PrintKeyValue("输出", "当前目录（自动推断文件名）")
+					Out(cmd).PrintKeyValue("输出", "当前目录（自动推断文件名）")
 				}
 				return nil
 			}
 
-			ctx := cmd.Context()
+			ctx := CommandContext(cmd)
 
 			// Step 1: 获取下载 URL 和签名请求头
-			printJSONSafeInfo("[1/2] 获取下载链接...")
+			printJSONSafeInfo(CommandContext(cmd), "[1/2] 获取下载链接...")
 			text, err := callMCPToolReturnText(ctx, "download_file", argsMap)
 			if err != nil {
 				return err
@@ -1004,12 +1005,12 @@ result.fileId。`,
 
 			// 冲突检测：目标文件已存在时，无 --overwrite 一律拒绝（含缺省 cwd 场景）。
 			// 断点续传的 .dwspart/.dwspart.meta 产物不算冲突——只 stat 最终目标。
-			if err := checkDownloadConflict(outputPath, overwrite, "drive download"); err != nil {
+			if err := checkDownloadConflict(CommandContext(cmd), outputPath, overwrite, "drive download"); err != nil {
 				return err
 			}
 
 			// Step 2: 分片下载（自动分派 + 401/403 凭证刷新重试）
-			printJSONSafeInfo(fmt.Sprintf("[2/2] 下载文件到 %s ...", outputPath))
+			printJSONSafeInfo(CommandContext(cmd), fmt.Sprintf("[2/2] 下载文件到 %s ...", outputPath))
 			dlOpts.knownSize = parseDownloadFileSize(text)
 			dlOpts.nodeID = fileID
 			dlOpts.version = parseDownloadFileVersion(text)
@@ -1044,20 +1045,20 @@ result.fileId。`,
 				return err
 			}
 
-			if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
+			if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
 				info, err := os.Stat(outputPath)
 				if err != nil {
 					return fmt.Errorf("读取下载产物信息失败: %w", err)
 				}
-				return deps.Out.PrintJSON(map[string]any{
+				return Out(cmd).PrintJSON(map[string]any{
 					"success":   true,
 					"nodeId":    fileID,
 					"version":   dlOpts.version,
-					"savedPath": outputPath,
+					"savedPath": execctx.DisplayPath(CommandContext(cmd), "output", outputPath),
 					"sizeBytes": info.Size(),
 				})
 			}
-			deps.Out.PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
+			Out(cmd).PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
 			return nil
 		},
 	}
@@ -1168,12 +1169,12 @@ result.fileId。`,
 				return err
 			}
 			dlOpts.logf = func(format string, a ...any) {
-				printJSONSafeInfo(fmt.Sprintf(format, a...))
+				printJSONSafeInfo(CommandContext(cmd), fmt.Sprintf(format, a...))
 			}
 
-			if deps.Caller.DryRun() {
-				if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
-					return deps.Out.PrintJSON(map[string]any{
+			if Caller(CommandContext(cmd)).DryRun() {
+				if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
+					return Out(cmd).PrintJSON(map[string]any{
 						"dry_run":      true,
 						"executed":     false,
 						"preview_kind": "plan",
@@ -1183,19 +1184,19 @@ result.fileId。`,
 						"savedPath":    outputPath,
 					})
 				}
-				deps.Out.PrintKeyValue("操作", "下载文件历史版本")
-				deps.Out.PrintKeyValue("节点ID", fileID)
-				deps.Out.PrintKeyValue("版本号", fmt.Sprintf("%d", versionNum))
+				Out(cmd).PrintKeyValue("操作", "下载文件历史版本")
+				Out(cmd).PrintKeyValue("节点ID", fileID)
+				Out(cmd).PrintKeyValue("版本号", fmt.Sprintf("%d", versionNum))
 				if rawOutput, _ := cmd.Flags().GetString("output"); rawOutput != "" {
-					deps.Out.PrintKeyValue("输出", rawOutput)
+					Out(cmd).PrintKeyValue("输出", rawOutput)
 				} else {
-					deps.Out.PrintKeyValue("输出", "当前目录（自动推断文件名）")
+					Out(cmd).PrintKeyValue("输出", "当前目录（自动推断文件名）")
 				}
 				return nil
 			}
 
-			ctx := cmd.Context()
-			printJSONSafeInfo("[1/2] 获取历史版本下载链接...")
+			ctx := CommandContext(cmd)
+			printJSONSafeInfo(CommandContext(cmd), "[1/2] 获取历史版本下载链接...")
 			dlArgsMap := map[string]any{
 				"nodeId":  fileID,
 				"version": versionNum,
@@ -1218,10 +1219,10 @@ result.fileId。`,
 
 			// 冲突检测：目标文件已存在时，无 --overwrite 一律拒绝（含缺省 cwd 场景）。
 			// 断点续传的 .dwspart/.dwspart.meta 产物不算冲突——只 stat 最终目标。
-			if err := checkDownloadConflict(outputPath, overwrite, "drive download-version"); err != nil {
+			if err := checkDownloadConflict(CommandContext(cmd), outputPath, overwrite, "drive download-version"); err != nil {
 				return err
 			}
-			printJSONSafeInfo(fmt.Sprintf("[2/2] 下载文件到 %s ...", outputPath))
+			printJSONSafeInfo(CommandContext(cmd), fmt.Sprintf("[2/2] 下载文件到 %s ...", outputPath))
 			dlOpts.knownSize = parseDownloadFileSize(text)
 			dlOpts.nodeID = fileID
 			dlOpts.version = versionNum
@@ -1255,20 +1256,20 @@ result.fileId。`,
 				}
 				return err
 			}
-			if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
+			if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
 				info, err := os.Stat(outputPath)
 				if err != nil {
 					return fmt.Errorf("读取下载产物信息失败: %w", err)
 				}
-				return deps.Out.PrintJSON(map[string]any{
+				return Out(cmd).PrintJSON(map[string]any{
 					"success":   true,
 					"nodeId":    fileID,
 					"version":   versionNum,
-					"savedPath": outputPath,
+					"savedPath": execctx.DisplayPath(CommandContext(cmd), "output", outputPath),
 					"sizeBytes": info.Size(),
 				})
 			}
-			deps.Out.PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
+			Out(cmd).PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
 			return nil
 		},
 	}
@@ -1340,7 +1341,7 @@ result.fileId。`,
 				}
 				argsMap["parentId"] = parentID
 			}
-			return callMCPTool("create_folder", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "create_folder", argsMap)
 		},
 	}
 	DeclareLeafMetadata(driveMkdirCmd, LeafSpec{
@@ -1412,7 +1413,7 @@ result.fileId。`,
 				}
 				argsMap["parentId"] = v
 			}
-			return callMCPTool("get_upload_info", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "get_upload_info", argsMap)
 		},
 	}
 	DeclareLeafMetadata(driveUploadInfoCmd, LeafSpec{
@@ -1475,7 +1476,7 @@ result.fileId。`,
 				}
 				argsMap["parentId"] = v
 			}
-			return callMCPTool("commit_upload", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "commit_upload", argsMap)
 		},
 	}
 	DeclareLeafMetadata(driveCommitCmd, LeafSpec{
@@ -1673,7 +1674,7 @@ result.fileId。`,
   dws wiki space list --type mySpace      # 推荐
   dws drive list-spaces                   # deprecated`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps.Out.PrintWarning("⚠️  'dws drive list-spaces' is deprecated, use 'dws wiki space list --type orgSpace' or 'dws wiki space list --type mySpace' instead.")
+			Out(cmd).PrintWarning("⚠️  'dws drive list-spaces' is deprecated, use 'dws wiki space list --type orgSpace' or 'dws wiki space list --type mySpace' instead.")
 			maxResults, _ := cmd.Flags().GetInt("limit")
 			if !cmd.Flags().Changed("limit") {
 				if v, _ := cmd.Flags().GetInt("max"); v > 0 {
@@ -1690,7 +1691,7 @@ result.fileId。`,
 			if v := flagOrFallback(cmd, "cursor", "next-token"); v != "" {
 				argsMap["nextToken"] = v
 			}
-			return callMCPTool("list_spaces", argsMap)
+			return callMCPToolContext(CommandContext(cmd), "list_spaces", argsMap)
 		},
 	}
 	DeclareLeafMetadata(driveListSpacesCmd, LeafSpec{
@@ -1820,11 +1821,11 @@ result.fileId。`,
 
 			// --target file/space: 仅搜钉盘
 			if target == "file" || target == "space" {
-				return callMCPTool("search_files", argsMap)
+				return callMCPToolContext(CommandContext(cmd), "search_files", argsMap)
 			}
 
 			// --target all (默认): 聚合搜索钉盘+文档空间
-			ctx := context.Background()
+			ctx := CommandContext(cmd)
 
 			// 1) 钉盘搜索
 			driveText, driveErr := callMCPToolReturnText(ctx, "search_files", argsMap)
@@ -1862,7 +1863,7 @@ result.fileId。`,
 			}
 
 			merged, _ := json.MarshalIndent(result, "", "  ")
-			deps.Out.PrintRaw(string(merged))
+			Out(cmd).PrintRaw(string(merged))
 			return nil
 		},
 	}
@@ -1954,7 +1955,7 @@ result.fileId。`,
 			// 钉盘节点（fileId）与文档节点共用同一套 dentryUuid 体系，因此显式
 			// 路由到 doc server 才能找到该工具。若使用 callMCPTool 让 resolveProductID
 			// 路由，会被路由到 drive server，服务端会返回 PARAM_ERROR - 未找到指定工具。
-			return callMCPToolOnServer("doc", "delete_document", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "delete_document", map[string]any{
 				"nodeId": fileID,
 			})
 		},
@@ -2023,7 +2024,7 @@ result.fileId。`,
 				toolArgs["workspaceId"] = v
 			}
 			// 服务端可能返回异步任务（taskId），此时自动轮询 query_task 直至终态。
-			return runNodeTransferWithAsyncPoll(cmd.Context(), "copy_document", toolArgs)
+			return runNodeTransferWithAsyncPoll(CommandContext(cmd), "copy_document", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(driveCopyCmd, LeafSpec{
@@ -2101,7 +2102,7 @@ result.fileId。`,
 				toolArgs["workspaceId"] = v
 			}
 			// 服务端可能返回异步任务（taskId），此时自动轮询 query_task 直至终态。
-			return runNodeTransferWithAsyncPoll(cmd.Context(), "move_document", toolArgs)
+			return runNodeTransferWithAsyncPoll(CommandContext(cmd), "move_document", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(driveMoveCmd, LeafSpec{
@@ -2170,12 +2171,12 @@ result.fileId。`,
 			}
 			newName := flagOrFallback(cmd, "name", "title")
 			if !commandDryRun(cmd) {
-				newName, err = resolveDriveRenameName(cmd.Context(), nodeID, newName)
+				newName, err = resolveDriveRenameName(CommandContext(cmd), nodeID, newName)
 				if err != nil {
 					return err
 				}
 			}
-			return callMCPToolOnServer("doc", "rename_document", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "rename_document", map[string]any{
 				"nodeId":  nodeID,
 				"newName": newName,
 			})
@@ -2234,7 +2235,7 @@ result.fileId。`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("drive", "get_node_stats", map[string]any{"nodeId": nodeID})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "get_node_stats", map[string]any{"nodeId": nodeID})
 		},
 	}
 	DeclareLeafMetadata(driveStatsCmd, LeafSpec{
@@ -2295,7 +2296,7 @@ result.fileId。`,
 			if spaceID != "" {
 				toolArgs["spaceId"] = spaceID
 			}
-			return callMCPTool("get_storage_quota", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_storage_quota", toolArgs)
 		},
 	}
 	driveQuotaCmd.Flags().String("app", "", "应用 ID (可选，与 --space 互斥)")
@@ -2384,7 +2385,7 @@ result.fileId。`,
 			if v, _ := cmd.Flags().GetString("order"); v != "" {
 				toolArgs["order"] = v
 			}
-			return callMCPTool("list_storage_apps", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_storage_apps", toolArgs)
 		},
 	}
 	driveQuotaAppsCmd.Flags().Int("limit", 20, "每页返回数量，默认 20，最大 50")
@@ -2489,19 +2490,19 @@ result.fileId。`,
 				)
 			}
 
-			if deps.Caller.DryRun() {
-				return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+			if Caller(CommandContext(cmd)).DryRun() {
+				return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 					"id":   taskID,
 					"type": taskType,
 				}, output.WithDryRun()))
 			}
 
 			// query_task 工具注册在 drive (dingpan) MCP server 上，需显式路由。
-			result, err := QueryTask(cmd.Context(), taskID, taskType)
+			result, err := QueryTask(CommandContext(cmd), taskID, taskType)
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), output.Success(result))
+			return output.StoreResult(CommandContext(cmd), output.Success(result))
 		},
 	}
 	taskGetCmd.Flags().String("type", "", "任务类型: export|import|copy|move (必填)")
@@ -2596,7 +2597,7 @@ result.fileId。`,
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("drive", "create_shortcut", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "create_shortcut", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(driveShortcutCmd, LeafSpec{
@@ -2707,7 +2708,7 @@ result.fileId。`,
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("doc", "add_permission", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "add_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(drivePermAddCmd, LeafSpec{
@@ -2815,7 +2816,7 @@ result.fileId。`,
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("doc", "update_permission", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "update_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(drivePermUpdateCmd, LeafSpec{
@@ -2897,7 +2898,7 @@ result.fileId。`,
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("doc", "list_permission", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "list_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(drivePermListCmd, LeafSpec{
@@ -2965,7 +2966,7 @@ result.fileId。`,
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("drive", "get_permission_setting", map[string]any{"nodeId": nodeID})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "get_permission_setting", map[string]any{"nodeId": nodeID})
 		},
 	}
 	DeclareLeafMetadata(drivePermGetSettingCmd, LeafSpec{
@@ -3243,7 +3244,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("doc", "remove_permission", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "remove_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(drivePermRemoveCmd, LeafSpec{
@@ -3340,7 +3341,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			}
 
 			if commandDryRun(cmd) {
-				if deps.Caller.Format() == "json" {
+				if Caller(CommandContext(cmd)).Format() == "json" {
 					payload := map[string]any{
 						"dry_run":    true,
 						"executed":   false,
@@ -3352,10 +3353,10 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 					} else {
 						payload["workspaceId"] = workspaceID
 					}
-					return deps.Out.PrintJSON(payload)
+					return Out(cmd).PrintJSON(payload)
 				}
-				deps.Out.PrintKeyValue("操作", "转交所有者")
-				deps.Out.PrintKeyValue("新所有者", newOwnerID)
+				Out(cmd).PrintKeyValue("操作", "转交所有者")
+				Out(cmd).PrintKeyValue("新所有者", newOwnerID)
 				return nil
 			}
 
@@ -3379,7 +3380,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if cmd.Flags().Changed("recursive") {
 				toolArgs["recursiveChange"] = recursive
 			}
-			return callMCPToolOnServer("doc", "transfer_owner", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "transfer_owner", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(drivePermTransferOwnerCmd, LeafSpec{
@@ -3424,7 +3425,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("drive", "query_permission_apply_info", map[string]any{"nodeId": nodeID})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "query_permission_apply_info", map[string]any{"nodeId": nodeID})
 		},
 	}
 	DeclareLeafMetadata(drivePermApplyInfoCmd, LeafSpec{
@@ -3487,7 +3488,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if v := mustGetFlag(cmd, "reason"); v != "" {
 				toolArgs["reason"] = v
 			}
-			return callMCPToolOnServer("drive", "apply_permission", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "apply_permission", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(drivePermApplyCmd, LeafSpec{
@@ -3573,7 +3574,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if v := flagOrFallback(cmd, "cursor", "page-token", "next-token"); v != "" {
 				toolArgs["nextCursor"] = v
 			}
-			return callMCPTool("list_recycle_items", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_recycle_items", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(recycleListCmd, LeafSpec{
@@ -3622,7 +3623,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if err != nil {
 				return err
 			}
-			return callMCPTool("restore_recycle_item", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "restore_recycle_item", map[string]any{
 				"recycleItemId": recycleItemID,
 			})
 		},
@@ -3670,7 +3671,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 		Short: "创建文件夹（deprecated）",
 		Long:  `已废弃。请使用 'dws wiki node create --workspace <workspaceId> --name <name> --type folder'。`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps.Out.PrintWarning("⚠️  'dws drive folder create' is deprecated, use 'dws wiki node create --workspace <workspaceId> --name <name> --type folder' instead.")
+			Out(cmd).PrintWarning("⚠️  'dws drive folder create' is deprecated, use 'dws wiki node create --workspace <workspaceId> --name <name> --type folder' instead.")
 			if err := validateRequiredFlagWithAliases(cmd, "name", "title"); err != nil {
 				return err
 			}
@@ -3683,7 +3684,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPToolOnServer("doc", "create_folder", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "create_folder", toolArgs)
 		},
 	}
 	driveFolderCreateCmd.Flags().String("name", "", "文件夹名称（必填）")
@@ -3748,7 +3749,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 				expireDaysVal, _ := cmd.Flags().GetInt("expire-days")
 				toolArgs["expireDays"] = expireDaysVal
 			}
-			return callMCPTool("set_file_publish", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_file_publish", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(drivePublishSetCmd, LeafSpec{
@@ -3839,7 +3840,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// LeafSpec.Validate 已在本 RunE 之前确认 node 非空，这里直接取值。
 			nodeID := flagOrFallback(cmd, "node", "url", "id", "node-id", "file-id")
-			return callMCPTool("set_file_publish", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "set_file_publish", map[string]any{
 				"fileId":    nodeID,
 				"published": false,
 			})
@@ -3893,7 +3894,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if err != nil {
 				return err
 			}
-			return callMCPTool("get_file_publish_status", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_file_publish_status", map[string]any{
 				"fileId": nodeID,
 			})
 		},
@@ -4004,7 +4005,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if v := flagOrFallback(cmd, "cursor", "page-token"); v != "" {
 				toolArgs["nextToken"] = v
 			}
-			return callMCPToolOnServer("doc", "get_recent_list", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc", "get_recent_list", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(driveRecentCmd, LeafSpec{
@@ -4069,7 +4070,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("drive", "mark_star", map[string]any{"nodeId": nodeID})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "mark_star", map[string]any{"nodeId": nodeID})
 		},
 	}
 	DeclareLeafMetadata(driveStarAddCmd, LeafSpec{
@@ -4110,7 +4111,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("drive", "unmark_star", map[string]any{"nodeId": nodeID})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "unmark_star", map[string]any{"nodeId": nodeID})
 		},
 	}
 	DeclareLeafMetadata(driveStarRemoveCmd, LeafSpec{
@@ -4166,7 +4167,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if v, _ := cmd.Flags().GetStringSlice("content-types"); len(v) > 0 {
 				toolArgs["contentTypes"] = v
 			}
-			return callMCPToolOnServer("drive", "get_star_list", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "get_star_list", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(driveStarListCmd, LeafSpec{
@@ -4217,7 +4218,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("drive", "get_cover", map[string]any{"nodeId": nodeID})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "get_cover", map[string]any{"nodeId": nodeID})
 		},
 	}
 	DeclareLeafMetadata(driveCoverCmd, LeafSpec{
@@ -4270,7 +4271,7 @@ ORGANIZATION 用 --role/--partner/--can-search/--can-recommend；PUBLIC 用 --ro
 			if err != nil || versionNum <= 0 {
 				return fmt.Errorf("flag --version is required and must be a positive integer")
 			}
-			return callMCPToolOnServer("drive", "revert_file_version", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "drive", "revert_file_version", map[string]any{
 				"nodeId":  nodeID,
 				"version": versionNum,
 			})
@@ -4638,8 +4639,7 @@ skipped/failed）、diff 与逐条 items；有失败则以非零退出码退出�
 //
 // 判断依据：MCP 返回 result.message 包含"钉钉文档"关键词时，说明该文件
 // 是在线文档/表格/脑图等，钉盘接口返回的元数据（如文件名称）可能不准确。
-func driveInfoWithDocFallback(fileID string, driveArgs map[string]any) error {
-	ctx := context.Background()
+func driveInfoWithDocFallback(ctx context.Context, fileID string, driveArgs map[string]any) error {
 
 	// Step 1: 调用 drive get_file_info
 	driveText, err := callMCPToolReturnTextOnServer(ctx, "drive", "get_file_info", driveArgs)
@@ -4651,20 +4651,20 @@ func driveInfoWithDocFallback(fileID string, driveArgs map[string]any) error {
 	var driveResp map[string]any
 	if err := json.Unmarshal([]byte(driveText), &driveResp); err != nil {
 		// 解析失败，直接原样输出
-		deps.Out.PrintRaw(driveText)
+		OutContext(ctx).PrintRaw(driveText)
 		return nil
 	}
 
 	driveResult, _ := driveResp["result"].(map[string]any)
 	if driveResult == nil {
-		return deps.Out.PrintJSON(driveResp)
+		return OutContext(ctx).PrintJSON(driveResp)
 	}
 
 	message, _ := driveResult["message"].(string)
 	extension, _ := driveResult["extension"].(string)
 	if !strings.Contains(message, "钉钉文档") && !isDingTalkDocExtension(extension) {
 		// 普通钉盘文件，直接输出 drive info 结果
-		return deps.Out.PrintJSON(driveResp)
+		return OutContext(ctx).PrintJSON(driveResp)
 	}
 
 	// Step 3: 文件属于钉钉文档，自动跟进调用 doc info
@@ -4678,14 +4678,14 @@ func driveInfoWithDocFallback(fileID string, driveArgs map[string]any) error {
 	})
 	if err != nil {
 		// doc info 调用失败，回退输出 drive info 的结果（附加提示）
-		deps.Out.PrintInfo("提示: 自动获取文档详情失败，以下为钉盘元数据（文档名称可能不准确）")
-		return deps.Out.PrintJSON(driveResp)
+		OutContext(ctx).PrintInfo("提示: 自动获取文档详情失败，以下为钉盘元数据（文档名称可能不准确）")
+		return OutContext(ctx).PrintJSON(driveResp)
 	}
 
 	var docResp map[string]any
 	if err := json.Unmarshal([]byte(docText), &docResp); err != nil {
-		deps.Out.PrintInfo("提示: 自动获取文档详情失败，以下为钉盘元数据（文档名称可能不准确）")
-		return deps.Out.PrintJSON(driveResp)
+		OutContext(ctx).PrintInfo("提示: 自动获取文档详情失败，以下为钉盘元数据（文档名称可能不准确）")
+		return OutContext(ctx).PrintJSON(driveResp)
 	}
 
 	// Step 4: 合并输出 — 以 doc info 为主体，补充 drive info 的独有字段
@@ -4696,7 +4696,7 @@ func driveInfoWithDocFallback(fileID string, driveArgs map[string]any) error {
 		docResult = docResp
 	}
 	if len(docResult) == 0 {
-		return deps.Out.PrintJSON(driveResp)
+		return OutContext(ctx).PrintJSON(driveResp)
 	}
 
 	// 从 drive info 补充 doc info 中没有的字段
@@ -4712,12 +4712,12 @@ func driveInfoWithDocFallback(fileID string, driveArgs map[string]any) error {
 
 	// 统一输出格式：如果原始 doc 响应是扁平结构，包装成与 drive info 一致的格式
 	if !hasResultWrapper {
-		return deps.Out.PrintJSON(map[string]any{
+		return OutContext(ctx).PrintJSON(map[string]any{
 			"result":  docResult,
 			"success": true,
 		})
 	}
-	return deps.Out.PrintJSON(docResp)
+	return OutContext(ctx).PrintJSON(docResp)
 }
 
 // mapOrderByToCamelCase 将 CLI kebab-case 排序字段映射为 MCP camelCase。
@@ -4757,12 +4757,12 @@ func sanitizeFileName(name string) string {
 // 覆盖并返回结构化错误；--overwrite 显式放行（仅 stderr 告警）。断点续传的
 // .dwspart/.dwspart.meta 中间产物不视为冲突——只 stat 最终目标路径。该检查只是
 // 提前失败优化；发布阶段的原子 no-replace 兜底由 drivePublishFile 保证。
-func checkDownloadConflict(outputPath string, overwrite bool, operation string) error {
+func checkDownloadConflict(ctx context.Context, outputPath string, overwrite bool, operation string) error {
 	if _, statErr := os.Stat(outputPath); statErr == nil {
 		if !overwrite {
 			return newDownloadTargetExistsError(outputPath, operation)
 		}
-		deps.Out.PrintWarning(fmt.Sprintf("目标文件已存在，将覆盖: %s", outputPath))
+		OutContext(ctx).PrintWarning(fmt.Sprintf("目标文件已存在，将覆盖: %s", outputPath))
 	}
 	return nil
 }
@@ -4803,9 +4803,9 @@ func runDriveDownloadURLOnly(cmd *cobra.Command, operation, nodeID string, versi
 	if err := driveRejectURLOnlyConflicts(cmd); err != nil {
 		return err
 	}
-	if deps.Caller.DryRun() {
-		if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
-			return deps.Out.PrintJSON(map[string]any{
+	if Caller(CommandContext(cmd)).DryRun() {
+		if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
+			return Out(cmd).PrintJSON(map[string]any{
 				"dry_run":      true,
 				"executed":     false,
 				"preview_kind": "plan",
@@ -4814,15 +4814,15 @@ func runDriveDownloadURLOnly(cmd *cobra.Command, operation, nodeID string, versi
 				"urlOnly":      true,
 			})
 		}
-		deps.Out.PrintKeyValue("操作", "获取下载地址（--url-only，不落盘）")
-		deps.Out.PrintKeyValue("文件ID", nodeID)
+		Out(cmd).PrintKeyValue("操作", "获取下载地址（--url-only，不落盘）")
+		Out(cmd).PrintKeyValue("文件ID", nodeID)
 		if version > 0 {
-			deps.Out.PrintKeyValue("版本号", fmt.Sprintf("%d", version))
+			Out(cmd).PrintKeyValue("版本号", fmt.Sprintf("%d", version))
 		}
 		return nil
 	}
 
-	text, err := fetch(cmd.Context())
+	text, err := fetch(CommandContext(cmd))
 	if err != nil {
 		return err
 	}
@@ -4834,7 +4834,7 @@ func runDriveDownloadURLOnly(cmd *cobra.Command, operation, nodeID string, versi
 		version = parseDownloadFileVersion(text)
 	}
 
-	if strings.EqualFold(strings.TrimSpace(deps.Caller.Format()), "json") {
+	if strings.EqualFold(strings.TrimSpace(Caller(CommandContext(cmd)).Format()), "json") {
 		payload := map[string]any{
 			"success":     true,
 			"urlOnly":     true,
@@ -4852,27 +4852,27 @@ func runDriveDownloadURLOnly(cmd *cobra.Command, operation, nodeID string, versi
 			payload["fileSize"] = size
 		}
 		// 签名 URL 的查询参数分隔符 & 不能被 HTML 转义，否则地址无法直接使用。
-		return deps.Out.PrintJSONUnescaped(payload)
+		return Out(cmd).PrintJSONUnescaped(payload)
 	}
 
-	deps.Out.PrintInfo("已获取下载地址（未落盘，下载由调用方自行执行）:")
-	deps.Out.PrintKeyValue("下载地址", resourceURL)
+	Out(cmd).PrintInfo("已获取下载地址（未落盘，下载由调用方自行执行）:")
+	Out(cmd).PrintKeyValue("下载地址", resourceURL)
 	if len(headers) > 0 {
 		headersJSON, _ := json.Marshal(headers)
-		deps.Out.PrintKeyValue("请求头", string(headersJSON))
+		Out(cmd).PrintKeyValue("请求头", string(headersJSON))
 	} else {
-		deps.Out.PrintKeyValue("请求头", "（无：签名已内含在下载地址）")
+		Out(cmd).PrintKeyValue("请求头", "（无：签名已内含在下载地址）")
 	}
 	if version > 0 {
-		deps.Out.PrintKeyValue("版本号", fmt.Sprintf("%d", version))
+		Out(cmd).PrintKeyValue("版本号", fmt.Sprintf("%d", version))
 	}
 	if name := extractFileNameFromResponse(text); name != "" {
-		deps.Out.PrintKeyValue("文件名", name)
+		Out(cmd).PrintKeyValue("文件名", name)
 	}
 	if size := parseDownloadFileSize(text); size > 0 {
-		deps.Out.PrintKeyValue("文件大小", fmt.Sprintf("%d 字节", size))
+		Out(cmd).PrintKeyValue("文件大小", fmt.Sprintf("%d 字节", size))
 	}
-	deps.Out.PrintWarning("下载地址为临时授权，应尽快使用")
+	Out(cmd).PrintWarning("下载地址为临时授权，应尽快使用")
 	return nil
 }
 
@@ -4946,7 +4946,7 @@ func uploadToDrive(ctx context.Context, filePath, fileName string, fileSize int6
 	} else if folderID != "" {
 		commitArgs["parentId"] = folderID
 	}
-	return callMCPToolOnServer("drive", "commit_upload", commitArgs)
+	return CallMCPToolOnServerContext(ctx, "drive", "commit_upload", commitArgs)
 }
 
 // uploadToDocSpace performs the complete document-space upload workflow with
@@ -4986,7 +4986,7 @@ func uploadToDocSpace(ctx context.Context, filePath, fileName string, fileSize i
 	if convert {
 		commitArgs["convertToOnlineDoc"] = true
 	}
-	return callMCPToolOnServer("doc", "commit_uploaded_file", commitArgs)
+	return CallMCPToolOnServerContext(ctx, "doc", "commit_uploaded_file", commitArgs)
 }
 
 func downloadFromDrive(ctx context.Context, fileID, spaceID string) (content, filename string, err error) {
@@ -5007,16 +5007,16 @@ func downloadFromDrive(ctx context.Context, fileID, spaceID string) (content, fi
 		filename = "download.md"
 	}
 
-	tmpDir, err := os.MkdirTemp("", "dws-drive-download-*")
+	tmpDir, err := execctx.MkdirTemp(ctx, "", "dws-drive-download-*")
 	if err != nil {
 		return "", "", fmt.Errorf("创建临时目录失败: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer execctx.RemoveAll(ctx, tmpDir)
 	destPath := filepath.Join(tmpDir, sanitizeFileName(filename))
 	if err := httpGetFile(ctx, resourceURL, headers, destPath); err != nil {
 		return "", "", err
 	}
-	data, err := os.ReadFile(destPath)
+	data, err := execctx.ReadFile(ctx, destPath)
 	if err != nil {
 		return "", "", fmt.Errorf("读取下载内容失败: %w", err)
 	}
@@ -5037,16 +5037,16 @@ func downloadFromDoc(ctx context.Context, nodeID string) (content, filename stri
 		filename = "download.md"
 	}
 
-	tmpDir, err := os.MkdirTemp("", "dws-doc-download-*")
+	tmpDir, err := execctx.MkdirTemp(ctx, "", "dws-doc-download-*")
 	if err != nil {
 		return "", "", fmt.Errorf("创建临时目录失败: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer execctx.RemoveAll(ctx, tmpDir)
 	destPath := filepath.Join(tmpDir, sanitizeFileName(filename))
 	if err := httpGetFile(ctx, resourceURL, headers, destPath); err != nil {
 		return "", "", err
 	}
-	data, err := os.ReadFile(destPath)
+	data, err := execctx.ReadFile(ctx, destPath)
 	if err != nil {
 		return "", "", fmt.Errorf("读取下载内容失败: %w", err)
 	}

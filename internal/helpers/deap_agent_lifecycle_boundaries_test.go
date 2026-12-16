@@ -41,7 +41,7 @@ func TestCrossPlatformCoverageEmployeeStopAcknowledgement(t *testing.T) {
 		}
 		return nil
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), time.Second)
 	defer cancel()
 	if err := stopEmployeeRuntime(ctx, b); err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestCrossPlatformCoverageEmployeeStopFailureBoundaries(t *testing.T) {
 			b := cfg.Binding
 			dir := digitalEmployeeRuntimeDir(b.DWSProfile)
 			state := digitalEmployeeRunState{PID: os.Getpid(), Profile: b.DWSProfile, AgentUUID: b.AgentUUID, RunID: "test-run", Status: "running"}
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 200*time.Millisecond)
 			defer cancel()
 			switch scenario {
 			case "dsh-error", "dsh-unreleased":
@@ -133,7 +133,7 @@ func TestCrossPlatformCoverageEmployeeLifecycleStatusPreservesFailureEvidence(t 
 					t.Fatal(err)
 				}
 			}
-			got := employeeLifecycleStatus(context.Background(), b)
+			got := employeeLifecycleStatus(legacyTestContext(), b)
 			key, want := "serverBindingState", "unbound"
 			switch scenario {
 			case "receipt-directory":

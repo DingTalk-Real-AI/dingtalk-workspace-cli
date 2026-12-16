@@ -18,7 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"strings"
 	"time"
 
@@ -206,13 +206,13 @@ func runAPI(cmd *cobra.Command, args []string, gf *GlobalFlags, af *apiFlags) er
 		var params map[string]any
 		var body any
 		if !apiclient.IsDeferredInput(af.params) {
-			params, err = apiclient.ParseJSONMap(af.params, "--params", nil)
+			params, err = apiclient.ParseJSONMapContext(ctx, af.params, "--params", nil)
 			if err != nil {
 				return apperrors.NewValidation(err.Error())
 			}
 		}
 		if !apiclient.IsDeferredInput(af.data) {
-			body, err = apiclient.ParseOptionalBody(method, af.data, nil)
+			body, err = apiclient.ParseOptionalBodyContext(ctx, method, af.data, nil)
 			if err != nil {
 				return apperrors.NewValidation(err.Error())
 			}
@@ -233,13 +233,13 @@ func runAPI(cmd *cobra.Command, args []string, gf *GlobalFlags, af *apiFlags) er
 	}
 
 	// 7. Parse --params.
-	params, err := apiclient.ParseJSONMap(af.params, "--params", os.Stdin)
+	params, err := apiclient.ParseJSONMapContext(ctx, af.params, "--params", cmd.InOrStdin())
 	if err != nil {
 		return apperrors.NewValidation(err.Error())
 	}
 
 	// 8. Parse --data.
-	body, err := apiclient.ParseOptionalBody(method, af.data, os.Stdin)
+	body, err := apiclient.ParseOptionalBodyContext(ctx, method, af.data, cmd.InOrStdin())
 	if err != nil {
 		return apperrors.NewValidation(err.Error())
 	}
@@ -250,7 +250,7 @@ func runAPI(cmd *cobra.Command, args []string, gf *GlobalFlags, af *apiFlags) er
 		}
 	}
 	if fileUpload != nil && fileUpload.Path == "-" {
-		fileUpload.Reader = os.Stdin
+		fileUpload.Reader = cmd.InOrStdin()
 	}
 
 	// 9. Resolve app-level token (with timeout).
@@ -274,8 +274,15 @@ func runAPI(cmd *cobra.Command, args []string, gf *GlobalFlags, af *apiFlags) er
 
 	// 11. Create client with timeout.
 	client := newRawAPIClient(token, baseURL)
-	if value, ok := runtimeContextResolve().HeaderValue(); ok {
-		client.DingTalkExt = value
+	if ec, ok := execctx.From(ctx); ok && ec.HTTPTransport != nil {
+		copy := *client.HTTPClient
+		copy.Transport = ec.HTTPTransport
+		client.HTTPClient = &copy
+	}
+	if !execctx.IsServerMode(ctx) {
+		if value, ok := runtimeContextResolve().HeaderValue(); ok {
+			client.DingTalkExt = value
+		}
 	}
 	if gf.Timeout > 0 {
 		client.HTTPClient.Timeout = time.Duration(gf.Timeout) * time.Second
@@ -284,6 +291,7 @@ func runAPI(cmd *cobra.Command, args []string, gf *GlobalFlags, af *apiFlags) er
 	// 12. Execute request (with or without pagination).
 	format := output.Format(gf.Format)
 	respOpts := apiclient.ResponseOptions{
+		Context:    ctx,
 		OutputPath: gf.Output,
 		Format:     format,
 		JqExpr:     gf.JQ,
@@ -363,6 +371,9 @@ func parseQueryStringToJSON(rawQuery string) string {
 // endpoint. The same token works for both api.dingtalk.com and oapi.dingtalk.com.
 // Tokens are cached in keychain and auto-refreshed when expired.
 func resolveRawAPIToken(ctx context.Context, explicitToken, flagClientID, flagClientSecret string) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		return authpkg.RequestToken(ctx)
+	}
 	// Hidden compatibility flag: the caller supplies a temporary App Token.
 	// It is never persisted and must not be interpreted as an OAuth User Token.
 	if t := strings.TrimSpace(explicitToken); t != "" {

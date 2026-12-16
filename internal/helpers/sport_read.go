@@ -160,11 +160,11 @@ func sportReadServiceCallResult(cmd *cobra.Command, tool string, args map[string
 			args["cursor"] = nil
 		}
 	}
-	caller := GetCaller()
+	caller := Caller(CommandContext(cmd))
 	if caller == nil || corecmd.BoolFlag(cmd, "dry-run") || caller.DryRun() {
 		return sportCallResult(cmd, tool, args)
 	}
-	text, err := CallMCPToolTextOnServerContext(cmd.Context(), sportServerID, tool, args)
+	text, err := CallMCPToolTextOnServerContext(CommandContext(cmd), sportServerID, tool, args)
 	if err != nil {
 		if tool == "is_org_admin" {
 			return nil, classifySportOrgAdminChannelError(err)

@@ -15,7 +15,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"strings"
 	"testing"
@@ -33,7 +33,7 @@ func runDevEventLintOnContent(t *testing.T, content string) (bool, []string) {
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
 	cmd.SetArgs([]string{"--file", path})
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("lint Execute() error = %v", err)
@@ -290,7 +290,7 @@ func TestCrossPlatformCoverageDevEventLintRequiresFileFlag(t *testing.T) {
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
 	cmd.SetArgs([]string{})
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	err := cmd.Execute()
 	if err == nil || !strings.Contains(err.Error(), "--file 为必填") {
@@ -300,7 +300,7 @@ func TestCrossPlatformCoverageDevEventLintRequiresFileFlag(t *testing.T) {
 
 func TestCrossPlatformCoverageRunDevEventLintRequiresPathDirect(t *testing.T) {
 	cmd := newDevEventLintCommand(nil)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	if err := runDevEventLint(cmd, map[string]any{}); err == nil || !strings.Contains(err.Error(), "--file 为必填") {
 		t.Fatalf("runDevEventLint without path error = %v", err)

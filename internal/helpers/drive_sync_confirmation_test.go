@@ -315,7 +315,7 @@ func TestCrossPlatformCoverageDrivePull_dryRunPlanBranches(t *testing.T) {
 	var out bytes.Buffer
 	testseam.Swap(t, &deps, &Deps{Out: &Formatter{w: &out}})
 
-	if err := printDrivePullDryRun(root, ifExistsSkip, remote,
+	if err := printDrivePullDryRun(legacyTestContext(), root, ifExistsSkip, remote,
 		[]string{"A.txt", "a.txt", "../escape", "skip.txt", "new.txt"}, true); err != nil {
 		t.Fatalf("skip plan: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestCrossPlatformCoverageDrivePull_dryRunPlanBranches(t *testing.T) {
 		t.Fatalf("skip plan did not cover failed/skipped/downloaded: %s", text)
 	}
 	out.Reset()
-	if err := printDrivePullDryRun(root, ifExistsSmart, remote, []string{"smart.txt"}, false); err != nil {
+	if err := printDrivePullDryRun(legacyTestContext(), root, ifExistsSmart, remote, []string{"smart.txt"}, false); err != nil {
 		t.Fatalf("smart plan: %v", err)
 	}
 	if !strings.Contains(out.String(), pullActionSkipped) {
@@ -349,7 +349,7 @@ func TestCrossPlatformCoverageDrivePush_dryRunPlanBranches(t *testing.T) {
 		return result
 	}
 
-	if err := printDrivePushDryRun(ifExistsSkip, remoteFiles, remoteFolders,
+	if err := printDrivePushDryRun(legacyTestContext(), ifExistsSkip, remoteFiles, remoteFolders,
 		[]string{"existing", "missing/child"}, files("orphan/a.txt", "skip.txt", "new.txt")); err != nil {
 		t.Fatalf("skip plan: %v", err)
 	}
@@ -357,7 +357,7 @@ func TestCrossPlatformCoverageDrivePush_dryRunPlanBranches(t *testing.T) {
 		t.Fatalf("skip plan did not cover failed/skipped/uploaded: %s", text)
 	}
 	out.Reset()
-	if err := printDrivePushDryRun(ifExistsSmart, remoteFiles, remoteFolders, nil,
+	if err := printDrivePushDryRun(legacyTestContext(), ifExistsSmart, remoteFiles, remoteFolders, nil,
 		files("smart-skip.txt", "smart-overwrite.txt")); err != nil {
 		t.Fatalf("smart plan: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestCrossPlatformCoverageDrivePush_dryRunPlanBranches(t *testing.T) {
 		t.Fatalf("smart plan did not cover skip/overwrite: %s", text)
 	}
 	out.Reset()
-	if err := printDrivePushDryRun(ifExistsOverwrite, remoteFiles, remoteFolders, nil, files("overwrite.txt")); err != nil {
+	if err := printDrivePushDryRun(legacyTestContext(), ifExistsOverwrite, remoteFiles, remoteFolders, nil, files("overwrite.txt")); err != nil {
 		t.Fatalf("overwrite plan: %v", err)
 	}
 	if !strings.Contains(out.String(), pushActionPlannedOverwrite) {

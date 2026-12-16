@@ -4,7 +4,9 @@
 package drive
 
 import (
+	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -474,7 +476,7 @@ var Upload = shortcut.Shortcut{
 	},
 	Tips: []string{`dws drive +upload --file report.pdf`, `dws drive +upload --file notes.txt --workspace <workspaceId>`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		path, info, err := resolveDriveUploadInput(rt.Str("file"))
+		path, info, err := resolveDriveUploadInput(rt.Str("file"), rt.Command().Context())
 		if err != nil {
 			return err
 		}
@@ -605,7 +607,22 @@ var Upload = shortcut.Shortcut{
 	},
 }
 
-func resolveDriveUploadInput(raw string) (string, os.FileInfo, error) {
+func resolveDriveUploadInput(raw string, contexts ...context.Context) (string, os.FileInfo, error) {
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		ctx := contexts[0]
+		path, err := execctx.ResolvePath(ctx, raw)
+		if err != nil {
+			return "", nil, err
+		}
+		info, err := execctx.Stat(ctx, path)
+		if err != nil {
+			return "", nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() <= 0 {
+			return "", nil, fmt.Errorf("--file 必须是非空普通文件")
+		}
+		return path, info, nil
+	}
 	if strings.TrimSpace(raw) == "" || filepath.IsAbs(raw) {
 		return "", nil, fmt.Errorf("--file 只接受工作目录内的相对文件路径")
 	}
@@ -633,4 +650,11 @@ func resolveDriveUploadInput(raw string) (string, os.FileInfo, error) {
 		return "", nil, fmt.Errorf("--file 必须是非空普通文件")
 	}
 	return path, info, nil
+}
+
+func driveWorkingDir(ctx context.Context) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		return execctx.ResolvePath(ctx, ".")
+	}
+	return driveGetwd()
 }

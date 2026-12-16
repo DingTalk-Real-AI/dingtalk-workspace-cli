@@ -657,13 +657,13 @@ func TestResolveSheetIDsByNameFailures(t *testing.T) {
 	installSheetProductArgs(t)
 	rpcErr := &scriptedToolCaller{steps: []scriptedToolStep{{err: fmt.Errorf("boom")}}}
 	installScriptedCaller(t, rpcErr)
-	if _, err := resolveSheetIDsByName(context.Background(), "N"); err == nil {
+	if _, err := resolveSheetIDsByName(legacyTestContext(), "N"); err == nil {
 		t.Fatal("RPC 出错时应返回 error")
 	}
 
 	bad := &scriptedToolCaller{steps: []scriptedToolStep{{text: `not-json`}}}
 	installScriptedCaller(t, bad)
-	if _, err := resolveSheetIDsByName(context.Background(), "N"); err == nil ||
+	if _, err := resolveSheetIDsByName(legacyTestContext(), "N"); err == nil ||
 		!strings.Contains(err.Error(), "解析工作表列表失败") {
 		t.Fatalf("响应不可解析时应报解析失败: %v", err)
 	}
@@ -1127,13 +1127,13 @@ func TestWriteValuesToSheetSkipsEmptyPayload(t *testing.T) {
 	installSheetProductArgs(t)
 	caller := &scriptedToolCaller{}
 	installScriptedCaller(t, caller)
-	if err := writeValuesToSheet(context.Background(), "N", "S", nil); err != nil {
+	if err := writeValuesToSheet(legacyTestContext(), "N", "S", nil); err != nil {
 		t.Fatalf("writeValuesToSheet(nil): %v", err)
 	}
 	if caller.calls != 0 {
 		t.Fatalf("calls = %d, want 0（空数据不应发请求）", caller.calls)
 	}
-	if err := writeValuesToSheet(context.Background(), "N", "S", [][]any{{"a"}}); err != nil {
+	if err := writeValuesToSheet(legacyTestContext(), "N", "S", [][]any{{"a"}}); err != nil {
 		t.Fatalf("writeValuesToSheet: %v", err)
 	}
 	if caller.tool != "set_range_from_csv" {
@@ -1153,7 +1153,7 @@ func TestWaitSheetWritableRetriesThenSucceeds(t *testing.T) {
 		{text: `{"sheets":[{"sheetId":"S1"}]}`},
 	}}
 	installScriptedCaller(t, caller)
-	sheetID, err := waitSheetWritable(context.Background(), "N")
+	sheetID, err := waitSheetWritable(legacyTestContext(), "N")
 	if err != nil {
 		t.Fatalf("waitSheetWritable: %v", err)
 	}
@@ -1169,7 +1169,7 @@ func TestWaitSheetWritableHonorsCancelledContext(t *testing.T) {
 	installSheetProductArgs(t)
 	caller := &scriptedToolCaller{}
 	installScriptedCaller(t, caller)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if _, err := waitSheetWritable(ctx, "N"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
@@ -1186,7 +1186,7 @@ func TestCrossPlatformCoverageWaitSheetRetryDelayCancellationDuringWait(t *testi
 		close(started)
 		return blocked
 	})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- waitSheetRetryDelay(ctx, time.Second)
@@ -1215,7 +1215,7 @@ func TestVerifyRangeNotEmpty(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{tc.step}})
-			err := verifyRangeNotEmpty(context.Background(), "N", "S", "A1")
+			err := verifyRangeNotEmpty(legacyTestContext(), "N", "S", "A1")
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("err = %v, want nil", err)
@@ -1357,7 +1357,7 @@ func TestResolveFirstSheetIDAndParseCreatedNodeID(t *testing.T) {
 	} {
 		t.Run("resolveFirstSheetID/"+tc.name, func(t *testing.T) {
 			installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{tc.step}})
-			got, err := resolveFirstSheetID(context.Background(), "N")
+			got, err := resolveFirstSheetID(legacyTestContext(), "N")
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want contains %q", err, tc.wantErr)
@@ -1397,14 +1397,14 @@ func TestCallMCPToolSilentSuppressesOutput(t *testing.T) {
 	installSheetProductArgs(t)
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"noisy":true}`}}}
 	installScriptedCaller(t, caller)
-	if err := callMCPToolSilent(context.Background(), "update_sheet", map[string]any{"a": 1}); err != nil {
+	if err := callMCPToolSilent(legacyTestContext(), "update_sheet", map[string]any{"a": 1}); err != nil {
 		t.Fatalf("callMCPToolSilent: %v", err)
 	}
 	if caller.tool != "update_sheet" {
 		t.Fatalf("tool = %q", caller.tool)
 	}
 	installScriptedCaller(t, &scriptedToolCaller{steps: []scriptedToolStep{{err: errors.New("boom")}}})
-	if err := callMCPToolSilent(context.Background(), "update_sheet", nil); err == nil {
+	if err := callMCPToolSilent(legacyTestContext(), "update_sheet", nil); err == nil {
 		t.Fatal("调用失败应返回错误")
 	}
 }
@@ -1430,7 +1430,7 @@ func TestParseCreateSheetSpecsAcceptedShapes(t *testing.T) {
 func TestApplyStyleOpsPropagatesPlanError(t *testing.T) {
 	installSheetProductArgs(t)
 	installScriptedCaller(t, &scriptedToolCaller{})
-	err := applyStyleOps(context.Background(), "N", "S", sheetStyleOps{
+	err := applyStyleOps(legacyTestContext(), "N", "S", sheetStyleOps{
 		CellMerges: []map[string]any{{"merge_type": "all"}}, // 缺 range
 	})
 	if err == nil || !strings.Contains(err.Error(), "缺少必填的 range") {
@@ -1501,7 +1501,7 @@ func TestSheetCreatePropagatesCommandContext(t *testing.T) {
 	installImmediateTiming(t)
 	installSheetProductArgs(t)
 	cmd := newSheetCreateWithDataCmd()
-	cmd.SetContext(context.WithValue(context.Background(), key, "trace-1"))
+	cmd.SetContext(context.WithValue(legacyTestContext(), key, "trace-1"))
 	_ = cmd.Flags().Set("name", "X")
 	_ = cmd.Flags().Set("values", `[["a"]]`)
 	if err := cmd.RunE(cmd, nil); err != nil {

@@ -14,7 +14,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -345,7 +344,7 @@ func TestDownloadMessageFile(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", "")
-	path, err := c.downloadMessageFile(context.Background(), "ding-client", "dc-1")
+	path, err := c.downloadMessageFile(legacyTestContext(), "ding-client", "dc-1")
 	if err != nil {
 		t.Fatalf("downloadMessageFile: %v", err)
 	}
@@ -381,7 +380,7 @@ func TestDownloadMessageFileNamedPreservesOriginalExtension(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", "")
-	path, err := c.downloadMessageFileNamed(context.Background(), "ding-client", "video-code", "screen.mov")
+	path, err := c.downloadMessageFileNamed(legacyTestContext(), "ding-client", "video-code", "screen.mov")
 	if err != nil {
 		t.Fatalf("downloadMessageFileNamed: %v", err)
 	}
@@ -413,7 +412,7 @@ func TestDownloadMessageFileRejectsKnownOversizePayload(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", "")
-	if _, err := c.downloadMessageFileNamed(context.Background(), "ding-client", "large-code", "large.mov"); err == nil || !strings.Contains(err.Error(), "文件过大") {
+	if _, err := c.downloadMessageFileNamed(legacyTestContext(), "ding-client", "large-code", "large.mov"); err == nil || !strings.Contains(err.Error(), "文件过大") {
 		t.Fatalf("oversize download error = %v, want explicit size rejection", err)
 	}
 }
@@ -431,7 +430,7 @@ func TestDownloadMessageFileNoURL(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", "")
-	if _, err := c.downloadMessageFile(context.Background(), "ding-client", "dc-1"); err == nil {
+	if _, err := c.downloadMessageFile(legacyTestContext(), "ding-client", "dc-1"); err == nil {
 		t.Fatal("missing downloadUrl should error")
 	}
 }
@@ -616,7 +615,7 @@ func TestGetUserUnionID(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", "")
-	uid, err := c.getUserUnionID(context.Background(), "user-123")
+	uid, err := c.getUserUnionID(legacyTestContext(), "user-123")
 	if err != nil {
 		t.Fatalf("getUserUnionID: %v", err)
 	}
@@ -653,7 +652,7 @@ func TestDownloadDentryFile(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", "")
-	path, err := c.downloadDentryFile(context.Background(), 999, 123, "union-abc", "report.pdf")
+	path, err := c.downloadDentryFile(legacyTestContext(), 999, 123, "union-abc", "report.pdf")
 	if err != nil {
 		t.Fatalf("downloadDentryFile: %v", err)
 	}

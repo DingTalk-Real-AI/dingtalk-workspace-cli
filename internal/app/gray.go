@@ -15,6 +15,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
@@ -155,6 +156,28 @@ func newGrayAccess(flags *GlobalFlags) cli.GrayAccess {
 	}
 }
 
+// Server requests never use host profiles, cached grants or skill files.
+func requestGrayAccess(cmd *cobra.Command, mode cli.GrayMode) (cli.GrayGrants, error) {
+	ctx := cmd.Context()
+	dry, _ := cmd.Flags().GetBool("dry-run")
+	mock, _ := cmd.Flags().GetBool("mock")
+	if mode == cli.GrayCached || dry || mock || !execctx.IsServerMode(ctx) {
+		return cli.GrayGrants{}, nil
+	}
+	token, err := authpkg.RequestToken(ctx)
+	if err != nil {
+		return cli.GrayGrants{}, err
+	}
+	ec, _ := execctx.From(ctx)
+	base := authpkg.DefaultMCPBaseURL
+	if ec.Auth.LoginRegion == string(authpkg.LoginRegionInternational) {
+		base = authpkg.InternationalMCPBaseURL
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return fetchGray(ctx, strings.TrimRight(base, "/")+"/cli/dws/gray", token)
+}
+
 func grayEndpoint(region authpkg.LoginRegion) string {
 	return strings.TrimRight(authpkg.MCPBaseURLForLoginRegion(region), "/") + "/cli/dws/gray"
 }
@@ -171,6 +194,9 @@ func fetchGray(ctx context.Context, endpoint, token string) (cli.GrayGrants, err
 	}
 	req.Header.Set("x-user-access-token", token)
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer && ec.HTTPTransport != nil {
+		client.Transport = ec.HTTPTransport
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return cli.GrayGrants{}, errors.New("暂时无法确认开放状态，请稍后重试")

@@ -4,8 +4,10 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -44,7 +46,7 @@ func newWhiteboardRenderCommand() *cobra.Command {
 		Example:       "  dws whiteboard render --source @whiteboard.json --output ./preview.svg --format json",
 		OutputRollout: output.RolloutUnifiedActive,
 		Flags: []LeafFlag{
-			{Name: "source", Usage: "OpenNodes V1 JSON、@文件、文件路径或 -（必填）", Bind: "source", Required: true, MarkRequired: true, Trim: true, Transform: loadWhiteboardRenderSource},
+			{Name: "source", Usage: "OpenNodes V1 JSON、@文件、文件路径或 -（必填）", Bind: "source", Required: true, MarkRequired: true, Trim: true, TransformContext: loadWhiteboardRenderSourceContext},
 			{Name: "output", Usage: "输出 SVG 文件路径（必填）", Bind: "output", Required: true, MarkRequired: true, Trim: true},
 			{Name: "force", Usage: "允许原子替换指定输出文件，仍须确认本地写入", Kind: LeafBool, Bind: "force"},
 		},
@@ -79,7 +81,10 @@ func newWhiteboardRenderCommand() *cobra.Command {
 }
 
 func loadWhiteboardRenderSource(raw string) (any, error) {
-	data, err := readWhiteboardRenderSource(raw)
+	return loadWhiteboardRenderSourceContext(context.Background(), raw)
+}
+func loadWhiteboardRenderSourceContext(ctx context.Context, raw string) (any, error) {
+	data, err := readWhiteboardRenderSourceContext(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +96,9 @@ func loadWhiteboardRenderSource(raw string) (any, error) {
 }
 
 func readWhiteboardRenderSource(raw string) ([]byte, error) {
+	return readWhiteboardRenderSourceContext(context.Background(), raw)
+}
+func readWhiteboardRenderSourceContext(ctx context.Context, raw string) ([]byte, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, invalidWhiteboardRenderSource(fmt.Errorf("source is required"))
@@ -102,7 +110,14 @@ func readWhiteboardRenderSource(raw string) ([]byte, error) {
 		return []byte(raw), nil
 	}
 	if raw == "-" {
-		data, err := io.ReadAll(io.LimitReader(whiteboardRenderStdin, maximumWhiteboardRenderSourceBytes+1))
+		input := whiteboardRenderStdin
+		if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer {
+			input = ec.IO.In
+		}
+		if input == nil {
+			return nil, fmt.Errorf("request stdin unavailable")
+		}
+		data, err := io.ReadAll(io.LimitReader(input, maximumWhiteboardRenderSourceBytes+1))
 		if err != nil {
 			return nil, invalidWhiteboardRenderSource(fmt.Errorf("read stdin: %w", err))
 		}
@@ -112,7 +127,7 @@ func readWhiteboardRenderSource(raw string) ([]byte, error) {
 		return data, nil
 	}
 	path := strings.TrimPrefix(raw, "@")
-	data, err := os.ReadFile(path)
+	data, err := execctx.ReadFile(ctx, path)
 	if err != nil {
 		code := CodeInvalidPath
 		if os.IsNotExist(err) {
@@ -161,7 +176,12 @@ func callWhiteboardRenderResult(cmd *cobra.Command, _ string, args map[string]an
 			Suggestion: "例如 --output ./preview.svg",
 		}
 	}
-	absolutePath, err := whiteboardRenderAbsPath(requestedPath)
+	var absolutePath string
+	if execctx.IsServerMode(CommandContext(cmd)) {
+		absolutePath, err = execctx.ResolvePath(CommandContext(cmd), requestedPath)
+	} else {
+		absolutePath, err = whiteboardRenderAbsPath(requestedPath)
+	}
 	if err != nil {
 		return nil, &CLIError{Code: CodeInvalidPath, Message: "无法解析 --output 绝对路径", Cause: err}
 	}
@@ -174,7 +194,14 @@ func callWhiteboardRenderResult(cmd *cobra.Command, _ string, args map[string]an
 	} else if err != nil && !os.IsNotExist(err) {
 		return nil, &CLIError{Code: CodeInvalidPath, Message: "无法检查输出文件", Cause: err}
 	}
-	if err := AtomicWrite(absolutePath, rendered.SVG, 0o644); err != nil {
+	writeArtifact := func() error {
+		if execctx.IsServerMode(CommandContext(cmd)) {
+			_, err := execctx.WriteStreamAtomic(CommandContext(cmd), absolutePath, strings.NewReader(string(rendered.SVG)))
+			return err
+		}
+		return AtomicWrite(absolutePath, rendered.SVG, 0644)
+	}
+	if err := writeArtifact(); err != nil {
 		return nil, &CLIError{Code: CodeInvalidPath, Message: "无法原子写入 SVG 预览文件", Cause: err}
 	}
 

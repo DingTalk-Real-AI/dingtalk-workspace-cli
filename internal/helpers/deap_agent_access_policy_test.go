@@ -203,7 +203,7 @@ func TestCrossPlatformCoverageEmployeeOldManagedBindingStartsWithoutSupervisor(t
 		t.Cleanup(func() { auth.SetRuntimeProfile(previous) })
 		before, _ := os.ReadFile(digitalEmployeeBindingPath(dir, b.DWSProfile))
 		cmd := newDeapConnectCommand()
-		cmd.SetContext(context.Background())
+		cmd.SetContext(legacyTestContext())
 		for key, value := range map[string]string{"agent-uuid": b.AgentUUID, "binding-revision": "7", "runtime-instance-id": "00000000-0000-4000-8000-000000000001"} {
 			if err := cmd.Flags().Set(key, value); err != nil {
 				t.Fatal(err)
@@ -241,7 +241,7 @@ func TestCrossPlatformCoverageEmployeeOldManagedBindingStartsWithoutSupervisor(t
 			}
 			return nil, errors.New("controlled stop after authorization")
 		})
-		err := runEmployeeWorker(context.Background(), cfg, 0)
+		err := runEmployeeWorker(legacyTestContext(), cfg, 0)
 		if !called || err == nil || err.Error() != "agent_unavailable" {
 			t.Fatalf("启动仍依赖主管查询: called=%v err=%v", called, err)
 		}

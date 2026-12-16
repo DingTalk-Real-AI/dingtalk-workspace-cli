@@ -50,7 +50,7 @@ func TestCrossPlatformCoverageWhiteboardDownloadRedirect(t *testing.T) {
 		calls++
 		return &http.Response{StatusCode: 302, Header: http.Header{"Location": []string{"https://127.0.0.1/private"}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
 	})}
-	err := downloadWhiteboardExportLimited(context.Background(), client, "https://example.com/a", filepath.Join(t.TempDir(), "out"), 16)
+	err := downloadWhiteboardExportLimited(legacyTestContext(), client, "https://example.com/a", filepath.Join(t.TempDir(), "out"), 16)
 	if err == nil || calls != 1 {
 		t.Fatalf("redirect err=%v calls=%d", err, calls)
 	}
@@ -81,7 +81,7 @@ func TestCrossPlatformCoverageWhiteboardDownloadSizeLimit(t *testing.T) {
 			client := &http.Client{Transport: whiteboardDownloadTransport(func(r *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: 200, ContentLength: tc.length, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header), Request: r}, nil
 			})}
-			err := downloadWhiteboardExportLimited(context.Background(), client, "https://example.com/a", path, 16)
+			err := downloadWhiteboardExportLimited(legacyTestContext(), client, "https://example.com/a", path, 16)
 			if (err != nil) != tc.fail {
 				t.Fatalf("err=%v", err)
 			}
@@ -98,7 +98,7 @@ type whiteboardFailReader struct{}
 func (whiteboardFailReader) Read([]byte) (int, error) { return 0, context.Canceled }
 func (whiteboardFailReader) Close() error             { return nil }
 func TestCrossPlatformCoverageWhiteboardDownloadFailures(t *testing.T) {
-	if err := downloadWhiteboardExportHTTP(context.Background(), "https://127.0.0.1/a", nil, "unused"); err == nil {
+	if err := downloadWhiteboardExportHTTP(legacyTestContext(), "https://127.0.0.1/a", nil, "unused"); err == nil {
 		t.Fatal("unsafe URL accepted")
 	}
 	for _, tc := range []string{"bad-method-url", "status", "open", "read", "close"} {
@@ -128,7 +128,7 @@ func TestCrossPlatformCoverageWhiteboardDownloadFailures(t *testing.T) {
 			if tc == "close" {
 				testseam.Swap(t, &whiteboardDownloadClose, func(f *os.File) error { f.Close(); return context.Canceled })
 			}
-			ctx := context.Background()
+			ctx := legacyTestContext()
 			if tc == "bad-method-url" {
 				ctx = nil
 			}
@@ -194,7 +194,7 @@ func TestCrossPlatformCoverageWhiteboardReservedURLAndDial(t *testing.T) {
 				called = true
 				return whiteboardDownloadControl(network, address, conn)
 			}}
-			conn, err := dialer.DialContext(context.Background(), "tcp", net.JoinHostPort(host, "443"))
+			conn, err := dialer.DialContext(legacyTestContext(), "tcp", net.JoinHostPort(host, "443"))
 			if conn != nil {
 				conn.Close()
 			}

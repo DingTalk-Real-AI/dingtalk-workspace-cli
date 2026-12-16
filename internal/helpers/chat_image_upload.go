@@ -11,7 +11,10 @@ import (
 // loadChatUploadImageFile keeps the existing favorite-image limits and codecs
 // while validating small images before they enter a Markdown message.
 func loadChatUploadImageFile(path string) (*personalEmotionImage, error) {
-	image, err := loadPersonalEmotionImageFile(path)
+	return loadChatUploadImageFileContext(context.Background(), path)
+}
+func loadChatUploadImageFileContext(ctx context.Context, path string) (*personalEmotionImage, error) {
+	image, err := loadPersonalEmotionImageFileContext(ctx, path)
 	if err != nil {
 		return nil, err
 	}

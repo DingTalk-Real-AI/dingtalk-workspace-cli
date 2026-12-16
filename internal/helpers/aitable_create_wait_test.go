@@ -23,7 +23,7 @@ import (
 func aitableWaitCommand(t *testing.T, flags ...string) *cobra.Command {
 	t.Helper()
 	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
+	cmd.SetContext(legacyTestContext())
 	declareAitableCreateWaitFlags(cmd)
 	if err := cmd.ParseFlags(flags); err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestCrossPlatformCoverageAitableCreateWaitUnknownOutcome(t *testing.T) {
 		caller := &aitableTestCaller{}
 		installAitableDeps(t, caller)
 		cmd := aitableWaitCommand(t, "--wait")
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(legacyTestContext())
 		cancel()
 		cmd.SetContext(ctx)
 		err := callAitableCreateWithWait(cmd, "create_table", args, nil)
@@ -255,12 +255,12 @@ func TestCrossPlatformCoverageAitableCreateWaitFailures(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageAitableCreateWaitReadbackPrimitives(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := aitableCreateReadbackWait(ctx, time.Hour); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if err := aitableCreateReadbackWait(context.Background(), 0); err != nil {
+	if err := aitableCreateReadbackWait(legacyTestContext(), 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitAitableCreatedFields(ctx, "b", "t", nil, nil); !errors.Is(err, context.Canceled) {
@@ -296,13 +296,13 @@ func TestCrossPlatformCoverageAitableCreateWaitReadbackPrimitives(t *testing.T) 
 	}
 	caller := &aitableTestCaller{responses: []string{encode(first), encode(second)}}
 	installAitableDeps(t, caller)
-	got, err := readAitableCreatedFields(context.Background(), "b", "t", ids)
+	got, err := readAitableCreatedFields(legacyTestContext(), "b", "t", ids)
 	if err != nil || len(got) != 11 || len(caller.calls[0].args["fieldIds"].([]string)) != 10 || len(caller.calls[1].args["fieldIds"].([]string)) != 1 {
 		t.Fatalf("readback batching: %#v / %v", caller.calls, err)
 	}
 	for _, caller := range []*aitableTestCaller{{responses: []string{`{}`}}, {errors: []error{errors.New("read failed")}}} {
 		installAitableDeps(t, caller)
-		if _, err := readAitableCreatedFields(context.Background(), "b", "t", nil); err == nil {
+		if _, err := readAitableCreatedFields(legacyTestContext(), "b", "t", nil); err == nil {
 			t.Fatal("invalid readback accepted")
 		}
 	}
@@ -334,7 +334,7 @@ func TestCrossPlatformCoverageAitableCreateWaitReadbackPrimitives(t *testing.T) 
 			t.Fatalf("subset %#v / %#v = %v", tc.got, tc.want, got)
 		}
 	}
-	if err := renderAitableReceipt("test", make(chan int)); err == nil {
+	if err := renderAitableReceipt(legacyTestContext(), "test", make(chan int)); err == nil {
 		t.Fatal("invalid JSON should fail")
 	}
 }

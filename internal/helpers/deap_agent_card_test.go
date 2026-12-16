@@ -259,22 +259,22 @@ func TestCrossPlatformCoverageEmployeeCardCLITransport(t *testing.T) {
 		{`not json`, false},
 	} {
 		t.Setenv("DWS_EMPLOYEE_CARD_TEST_BODY", tc.body)
-		_, err := runEmployeeA2UICall(context.Background(), cfg.Binding, []map[string]any{{"version": "v1.0"}}, "send-a2ui-card", "--open-dingtalk-id", "owner")
+		_, err := runEmployeeA2UICall(legacyTestContext(), cfg.Binding, []map[string]any{{"version": "v1.0"}}, "send-a2ui-card", "--open-dingtalk-id", "owner")
 		if (err == nil) != tc.ok {
 			t.Fatalf("body %q: %v", tc.body, err)
 		}
 	}
 	for _, message := range []map[string]any{{"bad": make(chan int)}, {"large": strings.Repeat("x", 70*1024)}} {
-		if _, err := runEmployeeA2UICall(context.Background(), cfg.Binding, []map[string]any{message}, "send-a2ui-card"); err == nil {
+		if _, err := runEmployeeA2UICall(legacyTestContext(), cfg.Binding, []map[string]any{message}, "send-a2ui-card"); err == nil {
 			t.Fatal("invalid payload reached CLI")
 		}
 	}
 	testseam.Swap(t, &daemonExecutable, func() (string, error) { return "", errors.New("unavailable") })
-	if _, err := runEmployeeA2UICall(context.Background(), cfg.Binding, nil, "send-a2ui-card"); err == nil || err.Error() != "dws_command_unavailable" {
+	if _, err := runEmployeeA2UICall(legacyTestContext(), cfg.Binding, nil, "send-a2ui-card"); err == nil || err.Error() != "dws_command_unavailable" {
 		t.Fatalf("unavailable executable: %v", err)
 	}
 	cfg.Binding.BindingRevision++
-	if _, err := runEmployeeA2UICall(context.Background(), cfg.Binding, nil, "send-a2ui-card"); err == nil {
+	if _, err := runEmployeeA2UICall(legacyTestContext(), cfg.Binding, nil, "send-a2ui-card"); err == nil {
 		t.Fatal("stale binding sent a card")
 	}
 }

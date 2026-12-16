@@ -802,7 +802,7 @@ func executeMessagesSendUserFile(
 	group, openID, userID, requestedType string,
 ) error {
 	rawPath := rt.StrFirst("file", "file-path")
-	safePath, err := apperrors.SafeInputPath(rawPath)
+	safePath, err := apperrors.SafeInputPathContext(rt.Command().Context(), rawPath)
 	if err != nil {
 		return err
 	}
@@ -929,7 +929,7 @@ func messagesSendBotGroups(rt *shortcut.RuntimeContext) ([]string, error) {
 	}
 	groups := uniqueShortcutStrings(rt.StrSlice("groups"))
 	if path := rt.Str("groups-file"); path != "" {
-		safePath, err := apperrors.SafeInputPath(path)
+		safePath, err := apperrors.SafeInputPathContext(rt.Command().Context(), path)
 		if err != nil {
 			return nil, fmt.Errorf("校验 --groups-file 失败: %w", err)
 		}

@@ -32,7 +32,7 @@ func jsonStringToMap(s string) any {
 // 拼接并输出一条钉钉 PC 端跳转链接，帮助用户直接验证刚创建的考勤组。
 // 响应字段可能位置：root / root.result / root.result.groupSettingVO 等。
 // 任一关键字段缺失时不输出链接，避免误导。
-func printGroupModifyDeeplink(resp map[string]any) {
+func printGroupModifyDeeplink(ctx context.Context, resp map[string]any) {
 	if resp == nil {
 		return
 	}
@@ -45,8 +45,8 @@ func printGroupModifyDeeplink(resp map[string]any) {
 		"dingtalk://dingtalkclient/page/link?url=https%%3A%%2F%%2Fhrmregister.dingtalk.com%%2Fsubapp%%2Fattend%%2Findex%%3Fcode%%3Dattend%%26corpId%%3D%s%%26ddtab%%3Dtrue%%26from%%3Dattend%%23%%2FgroupModify%%3Fid%%3D%s",
 		corpID, groupID,
 	)
-	deps.Out.PrintInfo("考勤组创建成功，点击以下链接在钉钉 PC 端查看：")
-	deps.Out.PrintDim(link)
+	OutContext(ctx).PrintInfo("考勤组创建成功，点击以下链接在钉钉 PC 端查看：")
+	OutContext(ctx).PrintDim(link)
 }
 
 // pickStringField 从 map 中按 root → result → result.groupSettingVO/groupVO 顺序查找指定字段，
@@ -600,7 +600,7 @@ func newAttendanceCommand() *cobra.Command {
 				return fmt.Errorf("invalid date format, use YYYY-MM-DD (e.g. 2026-03-08): %w", err)
 			}
 			workDate := t.UnixMilli()
-			return callMCPTool("get_user_attendance_record", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_user_attendance_record", map[string]any{
 				"userId":   mustGetFlag(cmd, "user"),
 				"workDate": workDate,
 			})
@@ -695,7 +695,7 @@ func newAttendanceCommand() *cobra.Command {
 			if limit < 1 || limit > 1000 {
 				return fmt.Errorf("limit 必须在 1-1000 之间")
 			}
-			return callMCPToolOnServer("attendance-wukong", "query_check_result", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "query_check_result", map[string]any{
 				"QueryCheckResultRequest": map[string]any{
 					"userIds":      userIds,
 					"workDateFrom": fromT.Format("2006-01-02 15:04:05"),
@@ -774,7 +774,7 @@ func newAttendanceCommand() *cobra.Command {
 					userIds = append(userIds, s)
 				}
 			}
-			return callMCPToolOnServer("attendance-wukong", "query_check_record", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "query_check_record", map[string]any{
 				"QueryCheckRecordRequest": map[string]any{
 					"userIds":       userIds,
 					"checkDateFrom": fromT.Format("2006-01-02 15:04:05"),
@@ -913,7 +913,7 @@ func newAttendanceCommand() *cobra.Command {
 					bizTypes = append(bizTypes, bizType)
 				}
 			}
-			return callMCPToolOnServer("attendance-wukong", "query_user_approve", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "query_user_approve", map[string]any{
 				"QueryUserApproveRequest": map[string]any{
 					"userIds":  userIds,
 					"bizTypes": bizTypes,
@@ -984,7 +984,7 @@ func newAttendanceCommand() *cobra.Command {
 			default:
 				return fmt.Errorf("无效的审批类型: %s，支持: repair-check/patch/补卡、leave/请假、overtime/加班、travel/外出、out/trip/出差，或 REPAIR_CHECK/LEAVE/OVERTIME/TRAVEL/OUT", approveTypeInput)
 			}
-			return callMCPToolOnServer("attendance-wukong", "query_at_approve_template", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "query_at_approve_template", map[string]any{
 				"approveType": approveType,
 			})
 		},
@@ -1047,7 +1047,7 @@ func newAttendanceCommand() *cobra.Command {
 			if user := mustGetFlag(cmd, "user"); user != "" {
 				req["staffId"] = user
 			}
-			return callMCPToolOnServer("attendance-wukong", "query_leave_types_with_balance", req)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "query_leave_types_with_balance", req)
 		},
 	}
 	DeclareLeafMetadata(attendanceApproveLeaveTypesCmd, LeafSpec{
@@ -1121,7 +1121,7 @@ func newAttendanceCommand() *cobra.Command {
 			if user := mustGetFlag(cmd, "user"); user != "" {
 				req["staffId"] = user
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_leave_time", req)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_leave_time", req)
 		},
 	}
 	DeclareLeafMetadata(attendanceApproveLeaveDurationCmd, LeafSpec{
@@ -1213,11 +1213,11 @@ func newAttendanceCommand() *cobra.Command {
 			if procInstID := mustGetFlag(cmd, "proc-inst-id"); procInstID != "" {
 				req["procInstId"] = procInstID
 			}
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				// dry-run 预览走标准打印路径，不实际调用 MCP。
-				return callMCPToolOnServer("attendance-wukong", "can_leave_check", req)
+				return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "can_leave_check", req)
 			}
-			text, err := callMCPToolReturnTextOnServer(context.Background(), "attendance-wukong", "can_leave_check", req)
+			text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "attendance-wukong", "can_leave_check", req)
 			if err != nil {
 				// success=false 属业务校验结果，会被统一错误分类拦截为 MCP 业务错误；
 				// 此处还原 errorMsg 原样返回（不包装），供 Agent 向用户解释后终止发起。
@@ -1229,7 +1229,7 @@ func newAttendanceCommand() *cobra.Command {
 			if msg := leaveCheckFailureMessage(text); msg != "" {
 				return errors.New(msg)
 			}
-			return renderLegacyMCPText("can_leave_check", text, false)
+			return renderLegacyMCPText(CommandContext(cmd), "can_leave_check", text, false)
 		},
 	}
 	DeclareLeafMetadata(attendanceApproveLeaveCheckCmd, LeafSpec{
@@ -1305,7 +1305,7 @@ func newAttendanceCommand() *cobra.Command {
 			if user := mustGetFlag(cmd, "user"); user != "" {
 				req["userId"] = user
 			}
-			return callMCPToolOnServer("attendance-wukong", "match_plans_for_supply", req)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "match_plans_for_supply", req)
 		},
 	}
 	DeclareLeafMetadata(attendanceApproveSupplyPlansCmd, LeafSpec{
@@ -1372,11 +1372,11 @@ matchPlansForSupplyByDate → qualifyForAdjustmentWithUserId 链式调用一致�
 			if user := mustGetFlag(cmd, "user"); user != "" {
 				req["userId"] = user
 			}
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				// dry-run 预览走标准打印路径，不实际调用 MCP。
-				return callMCPToolOnServer("attendance-wukong", "check_supply_qualification", req)
+				return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "check_supply_qualification", req)
 			}
-			text, err := callMCPToolReturnTextOnServer(context.Background(), "attendance-wukong", "check_supply_qualification", req)
+			text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "attendance-wukong", "check_supply_qualification", req)
 			if err != nil {
 				// 工具级业务失败（success=false）会被统一错误分类拦截为 MCP 业务错误；
 				// 此处还原 errorMsg 原样返回（不包装），供 Agent 向用户解释后终止发起。
@@ -1388,7 +1388,7 @@ matchPlansForSupplyByDate → qualifyForAdjustmentWithUserId 链式调用一致�
 			if msg := supplyCheckFailureMessage(text); msg != "" {
 				return errors.New(msg)
 			}
-			return renderLegacyMCPText("check_supply_qualification", text, false)
+			return renderLegacyMCPText(CommandContext(cmd), "check_supply_qualification", text, false)
 		},
 	}
 	DeclareLeafMetadata(attendanceApproveSupplyCheckCmd, LeafSpec{
@@ -1466,7 +1466,7 @@ matchPlansForSupplyByDate → qualifyForAdjustmentWithUserId 链式调用一致�
 				return fmt.Errorf("invalid --end date format, use YYYY-MM-DD: %w", err)
 			}
 			userIds := parseUserList(mustGetFlag(cmd, "users"))
-			return callMCPTool("batch_get_employee_shifts", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "batch_get_employee_shifts", map[string]any{
 				"userIds":      userIds,
 				"fromDateTime": startT.UnixMilli(),
 				"toDateTime":   endT.UnixMilli(),
@@ -1549,7 +1549,7 @@ matchPlansForSupplyByDate → qualifyForAdjustmentWithUserId 链式调用一致�
 			if len(shiftParam) > 0 {
 				params["ShiftParamVO"] = shiftParam
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_class_list", params)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_class_list", params)
 		},
 	}
 	DeclareLeafMetadata(attendanceClassSearchCmd, LeafSpec{
@@ -1598,7 +1598,7 @@ matchPlansForSupplyByDate → qualifyForAdjustmentWithUserId 链式调用一致�
 			if classID == 0 {
 				return fmt.Errorf("flag --class-id is required")
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_class_detail", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_class_detail", map[string]any{
 				"classId": classID,
 			})
 		},
@@ -1708,7 +1708,7 @@ checkTime 字段统一使用 "HH:mm" 格式（如 "09:00"），CLI 自动转换�
 			// 自动转换 checkTime："HH:mm" → 毫秒时间戳
 			convertClassCheckTime(classVO)
 
-			return callMCPToolOnServer("attendance-wukong", "create_class_setting", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "create_class_setting", map[string]any{
 				"TopAtClassVO": classVO,
 			})
 		},
@@ -1817,7 +1817,7 @@ checkTime 字段统一使用 "HH:mm" 格式（如 "09:00"），CLI 自动转换�
 			// 自动转换 checkTime："HH:mm" → 毫秒时间戳
 			convertClassCheckTime(classVO)
 
-			return callMCPToolOnServer("attendance-wukong", "update_class_setting", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "update_class_setting", map[string]any{
 				"TopAtClassVO": classVO,
 			})
 		},
@@ -1873,7 +1873,7 @@ checkTime 字段统一使用 "HH:mm" 格式（如 "09:00"），CLI 自动转换�
 			if adjustmentID == 0 {
 				return fmt.Errorf("flag --adjustment-id is required")
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_adjustment_rule_detail", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_adjustment_rule_detail", map[string]any{
 				"adjustmentId": adjustmentID,
 			})
 		},
@@ -1938,7 +1938,7 @@ checkTime 字段统一使用 "HH:mm" 格式（如 "09:00"），CLI 自动转换�
 			}
 			param["currentPage"] = currentPage
 			param["pageSize"] = pageSize
-			return callMCPToolOnServer("attendance-wukong", "get_adjustment_rule", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_adjustment_rule", map[string]any{
 				"ATRuleQueryParam": param,
 			})
 		},
@@ -1998,7 +1998,7 @@ checkTime 字段统一使用 "HH:mm" 格式（如 "09:00"），CLI 自动转换�
 			if overtimeID == 0 {
 				return fmt.Errorf("flag --overtime-id is required")
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_overtime_rule_detail", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_overtime_rule_detail", map[string]any{
 				"overtimeId": overtimeID,
 			})
 		},
@@ -2063,7 +2063,7 @@ checkTime 字段统一使用 "HH:mm" 格式（如 "09:00"），CLI 自动转换�
 			}
 			param["currentPage"] = currentPage
 			param["pageSize"] = pageSize
-			return callMCPToolOnServer("attendance-wukong", "get_overtime_rule", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_overtime_rule", map[string]any{
 				"ATRuleQueryParam": param,
 			})
 		},
@@ -2165,7 +2165,7 @@ CLI 会在未传筛选条件时补齐默认查询字段，在未传分页参数�
 			if _, ok := pageQuery["pageSize"]; !ok {
 				pageQuery["pageSize"] = 20
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_simple_groups", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_simple_groups", map[string]any{
 				"param":     searchParam,
 				"pageQuery": pageQuery,
 			})
@@ -2222,7 +2222,7 @@ CLI 会在未传筛选条件时补齐默认查询字段，在未传分页参数�
 			if groupID == 0 {
 				return fmt.Errorf("flag --group-id (or --id) is required")
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_group_detail", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_group_detail", map[string]any{
 				"groupId": groupID,
 			})
 		},
@@ -2281,7 +2281,7 @@ CLI 会在未传筛选条件时补齐默认查询字段，在未传分页参数�
 			position, _ := cmd.Flags().GetBool("position")
 			wifi, _ := cmd.Flags().GetBool("wifi")
 			bles, _ := cmd.Flags().GetBool("bles")
-			return callMCPToolOnServer("attendance-wukong", "get_group_filtered_detail", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_group_filtered_detail", map[string]any{
 				"groupId": groupID,
 				"GroupResultFilter": map[string]any{
 					"includeMember":   member,
@@ -2375,7 +2375,7 @@ CLI 会在未传筛选条件时补齐默认查询字段，在未传分页参数�
 			memberJoinPolicy, _ := cmd.Flags().GetString("member-join-policy")
 			updateParam["memberJoinPolicy"] = memberJoinPolicy
 
-			return callMCPToolOnServer("attendance-wukong", "update_group_member", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "update_group_member", map[string]any{
 				"groupId":     groupID,
 				"updateParam": updateParam,
 			})
@@ -2614,10 +2614,10 @@ CLI 会在未传筛选条件时补齐默认查询字段，在未传分页参数�
 
 			// 调用创建接口并拿到响应文本，DryRun 走原有路径（预览参数不调用）。
 			payload := map[string]any{"groupVO": groupVO}
-			if deps.Caller.DryRun() {
-				return callMCPToolOnServer("attendance-wukong", "create_group_setting", payload)
+			if Caller(CommandContext(cmd)).DryRun() {
+				return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "create_group_setting", payload)
 			}
-			ctx := context.Background()
+			ctx := CommandContext(cmd)
 			respText, err := callMCPToolReturnTextOnServer(ctx, "attendance-wukong", "create_group_setting", payload)
 			if err != nil {
 				return err
@@ -2626,18 +2626,18 @@ CLI 会在未传筛选条件时补齐默认查询字段，在未传分页参数�
 			// 输出响应（与公共 callMCPToolOnServer 路径保持一致）
 			var parsed any
 			parsedOk := json.Unmarshal([]byte(respText), &parsed) == nil
-			if deps.Caller.Format() == "json" && parsedOk {
-				if err := deps.Out.PrintJSON(parsed); err != nil {
+			if Caller(CommandContext(cmd)).Format() == "json" && parsedOk {
+				if err := Out(cmd).PrintJSON(parsed); err != nil {
 					return err
 				}
 			} else {
-				deps.Out.PrintRaw(respText)
+				Out(cmd).PrintRaw(respText)
 			}
 
 			// 仅在响应中同时拿到 corpId 与 groupId 时，额外输出钉钉 PC 端跳转链接
 			if parsedOk {
 				if respMap, ok := parsed.(map[string]any); ok {
-					printGroupModifyDeeplink(respMap)
+					printGroupModifyDeeplink(CommandContext(cmd), respMap)
 				}
 			}
 			return nil
@@ -2855,7 +2855,7 @@ CLI 会在未传筛选条件时补齐默认查询字段，在未传分页参数�
 			// 服务端要求 groupVO 中必须包含 id 字段
 			groupVO["id"] = groupID
 
-			return callMCPToolOnServer("attendance-wukong", "update_group_setting", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "update_group_setting", map[string]any{
 				"groupId": groupID,
 				"groupVO": groupVO,
 			})
@@ -2922,7 +2922,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				"queryDate": queryDate,
 				"statsType": statsType,
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_user_attendance_summary", vo)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_user_attendance_summary", vo)
 		},
 	}
 	DeclareLeafMetadata(attendanceSummaryCmd, LeafSpec{
@@ -2988,7 +2988,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 			} else {
 				return fmt.Errorf("invalid --date format, use YYYY-MM-DD or yyyy-MM-dd HH:mm:ss (e.g. 2026-03-14 or 2026-03-14 09:00:00)")
 			}
-			return callMCPTool("query_attendance_group_or_rules", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "query_attendance_group_or_rules", map[string]any{
 				"date": dateFormatted,
 			})
 		},
@@ -3135,7 +3135,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				"settingScene": settingScene,
 				"userId":       userID,
 			}
-			return callMCPToolOnServer("attendance-wukong", "query_self_setting", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "query_self_setting", map[string]any{
 				"RuleMcpQuerySelfSettingRequest": request,
 			})
 		},
@@ -3248,7 +3248,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				return err
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "save_self_setting", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "save_self_setting", map[string]any{
 				"RuleMcpSaveSelfSettingRequest": request,
 			})
 		},
@@ -3326,7 +3326,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				return fmt.Errorf("invalid --setting-scene %q, supported: checkRemind, fastCheck, checkResultNotify, lackRemind, personalAttendStatNotify, bossAttendStatNotify", settingScene)
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "query_global_setting", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "query_global_setting", map[string]any{
 				"RuleMcpQueryGlobalSettingRequest": map[string]any{
 					"settingScene": settingScene,
 				},
@@ -3420,7 +3420,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				return err
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "save_global_setting", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "save_global_setting", map[string]any{
 				"RuleMcpSaveGlobalSettingRequest": request,
 			})
 		},
@@ -3482,7 +3482,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 操作者必须是管理员，否则返回权限错误。`,
 		Example: `  dws attendance report columns`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("attendance-wukong", "get_report_columns", map[string]any{})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_report_columns", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(reportColumnsCmd, LeafSpec{
@@ -3555,7 +3555,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				}
 				columnIds = append(columnIds, columnId)
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_report_columns_value", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_report_columns_value", map[string]any{
 				"McpQueryParam": map[string]any{
 					"targetUserIds": userIds,
 					"columnIds":     columnIds,
@@ -3634,7 +3634,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 					}
 				}
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_leave_time_by_leave_names", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_leave_time_by_leave_names", map[string]any{
 				"McpLeaveQueryParam": map[string]any{
 					"targetUserIds": userIds,
 					"leaveNames":    leaveNames,
@@ -3705,7 +3705,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 例如：年假、事假、病假等假期类型及对应规则。`,
 		Example: `  dws attendance vacation types`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("attendance-wukong", "get_leave_types", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_leave_types", map[string]any{
 				"McpLeaveTypeRequest": map[string]any{},
 			})
 		},
@@ -3768,7 +3768,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 			if leaveCode := mustGetFlag(cmd, "leave-code"); leaveCode != "" {
 				req["leaveCode"] = leaveCode
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_leave_balance_quota", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_leave_balance_quota", map[string]any{
 				"McpLeaveBalanceRequest": req,
 			})
 		},
@@ -3838,7 +3838,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 			if leaveCode := mustGetFlag(cmd, "leave-code"); leaveCode != "" {
 				req["leaveCode"] = leaveCode
 			}
-			return callMCPToolOnServer("attendance-wukong", "get_leave_balance_records_v2", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_leave_balance_records_v2", map[string]any{
 				"McpLeaveRecordRequest": req,
 			})
 		},
@@ -4042,7 +4042,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				req["visibilityRules"] = visibilityRules
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "save_leave_type", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "save_leave_type", map[string]any{
 				"McpSaveLeaveTypeRequest": req,
 			})
 		},
@@ -4147,7 +4147,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				req["endTime"] = endTs
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "update_leave_balance", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "update_leave_balance", map[string]any{
 				"McpUpdateLeaveBalanceRequest": req,
 			})
 		},
@@ -4341,7 +4341,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				return fmt.Errorf("invalid --groupId format, must be a number: %w", err)
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "generateTurnSchedule", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "generateTurnSchedule", map[string]any{
 				"GenerateTurnScheduleRequest": map[string]any{
 					"groupId":     groupIDInt,
 					"scheduleVOS": scheduleVOS,
@@ -4441,7 +4441,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				return fmt.Errorf("--end must not be earlier than --start")
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "getScheduleByRange", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "getScheduleByRange", map[string]any{
 				"GetScheduleByRangeRequest": map[string]any{
 					"userIdList":    userIds,
 					"workDateBegin": beginValue,
@@ -4771,7 +4771,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				return fmt.Errorf("--end must not be earlier than --start")
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "get_checkin_record", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "get_checkin_record", map[string]any{
 				"QueryMcpUserRecordRequest": map[string]any{
 					"operatorCorpId":  operatorCorpId,
 					"operatorStaffId": operatorStaffId,
@@ -4904,7 +4904,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 				req["remark"] = mustGetFlag(cmd, "remark")
 			}
 
-			return callMCPToolOnServer("attendance-wukong", "boss_check", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "attendance-wukong", "boss_check", map[string]any{
 				"BossCheckMcpRequest": req,
 			})
 		},

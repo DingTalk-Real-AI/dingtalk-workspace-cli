@@ -4,7 +4,10 @@
 package aitable
 
 import (
+	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"mime"
 	"net"
@@ -28,7 +31,13 @@ func rejectAttachmentUploadRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-var attachmentHTTPDo = (&http.Client{CheckRedirect: rejectAttachmentUploadRedirect}).Do
+var attachmentHTTPDo = func(request *http.Request) (*http.Response, error) {
+	client := &http.Client{CheckRedirect: rejectAttachmentUploadRedirect}
+	if ec, ok := execctx.From(request.Context()); ok && ec.Mode == execctx.ModeServer && ec.HTTPTransport != nil {
+		client.Transport = ec.HTTPTransport
+	}
+	return netpolicy.Do(client, request)
+}
 
 var AttachmentPut = shortcut.Shortcut{
 	Service:     "aitable",
@@ -99,7 +108,7 @@ var AttachmentRemove = shortcut.Shortcut{
 }
 
 func executeAttachmentPut(rt *shortcut.RuntimeContext) error {
-	file, info, mimeType, err := openAttachmentFile(rt.Str("file"), rt.Str("mime-type"))
+	file, info, mimeType, err := openAttachmentFile(rt.Str("file"), rt.Str("mime-type"), rt.Command().Context())
 	if err != nil {
 		return err
 	}
@@ -117,7 +126,7 @@ func executeAttachmentPut(rt *shortcut.RuntimeContext) error {
 		}
 		seen := map[string]bool{info.Name(): true}
 		for _, path := range paths {
-			f, i, m, e := openAttachmentFile(path, rt.Str("mime-type"))
+			f, i, m, e := openAttachmentFile(path, rt.Str("mime-type"), rt.Command().Context())
 			if e != nil {
 				return e
 			}
@@ -380,8 +389,8 @@ func executeAttachmentRemove(rt *shortcut.RuntimeContext) error {
 	return rt.Output(result)
 }
 
-func openAttachmentFile(path, overrideMIME string) (*os.File, os.FileInfo, string, error) {
-	file, err := os.Open(path)
+func openAttachmentFile(path, overrideMIME string, contexts ...context.Context) (*os.File, os.FileInfo, string, error) {
+	file, err := execctx.OpenFile(taskContext(contexts), path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, nil, "", apperrors.NewValidation("无法打开 --file: " + err.Error())
 	}

@@ -6,7 +6,6 @@
 package helpers
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -27,16 +26,16 @@ func (i codexDesktopInfo) Sys() any          { return i.stat }
 
 func TestCrossPlatformCoverageCodexDesktopEndpoint(t *testing.T) {
 	t.Setenv("CODEX_HOME", "relative")
-	if _, err := dialCodexDesktop(context.Background()); err == nil {
+	if _, err := dialCodexDesktop(legacyTestContext()); err == nil {
 		t.Fatal("不能使用相对端点")
 	}
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("HOME", "")
-	if _, err := dialCodexDesktop(context.Background()); err == nil {
+	if _, err := dialCodexDesktop(legacyTestContext()); err == nil {
 		t.Fatal("缺少用户目录应失败")
 	}
 	t.Setenv("HOME", t.TempDir())
-	if _, err := dialCodexDesktop(context.Background()); err == nil {
+	if _, err := dialCodexDesktop(legacyTestContext()); err == nil {
 		t.Fatal("缺少端点应失败")
 	}
 	t.Setenv("CODEX_HOME", t.TempDir())
@@ -66,7 +65,7 @@ func TestCrossPlatformCoverageCodexDesktopEndpoint(t *testing.T) {
 				}
 				return codexDesktopInfo{mode: mode, stat: stat}, nil
 			})
-			if conn, err := dialCodexDesktop(context.Background()); err == nil {
+			if conn, err := dialCodexDesktop(legacyTestContext()); err == nil {
 				conn.Close()
 				t.Fatal("未确认的端点不应连接成功")
 			}
