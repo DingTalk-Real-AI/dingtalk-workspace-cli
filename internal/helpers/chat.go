@@ -8529,14 +8529,15 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 	chatMessageReplyCmd := &cobra.Command{
 		Use:   "reply",
 		Short: "引用回复消息（支持单聊/群聊）",
-		Long: `以当前用户身份引用某条消息并回复。需要指定会话 ID、被引用消息 ID、原消息发送者 openDingTalkId，以及回复内容。群聊回复可通过 --at-open-dingtalk-ids @指定成员，或通过 --at-all @所有人；正文中的裸 @openDingTalkId 会自动规范化为 <@openDingTalkId>，缺少对应成员或 <@all> 占位符时会自动补齐。
+		Long: `以当前用户身份引用某条消息并回复。需要指定会话 ID、被引用消息 ID、原消息发送者 openDingTalkId，以及回复内容。群聊回复可通过 --at-open-dingtalk-ids @指定成员，通过 --at-all @所有人，或通过 --at-open-group-role-ids @群身份（正文须包含对应的 <@openGroupRoleId> 占位符）；正文中的裸 @openDingTalkId 会自动规范化为 <@openDingTalkId>，缺少对应成员或 <@all> 占位符时会自动补齐。
 
 如何获取 openConversationId（如果上层已有则直接使用，不必再查）：
   - 群聊：dws chat search --query "群名"
   - 单聊：dws chat conversation-info --open-dingtalk-id <openDingTalkId>
           （人员信息可通过 dws contact user search --keyword "姓名" --format json 获取）`,
 		Example: `  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "收到，马上处理"
-  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "请看一下" --at-open-dingtalk-ids <mentionedOpenDingTalkId>`,
+  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "请看一下" --at-open-dingtalk-ids <mentionedOpenDingTalkId>
+  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "<@openGroupRoleId> 请查收" --at-open-group-role-ids <openGroupRoleId>`,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			if err := promoteLegacyChatString(cmd, "group", "conversation-id"); err != nil {
 				return err
@@ -8552,6 +8553,11 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			}
 			if err := validateRequiredFlags(cmd, "group", "ref-msg-id", "ref-sender", "content"); err != nil {
 				return err
+			}
+			if cmd.Flags().Changed(GroupRoleMentionFlag) {
+				if err := rejectGroupRoleReplyTarget(cmd.Context(), mustGetFlag(cmd, "group")); err != nil {
+					return err
+				}
 			}
 			if err := guardTopicQuoteReply(cmd, mustGetFlag(cmd, "group"), mustGetFlag(cmd, "ref-msg-id")); err != nil {
 				return err
@@ -8583,6 +8589,17 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				atAll,
 			)
 			replyText = addMissingCurrentUserMentionPlaceholders(replyText, atOpenIDs)
+			if cmd.Flags().Changed(GroupRoleMentionFlag) {
+				rawRoles, _ := cmd.Flags().GetStringSlice(GroupRoleMentionFlag)
+				groupRoleIDs, _, err := ValidateGroupRoleMentions(
+					replyText, rawRoles, atOpenIDs, atAll)
+				if err != nil {
+					return err
+				}
+				if len(groupRoleIDs) > 0 {
+					toolArgs["atOpenGroupRoleIds"] = groupRoleIDs
+				}
+			}
 			toolArgs["content"] = ChatQuoteContent(mustGetFlag(cmd, "ref-msg-id"), refSender, replyText, atOpenIDs, atAll)
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
@@ -8619,6 +8636,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				{Name: "ai-tag", Property: "clawType", InterfaceType: "string"},
 				{Name: "at-all", Property: "atAll", Required: boolPtr(false), InterfaceType: "boolean"},
 				{Name: "at-open-dingtalk-ids", Property: "atOpenDingTalkIds", Required: boolPtr(false), InterfaceType: "array"},
+				{Name: GroupRoleMentionFlag, Property: "atOpenGroupRoleIds", Required: boolPtr(false), InterfaceType: "array"},
 				{Name: "group", Property: "openConversationId"},
 			},
 		},
@@ -8643,6 +8661,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 	chatMessageReplyCmd.Flags().Bool("ai-tag", true, "消息是否带 AI 发送角标（默认 true）")
 	chatMessageReplyCmd.Flags().Bool("at-all", false, "@所有人（仅群聊时生效；正文缺少 <@all> 时自动补齐）")
 	chatMessageReplyCmd.Flags().String("at-open-dingtalk-ids", "", "@指定成员的 openDingTalkId 列表，逗号分隔（仅群聊时生效；正文缺少对应 <@id> 时自动补齐，裸 @id 自动规范化）")
+	chatMessageReplyCmd.Flags().StringSlice(GroupRoleMentionFlag, nil, "要 @ 的群身份 ID，逗号分隔（仅群聊）；正文须有对应的 <@openGroupRoleId>")
 	cli.AttachRuntimeSchema(chatMessageReplyCmd, "chat", "reply_personal_message", "hardcoded:chat")
 
 	// ── message forward: 转发单条消息 ────────────────────────

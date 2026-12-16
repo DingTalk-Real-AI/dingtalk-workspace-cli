@@ -49,7 +49,7 @@ dws chat +chat-messages --group <openConversationId> \
 - <!-- dws-intent: chat.send.dm -->姓名 + 简单文本：`dws chat +dm`。
 - <!-- dws-intent: chat.send.group -->群名 + 简单文本：`dws chat +send-to-group`。
 - <!-- dws-intent: chat.send.advanced -->已知 ID、文件、Bot、Webhook、复杂 @ 或幂等：`dws chat +messages-send`。
-- @群身份：用 `chat +chat-role-list` 查询目标群的 `openGroupRoleId`，再用 `+messages-send --as user --markdown` 发送。正文写 `<@openGroupRoleId>`，并用 `--at-open-group-role-ids` 传入对应 ID。多个 ID 用逗号分隔。
+- @群身份：用 `chat +chat-role-list` 查询目标群的 `openGroupRoleId`，再用 `+messages-send --as user --markdown` 发送。正文写 `<@openGroupRoleId>`，并用 `--at-open-group-role-ids` 传入对应 ID。多个 ID 用逗号分隔。引用回复同样支持：`+messages-reply` 传相同 flag，正文写对应占位符（个人普通群引用；Bot/Thread/单聊不支持）。
 - 姓名 + 文件/高级控制：`+messages-send --as user --user-query <姓名> --file <相对路径>`。
 - 群名 + 文件/高级控制：`+messages-send --as user --chat-query <群名> --file <相对路径>`。
 - Bot 多群文本/Markdown：`+messages-send --as bot --robot-code <code> --groups <cid1,cid2>`；

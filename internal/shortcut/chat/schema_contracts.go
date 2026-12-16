@@ -18,6 +18,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
 
@@ -112,6 +113,7 @@ func reviewedChatPrimaryParamDecls(command string) []contract.ParamDecl {
 			renamedRequiredChatParam("content", "text"),
 			{Name: "at-open-dingtalk-ids", Property: "atOpenDingTalkIds"},
 			{Name: "at-all", Property: "atAll"},
+			{Name: helpers.GroupRoleMentionFlag, Property: "atOpenGroupRoleIds"},
 		}
 	default:
 		return nil
