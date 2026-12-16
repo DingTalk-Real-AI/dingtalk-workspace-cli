@@ -519,6 +519,7 @@ func atMeProjectWithReactions(m map[string]any, includeReactions bool) map[strin
 		"conversation": atMeConversation(m),
 	}
 	chatmsg.CopyMessageMetadata(row, m)
+	chatmsg.CopyMentionFields(row, m)
 	if messageID := chatmsg.MessageID(m); messageID != nil {
 		row["messageId"] = messageID
 	}

@@ -146,7 +146,10 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 	f := &mgetTestCaller{call: func(tool string, args map[string]any) (map[string]any, error) {
 		switch tool {
 		case "im/list_messages_by_ids":
-			return map[string]any{"result": []map[string]any{{"openMessageId": "root", "openConversationId": "cid", "openConvThreadId": "thread"}, {"openMessageId": "same-thread", "openConversationId": "cid", "openConvThreadId": "thread"}}}, nil
+			return map[string]any{"result": []map[string]any{
+				{"openMessageId": "root", "openConversationId": "cid", "openConvThreadId": "thread", "atOpenDingTalkIds": []string{"D-mention"}, "atAll": true},
+				{"openMessageId": "same-thread", "openConversationId": "cid", "openConvThreadId": "thread"},
+			}}, nil
 		case "chat/list_topic_replies":
 			if !reflect.DeepEqual(args, map[string]any{"openconversationId": "cid", "topicId": "thread", "pageSize": 10, "forward": false}) {
 				t.Fatal(args)
@@ -163,7 +166,10 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 			}
 			items := []map[string]any{}
 			for _, id := range ids {
-				items = append(items, map[string]any{"openMessageId": id, "emotionReplyList": []map[string]any{{"emoji": "smile", "replyUsers": []string{"u1"}}}})
+				items = append(items, map[string]any{"openMessageId": id, "emotionReplyList": []map[string]any{{
+					"emoji": "smile", "replyUsers": []string{"u1"}, "replyUsersScope": "sample",
+					"replyUserDetails": []map[string]any{{"openDingTalkId": "D-reaction"}},
+				}}})
 			}
 			return map[string]any{"result": map[string]any{"messages": items}}, nil
 		default:
@@ -181,8 +187,15 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 	}
 	for _, value := range out["messages"].([]any) {
 		item := value.(map[string]any)
-		if item["reactions"] == nil {
-			t.Fatal(item)
+		if item["messageId"] == "root" && (item["atAll"] != true ||
+			!reflect.DeepEqual(item["atOpenDingTalkIds"], []any{"D-mention"})) {
+			t.Fatalf("batch lookup lost mentions: %#v", item)
+		}
+		detail := item["reactions"].(map[string]any)["details"].([]any)[0].(map[string]any)
+		if detail["replyUsersScope"] != "sample" ||
+			!reflect.DeepEqual(detail["replyUserDetails"], []any{map[string]any{"openDingTalkId": "D-reaction"}}) ||
+			!reflect.DeepEqual(detail["replyUsers"], []any{"u1"}) {
+			t.Fatalf("dedicated reaction lookup lost people: %#v", detail)
 		}
 		view := item["thread"].(map[string]any)
 		if view["rawReplies"] != nil || view["complete"] != false {

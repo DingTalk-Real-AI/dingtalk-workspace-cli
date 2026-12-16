@@ -41,10 +41,23 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 						"flowStatus":{"description":"上游返回的流式卡片状态；键缺省时省略，保留上游原值"},
 						"messageAiSendFlag":{"description":"消息 AI 发送标记；仅下层返回时存在"},
 						"text":{"type":["string","null"],"description":"适合直接阅读的消息正文或资源摘要；消息无可读正文时为 null"},
+						"atOpenDingTalkIds":{"type":"array","items":{"type":"string"},"description":"消息明确 @ 的人员 ID，使用查询人视角的 openDingTalkId"},
+						"atAll":{"type":"boolean","description":"消息包含 @所有人时为 true"},
 						"time":{"description":"搜索结果兼容时间字段；保留下层可用类型和值"},
 						"createTime":{"description":"消息创建时间；保留下层可用类型和值"},
 						"updateTime":{"description":"消息更新时间；仅确有更新证据时存在"},
-						"reactions":{"type":"array","description":"消息 reactions；仅请求并存在时返回","items":{"description":"reaction 记录"}},
+						"reactions":{"type":"object","description":"消息表情回应；仅请求且存在时返回","properties":{
+							"counts":{"type":"array","description":"按表情统计的数量；上游无总数时取本次可见人数"},
+							"details":{"type":"array","description":"按表情组织的回应人员明细","items":{"type":"object","properties":{
+								"emoji":{"description":"回应表情"},
+								"replyUsers":{"type":"array","description":"回应人展示昵称"},
+								"replyUserDetails":{"type":"array","description":"带稳定 ID 的回应人","items":{"type":"object","properties":{
+									"openDingTalkId":{"type":"string","description":"查询人视角的回应人 ID"},
+									"name":{"type":"string","description":"档案可用时的回应人昵称"}
+								}}},
+								"replyUsersScope":{"type":"string","description":"人员明细的来源范围，sample 表示采样"}
+							}}}
+						}},
 						"quotedMessage":{"type":"object","description":"被引用消息的单层投影","properties":{
 							"senderId":{"description":"被引用消息的发送者稳定 ID"},
 							"senderType":{"description":"被引用消息的发送者类型，缺省时取上游 sendType 的原值"},
@@ -93,6 +106,7 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 		}`),
 		SensitivePaths: []string{
 			"messages.senderId", "messages.senderOpenDingTalkId", "messages.text", "messages.resourceRefs",
+			"messages.atOpenDingTalkIds", "messages.reactions.details",
 			"messages.contact", "messages.quotedMessage.senderId", "messages.quotedMessage.contact", "messages.forwarded",
 		},
 	}

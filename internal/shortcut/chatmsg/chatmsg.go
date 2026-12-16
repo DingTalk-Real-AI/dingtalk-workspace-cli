@@ -75,6 +75,8 @@ var messageResultContractV1 = MessageResultContract{
 		"isEmotion",
 		"emotionType",
 		"text",
+		"atOpenDingTalkIds",
+		"atAll",
 		"createTime",
 		"updateTime",
 		"reactions",
@@ -351,6 +353,15 @@ func CopyEmotionFields(dst, message map[string]any) {
 	}
 }
 
+// CopyMentionFields carries the upstream mention targets independently of the message text.
+func CopyMentionFields(dst, message map[string]any) {
+	for _, key := range []string{"atOpenDingTalkIds", "atAll"} {
+		if value, ok := message[key]; ok && value != nil {
+			dst[key] = value
+		}
+	}
+}
+
 // SenderID preserves the stable sender identity without replacing the legacy
 // scalar sender display field. Nested sender records and both userId families
 // are accepted because list/search/mget currently expose different shapes.
@@ -411,6 +422,7 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 		"createTime": CreateTime(m),
 	}
 	CopyMessageMetadata(row, m)
+	CopyMentionFields(row, m)
 	if value := MessageID(m); value != nil {
 		row["messageId"] = value
 	}
@@ -471,6 +483,7 @@ func QuotedMessage(m map[string]any) map[string]any {
 	}
 	out := map[string]any{}
 	CopyMessageMetadata(out, quoted)
+	CopyMentionFields(out, quoted)
 	if value := MessageID(quoted); value != nil {
 		out["messageId"] = value
 	}
@@ -1013,8 +1026,9 @@ func Reactions(m map[string]any) map[string]any {
 		}
 		emoji := firstReactionValue(entry, "emoji", "emojiName", "reactionType", "emotionName", "text")
 		users := reactionUsers(entry)
-		count := reactionCount(entry, len(users))
-		if emoji == nil && count == 0 && len(users) == 0 {
+		userDetails := nestedMessageMaps(entry["replyUserDetails"])
+		count := reactionCount(entry, max(len(users), len(userDetails)))
+		if emoji == nil && count == 0 && len(users) == 0 && len(userDetails) == 0 {
 			continue
 		}
 
@@ -1026,6 +1040,12 @@ func Reactions(m map[string]any) map[string]any {
 		}
 		if len(users) > 0 {
 			detailRow["replyUsers"] = users
+		}
+		if len(userDetails) > 0 {
+			detailRow["replyUserDetails"] = userDetails
+		}
+		if scope := firstReactionValue(entry, "replyUsersScope"); scope != nil {
+			detailRow["replyUsersScope"] = scope
 		}
 		counts = append(counts, countRow)
 		if len(detailRow) > 0 {

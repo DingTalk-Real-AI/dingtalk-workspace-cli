@@ -14,6 +14,7 @@
 package chatmsg
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,47 @@ func TestCrossPlatformCoverageSender(t *testing.T) {
 	// A scalar numeric id is returned as-is.
 	if got := Sender(map[string]any{"senderId": float64(42)}); got != float64(42) {
 		t.Fatalf("numeric sender id = %v", got)
+	}
+}
+
+func TestCrossPlatformCoverageProjectMessageParticipants(t *testing.T) {
+	mentions := []any{"D-mention-1", "D-mention-2"}
+	people := []map[string]any{
+		{"openDingTalkId": "D-reactor-1", "name": "同名用户"},
+		{"openDingTalkId": "D-reactor-2"},
+	}
+	source := map[string]any{
+		"content":           "@同名用户 @同名用户 @所有人",
+		"atOpenDingTalkIds": mentions,
+		"atAll":             true,
+		"emotionReplyList": []any{map[string]any{
+			"emoji": "赞", "replyUsers": []string{"同名用户"}, "replyUserDetails": people, "replyUsersScope": "sample",
+		}},
+		"quotedMessage":   map[string]any{"atOpenDingTalkIds": []string{"D-quoted"}},
+		"forwardMessages": []any{map[string]any{"atAll": true}},
+	}
+	got := ProjectMessageV1(source, true)
+	if !reflect.DeepEqual(got["atOpenDingTalkIds"], mentions) || got["atAll"] != true || got["text"] != source["content"] {
+		t.Fatalf("unexpected mention projection: %#v", got)
+	}
+	reactions := got["reactions"].(map[string]any)
+	wantDetails := []map[string]any{{
+		"emoji": "赞", "replyUsers": []any{"同名用户"}, "replyUserDetails": people, "replyUsersScope": "sample",
+	}}
+	if !reflect.DeepEqual(reactions["details"], wantDetails) ||
+		!reflect.DeepEqual(reactions["counts"], []map[string]any{{"emoji": "赞", "count": 2}}) {
+		t.Fatalf("unexpected reactions: %#v", reactions)
+	}
+	quoted := got["quotedMessage"].(map[string]any)
+	if !reflect.DeepEqual(quoted["atOpenDingTalkIds"], []string{"D-quoted"}) || quoted["atAll"] != nil {
+		t.Fatalf("quoted mentions = %#v", quoted)
+	}
+	forwarded := got["forwarded"].([]map[string]any)[0]
+	if forwarded["atAll"] != true || forwarded["atOpenDingTalkIds"] != nil {
+		t.Fatalf("forwarded mentions = %#v", forwarded)
+	}
+	if got := ProjectMessageV1(source, false); got["reactions"] != nil || got["atAll"] != true {
+		t.Fatalf("reaction opt-out removed mentions or retained reactions: %#v", got)
 	}
 }
 

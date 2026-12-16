@@ -11,7 +11,7 @@
 
 <!-- DWS_MESSAGE_RESULT_CONTRACT_START -->
 - `version`: `im.message-list.v1`
-- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `messageAiSendFlag`, `contact`, `flowStatus`, `isEmotion`, `emotionType`, `text`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
+- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `messageAiSendFlag`, `contact`, `flowStatus`, `isEmotion`, `emotionType`, `text`, `atOpenDingTalkIds`, `atAll`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
 - `envelope_fields`: `contractVersion`, `messages`, `count`, `resolvedFilters`, `queryRange`, `pagesFetched`, `paginationKnown`, `complete`, `hasMore`, `nextPage`, `stopReason`, `truncated`, `truncatedByPageLimit`, `truncatedByResultLimit`, `failedCount`, `failures`, `partial`, `scope`, `resourceDownloads`
 <!-- DWS_MESSAGE_RESULT_CONTRACT_END -->
 
@@ -19,6 +19,10 @@
 系统图片表情通常返回 `true` / `SYSTEM`，自定义收藏图片表情通常返回 `true` / `CUSTOM`。
 上游只返回一个键时仅保留该键。不要从另一字段、正文或图片类型推断表情标记或类型。
 同样覆盖引用及合并转发子消息；`+at-me` 和 `+messages-list-pin` 的独立投影也透传这两个字段。
+
+`atOpenDingTalkIds` 为查询人可用的 @ 对象 ID，`atAll=true` 表示消息包含 @所有人。
+`reactions.details[].replyUsers` 保留昵称列表，`replyUserDetails` 提供 `openDingTalkId` 和可用的 `name`。
+`replyUsersScope=sample` 时人员明细来自互动摘要采样，未返回总数时 `counts` 按本次可见人数估算。
 
 当 `complete=false` 时不能称为全量成功。`nextPage` 只能来自真实 lower boundary；
 `failedCount/failures`、`partial`、总 `truncated` 和两个原因字段必须原样保留。
