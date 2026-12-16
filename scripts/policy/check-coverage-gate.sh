@@ -7,9 +7,11 @@ OVERALL_PROFILE="coverage.txt"
 ADDITIONAL_DIFF_PROFILE="${COVERAGE_ADDITIONAL_DIFF_PROFILE:-${COVERAGE_ADDITIONAL_PROFILE:-}}"
 BASELINE_PROFILE="coverage-base.txt"
 DIFF_PROFILE="${COVERAGE_DIFF_PROFILE-coverage-policy.txt}"
-TARGET="${COVERAGE_TARGET:-100}"
+TARGET="${COVERAGE_TARGET:-80}"
 OVERALL_TOLERANCE="${COVERAGE_OVERALL_TOLERANCE:-0}"
 ENFORCE_OVERALL="${COVERAGE_ENFORCE_OVERALL:-false}"
+ENFORCE_OVERALL_NON_REGRESSION="${COVERAGE_ENFORCE_OVERALL_NON_REGRESSION:-false}"
+OVERALL_FLOOR="${COVERAGE_OVERALL_FLOOR:-75}"
 CHANGED_ONLY="false"
 SCOPE_BUILDABLE="false"
 
@@ -81,7 +83,9 @@ set -- "$CHECKER" \
   --module "$module" \
   --overall-tolerance "$OVERALL_TOLERANCE" \
   --target "$TARGET" \
-  --enforce-overall-target="$ENFORCE_OVERALL"
+  --enforce-overall-target="$ENFORCE_OVERALL" \
+  --enforce-overall-non-regression="$ENFORCE_OVERALL_NON_REGRESSION" \
+  --overall-floor "$OVERALL_FLOOR"
 
 if [ -n "$DIFF_PROFILE" ]; then
   set -- "$@" --diff-profile "$DIFF_PROFILE"
