@@ -465,7 +465,7 @@ func TestCrossPlatformCoverageMailSubscriptionSkillRoutes(t *testing.T) {
 		name, path, entry string
 		want              []string
 	}{
-		{"event discovery", eventSkill, "description:", []string{"邮件/日历"}},
+		{"event discovery", eventSkill, "description:", []string{"新邮件"}},
 		{"event reference", eventSkill, "| 订阅新邮件 |", []string{"(references/event-mail.md)"}},
 		{"mail handoff", "dingtalk-mail/SKILL.md", "订阅企业邮箱的新邮件通知", []string{"监听新邮件", "(../dingtalk-event/SKILL.md)"}},
 		{"subscription command", "dingtalk-event/references/event-mail.md", "dws event consume user_mail_message_created", []string{"--email-uid"}},
