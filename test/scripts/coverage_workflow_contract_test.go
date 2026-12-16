@@ -62,15 +62,14 @@ esac
 	baseEnv := make([]string, 0, len(os.Environ())+2)
 	for _, value := range os.Environ() {
 		if strings.HasPrefix(value, "PATH=") ||
-			strings.HasPrefix(value, "COVERAGE_DIFF_PROFILE=") ||
-			strings.HasPrefix(value, "COVERAGE_ARGS_LOG=") {
+			strings.HasPrefix(value, "COVERAGE_") {
 			continue
 		}
 		baseEnv = append(baseEnv, value)
 	}
 	baseEnv = append(baseEnv, "PATH="+binDir+":"+os.Getenv("PATH"))
 
-	runGate := func(t *testing.T, diffProfile *string) []string {
+	runGate := func(t *testing.T, diffProfile *string, env ...string) []string {
 		t.Helper()
 
 		argsLog := filepath.Join(t.TempDir(), "args.log")
@@ -82,6 +81,7 @@ esac
 		)
 		cmd.Dir = root
 		cmd.Env = append(append([]string{}, baseEnv...), "COVERAGE_ARGS_LOG="+argsLog)
+		cmd.Env = append(cmd.Env, env...)
 		if diffProfile != nil {
 			cmd.Env = append(cmd.Env, "COVERAGE_DIFF_PROFILE="+*diffProfile)
 		}
@@ -109,6 +109,27 @@ esac
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("diff profiles = %q, want %q; args = %q", got, want, args)
 		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{"default thresholds", nil, []string{"--target 80", "--enforce-overall-target=false", "--enforce-overall-non-regression=false", "--overall-floor 75"}},
+		{"custom thresholds", []string{
+			"COVERAGE_TARGET=90", "COVERAGE_ENFORCE_OVERALL=true",
+			"COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=true", "COVERAGE_OVERALL_FLOOR=0",
+		}, []string{"--target 90", "--enforce-overall-target=true", "--enforce-overall-non-regression=true", "--overall-floor 0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := strings.Join(runGate(t, nil, tc.env...), " ")
+			for _, want := range tc.want {
+				if !strings.Contains(" "+args+" ", " "+want+" ") {
+					t.Errorf("missing %q in %q", want, args)
+				}
+			}
+		})
 	}
 
 	t.Run("unset keeps strict policy profile", func(t *testing.T) {
