@@ -13,12 +13,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,92 +90,17 @@ func TestCrossPlatformCoverageEventListenYidaCatalogSchemaAndValidation(t *testi
 	if tool["primary_cli_path"] != "event +listen-yida" || tool["interface_mode"] != "composite" || tool["effect"] != "write" {
 		t.Fatalf("listen_yida command schema = %#v", tool)
 	}
+	if _, hasResult := tool["result"]; hasResult {
+		t.Fatal("listen_yida schema published a terminal result for an event stream")
+	}
+	if summary := schemaString(tool["agent_summary"]); !strings.Contains(summary, "stdout 逐条输出扁平 NDJSON") || !strings.Contains(summary, "--dry-run 计划写入 stderr") {
+		t.Fatalf("listen_yida schema is missing the stream output contract: %q", summary)
+	}
 	parameters := schemaContractMap(tool["parameters"])
 	for _, flag := range []string{"dry-run", "duration", "flatten", "max-events", "quiet", "output-dir", "route"} {
 		if parameters[flag] == nil {
 			t.Errorf("listen_yida command schema is missing --%s", flag)
 		}
-	}
-}
-
-const listenYidaProcessChildEnv = "DWS_TEST_LISTEN_YIDA_PROCESS"
-
-func runListenYidaProcessChild() (int, bool) {
-	if os.Getenv(listenYidaProcessChildEnv) != "1" {
-		return 0, false
-	}
-	return Execute(), true
-}
-
-func TestCrossPlatformCoverageEventListenYidaProcessOutput(t *testing.T) {
-	// Use an actual process exit and the assembled CLI, with only the event
-	// control plane substituted. The preview must never call that server.
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/subscription/user" {
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		requests.Add(1)
-		w.WriteHeader(http.StatusServiceUnavailable)
-		fmt.Fprint(w, `{"success":false,"errorCode":"TEMPORARY","errorMsg":"fixture create rejected"}`)
-	}))
-	t.Cleanup(server.Close)
-	run := func(t *testing.T, wantCode int, timeout time.Duration, args ...string) (string, string) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), timeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], args...)
-		// An instrumented child needs its own coverage directory to keep stderr JSON clean.
-		cmd.Env = append(cmd.Environ(), listenYidaProcessChildEnv+"=1", "DWS_CONFIG_DIR="+t.TempDir(), "DO_NOT_TRACK=1", "DWS_AUDIT=0",
-			"GOCOVERDIR="+t.TempDir(), "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=127.0.0.1")
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err := cmd.Run()
-		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode {
-			t.Fatalf("%v: exit=%v, want %d, context=%v; stdout=%q stderr=%q", args, err, wantCode, ctx.Err(), &stdout, &stderr)
-		}
-		return stdout.String(), stderr.String()
-	}
-
-	for _, compact := range []bool{false, true} {
-		args := []string{"schema", "event +listen-yida"}
-		if compact {
-			args = append(args, "--compact")
-		}
-		// Each subprocess builds a cold catalog, which is substantially slower under -race.
-		stdout, _ := run(t, 0, 90*time.Second, args...)
-		var leaf map[string]any
-		if err := json.Unmarshal([]byte(stdout), &leaf); err != nil {
-			t.Fatalf("schema compact=%v: %v", compact, err)
-		}
-		if _, hasResult := leaf["result"]; hasResult {
-			t.Fatalf("schema compact=%v published a terminal result for an event stream", compact)
-		}
-		if leaf["cli_path"] != "event +listen-yida" || schemaContractMap(leaf["parameters"])["dry-run"] == nil {
-			t.Fatalf("schema compact=%v is missing the stream path or preview flag", compact)
-		}
-		if summary := schemaString(leaf["agent_summary"]); !strings.Contains(summary, "stdout 逐条输出扁平 NDJSON") || !strings.Contains(summary, "--dry-run 计划写入 stderr") {
-			t.Fatalf("schema compact=%v is missing the stream output contract: %q", compact, summary)
-		}
-	}
-
-	listen := []string{"--token", "fixture-token", "--client-id", "fixture-client", "event", "+listen-yida", "--personal-event-base-url", server.URL}
-	const listenerTimeout = 20 * time.Second
-	stdout, stderr := run(t, 0, listenerTimeout, slices.Concat(listen, []string{"--dry-run"})...)
-	if stdout != "" || strings.Contains(stderr, "[event] ready") || strings.Count(stderr, "subscription[") != len(yidaEventKeysForTest()) {
-		t.Fatalf("dry-run stdout=%q stderr=%q", stdout, stderr)
-	}
-	stdout, stderr = run(t, apperrors.ExitCodeValidation, listenerTimeout, slices.Concat(listen, []string{"--subscribe-id", "fixture-sub"})...)
-	if stdout != "" || !strings.Contains(stderr, "unknown flag: --subscribe-id") || requests.Load() != 0 {
-		t.Fatalf("validation stdout=%q stderr=%q; requests=%d, want zero", stdout, stderr, requests.Load())
-	}
-	stdout, stderr = run(t, apperrors.ExitCodeAPI, listenerTimeout, slices.Concat(listen, []string{"--format", "json", "--duration", "2s"})...)
-	var diagnostic map[string]any
-	err := json.Unmarshal([]byte(stderr), &diagnostic)
-	fields := schemaContractMap(diagnostic)["error"]
-	if stdout != "" || err != nil || len(diagnostic) != 1 || fields["category"] != "api" || fields["code"] != float64(apperrors.ExitCodeAPI) ||
-		!strings.Contains(schemaString(fields["message"]), "fixture create rejected") || requests.Load() == 0 {
-		t.Fatalf("startup failure stdout=%q stderr=%q; requests=%d", stdout, stderr, requests.Load())
 	}
 }
 

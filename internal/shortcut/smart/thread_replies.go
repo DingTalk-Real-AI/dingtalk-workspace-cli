@@ -16,6 +16,7 @@ package smart
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -197,9 +198,9 @@ func executeThreadReplies(rt *shortcut.RuntimeContext) error {
 	var items []map[string]any
 	err = nil
 	if rt.Bool("page-all") {
-		payload, items, err = collectAllThreadReplies(rt, params)
+		payload, items, err = collectAllThreadReplies(rt, params, target)
 	} else {
-		payload, items, err = collectOneThreadRepliesPage(rt, params)
+		payload, items, err = collectOneThreadRepliesPage(rt, params, target)
 	}
 	if err == nil && !rt.Bool("no-reactions") {
 		_, _, failures := chatshortcut.EnrichMessageReactions(rt, items)
@@ -334,12 +335,20 @@ func threadRepliesString(value any) string {
 	return text
 }
 
-func collectOneThreadRepliesPage(rt *shortcut.RuntimeContext, params map[string]any) (map[string]any, []map[string]any, error) {
+func threadReplyScopeFailure(page int) map[string]any {
+	return map[string]any{"page": page, "stage": "read", "reason": "reply_identity_mismatch",
+		"error": "下层返回的话题回复与查询范围不匹配"}
+}
+
+func collectOneThreadRepliesPage(rt *shortcut.RuntimeContext, params map[string]any, target threadRepliesTarget) (map[string]any, []map[string]any, error) {
 	data, err := rt.CallMCPData("chat", "list_topic_replies", params)
 	if err != nil {
 		return nil, nil, err
 	}
-	items := threadReplyItems(data)
+	rawItems := threadReplyItems(data)
+	items := slices.DeleteFunc(rawItems, func(item map[string]any) bool {
+		return !chatmsg.BindThreadReply(item, target.conversationID, target.threadID)
+	})
 	decryptLedger := chatmsg.DecryptChatMessageItems(rt.Command().Context(), rt, items)
 	payload := newThreadRepliesPayload(items, !rt.Bool("no-reactions"))
 	applyOneThreadRepliesPagination(payload, data)
@@ -351,6 +360,15 @@ func collectOneThreadRepliesPage(rt *shortcut.RuntimeContext, params map[string]
 		payload["stopReason"] = "single_page"
 	}
 	chatmsg.MergeDecryptLedger(payload, decryptLedger)
+	if len(items) < len(rawItems) {
+		failures, _ := payload["failures"].([]map[string]any)
+		failures = append(failures, threadReplyScopeFailure(1))
+		payload["failures"], payload["failedCount"] = failures, len(failures)
+		payload["complete"], payload["stopReason"] = false, "reply_identity_mismatch"
+		payload["partial"] = len(items) > 0
+		return payload, items, apperrors.NewAPI("下层返回的话题回复与查询范围不匹配",
+			apperrors.WithReason("thread_replies_incomplete"))
+	}
 	return payload, items, nil
 }
 
@@ -390,7 +408,7 @@ func applyOneThreadRepliesPagination(payload, data map[string]any) {
 	}
 }
 
-func collectAllThreadReplies(rt *shortcut.RuntimeContext, params map[string]any) (map[string]any, []map[string]any, error) {
+func collectAllThreadReplies(rt *shortcut.RuntimeContext, params map[string]any, target threadRepliesTarget) (map[string]any, []map[string]any, error) {
 	pageLimit := defaultChatPageLimit(rt.Int("page-limit"), threadRepliesDefaultPageLimit)
 	seenIDs := map[string]bool{}
 	seenCursors := map[string]bool{}
@@ -422,7 +440,12 @@ func collectAllThreadReplies(rt *shortcut.RuntimeContext, params map[string]any)
 		}
 		pagesFetched++
 		rawItems := threadReplyItems(data)
+		scopeMismatch := false
 		for _, item := range rawItems {
+			if !chatmsg.BindThreadReply(item, target.conversationID, target.threadID) {
+				scopeMismatch = true
+				continue
+			}
 			stableID := chatmsg.StableMessageID(item)
 			if stableID != "" && seenIDs[stableID] {
 				continue
@@ -431,6 +454,9 @@ func collectAllThreadReplies(rt *shortcut.RuntimeContext, params map[string]any)
 				seenIDs[stableID] = true
 			}
 			allItems = append(allItems, item)
+		}
+		if scopeMismatch {
+			failures = append(failures, threadReplyScopeFailure(pagesFetched))
 		}
 
 		page := chatmsg.Pagination(data)
@@ -449,7 +475,9 @@ func collectAllThreadReplies(rt *shortcut.RuntimeContext, params map[string]any)
 			complete = true
 			hasMore = false
 			nextPage = nil
-			stopReason = "source_complete"
+			if len(failures) > 0 {
+				stopReason = "reply_identity_mismatch"
+			}
 			break
 		}
 		if len(rawItems) == 0 {
@@ -509,7 +537,7 @@ func collectAllThreadReplies(rt *shortcut.RuntimeContext, params map[string]any)
 	chatmsg.MergeDecryptLedger(payload, decryptLedger)
 	if len(failures) > 0 {
 		failureStage := "pagination"
-		if stopReason == "read_failure" {
+		if stopReason == "read_failure" || stopReason == "reply_identity_mismatch" {
 			failureStage = "read"
 		}
 		return payload, allItems, apperrors.NewAPI(
