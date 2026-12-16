@@ -103,7 +103,10 @@ type DeviceFlowProvider struct {
 	httpClient       *http.Client
 	NoBrowser        bool
 	IdentityEnricher func(context.Context, *TokenData) error
-	LoginRegion      LoginRegion
+	// TargetCorpID is the organization expected from --profile. Device flow
+	// cannot preselect it on the server, so it only guards against a mismatch.
+	TargetCorpID string
+	LoginRegion  LoginRegion
 }
 
 func NewDeviceFlowProvider(configDir string, logger *slog.Logger) *DeviceFlowProvider {
@@ -404,6 +407,13 @@ func (p *DeviceFlowProvider) loginOnce(ctx context.Context, attempt int) (*Token
 	tokenData.ClientID = p.clientID
 	if err := oauthProvider.prepareLoginToken(ctx, tokenData); err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("保存 token 失败"), err)
+	}
+	target, got := strings.TrimSpace(p.TargetCorpID), strings.TrimSpace(tokenData.CorpID)
+	if target != "" && got != "" && got != target {
+		if name := strings.TrimSpace(tokenData.CorpName); name != "" {
+			got += " (" + name + ")"
+		}
+		return nil, deviceCorpMismatchError(i18n.Tf("授权组织 %s 与目标组织 %s 不一致，未保存 token。请重新执行 dws auth login --device --profile %s，并在验证页面选择目标组织。", got, target, target))
 	}
 	if err := repairLoginCiphertextMismatchTargets(p.configDir, tokenData); err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("本地登录态无法安全更新"), err)
@@ -760,8 +770,17 @@ func dfPrintDim(w io.Writer, message string) {
 	_, _ = fmt.Fprintln(w, dfDim(message))
 }
 
+// Organization names can contain text that looks like a retryable grant error.
+type deviceCorpMismatchError string
+
+func (e deviceCorpMismatchError) Error() string { return string(e) }
+
 func isInvalidGrantError(err error) bool {
 	if err == nil {
+		return false
+	}
+	var mismatch deviceCorpMismatchError
+	if errors.As(err, &mismatch) {
 		return false
 	}
 	msg := strings.ToLower(err.Error() + " " + httpStatusResponseBody(err))
