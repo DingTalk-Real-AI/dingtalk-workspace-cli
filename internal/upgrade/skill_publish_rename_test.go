@@ -22,6 +22,119 @@ func (mockSpecialInfo) ModTime() time.Time { return time.Time{} }
 func (mockSpecialInfo) IsDir() bool        { return false }
 func (mockSpecialInfo) Sys() interface{}   { return nil }
 
+func TestCrossPlatformCoverageChildMoveCrossDeviceRollback(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		name := "restore"
+		if conflict {
+			name = "concurrent source"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+			seedUpgradeSkill(t, src, "first", false)
+			first, second := filepath.Join(src, "SKILL.md"), filepath.Join(src, "second")
+			if err := os.WriteFile(second, []byte("second"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fail := errors.New("second child failed")
+			exdev := func(string, string) error { return testCrossDeviceError() }
+			testseam.Swap(t, &skillPathRenameNoReplaceAtomic, exdev)
+			rollback := false
+			testseam.Swap(t, &skillPathLink, func(from, to string) error {
+				if from == second {
+					assertUpgradeSkillContent(t, dst, "first")
+					if _, err := os.Lstat(first); !os.IsNotExist(err) {
+						t.Fatalf("first child has not moved: %v", err)
+					}
+					if conflict {
+						seedUpgradeSkill(t, src, "foreign", false)
+					}
+					return fail
+				}
+				if to == first {
+					rollback = true
+				}
+				return testCrossDeviceError()
+			})
+			_, err := renameSkillDirNoReplaceFallback(src, dst)
+			if !errors.Is(err, fail) {
+				t.Fatalf("missing original error: %v", err)
+			}
+			if data, err := os.ReadFile(second); err != nil || string(data) != "second" {
+				t.Fatalf("second child: %q %v", data, err)
+			}
+			if conflict {
+				assertUpgradeSkillContent(t, src, "foreign")
+				assertUpgradeSkillContent(t, dst, "first")
+				if !errors.Is(err, os.ErrExist) {
+					t.Fatalf("missing rollback conflict: %v", err)
+				}
+			} else {
+				assertUpgradeSkillContent(t, src, "first")
+				if _, err := os.Lstat(dst); !os.IsNotExist(err) || !rollback {
+					t.Fatalf("expected cross-device rollback and claim cleanup: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageExclusiveCopySourceReplacement(t *testing.T) {
+	for _, when := range []string{"before open", "before unlink"} {
+		for _, kind := range []string{"regular", "symlink"} {
+			t.Run(when+"/"+kind, func(t *testing.T) {
+				dir := t.TempDir()
+				src, dst, saved := filepath.Join(dir, "src"), filepath.Join(dir, "dst"), filepath.Join(dir, "saved")
+				if err := os.WriteFile(src, []byte("original"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				swap := func() {
+					if err := os.Rename(src, saved); err != nil {
+						t.Fatal(err)
+					}
+					if kind == "symlink" {
+						// A following open would see the exact same file through the new link.
+						if err := os.Symlink(saved, src); err != nil {
+							t.Skipf("symlinks unavailable: %v", err)
+						}
+					} else if err := os.WriteFile(src, []byte("foreign"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				testseam.Swap(t, &skillPathLink, func(string, string) error {
+					if when == "before open" {
+						swap()
+					}
+					return os.ErrPermission
+				})
+				testseam.Swap(t, &skillPathSync, func(out *os.File) error {
+					if when == "before open" {
+						t.Fatal("read through a replaced source")
+					}
+					swap()
+					return out.Sync()
+				})
+				if _, err := renameSkillPathNoReplaceFallback(src, dst); err == nil {
+					t.Fatal("accepted a replaced source")
+				}
+				if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+					t.Fatalf("unconfirmed copy was not retracted: %v", err)
+				}
+				if kind == "symlink" {
+					if target, err := os.Readlink(src); err != nil || target != saved {
+						t.Fatalf("replacement link: %q %v", target, err)
+					}
+				} else if data, err := os.ReadFile(src); err != nil || string(data) != "foreign" {
+					t.Fatalf("replacement: %q %v", data, err)
+				}
+				if data, err := os.ReadFile(saved); err != nil || string(data) != "original" {
+					t.Fatalf("original: %q %v", data, err)
+				}
+			})
+		}
+	}
+}
+
 func TestCrossPlatformCoverageChildMoveEarlyReplacement(t *testing.T) {
 	for _, kind := range []string{"copy", "hardlink"} {
 		t.Run(kind, func(t *testing.T) {
@@ -102,13 +215,6 @@ func TestCrossPlatformCoverageChildMoveSourceRemovalFailure(t *testing.T) {
 			} else if err := os.WriteFile(child, []byte("last"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			// Force the directory fallback, but allow rollback of earlier children.
-			testseam.Swap(t, &skillPathRename, func(from, to string) error {
-				if from == src {
-					return os.ErrExist
-				}
-				return os.Rename(from, to)
-			})
 			if kind == "copy" {
 				testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
 			}
@@ -168,7 +274,7 @@ func TestCrossPlatformCoverageChildMoveRetraction(t *testing.T) {
 			removed = true
 			return removeErr
 		})
-		err := renameSkillSymlinkNoReplaceFallback(src, dst)
+		_, err := renameSkillSymlinkNoReplaceFallback(src, dst)
 		if !errors.Is(err, removeErr) || !errors.Is(err, ErrSkillPathPublicationUncertain) {
 			t.Fatalf("expected retained link and source error: %v", err)
 		}
@@ -386,14 +492,11 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 		destination := filepath.Join(dir, "destination")
 		seedUpgradeSkill(t, source, "payload", false)
 		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-		testseam.Swap(t, &skillPathRename, func(_, dst string) error {
-			// A concurrent writer lands inside the empty claim before the
-			// slow path can take it; the fast-path rename then fails the
-			// way it would against a populated target.
-			if err := os.WriteFile(filepath.Join(dst, "foreign"), []byte("foreign"), 0o644); err != nil {
+		testseam.Swap(t, &skillPathMkdir, func(dst string, mode os.FileMode) error {
+			if err := os.Mkdir(dst, mode); err != nil {
 				return err
 			}
-			return os.ErrExist
+			return os.WriteFile(filepath.Join(dst, "foreign"), []byte("foreign"), 0o644)
 		})
 		_, err := renameSkillPathNoReplace(source, destination)
 		if !errors.Is(err, os.ErrExist) || !strings.Contains(err.Error(), "并发写入") {
@@ -485,13 +588,12 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 		assertUpgradeSkillContent(t, source, "payload")
 	})
 
-	t.Run("remove failure after rename failure surfaces", func(t *testing.T) {
+	t.Run("remove failure after exclusive publication surfaces", func(t *testing.T) {
 		dir := t.TempDir()
 		source := filepath.Join(dir, "source")
 		destination := filepath.Join(dir, "destination")
 		seedUpgradeSkill(t, source, "payload", false)
 		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-		testseam.Swap(t, &skillPathRename, func(string, string) error { return errors.New("rename failed") })
 		removeErr := errors.New("simulated remove failure")
 		testseam.Swap(t, &skillPathRemove, func(string) error { return removeErr })
 		_, err := renameSkillPathNoReplace(source, destination)
@@ -505,18 +607,18 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 		_ = os.RemoveAll(destination)
 	})
 
-	t.Run("fast-path rename failure alone publishes through child-move", func(t *testing.T) {
+	t.Run("fallback uses exclusive child moves even for an empty destination", func(t *testing.T) {
 		dir := t.TempDir()
 		source := filepath.Join(dir, "source")
 		destination := filepath.Join(dir, "destination")
 		seedUpgradeSkill(t, source, "payload", false)
 		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-		// macOS refuses to rename over any directory, empty or not. The
-		// claim's verified emptiness — not the rename error — decides
-		// whether the child-move slow path may proceed.
-		testseam.Swap(t, &skillPathRename, func(string, string) error { return os.ErrExist })
+		testseam.Swap(t, &skillPathRename, func(string, string) error {
+			t.Fatal("must not rename over a directory claim")
+			return os.ErrExist
+		})
 		if _, err := renameSkillPathNoReplace(source, destination); err != nil {
-			t.Fatalf("child-move must publish despite rename failure, got %v", err)
+			t.Fatalf("child-move must publish, got %v", err)
 		}
 		assertUpgradeSkillContent(t, destination, "payload")
 		if _, err := os.Lstat(source); !os.IsNotExist(err) {
@@ -524,21 +626,36 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("directory publish when first rename replaces empty dir", func(t *testing.T) {
+	t.Run("a swapped empty directory is never populated or removed", func(t *testing.T) {
 		dir := t.TempDir()
-		source := filepath.Join(dir, "source")
-		destination := filepath.Join(dir, "destination")
-		seedUpgradeSkill(t, source, "payload", false)
-		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-		originalRename := skillPathRename
-		testseam.Swap(t, &skillPathRename, func(src, dst string) error {
-			_ = os.Remove(dst)
-			return originalRename(src, dst)
+		src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+		seedUpgradeSkill(t, src, "original", false)
+		var replacement os.FileInfo
+		testseam.Swap(t, &skillPathReadDir, func(name string) ([]os.DirEntry, error) {
+			if name == dst && replacement == nil {
+				if err := os.Rename(dst, dst+".aside"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dst, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				if replacement, err = os.Lstat(dst); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return os.ReadDir(name)
 		})
-		if _, err := renameSkillPathNoReplace(source, destination); err != nil {
-			t.Fatalf("publish must succeed when rename replaces empty dir, got %v", err)
+		if _, err := renameSkillDirNoReplaceFallback(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
+			t.Fatalf("swapped directory: %v", err)
 		}
-		assertUpgradeSkillContent(t, destination, "payload")
+		assertUpgradeSkillContent(t, src, "original")
+		if entry, err := os.Lstat(dst); err != nil || !os.SameFile(entry, replacement) {
+			t.Fatalf("replacement removed: %v", err)
+		}
+		if entries, err := os.ReadDir(dst); err != nil || len(entries) != 0 {
+			t.Fatalf("replacement populated: %v %v", entries, err)
+		}
 	})
 
 	t.Run("non-regular non-directory source fails safely", func(t *testing.T) {

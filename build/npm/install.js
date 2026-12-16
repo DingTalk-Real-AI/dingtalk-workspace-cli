@@ -431,20 +431,19 @@ function retractChildSync(destination, published, cause, fd) {
 
 // copyFileSync closes the newly created file before returning. Keep the
 // exclusive descriptor instead, including while applying the original mode.
-function copySkillBytesSync(source, sourceStat, output) {
-  const input = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-  try {
-    if (!sameEntry(sourceStat, fs.fstatSync(input, { bigint: true }))) {
-      throw new Error(`Skill move source identity changed: ${source}`);
-    }
-    const buffer = Buffer.allocUnsafe(64 * 1024);
-    for (;;) {
-      const count = fs.readSync(input, buffer, 0, buffer.length, null);
-      if (!count) break;
-      fs.writeFileSync(output, buffer.subarray(0, count));
-    }
-  } finally {
-    fs.closeSync(input);
+function copySkillBytesSync(input, output) {
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  for (;;) {
+    const count = fs.readSync(input, buffer, 0, buffer.length, null);
+    if (!count) break;
+    fs.writeFileSync(output, buffer.subarray(0, count));
+  }
+}
+
+function assertMoveSourceSync(source, original) {
+  const live = fs.lstatSync(source, { bigint: true });
+  if (!sameEntry(original, live) || (original.isFile() && !live.isFile())) {
+    throw new Error(`Skill move source identity changed: ${source}`);
   }
 }
 
@@ -454,8 +453,9 @@ function copySkillBytesSync(source, sourceStat, output) {
 // recreated with fs.symlinkSync. Every primitive fails with EEXIST when the
 // destination entry was taken concurrently, so no step can replace a foreign
 // object the way a plain rename would.
-function moveChildIntoClaimNoClobberSync(source, destination, fns) {
+function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
   const sourceStat = fs.lstatSync(source, { bigint: true });
+  if (expected && !sameEntry(expected, sourceStat)) throw new Error(`Skill move source identity changed: ${source}`);
   const mode = Number(sourceStat.mode & 0o777n);
   if (sourceStat.isDirectory()) {
     try {
@@ -465,22 +465,23 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
       throw err;
     }
     const claim = fs.lstatSync(destination, { bigint: true });
-    const moved = moveChildrenIntoClaimSync(source, destination, claim, mode, fns);
+    const moved = moveChildrenIntoClaimSync(source, destination, claim, sourceStat, fns);
     // The recursive move leaves an emptied shell at the source. rmdirSync
     // only deletes an empty directory, so clearing the shell keeps the
     // single-move outcome the parent's rollback expects; a shell that gained
     // a concurrent entry fails the removal and retracts the publication
     // instead of silently discarding it.
     try {
+      assertMoveSourceSync(source, sourceStat);
       fs.rmdirSync(source);
     } catch (err) {
-      const rollbackErr = moveChildrenBackOutOfClaimSync(source, destination, claim, moved, fns);
+      const rollbackErr = moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, moved, fns);
       throw new Error(
         `Skill move state uncertain; source shell ${source} removal failed: ${err.message}` +
           (rollbackErr ? `; rollback failed: ${rollbackErr.message}` : ""),
       );
     }
-    return;
+    return claim;
   }
   if (sourceStat.isSymbolicLink()) {
     const target = fs.readlinkSync(source);
@@ -493,12 +494,13 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
     const published = fs.lstatSync(destination, { bigint: true });
     if (!published.isSymbolicLink() || fs.readlinkSync(destination) !== target) throw destinationExistsError(destination);
     try {
+      assertMoveSourceSync(source, sourceStat);
       fs.unlinkSync(source);
     } catch (err) {
       retractChildSync(destination, published, err);
       throw err;
     }
-    return;
+    return published;
   }
   if (sourceStat.isFile()) {
     let copy = process.platform === "openharmony";
@@ -511,7 +513,7 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
         copy = true;
       }
     }
-    let fd;
+    let fd, input;
     if (copy) {
       try {
         fd = fs.openSync(destination, "wx", 0o600);
@@ -524,32 +526,59 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
     try {
       if (copy) {
         published = fs.fstatSync(fd, { bigint: true });
-        copySkillBytesSync(source, sourceStat, fd);
+        input = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        const opened = fs.fstatSync(input, { bigint: true });
+        if (!opened.isFile() || !sameEntry(opened, sourceStat)) {
+          throw new Error(`Skill move source identity changed: ${source}`);
+        }
+        assertMoveSourceSync(source, sourceStat);
+        copySkillBytesSync(input, fd);
         fs.fchmodSync(fd, mode);
       }
       if (!sameEntry(published, fs.lstatSync(destination, { bigint: true }))) {
         throw new Error(`Skill move destination identity changed: ${destination}`);
       }
+      assertMoveSourceSync(source, sourceStat);
       fs.unlinkSync(source);
     } catch (err) {
       retractChildSync(destination, published, err, fd);
       throw err;
     } finally {
-      if (fd !== undefined) fs.closeSync(fd);
+      try {
+        if (input !== undefined) fs.closeSync(input);
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+      }
     }
-    return;
+    return published;
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
 }
 
 // Only roll back the children we moved, while their parent is still our
 // original claim. A replacement directory belongs to another writer.
-function moveChildrenBackOutOfClaimSync(source, destination, claim, moved, fns) {
+function moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, moved, fns) {
   let firstErr = null;
   for (let i = moved.length - 1; i >= 0; i -= 1) {
     try {
       assertDirectoryClaimSync(destination, claim);
-      fns.renameFn(path.join(destination, moved[i]), path.join(source, moved[i]));
+      assertMoveSourceSync(source, sourceStat);
+      const { name, identity } = moved[i];
+      const from = path.join(destination, name);
+      const to = path.join(source, name);
+      assertMoveSourceSync(from, identity);
+      if (pathExistsLexicallySync(to)) throw destinationExistsError(to);
+      if (fns.renameFn) {
+        try {
+          fns.renameFn(from, to);
+          continue;
+        } catch (err) {
+          if (err.code !== "EXDEV") throw err;
+        }
+      }
+      // The reverse move can cross the same device boundary. Use the same
+      // exclusive primitives, including for a concurrently recreated source.
+      moveChildIntoClaimNoClobberSync(from, to, fns, identity);
     } catch (err) {
       firstErr = firstErr || err;
     }
@@ -570,7 +599,7 @@ function moveChildrenBackOutOfClaimSync(source, destination, claim, moved, fns) 
 // primitive, and a live re-read catches a different-named foreign entry that
 // landed mid-move. Any failure returns the moved children to the source and
 // removes the claim only while it is empty, so foreign data always survives.
-function moveChildrenIntoClaimSync(source, destination, claim, sourceMode, fns) {
+function moveChildrenIntoClaimSync(source, destination, claim, sourceStat, fns, modeMask = 0o777n) {
   assertDirectoryClaimSync(destination, claim);
   if (fs.readdirSync(destination).length) throw destinationExistsError(destination);
   const moved = [];
@@ -578,17 +607,18 @@ function moveChildrenIntoClaimSync(source, destination, claim, sourceMode, fns) 
     const entries = fs.readdirSync(source);
     for (const name of entries) {
       assertDirectoryClaimSync(destination, claim);
-      moveChildIntoClaimNoClobberSync(path.join(source, name), path.join(destination, name), fns);
-      moved.push(name);
+      assertMoveSourceSync(source, sourceStat);
+      const identity = moveChildIntoClaimNoClobberSync(path.join(source, name), path.join(destination, name), fns);
+      moved.push({ name, identity });
     }
     const live = fs.readdirSync(destination);
     if (live.length > entries.length) throw destinationExistsError(destination);
     assertDirectoryClaimSync(destination, claim);
-    fns.chmodFn(destination, sourceMode);
+    fns.chmodFn(destination, Number(sourceStat.mode & modeMask));
     assertDirectoryClaimSync(destination, claim);
     return moved;
   } catch (err) {
-    const rollbackErr = moveChildrenBackOutOfClaimSync(source, destination, claim, moved, fns);
+    const rollbackErr = moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, moved, fns);
     if (rollbackErr) {
       throw new AggregateError([err, rollbackErr], `${err.message}; rollback failed: ${rollbackErr.message}`);
     }
@@ -599,14 +629,14 @@ function moveChildrenIntoClaimSync(source, destination, claim, sourceMode, fns) 
 function defaultClaimFns(renameFn) {
   return {
     mkdirFn: (target) => fs.mkdirSync(target, { mode: 0o700 }),
-    renameFn: renameFn || fs.renameSync,
+    renameFn,
     linkFn: fs.linkSync,
     symlinkFn: fs.symlinkSync,
     chmodFn: fs.chmodSync,
   };
 }
 
-function renamePathNoReplaceSync(source, destination, renameFn = fs.renameSync) {
+function renamePathNoReplaceSync(source, destination, renameFn) {
   return moveChildIntoClaimNoClobberSync(source, destination, defaultClaimFns(renameFn));
 }
 
@@ -664,7 +694,7 @@ function movePathRecoverablySync(src, dest, options = {}) {
     // Dest publication is always no-replace. The injected renameFn is the
     // same-volume EXDEV probe; using it here would re-open a replacing
     // rename on Windows (MOVEFILE_REPLACE_EXISTING).
-    renamePathNoReplaceSync(stage, dest, renameFn);
+    renamePathNoReplaceSync(stage, dest, options.renameFn);
     destOccupied = true;
     let publication;
     try {
@@ -1359,7 +1389,7 @@ function rollbackPublishedSkillPath(publication, options = {}) {
 function publishSkillDirNoReplace(staged, destination, options = {}) {
   const fns = {
     mkdirFn: options.publishMkdirFn || ((target) => fs.mkdirSync(target, { mode: 0o700 })),
-    renameFn: options.publishRenameFn || fs.renameSync,
+    renameFn: options.publishRenameFn,
     linkFn: options.publishLinkFn || fs.linkSync,
     symlinkFn: options.publishSymlinkFn || fs.symlinkSync,
     chmodFn: options.publishChmodFn || fs.chmodSync,
@@ -1375,7 +1405,7 @@ function publishSkillDirNoReplace(staged, destination, options = {}) {
     throw err;
   }
   const claim = fs.lstatSync(destination, { bigint: true });
-  moveChildrenIntoClaimSync(staged, destination, claim, Number(sourceStat.mode & 0o7777n), fns);
+  moveChildrenIntoClaimSync(staged, destination, claim, sourceStat, fns, 0o7777n);
   return { destination, device: claim.dev.toString(), inode: claim.ino.toString(), fingerprint };
 }
 

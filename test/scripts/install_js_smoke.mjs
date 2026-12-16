@@ -531,7 +531,7 @@ scenario("cross-device publication rolls back children through the injected rena
       renameFn(from, to) {
         if (from === src) throw crossDeviceError();
         renamed.push(from);
-        fs.renameSync(from, to);
+        throw crossDeviceError();
       },
     }), /source shell busy/);
     assert.deepEqual(renamed, [path.join(dest, "SKILL.md")]);
@@ -542,6 +542,84 @@ scenario("cross-device publication rolls back children through the injected rena
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+for (const conflict of [false, true]) {
+  scenario(`EXDEV rollback ${conflict ? "preserves a concurrent source" : "restores the first child"} on later failure`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-rollback-exdev-"));
+    const source = path.join(tmp, "src");
+    const dest = path.join(tmp, "dest");
+    const first = path.join(source, "a");
+    const published = path.join(dest, "a");
+    const { linkSync, renameSync } = fs;
+    let rollback = false;
+    try {
+      writeFile(first, "first", 0o755);
+      writeFile(path.join(source, "b"), "second");
+      fs.renameSync = () => { throw crossDeviceError(); };
+      fs.linkSync = (from, to) => {
+        if (from === path.join(source, "b")) {
+          assert.ok(!fs.existsSync(first));
+          assert.equal(fs.readFileSync(published, "utf8"), "first");
+          if (conflict) writeFile(first, "concurrent");
+          throw new Error("second child failed");
+        }
+        if (from === published && to === first) rollback = true;
+        throw crossDeviceError();
+      };
+      assert.throws(() => movePathRecoverablySync(source, dest),
+        conflict ? /second child failed.*rollback failed/ : /second child failed/);
+      assert.equal(fs.readFileSync(path.join(source, "b"), "utf8"), "second");
+      if (conflict) {
+        assert.equal(fs.readFileSync(first, "utf8"), "concurrent");
+        assert.equal(fs.readFileSync(published, "utf8"), "first");
+      } else {
+        assert.ok(rollback);
+        assert.equal(fs.readFileSync(first, "utf8"), "first");
+        assert.equal(fs.statSync(first).mode & 0o777, 0o755);
+        assert.ok(!fs.existsSync(dest));
+      }
+    } finally {
+      Object.assign(fs, { linkSync, renameSync });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const when of ["before open", "before unlink"]) {
+  for (const type of ["file", "symlink"]) {
+    scenario(`exclusive copy retains the source when replaced by a ${type} ${when}`, () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-src-swap-"));
+      const src = path.join(tmp, "source");
+      const dest = path.join(tmp, "dest");
+      const aside = path.join(tmp, "original");
+      const { linkSync, fchmodSync } = fs;
+      const swap = () => {
+        fs.renameSync(src, aside);
+        if (type === "symlink") fs.symlinkSync(aside, src);
+        else writeFile(src, "foreign");
+      };
+      try {
+        writeFile(src, "original");
+        fs.linkSync = () => {
+          if (when === "before open") swap();
+          throw crossDeviceError();
+        };
+        fs.fchmodSync = (fd, mode) => {
+          fchmodSync(fd, mode);
+          if (when === "before unlink") swap();
+        };
+        assert.throws(() => movePathRecoverablySync(src, dest), /identity changed|ELOOP|symbolic link/i);
+        assert.equal(fs.readFileSync(aside, "utf8"), "original");
+        if (type === "symlink") assert.equal(fs.readlinkSync(src), aside);
+        else assert.equal(fs.readFileSync(src, "utf8"), "foreign");
+        assert.ok(!fs.existsSync(dest));
+      } finally {
+        Object.assign(fs, { linkSync, fchmodSync });
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+  }
+}
 
 for (const method of ["copy", "hard link"]) {
   scenario(`${method} refuses replacement before the first destination identity check`, () => {

@@ -28,9 +28,6 @@ func TestCrossPlatformCoverageUncertainPublicationState(t *testing.T) {
 		destination := filepath.Join(root, "destination")
 		seedUpgradeSkill(t, staged, "payload", false)
 		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-		// Force the child-move slow path on every platform (Linux would
-		// otherwise publish through the fast-path rename over the claim).
-		testseam.Swap(t, &skillPathRename, func(string, string) error { return os.ErrExist })
 		// The identity seam simulates the wholesale replacement: the mkdir
 		// claim captures "claim", every later read of the destination
 		// reports the replacement's "foreign" identity. This keeps the
@@ -66,7 +63,6 @@ func TestCrossPlatformCoverageUncertainPublicationState(t *testing.T) {
 		destination := filepath.Join(dir, "destination")
 		seedUpgradeSkill(t, source, "payload", false)
 		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-		testseam.Swap(t, &skillPathRename, func(string, string) error { return os.ErrExist })
 		claim, err := renameSkillPathNoReplace(source, destination)
 		if err != nil {
 			t.Fatal(err)

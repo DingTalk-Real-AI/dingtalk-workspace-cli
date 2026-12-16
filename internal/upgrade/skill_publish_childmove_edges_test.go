@@ -30,14 +30,10 @@ func (entry childMoveDirEntry) info() os.FileInfo {
 	return skillPathFakeInfo{mode: 0o644}
 }
 
-// forceChildMove routes every directory publication through the child-move
-// slow path: the atomic primitive reports the flag unsupported and the
-// fast-path rename fails the way platforms that refuse renaming over any
-// existing directory do.
+// forceChildMove disables the kernel no-replace primitive.
 func forceChildMove(t *testing.T) {
 	t.Helper()
 	testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-	testseam.Swap(t, &skillPathRename, func(string, string) error { return os.ErrExist })
 }
 
 // TestCrossPlatformCoverageChildMoveEdges pins the error and dispatch
@@ -153,20 +149,23 @@ func TestCrossPlatformCoverageChildMoveEdges(t *testing.T) {
 			t.Fatal(err)
 		}
 		forceChildMove(t)
-		// The second child's link fails; the forced rename failure then also
-		// breaks the rollback rename of the already relocated first child.
-		testseam.Swap(t, &skillPathLink, func(source, _ string) error {
+		// Fail both the second publication and the first child's rollback.
+		testseam.Swap(t, &skillPathLink, func(source, target string) error {
 			if filepath.Base(source) == "second" {
 				return errors.New("link I/O failure")
 			}
-			return os.Link(source, filepath.Join(destination, filepath.Base(source)))
+			if filepath.Dir(source) == destination {
+				return errors.New("rollback I/O failure")
+			}
+			return os.Link(source, target)
 		})
 		_, err := renameSkillPathNoReplace(source, destination)
 		if !strings.Contains(err.Error(), "迁移 Skill 目录项失败") {
 			t.Fatalf("child failure rollback = %v", err)
 		}
-		// The forced rename failure also breaks the rollback restore, so the
-		// relocated child stays at the destination — retained, never deleted.
+		if !strings.Contains(err.Error(), "rollback I/O failure") {
+			t.Fatalf("rollback failure was lost: %v", err)
+		}
 		assertUpgradeSkillContent(t, destination, "payload")
 	})
 

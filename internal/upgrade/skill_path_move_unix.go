@@ -12,6 +12,10 @@ func isCrossDeviceError(err error) bool {
 	return errors.Is(err, syscall.EXDEV)
 }
 
+func openSkillSourceNoFollow(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
+
 func isSkillPathLink(mode os.FileMode) bool {
 	return mode&os.ModeSymlink != 0
 }

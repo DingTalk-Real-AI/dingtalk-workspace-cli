@@ -247,24 +247,56 @@ func copySkillPathLexically(src, dst string) error {
 		}
 		return os.Chmod(dst, info.Mode().Perm())
 	case info.Mode().IsRegular():
-		return copyRegularSkillFile(src, dst, info.Mode().Perm())
+		return copySkillFileExclusive(src, dst, newSkillFileSource(src, info), nil)
 	default:
 		return fmt.Errorf("不支持复制特殊 Skill 路径 %s（mode=%s）", src, info.Mode())
 	}
 }
 
-func copyRegularSkillFile(src, dst string, mode os.FileMode) error {
-	return copySkillFileExclusive(src, dst, mode, nil)
+// Capture the file ID before attempting the hard link. On Windows Lstat
+// alone can defer looking up the volume and file index until SameFile.
+type skillFileSource struct {
+	info os.FileInfo
+	id   string
+}
+
+func newSkillFileSource(path string, info os.FileInfo) skillFileSource {
+	return skillFileSource{info: info, id: skillPathFileIdentity(path)}
+}
+
+func (s skillFileSource) verify(path string, info os.FileInfo) error {
+	if !info.Mode().IsRegular() || !os.SameFile(s.info, info) || (s.id != "" && s.id != skillPathFileIdentity(path)) {
+		return fmt.Errorf("%w：源文件身份已变化，保留 %s", ErrSkillPathPublicationUncertain, path)
+	}
+	return nil
+}
+
+func (s skillFileSource) verifyPath(path string) error {
+	info, err := skillPathLstat(path)
+	if err != nil {
+		return err
+	}
+	return s.verify(path, info)
 }
 
 // For a move, hand the exclusive open's identity to the transaction before
 // closing the writer. A plain staging copy needs no persistent witness.
-func copySkillFileExclusive(src, dst string, mode os.FileMode, publication *skillChildPublication) (err error) {
-	in, err := skillPathOpen(src)
+func copySkillFileExclusive(src, dst string, expected skillFileSource, publication *skillChildPublication) (err error) {
+	in, err := openSkillSourceNoFollow(src)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, in.Close()) }()
+	opened, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := expected.verify(src, opened); err != nil {
+		return err
+	}
+	if err := expected.verifyPath(src); err != nil {
+		return err
+	}
 	out, err := skillPathOpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -296,7 +328,7 @@ func copySkillFileExclusive(src, dst string, mode os.FileMode, publication *skil
 	if err := skillPathSync(out); err != nil {
 		return err
 	}
-	return out.Chmod(mode)
+	return out.Chmod(expected.info.Mode().Perm())
 }
 
 func verifySkillPathCopy(src, dst string) error {

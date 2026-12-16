@@ -333,7 +333,7 @@ func TestCrossPlatformCoverageSkillPathLexicalCopyErrors(t *testing.T) {
 	})
 
 	t.Run("regular open", func(t *testing.T) {
-		if err := copyRegularSkillFile(filepath.Join(t.TempDir(), "missing"), "dst", 0o600); !os.IsNotExist(err) {
+		if err := copySkillPathLexically(filepath.Join(t.TempDir(), "missing"), "dst"); !os.IsNotExist(err) {
 			t.Fatalf("error = %v", err)
 		}
 	})
@@ -347,7 +347,7 @@ func TestCrossPlatformCoverageSkillPathLexicalCopyErrors(t *testing.T) {
 		if err := os.WriteFile(dst, []byte("occupied"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := copyRegularSkillFile(src, dst, 0o600); err == nil {
+		if err := copySkillPathLexically(src, dst); err == nil {
 			t.Fatal("expected exclusive create failure")
 		}
 	})
@@ -370,7 +370,7 @@ func TestCrossPlatformCoverageSkillPathLexicalCopyErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.swap(t)
-			if err := copyRegularSkillFile(src, dst, 0o600); err == nil || !strings.Contains(err.Error(), tc.name) {
+			if err := copySkillPathLexically(src, dst); err == nil || !strings.Contains(err.Error(), tc.name) {
 				t.Fatalf("error = %v", err)
 			}
 		})

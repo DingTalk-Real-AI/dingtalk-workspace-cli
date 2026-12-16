@@ -118,9 +118,8 @@ func PublishSkillPathNoReplace(staged, destination string) (publication SkillPat
 	// When claim identity is available (child-move path), it is the
 	// authoritative witness of "dest is our object"; the staged inode
 	// necessarily differs from the mkdir-claim inode. Only enforce the
-	// staged-inode identity proof when there is no claim identity — that
-	// is, when the atomic primitive or the fast-path rename consumed the
-	// staged inode into dest.
+	// staged-inode identity proof when there is no claim identity, as
+	// when the atomic primitive moved the staged inode into dest.
 	if claimIdentity == "" && !skillPathIdentityProven(identity, publishedIdentity, stagedFileID, publishedFileID) {
 		return SkillPathPublication{}, fmt.Errorf("确认已发布 Skill 身份失败 %s（对象保留）: staging 身份已变化", destination)
 	}
