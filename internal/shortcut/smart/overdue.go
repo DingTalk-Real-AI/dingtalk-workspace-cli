@@ -84,11 +84,11 @@ var Overdue = shortcut.Shortcut{
 		`dws todo +overdue`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		// Step 1 — list ALL my todos across pages (roleTypes defaults to executor,
-		// mirroring helpers.buildListTodoTaskArgs) so an overdue todo beyond the
-		// first page is not silently undercounted.
+		// Step 1 — request only unfinished todos on every page (#1746).
+		// Completed OA approvals can lack completion markers and exhaust the page limit.
 		cards, err := shortcutListAllTodoCards(rt, map[string]any{
-			"roleTypes": []string{"executor"},
+			"roleTypes":  []string{"executor"},
+			"todoStatus": "false",
 		})
 		if err != nil {
 			return err
