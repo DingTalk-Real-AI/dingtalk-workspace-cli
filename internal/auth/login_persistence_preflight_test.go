@@ -1415,14 +1415,17 @@ func TestCrossPlatformCoverageDeviceFlowTargetCorp(t *testing.T) {
 	})
 	for _, tc := range []struct {
 		name, target, corpID string
-		enrich, mismatch     bool
+		enrich, refuse       bool
+		enrichedCorpID       string
 	}{
-		{"mismatch", "dingA", "dingB", false, true},
-		{"mismatch after enrichment", "dingA", "", true, true},
-		{"match", "dingA", "dingA", false, false},
-		{"trimmed match", " dingA", "dingA ", false, false},
-		{"no target", "", "dingB", false, false},
-		{"unknown organization", "dingA", "", false, false},
+		{name: "mismatch", target: "dingA", corpID: "dingB", refuse: true},
+		{name: "mismatch after enrichment", target: "dingA", enrich: true, enrichedCorpID: "dingB", refuse: true},
+		{name: "match", target: "dingA", corpID: "dingA"},
+		{name: "trimmed match", target: " dingA", corpID: "dingA "},
+		{name: "no target", corpID: "dingB"},
+		{name: "no target or organization"},
+		{name: "unknown organization", target: "dingA", refuse: true},
+		{name: "unknown organization after enrichment", target: "dingA", enrich: true, refuse: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1441,27 +1444,33 @@ func TestCrossPlatformCoverageDeviceFlowTargetCorp(t *testing.T) {
 			p := &DeviceFlowProvider{configDir: dir, NoBrowser: true, TargetCorpID: tc.target}
 			if tc.enrich {
 				p.IdentityEnricher = func(_ context.Context, data *TokenData) error {
-					data.CorpID = "dingB"
+					data.CorpID = tc.enrichedCorpID
 					return nil
 				}
 			}
 			got, err := p.loginOnce(context.Background(), 1)
-			if !tc.mismatch {
+			if !tc.refuse {
 				if err != nil || got != token || saved != token {
 					t.Fatalf("loginOnce returned token = %t, saved = %t, err = %v", got == token, saved == token, err)
 				}
 				return
 			}
 			if err == nil || got != nil || saved != nil {
-				t.Fatalf("mismatch returned token = %t, saved = %t, err = %v", got != nil, saved != nil, err)
+				t.Fatalf("refused login returned token = %t, saved = %t, err = %v", got != nil, saved != nil, err)
 			}
-			for _, want := range []string{"dingB", token.CorpName, "token was not saved", "dws auth login --device --profile dingA", "verification page"} {
+			wants := []string{"target organization", "token was not saved", "dws auth login --device --profile dingA", "verification page"}
+			if tc.corpID == "" && tc.enrichedCorpID == "" {
+				wants = append(wants, "corpId could not be confirmed")
+			} else {
+				wants = append(wants, "dingB", token.CorpName)
+			}
+			for _, want := range wants {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error %q missing %q", err, want)
 				}
 			}
 			if _, retry := LoginRetryGuidance(err); retry || isInvalidGrantError(err) {
-				t.Errorf("mismatch incorrectly classified for retry: %v", err)
+				t.Errorf("refused login incorrectly classified for retry: %v", err)
 			}
 			if entries, readErr := os.ReadDir(dir); readErr != nil || len(entries) != 0 {
 				t.Fatalf("expected empty config directory, entries = %v, err = %v", entries, readErr)

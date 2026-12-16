@@ -104,7 +104,7 @@ type DeviceFlowProvider struct {
 	NoBrowser        bool
 	IdentityEnricher func(context.Context, *TokenData) error
 	// TargetCorpID is the organization expected from --profile. Device flow
-	// cannot preselect it on the server, so it only guards against a mismatch.
+	// cannot preselect it on the server, so login requires a verified match.
 	TargetCorpID string
 	LoginRegion  LoginRegion
 }
@@ -409,7 +409,10 @@ func (p *DeviceFlowProvider) loginOnce(ctx context.Context, attempt int) (*Token
 		return nil, fmt.Errorf("%s: %w", i18n.T("保存 token 失败"), err)
 	}
 	target, got := strings.TrimSpace(p.TargetCorpID), strings.TrimSpace(tokenData.CorpID)
-	if target != "" && got != "" && got != target {
+	if target != "" && got != target {
+		if got == "" {
+			return nil, deviceCorpMismatchError(i18n.Tf("无法确认授权组织的 corpId，目标组织为 %s，未保存 token。请重新执行 dws auth login --device --profile %s，并在验证页面选择目标组织。", target, target))
+		}
 		if name := strings.TrimSpace(tokenData.CorpName); name != "" {
 			got += " (" + name + ")"
 		}
