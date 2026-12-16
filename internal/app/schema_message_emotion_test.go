@@ -32,3 +32,19 @@ func TestCrossPlatformCoverageMessageEmotionResultSchema(t *testing.T) {
 		})
 	}
 }
+
+func TestCrossPlatformCoverageMessageMetadataSchema(t *testing.T) {
+	for _, path := range []string{"chat +chat-messages", "chat +search-msg", "chat +messages-mget"} {
+		t.Run(path, func(t *testing.T) {
+			for _, args := range [][]string{{"--cli-path", path}, {"--cli-path", path, "--compact"}} {
+				payload := executeShortcutSchemaQuery(t, args...)
+				summary, _ := payload["agent_summary"].(string)
+				for _, term := range []string{"senderId", "senderType", "sendType", "contact", "flowStatus", "缺省字段省略"} {
+					if !strings.Contains(summary, term) {
+						t.Errorf("%v missing %q in agent summary %q", args, term, summary)
+					}
+				}
+			}
+		})
+	}
+}

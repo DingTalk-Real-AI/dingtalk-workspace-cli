@@ -45,6 +45,9 @@ import (
 // public envelope shared by message list/search/mget/thread projections.
 const MessageListContractVersion = "im.message-list.v1"
 
+// MessageMetadataSummary documents the projected fields for legacy-output Shortcuts.
+const MessageMetadataSummary = "；消息及其引用、转发中的 senderId 保留发送者 ID，senderType 可取上游 sendType；contact（名片）和 flowStatus（流式状态）按键原值透传，缺省字段省略"
+
 // MessageResultContract is the reviewed additive contract shared by message
 // list, search, mget, @me and thread projections. Keep this descriptor small:
 // Runtime owns the values, while Skill references and policy checks consume a
@@ -67,6 +70,8 @@ var messageResultContractV1 = MessageResultContract{
 		"senderType",
 		"messageType",
 		"messageAiSendFlag",
+		"contact",
+		"flowStatus",
 		"isEmotion",
 		"emotionType",
 		"text",
@@ -374,7 +379,24 @@ func SenderType(m map[string]any) any {
 			}
 		}
 	}
-	return firstMessageValue(m, "senderType", "sender_type", "fromType", "from_type")
+	return firstMessageValue(m, "senderType", "sender_type", "fromType", "from_type", "sendType")
+}
+
+// CopyMessageMetadata projects the sender identity and preserves optional card
+// and sticker metadata owned by this message.
+func CopyMessageMetadata(dst, message map[string]any) {
+	if value := SenderID(message); value != nil {
+		dst["senderId"] = value
+	}
+	if value := SenderType(message); value != nil {
+		dst["senderType"] = value
+	}
+	for _, key := range []string{"contact", "flowStatus"} {
+		if value, ok := message[key]; ok {
+			dst[key] = value
+		}
+	}
+	CopyEmotionFields(dst, message)
 }
 
 // ProjectMessageV1 is the single compatibility-preserving core projection for
@@ -388,7 +410,7 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 		"text":       projectedResourceText(m, ownedResources),
 		"createTime": CreateTime(m),
 	}
-	CopyEmotionFields(row, m)
+	CopyMessageMetadata(row, m)
 	if value := MessageID(m); value != nil {
 		row["messageId"] = value
 	}
@@ -397,12 +419,6 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 	}
 	if value := ThreadID(m); value != nil {
 		row["threadId"] = value
-	}
-	if value := SenderID(m); value != nil {
-		row["senderId"] = value
-	}
-	if value := SenderType(m); value != nil {
-		row["senderType"] = value
 	}
 	if value := MessageType(m); value != nil {
 		row["messageType"] = value
@@ -454,7 +470,7 @@ func QuotedMessage(m map[string]any) map[string]any {
 		return nil
 	}
 	out := map[string]any{}
-	CopyEmotionFields(out, quoted)
+	CopyMessageMetadata(out, quoted)
 	if value := MessageID(quoted); value != nil {
 		out["messageId"] = value
 	}

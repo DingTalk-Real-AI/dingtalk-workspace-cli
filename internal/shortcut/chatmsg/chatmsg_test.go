@@ -725,3 +725,49 @@ func TestCrossPlatformCoverageCleanTextRichLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestCrossPlatformCoverageMessageMetadataPreservesPresenceAndOwnership(t *testing.T) {
+	row := ProjectMessageV1(map[string]any{
+		"sender":     map[string]any{"openDingTalkId": "outer-sender", "senderType": "user"},
+		"sendType":   2,
+		"contact":    nil,
+		"flowStatus": 0,
+		"quotedMessage": map[string]any{
+			"senderOpenDingTalkId": "quoted-sender",
+			"sendType":             0,
+		},
+		"forwardMessages": []any{map[string]any{
+			"openMessageId": "forwarded",
+			"contact":       map[string]any{"name": "example"},
+			"quotedMessage": map[string]any{"flowStatus": nil},
+		}},
+	}, false)
+	if row["senderId"] != "outer-sender" || row["senderType"] != "user" || row["flowStatus"] != 0 {
+		t.Fatalf("outer metadata: %#v", row)
+	}
+	if contact, ok := row["contact"]; !ok || contact != nil {
+		t.Fatalf("explicit null contact: %#v", row)
+	}
+	quote := row["quotedMessage"].(map[string]any)
+	if quote["senderId"] != "quoted-sender" || quote["senderType"] != 0 {
+		t.Fatalf("quoted sender metadata: %#v", quote)
+	}
+	for _, field := range []string{"contact", "flowStatus", "isEmotion", "emotionType"} {
+		if _, ok := quote[field]; ok {
+			t.Errorf("quoted message inherited %s: %#v", field, quote)
+		}
+	}
+	forward := row["forwarded"].([]map[string]any)[0]
+	if contact, ok := forward["contact"].(map[string]any); !ok || contact["name"] != "example" {
+		t.Fatalf("forwarded contact: %#v", forward)
+	}
+	for _, field := range []string{"senderId", "senderType", "flowStatus"} {
+		if _, ok := forward[field]; ok {
+			t.Errorf("forwarded message inherited %s: %#v", field, forward)
+		}
+	}
+	forwardQuote := forward["quotedMessage"].(map[string]any)
+	if value, ok := forwardQuote["flowStatus"]; !ok || value != nil {
+		t.Fatalf("explicit null flow status: %#v", forwardQuote)
+	}
+}

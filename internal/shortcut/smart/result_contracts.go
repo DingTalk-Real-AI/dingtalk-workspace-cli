@@ -33,17 +33,24 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 						"threadId":{"description":"话题或 Thread ID；仅话题消息存在"},
 						"sender":{"description":"发送者展示值；可能为姓名或下层身份对象"},
 						"senderId":{"description":"发送者稳定身份 ID；具体 ID 域以 senderType 和调用结果为准"},
-						"senderType":{"description":"发送者类型；用于区分用户、机器人或系统主体"},
+						"senderType":{"description":"发送者类型；保留现有类型字段，缺省时取上游 sendType 的原值"},
 						"messageType":{"description":"消息类型，如 text、image、file、audio 或 video"},
 						"isEmotion":{"description":"消息层表情标记；仅上游键存在时独立原值透传，保留 false、null 和未知值；不推断、不从父消息继承"},
 						"emotionType":{"description":"消息层表情类型，如 SYSTEM 或 CUSTOM；仅上游键存在时独立原值透传，保留 null 和未知值；缺省省略，不从 isEmotion 推断"},
+						"contact":{"description":"上游返回的名片数据；键缺省时省略，保留上游原值"},
+						"flowStatus":{"description":"上游返回的流式卡片状态；键缺省时省略，保留上游原值"},
 						"messageAiSendFlag":{"description":"消息 AI 发送标记；仅下层返回时存在"},
 						"text":{"type":["string","null"],"description":"适合直接阅读的消息正文或资源摘要；消息无可读正文时为 null"},
 						"time":{"description":"搜索结果兼容时间字段；保留下层可用类型和值"},
 						"createTime":{"description":"消息创建时间；保留下层可用类型和值"},
 						"updateTime":{"description":"消息更新时间；仅确有更新证据时存在"},
 						"reactions":{"type":"array","description":"消息 reactions；仅请求并存在时返回","items":{"description":"reaction 记录"}},
-						"quotedMessage":{"type":"object","description":"被引用消息的稳定投影","additionalProperties":true},
+						"quotedMessage":{"type":"object","description":"被引用消息的单层投影","properties":{
+							"senderId":{"description":"被引用消息的发送者稳定 ID"},
+							"senderType":{"description":"被引用消息的发送者类型，缺省时取上游 sendType 的原值"},
+							"contact":{"description":"被引用消息的名片原值；键缺省时省略"},
+							"flowStatus":{"description":"被引用消息的流式卡片状态原值；键缺省时省略"}
+						},"additionalProperties":true},
 						"forwarded":{"type":"array","description":"转发消息的稳定投影","items":{"type":"object","description":"转发子消息","additionalProperties":true}},
 						"resourceRefs":{"type":"array","description":"可继续下载的媒体或文件引用","items":{"type":"object","description":"资源引用","properties":{"type":{"type":"string","description":"资源类型 mediaId 或 fileId"},"resourceId":{"description":"稳定资源 ID"},"messageId":{"description":"资源所属消息 ID"},"openConversationId":{"description":"资源所属会话 ID"},"name":{"type":"string","description":"资源名称；仅下层返回时存在"}},"additionalProperties":true}}
 					},
@@ -84,7 +91,10 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 			"required":["count","messages","complete","hasMore","failures","nextActions"],
 			"additionalProperties":true
 		}`),
-		SensitivePaths: []string{"messages.senderId", "messages.senderOpenDingTalkId", "messages.text", "messages.resourceRefs"},
+		SensitivePaths: []string{
+			"messages.senderId", "messages.senderOpenDingTalkId", "messages.text", "messages.resourceRefs",
+			"messages.contact", "messages.quotedMessage.senderId", "messages.quotedMessage.contact", "messages.forwarded",
+		},
 	}
 }
 
