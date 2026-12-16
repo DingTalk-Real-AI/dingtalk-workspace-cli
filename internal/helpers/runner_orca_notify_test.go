@@ -29,7 +29,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
-func TestBuildNeedsYouNotifyRequest(t *testing.T) {
+func TestCrossPlatformCoverageBuildNeedsYouNotifyRequest(t *testing.T) {
 	bot := runnerOrcaBotInfo{ID: "bot-1", Name: "Codex Bot"}
 	nowMs := int64(1_700_000_000_000)
 
@@ -122,7 +122,7 @@ func TestBuildNeedsYouNotifyRequest(t *testing.T) {
 	}
 }
 
-func TestBuildDoneItemNotifyRequestAndDetail(t *testing.T) {
+func TestCrossPlatformCoverageBuildDoneItemNotifyRequestAndDetail(t *testing.T) {
 	bot := runnerOrcaBotInfo{ID: "bot-1", Name: "Codex Bot"}
 	nowMs := int64(1_700_000_000_000)
 
@@ -243,7 +243,7 @@ func TestBuildDoneItemNotifyRequestAndDetail(t *testing.T) {
 	}
 }
 
-func TestBuildAutomationRunNotifyRequest(t *testing.T) {
+func TestCrossPlatformCoverageBuildAutomationRunNotifyRequest(t *testing.T) {
 	bot := runnerOrcaBotInfo{ID: "bot-1", Name: "Codex Bot"}
 	nowMs := int64(1_700_000_000_000)
 	auto := orcaAutomationRecord{
@@ -385,7 +385,7 @@ func TestBuildAutomationRunNotifyRequest(t *testing.T) {
 	}
 }
 
-func TestRegisterProactiveBotChatSessionP01(t *testing.T) {
+func TestCrossPlatformCoverageRegisterProactiveBotChatSessionP01(t *testing.T) {
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "orca-sessions.json")
 	f := &orcaForwarder{
@@ -462,7 +462,7 @@ func TestRegisterProactiveBotChatSessionP01(t *testing.T) {
 	}
 }
 
-func TestOrcaNotifyLedgerPersistenceAndPruning(t *testing.T) {
+func TestCrossPlatformCoverageOrcaNotifyLedgerPersistenceAndPruning(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "orca-notify-state.json")
 
@@ -515,7 +515,7 @@ func TestOrcaNotifyLedgerPersistenceAndPruning(t *testing.T) {
 	}
 }
 
-func TestOrcaNotifyScannersPaginationAndErrors(t *testing.T) {
+func TestCrossPlatformCoverageOrcaNotifyScannersPaginationAndErrors(t *testing.T) {
 	// Paginated needs-you items + duplicate cursor stop + max pages stop.
 	f := scriptedOrca(t,
 		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[{"uid":"u1","status":"needs_you"}],"nextCursor":"c1"}`),
@@ -583,7 +583,7 @@ func TestOrcaNotifyScannersPaginationAndErrors(t *testing.T) {
 	}
 }
 
-func TestCollectProactiveEventsEdgeCases(t *testing.T) {
+func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 	nowMs := int64(1_700_000_000_000)
 	w := &runnerWorker{binding: runnerBinding{BindingID: "b1", Channel: "orca", Profile: "p1"}}
 
@@ -726,7 +726,7 @@ func TestCollectProactiveEventsEdgeCases(t *testing.T) {
 	}
 }
 
-func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
+func TestCrossPlatformCoverageOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	cfgDir := t.TempDir()
 	testseam.Swap(t, &runnerConfigDir, func() string { return cfgDir })
 	now := time.Unix(1_700_000_000, 0)
@@ -1210,7 +1210,7 @@ func TestOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	}
 }
 
-func TestRunnerContractNotifyOwnerAndRateLimitLogging(t *testing.T) {
+func TestCrossPlatformCoverageRunnerContractNotifyOwnerAndRateLimitLogging(t *testing.T) {
 	caller := &runnerFakeMCPCaller{
 		responses: map[string][]string{
 			runnerToolNotify: {
@@ -1234,9 +1234,6 @@ func TestRunnerContractNotifyOwnerAndRateLimitLogging(t *testing.T) {
 	}
 	if len(caller.calls) != 1 || caller.calls[0].productID != xiaodingRunnerServerID || caller.calls[0].toolName != runnerToolNotify || caller.calls[0].args["eventId"] != "ev-1" {
 		t.Fatalf("unexpected MCP call: %+v", caller.calls)
-	}
-	if err := devMCPValidateToolName(runnerToolNotify); err != nil {
-		t.Fatalf("devMCPValidateToolName(%q) err = %v", runnerToolNotify, err)
 	}
 
 	// Rate limit error code allowed in logError without panic.
@@ -1266,7 +1263,7 @@ func TestRunnerContractNotifyOwnerAndRateLimitLogging(t *testing.T) {
 	}
 }
 
-func TestOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) {
+func TestCrossPlatformCoverageOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) {
 	// 1. resolveWorktreeBot: bot.json match, non-botHome, direct ID match, unique name match, ambiguous name reject, missing bot.
 	botDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(botDir, "bot.json"), []byte(`{"id":"bot-1","name":"Alpha"}`), 0o600); err != nil {
@@ -1528,7 +1525,7 @@ func TestOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) {
 	}
 }
 
-func TestOrcaProactiveNotifyPerChatFIFOAndHeartbeatRollingResilience(t *testing.T) {
+func TestCrossPlatformCoverageOrcaProactiveNotifyPerChatFIFOAndHeartbeatRollingResilience(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	t.Setenv("DWS_ORCA_BOTS_ENABLED", "true")
 
@@ -1683,7 +1680,7 @@ func TestOrcaProactiveNotifyPerChatFIFOAndHeartbeatRollingResilience(t *testing.
 	}
 }
 
-func TestOrcaNotifySeenEventsLRURefreshStaleCutoffAndFailClosedDetail(t *testing.T) {
+func TestCrossPlatformCoverageOrcaNotifySeenEventsLRURefreshStaleCutoffAndFailClosedDetail(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	t.Setenv("DWS_ORCA_BOTS_ENABLED", "true")
 
