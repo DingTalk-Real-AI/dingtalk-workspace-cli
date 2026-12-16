@@ -362,6 +362,9 @@ func (r *runtimeRunner) Run(ctx context.Context, invocation executor.Invocation)
 		return executor.Result{}, apperrors.NewValidation(err.Error())
 	}
 	if multi {
+		if aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool) {
+			return executor.Result{}, apperrors.NewValidation("--page-limit 需要单一身份，不能跨多个 profile 查询记录")
+		}
 		// Credential commands bind one Base to one authenticated identity.
 		if aitableprotocol.IsSQLSheetKeyOperation(invocation.CanonicalProduct, invocation.Tool) {
 			return executor.Result{}, aitableprotocol.SQLSheetKeyProfileError()
@@ -829,8 +832,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		}
 	}
 
+	singleRecordPage := aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool)
 	retryAuth := func(err error) (executor.Result, error, bool) {
-		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth)
+		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth || singleRecordPage)
 	}
 
 	if isRunner {
@@ -971,7 +975,11 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 			tc.ExtraHeaders[aitableprotocol.RecordClientTokenHeader] = token
 		}
 	}
-	callResult, err := runnerCallTool(tc.WithMaxRetries(0), callCtx, endpoint, invocation.Tool, wireParams)
+	invokeTransport := tc.WithMaxRetries(0)
+	if singleRecordPage {
+		invokeTransport = invokeTransport.WithRedirectsDisabled()
+	}
+	callResult, err := runnerCallTool(invokeTransport, callCtx, endpoint, invocation.Tool, wireParams)
 	traceWhiteboardTransportResponse(invocation, callResult, err)
 	RecordNestedTiming(ctx, "mcp_call", time.Since(callStart))
 	// A sent credential request must not enter authentication replay paths.
@@ -985,7 +993,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		return r.sqlSheetKeyResult(endpoint, invocation, callResult.Content)
 	}
 	if err != nil {
-		if !hasRequestToken && isRefreshableTransportAuthError(err) {
+		if !hasRequestToken && !singleRecordPage && isRefreshableTransportAuthError(err) {
 			if fn := edition.Get().OnAuthError; fn != nil {
 				if overrideErr := fn(defaultConfigDir(), err); overrideErr != nil {
 					if result, retryErr, handled := retryAuth(overrideErr); handled {
@@ -1001,7 +1009,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		}
 		// PAT scope error: offer human-readable output and retry after authorization
 		if isPatScopeError(err) {
-			if hasRequestToken {
+			if hasRequestToken || singleRecordPage {
 				return executor.Result{}, err
 			}
 			scopeErr := extractPatScopeError(err)
@@ -1016,7 +1024,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	if fn := edition.Get().ClassifyToolResult; fn != nil {
 		if editionErr := fn(callResult.Content); editionErr != nil {
 			if patCheck := apperrors.AsPatAuthCheckError(editionErr); patCheck != nil {
-				if hasRequestToken {
+				if hasRequestToken || singleRecordPage {
 					return executor.Result{}, patCheck
 				}
 				if IsPatRetrying(ctx) {
@@ -1036,7 +1044,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 
 	// ---- Structured PAT auth check (open-source fallback) ----
 	if patCheck := apperrors.ClassifyPatAuthCheck(callResult.Content); patCheck != nil {
-		if hasRequestToken {
+		if hasRequestToken || singleRecordPage {
 			return executor.Result{}, patCheck
 		}
 		if IsPatRetrying(ctx) {
@@ -1095,7 +1103,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		logBusinessError(fl, serverFailureReason(mcpErr, "mcp_tool_error"), invocation, callResult.Content, diag)
 		// PAT scope error in business response: offer human-readable output and retry
 		if isPatScopeError(mcpErr) {
-			if hasRequestToken {
+			if hasRequestToken || singleRecordPage {
 				return executor.Result{}, mcpErr
 			}
 			scopeErr := extractPatScopeError(mcpErr)

@@ -173,6 +173,9 @@ func init() {
 	RegisterRuntimeSchemaParameterMetadata("dev.apply_dev_app_permissions", RuntimeSchemaParameterMetadata{
 		Required: []string{"scope-values"},
 	})
+	RegisterRuntimeSchemaParameterMetadata("dev.list_dev_app_data_scopes", RuntimeSchemaParameterMetadata{
+		Required: []string{"unified-app-id"},
+	})
 	RegisterRuntimeSchemaParameterMetadata("dev.remove_dev_app_permissions", RuntimeSchemaParameterMetadata{
 		Required: []string{"scope-values"},
 	})

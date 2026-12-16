@@ -22,8 +22,11 @@ func validateReplyExtensions(rt *shortcut.RuntimeContext) error {
 	if err := validateExplicitOpenIDs("--at-open-dingtalk-ids", ids); err != nil {
 		return err
 	}
-	if rt.Str("open-dingtalk-id") != "" && (rt.Bool("at-all") || len(ids) > 0) {
+	if rt.Str("open-dingtalk-id") != "" && (rt.Bool("at-all") || len(ids) > 0 || rt.Changed(helpers.GroupRoleMentionFlag)) {
 		return apperrors.NewValidation("@ 参数仅支持群回复，不支持单聊")
+	}
+	if rt.Changed(helpers.GroupRoleMentionFlag) && (rt.StrFirst("identity", "as") == "bot" || rt.Bool("reply-in-thread")) {
+		return apperrors.NewValidation("--at-open-group-role-ids 仅支持个人普通群引用回复")
 	}
 	body := rt.StrFirst("text", "markdown", "content")
 	if strings.TrimSpace(body) == "" {
@@ -40,6 +43,11 @@ func validateReplyExtensions(rt *shortcut.RuntimeContext) error {
 	}
 	if containsCurrentUserMentionToken(body, "all") && !rt.Bool("at-all") {
 		return apperrors.NewValidation("正文 <@all> 必须同时指定 --at-all")
+	}
+	if rt.Changed(helpers.GroupRoleMentionFlag) {
+		if _, _, err := helpers.ValidateGroupRoleMentions(body, rt.StrSlice(helpers.GroupRoleMentionFlag), ids, rt.Bool("at-all")); err != nil {
+			return err
+		}
 	}
 
 	if rt.StrFirst("identity", "as") == "bot" {
@@ -92,6 +100,34 @@ func exactChatMessage(rt *shortcut.RuntimeContext, conversationID, messageID str
 		return nil, apperrors.NewValidation("未找到精确匹配的源消息 ID；未执行写入")
 	}
 	return found, nil
+}
+
+// rejectGroupRoleReplyTarget blocks the group-role mention flag when the
+// resolved reply target is a single chat; group identities cannot be mentioned
+// there. Only positive singleChat evidence rejects, so partial conversation
+// payloads that parse cleanly without the field keep working. Read, parse,
+// empty-result or empty-conversationInfo failures fail closed: an
+// unverifiable target must not proceed to send with group identity params.
+func rejectGroupRoleReplyTarget(rt *shortcut.RuntimeContext, conversationID string) error {
+	data, err := rt.CallMCPData("chat", "get_conversation_info", map[string]any{"openConversationId": conversationID})
+	if err != nil {
+		return apperrors.NewValidation("会话信息读取失败，无法确认回复目标为群聊；--at-open-group-role-ids 已阻断，未执行写入")
+	}
+	result, ok := data["result"].(map[string]any)
+	if !ok || len(result) == 0 {
+		return apperrors.NewValidation("会话信息返回内容缺失，无法确认回复目标为群聊；--at-open-group-role-ids 已阻断，未执行写入")
+	}
+	info := result
+	if inner, ok := result["conversationInfo"].(map[string]any); ok {
+		info = inner
+	}
+	if len(info) == 0 {
+		return apperrors.NewValidation("会话信息返回内容缺失，无法确认回复目标为群聊；--at-open-group-role-ids 已阻断，未执行写入")
+	}
+	if single, ok := info["singleChat"].(bool); ok && single {
+		return apperrors.NewValidation("--at-open-group-role-ids 仅支持群聊回复，不支持单聊")
+	}
+	return nil
 }
 
 type replyTarget struct {

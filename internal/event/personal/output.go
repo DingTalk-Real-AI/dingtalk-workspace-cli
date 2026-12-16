@@ -1040,7 +1040,7 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 		if isAITableEvent(ev.EventType) || isAITableRawEventData(ev.Data) {
 			return aitableProjectionFailure(ev, "invalid_event_data")
 		}
-		if isVoIPEvent(ev.EventType) || ev.EventType == EventCalendarEventChanged {
+		if isVoIPEvent(ev.EventType) || ev.EventType == EventCalendarEventChanged || ev.EventType == EventMailMessageCreated {
 			return baseEventOutput{
 				Type:        ev.EventType,
 				EventID:     ev.EventID,
@@ -1139,6 +1139,8 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 	}
 
 	switch {
+	case eventType == EventMailMessageCreated:
+		return projectMailEvent(base, data.Payload)
 	case eventType == EventCalendarEventChanged:
 		return projectCalendarEvent(base, data.Payload)
 	case isMinutesEvent(eventType):
@@ -1914,6 +1916,8 @@ func transportEnvelopeSchema(eventKey string) map[string]any {
 
 func outputTypeForEvent(eventKey string) reflect.Type {
 	switch {
+	case eventKey == EventMailMessageCreated:
+		return reflect.TypeOf(MailEventOutput{})
 	case eventKey == EventCalendarEventChanged:
 		return reflect.TypeOf(CalendarEventOutput{})
 	case isMinutesEvent(eventKey):

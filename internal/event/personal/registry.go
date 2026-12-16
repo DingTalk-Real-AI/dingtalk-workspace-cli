@@ -81,6 +81,7 @@ const (
 	EventFriendRequestReceived        = "user_contact_friend_request_received"
 	EventFriendAdded                  = "user_contact_friend_added"
 	EventContactEmpModify             = "user_contact_emp_modify"
+	EventMailMessageCreated           = "user_mail_message_created"
 	EventCalendarEventChanged         = "user_calendar_event_changed"
 	EventMeetingStarted               = "user_meeting_started"
 	EventMeetingMemberJoined          = "user_meeting_member_joined"
@@ -140,6 +141,8 @@ type SchemaDocument struct {
 }
 
 type RuleOptions struct {
+	Email          string
+	EmailUID       string
 	RuleType       string
 	UserID         string
 	OpenDingTalkID string
@@ -535,6 +538,20 @@ var definitions = []Definition{
 		Status:      StatusEnabled,
 		Auth:        map[string]any{"identity": "user"},
 		Public:      true,
+	},
+	{
+		EventKey:    EventMailMessageCreated,
+		DisplayName: "新邮件到达",
+		Description: "按精确收信地址或邮箱账号唯一标识去监听新邮件事件",
+		Category:    "mail",
+		RuleType:    "all",
+		Status:      StatusEnabled,
+		Constraints: &ParameterConstraints{
+			RequireOneOf:      [][]string{{"email", "email-uid"}},
+			MutuallyExclusive: [][]string{{"email", "email-uid"}},
+		},
+		Auth:   map[string]any{"identity": "user"},
+		Public: true,
 	},
 	{
 		EventKey:    EventCalendarEventChanged,
@@ -966,6 +983,9 @@ func BuildRuleParam(eventKey string, opts RuleOptions) (ruleType string, rulePar
 	}
 	if opts.CalendarIDs != nil || opts.ChangeTypes != nil {
 		return "", nil, fmt.Errorf("--calendar-ids/--change-types are only supported for %s", EventCalendarEventChanged)
+	}
+	if eventKey == EventMailMessageCreated {
+		return buildMailRuleParam(opts)
 	}
 	userID := strings.TrimSpace(opts.UserID)
 	openDingTalkID := strings.TrimSpace(opts.OpenDingTalkID)
