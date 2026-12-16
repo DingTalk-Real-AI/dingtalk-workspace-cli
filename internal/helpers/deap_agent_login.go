@@ -118,30 +118,18 @@ func loginDigitalEmployee(ctx context.Context, configDir, agentUUID, requestedCl
 	}, nil
 }
 
-var authCodeDiagnosticID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
-var authCodePrivateGuidance = regexp.MustCompile(`(?i)[[:cntrl:]{}\[\]<>:=]|bearer|cookie|token|secret|password|credential|auth[ _-]?code|api[ _-]?key`)
-var authCodePayload = regexp.MustCompile(`[[:cntrl:]{}<>]|^\[|["']\s*:`)
-var authCodeSecret = regexp.MustCompile(`(?i)https?://|bearer\s+|(?:` +
-	`authorization|cookie|umid|x-dws-agent-ext|x-dingtalk-ext|` +
-	`(?:dws[ _-]?)?auth(?:orization)?[ _-]?code|api[ _-]?key|` +
-	`[a-z0-9_-]*(?:token|secret|password|credentials?))["']?\s*[:=：]`)
+// The runner can also take the reason from server diagnostics. Accept only
+// bounded classification names, short decimal codes, symbolic codes with
+// bounded words, and explicitly prefixed traces. Opaque IDs (including bare
+// hex) are indistinguishable from credentials.
+var (
+	authCodeReason     = regexp.MustCompile(`^[a-zA-Z]{1,16}([_.-]([a-zA-Z]{1,16}|[0-9]{1,3}))*$`)
+	authCodeServerCode = regexp.MustCompile(`^([0-9]{1,9}|[A-Z]{1,12}(_[A-Z]{1,12})*)$`)
+	authCodeTraceID    = regexp.MustCompile(`^trace-[a-zA-Z0-9]{1,12}$`)
+)
 
-// Only business errors have a runner-extracted errorMsg. Reject payloads and
-// cut off the entire credential suffix before wrapping, including quoted or
-// multi-word values. The output layer still redacts the final envelope.
-func digitalEmployeeBusinessMessage(message string) string {
-	message = strings.TrimSpace(message)
-	if authCodePayload.MatchString(message) {
-		return ""
-	}
-	if loc := authCodeSecret.FindStringIndex(message); loc != nil {
-		return message[:loc[0]] + "[REDACTED]"
-	}
-	return message
-}
-
-// The runner can source even hints and actions from the server. Drop suspect
-// entries whole, and never retain the original payloads or cause.
+// Rebuild from classification and constrained identifiers only. Any upstream
+// prose, including recovery guidance, can echo an unlabeled one-time code.
 func digitalEmployeeAuthCodeError(err error) error {
 	var typed *apperrors.Error
 	if !errors.As(err, &typed) || typed == nil {
@@ -155,30 +143,24 @@ func digitalEmployeeAuthCodeError(err error) error {
 	}
 
 	safe := &apperrors.Error{Category: typed.Category, Message: "request failed"}
-	if authCodeDiagnosticID.MatchString(typed.Reason) {
+	if len(typed.Reason) <= 64 && authCodeReason.MatchString(typed.Reason) {
 		safe.Reason = typed.Reason
 		safe.Message = typed.Reason
 	}
-	if typed.Category == apperrors.CategoryAPI && typed.Reason == "business_error" {
-		if message := digitalEmployeeBusinessMessage(typed.Message); message != "" {
-			safe.Message = message
-		}
-	}
-	if trace := typed.ServerDiag.TraceID; authCodeDiagnosticID.MatchString(trace) {
+	if trace := typed.ServerDiag.TraceID; authCodeTraceID.MatchString(trace) {
 		safe.ServerDiag.TraceID = trace
 	}
-	if code := typed.ServerDiag.ServerErrorCode; authCodeDiagnosticID.MatchString(code) {
+	if code := typed.ServerDiag.ServerErrorCode; len(code) <= 32 && authCodeServerCode.MatchString(code) {
 		safe.ServerDiag.ServerErrorCode = code
-		if !strings.Contains(safe.Message, code) {
-			safe.Message += " (" + code + ")"
+		safe.Message += " (" + code + ")"
+	}
+	if safe.Category == apperrors.CategoryAPI && safe.Reason == "business_error" {
+		safe.Hint = "服务端拒绝了授权码请求。请检查数字员工状态，并确认所在组织已开通数字员工功能。"
+		if safe.ServerDiag.ServerErrorCode == "NO_PERMISSION" {
+			safe.Hint = "服务端拒绝了授权码请求。请联系组织管理员核实当前账号对该数字员工的管理权限。"
 		}
-	}
-	if !authCodePrivateGuidance.MatchString(typed.Hint) {
-		safe.Hint = typed.Hint
-	}
-	for _, action := range typed.Actions {
-		if !authCodePrivateGuidance.MatchString(action) {
-			safe.Actions = append(safe.Actions, action)
+		if safe.ServerDiag.TraceID != "" {
+			safe.Hint += "请保留 Trace ID 以便服务端排查。"
 		}
 	}
 	return safe
