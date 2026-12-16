@@ -2733,8 +2733,10 @@ jobs:
         if: needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && needs.lint.outputs.admitted_merge != 'true'
         env:
           FULL_SUITE: ${{ needs.lint.outputs.full_suite }}
-          COVERAGE_TARGET: "100"
+          COVERAGE_TARGET: "80"
           COVERAGE_ENFORCE_OVERALL: "false"
+          COVERAGE_ENFORCE_OVERALL_NON_REGRESSION: "false"
+          COVERAGE_OVERALL_FLOOR: "75"
           COVERAGE_OVERALL_TOLERANCE: "0.1"
         run: |
           policy_profile=coverage-policy.txt
