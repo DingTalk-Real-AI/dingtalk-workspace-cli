@@ -229,17 +229,17 @@ func TestBuildDoneItemNotifyRequestAndDetail(t *testing.T) {
 	if _, ok := f.listBotDoneItems(context.Background(), "bot-1"); ok {
 		t.Fatal("expected failure on done item list malformed json")
 	}
-	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-err"); owner || comment != "" {
-		t.Fatalf("show error = (%v, %q)", owner, comment)
+	if owner, comment, ok := f.inspectDoneItemDetail(context.Background(), "u-err"); ok || owner || comment != "" {
+		t.Fatalf("show error = (%v, %q, %v)", owner, comment, ok)
 	}
-	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-bad"); owner || comment != "" {
-		t.Fatalf("show malformed = (%v, %q)", owner, comment)
+	if owner, comment, ok := f.inspectDoneItemDetail(context.Background(), "u-bad"); ok || owner || comment != "" {
+		t.Fatalf("show malformed = (%v, %q, %v)", owner, comment, ok)
 	}
-	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-owner"); !owner || comment != "" {
-		t.Fatalf("owner closed = (%v, %q)", owner, comment)
+	if owner, comment, ok := f.inspectDoneItemDetail(context.Background(), "u-owner"); !ok || !owner || comment != "" {
+		t.Fatalf("owner closed = (%v, %q, %v)", owner, comment, ok)
 	}
-	if owner, comment := f.inspectDoneItemDetail(context.Background(), "u-bot"); owner || comment != "已完成全部验证，可合并。" {
-		t.Fatalf("bot closed = (%v, %q)", owner, comment)
+	if owner, comment, ok := f.inspectDoneItemDetail(context.Background(), "u-bot"); !ok || owner || comment != "已完成全部验证，可合并。" {
+		t.Fatalf("bot closed = (%v, %q, %v)", owner, comment, ok)
 	}
 }
 
@@ -1680,5 +1680,181 @@ func TestOrcaProactiveNotifyPerChatFIFOAndHeartbeatRollingResilience(t *testing.
 	}
 	if !w.proactiveNotifyEnabled.Load() {
 		t.Fatal("heartbeat from old pod (nil flag + empty configJson) must not disable proactiveNotifyEnabled")
+	}
+}
+
+func TestOrcaNotifySeenEventsLRURefreshStaleCutoffAndFailClosedDetail(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_ORCA_BOTS_ENABLED", "true")
+
+	now := time.Date(2026, 12, 16, 11, 0, 0, 0, time.UTC)
+	testseam.Swap(t, &runnerNow, func() time.Time { return now })
+	nowMs := now.UnixMilli()
+
+	// 1. SeenEvents true LRU refresh in memory (without dirty disk writes) + survival across 2048 prune.
+	client := &stubRunnerBridgeClient{
+		orcaBotsEnabled:        true,
+		proactiveNotifyEnabled: true,
+	}
+	sessions := newOpencodeSessions(filepath.Join(t.TempDir(), "sessions-lru.json"))
+	doneAtMs := now.Add(-2 * time.Hour).UnixMilli()
+	chatEventID := fmt.Sprintf("chat:bot-1:chat-static:%d", doneAtMs)
+	doneItemEventID := doneItemNotifyEventID(orcaBotItemRecord{UID: "u-static", Status: "done", Updated: doneAtMs})
+
+	fLRU := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"u-static","status":"done","title":"Static Done","updatedAt":%d}]}`, doneAtMs)),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", fmt.Sprintf(`{"worktrees":[{"botHome":true,"bot":"B1","agents":[{"orcaSessionId":"chat-static","state":"done","prompt":"static","stateStartedAt":%d}]}]}`, doneAtMs)),
+	)
+	fLRU.localRunner = true
+	fLRU.sessions = sessions
+
+	w := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b-lru", Channel: "orca", Profile: "p1"},
+		client:                 client,
+		fwd:                    fLRU,
+		notifyOwnerClosed:      map[string]bool{},
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	w.setServerBotsEnabled(true)
+	w.setServerProactiveNotifyEnabled(true)
+
+	ledger := &orcaNotifyLedgerState{
+		Version:               orcaNotifyLedgerVersion,
+		BaselineDone:          true,
+		DoneItemsBaselineDone: true,
+		ChatTurnsBaselineDone: true,
+		SeenEvents:            make(map[string]int64, orcaNotifyMaxSeenEvents+2),
+		Pending:               map[string]*orcaNotifyPendingItem{},
+	}
+	// Pre-populate 2048 vanished entries newer than the 2 old static entries.
+	ledger.SeenEvents[chatEventID] = 100
+	ledger.SeenEvents[doneItemEventID] = 101
+	for i := 0; i < orcaNotifyMaxSeenEvents; i++ {
+		ledger.SeenEvents[fmt.Sprintf("vanished-%04d", i)] = int64(1000 + i)
+	}
+
+	ledgerPath := filepath.Join(t.TempDir(), "lru-ledger.json")
+
+	// Clean cycle: both static entries must refresh to nowMs in memory without forcing a disk write.
+	w.runOrcaProactiveNotifyCycle(context.Background(), fLRU, ledger, ledgerPath)
+	if ledger.SeenEvents[chatEventID] != nowMs || ledger.SeenEvents[doneItemEventID] != nowMs {
+		t.Fatalf("expected LRU timestamps refreshed to %d, got chat=%d done=%d", nowMs, ledger.SeenEvents[chatEventID], ledger.SeenEvents[doneItemEventID])
+	}
+	if _, err := os.Stat(ledgerPath); !os.IsNotExist(err) {
+		t.Fatalf("clean LRU refresh should not write ledger to disk, stat err=%v", err)
+	}
+
+	// Next cycle triggers 1 new event + sees an already-pending chat turn -> saveOrcaNotifyLedger prunes to 2048, keeping both refreshed static IDs.
+	newDoneMs := now.Add(-1 * time.Minute).UnixMilli()
+	pendingChatID := fmt.Sprintf("chat:bot-1:chat-pending:%d", newDoneMs)
+	ledger.Pending[pendingChatID] = &orcaNotifyPendingItem{
+		Request: runnerNotifyRequest{
+			BindingID: "b-lru", EventID: pendingChatID, Kind: runnerNotifyKindBotReport,
+			BotID: "bot-1", ChatID: "chat-pending", Summary: "pending chat", OccurredAtMs: newDoneMs,
+		},
+		NextAttemptMs: nowMs + 60_000,
+	}
+	fPrune := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"u-static","status":"done","title":"Static Done","updatedAt":%d},{"uid":"u-fresh","status":"done","title":"Fresh Done","updatedAt":%d}]}`, doneAtMs, newDoneMs)),
+		orcaOK("bot item show u-fresh", `{"events":[{"kind":"status","actor":{"kind":"bot"},"data":{"to":"done"}}]}`),
+		orcaOK("worktree ps", fmt.Sprintf(`{"worktrees":[{"botHome":true,"bot":"B1","agents":[{"orcaSessionId":"chat-static","state":"done","prompt":"static","stateStartedAt":%d},{"orcaSessionId":"chat-pending","state":"done","prompt":"pending","stateStartedAt":%d}]}]}`, doneAtMs, newDoneMs)),
+	)
+	fPrune.localRunner = true
+	fPrune.sessions = sessions
+	w.fwd = fPrune
+	w.runOrcaProactiveNotifyCycle(context.Background(), fPrune, ledger, ledgerPath)
+	if ledger.SeenEvents[chatEventID] == 0 || ledger.SeenEvents[doneItemEventID] == 0 {
+		t.Fatalf("refreshed active events must survive 2048 LRU prune")
+	}
+	if ledger.SeenEvents["vanished-0000"] != 0 {
+		t.Fatalf("oldest vanished entry should have been evicted")
+	}
+	if len(client.notifies) != 1 || client.notifies[0].Title != "Fresh Done" {
+		t.Fatalf("expected only Fresh Done sent, got %+v", client.notifies)
+	}
+
+	// 2. 7-day stale cutoff: old terminal events are silently marked seen, while live waiting items still push.
+	staleMs := now.Add(-8 * 24 * time.Hour).UnixMilli()
+	staleLedger := &orcaNotifyLedgerState{
+		Version:               orcaNotifyLedgerVersion,
+		BaselineDone:          true,
+		DoneItemsBaselineDone: true,
+		ChatTurnsBaselineDone: true,
+		SeenEvents:            map[string]int64{},
+		Pending:               map[string]*orcaNotifyPendingItem{},
+	}
+	client.mu.Lock()
+	client.notifies = nil
+	client.mu.Unlock()
+	fStale := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", fmt.Sprintf(`{"items":[{"uid":"u-wait","status":"needs_you","title":"Still Waiting","updatedAt":%d}]}`, staleMs)),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"u-old-done","status":"done","title":"Ancient Done","updatedAt":%d}]}`, staleMs)),
+		orcaOK("bot item show u-old-done", `{"events":[{"kind":"status","actor":{"kind":"bot"},"data":{"to":"done"}}]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	fStale.localRunner = true
+	fStale.sessions = sessions
+	w.fwd = fStale
+	stalePath := filepath.Join(t.TempDir(), "stale-ledger.json")
+	w.runOrcaProactiveNotifyCycle(context.Background(), fStale, staleLedger, stalePath)
+	if len(client.notifies) != 1 || client.notifies[0].Kind != runnerNotifyKindNeedsYou || client.notifies[0].Title != "Still Waiting" {
+		t.Fatalf("expected live needs_you delivered and stale item_done suppressed, got %+v", client.notifies)
+	}
+	staleDoneID := doneItemNotifyEventID(orcaBotItemRecord{UID: "u-old-done", Status: "done", Updated: staleMs})
+	if staleLedger.SeenEvents[staleDoneID] == 0 {
+		t.Fatalf("stale terminal event should be silently recorded in SeenEvents")
+	}
+
+	// 3. inspectDoneItemDetail fail-closed: transient show failure must neither emit nor mark seen; next cycle checks cleanly.
+	client.mu.Lock()
+	client.notifies = nil
+	client.mu.Unlock()
+	fcLedger := &orcaNotifyLedgerState{
+		Version:               orcaNotifyLedgerVersion,
+		BaselineDone:          true,
+		DoneItemsBaselineDone: true,
+		ChatTurnsBaselineDone: true,
+		SeenEvents:            map[string]int64{},
+		Pending:               map[string]*orcaNotifyPendingItem{},
+	}
+	fDetailFail := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"u-owner-flaky","status":"done","title":"Owner Closed","updatedAt":%d}]}`, newDoneMs)),
+		orcaFailure("bot item show u-owner-flaky", "transient_ipc_error"),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	fDetailFail.localRunner = true
+	fDetailFail.sessions = sessions
+	w.fwd = fDetailFail
+	fcPath := filepath.Join(t.TempDir(), "fc-ledger.json")
+	w.runOrcaProactiveNotifyCycle(context.Background(), fDetailFail, fcLedger, fcPath)
+	if len(client.notifies) != 0 || len(fcLedger.SeenEvents) != 0 || len(fcLedger.Pending) != 0 {
+		t.Fatalf("transient show failure must fail closed, notifies=%v seen=%v pending=%v", client.notifies, fcLedger.SeenEvents, fcLedger.Pending)
+	}
+
+	fDetailOK := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"u-owner-flaky","status":"done","title":"Owner Closed","updatedAt":%d}]}`, newDoneMs)),
+		orcaOK("bot item show u-owner-flaky", `{"events":[{"kind":"status","actor":{"kind":"owner"},"data":{"to":"done"}}]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	fDetailOK.localRunner = true
+	fDetailOK.sessions = sessions
+	w.fwd = fDetailOK
+	w.runOrcaProactiveNotifyCycle(context.Background(), fDetailOK, fcLedger, fcPath)
+	if len(client.notifies) != 0 {
+		t.Fatalf("owner-closed item must still be suppressed once detail succeeds, got %+v", client.notifies)
+	}
+	ownerClosedID := doneItemNotifyEventID(orcaBotItemRecord{UID: "u-owner-flaky", Status: "done", Updated: newDoneMs})
+	if fcLedger.SeenEvents[ownerClosedID] == 0 {
+		t.Fatalf("owner-closed item should be marked seen once confirmed")
 	}
 }

@@ -51,6 +51,7 @@ var (
 	orcaNotifyCallTimeout        = 10 * time.Second
 	orcaNotifyRetryBase          = 15 * time.Second
 	orcaNotifyRetryMax           = 5 * time.Minute
+	orcaNotifyMaxEventAge        = 7 * 24 * time.Hour
 )
 
 type orcaNotifyAutomationCache struct {
@@ -372,19 +373,20 @@ func (f *orcaForwarder) listBotDoneItems(ctx context.Context, botID string) ([]o
 
 // inspectDoneItemDetail fetches a newly completed item's event log once to
 // (1) skip items the owner closed manually in Orca, and (2) extract the bot's
-// final closing comment when closeNote is empty.
-func (f *orcaForwarder) inspectDoneItemDetail(ctx context.Context, itemUID string) (closedByOwner bool, closeComment string) {
+// final closing comment when closeNote is empty. It fails closed (ok=false) on
+// transient Orca CLI errors so owner-closed items are never pushed by mistake.
+func (f *orcaForwarder) inspectDoneItemDetail(ctx context.Context, itemUID string) (closedByOwner bool, closeComment string, ok bool) {
 	callCtx, cancel := context.WithTimeout(ctx, orcaNotifyCallTimeout)
 	res := f.call(callCtx, []string{"bot", "item", "show", itemUID})
 	cancel()
 	if !res.parsed || !res.env.OK {
-		return false, ""
+		return false, "", false
 	}
 	var out struct {
 		Events []orcaBotItemEventRecord `json:"events"`
 	}
 	if err := json.Unmarshal(res.env.Result, &out); err != nil {
-		return false, ""
+		return false, "", false
 	}
 	checkedDoneActor := false
 	for i := len(out.Events) - 1; i >= 0; i-- {
@@ -397,7 +399,7 @@ func (f *orcaForwarder) inspectDoneItemDetail(ctx context.Context, itemUID strin
 		if !checkedDoneActor && kind == "status" && strings.ToLower(strings.TrimSpace(ev.Data.To)) == "done" {
 			checkedDoneActor = true
 			if actorKind == "owner" {
-				return true, ""
+				return true, "", true
 			}
 			continue
 		}
@@ -410,7 +412,7 @@ func (f *orcaForwarder) inspectDoneItemDetail(ctx context.Context, itemUID strin
 			}
 		}
 	}
-	return false, closeComment
+	return false, closeComment, true
 }
 
 func (f *orcaForwarder) listLocalBotAutomations(ctx context.Context, localBots map[string]runnerOrcaBotInfo) ([]orcaAutomationRecord, bool) {
@@ -1076,7 +1078,11 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 			closeComment := ""
 			if ledger != nil && ledger.BaselineDone && ledger.DoneItemsBaselineDone &&
 				ledger.SeenEvents[eventID] == 0 && ledger.Pending[eventID] == nil {
-				closedByOwner, comment := f.inspectDoneItemDetail(ctx, strings.TrimSpace(item.UID))
+				closedByOwner, comment, detailOK := f.inspectDoneItemDetail(ctx, strings.TrimSpace(item.UID))
+				if !detailOK {
+					complete = false
+					continue
+				}
 				if closedByOwner {
 					if w.notifyOwnerClosed == nil {
 						w.notifyOwnerClosed = make(map[string]bool)
@@ -1160,7 +1166,14 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 					events = append(events, buildBotChatTurnNotifyRequest(w.binding.BindingID, bot, chatID, eventID, "", "", doneAt))
 					continue
 				}
-				if ledger.SeenEvents[eventID] > 0 || ledger.Pending[eventID] != nil {
+				if ledger.SeenEvents[eventID] > 0 {
+					// Refresh LRU recency in memory so still-listed static chats
+					// are never evicted ahead of vanished history when pruned.
+					ledger.SeenEvents[eventID] = nowMs
+					seen[eventID] = true
+					continue
+				}
+				if ledger.Pending[eventID] != nil {
 					seen[eventID] = true
 					continue
 				}
@@ -1257,6 +1270,14 @@ func orcaNotifyRetryDelay(attempts int) time.Duration {
 	return delay
 }
 
+func isStaleTerminalNotifyEvent(ev runnerNotifyRequest, nowMs int64) bool {
+	if ev.Kind == runnerNotifyKindNeedsYou || ev.Kind == runnerNotifyKindAutomationWaiting {
+		return false
+	}
+	maxAgeMs := orcaNotifyMaxEventAge.Milliseconds()
+	return maxAgeMs > 0 && ev.OccurredAtMs > 0 && nowMs-ev.OccurredAtMs > maxAgeMs
+}
+
 func proactiveNotifyChatOrderKey(req runnerNotifyRequest) string {
 	chatID := strings.TrimSpace(req.ChatID)
 	if chatID == "" {
@@ -1318,9 +1339,16 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 			continue
 		}
 		if _, seen := ledger.SeenEvents[ev.EventID]; seen {
+			// Refresh LRU recency in memory without forcing idle disk writes.
+			ledger.SeenEvents[ev.EventID] = nowMs
 			continue
 		}
 		if _, pending := ledger.Pending[ev.EventID]; pending {
+			continue
+		}
+		if isStaleTerminalNotifyEvent(ev, nowMs) {
+			ledger.SeenEvents[ev.EventID] = nowMs
+			dirty = true
 			continue
 		}
 		ledger.Pending[ev.EventID] = &orcaNotifyPendingItem{

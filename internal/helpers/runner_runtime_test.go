@@ -46,6 +46,8 @@ type fakeRunnerBridge struct {
 	claimErr      error
 	startResp     runnerStartData
 	startErr      error
+	startFn       func(runnerStartRequest) (runnerStartData, error)
+	starts        []runnerStartRequest
 	eventResp     runnerEventData
 	eventErr      error
 	eventFn       func(runnerEventRequest) (runnerEventData, error)
@@ -89,10 +91,15 @@ func (f *fakeRunnerBridge) Claim(_ context.Context, _ runnerClaimRequest) (runne
 	f.claimQueue = f.claimQueue[1:]
 	return next, nil
 }
-func (f *fakeRunnerBridge) Start(_ context.Context, _ runnerStartRequest) (runnerStartData, error) {
+func (f *fakeRunnerBridge) Start(_ context.Context, req runnerStartRequest) (runnerStartData, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.startResp, f.startErr
+	f.starts = append(f.starts, req)
+	fn, resp, err := f.startFn, f.startResp, f.startErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return resp, err
 }
 func (f *fakeRunnerBridge) ReportEvent(_ context.Context, req runnerEventRequest) (runnerEventData, error) {
 	f.mu.Lock()
@@ -1915,4 +1922,89 @@ func TestCrossPlatformCoverageRunnerOrcaDashPrefixedPromptMatch(t *testing.T) {
 			t.Fatalf("freshToolTurn missed dash-prefixed prompt stored as %q", stored)
 		}
 	}
+}
+
+func TestCrossPlatformCoverageRunnerStartTaskWithRetry(t *testing.T) {
+	testseam.Swap(t, &runnerStartRetryBackoff, time.Millisecond)
+
+	t.Run("retries transient transport errors and succeeds", func(t *testing.T) {
+		attempts := 0
+		bridge := &fakeRunnerBridge{
+			startFn: func(req runnerStartRequest) (runnerStartData, error) {
+				attempts++
+				if attempts < 3 {
+					return runnerStartData{}, errors.New("dial tcp: i/o timeout")
+				}
+				return runnerStartData{TaskID: "t1", State: "running"}, nil
+			},
+		}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t1", AssignmentID: "a1"}
+		resp, err := w.startTaskWithRetry(t.Context(), &req)
+		if err != nil || resp.State != "running" || attempts != 3 {
+			t.Fatalf("resp=%+v err=%v attempts=%d", resp, err, attempts)
+		}
+	})
+
+	t.Run("exhausts transient retries and returns last error", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{startErr: errors.New("connection reset by peer")}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t2", AssignmentID: "a2"}
+		if _, err := w.startTaskWithRetry(t.Context(), &req); err == nil || len(bridge.starts) != runnerStartMaxAttempts {
+			t.Fatalf("err=%v starts=%d", err, len(bridge.starts))
+		}
+	})
+
+	t.Run("does not retry business or terminal rpc errors", func(t *testing.T) {
+		for _, code := range []string{runnerErrTaskConflict, runnerErrRunnerRevoked, runnerErrInvalidArgument} {
+			bridge := &fakeRunnerBridge{startErr: &runnerRPCError{Code: code}}
+			w := &runnerWorker{client: bridge}
+			req := runnerStartRequest{BindingID: "b1", TaskID: "t3", AssignmentID: "a3"}
+			if _, err := w.startTaskWithRetry(t.Context(), &req); err == nil || len(bridge.starts) != 1 {
+				t.Fatalf("code=%s err=%v starts=%d", code, err, len(bridge.starts))
+			}
+		}
+		if isRunnerStartRetryableErr(nil) || isRunnerStartRetryableErr(context.Canceled) {
+			t.Fatal("nil and context.Canceled must not be retryable")
+		}
+	})
+
+	t.Run("strips unsupported operations field before retry", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{
+			startFn: func(req runnerStartRequest) (runnerStartData, error) {
+				if len(req.Operations) > 0 {
+					return runnerStartData{}, errors.New("unknown field \"operations\"")
+				}
+				return runnerStartData{TaskID: "t4", State: "running"}, nil
+			},
+		}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t4", AssignmentID: "a4", Operations: []string{runnerOpELTaskV1}}
+		resp, err := w.startTaskWithRetry(t.Context(), &req)
+		if err != nil || resp.State != "running" || len(req.Operations) != 0 || len(bridge.starts) != 2 {
+			t.Fatalf("resp=%+v err=%v ops=%v starts=%d", resp, err, req.Operations, len(bridge.starts))
+		}
+	})
+
+	t.Run("cancels promptly during retry backoff", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			testseam.Swap(t, &runnerStartRetryBackoff, time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			bridge := &fakeRunnerBridge{startErr: errors.New("temporary network flap")}
+			w := &runnerWorker{client: bridge}
+			req := runnerStartRequest{BindingID: "b1", TaskID: "t5", AssignmentID: "a5"}
+			done := make(chan error, 1)
+			go func() {
+				_, err := w.startTaskWithRetry(ctx, &req)
+				done <- err
+			}()
+			synctest.Wait()
+			cancel()
+			err := <-done
+			if !errors.Is(err, context.Canceled) || len(bridge.starts) != 1 {
+				t.Fatalf("err=%v starts=%d", err, len(bridge.starts))
+			}
+		})
+	})
 }

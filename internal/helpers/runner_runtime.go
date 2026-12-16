@@ -207,6 +207,8 @@ var (
 	runnerProgressMinInterval   = 500 * time.Millisecond
 	runnerReadyWaitTimeout      = runnerReadyTimeout
 	runnerDefaultHeartbeatEvery = runnerDefaultHeartbeat
+	runnerStartMaxAttempts      = 3
+	runnerStartRetryBackoff     = 300 * time.Millisecond
 	runnerCompleteMaxAttempts   = 3
 	runnerCompleteRetryBackoff  = 500 * time.Millisecond
 	runnerShutdownGrace         = 2 * time.Second
@@ -975,6 +977,41 @@ func buildRunnerPrompt(task runnerClaimedTask) string {
 	return instruction + "\n\n输入参数（JSON）：\n" + inputJSON
 }
 
+func isRunnerStartRetryableErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || isRunnerTerminalRPCError(err) {
+		return false
+	}
+	return runnerErrorCode(err) == ""
+}
+
+func (w *runnerWorker) startTaskWithRetry(ctx context.Context, startReq *runnerStartRequest) (runnerStartData, error) {
+	attempts := max(runnerStartMaxAttempts, 1)
+	for attempt := 1; ; attempt++ {
+		resp, err := w.client.Start(ctx, *startReq)
+		if err != nil && len(startReq.Operations) > 0 && isRunnerExtraFieldUnsupportedErr(err) {
+			w.disableUnsupportedBots()
+			startReq.Operations = nil
+			resp, err = w.client.Start(ctx, *startReq)
+		}
+		if err == nil {
+			return resp, nil
+		}
+		if attempt >= attempts || !isRunnerStartRetryableErr(err) {
+			return runnerStartData{}, err
+		}
+		delay := runnerStartRetryBackoff * time.Duration(attempt)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return runnerStartData{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+}
+
 func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTask) {
 	w.activeTasks.Add(1)
 	defer w.activeTasks.Add(-1)
@@ -985,12 +1022,7 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		AssignmentID: task.AssignmentID,
 		Operations:   w.claimOperations(),
 	}
-	startResp, err := w.client.Start(parent, startReq)
-	if err != nil && len(startReq.Operations) > 0 && isRunnerExtraFieldUnsupportedErr(err) {
-		w.disableUnsupportedBots()
-		startReq.Operations = nil
-		startResp, err = w.client.Start(parent, startReq)
-	}
+	startResp, err := w.startTaskWithRetry(parent, &startReq)
 	if err != nil {
 		w.logError("start", task.TaskID, "RPC_FAILED", err)
 		if isRunnerTerminalRPCError(err) {
