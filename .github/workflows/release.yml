@@ -1081,6 +1081,10 @@ jobs:
       - name: Verify final release artifacts
         run: ./scripts/release/verify-release-artifacts.sh "$RELEASE_VERSION"
 
+      # post-goreleaser stages npm before the separately signed target exists.
+      - name: Include the verified OpenHarmony archive in the npm fallback
+        run: ./scripts/release/stage-npm-package.sh "$RELEASE_VERSION"
+
       - name: Verify npm package before sealing GitHub Release
         run: ./scripts/release/verify-package-managers.sh --npm-only --expected-version "$RELEASE_VERSION"
 
@@ -1929,7 +1933,7 @@ jobs:
             echo "semver=$semver"
           } >> "$GITHUB_OUTPUT"
 
-      # Enable after all seven packages trust this repository's release.yml.
+      # All eight packages must trust release.yml for publish and dist-tag add.
       # Resources precede the main channel; the old all-platform tarball stays
       # unchanged for historical repair and older installers.
       - name: Publish platform and skill packages

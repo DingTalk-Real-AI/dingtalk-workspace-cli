@@ -883,22 +883,27 @@ func upgradeMultiSkillLocations(homeDir, multiRoot string, skills []string) (*Sk
 			}
 			continue
 		}
-		victims, victimErr := multiUpgradeVictims(destBase, skillSet, skills, managedNames)
-		if victimErr != nil {
-			result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: victimErr})
-			continue
+		var linkErr error
+		if runtime.GOOS != "openharmony" {
+			victims, victimErr := multiUpgradeVictims(destBase, skillSet, skills, managedNames)
+			if victimErr != nil {
+				result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: victimErr})
+				continue
+			}
+			linkErr = publishLinkedUpgradeTarget(homeDir, destBase, canonicalBase, skills, victims)
+			if linkErr == nil {
+				result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirOK})
+				continue
+			}
+			// An uncertain destination may belong to a concurrent writer.
+			if errors.Is(linkErr, ErrSkillPathPublicationUncertain) {
+				result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: linkErr})
+				continue
+			}
 		}
-		if err := publishLinkedUpgradeTarget(homeDir, destBase, canonicalBase, skills, victims); err != nil {
-			// An uncertain destination may belong to a concurrent writer;
-			// the copy fallback must not displace it.
-			if errors.Is(err, ErrSkillPathPublicationUncertain) {
-				result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: err})
-				continue
-			}
-			if copyErr := publishMultiUpgradeTarget(homeDir, destBase, multiRoot, skills, skillSet, managedNames); copyErr != nil {
-				result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: errors.Join(err, copyErr)})
-				continue
-			}
+		if copyErr := publishMultiUpgradeTarget(homeDir, destBase, multiRoot, skills, skillSet, managedNames); copyErr != nil {
+			result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: errors.Join(linkErr, copyErr)})
+			continue
 		}
 		result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirOK})
 	}

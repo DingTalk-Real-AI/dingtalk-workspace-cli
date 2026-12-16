@@ -14,8 +14,8 @@
  * Uses isolated homes to verify product Skill installation, legacy dws
  * backups, cache refresh, failure handling and atomic publication.
  *
- * Requirements: unix host with tar/zip/unzip on PATH (the same tools
- * install.js itself shells out to). Skips cleanly on win32.
+ * Fixture generation uses tar and zip on Unix. The actual postinstall runs
+ * with an empty PATH, including binary-only and optional-package scenarios.
  *
  * Usage (standalone; there is intentionally no Go test harness for the npm
  * installer — test/scripts/install_script_test.go only execs POSIX sh):
@@ -26,6 +26,8 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import fs from "node:fs";
+import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -95,10 +97,10 @@ fs.rmSync(detectionHome, { recursive: true, force: true });
 const assetName = PLATFORM_MAP[`${process.platform}-${process.arch}`];
 
 if (process.platform === "win32" || !assetName) {
-  console.log(`SKIP: install.js smoke test needs a unix host with tar/zip/unzip (got ${process.platform}-${process.arch})`);
+  console.log(`SKIP: install.js smoke test needs a unix host with tar/zip (got ${process.platform}-${process.arch})`);
   process.exit(0);
 }
-for (const tool of ["tar", "zip", "unzip"]) {
+for (const tool of ["tar", "zip"]) {
   try {
     childProcess.execFileSync("sh", ["-c", `command -v ${tool}`], { stdio: "ignore" });
   } catch {
@@ -394,6 +396,28 @@ function runCrossDeviceMoveContract() {
   }
 }
 
+function sealAssets(pkg) {
+  const dir = path.join(pkg, "assets");
+  const assets = {};
+  const lines = [];
+  for (const name of fs.readdirSync(dir).filter(name => name.startsWith("dws-"))) {
+    const data = fs.readFileSync(path.join(dir, name));
+    const sha256 = crypto.createHash("sha256").update(data).digest("hex");
+    assets[name] = { sha256, size: data.length };
+    lines.push(`${sha256}  ${name}\n`);
+  }
+  writeFile(path.join(dir, "checksums.txt"), lines.join(""));
+  writeFile(path.join(pkg, "package.json"), JSON.stringify({
+    name: "dingtalk-workspace-cli", version: "1.2.3", dwsUpgrade: { format: 1, edition: "public", assets },
+  }));
+}
+
+// Force the directory child-move path without interfering with rollback.
+function refuseClaimRename(source, dest) {
+  if (fs.existsSync(dest)) throw Object.assign(new Error("directory exists"), { code: "EEXIST" });
+  fs.renameSync(source, dest);
+}
+
 // stagePkg builds a fake npm package whose assets/dws-skills.zip contains
 // exactly the given zip entries ({ "relative/path": "content" }) plus any
 // listed empty directories. Returns { tmp, pkg, home }.
@@ -417,6 +441,7 @@ function stagePkg(zipEntries, emptyDirs = []) {
   }
   sh("zip", ["-qr", path.join(assets, "dws-skills.zip"), "."], { cwd: zipStage });
 
+  sealAssets(pkg);
   return { tmp, pkg, home: path.join(tmp, "home") };
 }
 
@@ -428,8 +453,8 @@ function runInstall(pkg, home, skillMode, extraEnv = {}, args = []) {
   ]) {
     delete env[key];
   }
-  Object.assign(env, { HOME: home }, extraEnv);
-  if (!Object.hasOwn(extraEnv, "DWS_NO_SKILLS")) {
+  Object.assign(env, { HOME: home, PATH: path.join(pkg, "empty-path") }, extraEnv);
+  if (!Object.prototype.hasOwnProperty.call(extraEnv, "DWS_NO_SKILLS")) {
     delete env.DWS_NO_SKILLS;
   }
   if (skillMode !== undefined) {
@@ -446,6 +471,217 @@ function runInstall(pkg, home, skillMode, extraEnv = {}, args = []) {
 const scenarios = [];
 function scenario(name, fn) {
   scenarios.push([name, fn]);
+}
+
+// Keep malformed fixtures independently sealed so each parser check is
+// exercised after SHA256 verification.
+function tarEntry(name, type, text = "", prefix = "") {
+  const data = Buffer.from(text);
+  const header = Buffer.alloc(512);
+  header.write(name);
+  header.write("0000755", 100);
+  header.write(data.length.toString(8).padStart(11, "0"), 124);
+  header.fill(32, 148, 156);
+  header.write(type, 156);
+  header.write("ustar\0", 257);
+  header.write(prefix, 345);
+  const sum = header.reduce((total, n) => total + n, 0);
+  header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+  return Buffer.concat([header, data, Buffer.alloc((512 - data.length % 512) % 512)]);
+}
+
+function replaceTar(pkg, ...entries) {
+  const tar = Buffer.concat([...entries, Buffer.alloc(1024)]);
+  writeFile(path.join(pkg, "assets", assetName), zlib.gzipSync(tar));
+  sealAssets(pkg);
+}
+
+const smokeSkills = { "multi/dingtalk-test/SKILL.md": "test\n" };
+scenario("ustar prefix, PAX byte lengths and GNU long paths work without external tools", () => {
+  const { tmp, pkg, home } = stagePkg(smokeSkills);
+  try {
+    const long = "a".repeat(108);
+    const pax = `path=${long}/中文/dws\n`;
+    replaceTar(pkg, tarEntry("info", "0", "hello", "docs"), tarEntry("LongLink", "L", long + "/notice\0"),
+      tarEntry("placeholder", "0", "license"), tarEntry("PaxHeader", "x", `${Buffer.byteLength(pax) + 4} ${pax}`),
+      tarEntry("ignored", "0", "pax binary"));
+    const res = runInstall(pkg, home, undefined, { DWS_NO_SKILLS: "1" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(fs.readFileSync(path.join(pkg, "vendor", "dws"), "utf8"), "pax binary");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+for (const [label, makeEntry, expected] of [
+  ["Tar-Slip", () => tarEntry("../outside", "0"), /unsafe archive path/],
+  ["ustar prefix traversal", () => tarEntry("outside", "0", "", ".."), /unsafe archive path/],
+  ["PAX traversal", () => tarEntry("x", "x", "19 path=../outside\n"), /unsafe archive path/],
+  ["GNU traversal", () => tarEntry("L", "L", "../outside\0"), /unsafe archive path/],
+  ["tar symlink", () => tarEntry("bad", "2"), /unsupported tar link/],
+  ["tar hardlink", () => tarEntry("bad", "1"), /unsupported tar link/],
+  ["tar header checksum", () => { const entry = tarEntry("dws", "0"); entry[2] ^= 1; return entry; }, /tar header checksum/],
+]) {
+  scenario(`rejects ${label} with a matching SHA256`, () => {
+    const { tmp, pkg, home } = stagePkg(smokeSkills);
+    try {
+      replaceTar(pkg, makeEntry(), tarEntry("dws", "0", "binary"));
+      const res = runInstall(pkg, home);
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, expected);
+      assert.ok(!fs.existsSync(path.join(pkg, "vendor", "dws")));
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
+for (const [label, mutate, expected] of [
+  ["Zip-Slip", (zip, cd, local) => { zip.write("../xx", cd + 46); zip.write("../xx", local + 30); }, /unsafe archive path/],
+  ["ZIP symlink", (zip, cd) => zip.writeUInt16LE(0o120777, cd + 40), /unsupported ZIP link/],
+  ["ZIP local offset", (zip, cd) => zip.writeUInt32LE(0xffffffff, cd + 42), /invalid ZIP local header/],
+  ["ZIP local name", (zip, cd, local) => zip.write("../xx", local + 30), /invalid ZIP local header/],
+  ["ZIP CRC32", (zip, cd, local) => { zip[cd + 16] ^= 1; zip[local + 14] ^= 1; }, /CRC32 mismatch/],
+]) {
+  scenario(`rejects ${label} with a matching SHA256`, () => {
+    const { tmp, pkg, home } = stagePkg(smokeSkills);
+    try {
+      const file = path.join(pkg, "assets", "dws-skills.zip");
+      const zip = fs.readFileSync(file);
+      const cd = zip.readUInt32LE(zip.length - 6);
+      mutate(zip, cd, zip.readUInt32LE(cd + 42));
+      writeFile(file, zip);
+      sealAssets(pkg);
+      const res = runInstall(pkg, home);
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, expected);
+      assert.ok(!fs.existsSync(path.join(home, ".agents")));
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
+scenario("ZIP filenames support UTF-8 and legacy latin1", () => {
+  const { tmp, pkg, home } = stagePkg({ ...smokeSkills, "multi/dingtalk-test/guide.txt": "read me" });
+  try {
+    const file = path.join(pkg, "assets", "dws-skills.zip");
+    const zip = fs.readFileSync(file);
+    const original = Buffer.from("guide.txt");
+    for (const [encoding, filename] of [["latin1", "caféx.txt"], ["utf8", "café.txt"]]) {
+      const bytes = Buffer.from(zip);
+      const encoded = Buffer.from(filename, encoding);
+      assert.equal(encoded.length, original.length);
+      for (let offset = bytes.indexOf(original); offset >= 0; offset = bytes.indexOf(original, offset + original.length)) {
+        encoded.copy(bytes, offset);
+      }
+      writeFile(file, bytes);
+      sealAssets(pkg);
+      const result = runInstall(pkg, home);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(fs.readFileSync(path.join(home, ".agents", "skills", "dingtalk-test", filename), "utf8"), "read me");
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+for (const name of [assetName, "dws-skills.zip"]) {
+  scenario(`missing checksums and tampered ${name} fail closed`, () => {
+    const { tmp, pkg, home } = stagePkg(smokeSkills);
+    try {
+      const checksums = path.join(pkg, "assets", "checksums.txt");
+      const original = fs.readFileSync(checksums, "utf8");
+      fs.unlinkSync(checksums);
+      assert.match(runInstall(pkg, home).stderr, /ENOENT.*checksums.txt/);
+      writeFile(checksums, original.split("\n").filter(line => !line.endsWith(name)).join("\n"));
+      assert.match(runInstall(pkg, home).stderr, /missing or duplicate SHA256/);
+      writeFile(checksums, original);
+      fs.appendFileSync(path.join(pkg, "assets", name), "tampered");
+      assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+      assert.ok(!fs.existsSync(path.join(pkg, "vendor", "dws")));
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
+function stageSplit(pkg, suffix, archive) {
+  const name = `dingtalk-workspace-cli-${suffix}`;
+  const split = path.join(pkg, "node_modules", name);
+  const dir = path.join(split, "assets");
+  const main = JSON.parse(fs.readFileSync(path.join(pkg, "package.json")));
+  const { sha256 } = main.dwsUpgrade.assets[archive];
+  writeFile(path.join(split, "package.json"), JSON.stringify({ name, version: main.version }));
+  writeFile(path.join(dir, "checksums.txt"), `${sha256}  ${archive}\n`);
+  fs.copyFileSync(path.join(pkg, "assets", archive), path.join(dir, archive));
+  return dir;
+}
+
+scenario("installed optional assets are verified against their own checksums and the main anchor", () => {
+  const { tmp, pkg, home } = stagePkg(smokeSkills);
+  try {
+    const split = stageSplit(pkg, `${process.platform}-${process.arch}`, assetName);
+    const file = path.join(split, assetName);
+    const checksums = path.join(split, "checksums.txt");
+    fs.appendFileSync(file, "modified");
+    assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+    const hash = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    writeFile(checksums, `${hash}  ${assetName}\n`);
+    assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+    fs.unlinkSync(checksums);
+    assert.match(runInstall(pkg, home).stderr, /ENOENT.*checksums.txt/);
+    assert.ok(!fs.existsSync(path.join(pkg, "vendor", "dws")));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+for (const platform of ["openharmony", "link-fallback"]) {
+  scenario(`${platform} copies executable Skills, records all targets and survives reinstall`, () => {
+    const { tmp, pkg, home } = stagePkg({ ...smokeSkills, "multi/dingtalk-test/run.py": "print(1)\n".repeat(200) });
+    try {
+      const assets = path.join(pkg, "assets");
+      const runPy = path.join(tmp, "zip-stage", "multi", "dingtalk-test", "run.py");
+      fs.chmodSync(runPy, 0o755);
+      fs.unlinkSync(path.join(assets, "dws-skills.zip"));
+      sh("zip", ["-qr", path.join(assets, "dws-skills.zip"), "."], { cwd: path.join(tmp, "zip-stage") });
+      const oh = platform === "openharmony";
+      if (oh) {
+        const archive = "dws-openharmony-arm64.tar.gz";
+        fs.renameSync(path.join(assets, assetName), path.join(assets, archive));
+        sealAssets(pkg);
+        stageSplit(pkg, "openharmony-arm64", archive);
+        stageSplit(pkg, "skills", "dws-skills.zip");
+        fs.rmSync(assets, { recursive: true }); // both optional packages must be used
+      } else {
+        sealAssets(pkg);
+        stageSplit(pkg, "skills", "dws-skills.zip"); // platform alone uses the bundled fallback
+        fs.unlinkSync(path.join(assets, "dws-skills.zip"));
+      }
+      const hook = path.join(tmp, "forbid-links.cjs");
+      writeFile(hook, `
+        const fs = require("node:fs");
+        if (${oh}) {
+          Object.defineProperty(process, "platform", { value: "openharmony" });
+          Object.defineProperty(process, "arch", { value: "arm64" });
+          fs.symlinkSync = fs.linkSync = () => process.exit(91);
+        } else {
+          fs.symlinkSync = fs.linkSync = () => { throw Object.assign(new Error("links denied"), { code: "EPERM" }); };
+        }
+        const rename = fs.renameSync;
+        fs.renameSync = (src, dest) => {
+          if (fs.existsSync(dest)) throw Object.assign(new Error("claim exists"), { code: "EEXIST" });
+          rename(src, dest);
+        };
+      `);
+      writeFile(path.join(home, ".zcode", "v2", "config.json"), "{}");
+      for (let run = 0; run < 2; run++) {
+        const res = runInstall(pkg, home, undefined, { NODE_OPTIONS: `--require "${hook}"` });
+        assert.equal(res.status, 0, res.stderr);
+        assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")));
+        const state = JSON.parse(fs.readFileSync(path.join(home, ".dws", "skills-state.json")));
+        const canonical = fs.realpathSync(path.join(home, ".agents", "skills"));
+        for (const base of [canonical, fs.realpathSync(path.join(home, ".zcode", "skills"))]) {
+          assert.deepEqual(state.multi_targets.find(t => t.path === base), { path: base, method: "copy", canonical });
+          const skill = path.join(base, "dingtalk-test");
+          assert.ok(fs.lstatSync(skill).isDirectory());
+          const py = path.join(skill, "run.py");
+          assert.equal(fs.statSync(py).mode & 0o777, 0o755);
+          assert.equal(fs.statSync(py).nlink, 1);
+          assert.deepEqual(fs.readFileSync(py), fs.readFileSync(runPy));
+        }
+      }
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
 }
 
 scenario("multi install lays out sibling skills and caches", () => {
@@ -1468,6 +1704,7 @@ scenario("multi set publish failure restores the complete previous set", () => {
               }
               originalRename(src, dest);
             },
+            publishRenameFn: refuseClaimRename,
             // Child files publish through the link primitive now, so the
             // injected failure rides the link seam.
             publishLinkFn(src, dest) {
@@ -1660,6 +1897,7 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
       assert.throws(
         () =>
           publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
+            publishRenameFn: refuseClaimRename,
             publishLinkFn(src, target) {
               if (target === planted && !fs.existsSync(planted)) {
                 writeFile(planted, "concurrent-user-edit\n");
@@ -1682,6 +1920,23 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
     }
 
     {
+      // Link denial followed by an occupied copy target must also fail closed.
+      const { home, source, base } = buildFixture("copy-race");
+      const planted = path.join(base, "dingtalk-chat", "SKILL.md");
+      assert.throws(
+        () => publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
+          publishRenameFn: refuseClaimRename,
+          publishLinkFn(src, target) {
+            if (target === planted) writeFile(planted, "user edit");
+            throw Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" });
+          },
+        }),
+        /Skill move destination already exists/,
+      );
+      assert.equal(fs.readFileSync(planted, "utf8"), "user edit");
+    }
+
+    {
       // Same-name concurrent DIRECTORY at <claim>/references.
       const { home, source, base } = buildFixture("dir-race");
       const dest = path.join(base, "dingtalk-chat");
@@ -1689,6 +1944,7 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
       assert.throws(
         () =>
           publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
+            publishRenameFn: refuseClaimRename,
             publishMkdirFn(target) {
               if (target === planted && !fs.existsSync(planted)) {
                 fs.mkdirSync(path.join(planted, "user-data"), { recursive: true });
@@ -1718,6 +1974,7 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
       assert.throws(
         () =>
           publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
+            publishRenameFn: refuseClaimRename,
             publishSymlinkFn(target, linkname) {
               if (linkname === planted && !fs.existsSync(planted)) {
                 fs.symlinkSync("foreign-target", planted);

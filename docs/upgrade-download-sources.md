@@ -43,26 +43,28 @@ npm/pnpm 安装支持 `auto` 和 `npmmirror`，后者将镜像 Registry 交给�
 - `darwin-arm64`、`darwin-x64`
 - `linux-arm64`、`linux-x64`
 - `win32-arm64`、`win32-x64`
+- `openharmony-arm64`（仅 arm64）
 - `skills`
 
-每包只包含 package.json、一个现有发布归档及对应 checksums.txt 记录。平台包声明 npm 的 os/cpu；技能包跨平台共享。原来的全平台主包与安装脚本保持兼容。
+主包通过 `optionalDependencies` 固定同版本的 7 个平台包和 1 个跨平台 Skills 包。每个分包只含 `package.json`、一个发布归档及对应的 `assets/checksums.txt`。只有平台包声明 `os` 和 `cpu`。
+
+npm 安装时按平台和 Skills 分别选择分包。若某个分包未安装（镜像同步延迟、离线安装或省略可选依赖），对应归档从主包 `assets/` 读取。已安装分包的包名和版本必须匹配主包声明，归档摘要及大小必须匹配主包 `dwsUpgrade.assets`。Node.js 直接校验 SHA256 并解压，缺少校验记录或校验失败会中止安装。二进制仍放在主包 `vendor/`。主包保留全平台资源，安装体积未缩减。
+
+[OpenHarmony 安装说明](openharmony.md#install-and-upgrade-through-npm) 包含镜像安装与升级命令。在该平台上，每个需要单独适配的 Agent 都会收到实体副本，`skills-state.json` 中对应的 `multi_targets` 记录为 `copy`。
 
 ## 打包和发布
 
-对已有公共发布资源（六个平台归档、技能包及 checksums.txt）执行：
+以下命令适用于已备齐 7 个平台归档、Skills 包和 `checksums.txt` 的公共发行版。先将 `VERSION` 设为要发布的版本。
 
 ```sh
-node scripts/release/stage-npm-splits.cjs /absolute/path/to/dist 1.0.69
+node scripts/release/stage-npm-splits.cjs /absolute/path/to/dist "$VERSION"
 node scripts/release/publish-npm-splits.cjs /absolute/path/to/dist/npm-split --publish
 ```
 
-先将全部资源与 checksums.txt 匹配，生成七包，再准备 tarball 并检查所有精确版本的发布状态；已存在版本只有 integrity 相同才复用。使用 `release-VERSION` dist-tag，不移动主包 latest/beta。发布中断后可重跑，不能覆盖已经发布的不同内容。
+先校验全部资源，生成 8 个分包，再准备 tarball 并检查所有精确版本的发布状态。仅当 integrity 相同时才复用已存在的版本。每个新分包使用 `release-<version>` 发布。全部分包通过校验后，正式版只推进分包 `latest`，beta 版只推进分包 `beta`。若当前标签指向相同或更高的版本则跳过，重跑可以补齐中断的更新。发布工作流串行执行，手动补发也应避免并发更新。主包渠道由原发布步骤单独管理。
 
 npm 接受上传后可能仍在处理。发布脚本先提交分包，再等待精确版本元数据可读并核对 integrity；最多等待 10 分钟，不将“上传已接受”直接视为“发布已验证”。
 
-公共 Release 工作流通过仓库变量 `DWS_STAGE_NPM_SPLITS=1` 开启此步骤，正式版和 beta 共用同一流程，并在主包渠道更新前发布分包。启用前须在七个包上分别配置 GitHub Actions Trusted Publisher，绑定 `DingTalk-Real-AI/dingtalk-workspace-cli` 的 `release.yml`（Environment 留空），并允许 `npm publish`；CI 通过 OIDC 发布，不注入 NPM_TOKEN。不存在的包须先由维护者初始化所有权；新建信任配置须在 2 天内首次成功发布，配置时间应与上线协调。上述脚本在本地运行时仍需维护者交互认证，不能使用 GitHub Actions OIDC。历史主包修复路径不重打包旧主包；独立分包脚本可补发旧版本。不改变部署流程或其他发行版的发布流程。
+公共 Release 工作流通过仓库变量 `DWS_STAGE_NPM_SPLITS=1` 开启此步骤，正式版和 beta 共用同一流程，并在主包渠道更新前发布分包。启用前须在 8 个包上分别配置 GitHub Actions Trusted Publisher，绑定 `DingTalk-Real-AI/dingtalk-workspace-cli` 的 `release.yml`（Environment 留空），并允许 `npm publish` 和 `npm dist-tag add`。CI 通过 OIDC 发布，不注入 NPM_TOKEN。不存在的包须先由维护者初始化所有权；新建信任配置须在 2 天内首次成功发布，配置时间应与上线协调。上述脚本在本地运行时仍需维护者交互认证，不能使用 GitHub Actions OIDC。历史主包修复路径不重打包旧主包；独立分包脚本可补发旧版本。不改变部署流程或其他发行版的发布流程。
 
 npmmirror 是 npmjs 的只读镜像；先发布到 npmjs，再等待镜像同步或使用 `cnpm sync PACKAGE` 请求同步。镜像版本元数据可读后，还需核对 tarball 下载与 integrity，不能仅凭同步请求成功判断资源可用。
-
-本次代码不含对 npm/pnpm 主包安装体积的重构；包管理器安装仍按现有主包处理。
-

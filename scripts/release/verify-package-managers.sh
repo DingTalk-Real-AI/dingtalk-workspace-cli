@@ -344,11 +344,12 @@ verify_npm_install() {
     npm uninstall -g dingtalk-workspace-cli >/dev/null
 }
 
-verify_npm() {
+verify_npm() (
+  # Verify with an empty cache before any split is published. Keep pack,
+  # install and uninstall offline, scoped to this npm verification only.
+  export npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
   need_cmd npm
   need_cmd node
-  need_cmd tar
-  need_cmd unzip
   need_cmd diff
   need_file "$NPM_STAGE_DIR/package.json"
 
@@ -366,7 +367,7 @@ verify_npm() {
   verify_npm_install "$tarball_path" "generic-fallback"
 
   [ -n "${DWS_VERIFY_NPM_TARBALL:-}" ] || rm -f "$tarball_path"
-}
+)
 
 verify_brew() {
   need_cmd brew

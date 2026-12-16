@@ -11,13 +11,13 @@ import (
 	"testing"
 )
 
-func TestNPMPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
+func TestNPMSplitPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node required")
 	}
 	dist := t.TempDir()
-	names := []string{"dws-darwin-arm64.tar.gz", "dws-darwin-amd64.tar.gz", "dws-linux-arm64.tar.gz", "dws-linux-amd64.tar.gz", "dws-windows-arm64.zip", "dws-windows-amd64.zip", "dws-skills.zip"}
+	names := []string{"dws-darwin-arm64.tar.gz", "dws-darwin-amd64.tar.gz", "dws-linux-arm64.tar.gz", "dws-linux-amd64.tar.gz", "dws-windows-arm64.zip", "dws-windows-amd64.zip", "dws-openharmony-arm64.tar.gz", "dws-skills.zip"}
 	var checksums strings.Builder
 	for _, name := range names {
 		content := []byte("fixture for " + name)
@@ -33,7 +33,12 @@ func TestNPMPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, script, dist, "1.2.3")
+	mainRoot := filepath.Join(dist, "npm", "dingtalk-workspace-cli")
+	template := readTextFile(t, "../../build/npm/package.json.tmpl")
+	mainPath := filepath.Join(mainRoot, "package.json")
+	mustWriteFile(t, mainPath, []byte(strings.ReplaceAll(template, "__VERSION__", "1.2.3")), 0o644)
+	t.Setenv("DWS_STAGE_NPM_SPLITS", "1")
+	cmd := exec.Command(node, script, dist, "1.2.3", "--main")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("stage: %v %s", err, out)
 	}
@@ -47,10 +52,31 @@ func TestNPMPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
 	if err := json.Unmarshal(data, &index); err != nil {
 		t.Fatal(err)
 	}
-	if len(index.Packages) != 7 {
+	var main struct {
+		OS, CPU              []string
+		OptionalDependencies map[string]string
+		DWSUpgrade           struct {
+			Assets map[string]struct {
+				SHA256 string
+				Size   int
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(readTextFile(t, mainPath)), &main); err != nil {
+		t.Fatal(err)
+	}
+	if main.OS != nil || main.CPU != nil || len(main.OptionalDependencies) != 8 || len(main.DWSUpgrade.Assets) != 8 {
+		t.Fatalf("unexpected main manifest: %+v", main)
+	}
+	if len(index.Packages) != 8 {
 		t.Fatalf("packages = %d", len(index.Packages))
 	}
 	for _, pkg := range index.Packages {
+		data := []byte("fixture for " + pkg.Asset)
+		anchor := main.DWSUpgrade.Assets[pkg.Asset]
+		if anchor.Size != len(data) || anchor.SHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) || main.OptionalDependencies[pkg.Name] != "1.2.3" {
+			t.Fatalf("missing exact dependency or resource anchor for %s", pkg.Name)
+		}
 		if pkg.Name != "dingtalk-workspace-cli-"+pkg.Directory {
 			t.Fatalf("name: %s", pkg.Name)
 		}
@@ -77,6 +103,9 @@ func TestNPMPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
 		if manifest["scripts"] != nil {
 			t.Fatal("split package has executable lifecycle scripts")
 		}
+		if pkg.Directory == "openharmony-arm64" && (pkg.Asset != "dws-openharmony-arm64.tar.gz" || manifest["os"].([]any)[0] != "openharmony" || manifest["cpu"].([]any)[0] != "arm64") {
+			t.Fatal("wrong OpenHarmony platform mapping")
+		}
 		if pkg.Directory == "win32-x64" && (manifest["os"].([]any)[0] != "win32" || manifest["cpu"].([]any)[0] != "x64") {
 			t.Fatal("wrong npm platform names")
 		}
@@ -84,5 +113,59 @@ func TestNPMPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
 	cmd = exec.Command(node, script, dist, "1.2.3-internal.1")
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "only public") {
 		t.Fatalf("private publication target accepted: %v %s", err, out)
+	}
+}
+
+func TestNPMSplitDistTagAdvancement(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	script, err := filepath.Abs("../../scripts/release/publish-npm-splits.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const code = `
+const assert = require("node:assert/strict");
+const { advanceChannel } = require(process.argv[1]);
+const registry = "https://registry.npmjs.org";
+const name = "dingtalk-workspace-cli-openharmony-arm64";
+function scenario(version, existing, expected, mode = "") {
+  const tags = { ...existing, ["release-" + version]: version };
+  const writes = [];
+  const run = args => {
+    assert.equal(args[args.indexOf("--registry") + 1], registry);
+    if (args[0] === "view") {
+      assert.deepEqual(args.slice(0, 3), ["view", name + "@" + version, "dist-tags"]);
+      assert.ok(args.includes("--prefer-online"));
+      if (mode === "read-error") return { status: 1 };
+      return { status: 0, stdout: JSON.stringify(tags) };
+    }
+    assert.deepEqual(args.slice(0, 3), ["dist-tag", "add", name + "@" + version]);
+    writes.push(args[3]);
+    if (mode === "write-error") return { status: 1 };
+    if (mode !== "stale") tags[args[3]] = version;
+    return { status: 0 };
+  };
+  advanceChannel({ version, registry }, name, ".", run);
+  assert.deepEqual(writes, expected);
+  assert.deepEqual(tags, { ...existing, ["release-" + version]: version, ...(expected.length ? { [expected[0]]: version } : {}) });
+}
+scenario("1.10.0", { latest: "1.9.99", beta: "1.11.0-beta.1" }, ["latest"]);
+scenario("1.2.3", { latest: "1.2.3" }, []);
+scenario("1.2.3", { latest: "2.0.0" }, []);
+scenario("1.2.3", {}, ["latest"]);
+scenario("1.2.3-beta.10", { latest: "1.2.2", beta: "1.2.3-beta.9" }, ["beta"]);
+scenario("1.2.3-beta.1", { latest: "1.0.0" }, ["beta"]);
+scenario("1.2.3-beta.2", { beta: "1.2.3-beta.10" }, []);
+scenario("1.2.3-beta.1", { beta: "1.2.3" }, []);
+scenario("1.2.3-beta.1", { beta: "1.2.3-beta.1" }, []);
+assert.throws(() => scenario("1.2.3", { latest: "unknown" }, []), /unexpected/);
+for (const mode of ["read-error", "write-error", "stale"]) {
+  assert.throws(() => scenario("1.2.3", { latest: "1.2.2" }, [], mode), /cannot|unconfirmed/);
+}
+`
+	if out, err := exec.Command(node, "-e", code, script).CombinedOutput(); err != nil {
+		t.Fatalf("split dist-tags: %v %s", err, out)
 	}
 }

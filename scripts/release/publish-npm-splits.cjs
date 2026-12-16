@@ -42,19 +42,58 @@ function errorCode(result) {
   try { return JSON.parse(result.stdout).error?.code || "unknown"; }
   catch { return result.stderr?.match(/npm (?:error|ERR!) code (\S+)/)?.[1] || "unknown"; }
 }
+const PUBLIC_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/;
+
+// Compare only versions the public release workflow accepts. In particular,
+// beta.10 follows beta.9 and the stable release follows every same-core beta.
+function compareVersions(a, b) {
+  const left = typeof a === "string" && PUBLIC_VERSION.exec(a);
+  const right = typeof b === "string" && PUBLIC_VERSION.exec(b);
+  if (!left || !right) throw new Error("unexpected split channel version");
+  for (let i = 1; i <= 4; i++) {
+    if (left[i] === right[i]) continue;
+    if (!left[i]) return 1;
+    if (!right[i]) return -1;
+    return BigInt(left[i]) > BigInt(right[i]) ? 1 : -1;
+  }
+  return 0;
+}
+
+// release.yml serializes publishers. Read directly before each update, also
+// on reruns where the immutable package was already available.
+function advanceChannel(index, name, root, run = npm) {
+  const { version, registry } = index;
+  const tag = version.includes("-beta.") ? "beta" : "latest";
+  const spec = `${name}@${version}`;
+  function readTag() {
+    // An exact spec works even on a new package with no latest yet.
+    const result = run(["view", spec, "dist-tags", "--json", "--registry", registry, "--prefer-online"], root);
+    if (result.status !== 0) throw new Error(`cannot read dist-tags for ${name}`);
+    const tags = parsed(result);
+    if (!tags || typeof tags !== "object" || Array.isArray(tags)) throw new Error("invalid npm dist-tags");
+    return tags[tag];
+  }
+  const current = readTag();
+  if (current !== undefined && compareVersions(current, version) >= 0) return;
+  const result = run(["dist-tag", "add", spec, tag, "--registry", registry], root);
+  if (result.status !== 0) throw new Error(`cannot advance ${name} ${tag} (${errorCode(result)})`);
+  if (compareVersions(readTag(), version) < 0) throw new Error(`unconfirmed ${name} ${tag} update`);
+  process.stdout.write(`Advanced ${name} ${tag} to ${version}\n`);
+}
+
 async function main() {
   const [directory, action] = process.argv.slice(2);
   if (!directory || action !== "--publish") throw new Error("usage: publish-npm-splits.cjs <npm-split-directory> --publish");
   const root = path.resolve(directory);
   const index = JSON.parse(fs.readFileSync(path.join(root, "index.json"), "utf8"));
-  if (index.format !== 1 || !Array.isArray(index.packages) || index.packages.length !== 7) throw new Error("incomplete split package index");
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/.test(index.version) ||
+  if (index.format !== 1 || !Array.isArray(index.packages) || index.packages.length !== 8) throw new Error("incomplete split package index");
+  if (typeof index.version !== "string" || !PUBLIC_VERSION.test(index.version) ||
       index.prefix !== "dingtalk-workspace-cli" || index.edition !== "public" ||
       index.registry !== "https://registry.npmjs.org") throw new Error("only public DWS packages can be published to npmjs");
   const prepared = [];
   const seen = new Set();
   for (const entry of index.packages) {
-    if (!/^(darwin|linux|win32)-(arm64|x64)$|^skills$/.test(entry.directory)) throw new Error("invalid split package directory");
+    if (!/^(?:(?:darwin|linux|win32)-(?:arm64|x64)|openharmony-arm64|skills)$/.test(entry.directory)) throw new Error("invalid split package directory");
     if (seen.has(entry.directory)) throw new Error("duplicate split package");
     seen.add(entry.directory);
     const dir = path.join(root, entry.directory);
@@ -63,7 +102,13 @@ async function main() {
         manifest.scripts || manifest.dependencies || manifest.optionalDependencies || manifest.publishConfig?.registry !== index.registry ||
         manifest.dwsUpgrade?.edition !== index.edition || manifest.dwsUpgrade?.asset !== entry.asset ||
         manifest.dwsUpgrade?.sha256 !== entry.sha256 || manifest.dwsUpgrade?.size !== entry.size || manifest.dwsUpgrade?.format !== 1) throw new Error("split package manifest differs from publication index");
-    if (!/^dws-(?:(?:darwin|linux)-(?:arm64|amd64)\.tar\.gz|windows-(?:arm64|amd64)\.zip|skills\.zip)$/.test(entry.asset)) throw new Error("unexpected upgrade asset");
+    if (!/^dws-(?:(?:darwin|linux)-(?:arm64|amd64)\.tar\.gz|windows-(?:arm64|amd64)\.zip|openharmony-arm64\.tar\.gz|skills\.zip)$/.test(entry.asset)) throw new Error("unexpected upgrade asset");
+    const [os, cpu] = entry.directory.split("-");
+    const platform = entry.directory.replace(/^win32-/, "windows-").replace(/-x64$/, "-amd64");
+    const extension = os === "win32" || os === "skills" ? "zip" : "tar.gz";
+    if (entry.asset !== `dws-${platform}.${extension}` ||
+        JSON.stringify(manifest.os) !== JSON.stringify(cpu ? [os] : undefined) ||
+        JSON.stringify(manifest.cpu) !== JSON.stringify(cpu ? [cpu] : undefined)) throw new Error("split platform mismatch");
     const asset = fs.readFileSync(path.join(dir, "assets", entry.asset));
     if (asset.length !== entry.size || crypto.createHash("sha256").update(asset).digest("hex") !== entry.sha256) throw new Error("split asset changed after staging");
     if (fs.readFileSync(path.join(dir, "assets", "checksums.txt"), "utf8") !== `${entry.sha256}  ${entry.asset}\n`) throw new Error("split checksums changed after staging");
@@ -128,6 +173,8 @@ async function main() {
     if (Date.now() >= deadline) throw new Error(`npm processing is still pending: ${pending.map(item => item.entry.name).join(", ")}; retry to reconcile`);
     await new Promise(resolve => setTimeout(resolve, 15000));
   }
+  // Do not expose any channel until the entire immutable set has verified.
+  for (const { entry } of prepared) advanceChannel(index, entry.name, root);
 }
 if (require.main === module) main().catch(error => { process.stderr.write(error.message + "\n"); process.exitCode = 1; });
-module.exports = { npmEntrypoint, npm };
+module.exports = { npmEntrypoint, npm, advanceChannel };

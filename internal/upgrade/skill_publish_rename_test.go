@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -89,22 +90,80 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("file link failure with non-EEXIST error surfaces", func(t *testing.T) {
+	t.Run("link permission or capability errors use exclusive copy", func(t *testing.T) {
 		dir := t.TempDir()
-		source := filepath.Join(dir, "source")
-		destination := filepath.Join(dir, "destination")
+		source, destination := filepath.Join(dir, "source"), filepath.Join(dir, "destination")
+		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
+		for _, failure := range []error{os.ErrPermission, syscall.EPERM, syscall.EACCES, syscall.ENOTSUP, syscall.ENOSYS, errors.ErrUnsupported} {
+			t.Run(failure.Error(), func(t *testing.T) {
+				testseam.Swap(t, &skillPathLink, func(string, string) error { return &os.LinkError{Op: "link", Err: failure} })
+				if err := os.WriteFile(source, []byte("payload"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				before, err := os.Stat(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := renameSkillPathNoReplace(source, destination); err != nil {
+					t.Fatal(err)
+				}
+				after, err := os.Stat(destination)
+				if err != nil || after.Mode().Perm() != before.Mode().Perm() {
+					t.Fatalf("copied permissions: %v %v", after, err)
+				}
+				if _, err := os.Lstat(source); !os.IsNotExist(err) {
+					t.Fatalf("source left behind: %v", err)
+				}
+				if err := os.WriteFile(source, []byte("next"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := renameSkillPathNoReplace(source, destination); !errors.Is(err, os.ErrExist) {
+					t.Fatalf("occupied copy target: %v", err)
+				}
+				for name, want := range map[string]string{source: "next", destination: "payload"} {
+					if got, err := os.ReadFile(name); err != nil || string(got) != want {
+						t.Fatalf("%s: %q %v", name, got, err)
+					}
+					if err := os.Remove(name); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("failed exclusive copy preserves source and retracts partial output", func(t *testing.T) {
+		dir := t.TempDir()
+		source, destination := filepath.Join(dir, "source"), filepath.Join(dir, "destination")
 		if err := os.WriteFile(source, []byte("payload"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
 		testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
-		_, err := renameSkillPathNoReplace(source, destination)
-		if !errors.Is(err, os.ErrPermission) {
-			t.Fatalf("link error must surface, got %v", err)
+		testseam.Swap(t, &skillPathSync, func(*os.File) error { return os.ErrInvalid })
+		if _, err := renameSkillPathNoReplace(source, destination); !errors.Is(err, os.ErrInvalid) {
+			t.Fatalf("sync error: %v", err)
 		}
-		if _, statErr := os.Lstat(source); statErr != nil {
-			t.Fatalf("source must be preserved: %v", statErr)
+		if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+			t.Fatalf("partial file retained: %v", err)
 		}
+		if data, err := os.ReadFile(source); err != nil || string(data) != "payload" {
+			t.Fatalf("source changed: %q %v", data, err)
+		}
+	})
+
+	t.Run("directory claim survives linkless publication", func(t *testing.T) {
+		dir := t.TempDir()
+		source, destination := filepath.Join(dir, "source"), filepath.Join(dir, "destination")
+		seedUpgradeSkill(t, source, "payload", false)
+		forceChildMove(t)
+		testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+		publication, err := PublishSkillPathNoReplace(source, destination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ReleaseSkillPathPublications([]SkillPathPublication{publication})
+		assertUpgradeSkillContent(t, destination, "payload")
 	})
 
 	t.Run("refuses an occupied directory destination via mkdir EEXIST", func(t *testing.T) {

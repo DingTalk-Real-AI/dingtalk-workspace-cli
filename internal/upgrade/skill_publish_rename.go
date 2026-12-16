@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // errNoReplaceRenameUnsupported marks a platform that has no atomic no-replace
@@ -57,7 +58,7 @@ func renameSkillPathNoReplaceFallback(source, destination string) (string, error
 	case info.IsDir():
 		return renameSkillDirNoReplaceFallback(source, destination)
 	case info.Mode().IsRegular():
-		return "", renameSkillFileNoReplaceFallback(source, destination)
+		return "", renameSkillFileNoReplaceFallback(source, destination, info.Mode().Perm())
 	default:
 		return "", &os.LinkError{
 			Op: "rename", Old: source, New: destination,
@@ -173,7 +174,7 @@ func moveSkillDirChildNoReplace(source, destination string) error {
 		_, err := renameSkillDirNoReplaceFallback(source, destination)
 		return err
 	case info.Mode().IsRegular():
-		return renameSkillFileNoReplaceFallback(source, destination)
+		return renameSkillFileNoReplaceFallback(source, destination, info.Mode().Perm())
 	case info.Mode()&os.ModeSymlink != 0:
 		return renameSkillSymlinkNoReplaceFallback(source, destination)
 	default:
@@ -261,14 +262,21 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 	return nil
 }
 
-// renameSkillFileNoReplaceFallback uses os.Link, which atomically fails if the
-// destination exists, then removes the source to complete the move.
-func renameSkillFileNoReplaceFallback(source, destination string) error {
+// When hard links are unavailable, copyRegularSkillFile creates the target
+// with O_EXCL, syncs its contents and restores permissions before unlinking.
+func renameSkillFileNoReplaceFallback(source, destination string, mode os.FileMode) error {
 	if err := skillPathLink(source, destination); err != nil {
-		if os.IsExist(err) {
+		if errors.Is(err, os.ErrExist) {
 			return &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
 		}
-		return fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
+		if !errors.Is(err, os.ErrPermission) && !errors.Is(err, errors.ErrUnsupported) &&
+			!errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) &&
+			!errors.Is(err, syscall.EOPNOTSUPP) && !isCrossDeviceError(err) {
+			return fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
+		}
+		if err := copyRegularSkillFile(source, destination, mode); err != nil {
+			return fmt.Errorf("独占复制 Skill 文件失败 %s: %w", destination, err)
+		}
 	}
 	return skillPathRemove(source)
 }

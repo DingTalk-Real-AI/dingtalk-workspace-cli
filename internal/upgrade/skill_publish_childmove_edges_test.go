@@ -118,7 +118,7 @@ func TestCrossPlatformCoverageChildMoveEdges(t *testing.T) {
 		destination := filepath.Join(dir, "destination")
 		seedUpgradeSkill(t, source, "payload", false)
 		forceChildMove(t)
-		testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+		testseam.Swap(t, &skillPathLink, func(string, string) error { return errors.New("link I/O failure") })
 		testseam.Swap(t, &skillPathRemove, func(path string) error {
 			if path == destination {
 				return os.ErrPermission
@@ -157,7 +157,7 @@ func TestCrossPlatformCoverageChildMoveEdges(t *testing.T) {
 		// breaks the rollback rename of the already relocated first child.
 		testseam.Swap(t, &skillPathLink, func(source, _ string) error {
 			if filepath.Base(source) == "second" {
-				return os.ErrPermission
+				return errors.New("link I/O failure")
 			}
 			return os.Link(source, filepath.Join(destination, filepath.Base(source)))
 		})

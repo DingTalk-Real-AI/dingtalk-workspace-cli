@@ -2,8 +2,9 @@
 
 "use strict";
 
-const fs = require("fs");
-const crypto = require("crypto");
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
 const os = require("os");
 const path = require("path");
 const childProcess = require("child_process");
@@ -135,11 +136,8 @@ const PLATFORM_MAP = {
   "linux-arm64": "dws-linux-arm64.tar.gz",
   "win32-x64": "dws-windows-amd64.zip",
   "win32-arm64": "dws-windows-arm64.zip",
+  "openharmony-arm64": "dws-openharmony-arm64.tar.gz",
 };
-
-function run(command, args) {
-  childProcess.execFileSync(command, args, { stdio: "inherit" });
-}
 
 function ensureCleanDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -408,7 +406,7 @@ function destinationExistsError(destination) {
 
 // moveChildIntoClaimNoClobberSync moves one staged child into the claimed
 // destination through an atomic no-clobber primitive: directories recursively
-// claim with mkdir, regular files publish via fs.linkSync, and symlinks are
+// claim with mkdir, files use link or exclusive copy, and symlinks are
 // recreated with fs.symlinkSync. Every primitive fails with EEXIST when the
 // destination entry was taken concurrently, so no step can replace a foreign
 // object the way a plain rename would.
@@ -462,22 +460,34 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
     return;
   }
   if (sourceStat.isFile()) {
-    try {
-      fns.linkFn(source, destination);
-    } catch (err) {
-      if (err && err.code === "EEXIST") throw destinationExistsError(destination);
-      throw err;
+    let copy = process.platform === "openharmony";
+    if (!copy) {
+      try {
+        fns.linkFn(source, destination);
+      } catch (err) {
+        if (err.code === "EEXIST") throw destinationExistsError(destination);
+        if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(err.code)) throw err;
+        copy = true;
+      }
     }
+    if (copy) {
+      try {
+        fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+      } catch (err) {
+        if (err.code === "EEXIST") throw destinationExistsError(destination);
+        throw err;
+      }
+    }
+    const published = copy ? fs.lstatSync(destination) : sourceStat;
     try {
+      if (copy) fns.chmodFn(destination, sourceStat.mode & 0o777);
       fs.unlinkSync(source);
     } catch (err) {
       try {
-        const destStat = fs.lstatSync(destination, { bigint: true });
-        if (destStat.ino === sourceStat.ino && destStat.dev === sourceStat.dev) {
-          fs.unlinkSync(destination);
-        }
+        const live = fs.lstatSync(destination);
+        if (live.ino === published.ino && live.dev === published.dev) fs.unlinkSync(destination);
       } catch (_) {
-        // Best effort; the error below names both retained paths.
+        // Leave unverifiable entries in place.
       }
       throw err;
     }
@@ -555,6 +565,25 @@ function defaultClaimFns(renameFn) {
   };
 }
 
+// Only rename over the empty directory we just claimed with mkdir. Never
+// try a replacing rename for a file, link or unclaimed destination.
+function renameOverClaimSync(source, destination, claim, renameFn) {
+  try {
+    renameFn(source, destination);
+    return true;
+  } catch (err) {
+    const live = fs.lstatSync(destination, { bigint: true });
+    if (!live.isDirectory() || live.dev !== claim.dev || live.ino !== claim.ino) {
+      throw destinationExistsError(destination);
+    }
+    if (!["EEXIST", "ENOTEMPTY", "EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"].includes(err.code)) {
+      removeClaimIfEmptySync(destination);
+      throw err;
+    }
+    return false;
+  }
+}
+
 function renamePathNoReplaceSync(source, destination, renameFn = fs.renameSync) {
   const sourceStat = fs.lstatSync(source);
   if (sourceStat.isDirectory() && !sourceStat.isSymbolicLink()) {
@@ -567,6 +596,8 @@ function renamePathNoReplaceSync(source, destination, renameFn = fs.renameSync) 
       }
       throw err;
     }
+    const claim = fs.lstatSync(destination, { bigint: true });
+    if (renameOverClaimSync(source, destination, claim, fs.renameSync)) return;
     moveChildrenIntoClaimSync(source, destination, sourceStat.mode & 0o777, fns);
     try {
       fs.rmdirSync(source);
@@ -601,28 +632,7 @@ function renamePathNoReplaceSync(source, destination, renameFn = fs.renameSync) 
     return;
   }
   if (sourceStat.isFile()) {
-    try {
-      fs.linkSync(source, destination);
-    } catch (err) {
-      if (err && err.code === "EEXIST") {
-        throw destinationExistsError(destination);
-      }
-      throw err;
-    }
-    try {
-      fs.unlinkSync(source);
-    } catch (err) {
-      try {
-        const destStat = fs.lstatSync(destination);
-        if (destStat.ino === sourceStat.ino && destStat.dev === sourceStat.dev) {
-          fs.unlinkSync(destination);
-        }
-      } catch (retractErr) {
-        throw new Error(`Skill move state uncertain; source ${source} and dest ${destination} retained: ${err.message}; retract failed: ${retractErr.message}`);
-      }
-      throw err;
-    }
-    return;
+    return moveChildIntoClaimNoClobberSync(source, destination, defaultClaimFns(renameFn));
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
 }
@@ -809,6 +819,222 @@ function backupAndRemoveSkillDir(homeDir, dir, backups = null, options = {}) {
   return target;
 }
 
+// Resolve data packages without executing their code. Only an absent optional
+// dependency may fall back: a broken or modified installed package is fatal.
+function verifiedAsset(suffix, filename) {
+  const name = `dingtalk-workspace-cli-${suffix}`;
+  const main = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
+  let manifestPath;
+  try {
+    manifestPath = require.resolve(`${name}/package.json`);
+  } catch (err) {
+    if (err.code !== "MODULE_NOT_FOUND") throw err;
+  }
+  const anchor = main.dwsUpgrade?.assets?.[filename];
+  if (manifestPath) {
+    const split = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (split.name !== name || split.version !== main.version || !anchor) {
+      throw new Error(`unexpected or unanchored npm package: ${name}`);
+    }
+  }
+  const dir = path.join(manifestPath ? path.dirname(manifestPath) : __dirname, "assets");
+  const archive = path.join(dir, filename);
+  if (!fs.existsSync(archive)) {
+    throw new Error(`missing ${suffix === "skills" ? "skills" : "platform"} archive: ${archive}`);
+  }
+  const lines = fs.readFileSync(path.join(dir, "checksums.txt"), "utf8").split(/\r?\n/);
+  const hashes = lines.map(line => line.match(/^([a-fA-F0-9]{64})\s+\*?(\S+)\s*$/))
+    .filter(match => match && match[2] === filename);
+  if (hashes.length !== 1) throw new Error(`missing or duplicate SHA256 for ${filename}`);
+  const data = fs.readFileSync(archive);
+  const sha256 = crypto.createHash("sha256").update(data).digest("hex");
+  if (sha256 !== hashes[0][1].toLowerCase() ||
+      (anchor && (anchor.sha256 !== sha256 || anchor.size !== data.length))) {
+    throw new Error(`SHA256 mismatch for ${filename}`);
+  }
+  return data;
+}
+
+// Only ordinary files and directories are ever materialized, under a fresh
+// root. Reject Windows drive/UNC paths, alternate streams and dot aliases on
+// every host. Exclusive creation also rejects duplicate or aliased entries.
+const MAX_EXPANDED_BYTES = 512 * 1024 * 1024;
+function writeArchiveEntry(root, name, directory, data, mode) {
+  if (!name || /^[\\/]/.test(name) || /[\\:\x00-\x1f]/.test(name)) {
+    throw new Error(`unsafe archive path: ${name}`);
+  }
+  const parts = name.split("/").filter(part => part && part !== ".");
+  if (parts.some(part => /^[. ]+$/.test(part) || (process.platform === "win32" &&
+      (/[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part)))) ||
+      (!directory && (!parts.length || name.endsWith("/")))) {
+    throw new Error(`unsafe archive path: ${name}`);
+  }
+  const dest = path.join(root, ...parts);
+  if (directory) {
+    if (data.length) throw new Error("unexpected directory payload");
+    fs.mkdirSync(dest, { recursive: true });
+    return;
+  }
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, data, { flag: "wx", mode: 0o600 });
+  fs.chmodSync(dest, mode & 0o111 ? 0o755 : 0o644);
+}
+
+function tarString(field) {
+  const nul = field.indexOf(0);
+  return field.toString("utf8", 0, nul < 0 ? field.length : nul);
+}
+
+function tarNumber(field) {
+  const value = tarString(field).trim();
+  if (!/^[0-7]+$/.test(value)) throw new Error("invalid tar octal field");
+  return parseInt(value, 8);
+}
+
+// PAX lengths count bytes including the length prefix and terminating LF.
+function readPax(data, attrs) {
+  for (let i = 0; i < data.length;) {
+    const space = data.indexOf(32, i);
+    if (space <= i) throw new Error("invalid PAX length");
+    const length = data.toString("utf8", i, space);
+    const end = i + Number(length);
+    if (!/^[1-9]\d*$/.test(length) || end <= space + 2 || end > data.length || data[end - 1] !== 10) {
+      throw new Error("invalid PAX record");
+    }
+    const record = data.toString("utf8", space + 1, end - 1);
+    const equals = record.indexOf("=");
+    if (equals <= 0) throw new Error("invalid PAX attribute");
+    const key = record.slice(0, equals);
+    const value = record.slice(equals + 1);
+    if (key === "linkpath" || key.startsWith("GNU.sparse.")) throw new Error("unsupported PAX entry");
+    if (key === "path") attrs.path = value;
+    if (key === "size") {
+      if (!/^\d+$/.test(value)) throw new Error("invalid PAX size");
+      attrs.size = Number(value);
+    }
+    i = end;
+  }
+}
+
+function extractTarGz(compressed, root) {
+  const tar = zlib.gunzipSync(compressed, { maxOutputLength: MAX_EXPANDED_BYTES });
+  const global = {};
+  let next = {};
+  for (let i = 0; i + 512 <= tar.length;) {
+    const header = tar.subarray(i, i + 512);
+    if (header.every(byte => byte === 0)) {
+      if (tar.subarray(i).some(byte => byte !== 0)) throw new Error("trailing tar data");
+      return;
+    }
+    const checksum = header.reduce((sum, byte, offset) =>
+      sum + (offset >= 148 && offset < 156 ? 32 : byte), 0);
+    if (tarNumber(header.subarray(148, 156)) !== checksum) throw new Error("tar header checksum mismatch");
+    const type = String.fromCharCode(header[156]);
+    const metadata = ["x", "g", "L"].includes(type);
+    if (!metadata && !["0", "\0", "5"].includes(type)) throw new Error("unsupported tar link or special entry");
+    const size = tarNumber(header.subarray(124, 136));
+    const length = metadata ? size : (next.size ?? global.size ?? size);
+    i += 512;
+    if (!Number.isSafeInteger(length) || length > tar.length - i) throw new Error("truncated tar entry");
+    const data = tar.subarray(i, i + length);
+    i += Math.ceil(length / 512) * 512;
+    if (type === "x" || type === "g") {
+      readPax(data, type === "g" ? global : next);
+    } else if (type === "L") {
+      next.path = tarString(data);
+    } else {
+      const prefix = header.toString("latin1", 257, 263) === "ustar\0" ? tarString(header.subarray(345, 500)) : "";
+      const name = (prefix ? prefix + "/" : "") + tarString(header.subarray(0, 100));
+      writeArchiveEntry(root, next.path ?? global.path ?? name, type === "5", data, tarNumber(header.subarray(100, 108)));
+      next = {};
+    }
+  }
+  throw new Error("truncated tar archive");
+}
+
+// IEEE CRC32 (also on Node 16, where zlib has no crc32 helper).
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n;
+});
+
+function crc32(data) {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function checkZipExtra(extra) {
+  for (let i = 0; i < extra.length;) {
+    const id = extra.readUInt16LE(i);
+    const size = extra.readUInt16LE(i + 2);
+    i += 4 + size;
+    // PKWARE Unix and ASi Unix may carry link targets after the fixed fields.
+    if (i > extra.length || id === 1 || (id === 0x000d && size > 12) || (id === 0x756e && size > 14)) {
+      throw new Error("unsupported ZIP extra field or link");
+    }
+  }
+}
+
+// The central directory supplies sizes even with a trailing data descriptor.
+// The local header may have a different extra-field length, so use its own
+// lengths to find the payload and compare both names before writing.
+function extractZip(zip, root) {
+  let end = zip.length - 22;
+  while (end >= Math.max(0, zip.length - 22 - 0xffff)) {
+    if (zip.readUInt32LE(end) === 0x06054b50 && end + 22 + zip.readUInt16LE(end + 20) === zip.length) break;
+    end--;
+  }
+  if (end < Math.max(0, zip.length - 22 - 0xffff) || zip.readUInt32LE(end + 4) !== 0 ||
+      zip.readUInt16LE(end + 8) !== zip.readUInt16LE(end + 10)) throw new Error("invalid ZIP end record");
+  const count = zip.readUInt16LE(end + 10);
+  const central = zip.readUInt32LE(end + 16);
+  if (central + zip.readUInt32LE(end + 12) !== end || count === 0xffff) throw new Error("invalid ZIP directory");
+  let pos = central;
+  let expanded = 0;
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > end || zip.readUInt32LE(pos) !== 0x02014b50) throw new Error("invalid ZIP entry");
+    const flags = zip.readUInt16LE(pos + 8);
+    const method = zip.readUInt16LE(pos + 10);
+    const crc = zip.readUInt32LE(pos + 16);
+    const packed = zip.readUInt32LE(pos + 20);
+    const size = zip.readUInt32LE(pos + 24);
+    const nameLength = zip.readUInt16LE(pos + 28);
+    const nameEnd = pos + 46 + nameLength;
+    const extraEnd = nameEnd + zip.readUInt16LE(pos + 30);
+    const mode = zip.readUInt16LE(pos + 40);
+    const local = zip.readUInt32LE(pos + 42);
+    const raw = zip.subarray(pos + 46, nameEnd);
+    const utf8 = raw.toString("utf8");
+    const name = flags & 0x800 || Buffer.from(utf8).equals(raw) ? utf8 : raw.toString("latin1");
+    const kind = mode & 0o170000;
+    const directory = name.endsWith("/") || kind === 0o040000;
+    if (kind && kind !== (directory ? 0o040000 : 0o100000)) throw new Error("unsupported ZIP link or special entry");
+    if ((flags & ~0x80e) || (method !== 0 && method !== 8) || zip.readUInt16LE(pos + 34) !== 0) {
+      throw new Error("unsupported ZIP flags or compression");
+    }
+    pos = extraEnd + zip.readUInt16LE(pos + 32);
+    if (pos > end || local + 30 > central || zip.readUInt32LE(local) !== 0x04034b50 ||
+        zip.readUInt16LE(local + 6) !== flags || zip.readUInt16LE(local + 8) !== method ||
+        zip.readUInt16LE(local + 26) !== nameLength || !raw.equals(zip.subarray(local + 30, local + 30 + nameLength))) {
+      throw new Error("invalid ZIP local header");
+    }
+    if (!(flags & 8) && (zip.readUInt32LE(local + 14) !== crc || zip.readUInt32LE(local + 18) !== packed ||
+        zip.readUInt32LE(local + 22) !== size)) throw new Error("inconsistent ZIP sizes or CRC32");
+    const extra = local + 30 + nameLength;
+    const start = extra + zip.readUInt16LE(local + 28);
+    expanded += size;
+    if (start + packed > central || expanded > MAX_EXPANDED_BYTES) throw new Error("invalid ZIP bounds");
+    checkZipExtra(zip.subarray(nameEnd, extraEnd));
+    checkZipExtra(zip.subarray(extra, start));
+    const bytes = zip.subarray(start, start + packed);
+    const data = method === 0 ? bytes : zlib.inflateRawSync(bytes, { maxOutputLength: Math.max(1, size) });
+    if (data.length !== size || crc32(data) !== crc) throw new Error(`ZIP size or CRC32 mismatch: ${name}`);
+    writeArchiveEntry(root, name, directory, data, mode);
+  }
+  if (pos !== end) throw new Error("inconsistent ZIP directory length");
+}
+
 function findBinary(root) {
   const entries = fs.readdirSync(root, { withFileTypes: true });
   for (const entry of entries) {
@@ -827,25 +1053,15 @@ function findBinary(root) {
   return "";
 }
 
-function extractArchive(archivePath, destDir) {
+function extractArchive(filename, data, destDir) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dws-npm-bin-"));
   try {
-    if (archivePath.endsWith(".tar.gz")) {
-      run("tar", ["-xzf", archivePath, "-C", tmpDir]);
-    } else if (process.platform === "win32") {
-      run("powershell.exe", [
-        "-NoLogo",
-        "-NoProfile",
-        "-Command",
-        `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${tmpDir.replace(/'/g, "''")}' -Force`,
-      ]);
-    } else {
-      run("unzip", ["-q", archivePath, "-d", tmpDir]);
-    }
+    if (filename.endsWith(".tar.gz")) extractTarGz(data, tmpDir);
+    else extractZip(data, tmpDir);
 
     const binaryPath = findBinary(tmpDir);
     if (!binaryPath) {
-      throw new Error(`dws binary not found in archive ${archivePath}`);
+      throw new Error(`dws binary not found in archive ${filename}`);
     }
 
     ensureCleanDir(destDir);
@@ -858,20 +1074,6 @@ function extractArchive(archivePath, destDir) {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-}
-
-function extractSkills(zipPath, destDir) {
-  ensureCleanDir(destDir);
-  if (process.platform === "win32") {
-    run("powershell.exe", [
-      "-NoLogo",
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
-    ]);
-    return;
-  }
-  run("unzip", ["-q", zipPath, "-d", destDir]);
 }
 
 function copyChildren(srcDir, destDir) {
@@ -1164,19 +1366,9 @@ function rollbackPublishedSkillPath(publication, options = {}) {
   cleanupRoot();
 }
 
-// Publish a staged Skill directory with a truly atomic no-replace claim.
-// fs.mkdirSync fails with EEXIST when anything occupies the destination, so
-// the claim itself is the existence check — there is no check-then-rename
-// window a concurrent file, symlink, or empty directory could slip through
-// (fs.renameSync replaces the destination outright on every platform,
-// including Windows where libuv passes MOVEFILE_REPLACE_EXISTING). Children
-// then move into the claimed directory one by one; each child rename targets
-// a path inside a directory this transaction owns, so no step can replace a
-// foreign object. The publication identity is the claim's: it is captured
-// after the claim succeeds and re-verified by the caller once the move
-// completes. On a failed child move the relocated children are moved back and
-// only the (now empty) claim is removed, so the destination returns to the
-// foreign object or to nothing — never to a partial publication.
+// The mkdir claim protects concurrent writers. A successful whole-directory
+// rename carries the staged inode. On filesystems that require child moves
+// the claim inode survives instead. Both paths verify the staged fingerprint.
 function publishSkillDirNoReplace(staged, destination, options = {}) {
   const fns = {
     mkdirFn: options.publishMkdirFn || ((target) => fs.mkdirSync(target, { mode: 0o700 })),
@@ -1185,7 +1377,8 @@ function publishSkillDirNoReplace(staged, destination, options = {}) {
     symlinkFn: options.publishSymlinkFn || fs.symlinkSync,
     chmodFn: options.publishChmodFn || fs.chmodSync,
   };
-  const sourceStat = fs.lstatSync(staged);
+  const sourceStat = fs.lstatSync(staged, { bigint: true });
+  const fingerprint = skillPathFingerprint(staged);
   try {
     fns.mkdirFn(destination);
   } catch (err) {
@@ -1194,15 +1387,11 @@ function publishSkillDirNoReplace(staged, destination, options = {}) {
     }
     throw err;
   }
-  const claimStat = fs.lstatSync(destination, { bigint: true });
-  const publication = {
-    destination,
-    device: claimStat.dev.toString(),
-    inode: claimStat.ino.toString(),
-    fingerprint: skillPathFingerprint(staged),
-  };
-  moveChildrenIntoClaimSync(staged, destination, sourceStat.mode & 0o7777, fns);
-  return publication;
+  const claim = fs.lstatSync(destination, { bigint: true });
+  const renamed = renameOverClaimSync(staged, destination, claim, fns.renameFn);
+  if (!renamed) moveChildrenIntoClaimSync(staged, destination, Number(sourceStat.mode & 0o7777n), fns);
+  const identity = renamed ? sourceStat : claim;
+  return { destination, device: identity.dev.toString(), inode: identity.ino.toString(), fingerprint };
 }
 
 // Publish a staged canonical link by creating the link directly at the
@@ -1579,6 +1768,13 @@ function installMultiSkillsToHomes(multiRoot) {
         }
         continue;
       }
+      if (process.platform === "openharmony") {
+        if (installToBase(baseDir)) {
+          record(baseDir, "copy");
+          installed += 1;
+        } else failed += 1;
+        continue;
+      }
       const victims = [path.join(baseDir, "dws")];
       if (fs.existsSync(baseDir)) {
         for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
@@ -1596,6 +1792,7 @@ function installMultiSkillsToHomes(multiRoot) {
         record(baseDir, "link");
       } catch (linkErr) {
         if (installToBase(baseDir)) {
+          record(baseDir, "copy");
           console.log(`ℹ️  ${baseDir} 已自动使用兼容方式安装，可正常使用`);
           installed += 1;
         } else failed += 1;
@@ -1663,32 +1860,25 @@ function cacheUserSkills(extractedSkillsRoot, publishFn = publishCacheAtomically
 function main() {
   validateSkillModeOptions();
   const packageRoot = __dirname;
-  const assetsDir = path.join(packageRoot, "assets");
   const vendorDir = path.join(packageRoot, "vendor");
   const skillsStaging = path.join(packageRoot, "share", "skills");
-  const assetName = PLATFORM_MAP[`${process.platform}-${process.arch}`];
+  const platform = `${process.platform}-${process.arch}`;
+  const assetName = PLATFORM_MAP[platform];
   if (!assetName) {
     throw new Error(`unsupported platform: ${process.platform}/${process.arch}`);
   }
 
-  const archivePath = path.join(assetsDir, assetName);
-  const skillsPath = path.join(assetsDir, "dws-skills.zip");
-  if (!fs.existsSync(archivePath)) {
-    throw new Error(`missing platform archive: ${archivePath}`);
-  }
-
-  extractArchive(archivePath, vendorDir);
+  const binaryData = verifiedAsset(platform, assetName);
+  const skillsData = process.env.DWS_NO_SKILLS === "1" ? null : verifiedAsset("skills", "dws-skills.zip");
+  extractArchive(assetName, binaryData, vendorDir);
 
   if (process.env.DWS_NO_SKILLS === "1") {
     console.log("DWS_NO_SKILLS=1 — skipping bundled Skill extraction, installation, state, and cache updates.");
     return;
   }
 
-  if (!fs.existsSync(skillsPath)) {
-    throw new Error(`missing skills archive: ${skillsPath}`);
-  }
-
-  extractSkills(skillsPath, skillsStaging);
+  ensureCleanDir(skillsStaging);
+  extractZip(skillsData, skillsStaging);
 
   const multiRoot = path.join(skillsStaging, "multi");
   if (!multiTreeHasSkills(multiRoot)) {

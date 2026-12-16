@@ -20,6 +20,8 @@ DWS_VERIFY_REAL_NPM="$(command -v npm)"
 DWS_VERIFY_FIXED_TARBALL="$TARBALL"
 DWS_VERIFY_STAGE="$(CDPATH= cd -- "$DIST/npm/dingtalk-workspace-cli" && pwd -P)"
 export DWS_VERIFY_REAL_NPM DWS_VERIFY_FIXED_TARBALL DWS_VERIFY_STAGE
+# Historical verifiers also need to exercise the sealed bytes in isolation.
+export npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
 cat > "$work/npm" <<'SH'
 #!/bin/sh
 set -eu

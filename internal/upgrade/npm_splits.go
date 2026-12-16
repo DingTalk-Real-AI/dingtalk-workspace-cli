@@ -38,24 +38,31 @@ type npmSplitManifest struct {
 	} `json:"dwsUpgrade"`
 }
 
+// Both the full-package compatibility manifest and mirror lookup use the
+// same allowlist. OpenHarmony releases only ship arm64.
+var npmPlatforms = []struct{ os, arch string }{
+	{"darwin", "amd64"}, {"darwin", "arm64"},
+	{"linux", "amd64"}, {"linux", "arm64"},
+	{"windows", "amd64"}, {"windows", "arm64"},
+	{"openharmony", "arm64"},
+}
+
 func npmSplitSuffix(asset string) (string, error) {
 	if asset == skillsZipName {
 		return "skills", nil
 	}
-	for _, goos := range []string{"darwin", "linux", "windows"} {
-		for _, goarch := range []string{"amd64", "arm64"} {
-			if asset != npmPackageBinaryName(goos, goarch) {
-				continue
-			}
-			osName, arch := goos, goarch
-			if osName == "windows" {
-				osName = "win32"
-			}
-			if arch == "amd64" {
-				arch = "x64"
-			}
-			return osName + "-" + arch, nil
+	for _, p := range npmPlatforms {
+		if asset != npmPackageBinaryName(p.os, p.arch) {
+			continue
 		}
+		osName, arch := p.os, p.arch
+		if osName == "windows" {
+			osName = "win32"
+		}
+		if arch == "amd64" {
+			arch = "x64"
+		}
+		return osName + "-" + arch, nil
 	}
 	return "", fmt.Errorf("npm 分包不支持资源 %s", asset)
 }

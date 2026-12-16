@@ -1224,7 +1224,7 @@ func buildSkillSetupPlanForTarget(targetName, src string, dests, multiSkillNames
 			if capabilities[skillSetupPathKey(dest)] {
 				target.CleanupOnly = true
 			} else {
-				target.LinkCanonical = true
+				target.LinkCanonical = runtime.GOOS != "openharmony"
 			}
 		}
 		seen := map[string]bool{}

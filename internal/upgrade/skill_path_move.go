@@ -263,14 +263,27 @@ func copyRegularSkillFile(src, dst string, mode os.FileMode) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, out.Close()) }()
+	// A linkless publication writes directly into a claimed directory.
+	// On failure remove only the file created by this exclusive open.
+	created, statErr := out.Stat()
+	defer func() {
+		err = errors.Join(err, out.Close())
+		if err != nil && created != nil {
+			if live, e := skillPathLstat(dst); e == nil && os.SameFile(created, live) {
+				err = errors.Join(err, skillPathRemove(dst))
+			}
+		}
+	}()
+	if statErr != nil {
+		return statErr
+	}
 	if _, err := skillPathCopyBytes(out, in); err != nil {
 		return err
 	}
 	if err := skillPathSync(out); err != nil {
 		return err
 	}
-	return os.Chmod(dst, mode)
+	return out.Chmod(mode)
 }
 
 func verifySkillPathCopy(src, dst string) error {

@@ -9,13 +9,35 @@ This repository supports the `openharmony/arm64` target:
   self-signed ELF (`-extldflags -static`, no PT_INTERP/DYNAMIC/NEEDED)
 - packaging: the release pipeline builds, self-signs, and verifies the package
   for every beta and stable release
-- distribution: `dws-openharmony-arm64.tar.gz` ships as a GitHub Release asset
-  (beta and stable); no npm or Homebrew artifact
+- distribution via npm and GitHub Releases (beta and stable), for arm64 only
 
 The resulting binary has been verified on a HarmonyOS PC (AArch64, HongMeng
 Kernel): CLI startup, `--help`, and authenticated chat commands all work.
 This is not yet production support — validate on your own devices before
 relying on it.
+
+## Install and upgrade through npm
+
+Use Node.js 16.7.0 or newer reporting `process.platform === "openharmony"`
+and `process.arch === "arm64"`. To use the same mirror for both operations:
+
+```sh
+npm install -g dingtalk-workspace-cli --registry=https://registry.npmmirror.com
+dws upgrade --source npmmirror
+```
+
+The main package requests the exact same version of
+`dingtalk-workspace-cli-openharmony-arm64` and `dingtalk-workspace-cli-skills`.
+If a mirror has not synced an optional package, the installer uses the
+corresponding archive bundled in the main package. It verifies SHA256 against
+`checksums.txt` before extracting with Node.js built-ins. A failed integrity
+check stops installation. These steps need no GitHub download, system archive
+utility or shell installer.
+
+The binary stays in the main package at `vendor/dws`. DWS installs physical
+Skill copies in `~/.agents/skills` and detected Agent roots that need their own
+copies. Reinstall, `dws skill setup` and upgrade also work without filesystem
+links. npm manages its own global command launcher.
 
 ## Build
 
@@ -122,5 +144,6 @@ SHA-256 recorded in `checksums.txt`) as a GitHub Release asset. The package is
 built and self-signed by `scripts/release/build-openharmony-release.sh` from the
 pinned OpenHarmony toolchain; GoReleaser still owns only the six Darwin, Linux,
 and Windows amd64/arm64 targets because it cannot drive the OpenHarmony
-toolchain. OpenHarmony stays out of npm packages and Homebrew formulas, and this
-repository does not provide or host the toolchain.
+toolchain. The same signed archive is included in the npm main package and
+its OpenHarmony platform package. The Homebrew formulas cover macOS and Linux.
+This repository does not provide or host the toolchain.
