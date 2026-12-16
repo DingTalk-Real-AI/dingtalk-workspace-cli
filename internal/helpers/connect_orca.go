@@ -776,6 +776,9 @@ func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin 
 	cmd.Dir = f.workDir
 	cmd.Stdin = stdin
 	cmd.Env = orcaSubprocessEnv(os.Environ(), f.env)
+	// Bound pipe drain after context cancellation so a descendant inheriting
+	// stdout/stderr (especially on Windows) cannot hang cmd.Wait indefinitely.
+	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

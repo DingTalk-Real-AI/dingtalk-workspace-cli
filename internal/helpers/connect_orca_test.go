@@ -473,6 +473,9 @@ func TestCrossPlatformCoverageOrcaSubprocessEnvStripsCallerIdentity(t *testing.T
 	if !res.parsed || !res.env.OK || captured == nil {
 		t.Fatalf("call failed: res=%+v captured=%v", res, captured)
 	}
+	if captured.WaitDelay <= 0 {
+		t.Fatalf("callWithInput must set cmd.WaitDelay, got %v", captured.WaitDelay)
+	}
 	for _, entry := range captured.Env {
 		if k, _, ok := strings.Cut(entry, "="); ok {
 			if _, strip := orcaCallerIdentityEnvKeys[strings.ToUpper(k)]; strip {
