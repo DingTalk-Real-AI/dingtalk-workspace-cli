@@ -90,8 +90,10 @@ dws chat +messages-query-send-status --open-task-id <openTaskId> --format json
 ```bash
 dws chat +messages-resource-download --type mediaId --resource-id <mediaId> \
   --message-id <openMessageId> --open-conversation-id <openConversationId> \
-  --output ./downloads/
+  --output "./downloads/现场 照片.png"
 ```
+
+`--output` 相对于命令当前工作目录。指定完整相对文件名可固定保存名，指定带尾部斜杠的目录（如 `./downloads/`）时由 CLI 取名。
 
 原子 `message download-media` 仅用于 Shortcut 未发布的底层字段或原始响应。
 

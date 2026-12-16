@@ -3157,6 +3157,13 @@ var chatFileMD5 = fileMD5Hex
 
 func buildConversationLocalFileMeta(filePath, fileName, md5Value string) (conversationLocalFileMeta, error) {
 	fi, err := os.Stat(filePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return conversationLocalFileMeta{}, apperrors.NewValidation(
+			fmt.Sprintf("本地文件不存在: %q", filePath),
+			apperrors.WithReason("local_file_not_found"),
+			apperrors.WithCause(err),
+		)
+	}
 	if err != nil {
 		return conversationLocalFileMeta{}, fmt.Errorf("cannot read file %s: %w", filePath, err)
 	}

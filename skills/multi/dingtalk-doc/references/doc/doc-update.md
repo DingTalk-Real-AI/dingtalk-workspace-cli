@@ -8,7 +8,7 @@
 
 ```bash
 dws doc +update --node <DOC_ID> --command append --content "补充说明" --format json
-dws doc +update --node <DOC_ID> --command append --content @append.md --format json
+dws doc +update --node <DOC_ID> --command append --content "@./drafts/正文 草稿.md" --format json
 dws doc +update --node <DOC_ID> --command overwrite --content @full.md --format json
 dws doc +update --node <DOC_ID> --command overwrite --doc-format jsonml --content @full.json --expected-revision <REVISION> --format json
 dws doc +update --node <DOC_ID> --command block_insert_before --before-block-id <BLOCK_ID> --content "发布说明" --heading-level 1 --format json
@@ -22,6 +22,8 @@ dws doc +checkpoint-update --node <DOC_ID> --mode overwrite --content @full.md -
 ```
 
 `+checkpoint-update` 负责保存版本、写入和回读，不要手工编排 `version save → update → read`。
+
+`--content "@./drafts/正文 草稿.md"` 从命令当前工作目录下的 UTF-8 文件读取正文。先将文件暂存到工作目录内，或用 `--content -` 从 stdin 输入。
 
 ## 动作与输入
 
