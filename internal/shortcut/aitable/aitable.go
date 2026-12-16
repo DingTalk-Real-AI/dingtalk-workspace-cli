@@ -410,7 +410,7 @@ var BaseDelete = shortcut.Shortcut{
 	Service:     "aitable",
 	Command:     "+base-delete",
 	Product:     serverMain,
-	Description: "删除指定 Base（不可逆）",
+	Description: "删除整个 Base 及其中的所有数据表和记录（不可逆）",
 	Intent:      "当你确认要彻底删除某个 AI 表格时使用；会不可逆地删除整个 Base 及其所有数据表和记录，操作前务必核对 baseId。",
 	Risk:        shortcut.RiskHighWrite,
 	Flags: []shortcut.Flag{
@@ -577,7 +577,7 @@ var TableDelete = shortcut.Shortcut{
 	Service:     "aitable",
 	Command:     "+table-delete",
 	Product:     serverMain,
-	Description: "删除指定数据表（不可逆）",
+	Description: "删除指定数据表及其记录和视图（不可逆）",
 	Intent:      "当你确认要删除整张数据表（连同其所有记录和视图）时使用；不可逆，操作前请核对 tableId。",
 	Risk:        shortcut.RiskHighWrite,
 	Flags: []shortcut.Flag{
@@ -639,7 +639,7 @@ var FieldGet = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
 		{Name: "table-id", Type: shortcut.FlagString, Desc: "Table ID", Required: true},
-		{Name: "field-ids", Type: shortcut.FlagStringSlice, Desc: "字段 ID 列表，逗号分隔，单次最多 10 个（可选）"},
+		{Name: "field-ids", Type: shortcut.FlagStringSlice, Desc: "字段 ID 列表，逗号分隔。单次最多 10 个。不传则返回当前身份可读的全部字段"},
 	},
 	Tips: []string{`dws aitable +field-get --base-id B --table-id T`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
@@ -650,7 +650,7 @@ var FieldGet = shortcut.Shortcut{
 		if rt.Changed("field-ids") {
 			params["fieldIds"] = rt.StrSlice("field-ids")
 		}
-		return rt.CallMCP("get_fields", params)
+		return helpers.RenderAitableFieldDetails(rt.Command().Context(), params)
 	},
 }
 
@@ -866,8 +866,8 @@ var RecordDelete = shortcut.Shortcut{
 	Service:     "aitable",
 	Command:     "+record-delete",
 	Product:     serverMain,
-	Description: "批量删除记录（不可逆），自动按 100 条分片并逐批确认记录已不存在",
-	Intent:      "当你确认要批量删除若干行记录时使用；自动按 100 条分片，只有每批全部 recordId 读回均不存在才判定成功，否则非零退出并给出 nextOffset。",
+	Description: "仅删除指定数据表中的目标记录（不可逆），自动按 100 条分片并逐批确认记录已不存在",
+	Intent:      "仅删除指定数据表中的目标记录，范围由 record-ids 指定。自动按 100 条分片，只有每批全部 recordId 读回均不存在才判定成功，否则非零退出并给出 nextOffset。",
 	Risk:        shortcut.RiskHighWrite,
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
