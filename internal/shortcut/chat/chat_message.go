@@ -2355,6 +2355,7 @@ func listPinProject(data map[string]any) []map[string]any {
 			continue
 		}
 		row := map[string]any{}
+		chatmsg.CopyEmotionFields(row, m)
 		if v, ok := listPinFirst(m, "openMessageId", "openMsgId", "messageId", "msgId"); ok {
 			row["messageId"] = v
 		}

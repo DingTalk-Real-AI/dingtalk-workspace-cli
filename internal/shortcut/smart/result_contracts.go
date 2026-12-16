@@ -9,6 +9,8 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 )
 
+const messageEmotionSummary = "；消息层 isEmotion（表情标记）和 emotionType（SYSTEM/CUSTOM 或未知类型）按键存在性独立原值透传，缺省省略，保留 false/null，不继承父消息"
+
 func chatMessageLedgerResult(description string) *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{
@@ -33,6 +35,8 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 						"senderId":{"description":"发送者稳定身份 ID；具体 ID 域以 senderType 和调用结果为准"},
 						"senderType":{"description":"发送者类型；用于区分用户、机器人或系统主体"},
 						"messageType":{"description":"消息类型，如 text、image、file、audio 或 video"},
+						"isEmotion":{"description":"消息层表情标记；仅上游键存在时独立原值透传，保留 false、null 和未知值；不推断、不从父消息继承"},
+						"emotionType":{"description":"消息层表情类型，如 SYSTEM 或 CUSTOM；仅上游键存在时独立原值透传，保留 null 和未知值；缺省省略，不从 isEmotion 推断"},
 						"messageAiSendFlag":{"description":"消息 AI 发送标记；仅下层返回时存在"},
 						"text":{"type":["string","null"],"description":"适合直接阅读的消息正文或资源摘要；消息无可读正文时为 null"},
 						"time":{"description":"搜索结果兼容时间字段；保留下层可用类型和值"},

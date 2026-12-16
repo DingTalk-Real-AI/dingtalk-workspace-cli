@@ -67,6 +67,8 @@ var messageResultContractV1 = MessageResultContract{
 		"senderType",
 		"messageType",
 		"messageAiSendFlag",
+		"isEmotion",
+		"emotionType",
 		"text",
 		"createTime",
 		"updateTime",
@@ -332,6 +334,18 @@ func MessageAISendFlag(m map[string]any) any {
 	return firstMessageValue(m, "messageAiSendFlag")
 }
 
+// CopyEmotionFields preserves the message-level sticker metadata exactly as
+// published upstream. Missing keys stay absent; false and explicit null values
+// must survive. These fields are independent of emoji reactions and must not be
+// inferred from the message type, body, or surrounding messages.
+func CopyEmotionFields(dst, message map[string]any) {
+	for _, key := range []string{"isEmotion", "emotionType"} {
+		if value, ok := message[key]; ok {
+			dst[key] = value
+		}
+	}
+}
+
 // SenderID preserves the stable sender identity without replacing the legacy
 // scalar sender display field. Nested sender records and both userId families
 // are accepted because list/search/mget currently expose different shapes.
@@ -374,6 +388,7 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 		"text":       projectedResourceText(m, ownedResources),
 		"createTime": CreateTime(m),
 	}
+	CopyEmotionFields(row, m)
 	if value := MessageID(m); value != nil {
 		row["messageId"] = value
 	}
@@ -439,6 +454,7 @@ func QuotedMessage(m map[string]any) map[string]any {
 		return nil
 	}
 	out := map[string]any{}
+	CopyEmotionFields(out, quoted)
 	if value := MessageID(quoted); value != nil {
 		out["messageId"] = value
 	}

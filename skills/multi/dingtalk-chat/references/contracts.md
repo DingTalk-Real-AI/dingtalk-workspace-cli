@@ -11,9 +11,14 @@
 
 <!-- DWS_MESSAGE_RESULT_CONTRACT_START -->
 - `version`: `im.message-list.v1`
-- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `messageAiSendFlag`, `text`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
+- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `messageAiSendFlag`, `isEmotion`, `emotionType`, `text`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
 - `envelope_fields`: `contractVersion`, `messages`, `count`, `resolvedFilters`, `queryRange`, `pagesFetched`, `paginationKnown`, `complete`, `hasMore`, `nextPage`, `stopReason`, `truncated`, `truncatedByPageLimit`, `truncatedByResultLimit`, `failedCount`, `failures`, `partial`, `scope`, `resourceDownloads`
 <!-- DWS_MESSAGE_RESULT_CONTRACT_END -->
+
+`isEmotion`、`emotionType` 按上游消息层原值独立透传。仅在上游缺少对应键时省略该字段，显式 `false`、`null` 和未知类型值均原样保留。
+系统图片表情通常返回 `true` / `SYSTEM`，自定义收藏图片表情通常返回 `true` / `CUSTOM`。
+上游只返回一个键时仅保留该键。不要从另一字段、正文或图片类型推断表情标记或类型。
+同样覆盖引用及合并转发子消息；`+at-me` 和 `+messages-list-pin` 的独立投影也透传这两个字段。
 
 当 `complete=false` 时不能称为全量成功。`nextPage` 只能来自真实 lower boundary；
 `failedCount/failures`、`partial`、总 `truncated` 和两个原因字段必须原样保留。
