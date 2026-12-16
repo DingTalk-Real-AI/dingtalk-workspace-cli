@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"time"
 
@@ -118,18 +117,8 @@ func loginDigitalEmployee(ctx context.Context, configDir, agentUUID, requestedCl
 	}, nil
 }
 
-// The runner can also take the reason from server diagnostics. Accept only
-// bounded classification names, short decimal codes, symbolic codes with
-// bounded words, and explicitly prefixed traces. Opaque IDs (including bare
-// hex) are indistinguishable from credentials.
-var (
-	authCodeReason     = regexp.MustCompile(`^[a-zA-Z]{1,16}([_.-]([a-zA-Z]{1,16}|[0-9]{1,3}))*$`)
-	authCodeServerCode = regexp.MustCompile(`^([0-9]{1,9}|[A-Z]{1,12}(_[A-Z]{1,12})*)$`)
-	authCodeTraceID    = regexp.MustCompile(`^trace-[a-zA-Z0-9]{1,12}$`)
-)
-
-// Rebuild from classification and constrained identifiers only. Any upstream
-// prose, including recovery guidance, can echo an unlabeled one-time code.
+// Rebuild the error without upstream prose, payloads or causes. Trace IDs
+// can come from the response body and carry no independent proof of origin.
 func digitalEmployeeAuthCodeError(err error) error {
 	var typed *apperrors.Error
 	if !errors.As(err, &typed) || typed == nil {
@@ -143,24 +132,25 @@ func digitalEmployeeAuthCodeError(err error) error {
 	}
 
 	safe := &apperrors.Error{Category: typed.Category, Message: "request failed"}
-	if len(typed.Reason) <= 64 && authCodeReason.MatchString(typed.Reason) {
+	// runner.go supplies two fallbacks and server_failure_classifier.go
+	// assigns six classifications, but it can also copy an arbitrary diag.Reason.
+	switch typed.Reason {
+	case "business_error", "mcp_tool_error",
+		"rate_limited", "upstream_execution_timeout", "robot_not_in_org",
+		"upstream_internal_error", "backend_dependency_unavailable", "invalid_request":
 		safe.Reason = typed.Reason
-		safe.Message = typed.Reason
+		safe.Message = safe.Reason
 	}
-	if trace := typed.ServerDiag.TraceID; authCodeTraceID.MatchString(trace) {
-		safe.ServerDiag.TraceID = trace
-	}
-	if code := typed.ServerDiag.ServerErrorCode; len(code) <= 32 && authCodeServerCode.MatchString(code) {
-		safe.ServerDiag.ServerErrorCode = code
-		safe.Message += " (" + code + ")"
+	// Only expose the permission code recognized in deap_agent_skill_mcp.go.
+	// Numeric and symbolic codes can both be unlabeled credentials.
+	if typed.ServerDiag.ServerErrorCode == "NO_PERMISSION" {
+		safe.ServerDiag.ServerErrorCode = "NO_PERMISSION"
+		safe.Message += " (NO_PERMISSION)"
 	}
 	if safe.Category == apperrors.CategoryAPI && safe.Reason == "business_error" {
 		safe.Hint = "服务端拒绝了授权码请求。请检查数字员工状态，并确认所在组织已开通数字员工功能。"
 		if safe.ServerDiag.ServerErrorCode == "NO_PERMISSION" {
 			safe.Hint = "服务端拒绝了授权码请求。请联系组织管理员核实当前账号对该数字员工的管理权限。"
-		}
-		if safe.ServerDiag.TraceID != "" {
-			safe.Hint += "请保留 Trace ID 以便服务端排查。"
 		}
 	}
 	return safe

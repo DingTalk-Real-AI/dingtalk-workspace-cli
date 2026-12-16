@@ -2,4 +2,4 @@
 category: Fixed
 ---
 
-- **DingTalk Tag login** (#1741) — `dingtalk-tag connect` and `dingtalk-tag manage login` now show the error category, reason identifier, and local guidance when the server rejects an auth code request. Only server codes and trace IDs matching restricted formats are shown. API errors exit with code 1.
+- **DingTalk Tag login** (#1741) — When an auth code request fails, `dingtalk-tag connect` and `dingtalk-tag manage login` preserve the error category and show only known CLI reasons and the `NO_PERMISSION` server code. Business errors include local recovery guidance. Unknown reasons fall back to `request failed`. Server text and trace IDs are omitted. API errors exit with code 1.

@@ -238,36 +238,7 @@ func TestCrossPlatformCoverageDigitalEmployeeAuthCodeFailure(t *testing.T) {
 	const bare = "a1b2c3d4e5f6a7b8c9d0"
 	const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.oP8wJOTu"
 	const token = "k7RqMvX1Ga4bY9cWtF6Nh2Uo5LsDz8Ej"
-	source := &apperrors.Error{
-		Category: apperrors.CategoryAPI, Reason: "business_error", Message: "The request was rejected for " + bare,
-		Hint: "Try again with " + jwt, Actions: []string{"Contact admin", "Retry with " + token, "Bearer one-time-secret", raw},
-		Details: map[string]any{"body": raw}, RPCData: json.RawMessage(raw), Cause: errors.New(raw),
-		ServerDiag: apperrors.ServerDiagnostics{ServerErrorCode: "ACCESS_DENIED", TraceID: "trace-1741", TechnicalDetail: raw, FriendlyHint: raw},
-	}
-	caller := &authCodeFailureCaller{newSuccessfulLoginCaller(1), errors.Join(errors.New(raw), source)}
-	InitDepsForTest(t, caller)
-	root := newManageLoginTestCommand(t, false).Root()
-	root.SetArgs([]string{"manage", "login", "--agent-uuid", "agent-1"})
-	var commandOutput bytes.Buffer
-	root.SetOut(&commandOutput)
-	root.SetErr(&commandOutput)
-	err := corecmd.ExecuteForTest(root)
-	var got *apperrors.Error
-	if !errors.As(err, &got) || got.Category != apperrors.CategoryAPI || got.Reason != "business_error" ||
-		got.ServerDiag.ServerErrorCode != "ACCESS_DENIED" || got.ServerDiag.TraceID != "trace-1741" || apperrors.ExitCode(err) != 1 {
-		t.Fatalf("lost classification: %#v (%v)", got, err)
-	}
-	const prefix = "request digital employee auth code: "
-	const want = prefix + "business_error (ACCESS_DENIED)"
-	if err.Error() != want || !strings.Contains(got.Hint, "开通数字员工功能") || !strings.Contains(got.Hint, "Trace ID") || len(got.Actions) != 0 {
-		t.Fatalf("unexpected failure: %v %q %q", err, got.Hint, got.Actions)
-	}
-	if errors.Is(err, source) || got.Cause != nil || got.Details != nil || got.RPCData != nil ||
-		got.ServerDiag.TechnicalDetail != "" || got.ServerDiag.FriendlyHint != "" {
-		t.Fatal("private diagnostics retained")
-	}
-
-	render := func(info *output.ErrorInfo) string {
+	render := func(t *testing.T, info *output.ErrorInfo) string {
 		t.Helper()
 		var buf bytes.Buffer
 		if err := output.WriteEnvelopeTo(&buf, output.NewFailureEnvelope(info), output.FormatJSON, "", ""); err != nil {
@@ -275,34 +246,87 @@ func TestCrossPlatformCoverageDigitalEmployeeAuthCodeFailure(t *testing.T) {
 		}
 		return buf.String()
 	}
-	wire := render(&output.ErrorInfo{
-		Type: string(got.Category), Subtype: got.Reason, ExitCode: apperrors.ExitCode(err),
-		Message: err.Error(), Hint: got.Hint, Actions: apperrors.RecoveryActions(err),
-		UpstreamCode: got.ServerDiag.ServerErrorCode, TraceID: got.ServerDiag.TraceID,
-	})
-	combined := commandOutput.String() + err.Error() + got.Hint + strings.Join(got.Actions, "") + wire
-	for _, secret := range []string{bare, jwt, token, "one-time-secret", "Contact admin"} {
-		if strings.Contains(combined, secret) {
-			t.Fatal("private text leaked into login failure")
-		}
-	}
-	var rendered output.Envelope
-	if err := json.Unmarshal([]byte(wire), &rendered); err != nil {
-		t.Fatal(err)
-	}
-	if info := rendered.Error; info == nil || info.Type != "api" || info.ExitCode != 1 || info.Subtype != "business_error" ||
-		info.UpstreamCode != "ACCESS_DENIED" || info.TraceID != "trace-1741" || info.Message != want || info.Hint != got.Hint || len(info.Actions) != 0 {
-		t.Fatalf("unexpected rendered login failure: %s", wire)
+
+	const trace = "trace-k7RqMvX1Ga4b"
+	const unknownReason = "opaque_credential"
+	// The numeric code, segmented symbol, reason and trace all pass the old
+	// format checks. Exercise the full command even for plausible identifiers.
+	for _, tc := range []struct {
+		name, reason, code                          string
+		wantReason, wantCode, wantMessage, wantHint string
+	}{
+		{"permission", "business_error", "NO_PERMISSION", "business_error", "NO_PERMISSION", "business_error (NO_PERMISSION)", "管理权限"},
+		{"numeric", "business_error", "483920", "business_error", "", "business_error", "开通数字员工功能"},
+		{"symbolic", unknownReason, "K7RQMVXGBYCWTFNH", "", "", "request failed", ""},
+		{"segmented", "mcp_tool_error", "K7RQMVXG_BYCWTFNH", "mcp_tool_error", "", "mcp_tool_error", ""},
+		{"classifier", "rate_limited", "ACCESS_DENIED", "rate_limited", "", "rate_limited", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := &apperrors.Error{
+				Category: apperrors.CategoryAPI, Reason: tc.reason, Message: "The request was rejected for " + bare,
+				Hint: "Try again with " + jwt, Actions: []string{"Contact admin", "Retry with " + token, "Bearer one-time-secret", raw},
+				Details: map[string]any{"body": raw}, RPCData: json.RawMessage(raw), Cause: errors.New(raw),
+				ServerDiag: apperrors.ServerDiagnostics{ServerErrorCode: tc.code, TraceID: trace, TechnicalDetail: raw, FriendlyHint: raw},
+			}
+			caller := &authCodeFailureCaller{newSuccessfulLoginCaller(1), errors.Join(errors.New(raw), source)}
+			InitDepsForTest(t, caller)
+			root := newManageLoginTestCommand(t, false).Root()
+			root.SetArgs([]string{"manage", "login", "--agent-uuid", "agent-1"})
+			var commandOutput bytes.Buffer
+			root.SetOut(&commandOutput)
+			root.SetErr(&commandOutput)
+			err := corecmd.ExecuteForTest(root)
+			var got *apperrors.Error
+			if !errors.As(err, &got) || got.Category != apperrors.CategoryAPI || got.Reason != tc.wantReason ||
+				got.ServerDiag.ServerErrorCode != tc.wantCode || got.ServerDiag.TraceID != "" || apperrors.ExitCode(err) != 1 {
+				t.Fatalf("lost classification: %#v (%v)", got, err)
+			}
+			const prefix = "request digital employee auth code: "
+			want := prefix + tc.wantMessage
+			if err.Error() != want || len(got.Actions) != 0 || strings.Contains(got.Hint, "Trace ID") ||
+				(tc.wantHint == "" && got.Hint != "") || !strings.Contains(got.Hint, tc.wantHint) {
+				t.Fatalf("unexpected failure: %v %q %q", err, got.Hint, got.Actions)
+			}
+			if errors.Is(err, source) || got.Cause != nil || got.Details != nil || got.RPCData != nil ||
+				got.ServerDiag.TechnicalDetail != "" || got.ServerDiag.FriendlyHint != "" {
+				t.Fatal("private diagnostics retained")
+			}
+
+			wire := render(t, &output.ErrorInfo{
+				Type: string(got.Category), Subtype: got.Reason, ExitCode: apperrors.ExitCode(err),
+				Message: err.Error(), Hint: got.Hint, Actions: apperrors.RecoveryActions(err),
+				UpstreamCode: got.ServerDiag.ServerErrorCode, TraceID: got.ServerDiag.TraceID,
+			})
+			combined := commandOutput.String() + err.Error() + got.Hint + strings.Join(got.Actions, "") + wire
+			secrets := []string{bare, jwt, token, "one-time-secret", "Contact admin", trace, unknownReason}
+			if tc.wantCode == "" {
+				secrets = append(secrets, tc.code)
+			}
+			for _, secret := range secrets {
+				if strings.Contains(combined, secret) {
+					t.Fatal("private text leaked into login failure")
+				}
+			}
+			var rendered output.Envelope
+			if err := json.Unmarshal([]byte(wire), &rendered); err != nil {
+				t.Fatal(err)
+			}
+			if info := rendered.Error; info == nil || info.Type != "api" || info.ExitCode != 1 || info.Subtype != tc.wantReason ||
+				info.UpstreamCode != tc.wantCode || info.TraceID != "" || info.Message != want || info.Hint != got.Hint || len(info.Actions) != 0 {
+				t.Fatalf("unexpected rendered login failure: %s", wire)
+			}
+		})
 	}
 	for _, message := range []string{"request digital employee authorization: one-time-secret", "Authorization: Bearer one-time-secret", "client_secret=one-time-secret"} {
-		if rendered := render(&output.ErrorInfo{Type: "api", ExitCode: 1, Message: message}); !strings.Contains(rendered, "[REDACTED]") || strings.Contains(rendered, "one-time-secret") {
+		if rendered := render(t, &output.ErrorInfo{Type: "api", ExitCode: 1, Message: message}); !strings.Contains(rendered, "[REDACTED]") || strings.Contains(rendered, "one-time-secret") {
 			t.Fatalf("expected redaction, got %q", rendered)
 		}
 	}
 
+	source := &apperrors.Error{Category: apperrors.CategoryAPI, Reason: "business_error"}
 	for _, tc := range []struct{ message, code, wantCode, hint string }{
 		{"当前组织未开通该能力", "", "", "开通数字员工功能"},
-		{"business error: code 403", "403", "403", "开通数字员工功能"},
+		{"business error: code 403", "403", "", "开通数字员工功能"},
 		{raw, "NO_PERMISSION", "NO_PERMISSION", "管理权限"},
 		{"denied Authorization: Bearer one-time-secret", bare, "", "开通数字员工功能"},
 		{"denied auth code='one-time-secret value'", jwt, "", "开通数字员工功能"},
