@@ -35,6 +35,17 @@
 
 ## 查询收敛与分页
 
+### 时间字段与兼容入口
+
+创建日期 `--create-time-from/to` 对应 `createTimeFrom/To`；审批完成日期 `--finish-time-from/to` 对应 `finishTimeFrom/To`，不能互换。“我处理过”是角色来源；创建、审批完成日期均不保证是个人办理日期，需先核实端点能力。
+
+日期为 `yyyy-MM-dd`（如 `2026-11-20`），不接受 epoch；截止含当日，可传单端，起始不晚于截止。省略时 CLI 不补窗口，服务端缺省不代表本月。
+
+- `dws oa +list-executed --create-time-from 2026-11-20 --create-time-to 2026-11-30`：按创建日期筛选。仅此快捷叶子的隐藏兼容拼写 `--start/--end` 等义于创建日期；Agent 优先使用公开的 `--create-time-from/to`。按完成日期筛选请用 `--finish-time-from/to`。
+- `dws oa +list-pending` 保留历史必填 `--start/--end`，单位 epoch **毫秒**，必须同时提供递增正整数，例如 `--start 1785513600000 --end 1788191999000`。按上海时区投影成创建日期；显式 `--create-time-from/to` 仍优先。这里 `--start 2026-11-20` 不是合法用法，不自动推断秒/毫秒或补另一端。
+- 需要直接按日期查待办：`dws oa approval list-pending --create-time-from 2026-11-20 --create-time-to 2026-11-30`。
+- `+my-initiated` 当前不要求起止时间。需要“这个月发起的审批”，先按用户时区明确自然月边界，再用 `dws oa +list-submitted --create-time-from 2026-11-01 --create-time-to 2026-11-30`；不要把无时间的 `+my-initiated` 当成本月筛选。
+
 1. 先按用户给出的角色、时间范围和关键词查询。
 2. 若返回明确空结果，只在有业务依据时放宽一个条件，例如去掉关键词或扩大到用户允许的时间范围；说明放宽内容。放宽后已有候选就停止继续拆词或枚举同义词。
 3. 若响应给出 `hasMore`、`nextCursor`、总数或其他未读完证据，按用户要求继续分页。用户要求“全部/完整”时必须读到 endpoint exhaustion；没有分页证据时不要盲翻页。

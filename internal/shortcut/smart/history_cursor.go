@@ -16,6 +16,7 @@ type historyCursor struct {
 	Direction string     `json:"direction"`
 	Start     *time.Time `json:"start,omitempty"`
 	End       *time.Time `json:"end,omitempty"`
+	Days      int        `json:"days,omitempty"`
 	Senders   []string   `json:"senders,omitempty"`
 	Time      string     `json:"time"`
 }
@@ -25,7 +26,7 @@ func historyBinding(rt *shortcut.RuntimeContext, r chatMessagesRequest) historyC
 	senders := append([]string{"mixed"}, rt.StrSlice("sender")...)
 	senders = append(senders, "queries")
 	senders = append(senders, rt.StrSlice("sender-query")...)
-	return historyCursor{Tool: r.tool, Target: string(target), Direction: r.direction, Start: r.timeRange.start, End: r.timeRange.end, Senders: senders}
+	return historyCursor{Tool: r.tool, Target: string(target), Direction: r.direction, Start: r.timeRange.start, End: r.timeRange.end, Days: rt.Int("days"), Senders: senders}
 }
 func restoreHistoryCursor(rt *shortcut.RuntimeContext, r *chatMessagesRequest) error {
 	token := rt.Str("page-token")
@@ -45,10 +46,18 @@ func restoreHistoryCursor(rt *shortcut.RuntimeContext, r *chatMessagesRequest) e
 	}
 	current := historyBinding(rt, *r)
 	equalTime := func(a, b *time.Time) bool { return a == nil && b == nil || a != nil && b != nil && a.Equal(*b) }
-	if saved.Tool != current.Tool || saved.Target != current.Target || saved.Direction != current.Direction || !reflect.DeepEqual(saved.Senders, current.Senders) || !equalTime(saved.Start, current.Start) {
+	if saved.Tool != current.Tool || saved.Target != current.Target || saved.Direction != current.Direction || !reflect.DeepEqual(saved.Senders, current.Senders) {
 		return apperrors.NewValidation("历史page-token与会话、方向、起点或发送者条件不匹配")
 	}
-	if (rt.StrFirst("end", "end-time") != "") && !equalTime(saved.End, current.End) {
+	if current.Days != 0 {
+		if saved.Days != current.Days || saved.Start == nil || saved.End == nil || !saved.End.After(*saved.Start) {
+			return apperrors.NewValidation("历史page-token与 --days 时间范围不匹配")
+		}
+		r.timeRange.start = saved.Start
+	} else if !equalTime(saved.Start, current.Start) {
+		return apperrors.NewValidation("历史page-token与会话、方向、起点或发送者条件不匹配")
+	}
+	if rt.StrFirst("end", "end-time") != "" && !equalTime(saved.End, current.End) {
 		return apperrors.NewValidation("历史page-token与结束时间不匹配")
 	}
 	if _, err := parseDingTalkMessageTime(saved.Time); err != nil {

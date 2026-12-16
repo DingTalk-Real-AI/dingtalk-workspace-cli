@@ -46,7 +46,7 @@ func TestCrossPlatformCoverageMessageLedgersPublishResultAndContinuation(t *test
 		"hasMore":  true,
 		"nextPage": map[string]any{"time": "2026-09-03T00:00:00Z", "direction": "older"},
 	}
-	attachChatMessageContinuation(messagePage, "chat +chat-messages")
+	attachChatMessageContinuation(messagePage, "chat +chat-messages", false)
 	actions := messagePage["nextActions"].([]map[string]any)
 	if len(actions) != 1 || actions[0]["cliPath"] != "chat +chat-messages" || actions[0]["reuseArguments"] != true || actions[0]["ready"] != false {
 		t.Fatalf("message continuation = %#v", actions)
@@ -64,7 +64,7 @@ func TestCrossPlatformCoverageMessageLedgersPublishResultAndContinuation(t *test
 			"order":     "desc",
 		},
 	}
-	attachChatMessageContinuation(rangePage, "chat +chat-messages")
+	attachChatMessageContinuation(rangePage, "chat +chat-messages", false)
 	rangePatch := rangePage["nextActions"].([]map[string]any)[0]["arguments"].(map[string]any)
 	if rangePatch["start"] != "2026-09-01T00:00:00Z" || rangePatch["end"] != "2026-09-03T00:00:00Z" || rangePatch["order"] != "desc" {
 		t.Fatalf("range continuation patch = %#v", rangePatch)
@@ -82,14 +82,14 @@ func TestCrossPlatformCoverageMessageLedgersPublishResultAndContinuation(t *test
 			"order":     "asc",
 		},
 	}
-	attachChatMessageContinuation(ascendingRangePage, "chat +chat-messages")
+	attachChatMessageContinuation(ascendingRangePage, "chat +chat-messages", false)
 	ascendingPatch := ascendingRangePage["nextActions"].([]map[string]any)[0]["arguments"].(map[string]any)
 	if ascendingPatch["start"] != "2026-09-02T00:00:00Z" || ascendingPatch["end"] != "2026-09-04T00:00:00Z" || ascendingPatch["order"] != "asc" {
 		t.Fatalf("ascending range continuation patch = %#v", ascendingPatch)
 	}
 
 	searchPage := map[string]any{"hasMore": true, "nextCursor": "cursor-2"}
-	attachChatMessageContinuation(searchPage, "chat +search-msg")
+	attachChatMessageContinuation(searchPage, "chat +search-msg", false)
 	actions = searchPage["nextActions"].([]map[string]any)
 	if len(actions) != 1 || actions[0]["arguments"].(map[string]any)["cursor"] != "cursor-2" {
 		t.Fatalf("search continuation = %#v", actions)
@@ -110,7 +110,7 @@ func TestCrossPlatformCoverageMessageLedgersPublishResultAndContinuation(t *test
 	}
 
 	complete := map[string]any{"hasMore": false}
-	attachChatMessageContinuation(complete, "chat +chat-messages")
+	attachChatMessageContinuation(complete, "chat +chat-messages", false)
 	if actions := complete["nextActions"].([]map[string]any); len(actions) != 0 {
 		t.Fatalf("complete result published continuation: %#v", actions)
 	}

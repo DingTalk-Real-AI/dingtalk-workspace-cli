@@ -19,10 +19,11 @@ import (
 const oaApprovalListDateLayout = "2006-01-02"
 
 type oaApprovalListOptions struct {
-	includeCreateBefore bool
-	includeLegacyRange  bool
-	includeUnreadOnly   bool
-	includeStatus       bool
+	includeCreateBefore  bool
+	includeCreateAliases bool
+	includeLegacyRange   bool
+	includeUnreadOnly    bool
+	includeStatus        bool
 }
 
 var oaApprovalListStringProperties = []struct {
@@ -80,6 +81,18 @@ func oaApprovalListFlags(options oaApprovalListOptions) []shortcut.Flag {
 		{Name: "finish-time-from", Type: shortcut.FlagString, Desc: "审批完成时间起始，格式 yyyy-MM-dd"},
 		{Name: "finish-time-to", Type: shortcut.FlagString, Desc: "审批完成时间截止，格式 yyyy-MM-dd（含当日）"},
 	}
+	if options.includeCreateAliases {
+		for i := range flags {
+			switch flags[i].Name {
+			case "create-time-from":
+				flags[i].Aliases = []string{"start"}
+				flags[i].Desc += "；兼容 --start，仅筛选创建日期，不是办理日期"
+			case "create-time-to":
+				flags[i].Aliases = []string{"end"}
+				flags[i].Desc += "；兼容 --end，仅筛选创建日期，不是办理日期"
+			}
+		}
+	}
 	if options.includeStatus {
 		flags = append(flags, shortcut.Flag{Name: "process-instance-status", Type: shortcut.FlagString, Desc: "审批状态，如 NEW/RUNNING/COMPLETED/TERMINATED"})
 	}
@@ -88,8 +101,8 @@ func oaApprovalListFlags(options oaApprovalListOptions) []shortcut.Flag {
 	}
 	if options.includeLegacyRange {
 		flags = append(flags,
-			shortcut.Flag{Name: "start", Type: shortcut.FlagInt, Desc: "兼容参数：发起时间起始（epoch 毫秒）", Required: true},
-			shortcut.Flag{Name: "end", Type: shortcut.FlagInt, Desc: "兼容参数：发起时间截止（epoch 毫秒）", Required: true},
+			shortcut.Flag{Name: "start", Type: shortcut.FlagInt, Desc: "必填兼容参数：创建时间起始，epoch 毫秒，如 1785513600000；纯日期请用 oa approval list-pending --create-time-from 2026-08-01", Required: true},
+			shortcut.Flag{Name: "end", Type: shortcut.FlagInt, Desc: "必填兼容参数：创建时间截止，epoch 毫秒，如 1788191999000；与 --start 同传，不自动补范围", Required: true},
 		)
 	}
 	if options.includeUnreadOnly {
@@ -110,6 +123,18 @@ func parseOAApprovalListPage(rt *shortcut.RuntimeContext, name string, fallback 
 	return value, nil
 }
 
+func oaApprovalListStringValue(rt *shortcut.RuntimeContext, name string, options oaApprovalListOptions) string {
+	if options.includeCreateAliases {
+		switch name {
+		case "create-time-from":
+			return rt.StrFirst(name, "start")
+		case "create-time-to":
+			return rt.StrFirst(name, "end")
+		}
+	}
+	return rt.Str(name)
+}
+
 func validateOAApprovalList(rt *shortcut.RuntimeContext, options oaApprovalListOptions) error {
 	page, err := parseOAApprovalListPage(rt, "page", 1)
 	if err != nil {
@@ -123,20 +148,20 @@ func validateOAApprovalList(rt *shortcut.RuntimeContext, options oaApprovalListO
 		return err
 	}
 	if options.includeLegacyRange && (rt.Int("start") <= 0 || rt.Int("end") <= rt.Int("start")) {
-		return apperrors.NewValidation("--start/--end 必须是递增的正整数 epoch 毫秒范围")
+		return apperrors.NewValidation("--start/--end 必须是递增的正整数 epoch 毫秒范围，例如 --start 1785513600000 --end 1788191999000；纯日期请用 oa approval list-pending --create-time-from 2026-08-01 --create-time-to 2026-08-31")
 	}
 	for _, flag := range []string{"create-time-from", "create-time-to", "finish-time-from", "finish-time-to"} {
-		value := strings.TrimSpace(rt.Str(flag))
+		value := oaApprovalListStringValue(rt, flag, options)
 		if value == "" {
 			continue
 		}
 		if _, err := time.Parse(oaApprovalListDateLayout, value); err != nil {
-			return apperrors.NewValidation("--" + flag + " 必须是 yyyy-MM-dd 格式")
+			return apperrors.NewValidation("--" + flag + " 必须是 yyyy-MM-dd 格式，例如 2026-08-01；此日期字段不接受 epoch 时间戳")
 		}
 	}
 	for _, pair := range [][2]string{{"create-time-from", "create-time-to"}, {"finish-time-from", "finish-time-to"}} {
-		fromRaw := strings.TrimSpace(rt.Str(pair[0]))
-		toRaw := strings.TrimSpace(rt.Str(pair[1]))
+		fromRaw := oaApprovalListStringValue(rt, pair[0], options)
+		toRaw := oaApprovalListStringValue(rt, pair[1], options)
 		if fromRaw == "" || toRaw == "" {
 			continue
 		}
@@ -154,7 +179,7 @@ func oaApprovalListParams(rt *shortcut.RuntimeContext, options oaApprovalListOpt
 	limit, _ := parseOAApprovalListPage(rt, "limit", 20)
 	params := map[string]any{"pageNumber": page, "pageSize": limit}
 	for _, binding := range oaApprovalListStringProperties {
-		if value := strings.TrimSpace(rt.Str(binding.flag)); value != "" {
+		if value := oaApprovalListStringValue(rt, binding.flag, options); value != "" {
 			params[binding.property] = value
 		}
 	}
@@ -333,6 +358,7 @@ func oaNumberedInstanceShortcut(command, tool, description, intent string, optio
 		Constraints: []shortcut.Constraint{
 			{Kind: shortcut.ConstraintCustom, Flags: []string{"page"}, Description: "--page 必须大于 0"},
 			{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "--limit 必须在 1-100"},
+			{Kind: shortcut.ConstraintCustom, Flags: []string{"create-time-from", "create-time-to", "finish-time-from", "finish-time-to"}, Description: "日期格式 yyyy-MM-dd，如 2026-08-01；不接受 epoch；同类起始不晚于截止，截止含当日；允许单端，省略不在 CLI 补默认窗口；create-time 筛选创建时间，finish-time 筛选审批完成时间"},
 		},
 		Tips: []string{"dws oa " + command + " --page 1 --limit 20"},
 	}
@@ -349,7 +375,7 @@ func oaNumberedInstanceShortcut(command, tool, description, intent string, optio
 var ListExecuted = oaNumberedInstanceShortcut(
 	"+list-executed", "get_done_tasks", "获取当前用户已经处理过的审批单列表",
 	"需要回顾当前用户已同意或拒绝过的审批实例时使用；与待办、已发起和抄送列表分开。",
-	oaApprovalListOptions{includeStatus: true},
+	oaApprovalListOptions{includeStatus: true, includeCreateAliases: true},
 )
 
 var ListSubmitted = oaNumberedInstanceShortcut(

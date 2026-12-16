@@ -18,6 +18,7 @@ import (
 )
 
 const messageTimeRangeSemantics = "[start,end)"
+const chatMessagesDaysConstraint = "--days 必须在 1-3650 之间"
 
 type chatMessageTimeRange struct {
 	configured bool
@@ -36,6 +37,19 @@ func resolveChatMessageTimeRange(rt *shortcut.RuntimeContext, now time.Time) (ch
 	}
 
 	result := chatMessageTimeRange{configured: configured, order: order}
+	if rt.Changed("days") {
+		days := rt.Int("days")
+		if days < 1 || days > 3650 {
+			return chatMessageTimeRange{}, apperrors.NewValidation(chatMessagesDaysConstraint)
+		}
+		if rt.Changed("start") || rt.Changed("start-time") || rt.Changed("end") ||
+			rt.Changed("end-time") || rt.Changed("time") || rt.Changed("direction") {
+			return chatMessageTimeRange{}, apperrors.NewValidation("--days 不能与 --start/--end 及其别名、--time 或 --direction 混用")
+		}
+		end := now.In(dingTalkMessageLocation)
+		start := end.AddDate(0, 0, -days)
+		return chatMessageTimeRange{configured: true, start: &start, end: &end, order: order}, nil
+	}
 	if startValue != "" {
 		parsed, err := parseDingTalkMessageTime(startValue)
 		if err != nil {

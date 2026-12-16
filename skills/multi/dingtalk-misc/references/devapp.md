@@ -109,6 +109,7 @@
 
 ### 通用出参约定（跨所有命令）
 - 游标分页（list / permission list / version list / event list / `devdoc article search`）：首次不传 `--cursor`，出参带 `nextCursor`（空=到底）原样回传续翻；`hasMore == nextCursor 非空`。cursor 是上游不透明令牌，不要自己解析或构造，也不要跨命令复用。
+- 数据范围：`permission data-scope get` 出参是 `{app, totalCount, items[]}`，不分页；可选 `--scope-value` 精确查一个权限点，不传查全部。`dim=user` 的条件原样保留 `ids[]`（内部 UID），`users[]` 只给出查到的 `userId`（字符串工号，与 `scope get` 一致），不与 `ids[]` 按下标对应。详见 [权限数据范围查询](./dev/permission.md#数据范围查询)。
 - 批量聚合：`permission remove` 出参是 `{removed, removedScopeValues, rejectedScopeValues, success, message}`，逐条看 `removedScopeValues`/`rejectedScopeValues` 判断每个权限点成败。
 - pretty：`--format pretty` 会在应用/版本状态字段旁附 `*Text` 可读标签（如 `appStatusText`）；JSON 格式不附，以原始字段为准。
 - 失败：`ServiceResult.success=false` 原样透传 `errorCode/errorMsg`，不编造解释，解读走下方文档 RAG。
@@ -132,7 +133,7 @@
 | 应用 | [app.md](./dev/app.md) | list / get / create / update / delete / disable / enable |
 | 凭证 | [credentials.md](./dev/credentials.md) | credentials get |
 | 网页应用 | [webapp.md](./dev/webapp.md) | webapp get / config |
-| 权限 | [permission.md](./dev/permission.md) | permission list / add / remove |
+| 权限 | [permission.md](./dev/permission.md) | permission list / add / remove / data-scope get |
 | 成员 | [member.md](./dev/member.md) | member list / add / remove |
 | 安全配置 | [security.md](./dev/security.md) | security config |
 | 机器人 | [robot.md](./dev/robot.md) | robot submit / result / get / config / enable / disable |

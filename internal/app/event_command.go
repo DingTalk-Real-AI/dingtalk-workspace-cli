@@ -202,6 +202,8 @@ event schema 查看。
 操作者、业务与会话上下文位于 payload.body；优先读取结构化的
 payload.body.actionData.context，完整字段先用 event schema 查看。
 
+邮件使用 user_mail_message_created；--email 监听指定收件地址，--email-uid 监听该邮箱账号的主地址和全部别名。
+
 日历使用 user_calendar_event_changed；--calendar-ids primary 订阅主日历，
 --change-types 接受 eventCreated、eventUpdated、eventCancelled（逗号分隔）。
 省略任一维度表示通配；显式空值表示空数组（不匹配）；* 不可与具体值混用。
@@ -297,6 +299,8 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
 				"open-dingtalk-id",
 				"group",
 				"role-types",
+				"email",
+				"email-uid",
 				"calendar-ids",
 				"change-types",
 				"personal-event-base-url",
@@ -449,6 +453,8 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
 		"文档事件场域资源 ID：team_file/team_wiki 传空间根 dentryUuid（team_file 取 wiki space list --type orgSpace 的 rootFolderId，team_wiki 取 wiki +node-get 的 #ROOT# 节点），node 传节点 dentryUuid（与文档链接 token 同值），group 传群 openConversationId；my_file/my_wiki 不传")
 	f.StringSliceVar(&personalOpts.RoleTypes, "role-types", nil,
 		"待办事件角色范围：creator,executor,participant；省略时订阅全部三种角色")
+	f.StringVar(&personalOpts.Email, "email", "", "新邮件事件的精确收件地址，仅接收投递到该地址的邮件")
+	f.StringVar(&personalOpts.EmailUID, "email-uid", "", "新邮件事件的邮箱账号唯一标识，包含邮箱主地址及所有关联的别名邮箱地址")
 	f.StringSliceVar(&personalOpts.CalendarIDs, "calendar-ids", nil,
 		"日历事件的 OpenAPI 日历本 ID（逗号分隔）；primary 为主日历；省略通配，显式空值不匹配")
 	f.StringSliceVar(&personalOpts.ChangeTypes, "change-types", nil,
@@ -525,6 +531,16 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
 				},
 			},
 			Parameters: []contract.ParamDecl{
+				{
+					Name:        "email",
+					Property:    "email",
+					Description: "新邮件事件的精确收件地址",
+				},
+				{
+					Name:        "email-uid",
+					Property:    "emailUid",
+					Description: "新邮件事件的邮箱账号唯一标识，包含邮箱主地址及所有关联的别名邮箱地址",
+				},
 				{Name: "preflight-base-id", Property: "baseId", Description: "AI 表格事件的能力预检目标 Base ID；真实启动前必须由服务端放行，不改变平台订阅范围；dry-run 只展示计划，不代表预检通过"},
 				{
 					Name:        "resource-type",
@@ -953,7 +969,7 @@ func newEventListCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	cmd.Flags().StringVar(&clientIDOver, "client-id", "", "指定具体 ClientID（覆盖凭证解析）")
 	cmd.Flags().StringVarP(&formatRaw, "format", "f", "table", "输出格式: table|json")
 	cmd.Flags().StringVar(&asIdentity, "as", "user", "事件身份: user")
-	cmd.Flags().StringVar(&category, "category", "", "个人事件目录分类：im|oa|yida|voip|todo|card|contact|minutes|calendar|meeting|drive|aitable|appEvent；远端目录可能返回其他分类")
+	cmd.Flags().StringVar(&category, "category", "", "个人事件目录分类：im|oa|yida|voip|todo|card|contact|minutes|calendar|mail|meeting|drive|aitable|appEvent；远端目录可能返回其他分类")
 	cmd.Flags().StringVar(&keyword, "keyword", "", "按 eventKey 精确匹配（忽略大小写，登录后由远端目录执行）")
 	cmd.Flags().StringVar(&producerAppID, "producer-app-id", "", "按事件生产者应用 ID 筛选应用事件")
 	cmd.Flags().BoolVar(&enabledOnly, "enabled-only", false, "个人事件目录只显示 enabled")
