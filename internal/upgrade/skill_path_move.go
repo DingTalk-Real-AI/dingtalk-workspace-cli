@@ -377,11 +377,14 @@ func copySkillFileExclusive(src, dst string, expected skillFileSource, publicati
 		}
 	}
 	hash := sha256.New()
-	if _, err := skillPathCopyBytes(io.MultiWriter(out, hash), in); err != nil {
-		return err
-	}
-	if publication != nil {
+	written, copyErr := skillPathCopyBytes(io.MultiWriter(out, hash), in)
+	// A reader may return the last bytes together with a non-EOF error.
+	// Preserve the digest for cleanup before inspecting that error.
+	if publication != nil && (copyErr == nil || written == expected.info.Size()) {
 		publication.digest = hash.Sum(nil)
+	}
+	if copyErr != nil {
+		return copyErr
 	}
 	if err := out.Chmod(expected.info.Mode().Perm()); err != nil {
 		return err

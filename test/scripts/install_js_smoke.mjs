@@ -665,6 +665,112 @@ scenario("a cross-device link failure stages and verifies the full tree before s
   }
 });
 
+for (const fault of ["final stat", "input close", "final read", "final write"]) {
+  scenario(`exclusive copy retains the last complete copy on ${fault} failure`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-late-"));
+    const src = path.join(tmp, "src");
+    const dest = path.join(tmp, "dest");
+    const { openSync, closeSync, writeFileSync, readSync, linkSync } = fs;
+    let output, input, written = false;
+    try {
+      writeFile(src, "original");
+      fs.linkSync = () => { throw Object.assign(new Error("no links"), { code: "EPERM" }); };
+      fs.openSync = (file, ...args) => {
+        const fd = openSync(file, ...args);
+        if (file === dest && args[0] === "wx") output = fd;
+        if (file === src && output !== undefined && !written) input = fd;
+        return fd;
+      };
+      fs.writeFileSync = (fd, ...args) => {
+        writeFileSync(fd, ...args);
+        if (fd === output) {
+          written = true;
+          if (fault !== "input close") writeFileSync(src, "edited");
+          if (fault === "final write") throw new Error("late write failure");
+        }
+      };
+      fs.readSync = (fd, ...args) => {
+        if (fd === input && written && fault === "final read") throw new Error("late read failure");
+        return readSync(fd, ...args);
+      };
+      fs.closeSync = fd => {
+        closeSync(fd);
+        if (fd === input && fault === "input close") {
+          input = undefined;
+          writeFileSync(src, "edited");
+          throw new Error("late input close failure");
+        }
+      };
+      assert.throws(() => movePathRecoverablySync(src, dest), /Skill move state uncertain/);
+      assert.ok(written);
+      assert.equal(fs.readFileSync(dest, "utf8"), "original");
+      assert.equal(fs.readFileSync(src, "utf8"), "edited");
+    } finally {
+      Object.assign(fs, { openSync, closeSync, writeFileSync, readSync, linkSync });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
+scenario("restore a read-only source by handle even after its path was replaced", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-mode-"));
+  const src = path.join(tmp, "src");
+  const saved = path.join(tmp, "saved");
+  const { linkSync } = fs;
+  try {
+    writeFile(path.join(src, "SKILL.md"), "original");
+    fs.chmodSync(src, 0o555);
+    fs.linkSync = () => {
+      fs.renameSync(src, saved);
+      fs.mkdirSync(src, { mode: 0o700 });
+      throw new Error("swapped directory");
+    };
+    assert.throws(() => movePathRecoverablySync(src, path.join(tmp, "dest")), /swapped directory/);
+    assert.equal(fs.readFileSync(path.join(saved, "SKILL.md"), "utf8"), "original");
+    assert.equal(fs.statSync(saved).mode & 0o777, 0o555);
+    assert.equal(fs.statSync(src).mode & 0o777, 0o700);
+  } finally {
+    fs.linkSync = linkSync;
+    for (const dir of [src, saved]) if (fs.existsSync(dir)) fs.chmodSync(dir, 0o755);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+for (const fault of ["success", "unlink", "rmdir", "later sibling"]) {
+  scenario(`move read-only Skill subdirectory and preserve mode (${fault})`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-readonly-"));
+    const src = path.join(tmp, "src");
+    const dest = path.join(tmp, "dest");
+    const sub = path.join(src, "docs");
+    const { unlinkSync, rmdirSync, linkSync } = fs;
+    try {
+      writeFile(path.join(sub, "SKILL.md"), "original");
+      writeFile(path.join(src, "last"), "last");
+      fs.chmodSync(sub, 0o555);
+      fs.linkSync = () => { throw Object.assign(new Error("no links"), { code: "EPERM" }); };
+      fs.unlinkSync = file => {
+        if ((fault === "unlink" && file === path.join(sub, "SKILL.md")) ||
+            (fault === "later sibling" && file === path.join(src, "last"))) throw new Error("move interrupted");
+        unlinkSync(file);
+      };
+      fs.rmdirSync = dir => {
+        if (fault === "rmdir" && dir === sub) throw new Error("move interrupted");
+        rmdirSync(dir);
+      };
+      if (fault === "success") movePathRecoverablySync(src, dest);
+      else assert.throws(() => movePathRecoverablySync(src, dest), /move interrupted/);
+      const kept = fault === "success" ? dest : src;
+      assert.equal(fs.readFileSync(path.join(kept, "docs", "SKILL.md"), "utf8"), "original");
+      assert.equal(fs.statSync(path.join(kept, "docs")).mode & 0o777, 0o555);
+      assert.ok(!fs.existsSync(kept === src ? dest : src));
+    } finally {
+      Object.assign(fs, { unlinkSync, rmdirSync, linkSync });
+      for (const dir of [sub, path.join(dest, "docs")]) if (fs.existsSync(dir)) fs.chmodSync(dir, 0o755);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const fault of ["close", "sync", "in-place edit", "destination edit"]) {
   scenario(`exclusive copy rolls back siblings and retains source on ${fault}`, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-copy-commit-"));

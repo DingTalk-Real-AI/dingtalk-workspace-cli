@@ -410,6 +410,7 @@ function sameEntry(left, right) {
 function assertDirectoryClaimSync(destination, claim) {
   const live = fs.lstatSync(destination, { bigint: true });
   if (!live.isDirectory() || !sameEntry(live, claim)) throw destinationExistsError(destination);
+  return live;
 }
 
 // The parent only records a child after the source has been removed. On
@@ -445,15 +446,24 @@ function streamSkillFileSync(source, original, output) {
     assertMoveSourceSync(source, original);
     const hash = crypto.createHash("sha256");
     const buffer = Buffer.allocUnsafe(64 * 1024);
+    let written = 0n;
     for (;;) {
       const count = fs.readSync(input, buffer, 0, buffer.length, null);
       if (!count) break;
       const bytes = buffer.subarray(0, count);
-      if (output !== undefined) fs.writeFileSync(output, bytes);
       hash.update(bytes);
+      if (output) {
+        written += BigInt(count);
+        // The final write can report an error after committing its bytes.
+        // Keep the digest across it, the EOF read, final stat and close.
+        if (written >= original.size) output.copiedSHA256 = hash.copy().digest("hex");
+        fs.writeFileSync(output.fd, bytes);
+      }
     }
+    const digest = hash.digest("hex");
+    if (output) output.copiedSHA256 = digest;
     assertMoveSourceSync(source, original, fs.fstatSync(input, { bigint: true }));
-    return hash.digest("hex");
+    return digest;
   } finally {
     fs.closeSync(input);
   }
@@ -505,11 +515,12 @@ function copyExclusiveSkillFileSync(source, destination, original, move) {
     if (err.code === "EEXIST") throw destinationExistsError(destination);
     throw err;
   }
-  let published, copiedSHA256, live;
+  const output = { fd };
+  let published, live;
   try {
     try {
       published = fs.fstatSync(fd, { bigint: true });
-      copiedSHA256 = streamSkillFileSync(source, original, fd);
+      streamSkillFileSync(source, original, output);
       fs.fchmodSync(fd, Number(original.mode & 0o777n));
       fs.fsyncSync(fd);
     } catch (err) {
@@ -523,9 +534,9 @@ function copyExclusiveSkillFileSync(source, destination, original, move) {
     if (!sameEntry(published, live)) throw new Error(`Skill move destination identity changed: ${destination}`);
   } catch (err) {
     // A late sync or close error can coincide with losing the source.
-    if (move && copiedSHA256) {
+    if (move && output.copiedSHA256) {
       try {
-        if (streamSkillFileSync(source, original) !== copiedSHA256) throw new Error("source content changed");
+        if (streamSkillFileSync(source, original) !== output.copiedSHA256) throw new Error("source content changed");
         assertMoveSourceSync(source, original);
       } catch (changed) {
         throw new AggregateError([err, changed],
@@ -535,8 +546,37 @@ function copyExclusiveSkillFileSync(source, destination, original, move) {
     retractChildSync(destination, published, err);
     throw err;
   }
-  if (move) finishFileMoveSync(source, destination, original, live, copiedSHA256);
+  if (move) finishFileMoveSync(source, destination, original, live, output.copiedSHA256);
   return live; // The full staging tree is verified by the caller for a copy.
+}
+
+// Unlinking children needs write access to their parent. Never chmod a
+// source by name: a replacement could redirect both the grant and restore.
+function withWritableSkillDirSync(dir, expected, action, removedOnSuccess = false) {
+  if (process.platform === "win32" || (expected.mode & 0o200n)) return action();
+  const fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const held = fs.fstatSync(fd, { bigint: true });
+    if (!held.isDirectory() || !sameEntry(expected, held)) throw new Error(`Skill move directory changed: ${dir}`);
+    const mode = Number(held.mode & 0o7777n);
+    fs.fchmodSync(fd, mode | 0o200);
+    let result;
+    try {
+      result = action();
+    } catch (err) {
+      try {
+        fs.fchmodSync(fd, mode);
+      } catch (restoreErr) {
+        throw new AggregateError([err, restoreErr],
+          `Skill move state uncertain: ${err.message}; restoring ${dir} failed: ${restoreErr.message}`);
+      }
+      throw err;
+    }
+    if (!removedOnSuccess) fs.fchmodSync(fd, mode);
+    return result;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 // moveChildIntoClaimNoClobberSync moves one staged child into the claimed
@@ -549,30 +589,32 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
   const sourceStat = fs.lstatSync(source, { bigint: true });
   if (expected && !sameEntry(expected, sourceStat)) throw new Error(`Skill move source identity changed: ${source}`);
   if (sourceStat.isDirectory()) {
-    try {
-      fns.mkdirFn(destination);
-    } catch (err) {
-      if (err && err.code === "EEXIST") throw destinationExistsError(destination);
-      throw err;
-    }
-    const claim = fs.lstatSync(destination, { bigint: true });
-    const moved = moveChildrenIntoClaimSync(source, destination, claim, sourceStat, fns);
-    // The recursive move leaves an emptied shell at the source. rmdirSync
-    // only deletes an empty directory, so clearing the shell keeps the
-    // single-move outcome the parent's rollback expects; a shell that gained
-    // a concurrent entry fails the removal and retracts the publication
-    // instead of silently discarding it.
-    try {
-      assertMoveSourceSync(source, sourceStat);
-      fs.rmdirSync(source);
-    } catch (err) {
-      const rollbackErr = moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, moved, fns);
-      throw new Error(
-        `Skill move state uncertain; source shell ${source} removal failed: ${err.message}` +
-          (rollbackErr ? `; rollback failed: ${rollbackErr.message}` : ""),
-      );
-    }
-    return { identity: claim, children: moved };
+    return withWritableSkillDirSync(source, sourceStat, () => {
+      try {
+        fns.mkdirFn(destination);
+      } catch (err) {
+        if (err && err.code === "EEXIST") throw destinationExistsError(destination);
+        throw err;
+      }
+      const claim = fs.lstatSync(destination, { bigint: true });
+      const moved = moveChildrenIntoClaimSync(source, destination, claim, sourceStat, fns);
+      // The recursive move leaves an emptied shell at the source. rmdirSync
+      // only deletes an empty directory, so clearing the shell keeps the
+      // single-move outcome the parent's rollback expects; a shell that gained
+      // a concurrent entry fails the removal and retracts the publication
+      // instead of silently discarding it.
+      try {
+        assertMoveSourceSync(source, sourceStat);
+        fs.rmdirSync(source);
+      } catch (err) {
+        const rollbackErr = moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, moved, fns);
+        throw new Error(
+          `Skill move state uncertain; source shell ${source} removal failed: ${err.message}` +
+            (rollbackErr ? `; rollback failed: ${rollbackErr.message}` : ""),
+        );
+      }
+      return { identity: claim, children: moved };
+    }, true);
   }
   if (sourceStat.isSymbolicLink()) {
     const target = fs.readlinkSync(source);
@@ -636,22 +678,26 @@ function verifyMovedChildrenSync(destination, moved) {
 // original claim. A replacement directory belongs to another writer.
 function moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, moved, fns) {
   let firstErr = null;
-  for (let i = moved.length - 1; i >= 0; i -= 1) {
-    try {
-      assertDirectoryClaimSync(destination, claim);
-      assertMoveSourceSync(source, sourceStat);
-      const { name, identity } = moved[i];
-      const from = path.join(destination, name);
-      const to = path.join(source, name);
-      verifyMovedChildSync(from, moved[i]);
-      if (pathExistsLexicallySync(to)) throw destinationExistsError(to);
-      // A reverse EXDEV must use the same verified staging transaction.
-      movePathRecoverablySync(from, to, { renameFn: fns.renameFn, expected: identity });
-    } catch (err) {
-      firstErr = firstErr || err;
-    }
-  }
   try {
+    const live = assertDirectoryClaimSync(destination, claim);
+    // A failed rmdir can follow the final chmod of the destination.
+    withWritableSkillDirSync(destination, live, () => {
+      for (let i = moved.length - 1; i >= 0; i -= 1) {
+        try {
+          assertDirectoryClaimSync(destination, claim);
+          assertMoveSourceSync(source, sourceStat);
+          const { name, identity } = moved[i];
+          const from = path.join(destination, name);
+          const to = path.join(source, name);
+          verifyMovedChildSync(from, moved[i]);
+          if (pathExistsLexicallySync(to)) throw destinationExistsError(to);
+          // A reverse EXDEV must use the same verified staging transaction.
+          movePathRecoverablySync(from, to, { renameFn: fns.renameFn, expected: identity });
+        } catch (err) {
+          firstErr = firstErr || err;
+        }
+      }
+    });
     assertDirectoryClaimSync(destination, claim);
     removeClaimIfEmptySync(destination);
   } catch (err) {
@@ -1501,7 +1547,8 @@ function publishSkillDirNoReplace(staged, destination, options = {}) {
     throw err;
   }
   const claim = fs.lstatSync(destination, { bigint: true });
-  moveChildrenIntoClaimSync(staged, destination, claim, sourceStat, fns, 0o7777n);
+  withWritableSkillDirSync(staged, sourceStat, () =>
+    moveChildrenIntoClaimSync(staged, destination, claim, sourceStat, fns, 0o7777n));
   return { destination, device: claim.dev.toString(), inode: claim.ino.toString(), fingerprint };
 }
 

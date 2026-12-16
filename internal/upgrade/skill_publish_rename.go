@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 )
 
@@ -121,7 +122,7 @@ func renameSkillDirNoReplaceFallback(source, destination string) (movedSkillChil
 	if len(claimEntries) > 0 {
 		return movedSkillChild{}, fmt.Errorf("降级发布中止，目标在声明后被并发写入 %s: %w", destination, os.ErrExist)
 	}
-	if err := dir.moveSkillDirChildrenIntoClaim(source, destination, sourceInfo.Mode().Perm(), verifyClaim); err != nil {
+	if err := dir.moveSkillDirChildrenIntoClaim(source, destination, sourceInfo, verifyClaim); err != nil {
 		return movedSkillChild{}, fmt.Errorf("降级发布 Skill 目录失败 %s: %w", destination, err)
 	}
 	// Child-move succeeded: dest is still the mkdir claim we created.
@@ -238,9 +239,40 @@ func (dir *movedSkillChild) verifyChildren(destination string) error {
 	return nil
 }
 
+// Unlinking a child requires a writable parent. Grant only owner write,
+// on the verified directory handle, and restore through that same handle
+// even if a different directory has appeared at its old name.
+func enableSkillDirWrite(path string, expected os.FileInfo) (func(bool) error, error) {
+	dir, err := openSkillSourceNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := dir.Stat()
+	if err != nil || !info.IsDir() || !os.SameFile(expected, info) {
+		return nil, errors.Join(fmt.Errorf("%w：只读目录已变化 %s", ErrSkillPathPublicationUncertain, path), err, dir.Close())
+	}
+	mode := info.Mode()
+	if mode&0o200 != 0 {
+		return nil, dir.Close()
+	}
+	if err := dir.Chmod(mode | 0o200); err != nil {
+		return nil, errors.Join(err, dir.Close())
+	}
+	return func(removed bool) error {
+		defer dir.Close()
+		if removed {
+			return nil
+		}
+		if err := dir.Chmod(mode); err != nil {
+			return fmt.Errorf("%w：恢复只读目录权限失败 %s: %w", ErrSkillPathPublicationUncertain, path, err)
+		}
+		return nil
+	}, nil
+}
+
 // Keep the rollback list until the source shell is gone. If the final
 // ownership check fails, leave both directories in place for inspection.
-func (dir *movedSkillChild) moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.FileMode, verifyClaim func() error) (err error) {
+func (dir *movedSkillChild) moveSkillDirChildrenIntoClaim(source, destination string, sourceInfo os.FileInfo, verifyClaim func() error) (err error) {
 	entries, err := skillPathReadDir(source)
 	if err != nil {
 		return errors.Join(
@@ -248,13 +280,37 @@ func (dir *movedSkillChild) moveSkillDirChildrenIntoClaim(source, destination st
 			removeClaimIfEmpty(destination, verifyClaim),
 		)
 	}
+	sourceMode := sourceInfo.Mode().Perm()
+	readOnly := runtime.GOOS != "windows" && sourceMode&0o200 == 0 && len(entries) > 0
+	if readOnly {
+		restore, openErr := enableSkillDirWrite(source, sourceInfo)
+		if openErr != nil {
+			return errors.Join(openErr, removeClaimIfEmpty(destination, verifyClaim))
+		}
+		if restore != nil {
+			defer func() { err = errors.Join(err, restore(err == nil)) }()
+		}
+	}
 	dir.children = make([]movedSkillChild, 0, len(entries))
 	preserve := false
 	rollback := func() error {
 		var rollbackErr error
+		// The final chmod may already have sealed the claim as read-only.
+		var restore func(bool) error
+		if readOnly && len(dir.children) > 0 {
+			if err := verifyClaim(); err != nil {
+				return err
+			}
+			var err error
+			restore, err = enableSkillDirWrite(destination, dir.info)
+			if err != nil {
+				return err
+			}
+		}
 		for i := len(dir.children) - 1; i >= 0; i-- {
 			if err := verifyClaim(); err != nil {
-				return errors.Join(rollbackErr, err)
+				rollbackErr = errors.Join(rollbackErr, err)
+				break
 			}
 			child := dir.children[i]
 			from, to := filepath.Join(destination, child.name), filepath.Join(source, child.name)
@@ -265,6 +321,9 @@ func (dir *movedSkillChild) moveSkillDirChildrenIntoClaim(source, destination st
 			if err := moveSkillPathWithFallback(from, to, restoreSkillChildNoReplace); err != nil {
 				rollbackErr = errors.Join(rollbackErr, err)
 			}
+		}
+		if restore != nil {
+			rollbackErr = errors.Join(rollbackErr, restore(false))
 		}
 		return errors.Join(rollbackErr, removeClaimIfEmpty(destination, verifyClaim))
 	}

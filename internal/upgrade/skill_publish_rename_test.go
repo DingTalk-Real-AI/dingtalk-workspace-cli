@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -54,6 +55,112 @@ func TestCrossPlatformCoverageChildLinkEXDEVStagesEntireTree(t *testing.T) {
 		t.Fatalf("source still present: %v", err)
 	}
 	assertUpgradeSkillContent(t, filepath.Join(dst, "nested"), "second")
+}
+
+func TestCrossPlatformCoverageExclusiveCopyLateReadFailure(t *testing.T) {
+	root := t.TempDir()
+	src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+	seedUpgradeSkill(t, src, "original", false)
+	testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+	lateErr := errors.New("read error after final bytes")
+	testseam.Swap(t, &skillPathCopyBytes, func(out io.Writer, in io.Reader) (int64, error) {
+		n, err := io.Copy(out, in)
+		if err != nil {
+			return n, err
+		}
+		seedUpgradeSkill(t, src, "edited", false)
+		return n, lateErr
+	})
+	_, err := renameSkillDirNoReplaceFallback(src, dst)
+	if !errors.Is(err, lateErr) || !errors.Is(err, ErrSkillPathPublicationUncertain) {
+		t.Fatalf("late failure lost: %v", err)
+	}
+	assertUpgradeSkillContent(t, src, "edited")
+	assertUpgradeSkillContent(t, dst, "original")
+}
+
+func TestCrossPlatformCoverageChildMoveReadOnlyDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions")
+	}
+	t.Run("restore held directory after path replacement", func(t *testing.T) {
+		root := t.TempDir()
+		src, saved := filepath.Join(root, "src"), filepath.Join(root, "saved")
+		seedUpgradeSkill(t, src, "original", false)
+		t.Cleanup(func() {
+			_ = os.Chmod(src, 0o755)
+			_ = os.Chmod(saved, 0o755)
+		})
+		if err := os.Chmod(src, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		forceChildMove(t)
+		fail := errors.New("swapped directory")
+		testseam.Swap(t, &skillPathLink, func(string, string) error {
+			if err := os.Rename(src, saved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(src, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return fail
+		})
+		if err := moveSkillPathRecoverably(src, filepath.Join(root, "dst")); !errors.Is(err, fail) {
+			t.Fatalf("swap: %v", err)
+		}
+		assertUpgradeSkillContent(t, saved, "original")
+		for dir, want := range map[string]os.FileMode{saved: 0o555, src: 0o700} {
+			if info, err := os.Lstat(dir); err != nil || info.Mode().Perm() != want {
+				t.Fatalf("unexpected mode on %s: %v %v", dir, info, err)
+			}
+		}
+	})
+	for _, fault := range []string{"success", "unlink", "rmdir", "later sibling"} {
+		t.Run(fault, func(t *testing.T) {
+			root := t.TempDir()
+			src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+			sub := filepath.Join(src, "docs")
+			seedUpgradeSkill(t, sub, "original", false)
+			if err := os.WriteFile(filepath.Join(src, "last"), []byte("last"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(sub, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				for _, dir := range []string{src, dst} {
+					_ = os.Chmod(filepath.Join(dir, "docs"), 0o755)
+				}
+			})
+			forceChildMove(t)
+			testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+			fail := errors.New("move interrupted")
+			block := map[string]string{"unlink": filepath.Join(sub, "SKILL.md"), "rmdir": sub, "later sibling": filepath.Join(src, "last")}
+			testseam.Swap(t, &skillPathRemove, func(path string) error {
+				if path == block[fault] {
+					return fail
+				}
+				return os.Remove(path)
+			})
+			err := moveSkillPathRecoverably(src, dst)
+			kept, gone := src, dst
+			if fault == "success" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				kept, gone = dst, src
+			} else if !errors.Is(err, fail) {
+				t.Fatalf("missing failure: %v", err)
+			}
+			assertUpgradeSkillContent(t, filepath.Join(kept, "docs"), "original")
+			if info, err := os.Lstat(filepath.Join(kept, "docs")); err != nil || info.Mode().Perm() != 0o555 {
+				t.Fatalf("lost read-only mode: %v %v", info, err)
+			}
+			if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+				t.Fatalf("unexpected residual tree: %v", err)
+			}
+		})
+	}
 }
 
 func TestCrossPlatformCoverageExclusiveCopyInPlaceEdit(t *testing.T) {
