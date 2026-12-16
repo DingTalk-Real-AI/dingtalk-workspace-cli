@@ -278,7 +278,7 @@ func renameSkillFileNoReplaceFallback(source, destination string, mode os.FileMo
 			return fmt.Errorf("独占复制 Skill 文件失败 %s: %w", destination, err)
 		}
 	}
-	return skillPathRemove(source)
+	return finishSkillChildMove(source, destination, "")
 }
 
 // renameSkillSymlinkNoReplaceFallback recreates the link at the destination
@@ -294,5 +294,52 @@ func renameSkillSymlinkNoReplaceFallback(source, destination string) error {
 		}
 		return fmt.Errorf("发布 Skill 链接失败 %s: %w", destination, err)
 	}
-	return skillPathRemove(source)
+	return finishSkillChildMove(source, destination, target)
+}
+
+// The parent can only roll back children that returned success. If unlinking
+// the source fails, retract this child here, after proving it is still ours.
+func finishSkillChildMove(source, destination, linkTarget string) error {
+	// Keep the inode alive across the unlink attempt on filesystems where a
+	// replacement could immediately reuse both its number and timestamps.
+	pin, err := skillPathPinIdentity(destination)
+	if err != nil {
+		return fmt.Errorf("%w：固定已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+	}
+	if pin != nil {
+		defer pin.Close()
+	}
+	published, err := skillPathLstat(destination)
+	if err != nil {
+		return fmt.Errorf("%w：记录已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+	}
+	if !skillPathPinnedIdentityMatches(pin, published) {
+		return fmt.Errorf("%w：已发布目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, destination)
+	}
+	fileID := skillPathFileIdentity(destination)
+	removeErr := skillPathRemove(source)
+	if removeErr == nil {
+		return nil
+	}
+	live, err := skillPathLstat(destination)
+	if errors.Is(err, os.ErrNotExist) {
+		return removeErr
+	}
+	if err != nil {
+		return errors.Join(removeErr, fmt.Errorf("检查待撤回目录项失败 %s: %w", destination, err))
+	}
+	if !skillPathIdentityProven(published, live, fileID, skillPathFileIdentity(destination)) ||
+		skillPathFileIncarnation(published) != skillPathFileIncarnation(live) {
+		return errors.Join(removeErr, fmt.Errorf("%w：待撤回目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, destination))
+	}
+	if linkTarget != "" {
+		target, err := skillPathReadlink(destination)
+		if err != nil || target != linkTarget {
+			return errors.Join(removeErr, fmt.Errorf("%w：无法确认链接目标，保留 %s", ErrSkillPathPublicationUncertain, destination), err)
+		}
+	}
+	if err := skillPathRemove(destination); err != nil {
+		return errors.Join(removeErr, fmt.Errorf("撤回已发布目录项失败 %s: %w", destination, err))
+	}
+	return removeErr
 }

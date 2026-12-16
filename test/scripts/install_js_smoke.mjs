@@ -412,12 +412,6 @@ function sealAssets(pkg) {
   }));
 }
 
-// Force the directory child-move path without interfering with rollback.
-function refuseClaimRename(source, dest) {
-  if (fs.existsSync(dest)) throw Object.assign(new Error("directory exists"), { code: "EEXIST" });
-  fs.renameSync(source, dest);
-}
-
 // stagePkg builds a fake npm package whose assets/dws-skills.zip contains
 // exactly the given zip entries ({ "relative/path": "content" }) plus any
 // listed empty directories. Returns { tmp, pkg, home }.
@@ -473,9 +467,136 @@ function scenario(name, fn) {
   scenarios.push([name, fn]);
 }
 
+for (const operation of ["publish", "move"]) {
+  for (const timing of ["before children", "after children"]) {
+    scenario(`${operation} preserves a swapped empty claim ${timing}`, () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-swap-"));
+      const source = path.join(tmp, "src", "chat");
+      const base = path.join(tmp, "base");
+      const dest = path.join(base, "chat");
+      const { lstatSync, chmodSync } = fs;
+      let replacement;
+      const swap = () => {
+        fs.renameSync(dest, path.join(tmp, "old-claim"));
+        fs.mkdirSync(dest);
+        replacement = lstatSync(dest, { bigint: true });
+      };
+      try {
+        writeFile(path.join(source, "SKILL.md"), "staged");
+        fs.lstatSync = (file, options) => {
+          const stat = lstatSync(file, options);
+          if (file === dest && !replacement && timing === "before children") {
+            assert.equal(options?.bigint, true);
+            swap(); // Return the original mkdir witness, leave a different empty directory.
+          }
+          return stat;
+        };
+        fs.chmodSync = (file, mode) => {
+          chmodSync(file, mode);
+          if (file === dest && timing === "after children") swap();
+        };
+        assert.throws(() => {
+          if (operation === "publish") {
+            publishManagedMultiSkillSetAtomically(tmp, path.dirname(source), base, ["chat"], []);
+          } else {
+            movePathRecoverablySync(source, dest);
+          }
+        }, /Skill move destination already exists/);
+        assert.ok(replacement);
+        assert.equal(lstatSync(dest, { bigint: true }).ino, replacement.ino);
+        assert.deepEqual(fs.readdirSync(dest), []);
+        const intact = timing === "before children" ? source : path.join(tmp, "old-claim");
+        assert.equal(fs.readFileSync(path.join(intact, "SKILL.md"), "utf8"), "staged");
+      } finally {
+        Object.assign(fs, { lstatSync, chmodSync });
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+scenario("cross-device publication rolls back children through the injected rename", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-rename-"));
+  const src = path.join(tmp, "src");
+  const dest = path.join(tmp, "dest");
+  const { rmdirSync } = fs;
+  const renamed = [];
+  try {
+    writeFile(path.join(src, "SKILL.md"), "original");
+    fs.rmdirSync = (dir, ...args) => {
+      if (path.basename(dir) === "payload") throw new Error("source shell busy");
+      return rmdirSync(dir, ...args);
+    };
+    assert.throws(() => movePathRecoverablySync(src, dest, {
+      renameFn(from, to) {
+        if (from === src) throw crossDeviceError();
+        renamed.push(from);
+        fs.renameSync(from, to);
+      },
+    }), /source shell busy/);
+    assert.deepEqual(renamed, [path.join(dest, "SKILL.md")]);
+    assert.ok(!fs.existsSync(dest));
+    assert.equal(fs.readFileSync(path.join(src, "SKILL.md"), "utf8"), "original");
+  } finally {
+    fs.rmdirSync = rmdirSync;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+for (const failure of ["identity", "source removal", "replacement", "retraction"]) {
+  scenario(`exclusive copy handles failure during ${failure}`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-retract-"));
+    const source = path.join(tmp, "src");
+    const base = path.join(tmp, "base");
+    const dest = path.join(base, "chat", "SKILL.md");
+    const { lstatSync, unlinkSync } = fs;
+    let checked = false;
+    try {
+      writeFile(path.join(source, "chat", "SKILL.md"), "staged");
+      fs.lstatSync = (file, options) => {
+        const stat = lstatSync(file, options);
+        if (file === dest) {
+          assert.equal(options?.bigint, true);
+          if (!checked && failure === "identity") {
+            checked = true;
+            throw new Error("identity failed");
+          }
+          checked = true;
+        }
+        return stat;
+      };
+      fs.unlinkSync = file => {
+        if (file === dest && failure === "retraction") throw new Error("unlink target failed");
+        if (file.includes(".dws-multi-set.tmp-") && path.basename(file) === "SKILL.md") {
+          if (failure === "replacement") {
+            fs.renameSync(dest, path.join(tmp, "aside"));
+            writeFile(dest, "foreign");
+          }
+          throw new Error("unlink source failed");
+        }
+        return unlinkSync(file);
+      };
+      const expected = failure === "identity" ? /identity failed/ :
+        failure === "retraction" ? /unlink source failed.*unlink target failed/ : /unlink source failed/;
+      assert.throws(() => publishManagedMultiSkillSetAtomically(tmp, source, base, ["chat"], [], {
+        publishLinkFn() { throw Object.assign(new Error("no links"), { code: "EPERM" }); },
+      }), expected);
+      assert.ok(checked);
+      if (failure === "replacement" || failure === "retraction") {
+        assert.equal(fs.readFileSync(dest, "utf8"), failure === "replacement" ? "foreign" : "staged");
+      } else {
+        assert.ok(!fs.existsSync(path.dirname(dest)), "empty claim must be removed");
+      }
+    } finally {
+      Object.assign(fs, { lstatSync, unlinkSync });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
 // Keep malformed fixtures independently sealed so each parser check is
 // exercised after SHA256 verification.
-function tarEntry(name, type, text = "", prefix = "") {
+function tarEntry(name, type, text = "", prefix = "", magic = "ustar\0") {
   const data = Buffer.from(text);
   const header = Buffer.alloc(512);
   header.write(name);
@@ -483,7 +604,7 @@ function tarEntry(name, type, text = "", prefix = "") {
   header.write(data.length.toString(8).padStart(11, "0"), 124);
   header.fill(32, 148, 156);
   header.write(type, 156);
-  header.write("ustar\0", 257);
+  header.write(magic, 257);
   header.write(prefix, 345);
   const sum = header.reduce((total, n) => total + n, 0);
   header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
@@ -502,7 +623,11 @@ scenario("ustar prefix, PAX byte lengths and GNU long paths work without externa
   try {
     const long = "a".repeat(108);
     const pax = `path=${long}/中文/dws\n`;
-    replaceTar(pkg, tarEntry("info", "0", "hello", "docs"), tarEntry("LongLink", "L", long + "/notice\0"),
+    replaceTar(pkg, tarEntry("info", "0", "hello", "docs"),
+      tarEntry("info", "0", "other", "legacy", "ustar  \0"),
+      tarEntry("info", "0", "numeric prefix", "14757306210"),
+      tarEntry("info", "0", "time fields", "14757306210\x0000000000000", "ustar  \0"),
+      tarEntry("LongLink", "L", long + "/notice\0"),
       tarEntry("placeholder", "0", "license"), tarEntry("PaxHeader", "x", `${Buffer.byteLength(pax) + 4} ${pax}`),
       tarEntry("ignored", "0", "pax binary"));
     const res = runInstall(pkg, home, undefined, { DWS_NO_SKILLS: "1" });
@@ -514,6 +639,7 @@ scenario("ustar prefix, PAX byte lengths and GNU long paths work without externa
 for (const [label, makeEntry, expected] of [
   ["Tar-Slip", () => tarEntry("../outside", "0"), /unsafe archive path/],
   ["ustar prefix traversal", () => tarEntry("outside", "0", "", ".."), /unsafe archive path/],
+  ["legacy GNU prefix traversal", () => tarEntry("outside", "0", "", "..", "ustar  \0"), /unsafe archive path/],
   ["PAX traversal", () => tarEntry("x", "x", "19 path=../outside\n"), /unsafe archive path/],
   ["GNU traversal", () => tarEntry("L", "L", "../outside\0"), /unsafe archive path/],
   ["tar symlink", () => tarEntry("bad", "2"), /unsupported tar link/],
@@ -537,6 +663,8 @@ for (const [label, mutate, expected] of [
   ["ZIP symlink", (zip, cd) => zip.writeUInt16LE(0o120777, cd + 40), /unsupported ZIP link/],
   ["ZIP local offset", (zip, cd) => zip.writeUInt32LE(0xffffffff, cd + 42), /invalid ZIP local header/],
   ["ZIP local name", (zip, cd, local) => zip.write("../xx", local + 30), /invalid ZIP local header/],
+  ["truncated ZIP central extra header", (zip, cd) => zip.writeUInt16LE(3, cd + 30), /truncated ZIP extra field header/],
+  ["truncated ZIP local extra header", (zip, cd, local) => zip.writeUInt16LE(1, local + 28), /truncated ZIP extra field header/],
   ["ZIP CRC32", (zip, cd, local) => { zip[cd + 16] ^= 1; zip[local + 14] ^= 1; }, /CRC32 mismatch/],
 ]) {
   scenario(`rejects ${label} with a matching SHA256`, () => {
@@ -1704,7 +1832,6 @@ scenario("multi set publish failure restores the complete previous set", () => {
               }
               originalRename(src, dest);
             },
-            publishRenameFn: refuseClaimRename,
             // Child files publish through the link primitive now, so the
             // injected failure rides the link seam.
             publishLinkFn(src, dest) {
@@ -1897,7 +2024,6 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
       assert.throws(
         () =>
           publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
-            publishRenameFn: refuseClaimRename,
             publishLinkFn(src, target) {
               if (target === planted && !fs.existsSync(planted)) {
                 writeFile(planted, "concurrent-user-edit\n");
@@ -1925,7 +2051,6 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
       const planted = path.join(base, "dingtalk-chat", "SKILL.md");
       assert.throws(
         () => publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
-          publishRenameFn: refuseClaimRename,
           publishLinkFn(src, target) {
             if (target === planted) writeFile(planted, "user edit");
             throw Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" });
@@ -1944,7 +2069,6 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
       assert.throws(
         () =>
           publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
-            publishRenameFn: refuseClaimRename,
             publishMkdirFn(target) {
               if (target === planted && !fs.existsSync(planted)) {
                 fs.mkdirSync(path.join(planted, "user-data"), { recursive: true });
@@ -1974,7 +2098,6 @@ scenario("per-child no-clobber refuses same-name concurrent entries after the cl
       assert.throws(
         () =>
           publishManagedMultiSkillSetAtomically(home, source, base, ["dingtalk-chat"], [], {
-            publishRenameFn: refuseClaimRename,
             publishSymlinkFn(target, linkname) {
               if (linkname === planted && !fs.existsSync(planted)) {
                 fs.symlinkSync("foreign-target", planted);

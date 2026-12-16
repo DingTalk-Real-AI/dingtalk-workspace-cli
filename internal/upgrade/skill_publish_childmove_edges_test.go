@@ -277,7 +277,10 @@ func TestCrossPlatformCoverageChildMoveEdges(t *testing.T) {
 			return originalLstat(path)
 		})
 		testseam.Swap(t, &skillPathReadlink, func(string) (string, error) { return "target", nil })
-		testseam.Swap(t, &skillPathSymlink, func(string, string) error { return nil })
+		testseam.Swap(t, &skillPathSymlink, func(target, name string) error {
+			// Leave a real directory entry for the post-publication identity check.
+			return os.WriteFile(name, []byte(target), 0o644)
+		})
 		claim, err := renameSkillPathNoReplace(source, destination)
 		if err != nil {
 			t.Fatal(err)

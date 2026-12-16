@@ -21,6 +21,136 @@ func (mockSpecialInfo) ModTime() time.Time { return time.Time{} }
 func (mockSpecialInfo) IsDir() bool        { return false }
 func (mockSpecialInfo) Sys() interface{}   { return nil }
 
+func TestCrossPlatformCoverageChildMoveSourceRemovalFailure(t *testing.T) {
+	for _, kind := range []string{"copy", "hardlink", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+			seedUpgradeSkill(t, src, "first", false)
+			child, published := filepath.Join(src, "z-child"), filepath.Join(dst, "z-child")
+			if kind == "symlink" {
+				if err := os.Symlink("SKILL.md", child); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			} else if err := os.WriteFile(child, []byte("last"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// Force the directory fallback, but allow rollback of earlier children.
+			testseam.Swap(t, &skillPathRename, func(from, to string) error {
+				if from == src {
+					return os.ErrExist
+				}
+				return os.Rename(from, to)
+			})
+			if kind == "copy" {
+				testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+			}
+			removeErr := errors.New("injected source removal failure")
+			fail := true
+			testseam.Swap(t, &skillPathRemove, func(name string) error {
+				if name == child && fail {
+					before, err := os.Lstat(child)
+					if err != nil {
+						t.Fatal(err)
+					}
+					after, err := os.Lstat(published)
+					if err != nil || os.SameFile(before, after) != (kind == "hardlink") {
+						t.Fatalf("expected %s publication before source removal, got %v, %v", kind, after, err)
+					}
+					return removeErr
+				}
+				return os.Remove(name)
+			})
+			if _, err := renameSkillDirNoReplaceFallback(src, dst); !errors.Is(err, removeErr) {
+				t.Fatalf("lost source error: %v", err)
+			}
+			assertUpgradeSkillContent(t, src, "first")
+			if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+				t.Fatalf("claim survived rollback: %v", err)
+			}
+			fail = false
+			if _, err := renameSkillDirNoReplaceFallback(src, dst); err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			if _, err := os.Lstat(published); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChildMoveRetraction(t *testing.T) {
+	t.Run("changed link target", func(t *testing.T) {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+		removeErr := errors.New("remove source")
+		testseam.Swap(t, &skillPathReadlink, func(name string) (string, error) {
+			if name == src {
+				return "original", nil
+			}
+			return "foreign", nil
+		})
+		testseam.Swap(t, &skillPathSymlink, func(target, name string) error {
+			return os.WriteFile(name, []byte(target), 0o644)
+		})
+		testseam.Swap(t, &skillPathRemove, func(name string) error {
+			if name != src {
+				t.Fatalf("removing a different link: %s", name)
+			}
+			return removeErr
+		})
+		err := renameSkillSymlinkNoReplaceFallback(src, dst)
+		if !errors.Is(err, removeErr) || !errors.Is(err, ErrSkillPathPublicationUncertain) {
+			t.Fatalf("expected retained link and source error: %v", err)
+		}
+	})
+
+	for _, action := range []string{"remove fails", "replaced", "gone", "stat fails"} {
+		t.Run(action, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+			if err := os.WriteFile(src, []byte("payload"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			removeErr, retractErr := errors.New("remove source"), errors.New("retract destination")
+			testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+			testseam.Swap(t, &skillPathRemove, func(name string) error {
+				if name == dst {
+					if action != "remove fails" {
+						t.Fatalf("removing unowned destination: %s", name)
+					}
+					return retractErr
+				}
+				switch action {
+				case "replaced":
+					if err := os.Rename(dst, dst+".aside"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(dst, []byte("foreign"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				case "gone":
+					if err := os.Remove(dst); err != nil {
+						t.Fatal(err)
+					}
+				case "stat fails":
+					testseam.Swap(t, &skillPathLstat, func(string) (os.FileInfo, error) { return nil, retractErr })
+				}
+				return removeErr
+			})
+			_, err := renameSkillPathNoReplaceFallback(src, dst)
+			if !errors.Is(err, removeErr) || ((action == "remove fails" || action == "stat fails") && !errors.Is(err, retractErr)) {
+				t.Fatalf("missing original or cleanup error: %v", err)
+			}
+			if action == "replaced" {
+				if data, err := os.ReadFile(dst); err != nil || string(data) != "foreign" {
+					t.Fatalf("replacement changed: %q, %v", data, err)
+				}
+			}
+		})
+	}
+}
+
 // TestCrossPlatformCoverageNoReplaceRenameFallback pins the degradation path for
 // filesystems that reject RENAME_NOREPLACE / RENAME_EXCL (NFS, FUSE, overlayfs).
 // Those installs must still publish, and must still refuse to clobber an
