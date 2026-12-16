@@ -783,6 +783,11 @@ func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	// A descendant holding a pipe open does not invalidate a successful exit.
+	// The response still needs to pass the usual JSON checks below.
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		err = nil
+	}
 	res := orcaCallResult{stderr: stderr.String(), runErr: err}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {

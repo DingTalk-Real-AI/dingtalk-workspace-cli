@@ -419,6 +419,17 @@ func TestCrossPlatformCoverageOrcaChannelRegistration(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageOrcaSuccessfulExitWithInheritedPipe(t *testing.T) {
+	testseam.Swap(t, &orcaExecCommand, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"; sleep 3 &`)
+	})
+	t.Setenv("ORCA_TEST_RESPONSE", `{"ok":true,"result":{}}`)
+	res := (&orcaForwarder{bin: "orca"}).call(t.Context(), []string{"status"})
+	if res.runErr != nil || res.exitCode != 0 || !res.parsed || !res.env.OK {
+		t.Fatalf("successful exit with inherited stdout: %+v", res)
+	}
+}
+
 func TestCrossPlatformCoverageOrcaSubprocessEnvStripsCallerIdentity(t *testing.T) {
 	base := []string{
 		"PATH=/usr/bin",

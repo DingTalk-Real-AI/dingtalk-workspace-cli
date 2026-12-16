@@ -151,6 +151,9 @@ func parseOrcaBotSessionID(raw string) (botID, chatID string, ok bool) {
 // extractRunnerOrcaBotRoute extracts the host-trusted `_xiaoding_route` envelope
 // from task.InputJSON without leaking internal routing metadata into the prompt.
 func extractRunnerOrcaBotRoute(task runnerClaimedTask) (*runnerOrcaBotRoute, string, error) {
+	if strings.TrimSpace(task.Operation) != runnerOpELOrcaBotV1 {
+		return nil, buildRunnerPrompt(task), nil
+	}
 	rawInput := strings.TrimSpace(task.InputJSON)
 	if rawInput == "" || rawInput == "{}" || rawInput == "null" {
 		return nil, buildRunnerPrompt(task), nil
@@ -1197,16 +1200,19 @@ func isRunnerExtraFieldUnsupportedErr(err error) bool {
 		return false
 	}
 	code := runnerErrorCode(err)
-	if isRunnerTerminalRPCError(err) || code == runnerErrTaskConflict {
+	if code != "" && code != runnerErrInvalidArgument {
 		return false
 	}
-	lower := strings.ToLower(err.Error())
-	if strings.Contains(lower, "botsjson") || strings.Contains(lower, "operations") ||
-		strings.Contains(lower, "additional properties") ||
-		strings.Contains(lower, "unknown field") || strings.Contains(lower, "unexpected parameter") {
-		return true
+	// Some older gateways return plain schema errors without an RPC code.
+	// A transient error such as "too many concurrent operations" must not
+	// disable Bot support for the rest of the worker's lifetime.
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, runnerOpELOrcaBotV1) || strings.Contains(msg, runnerCapOrcaBots) {
+		return code == runnerErrInvalidArgument || strings.Contains(msg, "unsupported") || strings.Contains(msg, "unknown")
 	}
-	return false
+	return (strings.Contains(msg, "botsjson") || strings.Contains(msg, "operations")) &&
+		(strings.Contains(msg, "unknown field") || strings.Contains(msg, "additional properties") ||
+			strings.Contains(msg, "unexpected parameter") || strings.Contains(msg, "unsupported field"))
 }
 
 func isRunnerBotsJSONUnsupportedErr(err error) bool {

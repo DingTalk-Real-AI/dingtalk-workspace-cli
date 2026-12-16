@@ -80,12 +80,19 @@ func TestCrossPlatformCoverageRunnerOrcaOptions(t *testing.T) {
 		t.Fatal("Runner must not accept both DWS_ORCA_AGENT and DWS_ORCA_BOT")
 	}
 
-	// Default main Bot mode: explicit --channel orca without --orca-agent, or --orca-bot.
+	// A bare --channel orca must keep the old Chat binding, even without Bots.
 	t.Setenv("DWS_ORCA_AGENT", "")
 	t.Setenv("DWS_ORCA_BOT", "")
-	if out, err := preview(); err != nil || !strings.Contains(out, "-orca-home") {
-		t.Fatalf("default Orca Bot preview = %q, %v", out, err)
+	t.Setenv("DWS_AGENT_MODEL", "gpt-5")
+	if out, err := preview("--agent-memory=false"); err != nil || !strings.Contains(out, "-orca") || strings.Contains(out, "-orca-home") {
+		t.Fatalf("ordinary Orca Chat preview = %q, %v", out, err)
 	}
+	t.Setenv("DWS_AGENT_MODEL", "")
+	t.Setenv("DWS_ORCA_BOT", "weekly-report")
+	if out, err := preview(); err != nil || !strings.Contains(out, "-orca-home") {
+		t.Fatalf("DWS_ORCA_BOT preview = %q, %v", out, err)
+	}
+	t.Setenv("DWS_ORCA_BOT", "")
 	if out, err := preview("--orca-bot", "codex-bot", "--max-concurrency", "2"); err != nil || !strings.Contains(out, "-orca-home") {
 		t.Fatalf("--orca-bot preview = %q, %v", out, err)
 	}
@@ -135,6 +142,9 @@ func TestCrossPlatformCoverageRunnerOrcaOptions(t *testing.T) {
 		t.Fatalf("resolved bot = %q", gotBinding.Options.OrcaBot)
 	}
 	t.Setenv("ORCA_FAKE_MODE", "disabled")
+	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "orca", "--agent-workdir", o.dir, "--yes"); err != nil || gotBinding.Options.OrcaBot != "" || gotBinding.Name != defaultRunnerDisplayName("orca") {
+		t.Fatalf("legacy Orca Chat binding = %q, bot = %q, err = %v", gotBinding.Name, gotBinding.Options.OrcaBot, err)
+	}
 	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "orca", "--orca-bot", "weekly-report", "--agent-workdir", o.dir, "--yes"); err == nil {
 		t.Fatal("expected resolveDefaultOrcaBot error when bots disabled")
 	}

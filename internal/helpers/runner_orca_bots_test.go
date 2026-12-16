@@ -64,6 +64,15 @@ func TestCrossPlatformCoverageExtractRunnerOrcaBotRoute(t *testing.T) {
 		}
 	})
 
+	t.Run("empty bot input has no route", func(t *testing.T) {
+		for _, input := range []string{"", "{}", "null"} {
+			task := runnerClaimedTask{Operation: runnerOpELOrcaBotV1, Instruction: "hello", InputJSON: input}
+			if route, prompt, err := extractRunnerOrcaBotRoute(task); err != nil || route != nil || prompt != "hello" {
+				t.Fatalf("input %q: route=%+v prompt=%q err=%v", input, route, prompt, err)
+			}
+		}
+	})
+
 	t.Run("route stripped cleanly", func(t *testing.T) {
 		route, prompt, err := extractRunnerOrcaBotRoute(runnerClaimedTask{
 			Operation:   runnerOpELOrcaBotV1,
@@ -83,6 +92,7 @@ func TestCrossPlatformCoverageExtractRunnerOrcaBotRoute(t *testing.T) {
 
 	t.Run("extra user fields preserved without internal route", func(t *testing.T) {
 		route, prompt, err := extractRunnerOrcaBotRoute(runnerClaimedTask{
+			Operation:   runnerOpELOrcaBotV1,
 			Instruction: "汇总数据",
 			InputJSON:   `{"_xiaoding_route":{"kind":"orca_bot","botId":"weekly"},"range":"7d"}`,
 		})
@@ -93,6 +103,7 @@ func TestCrossPlatformCoverageExtractRunnerOrcaBotRoute(t *testing.T) {
 
 	t.Run("invalid route rejected fail-closed", func(t *testing.T) {
 		_, _, err := extractRunnerOrcaBotRoute(runnerClaimedTask{
+			Operation:   runnerOpELOrcaBotV1,
 			Instruction: "hello",
 			InputJSON:   `{"_xiaoding_route":{"kind":"orca_bot","botId":"../bad"}}`,
 		})
@@ -364,6 +375,7 @@ esac
 type stubRunnerBridgeClient struct {
 	mu              sync.Mutex
 	rejectBots      bool
+	rejectRegister  error
 	rejectClaimOps  bool
 	orcaBotsEnabled bool
 	registerReqs    []runnerRegisterRequest
@@ -378,6 +390,9 @@ func (c *stubRunnerBridgeClient) Register(_ context.Context, req runnerRegisterR
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.registerReqs = append(c.registerReqs, req)
+	if c.rejectRegister != nil && slices.Contains(req.Operations, runnerOpELOrcaBotV1) {
+		return runnerRegisterData{}, c.rejectRegister
+	}
 	if c.rejectBots && req.BotsJSON != "" {
 		return runnerRegisterData{}, &runnerRPCError{Tool: runnerToolRegister, Code: runnerErrInvalidArgument, Message: "unknown field botsJson"}
 	}
@@ -755,6 +770,7 @@ func TestCrossPlatformCoverageRunnerOrcaMultiBotLifecycleAndUnifiedSessionSelect
 		Operation:    runnerOpELOrcaBotV1,
 		SessionKey:   "dm-bot-weekly",
 		Instruction:  "missing route",
+		InputJSON:    `{"range":"7d"}`,
 	})
 	if c := client.completes[8]; c.Status != "failed" || c.ErrorCode != "ORCA_BOT_REFUSED" {
 		t.Fatalf("expected ORCA_BOT_REFUSED when el.orca_bot.v1 lacks route, got %+v", c)
@@ -897,6 +913,8 @@ func TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck(t *testi
 }
 
 func TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice(t *testing.T) {
+	// Leave time for the fake CLI subprocesses to report a phase under -race.
+	const waitBudget = 2500 * time.Millisecond
 	t.Run("distinguishes waiting_permission from approval entry and times out with ORCA_PERMISSION_PENDING", func(t *testing.T) {
 		o, w, client := setupFakeRunnerOrcaWorker(t, "permission_timeout")
 		w.executeTask(context.Background(), runnerClaimedTask{
@@ -907,7 +925,7 @@ func TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice(t *te
 			SessionKey:   "dm-bot-weekly",
 			Instruction:  "需要授权的任务",
 			InputJSON:    `{"_xiaoding_route":{"kind":"orca_bot","botId":"weekly-report"}}`,
-			DeadlineMs:   time.Now().Add(900 * time.Millisecond).UnixMilli(),
+			DeadlineMs:   time.Now().Add(waitBudget).UnixMilli(),
 		})
 		if len(client.completes) != 1 || client.completes[0].ErrorCode != "ORCA_PERMISSION_PENDING" {
 			t.Fatalf("expected ORCA_PERMISSION_PENDING, got %+v", client.completes)
@@ -936,7 +954,7 @@ func TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice(t *te
 			SessionKey:   "dm-bot-weekly",
 			Instruction:  "需要补充输入",
 			InputJSON:    `{"_xiaoding_route":{"kind":"orca_bot","botId":"weekly-report"}}`,
-			DeadlineMs:   time.Now().Add(900 * time.Millisecond).UnixMilli(),
+			DeadlineMs:   time.Now().Add(waitBudget).UnixMilli(),
 		})
 		if len(client.completes) != 1 || client.completes[0].ErrorCode != "ORCA_RESULT_UNKNOWN" {
 			t.Fatalf("expected ORCA_RESULT_UNKNOWN (not ORCA_PERMISSION_PENDING), got %+v", client.completes)
@@ -962,7 +980,7 @@ func TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice(t *te
 			SessionKey:   "dm-bot-weekly",
 			Instruction:  "未知等待",
 			InputJSON:    `{"_xiaoding_route":{"kind":"orca_bot","botId":"weekly-report"}}`,
-			DeadlineMs:   time.Now().Add(900 * time.Millisecond).UnixMilli(),
+			DeadlineMs:   time.Now().Add(waitBudget).UnixMilli(),
 		})
 		if len(client.completes) != 1 || client.completes[0].ErrorCode != "ORCA_RESULT_UNKNOWN" {
 			t.Fatalf("expected ORCA_RESULT_UNKNOWN, got %+v", client.completes)
@@ -1015,37 +1033,42 @@ func TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice(t *te
 		}
 	})
 
-	t.Run("distinguishes stop-waiting after submission from pre-send cancellation", func(t *testing.T) {
-		o, w, client := setupFakeRunnerOrcaWorker(t, "wait_cancel")
-		ctx, cancel := context.WithCancel(context.Background())
-		go func() {
-			deadline := time.Now().Add(5 * time.Second)
-			for time.Now().Before(deadline) {
-				if strings.Contains(o.log(), "orchestration inbox ") {
-					cancel()
-					return
+	for _, tc := range []struct {
+		source, status, code string
+	}{
+		{"server", "cancelled", "ORCA_WAIT_CANCELLED"},
+		{"local", "failed", "ORCA_RESULT_UNKNOWN"},
+	} {
+		t.Run("stop waiting after submission/"+tc.source, func(t *testing.T) {
+			o, w, _ := setupFakeRunnerOrcaWorker(t, "wait_cancel")
+			testseam.Swap(t, &runnerEventPollInterval, 10*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			bridge := &fakeRunnerBridge{eventFn: func(runnerEventRequest) (runnerEventData, error) {
+				if !strings.Contains(o.log(), "orchestration inbox ") {
+					return runnerEventData{}, nil
 				}
-				time.Sleep(10 * time.Millisecond)
+				if tc.source == "local" {
+					cancel()
+				}
+				return runnerEventData{CancelRequested: tc.source == "server"}, nil
+			}}
+			w.client = bridge
+			w.executeTask(ctx, runnerClaimedTask{
+				TaskID:       "tsk_40000000000000000000000000000006",
+				AssignmentID: "asg_p6",
+				BindingID:    w.binding.BindingID,
+				Operation:    runnerOpELOrcaBotV1,
+				SessionKey:   "dm-bot-weekly",
+				Instruction:  "长任务取消等待",
+				InputJSON:    `{"_xiaoding_route":{"kind":"orca_bot","botId":"weekly-report"}}`,
+			})
+			if len(bridge.completions) != 1 || bridge.completions[0].Status != tc.status || bridge.completions[0].ErrorCode != tc.code ||
+				!strings.Contains(bridge.completions[0].ErrorMsg, "已提交") {
+				t.Fatalf("unexpected completion: %+v", bridge.completions)
 			}
-			cancel()
-		}()
-		w.executeTask(ctx, runnerClaimedTask{
-			TaskID:       "tsk_40000000000000000000000000000006",
-			AssignmentID: "asg_p6",
-			BindingID:    w.binding.BindingID,
-			Operation:    runnerOpELOrcaBotV1,
-			SessionKey:   "dm-bot-weekly",
-			Instruction:  "长任务取消等待",
-			InputJSON:    `{"_xiaoding_route":{"kind":"orca_bot","botId":"weekly-report"}}`,
-			DeadlineMs:   time.Now().Add(30 * time.Second).UnixMilli(),
 		})
-		if len(client.completes) != 1 || client.completes[0].Status != "cancelled" || client.completes[0].ErrorCode != "ORCA_WAIT_CANCELLED" {
-			t.Fatalf("expected cancelled completion with ORCA_WAIT_CANCELLED, got %+v", client.completes)
-		}
-		if !strings.Contains(client.completes[0].ErrorMsg, "已停止等待") || !strings.Contains(client.completes[0].ErrorMsg, "可能仍在继续执行") {
-			t.Fatalf("expected honest stop-waiting message, got %q", client.completes[0].ErrorMsg)
-		}
-	})
+	}
 }
 
 func TestCrossPlatformCoverageRunnerOrcaBotClosedChatReopenAndFailClosed(t *testing.T) {
@@ -1241,6 +1264,35 @@ func TestCrossPlatformCoverageRunnerOrcaBotsAdmissionGateAsyncDiscoveryAndFallba
 		}
 		if got := w.cachedBotsPayload(); got != "" {
 			t.Fatalf("expected cachedBotsPayload cleared when server disables bots, got %q", got)
+		}
+	})
+
+	t.Run("register falls back once only for unsupported Bot features", func(t *testing.T) {
+		_, w, client := setupFakeRunnerOrcaWorker(t, "")
+		req := runnerRegisterRequest{Channel: "orca", Operations: runnerChannelOperations("orca"), Capabilities: runnerChannelCapabilities("orca")}
+		for _, err := range []error{
+			errors.New("too many concurrent operations"),
+			&runnerRPCError{Code: runnerErrInvalidArgument, Message: "too many concurrent operations"},
+			&runnerRPCError{Code: runnerErrInvalidArgument, Message: "unknown field unrelated"},
+			&runnerRPCError{Code: "RATE_LIMITED", Message: "unsupported operations: el.orca_bot.v1"},
+		} {
+			client.rejectRegister = err
+			client.registerReqs = nil
+			if _, got := w.register(t.Context(), req); !errors.Is(got, err) || len(client.registerReqs) != 1 || !w.botsEnabled.Load() {
+				t.Fatalf("unexpected downgrade for %v: %v, %+v", err, got, client.registerReqs)
+			}
+		}
+		client.registerReqs = nil
+		client.rejectRegister = &runnerRPCError{Code: runnerErrInvalidArgument, Message: "unsupported operation el.orca_bot.v1"}
+		if _, err := w.register(t.Context(), req); err != nil || len(client.registerReqs) != 2 || w.botsEnabled.Load() {
+			t.Fatalf("register retry: %v, %+v", err, client.registerReqs)
+		}
+		if retry := client.registerReqs[1]; !slices.Equal(retry.Operations, []string{runnerOpELTaskV1}) || !slices.Equal(retry.Capabilities, []string{runnerCapCancel}) {
+			t.Fatalf("unexpected legacy request: %+v", retry)
+		}
+		if !isRunnerExtraFieldUnsupportedErr(errors.New("unknown field operations")) ||
+			!isRunnerExtraFieldUnsupportedErr(&runnerRPCError{Code: runnerErrInvalidArgument, Message: "invalid capability orca_bots"}) {
+			t.Fatal("legacy schema errors should allow fallback")
 		}
 	})
 
@@ -1530,10 +1582,10 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 		if encodeOrcaBotSessionID(strings.Repeat("b", 64), strings.Repeat("c", 60)) != "" {
 			t.Fatal("oversized encoded bot session should be rejected")
 		}
-		if route, prompt, err := extractRunnerOrcaBotRoute(runnerClaimedTask{Instruction: "hi", InputJSON: "{bad"}); err != nil || route != nil || !strings.Contains(prompt, "hi") {
+		if route, prompt, err := extractRunnerOrcaBotRoute(runnerClaimedTask{Operation: runnerOpELOrcaBotV1, Instruction: "hi", InputJSON: "{bad"}); err != nil || route != nil || !strings.Contains(prompt, "hi") {
 			t.Fatalf("invalid json input: (%+v, %q, %v)", route, prompt, err)
 		}
-		if _, _, err := extractRunnerOrcaBotRoute(runnerClaimedTask{Instruction: "hi", InputJSON: `{"_xiaoding_route":"not-object"}`}); err == nil {
+		if _, _, err := extractRunnerOrcaBotRoute(runnerClaimedTask{Operation: runnerOpELOrcaBotV1, Instruction: "hi", InputJSON: `{"_xiaoding_route":"not-object"}`}); err == nil {
 			t.Fatal("non-object _xiaoding_route must fail")
 		}
 
@@ -1848,9 +1900,8 @@ func TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage(t *testing.T) {
 			orcaOK("orchestration send", `{"message":{"id":"r1","to_handle":"orca_session_id:other"}}`),
 		)
 		fAdmitMismatch.terminalOverride = "term_1"
-		if _, _, err := fAdmitMismatch.forwardRunnerBot(context.Background(), "b1", "", "c1", false, "hi", nil); err == nil {
-			t.Fatal("admittedChat mismatch must fail")
-		}
+		_, _, err := fAdmitMismatch.forwardRunnerBot(context.Background(), "b1", "", "c1", false, "hi", nil)
+		requireOrcaError(t, err, orcaCodeResultUnknown, true)
 
 		// Test new->session bind via forwardRunnerBot with empty to_handle + inbox answer on c_new.
 		fNewAdopt := scriptedOrca(t,
@@ -2233,18 +2284,27 @@ func TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges(t *testing.T) 
 			t.Fatalf("expected s1 seeded: %+v", wSeed.issued)
 		}
 
-		// forwardTurn with routeErr and with plain el.task.v1 carrying _xiaoding_route
-		wPlain := &runnerWorker{fwd: &fakeRunnerProgressForwarder{}}
-		if _, _, err := wPlain.forwardTurn(context.Background(), "k", "", runnerClaimedTask{
-			Operation: runnerOpELTaskV1, Instruction: "hi", InputJSON: `{"_xiaoding_route":{"kind":"orca_bot","botId":"../bad"}}`,
-		}, nil); err == nil {
-			t.Fatal("invalid route in forwardTurn must fail")
+		// Plain tasks must pass user input through unchanged, even on non-Orca channels.
+		wPlain := &runnerWorker{fwd: &fakeRunnerProgressForwarder{fn: func(_ context.Context, _, text string, _ func(agentProgress)) (string, error) {
+			return text, nil
+		}}}
+		for _, op := range []string{"", runnerOpELTaskV1} {
+			for _, input := range []string{`{"_xiaoding_route":{"kind":"orca_bot","botId":"b1"}}`, `{"_xiaoding_route":"invalid"}`} {
+				task := runnerClaimedTask{Operation: op, Instruction: "hi", InputJSON: input}
+				if reply, _, err := wPlain.forwardTurn(t.Context(), "k", "", task, nil); err != nil || reply != buildRunnerPrompt(task) {
+					t.Fatalf("plain operation %q: reply=%q err=%v", op, reply, err)
+				}
+			}
 		}
-		if _, _, err := wPlain.forwardTurn(context.Background(), "k", "", runnerClaimedTask{
-			Operation: runnerOpELTaskV1, Instruction: "hi", InputJSON: `{"_xiaoding_route":{"kind":"orca_bot","botId":"b1"}}`,
+		if _, _, err := wPlain.forwardTurn(t.Context(), "k", "", runnerClaimedTask{
+			Operation: runnerOpELOrcaBotV1, Instruction: "hi", InputJSON: `{"_xiaoding_route":{"kind":"orca_bot","botId":"../bad"}}`,
 		}, nil); err == nil {
-			t.Fatal("non-orca forwarder with route must return bot_not_supported")
+			t.Fatal("invalid bot route must fail")
 		}
+		_, _, routeErr := wPlain.forwardTurn(t.Context(), "k", "", runnerClaimedTask{
+			Operation: runnerOpELOrcaBotV1, Instruction: "hi", InputJSON: `{"_xiaoding_route":{"kind":"orca_bot","botId":"b1"}}`,
+		}, nil)
+		requireOrcaError(t, routeErr, orcaCodeBotNotSupported, false)
 		if _, _, err := wPlain.forwardDefaultBotTask(context.Background(), "k", "", "hi", runnerClaimedTask{}, nil); err == nil {
 			t.Fatal("non-orca forwardDefaultBotTask must return bot_not_supported")
 		}
@@ -2306,24 +2366,6 @@ func TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges(t *testing.T) 
 			orcaOK("orchestration inbox", `{"messages":[{"id":"m2","sequence":2,"type":"status","thread_id":"r2","from_handle":"orca_session_id:c2","payload":"{\"requestId\":\"r2\",\"botAnswer\":{}}","body":"ok2"}]}`),
 			// Call 3: forwardDefaultBotTask error path
 			orcaFailure("bot list", "runtime_unavailable"),
-			// Call 4: forwardBotTurn strict mismatch when ResumeStrict=true with empty resumeID
-			orcaOK("bot list", `{"bots":[{"id":"b1","name":"B1"}]}`),
-			orcaOK("terminal show", `{"terminal":{"handle":"term_1","connected":true,"agentIdentity":null}}`),
-			orcaOK("bot chats --bot b1", `{"chats":[{"id":"c1","home":true,"closed":false}]}`),
-			orcaOK("orchestration send", `{"message":{"id":"r3","to_handle":"orca_session_id:c1"}}`),
-			orcaOK("orchestration inbox", `{"messages":[{"id":"m3","sequence":3,"type":"status","thread_id":"r3","from_handle":"orca_session_id:c1","payload":"{\"requestId\":\"r3\",\"botAnswer\":{}}","body":"ok3"}]}`),
-			orcaOK("agent read", `{"state":"done","entries":[]}`),
-			orcaOK("agent show", `{"places":[{"state":"done"}]}`),
-			orcaOK("orchestration inbox", `{"messages":[{"id":"m3","sequence":3,"type":"status","thread_id":"r3","from_handle":"orca_session_id:c1","payload":"{\"requestId\":\"r3\",\"botAnswer\":{}}","body":"ok3"}]}`),
-			// Call 5: forwardDefaultBotTask strict mismatch when ResumeStrict=true with empty resumeID
-			orcaOK("bot list", `{"bots":[{"id":"b1","name":"B1"}]}`),
-			orcaOK("terminal show", `{"terminal":{"handle":"term_1","connected":true,"agentIdentity":null}}`),
-			orcaOK("bot chats --bot b1", `{"chats":[{"id":"c1","home":true,"closed":false}]}`),
-			orcaOK("orchestration send", `{"message":{"id":"r4","to_handle":"orca_session_id:c1"}}`),
-			orcaOK("orchestration inbox", `{"messages":[{"id":"m4","sequence":4,"type":"status","thread_id":"r4","from_handle":"orca_session_id:c1","payload":"{\"requestId\":\"r4\",\"botAnswer\":{}}","body":"ok4"}]}`),
-			orcaOK("agent read", `{"state":"done","entries":[]}`),
-			orcaOK("agent show", `{"places":[{"state":"done"}]}`),
-			orcaOK("orchestration inbox", `{"messages":[{"id":"m4","sequence":4,"type":"status","thread_id":"r4","from_handle":"orca_session_id:c1","payload":"{\"requestId\":\"r4\",\"botAnswer\":{}}","body":"ok4"}]}`),
 		)
 		fBoth.bot = "b1"
 		fBoth.terminalOverride = "term_1"

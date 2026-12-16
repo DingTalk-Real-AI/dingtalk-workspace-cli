@@ -427,7 +427,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		Capabilities:    w.effectiveCapabilities(caps),
 		MaxConcurrency:  maxConc,
 	}
-	regResp, err := w.client.Register(ctx, regReq)
+	regResp, err := w.register(ctx, regReq)
 	if err != nil {
 		w.logError("register", "", "RPC_FAILED", err)
 		return err
@@ -679,6 +679,17 @@ func (w *runnerWorker) claimOperations() []string {
 		return nil
 	}
 	return []string{runnerOpELTaskV1, runnerOpELOrcaBotV1}
+}
+
+func (w *runnerWorker) register(ctx context.Context, req runnerRegisterRequest) (runnerRegisterData, error) {
+	resp, err := w.client.Register(ctx, req)
+	if err != nil && slices.Contains(req.Operations, runnerOpELOrcaBotV1) && isRunnerExtraFieldUnsupportedErr(err) {
+		w.disableUnsupportedBots()
+		req.Operations = w.effectiveOperations(req.Operations)
+		req.Capabilities = w.effectiveCapabilities(req.Capabilities)
+		return w.client.Register(ctx, req)
+	}
+	return resp, err
 }
 
 func (w *runnerWorker) sendHeartbeat(ctx context.Context, maxConc int, caps, ops []string) error {
@@ -1115,7 +1126,11 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	var orcaErr *orcaTurnError
 	submitted := errors.As(execErr, &orcaErr) && orcaErr.Submitted
 	if orcaErr != nil && orcaErr.Code == orcaCodeWaitCancelled {
-		w.completeTask(task, "cancelled", "", strings.ToUpper(orcaCodeWaitCancelled),
+		status, code := "failed", orcaCodeResultUnknown
+		if cancelledByServer.Load() {
+			status, code = "cancelled", orcaCodeWaitCancelled
+		}
+		w.completeTask(task, status, "", strings.ToUpper(code),
 			"已停止等待，但本轮任务已提交给本机 Orca，可能仍在继续执行，请在 Orca 中确认或手动停止。", meta)
 		return
 	}
@@ -1194,9 +1209,6 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 		if route == nil {
 			return "", "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "缺少有效的 Orca Bot 路由参数，本轮未发送"}
 		}
-		return w.forwardBotTurn(ctx, key, id, route, prompt, task, emit)
-	}
-	if route != nil {
 		return w.forwardBotTurn(ctx, key, id, route, prompt, task, emit)
 	}
 	if f, ok := w.fwd.(*orcaForwarder); ok && f.bot != "" {
@@ -1286,6 +1298,9 @@ func (w *runnerWorker) forwardBotTurn(
 	if !w.botsEnabled.Load() {
 		return "", "", &orcaTurnError{Code: orcaCodeBotsDisabled, Detail: "当前账号或节点未启用 Orca Bots，本轮未发送"}
 	}
+	if task.ResumeStrict && resumeID == "" {
+		return "", "", errRunnerResumeStrictFailed
+	}
 	lockKey := "bot:" + route.BotID
 	release, err := w.turns.acquire(ctx, lockKey)
 	if err != nil {
@@ -1318,16 +1333,14 @@ func (w *runnerWorker) forwardBotTurn(
 	}
 
 	reply, actualChatID, err := f.forwardRunnerBot(ctx, route.BotID, route.SessionTitle, resumeChatID, route.NewSession, prompt, emit)
-	actualFullID := encodeOrcaBotSessionID(route.BotID, actualChatID)
-	if err == nil && (task.ResumeStrict || resumeID != "") && actualFullID != resumeID {
-		err = errRunnerResumeStrictFailed
-	}
+	// forwardRunnerBot checks the admitted chat against the pinned resume ID
+	// and reports a mismatch as submitted with an unknown result.
 	if err != nil {
 		// Never return or remember an unconfirmed session ID on failure; Runtime
 		// remains the single authority for session continuity and failed recovery.
 		return "", "", err
 	}
-	valid, _ := validateRunnerResumeSessionID(actualFullID)
+	valid, _ := validateRunnerResumeSessionID(encodeOrcaBotSessionID(route.BotID, actualChatID))
 	if valid != "" && s.mu != nil {
 		s.mu.Lock()
 		w.ensureIssuedLoadedLocked(s)
@@ -1356,6 +1369,9 @@ func (w *runnerWorker) forwardDefaultBotTask(
 	f, ok := w.fwd.(*orcaForwarder)
 	if !ok || f.bot == "" {
 		return "", "", &orcaTurnError{Code: orcaCodeBotNotSupported, Detail: "当前节点未配置默认 Orca Bot，本轮未发送"}
+	}
+	if task.ResumeStrict && resumeID == "" {
+		return "", "", errRunnerResumeStrictFailed
 	}
 	lockKey := "bot:" + f.bot
 	release, err := w.turns.acquire(ctx, lockKey)
@@ -1396,9 +1412,6 @@ func (w *runnerWorker) forwardDefaultBotTask(
 
 	explicitNew := resumeChatID == "" && s.currentID() != ""
 	reply, actualChatID, err := f.forwardRunnerBot(ctx, f.bot, "", resumeChatID, explicitNew, prompt, emit)
-	if err == nil && (task.ResumeStrict || resumeChatID != "") && actualChatID != resumeChatID {
-		err = errRunnerResumeStrictFailed
-	}
 	if err != nil {
 		return "", "", err
 	}

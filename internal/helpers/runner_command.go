@@ -163,7 +163,7 @@ func newRunnerConnectCommand() *cobra.Command {
 			{Name: "location", Usage: "可选设备位置标识（如 office-mac）", Trim: true},
 			{Name: "max-concurrency", Kind: LeafInt, Default: "1", Usage: "单 Runner 最大并发执行任务数（>=1）"},
 			{Name: "channel", Default: "auto", Enum: channels, Usage: "本地 Agent 渠道（默认 auto 自动识别）", Trim: true},
-			{Name: "orca-bot", Usage: "仅 orca 渠道。指定默认主 Orca Bot（名称或 ID，也可通过 DWS_ORCA_BOT 指定），默认复用其 Home 会话与默认模型，同时保留本机多 Bot 发现与按需调度。仅一个本地 Bot 时省略 --orca-agent 即可自动选中", Trim: true},
+			{Name: "orca-bot", Usage: "仅 orca 渠道。指定默认主 Orca Bot（名称或 ID，也可通过 DWS_ORCA_BOT 指定），默认复用其 Home 会话与默认模型，同时保留本机多 Bot 发现与按需调度。未指定 Bot 时使用普通 Orca Chat", Trim: true},
 			{Name: "orca-agent", Usage: "仅 orca 渠道。默认走普通 Orca Chat（传 orca agent installed 中的 Agent ID，或设置 DWS_ORCA_AGENT），不可与 --orca-bot 同时指定。工作目录须已在本机 Orca 打开，审批由 Orca 管理", Trim: true},
 			{Name: "agent-workdir", Usage: "Agent 工作目录；省略时默认取当前工作目录，仅向云端上报脱敏目录名", Trim: true},
 			{Name: "agent-cmd", Usage: "custom 渠道可执行命令（无头一次性模式：问题作为末参，stdout 作为输出）", Trim: true},
@@ -323,14 +323,6 @@ func resolveRunnerChannel(cmd *cobra.Command) (string, error) {
 	return "", apperrors.NewValidation(fmt.Sprintf("未检测到受支持的本地 Agent，请通过 --channel 指定（可选：%s）", strings.Join(runnerSupportedChannels(), "|")))
 }
 
-// runnerUsesDefaultOrcaBot returns true when the user explicitly chose Orca
-// Bot-first mode (--orca-bot / DWS_ORCA_BOT, or explicit --channel orca without
-// --orca-agent / DWS_ORCA_AGENT). `--channel auto` never silently enters a
-// personal Bot Home.
-func runnerUsesDefaultOrcaBot(cmd *cobra.Command, opts connectAgentOptions) bool {
-	return opts.OrcaBot != "" || (devAppStringFlag(cmd, "channel") == "orca" && opts.OrcaAgent == "")
-}
-
 func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOptions, error) {
 	opts, err := connectAgentOptionsFromCommand(cmd)
 	if err != nil {
@@ -386,10 +378,8 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 		if opts.OrcaBot != "" && opts.OrcaAgent != "" {
 			return opts, apperrors.NewValidation("请只选择 --orca-bot（默认主 Bot）或 --orca-agent（普通 Orca Chat），不要同时指定")
 		}
-		if runnerUsesDefaultOrcaBot(cmd, opts) {
-			if !opts.Memory || opts.Model != "" {
-				return opts, apperrors.NewValidation("Orca Bot 使用自己的默认模型并复用 Home 续聊，请移除 --agent-model / DWS_AGENT_MODEL 并保留 --agent-memory=true")
-			}
+		if opts.OrcaBot != "" && (!opts.Memory || opts.Model != "") {
+			return opts, apperrors.NewValidation("Orca Bot 使用自己的默认模型并复用 Home 续聊，请移除 --agent-model / DWS_AGENT_MODEL 并保留 --agent-memory=true")
 		}
 		if cmd.Flags().Changed("yolo") || permission != "" || approval != "" || os.Getenv("DWS_AGENT_PERMISSION_MODE") != "" || os.Getenv("DWS_AGENT_APPROVAL_MODE") != "" {
 			return opts, apperrors.NewValidation("Orca（含 Chat 与 Bots）的执行权限由本机 Orca 管理，请取消 DWS 权限参数")
@@ -471,7 +461,7 @@ func runRunnerConnect(cmd *cobra.Command, owner *runnerIdentity) error {
 	name := devAppStringFlag(cmd, "name")
 	if name == "" {
 		name = defaultRunnerDisplayName(channel)
-		if channel == "orca" && runnerUsesDefaultOrcaBot(cmd, opts) {
+		if channel == "orca" && opts.OrcaBot != "" {
 			name += "-home"
 		} else if channel == "orca" && opts.OrcaAgent != "" {
 			name += "-" + opts.OrcaAgent
@@ -521,7 +511,7 @@ func runRunnerConnect(cmd *cobra.Command, owner *runnerIdentity) error {
 	if owner == nil {
 		return apperrors.NewValidation("Runner 需要登录身份，请指定 --profile")
 	}
-	if channel == "orca" && runnerUsesDefaultOrcaBot(cmd, opts) {
+	if channel == "orca" && opts.OrcaBot != "" {
 		bot, err := resolveDefaultOrcaBot(cmd.Context(), opts)
 		if err != nil {
 			return err
