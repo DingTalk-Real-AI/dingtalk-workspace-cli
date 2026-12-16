@@ -65,6 +65,8 @@ type commonConsumeOptions struct {
 }
 
 type personalConsumeOptions struct {
+	Email               string
+	EmailUID            string
 	Common              commonConsumeOptions
 	EventKey            string
 	EventKeys           []string
@@ -1118,6 +1120,8 @@ func printPersonalMultiDryRun(w io.Writer, cfg consume.Config, plans []personalC
 			GroupID:        plan.GroupID,
 			ResourceType:   plan.ResourceType,
 			ResourceID:     plan.ResourceID,
+			Email:          plan.Email,
+			EmailUID:       plan.EmailUID,
 			RoleTypes:      plan.RoleTypes,
 			CalendarIDs:    plan.CalendarIDs,
 			ChangeTypes:    plan.ChangeTypes,
@@ -1225,6 +1229,8 @@ func validatePersonalSubscriptionOptions(opts personalConsumeOptions) error {
 		GroupID:        opts.GroupID,
 		ResourceType:   opts.ResourceType,
 		ResourceID:     opts.ResourceID,
+		Email:          opts.Email,
+		EmailUID:       opts.EmailUID,
 		RoleTypes:      opts.RoleTypes,
 		CalendarIDs:    opts.CalendarIDs,
 		ChangeTypes:    opts.ChangeTypes,
@@ -1236,6 +1242,18 @@ func validatePersonalSubscriptionOptions(opts personalConsumeOptions) error {
 }
 
 func validatePersonalBusinessEventOptions(eventKey string, opts personalConsumeOptions) error {
+	if eventKey != "" && eventKey != personal.EventMailMessageCreated && (opts.Email != "" || opts.EmailUID != "") {
+		return fmt.Errorf("--email/--email-uid are not supported for event %s", eventKey)
+	}
+	if eventKey == personal.EventMailMessageCreated && opts.SubscribeID == "" {
+		if _, _, err := personal.BuildRuleParam(eventKey, personal.RuleOptions{
+			RuleType: opts.Rule,
+			Email:    opts.Email,
+			EmailUID: opts.EmailUID,
+		}); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(opts.SubscribeID) != "" && (opts.CalendarIDs != nil || opts.ChangeTypes != nil) {
 		return fmt.Errorf("--calendar-ids/--change-types are not supported when reusing --subscribe-id")
 	}
@@ -1290,6 +1308,7 @@ func validatePersonalUnfilteredEventOptions(eventKey string, opts personalConsum
 	categoryName := map[string]string{
 		"aitable": "aitable",
 		"minutes": "minutes",
+		"mail":    "mail",
 		"oa":      "OA",
 		"voip":    "VoIP",
 		"card":    "card",
@@ -1379,6 +1398,8 @@ func preparePersonalSubscription(identity personal.Identity, opts personalConsum
 		GroupID:        opts.GroupID,
 		ResourceType:   opts.ResourceType,
 		ResourceID:     opts.ResourceID,
+		Email:          opts.Email,
+		EmailUID:       opts.EmailUID,
 		RoleTypes:      opts.RoleTypes,
 		CalendarIDs:    opts.CalendarIDs,
 		ChangeTypes:    opts.ChangeTypes,
@@ -1419,6 +1440,9 @@ func createPreparedPersonalSubscription(ctx context.Context, client *personal.Cl
 
 func ensurePersonalSubscription(ctx context.Context, client *personal.Client, identity personal.Identity, opts personalConsumeOptions) (*personal.Subscription, string, string, error) {
 	if strings.TrimSpace(opts.SubscribeID) != "" {
+		if opts.Email != "" || opts.EmailUID != "" {
+			return nil, "", "", personalSubscriptionValidationError(errors.New("--email/--email-uid are not supported when reusing --subscribe-id"))
+		}
 		if opts.CalendarIDs != nil || opts.ChangeTypes != nil {
 			return nil, "", "", fmt.Errorf("--calendar-ids/--change-types are not supported when reusing --subscribe-id")
 		}

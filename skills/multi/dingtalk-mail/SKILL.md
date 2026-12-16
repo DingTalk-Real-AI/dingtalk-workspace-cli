@@ -41,6 +41,7 @@ metadata:
 | "发邮件给 a@b.com" | `dws mail mailbox list --format json` → `dws mail message send --from <邮箱> --to a@b.com --subject "<标题>" --content "<正文>" --format json` |
 | "回复 / 全部回复 / 转发" | `dws mail message reply` / `reply-all` / `forward` |
 | "今天未读邮件" | `python scripts/mail_unread_summary.py` |
+| "订阅企业邮箱的新邮件通知" / "监听新邮件" | 转到 [dingtalk-event](../dingtalk-event/SKILL.md) 订阅新邮件事件 |
 | "带抄送发送" | `python scripts/mail_send_with_cc.py --to a@b.com --cc c@d.com --subject "<标题>" --body "<正文>"` |
 
 ## 标准 SOP（必遵流程）

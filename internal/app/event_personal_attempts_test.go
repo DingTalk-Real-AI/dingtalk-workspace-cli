@@ -118,6 +118,9 @@ func TestCrossPlatformCoveragePersonalSubscriptionProtectionCoversAllPublicEvent
 		publicCount++
 		ruleTypes[definition.RuleType] = true
 		opts := personalConsumeOptions{EventKey: definition.EventKey}
+		if definition.EventKey == personal.EventMailMessageCreated {
+			opts.EmailUID = "target-email-uid"
+		}
 		switch definition.RuleType {
 		case "singleChat", "sender":
 			opts.UserID = "target-user"
@@ -154,8 +157,8 @@ func TestCrossPlatformCoveragePersonalSubscriptionProtectionCoversAllPublicEvent
 		}
 	}
 
-	if publicCount != 74 {
-		t.Fatalf("public personal events = %d, want 74 (16 IM + 7 OA + 10 yida + 1 VoIP + 3 Todo + 1 card + 3 contact + 2 minutes + 1 calendar + 4 meeting + 11 drive + 15 aitable)", publicCount)
+	if publicCount != 75 {
+		t.Fatalf("public personal events = %d, want 75 (16 IM + 7 OA + 10 yida + 1 VoIP + 3 Todo + 1 card + 3 contact + 2 minutes + 1 mail + 1 calendar + 4 meeting + 11 drive + 15 aitable)", publicCount)
 	}
 	for _, ruleType := range []string{"at", "all", "singleChat", "sender", "group", "resource"} {
 		if !ruleTypes[ruleType] {

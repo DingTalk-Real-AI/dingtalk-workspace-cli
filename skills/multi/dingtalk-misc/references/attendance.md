@@ -31,7 +31,16 @@
 | 当天适用考勤组、范围与规则 | `dws attendance rules` | `--date YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm:ss` |
 | 未来 7 天内计划班次 | `dws attendance shift list` | `--users <ids> --start YYYY-MM-DD --end YYYY-MM-DD`；最多 50 人、最多 7 天 |
 | 已导入的排班记录 | `dws attendance schedule get` | `--users <ids> --start <日期> --end <日期>`；只查看/对照时直接用，不强制导出 Excel |
-| 签到/外勤签到记录 | `dws attendance checkin records` | `--operator-corp-id`、`--operator-staff-id`、`--staff-ids`、`--start/--end "YYYY-MM-DD HH:mm:ss"`；最多 100 人、最多 7 天 |
+| 签到/外勤签到记录 | `dws attendance checkin records` | `--operator-corp-id`、`--operator-staff-id`、`--staff-ids`、`--start/--end` 接受日期或完整时间；最多 100 人、最多 7 天 |
+
+签到查询前，在同一个选定 profile 中查看 `dws auth status --format json`。将当前组织的 `corp_id` 和操作者的 `user_id` 分别填入 `--operator-corp-id` 和 `--operator-staff-id`。将被查员工 ID 独立填入 `--staff-ids`。身份缺失或组织不明确时，先确认身份再查询。
+
+`+check-result` 的 `--users`（兼容 `--user`）接受逗号分隔的多个 ID。`+get-summary` 的 `--user`（兼容 `--users`）只接受一个 ID。每次只用一种拼写。
+
+| 查询入口 | 起止输入与请求边界 |
+| --- | --- |
+| `checkin records` / `+get-checkin-record` | 日期 `YYYY-MM-DD` 或本地时间 `YYYY-MM-DD HH:mm:ss`。纯日期起点取当天 `00:00:00`，终点取当天 `23:59:59`。不接受带时区的 RFC3339。完整 7 个自然日可查询，选 8 个自然日时拆分区间。 |
+| `approve list` / `+list-approve` | 日期、本地日期时间或带时区的 RFC3339。按 CLI 本地时区取业务日，起止都按当天 `00:00:00` 发送。 |
 
 `签到` 是外勤签到，走 `checkin records`；`打卡流水` 走 `+check-record`；`打卡结果/迟到/缺卡/旷工` 走 `+check-result`。三者不能互换。
 
@@ -145,7 +154,7 @@
 ## 日期、结果与聚合
 
 - 本周=周一到周日；本月=1 日到真实月末；用户给定范围时原样使用。按当前会话时区计算，禁止硬编码。
-- `check/approve/shift/schedule/vacation records` 使用 `YYYY-MM-DD`；`checkin/report` 使用 `YYYY-MM-DD HH:mm:ss`。不要混用。
+- 外勤签到和审批按上文的日期矩阵输入。其他考勤查询以对应命令的 Help 为准。
 - 超过 3 条记录的求和、分组、计数、排序或跨字段核对使用本地脚本处理，保留原始单位；不要靠目测。仅当用户要求 Excel 时切换专项报表脚本。
 - 返回中没有某人/某日时标记“无记录”；`NotSigned`、`Absenteeism` 分别按真实结果展示；不把缺失数据补成 0 或 Normal。
 - 对“最近一个有记录的日期”，从实际返回的日期字段取最大值，再把这个日期传给后续 `rules`/`record get`/`shift list`；禁止用今天或区间结束日代替。

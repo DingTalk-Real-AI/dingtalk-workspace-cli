@@ -292,7 +292,7 @@ func TestPrimaryParamMigrationChatSurfaceAndContract(t *testing.T) {
 			spec := chatRegisteredShortcut(t, test.command)
 			wantParams := len(test.params)
 			if test.command == "+messages-reply" {
-				wantParams += 2
+				wantParams += 3
 			}
 			if len(spec.Contract.Parameters) != wantParams {
 				t.Fatalf("ParamDecls = %#v, want %d", spec.Contract.Parameters, len(test.params))
