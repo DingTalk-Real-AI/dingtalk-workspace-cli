@@ -33,9 +33,10 @@ func TestCrossPlatformCoverageUncertainPublicationState(t *testing.T) {
 		// reports the replacement's "foreign" identity. This keeps the
 		// test deterministic on platforms without a stable file identity.
 		destinationReads := 0
+		originalID := skillPathFileIdentity
 		testseam.Swap(t, &skillPathFileIdentity, func(path string) string {
 			if path != destination {
-				return ""
+				return originalID(path)
 			}
 			destinationReads++
 			if destinationReads == 1 {

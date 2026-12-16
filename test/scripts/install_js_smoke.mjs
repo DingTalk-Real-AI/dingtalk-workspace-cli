@@ -516,6 +516,47 @@ for (const operation of ["publish", "move"]) {
   }
 }
 
+for (const change of ["delete", "replace", "rename", "nested", "directory", "symlink", "add"]) {
+  scenario(`refuse a changed child before removing the source directory (${change})`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-child-"));
+    const src = path.join(tmp, "src");
+    const dest = path.join(tmp, "dest");
+    const { chmodSync } = fs;
+    const relative = { nested: "sub/b", directory: "sub", symlink: "link" }[change] || "a";
+    const file = path.join(dest, relative);
+    try {
+      writeFile(path.join(src, "a"), "first");
+      if (change === "nested" || change === "directory") writeFile(path.join(src, "sub", "b"), "inner");
+      if (change === "symlink") fs.symlinkSync("original", path.join(src, "link"));
+      fs.chmodSync = (dir, mode) => {
+        chmodSync(dir, mode);
+        if (dir !== dest) return;
+        if (change === "delete") return fs.unlinkSync(file);
+        if (change === "rename") return fs.renameSync(file, path.join(dest, "other"));
+        if (change === "add") return writeFile(path.join(dest, "extra"), "new");
+        fs.renameSync(file, path.join(tmp, "saved"));
+        if (change === "directory") return fs.mkdirSync(file);
+        if (change === "symlink") return fs.symlinkSync("foreign", file);
+        writeFile(file, "foreign");
+      };
+      assert.throws(() => movePathRecoverablySync(src, dest), /Skill move state uncertain/);
+      assert.ok(fs.lstatSync(src).isDirectory());
+      assert.ok(fs.lstatSync(dest).isDirectory());
+      if (change === "replace" || change === "nested") assert.equal(fs.readFileSync(file, "utf8"), "foreign");
+      if (change === "symlink") assert.equal(fs.readlinkSync(file), "foreign");
+      if (change === "directory") assert.deepEqual(fs.readdirSync(file), []);
+      if (change === "add") {
+        assert.equal(fs.readFileSync(path.join(dest, "extra"), "utf8"), "new");
+        assert.equal(fs.readFileSync(path.join(src, "a"), "utf8"), "first");
+      }
+      if (change === "rename") assert.equal(fs.readFileSync(path.join(dest, "other"), "utf8"), "first");
+    } finally {
+      fs.chmodSync = chmodSync;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const level of ["root", "nested"]) {
   scenario(`a concurrent write blocking removal of the ${level} directory restores all children`, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-rmdir-"));

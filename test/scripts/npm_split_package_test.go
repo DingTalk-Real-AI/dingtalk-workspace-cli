@@ -11,11 +11,8 @@ import (
 	"testing"
 )
 
-func TestNPMSplitPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node required")
-	}
+func npmSplitFixtures(t *testing.T) string {
+	t.Helper()
 	dist := t.TempDir()
 	names := []string{"dws-darwin-arm64.tar.gz", "dws-darwin-amd64.tar.gz", "dws-linux-arm64.tar.gz", "dws-linux-amd64.tar.gz", "dws-windows-arm64.zip", "dws-windows-amd64.zip", "dws-openharmony-arm64.tar.gz", "dws-skills.zip"}
 	var checksums strings.Builder
@@ -29,6 +26,73 @@ func TestNPMSplitPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dist, "checksums.txt"), []byte(checksums.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return dist
+}
+
+func TestNPMSplitHistoricalRepairUsesFrozenManifest(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	const code = `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const stage = require.resolve("../../scripts/release/stage-npm-splits.cjs");
+const { validateSplitIndex } = require("../../scripts/release/publish-npm-splits.cjs");
+const dist = process.argv[1];
+const root = path.join(dist, "npm-split");
+const name = "dingtalk-workspace-cli";
+const main = path.join(dist, "npm", name, "package.json");
+const template = JSON.parse(fs.readFileSync("../../build/npm/package.json.tmpl", "utf8").replaceAll("__VERSION__", "1.2.3"));
+const oh = "openharmony-arm64";
+const archive = "dws-openharmony-arm64.tar.gz";
+function run(manifest) {
+  fs.mkdirSync(path.dirname(main), { recursive: true });
+  fs.writeFileSync(main, JSON.stringify(manifest));
+  execFileSync(process.execPath, [stage, dist, "1.2.3", "--main"], { env: { ...process.env, DWS_STAGE_NPM_SPLITS: "1" } });
+  return JSON.parse(fs.readFileSync(path.join(root, "index.json"), "utf8"));
+}
+const modern = run(template);
+assert.equal(modern.packages.length, 8);
+const legacy = { ...template };
+delete legacy.optionalDependencies;
+const old = run(legacy); // The frozen release also contains a non-npm OpenHarmony archive.
+assert.equal(old.packages.length, 7);
+assert.deepEqual(old.packages, modern.packages.filter(p => p.directory !== oh));
+assert.ok(!fs.existsSync(path.join(root, oh)));
+const anchors = JSON.parse(fs.readFileSync(main, "utf8")).dwsUpgrade.assets;
+assert.equal(Object.keys(anchors).length, 7);
+assert.ok(!anchors[archive]);
+validateSplitIndex(root, old);
+assert.throws(() => validateSplitIndex(root, modern));
+assert.throws(() => validateSplitIndex(root, { ...old, packages: modern.packages.slice(1) }));
+assert.throws(() => validateSplitIndex(root, { ...old, packages: [...old.packages.slice(1), old.packages[1]] }));
+run(template);
+validateSplitIndex(root, modern);
+assert.throws(() => validateSplitIndex(root, old));
+assert.throws(() => validateSplitIndex(root, { ...modern, version: "1.2.4" }));
+const swapped = JSON.parse(JSON.stringify(modern));
+swapped.packages[0].sha256 = "0".repeat(64);
+assert.throws(() => validateSplitIndex(root, swapped));
+fs.unlinkSync(path.join(dist, archive));
+assert.throws(() => run(template));
+delete template.optionalDependencies[name + "-" + oh];
+assert.deepEqual(run(template), old);
+validateSplitIndex(root, old);
+`
+	if out, err := exec.Command(node, "-e", code, npmSplitFixtures(t)).CombinedOutput(); err != nil {
+		t.Fatalf("split repair: %v %s", err, out)
+	}
+}
+
+func TestNPMSplitPlatformPackagesContainOnlyTheirOwnResources(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	dist := npmSplitFixtures(t)
 	script, err := filepath.Abs("../../scripts/release/stage-npm-splits.cjs")
 	if err != nil {
 		t.Fatal(err)

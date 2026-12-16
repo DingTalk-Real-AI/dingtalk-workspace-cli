@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const child = require("child_process");
 const crypto = require("crypto");
+const { readMain, splitAssets } = require("./stage-npm-splits.cjs");
 
 // Resolve the JavaScript CLI, never execute a .cmd through spawnSync. This
 // preserves argument boundaries (including spaces/metacharacters) on Windows.
@@ -81,33 +82,43 @@ function advanceChannel(index, name, root, run = npm) {
   process.stdout.write(`Advanced ${name} ${tag} to ${version}\n`);
 }
 
+// A valid count alone cannot distinguish an old release from a modern one
+// missing a platform. Bind the exact set to the sealed main manifest.
+function validateSplitIndex(root, index) {
+  if (index.format !== 1 || !Array.isArray(index.packages)) throw new Error("incomplete split package index");
+  if (typeof index.version !== "string" || !PUBLIC_VERSION.test(index.version) ||
+      index.prefix !== "dingtalk-workspace-cli" || index.edition !== "public" ||
+      index.registry !== "https://registry.npmjs.org") throw new Error("only public DWS packages can be published to npmjs");
+  const main = readMain(path.dirname(root), index.version);
+  const expected = new Map(splitAssets(main).map(asset => [asset.suffix, asset.file]));
+  const anchors = main.dwsUpgrade.assets;
+  if (Object.keys(anchors || {}).length !== expected.size) throw new Error("incomplete main asset set");
+  for (const entry of index.packages) {
+    if (!expected.has(entry.directory) || expected.get(entry.directory) !== entry.asset ||
+        entry.name !== `${index.prefix}-${entry.directory}`) throw new Error("unexpected or duplicate split package");
+    const anchor = anchors[entry.asset];
+    if (!anchor || anchor.sha256 !== entry.sha256 || anchor.size !== entry.size) throw new Error("split differs from main asset");
+    expected.delete(entry.directory);
+  }
+  if (expected.size) throw new Error("incomplete split package index");
+}
+
 async function main() {
   const [directory, action] = process.argv.slice(2);
   if (!directory || action !== "--publish") throw new Error("usage: publish-npm-splits.cjs <npm-split-directory> --publish");
   const root = path.resolve(directory);
   const index = JSON.parse(fs.readFileSync(path.join(root, "index.json"), "utf8"));
-  if (index.format !== 1 || !Array.isArray(index.packages) || index.packages.length !== 8) throw new Error("incomplete split package index");
-  if (typeof index.version !== "string" || !PUBLIC_VERSION.test(index.version) ||
-      index.prefix !== "dingtalk-workspace-cli" || index.edition !== "public" ||
-      index.registry !== "https://registry.npmjs.org") throw new Error("only public DWS packages can be published to npmjs");
+  validateSplitIndex(root, index);
   const prepared = [];
-  const seen = new Set();
   for (const entry of index.packages) {
-    if (!/^(?:(?:darwin|linux|win32)-(?:arm64|x64)|openharmony-arm64|skills)$/.test(entry.directory)) throw new Error("invalid split package directory");
-    if (seen.has(entry.directory)) throw new Error("duplicate split package");
-    seen.add(entry.directory);
     const dir = path.join(root, entry.directory);
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
     if (manifest.name !== entry.name || manifest.name !== `${index.prefix}-${entry.directory}` || manifest.version !== index.version ||
         manifest.scripts || manifest.dependencies || manifest.optionalDependencies || manifest.publishConfig?.registry !== index.registry ||
         manifest.dwsUpgrade?.edition !== index.edition || manifest.dwsUpgrade?.asset !== entry.asset ||
         manifest.dwsUpgrade?.sha256 !== entry.sha256 || manifest.dwsUpgrade?.size !== entry.size || manifest.dwsUpgrade?.format !== 1) throw new Error("split package manifest differs from publication index");
-    if (!/^dws-(?:(?:darwin|linux)-(?:arm64|amd64)\.tar\.gz|windows-(?:arm64|amd64)\.zip|openharmony-arm64\.tar\.gz|skills\.zip)$/.test(entry.asset)) throw new Error("unexpected upgrade asset");
     const [os, cpu] = entry.directory.split("-");
-    const platform = entry.directory.replace(/^win32-/, "windows-").replace(/-x64$/, "-amd64");
-    const extension = os === "win32" || os === "skills" ? "zip" : "tar.gz";
-    if (entry.asset !== `dws-${platform}.${extension}` ||
-        JSON.stringify(manifest.os) !== JSON.stringify(cpu ? [os] : undefined) ||
+    if (JSON.stringify(manifest.os) !== JSON.stringify(cpu ? [os] : undefined) ||
         JSON.stringify(manifest.cpu) !== JSON.stringify(cpu ? [cpu] : undefined)) throw new Error("split platform mismatch");
     const asset = fs.readFileSync(path.join(dir, "assets", entry.asset));
     if (asset.length !== entry.size || crypto.createHash("sha256").update(asset).digest("hex") !== entry.sha256) throw new Error("split asset changed after staging");
@@ -177,4 +188,4 @@ async function main() {
   for (const { entry } of prepared) advanceChannel(index, entry.name, root);
 }
 if (require.main === module) main().catch(error => { process.stderr.write(error.message + "\n"); process.exitCode = 1; });
-module.exports = { npmEntrypoint, npm, advanceChannel };
+module.exports = { npmEntrypoint, npm, advanceChannel, validateSplitIndex };

@@ -127,6 +127,84 @@ func TestCrossPlatformCoverageExclusiveCopyDestinationEdit(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageChildMoveCommitIdentity(t *testing.T) {
+	for _, change := range []string{"delete", "replace", "rename", "nested", "directory", "symlink", "add"} {
+		t.Run(change, func(t *testing.T) {
+			root := t.TempDir()
+			src, dst, saved := filepath.Join(root, "src"), filepath.Join(root, "dst"), filepath.Join(root, "saved")
+			seedUpgradeSkill(t, src, "original", false)
+			file := filepath.Join(dst, "SKILL.md")
+			switch change {
+			case "nested", "directory":
+				seedUpgradeSkill(t, filepath.Join(src, "sub"), "inner", false)
+				file = filepath.Join(dst, "sub")
+				if change == "nested" {
+					file = filepath.Join(file, "SKILL.md")
+				}
+			case "symlink":
+				if err := os.Symlink("original", filepath.Join(src, "link")); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				file = filepath.Join(dst, "link")
+			}
+			forceChildMove(t)
+			testseam.Swap(t, &skillPathChmod, func(path string, mode os.FileMode) error {
+				if err := os.Chmod(path, mode); err != nil || path != dst {
+					return err
+				}
+				// The entire tree has moved. Change a child without moving the claim.
+				switch change {
+				case "delete":
+					return os.Remove(file)
+				case "rename":
+					return os.Rename(file, filepath.Join(dst, "other"))
+				case "add":
+					return os.WriteFile(filepath.Join(dst, "extra"), []byte("new"), 0o600)
+				}
+				if err := os.Rename(file, saved); err != nil {
+					return err
+				}
+				switch change {
+				case "directory":
+					return os.Mkdir(file, 0o755)
+				case "symlink":
+					return os.Symlink("foreign", file)
+				}
+				return os.WriteFile(file, []byte("foreign"), 0o644)
+			})
+			err := moveSkillPathRecoverably(src, dst)
+			if !errors.Is(err, ErrSkillPathPublicationUncertain) {
+				t.Fatalf("accepted %s at commit: %v", change, err)
+			}
+			for _, dir := range []string{src, dst} {
+				if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+					t.Fatalf("lost directory %s: %v", dir, err)
+				}
+			}
+			switch change {
+			case "replace", "nested":
+				assertUpgradeSkillContent(t, filepath.Dir(file), "foreign")
+			case "directory":
+				if entries, err := os.ReadDir(file); err != nil || len(entries) > 0 {
+					t.Fatalf("replacement directory changed: %v %v", entries, err)
+				}
+			case "symlink":
+				if target, err := os.Readlink(file); err != nil || target != "foreign" {
+					t.Fatalf("replacement link changed: %q %v", target, err)
+				}
+			case "rename", "add":
+				name := map[string]string{"rename": "other", "add": "extra"}[change]
+				if _, err := os.Lstat(filepath.Join(dst, name)); err != nil {
+					t.Fatal(err)
+				}
+				if change == "add" {
+					assertUpgradeSkillContent(t, src, "original")
+				}
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageChildMoveSourceDirRemovalFailure(t *testing.T) {
 	for _, where := range []string{"root", "nested", "same name"} {
 		t.Run(where, func(t *testing.T) {

@@ -427,7 +427,8 @@ function retractChildSync(destination, published, cause) {
 }
 
 function assertMoveSourceSync(source, original, live = fs.lstatSync(source, { bigint: true })) {
-  if (!sameEntry(original, live) || (original.isFile() && !live.isFile())) {
+  if (!sameEntry(original, live) || original.isFile() !== live.isFile() ||
+      original.isDirectory() !== live.isDirectory() || original.isSymbolicLink() !== live.isSymbolicLink()) {
     throw new Error(`Skill move source identity changed: ${source}`);
   }
   if (original.isFile() && (live.size !== original.size || live.mtimeNs !== original.mtimeNs)) {
@@ -547,7 +548,7 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
           (rollbackErr ? `; rollback failed: ${rollbackErr.message}` : ""),
       );
     }
-    return claim;
+    return { identity: claim, children: moved };
   }
   if (sourceStat.isSymbolicLink()) {
     const target = fs.readlinkSync(source);
@@ -566,17 +567,18 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
       retractChildSync(destination, published, err);
       throw err;
     }
-    return published;
+    return { identity: published, linkTarget: target };
   }
   if (sourceStat.isFile()) {
-    if (process.platform === "openharmony") return copyExclusiveSkillFileSync(source, destination, sourceStat, true);
+    const copy = () => ({ identity: copyExclusiveSkillFileSync(source, destination, sourceStat, true) });
+    if (process.platform === "openharmony") return copy();
     try {
       fns.linkFn(source, destination);
     } catch (err) {
       if (err.code === "EEXIST") throw destinationExistsError(destination);
       // EXDEV belongs to movePathRecoverablySync's verified tree transaction.
       if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EROFS"].includes(err.code)) throw err;
-      return copyExclusiveSkillFileSync(source, destination, sourceStat, true);
+      return copy();
     }
     try {
       if (!sameEntry(sourceStat, fs.lstatSync(destination, { bigint: true }))) {
@@ -588,9 +590,29 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
       retractChildSync(destination, sourceStat, err);
       throw err;
     }
-    return sourceStat;
+    return { identity: sourceStat };
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
+}
+
+// Keep the original witnesses when a nested directory finishes. Checking
+// only its inode would miss replacement of a descendant before parent commit.
+function verifyMovedChildSync(file, child) {
+  assertMoveSourceSync(file, child.identity);
+  if (child.linkTarget !== undefined && fs.readlinkSync(file) !== child.linkTarget) {
+    throw new Error(`Skill link target changed: ${file}`);
+  }
+  if (child.children) verifyMovedChildrenSync(file, child.children);
+}
+
+function verifyMovedChildrenSync(destination, moved) {
+  const names = new Set(fs.readdirSync(destination));
+  for (const child of moved) {
+    const file = path.join(destination, child.name);
+    if (!names.delete(child.name)) throw new Error(`missing Skill move entry: ${file}`);
+    verifyMovedChildSync(file, child);
+  }
+  if (names.size) throw destinationExistsError(destination);
 }
 
 // Only roll back the children we moved, while their parent is still our
@@ -604,7 +626,7 @@ function moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, 
       const { name, identity } = moved[i];
       const from = path.join(destination, name);
       const to = path.join(source, name);
-      assertMoveSourceSync(from, identity);
+      verifyMovedChildSync(from, moved[i]);
       if (pathExistsLexicallySync(to)) throw destinationExistsError(to);
       // A reverse EXDEV must use the same verified staging transaction.
       movePathRecoverablySync(from, to, { renameFn: fns.renameFn, expected: identity });
@@ -626,27 +648,36 @@ function moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, 
 // writer landing between the claim and here aborts the publication with the
 // destination retained), every child moves through an atomic no-clobber
 // primitive, and a live re-read catches a different-named foreign entry that
-// landed mid-move. Any failure returns the moved children to the source and
-// removes the claim only while it is empty, so foreign data always survives.
+// landed mid-move. If a completed tree no longer matches the move records,
+// leave it for inspection instead of moving foreign entries into the source.
 function moveChildrenIntoClaimSync(source, destination, claim, sourceStat, fns, modeMask = 0o777n) {
   assertDirectoryClaimSync(destination, claim);
   if (fs.readdirSync(destination).length) throw destinationExistsError(destination);
   const moved = [];
+  let confirming = false;
   try {
     const entries = fs.readdirSync(source);
     for (const name of entries) {
       assertDirectoryClaimSync(destination, claim);
       assertMoveSourceSync(source, sourceStat);
-      const identity = moveChildIntoClaimNoClobberSync(path.join(source, name), path.join(destination, name), fns);
-      moved.push({ name, identity });
+      const child = moveChildIntoClaimNoClobberSync(path.join(source, name), path.join(destination, name), fns);
+      moved.push({ name, ...child });
     }
-    const live = fs.readdirSync(destination);
-    if (live.length > entries.length) throw destinationExistsError(destination);
     assertDirectoryClaimSync(destination, claim);
     fns.chmodFn(destination, Number(sourceStat.mode & modeMask));
     assertDirectoryClaimSync(destination, claim);
+    confirming = true;
+    verifyMovedChildrenSync(destination, moved);
+    assertDirectoryClaimSync(destination, claim);
     return moved;
-  } catch (err) {
+  } catch (failure) {
+    let err = failure;
+    if (confirming) {
+      err = new Error(`Skill move state uncertain: cannot confirm children of ${destination}: ${failure.message}`);
+      // Leave a missing or replaced child in place for inspection. An
+      // extra sibling or a scan error allows our verified entries back.
+      if (!failure.code || failure.code === "ENOENT") throw err;
+    }
     const rollbackErr = moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, moved, fns);
     if (rollbackErr) {
       throw new AggregateError([err, rollbackErr], `${err.message}; rollback failed: ${rollbackErr.message}`);
@@ -666,7 +697,7 @@ function defaultClaimFns(renameFn) {
 }
 
 function renamePathNoReplaceSync(source, destination, renameFn, expected) {
-  return moveChildIntoClaimNoClobberSync(source, destination, defaultClaimFns(renameFn), expected);
+  return moveChildIntoClaimNoClobberSync(source, destination, defaultClaimFns(renameFn), expected).identity;
 }
 
 function recordSkillPathPublicationSync(destination) {

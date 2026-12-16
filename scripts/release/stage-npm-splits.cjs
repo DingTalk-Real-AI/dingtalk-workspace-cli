@@ -6,11 +6,17 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-function releaseAssets(dist, onlyPresent = false) {
+const prefix = "dingtalk-workspace-cli";
+
+// The frozen main template determines the release set. Historical releases
+// may already contain a non-npm OpenHarmony archive in dist.
+function splitAssets(manifest) {
+  const oh = manifest.optionalDependencies?.[`${prefix}-openharmony-arm64`];
+  if (oh !== undefined && oh !== manifest.version) throw new Error("unexpected OpenHarmony dependency version");
   const platforms = [
     ["darwin", "arm64", "darwin", "arm64"], ["darwin", "amd64", "darwin", "x64"],
     ["linux", "arm64", "linux", "arm64"], ["linux", "amd64", "linux", "x64"],
-    ["openharmony", "arm64", "openharmony", "arm64"],
+    ...(oh === undefined ? [] : [["openharmony", "arm64", "openharmony", "arm64"]]),
     ["windows", "arm64", "win32", "arm64"], ["windows", "amd64", "win32", "x64"],
   ];
   const assets = platforms.map(([goos, goarch, os, cpu]) => ({
@@ -18,6 +24,20 @@ function releaseAssets(dist, onlyPresent = false) {
     suffix: `${os}-${cpu}`, os, cpu,
   }));
   assets.push({ file: "dws-skills.zip", suffix: "skills" });
+  return assets;
+}
+
+function readMain(dist, version) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(dist, "npm", prefix, "package.json"), "utf8"));
+  if (manifest.name !== prefix || manifest.version !== version ||
+      manifest.dwsUpgrade?.format !== 1 || manifest.dwsUpgrade.edition !== "public") {
+    throw new Error("missing or mismatched main split capability");
+  }
+  return manifest;
+}
+
+function releaseAssets(dist, manifest, onlyPresent = false) {
+  const assets = splitAssets(manifest);
   const checksumText = fs.readFileSync(path.join(dist, "checksums.txt"), "utf8");
   const hashes = checksumText.trim().split(/\r?\n/).map(line => line.trim().split(/\s+/));
   return assets.filter(asset => !onlyPresent || fs.existsSync(path.join(dist, asset.file))).map(asset => {
@@ -30,16 +50,13 @@ function releaseAssets(dist, onlyPresent = false) {
 }
 
 function anchorMain(dist) {
-  const filename = path.join(dist, "npm", "dingtalk-workspace-cli", "package.json");
+  const filename = path.join(dist, "npm", prefix, "package.json");
   const manifest = JSON.parse(fs.readFileSync(filename, "utf8"));
   // Frozen releases without the capability marker must pack byte-for-byte as
   // before. Never retrofit new metadata into an already published version.
   if (!Object.prototype.hasOwnProperty.call(manifest, "dwsUpgrade")) return false;
   if (manifest.dwsUpgrade.format !== 1 || manifest.dwsUpgrade.edition !== "public") throw new Error("unsupported main upgrade manifest");
-  // Older sealed templates predate the OpenHarmony anchor. Rebuilding
-  // their main package for repair must preserve the original manifest.
-  const assets = releaseAssets(dist, true).filter(asset =>
-    asset.os !== "openharmony" || manifest.optionalDependencies?.["dingtalk-workspace-cli-openharmony-arm64"]);
+  const assets = releaseAssets(dist, manifest, true);
   manifest.dwsUpgrade.assets = Object.fromEntries(assets.map(asset =>
     [asset.file, { sha256: asset.sha256, size: asset.data.length }]));
   fs.writeFileSync(filename, JSON.stringify(manifest, null, 2) + "\n");
@@ -50,11 +67,18 @@ function stage(dist, version) {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/.test(version)) {
     throw new Error("only public stable and beta versions can be staged");
   }
-  const prefix = "dingtalk-workspace-cli";
   const registry = "https://registry.npmjs.org";
-  const prepared = releaseAssets(dist);
+  const main = readMain(dist, version);
+  const prepared = releaseAssets(dist, main);
+  for (const asset of prepared) {
+    const anchor = main.dwsUpgrade.assets?.[asset.file];
+    if (anchor?.sha256 !== asset.sha256 || anchor.size !== asset.data.length) throw new Error(`main asset mismatch: ${asset.file}`);
+  }
   // Validate every input before replacing any previous staging output.
   const root = path.join(dist, "npm-split");
+  if (!prepared.some(asset => asset.os === "openharmony")) {
+    fs.rmSync(path.join(root, "openharmony-arm64"), { recursive: true, force: true });
+  }
   fs.mkdirSync(root, { recursive: true });
   const packages = [];
   for (const asset of prepared) {
@@ -97,4 +121,4 @@ if (require.main === module) {
     }
   } catch (error) { process.stderr.write(error.message + "\n"); process.exitCode = 1; }
 }
-module.exports = { stage, anchorMain };
+module.exports = { stage, anchorMain, readMain, splitAssets };

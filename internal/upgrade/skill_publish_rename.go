@@ -56,7 +56,8 @@ func renameSkillPathNoReplaceFallback(source, destination string) (string, error
 	}
 	switch {
 	case info.IsDir():
-		return renameSkillDirNoReplaceFallback(source, destination)
+		dir, err := renameSkillDirNoReplaceFallback(source, destination)
+		return dir.id, err
 	case info.Mode().IsRegular():
 		_, err := renameSkillFileNoReplaceFallback(source, destination, info)
 		return "", err
@@ -71,25 +72,25 @@ func renameSkillPathNoReplaceFallback(source, destination string) (string, error
 // A normal rename onto a mkdir claim could silently replace a new empty
 // directory at the same path. Keep the claim and move children exclusively,
 // both on the forward path and when restoring a nested directory on rollback.
-func renameSkillDirNoReplaceFallback(source, destination string) (string, error) {
+func renameSkillDirNoReplaceFallback(source, destination string) (movedSkillChild, error) {
 	sourceInfo, err := skillPathLstat(source)
 	if err != nil {
-		return "", fmt.Errorf("读取源 Skill 身份失败 %s: %w", source, err)
+		return movedSkillChild{}, fmt.Errorf("读取源 Skill 身份失败 %s: %w", source, err)
 	}
 	if err := skillPathMkdir(destination, 0o700); err != nil {
 		if os.IsExist(err) {
-			return "", &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
+			return movedSkillChild{}, &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
 		}
-		return "", fmt.Errorf("声明 Skill 发布目标失败 %s: %w", destination, err)
+		return movedSkillChild{}, fmt.Errorf("声明 Skill 发布目标失败 %s: %w", destination, err)
 	}
 	// Capture the claim identity immediately after mkdir but before any
 	// children move in. A concurrent replacement of destination (unlink +
 	// recreate) after this point produces a different identity.
 	claim, err := skillPathLstat(destination)
 	if err != nil {
-		return "", fmt.Errorf("读取 Skill 目标目录身份失败 %s: %w", destination, err)
+		return movedSkillChild{}, fmt.Errorf("读取 Skill 目标目录身份失败 %s: %w", destination, err)
 	}
-	claimID := skillPathFileIdentity(destination)
+	dir := movedSkillChild{id: skillPathFileIdentity(destination), info: claim}
 	verifyClaim := func() error {
 		live, err := skillPathLstat(destination)
 		if err != nil {
@@ -108,23 +109,23 @@ func renameSkillDirNoReplaceFallback(source, destination string) (string, error)
 		return nil
 	}
 	if err := verifyClaim(); err != nil {
-		return "", err
+		return movedSkillChild{}, err
 	}
 	claimEntries, claimErr := skillPathReadDir(destination)
 	if claimErr != nil {
-		return "", errors.Join(
+		return movedSkillChild{}, errors.Join(
 			fmt.Errorf("降级发布 Skill 目录失败 %s: %w", destination, claimErr),
 			removeClaimIfEmpty(destination, verifyClaim),
 		)
 	}
 	if len(claimEntries) > 0 {
-		return "", fmt.Errorf("降级发布中止，目标在声明后被并发写入 %s: %w", destination, os.ErrExist)
+		return movedSkillChild{}, fmt.Errorf("降级发布中止，目标在声明后被并发写入 %s: %w", destination, os.ErrExist)
 	}
-	if err := moveSkillDirChildrenIntoClaim(source, destination, sourceInfo.Mode().Perm(), verifyClaim); err != nil {
-		return "", fmt.Errorf("降级发布 Skill 目录失败 %s: %w", destination, err)
+	if err := dir.moveSkillDirChildrenIntoClaim(source, destination, sourceInfo.Mode().Perm(), verifyClaim); err != nil {
+		return movedSkillChild{}, fmt.Errorf("降级发布 Skill 目录失败 %s: %w", destination, err)
 	}
 	// Child-move succeeded: dest is still the mkdir claim we created.
-	return claimID, nil
+	return dir, nil
 }
 
 // moveSkillDirChildNoReplace moves one child of a staged directory into the
@@ -133,10 +134,10 @@ func renameSkillDirNoReplaceFallback(source, destination string) (string, error)
 // symlinks are recreated with os.Symlink. Every primitive fails with EEXIST
 // when the destination entry was taken concurrently, so no step can replace
 // a foreign object.
-func moveSkillDirChildNoReplace(source, destination string) (string, error) {
+func moveSkillDirChildNoReplace(source, destination string) (movedSkillChild, error) {
 	info, err := skillPathLstat(source)
 	if err != nil {
-		return "", fmt.Errorf("读取源 Skill 目录项失败 %s: %w", source, err)
+		return movedSkillChild{}, fmt.Errorf("读取源 Skill 目录项失败 %s: %w", source, err)
 	}
 	switch {
 	case info.IsDir():
@@ -146,7 +147,7 @@ func moveSkillDirChildNoReplace(source, destination string) (string, error) {
 	case info.Mode()&os.ModeSymlink != 0:
 		return renameSkillSymlinkNoReplaceFallback(source, destination)
 	default:
-		return "", &os.LinkError{
+		return movedSkillChild{}, &os.LinkError{
 			Op: "rename", Old: source, New: destination,
 			Err: fmt.Errorf("%w: 源路径类型不支持降级发布", errNoReplaceRenameUnsupported),
 		}
@@ -179,21 +180,67 @@ func removeClaimIfEmpty(destination string, verifyClaim func() error) error {
 func restoreSkillChildNoReplace(source, destination string) (string, error) {
 	err := skillPathRenameNoReplaceAtomic(source, destination)
 	if errors.Is(err, errNoReplaceRenameUnsupported) || isNoReplaceRenameUnsupported(err) {
-		return moveSkillDirChildNoReplace(source, destination)
+		child, err := moveSkillDirChildNoReplace(source, destination)
+		return child.id, err
 	}
 	return "", err
 }
 
-// moveSkillDirChildrenIntoClaim moves every top-level child of source into
-// the claimed destination — each through moveSkillDirChildNoReplace, so a
-// concurrently created same-name entry fails atomically — and restores the
-// source mode on the claim. The claim is re-read after the moves: an entry
-// count above the source's means a different-named foreign object landed
-// mid-move, and the publication aborts with the destination retained. Any
-// failure moves the already relocated children back and removes the claim
-// only while it is empty, leaving the source intact and foreign entries in
-// place.
-func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.FileMode, verifyClaim func() error) (err error) {
+// Carry the identities observed at creation (before unlinking the sources)
+// up the tree. A directory can keep its identity while a descendant changes.
+type movedSkillChild struct {
+	name, id, linkTarget string
+	info                 os.FileInfo
+	children             []movedSkillChild
+}
+
+func (child *movedSkillChild) verify(path string) error {
+	live, err := skillPathLstat(path)
+	if err != nil || !skillPathIdentityProven(child.info, live, child.id, skillPathFileIdentity(path)) ||
+		live.Mode().Type() != child.info.Mode().Type() {
+		return errors.Join(fmt.Errorf("%w：已迁移目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, path), err)
+	}
+	if child.linkTarget != "" {
+		if target, err := skillPathReadlink(path); err != nil || target != child.linkTarget {
+			return errors.Join(fmt.Errorf("%w：已迁移链接目标已变化，保留 %s", ErrSkillPathPublicationUncertain, path), err)
+		}
+	}
+	if live.IsDir() {
+		return child.verifyChildren(path)
+	}
+	if live.Size() != child.info.Size() || !live.ModTime().Equal(child.info.ModTime()) {
+		return fmt.Errorf("%w：已迁移目录项内容已变化，保留 %s", ErrSkillPathPublicationUncertain, path)
+	}
+	return nil
+}
+
+func (dir *movedSkillChild) verifyChildren(destination string) error {
+	live, err := skillPathReadDir(destination)
+	if err != nil {
+		return fmt.Errorf("确认降级发布目标失败 %s: %w", destination, err)
+	}
+	names := make(map[string]bool, len(live))
+	for _, entry := range live {
+		names[entry.Name()] = true
+	}
+	for _, child := range dir.children {
+		path := filepath.Join(destination, child.name)
+		if !names[child.name] {
+			return fmt.Errorf("%w：已迁移目录项缺失，保留 %s", ErrSkillPathPublicationUncertain, path)
+		}
+		if err := child.verify(path); err != nil {
+			return err
+		}
+	}
+	if len(live) != len(dir.children) {
+		return fmt.Errorf("目标出现并发目录项 %s: %w", destination, os.ErrExist)
+	}
+	return nil
+}
+
+// Keep the rollback list until the source shell is gone. If the final
+// ownership check fails, leave both directories in place for inspection.
+func (dir *movedSkillChild) moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.FileMode, verifyClaim func() error) (err error) {
 	entries, err := skillPathReadDir(source)
 	if err != nil {
 		return errors.Join(
@@ -201,18 +248,18 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 			removeClaimIfEmpty(destination, verifyClaim),
 		)
 	}
-	type movedChild struct{ name, id string }
-	moved := make([]movedChild, 0, len(entries))
+	dir.children = make([]movedSkillChild, 0, len(entries))
+	preserve := false
 	rollback := func() error {
 		var rollbackErr error
-		for i := len(moved) - 1; i >= 0; i-- {
+		for i := len(dir.children) - 1; i >= 0; i-- {
 			if err := verifyClaim(); err != nil {
 				return errors.Join(rollbackErr, err)
 			}
-			child := moved[i]
+			child := dir.children[i]
 			from, to := filepath.Join(destination, child.name), filepath.Join(source, child.name)
-			if child.id != "" && skillPathFileIdentity(from) != child.id {
-				rollbackErr = errors.Join(rollbackErr, fmt.Errorf("%w：回滚目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, from))
+			if err := child.verify(from); err != nil {
+				rollbackErr = errors.Join(rollbackErr, err)
 				continue
 			}
 			if err := moveSkillPathWithFallback(from, to, restoreSkillChildNoReplace); err != nil {
@@ -224,7 +271,7 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 	// The parent records this directory only on success. Keep our own list
 	// until the empty source is removed, including for nested directories.
 	defer func() {
-		if err != nil {
+		if err != nil && !preserve {
 			if restoreErr := rollback(); restoreErr != nil {
 				err = errors.Join(err, fmt.Errorf("%w：回滚 Skill 目录失败 %s: %w", ErrSkillPathPublicationUncertain, source, restoreErr))
 			}
@@ -235,24 +282,30 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 			return err
 		}
 		name := entry.Name()
-		id, err := moveSkillDirChildNoReplace(filepath.Join(source, name), filepath.Join(destination, name))
+		child, err := moveSkillDirChildNoReplace(filepath.Join(source, name), filepath.Join(destination, name))
 		if err != nil {
 			return fmt.Errorf("迁移 Skill 目录项失败 %s: %w", name, err)
 		}
-		moved = append(moved, movedChild{name, id})
-	}
-	live, liveErr := skillPathReadDir(destination)
-	if liveErr != nil {
-		return fmt.Errorf("确认降级发布目标失败 %s: %w", destination, liveErr)
-	}
-	if len(live) > len(entries) {
-		return fmt.Errorf("降级发布中止，目标出现并发目录项 %s: %w", destination, os.ErrExist)
+		child.name = name
+		dir.children = append(dir.children, child)
 	}
 	if err := verifyClaim(); err != nil {
 		return err
 	}
 	if err := skillPathChmod(destination, sourceMode); err != nil {
 		return fmt.Errorf("恢复已发布 Skill 目录权限失败 %s: %w", destination, err)
+	}
+	if err := verifyClaim(); err != nil {
+		return err
+	}
+	if err := dir.verifyChildren(destination); err != nil {
+		// A replaced/missing child invalidates ownership. A transient scan
+		// error or a new sibling still allows an exclusive rollback.
+		preserve = errors.Is(err, ErrSkillPathPublicationUncertain)
+		if preserve {
+			return err
+		}
+		return fmt.Errorf("%w：%w", ErrSkillPathPublicationUncertain, err)
 	}
 	if err := verifyClaim(); err != nil {
 		return err
@@ -275,35 +328,35 @@ type skillChildPublication struct {
 	linkTarget   string
 }
 
-func renameSkillFileNoReplaceFallback(source, destination string, info os.FileInfo) (string, error) {
+func renameSkillFileNoReplaceFallback(source, destination string, info os.FileInfo) (movedSkillChild, error) {
 	publication := skillChildPublication{source: newSkillFileSource(source, info), expected: info}
 	// Pin the source across the link attempt, copy and final path check.
 	pin, err := skillPathPinIdentity(source)
 	if err != nil {
-		return "", err
+		return movedSkillChild{}, err
 	}
 	if pin != nil {
 		defer pin.Close()
 		if !skillPathPinnedIdentityMatches(pin, info) {
-			return "", fmt.Errorf("%w：源文件身份已变化，保留 %s", ErrSkillPathPublicationUncertain, source)
+			return movedSkillChild{}, fmt.Errorf("%w：源文件身份已变化，保留 %s", ErrSkillPathPublicationUncertain, source)
 		}
 	}
 	if err := skillPathLink(source, destination); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return "", &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
+			return movedSkillChild{}, &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
 		}
 		// EXDEV must escape the child loop so the whole tree can be staged
 		// and verified before any original entry is removed.
 		if !errors.Is(err, os.ErrPermission) && !errors.Is(err, errors.ErrUnsupported) &&
 			!errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) &&
 			!errors.Is(err, syscall.EOPNOTSUPP) && !errors.Is(err, syscall.EROFS) {
-			return "", fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
+			return movedSkillChild{}, fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
 		}
 		if err := copySkillFileExclusive(source, destination, publication.source, &publication); err != nil {
 			if publication.pin != nil {
 				_ = publication.pin.Close()
 			}
-			return "", fmt.Errorf("独占复制 Skill 文件失败 %s: %w", destination, err)
+			return movedSkillChild{}, fmt.Errorf("独占复制 Skill 文件失败 %s: %w", destination, err)
 		}
 	}
 	return publication.finish(source, destination)
@@ -311,16 +364,16 @@ func renameSkillFileNoReplaceFallback(source, destination string, info os.FileIn
 
 // renameSkillSymlinkNoReplaceFallback recreates the link at the destination
 // with os.Symlink — atomic, EEXIST when taken — and then removes the source.
-func renameSkillSymlinkNoReplaceFallback(source, destination string) (string, error) {
+func renameSkillSymlinkNoReplaceFallback(source, destination string) (movedSkillChild, error) {
 	target, err := skillPathReadlink(source)
 	if err != nil {
-		return "", fmt.Errorf("读取源 Skill 链接失败 %s: %w", source, err)
+		return movedSkillChild{}, fmt.Errorf("读取源 Skill 链接失败 %s: %w", source, err)
 	}
 	if err := skillPathSymlink(target, destination); err != nil {
 		if os.IsExist(err) {
-			return "", &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
+			return movedSkillChild{}, &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
 		}
-		return "", fmt.Errorf("发布 Skill 链接失败 %s: %w", destination, err)
+		return movedSkillChild{}, fmt.Errorf("发布 Skill 链接失败 %s: %w", destination, err)
 	}
 	return (skillChildPublication{linkTarget: target}).finish(source, destination)
 }
@@ -340,14 +393,14 @@ func (p skillChildPublication) verify(destination string, live os.FileInfo) erro
 
 // The parent can only roll back children that returned success. If unlinking
 // the source fails, retract this child here, after proving it is still ours.
-func (p skillChildPublication) finish(source, destination string) (string, error) {
+func (p skillChildPublication) finish(source, destination string) (movedSkillChild, error) {
 	// Keep the inode alive across the unlink attempt on filesystems where a
 	// replacement could immediately reuse both its number and timestamps.
 	if p.pin == nil {
 		var err error
 		p.pin, err = skillPathPinIdentity(destination)
 		if err != nil {
-			return "", fmt.Errorf("%w：固定已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+			return movedSkillChild{}, fmt.Errorf("%w：固定已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
 		}
 	}
 	if p.pin != nil {
@@ -356,10 +409,10 @@ func (p skillChildPublication) finish(source, destination string) (string, error
 	fileID := skillPathFileIdentity(destination)
 	published, err := skillPathLstat(destination)
 	if err != nil {
-		return "", fmt.Errorf("%w：记录已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+		return movedSkillChild{}, fmt.Errorf("%w：记录已发布目录项失败 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
 	}
 	if err := p.verify(destination, published); err != nil {
-		return "", err
+		return movedSkillChild{}, err
 	}
 	var removeErr error
 	if p.copiedSHA256 != nil {
@@ -367,11 +420,11 @@ func (p skillChildPublication) finish(source, destination string) (string, error
 		// its bytes. Preserve both entries in that case.
 		output := newSkillFileSource(destination, published)
 		if err := output.verifyContent(destination, p.copiedSHA256); err != nil {
-			return "", fmt.Errorf("%w：无法确认目标副本内容，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+			return movedSkillChild{}, fmt.Errorf("%w：无法确认目标副本内容，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
 		}
 		removeErr = p.source.verifyContent(source, p.copiedSHA256)
 		if err := output.verifyPath(destination); err != nil {
-			return "", errors.Join(removeErr, fmt.Errorf("%w：目标副本已变化，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err))
+			return movedSkillChild{}, errors.Join(removeErr, fmt.Errorf("%w：目标副本已变化，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err))
 		}
 	}
 	if removeErr == nil {
@@ -385,9 +438,9 @@ func (p skillChildPublication) finish(source, destination string) (string, error
 		removeErr = skillPathRemove(source)
 	}
 	if removeErr == nil {
-		return fileID, nil
+		return movedSkillChild{id: fileID, info: published, linkTarget: p.linkTarget}, nil
 	}
-	return "", errors.Join(removeErr, p.retract(destination, published, fileID))
+	return movedSkillChild{}, errors.Join(removeErr, p.retract(destination, published, fileID))
 }
 
 func (p skillChildPublication) retract(destination string, published os.FileInfo, fileID string) error {
