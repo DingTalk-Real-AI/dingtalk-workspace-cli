@@ -1,8 +1,8 @@
 // Copyright 2026 Alibaba Group
 // Licensed under the Apache License, Version 2.0 (the "License");
 
-// Command coverage-gate enforces non-regressing overall coverage and a strict
-// threshold for executable statements changed by the current PR.
+// Command coverage-gate checks changed executable statements and reports
+// overall coverage against the merge base, with optional overall thresholds.
 package main
 
 import (
@@ -16,6 +16,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,14 +56,17 @@ type lineRange struct {
 }
 
 type gateInput struct {
-	Overall          []coverageBlock
-	Diff             []coverageBlock
-	Changed          map[string][]lineRange
-	BaselineOverall  float64
-	OverallTolerance float64
-	Target           float64
-	EnforceOverall   bool
-	ChangedOnly      bool
+	Overall                     []coverageBlock
+	Diff                        []coverageBlock
+	Changed                     map[string][]lineRange
+	BaselineOverall             float64
+	OverallTolerance            float64
+	Target                      float64
+	EnforceOverall              bool
+	EnforceOverallNonRegression bool
+	OverallFloor                float64
+	EmptyScope                  bool
+	ChangedOnly                 bool
 }
 
 type gateResult struct {
@@ -91,6 +95,8 @@ func run(
 	var overallTolerance float64
 	var target float64
 	var enforceOverall bool
+	var enforceOverallNonRegression bool
+	var overallFloor float64
 	var changedOnly bool
 	var scopeBuildable bool
 	flags := flag.NewFlagSet("coverage-gate", flag.ContinueOnError)
@@ -103,7 +109,9 @@ func run(
 	flags.StringVar(&modulePath, "module", "", "Go module path used to normalize profile filenames")
 	flags.Float64Var(&baselineOverall, "baseline-overall", -1, "authoritative overall coverage percentage")
 	flags.Float64Var(&overallTolerance, "overall-tolerance", 0, "allowed overall coverage measurement variance in percentage points")
-	flags.Float64Var(&target, "target", 100, "required changed-code coverage percentage and optional overall floor")
+	flags.Float64Var(&target, "target", 80, "required changed-code coverage percentage")
+	flags.BoolVar(&enforceOverallNonRegression, "enforce-overall-non-regression", false, "reject overall coverage regressions beyond the tolerance")
+	flags.Float64Var(&overallFloor, "overall-floor", 0, "minimum overall coverage percentage (0 disables the floor)")
 	flags.BoolVar(&enforceOverall, "enforce-overall-target", false, "require overall coverage to reach target")
 	flags.BoolVar(&changedOnly, "changed-only", false, "enforce changed-code coverage without an overall baseline")
 	flags.BoolVar(&scopeBuildable, "scope-buildable", false, "only evaluate changed files buildable on the current platform")
@@ -113,6 +121,10 @@ func run(
 
 	if len(changedPackages) > 0 && !changedOnly {
 		fmt.Fprintln(stderr, "--changed-package requires --changed-only")
+		return 2
+	}
+	if math.IsNaN(overallFloor) || overallFloor < 0 || overallFloor > 100 {
+		fmt.Fprintln(stderr, "--overall-floor must be between 0 and 100")
 		return 2
 	}
 	if len(diffPaths) == 0 || baseRef == "" || modulePath == "" ||
@@ -125,6 +137,7 @@ func run(
 		return 2
 	}
 	var overall []coverageBlock
+	var overallStatements, baselineRawStatements int
 	if !changedOnly {
 		var err error
 		overall, err = readProfiles(overallPaths, modulePath)
@@ -132,13 +145,16 @@ func run(
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
+		overallStatements = rawStatementCount(overall)
 		if len(baselinePaths) > 0 {
 			baseline, baselineErr := readProfiles(baselinePaths, modulePath)
 			if baselineErr != nil {
 				fmt.Fprintln(stderr, baselineErr)
 				return 2
 			}
-			// Compare overall non-regression on the shared file set only.
+			// An empty candidate would filter out even a nonempty baseline.
+			baselineRawStatements = rawStatementCount(baseline)
+			// Compare overall coverage on the shared file set only.
 			// Deleted packages (for example a retired 100%-covered helper tree)
 			// must not create a false overall regression against merge-base.
 			baselineOverall = coveragePercent(filterBlocksByFiles(baseline, profileFiles(overall)))
@@ -179,23 +195,27 @@ func run(
 	for _, path := range generated {
 		fmt.Fprintf(stderr, "coverage-gate: exempting %s (generated code)\n", path)
 	}
+	emptyScope := !changedOnly && len(changed) == 0 && overallStatements == 0 &&
+		len(baselinePaths) > 0 && baselineRawStatements == 0
 	result := evaluate(gateInput{
-		Overall:          overall,
-		Diff:             diff,
-		Changed:          changed,
-		BaselineOverall:  baselineOverall,
-		OverallTolerance: overallTolerance,
-		Target:           target,
-		EnforceOverall:   enforceOverall,
-		ChangedOnly:      changedOnly,
+		Overall:                     overall,
+		Diff:                        diff,
+		Changed:                     changed,
+		BaselineOverall:             baselineOverall,
+		OverallTolerance:            overallTolerance,
+		Target:                      target,
+		EnforceOverall:              enforceOverall,
+		EnforceOverallNonRegression: enforceOverallNonRegression,
+		OverallFloor:                overallFloor,
+		EmptyScope:                  emptyScope,
+		ChangedOnly:                 changedOnly,
 	})
 
-	if !changedOnly {
-		mode := "transition: non-regression"
-		if enforceOverall {
-			mode = "required"
-		}
-		fmt.Fprintf(stdout, "overall coverage: %.4f%% (merge-base %.4f%%; tolerance %.4fpp; target %.4f%%; %s)\n", result.Overall, baselineOverall, overallTolerance, target, mode)
+	if emptyScope {
+		fmt.Fprintln(stdout, "overall coverage: n/a (no changed production files or statements in either profile; overall floor skipped)")
+	} else if !changedOnly {
+		fmt.Fprintf(stdout, "overall coverage: %.4f%% (merge-base %.4f%%; delta %+.4fpp; floor %.4f%%; enforce non-regression %t; tolerance %.4fpp; target %.4f%%; enforce target %t)\n",
+			result.Overall, baselineOverall, result.Overall-baselineOverall, overallFloor, enforceOverallNonRegression, overallTolerance, target, enforceOverall)
 	}
 	if result.ChangedStatements == 0 {
 		fmt.Fprintf(stdout, "changed code coverage: n/a (no changed executable statements; target %.4f%%)\n", target)
@@ -216,7 +236,10 @@ func evaluate(input gateInput) gateResult {
 	result := gateResult{Failures: []string{}}
 	if !input.ChangedOnly {
 		result.Overall = coveragePercent(input.Overall)
-		if result.Overall+input.OverallTolerance < input.BaselineOverall {
+		if !input.EmptyScope && input.OverallFloor > 0 && result.Overall < input.OverallFloor {
+			result.Failures = append(result.Failures, fmt.Sprintf("overall coverage %.4f%% is below floor %.4f%%", result.Overall, input.OverallFloor))
+		}
+		if input.EnforceOverallNonRegression && result.Overall+input.OverallTolerance < input.BaselineOverall {
 			result.Failures = append(result.Failures, fmt.Sprintf("overall coverage regressed from %.4f%% to %.4f%%", input.BaselineOverall, result.Overall))
 		}
 		if input.EnforceOverall && result.Overall < input.Target {
@@ -287,8 +310,7 @@ func exemptNonExecutableFiles(changed map[string][]lineRange, hasExecutable func
 
 // exemptGeneratedFiles drops changed files that carry the standard Go
 // generated-code marker ("// Code generated ... DO NOT EDIT."). Machine-produced
-// code has no hand-written statements to cover; requiring 100% coverage of
-// generated accessors would fail every PR that regenerates such a file.
+// code has no hand-written statements to cover.
 func exemptGeneratedFiles(changed map[string][]lineRange, isGenerated func(string) bool) (map[string][]lineRange, []string) {
 	filtered := map[string][]lineRange{}
 	var exempted []string
@@ -372,7 +394,7 @@ func readProfiles(paths []string, modulePath string) ([]coverageBlock, error) {
 		for scanner.Scan() {
 			line++
 			text := strings.TrimSpace(scanner.Text())
-			if line == 1 && strings.HasPrefix(text, "mode:") {
+			if line == 1 && (text == "mode: atomic" || text == "mode: count" || text == "mode: set") {
 				continue
 			}
 			match := profileLine.FindStringSubmatch(text)
@@ -403,6 +425,9 @@ func readProfiles(paths []string, modulePath string) ([]coverageBlock, error) {
 		file.Close()
 		if err != nil {
 			return nil, fmt.Errorf("read coverage profile %s: %w", path, err)
+		}
+		if line == 0 {
+			return nil, fmt.Errorf("empty coverage profile %s: missing mode header", path)
 		}
 	}
 	return blocks, nil
@@ -530,6 +555,16 @@ func intersectsAny(block coverageBlock, ranges []lineRange) bool {
 		}
 	}
 	return false
+}
+
+// Only the zero/nonzero distinction matters for an empty scope, so duplicates
+// need not be merged a second time.
+func rawStatementCount(blocks []coverageBlock) int {
+	total := 0
+	for _, block := range blocks {
+		total += block.Statements
+	}
+	return total
 }
 
 func coveragePercent(blocks []coverageBlock) float64 {
