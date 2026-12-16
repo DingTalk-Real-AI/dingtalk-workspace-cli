@@ -23,6 +23,9 @@ func isCrossDeviceError(err error) bool {
 	return errors.Is(err, windows.ERROR_NOT_SAME_DEVICE)
 }
 
+// MoveFile itself reports ERROR_NOT_SAME_DEVICE before moving any child.
+func skillMoveCrossesDevice(os.FileInfo, string) bool { return false }
+
 func openSkillSourceNoFollow(path string) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

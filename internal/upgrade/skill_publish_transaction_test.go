@@ -175,7 +175,9 @@ func TestCrossPlatformCoverageSkillPublishTransactionFailureEdges(t *testing.T) 
 
 	t.Run("restore reports rename failure", func(t *testing.T) {
 		testseam.Swap(t, &skillPathRenameNoReplace, func(string, string) (string, error) { return "", restoreFailure })
-		err := restoreSkillSet(nil, []backedUpSkillDir{{original: filepath.Join(t.TempDir(), "old"), backup: filepath.Join(t.TempDir(), "backup")}})
+		backup := filepath.Join(t.TempDir(), "backup")
+		seedUpgradeSkill(t, backup, "original", false)
+		err := restoreSkillSet(nil, []backedUpSkillDir{{original: filepath.Join(t.TempDir(), "old"), backup: backup}})
 		if !errors.Is(err, restoreFailure) {
 			t.Fatalf("restore rename error = %v", err)
 		}

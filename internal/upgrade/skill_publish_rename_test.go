@@ -22,6 +22,111 @@ func (mockSpecialInfo) ModTime() time.Time { return time.Time{} }
 func (mockSpecialInfo) IsDir() bool        { return false }
 func (mockSpecialInfo) Sys() interface{}   { return nil }
 
+func TestCrossPlatformCoverageChildLinkEXDEVStagesEntireTree(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	seedUpgradeSkill(t, src, "first", false)
+	seedUpgradeSkill(t, filepath.Join(src, "nested"), "second", false)
+	forceChildMove(t)
+	testseam.Swap(t, &skillPathLink, func(from, to string) error {
+		if strings.HasPrefix(from, src+string(os.PathSeparator)) {
+			return testCrossDeviceError()
+		}
+		return os.Link(from, to)
+	})
+	var checks []string
+	testseam.Swap(t, &skillPathVerify, func(from, to string) error {
+		if from != src {
+			t.Fatalf("expected full source, got %s", from)
+		}
+		assertUpgradeSkillContent(t, src, "first")
+		assertUpgradeSkillContent(t, filepath.Join(src, "nested"), "second")
+		checks = append(checks, filepath.Base(to))
+		return verifySkillPathCopy(from, to)
+	})
+	if err := moveSkillPathRecoverably(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(checks, ",") != "payload,dst" {
+		t.Fatalf("missing full-tree checks: %v", checks)
+	}
+	if _, err := os.Lstat(src); !os.IsNotExist(err) {
+		t.Fatalf("source still present: %v", err)
+	}
+	assertUpgradeSkillContent(t, filepath.Join(dst, "nested"), "second")
+}
+
+func TestCrossPlatformCoverageExclusiveCopyInPlaceEdit(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	seedUpgradeSkill(t, src, "first", false)
+	file := filepath.Join(src, "second")
+	if err := os.WriteFile(file, []byte("before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(1700000000, 0)
+	if err := os.Chtimes(file, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := os.Lstat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testseam.Swap(t, &skillPathLink, func(from, to string) error {
+		if from == file {
+			return os.ErrPermission
+		}
+		return os.Link(from, to)
+	})
+	testseam.Swap(t, &skillPathSync, func(out *os.File) error {
+		if err := out.Sync(); err != nil {
+			return err
+		}
+		// Preserve inode, size and mtime. Only the digest detects this edit.
+		if err := os.WriteFile(file, []byte("edited"), 0o644); err != nil {
+			return err
+		}
+		return os.Chtimes(file, stamp, stamp)
+	})
+	if _, err := renameSkillDirNoReplaceFallback(src, dst); err == nil || !strings.Contains(err.Error(), "内容已变化") {
+		t.Fatalf("accepted in-place source edit: %v", err)
+	}
+	current, err := os.Lstat(file)
+	if err != nil || !os.SameFile(initial, current) || !initial.ModTime().Equal(current.ModTime()) {
+		t.Fatalf("source identity or timestamp changed: %v", err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "edited" {
+		t.Fatalf("lost source edit: %q %v", data, err)
+	}
+	assertUpgradeSkillContent(t, src, "first")
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatalf("failed copy not retracted: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageExclusiveCopyDestinationEdit(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte("before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testseam.Swap(t, &skillPathLink, func(string, string) error { return os.ErrPermission })
+	testseam.Swap(t, &skillPathSync, func(out *os.File) error {
+		if _, err := out.WriteAt([]byte("edited"), 0); err != nil {
+			return err
+		}
+		return out.Sync()
+	})
+	if _, err := renameSkillPathNoReplaceFallback(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
+		t.Fatalf("accepted destination edit: %v", err)
+	}
+	for file, want := range map[string]string{src: "before", dst: "edited"} {
+		if data, err := os.ReadFile(file); err != nil || string(data) != want {
+			t.Fatalf("%s: %q %v", file, data, err)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageChildMoveCrossDeviceRollback(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		name := "restore"
@@ -37,9 +142,15 @@ func TestCrossPlatformCoverageChildMoveCrossDeviceRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			fail := errors.New("second child failed")
-			exdev := func(string, string) error { return testCrossDeviceError() }
-			testseam.Swap(t, &skillPathRenameNoReplaceAtomic, exdev)
 			rollback := false
+			original := skillPathRenameNoReplaceAtomic
+			testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(from, to string) error {
+				if filepath.Dir(from) == dst && to == first {
+					rollback = true
+					return testCrossDeviceError()
+				}
+				return original(from, to)
+			})
 			testseam.Swap(t, &skillPathLink, func(from, to string) error {
 				if from == second {
 					assertUpgradeSkillContent(t, dst, "first")
@@ -51,10 +162,10 @@ func TestCrossPlatformCoverageChildMoveCrossDeviceRollback(t *testing.T) {
 					}
 					return fail
 				}
-				if to == first {
-					rollback = true
+				if from == first {
+					return os.ErrPermission
 				}
-				return testCrossDeviceError()
+				return os.Link(from, to)
 			})
 			_, err := renameSkillDirNoReplaceFallback(src, dst)
 			if !errors.Is(err, fail) {
@@ -399,7 +510,7 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 		dir := t.TempDir()
 		source, destination := filepath.Join(dir, "source"), filepath.Join(dir, "destination")
 		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
-		for _, failure := range []error{os.ErrPermission, syscall.EPERM, syscall.EACCES, syscall.ENOTSUP, syscall.ENOSYS, errors.ErrUnsupported} {
+		for _, failure := range []error{os.ErrPermission, syscall.EPERM, syscall.EACCES, syscall.ENOTSUP, syscall.ENOSYS, syscall.EROFS, errors.ErrUnsupported} {
 			t.Run(failure.Error(), func(t *testing.T) {
 				testseam.Swap(t, &skillPathLink, func(string, string) error { return &os.LinkError{Op: "link", Err: failure} })
 				if err := os.WriteFile(source, []byte("payload"), 0o755); err != nil {

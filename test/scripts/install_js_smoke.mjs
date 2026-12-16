@@ -51,6 +51,7 @@ const {
   pruneSkillBackups,
   backupAndRemoveSkillDir,
   movePathRecoverablySync,
+  verifyPathCopySync,
   publishCacheAtomically,
   cacheUserSkills,
   publishCanonicalLinksAtomically,
@@ -543,6 +544,99 @@ scenario("cross-device publication rolls back children through the injected rena
   }
 });
 
+scenario("a cross-device link failure stages and verifies the full tree before source removal", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-stage-exdev-"));
+  const src = path.join(tmp, "src");
+  const dest = path.join(tmp, "dest");
+  const { linkSync } = fs;
+  const checks = [];
+  try {
+    writeFile(path.join(src, "a"), "first");
+    writeFile(path.join(src, "nested", "b"), "second");
+    fs.linkSync = (from, to) => {
+      if (from.startsWith(src + path.sep)) throw crossDeviceError();
+      linkSync(from, to);
+    };
+    movePathRecoverablySync(src, dest, {
+      verifyFn(from, to) {
+        assert.equal(from, src);
+        assert.equal(fs.readFileSync(path.join(src, "a"), "utf8"), "first");
+        assert.equal(fs.readFileSync(path.join(src, "nested", "b"), "utf8"), "second");
+        checks.push(path.basename(to));
+        verifyPathCopySync(from, to);
+      },
+    });
+    assert.deepEqual(checks, ["payload", "dest"]);
+    assert.ok(!fs.existsSync(src));
+    assert.equal(fs.readFileSync(path.join(dest, "nested", "b"), "utf8"), "second");
+  } finally {
+    fs.linkSync = linkSync;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+for (const fault of ["close", "sync", "in-place edit", "destination edit"]) {
+  scenario(`exclusive copy rolls back siblings and retains source on ${fault}`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-copy-commit-"));
+    const src = path.join(tmp, "src");
+    const dest = path.join(tmp, "dest");
+    const source = path.join(src, "b");
+    const { openSync, closeSync, fsyncSync, linkSync } = fs;
+    let output, synced = false, closed = false;
+    try {
+      writeFile(path.join(src, "a"), "first");
+      writeFile(source, "before");
+      const stamp = new Date(1700000000000);
+      fs.utimesSync(source, stamp, stamp);
+      const original = fs.lstatSync(source, { bigint: true });
+      fs.linkSync = (from, to) => {
+        if (from === source) throw Object.assign(new Error("links disabled"), { code: "EPERM" });
+        linkSync(from, to);
+      };
+      fs.openSync = (file, ...args) => {
+        const fd = openSync(file, ...args);
+        if (file === path.join(dest, "b") && args[0] === "wx") output = fd;
+        return fd;
+      };
+      fs.fsyncSync = fd => {
+        if (fd === output) {
+          synced = true;
+          if (fault === "sync") throw new Error("target sync failed");
+        }
+        fsyncSync(fd);
+      };
+      fs.closeSync = fd => {
+        closeSync(fd);
+        if (fd !== output) return;
+        output = undefined;
+        closed = true;
+        assert.ok(fs.existsSync(source), "source must survive target close");
+        if (fault === "close") throw new Error("target close failed");
+        if (fault === "in-place edit") {
+          fs.writeFileSync(source, "edited");
+          fs.utimesSync(source, stamp, stamp);
+        }
+        if (fault === "destination edit") fs.writeFileSync(path.join(dest, "b"), "edited");
+      };
+      assert.throws(() => movePathRecoverablySync(src, dest), /target (sync|close) failed|(source|destination) content changed/);
+      assert.ok(synced && closed);
+      const latest = fs.lstatSync(source, { bigint: true });
+      assert.equal(latest.ino, original.ino);
+      assert.equal(latest.mtimeNs, original.mtimeNs);
+      assert.equal(fs.readFileSync(source, "utf8"), fault === "in-place edit" ? "edited" : "before");
+      assert.equal(fs.readFileSync(path.join(src, "a"), "utf8"), "first");
+      if (fault === "destination edit") {
+        assert.equal(fs.readFileSync(path.join(dest, "b"), "utf8"), "edited");
+      } else {
+        assert.ok(!fs.existsSync(dest));
+      }
+    } finally {
+      Object.assign(fs, { openSync, closeSync, fsyncSync, linkSync });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const conflict of [false, true]) {
   scenario(`EXDEV rollback ${conflict ? "preserves a concurrent source" : "restores the first child"} on later failure`, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-rollback-exdev-"));
@@ -563,8 +657,12 @@ for (const conflict of [false, true]) {
           if (conflict) writeFile(first, "concurrent");
           throw new Error("second child failed");
         }
-        if (from === published && to === first) rollback = true;
-        throw crossDeviceError();
+        if (from === published && to === first) {
+          rollback = true;
+          throw crossDeviceError();
+        }
+        if (from === first) throw Object.assign(new Error("links disabled"), { code: "EPERM" });
+        linkSync(from, to);
       };
       assert.throws(() => movePathRecoverablySync(source, dest),
         conflict ? /second child failed.*rollback failed/ : /second child failed/);
@@ -602,7 +700,7 @@ for (const when of ["before open", "before unlink"]) {
         writeFile(src, "original");
         fs.linkSync = () => {
           if (when === "before open") swap();
-          throw crossDeviceError();
+          throw Object.assign(new Error("no links"), { code: "ENOTSUP" });
         };
         fs.fchmodSync = (fd, mode) => {
           fchmodSync(fd, mode);

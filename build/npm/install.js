@@ -255,13 +255,13 @@ function pathExistsLexicallySync(target) {
 }
 
 function copyPathLexicallySync(src, dest) {
-  const info = fs.lstatSync(src);
+  const info = fs.lstatSync(src, { bigint: true });
   if (info.isDirectory()) {
     fs.mkdirSync(dest, { mode: 0o700 });
     for (const name of fs.readdirSync(src)) {
       copyPathLexicallySync(path.join(src, name), path.join(dest, name));
     }
-    fs.chmodSync(dest, info.mode & 0o777);
+    fs.chmodSync(dest, Number(info.mode & 0o777n));
     return;
   }
   if (info.isSymbolicLink()) {
@@ -271,8 +271,7 @@ function copyPathLexicallySync(src, dest) {
   if (!info.isFile()) {
     throw new Error(`unsupported special Skill path ${src} (mode=${info.mode.toString(8)})`);
   }
-  fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL);
-  fs.chmodSync(dest, info.mode & 0o777);
+  copyExclusiveSkillFileSync(src, dest, info, false);
 }
 
 function restoreDirectoryModesSync(modes, chmodFn) {
@@ -340,7 +339,7 @@ function removePublishedSourceSync(src, removeFn, chmodFn) {
 }
 
 function fileDigestSync(file) {
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  return streamSkillFileSync(file, fs.lstatSync(file, { bigint: true }));
 }
 
 function verifyPathCopySync(src, dest) {
@@ -415,11 +414,9 @@ function assertDirectoryClaimSync(destination, claim) {
 
 // The parent only records a child after the source has been removed. On
 // failure retract it here, without deleting a concurrent replacement.
-function retractChildSync(destination, published, cause, fd) {
+function retractChildSync(destination, published, cause) {
   try {
-    // A transient failure of the first fstat must not orphan a new file.
-    // Only the still-open creation descriptor can supply a missing identity.
-    if (!published) published = fs.fstatSync(fd, { bigint: true });
+    if (!published) throw new Error("missing creation identity");
     const live = fs.lstatSync(destination, { bigint: true, throwIfNoEntry: false });
     if (!live) return;
     if (!sameEntry(live, published)) throw new Error("destination identity changed");
@@ -429,21 +426,91 @@ function retractChildSync(destination, published, cause, fd) {
   }
 }
 
-// copyFileSync closes the newly created file before returning. Keep the
-// exclusive descriptor instead, including while applying the original mode.
-function copySkillBytesSync(input, output) {
-  const buffer = Buffer.allocUnsafe(64 * 1024);
-  for (;;) {
-    const count = fs.readSync(input, buffer, 0, buffer.length, null);
-    if (!count) break;
-    fs.writeFileSync(output, buffer.subarray(0, count));
+function assertMoveSourceSync(source, original, live = fs.lstatSync(source, { bigint: true })) {
+  if (!sameEntry(original, live) || (original.isFile() && !live.isFile())) {
+    throw new Error(`Skill move source identity changed: ${source}`);
+  }
+  if (original.isFile() && (live.size !== original.size || live.mtimeNs !== original.mtimeNs)) {
+    throw new Error(`Skill move source content changed: ${source}`);
   }
 }
 
-function assertMoveSourceSync(source, original) {
-  const live = fs.lstatSync(source, { bigint: true });
-  if (!sameEntry(original, live) || (original.isFile() && !live.isFile())) {
-    throw new Error(`Skill move source identity changed: ${source}`);
+// Use the same bounded, no-follow read for copying and for verification.
+// The second read must open the path again, even when size and mtime match.
+function streamSkillFileSync(source, original, output) {
+  const input = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    assertMoveSourceSync(source, original, fs.fstatSync(input, { bigint: true }));
+    assertMoveSourceSync(source, original);
+    const hash = crypto.createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    for (;;) {
+      const count = fs.readSync(input, buffer, 0, buffer.length, null);
+      if (!count) break;
+      const bytes = buffer.subarray(0, count);
+      if (output !== undefined) fs.writeFileSync(output, bytes);
+      hash.update(bytes);
+    }
+    assertMoveSourceSync(source, original, fs.fstatSync(input, { bigint: true }));
+    return hash.digest("hex");
+  } finally {
+    fs.closeSync(input);
+  }
+}
+
+// The exclusive create is the ownership witness. Flush and close inside the
+// rollback boundary: a delayed write error must never consume the source.
+function copyExclusiveSkillFileSync(source, destination, original, move) {
+  let fd;
+  try {
+    fd = fs.openSync(destination, "wx", 0o600);
+  } catch (err) {
+    if (err.code === "EEXIST") throw destinationExistsError(destination);
+    throw err;
+  }
+  let published, copiedSHA256, live;
+  try {
+    try {
+      published = fs.fstatSync(fd, { bigint: true });
+      copiedSHA256 = streamSkillFileSync(source, original, fd);
+      fs.fchmodSync(fd, Number(original.mode & 0o777n));
+      fs.fsyncSync(fd);
+    } catch (err) {
+      // Retry a transient fstat only against the original descriptor.
+      if (!published) published = fs.fstatSync(fd, { bigint: true });
+      throw err;
+    } finally {
+      fs.closeSync(fd);
+    }
+    live = fs.lstatSync(destination, { bigint: true });
+    if (!sameEntry(published, live)) throw new Error(`Skill move destination identity changed: ${destination}`);
+  } catch (err) {
+    retractChildSync(destination, published, err);
+    throw err;
+  }
+  if (!move) return live; // The full staging tree is verified by the caller.
+
+  // Preserve both entries if a writer edited the destination in place.
+  if (live.size !== original.size || streamSkillFileSync(destination, live) !== copiedSHA256) {
+    throw new Error(`Skill move destination content changed: ${destination}`);
+  }
+  try {
+    if (streamSkillFileSync(source, original) !== copiedSHA256) {
+      throw new Error(`Skill move source content changed: ${source}`);
+    }
+    assertMoveSourceSync(destination, live);
+    assertMoveSourceSync(source, original);
+    fs.unlinkSync(source);
+    return live;
+  } catch (err) {
+    // Never retract a file modified while the source was being checked.
+    try {
+      assertMoveSourceSync(destination, live);
+    } catch (changed) {
+      throw new AggregateError([err, changed], `${err.message}; destination retained: ${changed.message}`);
+    }
+    retractChildSync(destination, published, err);
+    throw err;
   }
 }
 
@@ -456,7 +523,6 @@ function assertMoveSourceSync(source, original) {
 function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
   const sourceStat = fs.lstatSync(source, { bigint: true });
   if (expected && !sameEntry(expected, sourceStat)) throw new Error(`Skill move source identity changed: ${source}`);
-  const mode = Number(sourceStat.mode & 0o777n);
   if (sourceStat.isDirectory()) {
     try {
       fns.mkdirFn(destination);
@@ -503,54 +569,26 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns, expected) {
     return published;
   }
   if (sourceStat.isFile()) {
-    let copy = process.platform === "openharmony";
-    if (!copy) {
-      try {
-        fns.linkFn(source, destination);
-      } catch (err) {
-        if (err.code === "EEXIST") throw destinationExistsError(destination);
-        if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(err.code)) throw err;
-        copy = true;
-      }
-    }
-    let fd, input;
-    if (copy) {
-      try {
-        fd = fs.openSync(destination, "wx", 0o600);
-      } catch (err) {
-        if (err.code === "EEXIST") throw destinationExistsError(destination);
-        throw err;
-      }
-    }
-    let published = copy ? null : sourceStat;
+    if (process.platform === "openharmony") return copyExclusiveSkillFileSync(source, destination, sourceStat, true);
     try {
-      if (copy) {
-        published = fs.fstatSync(fd, { bigint: true });
-        input = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-        const opened = fs.fstatSync(input, { bigint: true });
-        if (!opened.isFile() || !sameEntry(opened, sourceStat)) {
-          throw new Error(`Skill move source identity changed: ${source}`);
-        }
-        assertMoveSourceSync(source, sourceStat);
-        copySkillBytesSync(input, fd);
-        fs.fchmodSync(fd, mode);
-      }
-      if (!sameEntry(published, fs.lstatSync(destination, { bigint: true }))) {
+      fns.linkFn(source, destination);
+    } catch (err) {
+      if (err.code === "EEXIST") throw destinationExistsError(destination);
+      // EXDEV belongs to movePathRecoverablySync's verified tree transaction.
+      if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EROFS"].includes(err.code)) throw err;
+      return copyExclusiveSkillFileSync(source, destination, sourceStat, true);
+    }
+    try {
+      if (!sameEntry(sourceStat, fs.lstatSync(destination, { bigint: true }))) {
         throw new Error(`Skill move destination identity changed: ${destination}`);
       }
       assertMoveSourceSync(source, sourceStat);
       fs.unlinkSync(source);
     } catch (err) {
-      retractChildSync(destination, published, err, fd);
+      retractChildSync(destination, sourceStat, err);
       throw err;
-    } finally {
-      try {
-        if (input !== undefined) fs.closeSync(input);
-      } finally {
-        if (fd !== undefined) fs.closeSync(fd);
-      }
     }
-    return published;
+    return sourceStat;
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
 }
@@ -568,17 +606,8 @@ function moveChildrenBackOutOfClaimSync(source, destination, claim, sourceStat, 
       const to = path.join(source, name);
       assertMoveSourceSync(from, identity);
       if (pathExistsLexicallySync(to)) throw destinationExistsError(to);
-      if (fns.renameFn) {
-        try {
-          fns.renameFn(from, to);
-          continue;
-        } catch (err) {
-          if (err.code !== "EXDEV") throw err;
-        }
-      }
-      // The reverse move can cross the same device boundary. Use the same
-      // exclusive primitives, including for a concurrently recreated source.
-      moveChildIntoClaimNoClobberSync(from, to, fns, identity);
+      // A reverse EXDEV must use the same verified staging transaction.
+      movePathRecoverablySync(from, to, { renameFn: fns.renameFn, expected: identity });
     } catch (err) {
       firstErr = firstErr || err;
     }
@@ -636,8 +665,8 @@ function defaultClaimFns(renameFn) {
   };
 }
 
-function renamePathNoReplaceSync(source, destination, renameFn) {
-  return moveChildIntoClaimNoClobberSync(source, destination, defaultClaimFns(renameFn));
+function renamePathNoReplaceSync(source, destination, renameFn, expected) {
+  return moveChildIntoClaimNoClobberSync(source, destination, defaultClaimFns(renameFn), expected);
 }
 
 function recordSkillPathPublicationSync(destination) {
@@ -664,7 +693,7 @@ function retractUnconfirmedSkillPublicationSync(src, dest, publication, cause, o
 }
 
 function movePathRecoverablySync(src, dest, options = {}) {
-  const renameFn = options.renameFn || ((source, target) => renamePathNoReplaceSync(source, target));
+  const renameFn = options.renameFn || ((source, target) => renamePathNoReplaceSync(source, target, undefined, options.expected));
   const copyFn = options.copyFn || copyPathLexicallySync;
   const verifyFn = options.verifyFn || verifyPathCopySync;
   const removeFn = options.removeFn || ((target) => fs.rmSync(target, { recursive: true, force: true }));
@@ -674,12 +703,19 @@ function movePathRecoverablySync(src, dest, options = {}) {
     throw new Error(`move destination already exists: ${dest}`);
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  try {
-    renameFn(src, dest);
-    return;
-  } catch (err) {
-    if (!err || err.code !== "EXDEV") throw err;
+  // Detect different volumes before moving any child, including on systems
+  // such as OpenHarmony where there is no link syscall to report EXDEV.
+  const original = fs.lstatSync(src, { bigint: true });
+  if (options.expected) assertMoveSourceSync(src, options.expected, original);
+  if (original.dev === fs.statSync(path.dirname(dest), { bigint: true }).dev) {
+    try {
+      renameFn(src, dest);
+      return;
+    } catch (err) {
+      if (err.code !== "EXDEV") throw err;
+    }
   }
+  assertMoveSourceSync(src, original);
 
   const stageRoot = mkdirTempFn(path.join(path.dirname(dest), `.${path.basename(dest)}.cross-device-`));
   const stage = path.join(stageRoot, "payload");
@@ -708,10 +744,11 @@ function movePathRecoverablySync(src, dest, options = {}) {
         chmodFn(dest, stageMode);
         publication = recordSkillPathPublicationSync(dest);
       }
-      verifyFn(src, dest);
       makeTreeWritableBestEffortSync(stageRoot);
       removeFn(stageRoot);
       stageCleaned = true;
+      verifyFn(src, dest);
+      assertMoveSourceSync(src, original);
     } catch (postErr) {
       retractUnconfirmedSkillPublicationSync(src, dest, publication, postErr, {
         removeFn,

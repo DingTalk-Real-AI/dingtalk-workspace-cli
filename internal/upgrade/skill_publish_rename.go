@@ -183,6 +183,14 @@ func removeClaimIfEmpty(destination string, verifyClaim func() error) error {
 	return nil
 }
 
+func restoreSkillChildNoReplace(source, destination string) (string, error) {
+	err := skillPathRenameNoReplaceAtomic(source, destination)
+	if errors.Is(err, errNoReplaceRenameUnsupported) || isNoReplaceRenameUnsupported(err) {
+		return moveSkillDirChildNoReplace(source, destination)
+	}
+	return "", err
+}
+
 // moveSkillDirChildrenIntoClaim moves every top-level child of source into
 // the claimed destination — each through moveSkillDirChildNoReplace, so a
 // concurrently created same-name entry fails atomically — and restores the
@@ -214,13 +222,7 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 				rollbackErr = errors.Join(rollbackErr, fmt.Errorf("%w：回滚目录项身份已变化，保留 %s", ErrSkillPathPublicationUncertain, from))
 				continue
 			}
-			// Plain rename can overwrite a concurrent entry and cannot undo a
-			// cross-device copy. Use the same exclusive move in reverse.
-			err := skillPathRenameNoReplaceAtomic(from, to)
-			if isCrossDeviceError(err) || errors.Is(err, errNoReplaceRenameUnsupported) || isNoReplaceRenameUnsupported(err) {
-				_, err = moveSkillDirChildNoReplace(from, to)
-			}
-			if err != nil {
+			if err := moveSkillPathWithFallback(from, to, restoreSkillChildNoReplace); err != nil {
 				rollbackErr = errors.Join(rollbackErr, err)
 			}
 		}
@@ -266,10 +268,11 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 // A path lookup after publication cannot establish ownership. Hard links
 // must match the original source, copies the file created with O_EXCL.
 type skillChildPublication struct {
-	source     skillFileSource
-	expected   os.FileInfo
-	pin        *os.File
-	linkTarget string
+	source       skillFileSource
+	expected     os.FileInfo
+	copiedSHA256 []byte
+	pin          *os.File
+	linkTarget   string
 }
 
 func renameSkillFileNoReplaceFallback(source, destination string, info os.FileInfo) (string, error) {
@@ -289,9 +292,11 @@ func renameSkillFileNoReplaceFallback(source, destination string, info os.FileIn
 		if errors.Is(err, os.ErrExist) {
 			return "", &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
 		}
+		// EXDEV must escape the child loop so the whole tree can be staged
+		// and verified before any original entry is removed.
 		if !errors.Is(err, os.ErrPermission) && !errors.Is(err, errors.ErrUnsupported) &&
 			!errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) &&
-			!errors.Is(err, syscall.EOPNOTSUPP) && !isCrossDeviceError(err) {
+			!errors.Is(err, syscall.EOPNOTSUPP) && !errors.Is(err, syscall.EROFS) {
 			return "", fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
 		}
 		if err := copySkillFileExclusive(source, destination, publication.source, &publication); err != nil {
@@ -357,10 +362,24 @@ func (p skillChildPublication) finish(source, destination string) (string, error
 		return "", err
 	}
 	var removeErr error
-	if p.source.info != nil {
-		removeErr = p.source.verifyPath(source)
-	} else if target, err := skillPathReadlink(source); err != nil || target != p.linkTarget {
-		removeErr = errors.Join(fmt.Errorf("%w：源链接已变化，保留 %s", ErrSkillPathPublicationUncertain, source), err)
+	if p.copiedSHA256 != nil {
+		// The path may still be ours even though another writer has edited
+		// its bytes. Preserve both entries in that case.
+		output := newSkillFileSource(destination, published)
+		if err := output.verifyContent(destination, p.copiedSHA256); err != nil {
+			return "", fmt.Errorf("%w：无法确认目标副本内容，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err)
+		}
+		removeErr = p.source.verifyContent(source, p.copiedSHA256)
+		if err := output.verifyPath(destination); err != nil {
+			return "", errors.Join(removeErr, fmt.Errorf("%w：目标副本已变化，保留 %s: %w", ErrSkillPathPublicationUncertain, destination, err))
+		}
+	}
+	if removeErr == nil {
+		if p.source.info != nil {
+			removeErr = p.source.verifyPath(source)
+		} else if target, err := skillPathReadlink(source); err != nil || target != p.linkTarget {
+			removeErr = errors.Join(fmt.Errorf("%w：源链接已变化，保留 %s", ErrSkillPathPublicationUncertain, source), err)
+		}
 	}
 	if removeErr == nil {
 		removeErr = skillPathRemove(source)
