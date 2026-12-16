@@ -33,12 +33,13 @@ const (
 	orcaNotifyErrorSummaryMaxRunes = 320
 	orcaNotifyTitleMaxRunes        = 140
 	orcaNotifyChatTitleMaxRunes    = 60
-	orcaNotifyChatReadLimit        = 40
+	orcaNotifyChatReadLimit        = 100
 	orcaNotifyMaxPages             = 10
 	orcaNotifyDoneItemsLimit       = 20
 	orcaNotifyRunsLimit            = 20
 	orcaNotifyMaxOutbox            = 64
 	orcaNotifyMaxSeenEvents        = 2048
+	orcaNotifyMaxOwnerClosed       = 256
 	orcaNotifyMaxAttempts          = 12
 )
 
@@ -49,6 +50,7 @@ var (
 	orcaNotifyAutomationCacheTTL = 60 * time.Second
 	orcaNotifyWaitingThreshold   = 45 * time.Second
 	orcaNotifyCallTimeout        = 10 * time.Second
+	orcaNotifyRPCTimeout         = 20 * time.Second
 	orcaNotifyRetryBase          = 15 * time.Second
 	orcaNotifyRetryMax           = 5 * time.Minute
 	orcaNotifyMaxEventAge        = 7 * 24 * time.Hour
@@ -183,6 +185,7 @@ type orcaWorktreeAgentInfo struct {
 
 type orcaBotChatReadResult struct {
 	State             string
+	Limited           bool
 	HasPending        bool
 	TrailingError     bool
 	UserMsgCount      int
@@ -202,14 +205,18 @@ type orcaNotifyLedgerState struct {
 	DoneItemsBaselineDone bool                              `json:"doneItemsBaselineDone,omitempty"`
 	ChatTurnsBaselineDone bool                              `json:"chatTurnsBaselineDone,omitempty"`
 	SeenEvents            map[string]int64                  `json:"seenEvents,omitempty"`
+	OwnerClosed           map[string]int64                  `json:"ownerClosed,omitempty"`
+	PausedBots            map[string]bool                   `json:"pausedBots,omitempty"`
 	Pending               map[string]*orcaNotifyPendingItem `json:"pending,omitempty"`
 }
 
 func newOrcaNotifyLedgerState() *orcaNotifyLedgerState {
 	return &orcaNotifyLedgerState{
-		Version:    orcaNotifyLedgerVersion,
-		SeenEvents: make(map[string]int64),
-		Pending:    make(map[string]*orcaNotifyPendingItem),
+		Version:     orcaNotifyLedgerVersion,
+		SeenEvents:  make(map[string]int64),
+		OwnerClosed: make(map[string]int64),
+		PausedBots:  make(map[string]bool),
+		Pending:     make(map[string]*orcaNotifyPendingItem),
 	}
 }
 
@@ -230,34 +237,44 @@ func loadOrcaNotifyLedger(path string) *orcaNotifyLedgerState {
 	if loaded.SeenEvents == nil {
 		loaded.SeenEvents = make(map[string]int64)
 	}
+	if loaded.OwnerClosed == nil {
+		loaded.OwnerClosed = make(map[string]int64)
+	}
+	if loaded.PausedBots == nil {
+		loaded.PausedBots = make(map[string]bool)
+	}
 	if loaded.Pending == nil {
 		loaded.Pending = make(map[string]*orcaNotifyPendingItem)
 	}
 	return &loaded
 }
 
-func pruneOrcaNotifyLedger(state *orcaNotifyLedgerState) {
-	if len(state.SeenEvents) > orcaNotifyMaxSeenEvents {
-		type seenEntry struct {
-			id string
-			ts int64
-		}
-		entries := make([]seenEntry, 0, len(state.SeenEvents))
-		for id, ts := range state.SeenEvents {
-			entries = append(entries, seenEntry{id: id, ts: ts})
-		}
-		sort.Slice(entries, func(i, j int) bool {
-			if entries[i].ts != entries[j].ts {
-				return entries[i].ts > entries[j].ts
-			}
-			return entries[i].id < entries[j].id
-		})
-		trimmed := make(map[string]int64, orcaNotifyMaxSeenEvents)
-		for _, e := range entries[:orcaNotifyMaxSeenEvents] {
-			trimmed[e.id] = e.ts
-		}
-		state.SeenEvents = trimmed
+func pruneTimestampMap(m map[string]int64, limit int) map[string]int64 {
+	if len(m) <= limit {
+		return m
 	}
+	type tsEntry struct {
+		id string
+		ts int64
+	}
+	entries := make([]tsEntry, 0, len(m))
+	for id, ts := range m {
+		entries = append(entries, tsEntry{id: id, ts: ts})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].ts != entries[j].ts {
+			return entries[i].ts > entries[j].ts
+		}
+		return entries[i].id < entries[j].id
+	})
+	trimmed := make(map[string]int64, limit)
+	for _, e := range entries[:limit] {
+		trimmed[e.id] = e.ts
+	}
+	return trimmed
+}
+
+func pruneOrcaNotifyLedger(state *orcaNotifyLedgerState) {
 	if len(state.Pending) > orcaNotifyMaxOutbox {
 		ids := make([]string, 0, len(state.Pending))
 		for id := range state.Pending {
@@ -274,8 +291,21 @@ func pruneOrcaNotifyLedger(state *orcaNotifyLedgerState) {
 		for _, id := range ids[:orcaNotifyMaxOutbox] {
 			trimmed[id] = state.Pending[id]
 		}
+		if state.SeenEvents == nil {
+			state.SeenEvents = make(map[string]int64)
+		}
+		nowMs := runnerNow().UnixMilli()
+		for _, id := range ids[orcaNotifyMaxOutbox:] {
+			ts := nowMs
+			if item := state.Pending[id]; item != nil && item.Request.OccurredAtMs > ts {
+				ts = item.Request.OccurredAtMs
+			}
+			state.SeenEvents[id] = ts
+		}
 		state.Pending = trimmed
 	}
+	state.SeenEvents = pruneTimestampMap(state.SeenEvents, orcaNotifyMaxSeenEvents)
+	state.OwnerClosed = pruneTimestampMap(state.OwnerClosed, orcaNotifyMaxOwnerClosed)
 }
 
 func saveOrcaNotifyLedger(path string, state *orcaNotifyLedgerState) error {
@@ -299,7 +329,12 @@ func (w *runnerWorker) registerProactiveBotChatSession(botID, chatID string) (st
 	unlock := w.lockSessionUpdate(s)
 	defer unlock()
 	w.ensureIssuedLoadedLocked(s)
-	if w.issued[fullID] == "fenced" {
+	normalizedChat := normalizeOrcaBotChatID(chatID)
+	isDefaultBot := false
+	if f, ok := w.fwd.(*orcaForwarder); ok && f.bot != "" && strings.TrimSpace(botID) == f.bot {
+		isDefaultBot = true
+	}
+	if w.issued[fullID] == "fenced" || (isDefaultBot && w.issued[normalizedChat] == "fenced") {
 		return "", errProactiveBotChatFenced
 	}
 	if w.issued[fullID] != "" {
@@ -307,8 +342,7 @@ func (w *runnerWorker) registerProactiveBotChatSession(botID, chatID string) (st
 	}
 	w.issued[fullID] = "1"
 	addedPlain := false
-	normalizedChat := normalizeOrcaBotChatID(chatID)
-	if f, ok := w.fwd.(*orcaForwarder); ok && f.bot != "" && strings.TrimSpace(botID) == f.bot && w.issued[normalizedChat] == "" {
+	if isDefaultBot && w.issued[normalizedChat] == "" {
 		w.issued[normalizedChat] = "1"
 		addedPlain = true
 	}
@@ -437,9 +471,11 @@ func (f *orcaForwarder) listLocalBotAutomations(ctx context.Context, localBots m
 		if _, owned := localBots[botID]; !owned {
 			continue
 		}
-		if strings.TrimSpace(auto.ID) == "" {
+		autoID := strings.TrimSpace(auto.ID)
+		if autoID == "" || strings.HasPrefix(autoID, "-") {
 			continue
 		}
+		auto.ID = autoID
 		matched = append(matched, auto)
 	}
 	return matched, true
@@ -486,6 +522,7 @@ func (f *orcaForwarder) readBotChatTurn(ctx context.Context, chatID string) (orc
 	}
 	var out struct {
 		State   string `json:"state"`
+		Limited bool   `json:"limited"`
 		Entries []struct {
 			Kind    string `json:"kind"`
 			Role    string `json:"role"`
@@ -497,7 +534,8 @@ func (f *orcaForwarder) readBotChatTurn(ctx context.Context, chatID string) (orc
 		return orcaBotChatReadResult{}, false
 	}
 	parsed := orcaBotChatReadResult{
-		State: strings.ToLower(strings.TrimSpace(out.State)),
+		State:   strings.ToLower(strings.TrimSpace(out.State)),
+		Limited: out.Limited,
 	}
 	lastUserIdx := -1
 	for i, e := range out.Entries {
@@ -575,7 +613,15 @@ func isOrcaAgentMailPrompt(raw string) bool {
 
 func isOrcaNoReplyText(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
-	return trimmed == "" || strings.EqualFold(trimmed, "NO_REPLY")
+	if trimmed == "" {
+		return true
+	}
+	cleaned := strings.Trim(trimmed, "`*\"'.。!！ \t\r\n")
+	return strings.EqualFold(cleaned, "NO_REPLY")
+}
+
+func isOrcaAutomationPrompt(raw string) bool {
+	return strings.Contains(raw, "[Orca: it is ")
 }
 
 func isChatTurnNotifyRequest(req runnerNotifyRequest) bool {
@@ -657,13 +703,14 @@ func chatTurnCoveredByItem(itemTimestamps []int64, doneAt int64) bool {
 	return false
 }
 
-func chatTurnCoveredByAutomation(runs []orcaAutomationRunRecord, summary string, doneAt int64, userMsgCount int) bool {
+func chatTurnCoveredByAutomation(runs []orcaAutomationRunRecord, summary string, doneAt int64, userMsgCount int, limited bool, lastUser string) bool {
+	singleTurnAuto := (!limited && userMsgCount == 1) || (limited && userMsgCount == 0 && isOrcaAutomationPrompt(lastUser))
 	for _, run := range runs {
 		runOut := sanitizeOrcaNotifyMultiline(extractOrcaRunTextField(run.OutputSnapshot), orcaNotifySummaryMaxRunes)
 		if runOut != "" && (runOut == summary || strings.HasPrefix(summary, runOut)) {
 			return true
 		}
-		if userMsgCount <= 1 && run.ScheduledFor > 0 && doneAt >= run.ScheduledFor-15_000 && doneAt <= run.ScheduledFor+600_000 {
+		if singleTurnAuto && run.ScheduledFor > 0 && doneAt >= run.ScheduledFor-15_000 && doneAt <= run.ScheduledFor+600_000 {
 			return true
 		}
 	}
@@ -695,7 +742,7 @@ func buildBotChatTurnNotifyRequest(bindingID string, bot runnerOrcaBotInfo, chat
 func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item orcaBotItemRecord, nowMs int64) (runnerNotifyRequest, bool) {
 	uid := strings.TrimSpace(item.UID)
 	status := strings.ToLower(strings.TrimSpace(item.Status))
-	if uid == "" || (status != "needs_you" && status != "needs-you") {
+	if uid == "" || strings.HasPrefix(uid, "-") || (status != "needs_you" && status != "needs-you") {
 		return runnerNotifyRequest{}, false
 	}
 	if item.SnoozeMs != nil && *item.SnoozeMs > nowMs {
@@ -768,7 +815,7 @@ func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item or
 
 func doneItemNotifyEventID(item orcaBotItemRecord) string {
 	uid := strings.TrimSpace(item.UID)
-	if uid == "" || strings.ToLower(strings.TrimSpace(item.Status)) != "done" {
+	if uid == "" || strings.HasPrefix(uid, "-") || strings.ToLower(strings.TrimSpace(item.Status)) != "done" {
 		return ""
 	}
 	marker := ""
@@ -997,42 +1044,98 @@ func (w *runnerWorker) resolveLocalBotAutomations(
 	activeBots []runnerOrcaBotInfo,
 	localBotMap map[string]runnerOrcaBotInfo,
 	nowMs int64,
-) ([]orcaAutomationRecord, bool) {
+) ([]orcaAutomationRecord, bool, bool) {
 	sig := activeBotRosterSignature(activeBots)
 	ttlMs := orcaNotifyAutomationCacheTTL.Milliseconds()
 	if ttlMs > 0 && w.notifyAutoCache.fetchedMs > 0 && w.notifyAutoCache.botSig == sig &&
 		nowMs >= w.notifyAutoCache.fetchedMs && nowMs-w.notifyAutoCache.fetchedMs < ttlMs {
-		return w.notifyAutoCache.items, true
+		return w.notifyAutoCache.items, true, true
 	}
 	autos, ok := f.listLocalBotAutomations(ctx, localBotMap)
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	w.notifyAutoCache = orcaNotifyAutomationCache{
 		botSig:    sig,
 		fetchedMs: nowMs,
 		items:     autos,
 	}
-	return autos, true
+	return autos, false, true
 }
 
-func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwarder, ledger *orcaNotifyLedgerState, nowMs int64) ([]runnerNotifyRequest, bool) {
+func (w *runnerWorker) collectBotAutomationEvents(
+	ctx context.Context,
+	f *orcaForwarder,
+	autos []orcaAutomationRecord,
+	localBotMap map[string]runnerOrcaBotInfo,
+	nowMs int64,
+	seen map[string]bool,
+	automationRunsByChat map[string][]orcaAutomationRunRecord,
+	events *[]runnerNotifyRequest,
+) (complete bool, cancelled bool) {
+	complete = true
+	for _, auto := range autos {
+		if ctx.Err() != nil {
+			return false, true
+		}
+		runs, runsOK := f.listAutomationRuns(ctx, auto.ID)
+		if !runsOK {
+			w.notifyAutoCache.fetchedMs = 0
+			complete = false
+			continue
+		}
+		bot := localBotMap[strings.TrimSpace(auto.Bot.BotID)]
+		for _, run := range runs {
+			if runChat := normalizeOrcaBotChatID(run.ChatSessionID); runChat != "" {
+				automationRunsByChat[runChat] = append(automationRunsByChat[runChat], run)
+			}
+			req, emit := buildAutomationRunNotifyRequest(w.binding.BindingID, bot, auto, run, nowMs)
+			if !emit || seen[req.EventID] {
+				continue
+			}
+			seen[req.EventID] = true
+			*events = append(*events, req)
+		}
+	}
+	return complete, false
+}
+
+func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwarder, ledger *orcaNotifyLedgerState, nowMs int64) ([]runnerNotifyRequest, map[string]bool, bool) {
 	status, allBots := f.listAllLocalBots(ctx)
 	if status != "ready" {
-		return nil, false
+		return nil, nil, false
 	}
 	activeBots := make([]runnerOrcaBotInfo, 0, len(allBots))
 	localBotMap := make(map[string]runnerOrcaBotInfo, len(allBots))
+	allBotIDs := make(map[string]bool, len(allBots))
+	unpausingBots := make(map[string]bool)
 	for _, b := range allBots {
+		allBotIDs[b.ID] = true
 		if b.Paused {
+			if ledger != nil {
+				if ledger.PausedBots == nil {
+					ledger.PausedBots = make(map[string]bool)
+				}
+				ledger.PausedBots[b.ID] = true
+			}
 			continue
 		}
 		activeBots = append(activeBots, b)
 		localBotMap[b.ID] = b
+		if ledger != nil && ledger.PausedBots[b.ID] {
+			unpausingBots[b.ID] = true
+		}
+	}
+	if ledger != nil {
+		for id := range ledger.PausedBots {
+			if !allBotIDs[id] {
+				delete(ledger.PausedBots, id)
+			}
+		}
 	}
 	if len(activeBots) == 0 {
 		w.notifyAutoCache = orcaNotifyAutomationCache{}
-		return nil, true
+		return nil, nil, true
 	}
 
 	complete := true
@@ -1043,7 +1146,7 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 
 	for _, bot := range activeBots {
 		if ctx.Err() != nil {
-			return nil, false
+			return nil, nil, false
 		}
 		items, ok := f.listBotNeedsYouItems(ctx, bot.ID)
 		if !ok {
@@ -1063,7 +1166,7 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 		}
 
 		if ctx.Err() != nil {
-			return nil, false
+			return nil, nil, false
 		}
 		doneItems, doneOK := f.listBotDoneItems(ctx, bot.ID)
 		if !doneOK {
@@ -1077,17 +1180,17 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 			}
 			closeComment := ""
 			if ledger != nil && ledger.BaselineDone && ledger.DoneItemsBaselineDone &&
-				ledger.SeenEvents[eventID] == 0 && ledger.Pending[eventID] == nil {
+				!unpausingBots[bot.ID] && ledger.SeenEvents[eventID] == 0 && ledger.Pending[eventID] == nil {
 				closedByOwner, comment, detailOK := f.inspectDoneItemDetail(ctx, strings.TrimSpace(item.UID))
 				if !detailOK {
 					complete = false
 					continue
 				}
 				if closedByOwner {
-					if w.notifyOwnerClosed == nil {
-						w.notifyOwnerClosed = make(map[string]bool)
+					if ledger.OwnerClosed == nil {
+						ledger.OwnerClosed = make(map[string]int64)
 					}
-					w.notifyOwnerClosed[eventID] = true
+					ledger.OwnerClosed[eventID] = nowMs
 					ledger.SeenEvents[eventID] = nowMs
 					seen[eventID] = true
 					continue
@@ -1097,43 +1200,31 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 			req, _ := buildDoneItemNotifyRequest(w.binding.BindingID, bot, item, closeComment, nowMs)
 			seen[req.EventID] = true
 			events = append(events, req)
-			if req.ChatID != "" && !w.notifyOwnerClosed[eventID] {
+			ownerClosed := ledger != nil && ledger.OwnerClosed[eventID] > 0
+			if ownerClosed {
+				ledger.OwnerClosed[eventID] = nowMs
+			}
+			if req.ChatID != "" && !ownerClosed {
 				coveredChatTimes[req.ChatID] = append(coveredChatTimes[req.ChatID], req.OccurredAtMs)
 			}
 		}
 	}
 
-	autos, ok := w.resolveLocalBotAutomations(ctx, f, activeBots, localBotMap, nowMs)
+	autos, autosFromCache, ok := w.resolveLocalBotAutomations(ctx, f, activeBots, localBotMap, nowMs)
 	if !ok {
 		complete = false
 	} else {
-		for _, auto := range autos {
-			if ctx.Err() != nil {
-				return nil, false
-			}
-			runs, runsOK := f.listAutomationRuns(ctx, auto.ID)
-			if !runsOK {
-				w.notifyAutoCache.fetchedMs = 0
-				complete = false
-				continue
-			}
-			bot := localBotMap[strings.TrimSpace(auto.Bot.BotID)]
-			for _, run := range runs {
-				if runChat := normalizeOrcaBotChatID(run.ChatSessionID); runChat != "" {
-					automationRunsByChat[runChat] = append(automationRunsByChat[runChat], run)
-				}
-				req, emit := buildAutomationRunNotifyRequest(w.binding.BindingID, bot, auto, run, nowMs)
-				if !emit || seen[req.EventID] {
-					continue
-				}
-				seen[req.EventID] = true
-				events = append(events, req)
-			}
+		runsComplete, cancelled := w.collectBotAutomationEvents(ctx, f, autos, localBotMap, nowMs, seen, automationRunsByChat, &events)
+		if cancelled {
+			return nil, nil, false
+		}
+		if !runsComplete {
+			complete = false
 		}
 	}
 
 	if ctx.Err() != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	worktrees, psOK := f.listWorktreePS(ctx)
 	if !psOK {
@@ -1147,7 +1238,7 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 			}
 			for _, ag := range wt.Agents {
 				if ctx.Err() != nil {
-					return nil, false
+					return nil, nil, false
 				}
 				chatID := normalizeOrcaBotChatID(ag.OrcaSessionID)
 				if chatID == "" {
@@ -1161,7 +1252,7 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 				if seen[eventID] {
 					continue
 				}
-				if !chatBaselineReady {
+				if !chatBaselineReady || unpausingBots[bot.ID] {
 					seen[eventID] = true
 					events = append(events, buildBotChatTurnNotifyRequest(w.binding.BindingID, bot, chatID, eventID, "", "", doneAt))
 					continue
@@ -1205,7 +1296,33 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 					continue
 				}
 				summary := sanitizeOrcaNotifyMultiline(readRes.LastAssistantText, orcaNotifySummaryMaxRunes)
-				if summary == "" || chatTurnCoveredByAutomation(automationRunsByChat[chatID], summary, doneAt, readRes.UserMsgCount) {
+				if summary == "" {
+					ledger.SeenEvents[eventID] = nowMs
+					seen[eventID] = true
+					continue
+				}
+				// Refresh a cached automation roster once before emitting a brand-new
+				// chat turn so a newly scheduled/one-shot automation run is classified
+				// as automation_completed instead of double-notifying as bot_report.
+				if autosFromCache && !chatTurnCoveredByAutomation(automationRunsByChat[chatID], summary, doneAt, readRes.UserMsgCount, readRes.Limited, lastUser) {
+					w.notifyAutoCache.fetchedMs = 0
+					autosFromCache = false
+					refreshedAutos, _, refreshOK := w.resolveLocalBotAutomations(ctx, f, activeBots, localBotMap, nowMs)
+					if !refreshOK {
+						complete = false
+						continue
+					}
+					automationRunsByChat = make(map[string][]orcaAutomationRunRecord)
+					runsComplete, cancelled := w.collectBotAutomationEvents(ctx, f, refreshedAutos, localBotMap, nowMs, seen, automationRunsByChat, &events)
+					if cancelled {
+						return nil, nil, false
+					}
+					if !runsComplete {
+						complete = false
+						continue
+					}
+				}
+				if chatTurnCoveredByAutomation(automationRunsByChat[chatID], summary, doneAt, readRes.UserMsgCount, readRes.Limited, lastUser) {
 					ledger.SeenEvents[eventID] = nowMs
 					seen[eventID] = true
 					continue
@@ -1224,23 +1341,26 @@ func (w *runnerWorker) collectProactiveEvents(ctx context.Context, f *orcaForwar
 	sort.Slice(events, func(i, j int) bool {
 		return events[i].EventID < events[j].EventID
 	})
-	return events, complete
+	return events, unpausingBots, complete
 }
 
 func isRunnerNotifyToolUnsupportedErr(err error) bool {
-	if err == nil {
+	if err == nil || isRunnerTerminalRPCError(err) {
 		return false
 	}
-	if isRunnerTerminalRPCError(err) {
+	// A structured runnerRPCError proves the MCP gateway found and dispatched
+	// local_runner_notify; backend or rolling-deploy RPC errors (including HSF
+	// METHOD_NOT_FOUND) must never permanently disable proactive notifications.
+	var rpcErr *runnerRPCError
+	if errors.As(err, &rpcErr) {
 		return false
 	}
 	lower := strings.ToLower(err.Error())
 	return strings.Contains(lower, "tool not found") ||
 		strings.Contains(lower, "unknown tool") ||
-		strings.Contains(lower, "method not found") ||
 		strings.Contains(lower, "no such tool") ||
 		strings.Contains(lower, "unsupported tool") ||
-		(strings.Contains(lower, runnerToolNotify) && strings.Contains(lower, "not found"))
+		strings.Contains(lower, fmt.Sprintf("tool %q not found", runnerToolNotify))
 }
 
 func isRunnerProactiveNotifyDisabledErr(err error) bool {
@@ -1286,17 +1406,26 @@ func proactiveNotifyChatOrderKey(req runnerNotifyRequest) string {
 	return strings.TrimSpace(req.BotID) + "\x00" + chatID
 }
 
+func (w *runnerWorker) persistOrcaNotifyLedger(ledgerPath string, ledger *orcaNotifyLedgerState) bool {
+	if err := saveOrcaNotifyLedger(ledgerPath, ledger); err != nil {
+		w.logError("notify", "", "LEDGER_SAVE_FAILED", err)
+		return false
+	}
+	return true
+}
+
 func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaForwarder, ledger *orcaNotifyLedgerState, ledgerPath string) {
 	if !w.proactiveNotifyEnabled.Load() || !w.botsEnabled.Load() || !w.supportsOrcaProactiveNotify() {
 		return
 	}
 	nowMs := runnerNow().UnixMilli()
 	seenBefore := len(ledger.SeenEvents)
-	events, complete := w.collectProactiveEvents(ctx, f, ledger, nowMs)
+	pausedBefore := len(ledger.PausedBots)
+	events, unpausingBots, complete := w.collectProactiveEvents(ctx, f, ledger, nowMs)
 	if ctx.Err() != nil {
 		return
 	}
-	dirty := len(ledger.SeenEvents) != seenBefore
+	dirty := len(ledger.SeenEvents) != seenBefore || len(ledger.PausedBots) != pausedBefore
 	if !ledger.BaselineDone {
 		if !complete {
 			return
@@ -1304,10 +1433,17 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		for _, ev := range events {
 			ledger.SeenEvents[ev.EventID] = nowMs
 		}
+		for botID := range unpausingBots {
+			delete(ledger.PausedBots, botID)
+		}
 		ledger.BaselineDone = true
 		ledger.DoneItemsBaselineDone = true
 		ledger.ChatTurnsBaselineDone = true
-		_ = saveOrcaNotifyLedger(ledgerPath, ledger)
+		if !w.persistOrcaNotifyLedger(ledgerPath, ledger) {
+			ledger.BaselineDone = false
+			ledger.DoneItemsBaselineDone = false
+			ledger.ChatTurnsBaselineDone = false
+		}
 		return
 	}
 	if !ledger.DoneItemsBaselineDone && complete {
@@ -1328,10 +1464,24 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		ledger.ChatTurnsBaselineDone = true
 		dirty = true
 	}
+	if len(unpausingBots) > 0 && complete {
+		for _, ev := range events {
+			if unpausingBots[ev.BotID] {
+				ledger.SeenEvents[ev.EventID] = nowMs
+			}
+		}
+		for botID := range unpausingBots {
+			delete(ledger.PausedBots, botID)
+		}
+		dirty = true
+	}
 
 	activeEvents := make(map[string]bool, len(events))
 	for _, ev := range events {
 		activeEvents[ev.EventID] = true
+		if unpausingBots[ev.BotID] {
+			continue
+		}
 		if isDoneItemNotifyRequest(ev) && !ledger.DoneItemsBaselineDone {
 			continue
 		}
@@ -1367,7 +1517,7 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		}
 	}
 	if dirty {
-		_ = saveOrcaNotifyLedger(ledgerPath, ledger)
+		w.persistOrcaNotifyLedger(ledgerPath, ledger)
 		dirty = false
 	}
 
@@ -1391,6 +1541,12 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 			break
 		}
 		item := ledger.Pending[id]
+		if isStaleTerminalNotifyEvent(item.Request, nowMs) {
+			ledger.SeenEvents[id] = nowMs
+			delete(ledger.Pending, id)
+			dirty = true
+			continue
+		}
 		chatKey := proactiveNotifyChatOrderKey(item.Request)
 		if chatKey != "" && blockedChats[chatKey] {
 			continue
@@ -1403,7 +1559,7 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 		}
 		if item.Request.ChatID != "" {
 			if _, err := w.registerProactiveBotChatSession(item.Request.BotID, item.Request.ChatID); err != nil {
-				if errors.Is(err, errProactiveBotChatFenced) {
+				if errors.Is(err, errProactiveBotChatFenced) || errors.Is(err, errRunnerResumeStrictFailed) {
 					item.Request.ChatID = ""
 					dirty = true
 				} else {
@@ -1417,13 +1573,14 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 			}
 		}
 
-		callCtx, cancel := context.WithTimeout(ctx, orcaNotifyCallTimeout)
+		callCtx, cancel := context.WithTimeout(ctx, orcaNotifyRPCTimeout)
 		_, err := w.client.NotifyOwner(callCtx, item.Request)
 		cancel()
 		if err == nil {
 			ledger.SeenEvents[id] = nowMs
 			delete(ledger.Pending, id)
-			dirty = true
+			w.persistOrcaNotifyLedger(ledgerPath, ledger)
+			dirty = false
 			continue
 		}
 		if ctx.Err() != nil {
@@ -1442,7 +1599,8 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 			w.logError("notify", "", "NOTIFY_DROPPED", err)
 			ledger.SeenEvents[id] = nowMs
 			delete(ledger.Pending, id)
-			dirty = true
+			w.persistOrcaNotifyLedger(ledgerPath, ledger)
+			dirty = false
 			continue
 		}
 		w.scheduleNotifyRetry(ledger, id, item, nowMs, "NOTIFY_RPC_FAILED", err)
@@ -1453,7 +1611,7 @@ func (w *runnerWorker) runOrcaProactiveNotifyCycle(ctx context.Context, f *orcaF
 	}
 
 	if dirty {
-		_ = saveOrcaNotifyLedger(ledgerPath, ledger)
+		w.persistOrcaNotifyLedger(ledgerPath, ledger)
 	}
 }
 

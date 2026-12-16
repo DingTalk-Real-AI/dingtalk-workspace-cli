@@ -589,13 +589,13 @@ func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 
 	// Bots unavailable -> not complete.
 	fUnavail := scriptedOrca(t, orcaFailure("bot list", "runtime_error"))
-	if _, complete := w.collectProactiveEvents(context.Background(), fUnavail, nil, nowMs); complete {
+	if _, _, complete := w.collectProactiveEvents(context.Background(), fUnavail, nil, nowMs); complete {
 		t.Fatal("unavailable bots must return complete=false")
 	}
 
 	// Only paused bots -> empty, complete=true.
 	fPaused := scriptedOrca(t, orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"Paused","paused":true}]}`))
-	if evs, complete := w.collectProactiveEvents(context.Background(), fPaused, nil, nowMs); !complete || len(evs) != 0 {
+	if evs, _, complete := w.collectProactiveEvents(context.Background(), fPaused, nil, nowMs); !complete || len(evs) != 0 {
 		t.Fatalf("paused only = (%d, %v)", len(evs), complete)
 	}
 
@@ -624,7 +624,7 @@ func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 		]}`),
 		orcaOK("worktree ps", `{"worktrees":[]}`),
 	)
-	evs, complete := w.collectProactiveEvents(context.Background(), fPartial, nil, nowMs)
+	evs, _, complete := w.collectProactiveEvents(context.Background(), fPartial, nil, nowMs)
 	if complete || len(evs) != 3 || evs[0].EventID != "auto:a2:r1:completed" || evs[1].EventID != "item:d1:done:1700000000000" || evs[2].EventID != "item:u1:e1" {
 		t.Fatalf("partial scan = (%+v, %v)", evs, complete)
 	}
@@ -638,7 +638,7 @@ func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 		orcaFailure("automations list", "runtime_error"),
 		orcaOK("worktree ps", `{"worktrees":[]}`),
 	)
-	if _, complete := wAutoFail.collectProactiveEvents(context.Background(), fAutoFail, nil, nowMs); complete {
+	if _, _, complete := wAutoFail.collectProactiveEvents(context.Background(), fAutoFail, nil, nowMs); complete {
 		t.Fatal("automations list failure must set complete=false")
 	}
 
@@ -658,10 +658,10 @@ func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 		orcaOK("automations runs --id a1 --limit 20", `{"runs":[]}`),
 		orcaOK("worktree ps", `{"worktrees":[]}`),
 	)
-	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nil, nowMs); !complete {
+	if _, _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nil, nowMs); !complete {
 		t.Fatal("initial cached scan must succeed")
 	}
-	if _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nil, nowMs+10_000); !complete {
+	if _, _, complete := wCache.collectProactiveEvents(context.Background(), fCache, nil, nowMs+10_000); !complete {
 		t.Fatal("cached scan within TTL must succeed without calling automations list again")
 	}
 
@@ -679,7 +679,7 @@ func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 		}
 		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
 	})
-	if _, complete := w.collectProactiveEvents(ctx1, fCancel1, nil, nowMs); complete {
+	if _, _, complete := w.collectProactiveEvents(ctx1, fCancel1, nil, nowMs); complete {
 		t.Fatal("canceled ctx mid-item loop must return false")
 	}
 
@@ -699,7 +699,7 @@ func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 		}
 		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
 	})
-	if _, complete := w.collectProactiveEvents(ctx1b, fCancel1b, nil, nowMs); complete {
+	if _, _, complete := w.collectProactiveEvents(ctx1b, fCancel1b, nil, nowMs); complete {
 		t.Fatal("canceled ctx before second bot must return false")
 	}
 
@@ -721,7 +721,7 @@ func TestCrossPlatformCoverageCollectProactiveEventsEdgeCases(t *testing.T) {
 		}
 		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
 	})
-	if _, complete := w.collectProactiveEvents(ctx2, fCancel2, nil, nowMs); complete {
+	if _, _, complete := w.collectProactiveEvents(ctx2, fCancel2, nil, nowMs); complete {
 		t.Fatal("canceled ctx mid-runs loop must return false")
 	}
 }
@@ -844,11 +844,11 @@ func TestCrossPlatformCoverageOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 			{"orcaSessionId":"chat-done1","state":"done","prompt":"跑压测","mainAgent":{"state":"done","outcome":"success","stateStartedAt":1700000102000}},
 			{"orcaSessionId":"chat-auto1","state":"done","prompt":"Daily check","mainAgent":{"state":"done","outcome":"success","stateStartedAt":1700000103000}}
 		]}]}`),
-		orcaOK("agent read orca_session_id:chat-direct1 --limit 40", `{"state":"done","entries":[
+		orcaOK("agent read orca_session_id:chat-direct1 --limit 100", `{"state":"done","entries":[
 			{"kind":"message","role":"user","text":"帮我计算 5 的阶乘"},
 			{"kind":"message","role":"assistant","text":"5! = 120"}
 		]}`),
-		orcaOK("agent read orca_session_id:chat-auto1 --limit 40", `{"state":"done","entries":[
+		orcaOK("agent read orca_session_id:chat-auto1 --limit 100", `{"state":"done","entries":[
 			{"kind":"message","role":"user","text":"Daily check"},
 			{"kind":"message","role":"assistant","text":"All green"}
 		]}`),
@@ -889,35 +889,36 @@ func TestCrossPlatformCoverageOrcaProactiveNotifyCycleAndLoop(t *testing.T) {
 	// INVALID_ARGUMENT, ORG_FORBIDDEN, NOTIFY_OUTCOME_UNKNOWN & NOTIFY_DELIVERY_FAILED drop permanently,
 	// RATE_LIMITED retries and hits maxAttempts, and pending drains in OccurredAtMs order.
 	now = now.Add(2 * time.Minute)
+	baseOccMs := now.UnixMilli()
 	w.issued["orca-bot:bot-1:chat-fenced"] = "fenced"
 	ledger.Pending["ev-stale-answered"] = &orcaNotifyPendingItem{
 		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-stale-answered", Kind: runnerNotifyKindNeedsYou, BotID: "bot-1", Summary: "already answered"},
-		NextAttemptMs: now.UnixMilli(),
+		NextAttemptMs: baseOccMs,
 	}
 	ledger.Pending["ev-fenced"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-fenced", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", ChatID: "chat-fenced", Summary: "fenced", OccurredAtMs: 100},
-		NextAttemptMs: now.UnixMilli(),
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-fenced", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", ChatID: "chat-fenced", Summary: "fenced", OccurredAtMs: baseOccMs - 500},
+		NextAttemptMs: baseOccMs,
 	}
 	ledger.Pending["ev-future"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-future", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "later", OccurredAtMs: 200},
-		NextAttemptMs: now.UnixMilli() + 60_000,
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-future", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "later", OccurredAtMs: baseOccMs - 400},
+		NextAttemptMs: baseOccMs + 60_000,
 	}
 	ledger.Pending["ev-invalid"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-invalid", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "bad", OccurredAtMs: 300},
-		NextAttemptMs: now.UnixMilli(),
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-invalid", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "bad", OccurredAtMs: baseOccMs - 300},
+		NextAttemptMs: baseOccMs,
 	}
 	ledger.Pending["ev-unknown"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-unknown", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "unk", OccurredAtMs: 300},
-		NextAttemptMs: now.UnixMilli(),
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-unknown", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "unk", OccurredAtMs: baseOccMs - 300},
+		NextAttemptMs: baseOccMs,
 	}
 	ledger.Pending["ev-rate"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-rate", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "rl", OccurredAtMs: 400},
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-rate", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "rl", OccurredAtMs: baseOccMs - 200},
 		Attempts:      orcaNotifyMaxAttempts - 1,
-		NextAttemptMs: now.UnixMilli(),
+		NextAttemptMs: baseOccMs,
 	}
 	ledger.Pending["ev-retry"] = &orcaNotifyPendingItem{
-		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-retry", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "tmp", OccurredAtMs: 500},
-		NextAttemptMs: now.UnixMilli(),
+		Request:       runnerNotifyRequest{BindingID: "b-notify", EventID: "ev-retry", Kind: runnerNotifyKindAutomationCompleted, BotID: "bot-1", Summary: "tmp", OccurredAtMs: baseOccMs - 100},
+		NextAttemptMs: baseOccMs,
 	}
 	var gotFencedChat string
 	var sendOrder []string
@@ -1328,14 +1329,20 @@ func TestCrossPlatformCoverageOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) 
 	if !chatTurnCoveredByItem([]int64{1_000_000}, 1_050_000) || chatTurnCoveredByItem([]int64{1_000_000}, 1_200_000) {
 		t.Fatal("chatTurnCoveredByItem window mismatch")
 	}
-	if !chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{OutputSnapshot: json.RawMessage(`"prefix"`)}}, "prefix and more", 1_000_000, 2) {
+	if !chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{OutputSnapshot: json.RawMessage(`"prefix"`)}}, "prefix and more", 1_000_000, 2, false, "follow-up") {
 		t.Fatal("automation output prefix must cover turn")
 	}
-	if !chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{ScheduledFor: 1_000_000}}, "different", 1_010_000, 1) {
+	if !chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{ScheduledFor: 1_000_000}}, "different", 1_010_000, 1, false, "Daily check") {
 		t.Fatal("single-turn automation within window must cover turn")
 	}
-	if chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{ScheduledFor: 1_000_000, OutputSnapshot: json.RawMessage(`"old run"`)}}, "new follow-up answer", 1_010_000, 2) {
+	if chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{ScheduledFor: 1_000_000, OutputSnapshot: json.RawMessage(`"old run"`)}}, "new follow-up answer", 1_010_000, 2, false, "follow-up") {
 		t.Fatal("owner follow-up turn in automation chat must NOT be suppressed")
+	}
+	if chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{ScheduledFor: 1_000_000, OutputSnapshot: json.RawMessage(`"old run"`)}}, "long follow-up answer", 1_010_000, 0, true, "请深度排查这个内存泄漏") {
+		t.Fatal("truncated long owner follow-up turn (>100 entries) must NOT be swallowed by automation window")
+	}
+	if !chatTurnCoveredByAutomation([]orcaAutomationRunRecord{{ScheduledFor: 1_000_000}}, "long run output", 1_010_000, 0, true, "巡检\n[Orca: it is 2026-12-16T07:23:10.000Z]") {
+		t.Fatal("truncated single-turn automation prompt must still be covered")
 	}
 
 	// 3. worktreeAgentDoneTimestamp edges.
@@ -1374,10 +1381,10 @@ func TestCrossPlatformCoverageOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) 
 	fBad := scriptedOrca(t,
 		orcaFailure("worktree ps", "runtime_error"),
 		orcaOK("worktree ps", `{"worktrees":"bad"}`),
-		orcaFailure("agent read orca_session_id:c1 --limit 40", "runtime_error"),
-		orcaOK("agent read orca_session_id:c1 --limit 40", `{"entries":"bad"}`),
-		orcaOK("agent read orca_session_id:c2 --limit 40", `{"state":"working","entries":[{"kind":"approval","pending":true}]}`),
-		orcaOK("agent read orca_session_id:c3 --limit 40", `{"state":"done","entries":[{"kind":"message","role":"user","text":"q"},{"kind":"error","text":"boom"}]}`),
+		orcaFailure("agent read orca_session_id:c1 --limit 100", "runtime_error"),
+		orcaOK("agent read orca_session_id:c1 --limit 100", `{"entries":"bad"}`),
+		orcaOK("agent read orca_session_id:c2 --limit 100", `{"state":"working","entries":[{"kind":"approval","pending":true}]}`),
+		orcaOK("agent read orca_session_id:c3 --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"q"},{"kind":"error","text":"boom"}]}`),
 	)
 	if _, ok := fBad.listWorktreePS(context.Background()); ok {
 		t.Fatal("listWorktreePS error must fail")
@@ -1437,15 +1444,15 @@ func TestCrossPlatformCoverageOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) 
 				{"orcaSessionId":"c-ok","state":"done","prompt":"继续","stateStartedAt":109}
 			]}
 		]}`),
-		orcaFailure("agent read orca_session_id:c-read-fail --limit 40", "runtime_error"),
-		orcaOK("agent read orca_session_id:c-read-working --limit 40", `{"state":"working","entries":[]}`),
-		orcaOK("agent read orca_session_id:c-read-err --limit 40", `{"state":"done","entries":[{"kind":"message","role":"user","text":"task crashed"},{"kind":"error","text":"boom"}]}`),
-		orcaOK("agent read orca_session_id:c-read-noreply --limit 40", `{"state":"done","entries":[{"kind":"message","role":"user","text":"look around"},{"kind":"message","role":"assistant","text":"NO_REPLY"}]}`),
-		orcaOK("agent read orca_session_id:c-read-ctrl --limit 40", `{"state":"done","entries":[{"kind":"message","role":"user","text":"ctrl only"},{"kind":"message","role":"assistant","text":"\u0000\u0007"}]}`),
-		orcaOK("agent read orca_session_id:c-read-mail --limit 40", `{"state":"done","entries":[{"kind":"message","role":"user","text":"[Agent mail. x]"},{"kind":"message","role":"assistant","text":"ack"}]}`),
-		orcaOK("agent read orca_session_id:c-ok --limit 40", `{"state":"done","entries":[{"kind":"tool","name":"shell"},{"kind":"message","role":"assistant","text":"中间说明"},{"kind":"message","role":"assistant","text":"最终架构结论已完成"}]}`),
+		orcaFailure("agent read orca_session_id:c-read-fail --limit 100", "runtime_error"),
+		orcaOK("agent read orca_session_id:c-read-working --limit 100", `{"state":"working","entries":[]}`),
+		orcaOK("agent read orca_session_id:c-read-err --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"task crashed"},{"kind":"error","text":"boom"}]}`),
+		orcaOK("agent read orca_session_id:c-read-noreply --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"look around"},{"kind":"message","role":"assistant","text":"NO_REPLY"}]}`),
+		orcaOK("agent read orca_session_id:c-read-ctrl --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"ctrl only"},{"kind":"message","role":"assistant","text":"\u0000\u0007"}]}`),
+		orcaOK("agent read orca_session_id:c-read-mail --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"[Agent mail. x]"},{"kind":"message","role":"assistant","text":"ack"}]}`),
+		orcaOK("agent read orca_session_id:c-ok --limit 100", `{"state":"done","entries":[{"kind":"tool","name":"shell"},{"kind":"message","role":"assistant","text":"中间说明"},{"kind":"message","role":"assistant","text":"最终架构结论已完成"}]}`),
 	)
-	evs, complete := w.collectProactiveEvents(context.Background(), fMix, ledger, nowMs)
+	evs, _, complete := w.collectProactiveEvents(context.Background(), fMix, ledger, nowMs)
 	if complete {
 		t.Fatal("agent read failure should set complete=false")
 	}
@@ -1476,7 +1483,7 @@ func TestCrossPlatformCoverageOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) 
 		orcaOK("automations list", `{"automations":[]}`),
 		orcaFailure("worktree ps", "runtime_error"),
 	)
-	if _, complete := wPSFail.collectProactiveEvents(context.Background(), fPSFail, ledger, nowMs); complete {
+	if _, _, complete := wPSFail.collectProactiveEvents(context.Background(), fPSFail, ledger, nowMs); complete {
 		t.Fatal("worktree ps failure must set complete=false")
 	}
 
@@ -1496,7 +1503,7 @@ func TestCrossPlatformCoverageOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) 
 		}
 		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
 	})
-	if _, complete := (&runnerWorker{binding: runnerBinding{BindingID: "b1"}}).collectProactiveEvents(ctxBeforePS, fCancelBeforePS, ledger, nowMs); complete {
+	if _, _, complete := (&runnerWorker{binding: runnerBinding{BindingID: "b1"}}).collectProactiveEvents(ctxBeforePS, fCancelBeforePS, ledger, nowMs); complete {
 		t.Fatal("canceled ctx before worktree ps must return false")
 	}
 
@@ -1520,7 +1527,7 @@ func TestCrossPlatformCoverageOrcaBotDirectChatTurnNotifyAndEdges(t *testing.T) 
 		}
 		return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
 	})
-	if _, complete := (&runnerWorker{binding: runnerBinding{BindingID: "b1"}}).collectProactiveEvents(ctxMidAgents, fCancelMidAgents, ledger, nowMs); complete {
+	if _, _, complete := (&runnerWorker{binding: runnerBinding{BindingID: "b1"}}).collectProactiveEvents(ctxMidAgents, fCancelMidAgents, ledger, nowMs); complete {
 		t.Fatal("canceled ctx mid-worktree agents must return false")
 	}
 }
@@ -1712,7 +1719,6 @@ func TestCrossPlatformCoverageOrcaNotifySeenEventsLRURefreshStaleCutoffAndFailCl
 		binding:                runnerBinding{BindingID: "b-lru", Channel: "orca", Profile: "p1"},
 		client:                 client,
 		fwd:                    fLRU,
-		notifyOwnerClosed:      map[string]bool{},
 		proactiveNotifyTrigger: make(chan struct{}, 1),
 	}
 	w.setServerBotsEnabled(true)
@@ -1853,5 +1859,399 @@ func TestCrossPlatformCoverageOrcaNotifySeenEventsLRURefreshStaleCutoffAndFailCl
 	ownerClosedID := doneItemNotifyEventID(orcaBotItemRecord{UID: "u-owner-flaky", Status: "done", Updated: newDoneMs})
 	if fcLedger.SeenEvents[ownerClosedID] == 0 {
 		t.Fatalf("owner-closed item should be marked seen once confirmed")
+	}
+}
+
+func TestCrossPlatformCoverageOrcaProactiveNotifyHardeningRegressions(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_ORCA_BOTS_ENABLED", "true")
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	testseam.Swap(t, &runnerNow, func() time.Time { return now })
+
+	// 1. Rolling-deploy resilience: HSF METHOD_NOT_FOUND & runnerRPCError must NOT brick proactive notify.
+	if isRunnerNotifyToolUnsupportedErr(&runnerRPCError{Tool: runnerToolNotify, Code: "METHOD_NOT_FOUND", Message: "Method not found"}) {
+		t.Fatal("structured runnerRPCError METHOD_NOT_FOUND must not permanently disable proactive notify")
+	}
+	if isRunnerNotifyToolUnsupportedErr(&runnerRPCError{Tool: runnerToolNotify, Code: "INTERNAL_ERROR", Message: "route not found"}) {
+		t.Fatal("structured runnerRPCError with 'not found' must not permanently disable proactive notify")
+	}
+	if isRunnerNotifyToolUnsupportedErr(errors.New("HSFException: Method not found: notifyOwner")) {
+		t.Fatal("HSF rolling-deploy 'method not found' must be retryable, not permanently unsupported")
+	}
+	if !isRunnerNotifyToolUnsupportedErr(errors.New(`tool "local_runner_notify" not found`)) {
+		t.Fatal("explicit missing MCP tool error must still disable proactive notify")
+	}
+	if orcaNotifyRPCTimeout <= 15*time.Second {
+		t.Fatalf("orcaNotifyRPCTimeout = %v, must exceed MCP 15s server timeout", orcaNotifyRPCTimeout)
+	}
+
+	// 2. NO_REPLY markdown/punctuation tolerance + leading-dash IDs rejected safely.
+	for _, nr := range []string{"", "NO_REPLY", "`NO_REPLY`", "**NO_REPLY**.", "NO_REPLY。", " \"NO_REPLY\"! "} {
+		if !isOrcaNoReplyText(nr) {
+			t.Fatalf("isOrcaNoReplyText(%q) = false, want true", nr)
+		}
+	}
+	if isOrcaNoReplyText("...") || isOrcaNoReplyText("正常回复 NO_REPLY") {
+		t.Fatal("non-NO_REPLY text must not be filtered")
+	}
+	if _, ok := buildNeedsYouNotifyRequest("b1", runnerOrcaBotInfo{ID: "bot-1"}, orcaBotItemRecord{UID: "-flag", Status: "needs_you"}, now.UnixMilli()); ok {
+		t.Fatal("leading-dash item UID must be rejected")
+	}
+	if id := doneItemNotifyEventID(orcaBotItemRecord{UID: "--help", Status: "done"}); id != "" {
+		t.Fatalf("leading-dash done item UID must be rejected, got %q", id)
+	}
+	fDashAuto := scriptedOrca(t, orcaOK("automations list", `{"automations":[{"id":"--bad","name":"Bad","enabled":true,"bot":{"botId":"bot-1"}}]}`))
+	if autos, ok := fDashAuto.listLocalBotAutomations(context.Background(), map[string]runnerOrcaBotInfo{"bot-1": {ID: "bot-1"}}); !ok || len(autos) != 0 {
+		t.Fatalf("leading-dash automation ID must be skipped, got (%+v, %v)", autos, ok)
+	}
+
+	// 3. Outbox >64 overflow marks evicted entries in SeenEvents (zero re-add thrashing) + OwnerClosed LRU cap 256.
+	ovLedger := &orcaNotifyLedgerState{
+		Version:     orcaNotifyLedgerVersion,
+		Pending:     make(map[string]*orcaNotifyPendingItem, orcaNotifyMaxOutbox+4),
+		OwnerClosed: make(map[string]int64, orcaNotifyMaxOwnerClosed+4),
+	}
+	for i := 0; i < orcaNotifyMaxOutbox+4; i++ {
+		id := fmt.Sprintf("ev-%03d", i)
+		ovLedger.Pending[id] = &orcaNotifyPendingItem{
+			Request: runnerNotifyRequest{EventID: id, OccurredAtMs: now.UnixMilli() + int64(i)*1000},
+		}
+	}
+	for i := 0; i < orcaNotifyMaxOwnerClosed+4; i++ {
+		ovLedger.OwnerClosed[fmt.Sprintf("oc-%03d", i)] = int64(i + 1)
+	}
+	pruneOrcaNotifyLedger(ovLedger)
+	if len(ovLedger.Pending) != orcaNotifyMaxOutbox {
+		t.Fatalf("overflow Pending len = %d, want %d", len(ovLedger.Pending), orcaNotifyMaxOutbox)
+	}
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("ev-%03d", i)
+		if ovLedger.SeenEvents[id] == 0 {
+			t.Fatalf("evicted overflow pending item %s must be recorded in SeenEvents", id)
+		}
+	}
+	if len(ovLedger.OwnerClosed) != orcaNotifyMaxOwnerClosed || ovLedger.OwnerClosed["oc-000"] != 0 {
+		t.Fatalf("OwnerClosed LRU prune failed: len=%d oc-000=%d", len(ovLedger.OwnerClosed), ovLedger.OwnerClosed["oc-000"])
+	}
+
+	// 4. Paused bot at baseline -> restarted -> partial unpause (fail-closed) -> complete unpause (silent re-baseline) -> new event pushes; vanished paused bot cleaned.
+	sessions := newOpencodeSessions(filepath.Join(t.TempDir(), "sessions.json"))
+	client := &stubRunnerBridgeClient{orcaBotsEnabled: true, proactiveNotifyEnabled: true}
+	ledgerPath := filepath.Join(t.TempDir(), "paused-ledger.json")
+	ledger := newOrcaNotifyLedgerState()
+	fStartPaused := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"PausedBot","paused":true},{"id":"bot-gone","name":"GoneBot","paused":true}]}`),
+	)
+	fStartPaused.localRunner = true
+	fStartPaused.sessions = sessions
+	w := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b-pause", Channel: "orca", Profile: "p1"},
+		client:                 client,
+		fwd:                    fStartPaused,
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	w.setServerBotsEnabled(true)
+	w.setServerProactiveNotifyEnabled(true)
+
+	// 4a. Baseline persist failure rolls back BaselineDone (fail-closed) and logs LEDGER_SAVE_FAILED.
+	roPath := filepath.Join(t.TempDir(), "file-as-dir")
+	if err := os.WriteFile(roPath, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write blocker: %v", err)
+	}
+	w.runOrcaProactiveNotifyCycle(context.Background(), fStartPaused, ledger, filepath.Join(roPath, "ledger.json"))
+	if ledger.BaselineDone {
+		t.Fatal("failed baseline persistence must roll back BaselineDone")
+	}
+
+	// 4a2. If a previously paused bot unpauses while initial baseline is retrying, unpausingBots clears cleanly.
+	fUnpauseInitial := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"PausedBot","paused":false},{"id":"bot-gone","name":"GoneBot","paused":true}]}`),
+		orcaOK("bot item list --bot bot-p --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-p --status done --limit 20", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	fUnpauseInitial.localRunner = true
+	fUnpauseInitial.sessions = sessions
+	w.fwd = fUnpauseInitial
+	w.runOrcaProactiveNotifyCycle(context.Background(), fUnpauseInitial, ledger, filepath.Join(roPath, "ledger.json"))
+	if ledger.BaselineDone || ledger.PausedBots["bot-p"] {
+		t.Fatalf("initial baseline retry should clear unpausing bot-p and still roll back BaselineDone: %+v", ledger)
+	}
+
+	// 4b. Baseline with only paused bots succeeds and persists PausedBots.
+	fStartPaused2 := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"PausedBot","paused":true},{"id":"bot-gone","name":"GoneBot","paused":true}]}`),
+	)
+	fStartPaused2.localRunner = true
+	fStartPaused2.sessions = sessions
+	w.fwd = fStartPaused2
+	ledger.PausedBots = nil // cover lazy map init when PausedBots is nil
+	w.runOrcaProactiveNotifyCycle(context.Background(), fStartPaused2, ledger, ledgerPath)
+	if !ledger.BaselineDone || !ledger.PausedBots["bot-p"] || !ledger.PausedBots["bot-gone"] {
+		t.Fatalf("expected paused bots persisted at baseline: %+v", ledger)
+	}
+
+	// 4c. Reload ledger (restart), unpause bot-p, drop bot-gone; fail worktree ps -> partial scan must NOT push bot-p history and must keep bot-p in PausedBots.
+	reloaded := loadOrcaNotifyLedger(ledgerPath)
+	now = now.Add(2 * time.Minute)
+	fUnpausePartial := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"PausedBot","paused":false}]}`),
+		orcaOK("bot item list --bot bot-p --status needs-you --limit 50", fmt.Sprintf(`{"items":[{"uid":"u-old","status":"needs_you","lastEventId":"e1","title":"Old Wait","updatedAt":%d}]}`, now.Add(-10*time.Minute).UnixMilli())),
+		orcaOK("bot item list --bot bot-p --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"d-old","status":"done","closedAt":%d,"title":"Old Done"}]}`, now.Add(-10*time.Minute).UnixMilli())),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaFailure("worktree ps", "runtime_error"),
+	)
+	fUnpausePartial.localRunner = true
+	fUnpausePartial.sessions = sessions
+	w.fwd = fUnpausePartial
+	w.runOrcaProactiveNotifyCycle(context.Background(), fUnpausePartial, reloaded, ledgerPath)
+	if len(client.notifies) != 0 || !reloaded.PausedBots["bot-p"] || reloaded.PausedBots["bot-gone"] {
+		t.Fatalf("partial unpause scan must stay fail-closed and prune gone bot: notifies=%v paused=%+v", client.notifies, reloaded.PausedBots)
+	}
+
+	// 4d. Next complete scan silently seeds all old bot-p history (needs_you, done, chat_turn) without calling item show or agent read.
+	now = now.Add(2 * time.Minute)
+	oldTs := now.Add(-10 * time.Minute).UnixMilli()
+	fUnpauseFull := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"PausedBot","paused":false}]}`),
+		orcaOK("bot item list --bot bot-p --status needs-you --limit 50", fmt.Sprintf(`{"items":[{"uid":"u-old","status":"needs_you","lastEventId":"e1","title":"Old Wait","updatedAt":%d}]}`, oldTs)),
+		orcaOK("bot item list --bot bot-p --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"d-old","status":"done","closedAt":%d,"title":"Old Done"}]}`, oldTs)),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", fmt.Sprintf(`{"worktrees":[{"botHome":true,"bot":"PausedBot","agents":[{"orcaSessionId":"c-old","state":"done","prompt":"old chat","stateStartedAt":%d}]}]}`, oldTs)),
+	)
+	fUnpauseFull.localRunner = true
+	fUnpauseFull.sessions = sessions
+	w.fwd = fUnpauseFull
+	w.runOrcaProactiveNotifyCycle(context.Background(), fUnpauseFull, reloaded, ledgerPath)
+	if len(client.notifies) != 0 || reloaded.PausedBots["bot-p"] {
+		t.Fatalf("complete unpause scan must silently re-baseline bot-p: notifies=%v paused=%+v", client.notifies, reloaded.PausedBots)
+	}
+	if reloaded.SeenEvents["item:u-old:e1"] == 0 || reloaded.SeenEvents[fmt.Sprintf("chat:bot-p:c-old:%d", oldTs)] == 0 {
+		t.Fatalf("unpaused bot history must be in SeenEvents: %+v", reloaded.SeenEvents)
+	}
+
+	// 4e. Brand-new event on unpaused bot-p now notifies immediately!
+	now = now.Add(2 * time.Minute)
+	fAfterUnpause := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-p","name":"PausedBot","paused":false}]}`),
+		orcaOK("bot item list --bot bot-p --status needs-you --limit 50", fmt.Sprintf(`{"items":[{"uid":"u-new","status":"needs_you","lastEventId":"e2","title":"Fresh After Unpause","updatedAt":%d}]}`, now.UnixMilli())),
+		orcaOK("bot item list --bot bot-p --status done --limit 20", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	fAfterUnpause.localRunner = true
+	fAfterUnpause.sessions = sessions
+	w.fwd = fAfterUnpause
+	w.runOrcaProactiveNotifyCycle(context.Background(), fAfterUnpause, reloaded, ledgerPath)
+	if len(client.notifies) != 1 || client.notifies[0].Title != "Fresh After Unpause" {
+		t.Fatalf("expected fresh event after unpause to push, got %+v", client.notifies)
+	}
+
+	// 5. Stale 60s automation cache refreshed when a brand-new chat turn completes -> single automation_completed, ZERO duplicate bot_report!
+	client.mu.Lock()
+	client.notifies = nil
+	client.mu.Unlock()
+	// Cycle A seeds empty automation cache.
+	fAutoSeed := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	fAutoSeed.localRunner = true
+	fAutoSeed.sessions = sessions
+	wAuto := &runnerWorker{
+		binding:                runnerBinding{BindingID: "b-auto", Channel: "orca", Profile: "p1"},
+		client:                 client,
+		fwd:                    fAutoSeed,
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+	}
+	wAuto.setServerBotsEnabled(true)
+	wAuto.setServerProactiveNotifyEnabled(true)
+	autoLedger := newOrcaNotifyLedgerState()
+	autoLedger.BaselineDone = true
+	autoLedger.DoneItemsBaselineDone = true
+	autoLedger.ChatTurnsBaselineDone = true
+	autoLedgerPath := filepath.Join(t.TempDir(), "auto-ledger.json")
+	wAuto.runOrcaProactiveNotifyCycle(context.Background(), fAutoSeed, autoLedger, autoLedgerPath)
+
+	// Cycle B (15s later, cache still hot!): new --once automation finishes in chat-once1.
+	now = now.Add(15 * time.Second)
+	runTs := now.UnixMilli()
+	fAutoFresh := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
+		orcaOK("worktree ps", fmt.Sprintf(`{"worktrees":[{"botHome":true,"bot":"B1","agents":[{"orcaSessionId":"chat-once1","state":"done","prompt":"巡检\n[Orca: it is 2026-12-16]","stateStartedAt":%d}]}]}`, runTs)),
+		orcaOK("agent read orca_session_id:chat-once1 --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"巡检\n[Orca: it is 2026-12-16]"},{"kind":"message","role":"assistant","text":"巡检全绿"}]}`),
+		// Cache refresh triggered before emitting bot_report:
+		orcaOK("automations list", `{"automations":[{"id":"a-once","name":"即时巡检","enabled":true,"bot":{"botId":"bot-1"}}]}`),
+		orcaOK("automations runs --id a-once --limit 20", fmt.Sprintf(`{"runs":[{"id":"r-once","trigger":"scheduled","status":"completed","scheduledFor":%d,"chatSessionId":"chat-once1","outputSnapshot":"巡检全绿"}]}`, runTs)),
+	)
+	fAutoFresh.localRunner = true
+	fAutoFresh.sessions = sessions
+	wAuto.fwd = fAutoFresh
+	wAuto.runOrcaProactiveNotifyCycle(context.Background(), fAutoFresh, autoLedger, autoLedgerPath)
+	if len(client.notifies) != 1 || client.notifies[0].Kind != runnerNotifyKindAutomationCompleted || client.notifies[0].EventID != "auto:a-once:r-once:completed" {
+		t.Fatalf("expected single automation_completed with zero bot_report duplicate, got %+v", client.notifies)
+	}
+
+	// 5b. Cache refresh error paths (automations list fail, runs fail, ctx cancel during refresh) fail closed without emitting duplicate bot_report.
+	for _, mode := range []string{"list-fail", "runs-fail", "ctx-cancel"} {
+		now = now.Add(5 * time.Second)
+		ts := now.UnixMilli()
+		wAuto.notifyAutoCache = orcaNotifyAutomationCache{botSig: "bot-1", fetchedMs: now.UnixMilli(), items: nil}
+		subCtx, subCancel := context.WithCancel(context.Background())
+		var fErr *orcaForwarder
+		switch mode {
+		case "list-fail":
+			fErr = scriptedOrca(t,
+				orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+				orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+				orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
+				orcaOK("worktree ps", fmt.Sprintf(`{"worktrees":[{"botHome":true,"bot":"B1","agents":[{"orcaSessionId":"chat-rf1","state":"done","prompt":"hi","stateStartedAt":%d}]}]}`, ts)),
+				orcaOK("agent read orca_session_id:chat-rf1 --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"hi"},{"kind":"message","role":"assistant","text":"ok"}]}`),
+				orcaFailure("automations list", "runtime_error"),
+			)
+		case "runs-fail":
+			fErr = scriptedOrca(t,
+				orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+				orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+				orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
+				orcaOK("worktree ps", fmt.Sprintf(`{"worktrees":[{"botHome":true,"bot":"B1","agents":[{"orcaSessionId":"chat-rf2","state":"done","prompt":"hi","stateStartedAt":%d}]}]}`, ts)),
+				orcaOK("agent read orca_session_id:chat-rf2 --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"hi"},{"kind":"message","role":"assistant","text":"ok"}]}`),
+				orcaOK("automations list", `{"automations":[{"id":"a-rf","name":"RF","enabled":true,"bot":{"botId":"bot-1"}}]}`),
+				orcaFailure("automations runs --id a-rf --limit 20", "runtime_error"),
+			)
+		case "ctx-cancel":
+			fErr = &orcaForwarder{bin: "orca"}
+			step := 0
+			testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+				step++
+				var resp string
+				switch step {
+				case 1:
+					resp = `{"ok":true,"result":{"bots":[{"id":"bot-1","name":"B1"}]}}`
+				case 2, 3:
+					resp = `{"ok":true,"result":{"items":[]}}`
+				case 4:
+					resp = fmt.Sprintf(`{"ok":true,"result":{"worktrees":[{"botHome":true,"bot":"B1","agents":[{"orcaSessionId":"chat-rf3","state":"done","prompt":"hi","stateStartedAt":%d}]}]}}`, ts)
+				case 5:
+					resp = `{"ok":true,"result":{"state":"done","entries":[{"kind":"message","role":"user","text":"hi"},{"kind":"message","role":"assistant","text":"ok"}]}}`
+				case 6:
+					resp = `{"ok":true,"result":{"automations":[{"id":"a-c1","name":"C1","enabled":true,"bot":{"botId":"bot-1"}},{"id":"a-c2","name":"C2","enabled":true,"bot":{"botId":"bot-1"}}]}}`
+				default:
+					subCancel()
+					resp = `{"ok":true,"result":{"runs":[]}}`
+				}
+				fErr.env = []string{"ORCA_TEST_RESPONSE=" + resp}
+				return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+			})
+		}
+		if evs, _, comp := wAuto.collectProactiveEvents(subCtx, fErr, autoLedger, ts); comp || len(evs) != 0 {
+			t.Fatalf("mode %s expected fail-closed (nil, false), got (%+v, %v)", mode, evs, comp)
+		}
+		subCancel()
+	}
+
+	// 6. OwnerClosed persistence across restart: owner-closed item must NOT suppress a real desktop chat turn in same chat after restart.
+	ocLedgerPath := filepath.Join(t.TempDir(), "oc-ledger.json")
+	ocLedger := &orcaNotifyLedgerState{
+		Version:               orcaNotifyLedgerVersion,
+		BaselineDone:          true,
+		DoneItemsBaselineDone: true,
+		ChatTurnsBaselineDone: true,
+		SeenEvents:            map[string]int64{},
+		Pending:               map[string]*orcaNotifyPendingItem{},
+	}
+	client.mu.Lock()
+	client.notifies = nil
+	client.mu.Unlock()
+	now = now.Add(2 * time.Minute)
+	ocTs := now.UnixMilli()
+	fOwnerClose := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"u-oc","status":"done","closedAt":%d,"title":"Owner Closed","chat":{"id":"chat-oc"}}]}`, ocTs)),
+		orcaOK("bot item show u-oc", `{"events":[{"kind":"status","actor":{"kind":"owner"},"data":{"to":"done"}}]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	fOwnerClose.localRunner = true
+	fOwnerClose.sessions = sessions
+	wOC1 := &runnerWorker{binding: runnerBinding{BindingID: "b-oc", Channel: "orca", Profile: "p1"}, client: client, fwd: fOwnerClose}
+	wOC1.setServerBotsEnabled(true)
+	wOC1.setServerProactiveNotifyEnabled(true)
+	wOC1.runOrcaProactiveNotifyCycle(context.Background(), fOwnerClose, ocLedger, ocLedgerPath)
+	if len(client.notifies) != 0 || ocLedger.OwnerClosed[fmt.Sprintf("item:u-oc:done:%d", ocTs)] == 0 {
+		t.Fatalf("owner-closed item must persist in OwnerClosed: notifies=%v oc=%+v", client.notifies, ocLedger.OwnerClosed)
+	}
+
+	// Restart worker (reload ledger from disk), desktop chat turn completes in chat-oc 30s later -> MUST notify!
+	ocReloaded := loadOrcaNotifyLedger(ocLedgerPath)
+	now = now.Add(30 * time.Second)
+	chatTs := now.UnixMilli()
+	fAfterRestart := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", fmt.Sprintf(`{"items":[{"uid":"u-oc","status":"done","closedAt":%d,"title":"Owner Closed","chat":{"id":"chat-oc"}}]}`, ocTs)),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", fmt.Sprintf(`{"worktrees":[{"botHome":true,"bot":"B1","agents":[{"orcaSessionId":"chat-oc","state":"done","prompt":"重启后继续聊","stateStartedAt":%d}]}]}`, chatTs)),
+		orcaOK("agent read orca_session_id:chat-oc --limit 100", `{"state":"done","entries":[{"kind":"message","role":"user","text":"重启后继续聊"},{"kind":"message","role":"assistant","text":"重启后新结论"}]}`),
+	)
+	fAfterRestart.localRunner = true
+	fAfterRestart.sessions = sessions
+	wOC2 := &runnerWorker{binding: runnerBinding{BindingID: "b-oc", Channel: "orca", Profile: "p1"}, client: client, fwd: fAfterRestart}
+	wOC2.setServerBotsEnabled(true)
+	wOC2.setServerProactiveNotifyEnabled(true)
+	wOC2.runOrcaProactiveNotifyCycle(context.Background(), fAfterRestart, ocReloaded, ocLedgerPath)
+	if len(client.notifies) != 1 || client.notifies[0].Summary != "重启后新结论" {
+		t.Fatalf("desktop chat after restart must not be suppressed by persisted owner-closed item, got %+v", client.notifies)
+	}
+
+	// 7. Stale (>7d) pending terminal item pruned on drain + stateless runner clears ChatID instead of retrying 12x + fenced plain default-bot chat.
+	client.mu.Lock()
+	client.notifies = nil
+	client.mu.Unlock()
+	statelessFwd := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"B1"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+	statelessFwd.localRunner = true
+	statelessFwd.sessions = nil // stateless --agent-memory=false
+	wStateless := &runnerWorker{binding: runnerBinding{BindingID: "b-sl", Channel: "orca", Profile: "p1"}, client: client, fwd: statelessFwd}
+	wStateless.setServerBotsEnabled(true)
+	wStateless.setServerProactiveNotifyEnabled(true)
+	slLedger := newOrcaNotifyLedgerState()
+	slLedger.BaselineDone = true
+	slLedger.DoneItemsBaselineDone = true
+	slLedger.ChatTurnsBaselineDone = true
+	slLedger.Pending["ev-stale-pending"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-sl", EventID: "ev-stale-pending", Kind: runnerNotifyKindBotReport, BotID: "bot-1", Summary: "ancient", OccurredAtMs: now.Add(-8 * 24 * time.Hour).UnixMilli()},
+		NextAttemptMs: now.UnixMilli(),
+	}
+	slLedger.Pending["ev-stateless-chat"] = &orcaNotifyPendingItem{
+		Request:       runnerNotifyRequest{BindingID: "b-sl", EventID: "ev-stateless-chat", Kind: runnerNotifyKindBotReport, BotID: "bot-1", ChatID: "chat-sl", Summary: "live stateless", OccurredAtMs: now.UnixMilli() - 1000},
+		NextAttemptMs: now.UnixMilli(),
+	}
+	wStateless.runOrcaProactiveNotifyCycle(context.Background(), statelessFwd, slLedger, filepath.Join(t.TempDir(), "sl-ledger.json"))
+	if slLedger.SeenEvents["ev-stale-pending"] == 0 || slLedger.Pending["ev-stale-pending"] != nil {
+		t.Fatalf("stale pending terminal event must be pruned without sending: %+v", slLedger)
+	}
+	if len(client.notifies) != 1 || client.notifies[0].EventID != "ev-stateless-chat" || client.notifies[0].ChatID != "" {
+		t.Fatalf("stateless runner should clear ChatID and deliver non-resumable alert, got %+v", client.notifies)
+	}
+
+	// Default-bot fenced plain chat ID must also return errProactiveBotChatFenced.
+	fDefFenced := &orcaForwarder{bin: "orca", bot: "bot-def", localRunner: true, sessions: newOpencodeSessions(filepath.Join(t.TempDir(), "def.json"))}
+	wDefFenced := &runnerWorker{fwd: fDefFenced, issued: map[string]string{"chat-plain-fenced": "fenced"}}
+	if _, err := wDefFenced.registerProactiveBotChatSession("bot-def", "chat-plain-fenced"); !errors.Is(err, errProactiveBotChatFenced) {
+		t.Fatalf("default bot plain fenced chat must return errProactiveBotChatFenced, got %v", err)
 	}
 }
