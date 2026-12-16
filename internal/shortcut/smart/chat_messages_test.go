@@ -155,9 +155,12 @@ func (*chatMessagesPagingCaller) JQ() string     { return "" }
 
 func TestCrossPlatformCoverageChatMessagesPageAllUsesTypedBoundaryAndDeduplicates(t *testing.T) {
 	const cursorMillis int64 = 1767225600123
+	const filteredPageCursorMillis int64 = 1767225600000
 	caller := &chatMessagesPagingCaller{responses: []string{
 		`{"result":{"hasMore":true,"nextCursor":1767225600123,"messages":[{"openMessageId":"m2","createTime":"2026-01-02 00:00:00"},{"openMessageId":"m1","createTime":"2026-01-01 00:00:00"}]}}`,
-		`{"result":{"hasMore":false,"messages":[{"openMessageId":"m1","createTime":"2026-01-01 00:00:00"},{"openMessageId":"m0","createTime":"2025-12-31 00:00:00"}]}}`,
+		`{"result":{"hasMore":true,"nextCursor":1767225600000,"messages":[]}}`,
+		`{"result":{"hasMore":true,"nextCursor":1767139200123,"messages":[{"openMessageId":"m1","createTime":"2026-01-01 00:00:00"},{"openMessageId":"m0","createTime":"2025-12-31 00:00:00"}]}}`,
+		`{"result":{"hasMore":false,"messages":[]}}`,
 	}}
 	helpers.InitDeps(caller)
 	root := newPlatformCoverageRoot()
@@ -171,7 +174,8 @@ func TestCrossPlatformCoverageChatMessagesPageAllUsesTypedBoundaryAndDeduplicate
 		t.Fatal(err)
 	}
 	wantBoundary := time.UnixMilli(cursorMillis).UTC().Format(time.RFC3339Nano)
-	if len(caller.args) != 2 || caller.args[1]["time"] != wantBoundary {
+	wantFilteredBoundary := time.UnixMilli(filteredPageCursorMillis).UTC().Format(time.RFC3339Nano)
+	if len(caller.args) != 4 || caller.args[1]["time"] != wantBoundary || caller.args[2]["time"] != wantFilteredBoundary {
 		t.Fatalf("pagination calls = %#v", caller.args)
 	}
 	var payload map[string]any
@@ -179,7 +183,7 @@ func TestCrossPlatformCoverageChatMessagesPageAllUsesTypedBoundaryAndDeduplicate
 		t.Fatal(err)
 	}
 	if payload["complete"] != true || payload["hasMore"] != false ||
-		payload["count"] != float64(3) || payload["pagesFetched"] != float64(2) ||
+		payload["count"] != float64(3) || payload["pagesFetched"] != float64(4) ||
 		payload["stopReason"] != "source_complete" {
 		t.Fatalf("all-page payload = %#v", payload)
 	}

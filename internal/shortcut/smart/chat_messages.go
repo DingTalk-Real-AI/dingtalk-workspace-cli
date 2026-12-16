@@ -956,16 +956,6 @@ func collectAllChatMessages(rt *shortcut.RuntimeContext, request chatMessagesReq
 			stopReason = "source_complete"
 			break
 		}
-		if len(rawItems) == 0 {
-			terminalCause = fmt.Errorf("下层返回 hasMore=true 但当前页没有消息")
-			failures = append(failures, map[string]any{
-				"page":  pagesFetched,
-				"stage": "pagination",
-				"error": terminalCause.Error(),
-			})
-			stopReason = "pagination_error"
-			break
-		}
 		cursorKey, boundary, cursorErr := chatMessagesNextCursorBoundary(page["nextCursor"])
 		if cursorErr != nil {
 			terminalCause = cursorErr
