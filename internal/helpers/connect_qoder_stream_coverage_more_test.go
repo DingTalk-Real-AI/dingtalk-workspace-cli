@@ -90,40 +90,53 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 		grand.Stderr = os.Stderr
 		_ = grand.Start()
 		fmt.Println(`{"type":"result","subtype":"success","result":"completed-with-grandchild"}`)
+	case "grandchild-after-result-stderr":
+		// Emit a completed result and exit 0 while a descendant inherits ONLY
+		// stderr so stdout hits EOF immediately and Wait returns ErrWaitDelay.
+		grand := exec.Command(os.Args[0], "-test.run=^TestQoderStreamHelperProcess$")
+		grand.Env = append(os.Environ(), "DWS_QODER_HELPER_MODE=grandchild-sleep")
+		grand.Stderr = os.Stderr
+		_ = grand.Start()
+		fmt.Println(`{"type":"result","subtype":"success","result":"completed-with-stderr-grandchild"}`)
+		_ = os.Stdout.Close()
+	case "hang-after-result-open-stdout":
+		fmt.Println(`{"type":"result","subtype":"success","result":"reply-before-hang-stdout"}`)
+		time.Sleep(10 * time.Second)
+	case "hang-after-result-closed-stdout":
+		fmt.Println(`{"type":"result","subtype":"success","result":"reply-before-hang-eof"}`)
+		_ = os.Stdout.Close()
+		time.Sleep(10 * time.Second)
+	case "hang-after-error-result":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"hung-after-error"}`)
+		time.Sleep(10 * time.Second)
+	case "success-result-nonzero-exit":
+		fmt.Println(`{"type":"result","subtype":"success","result":"should-not-succeed"}`)
+		os.Exit(1)
 	case "grandchild-sleep":
-		time.Sleep(4 * time.Second)
+		time.Sleep(6 * time.Second)
 	case "flood-lines":
 		for i := 0; i < 200; i++ {
 			if _, err := fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"tick"}]}}`); err != nil {
 				return
 			}
 		}
-	case "stale-then-ok":
+	case "resume-stderr-session-missing":
 		if slices.Contains(os.Args, "--resume") {
 			fmt.Fprintln(os.Stderr, "session not found: stale")
 			os.Exit(1)
 		}
-		fmt.Printf(`{"type":"result","subtype":"success","result":"recovered %s"}`+"\n", prompt)
-	case "stale-json-then-ok":
+		fmt.Printf(`{"type":"result","subtype":"success","result":"fresh %s"}`+"\n", prompt)
+	case "resume-json-session-missing":
 		if slices.Contains(os.Args, "--resume") {
 			fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"No conversation found with session id stale"}`)
 			os.Exit(1)
 		}
-		fmt.Printf(`{"type":"result","subtype":"success","result":"recovered-json %s"}`+"\n", prompt)
-	case "stale-after-tool-no-retry":
+		fmt.Printf(`{"type":"result","subtype":"success","result":"fresh-json %s"}`+"\n", prompt)
+	case "resume-json-session-missing-zero":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"No conversation found with session id stale"}`)
+	case "resume-after-tool-session-missing":
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`)
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"session not found: after tool"}`)
-		os.Exit(1)
-	case "stale-after-stream-tool-no-retry":
-		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"Bash"}}}`)
-		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"session not found: after stream tool"}`)
-		os.Exit(1)
-	case "stale-then-backend":
-		if slices.Contains(os.Args, "--resume") {
-			fmt.Fprintln(os.Stderr, "session not found: stale")
-			os.Exit(1)
-		}
-		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 429 retry-limited"}`)
 		os.Exit(1)
 	}
 }
@@ -266,18 +279,161 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 	})
 
 	t.Run("grandchild-holding-stdout-after-result-returns-reply", func(t *testing.T) {
-		testseam.Swap(t, &qoderResultDrainGrace, 80*time.Millisecond)
-		swapQoderHelperProcess(t, "grandchild-after-result")
-		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+		testseam.Swap(t, &qoderResultDrainGrace, 150*time.Millisecond)
+		testseam.Swap(t, &qoderResultExitGrace, 3*time.Second)
+		testseam.Swap(t, &qoderWaitDelay, 150*time.Millisecond)
+		var startedCmd *exec.Cmd
+		t.Setenv("DWS_QODER_HELPER_MODE", "grandchild-after-result")
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+			startedCmd = exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+			return startedCmd
+		})
+		sessions := newConvSessions("")
+		beforeID := sessions.id("c-done")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 8 * time.Second, sessions: sessions}
 		started := time.Now()
 		got, err := f.forwardStream(context.Background(), "c-done", "hi", nil)
 		elapsed := time.Since(started)
 		if err != nil || got != "completed-with-grandchild" {
 			t.Fatalf("completed reply with descendant holding stdout failed: got=%q err=%v", got, err)
 		}
-		if elapsed >= 3*time.Second {
+		if elapsed >= 5*time.Second {
 			t.Fatalf("forwardStream waited for descendant after result: elapsed=%v", elapsed)
 		}
+		if startedCmd == nil || startedCmd.ProcessState == nil || !startedCmd.ProcessState.Success() {
+			t.Fatalf("direct child should have exited cleanly: cmd=%v", startedCmd)
+		}
+		if sessions.id("c-done") != beforeID {
+			t.Fatal("completed reply with descendant must not reset session")
+		}
+	})
+
+	t.Run("grandchild-holding-only-stderr-after-result-returns-reply", func(t *testing.T) {
+		testseam.Swap(t, &qoderResultDrainGrace, 3*time.Second)
+		testseam.Swap(t, &qoderResultExitGrace, 3*time.Second)
+		testseam.Swap(t, &qoderWaitDelay, 150*time.Millisecond)
+		var startedCmd *exec.Cmd
+		t.Setenv("DWS_QODER_HELPER_MODE", "grandchild-after-result-stderr")
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+			startedCmd = exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+			return startedCmd
+		})
+		sessions := newConvSessions("")
+		beforeID := sessions.id("c-stderr")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 8 * time.Second, sessions: sessions}
+		started := time.Now()
+		got, err := f.forwardStream(context.Background(), "c-stderr", "hi", nil)
+		elapsed := time.Since(started)
+		if err != nil || got != "completed-with-stderr-grandchild" {
+			t.Fatalf("completed reply with descendant holding only stderr failed: got=%q err=%v", got, err)
+		}
+		if elapsed >= 5*time.Second {
+			t.Fatalf("forwardStream waited for stderr-only descendant after result: elapsed=%v", elapsed)
+		}
+		if startedCmd == nil || startedCmd.ProcessState == nil || !startedCmd.ProcessState.Success() {
+			t.Fatalf("direct child should have exited cleanly: cmd=%v", startedCmd)
+		}
+		if sessions.id("c-stderr") != beforeID {
+			t.Fatal("completed reply with stderr-only descendant must not reset session")
+		}
+	})
+
+	t.Run("hung-main-process-after-result-is-bounded-and-reaped", func(t *testing.T) {
+		for _, tc := range []struct {
+			mode string
+			want string
+		}{
+			{"hang-after-result-open-stdout", "reply-before-hang-stdout"},
+			{"hang-after-result-closed-stdout", "reply-before-hang-eof"},
+		} {
+			t.Run(tc.mode, func(t *testing.T) {
+				testseam.Swap(t, &qoderResultDrainGrace, 100*time.Millisecond)
+				testseam.Swap(t, &qoderResultExitGrace, 150*time.Millisecond)
+				testseam.Swap(t, &qoderWaitDelay, 150*time.Millisecond)
+				var startedCmd *exec.Cmd
+				t.Setenv("DWS_QODER_HELPER_MODE", tc.mode)
+				testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+					cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+					startedCmd = exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+					return startedCmd
+				})
+				sessions := newConvSessions("")
+				beforeID := sessions.id("c-hang")
+				f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+				started := time.Now()
+				got, err := f.forwardStream(context.Background(), "c-hang", "hi", nil)
+				elapsed := time.Since(started)
+				if err != nil || got != tc.want {
+					t.Fatalf("%s: got=%q err=%v, want %q", tc.mode, got, err, tc.want)
+				}
+				if elapsed >= 3*time.Second {
+					t.Fatalf("%s burned turn timeout instead of bounding exit: elapsed=%v", tc.mode, elapsed)
+				}
+				if startedCmd == nil || startedCmd.ProcessState == nil {
+					t.Fatalf("%s did not reap hung main process", tc.mode)
+				}
+				if sessions.id("c-hang") != beforeID {
+					t.Fatalf("%s unexpectedly reset session", tc.mode)
+				}
+			})
+		}
+
+		t.Run("hang-after-error-result-reaped-and-failed", func(t *testing.T) {
+			testseam.Swap(t, &qoderResultDrainGrace, 100*time.Millisecond)
+			testseam.Swap(t, &qoderResultExitGrace, 150*time.Millisecond)
+			testseam.Swap(t, &qoderWaitDelay, 150*time.Millisecond)
+			var startedCmd *exec.Cmd
+			t.Setenv("DWS_QODER_HELPER_MODE", "hang-after-error-result")
+			testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+				cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+				startedCmd = exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+				return startedCmd
+			})
+			sessions := newConvSessions("")
+			beforeID := sessions.id("c-hang-err")
+			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+			started := time.Now()
+			got, err := f.forwardStream(context.Background(), "c-hang-err", "hi", nil)
+			elapsed := time.Since(started)
+			if err == nil || got != "" || !strings.Contains(err.Error(), "hung-after-error") {
+				t.Fatalf("hang-after-error-result: got=%q err=%v", got, err)
+			}
+			if elapsed >= 3*time.Second {
+				t.Fatalf("hang-after-error-result waited too long: elapsed=%v", elapsed)
+			}
+			if startedCmd == nil || startedCmd.ProcessState == nil {
+				t.Fatal("hang-after-error-result did not reap hung main process")
+			}
+			if sessions.id("c-hang-err") == beforeID {
+				t.Fatal("hang-after-error-result must reset session")
+			}
+		})
+
+		t.Run("timeout-while-waiting-for-hung-process-after-result", func(t *testing.T) {
+			testseam.Swap(t, &qoderResultExitGrace, 5*time.Second)
+			swapQoderHelperProcess(t, "hang-after-result-closed-stdout")
+			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 250 * time.Millisecond}
+			started := time.Now()
+			_, err := f.forwardStream(context.Background(), "c-hang-timeout", "hi", nil)
+			elapsed := time.Since(started)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+			if elapsed >= 3*time.Second {
+				t.Fatalf("timeout while waiting for hung process took too long: elapsed=%v", elapsed)
+			}
+		})
+
+		t.Run("success-result-followed-by-nonzero-exit-fails", func(t *testing.T) {
+			swapQoderHelperProcess(t, "success-result-nonzero-exit")
+			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+			got, err := f.forwardStream(context.Background(), "c-nz", "hi", nil)
+			if err == nil || got != "" {
+				t.Fatalf("nonzero exit after success result must fail: got=%q err=%v", got, err)
+			}
+		})
 	})
 
 	t.Run("flood-cancel-exits-scanner-cleanly", func(t *testing.T) {
@@ -303,6 +459,10 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		if _, err := f.forwardStream(context.Background(), "c", "hi", nil); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("timeout err = %v, want DeadlineExceeded", err)
 		}
+		runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
+		if _, err := f.forwardStream(runnerCtx, "c", "hi", nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("runner timeout err = %v, want DeadlineExceeded", err)
+		}
 
 		cancelled, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -327,87 +487,71 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		}
 	})
 
-	t.Run("stale-session-retry", func(t *testing.T) {
+	t.Run("resume-session-missing-resets-without-auto-retry", func(t *testing.T) {
 		for _, tc := range []struct {
-			mode, want string
+			name string
+			mode string
 		}{
-			{"stale-then-ok", "recovered hello"},
-			{"stale-json-then-ok", "recovered-json hello"},
+			{"stderr-session-missing", "resume-stderr-session-missing"},
+			{"json-execution-error-nonzero", "resume-json-session-missing"},
+			{"json-execution-error-zero", "resume-json-session-missing-zero"},
+			{"after-tool-execution-error", "resume-after-tool-session-missing"},
 		} {
-			t.Run(tc.mode, func(t *testing.T) {
-				swapQoderHelperProcess(t, tc.mode)
-				sessions := newConvSessions("")
-				oldID := sessions.id("conv")
-				f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
-				got, err := f.forwardStream(context.Background(), "conv", "hello", nil)
-				if err != nil || got != tc.want || sessions.id("conv") == oldID {
-					t.Fatalf("%s stale recovery failed: got=%q err=%v", tc.mode, got, err)
-				}
-			})
-		}
-
-		for _, tc := range []struct {
-			name     string
-			mode     string
-			withSink bool
-		}{
-			{"with-progress-callback", "stale-after-tool-no-retry", true},
-			{"without-progress-callback", "stale-after-tool-no-retry", false},
-			{"stream-event-without-progress-callback", "stale-after-stream-tool-no-retry", false},
-		} {
-			t.Run("no-retry-after-tool-activity/"+tc.name, func(t *testing.T) {
+			t.Run(tc.name, func(t *testing.T) {
 				calls := 0
+				var seenArgs [][]string
 				t.Setenv("DWS_QODER_HELPER_MODE", tc.mode)
 				testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 					calls++
+					seenArgs = append(seenArgs, append([]string{}, args...))
 					cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
 					return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
 				})
 				sessions := newConvSessions("")
-				_ = sessions.id("conv")
+				oldID := sessions.id("conv")
 				f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
-				ctx := context.Background()
-				if tc.withSink {
-					ctx = context.WithValue(ctx, agentProgressKey{}, func(agentProgress) {})
-				}
-				if _, err := f.forward(ctx, "conv", "hello"); err == nil {
-					t.Fatal("expected failure after tool activity")
+				if got, err := f.forward(context.Background(), "conv", "hello"); err == nil || got != "" {
+					t.Fatalf("%s should fail without auto-retry: got=%q err=%v", tc.name, got, err)
 				}
 				if calls != 1 {
-					t.Fatalf("calls = %d, want 1 (must not retry after tool activity)", calls)
+					t.Fatalf("%s calls = %d, want 1 (must never auto-resubmit prompt)", tc.name, calls)
+				}
+				if !slices.Contains(seenArgs[0], "--resume") {
+					t.Fatalf("%s expected --resume on failing turn, got args=%v", tc.name, seenArgs[0])
+				}
+				if sessions.id("conv") == oldID {
+					t.Fatalf("%s did not reset stale session id", tc.name)
 				}
 			})
 		}
 
-		t.Run("no-retry-on-initial-session-create", func(t *testing.T) {
+		t.Run("next-turn-after-reset-starts-fresh-session", func(t *testing.T) {
 			calls := 0
-			t.Setenv("DWS_QODER_HELPER_MODE", "stale-json-then-ok")
+			var seenArgs [][]string
+			t.Setenv("DWS_QODER_HELPER_MODE", "resume-json-session-missing")
 			testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 				calls++
-				if slices.Contains(args, "--resume") {
-					t.Errorf("initial session turn must use --session-id, got args=%v", args)
-				}
-				return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestQoderStreamHelperProcess$", "--", "--resume")
+				seenArgs = append(seenArgs, append([]string{}, args...))
+				cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+				return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
 			})
 			sessions := newConvSessions("")
+			_ = sessions.id("conv")
 			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
-			if _, err := f.forward(context.Background(), "fresh-conv", "hello"); err == nil {
-				t.Fatal("initial session failure should not succeed")
+			if _, err := f.forwardStream(context.Background(), "conv", "first", nil); err == nil {
+				t.Fatal("stale resume turn must return error instead of auto-retrying")
 			}
-			if calls != 1 {
-				t.Fatalf("calls = %d, want 1 (initial --session-id failure must never retry)", calls)
+			if calls != 1 || !slices.Contains(seenArgs[0], "--resume") {
+				t.Fatalf("first turn calls=%d args=%v", calls, seenArgs)
+			}
+			got, err := f.forwardStream(context.Background(), "conv", "second", nil)
+			if err != nil || got != "fresh-json second" {
+				t.Fatalf("follow-up turn after reset failed: got=%q err=%v", got, err)
+			}
+			if calls != 2 || !slices.Contains(seenArgs[1], "--session-id") || slices.Contains(seenArgs[1], "--resume") {
+				t.Fatalf("follow-up turn should use fresh --session-id: calls=%d args=%v", calls, seenArgs)
 			}
 		})
-
-		swapQoderHelperProcess(t, "stale-then-backend")
-		sessions := newConvSessions("")
-		_ = sessions.id("conv")
-		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
-		runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
-		_, err := f.forwardStream(runnerCtx, "conv", "hello", nil)
-		if !errors.Is(err, errRunnerBackend) {
-			t.Fatalf("stale retry backend error = %v, want errRunnerBackend", err)
-		}
 	})
 
 	t.Run("attachment-private-diagnostics", func(t *testing.T) {
@@ -428,33 +572,30 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 
 func TestCrossPlatformCoverageParseQoderStreamLine(t *testing.T) {
 	for _, tc := range []struct {
-		line         string
-		wantDelta    string
-		wantFinal    string
-		wantErr      string
-		wantResult   bool
-		wantIsErr    bool
-		wantActivity bool
+		line       string
+		wantDelta  string
+		wantFinal  string
+		wantErr    string
+		wantResult bool
+		wantIsErr  bool
 	}{
-		{`not json`, "", "", "", false, false, false},
-		{`{"type":"system","subtype":"init"}`, "", "", "", false, false, false},
-		{`{"type":"assistant","message":"not-an-object"}`, "", "", "", false, false, true},
-		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false, true},
-		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false, true},
-		{`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}`, "", "", "", false, false, true},
-		{`{"type":"stream_event","event":{"type":"content_block_start"}}`, "", "", "", false, false, true},
-		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false, true},
-		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false, true},
-		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true, false},
-		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true, false},
-		{`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"obj-err"}}`, "", "", "obj-err", true, true, false},
-		{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":"not-an-array","result":123}`, "", "", "", true, true, false},
-		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true, false},
-		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true, false},
+		{`not json`, "", "", "", false, false},
+		{`{"type":"system","subtype":"init"}`, "", "", "", false, false},
+		{`{"type":"assistant","message":"not-an-object"}`, "", "", "", false, false},
+		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false},
+		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false},
+		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false},
+		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false},
+		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true},
+		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"obj-err"}}`, "", "", "obj-err", true, true},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":"not-an-array","result":123}`, "", "", "", true, true},
+		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true},
+		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true},
 	} {
-		d, f, e, isRes, isErr, act := parseQoderStreamLine(tc.line)
-		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr || act != tc.wantActivity {
-			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t,%t) want=(%q,%q,%q,%t,%t,%t)", tc.line, d, f, e, isRes, isErr, act, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr, tc.wantActivity)
+		d, f, e, isRes, isErr := parseQoderStreamLine(tc.line)
+		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr {
+			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t) want=(%q,%q,%q,%t,%t)", tc.line, d, f, e, isRes, isErr, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr)
 		}
 	}
 	if extractStreamJSONResultText("{") != "" {

@@ -22,7 +22,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +32,8 @@ var (
 	qoderExecCommandContext = exec.CommandContext
 	qoderPipe               = os.Pipe
 	qoderResultDrainGrace   = time.Second
+	qoderResultExitGrace    = 2 * time.Second
+	qoderWaitDelay          = time.Second
 )
 
 // qoderStreamForwarder drives qodercli through its public per-turn headless
@@ -162,217 +163,207 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	producedOutput := false
-	usedResume := false
 
-	run := func() (string, string, error) {
-		tools := agentToolProgress{emit: agentProgressSink(ctx)}
-		var toolErr error
-		defer func() { tools.finish(agentToolEndStatus(ctx, toolErr)) }()
+	tools := agentToolProgress{emit: agentProgressSink(ctx)}
+	var toolErr error
+	defer func() { tools.finish(agentToolEndStatus(ctx, toolErr)) }()
 
-		args := f.turnArgs(convID)
-		usedResume = slices.Contains(args, "--resume")
-		cmd := qoderExecCommandContext(ctx, f.bin, args...)
-		cmd.WaitDelay = time.Second
-		cmd.Dir = f.cwd()
-		cmd.Env = append(os.Environ(), f.env...)
-		cmd.Stdin = strings.NewReader(text)
-		pr, pw, err := qoderPipe()
-		if err != nil {
-			toolErr = err
-			return "", err.Error(), err
-		}
-		cmd.Stdout = pw
-		var stderrBuf strings.Builder
-		cmd.Stderr = &stderrBuf
-		if err := cmd.Start(); err != nil {
-			_ = pr.Close()
-			_ = pw.Close()
-			toolErr = err
-			return "", err.Error(), err
-		}
-		_ = pw.Close()
-
-		lines := make(chan string, 64)
-		var scanErr error
-		go func() {
-			defer close(lines)
-			scanner := bufio.NewScanner(pr)
-			scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-			for scanner.Scan() {
-				select {
-				case lines <- scanner.Text():
-				case <-ctx.Done():
-					return
-				}
-			}
-			scanErr = scanner.Err()
-		}()
-
-		var acc strings.Builder
-		finalText := ""
-		sawResult := false
-		resultFailed := false
-		resultErrText := ""
-		eof := false
-		drainedAfterResult := false
-		var drainTimer *time.Timer
-		var drainC <-chan time.Time
-		defer func() {
-			if drainTimer != nil {
-				drainTimer.Stop()
-			}
-		}()
-
-	readLoop:
-		for {
-			select {
-			case line, ok := <-lines:
-				if !ok {
-					eof = true
-					break readLoop
-				}
-				line = strings.TrimSpace(line)
-				if line == "" || !strings.HasPrefix(line, "{") {
-					continue
-				}
-				tools.handleJSON(line)
-				delta, final, errText, isResult, isErr, hasActivity := parseQoderStreamLine(line)
-				if hasActivity {
-					producedOutput = true
-				}
-				if delta != "" {
-					acc.WriteString(delta)
-					if onDelta != nil {
-						onDelta(brandReply(f.name, acc.String()))
-					}
-				}
-				if isResult {
-					sawResult = true
-					if drainTimer == nil {
-						drainTimer = time.NewTimer(qoderResultDrainGrace)
-						drainC = drainTimer.C
-					}
-				}
-				if isErr {
-					resultFailed = true
-					if errText != "" {
-						resultErrText = errText
-					}
-					continue
-				}
-				if final != "" {
-					finalText = final
-				}
-			case <-drainC:
-				// The direct CLI already delivered a terminal result frame; bound
-				// tail draining so a descendant holding stdout cannot turn a
-				// completed reply into a full turn timeout.
-				drainedAfterResult = true
-				_ = pr.Close()
-				break readLoop
-			case <-ctx.Done():
-				// Actively unblock stdout reads even when a descendant inherits
-				// stdout and outlives qodercli, then reap the direct child.
-				_ = pr.Close()
-				_ = cmd.Process.Kill()
-				break readLoop
-			}
-		}
-
-		_ = pr.Close()
-		if eof && scanErr != nil {
-			// 不完整的帧不能作为成功回复；终止子进程，避免其继续写满管道后阻塞 Wait。
-			_ = cmd.Process.Kill()
-		}
-		waitErr := cmd.Wait()
-		if drainedAfterResult && errors.Is(waitErr, exec.ErrWaitDelay) {
-			waitErr = nil
-		}
-		toolErr = waitErr
-		if ctx.Err() != nil {
-			toolErr = ctx.Err()
-			return "", toolErr.Error(), toolErr
-		}
-		if eof && scanErr != nil {
-			toolErr = scanErr
-			return "", scanErr.Error(), scanErr
-		}
-		if resultFailed && agentReplyIsError(resultErrText) {
-			toolErr = waitErr
-			if toolErr == nil {
-				toolErr = errors.New("agent_result_failed")
-			}
-			tools.finish("failed")
-			f.resetSession(convID)
-			reply, backendErr := backendReply(ctx, resultErrText)
-			return reply, "", backendErr
-		}
-		if resultFailed || waitErr != nil {
-			err := waitErr
-			if err == nil {
-				err = errors.New("agent_result_failed")
-			}
-			toolErr = err
-			msg := resultErrText
-			if msg == "" {
-				msg = strings.TrimSpace(stderrBuf.String())
-			}
-			if msg == "" {
-				msg = err.Error()
-			}
-			return "", msg, err
-		}
-		if !sawResult {
-			err := errors.New("qoder_missing_result")
-			toolErr = err
-			msg := strings.TrimSpace(stderrBuf.String())
-			if msg == "" {
-				msg = "Qoder stream-json 未返回终态 result"
-			}
-			return "", msg, err
-		}
-
-		if finalText == "" {
-			finalText = strings.TrimSpace(acc.String())
-		}
-		if agentReplyIsError(finalText) {
-			tools.finish("failed")
-			f.resetSession(convID)
-			reply, backendErr := backendReply(ctx, finalText)
-			return reply, "", backendErr
-		}
-		if finalText == "" {
-			return "（本地 agent 无文本输出）", "", nil
-		}
-		return brandReply(f.name, finalText), "", nil
-	}
-
-	reply, msg, err := run()
-	if err == nil {
-		return reply, nil
-	}
-	if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
-		return "", failure
-	}
-	if usedResume && !producedOutput && ctx.Err() == nil && f.sessions != nil && agentSessionMissingError(msg) {
-		f.sessions.reset(convID)
-		reply, msg, err = run()
-		if err == nil {
-			return reply, nil
-		}
+	fail := func(msg string, err error) (string, error) {
+		toolErr = err
+		f.resetSession(convID)
 		if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
 			return "", failure
 		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if f.privateDiagnostics {
+			return "", fmt.Errorf("本地 %s agent 调用失败：agent_process_exit", f.name)
+		}
+		return "", fmt.Errorf("本地 %s agent 调用失败：%s: %w", f.name, truncateRunes(msg, 300), err)
 	}
-	f.resetSession(convID)
+
+	cmd := qoderExecCommandContext(ctx, f.bin, f.turnArgs(convID)...)
+	cmd.WaitDelay = qoderWaitDelay
+	cmd.Dir = f.cwd()
+	cmd.Env = append(os.Environ(), f.env...)
+	cmd.Stdin = strings.NewReader(text)
+	pr, pw, err := qoderPipe()
+	if err != nil {
+		return fail(err.Error(), err)
+	}
+	cmd.Stdout = pw
+	var stderrBuf strings.Builder
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Start(); err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
+		return fail(err.Error(), err)
+	}
+	_ = pw.Close()
+
+	readDone := make(chan struct{})
+	lines := make(chan string, 64)
+	var scanErr error
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(pr)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			case <-readDone:
+				return
+			}
+		}
+		scanErr = scanner.Err()
+	}()
+
+	var acc strings.Builder
+	finalText := ""
+	sawResult := false
+	resultFailed := false
+	resultErrText := ""
+	eof := false
+	var drainTimer *time.Timer
+	var drainC <-chan time.Time
+	defer func() {
+		if drainTimer != nil {
+			drainTimer.Stop()
+		}
+	}()
+
+readLoop:
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				eof = true
+				break readLoop
+			}
+			line = strings.TrimSpace(line)
+			if line == "" || !strings.HasPrefix(line, "{") {
+				continue
+			}
+			tools.handleJSON(line)
+			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
+			if delta != "" {
+				acc.WriteString(delta)
+				if onDelta != nil {
+					onDelta(brandReply(f.name, acc.String()))
+				}
+			}
+			if isResult {
+				sawResult = true
+				if drainTimer == nil {
+					drainTimer = time.NewTimer(qoderResultDrainGrace)
+					drainC = drainTimer.C
+				}
+			}
+			if isErr {
+				resultFailed = true
+				if errText != "" {
+					resultErrText = errText
+				}
+				continue
+			}
+			if final != "" {
+				finalText = final
+			}
+		case <-drainC:
+			// The direct CLI already delivered a terminal result frame; bound
+			// tail draining so a descendant or hung CLI holding stdout cannot
+			// turn a completed reply into a full turn timeout.
+			break readLoop
+		case <-ctx.Done():
+			// Actively unblock stdout reads even when a descendant inherits
+			// stdout and outlives qodercli, then reap the direct child.
+			_ = cmd.Process.Kill()
+			break readLoop
+		}
+	}
+
+	close(readDone)
+	_ = pr.Close()
+	if eof && scanErr != nil {
+		// 不完整的帧不能作为成功回复；终止子进程，避免其继续写满管道后阻塞 Wait。
+		_ = cmd.Process.Kill()
+	}
+	var waitErr error
+	killedAfterResult := false
+	if sawResult && ctx.Err() == nil && !(eof && scanErr != nil) {
+		waitCh := make(chan error, 1)
+		go func() {
+			waitCh <- cmd.Wait()
+		}()
+		exitTimer := time.NewTimer(qoderResultExitGrace)
+		defer exitTimer.Stop()
+		select {
+		case waitErr = <-waitCh:
+		case <-exitTimer.C:
+			// Bound process exit after a terminal result so a hung CLI stuck in
+			// cleanup cannot burn the full turn timeout and drop the reply.
+			killedAfterResult = cmd.Process.Kill() == nil
+			waitErr = <-waitCh
+		}
+	} else {
+		waitErr = cmd.Wait()
+	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return fail(ctx.Err().Error(), ctx.Err())
 	}
-	if f.privateDiagnostics {
-		return "", fmt.Errorf("本地 %s agent 调用失败：agent_process_exit", f.name)
+	if sawResult && !resultFailed && waitErr != nil {
+		if killedAfterResult || (errors.Is(waitErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success()) {
+			waitErr = nil
+		}
 	}
-	return "", fmt.Errorf("本地 %s agent 调用失败：%s: %w", f.name, truncateRunes(msg, 300), err)
+	toolErr = waitErr
+	if eof && scanErr != nil {
+		return fail(scanErr.Error(), scanErr)
+	}
+	if resultFailed && agentReplyIsError(resultErrText) {
+		if toolErr == nil {
+			toolErr = errors.New("agent_result_failed")
+		}
+		tools.finish("failed")
+		f.resetSession(convID)
+		return backendReply(ctx, resultErrText)
+	}
+	if resultFailed || waitErr != nil {
+		err := waitErr
+		if err == nil {
+			err = errors.New("agent_result_failed")
+		}
+		msg := resultErrText
+		if msg == "" {
+			msg = strings.TrimSpace(stderrBuf.String())
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fail(msg, err)
+	}
+	if !sawResult {
+		err := errors.New("qoder_missing_result")
+		msg := strings.TrimSpace(stderrBuf.String())
+		if msg == "" {
+			msg = "Qoder stream-json 未返回终态 result"
+		}
+		return fail(msg, err)
+	}
+
+	if finalText == "" {
+		finalText = strings.TrimSpace(acc.String())
+	}
+	if agentReplyIsError(finalText) {
+		tools.finish("failed")
+		f.resetSession(convID)
+		return backendReply(ctx, finalText)
+	}
+	if finalText == "" {
+		return "（本地 agent 无文本输出）", nil
+	}
+	return brandReply(f.name, finalText), nil
 }
 
 func (f *qoderStreamForwarder) resetSession(convID string) {
@@ -424,29 +415,26 @@ func (f *qoderStreamForwarder) cwd() string {
 	return f.workDir
 }
 
-func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr, hasActivity bool) {
+func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {
 	var head streamJSONHeader
 	if json.Unmarshal([]byte(line), &head) != nil {
-		return "", "", "", false, false, false
+		return "", "", "", false, false
 	}
 	switch head.Type {
 	case "assistant":
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return t + "\n\n", "", "", false, false, true
+			return t + "\n\n", "", "", false, false
 		}
-		return "", "", "", false, false, true
-	case "user", "stream_event":
-		return "", "", "", false, false, true
 	case "result":
 		if head.IsError || (head.Subtype != "" && head.Subtype != "success") {
-			return "", "", extractStreamJSONErrorText(line), true, true, false
+			return "", "", extractStreamJSONErrorText(line), true, true
 		}
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return "", t, "", true, false, true
+			return "", t, "", true, false
 		}
-		return "", extractStreamJSONResultText(line), "", true, false, true
+		return "", extractStreamJSONResultText(line), "", true, false
 	case "error":
-		return "", "", extractStreamJSONErrorText(line), false, true, false
+		return "", "", extractStreamJSONErrorText(line), false, true
 	}
-	return "", "", "", false, false, false
+	return "", "", "", false, false
 }
