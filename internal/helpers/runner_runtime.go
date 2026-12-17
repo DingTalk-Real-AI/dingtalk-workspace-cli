@@ -38,6 +38,7 @@ type runnerTurnKey struct{}
 type runnerTurn struct {
 	strictID string
 	progress func(agentProgress)
+	onSubmit func()
 }
 
 func runnerTurnFrom(ctx context.Context) (runnerTurn, bool) {
@@ -151,6 +152,10 @@ var (
 			return nil, err
 		}
 		switch f := fwd.(type) {
+		case *paseoForwarder:
+			if err := f.preflight(ctx); err != nil {
+				return nil, err
+			}
 		case *orcaForwarder:
 			f.localRunner = true
 			sessionPath := orcaSessionStorePath("runner-" + runnerScopeHash(scope))
@@ -1227,9 +1232,11 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 			"已停止等待，但本轮任务已提交给本机 Orca，可能仍在继续执行，请在 Orca 中确认或手动停止。", meta)
 		return
 	}
-	completedOrca := w.binding.Channel == "orca" && execErr == nil
+	pe := paseoError(execErr)
+	submitted = submitted || (pe != nil && pe.submitted())
+	completedADE := (w.binding.Channel == "orca" || w.binding.Channel == "paseo") && execErr == nil
 	cancelled := cancelledByServer.Load() || errors.Is(execErr, context.Canceled)
-	if cancelled && !submitted && !completedOrca {
+	if cancelled && !submitted && !completedADE {
 		w.completeTask(task, "cancelled", "", "CANCELLED", "task cancelled", meta)
 		return
 	}
@@ -1238,7 +1245,9 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	}
 	if execErr != nil {
 		code, msg := "EXECUTION_FAILED", "local agent execution failed"
-		if orcaErr != nil {
+		if pe != nil {
+			code, msg = strings.ToUpper(pe.Code), pe.Error()
+		} else if orcaErr != nil {
 			code, msg = strings.ToUpper(orcaErr.Code), employeeOrcaTurnFailure(orcaErr).Reply
 			switch orcaErr.Code {
 			case orcaCodeTurnFenced:
@@ -1317,15 +1326,19 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	defer release()
 	s := runnerSessions(w.fwd, key)
 	_, orca := w.fwd.(*orcaForwarder)
-	// Even an implicit Orca hint is a specific chat. A missing local proof
-	// must not silently fall through to an unrelated mapping or a launch.
-	restore, err := w.prepareRunnerResumeSession(s, id, task.ResumeStrict || (orca && id != ""))
+	_, paseo := w.fwd.(*paseoForwarder)
+	// Explicit ADE targets must never fall through to another session.
+	strict := task.ResumeStrict || (paseo && id != "")
+	restore, err := w.prepareRunnerResumeSession(s, id, strict || (orca && id != ""))
 	if err != nil {
 		return "", "", err
 	}
 	turn := runnerTurn{progress: emit}
-	if task.ResumeStrict {
+	if strict {
 		turn.strictID = id
+	}
+	if paseo && restore != nil {
+		turn.onSubmit = func() { restore = nil }
 	}
 	reply, err := runRunnerForwardTurn(context.WithValue(ctx, runnerTurnKey{}, turn), w.fwd, key, prompt, emit)
 	actual := s.currentID()
@@ -1336,7 +1349,7 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 		saveConvSessionMap(s.issuedPath(), w.issued)
 		s.mu.Unlock()
 	}
-	if err == nil && task.ResumeStrict && actual != id {
+	if err == nil && strict && actual != id {
 		err = errRunnerResumeStrictFailed
 	}
 	if err != nil {
@@ -1538,6 +1551,8 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 	case *execForwarder:
 		conv = f.sessions
 	case *piForwarder:
+		conv = f.sessions
+	case *paseoForwarder:
 		conv = f.sessions
 	case *opencode2Forwarder:
 		conv = f.sessions

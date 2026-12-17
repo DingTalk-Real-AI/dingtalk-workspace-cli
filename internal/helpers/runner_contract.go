@@ -629,7 +629,7 @@ func runnerSupportedChannels() []string {
 
 func runnerChannelCapabilities(channel string) []string {
 	switch channel {
-	case "codex", "claudecode", "codebuddy", "workbuddy", "qoder", "qoderwork", "opencode", "opencode2", "pi":
+	case "codex", "claudecode", "codebuddy", "workbuddy", "qoder", "qoderwork", "opencode", "opencode2", "paseo", "pi":
 		return []string{runnerCapStreaming, runnerCapCancel}
 	case "orca":
 		if orcaBotLocalEnabled() {
