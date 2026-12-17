@@ -96,7 +96,7 @@ func TestCrossPlatformCoverageRegistryQueriesAndHonestAssets(t *testing.T) {
 		if err != nil || release.Version != "1.2.3" || release.Prerelease || release.NPM == nil || release.NPM.RegistryURL != srv.URL || release.NPM.Name != npmPackageName || release.NPM.Version != release.Version {
 			t.Fatalf("stable = %#v, %v", release, err)
 		}
-		if len(release.Assets) != 8 || FindSkillsAsset(release.Assets) == nil || FindChecksumsAsset(release.Assets) == nil {
+		if len(release.Assets) != 9 || FindSkillsAsset(release.Assets) == nil || FindChecksumsAsset(release.Assets) == nil {
 			t.Fatal("missing package assets")
 		}
 		for _, asset := range release.Assets {
@@ -104,7 +104,7 @@ func TestCrossPlatformCoverageRegistryQueriesAndHonestAssets(t *testing.T) {
 				t.Fatalf("fabricated asset metadata: %#v", asset)
 			}
 		}
-		for _, platform := range [][2]string{{"darwin", "amd64"}, {"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}, {"windows", "arm64"}} {
+		for _, platform := range [][2]string{{"darwin", "amd64"}, {"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}, {"windows", "arm64"}, {"openharmony", "arm64"}} {
 			if _, err := FindBinaryAssetFor(release.Assets, platform[0], platform[1]); err != nil {
 				t.Fatal(err)
 			}
