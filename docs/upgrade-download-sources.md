@@ -43,26 +43,28 @@ npm/pnpm 安装支持 `auto` 和 `npmmirror`，后者将镜像 Registry 交给�
 - `darwin-arm64`、`darwin-x64`
 - `linux-arm64`、`linux-x64`
 - `win32-arm64`、`win32-x64`
+- `openharmony-arm64`
 - `skills`
 
-每包只包含 package.json、一个现有发布归档及对应 checksums.txt 记录。平台包声明 npm 的 os/cpu；技能包跨平台共享。原来的全平台主包与安装脚本保持兼容。
+开启分包后，主包通过 `optionalDependencies` 指定 8 个分包的精确版本。只有平台包声明 `os` 和 `cpu`。每个分包只含 `package.json`、一个发布归档及对应的 `checksums.txt`。安装器分别查找同版本的平台包和 Skills 包，缺包或只找到旧版本时回退到主包 `assets/`，SHA256 校验失败则停止安装。
+
+过渡期主包保留全平台 `assets/`。若平台包与 Skills 包合计约 40–48 MB，启用可选依赖后单次冷缓存 `npm i -g` 下载量预计增加约 30%（约 +40–48 MB）。实际增量随平台、版本和缓存而异。用 v1.0.73 归档在本地重新打包，主包约 144.5 MB，鸿蒙 arm64 额外下载约 19.4 MB（13.4%），Linux x64 约 22.3 MB（15.5%）。后续剥离主包 `assets/` 后再缩减下载量。
 
 ## 打包和发布
 
-对已有公共发布资源（六个平台归档、技能包及 checksums.txt）执行：
+在对应版本的源码目录下，备齐平台归档、Skills 包和 `checksums.txt` 后执行以下命令。
 
 ```sh
-node scripts/release/stage-npm-splits.cjs /absolute/path/to/dist 1.0.69
+DWS_STAGE_NPM_SPLITS=1 DWS_PACKAGE_DIST_DIR=/absolute/path/to/dist \
+  sh scripts/release/stage-npm-package.sh "$VERSION"
 node scripts/release/publish-npm-splits.cjs /absolute/path/to/dist/npm-split --publish
 ```
 
-先将全部资源与 checksums.txt 匹配，生成七包，再准备 tarball 并检查所有精确版本的发布状态；已存在版本只有 integrity 相同才复用。使用 `release-VERSION` dist-tag，不移动主包 latest/beta。发布中断后可重跑，不能覆盖已经发布的不同内容。
+仅当 `DWS_STAGE_NPM_SPLITS=1` 时才保留可选依赖并生成分包。开关未设置或为其他值时，主包清单不引用未发布的分包。补发历史版本时，以该版本模板为准。带 `dwsUpgrade` 但没有鸿蒙可选依赖的模板生成 7 包，无 `dwsUpgrade` 则跳过分包。已存在的版本只有 integrity 相同才复用。分包仅使用 `release-VERSION` 标签。
 
 npm 接受上传后可能仍在处理。发布脚本先提交分包，再等待精确版本元数据可读并核对 integrity；最多等待 10 分钟，不将“上传已接受”直接视为“发布已验证”。
 
-公共 Release 工作流通过仓库变量 `DWS_STAGE_NPM_SPLITS=1` 开启此步骤，正式版和 beta 共用同一流程，并在主包渠道更新前发布分包。启用前须在七个包上分别配置 GitHub Actions Trusted Publisher，绑定 `DingTalk-Real-AI/dingtalk-workspace-cli` 的 `release.yml`（Environment 留空），并允许 `npm publish`；CI 通过 OIDC 发布，不注入 NPM_TOKEN。不存在的包须先由维护者初始化所有权；新建信任配置须在 2 天内首次成功发布，配置时间应与上线协调。上述脚本在本地运行时仍需维护者交互认证，不能使用 GitHub Actions OIDC。历史主包修复路径不重打包旧主包；独立分包脚本可补发旧版本。不改变部署流程或其他发行版的发布流程。
+公共 Release 工作流通过仓库变量 `DWS_STAGE_NPM_SPLITS=1` 开启此步骤，正式版和 beta 共用同一流程，先发布并校验分包，再发布主包。启用前须在 8 个包上分别配置 GitHub Actions Trusted Publisher，绑定 `DingTalk-Real-AI/dingtalk-workspace-cli` 的 `release.yml`（Environment 留空），并允许 `npm publish`；CI 通过 OIDC 发布，不注入 NPM_TOKEN。不存在的包须先由维护者初始化所有权；新建信任配置须在 2 天内首次成功发布，配置时间应与上线协调。上述脚本在本地运行时仍需维护者交互认证，不能使用 GitHub Actions OIDC。
 
 npmmirror 是 npmjs 的只读镜像；先发布到 npmjs，再等待镜像同步或使用 `cnpm sync PACKAGE` 请求同步。镜像版本元数据可读后，还需核对 tarball 下载与 integrity，不能仅凭同步请求成功判断资源可用。
-
-本次代码不含对 npm/pnpm 主包安装体积的重构；包管理器安装仍按现有主包处理。
 

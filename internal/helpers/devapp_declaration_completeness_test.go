@@ -14,6 +14,7 @@
 package helpers
 
 import (
+	"encoding/json"
 	"reflect"
 	"sort"
 	"strings"
@@ -57,6 +58,39 @@ func TestDevRepresentativeResultContractsReachContractFinal(t *testing.T) {
 			t.Fatalf("paginated list contract = %#v", final)
 		}
 	}
+	// 数据范围查询不分页；两套条件组都只以外部 userId 返回工号。
+	dataScopeUsersSchemaCheck := func(t *testing.T, final contract.ContractFinalPayload) {
+		t.Helper()
+		if final.Pagination != nil {
+			t.Fatalf("data scope leaf must not declare pagination, got %#v", final.Pagination)
+		}
+		type schemaNode struct {
+			Type       string                `json:"type"`
+			Properties map[string]schemaNode `json:"properties"`
+			Items      *schemaNode           `json:"items"`
+		}
+		var schema schemaNode
+		if err := json.Unmarshal(final.Result.DataSchema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		item := schema.Properties["items"].Items
+		if item == nil || item.Properties["contentType"].Type != "string" ||
+			item.Properties["pendingContentType"].Type != "string" || item.Properties["pendingType"].Type != "integer" {
+			t.Fatalf("expected separate current and pending content types and integer pendingType: %#v", item)
+		}
+		for _, key := range []string{"conditionGroups", "pendingConditionGroups"} {
+			group := item.Properties[key].Items
+			if group == nil || group.Items == nil {
+				t.Fatalf("%s must have a nested condition schema", key)
+			}
+			ids := group.Items.Properties["ids"].Items
+			users := group.Items.Properties["users"].Items
+			if ids == nil || ids.Type != "string" || users == nil ||
+				len(users.Properties) != 1 || users.Properties["userId"].Type != "string" {
+				t.Fatalf("%s must retain string ids and only string userId in users: %#v", key, group.Items)
+			}
+		}
+	}
 	tests := []struct {
 		canonical string
 		outcomes  []contract.ResultOutcome
@@ -68,6 +102,7 @@ func TestDevRepresentativeResultContractsReachContractFinal(t *testing.T) {
 			check:     paginationCheck,
 		},
 		{canonical: "dev.list_dev_app_permissions", outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, check: paginationCheck},
+		{canonical: "dev.list_dev_app_data_scopes", outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, check: dataScopeUsersSchemaCheck},
 		{canonical: "dev.list_dev_app_events", outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, check: paginationCheck},
 		{canonical: "dev.list_dev_app_versions", outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, check: paginationCheck},
 		{canonical: "dev.get_dev_app", outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}},
@@ -204,6 +239,30 @@ func isBareDevCobraLeaf(cmd *cobra.Command) bool {
 		}
 	}
 	return false
+}
+
+// TestDevPermissionDataScopeGroupPrintsHelp 验证 `dws dev app permission data-scope`
+// 裸调用只打印帮助并列出 get，而不是调用上游工具。
+func TestDevPermissionDataScopeGroupPrintsHelp(t *testing.T) {
+	runner := &captureRunner{}
+	root := newDevAppTestRoot(runner)
+	out, _, err := runRootBuffered(t, root, "dev", "app", "permission", "data-scope")
+	if err != nil {
+		t.Fatalf("data-scope group help error = %v", err)
+	}
+	if help := out.String(); !strings.Contains(help, "Available Commands:") || !strings.Contains(help, "get") {
+		t.Fatalf("help output 未列出 get: %q", help)
+	}
+	if runner.last.Tool != "" {
+		t.Fatalf("裸调用分组触发了上游调用: Tool = %q", runner.last.Tool)
+	}
+	group, _, err := root.Find([]string{"dev", "app", "permission", "data-scope"})
+	if err != nil || group.RunE == nil {
+		t.Fatalf("data-scope group = %v", err)
+	}
+	if err := group.RunE(group, nil); err != nil {
+		t.Fatalf("data-scope RunE error = %v", err)
+	}
 }
 
 var (

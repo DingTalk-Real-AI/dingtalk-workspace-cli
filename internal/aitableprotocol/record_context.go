@@ -3,7 +3,10 @@
 
 package aitableprotocol
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // RecordClientTokenHeader carries the persisted creation intent outside the
 // published record_upsert business schema. It is not a tracing identifier.
@@ -34,4 +37,16 @@ func RecordUpsertWireParams(product, tool string, params map[string]any) (map[st
 		}
 	}
 	return wire, token, nil
+}
+
+type singleRecordPageRequestKey struct{}
+
+// WithSingleRecordPageRequest prevents the MCP runner from replaying a page
+// behind the shortcut's request counter.
+func WithSingleRecordPageRequest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, singleRecordPageRequestKey{}, true)
+}
+
+func IsSingleRecordPageRequest(ctx context.Context, product, tool string) bool {
+	return product == "aitable" && tool == "query_records" && ctx.Value(singleRecordPageRequestKey{}) == true
 }

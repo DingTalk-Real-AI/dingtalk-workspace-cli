@@ -77,6 +77,7 @@ func devAppEnvelopeRegressionChecklist() []struct {
 		{"permission list", []string{"dev", "app", "permission", "list", "--unified-app-id", "u-1"}, false},
 		{"permission add", []string{"dev", "app", "permission", "add", "--unified-app-id", "u-1", "--scope-values", "Contact.User.mobile", "--dry-run"}, true},
 		{"permission remove", []string{"dev", "app", "permission", "remove", "--unified-app-id", "u-1", "--scope-values", "Contact.User.mobile", "--dry-run"}, true},
+		{"permission data-scope get", []string{"dev", "app", "permission", "data-scope", "get", "--unified-app-id", "u-1"}, false},
 		{"member list", []string{"dev", "app", "member", "list", "--unified-app-id", "u-1"}, false},
 		{"member add", []string{"dev", "app", "member", "add", "--unified-app-id", "u-1", "--user-ids", "user-1", "--member-type", "DEVELOPER", "--dry-run"}, true},
 		{"member remove", []string{"dev", "app", "member", "remove", "--unified-app-id", "u-1", "--user-ids", "user-1", "--member-type", "DEVELOPER", "--dry-run"}, true},

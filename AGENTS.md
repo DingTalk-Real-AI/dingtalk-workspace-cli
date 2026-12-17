@@ -11,6 +11,9 @@ unrelated work, and use `gofmt` for every modified Go file.
 - Optional diagnostic MCP dump (not a Schema pin): `make fetch-mcp-metadata` (requires `dws auth login`; writes under `artifacts/`)
 - Check generated drift + assembly determinism: `./scripts/policy/check-generated-drift.sh`
 - Check the Schema contract: `./scripts/policy/check-schema-catalog.sh`
+- Coverage gates require 80% of changed executable Go statements. With no
+  such changes, the changed-code check reports `n/a`. The aggregate gate
+  requires 75% overall and reports the merge-base trend by default.
 - Coverage-gate test naming: tests that carry coverage for the macOS platform
   gate must be named `TestCrossPlatformCoverage*` (or `TestAllShortcuts*`);
   `scripts/policy/run-platform-coverage-gate.sh` only selects those prefixes,

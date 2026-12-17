@@ -6,6 +6,7 @@ package aitable
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -15,9 +16,28 @@ import (
 // recordQueryReadPolicy makes ordinary-read safeguards opt-in. Exact-ID reads,
 // write verification and shared composite scans retain their existing policy.
 type recordQueryReadPolicy struct {
+	budget   *recordQueryPageBudget
 	pageSize int
 	scan     bool
 	ctx      context.Context // Set only for a bounded timeout fallback; never mutates Cobra state.
+}
+
+const (
+	recordQueryPageLimitRule    = "--page-limit 必须为正整数，单位为记录分页请求次数"
+	recordQueryPageLimitExample = "dws aitable +record-query --base-id B --table-id T --page-limit 2"
+)
+
+func validateRecordQueryPageLimit(limit int) error {
+	if limit <= 0 {
+		return apperrors.NewValidation(fmt.Sprintf("%s，收到 %d", recordQueryPageLimitRule, limit))
+	}
+	return nil
+}
+
+// The ordinary window and its one fallback share the same request budget.
+type recordQueryPageBudget struct {
+	remaining int
+	attempts  int
 }
 
 // recordQueryReadState retains earlier count evidence when a terminal response
@@ -35,13 +55,17 @@ var errRecordQueryAmbiguousEmpty = errors.New("query_records legacy empty respon
 // queryRecordWindowForScan retries a recognized size/legacy-shape problem or an
 // eligible large-page RPC timeout once. It discards the failed attempt and restarts at the
 // caller's original cursor, so results from separate attempts are never merged.
-func queryRecordWindowForScan(rt *shortcut.RuntimeContext, params map[string]any, limit int) (recordQueryWindow, error) {
-	window, err := queryRecordWindowWithPolicy(rt, params, limit, recordQueryReadPolicy{pageSize: recordQueryScanPageSize, scan: true})
+func queryRecordWindowForScan(rt *shortcut.RuntimeContext, params map[string]any, limit int, budget *recordQueryPageBudget) (recordQueryWindow, error) {
+	window, err := queryRecordWindowWithPolicy(rt, params, limit, recordQueryReadPolicy{pageSize: recordQueryScanPageSize, scan: true, budget: budget})
+	if budget != nil && budget.remaining == 0 {
+		return window, err
+	}
 	policy, cancel, retry := recordQueryFallbackPolicy(rt, err)
 	if !retry {
 		return window, err
 	}
 	defer cancel()
+	policy.budget = budget
 	return queryRecordWindowWithPolicy(rt, params, limit, policy)
 }
 

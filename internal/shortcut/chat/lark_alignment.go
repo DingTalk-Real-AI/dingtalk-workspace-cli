@@ -237,6 +237,7 @@ var MessagesReply = shortcut.Shortcut{
 		{Name: "idempotency-key", Type: shortcut.FlagString, Desc: "--uuid 的 lark-cli 对齐别名" + "；" + replyExtensionConstraint},
 		{Name: "at-open-dingtalk-ids", Type: shortcut.FlagStringSlice, Desc: "群回复中 @ 的 openDingTalkId 列表；自动补齐缺少的提及占位符；" + replyTargetConstraint},
 		{Name: "at-all", Type: shortcut.FlagBool, Desc: "群回复中 @所有人；" + replyTargetConstraint},
+		{Name: helpers.GroupRoleMentionFlag, Type: shortcut.FlagStringSlice, Desc: "个人普通群引用回复中 @ 的群身份 ID，逗号分隔（用 chat +chat-role-list 查询）；正文须有对应的 <@openGroupRoleId>；Bot/Thread/单聊不支持；" + replyTargetConstraint},
 		shortcut.AIMessageTagFlag(),
 	}, chatDeliveryFlags()...),
 	Constraints: []shortcut.Constraint{
@@ -267,11 +268,19 @@ var MessagesReply = shortcut.Shortcut{
 			return executeReplyExtensions(rt, target)
 		}
 		refSender := target.sender
+		if rt.Changed(helpers.GroupRoleMentionFlag) {
+			if err := rejectGroupRoleReplyTarget(rt, target.conversationID); err != nil {
+				return err
+			}
+		}
 		params := rt.AddAIMessageTag(map[string]any{
 			"openConversationId": target.conversationID,
 			"msgType":            "reply",
 		})
 		ids, atAll := addReplyMentionParams(rt, params, false)
+		if roles := uniqueShortcutStrings(rt.StrSlice(helpers.GroupRoleMentionFlag)); len(roles) > 0 {
+			params["atOpenGroupRoleIds"] = roles
+		}
 		body := helpers.PrepareChatReplyMentions(rt.StrFirst("text", "markdown", "content"), ids, atAll, true)
 		params["content"] = helpers.ChatQuoteContent(replyMessageID(rt), refSender, body, ids, atAll)
 		if value := rt.StrFirst("idempotency-key", "uuid"); value != "" {

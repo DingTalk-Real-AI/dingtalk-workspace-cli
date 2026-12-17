@@ -42,6 +42,9 @@ func npmSplitSuffix(asset string) (string, error) {
 	if asset == skillsZipName {
 		return "skills", nil
 	}
+	if asset == npmPackageBinaryName("openharmony", "arm64") {
+		return "openharmony-arm64", nil
+	}
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		for _, goarch := range []string{"amd64", "arm64"} {
 			if asset != npmPackageBinaryName(goos, goarch) {
