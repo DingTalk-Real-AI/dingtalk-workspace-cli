@@ -353,6 +353,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	go func() {
 		defer w.wg.Done()
 		consumerDone <- consumer(ctx, personal.EventXiaodingTaskAvailable, InternalPersonalEventCallbacks{
+			SourceID: runnerPersonalStreamSourceID(binding.DeviceID),
 			OnReady: func() {
 				select {
 				case readyCh <- struct{}{}:

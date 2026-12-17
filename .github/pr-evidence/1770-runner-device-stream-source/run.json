@@ -1,0 +1,30 @@
+{
+  "command": {
+    "code_sha": "4f1fc7c8f972bca81f10ffa7b4dcb0267d91240b",
+    "go": "go version go1.26.7 darwin/arm64",
+    "environment": {
+      "DWS_DISABLE_KEYCHAIN": "1"
+    },
+    "command": [
+      "go",
+      "test",
+      "-mod=readonly",
+      "-json",
+      "-count=1",
+      "-race",
+      "-run",
+      "^TestCrossPlatformCoverage(Runner(PersonalStreamSourceID|PersonalTransportReady|WorkerPassesDeviceStreamSourceID|StartTaskWithRetry|Command|Connect|BindingLimit)|InternalPersonalEvent|ConsumeInternalPersonalEvent|RunnerSharedSubscription)",
+      "./internal/helpers",
+      "./internal/app"
+    ],
+    "recorded_at_utc": "2026-12-17T07:43:45 UTC",
+    "exit_code": 0,
+    "raw_jsonl_sha256": "1654e3f3145178df1866aafe6cb7648867e05cc0d2a174a6b6e869a4537e1e70",
+    "passed": 21,
+    "failed": 0,
+    "skipped": 0,
+    "top_level": 10,
+    "subtests": 11,
+    "changed_coverage": "100.0000% (20/20 statements; target 80.0000%)"
+  }
+}

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -326,4 +327,54 @@ func TestCrossPlatformCoverageRunnerTransientBindingLookup(t *testing.T) {
 			t.Fatal("cancelled lookup retried", err)
 		}
 	})
+}
+
+func TestCrossPlatformCoverageRunnerPersonalStreamSourceID(t *testing.T) {
+	if got := runnerPersonalStreamSourceID(""); got != "" {
+		t.Fatalf("empty deviceID = %q, want empty", got)
+	}
+	if got := runnerPersonalStreamSourceID("   \t\n "); got != "" {
+		t.Fatalf("blank deviceID = %q, want empty", got)
+	}
+
+	const wantGoldenA = "open-lr-098500fd8d1d"
+	gotA := runnerPersonalStreamSourceID("device-alpha-secret")
+	gotATrimmed := runnerPersonalStreamSourceID("  device-alpha-secret \n")
+	gotB := runnerPersonalStreamSourceID("device-beta-secret")
+
+	openPattern := regexp.MustCompile(`^open-lr-[0-9a-f]{12}$`)
+	if !openPattern.MatchString(gotA) {
+		t.Fatalf("unexpected sourceId format: %q", gotA)
+	}
+	if gotA != wantGoldenA {
+		t.Fatalf("golden sourceId = %q, want %q (domain separator / truncation contract)", gotA, wantGoldenA)
+	}
+	if gotA != gotATrimmed {
+		t.Fatalf("trimmed deviceID mismatch: %q vs %q", gotA, gotATrimmed)
+	}
+	if gotA == gotB {
+		t.Fatalf("distinct devices collided on sourceId %q", gotA)
+	}
+	if strings.Contains(gotA, "alpha") || strings.Contains(gotA, "secret") {
+		t.Fatalf("sourceId leaked raw deviceID: %q", gotA)
+	}
+
+	origHooks := edition.Get()
+	custom := *origHooks
+	custom.PersonalEventSourceID = "corp"
+	edition.Override(&custom)
+	t.Cleanup(func() { edition.Override(origHooks) })
+
+	const wantGoldenCustom = "corp-lr-098500fd8d1d"
+	gotCustom := runnerPersonalStreamSourceID("device-alpha-secret")
+	corpPattern := regexp.MustCompile(`^corp-lr-[0-9a-f]{12}$`)
+	if !corpPattern.MatchString(gotCustom) {
+		t.Fatalf("unexpected custom edition sourceId format: %q", gotCustom)
+	}
+	if gotCustom != wantGoldenCustom {
+		t.Fatalf("custom edition golden sourceId = %q, want %q", gotCustom, wantGoldenCustom)
+	}
+	if strings.TrimPrefix(gotCustom, "corp-") != strings.TrimPrefix(gotA, "open-") {
+		t.Fatalf("hash suffix changed across editions: %q vs %q", gotCustom, gotA)
+	}
 }

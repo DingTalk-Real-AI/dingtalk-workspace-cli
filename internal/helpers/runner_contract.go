@@ -29,6 +29,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 const (
@@ -573,6 +574,19 @@ func resolveDefaultRunnerBinding(ctx context.Context, identity *runnerIdentity, 
 func runnerScopeHash(key string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(key)))
 	return fmt.Sprintf("%x", sum[:16])
+}
+
+// runnerPersonalStreamSourceID derives a stable per-device personal stream
+// sourceId so multiple machines under the same DingTalk account receive
+// wake-up events concurrently without sharing one cloud connection, while
+// multiple Runners on the same machine still share one local event bus.
+func runnerPersonalStreamSourceID(deviceID string) string {
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("runner-stream-source-v1\x00" + deviceID))
+	return fmt.Sprintf("%s-lr-%x", edition.PersonalEventSourceID(), sum[:6])
 }
 
 type runnerIdentity struct {

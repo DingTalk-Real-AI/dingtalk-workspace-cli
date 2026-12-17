@@ -2008,3 +2008,48 @@ func TestCrossPlatformCoverageRunnerStartTaskWithRetry(t *testing.T) {
 		})
 	})
 }
+
+func TestCrossPlatformCoverageRunnerWorkerPassesDeviceStreamSourceID(t *testing.T) {
+	bridge := &fakeRunnerBridge{}
+	testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return bridge })
+	testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) {
+		return &fakeRunnerProgressForwarder{}, nil
+	})
+
+	runOnce := func(binding runnerBinding) string {
+		t.Helper()
+		var gotSourceID string
+		ctx, cancel := context.WithCancel(t.Context())
+		testseam.Swap(t, &internalPersonalEventConsumer, func(c context.Context, eventKey string, cb InternalPersonalEventCallbacks) error {
+			if eventKey != personal.EventXiaodingTaskAvailable {
+				t.Errorf("unexpected eventKey %q", eventKey)
+			}
+			gotSourceID = cb.SourceID
+			cancel()
+			<-c.Done()
+			return nil
+		})
+		if err := runRunnerWorker(ctx, binding); err != nil {
+			t.Fatalf("runRunnerWorker(%s) error = %v", binding.BindingID, err)
+		}
+		return gotSourceID
+	}
+
+	srcA1 := runOnce(runnerBinding{BindingID: "lr-a1", DeviceID: "dev-machine-a", Name: "MacA-Codex", Channel: "codex"})
+	srcA2 := runOnce(runnerBinding{BindingID: "lr-a2", DeviceID: "dev-machine-a", Name: "MacA-Orca", Channel: "orca"})
+	srcB := runOnce(runnerBinding{BindingID: "lr-b1", DeviceID: "dev-machine-b", Name: "MacB-Codex", Channel: "codex"})
+	srcEmpty := runOnce(runnerBinding{BindingID: "lr-legacy", DeviceID: "", Name: "Legacy", Channel: "codex"})
+
+	if srcA1 == "" || srcA1 != runnerPersonalStreamSourceID("dev-machine-a") {
+		t.Fatalf("srcA1 = %q, want %q", srcA1, runnerPersonalStreamSourceID("dev-machine-a"))
+	}
+	if srcA1 != srcA2 {
+		t.Fatalf("same-device runners must share sourceId: %q vs %q", srcA1, srcA2)
+	}
+	if srcB == "" || srcB == srcA1 {
+		t.Fatalf("distinct devices must use distinct sourceIds: A=%q B=%q", srcA1, srcB)
+	}
+	if srcEmpty != "" {
+		t.Fatalf("empty DeviceID should pass empty SourceID override, got %q", srcEmpty)
+	}
+}
