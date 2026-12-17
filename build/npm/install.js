@@ -406,28 +406,36 @@ function destinationExistsError(destination) {
 
 // shortcut: 单用户 CLI 场景，不防同用户恶意进程在 copy/unlink 间隙调包或原地改写文件。
 function moveRegularFileNoReplaceSync(source, destination, mode, linkFn) {
-  let copy = false;
+  const original = fs.lstatSync(source, { bigint: true });
+  let published, srcFd, dstFd;
   try {
-    linkFn(source, destination);
-  } catch (err) {
-    if (err.code === "EEXIST") throw destinationExistsError(destination);
-    if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err.code)) throw err;
-    if (pathExistsLexicallySync(destination)) throw destinationExistsError(destination);
-    copy = true;
-  }
-  let published;
-  try {
-    if (copy) fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
-    published = fs.lstatSync(destination, { bigint: true });
-    if (copy) fs.chmodSync(destination, mode & 0o777);
+    try {
+      linkFn(source, destination);
+      published = original;
+    } catch (err) {
+      if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err.code)) throw err;
+      srcFd = fs.openSync(source, "r");
+      dstFd = fs.openSync(destination, "wx", 0o600);
+      published = fs.fstatSync(dstFd, { bigint: true });
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      for (let n; (n = fs.readSync(srcFd, chunk)) > 0;) {
+        for (let offset = 0; offset < n;) {
+          const written = fs.writeSync(dstFd, chunk, offset, n - offset);
+          if (!written) throw new Error(`Skill copy made no progress: ${destination}`);
+          offset += written;
+        }
+      }
+      fs.fchmodSync(dstFd, mode & 0o777);
+    } finally {
+      try { if (dstFd !== undefined) fs.closeSync(dstFd); }
+      finally { if (srcFd !== undefined) fs.closeSync(srcFd); }
+    }
     fs.unlinkSync(source);
   } catch (err) {
-    if (!published && err.code === "EEXIST") throw err;
+    if (!published && err.code === "EEXIST") throw destinationExistsError(destination);
     try {
-      const live = fs.lstatSync(destination, { bigint: true, throwIfNoEntry: false });
-      if (live && (!published || (live.dev === published.dev && live.ino === published.ino))) {
-        fs.unlinkSync(destination);
-      }
+      const live = published && fs.lstatSync(destination, { bigint: true, throwIfNoEntry: false });
+      if (live && live.dev === published.dev && live.ino === published.ino) fs.unlinkSync(destination);
     } catch (cleanupErr) {
       err.message += `; failed to retract ${destination}: ${cleanupErr.message}`;
     }
@@ -651,8 +659,7 @@ function movePathRecoverablySync(src, dest, options = {}) {
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   try {
-    const sourceDev = fs.lstatSync(src, { bigint: true }).dev;
-    if (sourceDev === fs.statSync(path.dirname(dest), { bigint: true }).dev) {
+    if (fs.lstatSync(src, { bigint: true }).dev === fs.statSync(path.dirname(dest), { bigint: true }).dev) {
       renameFn(src, dest);
       return;
     }

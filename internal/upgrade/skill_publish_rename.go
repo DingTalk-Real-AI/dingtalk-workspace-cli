@@ -58,7 +58,7 @@ func renameSkillPathNoReplaceFallback(source, destination string) (string, error
 	case info.IsDir():
 		return renameSkillDirNoReplaceFallback(source, destination)
 	case info.Mode().IsRegular():
-		return "", renameSkillFileNoReplaceFallback(source, destination, info)
+		return renameSkillFileNoReplaceFallback(source, destination, info)
 	default:
 		return "", &os.LinkError{
 			Op: "rename", Old: source, New: destination,
@@ -174,7 +174,8 @@ func moveSkillDirChildNoReplace(source, destination string) error {
 		_, err := renameSkillDirNoReplaceFallback(source, destination)
 		return err
 	case info.Mode().IsRegular():
-		return renameSkillFileNoReplaceFallback(source, destination, info)
+		_, err := renameSkillFileNoReplaceFallback(source, destination, info)
+		return err
 	case info.Mode()&os.ModeSymlink != 0:
 		return renameSkillSymlinkNoReplaceFallback(source, destination)
 	default:
@@ -262,29 +263,36 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 	return nil
 }
 
-// Both link and exclusive creation refuse to overwrite an existing file.
-func renameSkillFileNoReplaceFallback(source, destination string, published os.FileInfo) error {
-	if err := skillPathLink(source, destination); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
-		}
-		canCopy := errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
-			errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOSYS)
-		if !canCopy || isCrossDeviceError(err) {
-			return fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
-		}
+func skillFileMatches(path string, created os.FileInfo) bool {
+	live, err := skillPathLstat(path)
+	return err == nil && created != nil && os.SameFile(created, live)
+}
+
+// Only a copy needs a new identity. A successful link preserves the staged inode.
+func renameSkillFileNoReplaceFallback(source, destination string, published os.FileInfo) (string, error) {
+	var claimID string
+	err := skillPathLink(source, destination)
+	if err != nil && !errors.Is(err, os.ErrExist) && !isCrossDeviceError(err) &&
+		(errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
+			errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOSYS)) {
 		published, err = copySkillFileForMove(source, destination, published.Mode().Perm())
-		if err != nil {
-			return err
+		if err == nil {
+			if !skillFileMatches(destination, published) {
+				return "", fmt.Errorf("%w: %s", ErrSkillPathPublicationUncertain, destination)
+			}
+			claimID = skillPathFileIdentity(destination)
 		}
 	}
-	if err := skillPathRemove(source); err != nil {
-		if live, statErr := skillPathLstat(destination); statErr == nil && os.SameFile(published, live) {
-			return errors.Join(err, skillPathRemove(destination))
-		}
-		return err
+	if errors.Is(err, os.ErrExist) {
+		return "", &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
 	}
-	return nil
+	if err != nil {
+		return "", fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
+	}
+	if err = skillPathRemove(source); err != nil && skillFileMatches(destination, published) {
+		err = errors.Join(err, skillPathRemove(destination))
+	}
+	return claimID, err
 }
 
 // shortcut: 单用户 CLI 场景，不防同用户恶意进程在 copy/unlink 间隙调包或原地改写文件。
@@ -297,22 +305,20 @@ func copySkillFileForMove(src, dst string, mode os.FileMode) (created os.FileInf
 	if err != nil {
 		return nil, errors.Join(err, in.Close())
 	}
+	created, err = out.Stat()
 	defer func() {
 		err = errors.Join(err, out.Close(), in.Close())
-		if err != nil {
+		if err != nil && skillFileMatches(dst, created) {
 			err = errors.Join(err, skillPathRemove(dst))
 		}
 	}()
-	if _, err := skillPathCopyBytes(out, in); err != nil {
-		return nil, err
+	if err == nil {
+		_, err = skillPathCopyBytes(out, in)
 	}
-	if err := out.Chmod(mode); err != nil {
-		return nil, err
+	if err == nil {
+		err = errors.Join(out.Chmod(mode), skillPathSync(out))
 	}
-	if err := skillPathSync(out); err != nil {
-		return nil, err
-	}
-	return out.Stat()
+	return created, err
 }
 
 // renameSkillSymlinkNoReplaceFallback recreates the link at the destination

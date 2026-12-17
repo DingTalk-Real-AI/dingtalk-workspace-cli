@@ -334,13 +334,55 @@ func TestCrossPlatformCoverageLinklessSkillMove(t *testing.T) {
 			}
 		})
 	}
+	t.Run("publish copy", func(t *testing.T) {
+		src, dst := fixture(t, syscall.EPERM)
+		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
+		pub, err := PublishSkillPathNoReplace(src, dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ReleaseSkillPathPublications([]SkillPathPublication{pub})
+		assertFileContent(t, dst, "skill")
+	})
+	t.Run("replace after publication", func(t *testing.T) {
+		src, dst := fixture(t, syscall.EPERM)
+		testseam.Swap(t, &skillPathRenameNoReplace, func(from, to string) (string, error) {
+			id, err := renameSkillPathNoReplaceFallback(from, to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(to, to+".moved"); err != nil {
+				t.Fatal(err)
+			}
+			return id, os.WriteFile(to, []byte("other"), 0o644)
+		})
+		if _, err := PublishSkillPathNoReplace(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
+			t.Fatalf("replacement: %v", err)
+		}
+		assertFileContent(t, dst, "other")
+	})
+	t.Run("unconfirmed copy keeps source", func(t *testing.T) {
+		src, dst := fixture(t, syscall.EPERM)
+		testseam.Swap(t, &skillPathLstat, func(path string) (os.FileInfo, error) {
+			if path == dst {
+				return nil, os.ErrPermission
+			}
+			return os.Lstat(path)
+		})
+		if _, err := renameSkillPathNoReplaceFallback(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
+			t.Fatalf("unconfirmed copy: %v", err)
+		}
+		assertFileContent(t, src, "skill")
+	})
 	for _, linkErr := range []error{os.ErrExist, syscall.EPERM} {
 		t.Run("occupied", func(t *testing.T) {
 			src, dst := fixture(t, linkErr)
 			if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := renameSkillPathNoReplaceFallback(src, dst); !errors.Is(err, os.ErrExist) {
+			_, err := renameSkillPathNoReplaceFallback(src, dst)
+			var collision *os.LinkError
+			if !errors.Is(err, os.ErrExist) || !errors.As(err, &collision) || collision.Op != "rename" {
 				t.Fatalf("occupied target: %v", err)
 			}
 			assertFileContent(t, src, "skill")

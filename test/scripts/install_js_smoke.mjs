@@ -699,39 +699,45 @@ for (const platform of ["openharmony", "link-fallback", "EPERM", "ENOTSUP"]) {
 scenario("file moves keep existing targets and retract only their own failed copies", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dws-linkless-"));
   const src = path.join(root, "src"), dst = path.join(root, "dst");
-  const { linkSync, copyFileSync, chmodSync, unlinkSync, lstatSync } = fs;
+  const { linkSync, openSync, readSync, writeSync, fchmodSync, unlinkSync, lstatSync } = fs;
   const fail = code => Object.assign(new Error(code), { code });
   try {
     writeFile(src, "payload", 0o755);
     for (const code of ["EEXIST", "EXDEV", "EIO"]) {
       fs.linkSync = () => { throw fail(code); };
-      fs.copyFileSync = () => assert.fail("unexpected per-file copy");
+      fs.openSync = () => assert.fail("unexpected per-file copy");
       const move = () => movePathRecoverablySync(src, dst, { copyFn() { throw fail("TREE"); } });
       assert.throws(move, { code: code === "EXDEV" ? "TREE" : code });
     }
     fs.linkSync = () => { throw fail("EPERM"); };
-    fs.copyFileSync = (source, target, flags) => {
-      assert.equal(flags, fs.constants.COPYFILE_EXCL);
-      writeFile(target, "existing");
-      copyFileSync(source, target, flags);
-    };
-    assert.throws(() => movePathRecoverablySync(src, dst), { code: "EEXIST" });
-    assert.equal(fs.readFileSync(dst, "utf8"), "existing");
-    unlinkSync(dst);
-    for (const op of ["copyFileSync", "chmodSync", "unlinkSync"]) {
+    for (const code of ["EIO", "EEXIST"]) {
+      fs.openSync = (file, flags, mode) => {
+        if (file === src) {
+          writeFile(dst, "existing");
+          if (code === "EIO") throw fail(code);
+        }
+        if (file === dst && flags !== "w") assert.equal(flags, "wx");
+        return openSync(file, flags, mode);
+      };
+      assert.throws(() => movePathRecoverablySync(src, dst), { code });
+      fs.openSync = openSync;
+      assert.equal(fs.readFileSync(dst, "utf8"), "existing");
+      unlinkSync(dst);
+    }
+    for (const op of ["readSync", "writeSync", "fchmodSync", "unlinkSync"]) {
       const error = fail("EIO");
-      Object.assign(fs, { copyFileSync, chmodSync, unlinkSync });
       fs[op] = file => {
-        if (op === "copyFileSync") writeFile(dst, "partial");
         if (op === "unlinkSync" && file !== src) return unlinkSync(file);
         throw error;
       };
       assert.throws(() => movePathRecoverablySync(src, dst), err => err === error);
+      Object.assign(fs, { readSync, writeSync, fchmodSync, unlinkSync });
       assert.equal(fs.readFileSync(src, "utf8"), "payload");
       assert.ok(!fs.existsSync(dst), op);
     }
-    Object.assign(fs, { copyFileSync, chmodSync, unlinkSync });
+    fs.writeSync = (fd, buf, offset, length) => writeSync(fd, buf, offset, Math.min(2, length));
     movePathRecoverablySync(src, dst);
+    fs.writeSync = writeSync;
     assert.equal(fs.statSync(dst).mode & 0o777, 0o755);
     assert.equal(fs.readFileSync(dst, "utf8"), "payload");
     assert.ok(!fs.existsSync(src));
@@ -743,7 +749,7 @@ scenario("file moves keep existing targets and retract only their own failed cop
     movePathRecoverablySync(dst, src, { renameFn() { assert.fail("cross-device rename"); } });
     assert.deepEqual(fs.readdirSync(root), ["src"]);
   } finally {
-    Object.assign(fs, { linkSync, copyFileSync, chmodSync, unlinkSync, lstatSync });
+    Object.assign(fs, { linkSync, openSync, readSync, writeSync, fchmodSync, unlinkSync, lstatSync });
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
