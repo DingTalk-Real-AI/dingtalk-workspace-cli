@@ -297,73 +297,73 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentToolProgress/claudecode",
     "Action": "pass",
-    "Elapsed": 1.06
+    "Elapsed": 1.07
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentToolProgress/codebuddy",
     "Action": "pass",
-    "Elapsed": 1.05
+    "Elapsed": 1.08
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentToolProgress/workbuddy",
     "Action": "pass",
-    "Elapsed": 1.05
+    "Elapsed": 1.06
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentToolProgress/qoder",
     "Action": "pass",
-    "Elapsed": 1.07
+    "Elapsed": 1.09
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentToolProgress/qoderwork",
     "Action": "pass",
-    "Elapsed": 1.06
+    "Elapsed": 1.05
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentToolProgress",
     "Action": "pass",
-    "Elapsed": 5.29
+    "Elapsed": 5.36
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeToolAttachments/claudecode",
     "Action": "pass",
-    "Elapsed": 2.14
+    "Elapsed": 2.19
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeToolAttachments/codebuddy",
     "Action": "pass",
-    "Elapsed": 2.16
+    "Elapsed": 3.17
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeToolAttachments/workbuddy",
     "Action": "pass",
-    "Elapsed": 2.15
+    "Elapsed": 2.82
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeToolAttachments/qoder",
     "Action": "pass",
-    "Elapsed": 2.55
+    "Elapsed": 2.24
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeToolAttachments/qoderwork",
     "Action": "pass",
-    "Elapsed": 2.14
+    "Elapsed": 2.13
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeToolAttachments",
     "Action": "pass",
-    "Elapsed": 11.13
+    "Elapsed": 12.55
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -375,13 +375,13 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageAgentNilProgressKeepsTextMode/claudecode",
     "Action": "pass",
-    "Elapsed": 1.07
+    "Elapsed": 1.08
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageAgentNilProgressKeepsTextMode/qoder",
     "Action": "pass",
-    "Elapsed": 1.04
+    "Elapsed": 1.05
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -519,7 +519,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/success-and-deltas",
     "Action": "pass",
-    "Elapsed": 1.07
+    "Elapsed": 1.12
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -531,7 +531,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/backend-error-in-runner-and-interactive/result-backend-nonzero",
     "Action": "pass",
-    "Elapsed": 0.18
+    "Elapsed": 0.11
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -543,31 +543,31 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/backend-error-in-runner-and-interactive/ok-success-backend-err",
     "Action": "pass",
-    "Elapsed": 2.15
+    "Elapsed": 2.25
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/backend-error-in-runner-and-interactive",
     "Action": "pass",
-    "Elapsed": 4.45
+    "Elapsed": 4.49
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/result-object-error-zero",
     "Action": "pass",
-    "Elapsed": 2.18
+    "Elapsed": 2.17
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/error-frame-only",
     "Action": "pass",
-    "Elapsed": 2.19
+    "Elapsed": 2.11
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/result-error-empty",
     "Action": "pass",
-    "Elapsed": 2.18
+    "Elapsed": 2.11
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -579,43 +579,43 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/nonzero-silent",
     "Action": "pass",
-    "Elapsed": 0.08
+    "Elapsed": 0.09
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction",
     "Action": "pass",
-    "Elapsed": 6.76
+    "Elapsed": 6.6
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/missing-terminal-result-rejected/missing-result-partial",
     "Action": "pass",
-    "Elapsed": 1.05
+    "Elapsed": 1.08
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/missing-terminal-result-rejected/missing-result-stderr",
     "Action": "pass",
-    "Elapsed": 1.09
+    "Elapsed": 1.04
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/missing-terminal-result-rejected",
     "Action": "pass",
-    "Elapsed": 2.14
+    "Elapsed": 2.12
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/grandchild-holding-stdout-unblocks-on-timeout",
     "Action": "pass",
-    "Elapsed": 1.17
+    "Elapsed": 1.18
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/grandchild-holding-stdout-after-result-returns-reply",
     "Action": "pass",
-    "Elapsed": 1.25
+    "Elapsed": 1.27
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -627,19 +627,19 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/hang-after-result-open-stdout",
     "Action": "pass",
-    "Elapsed": 0.31
+    "Elapsed": 0.36
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/hang-after-result-closed-stdout",
     "Action": "pass",
-    "Elapsed": 0.21
+    "Elapsed": 0.24
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/hang-after-error-result-reaped-and-failed",
     "Action": "pass",
-    "Elapsed": 0.32
+    "Elapsed": 0.33
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -657,7 +657,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped",
     "Action": "pass",
-    "Elapsed": 1.13
+    "Elapsed": 1.23
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -669,61 +669,67 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/standalone-error-frame-bounds-drain-and-exit/grandchild-holding-stdout-after-error-frame",
     "Action": "pass",
-    "Elapsed": 1.06
+    "Elapsed": 1.07
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/standalone-error-frame-bounds-drain-and-exit",
     "Action": "pass",
-    "Elapsed": 1.37
+    "Elapsed": 1.38
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/flood-cancel-exits-scanner-cleanly",
     "Action": "pass",
-    "Elapsed": 0.08
+    "Elapsed": 0.09
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/oversize-timeout-and-start-errors",
     "Action": "pass",
-    "Elapsed": 0.31
+    "Elapsed": 0.24
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/stderr-session-missing",
     "Action": "pass",
-    "Elapsed": 0.15
+    "Elapsed": 0.06
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/json-execution-error-nonzero",
     "Action": "pass",
-    "Elapsed": 0.12
+    "Elapsed": 0.06
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/json-execution-error-zero",
     "Action": "pass",
-    "Elapsed": 1.12
+    "Elapsed": 1.07
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/after-tool-execution-error",
     "Action": "pass",
-    "Elapsed": 0.08
+    "Elapsed": 0.11
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/next-turn-after-reset-starts-fresh-session",
     "Action": "pass",
-    "Elapsed": 1.19
+    "Elapsed": 1.15
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry",
     "Action": "pass",
-    "Elapsed": 2.65
+    "Elapsed": 2.46
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageQoderStreamOutcomes/queued-turn-cancelled-while-waiting-for-lock-preserves-session",
+    "Action": "pass",
+    "Elapsed": 2.12
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -741,7 +747,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderStreamOutcomes",
     "Action": "pass",
-    "Elapsed": 25.72
+    "Elapsed": 27.65
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -753,7 +759,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestQoderForwarderUsesNativeAttachmentFlag",
     "Action": "pass",
-    "Elapsed": 0.41
+    "Elapsed": 0.43
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -765,7 +771,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestQoderStreamForwarderBackendErrorAndBranding",
     "Action": "pass",
-    "Elapsed": 0.33
+    "Elapsed": 0.27
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -789,19 +795,19 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope/backend-nonzero",
     "Action": "pass",
-    "Elapsed": 0.22
+    "Elapsed": 0.11
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope/backend-zero",
     "Action": "pass",
-    "Elapsed": 2.14
+    "Elapsed": 2.15
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope/object-backend-error-zero-exit",
     "Action": "pass",
-    "Elapsed": 2.13
+    "Elapsed": 2.21
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -819,67 +825,67 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope/malformed-diagnostics-zero-exit",
     "Action": "pass",
-    "Elapsed": 1.14
+    "Elapsed": 1.05
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope/stale-session-retry-backend-error-in-runner",
     "Action": "pass",
-    "Elapsed": 0.15
+    "Elapsed": 0.12
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope",
     "Action": "pass",
-    "Elapsed": 7.89
+    "Elapsed": 7.77
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeCRQoderAttachmentFailure",
     "Action": "pass",
-    "Elapsed": 0.07
+    "Elapsed": 0.06
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeCREmptySessionRecovery/true",
     "Action": "pass",
-    "Elapsed": 1.16
+    "Elapsed": 1.11
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeCREmptySessionRecovery/false",
     "Action": "pass",
-    "Elapsed": 0.1
+    "Elapsed": 0.09
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeCREmptySessionRecovery",
     "Action": "pass",
-    "Elapsed": 1.26
+    "Elapsed": 1.21
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentStreaming/claudecode/card=false",
     "Action": "pass",
-    "Elapsed": 1.09
+    "Elapsed": 1.08
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentStreaming/claudecode/card=true",
     "Action": "pass",
-    "Elapsed": 1.08
+    "Elapsed": 1.07
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentStreaming/codebuddy/card=false",
     "Action": "pass",
-    "Elapsed": 1.05
+    "Elapsed": 1.09
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentStreaming/codebuddy/card=true",
     "Action": "pass",
-    "Elapsed": 1.05
+    "Elapsed": 1.06
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -897,7 +903,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentStreaming/qoder/card=false",
     "Action": "pass",
-    "Elapsed": 1.06
+    "Elapsed": 1.07
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -915,19 +921,19 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentStreaming/qoderwork/card=true",
     "Action": "pass",
-    "Elapsed": 1.09
+    "Elapsed": 1.05
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentStreaming",
     "Action": "pass",
-    "Elapsed": 10.62
+    "Elapsed": 10.61
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeeOtherAgentIntermediateCard",
     "Action": "pass",
-    "Elapsed": 1.18
+    "Elapsed": 1.1
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -945,7 +951,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageEmployeePrivateAgentStartup",
     "Action": "pass",
-    "Elapsed": 0
+    "Elapsed": 0.01
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -963,7 +969,7 @@
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
     "Test": "TestCrossPlatformCoverageQoderAttachmentForwardingRemainingEdges",
     "Action": "pass",
-    "Elapsed": 0.67
+    "Elapsed": 0.63
   },
   {
     "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
