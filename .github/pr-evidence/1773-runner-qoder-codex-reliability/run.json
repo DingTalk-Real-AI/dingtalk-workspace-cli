@@ -1,7 +1,7 @@
 {
   "command": {
-    "code_sha": "fa1f33f6398ddb5712a287a3714296f12ed426cc",
-    "go": "go version go1.26.7 darwin/arm64",
+    "code_sha": "d7161ce5f56b1fda8a9b557847cfd60f0b10a5db",
+    "go": "go version go1.25.1 darwin/arm64",
     "environment": {
       "DWS_DISABLE_KEYCHAIN": "1"
     },
@@ -16,14 +16,14 @@
       "^(TestCrossPlatformCoverageQoder|TestCrossPlatformCoverageParseQoder|TestCrossPlatformCoverageCodexRunTurn|TestCrossPlatformCoverageCodexErrorNotification|TestCrossPlatformCoverageCodexWaitResponse|TestCrossPlatformCoverageCodexResultParsing|TestCrossPlatformCoverageStreamResultBackendError|TestCrossPlatformCoverageEmployeeOtherAgent|TestCrossPlatformCoverageEmployeeTool|TestCrossPlatformCoverageEmployeePrepareProtocols|TestCrossPlatformCoverageEmployeePrivateAgentStartup|TestCrossPlatformCoverageEmployeeCRQoder|TestCrossPlatformCoverageEmployeeCREmptySession|TestCrossPlatformCoverageAgent|TestCrossPlatformCoverageRunnerBackendError|TestCrossPlatformCoverageRunnerCodex|TestCrossPlatformCoverageBuildConnectPlan|TestBuildConnectPlanMethod|TestQoder|TestParseStreamLine|TestStreamSpecs)",
       "./internal/helpers"
     ],
-    "recorded_at_utc": "2026-12-17T09:26:17 UTC",
+    "recorded_at_utc": "2026-12-17T10:05:05 UTC",
     "exit_code": 0,
-    "raw_jsonl_sha256": "5c578c7ef1a4614f6e4df978d2f13b476a55f2225728a8b0bc9cdd7b3bf78a64",
-    "passed": 154,
+    "raw_jsonl_sha256": "74757eb8fd1ced3f19401a444bdbf1894c2fb67fa25e84b476a5fbc07bda23ec",
+    "passed": 160,
     "failed": 0,
     "skipped": 0,
     "top_level": 37,
-    "subtests": 117,
-    "changed_coverage": "100.0000% (259/259 statements; target 80.0000%)"
+    "subtests": 123,
+    "changed_coverage": "100.0000% (243/243 statements; target 80.0000%)"
   }
 }
