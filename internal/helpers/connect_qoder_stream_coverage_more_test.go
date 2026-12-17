@@ -105,6 +105,10 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`)
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"session not found: after tool"}`)
 		os.Exit(1)
+	case "stale-after-stream-tool-no-retry":
+		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"Bash"}}}`)
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"session not found: after stream tool"}`)
+		os.Exit(1)
 	case "stale-then-backend":
 		if slices.Contains(os.Args, "--resume") {
 			fmt.Fprintln(os.Stderr, "session not found: stale")
@@ -318,25 +322,38 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			})
 		}
 
-		t.Run("no-retry-after-tool-activity", func(t *testing.T) {
-			calls := 0
-			t.Setenv("DWS_QODER_HELPER_MODE", "stale-after-tool-no-retry")
-			testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
-				calls++
-				cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
-				return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+		for _, tc := range []struct {
+			name     string
+			mode     string
+			withSink bool
+		}{
+			{"with-progress-callback", "stale-after-tool-no-retry", true},
+			{"without-progress-callback", "stale-after-tool-no-retry", false},
+			{"stream-event-without-progress-callback", "stale-after-stream-tool-no-retry", false},
+		} {
+			t.Run("no-retry-after-tool-activity/"+tc.name, func(t *testing.T) {
+				calls := 0
+				t.Setenv("DWS_QODER_HELPER_MODE", tc.mode)
+				testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+					calls++
+					cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+					return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+				})
+				sessions := newConvSessions("")
+				_ = sessions.id("conv")
+				f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+				ctx := context.Background()
+				if tc.withSink {
+					ctx = context.WithValue(ctx, agentProgressKey{}, func(agentProgress) {})
+				}
+				if _, err := f.forward(ctx, "conv", "hello"); err == nil {
+					t.Fatal("expected failure after tool activity")
+				}
+				if calls != 1 {
+					t.Fatalf("calls = %d, want 1 (must not retry after tool activity)", calls)
+				}
 			})
-			sessions := newConvSessions("")
-			_ = sessions.id("conv")
-			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
-			ctx := context.WithValue(context.Background(), agentProgressKey{}, func(agentProgress) {})
-			if _, err := f.forwardStream(ctx, "conv", "hello", nil); err == nil {
-				t.Fatal("expected failure after tool activity")
-			}
-			if calls != 1 {
-				t.Fatalf("calls = %d, want 1 (must not retry after tool activity)", calls)
-			}
-		})
+		}
 
 		swapQoderHelperProcess(t, "stale-then-backend")
 		sessions := newConvSessions("")
@@ -367,30 +384,33 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 
 func TestCrossPlatformCoverageParseQoderStreamLine(t *testing.T) {
 	for _, tc := range []struct {
-		line       string
-		wantDelta  string
-		wantFinal  string
-		wantErr    string
-		wantResult bool
-		wantIsErr  bool
+		line         string
+		wantDelta    string
+		wantFinal    string
+		wantErr      string
+		wantResult   bool
+		wantIsErr    bool
+		wantActivity bool
 	}{
-		{`not json`, "", "", "", false, false},
-		{`{"type":"system","subtype":"init"}`, "", "", "", false, false},
-		{`{"type":"assistant","message":"not-an-object"}`, "", "", "", false, false},
-		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false},
-		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false},
-		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false},
-		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false},
-		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true},
-		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true},
-		{`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"obj-err"}}`, "", "", "obj-err", true, true},
-		{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":"not-an-array","result":123}`, "", "", "", true, true},
-		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true},
-		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true},
+		{`not json`, "", "", "", false, false, false},
+		{`{"type":"system","subtype":"init"}`, "", "", "", false, false, false},
+		{`{"type":"assistant","message":"not-an-object"}`, "", "", "", false, false, true},
+		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false, true},
+		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false, true},
+		{`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}`, "", "", "", false, false, true},
+		{`{"type":"stream_event","event":{"type":"content_block_start"}}`, "", "", "", false, false, true},
+		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false, true},
+		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false, true},
+		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true, false},
+		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true, false},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"obj-err"}}`, "", "", "obj-err", true, true, false},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":"not-an-array","result":123}`, "", "", "", true, true, false},
+		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true, false},
+		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true, false},
 	} {
-		d, f, e, isRes, isErr := parseQoderStreamLine(tc.line)
-		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr {
-			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t) want=(%q,%q,%q,%t,%t)", tc.line, d, f, e, isRes, isErr, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr)
+		d, f, e, isRes, isErr, act := parseQoderStreamLine(tc.line)
+		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr || act != tc.wantActivity {
+			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t,%t) want=(%q,%q,%q,%t,%t,%t)", tc.line, d, f, e, isRes, isErr, act, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr, tc.wantActivity)
 		}
 	}
 	if extractStreamJSONResultText("{") != "" {

@@ -224,12 +224,11 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 					continue
 				}
 				tools.handleJSON(line)
-				if len(tools.items) > 0 {
+				delta, final, errText, isResult, isErr, hasActivity := parseQoderStreamLine(line)
+				if hasActivity {
 					producedOutput = true
 				}
-				delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
 				if delta != "" {
-					producedOutput = true
 					acc.WriteString(delta)
 					if onDelta != nil {
 						onDelta(brandReply(f.name, acc.String()))
@@ -244,9 +243,6 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 						resultErrText = errText
 					}
 					continue
-				}
-				if isResult {
-					producedOutput = true
 				}
 				if final != "" {
 					finalText = final
@@ -401,26 +397,29 @@ func (f *qoderStreamForwarder) cwd() string {
 	return f.workDir
 }
 
-func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {
+func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr, hasActivity bool) {
 	var head streamJSONHeader
 	if json.Unmarshal([]byte(line), &head) != nil {
-		return "", "", "", false, false
+		return "", "", "", false, false, false
 	}
 	switch head.Type {
 	case "assistant":
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return t + "\n\n", "", "", false, false
+			return t + "\n\n", "", "", false, false, true
 		}
+		return "", "", "", false, false, true
+	case "user", "stream_event":
+		return "", "", "", false, false, true
 	case "result":
 		if head.IsError || (head.Subtype != "" && head.Subtype != "success") {
-			return "", "", extractStreamJSONErrorText(line), true, true
+			return "", "", extractStreamJSONErrorText(line), true, true, false
 		}
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return "", t, "", true, false
+			return "", t, "", true, false, true
 		}
-		return "", extractStreamJSONResultText(line), "", true, false
+		return "", extractStreamJSONResultText(line), "", true, false, true
 	case "error":
-		return "", "", extractStreamJSONErrorText(line), false, true
+		return "", "", extractStreamJSONErrorText(line), false, true, false
 	}
-	return "", "", "", false, false
+	return "", "", "", false, false, false
 }
