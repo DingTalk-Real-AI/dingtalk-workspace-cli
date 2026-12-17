@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -71,14 +72,13 @@ func recordQueryFallbackPolicy(rt *shortcut.RuntimeContext, err error) (recordQu
 }
 
 // callPage preserves the normal runtime for all initial and exact-ID reads.
-// Only timeout recovery supplies a bounded read-only context. It uses the same
-// helper/auth/error path, without temporarily changing the command's context.
+// Timeout recovery uses a bounded context, and an explicit page limit
+// prohibits implicit replays. Neither overrides the command context.
 func (policy recordQueryReadPolicy) callPage(rt *shortcut.RuntimeContext, params map[string]any) (map[string]any, error) {
 	var data map[string]any
 	var err error
-	if policy.ctx == nil {
-		data, err = rt.CallMCPData(serverMain, "query_records", params)
-	} else {
+	ctx := policy.ctx
+	if ctx != nil {
 		if err := policy.ctx.Err(); err != nil {
 			// Context errors at this boundary need an API classification; a bare
 			// deadline/cancellation would otherwise surface as an internal failure.
@@ -93,8 +93,20 @@ func (policy recordQueryReadPolicy) callPage(rt *shortcut.RuntimeContext, params
 				apperrors.WithDetails(map[string]any{"discard_previous_results": true, "restart_from_first_page": true}),
 				apperrors.WithCause(err))
 		}
+	}
+	if policy.budget != nil {
+		if ctx == nil {
+			ctx = rt.Command().Context()
+		}
+		ctx = aitableprotocol.WithSingleRecordPageRequest(ctx)
+		policy.budget.remaining--
+		policy.budget.attempts++
+	}
+	if ctx == nil {
+		data, err = rt.CallMCPData(serverMain, "query_records", params)
+	} else {
 		var text string
-		text, err = helpers.CallMCPReadToolTextOnServerContext(policy.ctx, serverMain, "query_records", params)
+		text, err = helpers.CallMCPReadToolTextOnServerContext(ctx, serverMain, "query_records", params)
 		if err == nil && strings.TrimSpace(text) != "" {
 			if decodeErr := json.Unmarshal([]byte(text), &data); decodeErr != nil {
 				err = apperrors.NewInternal(fmt.Sprintf("解析 query_records 返回失败: %v", decodeErr))

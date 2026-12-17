@@ -1294,11 +1294,16 @@ func callAitableToolContext(ctx context.Context, toolName string, args map[strin
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	call := callMCPToolContext
+	switch toolName {
+	case "get_base", "get_tables", "get_fields":
+		call = renderAitableCatalogRead
+	}
 	if !isAitableReadRetryTool(toolName) {
-		return callMCPToolContext(ctx, toolName, args)
+		return call(ctx, toolName, args)
 	}
 	_, err := callAitableReadWithRetry(ctx, toolName, func(callCtx context.Context) (struct{}, error) {
-		return struct{}{}, callMCPToolContext(callCtx, toolName, args)
+		return struct{}{}, call(callCtx, toolName, args)
 	})
 	return err
 }
@@ -1467,7 +1472,10 @@ func callAitableReadWithRetry[T any](ctx context.Context, toolName string, call 
 		}
 		if attempt > 0 {
 			backoff := time.Duration(1<<(attempt-1)) * time.Second
-			fmt.Fprintf(os.Stderr, "[aitable retry %d/%d] %s after %v...\n", attempt, aitableMaxRetries, toolName, backoff)
+			// JSON errors are written to stderr, so keep retry progress out of that stream.
+			if caller := GetCaller(); caller == nil || !strings.EqualFold(strings.TrimSpace(caller.Format()), "json") {
+				fmt.Fprintf(os.Stderr, "[aitable retry %d/%d] %s after %v...\n", attempt, aitableMaxRetries, toolName, backoff)
+			}
 			select {
 			case <-ctx.Done():
 				return zero, ctx.Err()
@@ -2670,10 +2678,12 @@ exists=false 时不要猜测 nodeId，可调用 record primary-doc-create 创建
 		},
 	})
 
+	const baseTemplateIDDescription = "创建 Base 使用的模板 ID，可通过 template search 获取。省略时使用默认空白模板，允许零张数据表"
 	baseCreateCmd := &cobra.Command{
 		Use:   "create",
 		Short: "创建 AI 表格",
-		Long: `创建一个新的 AI 表格 Base。当前仅要求 baseName，服务端按默认模板创建并返回 baseId/baseName。
+		Long: `创建一个新的 AI 表格 Base。省略 --template-id 时使用服务端默认空白模板，允许零张数据表。
+需要预置表时请显式选择含表模板。创建成功返回 baseId/baseName，实际表目录以 table list 为准。
 如果需要创建在特定的文件夹路径下，则需要传递 folderId，这个是知识库节点的 ID，调用文档的相关服务可以获取。
 MCP 层会进一步兼容同字段传入的标准节点 URL，并在创建前解析出实际生效的节点 ID。` + "\n" + AitableNavigationGuidance,
 		Example: `  dws aitable base create --name "项目跟踪"
@@ -2778,7 +2788,7 @@ MCP 层会进一步兼容同字段传入的标准节点 URL，并在创建前解
 	baseDeleteCmd := &cobra.Command{
 		Use:     "delete",
 		Short:   "删除 AI 表格",
-		Long:    `删除指定 Base（高风险、不可逆）。成功后应无法通过 base get / base search 读取到该 Base`,
+		Long:    `删除整个 Base，包括其中的所有数据表和记录（高风险、不可逆）。成功后应无法通过 base get / base search 读取到该 Base`,
 		Example: `  dws aitable base delete --base-id BASE_ID --yes  # 查询 baseId: dws aitable base list`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			baseID, err := mustFlagOrFallback(cmd, "base-id", "base")
@@ -2805,10 +2815,10 @@ MCP 层会进一步兼容同字段传入的标准节点 URL，并在创建前解
 				CLIPath:        "aitable base delete",
 				PrimaryCLIPath: "aitable base delete",
 			},
-			Description: "删除 AI 表格 Base（不可逆，需确认）。",
+			Description: "删除整个 Base 及其中的所有数据表和记录（不可逆，需确认）。",
 			Interface:   aitableMCPInterface("delete_base"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "删除 AI 表格 Base（不可逆，需确认）。",
+				AgentSummary: "删除整个 Base 及其中的所有数据表和记录（不可逆，需确认）。",
 				UseWhen:      []string{"用户明确要求永久删除整个 Base 时"},
 				AvoidWhen:    []string{"只删其中一张数据表用 table delete；删记录用 record delete"},
 				Examples:     []string{"dws aitable base delete --base-id <BASE_ID>"},
@@ -3108,7 +3118,7 @@ config 结构参考：
 	tableDeleteCmd := &cobra.Command{
 		Use:   "delete",
 		Short: "删除数据表",
-		Long: `删除指定 tableId 的数据表（不可逆，数据将永久丢失），该操作为高风险写入。
+		Long: `删除指定 tableId 的整张数据表及其记录和视图（不可逆，高风险）。
 调用前请先通过 get_base / get_tables 确认目标表 ID 与名称。
 当前允许删除 Base 中最后一张表；执行前请确认你的目标不是误删整个 Base 的最后一份表结构。`,
 		Example: `  dws aitable table delete --base-id BASE_ID --table-id TABLE_ID --yes
@@ -3144,10 +3154,10 @@ config 结构参考：
 				CLIPath:        "aitable table delete",
 				PrimaryCLIPath: "aitable table delete",
 			},
-			Description: "删除数据表（不可逆，需确认）。",
+			Description: "删除指定数据表及其记录和视图（不可逆，需确认）。",
 			Interface:   aitableMCPInterface("delete_table"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "删除数据表（不可逆，需确认）。",
+				AgentSummary: "删除指定数据表及其记录和视图（不可逆，需确认）。",
 				UseWhen:      []string{"用户明确要求删除整张数据表时"},
 				AvoidWhen:    []string{"只删字段用 field delete；只删记录用 record delete"},
 				Examples:     []string{"dws aitable table delete --base-id <BASE_ID> --table-id <TABLE_ID>"},
@@ -4304,7 +4314,7 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 	recordDeleteCmd := &cobra.Command{
 		Use:   "delete",
 		Short: "删除行记录",
-		Long: `在指定 Table 中批量删除记录（不可逆，数据将永久丢失）。
+		Long: `在指定数据表中仅删除 record-ids 指定的记录（不可逆，数据将永久丢失）。
 单次最多删除 100 条；超出请拆分多次调用。
 调用前建议先通过 record query 确认目标记录 ID 与内容，避免误删。`,
 		Example: `  dws aitable record delete --base-id BASE_ID --table-id TABLE_ID --record-ids rec1,rec2 --yes
@@ -4337,10 +4347,10 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 				CLIPath:        "aitable record delete",
 				PrimaryCLIPath: "aitable record delete",
 			},
-			Description: "删除记录（不可逆，需确认）。",
+			Description: "仅删除指定数据表中的目标记录（不可逆，需确认）。",
 			Interface:   aitableMCPInterface("delete_records"),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "删除记录（不可逆，需确认）。",
+				AgentSummary: "仅删除指定数据表中的目标记录（不可逆，需确认）。",
 				UseWhen:      []string{"用户明确要求删除一条或多条记录时"},
 				AvoidWhen:    []string{"先 query 确认目标；删字段/表用 field/table delete"},
 				Examples:     []string{"dws aitable record delete --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <ID>"},
@@ -9606,7 +9616,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	baseCreateCmd.Flags().String("name", "", "Base 名称，1-50 字符；会去除首尾空格后校验 (必填)")
 	baseCreateCmd.Flags().String("folder-id", "", "目标父节点的 dentryUuid (知识库节点 ID)，也可传入标准节点 URL，MCP 会在创建前解析出实际生效的节点 ID")
 	baseCreateCmd.Flags().String("workspace-id", "", "目标知识库 ID；与 --folder-id 同时传入时以 folder-id 为准")
-	baseCreateCmd.Flags().String("template-id", "", "创建 Base 模板 ID，默认创建一个空 Base。可通过 template search 获取模板")
+	baseCreateCmd.Flags().String("template-id", "", baseTemplateIDDescription)
 	baseUpdateCmd.Flags().String("base-id", "", "目标 Base ID (必填)")
 	baseUpdateCmd.Flags().String("name", "", "新名称，1-50 字符 (必填)")
 	baseUpdateCmd.Flags().String("desc", "", "备注文本")
@@ -9683,7 +9693,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	// field
 	fieldGetCmd.Flags().String("base-id", "", "Base ID（可通过 base list 获取）(必填)")
 	fieldGetCmd.Flags().String("table-id", "", "Table ID（可通过 base get 获取）(必填)")
-	fieldGetCmd.Flags().String("field-ids", "", "待获取详情的字段 ID 列表（通过 table get 获取），逗号分隔；建议只传真正需要展开完整配置的字段，单次最多 10 个；不传则返回全部字段。建议优先显式传入，以控制返回体大小，避免上下文突增")
+	fieldGetCmd.Flags().String("field-ids", "", "待获取详情的字段 ID 列表（通过 table get 获取），逗号分隔。单次最多 10 个。不传则返回当前身份可读的全部字段。建议按需传入以控制返回体大小")
 	fieldCreateCmd.Flags().String("base-id", "", "Base ID（通过 base list 获取）(必填)")
 	declareAitableCreateWaitFlags(fieldCreateCmd)
 	fieldCreateCmd.Flags().String("table-id", "", "Table ID（通过 base get 获取）(必填)")
@@ -10934,7 +10944,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	createAliasCmd.Flags().String("name", "", "Base 名称，1-50 字符；会去除首尾空格后校验 (必填)")
 	createAliasCmd.Flags().String("folder-id", "", "目标父节点的 dentryUuid (知识库节点 ID)，也可传入标准节点 URL，MCP 会在创建前解析出实际生效的节点 ID")
 	createAliasCmd.Flags().String("workspace-id", "", "目标知识库 ID；与 --folder-id 同时传入时以 folder-id 为准")
-	createAliasCmd.Flags().String("template-id", "", "创建 Base 模板 ID，默认创建一个空 Base。可通过 template search 获取模板")
+	createAliasCmd.Flags().String("template-id", "", baseTemplateIDDescription)
 	root.AddCommand(createAliasCmd)
 
 	// dws aitable info → dws aitable base get (别名命令)

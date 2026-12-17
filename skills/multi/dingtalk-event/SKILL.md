@@ -1,6 +1,6 @@
 ---
 name: dingtalk-event
-description: 企业自建应用三方事件发送与个人 IM 等事件监听。Use when 发送三方事件或监听消息/@我/某人/某群/全部消息、已读/撤回/reaction、群成员加入/群成员退出、审批任务创建/完成/转交、审批实例发起/抄送/终止/完成、VoIP 通话邀请、待办创建/更新/删除、日程创建/新增参与/修改/取消、好友申请/添加、员工职位/部门变更、听记创建/纪要生成、互动卡片回调、AI 表格对象、文档节点/评论/成员/共享范围、监听宜搭审批/普通表单变化、会议开始/入会/结束/邀请，或发现应用事件、查询 Schema、消费事件。前缀：dws event。
+description: 企业自建应用三方事件发送与个人 IM 等事件监听。Use when 发送三方事件或监听消息/@我/某人/某群/全部消息、已读/撤回/reaction、群成员加入/群成员退出、审批任务创建/完成/转交、审批实例发起/抄送/终止/完成、VoIP 通话邀请、待办创建/更新/删除、新邮件、日程创建/新增参与/修改/取消、好友申请/添加、员工职位/部门变更、听记创建/纪要生成、互动卡片回调、AI 表格对象、文档节点/评论/成员/共享范围、监听宜搭审批/普通表单变化、会议开始/入会/结束/邀请，或发现应用事件、查询 Schema、消费事件。前缀：dws event。
 metadata:
   cli_version: ">=0.2.14"
   category: product
@@ -35,6 +35,7 @@ metadata:
 | OA 审批任务或实例事件 | [OA 参考](references/event-oa.md)：`event consume` |
 | 监听收到的 VoIP 通话邀请 | [来电邀请监听](references/event-voip.md)：`event consume`，不发起通话 |
 | 待办创建/更新/删除 | [Todo 参考](references/event-todo.md)：`event consume` 与 `--role-types` |
+| 订阅新邮件 | [邮件参考](references/event-mail.md) |
 | 日程创建/新增参与/修改/取消 | [日历参考](references/event-calendar.md)：`event consume user_calendar_event_changed` |
 | 监听全部宜搭审批/普通表单变化 | [`dws event +listen-yida`](references/event-yida.md) |
 | 好友/员工变更 | [通讯录参考](references/event-contact.md)：`event consume` |
@@ -85,7 +86,7 @@ OA/好友/员工变更/听记/AI 表格各 EventKey 用 `ruleType=all`、`filter
 
 - `event stop` 取消订阅并影响本地 consumer：先 `--dry-run`，确认后 `--yes`。
 - 多事件属于一次原始操作；任一订阅启动失败时 Runtime 回滚本次已创建项，不拆成新命令绕过重试预算。
-- 全部 74 个公开个人 EventKey 遵循 Agent/host `0/2/1`：`retryable=false`→`max_additional_attempts=0`；`retryable=true`→`max_additional_attempts=2`；`retryable=unknown`→`max_additional_attempts=1`。它不是 CLI 持久化硬总次数上限；进程内不会自动重试，也不持久化或计算跨调用的 Agent/host 尝试次数。
+- 全部 75 个公开个人 EventKey 遵循 Agent/host `0/2/1`：`retryable=false`→`max_additional_attempts=0`；`retryable=true`→`max_additional_attempts=2`；`retryable=unknown`→`max_additional_attempts=1`。它不是 CLI 持久化硬总次数上限；进程内不会自动重试，也不持久化或计算跨调用的 Agent/host 尝试次数。
 - 遵守 `retry_after_seconds`/`next_retry_at`；`in_flight`、`cooldown`、`terminal_hold` 时不并发或换 `subscribe_id`/`trace_id` 绕过。
 - 认证、profile、订阅保护状态和 bus 排障按失败类型读取 [订阅运维](references/event-im-operations.md)。
 

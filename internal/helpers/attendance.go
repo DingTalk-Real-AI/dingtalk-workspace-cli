@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
 
 // ──────────────────────────────────────────────────────────
@@ -887,13 +888,13 @@ func newAttendanceCommand() *cobra.Command {
 			}
 			fromStr := flagOrFallback(cmd, "start", "from")
 			toStr := flagOrFallback(cmd, "end", "to")
-			fromT, err := time.ParseInLocation("2006-01-02", fromStr, time.Local)
+			fromT, err := ParseAttendanceApprovalDay(fromStr, time.Local)
 			if err != nil {
-				return fmt.Errorf("invalid --start date format, use YYYY-MM-DD: %w", err)
+				return apperrors.NewValidation(fmt.Sprintf("invalid --start date format: %v", err))
 			}
-			toT, err := time.ParseInLocation("2006-01-02", toStr, time.Local)
+			toT, err := ParseAttendanceApprovalDay(toStr, time.Local)
 			if err != nil {
-				return fmt.Errorf("invalid --end date format, use YYYY-MM-DD: %w", err)
+				return apperrors.NewValidation(fmt.Sprintf("invalid --end date format: %v", err))
 			}
 			usersStr := mustGetFlag(cmd, "users")
 			var userIds []string
@@ -4217,8 +4218,8 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 	// approve list (query_user_approve)
 	attendanceApproveListCmd.Flags().String("users", "", "用户 ID 列表，逗号分隔 (必填)")
 	attendanceApproveListCmd.Flags().String("types", "", "审批类型，逗号分隔：overtime/trip/leave/patch (必填)")
-	attendanceApproveListCmd.Flags().String("start", "", "起始日期，格式 YYYY-MM-DD (必填)")
-	attendanceApproveListCmd.Flags().String("end", "", "结束日期，格式 YYYY-MM-DD (必填)")
+	attendanceApproveListCmd.Flags().String("start", "", "起始日期："+AttendanceApprovalDayFormat+"（必填）")
+	attendanceApproveListCmd.Flags().String("end", "", "结束日期："+AttendanceApprovalDayFormat+"（必填）")
 	attendanceApproveListCmd.Flags().String("from", "", "起始日期（--start 的别名）")
 	attendanceApproveListCmd.Flags().String("to", "", "结束日期（--end 的别名）")
 	_ = attendanceApproveListCmd.Flags().MarkHidden("from")
@@ -4740,7 +4741,7 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
   - 部门主管：可查看所管理部门的员工及自己
   - 普通员工：只能查询自己
 
-日期格式：yyyy-MM-dd HH:mm:ss（如 2026-04-01 09:00:00）`,
+操作者企业 ID 和员工 ID 来自当前 profile 的 auth status。目标员工 ID 单独填写。`,
 		Example: `  dws attendance checkin records --operator-corp-id dingXXXXXX --operator-staff-id op001 --staff-ids user001,user002 --start "2026-04-01 00:00:00" --end "2026-04-07 00:00:00"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateRequiredFlags(cmd, "operator-corp-id", "operator-staff-id", "staff-ids", "start", "end"); err != nil {
@@ -4756,19 +4757,23 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 			}
 
 			startStr := mustGetFlag(cmd, "start")
-			startT, err := time.ParseInLocation("2006-01-02 15:04:05", startStr, time.Local)
+			startT, startTime, err := ParseAttendanceCheckinBound(startStr, false)
 			if err != nil {
-				return fmt.Errorf("invalid --start format, use yyyy-MM-dd HH:mm:ss (e.g. 2026-04-01 09:00:00): %w", err)
+				return apperrors.NewValidation(fmt.Sprintf("invalid --start format: %v", err))
 			}
 
 			endStr := mustGetFlag(cmd, "end")
-			endT, err := time.ParseInLocation("2006-01-02 15:04:05", endStr, time.Local)
+			endT, endTime, err := ParseAttendanceCheckinBound(endStr, true)
 			if err != nil {
-				return fmt.Errorf("invalid --end format, use yyyy-MM-dd HH:mm:ss (e.g. 2026-04-30 23:59:59): %w", err)
+				return apperrors.NewValidation(fmt.Sprintf("invalid --end format: %v", err))
 			}
 
 			if endT.Before(startT) {
-				return fmt.Errorf("--end must not be earlier than --start")
+				return apperrors.NewValidation("--end must not be earlier than --start")
+			}
+
+			if (startStr != startTime || endStr != endTime) && endT.Sub(startT) > 7*24*time.Hour {
+				return apperrors.NewValidation("--start 到 --end 的跨度不能超过 7 天")
 			}
 
 			return callMCPToolOnServer("attendance-wukong", "get_checkin_record", map[string]any{
@@ -4776,8 +4781,8 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 					"operatorCorpId":  operatorCorpId,
 					"operatorStaffId": operatorStaffId,
 					"staffIds":        staffIds,
-					"startTime":       startStr,
-					"endTime":         endStr,
+					"startTime":       startTime,
+					"endTime":         endTime,
 				},
 			})
 		},
@@ -4817,11 +4822,11 @@ statsType 统计类型支持：week（周统计）、month（月统计）。`,
 		},
 	})
 
-	checkinRecordsCmd.Flags().String("operator-corp-id", "", "操作者企业 ID（必填）")
-	checkinRecordsCmd.Flags().String("operator-staff-id", "", "操作者员工 ID（必填）")
+	checkinRecordsCmd.Flags().String("operator-corp-id", "", "操作者企业 ID，当前 profile 的 corp_id（必填）")
+	checkinRecordsCmd.Flags().String("operator-staff-id", "", "操作者员工 ID，当前 profile 的 user_id（必填）")
 	checkinRecordsCmd.Flags().String("staff-ids", "", "目标员工 ID 列表, 逗号分隔（必填），最多100人")
-	checkinRecordsCmd.Flags().String("start", "", "开始时间, 格式 yyyy-MM-dd HH:mm:ss（必填），开始到结束最多7天")
-	checkinRecordsCmd.Flags().String("end", "", "结束时间, 格式 yyyy-MM-dd HH:mm:ss（必填），开始到结束最多7天")
+	checkinRecordsCmd.Flags().String("start", "", "开始时间："+AttendanceCheckinStartFormat+"（必填），跨度最多 7 天")
+	checkinRecordsCmd.Flags().String("end", "", "结束时间："+AttendanceCheckinEndFormat+"（必填），跨度最多 7 天")
 
 	checkinCmd.AddCommand(checkinRecordsCmd)
 

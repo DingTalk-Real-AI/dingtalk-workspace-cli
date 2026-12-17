@@ -74,6 +74,45 @@ func loadConvSessionMap(path string) map[string]string {
 	return m
 }
 
+// saveConvSessionMapStrict atomically persists m to path with 0600 perms and
+// returns any failure so callers that require durable persistence (such as
+// proactive Orca Bot resume registration) can fail closed before publishing a
+// resumable anchor. An empty path is a no-op (persistence disabled).
+func saveConvSessionMapStrict(path string, m map[string]string) error {
+	if path == "" {
+		return nil
+	}
+	dir := filepath.Dir(path)
+	if err := connectSessionMkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("创建会话存档目录失败：%w", err)
+	}
+	data, _ := json.Marshal(m)
+	tmp, err := connectSessionCreateTemp(dir, "sessions-*.json.tmp")
+	if err != nil {
+		return fmt.Errorf("创建会话临时文件失败：%w", err)
+	}
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(config.FilePerm); err != nil {
+		tmp.Close()
+		_ = connectSessionRemove(tmpName)
+		return fmt.Errorf("设置会话文件权限失败：%w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		_ = connectSessionRemove(tmpName)
+		return fmt.Errorf("写入会话临时文件失败：%w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = connectSessionRemove(tmpName)
+		return fmt.Errorf("关闭会话临时文件失败：%w", err)
+	}
+	if err := connectSessionRename(tmpName, path); err != nil {
+		_ = connectSessionRemove(tmpName)
+		return fmt.Errorf("原子替换会话存档失败：%w", err)
+	}
+	return nil
+}
+
 // saveConvSessionMap atomically persists m to path with 0600 perms. It is
 // best-effort: any failure (mkdir, marshal, write, rename) only logs a warning
 // and returns — message handling must never block or fail because the session
@@ -81,41 +120,7 @@ func loadConvSessionMap(path string) map[string]string {
 // directory + rename) so a crash mid-write can never leave a half-written,
 // later-unparseable file. An empty path is a no-op (persistence disabled).
 func saveConvSessionMap(path string, m map[string]string) {
-	if path == "" {
-		return
-	}
-	dir := filepath.Dir(path)
-	if err := connectSessionMkdirAll(dir, 0o700); err != nil {
-		fmt.Fprintf(os.Stderr, "[connect][session][warn] 创建会话存档目录失败，跳过本次落盘：%v\n", err)
-		return
-	}
-	data, _ := json.Marshal(m)
-	tmp, err := connectSessionCreateTemp(dir, "sessions-*.json.tmp")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[connect][session][warn] 创建会话临时文件失败，跳过本次落盘：%v\n", err)
-		return
-	}
-	tmpName := tmp.Name()
-	if err := tmp.Chmod(config.FilePerm); err != nil {
-		tmp.Close()
-		_ = connectSessionRemove(tmpName)
-		fmt.Fprintf(os.Stderr, "[connect][session][warn] 设置会话文件权限失败，跳过本次落盘：%v\n", err)
-		return
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		_ = connectSessionRemove(tmpName)
-		fmt.Fprintf(os.Stderr, "[connect][session][warn] 写入会话临时文件失败，跳过本次落盘：%v\n", err)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		_ = connectSessionRemove(tmpName)
-		fmt.Fprintf(os.Stderr, "[connect][session][warn] 关闭会话临时文件失败，跳过本次落盘：%v\n", err)
-		return
-	}
-	if err := connectSessionRename(tmpName, path); err != nil {
-		_ = connectSessionRemove(tmpName)
-		fmt.Fprintf(os.Stderr, "[connect][session][warn] 原子替换会话存档失败，跳过本次落盘：%v\n", err)
-		return
+	if err := saveConvSessionMapStrict(path, m); err != nil {
+		fmt.Fprintf(os.Stderr, "[connect][session][warn] %v，跳过本次落盘\n", err)
 	}
 }

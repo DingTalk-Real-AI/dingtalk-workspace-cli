@@ -103,7 +103,7 @@ func emitResult(cmd *cobra.Command, result CommandResult) (int, bool, error) {
 		stdout, stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 	}
 
-	if env.Outcome == OutcomeFailure && format != FormatJSON && format != FormatNDJSON {
+	if env.Outcome == OutcomeFailure && format != FormatJSON && format != FormatNDJSON && format != FormatNDJSONPage {
 		message := "command failed"
 		if env.Error != nil && strings.TrimSpace(env.Error.Message) != "" {
 			message = env.Error.Message
@@ -267,6 +267,9 @@ func renderEnvelopeInto(buf *bytes.Buffer, errW io.Writer, env *Envelope, format
 	// 失败信封无 data 载荷（I3），若按矩阵分发或经 jq/fields 过滤，§2.4
 	// wire-stable 字段组将从错误通道消失。
 	if env.Outcome == OutcomeFailure {
+		if format == FormatNDJSONPage {
+			return writeChatPage(buf, format, nil, env, "")
+		}
 		if format == FormatNDJSON {
 			return Write(buf, FormatNDJSON, env)
 		}
@@ -291,6 +294,9 @@ func renderEnvelopeInto(buf *bytes.Buffer, errW io.Writer, env *Envelope, format
 	}
 
 	payload := env.Data
+	if format == FormatMarkdown || format == FormatNDJSONPage {
+		return writeChatPage(buf, format, payload, env, fields)
+	}
 	if trimmed := strings.TrimSpace(fields); trimmed != "" {
 		payload = SelectFields(payload, strings.Split(trimmed, ","))
 	}

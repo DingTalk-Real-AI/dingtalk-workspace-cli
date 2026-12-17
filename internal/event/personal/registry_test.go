@@ -73,6 +73,7 @@ func TestCatalogEnabledEvents(t *testing.T) {
 		EventContactEmpModify,
 		EventMinutesTaskCreated,
 		EventMinutesSummaryGenerated,
+		EventMailMessageCreated,
 		EventCalendarEventChanged,
 		EventMeetingStarted,
 		EventMeetingMemberJoined,

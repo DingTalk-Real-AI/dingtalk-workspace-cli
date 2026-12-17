@@ -22,7 +22,7 @@
 |---|---|
 | 应用 | `app create --name <name> --desc <用途说明>`；定位 `app list --name <name>`；详情 `app get --unified-app-id <id>`；改名 `app update --unified-app-id <id> --name <新名>`；删除 `app delete --unified-app-id <id> --confirm-name <当前名>` |
 | 成员 | `app member list --unified-app-id <id>`；`app member add/remove --unified-app-id <id> --user-ids <真实ID,真实ID> --member-type DEVELOPER`（开发成员） |
-| 权限 | `app permission list/add/remove --unified-app-id <id>` |
+| 权限 | `app permission list/add/remove --unified-app-id <id>`；数据范围 `app permission data-scope get --unified-app-id <id>` |
 | 网页 | `app webapp get --unified-app-id <id>`；`app webapp config --unified-app-id <id>` 加用户指定的 `--homepage-url` / `--pc-homepage-url` / `--omp-url`，不猜 `--h5-page-type` |
 | 机器人 | `app robot get --unified-app-id <id>`；`app robot config --unified-app-id <id> --name <名称> --brief <简介> --mode STREAM`（只传本次要求字段，明确 STREAM 时不可省略 mode）；启停 `app robot enable/disable --unified-app-id <id>` |
 | 事件 | `app event list --unified-app-id <id> --keyword <词> --page-size 50`；从 `data.events[]` 取真实 eventCode；`app event subscribe/unsubscribe --unified-app-id <id> --event-codes <code1,code2>` |
@@ -46,6 +46,7 @@
 
 - **网页应用**：`app create/list` → `webapp config` → 写结果要求发布时才 `version create` → `check-approval` → `publish` → `status` → `webapp get`。
 - **权限治理**：按关键词 `permission list` → `add/remove` → 成功结果要求发布时才走版本闭环 → 回读目标权限。未指定“多余权限”时不拉全量猜目标，只暂停 remove，其它安全步骤继续完成。
+- **权限回收核对**：`permission list` 看授权状态 → 需要确认某权限点影响哪些人时 `permission data-scope get` → `dim=user` 以原始 `ids[]` 看策略，用 `users[].userId` 看查到的工号；两数组不能按下标逐项配对，未查到工号不代表人员已移出策略 → 是否 remove 仍按权限治理的确认规则。
 - **机器人**：`app create/list` → `robot config/enable` → 版本闭环；用户另要本地调试时再 `connect`。建联和线上发布是两项独立状态。
 - **事件订阅**：按关键词一次 `event list` → subscribe/unsubscribe 各至多一次正式执行 → 只有写成功且要求发布才走版本闭环 → 一次目标回读。
 - **安全 + 网页**：先 `app get` 保存应用初始状态，并用 `webapp get` 保存网页配置。安全配置没有读取命令；需要保留旧安全项但没有上游可信的完整旧值时，说明整组覆盖风险并暂停 `security config`，继续不依赖它的网页步骤。用户提供完整目标列表或明确接受覆盖后，才执行 `security config` → `webapp config` → 一次版本闭环 → 回读可读取的应用/网页/版本结果。

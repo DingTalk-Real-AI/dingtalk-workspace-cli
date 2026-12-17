@@ -48,6 +48,16 @@ Flags:
 
 上述案例与下文路由均不改变 ask-first：自然语言分析（含写表/看板所需计算）先执行 `dws aitable ask -d <baseId> -q '<原问题>' --format json`；仅明确执行已写 SQL/指定底层命令，或 ask 明确失败且非认证/权限拒绝并说明原因后，才按原意图使用 stats/group-stats 或 psql。JSON `outcome=pending` 或 `data.status=pending` 时只按 `meta.operation.next_command` 用同一 `askId` 续等并保持 JSON，缺少命令保留 pending 并说明缺口，不重新问、不降级；超时或状态未知不作为明确失败。任一入口认证/权限失败均停止并修复，不跨入口规避。范围依赖计算时先 ask 等待完成，下游记录操作仍须获取真实 `recordId`，未返回时按已确认唯一键定向查询，不用名称或行号代替。只有用户明确需要非分析完整逐行明细时才用 `record query --all`，需要完整原始文件时使用 `export data`。
 
+## Shortcut 限定请求页数
+
+```bash
+dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --page-limit 2 --format json
+```
+
+- `+record-query --page-limit` 接受正整数，需使用单一身份。已发出的失败请求和小页回退都占额度，`--limit` 仍限制返回条数。完整读取和按 ID 查询分别使用 `--all` 和 `--record-ids`，两者均与此限页参数互斥。
+- 成功时 `data.pageRequests` 是本次请求次数，`data.page` 是交付结果所读的页数。以 `data.stopReason` 区分请求额度耗尽（`page_limit`）、达到记录数上限（`record_limit`）、服务端结束（`endpoint_exhausted`，包括真实空末页）和成功页之间中断（`interrupted`，保留已成功读取的记录和续读游标）。
+- `data.hasMore=true` 时，保持原查询条件并将 `data.nextCursor` 原样传给下一次的 `--cursor`。回退重新读取时从本次调用的起始游标开始，有效的续读点取最终成功尝试的游标。失效游标沿用上方的恢复规则。
+
 ## 自动翻页（--all + --page-limit）
 
 - `--all` 仅用于用户已明确许可的完整逐行明细或逐条业务操作；它不是数据分析接口。未经明确许可，禁止 `record query --all`、无限制分页、整表导出或拉取大量字段。

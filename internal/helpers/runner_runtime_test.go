@@ -46,15 +46,20 @@ type fakeRunnerBridge struct {
 	claimErr      error
 	startResp     runnerStartData
 	startErr      error
+	startFn       func(runnerStartRequest) (runnerStartData, error)
+	starts        []runnerStartRequest
 	eventResp     runnerEventData
 	eventErr      error
 	eventFn       func(runnerEventRequest) (runnerEventData, error)
 	completeErr   error
 	completeFn    func(runnerCompleteRequest) (runnerCompleteData, error)
 	unregisterErr error
+	notifyErr     error
+	notifyFn      func(runnerNotifyRequest) (runnerNotifyData, error)
 	events        []runnerEventRequest
 	completions   []runnerCompleteRequest
 	unregisters   []runnerUnregisterRequest
+	notifies      []runnerNotifyRequest
 	completeCh    chan runnerCompleteRequest
 }
 
@@ -86,10 +91,15 @@ func (f *fakeRunnerBridge) Claim(_ context.Context, _ runnerClaimRequest) (runne
 	f.claimQueue = f.claimQueue[1:]
 	return next, nil
 }
-func (f *fakeRunnerBridge) Start(_ context.Context, _ runnerStartRequest) (runnerStartData, error) {
+func (f *fakeRunnerBridge) Start(_ context.Context, req runnerStartRequest) (runnerStartData, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.startResp, f.startErr
+	f.starts = append(f.starts, req)
+	fn, resp, err := f.startFn, f.startResp, f.startErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return resp, err
 }
 func (f *fakeRunnerBridge) ReportEvent(_ context.Context, req runnerEventRequest) (runnerEventData, error) {
 	f.mu.Lock()
@@ -122,6 +132,16 @@ func (f *fakeRunnerBridge) Unregister(_ context.Context, req runnerUnregisterReq
 		return runnerUnregisterData{}, f.unregisterErr
 	}
 	return runnerUnregisterData{BindingID: req.BindingID, State: "unregistered"}, nil
+}
+func (f *fakeRunnerBridge) NotifyOwner(_ context.Context, req runnerNotifyRequest) (runnerNotifyData, error) {
+	f.mu.Lock()
+	f.notifies = append(f.notifies, req)
+	fn, err := f.notifyFn, f.notifyErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return runnerNotifyData{EventID: req.EventID, DeliveryState: "bridged", BridgeReady: req.ChatID != ""}, err
 }
 
 type fakeRunnerProgressForwarder struct {
@@ -700,22 +720,46 @@ func TestCrossPlatformCoverageRunnerBindingLimitNotice(t *testing.T) {
 	testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) {
 		return &fakeRunnerStreamOnlyForwarder{}, nil
 	})
-	// Stop after registration without opening a personal event stream.
+	// Missing personal event consumer must fail before cloud registration so the
+	// node is never advertised as online/ready while unable to receive tasks.
 	testseam.Swap(t, &internalPersonalEventConsumer, nil)
+	noStreamBridge := &fakeRunnerBridge{registerResp: runnerRegisterData{BindingLimitReached: true}}
+	testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return noStreamBridge })
+	noStreamStderr := captureDocFragmentStderr(t, func() {
+		_ = runRunnerWorker(t.Context(), runnerBinding{BindingID: "last", Name: "test"})
+	})
+	if strings.Contains(noStreamStderr, "已连接") {
+		t.Fatal("missing event stream cannot establish a ready connection")
+	}
+	if len(noStreamBridge.unregisters) != 0 {
+		t.Fatalf("missing event stream should fail before registration, got %d unregisters", len(noStreamBridge.unregisters))
+	}
+	if !strings.Contains(noStreamStderr, "stage=stream") || !strings.Contains(noStreamStderr, "code=CONSUMER_UNAVAILABLE") {
+		t.Fatalf("missing event stream diagnostic: %q", noStreamStderr)
+	}
+
 	for _, full := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		testseam.Swap(t, &internalPersonalEventConsumer, func(c context.Context, _ string, cb InternalPersonalEventCallbacks) error {
+			cb.OnReady()
+			cb.OnTransport(transport.StatusSource{Observed: true, State: "connected"})
+			<-c.Done()
+			return nil
+		})
 		bridge := &fakeRunnerBridge{registerResp: runnerRegisterData{BindingLimitReached: full}}
 		testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return bridge })
 		stderr := captureDocFragmentStderr(t, func() {
-			_ = runRunnerWorker(t.Context(), runnerBinding{BindingID: "last", Name: "test"})
+			go func() {
+				time.Sleep(15 * time.Millisecond)
+				cancel()
+			}()
+			_ = runRunnerWorker(ctx, runnerBinding{BindingID: "last", Name: "test"})
 		})
-		if strings.Contains(stderr, "已连接") {
-			t.Fatal("registration alone cannot establish a ready connection")
+		if !strings.Contains(stderr, "已连接") {
+			t.Fatalf("ready stream and registration must emit ready hint, got %q", stderr)
 		}
 		if len(bridge.unregisters) != 1 {
 			t.Fatal("worker did not finish registration")
-		}
-		if !strings.Contains(stderr, "stage=stream") || !strings.Contains(stderr, "code=CONSUMER_UNAVAILABLE") {
-			t.Fatalf("missing event stream diagnostic: %q", stderr)
 		}
 		for _, needle := range []string{"跨企业", "10 个", "离线", "--profile", "list --include-offline", "unbind --binding-id"} {
 			if strings.Contains(stderr, needle) != full {
@@ -751,16 +795,11 @@ func TestCrossPlatformCoverageRunnerWorkerErrorAndEdgeBranches(t *testing.T) {
 	testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) {
 		return &fakeRunnerStreamOnlyForwarder{reply: "ok"}, nil
 	})
-	bridge.registerErr = errors.New("reg err")
-	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
-		t.Fatal("expected register error")
-	}
-	bridge.registerErr = nil
 	testseam.Swap(t, &internalPersonalEventConsumer, nil)
 	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
 		t.Fatal("expected nil consumer error")
 	}
-	// Ready timeout.
+	// Ready timeout must fail before cloud registration.
 	testseam.Swap(t, &runnerReadyWaitTimeout, 15*time.Millisecond)
 	testseam.Swap(t, &internalPersonalEventConsumer, func(ctx context.Context, _ string, _ InternalPersonalEventCallbacks) error {
 		<-ctx.Done()
@@ -776,7 +815,7 @@ func TestCrossPlatformCoverageRunnerWorkerErrorAndEdgeBranches(t *testing.T) {
 	if err := runRunnerWorker(preCtx, runnerBinding{BindingID: "b"}); err != nil {
 		t.Fatalf("expected nil on cancel before ready, got %v", err)
 	}
-	// Consumer exits cleanly/with error before ready and after ready.
+	// Consumer exits cleanly/with error before ready (must not register).
 	testseam.Swap(t, &internalPersonalEventConsumer, func(context.Context, string, InternalPersonalEventCallbacks) error {
 		return errors.New("stream died")
 	})
@@ -789,6 +828,21 @@ func TestCrossPlatformCoverageRunnerWorkerErrorAndEdgeBranches(t *testing.T) {
 	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
 		t.Fatal("expected unexpected consumer exit before ready")
 	}
+	if len(bridge.unregisters) != 0 {
+		t.Fatalf("pre-ready stream failures must not register/unregister, got %d unregisters", len(bridge.unregisters))
+	}
+	// Register error after stream becomes ready.
+	bridge.registerErr = errors.New("reg err")
+	testseam.Swap(t, &internalPersonalEventConsumer, func(ctx context.Context, _ string, cb InternalPersonalEventCallbacks) error {
+		cb.OnReady()
+		cb.OnTransport(transport.StatusSource{Observed: true, State: "connected"})
+		<-ctx.Done()
+		return nil
+	})
+	if err := runRunnerWorker(context.Background(), runnerBinding{BindingID: "b"}); err == nil {
+		t.Fatal("expected register error")
+	}
+	bridge.registerErr = nil
 	testseam.Swap(t, &internalPersonalEventConsumer, func(_ context.Context, _ string, cb InternalPersonalEventCallbacks) error {
 		cb.OnReady()
 		cb.OnTransport(transport.StatusSource{Observed: true, State: "connected"})
@@ -1868,4 +1922,89 @@ func TestCrossPlatformCoverageRunnerOrcaDashPrefixedPromptMatch(t *testing.T) {
 			t.Fatalf("freshToolTurn missed dash-prefixed prompt stored as %q", stored)
 		}
 	}
+}
+
+func TestCrossPlatformCoverageRunnerStartTaskWithRetry(t *testing.T) {
+	testseam.Swap(t, &runnerStartRetryBackoff, time.Millisecond)
+
+	t.Run("retries transient transport errors and succeeds", func(t *testing.T) {
+		attempts := 0
+		bridge := &fakeRunnerBridge{
+			startFn: func(req runnerStartRequest) (runnerStartData, error) {
+				attempts++
+				if attempts < 3 {
+					return runnerStartData{}, errors.New("dial tcp: i/o timeout")
+				}
+				return runnerStartData{TaskID: "t1", State: "running"}, nil
+			},
+		}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t1", AssignmentID: "a1"}
+		resp, err := w.startTaskWithRetry(t.Context(), &req)
+		if err != nil || resp.State != "running" || attempts != 3 {
+			t.Fatalf("resp=%+v err=%v attempts=%d", resp, err, attempts)
+		}
+	})
+
+	t.Run("exhausts transient retries and returns last error", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{startErr: errors.New("connection reset by peer")}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t2", AssignmentID: "a2"}
+		if _, err := w.startTaskWithRetry(t.Context(), &req); err == nil || len(bridge.starts) != runnerStartMaxAttempts {
+			t.Fatalf("err=%v starts=%d", err, len(bridge.starts))
+		}
+	})
+
+	t.Run("does not retry business or terminal rpc errors", func(t *testing.T) {
+		for _, code := range []string{runnerErrTaskConflict, runnerErrRunnerRevoked, runnerErrInvalidArgument} {
+			bridge := &fakeRunnerBridge{startErr: &runnerRPCError{Code: code}}
+			w := &runnerWorker{client: bridge}
+			req := runnerStartRequest{BindingID: "b1", TaskID: "t3", AssignmentID: "a3"}
+			if _, err := w.startTaskWithRetry(t.Context(), &req); err == nil || len(bridge.starts) != 1 {
+				t.Fatalf("code=%s err=%v starts=%d", code, err, len(bridge.starts))
+			}
+		}
+		if isRunnerStartRetryableErr(nil) || isRunnerStartRetryableErr(context.Canceled) {
+			t.Fatal("nil and context.Canceled must not be retryable")
+		}
+	})
+
+	t.Run("strips unsupported operations field before retry", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{
+			startFn: func(req runnerStartRequest) (runnerStartData, error) {
+				if len(req.Operations) > 0 {
+					return runnerStartData{}, errors.New("unknown field \"operations\"")
+				}
+				return runnerStartData{TaskID: "t4", State: "running"}, nil
+			},
+		}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t4", AssignmentID: "a4", Operations: []string{runnerOpELTaskV1}}
+		resp, err := w.startTaskWithRetry(t.Context(), &req)
+		if err != nil || resp.State != "running" || len(req.Operations) != 0 || len(bridge.starts) != 2 {
+			t.Fatalf("resp=%+v err=%v ops=%v starts=%d", resp, err, req.Operations, len(bridge.starts))
+		}
+	})
+
+	t.Run("cancels promptly during retry backoff", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			testseam.Swap(t, &runnerStartRetryBackoff, time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			bridge := &fakeRunnerBridge{startErr: errors.New("temporary network flap")}
+			w := &runnerWorker{client: bridge}
+			req := runnerStartRequest{BindingID: "b1", TaskID: "t5", AssignmentID: "a5"}
+			done := make(chan error, 1)
+			go func() {
+				_, err := w.startTaskWithRetry(ctx, &req)
+				done <- err
+			}()
+			synctest.Wait()
+			cancel()
+			err := <-done
+			if !errors.Is(err, context.Canceled) || len(bridge.starts) != 1 {
+				t.Fatalf("err=%v starts=%d", err, len(bridge.starts))
+			}
+		})
+	})
 }

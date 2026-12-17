@@ -160,7 +160,7 @@ fragment，写入唯一版本章节后移动到 `.changes/released/<version>/`�
 - Release workflow 使用一个最多容纳 100 个 pending run 的串行 publication queue；版本规划、云端封板、发布、恢复、修复和撤回共享同一发布锁。
 - 云端 seal 创建远端 tag 后，后续发布归同一 run 所有；发布中途失败时先重跑同一 run 的失败 jobs，必须跨 run 时走机器核验恢复，禁止改 tag 指向或复用版本号。只有已经公开版本经过受保护的全渠道撤回并留下永久 `withdrawn/...` 墓碑后，撤回 workflow 才会在最后一步删除原 tag。
 
-npm 补发只允许从默认分支触发 Release workflow 的 `repair_npm_version`。它只支持启用 immutable releases 后、由本流水线成功产出的公开 immutable release：目标必须是 `main` 历史中的 annotated tag，并且同 commit 的 `Build immutable GitHub Release` job 已成功。即使后续 npm 分发失败，这个独立的产物封存边界仍可作为补发依据。补发会用目标 commit 的 npm 模板重组包，逐平台核验资产和二进制版本，再发布到隔离的 `backfill` dist-tag，不会回滚 `latest` / `beta`。历史 mutable release 不进入自动补发路径，避免把可被替换的资产带入 npm。
+npm 补发只允许从默认分支触发 Release workflow 的 `repair_npm_version`。它只支持启用 immutable releases 后、由本流水线成功产出的公开 immutable release：目标必须是 `main` 历史中的 annotated tag，并且同 commit 的 `Build immutable GitHub Release` job 已成功。即使后续 npm 分发失败，这个独立的产物封存边界仍可作为补发依据。发布时会把 `DWS_STAGE_NPM_SPLITS` 的开关值封存到注解标签的 `NPM-Splits` 字段。补发使用原开关与目标 commit 的模板重建包，逐平台核验资产和二进制版本。仅缺少该字段的旧标签沿用仓库开关。开启分包时，先补齐并核验分包，再将缺失的主包发布到隔离的 `backfill` dist-tag，不会回滚 `latest` / `beta`。历史 mutable release 不进入自动补发路径，避免把可被替换的资产带入 npm。
 
 已启用的 OSS 或 Gitee 分发失败且 GitHub immutable Release、npm 已交付时，从受保护的默认分支触发
 Release workflow，并且只填写 `repair_oss_version` 或 `repair_gitee_version` 之一。channel
@@ -211,7 +211,7 @@ Release workflow 会生成 Darwin/Linux 双架构 Formula，并在不可变资�
 - 配置 `RELEASE_GOVERNANCE_TOKEN` Actions secret，只授予目标仓库 `Administration: read`；内置 `GITHUB_TOKEN` 不具备 immutable-releases API 所需的仓库治理权限。每次本地预检和云端发布都使用这一个身份进行 fail-closed 验证。
 - 配置 `APPLE_CERTIFICATE_P12_BASE64`、`APPLE_CERTIFICATE_PASSWORD`。npm 正常发布（stable/beta）、恢复和 `repair_npm` 使用 Trusted Publishing（OIDC），不注入 `NPM_TOKEN`。在主包的 npm Settings → Trusted publishing 中配置 GitHub Actions：Organization or user 为 `DingTalk-Real-AI`，Repository 为 `dingtalk-workspace-cli`，Workflow filename 为 `release.yml`（不含目录），Environment 留空（实际 npm 发布 job 未绑定 environment），允许 `npm publish` 和 `npm dist-tag`。只有完成 npm 侧配置后才能上线 OIDC 工作流；配置与首个真实发布应一起安排，新配置须在 2 天内首次成功发布，否则需要重建。
 - npm 发布 job 使用 GitHub-hosted runner、Node 24、npm 11.21.0 和 job 级 `id-token: write`；npm 11.21.0 支持通过 OIDC 修改 dist-tag。主包 tarball 仍由 `pack-npm-package.sh` 固定使用 npm 10.9.2 打包，升级发布客户端不改变历史包的打包口径。主包声明的 `repository.url` 必须对应官方 GitHub 仓库。配置文档：https://docs.npmjs.com/trusted-publishers/ 。
-- 若开启 `DWS_STAGE_NPM_SPLITS=1`，七个平台／技能包必须分别配置同一 `release.yml` Trusted Publisher，并允许 `npm publish`；分包仅在发布时写入 `release-VERSION` 标签，不要求独立 `npm dist-tag` 权限。不存在的包需由维护者完成首次发布与所有权初始化后再配置，不通过发布占位版本验证权限。
+- 若开启 `DWS_STAGE_NPM_SPLITS=1`，7 个平台包和 Skills 包必须分别配置同一 `release.yml` Trusted Publisher，并允许 `npm publish`；分包仅在发布时写入 `release-VERSION` 标签，不要求独立 `npm dist-tag` 权限。不存在的包需由维护者完成首次发布与所有权初始化后再配置，不通过发布占位版本验证权限。
 - 撤回 workflow 暂时仍依赖 `NPM_TOKEN` 执行 `npm deprecate` 和修改 dist-tag；发布 OIDC 不覆盖 `deprecate`。在另行完成撤回认证迁移前，不能直接删除该 secret 或假设撤回也已无 Token；npm 对绕过 2FA Token 的限制可能使该路径需要人工交互认证。普通发布不使用该凭证，也不回退到它。
 - 启用 OSS 镜像时，先创建有效 Bucket，再设置仓库变量 `ENABLE_OSS_MIRROR=true`，并配置 `OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`、`OSS_ENDPOINT`、`OSS_BUCKET`，按需配置 `OSS_PREFIX`。启用后发布保持 fail-closed；撤回身份必须能够补齐安全版本资产、写 `latest.txt` / `beta.txt` 并删除问题版本前缀。尚未 provision Bucket 时保持该变量未设置或不等于 `true`，新 tag 会封存 `OSS-Mirror: deferred` 并跳过 OSS；该版本不能通过现有 repair 流程事后改成启用。
 - 若启用 Gitee fallback，设置 `ENABLE_GITEE_UPLOAD_FALLBACK=true`，并配置 `GITEE_TOKEN`、`GITEE_USER`、`GITEE_REPO`；该身份必须能够创建和删除目标仓库的 Release 与 tag。

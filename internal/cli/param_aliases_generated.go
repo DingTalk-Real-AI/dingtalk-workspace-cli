@@ -2306,7 +2306,7 @@ var generatedParamAliases = []ParamAliasEntry{
 			"user-id-list":    "users",
 			"user-ids":        "users",
 		},
-		Blocked: []string{"at-user-ids", "count", "cursor", "date", "page", "page-token", "staff-id", "time", "uid", "user", "user-id", "userid"},
+		Blocked: []string{"at-user-ids", "count", "cursor", "date", "page", "page-token", "staff-id", "time", "uid", "user-id", "userid"},
 	},
 	{
 		CLIPath: "attendance +get-adjustment-rule",
@@ -2435,7 +2435,7 @@ var generatedParamAliases = []ParamAliasEntry{
 			"user-id":         "user",
 			"userid":          "user",
 		},
-		Blocked: []string{"at-user-ids", "end", "end-date", "name", "start", "start-date", "time", "to-user", "user-ids", "users"},
+		Blocked: []string{"at-user-ids", "end", "end-date", "name", "start", "start-date", "time", "to-user", "user-ids"},
 	},
 	{
 		CLIPath: "attendance +list-approve",
