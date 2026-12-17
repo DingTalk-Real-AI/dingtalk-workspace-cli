@@ -16,22 +16,8 @@ var skillPathRenameNoReplaceAtomic = renameSkillPathNoReplaceAtomic
 
 // renameSkillPathNoReplace moves source onto destination and never replaces an
 // object that already occupies destination. On success it also returns the
-// fresh mkdir-claim identity captured by the child-move directory fallback
-// (empty when the atomic primitive or the empty-target fast path published
-// dest, or when the platform cannot report a stable file identity). The
-// publication path uses that identity as a tamperproof witness that dest is
-// still the mkdir claim this transaction created; every other caller ignores
-// it.
-//
-// The atomic primitives (Linux RENAME_NOREPLACE, Darwin RENAME_EXCL) require
-// support from the underlying filesystem and report EINVAL/ENOTSUP when it is
-// missing — rename(2) lists only ext4, btrfs, tmpfs and cifs, so NFS, FUSE and
-// overlayfs homes reject the flag. Failing there would abort the whole install
-// on those filesystems, so the fallback uses truly atomic no-clobber primitives
-// that work on every POSIX filesystem: os.Mkdir for directories (fails with
-// EEXIST if the path is occupied), os.Link for regular files (fails with
-// EEXIST if the path is occupied), and os.Symlink for symbolic links (same
-// EEXIST guarantee). Neither primitive has a TOCTOU window.
+// identity of a directory claim or exclusive copy when available. Renames
+// and hard links preserve the source identity and return an empty ID.
 func renameSkillPathNoReplace(source, destination string) (string, error) {
 	err := skillPathRenameNoReplaceAtomic(source, destination)
 	if err == nil {
@@ -44,11 +30,7 @@ func renameSkillPathNoReplace(source, destination string) (string, error) {
 }
 
 // renameSkillPathNoReplaceFallback is used when the kernel no-replace rename
-// flag is unavailable. It dispatches on the source type to pick an atomic
-// no-clobber primitive that does not require filesystem support. When the
-// directory slow path publishes via child-move, the returned claim identity
-// is the destination file identity captured immediately after mkdir; every
-// other outcome returns an empty claim identity.
+// flag is unavailable.
 func renameSkillPathNoReplaceFallback(source, destination string) (string, error) {
 	info, err := skillPathLstat(source)
 	if err != nil {
@@ -263,24 +245,23 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 	return nil
 }
 
-func skillFileMatches(path string, created os.FileInfo) bool {
+func skillFileMatches(path string, expected os.FileInfo, expectedID string) bool {
+	if expectedID != "" {
+		return skillPathFileIdentity(path) == expectedID
+	}
 	live, err := skillPathLstat(path)
-	return err == nil && created != nil && os.SameFile(created, live)
+	return err == nil && expected != nil && os.SameFile(expected, live)
 }
 
-// Only a copy needs a new identity. A successful link preserves the staged inode.
 func renameSkillFileNoReplaceFallback(source, destination string, published os.FileInfo) (string, error) {
 	var claimID string
 	err := skillPathLink(source, destination)
 	if err != nil && !errors.Is(err, os.ErrExist) && !isCrossDeviceError(err) &&
 		(errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
 			errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOSYS)) {
-		published, err = copySkillFileForMove(source, destination, published.Mode().Perm())
-		if err == nil {
-			if !skillFileMatches(destination, published) {
-				return "", fmt.Errorf("%w: %s", ErrSkillPathPublicationUncertain, destination)
-			}
-			claimID = skillPathFileIdentity(destination)
+		published, claimID, err = copySkillFileForMove(source, destination, published.Mode().Perm())
+		if err == nil && !skillFileMatches(destination, published, claimID) {
+			return "", fmt.Errorf("%w: %s", ErrSkillPathPublicationUncertain, destination)
 		}
 	}
 	if errors.Is(err, os.ErrExist) {
@@ -289,36 +270,39 @@ func renameSkillFileNoReplaceFallback(source, destination string, published os.F
 	if err != nil {
 		return "", fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
 	}
-	if err = skillPathRemove(source); err != nil && skillFileMatches(destination, published) {
-		err = errors.Join(err, skillPathRemove(destination))
+	if err := skillPathRemove(source); err != nil {
+		if skillFileMatches(destination, published, claimID) {
+			err = errors.Join(err, skillPathRemove(destination))
+		}
+		return "", err
 	}
-	return claimID, err
+	return claimID, nil
 }
 
 // shortcut: 单用户 CLI 场景，不防同用户恶意进程在 copy/unlink 间隙调包或原地改写文件。
-func copySkillFileForMove(src, dst string, mode os.FileMode) (created os.FileInfo, err error) {
+func copySkillFileForMove(src, dst string, mode os.FileMode) (created os.FileInfo, claimID string, err error) {
 	in, err := skillPathOpen(src)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out, err := skillPathOpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return nil, errors.Join(err, in.Close())
+		return nil, "", errors.Join(err, in.Close())
 	}
-	created, err = out.Stat()
 	defer func() {
 		err = errors.Join(err, out.Close(), in.Close())
-		if err != nil && skillFileMatches(dst, created) {
+		if err != nil && skillFileMatches(dst, created, claimID) {
 			err = errors.Join(err, skillPathRemove(dst))
 		}
 	}()
-	if err == nil {
+	if created, err = out.Stat(); err == nil {
+		claimID = skillPathHandleIdentity(out, created)
 		_, err = skillPathCopyBytes(out, in)
 	}
 	if err == nil {
 		err = errors.Join(out.Chmod(mode), skillPathSync(out))
 	}
-	return created, err
+	return created, claimID, err
 }
 
 // renameSkillSymlinkNoReplaceFallback recreates the link at the destination

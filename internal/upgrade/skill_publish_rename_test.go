@@ -302,28 +302,28 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageLinklessSkillMove(t *testing.T) {
+	testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	fixture := func(t *testing.T, linkErr error) (string, string) {
 		t.Helper()
 		dir := t.TempDir()
 		src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "destination")
-		if err := os.WriteFile(src, []byte("skill"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		testseam.Swap(t, &skillPathLink, func(src, dst string) error {
-			return &os.LinkError{Op: "link", Old: src, New: dst, Err: linkErr}
-		})
+		must(t, os.WriteFile(src, []byte("skill"), 0o755))
+		failure := &os.LinkError{Op: "link", Old: src, New: dst, Err: linkErr}
+		testseam.Swap(t, &skillPathLink, func(string, string) error { return failure })
 		return src, dst
 	}
 	for _, errno := range []syscall.Errno{syscall.EPERM, syscall.EACCES, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS} {
 		t.Run(errno.Error(), func(t *testing.T) {
 			src, dst := fixture(t, errno)
 			before, err := os.Stat(src)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := moveSkillDirChildNoReplace(src, dst); err != nil {
-				t.Fatal(err)
-			}
+			must(t, err)
+			must(t, moveSkillDirChildNoReplace(src, dst))
 			assertFileContent(t, dst, "skill")
 			after, err := os.Stat(dst)
 			if err != nil || after.Mode().Perm() != before.Mode().Perm() {
@@ -336,39 +336,39 @@ func TestCrossPlatformCoverageLinklessSkillMove(t *testing.T) {
 	}
 	t.Run("publish copy", func(t *testing.T) {
 		src, dst := fixture(t, syscall.EPERM)
-		testseam.Swap(t, &skillPathRenameNoReplaceAtomic, func(string, string) error { return errNoReplaceRenameUnsupported })
 		pub, err := PublishSkillPathNoReplace(src, dst)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(t, err)
 		defer ReleaseSkillPathPublications([]SkillPathPublication{pub})
 		assertFileContent(t, dst, "skill")
 	})
-	t.Run("replace after publication", func(t *testing.T) {
-		src, dst := fixture(t, syscall.EPERM)
-		testseam.Swap(t, &skillPathRenameNoReplace, func(from, to string) (string, error) {
-			id, err := renameSkillPathNoReplaceFallback(from, to)
-			if err != nil {
-				t.Fatal(err)
+	replace := func(t *testing.T, dst string) {
+		t.Helper()
+		must(t, os.Rename(dst, dst+".moved"))
+		must(t, os.WriteFile(dst, []byte("other"), 0o644))
+	}
+	for _, phase := range []string{"before source removal", "after publication"} {
+		t.Run("replace "+phase, func(t *testing.T) {
+			src, dst := fixture(t, syscall.EPERM)
+			afterRemoval := phase == "after publication"
+			testseam.Swap(t, &skillPathFileIdentity, func(path string) string {
+				_, err := os.Stat(src)
+				if path == dst && os.IsNotExist(err) == afterRemoval {
+					replace(t, dst)
+				}
+				return skillPathFileIdentityImpl(path)
+			})
+			if _, err := PublishSkillPathNoReplace(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
+				t.Fatalf("replacement: %v", err)
 			}
-			if err := os.Rename(to, to+".moved"); err != nil {
-				t.Fatal(err)
+			if !afterRemoval {
+				assertFileContent(t, src, "skill")
 			}
-			return id, os.WriteFile(to, []byte("other"), 0o644)
+			assertFileContent(t, dst, "other")
 		})
-		if _, err := PublishSkillPathNoReplace(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
-			t.Fatalf("replacement: %v", err)
-		}
-		assertFileContent(t, dst, "other")
-	})
+	}
 	t.Run("unconfirmed copy keeps source", func(t *testing.T) {
 		src, dst := fixture(t, syscall.EPERM)
-		testseam.Swap(t, &skillPathLstat, func(path string) (os.FileInfo, error) {
-			if path == dst {
-				return nil, os.ErrPermission
-			}
-			return os.Lstat(path)
-		})
+		testseam.Swap(t, &skillPathFileIdentity, func(string) string { return "" })
 		if _, err := renameSkillPathNoReplaceFallback(src, dst); !errors.Is(err, ErrSkillPathPublicationUncertain) {
 			t.Fatalf("unconfirmed copy: %v", err)
 		}
@@ -377,9 +377,7 @@ func TestCrossPlatformCoverageLinklessSkillMove(t *testing.T) {
 	for _, linkErr := range []error{os.ErrExist, syscall.EPERM} {
 		t.Run("occupied", func(t *testing.T) {
 			src, dst := fixture(t, linkErr)
-			if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			must(t, os.WriteFile(dst, []byte("existing"), 0o644))
 			_, err := renameSkillPathNoReplaceFallback(src, dst)
 			var collision *os.LinkError
 			if !errors.Is(err, os.ErrExist) || !errors.As(err, &collision) || collision.Op != "rename" {
@@ -417,12 +415,7 @@ func TestCrossPlatformCoverageLinklessSkillMove(t *testing.T) {
 				}
 				assertFileContent(t, dst, "skill")
 				if failure == "replaced" {
-					if err := os.Rename(dst, dst+".moved"); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(dst, []byte("other"), 0o644); err != nil {
-						t.Fatal(err)
-					}
+					replace(t, dst)
 				}
 				return injected
 			})
