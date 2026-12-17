@@ -1,292 +1,305 @@
+// Copyright 2026 Alibaba Group
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 package helpers
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
-type qoderErrorWriteCloser struct{ err error }
-
-func (w qoderErrorWriteCloser) Write([]byte) (int, error) { return 0, w.err }
-func (qoderErrorWriteCloser) Close() error                { return nil }
-
-type qoderCloseRecorder struct{ closed bool }
-
-func (*qoderCloseRecorder) Write(p []byte) (int, error) { return len(p), nil }
-func (w *qoderCloseRecorder) Close() error              { w.closed = true; return nil }
-
-func activeQoderForwarder(stdin io.WriteCloser) *qoderStreamForwarder {
-	return &qoderStreamForwarder{
-		name: "qoder", stdin: stdin, cmd: &exec.Cmd{},
-		lines: make(chan string, 10), done: make(chan error), stderr: &lockedStringBuffer{},
+func TestQoderStreamHelperProcess(t *testing.T) {
+	mode := os.Getenv("DWS_QODER_HELPER_MODE")
+	if mode == "" {
+		return
+	}
+	defer os.Exit(0)
+	promptBytes, _ := io.ReadAll(os.Stdin)
+	prompt := string(promptBytes)
+	switch mode {
+	case "ok-result":
+		fmt.Println("non-json-banner")
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"part1"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","result":"final-ok"}`)
+	case "ok-acc-fallback":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"from-acc"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","result":""}`)
+	case "ok-empty":
+		fmt.Println(`{"type":"result","subtype":"success"}`)
+	case "ok-success-backend-err":
+		fmt.Println(`{"type":"result","subtype":"success","result":"API Error: 422 invalid model"}`)
+	case "result-backend-nonzero":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 429 private-provider-secret","errors":["API Error: 429 private-provider-secret"]}`)
+		os.Exit(1)
+	case "result-backend-zero":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error_message":"API Error: 503 private-upstream"}`)
+	case "error-frame-only":
+		fmt.Println(`{"type":"error","error":"private-auth-error"}`)
+	case "result-error-empty":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true}`)
+	case "nonzero-stderr":
+		fmt.Fprintln(os.Stderr, "private-stderr-detail")
+		os.Exit(1)
+	case "nonzero-silent":
+		os.Exit(1)
+	case "missing-result-partial":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"partial-only"}]}}`)
+	case "missing-result-stderr":
+		fmt.Fprintln(os.Stderr, "abrupt-close")
+	case "oversize":
+		fmt.Print(strings.Repeat("x", 4*1024*1024+1024))
+	case "sleep":
+		time.Sleep(10 * time.Second)
+	case "stale-then-ok":
+		if slices.Contains(os.Args, "--resume") {
+			fmt.Fprintln(os.Stderr, "session not found: stale")
+			os.Exit(1)
+		}
+		fmt.Printf(`{"type":"result","subtype":"success","result":"recovered %s"}`+"\n", prompt)
+	case "stale-then-backend":
+		if slices.Contains(os.Args, "--resume") {
+			fmt.Fprintln(os.Stderr, "session not found: stale")
+			os.Exit(1)
+		}
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 429 retry-limited"}`)
+		os.Exit(1)
 	}
 }
 
-func installImmediateQoderAfter(t *testing.T) {
+func swapQoderHelperProcess(t *testing.T, mode string) {
 	t.Helper()
-	orig := helperAfter
-	helperAfter = func(time.Duration) <-chan time.Time {
-		ch := make(chan time.Time, 1)
-		ch <- time.Now()
-		return ch
-	}
-	t.Cleanup(func() { helperAfter = orig })
-}
-
-func TestCrossPlatformCoverageQoderForwardStreamRemainingEdges(t *testing.T) {
-	installImmediateQoderAfter(t)
-	boom := errors.New("write failed")
-	f := activeQoderForwarder(qoderErrorWriteCloser{err: boom})
-	if _, err := f.forwardStream(context.Background(), "conv", "text", nil); err == nil {
-		t.Fatal("write error returned nil")
-	}
-
-	// Control request, assistant delta and empty final fall back to accumulated text.
-	stdin := &qoderTestWriteCloser{}
-	f = activeQoderForwarder(stdin)
-	f.lines <- `{"type":"control_request","request_id":"req","request":{"type":"permission"}}`
-	f.lines <- `{"type":"assistant","message":{"content":[{"type":"text","text":"delta"}]}}`
-	f.lines <- `{"type":"result","subtype":"success"}`
-	var deltas []string
-	reply, err := f.forwardStream(context.Background(), "conv", "text", func(delta string) { deltas = append(deltas, delta) })
-	if err != nil || !strings.Contains(reply, "delta") || len(deltas) != 1 {
-		t.Fatalf("reply=%q deltas=%v err=%v", reply, deltas, err)
-	}
-
-	// Backend error resets a remembered conversation.
-	sessions := newConvSessions("")
-	oldID := sessions.id("conv")
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	f.sessions = sessions
-	f.lines <- `{"type":"result","subtype":"error","error":"API Error: failed"}`
-	if reply, err := f.forwardStream(context.Background(), "conv", "text", nil); err != nil || !strings.Contains(reply, "failed") {
-		t.Fatalf("backend reply=%q err=%v", reply, err)
-	}
-	if sessions.id("conv") == oldID {
-		t.Fatal("backend error did not reset session")
-	}
-
-	// A completed result with no result text and no deltas returns the no-text hint.
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	f.lines <- `{"type":"result","subtype":"success"}`
-	if reply, err := f.forwardStream(context.Background(), "conv", "text", nil); err != nil || reply != "（本地 agent 无文本输出）" {
-		t.Fatalf("empty reply=%q err=%v", reply, err)
-	}
-
-	// Closed output is a read failure and clears remembered state.
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	f.sessions = sessions
-	close(f.lines)
-	if _, err := f.forwardStream(context.Background(), "conv", "text", nil); err == nil {
-		t.Fatal("closed output returned nil")
-	}
-}
-
-func TestCrossPlatformCoverageQoderEnsureLockedRemainingEdges(t *testing.T) {
-	origExec := qoderExecCommand
-	origAbs := qoderAbsPath
-	t.Cleanup(func() {
-		qoderExecCommand = origExec
-		qoderAbsPath = origAbs
+	t.Setenv("DWS_QODER_HELPER_MODE", mode)
+	testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+		cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+		return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
 	})
-	boom := errors.New("abs")
-	qoderAbsPath = func(string) (string, error) { return "", boom }
+}
+
+func TestCrossPlatformCoverageQoderArgsAndCwd(t *testing.T) {
+	boom := errors.New("abs failed")
+	testseam.Swap(t, &qoderAbsPath, func(string) (string, error) { return "", boom })
 	if got := (&qoderStreamForwarder{workDir: "relative"}).cwd(); got != "relative" {
-		t.Fatalf("cwd fallback=%q", got)
+		t.Fatalf("cwd fallback = %q", got)
 	}
-	qoderAbsPath = filepath.Abs
+	testseam.Swap(t, &qoderAbsPath, filepath.Abs)
 	if got := (&qoderStreamForwarder{workDir: "."}).cwd(); !filepath.IsAbs(got) {
-		t.Fatalf("absolute cwd=%q", got)
+		t.Fatalf("cwd abs = %q", got)
 	}
-	if args := (&qoderStreamForwarder{model: "model"}).commandArgs(); !strings.Contains(strings.Join(args, " "), "--model model") {
-		t.Fatalf("model args=%v", args)
-	}
-
-	active := activeQoderForwarder(&qoderTestWriteCloser{})
-	if err := active.ensureLocked(context.Background()); err != nil {
-		t.Fatalf("active ensure: %v", err)
+	if got := (&qoderStreamForwarder{}).cwd(); got == "" {
+		t.Fatal("default cwd should not be empty")
 	}
 
-	// A finished process is cleared and restart is attempted. Cover error/no-error
-	// exits and stderr/no-stderr diagnostics with a deterministic start failure.
-	for _, tc := range []struct {
-		err    error
-		stderr string
-	}{{errors.New("exit"), "detail"}, {errors.New("exit"), ""}, {nil, ""}} {
-		f := activeQoderForwarder(&qoderTestWriteCloser{})
-		f.done = make(chan error, 1)
-		f.done <- tc.err
-		_, _ = f.stderr.Write([]byte(tc.stderr))
-		qoderExecCommand = func(string, ...string) *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) }
-		if err := f.ensureLocked(context.Background()); err == nil {
-			t.Fatal("restart failure returned nil")
-		}
+	sessions := newConvSessions("")
+	nonYolo := (&qoderStreamForwarder{model: "m1", sessions: sessions}).turnArgs("c1")
+	if !slices.Contains(nonYolo, "--session-id") || !slices.Contains(nonYolo, "--tools") || !slices.Contains(nonYolo, "--model") {
+		t.Fatalf("non-yolo args = %v", nonYolo)
 	}
-
-	// StdinPipe and StdoutPipe reject commands whose streams are preconfigured.
-	qoderExecCommand = func(string, ...string) *exec.Cmd {
-		cmd := exec.Command("sh", "-c", "exit 0")
-		cmd.Stdin = strings.NewReader("")
-		return cmd
+	yolo := (&qoderStreamForwarder{yolo: true, sessions: sessions}).turnArgs("c1")
+	if !slices.Contains(yolo, "--resume") || !slices.Contains(yolo, "bypass_permissions") || !slices.Contains(yolo, "--dangerously-skip-permissions") {
+		t.Fatalf("yolo args = %v", yolo)
 	}
-	if err := (&qoderStreamForwarder{name: "qoder"}).ensureLocked(context.Background()); err == nil {
-		t.Fatal("stdin pipe error returned nil")
-	}
-	qoderExecCommand = func(string, ...string) *exec.Cmd {
-		cmd := exec.Command("sh", "-c", "exit 0")
-		cmd.Stdout = io.Discard
-		return cmd
-	}
-	if err := (&qoderStreamForwarder{name: "qoder"}).ensureLocked(context.Background()); err == nil {
-		t.Fatal("stdout pipe error returned nil")
+	if slices.Contains(yolo, "--input-format") || slices.Contains(nonYolo, "--input-format") {
+		t.Fatalf("removed --input-format must never appear: nonYolo=%v yolo=%v", nonYolo, yolo)
 	}
 }
 
-func TestCrossPlatformCoverageQoderInitializeAndIOEdges(t *testing.T) {
-	installImmediateQoderAfter(t)
-	origUUID := qoderUUIDString
-	qoderUUIDString = func() string { return "fixed" }
-	t.Cleanup(func() { qoderUUIDString = origUUID })
-	boom := errors.New("write")
-	f := &qoderStreamForwarder{name: "qoder", stdin: qoderErrorWriteCloser{err: boom}}
-	if err := f.initializeLocked(context.Background()); err == nil {
-		t.Fatal("initialize write error returned nil")
-	}
-
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	close(f.lines)
-	if err := f.initializeLocked(context.Background()); err == nil {
-		t.Fatal("initialize read error returned nil")
-	}
-
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	f.lines <- `{"type":"control_request","request_id":"req","request":{"subtype":"permission"}}`
-	f.lines <- `{"type":"control_response","response":{"subtype":"success","request_id":"dws_init_fixed"}}`
-	if err := f.initializeLocked(context.Background()); err != nil {
-		t.Fatalf("initialize after control request: %v", err)
-	}
-
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	f.lines <- `{"type":"control_response","response":{"subtype":"error","request_id":"wrong","error":"ignored"}}`
-	// The generated request ID is unknown, so cancel after covering the control and
-	// unmatched-response paths.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := f.initializeLocked(ctx); err == nil {
-		t.Fatal("cancelled initialize returned nil")
-	}
-
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	f.lines <- `{"type":"control_response","response":{"subtype":"error","request_id":"dws_init_fixed","error":"initialize failed"}}`
-	if err := f.initializeLocked(context.Background()); err == nil {
-		t.Fatal("initialize response error returned nil")
-	}
-
-	if err := (&qoderStreamForwarder{stdin: &qoderTestWriteCloser{}}).writeJSONLocked(make(chan int)); err == nil {
-		t.Fatal("marshal error returned nil")
-	}
-
-	// readLine skips noise, handles closed output with/without stderr, process
-	// exits with/without errors, and context cancellation.
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	f.lines <- ""
-	f.lines <- "noise"
-	f.lines <- `{"ok":true}`
-	if line, err := f.readLineLocked(context.Background()); err != nil || line == "" {
-		t.Fatalf("read JSON line=%q err=%v", line, err)
-	}
-	for _, stderr := range []string{"", "stderr detail"} {
-		f = activeQoderForwarder(&qoderTestWriteCloser{})
-		_, _ = f.stderr.Write([]byte(stderr))
-		close(f.lines)
-		if _, err := f.readLineLocked(context.Background()); err == nil {
-			t.Fatal("closed lines returned nil")
+func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
+	t.Run("success-and-deltas", func(t *testing.T) {
+		swapQoderHelperProcess(t, "ok-result")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+		var deltas []string
+		got, err := f.forwardStream(context.Background(), "c", "hi", func(s string) { deltas = append(deltas, s) })
+		if err != nil || got != "final-ok" || len(deltas) != 1 || deltas[0] != "part1\n\n" {
+			t.Fatalf("got=%q err=%v deltas=%v", got, err, deltas)
 		}
-	}
-	for _, processErr := range []error{errors.New("exit"), nil} {
-		f = activeQoderForwarder(&qoderTestWriteCloser{})
-		f.done = make(chan error, 1)
-		f.done <- processErr
-		if _, err := f.readLineLocked(context.Background()); err == nil {
-			t.Fatal("process exit returned nil")
+	})
+
+	t.Run("acc-fallback-and-empty-success", func(t *testing.T) {
+		swapQoderHelperProcess(t, "ok-acc-fallback")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+		if got, err := f.forwardStream(context.Background(), "c", "hi", nil); err != nil || got != "from-acc" {
+			t.Fatalf("acc fallback: got=%q err=%v", got, err)
 		}
-	}
-	f = activeQoderForwarder(&qoderTestWriteCloser{})
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := f.readLineLocked(cancelled); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel error=%v", err)
-	}
+		swapQoderHelperProcess(t, "ok-empty")
+		if got, err := f.forwardStream(context.Background(), "c", "hi", nil); err != nil || got != "（本地 agent 无文本输出）" {
+			t.Fatalf("empty success: got=%q err=%v", got, err)
+		}
+	})
+
+	t.Run("backend-error-in-runner-and-interactive", func(t *testing.T) {
+		for _, mode := range []string{"result-backend-nonzero", "result-backend-zero", "ok-success-backend-err"} {
+			t.Run(mode, func(t *testing.T) {
+				swapQoderHelperProcess(t, mode)
+				sessions := newConvSessions("")
+				f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions, privateDiagnostics: true}
+				oldID := sessions.id("conv")
+				runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
+				_, err := f.forwardStream(runnerCtx, "conv", "hi", nil)
+				if !errors.Is(err, errRunnerBackend) {
+					t.Fatalf("%s runner err = %v, want errRunnerBackend", mode, err)
+				}
+				if strings.Contains(err.Error(), "private-") {
+					t.Fatalf("%s leaked private error: %v", mode, err)
+				}
+				if sessions.id("conv") == oldID {
+					t.Fatalf("%s did not reset session", mode)
+				}
+
+				reply, err := f.forwardStream(context.Background(), "conv", "hi", nil)
+				if err != nil || !strings.Contains(reply, "AI 后端调用失败") {
+					t.Fatalf("%s interactive reply=%q err=%v", mode, reply, err)
+				}
+			})
+		}
+	})
+
+	t.Run("error-frames-nonzero-and-private-redaction", func(t *testing.T) {
+		for _, mode := range []string{"error-frame-only", "result-error-empty", "nonzero-stderr", "nonzero-silent"} {
+			t.Run(mode, func(t *testing.T) {
+				swapQoderHelperProcess(t, mode)
+				pub := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+				if _, err := pub.forwardStream(context.Background(), "c", "hi", nil); err == nil {
+					t.Fatalf("%s should fail", mode)
+				}
+				priv := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, privateDiagnostics: true}
+				_, err := priv.forwardStream(context.Background(), "c", "hi", nil)
+				if err == nil || strings.Contains(err.Error(), "private-") || !strings.Contains(err.Error(), "agent_process_exit") {
+					t.Fatalf("%s private err = %v", mode, err)
+				}
+			})
+		}
+	})
+
+	t.Run("missing-terminal-result-rejected", func(t *testing.T) {
+		for _, mode := range []string{"missing-result-partial", "missing-result-stderr"} {
+			t.Run(mode, func(t *testing.T) {
+				swapQoderHelperProcess(t, mode)
+				f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+				got, err := f.forwardStream(context.Background(), "c", "hi", nil)
+				if err == nil || got != "" {
+					t.Fatalf("%s must fail instead of returning partial output: got=%q err=%v", mode, got, err)
+				}
+			})
+		}
+	})
+
+	t.Run("oversize-timeout-and-start-errors", func(t *testing.T) {
+		swapQoderHelperProcess(t, "oversize")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+		if _, err := f.forwardStream(context.Background(), "c", "hi", nil); err == nil || !strings.Contains(err.Error(), "token too long") {
+			t.Fatalf("oversize err = %v", err)
+		}
+
+		swapQoderHelperProcess(t, "sleep")
+		f.timeout = 80 * time.Millisecond
+		if _, err := f.forwardStream(context.Background(), "c", "hi", nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("timeout err = %v, want DeadlineExceeded", err)
+		}
+
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := f.forwardStream(cancelled, "c", "hi", nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled err = %v, want Canceled", err)
+		}
+
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, os.Args[0])
+			cmd.Stdout = io.Discard
+			return cmd
+		})
+		f.timeout = 5 * time.Second
+		if _, err := f.forwardStream(context.Background(), "c", "hi", nil); err == nil {
+			t.Fatal("StdoutPipe error should fail")
+		}
+
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, filepath.Join(t.TempDir(), "missing"))
+		})
+		if _, err := f.forwardStream(context.Background(), "c", "hi", nil); err == nil {
+			t.Fatal("missing binary should fail")
+		}
+	})
+
+	t.Run("stale-session-retry", func(t *testing.T) {
+		swapQoderHelperProcess(t, "stale-then-ok")
+		sessions := newConvSessions("")
+		oldID := sessions.id("conv")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+		got, err := f.forwardStream(context.Background(), "conv", "hello", nil)
+		if err != nil || got != "recovered hello" || sessions.id("conv") == oldID {
+			t.Fatalf("stale recovery failed: got=%q err=%v", got, err)
+		}
+
+		swapQoderHelperProcess(t, "stale-then-backend")
+		f.sessions = newConvSessions("")
+		_ = f.sessions.id("conv")
+		runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
+		_, err = f.forwardStream(runnerCtx, "conv", "hello", nil)
+		if !errors.Is(err, errRunnerBackend) {
+			t.Fatalf("stale retry backend error = %v, want errRunnerBackend", err)
+		}
+	})
+
+	t.Run("attachment-private-diagnostics", func(t *testing.T) {
+		f := &qoderStreamForwarder{name: "qoder", bin: filepath.Join(t.TempDir(), "missing"), timeout: 5 * time.Second, privateDiagnostics: true}
+		_, err := f.forwardWithAttachments(context.Background(), "c", "hi", []connectMediaAttachment{{LocalPath: "/tmp/a.png"}})
+		if err == nil || !strings.Contains(err.Error(), "agent_process_exit") {
+			t.Fatalf("attachment private err = %v", err)
+		}
+	})
+
+	t.Run("runner-still-does-not-expose-qoder-sessions", func(t *testing.T) {
+		f := &qoderStreamForwarder{name: "qoder", sessions: newConvSessions("")}
+		if runnerSessions(f, "conv").ids != nil {
+			t.Fatal("qoder must keep Runner stateless/non-strict session contract until native externalSessionId support is added")
+		}
+	})
 }
 
-func TestCrossPlatformCoverageQoderControlAndParseRemainingEdges(t *testing.T) {
-	f := &qoderStreamForwarder{stdin: &qoderTestWriteCloser{}}
-	for _, line := range []string{
-		`{`, `{"type":"other"}`, `{"type":"control_request"}`,
-	} {
-		if f.handleControlRequestLocked(line) {
-			t.Fatalf("unexpected handled line %q", line)
-		}
-	}
-	if !f.handleControlRequestLocked(`{"type":"control_request","request_id":"req","request":{"type":"permission"}}`) {
-		t.Fatal("type fallback control not handled")
-	}
-
+func TestCrossPlatformCoverageParseQoderStreamLine(t *testing.T) {
 	for _, tc := range []struct {
-		line, request string
-		matched       bool
-		err           bool
+		line       string
+		wantDelta  string
+		wantFinal  string
+		wantErr    string
+		wantResult bool
+		wantIsErr  bool
 	}{
-		{`{`, "req", false, false},
-		{`{"type":"other"}`, "req", false, false},
-		{`{"type":"control_response","response":{"request_id":"other"}}`, "req", false, false},
-		{`{"type":"control_response","response":{"request_id":"req","subtype":"error"}}`, "req", true, true},
-		{`{"type":"control_response","response":{"request_id":"req","subtype":"error","error":"failed"}}`, "req", true, true},
-		{`{"type":"control_response","response":{"request_id":"req","subtype":"success"}}`, "req", true, false},
+		{`not json`, "", "", "", false, false},
+		{`{"type":"system","subtype":"init"}`, "", "", "", false, false},
+		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false},
+		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false},
+		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false},
+		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false},
+		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true},
+		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true},
+		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", "e2"]}`, "", "", "e1\ne2", true, true},
+		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true},
 	} {
-		matched, err := qoderControlResponse(tc.line, tc.request)
-		if matched != tc.matched || (err != nil) != tc.err {
-			t.Fatalf("control(%q)=(%v,%v)", tc.line, matched, err)
+		d, f, e, isRes, isErr := parseQoderStreamLine(tc.line)
+		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr {
+			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t) want=(%q,%q,%q,%t,%t)", tc.line, d, f, e, isRes, isErr, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr)
 		}
-	}
-
-	for _, line := range []string{
-		`{`,
-		`{"type":"assistant","message":{"content":[{"type":"tool","text":"hidden"}]}}`,
-		`{"type":"assistant","message":{"content":[{"type":"text","text":"visible"}]}}`,
-		`{"type":"result","subtype":"error","error":"failed"}`,
-		`{"type":"result","subtype":"error","message":{"content":[{"type":"text","text":"fallback"}]}}`,
-		`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"done"}]}}`,
-		`{"type":"result","subtype":"success","result":"result"}`,
-		`{"type":"error","error":"failed"}`,
-		`{"type":"error"}`,
-		`{"type":"other"}`,
-	} {
-		_, _, _ = parseQoderPersistentLine(line)
-	}
-}
-
-func TestCrossPlatformCoverageQoderCloseAndScanEdges(t *testing.T) {
-	installImmediateQoderAfter(t)
-	closer := &qoderCloseRecorder{}
-	f := &qoderStreamForwarder{stdin: closer, done: make(chan error)}
-	if err := f.close(); err != nil || !closer.closed {
-		t.Fatalf("close err=%v closed=%v", err, closer.closed)
-	}
-	lines := make(chan string, 2)
-	scanQoderLines(bytes.NewBufferString("one\ntwo\n"), lines)
-	var got []string
-	for line := range lines {
-		got = append(got, line)
-	}
-	if strings.Join(got, ",") != "one,two" {
-		t.Fatalf("scanned=%v", got)
 	}
 }

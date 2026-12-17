@@ -78,6 +78,7 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 		var acc strings.Builder // accumulated visible text ("cc" deltas / "qoder" turns)
 		finalText := ""
 		var resultErr error
+		resultErrText := ""
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for scanner.Scan() {
@@ -86,14 +87,12 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 				continue
 			}
 			tools.handleJSON(line)
-			var result struct {
-				Type, Subtype string
-				IsError       bool `json:"is_error"`
-			}
+			var result streamJSONEnvelope
 			if json.Unmarshal([]byte(line), &result) == nil && result.Type == "result" {
 				producedOutput = true
 				if result.IsError || strings.HasPrefix(result.Subtype, "error") {
 					resultErr = errors.New("agent_result_failed")
+					resultErrText = result.errorText()
 				}
 			}
 			delta, final := parseStreamLine(f.parser, line)
@@ -123,6 +122,19 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 		if ctx.Err() != nil {
 			toolErr = ctx.Err()
 			return "", toolErr.Error(), toolErr
+		}
+		// Some CLIs (Claude Code, Qoder CLI) emit an error result frame carrying
+		// "API Error: <status> ..." AND exit non-zero. Classify those structured
+		// provider errors before generic exit/result failures so Runner maps them
+		// to AGENT_BACKEND_ERROR and interactive chats show actionable guidance.
+		if resultErr != nil && agentReplyIsError(resultErrText) {
+			toolErr = resultErr
+			tools.finish("failed")
+			if f.hasSession(convID) {
+				f.sessions.reset(convID)
+			}
+			reply, backendErr := backendReply(ctx, resultErrText)
+			return reply, "", backendErr
 		}
 		if waitErr != nil {
 			msg := waitErr.Error()
@@ -167,6 +179,9 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 		reply, msg, err = run()
 		if err == nil {
 			return reply, nil
+		}
+		if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
+			return "", failure
 		}
 	}
 	if f.hasSession(convID) {
@@ -240,4 +255,53 @@ func parseStreamLine(parser, line string) (delta, final string) {
 		}
 	}
 	return "", ""
+}
+
+// streamJSONEnvelope decodes the shared subset of Claude-Code / Qoder CLI
+// stream-json frames needed for text extraction and structured error handling.
+type streamJSONEnvelope struct {
+	Type         string   `json:"type"`
+	Subtype      string   `json:"subtype"`
+	IsError      bool     `json:"is_error"`
+	Error        string   `json:"error"`
+	ErrorMessage string   `json:"error_message"`
+	Errors       []string `json:"errors"`
+	Result       string   `json:"result"`
+	Message      struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"message"`
+}
+
+func (e streamJSONEnvelope) messageText() string {
+	var b strings.Builder
+	for _, c := range e.Message.Content {
+		if c.Type == "text" {
+			b.WriteString(c.Text)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (e streamJSONEnvelope) errorText() string {
+	for _, candidate := range []string{e.Error, e.ErrorMessage} {
+		if s := strings.TrimSpace(candidate); s != "" {
+			return s
+		}
+	}
+	var parts []string
+	for _, item := range e.Errors {
+		if s := strings.TrimSpace(item); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, "\n")
+	}
+	if s := strings.TrimSpace(e.Result); s != "" {
+		return s
+	}
+	return e.messageText()
 }

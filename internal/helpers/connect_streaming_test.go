@@ -13,7 +13,20 @@
 
 package helpers
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
+)
 
 func TestParseStreamLineCC(t *testing.T) {
 	d, f := parseStreamLine("cc", `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"你好"}}}`)
@@ -64,4 +77,105 @@ func TestStreamSpecsCoverage(t *testing.T) {
 			t.Errorf("%s streamArgvTail presence mismatch", ch)
 		}
 	}
+}
+
+func TestStreamBackendErrorHelperProcess(t *testing.T) {
+	mode := os.Getenv("DWS_STREAM_BACKEND_HELPER")
+	if mode == "" {
+		return
+	}
+	defer os.Exit(0)
+	switch mode {
+	case "backend-nonzero":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 429 private-provider-body"}`)
+		os.Exit(1)
+	case "backend-zero":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error_message":"API Error: 503 private-upstream"}`)
+	case "non-backend-error":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"tool permission denied"}`)
+	case "stale-then-backend":
+		if slices.Contains(os.Args, "--resume") {
+			fmt.Fprintln(os.Stderr, "session not found: stale")
+			os.Exit(1)
+		}
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 422 private-model-error"}`)
+		os.Exit(1)
+	}
+}
+
+func TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{`{"error":"e1","error_message":"e2","errors":["e3"],"result":"r1"}`, "e1"},
+		{`{"error_message":"e2","errors":["e3"],"result":"r1"}`, "e2"},
+		{`{"errors":[" ","e3","e4"],"result":"r1"}`, "e3\ne4"},
+		{`{"result":"r1","message":{"content":[{"type":"text","text":"m1"}]}}`, "r1"},
+		{`{"message":{"content":[{"type":"thinking","text":"skip"},{"type":"text","text":"m1"}]}}`, "m1"},
+		{`{}`, ""},
+	} {
+		var env streamJSONEnvelope
+		if err := json.Unmarshal([]byte(tc.raw), &env); err != nil {
+			t.Fatal(err)
+		}
+		if got := env.errorText(); got != tc.want {
+			t.Fatalf("errorText(%s) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	swapHelper := func(t *testing.T, mode string) {
+		t.Helper()
+		t.Setenv("DWS_STREAM_BACKEND_HELPER", mode)
+		testseam.Swap(t, &connectStreamCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			cmdArgs := append([]string{"-test.run=^TestStreamBackendErrorHelperProcess$", "--"}, args...)
+			return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+		})
+	}
+
+	for _, mode := range []string{"backend-nonzero", "backend-zero"} {
+		t.Run(mode, func(t *testing.T) {
+			swapHelper(t, mode)
+			sessions := newConvSessions("")
+			oldID := sessions.id("conv")
+			f := &execForwarder{name: "claudecode", argv: []string{"claude"}, streamArgv: []string{"claude"}, parser: "cc", sessions: sessions, workDir: t.TempDir(), timeout: 5 * time.Second}
+
+			runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
+			_, err := f.forwardStream(runnerCtx, "conv", "hi", func(string) {})
+			if !errors.Is(err, errRunnerBackend) {
+				t.Fatalf("%s runner err = %v, want errRunnerBackend", mode, err)
+			}
+			if strings.Contains(err.Error(), "private-") {
+				t.Fatalf("%s leaked private error: %v", mode, err)
+			}
+			if sessions.id("conv") == oldID {
+				t.Fatalf("%s did not reset session", mode)
+			}
+
+			reply, err := f.forwardStream(context.Background(), "conv", "hi", func(string) {})
+			if err != nil || !strings.Contains(reply, "AI 后端调用失败") {
+				t.Fatalf("%s interactive reply=%q err=%v", mode, reply, err)
+			}
+		})
+	}
+
+	t.Run("non-backend-result-error-still-fails", func(t *testing.T) {
+		swapHelper(t, "non-backend-error")
+		f := &execForwarder{name: "claudecode", argv: []string{"claude"}, streamArgv: []string{"claude"}, parser: "cc", workDir: t.TempDir(), timeout: 5 * time.Second}
+		if _, err := f.forwardStream(context.Background(), "conv", "hi", func(string) {}); err == nil || errors.Is(err, errRunnerBackend) {
+			t.Fatalf("non-backend error = %v", err)
+		}
+	})
+
+	t.Run("stale-session-retry-backend-error-in-runner", func(t *testing.T) {
+		swapHelper(t, "stale-then-backend")
+		sessions := newConvSessions("")
+		_ = sessions.id("conv")
+		f := &execForwarder{name: "claudecode", argv: []string{"claude"}, streamArgv: []string{"claude"}, parser: "cc", sessions: sessions, workDir: t.TempDir(), timeout: 5 * time.Second}
+		runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
+		_, err := f.forwardStream(runnerCtx, "conv", "hi", func(string) {})
+		if !errors.Is(err, errRunnerBackend) {
+			t.Fatalf("stale retry backend error = %v, want errRunnerBackend", err)
+		}
+	})
 }

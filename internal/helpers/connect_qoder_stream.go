@@ -17,30 +17,26 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/google/uuid"
 )
-
-const qoderInitializeTimeout = 60 * time.Second
 
 var (
-	qoderAbsPath     = filepath.Abs
-	qoderExecCommand = exec.Command
-	qoderUUIDString  = uuid.NewString
+	qoderAbsPath            = filepath.Abs
+	qoderExecCommandContext = exec.CommandContext
 )
 
-// qoderStreamForwarder keeps one qodercli stream-json subprocess alive for the
-// lifetime of `dws dev connect`. DWS sends each DingTalk turn as a JSON user
-// message with a per-conversation session_id, so Qoder keeps context without a
-// fresh CLI startup on every chat message.
+// qoderStreamForwarder drives qodercli through its public per-turn headless
+// stream-json CLI (--print --output-format stream-json) and carries prompt
+// text on stdin so prompts starting with '-' are never parsed as flags.
+// Per-conversation continuity uses --session-id / --resume instead of the
+// removed persistent control_request initialize worker protocol.
 type qoderStreamForwarder struct {
 	privateDiagnostics bool
 	name               string
@@ -52,12 +48,7 @@ type qoderStreamForwarder struct {
 	yolo               bool
 	sessions           *convSessions
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	lines  chan string
-	done   chan error
-	stderr *lockedStringBuffer
+	mu sync.Mutex
 }
 
 func newQoderStreamForwarder(name, bin string, env []string, timeout time.Duration, opts connectAgentOptions, sessions *convSessions) forwarder {
@@ -89,10 +80,8 @@ func (f *qoderStreamForwarder) forward(ctx context.Context, convID, text string)
 }
 
 // forwardWithAttachments uses qodercli's native --attachment transport for a
-// media turn. The persistent stream-json protocol has no documented file-part
-// shape, so sending the same session through a one-shot CLI process is the
-// only reliable way to provide the original bytes without enabling broad file
-// tools for every ordinary chat message.
+// media turn so the agent receives original file bytes without enabling broad
+// file tools for ordinary chat turns.
 func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convID, text string, attachments []connectMediaAttachment) (string, error) {
 	if len(attachments) == 0 {
 		return f.forward(ctx, convID, text)
@@ -136,10 +125,11 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 		}
 		return answer, err
 	}
-	args = append(args, "-p", text)
 	cmd := exec.CommandContext(ctx, f.bin, args...)
+	cmd.WaitDelay = time.Second
 	cmd.Dir = f.cwd()
 	cmd.Env = append(os.Environ(), f.env...)
+	cmd.Stdin = strings.NewReader(text)
 	out, err := cmd.Output()
 	reply := strings.TrimSpace(string(out))
 	if reply != "" && !agentReplyIsError(reply) {
@@ -152,83 +142,177 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 		if f.sessions != nil {
 			f.sessions.reset(convID)
 		}
+		if f.privateDiagnostics {
+			return "", fmt.Errorf("本地 %s agent 附件调用失败：agent_process_exit", f.name)
+		}
 		return "", fmt.Errorf("本地 %s agent 附件调用失败：%s", f.name, truncateRunes(execErrorMessage(err), 300))
 	}
 	return "（本地 agent 无文本输出）", nil
 }
 
-func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text string, onDelta func(string)) (answer string, turnErr error) {
+func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text string, onDelta func(string)) (string, error) {
 	ctx, cancel := applyTimeout(ctx, f.timeout)
 	defer cancel()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	tools := agentToolProgress{emit: agentProgressSink(ctx)}
-	defer func() { tools.finish(agentToolEndStatus(ctx, turnErr)) }()
+	producedOutput := false
 
-	if err := f.ensureLocked(ctx); err != nil {
-		return "", err
-	}
-	sessionID := qoderUUIDString()
-	if f.sessions != nil {
-		sessionID = f.sessions.id(convID)
-	}
-	msg := map[string]any{
-		"type": "user",
-		"message": map[string]any{
-			"role": "user",
-			"content": []map[string]string{
-				{"type": "text", "text": text},
-			},
-		},
-		"parent_tool_use_id": nil,
-		"session_id":         sessionID,
-	}
-	if err := f.writeJSONLocked(msg); err != nil {
-		f.closeLocked()
-		return "", fmt.Errorf("写入 Qoder 请求失败：%w", err)
-	}
+	run := func() (string, string, error) {
+		tools := agentToolProgress{emit: agentProgressSink(ctx)}
+		var toolErr error
+		defer func() { tools.finish(agentToolEndStatus(ctx, toolErr)) }()
 
-	var acc strings.Builder
-	for {
-		line, err := f.readLineLocked(ctx)
+		cmd := qoderExecCommandContext(ctx, f.bin, f.turnArgs(convID)...)
+		cmd.WaitDelay = time.Second
+		cmd.Dir = f.cwd()
+		cmd.Env = append(os.Environ(), f.env...)
+		cmd.Stdin = strings.NewReader(text)
+		stdout, err := cmd.StdoutPipe()
 		if err != nil {
-			f.closeLocked()
-			if f.sessions != nil {
-				f.sessions.reset(convID)
+			toolErr = err
+			return "", err.Error(), err
+		}
+		var stderrBuf strings.Builder
+		cmd.Stderr = &stderrBuf
+		if err := cmd.Start(); err != nil {
+			toolErr = err
+			return "", err.Error(), err
+		}
+
+		var acc strings.Builder
+		finalText := ""
+		sawResult := false
+		resultFailed := false
+		resultErrText := ""
+
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" || !strings.HasPrefix(line, "{") {
+				continue
 			}
-			return "", err
-		}
-		if f.handleControlRequestLocked(line) {
-			continue
-		}
-		tools.handleJSON(line)
-		delta, final, done := parseQoderPersistentLine(line)
-		if delta != "" {
-			acc.WriteString(delta)
-			if onDelta != nil {
-				onDelta(brandReply(f.name, acc.String()))
+			tools.handleJSON(line)
+			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
+			if delta != "" {
+				producedOutput = true
+				acc.WriteString(delta)
+				if onDelta != nil {
+					onDelta(brandReply(f.name, acc.String()))
+				}
+			}
+			if isResult {
+				sawResult = true
+				producedOutput = true
+			}
+			if isErr {
+				producedOutput = true
+				resultFailed = true
+				if errText != "" {
+					resultErrText = errText
+				}
+				continue
+			}
+			if final != "" {
+				finalText = final
 			}
 		}
-		if !done {
-			continue
+
+		scanErr := scanner.Err()
+		if scanErr != nil {
+			// 不完整的帧不能作为成功回复；关闭读取端，避免子进程继续写满管道后阻塞 Wait。
+			_ = stdout.Close()
+			_ = cmd.Process.Kill()
 		}
-		final = strings.TrimSpace(final)
-		if final == "" {
-			final = strings.TrimSpace(acc.String())
+		waitErr := cmd.Wait()
+		toolErr = waitErr
+		if scanErr != nil {
+			toolErr = scanErr
+			return "", scanErr.Error(), scanErr
 		}
-		if agentReplyIsError(final) {
+		if ctx.Err() != nil {
+			toolErr = ctx.Err()
+			return "", toolErr.Error(), toolErr
+		}
+		if resultFailed && agentReplyIsError(resultErrText) {
+			toolErr = waitErr
+			if toolErr == nil {
+				toolErr = errors.New("agent_result_failed")
+			}
 			tools.finish("failed")
-			if f.sessions != nil {
-				f.sessions.reset(convID)
+			f.resetSession(convID)
+			reply, backendErr := backendReply(ctx, resultErrText)
+			return reply, "", backendErr
+		}
+		if resultFailed || waitErr != nil {
+			err := waitErr
+			if err == nil {
+				err = errors.New("agent_result_failed")
 			}
-			return backendReply(ctx, final)
+			toolErr = err
+			msg := resultErrText
+			if msg == "" {
+				msg = strings.TrimSpace(stderrBuf.String())
+			}
+			if msg == "" {
+				msg = err.Error()
+			}
+			return "", msg, err
 		}
-		if final == "" {
-			return "（本地 agent 无文本输出）", nil
+		if !sawResult {
+			err := errors.New("qoder_missing_result")
+			toolErr = err
+			msg := strings.TrimSpace(stderrBuf.String())
+			if msg == "" {
+				msg = "Qoder stream-json 未返回终态 result"
+			}
+			return "", msg, err
 		}
-		return brandReply(f.name, final), nil
+
+		if finalText == "" {
+			finalText = strings.TrimSpace(acc.String())
+		}
+		if agentReplyIsError(finalText) {
+			tools.finish("failed")
+			f.resetSession(convID)
+			reply, backendErr := backendReply(ctx, finalText)
+			return reply, "", backendErr
+		}
+		if finalText == "" {
+			return "（本地 agent 无文本输出）", "", nil
+		}
+		return brandReply(f.name, finalText), "", nil
 	}
+
+	reply, msg, err := run()
+	if err == nil {
+		return reply, nil
+	}
+	if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
+		return "", failure
+	}
+	if !producedOutput && ctx.Err() == nil && f.sessions != nil && agentSessionMissingError(msg) {
+		f.sessions.reset(convID)
+		reply, msg, err = run()
+		if err == nil {
+			return reply, nil
+		}
+		if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
+			return "", failure
+		}
+	}
+	f.resetSession(convID)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if f.privateDiagnostics {
+		return "", fmt.Errorf("本地 %s agent 调用失败：agent_process_exit", f.name)
+	}
+	return "", fmt.Errorf("本地 %s agent 调用失败：%s: %w", f.name, truncateRunes(msg, 300), err)
 }
 
 func (f *qoderStreamForwarder) resetSession(convID string) {
@@ -238,16 +322,14 @@ func (f *qoderStreamForwarder) resetSession(convID string) {
 }
 
 func (f *qoderStreamForwarder) close() error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.closeLocked()
+	return nil
 }
 
 func (f *qoderStreamForwarder) commandArgs() []string {
 	args := []string{
 		"--print",
 		"--output-format", "stream-json",
-		"--input-format", "stream-json",
+		"--max-turns", "30",
 	}
 	if f.yolo {
 		args = append(args, "--permission-mode", "bypass_permissions", "--dangerously-skip-permissions")
@@ -264,6 +346,14 @@ func (f *qoderStreamForwarder) commandArgs() []string {
 	return args
 }
 
+func (f *qoderStreamForwarder) turnArgs(convID string) []string {
+	args := f.commandArgs()
+	if f.sessions != nil {
+		args = append(args, f.sessions.args(convID)...)
+	}
+	return args
+}
+
 func (f *qoderStreamForwarder) cwd() string {
 	if f.workDir == "" {
 		return connectWorkDir()
@@ -274,300 +364,26 @@ func (f *qoderStreamForwarder) cwd() string {
 	return f.workDir
 }
 
-func (f *qoderStreamForwarder) ensureLocked(ctx context.Context) error {
-	if f.cmd != nil {
-		select {
-		case err := <-f.done:
-			msg := ""
-			if f.stderr != nil {
-				msg = strings.TrimSpace(f.stderr.String())
-			}
-			if f.privateDiagnostics {
-				msg = ""
-				if err != nil {
-					err = fmt.Errorf("agent_process_exit")
-				}
-			}
-			f.clearProcessLocked()
-			if err != nil {
-				if msg != "" {
-					fmt.Fprintf(os.Stderr, "[connect][qoder] stream-json 进程已退出，尝试重启：%s\n", truncateRunes(msg, 300))
-				} else {
-					fmt.Fprintf(os.Stderr, "[connect][qoder] stream-json 进程已退出，尝试重启：%v\n", err)
-				}
-			} else {
-				fmt.Fprintln(os.Stderr, "[connect][qoder] stream-json 进程已退出，尝试重启")
-			}
-		default:
-			return nil
-		}
-	}
-
-	cmd := qoderExecCommand(f.bin, f.commandArgs()...)
-	cmd.Dir = f.cwd()
-	cmd.Env = append(os.Environ(), f.env...)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	stderr := &lockedStringBuffer{}
-	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动 Qoder stream-json 失败：%w", err)
-	}
-
-	f.cmd = cmd
-	f.stdin = stdin
-	f.lines = make(chan string, 1024)
-	f.done = make(chan error, 1)
-	f.stderr = stderr
-
-	go scanQoderLines(stdout, f.lines)
-	go func() {
-		f.done <- cmd.Wait()
-	}()
-	return f.initializeLocked(ctx)
-}
-
-func (f *qoderStreamForwarder) initializeLocked(parent context.Context) error {
-	ctx, cancel := context.WithTimeout(parent, qoderInitializeTimeout)
-	defer cancel()
-	requestID := "dws_init_" + qoderUUIDString()
-	request := map[string]any{
-		"type":       "control_request",
-		"request_id": requestID,
-		"request": map[string]any{
-			"type":                "initialize",
-			"subtype":             "initialize",
-			"modelPolicyProvider": false,
-			"initializeTimeoutMs": int(qoderInitializeTimeout / time.Millisecond),
-		},
-	}
-	if err := f.writeJSONLocked(request); err != nil {
-		f.closeLocked()
-		return fmt.Errorf("初始化 Qoder stream-json 失败：%w", err)
-	}
-	for {
-		line, err := f.readLineLocked(ctx)
-		if err != nil {
-			f.closeLocked()
-			return err
-		}
-		if f.handleControlRequestLocked(line) {
-			continue
-		}
-		matched, err := qoderControlResponse(line, requestID)
-		if err != nil {
-			f.closeLocked()
-			return err
-		}
-		if matched {
-			return nil
-		}
-	}
-}
-
-func (f *qoderStreamForwarder) writeJSONLocked(v any) error {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	_, err = f.stdin.Write(append(data, '\n'))
-	return err
-}
-
-func (f *qoderStreamForwarder) readLineLocked(ctx context.Context) (string, error) {
-	for {
-		select {
-		case line, ok := <-f.lines:
-			if !ok {
-				msg := "Qoder stream-json stdout 已关闭"
-				if f.stderr != nil {
-					if s := strings.TrimSpace(f.stderr.String()); s != "" {
-						msg = s
-					}
-				}
-				return "", fmt.Errorf("本地 %s agent 调用失败：%s", f.name, truncateRunes(msg, 300))
-			}
-			line = strings.TrimSpace(line)
-			if line == "" || !strings.HasPrefix(line, "{") {
-				continue
-			}
-			return line, nil
-		case err := <-f.done:
-			msg := ""
-			if f.stderr != nil {
-				msg = strings.TrimSpace(f.stderr.String())
-			}
-			f.clearProcessLocked()
-			if err != nil {
-				if msg == "" {
-					msg = err.Error()
-				}
-				return "", fmt.Errorf("本地 %s agent 调用失败：%s", f.name, truncateRunes(msg, 300))
-			}
-			return "", fmt.Errorf("本地 %s agent 已退出", f.name)
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-}
-
-func (f *qoderStreamForwarder) handleControlRequestLocked(line string) bool {
-	var ev struct {
-		Type      string         `json:"type"`
-		RequestID string         `json:"request_id"`
-		Request   map[string]any `json:"request"`
-	}
-	if json.Unmarshal([]byte(line), &ev) != nil || ev.Type != "control_request" || ev.RequestID == "" {
-		return false
-	}
-	subtype, _ := ev.Request["subtype"].(string)
-	if subtype == "" {
-		subtype, _ = ev.Request["type"].(string)
-	}
-	fmt.Fprintf(os.Stderr, "[connect][qoder] 自动拒绝/跳过未桥接的 control_request subtype=%q requestId=%s\n", subtype, ev.RequestID)
-	response := map[string]any{
-		"type": "control_response",
-		"response": map[string]any{
-			"subtype":    "error",
-			"request_id": ev.RequestID,
-			"error":      "DWS qoder connector does not provide host callbacks",
-			"code":       "unsupported_control_request",
-		},
-	}
-	_ = f.writeJSONLocked(response)
-	return true
-}
-
-func (f *qoderStreamForwarder) closeLocked() error {
-	var killErr error
-	if f.stdin != nil {
-		_ = f.stdin.Close()
-	}
-	if f.cmd != nil && f.cmd.Process != nil {
-		killErr = f.cmd.Process.Kill()
-	}
-	if f.done != nil {
-		select {
-		case <-f.done:
-		case <-helperAfter(2 * time.Second):
-		}
-	}
-	f.clearProcessLocked()
-	return killErr
-}
-
-func (f *qoderStreamForwarder) clearProcessLocked() {
-	f.cmd = nil
-	f.stdin = nil
-	f.lines = nil
-	f.done = nil
-	f.stderr = nil
-}
-
-func scanQoderLines(stdout io.Reader, lines chan<- string) {
-	defer close(lines)
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		lines <- scanner.Text()
-	}
-}
-
-func qoderControlResponse(line, requestID string) (bool, error) {
-	var ev struct {
-		Type     string `json:"type"`
-		Response struct {
-			Subtype   string `json:"subtype"`
-			RequestID string `json:"request_id"`
-			Error     string `json:"error"`
-		} `json:"response"`
-	}
-	if json.Unmarshal([]byte(line), &ev) != nil || ev.Type != "control_response" {
-		return false, nil
-	}
-	if ev.Response.RequestID != requestID {
-		return false, nil
-	}
-	if ev.Response.Subtype == "error" {
-		if ev.Response.Error == "" {
-			ev.Response.Error = "unknown initialize error"
-		}
-		return true, fmt.Errorf("初始化 Qoder stream-json 失败：%s", truncateRunes(ev.Response.Error, 300))
-	}
-	return true, nil
-}
-
-func parseQoderPersistentLine(line string) (delta, final string, done bool) {
-	var ev struct {
-		Type    string   `json:"type"`
-		Subtype string   `json:"subtype"`
-		Error   string   `json:"error"`
-		Errors  []string `json:"errors"`
-		Result  string   `json:"result"`
-		Message struct {
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"message"`
-	}
+func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {
+	var ev streamJSONEnvelope
 	if json.Unmarshal([]byte(line), &ev) != nil {
-		return "", "", false
+		return "", "", "", false, false
 	}
-	text := func() string {
-		var b strings.Builder
-		for _, c := range ev.Message.Content {
-			if c.Type == "text" {
-				b.WriteString(c.Text)
-			}
+	switch ev.Type {
+	case "assistant":
+		if t := ev.messageText(); t != "" {
+			return t + "\n\n", "", "", false, false
 		}
-		return strings.TrimSpace(b.String())
+	case "result":
+		if ev.IsError || (ev.Subtype != "" && ev.Subtype != "success") {
+			return "", "", ev.errorText(), true, true
+		}
+		if t := ev.messageText(); t != "" {
+			return "", t, "", true, false
+		}
+		return "", strings.TrimSpace(ev.Result), "", true, false
+	case "error":
+		return "", "", ev.errorText(), false, true
 	}
-	switch {
-	case ev.Type == "assistant":
-		if t := text(); t != "" {
-			return t + "\n\n", "", false
-		}
-	case ev.Type == "result":
-		if ev.Subtype != "" && ev.Subtype != "success" {
-			if ev.Error != "" {
-				return "", ev.Error, true
-			}
-			if len(ev.Errors) > 0 {
-				return "", strings.Join(ev.Errors, "\n"), true
-			}
-		}
-		if t := text(); t != "" {
-			return "", t, true
-		}
-		return "", strings.TrimSpace(ev.Result), true
-	case ev.Type == "error":
-		if ev.Error != "" {
-			return "", ev.Error, true
-		}
-	}
-	return "", "", false
-}
-
-type lockedStringBuffer struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (b *lockedStringBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.b.Write(p)
-}
-
-func (b *lockedStringBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.b.String()
+	return "", "", "", false, false
 }

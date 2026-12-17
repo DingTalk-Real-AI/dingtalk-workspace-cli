@@ -59,11 +59,6 @@ func TestCrossPlatformCoverageConnectForwarderPureCoverage(t *testing.T) {
 	_ = qoderStateless.label()
 	qoderStateless.resetSession("conversation")
 	_, _ = qoderStateless.forward(context.Background(), "conversation", "hello")
-	var locked lockedStringBuffer
-	_, _ = locked.Write([]byte("stderr"))
-	if locked.String() != "stderr" {
-		t.Fatal("locked string buffer")
-	}
 
 	codex := newCodexAppServerForwarder("bin", nil, time.Second, connectAgentOptions{Memory: true, Model: "model", Yolo: true}, "").(*codexAppServerForwarder)
 	if !codex.canStream() || codex.label() == "" {
