@@ -3,7 +3,8 @@
 "use strict";
 
 const fs = require("fs");
-const crypto = require("crypto");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
 const os = require("os");
 const path = require("path");
 const childProcess = require("child_process");
@@ -135,11 +136,8 @@ const PLATFORM_MAP = {
   "linux-arm64": "dws-linux-arm64.tar.gz",
   "win32-x64": "dws-windows-amd64.zip",
   "win32-arm64": "dws-windows-arm64.zip",
+  "openharmony-arm64": "dws-openharmony-arm64.tar.gz",
 };
-
-function run(command, args) {
-  childProcess.execFileSync(command, args, { stdio: "inherit" });
-}
 
 function ensureCleanDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -809,6 +807,229 @@ function backupAndRemoveSkillDir(homeDir, dir, backups = null, options = {}) {
   return target;
 }
 
+// Ignore other versions hoisted into an ancestor's node_modules.
+function verifiedAsset(suffix, filename) {
+  const name = `dingtalk-workspace-cli-${suffix}`;
+  const main = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
+  let manifestPath;
+  try {
+    manifestPath = require.resolve(`${name}/package.json`);
+  } catch (err) {
+    if (err.code !== "MODULE_NOT_FOUND") throw err;
+  }
+  const anchor = main.dwsUpgrade?.assets?.[filename];
+  if (manifestPath) {
+    const split = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (split.version !== main.version) manifestPath = undefined;
+    else if (split.name !== name || !anchor) throw new Error(`unexpected or unanchored npm package: ${name}`);
+  }
+  const dir = path.join(manifestPath ? path.dirname(manifestPath) : __dirname, "assets");
+  const archive = path.join(dir, filename);
+  if (!fs.existsSync(archive)) throw new Error(`missing ${suffix === "skills" ? "skills" : "platform"} archive: ${archive}`);
+  const lines = fs.readFileSync(path.join(dir, "checksums.txt"), "utf8").split(/\r?\n/);
+  const hashes = lines.map(line => line.match(/^([a-fA-F0-9]{64})\s+\*?(\S+)\s*$/))
+    .filter(match => match && match[2] === filename);
+  if (hashes.length !== 1) throw new Error(`missing or duplicate SHA256 for ${filename}`);
+  if (fs.statSync(archive).size > MAX_EXPANDED_BYTES) throw new Error("archive exceeds 512 MiB");
+  const data = fs.readFileSync(archive);
+  const sha256 = crypto.createHash("sha256").update(data).digest("hex");
+  if (sha256 !== hashes[0][1].toLowerCase() ||
+      (anchor && (anchor.sha256 !== sha256 || anchor.size !== data.length))) {
+    throw new Error(`SHA256 mismatch for ${filename}`);
+  }
+  return data;
+}
+
+// Extract into a fresh root and reject aliases with exclusive creation.
+// shortcut: release archives fit in memory. No ZIP64 or archives above 512 MiB.
+const MAX_EXPANDED_BYTES = 512 * 1024 * 1024;
+function writeArchiveEntry(root, name, directory, data, mode) {
+  if (!name || /^[\\/]/.test(name) || /[\\:\x00-\x1f]/.test(name)) {
+    throw new Error(`unsafe archive path: ${name}`);
+  }
+  const parts = name.split("/").filter(part => part && part !== ".");
+  if (parts.some(part => /^[. ]+$/.test(part) || (process.platform === "win32" &&
+      (/[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part)))) ||
+      (!directory && (!parts.length || name.endsWith("/")))) {
+    throw new Error(`unsafe archive path: ${name}`);
+  }
+  const dest = path.join(root, ...parts);
+  if (directory) {
+    if (data.length) throw new Error("unexpected directory payload");
+    fs.mkdirSync(dest, { recursive: true });
+    return;
+  }
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, data, { flag: "wx", mode: 0o600 });
+  fs.chmodSync(dest, mode & 0o111 ? 0o755 : 0o644);
+}
+
+function tarString(field) {
+  const nul = field.indexOf(0);
+  return field.toString("utf8", 0, nul < 0 ? field.length : nul);
+}
+
+function tarNumber(field) {
+  const value = tarString(field).trim();
+  if (!/^[0-7]+$/.test(value)) throw new Error("invalid tar octal field");
+  return parseInt(value, 8);
+}
+
+// PAX lengths count bytes including the length prefix and terminating LF.
+function readPax(data, attrs) {
+  for (let i = 0; i < data.length;) {
+    const space = data.indexOf(32, i);
+    if (space <= i) throw new Error("invalid PAX length");
+    const length = data.toString("utf8", i, space);
+    const end = i + Number(length);
+    if (!/^[1-9]\d*$/.test(length) || end <= space + 2 || end > data.length || data[end - 1] !== 10) {
+      throw new Error("invalid PAX record");
+    }
+    const record = data.toString("utf8", space + 1, end - 1);
+    const equals = record.indexOf("=");
+    if (equals <= 0) throw new Error("invalid PAX attribute");
+    const key = record.slice(0, equals);
+    const value = record.slice(equals + 1);
+    if (key === "linkpath" || key.startsWith("GNU.sparse.")) throw new Error("unsupported PAX entry");
+    if (key === "path") attrs.path = value;
+    if (key === "size") {
+      if (!/^\d+$/.test(value)) throw new Error("invalid PAX size");
+      attrs.size = Number(value);
+    }
+    i = end;
+  }
+}
+
+function tarPrefix(header) {
+  const magic = header.toString("latin1", 257, 263);
+  if (magic !== "ustar\0" && magic !== "ustar ") return "";
+  // Some GNU writers store atime and ctime in place of the ustar prefix.
+  if (header.toString("latin1", 257, 265) === "ustar  \0") {
+    const isTime = field => field[0] === 0x80 || field[0] === 0xff || /^[0-7 ]*$/.test(tarString(field));
+    if (isTime(header.subarray(345, 357)) && isTime(header.subarray(357, 369))) return "";
+  }
+  return tarString(header.subarray(345, 500));
+}
+
+function extractTarGz(compressed, root) {
+  const tar = zlib.gunzipSync(compressed, { maxOutputLength: MAX_EXPANDED_BYTES });
+  const global = {};
+  let next = {};
+  for (let i = 0; i + 512 <= tar.length;) {
+    const header = tar.subarray(i, i + 512);
+    if (header.every(byte => byte === 0)) {
+      if (tar.subarray(i).some(byte => byte !== 0)) throw new Error("trailing tar data");
+      return;
+    }
+    const checksum = header.reduce((sum, byte, offset) =>
+      sum + (offset >= 148 && offset < 156 ? 32 : byte), 0);
+    if (tarNumber(header.subarray(148, 156)) !== checksum) throw new Error("tar header checksum mismatch");
+    const type = String.fromCharCode(header[156]);
+    const metadata = ["x", "g", "L"].includes(type);
+    if (!metadata && !["0", "\0", "5"].includes(type)) throw new Error("unsupported tar link or special entry");
+    const size = tarNumber(header.subarray(124, 136));
+    const length = metadata ? size : (next.size ?? size);
+    i += 512;
+    if (!Number.isSafeInteger(length) || length > tar.length - i) throw new Error("truncated tar entry");
+    const data = tar.subarray(i, i + length);
+    i += Math.ceil(length / 512) * 512;
+    if (type === "x" || type === "g") {
+      readPax(data, type === "g" ? global : next);
+    } else if (type === "L") {
+      next.path = tarString(data);
+    } else {
+      const prefix = tarPrefix(header);
+      const name = (prefix ? prefix + "/" : "") + tarString(header.subarray(0, 100));
+      writeArchiveEntry(root, next.path ?? global.path ?? name, type === "5", data, tarNumber(header.subarray(100, 108)));
+      next = {};
+    }
+  }
+  throw new Error("truncated tar archive");
+}
+
+// IEEE CRC32 (also on Node 16, where zlib has no crc32 helper).
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n;
+});
+
+function crc32(data) {
+  if (zlib.crc32) return zlib.crc32(data);
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) crc = CRC_TABLE[(crc ^ data[i]) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function checkZipExtra(extra) {
+  for (let i = 0; i < extra.length;) {
+    if (extra.length - i < 4) throw new Error("truncated ZIP extra field header");
+    const id = extra.readUInt16LE(i);
+    const size = extra.readUInt16LE(i + 2);
+    i += 4 + size;
+    // PKWARE Unix and ASi Unix may carry link targets after the fixed fields.
+    if (i > extra.length || id === 1 || (id === 0x000d && size > 12) || (id === 0x756e && size > 14)) {
+      throw new Error("unsupported ZIP extra field or link");
+    }
+  }
+}
+
+// Use central sizes (including data descriptors) and local payload offsets.
+function extractZip(zip, root) {
+  let end = zip.length - 22;
+  while (end >= Math.max(0, zip.length - 22 - 0xffff)) {
+    if (zip.readUInt32LE(end) === 0x06054b50 && end + 22 + zip.readUInt16LE(end + 20) === zip.length) break;
+    end--;
+  }
+  if (end < Math.max(0, zip.length - 22 - 0xffff) || zip.readUInt32LE(end + 4) !== 0 ||
+      zip.readUInt16LE(end + 8) !== zip.readUInt16LE(end + 10)) throw new Error("invalid ZIP end record");
+  const count = zip.readUInt16LE(end + 10);
+  const central = zip.readUInt32LE(end + 16);
+  if (central + zip.readUInt32LE(end + 12) !== end || count === 0xffff) throw new Error("invalid ZIP directory");
+  let pos = central;
+  let expanded = 0;
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > end || zip.readUInt32LE(pos) !== 0x02014b50) throw new Error("invalid ZIP entry");
+    const flags = zip.readUInt16LE(pos + 8);
+    const method = zip.readUInt16LE(pos + 10);
+    const crc = zip.readUInt32LE(pos + 16);
+    const packed = zip.readUInt32LE(pos + 20);
+    const size = zip.readUInt32LE(pos + 24);
+    const nameLength = zip.readUInt16LE(pos + 28);
+    const nameEnd = pos + 46 + nameLength;
+    const extraEnd = nameEnd + zip.readUInt16LE(pos + 30);
+    const mode = zip.readUInt16LE(pos + 40);
+    const local = zip.readUInt32LE(pos + 42);
+    const raw = zip.subarray(pos + 46, nameEnd);
+    const utf8 = raw.toString("utf8");
+    const name = flags & 0x800 || Buffer.from(utf8).equals(raw) ? utf8 : raw.toString("latin1");
+    const kind = mode & 0o170000;
+    const directory = name.endsWith("/") || kind === 0o040000;
+    if (kind && kind !== (directory ? 0o040000 : 0o100000)) throw new Error("unsupported ZIP link or special entry");
+    if ((flags & ~0x80e) || (method !== 0 && method !== 8) || zip.readUInt16LE(pos + 34) !== 0) {
+      throw new Error("unsupported ZIP flags or compression");
+    }
+    pos = extraEnd + zip.readUInt16LE(pos + 32);
+    if (pos > end || local + 30 > central || zip.readUInt32LE(local) !== 0x04034b50 ||
+        zip.readUInt16LE(local + 6) !== flags || zip.readUInt16LE(local + 8) !== method ||
+        zip.readUInt16LE(local + 26) !== nameLength || !raw.equals(zip.subarray(local + 30, local + 30 + nameLength))) {
+      throw new Error("invalid ZIP local header");
+    }
+    if (!(flags & 8) && (zip.readUInt32LE(local + 14) !== crc || zip.readUInt32LE(local + 18) !== packed ||
+        zip.readUInt32LE(local + 22) !== size)) throw new Error("inconsistent ZIP sizes or CRC32");
+    const extra = local + 30 + nameLength;
+    const start = extra + zip.readUInt16LE(local + 28);
+    expanded += size;
+    if (start + packed > central || expanded > MAX_EXPANDED_BYTES) throw new Error("invalid ZIP bounds");
+    checkZipExtra(zip.subarray(nameEnd, extraEnd));
+    checkZipExtra(zip.subarray(extra, start));
+    const bytes = zip.subarray(start, start + packed);
+    const data = method === 0 ? bytes : zlib.inflateRawSync(bytes, { maxOutputLength: Math.max(1, size) });
+    if (data.length !== size || crc32(data) !== crc) throw new Error(`ZIP size or CRC32 mismatch: ${name}`);
+    writeArchiveEntry(root, name, directory, data, mode);
+  }
+  if (pos !== end) throw new Error("inconsistent ZIP directory length");
+}
+
 function findBinary(root) {
   const entries = fs.readdirSync(root, { withFileTypes: true });
   for (const entry of entries) {
@@ -827,25 +1048,15 @@ function findBinary(root) {
   return "";
 }
 
-function extractArchive(archivePath, destDir) {
+function extractArchive(filename, data, destDir) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dws-npm-bin-"));
   try {
-    if (archivePath.endsWith(".tar.gz")) {
-      run("tar", ["-xzf", archivePath, "-C", tmpDir]);
-    } else if (process.platform === "win32") {
-      run("powershell.exe", [
-        "-NoLogo",
-        "-NoProfile",
-        "-Command",
-        `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${tmpDir.replace(/'/g, "''")}' -Force`,
-      ]);
-    } else {
-      run("unzip", ["-q", archivePath, "-d", tmpDir]);
-    }
+    if (filename.endsWith(".tar.gz")) extractTarGz(data, tmpDir);
+    else extractZip(data, tmpDir);
 
     const binaryPath = findBinary(tmpDir);
     if (!binaryPath) {
-      throw new Error(`dws binary not found in archive ${archivePath}`);
+      throw new Error(`dws binary not found in archive ${filename}`);
     }
 
     ensureCleanDir(destDir);
@@ -858,20 +1069,6 @@ function extractArchive(archivePath, destDir) {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-}
-
-function extractSkills(zipPath, destDir) {
-  ensureCleanDir(destDir);
-  if (process.platform === "win32") {
-    run("powershell.exe", [
-      "-NoLogo",
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
-    ]);
-    return;
-  }
-  run("unzip", ["-q", zipPath, "-d", destDir]);
 }
 
 function copyChildren(srcDir, destDir) {
@@ -1579,6 +1776,13 @@ function installMultiSkillsToHomes(multiRoot) {
         }
         continue;
       }
+      if (process.platform === "openharmony") {
+        if (installToBase(baseDir)) {
+          record(baseDir, "copy");
+          installed += 1;
+        } else failed += 1;
+        continue;
+      }
       const victims = [path.join(baseDir, "dws")];
       if (fs.existsSync(baseDir)) {
         for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
@@ -1596,6 +1800,7 @@ function installMultiSkillsToHomes(multiRoot) {
         record(baseDir, "link");
       } catch (linkErr) {
         if (installToBase(baseDir)) {
+          record(baseDir, "copy");
           console.log(`ℹ️  ${baseDir} 已自动使用兼容方式安装，可正常使用`);
           installed += 1;
         } else failed += 1;
@@ -1663,32 +1868,25 @@ function cacheUserSkills(extractedSkillsRoot, publishFn = publishCacheAtomically
 function main() {
   validateSkillModeOptions();
   const packageRoot = __dirname;
-  const assetsDir = path.join(packageRoot, "assets");
   const vendorDir = path.join(packageRoot, "vendor");
   const skillsStaging = path.join(packageRoot, "share", "skills");
-  const assetName = PLATFORM_MAP[`${process.platform}-${process.arch}`];
+  const platform = `${process.platform}-${process.arch}`;
+  const assetName = PLATFORM_MAP[platform];
   if (!assetName) {
     throw new Error(`unsupported platform: ${process.platform}/${process.arch}`);
   }
 
-  const archivePath = path.join(assetsDir, assetName);
-  const skillsPath = path.join(assetsDir, "dws-skills.zip");
-  if (!fs.existsSync(archivePath)) {
-    throw new Error(`missing platform archive: ${archivePath}`);
-  }
-
-  extractArchive(archivePath, vendorDir);
+  const binaryData = verifiedAsset(platform, assetName);
+  const skillsData = process.env.DWS_NO_SKILLS === "1" ? null : verifiedAsset("skills", "dws-skills.zip");
+  extractArchive(assetName, binaryData, vendorDir);
 
   if (process.env.DWS_NO_SKILLS === "1") {
     console.log("DWS_NO_SKILLS=1 — skipping bundled Skill extraction, installation, state, and cache updates.");
     return;
   }
 
-  if (!fs.existsSync(skillsPath)) {
-    throw new Error(`missing skills archive: ${skillsPath}`);
-  }
-
-  extractSkills(skillsPath, skillsStaging);
+  ensureCleanDir(skillsStaging);
+  extractZip(skillsData, skillsStaging);
 
   const multiRoot = path.join(skillsStaging, "multi");
   if (!multiTreeHasSkills(multiRoot)) {
