@@ -373,17 +373,21 @@ esac
 `
 
 type stubRunnerBridgeClient struct {
-	mu              sync.Mutex
-	rejectBots      bool
-	rejectRegister  error
-	rejectClaimOps  bool
-	orcaBotsEnabled bool
-	registerReqs    []runnerRegisterRequest
-	hbReqs          []runnerHeartbeatRequest
-	claimReqs       []runnerClaimRequest
-	startReqs       []runnerStartRequest
-	events          []runnerEventRequest
-	completes       []runnerCompleteRequest
+	mu                     sync.Mutex
+	rejectBots             bool
+	rejectRegister         error
+	rejectClaimOps         bool
+	orcaBotsEnabled        bool
+	proactiveNotifyEnabled bool
+	proactiveNotifyOmit    bool
+	registerReqs           []runnerRegisterRequest
+	hbReqs                 []runnerHeartbeatRequest
+	claimReqs              []runnerClaimRequest
+	startReqs              []runnerStartRequest
+	events                 []runnerEventRequest
+	completes              []runnerCompleteRequest
+	notifies               []runnerNotifyRequest
+	notifyFn               func(runnerNotifyRequest) (runnerNotifyData, error)
 }
 
 func (c *stubRunnerBridgeClient) Register(_ context.Context, req runnerRegisterRequest) (runnerRegisterData, error) {
@@ -396,11 +400,17 @@ func (c *stubRunnerBridgeClient) Register(_ context.Context, req runnerRegisterR
 	if c.rejectBots && req.BotsJSON != "" {
 		return runnerRegisterData{}, &runnerRPCError{Tool: runnerToolRegister, Code: runnerErrInvalidArgument, Message: "unknown field botsJson"}
 	}
+	var notifyPtr *bool
+	if !c.proactiveNotifyOmit {
+		v := c.proactiveNotifyEnabled
+		notifyPtr = &v
+	}
 	return runnerRegisterData{
 		BindingID:                req.BindingID,
 		State:                    "ready",
 		HeartbeatIntervalSeconds: 25,
 		OrcaBotsEnabled:          c.orcaBotsEnabled,
+		ProactiveNotifyEnabled:   notifyPtr,
 	}, nil
 }
 
@@ -411,10 +421,16 @@ func (c *stubRunnerBridgeClient) Heartbeat(_ context.Context, req runnerHeartbea
 	if c.rejectBots && req.BotsJSON != "" {
 		return runnerHeartbeatData{}, &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrInvalidArgument, Message: "unknown field botsJson"}
 	}
+	var notifyPtr *bool
+	if !c.proactiveNotifyOmit {
+		v := c.proactiveNotifyEnabled
+		notifyPtr = &v
+	}
 	return runnerHeartbeatData{
-		BindingID:       req.BindingID,
-		Online:          true,
-		OrcaBotsEnabled: c.orcaBotsEnabled,
+		BindingID:              req.BindingID,
+		Online:                 true,
+		OrcaBotsEnabled:        c.orcaBotsEnabled,
+		ProactiveNotifyEnabled: notifyPtr,
 	}, nil
 }
 
@@ -458,6 +474,17 @@ func (c *stubRunnerBridgeClient) Complete(_ context.Context, req runnerCompleteR
 
 func (c *stubRunnerBridgeClient) Unregister(_ context.Context, req runnerUnregisterRequest) (runnerUnregisterData, error) {
 	return runnerUnregisterData{BindingID: req.BindingID, State: "disabled"}, nil
+}
+
+func (c *stubRunnerBridgeClient) NotifyOwner(_ context.Context, req runnerNotifyRequest) (runnerNotifyData, error) {
+	c.mu.Lock()
+	c.notifies = append(c.notifies, req)
+	fn := c.notifyFn
+	c.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return runnerNotifyData{EventID: req.EventID, DeliveryState: "bridged", BridgeReady: req.ChatID != ""}, nil
 }
 
 func setupFakeRunnerOrcaWorker(t *testing.T, mode string) (*fakeOrca, *runnerWorker, *stubRunnerBridgeClient) {
@@ -2385,6 +2412,54 @@ func TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges(t *testing.T) 
 		}
 		if _, _, err := wBoth.forwardDefaultBotTask(context.Background(), "k-strict", "", "hi", runnerClaimedTask{ResumeStrict: true}, nil); !errors.Is(err, errRunnerResumeStrictFailed) {
 			t.Fatalf("expected strict mismatch in forwardDefaultBotTask, got %v", err)
+		}
+	})
+
+	t.Run("leading dash subject sanitized", func(t *testing.T) {
+		testseam.Swap(t, &orcaBotRoutePollInterval, 5*time.Millisecond)
+		testseam.Swap(t, &orcaBotAnswerSettleChecks, 1)
+		var capturedSubjects []string
+		fSubj := &orcaForwarder{
+			localRunner:      true,
+			bin:              "orca",
+			terminalOverride: "term_1",
+		}
+		step := 0
+		testseam.Swap(t, &orcaExecCommand, func(_ context.Context, _ string, args ...string) *exec.Cmd {
+			step++
+			var resp string
+			switch {
+			case len(args) >= 2 && args[0] == "bot" && args[1] == "list":
+				resp = `{"ok":true,"result":{"bots":[{"id":"b1","name":"B1"}]}}`
+			case len(args) >= 2 && args[0] == "terminal" && args[1] == "show":
+				resp = `{"ok":true,"result":{"terminal":{"handle":"term_1","connected":true,"agentIdentity":null}}}`
+			case len(args) >= 2 && args[0] == "orchestration" && args[1] == "send":
+				for i := 0; i+1 < len(args); i++ {
+					if args[i] == "--subject" {
+						capturedSubjects = append(capturedSubjects, args[i+1])
+					}
+				}
+				resp = `{"ok":true,"result":{"message":{"id":"r-subj","to_handle":"orca_session_id:c-subj"}}}`
+			case len(args) >= 2 && args[0] == "orchestration" && args[1] == "inbox":
+				resp = `{"ok":true,"result":{"messages":[{"id":"m1","sequence":1,"type":"status","thread_id":"r-subj","from_handle":"orca_session_id:c-subj","payload":"{\"requestId\":\"r-subj\",\"botAnswer\":{}}","body":"ok"}]}}`
+			case len(args) >= 2 && args[0] == "agent" && args[1] == "read":
+				resp = `{"ok":true,"result":{"state":"done","entries":[]}}`
+			case len(args) >= 2 && args[0] == "agent" && args[1] == "show":
+				resp = `{"ok":true,"result":{"places":[{"state":"done"}]}}`
+			default:
+				t.Fatalf("unexpected orca args: %v", args)
+			}
+			fSubj.env = []string{"ORCA_TEST_RESPONSE=" + resp}
+			return exec.CommandContext(context.Background(), "sh", "-c", `printf '%s' "$ORCA_TEST_RESPONSE"`)
+		})
+		if reply, _, err := fSubj.forwardRunnerBot(context.Background(), "b1", "--help 排查", "", true, "hi", nil); err != nil || reply != "ok" {
+			t.Fatalf("leading dash subject turn failed: reply=%q err=%v", reply, err)
+		}
+		if reply, _, err := fSubj.forwardRunnerBot(context.Background(), "b1", "---", "", true, "hi", nil); err != nil || reply != "ok" {
+			t.Fatalf("all-dash subject turn failed: reply=%q err=%v", reply, err)
+		}
+		if len(capturedSubjects) != 2 || capturedSubjects[0] != "help 排查" || capturedSubjects[1] != "小钉任务" {
+			t.Fatalf("capturedSubjects = %v, want [help 排查, 小钉任务]", capturedSubjects)
 		}
 	})
 }

@@ -579,6 +579,8 @@ func (f *orcaForwarder) forwardRunnerBot(
 	}
 
 	subject := sanitizeOrcaBotText(sessionTitle, runnerOrcaBotSubjectMax)
+	// Strip leading '-' so Orca's CLI parser cannot misread --subject's value as a flag (e.g. "--help" / "--json").
+	subject = strings.TrimSpace(strings.TrimLeft(subject, "-"))
 	if subject == "" {
 		subject = "小钉任务"
 	}
