@@ -222,3 +222,81 @@ func TestCrossPlatformCoverageRunnerSharedSubscription(t *testing.T) {
 		t.Fatalf("after detach: states=%v, event=%q, err=%v", states, event, err)
 	}
 }
+
+func TestCrossPlatformCoverageConsumeInternalPersonalEventSourceIDOverride(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+
+	type capturedRun struct {
+		overrideArg string
+		clientSrc   string
+		idemKey     string
+		stateSrc    string
+		stateHash   string
+		workDir     string
+		ipcEndpoint string
+		spawnSrcArg string
+	}
+
+	runWithSource := func(rawSourceID string) capturedRun {
+		t.Helper()
+		var cap capturedRun
+		testseam.Swap(t, &personalResolveEventIdentity, func(_ context.Context, _ string, sourceIDOverride string, _ ...personalIdentityOptions) (personal.Identity, error) {
+			cap.overrideArg = sourceIDOverride
+			resolved := sourceIDOverride
+			if resolved == "" {
+				resolved = "open"
+			}
+			return personal.Identity{CorpID: "corp-1", UserID: "user-1", ClientID: "cli-1", SourceID: resolved}, nil
+		})
+		testseam.Swap(t, &personalCreateSubscription, func(client *personal.Client, _ context.Context, req personal.CreateSubscriptionRequest) (*personal.Subscription, error) {
+			cap.clientSrc = client.Identity.SourceID
+			cap.idemKey = req.IdempotencyKey
+			return &personal.Subscription{SubscribeID: "sub-" + client.Identity.SourceID}, nil
+		})
+		testseam.Swap(t, &personalUpsertRunState, func(_ string, st personal.RunState) error {
+			cap.stateSrc = st.SourceID
+			cap.stateHash = st.IdentityHash
+			return nil
+		})
+		testseam.Swap(t, &personalConsumeRun, func(_ context.Context, cfg consume.Config) error {
+			cap.workDir = cfg.WorkDir
+			cap.ipcEndpoint = cfg.IPCEndpoint
+			for i := 0; i+1 < len(cfg.SpawnExtraArgs); i++ {
+				if cfg.SpawnExtraArgs[i] == "--stream-source-id" {
+					cap.spawnSrcArg = cfg.SpawnExtraArgs[i+1]
+					break
+				}
+			}
+			return nil
+		})
+
+		err := consumeInternalPersonalEvent(t.Context(), personal.EventXiaodingTaskAvailable, helpers.InternalPersonalEventCallbacks{
+			SourceID: rawSourceID,
+		})
+		if err != nil {
+			t.Fatalf("consumeInternalPersonalEvent(%q) error = %v", rawSourceID, err)
+		}
+		return cap
+	}
+
+	devA1 := runWithSource("  open-lr-aaaaaaaaaaaa  ")
+	devA2 := runWithSource("open-lr-aaaaaaaaaaaa")
+	devB := runWithSource("open-lr-bbbbbbbbbbbb")
+	def := runWithSource("")
+
+	if devA1.overrideArg != "open-lr-aaaaaaaaaaaa" || devA1.clientSrc != "open-lr-aaaaaaaaaaaa" || devA1.stateSrc != "open-lr-aaaaaaaaaaaa" || devA1.spawnSrcArg != "open-lr-aaaaaaaaaaaa" {
+		t.Fatalf("device A sourceId not propagated: %+v", devA1)
+	}
+	if devA1 != devA2 {
+		t.Fatalf("same device sourceId should share bus/workdir/subscription: %+v vs %+v", devA1, devA2)
+	}
+	if devB.clientSrc != "open-lr-bbbbbbbbbbbb" || devB.spawnSrcArg != "open-lr-bbbbbbbbbbbb" {
+		t.Fatalf("device B sourceId not propagated: %+v", devB)
+	}
+	if devB.workDir == devA1.workDir || devB.ipcEndpoint == devA1.ipcEndpoint || devB.stateHash == devA1.stateHash || devB.idemKey == devA1.idemKey {
+		t.Fatalf("distinct devices must isolate bus/workdir/idempotency: A=%+v B=%+v", devA1, devB)
+	}
+	if def.overrideArg != "" || def.clientSrc != "open" || def.spawnSrcArg != "open" {
+		t.Fatalf("empty callback SourceID should fall back to default: %+v", def)
+	}
+}
