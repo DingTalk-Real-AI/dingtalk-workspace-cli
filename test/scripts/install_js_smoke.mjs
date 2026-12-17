@@ -632,7 +632,7 @@ archiveScenario("installed optional assets are verified against their own checks
   assert.ok(!fs.existsSync(path.join(pkg, "vendor", "dws")));
 });
 
-for (const platform of ["openharmony", "link-fallback"]) {
+for (const platform of ["openharmony", "link-fallback", "EPERM", "ENOTSUP"]) {
   scenario(`${platform} copies executable Skills, records all targets and survives reinstall`, () => {
     const { tmp, pkg, home } = stagePkg({ ...smokeSkills, "multi/dingtalk-test/run.py": "print(1)\n".repeat(16000) });
     try {
@@ -641,7 +641,7 @@ for (const platform of ["openharmony", "link-fallback"]) {
       fs.chmodSync(runPy, 0o755);
       fs.unlinkSync(path.join(assets, "dws-skills.zip"));
       sh("zip", ["-qr", path.join(assets, "dws-skills.zip"), "."], { cwd: path.join(tmp, "zip-stage") });
-      const oh = platform === "openharmony";
+      const oh = platform !== "link-fallback";
       if (oh) {
         const archive = "dws-openharmony-arm64.tar.gz";
         fs.renameSync(path.join(assets, assetName), path.join(assets, archive));
@@ -661,6 +661,14 @@ for (const platform of ["openharmony", "link-fallback"]) {
           Object.defineProperty(process, "platform", { value: "openharmony" });
           Object.defineProperty(process, "arch", { value: "arm64" });
           fs.symlinkSync = () => process.exit(91);
+          if ("${platform}" !== "openharmony") {
+            let attempts = 0;
+            fs.linkSync = () => {
+              attempts++;
+              throw Object.assign(new Error("hard links denied"), { code: "${platform}" });
+            };
+            process.on("exit", () => { if (!attempts) process.exitCode = 92; });
+          }
         } else {
           fs.symlinkSync = () => { throw Object.assign(new Error("links denied"), { code: "EPERM" }); };
         }
@@ -674,7 +682,10 @@ for (const platform of ["openharmony", "link-fallback"]) {
         const canonical = fs.realpathSync(path.join(home, ".agents", "skills"));
         for (const base of [canonical, fs.realpathSync(path.join(home, ".zcode", "skills"))]) {
           assert.deepEqual(state.multi_targets.find(t => t.path === base), { path: base, method: "copy", canonical });
+          assert.deepEqual(fs.readdirSync(base), ["dingtalk-test"]);
           const skill = path.join(base, "dingtalk-test");
+          assert.deepEqual(fs.readdirSync(skill).sort(), ["SKILL.md", "run.py"]);
+          for (const name of ["SKILL.md", "run.py"]) assert.ok(fs.lstatSync(path.join(skill, name)).isFile());
           assert.ok(fs.lstatSync(skill).isDirectory());
           const py = path.join(skill, "run.py");
           assert.equal(fs.statSync(py).mode & 0o777, 0o755);
@@ -684,6 +695,58 @@ for (const platform of ["openharmony", "link-fallback"]) {
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   });
 }
+
+scenario("file moves keep existing targets and retract only their own failed copies", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dws-linkless-"));
+  const src = path.join(root, "src"), dst = path.join(root, "dst");
+  const { linkSync, copyFileSync, chmodSync, unlinkSync, lstatSync } = fs;
+  const fail = code => Object.assign(new Error(code), { code });
+  try {
+    writeFile(src, "payload", 0o755);
+    for (const code of ["EEXIST", "EXDEV", "EIO"]) {
+      fs.linkSync = () => { throw fail(code); };
+      fs.copyFileSync = () => assert.fail("unexpected per-file copy");
+      const move = () => movePathRecoverablySync(src, dst, { copyFn() { throw fail("TREE"); } });
+      assert.throws(move, { code: code === "EXDEV" ? "TREE" : code });
+    }
+    fs.linkSync = () => { throw fail("EPERM"); };
+    fs.copyFileSync = (source, target, flags) => {
+      assert.equal(flags, fs.constants.COPYFILE_EXCL);
+      writeFile(target, "existing");
+      copyFileSync(source, target, flags);
+    };
+    assert.throws(() => movePathRecoverablySync(src, dst), { code: "EEXIST" });
+    assert.equal(fs.readFileSync(dst, "utf8"), "existing");
+    unlinkSync(dst);
+    for (const op of ["copyFileSync", "chmodSync", "unlinkSync"]) {
+      const error = fail("EIO");
+      Object.assign(fs, { copyFileSync, chmodSync, unlinkSync });
+      fs[op] = file => {
+        if (op === "copyFileSync") writeFile(dst, "partial");
+        if (op === "unlinkSync" && file !== src) return unlinkSync(file);
+        throw error;
+      };
+      assert.throws(() => movePathRecoverablySync(src, dst), err => err === error);
+      assert.equal(fs.readFileSync(src, "utf8"), "payload");
+      assert.ok(!fs.existsSync(dst), op);
+    }
+    Object.assign(fs, { copyFileSync, chmodSync, unlinkSync });
+    movePathRecoverablySync(src, dst);
+    assert.equal(fs.statSync(dst).mode & 0o777, 0o755);
+    assert.equal(fs.readFileSync(dst, "utf8"), "payload");
+    assert.ok(!fs.existsSync(src));
+    fs.lstatSync = (file, options) => {
+      const stat = lstatSync(file, options);
+      if (file === dst) stat.dev++;
+      return stat;
+    };
+    movePathRecoverablySync(dst, src, { renameFn() { assert.fail("cross-device rename"); } });
+    assert.deepEqual(fs.readdirSync(root), ["src"]);
+  } finally {
+    Object.assign(fs, { linkSync, copyFileSync, chmodSync, unlinkSync, lstatSync });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 scenario("multi install lays out sibling skills and caches", () => {
   const { tmp, pkg, home } = stagePkg({

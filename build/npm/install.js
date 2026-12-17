@@ -404,9 +404,40 @@ function destinationExistsError(destination) {
   return Object.assign(new Error(`Skill move destination already exists: ${destination}`), { code: "EEXIST" });
 }
 
+// shortcut: 单用户 CLI 场景，不防同用户恶意进程在 copy/unlink 间隙调包或原地改写文件。
+function moveRegularFileNoReplaceSync(source, destination, mode, linkFn) {
+  let copy = false;
+  try {
+    linkFn(source, destination);
+  } catch (err) {
+    if (err.code === "EEXIST") throw destinationExistsError(destination);
+    if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err.code)) throw err;
+    if (pathExistsLexicallySync(destination)) throw destinationExistsError(destination);
+    copy = true;
+  }
+  let published;
+  try {
+    if (copy) fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+    published = fs.lstatSync(destination, { bigint: true });
+    if (copy) fs.chmodSync(destination, mode & 0o777);
+    fs.unlinkSync(source);
+  } catch (err) {
+    if (!published && err.code === "EEXIST") throw err;
+    try {
+      const live = fs.lstatSync(destination, { bigint: true, throwIfNoEntry: false });
+      if (live && (!published || (live.dev === published.dev && live.ino === published.ino))) {
+        fs.unlinkSync(destination);
+      }
+    } catch (cleanupErr) {
+      err.message += `; failed to retract ${destination}: ${cleanupErr.message}`;
+    }
+    throw err;
+  }
+}
+
 // moveChildIntoClaimNoClobberSync moves one staged child into the claimed
 // destination through an atomic no-clobber primitive: directories recursively
-// claim with mkdir, regular files publish via fs.linkSync, and symlinks are
+// claim with mkdir, regular files use a hard link or exclusive copy, and links are
 // recreated with fs.symlinkSync. Every primitive fails with EEXIST when the
 // destination entry was taken concurrently, so no step can replace a foreign
 // object the way a plain rename would.
@@ -460,26 +491,7 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
     return;
   }
   if (sourceStat.isFile()) {
-    try {
-      fns.linkFn(source, destination);
-    } catch (err) {
-      if (err && err.code === "EEXIST") throw destinationExistsError(destination);
-      throw err;
-    }
-    try {
-      fs.unlinkSync(source);
-    } catch (err) {
-      try {
-        const destStat = fs.lstatSync(destination, { bigint: true });
-        if (destStat.ino === sourceStat.ino && destStat.dev === sourceStat.dev) {
-          fs.unlinkSync(destination);
-        }
-      } catch (_) {
-        // Best effort; the error below names both retained paths.
-      }
-      throw err;
-    }
-    return;
+    return moveRegularFileNoReplaceSync(source, destination, sourceStat.mode, fns.linkFn);
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
 }
@@ -599,28 +611,7 @@ function renamePathNoReplaceSync(source, destination, renameFn = fs.renameSync) 
     return;
   }
   if (sourceStat.isFile()) {
-    try {
-      fs.linkSync(source, destination);
-    } catch (err) {
-      if (err && err.code === "EEXIST") {
-        throw destinationExistsError(destination);
-      }
-      throw err;
-    }
-    try {
-      fs.unlinkSync(source);
-    } catch (err) {
-      try {
-        const destStat = fs.lstatSync(destination);
-        if (destStat.ino === sourceStat.ino && destStat.dev === sourceStat.dev) {
-          fs.unlinkSync(destination);
-        }
-      } catch (retractErr) {
-        throw new Error(`Skill move state uncertain; source ${source} and dest ${destination} retained: ${err.message}; retract failed: ${retractErr.message}`);
-      }
-      throw err;
-    }
-    return;
+    return moveRegularFileNoReplaceSync(source, destination, sourceStat.mode, fs.linkSync);
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
 }
@@ -660,8 +651,11 @@ function movePathRecoverablySync(src, dest, options = {}) {
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   try {
-    renameFn(src, dest);
-    return;
+    const sourceDev = fs.lstatSync(src, { bigint: true }).dev;
+    if (sourceDev === fs.statSync(path.dirname(dest), { bigint: true }).dev) {
+      renameFn(src, dest);
+      return;
+    }
   } catch (err) {
     if (!err || err.code !== "EXDEV") throw err;
   }

@@ -2,9 +2,11 @@ package upgrade
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -297,4 +299,100 @@ func TestCrossPlatformCoverageNoReplaceRenameFallback(t *testing.T) {
 			t.Fatalf("unsupported error must surface for special files, got %v", err)
 		}
 	})
+}
+
+func TestCrossPlatformCoverageLinklessSkillMove(t *testing.T) {
+	fixture := func(t *testing.T, linkErr error) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "destination")
+		if err := os.WriteFile(src, []byte("skill"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		testseam.Swap(t, &skillPathLink, func(src, dst string) error {
+			return &os.LinkError{Op: "link", Old: src, New: dst, Err: linkErr}
+		})
+		return src, dst
+	}
+	for _, errno := range []syscall.Errno{syscall.EPERM, syscall.EACCES, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS} {
+		t.Run(errno.Error(), func(t *testing.T) {
+			src, dst := fixture(t, errno)
+			before, err := os.Stat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := moveSkillDirChildNoReplace(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			assertFileContent(t, dst, "skill")
+			after, err := os.Stat(dst)
+			if err != nil || after.Mode().Perm() != before.Mode().Perm() {
+				t.Fatalf("permissions changed: %v, %v", after, err)
+			}
+			if _, err := os.Stat(src); !os.IsNotExist(err) {
+				t.Fatalf("source retained: %v", err)
+			}
+		})
+	}
+	for _, linkErr := range []error{os.ErrExist, syscall.EPERM} {
+		t.Run("occupied", func(t *testing.T) {
+			src, dst := fixture(t, linkErr)
+			if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := renameSkillPathNoReplaceFallback(src, dst); !errors.Is(err, os.ErrExist) {
+				t.Fatalf("occupied target: %v", err)
+			}
+			assertFileContent(t, src, "skill")
+			assertFileContent(t, dst, "existing")
+		})
+	}
+	t.Run("cross-device", func(t *testing.T) {
+		src, dst := fixture(t, testCrossDeviceError())
+		if _, err := renameSkillPathNoReplaceFallback(src, dst); !isCrossDeviceError(err) {
+			t.Fatalf("expected EXDEV: %v", err)
+		}
+		assertFileContent(t, src, "skill")
+		if _, err := os.Stat(dst); !os.IsNotExist(err) {
+			t.Fatalf("unexpected copy: %v", err)
+		}
+	})
+	for _, failure := range []string{"open", "copy", "sync", "remove", "replaced"} {
+		t.Run(failure, func(t *testing.T) {
+			src, dst := fixture(t, syscall.EPERM)
+			injected := errors.New(failure)
+			switch failure {
+			case "open":
+				testseam.Swap(t, &skillPathOpen, func(string) (*os.File, error) { return nil, injected })
+			case "copy":
+				testseam.Swap(t, &skillPathCopyBytes, func(io.Writer, io.Reader) (int64, error) { return 0, injected })
+			case "sync":
+				testseam.Swap(t, &skillPathSync, func(*os.File) error { return injected })
+			}
+			testseam.Swap(t, &skillPathRemove, func(path string) error {
+				if path != src {
+					return os.Remove(path)
+				}
+				assertFileContent(t, dst, "skill")
+				if failure == "replaced" {
+					if err := os.Rename(dst, dst+".moved"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(dst, []byte("other"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return injected
+			})
+			if _, err := renameSkillPathNoReplaceFallback(src, dst); !errors.Is(err, injected) {
+				t.Fatalf("move: %v", err)
+			}
+			assertFileContent(t, src, "skill")
+			if failure == "replaced" {
+				assertFileContent(t, dst, "other")
+			} else if _, err := os.Stat(dst); !os.IsNotExist(err) {
+				t.Fatalf("partial target retained: %v", err)
+			}
+		})
+	}
 }

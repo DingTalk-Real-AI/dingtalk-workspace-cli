@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // errNoReplaceRenameUnsupported marks a platform that has no atomic no-replace
@@ -57,7 +58,7 @@ func renameSkillPathNoReplaceFallback(source, destination string) (string, error
 	case info.IsDir():
 		return renameSkillDirNoReplaceFallback(source, destination)
 	case info.Mode().IsRegular():
-		return "", renameSkillFileNoReplaceFallback(source, destination)
+		return "", renameSkillFileNoReplaceFallback(source, destination, info)
 	default:
 		return "", &os.LinkError{
 			Op: "rename", Old: source, New: destination,
@@ -154,7 +155,7 @@ func renameSkillDirNoReplaceFallback(source, destination string) (string, error)
 
 // moveSkillDirChildNoReplace moves one child of a staged directory into the
 // claimed destination through an atomic no-clobber primitive: directories
-// recursively claim with mkdir, regular files publish via os.Link, and
+// recursively claim with mkdir, regular files use a link or exclusive copy, and
 // symlinks are recreated with os.Symlink. Every primitive fails with EEXIST
 // when the destination entry was taken concurrently, so no step can replace
 // a foreign object.
@@ -173,7 +174,7 @@ func moveSkillDirChildNoReplace(source, destination string) error {
 		_, err := renameSkillDirNoReplaceFallback(source, destination)
 		return err
 	case info.Mode().IsRegular():
-		return renameSkillFileNoReplaceFallback(source, destination)
+		return renameSkillFileNoReplaceFallback(source, destination, info)
 	case info.Mode()&os.ModeSymlink != 0:
 		return renameSkillSymlinkNoReplaceFallback(source, destination)
 	default:
@@ -261,16 +262,57 @@ func moveSkillDirChildrenIntoClaim(source, destination string, sourceMode os.Fil
 	return nil
 }
 
-// renameSkillFileNoReplaceFallback uses os.Link, which atomically fails if the
-// destination exists, then removes the source to complete the move.
-func renameSkillFileNoReplaceFallback(source, destination string) error {
+// Both link and exclusive creation refuse to overwrite an existing file.
+func renameSkillFileNoReplaceFallback(source, destination string, published os.FileInfo) error {
 	if err := skillPathLink(source, destination); err != nil {
-		if os.IsExist(err) {
+		if errors.Is(err, os.ErrExist) {
 			return &os.LinkError{Op: "rename", Old: source, New: destination, Err: os.ErrExist}
 		}
-		return fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
+		canCopy := errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
+			errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOSYS)
+		if !canCopy || isCrossDeviceError(err) {
+			return fmt.Errorf("发布 Skill 文件失败 %s: %w", destination, err)
+		}
+		published, err = copySkillFileForMove(source, destination, published.Mode().Perm())
+		if err != nil {
+			return err
+		}
 	}
-	return skillPathRemove(source)
+	if err := skillPathRemove(source); err != nil {
+		if live, statErr := skillPathLstat(destination); statErr == nil && os.SameFile(published, live) {
+			return errors.Join(err, skillPathRemove(destination))
+		}
+		return err
+	}
+	return nil
+}
+
+// shortcut: 单用户 CLI 场景，不防同用户恶意进程在 copy/unlink 间隙调包或原地改写文件。
+func copySkillFileForMove(src, dst string, mode os.FileMode) (created os.FileInfo, err error) {
+	in, err := skillPathOpen(src)
+	if err != nil {
+		return nil, err
+	}
+	out, err := skillPathOpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, errors.Join(err, in.Close())
+	}
+	defer func() {
+		err = errors.Join(err, out.Close(), in.Close())
+		if err != nil {
+			err = errors.Join(err, skillPathRemove(dst))
+		}
+	}()
+	if _, err := skillPathCopyBytes(out, in); err != nil {
+		return nil, err
+	}
+	if err := out.Chmod(mode); err != nil {
+		return nil, err
+	}
+	if err := skillPathSync(out); err != nil {
+		return nil, err
+	}
+	return out.Stat()
 }
 
 // renameSkillSymlinkNoReplaceFallback recreates the link at the destination
