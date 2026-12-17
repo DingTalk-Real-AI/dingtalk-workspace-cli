@@ -197,7 +197,7 @@ func validNPMIntegrity(integrity string) bool {
 func npmManifestToRelease(manifest npmManifest, registry string) *ReleaseInfo {
 	// npm 发布工作流将这些归档打入同一包；下载方验证实际存在后才可安装。
 	assets := []GitHubAsset{{Name: skillsZipName}, {Name: checksumsName}}
-	for _, platform := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"} {
+	for _, platform := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64", "openharmony-arm64"} {
 		ext := ".tar.gz"
 		if strings.HasPrefix(platform, "windows-") {
 			ext = ".zip"

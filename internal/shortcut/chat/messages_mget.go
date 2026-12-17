@@ -168,32 +168,61 @@ func mgetCollection(data map[string]any) ([]map[string]any, bool) {
 	return nil, false
 }
 
+type messageThread struct {
+	conversationID string
+	threadID       string
+}
+
+func threadForMessage(message map[string]any) messageThread {
+	return messageThread{
+		conversationID: mgetID(chatmsg.ConversationID(message)),
+		threadID:       mgetID(chatmsg.ThreadID(message)),
+	}
+}
+
 func enrichMessagesMget(rt *shortcut.RuntimeContext, messages []map[string]any) (map[string]any, map[string]map[string]any, []map[string]any) {
 	ledger := map[string]any{"complete": true, "enrichedCount": 0, "reactionRequests": 0, "threadRequests": 0, "threadReplyCount": 0, "reactionSkipped": rt.Bool("no-reactions"), "threadSkipped": rt.Bool("no-threads"), "threadPerLimit": 10, "threadTotalLimit": 500, "threadRequestLimit": 50}
 	failures := []map[string]any{}
+	// anchor_identity_missing rows never trigger a lookup; they are identity
+	// disclosures, not query failures, so callers must not treat them as such.
+	disclosures := []map[string]any{}
 	views := map[string]map[string]any{}
 	resources := append([]map[string]any{}, messages...)
 	all := append([]map[string]any{}, messages...)
 	enriched := map[string]bool{}
-	threadCache := map[string]map[string]any{}
 	threadCount := 0
 	lookupStopped := false
 	if !rt.Bool("no-threads") {
+		topLevel := make(map[string]map[string]any, len(messages))
+		anchors := map[messageThread]string{}
 		for _, message := range messages {
-			id, thread, cid := mgetID(chatmsg.MessageID(message)), mgetID(chatmsg.ThreadID(message)), mgetID(chatmsg.ConversationID(message))
-			if thread == "" {
+			id := chatmsg.StableMessageID(message)
+			if id == "" {
 				continue
 			}
-			key := cid + "\x00" + thread
-			if view := threadCache[key]; view != nil {
-				views[id] = view
-				if view["rawReplies"] != nil {
-					enriched[id] = true
+			topLevel[id] = message
+			scope := threadForMessage(message)
+			if anchors[scope] == "" || message["threadRootMessage"] == true {
+				anchors[scope] = id
+			}
+		}
+		missingAnchors := map[messageThread]bool{}
+		for _, message := range messages {
+			id := chatmsg.StableMessageID(message)
+			scope := threadForMessage(message)
+			cid, thread := scope.conversationID, scope.threadID
+			if id == "" {
+				if thread != "" && !missingAnchors[scope] {
+					missingAnchors[scope] = true
+					disclosures = append(disclosures, map[string]any{"stage": "thread", "messageId": "", "conversationId": cid, "threadId": thread, "reason": "anchor_identity_missing"})
 				}
 				continue
 			}
+			if thread == "" || anchors[scope] != id || views[id] != nil {
+				continue
+			}
 			view := map[string]any{"threadId": thread, "conversationId": cid, "complete": false, "replies": []map[string]any{}, "limit": 10}
-			views[id], threadCache[key] = view, view
+			views[id] = view
 			if cid == "" {
 				failures = append(failures, map[string]any{"stage": "thread", "messageId": id, "reason": "conversation_missing"})
 				continue
@@ -233,9 +262,12 @@ func enrichMessagesMget(rt *shortcut.RuntimeContext, messages []map[string]any) 
 			}
 			seen := map[string]bool{}
 			replies := []map[string]any{}
+			retained := []map[string]any{}
 			for _, item := range items {
-				rid := mgetID(chatmsg.MessageID(item))
-				if rid == "" || (mgetID(chatmsg.ConversationID(item)) != "" && mgetID(chatmsg.ConversationID(item)) != cid) || (mgetID(chatmsg.ThreadID(item)) != "" && mgetID(chatmsg.ThreadID(item)) != thread) {
+				rid := chatmsg.StableMessageID(item)
+				existing := topLevel[rid]
+				if rid == "" || !chatmsg.BindThreadReply(item, cid, thread) ||
+					(existing != nil && !chatmsg.BindThreadReply(existing, cid, thread)) {
 					failures = append(failures, map[string]any{"stage": "thread", "messageId": id, "reason": "reply_identity_mismatch"})
 					view["complete"] = false
 					continue
@@ -244,13 +276,16 @@ func enrichMessagesMget(rt *shortcut.RuntimeContext, messages []map[string]any) 
 					continue
 				}
 				seen[rid] = true
-				if mgetID(chatmsg.ConversationID(item)) == "" {
-					item["openConversationId"] = cid
+				if existing == nil {
+					replies = append(replies, item)
+					topLevel[rid] = item
+				} else {
+					retained = append(retained, existing)
 				}
-				replies = append(replies, item)
 			}
 			view["rawReplies"] = replies
-			threadCount += len(replies)
+			view["rawRetained"] = retained
+			threadCount += len(seen)
 			all = append(all, replies...)
 			resources = append(resources, replies...)
 			enriched[id] = true
@@ -264,9 +299,11 @@ func enrichMessagesMget(rt *shortcut.RuntimeContext, messages []map[string]any) 
 			enriched[id] = true
 		}
 	}
-	for _, view := range threadCache {
+	for _, view := range views {
 		if replies, ok := view["rawReplies"].([]map[string]any); ok {
-			decrypt := decryptMessageItemsIfRequested(rt, replies)
+			retained, _ := view["rawRetained"].([]map[string]any)
+			decryptBatch := append(append([]map[string]any{}, replies...), retained...)
+			decrypt := decryptMessageItemsIfRequested(rt, decryptBatch)
 			view["replies"] = projectMessageMapsWithReactions(replies, !rt.Bool("no-reactions"))
 			applyMessageDecryptLedger(view, decrypt)
 			if len(decrypt.failures) > 0 {
@@ -276,6 +313,7 @@ func enrichMessagesMget(rt *shortcut.RuntimeContext, messages []map[string]any) 
 				ledger["complete"] = false
 			}
 			delete(view, "rawReplies")
+			delete(view, "rawRetained")
 		}
 	}
 	if lookupStopped {
@@ -284,7 +322,11 @@ func enrichMessagesMget(rt *shortcut.RuntimeContext, messages []map[string]any) 
 	if len(failures) > 0 {
 		ledger["complete"] = false
 	}
+	if len(disclosures) > 0 {
+		ledger["complete"] = false
+	}
 	ledger["failures"], ledger["failedCount"], ledger["threadReplyCount"] = failures, len(failures), threadCount
+	ledger["disclosures"] = disclosures
 	ledger["enrichedCount"] = len(enriched)
 	return ledger, views, resources
 }

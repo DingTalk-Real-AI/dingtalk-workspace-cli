@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const child = require("child_process");
 const crypto = require("crypto");
+const { splitAssets, readMain } = require("./stage-npm-splits.cjs");
 
 // Resolve the JavaScript CLI, never execute a .cmd through spawnSync. This
 // preserves argument boundaries (including spaces/metacharacters) on Windows.
@@ -42,28 +43,43 @@ function errorCode(result) {
   try { return JSON.parse(result.stdout).error?.code || "unknown"; }
   catch { return result.stderr?.match(/npm (?:error|ERR!) code (\S+)/)?.[1] || "unknown"; }
 }
+function validateSplitIndex(main, index) {
+  if (index.format !== 1 || !Array.isArray(index.packages)) throw new Error("incomplete split package index");
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/.test(index.version) ||
+      index.prefix !== "dingtalk-workspace-cli" || index.edition !== "public" ||
+      index.registry !== "https://registry.npmjs.org") throw new Error("only public DWS packages can be published to npmjs");
+  if (main && (main.name !== index.prefix || main.version !== index.version || main.dwsUpgrade?.format !== 1 ||
+      main.dwsUpgrade.edition !== index.edition)) throw new Error("mismatched main manifest");
+  const expected = new Map(splitAssets(main).map(asset => [asset.suffix, asset.file]));
+  for (const [name, version] of Object.entries(main?.optionalDependencies || {})) {
+    if (version !== index.version || !index.packages.some(entry => entry.name === name)) throw new Error(`unpublished dependency: ${name}@${version}`);
+  }
+  for (const entry of index.packages) {
+    if (!expected.has(entry.directory) || expected.get(entry.directory) !== entry.asset ||
+        entry.name !== `${index.prefix}-${entry.directory}`) throw new Error("unexpected or duplicate split package");
+    expected.delete(entry.directory);
+    const anchor = main?.dwsUpgrade.assets?.[entry.asset];
+    if (main && (!anchor || anchor.sha256 !== entry.sha256 || anchor.size !== entry.size)) throw new Error("split differs from main asset");
+  }
+  if (expected.size) throw new Error("incomplete split package index");
+}
+
 async function main() {
   const [directory, action] = process.argv.slice(2);
   if (!directory || action !== "--publish") throw new Error("usage: publish-npm-splits.cjs <npm-split-directory> --publish");
   const root = path.resolve(directory);
+  const mainPackage = readMain(path.dirname(root));
+  if (mainPackage && !mainPackage.dwsUpgrade && !fs.existsSync(root)) return; // Pre-split release.
   const index = JSON.parse(fs.readFileSync(path.join(root, "index.json"), "utf8"));
-  if (index.format !== 1 || !Array.isArray(index.packages) || index.packages.length !== 7) throw new Error("incomplete split package index");
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/.test(index.version) ||
-      index.prefix !== "dingtalk-workspace-cli" || index.edition !== "public" ||
-      index.registry !== "https://registry.npmjs.org") throw new Error("only public DWS packages can be published to npmjs");
+  validateSplitIndex(mainPackage, index);
   const prepared = [];
-  const seen = new Set();
   for (const entry of index.packages) {
-    if (!/^(darwin|linux|win32)-(arm64|x64)$|^skills$/.test(entry.directory)) throw new Error("invalid split package directory");
-    if (seen.has(entry.directory)) throw new Error("duplicate split package");
-    seen.add(entry.directory);
     const dir = path.join(root, entry.directory);
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
     if (manifest.name !== entry.name || manifest.name !== `${index.prefix}-${entry.directory}` || manifest.version !== index.version ||
         manifest.scripts || manifest.dependencies || manifest.optionalDependencies || manifest.publishConfig?.registry !== index.registry ||
         manifest.dwsUpgrade?.edition !== index.edition || manifest.dwsUpgrade?.asset !== entry.asset ||
         manifest.dwsUpgrade?.sha256 !== entry.sha256 || manifest.dwsUpgrade?.size !== entry.size || manifest.dwsUpgrade?.format !== 1) throw new Error("split package manifest differs from publication index");
-    if (!/^dws-(?:(?:darwin|linux)-(?:arm64|amd64)\.tar\.gz|windows-(?:arm64|amd64)\.zip|skills\.zip)$/.test(entry.asset)) throw new Error("unexpected upgrade asset");
     const asset = fs.readFileSync(path.join(dir, "assets", entry.asset));
     if (asset.length !== entry.size || crypto.createHash("sha256").update(asset).digest("hex") !== entry.sha256) throw new Error("split asset changed after staging");
     if (fs.readFileSync(path.join(dir, "assets", "checksums.txt"), "utf8") !== `${entry.sha256}  ${entry.asset}\n`) throw new Error("split checksums changed after staging");
@@ -130,4 +146,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { process.stderr.write(error.message + "\n"); process.exitCode = 1; });
-module.exports = { npmEntrypoint, npm };
+module.exports = { npmEntrypoint, npm, validateSplitIndex };

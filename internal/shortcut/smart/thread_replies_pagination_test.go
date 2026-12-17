@@ -174,6 +174,12 @@ func TestCrossPlatformCoverageThreadRepliesPageAllUsesMillisecondCursorAndDedupl
 		replies[2].(map[string]any)["messageId"] != "m0" {
 		t.Fatalf("deduplicated replies = %#v", replies)
 	}
+	for _, value := range replies {
+		reply := value.(map[string]any)
+		if reply["conversationId"] != "cid" || reply["threadId"] != "thread" || reply["threadRootMessage"] != false {
+			t.Fatal(reply)
+		}
+	}
 }
 
 func TestCrossPlatformCoverageThreadRepliesSinglePagePublishesMillisecondContinuation(t *testing.T) {
@@ -197,6 +203,64 @@ func TestCrossPlatformCoverageThreadRepliesSinglePagePublishesMillisecondContinu
 		payload["stopReason"] != "single_page" || next["time"] != "2026-08-06T13:28:39.361Z" ||
 		next["nextCursor"] != float64(1786022919361) {
 		t.Fatalf("single-page payload = %#v", payload)
+	}
+}
+
+func TestCrossPlatformCoverageChatMessagesExpandsThreadOnceWithoutRoot(t *testing.T) {
+	caller := &smartCoverageCaller{responses: map[string][]string{
+		"chat/list_conversation_message_v2": {
+			`{"result":{"messages":[{"openMessageId":"r1","openConversationId":"cid","openConvThreadId":"topic","threadRootMessage":false},{"openMessageId":"r2","openConversationId":"cid","openConvThreadId":"topic","threadRootMessage":false},{"openConversationId":"cid","openConvThreadId":"unknown"}],"hasMore":false}}`,
+		},
+		"chat/list_topic_replies": {
+			`{"result":{"messages":[{"openMessageId":"r1"},{"openMessageId":"r2"},{"openMessageId":"r3"}],"hasMore":true,"nextCursor":1786022919361}}`,
+		},
+	}}
+	helpers.InitDeps(caller)
+	root := newPlatformCoverageRoot()
+	var output bytes.Buffer
+	root.SetOut(&output)
+	root.SetArgs([]string{"chat", "+chat-messages", "--chat-id", "cid", "--with-threads", "--no-reactions"})
+	if err := corecmd.ExecuteForTest(root); err != nil {
+		t.Fatal(err)
+	}
+	payload := decodeThreadRepliesPayload(t, output.Bytes())
+	rows := payload["messages"].([]any)
+	first, second := rows[0].(map[string]any), rows[1].(map[string]any)
+	view := first["thread"].(map[string]any)
+	replies := view["replies"].([]any)
+	if len(rows) != 3 || second["thread"] != nil || rows[2].(map[string]any)["messageId"] != nil ||
+		len(caller.arguments["chat/list_topic_replies"]) != 1 ||
+		view["nextCursor"] != float64(1786022919361) || payload["complete"] != false ||
+		len(replies) != 1 || replies[0].(map[string]any)["messageId"] != "r3" {
+		t.Fatal(payload)
+	}
+}
+
+func TestCrossPlatformCoverageThreadRepliesRejectsConflictingMembership(t *testing.T) {
+	for _, mode := range []string{"single", "all"} {
+		t.Run(mode, func(t *testing.T) {
+			caller := &chatMessagesPagingCaller{responses: []string{
+				`{"result":{"hasMore":false,"messages":[{"openMessageId":"r","topicId":"other"},{"openMessageId":"root","threadRootMessage":true},{"openMessageId":"ok"}]}}`,
+			}}
+			helpers.InitDeps(caller)
+			root := newPlatformCoverageRoot()
+			var output bytes.Buffer
+			root.SetOut(&output)
+			args := []string{"chat", "+thread-replies", "--no-reactions", "--group", "cid", "--thread-id", "thread"}
+			if mode == "all" {
+				args = append(args, "--page-all")
+			}
+			root.SetArgs(args)
+			if err := corecmd.ExecuteForTest(root); err == nil {
+				t.Fatal("expected conflicting membership error")
+			}
+			payload := decodeThreadRepliesPayload(t, output.Bytes())
+			replies := payload["replies"].([]any)
+			if payload["complete"] != false || payload["failedCount"] != float64(1) ||
+				len(replies) != 1 || replies[0].(map[string]any)["messageId"] != "ok" {
+				t.Fatal(payload)
+			}
+		})
 	}
 }
 

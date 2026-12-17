@@ -562,6 +562,78 @@ func TestMultiIME2E_NaturalTargetsCompletenessAndWriteBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("native details and shortcuts preserve metadata for the same messages", func(t *testing.T) {
+		ids := "im3336-quote,im3336-contact,im3336-processing,im3336-finish,im3336-error,im3336-image,im3336-sticker"
+		run := func(args ...string) map[string]any {
+			t.Helper()
+			stdout, stderr, err := runCLI(t, env, append([]string{"--token", "ci-smoke-token", "--format", "json"}, args...)...)
+			if err != nil {
+				t.Fatalf("%v: %v\nstdout=%s\nstderr=%s", args, err, stdout, stderr)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, stdout)
+			}
+			return payload
+		}
+		native := run("chat", "message", "list-by-ids", "--msg-ids", ids)
+		rawRows := native["result"].(map[string]any)["messages"].([]any)
+		wantByID := make(map[string]map[string]any, len(rawRows))
+		projectFields := func(raw map[string]any) map[string]any {
+			fields := make(map[string]any)
+			for from, to := range map[string]string{
+				"senderOpenDingTalkId": "senderId", "sendType": "senderType",
+				"contact": "contact", "flowStatus": "flowStatus",
+				"isEmotion": "isEmotion", "emotionType": "emotionType",
+			} {
+				if v, ok := raw[from]; ok {
+					fields[to] = v
+				}
+			}
+			return fields
+		}
+		for _, raw := range rawRows {
+			msg := raw.(map[string]any)
+			want := projectFields(msg)
+			if quote, ok := msg["quotedMessage"].(map[string]any); ok {
+				want["quotedMessage"] = projectFields(quote)
+			}
+			wantByID[msg["openMessageId"].(string)] = want
+		}
+		for _, args := range [][]string{
+			{"chat", "+chat-messages", "--chat-query", "IM3336 fixtures", "--no-reactions"},
+			{"chat", "+search-msg", "--query", "IM3336 fixtures", "--no-reactions"},
+			{"chat", "+messages-mget", "--msg-ids", ids, "--no-reactions", "--no-threads"},
+		} {
+			t.Run(args[1], func(t *testing.T) {
+				rows := run(args...)["messages"].([]any)
+				if len(rows) != len(wantByID) || len(wantByID) != 7 {
+					t.Fatalf("message count: got %d, native %d", len(rows), len(wantByID))
+				}
+				seen := make(map[string]bool)
+				for _, row := range rows {
+					msg := row.(map[string]any)
+					id := msg["messageId"].(string)
+					want, exists := wantByID[id]
+					if !exists || seen[id] {
+						t.Fatalf("unexpected message ID %q", id)
+					}
+					seen[id] = true
+					for _, key := range []string{"senderId", "senderType", "contact", "flowStatus", "isEmotion", "emotionType", "quotedMessage"} {
+						got, gotPresent := msg[key]
+						if quote, ok := got.(map[string]any); key == "quotedMessage" && ok {
+							got = map[string]any{"senderId": quote["senderId"], "senderType": quote["senderType"]}
+						}
+						expected, wantPresent := want[key]
+						if gotPresent != wantPresent || !reflect.DeepEqual(got, expected) {
+							t.Errorf("%s.%s = %#v (present %v), want %#v (present %v)", id, key, got, gotPresent, expected, wantPresent)
+						}
+					}
+				}
+			})
+		}
+	})
+
 	t.Run("natural member create dry-run resolves but never creates", func(t *testing.T) {
 		reset()
 		stdout, stderr, err := runCLI(t, env,
@@ -624,6 +696,16 @@ func TestMultiIME2E_NaturalTargetsCompletenessAndWriteBoundaries(t *testing.T) {
 	})
 }
 
+const messageMetadataFixture = `{"result":{"hasMore":false,"messages":[
+	{"openMessageId":"im3336-quote","openConversationId":"cid-im3336","senderOpenDingTalkId":"D-outer","sendType":0,"content":"reply","quotedMessage":{"openMessageId":"quoted","sender":"Original","senderOpenDingTalkId":"D-quoted","sendType":2,"content":"original"}},
+	{"openMessageId":"im3336-contact","openConversationId":"cid-im3336","content":"contact","contact":{"name":"Fixture","openDingTalkId":"D-contact"}},
+	{"openMessageId":"im3336-processing","openConversationId":"cid-im3336","content":"card in progress","flowStatus":"PROCESSING"},
+	{"openMessageId":"im3336-finish","openConversationId":"cid-im3336","content":"card complete","flowStatus":"FINISH"},
+	{"openMessageId":"im3336-error","openConversationId":"cid-im3336","content":"card failed","flowStatus":"ERROR"},
+	{"openMessageId":"im3336-image","openConversationId":"cid-im3336","msgType":"image","content":"regular image"},
+	{"openMessageId":"im3336-sticker","openConversationId":"cid-im3336","msgType":"image","content":"sticker","isEmotion":true,"emotionType":"CUSTOM"}
+]}}`
+
 func multiIMMockResponse(tool string, arguments map[string]any, mcpBaseURL, resourceURL string) string {
 	switch tool {
 	case "list_message_emotion_replies":
@@ -635,6 +717,9 @@ func multiIMMockResponse(tool string, arguments map[string]any, mcpBaseURL, reso
 		body, _ := json.Marshal(map[string]any{"result": rows})
 		return string(body)
 	case "list_messages_by_ids":
+		if strings.Contains(fmt.Sprint(arguments["openMsgIds"]), "im3336-") {
+			return messageMetadataFixture
+		}
 		return `{"result":{"messages":[{"openMessageId":"msg-1","openConversationId":"cid-1","senderOpenDingTalkId":"` + mockCurrentDOpenID + `","content":"fixture source"}]}}`
 	case "search_contact_by_key_word":
 		if arguments["keyword"] == "同名用户" {
@@ -642,11 +727,17 @@ func multiIMMockResponse(tool string, arguments map[string]any, mcpBaseURL, reso
 		}
 		return `{"result":[{"name":"测试用户甲","userId":"user-1","openDingTalkId":"` + mockCurrentDOpenID + `"}]}`
 	case "search_groups":
+		if arguments["keyword"] == "IM3336 fixtures" {
+			return `{"result":[{"title":"IM3336 fixtures","openConversationId":"cid-im3336"}]}`
+		}
 		if arguments["keyword"] == "资源群" {
 			return `{"result":[{"title":"资源群","openConversationId":"cid-resources"}]}`
 		}
 		return `{"result":[{"title":"项目群","openConversationId":"cid-1"}]}`
 	case "list_conversation_message_v2":
+		if arguments["openconversation_id"] == "cid-im3336" {
+			return messageMetadataFixture
+		}
 		if arguments["openconversation_id"] == "cid-resources" {
 			return `{"result":{"hasMore":false,"messages":[{"openMessageId":"msg-resource","openConversationId":"cid-resources","sender":{"name":"测试用户甲","openDingTalkId":"` + mockCurrentDOpenID + `","senderType":"user"},"msgType":"file","content":"{\"mediaId\":\"@media-1\"}","createTime":"2026-08-03 10:00:00"}]}}`
 		}
@@ -666,6 +757,9 @@ func multiIMMockResponse(tool string, arguments map[string]any, mcpBaseURL, reso
 	case "commit_conversation_file_upload":
 		return `{"result":{"dentryId":101,"spaceId":202}}`
 	case "search_messages":
+		if arguments["keyword"] == "IM3336 fixtures" {
+			return messageMetadataFixture
+		}
 		if arguments["keyword"] == "分页失败" && fmt.Sprint(arguments["cursor"]) == "c2" {
 			return `{"success":false,"code":"MOCK_PAGE_FAILURE","message":"simulated second page failure"}`
 		}

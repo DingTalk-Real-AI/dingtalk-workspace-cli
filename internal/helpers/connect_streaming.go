@@ -78,6 +78,7 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 		var acc strings.Builder // accumulated visible text ("cc" deltas / "qoder" turns)
 		finalText := ""
 		var resultErr error
+		resultErrText := ""
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for scanner.Scan() {
@@ -86,14 +87,12 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 				continue
 			}
 			tools.handleJSON(line)
-			var result struct {
-				Type, Subtype string
-				IsError       bool `json:"is_error"`
-			}
+			var result streamJSONHeader
 			if json.Unmarshal([]byte(line), &result) == nil && result.Type == "result" {
 				producedOutput = true
 				if result.IsError || strings.HasPrefix(result.Subtype, "error") {
 					resultErr = errors.New("agent_result_failed")
+					resultErrText = extractStreamJSONErrorText(line)
 				}
 			}
 			delta, final := parseStreamLine(f.parser, line)
@@ -123,6 +122,19 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 		if ctx.Err() != nil {
 			toolErr = ctx.Err()
 			return "", toolErr.Error(), toolErr
+		}
+		// Some CLIs (Claude Code, Qoder CLI) emit an error result frame carrying
+		// "API Error: <status> ..." AND exit non-zero. Classify those structured
+		// provider errors before generic exit/result failures so Runner maps them
+		// to AGENT_BACKEND_ERROR and interactive chats show actionable guidance.
+		if resultErr != nil && agentReplyIsError(resultErrText) {
+			toolErr = resultErr
+			tools.finish("failed")
+			if f.hasSession(convID) {
+				f.sessions.reset(convID)
+			}
+			reply, backendErr := backendReply(ctx, resultErrText)
+			return reply, "", backendErr
 		}
 		if waitErr != nil {
 			msg := waitErr.Error()
@@ -167,6 +179,9 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 		reply, msg, err = run()
 		if err == nil {
 			return reply, nil
+		}
+		if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
+			return "", failure
 		}
 	}
 	if f.hasSession(convID) {
@@ -240,4 +255,86 @@ func parseStreamLine(parser, line string) (delta, final string) {
 		}
 	}
 	return "", ""
+}
+
+// streamJSONHeader decodes only the minimal terminal status fields so an
+// unexpected JSON shape on optional diagnostic fields (e.g. object-typed error
+// or non-array errors) can never cause a failure frame to be missed.
+type streamJSONHeader struct {
+	Type    string `json:"type"`
+	Subtype string `json:"subtype"`
+	IsError bool   `json:"is_error"`
+}
+
+func extractStreamJSONMessageText(line string) string {
+	var ev struct {
+		Message struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal([]byte(line), &ev) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range ev.Message.Content {
+		if c.Type == "text" {
+			b.WriteString(c.Text)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func extractStreamJSONString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return strings.TrimSpace(obj.Message)
+	}
+	return ""
+}
+
+func extractStreamJSONResultText(line string) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(line), &fields) != nil {
+		return ""
+	}
+	return extractStreamJSONString(fields["result"])
+}
+
+func extractStreamJSONErrorText(line string) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(line), &fields) == nil {
+		for _, key := range []string{"error", "error_message"} {
+			if s := extractStreamJSONString(fields[key]); s != "" {
+				return s
+			}
+		}
+		var errs []json.RawMessage
+		if json.Unmarshal(fields["errors"], &errs) == nil {
+			var parts []string
+			for _, item := range errs {
+				if s := extractStreamJSONString(item); s != "" {
+					parts = append(parts, s)
+				}
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, "\n")
+			}
+		}
+		if s := extractStreamJSONString(fields["result"]); s != "" {
+			return s
+		}
+	}
+	return extractStreamJSONMessageText(line)
 }
