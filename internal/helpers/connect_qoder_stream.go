@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ var (
 	qoderAbsPath            = filepath.Abs
 	qoderExecCommandContext = exec.CommandContext
 	qoderPipe               = os.Pipe
+	qoderResultDrainGrace   = time.Second
 )
 
 // qoderStreamForwarder drives qodercli through its public per-turn headless
@@ -161,13 +163,16 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	producedOutput := false
+	usedResume := false
 
 	run := func() (string, string, error) {
 		tools := agentToolProgress{emit: agentProgressSink(ctx)}
 		var toolErr error
 		defer func() { tools.finish(agentToolEndStatus(ctx, toolErr)) }()
 
-		cmd := qoderExecCommandContext(ctx, f.bin, f.turnArgs(convID)...)
+		args := f.turnArgs(convID)
+		usedResume = slices.Contains(args, "--resume")
+		cmd := qoderExecCommandContext(ctx, f.bin, args...)
 		cmd.WaitDelay = time.Second
 		cmd.Dir = f.cwd()
 		cmd.Env = append(os.Environ(), f.env...)
@@ -210,6 +215,14 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		resultFailed := false
 		resultErrText := ""
 		eof := false
+		drainedAfterResult := false
+		var drainTimer *time.Timer
+		var drainC <-chan time.Time
+		defer func() {
+			if drainTimer != nil {
+				drainTimer.Stop()
+			}
+		}()
 
 	readLoop:
 		for {
@@ -236,6 +249,10 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 				}
 				if isResult {
 					sawResult = true
+					if drainTimer == nil {
+						drainTimer = time.NewTimer(qoderResultDrainGrace)
+						drainC = drainTimer.C
+					}
 				}
 				if isErr {
 					resultFailed = true
@@ -247,6 +264,13 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 				if final != "" {
 					finalText = final
 				}
+			case <-drainC:
+				// The direct CLI already delivered a terminal result frame; bound
+				// tail draining so a descendant holding stdout cannot turn a
+				// completed reply into a full turn timeout.
+				drainedAfterResult = true
+				_ = pr.Close()
+				break readLoop
 			case <-ctx.Done():
 				// Actively unblock stdout reads even when a descendant inherits
 				// stdout and outlives qodercli, then reap the direct child.
@@ -262,6 +286,9 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 			_ = cmd.Process.Kill()
 		}
 		waitErr := cmd.Wait()
+		if drainedAfterResult && errors.Is(waitErr, exec.ErrWaitDelay) {
+			waitErr = nil
+		}
 		toolErr = waitErr
 		if ctx.Err() != nil {
 			toolErr = ctx.Err()
@@ -328,7 +355,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
 		return "", failure
 	}
-	if !producedOutput && ctx.Err() == nil && f.sessions != nil && agentSessionMissingError(msg) {
+	if usedResume && !producedOutput && ctx.Err() == nil && f.sessions != nil && agentSessionMissingError(msg) {
 		f.sessions.reset(convID)
 		reply, msg, err = run()
 		if err == nil {

@@ -81,6 +81,15 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 		grand.Env = append(os.Environ(), "DWS_QODER_HELPER_MODE=grandchild-sleep")
 		grand.Stdout = os.Stdout
 		_ = grand.Start()
+	case "grandchild-after-result":
+		// Emit a completed result and exit 0 while a descendant continues
+		// holding both stdout and stderr open.
+		grand := exec.Command(os.Args[0], "-test.run=^TestQoderStreamHelperProcess$")
+		grand.Env = append(os.Environ(), "DWS_QODER_HELPER_MODE=grandchild-sleep")
+		grand.Stdout = os.Stdout
+		grand.Stderr = os.Stderr
+		_ = grand.Start()
+		fmt.Println(`{"type":"result","subtype":"success","result":"completed-with-grandchild"}`)
 	case "grandchild-sleep":
 		time.Sleep(4 * time.Second)
 	case "flood-lines":
@@ -256,6 +265,21 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		}
 	})
 
+	t.Run("grandchild-holding-stdout-after-result-returns-reply", func(t *testing.T) {
+		testseam.Swap(t, &qoderResultDrainGrace, 80*time.Millisecond)
+		swapQoderHelperProcess(t, "grandchild-after-result")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+		started := time.Now()
+		got, err := f.forwardStream(context.Background(), "c-done", "hi", nil)
+		elapsed := time.Since(started)
+		if err != nil || got != "completed-with-grandchild" {
+			t.Fatalf("completed reply with descendant holding stdout failed: got=%q err=%v", got, err)
+		}
+		if elapsed >= 3*time.Second {
+			t.Fatalf("forwardStream waited for descendant after result: elapsed=%v", elapsed)
+		}
+	})
+
 	t.Run("flood-cancel-exits-scanner-cleanly", func(t *testing.T) {
 		swapQoderHelperProcess(t, "flood-lines")
 		ctx, cancel := context.WithCancel(context.Background())
@@ -354,6 +378,26 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 				}
 			})
 		}
+
+		t.Run("no-retry-on-initial-session-create", func(t *testing.T) {
+			calls := 0
+			t.Setenv("DWS_QODER_HELPER_MODE", "stale-json-then-ok")
+			testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+				calls++
+				if slices.Contains(args, "--resume") {
+					t.Errorf("initial session turn must use --session-id, got args=%v", args)
+				}
+				return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestQoderStreamHelperProcess$", "--", "--resume")
+			})
+			sessions := newConvSessions("")
+			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+			if _, err := f.forward(context.Background(), "fresh-conv", "hello"); err == nil {
+				t.Fatal("initial session failure should not succeed")
+			}
+			if calls != 1 {
+				t.Fatalf("calls = %d, want 1 (initial --session-id failure must never retry)", calls)
+			}
+		})
 
 		swapQoderHelperProcess(t, "stale-then-backend")
 		sessions := newConvSessions("")
