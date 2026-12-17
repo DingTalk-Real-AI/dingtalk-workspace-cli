@@ -19,6 +19,7 @@ package edition
 
 import (
 	"context"
+	"net/http"
 	"sync"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
@@ -120,6 +121,14 @@ type Hooks struct {
 
 	// --- paths ---
 	ConfigDir func() string // custom config directory; nil → ~/.dws
+
+	// GatewayRoundTrip optionally handles one HTTPS hop rewritten by domain
+	// mapping. The request is a private copy addressed to the gateway.
+	// Implementations must be concurrency-safe, preserve the destination and
+	// context, and send via next.RoundTrip exactly once. Do not follow redirects,
+	// retry, or call Client.Do here. On rejection before sending, close the body.
+	// A nil hook uses next directly. Errors never trigger a fallback send.
+	GatewayRoundTrip func(req *http.Request, next http.RoundTripper) (*http.Response, error)
 
 	// --- HTTP headers ---
 	// MergeHeaders must preserve base headers. If it sets claw-type, that value

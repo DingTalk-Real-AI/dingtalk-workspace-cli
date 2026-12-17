@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 func TestCrossPlatformCoverageGatewayRedirect(t *testing.T) {
@@ -180,6 +182,83 @@ func TestCrossPlatformCoverageGatewayRedirectBoundaries(t *testing.T) {
 		via = append(via, direct)
 	}
 	if err := check(direct, via); err == nil || !strings.Contains(err.Error(), "10 redirects") {
+		t.Fatal(err)
+	}
+}
+
+func TestCrossPlatformCoverageGatewayOverlay(t *testing.T) {
+	old := edition.Get()
+	t.Cleanup(func() { edition.Override(old) })
+	hooks := *old
+	file := filepath.Join(t.TempDir(), "domain-map.json")
+	if err := os.WriteFile(file, []byte(`{"*.example.com":"https://gateway.example/files"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := Environment{"DWS_DOMAIN_MAP_ENABLED": "1", "DWS_DOMAIN_MAP_FILE": file, "DWS_DOMAIN_MAP_BYPASS": "skip.example.com", "DWS_PROXY": "http://proxy.example:8080"}
+	p := mustPolicy(t, Settings{}, Overrides{}, env)
+	calls, sends := 0, 0
+	failed := errors.New("overlay rejected request")
+	base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sends++
+		if r.Body != nil {
+			defer r.Body.Close()
+		}
+		if r.Method == http.MethodPut && r.URL.Host == "gateway.example" {
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != "payload" || r.Host != "" || r.URL.RequestURI() != "/files/a%2Fb?q=x%20y" || r.Header.Get("X-Overlay") != "yes" {
+				t.Fatal("mapped upload changed")
+			}
+		} else if r.Header.Get("X-Overlay") != "" {
+			t.Fatal("overlay header leaked")
+		}
+		return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
+	})
+	hooks.GatewayRoundTrip = func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+		calls++
+		if r.URL.Host != "gateway.example" {
+			t.Fatal("unexpected overlay destination")
+		}
+		if r.URL.Path == "/files/reject" {
+			return nil, failed
+		}
+		r.Header.Set("X-Overlay", "yes")
+		return next.RoundTrip(r)
+	}
+	edition.Override(&hooks)
+	rt := p.RoundTripper(base)
+	req, err := http.NewRequest(http.MethodPut, "https://api.example.com/a%2Fb?q=x%20y", strings.NewReader("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = rt.RoundTrip(req); err != nil || calls != 1 || sends != 1 || req.Header.Get("X-Overlay") != "" || req.URL.Host != "api.example.com" {
+		t.Fatal("overlay did not isolate upload", err)
+	}
+	for _, raw := range []string{"https://skip.example.com", "https://other.example", "http://api.example.com", "ws://api.example.com", "wss://api.example.com", "https://gateway.example/files/already"} {
+		r, _ := http.NewRequest(http.MethodGet, raw, nil)
+		if _, err := rt.RoundTrip(r); err != nil || calls != 1 {
+			t.Fatal(raw, err)
+		}
+	}
+	before := sends
+	reject, _ := http.NewRequest(http.MethodGet, "https://api.example.com/reject", nil)
+	if _, err = rt.RoundTrip(reject); !errors.Is(err, failed) || calls != 2 || sends != before {
+		t.Fatal("unexpected fallback", err)
+	}
+	env["DWS_DOMAIN_MAP_STRICT"] = "1"
+	strict := mustPolicy(t, Settings{}, Overrides{}, env)
+	blocked, _ := http.NewRequest(http.MethodGet, "https://unknown.example", nil)
+	if _, err = strict.RoundTripper(base).RoundTrip(blocked); err == nil || calls != 2 || sends != before {
+		t.Fatal("strict denial bypassed")
+	}
+	hooks2 := *old
+	hooks2.GatewayRoundTrip = func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+		if next != strict.Transport(http.DefaultTransport.(*http.Transport)) {
+			t.Fatal("managed transport lost")
+		}
+		return nil, failed
+	}
+	edition.Override(&hooks2)
+	if _, err = strict.RoundTripper(nil).RoundTrip(reject); !errors.Is(err, failed) {
 		t.Fatal(err)
 	}
 }

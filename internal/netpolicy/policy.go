@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/domainmap"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"net"
 	"net/http"
 	"net/netip"
@@ -578,6 +579,7 @@ func (p *Policy) RoundTripper(base http.RoundTripper) http.RoundTripper {
 	if p.domainMap == nil {
 		return base
 	}
+	gateway := edition.Get().GatewayRoundTrip
 	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		v, err := p.domainMap.Rewrite(req.URL)
 		if err != nil {
@@ -592,6 +594,9 @@ func (p *Policy) RoundTripper(base http.RoundTripper) http.RoundTripper {
 		clone := req.Clone(req.Context())
 		clone.URL = v
 		clone.Host = ""
+		if gateway != nil {
+			return gateway(clone, base)
+		}
 		return base.RoundTrip(clone)
 	})
 }
