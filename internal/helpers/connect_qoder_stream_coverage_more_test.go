@@ -54,6 +54,9 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 		os.Exit(1)
 	case "result-backend-zero":
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error_message":"API Error: 503 private-upstream"}`)
+	case "result-object-error-zero":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"partial-should-not-succeed"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"private-object-failure"}}`)
 	case "error-frame-only":
 		fmt.Println(`{"type":"error","error":"private-auth-error"}`)
 	case "result-error-empty":
@@ -71,12 +74,37 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 		fmt.Print(strings.Repeat("x", 4*1024*1024+1024))
 	case "sleep":
 		time.Sleep(10 * time.Second)
+	case "grandchild-holds-stdout":
+		// Spawn a short-lived descendant that inherits stdout and outlives the
+		// direct child process past the turn timeout.
+		grand := exec.Command(os.Args[0], "-test.run=^TestQoderStreamHelperProcess$")
+		grand.Env = append(os.Environ(), "DWS_QODER_HELPER_MODE=grandchild-sleep")
+		grand.Stdout = os.Stdout
+		_ = grand.Start()
+	case "grandchild-sleep":
+		time.Sleep(4 * time.Second)
+	case "flood-lines":
+		for i := 0; i < 200; i++ {
+			if _, err := fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"tick"}]}}`); err != nil {
+				return
+			}
+		}
 	case "stale-then-ok":
 		if slices.Contains(os.Args, "--resume") {
 			fmt.Fprintln(os.Stderr, "session not found: stale")
 			os.Exit(1)
 		}
 		fmt.Printf(`{"type":"result","subtype":"success","result":"recovered %s"}`+"\n", prompt)
+	case "stale-json-then-ok":
+		if slices.Contains(os.Args, "--resume") {
+			fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"No conversation found with session id stale"}`)
+			os.Exit(1)
+		}
+		fmt.Printf(`{"type":"result","subtype":"success","result":"recovered-json %s"}`+"\n", prompt)
+	case "stale-after-tool-no-retry":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`)
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"session not found: after tool"}`)
+		os.Exit(1)
 	case "stale-then-backend":
 		if slices.Contains(os.Args, "--resume") {
 			fmt.Fprintln(os.Stderr, "session not found: stale")
@@ -175,12 +203,12 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 	})
 
 	t.Run("error-frames-nonzero-and-private-redaction", func(t *testing.T) {
-		for _, mode := range []string{"error-frame-only", "result-error-empty", "nonzero-stderr", "nonzero-silent"} {
+		for _, mode := range []string{"result-object-error-zero", "error-frame-only", "result-error-empty", "nonzero-stderr", "nonzero-silent"} {
 			t.Run(mode, func(t *testing.T) {
 				swapQoderHelperProcess(t, mode)
 				pub := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
-				if _, err := pub.forwardStream(context.Background(), "c", "hi", nil); err == nil {
-					t.Fatalf("%s should fail", mode)
+				if got, err := pub.forwardStream(context.Background(), "c", "hi", nil); err == nil || got != "" {
+					t.Fatalf("%s should fail, got=%q err=%v", mode, got, err)
 				}
 				priv := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, privateDiagnostics: true}
 				_, err := priv.forwardStream(context.Background(), "c", "hi", nil)
@@ -204,6 +232,37 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		}
 	})
 
+	t.Run("grandchild-holding-stdout-unblocks-on-timeout", func(t *testing.T) {
+		swapQoderHelperProcess(t, "grandchild-holds-stdout")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 120 * time.Millisecond}
+		started := time.Now()
+		_, err := f.forwardStream(context.Background(), "c1", "hi", nil)
+		elapsed := time.Since(started)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("grandchild timeout err = %v, want DeadlineExceeded", err)
+		}
+		if elapsed >= 2*time.Second {
+			t.Fatalf("forwardStream waited for descendant holding stdout: elapsed=%v", elapsed)
+		}
+		// Ensure f.mu was released and subsequent turns proceed immediately.
+		swapQoderHelperProcess(t, "ok-result")
+		f.timeout = 5 * time.Second
+		if got, err := f.forwardStream(context.Background(), "c2", "hi", nil); err != nil || got != "final-ok" {
+			t.Fatalf("follow-up turn after descendant timeout failed: got=%q err=%v", got, err)
+		}
+	})
+
+	t.Run("flood-cancel-exits-scanner-cleanly", func(t *testing.T) {
+		swapQoderHelperProcess(t, "flood-lines")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
+		_, err := f.forwardStream(ctx, "c", "hi", func(string) { cancel() })
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("flood cancel err = %v, want context.Canceled", err)
+		}
+	})
+
 	t.Run("oversize-timeout-and-start-errors", func(t *testing.T) {
 		swapQoderHelperProcess(t, "oversize")
 		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second}
@@ -223,15 +282,14 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			t.Fatalf("cancelled err = %v, want Canceled", err)
 		}
 
-		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-			cmd := exec.CommandContext(ctx, os.Args[0])
-			cmd.Stdout = io.Discard
-			return cmd
+		testseam.Swap(t, &qoderPipe, func() (*os.File, *os.File, error) {
+			return nil, nil, errors.New("pipe unavailable")
 		})
 		f.timeout = 5 * time.Second
 		if _, err := f.forwardStream(context.Background(), "c", "hi", nil); err == nil {
-			t.Fatal("StdoutPipe error should fail")
+			t.Fatal("pipe error should fail")
 		}
+		testseam.Swap(t, &qoderPipe, os.Pipe)
 
 		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 			return exec.CommandContext(ctx, filepath.Join(t.TempDir(), "missing"))
@@ -242,20 +300,50 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 	})
 
 	t.Run("stale-session-retry", func(t *testing.T) {
-		swapQoderHelperProcess(t, "stale-then-ok")
-		sessions := newConvSessions("")
-		oldID := sessions.id("conv")
-		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
-		got, err := f.forwardStream(context.Background(), "conv", "hello", nil)
-		if err != nil || got != "recovered hello" || sessions.id("conv") == oldID {
-			t.Fatalf("stale recovery failed: got=%q err=%v", got, err)
+		for _, tc := range []struct {
+			mode, want string
+		}{
+			{"stale-then-ok", "recovered hello"},
+			{"stale-json-then-ok", "recovered-json hello"},
+		} {
+			t.Run(tc.mode, func(t *testing.T) {
+				swapQoderHelperProcess(t, tc.mode)
+				sessions := newConvSessions("")
+				oldID := sessions.id("conv")
+				f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+				got, err := f.forwardStream(context.Background(), "conv", "hello", nil)
+				if err != nil || got != tc.want || sessions.id("conv") == oldID {
+					t.Fatalf("%s stale recovery failed: got=%q err=%v", tc.mode, got, err)
+				}
+			})
 		}
 
+		t.Run("no-retry-after-tool-activity", func(t *testing.T) {
+			calls := 0
+			t.Setenv("DWS_QODER_HELPER_MODE", "stale-after-tool-no-retry")
+			testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+				calls++
+				cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+				return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+			})
+			sessions := newConvSessions("")
+			_ = sessions.id("conv")
+			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+			ctx := context.WithValue(context.Background(), agentProgressKey{}, func(agentProgress) {})
+			if _, err := f.forwardStream(ctx, "conv", "hello", nil); err == nil {
+				t.Fatal("expected failure after tool activity")
+			}
+			if calls != 1 {
+				t.Fatalf("calls = %d, want 1 (must not retry after tool activity)", calls)
+			}
+		})
+
 		swapQoderHelperProcess(t, "stale-then-backend")
-		f.sessions = newConvSessions("")
-		_ = f.sessions.id("conv")
+		sessions := newConvSessions("")
+		_ = sessions.id("conv")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
 		runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
-		_, err = f.forwardStream(runnerCtx, "conv", "hello", nil)
+		_, err := f.forwardStream(runnerCtx, "conv", "hello", nil)
 		if !errors.Is(err, errRunnerBackend) {
 			t.Fatalf("stale retry backend error = %v, want errRunnerBackend", err)
 		}
@@ -288,18 +376,24 @@ func TestCrossPlatformCoverageParseQoderStreamLine(t *testing.T) {
 	}{
 		{`not json`, "", "", "", false, false},
 		{`{"type":"system","subtype":"init"}`, "", "", "", false, false},
+		{`{"type":"assistant","message":"not-an-object"}`, "", "", "", false, false},
 		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false},
 		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false},
 		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false},
 		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false},
 		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true},
 		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true},
-		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", "e2"]}`, "", "", "e1\ne2", true, true},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"obj-err"}}`, "", "", "obj-err", true, true},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":"not-an-array","result":123}`, "", "", "", true, true},
+		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true},
 		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true},
 	} {
 		d, f, e, isRes, isErr := parseQoderStreamLine(tc.line)
 		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr {
 			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t) want=(%q,%q,%q,%t,%t)", tc.line, d, f, e, isRes, isErr, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr)
 		}
+	}
+	if extractStreamJSONResultText("{") != "" {
+		t.Fatal("invalid JSON result text should be empty")
 	}
 }

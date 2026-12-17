@@ -87,12 +87,12 @@ func (f *execForwarder) forwardStream(ctx context.Context, convID, text string, 
 				continue
 			}
 			tools.handleJSON(line)
-			var result streamJSONEnvelope
+			var result streamJSONHeader
 			if json.Unmarshal([]byte(line), &result) == nil && result.Type == "result" {
 				producedOutput = true
 				if result.IsError || strings.HasPrefix(result.Subtype, "error") {
 					resultErr = errors.New("agent_result_failed")
-					resultErrText = result.errorText()
+					resultErrText = extractStreamJSONErrorText(line)
 				}
 			}
 			delta, final := parseStreamLine(f.parser, line)
@@ -257,27 +257,29 @@ func parseStreamLine(parser, line string) (delta, final string) {
 	return "", ""
 }
 
-// streamJSONEnvelope decodes the shared subset of Claude-Code / Qoder CLI
-// stream-json frames needed for text extraction and structured error handling.
-type streamJSONEnvelope struct {
-	Type         string   `json:"type"`
-	Subtype      string   `json:"subtype"`
-	IsError      bool     `json:"is_error"`
-	Error        string   `json:"error"`
-	ErrorMessage string   `json:"error_message"`
-	Errors       []string `json:"errors"`
-	Result       string   `json:"result"`
-	Message      struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	} `json:"message"`
+// streamJSONHeader decodes only the minimal terminal status fields so an
+// unexpected JSON shape on optional diagnostic fields (e.g. object-typed error
+// or non-array errors) can never cause a failure frame to be missed.
+type streamJSONHeader struct {
+	Type    string `json:"type"`
+	Subtype string `json:"subtype"`
+	IsError bool   `json:"is_error"`
 }
 
-func (e streamJSONEnvelope) messageText() string {
+func extractStreamJSONMessageText(line string) string {
+	var ev struct {
+		Message struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal([]byte(line), &ev) != nil {
+		return ""
+	}
 	var b strings.Builder
-	for _, c := range e.Message.Content {
+	for _, c := range ev.Message.Content {
 		if c.Type == "text" {
 			b.WriteString(c.Text)
 		}
@@ -285,23 +287,54 @@ func (e streamJSONEnvelope) messageText() string {
 	return strings.TrimSpace(b.String())
 }
 
-func (e streamJSONEnvelope) errorText() string {
-	for _, candidate := range []string{e.Error, e.ErrorMessage} {
-		if s := strings.TrimSpace(candidate); s != "" {
+func extractStreamJSONString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return strings.TrimSpace(obj.Message)
+	}
+	return ""
+}
+
+func extractStreamJSONResultText(line string) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(line), &fields) != nil {
+		return ""
+	}
+	return extractStreamJSONString(fields["result"])
+}
+
+func extractStreamJSONErrorText(line string) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(line), &fields) == nil {
+		for _, key := range []string{"error", "error_message"} {
+			if s := extractStreamJSONString(fields[key]); s != "" {
+				return s
+			}
+		}
+		var errs []json.RawMessage
+		if json.Unmarshal(fields["errors"], &errs) == nil {
+			var parts []string
+			for _, item := range errs {
+				if s := extractStreamJSONString(item); s != "" {
+					parts = append(parts, s)
+				}
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, "\n")
+			}
+		}
+		if s := extractStreamJSONString(fields["result"]); s != "" {
 			return s
 		}
 	}
-	var parts []string
-	for _, item := range e.Errors {
-		if s := strings.TrimSpace(item); s != "" {
-			parts = append(parts, s)
-		}
-	}
-	if len(parts) > 0 {
-		return strings.Join(parts, "\n")
-	}
-	if s := strings.TrimSpace(e.Result); s != "" {
-		return s
-	}
-	return e.messageText()
+	return extractStreamJSONMessageText(line)
 }

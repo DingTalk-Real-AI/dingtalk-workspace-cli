@@ -30,6 +30,7 @@ import (
 var (
 	qoderAbsPath            = filepath.Abs
 	qoderExecCommandContext = exec.CommandContext
+	qoderPipe               = os.Pipe
 )
 
 // qoderStreamForwarder drives qodercli through its public per-turn headless
@@ -171,72 +172,108 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		cmd.Dir = f.cwd()
 		cmd.Env = append(os.Environ(), f.env...)
 		cmd.Stdin = strings.NewReader(text)
-		stdout, err := cmd.StdoutPipe()
+		pr, pw, err := qoderPipe()
 		if err != nil {
 			toolErr = err
 			return "", err.Error(), err
 		}
+		cmd.Stdout = pw
 		var stderrBuf strings.Builder
 		cmd.Stderr = &stderrBuf
 		if err := cmd.Start(); err != nil {
+			_ = pr.Close()
+			_ = pw.Close()
 			toolErr = err
 			return "", err.Error(), err
 		}
+		_ = pw.Close()
+
+		lines := make(chan string, 64)
+		var scanErr error
+		go func() {
+			defer close(lines)
+			scanner := bufio.NewScanner(pr)
+			scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+			for scanner.Scan() {
+				select {
+				case lines <- scanner.Text():
+				case <-ctx.Done():
+					return
+				}
+			}
+			scanErr = scanner.Err()
+		}()
 
 		var acc strings.Builder
 		finalText := ""
 		sawResult := false
 		resultFailed := false
 		resultErrText := ""
+		eof := false
 
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || !strings.HasPrefix(line, "{") {
-				continue
-			}
-			tools.handleJSON(line)
-			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
-			if delta != "" {
-				producedOutput = true
-				acc.WriteString(delta)
-				if onDelta != nil {
-					onDelta(brandReply(f.name, acc.String()))
+	readLoop:
+		for {
+			select {
+			case line, ok := <-lines:
+				if !ok {
+					eof = true
+					break readLoop
 				}
-			}
-			if isResult {
-				sawResult = true
-				producedOutput = true
-			}
-			if isErr {
-				producedOutput = true
-				resultFailed = true
-				if errText != "" {
-					resultErrText = errText
+				line = strings.TrimSpace(line)
+				if line == "" || !strings.HasPrefix(line, "{") {
+					continue
 				}
-				continue
-			}
-			if final != "" {
-				finalText = final
+				tools.handleJSON(line)
+				if len(tools.items) > 0 {
+					producedOutput = true
+				}
+				delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
+				if delta != "" {
+					producedOutput = true
+					acc.WriteString(delta)
+					if onDelta != nil {
+						onDelta(brandReply(f.name, acc.String()))
+					}
+				}
+				if isResult {
+					sawResult = true
+				}
+				if isErr {
+					resultFailed = true
+					if errText != "" {
+						resultErrText = errText
+					}
+					continue
+				}
+				if isResult {
+					producedOutput = true
+				}
+				if final != "" {
+					finalText = final
+				}
+			case <-ctx.Done():
+				// Actively unblock stdout reads even when a descendant inherits
+				// stdout and outlives qodercli, then reap the direct child.
+				_ = pr.Close()
+				_ = cmd.Process.Kill()
+				break readLoop
 			}
 		}
 
-		scanErr := scanner.Err()
-		if scanErr != nil {
-			// 不完整的帧不能作为成功回复；关闭读取端，避免子进程继续写满管道后阻塞 Wait。
-			_ = stdout.Close()
+		_ = pr.Close()
+		if eof && scanErr != nil {
+			// 不完整的帧不能作为成功回复；终止子进程，避免其继续写满管道后阻塞 Wait。
 			_ = cmd.Process.Kill()
 		}
 		waitErr := cmd.Wait()
 		toolErr = waitErr
-		if scanErr != nil {
-			toolErr = scanErr
-			return "", scanErr.Error(), scanErr
-		}
 		if ctx.Err() != nil {
 			toolErr = ctx.Err()
 			return "", toolErr.Error(), toolErr
+		}
+		if eof && scanErr != nil {
+			toolErr = scanErr
+			return "", scanErr.Error(), scanErr
 		}
 		if resultFailed && agentReplyIsError(resultErrText) {
 			toolErr = waitErr
@@ -365,25 +402,25 @@ func (f *qoderStreamForwarder) cwd() string {
 }
 
 func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {
-	var ev streamJSONEnvelope
-	if json.Unmarshal([]byte(line), &ev) != nil {
+	var head streamJSONHeader
+	if json.Unmarshal([]byte(line), &head) != nil {
 		return "", "", "", false, false
 	}
-	switch ev.Type {
+	switch head.Type {
 	case "assistant":
-		if t := ev.messageText(); t != "" {
+		if t := extractStreamJSONMessageText(line); t != "" {
 			return t + "\n\n", "", "", false, false
 		}
 	case "result":
-		if ev.IsError || (ev.Subtype != "" && ev.Subtype != "success") {
-			return "", "", ev.errorText(), true, true
+		if head.IsError || (head.Subtype != "" && head.Subtype != "success") {
+			return "", "", extractStreamJSONErrorText(line), true, true
 		}
-		if t := ev.messageText(); t != "" {
+		if t := extractStreamJSONMessageText(line); t != "" {
 			return "", t, "", true, false
 		}
-		return "", strings.TrimSpace(ev.Result), "", true, false
+		return "", extractStreamJSONResultText(line), "", true, false
 	case "error":
-		return "", "", ev.errorText(), false, true
+		return "", "", extractStreamJSONErrorText(line), false, true
 	}
 	return "", "", "", false, false
 }

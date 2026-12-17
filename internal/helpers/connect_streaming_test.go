@@ -15,7 +15,6 @@ package helpers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -93,6 +92,14 @@ func TestStreamBackendErrorHelperProcess(t *testing.T) {
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error_message":"API Error: 503 private-upstream"}`)
 	case "non-backend-error":
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"tool permission denied"}`)
+	case "object-error-zero-exit":
+		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial-text"}}}`)
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"internal object failure"}}`)
+	case "object-backend-error-zero-exit":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":429,"message":"API Error: 429 private-object-rate-limit"}}`)
+	case "malformed-diagnostics-zero-exit":
+		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial-text"}}}`)
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error":123,"errors":"not-an-array","result":456}`)
 	case "stale-then-backend":
 		if slices.Contains(os.Args, "--resume") {
 			fmt.Fprintln(os.Stderr, "session not found: stale")
@@ -109,18 +116,17 @@ func TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope(t *testing.T) 
 		want string
 	}{
 		{`{"error":"e1","error_message":"e2","errors":["e3"],"result":"r1"}`, "e1"},
+		{`{"error":{"code":500,"message":"obj-e1"},"result":"r1"}`, "obj-e1"},
 		{`{"error_message":"e2","errors":["e3"],"result":"r1"}`, "e2"},
-		{`{"errors":[" ","e3","e4"],"result":"r1"}`, "e3\ne4"},
-		{`{"result":"r1","message":{"content":[{"type":"text","text":"m1"}]}}`, "r1"},
+		{`{"errors":[" ","e3",{"message":"e4"}],"result":"r1"}`, "e3\ne4"},
+		{`{"errors":"not-an-array","result":"r1"}`, "r1"},
+		{`{"error":123,"result":"r1","message":{"content":[{"type":"text","text":"m1"}]}}`, "r1"},
 		{`{"message":{"content":[{"type":"thinking","text":"skip"},{"type":"text","text":"m1"}]}}`, "m1"},
 		{`{}`, ""},
+		{`not-json`, ""},
 	} {
-		var env streamJSONEnvelope
-		if err := json.Unmarshal([]byte(tc.raw), &env); err != nil {
-			t.Fatal(err)
-		}
-		if got := env.errorText(); got != tc.want {
-			t.Fatalf("errorText(%s) = %q, want %q", tc.raw, got, tc.want)
+		if got := extractStreamJSONErrorText(tc.raw); got != tc.want {
+			t.Fatalf("extractStreamJSONErrorText(%s) = %q, want %q", tc.raw, got, tc.want)
 		}
 	}
 
@@ -133,7 +139,7 @@ func TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope(t *testing.T) 
 		})
 	}
 
-	for _, mode := range []string{"backend-nonzero", "backend-zero"} {
+	for _, mode := range []string{"backend-nonzero", "backend-zero", "object-backend-error-zero-exit"} {
 		t.Run(mode, func(t *testing.T) {
 			swapHelper(t, mode)
 			sessions := newConvSessions("")
@@ -159,13 +165,15 @@ func TestCrossPlatformCoverageStreamResultBackendErrorAndEnvelope(t *testing.T) 
 		})
 	}
 
-	t.Run("non-backend-result-error-still-fails", func(t *testing.T) {
-		swapHelper(t, "non-backend-error")
-		f := &execForwarder{name: "claudecode", argv: []string{"claude"}, streamArgv: []string{"claude"}, parser: "cc", workDir: t.TempDir(), timeout: 5 * time.Second}
-		if _, err := f.forwardStream(context.Background(), "conv", "hi", func(string) {}); err == nil || errors.Is(err, errRunnerBackend) {
-			t.Fatalf("non-backend error = %v", err)
-		}
-	})
+	for _, mode := range []string{"non-backend-error", "object-error-zero-exit", "malformed-diagnostics-zero-exit"} {
+		t.Run(mode, func(t *testing.T) {
+			swapHelper(t, mode)
+			f := &execForwarder{name: "claudecode", argv: []string{"claude"}, streamArgv: []string{"claude"}, parser: "cc", workDir: t.TempDir(), timeout: 5 * time.Second}
+			if got, err := f.forwardStream(context.Background(), "conv", "hi", func(string) {}); err == nil || got != "" || errors.Is(err, errRunnerBackend) {
+				t.Fatalf("%s must fail cleanly without surfacing partial output: got=%q err=%v", mode, got, err)
+			}
+		})
+	}
 
 	t.Run("stale-session-retry-backend-error-in-runner", func(t *testing.T) {
 		swapHelper(t, "stale-then-backend")
