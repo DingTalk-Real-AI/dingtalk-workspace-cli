@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,6 +158,18 @@ func swapQoderHelperProcess(t *testing.T, mode string) {
 		cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
 		return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
 	})
+}
+
+type qoderFirstErrHookCtx struct {
+	context.Context
+	once    sync.Once
+	checked chan struct{}
+}
+
+func (c *qoderFirstErrHookCtx) Err() error {
+	err := c.Context.Err()
+	c.once.Do(func() { close(c.checked) })
+	return err
 }
 
 func TestCrossPlatformCoverageQoderArgsAndCwd(t *testing.T) {
@@ -635,8 +648,71 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		})
 	})
 
+	t.Run("queued-turn-cancelled-while-waiting-for-lock-preserves-session", func(t *testing.T) {
+		calls := 0
+		var seenArgs [][]string
+		t.Setenv("DWS_QODER_HELPER_MODE", "ok-result")
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			calls++
+			seenArgs = append(seenArgs, append([]string{}, args...))
+			cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+			return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+		})
+		sessions := newConvSessions("")
+		f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions}
+		if got, err := f.forwardStream(context.Background(), "conv-queued", "turn1", nil); err != nil || got != "final-ok" {
+			t.Fatalf("turn 1 failed: got=%q err=%v", got, err)
+		}
+		establishedID := sessions.id("conv-queued")
+
+		// Hold f.mu to simulate an in-flight turn; let the queued turn pass its
+		// pre-lock ctx.Err() check, then cancel before releasing f.mu so the
+		// post-lock ctx.Err() guard returns without invoking qodercli or clearing
+		// the established session.
+		f.timeout = 0
+		f.mu.Lock()
+		baseCtx, cancelQueued := context.WithCancel(context.Background())
+		hookCtx := &qoderFirstErrHookCtx{Context: baseCtx, checked: make(chan struct{})}
+		done := make(chan error, 1)
+		go func() {
+			_, err := f.forwardStream(hookCtx, "conv-queued", "cancelled-while-queued", nil)
+			done <- err
+		}()
+		<-hookCtx.checked
+		cancelQueued()
+		f.mu.Unlock()
+
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued cancelled err = %v, want context.Canceled", err)
+		}
+		if calls != 1 {
+			t.Fatalf("queued cancelled turn must not invoke qodercli: calls=%d", calls)
+		}
+		if sessions.id("conv-queued") != establishedID {
+			t.Fatalf("queued cancelled turn cleared established session: got=%q want=%q", sessions.id("conv-queued"), establishedID)
+		}
+
+		f.timeout = 5 * time.Second
+		if got, err := f.forwardStream(context.Background(), "conv-queued", "turn2", nil); err != nil || got != "final-ok" {
+			t.Fatalf("follow-up turn failed: got=%q err=%v", got, err)
+		}
+		if calls != 2 || !slices.Contains(seenArgs[1], "--resume") || !slices.Contains(seenArgs[1], establishedID) {
+			t.Fatalf("follow-up turn did not resume preserved session: calls=%d args=%v", calls, seenArgs)
+		}
+	})
+
 	t.Run("attachment-private-diagnostics", func(t *testing.T) {
-		f := &qoderStreamForwarder{name: "qoder", bin: filepath.Join(t.TempDir(), "missing"), timeout: 5 * time.Second, privateDiagnostics: true}
+		sessions := newConvSessions("")
+		oldID := sessions.id("c-att-cancel")
+		f := &qoderStreamForwarder{name: "qoder", bin: filepath.Join(t.TempDir(), "missing"), timeout: 5 * time.Second, sessions: sessions, privateDiagnostics: true}
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := f.forwardWithAttachments(cancelled, "c-att-cancel", "hi", []connectMediaAttachment{{LocalPath: "/tmp/a.png"}}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled attachment err = %v, want context.Canceled", err)
+		}
+		if sessions.id("c-att-cancel") != oldID {
+			t.Fatal("cancelled attachment turn must preserve session")
+		}
 		_, err := f.forwardWithAttachments(context.Background(), "c", "hi", []connectMediaAttachment{{LocalPath: "/tmp/a.png"}})
 		if err == nil || !strings.Contains(err.Error(), "agent_process_exit") {
 			t.Fatalf("attachment private err = %v", err)

@@ -95,6 +95,9 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	emit := agentProgressSink(ctx)
 	outputFormat := "text"
 	if emit != nil {
@@ -163,6 +166,9 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 
 	tools := agentToolProgress{emit: agentProgressSink(ctx)}
 	var toolErr error
