@@ -55,6 +55,8 @@ func prepareEmployeeForwarder(parent context.Context, fwd forwarder) error {
 		return err
 	case *orcaForwarder:
 		return f.preflight(ctx)
+	case *t3codeForwarder:
+		return f.preflight(ctx)
 	case *execForwarder:
 		if len(f.argv) == 0 {
 			return fmt.Errorf("missing agent executable")
@@ -124,6 +126,10 @@ func employeeSharedTurnFailure(err error) *employeeTurnFailure {
 	if errors.As(err, &orca) {
 		return employeeOrcaTurnFailure(orca)
 	}
+	var t3 *t3codeTurnError
+	if errors.As(err, &t3) {
+		return employeeT3CodeTurnFailure(t3)
+	}
 	var shared *codexDesktopTurnError
 	if !errors.As(err, &shared) {
 		return nil
@@ -181,6 +187,22 @@ func employeeOrcaTurnFailure(e *orcaTurnError) *employeeTurnFailure {
 			failure.Execution, failure.Title = "unknown", "任务结果待确认"
 			failure.Reply = "本轮消息可能已提交到 Orca，结果暂未确认。请先在 Orca 中查看该会话的任务状态，避免重复执行。"
 		}
+	}
+	return failure
+}
+
+// T3 Code 复用 t3codeTurnError.Error() 作为唯一脱敏文案源，仅补齐执行态分类与标题。
+func employeeT3CodeTurnFailure(e *t3codeTurnError) *employeeTurnFailure {
+	failure := &employeeTurnFailure{
+		Title: "任务未完成，已保留现有结果", Execution: "failure", Code: e.Code, Reply: e.Error(),
+	}
+	switch {
+	case e.Code == t3codeCodeNeedsInput && e.Submitted:
+		failure.Execution, failure.Title = "unknown", "等待输入确认"
+	case e.Code == t3codeCodeWaitCancelled:
+		failure.Execution, failure.Title = "unknown", "已停止等待"
+	case e.Submitted && e.Code != t3codeCodeTurnFailed:
+		failure.Execution, failure.Title = "unknown", "任务结果待确认"
 	}
 	return failure
 }
