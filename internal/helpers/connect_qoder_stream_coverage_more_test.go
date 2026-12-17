@@ -109,6 +109,15 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 	case "hang-after-error-result":
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"hung-after-error"}`)
 		time.Sleep(10 * time.Second)
+	case "hang-after-error-frame-open-stdout":
+		fmt.Println(`{"type":"error","error":"API Error: 503 private-error-frame"}`)
+		time.Sleep(10 * time.Second)
+	case "grandchild-after-error-frame-stdout":
+		grand := exec.Command(os.Args[0], "-test.run=^TestQoderStreamHelperProcess$")
+		grand.Env = append(os.Environ(), "DWS_QODER_HELPER_MODE=grandchild-sleep")
+		grand.Stdout = os.Stdout
+		_ = grand.Start()
+		fmt.Println(`{"type":"error","error":"API Error: 502 private-grandchild-err"}`)
 	case "success-result-nonzero-exit":
 		fmt.Println(`{"type":"result","subtype":"success","result":"should-not-succeed"}`)
 		os.Exit(1)
@@ -432,6 +441,78 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			got, err := f.forwardStream(context.Background(), "c-nz", "hi", nil)
 			if err == nil || got != "" {
 				t.Fatalf("nonzero exit after success result must fail: got=%q err=%v", got, err)
+			}
+		})
+	})
+
+	t.Run("standalone-error-frame-bounds-drain-and-exit", func(t *testing.T) {
+		t.Run("hung-process-keeping-stdout-open", func(t *testing.T) {
+			testseam.Swap(t, &qoderResultDrainGrace, 100*time.Millisecond)
+			testseam.Swap(t, &qoderResultExitGrace, 150*time.Millisecond)
+			testseam.Swap(t, &qoderWaitDelay, 150*time.Millisecond)
+			var startedCmd *exec.Cmd
+			t.Setenv("DWS_QODER_HELPER_MODE", "hang-after-error-frame-open-stdout")
+			testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+				cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+				startedCmd = exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+				return startedCmd
+			})
+			sessions := newConvSessions("")
+			beforeID := sessions.id("c-err-hang")
+			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 5 * time.Second, sessions: sessions, privateDiagnostics: true}
+			runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
+			started := time.Now()
+			_, err := f.forwardStream(runnerCtx, "c-err-hang", "hi", nil)
+			elapsed := time.Since(started)
+			if !errors.Is(err, errRunnerBackend) {
+				t.Fatalf("err = %v, want errRunnerBackend (must classify before turn timeout)", err)
+			}
+			if strings.Contains(err.Error(), "private-") {
+				t.Fatalf("leaked private error: %v", err)
+			}
+			if elapsed >= 3*time.Second {
+				t.Fatalf("error frame with hung process waited too long: elapsed=%v", elapsed)
+			}
+			if startedCmd == nil || startedCmd.ProcessState == nil {
+				t.Fatal("error frame with hung process did not reap main process")
+			}
+			if sessions.id("c-err-hang") == beforeID {
+				t.Fatal("error frame failure must reset session")
+			}
+		})
+
+		t.Run("grandchild-holding-stdout-after-error-frame", func(t *testing.T) {
+			testseam.Swap(t, &qoderResultDrainGrace, 150*time.Millisecond)
+			testseam.Swap(t, &qoderResultExitGrace, 3*time.Second)
+			testseam.Swap(t, &qoderWaitDelay, 150*time.Millisecond)
+			var startedCmd *exec.Cmd
+			t.Setenv("DWS_QODER_HELPER_MODE", "grandchild-after-error-frame-stdout")
+			testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+				cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+				startedCmd = exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+				return startedCmd
+			})
+			sessions := newConvSessions("")
+			beforeID := sessions.id("c-err-grand")
+			f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], timeout: 8 * time.Second, sessions: sessions, privateDiagnostics: true}
+			runnerCtx := context.WithValue(context.Background(), runnerTurnKey{}, runnerTurn{})
+			started := time.Now()
+			_, err := f.forwardStream(runnerCtx, "c-err-grand", "hi", nil)
+			elapsed := time.Since(started)
+			if !errors.Is(err, errRunnerBackend) {
+				t.Fatalf("err = %v, want errRunnerBackend (must classify despite stdout descendant)", err)
+			}
+			if strings.Contains(err.Error(), "private-") {
+				t.Fatalf("leaked private error: %v", err)
+			}
+			if elapsed >= 5*time.Second {
+				t.Fatalf("error frame with stdout descendant waited too long: elapsed=%v", elapsed)
+			}
+			if startedCmd == nil || startedCmd.ProcessState == nil || !startedCmd.ProcessState.Success() {
+				t.Fatalf("direct child should have exited cleanly: cmd=%v", startedCmd)
+			}
+			if sessions.id("c-err-grand") == beforeID {
+				t.Fatal("error frame failure must reset session")
 			}
 		})
 	})

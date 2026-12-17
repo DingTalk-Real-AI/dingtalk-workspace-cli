@@ -255,10 +255,10 @@ readLoop:
 			}
 			if isResult {
 				sawResult = true
-				if drainTimer == nil {
-					drainTimer = time.NewTimer(qoderResultDrainGrace)
-					drainC = drainTimer.C
-				}
+			}
+			if (isResult || isErr) && drainTimer == nil {
+				drainTimer = time.NewTimer(qoderResultDrainGrace)
+				drainC = drainTimer.C
 			}
 			if isErr {
 				resultFailed = true
@@ -291,7 +291,7 @@ readLoop:
 	}
 	var waitErr error
 	killedAfterResult := false
-	if sawResult && ctx.Err() == nil && !(eof && scanErr != nil) {
+	if (sawResult || resultFailed) && ctx.Err() == nil && !(eof && scanErr != nil) {
 		waitCh := make(chan error, 1)
 		go func() {
 			waitCh <- cmd.Wait()
