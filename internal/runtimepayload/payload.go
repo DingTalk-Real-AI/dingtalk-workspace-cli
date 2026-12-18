@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	PayloadVersion    = "20261104"
+	PayloadVersion    = "20261216"
 	manifestVersion   = 3
 	containerHeader   = 64
 	formatVersion     = uint32(1)
