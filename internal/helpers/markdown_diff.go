@@ -14,6 +14,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // ──────────────────────────────────────────────────────────
@@ -111,7 +112,7 @@ func defaultDiffDownloadLimited(ctx context.Context, url string, headers map[str
 	}
 
 	client := &http.Client{Timeout: diffDownloadTimeout}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return nil, err
 	}

@@ -30,6 +30,8 @@ import (
 	dwsevent "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event"
 	"github.com/gorilla/websocket"
 	"github.com/open-dingtalk/dingtalk-stream-sdk-go/payload"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 const (
@@ -193,7 +195,7 @@ func (s *DingtalkSource) runPortalTicketAttempt(ctx context.Context, emit dwseve
 	if dialer == nil {
 		dialer = &websocket.Dialer{HandshakeTimeout: 20 * time.Second}
 	}
-	conn, resp, err := dialer.DialContext(ctx, wsURL, http.Header{
+	conn, resp, err := netpolicy.DialWebSocket(ctx, dialer, wsURL, http.Header{
 		"User-Agent": []string{userAgent},
 	})
 	if err != nil {
@@ -303,7 +305,7 @@ func requestPortalTicketAttempt(ctx context.Context, cfg *PortalTicketConfig, ht
 	}
 	req.Header.Set("x-user-access-token", accessToken)
 
-	resp, err := httpClient.Do(req)
+	resp, err := netpolicy.Do(httpClient, req)
 	if err != nil {
 		return portalStreamTicket{}, 0, &portalStageError{stage: "ticket_request", retryable: true, cause: fmt.Errorf("source: portal ticket request: %w", err)}
 	}

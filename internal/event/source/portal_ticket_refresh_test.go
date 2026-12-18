@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -522,5 +524,34 @@ func TestCrossPlatformCoveragePersonalFetchTicketAttemptTransportAndPayloadEdges
 	_, _, err = src.fetchTicketAttempt(context.Background(), "token")
 	if err == nil || isRetryablePersonalError(err) || !strings.Contains(err.Error(), "missing endpoint or ticket") {
 		t.Fatalf("missing ticket fields should stay fatal, got %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageHTTPSGatewayTickets(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || (r.URL.Path != "/gateway/personal" && r.URL.Path != "/gateway/portal") {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"endpoint":"wss://stream.dingtalk.com","ticket":"fixture"}`)
+	}))
+	defer gateway.Close()
+	file := filepath.Join(t.TempDir(), "map.json")
+	if err := os.WriteFile(file, []byte(`{"*.dingtalk.com":"`+gateway.URL+`/gateway"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DWS_DOMAIN_MAP_ENABLED", "1")
+	t.Setenv("DWS_DOMAIN_MAP_STRICT", "1")
+	t.Setenv("DWS_DOMAIN_MAP_FILE", file)
+	t.Setenv("DWS_DOMAIN_MAP_BYPASS", "")
+	t.Setenv("DWS_PROXY", "direct")
+	source := &PersonalSource{cfg: PersonalConfig{TicketURL: "https://api.dingtalk.com/personal", HTTPClient: gateway.Client()}}
+	personal, status, err := source.fetchTicketAttempt(t.Context(), "fixture")
+	if err != nil || status != 200 || personal.Endpoint != "wss://stream.dingtalk.com" {
+		t.Fatalf("personal: %d %v", status, err)
+	}
+	portal, status, err := requestPortalTicketAttempt(t.Context(), &PortalTicketConfig{TicketURL: "https://api.dingtalk.com/portal"}, gateway.Client(), "fixture")
+	if err != nil || status != 200 || portal.Endpoint != personal.Endpoint {
+		t.Fatalf("portal: %d %v", status, err)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/readnode"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -65,6 +66,16 @@ func SetFilePutClientTimeout(d time.Duration) {
 // assembly regression tests.
 func FilePutClientTimeout() time.Duration {
 	return filePutClientTimeout
+}
+
+// Keep invocation values (especially the shared network policy), but give
+// the upload its own cancellation and deadline.
+func detachedUploadFlowContext(cmd *cobra.Command) (context.Context, context.CancelFunc) {
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(context.WithoutCancel(parent), filePutFlowTimeout())
 }
 
 // filePutFlowTimeout is the flow-level context budget for commands that wrap a
@@ -222,7 +233,7 @@ func runDocUpload(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), filePutFlowTimeout())
+	ctx, cancel := detachedUploadFlowContext(cmd)
 	defer cancel()
 
 	// Step 1: get upload credentials。与 dry-run 预检共用 docFileUploadInfoArgs，
@@ -366,7 +377,7 @@ func defaultHTTPPutFile(ctx context.Context, url string, headers map[string]stri
 	}
 
 	client := &http.Client{Timeout: filePutClientTimeout}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("file upload failed: %w", err)
 	}
@@ -525,7 +536,7 @@ func defaultHTTPGetFile(ctx context.Context, url string, headers map[string]stri
 	}
 
 	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return err
 	}

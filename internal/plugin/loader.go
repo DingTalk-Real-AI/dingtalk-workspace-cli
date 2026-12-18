@@ -593,7 +593,7 @@ var dangerousEnvVars = map[string]bool{
 	"NODE_OPTIONS": true, "PYTHONPATH": true, "RUBYLIB": true,
 	"GOPATH": true, "GOROOT": true,
 	"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
-	"DWS_PROXY": true, "DWS_NO_PROXY": true, "DWS_CA_BUNDLE": true,
+	"DWS_DOMAIN_MAP_ENABLED": true, "DWS_DOMAIN_MAP_FILE": true, "DWS_DOMAIN_MAP_STRICT": true, "DWS_DOMAIN_MAP_BYPASS": true, "DWS_CONFIG_DIR": true, "DWS_PROXY": true, "DWS_NO_PROXY": true, "DWS_CA_BUNDLE": true,
 }
 
 func (l *Loader) InjectPluginConfigEnv() bool {

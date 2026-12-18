@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/configmeta"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -260,7 +261,7 @@ func (c *Client) getBoundedJSON(ctx context.Context, endpoint string, target any
 		}
 		return nil
 	}
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(&client, req)
 	if err != nil {
 		return fmt.Errorf("无法连接 %s: %w", source, err)
 	}

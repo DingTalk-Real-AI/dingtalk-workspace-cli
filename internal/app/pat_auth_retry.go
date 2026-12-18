@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"log/slog"
 	"net/http"
@@ -63,7 +64,7 @@ var (
 	patExchangeCodeForToken       = authpkg.ExchangeCodeForToken
 	patSaveTokenData              = authpkg.SaveLoginTokenData
 	patSleep                      = time.Sleep
-	patPollHTTPDo                 = (*http.Client).Do
+	patPollHTTPDo                 = netpolicy.Do
 	patPollNewRequest             = http.NewRequestWithContext
 	patBrowserOpenCommand         = browserOpenCommand
 )

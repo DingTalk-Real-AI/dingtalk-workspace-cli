@@ -28,6 +28,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // mediaMaxDownloadBytes caps a single inbound attachment download. Real merged
@@ -630,7 +632,7 @@ func (c *aiCardClient) downloadMessageFileNamed(ctx context.Context, robotCode, 
 	if err != nil {
 		return "", err
 	}
-	resp, err := connectMediaDownloadClient(c.httpClient).Do(req)
+	resp, err := netpolicy.Do(connectMediaDownloadClient(c.httpClient), req)
 	if err != nil {
 		return "", err
 	}
@@ -699,7 +701,7 @@ func (c *aiCardClient) downloadDentryFile(ctx context.Context, spaceID, dentryID
 	for k, v := range parsed.HeadersMap {
 		req.Header.Set(k, v)
 	}
-	resp, err := connectMediaDownloadClient(c.httpClient).Do(req)
+	resp, err := netpolicy.Do(connectMediaDownloadClient(c.httpClient), req)
 	if err != nil {
 		return "", err
 	}

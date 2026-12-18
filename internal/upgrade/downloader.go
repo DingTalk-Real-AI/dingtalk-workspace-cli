@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // DownloadConfig holds download configuration.
@@ -213,7 +215,7 @@ func downloadAttempt(ctx context.Context, url, destPath string, cfg *DownloadCon
 		client.Timeout = cfg.Timeout
 	}
 
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return 0, fmt.Errorf("下载失败: %w", err)
 	}
