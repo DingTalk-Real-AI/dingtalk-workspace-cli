@@ -49,7 +49,6 @@ const (
 	orcaReadLimit              = 100
 	orcaAgentEnv               = "DWS_ORCA_AGENT"
 	orcaCommandOverrideMessage = "Orca 渠道不支持 --agent-cmd 或 DWS_AGENT_CMD，自定义命令请使用 --channel custom"
-	orcaConnectHelp            = "Orca Chat 与 Bot 的权限和审批由本机 Orca 管理，不接受 --agent-permission-mode、--agent-approval-mode、--yolo 或 --agent-cmd"
 )
 
 // Orca 失败分类码；Submitted 表示消息可能已进入 Orca，调用方不得自动重发。
