@@ -43,7 +43,7 @@ var oauthHTTPClient = &http.Client{
 var (
 	oauthListen               = net.Listen
 	oauthOpenBrowser          = openBrowser
-	resolveAuthRuntimeContext = runtimecontext.Resolve
+	resolveAuthRuntimeContext = func() runtimecontext.Result { return runtimecontext.ResolveWithTimeout(runtimecontext.LoginTimeout) }
 	oauthLoginTimeout         = 5 * time.Minute
 	oauthApprovalTimeout      = 10 * time.Minute
 	oauthPollInterval         = 5 * time.Second

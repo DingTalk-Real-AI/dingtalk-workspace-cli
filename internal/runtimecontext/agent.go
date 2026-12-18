@@ -13,7 +13,10 @@ import (
 	"unicode/utf8"
 )
 
-const MaxAgentJSONBytes = 256 * 1024
+const (
+	MaxAgentJSONBytes = 256 * 1024
+	agentTimeout      = 3 * time.Second
+)
 
 const (
 	AgentUnknown   State = "unknown"
@@ -53,7 +56,7 @@ type agentProvider struct {
 	useCache bool
 }
 
-var defaultAgentProvider = &agentProvider{collect: collectNativeAgent, locate: resolveLibraryPath, timeout: defaultTimeout, useCache: true}
+var defaultAgentProvider = &agentProvider{collect: collectNativeAgent, locate: resolveLibraryPath, timeout: agentTimeout, useCache: true}
 
 // ResolveAgent collects full_info=0 in the original CLI process once. Timeout
 // publishes a final snapshot; a late native result is released and discarded.

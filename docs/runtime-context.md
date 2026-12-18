@@ -123,6 +123,27 @@ do not recollect it. Failed or late results do not block command execution.
 Native resources are released after copying, and snapshot readers receive
 defensive copies.
 
+Ordinary business requests use a `1.5s` wait budget (`Resolve`), while
+interactive login (`ResolveWithTimeout(LoginTimeout)`) and `dws doctor`
+(`ResolveFresh(DoctorTimeout)`) retain a `3s` budget; host-agent snapshot
+collection also retains its independent `3s` timeout. For non-`mcp-meta`
+built-in MCP requests, runtime context resolution runs concurrently with
+identity header resolution so healthy invocations overlap local work without
+affecting metadata-discovery or plugin boundaries.
+
+To prevent repeated stalls when remote initialization fails persistently,
+transient failures (`callback_failed`, `initialization_timeout`,
+`invalid_value`, and `initialization_rejected`) record exponential cooldown
+metadata (`1m -> 5m -> 15m -> 1h`) in
+`<user-cache>/dws/runtime-context/umid-backoff.json`. The file stores only
+non-sensitive metadata (format version, payload version, failure count, retry
+timestamps, and last failure category/code) and never persists token values or
+fingerprints. Local load/location errors do not enter backoff. Healthy steady
+state performs no disk writes when no backoff file is present. Backoff records
+invalidate automatically on payload version upgrades or abnormal clock rollbacks
+exceeding `1h`, and `dws doctor` bypasses active cooldowns via `ResolveFresh`
+and clears the backoff file upon recovery.
+
 Built-in business requests receive a compact, bounded runtime extension.
 Existing authorization identifiers and login-link behavior are preserved.
 Independent runtime outcomes do not discard one another, and an existing valid
