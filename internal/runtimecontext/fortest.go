@@ -3,6 +3,8 @@
 
 package runtimecontext
 
+import "time"
+
 // ReadyResultForTest constructs a ready result for cross-package tests.
 // Production code must obtain Result values from Resolve.
 func ReadyResultForTest(value string) Result {
@@ -27,4 +29,18 @@ func ResultWithAgentForTest(token string, raw []byte, code int32) Result {
 	}
 	result.agent = parseAgentResult(raw, code, nil)
 	return result
+}
+
+// SwapAgentCollectorForTest swaps the process-scoped agent provider for
+// cross-package tests and returns a restore closure.
+func SwapAgentCollectorForTest(locate func() (string, error), collect func(string, string) ([]byte, int32, error), timeout time.Duration) func() {
+	prev := defaultAgentProvider
+	defaultAgentProvider = &agentProvider{
+		locate:  locate,
+		collect: collect,
+		timeout: timeout,
+	}
+	return func() {
+		defaultAgentProvider = prev
+	}
 }
