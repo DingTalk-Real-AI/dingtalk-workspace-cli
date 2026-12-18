@@ -20,7 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
@@ -1397,5 +1399,82 @@ func TestDeviceLoginIgnoresUnreadableUnrelatedProfile(t *testing.T) {
 	}
 	if got := inventoryCalls.Load(); got != 0 {
 		t.Fatalf("full inventory validation calls = %d, want 0", got)
+	}
+}
+
+func TestCrossPlatformCoverageDeviceFlowTargetCorp(t *testing.T) {
+	t.Cleanup(i18n.PushLang("en"))
+	testseam.Swap(t, &deviceRequestCode, func(*DeviceFlowProvider, context.Context) (*DeviceAuthResponse, error) {
+		return &DeviceAuthResponse{DeviceCode: "device", UserCode: "user", Interval: 1}, nil
+	})
+	testseam.Swap(t, &deviceWaitAuth, func(*DeviceFlowProvider, context.Context, *DeviceAuthResponse) (*DeviceTokenResponse, error) {
+		return &DeviceTokenResponse{AuthCode: "code"}, nil
+	})
+	testseam.Swap(t, &deviceCheckCLIAuth, func(*OAuthProvider, context.Context, string) (*CLIAuthStatus, error) {
+		return &CLIAuthStatus{Success: true, Result: &CLIAuthResult{CLIAuthEnabled: true}}, nil
+	})
+	for _, tc := range []struct {
+		name, target, corpID string
+		enrich, refuse       bool
+		enrichedCorpID       string
+	}{
+		{name: "mismatch", target: "dingA", corpID: "dingB", refuse: true},
+		{name: "mismatch after enrichment", target: "dingA", enrich: true, enrichedCorpID: "dingB", refuse: true},
+		{name: "match", target: "dingA", corpID: "dingA"},
+		{name: "trimmed match", target: " dingA", corpID: "dingA "},
+		{name: "no target", corpID: "dingB"},
+		{name: "no target or organization"},
+		{name: "unknown organization", target: "dingA", refuse: true},
+		{name: "unknown organization after enrichment", target: "dingA", enrich: true, refuse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("DWS_CONFIG_DIR", dir)
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv(keychain.StorageDirEnv, t.TempDir())
+			token := &TokenData{AccessToken: "access", CorpID: tc.corpID, CorpName: "Example invalid_grant"}
+			testseam.Swap(t, &deviceExchangeCode, func(*OAuthProvider, context.Context, string) (*TokenData, error) {
+				return token, nil
+			})
+			var saved *TokenData
+			testseam.Swap(t, &deviceSaveToken, func(_ string, data *TokenData) error {
+				saved = data
+				return nil
+			})
+			p := &DeviceFlowProvider{configDir: dir, NoBrowser: true, TargetCorpID: tc.target}
+			if tc.enrich {
+				p.IdentityEnricher = func(_ context.Context, data *TokenData) error {
+					data.CorpID = tc.enrichedCorpID
+					return nil
+				}
+			}
+			got, err := p.loginOnce(context.Background(), 1)
+			if !tc.refuse {
+				if err != nil || got != token || saved != token {
+					t.Fatalf("loginOnce returned token = %t, saved = %t, err = %v", got == token, saved == token, err)
+				}
+				return
+			}
+			if err == nil || got != nil || saved != nil {
+				t.Fatalf("refused login returned token = %t, saved = %t, err = %v", got != nil, saved != nil, err)
+			}
+			wants := []string{"target organization", "token was not saved", "dws auth login --device --profile dingA", "verification page"}
+			if tc.corpID == "" && tc.enrichedCorpID == "" {
+				wants = append(wants, "corpId could not be confirmed")
+			} else {
+				wants = append(wants, "dingB", token.CorpName)
+			}
+			for _, want := range wants {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q missing %q", err, want)
+				}
+			}
+			if _, retry := LoginRetryGuidance(err); retry || isInvalidGrantError(err) {
+				t.Errorf("refused login incorrectly classified for retry: %v", err)
+			}
+			if entries, readErr := os.ReadDir(dir); readErr != nil || len(entries) != 0 {
+				t.Fatalf("expected empty config directory, entries = %v, err = %v", entries, readErr)
+			}
+		})
 	}
 }

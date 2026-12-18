@@ -141,6 +141,7 @@ func newAuthLoginCommand(patCaller edition.ToolCaller) *cobra.Command {
 
 注意: SSH 远程或无头环境（无本地浏览器可访问远端的 127.0.0.1）请使用 --device，
       否则 OAuth 回调会跳到本机不可达的 127.0.0.1 链接，授权完成后无法回写 token。
+      --device 无法预选 --profile <corpId> 指定的组织。CLI 会提示你在验证页面选择目标组织，若授权其他组织或无法确认授权组织则拒绝保存 token。
       自有应用的 Client ID/Client Secret 必须完整成对；普通登录在授权成功后持久化到 app config/Keychain。
 
 示例:
@@ -203,6 +204,10 @@ func newAuthLoginCommand(patCaller edition.ToolCaller) *cobra.Command {
 				provider := authpkg.NewDeviceFlowProvider(configDir, nil)
 				provider.Output = cmd.ErrOrStderr()
 				provider.NoBrowser, _ = cmd.Flags().GetBool("no-browser")
+				provider.TargetCorpID = cfg.TargetCorpID
+				if target := strings.TrimSpace(cfg.TargetCorpID); target != "" {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), i18n.Tf("警告：设备授权无法预选目标组织 %s。请务必在验证页面选择该组织。若授权其他组织或无法确认授权组织，CLI 将拒绝登录且不会保存任何内容。", target))
+				}
 				if cfg.International {
 					provider.SetLoginRegion(authpkg.LoginRegionInternational)
 				}
