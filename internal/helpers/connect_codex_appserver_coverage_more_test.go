@@ -261,3 +261,99 @@ func TestCrossPlatformCoverageCodexResultParsingAndDefaultKeyEdges(t *testing.T)
 		t.Fatal("invalid completed payload accepted")
 	}
 }
+
+func TestCrossPlatformCoverageCodexErrorNotificationWillRetry(t *testing.T) {
+	turnStartOK := codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(`{"turn":{"id":"turn-1"}}`)}
+	deltaOK := codexRPCMessage{Method: "item/agentMessage/delta", Params: json.RawMessage(`{"threadId":"thread-1","delta":"ok"}`)}
+	completedOK := codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}`)}
+
+	for _, tc := range []struct {
+		name     string
+		messages []codexRPCMessage
+		want     string
+		wantErr  bool
+	}{
+		{
+			name: "retryable-error-continues-to-completion",
+			messages: []codexRPCMessage{
+				turnStartOK,
+				{Method: "error", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","willRetry":true,"error":{"message":"Reconnecting... 1/5"}}`)},
+				{Method: "error", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","willRetry":true,"error":{"message":"Reconnecting... 2/5"}}`)},
+				deltaOK,
+				completedOK,
+			},
+			want: "ok",
+		},
+		{
+			name: "retryable-error-before-turn-start-response",
+			messages: []codexRPCMessage{
+				{Method: "error", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","willRetry":true,"error":{"message":"Reconnecting..."}}`)},
+				turnStartOK,
+				deltaOK,
+				completedOK,
+			},
+			want: "ok",
+		},
+		{
+			name: "foreign-thread-error-ignored",
+			messages: []codexRPCMessage{
+				turnStartOK,
+				{Method: "error", Params: json.RawMessage(`{"threadId":"other-thread","turnId":"turn-9","willRetry":false,"error":{"message":"other failed"}}`)},
+				deltaOK,
+				completedOK,
+			},
+			want: "ok",
+		},
+		{
+			name: "foreign-turn-error-ignored",
+			messages: []codexRPCMessage{
+				turnStartOK,
+				{Method: "error", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"stale-turn","willRetry":false,"error":{"message":"stale turn failed"}}`)},
+				deltaOK,
+				completedOK,
+			},
+			want: "ok",
+		},
+		{
+			name: "non-retryable-error-fails-immediately",
+			messages: []codexRPCMessage{
+				turnStartOK,
+				{Method: "error", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"fatal provider error"}}`)},
+				completedOK,
+			},
+			wantErr: true,
+		},
+		{
+			name: "malformed-error-params-fails",
+			messages: []codexRPCMessage{
+				turnStartOK,
+				{Method: "error", Params: json.RawMessage(`not-json`)},
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := unitCodexClient(&bufferWriteCloser{}, tc.messages...)
+			got, err := client.runTurn(context.Background(), "thread-1", "hello", nil, nil)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("got=%q err=%v want=(%q, err=%t)", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("retryable-error-respects-context-cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		client := unitCodexClient(&bufferWriteCloser{},
+			turnStartOK,
+			codexRPCMessage{Method: "error", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","willRetry":true,"error":{"message":"Reconnecting..."}}`)},
+		)
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			cancel()
+		}()
+		_, err := client.runTurn(ctx, "thread-1", "hello", nil, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	})
+}

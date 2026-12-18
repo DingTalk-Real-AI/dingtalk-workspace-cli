@@ -49,6 +49,7 @@ func platformMigrateToFileDEK(service string, dryRun bool) (int, error) {
 		return 0, err
 	}
 
+	InvalidateDEKCache(service)
 	entries := make([]fileDEKMigrationEntry, 0, len(paths))
 	for _, path := range paths {
 		ciphertext, err := migrationReadFile(path)

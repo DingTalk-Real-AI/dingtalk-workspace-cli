@@ -208,6 +208,7 @@ func repairHalfMigratedGlobalTokenLocked(cfg *ProfilesConfig) error {
 		return nil
 	}
 
+	keychain.InvalidateDEKCache(keychain.Service)
 	global, err := profilesLoadLegacy()
 	if errors.Is(err, ErrTokenDataNotFound) ||
 		keychain.IsDEKMissing(err) ||
@@ -429,6 +430,9 @@ func preflightTokenWritePersistenceForSelector(configDir string, data *TokenData
 	if err := validateTokenPersistenceWritePlan(cfg, data, plan); err != nil {
 		return err
 	}
+	// A refresh can consume the remote refresh token. Check the current DEK
+	// before the exchange, sharing one lookup across the planned slots.
+	keychain.InvalidateDEKCache(keychain.Service)
 	if plan.WriteGlobal {
 		if _, err := LoadTokenDataKeychain(); err != nil && !errors.Is(err, ErrTokenDataNotFound) {
 			logAuthTokenCiphertextMismatch("auth.keychain.preflight.write.ciphertext_mismatch", keychain.AccountToken, err)
@@ -504,7 +508,9 @@ func repairLoginCiphertextMismatchTargets(configDir string, data *TokenData) err
 			return err
 		}
 
-		// Check phase: read every target slot before removing any of them.
+		// Authorization may have taken minutes since the initial login check.
+		// Classify every target with a fresh DEK before removing any of them.
+		keychain.InvalidateDEKCache(keychain.Service)
 		var removeGlobal, removeIdentity, removeOrganization bool
 		var globalErr, identityErr, organizationErr error
 		if plan.WriteGlobal {

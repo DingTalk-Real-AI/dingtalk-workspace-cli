@@ -415,9 +415,20 @@ func isDingTalkMCPGatewayHost(host string) bool {
 	}
 }
 
+// isTrustedDingTalkMCPGatewayEndpoint reports whether endpoint targets one of
+// the official HTTPS DingTalk MCP gateway hosts on the default HTTPS port
+// without embedded user credentials.
+func isTrustedDingTalkMCPGatewayEndpoint(endpoint string) bool {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	return err == nil &&
+		u.Scheme == "https" &&
+		u.User == nil &&
+		isDingTalkMCPGatewayHost(u.Hostname()) &&
+		(u.Port() == "" || u.Port() == "443")
+}
+
 func validateRunnerEndpoint(endpoint string) error {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.User != nil || !isDingTalkMCPGatewayHost(u.Hostname()) || (u.Port() != "" && u.Port() != "443") {
+	if !isTrustedDingTalkMCPGatewayEndpoint(endpoint) {
 		return fmt.Errorf("Runner requires a trusted HTTPS DingTalk MCP gateway")
 	}
 	return nil

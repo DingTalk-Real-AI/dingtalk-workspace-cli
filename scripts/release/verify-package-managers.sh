@@ -347,8 +347,6 @@ verify_npm_install() {
 verify_npm() {
   need_cmd npm
   need_cmd node
-  need_cmd tar
-  need_cmd unzip
   need_cmd diff
   need_file "$NPM_STAGE_DIR/package.json"
 
@@ -416,7 +414,10 @@ verify_brew() {
 
 need_file "$DIST_DIR/dws-skills.zip"
 
-[ "$RUN_NPM" -eq 0 ] || verify_npm
+[ "$RUN_NPM" -eq 0 ] || (
+  export npm_config_offline=true npm_config_audit=false
+  verify_npm
+)
 [ "$RUN_BREW" -eq 0 ] || verify_brew
 
 say "Package-manager verification complete."

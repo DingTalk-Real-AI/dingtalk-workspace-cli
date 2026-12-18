@@ -68,7 +68,7 @@ func consumeInternalPersonalEvent(ctx context.Context, eventKey string, cb helpe
 		return fmt.Errorf("build internal personal event rule: %w", err)
 	}
 	configDir := defaultConfigDir()
-	identity, err := resolvePersonalEventIdentityForToken(ctx, configDir, "", "", personalIdentityOptions{})
+	identity, err := resolvePersonalEventIdentityForToken(ctx, configDir, strings.TrimSpace(cb.SourceID), "", personalIdentityOptions{})
 	if err != nil {
 		return fmt.Errorf("resolve personal event identity: %w", err)
 	}
@@ -80,8 +80,9 @@ func consumeInternalPersonalEvent(ctx context.Context, eventKey string, cb helpe
 	spawnArgs := personalBusSpawnArgsForToken(identity, identityHash, "", "", spawnProfileSelector, "")
 
 	client := newPersonalEventControlClient(configDir, personalEventControlBaseURL("", configDir), identity, "")
-	// The service can return the same all-events subscription to multiple
-	// Runners. Use the identity and rule as its key. A listener owns its IPC
+	// Same-device Runners share one device-scoped sourceId and all-events
+	// subscription, while distinct devices use separate sourceIds so each
+	// machine receives wake-ups concurrently. A listener owns its IPC
 	// connection only; explicit event stop owns deletion of the subscription
 	// and its local run state.
 	req := personal.CreateSubscriptionRequest{

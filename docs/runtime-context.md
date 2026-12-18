@@ -1,13 +1,13 @@
 # Runtime context
 
-DWS embeds runtime payload `20261104` in its single executable.
+DWS embeds runtime payload `20261216` in its single executable.
 Five libraries and three platform-specific `skt.bin` configurations cover macOS,
 Linux and Windows on amd64/arm64; macOS shares a universal library. Each target
 bundle contains its library, configuration and a format-3 manifest pinning both
 SHA-256 digests. Payload slots reserve 2 MiB on macOS/Linux and 8 MiB on Windows,
 including headroom for signed libraries. Neither `ps/` nor Win32 is distributed.
 Resource provenance and redistribution terms are recorded in the
-[payload notice](../third_party/runtimepayload/20261104/NOTICE.md).
+[payload notice](../third_party/runtimepayload/20261216/NOTICE.md).
 
 A payload digest change upgrades owned resources and selects a new cache root.
 Source generation, installation, release injection and macOS signing all carry
@@ -52,7 +52,7 @@ lock, or publication fails (including a loaded Windows DLL), DWS uses a verified
 content-addressed cache:
 
 ```text
-<user-cache>/dws/runtime-context/20261104/<payload-sha256>/
+<user-cache>/dws/runtime-context/20261216/<payload-sha256>/
 ```
 
 Both paths compare the manifest with the embedded bundle and verify both library and configuration
@@ -64,7 +64,7 @@ without blocking login or business requests.
 
 ```mermaid
 flowchart TD
-    A[20261104 library, skt.bin and format-3 manifest] --> B[Resolve executable symlinks]
+    A[20261216 library, skt.bin and format-3 manifest] --> B[Resolve executable symlinks]
     B --> C[Lock and verify existing adjacent resources]
     C --> L{Ready payload digest and resources match embedded bundle?}
     L -- Yes --> F[Load verified library]
@@ -122,6 +122,29 @@ runs once in the original CLI process, with a bounded deadline; private workers
 do not recollect it. Failed or late results do not block command execution.
 Native resources are released after copying, and snapshot readers receive
 defensive copies.
+
+Ordinary business requests use a `1.5s` wait budget (`Resolve`), while
+interactive login (`ResolveWithTimeout(LoginTimeout)`) and `dws doctor`
+(`ResolveFresh(DoctorTimeout)`) retain a `3s` budget; host-agent snapshot
+collection also retains its independent `3s` timeout. Built-in MCP requests,
+trusted-gateway `mcp-meta` discovery calls, and trusted-gateway published MCP
+calls run runtime context resolution concurrently with identity header
+resolution so healthy invocations overlap local work without leaking Agent
+metadata or delegator headers into `mcp-meta`, plugins, or untrusted custom
+endpoints.
+
+To prevent repeated stalls when remote initialization fails persistently,
+transient failures (`callback_failed`, `initialization_timeout`,
+`invalid_value`, and `initialization_rejected`) record exponential cooldown
+metadata (`1m -> 5m -> 15m -> 1h`) in
+`<user-cache>/dws/runtime-context/umid-backoff.json`. The file stores only
+non-sensitive metadata (format version, payload version, failure count, retry
+timestamps, and last failure category/code) and never persists token values or
+fingerprints. Local load/location errors do not enter backoff. Healthy steady
+state performs no disk writes when no backoff file is present. Backoff records
+invalidate automatically on payload version upgrades or abnormal clock rollbacks
+exceeding `1h`, and `dws doctor` bypasses active cooldowns via `ResolveFresh`
+and clears the backoff file upon recovery.
 
 Built-in business requests receive a compact, bounded runtime extension.
 Existing authorization identifiers and login-link behavior are preserved.

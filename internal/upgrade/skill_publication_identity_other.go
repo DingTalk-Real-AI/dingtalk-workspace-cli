@@ -22,6 +22,8 @@ func skillPathFileIdentityImpl(_ string) string {
 	return ""
 }
 
+func skillPathHandleIdentityImpl(*os.File, os.FileInfo) string { return "" }
+
 func skillPathIdentityProven(staged, published os.FileInfo, _, _ string) bool {
 	return skillPathSameFileIdentity(staged, published)
 }

@@ -18,8 +18,11 @@ import (
 )
 
 func TestCrossPlatformCoverageProviderReadyAndHeader(t *testing.T) {
-	if initializationEnvironment != 0 || defaultTimeout != 3*time.Second {
-		t.Fatalf("runtime defaults = env %d, timeout %v", initializationEnvironment, defaultTimeout)
+	if initializationEnvironment != 0 || defaultTimeout != 1500*time.Millisecond || LoginTimeout != 3*time.Second || DoctorTimeout != 3*time.Second {
+		t.Fatalf("runtime defaults = env %d, timeout %v, login %v, doctor %v", initializationEnvironment, defaultTimeout, LoginTimeout, DoctorTimeout)
+	}
+	if defaultAgentProvider.timeout != 3*time.Second {
+		t.Fatalf("defaultAgentProvider.timeout = %v, want 3s", defaultAgentProvider.timeout)
 	}
 	provider := newProvider(func(path string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
 		if path != "/payload/library" {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -27,8 +28,13 @@ func TestCrossPlatformCoverageEmployeePrepareProtocols(t *testing.T) {
 	if err := prepareEmployeeForwarder(ctx, &codexAppServerForwarder{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareEmployeeForwarder(ctx, activeQoderForwarder(&qoderTestWriteCloser{})); err != nil {
+	if err := prepareEmployeeForwarder(ctx, &qoderStreamForwarder{bin: os.Args[0]}); err != nil {
 		t.Fatal(err)
+	}
+	for _, bin := range []string{"", filepath.Join(t.TempDir(), "missing")} {
+		if err := prepareEmployeeForwarder(ctx, &qoderStreamForwarder{bin: bin}); err == nil {
+			t.Fatal("missing qoder executable accepted")
+		}
 	}
 	testseam.Swap(t, &opencodeFreeLocalPort, func() (int, error) { return 0, boom })
 	if err := prepareEmployeeForwarder(ctx, &opencodeForwarder{server: newOpencodeServer("missing", nil, "", false)}); !errors.Is(err, boom) {
@@ -45,18 +51,12 @@ func TestCrossPlatformCoverageEmployeePrepareProtocols(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageEmployeePrivateAgentStartup(t *testing.T) {
-	for _, exitErr := range []error{nil, errors.New("private process detail")} {
-		t.Run("qoder", func(t *testing.T) {
-			f := activeQoderForwarder(&qoderTestWriteCloser{})
-			f.privateDiagnostics = true
-			f.done = make(chan error, 1)
-			f.done <- exitErr
-			testseam.Swap(t, &qoderExecCommand, func(string, ...string) *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) })
-			if err := prepareEmployeeForwarder(context.Background(), f); err == nil {
-				t.Fatal("missing restart executable accepted")
-			}
-		})
-	}
+	t.Run("qoder", func(t *testing.T) {
+		f := &qoderStreamForwarder{name: "qoder", bin: filepath.Join(t.TempDir(), "missing"), privateDiagnostics: true}
+		if err := prepareEmployeeForwarder(context.Background(), f); err == nil {
+			t.Fatal("missing qoder executable accepted")
+		}
+	})
 	testseam.Swap(t, &opencodeExecCommand, func(string, ...string) *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) })
 	s := newOpencodeServer("missing", nil, "", false)
 	s.privateDiagnostics = true

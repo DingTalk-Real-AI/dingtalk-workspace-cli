@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/personal"
@@ -45,9 +46,11 @@ func prepareEmployeeForwarder(parent context.Context, fwd forwarder) error {
 		defer client.close()
 		return client.initialize(ctx)
 	case *qoderStreamForwarder:
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.ensureLocked(ctx)
+		if strings.TrimSpace(f.bin) == "" {
+			return fmt.Errorf("missing agent executable")
+		}
+		_, err := exec.LookPath(f.bin)
+		return err
 	case *opencode2Forwarder:
 		return f.prepare(ctx)
 	case *opencodeForwarder:

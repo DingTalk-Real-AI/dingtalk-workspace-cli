@@ -429,6 +429,7 @@ jobs:
       release_commit: ${{ steps.target.outputs.release_commit }}
       release_tag_object: ${{ steps.target.outputs.release_tag_object }}
       oss_mirror: ${{ steps.target.outputs.oss_mirror }}
+      npm_splits: ${{ steps.target.outputs.npm_splits }}
       is_recovery: ${{ steps.target.outputs.is_recovery }}
       failed_run_id: ${{ steps.target.outputs.failed_run_id }}
       channel: ${{ steps.metadata.outputs.channel }}
@@ -447,6 +448,7 @@ jobs:
           RECOVER_FAILED_RUN_ID: ${{ inputs.recover_failed_run_id }}
           RECOVER_FAILED_RUN_ATTEMPT: ${{ inputs.recover_failed_run_attempt }}
           DISPATCH_MODE: ${{ needs.dispatch-contract.outputs.mode }}
+          LEGACY_NPM_SPLITS: ${{ vars.DWS_STAGE_NPM_SPLITS }}
           SEALED_VERSION: ${{ needs.seal-release.outputs.release_version }}
           SEALED_COMMIT: ${{ needs.seal-release.outputs.release_commit }}
           SEALED_TAG_OBJECT: ${{ needs.seal-release.outputs.release_tag_object }}
@@ -659,6 +661,8 @@ jobs:
             core.setOutput("release_version", version);
             core.setOutput("release_commit", commit);
             core.setOutput("release_tag_object", tagObject);
+            const splits = tag.data.message.match(/^NPM-Splits: (.*)$/m)?.[1] ?? process.env.LEGACY_NPM_SPLITS;
+            core.setOutput("npm_splits", splits === "1" ? "1" : "0");
             core.setOutput("oss_mirror", ossMirror);
             core.setOutput("is_recovery", isRecovery ? "true" : "false");
             core.setOutput("failed_run_id", failedRunId);
@@ -1080,6 +1084,10 @@ jobs:
 
       - name: Verify final release artifacts
         run: ./scripts/release/verify-release-artifacts.sh "$RELEASE_VERSION"
+
+      # post-goreleaser stages npm before the separately signed target exists.
+      - name: Include the verified OpenHarmony archive in the npm fallback
+        run: ./scripts/release/stage-npm-package.sh "$RELEASE_VERSION"
 
       - name: Verify npm package before sealing GitHub Release
         run: ./scripts/release/verify-package-managers.sh --npm-only --expected-version "$RELEASE_VERSION"
@@ -1929,17 +1937,9 @@ jobs:
             echo "semver=$semver"
           } >> "$GITHUB_OUTPUT"
 
-      # Enable after all seven packages trust this repository's release.yml.
-      # Resources precede the main channel; the old all-platform tarball stays
-      # unchanged for historical repair and older installers.
       - name: Publish platform and skill packages
-        if: ${{ github.repository_owner == 'DingTalk-Real-AI' && vars.DWS_STAGE_NPM_SPLITS == '1' }}
-        run: |
-          if [ -f dist/npm-split/index.json ]; then
-            node ./scripts/release/publish-npm-splits.cjs "$GITHUB_WORKSPACE/dist/npm-split" --publish
-          else
-            echo "Historical package has no split capability; preserving its sealed main package."
-          fi
+        if: ${{ github.repository_owner == 'DingTalk-Real-AI' && needs.release-contract.outputs.npm_splits == '1' }}
+        run: node ./scripts/release/publish-npm-splits.cjs "$GITHUB_WORKSPACE/dist/npm-split" --publish
 
       - name: Publish missing version to npm channel
         if: ${{ github.repository_owner == 'DingTalk-Real-AI' && steps.npm-state.outputs.published != 'true' }}
@@ -2175,6 +2175,10 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Repair platform and skill packages
+        if: ${{ needs.prepare-npm-repair.outputs.npm_splits == '1' }}
+        run: node ./scripts/release/publish-npm-splits.cjs "$GITHUB_WORKSPACE/dist/npm-split" --publish
+
       - name: Backfill exact version to npm
         if: ${{ steps.npm.outputs.published != 'true' }}
         run: npm publish "$GITHUB_WORKSPACE/dist/npm-publish.tgz" --access public --tag backfill --ignore-scripts --registry=https://registry.npmjs.org
@@ -2273,7 +2277,7 @@ jobs:
           ./scripts/release/verify-release-artifacts.sh "$RELEASE_VERSION"
           DWS_PACKAGE_SOURCE_ROOT="$GITHUB_WORKSPACE" \
             DWS_PACKAGE_DIST_DIR="$GITHUB_WORKSPACE/dist" \
-            DWS_STAGE_NPM_SPLITS="${{ vars.DWS_STAGE_NPM_SPLITS || '0' }}" \
+            DWS_STAGE_NPM_SPLITS="${{ needs.release-contract.outputs.npm_splits }}" \
             "$GITHUB_WORKSPACE/tmp/trusted-release-tooling/scripts/release/stage-npm-package.sh" "$RELEASE_VERSION"
           mkdir -p dist/oss-installers
           cp scripts/install.sh scripts/install.ps1 scripts/install-skills.sh dist/oss-installers/
@@ -2323,6 +2327,7 @@ jobs:
       semver: ${{ steps.version.outputs.semver }}
       commit_sha: ${{ steps.authority.outputs.commit_sha }}
       tag_object: ${{ steps.authority.outputs.tag_object }}
+      npm_splits: ${{ steps.authority.outputs.npm_splits }}
     steps:
       - name: Check out trusted release tooling
         uses: actions/checkout@v4
@@ -2350,6 +2355,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           VERSION: ${{ inputs.repair_npm_version }}
+          LEGACY_NPM_SPLITS: ${{ vars.DWS_STAGE_NPM_SPLITS }}
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -2423,6 +2429,8 @@ jobs:
               core.setFailed(`${version} contains unsafe, duplicate or incomplete release asset names`);
               return;
             }
+            const splits = tag.data.message.match(/^NPM-Splits: (.*)$/m)?.[1] ?? process.env.LEGACY_NPM_SPLITS;
+            core.setOutput("npm_splits", splits === "1" ? "1" : "0");
             core.setOutput("asset_names", JSON.stringify(assetNames));
             core.setOutput("commit_sha", commitSha);
             core.setOutput("tag_object", ref.data.object.sha);
@@ -2475,6 +2483,7 @@ jobs:
           set -eu
           DWS_PACKAGE_SOURCE_ROOT="$GITHUB_WORKSPACE/release-source" \
             DWS_PACKAGE_DIST_DIR="$GITHUB_WORKSPACE/dist" \
+            DWS_STAGE_NPM_SPLITS="${{ steps.authority.outputs.npm_splits }}" \
             "$GITHUB_WORKSPACE/tooling/scripts/release/stage-npm-package.sh" "$VERSION"
 
       - name: Pack and seal npm handoff
@@ -3185,6 +3194,7 @@ jobs:
       base: ${{ steps.allocate.outputs.base }}
       refs_fingerprint: ${{ steps.allocate.outputs.refs_fingerprint }}
       oss_mirror: ${{ steps.allocate.outputs.oss_mirror }}
+      npm_splits: ${{ vars.DWS_STAGE_NPM_SPLITS == '1' && '1' || '0' }}
       previous_stable: ${{ steps.candidate.outputs.previous_stable }}
       previous_stable_commit: ${{ steps.candidate.outputs.previous_stable_commit }}
       from_beta_commit: ${{ steps.candidate.outputs.from_beta_commit }}
@@ -3470,6 +3480,7 @@ jobs:
           FROM_BETA: ${{ needs.release-plan.outputs.from_beta }}
           REFS_FINGERPRINT: ${{ needs.release-plan.outputs.refs_fingerprint }}
           OSS_MIRROR: ${{ needs.release-plan.outputs.oss_mirror }}
+          NPM_SPLITS: ${{ needs.release-plan.outputs.npm_splits }}
         with:
           script: |
             const crypto = require("crypto");
@@ -3528,6 +3539,7 @@ jobs:
               `Channel: ${channel}`,
               ...(fromBeta ? [`From-Beta: ${fromBeta}`] : []),
               `OSS-Mirror: ${ossMirror}`,
+              `NPM-Splits: ${process.env.NPM_SPLITS}`,
               `Release-Run: ${context.runId}`,
               `Release-Run-Attempt: ${attempt}`,
               `Requested-By: ${context.actor}`,

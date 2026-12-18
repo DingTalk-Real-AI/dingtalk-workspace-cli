@@ -197,6 +197,7 @@ func ensureProfilesMigrationLocked(configDir string) error {
 		if !profilesTokenExists() {
 			return nil
 		}
+		keychain.InvalidateDEKCache(keychain.Service)
 		data, loadErr := profilesLoadLegacy()
 		if loadErr != nil || data == nil || strings.TrimSpace(data.CorpID) == "" {
 			return nil
@@ -221,6 +222,8 @@ func ensureProfilesMigrationLocked(configDir string) error {
 	var legacyToken *TokenData
 	var legacyTokenErr error
 	legacyTokenLoaded := false
+	// This pass can repair or migrate token slots as it inspects the registry.
+	keychain.InvalidateDEKCache(keychain.Service)
 	for i := range cfg.Profiles {
 		p := &cfg.Profiles[i]
 		corpID := strings.TrimSpace(p.CorpID)
@@ -1124,6 +1127,7 @@ type profileSelectionMirrorSnapshot struct {
 }
 
 func snapshotProfileSelectionMirrors(configDir, corpID string, includeOrganization bool) (profileSelectionMirrorSnapshot, error) {
+	keychain.InvalidateDEKCache(keychain.Service)
 	var organization tokenSlotSnapshot
 	if includeOrganization {
 		var err error

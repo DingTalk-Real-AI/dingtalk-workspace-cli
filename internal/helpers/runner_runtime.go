@@ -207,6 +207,8 @@ var (
 	runnerProgressMinInterval   = 500 * time.Millisecond
 	runnerReadyWaitTimeout      = runnerReadyTimeout
 	runnerDefaultHeartbeatEvery = runnerDefaultHeartbeat
+	runnerStartMaxAttempts      = 3
+	runnerStartRetryBackoff     = 300 * time.Millisecond
 	runnerCompleteMaxAttempts   = 3
 	runnerCompleteRetryBackoff  = 500 * time.Millisecond
 	runnerShutdownGrace         = 2 * time.Second
@@ -224,23 +226,27 @@ type runnerWorker struct {
 	client  runnerBridgeClient
 	fwd     forwarder
 
-	activeTasks     atomic.Int32
-	botsEnabled     atomic.Bool
-	botsUnsupported atomic.Bool // sticky for this worker if any required gateway field is rejected
-	botsMu          sync.RWMutex
-	botsPayload     string
-	botsContentKey  string
-	botsScanTrigger chan struct{}
-	sem             chan struct{}
-	wakeups         chan runnerWakeup
-	botsRefresh     chan struct{}
-	fatal           chan error
-	replaying       atomic.Bool
-	turns           runnerKeyLocks
-	delivering      runnerKeyLocks
-	issued          map[string]string // protected by the forwarder session mutex
-	deliveryCtx     context.Context
-	wg              sync.WaitGroup
+	activeTasks                atomic.Int32
+	botsEnabled                atomic.Bool
+	botsUnsupported            atomic.Bool // sticky for this worker if any required gateway field is rejected
+	proactiveNotifyEnabled     atomic.Bool
+	proactiveNotifyUnsupported atomic.Bool // sticky if gateway lacks local_runner_notify tool
+	botsMu                     sync.RWMutex
+	botsPayload                string
+	botsContentKey             string
+	botsScanTrigger            chan struct{}
+	proactiveNotifyTrigger     chan struct{}
+	notifyAutoCache            orcaNotifyAutomationCache
+	sem                        chan struct{}
+	wakeups                    chan runnerWakeup
+	botsRefresh                chan struct{}
+	fatal                      chan error
+	replaying                  atomic.Bool
+	turns                      runnerKeyLocks
+	delivering                 runnerKeyLocks
+	issued                     map[string]string // protected by the forwarder session mutex
+	deliveryCtx                context.Context
+	wg                         sync.WaitGroup
 }
 
 // Only local labels and allowlisted RPC codes reach stderr. Provider errors,
@@ -255,7 +261,8 @@ func (w *runnerWorker) logError(stage, taskID, code string, err error) {
 	}
 	switch rpc := runnerErrorCode(err); rpc {
 	case runnerErrUnauthorized, runnerErrOrgForbidden, runnerErrRunnerRevoked, runnerErrRunnerNotFound,
-		runnerErrTaskConflict, runnerErrInvalidArgument, runnerErrServiceDisabled:
+		runnerErrTaskConflict, runnerErrInvalidArgument, runnerErrServiceDisabled, runnerErrRateLimited,
+		runnerErrProactiveNotifyDisabled, runnerErrNotifyOutcomeUnknown, runnerErrNotifyDeliveryFailed, runnerErrNotifyRouteUnavailable:
 		code = rpc
 	}
 	detail := ""
@@ -292,13 +299,14 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		maxConc = 1
 	}
 	w := &runnerWorker{
-		binding:         binding,
-		client:          runnerNewBridgeClient(),
-		sem:             make(chan struct{}, maxConc),
-		wakeups:         make(chan runnerWakeup, 32),
-		botsRefresh:     make(chan struct{}, 1),
-		botsScanTrigger: make(chan struct{}, 1),
-		fatal:           make(chan error, 4),
+		binding:                binding,
+		client:                 runnerNewBridgeClient(),
+		sem:                    make(chan struct{}, maxConc),
+		wakeups:                make(chan runnerWakeup, 32),
+		botsRefresh:            make(chan struct{}, 1),
+		botsScanTrigger:        make(chan struct{}, 1),
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+		fatal:                  make(chan error, 4),
 	}
 
 	fwd, err := runnerNewForwarder(ctx, binding)
@@ -345,6 +353,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	go func() {
 		defer w.wg.Done()
 		consumerDone <- consumer(ctx, personal.EventXiaodingTaskAvailable, InternalPersonalEventCallbacks{
+			SourceID: runnerPersonalStreamSourceID(binding.DeviceID),
 			OnReady: func() {
 				select {
 				case readyCh <- struct{}{}:
@@ -434,6 +443,8 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	}
 	registered = true
 	w.setServerBotsEnabled(regResp.OrcaBotsEnabled)
+	proactiveEnabled, _ := effectiveProactiveNotifyEnabled(regResp.ProactiveNotifyEnabled, regResp.ConfigJSON)
+	w.setServerProactiveNotifyEnabled(proactiveEnabled)
 	if regResp.BindingLimitReached {
 		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
 	}
@@ -456,6 +467,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 
 	if f, isOrca := w.fwd.(*orcaForwarder); isOrca && f.localRunner && orcaBotLocalEnabled() {
 		w.startOrcaBotsDiscoveryLoop(ctx, f)
+		w.startOrcaProactiveNotifyLoop(ctx, f)
 	}
 
 	for {
@@ -540,6 +552,54 @@ func (w *runnerWorker) setServerBotsEnabled(enabled bool) {
 	}
 	w.botsPayload = ""
 	w.botsContentKey = ""
+	w.proactiveNotifyEnabled.Store(false)
+}
+
+func effectiveProactiveNotifyEnabled(flag *bool, configJSON string) (bool, bool) {
+	if flag != nil && *flag {
+		return true, true
+	}
+	if raw := strings.TrimSpace(configJSON); raw != "" {
+		var cfg struct {
+			ProactiveNotifyEnabled *bool `json:"proactiveNotifyEnabled"`
+		}
+		if json.Unmarshal([]byte(raw), &cfg) == nil && cfg.ProactiveNotifyEnabled != nil {
+			return *cfg.ProactiveNotifyEnabled, true
+		}
+	}
+	if flag != nil {
+		return *flag, true
+	}
+	return false, false
+}
+
+func (w *runnerWorker) supportsOrcaProactiveNotify() bool {
+	return w.supportsOrcaBots() && !w.proactiveNotifyUnsupported.Load()
+}
+
+func (w *runnerWorker) setServerProactiveNotifyEnabled(enabled bool) {
+	if _, isOrca := w.fwd.(*orcaForwarder); !isOrca || !w.botsEnabled.Load() || !w.supportsOrcaProactiveNotify() {
+		enabled = false
+	}
+	prev := w.proactiveNotifyEnabled.Swap(enabled)
+	if enabled && !prev {
+		w.triggerProactiveNotifyScan()
+	}
+}
+
+func (w *runnerWorker) disableUnsupportedProactiveNotify() {
+	w.proactiveNotifyUnsupported.Store(true)
+	w.proactiveNotifyEnabled.Store(false)
+}
+
+func (w *runnerWorker) triggerProactiveNotifyScan() {
+	if w.proactiveNotifyTrigger == nil {
+		return
+	}
+	select {
+	case w.proactiveNotifyTrigger <- struct{}{}:
+	default:
+	}
 }
 
 func (w *runnerWorker) supportsOrcaBots() bool {
@@ -723,6 +783,9 @@ func (w *runnerWorker) sendHeartbeat(ctx context.Context, maxConc int, caps, ops
 		return &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrRunnerRevoked, Message: "runner revoked"}
 	}
 	w.setServerBotsEnabled(resp.OrcaBotsEnabled)
+	if proactiveEnabled, known := effectiveProactiveNotifyEnabled(resp.ProactiveNotifyEnabled, resp.ConfigJSON); known {
+		w.setServerProactiveNotifyEnabled(proactiveEnabled)
+	}
 	w.startCompletionReplay(ctx)
 	if resp.HasPendingTasks {
 		w.enqueueWakeup(runnerWakeup{DrainAll: true})
@@ -914,6 +977,41 @@ func buildRunnerPrompt(task runnerClaimedTask) string {
 	return instruction + "\n\n输入参数（JSON）：\n" + inputJSON
 }
 
+func isRunnerStartRetryableErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || isRunnerTerminalRPCError(err) {
+		return false
+	}
+	return runnerErrorCode(err) == ""
+}
+
+func (w *runnerWorker) startTaskWithRetry(ctx context.Context, startReq *runnerStartRequest) (runnerStartData, error) {
+	attempts := max(runnerStartMaxAttempts, 1)
+	for attempt := 1; ; attempt++ {
+		resp, err := w.client.Start(ctx, *startReq)
+		if err != nil && len(startReq.Operations) > 0 && isRunnerExtraFieldUnsupportedErr(err) {
+			w.disableUnsupportedBots()
+			startReq.Operations = nil
+			resp, err = w.client.Start(ctx, *startReq)
+		}
+		if err == nil {
+			return resp, nil
+		}
+		if attempt >= attempts || !isRunnerStartRetryableErr(err) {
+			return runnerStartData{}, err
+		}
+		delay := runnerStartRetryBackoff * time.Duration(attempt)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return runnerStartData{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+}
+
 func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTask) {
 	w.activeTasks.Add(1)
 	defer w.activeTasks.Add(-1)
@@ -924,12 +1022,7 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		AssignmentID: task.AssignmentID,
 		Operations:   w.claimOperations(),
 	}
-	startResp, err := w.client.Start(parent, startReq)
-	if err != nil && len(startReq.Operations) > 0 && isRunnerExtraFieldUnsupportedErr(err) {
-		w.disableUnsupportedBots()
-		startReq.Operations = nil
-		startResp, err = w.client.Start(parent, startReq)
-	}
+	startResp, err := w.startTaskWithRetry(parent, &startReq)
 	if err != nil {
 		w.logError("start", task.TaskID, "RPC_FAILED", err)
 		if isRunnerTerminalRPCError(err) {

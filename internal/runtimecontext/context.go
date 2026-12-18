@@ -39,9 +39,12 @@ const (
 	PayloadVersion = runtimepayload.PayloadVersion
 	Environment    = "online"
 
+	LoginTimeout  = 3 * time.Second
+	DoctorTimeout = 3 * time.Second
+
 	initializationEnvironment int32 = 0
 	maxHeaderBytes                  = 8 * 1024
-	defaultTimeout                  = 3 * time.Second
+	defaultTimeout                  = 1500 * time.Millisecond
 )
 
 type State string
@@ -196,33 +199,75 @@ type provider struct {
 	start   nativeStarter
 	locate  libraryLocator
 	timeout time.Duration
+	backoff *backoffStore
 }
 
 func newProvider(start nativeStarter, locate libraryLocator, timeout time.Duration) *provider {
 	return &provider{start: start, locate: locate, timeout: timeout}
 }
 
-var defaultProvider = newProvider(startNative, resolveLibraryPath, defaultTimeout)
+func newProviderWithBackoff(start nativeStarter, locate libraryLocator, timeout time.Duration, backoff *backoffStore) *provider {
+	return &provider{start: start, locate: locate, timeout: timeout, backoff: backoff}
+}
 
-// Resolve initializes and returns the process-scoped context. It never
-// retries: every caller observes the same immutable outcome.
-func Resolve() Result {
+var defaultProvider = newProviderWithBackoff(startNative, resolveLibraryPath, defaultTimeout, defaultBackoffStore)
+
+// Resolve initializes and returns the process-scoped context using the default
+// business request timeout budget. It never retries within a process: every
+// caller observes the same immutable outcome.
+func Resolve() Result { return resolveWithOptions(defaultTimeout, false) }
+
+// ResolveWithTimeout initializes and returns the process-scoped context with a
+// caller-supplied timeout budget.
+func ResolveWithTimeout(timeout time.Duration) Result { return resolveWithOptions(timeout, false) }
+
+// ResolveFresh initializes and returns the process-scoped context with a
+// caller-supplied timeout budget while bypassing cross-process failure backoff.
+func ResolveFresh(timeout time.Duration) Result { return resolveWithOptions(timeout, true) }
+
+func resolveWithOptions(timeout time.Duration, bypassBackoff bool) Result {
 	agent := ResolveAgent()
-	result := defaultProvider.resolve()
+	result := defaultProvider.resolveWithOptions(timeout, bypassBackoff)
 	result.agent = agent
 	return result
 }
 
 func (p *provider) resolve() Result {
+	return p.resolveWithOptions(p.timeout, false)
+}
+
+func (p *provider) resolveWithOptions(timeout time.Duration, bypassBackoff bool) Result {
+	if timeout <= 0 {
+		timeout = p.timeout
+	}
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
 	p.once.Do(func() {
-		p.result = p.initialize()
+		p.result = p.initialize(timeout, bypassBackoff)
 	})
 	return p.result
 }
 
-func (p *provider) initialize() Result {
+func (p *provider) initialize(timeout time.Duration, bypassBackoff bool) Result {
 	started := time.Now()
 	result := Result{PayloadVersion: PayloadVersion, Environment: Environment}
+
+	backoffFileExists := false
+	if p.backoff != nil {
+		if rec, valid, exists := p.backoff.load(); exists {
+			backoffFileExists = true
+			if !bypassBackoff && valid && p.backoff.isInCooldown(rec) {
+				result.State = rec.LastState
+				result.ErrorCategory = rec.LastErrorCategory
+				result.callbackCode = rec.LastErrorCode
+				result.hasCallbackCode = rec.HasLastErrorCode
+				result.Elapsed = 0
+				return result
+			}
+		}
+	}
+
 	path, err := p.locate()
 	if err != nil {
 		result.State = StateUnavailable
@@ -231,16 +276,34 @@ func (p *provider) initialize() Result {
 		return result
 	}
 
+	var (
+		mu       sync.Mutex
+		timedOut bool
+	)
 	callback := make(chan callbackResult, 1)
 	session, accepted, err := p.start(path, func(raw []byte, code int32, callbackErr error) {
 		value := callbackResult{code: code, err: callbackErr}
-		if callbackErr == nil {
-			value.token, value.err = validateToken(raw)
+		if code == 0 && callbackErr == nil {
+			token, valErr := validateToken(raw)
+			if valErr == nil && isTemporaryToken(token) {
+				token = ""
+				valErr = errors.New("temporary runtime value")
+			}
+			value.token, value.err = token, valErr
+		}
+		mu.Lock()
+		if timedOut {
+			if value.code == 0 && value.err == nil && p.backoff != nil {
+				p.backoff.clear()
+			}
+			mu.Unlock()
+			return
 		}
 		select {
 		case callback <- value:
 		default:
 		}
+		mu.Unlock()
 	})
 	p.session = session
 	if err != nil {
@@ -253,35 +316,70 @@ func (p *provider) initialize() Result {
 		result.State = StateError
 		result.ErrorCategory = "initialization_rejected"
 		result.Elapsed = time.Since(started)
+		if p.backoff != nil {
+			p.backoff.recordFailure(result)
+		}
 		return result
 	}
 
-	timer := time.NewTimer(p.timeout)
-	defer timer.Stop()
-	select {
-	case value := <-callback:
+	applyCallback := func(value callbackResult) Result {
 		result.Elapsed = time.Since(started)
 		if value.code != 0 {
 			result.State = StateError
 			result.ErrorCategory = "callback_failed"
 			result.callbackCode = value.code
 			result.hasCallbackCode = true
+			if p.backoff != nil {
+				p.backoff.recordFailure(result)
+			}
 			return result
 		}
 		if value.err != nil {
 			result.State = StateError
 			result.ErrorCategory = "invalid_value"
+			if p.backoff != nil {
+				p.backoff.recordFailure(result)
+			}
 			return result
 		}
 		result.State = StateReady
 		result.token = value.token
+		if p.backoff != nil && (backoffFileExists || bypassBackoff) {
+			p.backoff.clear()
+		}
 		return result
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case value := <-callback:
+		return applyCallback(value)
 	case <-timer.C:
+		mu.Lock()
+		select {
+		case value := <-callback:
+			mu.Unlock()
+			return applyCallback(value)
+		default:
+		}
+		timedOut = true
 		result.State = StateTimeout
 		result.ErrorCategory = "initialization_timeout"
 		result.Elapsed = time.Since(started)
+		if p.backoff != nil {
+			p.backoff.recordFailure(result)
+		}
+		mu.Unlock()
 		return result
 	}
+}
+
+func isTemporaryToken(value string) bool {
+	if strings.HasPrefix(strings.ToUpper(value), "PT") {
+		return true
+	}
+	return len(value) == 32 && !strings.EqualFold(value[:3], "p1g")
 }
 
 func validateToken(raw []byte) (string, error) {
