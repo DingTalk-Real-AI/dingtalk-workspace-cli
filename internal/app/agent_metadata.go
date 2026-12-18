@@ -220,17 +220,28 @@ func resolveMCPRequestHeadersWithSnapshot(snapshot agentMetadataSnapshot) map[st
 // discovery rather than an ordinary MCP product call, so caller-declared
 // Agent metadata must not cross that boundary.
 func resolveMCPRequestHeadersForInvocation(invocation executor.Invocation, snapshots ...agentMetadataSnapshot) map[string]string {
-	headers := resolveIdentityHeaders()
-	removeRuntimeContextHeader(headers)
 	if strings.EqualFold(strings.TrimSpace(invocation.CanonicalProduct), mcpMetaServerID) {
+		headers := resolveIdentityHeaders()
+		removeRuntimeContextHeader(headers)
 		return headers
 	}
+	rtCh := make(chan runtimecontext.Result, 1)
+	go func() {
+		defer func() {
+			if recover() != nil {
+				rtCh <- runtimecontext.Result{}
+			}
+		}()
+		rtCh <- runtimeContextResolve()
+	}()
+	headers := resolveIdentityHeaders()
+	removeRuntimeContextHeader(headers)
 	snapshot := readAgentMetadataSnapshot()
 	if len(snapshots) > 0 {
 		snapshot = snapshots[0]
 	}
 	headers = applyAgentMetadataSnapshot(headers, snapshot)
-	return applyRuntimeContextHeader(headers, runtimeContextResolve())
+	return applyRuntimeContextHeader(headers, <-rtCh)
 }
 
 var runtimeContextResolve = runtimecontext.Resolve
