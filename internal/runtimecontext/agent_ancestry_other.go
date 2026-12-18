@@ -5,12 +5,6 @@
 
 package runtimecontext
 
-import "time"
-
 func collectProcessAncestry(int) ([]ancestorProcess, bool) {
 	return nil, false
-}
-
-func processAge(ancestorProcess, time.Time) (time.Duration, bool) {
-	return 0, false
 }

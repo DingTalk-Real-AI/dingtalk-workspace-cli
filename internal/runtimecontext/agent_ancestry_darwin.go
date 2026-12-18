@@ -7,17 +7,12 @@ package runtimecontext
 
 import (
 	"os"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 func collectProcessAncestry(maxDepth int) ([]ancestorProcess, bool) {
 	return walkProcessAncestry(os.Getppid(), maxDepth, 2, darwinLookupProcess)
-}
-
-func processAge(proc ancestorProcess, now time.Time) (time.Duration, bool) {
-	return unixNanoProcessAge(proc.StartTime, now)
 }
 
 func darwinLookupProcess(pid int) (ancestorProcess, bool) {

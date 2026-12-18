@@ -9,17 +9,12 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"golang.org/x/sys/windows"
 )
 
 func TestCrossPlatformCoverageWindowsAncestryHelpers(t *testing.T) {
-	now := time.Unix(1_795_700_000, 0)
-	if age, ok := processAge(ancestorProcess{StartTime: now.Add(-time.Second).UnixNano()}, now); !ok || age != time.Second {
-		t.Fatalf("windows processAge = (%v, %v), want (1s, true)", age, ok)
-	}
 	if _, ok := windowsLookupProcess(map[int]windowsProcEntry{}, 999999); ok {
 		t.Fatal("expected missing pid lookup to fail")
 	}

@@ -11,48 +11,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 )
 
-var (
-	linuxReadProcStat           = os.ReadFile
-	linuxReadProcStatRoot       = os.ReadFile
-	linuxClkTck           int64 = 100
-	linuxBootTimeMu       sync.Mutex
-	linuxBootTimeOK       bool
-	linuxBootTime         int64
-)
+var linuxReadProcStat = os.ReadFile
 
 func collectProcessAncestry(maxDepth int) ([]ancestorProcess, bool) {
 	return walkProcessAncestry(os.Getppid(), maxDepth, 2, linuxLookupProcess)
-}
-
-func linuxCachedBootTime() (int64, bool) {
-	linuxBootTimeMu.Lock()
-	defer linuxBootTimeMu.Unlock()
-	if linuxBootTimeOK {
-		return linuxBootTime, true
-	}
-	data, err := linuxReadProcStatRoot("/proc/stat")
-	if err != nil {
-		return 0, false
-	}
-	btime, ok := parseLinuxBootTime(data)
-	if !ok {
-		return 0, false
-	}
-	linuxBootTime = btime
-	linuxBootTimeOK = true
-	return btime, true
-}
-
-func processAge(proc ancestorProcess, now time.Time) (time.Duration, bool) {
-	btime, ok := linuxCachedBootTime()
-	if !ok {
-		return 0, false
-	}
-	return linuxTicksProcessAge(proc.StartTime, btime, linuxClkTck, now)
 }
 
 func linuxLookupProcess(pid int) (ancestorProcess, bool) {

@@ -80,7 +80,6 @@ func (p *agentProvider) resolve() AgentSnapshot {
 		resolveAncestry := agentCacheAncestry
 		lookupCache := agentCacheLookup
 		storeCache := agentCacheStore
-		nowFn := agentCacheNow
 		go func() {
 			outcome := agentCollectOutcome{
 				snapshot: AgentSnapshot{State: StateError, ErrorCategory: "native_failed"},
@@ -95,7 +94,7 @@ func (p *agentProvider) resolve() AgentSnapshot {
 						exe := resolveAgentCacheExeIdentity()
 						outcome.normChain = normChain
 						outcome.exe = exe
-						cached, primaryKey, hit := lookupCachedAgentForChainWithIdentity(normChain, exe, nowFn(), lookupCache)
+						cached, primaryKey, hit := lookupCachedAgentForChainWithIdentity(normChain, exe, lookupCache)
 						outcome.cacheKey = primaryKey
 						if hit {
 							outcome.snapshot = cached
@@ -127,7 +126,7 @@ func (p *agentProvider) resolve() AgentSnapshot {
 		case outcome := <-done:
 			p.result = outcome.snapshot
 			if !outcome.fromCache && (p.result.State == StateReady || p.result.State == AgentUnknown) {
-				keys := resolveAgentCacheStoreKeys(outcome.normChain, outcome.cacheKey, outcome.exe, p.result, nowFn())
+				keys := resolveAgentCacheStoreKeys(outcome.normChain, outcome.cacheKey, outcome.exe, p.result)
 				if len(keys) > 0 {
 					snapshot := p.result.clone()
 					go func() {

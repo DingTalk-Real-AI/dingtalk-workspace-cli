@@ -145,19 +145,15 @@ verification when host-agent cache misses.
 Host-agent snapshots (`full_info=0`) are cached under
 `<user-cache>/dws/runtime-context/agent-cache/<payload-version>/` with a `10m`
 TTL, `0600` atomic writes, symlink rejection (`Lstat`), and bounded pruning
-(64 entries). Cache keys normalize away immediate passthrough launchers
-(common shells plus `env`, `timeout`, `gtimeout`, `nice`, `nohup`, `time`,
-`xargs`, `stdbuf`, and `setsid`). When a `StateReady` snapshot reports a
+(64 entries). Cache keys normalize away immediate transparent passthrough
+launchers (common shells plus `env`, `timeout`, `gtimeout`, `nice`, `nohup`,
+`time`, `xargs`, `stdbuf`, and `setsid`). When a `StateReady` snapshot reports a
 matched host `process.pid` ancestor, writes anchor to that host ancestor chain
-(writing the caller's full normalized chain only when the immediate parent is
-long-lived, avoiding throwaway files for ephemeral helper scripts); when an
-`AgentUnknown` snapshot is collected beneath passthrough wrappers or
-short-lived helper processes (`< 5s`), writes anchor to the first long-lived
-non-wrapper ancestor. Cache
-lookups walk outward only through passthrough wrappers or short-lived helper
-processes (`< 5s`, fail-closed when process start time is unavailable or rolled
-back), allowing ephemeral `python3`/`node` wrappers to hit the anchored host
-entry while preventing long-lived nested agents from inheriting an outer host
+while also storing the caller's normalized chain key; `AgentUnknown` writes skip
+only transparent passthrough wrappers. Cache lookups walk outward strictly
+through the transparent wrapper allowlist and stop immediately at any
+non-wrapper process, ensuring newly launched or sibling agents sharing a
+terminal or host parent never reuse a prior `AgentUnknown` or foreign agent
 entry.
 
 To prevent repeated stalls when remote initialization fails persistently,

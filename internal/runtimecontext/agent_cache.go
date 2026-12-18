@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -45,11 +44,9 @@ type cachedAgentRecord struct {
 }
 
 var (
-	agentCacheNow          = time.Now
-	agentCacheMaxEntries   = 64
-	transientWrapperMaxAge = 5 * time.Second
-	agentCacheProcessAge   = processAge
-	agentCacheAncestry     = func() ([]ancestorProcess, bool) {
+	agentCacheNow        = time.Now
+	agentCacheMaxEntries = 64
+	agentCacheAncestry   = func() ([]ancestorProcess, bool) {
 		return collectProcessAncestry(agentCacheMaxDepth)
 	}
 	agentCacheKey        = computeAgentCacheKey
@@ -106,50 +103,6 @@ func isTransientWrapper(comm string) bool {
 	default:
 		return false
 	}
-}
-
-func isShortLivedProcess(proc ancestorProcess, now time.Time) bool {
-	age, ok := agentCacheProcessAge(proc, now)
-	return ok && age >= 0 && age < transientWrapperMaxAge
-}
-
-func unixNanoProcessAge(startUnixNano int64, now time.Time) (time.Duration, bool) {
-	if startUnixNano <= 0 {
-		return 0, false
-	}
-	age := now.Sub(time.Unix(0, startUnixNano))
-	if age < 0 {
-		return 0, false
-	}
-	return age, true
-}
-
-func parseLinuxBootTime(data []byte) (int64, bool) {
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "btime" {
-			btime, err := strconv.ParseInt(fields[1], 10, 64)
-			if err != nil || btime <= 0 {
-				return 0, false
-			}
-			return btime, true
-		}
-	}
-	return 0, false
-}
-
-func linuxTicksProcessAge(startTicks, bootTimeSec, clkTck int64, now time.Time) (time.Duration, bool) {
-	if startTicks <= 0 || bootTimeSec <= 0 || clkTck <= 0 {
-		return 0, false
-	}
-	sec := startTicks / clkTck
-	remTicks := startTicks % clkTck
-	startAt := time.Unix(bootTimeSec+sec, remTicks*int64(time.Second)/clkTck)
-	age := now.Sub(startAt)
-	if age < 0 {
-		return 0, false
-	}
-	return age, true
 }
 
 type agentCacheExeIdentity struct {
@@ -216,7 +169,6 @@ func extractMatchedAgentPID(raw json.RawMessage) int {
 func lookupCachedAgentForChainWithIdentity(
 	normChain []ancestorProcess,
 	exe agentCacheExeIdentity,
-	now time.Time,
 	lookup func(string) (AgentSnapshot, bool),
 ) (snapshot AgentSnapshot, primaryKey string, hit bool) {
 	if len(normChain) == 0 || lookup == nil {
@@ -230,10 +182,7 @@ func lookupCachedAgentForChainWithIdentity(
 		if cached, ok := lookup(key); ok {
 			return cached, primaryKey, true
 		}
-		if i+1 >= len(normChain) {
-			break
-		}
-		if !isTransientWrapper(normChain[i].Comm) && !isShortLivedProcess(normChain[i], now) {
+		if i+1 >= len(normChain) || !isTransientWrapper(normChain[i].Comm) {
 			break
 		}
 	}
@@ -245,7 +194,6 @@ func resolveAgentCacheStoreKeys(
 	primaryKey string,
 	exe agentCacheExeIdentity,
 	snapshot AgentSnapshot,
-	now time.Time,
 ) []string {
 	if (snapshot.State != StateReady && snapshot.State != AgentUnknown) || snapshot.ErrorCode != 0 || len(snapshot.raw) == 0 {
 		return nil
@@ -255,7 +203,7 @@ func resolveAgentCacheStoreKeys(
 			for idx := 1; idx < len(normChain); idx++ {
 				if normChain[idx].PID == matchedPID {
 					anchorKey := computeAgentCacheKeyForChainWithIdentity(normChain[idx:], exe)
-					if !isShortLivedProcess(normChain[0], now) && primaryKey != "" && primaryKey != anchorKey {
+					if primaryKey != "" && primaryKey != anchorKey {
 						return []string{anchorKey, primaryKey}
 					}
 					return []string{anchorKey}
@@ -265,7 +213,7 @@ func resolveAgentCacheStoreKeys(
 	}
 	if snapshot.State == AgentUnknown && len(normChain) > 1 {
 		idx := 0
-		for idx+1 < len(normChain) && (isTransientWrapper(normChain[idx].Comm) || isShortLivedProcess(normChain[idx], now)) {
+		for idx+1 < len(normChain) && isTransientWrapper(normChain[idx].Comm) {
 			idx++
 		}
 		if idx > 0 {
