@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -270,6 +271,181 @@ func TestCrossPlatformCoverageSecureRootRejectsSymlinkAndWritableOwnedSuffix(t *
 				t.Fatalf("Open error = %v", err)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageUserCacheSymlinkAncestors(t *testing.T) {
+	for _, env := range []string{"HOME", "XDG_CACHE_HOME"} {
+		t.Run(env, func(t *testing.T) {
+			if env == "XDG_CACHE_HOME" && runtime.GOOS != "linux" {
+				t.Skip("only Linux uses XDG_CACHE_HOME")
+			}
+			home := privateTestBase(t)
+			link := filepath.Join(privateTestBase(t), "alias")
+			if err := os.Symlink(home, link); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("XDG_CACHE_HOME", "")
+			suffix := ""
+			if env == "XDG_CACHE_HOME" {
+				suffix = "missing/cache"
+			}
+			t.Setenv(env, filepath.Join(link, suffix))
+			if _, err := Open("open", WithUserOnly(), WithNoCreate()); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("cold probe = %v, want ErrNotFound", err)
+			}
+			base, err := os.UserCacheDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(base); !os.IsNotExist(err) {
+				t.Fatalf("cold probe created the cache base: %v", err)
+			}
+
+			identity := testIdentity(t, "open")
+			for _, writer := range []string{link, home} {
+				t.Setenv(env, filepath.Join(writer, suffix))
+				cache, err := Open("open", WithUserOnly())
+				if err != nil {
+					t.Fatal(err)
+				}
+				meta := testArtifact(KindMeta, []byte(filepath.Base(writer)))
+				err = cache.WriteArtifact(identity, meta)
+				cache.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				t.Setenv(env, filepath.Join(link, suffix))
+				warm, err := Open("open", WithUserOnly(), WithNoCreate())
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := warm.ReadMeta(identity, meta.Expectation)
+				warm.Close()
+				if err != nil || !slices.Equal(got, meta.Payload) {
+					t.Fatalf("warm read = %q, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageSymlinkedUserCacheBoundary(t *testing.T) {
+	for _, part := range []string{"dws", "dws/schema", "dangling", "loop"} {
+		t.Run(part, func(t *testing.T) {
+			base := privateTestBase(t)
+			link := filepath.Join(privateTestBase(t), "alias")
+			target := base
+			switch part {
+			case "dangling":
+				target = filepath.Join(base, "missing")
+			case "loop":
+				target = link
+			default:
+				path := filepath.Join(base, part)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(privateTestBase(t), path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			UseUserCacheDirForTest(t, link)
+			if _, err := Open("open", WithUserOnly()); !errors.Is(err, ErrUnsafePath) {
+				t.Fatalf("Open = %v, want ErrUnsafePath", err)
+			}
+		})
+	}
+
+	base := privateTestBase(t)
+	alias := filepath.Join(privateTestBase(t), "alias")
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	UseUserCacheDirForTest(t, alias)
+	cache, err := Open("open", WithUserOnly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	if !strings.HasPrefix(cache.Directory(), filepath.Join(base, "dws", "schema")) {
+		t.Fatalf("unresolved cache directory %q", cache.Directory())
+	}
+	target := filepath.Join(base, "outside")
+	if err := os.WriteFile(target, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(cache.Directory(), metaFileName)); err != nil {
+		t.Fatal(err)
+	}
+	meta := testArtifact(KindMeta, []byte("meta"))
+	if _, err := cache.ReadMeta(testIdentity(t, "open"), meta.Expectation); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("ReadMeta = %v, want ErrUnsafePath", err)
+	}
+	if err := cache.WriteArtifact(testIdentity(t, "open"), meta); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("WriteArtifact = %v, want ErrUnsafePath", err)
+	}
+}
+
+func TestCrossPlatformCoverageIdentityUsesPinnedDirectory(t *testing.T) {
+	UseUserCacheDirForTest(t, privateTestBase(t))
+	cache, err := Open("open", WithUserOnly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	store, ok := cache.IdentityStore()
+	if !ok {
+		t.Fatal("missing descriptor-relative identity store")
+	}
+	dir := cache.Directory()
+	moved := dir + ".moved"
+	outside := privateTestBase(t)
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, dir); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(moved, "identity.old.json")
+	if err := os.WriteFile(legacy, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteIdentity([]byte("pinned")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := store.ReadIdentity(); err != nil || string(data) != "pinned" {
+		t.Fatalf("identity = %q, %v", data, err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy identity survived publication: %v", err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("redirected publication: %v, %v", entries, err)
+	}
+	sidecar := filepath.Join(moved, IdentityFileName)
+	if err := os.Rename(sidecar, filepath.Join(outside, IdentityFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, IdentityFileName), sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReadIdentity(); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("symlink read = %v", err)
+	}
+	if err := store.WriteIdentity([]byte("new")); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("symlink write = %v", err)
+	}
+	cache.Close()
+	if _, err := store.ReadIdentity(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed read = %v", err)
+	}
+	if err := store.WriteIdentity(nil); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed write = %v", err)
 	}
 }
 

@@ -401,6 +401,10 @@ Meta 和按产品分片的 Registry 使用 deterministic protobuf。**编译期 
 
 不发明新的未认证加密方案。每个 edition cache 目录只写一份稳定 sidecar `identity.json`；**不以二进制 fingerprint 作为缓存维度**（不再使用 `identity.<fingerprint>.json` 作为主键或查找键）。Sidecar 内的 source/surface/build_id 与 shard 摘要即代际身份。升级失效靠：安装器在预热前清除旧 sidecar、Publish 的 ExpectedIdentity digest/auth，以及 live declarations 与 sidecar 哈希不一致时重新生成。遗留的 `identity.*.json` 只忽略或清理，不参与查找。macOS `/Library/Caches` 的 sticky 祖先目录被接受；装不上共享 cache 时回退到用户 cache，安装器不得在未写出文件时宣称共享 cache 成功。运行时不得创建系统共享 cache 目录。
 
+macOS 和 Linux 允许用户缓存基目录及其祖先包含软链接，例如 macOS 的 `/var`、用户的 `HOME` 或 Linux 的 `XDG_CACHE_HOME`。首次写入时先解析最近已存在的祖先，再通过已验证的目录句柄创建缺失目录。只读探测不创建目录。
+
+用户缓存中，`dws/` 及其下的各级目录须由当前用户持有且权限为 `0700`。分片、锁和 `identity.json` 须为当前用户持有的单链接普通文件且权限为 `0600`。这些目录和文件均拒绝软链接。若缓存目录打开失败导致现场重建，`--debug` 会在标准错误中报告原因。共享缓存和安装器覆盖路径沿用原有基目录校验规则。
+
 Windows（amd64/arm64）使用同一套 envelope / Publish / OpenRegistry / OpenPayloads / ReadMeta 合同与本机 identity，不引入 compile-time seal：
 
 - 用户 cache：`os.UserCacheDir()`，即 `%LOCALAPPDATA%\dws\schema\<edition-sha256>\v1`。
