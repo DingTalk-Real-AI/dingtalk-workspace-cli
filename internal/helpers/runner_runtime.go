@@ -151,6 +151,10 @@ var (
 			return nil, err
 		}
 		switch f := fwd.(type) {
+		case *t3codeForwarder:
+			if err := f.preflight(ctx); err != nil {
+				return nil, err
+			}
 		case *orcaForwarder:
 			f.localRunner = true
 			sessionPath := orcaSessionStorePath("runner-" + runnerScopeHash(scope))
@@ -1213,11 +1217,12 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	<-pollDone
 	meta.ExternalSessionID = id
 
-	// Cancelling the local wait does not cancel work accepted by Orca.
+	// Cancelling the local wait does not cancel work accepted by Orca or T3 Code.
 	// Keep both a confirmed result and a submitted error authoritative, while
-	// preserving explicit Orca Bot wait-cancel semantics (`ORCA_WAIT_CANCELLED`).
+	// preserving explicit wait-cancel semantics (`ORCA_WAIT_CANCELLED` / `T3CODE_WAIT_CANCELLED`).
 	var orcaErr *orcaTurnError
-	submitted := errors.As(execErr, &orcaErr) && orcaErr.Submitted
+	var t3Err *t3codeTurnError
+	submitted := (errors.As(execErr, &orcaErr) && orcaErr.Submitted) || (errors.As(execErr, &t3Err) && t3Err.Submitted)
 	if orcaErr != nil && orcaErr.Code == orcaCodeWaitCancelled {
 		status, code := "failed", orcaCodeResultUnknown
 		if cancelledByServer.Load() {
@@ -1227,9 +1232,18 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 			"已停止等待，但本轮任务已提交给本机 Orca，可能仍在继续执行，请在 Orca 中确认或手动停止。", meta)
 		return
 	}
-	completedOrca := w.binding.Channel == "orca" && execErr == nil
+	if t3Err != nil && t3Err.Code == t3codeCodeWaitCancelled {
+		status, code := "failed", t3codeCodeResultUnknown
+		if cancelledByServer.Load() {
+			status, code = "cancelled", t3codeCodeWaitCancelled
+		}
+		w.completeTask(task, status, "", strings.ToUpper(code),
+			"已停止等待，但本轮任务已提交给本机 T3 Code，可能仍在继续执行，请在 T3 Code 原线程确认或手动停止。", meta)
+		return
+	}
+	completedSubmittedADE := (w.binding.Channel == "orca" || w.binding.Channel == "t3code") && execErr == nil
 	cancelled := cancelledByServer.Load() || errors.Is(execErr, context.Canceled)
-	if cancelled && !submitted && !completedOrca {
+	if cancelled && !submitted && !completedSubmittedADE {
 		w.completeTask(task, "cancelled", "", "CANCELLED", "task cancelled", meta)
 		return
 	}
@@ -1252,6 +1266,12 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 				msg = "已收到取消请求，但任务已提交至 Orca，结果待确认。请先在 Orca 原会话核对结果，避免重复执行。"
 			}
 			fmt.Fprintf(os.Stderr, "[runner] orca task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, orcaErr.Submitted)
+		} else if t3Err != nil {
+			code, msg = strings.ToUpper(t3Err.Code), t3Err.Error()
+			if cancelled && t3Err.Submitted {
+				msg = "已收到取消请求，但任务已提交至本机 T3 Code，结果待确认。请先在 T3 Code 原线程核对结果，避免重复执行。"
+			}
+			fmt.Fprintf(os.Stderr, "[runner] t3code task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, t3Err.Submitted)
 		} else if errors.Is(execErr, errRunnerOperationNotAllowed) {
 			code, msg = "OPERATION_NOT_ALLOWED", "当前节点不支持该任务操作类型，本轮未执行"
 		} else if errors.Is(execErr, context.DeadlineExceeded) {
@@ -1262,6 +1282,8 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 			code, msg = "RESUME_FAILED", "strict session resume failed"
 			if w.binding.Channel == "orca" {
 				msg = "无法恢复原 Orca 会话，本轮未发送。请核对原工作区和 Agent，恢复原 Chat 后重试，或明确说“新开会话”。"
+			} else if w.binding.Channel == "t3code" {
+				msg = "无法恢复原 T3 Code 线程，本轮未发送。请核对原项目目录和线程状态（未归档且非只读）后重试，或明确说“新开会话”。"
 			}
 		}
 		w.logError("execute", task.TaskID, code, execErr)
@@ -1317,14 +1339,15 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	defer release()
 	s := runnerSessions(w.fwd, key)
 	_, orca := w.fwd.(*orcaForwarder)
-	// Even an implicit Orca hint is a specific chat. A missing local proof
+	_, t3code := w.fwd.(*t3codeForwarder)
+	// Even an implicit Orca/T3 Code hint is a specific chat/thread. A missing local proof
 	// must not silently fall through to an unrelated mapping or a launch.
-	restore, err := w.prepareRunnerResumeSession(s, id, task.ResumeStrict || (orca && id != ""))
+	restore, err := w.prepareRunnerResumeSession(s, id, task.ResumeStrict || ((orca || t3code) && id != ""))
 	if err != nil {
 		return "", "", err
 	}
 	turn := runnerTurn{progress: emit}
-	if task.ResumeStrict {
+	if task.ResumeStrict || (t3code && id != "") {
 		turn.strictID = id
 	}
 	reply, err := runRunnerForwardTurn(context.WithValue(ctx, runnerTurnKey{}, turn), w.fwd, key, prompt, emit)
@@ -1340,7 +1363,11 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 		err = errRunnerResumeStrictFailed
 	}
 	if err != nil {
-		if restore != nil {
+		// Keep the verified target thread mapping when the turn was already
+		// submitted to T3 Code (e.g., waiting for input, cancelled, or unknown
+		// outcome); rolling back to the previous thread would misroute follow-ups.
+		var t3Err *t3codeTurnError
+		if restore != nil && !(errors.As(err, &t3Err) && t3Err.Submitted) {
 			restore()
 		}
 		return "", "", err
@@ -1540,6 +1567,8 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 	case *piForwarder:
 		conv = f.sessions
 	case *opencode2Forwarder:
+		conv = f.sessions
+	case *t3codeForwarder:
 		conv = f.sessions
 	case *codexAppServerForwarder:
 		if s := f.sessions; s != nil {

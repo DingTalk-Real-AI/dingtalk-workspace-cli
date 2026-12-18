@@ -150,6 +150,23 @@ func forwardConnectTurn(ctx context.Context, fwd forwarder, convID, prompt strin
 	return fwd.forward(ctx, convID, prompt)
 }
 
+func connectTurnFailureReply(fwd forwarder, channel, convID string, err error) string {
+	var t3Err *t3codeTurnError
+	if errors.As(err, &t3Err) && t3Err.Submitted {
+		// Submitted turn: preserve session mapping and never invite retry.
+		return fmt.Sprintf("（%s）", t3Err.Error())
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		// Self-recovery: drop the conversation's session so the next
+		// message starts fresh instead of reusing a stuck one.
+		if r, ok := fwd.(sessionResetter); ok {
+			r.resetSession(convID)
+		}
+		return fmt.Sprintf("（%s 回复超时，已自动重置会话，请重试。如需调整超时上限可用 --agent-timeout）", channel)
+	}
+	return fmt.Sprintf("（%s 调用失败：%v）", channel, err)
+}
+
 // sessionResetter is an optional capability: a forwarder that can forget a
 // conversation's agent session, so a built-in /new or /clear command starts a
 // fresh context. Forwarders with per-conversation memory (Claude-family exec,
@@ -688,6 +705,11 @@ func locateBinary(names []string, globs []string) (string, bool) {
 // agentNotInstalled builds a clear "install the dependency first" error, surfaced
 // at connect time (preflight) rather than failing mid-message.
 func agentNotInstalled(channel, app, installHint string) error {
+	if channel == "t3code" {
+		return apperrors.NewValidation(fmt.Sprintf(
+			"渠道 %q 需要 %s，但本机没找到。请先安装：%s",
+			channel, app, installHint))
+	}
 	return apperrors.NewValidation(fmt.Sprintf(
 		"渠道 %q 需要 %s，但本机没找到。请先安装：%s（或用 DWS_AGENT_CMD 指定可执行命令）",
 		channel, app, installHint))
@@ -817,6 +839,11 @@ var agentSpecs = map[string]agentSpec{
 	"orca": {app: "Orca（本地 ADE）", bins: orcaCLINames(runtime.GOOS),
 		hint:      "安装并启动 Orca 桌面端（https://onorca.dev），在 Settings → General → Orca CLI 注册命令行（Linux 为 orca-ide）",
 		modelFlag: "--model"},
+	// t3code drives threads inside the local T3 Code server through the `t3` CLI
+	// (thread list / show / start / send, see connect_t3code.go). Hint-only.
+	"t3code": {app: "T3 Code（本地 ADE）", bins: []string{"t3"},
+		hint:      "安装并启动 T3 Code 桌面端，确保 `t3` CLI 在 PATH 或 ~/.t3/bin/t3 可用（验证基线 v0.1.16-nightly）",
+		modelFlag: "--model"},
 	// desktop-app-bundled CLIs — hint only (can't silently install a GUI app); the
 	// bundled CLI is used automatically once the app is installed.
 	// qodercli supports addressable sessions; DWS persists the conversation
@@ -938,7 +965,13 @@ func connectCliStatus(channel string) map[string]any {
 	if !ok {
 		return map[string]any{"required": "", "installed": false}
 	}
-	path, found := previewAgentBinary(channel, spec)
+	var path string
+	var found bool
+	if channel == "t3code" {
+		path, found = locateT3CodeBinary(spec)
+	} else {
+		path, found = previewAgentBinary(channel, spec)
+	}
 	status := map[string]any{
 		"required":    spec.app,
 		"installed":   found,
@@ -961,6 +994,9 @@ func connectCliStatus(channel string) map[string]any {
 // connect time, not on the first DingTalk message.
 func resolveExecAgent(channel string) (argv []string, env []string, err error) {
 	if v := strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")); v != "" && channel != "codex" && channel != "opencode2" && channel != "orca" {
+		if channel == "t3code" {
+			return nil, nil, apperrors.NewValidation(t3codeCommandOverrideMessage)
+		}
 		return strings.Fields(v), nil, nil
 	}
 	if channel == "custom" {
@@ -972,7 +1008,13 @@ func resolveExecAgent(channel string) (argv []string, env []string, err error) {
 	if !ok {
 		return nil, nil, apperrors.NewValidation(fmt.Sprintf("渠道 %q 不是 exec 型渠道", channel))
 	}
-	bin, found := locateAgentBinary(channel, spec)
+	var bin string
+	var found bool
+	if channel == "t3code" {
+		bin, found = locateT3CodeBinary(spec)
+	} else {
+		bin, found = locateAgentBinary(channel, spec)
+	}
 	if !found && channel == "opencode" && bin != "" {
 		return nil, nil, apperrors.NewValidation("检测到 OpenCode v2，请使用 --channel opencode2 或将 v1 的 opencode 放在 PATH 前面")
 	}
@@ -1020,6 +1062,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	if channel == "orca" && overridden {
 		return nil, apperrors.NewValidation(orcaCommandOverrideMessage)
 	}
+	if channel == "t3code" && overridden {
+		return nil, apperrors.NewValidation(t3codeCommandOverrideMessage)
+	}
 	if channel == "opencode2" && overridden {
 		return nil, apperrors.NewValidation("opencode2 仅支持官方 v2 服务，自定义命令请使用 --channel custom")
 	}
@@ -1037,6 +1082,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	}
 	if err != nil {
 		return nil, err
+	}
+	if channel == "t3code" {
+		return newT3CodeForwarder(argv[0], timeout, opts, clientID)
 	}
 	// A DWS_AGENT_CMD override is a fully user-controlled argv: do not splice in
 	// model or session flags we cannot know are valid for it. Codex ignores the
@@ -1572,16 +1620,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			reply, err := forwardConnectTurn(context.Background(), fwd, convID, prompt, attachments, onDelta)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[connect] 转发失败 (%s, 耗时 %s): %v\n", channel, time.Since(started).Round(time.Millisecond), err)
-				if errors.Is(err, context.DeadlineExceeded) {
-					// Self-recovery: drop the conversation's session so the next
-					// message starts fresh instead of reusing a stuck one.
-					if r, ok := fwd.(sessionResetter); ok {
-						r.resetSession(convID)
-					}
-					reply = fmt.Sprintf("（%s 回复超时，已自动重置会话，请重试。如需调整超时上限可用 --agent-timeout）", channel)
-				} else {
-					reply = fmt.Sprintf("（%s 调用失败：%v）", channel, err)
-				}
+				reply = connectTurnFailureReply(fwd, channel, convID, err)
 				health.onError(err)
 			} else {
 				fmt.Fprintf(os.Stderr, "[connect] agent 已生成回复 (%s, 耗时 %s): %s\n", channel, time.Since(started).Round(time.Millisecond), truncateRunes(reply, 80))
