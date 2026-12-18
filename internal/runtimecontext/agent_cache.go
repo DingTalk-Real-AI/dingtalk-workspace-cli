@@ -48,6 +48,7 @@ var (
 	agentCacheNow          = time.Now
 	agentCacheMaxEntries   = 64
 	transientWrapperMaxAge = 5 * time.Second
+	agentCacheProcessAge   = processAge
 	agentCacheAncestry     = func() ([]ancestorProcess, bool) {
 		return collectProcessAncestry(agentCacheMaxDepth)
 	}
@@ -108,7 +109,7 @@ func isTransientWrapper(comm string) bool {
 }
 
 func isShortLivedProcess(proc ancestorProcess, now time.Time) bool {
-	age, ok := processAge(proc, now)
+	age, ok := agentCacheProcessAge(proc, now)
 	return ok && age >= 0 && age < transientWrapperMaxAge
 }
 

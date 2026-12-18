@@ -456,6 +456,9 @@ func TestCrossPlatformCoverageAgentCacheEdgeCasesAndAncestryWalker(t *testing.T)
 
 func TestCrossPlatformCoverageAgentCacheAnchoringAndWrapperPenetration(t *testing.T) {
 	t.Setenv(disableAgentCacheEnv, "")
+	testseam.Swap(t, &agentCacheProcessAge, func(proc ancestorProcess, now time.Time) (time.Duration, bool) {
+		return unixNanoProcessAge(proc.StartTime, now)
+	})
 	now := time.Unix(1_795_700_000, 0)
 	host := ancestorProcess{
 		PID:       100,
