@@ -41,6 +41,7 @@ type unixIO interface {
 	openat(dirfd int, path string, flags int, mode uint32) (int, error)
 	mkdirat(dirfd int, path string, mode uint32) error
 	fstat(fd int, stat *unix.Stat_t) error
+	fstatat(dirfd int, path string, stat *unix.Stat_t, flags int) error
 	pread(fd int, p []byte, offset int64) (int, error)
 	write(fd int, p []byte) (int, error)
 	fsync(fd int) error
@@ -63,6 +64,9 @@ func (realUnixIO) mkdirat(dirfd int, path string, mode uint32) error {
 	return unix.Mkdirat(dirfd, path, mode)
 }
 func (realUnixIO) fstat(fd int, stat *unix.Stat_t) error { return unix.Fstat(fd, stat) }
+func (realUnixIO) fstatat(dirfd int, path string, stat *unix.Stat_t, flags int) error {
+	return unix.Fstatat(dirfd, path, stat, flags)
+}
 func (realUnixIO) pread(fd int, p []byte, offset int64) (int, error) {
 	return unix.Pread(fd, p, offset)
 }
@@ -168,10 +172,46 @@ func openPlatform(edition string, counters *Counters, noCreate, userOnly bool) (
 	return &unixCache{dirfd: dirfd, path: path, edition: digest, counters: counters, ops: platformIO, shared: false}, nil
 }
 
+// resolveUserCacheBase follows platform and user aliases only above the
+// DWS-owned tree. On first use, keep the missing suffix for the checked
+// mkdirat walk. Lstat stops at a dangling link so EvalSymlinks rejects it.
+func resolveUserCacheBase(base string) (string, error) {
+	prefix := base
+	for prefix != "/" {
+		_, err := os.Lstat(prefix)
+		if !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		prefix = filepath.Dir(prefix)
+	}
+	resolved, err := filepath.EvalSymlinks(prefix)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve user cache base %q: %v", ErrUnsafePath, base, err)
+	}
+	return filepath.Join(resolved, strings.TrimPrefix(base, prefix)), nil
+}
+
 func openCacheDirectory(base, editionHex string, counters *Counters, ops unixIO, noCreate bool, shared bool) (int, string, error) {
 	if !filepath.IsAbs(base) || filepath.Clean(base) != base {
 		return -1, "", fmt.Errorf("%w: cache base must be a clean absolute path", ErrUnsafePath)
 	}
+	if !shared {
+		resolved, err := resolveUserCacheBase(base)
+		if err != nil {
+			return -1, "", err
+		}
+		base = resolved
+	}
+	// Reopen the resolved components without following any new symlinks.
+	// Resolution alone cannot protect against a concurrent replacement.
+	fd, path, err := walkCacheDirectory(base, editionHex, counters, ops, noCreate, shared)
+	if err != nil {
+		return -1, "", fmt.Errorf("open %q: %w", filepath.Join(base, "dws", "schema"), err)
+	}
+	return fd, path, nil
+}
+
+func walkCacheDirectory(base, editionHex string, counters *Counters, ops unixIO, noCreate bool, shared bool) (int, string, error) {
 	rootfd, err := ops.open(string(filepath.Separator), secureDirectoryFlags, 0)
 	counters.rootOpenOps.Add(1)
 	if err != nil {
@@ -383,6 +423,51 @@ func (c *unixCache) secureOpen(name string, flags int, mode uint32) (int, fileSt
 		return -1, fileState{}, err
 	}
 	return fd, state, nil
+}
+
+func (c *unixCache) ReadIdentity() ([]byte, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return nil, ErrClosed
+	}
+	fd, _, err := c.secureOpen(IdentityFileName, secureReadFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), IdentityFileName)
+	defer f.Close()
+	defer c.counters.closeOps.Add(1)
+	return io.ReadAll(f)
+}
+
+func (c *unixCache) WriteIdentity(payload []byte) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return ErrClosed
+	}
+	if err := c.atomicReplace(IdentityFileName, nil, payload); err != nil {
+		return err
+	}
+	// Legacy sidecars are best-effort cleanup. Open a fresh stream so
+	// enumeration never shares an offset with the pinned directory.
+	fd, err := c.ops.openat(c.dirfd, ".", secureDirectoryFlags, 0)
+	c.counters.rootOpenOps.Add(1)
+	if err == nil {
+		dir := os.NewFile(uintptr(fd), c.path)
+		defer dir.Close()
+		defer c.counters.closeOps.Add(1)
+		entries, _ := dir.ReadDir(-1)
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.Type().IsRegular() && strings.HasPrefix(name, "identity.") && strings.HasSuffix(name, ".json") && name != IdentityFileName {
+				_ = c.ops.unlinkat(c.dirfd, name, 0)
+				c.counters.removeOps.Add(1)
+			}
+		}
+	}
+	return nil
 }
 
 func (c *unixCache) readMeta(identity ExpectedIdentity, expected ArtifactExpectation) ([]byte, error) {
@@ -677,6 +762,17 @@ func (c *unixCache) writeArtifact(identity ExpectedIdentity, artifact Artifact) 
 }
 
 func (c *unixCache) atomicReplace(target string, header, payload []byte) error {
+	// Reject an existing symlink even though renameat itself never follows
+	// the destination if a link appears after this check.
+	var stat unix.Stat_t
+	c.counters.statOps.Add(1)
+	err := c.ops.fstatat(c.dirfd, target, &stat, unix.AT_SYMLINK_NOFOLLOW)
+	if err != nil && !errors.Is(err, unix.ENOENT) {
+		return fmt.Errorf("%w: inspect %s: %v", ErrUnsafePath, target, err)
+	}
+	if err == nil && stat.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return fmt.Errorf("%w: %s is a symlink", ErrUnsafePath, target)
+	}
 	var randomBytes [16]byte
 	var fd = -1
 	var staging string
