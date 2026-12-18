@@ -29,6 +29,7 @@ type DateRotatingWriter struct {
 	file      *os.File
 	lock      *os.File
 	retention int
+	pruneDone chan struct{}
 }
 
 func NewDateRotatingWriter(dir string, retentionDays int) (*DateRotatingWriter, error) {
@@ -39,12 +40,17 @@ func NewDateRotatingWriter(dir string, retentionDays int) (*DateRotatingWriter, 
 	if err != nil {
 		return nil, fmt.Errorf("audit: open lock file: %w", err)
 	}
+	pruneDone := make(chan struct{})
 	w := &DateRotatingWriter{
 		dir:       dir,
 		retention: retentionDays,
 		lock:      lock,
+		pruneDone: pruneDone,
 	}
-	go w.pruneOldFiles()
+	go func() {
+		defer close(pruneDone)
+		w.pruneOldFiles()
+	}()
 	return w, nil
 }
 
@@ -103,7 +109,7 @@ func (w *DateRotatingWriter) acquireLock() error {
 
 func (w *DateRotatingWriter) Close() error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	pruneDone := w.pruneDone
 	var firstErr error
 	if w.file != nil {
 		if err := w.file.Close(); err != nil {
@@ -116,6 +122,10 @@ func (w *DateRotatingWriter) Close() error {
 			firstErr = err
 		}
 		w.lock = nil
+	}
+	w.mu.Unlock()
+	if pruneDone != nil {
+		<-pruneDone
 	}
 	return firstErr
 }
