@@ -126,10 +126,12 @@ defensive copies.
 Ordinary business requests use a `1.5s` wait budget (`Resolve`), while
 interactive login (`ResolveWithTimeout(LoginTimeout)`) and `dws doctor`
 (`ResolveFresh(DoctorTimeout)`) retain a `3s` budget; host-agent snapshot
-collection also retains its independent `3s` timeout. For non-`mcp-meta`
-built-in MCP requests, runtime context resolution runs concurrently with
-identity header resolution so healthy invocations overlap local work without
-affecting metadata-discovery or plugin boundaries.
+collection also retains its independent `3s` timeout. Built-in MCP requests,
+trusted-gateway `mcp-meta` discovery calls, and trusted-gateway published MCP
+calls run runtime context resolution concurrently with identity header
+resolution so healthy invocations overlap local work without leaking Agent
+metadata or delegator headers into `mcp-meta`, plugins, or untrusted custom
+endpoints.
 
 To prevent repeated stalls when remote initialization fails persistently,
 transient failures (`callback_failed`, `initialization_timeout`,

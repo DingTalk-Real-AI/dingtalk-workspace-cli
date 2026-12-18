@@ -399,28 +399,51 @@ func resolvePublishedMCPEndpoint(ctx context.Context, caller edition.ToolCaller,
 	return "", fmt.Errorf("MCP 元服务返回空结果")
 }
 
+type endpointScopedPublishedMCPTransport struct {
+	base   *transport.Client
+	token  string
+	runner executor.Runner
+}
+
+func (t endpointScopedPublishedMCPTransport) clientForEndpoint(ctx context.Context, endpoint string) *publishedmcp.Client {
+	headers := resolvePublishedMCPRequestHeaders(ctx, t.runner, endpoint)
+	return publishedmcp.New(t.base, t.token, headers)
+}
+
+func (t endpointScopedPublishedMCPTransport) Tools(ctx context.Context, endpoint string) (transport.ToolsListResult, error) {
+	return t.clientForEndpoint(ctx, endpoint).Tools(ctx, endpoint)
+}
+
+func (t endpointScopedPublishedMCPTransport) InvokeValidated(ctx context.Context, endpoint, tool string, arguments map[string]any) (publishedmcp.ValidatedInvocationResult, error) {
+	return t.clientForEndpoint(ctx, endpoint).InvokeValidated(ctx, endpoint, tool, arguments)
+}
+
 func newAuthenticatedMCPPublishedTransportFactory(runner executor.Runner, flags *GlobalFlags) mcpPublishedTransportFactory {
 	return func(ctx context.Context) (mcpPublishedTransport, error) {
-		base, token, headers, err := resolveMCPPublishedClientConfig(ctx, runner, flags)
+		base, token, err := resolveMCPPublishedTransportBase(ctx, runner, flags)
 		if err != nil {
 			return nil, err
 		}
-		return publishedmcp.New(base, token, headers), nil
+		return endpointScopedPublishedMCPTransport{
+			base:   base,
+			token:  token,
+			runner: runner,
+		}, nil
 	}
 }
 
-func resolveMCPPublishedClientConfig(
+func resolveMCPPublishedTransportBase(
 	ctx context.Context,
 	runner executor.Runner,
 	flags *GlobalFlags,
-) (*transport.Client, string, map[string]string, error) {
+) (*transport.Client, string, error) {
 	explicitToken := ""
 	if flags != nil {
 		explicitToken = flags.Token
 	}
 	token, err := resolveRuntimeAuthToken(ctx, explicitToken)
 	if err != nil {
-		return nil, "", nil, err
+		return nil, "", err
 	}
 	var base *transport.Client
 	if runtime, ok := runner.(*runtimeRunner); ok {
@@ -431,6 +454,18 @@ func resolveMCPPublishedClientConfig(
 	}
 	if flags != nil && flags.Timeout > 0 {
 		base = base.WithHTTPTimeout(time.Duration(flags.Timeout) * time.Second)
+	}
+	return base, token, nil
+}
+
+func resolveMCPPublishedClientConfig(
+	ctx context.Context,
+	runner executor.Runner,
+	flags *GlobalFlags,
+) (*transport.Client, string, map[string]string, error) {
+	base, token, err := resolveMCPPublishedTransportBase(ctx, runner, flags)
+	if err != nil {
+		return nil, "", nil, err
 	}
 	return base, token, resolveIdentityHeaders(), nil
 }

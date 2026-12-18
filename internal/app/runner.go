@@ -304,7 +304,7 @@ func (r *runtimeRunner) listProductTools(ctx context.Context, productID, toolNam
 		endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, snapshot.LoginRegion)
 	}
 	invocation := executor.NewHelperInvocation("overlay."+productID+".tools-list", productID, toolName, nil)
-	headers := resolveMCPRequestHeadersForInvocation(invocation)
+	headers := resolveMCPRequestHeadersForRunner(ctx, r, invocation, endpoint)
 	base := r.transport
 	if productID == xiaodingRunnerProductID {
 		if err := validateRunnerEndpoint(endpoint); err != nil {
@@ -461,7 +461,7 @@ func (r *runtimeRunner) runtimeEndpoint(ctx context.Context, profile, productID,
 		}
 		token = snapshot.AccessToken
 	}
-	endpoint, err := discoverIdentityMCPEndpoint(ctx, r.transport, token, resolveIdentityHeaders(), xiaodingRunnerMCPID, "Runner")
+	endpoint, err := discoverIdentityMCPEndpoint(ctx, r.transport, token, nil, xiaodingRunnerMCPID, "Runner")
 	return endpoint, err == nil, err
 }
 
@@ -908,12 +908,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	} else {
 		// Default path: use DingTalk OAuth token with identity headers. Agent
 		// metadata is resolved exactly once per invocation and is excluded from
-		// helper-only service-discovery requests.
-		if r.agentMetadata != nil {
-			tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForInvocation(invocation, *r.agentMetadata))
-		} else {
-			tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForInvocation(invocation))
-		}
+		// helper-only service-discovery requests; x-dingtalk-ext is attached to
+		// mcp-meta only for trusted official DingTalk MCP gateways.
+		tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForRunner(ctx, r, invocation, endpoint))
 	}
 
 	tc.ExtraHeaders = applyDelegatorHeaders(ctx, tc.ExtraHeaders, endpoint, invocation, hasPluginAuth || hasRequestToken)

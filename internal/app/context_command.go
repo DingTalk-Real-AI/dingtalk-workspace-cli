@@ -51,15 +51,19 @@ func (r *contextRuntime) session(ctx context.Context, mcpID string, scope []stri
 	if r.sessionFn != nil {
 		return r.sessionFn(ctx, mcpID, scope)
 	}
-	base, token, headers, err := resolveMCPPublishedClientConfig(ctx, r.runner, r.flags)
+	base, token, err := resolveMCPPublishedTransportBase(ctx, r.runner, r.flags)
 	if err != nil {
 		return contextSession{}, err
 	}
-	endpoint, err := contextSourceMCPEndpoint(ctx, base, token, headers)
+	endpoint, err := contextSourceMCPEndpoint(ctx, base, token, nil)
 	if err != nil {
 		return contextSession{}, err
 	}
+	headers := resolvePublishedMCPRequestHeaders(ctx, r.runner, endpoint)
 	if len(scope) > 0 {
+		if headers == nil {
+			headers = map[string]string{}
+		}
 		headers[contextScopeHeader] = strings.Join(scope, ",")
 	}
 	client := publishedmcp.New(base, token, headers)
@@ -81,7 +85,7 @@ func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, to
 	if err != nil {
 		return "", err
 	}
-	client := base.WithAuth(token, headers).WithRedirectsDisabled()
+	client := base.WithAuth(token, resolveMCPMetaRequestHeaders(metaEndpoint, headers)).WithRedirectsDisabled()
 	// The meta response carries a credential scoped to this user and organization.
 	client.FileLogger = nil
 	client.SnapshotRecorder = nil
