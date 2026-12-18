@@ -493,9 +493,20 @@ base_ref=$(git merge-base HEAD origin/main)
 ```
 
 `make coverage-gate` is an enforcement step, not a profile generator. For a
-standard PR, CI derives changed packages and their reverse-dependency test
-closure, then generates candidate and merge-base profiles with the same test
-scope and `coverpkg`. High-risk and protected-main runs without exact
+standard PR, CI derives changed non-`test/` packages and their reverse-dependency
+test closure, then fans the scoped coverage measurement across the same five
+fixed shards (`Coverage (scoped: <shard>)` via `scripts/ci/run-coverage-shard.sh
+run-scoped` and `scripts/ci/test-packages.sh list-scoped-coverage`). Every
+`test/*` suite (including `test/scripts` and `test/smoke`) is excluded from the
+scoped coverage domain, while `pkg/` and `scripts/policy/` packages remain
+covered because `coverage-supporting` only runs on full-suite runs. When
+`internal/app` is impacted, its nine reviewed test-name partitions are balanced
+across the `app`, `generators`, and `helpers` shards with the same `-coverpkg`
+list; shards with no impacted packages emit an empty `mode: atomic` profile.
+Because CI sets `COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=false` and gates on
+changed coverage ≥ 80% plus overall floor ≥ 75%, scoped PRs skip
+`coverage-baseline` instead of recomputing an unused merge-base profile.
+High-risk and protected-main runs without exact
 admitted-merge reuse use the complete profiles. The complete candidate profile
 is produced by five fixed per-shard
 helper jobs (`scripts/ci/test-packages.sh list-coverage`; `verify`
@@ -604,12 +615,16 @@ overall checks.
 The aggregate gate requires **75%** overall coverage in the measured scope
 (`COVERAGE_OVERALL_FLOOR`). The Go checker defaults to a disabled floor
 (`--overall-floor=0`), while the wrapper and CI set it to 75. The checker
-deduplicates candidate and baseline blocks, reports the merge-base comparison
-and signed change in percentage points, and compares unrounded values.
+deduplicates candidate (and, when supplied, baseline) blocks, reports the
+merge-base comparison and signed change in percentage points when a baseline
+is provided (or `merge-base skipped` when `COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=false`
+and no baseline profile is passed), and compares unrounded values.
 
 An empty scoped run reports `overall coverage: n/a` and skips only the floor
-when no buildable production Go changes remain and both the candidate and
-the explicit baseline profile contain zero statements. The baseline count
+when no buildable production Go changes remain and the candidate profile
+contains zero statements (with either no baseline supplied when non-regression
+is disabled, or an explicit baseline profile that also contains zero statements).
+The baseline count
 is taken before filtering to files shared with the candidate. A header-only
 profile such as `mode: atomic` is valid. A zero-byte file is invalid.
 An empty candidate still fails the floor with a nonempty baseline, a numeric

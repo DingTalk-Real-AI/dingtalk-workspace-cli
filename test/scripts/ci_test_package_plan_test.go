@@ -24,6 +24,39 @@ func TestCITestPackagePlanCoversDefaultPackagesExactlyOnce(t *testing.T) {
 	if !strings.Contains(output, "full-suite packages exactly once") {
 		t.Fatalf("verify output = %q, want coverage shard plan summary", output)
 	}
+	if !strings.Contains(output, "non-test packages exactly once") {
+		t.Fatalf("verify output = %q, want scoped coverage shard plan summary", output)
+	}
+}
+
+func TestCIScopedCoveragePackagePlanExcludesTestSuitesAndIncludesPkg(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	remaining := strings.Fields(runTestPackagePlan(t, root, "list-scoped-coverage", "remaining"))
+
+	for _, suffix := range []string{
+		"/cmd",
+		"/internal/output",
+		"/pkg/cmdutil",
+		"/scripts/policy/coverage-gate",
+	} {
+		if !containsPackageSuffix(remaining, suffix) {
+			t.Errorf("scoped coverage remaining shard does not contain package ending in %q", suffix)
+		}
+	}
+	for _, suffix := range []string{
+		"/internal/app",
+		"/internal/cli",
+		"/internal/generator",
+		"/internal/helpers",
+		"/test/smoke",
+		"/test/scripts",
+		"/test/cli",
+		"/test/unit",
+	} {
+		if containsPackageSuffix(remaining, suffix) {
+			t.Errorf("scoped coverage remaining shard unexpectedly contains package ending in %q", suffix)
+		}
+	}
 }
 
 func TestCICoveragePackagePlanRoutesFullSuiteScope(t *testing.T) {
@@ -666,6 +699,158 @@ func TestCICoverageShardsOwnEveryAppPartitionExactlyOnce(t *testing.T) {
 			t.Errorf("coverage shard owns unknown app partition %q", partition)
 		}
 	}
+}
+
+func TestCICoverageShardRunnerScopedModeExcludesTestSuitesAndBalancesAppPartitions(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	repo := newShardChangedPackagesRepository(t)
+	// Populate minimal top-level tests covering all nine app partitions so
+	// run-app-race-tests.sh can discover and execute every partition.
+	writeChangedTestPackagesFixture(t, repo, "internal/app/app_test.go", `package app
+
+import "testing"
+
+func TestAgentSchema(t *testing.T)                 { _ = Value() }
+func TestAlpha(t *testing.T)                       { _ = Value() }
+func TestCrossPlatformCoverageApple(t *testing.T)  { _ = Value() }
+func TestCrossPlatformCoverageMail(t *testing.T)   { _ = Value() }
+func TestCrossPlatformCoveragePolicy(t *testing.T) { _ = Value() }
+func TestCrossPlatformCoverageSheet(t *testing.T)  { _ = Value() }
+func TestCreate(t *testing.T)                      { _ = Value() }
+func TestDownload(t *testing.T)                    { _ = Value() }
+func TestSend(t *testing.T)                        { _ = Value() }
+`)
+	writeChangedTestPackagesFixture(t, repo, "internal/helpers/helpers_test.go", `package helpers
+
+import "testing"
+
+func TestValue(t *testing.T) { _ = Value() }
+`)
+	writeChangedTestPackagesFixture(t, repo, "pkg/extra/extra_test.go", `package extra
+
+import "testing"
+
+func TestValue(t *testing.T) { _ = Value() }
+`)
+	writeChangedTestPackagesFixture(t, repo, "test/scripts/scripts_test.go", `package scripts
+
+import "testing"
+
+func TestMustNotRunInScopedCoverage(t *testing.T) {
+	t.Fatal("test/scripts must not execute during scoped coverage")
+}
+`)
+	writeChangedTestPackagesFixture(t, repo, "test/smoke/smoke_test.go", `package smoke
+
+import "testing"
+
+func TestMustNotRunInScopedCoverage(t *testing.T) {
+	t.Fatal("test/smoke must not execute during scoped coverage")
+}
+`)
+	baseRef := commitChangedTestPackagesFixture(t, repo, "initial fixture")
+
+	shards := []string{"app", "cli", "generators", "helpers", "remaining"}
+	shardRunner := filepath.Join(root, "scripts", "ci", "run-coverage-shard.sh")
+
+	t.Run("core change runs all five shards with coverpkg and skips test suites", func(t *testing.T) {
+		writeChangedTestPackagesFixture(t, repo, "core/core.go", `package core
+
+func Value() string {
+	return "changed core"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change core")
+		outDir := t.TempDir()
+		var profiles []string
+		for _, shard := range shards {
+			profile := filepath.Join(outDir, "coverage-scoped-shard-"+shard+".txt")
+			cmd := exec.Command("sh", shardRunner, "run-scoped", shard, baseRef, headRef, profile)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "DWS_COVERAGE_ROOT="+repo, "TMPDIR="+t.TempDir())
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run-scoped %s failed: %v\n%s", shard, err, output)
+			}
+			profiles = append(profiles, profile)
+		}
+		merged := filepath.Join(outDir, "merged.txt")
+		mergeCmd := exec.Command("sh", append([]string{filepath.Join(root, "scripts", "ci", "merge-coverage-profiles.sh"), merged}, profiles...)...)
+		mergeCmd.Dir = root
+		if output, err := mergeCmd.CombinedOutput(); err != nil {
+			t.Fatalf("merge scoped profiles failed: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(merged)
+		if err != nil {
+			t.Fatalf("read merged scoped profile: %v", err)
+		}
+		if !strings.Contains(string(data), "example.com/shardfixture/core/core.go:") {
+			t.Fatalf("merged scoped profile missing core.go coverage:\n%s", data)
+		}
+	})
+
+	t.Run("helpers-only change skips unaffected shards and app partitions", func(t *testing.T) {
+		prevRef := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+		writeChangedTestPackagesFixture(t, repo, "internal/helpers/helpers.go", `package helpers
+
+import "example.com/shardfixture/core"
+
+func Value() string {
+	return core.Value() + " helpers only"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change helpers only")
+		outDir := t.TempDir()
+		for _, shard := range shards {
+			profile := filepath.Join(outDir, "coverage-scoped-shard-"+shard+".txt")
+			cmd := exec.Command("sh", shardRunner, "run-scoped", shard, prevRef, headRef, profile)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "DWS_COVERAGE_ROOT="+repo, "TMPDIR="+t.TempDir())
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run-scoped %s failed: %v\n%s", shard, err, output)
+			}
+			data, err := os.ReadFile(profile)
+			if err != nil {
+				t.Fatalf("read %s profile: %v", shard, err)
+			}
+			if shard == "helpers" {
+				if !strings.Contains(string(data), "example.com/shardfixture/internal/helpers/helpers.go:") {
+					t.Fatalf("helpers shard missing helpers.go coverage:\n%s", data)
+				}
+			} else if string(data) != "mode: atomic\n" {
+				t.Fatalf("unaffected shard %s produced unexpected profile:\n%s", shard, data)
+			}
+		}
+	})
+
+	t.Run("test-only change produces empty atomic profiles across all shards", func(t *testing.T) {
+		prevRef := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+		writeChangedTestPackagesFixture(t, repo, "test/scripts/scripts.go", `package scripts
+
+import "example.com/shardfixture/core"
+
+func Value() string {
+	return core.Value() + " test-only"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change test/scripts only")
+		outDir := t.TempDir()
+		for _, shard := range shards {
+			profile := filepath.Join(outDir, "coverage-scoped-shard-"+shard+".txt")
+			cmd := exec.Command("sh", shardRunner, "run-scoped", shard, prevRef, headRef, profile)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "DWS_COVERAGE_ROOT="+repo, "TMPDIR="+t.TempDir())
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run-scoped %s failed: %v\n%s", shard, err, output)
+			}
+			data, err := os.ReadFile(profile)
+			if err != nil {
+				t.Fatalf("read %s profile: %v", shard, err)
+			}
+			if string(data) != "mode: atomic\n" {
+				t.Fatalf("test-only shard %s produced unexpected profile:\n%s", shard, data)
+			}
+		}
+	})
 }
 
 func TestCITestPackagePlanFailsClosedWhenGoListFails(t *testing.T) {
