@@ -145,6 +145,17 @@ esac
 		empty := ""
 		assertDiffProfiles(t, runGate(t, &empty), "coverage.txt")
 	})
+
+	t.Run("baseline profile defaults to coverage-base.txt and can be explicitly omitted", func(t *testing.T) {
+		defaultArgs := strings.Join(runGate(t, nil), " ")
+		if !strings.Contains(" "+defaultArgs+" ", " --baseline-profile coverage-base.txt ") {
+			t.Fatalf("default args missing --baseline-profile coverage-base.txt: %q", defaultArgs)
+		}
+		omittedArgs := strings.Join(runGate(t, nil, "COVERAGE_BASELINE_PROFILE="), " ")
+		if strings.Contains(" "+omittedArgs+" ", " --baseline-profile ") {
+			t.Fatalf("explicit empty COVERAGE_BASELINE_PROFILE still passed --baseline-profile: %q", omittedArgs)
+		}
+	})
 }
 
 // TestCoverageWorkflowShardsAndBaselineCache pins the full-suite coverage
@@ -194,14 +205,6 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 	}
 
 	currentJob := admission[currentStart:fullStart]
-	if !strings.Contains(currentJob, "needs.lint.outputs.full_suite != 'true'") {
-		t.Error("coverage-current must be scoped-tier only; the full suite belongs to the shard matrix")
-	}
-	if strings.Contains(currentJob, "./ ./cmd/... ./internal/... ./skills/...") {
-		t.Error("coverage-current must not retain the retired single serial full-suite run")
-	}
-
-	fullJob := admission[fullStart:supportingStart]
 	const exactCoverageMatrix = `      matrix:
         shard:
           - app
@@ -210,6 +213,34 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
           - helpers
           - remaining
     steps:`
+	if !strings.Contains(currentJob, exactCoverageMatrix) {
+		t.Error("coverage-current must fan out across the exact five hosted-runner coverage shards")
+	}
+	for _, want := range []string{
+		`name: "Coverage (scoped: ${{ matrix.shard }})"`,
+		"needs.lint.outputs.full_suite != 'true'",
+		"fail-fast: false",
+		`./scripts/ci/run-coverage-shard.sh run-scoped \`,
+		`"$COVERAGE_SHARD" "$COVERAGE_BASE_REF" "$COVERAGE_HEAD_REF" "$profile"`,
+		"name: coverage-current-scoped-shard-${{ matrix.shard }}",
+		"path: coverage-scoped-shard-${{ matrix.shard }}.txt",
+	} {
+		if !strings.Contains(currentJob, want) {
+			t.Errorf("coverage-current missing scoped shard contract %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"./ ./cmd/... ./internal/... ./skills/...",
+		"run: make build",
+		"go test -count=1 -p 1",
+		"Coverage (current: ${{ matrix.shard }})",
+	} {
+		if strings.Contains(currentJob, forbidden) {
+			t.Errorf("coverage-current retains forbidden serial/colliding contract %q", forbidden)
+		}
+	}
+
+	fullJob := admission[fullStart:supportingStart]
 	if !strings.Contains(fullJob, exactCoverageMatrix) {
 		t.Error("coverage-current-full must retain exactly five hosted-runner shards")
 	}
@@ -258,6 +289,7 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		t.Error("both baseline restores must use the identical exact SHA, Go version and cache path")
 	}
 	for _, want := range []string{
+		"needs.lint.outputs.full_suite == 'true'",
 		"permissions:\n      actions: read\n      contents: read",
 		"base_ref: ${{ steps.base.outputs.base_ref }}",
 		"go_version: ${{ steps.setup-go.outputs.go-version }}",
@@ -268,12 +300,15 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		"if: steps.wait.outputs.retry == 'true'",
 		"steps.baseline-cache.outputs.cache-hit == 'true' || steps.second-cache.outputs.cache-hit == 'true'",
 		"cp coverage-cache.txt coverage-base.txt",
-		"if: needs.lint.outputs.full_suite != 'true' || steps.probe.outputs.cache_hit == 'true'",
+		"if: steps.probe.outputs.cache_hit == 'true'",
 		"name: coverage-baseline-profile",
 	} {
 		if !strings.Contains(baselineJob, want) {
 			t.Errorf("baseline probe missing %q", want)
 		}
+	}
+	if strings.Contains(baselineJob, "Run scoped baseline unit tests with coverage") {
+		t.Error("coverage-baseline must skip scoped PRs instead of recomputing an unused scoped baseline")
 	}
 
 	coldJob := admission[shardStart:metadataStart]
@@ -354,6 +389,13 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		"main_metadata_expected=success",
 		`"main metadata cache:$MAIN_METADATA_RESULT:$main_metadata_expected"`,
 		"pattern: coverage-current-*",
+		"name: Resolve authoritative coverage base",
+		"run: *resolve-coverage-refs",
+		"name: Assemble scoped coverage profile",
+		`profile="coverage-scoped-shard-$shard.txt"`,
+		"baseline_expected=skipped",
+		"baseline_expected=success",
+		`COVERAGE_BASELINE_PROFILE="$baseline_profile"`,
 		"additional_profile=coverage-shortcut.txt",
 		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 		"merge-multiple: true",

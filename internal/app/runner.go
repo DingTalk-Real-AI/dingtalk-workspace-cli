@@ -424,12 +424,19 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 		return r.executeInvocation(ctx, endpoint, invocation)
 	}
 
-	// Prefetch the Keychain token in the background. Keychain access costs
-	// ~70ms on macOS; starting it here lets the load overlap with endpoint
-	// resolution below.
-	if prefetchToken {
+	// Prefetch the Keychain token in the background only when this invocation
+	// actually needs stored credentials, and join the goroutine before returning
+	// so early exits cannot leave background auth readers touching configDir.
+	if r.shouldPrefetchStoredToken(ctx, invocation, prefetchToken) {
+		prefetchCtx, cancelPrefetch := context.WithCancel(ctx)
+		prefetchDone := make(chan struct{})
+		defer func() {
+			cancelPrefetch()
+			<-prefetchDone
+		}()
 		go func() {
-			_, _ = runnerGetCachedRuntimeToken(ctx)
+			defer close(prefetchDone)
+			_, _ = runnerGetCachedRuntimeToken(prefetchCtx)
 		}()
 	}
 
@@ -446,6 +453,22 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 	// Discovery is retired: endpoint resolution is the dynamic server
 	// registry only, so a direct-runtime miss is terminal.
 	return r.handleCatalogMiss(ctx, invocation, "no dynamic endpoint registered for product or tool")
+}
+
+func (r *runtimeRunner) shouldPrefetchStoredToken(ctx context.Context, invocation executor.Invocation, prefetchToken bool) bool {
+	if !prefetchToken || invocation.DryRun {
+		return false
+	}
+	if r.globalFlags != nil && (r.globalFlags.Mock || strings.TrimSpace(r.globalFlags.Token) != "") {
+		return false
+	}
+	if _, hasRequestToken := scopedAuthToken(ctx); hasRequestToken {
+		return false
+	}
+	if _, hasPluginAuth := LookupPluginAuth(invocation.CanonicalProduct); hasPluginAuth {
+		return false
+	}
+	return true
 }
 
 func (r *runtimeRunner) runtimeEndpoint(ctx context.Context, profile, productID, toolName string) (string, bool, error) {
