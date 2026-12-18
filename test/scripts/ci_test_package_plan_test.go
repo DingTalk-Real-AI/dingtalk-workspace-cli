@@ -851,6 +851,68 @@ func Value() string {
 			}
 		}
 	})
+
+	t.Run("planning failure fails closed instead of emitting an empty profile", func(t *testing.T) {
+		prevRef := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+		writeChangedTestPackagesFixture(t, repo, "core/core.go", `package core
+
+func Value() string {
+	return "changed core before planner failure"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change core for fail-closed test")
+
+		// Wrap real go so `go list -deps -test ...` fails during changed-test-packages.sh list,
+		// and `go list ./internal/app/...` fails during test-packages.sh list-scoped-coverage.
+		realGo, err := exec.LookPath("go")
+		if err != nil {
+			t.Fatalf("resolve go binary: %v", err)
+		}
+		for _, tc := range []struct {
+			name      string
+			shard     string
+			failMatch string
+		}{
+			{name: "impacted dependency planning failure", shard: "remaining", failMatch: "list -deps -test"},
+			{name: "shard scope planning failure", shard: "cli", failMatch: "list ./internal/cli/..."},
+			{name: "app scope planning failure", shard: "app", failMatch: "list ./internal/app/..."},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fakeBin := t.TempDir()
+				fakeGo := filepath.Join(fakeBin, "go")
+				script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+  *%q*)
+    printf 'injected planner failure: %%s\n' "$*" >&2
+    exit 42
+    ;;
+esac
+exec %q "$@"
+`, tc.failMatch, realGo)
+				if err := os.WriteFile(fakeGo, []byte(script), 0o755); err != nil {
+					t.Fatalf("write fake go wrapper: %v", err)
+				}
+				profile := filepath.Join(t.TempDir(), "should-not-exist.txt")
+				cmd := exec.Command("sh", shardRunner, "run-scoped", tc.shard, prevRef, headRef, profile)
+				cmd.Dir = root
+				cmd.Env = append(os.Environ(),
+					"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+					"DWS_COVERAGE_ROOT="+repo,
+					"TMPDIR="+t.TempDir(),
+				)
+				output, runErr := cmd.CombinedOutput()
+				if runErr == nil {
+					t.Fatalf("run-scoped %s unexpectedly succeeded despite %s:\n%s", tc.shard, tc.name, output)
+				}
+				if !strings.Contains(string(output), "injected planner failure") {
+					t.Fatalf("run-scoped %s failure output = %q, want injected planner failure", tc.shard, output)
+				}
+				if _, statErr := os.Stat(profile); !os.IsNotExist(statErr) {
+					t.Fatalf("failed run-scoped %s unexpectedly emitted profile %s", tc.shard, profile)
+				}
+			})
+		}
+	})
 }
 
 func TestCITestPackagePlanFailsClosedWhenGoListFails(t *testing.T) {

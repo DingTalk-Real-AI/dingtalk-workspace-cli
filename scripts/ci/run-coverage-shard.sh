@@ -75,17 +75,21 @@ if [ "$mode" = run-scoped ]; then
 	fi
 	coverpkg="$(printf '%s\n' "$changed_output" | paste -sd, -)"
 
+	impacted_raw="$workdir/impacted-raw"
 	impacted_all="$workdir/impacted-all"
 	DWS_TEST_PACKAGES_ROOT="$ROOT" \
 		"$TOOLS_ROOT/scripts/ci/changed-test-packages.sh" \
-		list "$base_ref" "$head_ref" | LC_ALL=C sort -u > "$impacted_all"
+		list "$base_ref" "$head_ref" > "$impacted_raw"
+	LC_ALL=C sort -u "$impacted_raw" > "$impacted_all"
 
 	profiles=''
 	if [ "$shard" != app ]; then
+		shard_scope_raw="$workdir/shard-scope-raw"
 		shard_scope="$workdir/shard-scope"
 		DWS_TEST_PACKAGES_ROOT="$ROOT" \
 			"$TOOLS_ROOT/scripts/ci/test-packages.sh" \
-			list-scoped-coverage "$shard" | LC_ALL=C sort -u > "$shard_scope"
+			list-scoped-coverage "$shard" > "$shard_scope_raw"
+		LC_ALL=C sort -u "$shard_scope_raw" > "$shard_scope"
 		package_output="$(LC_ALL=C comm -12 "$impacted_all" "$shard_scope")"
 		if [ -n "$package_output" ]; then
 			package_profile="$workdir/coverage-packages-$shard.txt"
@@ -107,10 +111,12 @@ if [ "$mode" = run-scoped ]; then
 	fi
 
 	if [ -n "$app_partitions" ]; then
+		app_scope_raw="$workdir/app-scope-raw"
 		app_scope="$workdir/app-scope"
 		DWS_TEST_PACKAGES_ROOT="$ROOT" \
 			"$TOOLS_ROOT/scripts/ci/test-packages.sh" \
-			list-scoped-coverage app | LC_ALL=C sort -u > "$app_scope"
+			list-scoped-coverage app > "$app_scope_raw"
+		LC_ALL=C sort -u "$app_scope_raw" > "$app_scope"
 		impacted_app="$(LC_ALL=C comm -12 "$impacted_all" "$app_scope")"
 		if [ -n "$impacted_app" ]; then
 			app_package_count="$(printf '%s\n' "$impacted_app" | wc -l | tr -d ' ')"
