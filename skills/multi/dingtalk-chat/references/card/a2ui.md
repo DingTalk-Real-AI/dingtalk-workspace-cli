@@ -113,7 +113,7 @@ dws chat message send-a2ui-card --conversation-id '<群ID>' --at-open-dingtalk-i
 
 To reply to a source message, pass `--reference-open-message-id '<openMessageId>'` to `chat message send-a2ui-card` for either a group or a direct conversation. Use the encrypted source message ID; the target service must support replies and authorize access to that message. The CLI trims surrounding whitespace and rejects empty or whitespace-only values with validation exit code 3 before any remote call. Omitting the flag sends an ordinary new message without `replyTo`.
 
-The unified `chat +messages-send --a2ui-messages` entry does not expose the reply option. Continue updating and finishing the reply card through `chat message update-a2ui-card` with its original `bizId`; do not resend the source message ID on updates. See [the wire mapping](schema.md).
+The unified `chat +messages-send --a2ui-messages` entry accepts the same `--reference-open-message-id` with the same validation; it is card-only there and is rejected for text, Markdown and media. Use `+messages-reply` for plain-text quote replies. A reference does not mention the source sender by itself; to notify them, also pass `--at-open-dingtalk-ids '<senderOpenDingTalkId>'` with a matching `<a atId="<senderOpenDingTalkId>">` tag in the card body, under the mention rules above. Continue updating and finishing the reply card through `chat message update-a2ui-card` with its original `bizId`; do not resend the source message ID on updates. See [the wire mapping](schema.md).
 
 ## 更新和完结
 
