@@ -34,9 +34,7 @@ func realHomeCacheDir(t *testing.T, pattern string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Cache bases must live under symlink-free ancestry: the platform walk
-	// opens each component with O_NOFOLLOW, and t.TempDir() on macOS sits
-	// behind the /var symlink.
+	// Shared overrides still require symlink-free ancestry.
 	dir, err := os.MkdirTemp(home, pattern)
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +277,12 @@ func TestCrossPlatformCoverageRepairFallbackUserCacheDirError(t *testing.T) {
 	if err != nil || value != nil {
 		t.Fatalf("user cache dir failure must keep live-only repair: value=%v err=%v", value, err)
 	}
+	if cause := TakeSchemaCacheFallbackError(); !errors.Is(cause, schemacache.ErrDisabled) {
+		t.Fatalf("missing user cache fallback reason: %v", cause)
+	}
+	if cause := TakeSchemaCacheFallbackError(); cause != nil {
+		t.Fatalf("reported fallback twice: %v", cause)
+	}
 	if repaired, readErr := os.ReadFile(filepath.Join(sharedV1, "meta.cache")); readErr != nil || string(repaired) != "corrupt" {
 		t.Fatalf("shared cache must stay untouched: err=%v content=%q", readErr, repaired)
 	}
@@ -368,7 +372,7 @@ func TestCrossPlatformCoverageRepairFallbackSerializesConcurrentPublishers(t *te
 	}
 	userV1 := filepath.Join(userBase, "dws", "schema", editionHex, "v1")
 	identityPath := filepath.Join(userV1, LocalSchemaCacheIdentityFileName())
-	record, identity, loadErr := readLocalSchemaCacheIdentityRecord(userV1)
+	record, identity, loadErr := readLocalSchemaCacheIdentityRecord(identityDirectory(userV1))
 	if loadErr != nil {
 		t.Fatalf("generation A sidecar missing: %v", loadErr)
 	}

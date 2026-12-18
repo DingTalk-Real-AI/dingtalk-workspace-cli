@@ -19,7 +19,7 @@ import (
 
 const (
 	localSchemaCacheIdentityVersion = 1
-	localSchemaCacheIdentityName    = "identity.json"
+	localSchemaCacheIdentityName    = schemacache.IdentityFileName
 	legacyIdentitySidecarGlob       = "identity.*.json"
 )
 
@@ -87,7 +87,7 @@ func TryLoadLocalSchemaCacheIdentity(edition string) (SchemaCacheIdentity, bool)
 		return SchemaCacheIdentity{}, false
 	}
 	defer cache.Close()
-	identity, err := loadLocalSchemaCacheIdentity(cache.Directory())
+	identity, err := loadLocalSchemaCacheIdentity(identityStore(cache))
 	if err != nil {
 		return SchemaCacheIdentity{}, false
 	}
@@ -103,8 +103,22 @@ func schemaCacheEditionMatches(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-func loadLocalSchemaCacheIdentity(directory string) (SchemaCacheIdentity, error) {
-	record, identity, err := readLocalSchemaCacheIdentityRecord(directory)
+// Windows and portable backends retain their path-based sidecar protocol.
+type identityDirectory string
+
+func identityStore(cache *schemacache.Cache) schemacache.IdentityStore {
+	if store, ok := cache.IdentityStore(); ok {
+		return store
+	}
+	return identityDirectory(cache.Directory())
+}
+
+func (dir identityDirectory) ReadIdentity() ([]byte, error) {
+	return os.ReadFile(filepath.Join(string(dir), localSchemaCacheIdentityName))
+}
+
+func loadLocalSchemaCacheIdentity(store schemacache.IdentityStore) (SchemaCacheIdentity, error) {
+	record, identity, err := readLocalSchemaCacheIdentityRecord(store)
 	if err != nil {
 		return SchemaCacheIdentity{}, err
 	}
@@ -124,16 +138,16 @@ func loadLocalSchemaCacheIdentity(directory string) (SchemaCacheIdentity, error)
 // binary digest without any side effect: a foreign generation's sidecar is
 // left in place so a concurrent publisher's commit is never destroyed by a
 // reader that does not hold the rebuild lock.
-func peekLocalSchemaCacheIdentity(directory string) (SchemaCacheIdentity, bool) {
-	record, identity, err := readLocalSchemaCacheIdentityRecord(directory)
+func peekLocalSchemaCacheIdentity(store schemacache.IdentityStore) (SchemaCacheIdentity, bool) {
+	record, identity, err := readLocalSchemaCacheIdentityRecord(store)
 	if err != nil || !binaryBuildIDMatches(record.BinaryBuildID, schemaCacheBinaryDigest()) {
 		return SchemaCacheIdentity{}, false
 	}
 	return identity, true
 }
 
-func readLocalSchemaCacheIdentityRecord(directory string) (localSchemaCacheIdentityRecord, SchemaCacheIdentity, error) {
-	payload, err := os.ReadFile(filepath.Join(directory, LocalSchemaCacheIdentityFileName()))
+func readLocalSchemaCacheIdentityRecord(store schemacache.IdentityStore) (localSchemaCacheIdentityRecord, SchemaCacheIdentity, error) {
+	payload, err := store.ReadIdentity()
 	if err != nil {
 		return localSchemaCacheIdentityRecord{}, SchemaCacheIdentity{}, err
 	}
@@ -171,7 +185,7 @@ func binaryBuildIDMatches(stored string, running [sha256.Size]byte) bool {
 	return stored == hex.EncodeToString(running[:])
 }
 
-func persistLocalSchemaCacheIdentity(directory string, identity SchemaCacheIdentity) error {
+func persistLocalSchemaCacheIdentity(store schemacache.IdentityStore, identity SchemaCacheIdentity) error {
 	if err := identity.Validate(); err != nil {
 		return err
 	}
@@ -197,7 +211,11 @@ func persistLocalSchemaCacheIdentity(directory string, identity SchemaCacheIdent
 	if err != nil {
 		return err
 	}
-	payload = append(payload, '\n')
+	return store.WriteIdentity(append(payload, '\n'))
+}
+
+func (dir identityDirectory) WriteIdentity(payload []byte) error {
+	directory := string(dir)
 	staging, err := createLocalIdentityTempFile(directory, ".identity-*.tmp")
 	if err != nil {
 		return err
@@ -284,8 +302,17 @@ func schemaCacheInvalidationBases() []string {
 			add(filepath.Join(pd, "dws"))
 		}
 	}
-	if cache, err := schemaCacheUserCacheDir(); err == nil {
-		add(cache)
+	if cache, err := schemaCacheUserCacheDir(); err == nil && filepath.IsAbs(cache) {
+		// Only the user base may be an alias. Invalidation never creates
+		// directories, so an unresolved base has nothing to clear.
+		switch schemaCacheRuntimeGOOS() {
+		case "darwin", "linux":
+			if resolved, err := filepath.EvalSymlinks(cache); err == nil {
+				add(resolved)
+			}
+		default:
+			add(cache)
+		}
 	}
 	return bases
 }
@@ -295,44 +322,28 @@ func clearSchemaTreeIdentities(schemaTree string) {
 	if filepath.Base(schemaTree) != "schema" || filepath.Base(filepath.Dir(schemaTree)) != "dws" {
 		return
 	}
-	// Pin the cache base directory object before anything else: os.OpenRoot
-	// binds the opened directory itself, so a writable ancestor or DWS-owned
-	// component that is swapped after validation cannot redirect the
-	// recursive cleanup outside the selected cache base — every remaining
-	// lookup is resolved relative to that descriptor and confined by it.
-	// The lstat level checks below stay as defense in depth (they reject the
-	// static symlink case without any race); arbitrary-depth ancestor
-	// rejection is intentionally out of scope because platform-conventional
-	// symlinked ancestors (e.g. /var on macOS) are legitimate cache
-	// locations, matching the runtime's own ancestry rules.
+	// The Unix user base was resolved above. Reject symlinked overrides
+	// and confine both the component checks and cleanup to the same root.
 	base := filepath.Dir(filepath.Dir(schemaTree))
-	if root, err := os.OpenRoot(base); err == nil {
-		defer root.Close()
-		if !schemaTreeComponentsSafe(schemaTree) {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	info, err := os.Lstat(base)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	if pinned, err := root.Stat("."); err != nil || !os.SameFile(info, pinned) {
+		return
+	}
+	relative := filepath.Join("dws", "schema")
+	for _, level := range []string{"dws", relative} {
+		if info, err := root.Lstat(level); err != nil || !info.IsDir() {
 			return
 		}
-		clearIdentityFilesUnderRoot(root, filepath.Join("dws", "schema"))
 	}
-}
-
-// schemaTreeComponentsSafe lstats the DWS-owned levels only: the cache base,
-// its dws child, and the schema tree. Arbitrary-depth ancestor rejection is
-// intentionally out of scope — platform-conventional symlinked ancestors
-// (e.g. /var on macOS) are legitimate cache locations and are excluded from
-// the runtime's own ancestry rules for the same reason. A missing level
-// means there is nothing to invalidate.
-func schemaTreeComponentsSafe(schemaTree string) bool {
-	base := filepath.Dir(filepath.Dir(schemaTree))
-	for _, level := range []string{base, filepath.Join(base, "dws"), schemaTree} {
-		info, err := os.Lstat(level)
-		if err != nil {
-			return false
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return false
-		}
-	}
-	return true
+	clearIdentityFilesUnderRoot(root, relative)
 }
 
 func clearIdentityFilesUnderRoot(root *os.Root, relative string) {

@@ -4,9 +4,12 @@
 package app
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -14,6 +17,29 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/schemacache"
 	"github.com/spf13/cobra"
 )
+
+func TestCrossPlatformCoverageSchemaCacheFallbackDebugOnly(t *testing.T) {
+	root := NewRootCommand()
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	cause := fmt.Errorf("%w: %s", schemacache.ErrUnsafePath, "cache/dws/schema")
+	reportSchemaCacheFallback(root, cause)
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected default diagnostic: %q", stderr.String())
+	}
+	if err := root.PersistentFlags().Set("debug", "true"); err != nil {
+		t.Fatal(err)
+	}
+	reportSchemaCacheFallback(root, nil)
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected cache hit diagnostic: %q", stderr.String())
+	}
+	reportSchemaCacheFallback(root, cause)
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), cause.Error()) || !strings.Contains(stderr.String(), "rebuilding") {
+		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
 
 func TestCrossPlatformCoverageProductionSchemaCacheEnablesOnWindows(t *testing.T) {
 	oldOS, oldArch := schemaCacheGOOS, schemaCacheGOARCH
