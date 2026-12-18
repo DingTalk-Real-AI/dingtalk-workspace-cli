@@ -1482,16 +1482,16 @@ function Install-BinaryFromSource {
         if ($LASTEXITCODE -ne 0) { throw "go build failed with exit code $LASTEXITCODE" }
 
         $targetArch = Get-Arch
-        $payloadSource = Join-Path $Root "third_party\runtimepayload\20261104\windows\$targetArch\x7k2m9p4q1w864.dll"
-        $preparedPayload = Join-Path $tmpPayloadRoot "20261104"
+        $payloadSource = Join-Path $Root "third_party\runtimepayload\20261216\windows\$targetArch\x7k2m9p4q1w864.dll"
+        $preparedPayload = Join-Path $tmpPayloadRoot "20261216"
         New-Item -ItemType Directory -Path $preparedPayload -Force | Out-Null
         $preparedLibrary = Join-Path $preparedPayload "x7k2m9p4q1w864.dll"
         Copy-Item -LiteralPath $payloadSource -Destination $preparedLibrary -Force
         $preparedConfig = Join-Path $preparedPayload "skt.bin"
-        Copy-Item -LiteralPath (Join-Path $Root "third_party\runtimepayload\20261104\windows\skt.bin") -Destination $preparedConfig -Force
+        Copy-Item -LiteralPath (Join-Path $Root "third_party\runtimepayload\20261216\windows\skt.bin") -Destination $preparedConfig -Force
         $manifest = [ordered]@{
             format_version = 3
-            payload_version = "20261104"
+            payload_version = "20261216"
             target = "windows/$targetArch"
             library = "x7k2m9p4q1w864.dll"
             library_sha256 = (Get-FileHash -LiteralPath $preparedLibrary -Algorithm SHA256).Hash.ToLowerInvariant()
