@@ -32,7 +32,10 @@ versions. Missing or older packages fall back to the bundled archives.
 Node.js verifies SHA256 and extracts them with built-in modules.
 The executable stays at `vendor/dws`. OpenHarmony uses physical Skill
 copies in the canonical store and Agent directories that need their own
-copies. The underlying file moves still require hard-link support.
+copies. When a filesystem blocks hard links (for example, with `EPERM`),
+the installer and updater copy regular files without overwriting existing
+targets, preserve permissions, then remove the source. Cross-device moves
+continue to use verified staging.
 
 ## Build
 
