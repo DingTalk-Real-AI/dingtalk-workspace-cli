@@ -432,3 +432,89 @@ func TestCrossPlatformCoverageAdjacentActualSymlinkAndWorkingDirectory(t *testin
 		}
 	}
 }
+
+func TestCrossPlatformCoverageCachedLibraryLocator(t *testing.T) {
+	t.Run("nil locator returns error without caching", func(t *testing.T) {
+		locator := newCachedLibraryLocator(nil)
+		if path, err := locator.Resolve(); err == nil || path != "" {
+			t.Fatalf("nil locator = %q, %v; want error", path, err)
+		}
+	})
+
+	t.Run("failure and empty path are not cached, subsequent success is cached", func(t *testing.T) {
+		var calls atomic.Int32
+		locator := newCachedLibraryLocator(func() (string, error) {
+			switch calls.Add(1) {
+			case 1:
+				return "", errors.New("transient error")
+			case 2:
+				return "", nil
+			default:
+				return "/resolved/runtime/lib", nil
+			}
+		})
+
+		if path, err := locator.Resolve(); err == nil || path != "" {
+			t.Fatalf("first resolve = %q, %v; want error", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "" {
+			t.Fatalf("second resolve = %q, %v; want empty nil", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "/resolved/runtime/lib" {
+			t.Fatalf("third resolve = %q, %v; want /resolved/runtime/lib", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "/resolved/runtime/lib" {
+			t.Fatalf("fourth resolve = %q, %v; want cached path", path, err)
+		}
+		if got := calls.Load(); got != 3 {
+			t.Fatalf("underlying locate calls = %d, want 3", got)
+		}
+	})
+
+	t.Run("concurrent callers invoke underlying locator once", func(t *testing.T) {
+		var calls atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		locator := newCachedLibraryLocator(func() (string, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return "/shared/runtime/lib", nil
+		})
+
+		const workers = 16
+		results := make(chan string, workers)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				path, err := locator.Resolve()
+				if err != nil {
+					t.Errorf("concurrent resolve error: %v", err)
+					return
+				}
+				results <- path
+			}()
+		}
+		<-started
+		close(release)
+		wg.Wait()
+		close(results)
+
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("concurrent locate calls = %d, want 1", got)
+		}
+		count := 0
+		for path := range results {
+			if path != "/shared/runtime/lib" {
+				t.Fatalf("concurrent path = %q, want /shared/runtime/lib", path)
+			}
+			count++
+		}
+		if count != workers {
+			t.Fatalf("received %d results, want %d", count, workers)
+		}
+	})
+}

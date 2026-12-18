@@ -453,3 +453,251 @@ func TestCrossPlatformCoverageAgentCacheEdgeCasesAndAncestryWalker(t *testing.T)
 	testseam.Swap(t, &userCacheDir, func() (string, error) { return fileAsDir, nil })
 	storeCachedAgentSnapshot(key, validSnap)
 }
+
+func TestCrossPlatformCoverageAgentCacheAnchoringAndWrapperIsolation(t *testing.T) {
+	t.Setenv(disableAgentCacheEnv, "")
+	now := time.Unix(1_795_700_000, 0)
+	cacheDir := t.TempDir()
+	testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+	testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+
+	storedKeys := make(chan string, 16)
+	testseam.Swap(t, &agentCacheStore, func(key string, snapshot AgentSnapshot) {
+		storeCachedAgentSnapshot(key, snapshot)
+		storedKeys <- key
+	})
+	waitKey := func() string {
+		t.Helper()
+		select {
+		case k := <-storedKeys:
+			return k
+		case <-time.After(time.Second):
+			t.Fatal("async cache store did not complete")
+			return ""
+		}
+	}
+
+	var collectCalls atomic.Int32
+	newProvider := func(raw []byte) *agentProvider {
+		return &agentProvider{
+			locate:   successfulLocator,
+			timeout:  time.Second,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				collectCalls.Add(1)
+				return raw, 0, nil
+			},
+		}
+	}
+
+	terminal := ancestorProcess{PID: 50, PPID: 1, StartTime: 1000, Comm: "terminal"}
+	hostAgent := ancestorProcess{PID: 100, PPID: 1, StartTime: 2000, Comm: "host-agent"}
+	shell := ancestorProcess{PID: 200, PPID: 100, StartTime: 3000, Comm: "zsh"}
+
+	// 1. Extended transparent wrapper allowlist normalizes to the same host key.
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{hostAgent}, true
+	})
+	hostKey, ok := computeAgentCacheKey()
+	if !ok {
+		t.Fatal("expected host cache key")
+	}
+	for _, wrapper := range []string{
+		"sh", "bash", "zsh", "cmd", "pwsh",
+		"env", "/usr/bin/env", "timeout", "gtimeout", "nice", "nohup",
+		"time", "xargs", "stdbuf", "setsid", "-env", "timeout.exe",
+	} {
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{
+				{PID: 9001, PPID: 200, StartTime: 9001, Comm: wrapper},
+				shell,
+				hostAgent,
+			}, true
+		})
+		gotKey, ok := computeAgentCacheKey()
+		if !ok || gotKey != hostKey {
+			t.Fatalf("wrapper %q changed cache key: got %q want %q", wrapper, gotKey, hostKey)
+		}
+	}
+
+	// 2. Scenario 1: Shared parent caches AgentUnknown first, then a freshly launched
+	// non-wrapper agent (100ms old) MUST miss instead of reusing AgentUnknown.
+	unknownRaw := []byte(`{"agent":0,"match_tier":"none","os":"mac","execution_mode":"local"}`)
+	claudeRaw := []byte(`{"agent":11,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":110}}`)
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{terminal}, true
+	})
+	termSnap := newProvider(unknownRaw).resolve()
+	if termSnap.State != AgentUnknown || collectCalls.Load() != 1 {
+		t.Fatalf("terminal baseline = %+v calls=%d", termSnap, collectCalls.Load())
+	}
+	termKey := computeAgentCacheKeyForChain([]ancestorProcess{terminal})
+	if got := waitKey(); got != termKey {
+		t.Fatalf("terminal stored key = %q, want %q", got, termKey)
+	}
+
+	freshClaude := ancestorProcess{PID: 110, PPID: 50, StartTime: now.Add(-100 * time.Millisecond).UnixNano(), Comm: "claude"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{freshClaude, terminal}, true
+	})
+	claudeSnap := newProvider(claudeRaw).resolve()
+	if claudeSnap.State != StateReady || claudeSnap.AgentID != 11 || collectCalls.Load() != 2 {
+		t.Fatalf("fresh agent reused parent AgentUnknown cache: %+v calls=%d", claudeSnap, collectCalls.Load())
+	}
+	claudeKey := computeAgentCacheKeyForChain([]ancestorProcess{freshClaude, terminal})
+	if got := waitKey(); got != claudeKey {
+		t.Fatalf("claude stored key = %q, want %q", got, claudeKey)
+	}
+
+	// 3. Scenario 2: Shared parent caches AgentA (StateReady), then freshly launched
+	// AgentB (100ms old) MUST miss and stay isolated from AgentA.
+	agentA := ancestorProcess{PID: 120, PPID: 50, StartTime: now.Add(-time.Minute).UnixNano(), Comm: "agent-a"}
+	agentARaw := []byte(`{"agent":12,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":120}}`)
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{agentA, terminal}, true
+	})
+	snapA := newProvider(agentARaw).resolve()
+	if snapA.State != StateReady || snapA.AgentID != 12 || collectCalls.Load() != 3 {
+		t.Fatalf("agentA = %+v calls=%d", snapA, collectCalls.Load())
+	}
+	agentAKey := computeAgentCacheKeyForChain([]ancestorProcess{agentA, terminal})
+	if got := waitKey(); got != agentAKey {
+		t.Fatalf("agentA stored key = %q, want %q", got, agentAKey)
+	}
+
+	agentB := ancestorProcess{PID: 130, PPID: 50, StartTime: now.Add(-100 * time.Millisecond).UnixNano(), Comm: "agent-b"}
+	agentBRaw := []byte(`{"agent":13,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":130}}`)
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{agentB, terminal}, true
+	})
+	snapB := newProvider(agentBRaw).resolve()
+	if snapB.State != StateReady || snapB.AgentID != 13 || collectCalls.Load() != 4 {
+		t.Fatalf("fresh agentB hit agentA cache: %+v calls=%d", snapB, collectCalls.Load())
+	}
+	agentBKey := computeAgentCacheKeyForChain([]ancestorProcess{agentB, terminal})
+	if got := waitKey(); got != agentBKey || agentBKey == agentAKey {
+		t.Fatalf("agentB stored key = %q, want isolated key %q", got, agentBKey)
+	}
+	// Re-checking AgentA still returns AgentA from cache without extra native collection.
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{agentA, terminal}, true
+	})
+	if snapA2 := newProvider(agentARaw).resolve(); snapA2.State != StateReady || snapA2.AgentID != 12 || collectCalls.Load() != 4 {
+		t.Fatalf("agentA cache overwritten: %+v calls=%d", snapA2, collectCalls.Load())
+	}
+
+	// 4. Scenario 3: HostAgent positive anchoring via process.pid writes both anchorKey
+	// and primaryKey; transparent wrappers (sh/env/timeout/time) hit HostAgent, while
+	// a freshly launched SubAgent (100ms old) MUST NOT hit HostAgent.
+	hostRaw := []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":100}}`)
+	batchScript := ancestorProcess{PID: 400, PPID: 100, StartTime: 4000, Comm: "python3"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{batchScript, hostAgent}, true
+	})
+	hostAnchorSnap := newProvider(hostRaw).resolve()
+	if hostAnchorSnap.State != StateReady || hostAnchorSnap.AgentID != 7 || collectCalls.Load() != 5 {
+		t.Fatalf("host anchoring call = %+v calls=%d", hostAnchorSnap, collectCalls.Load())
+	}
+	anchorKey := computeAgentCacheKeyForChain([]ancestorProcess{hostAgent})
+	scriptPrimaryKey := computeAgentCacheKeyForChain([]ancestorProcess{batchScript, hostAgent})
+	k1, k2 := waitKey(), waitKey()
+	if k1 != anchorKey || k2 != scriptPrimaryKey {
+		t.Fatalf("anchored store keys = (%q, %q), want (%q, %q)", k1, k2, anchorKey, scriptPrimaryKey)
+	}
+	// Repeat call from the same script hits primaryKey directly.
+	if repeat := newProvider(hostRaw).resolve(); repeat.State != StateReady || repeat.AgentID != 7 || collectCalls.Load() != 5 {
+		t.Fatalf("repeat script call missed primary cache: %+v calls=%d", repeat, collectCalls.Load())
+	}
+	// Transparent wrappers under HostAgent hit the anchored HostAgent entry.
+	for _, wrapper := range []string{"sh", "env", "timeout", "time"} {
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{
+				{PID: 9100, PPID: 200, StartTime: 9100, Comm: wrapper},
+				shell,
+				hostAgent,
+			}, true
+		})
+		hit := newProvider(hostRaw).resolve()
+		if hit.State != StateReady || hit.AgentID != 7 || collectCalls.Load() != 5 {
+			t.Fatalf("transparent wrapper %q missed anchored HostAgent cache: %+v calls=%d", wrapper, hit, collectCalls.Load())
+		}
+	}
+	// Freshly launched SubAgent (100ms old) under HostAgent MUST NOT hit HostAgent.
+	subAgent := ancestorProcess{PID: 300, PPID: 200, StartTime: now.Add(-100 * time.Millisecond).UnixNano(), Comm: "sub-agent"}
+	subAgentRaw := []byte(`{"agent":9,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":300}}`)
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{subAgent, shell, hostAgent}, true
+	})
+	subSnap := newProvider(subAgentRaw).resolve()
+	if subSnap.State != StateReady || subSnap.AgentID != 9 || collectCalls.Load() != 6 {
+		t.Fatalf("fresh SubAgent falsely hit HostAgent cache: %+v calls=%d", subSnap, collectCalls.Load())
+	}
+	subKey := computeAgentCacheKeyForChain([]ancestorProcess{subAgent, shell, hostAgent})
+	if got := waitKey(); got != subKey {
+		t.Fatalf("SubAgent stored key = %q, want %q", got, subKey)
+	}
+
+	// 5. Direct helper coverage: transparent-wrapper lookup walk, store key anchoring, and edge cases.
+	exe := resolveAgentCacheExeIdentity()
+	// Lookup penetrates leading transparent wrappers to hit anchored HostAgent.
+	if cached, _, hit := lookupCachedAgentForChainWithIdentity([]ancestorProcess{
+		{PID: 9200, PPID: 200, StartTime: 9200, Comm: "env"},
+		shell,
+		hostAgent,
+	}, exe, loadCachedAgentSnapshot); !hit || cached.AgentID != 7 {
+		t.Fatalf("transparent wrapper lookup walk = (%+v, %v), want AgentID=7 hit", cached, hit)
+	}
+	// Lookup stops immediately on any non-wrapper process even when HostAgent is cached above it.
+	if _, _, hit := lookupCachedAgentForChainWithIdentity([]ancestorProcess{
+		{PID: 9201, PPID: 200, StartTime: now.Add(-10 * time.Millisecond).UnixNano(), Comm: "python3"},
+		shell,
+		hostAgent,
+	}, exe, loadCachedAgentSnapshot); hit {
+		t.Fatal("non-wrapper process unexpectedly penetrated to HostAgent cache")
+	}
+	// Store keys for StateReady with empty primaryKey returns anchorKey alone.
+	if keys := resolveAgentCacheStoreKeys([]ancestorProcess{batchScript, hostAgent}, "", exe, AgentSnapshot{State: StateReady, raw: hostRaw}); len(keys) != 1 || keys[0] != anchorKey {
+		t.Fatalf("StateReady anchor-only store keys = %v, want [%s]", keys, anchorKey)
+	}
+	// Store keys for AgentUnknown skips only transparent wrappers (not unknown processes).
+	if keys := resolveAgentCacheStoreKeys([]ancestorProcess{
+		{PID: 9300, PPID: 50, StartTime: 9300, Comm: "env"},
+		terminal,
+	}, "ignored-wrapper-primary", exe, AgentSnapshot{State: AgentUnknown, raw: unknownRaw}); len(keys) != 1 || keys[0] != termKey {
+		t.Fatalf("AgentUnknown wrapper store keys = %v, want [%s]", keys, termKey)
+	}
+	if keys := resolveAgentCacheStoreKeys([]ancestorProcess{
+		{PID: 9301, PPID: 50, StartTime: 9301, Comm: "python3"},
+		terminal,
+	}, "py-primary", exe, AgentSnapshot{State: AgentUnknown, raw: unknownRaw}); len(keys) != 1 || keys[0] != "py-primary" {
+		t.Fatalf("AgentUnknown non-wrapper store keys = %v, want [py-primary]", keys)
+	}
+
+	if got := extractMatchedAgentPID(nil); got != 0 {
+		t.Fatalf("extractMatchedAgentPID(nil) = %d", got)
+	}
+	if got := extractMatchedAgentPID([]byte(`invalid`)); got != 0 {
+		t.Fatalf("extractMatchedAgentPID(invalid) = %d", got)
+	}
+	if got := extractMatchedAgentPID([]byte(`{"process":{"pid":-1}}`)); got != 0 {
+		t.Fatalf("extractMatchedAgentPID(-1) = %d", got)
+	}
+	if _, _, hit := lookupCachedAgentForChainWithIdentity(nil, exe, loadCachedAgentSnapshot); hit {
+		t.Fatal("empty chain hit cache")
+	}
+	if keys := resolveAgentCacheStoreKeys(nil, "", exe, AgentSnapshot{State: StateError}); len(keys) != 0 {
+		t.Fatalf("error snapshot produced store keys: %v", keys)
+	}
+	if keys := resolveAgentCacheStoreKeys(nil, "", exe, AgentSnapshot{State: StateReady, raw: hostRaw}); len(keys) != 0 {
+		t.Fatalf("empty primaryKey and chain produced store keys: %v", keys)
+	}
+
+	// Fallback branch when ancestry fails but agentCacheKey succeeds.
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) { return nil, false })
+	testseam.Swap(t, &agentCacheKey, func() (string, bool) { return anchorKey, true })
+	beforeFallback := collectCalls.Load()
+	fallbackHit := newProvider(hostRaw).resolve()
+	if fallbackHit.State != StateReady || fallbackHit.AgentID != 7 || collectCalls.Load() != beforeFallback {
+		t.Fatalf("agentCacheKey fallback missed cache: %+v calls=%d", fallbackHit, collectCalls.Load())
+	}
+}

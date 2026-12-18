@@ -36,6 +36,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/safety"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
@@ -822,6 +823,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	nonRefreshableAuth := hasPluginAuth || hasRequestToken
 
 	authToken := ""
+	var prewarmedRuntimeContext <-chan runtimecontext.Result
 	if hasRequestToken {
 		reportActor(audit.Actor{}, true)
 		authToken = requestToken
@@ -835,6 +837,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		reportActor(audit.Actor{}, true)
 		authToken = pluginAuth.Token
 	} else if !invocation.DryRun && (r.globalFlags == nil || !r.globalFlags.Mock) {
+		if shouldPrewarmRuntimeContext(invocation, endpoint, isRunner) {
+			prewarmedRuntimeContext = resolveRuntimeContextAsync()
+		}
 		snapshot, tokenErr := runnerResolveAuthSnapshot(r, ctx)
 		if tokenErr != nil {
 			reportActor(audit.Actor{}, true)
@@ -933,7 +938,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		// metadata is resolved exactly once per invocation and is excluded from
 		// helper-only service-discovery requests; x-dingtalk-ext is attached to
 		// mcp-meta only for trusted official DingTalk MCP gateways.
-		tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForRunner(ctx, r, invocation, endpoint))
+		tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForRunnerWithRuntimeContext(ctx, r, invocation, endpoint, prewarmedRuntimeContext))
 	}
 
 	tc.ExtraHeaders = applyDelegatorHeaders(ctx, tc.ExtraHeaders, endpoint, invocation, hasPluginAuth || hasRequestToken)

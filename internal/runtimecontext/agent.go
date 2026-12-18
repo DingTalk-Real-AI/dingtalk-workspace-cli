@@ -56,7 +56,7 @@ type agentProvider struct {
 	useCache bool
 }
 
-var defaultAgentProvider = &agentProvider{collect: collectNativeAgent, locate: resolveLibraryPath, timeout: agentTimeout, useCache: true}
+var defaultAgentProvider = &agentProvider{collect: collectNativeAgent, locate: defaultCachedLibraryLocator.Resolve, timeout: agentTimeout, useCache: true}
 
 // ResolveAgent collects full_info=0 in the original CLI process once. Timeout
 // publishes a final snapshot; a late native result is released and discarded.
@@ -65,6 +65,8 @@ func ResolveAgent() AgentSnapshot { return defaultAgentProvider.resolve() }
 type agentCollectOutcome struct {
 	snapshot  AgentSnapshot
 	cacheKey  string
+	normChain []ancestorProcess
+	exe       agentCacheExeIdentity
 	fromCache bool
 }
 
@@ -75,6 +77,7 @@ func (p *agentProvider) resolve() AgentSnapshot {
 		defer timer.Stop()
 		useCache := p.useCache
 		computeKey := agentCacheKey
+		resolveAncestry := agentCacheAncestry
 		lookupCache := agentCacheLookup
 		storeCache := agentCacheStore
 		go func() {
@@ -83,12 +86,31 @@ func (p *agentProvider) resolve() AgentSnapshot {
 			}
 			defer func() { _ = recover(); done <- outcome }()
 			if useCache {
-				if key, ok := computeKey(); ok {
-					outcome.cacheKey = key
-					if cached, hit := lookupCache(key); hit {
-						outcome.snapshot = cached
-						outcome.fromCache = true
-						return
+				usedChain := false
+				if !agentCacheDisabled() {
+					if chain, ok := resolveAncestry(); ok && len(chain) > 0 {
+						usedChain = true
+						normChain := normalizeAncestryForCache(chain)
+						exe := resolveAgentCacheExeIdentity()
+						outcome.normChain = normChain
+						outcome.exe = exe
+						cached, primaryKey, hit := lookupCachedAgentForChainWithIdentity(normChain, exe, lookupCache)
+						outcome.cacheKey = primaryKey
+						if hit {
+							outcome.snapshot = cached
+							outcome.fromCache = true
+							return
+						}
+					}
+				}
+				if !usedChain {
+					if key, ok := computeKey(); ok {
+						outcome.cacheKey = key
+						if cached, hit := lookupCache(key); hit {
+							outcome.snapshot = cached
+							outcome.fromCache = true
+							return
+						}
 					}
 				}
 			}
@@ -103,12 +125,17 @@ func (p *agentProvider) resolve() AgentSnapshot {
 		select {
 		case outcome := <-done:
 			p.result = outcome.snapshot
-			if !outcome.fromCache && outcome.cacheKey != "" && (p.result.State == StateReady || p.result.State == AgentUnknown) {
-				snapshot := p.result.clone()
-				go func() {
-					defer func() { _ = recover() }()
-					storeCache(outcome.cacheKey, snapshot)
-				}()
+			if !outcome.fromCache && (p.result.State == StateReady || p.result.State == AgentUnknown) {
+				keys := resolveAgentCacheStoreKeys(outcome.normChain, outcome.cacheKey, outcome.exe, p.result)
+				if len(keys) > 0 {
+					snapshot := p.result.clone()
+					go func() {
+						defer func() { _ = recover() }()
+						for _, key := range keys {
+							storeCache(key, snapshot)
+						}
+					}()
+				}
 			}
 		case <-timer.C:
 			p.result = AgentSnapshot{State: StateTimeout, ErrorCategory: "collection_timeout"}
