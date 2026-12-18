@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,9 +45,10 @@ type cachedAgentRecord struct {
 }
 
 var (
-	agentCacheNow        = time.Now
-	agentCacheMaxEntries = 64
-	agentCacheAncestry   = func() ([]ancestorProcess, bool) {
+	agentCacheNow          = time.Now
+	agentCacheMaxEntries   = 64
+	transientWrapperMaxAge = 5 * time.Second
+	agentCacheAncestry     = func() ([]ancestorProcess, bool) {
 		return collectProcessAncestry(agentCacheMaxDepth)
 	}
 	agentCacheKey        = computeAgentCacheKey
@@ -82,26 +84,197 @@ func walkProcessAncestry(startPID, maxDepth int, minPID int, lookup func(int) (a
 	return chain, len(chain) > 0
 }
 
-// normalizeAncestryForCache drops immediate transient wrapper shells (e.g. an
-// ephemeral "zsh -lc ..." spawned per tool call) when a longer-lived ancestor
-// exists above them, so consecutive tool calls from the same host agent share
-// one cache key instead of creating a new entry per shell invocation.
+// normalizeAncestryForCache drops immediate transient passthrough wrappers
+// (such as ephemeral shells or env/timeout/xargs launchers) when a longer-lived
+// ancestor exists above them, so consecutive tool calls from the same host
+// agent share one cache key instead of creating a new entry per invocation.
 func normalizeAncestryForCache(chain []ancestorProcess) []ancestorProcess {
-	for len(chain) > 1 && isTransientShell(chain[0].Comm) {
+	for len(chain) > 1 && isTransientWrapper(chain[0].Comm) {
 		chain = chain[1:]
 	}
 	return chain
 }
 
-func isTransientShell(comm string) bool {
+func isTransientWrapper(comm string) bool {
 	name := strings.ToLower(strings.TrimPrefix(filepath.Base(strings.TrimSpace(comm)), "-"))
 	name = strings.TrimSuffix(name, ".exe")
 	switch name {
-	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "cmd", "powershell", "pwsh":
+	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "cmd", "powershell", "pwsh",
+		"env", "timeout", "gtimeout", "nice", "nohup", "time", "xargs", "stdbuf", "setsid":
 		return true
 	default:
 		return false
 	}
+}
+
+func isShortLivedProcess(proc ancestorProcess, now time.Time) bool {
+	age, ok := processAge(proc, now)
+	return ok && age >= 0 && age < transientWrapperMaxAge
+}
+
+func unixNanoProcessAge(startUnixNano int64, now time.Time) (time.Duration, bool) {
+	if startUnixNano <= 0 {
+		return 0, false
+	}
+	age := now.Sub(time.Unix(0, startUnixNano))
+	if age < 0 {
+		return 0, false
+	}
+	return age, true
+}
+
+func parseLinuxBootTime(data []byte) (int64, bool) {
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "btime" {
+			btime, err := strconv.ParseInt(fields[1], 10, 64)
+			if err != nil || btime <= 0 {
+				return 0, false
+			}
+			return btime, true
+		}
+	}
+	return 0, false
+}
+
+func linuxTicksProcessAge(startTicks, bootTimeSec, clkTck int64, now time.Time) (time.Duration, bool) {
+	if startTicks <= 0 || bootTimeSec <= 0 || clkTck <= 0 {
+		return 0, false
+	}
+	sec := startTicks / clkTck
+	remTicks := startTicks % clkTck
+	startAt := time.Unix(bootTimeSec+sec, remTicks*int64(time.Second)/clkTck)
+	age := now.Sub(startAt)
+	if age < 0 {
+		return 0, false
+	}
+	return age, true
+}
+
+type agentCacheExeIdentity struct {
+	size    int64
+	modUnix int64
+}
+
+func resolveAgentCacheExeIdentity() agentCacheExeIdentity {
+	var id agentCacheExeIdentity
+	if executable, err := osExecutable(); err == nil {
+		if resolved, err := evalSymlinks(executable); err == nil {
+			executable = resolved
+		}
+		if info, err := os.Stat(executable); err == nil {
+			id.size = info.Size()
+			id.modUnix = info.ModTime().UnixNano()
+		}
+	}
+	return id
+}
+
+func computeAgentCacheKeyForChain(chain []ancestorProcess) string {
+	return computeAgentCacheKeyForChainWithIdentity(chain, resolveAgentCacheExeIdentity())
+}
+
+func computeAgentCacheKeyForChainWithIdentity(chain []ancestorProcess, exe agentCacheExeIdentity) string {
+	// Fixed primitive struct; json.Marshal cannot fail.
+	material, _ := json.Marshal(struct {
+		Version        int               `json:"v"`
+		PayloadVersion string            `json:"pv"`
+		Target         string            `json:"t"`
+		UID            int               `json:"u"`
+		ExeSize        int64             `json:"es"`
+		ExeMod         int64             `json:"em"`
+		Chain          []ancestorProcess `json:"c"`
+	}{
+		Version:        agentCacheFormatVersion,
+		PayloadVersion: PayloadVersion,
+		Target:         currentGOOS + "/" + currentGOARCH,
+		UID:            os.Geteuid(),
+		ExeSize:        exe.size,
+		ExeMod:         exe.modUnix,
+		Chain:          chain,
+	})
+	sum := sha256.Sum256(material)
+	return hex.EncodeToString(sum[:])
+}
+
+func extractMatchedAgentPID(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var payload struct {
+		Process struct {
+			PID int `json:"pid"`
+		} `json:"process"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || payload.Process.PID <= 0 {
+		return 0
+	}
+	return payload.Process.PID
+}
+
+func lookupCachedAgentForChainWithIdentity(
+	normChain []ancestorProcess,
+	exe agentCacheExeIdentity,
+	now time.Time,
+	lookup func(string) (AgentSnapshot, bool),
+) (snapshot AgentSnapshot, primaryKey string, hit bool) {
+	if len(normChain) == 0 || lookup == nil {
+		return AgentSnapshot{}, "", false
+	}
+	for i := 0; i < len(normChain); i++ {
+		key := computeAgentCacheKeyForChainWithIdentity(normChain[i:], exe)
+		if i == 0 {
+			primaryKey = key
+		}
+		if cached, ok := lookup(key); ok {
+			return cached, primaryKey, true
+		}
+		if i+1 >= len(normChain) {
+			break
+		}
+		if !isTransientWrapper(normChain[i].Comm) && !isShortLivedProcess(normChain[i], now) {
+			break
+		}
+	}
+	return AgentSnapshot{}, primaryKey, false
+}
+
+func resolveAgentCacheStoreKeys(
+	normChain []ancestorProcess,
+	primaryKey string,
+	exe agentCacheExeIdentity,
+	snapshot AgentSnapshot,
+	now time.Time,
+) []string {
+	if (snapshot.State != StateReady && snapshot.State != AgentUnknown) || snapshot.ErrorCode != 0 || len(snapshot.raw) == 0 {
+		return nil
+	}
+	if snapshot.State == StateReady && len(normChain) > 1 {
+		if matchedPID := extractMatchedAgentPID(snapshot.raw); matchedPID > 0 {
+			for idx := 1; idx < len(normChain); idx++ {
+				if normChain[idx].PID == matchedPID {
+					anchorKey := computeAgentCacheKeyForChainWithIdentity(normChain[idx:], exe)
+					if !isShortLivedProcess(normChain[0], now) && primaryKey != "" && primaryKey != anchorKey {
+						return []string{anchorKey, primaryKey}
+					}
+					return []string{anchorKey}
+				}
+			}
+		}
+	}
+	if snapshot.State == AgentUnknown && len(normChain) > 1 {
+		idx := 0
+		for idx+1 < len(normChain) && (isTransientWrapper(normChain[idx].Comm) || isShortLivedProcess(normChain[idx], now)) {
+			idx++
+		}
+		if idx > 0 {
+			return []string{computeAgentCacheKeyForChainWithIdentity(normChain[idx:], exe)}
+		}
+	}
+	if primaryKey == "" {
+		return nil
+	}
+	return []string{primaryKey}
 }
 
 func agentCacheDisabled() bool {
@@ -117,37 +290,7 @@ func computeAgentCacheKey() (string, bool) {
 	if !ok || len(chain) == 0 {
 		return "", false
 	}
-	chain = normalizeAncestryForCache(chain)
-	var exeSize, exeModUnix int64
-	if executable, err := osExecutable(); err == nil {
-		if resolved, err := evalSymlinks(executable); err == nil {
-			executable = resolved
-		}
-		if info, err := os.Stat(executable); err == nil {
-			exeSize = info.Size()
-			exeModUnix = info.ModTime().UnixNano()
-		}
-	}
-	// Fixed primitive struct; json.Marshal cannot fail.
-	material, _ := json.Marshal(struct {
-		Version        int               `json:"v"`
-		PayloadVersion string            `json:"pv"`
-		Target         string            `json:"t"`
-		UID            int               `json:"u"`
-		ExeSize        int64             `json:"es"`
-		ExeMod         int64             `json:"em"`
-		Chain          []ancestorProcess `json:"c"`
-	}{
-		Version:        agentCacheFormatVersion,
-		PayloadVersion: PayloadVersion,
-		Target:         currentGOOS + "/" + currentGOARCH,
-		UID:            os.Geteuid(),
-		ExeSize:        exeSize,
-		ExeMod:         exeModUnix,
-		Chain:          chain,
-	})
-	sum := sha256.Sum256(material)
-	return hex.EncodeToString(sum[:]), true
+	return computeAgentCacheKeyForChain(normalizeAncestryForCache(chain)), true
 }
 
 func agentCacheFilePath(key string) (string, bool) {

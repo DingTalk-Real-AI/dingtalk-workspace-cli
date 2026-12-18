@@ -126,12 +126,39 @@ defensive copies.
 Ordinary business requests use a `1.5s` wait budget (`Resolve`), while
 interactive login (`ResolveWithTimeout(LoginTimeout)`) and `dws doctor`
 (`ResolveFresh(DoctorTimeout)`) retain a `3s` budget; host-agent snapshot
-collection also retains its independent `3s` timeout. Built-in MCP requests,
-trusted-gateway `mcp-meta` discovery calls, and trusted-gateway published MCP
-calls run runtime context resolution concurrently with identity header
-resolution so healthy invocations overlap local work without leaking Agent
-metadata or delegator headers into `mcp-meta`, plugins, or untrusted custom
-endpoints.
+collection also retains its independent `3s` timeout. Built-in MCP requests and
+trusted-gateway `mcp-meta` discovery calls start runtime context resolution
+asynchronously before local auth snapshot resolution
+(`runnerResolveAuthSnapshot`) so healthy invocations overlap native runtime
+initialization with local credential/Keychain lookup and identity header
+assembly, while keeping plugins, runner calls, `--dry-run`/`--mock`, and
+untrusted custom endpoints isolated. Trusted-gateway published MCP calls
+continue to run runtime context resolution concurrently with identity header
+resolution without leaking Agent metadata or delegator headers.
+
+Within a single CLI process, successful payload library location
+(`resolveLibraryPath`) is shared across `defaultProvider` and
+`defaultAgentProvider` via an in-process mutex-guarded cache (failures are not
+cached so later calls can still retry), avoiding duplicate SHA-256 and archive
+verification when host-agent cache misses.
+
+Host-agent snapshots (`full_info=0`) are cached under
+`<user-cache>/dws/runtime-context/agent-cache/<payload-version>/` with a `10m`
+TTL, `0600` atomic writes, symlink rejection (`Lstat`), and bounded pruning
+(64 entries). Cache keys normalize away immediate passthrough launchers
+(common shells plus `env`, `timeout`, `gtimeout`, `nice`, `nohup`, `time`,
+`xargs`, `stdbuf`, and `setsid`). When a `StateReady` snapshot reports a
+matched host `process.pid` ancestor, writes anchor to that host ancestor chain
+(writing the caller's full normalized chain only when the immediate parent is
+long-lived, avoiding throwaway files for ephemeral helper scripts); when an
+`AgentUnknown` snapshot is collected beneath passthrough wrappers or
+short-lived helper processes (`< 5s`), writes anchor to the first long-lived
+non-wrapper ancestor. Cache
+lookups walk outward only through passthrough wrappers or short-lived helper
+processes (`< 5s`, fail-closed when process start time is unavailable or rolled
+back), allowing ephemeral `python3`/`node` wrappers to hit the anchored host
+entry while preventing long-lived nested agents from inheriting an outer host
+entry.
 
 To prevent repeated stalls when remote initialization fails persistently,
 transient failures (`callback_failed`, `initialization_timeout`,

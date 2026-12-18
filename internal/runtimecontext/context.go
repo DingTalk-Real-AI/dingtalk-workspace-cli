@@ -210,7 +210,39 @@ func newProviderWithBackoff(start nativeStarter, locate libraryLocator, timeout 
 	return &provider{start: start, locate: locate, timeout: timeout, backoff: backoff}
 }
 
-var defaultProvider = newProviderWithBackoff(startNative, resolveLibraryPath, defaultTimeout, defaultBackoffStore)
+type cachedLibraryLocator struct {
+	mu         sync.Mutex
+	cachedPath string
+	locate     libraryLocator
+}
+
+func newCachedLibraryLocator(locate libraryLocator) *cachedLibraryLocator {
+	return &cachedLibraryLocator{locate: locate}
+}
+
+func (l *cachedLibraryLocator) Resolve() (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cachedPath != "" {
+		return l.cachedPath, nil
+	}
+	if l.locate == nil {
+		return "", errors.New("runtime payload unavailable")
+	}
+	path, err := l.locate()
+	if err != nil {
+		return "", err
+	}
+	if path != "" {
+		l.cachedPath = path
+	}
+	return path, nil
+}
+
+var (
+	defaultCachedLibraryLocator = newCachedLibraryLocator(resolveLibraryPath)
+	defaultProvider             = newProviderWithBackoff(startNative, defaultCachedLibraryLocator.Resolve, defaultTimeout, defaultBackoffStore)
+)
 
 // Resolve initializes and returns the process-scoped context using the default
 // business request timeout budget. It never retries within a process: every

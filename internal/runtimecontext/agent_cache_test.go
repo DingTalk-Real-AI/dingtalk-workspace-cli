@@ -453,3 +453,289 @@ func TestCrossPlatformCoverageAgentCacheEdgeCasesAndAncestryWalker(t *testing.T)
 	testseam.Swap(t, &userCacheDir, func() (string, error) { return fileAsDir, nil })
 	storeCachedAgentSnapshot(key, validSnap)
 }
+
+func TestCrossPlatformCoverageAgentCacheAnchoringAndWrapperPenetration(t *testing.T) {
+	t.Setenv(disableAgentCacheEnv, "")
+	now := time.Unix(1_795_700_000, 0)
+	host := ancestorProcess{
+		PID:       100,
+		PPID:      1,
+		StartTime: now.Add(-time.Hour).UnixNano(),
+		Comm:      "host-agent",
+	}
+	longShell := ancestorProcess{
+		PID:       200,
+		PPID:      100,
+		StartTime: now.Add(-30 * time.Minute).UnixNano(),
+		Comm:      "zsh",
+	}
+
+	// 1. Extended passthrough wrappers normalize to the same host key.
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{host}, true
+	})
+	hostKey, ok := computeAgentCacheKey()
+	if !ok {
+		t.Fatal("expected host cache key")
+	}
+	for _, wrapper := range []string{
+		"env", "/usr/bin/env", "timeout", "gtimeout", "nice", "nohup",
+		"time", "xargs", "stdbuf", "setsid", "-env", "timeout.exe",
+	} {
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{
+				{PID: 9001, PPID: 200, StartTime: now.Add(-100 * time.Millisecond).UnixNano(), Comm: wrapper},
+				longShell,
+				host,
+			}, true
+		})
+		gotKey, ok := computeAgentCacheKey()
+		if !ok || gotKey != hostKey {
+			t.Fatalf("wrapper %q changed cache key: got %q want %q", wrapper, gotKey, hostKey)
+		}
+	}
+
+	// 2. Short-lived script (<5s) anchors cache to matched process.pid without writing a throwaway key,
+	// and a subsequent fresh short-lived script penetrates through itself and a long-lived shell to hit the anchor.
+	cacheDir := t.TempDir()
+	testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+	testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+
+	storedKeys := make(chan string, 8)
+	testseam.Swap(t, &agentCacheStore, func(key string, snapshot AgentSnapshot) {
+		storeCachedAgentSnapshot(key, snapshot)
+		storedKeys <- key
+	})
+	waitKey := func() string {
+		t.Helper()
+		select {
+		case k := <-storedKeys:
+			return k
+		case <-time.After(time.Second):
+			t.Fatal("async cache store did not complete")
+			return ""
+		}
+	}
+
+	hostRaw := []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":100}}`)
+	var collectCalls atomic.Int32
+	newProvider := func(raw []byte) *agentProvider {
+		return &agentProvider{
+			locate:   successfulLocator,
+			timeout:  time.Second,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				collectCalls.Add(1)
+				return raw, 0, nil
+			},
+		}
+	}
+
+	shortPy1 := ancestorProcess{PID: 201, PPID: 200, StartTime: now.Add(-150 * time.Millisecond).UnixNano(), Comm: "python3"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{shortPy1, longShell, host}, true
+	})
+	first := newProvider(hostRaw).resolve()
+	if first.State != StateReady || first.AgentID != 7 || collectCalls.Load() != 1 {
+		t.Fatalf("first short-lived script = %+v calls=%d", first, collectCalls.Load())
+	}
+	anchorKey := computeAgentCacheKeyForChain([]ancestorProcess{host})
+	if gotStored := waitKey(); gotStored != anchorKey {
+		t.Fatalf("stored key = %q, want anchored host key %q", gotStored, anchorKey)
+	}
+	select {
+	case extra := <-storedKeys:
+		t.Fatalf("short-lived wrapper unexpectedly wrote extra key %q", extra)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	// Next invocation from a different short-lived node process penetrates to the anchored host key.
+	shortNode := ancestorProcess{PID: 202, PPID: 200, StartTime: now.Add(-200 * time.Millisecond).UnixNano(), Comm: "node"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{shortNode, longShell, host}, true
+	})
+	second := newProvider(hostRaw).resolve()
+	if second.State != StateReady || second.AgentID != 7 || collectCalls.Load() != 1 {
+		t.Fatalf("second short-lived script missed anchor cache: %+v calls=%d", second, collectCalls.Load())
+	}
+
+	// 3. Long-lived nested agent (>=5s) MUST NOT penetrate into outer host cache.
+	nestedAgent := ancestorProcess{PID: 300, PPID: 200, StartTime: now.Add(-10 * time.Second).UnixNano(), Comm: "nested-agent"}
+	nestedRaw := []byte(`{"agent":9,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":300}}`)
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{nestedAgent, longShell, host}, true
+	})
+	nested := newProvider(nestedRaw).resolve()
+	if nested.State != StateReady || nested.AgentID != 9 || collectCalls.Load() != 2 {
+		t.Fatalf("long-lived nested agent penetrated outer cache: %+v calls=%d", nested, collectCalls.Load())
+	}
+	nestedPrimaryKey := computeAgentCacheKeyForChain([]ancestorProcess{nestedAgent, longShell, host})
+	if gotStored := waitKey(); gotStored != nestedPrimaryKey {
+		t.Fatalf("nested agent stored key = %q, want %q", gotStored, nestedPrimaryKey)
+	}
+
+	// 4. Long-lived non-agent batch script (>=5s) whose matched process.pid is the outer host
+	// writes both anchorKey and primaryKey, then hits primaryKey directly on subsequent calls.
+	longScript := ancestorProcess{PID: 400, PPID: 100, StartTime: now.Add(-10 * time.Minute).UnixNano(), Comm: "python3"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{longScript, host}, true
+	})
+	batch1 := newProvider(hostRaw).resolve()
+	if batch1.State != StateReady || batch1.AgentID != 7 || collectCalls.Load() != 3 {
+		t.Fatalf("long-lived batch script first call = %+v calls=%d", batch1, collectCalls.Load())
+	}
+	k1, k2 := waitKey(), waitKey()
+	longScriptPrimary := computeAgentCacheKeyForChain([]ancestorProcess{longScript, host})
+	if k1 != anchorKey || k2 != longScriptPrimary {
+		t.Fatalf("long-lived script stored keys = (%q, %q), want (%q, %q)", k1, k2, anchorKey, longScriptPrimary)
+	}
+	batch2 := newProvider(hostRaw).resolve()
+	if batch2.State != StateReady || batch2.AgentID != 7 || collectCalls.Load() != 3 {
+		t.Fatalf("long-lived batch script second call missed primary cache: %+v calls=%d", batch2, collectCalls.Load())
+	}
+
+	// 5. Ephemeral wrapper returning AgentUnknown anchors to the first long-lived ancestor
+	// so consecutive short-lived scripts in non-agent terminals also hit cache without throwaway files.
+	terminalHost := ancestorProcess{PID: 600, PPID: 1, StartTime: now.Add(-time.Hour).UnixNano(), Comm: "terminal-host"}
+	unknownRaw := []byte(`{"agent":0,"match_tier":"none","os":"mac","execution_mode":"local"}`)
+	beforeUnknown := collectCalls.Load()
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{
+			{PID: 601, PPID: 200, StartTime: now.Add(-100 * time.Millisecond).UnixNano(), Comm: "python3"},
+			longShell,
+			terminalHost,
+		}, true
+	})
+	unk1 := newProvider(unknownRaw).resolve()
+	if unk1.State != AgentUnknown || collectCalls.Load() != beforeUnknown+1 {
+		t.Fatalf("unknown first short-lived script = %+v calls=%d", unk1, collectCalls.Load())
+	}
+	terminalAnchorKey := computeAgentCacheKeyForChain([]ancestorProcess{terminalHost})
+	if gotStored := waitKey(); gotStored != terminalAnchorKey {
+		t.Fatalf("unknown stored key = %q, want terminal anchor %q", gotStored, terminalAnchorKey)
+	}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{
+			{PID: 602, PPID: 200, StartTime: now.Add(-150 * time.Millisecond).UnixNano(), Comm: "node"},
+			longShell,
+			terminalHost,
+		}, true
+	})
+	unk2 := newProvider(unknownRaw).resolve()
+	if unk2.State != AgentUnknown || collectCalls.Load() != beforeUnknown+1 {
+		t.Fatalf("unknown second short-lived script missed terminal anchor: %+v calls=%d", unk2, collectCalls.Load())
+	}
+
+	// 6. Missing StartTime (0) or future clock rollback fails closed and does NOT penetrate.
+	for _, tc := range []struct {
+		name  string
+		start int64
+	}{
+		{name: "missing start time", start: 0},
+		{name: "clock rollback", start: now.Add(10 * time.Second).UnixNano()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := collectCalls.Load()
+			proc := ancestorProcess{PID: 500, PPID: 100, StartTime: tc.start, Comm: "python3"}
+			testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+				return []ancestorProcess{proc, host}, true
+			})
+			got := newProvider(unknownRaw).resolve()
+			if got.State != AgentUnknown || collectCalls.Load() != before+1 {
+				t.Fatalf("%s unexpectedly penetrated outer host cache: %+v calls=%d", tc.name, got, collectCalls.Load())
+			}
+			_ = waitKey()
+		})
+	}
+
+	// 6. Edge branches on direct helpers.
+	if got := extractMatchedAgentPID(nil); got != 0 {
+		t.Fatalf("extractMatchedAgentPID(nil) = %d", got)
+	}
+	if got := extractMatchedAgentPID([]byte(`invalid`)); got != 0 {
+		t.Fatalf("extractMatchedAgentPID(invalid) = %d", got)
+	}
+	if got := extractMatchedAgentPID([]byte(`{"process":{"pid":-1}}`)); got != 0 {
+		t.Fatalf("extractMatchedAgentPID(-1) = %d", got)
+	}
+	if _, _, hit := lookupCachedAgentForChainWithIdentity(nil, agentCacheExeIdentity{}, now, loadCachedAgentSnapshot); hit {
+		t.Fatal("empty chain hit cache")
+	}
+	if keys := resolveAgentCacheStoreKeys(nil, "", agentCacheExeIdentity{}, AgentSnapshot{State: StateError}, now); len(keys) != 0 {
+		t.Fatalf("error snapshot produced store keys: %v", keys)
+	}
+	if keys := resolveAgentCacheStoreKeys(nil, "", agentCacheExeIdentity{}, AgentSnapshot{State: StateReady, raw: hostRaw}, now); len(keys) != 0 {
+		t.Fatalf("empty primaryKey and chain produced store keys: %v", keys)
+	}
+	// Fallback branch when ancestry fails but agentCacheKey succeeds.
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) { return nil, false })
+	testseam.Swap(t, &agentCacheKey, func() (string, bool) { return anchorKey, true })
+	beforeFallback := collectCalls.Load()
+	fallbackHit := newProvider(hostRaw).resolve()
+	if fallbackHit.State != StateReady || fallbackHit.AgentID != 7 || collectCalls.Load() != beforeFallback {
+		t.Fatalf("agentCacheKey fallback missed cache: %+v calls=%d", fallbackHit, collectCalls.Load())
+	}
+}
+
+func TestCrossPlatformCoverageProcessAgeHelpers(t *testing.T) {
+	now := time.Unix(1_795_700_000, 500_000_000)
+
+	// Darwin/Windows Unix-nanosecond processAge helper.
+	if age, ok := unixNanoProcessAge(now.Add(-2*time.Second).UnixNano(), now); !ok || age != 2*time.Second {
+		t.Fatalf("unixNanoProcessAge valid = (%v, %v), want (2s, true)", age, ok)
+	}
+	if age, ok := unixNanoProcessAge(0, now); ok || age != 0 {
+		t.Fatalf("unixNanoProcessAge zero = (%v, %v), want (0, false)", age, ok)
+	}
+	if age, ok := unixNanoProcessAge(-100, now); ok || age != 0 {
+		t.Fatalf("unixNanoProcessAge negative = (%v, %v), want (0, false)", age, ok)
+	}
+	if age, ok := unixNanoProcessAge(now.Add(time.Second).UnixNano(), now); ok || age != 0 {
+		t.Fatalf("unixNanoProcessAge future = (%v, %v), want (0, false)", age, ok)
+	}
+
+	// Linux /proc/stat btime parser.
+	sampleProcStat := []byte("cpu  100 200 300\nintr 1 2\nbtime 1795600000\nprocesses 42\n")
+	if btime, ok := parseLinuxBootTime(sampleProcStat); !ok || btime != 1_795_600_000 {
+		t.Fatalf("parseLinuxBootTime valid = (%d, %v), want (1795600000, true)", btime, ok)
+	}
+	for _, bad := range [][]byte{
+		[]byte("cpu 1 2 3\n"),
+		[]byte("btime notanumber\n"),
+		[]byte("btime 0\n"),
+		[]byte("btime -5\n"),
+	} {
+		if btime, ok := parseLinuxBootTime(bad); ok || btime != 0 {
+			t.Fatalf("parseLinuxBootTime(%q) = (%d, %v), want (0, false)", bad, btime, ok)
+		}
+	}
+
+	// Linux clock-ticks processAge helper (including long uptime without int64 overflow).
+	const btime = int64(1_795_600_000)
+	const clkTck = int64(100)
+	// Process started at btime + 99998.50s => 2s before now (1795700000.5s).
+	startTicks := int64(99998*100 + 50)
+	if age, ok := linuxTicksProcessAge(startTicks, btime, clkTck, now); !ok || age != 2*time.Second {
+		t.Fatalf("linuxTicksProcessAge short-lived = (%v, %v), want (2s, true)", age, ok)
+	}
+	// Long uptime (>1200 days) must not overflow ticks * time.Second.
+	longUptimeSec := int64(1200 * 86400)
+	longNow := time.Unix(btime+longUptimeSec+10, 0)
+	longTicks := longUptimeSec * clkTck
+	if age, ok := linuxTicksProcessAge(longTicks, btime, clkTck, longNow); !ok || age != 10*time.Second {
+		t.Fatalf("linuxTicksProcessAge long uptime = (%v, %v), want (10s, true)", age, ok)
+	}
+	// Fail-closed invalid inputs & clock rollback.
+	if _, ok := linuxTicksProcessAge(0, btime, clkTck, now); ok {
+		t.Fatal("accepted zero startTicks")
+	}
+	if _, ok := linuxTicksProcessAge(100, 0, clkTck, now); ok {
+		t.Fatal("accepted zero btime")
+	}
+	if _, ok := linuxTicksProcessAge(100, btime, 0, now); ok {
+		t.Fatal("accepted zero clkTck")
+	}
+	if _, ok := linuxTicksProcessAge(100001*100, btime, clkTck, now); ok {
+		t.Fatal("accepted future startTicks (clock rollback)")
+	}
+}

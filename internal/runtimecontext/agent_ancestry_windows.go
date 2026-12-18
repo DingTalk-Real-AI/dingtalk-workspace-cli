@@ -7,6 +7,7 @@ package runtimecontext
 
 import (
 	"os"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -30,6 +31,10 @@ func collectProcessAncestry(maxDepth int) ([]ancestorProcess, bool) {
 	return walkProcessAncestry(os.Getppid(), maxDepth, 1, func(pid int) (ancestorProcess, bool) {
 		return windowsLookupProcess(procs, pid)
 	})
+}
+
+func processAge(proc ancestorProcess, now time.Time) (time.Duration, bool) {
+	return unixNanoProcessAge(proc.StartTime, now)
 }
 
 func windowsLookupProcess(procs map[int]windowsProcEntry, pid int) (ancestorProcess, bool) {
