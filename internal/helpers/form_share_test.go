@@ -14,7 +14,6 @@ import (
 	"image/png"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,22 +249,45 @@ func TestCrossPlatformCoverageFormShareURL(t *testing.T) {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
-	const raw = `{"result":{"data":{"enabled":true,"shareFormUuid":"share-123"}}}`
+	const domestic = "https://alidocs.dingtalk.com/notable/share/form/share-123"
+	const raw = `{"result":{"data":{"enabled":true,"shareFormUuid":"share-123","shareFormUrl":"` + domestic + `"}}}`
 	if err := write(raw); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), formShareURLPrefix+"share-123") {
+	if !strings.Contains(buf.String(), domestic) {
 		t.Fatal(buf.String())
 	}
 	buf.Reset()
-	const escapedUUID = "share/a b?x"
-	if err := write(`{"enabled":true,"shareFormUuid":"share/a b?x"}`); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(buf.String(), formShareURLPrefix+url.PathEscape(escapedUUID)) {
-		t.Fatalf("special UUID was not path-escaped: %s", buf.String())
-	}
 	t.Chdir(t.TempDir())
+	_ = cmd.Flags().Set("qr-file", "missing.png")
+	for _, missing := range []string{`{"enabled":true,"shareFormUuid":"share-123"}`, `{"enabled":true,"shareFormUuid":"share-123","shareFormUrl":null}`} {
+		if err := write(missing); err == nil || !strings.Contains(err.Error(), "shareFormUrl") {
+			t.Fatalf("missing server URL: %v", err)
+		}
+	}
+	for _, invalid := range []string{"", " ", "not-a-url", "https:///form", "https://example.org/a b", "https://example.org/%zz"} {
+		if err := write(`{"enabled":true,"shareFormUuid":"share-123","shareFormUrl":"` + invalid + `"}`); err == nil {
+			t.Fatalf("accepted invalid link %s", invalid)
+		}
+	}
+	if _, err := os.Stat("missing.png"); !os.IsNotExist(err) || buf.Len() != 0 {
+		t.Fatal("invalid server link produced output or a QR file")
+	}
+	for file, link := range map[string]string{
+		"sg.png":    "https://docs.dingtalk.io/notable/share/form/share-123?source=mcp",
+		"short.png": "https://example.org/f/short?source=mcp",
+	} {
+		buf.Reset()
+		_ = cmd.Flags().Set("qr-file", file)
+		if err := write(`{"data":{"enabled":true,"shareFormUuid":"share-123","shareFormUrl":"` + link + `"}}`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(file)
+		want, _ := qrcode.Encode(link, qrcode.Medium, 512)
+		if err != nil || !bytes.Equal(got, want) || strings.Count(buf.String(), link) != 2 {
+			t.Fatalf("expected both URLs and QR to use %s: %v, %s", link, err, buf.String())
+		}
+	}
 	_ = cmd.Flags().Set("qr-file", "form.png")
 	if err := write(raw); err != nil {
 		t.Fatal(err)
@@ -274,7 +296,7 @@ func TestCrossPlatformCoverageFormShareURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := qrcode.Encode(formShareURLPrefix+"share-123", qrcode.Medium, 512)
+	want, _ := qrcode.Encode(domestic, qrcode.Medium, 512)
 	if !bytes.Equal(got, want) {
 		t.Fatal("QR payload does not match the delivered canonical URL")
 	}
@@ -284,7 +306,7 @@ func TestCrossPlatformCoverageFormShareURL(t *testing.T) {
 	if err := write(raw); err == nil {
 		t.Fatal("overwrote existing QR")
 	}
-	if err := write(`{"enabled":true,"shareFormUuid":"` + strings.Repeat("x", 10000) + `"}`); err == nil {
+	if err := write(`{"enabled":true,"shareFormUuid":"share-123","shareFormUrl":"` + domestic + `?q=` + strings.Repeat("x", 10000) + `"}`); err == nil {
 		t.Fatal("oversized QR accepted")
 	}
 }
@@ -550,7 +572,8 @@ func TestCrossPlatformCoverageFormShareURLUnifiedExecution(t *testing.T) {
 	}{{"link", false, false}, {"qr", true, false}, {"retry-link", false, true}, {"retry-qr", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			const response = `{"data":{"enabled":true,"shareFormUuid":"share-123"}}`
+			const link = "https://docs.dingtalk.io/notable/share/form/share-123?source=mcp"
+			const response = `{"data":{"enabled":true,"shareFormUuid":"share-123","shareFormUrl":"` + link + `"}}`
 			caller := &aitableTestCaller{responses: []string{response, response}}
 			if tc.retry {
 				caller.errors = []error{apperrors.NewAPI("temporary read failure", apperrors.WithRetryable(true))}
@@ -580,7 +603,7 @@ func TestCrossPlatformCoverageFormShareURLUnifiedExecution(t *testing.T) {
 				t.Fatal(err)
 			}
 			data := envelope["data"].(map[string]any)
-			if envelope["ok"] != true || envelope["outcome"] != "success" || data["shareFormUuid"] != "share-123" || data["shareUrl"] != formShareURLPrefix+"share-123" || data["copyableUrl"] != data["shareUrl"] {
+			if envelope["ok"] != true || envelope["outcome"] != "success" || data["shareFormUuid"] != "share-123" || data["shareUrl"] != link || data["copyableUrl"] != link {
 				t.Fatalf("unexpected unified result: %#v", envelope)
 			}
 			if _, present := data["qrFile"]; present != tc.qr {

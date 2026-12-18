@@ -38,8 +38,6 @@ func parseBoolFlag(cmd *cobra.Command, name string) (bool, error) {
 	return v, nil
 }
 
-const formShareURLPrefix = "https://alidocs.dingtalk.com/notable/share/form/"
-
 const aitableFormShareGetResultSchema = `{
   "type":"object",
   "description":"表单分享配置的服务端真实状态",
@@ -6523,7 +6521,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 		Contract: LeafContract{
 			Identity:    contract.ToolIdentitySpec{ProductID: "aitable", Name: "form_share_url", CanonicalPath: "aitable.form_share_url", CLIPath: "aitable form share url", PrimaryCLIPath: "aitable form share url"},
 			Description: "根据分享配置生成可复制的标准表单链接。",
-			Interface:   aitableCompositeInterface("CLI reads get_share_form_config and projects the canonical share URL from shareFormUuid."),
+			Interface:   aitableCompositeInterface("CLI uses shareFormUrl returned by get_share_form_config as the canonical share URL."),
 			Selection:   contract.SelectionSpec{AgentSummary: "获取可复制的表单分享链接。", UseWhen: []string{"需要复制、发送或交给二维码工具的表单链接时"}, AvoidWhen: []string{"需要修改分享配置时用 form share update"}, Examples: []string{"dws aitable form share url --base-id <BASE_ID> --table-id <TABLE_ID> --view-id <VIEW_ID>"}},
 			Parameters: []contract.ParamDecl{
 				{Name: "base-id", Property: "baseId", Required: boolPtr(true)},

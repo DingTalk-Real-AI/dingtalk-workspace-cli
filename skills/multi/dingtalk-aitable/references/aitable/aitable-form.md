@@ -109,7 +109,7 @@ dws aitable +form-share-update --base-id BASE_ID --table-id TABLE_ID --view-id V
 dws aitable +form-share-get --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --format json
 ```
 
-分享地址统一为 `https://alidocs.dingtalk.com/notable/share/form/{shareFormUuid}`。执行 `form share url --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --qr-file form.png` 可交付 `shareUrl/copyableUrl/qrFile`；二维码路径必须位于工作目录内，不覆盖已有文件。未开启分享或受处罚时失败，dry-run 不读远端、不生成文件。发送时把真实 `shareUrl` 交给 Chat 的发送命令并检查发送回执。
+执行 `form share url --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --qr-file form.png` 获取 `shareUrl/copyableUrl/qrFile`。国内版和国际版的文档站点不同，直接使用返回的 `shareUrl`，不要自行拼接域名。二维码路径必须位于工作目录内，不覆盖已有文件。未开启分享或受处罚时失败，dry-run 不读远端、不生成文件。发送时把真实 `shareUrl` 交给 Chat 的发送命令并检查发送回执。
 
 ## 要点
 
