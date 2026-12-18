@@ -397,7 +397,7 @@ func TestCrossPlatformCoverageWaitForPublishedGeneration(t *testing.T) {
 	t.Cleanup(func() { _ = cache.Close() })
 
 	id := coverageSchemaCacheIdentity()
-	_ = persistLocalSchemaCacheIdentity(cache.Directory(), id)
+	_ = persistLocalSchemaCacheIdentity(identityStore(cache), id)
 
 	val, err := runtime.waitForPublishedGeneration(cache, func() (any, error) {
 		return "ok", nil
@@ -473,15 +473,17 @@ func TestCrossPlatformCoveragePublishGeneratedResultBranches(t *testing.T) {
 		t.Fatal("expected edition mismatch error")
 	}
 
-	testseam.Swap(t, &createLocalIdentityTempFile, func(dir, pattern string) (localIdentityTempFile, error) {
-		return nil, errors.New("persist fail")
-	})
+	// Block the final rename on both descriptor- and path-based stores.
+	sidecar := filepath.Join(cache.Directory(), LocalSchemaCacheIdentityFileName())
+	if err := os.Mkdir(sidecar, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := runtime.publishGeneratedResult(cache, validResult); err == nil {
 		t.Fatal("expected persist identity error")
 	}
-	testseam.Swap(t, &createLocalIdentityTempFile, func(dir, pattern string) (localIdentityTempFile, error) {
-		return os.CreateTemp(dir, pattern)
-	})
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := runtime.publishGeneratedResult(cache, validResult); err != nil {
 		t.Fatalf("unexpected publish error: %v", err)
@@ -697,7 +699,7 @@ func TestCrossPlatformCoverageRepairUncertainFallsBackToUserCacheBuilder(t *test
 	}
 
 	val, _, err := repairSchemaCache(r, func() (any, error) {
-		if identity, ok := peekLocalSchemaCacheIdentity(filepath.Join(userBase, "dws", "schema", editionHex, "v1")); ok && identity.Edition == "open" {
+		if identity, ok := peekLocalSchemaCacheIdentity(identityDirectory(filepath.Join(userBase, "dws", "schema", editionHex, "v1"))); ok && identity.Edition == "open" {
 			return "user-repaired", nil
 		}
 		return nil, errors.New("not yet repaired")

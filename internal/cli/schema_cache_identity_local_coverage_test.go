@@ -117,27 +117,28 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 	}
 
 	dir := t.TempDir()
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	store := identityDirectory(dir)
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("missing sidecar loaded")
 	}
 	legacy := filepath.Join(dir, "identity.legacyfp.json")
 	if err := os.WriteFile(legacy, []byte(`{"version":1,"edition":"open"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("legacy fingerprint sidecar loaded as primary identity")
 	}
 	name := filepath.Join(dir, LocalSchemaCacheIdentityFileName())
 	if err := os.WriteFile(name, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("garbage sidecar loaded")
 	}
 	if err := os.WriteFile(name, []byte(`{"version":99,"fingerprint":"ignored"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("unsupported sidecar version loaded")
 	}
 	raw := identityToRaw(identity)
@@ -158,7 +159,7 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 	if err := os.WriteFile(name, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("invalid parsed sidecar loaded")
 	}
 
@@ -205,13 +206,13 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 	t.Setenv("DWS_SCHEMA_CACHE_DIR", "")
 	t.Setenv("DWS_SCHEMA_CACHE_SHARED_DIR", "")
 
-	if err := persistLocalSchemaCacheIdentity(dir, SchemaCacheIdentity{}); err == nil {
+	if err := persistLocalSchemaCacheIdentity(store, SchemaCacheIdentity{}); err == nil {
 		t.Fatal("invalid persist succeeded")
 	}
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err != nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
@@ -224,7 +225,7 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := persistLocalSchemaCacheIdentity(opened.Directory(), identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(identityStore(opened), identity); err != nil {
 		t.Fatal(err)
 	}
 	if err := opened.Close(); err != nil {
@@ -236,14 +237,14 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 	testseam.Swap(t, &createLocalIdentityTempFile, func(string, string) (localIdentityTempFile, error) {
 		return nil, errors.New("create")
 	})
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err == nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err == nil {
 		t.Fatal("create persist succeeded")
 	}
 	testseam.Swap(t, &createLocalIdentityTempFile, func(dir, pattern string) (localIdentityTempFile, error) {
 		return os.CreateTemp(dir, pattern)
 	})
 	testseam.Swap(t, &schemaCacheJSONMarshal, func(any) ([]byte, error) { return nil, errors.New("forced json") })
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err == nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err == nil {
 		t.Fatal("forced json persist succeeded")
 	}
 
@@ -252,32 +253,32 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 	testseam.Swap(t, &createLocalIdentityTempFile, func(string, string) (localIdentityTempFile, error) {
 		return failLocalIdentityTemp{name: tmpName, chmod: errors.New("chmod")}, nil
 	})
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err == nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err == nil {
 		t.Fatal("chmod persist succeeded")
 	}
 	testseam.Swap(t, &createLocalIdentityTempFile, func(string, string) (localIdentityTempFile, error) {
 		return failLocalIdentityTemp{name: tmpName, write: errors.New("write")}, nil
 	})
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err == nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err == nil {
 		t.Fatal("write persist succeeded")
 	}
 	testseam.Swap(t, &createLocalIdentityTempFile, func(string, string) (localIdentityTempFile, error) {
 		return failLocalIdentityTemp{name: tmpName, sync: errors.New("sync")}, nil
 	})
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err == nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err == nil {
 		t.Fatal("sync persist succeeded")
 	}
 	testseam.Swap(t, &createLocalIdentityTempFile, func(string, string) (localIdentityTempFile, error) {
 		return failLocalIdentityTemp{name: tmpName, close: errors.New("close")}, nil
 	})
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err == nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err == nil {
 		t.Fatal("close persist succeeded")
 	}
 	testseam.Swap(t, &createLocalIdentityTempFile, osCreateLocalIdentityTemp)
 	testseam.Swap(t, &globLegacyIdentitySidecars, func(string) ([]string, error) {
 		return nil, errors.New("glob")
 	})
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err != nil {
 		t.Fatal(err)
 	}
 	blocked := filepath.Join(t.TempDir(), "blocked-identity")
@@ -287,7 +288,7 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 	if err := os.Mkdir(filepath.Join(blocked, LocalSchemaCacheIdentityFileName()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := persistLocalSchemaCacheIdentity(blocked, identity); err == nil {
+	if err := persistLocalSchemaCacheIdentity(identityDirectory(blocked), identity); err == nil {
 		t.Fatal("rename onto identity.json directory succeeded")
 	}
 	testseam.Swap(t, &globLegacyIdentitySidecars, filepath.Glob)
@@ -295,7 +296,7 @@ func TestCrossPlatformCoverageSchemaCacheIdentityAndLocalRemaining(t *testing.T)
 		return []string{filepath.Join(dir, LocalSchemaCacheIdentityFileName()), filepath.Join(dir, "identity.stale.json")}, nil
 	})
 	testseam.Swap(t, &removeLegacyIdentitySidecar, func(string) error { return errors.New("remove") })
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -382,7 +383,7 @@ func TestCrossPlatformCoverageLocalIdentityIgnoresFingerprintLeftoversAndRepubli
 	if err := os.WriteFile(legacy, []byte(`{"version":1,"fingerprint":"old"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(cache.Directory()); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(identityStore(cache)); err == nil {
 		t.Fatal("legacy fingerprint sidecar loaded")
 	}
 	loaded := deliverySchemaCatalog()
@@ -390,17 +391,17 @@ func TestCrossPlatformCoverageLocalIdentityIgnoresFingerprintLeftoversAndRepubli
 	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
 		t.Fatalf("legacy sidecar remained: %v", err)
 	}
-	identity, err := loadLocalSchemaCacheIdentity(cache.Directory())
+	identity, err := loadLocalSchemaCacheIdentity(identityStore(cache))
 	if err != nil {
 		t.Fatal(err)
 	}
 	stale := identity
 	stale.SourceSHA256 = sha256.Sum256([]byte("stale-live-declarations"))
-	if err := persistLocalSchemaCacheIdentity(cache.Directory(), stale); err != nil {
+	if err := persistLocalSchemaCacheIdentity(identityStore(cache), stale); err != nil {
 		t.Fatal(err)
 	}
 	activeSchemaCacheRuntime().publishGeneratedOrMatching(cache, loaded)
-	refreshed, err := loadLocalSchemaCacheIdentity(cache.Directory())
+	refreshed, err := loadLocalSchemaCacheIdentity(identityStore(cache))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +473,7 @@ func TestCrossPlatformCoverageLocalIdentityBindsRequestedEdition(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cache.Close() })
 	activeSchemaCacheRuntime().publishGeneratedOrMatching(cache, deliverySchemaCatalog())
-	identity, err := loadLocalSchemaCacheIdentity(cache.Directory())
+	identity, err := loadLocalSchemaCacheIdentity(identityStore(cache))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,13 +482,13 @@ func TestCrossPlatformCoverageLocalIdentityBindsRequestedEdition(t *testing.T) {
 	}
 	foreign := identity
 	foreign.Edition = "beta"
-	if err := persistLocalSchemaCacheIdentity(cache.Directory(), foreign); err != nil {
+	if err := persistLocalSchemaCacheIdentity(identityStore(cache), foreign); err != nil {
 		t.Fatal(err)
 	}
 	if loaded, ok := TryLoadLocalSchemaCacheIdentity("open"); ok {
 		t.Fatalf("foreign-edition sidecar loaded as %q", loaded.Edition)
 	}
-	if err := persistLocalSchemaCacheIdentity(cache.Directory(), identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(identityStore(cache), identity); err != nil {
 		t.Fatal(err)
 	}
 	if loaded, ok := TryLoadLocalSchemaCacheIdentity("open"); !ok || loaded.Edition != "open" {

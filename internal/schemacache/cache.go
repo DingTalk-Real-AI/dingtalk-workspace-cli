@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	IdentityFileName = "identity.json"
 	metaFileName     = "meta.cache"
 	registryFileName = "registry.shards.cache"
 	payloadFileName  = "payloads.shards.cache"
@@ -83,6 +84,22 @@ func WithUserOnly() Option {
 
 // Cache is a securely opened edition-specific cache directory.
 type Cache struct{ backend backend }
+
+// IdentityStore keeps the identity sidecar on the same directory handle
+// as the authenticated shards on backends with descriptor-relative I/O.
+type IdentityStore interface {
+	ReadIdentity() ([]byte, error)
+	WriteIdentity([]byte) error
+}
+
+// IdentityStore reports whether the backend manages its own sidecar I/O.
+func (c *Cache) IdentityStore() (IdentityStore, bool) {
+	if c == nil {
+		return nil, false
+	}
+	store, ok := c.backend.(IdentityStore)
+	return store, ok
+}
 
 // Artifact pairs a trusted expectation with the exact payload to publish.
 type Artifact struct {
