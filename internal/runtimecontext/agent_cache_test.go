@@ -18,6 +18,9 @@ import (
 )
 
 func TestCrossPlatformCoverageAgentCacheRoundTripAndExpiry(t *testing.T) {
+	if agentCacheTTL != 24*time.Hour {
+		t.Fatalf("agentCacheTTL = %v, want 24h", agentCacheTTL)
+	}
 	cacheDir := t.TempDir()
 	now := time.Unix(1_795_700_000, 0)
 	testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
@@ -29,19 +32,11 @@ func TestCrossPlatformCoverageAgentCacheRoundTripAndExpiry(t *testing.T) {
 	})
 	t.Setenv(disableAgentCacheEnv, "")
 
-	stored := make(chan struct{}, 4)
+	var storeCalls atomic.Int32
 	testseam.Swap(t, &agentCacheStore, func(key string, snapshot AgentSnapshot) {
 		storeCachedAgentSnapshot(key, snapshot)
-		stored <- struct{}{}
+		storeCalls.Add(1)
 	})
-	waitStored := func() {
-		t.Helper()
-		select {
-		case <-stored:
-		case <-time.After(time.Second):
-			t.Fatal("async cache store did not complete")
-		}
-	}
 
 	raw := []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`)
 	var calls atomic.Int32
@@ -58,33 +53,150 @@ func TestCrossPlatformCoverageAgentCacheRoundTripAndExpiry(t *testing.T) {
 	}
 
 	first := newCachingProvider().resolve()
-	if first.State != StateReady || first.AgentID != 7 || calls.Load() != 1 {
-		t.Fatalf("first = %+v calls=%d", first, calls.Load())
+	if first.State != StateReady || first.AgentID != 7 || calls.Load() != 1 || storeCalls.Load() != 1 {
+		t.Fatalf("first = %+v calls=%d stores=%d", first, calls.Load(), storeCalls.Load())
 	}
-	waitStored()
 
-	second := newCachingProvider().resolve()
+	// Deterministic fast path hits cache even with timeout=0.
+	second := newCachingProvider().resolveWithTimeout(0)
 	if second.State != StateReady || second.AgentID != 7 || second.OS != "mac" || string(second.JSON()) != string(raw) || calls.Load() != 1 {
 		t.Fatalf("second = %+v calls=%d", second, calls.Load())
 	}
 
+	// Still valid right before the 24h boundary.
+	now = now.Add(agentCacheTTL - time.Second)
+	beforeExpiry := newCachingProvider().resolveWithTimeout(0)
+	if beforeExpiry.State != StateReady || beforeExpiry.AgentID != 7 || calls.Load() != 1 {
+		t.Fatalf("beforeExpiry = %+v calls=%d", beforeExpiry, calls.Load())
+	}
+
 	t.Setenv(disableAgentCacheEnv, "1")
 	bypass := newCachingProvider().resolve()
-	if bypass.State != StateReady || calls.Load() != 2 {
-		t.Fatalf("bypass = %+v calls=%d", bypass, calls.Load())
+	if bypass.State != StateReady || calls.Load() != 2 || storeCalls.Load() != 1 {
+		t.Fatalf("bypass = %+v calls=%d stores=%d", bypass, calls.Load(), storeCalls.Load())
 	}
 	t.Setenv(disableAgentCacheEnv, "")
 
-	now = now.Add(agentCacheTTL + time.Second)
+	// Past the 24h TTL boundary: triggers re-collection and cache refresh.
+	now = now.Add(2 * time.Second)
 	expired := newCachingProvider().resolve()
-	if expired.State != StateReady || calls.Load() != 3 {
-		t.Fatalf("expired = %+v calls=%d", expired, calls.Load())
+	if expired.State != StateReady || calls.Load() != 3 || storeCalls.Load() != 2 {
+		t.Fatalf("expired = %+v calls=%d stores=%d", expired, calls.Load(), storeCalls.Load())
 	}
-	waitStored()
 }
 
-func TestCrossPlatformCoverageAgentCacheWriteDoesNotBlockAndLateResultIsNotCached(t *testing.T) {
-	t.Run("blocked cache write still delivers native result", func(t *testing.T) {
+func TestCrossPlatformCoverageAgentCacheFastPathAndLatePersistence(t *testing.T) {
+	t.Run("fast path deterministically hits disk cache at timeout zero", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		now := time.Unix(1_795_700_000, 0)
+		testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+		testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{{PID: 5050, PPID: 1, StartTime: 100, Comm: "host"}}, true
+		})
+		t.Setenv(disableAgentCacheEnv, "")
+
+		key, ok := computeAgentCacheKey()
+		if !ok {
+			t.Fatal("expected cache key")
+		}
+		raw := []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`)
+		storeCachedAgentSnapshot(key, parseAgentResult(raw, 0, nil))
+
+		testseam.Swap(t, &defaultAgentProvider, &agentProvider{
+			locate:   successfulLocator,
+			timeout:  agentTimeout,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				t.Fatal("native collect must not run on cache hit")
+				return nil, 0, nil
+			},
+		})
+		got := ResolveAgentWithTimeout(0)
+		if got.State != StateReady || got.AgentID != 7 || string(got.JSON()) != string(raw) {
+			t.Fatalf("ResolveAgentWithTimeout(0) = %+v", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		raw       []byte
+		wantState State
+		wantID    int64
+	}{
+		{"late StateReady persists to cache", []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`), StateReady, 7},
+		{"late AgentUnknown persists to cache", []byte(`{"agent":0,"match_tier":"none","os":"mac","execution_mode":"local"}`), AgentUnknown, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cacheDir := t.TempDir()
+			now := time.Unix(1_795_700_000, 0)
+			testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+			testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+			testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+				return []ancestorProcess{{PID: 6161, PPID: 1, StartTime: 222, Comm: "host"}}, true
+			})
+			t.Setenv(disableAgentCacheEnv, "")
+
+			var storeCalls atomic.Int32
+			testseam.Swap(t, &agentCacheStore, func(key string, snapshot AgentSnapshot) {
+				storeCachedAgentSnapshot(key, snapshot)
+				storeCalls.Add(1)
+			})
+
+			release := make(chan struct{})
+			var collectCalls atomic.Int32
+			p := &agentProvider{
+				locate:   successfulLocator,
+				timeout:  agentTimeout,
+				useCache: true,
+				collect: func(string, string) ([]byte, int32, error) {
+					collectCalls.Add(1)
+					<-release
+					return tc.raw, 0, nil
+				},
+			}
+
+			started := time.Now()
+			short := p.resolveWithTimeout(20 * time.Millisecond)
+			elapsed := time.Since(started)
+			if short.State != StateTimeout || short.ErrorCategory != "collection_timeout" || short.AgentID != 0 {
+				t.Fatalf("expected short timeout snapshot, got %+v", short)
+			}
+			if elapsed >= 500*time.Millisecond {
+				t.Fatalf("short budget blocked too long: %v", elapsed)
+			}
+
+			close(release)
+			// Waiting for background completion guarantees synchronous disk persistence before ready closes.
+			final := p.resolve()
+			if final.State != tc.wantState || final.AgentID != tc.wantID || string(final.JSON()) != string(tc.raw) {
+				t.Fatalf("final = %+v, want state=%s id=%d", final, tc.wantState, tc.wantID)
+			}
+			if collectCalls.Load() != 1 || storeCalls.Load() != 1 {
+				t.Fatalf("collectCalls=%d storeCalls=%d, want 1/1", collectCalls.Load(), storeCalls.Load())
+			}
+			if nonBlocking := p.resolveWithTimeout(0); nonBlocking.State != tc.wantState || nonBlocking.AgentID != tc.wantID {
+				t.Fatalf("post-completion non-blocking call = %+v", nonBlocking)
+			}
+
+			// A fresh provider in a later process hits the late-persisted cache directly.
+			fresh := &agentProvider{
+				locate:   successfulLocator,
+				timeout:  agentTimeout,
+				useCache: true,
+				collect: func(string, string) ([]byte, int32, error) {
+					t.Fatal("fresh provider should hit late-persisted cache")
+					return nil, 0, nil
+				},
+			}
+			hit := fresh.resolveWithTimeout(0)
+			if hit.State != tc.wantState || hit.AgentID != tc.wantID || string(hit.JSON()) != string(tc.raw) {
+				t.Fatalf("fresh provider cache hit = %+v", hit)
+			}
+		})
+	}
+
+	t.Run("blocked cache write respects caller budget then finishes cleanly", func(t *testing.T) {
 		cacheDir := t.TempDir()
 		testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
 		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
@@ -98,112 +210,28 @@ func TestCrossPlatformCoverageAgentCacheWriteDoesNotBlockAndLateResultIsNotCache
 			defer close(finished)
 			<-release
 		})
-		t.Cleanup(func() {
-			close(release)
-			select {
-			case <-finished:
-			case <-time.After(time.Second):
-			}
-		})
 
 		p := &agentProvider{
 			locate:   successfulLocator,
-			timeout:  80 * time.Millisecond,
+			timeout:  time.Second,
 			useCache: true,
 			collect: func(string, string) ([]byte, int32, error) {
 				return []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`), 0, nil
 			},
 		}
-		got := p.resolve()
-		if got.State != StateReady || got.AgentID != 7 {
-			t.Fatalf("blocked cache write broke recognition: %+v", got)
+		got := p.resolveWithTimeout(20 * time.Millisecond)
+		if got.State != StateTimeout || got.ErrorCategory != "collection_timeout" {
+			t.Fatalf("expected timeout while cache write is blocked, got %+v", got)
 		}
 		select {
 		case <-started:
 		case <-time.After(time.Second):
-			t.Fatal("expected async cache store to start")
-		}
-	})
-
-	t.Run("late native result after timeout is not persisted", func(t *testing.T) {
-		cacheDir := t.TempDir()
-		testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
-		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
-			return []ancestorProcess{{PID: 6161, PPID: 1, StartTime: 222, Comm: "host"}}, true
-		})
-		t.Setenv(disableAgentCacheEnv, "")
-
-		var storeCalls atomic.Int32
-		testseam.Swap(t, &agentCacheStore, func(key string, snapshot AgentSnapshot) {
-			storeCalls.Add(1)
-			storeCachedAgentSnapshot(key, snapshot)
-		})
-
-		release, completed := make(chan struct{}), make(chan struct{})
-		p := &agentProvider{
-			locate:   successfulLocator,
-			timeout:  10 * time.Millisecond,
-			useCache: true,
-			collect: func(string, string) ([]byte, int32, error) {
-				defer close(completed)
-				<-release
-				return []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`), 0, nil
-			},
-		}
-
-		got := p.resolve()
-		if got.State != StateTimeout || got.ErrorCategory != "collection_timeout" || got.AgentID != 0 {
-			t.Fatalf("expected timeout snapshot, got %+v", got)
+			t.Fatal("expected cache store to start")
 		}
 		close(release)
-		<-completed
-
-		if storeCalls.Load() != 0 {
-			t.Fatalf("late native result triggered %d cache stores", storeCalls.Load())
-		}
-		key, ok := computeAgentCacheKey()
-		if !ok {
-			t.Fatal("expected cache key")
-		}
-		if _, hit := loadCachedAgentSnapshot(key); hit {
-			t.Fatal("late native result was persisted to cache")
-		}
-	})
-
-	t.Run("blocked cache lookup respects collection timeout", func(t *testing.T) {
-		testseam.Swap(t, &agentCacheKey, func() (string, bool) { return "blocked-key", true })
-		started, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
-		testseam.Swap(t, &agentCacheLookup, func(string) (AgentSnapshot, bool) {
-			close(started)
-			defer close(finished)
-			<-release
-			return AgentSnapshot{State: StateReady, AgentID: 7}, true
-		})
-		t.Cleanup(func() {
-			close(release)
-			select {
-			case <-finished:
-			case <-time.After(time.Second):
-			}
-		})
-
-		p := &agentProvider{
-			locate:   successfulLocator,
-			timeout:  15 * time.Millisecond,
-			useCache: true,
-			collect: func(string, string) ([]byte, int32, error) {
-				t.Error("native collect should not run during blocked lookup")
-				return nil, 0, nil
-			},
-		}
-		got := p.resolve()
-		if got.State != StateTimeout || got.ErrorCategory != "collection_timeout" {
-			t.Fatalf("expected timeout during blocked lookup, got %+v", got)
-		}
-		select {
-		case <-started:
-		case <-time.After(time.Second):
-			t.Fatal("expected cache lookup to start")
+		<-finished
+		if ready := p.resolve(); ready.State != StateReady || ready.AgentID != 7 {
+			t.Fatalf("after store finished, resolve = %+v", ready)
 		}
 	})
 }

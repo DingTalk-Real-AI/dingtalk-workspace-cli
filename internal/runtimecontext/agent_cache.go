@@ -18,7 +18,7 @@ import (
 const (
 	agentCacheFormatVersion = 1
 	agentCacheMaxDepth      = 6
-	agentCacheTTL           = 10 * time.Minute
+	agentCacheTTL           = 24 * time.Hour
 	agentCacheMaxFileBytes  = MaxAgentJSONBytes + 4096
 	disableAgentCacheEnv    = "DWS_DISABLE_AGENT_CACHE"
 )

@@ -125,10 +125,22 @@ defensive copies.
 
 Ordinary business requests use a `1.5s` wait budget (`Resolve`), while
 interactive login (`ResolveWithTimeout(LoginTimeout)`) and `dws doctor`
-(`ResolveFresh(DoctorTimeout)`) retain a `3s` budget; host-agent snapshot
-collection also retains its independent `3s` timeout. Built-in MCP requests and
-trusted-gateway `mcp-meta` discovery calls start runtime context resolution
-asynchronously before local auth snapshot resolution
+(`ResolveFresh(DoctorTimeout)`) retain a `3s` UMID budget. Within `Resolve` and
+`ResolveWithTimeout`, UMID initialization and host-agent resolution run
+concurrently: host-agent resolution first performs a deterministic local cache
+lookup (~0.2ms) and, on a cache miss, launches a single background native
+collection while waiting at most `50ms` (`agentBusinessBudget`) before releasing
+the business or login request with `agent_id=0`. Background native collection is
+not cancelled on that short wait: if it finishes while the CLI process is still
+alive (for example during a business HTTP round trip), it atomically writes the
+valid `StateReady` or `AgentUnknown` snapshot to the local `24h` cache and
+publishes it so later reads in the same process—including detached telemetry
+before exit via `ResolveAgent`'s `3s` wait—receive the completed snapshot.
+`dws doctor` (`ResolveFresh`) waits up to `max(timeout, 6s)`
+(`doctorAgentTimeout`) for host-agent collection so slow hosts can complete a
+full signature check and warm the local `24h` cache in one run. Built-in MCP
+requests and trusted-gateway `mcp-meta` discovery calls start runtime context
+resolution asynchronously before local auth snapshot resolution
 (`runnerResolveAuthSnapshot`) so healthy invocations overlap native runtime
 initialization with local credential/Keychain lookup and identity header
 assembly, while keeping plugins, runner calls, `--dry-run`/`--mock`, and
@@ -143,7 +155,7 @@ cached so later calls can still retry), avoiding duplicate SHA-256 and archive
 verification when host-agent cache misses.
 
 Host-agent snapshots (`full_info=0`) are cached under
-`<user-cache>/dws/runtime-context/agent-cache/<payload-version>/` with a `10m`
+`<user-cache>/dws/runtime-context/agent-cache/<payload-version>/` with a `24h`
 TTL, `0600` atomic writes, symlink rejection (`Lstat`), and bounded pruning
 (64 entries). Cache keys normalize away immediate transparent passthrough
 launchers (common shells plus `env`, `timeout`, `gtimeout`, `nice`, `nohup`,

@@ -45,6 +45,8 @@ const (
 	initializationEnvironment int32 = 0
 	maxHeaderBytes                  = 8 * 1024
 	defaultTimeout                  = 1500 * time.Millisecond
+	agentBusinessBudget             = 50 * time.Millisecond
+	doctorAgentTimeout              = 6 * time.Second
 )
 
 type State string
@@ -258,9 +260,18 @@ func ResolveWithTimeout(timeout time.Duration) Result { return resolveWithOption
 func ResolveFresh(timeout time.Duration) Result { return resolveWithOptions(timeout, true) }
 
 func resolveWithOptions(timeout time.Duration, bypassBackoff bool) Result {
-	agent := ResolveAgent()
-	result := defaultProvider.resolveWithOptions(timeout, bypassBackoff)
-	result.agent = agent
+	agentBudget := agentBusinessBudget
+	if bypassBackoff {
+		agentBudget = max(timeout, doctorAgentTimeout)
+	}
+	ap := defaultAgentProvider
+	up := defaultProvider
+	agentCh := make(chan AgentSnapshot, 1)
+	go func() {
+		agentCh <- ap.resolveWithTimeout(agentBudget)
+	}()
+	result := up.resolveWithOptions(timeout, bypassBackoff)
+	result.agent = <-agentCh
 	return result
 }
 
