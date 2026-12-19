@@ -85,6 +85,7 @@ var MessagesSend = shortcut.Shortcut{
 		{Name: "user", Type: shortcut.FlagString, Desc: "单聊接收者 userId（user；直传 receiverUserId 由 MCP 服务端转换，无需通讯录解析，字符串保留前导零）；受发送身份能力矩阵约束"},
 		{Name: "user-query", Type: shortcut.FlagString, Desc: "按姓名解析唯一 openDingTalkId（仅 user 的高级发送场景）；受发送身份能力矩阵约束"},
 		{Name: "open-dingtalk-id", Type: shortcut.FlagString, Aliases: []string{"user-id"}, Desc: "单聊接收者 openDingTalkId（user）；受发送身份能力矩阵约束"},
+		{Name: "employee-proactive", Type: shortcut.FlagBool, Desc: "数字员工主动私聊；目标须在 connect 的 --proactive-user-ids 中明确配置，并提供 --employee-context"},
 		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "批量单聊接收者 userId（bot）；受发送身份能力矩阵约束"},
 		{Name: "open-dingtalk-ids", Type: shortcut.FlagStringSlice, Desc: "批量单聊接收者 openDingTalkId（bot）；受发送身份能力矩阵约束"},
 		// Keep required_when out of Schema: validateMessagesSend already enforces
