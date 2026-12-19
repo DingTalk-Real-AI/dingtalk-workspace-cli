@@ -40,16 +40,24 @@ dws chat +chat-messages --group <openConversationId> \
   --order asc --page-all --format json
 ```
 
-必须检查 `complete/hasMore/nextPage/stopReason/failures`；达到页数或结果上限不是来源完整。
+用户说“读最近 N 页”时使用 `--page-all --page-limit N`（1～500）；省略翻页参数时只读一页，单传 `--page-limit` 会报错。若同时要求最近 N 天，可组合：
 
-只有群名时，读取历史直接用 `+chat-messages --group <群名>`，普通文本发送直接用 `+send-to-group`。其它尚不接受群名的高级动作才先用 `+chat-search --query <群名>`；只有唯一候选才把 `openConversationId` 传给下一步。查询结果需要资源时在读取命令上加 `--download-resources`，不要让 Agent 手工遍历资源引用。按姓名读取单聊时先解析唯一用户 ID，再传给 `+chat-messages --user`。
+```bash
+dws chat +chat-messages --group <openConversationId> --days 3 --page-all --page-limit 2 --format json
+```
+
+`--days N` 取钉钉消息时区下从当前时间回推 N 个日历日至当前时间的半开区间，N 为 1～3650。不要与显式起止及其别名、`--time` 或 `--direction` 同传。续读时用返回的 `nextPageToken` 传给 `--page-token`，并重复同一目标、`--days`、排序和发送者条件，以保留首次读取的绝对时间窗。
+
+检查 `complete/hasMore/nextPage/stopReason/failures`。达到页限或请求截止时，应保留已返回的消息及继续读取所需的有效游标。截止产生的不完整结果有非零退出码，且不会导出到 `--output` 文件。
+
+只有群名时，读取历史直接用 `+chat-messages --group <群名>`，普通文本发送直接用 `+send-to-group`。其它尚不接受群名的高级动作才先用 `+chat-search --query <群名>`；只有唯一候选才把 `openConversationId` 传给下一步。查询结果需要资源时在读取命令上加 `--download-resources`，不要让 Agent 手工遍历资源引用。按姓名读取单聊时，先用人员搜索解析身份。零命中请核对姓名，同名先消歧。唯一匹配后按返回的标识类型传 `--user <userId>` 或 `--open-dingtalk-id <openDingTalkId>`。群内某人的发言才用 `--group ... --sender-query "<姓名>"`。
 
 ## 发送消息
 
 - <!-- dws-intent: chat.send.dm -->姓名 + 简单文本：`dws chat +dm`。
 - <!-- dws-intent: chat.send.group -->群名 + 简单文本：`dws chat +send-to-group`。
 - <!-- dws-intent: chat.send.advanced -->已知 ID、文件、Bot、Webhook、复杂 @ 或幂等：`dws chat +messages-send`。
-- @群身份：用 `chat +chat-role-list` 查询目标群的 `openGroupRoleId`，再用 `+messages-send --as user --markdown` 发送。正文写 `<@openGroupRoleId>`，并用 `--at-open-group-role-ids` 传入对应 ID。多个 ID 用逗号分隔。
+- @群身份：用 `chat +chat-role-list` 查询目标群的 `openGroupRoleId`，再用 `+messages-send --as user --markdown` 发送。正文写 `<@openGroupRoleId>`，并用 `--at-open-group-role-ids` 传入对应 ID。多个 ID 用逗号分隔。引用回复同样支持：`+messages-reply` 传相同 flag，正文写对应占位符（个人普通群引用；Bot/Thread/单聊不支持）。
 - 姓名 + 文件/高级控制：`+messages-send --as user --user-query <姓名> --file <相对路径>`。
 - 群名 + 文件/高级控制：`+messages-send --as user --chat-query <群名> --file <相对路径>`。
 - Bot 多群文本/Markdown：`+messages-send --as bot --robot-code <code> --groups <cid1,cid2>`；

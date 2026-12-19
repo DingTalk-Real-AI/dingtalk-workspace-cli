@@ -14,6 +14,7 @@ import (
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
@@ -146,7 +147,10 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 	f := &mgetTestCaller{call: func(tool string, args map[string]any) (map[string]any, error) {
 		switch tool {
 		case "im/list_messages_by_ids":
-			return map[string]any{"result": []map[string]any{{"openMessageId": "root", "openConversationId": "cid", "openConvThreadId": "thread"}, {"openMessageId": "same-thread", "openConversationId": "cid", "openConvThreadId": "thread"}}}, nil
+			return map[string]any{"result": []map[string]any{
+				{"openMessageId": "root", "openConversationId": "cid", "openConvThreadId": "thread", "atOpenDingTalkIds": []string{"D-mention"}, "atAll": true},
+				{"openMessageId": "same-thread", "openConversationId": "cid", "openConvThreadId": "thread"},
+			}}, nil
 		case "chat/list_topic_replies":
 			if !reflect.DeepEqual(args, map[string]any{"openconversationId": "cid", "topicId": "thread", "pageSize": 10, "forward": false}) {
 				t.Fatal(args)
@@ -163,7 +167,10 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 			}
 			items := []map[string]any{}
 			for _, id := range ids {
-				items = append(items, map[string]any{"openMessageId": id, "emotionReplyList": []map[string]any{{"emoji": "smile", "replyUsers": []string{"u1"}}}})
+				items = append(items, map[string]any{"openMessageId": id, "emotionReplyList": []map[string]any{{
+					"emoji": "smile", "replyUsers": []string{"u1"}, "replyUsersScope": "sample",
+					"replyUserDetails": []map[string]any{{"openDingTalkId": "D-reaction"}},
+				}}})
 			}
 			return map[string]any{"result": map[string]any{"messages": items}}, nil
 		default:
@@ -179,20 +186,88 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 	if out["messagesComplete"] != true || out["complete"] != false || ledger["threadRequests"] != float64(1) || ledger["threadReplyCount"] != float64(10) {
 		t.Fatal(out)
 	}
-	for _, value := range out["messages"].([]any) {
-		item := value.(map[string]any)
-		if item["reactions"] == nil {
+	rows := out["messages"].([]any)
+	first, second := rows[0].(map[string]any), rows[1].(map[string]any)
+	if first["reactions"] == nil || second["reactions"] == nil || second["thread"] != nil {
+		t.Fatal(rows)
+	}
+	if first["atAll"] != true || !reflect.DeepEqual(first["atOpenDingTalkIds"], []any{"D-mention"}) {
+		t.Fatalf("batch lookup lost mentions: %#v", first)
+	}
+	for _, item := range []map[string]any{first, second} {
+		detail := item["reactions"].(map[string]any)["details"].([]any)[0].(map[string]any)
+		if detail["replyUsersScope"] != "sample" ||
+			!reflect.DeepEqual(detail["replyUserDetails"], []any{map[string]any{"openDingTalkId": "D-reaction"}}) ||
+			!reflect.DeepEqual(detail["replyUsers"], []any{"u1"}) {
+			t.Fatalf("dedicated reaction lookup lost people: %#v", detail)
+		}
+	}
+	view := first["thread"].(map[string]any)
+	if view["rawReplies"] != nil || view["complete"] != false {
+		t.Fatal(view)
+	}
+	for _, reply := range view["replies"].([]any) {
+		item := reply.(map[string]any)
+		if item["reactions"] == nil || item["conversationId"] != "cid" || item["threadId"] != "thread" {
 			t.Fatal(item)
 		}
-		view := item["thread"].(map[string]any)
-		if view["rawReplies"] != nil || view["complete"] != false {
-			t.Fatal(view)
-		}
-		for _, reply := range view["replies"].([]any) {
-			if reply.(map[string]any)["reactions"] == nil || reply.(map[string]any)["conversationId"] != "cid" {
-				t.Fatal(reply)
+	}
+}
+
+func TestCrossPlatformCoverageMgetDeduplicatesThreadRepliesWithOrWithoutRoot(t *testing.T) {
+	for _, withRoot := range []bool{true, false} {
+		t.Run(fmt.Sprint(withRoot), func(t *testing.T) {
+			ids := "known,overlap"
+			messages := []map[string]any{
+				{"openMessageId": "known", "openConversationId": "cid", "openConvThreadId": "topic", "threadRootMessage": false},
+				{"openMessageId": "overlap", "openConversationId": "cid"},
 			}
-		}
+			if withRoot {
+				ids += ",root"
+				messages = append(messages, map[string]any{
+					"openMessageId": "root", "openConversationId": "cid", "openConvThreadId": "topic", "threadRootMessage": true,
+				})
+			}
+			f := &mgetTestCaller{call: func(tool string, _ map[string]any) (map[string]any, error) {
+				switch tool {
+				case "im/list_messages_by_ids":
+					return map[string]any{"result": messages}, nil
+				case "chat/list_topic_replies":
+					return map[string]any{"result": map[string]any{
+						"messages": []map[string]any{
+							{"openMessageId": "known"}, {"openMessageId": "overlap"},
+							{"openMessageId": "nested"}, {"openMessageId": "nested"},
+						},
+						"hasMore": true, "nextCursor": 1780000000000,
+					}}, nil
+				default:
+					t.Fatalf("unexpected %s", tool)
+					return nil, nil
+				}
+			}}
+			out, err := runMgetTest(t, f, "--msg-ids", ids, "--no-reactions")
+			if err != nil || len(f.calls) != 2 {
+				t.Fatalf("output=%#v err=%v calls=%v", out, err, f.calls)
+			}
+			rows := out["messages"].([]any)
+			overlap := rows[1].(map[string]any)
+			if overlap["threadId"] != "topic" || overlap["threadRootMessage"] != false || overlap["thread"] != nil {
+				t.Fatal(overlap)
+			}
+			anchor := rows[0].(map[string]any)
+			if withRoot {
+				if anchor["thread"] != nil {
+					t.Fatal(anchor)
+				}
+				anchor = rows[2].(map[string]any)
+			}
+			view := anchor["thread"].(map[string]any)
+			replies := view["replies"].([]any)
+			if view["complete"] != false || view["hasMore"] != true || view["nextCursor"] != float64(1780000000000) ||
+				len(replies) != 1 || replies[0].(map[string]any)["messageId"] != "nested" {
+				t.Fatal(view)
+			}
+		})
 	}
 }
 
@@ -235,5 +310,78 @@ func TestCrossPlatformCoverageMgetEnrichmentFailureKeepsMessages(t *testing.T) {
 				t.Fatalf("complete: %#v", out)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageMgetRetainsDecryptLedgerForOverlappingReplies(t *testing.T) {
+	swapMessageReadCryptoClient(t, &messagecrypto.Client{
+		Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+			return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+			return &messagecrypto.Session{Cipher: messageReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  messagecrypto.NewPolicyCache(nil),
+	})
+	f := &larkAlignmentCaller{responses: map[string]string{
+		"chat/list_topic_replies":        `{"result":{"messages":[{"openMessageId":"fav","openConversationId":"cid"},{"openMessageId":"new","openConversationId":"cid","content":"` + testCipher + `"}],"hasMore":false}}`,
+		"im/get_message_crypto_policy":   `{"result":{"mode":"required","reason":"admin-required"}}`,
+		"im/batch_ding_decrypt_messages": `{"result":{"items":[{"messageId":"fav","status":"success","plaintextContent":"fav decrypted"},{"messageId":"new","status":"success","plaintextContent":"new decrypted"}]}}`,
+	}}
+	rt := optimizationRuntime(t, f, MessagesMget, map[string]string{"no-reactions": "true"})
+	retained := map[string]any{"openMessageId": "fav", "openConversationId": "cid", "openConvThreadId": "topic", "content": testCipher}
+	ledger, views, _ := EnrichMessageDetails(rt, []map[string]any{retained})
+	if ledger["complete"] != true || ledger["threadReplyCount"] != 2 {
+		t.Fatalf("ledger = %#v", ledger)
+	}
+	view := views["fav"]
+	if view == nil || view["complete"] != true {
+		t.Fatalf("view = %#v", view)
+	}
+	if retained["content"] != "fav decrypted" {
+		t.Fatalf("retained message was not decrypted: %#v", retained["content"])
+	}
+	replies := view["replies"].([]map[string]any)
+	if len(replies) != 1 {
+		t.Fatalf("overlapping reply duplicated in view replies: %#v", replies)
+	}
+	if replies[0]["messageId"] != "new" || replies[0]["text"] != "new decrypted" {
+		t.Fatalf("view replies = %#v", replies)
+	}
+}
+
+func TestCrossPlatformCoverageMgetReportsMissingAnchorIdentityAsIncomplete(t *testing.T) {
+	f := &larkAlignmentCaller{responses: map[string]string{
+		"chat/list_topic_replies": `{"result":{"messages":[{"openMessageId":"r1","openConversationId":"cid"}],"hasMore":false}}`,
+	}}
+	rt := optimizationRuntime(t, f, MessagesMget, map[string]string{"no-reactions": "true"})
+	anchored := map[string]any{"openMessageId": "anchor", "openConversationId": "cid", "openConvThreadId": "t1", "threadRootMessage": true}
+	orphan := map[string]any{"openConvThreadId": "t2"}
+	ledger, views, _ := EnrichMessageDetails(rt, []map[string]any{anchored, orphan})
+	if ledger["complete"] != false || ledger["threadRequests"] != 1 {
+		t.Fatalf("ledger = %#v", ledger)
+	}
+	failures := ledger["failures"].([]map[string]any)
+	if len(failures) != 0 {
+		t.Fatalf("identity disclosure must not count as a query failure: %#v", failures)
+	}
+	disclosures := ledger["disclosures"].([]map[string]any)
+	if len(disclosures) != 1 {
+		t.Fatalf("disclosures = %#v", disclosures)
+	}
+	entry := disclosures[0]
+	if entry["reason"] != "anchor_identity_missing" || entry["threadId"] != "t2" {
+		t.Fatalf("disclosure entry = %#v", entry)
+	}
+	view := views["anchor"]
+	if view == nil || view["complete"] != true {
+		t.Fatalf("anchored view must stay complete via hasMore=false: %#v", view)
+	}
+	if len(f.calls) != 1 {
+		t.Fatalf("unanchorable row must not trigger a thread lookup: %#v", f.calls)
+	}
+	if orphan["openConvThreadId"] != "t2" {
+		t.Fatalf("orphan row must be kept unbound: %#v", orphan)
 	}
 }

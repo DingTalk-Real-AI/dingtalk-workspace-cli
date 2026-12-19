@@ -9,11 +9,7 @@
     "skills/multi/dingtalk-chat/scripts/_chat_message_export_common.py",
     "skills/multi/dingtalk-chat/scripts/chat_export_messages.py",
     "skills/multi/dingtalk-chat/scripts/chat_history_with_user.py",
-    "skills/multi/dingtalk-chat/scripts/bot_broadcast.py",
-    "skills/mono/scripts/_chat_message_export_common.py",
-    "skills/mono/scripts/chat_export_messages.py",
-    "skills/mono/scripts/chat_history_with_user.py",
-    "skills/mono/scripts/bot_broadcast.py"
+    "skills/multi/dingtalk-chat/scripts/bot_broadcast.py"
   ],
   "contract_reference": "skills/multi/dingtalk-chat/references/contracts.md",
   "handoff_reference": "skills/multi/dingtalk-event/references/event-im-output.md",
@@ -268,6 +264,13 @@
       ]
     },
     {
+      "id": "event.listen.yida",
+      "preferred_tool": "event.listen_yida",
+      "references": [
+        "skills/multi/dingtalk-event/references/event-yida.md"
+      ]
+    },
+    {
       "id": "event.listen.drive",
       "preferred_tool": "event.consume",
       "forbidden_default_tools": [
@@ -276,6 +279,17 @@
       "references": [
         "skills/multi/dingtalk-event/SKILL.md",
         "skills/multi/dingtalk-event/references/event-drive.md"
+      ]
+    },
+    {
+      "id": "event.listen.meeting.invited",
+      "preferred_tool": "event.listen_meeting_invited",
+      "forbidden_default_tools": [
+        "event.listen_im"
+      ],
+      "references": [
+        "skills/multi/dingtalk-event/SKILL.md",
+        "skills/multi/dingtalk-event/references/event-meeting.md"
       ]
     }
   ]

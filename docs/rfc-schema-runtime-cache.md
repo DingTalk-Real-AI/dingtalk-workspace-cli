@@ -79,7 +79,7 @@ Schema 的唯一语义源是 declarations，经 `ResolveSchemaBuild` 生成 type
 
 ### 1.4 Telemetry 退出不等待：有界管道交接 + 分离 sender
 
-命令进程完全不初始化遥测 SDK。完成事件 JSON（≤4096 字节，不含参数/stdout/cwd/凭据）经具名管道交接给同一 `dws` 二进制以私有 argv `--_dws-telemetry-worker=1` 启动的分离 sender 进程；交接预算 10ms（`handoffTimeout`），超时即关闭管道并终止 sender，事件丢弃。sender 侧硬生命周期 6s、并发槽位 ≤8（用户缓存目录文件锁），由官方 SDK 异步投递。末条事件因此可丢失（交接超时或 sender 崩溃均不重试）。这是把命令退出延迟置于遥测投递之上的明确取舍。`FlushTimeout` 仍保留在 SDK `Config` 上（未设置时默认约 300ms），供接受有界 best-effort 等待的接入使用；本 CLI 默认路径不触碰 SDK。可靠且不阻塞的投递需要另立持久 outbox RFC。
+命令进程完全不初始化遥测 SDK。完成事件 JSON（≤4096 字节，不含参数/stdout/cwd/凭据）经具名管道交接给同一 `dws` 二进制以私有 argv `--_dws-telemetry-worker=1` 启动的分离 sender 进程；交接预算 10ms（`handoffTimeout`），超时即关闭管道并终止 sender，事件丢弃。sender 侧硬生命周期 6s、并发槽位 ≤8（用户缓存目录文件锁），由官方 SDK 异步投递。末条事件因此可丢失（交接超时或 sender 崩溃均不重试）。Windows 上 sender 可能在进入 Go runtime 之前被挂起，进程内 6s 定时器与槽位锁都不会执行；Windows 命令启动时异步扫描一次（含 `DO_NOT_TRACK`）。扫描以墙钟创建时间筛选超过 6s 的进程，持有目标进程句柄复核内核返回的完整镜像路径（区分大小写）和唯一私有参数。扫描不访问候选路径的文件系统。命令退出时无需等待扫描，后续启动可再次尝试；最后一次调用之后若没有后续扫描，挂起的 sender 仍可能存留。这是把命令退出延迟置于遥测投递之上的明确取舍。`FlushTimeout` 仍保留在 SDK `Config` 上（未设置时默认约 300ms），供接受有界 best-effort 等待的接入使用；本 CLI 默认路径不触碰 SDK。可靠且不阻塞的投递需要另立持久 outbox RFC。
 
 本 RFC 不承诺 at-least-once。统一结果提交、output sink 关闭、stdio child 停止、audit drain、signal handler 卸载和 timing report 仍同步完成。
 
@@ -400,6 +400,10 @@ Meta 和按产品分片的 Registry 使用 deterministic protobuf。**编译期 
 | 插件等替换 Schema 面命令改变命令面 | 本进程禁用 cache 发布/修复/预热；不变的审阅面继续只读服务（插件命令本就不进 Schema 面；仅新增命令的插件不影响 cache） |
 
 不发明新的未认证加密方案。每个 edition cache 目录只写一份稳定 sidecar `identity.json`；**不以二进制 fingerprint 作为缓存维度**（不再使用 `identity.<fingerprint>.json` 作为主键或查找键）。Sidecar 内的 source/surface/build_id 与 shard 摘要即代际身份。升级失效靠：安装器在预热前清除旧 sidecar、Publish 的 ExpectedIdentity digest/auth，以及 live declarations 与 sidecar 哈希不一致时重新生成。遗留的 `identity.*.json` 只忽略或清理，不参与查找。macOS `/Library/Caches` 的 sticky 祖先目录被接受；装不上共享 cache 时回退到用户 cache，安装器不得在未写出文件时宣称共享 cache 成功。运行时不得创建系统共享 cache 目录。
+
+macOS 和 Linux 允许用户缓存基目录及其祖先包含软链接，例如 macOS 的 `/var`、用户的 `HOME` 或 Linux 的 `XDG_CACHE_HOME`。首次写入时先解析最近已存在的祖先，再通过已验证的目录句柄创建缺失目录。只读探测不创建目录。
+
+用户缓存中，`dws/` 及其下的各级目录须由当前用户持有且权限为 `0700`。分片、锁和 `identity.json` 须为当前用户持有的单链接普通文件且权限为 `0600`。这些目录和文件均拒绝软链接。若缓存目录打开失败导致现场重建，`--debug` 会在标准错误中报告原因。共享缓存和安装器覆盖路径沿用原有基目录校验规则。
 
 Windows（amd64/arm64）使用同一套 envelope / Publish / OpenRegistry / OpenPayloads / ReadMeta 合同与本机 identity，不引入 compile-time seal：
 

@@ -145,6 +145,13 @@ type httpStatusError struct {
 }
 
 func (e *httpStatusError) Error() string {
+	if detail := parseOSSError(e.Body); detail != nil {
+		msg := fmt.Sprintf("HTTP %d: %s", e.StatusCode, detail.summary())
+		if e.StatusCode == http.StatusForbidden && detail.Code == "AccessDenied" {
+			msg += "\n" + ossAccessDeniedHint
+		}
+		return msg
+	}
 	return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Body)
 }
 

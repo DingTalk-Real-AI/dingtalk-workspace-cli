@@ -15,6 +15,8 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto"
 	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 type messageReadFakeCipher struct{}
@@ -51,9 +53,7 @@ func (messageReadFailingCipher) DecryptMessage(context.Context, string, string, 
 
 func swapMessageReadCryptoClient(t *testing.T, client *messagecrypto.Client) {
 	t.Helper()
-	old := messageReadCryptoClient
-	messageReadCryptoClient = client
-	t.Cleanup(func() { messageReadCryptoClient = old })
+	testseam.Swap(t, &messageReadCryptoClient, client)
 }
 
 func TestCrossPlatformCoverageListMessageRichProjection(t *testing.T) {
@@ -472,15 +472,14 @@ func TestCrossPlatformCoverageMessageDecryptHelperEdges(t *testing.T) {
 		{"messageId": "<nil>", "content": testCipher},
 		{"openMessageId": "plain", "content": "plain text"},
 	}
-	items := collectEncryptedMessageItems(messages)
-	if len(items) != 3 || items[0].MessageID != "root" || items[1].MessageID != "child" {
+	items, targets := chatmsg.CollectDecryptItems(messages, true)
+	if len(items) != 2 || items[0].MessageID != "root" || items[1].MessageID != "child" {
 		t.Fatalf("items = %#v", items)
 	}
-	index := indexMessageMapsByID(messages)
-	if len(index["root"]) != 1 || len(index["child"]) != 1 {
-		t.Fatalf("index = %#v", index)
+	if len(targets.Matching("root", "cid-root")) != 1 || len(targets.Matching("child", "")) != 1 {
+		t.Fatalf("targets = %#v", targets)
 	}
-	markMessageDecryptFailures(messages, []map[string]any{
+	markMessageDecryptFailures(targets, []map[string]any{
 		messageDecryptFailure("root", "cid-root", ""),
 		{"messageId": ""},
 	})
@@ -783,5 +782,129 @@ func TestCrossPlatformCoverageMgetDownloadRunsWithoutConfirmation(t *testing.T) 
 	ledger, _ := payload["resourceDownloads"].(map[string]any)
 	if ledger["downloadedCount"] != float64(1) || ledger["failedCount"] != float64(0) {
 		t.Fatalf("download ledger = %#v", ledger)
+	}
+}
+
+func TestCrossPlatformCoverageMessagesMgetDecryptsQuotesAndForwardedMessages(t *testing.T) {
+	swapMessageReadCryptoClient(t, &messagecrypto.Client{
+		Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+			return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+			return &messagecrypto.Session{Cipher: messageReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  messagecrypto.NewPolicyCache(nil),
+	})
+	fake := &larkAlignmentCaller{responses: map[string]string{
+		"im/list_messages_by_ids": `{"result":[
+			{"messageId":"reply","conversationId":"cid","text":"reply text","quotedMessage":{"messageId":"original","text":"` + testCipher + `"},"forwardMessages":[
+				{"messageId":"forward","conversationId":"forward-cid","content":"` + testCipher + `","quoted":{"messageId":"forward-quote","content":"` + testCipher + `"}}
+			]},
+			{"messageId":"original","conversationId":"cid","content":"` + testCipher + `"}
+		]}`,
+		"im/get_message_crypto_policy": `{"result":{"mode":"required","ttlSeconds":60}}`,
+		"im/batch_ding_decrypt_messages": `{"result":{"items":[
+			{"messageId":"original","plaintextContent":"original text","keyVersion":3},
+			{"messageId":"forward","conversationId":"forward-cid","plaintextContent":"forwarded text"},
+			{"messageId":"forward-quote","conversationId":"forward-cid","status":"failed","reason":"bad_key"}
+		]}}`,
+	}}
+	helpers.InitDeps(fake)
+	root := newPlatformCoverageRoot()
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetArgs([]string{"chat", "+messages-mget", "--msg-ids", "reply,original", "--no-reactions"})
+	if err := corecmd.ExecuteForTest(root); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["decryptCandidateCount"] != float64(3) || payload["decryptAllowedCount"] != float64(3) ||
+		payload["decryptedCount"] != float64(2) || payload["decryptFailedCount"] != float64(1) || payload["partial"] != true {
+		t.Fatalf("unexpected decrypt ledger: %#v", payload)
+	}
+	failures := payload["decryptFailures"].([]any)
+	failure := failures[0].(map[string]any)
+	if len(failures) != 1 || failure["messageId"] != "forward-quote" ||
+		failure["conversationId"] != "forward-cid" || failure["reason"] != "bad_key" {
+		t.Fatalf("quote failure = %#v", failures)
+	}
+	messages := payload["messages"].([]any)
+	reply := messages[0].(map[string]any)
+	quote := reply["quotedMessage"].(map[string]any)
+	original := messages[1].(map[string]any)
+	forward := reply["forwarded"].([]any)[0].(map[string]any)
+	forwardQuote := forward["quotedMessage"].(map[string]any)
+	if reply["text"] != "reply text" || quote["text"] != "original text" ||
+		original["text"] != "original text" || forward["text"] != "forwarded text" ||
+		forwardQuote["text"] != "[加密消息，无法解码]" {
+		t.Fatalf("unexpected projected messages: %#v", messages)
+	}
+	for _, call := range fake.calls {
+		if call.tool == "batch_ding_decrypt_messages" {
+			batch := call.args["items"].([]map[string]any)
+			if len(batch) != 3 || batch[0]["messageId"] != "original" || batch[0]["conversationId"] != "cid" {
+				t.Fatalf("unexpected batch: %#v", batch)
+			}
+		}
+	}
+}
+
+func TestCrossPlatformCoverageMessagesMgetNestedQuoteAndAmbiguousResult(t *testing.T) {
+	swapMessageReadCryptoClient(t, &messagecrypto.Client{
+		Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+			return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+			return &messagecrypto.Session{Cipher: messageReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  messagecrypto.NewPolicyCache(nil),
+	})
+	fake := &larkAlignmentCaller{responses: map[string]string{
+		"im/list_messages_by_ids": `{"result":[
+			{"messageId":"shared","conversationId":"parent-cid","content":"` + testCipher + `",
+			 "quotedMessage":{"messageId":"shared","conversationId":"quote-cid","content":{"text":"` + testCipher + `"}}}
+		]}`,
+		"im/get_message_crypto_policy":   `{"result":{"mode":"required","ttlSeconds":60}}`,
+		"im/batch_ding_decrypt_messages": `{"result":{"items":[{"messageId":"shared","plaintextContent":"ambiguous"}]}}`,
+	}}
+	helpers.InitDeps(fake)
+	root := newPlatformCoverageRoot()
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetArgs([]string{"chat", "+messages-mget", "--msg-ids", "shared", "--no-reactions"})
+	if err := corecmd.ExecuteForTest(root); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["decryptCandidateCount"] != float64(2) || payload["decryptAllowedCount"] != float64(2) ||
+		payload["decryptedCount"] != float64(0) || payload["decryptFailedCount"] != float64(2) || payload["partial"] != true {
+		t.Fatalf("unexpected ambiguous mget ledger: %#v", payload)
+	}
+	failures := payload["decryptFailures"].([]any)
+	if len(failures) != 2 {
+		t.Fatalf("decryptFailures = %#v", failures)
+	}
+	for i, wantCID := range []string{"parent-cid", "quote-cid"} {
+		f := failures[i].(map[string]any)
+		if f["messageId"] != "shared" || f["conversationId"] != wantCID || f["reason"] != chatmsg.ReasonUnmatchedDecryptResult {
+			t.Fatalf("failure[%d] = %#v", i, f)
+		}
+	}
+	messages := payload["messages"].([]any)
+	parent := messages[0].(map[string]any)
+	if parent["text"] != testCipher {
+		t.Fatalf("failed parent should fall back to original ciphertext: %#v", parent)
+	}
+	quote := parent["quotedMessage"].(map[string]any)
+	if quote["text"] != "[加密消息，无法解码]" {
+		t.Fatalf("failed nested quote text = %#v", quote)
 	}
 }

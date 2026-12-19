@@ -410,7 +410,7 @@ var BaseDelete = shortcut.Shortcut{
 	Service:     "aitable",
 	Command:     "+base-delete",
 	Product:     serverMain,
-	Description: "删除指定 Base（不可逆）",
+	Description: "删除整个 Base 及其中的所有数据表和记录（不可逆）",
 	Intent:      "当你确认要彻底删除某个 AI 表格时使用；会不可逆地删除整个 Base 及其所有数据表和记录，操作前务必核对 baseId。",
 	Risk:        shortcut.RiskHighWrite,
 	Flags: []shortcut.Flag{
@@ -577,7 +577,7 @@ var TableDelete = shortcut.Shortcut{
 	Service:     "aitable",
 	Command:     "+table-delete",
 	Product:     serverMain,
-	Description: "删除指定数据表（不可逆）",
+	Description: "删除指定数据表及其记录和视图（不可逆）",
 	Intent:      "当你确认要删除整张数据表（连同其所有记录和视图）时使用；不可逆，操作前请核对 tableId。",
 	Risk:        shortcut.RiskHighWrite,
 	Flags: []shortcut.Flag{
@@ -639,7 +639,7 @@ var FieldGet = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
 		{Name: "table-id", Type: shortcut.FlagString, Desc: "Table ID", Required: true},
-		{Name: "field-ids", Type: shortcut.FlagStringSlice, Desc: "字段 ID 列表，逗号分隔，单次最多 10 个（可选）"},
+		{Name: "field-ids", Type: shortcut.FlagStringSlice, Desc: "字段 ID 列表，逗号分隔。单次最多 10 个。不传则返回当前身份可读的全部字段"},
 	},
 	Tips: []string{`dws aitable +field-get --base-id B --table-id T`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
@@ -650,7 +650,7 @@ var FieldGet = shortcut.Shortcut{
 		if rt.Changed("field-ids") {
 			params["fieldIds"] = rt.StrSlice("field-ids")
 		}
-		return rt.CallMCP("get_fields", params)
+		return helpers.RenderAitableFieldDetails(rt.Command().Context(), params)
 	},
 }
 
@@ -777,7 +777,7 @@ var RecordQuery = shortcut.Shortcut{
 			UseWhen:      []string{recordQueryIntent},
 			AvoidWhen:    []string{recordQueryAvoidPsql, recordQueryAvoidAll, recordQueryAvoidStats, recordQueryAvoidExport},
 			Examples: []string{
-				"dws aitable +record-query --base-id B --table-id T --query \"关键词\" --limit 50",
+				recordQueryPageLimitExample,
 				"dws aitable +record-query --base-id B --table-id T --record-ids R1,R2 --field-ids F_NAME,F_STATUS",
 			},
 		},
@@ -794,14 +794,25 @@ var RecordQuery = shortcut.Shortcut{
 		{Name: "view-id", Type: shortcut.FlagString, Desc: "准确视图 ID；读取其筛选/排序，显式 filters/sort 覆盖；与 record-ids 互斥"},
 		{Name: "export-output", Type: shortcut.FlagString, Desc: "将完整结果写成 NDJSON 文件并返回哈希、行数和列信息；必须 --all，路径限工作目录内，不覆盖已有文件；全局 --output/-o 仍用于保存命令返回值"},
 		{Name: "all", Type: shortcut.FlagBool, Desc: "有界读取全部匹配记录"},
+		{Name: "page-limit", Type: shortcut.FlagInt, Desc: recordQueryPageLimitRule + "；包含失败请求和回退，需单一身份。与 --all、--record-ids 互斥"},
 		{Name: "max-records", Type: shortcut.FlagInt, Default: "10000", Desc: "--all 最多返回的记录数量，1-10000，超限明确失败"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标（可选）；首次不传，后续只能原样使用上一页 data.nextCursor，并保持全部查询条件不变；普通扫描满 limit 后成功返回空续页属于正常情况，records 为空时仍以 nextCursor 是否为空判断继续或完成；不得复用旧 cursor 或自行构造。INVALID_CURSOR/CURSOR_SNAPSHOT_CHANGED 必须丢弃累计结果与旧游标，不传 --cursor 从第一页只读重查；CURSOR_SNAPSHOT_UNAVAILABLE 先等待服务修复；CURSOR_OFFSET_LIMIT 表示排序 offset 已达上限（100000），须先收窄 --filters（或改用 --record-ids/分段条件）再从第一页重查，直接重查会再次触顶。失效快照不提供续传 cursor，不按 recordId 去重拼接新旧页，也不重跑含写入的整条命令"},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"record-ids", "view-id"}, Description: "按准确 ID 读取与按视图查询互斥"},
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"all", "cursor"}, Description: "全量查询必须从第一页开始，不能指定续页游标"},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"page-limit", "all"}, Description: "限定页请求数与完整读取互斥"},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"page-limit", "record-ids"}, Description: "页请求上限仅用于普通扫描"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-limit"}, Description: recordQueryPageLimitRule},
+	},
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		if rt.Changed("page-limit") {
+			return validateRecordQueryPageLimit(rt.Int("page-limit"))
+		}
+		return nil
 	},
 	Tips: []string{
+		recordQueryPageLimitExample,
 		`dws aitable +record-query --base-id B --table-id T --query "关键词" --limit 50`,
 		`dws aitable +record-query --base-id B --table-id T --record-ids R1,R2 --field-ids F_NAME,F_STATUS`,
 	},
@@ -866,8 +877,8 @@ var RecordDelete = shortcut.Shortcut{
 	Service:     "aitable",
 	Command:     "+record-delete",
 	Product:     serverMain,
-	Description: "批量删除记录（不可逆），自动按 100 条分片并逐批确认记录已不存在",
-	Intent:      "当你确认要批量删除若干行记录时使用；自动按 100 条分片，只有每批全部 recordId 读回均不存在才判定成功，否则非零退出并给出 nextOffset。",
+	Description: "仅删除指定数据表中的目标记录（不可逆），自动按 100 条分片并逐批确认记录已不存在",
+	Intent:      "仅删除指定数据表中的目标记录，范围由 record-ids 指定。自动按 100 条分片，只有每批全部 recordId 读回均不存在才判定成功，否则非零退出并给出 nextOffset。",
 	Risk:        shortcut.RiskHighWrite,
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},

@@ -1197,6 +1197,7 @@ func snapshotTokenPersistence(
 		corpID:   corpID,
 		userID:   userID,
 	}
+	keychain.InvalidateDEKCache(keychain.Service)
 	var err error
 	if strings.TrimSpace(userID) != "" {
 		snapshot.identity, err = snapshotTokenSlot(func() (*TokenData, error) {

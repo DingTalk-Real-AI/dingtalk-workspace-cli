@@ -224,6 +224,10 @@ func changedStringFlag(cmd *cobra.Command, name string) (string, bool) {
 }
 
 func switchProfileAndWrite(cmd *cobra.Command, configDir, selector string, usedTUI bool) error {
+	unlock, cleanupErr := beginInstalledGraySkillIdentityChange(cmd.Context())
+	if cleanupErr != nil {
+		return cleanupErr
+	}
 	var (
 		profile *authpkg.Profile
 		err     error
@@ -233,11 +237,14 @@ func switchProfileAndWrite(cmd *cobra.Command, configDir, selector string, usedT
 	} else {
 		profile, err = profileSetCurrent(configDir, selector)
 	}
+	unlock()
 	if err != nil {
+		refreshInstalledGraySkills(cmd)
 		return apperrors.NewValidation(err.Error())
 	}
 	ResetRuntimeTokenCache()
 	clearCompatCache()
+	refreshInstalledGraySkills(cmd)
 	format, _ := cmd.Root().PersistentFlags().GetString("format")
 	if strings.EqualFold(strings.TrimSpace(format), "json") && !(usedTUI && authLoginAllowsInteractiveDefault(cmd, format)) {
 		cfg, loadErr := profileLoadProfiles(configDir)

@@ -53,7 +53,7 @@ mappings remain unchanged.
 ## Documentation and generated inputs
 
 Remove `--user-id` and the command-specific retired status/result flags from the
-affected approval-list sections in the mono and multi OA references. Run
+affected approval-list sections in the OA Skill references. Run
 `make generate-schema` to regenerate parameter aliases and verify Schema
 assembly determinism. Do not generate or commit a Catalog, and do not add a
 compatibility alias for any retired flag.

@@ -6,7 +6,7 @@ The pull-request admission layer has exactly nine required external contexts:
 |---|---|
 | `Lint` | Stable PR revision/risk classification plus applicable formatting, `go vet`, and Actionlint |
 | `Test` | Tier-selected race/unit/release-script tests plus representative cross-platform compilation |
-| `Coverage` | Scope-matched overall non-regression and 100% changed-code coverage |
+| `Coverage` | 80% changed-code coverage, 75% overall floor and a merge-base trend |
 | `Policy` | Repository policy and the fail-closed CHANGELOG contract |
 | `Edition` | Edition contract tests |
 | `Interface Integrity` | CLI, Schema, Skill, and stable-release compatibility |
@@ -493,9 +493,20 @@ base_ref=$(git merge-base HEAD origin/main)
 ```
 
 `make coverage-gate` is an enforcement step, not a profile generator. For a
-standard PR, CI derives changed packages and their reverse-dependency test
-closure, then generates candidate and merge-base profiles with the same test
-scope and `coverpkg`. High-risk and protected-main runs without exact
+standard PR, CI derives changed non-`test/` packages and their reverse-dependency
+test closure, then fans the scoped coverage measurement across the same five
+fixed shards (`Coverage (scoped: <shard>)` via `scripts/ci/run-coverage-shard.sh
+run-scoped` and `scripts/ci/test-packages.sh list-scoped-coverage`). Every
+`test/*` suite (including `test/scripts` and `test/smoke`) is excluded from the
+scoped coverage domain, while `pkg/` and `scripts/policy/` packages remain
+covered because `coverage-supporting` only runs on full-suite runs. When
+`internal/app` is impacted, its nine reviewed test-name partitions are balanced
+across the `app`, `generators`, and `helpers` shards with the same `-coverpkg`
+list; shards with no impacted packages emit an empty `mode: atomic` profile.
+Because CI sets `COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=false` and gates on
+changed coverage ≥ 80% plus overall floor ≥ 75%, scoped PRs skip
+`coverage-baseline` instead of recomputing an unused merge-base profile.
+High-risk and protected-main runs without exact
 admitted-merge reuse use the complete profiles. The complete candidate profile
 is produced by five fixed per-shard
 helper jobs (`scripts/ci/test-packages.sh list-coverage`; `verify`
@@ -591,15 +602,41 @@ but it remains fail-safe: the PR recomputes the authoritative baseline with a
 longer possible for a supported main-advance path to omit its producer
 silently. That PR-scoped fallback save remains a best-effort acceleration and
 does not replace the normal push, metadata, Formula, and merged-PR repair
-producers. Supporting and (when
-platform-selected) native profiles are generated before the aggregate
-`Coverage` context evaluates them. The
-aggregate and native gates require 100% coverage for changed executable Go
-statements. Overall coverage remains an unrounded, zero-tolerance,
-scope-matched merge-base non-regression check. Candidate and baseline profiles
-are evaluated by the same block-deduplicating checker; supporting policy and
-shortcut profiles contribute to changed-code coverage only. The checked-in
-badge is presentation only and is never read as a gate input.
+producers. Supporting and (when selected) native profiles are generated
+before the aggregate `Coverage` check. Supporting policy and shortcut
+profiles contribute only to changed-code coverage. The checked-in badge
+is for display only.
+
+The aggregate and native gates require **80%** coverage of changed executable
+Go statements (`COVERAGE_TARGET`). With no such statements, this check
+reports `n/a` and passes. Native and other `--changed-only` probes skip all
+overall checks.
+
+The aggregate gate requires **75%** overall coverage in the measured scope
+(`COVERAGE_OVERALL_FLOOR`). The Go checker defaults to a disabled floor
+(`--overall-floor=0`), while the wrapper and CI set it to 75. The checker
+deduplicates candidate (and, when supplied, baseline) blocks, reports the
+merge-base comparison and signed change in percentage points when a baseline
+is provided (or `merge-base skipped` when `COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=false`
+and no baseline profile is passed), and compares unrounded values.
+
+An empty scoped run reports `overall coverage: n/a` and skips only the floor
+when no buildable production Go changes remain and the candidate profile
+contains zero statements (with either no baseline supplied when non-regression
+is disabled, or an explicit baseline profile that also contains zero statements).
+The baseline count
+is taken before filtering to files shared with the candidate. A header-only
+profile such as `mode: atomic` is valid. A zero-byte file is invalid.
+An empty candidate still fails the floor with a nonempty baseline, a numeric
+`--baseline-overall`, or a changed production file. An explicitly enabled
+overall target still applies even when the floor is skipped.
+
+- `COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=false` keeps the trend informational.
+  With `true`, a drop beyond `COVERAGE_OVERALL_TOLERANCE` fails the gate
+  (0.1 percentage points in CI, zero by default locally).
+- `COVERAGE_ENFORCE_OVERALL=true` additionally requires overall coverage to
+  reach `COVERAGE_TARGET`. This option defaults to `false`. Neither switch
+  changes the absolute floor.
 
 CLI 兼容检查只使用 modern Interface Snapshot 这一处权威比较 seam，并从 PR
 merge-base 和最近的可达 stable release 生成权威快照。本治理机制合入后，

@@ -1,0 +1,479 @@
+{
+  "source": "Non-ACL inputs from the published MCP 10780 snapshot (2026-11-14); ACL inputs match the new ContextSetPermissionApiService mapping.",
+  "tools": [
+    {
+      "name": "context_set_permission_get",
+      "inputSchema": {
+        "description": "新版知识空间权限。身份由可信网关注入。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_archive_update",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "archived": {
+            "description": "归档目标状态，true归档，false取消归档",
+            "title": "archived",
+            "type": "boolean"
+          },
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "description": "最新空间读取返回的配置代次，不是来源学习代次",
+            "title": "expectedGeneration",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedGeneration",
+          "idempotencyKey",
+          "archived",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_delete",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_mcp_update",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "description": "最新空间读取返回的配置代次，不是来源学习代次",
+            "title": "expectedGeneration",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "mcpQueryEnabled": {
+            "description": "空间MCP查询目标状态，不授予资源权限",
+            "title": "mcpQueryEnabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "expectedGeneration",
+          "idempotencyKey",
+          "mcpQueryEnabled",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_permission_grant",
+      "inputSchema": {
+        "description": "新版知识空间权限。身份由可信网关注入。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedAccessVersion": {
+            "description": "最新getAccess成功响应返回的accessVersion，保留整数精度",
+            "title": "expectedAccessVersion",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键，同一请求重试复用，不能用于另一请求",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "principal": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "USER",
+                        "DEPARTMENT",
+                        "DIRECTORY_ROLE"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ]
+                },
+                "spaceRole": {
+                  "type": "string",
+                  "enum": [
+                    "SPACE_MEMBER",
+                    "KNOWLEDGE_CONTRIBUTOR",
+                    "SPACE_ADMIN"
+                  ]
+                },
+                "contentVisibility": {
+                  "type": "string",
+                  "enum": [
+                    "SOURCE_ACL",
+                    "SPACE_ALL"
+                  ]
+                }
+              },
+              "required": [
+                "principal",
+                "spaceRole",
+                "contentVisibility"
+              ]
+            }
+          }
+        },
+        "required": [
+          "bindings",
+          "expectedAccessVersion",
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_permission_list",
+      "inputSchema": {
+        "description": "新版知识空间权限。身份由可信网关注入。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "上一页返回的原始不透明nextCursor，不能自造或跨身份/空间使用",
+            "title": "cursor",
+            "type": "string"
+          },
+          "pageSize": {
+            "description": "当前页大小，1至100，缺省20",
+            "title": "pageSize",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_permission_revoke",
+      "inputSchema": {
+        "description": "新版知识空间权限。身份由可信网关注入。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedAccessVersion": {
+            "description": "最新getAccess成功响应返回的accessVersion，保留整数精度",
+            "title": "expectedAccessVersion",
+            "type": "integer"
+          },
+          "grantIds": {
+            "description": "最新成员列表返回的1至50个真实grantId",
+            "items": {
+              "type": "string"
+            },
+            "title": "grantIds",
+            "type": "array"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键，同一请求重试复用，不能用于另一请求",
+            "title": "idempotencyKey",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grantIds",
+          "expectedAccessVersion",
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_metadata_get",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_permission_org_set",
+      "inputSchema": {
+        "description": "新版知识空间权限。身份由可信网关注入。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "组织可见性的目标状态，false表示关闭",
+            "title": "enabled",
+            "type": "boolean"
+          },
+          "expectedAccessVersion": {
+            "description": "最新getAccess成功响应返回的accessVersion，保留整数精度",
+            "title": "expectedAccessVersion",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键，同一请求重试复用，不能用于另一请求",
+            "title": "idempotencyKey",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "expectedAccessVersion",
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_profile_update",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "color": {
+            "description": "空间颜色元数据",
+            "title": "color",
+            "type": "string"
+          },
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "description": {
+            "description": "空间说明",
+            "title": "description",
+            "type": "string"
+          },
+          "icon": {
+            "description": "空间图标元数据",
+            "title": "icon",
+            "type": "string"
+          },
+          "name": {
+            "description": "空间名称，更新时省略表示保持原值",
+            "title": "name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_refresh_full",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "description": "最新空间读取返回的配置代次，不是来源学习代次",
+            "title": "expectedGeneration",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedGeneration",
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_refresh_incremental",
+      "inputSchema": {
+        "description": "contextSetId 为业务资源选择参数；身份由平台注入，资源访问权限由后端校验。有空间 Header 时，所选空间必须在 Header 范围内。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "description": "最新空间读取返回的配置代次，不是来源学习代次",
+            "title": "expectedGeneration",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键；相同请求重试复用，不同请求不得复用",
+            "title": "idempotencyKey",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedGeneration",
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    },
+    {
+      "name": "context_set_permission_update",
+      "inputSchema": {
+        "description": "新版知识空间权限。身份由可信网关注入。",
+        "properties": {
+          "contextSetId": {
+            "description": "选择单个知识空间的真实 contextSetId。此字段不授予权限，不接受多个ID。",
+            "title": "知识空间ID",
+            "type": "string"
+          },
+          "expectedAccessVersion": {
+            "description": "最新getAccess成功响应返回的accessVersion，保留整数精度",
+            "title": "expectedAccessVersion",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "本次稳定操作键，同一请求重试复用，不能用于另一请求",
+            "title": "idempotencyKey",
+            "type": "string"
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "grantId": {
+                  "type": "string"
+                },
+                "spaceRole": {
+                  "type": "string",
+                  "enum": [
+                    "SPACE_MEMBER",
+                    "KNOWLEDGE_CONTRIBUTOR",
+                    "SPACE_ADMIN"
+                  ]
+                },
+                "contentVisibility": {
+                  "type": "string",
+                  "enum": [
+                    "SOURCE_ACL",
+                    "SPACE_ALL"
+                  ]
+                }
+              },
+              "required": [
+                "grantId",
+                "spaceRole",
+                "contentVisibility"
+              ]
+            }
+          }
+        },
+        "required": [
+          "bindings",
+          "expectedAccessVersion",
+          "idempotencyKey",
+          "contextSetId"
+        ],
+        "title": "请求",
+        "type": "object"
+      }
+    }
+  ]
+}

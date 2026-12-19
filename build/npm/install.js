@@ -3,7 +3,8 @@
 "use strict";
 
 const fs = require("fs");
-const crypto = require("crypto");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
 const os = require("os");
 const path = require("path");
 const childProcess = require("child_process");
@@ -135,11 +136,8 @@ const PLATFORM_MAP = {
   "linux-arm64": "dws-linux-arm64.tar.gz",
   "win32-x64": "dws-windows-amd64.zip",
   "win32-arm64": "dws-windows-arm64.zip",
+  "openharmony-arm64": "dws-openharmony-arm64.tar.gz",
 };
-
-function run(command, args) {
-  childProcess.execFileSync(command, args, { stdio: "inherit" });
-}
 
 function ensureCleanDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -406,9 +404,48 @@ function destinationExistsError(destination) {
   return Object.assign(new Error(`Skill move destination already exists: ${destination}`), { code: "EEXIST" });
 }
 
+// shortcut: 单用户 CLI 场景，不防同用户恶意进程在 copy/unlink 间隙调包或原地改写文件。
+function moveRegularFileNoReplaceSync(source, destination, mode, linkFn) {
+  const original = fs.lstatSync(source, { bigint: true });
+  let published, srcFd, dstFd;
+  try {
+    try {
+      linkFn(source, destination);
+      published = original;
+    } catch (err) {
+      if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err.code)) throw err;
+      srcFd = fs.openSync(source, "r");
+      dstFd = fs.openSync(destination, "wx", 0o600);
+      published = fs.fstatSync(dstFd, { bigint: true });
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      for (let n; (n = fs.readSync(srcFd, chunk)) > 0;) {
+        for (let offset = 0; offset < n;) {
+          const written = fs.writeSync(dstFd, chunk, offset, n - offset);
+          if (!written) throw new Error(`Skill copy made no progress: ${destination}`);
+          offset += written;
+        }
+      }
+      fs.fchmodSync(dstFd, mode & 0o777);
+    } finally {
+      try { if (dstFd !== undefined) fs.closeSync(dstFd); }
+      finally { if (srcFd !== undefined) fs.closeSync(srcFd); }
+    }
+    fs.unlinkSync(source);
+  } catch (err) {
+    if (!published && err.code === "EEXIST") throw destinationExistsError(destination);
+    try {
+      const live = published && fs.lstatSync(destination, { bigint: true, throwIfNoEntry: false });
+      if (live && live.dev === published.dev && live.ino === published.ino) fs.unlinkSync(destination);
+    } catch (cleanupErr) {
+      err.message += `; failed to retract ${destination}: ${cleanupErr.message}`;
+    }
+    throw err;
+  }
+}
+
 // moveChildIntoClaimNoClobberSync moves one staged child into the claimed
 // destination through an atomic no-clobber primitive: directories recursively
-// claim with mkdir, regular files publish via fs.linkSync, and symlinks are
+// claim with mkdir, regular files use a hard link or exclusive copy, and links are
 // recreated with fs.symlinkSync. Every primitive fails with EEXIST when the
 // destination entry was taken concurrently, so no step can replace a foreign
 // object the way a plain rename would.
@@ -462,26 +499,7 @@ function moveChildIntoClaimNoClobberSync(source, destination, fns) {
     return;
   }
   if (sourceStat.isFile()) {
-    try {
-      fns.linkFn(source, destination);
-    } catch (err) {
-      if (err && err.code === "EEXIST") throw destinationExistsError(destination);
-      throw err;
-    }
-    try {
-      fs.unlinkSync(source);
-    } catch (err) {
-      try {
-        const destStat = fs.lstatSync(destination, { bigint: true });
-        if (destStat.ino === sourceStat.ino && destStat.dev === sourceStat.dev) {
-          fs.unlinkSync(destination);
-        }
-      } catch (_) {
-        // Best effort; the error below names both retained paths.
-      }
-      throw err;
-    }
-    return;
+    return moveRegularFileNoReplaceSync(source, destination, sourceStat.mode, fns.linkFn);
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
 }
@@ -601,28 +619,7 @@ function renamePathNoReplaceSync(source, destination, renameFn = fs.renameSync) 
     return;
   }
   if (sourceStat.isFile()) {
-    try {
-      fs.linkSync(source, destination);
-    } catch (err) {
-      if (err && err.code === "EEXIST") {
-        throw destinationExistsError(destination);
-      }
-      throw err;
-    }
-    try {
-      fs.unlinkSync(source);
-    } catch (err) {
-      try {
-        const destStat = fs.lstatSync(destination);
-        if (destStat.ino === sourceStat.ino && destStat.dev === sourceStat.dev) {
-          fs.unlinkSync(destination);
-        }
-      } catch (retractErr) {
-        throw new Error(`Skill move state uncertain; source ${source} and dest ${destination} retained: ${err.message}; retract failed: ${retractErr.message}`);
-      }
-      throw err;
-    }
-    return;
+    return moveRegularFileNoReplaceSync(source, destination, sourceStat.mode, fs.linkSync);
   }
   throw new Error(`unsupported Skill path type for no-replace move: ${source}`);
 }
@@ -662,8 +659,10 @@ function movePathRecoverablySync(src, dest, options = {}) {
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   try {
-    renameFn(src, dest);
-    return;
+    if (fs.lstatSync(src, { bigint: true }).dev === fs.statSync(path.dirname(dest), { bigint: true }).dev) {
+      renameFn(src, dest);
+      return;
+    }
   } catch (err) {
     if (!err || err.code !== "EXDEV") throw err;
   }
@@ -809,6 +808,229 @@ function backupAndRemoveSkillDir(homeDir, dir, backups = null, options = {}) {
   return target;
 }
 
+// Ignore other versions hoisted into an ancestor's node_modules.
+function verifiedAsset(suffix, filename) {
+  const name = `dingtalk-workspace-cli-${suffix}`;
+  const main = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
+  let manifestPath;
+  try {
+    manifestPath = require.resolve(`${name}/package.json`);
+  } catch (err) {
+    if (err.code !== "MODULE_NOT_FOUND") throw err;
+  }
+  const anchor = main.dwsUpgrade?.assets?.[filename];
+  if (manifestPath) {
+    const split = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (split.version !== main.version) manifestPath = undefined;
+    else if (split.name !== name || !anchor) throw new Error(`unexpected or unanchored npm package: ${name}`);
+  }
+  const dir = path.join(manifestPath ? path.dirname(manifestPath) : __dirname, "assets");
+  const archive = path.join(dir, filename);
+  if (!fs.existsSync(archive)) throw new Error(`missing ${suffix === "skills" ? "skills" : "platform"} archive: ${archive}`);
+  const lines = fs.readFileSync(path.join(dir, "checksums.txt"), "utf8").split(/\r?\n/);
+  const hashes = lines.map(line => line.match(/^([a-fA-F0-9]{64})\s+\*?(\S+)\s*$/))
+    .filter(match => match && match[2] === filename);
+  if (hashes.length !== 1) throw new Error(`missing or duplicate SHA256 for ${filename}`);
+  if (fs.statSync(archive).size > MAX_EXPANDED_BYTES) throw new Error("archive exceeds 512 MiB");
+  const data = fs.readFileSync(archive);
+  const sha256 = crypto.createHash("sha256").update(data).digest("hex");
+  if (sha256 !== hashes[0][1].toLowerCase() ||
+      (anchor && (anchor.sha256 !== sha256 || anchor.size !== data.length))) {
+    throw new Error(`SHA256 mismatch for ${filename}`);
+  }
+  return data;
+}
+
+// Extract into a fresh root and reject aliases with exclusive creation.
+// shortcut: release archives fit in memory. No ZIP64 or archives above 512 MiB.
+const MAX_EXPANDED_BYTES = 512 * 1024 * 1024;
+function writeArchiveEntry(root, name, directory, data, mode) {
+  if (!name || /^[\\/]/.test(name) || /[\\:\x00-\x1f]/.test(name)) {
+    throw new Error(`unsafe archive path: ${name}`);
+  }
+  const parts = name.split("/").filter(part => part && part !== ".");
+  if (parts.some(part => /^[. ]+$/.test(part) || (process.platform === "win32" &&
+      (/[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part)))) ||
+      (!directory && (!parts.length || name.endsWith("/")))) {
+    throw new Error(`unsafe archive path: ${name}`);
+  }
+  const dest = path.join(root, ...parts);
+  if (directory) {
+    if (data.length) throw new Error("unexpected directory payload");
+    fs.mkdirSync(dest, { recursive: true });
+    return;
+  }
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, data, { flag: "wx", mode: 0o600 });
+  fs.chmodSync(dest, mode & 0o111 ? 0o755 : 0o644);
+}
+
+function tarString(field) {
+  const nul = field.indexOf(0);
+  return field.toString("utf8", 0, nul < 0 ? field.length : nul);
+}
+
+function tarNumber(field) {
+  const value = tarString(field).trim();
+  if (!/^[0-7]+$/.test(value)) throw new Error("invalid tar octal field");
+  return parseInt(value, 8);
+}
+
+// PAX lengths count bytes including the length prefix and terminating LF.
+function readPax(data, attrs) {
+  for (let i = 0; i < data.length;) {
+    const space = data.indexOf(32, i);
+    if (space <= i) throw new Error("invalid PAX length");
+    const length = data.toString("utf8", i, space);
+    const end = i + Number(length);
+    if (!/^[1-9]\d*$/.test(length) || end <= space + 2 || end > data.length || data[end - 1] !== 10) {
+      throw new Error("invalid PAX record");
+    }
+    const record = data.toString("utf8", space + 1, end - 1);
+    const equals = record.indexOf("=");
+    if (equals <= 0) throw new Error("invalid PAX attribute");
+    const key = record.slice(0, equals);
+    const value = record.slice(equals + 1);
+    if (key === "linkpath" || key.startsWith("GNU.sparse.")) throw new Error("unsupported PAX entry");
+    if (key === "path") attrs.path = value;
+    if (key === "size") {
+      if (!/^\d+$/.test(value)) throw new Error("invalid PAX size");
+      attrs.size = Number(value);
+    }
+    i = end;
+  }
+}
+
+function tarPrefix(header) {
+  const magic = header.toString("latin1", 257, 263);
+  if (magic !== "ustar\0" && magic !== "ustar ") return "";
+  // Some GNU writers store atime and ctime in place of the ustar prefix.
+  if (header.toString("latin1", 257, 265) === "ustar  \0") {
+    const isTime = field => field[0] === 0x80 || field[0] === 0xff || /^[0-7 ]*$/.test(tarString(field));
+    if (isTime(header.subarray(345, 357)) && isTime(header.subarray(357, 369))) return "";
+  }
+  return tarString(header.subarray(345, 500));
+}
+
+function extractTarGz(compressed, root) {
+  const tar = zlib.gunzipSync(compressed, { maxOutputLength: MAX_EXPANDED_BYTES });
+  const global = {};
+  let next = {};
+  for (let i = 0; i + 512 <= tar.length;) {
+    const header = tar.subarray(i, i + 512);
+    if (header.every(byte => byte === 0)) {
+      if (tar.subarray(i).some(byte => byte !== 0)) throw new Error("trailing tar data");
+      return;
+    }
+    const checksum = header.reduce((sum, byte, offset) =>
+      sum + (offset >= 148 && offset < 156 ? 32 : byte), 0);
+    if (tarNumber(header.subarray(148, 156)) !== checksum) throw new Error("tar header checksum mismatch");
+    const type = String.fromCharCode(header[156]);
+    const metadata = ["x", "g", "L"].includes(type);
+    if (!metadata && !["0", "\0", "5"].includes(type)) throw new Error("unsupported tar link or special entry");
+    const size = tarNumber(header.subarray(124, 136));
+    const length = metadata ? size : (next.size ?? size);
+    i += 512;
+    if (!Number.isSafeInteger(length) || length > tar.length - i) throw new Error("truncated tar entry");
+    const data = tar.subarray(i, i + length);
+    i += Math.ceil(length / 512) * 512;
+    if (type === "x" || type === "g") {
+      readPax(data, type === "g" ? global : next);
+    } else if (type === "L") {
+      next.path = tarString(data);
+    } else {
+      const prefix = tarPrefix(header);
+      const name = (prefix ? prefix + "/" : "") + tarString(header.subarray(0, 100));
+      writeArchiveEntry(root, next.path ?? global.path ?? name, type === "5", data, tarNumber(header.subarray(100, 108)));
+      next = {};
+    }
+  }
+  throw new Error("truncated tar archive");
+}
+
+// IEEE CRC32 (also on Node 16, where zlib has no crc32 helper).
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n;
+});
+
+function crc32(data) {
+  if (zlib.crc32) return zlib.crc32(data);
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) crc = CRC_TABLE[(crc ^ data[i]) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function checkZipExtra(extra) {
+  for (let i = 0; i < extra.length;) {
+    if (extra.length - i < 4) throw new Error("truncated ZIP extra field header");
+    const id = extra.readUInt16LE(i);
+    const size = extra.readUInt16LE(i + 2);
+    i += 4 + size;
+    // PKWARE Unix and ASi Unix may carry link targets after the fixed fields.
+    if (i > extra.length || id === 1 || (id === 0x000d && size > 12) || (id === 0x756e && size > 14)) {
+      throw new Error("unsupported ZIP extra field or link");
+    }
+  }
+}
+
+// Use central sizes (including data descriptors) and local payload offsets.
+function extractZip(zip, root) {
+  let end = zip.length - 22;
+  while (end >= Math.max(0, zip.length - 22 - 0xffff)) {
+    if (zip.readUInt32LE(end) === 0x06054b50 && end + 22 + zip.readUInt16LE(end + 20) === zip.length) break;
+    end--;
+  }
+  if (end < Math.max(0, zip.length - 22 - 0xffff) || zip.readUInt32LE(end + 4) !== 0 ||
+      zip.readUInt16LE(end + 8) !== zip.readUInt16LE(end + 10)) throw new Error("invalid ZIP end record");
+  const count = zip.readUInt16LE(end + 10);
+  const central = zip.readUInt32LE(end + 16);
+  if (central + zip.readUInt32LE(end + 12) !== end || count === 0xffff) throw new Error("invalid ZIP directory");
+  let pos = central;
+  let expanded = 0;
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > end || zip.readUInt32LE(pos) !== 0x02014b50) throw new Error("invalid ZIP entry");
+    const flags = zip.readUInt16LE(pos + 8);
+    const method = zip.readUInt16LE(pos + 10);
+    const crc = zip.readUInt32LE(pos + 16);
+    const packed = zip.readUInt32LE(pos + 20);
+    const size = zip.readUInt32LE(pos + 24);
+    const nameLength = zip.readUInt16LE(pos + 28);
+    const nameEnd = pos + 46 + nameLength;
+    const extraEnd = nameEnd + zip.readUInt16LE(pos + 30);
+    const mode = zip.readUInt16LE(pos + 40);
+    const local = zip.readUInt32LE(pos + 42);
+    const raw = zip.subarray(pos + 46, nameEnd);
+    const utf8 = raw.toString("utf8");
+    const name = flags & 0x800 || Buffer.from(utf8).equals(raw) ? utf8 : raw.toString("latin1");
+    const kind = mode & 0o170000;
+    const directory = name.endsWith("/") || kind === 0o040000;
+    if (kind && kind !== (directory ? 0o040000 : 0o100000)) throw new Error("unsupported ZIP link or special entry");
+    if ((flags & ~0x80e) || (method !== 0 && method !== 8) || zip.readUInt16LE(pos + 34) !== 0) {
+      throw new Error("unsupported ZIP flags or compression");
+    }
+    pos = extraEnd + zip.readUInt16LE(pos + 32);
+    if (pos > end || local + 30 > central || zip.readUInt32LE(local) !== 0x04034b50 ||
+        zip.readUInt16LE(local + 6) !== flags || zip.readUInt16LE(local + 8) !== method ||
+        zip.readUInt16LE(local + 26) !== nameLength || !raw.equals(zip.subarray(local + 30, local + 30 + nameLength))) {
+      throw new Error("invalid ZIP local header");
+    }
+    if (!(flags & 8) && (zip.readUInt32LE(local + 14) !== crc || zip.readUInt32LE(local + 18) !== packed ||
+        zip.readUInt32LE(local + 22) !== size)) throw new Error("inconsistent ZIP sizes or CRC32");
+    const extra = local + 30 + nameLength;
+    const start = extra + zip.readUInt16LE(local + 28);
+    expanded += size;
+    if (start + packed > central || expanded > MAX_EXPANDED_BYTES) throw new Error("invalid ZIP bounds");
+    checkZipExtra(zip.subarray(nameEnd, extraEnd));
+    checkZipExtra(zip.subarray(extra, start));
+    const bytes = zip.subarray(start, start + packed);
+    const data = method === 0 ? bytes : zlib.inflateRawSync(bytes, { maxOutputLength: Math.max(1, size) });
+    if (data.length !== size || crc32(data) !== crc) throw new Error(`ZIP size or CRC32 mismatch: ${name}`);
+    writeArchiveEntry(root, name, directory, data, mode);
+  }
+  if (pos !== end) throw new Error("inconsistent ZIP directory length");
+}
+
 function findBinary(root) {
   const entries = fs.readdirSync(root, { withFileTypes: true });
   for (const entry of entries) {
@@ -827,25 +1049,15 @@ function findBinary(root) {
   return "";
 }
 
-function extractArchive(archivePath, destDir) {
+function extractArchive(filename, data, destDir) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dws-npm-bin-"));
   try {
-    if (archivePath.endsWith(".tar.gz")) {
-      run("tar", ["-xzf", archivePath, "-C", tmpDir]);
-    } else if (process.platform === "win32") {
-      run("powershell.exe", [
-        "-NoLogo",
-        "-NoProfile",
-        "-Command",
-        `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${tmpDir.replace(/'/g, "''")}' -Force`,
-      ]);
-    } else {
-      run("unzip", ["-q", archivePath, "-d", tmpDir]);
-    }
+    if (filename.endsWith(".tar.gz")) extractTarGz(data, tmpDir);
+    else extractZip(data, tmpDir);
 
     const binaryPath = findBinary(tmpDir);
     if (!binaryPath) {
-      throw new Error(`dws binary not found in archive ${archivePath}`);
+      throw new Error(`dws binary not found in archive ${filename}`);
     }
 
     ensureCleanDir(destDir);
@@ -858,20 +1070,6 @@ function extractArchive(archivePath, destDir) {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-}
-
-function extractSkills(zipPath, destDir) {
-  ensureCleanDir(destDir);
-  if (process.platform === "win32") {
-    run("powershell.exe", [
-      "-NoLogo",
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
-    ]);
-    return;
-  }
-  run("unzip", ["-q", zipPath, "-d", destDir]);
 }
 
 function copyChildren(srcDir, destDir) {
@@ -937,94 +1135,10 @@ function publishCacheAtomically(sourceDir, cacheDir, copyFn = copyChildren) {
   }
 }
 
-function installSkillsToHomes(skillRoot) {
-  const homeDir = os.homedir();
-  const managedNames = readManagedSkillNames(homeDir);
-  let installed = 0;
-  let attempted = 0;
-  let failed = 0;
-
-  const installToBase = (baseDir) => {
-    const victims = [path.join(baseDir, "dws")];
-    if (fs.existsSync(baseDir)) {
-      for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
-        if ((entry.isDirectory() || entry.isSymbolicLink()) && isManagedMultiSkillDir(path.join(baseDir, entry.name), managedNames)) {
-          victims.push(path.join(baseDir, entry.name));
-        }
-      }
-    }
-    try {
-      publishManagedMonoSkillSetAtomically(homeDir, skillRoot, baseDir, victims);
-    } catch (err) {
-      console.warn(`⚠️  跳过 ${baseDir}（mono 集合发布失败，已回滚）: ${err.message}`);
-      return false;
-    }
-    return true;
-  };
-
-  const canonicalBase = path.join(homeDir, ".agents", "skills");
-  attempted += 1;
-  if (installToBase(canonicalBase)) {
-    installed += 1;
-  } else {
-    failed += 1;
-  }
-
-  if (installed > 0) {
-    for (const target of resolvedAgentTargets(homeDir)) {
-      const { agentDir, baseDir, universal } = target;
-      if (!agentTargetDetected(target) || samePhysicalDir(baseDir, canonicalBase)) continue;
-      attempted += 1;
-      if (universal) {
-        // Cleanup-only migration: universal Agents read the canonical store
-        // directly, so nothing is installed here. A retire failure leaves an
-        // obsolete copy in place — worth a warning, never a reason to fail an
-        // install whose canonical store and links all succeeded.
-        try {
-          retireManagedSkillRoot(homeDir, baseDir, managedNames);
-        } catch (err) {
-          console.warn(`⚠️  Agent Skill 旧副本迁移失败（不影响本次安装）${baseDir}: ${err.message}`);
-        }
-        continue;
-      }
-      const victims = [path.join(baseDir, "dws")];
-      if (fs.existsSync(baseDir)) {
-        for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
-          if ((entry.isDirectory() || entry.isSymbolicLink()) && isManagedMultiSkillDir(path.join(baseDir, entry.name), managedNames)) {
-            victims.push(path.join(baseDir, entry.name));
-          }
-        }
-      }
-      try {
-        publishCanonicalLinksAtomically(homeDir, canonicalBase, baseDir, ["dws"], victims);
-        installed += 1;
-      } catch (linkErr) {
-        if (installToBase(baseDir)) {
-          console.log(`ℹ️  ${baseDir} 已自动使用兼容方式安装，可正常使用`);
-          installed += 1;
-        } else failed += 1;
-      }
-    }
-  }
-  if (installed === 0) {
-    throw new Error("未安装任何 mono Skill：所有检测到的 Agent 目标均失败");
-  }
-  if (failed > 0) {
-    throw new Error(`有 ${failed} 个 Agent 目标安装 mono Skill 失败`);
-  }
-  fs.rmSync(path.join(skillStateDir(homeDir), "skills-state.json"), { force: true });
-  console.log(`✅ DWS Skills 安装完成`);
-  console.log(`   统一安装位置：${canonicalBase}`);
-  console.log(`   已自动适配本机上检测到的 Agent`);
-  console.log(`ℹ️  下一步：请重启已打开的 Agent，使新 Skills 生效`);
-}
-
 // multiTreeHasSkills mirrors multi_tree_has_skills in scripts/install.sh and
 // Test-MultiTreeHasSkills in scripts/install.ps1: true only when the multi
 // bundle carries at least one product skill (a subdir with SKILL.md). An
-// empty or corrupt multi/ tree must never select the multi branch nor refresh
-// the multi cache — installing it would wipe existing skills and lay down
-// nothing.
+// empty or corrupt tree must fail before any installed Skill is changed.
 function multiTreeHasSkills(dir) {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
     return false;
@@ -1538,94 +1652,7 @@ function publishManagedMultiSkillSetAtomically(
   }
 }
 
-// Publish mono plus every mutually-exclusive managed multi victim as one
-// transaction. The complete dws/ tree is staged before any live directory is
-// moved; a later backup or publish failure restores the exact previous set.
-function publishManagedMonoSkillSetAtomically(
-  homeDir,
-  monoRoot,
-  baseDir,
-  victims,
-  options = {},
-) {
-  const copyFn = options.copyFn || copyChildren;
-  const removeFn = options.removeFn || ((dir) => fs.rmSync(dir, { recursive: true, force: true }));
-  const rollbackRenameFn = options.rollbackRenameFn || ((source, target) => renamePathNoReplaceSync(source, target));
-  const moveOptions = skillMoveOptions(options);
-  fs.mkdirSync(baseDir, { recursive: true });
-  const stageRoot = fs.mkdtempSync(path.join(baseDir, ".dws-mono-set.tmp-"));
-  const stagedDir = path.join(stageRoot, "dws");
-  const destDir = path.join(baseDir, "dws");
-  const backups = [];
-  const published = [];
-
-  const restore = () => {
-    const restoreErrors = [];
-    for (let i = published.length - 1; i >= 0; i -= 1) {
-      try {
-        rollbackPublishedSkillPath(published[i], { restoreRenameFn: rollbackRenameFn, removeFn });
-      } catch (err) {
-        restoreErrors.push(`remove ${published[i].destination}: ${err.message}`);
-      }
-    }
-    for (let i = backups.length - 1; i >= 0; i -= 1) {
-      const item = backups[i];
-      try {
-        fs.mkdirSync(path.dirname(item.original), { recursive: true });
-        movePathRecoverablySync(item.backup, item.original, moveOptions);
-      } catch (err) {
-        restoreErrors.push(`restore ${item.original} from ${item.backup}: ${err.message}`);
-      }
-    }
-    if (restoreErrors.length > 0) {
-      throw new Error(restoreErrors.join("; "));
-    }
-  };
-
-  try {
-    copyFn(monoRoot, stagedDir);
-
-    const seen = new Set();
-    for (const victim of victims) {
-      const normalized = path.resolve(victim);
-      if (seen.has(normalized)) {
-        continue;
-      }
-      seen.add(normalized);
-      backupAndRemoveSkillDir(homeDir, victim, backups, moveOptions);
-    }
-
-    const publication = publishSkillDirNoReplace(stagedDir, destDir, options);
-    if (!skillPublicationMatches(destDir, publication)) {
-      let live = null;
-      try {
-        live = fs.lstatSync(destDir, { bigint: true });
-      } catch (_) {
-        live = null;
-      }
-      if (live && live.dev.toString() === publication.device && live.ino.toString() === publication.inode) {
-        try {
-          rollbackPublishedSkillPath(publication, { restoreRenameFn: rollbackRenameFn, removeFn });
-        } catch (retractErr) {
-          throw new Error(`Skill publish state uncertain: dest ${destDir} confirmation failed; retract failed: ${retractErr.message}`);
-        }
-      }
-      throw new Error(`published Skill identity changed before confirmation: ${destDir}`);
-    }
-    published.push(publication);
-  } catch (err) {
-    try {
-      restore();
-    } catch (restoreErr) {
-      throw new Error(`${err.message}; rollback failed: ${restoreErr.message}`);
-    }
-    throw err;
-  } finally {
-    removeFn(stageRoot);
-  }
-}
-
-function writeSkillsState(homeDir, multiRoot, skills) {
+function writeSkillsState(homeDir, multiRoot, skills, multiTargets) {
   const version = process.env.npm_package_version || process.env.DWS_PACKAGE_VERSION || "unknown";
   const managedSkills = [...skills].sort().map((name) => ({
     name,
@@ -1639,6 +1666,7 @@ function writeSkillsState(homeDir, multiRoot, skills) {
     official_skills: [...skills].sort(),
     updated_skills: [...skills].sort(),
     managed_skills: managedSkills,
+    multi_targets: multiTargets,
     updated_at: new Date().toISOString(),
   };
   const stateDir = skillStateDir(homeDir);
@@ -1678,10 +1706,8 @@ function writeSkillsState(homeDir, multiRoot, skills) {
   }
 }
 
-// installMultiSkillsToHomes mirrors installSkillsToHomes for the multi bundle:
-// every product skill becomes a sibling directory of the agent home. Mutual
-// exclusion: the mono leftover (dws/) and stale, proven DWS-managed skills not
-// present in the new bundle are removed first.
+// Publish each product Skill, backing up the old dws/ entry and stale managed
+// Skills as part of the same per-target transaction.
 function installMultiSkillsToHomes(multiRoot) {
   const homeDir = os.homedir();
   const skills = fs
@@ -1700,7 +1726,7 @@ function installMultiSkillsToHomes(multiRoot) {
   const installToBase = (baseDir) => {
     fs.mkdirSync(baseDir, { recursive: true });
     const victims = [path.join(baseDir, "dws")];
-    // Mutual exclusion: include the mono leftover and stale managed skills in
+    // Include the old dws/ entry and stale managed Skills in
     // the same transaction as every replaced bundled skill.
     for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
       if (
@@ -1724,9 +1750,15 @@ function installMultiSkillsToHomes(multiRoot) {
   };
 
   const canonicalBase = path.join(homeDir, ".agents", "skills");
+  const multiTargets = [];
+  const record = (base, method) => multiTargets.push({
+    path: fs.realpathSync(base), method, canonical: fs.realpathSync(canonicalBase),
+  });
   attempted += 1;
-  if (installToBase(canonicalBase)) installed += 1;
-  else failed += 1;
+  if (installToBase(canonicalBase)) {
+    installed += 1;
+    record(canonicalBase, "copy");
+  } else failed += 1;
 
   if (installed > 0) {
     for (const target of resolvedAgentTargets(homeDir)) {
@@ -1734,7 +1766,7 @@ function installMultiSkillsToHomes(multiRoot) {
       if (!agentTargetDetected(target) || samePhysicalDir(baseDir, canonicalBase)) continue;
       attempted += 1;
       if (universal) {
-        // Cleanup-only migration (see installSkillsToHomes): nothing is
+        // Cleanup-only migration: nothing is
         // installed in a universal root, so a retire failure must not fail an
         // otherwise complete install. Go records the same case as a failed
         // directory yet still returns success for the run.
@@ -1743,6 +1775,13 @@ function installMultiSkillsToHomes(multiRoot) {
         } catch (err) {
           console.warn(`⚠️  Agent Skill 旧副本迁移失败（不影响本次安装）${baseDir}: ${err.message}`);
         }
+        continue;
+      }
+      if (process.platform === "openharmony") {
+        if (installToBase(baseDir)) {
+          record(baseDir, "copy");
+          installed += 1;
+        } else failed += 1;
         continue;
       }
       const victims = [path.join(baseDir, "dws")];
@@ -1759,8 +1798,10 @@ function installMultiSkillsToHomes(multiRoot) {
       try {
         publishCanonicalLinksAtomically(homeDir, canonicalBase, baseDir, skills, victims);
         installed += 1;
+        record(baseDir, "link");
       } catch (linkErr) {
         if (installToBase(baseDir)) {
+          record(baseDir, "copy");
           console.log(`ℹ️  ${baseDir} 已自动使用兼容方式安装，可正常使用`);
           installed += 1;
         } else failed += 1;
@@ -1773,136 +1814,89 @@ function installMultiSkillsToHomes(multiRoot) {
   if (failed > 0) {
     throw new Error(`有 ${failed} 个 Agent 目标安装 multi Skill 失败`);
   }
-  writeSkillsState(homeDir, multiRoot, skills);
+  writeSkillsState(homeDir, multiRoot, skills, multiTargets);
   console.log(`✅ DWS Skills 安装完成`);
   console.log(`   统一安装位置：${canonicalBase}`);
   console.log(`   已自动适配本机上检测到的 Agent`);
   console.log(`ℹ️  下一步：请重启已打开的 Agent，使新 Skills 生效`);
 }
 
-// resolveSkillMode mirrors scripts/install.sh: DWS_SKILL_MODE (mono|multi)
-// wins; multi is the default. The --skill-mode flag accepts both the space
-// form (`--skill-mode mono`) and the equals form (`--skill-mode=mono`).
-function resolveSkillMode() {
-  const raw = (process.env.DWS_SKILL_MODE || "").trim().toLowerCase();
-  if (raw === "mono" || raw === "multi") {
-    return raw;
+function validateSkillMode(value, option) {
+  const mode = value.trim().toLowerCase();
+  if (mode === "mono") {
+    throw new Error(`${option}: mono mode has been retired. The multi Skill set is installed by default.`);
   }
-  if (raw !== "") {
-    throw new Error(`invalid DWS_SKILL_MODE='${process.env.DWS_SKILL_MODE}'. Use 'mono' or 'multi'.`);
+  if (mode !== "" && mode !== "multi") {
+    throw new Error(`Invalid ${option}='${value}'. Use multi.`);
   }
-  let fromFlag;
-  const flagIndex = process.argv.indexOf("--skill-mode");
-  if (flagIndex !== -1 && process.argv[flagIndex + 1]) {
-    fromFlag = process.argv[flagIndex + 1];
-  } else {
-    const equalsArg = process.argv.find((arg) => arg.startsWith("--skill-mode="));
-    if (equalsArg) {
-      fromFlag = equalsArg.slice("--skill-mode=".length);
-    }
-  }
-  if (fromFlag !== undefined) {
-    const mode = fromFlag.trim().toLowerCase();
-    if (mode === "mono" || mode === "multi") {
-      return mode;
-    }
-    throw new Error(`invalid --skill-mode '${fromFlag}'. Use 'mono' or 'multi'.`);
-  }
-  return "multi";
 }
 
-// cacheUserSkills copies the mono and multi trees out of the freshly extracted
-// dws-skills.zip into ~/.dws/skills/{mono,multi}/ so that `dws skill setup`
-// can fall back to a user-local cache when --source is not provided. A cache
-// is only refreshed when the new bundle actually carries that tree — an
-// empty/corrupt multi/ (or a missing mono tree) must never wipe a previously
-// good cache.
-function cacheUserSkills(extractedSkillsRoot, publishFn = publishCacheAtomically, homeDir = os.homedir()) {
-  const cacheBase = path.join(homeDir, ".dws", "skills");
-
-  const refreshCache = (label, sourceDir, cacheDir) => {
-    try {
-      publishFn(sourceDir, cacheDir);
-    } catch (err) {
-      console.warn(
-        `⚠️  ${label} Skill cache refresh failed at ${cacheDir}; the CLI is installed. ` +
-          `Run 'dws skill setup' to refresh Skills: ${err.message}`,
-      );
+function validateSkillModeOptions() {
+  if (process.env.DWS_NO_SKILLS === "1") {
+    return;
+  }
+  validateSkillMode(process.env.DWS_SKILL_MODE || "", "DWS_SKILL_MODE");
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--skill-mode") {
+      validateSkillMode(args[i + 1] || "", "--skill-mode");
+      i += 1;
+    } else if (arg.startsWith("--skill-mode=")) {
+      validateSkillMode(arg.slice("--skill-mode=".length), "--skill-mode");
     }
-  };
+  }
+}
 
-  const monoSource = fs.existsSync(path.join(extractedSkillsRoot, "mono", "SKILL.md"))
-    ? path.join(extractedSkillsRoot, "mono")
-    : extractedSkillsRoot;
-  if (fs.existsSync(path.join(monoSource, "SKILL.md"))) {
-    const monoCache = path.join(cacheBase, "mono");
-    refreshCache("Mono", monoSource, monoCache);
+// Refresh the optional local cache only after validating the multi tree.
+function cacheUserSkills(extractedSkillsRoot, publishFn = publishCacheAtomically, homeDir = os.homedir()) {
+  const multiSource = path.join(extractedSkillsRoot, "multi");
+  if (!multiTreeHasSkills(multiSource)) {
+    return;
   }
 
-  const multiSource = path.join(extractedSkillsRoot, "multi");
-  if (multiTreeHasSkills(multiSource)) {
-    const multiCache = path.join(cacheBase, "multi");
-    refreshCache("Multi", multiSource, multiCache);
+  const cacheDir = path.join(homeDir, ".dws", "skills", "multi");
+  try {
+    publishFn(multiSource, cacheDir);
+  } catch (err) {
+    console.warn(
+      `⚠️  Multi Skill cache refresh failed at ${cacheDir}; the CLI is installed. ` +
+        `Run 'dws skill setup' to refresh Skills: ${err.message}`,
+    );
   }
 }
 
 function main() {
+  validateSkillModeOptions();
   const packageRoot = __dirname;
-  const assetsDir = path.join(packageRoot, "assets");
   const vendorDir = path.join(packageRoot, "vendor");
-  // Extract dws-skills.zip into a staging directory so we can split mono/
-  // (installed to agent homes) from multi/ (cached for later setup use).
   const skillsStaging = path.join(packageRoot, "share", "skills");
-  const assetName = PLATFORM_MAP[`${process.platform}-${process.arch}`];
+  const platform = `${process.platform}-${process.arch}`;
+  const assetName = PLATFORM_MAP[platform];
   if (!assetName) {
     throw new Error(`unsupported platform: ${process.platform}/${process.arch}`);
   }
 
-  const archivePath = path.join(assetsDir, assetName);
-  const skillsPath = path.join(assetsDir, "dws-skills.zip");
-  if (!fs.existsSync(archivePath)) {
-    throw new Error(`missing platform archive: ${archivePath}`);
-  }
-
-  extractArchive(archivePath, vendorDir);
+  const binaryData = verifiedAsset(platform, assetName);
+  const skillsData = process.env.DWS_NO_SKILLS === "1" ? null : verifiedAsset("skills", "dws-skills.zip");
+  extractArchive(assetName, binaryData, vendorDir);
 
   if (process.env.DWS_NO_SKILLS === "1") {
     console.log("DWS_NO_SKILLS=1 — skipping bundled Skill extraction, installation, state, and cache updates.");
     return;
   }
 
-  if (!fs.existsSync(skillsPath)) {
-    throw new Error(`missing skills archive: ${skillsPath}`);
-  }
+  ensureCleanDir(skillsStaging);
+  extractZip(skillsData, skillsStaging);
 
-  extractSkills(skillsPath, skillsStaging);
-
-  // For backward compatibility, the zip root carries a copy of mono content
-  // (SKILL.md + references/ + scripts/). Prefer the explicit mono/ subdir
-  // when present; fall back to the staging root otherwise.
-  const monoRoot = fs.existsSync(path.join(skillsStaging, "mono", "SKILL.md"))
-    ? path.join(skillsStaging, "mono")
-    : skillsStaging;
-  // A mono install requires an actual SKILL.md at the root of monoRoot. On a
-  // multi-only zip monoRoot would degrade to the staging root and copy the
-  // whole bundle (multi/ included) into a dws/ directory — skip instead.
-  const monoHasSkill = fs.existsSync(path.join(monoRoot, "SKILL.md"));
   const multiRoot = path.join(skillsStaging, "multi");
-  const skillMode = resolveSkillMode();
-  if (skillMode === "multi" && multiTreeHasSkills(multiRoot)) {
-    console.log(`Skill mode: multi — installing per-product skills`);
-    installMultiSkillsToHomes(multiRoot);
-  } else {
-    if (skillMode === "multi") {
-      console.log("multi skill tree not found or empty in bundle; falling back to mono.");
-    }
-    if (monoHasSkill) {
-      installSkillsToHomes(monoRoot);
-    } else {
-      console.log("mono skill tree not found in bundle; skipping skill install.");
-    }
+  if (!multiTreeHasSkills(multiRoot)) {
+    throw new Error("No installable multi Skills found in dws-skills.zip.");
   }
+  installMultiSkillsToHomes(multiRoot);
   cacheUserSkills(skillsStaging);
+  const binary = path.join(vendorDir, process.platform === "win32" ? "dws.exe" : "dws");
+  childProcess.spawnSync(binary, ["skill", "sync-installed"], { stdio: "ignore", timeout: 15000 });
 }
 
 if (require.main === module) {
@@ -1921,7 +1915,6 @@ module.exports = {
   publishCacheAtomically,
   cacheUserSkills,
   publishCanonicalLinksAtomically,
-  publishManagedMonoSkillSetAtomically,
   publishManagedMultiSkillSetAtomically,
   recordSkillPathPublicationSync,
   rollbackPublishedSkillPath,

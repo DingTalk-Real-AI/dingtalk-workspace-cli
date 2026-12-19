@@ -27,7 +27,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -66,6 +65,8 @@ type commonConsumeOptions struct {
 }
 
 type personalConsumeOptions struct {
+	Email               string
+	EmailUID            string
 	Common              commonConsumeOptions
 	EventKey            string
 	EventKeys           []string
@@ -259,7 +260,7 @@ DRAFT、超长或从未发布的版本由服务端返回错误且不回退最新
 			Selection: contract.SelectionSpec{
 				AgentSummary: "查询指定个人事件码的输出字段结构；Agent 应查询 --flatten 模式；应用事件可用 --payload-schema-version 查历史已发布版本",
 				UseWhen: []string{
-					"已知任一公开个人 IM、OA、VoIP、Todo、日历、互动卡片、听记或 AI 表格 event_key，消费前需要理解 --flatten 输出字段或 payload 契约；AI 表格默认模式也提供解码后的 body 契约与 projection_error 异常结构",
+					"已知任一公开个人 IM、OA、宜搭、VoIP、Todo、日历、互动卡片、听记、会议或 AI 表格 event_key，消费前需要理解 --flatten 输出字段或 payload 契约；AI 表格默认模式也提供解码后的 body 契约与 projection_error 异常结构",
 					"已知应用事件 eventKey，需要当前或指定已发布 payloadSchemaVersion 的业务 Schema",
 				},
 				AvoidWhen: []string{
@@ -728,16 +729,10 @@ func runPersonalEventConsumeSingle(c *cobra.Command, opts personalConsumeOptions
 		}
 	}
 	selfCreated := strings.TrimSpace(opts.SubscribeID) == ""
-	ownsSubscription := selfCreated || opts.Ephemeral
-	var cleanupOnce sync.Once
-	cleanupOwnedSubscription := func(cleanupCtx context.Context) {
-		if !ownsSubscription {
-			return
-		}
-		cleanupOnce.Do(func() {
-			_ = personalDeleteSubscription(client, cleanupCtx, sub.SubscribeID)
-			_ = personalRemoveRunStates(workDir, []string{sub.SubscribeID})
-		})
+	// Reusing --subscribe-id leaves the caller's subscription active unless
+	// --ephemeral explicitly requests cleanup.
+	if selfCreated || opts.Ephemeral {
+		defer cleanupPersonalSubscriptions(c, client, workDir, []string{sub.SubscribeID})
 	}
 	if err := personalUpsertRunState(workDir, personal.RunState{
 		SubscribeID:  sub.SubscribeID,
@@ -748,29 +743,14 @@ func runPersonalEventConsumeSingle(c *cobra.Command, opts personalConsumeOptions
 		IdentityHash: identityHash,
 	}); err != nil {
 		wrapped := fmt.Errorf("save run state: %w", err)
-		cleanupCtx := context.Background()
-		if personalSubscriptionCanceled(ctx, wrapped) {
-			cleanupCtx = ctx
-		}
 		if attempt != nil {
 			classification := personalSubscriptionLocalFailure()
 			wrapped = attempt.completeFailure(ctx, 0, 0, wrapped, &classification)
 		}
-		cleanupOwnedSubscription(cleanupCtx)
 		return fmt.Errorf("event consume --as user: %w", wrapped)
 	}
 	if err := attempt.completeSuccess(); err != nil {
-		cleanupOwnedSubscription(context.Background())
 		return fmt.Errorf("event consume --as user: %w", err)
-	}
-	// Ownership-based cleanup: a subscription this run CREATED is
-	// unsubscribed on exit
-	// (any exit — SIGTERM / stdin-EOF / limit / timeout / error), so nothing
-	// leaks server-side. A subscription REUSED via --subscribe-id is left
-	// intact — the caller owns its lifecycle. --ephemeral forces cleanup
-	// either way.
-	if ownsSubscription {
-		defer cleanupOwnedSubscription(context.Background())
 	}
 
 	cfg.EventKey = eventKey
@@ -893,20 +873,12 @@ func runPersonalEventConsumeMany(c *cobra.Command, opts personalConsumeOptions) 
 		return fmt.Errorf("event consume --as user: %w", err)
 	}
 	created := make([]personalMultiSubscription, 0, len(plans))
-	cleanup := func(cleanupCtx context.Context) {
+	cleanup := func() {
 		ids := make([]string, 0, len(created))
-		for i := len(created) - 1; i >= 0; i-- {
-			id := strings.TrimSpace(created[i].Sub.SubscribeID)
-			ids = append(ids, id)
-			if err := personalDeleteSubscription(client, cleanupCtx, id); err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "WARN: failed to clean personal subscription %s: %v\n", id, err)
-			}
+		for _, item := range created {
+			ids = append(ids, item.Sub.SubscribeID)
 		}
-		if len(ids) > 0 {
-			if err := personalRemoveRunStates(workDir, ids); err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "WARN: failed to clean personal event run state: %v\n", err)
-			}
-		}
+		cleanupPersonalSubscriptions(c, client, workDir, ids)
 	}
 	failAndCleanup := func(
 		failedIndex int,
@@ -914,19 +886,15 @@ func runPersonalEventConsumeMany(c *cobra.Command, opts personalConsumeOptions) 
 		cause error,
 		override *personalSubscriptionFailureClass,
 	) error {
-		cleanupCtx := context.Background()
-		if personalSubscriptionCanceled(ctx, cause) {
-			cleanupCtx = ctx
-		}
 		if strings.TrimSpace(opts.ExplicitToken) != "" && personalRuntimeTokenControlRejection(cause) {
-			cleanup(cleanupCtx)
+			cleanup()
 			return attempt.releaseRuntimeTokenFailure()
 		}
 		completed := attempt.completeFailure(ctx, failedIndex, succeededCount, cause, override)
 		// Persist the hold (or release a canceled claim) before any potentially
 		// slow remote rollback. Otherwise the attempt lease can expire while
 		// deleting earlier subscriptions and admit a duplicate create batch.
-		cleanup(cleanupCtx)
+		cleanup()
 		return completed
 	}
 	seenSubscribeIDs := make(map[string]struct{}, len(plans))
@@ -970,10 +938,10 @@ func runPersonalEventConsumeMany(c *cobra.Command, opts personalConsumeOptions) 
 		}
 	}
 	if err := attempt.completeSuccess(); err != nil {
-		cleanup(context.Background())
+		cleanup()
 		return fmt.Errorf("event consume --as user: %w", err)
 	}
-	defer cleanup(context.Background())
+	defer cleanup()
 
 	specs := make([]consume.ConsumerSpec, 0, len(created))
 	for _, item := range created {
@@ -988,6 +956,33 @@ func runPersonalEventConsumeMany(c *cobra.Command, opts personalConsumeOptions) 
 		return err
 	}
 	return nil
+}
+
+func cleanupPersonalSubscriptions(c *cobra.Command, client *personal.Client, workDir string, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	// Continue cleanup after the listener stops. Give each request its own
+	// deadline so a slow unsubscribe cannot prevent attempts for later IDs.
+	cleanupCtx := context.WithoutCancel(c.Context())
+
+	removed := make([]string, 0, len(ids))
+	for i := len(ids) - 1; i >= 0; i-- {
+		id := strings.TrimSpace(ids[i])
+		ctx, cancel := context.WithTimeout(cleanupCtx, config.HTTPTimeout)
+		err := personalDeleteSubscription(client, ctx, id)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(c.ErrOrStderr(), "WARN: failed to clean personal subscription %s: %v\n", id, err)
+			continue
+		}
+		removed = append(removed, id)
+	}
+	if len(removed) > 0 {
+		if err := personalRemoveRunStates(workDir, removed); err != nil {
+			fmt.Fprintf(c.ErrOrStderr(), "WARN: failed to clean personal event run state: %v\n", err)
+		}
+	}
 }
 
 func preparePersonalMultiOptions(opts personalConsumeOptions) ([]personalConsumeOptions, error) {
@@ -1125,6 +1120,8 @@ func printPersonalMultiDryRun(w io.Writer, cfg consume.Config, plans []personalC
 			GroupID:        plan.GroupID,
 			ResourceType:   plan.ResourceType,
 			ResourceID:     plan.ResourceID,
+			Email:          plan.Email,
+			EmailUID:       plan.EmailUID,
 			RoleTypes:      plan.RoleTypes,
 			CalendarIDs:    plan.CalendarIDs,
 			ChangeTypes:    plan.ChangeTypes,
@@ -1194,8 +1191,12 @@ func validatePersonalEventOutputModeWithOptions(eventKeys []string, flatten, deb
 	}
 	if format == consume.FormatRaw && !debugRawEvents {
 		for _, eventKey := range eventKeys {
-			if strings.TrimSpace(eventKey) == personal.EventVoIPCallReceiveInvite {
+			key := strings.TrimSpace(eventKey)
+			if key == personal.EventVoIPCallReceiveInvite {
 				return fmt.Errorf("--format raw for VoIP events requires explicit --debug-raw-events")
+			}
+			if personal.IsMeetingEvent(key) {
+				return fmt.Errorf("--format raw for meeting events requires explicit --debug-raw-events")
 			}
 		}
 	}
@@ -1228,6 +1229,8 @@ func validatePersonalSubscriptionOptions(opts personalConsumeOptions) error {
 		GroupID:        opts.GroupID,
 		ResourceType:   opts.ResourceType,
 		ResourceID:     opts.ResourceID,
+		Email:          opts.Email,
+		EmailUID:       opts.EmailUID,
 		RoleTypes:      opts.RoleTypes,
 		CalendarIDs:    opts.CalendarIDs,
 		ChangeTypes:    opts.ChangeTypes,
@@ -1239,6 +1242,18 @@ func validatePersonalSubscriptionOptions(opts personalConsumeOptions) error {
 }
 
 func validatePersonalBusinessEventOptions(eventKey string, opts personalConsumeOptions) error {
+	if eventKey != "" && eventKey != personal.EventMailMessageCreated && (opts.Email != "" || opts.EmailUID != "") {
+		return fmt.Errorf("--email/--email-uid are not supported for event %s", eventKey)
+	}
+	if eventKey == personal.EventMailMessageCreated && opts.SubscribeID == "" {
+		if _, _, err := personal.BuildRuleParam(eventKey, personal.RuleOptions{
+			RuleType: opts.Rule,
+			Email:    opts.Email,
+			EmailUID: opts.EmailUID,
+		}); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(opts.SubscribeID) != "" && (opts.CalendarIDs != nil || opts.ChangeTypes != nil) {
 		return fmt.Errorf("--calendar-ids/--change-types are not supported when reusing --subscribe-id")
 	}
@@ -1293,10 +1308,13 @@ func validatePersonalUnfilteredEventOptions(eventKey string, opts personalConsum
 	categoryName := map[string]string{
 		"aitable": "aitable",
 		"minutes": "minutes",
+		"mail":    "mail",
 		"oa":      "OA",
 		"voip":    "VoIP",
 		"card":    "card",
 		"drive":   "文档",
+		"yida":    "宜搭",
+		"meeting": "meeting",
 	}[def.Category]
 	if categoryName == "" {
 		return nil
@@ -1380,6 +1398,8 @@ func preparePersonalSubscription(identity personal.Identity, opts personalConsum
 		GroupID:        opts.GroupID,
 		ResourceType:   opts.ResourceType,
 		ResourceID:     opts.ResourceID,
+		Email:          opts.Email,
+		EmailUID:       opts.EmailUID,
 		RoleTypes:      opts.RoleTypes,
 		CalendarIDs:    opts.CalendarIDs,
 		ChangeTypes:    opts.ChangeTypes,
@@ -1420,6 +1440,9 @@ func createPreparedPersonalSubscription(ctx context.Context, client *personal.Cl
 
 func ensurePersonalSubscription(ctx context.Context, client *personal.Client, identity personal.Identity, opts personalConsumeOptions) (*personal.Subscription, string, string, error) {
 	if strings.TrimSpace(opts.SubscribeID) != "" {
+		if opts.Email != "" || opts.EmailUID != "" {
+			return nil, "", "", personalSubscriptionValidationError(errors.New("--email/--email-uid are not supported when reusing --subscribe-id"))
+		}
 		if opts.CalendarIDs != nil || opts.ChangeTypes != nil {
 			return nil, "", "", fmt.Errorf("--calendar-ids/--change-types are not supported when reusing --subscribe-id")
 		}

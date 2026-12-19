@@ -24,6 +24,39 @@ func TestCITestPackagePlanCoversDefaultPackagesExactlyOnce(t *testing.T) {
 	if !strings.Contains(output, "full-suite packages exactly once") {
 		t.Fatalf("verify output = %q, want coverage shard plan summary", output)
 	}
+	if !strings.Contains(output, "non-test packages exactly once") {
+		t.Fatalf("verify output = %q, want scoped coverage shard plan summary", output)
+	}
+}
+
+func TestCIScopedCoveragePackagePlanExcludesTestSuitesAndIncludesPkg(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	remaining := strings.Fields(runTestPackagePlan(t, root, "list-scoped-coverage", "remaining"))
+
+	for _, suffix := range []string{
+		"/cmd",
+		"/internal/output",
+		"/pkg/cmdutil",
+		"/scripts/policy/coverage-gate",
+	} {
+		if !containsPackageSuffix(remaining, suffix) {
+			t.Errorf("scoped coverage remaining shard does not contain package ending in %q", suffix)
+		}
+	}
+	for _, suffix := range []string{
+		"/internal/app",
+		"/internal/cli",
+		"/internal/generator",
+		"/internal/helpers",
+		"/test/smoke",
+		"/test/scripts",
+		"/test/cli",
+		"/test/unit",
+	} {
+		if containsPackageSuffix(remaining, suffix) {
+			t.Errorf("scoped coverage remaining shard unexpectedly contains package ending in %q", suffix)
+		}
+	}
 }
 
 func TestCICoveragePackagePlanRoutesFullSuiteScope(t *testing.T) {
@@ -128,6 +161,131 @@ func TestCIGeneratorsRaceSerialPartitionContainsNoConcurrency(t *testing.T) {
 	checkSerialTestConcurrency(t, names, "internal/generator/cmd_schema_catalog/*.go")
 }
 
+var remainingSerialPackages = []string{
+	"cmd/interface-snapshot",
+	"scripts/build/runtime-payload",
+	"scripts/policy/multi-doc-skill-chain",
+	"scripts/policy/multi-im-skill-chain",
+	"scripts/policy/commandcompat",
+	"scripts/policy/schemacompat",
+}
+
+func TestCIRemainingRacePackagesRunExactlyOnce(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	const module = "github.com/DingTalk-Real-AI/dingtalk-workspace-cli"
+	planned := strings.Fields(runTestPackagePlan(t, root, "list", "remaining"))
+	for _, path := range remainingSerialPackages {
+		if !slices.Contains(planned, module+"/"+path) {
+			t.Fatalf("%s missing from remaining shard", path)
+		}
+	}
+
+	bin := t.TempDir()
+	fakeGo := "#!/bin/sh\nif [ \"$*\" = 'list -m' ]; then echo " + module + "; else echo \"$*\"; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise full and focused lists, including both single-partition cases
+	// and paths that resemble an exception but must retain instrumentation.
+	for name, packages := range map[string][]string{
+		"full":        planned,
+		"serial only": {"./cmd/interface-snapshot"},
+		"race only":   {"./cmd/interface-snapshot/sub", "example.org/cmd/interface-snapshot"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var serial, race []string
+			for _, pkg := range packages {
+				if slices.Contains(remainingSerialPackages, strings.TrimPrefix(strings.TrimPrefix(pkg, module+"/"), "./")) {
+					serial = append(serial, pkg)
+				} else {
+					race = append(race, pkg)
+				}
+			}
+			var want []string
+			if len(serial) > 0 {
+				want = append(want, "test -v -count=1 -timeout=12m "+strings.Join(serial, " "))
+			}
+			if len(race) > 0 {
+				want = append(want, "test -v -race -count=1 -timeout=12m "+strings.Join(race, " "))
+			}
+			cmd := exec.Command("bash", append([]string{"./scripts/ci/run-remaining-race-tests.sh", "run"}, packages...)...)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != strings.Join(want, "\n") {
+				t.Fatalf("remaining test invocations: %v\ngot %s\nwant %v", err, out, want)
+			}
+		})
+	}
+}
+
+func TestCIRemainingRaceExemptPackageEligibility(t *testing.T) {
+	// These two tests parallelize independent subprocess fixtures. Only their
+	// existing parallel table driver is exempt from the serial AST guard.
+	parallelDriver := map[string]string{
+		"scripts/policy/commandcompat": "TestCrossPlatformCoverageCommandCompatibilityUsesBaseOwnedAuthority",
+		"scripts/policy/schemacompat":  "TestCrossPlatformCoverageSchemaCompatibilityUsesBaseOwnedAuthority",
+	}
+	for _, pkg := range remainingSerialPackages {
+		t.Run(pkg, func(t *testing.T) {
+			driver := parallelDriver[pkg]
+			files, err := filepath.Glob(filepath.Join(testPackagePlanRoot(t), pkg, "*.go"))
+			if err != nil || len(files) == 0 {
+				t.Fatalf("resolve package files: %v", err)
+			}
+			fset := token.NewFileSet()
+			parallelSites := 0
+			hasExec := false
+			for _, path := range files {
+				file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if driver != "" && !strings.HasSuffix(path, "_test.go") {
+					t.Errorf("subprocess contract has production source %s", path)
+				}
+				if usesRaceBuildTag(file) {
+					t.Errorf("%s: race-specific source in exempt package", path)
+				}
+				if driver != "" {
+					// Contract tests invoke repository code through os/exec.
+					// Linking a project package would bring it into this process.
+					for _, imp := range file.Imports {
+						path := strings.Trim(imp.Path.Value, `"`)
+						first, _, _ := strings.Cut(path, "/")
+						if strings.Contains(first, ".") {
+							t.Errorf("subprocess contract imports %s in-process", path)
+						}
+						if path == "os/exec" && imp.Name == nil {
+							hasExec = true
+						}
+					}
+				}
+				for _, decl := range file.Decls {
+					gen, ok := decl.(*ast.GenDecl)
+					if driver != "" && ok && gen.Tok == token.VAR {
+						t.Errorf("%s: package variable in subprocess contract", fset.Position(gen.Pos()))
+					}
+					fn, isFunc := decl.(*ast.FuncDecl)
+					ast.Inspect(decl, func(node ast.Node) bool {
+						if id, ok := node.(*ast.Ident); ok && id.Name == "Parallel" && isFunc && fn.Name.Name == driver {
+							parallelSites++
+							return true
+						}
+						if issue := serialConcurrencyIssue(node); issue != "" {
+							t.Errorf("%s: %s", fset.Position(node.Pos()), issue)
+						}
+						return true
+					})
+				}
+			}
+			if driver != "" && (parallelSites > 1 || !hasExec) {
+				t.Errorf("subprocess contract: %d parallel sites, os/exec imported=%t", parallelSites, hasExec)
+			}
+		})
+	}
+}
+
 func serialRaceAllowlist(t *testing.T, script, variable string) []string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(testPackagePlanRoot(t), "scripts/ci", script))
@@ -139,6 +297,34 @@ func serialRaceAllowlist(t *testing.T, script, variable string) []string {
 		t.Fatalf("%s: expected an anchored alternation of literal test names", variable)
 	}
 	return strings.Split(match[1], "|")
+}
+
+var raceBuildTag = regexp.MustCompile(`^//(?:go:build| *\+build)\s+.*\brace\b`)
+
+func usesRaceBuildTag(file *ast.File) bool {
+	for _, group := range file.Comments {
+		if group.Pos() > file.Package {
+			break
+		}
+		for _, comment := range group.List {
+			if raceBuildTag.MatchString(comment.Text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func serialConcurrencyIssue(node ast.Node) string {
+	switch n := node.(type) {
+	case *ast.GoStmt:
+		return "starts a goroutine"
+	case *ast.Ident:
+		if n.Name == "Parallel" || n.Name == "WaitGroup" || n.Name == "PrewarmSchemaCache" || strings.Contains(n.Name, "RaceInstrumentation") {
+			return "references " + n.Name
+		}
+	}
+	return ""
 }
 
 func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string) {
@@ -158,7 +344,6 @@ func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string
 	}
 	// Any reachable helper compiled specifically for race or !race can change
 	// behavior between partitions, even if its name does not mention race.
-	raceTag := regexp.MustCompile(`^//(?:go:build| *\+build)\s+.*\brace\b`)
 	raceFiles := map[string]bool{}
 	decls := map[string][]ast.Node{}
 	for _, path := range files {
@@ -166,15 +351,8 @@ func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, group := range file.Comments {
-			if group.Pos() > file.Package {
-				break
-			}
-			for _, comment := range group.List {
-				if raceTag.MatchString(comment.Text) {
-					raceFiles[path] = true
-				}
-			}
+		if usesRaceBuildTag(file) {
+			raceFiles[path] = true
 		}
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
@@ -204,16 +382,11 @@ func checkSerialTestConcurrency(t *testing.T, names []string, patterns ...string
 				t.Errorf("%s: %s depends on the race build tag", position, path)
 			}
 			ast.Inspect(body, func(node ast.Node) bool {
-				switch n := node.(type) {
-				case *ast.GoStmt:
-					t.Errorf("%s: %s starts a goroutine", fset.Position(n.Pos()), path)
-				case *ast.Ident:
-					switch {
-					case n.Name == "Parallel", n.Name == "WaitGroup", n.Name == "PrewarmSchemaCache", strings.Contains(n.Name, "RaceInstrumentation"):
-						t.Errorf("%s: %s references %s", fset.Position(n.Pos()), path, n.Name)
-					case decls[n.Name] != nil && !visited[n.Name]:
-						check(n.Name, path+" -> "+n.Name)
-					}
+				if issue := serialConcurrencyIssue(node); issue != "" {
+					t.Errorf("%s: %s %s", fset.Position(node.Pos()), path, issue)
+				}
+				if id, ok := node.(*ast.Ident); ok && decls[id.Name] != nil && !visited[id.Name] {
+					check(id.Name, path+" -> "+id.Name)
 				}
 				return true
 			})
@@ -526,6 +699,220 @@ func TestCICoverageShardsOwnEveryAppPartitionExactlyOnce(t *testing.T) {
 			t.Errorf("coverage shard owns unknown app partition %q", partition)
 		}
 	}
+}
+
+func TestCICoverageShardRunnerScopedModeExcludesTestSuitesAndBalancesAppPartitions(t *testing.T) {
+	root := testPackagePlanRoot(t)
+	repo := newShardChangedPackagesRepository(t)
+	// Populate minimal top-level tests covering all nine app partitions so
+	// run-app-race-tests.sh can discover and execute every partition.
+	writeChangedTestPackagesFixture(t, repo, "internal/app/app_test.go", `package app
+
+import "testing"
+
+func TestAgentSchema(t *testing.T)                 { _ = Value() }
+func TestAlpha(t *testing.T)                       { _ = Value() }
+func TestCrossPlatformCoverageApple(t *testing.T)  { _ = Value() }
+func TestCrossPlatformCoverageMail(t *testing.T)   { _ = Value() }
+func TestCrossPlatformCoveragePolicy(t *testing.T) { _ = Value() }
+func TestCrossPlatformCoverageSheet(t *testing.T)  { _ = Value() }
+func TestCreate(t *testing.T)                      { _ = Value() }
+func TestDownload(t *testing.T)                    { _ = Value() }
+func TestSend(t *testing.T)                        { _ = Value() }
+`)
+	writeChangedTestPackagesFixture(t, repo, "internal/helpers/helpers_test.go", `package helpers
+
+import "testing"
+
+func TestValue(t *testing.T) { _ = Value() }
+`)
+	writeChangedTestPackagesFixture(t, repo, "pkg/extra/extra_test.go", `package extra
+
+import "testing"
+
+func TestValue(t *testing.T) { _ = Value() }
+`)
+	writeChangedTestPackagesFixture(t, repo, "test/scripts/scripts_test.go", `package scripts
+
+import "testing"
+
+func TestMustNotRunInScopedCoverage(t *testing.T) {
+	t.Fatal("test/scripts must not execute during scoped coverage")
+}
+`)
+	writeChangedTestPackagesFixture(t, repo, "test/smoke/smoke_test.go", `package smoke
+
+import "testing"
+
+func TestMustNotRunInScopedCoverage(t *testing.T) {
+	t.Fatal("test/smoke must not execute during scoped coverage")
+}
+`)
+	baseRef := commitChangedTestPackagesFixture(t, repo, "initial fixture")
+
+	shards := []string{"app", "cli", "generators", "helpers", "remaining"}
+	shardRunner := filepath.Join(root, "scripts", "ci", "run-coverage-shard.sh")
+
+	t.Run("core change runs all five shards with coverpkg and skips test suites", func(t *testing.T) {
+		writeChangedTestPackagesFixture(t, repo, "core/core.go", `package core
+
+func Value() string {
+	return "changed core"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change core")
+		outDir := t.TempDir()
+		var profiles []string
+		for _, shard := range shards {
+			profile := filepath.Join(outDir, "coverage-scoped-shard-"+shard+".txt")
+			cmd := exec.Command("sh", shardRunner, "run-scoped", shard, baseRef, headRef, profile)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "DWS_COVERAGE_ROOT="+repo, "TMPDIR="+t.TempDir())
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run-scoped %s failed: %v\n%s", shard, err, output)
+			}
+			profiles = append(profiles, profile)
+		}
+		merged := filepath.Join(outDir, "merged.txt")
+		mergeCmd := exec.Command("sh", append([]string{filepath.Join(root, "scripts", "ci", "merge-coverage-profiles.sh"), merged}, profiles...)...)
+		mergeCmd.Dir = root
+		if output, err := mergeCmd.CombinedOutput(); err != nil {
+			t.Fatalf("merge scoped profiles failed: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(merged)
+		if err != nil {
+			t.Fatalf("read merged scoped profile: %v", err)
+		}
+		if !strings.Contains(string(data), "example.com/shardfixture/core/core.go:") {
+			t.Fatalf("merged scoped profile missing core.go coverage:\n%s", data)
+		}
+	})
+
+	t.Run("helpers-only change skips unaffected shards and app partitions", func(t *testing.T) {
+		prevRef := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+		writeChangedTestPackagesFixture(t, repo, "internal/helpers/helpers.go", `package helpers
+
+import "example.com/shardfixture/core"
+
+func Value() string {
+	return core.Value() + " helpers only"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change helpers only")
+		outDir := t.TempDir()
+		for _, shard := range shards {
+			profile := filepath.Join(outDir, "coverage-scoped-shard-"+shard+".txt")
+			cmd := exec.Command("sh", shardRunner, "run-scoped", shard, prevRef, headRef, profile)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "DWS_COVERAGE_ROOT="+repo, "TMPDIR="+t.TempDir())
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run-scoped %s failed: %v\n%s", shard, err, output)
+			}
+			data, err := os.ReadFile(profile)
+			if err != nil {
+				t.Fatalf("read %s profile: %v", shard, err)
+			}
+			if shard == "helpers" {
+				if !strings.Contains(string(data), "example.com/shardfixture/internal/helpers/helpers.go:") {
+					t.Fatalf("helpers shard missing helpers.go coverage:\n%s", data)
+				}
+			} else if string(data) != "mode: atomic\n" {
+				t.Fatalf("unaffected shard %s produced unexpected profile:\n%s", shard, data)
+			}
+		}
+	})
+
+	t.Run("test-only change produces empty atomic profiles across all shards", func(t *testing.T) {
+		prevRef := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+		writeChangedTestPackagesFixture(t, repo, "test/scripts/scripts.go", `package scripts
+
+import "example.com/shardfixture/core"
+
+func Value() string {
+	return core.Value() + " test-only"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change test/scripts only")
+		outDir := t.TempDir()
+		for _, shard := range shards {
+			profile := filepath.Join(outDir, "coverage-scoped-shard-"+shard+".txt")
+			cmd := exec.Command("sh", shardRunner, "run-scoped", shard, prevRef, headRef, profile)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "DWS_COVERAGE_ROOT="+repo, "TMPDIR="+t.TempDir())
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run-scoped %s failed: %v\n%s", shard, err, output)
+			}
+			data, err := os.ReadFile(profile)
+			if err != nil {
+				t.Fatalf("read %s profile: %v", shard, err)
+			}
+			if string(data) != "mode: atomic\n" {
+				t.Fatalf("test-only shard %s produced unexpected profile:\n%s", shard, data)
+			}
+		}
+	})
+
+	t.Run("planning failure fails closed instead of emitting an empty profile", func(t *testing.T) {
+		prevRef := strings.TrimSpace(runChangedTestPackagesCommand(t, repo, "git", "rev-parse", "HEAD"))
+		writeChangedTestPackagesFixture(t, repo, "core/core.go", `package core
+
+func Value() string {
+	return "changed core before planner failure"
+}
+`)
+		headRef := commitChangedTestPackagesFixture(t, repo, "change core for fail-closed test")
+
+		// Wrap real go so `go list -deps -test ...` fails during changed-test-packages.sh list,
+		// and `go list ./internal/app/...` fails during test-packages.sh list-scoped-coverage.
+		realGo, err := exec.LookPath("go")
+		if err != nil {
+			t.Fatalf("resolve go binary: %v", err)
+		}
+		for _, tc := range []struct {
+			name      string
+			shard     string
+			failMatch string
+		}{
+			{name: "impacted dependency planning failure", shard: "remaining", failMatch: "list -deps -test"},
+			{name: "shard scope planning failure", shard: "cli", failMatch: "list ./internal/cli/..."},
+			{name: "app scope planning failure", shard: "app", failMatch: "list ./internal/app/..."},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fakeBin := t.TempDir()
+				fakeGo := filepath.Join(fakeBin, "go")
+				script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+  *%q*)
+    printf 'injected planner failure: %%s\n' "$*" >&2
+    exit 42
+    ;;
+esac
+exec %q "$@"
+`, tc.failMatch, realGo)
+				if err := os.WriteFile(fakeGo, []byte(script), 0o755); err != nil {
+					t.Fatalf("write fake go wrapper: %v", err)
+				}
+				profile := filepath.Join(t.TempDir(), "should-not-exist.txt")
+				cmd := exec.Command("sh", shardRunner, "run-scoped", tc.shard, prevRef, headRef, profile)
+				cmd.Dir = root
+				cmd.Env = append(os.Environ(),
+					"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+					"DWS_COVERAGE_ROOT="+repo,
+					"TMPDIR="+t.TempDir(),
+				)
+				output, runErr := cmd.CombinedOutput()
+				if runErr == nil {
+					t.Fatalf("run-scoped %s unexpectedly succeeded despite %s:\n%s", tc.shard, tc.name, output)
+				}
+				if !strings.Contains(string(output), "injected planner failure") {
+					t.Fatalf("run-scoped %s failure output = %q, want injected planner failure", tc.shard, output)
+				}
+				if _, statErr := os.Stat(profile); !os.IsNotExist(statErr) {
+					t.Fatalf("failed run-scoped %s unexpectedly emitted profile %s", tc.shard, profile)
+				}
+			})
+		}
+	})
 }
 
 func TestCITestPackagePlanFailsClosedWhenGoListFails(t *testing.T) {

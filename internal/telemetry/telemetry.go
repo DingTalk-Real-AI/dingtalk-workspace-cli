@@ -109,7 +109,7 @@ func Submit(event Event) {
 	if event.AgentInfo != nil && len(event.AgentInfo.Result) > maxEventBytes {
 		budget = largeHandoffTimeout
 	}
-	submit(event, budget, launchDetached)
+	submit(event, budget, platformLauncher())
 }
 
 func submit(event Event, budget time.Duration, launch func(context.Context, []byte) error) {

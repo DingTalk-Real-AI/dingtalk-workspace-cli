@@ -500,13 +500,13 @@ func decryptMessageItemsIfRequested(rt *shortcut.RuntimeContext, messages []map[
 		!messageReadCryptoClient.BackendReady() {
 		return messageDecryptLedger{}
 	}
-	items := collectEncryptedMessageItems(messages)
+	items, targets := chatmsg.CollectDecryptItems(messages, true)
 	if len(items) == 0 {
 		return messageDecryptLedger{}
 	}
 	filtered, ledger := filterMessageDecryptItemsByPolicy(rt, items)
 	if len(filtered) == 0 {
-		markMessageDecryptFailures(messages, ledger.failures)
+		markMessageDecryptFailures(targets, ledger.failures)
 		return ledger
 	}
 	result, err := messageReadCryptoClient.BatchDecryptInbound(rt.Command().Context(), rt, messagecrypto.Options{}, filtered)
@@ -515,33 +515,13 @@ func decryptMessageItemsIfRequested(rt *shortcut.RuntimeContext, messages []map[
 			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID,
 				chatmsg.ReasonBatchDecryptFailed))
 		}
-		markMessageDecryptFailures(messages, ledger.failures)
+		markMessageDecryptFailures(targets, ledger.failures)
 		return ledger
 	}
-	index := indexMessageMapsByID(messages)
-	for _, item := range result.Items {
-		if item.Status != "" && item.Status != "success" {
-			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-			continue
-		}
-		if strings.TrimSpace(item.PlaintextContent) == "" {
-			ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
-			continue
-		}
-		for _, message := range index[item.MessageID] {
-			message["content"] = item.PlaintextContent
-			message["contentDecrypted"] = true
-			message["cryptoLayer"] = "ding+safechat"
-			if item.KeyVersion > 0 {
-				message["dingKeyVersion"] = item.KeyVersion
-			}
-		}
-		ledger.decryptedCount++
-	}
-	for _, item := range result.Failures {
-		ledger.failures = append(ledger.failures, messageDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-	}
-	markMessageDecryptFailures(messages, ledger.failures)
+	decryptedCount, failures := targets.ApplyBatchDecryptResult(filtered, result)
+	ledger.decryptedCount += decryptedCount
+	ledger.failures = append(ledger.failures, failures...)
+	markMessageDecryptFailures(targets, ledger.failures)
 	return ledger
 }
 
@@ -578,76 +558,13 @@ func filterMessageDecryptItemsByPolicy(
 	return filtered, ledger
 }
 
-func collectEncryptedMessageItems(messages []map[string]any) []messagecrypto.BatchDecryptItem {
-	items := make([]messagecrypto.BatchDecryptItem, 0)
-	var walk func(map[string]any)
-	walk = func(message map[string]any) {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
-		if messageID == "" || messageID == "<nil>" {
-			messageID = strings.TrimSpace(fmt.Sprint(firstMessageDecryptValue(message, "openMessageId", "messageId", "msgId")))
-		}
-		conversationID := strings.TrimSpace(fmt.Sprint(chatmsg.ConversationID(message)))
-		if conversationID == "<nil>" {
-			conversationID = ""
-		}
-		content := firstMessageDecryptString(message, "content", "text")
-		if messageID != "" && chatmsg.IsEncrypted(content) {
-			items = append(items, messagecrypto.BatchDecryptItem{
-				MessageID:      messageID,
-				ConversationID: conversationID,
-				Ciphertext:     content,
-			})
-		}
-		if forwarded, ok := message["forwardMessages"].([]any); ok {
-			for _, item := range forwarded {
-				if child, ok := item.(map[string]any); ok {
-					walk(child)
-				}
-			}
-		}
-	}
-	for _, message := range messages {
-		walk(message)
-	}
-	return items
-}
-
-func indexMessageMapsByID(messages []map[string]any) map[string][]map[string]any {
-	index := map[string][]map[string]any{}
-	var walk func(map[string]any)
-	walk = func(message map[string]any) {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
-		if messageID != "" && messageID != "<nil>" {
-			index[messageID] = append(index[messageID], message)
-		}
-		if forwarded, ok := message["forwardMessages"].([]any); ok {
-			for _, item := range forwarded {
-				if child, ok := item.(map[string]any); ok {
-					walk(child)
-				}
-			}
-		}
-	}
-	for _, message := range messages {
-		walk(message)
-	}
-	return index
-}
-
-func markMessageDecryptFailures(messages []map[string]any, failures []map[string]any) {
-	if len(failures) == 0 {
-		return
-	}
-	index := indexMessageMapsByID(messages)
+func markMessageDecryptFailures(targets chatmsg.DecryptTargets, failures []map[string]any) {
 	for _, failure := range failures {
-		messageID := strings.TrimSpace(fmt.Sprint(failure["messageId"]))
-		if messageID == "" {
-			continue
-		}
-		for _, message := range index[messageID] {
-			content := firstMessageDecryptString(message, "content", "text")
-			if chatmsg.IsEncrypted(content) {
-				message[messageDecryptFailedOriginalContentKey] = content
+		messageID, _ := failure["messageId"].(string)
+		conversationID, _ := failure["conversationId"].(string)
+		for _, target := range targets.Matching(messageID, conversationID) {
+			if content, ok := target.ContentMap[target.ContentKey].(string); ok && chatmsg.IsEncrypted(content) {
+				target.Message[messageDecryptFailedOriginalContentKey] = strings.TrimSpace(content)
 			}
 		}
 	}
@@ -694,23 +611,6 @@ func firstNonEmptyShortcutString(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func firstMessageDecryptString(message map[string]any, keys ...string) string {
-	value := firstMessageDecryptValue(message, keys...)
-	if value == nil {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprint(value))
-}
-
-func firstMessageDecryptValue(message map[string]any, keys ...string) any {
-	for _, key := range keys {
-		if value, ok := message[key]; ok {
-			return value
-		}
-	}
-	return nil
 }
 
 // MessagesListDirect pulls messages of a single chat (list_individual_chat_message, chat server).
@@ -1131,7 +1031,7 @@ var MessagesMget = shortcut.Shortcut{
 	Service:     "chat",
 	Command:     "+messages-mget",
 	Product:     "im",
-	Description: "根据消息 ID 批量查询消息（最多 50 条）",
+	Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
 	Intent:      "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。",
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
@@ -1151,14 +1051,14 @@ var MessagesMget = shortcut.Shortcut{
 			CLIPath:        "chat +messages-mget",
 			PrimaryCLIPath: "chat +messages-mget",
 		},
-		Description: "根据消息 ID 批量查询消息（最多 50 条）",
+		Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条）",
+			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
 			UseWhen:      []string{"当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws chat +messages-mget --msg-ids msgId1,msgId2"},
@@ -2455,6 +2355,8 @@ func listPinProject(data map[string]any) []map[string]any {
 			continue
 		}
 		row := map[string]any{}
+		chatmsg.CopyEmotionFields(row, m)
+		chatmsg.CopyMentionFields(row, m)
 		if v, ok := listPinFirst(m, "openMessageId", "openMsgId", "messageId", "msgId"); ok {
 			row["messageId"] = v
 		}

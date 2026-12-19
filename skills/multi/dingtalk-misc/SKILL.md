@@ -47,7 +47,7 @@ Attendance 任务直接按产品索引读取一份最匹配的 `attendance*.md`�
 | 独立脑图 / 带内容创建脑图 / 脑图主题查询和增删改 | 独立 .amind 文件的主题树；不包含听记内置思维导图生成或空白文件创建 | `dws mind` | [mind.md](references/mind.md) |
 | 白板文件 / 独立白板 / 保存到白板 / 画布 / 白板 OpenNodes / 白板节点 / SVG 预渲染 | 独立白板的带内容创建、本地 SVG 预渲染、读取、写前 diff 预览和更新 | `dws whiteboard` | [whiteboard.md](references/whiteboard.md) |
 | 已有承载文档 nodeId 和 partId 的文档内嵌白板图形内容 | 只读写该 part 内的图形内容；卡片容器插入、定位、删除走 `dingtalk-doc`；身份缺失时停止，禁止改成独立白板 | `dws whiteboard --node ... --part-id ...` | [whiteboard.md](references/whiteboard.md) |
-| 搜索技能 / 找技能 / 安装技能 / 技能市场 / 安装 DWS mono 或 multi skill | DWS 技能市场搜索、下载、安装与内置技能部署 | `dws skill` | [skill.md](references/skill.md) |
+| 搜索技能 / 找技能 / 安装技能 / 技能市场 / 安装 DWS 内置 Skill | DWS 技能市场搜索、下载、安装与内置技能部署 | `dws skill` | [skill.md](references/skill.md) |
 | 人才池 / 储备干部池 / 员工档案 / 职业历程 / 绩效记录 / 员工标签 / 组织大脑 / 人才搜索 | 组织大脑：人才池、员工档案专项模块与结构化人才搜索 | `dws hrbrain` | [hrbrain.md](references/hrbrain.md) |
 | 原生 Markdown / `.md` 原文 / Markdown 版本比较 / 本地草稿 diff / 覆盖 Markdown / 局部替换 Markdown / Markdown 评论 | 原生 `.md` 文件读取、创建、版本或草稿对比、全量覆盖、局部替换与评论列表 | `dws markdown` | [markdown.md](references/markdown.md) |
 | 原生 HTML / `.html` 文件 / 新建 HTML 页面 / 上传 HTML 文件 / 读取 HTML 原文 / 覆盖 HTML / 局部替换 HTML | 原生 `.html`/`.htm` 文件读取、创建、全量覆盖与局部替换（钉盘或文档空间） | `dws html` | [html.md](references/html.md) |
@@ -56,7 +56,7 @@ Attendance 任务直接按产品索引读取一份最匹配的 `attendance*.md`�
 | 钉钉运动 / 企业运动健康 / 步数榜 / 步数排行 / 部门步数 / 挑战赛 / 运动比赛 / 我的比赛 / 比赛排行榜 / 我的达标 / 开赛播报 / 比赛报名参与达标 / 比赛邀请 / 编辑删除审批比赛 / 比赛导出 / 步数报表 | 企业步数榜、企业与我的比赛及排行、比赛创建与管理邀请审批、统计及异步数据导出 | `dws sport` | [sport.md](references/sport.md) |
 | VoIP通话纪要自动开启 / 通话纪要自动开启 / 自动听记开关 / 通话自动纪要 | 个人 VoIP 通话（1v1 音视频通话）纪要自动开启设置（开启/关闭；目标用户按登录身份，需用户确认后写入） | `dws voip minutes auto-start` | [voip.md](references/voip.md) |
 | 切换组织 / 换组织 / 跨组织 / 多组织 / profile / 看登录了哪些组织 | 多组织 / profile 管理与跨组织取数 | `dws profile` / `dws auth` / `--profile` | [profile.md](references/profile.md) |
-| 宜搭 / AI应用脚本 / 财务辅助脚本（未产品化） | **无**稳定命令面；仅仓库内辅助脚本 | （非默认路由） | [unsupported-scripts.md](references/unsupported-scripts.md) |
+| 创建或配置宜搭表单、查询已有记录 / AI应用脚本 / 财务辅助脚本（未产品化） | **无**稳定命令面；仅仓库内辅助脚本 | （非默认路由） | [unsupported-scripts.md](references/unsupported-scripts.md) |
 
 ## 说明
 

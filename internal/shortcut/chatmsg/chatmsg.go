@@ -45,6 +45,9 @@ import (
 // public envelope shared by message list/search/mget/thread projections.
 const MessageListContractVersion = "im.message-list.v1"
 
+// MessageMetadataSummary documents the projected fields for legacy-output Shortcuts.
+const MessageMetadataSummary = "；消息及其引用、转发中的 senderId 保留发送者 ID，senderType 可取上游 sendType；contact（名片）和 flowStatus（流式状态）按键原值透传，缺省字段省略"
+
 // MessageResultContract is the reviewed additive contract shared by message
 // list, search, mget, @me and thread projections. Keep this descriptor small:
 // Runtime owns the values, while Skill references and policy checks consume a
@@ -67,7 +70,13 @@ var messageResultContractV1 = MessageResultContract{
 		"senderType",
 		"messageType",
 		"messageAiSendFlag",
+		"contact",
+		"flowStatus",
+		"isEmotion",
+		"emotionType",
 		"text",
+		"atOpenDingTalkIds",
+		"atAll",
 		"createTime",
 		"updateTime",
 		"reactions",
@@ -235,10 +244,17 @@ func senderDisplayName(m map[string]any) string {
 	return ""
 }
 
-// Text reads a message's textual content (tolerating common text keys and one
-// level of nesting) and runs it through CleanText.
-func Text(m map[string]any) any {
-	for _, key := range []string{"text", "content", "msgContent", "message", "msg", "body", "plainText"} {
+var (
+	textFieldKeys       = []string{"text", "content", "msgContent", "message", "msg", "body", "plainText"}
+	nestedTextFieldKeys = []string{"text", "content", "richText", "title", "value"}
+)
+
+// locateTextField finds the first non-empty textual value in m using the
+// caller-supplied top-level key order and one level of nested map lookup.
+// Returning both the owning map and key lets projection and decryption target
+// the exact field that carries the text or ciphertext.
+func locateTextField(m map[string]any, keys []string) (map[string]any, string, string, bool) {
+	for _, key := range keys {
 		v, ok := m[key]
 		if !ok || v == nil {
 			continue
@@ -246,15 +262,31 @@ func Text(m map[string]any) any {
 		switch t := v.(type) {
 		case string:
 			if t != "" {
-				return CleanText(t)
+				return m, key, t, true
 			}
 		case map[string]any:
-			for _, inner := range []string{"text", "content", "richText", "title", "value"} {
+			for _, inner := range nestedTextFieldKeys {
 				if s, ok := t[inner].(string); ok && s != "" {
-					return CleanText(s)
+					return t, inner, s, true
 				}
 			}
 		}
+	}
+	return nil, "", "", false
+}
+
+// HasEncryptedText reports whether the message's projected text field carries
+// SafeChat ciphertext, including one-level nested content objects.
+func HasEncryptedText(m map[string]any) bool {
+	_, _, raw, ok := locateTextField(m, textFieldKeys)
+	return ok && IsEncrypted(raw)
+}
+
+// Text reads a message's textual content (tolerating common text keys and one
+// level of nesting) and runs it through CleanText.
+func Text(m map[string]any) any {
+	if _, _, raw, ok := locateTextField(m, textFieldKeys); ok {
+		return CleanText(raw)
 	}
 	return nil
 }
@@ -296,6 +328,23 @@ func ThreadID(m map[string]any) any {
 	)
 }
 
+// BindThreadReply fills missing membership from a successful reply query.
+func BindThreadReply(message map[string]any, conversationID, threadID string) bool {
+	if cid := ConversationID(message); cid != nil && strings.TrimSpace(fmt.Sprint(cid)) != conversationID {
+		return false
+	}
+	if thread := ThreadID(message); thread != nil && strings.TrimSpace(fmt.Sprint(thread)) != threadID {
+		return false
+	}
+	if message["threadRootMessage"] == true {
+		return false
+	}
+	message["openConversationId"] = conversationID
+	message["openConvThreadId"] = threadID
+	message["threadRootMessage"] = false
+	return true
+}
+
 // MessageType preserves the lower message type when present.
 func MessageType(m map[string]any) any {
 	return firstMessageValue(m, "msgType", "messageType", "message_type", "type")
@@ -307,6 +356,27 @@ func MessageType(m map[string]any) any {
 // sender type, robot status, clawType request metadata, or message content.
 func MessageAISendFlag(m map[string]any) any {
 	return firstMessageValue(m, "messageAiSendFlag")
+}
+
+// CopyEmotionFields preserves the message-level sticker metadata exactly as
+// published upstream. Missing keys stay absent; false and explicit null values
+// must survive. These fields are independent of emoji reactions and must not be
+// inferred from the message type, body, or surrounding messages.
+func CopyEmotionFields(dst, message map[string]any) {
+	for _, key := range []string{"isEmotion", "emotionType"} {
+		if value, ok := message[key]; ok {
+			dst[key] = value
+		}
+	}
+}
+
+// CopyMentionFields carries the upstream mention targets independently of the message text.
+func CopyMentionFields(dst, message map[string]any) {
+	for _, key := range []string{"atOpenDingTalkIds", "atAll"} {
+		if value, ok := message[key]; ok && value != nil {
+			dst[key] = value
+		}
+	}
 }
 
 // SenderID preserves the stable sender identity without replacing the legacy
@@ -337,7 +407,24 @@ func SenderType(m map[string]any) any {
 			}
 		}
 	}
-	return firstMessageValue(m, "senderType", "sender_type", "fromType", "from_type")
+	return firstMessageValue(m, "senderType", "sender_type", "fromType", "from_type", "sendType")
+}
+
+// CopyMessageMetadata projects the sender identity and preserves optional card
+// and sticker metadata owned by this message.
+func CopyMessageMetadata(dst, message map[string]any) {
+	if value := SenderID(message); value != nil {
+		dst["senderId"] = value
+	}
+	if value := SenderType(message); value != nil {
+		dst["senderType"] = value
+	}
+	for _, key := range []string{"contact", "flowStatus"} {
+		if value, ok := message[key]; ok {
+			dst[key] = value
+		}
+	}
+	CopyEmotionFields(dst, message)
 }
 
 // ProjectMessageV1 is the single compatibility-preserving core projection for
@@ -351,6 +438,8 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 		"text":       projectedResourceText(m, ownedResources),
 		"createTime": CreateTime(m),
 	}
+	CopyMessageMetadata(row, m)
+	CopyMentionFields(row, m)
 	if value := MessageID(m); value != nil {
 		row["messageId"] = value
 	}
@@ -360,11 +449,8 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 	if value := ThreadID(m); value != nil {
 		row["threadId"] = value
 	}
-	if value := SenderID(m); value != nil {
-		row["senderId"] = value
-	}
-	if value := SenderType(m); value != nil {
-		row["senderType"] = value
+	if value, ok := m["threadRootMessage"].(bool); ok {
+		row["threadRootMessage"] = value
 	}
 	if value := MessageType(m); value != nil {
 		row["messageType"] = value
@@ -411,17 +497,13 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 // cyclic after gateway reshaping, while an Agent primarily needs the quoted
 // message's stable identity, speaker, readable body and time.
 func QuotedMessage(m map[string]any) map[string]any {
-	var quoted map[string]any
-	for _, key := range []string{"quotedMessage", "replyMessage", "quoted", "replyToMessage"} {
-		if value, ok := m[key].(map[string]any); ok {
-			quoted = value
-			break
-		}
-	}
+	quoted := quotedMessageMap(m)
 	if quoted == nil {
 		return nil
 	}
 	out := map[string]any{}
+	CopyMessageMetadata(out, quoted)
+	CopyMentionFields(out, quoted)
 	if value := MessageID(quoted); value != nil {
 		out["messageId"] = value
 	}
@@ -451,6 +533,15 @@ func QuotedMessage(m map[string]any) map[string]any {
 		out["resourceRefs"] = resources
 	}
 	return out
+}
+
+func quotedMessageMap(m map[string]any) map[string]any {
+	for _, key := range []string{"quotedMessage", "replyMessage", "quoted", "replyToMessage"} {
+		if quoted, ok := m[key].(map[string]any); ok {
+			return quoted
+		}
+	}
+	return nil
 }
 
 func firstMessageValue(m map[string]any, keys ...string) any {
@@ -955,8 +1046,9 @@ func Reactions(m map[string]any) map[string]any {
 		}
 		emoji := firstReactionValue(entry, "emoji", "emojiName", "reactionType", "emotionName", "text")
 		users := reactionUsers(entry)
-		count := reactionCount(entry, len(users))
-		if emoji == nil && count == 0 && len(users) == 0 {
+		userDetails := nestedMessageMaps(entry["replyUserDetails"])
+		count := reactionCount(entry, max(len(users), len(userDetails)))
+		if emoji == nil && count == 0 && len(users) == 0 && len(userDetails) == 0 {
 			continue
 		}
 
@@ -968,6 +1060,12 @@ func Reactions(m map[string]any) map[string]any {
 		}
 		if len(users) > 0 {
 			detailRow["replyUsers"] = users
+		}
+		if len(userDetails) > 0 {
+			detailRow["replyUserDetails"] = userDetails
+		}
+		if scope := firstReactionValue(entry, "replyUsersScope"); scope != nil {
+			detailRow["replyUsersScope"] = scope
 		}
 		counts = append(counts, countRow)
 		if len(detailRow) > 0 {

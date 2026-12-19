@@ -59,6 +59,15 @@ func authStatusReadOnlyRequested(cmd *cobra.Command, args []string) bool {
 	flags := pflag.NewFlagSet("auth-status-startup", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.Bool("readonly", false, "")
+	copyStartupFlagShapes(cmd, flags)
+	if err := flags.Parse(args); err != nil {
+		return false
+	}
+	readonly, _ := flags.GetBool("readonly")
+	return readonly
+}
+
+func copyStartupFlagShapes(cmd *cobra.Command, flags *pflag.FlagSet) {
 	copyFlag := func(flag *pflag.Flag) {
 		if flags.Lookup(flag.Name) != nil {
 			return
@@ -68,11 +77,6 @@ func authStatusReadOnlyRequested(cmd *cobra.Command, args []string) bool {
 	}
 	cmd.Flags().VisitAll(copyFlag)
 	cmd.InheritedFlags().VisitAll(copyFlag)
-	if err := flags.Parse(args); err != nil {
-		return false
-	}
-	readonly, _ := flags.GetBool("readonly")
-	return readonly
 }
 
 // Only the process entry point can specialize startup from os.Args. Public

@@ -292,3 +292,67 @@ func SkillPathFileIdentity(path string) string {
 func SkillPathIdentityProven(expected, actual os.FileInfo, expectedFileID, actualFileID string) bool {
 	return skillPathIdentityProven(expected, actual, expectedFileID, actualFileID)
 }
+
+// SkillPathReceipt is the durable ownership proof for an installed path.
+type SkillPathReceipt struct {
+	Fingerprint [sha256.Size]byte `json:"fingerprint"`
+	FileID      string            `json:"file_id"`
+	Incarnation string            `json:"incarnation"`
+}
+
+func (p SkillPathPublication) Receipt() SkillPathReceipt {
+	return SkillPathReceipt{p.fingerprint, p.fileID, p.incarnation}
+}
+
+func ReadSkillPathReceipt(path string) (SkillPathReceipt, error) {
+	info, err := skillPathLstat(path)
+	if err != nil {
+		return SkillPathReceipt{}, err
+	}
+	fingerprint, err := fingerprintSkillPath(path)
+	if err != nil {
+		return SkillPathReceipt{}, err
+	}
+	return SkillPathReceipt{fingerprint, skillPathFileIdentity(path), skillPathFileIncarnation(info)}, nil
+}
+
+// MatchesPath is the cheap ownership check for a previously committed path.
+func (r SkillPathReceipt) MatchesPath(path string) bool {
+	info, err := skillPathLstat(path)
+	return err == nil && r.Incarnation == skillPathFileIncarnation(info) && r.FileID == skillPathFileIdentity(path)
+}
+
+// ReconcileSkillPathReceipt handles an interruption between the rename and the
+// final receipt write. A rename can change ctime but keeps the file ID.
+func ReconcileSkillPathReceipt(path string, staged SkillPathReceipt) (SkillPathReceipt, bool) {
+	actual, err := ReadSkillPathReceipt(path)
+	return actual, err == nil && staged.FileID != "" && staged.FileID == actual.FileID && staged.Fingerprint == actual.Fingerprint
+}
+
+// RetireSkillPath retires a managed entry only while its persisted ownership
+// proof still matches. A user replacement stays in place.
+func RetireSkillPath(path string, expected SkillPathReceipt) error {
+	info, err := skillPathLstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	actual, err := ReadSkillPathReceipt(path)
+	if err != nil {
+		return err
+	}
+	if actual != expected {
+		return nil
+	}
+	pin, err := skillPathPinIdentity(path)
+	if err != nil {
+		return err
+	}
+	publication := SkillPathPublication{
+		Destination: path, identity: info, fingerprint: expected.Fingerprint,
+		fileID: expected.FileID, incarnation: expected.Incarnation, identityPin: pin,
+	}
+	return RollbackSkillPathPublications([]SkillPathPublication{publication})
+}

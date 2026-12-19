@@ -1,6 +1,7 @@
 package runtimecontext
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,8 +18,11 @@ import (
 )
 
 func TestCrossPlatformCoverageProviderReadyAndHeader(t *testing.T) {
-	if initializationEnvironment != 0 || defaultTimeout != 3*time.Second {
-		t.Fatalf("runtime defaults = env %d, timeout %v", initializationEnvironment, defaultTimeout)
+	if initializationEnvironment != 0 || defaultTimeout != 1500*time.Millisecond || LoginTimeout != 3*time.Second || DoctorTimeout != 3*time.Second {
+		t.Fatalf("runtime defaults = env %d, timeout %v, login %v, doctor %v", initializationEnvironment, defaultTimeout, LoginTimeout, DoctorTimeout)
+	}
+	if defaultAgentProvider.timeout != 3*time.Second {
+		t.Fatalf("defaultAgentProvider.timeout = %v, want 3s", defaultAgentProvider.timeout)
 	}
 	provider := newProvider(func(path string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
 		if path != "/payload/library" {
@@ -153,8 +157,29 @@ func TestCrossPlatformCoverageProviderFailureOutcomes(t *testing.T) {
 			if detail := result.DiagnosticDetail(); detail["error_category"] != test.wantError {
 				t.Fatalf("diagnostic detail = %#v", detail)
 			}
-			if value, ok := result.HeaderValue(); !ok || value != `{"agent_id":0}` {
-				t.Fatalf("unexpected header = %q, %v", value, ok)
+			value, ok := result.HeaderValue()
+			if !ok {
+				t.Fatalf("missing header for %s", test.name)
+			}
+			var decoded struct {
+				UMID      string `json:"umid"`
+				AgentID   *int64 `json:"agent_id"`
+				UMIDState State  `json:"umid_state"`
+				UMIDErr   string `json:"umid_err"`
+				UMIDCode  *int32 `json:"umid_code"`
+			}
+			if err := json.Unmarshal([]byte(value), &decoded); err != nil {
+				t.Fatalf("invalid header json %q: %v", value, err)
+			}
+			if decoded.UMID != "" || decoded.AgentID == nil || *decoded.AgentID != 0 || decoded.UMIDState != test.wantState || decoded.UMIDErr != test.wantError {
+				t.Fatalf("unexpected header = %q", value)
+			}
+			if test.wantError == "callback_failed" {
+				if decoded.UMIDCode == nil || *decoded.UMIDCode != 42 {
+					t.Fatalf("missing callback code in header = %q", value)
+				}
+			} else if decoded.UMIDCode != nil {
+				t.Fatalf("unexpected callback code in header = %q", value)
 			}
 		})
 	}
@@ -201,6 +226,9 @@ func TestCrossPlatformCoverageProviderTimeoutIgnoresLateCallback(t *testing.T) {
 	result := provider.resolve()
 	if result.State != StateTimeout {
 		t.Fatalf("result = %#v", result)
+	}
+	if header, ok := result.HeaderValue(); !ok || !strings.Contains(header, `"umid_state":"timeout"`) || !strings.Contains(header, `"umid_err":"initialization_timeout"`) {
+		t.Fatalf("timeout header missing diagnostics: %q, %v", header, ok)
 	}
 	(<-late)([]byte("too-late"), 0, nil)
 	if second := provider.resolve(); second.State != StateTimeout || second.token != "" {
@@ -403,4 +431,233 @@ func TestCrossPlatformCoverageAdjacentActualSymlinkAndWorkingDirectory(t *testin
 			}
 		}
 	}
+}
+
+func TestCrossPlatformCoverageCachedLibraryLocator(t *testing.T) {
+	t.Run("nil locator returns error without caching", func(t *testing.T) {
+		locator := newCachedLibraryLocator(nil)
+		if path, err := locator.Resolve(); err == nil || path != "" {
+			t.Fatalf("nil locator = %q, %v; want error", path, err)
+		}
+	})
+
+	t.Run("failure and empty path are not cached, subsequent success is cached", func(t *testing.T) {
+		var calls atomic.Int32
+		locator := newCachedLibraryLocator(func() (string, error) {
+			switch calls.Add(1) {
+			case 1:
+				return "", errors.New("transient error")
+			case 2:
+				return "", nil
+			default:
+				return "/resolved/runtime/lib", nil
+			}
+		})
+
+		if path, err := locator.Resolve(); err == nil || path != "" {
+			t.Fatalf("first resolve = %q, %v; want error", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "" {
+			t.Fatalf("second resolve = %q, %v; want empty nil", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "/resolved/runtime/lib" {
+			t.Fatalf("third resolve = %q, %v; want /resolved/runtime/lib", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "/resolved/runtime/lib" {
+			t.Fatalf("fourth resolve = %q, %v; want cached path", path, err)
+		}
+		if got := calls.Load(); got != 3 {
+			t.Fatalf("underlying locate calls = %d, want 3", got)
+		}
+	})
+
+	t.Run("concurrent callers invoke underlying locator once", func(t *testing.T) {
+		var calls atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		locator := newCachedLibraryLocator(func() (string, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return "/shared/runtime/lib", nil
+		})
+
+		const workers = 16
+		results := make(chan string, workers)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				path, err := locator.Resolve()
+				if err != nil {
+					t.Errorf("concurrent resolve error: %v", err)
+					return
+				}
+				results <- path
+			}()
+		}
+		<-started
+		close(release)
+		wg.Wait()
+		close(results)
+
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("concurrent locate calls = %d, want 1", got)
+		}
+		count := 0
+		for path := range results {
+			if path != "/shared/runtime/lib" {
+				t.Fatalf("concurrent path = %q, want /shared/runtime/lib", path)
+			}
+			count++
+		}
+		if count != workers {
+			t.Fatalf("received %d results, want %d", count, workers)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageResolveConcurrentUMIDAndAgentBudgets(t *testing.T) {
+	if agentBusinessBudget != 50*time.Millisecond || doctorAgentTimeout != 6*time.Second {
+		t.Fatalf("agent budgets = business %v, doctor %v", agentBusinessBudget, doctorAgentTimeout)
+	}
+
+	t.Run("Resolve runs UMID and Agent concurrently and caps slow Agent to business budget", func(t *testing.T) {
+		umidStarted := make(chan struct{})
+		agentStarted := make(chan struct{})
+		agentRelease := make(chan struct{})
+		agentDone := make(chan struct{})
+
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			close(umidStarted)
+			// Proves Agent started concurrently before UMID finishes.
+			select {
+			case <-agentStarted:
+			case <-time.After(time.Second):
+				t.Error("Agent did not start concurrently with UMID")
+			}
+			callback([]byte("concurrent-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, time.Second)
+
+		ap := &agentProvider{
+			locate:  successfulLocator,
+			timeout: agentTimeout,
+			collect: func(string, string) ([]byte, int32, error) {
+				close(agentStarted)
+				defer close(agentDone)
+				<-agentRelease
+				return []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`), 0, nil
+			},
+		}
+		t.Cleanup(func() {
+			close(agentRelease)
+			<-agentDone
+			<-ap.ready
+		})
+
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		started := time.Now()
+		res := Resolve()
+		elapsed := time.Since(started)
+
+		if res.State != StateReady || res.token != "concurrent-umid" {
+			t.Fatalf("UMID result = %+v", res)
+		}
+		if res.agent.State != StateTimeout || res.agent.AgentID != 0 {
+			t.Fatalf("expected short-budget Agent timeout, got %+v", res.agent)
+		}
+		if elapsed >= 500*time.Millisecond {
+			t.Fatalf("Resolve blocked on slow Agent: %v", elapsed)
+		}
+		header, ok := res.HeaderValue()
+		if !ok || header != `{"umid":"concurrent-umid","agent_id":0}` {
+			t.Fatalf("header = %q, %v", header, ok)
+		}
+	})
+
+	t.Run("ResolveWithTimeout keeps short business budget for login URLs", func(t *testing.T) {
+		agentRelease := make(chan struct{})
+		agentDone := make(chan struct{})
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			callback([]byte("login-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, LoginTimeout)
+		ap := &agentProvider{
+			locate:  successfulLocator,
+			timeout: agentTimeout,
+			collect: func(string, string) ([]byte, int32, error) {
+				defer close(agentDone)
+				<-agentRelease
+				return []byte(`{"agent":7,"match_tier":"high"}`), 0, nil
+			},
+		}
+		t.Cleanup(func() {
+			close(agentRelease)
+			<-agentDone
+			<-ap.ready
+		})
+
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		started := time.Now()
+		res := ResolveWithTimeout(LoginTimeout)
+		elapsed := time.Since(started)
+		if res.State != StateReady || res.token != "login-umid" {
+			t.Fatalf("login result = %+v", res)
+		}
+		if elapsed >= 500*time.Millisecond {
+			t.Fatalf("ResolveWithTimeout(LoginTimeout) blocked on slow Agent: %v", elapsed)
+		}
+	})
+
+	t.Run("ResolveFresh waits with doctor budget and persists agent cache", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		now := time.Unix(1_795_700_000, 0)
+		testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+		testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{{PID: 7171, PPID: 1, StartTime: 333, Comm: "host"}}, true
+		})
+		t.Setenv(disableAgentCacheEnv, "")
+
+		raw := []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`)
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			callback([]byte("doctor-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, DoctorTimeout)
+		ap := &agentProvider{
+			locate:   successfulLocator,
+			timeout:  agentTimeout,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				// Exceeds agentBusinessBudget (50ms), well within doctorAgentTimeout (6s).
+				time.Sleep(120 * time.Millisecond)
+				return raw, 0, nil
+			},
+		}
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		res := ResolveFresh(100 * time.Millisecond)
+		if res.State != StateReady || res.token != "doctor-umid" {
+			t.Fatalf("ResolveFresh UMID = %+v", res)
+		}
+		if res.agent.State != StateReady || res.agent.AgentID != 7 {
+			t.Fatalf("ResolveFresh Agent = %+v, want StateReady id=7", res.agent)
+		}
+		key, ok := computeAgentCacheKey()
+		if !ok {
+			t.Fatal("expected cache key")
+		}
+		cached, hit := loadCachedAgentSnapshot(key)
+		if !hit || cached.State != StateReady || cached.AgentID != 7 {
+			t.Fatalf("doctor warm-up did not persist agent cache: hit=%v cached=%+v", hit, cached)
+		}
+	})
 }

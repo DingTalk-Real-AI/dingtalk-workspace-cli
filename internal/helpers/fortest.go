@@ -28,7 +28,7 @@ import (
 // deps pointer (including a prior nil) via testseam. Prefer this over
 // InitDeps + InitDeps(previousCaller): restoring through InitDeps(nil) leaves a
 // non-nil Deps with a nil Caller, which is not the original unset state.
-func InitDepsForTest(t *testing.T, caller edition.ToolCaller) {
+func InitDepsForTest(t testing.TB, caller edition.ToolCaller) {
 	t.Helper()
 	testseam.Protect(t, &deps)
 	InitDeps(caller)

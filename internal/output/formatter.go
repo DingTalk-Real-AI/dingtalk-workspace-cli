@@ -33,10 +33,12 @@ import (
 type Format string
 
 const (
-	FormatJSON   Format = "json"
-	FormatTable  Format = "table"
-	FormatRaw    Format = "raw"
-	FormatPretty Format = "pretty"
+	FormatJSON       Format = "json"
+	FormatTable      Format = "table"
+	FormatRaw        Format = "raw"
+	FormatPretty     Format = "pretty"
+	FormatMarkdown   Format = "markdown"
+	FormatNDJSONPage Format = "ndjson-page"
 	// FormatNDJSON emits one JSON object per line — friendly for streaming /
 	// piping list results into downstream tools. See ndjson.go.
 	FormatNDJSON Format = "ndjson"
@@ -244,6 +246,8 @@ func Write(w io.Writer, format Format, payload any) error {
 		return writeNDJSON(w, payload)
 	case FormatCSV:
 		return writeCSV(w, payload)
+	case FormatMarkdown, FormatNDJSONPage:
+		return writeChatPage(w, format, payload, nil, "")
 	default:
 		return WriteJSON(w, payload)
 	}
@@ -291,6 +295,10 @@ func normalizeFormat(raw string, fallback Format) Format {
 		return FormatNDJSON
 	case string(FormatCSV):
 		return FormatCSV
+	case string(FormatMarkdown):
+		return FormatMarkdown
+	case string(FormatNDJSONPage):
+		return FormatNDJSONPage
 	default:
 		return fallback
 	}
@@ -305,6 +313,10 @@ func WriteFiltered(w io.Writer, format Format, payload any, fields, jq string) e
 
 	if strings.TrimSpace(jq) != "" {
 		return ApplyJQ(w, payload, strings.TrimSpace(jq))
+	}
+
+	if format == FormatMarkdown || format == FormatNDJSONPage {
+		return writeChatPage(w, format, payload, nil, fields)
 	}
 
 	if strings.TrimSpace(fields) != "" {

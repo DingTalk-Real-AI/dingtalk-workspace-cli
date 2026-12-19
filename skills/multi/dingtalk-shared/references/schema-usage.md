@@ -4,6 +4,8 @@
 
 本节同时适用于基础/原子命令与公开内建 `+` shortcut。用户自定义或未公开 shortcut 不进入发布 Schema；是否可执行仍以当前 Cobra help 为准。
 
+已知指令时直接执行。已知产品但需要选择内置指令时，查一次 `dws schema <产品> --summary`。
+
 ## 已知命令路径例外
 
 当产品 Skill、意图表或任务 reference **已经给出精确 CLI path** 时：

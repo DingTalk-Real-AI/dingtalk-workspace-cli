@@ -11,66 +11,11 @@
  *       dws-skills.zip           (tiny release-layout fixture built on the fly,
  *                                 NOT the real skills/ tree)
  *
- * Scenarios (each with an isolated fake HOME):
- *   1. multi install        — dingtalk-* and dws-shared land as sibling
- *                             skills, mono leftover dws/ and stale
- *                             dingtalk-* are removed, and the
- *                             ~/.dws/skills/{multi,mono} caches fill.
- *   2. universal topology   — canonical store installed, pre-existing private
- *                             copies retired and recoverable under
- *                             ~/.dws/skill-backups/<stamp>/<home-rel-name>.
- *   3. second run           — idempotent: an already-correct link is neither
- *                             re-backed-up nor rewritten.
- *   4. unretireable universal root — a cleanup-only failure WARNS; canonical
- *                             store, non-universal links and skills-state.json
- *                             are all still written and the install exits 0.
- *   5. empty multi/ tree    — warns and falls back to mono instead of
- *                             crashing postinstall; a previously good multi
- *                             cache is NOT wiped.
- *   6. bogus mode           — DWS_SKILL_MODE=bogus exits non-zero with an
- *                             "invalid DWS_SKILL_MODE" error.
- *   7. multi-only zip, mono — mono install is skipped with a warning; the
- *                             staging root is NOT copied into a dws/ dir.
- *   8. multi backup failure — preserves mono, writes no multi skill, and
- *                             reports postinstall failure.
- *   9. mono backup failure  — preserves multi, writes no mono skill, and
- *                             reports postinstall failure.
- *  10. mono switch          — migrates only centrally owned multi Skills.
- *  11. cache copy failure   — preserves the previous complete cache.
- *  12. no-replace publish   — an occupied destination that is not a victim is
- *                             refused, not replaced or linked into.
- *  13. simulated win32      — junction type + ABSOLUTE canonical target and
- *                             the rename publish path with its no-replace
- *                             guard, exercised by swapping process.platform
- *                             instead of requiring a Windows host.
- *  14. backup retention     — ~/.dws/skill-backups keeps the newest 5 stamps.
- *  15. unknown preservation — prune never removes non-DWS directories in skill-backups.
- *  16. multi publish failure — restores the complete previous Skill set.
- *  17. multi backup failure  — restores every earlier successful backup.
- *  18. mono transaction failure — restores every managed multi Skill after
- *                                 later backup or mono publish failure.
- *  19. copy publish no-replace  — mono/multi set publication refuses a
- *                                 concurrently occupied destination (atomic
- *                                 claim, no check-then-rename window) on
- *                                 POSIX and simulated win32.
- *  20. unmarked stamps       — stamp-shaped directories without the exact
- *                              ownership marker survive pruning and never
- *                              consume a keep slot.
- *  21. binary-only install   — DWS_NO_SKILLS=1 installs the CLI without
- *                              reading or writing any Skill asset or state.
- *  22. archive validation    — binary-only still validates the platform
- *                              archive; normal installs still validate Skills.
- *  23. cache refresh warning — mono/multi cache failures are isolated,
- *                              preserve the previous cache, and do not throw.
- *  24. stamp-root cleanup    — a failed marker write removes an empty fresh
- *                              root (rmdir path) but never a non-empty
- *                              foreign root.
- *  25. rollback ENOENT gate  — a vanished child makes the destination
- *                              unverifiable (rollback refused), never
- *                              "destination already gone".
+ * Uses isolated homes to verify product Skill installation, legacy dws
+ * backups, cache refresh, failure handling and atomic publication.
  *
- * Requirements: unix host with tar/zip/unzip on PATH (the same tools
- * install.js itself shells out to). Skips cleanly on win32.
+ * Only fixture setup needs tar and zip. The installer runs with an empty
+ * PATH. Skips cleanly on win32.
  *
  * Usage (standalone; there is intentionally no Go test harness for the npm
  * installer — test/scripts/install_script_test.go only execs POSIX sh):
@@ -81,6 +26,8 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import fs from "node:fs";
+import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -107,7 +54,6 @@ const {
   publishCacheAtomically,
   cacheUserSkills,
   publishCanonicalLinksAtomically,
-  publishManagedMonoSkillSetAtomically,
   publishManagedMultiSkillSetAtomically,
   recordSkillPathPublicationSync,
   rollbackPublishedSkillPath,
@@ -151,10 +97,10 @@ fs.rmSync(detectionHome, { recursive: true, force: true });
 const assetName = PLATFORM_MAP[`${process.platform}-${process.arch}`];
 
 if (process.platform === "win32" || !assetName) {
-  console.log(`SKIP: install.js smoke test needs a unix host with tar/zip/unzip (got ${process.platform}-${process.arch})`);
+  console.log(`SKIP: install.js smoke test needs a unix host with tar/zip (got ${process.platform}-${process.arch})`);
   process.exit(0);
 }
-for (const tool of ["tar", "zip", "unzip"]) {
+for (const tool of ["tar", "zip"]) {
   try {
     childProcess.execFileSync("sh", ["-c", `command -v ${tool}`], { stdio: "ignore" });
   } catch {
@@ -450,6 +396,21 @@ function runCrossDeviceMoveContract() {
   }
 }
 
+function sealAssets(pkg) {
+  const dir = path.join(pkg, "assets");
+  const assets = {};
+  const lines = fs.readdirSync(dir).filter(name => name.startsWith("dws-")).map(name => {
+    const data = fs.readFileSync(path.join(dir, name));
+    const sha256 = crypto.createHash("sha256").update(data).digest("hex");
+    assets[name] = { sha256, size: data.length };
+    return `${sha256}  ${name}\n`;
+  });
+  writeFile(path.join(dir, "checksums.txt"), lines.join(""));
+  writeFile(path.join(pkg, "package.json"), JSON.stringify({
+    name: "dingtalk-workspace-cli", version: "1.2.3", dwsUpgrade: { format: 1, edition: "public", assets },
+  }));
+}
+
 // stagePkg builds a fake npm package whose assets/dws-skills.zip contains
 // exactly the given zip entries ({ "relative/path": "content" }) plus any
 // listed empty directories. Returns { tmp, pkg, home }.
@@ -473,12 +434,20 @@ function stagePkg(zipEntries, emptyDirs = []) {
   }
   sh("zip", ["-qr", path.join(assets, "dws-skills.zip"), "."], { cwd: zipStage });
 
+  sealAssets(pkg);
   return { tmp, pkg, home: path.join(tmp, "home") };
 }
 
-function runInstall(pkg, home, skillMode, extraEnv = {}) {
-  const env = { ...process.env, HOME: home, WORKBUDDY_CONFIG_DIR: "", ...extraEnv };
-  if (!Object.hasOwn(extraEnv, "DWS_NO_SKILLS")) {
+function runInstall(pkg, home, skillMode, extraEnv = {}, args = []) {
+  const env = { ...process.env };
+  for (const key of [
+    "AUTOHAND_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "DWS_CONFIG_DIR",
+    "GROK_HOME", "HERMES_HOME", "VIBE_HOME", "WORKBUDDY_CONFIG_DIR", "XDG_CONFIG_HOME",
+  ]) {
+    delete env[key];
+  }
+  Object.assign(env, { HOME: home, PATH: path.join(pkg, "empty-path") }, extraEnv);
+  if (!Object.prototype.hasOwnProperty.call(extraEnv, "DWS_NO_SKILLS")) {
     delete env.DWS_NO_SKILLS;
   }
   if (skillMode !== undefined) {
@@ -486,7 +455,7 @@ function runInstall(pkg, home, skillMode, extraEnv = {}) {
   } else {
     delete env.DWS_SKILL_MODE;
   }
-  return childProcess.spawnSync(process.execPath, [path.join(pkg, "install.js")], {
+  return childProcess.spawnSync(process.execPath, [path.join(pkg, "install.js"), ...args], {
     env,
     encoding: "utf8",
   });
@@ -497,10 +466,296 @@ function scenario(name, fn) {
   scenarios.push([name, fn]);
 }
 
+// Keep malformed fixtures independently sealed so each parser check is
+// exercised after SHA256 verification.
+function tarEntry(name, type, text = "", prefix = "", magic = "ustar\0") {
+  const data = Buffer.from(text);
+  const header = Buffer.alloc(512);
+  header.write(name);
+  header.write("0000755", 100);
+  header.write(data.length.toString(8).padStart(11, "0"), 124);
+  header.fill(32, 148, 156);
+  header.write(type, 156);
+  header.write(magic, 257);
+  header.write(prefix, 345);
+  const sum = header.reduce((total, n) => total + n, 0);
+  header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+  return Buffer.concat([header, data, Buffer.alloc((512 - data.length % 512) % 512)]);
+}
+
+function replaceTar(pkg, ...entries) {
+  writeFile(path.join(pkg, "assets", assetName), zlib.gzipSync(Buffer.concat([...entries, Buffer.alloc(1024)])));
+  sealAssets(pkg);
+}
+
+const smokeSkills = { "multi/dingtalk-test/SKILL.md": "test\n" };
+function archiveScenario(label, check) {
+  scenario(label, () => {
+    const fixture = stagePkg(smokeSkills);
+    try { check(fixture); } finally { fs.rmSync(fixture.tmp, { recursive: true, force: true }); }
+  });
+}
+archiveScenario("ustar prefix, PAX byte lengths and GNU long paths work without external tools", ({ pkg, home }) => {
+  const long = "a".repeat(108);
+  const pax = `path=${long}/中文/dws\n`;
+  replaceTar(pkg, tarEntry("Global", "g", "9 size=1\n"), tarEntry("info", "0", "hello", "docs"),
+    tarEntry("info", "0", "other", "legacy", "ustar  \0"),
+    tarEntry("info", "0", "numeric prefix", "14757306210"),
+    tarEntry("info", "0", "time fields", "14757306210\x0000000000000", "ustar  \0"),
+    tarEntry("LongLink", "L", long + "/notice\0"),
+    tarEntry("placeholder", "0", "license"), tarEntry("PaxHeader", "x", `${Buffer.byteLength(pax) + 4} ${pax}`),
+    tarEntry("ignored", "0", "pax binary"));
+  const res = runInstall(pkg, home, undefined, { DWS_NO_SKILLS: "1" });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(fs.readFileSync(path.join(pkg, "vendor", "dws"), "utf8"), "pax binary");
+});
+
+for (const [label, makeEntry, expected] of [
+  ["Tar-Slip", () => tarEntry("../outside", "0"), /unsafe archive path/],
+  ["ustar prefix traversal", () => tarEntry("outside", "0", "", ".."), /unsafe archive path/],
+  ["legacy GNU prefix traversal", () => tarEntry("outside", "0", "", "..", "ustar  \0"), /unsafe archive path/],
+  ["PAX traversal", () => tarEntry("x", "x", "19 path=../outside\n"), /unsafe archive path/],
+  ["GNU traversal", () => tarEntry("L", "L", "../outside\0"), /unsafe archive path/],
+  ["tar symlink", () => tarEntry("bad", "2"), /unsupported tar link/],
+  ["tar hardlink", () => tarEntry("bad", "1"), /unsupported tar link/],
+  ["tar header checksum", () => { const entry = tarEntry("dws", "0"); entry[2] ^= 1; return entry; }, /tar header checksum/],
+]) {
+  archiveScenario(`rejects ${label} with a matching SHA256`, ({ pkg, home }) => {
+    replaceTar(pkg, makeEntry(), tarEntry("dws", "0", "binary"));
+    const res = runInstall(pkg, home);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, expected);
+    assert.ok(!fs.existsSync(path.join(pkg, "vendor", "dws")));
+  });
+}
+
+for (const [label, mutate, expected] of [
+  ["Zip-Slip", (zip, cd, local) => { zip.write("../xx", cd + 46); zip.write("../xx", local + 30); }, /unsafe archive path/],
+  ["ZIP symlink", (zip, cd) => zip.writeUInt16LE(0o120777, cd + 40), /unsupported ZIP link/],
+  ["ZIP local offset", (zip, cd) => zip.writeUInt32LE(0xffffffff, cd + 42), /invalid ZIP local header/],
+  ["ZIP local name", (zip, cd, local) => zip.write("../xx", local + 30), /invalid ZIP local header/],
+  ["truncated ZIP central extra header", (zip, cd) => zip.writeUInt16LE(3, cd + 30), /truncated ZIP extra field header/],
+  ["truncated ZIP local extra header", (zip, cd, local) => zip.writeUInt16LE(1, local + 28), /truncated ZIP extra field header/],
+  ["ZIP CRC32", (zip, cd, local) => { zip[cd + 16] ^= 1; zip[local + 14] ^= 1; }, /CRC32 mismatch/],
+]) {
+  archiveScenario(`rejects ${label} with a matching SHA256`, ({ pkg, home }) => {
+    const file = path.join(pkg, "assets", "dws-skills.zip");
+    const zip = fs.readFileSync(file);
+    const cd = zip.readUInt32LE(zip.length - 6);
+    mutate(zip, cd, zip.readUInt32LE(cd + 42));
+    writeFile(file, zip);
+    sealAssets(pkg);
+    const res = runInstall(pkg, home);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, expected);
+    assert.ok(!fs.existsSync(path.join(home, ".agents")));
+  });
+}
+
+archiveScenario("ZIP data descriptors use the central directory sizes", ({ tmp, pkg, home }) => {
+  const file = path.join(pkg, "assets", "dws-skills.zip");
+  fs.unlinkSync(file);
+  sh("zip", ["-q", file, Object.keys(smokeSkills)[0]], { cwd: path.join(tmp, "zip-stage") });
+  const zip = fs.readFileSync(file);
+  const cd = zip.readUInt32LE(zip.length - 6);
+  const descriptor = Buffer.from(zip.subarray(14, 26));
+  zip.fill(0, 14, 26);
+  zip[6] |= 8;
+  zip[cd + 8] |= 8;
+  zip.writeUInt32LE(cd + descriptor.length, zip.length - 6);
+  writeFile(file, Buffer.concat([zip.subarray(0, cd), descriptor, zip.subarray(cd)]));
+  sealAssets(pkg);
+  const res = runInstall(pkg, home);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(fs.readFileSync(path.join(home, ".agents/skills/dingtalk-test/SKILL.md"), "utf8"), "test\n");
+});
+
+for (const name of [assetName, "dws-skills.zip"]) {
+  archiveScenario(`missing checksums and tampered ${name} fail closed`, ({ pkg, home }) => {
+    const checksums = path.join(pkg, "assets", "checksums.txt");
+    const original = fs.readFileSync(checksums, "utf8");
+    fs.unlinkSync(checksums);
+    assert.match(runInstall(pkg, home).stderr, /ENOENT.*checksums.txt/);
+    writeFile(checksums, original.split("\n").filter(line => !line.endsWith(name)).join("\n"));
+    assert.match(runInstall(pkg, home).stderr, /missing or duplicate SHA256/);
+    writeFile(checksums, original);
+    fs.appendFileSync(path.join(pkg, "assets", name), "tampered");
+    assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+    assert.ok(!fs.existsSync(path.join(pkg, "vendor", "dws")));
+  });
+}
+
+function stageSplit(pkg, suffix, archive) {
+  const name = `dingtalk-workspace-cli-${suffix}`;
+  const split = path.join(pkg, "node_modules", name);
+  const dir = path.join(split, "assets");
+  const main = JSON.parse(fs.readFileSync(path.join(pkg, "package.json")));
+  const { sha256 } = main.dwsUpgrade.assets[archive];
+  writeFile(path.join(split, "package.json"), JSON.stringify({ name, version: main.version }));
+  writeFile(path.join(dir, "checksums.txt"), `${sha256}  ${archive}\n`);
+  fs.copyFileSync(path.join(pkg, "assets", archive), path.join(dir, archive));
+  return dir;
+}
+
+archiveScenario("ancestor packages for a different version do not shadow bundled assets", ({ tmp, pkg, home }) => {
+  for (const suffix of [`${process.platform}-${process.arch}`, "skills"]) {
+    const name = `dingtalk-workspace-cli-${suffix}`;
+    const manifest = path.join(tmp, "node_modules", name, "package.json");
+    writeFile(manifest, JSON.stringify({ name, version: "1.2.2" }));
+    assert.equal(createRequire(path.join(pkg, "install.js")).resolve(`${name}/package.json`), fs.realpathSync(manifest));
+  }
+  const res = runInstall(pkg, home);
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")));
+  assert.equal(fs.readFileSync(path.join(home, ".agents", "skills", "dingtalk-test", "SKILL.md"), "utf8"), "test\n");
+  fs.appendFileSync(path.join(pkg, "assets", assetName), "tampered");
+  assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+});
+
+archiveScenario("installed optional assets are verified against their own checksums and the main anchor", ({ pkg, home }) => {
+  const split = stageSplit(pkg, `${process.platform}-${process.arch}`, assetName);
+  const file = path.join(split, assetName);
+  const checksums = path.join(split, "checksums.txt");
+  const manifestFile = path.join(pkg, "package.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestFile));
+  manifest.dwsUpgrade.assets[assetName].size++;
+  writeFile(manifestFile, JSON.stringify(manifest));
+  assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+  sealAssets(pkg);
+  fs.appendFileSync(file, "modified");
+  assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+  const hash = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  writeFile(checksums, `${hash}  ${assetName}\n`);
+  assert.match(runInstall(pkg, home).stderr, /SHA256 mismatch/);
+  fs.unlinkSync(checksums);
+  assert.match(runInstall(pkg, home).stderr, /ENOENT.*checksums.txt/);
+  assert.ok(!fs.existsSync(path.join(pkg, "vendor", "dws")));
+});
+
+for (const platform of ["openharmony", "link-fallback", "EPERM", "ENOTSUP"]) {
+  scenario(`${platform} copies executable Skills, records all targets and survives reinstall`, () => {
+    const { tmp, pkg, home } = stagePkg({ ...smokeSkills, "multi/dingtalk-test/run.py": "print(1)\n".repeat(16000) });
+    try {
+      const assets = path.join(pkg, "assets");
+      const runPy = path.join(tmp, "zip-stage", "multi", "dingtalk-test", "run.py");
+      fs.chmodSync(runPy, 0o755);
+      fs.unlinkSync(path.join(assets, "dws-skills.zip"));
+      sh("zip", ["-qr", path.join(assets, "dws-skills.zip"), "."], { cwd: path.join(tmp, "zip-stage") });
+      const oh = platform !== "link-fallback";
+      if (oh) {
+        const archive = "dws-openharmony-arm64.tar.gz";
+        fs.renameSync(path.join(assets, assetName), path.join(assets, archive));
+        sealAssets(pkg);
+        stageSplit(pkg, "openharmony-arm64", archive);
+        stageSplit(pkg, "skills", "dws-skills.zip");
+        fs.rmSync(assets, { recursive: true }); // both optional packages must be used
+      } else {
+        sealAssets(pkg);
+        stageSplit(pkg, "skills", "dws-skills.zip"); // platform alone uses the bundled fallback
+        fs.unlinkSync(path.join(assets, "dws-skills.zip"));
+      }
+      const hook = path.join(tmp, "forbid-links.cjs");
+      writeFile(hook, `
+        const fs = require("node:fs");
+        if (${oh}) {
+          Object.defineProperty(process, "platform", { value: "openharmony" });
+          Object.defineProperty(process, "arch", { value: "arm64" });
+          fs.symlinkSync = () => process.exit(91);
+          if ("${platform}" !== "openharmony") {
+            let attempts = 0;
+            fs.linkSync = () => {
+              attempts++;
+              throw Object.assign(new Error("hard links denied"), { code: "${platform}" });
+            };
+            process.on("exit", () => { if (!attempts) process.exitCode = 92; });
+          }
+        } else {
+          fs.symlinkSync = () => { throw Object.assign(new Error("links denied"), { code: "EPERM" }); };
+        }
+      `);
+      writeFile(path.join(home, ".zcode", "v2", "config.json"), "{}");
+      for (let run = 0; run < 2; run++) {
+        const res = runInstall(pkg, home, undefined, { NODE_OPTIONS: `--require "${hook}"` });
+        assert.equal(res.status, 0, res.stderr);
+        assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")));
+        const state = JSON.parse(fs.readFileSync(path.join(home, ".dws", "skills-state.json")));
+        const canonical = fs.realpathSync(path.join(home, ".agents", "skills"));
+        for (const base of [canonical, fs.realpathSync(path.join(home, ".zcode", "skills"))]) {
+          assert.deepEqual(state.multi_targets.find(t => t.path === base), { path: base, method: "copy", canonical });
+          assert.deepEqual(fs.readdirSync(base), ["dingtalk-test"]);
+          const skill = path.join(base, "dingtalk-test");
+          assert.deepEqual(fs.readdirSync(skill).sort(), ["SKILL.md", "run.py"]);
+          for (const name of ["SKILL.md", "run.py"]) assert.ok(fs.lstatSync(path.join(skill, name)).isFile());
+          assert.ok(fs.lstatSync(skill).isDirectory());
+          const py = path.join(skill, "run.py");
+          assert.equal(fs.statSync(py).mode & 0o777, 0o755);
+          assert.deepEqual(fs.readFileSync(py), fs.readFileSync(runPy));
+        }
+      }
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
+scenario("file moves keep existing targets and retract only their own failed copies", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dws-linkless-"));
+  const src = path.join(root, "src"), dst = path.join(root, "dst");
+  const { linkSync, openSync, readSync, writeSync, fchmodSync, unlinkSync, lstatSync } = fs;
+  const fail = code => Object.assign(new Error(code), { code });
+  try {
+    writeFile(src, "payload", 0o755);
+    for (const code of ["EEXIST", "EXDEV", "EIO"]) {
+      fs.linkSync = () => { throw fail(code); };
+      fs.openSync = () => assert.fail("unexpected per-file copy");
+      const move = () => movePathRecoverablySync(src, dst, { copyFn() { throw fail("TREE"); } });
+      assert.throws(move, { code: code === "EXDEV" ? "TREE" : code });
+    }
+    fs.linkSync = () => { throw fail("EPERM"); };
+    for (const code of ["EIO", "EEXIST"]) {
+      fs.openSync = (file, flags, mode) => {
+        if (file === src) {
+          writeFile(dst, "existing");
+          if (code === "EIO") throw fail(code);
+        }
+        if (file === dst && flags !== "w") assert.equal(flags, "wx");
+        return openSync(file, flags, mode);
+      };
+      assert.throws(() => movePathRecoverablySync(src, dst), { code });
+      fs.openSync = openSync;
+      assert.equal(fs.readFileSync(dst, "utf8"), "existing");
+      unlinkSync(dst);
+    }
+    for (const op of ["readSync", "writeSync", "fchmodSync", "unlinkSync"]) {
+      const error = fail("EIO");
+      fs[op] = file => {
+        if (op === "unlinkSync" && file !== src) return unlinkSync(file);
+        throw error;
+      };
+      assert.throws(() => movePathRecoverablySync(src, dst), err => err === error);
+      Object.assign(fs, { readSync, writeSync, fchmodSync, unlinkSync });
+      assert.equal(fs.readFileSync(src, "utf8"), "payload");
+      assert.ok(!fs.existsSync(dst), op);
+    }
+    fs.writeSync = (fd, buf, offset, length) => writeSync(fd, buf, offset, Math.min(2, length));
+    movePathRecoverablySync(src, dst);
+    fs.writeSync = writeSync;
+    assert.equal(fs.statSync(dst).mode & 0o777, 0o755);
+    assert.equal(fs.readFileSync(dst, "utf8"), "payload");
+    assert.ok(!fs.existsSync(src));
+    fs.lstatSync = (file, options) => {
+      const stat = lstatSync(file, options);
+      if (file === dst) stat.dev++;
+      return stat;
+    };
+    movePathRecoverablySync(dst, src, { renameFn() { assert.fail("cross-device rename"); } });
+    assert.deepEqual(fs.readdirSync(root), ["src"]);
+  } finally {
+    Object.assign(fs, { linkSync, openSync, readSync, writeSync, fchmodSync, unlinkSync, lstatSync });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 scenario("multi install lays out sibling skills and caches", () => {
   const { tmp, pkg, home } = stagePkg({
-    "SKILL.md": "# mono root copy\n",
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
     "multi/dingtalk-test/references/guide.md": "guide\n",
     "multi/dws-shared/SKILL.md": "# dws-shared\n",
@@ -515,7 +770,6 @@ scenario("multi install lays out sibling skills and caches", () => {
 
     const res = runInstall(pkg, home, undefined); // default mode = multi
     assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-    assert.match(res.stdout, /Skill mode: multi/);
 
     const base = path.join(home, ".agents", "skills");
     assert.ok(fs.existsSync(path.join(base, "dingtalk-test", "SKILL.md")), "dingtalk-test installed");
@@ -532,7 +786,12 @@ scenario("multi install lays out sibling skills and caches", () => {
     assert.ok(fs.existsSync(path.join(base, "other-skill", "SKILL.md")), "non-DWS skill preserved");
 
     assert.ok(fs.existsSync(path.join(home, ".dws", "skills", "multi", "dingtalk-test", "SKILL.md")), "multi cache filled");
-    assert.equal(fs.readFileSync(path.join(home, ".dws", "skills", "mono", "SKILL.md"), "utf8"), "# mono fixture\n", "mono cache from mono/ tree");
+    assert.deepEqual(fs.readdirSync(path.join(home, ".dws", "skills")), ["multi"]);
+    const backups = path.join(home, ".dws", "skill-backups");
+    assert.ok(fs.readdirSync(backups).some((stamp) => {
+      const old = path.join(backups, stamp, ".agents-skills-dws", "SKILL.md");
+      return fs.existsSync(old) && fs.readFileSync(old, "utf8") === "old mono\n";
+    }), "legacy dws Skill was backed up");
     assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")), "binary installed into vendor/");
     assert.ok(!fs.existsSync(path.join(pkg, "vendor", ".dws-runtime")), "legacy runtime sidecar omitted");
   } finally {
@@ -540,31 +799,32 @@ scenario("multi install lays out sibling skills and caches", () => {
   }
 });
 
-scenario("DWS_NO_SKILLS=1 installs only the CLI and ignores Skill inputs", () => {
-  const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
-    "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
+for (const mode of ["bogus", "mono"]) {
+  scenario(`DWS_NO_SKILLS=1 installs only the CLI and ignores Skill mode ${mode}`, () => {
+    const { tmp, pkg, home } = stagePkg({
+      "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
+    });
+    try {
+      const res = runInstall(pkg, home, mode, { DWS_NO_SKILLS: "1" });
+      assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
+      assert.match(res.stdout, /DWS_NO_SKILLS=1.*skipping bundled Skill/s);
+      assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")), "binary installed into vendor/");
+      assert.ok(!fs.existsSync(path.join(pkg, "share", "skills")), "skills archive was not extracted");
+      assert.ok(!fs.existsSync(path.join(home, ".agents", "skills")), "Agent skill directories were not touched");
+      assert.ok(!fs.existsSync(path.join(home, ".dws", "skills-state.json")), "skill state was not written");
+      assert.ok(!fs.existsSync(path.join(home, ".dws", "skills")), "user cache was not written");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
-  try {
-    const res = runInstall(pkg, home, "bogus", { DWS_NO_SKILLS: "1" });
-    assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-    assert.match(res.stdout, /DWS_NO_SKILLS=1.*skipping bundled Skill/s);
-    assert.ok(fs.existsSync(path.join(pkg, "vendor", "dws")), "binary installed into vendor/");
-    assert.ok(!fs.existsSync(path.join(pkg, "share", "skills")), "skills archive was not extracted");
-    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills")), "Agent skill directories were not touched");
-    assert.ok(!fs.existsSync(path.join(home, ".dws", "skills-state.json")), "skill state was not written");
-    assert.ok(!fs.existsSync(path.join(home, ".dws", "skills")), "user cache was not written");
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
+}
 
 for (const [label, prepareSkillsArchive] of [
   ["missing", (skillsArchive) => fs.rmSync(skillsArchive)],
   ["corrupt", (skillsArchive) => fs.writeFileSync(skillsArchive, "not a zip\n")],
 ]) {
   scenario(`DWS_NO_SKILLS=1 ignores a ${label} Skills archive`, () => {
-    const { tmp, pkg, home } = stagePkg({ "mono/SKILL.md": "# mono fixture\n" });
+    const { tmp, pkg, home } = stagePkg({ "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n" });
     try {
       prepareSkillsArchive(path.join(pkg, "assets", "dws-skills.zip"));
       const res = runInstall(pkg, home, undefined, { DWS_NO_SKILLS: "1" });
@@ -582,7 +842,7 @@ scenario("binary-only validates the platform archive and normal install validate
     ["missing", (platformArchive) => fs.rmSync(platformArchive)],
     ["corrupt", (platformArchive) => fs.writeFileSync(platformArchive, "not an archive\n")],
   ]) {
-    const { tmp, pkg, home } = stagePkg({ "mono/SKILL.md": "# mono fixture\n" });
+    const { tmp, pkg, home } = stagePkg({ "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n" });
     try {
       preparePlatformArchive(path.join(pkg, "assets", assetName));
       const res = runInstall(pkg, home, undefined, { DWS_NO_SKILLS: "1" });
@@ -594,7 +854,7 @@ scenario("binary-only validates the platform archive and normal install validate
   }
 
   {
-    const { tmp, pkg, home } = stagePkg({ "mono/SKILL.md": "# mono fixture\n" });
+    const { tmp, pkg, home } = stagePkg({ "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n" });
     try {
       fs.rmSync(path.join(pkg, "assets", "dws-skills.zip"));
       const res = runInstall(pkg, home, undefined);
@@ -606,55 +866,32 @@ scenario("binary-only validates the platform archive and normal install validate
   }
 });
 
-for (const failedCache of ["mono", "multi"]) {
-  scenario(`${failedCache} cache refresh failure preserves old data and still attempts the other cache`, () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `dws-installjs-cache-${failedCache}-`));
-    const extracted = path.join(tmp, "extracted");
-    const home = path.join(tmp, "home");
-    const attempts = [];
-    const warnings = [];
-    const originalWarn = console.warn;
-    try {
-      writeFile(path.join(extracted, "mono", "SKILL.md"), "new mono\n");
-      writeFile(path.join(extracted, "multi", "dingtalk-new", "SKILL.md"), "new multi\n");
-      writeFile(path.join(home, ".dws", "skills", "mono", "SKILL.md"), "old mono\n");
-      writeFile(path.join(home, ".dws", "skills", "multi", "dingtalk-old", "SKILL.md"), "old multi\n");
-      console.warn = (...args) => warnings.push(args.join(" "));
-
-      cacheUserSkills(
-        extracted,
-        (sourceDir, cacheDir) => {
-          const name = path.basename(cacheDir);
-          attempts.push(name);
-          if (name === failedCache) throw new Error(`injected ${name} cache failure`);
-          publishCacheAtomically(sourceDir, cacheDir);
-        },
-        home,
-      );
-
-      assert.deepEqual(attempts, ["mono", "multi"], "a cache failure must not skip the other cache");
-      assert.match(
-        warnings.join("\n"),
-        new RegExp(`${failedCache === "mono" ? "Mono" : "Multi"} Skill cache refresh failed`),
-      );
-      assert.match(warnings.join("\n"), /the CLI is installed.*dws skill setup/s);
-      if (failedCache === "mono") {
-        assert.equal(fs.readFileSync(path.join(home, ".dws", "skills", "mono", "SKILL.md"), "utf8"), "old mono\n");
-        assert.equal(fs.readFileSync(path.join(home, ".dws", "skills", "multi", "dingtalk-new", "SKILL.md"), "utf8"), "new multi\n");
-      } else {
-        assert.equal(fs.readFileSync(path.join(home, ".dws", "skills", "mono", "SKILL.md"), "utf8"), "new mono\n");
-        assert.equal(fs.readFileSync(path.join(home, ".dws", "skills", "multi", "dingtalk-old", "SKILL.md"), "utf8"), "old multi\n");
-      }
-    } finally {
-      console.warn = originalWarn;
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-}
+scenario("multi cache refresh failure preserves the previous cache", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-cache-failure-"));
+  const extracted = path.join(tmp, "extracted");
+  const home = path.join(tmp, "home");
+  const installedCache = path.join(home, ".dws", "skills", "multi");
+  const warnings = [];
+  const originalWarn = console.warn;
+  try {
+    writeFile(path.join(extracted, "multi", "dingtalk-new", "SKILL.md"), "new multi\n");
+    writeFile(path.join(installedCache, "dingtalk-old", "SKILL.md"), "old multi\n");
+    console.warn = (...args) => warnings.push(args.join(" "));
+    cacheUserSkills(extracted, (source, dest) => {
+      assert.equal(source, path.join(extracted, "multi"));
+      assert.equal(dest, installedCache);
+      throw new Error("injected cache failure");
+    }, home);
+    assert.match(warnings.join("\n"), /Multi Skill cache refresh failed.*dws skill setup/s);
+    assert.equal(fs.readFileSync(path.join(installedCache, "dingtalk-old", "SKILL.md"), "utf8"), "old multi\n");
+  } finally {
+    console.warn = originalWarn;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 scenario("pinned universal global topology installs canonical and retires private copies", () => {
   const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-chat/SKILL.md": "# dingtalk-chat\n",
     "multi/dws-shared/SKILL.md": "# dws-shared\n",
   });
@@ -706,7 +943,6 @@ scenario("pinned universal global topology installs canonical and retires privat
 
 scenario("ZCode links its Agent root to the canonical store", () => {
   const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-chat/SKILL.md": "# dingtalk-chat\n",
   });
   try {
@@ -735,7 +971,6 @@ scenario("ZCode links its Agent root to the canonical store", () => {
 
 scenario("a second install run is idempotent and preserves correct links", () => {
   const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-chat/SKILL.md": "# dingtalk-chat\n",
   });
   try {
@@ -774,7 +1009,6 @@ scenario("a second install run is idempotent and preserves correct links", () =>
 
 scenario("unretireable universal copy warns but still completes the install", () => {
   const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-chat/SKILL.md": "# dingtalk-chat\n",
   });
   const codexSkills = path.join(home, ".codex", "skills");
@@ -822,7 +1056,6 @@ scenario("unretireable universal copy warns but still completes the install", ()
 
 scenario("Agent roots honor XDG and custom homes with relative links", () => {
   const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-chat/SKILL.md": "# dingtalk-chat\n",
   });
   const xdg = path.join(tmp, "xdg config");
@@ -905,10 +1138,9 @@ scenario("Agent roots honor XDG and custom homes with relative links", () => {
   }
 });
 
-scenario("empty multi/ tree falls back to mono and keeps the old multi cache", () => {
+scenario("invalid multi tree preserves installed Skills and cache", () => {
   const { tmp, pkg, home } = stagePkg({
-    "SKILL.md": "# mono root copy\n",
-    "mono/SKILL.md": "# mono fixture\n",
+    "SKILL.md": "# retired bundle layout\n",
     // Corrupt multi tree: a product subdir without SKILL.md.
     "multi/dingtalk-broken/references/guide.md": "orphan\n",
   });
@@ -918,11 +1150,11 @@ scenario("empty multi/ tree falls back to mono and keeps the old multi cache", (
     writeFile(path.join(home, ".dws", "skills", "multi", "dingtalk-good", "SKILL.md"), "good cache\n");
 
     const res = runInstall(pkg, home, "multi");
-    assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-    assert.match(res.stdout, /falling back to mono/);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /No installable multi Skills/);
 
     const base = path.join(home, ".agents", "skills");
-    assert.equal(fs.readFileSync(path.join(base, "dws", "SKILL.md"), "utf8"), "# mono fixture\n", "mono installed from mono/ tree");
+    assert.equal(fs.readFileSync(path.join(base, "dws", "SKILL.md"), "utf8"), "old mono\n", "legacy installation preserved");
     assert.ok(!fs.existsSync(path.join(base, "dingtalk-broken")), "broken multi skill not installed");
     assert.equal(
       fs.readFileSync(path.join(home, ".dws", "skills", "multi", "dingtalk-good", "SKILL.md"), "utf8"),
@@ -936,32 +1168,37 @@ scenario("empty multi/ tree falls back to mono and keeps the old multi cache", (
 
 scenario("bogus DWS_SKILL_MODE fails fast with a clear error", () => {
   const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
   });
   try {
     const res = runInstall(pkg, home, "bogus");
     assert.notEqual(res.status, 0, "bogus mode must exit non-zero");
-    assert.match(res.stderr, /invalid DWS_SKILL_MODE/);
+    assert.match(res.stderr, /invalid DWS_SKILL_MODE/i);
     assert.ok(!fs.existsSync(path.join(home, ".agents", "skills", "dingtalk-test")), "nothing installed on mode error");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-scenario("multi-only zip in mono mode skips skill install instead of copying staging root", () => {
+scenario("retired mode fails before extracting or publishing Skills", () => {
   const { tmp, pkg, home } = stagePkg({
-    // No root SKILL.md and no mono/ tree — a multi-only release layout.
     "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
-    "multi/dws-shared/SKILL.md": "# dws-shared\n",
   });
   try {
-    const res = runInstall(pkg, home, "mono");
-    assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-    assert.match(res.stdout, /mono skill tree not found.*skipping skill install/s);
-    const base = path.join(home, ".agents", "skills");
-    assert.ok(!fs.existsSync(path.join(base, "dws")), "staging root must not be copied into dws/");
-    assert.ok(!fs.existsSync(path.join(home, ".dws", "skills", "mono")), "mono cache not refreshed without a mono tree");
+    const old = path.join(home, ".agents", "skills", "dws", "SKILL.md");
+    writeFile(old, "old dws Skill\n");
+    for (const [mode, args] of [
+      [" MONO ", []],
+      ["multi", ["--skill-mode=mono"]],
+      [undefined, ["--skill-mode", "mono"]],
+    ]) {
+      const res = runInstall(pkg, home, mode, {}, args);
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /mono mode has been retired/);
+      assert.equal(fs.readFileSync(old, "utf8"), "old dws Skill\n");
+      assert.ok(!fs.existsSync(path.join(pkg, "vendor")), "invalid mode rejected before extracting the CLI");
+      assert.ok(!fs.existsSync(path.join(home, ".dws", "skills")), "no Skill cache written");
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -969,7 +1206,6 @@ scenario("multi-only zip in mono mode skips skill install instead of copying sta
 
 scenario("multi backup failure preserves mono and reports failure", () => {
   const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
     "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
     "multi/dws-shared/SKILL.md": "# dws-shared\n",
   });
@@ -985,49 +1221,6 @@ scenario("multi backup failure preserves mono and reports failure", () => {
     assert.equal(fs.readFileSync(path.join(base, "dws", "SKILL.md"), "utf8"), "old mono\n");
     assert.ok(!fs.existsSync(path.join(base, "dingtalk-test")), "product skill not installed after cleanup failure");
     assert.ok(!fs.existsSync(path.join(base, "dws-shared")), "shared skill not installed after cleanup failure");
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
-
-scenario("mono backup failure preserves multi and reports failure", () => {
-  const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
-    "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
-  });
-  try {
-    const base = path.join(home, ".agents", "skills");
-    writeFile(path.join(base, "dingtalk-test", "SKILL.md"), "old multi\n");
-    writeManagedState(home, ["dingtalk-test"]);
-    writeFile(path.join(home, ".dws", "skill-backups"), "not a directory\n");
-
-    const res = runInstall(pkg, home, "mono");
-    assert.notEqual(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-    assert.match(res.stderr, /未安装任何 mono Skill/);
-    assert.equal(fs.readFileSync(path.join(base, "dingtalk-test", "SKILL.md"), "utf8"), "old multi\n");
-    assert.ok(!fs.existsSync(path.join(base, "dws")), "mono not installed after cleanup failure");
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
-
-scenario("mono switch migrates exact pre-state official skills", () => {
-  const { tmp, pkg, home } = stagePkg({
-    "mono/SKILL.md": "# mono fixture\n",
-    "multi/dingtalk-test/SKILL.md": "# dingtalk-test\n",
-  });
-  try {
-    const base = path.join(home, ".agents", "skills");
-    writeFile(path.join(base, "dingtalk-aitable", "SKILL.md"), "legacy official\n");
-    writeFile(path.join(base, "dingtalk-custom", "SKILL.md"), "market skill\n");
-    writeManagedState(home, ["dingtalk-aitable"]);
-
-    const res = runInstall(pkg, home, "mono");
-    assert.equal(res.status, 0, `exit=${res.status}\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-    assert.ok(!fs.existsSync(path.join(base, "dingtalk-aitable")), "pre-state official skill removed");
-    assert.equal(fs.readFileSync(path.join(base, "dingtalk-custom", "SKILL.md"), "utf8"), "market skill\n");
-    assert.ok(fs.existsSync(path.join(base, "dws", "SKILL.md")), "mono installed");
-    assert.ok(!fs.existsSync(path.join(home, ".dws", "skills-state.json")), "mono clears centralized multi state");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1237,7 +1430,7 @@ scenario("canonical link publication never clobbers or deletes concurrent user d
   }
 });
 
-scenario("mono and multi set publication never clobbers or deletes concurrent user data", () => {
+scenario("multi set publication preserves concurrent user data", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-copy-race-"));
   try {
     {
@@ -1268,26 +1461,6 @@ scenario("mono and multi set publication never clobbers or deletes concurrent us
       assert.ok(!fs.existsSync(path.join(base, "dingtalk-first")), "the earlier publication is rolled back");
       assert.ok(
         !fs.readdirSync(base).some((name) => name.startsWith(".dws-multi-set.tmp-")),
-        "refused publication cleans its staging root",
-      );
-    }
-
-    {
-      // Same contract for the mono publisher (canonical publish and the
-      // copy fallback both flow through it).
-      const home = path.join(tmp, "mono-home");
-      const source = path.join(tmp, "mono-source");
-      const base = path.join(home, ".agents", "skills");
-      writeFile(path.join(source, "SKILL.md"), "new mono\n");
-      writeFile(path.join(base, "dws", "concurrent-user-data.txt"), "must survive\n");
-      assert.throws(
-        () => publishManagedMonoSkillSetAtomically(home, source, base, []),
-        /Skill publish destination already exists/,
-      );
-      assert.deepEqual(fs.readdirSync(path.join(base, "dws")), ["concurrent-user-data.txt"]);
-      assert.equal(fs.readFileSync(path.join(base, "dws", "concurrent-user-data.txt"), "utf8"), "must survive\n");
-      assert.ok(
-        !fs.readdirSync(base).some((name) => name.startsWith(".dws-mono-set.tmp-")),
         "refused publication cleans its staging root",
       );
     }
@@ -1664,60 +1837,6 @@ scenario("multi set backup failure restores earlier backups", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
-
-for (const failureKind of ["backup", "publish"]) {
-  scenario(`mono set ${failureKind} failure restores the complete previous set`, () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dws-installjs-mono-set-"));
-    const home = path.join(tmp, "home");
-    const source = path.join(tmp, "mono");
-    const base = path.join(home, ".agents", "skills");
-    const first = path.join(base, "dingtalk-first");
-    const second = path.join(base, "dingtalk-second");
-    const dest = path.join(base, "dws");
-    try {
-      writeFile(path.join(source, "SKILL.md"), "new mono\n");
-      writeFile(path.join(first, "SKILL.md"), "old first\n");
-      writeFile(path.join(second, "SKILL.md"), "old second\n");
-
-      const originalRename = fs.renameSync;
-      assert.throws(
-        () =>
-          publishManagedMonoSkillSetAtomically(home, source, base, [dest, first, second], {
-            renameFn(src, target) {
-              if (failureKind === "backup" && src === second) {
-                throw new Error("injected second backup failure");
-              }
-              if (
-                failureKind === "publish" &&
-                (src === first ||
-                  src === second ||
-                  (src.includes(`${path.sep}skill-backups${path.sep}`) && (target === first || target === second)))
-              ) {
-                throw crossDeviceError();
-              }
-              originalRename(src, target);
-            },
-            publishLinkFn(src, target) {
-              if (failureKind === "publish" && src.includes(".dws-mono-set.tmp-")) {
-                throw new Error("injected mono publish failure");
-              }
-              return fs.linkSync(src, target);
-            },
-          }),
-        /injected|failed to back up/,
-      );
-      assert.equal(fs.readFileSync(path.join(first, "SKILL.md"), "utf8"), "old first\n");
-      assert.equal(fs.readFileSync(path.join(second, "SKILL.md"), "utf8"), "old second\n");
-      assert.ok(!fs.existsSync(dest), "failed mono transaction must not expose dws/");
-      assert.ok(
-        !fs.readdirSync(base).some((name) => name.startsWith(".dws-mono-set.tmp-")),
-        "failed mono transaction must clean its staging directory",
-      );
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-}
 
 // A stamp root whose ownership marker write fails must not linger: an empty
 // fresh root is removed (rmdir, never a recursive delete), while a

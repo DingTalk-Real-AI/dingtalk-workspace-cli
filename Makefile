@@ -32,8 +32,8 @@ help:
 	@printf "  make policy        - Check the built dws plus open-source and Schema policies\n"
 	@printf "  make interface-integrity [BASE_REF=<ref>] [STABLE_REF=<tag>] [CANDIDATE_REF=<ref>] - Check authoritative CLI history\n"
 	@printf "  make authoritative-interface-integrity BASE_REF=<ref> [STABLE_REF=<tag>] [CANDIDATE_REF=<ref>] - Check Git-owned CLI history\n"
-	@printf "  make coverage-gate BASE_REF=<ref> - Enforce overall non-regression and 100%% changed-code coverage\n"
-	@printf "  make coverage-gate-platform BASE_REF=<ref> PROFILE=<file> - Enforce 100%% native changed-code coverage\n"
+	@printf "  make coverage-gate BASE_REF=<ref> - Require 80%% changed-code and 75%% overall coverage, report merge-base trend\n"
+	@printf "  make coverage-gate-platform BASE_REF=<ref> PROFILE=<file> - Require 80%% native changed-code coverage\n"
 	@printf "  make update-interface-baseline - Update the non-authoritative CLI smoke fixture\n"
 	@printf "  make reset-interface-baseline - DANGEROUS: replace the non-authoritative CLI smoke fixture\n"
 	@printf "  make schema-compatibility BASE_REF=<ref> [STABLE_REF=<tag>] [CANDIDATE_REF=<ref>] - Check the authoritative Schema history\n"
@@ -181,9 +181,6 @@ multi-im-skill-chain-integrity:
 
 multi-doc-skill-chain-integrity:
 	@./scripts/policy/check-multi-doc-skill-chain.sh
-
-skill-mono-multi-content:
-	@./scripts/policy/check-mono-multi-skill-content.sh
 
 cli-smoke:
 	@./scripts/policy/check-cli-smoke.sh

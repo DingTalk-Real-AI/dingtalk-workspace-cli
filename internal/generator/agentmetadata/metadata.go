@@ -1717,7 +1717,14 @@ func sourceProductIDs(file sourceFile, productsRoot string, references []command
 	if err == nil {
 		parts := strings.Split(filepath.ToSlash(relative), "/")
 		if len(parts) > 1 && strings.TrimSpace(parts[0]) != "" {
-			return []string{strings.TrimSpace(parts[0])}
+			group := strings.TrimSpace(parts[0])
+			if product, bundled := strings.CutPrefix(group, "dingtalk-"); !bundled {
+				return []string{group}
+			} else if surfaceProducts[product] {
+				return []string{product}
+			}
+			// Shared and misc references may cover several products. Infer
+			// their scope from the reference name and the commands it cites.
 		}
 	}
 

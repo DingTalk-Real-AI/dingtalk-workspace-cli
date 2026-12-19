@@ -149,13 +149,14 @@ func TestCrossPlatformCoverageUpgradeInvalidationClearsPersistedIdentityForABReg
 
 func TestCrossPlatformCoverageBinaryBuildIDMismatchMissesWithoutInvalidatingSidecar(t *testing.T) {
 	dir := t.TempDir()
+	store := identityDirectory(dir)
 
 	stampA := sha256.Sum256([]byte("binary-stamp-A"))
 	stampB := sha256.Sum256([]byte("binary-stamp-B"))
 	testseam.Swap(t, &schemaCacheBinaryDigest, func() [sha256.Size]byte { return stampA })
 
 	identity := coverageSchemaCacheIdentity()
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err != nil {
 		t.Fatal(err)
 	}
 	identityPath := filepath.Join(dir, LocalSchemaCacheIdentityFileName())
@@ -170,13 +171,13 @@ func TestCrossPlatformCoverageBinaryBuildIDMismatchMissesWithoutInvalidatingSide
 	if record.BinaryBuildID != hex.EncodeToString(stampA[:]) {
 		t.Fatalf("persisted binary_build_id = %q want stamp A", record.BinaryBuildID)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err != nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err != nil {
 		t.Fatalf("stamp A must load its own sidecar: %v", err)
 	}
 
 	// Keep cache artifacts + identity.json written by binary A; run as binary B.
 	testseam.Swap(t, &schemaCacheBinaryDigest, func() [sha256.Size]byte { return stampB })
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("binary B must not load binary A's identity sidecar")
 	}
 	// The lock-free load must not delete the sidecar: a concurrent publisher's
@@ -189,10 +190,10 @@ func TestCrossPlatformCoverageBinaryBuildIDMismatchMissesWithoutInvalidatingSide
 	// Binary B regenerates a sidecar bound to its own stamp (not A's schema seal).
 	identityB := coverageSchemaCacheIdentity()
 	identityB.BuildID = sha256.Sum256([]byte("binary-B-build"))
-	if err := persistLocalSchemaCacheIdentity(dir, identityB); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identityB); err != nil {
 		t.Fatal(err)
 	}
-	refreshed, err := loadLocalSchemaCacheIdentity(dir)
+	refreshed, err := loadLocalSchemaCacheIdentity(store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,10 +223,11 @@ func TestCrossPlatformCoverageUnstampedExeMaterialABMissWithoutInvalidate(t *tes
 	buildversion.Set("dev", "unknown", "unknown")
 
 	dir := t.TempDir()
+	store := identityDirectory(dir)
 	testseam.Swap(t, &buildversion.ExecutableMaterial, func() []byte { return []byte("process-exe-A") })
 	sealA := buildversion.Digest()
 	identity := coverageSchemaCacheIdentity()
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err != nil {
 		t.Fatal(err)
 	}
 	identityPath := filepath.Join(dir, LocalSchemaCacheIdentityFileName())
@@ -240,7 +242,7 @@ func TestCrossPlatformCoverageUnstampedExeMaterialABMissWithoutInvalidate(t *tes
 	if record.BinaryBuildID != hex.EncodeToString(sealA[:]) {
 		t.Fatalf("persisted binary_build_id = %q want seal A", record.BinaryBuildID)
 	}
-	if loaded, err := loadLocalSchemaCacheIdentity(dir); err != nil {
+	if loaded, err := loadLocalSchemaCacheIdentity(store); err != nil {
 		t.Fatalf("exe A must load its own sidecar: %v", err)
 	} else if loaded.BuildID != identity.BuildID {
 		t.Fatalf("loaded build %x want %x", loaded.BuildID, identity.BuildID)
@@ -253,7 +255,7 @@ func TestCrossPlatformCoverageUnstampedExeMaterialABMissWithoutInvalidate(t *tes
 	if sealA == sealB {
 		t.Fatal("unstamped Digest must differ across exe materials")
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("binary B must not load binary A's identity sidecar")
 	}
 	if _, err := os.Stat(identityPath); err != nil {
@@ -262,10 +264,10 @@ func TestCrossPlatformCoverageUnstampedExeMaterialABMissWithoutInvalidate(t *tes
 
 	identityB := coverageSchemaCacheIdentity()
 	identityB.BuildID = sha256.Sum256([]byte("binary-B-build-from-exe"))
-	if err := persistLocalSchemaCacheIdentity(dir, identityB); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identityB); err != nil {
 		t.Fatal(err)
 	}
-	refreshed, err := loadLocalSchemaCacheIdentity(dir)
+	refreshed, err := loadLocalSchemaCacheIdentity(store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,11 +288,12 @@ func TestCrossPlatformCoverageUnstampedExeMaterialABMissWithoutInvalidate(t *tes
 
 func TestCrossPlatformCoverageLegacyBinaryBuildIDRejected(t *testing.T) {
 	dir := t.TempDir()
+	store := identityDirectory(dir)
 	stamp := sha256.Sum256([]byte("running-binary-stamp"))
 	testseam.Swap(t, &schemaCacheBinaryDigest, func() [sha256.Size]byte { return stamp })
 
 	identity := coverageSchemaCacheIdentity()
-	if err := persistLocalSchemaCacheIdentity(dir, identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identity); err != nil {
 		t.Fatal(err)
 	}
 	identityPath := filepath.Join(dir, LocalSchemaCacheIdentityFileName())
@@ -311,7 +314,7 @@ func TestCrossPlatformCoverageLegacyBinaryBuildIDRejected(t *testing.T) {
 	if err := os.WriteFile(identityPath, append(legacy, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("legacy sidecar without binary_build_id must be rejected")
 	}
 	if _, err := os.Stat(identityPath); err != nil {
@@ -328,7 +331,7 @@ func TestCrossPlatformCoverageLegacyBinaryBuildIDRejected(t *testing.T) {
 	if err := os.WriteFile(identityPath, append(tampered, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadLocalSchemaCacheIdentity(dir); err == nil {
+	if _, err := loadLocalSchemaCacheIdentity(store); err == nil {
 		t.Fatal("mismatched binary_build_id must be rejected")
 	}
 	if _, err := os.Stat(identityPath); err != nil {
@@ -338,6 +341,7 @@ func TestCrossPlatformCoverageLegacyBinaryBuildIDRejected(t *testing.T) {
 
 func TestConcurrentBinaryBuildIDReadersDoNotDestroyPublishedSidecar(t *testing.T) {
 	dir := t.TempDir()
+	store := identityDirectory(dir)
 
 	stampA := sha256.Sum256([]byte("concurrent-stamp-A"))
 	stampB := sha256.Sum256([]byte("concurrent-stamp-B"))
@@ -345,7 +349,7 @@ func TestConcurrentBinaryBuildIDReadersDoNotDestroyPublishedSidecar(t *testing.T
 	// race-clean under -race.
 	testseam.Swap(t, &schemaCacheBinaryDigest, func() [sha256.Size]byte { return stampA })
 	identityA := coverageSchemaCacheIdentity()
-	if err := persistLocalSchemaCacheIdentity(dir, identityA); err != nil {
+	if err := persistLocalSchemaCacheIdentity(store, identityA); err != nil {
 		t.Fatal(err)
 	}
 	testseam.Swap(t, &schemaCacheBinaryDigest, func() [sha256.Size]byte { return stampB })
@@ -364,7 +368,7 @@ func TestConcurrentBinaryBuildIDReadersDoNotDestroyPublishedSidecar(t *testing.T
 			for j := 0; j < publisherRounds*2; j++ {
 				// Mismatch (A on disk) is a miss and must not delete; once a
 				// publisher's rename-over lands it must load cleanly.
-				_, _ = loadLocalSchemaCacheIdentity(dir)
+				_, _ = loadLocalSchemaCacheIdentity(store)
 			}
 		}()
 	}
@@ -373,7 +377,7 @@ func TestConcurrentBinaryBuildIDReadersDoNotDestroyPublishedSidecar(t *testing.T
 		go func() {
 			defer wg.Done()
 			for j := 0; j < publisherRounds; j++ {
-				if err := persistLocalSchemaCacheIdentity(dir, identityB); err != nil {
+				if err := persistLocalSchemaCacheIdentity(store, identityB); err != nil {
 					t.Errorf("publish: %v", err)
 					return
 				}
@@ -385,7 +389,7 @@ func TestConcurrentBinaryBuildIDReadersDoNotDestroyPublishedSidecar(t *testing.T
 	if _, err := os.Stat(identityPath); err != nil {
 		t.Fatalf("published sidecar was destroyed by concurrent lock-free readers: %v", err)
 	}
-	loaded, err := loadLocalSchemaCacheIdentity(dir)
+	loaded, err := loadLocalSchemaCacheIdentity(store)
 	if err != nil {
 		t.Fatalf("published sidecar must load after the race: %v", err)
 	}
@@ -402,6 +406,32 @@ func TestConcurrentBinaryBuildIDReadersDoNotDestroyPublishedSidecar(t *testing.T
 	}
 	if record.BinaryBuildID != hex.EncodeToString(stampB[:]) {
 		t.Fatalf("final binary_build_id = %q want stamp B", record.BinaryBuildID)
+	}
+}
+
+func TestCrossPlatformCoverageInvalidateSymlinkedUserCacheBase(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Unix user cache aliases")
+	}
+	base := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "cache")
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(base, "dws", "schema", "edition", "v1")
+	if err := os.MkdirAll(tree, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(tree, "identity.json")
+	if err := os.WriteFile(name, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testseam.Swap(t, &schemaCacheUserCacheDir, func() (string, error) { return alias, nil })
+	t.Setenv("DWS_SCHEMA_CACHE_DIR", "")
+	t.Setenv("DWS_SCHEMA_CACHE_SHARED_DIR", "")
+	InvalidatePersistedSchemaCacheIdentities()
+	if _, err := os.Stat(name); !os.IsNotExist(err) {
+		t.Fatalf("identity under user cache alias survived invalidation: %v", err)
 	}
 }
 

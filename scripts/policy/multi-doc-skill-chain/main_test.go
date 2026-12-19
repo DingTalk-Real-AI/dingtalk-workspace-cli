@@ -92,6 +92,7 @@ func TestMainRunsRepositoryCheck(t *testing.T) {
 }
 
 func TestRunCoversTopLevelOutcomes(t *testing.T) {
+	commandRoot := app.NewRootCommand()
 	originalBuild, originalBind := buildEffective, bindEffective
 	t.Cleanup(func() { buildEffective, bindEffective = originalBuild, originalBind })
 
@@ -130,7 +131,7 @@ func TestRunCoversTopLevelOutcomes(t *testing.T) {
 		}
 		writeManifestAtRoot(t, root, manifest)
 		var stderr strings.Builder
-		if code := run(root, app.NewRootCommand(), io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "multi doc Skill chain check failed") {
+		if code := run(root, commandRoot, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "multi doc Skill chain check failed") {
 			t.Fatalf("code=%d stderr=%q", code, stderr.String())
 		}
 	})
@@ -141,7 +142,7 @@ func TestRunCoversTopLevelOutcomes(t *testing.T) {
 			return cli.EffectiveCommandRegistry{}, errors.New("build failed")
 		}
 		var stderr strings.Builder
-		if code := run(root, app.NewRootCommand(), io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "build effective CommandRegistry") {
+		if code := run(root, commandRoot, io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "build effective CommandRegistry") {
 			t.Fatalf("code=%d stderr=%q", code, stderr.String())
 		}
 	})
@@ -152,7 +153,7 @@ func TestRunCoversTopLevelOutcomes(t *testing.T) {
 			return cli.BoundCommandRegistry{}, errors.New("bind failed")
 		}
 		var stderr strings.Builder
-		if code := run(root, app.NewRootCommand(), io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "bind effective CommandRegistry") {
+		if code := run(root, commandRoot, io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "bind effective CommandRegistry") {
 			t.Fatalf("code=%d stderr=%q", code, stderr.String())
 		}
 	})
@@ -160,7 +161,7 @@ func TestRunCoversTopLevelOutcomes(t *testing.T) {
 	t.Run("repository manifest succeeds", func(t *testing.T) {
 		buildEffective, bindEffective = originalBuild, originalBind
 		var stdout, stderr strings.Builder
-		if code := run(root, app.NewRootCommand(), &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "chain check: ok") {
+		if code := run(root, commandRoot, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "chain check: ok") {
 			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 		}
 	})

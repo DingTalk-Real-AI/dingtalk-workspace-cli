@@ -116,12 +116,16 @@ func TestCrossPlatformCoverageNPMSplitPlatformNames(t *testing.T) {
 		{"dws-darwin-arm64.tar.gz", "darwin-arm64"}, {"dws-darwin-amd64.tar.gz", "darwin-x64"},
 		{"dws-linux-arm64.tar.gz", "linux-arm64"}, {"dws-linux-amd64.tar.gz", "linux-x64"},
 		{"dws-windows-arm64.zip", "win32-arm64"}, {"dws-windows-amd64.zip", "win32-x64"},
+		{"dws-openharmony-arm64.tar.gz", "openharmony-arm64"},
 		{skillsZipName, "skills"},
 	} {
 		got, err := npmSplitSuffix(tc.asset)
 		if err != nil || got != tc.suffix {
 			t.Fatalf("%s: %q %v", tc.asset, got, err)
 		}
+	}
+	if _, err := npmSplitSuffix("dws-openharmony-amd64.tar.gz"); err == nil {
+		t.Fatal("accepted OpenHarmony amd64")
 	}
 	if _, err := npmSplitSuffix("../invalid"); err == nil {
 		t.Fatal("invalid asset accepted")

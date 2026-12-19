@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/personal"
 )
 
 func TestSkillDocsDoNotRecommendRetiredCommands(t *testing.T) {
@@ -109,7 +111,6 @@ func TestDevScopeSkillDocumentsExposeScopeCommands(t *testing.T) {
 		t.Errorf("scope skill doc must label --dry-run as local preview, not server precheck")
 	}
 	for _, path := range []string{
-		filepath.Join(root, "skills", "mono", "references", "products", "dev.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-misc", "references", "dev", "dev-index.md"),
 	} {
 		navContent, err := os.ReadFile(path)
@@ -132,7 +133,6 @@ func TestEventSkillUsesFlatOutputContract(t *testing.T) {
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-im.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -187,7 +187,6 @@ func TestEventSkillDocumentsReviewedCardCallbackContract(t *testing.T) {
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-card.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -265,7 +264,6 @@ func TestCrossPlatformCoverageEventSkillPinsSubscriptionRetryOrchestrationContra
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-im.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 		filepath.Join(root, "docs", "event-subprocess-contract.md"),
 	}
 	for _, path := range paths {
@@ -331,7 +329,6 @@ func TestCrossPlatformCoverageEventSkillDocumentsSubscriptionGuardOperations(t *
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "references", "event-im.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "event.md"),
 		filepath.Join(root, "docs", "event-subprocess-contract.md"),
 	}
 	for _, path := range paths {
@@ -388,7 +385,6 @@ func TestEventSkillFrontmatterAdvertisesGroupMemberLifecycle(t *testing.T) {
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
 	paths := []string{
-		filepath.Join(root, "skills", "mono", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-event", "SKILL.md"),
 	}
 	for _, path := range paths {
@@ -403,6 +399,7 @@ func TestEventSkillFrontmatterAdvertisesGroupMemberLifecycle(t *testing.T) {
 		frontmatter := parts[1]
 		for _, required := range []string{
 			"个人 IM",
+			"宜搭",
 			"群成员加入",
 			"群成员退出",
 			"审批任务创建/完成/转交",
@@ -415,6 +412,82 @@ func TestEventSkillFrontmatterAdvertisesGroupMemberLifecycle(t *testing.T) {
 				t.Errorf("%s frontmatter missing event discovery trigger %q", path, required)
 			}
 		}
+	}
+}
+
+func TestCrossPlatformCoverageYidaSkillRoutes(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "skills", "multi")
+	const event = "dingtalk-event/SKILL.md"
+	const shared = "dingtalk-shared/references/routing.md"
+	const scripts = "dingtalk-misc/references/unsupported-scripts.md"
+	const operations = "创建或配置宜搭表单、查询已有记录"
+	for _, tc := range []struct {
+		name, path, entry, want, reject string
+	}{
+		{"direct discovery", event, "description:", "监听宜搭审批/普通表单变化", "/宜搭/"},
+		{"direct listener", event, "| 监听全部宜搭审批/普通表单变化 |", "dws event +listen-yida", "unsupported-scripts.md"},
+		{"direct form operations", "dingtalk-event/references/event-yida.md", operations, "unsupported-scripts.md", "+listen-yida"},
+		{"shared listener", shared, "| 监听宜搭审批或普通表单的后续变化 |", "dingtalk-event/SKILL.md", "unsupported-scripts.md"},
+		{"shared form operations", shared, "| " + operations, "unsupported-scripts.md", "dingtalk-event"},
+		{"misc form operations", "dingtalk-misc/SKILL.md", "| " + operations, "unsupported-scripts.md", "+listen-yida"},
+		{"script guide listener exception", scripts, "监听宜搭审批或普通表单的后续变化", "dingtalk-event/SKILL.md", "宜搭请求应向用户说明"},
+		{"script guide form operations", scripts, operations, "暂无稳定 CLI", "+listen-yida"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content, err := os.ReadFile(filepath.Join(root, tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(content)
+			for _, blanket := range []string{"\n| 宜搭 |", "\n| 宜搭 /", "宜搭请求应向用户说明"} {
+				if strings.Contains(text, blanket) {
+					t.Fatalf("%s contains an unqualified YiDa route %q", tc.path, blanket)
+				}
+			}
+			for _, line := range strings.Split(text, "\n") {
+				if !strings.Contains(line, tc.entry) {
+					continue
+				}
+				if !strings.Contains(line, tc.want) || strings.Contains(line, tc.reject) {
+					t.Errorf("unexpected route in %s: %s", tc.path, line)
+				}
+				return
+			}
+			t.Errorf("%s missing route for %s", tc.path, tc.entry)
+		})
+	}
+}
+
+func TestCrossPlatformCoverageMailSubscriptionSkillRoutes(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "skills", "multi")
+	const eventSkill = "dingtalk-event/SKILL.md"
+	for _, tc := range []struct {
+		name, path, entry string
+		want              []string
+	}{
+		{"event discovery", eventSkill, "description:", []string{"新邮件"}},
+		{"event reference", eventSkill, "| 订阅新邮件 |", []string{"(references/event-mail.md)"}},
+		{"mail handoff", "dingtalk-mail/SKILL.md", "订阅企业邮箱的新邮件通知", []string{"监听新邮件", "(../dingtalk-event/SKILL.md)"}},
+		{"subscription command", "dingtalk-event/references/event-mail.md", "dws event consume user_mail_message_created", []string{"--email-uid"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content, err := os.ReadFile(filepath.Join(root, tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range strings.Split(string(content), "\n") {
+				if !strings.Contains(line, tc.entry) {
+					continue
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(line, want) {
+						t.Errorf("%s route %q missing %q", tc.path, tc.entry, want)
+					}
+				}
+				return
+			}
+			t.Errorf("%s missing route %q", tc.path, tc.entry)
+		})
 	}
 }
 
@@ -440,8 +513,11 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"<!-- dws-intent: event.listen.minutes -->",
 		"<!-- dws-intent: event.listen.calendar -->",
 		"<!-- dws-intent: event.listen.drive -->",
+		"<!-- dws-intent: event.listen.meeting.invited -->",
 		"16 个 EventKey",
-		"60 个公开个人 EventKey",
+		"75 个公开个人 EventKey",
+		"references/event-mail.md",
+		"references/event-yida.md",
 	} {
 		if !strings.Contains(string(skillContent), required) {
 			t.Errorf("%s missing standalone event contract %q", skillPath, required)
@@ -449,6 +525,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 	}
 
 	wantReferences := []string{
+		"event-yida.md",
 		"event-aitable.md",
 		"event-app.md",
 		"event-im-keys.md",
@@ -459,10 +536,12 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"event-oa.md",
 		"event-voip.md",
 		"event-todo.md",
+		"event-mail.md",
 		"event-card.md",
 		"event-contact.md",
 		"event-minutes.md",
 		"event-calendar.md",
+		"event-meeting.md",
 		"event-drive.md",
 	}
 	var combined strings.Builder
@@ -518,6 +597,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"user_todo_task_create",
 		"user_todo_task_update",
 		"user_todo_task_delete",
+		"user_mail_message_created",
 		"user_card_action_triggered",
 		"user_contact_friend_request_received",
 		"user_contact_friend_added",
@@ -525,6 +605,10 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"user_minutes_task_created",
 		"user_minutes_summary_generated",
 		"user_calendar_event_changed",
+		"user_meeting_started",
+		"user_meeting_member_joined",
+		"user_meeting_ended",
+		"user_meeting_invited",
 		"user_drive_node_create",
 		"user_drive_node_edit",
 		"user_drive_node_recycle",
@@ -551,6 +635,9 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"user_aitable_dashboard_created",
 		"user_aitable_dashboard_updated",
 		"user_aitable_dashboard_deleted",
+	}
+	for _, definition := range personal.Catalog("yida", true, false) {
+		allEventKeys = append(allEventKeys, definition.EventKey)
 	}
 	for _, eventKey := range allEventKeys {
 		if !strings.Contains(combined.String(), eventKey) {
@@ -628,7 +715,6 @@ func TestCrossPlatformCoverageDocSkillPinsExactVersionRoutesAndHelpBudget(t *tes
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-doc", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-doc", "references", "doc.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "doc.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -706,7 +792,6 @@ func TestCrossPlatformCoverageDocSkillReferenceLoadingBudget(t *testing.T) {
 	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
 	paths := []string{
 		filepath.Join(root, "skills", "multi", "dingtalk-doc", "SKILL.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "doc.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -737,7 +822,6 @@ func TestMinutesPermissionAddRequiresExplicitPolicy(t *testing.T) {
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
 	paths := []string{
-		filepath.Join(root, "skills", "mono", "references", "products", "minutes.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-minutes", "references", "minutes.md"),
 	}
 	for _, path := range paths {
@@ -770,7 +854,6 @@ func TestAITablePsqlSkillDocumentsReadOnlyDiscoveryFlow(t *testing.T) {
 		filepath.Join(root, "skills", "multi", "dingtalk-aitable", "SKILL.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-aitable", "references", "aitable.md"),
 		filepath.Join(root, "skills", "multi", "dingtalk-aitable", "references", "aitable", "aitable-psql.md"),
-		filepath.Join(root, "skills", "mono", "references", "products", "aitable.md"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)

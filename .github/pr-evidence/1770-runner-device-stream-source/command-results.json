@@ -1,0 +1,128 @@
+[
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerConnectListUnbind",
+    "Action": "pass",
+    "Elapsed": 0.15
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerPersonalStreamSourceID",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerPersonalTransportReady",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerBindingLimitNotice",
+    "Action": "pass",
+    "Elapsed": 0.04
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/retries_transient_transport_errors_and_succeeds",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/exhausts_transient_retries_and_returns_last_error",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/does_not_retry_business_or_terminal_rpc_errors",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/strips_unsupported_operations_field_before_retry",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/cancels_promptly_during_retry_backoff",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry",
+    "Action": "pass",
+    "Elapsed": 0.01
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+    "Test": "TestCrossPlatformCoverageRunnerWorkerPassesDeviceStreamSourceID",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageInternalPersonalEventBlockedOnPublicCLI",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEvent/rejects_public_or_unknown_event",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEvent/rule_build_error",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEvent/identity_resolution_error",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEvent/create_subscription_failures_and_empty_id",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEvent/run_state_save_error",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEvent/happy_path_streams_ready_transport_and_event",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEvent",
+    "Action": "pass",
+    "Elapsed": 0.01
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageRunnerSharedSubscription",
+    "Action": "pass",
+    "Elapsed": 0
+  },
+  {
+    "Package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app",
+    "Test": "TestCrossPlatformCoverageConsumeInternalPersonalEventSourceIDOverride",
+    "Action": "pass",
+    "Elapsed": 0
+  }
+]

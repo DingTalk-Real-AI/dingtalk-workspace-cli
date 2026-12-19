@@ -62,15 +62,14 @@ esac
 	baseEnv := make([]string, 0, len(os.Environ())+2)
 	for _, value := range os.Environ() {
 		if strings.HasPrefix(value, "PATH=") ||
-			strings.HasPrefix(value, "COVERAGE_DIFF_PROFILE=") ||
-			strings.HasPrefix(value, "COVERAGE_ARGS_LOG=") {
+			strings.HasPrefix(value, "COVERAGE_") {
 			continue
 		}
 		baseEnv = append(baseEnv, value)
 	}
 	baseEnv = append(baseEnv, "PATH="+binDir+":"+os.Getenv("PATH"))
 
-	runGate := func(t *testing.T, diffProfile *string) []string {
+	runGate := func(t *testing.T, diffProfile *string, env ...string) []string {
 		t.Helper()
 
 		argsLog := filepath.Join(t.TempDir(), "args.log")
@@ -82,6 +81,7 @@ esac
 		)
 		cmd.Dir = root
 		cmd.Env = append(append([]string{}, baseEnv...), "COVERAGE_ARGS_LOG="+argsLog)
+		cmd.Env = append(cmd.Env, env...)
 		if diffProfile != nil {
 			cmd.Env = append(cmd.Env, "COVERAGE_DIFF_PROFILE="+*diffProfile)
 		}
@@ -111,6 +111,27 @@ esac
 		}
 	}
 
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{"default thresholds", nil, []string{"--target 80", "--enforce-overall-target=false", "--enforce-overall-non-regression=false", "--overall-floor 75"}},
+		{"custom thresholds", []string{
+			"COVERAGE_TARGET=90", "COVERAGE_ENFORCE_OVERALL=true",
+			"COVERAGE_ENFORCE_OVERALL_NON_REGRESSION=true", "COVERAGE_OVERALL_FLOOR=0",
+		}, []string{"--target 90", "--enforce-overall-target=true", "--enforce-overall-non-regression=true", "--overall-floor 0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := strings.Join(runGate(t, nil, tc.env...), " ")
+			for _, want := range tc.want {
+				if !strings.Contains(" "+args+" ", " "+want+" ") {
+					t.Errorf("missing %q in %q", want, args)
+				}
+			}
+		})
+	}
+
 	t.Run("unset keeps strict policy profile", func(t *testing.T) {
 		assertDiffProfiles(
 			t,
@@ -123,6 +144,17 @@ esac
 	t.Run("explicit empty omits only policy profile", func(t *testing.T) {
 		empty := ""
 		assertDiffProfiles(t, runGate(t, &empty), "coverage.txt")
+	})
+
+	t.Run("baseline profile defaults to coverage-base.txt and can be explicitly omitted", func(t *testing.T) {
+		defaultArgs := strings.Join(runGate(t, nil), " ")
+		if !strings.Contains(" "+defaultArgs+" ", " --baseline-profile coverage-base.txt ") {
+			t.Fatalf("default args missing --baseline-profile coverage-base.txt: %q", defaultArgs)
+		}
+		omittedArgs := strings.Join(runGate(t, nil, "COVERAGE_BASELINE_PROFILE="), " ")
+		if strings.Contains(" "+omittedArgs+" ", " --baseline-profile ") {
+			t.Fatalf("explicit empty COVERAGE_BASELINE_PROFILE still passed --baseline-profile: %q", omittedArgs)
+		}
 	})
 }
 
@@ -173,14 +205,6 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 	}
 
 	currentJob := admission[currentStart:fullStart]
-	if !strings.Contains(currentJob, "needs.lint.outputs.full_suite != 'true'") {
-		t.Error("coverage-current must be scoped-tier only; the full suite belongs to the shard matrix")
-	}
-	if strings.Contains(currentJob, "./ ./cmd/... ./internal/... ./skills/...") {
-		t.Error("coverage-current must not retain the retired single serial full-suite run")
-	}
-
-	fullJob := admission[fullStart:supportingStart]
 	const exactCoverageMatrix = `      matrix:
         shard:
           - app
@@ -189,6 +213,34 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
           - helpers
           - remaining
     steps:`
+	if !strings.Contains(currentJob, exactCoverageMatrix) {
+		t.Error("coverage-current must fan out across the exact five hosted-runner coverage shards")
+	}
+	for _, want := range []string{
+		`name: "Coverage (scoped: ${{ matrix.shard }})"`,
+		"needs.lint.outputs.full_suite != 'true'",
+		"fail-fast: false",
+		`./scripts/ci/run-coverage-shard.sh run-scoped \`,
+		`"$COVERAGE_SHARD" "$COVERAGE_BASE_REF" "$COVERAGE_HEAD_REF" "$profile"`,
+		"name: coverage-current-scoped-shard-${{ matrix.shard }}",
+		"path: coverage-scoped-shard-${{ matrix.shard }}.txt",
+	} {
+		if !strings.Contains(currentJob, want) {
+			t.Errorf("coverage-current missing scoped shard contract %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"./ ./cmd/... ./internal/... ./skills/...",
+		"run: make build",
+		"go test -count=1 -p 1",
+		"Coverage (current: ${{ matrix.shard }})",
+	} {
+		if strings.Contains(currentJob, forbidden) {
+			t.Errorf("coverage-current retains forbidden serial/colliding contract %q", forbidden)
+		}
+	}
+
+	fullJob := admission[fullStart:supportingStart]
 	if !strings.Contains(fullJob, exactCoverageMatrix) {
 		t.Error("coverage-current-full must retain exactly five hosted-runner shards")
 	}
@@ -218,7 +270,9 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 	supportingJob := admission[supportingStart:baselineStart]
 	for _, want := range []string{
 		"name: Coverage (supporting)", "fetch-depth: 0", "continue-on-error: true", "run: *resolve-coverage-refs",
-		"go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic ./pkg/... ./scripts/policy/...",
+		`packages="$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' ./pkg/... ./scripts/policy/...)"`,
+		`mapfile -t policy_pkgs < <(sed '/^$/d' <<< "$packages")`, `test "${#policy_pkgs[@]}" -gt 0`,
+		`go test -count=1 -coverprofile=coverage-policy.txt -covermode=atomic "${policy_pkgs[@]}"`,
 		"python3 scripts/ci/run-supporting-coverage.py", "name: coverage-supporting-profiles",
 		"            coverage-policy.txt\n            coverage-shortcut.txt",
 	} {
@@ -235,6 +289,7 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		t.Error("both baseline restores must use the identical exact SHA, Go version and cache path")
 	}
 	for _, want := range []string{
+		"needs.lint.outputs.full_suite == 'true'",
 		"permissions:\n      actions: read\n      contents: read",
 		"base_ref: ${{ steps.base.outputs.base_ref }}",
 		"go_version: ${{ steps.setup-go.outputs.go-version }}",
@@ -245,12 +300,15 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		"if: steps.wait.outputs.retry == 'true'",
 		"steps.baseline-cache.outputs.cache-hit == 'true' || steps.second-cache.outputs.cache-hit == 'true'",
 		"cp coverage-cache.txt coverage-base.txt",
-		"if: needs.lint.outputs.full_suite != 'true' || steps.probe.outputs.cache_hit == 'true'",
+		"if: steps.probe.outputs.cache_hit == 'true'",
 		"name: coverage-baseline-profile",
 	} {
 		if !strings.Contains(baselineJob, want) {
 			t.Errorf("baseline probe missing %q", want)
 		}
+	}
+	if strings.Contains(baselineJob, "Run scoped baseline unit tests with coverage") {
+		t.Error("coverage-baseline must skip scoped PRs instead of recomputing an unused scoped baseline")
 	}
 
 	coldJob := admission[shardStart:metadataStart]
@@ -331,6 +389,15 @@ func TestCoverageWorkflowShardsAndBaselineCache(t *testing.T) {
 		"main_metadata_expected=success",
 		`"main metadata cache:$MAIN_METADATA_RESULT:$main_metadata_expected"`,
 		"pattern: coverage-current-*",
+		"name: Resolve authoritative coverage base",
+		"run: *resolve-coverage-refs",
+		"name: Assemble scoped coverage profile",
+		`profile="coverage-scoped-shard-$shard.txt"`,
+		"baseline_expected=skipped",
+		"baseline_expected=success",
+		`COVERAGE_BASELINE_PROFILE="$baseline_profile"`,
+		"additional_profile=coverage-shortcut.txt",
+		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 		"merge-multiple: true",
 		"for shard in app cli generators helpers remaining; do",
 		"test ! -f coverage.txt",

@@ -118,6 +118,9 @@ func TestCrossPlatformCoveragePersonalSubscriptionProtectionCoversAllPublicEvent
 		publicCount++
 		ruleTypes[definition.RuleType] = true
 		opts := personalConsumeOptions{EventKey: definition.EventKey}
+		if definition.EventKey == personal.EventMailMessageCreated {
+			opts.EmailUID = "target-email-uid"
+		}
 		switch definition.RuleType {
 		case "singleChat", "sender":
 			opts.UserID = "target-user"
@@ -154,8 +157,8 @@ func TestCrossPlatformCoveragePersonalSubscriptionProtectionCoversAllPublicEvent
 		}
 	}
 
-	if publicCount != 60 {
-		t.Fatalf("public personal events = %d, want 60 (16 IM + 7 OA + 1 VoIP + 3 Todo + 1 card + 3 contact + 2 minutes + 1 calendar + 11 drive + 15 aitable)", publicCount)
+	if publicCount != 75 {
+		t.Fatalf("public personal events = %d, want 75 (16 IM + 7 OA + 10 yida + 1 VoIP + 3 Todo + 1 card + 3 contact + 2 minutes + 1 mail + 1 calendar + 4 meeting + 11 drive + 15 aitable)", publicCount)
 	}
 	for _, ruleType := range []string{"at", "all", "singleChat", "sender", "group", "resource"} {
 		if !ruleTypes[ruleType] {
@@ -898,17 +901,16 @@ func TestCrossPlatformCoveragePersonalSubscriptionLocalValidationRunsBeforeClaim
 
 func TestCrossPlatformCoveragePersonalSubscriptionSingleAttemptCompletionErrors(t *testing.T) {
 	tests := []struct {
-		name           string
-		cancelContext  bool
-		nilSub         bool
-		upsertErr      error
-		completeErr    error
-		wantRelease    int
-		wantFailure    int
-		wantComplete   int
-		wantDelete     int
-		wantCanceledGC bool
-		wantUnknown    bool
+		name          string
+		cancelContext bool
+		nilSub        bool
+		upsertErr     error
+		completeErr   error
+		wantRelease   int
+		wantFailure   int
+		wantComplete  int
+		wantDelete    int
+		wantUnknown   bool
 	}{
 		{
 			name:        "nil subscription records failure",
@@ -929,12 +931,11 @@ func TestCrossPlatformCoveragePersonalSubscriptionSingleAttemptCompletionErrors(
 			wantUnknown: true,
 		},
 		{
-			name:           "canceled local failure releases and uses canceled cleanup context",
-			cancelContext:  true,
-			upsertErr:      errors.New("save state failed"),
-			wantRelease:    1,
-			wantDelete:     1,
-			wantCanceledGC: true,
+			name:          "canceled local failure releases and uses a fresh cleanup deadline",
+			cancelContext: true,
+			upsertErr:     errors.New("save state failed"),
+			wantRelease:   1,
+			wantDelete:    1,
 		},
 	}
 
@@ -981,8 +982,11 @@ func TestCrossPlatformCoveragePersonalSubscriptionSingleAttemptCompletionErrors(
 				_ string,
 			) error {
 				deleteCalls++
-				if got := cleanupCtx.Err() != nil; got != test.wantCanceledGC {
-					t.Errorf("cleanup canceled = %t, want %t", got, test.wantCanceledGC)
+				if err := cleanupCtx.Err(); err != nil {
+					t.Errorf("cleanup inherited cancellation: %v", err)
+				}
+				if _, ok := cleanupCtx.Deadline(); !ok {
+					t.Error("cleanup has no deadline")
 				}
 				return nil
 			}

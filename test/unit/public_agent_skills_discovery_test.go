@@ -93,10 +93,7 @@ func TestPublicAgentSkillsCLIDiscoveryContract(t *testing.T) {
 		t.Fatalf("walk skills/: %v", err)
 	}
 
-	var (
-		sawMono     bool
-		publicNames []string
-	)
+	publicSkills := 0
 	for _, skill := range found {
 		if !skill.hasName || !skill.hasDesc {
 			t.Errorf("%s: npx skills add requires string name and description", skill.rel)
@@ -104,16 +101,7 @@ func TestPublicAgentSkillsCLIDiscoveryContract(t *testing.T) {
 		if skill.depth > publicSkillsCLIContainerDepth {
 			t.Errorf("%s: depth %d exceeds vercel-labs/skills default container walk (%d); flatten or move this skill", skill.rel, skill.depth, publicSkillsCLIContainerDepth)
 		}
-		switch {
-		case skill.rel == "skills/mono/SKILL.md":
-			sawMono = true
-			if skill.name != "dws" {
-				t.Errorf("mono skill name = %q, want dws", skill.name)
-			}
-			if !skill.internal {
-				t.Error("skills/mono/SKILL.md must set metadata.internal: true so npx skills add does not also install the mega-skill")
-			}
-		case strings.HasPrefix(skill.rel, "skills/multi/") && strings.HasSuffix(skill.rel, "/SKILL.md"):
+		if strings.HasPrefix(skill.rel, "skills/multi/") {
 			parts := strings.Split(skill.rel, "/")
 			if len(parts) != 4 {
 				t.Errorf("%s: want skills/multi/<name>/SKILL.md", skill.rel)
@@ -129,23 +117,14 @@ func TestPublicAgentSkillsCLIDiscoveryContract(t *testing.T) {
 			if skill.internal {
 				t.Errorf("%s: product/shared skill must stay default-installable (metadata.internal must be false/absent)", skill.rel)
 			} else {
-				publicNames = append(publicNames, skill.name)
+				publicSkills++
 			}
-		default:
-			t.Errorf("%s: unexpected SKILL.md; public discovery only allows skills/multi/<name>/ and internal skills/mono/", skill.rel)
+		} else {
+			t.Errorf("%s: expected skills/multi/dingtalk-*/SKILL.md", skill.rel)
 		}
 	}
-
-	if !sawMono {
-		t.Error("missing skills/mono/SKILL.md")
-	}
-	if len(publicNames) == 0 {
+	if publicSkills == 0 {
 		t.Error("no default-installable dingtalk-* skills under skills/multi/")
-	}
-	for _, name := range publicNames {
-		if name == "dws" {
-			t.Error("mega-skill name dws must not appear as a default-installable public skill")
-		}
 	}
 }
 

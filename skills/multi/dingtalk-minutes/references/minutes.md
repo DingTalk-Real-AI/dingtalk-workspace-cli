@@ -235,7 +235,7 @@ dws minutes permission apply --id <taskUuid> --policy 4
 | `minutes tag delete --tag-id <tagId>` | 删除本人标签定义并异步清理全部关联；不撤回已同步的知识库文件 |
 | `minutes tag add --id <taskUuid> --tag-ids <tagId1,tagId2> [--locale zh]` | 增量添加本人自定义标签，保留已有标签，可能触发已配置的知识库同步 |
 | `minutes tag remove --id <taskUuid> --tag-ids <tagId1,tagId2>` | 只移除这一条听记的标签关联，不删除标签定义 |
-| `minutes audio-memo list` | 查询语音备忘；具体范围和分页参数读取 leaf Schema |
+| `minutes audio-memo list` | 读取当前用户的语音备忘、AI 通话、AI 对话记录；无需类型参数，可见范围取决于服务端和当前账号；列表 `text` 不是完整原话，范围和分页参数读取 leaf Schema |
 
 tagId 必须来自真实 `tag list` 或 `tag create`，不能按标签名猜 ID。关联操作每次原始输入1–20项，首尾去空白后按首次出现顺序去重；添加后关联总数最多20个，只能操作本人自定义标签。创建同名推荐标签可能先删除原推荐标签，失败不恢复；系统或推荐标签不能通过 delete 删除。
 

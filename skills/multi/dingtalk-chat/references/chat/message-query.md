@@ -6,6 +6,14 @@
 Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcut 未发布所需底层字段、
 原始响应或手工 continuation 时才读取精确原子 leaf Schema。
 
+## 聊天记录输出格式
+
+- `--format markdown` 保留多行正文，并将已返回的引用、合并转发和话题回复缩进显示。文末附分页状态。
+- `--format ndjson-page` 在 stdout 逐行输出 JSON。每条消息是 `{"type":"message","message":{...}}`，最后一行是 `{"type":"page",...}`。空结果也有分页行。流式格式复用本次查询结果和原有翻页参数。
+- 分页行包含 `complete`、`hasMore` 和 `failures`。 `hasMore: null` 表示服务端分页状态未知。部分成功时保留已取得的消息，并在分页行报告失败。消费脚本同时检查退出码和分页行，缺少分页行时按流中断处理。
+- 续读复用原查询参数。优先按结果提供的 `nextPageToken`、`nextPage` 或 `nextActions` 续读；例如会话消息沿用 `nextPage.time`，时间范围消息使用 `nextCursor` 传给 `--cursor`。分页状态无法确认时，只使用结果明确发布的续页位置。
+- `--format ndjson` 继续输出原有裸消息行。使用 `--jq` 时仍由表达式决定输出，`--fields` 在新格式中筛选消息字段，分页行仍保留。
+
 ## 入口选择
 
 | 用户终点 | 唯一推荐入口 |
@@ -69,12 +77,15 @@ dws chat +recent-conversations --start "2026-09-07T00:00:00+08:00" --format json
 ## 指定会话读取
 
 群聊 `--group` 可传群名或 `openConversationId`；也可用 `--chat-query` 显式解析群名。
-单聊使用 `--user` 或 `--open-dingtalk-id`。
+单聊按姓名先搜索人员，唯一匹配后按返回的稳定 ID 读取历史。同名时先向用户消歧，零命中时核对姓名。已知稳定 ID 可用 `--user` 或 `--open-dingtalk-id`；在指定群里按发送者筛选用 `--group` 加 `--sender-query`。
 
 ```bash
 dws chat +chat-messages --group <群名或openConversationId> --format json
-dws chat +chat-messages --group <openConversationId> --page-all --page-limit 50 --format json
+dws chat +chat-messages --group <openConversationId> --page-all --page-limit 2 --format json
 ```
+
+“读最近 N 页”用 `--page-all --page-limit N`（1～500）；省略时默认单页，单传页限会报错。
+“读最近 N 天”用 `--days N`（1～3650）。续读时用 `--page-token <nextPageToken>` 并重复原目标、`--days`、排序及发送者条件。
 
 可附带非必填的 `--sender-query <姓名>`：未传时返回全部消息；唯一解析出
 userId/openDingTalkId 后，按消息 `senderId` 筛选同一次读取结果，覆盖最终

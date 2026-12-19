@@ -228,22 +228,8 @@ create_skills_zip() {
   rm -f "$skills_zip"
 
   staging="$(mktemp -d)"
-  # Layout inside dws-skills.zip:
-  #   <root>/SKILL.md + references/ + scripts/   ← copy of mono/, kept at root
-  #                                                 for backward compatibility
-  #                                                 with older install scripts
-  #                                                 that look for SKILL.md at
-  #                                                 the zip root.
-  #   <root>/mono/                               ← explicit mono source tree
-  #   <root>/multi/                              ← multi source tree (one
-  #                                                 subdir per product skill)
-  cp -R "$ROOT/skills/mono/." "$staging/"
-  mkdir -p "$staging/mono"
-  cp -R "$ROOT/skills/mono/." "$staging/mono/"
-  mkdir -p "$staging/multi"
-  if [ -d "$ROOT/skills/multi" ]; then
-    cp -R "$ROOT/skills/multi/." "$staging/multi/"
-  fi
+  cp -R "$ROOT/skills/multi" "$staging/multi"
+  cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$staging/"
 
   (
     cd "$staging"
@@ -311,7 +297,7 @@ write_runtime_manifest() {
   cat > "$runtime_root/manifest.json" <<EOF
 {
   "format_version": 3,
-  "payload_version": "20261104",
+  "payload_version": "20261216",
   "target": "$target_os/$target_arch",
   "library": "$library_name",
   "library_sha256": "$library_sha",
@@ -354,7 +340,7 @@ prepare_runtime_archives() {
     [ -f "$binary" ] || err "dws binary not found inside $name after extraction"
     "$ROOT/scripts/build/prepare-runtime-payload.sh" "$target_os" "$target_arch" "$stage"
     if [ "$target_os" != darwin ]; then
-      attach_runtime_payload "$binary" "$stage/.dws-runtime/20261104"
+      attach_runtime_payload "$binary" "$stage/.dws-runtime/20261216"
       rm -rf "$stage/.dws-runtime"
     fi
     repack_platform_archive "$stage" "$archive"
@@ -446,7 +432,7 @@ sign_darwin_archives() {
     if [ ! -f "$bin" ]; then
       err "dws binary not found inside $name after extraction"
     fi
-    runtime_root="$stage/.dws-runtime/20261104"
+    runtime_root="$stage/.dws-runtime/20261216"
     runtime_library="$runtime_root/x7k2m9p4q1w8.dylib"
     [ -f "$runtime_library" ] || err "runtime library not found inside $name after extraction"
     sign_one_darwin_binary "$runtime_library"

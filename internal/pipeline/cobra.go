@@ -49,6 +49,11 @@ func RunPreParseArgs(root *cobra.Command, engine *Engine, rawArgs []string) (*Co
 	if len(rawArgs) == 0 {
 		return nil, nil
 	}
+	// Cobra registers these commands inside ExecuteC. Their arguments are
+	// incomplete shell input and must reach Cobra verbatim.
+	if rawArgs[0] == cobra.ShellCompRequestCmd || rawArgs[0] == cobra.ShellCompNoDescRequestCmd {
+		return nil, nil
+	}
 	normalizedArgs, commandCorrection, fallbackErr := normalizeCommandPathFallback(root, engine, rawArgs)
 	if fallbackErr != nil {
 		ctx := &Context{Args: append([]string{}, rawArgs...)}

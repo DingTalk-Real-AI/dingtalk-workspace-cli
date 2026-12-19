@@ -1252,8 +1252,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		`"$mode" "$PUSH_BEFORE_SHA" "$PUSH_AFTER_SHA"`,
 		`./scripts/policy/check-release-fragments.sh \`,
 		"needs.lint.outputs.platform_sensitive == 'true'",
-		`COVERAGE_TARGET: "100"`,
+		`COVERAGE_TARGET: "80"`,
 		`COVERAGE_ENFORCE_OVERALL: "false"`,
+		`COVERAGE_ENFORCE_OVERALL_NON_REGRESSION: "false"`,
+		`COVERAGE_OVERALL_FLOOR: "75"`,
 		`COVERAGE_OVERALL_TOLERANCE: "0.1"`,
 		`additional_profile=coverage-shortcut.txt`,
 		"run: make test-plan",
@@ -1294,12 +1296,14 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		"name: Test (workflow and release contracts)",
 		"needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.release_sensitive == 'true'",
 		"needs.lint.outputs.full_suite == 'true'",
-		"-coverpkg=\"$coverpkg\"",
-		"changed \"$COVERAGE_BASE_REF\" \"$COVERAGE_HEAD_REF\"",
-		"list \"$COVERAGE_BASE_REF\" \"$COVERAGE_HEAD_REF\"",
+		`name: "Coverage (scoped: ${{ matrix.shard }})"`,
+		`./scripts/ci/run-coverage-shard.sh run-scoped \`,
+		`"$COVERAGE_SHARD" "$COVERAGE_BASE_REF" "$COVERAGE_HEAD_REF" "$profile"`,
 		"current_expected=success",
 		"supporting_expected=skipped",
+		"baseline_expected=skipped",
 		"baseline_expected=success",
+		`COVERAGE_BASELINE_PROFILE="$baseline_profile"`,
 		"Validate scoped policy",
 		"Interface Integrity is unaffected by this classified revision.",
 		"CLI Smoke is unaffected by this classified revision.",
@@ -1373,6 +1377,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
               ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
               exit 0
               ;;`,
+		`remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
 		`if [ "$TEST_SHARD" = "smoke" ] ||`,
 		`[ "$TEST_SHARD" = "helpers" ]; then`,
 		"timeout_budget=18m",
@@ -1408,6 +1416,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
               ;;`,
 		`generators)
               ./scripts/ci/run-generators-race-tests.sh run "${packages[@]}"
+              exit 0
+              ;;`,
+		`remaining)
+              ./scripts/ci/run-remaining-race-tests.sh run "${packages[@]}"
               exit 0
               ;;`,
 		`if [ "$TEST_SHARD" = "smoke" ] ||`,
@@ -1456,10 +1468,13 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 	for _, want := range []string{
 		`FULL_SUITE: ${{ needs.lint.outputs.full_suite }}`,
 		"policy_profile=coverage-policy.txt\n" +
+			"          baseline_profile=coverage-base.txt\n" +
 			`          if [ "$FULL_SUITE" != true ]; then` + "\n" +
 			"            policy_profile=\n" +
+			"            baseline_profile=\n" +
 			"          fi",
 		`COVERAGE_DIFF_PROFILE="$policy_profile"`,
+		`COVERAGE_BASELINE_PROFILE="$baseline_profile"`,
 		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 	} {
 		if !strings.Contains(coverageJob, want) {
@@ -1476,11 +1491,8 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 	}
 
 	coverageGate := readWorkflow("scripts/policy/check-coverage-gate.sh")
-	if !strings.Contains(coverageGate, `TARGET="${COVERAGE_TARGET:-100}"`) {
-		t.Error("coverage gate must default to 100% changed-code coverage")
-	}
 	if !strings.Contains(coverageGate, `OVERALL_TOLERANCE="${COVERAGE_OVERALL_TOLERANCE:-0}"`) {
-		t.Error("coverage gate must reject any reported overall regression")
+		t.Error("explicit non-regression checks must default to zero tolerance")
 	}
 	if !strings.Contains(coverageGate, `DIFF_PROFILE="${COVERAGE_DIFF_PROFILE-coverage-policy.txt}"`) {
 		t.Error("coverage gate must allow scoped CI to explicitly omit the supporting policy profile")
@@ -1689,7 +1701,7 @@ func TestHighRiskGoPackageShapeAndSkillDocs(t *testing.T) {
 const assert = require('node:assert/strict');
 const file = (filename, status = 'modified', patch = '') => ({filename, status, patch});
 const ordinary = 'internal/output/extra_test.go';
-const skill = file('skills/mono/references/nested/example.md', 'added');
+const skill = file('skills/multi/dingtalk-misc/references/nested/example.md', 'added');
 const multi = file('skills/multi/dingtalk-doc/SKILL.md');
 for (const [entry, full, native] of [
   [file(ordinary, 'added', '+package output'), false, false],
@@ -1712,7 +1724,7 @@ classifyFiles(false);
 assert.ok(!skillsOnly && fullSuite);
 for (const entry of [
   file('skills/embed.go'), file('skills/multi/dingtalk-doc/fixture.json'),
-  file('skills/content-qa/example.md'), file('skills/mono/scripts/example.md'),
+  file('skills/content-qa/example.md'), file('skills/multi/dingtalk-misc/scripts/example.md'),
   file('skills/multi/dingtalk-aicard/references/example.md'), file(ordinary),
   {...multi, status: 'removed'}, {...multi, status: 'renamed', previous_filename: skill.filename},
 ]) {

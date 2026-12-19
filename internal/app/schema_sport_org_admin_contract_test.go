@@ -5,6 +5,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,8 +17,10 @@ import (
 	"testing"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -202,5 +205,101 @@ func TestCrossPlatformCoverageSportOrgAdminRuntimeDelivery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageRunnerPrefetchLifecycle(t *testing.T) {
+	testseam.Swap(t, &pluginAuthRegistry, map[string]*PluginAuth{
+		"plugin-product": {Token: "plugin-token"},
+	})
+	baseInv := executor.Invocation{CanonicalProduct: "sport", Tool: "is_org_admin"}
+	scopedCtx := context.WithValue(context.Background(), scopedAuthTokenKey, "scoped-token")
+
+	cases := []struct {
+		name      string
+		runner    *runtimeRunner
+		ctx       context.Context
+		inv       executor.Invocation
+		prefetch  bool
+		wantStart bool
+	}{
+		{
+			name:      "disabled",
+			runner:    &runtimeRunner{globalFlags: &GlobalFlags{}},
+			ctx:       context.Background(),
+			inv:       baseInv,
+			prefetch:  false,
+			wantStart: false,
+		},
+		{
+			name:      "dry-run skips prefetch",
+			runner:    &runtimeRunner{globalFlags: &GlobalFlags{}},
+			ctx:       context.Background(),
+			inv:       executor.Invocation{CanonicalProduct: "sport", Tool: "is_org_admin", DryRun: true},
+			prefetch:  true,
+			wantStart: false,
+		},
+		{
+			name:      "explicit token skips prefetch",
+			runner:    &runtimeRunner{globalFlags: &GlobalFlags{Token: "explicit-token"}},
+			ctx:       context.Background(),
+			inv:       baseInv,
+			prefetch:  true,
+			wantStart: false,
+		},
+		{
+			name:      "mock mode skips prefetch",
+			runner:    &runtimeRunner{globalFlags: &GlobalFlags{Mock: true}},
+			ctx:       context.Background(),
+			inv:       baseInv,
+			prefetch:  true,
+			wantStart: false,
+		},
+		{
+			name:      "scoped token skips prefetch",
+			runner:    &runtimeRunner{globalFlags: &GlobalFlags{}},
+			ctx:       scopedCtx,
+			inv:       baseInv,
+			prefetch:  true,
+			wantStart: false,
+		},
+		{
+			name:      "plugin auth skips prefetch",
+			runner:    &runtimeRunner{globalFlags: &GlobalFlags{}},
+			ctx:       context.Background(),
+			inv:       executor.Invocation{CanonicalProduct: "plugin-product", Tool: "ping"},
+			prefetch:  true,
+			wantStart: false,
+		},
+		{
+			name:      "stored token path enables prefetch",
+			runner:    &runtimeRunner{globalFlags: &GlobalFlags{}},
+			ctx:       context.Background(),
+			inv:       baseInv,
+			prefetch:  true,
+			wantStart: true,
+		},
+	}
+	for _, tc := range cases {
+		if got := tc.runner.shouldPrefetchStoredToken(tc.ctx, tc.inv, tc.prefetch); got != tc.wantStart {
+			t.Errorf("%s: shouldPrefetchStoredToken() = %v, want %v", tc.name, got, tc.wantStart)
+		}
+	}
+
+	var prefetchFinished atomic.Bool
+	testseam.Swap(t, &runnerGetCachedRuntimeToken, func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		prefetchFinished.Store(true)
+		return "", ctx.Err()
+	})
+	runner := &runtimeRunner{
+		transport:   transport.NewClient(nil),
+		globalFlags: &GlobalFlags{},
+	}
+	if _, err := runner.runSingle(context.Background(), executor.Invocation{CanonicalProduct: "unknown-product", Tool: "unknown"}, true); err == nil {
+		t.Fatal("unknown product unexpectedly succeeded")
+	}
+	if !prefetchFinished.Load() {
+		t.Fatal("runSingle returned before canceling and joining the background token prefetch goroutine")
 	}
 }

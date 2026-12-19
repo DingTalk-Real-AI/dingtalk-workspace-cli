@@ -312,7 +312,7 @@ func TestCrossPlatformCoverageDarwinDEKKeyringEdges(t *testing.T) {
 	if !IsUnavailable(err) {
 		t.Fatalf("read timeout = %v", err)
 	}
-	_, err, createDone := getOrCreateDEKWithRuntime("timeout", timeoutRuntime)
+	_, _, err, createDone := getOrCreateDEKWithRuntime("timeout", timeoutRuntime)
 	if !IsUnavailable(err) {
 		t.Fatalf("create timeout = %v", err)
 	}
@@ -327,7 +327,7 @@ func TestCrossPlatformCoverageDarwinDEKKeyringEdges(t *testing.T) {
 		t.Fatalf("read panic = %v", err)
 	}
 	waitDarwinKeychainWorkerDone(t, readDone)
-	_, err, createDone = getOrCreateDEKWithRuntime("panic", panicRuntime)
+	_, _, err, createDone = getOrCreateDEKWithRuntime("panic", panicRuntime)
 	if !IsUnavailable(err) {
 		t.Fatalf("create panic = %v", err)
 	}

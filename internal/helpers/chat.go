@@ -396,25 +396,7 @@ func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string
 		chatCryptoClient == nil || chatCryptoClient.BackendReady == nil || !chatCryptoClient.BackendReady() {
 		return nil
 	}
-	batchItems := make([]messagecrypto.BatchDecryptItem, 0)
-	for _, item := range items {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(item)))
-		if messageID == "" || messageID == "<nil>" {
-			continue
-		}
-		content := strings.TrimSpace(fmt.Sprint(firstChatMapValue(item, "content", "text")))
-		if chatmsg.IsEncrypted(content) {
-			conversationID := strings.TrimSpace(fmt.Sprint(chatmsg.ConversationID(item)))
-			if conversationID == "<nil>" {
-				conversationID = ""
-			}
-			batchItems = append(batchItems, messagecrypto.BatchDecryptItem{
-				MessageID:      messageID,
-				ConversationID: conversationID,
-				Ciphertext:     content,
-			})
-		}
-	}
+	batchItems, targets := chatmsg.CollectDecryptItems(items, false)
 	decryptCandidateCount := len(batchItems)
 	batchItems, policyFailures := filterProjectedDecryptItemsByPolicy(cmd, batchItems)
 	ledger := map[string]any{
@@ -441,37 +423,7 @@ func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string
 		ledger["partial"] = true
 		return ledger
 	}
-	byID := map[string][]map[string]any{}
-	for _, item := range items {
-		messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(item)))
-		if messageID != "" && messageID != "<nil>" {
-			byID[messageID] = append(byID[messageID], item)
-		}
-	}
-	decryptedCount := 0
-	failures := make([]map[string]any, 0)
-	for _, item := range result.Items {
-		if item.Status != "" && item.Status != "success" {
-			failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-			continue
-		}
-		if strings.TrimSpace(item.PlaintextContent) == "" {
-			failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, "empty_plaintext"))
-			continue
-		}
-		for _, message := range byID[item.MessageID] {
-			message["content"] = item.PlaintextContent
-			message["contentDecrypted"] = true
-			message["cryptoLayer"] = "ding+safechat"
-			if item.KeyVersion > 0 {
-				message["dingKeyVersion"] = item.KeyVersion
-			}
-		}
-		decryptedCount++
-	}
-	for _, item := range result.Failures {
-		failures = append(failures, chatDecryptFailure(item.MessageID, item.ConversationID, item.Reason))
-	}
+	decryptedCount, failures := targets.ApplyBatchDecryptResult(batchItems, result)
 	failures = append(policyFailures, failures...)
 	ledger["decryptedCount"] = decryptedCount
 	ledger["decryptFailedCount"] = len(failures)
@@ -525,15 +477,6 @@ func chatDecryptFailureWithHint(messageID, conversationID, reason, hint string) 
 		failure["hint"] = trimmed
 	}
 	return failure
-}
-
-func firstChatMapValue(message map[string]any, keys ...string) any {
-	for _, key := range keys {
-		if value, ok := message[key]; ok {
-			return value
-		}
-	}
-	return nil
 }
 
 func firstNonEmptyLiteral(values ...string) string {
@@ -637,13 +580,35 @@ func projectChatMessageItem(item map[string]any, context map[string]any) map[str
 			projected[key] = value
 		}
 	}
-	for key, value := range chatmsg.ProjectMessageV1(projected, true) {
+	messageView := chatmsg.ProjectMessageV1(projected, true)
+	for key, value := range messageView {
 		if key == "messageId" || key == "text" {
 			projected[key] = value
 			continue
 		}
 		if _, exists := projected[key]; !exists {
 			projected[key] = value
+		}
+	}
+	// Keep the legacy quote payload and expose the same readable text as the
+	// other chat readers for SafeChat quotes. When decryption fails and the
+	// ciphertext lives in quotedMessage.text itself, preserve that raw
+	// ciphertext in text and surface the display placeholder in displayText.
+	if quote, ok := item["quotedMessage"].(map[string]any); ok {
+		quoteView, _ := messageView["quotedMessage"].(map[string]any)
+		decrypted := quote["contentDecrypted"] == true
+		if quoteView["text"] != nil && (decrypted || chatmsg.HasEncryptedText(quote)) {
+			projectedQuote := cloneStringAnyMap(quote)
+			rawText, _ := quote["text"].(string)
+			if decrypted {
+				projectedQuote["text"] = quoteView["text"]
+			} else {
+				projectedQuote["displayText"] = quoteView["text"]
+				if !chatmsg.IsEncrypted(rawText) {
+					projectedQuote["text"] = quoteView["text"]
+				}
+			}
+			projected["quotedMessage"] = projectedQuote
 		}
 	}
 	if value, exists := item["openMessageId"]; exists {
@@ -1660,14 +1625,15 @@ func chatMessageListFavoritesArgs(cmd *cobra.Command) (map[string]any, error) {
 
 func pagedChatMessagesConfig(toolName string, build func(*cobra.Command) (map[string]any, error)) PagedMCPCommandConfig {
 	return PagedMCPCommandConfig{
-		ServerID:    "chat",
-		ToolName:    toolName,
-		ItemPath:    "result.messages",
-		CursorPath:  "result.nextCursor",
-		HasMorePath: "result.hasMore",
-		CursorArg:   "cursor",
-		CursorKind:  PagedCursorString,
-		BuildArgs:   build,
+		ServerID:          "chat",
+		ToolName:          toolName,
+		ItemPath:          "result.messages",
+		ChatMessageOutput: true,
+		CursorPath:        "result.nextCursor",
+		HasMorePath:       "result.hasMore",
+		CursorArg:         "cursor",
+		CursorKind:        PagedCursorString,
+		BuildArgs:         build,
 		Fallback: func(args map[string]any) error {
 			return callMCPTool(toolName, args)
 		},
@@ -1772,7 +1738,7 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 				output.Success(projected),
 				typedErr,
 				nil,
-				func() error { return writeCommandPayload(cmd, legacyProjected) },
+				func() error { return writeChatRangePayload(cmd, legacyProjected, projected) },
 			)
 		}
 		result := output.Success(projected, output.WithMeta(meta))
@@ -1784,7 +1750,7 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 				return err
 			}
 		}
-		return writeCommandPayload(cmd, legacyProjected)
+		return writeChatRangePayload(cmd, legacyProjected, projected)
 	}
 	legacyProject := cfg.ProjectResult
 	cfg.ProjectResult = func(payload map[string]any) map[string]any {
@@ -1798,6 +1764,15 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 		return projectChatMessageRangeAllPayload(payload, requestArgs, omitReactions)
 	}
 	return cfg
+}
+
+func writeChatRangePayload(cmd *cobra.Command, legacy, projected map[string]any) error {
+	switch resolveCommandFormat(cmd) {
+	case output.FormatMarkdown, output.FormatNDJSONPage:
+		return writeCommandPayload(cmd, projected)
+	default:
+		return writeCommandPayload(cmd, legacy)
+	}
 }
 
 func projectChatMessageRangeAllPayload(payload, requestArgs map[string]any, omitReactions bool) map[string]any {
@@ -2930,6 +2905,10 @@ func buildConversationTargetArgs(cmd *cobra.Command) (map[string]any, error) {
 		userID = ""
 	}
 
+	return conversationUploadTargetArgs(groupID, openDingTalkID, userID), nil
+}
+
+func conversationUploadTargetArgs(groupID, openDingTalkID, userID string) map[string]any {
 	toolArgs := map[string]any{}
 	if groupID != "" {
 		toolArgs["openConversationId"] = groupID
@@ -2940,7 +2919,7 @@ func buildConversationTargetArgs(cmd *cobra.Command) (map[string]any, error) {
 	if openDingTalkID != "" {
 		toolArgs["openDingTalkId"] = openDingTalkID
 	}
-	return toolArgs, nil
+	return toolArgs
 }
 
 var chatValidGrantTypes = map[string]bool{
@@ -3178,6 +3157,13 @@ var chatFileMD5 = fileMD5Hex
 
 func buildConversationLocalFileMeta(filePath, fileName, md5Value string) (conversationLocalFileMeta, error) {
 	fi, err := os.Stat(filePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return conversationLocalFileMeta{}, apperrors.NewValidation(
+			fmt.Sprintf("本地文件不存在: %q", filePath),
+			apperrors.WithReason("local_file_not_found"),
+			apperrors.WithCause(err),
+		)
+	}
 	if err != nil {
 		return conversationLocalFileMeta{}, fmt.Errorf("cannot read file %s: %w", filePath, err)
 	}
@@ -4301,7 +4287,7 @@ func newChatCommand() *cobra.Command {
 
 目标选择（三选一，必填）：
   --conversation-id    群聊 openconversation_id
-  --user               单聊接收人 userId
+  --user               单聊接收人 userId（直传发送，由服务端转换为接收人身份；无需先解析 openDingTalkId，按字符串保留前导零）
   --open-dingtalk-id   单聊接收人 openDingTalkId
 
 纯文本 / Markdown 消息（默认）：
@@ -4386,21 +4372,6 @@ func newChatCommand() *cobra.Command {
 				openDingTalkID = userID
 				userID = ""
 			}
-			// 数字 userId 尝试 lookup 转换为 openDingTalkId，让所有消息类型（文本/媒体）都走 openDingTalkId 路径。
-			// 真实后端的 send_personal_message 单聊路径稳定接受 receiverOpenDingTalkId；
-			// userId/uid 直传会被服务端判定为空，因此解析失败时直接返回明确错误。
-			if userID != "" {
-				resolved, err := resolveOpenDingTalkID(cmd.Context(), userID)
-				if err != nil {
-					return fmt.Errorf("cannot resolve --user %q to openDingTalkId: %w; pass --open-dingtalk-id instead", userID, err)
-				} else {
-					if commandBoolFlag(cmd, "debug") || commandBoolFlag(cmd, "verbose") {
-						fmt.Fprintf(os.Stderr, "[debug] resolved userID=%q to openDingTalkId=%q\n", userID, resolved)
-					}
-					openDingTalkID = resolved
-					userID = ""
-				}
-			}
 			if commandBoolFlag(cmd, "debug") || commandBoolFlag(cmd, "verbose") {
 				fmt.Fprintf(os.Stderr, "[debug] message send after normalization: groupID=%q userID=%q openDingTalkID=%q\n", groupID, userID, openDingTalkID)
 			}
@@ -4445,7 +4416,7 @@ func newChatCommand() *cobra.Command {
 						if err == nil && dentryId != 0 && spaceId != 0 {
 							contentJSON, _ = buildConversationFileContent(dentryId, spaceId, meta)
 						} else if err == nil {
-							targetArgs, _ := buildConversationTargetArgs(cmd)
+							targetArgs := conversationUploadTargetArgs(groupID, openDingTalkID, userID)
 							if deps.Caller.DryRun() {
 								if output.UsesUnifiedResult(cmd) {
 									previewArgs := map[string]any{
@@ -4532,8 +4503,10 @@ func newChatCommand() *cobra.Command {
 				}
 				if groupID != "" {
 					params["openConversationId"] = groupID
-				} else {
+				} else if openDingTalkID != "" {
 					params["receiverOpenDingTalkId"] = openDingTalkID
+				} else {
+					params["receiverUserId"] = userID
 				}
 				if msgUuid != "" {
 					params["uuid"] = msgUuid
@@ -4584,8 +4557,10 @@ func newChatCommand() *cobra.Command {
 					preview := map[string]any{"msgType": "markdown", "imageCount": report.LocalCount, "uniquePathCount": report.UniqueCount, "content": "[本地图文内容已脱敏]"}
 					if groupID != "" {
 						preview["openConversationId"] = groupID
-					} else {
+					} else if openDingTalkID != "" {
 						preview["receiverOpenDingTalkId"] = openDingTalkID
+					} else {
+						preview["receiverUserId"] = userID
 					}
 					return storeChatThreadDryRun(cmd, resolveProductID(), "send_personal_message", preview)
 				}
@@ -4609,13 +4584,17 @@ func newChatCommand() *cobra.Command {
 				}
 				return sendPersonalMessageForCommand(cmd, newParams)
 			}
-			// 单聊：统一走 openDingTalkId
+			// 单聊：显式 openDingTalkId 直传；userId 直传 receiverUserId，由 MCP 服务端转换。
 			directContentJSON, _ := marshalJSONRaw(map[string]string{"title": title, "text": text})
 			newDirectParams := map[string]any{
-				"receiverOpenDingTalkId": openDingTalkID,
-				"msgType":                "markdown",
-				"content":                string(directContentJSON),
-				"clawType":               clawType,
+				"msgType":  "markdown",
+				"content":  string(directContentJSON),
+				"clawType": clawType,
+			}
+			if openDingTalkID != "" {
+				newDirectParams["receiverOpenDingTalkId"] = openDingTalkID
+			} else {
+				newDirectParams["receiverUserId"] = userID
 			}
 			if msgUuid != "" {
 				newDirectParams["uuid"] = msgUuid
@@ -6031,7 +6010,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	_ = chatMessageListDirectCmd.Flags().MarkHidden("size")
 
 	chatMessageSendCmd.Flags().String("conversation-id", "", "群聊 openconversation_id（群聊时必填）")
-	chatMessageSendCmd.Flags().String("user", "", "单聊接收人 userId（单聊时与 --open-dingtalk-id 二选一）")
+	chatMessageSendCmd.Flags().String("user", "", "单聊接收人 userId（直传发送，无需先解析 openDingTalkId；单聊时与 --open-dingtalk-id 二选一）")
 	chatMessageSendCmd.Flags().String("open-dingtalk-id", "", "单聊接收人 openDingTalkId（单聊时与 --user 二选一）")
 	chatMessageSendCmd.Flags().String("title", "", "消息标题，显示在消息列表（可选，未指定时使用消息内容）")
 	corecmd.RegisterFlags(chatMessageSendCmd, []corecmd.FlagSpec{{
@@ -8557,7 +8536,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 	chatMessageReplyCmd := &cobra.Command{
 		Use:   "reply",
 		Short: "引用回复消息（支持单聊/群聊）",
-		Long: `以当前用户身份引用某条消息并回复。需要指定会话 ID、被引用消息 ID、原消息发送者 openDingTalkId，以及回复内容。群聊回复可通过 --at-open-dingtalk-ids @指定成员，或通过 --at-all @所有人；正文中的裸 @openDingTalkId 会自动规范化为 <@openDingTalkId>，缺少对应成员或 <@all> 占位符时会自动补齐。也可通过 --at-users 传入逗号分隔的 userId 或 openDingTalkId，userId 会自动解析为 openDingTalkId，正文中对应的 @ 标识会同步转换为 <@openDingTalkId>。
+		Long: `以当前用户身份引用某条消息并回复。需要指定会话 ID、被引用消息 ID、原消息发送者 openDingTalkId，以及回复内容。群聊回复可通过 --at-open-dingtalk-ids @指定成员，通过 --at-all @所有人，或通过 --at-open-group-role-ids @群身份（正文须包含对应的 <@openGroupRoleId> 占位符）；正文中的裸 @openDingTalkId 会自动规范化为 <@openDingTalkId>，缺少对应成员或 <@all> 占位符时会自动补齐。也可通过 --at-users 传入逗号分隔的 userId 或 openDingTalkId，userId 会自动解析为 openDingTalkId，正文中对应的 @ 标识会同步转换为 <@openDingTalkId>。
 
 如何获取 openConversationId（如果上层已有则直接使用，不必再查）：
   - 群聊：dws chat search --query "群名"
@@ -8565,7 +8544,8 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
           （人员信息可通过 dws contact user search --keyword "姓名" --format json 获取）`,
 		Example: `  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "收到，马上处理"
   dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "请看一下" --at-open-dingtalk-ids <mentionedOpenDingTalkId>
-  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "@userId 收到" --at-users userId`,
+  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "@userId 收到" --at-users userId
+  dws chat message reply --group <openConversationId> --ref-msg-id <openMessageId> --ref-sender <openDingTalkId> --content "<@openGroupRoleId> 请查收" --at-open-group-role-ids <openGroupRoleId>`,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			if err := promoteLegacyChatString(cmd, "group", "conversation-id"); err != nil {
 				return err
@@ -8581,6 +8561,11 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			}
 			if err := validateRequiredFlags(cmd, "group", "ref-msg-id", "ref-sender", "content"); err != nil {
 				return err
+			}
+			if cmd.Flags().Changed(GroupRoleMentionFlag) {
+				if err := rejectGroupRoleReplyTarget(cmd.Context(), mustGetFlag(cmd, "group")); err != nil {
+					return err
+				}
 			}
 			if err := guardTopicQuoteReply(cmd, mustGetFlag(cmd, "group"), mustGetFlag(cmd, "ref-msg-id")); err != nil {
 				return err
@@ -8638,6 +8623,17 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				atAll,
 			)
 			replyText = addMissingCurrentUserMentionPlaceholders(replyText, atOpenIDs)
+			if cmd.Flags().Changed(GroupRoleMentionFlag) {
+				rawRoles, _ := cmd.Flags().GetStringSlice(GroupRoleMentionFlag)
+				groupRoleIDs, _, err := ValidateGroupRoleMentions(
+					replyText, rawRoles, atOpenIDs, atAll)
+				if err != nil {
+					return err
+				}
+				if len(groupRoleIDs) > 0 {
+					toolArgs["atOpenGroupRoleIds"] = groupRoleIDs
+				}
+			}
 			toolArgs["content"] = ChatQuoteContent(mustGetFlag(cmd, "ref-msg-id"), refSender, replyText, atOpenIDs, atAll)
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
@@ -8675,6 +8671,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				{Name: "at-all", Property: "atAll", Required: boolPtr(false), InterfaceType: "boolean"},
 				{Name: "at-open-dingtalk-ids", Property: "atOpenDingTalkIds", Required: boolPtr(false), InterfaceType: "array"},
 				{Name: "at-users", Property: "atOpenDingTalkIds", Required: boolPtr(false), InterfaceType: "array"},
+				{Name: GroupRoleMentionFlag, Property: "atOpenGroupRoleIds", Required: boolPtr(false), InterfaceType: "array"},
 				{Name: "group", Property: "openConversationId"},
 			},
 		},
@@ -8700,6 +8697,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 	chatMessageReplyCmd.Flags().Bool("at-all", false, "@所有人（仅群聊时生效；正文缺少 <@all> 时自动补齐）")
 	chatMessageReplyCmd.Flags().String("at-open-dingtalk-ids", "", "@指定成员的 openDingTalkId 列表，逗号分隔（仅群聊时生效；正文缺少对应 <@id> 时自动补齐，裸 @id 自动规范化）")
 	chatMessageReplyCmd.Flags().String("at-users", "", "@指定成员的 userId 或 openDingTalkId 列表，逗号分隔；userId 会自动解析为 openDingTalkId")
+	chatMessageReplyCmd.Flags().StringSlice(GroupRoleMentionFlag, nil, "要 @ 的群身份 ID，逗号分隔（仅群聊）；正文须有对应的 <@openGroupRoleId>")
 	cli.AttachRuntimeSchema(chatMessageReplyCmd, "chat", "reply_personal_message", "hardcoded:chat")
 
 	// ── message forward: 转发单条消息 ────────────────────────

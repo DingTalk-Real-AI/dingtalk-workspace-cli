@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,41 +55,148 @@ func TestRun(t *testing.T) {
 	}
 }
 
-func TestRunDefaultsToFullChangedCodeCoverage(t *testing.T) {
+func TestCrossPlatformCoverageRunDefaultsTo80Percent(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "coverage.out")
-	partialBody := "mode: atomic\n" +
-		"example.com/project/internal/a.go:10.1,12.2 9 1\n" +
-		"example.com/project/internal/a.go:13.1,13.2 1 0\n"
-	if err := os.WriteFile(profile, []byte(partialBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	args := []string{
-		"--changed-only",
-		"--diff-profile", profile,
-		"--base-ref", "base",
-		"--module", "example.com/project",
+		"--changed-only", "--overall-floor", "75",
+		"--diff-profile", profile, "--base-ref", "base", "--module", "example.com/project",
 	}
 	loader := func(string) (map[string][]lineRange, error) {
 		return map[string][]lineRange{"internal/a.go": {{Start: 10, End: 13}}}, nil
 	}
-	var stdout, stderr bytes.Buffer
-	if code := run(args, &stdout, &stderr, loader, nil); code != 1 {
-		t.Fatalf("run code=%d, want 1; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	for _, tc := range []struct {
+		covered, missed int
+		wantCode        int
+	}{
+		{8000, 2000, 0},
+		{7999, 2001, 1},
+	} {
+		body := fmt.Sprintf("mode: atomic\nexample.com/project/internal/a.go:10.1,12.2 %d 1\nexample.com/project/internal/a.go:13.1,13.2 %d 0\n", tc.covered, tc.missed)
+		if err := os.WriteFile(profile, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		code := run(args, &stdout, &stderr, loader, nil)
+		if code != tc.wantCode || !strings.Contains(stdout.String(), "target 80.0000%") ||
+			(code == 1 && !strings.Contains(stderr.String(), "changed code coverage 79.9900% is below target 80.0000%")) {
+			t.Fatalf("covered %d: code=%d, stdout=%s stderr=%s", tc.covered, code, stdout.String(), stderr.String())
+		}
 	}
-	if !strings.Contains(stderr.String(), "changed code coverage 90.0000% is below target 100.0000%") {
-		t.Fatalf("default target was not enforced: %q", stderr.String())
-	}
+}
 
-	fullBody := "mode: atomic\n" +
-		"example.com/project/internal/a.go:10.1,12.2 9 1\n" +
-		"example.com/project/internal/a.go:13.1,13.2 1 1\n"
-	if err := os.WriteFile(profile, []byte(fullBody), 0o600); err != nil {
-		t.Fatal(err)
+func TestCrossPlatformCoverageRunOverallThresholds(t *testing.T) {
+	loader := func(string) (map[string][]lineRange, error) { return map[string][]lineRange{}, nil }
+	for _, tc := range []struct {
+		name    string
+		covered int
+		flags   []string
+		failure string
+	}{
+		{"floor disabled by default", 7400, nil, ""},
+		{"below floor despite tolerance", 7499, []string{"--overall-floor=75"}, "below floor 75.0000%"},
+		{"at floor", 7500, []string{"--overall-floor=75"}, ""},
+		{"above floor despite regression", 7600, []string{"--overall-floor=75"}, ""},
+		{"strict regression", 7600, []string{"--enforce-overall-non-regression"}, "overall coverage regressed"},
+		{"strict within tolerance", 8990, []string{"--enforce-overall-non-regression"}, ""},
+		{"overall target independent of floor", 7600, []string{"--overall-floor=75", "--enforce-overall-target"}, "below target 80.0000%"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := filepath.Join(t.TempDir(), "coverage.out")
+			body := fmt.Sprintf("mode: atomic\nexample.com/project/a.go:1.1,1.2 %d 1\nexample.com/project/a.go:2.1,2.2 %d 0\n", tc.covered, 10000-tc.covered)
+			if err := os.WriteFile(profile, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{
+				"--overall-profile", profile, "--diff-profile", profile,
+				"--baseline-overall", "90", "--overall-tolerance", "0.1",
+				"--base-ref", "base", "--module", "example.com/project",
+			}
+			var stdout, stderr bytes.Buffer
+			code := run(append(args, tc.flags...), &stdout, &stderr, loader, nil)
+			wantCode := 0
+			if tc.failure != "" {
+				wantCode = 1
+			}
+			if code != wantCode || !strings.Contains(stderr.String(), tc.failure) {
+				t.Fatalf("code=%d, want %d, stderr=%s", code, wantCode, stderr.String())
+			}
+			trend := fmt.Sprintf("overall coverage: %.4f%% (merge-base 90.0000%%; delta %+.4fpp", float64(tc.covered)/100, float64(tc.covered-9000)/100)
+			if !strings.Contains(stdout.String(), trend) || !strings.Contains(stdout.String(), "changed code coverage: n/a") {
+				t.Fatalf("unexpected report: %s", stdout.String())
+			}
+		})
 	}
-	stdout.Reset()
-	stderr.Reset()
-	if code := run(args, &stdout, &stderr, loader, nil); code != 0 {
-		t.Fatalf("100%% changed coverage code=%d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+}
+
+func TestCrossPlatformCoverageRunRejectsInvalidOverallFloor(t *testing.T) {
+	for _, value := range []string{"-1", "101", "NaN"} {
+		var stderr bytes.Buffer
+		code := run([]string{"--overall-floor", value}, &bytes.Buffer{}, &stderr, nil, nil)
+		if code != 2 || !strings.Contains(stderr.String(), "--overall-floor") {
+			t.Fatalf("floor %s: code=%d, stderr=%s", value, code, stderr.String())
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRunEmptyScope(t *testing.T) {
+	dir := t.TempDir()
+	profile := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	empty := profile("empty.out", "mode: atomic\n")
+	uncovered := profile("uncovered.out", "mode: atomic\nexample.org/main.go:1.1,1.2 1 0\n")
+	zeroStatements := profile("zero.out", "mode: atomic\nexample.org/main.go:1.1,1.2 0 0\n")
+	truncated := profile("truncated.out", "")
+	invalid := profile("invalid.out", "mode: invalid\n")
+	const belowFloor = "below floor 75.0000%"
+
+	for _, tc := range []struct {
+		name      string
+		candidate string
+		flags     []string
+		changed   bool
+		wantCode  int
+		wantError string
+	}{
+		{"empty scope", empty, []string{"--baseline-profile", empty}, false, 0, ""},
+		{"zero statement blocks", zeroStatements, []string{"--baseline-profile", zeroStatements}, false, 0, ""},
+		{"nonempty raw baseline", empty, []string{"--baseline-profile", uncovered}, false, 1, belowFloor},
+		{"numeric baseline", empty, []string{"--baseline-overall=90"}, false, 1, belowFloor},
+		{"numeric zero baseline", empty, []string{"--baseline-overall=0"}, false, 1, belowFloor},
+		{"changed production file", empty, []string{"--baseline-profile", empty}, true, 1, belowFloor},
+		{"zero percent is measurable", uncovered, []string{"--baseline-profile", empty}, false, 1, belowFloor},
+		{"explicit target still applies", empty, []string{"--baseline-profile", empty, "--enforce-overall-target"}, false, 1, "below target 80.0000%"},
+		{"truncated candidate", truncated, []string{"--baseline-profile", empty}, false, 2, "empty coverage profile"},
+		{"truncated baseline", empty, []string{"--baseline-profile", truncated}, false, 2, "empty coverage profile"},
+		{"invalid header", invalid, []string{"--baseline-profile", empty}, false, 2, "invalid coverage profile line"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"--overall-profile", tc.candidate, "--diff-profile", tc.candidate,
+				"--base-ref", "base", "--module", "example.org", "--overall-floor=75"}
+			loader := func(string) (map[string][]lineRange, error) {
+				if tc.changed {
+					return map[string][]lineRange{"main.go": {{Start: 1, End: 1}}}, nil
+				}
+				return nil, nil
+			}
+			var stdout, stderr bytes.Buffer
+			code := run(append(args, tc.flags...), &stdout, &stderr, loader, nil)
+			if code != tc.wantCode || !strings.Contains(stderr.String(), tc.wantError) {
+				t.Fatalf("code=%d, want %d; stdout=%s stderr=%s", code, tc.wantCode, stdout.String(), stderr.String())
+			}
+			if code == 0 && (!strings.Contains(stdout.String(), "overall coverage: n/a") ||
+				!strings.Contains(stdout.String(), "changed code coverage: n/a")) {
+				t.Fatalf("missing empty scope report: %s", stdout.String())
+			}
+			if tc.wantError != belowFloor && strings.Contains(stderr.String(), belowFloor) {
+				t.Fatalf("unexpected floor failure: %s", stderr.String())
+			}
+		})
 	}
 }
 
@@ -199,6 +307,24 @@ func TestCrossPlatformCoverageRunUnionsRepeatedOverallProfiles(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "overall coverage: 100.0000%") || !strings.Contains(stdout.String(), "changed code coverage: 100.0000%") {
 		t.Fatalf("repeated profiles were not unioned: %q", stdout.String())
+	}
+}
+
+func TestCrossPlatformCoverageChangedPackageProbe(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "probe.out")
+	if err := os.WriteFile(profile, []byte("mode: atomic\nexample.org/pkg/a.go:2.1,2.15 1 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(string) (map[string][]lineRange, error) {
+		return map[string][]lineRange{"pkg/a.go": {{2, 2}}, "pkg/child/b.go": {{2, 2}}}, nil
+	}
+	args := []string{"--changed-package", "./pkg", "--module", "example.org", "--base-ref", "base", "--diff-profile", profile}
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr, load, nil); code != 2 || !strings.Contains(stderr.String(), "requires --changed-only") {
+		t.Fatalf("overall gate accepted scope: %d %s", code, stderr.String())
+	}
+	if code := run(append(args, "--changed-only"), &stdout, &stderr, load, nil); code != 0 || !strings.Contains(stdout.String(), "100.0000% (1 executable statements") {
+		t.Fatalf("scoped gate: %d %s %s", code, stdout.String(), stderr.String())
 	}
 }
 
@@ -357,6 +483,7 @@ func TestFilterChangedFiles(t *testing.T) {
 
 func TestEvaluateAllowsNonRegressionAndCoveredChanges(t *testing.T) {
 	result := evaluate(gateInput{
+		EnforceOverallNonRegression: true,
 		Overall: []coverageBlock{
 			{File: "internal/a.go", Statements: 8, Count: 1},
 			{File: "internal/a.go", Statements: 2, Count: 0},
@@ -432,11 +559,12 @@ func TestCoverageKeepsDistinctBlocksOnTheSameLine(t *testing.T) {
 
 func TestEvaluateAllowsMeasurementTolerance(t *testing.T) {
 	result := evaluate(gateInput{
-		Overall:          []coverageBlock{{Statements: 403, Count: 1}, {Statements: 597, Count: 0}},
-		Changed:          map[string][]lineRange{},
-		BaselineOverall:  40.4,
-		OverallTolerance: 0.1,
-		Target:           80,
+		EnforceOverallNonRegression: true,
+		Overall:                     []coverageBlock{{Statements: 403, Count: 1}, {Statements: 597, Count: 0}},
+		Changed:                     map[string][]lineRange{},
+		BaselineOverall:             40.4,
+		OverallTolerance:            0.1,
+		Target:                      80,
 	})
 	if len(result.Failures) != 0 {
 		t.Fatalf("measurement tolerance should allow 40.3%% vs 40.4%%: %v", result.Failures)
@@ -467,11 +595,12 @@ func TestCrossPlatformCoverageFilterBlocksByFilesDropsDeletedPackages(t *testing
 
 func TestEvaluateDefaultsToZeroOverallTolerance(t *testing.T) {
 	result := evaluate(gateInput{
-		Overall:          []coverageBlock{{Statements: 403, Count: 1}, {Statements: 597, Count: 0}},
-		Changed:          map[string][]lineRange{},
-		BaselineOverall:  40.4,
-		OverallTolerance: 0,
-		Target:           100,
+		EnforceOverallNonRegression: true,
+		Overall:                     []coverageBlock{{Statements: 403, Count: 1}, {Statements: 597, Count: 0}},
+		Changed:                     map[string][]lineRange{},
+		BaselineOverall:             40.4,
+		OverallTolerance:            0,
+		Target:                      100,
 	})
 	if len(result.Failures) != 1 ||
 		!strings.Contains(result.Failures[0], "overall coverage regressed from 40.4000% to 40.3000%") {
@@ -481,6 +610,7 @@ func TestEvaluateDefaultsToZeroOverallTolerance(t *testing.T) {
 
 func TestEvaluateRejectsRegressionHiddenByOneDecimalRounding(t *testing.T) {
 	result := evaluate(gateInput{
+		EnforceOverallNonRegression: true,
 		Overall: []coverageBlock{
 			{Statements: 1999, Count: 1},
 			{Statements: 1, Count: 0},
@@ -513,6 +643,7 @@ func TestEvaluateRejectsChangedCoverageBelow100WithoutRounding(t *testing.T) {
 
 func TestEvaluateFailsClosed(t *testing.T) {
 	result := evaluate(gateInput{
+		EnforceOverallNonRegression: true,
 		Overall: []coverageBlock{
 			{File: "internal/base.go", StartLine: 1, EndLine: 2, Statements: 10, Count: 1},
 			{File: "internal/base.go", StartLine: 3, EndLine: 4, Statements: 10, Count: 0},
@@ -791,6 +922,120 @@ func TestCrossPlatformCoverageStringListFlagValue(t *testing.T) {
 	if values.String() != "a,b" {
 		t.Fatalf("String = %q, want a,b", values.String())
 	}
+}
+
+func TestCrossPlatformCoverageRunAllowsOmittingBaselineWhenNonRegressionDisabled(t *testing.T) {
+	dir := t.TempDir()
+	writeProfile := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	passing := writeProfile("passing.out", "mode: atomic\n"+
+		"example.com/project/internal/a.go:10.1,12.2 8 1\n"+
+		"example.com/project/internal/a.go:13.1,14.2 2 0\n")
+	belowFloor := writeProfile("below-floor.out", "mode: atomic\n"+
+		"example.com/project/internal/a.go:10.1,12.2 7 1\n"+
+		"example.com/project/internal/a.go:13.1,14.2 3 0\n")
+	empty := writeProfile("empty.out", "mode: atomic\n")
+
+	t.Run("enforces floor and changed target without baseline", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", passing,
+			"--diff-profile", passing,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+			"--target", "80",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{"internal/a.go": {{Start: 10, End: 14}}}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 0 {
+			t.Fatalf("code=%d stderr=%s", code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "overall coverage: 80.0000% (merge-base skipped; floor 75.0000%") {
+			t.Fatalf("unexpected stdout: %q", stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "changed code coverage: 80.0000%") {
+			t.Fatalf("unexpected changed coverage stdout: %q", stdout.String())
+		}
+	})
+
+	t.Run("fails below overall floor without baseline", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", belowFloor,
+			"--diff-profile", belowFloor,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 1 || !strings.Contains(stderr.String(), "below floor 75.0000%") {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("empty scoped profile without baseline skips floor when no production files changed", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", empty,
+			"--diff-profile", empty,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 0 {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "overall coverage: n/a (no changed production files or statements in profile; merge-base skipped; overall floor skipped)") {
+			t.Fatalf("unexpected empty scope stdout: %q", stdout.String())
+		}
+	})
+
+	t.Run("empty scoped profile without baseline still fails when production file changed", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", empty,
+			"--diff-profile", empty,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{"internal/a.go": {{Start: 10, End: 12}}}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 1 ||
+			!strings.Contains(stderr.String(), "below floor 75.0000%") ||
+			!strings.Contains(stderr.String(), "missing from coverage profiles") {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("rejects missing baseline when non-regression enforcement is enabled", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", passing,
+			"--diff-profile", passing,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--enforce-overall-non-regression=true",
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, nil, nil); code != 2 ||
+			!strings.Contains(stderr.String(), "--enforce-overall-non-regression") {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+	})
 }
 
 func firstKeys(m map[string]bool, n int) []string {
