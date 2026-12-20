@@ -47,6 +47,7 @@ type Meta struct {
 	SourceKind   dwsevent.SourceKind `json:"source_kind,omitempty"`
 	IdentityHash string              `json:"identity_hash,omitempty"`
 	SourceID     string              `json:"source_id,omitempty"`
+	IPCEndpoint  string              `json:"ipc_endpoint,omitempty"`
 	StartedAt    time.Time           `json:"started_at"`
 	SDKVersion   string              `json:"sdk_version,omitempty"`
 	BusVersion   string              `json:"bus_version"`
