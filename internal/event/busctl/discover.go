@@ -18,9 +18,14 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
@@ -58,10 +63,77 @@ const (
 )
 
 var (
-	discoverDial     = transport.Dial
-	discoverMkdirAll = os.MkdirAll
-	discoverSpawn    = Spawn
+	discoverDial          = transport.Dial
+	discoverMkdirAll      = os.MkdirAll
+	discoverSpawn         = Spawn
+	discoverGOOS          = runtime.GOOS
+	discoverSystemTempDir = sync.OnceValue(defaultSystemTempDir)
 )
+
+// Only pre-ipc_endpoint daemons need this lookup. Never run getconf in
+// the repeated dial loop for new buses or on a normal cold start.
+func defaultSystemTempDir() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A different temp root may change neither the per-user directory nor
+// the socket name derived from the work directory. The transport still
+// validates ownership and permissions before connecting.
+func validRecordedEndpoint(candidate, primary string) bool {
+	return discoverGOOS != "windows" && filepath.IsAbs(primary) &&
+		filepath.IsAbs(candidate) && filepath.Clean(candidate) == candidate &&
+		filepath.Base(candidate) == filepath.Base(primary) &&
+		filepath.Base(filepath.Dir(candidate)) == filepath.Base(filepath.Dir(primary))
+}
+
+func discoverFallbackEndpoints(workDir, primary string, holderPID int) []string {
+	if discoverGOOS == "windows" || !filepath.IsAbs(primary) {
+		return nil
+	}
+	meta, err := bus.ReadMeta(workDir)
+	if err != nil || (holderPID > 0 && meta.BusPID != holderPID) {
+		return nil
+	}
+	if ep := meta.IPCEndpoint; ep != "" {
+		if ep != primary && validRecordedEndpoint(ep, primary) {
+			return []string{ep}
+		}
+		return nil
+	}
+
+	// Legacy metadata has no socket path. Try the OS defaults only.
+	var out []string
+	for _, root := range []string{discoverSystemTempDir(), "/tmp"} {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		ep := filepath.Join(root, filepath.Base(filepath.Dir(primary)), filepath.Base(primary))
+		if ep != primary && (len(out) == 0 || ep != out[0]) {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+func dialDiscoverEndpoint(workDir, primary string) (net.Conn, error) {
+	conn, err := discoverDial(primary)
+	if err == nil {
+		return conn, nil
+	}
+	for _, fallback := range discoverFallbackEndpoints(workDir, primary, 0) {
+		if fbConn, fbErr := discoverDial(fallback); fbErr == nil {
+			return fbConn, nil
+		}
+	}
+	return nil, err
+}
 
 // Discover returns a connected net.Conn to the bus for cfg.ClientID. If the
 // bus is not running, Discover forks a new one and waits for it to come up.
@@ -102,8 +174,9 @@ func Discover(cfg DiscoverConfig) (net.Conn, error) {
 		cfg.DialDeadline = defaultDialDeadline
 	}
 
-	// Step 1: try dial.
-	if conn, err := discoverDial(cfg.IPCEndpoint); err == nil {
+	// Step 1: try dial (primary first, then recorded/system fallbacks if a
+	// running bus was started under a different TMPDIR).
+	if conn, err := dialDiscoverEndpoint(cfg.WorkDir, cfg.IPCEndpoint); err == nil {
 		return conn, nil
 	}
 
@@ -131,7 +204,7 @@ func Discover(cfg DiscoverConfig) (net.Conn, error) {
 	backoff := cfg.DialBackoff
 	var lastDialErr error
 	for time.Now().Before(deadline) {
-		conn, err := discoverDial(cfg.IPCEndpoint)
+		conn, err := dialDiscoverEndpoint(cfg.WorkDir, cfg.IPCEndpoint)
 		if err == nil {
 			return conn, nil
 		}
