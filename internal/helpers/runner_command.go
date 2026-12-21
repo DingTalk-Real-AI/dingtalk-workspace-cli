@@ -386,6 +386,12 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 		}
 		opts.CodexInitialPermissionMode = "orca"
 	}
+	if channel == "t3code" {
+		if err := rejectT3CodeOverrideFlags(cmd); err != nil {
+			return opts, err
+		}
+		opts.CodexInitialPermissionMode = "t3code"
+	}
 	if opts.WorkDir == "" {
 		if wd, wdErr := os.Getwd(); wdErr == nil {
 			opts.WorkDir = wd
@@ -403,6 +409,9 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 	opts.PrivateDiagnostics = true
 	if channel == "orca" {
 		return opts, validateOrcaOptions(opts)
+	}
+	if channel == "t3code" {
+		return opts, validateT3CodeOptions(opts)
 	}
 	return opts, nil
 }
