@@ -11,11 +11,15 @@ dws dev runner connect --type dq --channel codex --name WorkMac-Codex --agent-wo
 - `dws dev runner list` 查看当前账号已注册的设备（可加 `--include-offline` 包含离线节点）。
 - `dws dev runner unbind --name WorkMac-Codex --dry-run` 预览解绑步骤；确认后移除 `--dry-run` 执行解绑（也可用 `--binding-id` 清理远端节点）。
 
-多个 Runner 可能共用同一个任务通知订阅。停止前台进程会保留该订阅，供其他 Runner 和以后重连使用。如果所有使用方都已停用，可从 `dws event status --format json` 查到对应的订阅 ID，再用 `dws event stop --as user <subscribe_id>` 取消该共享订阅。
+同一台设备的多个 Runner 共用本机设备级的任务通知通道与订阅（格式 `<edition>-lr-<12位hex>`，开源版如 `open-lr-...`），多台设备各自独立接收唤醒事件。停止前台进程会保留本机共享订阅，供同机其他 Runner 和以后重连使用。如果该设备的所有 Runner 都已停用，可在 `~/.dws/events/<edition>/personal_stream/*/bus.meta`（配置目录以 `DWS_CONFIG_DIR` 为准）中读取对应 `source_id`，再执行 `dws event status --stream-source-id <source_id> --format json` 查到订阅 ID，并用 `dws event stop --as user --stream-source-id <source_id> <subscribe_id>` 取消（断连后的闲置连接也会由服务端自动回收）。从旧版升级后，原默认来源（开源版为 `open`）的旧订阅仍通过默认 `dws event status --format json` 查询；清理前请先核对是否仍有普通 `dws event consume` 或旧版 Runner 在用，按具体 `<subscribe_id>` 取消，避免误停其他监听。
 
 要使用其他 DWS 已支持的本地 Agent（如 Claude Code、OpenCode、Qoder 等），将 `--channel codex` 替换为对应渠道名，完整列表见 `dws dev runner detect`。Qoder 和 QoderWork 支持普通派单与本机会话记忆。首版不回传这两个渠道的会话 ID，显式指定 ID 严格续聊时返回 `RESUME_FAILED`。
 
+[Paseo](paseo-agent.md) 需显式指定 `--channel paseo`，支持流式进度、取消和 `externalSessionId`。严格续聊会核对绑定、provider、工作目录，并确认会话已停止且没有待审批权限。权限由本机 Paseo 管理。
+
 [OpenCode v2](opencode2-agent.md) 使用 `--channel opencode2`，支持流式进度、取消和 `externalSessionId` 回传。默认禁用工具，严格续聊要求原生会话属于该绑定且工作目录一致。
+
+[T3 Code](t3code-agent.md) 使用 `--channel t3code`，通过 `t3 thread` CLI 执行任务并回传 `externalSessionId`（一次性回复，权限由本机 T3 Code 管理，严格续聊核验线程存在、未归档、非只读且属于当前项目）。
 
 Runner 固定使用连接时选择的 DWS 企业账号（多账号电脑可用 `--profile` 指定）。`--agent-workdir` 默认使用当前工作目录，权限模式默认 `ask`，可通过 `--dry-run` 预览生效配置。
 

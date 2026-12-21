@@ -144,7 +144,11 @@ macOS 重开一个终端窗口；Windows 重开一个 PowerShell 窗口（安装
 | `/new`（或 `/start`、`/reset`） | **开启新会话**：之前的上下文不再带入，旧会话保留（agent 支持的话仍可回溯） |
 | `/clear` | **清空当前会话**：彻底从头开始 |
 
+[Paseo](paseo-agent.md) 使用 `--channel paseo`，在本机后台工作区运行。若启用多个可用 provider，请用 `--agent-model` 指定一个。审批在 Paseo 中处理。
+
 [OpenCode v2](opencode2-agent.md) 使用独立渠道 `opencode2`，支持流式回复和会话记忆。`/clear` 调用 `DELETE /api/session/{id}` 删除当前会话。
+
+[T3 Code](t3code-agent.md) 使用 `--channel t3code`（需指定已注册项目的 `--agent-workdir`），一轮完成后整体回复并支持按会话续聊；`/clear` 退化为 `/new`。
 
 两者按各渠道**真实能力**对齐：`/clear` 在 opencode 渠道会真正删除当前会话（调 opencode 的 `DELETE /session/:id`）；Codex / Qoder / Claude 系等驱动接口没有删除原语的渠道，`/clear` 退化为与 `/new` 相同的重置。
 

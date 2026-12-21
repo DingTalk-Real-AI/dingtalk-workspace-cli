@@ -6,6 +6,49 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+## [1.0.74-beta.1] - 2026-12-21
+
+### Added
+
+- **OpenHarmony arm64** supports npm installation and mirror upgrades with physical Skill copies. The installer verifies and extracts archives in Node.js and uses bundled assets when optional packages are unavailable.
+
+- **Paseo 本地接入** — 机器人、数字员工和 LocalRunner 可通过 `--channel paseo` 使用本机 Paseo，支持后台工作区复用、流式回复、会话续聊和取消。
+
+- **小钉本地 Runner Orca Bot 主动通知** — 为 `dws dev runner connect --channel orca` 新增服务端门控的 Orca Bot 反向主动推送能力：支持监控本机 Bot `Needs you`、任务项完成、定时任务完成/失败/等待及桌面直聊完成事件，通过 `local_runner_notify` 上报并自动登记引用续聊锚点，内置升级防刷屏基线、按会话 FIFO 重试队列、旧节点心跳兼容与 `stage=start` 传输瞬时重试。
+
+- **T3 Code 本地 ADE 渠道（`--channel t3code`）** — 机器人（`dws dev connect`）、数字员工（`dws dingtalk-tag connect`）与本地 Runner（`dws dev runner connect`）可通过本机 `t3 thread` CLI 驱动已注册项目中的线程，支持按项目隔离会话记忆、原生线程串行锁、严格续聊归属核验与已提交轮次防重发保护。
+
+### Changed
+
+- **macOS Keychain 性能优化** — 在默认钥匙串模式下，`profile list`、`auth status` 和在线命令可在进程内复用最长 30 秒的数据加密密钥（DEK），并合并并发读取，减少 `/usr/bin/security` 调用。登录修复、刷新预检、凭据写入、校验和迁移前会重新核验当前密钥。
+
+- **Runtime context Agent 识别异步非阻塞与 24h 缓存** — 拆分 `agentProvider` 的确定性本地缓存快路径与单次后台原生采集慢路径：常规业务与登录路径并发执行 UMID 与 Agent 解析，缓存命中时零等待返回，缓存未命中时业务侧最多短等 `50ms` 即放行请求，后台原生采集在命令存活期内完成后自动原子补写本地缓存并可供退出前 telemetry 读取；`dws doctor`（`ResolveFresh`）采用最长 `6s` 预热窗口同步完成验签与落盘；同时将 `agent-cache` TTL 从 `10m` 延长至 `24h`，保持既有透明启动器白名单与跨 Agent 缓存隔离不变。
+
+- **Runtime context 本地性能优化** — 为内置 MCP 与受信任官方网关 `mcp-meta` 请求将 `runtimeContextResolve()` 异步起跑点前移至 `runnerResolveAuthSnapshot()` 之前，与本机凭据/钥匙串读取并发重叠（插件、Runner、`--dry-run`/`--mock` 及非受信任自定义端点保持严格隔离）；同进程内复用首次成功的 runtime payload 定位与校验结果，消除 host-agent 缓存未命中时的重复 SHA-256 与归档核验；扩展 `agent-cache` 透明启动器白名单（`sh`/`bash`/`zsh`/`cmd`/`pwsh` 及 `env`/`timeout`/`gtimeout`/`nice`/`nohup`/`time`/`xargs`/`stdbuf`/`setsid`）并支持 `StateReady` 按匹配宿主 `process.pid` 锚定写入，查询严格仅穿透透明启动器白名单、不在未知进程上向上回溯，避免共享父进程下新启动的不同 Agent 误命中前序缓存。
+
+- **Runtime context** — 将业务请求等待预算收紧至 1.5s（登录与 `dws doctor` 保留 3s），新增跨进程失败指数退避（`1m → 5m → 15m → 1h`，热态零磁盘写，支持 `dws doctor` 绕过并清除），并为非 `mcp-meta` 请求并发解析身份头与上下文、过滤临时占位值。
+
+- **Runtime payload** — 升级内嵌 runtime payload 至 `20261216`，同步平台资源与完整性校验，修复传输层兼容性并补充导出符号检查，保持单文件交付方式。
+
+### Fixed
+
+- **事件总线启动** (#1736) — 修复 Linux 上旧 PID 被其他进程复用导致本地事件总线无法启动的问题。启动失败时，命令行和 `bus.log` 现在会显示具体原因。
+
+- **改善事件总线连接和 MCP 地址查询的稳定性**。使用不同临时目录的进程可以复用同一用户的事件总线。只读 MCP 地址查询超时后最多额外重试两次。
+
+- **MCP request headers** — preserves `x-dingtalk-ext` and `x-dws-agent-*` on trusted official DingTalk MCP gateway requests for published MCP paths (`dws mcp published`, `dws ec`, `dws aicard template`), and attaches `x-dingtalk-ext` to trusted-gateway `mcp-meta` discovery requests while keeping Agent metadata, delegator headers, plugins, and untrusted custom endpoints isolated.
+
+- **OpenHarmony Skill installation** now falls back to exclusive file copies when the user directory rejects hard links during installation or upgrade.
+
+- **改善 Local Runner 的 Codex 续聊恢复和错误提示**。原会话短暂被占用或尚未加载时，发送任务前最多重试两次。指定续聊始终校验原线程、工作目录和权限，失败回执与本机日志提供脱敏原因。
+
+- Local Runner derives a stable per-device personal stream `sourceId` from the local `deviceId`, allowing multiple devices logged into the same account to receive task wake-up events concurrently while same-device Runners continue sharing one local event bus.
+
+- **修复 Qoder 60s 握手死锁、Codex 重连误杀与流式后端错误归因** — 将 `qoder`/`qoderwork` 通道切换为按轮公开无头 CLI（`--print --output-format stream-json --max-turns 30`、`--session-id`/`--resume` 与 stdin 传参），消除新版 `qodercli` 移除常驻 `control_request: initialize` 握手导致的 60 秒死锁并加严终态与脱敏校验；忽略 Codex `app-server` 带 `willRetry: true` 及非当前 `threadId`/`turnId` 的错误通知；在通用流式通道优先解包 `is_error: true` 错帧中的 `API Error:`，避免被非 0 退出码掩盖而错归为 `EXECUTION_FAILED`。
+
+- **Schema 缓存** (#1779) — 修复 macOS 和 Linux 上用户缓存路径包含软链接时，`dws schema` 和叶子命令 `--help` 每次都重新生成 Schema 的问题。使用 `--debug` 可查看缓存目录打开失败的原因。
+
+
 ## [1.0.73] - 2026-12-16
 
 本版本将已交付的 `v1.0.73-beta.3` 晋级正式版（包含 `v1.0.73-beta.1`、`v1.0.73-beta.2` 与 `v1.0.73-beta.3` 的全部变更），并纳入 beta 后合入的变更。

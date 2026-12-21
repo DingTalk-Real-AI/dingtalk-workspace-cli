@@ -29,6 +29,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 const (
@@ -65,14 +66,26 @@ const (
 	runnerToolEvent      = "local_runner_event"
 	runnerToolComplete   = "local_runner_complete"
 	runnerToolUnregister = "local_runner_unregister"
+	runnerToolNotify     = "local_runner_notify"
 
-	runnerErrUnauthorized    = "UNAUTHORIZED"
-	runnerErrOrgForbidden    = "ORG_FORBIDDEN"
-	runnerErrRunnerRevoked   = "RUNNER_REVOKED"
-	runnerErrRunnerNotFound  = "RUNNER_NOT_FOUND"
-	runnerErrTaskConflict    = "TASK_CONFLICT"
-	runnerErrInvalidArgument = "INVALID_ARGUMENT"
-	runnerErrServiceDisabled = "SERVICE_DISABLED"
+	runnerNotifyKindNeedsYou            = "needs_you"
+	runnerNotifyKindAutomationCompleted = "automation_completed"
+	runnerNotifyKindAutomationFailed    = "automation_failed"
+	runnerNotifyKindAutomationWaiting   = "automation_waiting"
+	runnerNotifyKindBotReport           = "bot_report"
+
+	runnerErrUnauthorized            = "UNAUTHORIZED"
+	runnerErrOrgForbidden            = "ORG_FORBIDDEN"
+	runnerErrRunnerRevoked           = "RUNNER_REVOKED"
+	runnerErrRunnerNotFound          = "RUNNER_NOT_FOUND"
+	runnerErrTaskConflict            = "TASK_CONFLICT"
+	runnerErrInvalidArgument         = "INVALID_ARGUMENT"
+	runnerErrServiceDisabled         = "SERVICE_DISABLED"
+	runnerErrRateLimited             = "RATE_LIMITED"
+	runnerErrProactiveNotifyDisabled = "PROACTIVE_NOTIFY_DISABLED"
+	runnerErrNotifyOutcomeUnknown    = "NOTIFY_OUTCOME_UNKNOWN"
+	runnerErrNotifyDeliveryFailed    = "NOTIFY_DELIVERY_FAILED"
+	runnerErrNotifyRouteUnavailable  = "NOTIFY_ROUTE_UNAVAILABLE"
 )
 
 var (
@@ -131,6 +144,7 @@ type runnerRegisterRequest struct {
 	Capabilities    []string `json:"capabilities"`
 	MaxConcurrency  int      `json:"maxConcurrency"`
 	BotsJSON        string   `json:"botsJson,omitempty"`
+	ExtJSON         string   `json:"extJson,omitempty"`
 }
 
 type runnerRegisterData struct {
@@ -141,6 +155,8 @@ type runnerRegisterData struct {
 	HasPendingTasks          bool   `json:"hasPendingTasks"`
 	BindingLimitReached      bool   `json:"bindingLimitReached,omitempty"`
 	OrcaBotsEnabled          bool   `json:"orcaBotsEnabled,omitempty"`
+	ProactiveNotifyEnabled   *bool  `json:"proactiveNotifyEnabled,omitempty"`
+	ConfigJSON               string `json:"configJson,omitempty"`
 }
 
 type runnerHeartbeatRequest struct {
@@ -152,15 +168,18 @@ type runnerHeartbeatRequest struct {
 	Capabilities   []string `json:"capabilities"`
 	Operations     []string `json:"operations"`
 	BotsJSON       string   `json:"botsJson,omitempty"`
+	ExtJSON        string   `json:"extJson,omitempty"`
 }
 
 type runnerHeartbeatData struct {
-	BindingID       string `json:"bindingId"`
-	Online          bool   `json:"online"`
-	Revoked         bool   `json:"revoked"`
-	HasPendingTasks bool   `json:"hasPendingTasks"`
-	ServerTimeMs    int64  `json:"serverTimeMs"`
-	OrcaBotsEnabled bool   `json:"orcaBotsEnabled,omitempty"`
+	BindingID              string `json:"bindingId"`
+	Online                 bool   `json:"online"`
+	Revoked                bool   `json:"revoked"`
+	HasPendingTasks        bool   `json:"hasPendingTasks"`
+	ServerTimeMs           int64  `json:"serverTimeMs"`
+	OrcaBotsEnabled        bool   `json:"orcaBotsEnabled,omitempty"`
+	ProactiveNotifyEnabled *bool  `json:"proactiveNotifyEnabled,omitempty"`
+	ConfigJSON             string `json:"configJson,omitempty"`
 }
 
 type runnerListRequest struct {
@@ -285,6 +304,29 @@ type runnerUnregisterData struct {
 	State     string `json:"state"`
 }
 
+type runnerNotifyRequest struct {
+	BindingID    string `json:"bindingId"`
+	EventID      string `json:"eventId"`
+	Kind         string `json:"kind"`
+	BotID        string `json:"botId,omitempty"`
+	BotName      string `json:"botName,omitempty"`
+	ChatID       string `json:"chatId,omitempty"`
+	SessionID    string `json:"sessionId,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Summary      string `json:"summary"`
+	OccurredAtMs int64  `json:"occurredAtMs,omitempty"`
+	MetaJSON     string `json:"metaJson,omitempty"`
+}
+
+type runnerNotifyData struct {
+	EventID       string `json:"eventId"`
+	DeliveryState string `json:"deliveryState"`
+	Duplicate     bool   `json:"duplicate,omitempty"`
+	MessageID     string `json:"messageId,omitempty"`
+	BridgeReady   bool   `json:"bridgeReady,omitempty"`
+	MetaJSON      string `json:"metaJson,omitempty"`
+}
+
 // ── Hidden MCP bridge client ─────────────────────────────────────────────────
 
 type runnerBridgeClient interface {
@@ -296,6 +338,7 @@ type runnerBridgeClient interface {
 	ReportEvent(ctx context.Context, req runnerEventRequest) (runnerEventData, error)
 	Complete(ctx context.Context, req runnerCompleteRequest) (runnerCompleteData, error)
 	Unregister(ctx context.Context, req runnerUnregisterRequest) (runnerUnregisterData, error)
+	NotifyOwner(ctx context.Context, req runnerNotifyRequest) (runnerNotifyData, error)
 }
 
 type mcpRunnerBridgeClient struct{}
@@ -352,6 +395,11 @@ func (mcpRunnerBridgeClient) Complete(ctx context.Context, req runnerCompleteReq
 func (mcpRunnerBridgeClient) Unregister(ctx context.Context, req runnerUnregisterRequest) (runnerUnregisterData, error) {
 	var out runnerUnregisterData
 	return out, callRunnerMCP(ctx, runnerToolUnregister, req, &out)
+}
+
+func (mcpRunnerBridgeClient) NotifyOwner(ctx context.Context, req runnerNotifyRequest) (runnerNotifyData, error) {
+	var out runnerNotifyData
+	return out, callRunnerMCP(ctx, runnerToolNotify, req, &out)
 }
 
 // Only retry an explicit pre-operation lookup miss. A transient miss on a
@@ -528,6 +576,19 @@ func runnerScopeHash(key string) string {
 	return fmt.Sprintf("%x", sum[:16])
 }
 
+// runnerPersonalStreamSourceID derives a stable per-device personal stream
+// sourceId so multiple machines under the same DingTalk account receive
+// wake-up events concurrently without sharing one cloud connection, while
+// multiple Runners on the same machine still share one local event bus.
+func runnerPersonalStreamSourceID(deviceID string) string {
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("runner-stream-source-v1\x00" + deviceID))
+	return fmt.Sprintf("%s-lr-%x", edition.PersonalEventSourceID(), sum[:6])
+}
+
 type runnerIdentity struct {
 	selector    string
 	corpID      string
@@ -568,7 +629,7 @@ func runnerSupportedChannels() []string {
 
 func runnerChannelCapabilities(channel string) []string {
 	switch channel {
-	case "codex", "claudecode", "codebuddy", "workbuddy", "qoder", "qoderwork", "opencode", "opencode2", "pi":
+	case "codex", "claudecode", "codebuddy", "workbuddy", "qoder", "qoderwork", "opencode", "opencode2", "paseo", "pi":
 		return []string{runnerCapStreaming, runnerCapCancel}
 	case "orca":
 		if orcaBotLocalEnabled() {

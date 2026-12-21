@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,8 +26,8 @@ func TestCrossPlatformCoverageEmployeeOtherAgentStreaming(t *testing.T) {
 				argv := []string{os.Args[0], "-test.run=^TestEmployeeOtherAgentStreamProcess$", "--"}
 				var fwd forwarder
 				if channel == "qoder" || channel == "qoderwork" {
-					testseam.Swap(t, &qoderExecCommand, func(_ string, args ...string) *exec.Cmd {
-						return exec.Command(argv[0], append(argv[1:], args...)...)
+					testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+						return exec.CommandContext(ctx, argv[0], append(argv[1:], args...)...)
 					})
 					qoder := &qoderStreamForwarder{name: channel, bin: os.Args[0], timeout: 5 * time.Second}
 					t.Cleanup(func() { _ = qoder.close() })
@@ -91,24 +90,11 @@ func TestEmployeeOtherAgentStreamProcess(t *testing.T) {
 	}
 	defer os.Exit(0) // 子进程只输出 CLI 协议，不附加 Go 测试的 PASS 文本。
 	args := strings.Join(os.Args, " ")
-	if strings.Contains(args, "--input-format") {
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			var request map[string]any
-			if json.Unmarshal(scanner.Bytes(), &request) != nil {
-				continue
-			}
-			if request["type"] == "control_request" {
-				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": request["request_id"], "response": map[string]any{"agents": []any{}}}})
-				continue
-			}
-			if request["type"] == "user" {
-				for _, text := range []string{"第一段", "第二段"} {
-					_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]string{{"type": "text", "text": text}}}})
-				}
-				fmt.Println(`{"type":"result","subtype":"success","result":"最终完整答案"}`)
-			}
+	if strings.Contains(args, "--output-format stream-json") && !strings.Contains(args, "--stream-fixture") {
+		for _, text := range []string{"第一段", "第二段"} {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]string{{"type": "text", "text": text}}}})
 		}
+		fmt.Println(`{"type":"result","subtype":"success","result":"最终完整答案"}`)
 		return
 	}
 	if strings.Contains(args, "--stream-fixture") {

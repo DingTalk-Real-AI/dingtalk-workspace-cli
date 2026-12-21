@@ -26,6 +26,7 @@ var (
 	skillPathRemove           = os.Remove
 	skillPathReadDir          = os.ReadDir
 	skillPathFileIdentity     = skillPathFileIdentityImpl
+	skillPathHandleIdentity   = skillPathHandleIdentityImpl
 	skillPathFileIncarnation  = skillPathFileIncarnationImpl
 	skillPathSameFileIdentity = skillPathSameFileIdentityImpl
 	skillPathReadlink         = os.Readlink

@@ -924,6 +924,120 @@ func TestCrossPlatformCoverageStringListFlagValue(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRunAllowsOmittingBaselineWhenNonRegressionDisabled(t *testing.T) {
+	dir := t.TempDir()
+	writeProfile := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	passing := writeProfile("passing.out", "mode: atomic\n"+
+		"example.com/project/internal/a.go:10.1,12.2 8 1\n"+
+		"example.com/project/internal/a.go:13.1,14.2 2 0\n")
+	belowFloor := writeProfile("below-floor.out", "mode: atomic\n"+
+		"example.com/project/internal/a.go:10.1,12.2 7 1\n"+
+		"example.com/project/internal/a.go:13.1,14.2 3 0\n")
+	empty := writeProfile("empty.out", "mode: atomic\n")
+
+	t.Run("enforces floor and changed target without baseline", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", passing,
+			"--diff-profile", passing,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+			"--target", "80",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{"internal/a.go": {{Start: 10, End: 14}}}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 0 {
+			t.Fatalf("code=%d stderr=%s", code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "overall coverage: 80.0000% (merge-base skipped; floor 75.0000%") {
+			t.Fatalf("unexpected stdout: %q", stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "changed code coverage: 80.0000%") {
+			t.Fatalf("unexpected changed coverage stdout: %q", stdout.String())
+		}
+	})
+
+	t.Run("fails below overall floor without baseline", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", belowFloor,
+			"--diff-profile", belowFloor,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 1 || !strings.Contains(stderr.String(), "below floor 75.0000%") {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("empty scoped profile without baseline skips floor when no production files changed", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", empty,
+			"--diff-profile", empty,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 0 {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "overall coverage: n/a (no changed production files or statements in profile; merge-base skipped; overall floor skipped)") {
+			t.Fatalf("unexpected empty scope stdout: %q", stdout.String())
+		}
+	})
+
+	t.Run("empty scoped profile without baseline still fails when production file changed", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", empty,
+			"--diff-profile", empty,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--overall-floor", "75",
+		}
+		loader := func(string) (map[string][]lineRange, error) {
+			return map[string][]lineRange{"internal/a.go": {{Start: 10, End: 12}}}, nil
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, loader, nil); code != 1 ||
+			!strings.Contains(stderr.String(), "below floor 75.0000%") ||
+			!strings.Contains(stderr.String(), "missing from coverage profiles") {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("rejects missing baseline when non-regression enforcement is enabled", func(t *testing.T) {
+		args := []string{
+			"--overall-profile", passing,
+			"--diff-profile", passing,
+			"--base-ref", "base",
+			"--module", "example.com/project",
+			"--enforce-overall-non-regression=true",
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr, nil, nil); code != 2 ||
+			!strings.Contains(stderr.String(), "--enforce-overall-non-regression") {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+		}
+	})
+}
+
 func firstKeys(m map[string]bool, n int) []string {
 	keys := make([]string, 0, n)
 	for key := range m {

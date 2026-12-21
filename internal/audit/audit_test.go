@@ -194,6 +194,25 @@ func TestRetention(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageDateRotatingWriterCloseWaitsForPrune(t *testing.T) {
+	dir := t.TempDir()
+	oldDate := time.Now().AddDate(0, 0, -100).Format("20060102")
+	oldPath := filepath.Join(dir, "audit-"+oldDate+".jsonl")
+	if err := os.WriteFile(oldPath, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := NewDateRotatingWriter(dir, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("Close() returned before pruneOldFiles finished: stat err = %v", err)
+	}
+}
+
 func TestRedactEvent(t *testing.T) {
 	evt := Event{
 		Actor:         Actor{UserID: "uid123", Name: "张三", CorpID: "corp1", CorpName: "公司A"},

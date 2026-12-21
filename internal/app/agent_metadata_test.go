@@ -21,9 +21,12 @@ import (
 	"maps"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
+	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
@@ -753,4 +756,417 @@ func hasHeaderFold(headers map[string]string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestCrossPlatformCoverageResolveMCPRequestHeadersConcurrencyAndPanicRecovery(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv(envDWSAgentHost, "")
+	t.Setenv(agentproduct.EnvName, "")
+	t.Setenv(envDWSAgentVersion, "4.0.0")
+	t.Setenv(envDWSAgentExt, `{"ua":"concurrent-test"}`)
+
+	t.Run("non-mcp-meta overlaps identity and runtime context resolution", func(t *testing.T) {
+		oldEdition := edition.Get()
+		t.Cleanup(func() { edition.Override(oldEdition) })
+
+		rtEntered := make(chan struct{})
+		idEntered := make(chan struct{})
+		overlapped := make(chan bool, 2)
+
+		edition.Override(&edition.Hooks{
+			MergeHeaders: func(headers map[string]string) map[string]string {
+				close(idEntered)
+				select {
+				case <-rtEntered:
+					overlapped <- true
+				case <-time.After(2 * time.Second):
+					overlapped <- false
+				}
+				return headers
+			},
+		})
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			close(rtEntered)
+			select {
+			case <-idEntered:
+				overlapped <- true
+			case <-time.After(2 * time.Second):
+				overlapped <- false
+			}
+			return runtimecontext.ReadyResultForTest("concurrent-token")
+		})
+
+		headers := resolveMCPRequestHeadersForInvocation(executor.Invocation{CanonicalProduct: "doc", Tool: "read"})
+		if !<-overlapped || !<-overlapped {
+			t.Fatal("resolveIdentityHeaders and runtimeContextResolve did not execute concurrently")
+		}
+		if headers[runtimecontext.HeaderName] != `{"umid":"concurrent-token","agent_id":0}` {
+			t.Fatalf("runtime context header = %q", headers[runtimecontext.HeaderName])
+		}
+		if headers[transport.HeaderAgentVersion] != "4.0.0" || headers[transport.HeaderAgentExt] != `{"ua":"concurrent-test"}` {
+			t.Fatalf("agent metadata headers = %#v", headers)
+		}
+	})
+
+	t.Run("runtime context panic recovers safely", func(t *testing.T) {
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			panic("boom")
+		})
+		headers := resolveMCPRequestHeadersForInvocation(executor.Invocation{CanonicalProduct: "doc", Tool: "read"})
+		if headers[transport.HeaderAgentVersion] != "4.0.0" || headers[transport.HeaderAgentExt] != `{"ua":"concurrent-test"}` {
+			t.Fatalf("agent metadata headers lost after panic = %#v", headers)
+		}
+		if hasHeaderFold(headers, runtimecontext.HeaderName) && headers[runtimecontext.HeaderName] != `{"agent_id":0}` {
+			t.Fatalf("unexpected runtime context header after panic = %q", headers[runtimecontext.HeaderName])
+		}
+	})
+
+	t.Run("mcp-meta on trusted gateway overlaps identity and runtime context resolution", func(t *testing.T) {
+		oldEdition := edition.Get()
+		t.Cleanup(func() { edition.Override(oldEdition) })
+
+		rtEntered := make(chan struct{})
+		idEntered := make(chan struct{})
+		overlapped := make(chan bool, 2)
+
+		edition.Override(&edition.Hooks{
+			MergeHeaders: func(headers map[string]string) map[string]string {
+				close(idEntered)
+				select {
+				case <-rtEntered:
+					overlapped <- true
+				case <-time.After(2 * time.Second):
+					overlapped <- false
+				}
+				return headers
+			},
+		})
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			close(rtEntered)
+			select {
+			case <-idEntered:
+				overlapped <- true
+			case <-time.After(2 * time.Second):
+				overlapped <- false
+			}
+			return runtimecontext.ReadyResultForTest("meta-concurrent-token")
+		})
+
+		headers := resolveMCPRequestHeadersForInvocationEndpoint(
+			executor.Invocation{CanonicalProduct: mcpMetaServerID, Tool: mcpMetaURLTool},
+			"https://mcp-gw.dingtalk.com/server/mcp-meta",
+		)
+		if !<-overlapped || !<-overlapped {
+			t.Fatal("mcp-meta resolveIdentityHeaders and runtimeContextResolve did not execute concurrently")
+		}
+		if headers[runtimecontext.HeaderName] != `{"umid":"meta-concurrent-token","agent_id":0}` {
+			t.Fatalf("mcp-meta runtime context header = %q", headers[runtimecontext.HeaderName])
+		}
+		if hasHeaderFold(headers, transport.HeaderAgentVersion) || hasHeaderFold(headers, transport.HeaderAgentExt) {
+			t.Fatalf("mcp-meta leaked agent metadata headers: %#v", headers)
+		}
+	})
+
+	t.Run("mcp-meta on untrusted endpoint skips runtime context resolution", func(t *testing.T) {
+		called := false
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			called = true
+			return runtimecontext.ReadyResultForTest("should-not-run")
+		})
+		headers := resolveMCPRequestHeadersForInvocationEndpoint(
+			executor.Invocation{CanonicalProduct: mcpMetaServerID, Tool: mcpMetaURLTool},
+			"https://untrusted.example.com/server/mcp-meta",
+		)
+		if called {
+			t.Fatal("untrusted mcp-meta unexpectedly invoked runtimeContextResolve")
+		}
+		if hasHeaderFold(headers, runtimecontext.HeaderName) {
+			t.Fatalf("untrusted mcp-meta leaked runtime context header: %#v", headers)
+		}
+		if hasHeaderFold(headers, transport.HeaderAgentVersion) || hasHeaderFold(headers, transport.HeaderAgentExt) {
+			t.Fatalf("untrusted mcp-meta leaked agent metadata headers: %#v", headers)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageRunnerPrewarmRuntimeContextOverlapAndIsolation(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv(envDWSAgentHost, "")
+	t.Setenv(agentproduct.EnvName, "")
+	t.Setenv(envDWSAgentVersion, "5.0.0")
+	t.Setenv(envDWSAgentExt, `{"ua":"prewarm-test"}`)
+
+	oldEdition := edition.Get()
+	t.Cleanup(func() { edition.Override(oldEdition) })
+	edition.Override(&edition.Hooks{})
+
+	pluginAuthMu.Lock()
+	oldPluginRegistry := pluginAuthRegistry
+	pluginAuthRegistry = make(map[string]*PluginAuth)
+	pluginAuthMu.Unlock()
+	t.Cleanup(func() {
+		pluginAuthMu.Lock()
+		pluginAuthRegistry = oldPluginRegistry
+		pluginAuthMu.Unlock()
+	})
+
+	testseam.Swap(t, &runnerPreflightDocDownload, func(*runtimeRunner, context.Context, *transport.Client, string, executor.Invocation) error {
+		return nil
+	})
+
+	t.Run("built-in MCP overlaps runtimeContextResolve with runnerResolveAuthSnapshot and calls once", func(t *testing.T) {
+		var rtCalls atomic.Int32
+		rtEntered := make(chan struct{})
+		authEntered := make(chan struct{})
+		overlapped := make(chan bool, 2)
+
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			if rtCalls.Add(1) == 1 {
+				close(rtEntered)
+				select {
+				case <-authEntered:
+					overlapped <- true
+				case <-time.After(2 * time.Second):
+					overlapped <- false
+				}
+			}
+			return runtimecontext.ReadyResultForTest("prewarm-token")
+		})
+		testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
+			close(authEntered)
+			select {
+			case <-rtEntered:
+				overlapped <- true
+			case <-time.After(2 * time.Second):
+				overlapped <- false
+			}
+			return AccessTokenSnapshot{AccessToken: "auth-token"}, nil
+		})
+		var captured map[string]string
+		testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, _, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+			captured = maps.Clone(client.ExtraHeaders)
+			return transport.ToolCallResult{Content: map[string]any{"ok": true}}, nil
+		})
+
+		r := &runtimeRunner{
+			transport:   transport.NewClient(nil),
+			globalFlags: &GlobalFlags{},
+			auditSink:   audit.NopSink{},
+			agentMetadata: &agentMetadataSnapshot{
+				version: "5.0.0",
+				ext:     `{"ua":"prewarm-test"}`,
+			},
+		}
+		if _, err := r.executeInvocation(context.Background(), "https://mcp-gw.dingtalk.com/server/contact", executor.Invocation{
+			CanonicalProduct: "contact",
+			Tool:             "get_self",
+		}); err != nil {
+			t.Fatalf("executeInvocation failed: %v", err)
+		}
+		if !<-overlapped || !<-overlapped {
+			t.Fatal("runtimeContextResolve did not overlap with runnerResolveAuthSnapshot")
+		}
+		if got := rtCalls.Load(); got != 1 {
+			t.Fatalf("runtimeContextResolve calls = %d, want 1", got)
+		}
+		if captured[runtimecontext.HeaderName] != `{"umid":"prewarm-token","agent_id":0}` {
+			t.Fatalf("runtime header = %q", captured[runtimecontext.HeaderName])
+		}
+		if captured[transport.HeaderAgentVersion] != "5.0.0" || captured[transport.HeaderAgentExt] != `{"ua":"prewarm-test"}` {
+			t.Fatalf("agent metadata headers = %#v", captured)
+		}
+	})
+
+	t.Run("trusted mcp-meta overlaps runtimeContextResolve with runnerResolveAuthSnapshot without agent metadata", func(t *testing.T) {
+		var rtCalls atomic.Int32
+		rtEntered := make(chan struct{})
+		authEntered := make(chan struct{})
+		overlapped := make(chan bool, 2)
+
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			if rtCalls.Add(1) == 1 {
+				close(rtEntered)
+				select {
+				case <-authEntered:
+					overlapped <- true
+				case <-time.After(2 * time.Second):
+					overlapped <- false
+				}
+			}
+			return runtimecontext.ReadyResultForTest("meta-prewarm-token")
+		})
+		testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
+			close(authEntered)
+			select {
+			case <-rtEntered:
+				overlapped <- true
+			case <-time.After(2 * time.Second):
+				overlapped <- false
+			}
+			return AccessTokenSnapshot{AccessToken: "auth-token"}, nil
+		})
+		var captured map[string]string
+		testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, _, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+			captured = maps.Clone(client.ExtraHeaders)
+			return transport.ToolCallResult{Content: map[string]any{"ok": true}}, nil
+		})
+
+		r := &runtimeRunner{
+			transport:   transport.NewClient(nil),
+			globalFlags: &GlobalFlags{},
+			auditSink:   audit.NopSink{},
+		}
+		if _, err := r.executeInvocation(context.Background(), "https://mcp-gw.dingtalk.com/server/mcp-meta", executor.Invocation{
+			CanonicalProduct: mcpMetaServerID,
+			Tool:             mcpMetaURLTool,
+		}); err != nil {
+			t.Fatalf("trusted mcp-meta executeInvocation failed: %v", err)
+		}
+		if !<-overlapped || !<-overlapped {
+			t.Fatal("trusted mcp-meta runtimeContextResolve did not overlap with runnerResolveAuthSnapshot")
+		}
+		if got := rtCalls.Load(); got != 1 {
+			t.Fatalf("trusted mcp-meta runtimeContextResolve calls = %d, want 1", got)
+		}
+		if captured[runtimecontext.HeaderName] != `{"umid":"meta-prewarm-token","agent_id":0}` {
+			t.Fatalf("trusted mcp-meta runtime header = %q", captured[runtimecontext.HeaderName])
+		}
+		if hasHeaderFold(captured, transport.HeaderAgentVersion) || hasHeaderFold(captured, transport.HeaderAgentExt) {
+			t.Fatalf("trusted mcp-meta leaked agent metadata: %#v", captured)
+		}
+	})
+
+	t.Run("untrusted mcp-meta, plugin, runner, dry-run, and mock never prewarm runtime context", func(t *testing.T) {
+		var rtCalls atomic.Int32
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			rtCalls.Add(1)
+			return runtimecontext.ReadyResultForTest("must-not-be-called")
+		})
+		testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
+			return AccessTokenSnapshot{AccessToken: "auth-token"}, nil
+		})
+		testseam.Swap(t, &runnerCallTool, func(_ *transport.Client, _ context.Context, _, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+			return transport.ToolCallResult{Content: map[string]any{"ok": true}}, nil
+		})
+
+		r := &runtimeRunner{
+			transport:   transport.NewClient(nil),
+			globalFlags: &GlobalFlags{},
+			auditSink:   audit.NopSink{},
+		}
+
+		// Untrusted mcp-meta endpoint.
+		if _, err := r.executeInvocation(context.Background(), "https://custom-meta.example.com/mcp", executor.Invocation{
+			CanonicalProduct: mcpMetaServerID,
+			Tool:             mcpMetaURLTool,
+		}); err != nil {
+			t.Fatalf("untrusted mcp-meta failed: %v", err)
+		}
+
+		// Trusted mcp-meta endpoint overridden by an untrusted MCP base URL.
+		restoreOverride := authpkg.PushMCPBaseURLOverride("http://127.0.0.1:18080")
+		if _, err := r.executeInvocation(context.Background(), "https://mcp-gw.dingtalk.com/server/mcp-meta", executor.Invocation{
+			CanonicalProduct: mcpMetaServerID,
+			Tool:             mcpMetaURLTool,
+		}); err != nil {
+			restoreOverride()
+			t.Fatalf("overridden untrusted mcp-meta failed: %v", err)
+		}
+		restoreOverride()
+
+		// Plugin auth.
+		registerPluginHTTPServer(mcptypes.ServerDescriptor{
+			Key:      "prewarm-plugin",
+			Endpoint: "https://plugin.example.test",
+			CLI:      mcptypes.CLIOverlay{ID: "prewarm-plugin"},
+		})
+		if _, err := r.executeInvocation(context.Background(), "https://plugin.example.test", executor.Invocation{
+			CanonicalProduct: "prewarm-plugin",
+			Tool:             "tool",
+		}); err != nil {
+			t.Fatalf("plugin invocation failed: %v", err)
+		}
+
+		// Runner product with untrusted endpoint fails validation before header resolution and must not prewarm.
+		if _, err := r.executeInvocation(context.Background(), "https://untrusted.example.test/runner", executor.Invocation{
+			CanonicalProduct: xiaodingRunnerProductID,
+			Tool:             "run",
+		}); err == nil {
+			t.Fatal("expected invalid runner endpoint error")
+		}
+
+		// Dry-run.
+		if _, err := r.executeInvocation(context.Background(), "https://mcp-gw.dingtalk.com/server/contact", executor.Invocation{
+			CanonicalProduct: "contact",
+			Tool:             "get_self",
+			DryRun:           true,
+		}); err != nil {
+			t.Fatalf("dry-run failed: %v", err)
+		}
+
+		// Mock mode.
+		mockRunner := &runtimeRunner{
+			transport:   transport.NewClient(nil),
+			globalFlags: &GlobalFlags{Mock: true},
+			auditSink:   audit.NopSink{},
+		}
+		if _, err := mockRunner.executeInvocation(context.Background(), "https://mcp-gw.dingtalk.com/server/contact", executor.Invocation{
+			CanonicalProduct: "contact",
+			Tool:             "get_self",
+		}); err != nil {
+			t.Fatalf("mock invocation failed: %v", err)
+		}
+
+		if got := rtCalls.Load(); got != 0 {
+			t.Fatalf("isolated paths unexpectedly invoked runtimeContextResolve %d times", got)
+		}
+	})
+
+	t.Run("auth failure returns promptly without race on captured runtimeContextResolve", func(t *testing.T) {
+		done := make(chan struct{})
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			defer close(done)
+			return runtimecontext.ReadyResultForTest("unused-on-auth-error")
+		})
+		testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
+			return AccessTokenSnapshot{}, apperrors.NewAuth("not logged in", apperrors.WithReason("not_authenticated"))
+		})
+
+		r := &runtimeRunner{
+			transport:   transport.NewClient(nil),
+			globalFlags: &GlobalFlags{},
+			auditSink:   audit.NopSink{},
+		}
+		_, err := r.executeInvocation(context.Background(), "https://mcp-gw.dingtalk.com/server/contact", executor.Invocation{
+			CanonicalProduct: "contact",
+			Tool:             "get_self",
+		})
+		if err == nil || !isAuthError(err) {
+			t.Fatalf("auth failure error = %v, want auth error", err)
+		}
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("prewarmed goroutine did not finish")
+		}
+	})
+
+	t.Run("legacy resolveMCPRequestHeadersForRunner and resolveMCPMetaRequestHeaders delegate cleanly", func(t *testing.T) {
+		testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+			return runtimecontext.ReadyResultForTest("delegated-token")
+		})
+		r := &runtimeRunner{
+			transport:   transport.NewClient(nil),
+			globalFlags: &GlobalFlags{},
+			auditSink:   audit.NopSink{},
+		}
+		h := resolveMCPRequestHeadersForRunner(context.Background(), r, executor.Invocation{CanonicalProduct: "contact", Tool: "get_self"}, "https://mcp-gw.dingtalk.com/server/contact")
+		if h[runtimecontext.HeaderName] != `{"umid":"delegated-token","agent_id":0}` {
+			t.Fatalf("delegated runner headers = %#v", h)
+		}
+		meta := resolveMCPMetaRequestHeaders("https://mcp-gw.dingtalk.com/server/mcp-meta", map[string]string{"X-Keep": "1"})
+		if meta["X-Keep"] != "1" || meta[runtimecontext.HeaderName] != `{"umid":"delegated-token","agent_id":0}` {
+			t.Fatalf("delegated meta headers = %#v", meta)
+		}
+	})
 }

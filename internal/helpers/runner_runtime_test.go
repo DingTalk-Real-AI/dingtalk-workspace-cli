@@ -46,15 +46,20 @@ type fakeRunnerBridge struct {
 	claimErr      error
 	startResp     runnerStartData
 	startErr      error
+	startFn       func(runnerStartRequest) (runnerStartData, error)
+	starts        []runnerStartRequest
 	eventResp     runnerEventData
 	eventErr      error
 	eventFn       func(runnerEventRequest) (runnerEventData, error)
 	completeErr   error
 	completeFn    func(runnerCompleteRequest) (runnerCompleteData, error)
 	unregisterErr error
+	notifyErr     error
+	notifyFn      func(runnerNotifyRequest) (runnerNotifyData, error)
 	events        []runnerEventRequest
 	completions   []runnerCompleteRequest
 	unregisters   []runnerUnregisterRequest
+	notifies      []runnerNotifyRequest
 	completeCh    chan runnerCompleteRequest
 }
 
@@ -86,10 +91,15 @@ func (f *fakeRunnerBridge) Claim(_ context.Context, _ runnerClaimRequest) (runne
 	f.claimQueue = f.claimQueue[1:]
 	return next, nil
 }
-func (f *fakeRunnerBridge) Start(_ context.Context, _ runnerStartRequest) (runnerStartData, error) {
+func (f *fakeRunnerBridge) Start(_ context.Context, req runnerStartRequest) (runnerStartData, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.startResp, f.startErr
+	f.starts = append(f.starts, req)
+	fn, resp, err := f.startFn, f.startResp, f.startErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return resp, err
 }
 func (f *fakeRunnerBridge) ReportEvent(_ context.Context, req runnerEventRequest) (runnerEventData, error) {
 	f.mu.Lock()
@@ -122,6 +132,16 @@ func (f *fakeRunnerBridge) Unregister(_ context.Context, req runnerUnregisterReq
 		return runnerUnregisterData{}, f.unregisterErr
 	}
 	return runnerUnregisterData{BindingID: req.BindingID, State: "unregistered"}, nil
+}
+func (f *fakeRunnerBridge) NotifyOwner(_ context.Context, req runnerNotifyRequest) (runnerNotifyData, error) {
+	f.mu.Lock()
+	f.notifies = append(f.notifies, req)
+	fn, err := f.notifyFn, f.notifyErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return runnerNotifyData{EventID: req.EventID, DeliveryState: "bridged", BridgeReady: req.ChatID != ""}, err
 }
 
 type fakeRunnerProgressForwarder struct {
@@ -1357,7 +1377,7 @@ func TestCrossPlatformCoverageRunnerSessionRoundTripAndStrictResume(t *testing.T
 		Instruction: "resume missing", ResumeSessionID: "missing-thread-id", ResumeStrict: true,
 	})
 	comp3 := <-bridge.completeCh
-	if comp3.Status != "failed" || comp3.ErrorCode != "RESUME_FAILED" {
+	if comp3.Status != "failed" || comp3.ErrorCode != "RESUME_FAILED" || !strings.Contains(comp3.ErrorMsg, "[LOCAL_PROOF_MISSING]") {
 		t.Fatalf("turn 3 completion = %+v, want RESUME_FAILED", comp3)
 	}
 	if got := runnerSessions(codexFwd, "conv-1").currentID(); got != threadID {
@@ -1410,8 +1430,41 @@ func TestCrossPlatformCoverageRunnerSessionRoundTripAndStrictResume(t *testing.T
 		Instruction: "strict", ResumeSessionID: threadID, ResumeStrict: true,
 	})
 	comp7 := <-bridge.completeCh
-	if bytes.Contains(mismatchWrites.Bytes(), []byte(`"method":"turn/start"`)) || !bytes.Contains(mismatchWrites.Bytes(), []byte(`"method":"thread/resume"`)) || comp7.Status != "failed" || comp7.ErrorCode != "RESUME_FAILED" {
+	if bytes.Contains(mismatchWrites.Bytes(), []byte(`"method":"turn/start"`)) || !bytes.Contains(mismatchWrites.Bytes(), []byte(`"method":"thread/resume"`)) || comp7.Status != "failed" || comp7.ErrorCode != "RESUME_FAILED" || !strings.Contains(comp7.ErrorMsg, "[THREAD_MISMATCH]") {
 		t.Fatalf("strict mismatch completion = %+v, want RESUME_FAILED", comp7)
+	}
+
+	// A previous writer releases the same thread. Retry only the handshake.
+	var wire bufferWriteCloser
+	c := unitCodexClient(&wire,
+		codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(`{}`)},
+		codexRPCMessage{ID: codexIntPtr(2), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(3), Error: &codexRPCError{Code: -32600, Message: "thread private already has an active writer"}},
+		codexRPCMessage{ID: codexIntPtr(4), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(5), Result: resumeResp},
+		codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"` + threadID + `","turn":{"status":"completed","items":[{"type":"agentMessage","text":"ok"}]}}`)})
+	testseam.Swap(t, &codexNewAppServerClient, func(context.Context, string, []string, string) (*codexAppServerClient, error) { return c, nil })
+	task := runnerClaimedTask{TaskID: "t8", AssignmentID: "a8", SessionKey: "conv-8", Instruction: "continue", ResumeSessionID: threadID, ResumeStrict: true}
+	w.executeTask(t.Context(), task)
+	if comp := <-bridge.completeCh; comp.Status != "completed" || comp.Meta.ExternalSessionID != threadID ||
+		strings.Count(wire.String(), "thread/read") != 2 || strings.Count(wire.String(), "thread/resume") != 2 ||
+		strings.Count(wire.String(), "turn/start") != 1 || strings.Contains(wire.String(), "thread/start") {
+		t.Fatalf("resume after release: %+v, %s", comp, wire.String())
+	}
+
+	// The session map changes after sending. Never replay an ambiguous turn.
+	var changed bufferWriteCloser
+	c = unitCodexClient(&changed,
+		codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(`{}`)},
+		codexRPCMessage{ID: codexIntPtr(2), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(3), Result: resumeResp},
+		codexRPCMessage{Method: "item/started", Params: json.RawMessage(`{"threadId":"` + threadID + `","item":{"id":"1","type":"agentMessage","phase":"commentary","text":"running"}}`)},
+		codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"` + threadID + `","turn":{"status":"completed","items":[{"type":"agentMessage","text":"ok"}]}}`)})
+	_, _, err = w.forwardTurn(t.Context(), task.SessionKey, threadID, task, func(agentProgress) {
+		w.fwd.(*codexAppServerForwarder).sessions.setThreadID(codexManagedConversationKey(task.SessionKey), "changed")
+	})
+	if err != resumeAfterTurn || strings.Count(changed.String(), "turn/start") != 1 {
+		t.Fatalf("changed mapping: %v %s", err, changed.String())
 	}
 }
 
@@ -1529,6 +1582,8 @@ func TestCrossPlatformCoverageRunnerCodexResumeRecovery(t *testing.T) {
 		client := unitCodexClient(&wire, codexRPCMessage{ID: codexIntPtr(1), Result: raw})
 		if _, err := f.runnerResumeParams(t.Context(), client, "stale"); !errors.Is(err, tc.want) {
 			t.Fatalf("saved thread %s in %s: %v", tc.savedID, tc.savedDir, err)
+		} else if tc.savedID == "stale" && classifyCodexResume(err, true) != resumeWorkspace {
+			t.Fatal("workspace failure lost its sanitized reason")
 		}
 	}
 	f.workDir = dir
@@ -1668,6 +1723,69 @@ func TestCrossPlatformCoverageRunnerCompletionWaitsForSamePathReplay(t *testing.
 			t.Fatalf("same-path result: %v, calls=%d", err, len(bridge.completions))
 		}
 	})
+}
+
+func TestCrossPlatformCoverageRunnerCodexResumeFailures(t *testing.T) {
+	dir := t.TempDir()
+	f := &codexAppServerForwarder{workDir: dir, developerInstructions: runnerCodexDeveloperInstructions}
+	read, _ := json.Marshal(map[string]any{"thread": map[string]string{"id": "private", "cwd": dir}})
+	busy := &codexRPCError{Code: -32600, Message: "thread private already has an active writer"}
+	loading := &codexRPCError{Code: -32600, Message: "thread not loaded: private"}
+	for _, tc := range []struct {
+		name               string
+		readErr, resumeErr *codexRPCError
+		want               *runnerCodexResumeError
+		attempts           int
+	}{
+		{"busy", nil, busy, resumeBusy, 3},
+		{"loading", loading, nil, resumeNotLoaded, 3},
+		{"missing", &codexRPCError{Message: "thread not found: private"}, nil, resumeMissing, 1},
+		{"read", &codexRPCError{Message: "private"}, nil, resumeUnreadable, 1},
+		{"resume", nil, &codexRPCError{Message: "private"}, resumeRejected, 1},
+		{"permissions", nil, nil, resumePermissions, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var wire bufferWriteCloser
+				var frames []codexRPCMessage
+				for range tc.attempts {
+					frames = append(frames, codexRPCMessage{ID: codexIntPtr(len(frames) + 1), Result: read, Error: tc.readErr})
+					if tc.readErr == nil {
+						frames = append(frames, codexRPCMessage{ID: codexIntPtr(len(frames) + 1), Result: read, Error: tc.resumeErr})
+					}
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				id, err := f.resumeRunnerThread(ctx, unitCodexClient(&wire, frames...), "private", runnerTurn{strictID: "private"})
+				if id != "" || err != tc.want || !errors.Is(err, errRunnerResumeStrictFailed) ||
+					strings.Count(wire.String(), "thread/read") != tc.attempts || strings.Contains(err.Error(), "private") {
+					t.Fatalf("got %q %v, wire %s", id, err, wire.String())
+				}
+			})
+		})
+	}
+	for _, raw := range []string{`{}`, `{"thread":{"id":"private","cwd":"relative"}}`} {
+		client := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(raw)})
+		if _, err := f.runnerResumeParams(t.Context(), client, "private"); !errors.Is(err, errRunnerResumeStrictFailed) {
+			t.Fatal(err)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(time.Millisecond, cancel)
+		c := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{ID: codexIntPtr(1), Error: loading})
+		if _, err := f.resumeRunnerThread(ctx, c, "private", runnerTurn{}); err != context.Canceled {
+			t.Fatalf("cancel during backoff: %v", err)
+		}
+	})
+	stderr := captureDocFragmentStderr(t, func() {
+		w := runnerWorker{binding: runnerBinding{Channel: "codex"}}
+		w.logError("execute", "private", "RESUME_FAILED", classifyCodexResume(busy, false))
+	})
+	if !strings.Contains(stderr, "reason=ACTIVE_WRITER") || strings.Contains(stderr, "private") {
+		t.Fatal(stderr)
+	}
 }
 
 func TestCrossPlatformCoverageRunnerSessionFailureBoundaries(t *testing.T) {
@@ -1901,5 +2019,135 @@ func TestCrossPlatformCoverageRunnerOrcaDashPrefixedPromptMatch(t *testing.T) {
 		if got := limited.newTurn(nil, prompt); !slices.Equal(got, limited.Entries[1:]) {
 			t.Fatalf("freshToolTurn missed dash-prefixed prompt stored as %q", stored)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageRunnerStartTaskWithRetry(t *testing.T) {
+	testseam.Swap(t, &runnerStartRetryBackoff, time.Millisecond)
+
+	t.Run("retries transient transport errors and succeeds", func(t *testing.T) {
+		attempts := 0
+		bridge := &fakeRunnerBridge{
+			startFn: func(req runnerStartRequest) (runnerStartData, error) {
+				attempts++
+				if attempts < 3 {
+					return runnerStartData{}, errors.New("dial tcp: i/o timeout")
+				}
+				return runnerStartData{TaskID: "t1", State: "running"}, nil
+			},
+		}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t1", AssignmentID: "a1"}
+		resp, err := w.startTaskWithRetry(t.Context(), &req)
+		if err != nil || resp.State != "running" || attempts != 3 {
+			t.Fatalf("resp=%+v err=%v attempts=%d", resp, err, attempts)
+		}
+	})
+
+	t.Run("exhausts transient retries and returns last error", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{startErr: errors.New("connection reset by peer")}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t2", AssignmentID: "a2"}
+		if _, err := w.startTaskWithRetry(t.Context(), &req); err == nil || len(bridge.starts) != runnerStartMaxAttempts {
+			t.Fatalf("err=%v starts=%d", err, len(bridge.starts))
+		}
+	})
+
+	t.Run("does not retry business or terminal rpc errors", func(t *testing.T) {
+		for _, code := range []string{runnerErrTaskConflict, runnerErrRunnerRevoked, runnerErrInvalidArgument} {
+			bridge := &fakeRunnerBridge{startErr: &runnerRPCError{Code: code}}
+			w := &runnerWorker{client: bridge}
+			req := runnerStartRequest{BindingID: "b1", TaskID: "t3", AssignmentID: "a3"}
+			if _, err := w.startTaskWithRetry(t.Context(), &req); err == nil || len(bridge.starts) != 1 {
+				t.Fatalf("code=%s err=%v starts=%d", code, err, len(bridge.starts))
+			}
+		}
+		if isRunnerStartRetryableErr(nil) || isRunnerStartRetryableErr(context.Canceled) {
+			t.Fatal("nil and context.Canceled must not be retryable")
+		}
+	})
+
+	t.Run("strips unsupported operations field before retry", func(t *testing.T) {
+		bridge := &fakeRunnerBridge{
+			startFn: func(req runnerStartRequest) (runnerStartData, error) {
+				if len(req.Operations) > 0 {
+					return runnerStartData{}, errors.New("unknown field \"operations\"")
+				}
+				return runnerStartData{TaskID: "t4", State: "running"}, nil
+			},
+		}
+		w := &runnerWorker{client: bridge}
+		req := runnerStartRequest{BindingID: "b1", TaskID: "t4", AssignmentID: "a4", Operations: []string{runnerOpELTaskV1}}
+		resp, err := w.startTaskWithRetry(t.Context(), &req)
+		if err != nil || resp.State != "running" || len(req.Operations) != 0 || len(bridge.starts) != 2 {
+			t.Fatalf("resp=%+v err=%v ops=%v starts=%d", resp, err, req.Operations, len(bridge.starts))
+		}
+	})
+
+	t.Run("cancels promptly during retry backoff", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			testseam.Swap(t, &runnerStartRetryBackoff, time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			bridge := &fakeRunnerBridge{startErr: errors.New("temporary network flap")}
+			w := &runnerWorker{client: bridge}
+			req := runnerStartRequest{BindingID: "b1", TaskID: "t5", AssignmentID: "a5"}
+			done := make(chan error, 1)
+			go func() {
+				_, err := w.startTaskWithRetry(ctx, &req)
+				done <- err
+			}()
+			synctest.Wait()
+			cancel()
+			err := <-done
+			if !errors.Is(err, context.Canceled) || len(bridge.starts) != 1 {
+				t.Fatalf("err=%v starts=%d", err, len(bridge.starts))
+			}
+		})
+	})
+}
+
+func TestCrossPlatformCoverageRunnerWorkerPassesDeviceStreamSourceID(t *testing.T) {
+	bridge := &fakeRunnerBridge{}
+	testseam.Swap(t, &runnerNewBridgeClient, func() runnerBridgeClient { return bridge })
+	testseam.Swap(t, &runnerNewForwarder, func(context.Context, runnerBinding) (forwarder, error) {
+		return &fakeRunnerProgressForwarder{}, nil
+	})
+
+	runOnce := func(binding runnerBinding) string {
+		t.Helper()
+		var gotSourceID string
+		ctx, cancel := context.WithCancel(t.Context())
+		testseam.Swap(t, &internalPersonalEventConsumer, func(c context.Context, eventKey string, cb InternalPersonalEventCallbacks) error {
+			if eventKey != personal.EventXiaodingTaskAvailable {
+				t.Errorf("unexpected eventKey %q", eventKey)
+			}
+			gotSourceID = cb.SourceID
+			cancel()
+			<-c.Done()
+			return nil
+		})
+		if err := runRunnerWorker(ctx, binding); err != nil {
+			t.Fatalf("runRunnerWorker(%s) error = %v", binding.BindingID, err)
+		}
+		return gotSourceID
+	}
+
+	srcA1 := runOnce(runnerBinding{BindingID: "lr-a1", DeviceID: "dev-machine-a", Name: "MacA-Codex", Channel: "codex"})
+	srcA2 := runOnce(runnerBinding{BindingID: "lr-a2", DeviceID: "dev-machine-a", Name: "MacA-Orca", Channel: "orca"})
+	srcB := runOnce(runnerBinding{BindingID: "lr-b1", DeviceID: "dev-machine-b", Name: "MacB-Codex", Channel: "codex"})
+	srcEmpty := runOnce(runnerBinding{BindingID: "lr-legacy", DeviceID: "", Name: "Legacy", Channel: "codex"})
+
+	if srcA1 == "" || srcA1 != runnerPersonalStreamSourceID("dev-machine-a") {
+		t.Fatalf("srcA1 = %q, want %q", srcA1, runnerPersonalStreamSourceID("dev-machine-a"))
+	}
+	if srcA1 != srcA2 {
+		t.Fatalf("same-device runners must share sourceId: %q vs %q", srcA1, srcA2)
+	}
+	if srcB == "" || srcB == srcA1 {
+		t.Fatalf("distinct devices must use distinct sourceIds: A=%q B=%q", srcA1, srcB)
+	}
+	if srcEmpty != "" {
+		t.Fatalf("empty DeviceID should pass empty SourceID override, got %q", srcEmpty)
 	}
 }

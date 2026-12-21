@@ -273,6 +273,103 @@ func TestChangedTestPackagesShardSelectionRejectsMissingShardArgument(t *testing
 	}
 }
 
+func TestChangedTestPackagesScopedCoverageExcludesTestSuitesAndCoversNonTestShards(t *testing.T) {
+	repository := newShardChangedPackagesRepository(t)
+	baseRef := commitChangedTestPackagesFixture(t, repository, "initial shard fixture")
+
+	writeChangedTestPackagesFixture(t, repository, "core/core.go", `package core
+
+func Value() string {
+	return "changed core"
+}
+`)
+	writeChangedTestPackagesFixture(t, repository, "test/scripts/scripts.go", `package scripts
+
+import "example.com/shardfixture/core"
+
+func Value() string {
+	return core.Value() + " scripts changed"
+}
+`)
+	headRef := commitChangedTestPackagesFixture(t, repository, "change core and test/scripts")
+
+	changedCoverage := runChangedTestPackages(t, repository, "changed-coverage", baseRef, headRef)
+	if want := []string{"example.com/shardfixture/core"}; !slices.Equal(changedCoverage, want) {
+		t.Fatalf("changed-coverage = %q, want %q (test/* must be excluded)", changedCoverage, want)
+	}
+
+	coverageShards := []string{"app", "cli", "generators", "helpers", "remaining"}
+	owner := map[string]string{}
+	var union []string
+	for _, shard := range coverageShards {
+		output := runChangedTestPackagesCommand(
+			t,
+			repository,
+			filepath.Join(repository, "scripts", "ci", "changed-test-packages.sh"),
+			"list-coverage-shard",
+			shard,
+			baseRef,
+			headRef,
+		)
+		for _, pkg := range strings.Fields(output) {
+			if previous, ok := owner[pkg]; ok {
+				t.Fatalf("package %q selected by both coverage shard %q and %q", pkg, previous, shard)
+			}
+			owner[pkg] = shard
+			union = append(union, pkg)
+		}
+	}
+
+	slices.Sort(union)
+	wantUnion := []string{
+		"example.com/shardfixture/core",
+		"example.com/shardfixture/internal/app",
+		"example.com/shardfixture/internal/cli",
+		"example.com/shardfixture/internal/generator/gen",
+		"example.com/shardfixture/internal/helpers",
+		"example.com/shardfixture/pkg/extra",
+	}
+	if !slices.Equal(union, wantUnion) {
+		t.Fatalf("scoped coverage shard union = %q, want %q", union, wantUnion)
+	}
+	if owner["example.com/shardfixture/pkg/extra"] != "remaining" {
+		t.Fatalf("pkg/extra shard = %q, want remaining", owner["example.com/shardfixture/pkg/extra"])
+	}
+}
+
+func TestChangedTestPackagesScopedCoverageReturnsEmptyForTestOnlyChanges(t *testing.T) {
+	repository := newShardChangedPackagesRepository(t)
+	baseRef := commitChangedTestPackagesFixture(t, repository, "initial shard fixture")
+
+	writeChangedTestPackagesFixture(t, repository, "test/scripts/scripts.go", `package scripts
+
+import "example.com/shardfixture/core"
+
+func Value() string {
+	return core.Value() + " test-only change"
+}
+`)
+	headRef := commitChangedTestPackagesFixture(t, repository, "change test/scripts only")
+
+	if changed := runChangedTestPackages(t, repository, "changed-coverage", baseRef, headRef); len(changed) != 0 {
+		t.Fatalf("changed-coverage = %q, want empty for test-only diff", changed)
+	}
+	for _, shard := range []string{"app", "cli", "generators", "helpers", "remaining"} {
+		output := runChangedTestPackagesCommand(
+			t,
+			repository,
+			filepath.Join(repository, "scripts", "ci", "changed-test-packages.sh"),
+			"list-coverage-shard",
+			shard,
+			baseRef,
+			headRef,
+		)
+		if pkgs := strings.Fields(output); len(pkgs) != 0 {
+			t.Fatalf("coverage shard %s = %q, want empty for test-only diff", shard, pkgs)
+		}
+	}
+}
+
 func runChangedTestPackagesShard(t *testing.T, repository, shard, baseRef, headRef string) []string {
 	t.Helper()
 

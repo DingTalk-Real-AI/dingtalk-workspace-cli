@@ -10,7 +10,6 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -86,20 +85,10 @@ func TestCrossPlatformCoverageReportScheduledCreateRunnerFailureDelivery(t *test
 			t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 			// ExecuteC bypasses the CLI logger teardown; close before TempDir cleanup.
 			t.Cleanup(CloseFileLogger)
-			// runSingle prefetches the runtime token in a background goroutine;
-			// the real token manager writes into DWS_CONFIG_DIR and would race
-			// the TempDir cleanup. Stub the seam and join it before restore.
-			prefetchDone := make(chan struct{})
+			// Explicit-token invocations must not prefetch stored credentials in the background.
 			testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {
-				defer close(prefetchDone)
-				return "fixture-token", nil
-			})
-			t.Cleanup(func() {
-				select {
-				case <-prefetchDone:
-				case <-time.After(5 * time.Second):
-					t.Error("token prefetch did not finish before restoring its stub")
-				}
+				t.Error("explicit token invocation must not prefetch stored credentials")
+				return "", errors.New("unexpected stored token prefetch")
 			})
 			calls := 0
 			testseam.Swap(t, &runnerCallTool, func(_ *transport.Client, _ context.Context, _, tool string, args map[string]any) (transport.ToolCallResult, error) {

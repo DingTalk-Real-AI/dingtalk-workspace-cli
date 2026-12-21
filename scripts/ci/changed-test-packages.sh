@@ -4,27 +4,29 @@
 
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+DEFAULT_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="${DWS_TEST_PACKAGES_ROOT:-$DEFAULT_ROOT}"
 
 usage() {
   printf '%s\n' \
-    "usage: $0 <changed|list> BASE_REF HEAD_REF" \
-    "       $0 list-shard SHARD BASE_REF HEAD_REF" >&2
+    "usage: $0 <changed|changed-coverage|list> BASE_REF HEAD_REF" \
+    "       $0 <list-shard|list-coverage-shard> SHARD BASE_REF HEAD_REF" >&2
   exit 2
 }
 
 # list-shard narrows the impacted set to one test shard so focused CI runs can
 # fan the same package plan across the shard matrix instead of testing every
-# impacted package in a single long-lived job.
+# impacted package in a single long-lived job. list-coverage-shard applies the
+# same fan-out over the scoped coverage domain (excluding test/* suites).
 SHARD=""
 case "${1:-}" in
-  changed|list)
+  changed|changed-coverage|list)
     [ "$#" -eq 3 ] || usage
     MODE="$1"
     BASE_REF="$2"
     HEAD_REF="$3"
     ;;
-  list-shard)
+  list-shard|list-coverage-shard)
     [ "$#" -eq 4 ] || usage
     MODE="$1"
     SHARD="$2"
@@ -139,12 +141,28 @@ done < "$files"
 # shard would let a mistyped CI shard name skip every test and still succeed.
 emit_selection() {
   selection="$1"
+  if [ "$MODE" = changed-coverage ]; then
+    module="$(go list -m)"
+    while IFS= read -r package; do
+      [ -n "$package" ] || continue
+      case "$package" in
+        "$module/test"|"$module/test/"*) ;;
+        *) printf '%s\n' "$package" ;;
+      esac
+    done < "$selection"
+    return 0
+  fi
   if [ -z "$SHARD" ]; then
     cat "$selection"
     return 0
   fi
   shard_packages="$workdir/shard-packages"
-  "$ROOT/scripts/ci/test-packages.sh" list "$SHARD" > "$shard_packages"
+  shard_list_mode="list"
+  if [ "$MODE" = list-coverage-shard ]; then
+    shard_list_mode="list-scoped-coverage"
+  fi
+  DWS_TEST_PACKAGES_ROOT="$ROOT" \
+    "$DEFAULT_ROOT/scripts/ci/test-packages.sh" "$shard_list_mode" "$SHARD" > "$shard_packages"
   LC_ALL=C sort -u "$shard_packages" -o "$shard_packages"
   LC_ALL=C sort -u "$selection" -o "$selection"
   # An empty intersection is a normal outcome for a shard no change touched, so
@@ -153,7 +171,7 @@ emit_selection() {
 }
 
 LC_ALL=C sort -u "$changed_packages" -o "$changed_packages"
-if [ "$MODE" = changed ] || [ ! -s "$changed_packages" ]; then
+if [ "$MODE" = changed ] || [ "$MODE" = changed-coverage ] || [ ! -s "$changed_packages" ]; then
   emit_selection "$changed_packages"
   exit 0
 fi

@@ -227,6 +227,8 @@ func TestDisableKeychainOverwrite(t *testing.T) {
 
 func stubMacOSSystemDEK(t *testing.T, systemDEK []byte, getErr error) *int {
 	t.Helper()
+	resetSystemDEKCache()
+	t.Cleanup(resetSystemDEKCache)
 
 	defaultKeychainPath := filepath.Join(t.TempDir(), "login.keychain-db")
 	if err := os.WriteFile(defaultKeychainPath, nil, 0600); err != nil {
