@@ -72,6 +72,15 @@ type BusEntry struct {
 // bus daemon bound (a private per-user runtime path on Unix and a named pipe
 // on Windows).
 func (e BusEntry) IPCEndpoint() string {
+	canonical := e.canonicalEndpoint()
+	if e.Meta != nil && (e.HolderPID == 0 || e.Meta.BusPID == e.HolderPID) &&
+		validRecordedEndpoint(e.Meta.IPCEndpoint, canonical) {
+		return e.Meta.IPCEndpoint
+	}
+	return canonical
+}
+
+func (e BusEntry) canonicalEndpoint() string {
 	hash := e.ClientIDHash
 	if e.IdentityHash != "" {
 		hash = e.IdentityHash
@@ -290,9 +299,16 @@ func QueryEntry(entry BusEntry) EntryStatus {
 	if entry.State != BusStateRunning {
 		return out
 	}
-	live, err := queryStatus(entry.IPCEndpoint())
-	if err == nil {
+	primary := entry.canonicalEndpoint()
+	if live, err := queryStatus(primary); err == nil {
 		out.Live = live
+		return out
+	}
+	for _, fallback := range discoverFallbackEndpoints(entry.WorkDir, primary, entry.HolderPID) {
+		if live, err := queryStatus(fallback); err == nil {
+			out.Live = live
+			return out
+		}
 	}
 	return out
 }

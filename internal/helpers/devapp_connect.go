@@ -228,12 +228,12 @@ func buildConnectPlan(channel, clientID, robotCode string) map[string]any {
 		if channel == "qoder" || channel == "qoderwork" {
 			return map[string]any{
 				"method":  "stream-bridge-qoder-stream",
-				"summary": fmt.Sprintf("Go 原生 Stream 建联，转发到本地 %s 的常驻 qodercli stream-json 子进程", spec.app),
+				"summary": fmt.Sprintf("Go 原生 Stream 建联，转发到本地 %s 的 qodercli stream-json 无头命令", spec.app),
 				"steps": []string{
 					"自动定位 qodercli（PATH 或 app 自带）",
 					"用 clientId/clientSecret 起 Stream，注册 TOPIC_ROBOT 回调",
-					"启动并复用 qodercli --print --output-format stream-json --input-format stream-json",
-					"收到消息 → 按 conversationId 传入 Qoder session_id → 读取 assistant/result JSON 作为回复",
+					"按轮调用 qodercli --print --output-format stream-json，并通过 stdin 传入提示词",
+					"收到消息 → 按 conversationId 传入 --session-id / --resume → 读取 assistant/result JSON 作为回复",
 					"经 sessionWebhook/AI 卡片把回复发回钉钉，并记录发送成功/失败",
 				},
 			}

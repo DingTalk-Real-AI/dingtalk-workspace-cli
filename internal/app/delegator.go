@@ -15,7 +15,6 @@ package app
 
 import (
 	"context"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"unicode"
@@ -212,9 +211,7 @@ func installDelegatorInvocationHooks(cmd *cobra.Command, scope *delegatorInvocat
 // 委托信息只交给已知的 HTTPS 网关。自定义端点、换票、发现及插件请求不继承。
 func applyDelegatorHeaders(ctx context.Context, headers map[string]string, endpoint string, invocation executor.Invocation, excluded bool) map[string]string {
 	requestmeta.RemoveDelegatorHeaders(headers)
-	target, err := url.Parse(endpoint)
-	if excluded || err != nil || target.Scheme != "https" || target.User != nil ||
-		(target.Port() != "" && target.Port() != "443") || !isDingTalkMCPGatewayHost(target.Hostname()) ||
+	if excluded || !isTrustedDingTalkMCPGatewayEndpoint(endpoint) ||
 		strings.EqualFold(strings.TrimSpace(invocation.CanonicalProduct), mcpMetaServerID) {
 		return headers
 	}

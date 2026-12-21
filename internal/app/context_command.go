@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -51,15 +53,19 @@ func (r *contextRuntime) session(ctx context.Context, mcpID string, scope []stri
 	if r.sessionFn != nil {
 		return r.sessionFn(ctx, mcpID, scope)
 	}
-	base, token, headers, err := resolveMCPPublishedClientConfig(ctx, r.runner, r.flags)
+	base, token, err := resolveMCPPublishedTransportBase(ctx, r.runner, r.flags)
 	if err != nil {
 		return contextSession{}, err
 	}
-	endpoint, err := contextSourceMCPEndpoint(ctx, base, token, headers)
+	endpoint, err := contextSourceMCPEndpoint(ctx, base, token, nil)
 	if err != nil {
 		return contextSession{}, err
 	}
+	headers := resolvePublishedMCPRequestHeaders(ctx, r.runner, endpoint)
 	if len(scope) > 0 {
+		if headers == nil {
+			headers = map[string]string{}
+		}
 		headers[contextScopeHeader] = strings.Join(scope, ",")
 	}
 	client := publishedmcp.New(base, token, headers)
@@ -72,6 +78,28 @@ func contextSourceMCPEndpoint(ctx context.Context, base *transport.Client, token
 	return discoverIdentityMCPEndpoint(ctx, base, token, headers, contextSourceMCPID, "Context")
 }
 
+// The transport already retries non-timeout failures. Only the read-only
+// endpoint lookup is safe to repeat after an ambiguous request timeout.
+func callIdentityMCPEndpoint(ctx context.Context, client *transport.Client, metaEndpoint, mcpID string) (transport.ToolCallResult, error) {
+	args := map[string]any{"mcpId": mcpID}
+	result, err := client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, args)
+	for _, delay := range [...]time.Duration{500 * time.Millisecond, time.Second} {
+		var callErr *transport.CallError
+		var netErr net.Error
+		if !errors.As(err, &callErr) || callErr.Stage != transport.CallStageRequest ||
+			!errors.As(callErr.Cause, &netErr) || !netErr.Timeout() {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(delay):
+		}
+		result, err = client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, args)
+	}
+	return result, err
+}
+
 func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, token string, headers map[string]string, mcpID, name string) (string, error) {
 	metaEndpoint, ok := directRuntimeEndpoint(mcpMetaServerID, mcpMetaURLTool)
 	if !ok {
@@ -81,14 +109,14 @@ func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, to
 	if err != nil {
 		return "", err
 	}
-	client := base.WithAuth(token, headers).WithRedirectsDisabled()
+	client := base.WithAuth(token, resolveMCPMetaRequestHeaders(metaEndpoint, headers)).WithRedirectsDisabled()
 	// The meta response carries a credential scoped to this user and organization.
 	client.FileLogger = nil
 	client.SnapshotRecorder = nil
 	if err := client.ValidateTrustedEndpoint(metaEndpoint); err != nil {
 		return "", err
 	}
-	result, err := client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, map[string]any{"mcpId": mcpID})
+	result, err := callIdentityMCPEndpoint(ctx, client, metaEndpoint, mcpID)
 	if err != nil {
 		return "", fmt.Errorf("获取 %s MCP 服务地址: %w", name, err)
 	}

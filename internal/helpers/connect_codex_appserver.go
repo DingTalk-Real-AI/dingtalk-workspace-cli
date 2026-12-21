@@ -173,7 +173,7 @@ func (f *codexAppServerForwarder) forwardAppServer(ctx context.Context, convID, 
 	}
 	turn, runner := runnerTurnFrom(ctx)
 	if turn.strictID != "" && threadID != turn.strictID {
-		return "", errRunnerResumeStrictFailed
+		return "", resumeWrongThread
 	}
 	if runner && threadID != "" {
 		threadID, err = f.resumeRunnerThread(ctx, cli, threadID, turn)
@@ -691,6 +691,22 @@ func (c *codexAppServerClient) runTurnWithContext(ctx context.Context, threadID,
 			}
 			return final, nil
 		case "error":
+			var p struct {
+				ThreadID  string `json:"threadId"`
+				TurnID    string `json:"turnId"`
+				WillRetry bool   `json:"willRetry"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil {
+				if p.ThreadID != "" && p.ThreadID != threadID {
+					continue
+				}
+				if activeTurn != "" && p.TurnID != "" && p.TurnID != activeTurn {
+					continue
+				}
+				if p.WillRetry {
+					continue
+				}
+			}
 			return "", fmt.Errorf("app-server error notification: %s", truncateRunes(string(msg.Params), 300))
 		}
 	}

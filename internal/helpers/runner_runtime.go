@@ -281,8 +281,11 @@ func (w *runnerWorker) logError(stage, taskID, code string, err error) {
 		}
 	}
 	var status runnerBackendStatus
+	var resume *runnerCodexResumeError
 	var exit *exec.ExitError
 	switch {
+	case errors.As(err, &resume):
+		detail += " reason=" + resume.reason
 	case errors.As(err, &status):
 		detail += fmt.Sprintf(" http=%d", status)
 	case errors.As(err, &exit):
@@ -1280,7 +1283,10 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 			code, msg = "AGENT_BACKEND_ERROR", "local agent backend failed"
 		} else if errors.Is(execErr, errRunnerResumeStrictFailed) || errors.Is(execErr, errCodexEmployeeResumeFailed) {
 			code, msg = "RESUME_FAILED", "strict session resume failed"
-			if w.binding.Channel == "orca" {
+			var resume *runnerCodexResumeError
+			if errors.As(execErr, &resume) {
+				msg = resume.Error()
+			} else if w.binding.Channel == "orca" {
 				msg = "无法恢复原 Orca 会话，本轮未发送。请核对原工作区和 Agent，恢复原 Chat 后重试，或明确说“新开会话”。"
 			} else if w.binding.Channel == "t3code" {
 				msg = "无法恢复原 T3 Code 线程，本轮未发送。请核对原项目目录和线程状态（未归档且非只读）后重试，或明确说“新开会话”。"
@@ -1344,6 +1350,9 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	// must not silently fall through to an unrelated mapping or a launch.
 	restore, err := w.prepareRunnerResumeSession(s, id, task.ResumeStrict || ((orca || t3code) && id != ""))
 	if err != nil {
+		if _, codex := w.fwd.(*codexAppServerForwarder); codex {
+			return "", "", resumeNoProof
+		}
 		return "", "", err
 	}
 	turn := runnerTurn{progress: emit}
@@ -1361,6 +1370,9 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	}
 	if err == nil && task.ResumeStrict && actual != id {
 		err = errRunnerResumeStrictFailed
+		if _, codex := w.fwd.(*codexAppServerForwarder); codex {
+			err = resumeAfterTurn
+		}
 	}
 	if err != nil {
 		// Keep the verified target thread mapping when the turn was already
@@ -1817,6 +1829,26 @@ func (w *runnerWorker) deliverCompletion(ctx context.Context, path string, req r
 	}
 }
 
+// Only these fixed labels and messages may cross the Runner boundary. RPC
+// errors can include thread IDs, local paths or raw provider responses.
+type runnerCodexResumeError struct{ reason, message string }
+
+func (e *runnerCodexResumeError) Error() string { return "Codex [" + e.reason + "] " + e.message }
+func (e *runnerCodexResumeError) Unwrap() error { return errRunnerResumeStrictFailed }
+
+var (
+	resumeNoProof     = &runnerCodexResumeError{"LOCAL_PROOF_MISSING", "当前绑定无法确认原会话，请核对设备和绑定。"}
+	resumeWrongThread = &runnerCodexResumeError{"THREAD_MISMATCH", "会话标识不一致，本轮未发送。"}
+	resumeWorkspace   = &runnerCodexResumeError{"WORKSPACE_MISMATCH", "无法确认原工作目录，请核对目录和绑定。"}
+	resumeUnreadable  = &runnerCodexResumeError{"THREAD_READ_FAILED", "无法读取原会话，请检查本机 Codex。"}
+	resumeMissing     = &runnerCodexResumeError{"THREAD_NOT_FOUND", "本机未找到原会话，请核对 Codex 会话记录。"}
+	resumeNotLoaded   = &runnerCodexResumeError{"THREAD_NOT_LOADED", "本机未加载原会话，请确认会话仍可用。"}
+	resumeBusy        = &runnerCodexResumeError{"ACTIVE_WRITER", "原会话正被占用，请等待其他进程释放后重试。"}
+	resumePermissions = &runnerCodexResumeError{"PERMISSION_MISMATCH", "恢复时权限校验失败，本轮未发送。"}
+	resumeRejected    = &runnerCodexResumeError{"THREAD_RESUME_FAILED", "无法恢复原会话，请检查本机 Codex。"}
+	resumeAfterTurn   = &runnerCodexResumeError{"SESSION_CHANGED", "执行后会话标识发生变化，请核对原会话，避免重复执行。"}
+)
+
 // A Runner binding owns its workspace and permission mode across turns.
 func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *codexAppServerClient, threadID string) (map[string]any, error) {
 	id := cli.requestID()
@@ -1828,16 +1860,22 @@ func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *c
 		return nil, err
 	}
 	var saved struct{ Thread struct{ ID, Cwd string } }
-	if json.Unmarshal(raw, &saved) != nil || saved.Thread.ID != threadID || !filepath.IsAbs(saved.Thread.Cwd) {
-		return nil, errRunnerResumeStrictFailed
+	if json.Unmarshal(raw, &saved) != nil || saved.Thread.ID == "" {
+		return nil, resumeUnreadable
+	}
+	if saved.Thread.ID != threadID {
+		return nil, resumeWrongThread
+	}
+	if !filepath.IsAbs(saved.Thread.Cwd) {
+		return nil, resumeWorkspace
 	}
 	cwd, err := filepath.EvalSymlinks(f.cwd())
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(resumeWorkspace, err)
 	}
 	threadDir, err := filepath.EvalSymlinks(saved.Thread.Cwd)
 	if err != nil || threadDir != cwd {
-		return nil, errRunnerResumeStrictFailed
+		return nil, resumeWorkspace
 	}
 	params := f.threadParams("")
 	delete(params, "developerInstructions")
@@ -1852,21 +1890,59 @@ func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *c
 }
 
 func (f *codexAppServerForwarder) resumeRunnerThread(ctx context.Context, cli *codexAppServerClient, threadID string, turn runnerTurn) (string, error) {
-	params, err := f.runnerResumeParams(ctx, cli, threadID)
-	var resumed string
-	if err == nil {
-		resumed, err = cli.resumeThread(ctx, params)
+	// Only retry explicit pre-turn refusals. Re-read the same thread and
+	// verify the workspace and permissions on every attempt. Never retry a turn.
+	for attempt := 0; ; attempt++ {
+		params, err := f.runnerResumeParams(ctx, cli, threadID)
+		var resumed string
+		if err == nil {
+			resumed, err = cli.resumeThread(ctx, params)
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err == nil && resumed == threadID {
+			return resumed, nil
+		}
+		reason := classifyCodexResume(err, params == nil)
+		if reason == resumeMissing && turn.strictID == "" {
+			return "", nil // Only an ordinary stale mapping may be rebuilt.
+		}
+		if attempt >= 2 || (reason != resumeBusy && reason != resumeNotLoaded) {
+			return "", reason
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 250 * time.Millisecond):
+		}
 	}
-	if ctx.Err() != nil {
-		return "", ctx.Err()
+}
+
+func classifyCodexResume(err error, reading bool) *runnerCodexResumeError {
+	var known *runnerCodexResumeError
+	var rpc *codexRPCError
+	switch {
+	case err == nil:
+		return resumeWrongThread
+	case errors.As(err, &known):
+		return known
+	case errors.Is(err, errCodexSavedPermissions):
+		return resumePermissions
+	case codexThreadHasActiveWriter(err):
+		return resumeBusy
+	case errors.As(err, &rpc):
+		if rpc.Code == -32600 && strings.HasPrefix(rpc.Message, "thread not loaded:") {
+			return resumeNotLoaded
+		}
+		if rpc.Message == "thread not found" || strings.HasPrefix(rpc.Message, "thread not found:") {
+			return resumeMissing
+		}
 	}
-	if err == nil && resumed == threadID {
-		return resumed, nil
+	if reading {
+		return resumeUnreadable
 	}
-	if turn.strictID != "" {
-		return "", errRunnerResumeStrictFailed
-	}
-	return "", nil // The ordinary turn may rebuild its stale local mapping.
+	return resumeRejected
 }
 
 func runnerOpenCodeEnv(env []string) []string {

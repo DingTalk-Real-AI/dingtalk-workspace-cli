@@ -42,11 +42,15 @@ func (a *toolCallerAdapter) InvokeAicardTemplate(ctx context.Context, mcpID, too
 // through aicardTemplateTransport, so template bodies never reach the file log.
 func newAicardTemplateTransportFactory(runner executor.Runner, flags *GlobalFlags) mcpPublishedTransportFactory {
 	return func(ctx context.Context) (mcpPublishedTransport, error) {
-		base, token, headers, err := resolveMCPPublishedClientConfig(ctx, runner, flags)
+		base, token, err := resolveMCPPublishedTransportBase(ctx, runner, flags)
 		if err != nil {
 			return nil, err
 		}
-		return publishedmcp.New(aicardTemplateTransport(base), token, headers), nil
+		return endpointScopedPublishedMCPTransport{
+			base:   aicardTemplateTransport(base),
+			token:  token,
+			runner: runner,
+		}, nil
 	}
 }
 
