@@ -39,7 +39,7 @@ var (
 	doctorHTTPDo             = netpolicy.Do
 	doctorFetchLatestRelease = func() (*upgrade.ReleaseInfo, error) { return upgrade.NewClient().FetchLatestRelease() }
 	doctorNeedsUpgrade       = upgrade.NeedsUpgrade
-	doctorRuntimeContext     = runtimecontext.Resolve
+	doctorRuntimeContext     = func() runtimecontext.Result { return runtimecontext.ResolveFresh(runtimecontext.DoctorTimeout) }
 )
 
 // checkStatus represents the outcome of a single doctor check.

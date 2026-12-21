@@ -127,9 +127,14 @@ func run(
 		fmt.Fprintln(stderr, "--overall-floor must be between 0 and 100")
 		return 2
 	}
+	hasBaseline := len(baselinePaths) > 0 || baselineOverall >= 0
 	if len(diffPaths) == 0 || baseRef == "" || modulePath == "" ||
-		(!changedOnly && (len(overallPaths) == 0 || (len(baselinePaths) == 0 && baselineOverall < 0))) {
-		fmt.Fprintln(stderr, "coverage-gate requires --diff-profile, --base-ref, and --module; overall mode also requires --overall-profile and either --baseline-profile or --baseline-overall")
+		(!changedOnly && len(overallPaths) == 0) {
+		fmt.Fprintln(stderr, "coverage-gate requires --diff-profile, --base-ref, and --module; overall mode also requires --overall-profile")
+		return 2
+	}
+	if !changedOnly && enforceOverallNonRegression && !hasBaseline {
+		fmt.Fprintln(stderr, "coverage-gate requires --baseline-profile or --baseline-overall when --enforce-overall-non-regression is enabled")
 		return 2
 	}
 	if len(baselinePaths) > 0 && baselineOverall >= 0 {
@@ -196,7 +201,7 @@ func run(
 		fmt.Fprintf(stderr, "coverage-gate: exempting %s (generated code)\n", path)
 	}
 	emptyScope := !changedOnly && len(changed) == 0 && overallStatements == 0 &&
-		len(baselinePaths) > 0 && baselineRawStatements == 0
+		(!hasBaseline || (len(baselinePaths) > 0 && baselineRawStatements == 0))
 	result := evaluate(gateInput{
 		Overall:                     overall,
 		Diff:                        diff,
@@ -212,10 +217,19 @@ func run(
 	})
 
 	if emptyScope {
-		fmt.Fprintln(stdout, "overall coverage: n/a (no changed production files or statements in either profile; overall floor skipped)")
+		if hasBaseline {
+			fmt.Fprintln(stdout, "overall coverage: n/a (no changed production files or statements in either profile; overall floor skipped)")
+		} else {
+			fmt.Fprintln(stdout, "overall coverage: n/a (no changed production files or statements in profile; merge-base skipped; overall floor skipped)")
+		}
 	} else if !changedOnly {
-		fmt.Fprintf(stdout, "overall coverage: %.4f%% (merge-base %.4f%%; delta %+.4fpp; floor %.4f%%; enforce non-regression %t; tolerance %.4fpp; target %.4f%%; enforce target %t)\n",
-			result.Overall, baselineOverall, result.Overall-baselineOverall, overallFloor, enforceOverallNonRegression, overallTolerance, target, enforceOverall)
+		if hasBaseline {
+			fmt.Fprintf(stdout, "overall coverage: %.4f%% (merge-base %.4f%%; delta %+.4fpp; floor %.4f%%; enforce non-regression %t; tolerance %.4fpp; target %.4f%%; enforce target %t)\n",
+				result.Overall, baselineOverall, result.Overall-baselineOverall, overallFloor, enforceOverallNonRegression, overallTolerance, target, enforceOverall)
+		} else {
+			fmt.Fprintf(stdout, "overall coverage: %.4f%% (merge-base skipped; floor %.4f%%; enforce non-regression %t; tolerance %.4fpp; target %.4f%%; enforce target %t)\n",
+				result.Overall, overallFloor, enforceOverallNonRegression, overallTolerance, target, enforceOverall)
+		}
 	}
 	if result.ChangedStatements == 0 {
 		fmt.Fprintf(stdout, "changed code coverage: n/a (no changed executable statements; target %.4f%%)\n", target)

@@ -173,7 +173,7 @@ func (f *codexAppServerForwarder) forwardAppServer(ctx context.Context, convID, 
 	}
 	turn, runner := runnerTurnFrom(ctx)
 	if turn.strictID != "" && threadID != turn.strictID {
-		return "", errRunnerResumeStrictFailed
+		return "", resumeWrongThread
 	}
 	if runner && threadID != "" {
 		threadID, err = f.resumeRunnerThread(ctx, cli, threadID, turn)

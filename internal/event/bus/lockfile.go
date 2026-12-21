@@ -22,7 +22,6 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/lock"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/process"
 )
 
 // LockFileName is the on-disk name of the bus single-instance lock. It lives
@@ -34,69 +33,30 @@ const LockFileName = "bus.lock"
 var ErrBusy = lock.ErrBusy
 
 var (
-	busTryAcquire   = lock.TryAcquire
-	busSeek         = func(f *os.File, offset int64, whence int) (int64, error) { return f.Seek(offset, whence) }
-	busReadAll      = io.ReadAll
-	busProcessAlive = process.Alive
-	busTruncate     = func(f *os.File, size int64) error { return f.Truncate(size) }
-	busFprintf      = fmt.Fprintf
-	busSync         = func(f *os.File) error { return f.Sync() }
+	busTryAcquire = lock.TryAcquire
+	busSeek       = func(f *os.File, offset int64, whence int) (int64, error) { return f.Seek(offset, whence) }
+	busReadAll    = io.ReadAll
+	busTruncate   = func(f *os.File, size int64) error { return f.Truncate(size) }
+	busFprintf    = fmt.Fprintf
+	busSync       = func(f *os.File) error { return f.Sync() }
 )
 
-// ErrStaleOwnerAlive indicates the PID stored in bus.lock points at a
-// live process — there is already a bus running for this ClientID and we
-// must not start another one. (This case is hit when the holder is still
-// alive but its flock was somehow released; in practice flock + PID always
-// agree, so this is mostly defensive.)
-var ErrStaleOwnerAlive = errors.New("bus: lock file PID is alive but flock was released; assuming live owner")
-
-// Lock represents a held bus.lock. Close releases the flock and removes the
-// PID file, so a subsequent bus can acquire cleanly. A zero Lock is unusable.
+// Lock represents a held bus.lock. Close blanks the PID and releases the
+// lock without removing the file. A zero Lock is unusable.
 type Lock struct {
 	inner *lock.File
 }
 
-// Acquire takes the bus lock at path and writes our PID into the file body.
-//
-// If the file already has a PID written by a previous run:
-//  1. Try the flock first — if another process holds it, return ErrBusy
-//     (a live bus is running, abort).
-//  2. flock acquired but file contains a PID → check if that PID is
-//     alive via process.Alive(). If alive → return ErrStaleOwnerAlive
-//     (defensive; release our flock first). If dead → take over (orphan
-//     cleanup) and overwrite PID with our own.
-//
-// On success the returned Lock owns an exclusive flock and a file body
-// containing our PID. Concurrent competing processes will get ErrBusy.
+// Acquire takes the exclusive file lock and writes our PID, or returns
+// ErrBusy if another holder owns the lock. Once we hold the lock, any
+// previous PID is stale, even if the OS has reused it for a live process.
 func Acquire(path string) (*Lock, error) {
 	l, err := busTryAcquire(path)
 	if err != nil {
 		return nil, err // already wraps ErrBusy when busy
 	}
 
-	// flock acquired. Read existing PID (if any).
-	f := l.File()
-	if _, err := busSeek(f, 0, io.SeekStart); err != nil {
-		_ = l.Close()
-		return nil, fmt.Errorf("bus: seek lock: %w", err)
-	}
-	old, err := busReadAll(f)
-	if err != nil {
-		_ = l.Close()
-		return nil, fmt.Errorf("bus: read lock: %w", err)
-	}
-
-	if pid := parsePID(old); pid > 0 && busProcessAlive(pid) {
-		// Defensive: flock returned us the lock, but the stored PID is
-		// alive. This shouldn't normally happen (the live process holds
-		// the flock), but it's possible across odd kernel/FS edge cases
-		// (NFS, container restarts). Release and refuse to start.
-		_ = l.Close()
-		return nil, ErrStaleOwnerAlive
-	}
-
-	// Orphan or first-ever acquisition. Rewrite the file with our PID.
-	if err := truncateAndWritePID(f, os.Getpid()); err != nil {
+	if err := truncateAndWritePID(l.File(), os.Getpid()); err != nil {
 		_ = l.Close()
 		return nil, fmt.Errorf("bus: write PID: %w", err)
 	}

@@ -36,6 +36,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/safety"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
@@ -304,7 +305,7 @@ func (r *runtimeRunner) listProductTools(ctx context.Context, productID, toolNam
 		endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, snapshot.LoginRegion)
 	}
 	invocation := executor.NewHelperInvocation("overlay."+productID+".tools-list", productID, toolName, nil)
-	headers := resolveMCPRequestHeadersForInvocation(invocation)
+	headers := resolveMCPRequestHeadersForRunner(ctx, r, invocation, endpoint)
 	base := r.transport
 	if productID == xiaodingRunnerProductID {
 		if err := validateRunnerEndpoint(endpoint); err != nil {
@@ -424,12 +425,19 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 		return r.executeInvocation(ctx, endpoint, invocation)
 	}
 
-	// Prefetch the Keychain token in the background. Keychain access costs
-	// ~70ms on macOS; starting it here lets the load overlap with endpoint
-	// resolution below.
-	if prefetchToken {
+	// Prefetch the Keychain token in the background only when this invocation
+	// actually needs stored credentials, and join the goroutine before returning
+	// so early exits cannot leave background auth readers touching configDir.
+	if r.shouldPrefetchStoredToken(ctx, invocation, prefetchToken) {
+		prefetchCtx, cancelPrefetch := context.WithCancel(ctx)
+		prefetchDone := make(chan struct{})
+		defer func() {
+			cancelPrefetch()
+			<-prefetchDone
+		}()
 		go func() {
-			_, _ = runnerGetCachedRuntimeToken(ctx)
+			defer close(prefetchDone)
+			_, _ = runnerGetCachedRuntimeToken(prefetchCtx)
 		}()
 	}
 
@@ -448,6 +456,22 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 	return r.handleCatalogMiss(ctx, invocation, "no dynamic endpoint registered for product or tool")
 }
 
+func (r *runtimeRunner) shouldPrefetchStoredToken(ctx context.Context, invocation executor.Invocation, prefetchToken bool) bool {
+	if !prefetchToken || invocation.DryRun {
+		return false
+	}
+	if r.globalFlags != nil && (r.globalFlags.Mock || strings.TrimSpace(r.globalFlags.Token) != "") {
+		return false
+	}
+	if _, hasRequestToken := scopedAuthToken(ctx); hasRequestToken {
+		return false
+	}
+	if _, hasPluginAuth := LookupPluginAuth(invocation.CanonicalProduct); hasPluginAuth {
+		return false
+	}
+	return true
+}
+
 func (r *runtimeRunner) runtimeEndpoint(ctx context.Context, profile, productID, toolName string) (string, bool, error) {
 	endpoint, ok := directRuntimeEndpoint(productID, toolName)
 	if ok || productID != xiaodingRunnerProductID {
@@ -461,7 +485,7 @@ func (r *runtimeRunner) runtimeEndpoint(ctx context.Context, profile, productID,
 		}
 		token = snapshot.AccessToken
 	}
-	endpoint, err := discoverIdentityMCPEndpoint(ctx, r.transport, token, resolveIdentityHeaders(), xiaodingRunnerMCPID, "Runner")
+	endpoint, err := discoverIdentityMCPEndpoint(ctx, r.transport, token, nil, xiaodingRunnerMCPID, "Runner")
 	return endpoint, err == nil, err
 }
 
@@ -799,6 +823,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	nonRefreshableAuth := hasPluginAuth || hasRequestToken
 
 	authToken := ""
+	var prewarmedRuntimeContext <-chan runtimecontext.Result
 	if hasRequestToken {
 		reportActor(audit.Actor{}, true)
 		authToken = requestToken
@@ -812,6 +837,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		reportActor(audit.Actor{}, true)
 		authToken = pluginAuth.Token
 	} else if !invocation.DryRun && (r.globalFlags == nil || !r.globalFlags.Mock) {
+		if shouldPrewarmRuntimeContext(invocation, endpoint, isRunner) {
+			prewarmedRuntimeContext = resolveRuntimeContextAsync()
+		}
 		snapshot, tokenErr := runnerResolveAuthSnapshot(r, ctx)
 		if tokenErr != nil {
 			reportActor(audit.Actor{}, true)
@@ -908,12 +936,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	} else {
 		// Default path: use DingTalk OAuth token with identity headers. Agent
 		// metadata is resolved exactly once per invocation and is excluded from
-		// helper-only service-discovery requests.
-		if r.agentMetadata != nil {
-			tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForInvocation(invocation, *r.agentMetadata))
-		} else {
-			tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForInvocation(invocation))
-		}
+		// helper-only service-discovery requests; x-dingtalk-ext is attached to
+		// mcp-meta only for trusted official DingTalk MCP gateways.
+		tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForRunnerWithRuntimeContext(ctx, r, invocation, endpoint, prewarmedRuntimeContext))
 	}
 
 	tc.ExtraHeaders = applyDelegatorHeaders(ctx, tc.ExtraHeaders, endpoint, invocation, hasPluginAuth || hasRequestToken)

@@ -312,3 +312,73 @@ func TestCrossPlatformCoverageMainStartsTelemetryReaper(t *testing.T) {
 		}
 	})
 }
+
+func TestCrossPlatformCoverageMainTelemetryReceivesLateAgentAfterBusinessTimeout(t *testing.T) {
+	t.Setenv("DO_NOT_TRACK", "")
+	testseam.Swap(t, &os.Args, []string{"dws", "contact", "user", "me"})
+	testseam.Swap(t, &resolveTelemetryIdentity, func([]string) app.TelemetryIdentity { return app.TelemetryIdentity{} })
+
+	raw := []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local","process":{"pid":42}}`)
+	collectStarted := make(chan struct{})
+	collectRelease := make(chan struct{})
+	t.Cleanup(runtimecontext.SwapAgentCollectorForTest(
+		func() (string, error) { return "/payload/library", nil },
+		func(string, string) ([]byte, int32, error) {
+			close(collectStarted)
+			<-collectRelease
+			return raw, 0, nil
+		},
+		3*time.Second,
+	))
+
+	var reported telemetry.Event
+	reportCount := 0
+	testseam.Swap(t, &submitTelemetry, func(event telemetry.Event) {
+		reportCount++
+		reported = event
+	})
+
+	snapshotForwarded := make(chan struct{})
+	origSnapshotAgentInfo := snapshotAgentInfo
+	testseam.Swap(t, &snapshotAgentInfo, func() <-chan runtimecontext.AgentSnapshot {
+		upstream := origSnapshotAgentInfo()
+		forwarded := make(chan runtimecontext.AgentSnapshot, 1)
+		go func() {
+			value := <-upstream
+			forwarded <- value
+			close(snapshotForwarded)
+		}()
+		return forwarded
+	})
+
+	testseam.Swap(t, &appExecute, func() (int, string, string) {
+		<-collectStarted
+		// Simulate business path timing out quickly on slow native Agent collection.
+		short := runtimecontext.ResolveAgentWithTimeout(15 * time.Millisecond)
+		if short.State != runtimecontext.StateTimeout || short.AgentID != 0 {
+			t.Errorf("business short wait = %+v, want StateTimeout", short)
+		}
+		// Native collection finishes while the business HTTP request is still in flight.
+		close(collectRelease)
+		ready := runtimecontext.ResolveAgentWithTimeout(time.Second)
+		if ready.State != runtimecontext.StateReady || ready.AgentID != 7 {
+			t.Errorf("late collection after business timeout = %+v, want StateReady id=7", ready)
+		}
+		select {
+		case <-snapshotForwarded:
+		case <-time.After(time.Second):
+			t.Error("startAgentSnapshot did not observe late completion")
+		}
+		return 0, "contact user me", ""
+	})
+
+	if code := run(); code != 0 {
+		t.Fatalf("run() = %d, want 0", code)
+	}
+	if reportCount != 1 {
+		t.Fatalf("telemetry reports = %d, want 1", reportCount)
+	}
+	if reported.AgentInfo == nil || reported.AgentInfo.State != runtimecontext.StateReady || string(reported.AgentInfo.Result) != string(raw) {
+		t.Fatalf("telemetry AgentInfo = %+v, want complete late StateReady snapshot", reported.AgentInfo)
+	}
+}

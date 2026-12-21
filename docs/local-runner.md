@@ -15,7 +15,11 @@ dws dev runner connect --type dq --channel codex --name WorkMac-Codex --agent-wo
 
 要使用其他 DWS 已支持的本地 Agent（如 Claude Code、OpenCode、Qoder 等），将 `--channel codex` 替换为对应渠道名，完整列表见 `dws dev runner detect`。Qoder 和 QoderWork 支持普通派单与本机会话记忆。首版不回传这两个渠道的会话 ID，显式指定 ID 严格续聊时返回 `RESUME_FAILED`。
 
+[Paseo](paseo-agent.md) 需显式指定 `--channel paseo`，支持流式进度、取消和 `externalSessionId`。严格续聊会核对绑定、provider、工作目录，并确认会话已停止且没有待审批权限。权限由本机 Paseo 管理。
+
 [OpenCode v2](opencode2-agent.md) 使用 `--channel opencode2`，支持流式进度、取消和 `externalSessionId` 回传。默认禁用工具，严格续聊要求原生会话属于该绑定且工作目录一致。
+
+[T3 Code](t3code-agent.md) 使用 `--channel t3code`，通过 `t3 thread` CLI 执行任务并回传 `externalSessionId`（一次性回复，权限由本机 T3 Code 管理，严格续聊核验线程存在、未归档、非只读且属于当前项目）。
 
 Runner 固定使用连接时选择的 DWS 企业账号（多账号电脑可用 `--profile` 指定）。`--agent-workdir` 默认使用当前工作目录，权限模式默认 `ask`，可通过 `--dry-run` 预览生效配置。
 

@@ -34,6 +34,14 @@ func skillPathFileIdentityImpl(path string) string {
 	if err != nil {
 		return ""
 	}
+	return skillPathFileIdentityFromInfo(info)
+}
+
+func skillPathHandleIdentityImpl(_ *os.File, info os.FileInfo) string {
+	return skillPathFileIdentityFromInfo(info)
+}
+
+func skillPathFileIdentityFromInfo(info os.FileInfo) string {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return ""

@@ -282,6 +282,9 @@ run_partition() {
 		set -- -race "$@"
 	fi
 	if [ -n "$coverage_profile" ]; then
+		if [ -n "${DWS_COVERAGE_COVERPKG:-}" ]; then
+			set -- "$@" -coverpkg="$DWS_COVERAGE_COVERPKG"
+		fi
 		set -- "$@" -coverprofile="$coverage_profile" -covermode=atomic
 	fi
 	go test "$@" "$app_package"

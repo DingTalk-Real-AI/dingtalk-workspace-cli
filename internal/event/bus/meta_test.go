@@ -23,11 +23,12 @@ import (
 func TestWriteRead_Roundtrip(t *testing.T) {
 	dir := t.TempDir()
 	m := Meta{
-		ClientID:   "ding_xyz",
-		Edition:    "open",
-		StartedAt:  time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC),
-		SDKVersion: "v0.9.1",
-		BusPID:     12345,
+		ClientID:    "ding_xyz",
+		Edition:     "open",
+		IPCEndpoint: "/var/folders/test/dws-event-501/dws-evt-1234.sock",
+		StartedAt:   time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC),
+		SDKVersion:  "v0.9.1",
+		BusPID:      12345,
 	}
 	if err := WriteMeta(dir, m); err != nil {
 		t.Fatalf("WriteMeta: %v", err)
@@ -37,7 +38,7 @@ func TestWriteRead_Roundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadMeta: %v", err)
 	}
-	if got.ClientID != m.ClientID || got.Edition != m.Edition || got.BusPID != m.BusPID {
+	if got.ClientID != m.ClientID || got.Edition != m.Edition || got.BusPID != m.BusPID || got.IPCEndpoint != m.IPCEndpoint {
 		t.Errorf("roundtrip mismatch: got %+v want %+v", got, m)
 	}
 	if got.BusVersion != CurrentBusVersion {
