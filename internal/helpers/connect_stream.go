@@ -156,6 +156,9 @@ func connectTurnFailureReply(fwd forwarder, channel, convID string, err error) s
 		// Submitted turn: preserve session mapping and never invite retry.
 		return fmt.Sprintf("（%s）", t3Err.Error())
 	}
+	if pe := paseoError(err); pe != nil {
+		return "（" + pe.Error() + "）"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		// Self-recovery: drop the conversation's session so the next
 		// message starts fresh instead of reusing a stuck one.
@@ -710,6 +713,9 @@ func agentNotInstalled(channel, app, installHint string) error {
 			"渠道 %q 需要 %s，但本机没找到。请先安装：%s",
 			channel, app, installHint))
 	}
+	if channel == "paseo" {
+		return apperrors.NewValidation("未找到 Paseo CLI，请" + installHint)
+	}
 	return apperrors.NewValidation(fmt.Sprintf(
 		"渠道 %q 需要 %s，但本机没找到。请先安装：%s（或用 DWS_AGENT_CMD 指定可执行命令）",
 		channel, app, installHint))
@@ -833,6 +839,9 @@ var agentSpecs = map[string]agentSpec{
 	"opencode2": {app: "OpenCode v2", bins: []string{"opencode2", "opencode"},
 		install: []string{"npm", "i", "-g", "@opencode/cli"}, hint: "npm i -g @opencode/cli（与 v1 共存时请用独立 prefix）",
 		modelFlag: "--model"},
+	"paseo": {app: "Paseo（本地 ADE）", bins: []string{"paseo"}, modelFlag: "--model",
+		globs: []string{"/Applications/Paseo.app/Contents/Resources/bin/paseo"},
+		hint:  "安装并启动 Paseo，确保 paseo 在 PATH 中并配置可用的 provider"},
 	// orca drives a chat agent inside the local Orca ADE through the Orca CLI
 	// (agent launch / send / wait / read, see connect_orca.go). The CLI ships
 	// with the desktop app (Linux: orca-ide), so it is hint-only.
@@ -993,6 +1002,9 @@ func connectCliStatus(channel string) map[string]any {
 // ignores DWS_AGENT_CMD because its channel is app-server only. Preflighted at
 // connect time, not on the first DingTalk message.
 func resolveExecAgent(channel string) (argv []string, env []string, err error) {
+	if channel == "paseo" && strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "" {
+		return nil, nil, apperrors.NewValidation(paseoOverrideMessage)
+	}
 	if v := strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")); v != "" && channel != "codex" && channel != "opencode2" && channel != "orca" {
 		if channel == "t3code" {
 			return nil, nil, apperrors.NewValidation(t3codeCommandOverrideMessage)
@@ -1059,6 +1071,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 		return nil, apperrors.NewValidation(fmt.Sprintf("渠道 %q 不是 stream-bridge 渠道，无 forwarder", channel))
 	}
 	overridden := (opts.Command != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "") && channel != "codex"
+	if channel == "paseo" && overridden {
+		return nil, apperrors.NewValidation(paseoOverrideMessage)
+	}
 	if channel == "orca" && overridden {
 		return nil, apperrors.NewValidation(orcaCommandOverrideMessage)
 	}
@@ -1091,6 +1106,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	// override because its channel is app-server only; custom commands belong on
 	// --channel custom.
 	userPickedModel := opts.Model != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_MODEL")) != ""
+	if channel == "paseo" {
+		return newPaseoForwarder(argv[0], timeout, opts, scopeID)
+	}
 	if opts.PrivateDiagnostics || channel == "orca" {
 		// extra env 覆盖继承值，数字员工 Agent 不接收 DWS 应用或 Token 凭据。
 		env = append(env, "DWS_CLIENT_ID=", "DWS_CLIENT_SECRET=", "DWS_ACCESS_TOKEN=", "DWS_TOKEN=", "DWS_DUMP_RAW=0")
@@ -1530,6 +1548,9 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 							cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 							if err := c.clearSession(cctx, convID); err != nil {
 								fmt.Fprintf(os.Stderr, "[connect] /clear 删除会话失败 (%s, msgId=%s): %v\n", channel, msgID, err)
+								if channel == "paseo" {
+									ackText = "未能确认删除 Paseo 会话，已保留关联。请在 Paseo 中核实，或用 /new 开始新会话。"
+								}
 								// v2 retains the mapping until deletion is confirmed.
 								if _, v2 := fwd.(*opencode2Forwarder); v2 {
 									ackText = "未能确认删除 OpenCode v2 会话，已保留会话关联。请重试 /clear，或用 /new 开始新会话。"

@@ -56,6 +56,8 @@ func prepareEmployeeForwarder(parent context.Context, fwd forwarder) error {
 	case *opencodeForwarder:
 		_, err := f.server.ensure(ctx)
 		return err
+	case *paseoForwarder:
+		return f.preflight(ctx)
 	case *orcaForwarder:
 		return f.preflight(ctx)
 	case *t3codeForwarder:
@@ -125,6 +127,12 @@ type employeeTurnFailure struct {
 
 // 文本与卡片必须使用同一执行结果分类，已提交但未知的任务不能提示重跑。
 func employeeSharedTurnFailure(err error) *employeeTurnFailure {
+	if pe := paseoError(err); pe != nil {
+		if pe.Code == paseoCodeTurnFailed || !pe.submitted() {
+			return &employeeTurnFailure{Title: "任务未完成，已保留现有结果", Reply: pe.Error(), Code: pe.Code, Execution: "failure"}
+		}
+		return &employeeTurnFailure{Title: "请在 Paseo 中核实任务状态", Reply: pe.Error(), Code: pe.Code, Execution: "unknown"}
+	}
 	var orca *orcaTurnError
 	if errors.As(err, &orca) {
 		return employeeOrcaTurnFailure(orca)
