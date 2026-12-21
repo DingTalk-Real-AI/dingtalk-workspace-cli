@@ -29,6 +29,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 )
 
 var (
@@ -111,7 +112,7 @@ var MessagesResourceDownload = shortcut.Shortcut{
 		return nil
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		resourceType, messageID, conversationID, err := resolveDownloadIdentity(rt)
+		resourceType, messageID, conversationID, message, err := resolveDownloadIdentity(rt)
 		if err != nil {
 			return err
 		}
@@ -143,6 +144,9 @@ var MessagesResourceDownload = shortcut.Shortcut{
 			conversationID,
 		)
 		if err != nil {
+			if isDownloadPermissionDenied(err) {
+				err = clarifyMergedForwardDownloadError(message, rt.StrFirst("resource-id", "file-key"), err)
+			}
 			return err
 		}
 		resourceURL, headers, err := resourceDownloadInfo(data)
@@ -220,6 +224,80 @@ func resolveMessageResourceDownloadData(
 		"openMessageId":      messageID,
 		"openConversationId": conversationID,
 	})
+}
+
+const mergedForwardDownloadDenied = "资源来自合并转发消息，服务端拒绝了以外层转发消息为上下文的下载"
+
+func isDownloadPermissionDenied(err error) bool {
+	if err == nil {
+		return false
+	}
+	var typed *apperrors.Error
+	if errors.As(err, &typed) && typed != nil && strings.EqualFold(typed.ServerDiag.ServerErrorCode, "NO_PERMISSION") {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "no permission")
+}
+
+func messageHasForwardedResource(message map[string]any, resourceID string) bool {
+	resourceID = strings.TrimSpace(resourceID)
+	if message == nil || resourceID == "" {
+		return false
+	}
+	for _, resource := range chatmsg.Resources(message) {
+		if strings.TrimSpace(fmt.Sprint(resource["resourceId"])) == resourceID {
+			return false
+		}
+	}
+	for _, resource := range chatmsg.ResourcesForDownload(message) {
+		if strings.TrimSpace(fmt.Sprint(resource["resourceId"])) == resourceID {
+			return true
+		}
+	}
+	return false
+}
+
+func messageForResourceDownload(messages []map[string]any, messageID, conversationID string) map[string]any {
+	messageID = strings.TrimSpace(messageID)
+	conversationID = strings.TrimSpace(conversationID)
+	if messageID == "" {
+		return nil
+	}
+	var found map[string]any
+	for _, message := range messages {
+		if strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message))) != messageID {
+			continue
+		}
+		cid := strings.TrimSpace(fmt.Sprint(chatmsg.ConversationID(message)))
+		if conversationID != "" && cid != "" && cid != "<nil>" && cid != conversationID {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = message
+	}
+	return found
+}
+
+func clarifyMergedForwardDownloadError(message map[string]any, resourceID string, err error) error {
+	if !isDownloadPermissionDenied(err) || !messageHasForwardedResource(message, resourceID) {
+		return err
+	}
+	opts := []apperrors.Option{
+		apperrors.WithCause(err),
+		apperrors.WithReason("merged_forward_download_denied"),
+	}
+	var typed *apperrors.Error
+	if errors.As(err, &typed) && typed != nil {
+		if typed.ServerKey != "" {
+			opts = append(opts, apperrors.WithServerKey(typed.ServerKey))
+		}
+		if typed.ServerDiag.ServerErrorCode != "" || typed.ServerDiag.TraceID != "" {
+			opts = append(opts, apperrors.WithServerDiag(typed.ServerDiag))
+		}
+	}
+	return apperrors.NewAPI(mergedForwardDownloadDenied, opts...)
 }
 
 func canonicalMessageResourceType(resourceType string) (string, bool) {

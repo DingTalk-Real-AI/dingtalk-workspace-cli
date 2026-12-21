@@ -376,7 +376,7 @@ func TestCrossPlatformCoverageResourcesRespectNestedMessageOwnership(t *testing.
 	for resourceID, want := range map[string][2]string{
 		"media-parent":    {"parent", "cid-parent"},
 		"media-quoted":    {"quoted", "cid-parent"},
-		"media-forwarded": {"forwarded", "cid-forwarded"},
+		"media-forwarded": {"parent", "cid-parent"},
 	} {
 		arguments := argumentsByResource[resourceID]
 		if arguments["message-id"] != want[0] ||
@@ -384,6 +384,75 @@ func TestCrossPlatformCoverageResourcesRespectNestedMessageOwnership(t *testing.
 			t.Errorf("%s arguments = %#v, want message=%q conversation=%q",
 				resourceID, arguments, want[0], want[1])
 		}
+	}
+}
+
+func TestCrossPlatformCoverageForwardedResourcesUseOutermostDownloadAuth(t *testing.T) {
+	message := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"msgType":            "chatRecord",
+		"forwardMessages": []any{
+			map[string]any{
+				"openMessageId":      "inner-record",
+				"openConversationId": "cid-inner",
+				"forwardMessages": []any{
+					map[string]any{
+						"openMessageId":      "inner-image",
+						"openConversationId": "cid-source",
+						"content":            map[string]any{"mediaId": "media-nested"},
+					},
+				},
+			},
+		},
+	}
+	deep := ResourcesDeep(message)
+	if len(deep) != 1 || deep[0]["resourceId"] != "media-nested" {
+		t.Fatalf("deep resources = %#v", deep)
+	}
+	arguments := deep[0]["download"].(map[string]any)["arguments"].(map[string]any)
+	if arguments["message-id"] != "outer" || arguments["open-conversation-id"] != "cid-outer" {
+		t.Fatalf("nested forwarded arguments = %#v", arguments)
+	}
+
+	row := ProjectMessageV1(message, false)
+	forwarded := row["forwarded"].([]map[string]any)
+	innerRecord := forwarded[0]
+	innerForwarded := innerRecord["forwarded"].([]map[string]any)
+	innerResources := innerForwarded[0]["resourceRefs"].([]map[string]any)
+	innerArgs := innerResources[0]["download"].(map[string]any)["arguments"].(map[string]any)
+	if innerArgs["message-id"] != "outer" || innerArgs["open-conversation-id"] != "cid-outer" {
+		t.Fatalf("projected nested forwarded arguments = %#v", innerArgs)
+	}
+
+	membership := ResourcesForDownload(message)
+	if len(membership) != 1 || membership[0]["resourceId"] != "media-nested" {
+		t.Fatalf("download membership = %#v", membership)
+	}
+
+	duplicate := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"forwardMessages": []any{
+			map[string]any{"openMessageId": "inner-a", "content": map[string]any{"mediaId": "media-shared"}},
+			map[string]any{"openMessageId": "inner-b", "content": map[string]any{"mediaId": "media-shared"}},
+		},
+	}
+	deduped := ResourcesForDownload(duplicate)
+	if len(deduped) != 1 || deduped[0]["resourceId"] != "media-shared" || deduped[0]["type"] != "mediaId" {
+		t.Fatalf("duplicate forwarded membership = %#v", deduped)
+	}
+	mixed := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"content":            map[string]any{"fileId": "shared-id"},
+		"forwardMessages": []any{
+			map[string]any{"openMessageId": "inner", "content": map[string]any{"mediaId": "shared-id"}},
+		},
+	}
+	kept := ResourcesForDownload(mixed)
+	if len(kept) != 2 {
+		t.Fatalf("cross-type membership = %#v", kept)
 	}
 }
 
@@ -405,13 +474,15 @@ func TestCrossPlatformCoverageResourceBoundaryHelpers(t *testing.T) {
 			t.Fatalf("encoded child arguments = %#v", arguments)
 		}
 	}
-	if got := resourcesDeep(map[string]any{"mediaId": "x"}, "", maxResourceMessageDepth+1); got != nil {
+	if got := resourcesDeep(map[string]any{"mediaId": "x"}, "", maxResourceMessageDepth+1, "", ""); got != nil {
 		t.Fatalf("over-depth resources = %#v", got)
 	}
 	if got := resourcesDeep(
 		map[string]any{"mediaId": "x"},
 		"",
 		maxResourceMessageDepth,
+		"",
+		"",
 	); len(got) != 1 {
 		t.Fatalf("max-depth owned resources = %#v", got)
 	}

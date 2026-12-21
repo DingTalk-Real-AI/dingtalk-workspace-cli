@@ -1305,6 +1305,9 @@ func DownloadMessageResourcesWithCause(
 		data, callErr := resolveMessageResourceDownloadData(
 			rt, resourceType, resourceID, messageID, conversationID)
 		if callErr != nil {
+			if owner := messageForResourceDownload(messages, messageID, conversationID); owner != nil {
+				callErr = clarifyMergedForwardDownloadError(owner, resourceID, callErr)
+			}
 			if firstCause == nil {
 				firstCause = callErr
 			}
