@@ -1521,7 +1521,7 @@ func TestCrossPlatformCoverageAuthLoginDeviceTargetCorp(t *testing.T) {
 				t.Fatalf("stdout = %q, err = %v", out, err)
 			}
 			if tc.device && tc.target != "" {
-				for _, want := range []string{"cannot preselect", tc.target, "verification page", "refuse login", "save nothing"} {
+				for _, want := range []string{"cannot preselect", tc.target, "verification page", "refuse login", "will not save the token from this authorization"} {
 					if !strings.Contains(stderr, want) {
 						t.Errorf("stderr = %q, missing %q", stderr, want)
 					}

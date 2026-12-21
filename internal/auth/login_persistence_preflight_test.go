@@ -1458,7 +1458,7 @@ func TestCrossPlatformCoverageDeviceFlowTargetCorp(t *testing.T) {
 			if err == nil || got != nil || saved != nil {
 				t.Fatalf("refused login returned token = %t, saved = %t, err = %v", got != nil, saved != nil, err)
 			}
-			wants := []string{"target organization", "token was not saved", "dws auth login --device --profile dingA", "verification page"}
+			wants := []string{"target organization", "dingA", "token from this authorization was not saved", "original login command with the same flags", "verification page"}
 			if tc.corpID == "" && tc.enrichedCorpID == "" {
 				wants = append(wants, "corpId could not be confirmed")
 			} else {
@@ -1476,5 +1476,79 @@ func TestCrossPlatformCoverageDeviceFlowTargetCorp(t *testing.T) {
 				t.Fatalf("expected empty config directory, entries = %v, err = %v", entries, readErr)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageDeviceFlowMismatchBeforeCLIAuth(t *testing.T) {
+	testseam.Swap(t, &deviceRequestCode, func(*DeviceFlowProvider, context.Context) (*DeviceAuthResponse, error) {
+		return &DeviceAuthResponse{DeviceCode: "device", UserCode: "user"}, nil
+	})
+	testseam.Swap(t, &deviceWaitAuth, func(*DeviceFlowProvider, context.Context, *DeviceAuthResponse) (*DeviceTokenResponse, error) {
+		return &DeviceTokenResponse{AuthCode: "code"}, nil
+	})
+	testseam.Swap(t, &deviceExchangeCode, func(*OAuthProvider, context.Context, string) (*TokenData, error) {
+		return &TokenData{CorpID: " dingB ", CorpName: "invalid_grant"}, nil
+	})
+	testseam.Swap(t, &deviceCheckCLIAuth, func(*OAuthProvider, context.Context, string) (*CLIAuthStatus, error) {
+		t.Fatal("CLI authorization must not be checked for the wrong organization")
+		return nil, nil
+	})
+	testseam.Swap(t, &deviceGetAdmins, func(context.Context, string) (*SuperAdminResponse, error) {
+		t.Fatal("administrators must not be queried for the wrong organization")
+		return nil, nil
+	})
+	testseam.Swap(t, &deviceSaveToken, func(string, *TokenData) error {
+		t.Fatal("wrong organization token must not be saved")
+		return nil
+	})
+	p := &DeviceFlowProvider{TargetCorpID: " dingA ", NoBrowser: true, Output: io.Discard}
+	got, err := p.loginOnce(context.Background(), 1)
+	var mismatch deviceCorpMismatchError
+	if got != nil || !errors.As(err, &mismatch) || isInvalidGrantError(err) {
+		t.Fatalf("loginOnce = %v, %v; want non-retryable organization mismatch", got, err)
+	}
+	if _, retry := LoginRetryGuidance(err); retry {
+		t.Fatalf("mismatch must not be retryable: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageDeviceFlowMismatchRepairsHistoricalCredential(t *testing.T) {
+	fixture := newHalfMigratedLoginFixture(t)
+	setLoginPreflightCredentials(t)
+	requests := 0
+	testseam.Swap(t, &deviceRequestCode, func(*DeviceFlowProvider, context.Context) (*DeviceAuthResponse, error) {
+		requests++
+		return &DeviceAuthResponse{DeviceCode: "device", UserCode: "user"}, nil
+	})
+	testseam.Swap(t, &deviceWaitAuth, func(*DeviceFlowProvider, context.Context, *DeviceAuthResponse) (*DeviceTokenResponse, error) {
+		return &DeviceTokenResponse{AuthCode: "code"}, nil
+	})
+	testseam.Swap(t, &deviceExchangeCode, func(*OAuthProvider, context.Context, string) (*TokenData, error) {
+		fixture.tokenB.CorpName = "invalid_grant"
+		return fixture.tokenB, nil
+	})
+	testseam.Swap(t, &deviceCheckCLIAuth, func(*OAuthProvider, context.Context, string) (*CLIAuthStatus, error) {
+		t.Fatal("unexpected CLI authorization check")
+		return nil, nil
+	})
+	p := NewDeviceFlowProvider(fixture.configDir, nil)
+	p.Output, p.NoBrowser, p.TargetCorpID = io.Discard, true, fixture.corpA
+	got, err := p.Login(context.Background())
+	var mismatch deviceCorpMismatchError
+	if got != nil || !errors.As(err, &mismatch) || requests != 1 {
+		t.Fatalf("Login = %v, %v; authorization requests = %d", got, err, requests)
+	}
+	if err := fixture.repairedError(); err != nil {
+		t.Fatal(err)
+	}
+	global, err := fixture.store.token(keychain.AccountToken)
+	if err != nil || global.AccessToken != fixture.tokenA.AccessToken {
+		t.Fatalf("historical global credential was not preserved: %v", err)
+	}
+	if token, err := fixture.store.token(TokenAccountForCorpID(fixture.corpB)); err == nil && token != nil {
+		t.Fatal("wrong organization token was persisted")
+	}
+	if token, err := fixture.store.token(TokenAccountForIdentity(fixture.corpB, fixture.userB)); err == nil && token != nil {
+		t.Fatal("wrong identity token was persisted")
 	}
 }

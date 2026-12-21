@@ -333,6 +333,11 @@ func (p *DeviceFlowProvider) loginOnce(ctx context.Context, attempt int) (*Token
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("换取 token 失败"), err)
 	}
+	if strings.TrimSpace(tokenData.CorpID) != "" {
+		if err := p.validateTargetCorp(tokenData); err != nil {
+			return nil, err
+		}
+	}
 
 	// Check if CLI auth is enabled for this organization (fail-closed: block on error)
 	dfPrintStep(p.output(), 4, i18n.T("检查组织 CLI 授权状态..."), 0)
@@ -408,15 +413,8 @@ func (p *DeviceFlowProvider) loginOnce(ctx context.Context, attempt int) (*Token
 	if err := oauthProvider.prepareLoginToken(ctx, tokenData); err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("保存 token 失败"), err)
 	}
-	target, got := strings.TrimSpace(p.TargetCorpID), strings.TrimSpace(tokenData.CorpID)
-	if target != "" && got != target {
-		if got == "" {
-			return nil, deviceCorpMismatchError(i18n.Tf("无法确认授权组织的 corpId，目标组织为 %s，未保存 token。请重新执行 dws auth login --device --profile %s，并在验证页面选择目标组织。", target, target))
-		}
-		if name := strings.TrimSpace(tokenData.CorpName); name != "" {
-			got += " (" + name + ")"
-		}
-		return nil, deviceCorpMismatchError(i18n.Tf("授权组织 %s 与目标组织 %s 不一致，未保存 token。请重新执行 dws auth login --device --profile %s，并在验证页面选择目标组织。", got, target, target))
+	if err := p.validateTargetCorp(tokenData); err != nil {
+		return nil, err
 	}
 	if err := repairLoginCiphertextMismatchTargets(p.configDir, tokenData); err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("本地登录态无法安全更新"), err)
@@ -775,6 +773,20 @@ func dfPrintDim(w io.Writer, message string) {
 
 // Organization names can contain text that looks like a retryable grant error.
 type deviceCorpMismatchError string
+
+func (p *DeviceFlowProvider) validateTargetCorp(token *TokenData) error {
+	target, got := strings.TrimSpace(p.TargetCorpID), strings.TrimSpace(token.CorpID)
+	if target == "" || got == target {
+		return nil
+	}
+	if got == "" {
+		return deviceCorpMismatchError(i18n.Tf("无法确认授权组织的 corpId，目标组织为 %s，未保存本次授权取得的 token。请保持原登录参数不变，重新执行登录命令，并在验证页面选择目标组织。", target))
+	}
+	if name := strings.TrimSpace(token.CorpName); name != "" {
+		got += " (" + name + ")"
+	}
+	return deviceCorpMismatchError(i18n.Tf("授权组织 %s 与目标组织 %s 不一致，未保存本次授权取得的 token。请保持原登录参数不变，重新执行登录命令，并在验证页面选择目标组织。", got, target))
+}
 
 func (e deviceCorpMismatchError) Error() string { return string(e) }
 
