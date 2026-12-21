@@ -48,9 +48,9 @@
 
 1. 常规审批用 `dws oa +search-forms` 获取真实模板；已有 `processCode` 时可跳过搜索。请假、补卡改用对应的 `attendance +get-approve-template` 精确定位。
 2. 每次创建前重新调用 `form-schema`，不得复用旧 Schema；默认在本地投影控件摘要，且必须通过 `oa_create_preflight.py form-schema` 完成，禁止临时编写 `jq`/Python 解析器或先读取原始 Schema。
-3. 按投影中的 `valueKind`、必填项、选项和明细子控件一次性组装 payload；只有 `needsComponentReference=true` 才定位控件 reference 的对应小节。
+3. 先看 `blockers`。非空时停止，向用户说明阻断字段及原因，不再预测或创建。通过后再按 `valueKind`、必填项、选项和明细子控件一次性组装 payload。只有 `needsComponentReference=true` 才定位控件 reference 的对应小节。
 4. 对人员姓名使用 `dws aisearch person` 解析并消歧真实 userId。
-5. 在本地检查 JSON、`blockers`、必填字段、用户核心字段和模板选项；`blockers` 会递归包含 `TableField` 的必填子控件，非空时停止创建。将用户明确要求的字段标记为不可删除，不用真实写接口试探。
+5. 在本地检查 JSON、必填字段、用户核心字段和模板选项。将用户明确要求的字段标记为不可删除，不用真实写接口试探。
 6. 调用 `forecast-process`，展示审批路径并处理自选节点。
 7. 一次性展示创建摘要并停止；确认前禁止调用 `create-instance`。只有用户对当前完整摘要明确确认，且待提交参数未变化时，才执行同一条调用并动态追加一个 `--yes`。
 8. 创建成功后从真实返回取得 `processInstanceId`，再用 `detail` 和必要的 `tasks/records` 回读。
@@ -81,8 +81,10 @@ dws oa approval detail --instance-id <processInstanceId> --format json
 
 - `componentName`；
 - `props.label`、`props.required`、`props.options`；
-- `TableField.children`；
-- 控件是否只读、隐藏或由系统计算。
+- `TableField`、`DDBizSuite` 的子控件及其阻断项；
+- 必填计算公式（`CalculateField`），即使标为只读也保留。非必填公式、文字说明和自动流水号仍跳过。
+
+**必填公式会阻断发起。** 投影成功只表示读到了表单。若 `blockers` 包含 `CalculateField`，按其 `message` 提示用户改用钉钉客户端。即使明细金额已填、`forecast-process` 预测成功，也不能据此确认总额会计算并保存。不要自行计算后填值或删除字段重试。
 
 提交简单模式时，`--form-values` 是“字段名到字符串值”的 JSON 对象，key 必须与可写控件 label 完全一致；`TableField`、多选和日期范围的数组仍要序列化成 JSON 字符串，不能直接传数组。优先按紧凑输出的 `valueKind` 组装；`support=client_only|unknown` 的必填字段进入 `blockers` 并停止，非必填字段进入 `optionalUnavailable` 并在摘要中明确跳过。只有 `needsComponentReference=true` 时才定位 [oa-form-components.md](oa/oa-form-components.md) 的对应小节。
 
@@ -256,6 +258,7 @@ dws oa approval detail --instance-id <processInstanceId> --format json
 
 ## 错误收敛
 
+- 若直接调用 `create-instance` 返回 `required error CalculateField-…`，保留原始错误并停止，提示用户改用钉钉客户端。不要切换传参方式重试。
 - 本地 JSON/重复 key/缺失必填项：不调用写接口，修正后重新展示摘要。
 - 服务端返回精确字段校验错误：只按该字段和当前 Schema 修正；不得顺带删掉用户核心字段。修正后的完整摘要必须重新确认，原确认不授权第二次写入。
 - `business_error`、`系统错误`、重复错误或任何未标记 `retryable=true` 的错误：首次即停止，不连续改变 payload、模板、部门或人员碰运气。

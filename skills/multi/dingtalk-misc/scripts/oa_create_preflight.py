@@ -136,7 +136,6 @@ def _is_hidden(props: Dict[str, Any]) -> bool:
             "hide",
             "invisible",
             "disabled",
-            "readOnly",
         )
     )
 
@@ -149,8 +148,12 @@ def _project_component(component: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
     required = _truthy(props.get("required"))
     support, value_kind = _support(component_name, props)
-    hidden = _is_hidden(props)
-    if hidden or support == "automatic":
+    if _is_hidden(props):
+        return None
+    # A read-only formula can still be required when creating the instance.
+    if component_name == "CalculateField" and required:
+        support = "client_only"
+    elif support == "automatic" or _truthy(props.get("readOnly")):
         return None
 
     name, labels = _label(props)
@@ -197,27 +200,29 @@ def _project_component(component: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             projected[key] = value
 
     if component_name in {"TableField", "DDBizSuite"}:
-        children = []
-        for child in component.get("children") or []:
-            if isinstance(child, dict):
-                item = _project_component(child)
-                if item is not None:
-                    children.append(item)
-        projected["children"] = children
+        projected["children"] = list(
+            _walk_components(component.get("children") or [], in_container=True)
+        )
     return projected
 
 
-def _walk_components(items: Iterable[Any]) -> Iterable[Dict[str, Any]]:
+def _walk_components(
+    items: Iterable[Any], *, in_container: bool = False
+) -> Iterable[Dict[str, Any]]:
     for item in items:
         if not isinstance(item, dict):
             continue
         projected = _project_component(item)
         if projected is not None:
             yield projected
-        if item.get("componentName") not in {"TableField", "DDBizSuite"}:
-            children = item.get("children") or []
-            if isinstance(children, list):
-                yield from _walk_components(children)
+        # Inside a table or suite, unwrap layout nodes only. Named controls
+        # own their children and must not leak them into the surrounding row.
+        name = item.get("componentName")
+        if name in {"TableField", "DDBizSuite"} or (in_container and name):
+            continue
+        children = item.get("children") or []
+        if isinstance(children, list):
+            yield from _walk_components(children, in_container=in_container)
 
 
 def _flatten_fields(fields: Iterable[Dict[str, Any]]) -> Iterable[Dict[str, Any]]:
@@ -311,6 +316,11 @@ def project_form_schema(payload: Dict[str, Any], process_code: str = "") -> Dict
         }
         if field.get("missingLabel"):
             blocker["missingLabel"] = True
+        if field["componentName"] == "CalculateField":
+            blocker["message"] = (
+                f"该模板含必填计算公式「{field['name']}」（CalculateField），"
+                "暂无法通过 CLI 发起，请改用钉钉客户端提交。"
+            )
         blockers.append(blocker)
     optional_unavailable = [
         {
