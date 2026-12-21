@@ -1476,3 +1476,59 @@ func TestCrossPlatformCoverageAuthCoveragePortableExchangeAndReset(t *testing.T)
 		t.Fatalf("embedded reset = %q, %v", out.String(), err)
 	}
 }
+
+func TestCrossPlatformCoverageAuthLoginDeviceTargetCorp(t *testing.T) {
+	t.Cleanup(i18n.PushLang("en"))
+	for _, tc := range []struct {
+		name   string
+		device bool
+		target string
+	}{
+		{"device with target", true, "dingA"},
+		{"device without target", true, ""},
+		{"loopback with target", false, "dingA"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv(keychain.StorageDirEnv, t.TempDir())
+			flags := map[string]string{"no-browser": "true"}
+			if tc.target != "" {
+				flags["profile"] = tc.target
+			}
+			stop := errors.New("stop before authorization")
+			if tc.device {
+				flags["device"] = "true"
+				testseam.Swap(t, &authDeviceLogin, func(p *authpkg.DeviceFlowProvider, _ context.Context) (*authpkg.TokenData, error) {
+					if p.TargetCorpID != tc.target {
+						t.Errorf("device target = %q, want %q", p.TargetCorpID, tc.target)
+					}
+					if tc.target != "" && !strings.Contains(p.Output.(*bytes.Buffer).String(), tc.target) {
+						t.Error("missing warning before device authorization")
+					}
+					return nil, stop
+				})
+			} else {
+				testseam.Swap(t, &authOAuthLogin, func(p *authpkg.OAuthProvider, _ context.Context, _ bool) (*authpkg.TokenData, error) {
+					if p.TargetCorpID != tc.target {
+						t.Errorf("loopback target = %q, want %q", p.TargetCorpID, tc.target)
+					}
+					return nil, stop
+				})
+			}
+			out, stderr, err := authCoverageRunLogin(t, nil, "json", true, flags)
+			if err == nil || !strings.Contains(err.Error(), stop.Error()) || out != "" {
+				t.Fatalf("stdout = %q, err = %v", out, err)
+			}
+			if tc.device && tc.target != "" {
+				for _, want := range []string{"cannot preselect", tc.target, "verification page", "refuse login", "will not save the token from this authorization"} {
+					if !strings.Contains(stderr, want) {
+						t.Errorf("stderr = %q, missing %q", stderr, want)
+					}
+				}
+			} else if stderr != "" {
+				t.Errorf("unexpected warning on stderr: %q", stderr)
+			}
+		})
+	}
+}
