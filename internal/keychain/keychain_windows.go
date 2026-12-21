@@ -304,3 +304,6 @@ func registryRemoveAccountEntriesWithPrefixes(service string, prefixes []string)
 	}
 	return nil
 }
+
+// CheckStorageWritable skips the file probe for registry-backed credentials.
+func CheckStorageWritable(service string) error { return nil }

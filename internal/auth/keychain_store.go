@@ -750,3 +750,15 @@ func DeleteClientSecret(clientID string) error {
 		authKeychainRemove(keychain.Service, legacyClientSecretAccountKey(clientID)),
 	)
 }
+
+// Check immediately before exchanging a single-use refresh token. Edition
+// hooks own their persistence and may not use the local keychain at all.
+func checkRefreshStorage() error {
+	if edition.Get().SaveToken != nil {
+		return nil
+	}
+	if err := keychain.CheckStorageWritable(keychain.Service); err != nil {
+		return fmt.Errorf("凭据目录 %s 不可写，已中止刷新以保留现有 refresh_token。请在宿主沙箱（如 macOS Seatbelt / AutoClaw）放开该目录的创建、写入、重命名和删除权限，或设置 DWS_KEYCHAIN_DIR 指向可写目录并重新登录: %w", keychain.StorageDir(keychain.Service), err)
+	}
+	return nil
+}
