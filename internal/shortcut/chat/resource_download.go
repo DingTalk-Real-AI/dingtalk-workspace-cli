@@ -112,7 +112,7 @@ var MessagesResourceDownload = shortcut.Shortcut{
 		return nil
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		resourceType, messageID, conversationID, err := resolveDownloadIdentity(rt)
+		resourceType, messageID, conversationID, message, err := resolveDownloadIdentity(rt)
 		if err != nil {
 			return err
 		}
@@ -144,10 +144,8 @@ var MessagesResourceDownload = shortcut.Shortcut{
 			conversationID,
 		)
 		if err != nil {
-			if messageID != "" {
-				if message, lookupErr := exactChatMessage(rt, conversationID, messageID); lookupErr == nil {
-					err = clarifyMergedForwardDownloadError(message, rt.StrFirst("resource-id", "file-key"), err)
-				}
+			if isDownloadPermissionDenied(err) {
+				err = clarifyMergedForwardDownloadError(message, rt.StrFirst("resource-id", "file-key"), err)
 			}
 			return err
 		}
@@ -257,6 +255,29 @@ func messageHasForwardedResource(message map[string]any, resourceID string) bool
 		}
 	}
 	return false
+}
+
+func messageForResourceDownload(messages []map[string]any, messageID, conversationID string) map[string]any {
+	messageID = strings.TrimSpace(messageID)
+	conversationID = strings.TrimSpace(conversationID)
+	if messageID == "" {
+		return nil
+	}
+	var found map[string]any
+	for _, message := range messages {
+		if strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message))) != messageID {
+			continue
+		}
+		cid := strings.TrimSpace(fmt.Sprint(chatmsg.ConversationID(message)))
+		if conversationID != "" && cid != "" && cid != "<nil>" && cid != conversationID {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = message
+	}
+	return found
 }
 
 func clarifyMergedForwardDownloadError(message map[string]any, resourceID string, err error) error {

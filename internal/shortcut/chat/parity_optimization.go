@@ -244,16 +244,16 @@ func executeOptimizedReadStatus(rt *shortcut.RuntimeContext) error {
 	return rt.Output(data)
 }
 
-func resolveDownloadIdentity(rt *shortcut.RuntimeContext) (kind, messageID, conversationID string, err error) {
+func resolveDownloadIdentity(rt *shortcut.RuntimeContext) (kind, messageID, conversationID string, message map[string]any, err error) {
 	kind = rt.Str("type")
 	messageID = rt.Str("message-id")
 	conversationID = rt.Str("open-conversation-id")
 	if messageID == "" {
-		return kind, messageID, conversationID, nil
+		return kind, messageID, conversationID, nil, nil
 	}
-	message, err := exactChatMessage(rt, conversationID, messageID)
+	message, err = exactChatMessage(rt, conversationID, messageID)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", nil, err
 	}
 	conversationID = fmt.Sprint(chatmsg.ConversationID(message))
 	resources := messageResourceReferences(message)
@@ -261,26 +261,26 @@ func resolveDownloadIdentity(rt *shortcut.RuntimeContext) (kind, messageID, conv
 	for _, r := range resources {
 		if fmt.Sprint(r["resourceId"]) == rt.StrFirst("resource-id", "file-key") {
 			if matched != nil {
-				return "", "", "", apperrors.NewAPI("资源ID在消息中不唯一")
+				return "", "", "", nil, apperrors.NewAPI("资源ID在消息中不唯一")
 			}
 			matched = r
 		}
 	}
 	if matched == nil {
-		return "", "", "", apperrors.NewValidation("请求资源不属于指定消息或缺少可验证资源元数据")
+		return "", "", "", nil, apperrors.NewValidation("请求资源不属于指定消息或缺少可验证资源元数据")
 	}
 	resolved := fmt.Sprint(matched["type"])
 	if kind == "image" || kind == "file" {
 		if matched["contentType"] != kind {
-			return "", "", "", apperrors.NewValidation("内容类型与消息资源不匹配")
+			return "", "", "", nil, apperrors.NewValidation("内容类型与消息资源不匹配")
 		}
 	} else if rt.Changed("type") && kind != resolved {
-		return "", "", "", apperrors.NewValidation("资源ID类型与消息元数据不匹配")
+		return "", "", "", nil, apperrors.NewValidation("资源ID类型与消息元数据不匹配")
 	}
 	if resolved != "mediaId" && resolved != "fileId" {
-		return "", "", "", apperrors.NewAPI("消息资源ID类型未知")
+		return "", "", "", nil, apperrors.NewAPI("消息资源ID类型未知")
 	}
-	return resolved, messageID, conversationID, nil
+	return resolved, messageID, conversationID, message, nil
 }
 
 func attachConversationDetails(rt *shortcut.RuntimeContext, payload map[string]any, rows []map[string]any) error {

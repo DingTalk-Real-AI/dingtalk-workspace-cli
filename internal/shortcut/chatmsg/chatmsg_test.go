@@ -429,6 +429,31 @@ func TestCrossPlatformCoverageForwardedResourcesUseOutermostDownloadAuth(t *test
 	if len(membership) != 1 || membership[0]["resourceId"] != "media-nested" {
 		t.Fatalf("download membership = %#v", membership)
 	}
+
+	duplicate := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"forwardMessages": []any{
+			map[string]any{"openMessageId": "inner-a", "content": map[string]any{"mediaId": "media-shared"}},
+			map[string]any{"openMessageId": "inner-b", "content": map[string]any{"mediaId": "media-shared"}},
+		},
+	}
+	deduped := ResourcesForDownload(duplicate)
+	if len(deduped) != 1 || deduped[0]["resourceId"] != "media-shared" || deduped[0]["type"] != "mediaId" {
+		t.Fatalf("duplicate forwarded membership = %#v", deduped)
+	}
+	mixed := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"content":            map[string]any{"fileId": "shared-id"},
+		"forwardMessages": []any{
+			map[string]any{"openMessageId": "inner", "content": map[string]any{"mediaId": "shared-id"}},
+		},
+	}
+	kept := ResourcesForDownload(mixed)
+	if len(kept) != 2 {
+		t.Fatalf("cross-type membership = %#v", kept)
+	}
 }
 
 func TestCrossPlatformCoverageResourceBoundaryHelpers(t *testing.T) {

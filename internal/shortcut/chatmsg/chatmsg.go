@@ -681,7 +681,28 @@ func ResourcesDeepAuthorized(m map[string]any, authMessageID, authConversationID
 // forwarded descendant. Quoted resources stay excluded so a parent message ID
 // cannot authorize a quoted child's media. Membership checks use this set.
 func ResourcesForDownload(m map[string]any) []map[string]any {
-	return resourcesForDownload(m, 0)
+	return dedupDownloadResources(resourcesForDownload(m, 0))
+}
+
+func dedupDownloadResources(resources []map[string]any) []map[string]any {
+	if len(resources) == 0 {
+		return resources
+	}
+	out := make([]map[string]any, 0, len(resources))
+	seen := map[string]bool{}
+	for _, resource := range resources {
+		resourceType := strings.ToLower(strings.TrimSpace(fmt.Sprint(resource["type"])))
+		resourceID := strings.TrimSpace(fmt.Sprint(resource["resourceId"]))
+		key := resourceType + "\x00" + resourceID
+		if resourceID != "" && resourceID != "<nil>" {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		out = append(out, resource)
+	}
+	return out
 }
 
 const maxResourceMessageDepth = 32
