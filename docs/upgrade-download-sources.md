@@ -60,11 +60,11 @@ DWS_STAGE_NPM_SPLITS=1 DWS_PACKAGE_DIST_DIR=/absolute/path/to/dist \
 node scripts/release/publish-npm-splits.cjs /absolute/path/to/dist/npm-split --publish
 ```
 
-仅当 `DWS_STAGE_NPM_SPLITS=1` 时才保留可选依赖并生成分包。开关未设置或为其他值时，主包清单不引用未发布的分包。补发历史版本时，以该版本模板为准。带 `dwsUpgrade` 但没有鸿蒙可选依赖的模板生成 7 包，无 `dwsUpgrade` 则跳过分包。已存在的版本只有 integrity 相同才复用。分包仅使用 `release-VERSION` 标签。
+仅当 `DWS_STAGE_NPM_SPLITS=1` 时才保留可选依赖并生成分包。开关未设置或为其他值时，主包清单不引用未发布的分包。补发历史版本时，以该版本模板为准。带 `dwsUpgrade` 但没有鸿蒙可选依赖的模板生成 7 包，无 `dwsUpgrade` 则跳过分包。已存在的版本只有 integrity 相同才复用。分包先以 `release-VERSION` 标签发布，全部分包完成 integrity 校验后，再单调推进稳定版 `latest` 或预发版 `beta` dist-tag（不回退）。
 
 npm 接受上传后可能仍在处理。发布脚本先提交分包，再等待精确版本元数据可读并核对 integrity；最多等待 10 分钟，不将“上传已接受”直接视为“发布已验证”。
 
-公共 Release 工作流通过仓库变量 `DWS_STAGE_NPM_SPLITS=1` 开启此步骤，正式版和 beta 共用同一流程，先发布并校验分包，再发布主包。启用前须在 8 个包上分别配置 GitHub Actions Trusted Publisher，绑定 `DingTalk-Real-AI/dingtalk-workspace-cli` 的 `release.yml`（Environment 留空），并允许 `npm publish`；CI 通过 OIDC 发布，不注入 NPM_TOKEN。不存在的包须先由维护者初始化所有权；新建信任配置须在 2 天内首次成功发布，配置时间应与上线协调。上述脚本在本地运行时仍需维护者交互认证，不能使用 GitHub Actions OIDC。
+公共 Release 工作流通过仓库变量 `DWS_STAGE_NPM_SPLITS=1` 开启此步骤，正式版和 beta 共用同一流程，先发布并校验分包，再发布主包。启用前须在 8 个包上分别配置 GitHub Actions Trusted Publisher，绑定 `DingTalk-Real-AI/dingtalk-workspace-cli` 的 `release.yml`（Environment 留空），并允许 `npm publish` 和 `npm dist-tag`；CI 通过 OIDC 发布，不注入 NPM_TOKEN。不存在的包须先由维护者初始化所有权；新建信任配置须在 2 天内首次成功发布，配置时间应与上线协调。上述脚本在本地运行时仍需维护者交互认证，不能使用 GitHub Actions OIDC。
 
 npmmirror 是 npmjs 的只读镜像；先发布到 npmjs，再等待镜像同步或使用 `cnpm sync PACKAGE` 请求同步。镜像版本元数据可读后，还需核对 tarball 下载与 integrity，不能仅凭同步请求成功判断资源可用。
 
