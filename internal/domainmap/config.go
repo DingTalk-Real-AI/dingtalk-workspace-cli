@@ -162,12 +162,25 @@ func (c *Config) IsAllowedDialHost(host, port string) bool {
 	return false
 }
 func (c *Config) Evaluate(u *url.URL) (*url.URL, string, string) {
+	plain := strings.EqualFold(u.Scheme, "http")
+	if !plain && u.Scheme != "https" { // Includes ws and wss, independent of STRICT.
+		return u, "bypass", ""
+	}
 	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	port := u.Port()
 	if port == "" {
 		port = "443"
+		if plain {
+			port = "80"
+		}
 	}
-	if u.Scheme != "https" || local(h) || c.bypass(h, port) {
+	if local(h) || c.bypass(h, port) {
+		return u, "bypass", ""
+	}
+	if plain {
+		if c.Strict {
+			return u, "blocked", ""
+		}
 		return u, "bypass", ""
 	}
 	for _, r := range c.rules {

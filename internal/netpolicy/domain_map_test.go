@@ -252,13 +252,92 @@ func TestCrossPlatformCoverageGatewayOverlay(t *testing.T) {
 	}
 	hooks2 := *old
 	hooks2.GatewayRoundTrip = func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
-		if next != strict.Transport(http.DefaultTransport.(*http.Transport)) {
-			t.Fatal("managed transport lost")
-		}
-		return nil, failed
+		return next.RoundTrip(r)
 	}
 	edition.Override(&hooks2)
-	if _, err = strict.RoundTripper(nil).RoundTrip(reject); !errors.Is(err, failed) {
+	managed := &http.Transport{DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+		if addr != "proxy.example:8080" {
+			t.Errorf("managed proxy lost: %s", addr)
+		}
+		return nil, failed
+	}}
+	if _, err = strict.RoundTripper(managed).RoundTrip(reject); !errors.Is(err, failed) {
 		t.Fatal(err)
+	}
+}
+
+func TestCrossPlatformCoverageGatewayGuard(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, tc := range []string{"scheme", "host", "authority", "prefix", "traversal", "userinfo", "context", "reject", "replay", "nil"} {
+		t.Run(tc, func(t *testing.T) {
+			body := &gatewayTestBody{Reader: strings.NewReader("data")}
+			req, _ := http.NewRequestWithContext(ctx, "POST", "https://gateway.example/api/file", body)
+			req.Host = "" // Same as the mapped request passed to the hook.
+			if tc == "traversal" {
+				req.URL.Path = "/api/../other"
+			}
+			sends := 0
+			base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				sends++
+				r.Body.Close()
+				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+			})
+			_, err := gatewayHop(req, base, func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+				switch tc {
+				case "scheme":
+					r.URL.Scheme = "http"
+				case "host":
+					r.URL.Host = "other.example"
+				case "authority":
+					r.Host = "other.example"
+				case "prefix":
+					r.URL.Path = "/elsewhere"
+				case "userinfo":
+					r.URL.User = url.User("unexpected")
+				case "context":
+					r = r.WithContext(context.Background())
+				case "reject":
+					return nil, errors.New("rejected")
+				case "nil":
+					return nil, nil
+				case "replay":
+					if _, err := next.RoundTrip(r); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return next.RoundTrip(r)
+			})
+			if !body.closed || (tc != "nil" && err == nil) {
+				t.Fatal("guard failed", err, body.closed)
+			}
+			if tc == "replay" {
+				if sends != 1 || !strings.Contains(err.Error(), "already used") {
+					t.Fatal(sends, err)
+				}
+			} else if sends != 0 {
+				t.Fatal("unexpected send")
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageExplainPlainHTTP(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "map.json")
+	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, strict := range []string{"0", "1"} {
+		p := mustPolicy(t, Settings{}, Overrides{}, Environment{"DWS_DOMAIN_MAP_ENABLED": "1", "DWS_DOMAIN_MAP_FILE": file, "DWS_DOMAIN_MAP_STRICT": strict, "DWS_DOMAIN_MAP_BYPASS": "skip.example:80"})
+		for _, raw := range []string{"http://example.com", "http://skip.example", "http://127.0.0.1", "ws://example.com", "wss://example.com"} {
+			u, _ := url.Parse(raw)
+			want := "bypass"
+			if strict == "1" && raw == "http://example.com" {
+				want = "blocked"
+			}
+			if e, err := p.Explain(u); err != nil || e.DomainMapAction != want {
+				t.Fatal(raw, e.DomainMapAction, err)
+			}
+		}
 	}
 }

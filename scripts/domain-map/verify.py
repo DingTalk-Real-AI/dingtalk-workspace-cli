@@ -47,6 +47,9 @@ class Gateway(Quiet):
             conn.request("GET", self.path, headers={"Range": requested} if requested else {})
             response = conn.getresponse()
             status, body = response.status, response.read()
+            content_range = response.getheader("Content-Range")
+        except (OSError, http.client.HTTPException):
+            status, body, content_range = 502, b"Bad Gateway", None
         finally:
             conn.close()
         # Only the fixed synthetic query below may be logged verbatim.
@@ -63,7 +66,7 @@ class Gateway(Quiet):
             event["range"] = requested
         self.server.events.append(event)
         print(json.dumps(event), flush=True)
-        self.reply(status, body, response.getheader("Content-Range"))
+        self.reply(status, body, content_range)
 
 class Sink(Quiet):
     def do_CONNECT(self):
@@ -91,7 +94,7 @@ def verify(folder):
     gateway.upstream = upstream.server_address
     authority = "127.0.0.1:%d" % gateway.server_port
     config = root/"domain-map.json"
-    env = dict(HOME=folder, PATH=os.environ["PATH"], DWS_CONFIG_DIR=folder,
+    env = dict(HOME=folder, PATH=os.environ.get("PATH", ""), DWS_CONFIG_DIR=folder,
                DWS_DOMAIN_MAP_ENABLED="1", DWS_DOMAIN_MAP_STRICT="1",
                DWS_PROXY="http://127.0.0.1:%d"%sink.server_port, DWS_CA_BUNDLE=str(cert))
     def run(*args, success=True):
@@ -131,6 +134,18 @@ def verify(folder):
             ("/files/board", 200, None), ("/files/range", 206, "bytes=0-0"),
             ("/files/range", 206, "bytes=1-3")]
         print("PASS: whiteboard and drive Range downloads through HTTPS gateway.")
+        upstream.shutdown()
+        upstream.server_close()
+        probe = http.client.HTTPSConnection("127.0.0.1", gateway.server_port,
+                                            context=ssl.create_default_context(cafile=str(cert)), timeout=5)
+        try:
+            probe.request("GET", "/offline?private=fixture")
+            failure = probe.getresponse()
+            assert failure.status == 502 and failure.read() == b"Bad Gateway"
+            assert gateway.events[-1]["status"] == 502 and gateway.events[-1]["raw_query"] == "[redacted]"
+            print("PASS: unavailable upstream returned a redacted 502 event.")
+        finally:
+            probe.close()
     finally:
         for server in (gateway,upstream,sink):
             server.shutdown()

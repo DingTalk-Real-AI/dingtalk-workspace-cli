@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/google/uuid"
 	"github.com/open-dingtalk/dingtalk-stream-sdk-go/chatbot"
 )
@@ -129,7 +130,7 @@ func (c *aiCardClient) accessToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.httpClient.Do(req)
+	resp, err := netpolicy.Do(c.httpClient, req)
 	if err != nil {
 		return "", err
 	}
@@ -181,7 +182,7 @@ func (c *aiCardClient) callRaw(ctx context.Context, method, path string, payload
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("x-acs-dingtalk-access-token", token)
-	resp, err := c.httpClient.Do(req)
+	resp, err := netpolicy.Do(c.httpClient, req)
 	if err != nil {
 		return "", err
 	}

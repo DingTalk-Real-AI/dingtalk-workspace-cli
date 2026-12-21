@@ -24,6 +24,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // atPollInterval is how often we check for new @-mentions (bot-at-bot).
@@ -239,7 +241,7 @@ func (p *atMentionPoller) sendGroupReply(ctx context.Context, openConversationID
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-acs-dingtalk-access-token", token)
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := netpolicy.Do(&http.Client{Timeout: 10 * time.Second}, req)
 	if err != nil {
 		return err
 	}

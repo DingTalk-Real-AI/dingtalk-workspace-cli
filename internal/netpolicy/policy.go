@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/domainmap"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Settings is the versioned, non-secret persisted network configuration.
@@ -595,10 +597,52 @@ func (p *Policy) RoundTripper(base http.RoundTripper) http.RoundTripper {
 		clone.URL = v
 		clone.Host = ""
 		if gateway != nil {
-			return gateway(clone, base)
+			return gatewayHop(clone, base, gateway)
 		}
 		return base.RoundTrip(clone)
 	})
+}
+
+// A hook and the transport can both close the shared upload on error.
+type gatewayBody struct {
+	io.Reader
+	closeOnce func() error
+}
+
+func (b *gatewayBody) Close() error { return b.closeOnce() }
+
+func gatewayHop(req *http.Request, base http.RoundTripper, hook func(*http.Request, http.RoundTripper) (*http.Response, error)) (*http.Response, error) {
+	// Capture values before handing a mutable request to overlay code.
+	target, ctx := *req.URL, req.Context()
+	body := req.Body
+	if body != nil && body != http.NoBody {
+		body = &gatewayBody{Reader: body, closeOnce: sync.OnceValue(body.Close)}
+		req.Body = body
+	}
+	var used atomic.Bool
+	next := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if used.Swap(true) {
+			return nil, errors.New("network: gateway next already used")
+		}
+		// Pin the complete mapped path including its escaping.
+		if r == nil || r.URL == nil || r.Host != "" || r.URL.User != nil || r.URL.Opaque != "" || r.RequestURI != "" ||
+			r.URL.Scheme != target.Scheme || r.URL.Host != target.Host || r.URL.Path != target.Path || r.URL.EscapedPath() != target.EscapedPath() ||
+			strings.Contains(target.Path, "\\") || strings.Contains("/"+target.Path+"/", "/../") {
+			return nil, errors.New("network: gateway destination changed or unsafe")
+		}
+		deadline, ok := ctx.Deadline()
+		got, has := r.Context().Deadline()
+		if ctx.Done() != r.Context().Done() || ok != has || !deadline.Equal(got) {
+			return nil, errors.New("network: gateway request context changed")
+		}
+		return base.RoundTrip(r.Clone(r.Context()))
+	})
+	resp, err := hook(req, next)
+	sent := used.Swap(true) // Invalidate a retained next after the hook returns.
+	if body != nil && (!sent || err != nil || resp == nil) {
+		body.Close()
+	}
+	return resp, err
 }
 
 // bind keeps the caller's settings and custom round trippers.

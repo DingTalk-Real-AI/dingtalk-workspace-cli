@@ -47,7 +47,7 @@ func TestCrossPlatformCoverageDomainMap(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for input, want := range map[string]string{"https://fixed.example.com/a%2Fb?q=%20#f": "https://gateway.example/api/a%2Fb?q=%20#f", "https://foo.example.com:444/b": "https://gateway.example/foo.example.com:444/b", "https://a.pre.example.com/x": "https://gateway.example:8443/x", "https://skip.example.com/x": "https://skip.example.com/x", "https://[::ffff:127.0.0.1]/": "https://[::ffff:127.0.0.1]/", "https://example.com": "", "http://example.com": "http://example.com"} {
+	for input, want := range map[string]string{"https://fixed.example.com/a%2Fb?q=%20#f": "https://gateway.example/api/a%2Fb?q=%20#f", "https://foo.example.com:444/b": "https://gateway.example/foo.example.com:444/b", "https://a.pre.example.com/x": "https://gateway.example:8443/x", "https://skip.example.com/x": "https://skip.example.com/x", "https://[::ffff:127.0.0.1]/": "https://[::ffff:127.0.0.1]/", "https://example.com": "", "http://example.com": ""} {
 		u, _ := url.Parse(input)
 		v, e := c.Rewrite(u)
 		if want == "" {
@@ -174,5 +174,24 @@ func TestCrossPlatformCoverageDomainMapReadFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoveragePlainHTTPStrict(t *testing.T) {
+	c := Config{Strict: true, bypass: func(h, p string) bool { return h == "bypass.example" && p == "80" }}
+	for raw, want := range map[string]string{"http://example.com": "blocked", "http://127.0.0.1": "bypass", "http://[fc00::1]": "bypass", "http://bypass.example": "bypass", "http://bypass.example:443": "blocked", "ws://example.com": "bypass", "wss://example.com": "bypass"} {
+		u, _ := url.Parse(raw)
+		u.Scheme = strings.ToUpper(u.Scheme)
+		if v, action, _ := c.Evaluate(u); v != u || action != want {
+			t.Fatal(raw, action)
+		}
+		if v, err := c.Rewrite(u); (err != nil) != (want == "blocked") || (err == nil && v != u) {
+			t.Fatal(raw, err)
+		}
+	}
+	c.Strict = false
+	u, _ := url.Parse("http://example.com")
+	if v, action, _ := c.Evaluate(u); v != u || action != "bypass" {
+		t.Fatal(action)
 	}
 }
