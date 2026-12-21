@@ -9,6 +9,40 @@ const child = require("child_process");
 const crypto = require("crypto");
 const { splitAssets, readMain } = require("./stage-npm-splits.cjs");
 
+const RELEASE_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/;
+
+function parseReleaseVersion(version) {
+  if (typeof version !== "string") return null;
+  const match = RELEASE_VERSION_RE.exec(version);
+  if (!match) return null;
+  return {
+    major: BigInt(match[1]),
+    minor: BigInt(match[2]),
+    patch: BigInt(match[3]),
+    beta: match[4] ? BigInt(match[4]) : null,
+  };
+}
+
+function channelTagForVersion(version) {
+  const info = parseReleaseVersion(version);
+  if (!info) throw new Error(`unsupported release version: ${version}`);
+  return info.beta === null ? "latest" : "beta";
+}
+
+function compareReleaseVersions(left, right) {
+  const a = parseReleaseVersion(left);
+  if (!a) throw new Error(`unsupported release version: ${left}`);
+  const b = parseReleaseVersion(right);
+  if (!b) throw new Error(`unsupported release version: ${right}`);
+  for (const field of ["major", "minor", "patch"]) {
+    if (a[field] !== b[field]) return a[field] > b[field] ? 1 : -1;
+  }
+  if (a.beta === b.beta) return 0;
+  if (a.beta === null) return 1;
+  if (b.beta === null) return -1;
+  return a.beta > b.beta ? 1 : -1;
+}
+
 // Resolve the JavaScript CLI, never execute a .cmd through spawnSync. This
 // preserves argument boundaries (including spaces/metacharacters) on Windows.
 function npmEntrypoint() {
@@ -45,7 +79,7 @@ function errorCode(result) {
 }
 function validateSplitIndex(main, index) {
   if (index.format !== 1 || !Array.isArray(index.packages)) throw new Error("incomplete split package index");
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/.test(index.version) ||
+  if (!RELEASE_VERSION_RE.test(index.version) ||
       index.prefix !== "dingtalk-workspace-cli" || index.edition !== "public" ||
       index.registry !== "https://registry.npmjs.org") throw new Error("only public DWS packages can be published to npmjs");
   if (main && (main.name !== index.prefix || main.version !== index.version || main.dwsUpgrade?.format !== 1 ||
@@ -144,6 +178,52 @@ async function main() {
     if (Date.now() >= deadline) throw new Error(`npm processing is still pending: ${pending.map(item => item.entry.name).join(", ")}; retry to reconcile`);
     await new Promise(resolve => setTimeout(resolve, 15000));
   }
+  advanceChannelTags(prepared, index, root);
 }
+
+function advanceChannelTags(prepared, index, root) {
+  const channelTag = channelTagForVersion(index.version);
+  for (const item of prepared) {
+    const spec = `${item.entry.name}@${index.version}`;
+    const viewed = npm(["view", item.entry.name, "dist-tags", "--json", "--registry", index.registry, "--prefer-online"], root);
+    if (viewed.status !== 0) {
+      throw new Error(`cannot inspect dist-tags: ${item.entry.name} (${errorCode(viewed)})`);
+    }
+    const distTags = parsed(viewed);
+    if (!distTags || typeof distTags !== "object" || Array.isArray(distTags)) {
+      throw new Error(`npm returned invalid dist-tags: ${item.entry.name}`);
+    }
+    const hasCurrent = Object.prototype.hasOwnProperty.call(distTags, channelTag);
+    const current = hasCurrent ? distTags[channelTag] : undefined;
+    if (hasCurrent) {
+      if (current === index.version) {
+        process.stdout.write(`Dist-tag ${channelTag} already at ${spec}\n`);
+        continue;
+      }
+      if (current !== "0.0.0-stage") {
+        let comparison;
+        try {
+          comparison = compareReleaseVersions(index.version, current);
+        } catch {
+          throw new Error(`refusing unsafe dist-tag ${channelTag} transition for ${item.entry.name}: ${String(current)} -> ${index.version}`);
+        }
+        if (comparison < 0) {
+          process.stdout.write(`Dist-tag ${channelTag} for ${item.entry.name} already points to newer ${current}; keeping ${current}\n`);
+          continue;
+        }
+        if (comparison === 0) {
+          process.stdout.write(`Dist-tag ${channelTag} already at ${spec}\n`);
+          continue;
+        }
+      }
+    }
+    const updated = npm(["dist-tag", "add", spec, channelTag, "--registry", index.registry], root);
+    if (updated.status !== 0) {
+      throw new Error(`dist-tag update failed: ${spec} -> ${channelTag} (${errorCode(updated)})`);
+    }
+    process.stdout.write(`Updated dist-tag ${channelTag}: ${spec}${hasCurrent ? ` (was ${current})` : ""}\n`);
+  }
+}
+
 if (require.main === module) main().catch(error => { process.stderr.write(error.message + "\n"); process.exitCode = 1; });
-module.exports = { npmEntrypoint, npm, validateSplitIndex };
+module.exports = { npmEntrypoint, npm, validateSplitIndex, channelTagForVersion, compareReleaseVersions };
