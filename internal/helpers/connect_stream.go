@@ -159,6 +159,9 @@ func connectTurnFailureReply(fwd forwarder, channel, convID string, err error) s
 	if pe := paseoError(err); pe != nil {
 		return "（" + pe.Error() + "）"
 	}
+	if ae := agyError(err); ae != nil {
+		return "（" + ae.Error() + "）"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		// Self-recovery: drop the conversation's session so the next
 		// message starts fresh instead of reusing a stuck one.
@@ -168,6 +171,18 @@ func connectTurnFailureReply(fwd forwarder, channel, convID string, err error) s
 		return fmt.Sprintf("（%s 回复超时，已自动重置会话，请重试。如需调整超时上限可用 --agent-timeout）", channel)
 	}
 	return fmt.Sprintf("（%s 调用失败：%v）", channel, err)
+}
+
+func hasActionableConnectMedia(picCodes []string, fileInfos []fileInboundInfo) bool {
+	if len(picCodes) > 0 {
+		return true
+	}
+	for _, fi := range fileInfos {
+		if fi.hasActionable() {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionResetter is an optional capability: a forwarder that can forget a
@@ -708,7 +723,7 @@ func locateBinary(names []string, globs []string) (string, bool) {
 // agentNotInstalled builds a clear "install the dependency first" error, surfaced
 // at connect time (preflight) rather than failing mid-message.
 func agentNotInstalled(channel, app, installHint string) error {
-	if channel == "t3code" {
+	if channel == "t3code" || channel == "agy" {
 		return apperrors.NewValidation(fmt.Sprintf(
 			"渠道 %q 需要 %s，但本机没找到。请先安装：%s",
 			channel, app, installHint))
@@ -853,6 +868,12 @@ var agentSpecs = map[string]agentSpec{
 	"t3code": {app: "T3 Code（本地 ADE）", bins: []string{"t3"},
 		hint:      "安装并启动 T3 Code 桌面端，确保 `t3` CLI 在 PATH 或 ~/.t3/bin/t3 可用（验证基线 v0.1.16-nightly）",
 		modelFlag: "--model"},
+	// agy drives Google Antigravity CLI per turn through its headless stream-json
+	// protocol (`agy --no-server --input-format stream-json --output-format stream-json`,
+	// see connect_agy.go). Installed via curl|bash or PowerShell script, so hint-only.
+	"agy": {app: "Google Antigravity CLI", bins: []string{"agy"},
+		hint:      "安装 Antigravity CLI：macOS/Linux 运行 curl -fsSL https://antigravity.google/cli/install.sh | bash；Windows PowerShell 运行 irm https://antigravity.google/cli/install.ps1 | iex，然后执行 agy login 登录",
+		modelFlag: "--model"},
 	// desktop-app-bundled CLIs — hint only (can't silently install a GUI app); the
 	// bundled CLI is used automatically once the app is installed.
 	// qodercli supports addressable sessions; DWS persists the conversation
@@ -978,6 +999,8 @@ func connectCliStatus(channel string) map[string]any {
 	var found bool
 	if channel == "t3code" {
 		path, found = locateT3CodeBinary(spec)
+	} else if channel == "agy" {
+		path, found = locateAgyBinary(spec)
 	} else {
 		path, found = previewAgentBinary(channel, spec)
 	}
@@ -1009,6 +1032,9 @@ func resolveExecAgent(channel string) (argv []string, env []string, err error) {
 		if channel == "t3code" {
 			return nil, nil, apperrors.NewValidation(t3codeCommandOverrideMessage)
 		}
+		if channel == "agy" {
+			return nil, nil, apperrors.NewValidation(agyCommandOverrideMessage)
+		}
 		return strings.Fields(v), nil, nil
 	}
 	if channel == "custom" {
@@ -1024,6 +1050,8 @@ func resolveExecAgent(channel string) (argv []string, env []string, err error) {
 	var found bool
 	if channel == "t3code" {
 		bin, found = locateT3CodeBinary(spec)
+	} else if channel == "agy" {
+		bin, found = locateAgyBinary(spec)
 	} else {
 		bin, found = locateAgentBinary(channel, spec)
 	}
@@ -1080,6 +1108,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	if channel == "t3code" && overridden {
 		return nil, apperrors.NewValidation(t3codeCommandOverrideMessage)
 	}
+	if channel == "agy" && overridden {
+		return nil, apperrors.NewValidation(agyCommandOverrideMessage)
+	}
 	if channel == "opencode2" && overridden {
 		return nil, apperrors.NewValidation("opencode2 仅支持官方 v2 服务，自定义命令请使用 --channel custom")
 	}
@@ -1100,6 +1131,9 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	}
 	if channel == "t3code" {
 		return newT3CodeForwarder(argv[0], timeout, opts, clientID)
+	}
+	if channel == "agy" {
+		return newAgyForwarder(argv[0], timeout, opts, clientID)
 	}
 	// A DWS_AGENT_CMD override is a fully user-controlled argv: do not splice in
 	// model or session flags we cannot know are valid for it. Codex ignores the
@@ -1576,7 +1610,29 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			started := time.Now()
 			// Assemble the forwarded prompt: resolve an attached picture (the
 			// top Q&A inbound is an error screenshot), then knowledge-augment.
-			prompt, attachments := assembleConnectTurnMedia(text, clientID, callbackData.SenderStaffId, mediaCli, picCodes, fileInfos, chatRecordLookups)
+			// In agy ask mode, short-circuit on actionable attachments before
+			// any download, including attachments recovered from chatRecordLookups.
+			prompt := text
+			var attachments []connectMediaAttachment
+			if isAgyAskForwarder(fwd) {
+				blocked := hasActionableConnectMedia(picCodes, fileInfos)
+				if !blocked && len(chatRecordLookups) > 0 {
+					prompt, fileInfos = enrichConnectChatRecordMedia(prompt, fileInfos, chatRecordLookups)
+					blocked = hasActionableConnectMedia(picCodes, fileInfos)
+				}
+				if blocked {
+					err := agyAttachmentDeniedError()
+					fmt.Fprintf(os.Stderr, "[connect] 转发失败 (%s, 耗时 %s): %v\n", channel, time.Since(started).Round(time.Millisecond), err)
+					reply := connectTurnFailureReply(fwd, channel, convID, err)
+					health.onError(err)
+					if serr := replier.SimpleReplyText(context.Background(), webhook, []byte(reply)); serr != nil {
+						fmt.Fprintf(os.Stderr, "[connect] 回复发送失败 (%s, msgId=%s): %v\n", channel, msgID, serr)
+					}
+					return
+				}
+			} else {
+				prompt, attachments = assembleConnectTurnMedia(text, clientID, callbackData.SenderStaffId, mediaCli, picCodes, fileInfos, chatRecordLookups)
+			}
 			originalAttachments := append([]connectMediaAttachment(nil), attachments...)
 			defer cleanupConnectMediaAttachments(originalAttachments)
 			prompt, attachments = prepareConnectForwarderAttachments(fwd, prompt, attachments)

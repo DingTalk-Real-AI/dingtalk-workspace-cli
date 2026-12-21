@@ -7,7 +7,7 @@
 本地接入复用受管登录，与外部 `auth exchange` 和主管 `manage login` 共享身份校验能力，不改变数字员工创建/管理/执行的 MCP 协议或机器人 Stream 收发协议。
 
 - 创建/管理数字员工与本地接入独立；connect 不创建、修改或发布数字员工。
-- 支持 Qoder、QoderWork、WorkBuddy、Claude Code、CodeBuddy、Codex、Gemini、OpenCode v1、[OpenCode v2](opencode2-agent.md)（`opencode2`，连接时预检私有服务，不调用模型）、[Paseo](paseo-agent.md)、Orca、[T3 Code](t3code-agent.md)（`t3code`，需指定已注册项目的 `--agent-workdir`，权限由本机 T3 Code 管理）、custom 和 DSH。
+- 支持 Qoder、QoderWork、WorkBuddy、Claude Code、CodeBuddy、Codex、Gemini、OpenCode v1、[OpenCode v2](opencode2-agent.md)（`opencode2`，连接时预检私有服务，不调用模型）、[Paseo](paseo-agent.md)、Orca、[T3 Code](t3code-agent.md)（`t3code`，需指定已注册项目的 `--agent-workdir`，权限由本机 T3 Code 管理）、[Antigravity CLI](agy-agent.md)（`agy`，默认 `ask` 受限模式禁用本地工具与附件读取，支持流式正文与脱敏工具状态）、custom 和 DSH。
 - 普通 Agent 复用 dev connect 的调用、模型、目录、会话及权限实现；传输改为员工 Event Consumer 上行、员工 Profile 引用回复下行。支持文字及入站消息中的图片。
 - 引用回复同时传递当前正文和入站 `quoted_message` 的原文、发送人及消息定位信息，以 JSON 明确区分当前问题与历史引用。普通消息输入保持不变，`/new`、`/clear` 仍按当前正文执行；引用中的命令不作为会话控制指令。只使用入站已提供的引用信息，不额外查询其他会话；原文缺失时明确提示模型不要臆测，引用正文不写入任务账本或审计。直发图片及引用图片会按各自原消息的定位信息，以员工自身 Profile 下载并传递本地图片附件，不要求用户补内部 ID。
 - `codex` 使用 app-server，`--agent-memory=true` 时按员工和钉钉会话保存 thread ID；每轮启动新的 app-server 进程后仍恢复原 thread，重启本地 worker 也可延续上下文。数字员工按用户明确请求使用本地技能与 CLI，不继承群聊机器人的附件问答限制；技能发现取决于 Codex 的用户技能目录和 `--agent-workdir`，命令发现取决于 worker 继承的 PATH。

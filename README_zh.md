@@ -757,7 +757,7 @@ dws chat message send-by-bot --robot-code BOT_CODE --group GROUP_ID \
 
 ## 钉钉机器人 —— 把机器人接到你本地的 AI
 
-`dws dev connect` 把一个钉钉机器人接到本地 AI CLI（Claude Code / Codex / opencode / [opencode2](docs/opencode2-agent.md) / [Paseo](docs/paseo-agent.md) / Qoder / Gemini / [T3 Code](docs/t3code-agent.md)，或用 `--agent-cmd` 接任意工具）：群里 @ 机器人提问，它用你本地的 agent 回答，按会话保留多轮上下文。
+`dws dev connect` 把一个钉钉机器人接到本地 AI CLI（Claude Code / Codex / opencode / [opencode2](docs/opencode2-agent.md) / [Paseo](docs/paseo-agent.md) / Qoder / Gemini / [T3 Code](docs/t3code-agent.md) / [Antigravity CLI](docs/agy-agent.md)，或用 `--agent-cmd` 接任意工具）：群里 @ 机器人提问，它用你本地的 agent 回答，按会话保留多轮上下文。
 
 ```bash
 dws dev connect --channel auto --robot-client-id <id> --robot-client-secret <secret>

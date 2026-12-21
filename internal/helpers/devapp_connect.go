@@ -232,6 +232,18 @@ func buildConnectPlan(channel, clientID, robotCode string) map[string]any {
 				},
 			}
 		}
+		if channel == "agy" {
+			return map[string]any{
+				"method":  "stream-bridge-agy-cli",
+				"summary": "Go 原生 Stream 建联，通过 Antigravity CLI（agy --no-server stream-json）流式回复",
+				"steps": []string{
+					"定位 agy CLI（PATH > ~/.local/bin/agy 或 %LOCALAPPDATA%\\agy\\bin\\agy.exe），建联时只读检查版本与登录状态",
+					"用 clientId/clientSecret 起 Stream，注册 TOPIC_ROBOT 回调",
+					"收到消息 → 通过 stdin 单行 JSON 调用 agy --no-server --input-format stream-json --output-format stream-json，按会话保留 conversation_id 续聊",
+					"默认 ask 受限模式通过临时 0600 --settings 禁用本地工具；经 AI 卡片或 sessionWebhook 流式回复钉钉",
+				},
+			}
+		}
 		if channel == "qoder" || channel == "qoderwork" {
 			return map[string]any{
 				"method":  "stream-bridge-qoder-stream",
@@ -333,6 +345,11 @@ func launchConnector(cmd *cobra.Command, runner executor.Runner, channel, client
 			}
 		}
 		if f, ok := fwd.(*paseoForwarder); ok {
+			if err := f.preflight(cmd.Context()); err != nil {
+				return err
+			}
+		}
+		if f, ok := fwd.(*agyForwarder); ok {
 			if err := f.preflight(cmd.Context()); err != nil {
 				return err
 			}
@@ -534,10 +551,10 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 			}
 			channel, detectedBy := resolveConnectChannel(channelFlag)
 			if channel == "" {
-				return apperrors.NewValidation("无法探测 agent 渠道；请用 --channel 指定 (openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code)，或用 --agent-cmd \"<命令>\" 接入自研/未支持的 AI（custom 渠道），或设置 DWS_AGENT_CHANNEL")
+				return apperrors.NewValidation("无法探测 agent 渠道；请用 --channel 指定 (openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code|agy)，或用 --agent-cmd \"<命令>\" 接入自研/未支持的 AI（custom 渠道），或设置 DWS_AGENT_CHANNEL")
 			}
 			if _, ok := connectChannels[channel]; !ok {
-				return apperrors.NewValidation(fmt.Sprintf("未知渠道 %q（支持 openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code|custom）", channel))
+				return apperrors.NewValidation(fmt.Sprintf("未知渠道 %q（支持 openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code|agy|custom）", channel))
 			}
 
 			clientID := devAppStringFlag(cmd, "robot-client-id")
@@ -649,7 +666,7 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 		newDevAppRobotConnectListCommand(runner),
 	)
 	newHybridGroupCommand(cmd)
-	cmd.Flags().String("channel", "auto", "渠道：auto(默认,自动探测)|openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code|custom(自研/未支持的 AI，配 --agent-cmd)。"+localADEConnectHelp)
+	cmd.Flags().String("channel", "auto", "渠道：auto(默认,自动探测)|openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code|agy|custom(自研/未支持的 AI，配 --agent-cmd)。"+localADEConnectHelp)
 	cmd.Flags().String("agent-cmd", "", "自研/未支持的 AI 工具命令（无头/一次性：问题作为最后一个参数追加，答案打到 stdout）；用来接入内置渠道之外的 AI（如网易有道龙虾 LobsterAI）；等价于 --channel custom + 设 DWS_AGENT_CMD；env: DWS_AGENT_CMD")
 	// 用 robot-client-* 而非 client-id/client-secret：后者是全局 OAuth 客户端覆盖
 	// 持久 flag（见 internal/app/flags.go），同名会 shadow 全局 flag。这里是要建联的
@@ -659,10 +676,10 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 	cmd.Flags().String("unified-app-id", "", "统一应用 ID：复用 dev app credentials get 自动取凭证（替代手填 robot-client-id/secret）")
 	cmd.Flags().String("agent-model", "", "覆盖 agent 模型（如 claude 的 sonnet/opus、gemini-2.5-pro；默认用渠道内置模型，求快）；env: DWS_AGENT_MODEL")
 	cmd.Flags().String("agent-workdir", "", "本地 agent 的运行目录（放知识文件可给机器人上下文；默认空白临时目录，求快）；env: DWS_AGENT_WORKDIR")
-	cmd.Flags().Bool("agent-memory", true, "按会话续聊：同一群/单聊共享 agent 会话上下文（codex/opencode/opencode2/paseo/pi/t3code/qoder/qoderwork/claudecode/codebuddy/workbuddy 支持；--agent-memory=false 关闭）")
+	cmd.Flags().Bool("agent-memory", true, "按会话续聊：同一群/单聊共享 agent 会话上下文（codex/opencode/opencode2/paseo/pi/t3code/agy/qoder/qoderwork/claudecode/codebuddy/workbuddy 支持；--agent-memory=false 关闭）")
 	cmd.Flags().Int("agent-timeout", 0, "每次 agent 调用的超时时间（秒），0=不限制（默认）；env: DWS_AGENT_TIMEOUT_MS（毫秒）")
-	cmd.Flags().String("agent-permission-mode", "", "agent 权限模式：bypass(默认, 最高权限)|ask(需要确认/受限)；env: DWS_AGENT_PERMISSION_MODE")
-	cmd.Flags().String("agent-approval-mode", "", "agent 审批模式：yolo(默认, 最高权限)|ask(需要确认/受限)，兼容 Gemini/Codex 社区语义；env: DWS_AGENT_APPROVAL_MODE")
+	cmd.Flags().String("agent-permission-mode", "", "agent 权限模式：bypass(默认, 最高权限；agy 默认 ask)|ask(需要确认/受限)；env: DWS_AGENT_PERMISSION_MODE")
+	cmd.Flags().String("agent-approval-mode", "", "agent 审批模式：yolo(默认, 最高权限；agy 默认 ask)|ask(需要确认/受限)，兼容 Gemini/Codex 社区语义；env: DWS_AGENT_APPROVAL_MODE")
 	cmd.Flags().Bool("yolo", false, "最高权限模式短命令；等价于 --agent-permission-mode bypass / --agent-approval-mode yolo")
 	cmd.Flags().Bool("reply-card", true, "用 AI 卡片回复（思考中→完成状态，同官方渠道体验）；卡片失败自动回退普通消息；--reply-card=false 关闭")
 	cmd.Flags().String("card-template", "", "AI 卡片模板 ID（开发者后台·本应用·AI 卡片设置里获取；模板按应用授权，强烈建议注册自己应用的模板）；env: DWS_CARD_TEMPLATE")
@@ -717,6 +734,9 @@ func connectOptionsForChannel(cmd *cobra.Command, channel string) (connectAgentO
 	}
 	if channel == "paseo" {
 		return paseoOptions(cmd)
+	}
+	if channel == "agy" {
+		return agyOptions(cmd)
 	}
 	if channel != "orca" {
 		return connectAgentOptionsFromCommand(cmd)
@@ -837,6 +857,10 @@ func readConnectAgentOptions(cmd *cobra.Command, yolo bool) connectAgentOptions 
 }
 
 func resolveAgentYoloMode(cmd *cobra.Command) (bool, error) {
+	return resolveAgentYoloModeWithDefault(cmd, true)
+}
+
+func resolveAgentYoloModeWithDefault(cmd *cobra.Command, defaultYolo bool) (bool, error) {
 	if v := strings.ToLower(strings.TrimSpace(devAppStringFlag(cmd, "agent-permission-mode"))); v != "" {
 		switch v {
 		case "ask":
@@ -880,7 +904,7 @@ func resolveAgentYoloMode(cmd *cobra.Command) (bool, error) {
 	if yolo, _ := cmd.Flags().GetBool("yolo"); yolo {
 		return true, nil
 	}
-	return true, nil
+	return defaultYolo, nil
 }
 
 // connectAgentOptionsPayload renders the effective agent tuning for the
@@ -931,6 +955,12 @@ func connectAgentOptionsPayload(channel string, opts connectAgentOptions) map[st
 		} else {
 			memory = "disabled"
 		}
+	} else if channel == "agy" {
+		if opts.Memory {
+			memory = "per-conversation-agy-stream"
+		} else {
+			memory = "disabled"
+		}
 	} else if channel == "qoder" || channel == "qoderwork" {
 		if opts.Memory {
 			memory = "per-conversation-qoder-stream"
@@ -961,6 +991,13 @@ func connectAgentOptionsPayload(channel string, opts connectAgentOptions) map[st
 		}
 	}
 	payload := map[string]any{"model": model, "workdir": workDir, "memory": memory, "replyStyle": replyStyle}
+	if channel == "agy" {
+		if opts.Yolo {
+			payload["permissionMode"] = "bypass"
+		} else {
+			payload["permissionMode"] = "ask"
+		}
+	}
 	if opts.Yolo {
 		payload["yolo"] = "enabled"
 	}

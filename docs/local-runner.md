@@ -21,6 +21,8 @@ dws dev runner connect --type dq --channel codex --name WorkMac-Codex --agent-wo
 
 [T3 Code](t3code-agent.md) 使用 `--channel t3code`，通过 `t3 thread` CLI 执行任务并回传 `externalSessionId`（一次性回复，权限由本机 T3 Code 管理，严格续聊核验线程存在、未归档、非只读且属于当前项目）。
 
+[Antigravity CLI](agy-agent.md) 使用 `--channel agy`，支持流式进度、取消与 `externalSessionId` 回传；默认 `ask` 受限模式禁用本地工具，严格续聊在流式解析前即核对 `conversation_id` 防漂移。
+
 Runner 固定使用连接时选择的 DWS 企业账号（多账号电脑可用 `--profile` 指定）。`--agent-workdir` 默认使用当前工作目录，权限模式默认 `ask`，可通过 `--dry-run` 预览生效配置。
 
 ## 通过 Orca 接入本机 Chat

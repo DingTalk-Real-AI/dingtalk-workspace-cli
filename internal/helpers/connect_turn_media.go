@@ -19,6 +19,14 @@ var recoverChatRecordUnknownsForConnect = recoverChatRecordUnknowns
 // separate from the Stream callback makes its failure and fallback behavior
 // deterministic and directly testable.
 func assembleConnectTurnMedia(prompt, clientID, senderID string, mediaCli connectMediaClient, picCodes []string, fileInfos []fileInboundInfo, chatRecordLookups []chatRecordLookup) (string, []connectMediaAttachment) {
+	prompt, fileInfos = enrichConnectChatRecordMedia(prompt, fileInfos, chatRecordLookups)
+	return downloadConnectTurnMedia(prompt, clientID, senderID, mediaCli, picCodes, fileInfos)
+}
+
+// enrichConnectChatRecordMedia resolves unknownMsgType chatRecord entries into
+// prompt text and file locators without downloading any media files.
+func enrichConnectChatRecordMedia(prompt string, fileInfos []fileInboundInfo, chatRecordLookups []chatRecordLookup) (string, []fileInboundInfo) {
+	fileInfos = fileInfos[:len(fileInfos):len(fileInfos)]
 	for _, lookup := range chatRecordLookups {
 		lookupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		enrichment, lookupErr := recoverChatRecordUnknownsForConnect(lookupCtx, lookup, callMCPToolReturnTextOnServer)
@@ -40,6 +48,12 @@ func assembleConnectTurnMedia(prompt, clientID, senderID string, mediaCli connec
 			prompt += fmt.Sprintf("\n（其中 %d 个转发附件仍未能定位原始文件，请明确告知用户未读取到这些附件。）", enrichment.MissingCount)
 		}
 	}
+	return prompt, fileInfos
+}
+
+// downloadConnectTurnMedia downloads resolved inbound pictures and files and
+// appends their local paths or fallback notices onto prompt.
+func downloadConnectTurnMedia(prompt, clientID, senderID string, mediaCli connectMediaClient, picCodes []string, fileInfos []fileInboundInfo) (string, []connectMediaAttachment) {
 	var attachments []connectMediaAttachment
 	for i, picCode := range picCodes {
 		localPath, err := mediaCli.downloadMessageFile(context.Background(), clientID, picCode)

@@ -150,6 +150,8 @@ macOS 重开一个终端窗口；Windows 重开一个 PowerShell 窗口（安装
 
 [T3 Code](t3code-agent.md) 使用 `--channel t3code`（需指定已注册项目的 `--agent-workdir`），一轮完成后整体回复并支持按会话续聊；`/clear` 退化为 `/new`。
 
+[Antigravity CLI](agy-agent.md) 使用 `--channel agy`，通过无头 `stream-json` 流式回复并按会话续聊；默认 `ask` 受限模式通过临时 `--settings` 禁用本地工具（读附件或放行工具需显式加 `--agent-permission-mode bypass` 或 `--yolo`）；`/clear` 退化为 `/new`。
+
 两者按各渠道**真实能力**对齐：`/clear` 在 opencode 渠道会真正删除当前会话（调 opencode 的 `DELETE /session/:id`）；Codex / Qoder / Claude 系等驱动接口没有删除原语的渠道，`/clear` 退化为与 `/new` 相同的重置。
 
 **第三步执行完，在蚂蚁钉/开放平台搜不到审批工单？**

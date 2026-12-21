@@ -383,7 +383,13 @@ func (r *employeeRuntime) process(e employeeEvent) error {
 		label = employeeTaskLabel(record)
 		return nil
 	}
-	attachments, cleanup, err := prepareEmployeeImages(r.ctx, r.cfg.Binding.DWSProfile, r.dir, e)
+	var attachments []connectMediaAttachment
+	cleanup := func() {}
+	if isAgyAskForwarder(r.fwd) && employeeEventHasImages(e) {
+		err = agyAttachmentDeniedError()
+	} else {
+		attachments, cleanup, err = prepareEmployeeImages(r.ctx, r.cfg.Binding.DWSProfile, r.dir, e)
+	}
 	defer cleanup()
 	var answer string
 	if err == nil {

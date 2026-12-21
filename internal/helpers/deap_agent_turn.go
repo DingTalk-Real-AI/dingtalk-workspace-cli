@@ -62,6 +62,8 @@ func prepareEmployeeForwarder(parent context.Context, fwd forwarder) error {
 		return f.preflight(ctx)
 	case *t3codeForwarder:
 		return f.preflight(ctx)
+	case *agyForwarder:
+		return f.preflight(ctx)
 	case *execForwarder:
 		if len(f.argv) == 0 {
 			return fmt.Errorf("missing agent executable")
@@ -141,6 +143,9 @@ func employeeSharedTurnFailure(err error) *employeeTurnFailure {
 	if errors.As(err, &t3) {
 		return employeeT3CodeTurnFailure(t3)
 	}
+	if ae := agyError(err); ae != nil {
+		return employeeAgyTurnFailure(ae)
+	}
 	var shared *codexDesktopTurnError
 	if !errors.As(err, &shared) {
 		return nil
@@ -214,6 +219,23 @@ func employeeT3CodeTurnFailure(e *t3codeTurnError) *employeeTurnFailure {
 		failure.Execution, failure.Title = "unknown", "已停止等待"
 	case e.Submitted && e.Code != t3codeCodeTurnFailed:
 		failure.Execution, failure.Title = "unknown", "任务结果待确认"
+	}
+	return failure
+}
+
+func employeeAgyTurnFailure(e *agyTurnError) *employeeTurnFailure {
+	failure := &employeeTurnFailure{
+		Title: "任务未完成，已保留现有结果", Execution: "failure", Code: e.Code, Reply: e.Error(),
+	}
+	switch e.Code {
+	case agyCodePermissionDenied:
+		failure.Title = "需要更高本地权限"
+	case agyCodeAuthRequired:
+		failure.Title = "Antigravity CLI 尚未登录"
+	case agyCodeInvalidModel:
+		failure.Title = "模型配置无效"
+	case agyCodeNeedsInput:
+		failure.Title = "需要交互确认"
 	}
 	return failure
 }
