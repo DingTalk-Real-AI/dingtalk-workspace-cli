@@ -10,7 +10,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 )
 
-var messageResourceReferences = chatmsg.Resources
+var messageResourceReferences = chatmsg.ResourcesForDownload
 
 func copyChatBusinessFields(source map[string]any, keys ...string) map[string]any {
 	row := map[string]any{}

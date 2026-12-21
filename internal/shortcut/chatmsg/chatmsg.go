@@ -432,6 +432,10 @@ func CopyMessageMetadata(dst, message map[string]any) {
 // legacy aliases such as time or msgType, but the underlying identity,
 // context, reaction, quote, forward, and resource semantics come from here.
 func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
+	return projectMessageV1(m, includeReactions, "", "")
+}
+
+func projectMessageV1(m map[string]any, includeReactions bool, authMessageID, authConversationID string) map[string]any {
 	ownedResources := Resources(m)
 	row := map[string]any{
 		"sender":     Sender(m),
@@ -480,11 +484,16 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 	if quoted := QuotedMessage(m); len(quoted) > 0 {
 		row["quotedMessage"] = quoted
 	}
-	if resources := ResourcesDeep(m); len(resources) > 0 {
+	resources := ResourcesDeep(m)
+	if authMessageID != "" || authConversationID != "" {
+		resources = ResourcesDeepAuthorized(m, authMessageID, authConversationID)
+	}
+	if len(resources) > 0 {
 		row["resourceRefs"] = resources
 	}
+	outerMessageID, outerConversationID := forwardedDownloadAuth(m, authMessageID, authConversationID)
 	projectForwarded := func(item map[string]any) map[string]any {
-		return ProjectMessageV1(item, includeReactions)
+		return projectMessageV1(item, includeReactions, outerMessageID, outerConversationID)
 	}
 	if forwarded := Forwarded(m, projectForwarded); len(forwarded) > 0 {
 		row["forwarded"] = forwarded
@@ -652,18 +661,32 @@ func Resources(m map[string]any) []map[string]any {
 }
 
 // ResourcesDeep returns resources from a message and each nested quoted,
-// replied-to or forwarded message. Every nested resource is projected from the
-// child message that owns it, so its download arguments never reuse the parent
-// message ID. A missing child conversation ID inherits the enclosing
+// replied-to or forwarded message. Quoted resources keep the quoted message's
+// own download identity. Forwarded chat-record resources keep the child
+// mediaId, but download arguments use the outermost received message the
+// caller can read. A missing child conversation ID inherits the enclosing
 // conversation because quoted and forwarded records often omit that duplicate
 // field.
 func ResourcesDeep(m map[string]any) []map[string]any {
-	return resourcesDeep(m, "", 0)
+	return resourcesDeep(m, "", 0, "", "")
+}
+
+// ResourcesDeepAuthorized projects one forwarded message, rewriting media
+// download arguments to the outermost received message and conversation.
+func ResourcesDeepAuthorized(m map[string]any, authMessageID, authConversationID string) []map[string]any {
+	return resourcesDeep(m, "", 0, strings.TrimSpace(authMessageID), strings.TrimSpace(authConversationID))
+}
+
+// ResourcesForDownload returns resources owned by a message plus every nested
+// forwarded descendant. Quoted resources stay excluded so a parent message ID
+// cannot authorize a quoted child's media. Membership checks use this set.
+func ResourcesForDownload(m map[string]any) []map[string]any {
+	return resourcesForDownload(m, 0)
 }
 
 const maxResourceMessageDepth = 32
 
-func resourcesDeep(m map[string]any, inheritedConversationID string, depth int) []map[string]any {
+func resourcesDeep(m map[string]any, inheritedConversationID string, depth int, authMessageID, authConversationID string) []map[string]any {
 	if m == nil || depth > maxResourceMessageDepth {
 		return nil
 	}
@@ -680,13 +703,126 @@ func resourcesDeep(m map[string]any, inheritedConversationID string, depth int) 
 		owned["openConversationId"] = conversationID
 	}
 	out := append([]map[string]any(nil), Resources(owned)...)
+	if authMessageID != "" || authConversationID != "" {
+		rewriteConversationID := authConversationID
+		if rewriteConversationID == "" {
+			rewriteConversationID = conversationID
+		}
+		out = rewriteMediaDownloadAuth(out, authMessageID, rewriteConversationID)
+	}
 	if depth == maxResourceMessageDepth {
 		return out
 	}
-	for _, child := range nestedMessageChildren(m) {
-		out = append(out, resourcesDeep(child, conversationID, depth+1)...)
+	quoted, forwarded := nestedMessageChildrenByKind(m)
+	for _, child := range quoted {
+		out = append(out, resourcesDeep(child, conversationID, depth+1, "", "")...)
+	}
+	outerMessageID, outerConversationID := forwardedDownloadAuth(m, authMessageID, authConversationID)
+	if outerConversationID == "" {
+		outerConversationID = conversationID
+	}
+	for _, child := range forwarded {
+		out = append(out, resourcesDeep(child, conversationID, depth+1, outerMessageID, outerConversationID)...)
 	}
 	return out
+}
+
+func resourcesForDownload(m map[string]any, depth int) []map[string]any {
+	if m == nil || depth > maxResourceMessageDepth {
+		return nil
+	}
+	out := append([]map[string]any(nil), Resources(m)...)
+	if depth == maxResourceMessageDepth {
+		return out
+	}
+	_, forwarded := nestedMessageChildrenByKind(m)
+	for _, child := range forwarded {
+		out = append(out, resourcesForDownload(child, depth+1)...)
+	}
+	return out
+}
+
+func forwardedDownloadAuth(m map[string]any, authMessageID, authConversationID string) (string, string) {
+	messageID := strings.TrimSpace(authMessageID)
+	conversationID := strings.TrimSpace(authConversationID)
+	if messageID == "" {
+		messageID = strings.TrimSpace(fmt.Sprint(MessageID(m)))
+		if messageID == "<nil>" {
+			messageID = ""
+		}
+	}
+	if conversationID == "" {
+		conversationID = strings.TrimSpace(fmt.Sprint(ConversationID(m)))
+		if conversationID == "<nil>" {
+			conversationID = ""
+		}
+	}
+	return messageID, conversationID
+}
+
+func rewriteMediaDownloadAuth(resources []map[string]any, messageID, conversationID string) []map[string]any {
+	if len(resources) == 0 {
+		return resources
+	}
+	out := make([]map[string]any, 0, len(resources))
+	for _, resource := range resources {
+		cloned := cloneResourceRef(resource)
+		if fmt.Sprint(cloned["type"]) != "mediaId" {
+			out = append(out, cloned)
+			continue
+		}
+		download, _ := cloned["download"].(map[string]any)
+		if download == nil {
+			out = append(out, cloned)
+			continue
+		}
+		arguments, _ := download["arguments"].(map[string]any)
+		if arguments == nil {
+			arguments = map[string]any{}
+			download["arguments"] = arguments
+		}
+		missing := make([]string, 0, 2)
+		if messageID != "" {
+			arguments["message-id"] = messageID
+		} else {
+			delete(arguments, "message-id")
+			missing = append(missing, "message-id")
+		}
+		if conversationID != "" {
+			arguments["open-conversation-id"] = conversationID
+		} else {
+			delete(arguments, "open-conversation-id")
+			missing = append(missing, "open-conversation-id")
+		}
+		download["missing"] = missing
+		download["ready"] = len(missing) == 0
+		out = append(out, cloned)
+	}
+	return out
+}
+
+func cloneResourceRef(resource map[string]any) map[string]any {
+	cloned := make(map[string]any, len(resource))
+	for key, value := range resource {
+		cloned[key] = value
+	}
+	download, ok := resource["download"].(map[string]any)
+	if !ok {
+		return cloned
+	}
+	downloadCopy := make(map[string]any, len(download))
+	for key, value := range download {
+		downloadCopy[key] = value
+	}
+	if arguments, ok := download["arguments"].(map[string]any); ok {
+		argumentsCopy := make(map[string]any, len(arguments))
+		for key, value := range arguments {
+			argumentsCopy[key] = value
+		}
+		downloadCopy["arguments"] = argumentsCopy
+	}
+	cloned["download"] = downloadCopy
+	return cloned
 }
 
 var mediaIDTextRE = regexp.MustCompile(`(?i)\bmedia[_-]?id\s*[:=]\s*["']?([^"'\s)\]}>,]+)`)
@@ -905,9 +1041,21 @@ func normalizeMessageKey(key string) string {
 }
 
 func isNestedMessageBoundaryKey(key string) bool {
+	return isQuotedMessageBoundaryKey(key) || isForwardedMessageBoundaryKey(key)
+}
+
+func isQuotedMessageBoundaryKey(key string) bool {
 	switch key {
-	case "quotedmessage", "replymessage", "quoted", "replytomessage",
-		"forwardmessages", "forwardedmessages", "forwarded":
+	case "quotedmessage", "replymessage", "quoted", "replytomessage":
+		return true
+	default:
+		return false
+	}
+}
+
+func isForwardedMessageBoundaryKey(key string) bool {
+	switch key {
+	case "forwardmessages", "forwardedmessages", "forwarded":
 		return true
 	default:
 		return false
@@ -938,34 +1086,48 @@ func nestedMessageMaps(value any) []map[string]any {
 }
 
 func nestedMessageChildren(value any) []map[string]any {
-	out := make([]map[string]any, 0)
+	quoted, forwarded := nestedMessageChildrenByKind(value)
+	return append(quoted, forwarded...)
+}
+
+func nestedMessageChildrenByKind(value any) (quoted, forwarded []map[string]any) {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, child := range typed {
-			if isNestedMessageBoundaryKey(normalizeMessageKey(key)) {
-				out = append(out, nestedMessageMaps(child)...)
-				continue
+			normalized := normalizeMessageKey(key)
+			switch {
+			case isQuotedMessageBoundaryKey(normalized):
+				quoted = append(quoted, nestedMessageMaps(child)...)
+			case isForwardedMessageBoundaryKey(normalized):
+				forwarded = append(forwarded, nestedMessageMaps(child)...)
+			default:
+				childQuoted, childForwarded := nestedMessageChildrenByKind(child)
+				quoted = append(quoted, childQuoted...)
+				forwarded = append(forwarded, childForwarded...)
 			}
-			out = append(out, nestedMessageChildren(child)...)
 		}
 	case []any:
 		for _, child := range typed {
-			out = append(out, nestedMessageChildren(child)...)
+			childQuoted, childForwarded := nestedMessageChildrenByKind(child)
+			quoted = append(quoted, childQuoted...)
+			forwarded = append(forwarded, childForwarded...)
 		}
 	case []map[string]any:
 		for _, child := range typed {
-			out = append(out, nestedMessageChildren(child)...)
+			childQuoted, childForwarded := nestedMessageChildrenByKind(child)
+			quoted = append(quoted, childQuoted...)
+			forwarded = append(forwarded, childForwarded...)
 		}
 	case string:
 		trimmed := strings.TrimSpace(typed)
 		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 			var decoded any
 			if json.Unmarshal([]byte(trimmed), &decoded) == nil {
-				out = append(out, nestedMessageChildren(decoded)...)
+				return nestedMessageChildrenByKind(decoded)
 			}
 		}
 	}
-	return out
+	return quoted, forwarded
 }
 
 func resourceIDScalar(value any) string {
