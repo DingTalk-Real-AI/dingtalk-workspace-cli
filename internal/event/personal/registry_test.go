@@ -105,6 +105,7 @@ func TestCatalogEnabledEvents(t *testing.T) {
 		EventAITableDashboardCreated,
 		EventAITableDashboardUpdated,
 		EventAITableDashboardDeleted,
+		EventLocal,
 	}
 	if !reflect.DeepEqual(keys, want) {
 		t.Fatalf("keys = %#v, want %#v", keys, want)

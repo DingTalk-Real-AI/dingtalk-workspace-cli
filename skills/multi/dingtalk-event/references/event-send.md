@@ -1,3 +1,19 @@
+# 给当前用户发送本地事件
+
+在接收端运行 `dws event consume user_local_event` 监听全部类型。若只关注磁盘告警，使用以下命令并等待订阅就绪。
+
+```sh
+dws event consume user_local_event --filter-json '{"type":"disk_alert"}'
+```
+
+在发送端使用同一组织的登录账号。以下命令会将告警上传到服务端，只能发给当前用户。加 `--dry-run` 可先预览。
+
+```sh
+dws event send-local --type disk_alert --type-description '磁盘使用率达到阈值' --message '根分区使用率已达 95%' --data '{"device":"mbp"}'
+```
+
+前三项必填，`--data` 可省略或提供 JSON 对象、`@file`、`-`。可选 `--occurred-at` 使用带时区的 ISO 8601 时间。脚本重试时用 `--event-id` 指定原 ID 并保持内容一致。用回执的 `bizId` 对照接收端的 `payload.bizid`。事件内容在 `payload.body` 中。接纳回执不能证明送达。收到 429 时退避，413 时缩小整个请求。未开放时不要改用应用身份重试。
+
 # 企业自建应用三方事件发送
 
 `dws event send` 使用企业自建应用 Token 调用现有 `POST /v1.0/event/user/push`，向指定企业内用户发送该应用的三方事件。应用归属、业务版本、接收人、payload Schema 和事件 ID 的幂等校验由服务端执行。调用方应提供已发布事件及对应业务版本。

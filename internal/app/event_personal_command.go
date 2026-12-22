@@ -1290,6 +1290,17 @@ func validatePersonalBusinessEventOptions(eventKey string, opts personalConsumeO
 }
 
 func validatePersonalUnfilteredEventOptions(eventKey string, opts personalConsumeOptions) error {
+	if eventKey == personal.EventLocal {
+		if _, err := localEventRule(opts.FilterJSON); err != nil {
+			return err
+		}
+		if strings.TrimSpace(opts.QueryCSV) != "" {
+			return errors.New("user_local_event 不支持 --query，请用 --filter-json 指定 type")
+		}
+		if opts.SubscribeID != "" && opts.FilterJSON != "" {
+			return errors.New("复用订阅时无法更改本地事件过滤条件")
+		}
+	}
 	changed := personalUnsupportedOptionNames(opts)
 	if len(changed) == 0 {
 		return nil
@@ -1407,7 +1418,13 @@ func preparePersonalSubscription(identity personal.Identity, opts personalConsum
 	if err != nil {
 		return personalPreparedSubscription{}, err
 	}
-	filter, filterCanonical, err := personal.BuildFilter(opts.FilterJSON, opts.QueryCSV)
+	var filter any
+	var filterCanonical string
+	if opts.EventKey == personal.EventLocal {
+		ruleParam, err = localEventRule(opts.FilterJSON)
+	} else {
+		filter, filterCanonical, err = personal.BuildFilter(opts.FilterJSON, opts.QueryCSV)
+	}
 	if err != nil {
 		return personalPreparedSubscription{}, err
 	}
