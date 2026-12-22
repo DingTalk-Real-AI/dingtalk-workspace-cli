@@ -45,7 +45,17 @@ func TestCrossPlatformCoverageAtMeEmptyResultKeepsMessagesAndItemsIterable(t *te
 }
 
 func TestCrossPlatformCoverageMessageReadShortcutsPublishResourceDownloadPlans(t *testing.T) {
-	message := `{"openMessageId":"msg","openConversationId":"cid","content":"{\"mediaId\":\"@image\"}","quotedMessage":{"openMessageId":"quoted","content":"{\"fileId\":\"@quoted-file\"}"}}`
+	message := `{
+		"openMessageId":"msg", "openConversationId":"cid", "content":"{\"mediaId\":\"@image\"}",
+		"quotedMessage":{"openMessageId":"quoted","content":"{\"fileId\":\"@quoted-file\"}"},
+		"forwardMessages":[{
+			"openMessageId":"record", "openConversationId":"cid-record", "msgType":"chatRecord",
+			"forwardMessages":[{
+				"openMessageId":"image", "openConversationId":"cid-image", "msgType":"picture",
+				"senderName":"Alice", "msgTime":"t", "threadRootMessage":false, "content":{"mediaId":"@photo"}
+			}]
+		}]
+	}`
 	tests := []struct {
 		name      string
 		tool      string
@@ -110,17 +120,48 @@ func TestCrossPlatformCoverageMessageReadShortcutsPublishResourceDownloadPlans(t
 			}
 			row, _ := rows[0].(map[string]any)
 			resources, _ := row["resourceRefs"].([]any)
-			if len(resources) != 2 {
+			if len(resources) != 3 {
 				t.Fatalf("visible resources = %#v", resources)
+			}
+			record := row["forwarded"].([]any)[0].(map[string]any)
+			image := record["forwarded"].([]any)[0].(map[string]any)
+			checkForwardedPhoto(t, row, "msg", "cid")
+			checkForwardedPhoto(t, record, "record", "cid-record")
+			checkForwardedPhoto(t, image, "image", "cid-image")
+			if (tc.name == "at me" || tc.name == "search") && (image["sender"] != "Alice" || image["time"] != "t") {
+				t.Errorf("missing forwarded sender/time aliases: %#v", image)
+			}
+			if tc.name == "at me" && (image["conversation"] != "cid-image" || image["threadRootMessage"] != nil) {
+				t.Errorf("unexpected @me fields: %#v", image)
 			}
 			ledger, _ := payload["resourceDownloads"].(map[string]any)
 			if ledger["dryRun"] != true ||
-				ledger["discoveredCount"] != float64(2) ||
-				ledger["requestedCount"] != float64(2) {
+				ledger["discoveredCount"] != float64(3) ||
+				ledger["requestedCount"] != float64(3) {
 				t.Fatalf("resource plan = %#v", ledger)
 			}
 		})
 	}
+}
+
+func checkForwardedPhoto(t *testing.T, row map[string]any, messageID, conversationID string) {
+	t.Helper()
+	if row["messageId"] != messageID || row["conversationId"] != conversationID {
+		t.Fatalf("%s lost its original identity: %#v", messageID, row)
+	}
+	refs, _ := row["resourceRefs"].([]any)
+	for _, raw := range refs {
+		ref := raw.(map[string]any)
+		if ref["resourceId"] != "@photo" {
+			continue
+		}
+		args := ref["download"].(map[string]any)["arguments"].(map[string]any)
+		if args["message-id"] != "msg" || args["open-conversation-id"] != "cid" || args["resource-id"] != "@photo" {
+			t.Errorf("%s forwarded photo download arguments = %#v", row["messageId"], args)
+		}
+		return
+	}
+	t.Fatalf("%s missing forwarded photo: %#v", row["messageId"], refs)
 }
 
 func TestCrossPlatformCoverageMessageReadShortcutResourceOutputValidation(t *testing.T) {

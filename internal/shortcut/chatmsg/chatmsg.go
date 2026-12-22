@@ -432,10 +432,20 @@ func CopyMessageMetadata(dst, message map[string]any) {
 // legacy aliases such as time or msgType, but the underlying identity,
 // context, reaction, quote, forward, and resource semantics come from here.
 func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
-	return projectMessageV1(m, includeReactions, "", "")
+	return ProjectMessageV1WithOverrides(m, includeReactions, nil)
 }
 
-func projectMessageV1(m map[string]any, includeReactions bool, authMessageID, authConversationID string) map[string]any {
+// ProjectMessageV1WithOverrides lets a reader adjust display fields on the
+// root and each forwarded row. Quotes keep their own projection. Re-projecting
+// a child as a new root would lose the outer message's download identity.
+func ProjectMessageV1WithOverrides(m map[string]any, includeReactions bool, adjust func(source, row map[string]any)) map[string]any {
+	return projectMessageV1(m, includeReactions, adjust, "", "")
+}
+
+func projectMessageV1(
+	m map[string]any, includeReactions bool, adjust func(source, row map[string]any),
+	authMessageID, authConversationID string,
+) map[string]any {
 	ownedResources := Resources(m)
 	row := map[string]any{
 		"sender":     Sender(m),
@@ -481,19 +491,18 @@ func projectMessageV1(m map[string]any, includeReactions bool, authMessageID, au
 			row["reactions"] = reactions
 		}
 	}
+	if adjust != nil {
+		adjust(m, row)
+	}
 	if quoted := QuotedMessage(m); len(quoted) > 0 {
 		row["quotedMessage"] = quoted
 	}
-	resources := ResourcesDeep(m)
-	if authMessageID != "" || authConversationID != "" {
-		resources = ResourcesDeepAuthorized(m, authMessageID, authConversationID)
-	}
-	if len(resources) > 0 {
+	if resources := ResourcesDeepAuthorized(m, authMessageID, authConversationID); len(resources) > 0 {
 		row["resourceRefs"] = resources
 	}
 	outerMessageID, outerConversationID := forwardedDownloadAuth(m, authMessageID, authConversationID)
 	projectForwarded := func(item map[string]any) map[string]any {
-		return projectMessageV1(item, includeReactions, outerMessageID, outerConversationID)
+		return projectMessageV1(item, includeReactions, adjust, outerMessageID, outerConversationID)
 	}
 	if forwarded := Forwarded(m, projectForwarded); len(forwarded) > 0 {
 		row["forwarded"] = forwarded
@@ -1480,9 +1489,9 @@ func paginationValuePresent(value any) bool {
 	}
 }
 
-// Forwarded projects the nested messages of a forwarded chat record. The caller
-// supplies its own per-message projection so each command keeps its own row
-// shape; project is applied recursively, so multi-level forwards expand too.
+// Forwarded applies project to the direct children of a forwarded chat record.
+// Message readers use ProjectMessageV1WithOverrides to keep download identity
+// across recursive calls.
 func Forwarded(m map[string]any, project func(map[string]any) map[string]any) []map[string]any {
 	raw, ok := m["forwardMessages"].([]any)
 	if !ok || len(raw) == 0 {

@@ -456,6 +456,39 @@ func TestCrossPlatformCoverageForwardedResourcesUseOutermostDownloadAuth(t *test
 	}
 }
 
+func TestCrossPlatformCoverageForwardedDownloadAuthDoesNotFillMissingMetadata(t *testing.T) {
+	source := map[string]any{
+		"openMessageId": "outer", "openConversationId": "cid-outer", "msgType": "chatRecord",
+		"forwardMessages": []any{map[string]any{
+			"msgType": "picture", "mediaId": "@photo",
+			"quotedMessage": map[string]any{
+				"openMessageId": "quote", "openConversationId": "cid-quote", "msgType": "picture", "mediaId": "@quoted",
+			},
+		}},
+	}
+	row := ProjectMessageV1WithOverrides(source, false, func(raw, row map[string]any) {
+		row["msgType"] = raw["msgType"]
+	})
+	child := row["forwarded"].([]map[string]any)[0]
+	quote := child["quotedMessage"].(map[string]any)
+	if row["msgType"] != "chatRecord" || child["msgType"] != "picture" || quote["msgType"] != nil {
+		t.Fatalf("reader overrides crossed the quote boundary: %#v", row)
+	}
+	if child["messageId"] != nil || child["conversationId"] != nil {
+		t.Fatalf("download identity leaked into child metadata: %#v", child)
+	}
+	refs := child["resourceRefs"].([]map[string]any)
+	download := refs[0]["download"].(map[string]any)
+	args := download["arguments"].(map[string]any)
+	if refs[0]["resourceId"] != "@photo" || download["ready"] != true || len(download["missing"].([]string)) != 0 ||
+		args["message-id"] != "outer" || args["open-conversation-id"] != "cid-outer" {
+		t.Fatalf("incomplete forwarded download: %#v", refs)
+	}
+	if members := ResourcesForDownload(source); len(members) != 1 || members[0]["resourceId"] != "@photo" {
+		t.Fatalf("nested quote included in download membership: %#v", members)
+	}
+}
+
 func TestCrossPlatformCoverageResourceBoundaryHelpers(t *testing.T) {
 	encoded := map[string]any{
 		"openMessageId":      "parent",

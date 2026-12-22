@@ -85,6 +85,11 @@ dws chat +messages-query-send-status --open-task-id <openTaskId> --format json
 若 `fileId` 返回 `RESOURCE_NOT_FOUND`，不得把同一个 ID 改称 `mediaId` 重试，也不得原样
 重复调用；应回到消息查询并使用 `--download-resources`。
 
+下载合并转发中的媒体时，确认 `resourceRefs[].download.ready` 为 `true` 后，直接使用该项的
+`download.arguments`。顶层和各层 `forwarded` 中的转发媒体都使用最外层可读消息和会话的 ID。
+子消息的 `messageId` 和 `conversationId` 仍标识原消息，不要用它们替换下载参数。
+`quotedMessage` 中的媒体保留引用消息自身的下载身份。
+
 已有完整资源引用时使用公开 Shortcut：
 
 ```bash
