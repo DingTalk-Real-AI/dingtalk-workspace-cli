@@ -384,7 +384,10 @@ func listMessageProjectOne(m map[string]any) map[string]any {
 }
 
 func listMessageProjectOneWithReactions(m map[string]any, includeReactions bool) map[string]any {
-	row := chatmsg.ProjectMessageV1(m, includeReactions)
+	return chatmsg.ProjectMessageV1WithOverrides(m, includeReactions, applyListMessageFields)
+}
+
+func applyListMessageFields(m, row map[string]any) {
 	if original, ok := m[messageDecryptFailedOriginalContentKey].(string); ok && strings.TrimSpace(original) != "" {
 		row["text"] = original
 	}
@@ -397,15 +400,9 @@ func listMessageProjectOneWithReactions(m map[string]any, includeReactions bool)
 	}
 	// Keep the historical mget/list msgType alias while adding the canonical
 	// messageType field from MessageViewV1.
-	if messageType := chatmsg.MessageType(m); messageType != nil {
+	if messageType := row["messageType"]; messageType != nil {
 		row["msgType"] = messageType
 	}
-	if forwarded := chatmsg.Forwarded(m, func(item map[string]any) map[string]any {
-		return listMessageProjectOneWithReactions(item, includeReactions)
-	}); len(forwarded) > 0 {
-		row["forwarded"] = forwarded
-	}
-	return row
 }
 
 // listMessagesResolveList locates the list payload, tolerating a bare top-level
