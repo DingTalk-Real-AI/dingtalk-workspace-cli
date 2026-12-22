@@ -358,16 +358,16 @@ func TestCrossPlatformCoverageAgentCacheEdgeCasesAndAncestryWalker(t *testing.T)
 	}
 
 	// walkProcessAncestry edge branches: invalid start, lookup failure, cycle, and root stop.
-	if _, ok := walkProcessAncestry(1, 4, 2, func(int) (ancestorProcess, bool) { return ancestorProcess{}, true }); ok {
+	if _, ok := walkProcessAncestry(1, 4, 2, 0, func(int) (ancestorProcess, bool) { return ancestorProcess{}, true }); ok {
 		t.Fatal("accepted pid below minPID")
 	}
-	if _, ok := walkProcessAncestry(10, 0, 2, func(int) (ancestorProcess, bool) { return ancestorProcess{}, true }); ok {
+	if _, ok := walkProcessAncestry(10, 0, 2, 0, func(int) (ancestorProcess, bool) { return ancestorProcess{}, true }); ok {
 		t.Fatal("accepted zero maxDepth")
 	}
-	if _, ok := walkProcessAncestry(10, 4, 2, func(int) (ancestorProcess, bool) { return ancestorProcess{}, false }); ok {
+	if _, ok := walkProcessAncestry(10, 4, 2, 0, func(int) (ancestorProcess, bool) { return ancestorProcess{}, false }); ok {
 		t.Fatal("accepted failed lookup")
 	}
-	cyclic, ok := walkProcessAncestry(10, 6, 2, func(pid int) (ancestorProcess, bool) {
+	cyclic, ok := walkProcessAncestry(10, 6, 2, 0, func(pid int) (ancestorProcess, bool) {
 		if pid == 10 {
 			return ancestorProcess{PID: 10, PPID: 20}, true
 		}
@@ -376,7 +376,7 @@ func TestCrossPlatformCoverageAgentCacheEdgeCasesAndAncestryWalker(t *testing.T)
 	if !ok || len(cyclic) != 2 {
 		t.Fatalf("cyclic walk = %+v, %v", cyclic, ok)
 	}
-	rooted, ok := walkProcessAncestry(10, 6, 2, func(pid int) (ancestorProcess, bool) {
+	rooted, ok := walkProcessAncestry(10, 6, 2, 0, func(pid int) (ancestorProcess, bool) {
 		return ancestorProcess{PID: pid, PPID: 1}, true
 	})
 	if !ok || len(rooted) != 1 {
@@ -769,8 +769,8 @@ func TestCrossPlatformCoverageAgentAncestryPIDReuseAndDeepNormalization(t *testi
 		t.Fatalf("depths = (%d, %d), want (16, 6)", agentCacheMaxDepth, agentCacheNormalizedMaxDepth)
 	}
 
-	// Dead PPID reuse: parent started strictly after child must be rejected and stop walk.
-	reused, ok := walkProcessAncestry(300, agentCacheMaxDepth, 1, func(pid int) (ancestorProcess, bool) {
+	// Dead PPID reuse on hop 2+: parent started strictly after child must be rejected and stop walk.
+	reused, ok := walkProcessAncestry(300, agentCacheMaxDepth, 1, 6000, func(pid int) (ancestorProcess, bool) {
 		switch pid {
 		case 300:
 			return ancestorProcess{PID: 300, PPID: 200, StartTime: 5000, Comm: "cmd.exe"}, true
@@ -789,8 +789,76 @@ func TestCrossPlatformCoverageAgentAncestryPIDReuseAndDeepNormalization(t *testi
 		t.Fatalf("PID-reuse guard failed: ok=%v chain=%+v", ok, reused)
 	}
 
-	// Equal StartTime or unknown (0) StartTime must continue walking normally.
-	monotonic, ok := walkProcessAncestry(30, agentCacheMaxDepth, 1, func(pid int) (ancestorProcess, bool) {
+	// First-hop direct parent PID reuse: firstParent.StartTime > selfStartTime must abandon cache path (nil, false).
+	firstHopLookup := func(pid int) (ancestorProcess, bool) {
+		switch pid {
+		case 300:
+			return ancestorProcess{PID: 300, PPID: 200, StartTime: 7000, Comm: "ghost-direct-parent.exe"}, true
+		case 200:
+			return ancestorProcess{PID: 200, PPID: 1, StartTime: 1000, Comm: "unrelated-ancestor.exe"}, true
+		default:
+			return ancestorProcess{}, false
+		}
+	}
+	if chain, ok := walkProcessAncestry(300, agentCacheMaxDepth, 1, 5000, firstHopLookup); ok || chain != nil {
+		t.Fatalf("first-hop PID reuse was not rejected: ok=%v chain=%+v", ok, chain)
+	}
+
+	// End-to-end agentProvider verification: first-hop PID reuse skips both cache lookup and store, running native collection directly.
+	t.Setenv(disableAgentCacheEnv, "")
+	var lookupCalls, storeCalls, collectCalls atomic.Int32
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return walkProcessAncestry(300, agentCacheMaxDepth, 1, 5000, firstHopLookup)
+	})
+	testseam.Swap(t, &agentCacheLookup, func(string) (AgentSnapshot, bool) {
+		lookupCalls.Add(1)
+		return AgentSnapshot{}, false
+	})
+	testseam.Swap(t, &agentCacheStore, func(string, AgentSnapshot) {
+		storeCalls.Add(1)
+	})
+	p := &agentProvider{
+		locate:   successfulLocator,
+		timeout:  time.Second,
+		useCache: true,
+		collect: func(string, string) ([]byte, int32, error) {
+			collectCalls.Add(1)
+			return []byte(`{"agent":7,"match_tier":"high","os":"windows","execution_mode":"local"}`), 0, nil
+		},
+	}
+	if snap := p.resolve(); snap.State != StateReady || snap.AgentID != 7 || collectCalls.Load() != 1 || lookupCalls.Load() != 0 || storeCalls.Load() != 0 {
+		t.Fatalf("first-hop reuse provider = %+v collect=%d lookup=%d store=%d", snap, collectCalls.Load(), lookupCalls.Load(), storeCalls.Load())
+	}
+
+	// First-hop equal StartTime and unknown (0) StartTime on either side must pass conservatively and continue walking.
+	for _, tc := range []struct {
+		name        string
+		selfStart   int64
+		parentStart int64
+	}{
+		{"equal first-hop StartTime", 5000, 5000},
+		{"self StartTime unavailable", 0, 5000},
+		{"first parent StartTime unavailable", 5000, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chain, ok := walkProcessAncestry(30, agentCacheMaxDepth, 1, tc.selfStart, func(pid int) (ancestorProcess, bool) {
+				switch pid {
+				case 30:
+					return ancestorProcess{PID: 30, PPID: 20, StartTime: tc.parentStart, Comm: "cmd.exe"}, true
+				case 20:
+					return ancestorProcess{PID: 20, PPID: 1, StartTime: 2000, Comm: "host-agent.exe"}, true
+				default:
+					return ancestorProcess{}, false
+				}
+			})
+			if !ok || len(chain) != 2 || chain[0].PID != 30 || chain[1].PID != 20 {
+				t.Fatalf("%s truncated valid walk: ok=%v chain=%+v", tc.name, ok, chain)
+			}
+		})
+	}
+
+	// Equal StartTime or unknown (0) StartTime on hop 2+ must continue walking normally.
+	monotonic, ok := walkProcessAncestry(30, agentCacheMaxDepth, 1, 2000, func(pid int) (ancestorProcess, bool) {
 		switch pid {
 		case 30:
 			return ancestorProcess{PID: 30, PPID: 20, StartTime: 2000, Comm: "sh"}, true

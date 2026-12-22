@@ -275,7 +275,7 @@ func resolveWithOptions(timeout time.Duration, bypassBackoff bool) Result {
 	started := time.Now()
 	ap.ensureStarted()
 	result := up.resolveWithOptions(timeout, false)
-	result.agent = ap.resolveWithTimeout(agentBusinessBudget - time.Since(started))
+	result.agent = ap.awaitReady(agentBusinessBudget - time.Since(started))
 	return result
 }
 

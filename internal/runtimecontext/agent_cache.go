@@ -73,12 +73,13 @@ var (
 	agentCacheSleep       = time.Sleep
 )
 
-func walkProcessAncestry(startPID, maxDepth int, minPID int, lookup func(int) (ancestorProcess, bool)) ([]ancestorProcess, bool) {
+func walkProcessAncestry(startPID, maxDepth int, minPID int, selfStartTime int64, lookup func(int) (ancestorProcess, bool)) ([]ancestorProcess, bool) {
 	if startPID < minPID || maxDepth <= 0 {
 		return nil, false
 	}
 	chain := make([]ancestorProcess, 0, maxDepth)
 	seen := make(map[int]struct{}, maxDepth)
+	childStartTime := selfStartTime
 	for pid := startPID; len(chain) < maxDepth && pid >= minPID; {
 		if _, dup := seen[pid]; dup {
 			break
@@ -88,19 +89,20 @@ func walkProcessAncestry(startPID, maxDepth int, minPID int, lookup func(int) (a
 		if !ok {
 			break
 		}
-		if len(chain) > 0 {
-			child := chain[len(chain)-1]
-			if child.StartTime > 0 && proc.StartTime > 0 && proc.StartTime > child.StartTime {
-				break
-			}
+		if childStartTime > 0 && proc.StartTime > 0 && proc.StartTime > childStartTime {
+			break
 		}
 		chain = append(chain, proc)
+		childStartTime = proc.StartTime
 		if proc.PPID < minPID || proc.PPID == pid {
 			break
 		}
 		pid = proc.PPID
 	}
-	return chain, len(chain) > 0
+	if len(chain) == 0 {
+		return nil, false
+	}
+	return chain, true
 }
 
 // normalizeAncestryForCache drops immediate transient passthrough wrappers

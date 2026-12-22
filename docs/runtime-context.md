@@ -127,13 +127,14 @@ Ordinary business requests use a `1.5s` wait budget (`Resolve`), while
 interactive login (`ResolveWithTimeout(LoginTimeout)`) and `dws doctor`
 (`ResolveFresh(DoctorTimeout)`) retain a `3s` UMID budget. Within `Resolve` and
 `ResolveWithTimeout`, UMID initialization and host-agent resolution run
-concurrently: host-agent resolution starts first with a deterministic local
-cache lookup (~0.2ms) and, on a cache miss, launches a single background native
-collection while UMID initializes; once UMID returns, host-agent resolution
-waits only for the remaining portion of the `50ms` (`agentBusinessBudget`)
-window (or reads non-blockingly when UMID already consumed at least `50ms`),
-collecting any snapshot that completed during the UMID wait with zero extra
-latency before releasing the business or login request with `agent_id=0`.
+concurrently: host-agent resolution starts immediately in a single background
+goroutine (so process-ancestry enumeration and local cache lookup never delay
+UMID startup), checks the local cache (~0.2ms), and on a cache miss runs a
+single native collection; once UMID returns, host-agent resolution waits only
+for the remaining portion of the `50ms` (`agentBusinessBudget`) window (or
+reads non-blockingly when UMID already consumed at least `50ms`), collecting
+any snapshot that completed during the UMID wait with zero extra latency before
+releasing the business or login request with `agent_id=0`.
 Background native collection is not cancelled on that short wait: if it
 finishes while the CLI process is still alive (for example during a business
 HTTP round trip), it atomically writes the valid `StateReady` or `AgentUnknown`
@@ -166,9 +167,16 @@ Host-agent snapshots (`full_info=0`) are cached under
 `<user-cache>/dws/runtime-context/agent-cache/<payload-version>/` with a `24h`
 TTL (always enforced strictly from the JSON `created_at_unix` timestamp),
 `os.CreateTemp` + `0600` atomic writes, symlink rejection (`Lstat`), and
-bounded pruning (64 entries). Process ancestry collection walks up to 16 levels
-and halts immediately if a parent's start time is newer than its child's,
-preventing reused PIDs from injecting unrelated ancestors. Cache keys normalize
+bounded pruning (64 entries). Process ancestry collection walks up to 16 levels starting from the current
+CLI process's own `StartTime` as the first-hop baseline and halts immediately
+if any parent's start time is newer than its child's, preventing reused PIDs
+from injecting unrelated ancestors (a reused first-hop parent PID abandons the
+cache path and falls back directly to native collection). If either side's
+`StartTime` is `0` (unavailable), that hop's time check is skipped
+conservatively; if a system wall-clock rollback occurs on platforms using
+wall-clock start times (Windows/macOS), a child may appear older than its
+parent and conservatively truncate or bypass cache rather than reusing a
+potentially mismatched cache entry. Cache keys normalize
 away immediate transparent passthrough launchers—common shells, `conhost`,
 `openconsole`, `winpty-agent`, `winpty`, `git-bash`, `git-cmd`, plus `env`,
 `timeout`, `gtimeout`, `nice`, `nohup`, `time`, `xargs`, `stdbuf`, and

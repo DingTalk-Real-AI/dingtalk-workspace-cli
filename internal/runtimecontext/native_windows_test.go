@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -152,6 +153,8 @@ func TestCrossPlatformCoverageWindowsStartNativePreparesConfigBeforeLoadLibrary(
 		buffer := []byte(`{"agent":7,"match_tier":"high"}` + "\x00")
 		inCollect := make(chan struct{})
 		releaseCollect := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseAll := func() { releaseOnce.Do(func() { close(releaseCollect) }) }
 		var seenByStartNative string
 
 		testseam.Swap(t, &openNativeLibrary, func(path string) (uintptr, error) {
@@ -177,21 +180,43 @@ func TestCrossPlatformCoverageWindowsStartNativePreparesConfigBeforeLoadLibrary(
 			}, func(unsafe.Pointer) {}
 		})
 
-		collectDone := make(chan error, 1)
-		go func() {
-			_, _, err := collectNativeAgent(dllPath, configPath)
-			collectDone <- err
-		}()
-		<-inCollect
+		collectFinished := make(chan struct{})
+		startFinished := make(chan struct{})
+		var (
+			collectErr    error
+			startErr      error
+			startLaunched bool
+		)
+		t.Cleanup(func() {
+			releaseAll()
+			<-collectFinished
+			if startLaunched {
+				<-startFinished
+			}
+		})
 
-		started := time.Now()
-		_, _, err := startNative(dllPath, func([]byte, int32, error) {})
-		elapsed := time.Since(started)
-		if !errors.Is(err, errNativeLoad) {
-			t.Fatalf("startNative err = %v, want errNativeLoad", err)
+		go func() {
+			defer close(collectFinished)
+			_, _, collectErr = collectNativeAgent(dllPath, configPath)
+		}()
+		select {
+		case <-inCollect:
+		case <-time.After(time.Second):
+			t.Fatal("collectNativeAgent did not enter native get() call")
 		}
-		if elapsed >= 50*time.Millisecond {
-			t.Fatalf("startNative blocked for %v while collectNativeAgent was running", elapsed)
+
+		startLaunched = true
+		go func() {
+			defer close(startFinished)
+			_, _, startErr = startNative(dllPath, func([]byte, int32, error) {})
+		}()
+		select {
+		case <-startFinished:
+			if !errors.Is(startErr, errNativeLoad) {
+				t.Fatalf("startNative err = %v, want errNativeLoad", startErr)
+			}
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("startNative blocked while collectNativeAgent held same config")
 		}
 		if seenByStartNative != configPath {
 			t.Fatalf("SKILLTRACE_CONFIG during concurrent startNative = %q, want %q", seenByStartNative, configPath)
@@ -200,9 +225,14 @@ func TestCrossPlatformCoverageWindowsStartNativePreparesConfigBeforeLoadLibrary(
 			t.Fatalf("SKILLTRACE_CONFIG restored prematurely after startNative: got %q want %q", got, configPath)
 		}
 
-		close(releaseCollect)
-		if err := <-collectDone; err != nil {
-			t.Fatalf("collectNativeAgent err = %v", err)
+		releaseAll()
+		select {
+		case <-collectFinished:
+			if collectErr != nil {
+				t.Fatalf("collectNativeAgent err = %v", collectErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("collectNativeAgent did not exit after release")
 		}
 		if got := os.Getenv(key); got != "orig-value" {
 			t.Fatalf("SKILLTRACE_CONFIG not restored after collectNativeAgent exited: got %q", got)
