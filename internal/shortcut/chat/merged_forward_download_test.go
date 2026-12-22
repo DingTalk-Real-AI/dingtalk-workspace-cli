@@ -13,7 +13,75 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
+
+func TestCrossPlatformCoverageForwardedDownloadMissingRootIdentity(t *testing.T) {
+	t.Chdir(t.TempDir())
+	testseam.Swap(t, &resourceDownload, func(context.Context, *http.Client, string, map[string]string, string, bool) (int64, error) {
+		return 3, nil
+	})
+	outer := map[string]any{
+		"messageId":       "outer",
+		"forwardMessages": []any{map[string]any{"messageId": "image", "conversationId": "src", "mediaId": "@photo"}},
+	}
+	const downloadTool = "im/get_resource_download_url"
+	newCaller := func() *larkAlignmentCaller {
+		return &larkAlignmentCaller{responses: map[string]string{
+			"im/list_messages_by_ids": `{"result":{"messages":[{"messageId":"outer","conversationId":"actual",
+				"forwardMessages":[{"messageId":"image","conversationId":"src","mediaId":"@photo"}]}]}}`,
+			downloadTool: `{"result":{"resourceUrl":"https://download.dingtalk.com/photo.png"}}`,
+		}}
+	}
+	checkDownload := func(t *testing.T, f *larkAlignmentCaller, conversationID string) {
+		t.Helper()
+		if f.callCounts[downloadTool] != 1 {
+			t.Fatalf("expected one download: %#v", f.calls)
+		}
+		args := f.calls[len(f.calls)-1].args
+		if args["openMessageId"] != "outer" || args["openConversationId"] != conversationID || args["resourceId"] != "@photo" {
+			t.Fatalf("unexpected download request: %#v", args)
+		}
+	}
+	t.Run("single looks up the outer conversation", func(t *testing.T) {
+		f := newCaller()
+		helpers.InitDeps(f)
+		child := listMessageProjectOne(outer)["forwarded"].([]map[string]any)[0]
+		ref := child["resourceRefs"].([]map[string]any)[0]
+		download := ref["download"].(map[string]any)
+		args := []string{"chat", download["shortcut"].(string), "--output", "photo.png"}
+		for key, value := range download["arguments"].(map[string]any) {
+			args = append(args, "--"+key, value.(string))
+		}
+		root := newPlatformCoverageRoot()
+		root.SetArgs(args)
+		if err := corecmd.ExecuteForTest(root); err != nil {
+			t.Fatal(err)
+		}
+		if f.callCounts["im/list_messages_by_ids"] != 1 {
+			t.Fatalf("expected one message lookup: %#v", f.calls)
+		}
+		checkDownload(t, f, "actual")
+	})
+	t.Run("batch uses the supplied conversation only", func(t *testing.T) {
+		f := newCaller()
+		rt := optimizationRuntime(t, f, MessagesMget, map[string]string{"download-resources": "true", "output-dir": "./downloads"})
+		ledger, err := DownloadMessageResourcesWithCause(rt, []map[string]any{outer}, "group")
+		if err != nil || ledger["downloadedCount"] != 1 || len(f.calls) != 1 {
+			t.Fatalf("batch download: %#v, %v, calls %#v", ledger, err, f.calls)
+		}
+		checkDownload(t, f, "group")
+	})
+	t.Run("batch cannot supply a missing message ID", func(t *testing.T) {
+		f := newCaller()
+		rt := optimizationRuntime(t, f, MessagesMget, map[string]string{"download-resources": "true", "output-dir": "./downloads"})
+		noID := map[string]any{"conversationId": "group", "forwardMessages": outer["forwardMessages"]}
+		ledger, err := DownloadMessageResourcesWithCause(rt, []map[string]any{noID}, "group")
+		if err == nil || ledger["failedCount"] != 1 || len(f.calls) != 0 {
+			t.Fatalf("batch accepted unidentified message: %#v, %v, calls %#v", ledger, err, f.calls)
+		}
+	})
+}
 
 func TestCrossPlatformCoverageMergedForwardDownloadMembershipAndError(t *testing.T) {
 	record := `{"result":{"messages":[{"openMessageId":"outer","openConversationId":"cid-outer","msgType":"chatRecord","forwardMessages":[{"openMessageId":"inner","openConversationId":"cid-source","content":"{\"mediaId\":\"@forwarded-image\"}"}]}]}}`

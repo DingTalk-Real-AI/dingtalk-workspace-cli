@@ -439,14 +439,14 @@ func ProjectMessageV1(m map[string]any, includeReactions bool) map[string]any {
 // root and each forwarded row. Quotes keep their own projection. Re-projecting
 // a child as a new root would lose the outer message's download identity.
 func ProjectMessageV1WithOverrides(m map[string]any, includeReactions bool, adjust func(source, row map[string]any)) map[string]any {
-	return projectMessageV1(m, includeReactions, adjust, "", "")
+	return projectMessageV1(m, includeReactions, adjust, messageDownloadAuth(m, ""))
 }
 
 func projectMessageV1(
 	m map[string]any, includeReactions bool, adjust func(source, row map[string]any),
-	authMessageID, authConversationID string,
+	auth downloadAuth,
 ) map[string]any {
-	ownedResources := Resources(m)
+	ownedResources := resourcesWithAuth(m, auth)
 	row := map[string]any{
 		"sender":     Sender(m),
 		"text":       projectedResourceText(m, ownedResources),
@@ -497,12 +497,11 @@ func projectMessageV1(
 	if quoted := QuotedMessage(m); len(quoted) > 0 {
 		row["quotedMessage"] = quoted
 	}
-	if resources := ResourcesDeepAuthorized(m, authMessageID, authConversationID); len(resources) > 0 {
+	if resources := resourcesDeep(m, "", 0, auth); len(resources) > 0 {
 		row["resourceRefs"] = resources
 	}
-	outerMessageID, outerConversationID := forwardedDownloadAuth(m, authMessageID, authConversationID)
 	projectForwarded := func(item map[string]any) map[string]any {
-		return projectMessageV1(item, includeReactions, adjust, outerMessageID, outerConversationID)
+		return projectMessageV1(item, includeReactions, adjust, auth)
 	}
 	if forwarded := Forwarded(m, projectForwarded); len(forwarded) > 0 {
 		row["forwarded"] = forwarded
@@ -576,6 +575,25 @@ func firstMessageValue(m map[string]any, keys ...string) any {
 	return nil
 }
 
+// A locked identity belongs to the readable root. Even when both IDs are
+// absent, forwarded descendants must never supply either of them.
+type downloadAuth struct {
+	messageID, conversationID string
+	locked                    bool
+}
+
+func messageDownloadAuth(m map[string]any, inheritedConversationID string) downloadAuth {
+	messageID := strings.TrimSpace(fmt.Sprint(MessageID(m)))
+	conversationID := strings.TrimSpace(fmt.Sprint(ConversationID(m)))
+	if messageID == "<nil>" {
+		messageID = ""
+	}
+	if conversationID == "" || conversationID == "<nil>" {
+		conversationID = inheritedConversationID
+	}
+	return downloadAuth{messageID: messageID, conversationID: conversationID, locked: true}
+}
+
 // Resources extracts actionable media and drive-file references from both
 // structured message fields and the textual mediaId/fileId notation returned
 // by older DingTalk message APIs. Every reference publishes the exact Shortcut
@@ -583,6 +601,10 @@ func firstMessageValue(m map[string]any, keys ...string) any {
 // when a follow-up lookup is still required. This shared shape is used by list,
 // search, mget, quoted messages and thread replies.
 func Resources(m map[string]any) []map[string]any {
+	return resourcesWithAuth(m, messageDownloadAuth(m, ""))
+}
+
+func resourcesWithAuth(m map[string]any, auth downloadAuth) []map[string]any {
 	if m == nil {
 		return nil
 	}
@@ -602,15 +624,6 @@ func Resources(m map[string]any) []map[string]any {
 		return nil
 	}
 
-	messageID := strings.TrimSpace(fmt.Sprint(MessageID(m)))
-	conversationID := strings.TrimSpace(fmt.Sprint(ConversationID(m)))
-	if messageID == "<nil>" {
-		messageID = ""
-	}
-	if conversationID == "<nil>" {
-		conversationID = ""
-	}
-
 	out := make([]map[string]any, 0, len(mediaIDs)+len(fileIDs))
 	for _, id := range mediaIDs {
 		arguments := map[string]any{
@@ -618,13 +631,13 @@ func Resources(m map[string]any) []map[string]any {
 			"resource-id": id,
 		}
 		missing := make([]string, 0, 2)
-		if messageID != "" {
-			arguments["message-id"] = messageID
+		if auth.messageID != "" {
+			arguments["message-id"] = auth.messageID
 		} else {
 			missing = append(missing, "message-id")
 		}
-		if conversationID != "" {
-			arguments["open-conversation-id"] = conversationID
+		if auth.conversationID != "" {
+			arguments["open-conversation-id"] = auth.conversationID
 		} else {
 			missing = append(missing, "open-conversation-id")
 		}
@@ -673,17 +686,19 @@ func Resources(m map[string]any) []map[string]any {
 // replied-to or forwarded message. Quoted resources keep the quoted message's
 // own download identity. Forwarded chat-record resources keep the child
 // mediaId, but download arguments use the outermost received message the
-// caller can read. A missing child conversation ID inherits the enclosing
-// conversation because quoted and forwarded records often omit that duplicate
-// field.
+// caller can read. Only quotes may inherit an omitted conversation ID.
 func ResourcesDeep(m map[string]any) []map[string]any {
-	return resourcesDeep(m, "", 0, "", "")
+	return resourcesDeep(m, "", 0, downloadAuth{})
 }
 
-// ResourcesDeepAuthorized projects one forwarded message, rewriting media
-// download arguments to the outermost received message and conversation.
+// ResourcesDeepAuthorized projects a forwarded subtree with an explicit
+// root identity. Empty arguments mean missing IDs, never child defaults.
 func ResourcesDeepAuthorized(m map[string]any, authMessageID, authConversationID string) []map[string]any {
-	return resourcesDeep(m, "", 0, strings.TrimSpace(authMessageID), strings.TrimSpace(authConversationID))
+	return resourcesDeep(m, "", 0, downloadAuth{
+		messageID:      strings.TrimSpace(authMessageID),
+		conversationID: strings.TrimSpace(authConversationID),
+		locked:         true,
+	})
 }
 
 // ResourcesForDownload returns resources owned by a message plus every nested
@@ -716,43 +731,25 @@ func dedupDownloadResources(resources []map[string]any) []map[string]any {
 
 const maxResourceMessageDepth = 32
 
-func resourcesDeep(m map[string]any, inheritedConversationID string, depth int, authMessageID, authConversationID string) []map[string]any {
+func resourcesDeep(m map[string]any, inheritedConversationID string, depth int, auth downloadAuth) []map[string]any {
 	if m == nil || depth > maxResourceMessageDepth {
 		return nil
 	}
-	conversationID := strings.TrimSpace(fmt.Sprint(ConversationID(m)))
-	if conversationID == "" || conversationID == "<nil>" {
-		conversationID = inheritedConversationID
+	// Keep the local conversation for quotes, even inside a locked forward.
+	own := messageDownloadAuth(m, inheritedConversationID)
+	if !auth.locked {
+		auth = own
 	}
-	owned := m
-	if ConversationID(m) == nil && conversationID != "" {
-		owned = make(map[string]any, len(m)+1)
-		for key, value := range m {
-			owned[key] = value
-		}
-		owned["openConversationId"] = conversationID
-	}
-	out := append([]map[string]any(nil), Resources(owned)...)
-	if authMessageID != "" || authConversationID != "" {
-		rewriteConversationID := authConversationID
-		if rewriteConversationID == "" {
-			rewriteConversationID = conversationID
-		}
-		out = rewriteMediaDownloadAuth(out, authMessageID, rewriteConversationID)
-	}
+	out := resourcesWithAuth(m, auth)
 	if depth == maxResourceMessageDepth {
 		return out
 	}
 	quoted, forwarded := nestedMessageChildrenByKind(m)
 	for _, child := range quoted {
-		out = append(out, resourcesDeep(child, conversationID, depth+1, "", "")...)
-	}
-	outerMessageID, outerConversationID := forwardedDownloadAuth(m, authMessageID, authConversationID)
-	if outerConversationID == "" {
-		outerConversationID = conversationID
+		out = append(out, resourcesDeep(child, own.conversationID, depth+1, downloadAuth{})...)
 	}
 	for _, child := range forwarded {
-		out = append(out, resourcesDeep(child, conversationID, depth+1, outerMessageID, outerConversationID)...)
+		out = append(out, resourcesDeep(child, own.conversationID, depth+1, auth)...)
 	}
 	return out
 }
@@ -770,89 +767,6 @@ func resourcesForDownload(m map[string]any, depth int) []map[string]any {
 		out = append(out, resourcesForDownload(child, depth+1)...)
 	}
 	return out
-}
-
-func forwardedDownloadAuth(m map[string]any, authMessageID, authConversationID string) (string, string) {
-	messageID := strings.TrimSpace(authMessageID)
-	conversationID := strings.TrimSpace(authConversationID)
-	if messageID == "" {
-		messageID = strings.TrimSpace(fmt.Sprint(MessageID(m)))
-		if messageID == "<nil>" {
-			messageID = ""
-		}
-	}
-	if conversationID == "" {
-		conversationID = strings.TrimSpace(fmt.Sprint(ConversationID(m)))
-		if conversationID == "<nil>" {
-			conversationID = ""
-		}
-	}
-	return messageID, conversationID
-}
-
-func rewriteMediaDownloadAuth(resources []map[string]any, messageID, conversationID string) []map[string]any {
-	if len(resources) == 0 {
-		return resources
-	}
-	out := make([]map[string]any, 0, len(resources))
-	for _, resource := range resources {
-		cloned := cloneResourceRef(resource)
-		if fmt.Sprint(cloned["type"]) != "mediaId" {
-			out = append(out, cloned)
-			continue
-		}
-		download, _ := cloned["download"].(map[string]any)
-		if download == nil {
-			out = append(out, cloned)
-			continue
-		}
-		arguments, _ := download["arguments"].(map[string]any)
-		if arguments == nil {
-			arguments = map[string]any{}
-			download["arguments"] = arguments
-		}
-		missing := make([]string, 0, 2)
-		if messageID != "" {
-			arguments["message-id"] = messageID
-		} else {
-			delete(arguments, "message-id")
-			missing = append(missing, "message-id")
-		}
-		if conversationID != "" {
-			arguments["open-conversation-id"] = conversationID
-		} else {
-			delete(arguments, "open-conversation-id")
-			missing = append(missing, "open-conversation-id")
-		}
-		download["missing"] = missing
-		download["ready"] = len(missing) == 0
-		out = append(out, cloned)
-	}
-	return out
-}
-
-func cloneResourceRef(resource map[string]any) map[string]any {
-	cloned := make(map[string]any, len(resource))
-	for key, value := range resource {
-		cloned[key] = value
-	}
-	download, ok := resource["download"].(map[string]any)
-	if !ok {
-		return cloned
-	}
-	downloadCopy := make(map[string]any, len(download))
-	for key, value := range download {
-		downloadCopy[key] = value
-	}
-	if arguments, ok := download["arguments"].(map[string]any); ok {
-		argumentsCopy := make(map[string]any, len(arguments))
-		for key, value := range arguments {
-			argumentsCopy[key] = value
-		}
-		downloadCopy["arguments"] = argumentsCopy
-	}
-	cloned["download"] = downloadCopy
-	return cloned
 }
 
 var mediaIDTextRE = regexp.MustCompile(`(?i)\bmedia[_-]?id\s*[:=]\s*["']?([^"'\s)\]}>,]+)`)

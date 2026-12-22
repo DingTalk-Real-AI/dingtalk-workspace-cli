@@ -6,6 +6,8 @@ package smart
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -162,6 +164,77 @@ func checkForwardedPhoto(t *testing.T, row map[string]any, messageID, conversati
 		return
 	}
 	t.Fatalf("%s missing forwarded photo: %#v", row["messageId"], refs)
+}
+
+func TestCrossPlatformCoverageMessageReadersKeepIncompleteForwardedAuth(t *testing.T) {
+	for _, reader := range []struct {
+		tool string
+		args []string
+	}{
+		{"im/list_messages_by_ids", []string{"+messages-mget", "--msg-ids", "outer", "--no-threads"}},
+		{"im/search_messages", []string{"+search-msg", "--query", "x", "--no-enrich"}},
+		{"chat/search_at_me_message", []string{"+at-me"}},
+		{"chat/list_conversation_message_v2", []string{"+chat-messages", "--conversation-id", "group"}},
+	} {
+		for _, tc := range []struct {
+			identity, missing string
+			want              map[string]any
+		}{
+			{`"messageId":"outer"`, "open-conversation-id", map[string]any{"type": "mediaId", "resource-id": "@photo", "message-id": "outer"}},
+			{`"conversationId":"group"`, "message-id", map[string]any{"type": "mediaId", "resource-id": "@photo", "open-conversation-id": "group"}},
+		} {
+			child := `{"messageId":"image","conversationId":"src","mediaId":"@photo"}`
+			for depth := 1; depth <= 3; depth++ {
+				response := `{"result":{"hasMore":false,"messages":[{` + tc.identity + `,"forwardMessages":[` + child + `]}]}}`
+				child = fmt.Sprintf(`{"messageId":"record%d","conversationId":"intermediate","forwardMessages":[%s]}`, depth, child)
+				t.Run(fmt.Sprintf("%s/missing-%s/depth=%d", reader.args[0], tc.missing, depth), func(t *testing.T) {
+					helpers.InitDeps(&smartCoverageCaller{responses: map[string][]string{reader.tool: {response}}})
+					root := newPlatformCoverageRoot()
+					var output bytes.Buffer
+					root.SetOut(&output)
+					args := append([]string{"chat"}, reader.args...)
+					root.SetArgs(append(args, "--no-reactions"))
+					err := corecmd.ExecuteForTest(root)
+					if reader.args[0] == "+search-msg" && tc.missing == "message-id" {
+						// Search rejects unidentified results before projection.
+						if err == nil || err.Error() != "搜索项缺少消息身份" {
+							t.Fatalf("expected missing search identity, got %v", err)
+						}
+						return
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					var payload map[string]any
+					if err := json.Unmarshal(output.Bytes(), &payload); err != nil {
+						t.Fatalf("decode output: %v\n%s", err, output.String())
+					}
+					rows, _ := payload["messages"].([]any)
+					if reader.args[0] == "+messages-mget" && tc.missing == "message-id" {
+						// A result without an ID cannot be matched to the requested message.
+						if len(rows) != 0 || !reflect.DeepEqual(payload["notFoundMessageIds"], []any{"outer"}) {
+							t.Fatalf("unmatched message leaked: %#v", payload)
+						}
+						return
+					}
+					if len(rows) != 1 {
+						t.Fatalf("expected one message: %#v", payload)
+					}
+					row := rows[0].(map[string]any)
+					for level := 0; level <= depth; level++ {
+						if level > 0 {
+							row = row["forwarded"].([]any)[0].(map[string]any)
+						}
+						ref := row["resourceRefs"].([]any)[0].(map[string]any)
+						d := ref["download"].(map[string]any)
+						if d["ready"] != false || !reflect.DeepEqual(d["missing"], []any{tc.missing}) || !reflect.DeepEqual(d["arguments"], tc.want) {
+							t.Fatalf("level %d download = %#v", level, d)
+						}
+					}
+				})
+			}
+		}
+	}
 }
 
 func TestCrossPlatformCoverageMessageReadShortcutResourceOutputValidation(t *testing.T) {

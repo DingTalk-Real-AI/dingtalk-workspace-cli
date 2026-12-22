@@ -14,6 +14,7 @@
 package chatmsg
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -489,6 +490,92 @@ func TestCrossPlatformCoverageForwardedDownloadAuthDoesNotFillMissingMetadata(t 
 	}
 }
 
+func TestCrossPlatformCoverageForwardedIncompleteRootAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name, messageID, conversationID string
+		missing                         []string
+	}{
+		{"no conversation", "outer", "", []string{"open-conversation-id"}},
+		{"no message", "", "group", []string{"message-id"}},
+		{"neither", "", "", []string{"message-id", "open-conversation-id"}},
+	} {
+		for depth := 1; depth <= 3; depth++ {
+			t.Run(fmt.Sprintf("%s/depth=%d", tc.name, depth), func(t *testing.T) {
+				child := map[string]any{"messageId": "image", "conversationId": "src", "mediaId": "@photo"}
+				for level := 1; level < depth; level++ {
+					child = map[string]any{
+						"messageId": fmt.Sprint(level), "conversationId": "intermediate",
+						"forwardMessages": []any{child},
+					}
+				}
+				outer := map[string]any{"forwardMessages": []any{child}}
+				want := map[string]any{"type": "mediaId", "resource-id": "@photo"}
+				if tc.messageID != "" {
+					outer["messageId"], want["message-id"] = tc.messageID, tc.messageID
+				}
+				if tc.conversationID != "" {
+					outer["conversationId"], want["open-conversation-id"] = tc.conversationID, tc.conversationID
+				}
+				check := func(refs []map[string]any) {
+					t.Helper()
+					if len(refs) != 1 {
+						t.Fatalf("unexpected resources: %#v", refs)
+					}
+					d := refs[0]["download"].(map[string]any)
+					if d["ready"] != false || !reflect.DeepEqual(d["missing"], tc.missing) || !reflect.DeepEqual(d["arguments"], want) {
+						t.Fatalf("download = %#v, want %#v missing %v", d, want, tc.missing)
+					}
+				}
+				check(ResourcesDeep(outer))
+				check(ResourcesDeepAuthorized(child, tc.messageID, tc.conversationID))
+				row := ProjectMessageV1(outer, false)
+				source := outer
+				for level := 0; level <= depth; level++ {
+					if level > 0 {
+						row = row["forwarded"].([]map[string]any)[0]
+						source = source["forwardMessages"].([]any)[0].(map[string]any)
+					}
+					if row["messageId"] != source["messageId"] || row["conversationId"] != source["conversationId"] {
+						t.Fatalf("level %d lost original identity: %#v", level, row)
+					}
+					check(row["resourceRefs"].([]map[string]any))
+				}
+			})
+		}
+	}
+}
+
+func TestCrossPlatformCoverageIncompleteForwardAuthLeavesQuotesAndFilesAlone(t *testing.T) {
+	quote := func(id string) map[string]any {
+		return map[string]any{"messageId": id, "conversationId": "cid-" + id, "mediaId": "@" + id}
+	}
+	file := map[string]any{"fileId": "drive-file"}
+	outerQuote, innerQuote := quote("outer-quote"), quote("inner-quote")
+	outer := map[string]any{
+		"messageId": "outer", "quotedMessage": outerQuote,
+		"forwardMessages": []any{map[string]any{
+			"messageId": "child", "conversationId": "src", "quotedMessage": innerQuote, "content": file,
+		}},
+	}
+	row := ProjectMessageV1(outer, false)
+	child := row["forwarded"].([]map[string]any)[0]
+	for _, tc := range []struct {
+		row, quote map[string]any
+	}{
+		{row, outerQuote}, {child, innerQuote},
+	} {
+		quoted := tc.row["quotedMessage"].(map[string]any)
+		if !reflect.DeepEqual(quoted["resourceRefs"], Resources(tc.quote)) {
+			t.Fatalf("quote inherited incomplete root identity: %#v", quoted)
+		}
+	}
+	want := append(Resources(outerQuote), Resources(file)...)
+	want = append(want, Resources(innerQuote)...)
+	if !reflect.DeepEqual(row["resourceRefs"], want) || !reflect.DeepEqual(child["resourceRefs"], want[1:]) {
+		t.Fatalf("aggregate changed quote or file identity: %#v", row)
+	}
+}
+
 func TestCrossPlatformCoverageResourceBoundaryHelpers(t *testing.T) {
 	encoded := map[string]any{
 		"openMessageId":      "parent",
@@ -507,15 +594,14 @@ func TestCrossPlatformCoverageResourceBoundaryHelpers(t *testing.T) {
 			t.Fatalf("encoded child arguments = %#v", arguments)
 		}
 	}
-	if got := resourcesDeep(map[string]any{"mediaId": "x"}, "", maxResourceMessageDepth+1, "", ""); got != nil {
+	if got := resourcesDeep(map[string]any{"mediaId": "x"}, "", maxResourceMessageDepth+1, downloadAuth{}); got != nil {
 		t.Fatalf("over-depth resources = %#v", got)
 	}
 	if got := resourcesDeep(
 		map[string]any{"mediaId": "x"},
 		"",
 		maxResourceMessageDepth,
-		"",
-		"",
+		downloadAuth{},
 	); len(got) != 1 {
 		t.Fatalf("max-depth owned resources = %#v", got)
 	}
