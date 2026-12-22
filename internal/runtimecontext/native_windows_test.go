@@ -3,10 +3,16 @@
 package runtimecontext
 
 import (
-	"github.com/ebitengine/purego"
+	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 	"unsafe"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
+	"github.com/ebitengine/purego"
 )
 
 func nativeInitializerForTest(call func(int32, uintptr) int32) nativeInitializer {
@@ -55,4 +61,152 @@ func TestCrossPlatformCoverageNativeConfigEnvironment(t *testing.T) {
 	if os.Getenv(key) != "unchanged" {
 		t.Fatal("failed configuration changed environment")
 	}
+}
+
+func TestCrossPlatformCoverageWindowsStartNativePreparesConfigBeforeLoadLibrary(t *testing.T) {
+	const key = "SKILLTRACE_CONFIG"
+
+	t.Run("sets and restores SKILLTRACE_CONFIG when adjacent skt.bin exists", func(t *testing.T) {
+		dir := t.TempDir()
+		dllPath := filepath.Join(dir, "x7k2m9p4q1w864.dll")
+		configPath := filepath.Join(dir, "skt.bin")
+		if err := os.WriteFile(configPath, []byte("cfg"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, hadPrev := range []bool{false, true} {
+			t.Run(map[bool]string{false: "absent", true: "present"}[hadPrev], func(t *testing.T) {
+				t.Setenv(key, "previous-value")
+				if !hadPrev {
+					if err := os.Unsetenv(key); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var seenDuringLoad string
+				testseam.Swap(t, &openNativeLibrary, func(path string) (uintptr, error) {
+					if path != dllPath {
+						t.Fatalf("path = %q, want %q", path, dllPath)
+					}
+					seenDuringLoad = os.Getenv(key)
+					return 0, errors.New("stop-after-load")
+				})
+				if _, _, err := startNative(dllPath, func([]byte, int32, error) {}); !errors.Is(err, errNativeLoad) {
+					t.Fatalf("startNative err = %v, want errNativeLoad", err)
+				}
+				if seenDuringLoad != configPath {
+					t.Fatalf("SKILLTRACE_CONFIG during LoadLibrary = %q, want %q", seenDuringLoad, configPath)
+				}
+				got, exists := os.LookupEnv(key)
+				if exists != hadPrev || (hadPrev && got != "previous-value") {
+					t.Fatalf("restored env = (%q, %v), want hadPrev=%v", got, exists, hadPrev)
+				}
+			})
+		}
+	})
+
+	t.Run("does not touch env when skt.bin is absent", func(t *testing.T) {
+		dir := t.TempDir()
+		dllPath := filepath.Join(dir, "x7k2m9p4q1w864.dll")
+		t.Setenv(key, "keep-me")
+		var seenDuringLoad string
+		testseam.Swap(t, &openNativeLibrary, func(string) (uintptr, error) {
+			seenDuringLoad = os.Getenv(key)
+			return 0, errors.New("stop-after-load")
+		})
+		if _, _, err := startNative(dllPath, func([]byte, int32, error) {}); !errors.Is(err, errNativeLoad) {
+			t.Fatalf("startNative err = %v, want errNativeLoad", err)
+		}
+		if seenDuringLoad != "keep-me" || os.Getenv(key) != "keep-me" {
+			t.Fatalf("env changed without skt.bin: during=%q after=%q", seenDuringLoad, os.Getenv(key))
+		}
+	})
+
+	t.Run("config error does not block UMID library load", func(t *testing.T) {
+		dir := t.TempDir()
+		dllPath := filepath.Join(dir, "x7k2m9p4q1w864.dll")
+		if err := os.WriteFile(filepath.Join(dir, "skt.bin"), []byte("cfg"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		testseam.Swap(t, &configureAgentEnvironment, func(string) (func(), error) {
+			return nil, errors.New("env failed")
+		})
+		called := false
+		testseam.Swap(t, &openNativeLibrary, func(string) (uintptr, error) {
+			called = true
+			return 0, errors.New("stop-after-load")
+		})
+		if _, _, err := startNative(dllPath, func([]byte, int32, error) {}); !errors.Is(err, errNativeLoad) || !called {
+			t.Fatalf("startNative err = %v called=%v", err, called)
+		}
+	})
+
+	t.Run("concurrent startNative does not block while collectNativeAgent holds same config", func(t *testing.T) {
+		dir := t.TempDir()
+		dllPath := filepath.Join(dir, "x7k2m9p4q1w864.dll")
+		configPath := filepath.Join(dir, "skt.bin")
+		if err := os.WriteFile(configPath, []byte("cfg"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(key, "orig-value")
+
+		buffer := []byte(`{"agent":7,"match_tier":"high"}` + "\x00")
+		inCollect := make(chan struct{})
+		releaseCollect := make(chan struct{})
+		var seenByStartNative string
+
+		testseam.Swap(t, &openNativeLibrary, func(path string) (uintptr, error) {
+			if path != dllPath {
+				t.Errorf("path = %q, want %q", path, dllPath)
+			}
+			select {
+			case <-inCollect:
+				// Invoked from concurrent startNative while collectNativeAgent is blocked in get().
+				seenByStartNative = os.Getenv(key)
+				return 0, errors.New("stop-after-load")
+			default:
+				return 21, nil
+			}
+		})
+		testseam.Swap(t, &lookupNativeSymbol, func(uintptr, string) (uintptr, error) { return 22, nil })
+		testseam.Swap(t, &bindAgentFunctions, func(uintptr, uintptr) (func(int32, *int32) unsafe.Pointer, func(unsafe.Pointer)) {
+			return func(_ int32, code *int32) unsafe.Pointer {
+				*code = 0
+				close(inCollect)
+				<-releaseCollect
+				return unsafe.Pointer(&buffer[0])
+			}, func(unsafe.Pointer) {}
+		})
+
+		collectDone := make(chan error, 1)
+		go func() {
+			_, _, err := collectNativeAgent(dllPath, configPath)
+			collectDone <- err
+		}()
+		<-inCollect
+
+		started := time.Now()
+		_, _, err := startNative(dllPath, func([]byte, int32, error) {})
+		elapsed := time.Since(started)
+		if !errors.Is(err, errNativeLoad) {
+			t.Fatalf("startNative err = %v, want errNativeLoad", err)
+		}
+		if elapsed >= 50*time.Millisecond {
+			t.Fatalf("startNative blocked for %v while collectNativeAgent was running", elapsed)
+		}
+		if seenByStartNative != configPath {
+			t.Fatalf("SKILLTRACE_CONFIG during concurrent startNative = %q, want %q", seenByStartNative, configPath)
+		}
+		if got := os.Getenv(key); got != configPath {
+			t.Fatalf("SKILLTRACE_CONFIG restored prematurely after startNative: got %q want %q", got, configPath)
+		}
+
+		close(releaseCollect)
+		if err := <-collectDone; err != nil {
+			t.Fatalf("collectNativeAgent err = %v", err)
+		}
+		if got := os.Getenv(key); got != "orig-value" {
+			t.Fatalf("SKILLTRACE_CONFIG not restored after collectNativeAgent exited: got %q", got)
+		}
+		runtime.KeepAlive(buffer)
+	})
 }

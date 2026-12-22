@@ -115,23 +115,21 @@ func (p *agentProvider) ensureStarted() {
 			normChain []ancestorProcess
 			exe       agentCacheExeIdentity
 		)
-		if useCache {
+		if useCache && !agentCacheDisabled() {
 			usedChain := false
-			if !agentCacheDisabled() {
-				if chain, ok := resolveAncestry(); ok && len(chain) > 0 {
-					usedChain = true
-					normChain = normalizeAncestryForCache(chain)
-					exe = resolveAgentCacheExeIdentity()
-					cached, primaryKey, hit := lookupCachedAgentForChainWithIdentity(normChain, exe, lookupCache)
-					cacheKey = primaryKey
-					if hit {
-						p.result = cached
-						close(p.ready)
-						return
-					}
+			if chain, ok := resolveAncestry(); ok && len(chain) > 0 {
+				usedChain = true
+				normChain = normalizeAncestryForCache(chain)
+				exe = resolveAgentCacheExeIdentity()
+				cached, primaryKey, hit := lookupCachedAgentForChainWithIdentity(normChain, exe, lookupCache)
+				cacheKey = primaryKey
+				if hit {
+					p.result = cached
+					close(p.ready)
+					return
 				}
 			}
-			if !usedChain {
+			if !usedChain && computeKey != nil {
 				if key, ok := computeKey(); ok {
 					cacheKey = key
 					if cached, hit := lookupCache(key); hit {

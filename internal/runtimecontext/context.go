@@ -260,18 +260,22 @@ func ResolveWithTimeout(timeout time.Duration) Result { return resolveWithOption
 func ResolveFresh(timeout time.Duration) Result { return resolveWithOptions(timeout, true) }
 
 func resolveWithOptions(timeout time.Duration, bypassBackoff bool) Result {
-	agentBudget := agentBusinessBudget
-	if bypassBackoff {
-		agentBudget = max(timeout, doctorAgentTimeout)
-	}
 	ap := defaultAgentProvider
 	up := defaultProvider
-	agentCh := make(chan AgentSnapshot, 1)
-	go func() {
-		agentCh <- ap.resolveWithTimeout(agentBudget)
-	}()
-	result := up.resolveWithOptions(timeout, bypassBackoff)
-	result.agent = <-agentCh
+	if bypassBackoff {
+		agentBudget := max(timeout, doctorAgentTimeout)
+		agentCh := make(chan AgentSnapshot, 1)
+		go func() {
+			agentCh <- ap.resolveWithTimeout(agentBudget)
+		}()
+		result := up.resolveWithOptions(timeout, true)
+		result.agent = <-agentCh
+		return result
+	}
+	started := time.Now()
+	ap.ensureStarted()
+	result := up.resolveWithOptions(timeout, false)
+	result.agent = ap.resolveWithTimeout(agentBusinessBudget - time.Since(started))
 	return result
 }
 

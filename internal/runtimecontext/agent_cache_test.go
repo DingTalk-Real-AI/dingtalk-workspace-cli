@@ -71,6 +71,9 @@ func TestCrossPlatformCoverageAgentCacheRoundTripAndExpiry(t *testing.T) {
 	}
 
 	t.Setenv(disableAgentCacheEnv, "1")
+	if _, ok := computeAgentCacheKey(); ok {
+		t.Fatal("computeAgentCacheKey succeeded while cache disabled")
+	}
 	bypass := newCachingProvider().resolve()
 	if bypass.State != StateReady || calls.Load() != 2 || storeCalls.Load() != 1 {
 		t.Fatalf("bypass = %+v calls=%d stores=%d", bypass, calls.Load(), storeCalls.Load())
@@ -462,11 +465,13 @@ func TestCrossPlatformCoverageAgentCacheEdgeCasesAndAncestryWalker(t *testing.T)
 		raw:   bytes.Repeat([]byte("a"), agentCacheMaxFileBytes+1),
 	})
 
-	// WriteFile failure branch.
+	// CreateTemp failure branch.
 	validSnap := AgentSnapshot{State: StateReady, raw: []byte(`{"agent":7,"match_tier":"high"}`)}
-	testseam.Swap(t, &agentCacheWriteFile, func(string, []byte, os.FileMode) error { return errors.New("disk full") })
+	testseam.Swap(t, &agentCacheCreateTemp, func(string, string) (agentCacheTempFile, error) { return nil, errors.New("disk full") })
 	storeCachedAgentSnapshot(key, validSnap)
-	testseam.Swap(t, &agentCacheWriteFile, os.WriteFile)
+	testseam.Swap(t, &agentCacheCreateTemp, func(dir, pattern string) (agentCacheTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
 
 	// Rename failure branch.
 	testseam.Swap(t, &agentCacheRenameFile, func(string, string) error { return errors.New("rename failed") })
@@ -727,5 +732,509 @@ func TestCrossPlatformCoverageAgentCacheAnchoringAndWrapperIsolation(t *testing.
 	fallbackHit := newProvider(hostRaw).resolve()
 	if fallbackHit.State != StateReady || fallbackHit.AgentID != 7 || collectCalls.Load() != beforeFallback {
 		t.Fatalf("agentCacheKey fallback missed cache: %+v calls=%d", fallbackHit, collectCalls.Load())
+	}
+}
+
+type stubAgentCacheTempFile struct {
+	*os.File
+	writeErr error
+	chmodErr error
+	closeErr error
+}
+
+func (f *stubAgentCacheTempFile) Write(p []byte) (int, error) {
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	return f.File.Write(p)
+}
+
+func (f *stubAgentCacheTempFile) Chmod(mode os.FileMode) error {
+	if f.chmodErr != nil {
+		return f.chmodErr
+	}
+	return f.File.Chmod(mode)
+}
+
+func (f *stubAgentCacheTempFile) Close() error {
+	err := f.File.Close()
+	if f.closeErr != nil {
+		return f.closeErr
+	}
+	return err
+}
+
+func TestCrossPlatformCoverageAgentAncestryPIDReuseAndDeepNormalization(t *testing.T) {
+	if agentCacheMaxDepth != 16 || agentCacheNormalizedMaxDepth != 6 {
+		t.Fatalf("depths = (%d, %d), want (16, 6)", agentCacheMaxDepth, agentCacheNormalizedMaxDepth)
+	}
+
+	// Dead PPID reuse: parent started strictly after child must be rejected and stop walk.
+	reused, ok := walkProcessAncestry(300, agentCacheMaxDepth, 1, func(pid int) (ancestorProcess, bool) {
+		switch pid {
+		case 300:
+			return ancestorProcess{PID: 300, PPID: 200, StartTime: 5000, Comm: "cmd.exe"}, true
+		case 200:
+			return ancestorProcess{PID: 200, PPID: 100, StartTime: 4000, Comm: "host-agent.exe"}, true
+		case 100:
+			// PID 100 was reused by an unrelated process started later than PID 200.
+			return ancestorProcess{PID: 100, PPID: 50, StartTime: 9000, Comm: "ghost-process.exe"}, true
+		case 50:
+			return ancestorProcess{PID: 50, PPID: 1, StartTime: 1000, Comm: "should-not-reach.exe"}, true
+		default:
+			return ancestorProcess{}, false
+		}
+	})
+	if !ok || len(reused) != 2 || reused[0].PID != 300 || reused[1].PID != 200 {
+		t.Fatalf("PID-reuse guard failed: ok=%v chain=%+v", ok, reused)
+	}
+
+	// Equal StartTime or unknown (0) StartTime must continue walking normally.
+	monotonic, ok := walkProcessAncestry(30, agentCacheMaxDepth, 1, func(pid int) (ancestorProcess, bool) {
+		switch pid {
+		case 30:
+			return ancestorProcess{PID: 30, PPID: 20, StartTime: 2000, Comm: "sh"}, true
+		case 20:
+			return ancestorProcess{PID: 20, PPID: 10, StartTime: 2000, Comm: "host"}, true
+		case 10:
+			return ancestorProcess{PID: 10, PPID: 5, StartTime: 0, Comm: "system"}, true
+		case 5:
+			return ancestorProcess{PID: 5, PPID: 1, StartTime: 1000, Comm: "init-parent"}, true
+		default:
+			return ancestorProcess{}, false
+		}
+	})
+	if !ok || len(monotonic) != 4 {
+		t.Fatalf("valid monotonic walk truncated: ok=%v chain=%+v", ok, monotonic)
+	}
+
+	// Deep transparent wrapper chain (> 6, <= 16) keeps stable SHA-256 key and preserves matchedPID.
+	t.Setenv(disableAgentCacheEnv, "")
+	realTail := []ancestorProcess{
+		{PID: 500, PPID: 400, StartTime: 5000, Comm: "python3"},
+		{PID: 400, PPID: 300, StartTime: 4000, Comm: "host-agent.exe"},
+		{PID: 300, PPID: 200, StartTime: 3000, Comm: "launcher"},
+		{PID: 200, PPID: 100, StartTime: 2000, Comm: "terminal"},
+		{PID: 100, PPID: 50, StartTime: 1000, Comm: "explorer.exe"},
+		{PID: 50, PPID: 40, StartTime: 500, Comm: "wininit.exe"},
+		{PID: 40, PPID: 1, StartTime: 400, Comm: "smss.exe"},
+	}
+	wrappers := []ancestorProcess{
+		{PID: 1008, PPID: 1007, StartTime: 10080, Comm: "bash.exe"},
+		{PID: 1007, PPID: 1006, StartTime: 10070, Comm: "winpty-agent.exe"},
+		{PID: 1006, PPID: 1005, StartTime: 10060, Comm: "winpty.exe"},
+		{PID: 1005, PPID: 1004, StartTime: 10050, Comm: "OpenConsole.exe"},
+		{PID: 1004, PPID: 1003, StartTime: 10040, Comm: "conhost.exe"},
+		{PID: 1003, PPID: 1002, StartTime: 10030, Comm: "git-bash.exe"},
+		{PID: 1002, PPID: 1001, StartTime: 10020, Comm: "git-cmd.exe"},
+		{PID: 1001, PPID: 500, StartTime: 10010, Comm: "cmd.exe"},
+	}
+	deepChain := append(append([]ancestorProcess(nil), wrappers...), realTail...) // 15 entries <= 16
+	shorterWrapperChain := append(append([]ancestorProcess(nil), wrappers[5:]...), realTail...)
+
+	normDeep := normalizeAncestryForCache(deepChain)
+	normShort := normalizeAncestryForCache(shorterWrapperChain)
+	if len(normDeep) != agentCacheNormalizedMaxDepth {
+		t.Fatalf("len(normDeep) = %d, want %d", len(normDeep), agentCacheNormalizedMaxDepth)
+	}
+	exe := resolveAgentCacheExeIdentity()
+	keyDeep := computeAgentCacheKeyForChainWithIdentity(normDeep, exe)
+	keyShort := computeAgentCacheKeyForChainWithIdentity(normShort, exe)
+	if keyDeep != keyShort {
+		t.Fatalf("extra outer wrappers drifted cache key: %q vs %q", keyDeep, keyShort)
+	}
+
+	// Verify matched host PID (400) remains inside normDeep and anchors cleanly.
+	hostRaw := []byte(`{"agent":7,"match_tier":"high","os":"windows","execution_mode":"local","process":{"pid":400}}`)
+	storeKeys := resolveAgentCacheStoreKeys(normDeep, keyDeep, exe, AgentSnapshot{State: StateReady, raw: hostRaw})
+	wantAnchor := computeAgentCacheKeyForChainWithIdentity(normDeep[1:], exe)
+	if len(storeKeys) != 2 || storeKeys[0] != wantAnchor || storeKeys[1] != keyDeep {
+		t.Fatalf("deep normalized store keys = %v, want [%s %s]", storeKeys, wantAnchor, keyDeep)
+	}
+}
+
+func TestCrossPlatformCoverageAgentCacheWindowsWrappersAndIsolation(t *testing.T) {
+	t.Setenv(disableAgentCacheEnv, "")
+	now := time.Unix(1_795_700_000, 0)
+	cacheDir := t.TempDir()
+	testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+	testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+
+	hostAgent := ancestorProcess{PID: 100, PPID: 50, StartTime: 2000, Comm: "host-agent.exe"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{hostAgent}, true
+	})
+	hostKey, ok := computeAgentCacheKey()
+	if !ok {
+		t.Fatal("expected hostKey")
+	}
+
+	// New Windows pure-transparent PTY/console/Git shell wrappers normalize to hostKey.
+	for _, wrapper := range []string{
+		"conhost", "conhost.exe", "CONHOST.EXE",
+		"openconsole", "OpenConsole.exe",
+		"winpty-agent", "winpty-agent.exe",
+		"winpty", "winpty.exe",
+		"git-bash", "git-bash.exe",
+		"git-cmd", "GIT-CMD.EXE",
+	} {
+		if !isTransientWrapper(wrapper) {
+			t.Fatalf("expected %q to be transient wrapper", wrapper)
+		}
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{
+				{PID: 9001, PPID: 100, StartTime: 9001, Comm: wrapper},
+				hostAgent,
+			}, true
+		})
+		gotKey, ok := computeAgentCacheKey()
+		if !ok || gotKey != hostKey {
+			t.Fatalf("Windows wrapper %q changed cache key: got %q want %q", wrapper, gotKey, hostKey)
+		}
+	}
+
+	// Strict cross-agent isolation redline: runtime/host/terminal processes must NEVER be transient wrappers.
+	for _, forbidden := range []string{
+		"node", "node.exe", "python", "python.exe", "python3", "py", "py.exe",
+		"bun", "deno", "npx", "npm", "wt", "wt.exe", "code", "Code.exe",
+		"explorer", "explorer.exe", "svchost", "svchost.exe", "sshd", "tmux", "screen",
+	} {
+		if isTransientWrapper(forbidden) {
+			t.Fatalf("forbidden process %q must NOT be treated as transient wrapper", forbidden)
+		}
+	}
+
+	// Regression: sibling agents under wt.exe / node.exe / python.exe stay strictly isolated.
+	wtParent := ancestorProcess{PID: 50, PPID: 1, StartTime: 1000, Comm: "WindowsTerminal.exe"}
+	wtShort := ancestorProcess{PID: 51, PPID: 50, StartTime: 1100, Comm: "wt.exe"}
+	var collectCalls atomic.Int32
+	newProv := func(raw []byte) *agentProvider {
+		return &agentProvider{
+			locate:   successfulLocator,
+			timeout:  time.Second,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				collectCalls.Add(1)
+				return raw, 0, nil
+			},
+		}
+	}
+	unknownRaw := []byte(`{"agent":0,"match_tier":"none","os":"windows","execution_mode":"local"}`)
+	agent1Raw := []byte(`{"agent":21,"match_tier":"high","os":"windows","execution_mode":"local","process":{"pid":601}}`)
+	agent2Raw := []byte(`{"agent":22,"match_tier":"high","os":"windows","execution_mode":"local","process":{"pid":602}}`)
+
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{
+			{PID: 590, PPID: 51, StartTime: 1200, Comm: "OpenConsole.exe"},
+			wtShort,
+			wtParent,
+		}, true
+	})
+	if snap := newProv(unknownRaw).resolve(); snap.State != AgentUnknown || collectCalls.Load() != 1 {
+		t.Fatalf("wt baseline = %+v calls=%d", snap, collectCalls.Load())
+	}
+
+	// Agent 1 launched under node.exe -> OpenConsole.exe -> wt.exe must NOT hit wt's AgentUnknown.
+	nodeAgent1 := ancestorProcess{PID: 601, PPID: 51, StartTime: now.Add(-100 * time.Millisecond).UnixNano(), Comm: "node.exe"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{
+			{PID: 611, PPID: 601, StartTime: now.Add(-50 * time.Millisecond).UnixNano(), Comm: "conhost.exe"},
+			nodeAgent1,
+			wtShort,
+			wtParent,
+		}, true
+	})
+	if snap := newProv(agent1Raw).resolve(); snap.State != StateReady || snap.AgentID != 21 || collectCalls.Load() != 2 {
+		t.Fatalf("node agent1 reused wt cache: %+v calls=%d", snap, collectCalls.Load())
+	}
+
+	// Agent 2 launched under python.exe -> wt.exe must NOT hit Agent 1 or wt cache.
+	pyAgent2 := ancestorProcess{PID: 602, PPID: 51, StartTime: now.Add(-100 * time.Millisecond).UnixNano(), Comm: "python.exe"}
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		return []ancestorProcess{
+			{PID: 612, PPID: 602, StartTime: now.Add(-50 * time.Millisecond).UnixNano(), Comm: "winpty-agent.exe"},
+			pyAgent2,
+			wtShort,
+			wtParent,
+		}, true
+	})
+	if snap := newProv(agent2Raw).resolve(); snap.State != StateReady || snap.AgentID != 22 || collectCalls.Load() != 3 {
+		t.Fatalf("python agent2 reused foreign cache: %+v calls=%d", snap, collectCalls.Load())
+	}
+
+	// Default agentCacheKey is nil so failed ancestry lookup never re-runs full snapshot twice.
+	var ancestryCalls atomic.Int32
+	testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+		ancestryCalls.Add(1)
+		return nil, false
+	})
+	if snap := newProv(agent1Raw).resolve(); snap.State != StateReady || ancestryCalls.Load() != 1 {
+		t.Fatalf("failed ancestry triggered redundant lookup: calls=%d snap=%+v", ancestryCalls.Load(), snap)
+	}
+}
+
+func TestCrossPlatformCoverageAgentCacheIORetryAndCreateTemp(t *testing.T) {
+	if platformAgentCacheFileBusy(errors.New("plain error")) {
+		t.Fatal("non-busy error classified as busy")
+	}
+
+	cacheDir := t.TempDir()
+	now := time.Unix(1_795_700_000, 0)
+	testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+	testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+
+	key := "retry-key"
+	validSnap := AgentSnapshot{State: StateReady, AgentID: 7, raw: []byte(`{"agent":7,"match_tier":"high","os":"windows","execution_mode":"local"}`)}
+	storeCachedAgentSnapshot(key, validSnap)
+	path, ok := agentCacheFilePath(key)
+	if !ok {
+		t.Fatal("expected cache path")
+	}
+	dir := filepath.Dir(path)
+
+	// Verify atomic temp file write leaves no leftover .tmp files.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("unexpected leftover temp file: %s", entry.Name())
+		}
+	}
+
+	busyErr := errors.New("sharing violation")
+	var sleeps []time.Duration
+	testseam.Swap(t, &agentCacheFileBusy, func(err error) bool { return errors.Is(err, busyErr) })
+	testseam.Swap(t, &agentCacheSleep, func(d time.Duration) { sleeps = append(sleeps, d) })
+
+	// 1. Read retry succeeds on 3rd attempt (after 2 busy failures).
+	readAttempts := 0
+	testseam.Swap(t, &agentCacheReadFile, func(p string) ([]byte, error) {
+		readAttempts++
+		if readAttempts <= 2 {
+			return nil, busyErr
+		}
+		return os.ReadFile(p)
+	})
+	got, hit := loadCachedAgentSnapshot(key)
+	if !hit || got.AgentID != 7 || readAttempts != 3 || len(sleeps) != 2 || sleeps[0] != 2*time.Millisecond || sleeps[1] != 5*time.Millisecond {
+		t.Fatalf("read retry = hit:%v id:%d attempts:%d sleeps:%v", hit, got.AgentID, readAttempts, sleeps)
+	}
+
+	// 2. Read retry exhausts all 3 retries (4 total attempts) and returns miss.
+	sleeps = nil
+	readAttempts = 0
+	testseam.Swap(t, &agentCacheReadFile, func(string) ([]byte, error) {
+		readAttempts++
+		return nil, busyErr
+	})
+	if _, hit := loadCachedAgentSnapshot(key); hit || readAttempts != 4 || len(sleeps) != 3 ||
+		sleeps[0] != 2*time.Millisecond || sleeps[1] != 5*time.Millisecond || sleeps[2] != 10*time.Millisecond {
+		t.Fatalf("read retry exhaustion = hit:%v attempts:%d sleeps:%v", hit, readAttempts, sleeps)
+	}
+	testseam.Swap(t, &agentCacheReadFile, os.ReadFile)
+
+	// 3. Rename retry succeeds after transient sharing violation.
+	key2 := "rename-retry-key"
+	sleeps = nil
+	renameAttempts := 0
+	testseam.Swap(t, &agentCacheRenameFile, func(src, dst string) error {
+		renameAttempts++
+		if renameAttempts == 1 {
+			return busyErr
+		}
+		return os.Rename(src, dst)
+	})
+	storeCachedAgentSnapshot(key2, validSnap)
+	if renameAttempts != 2 || len(sleeps) != 1 || sleeps[0] != 2*time.Millisecond {
+		t.Fatalf("rename retry = attempts:%d sleeps:%v", renameAttempts, sleeps)
+	}
+	if loaded, ok := loadCachedAgentSnapshot(key2); !ok || loaded.AgentID != 7 {
+		t.Fatalf("key2 not stored after rename retry: ok=%v snap=%+v", ok, loaded)
+	}
+
+	// 4. Rename retry exhaustion removes the temporary file.
+	key3 := "rename-exhaust-key"
+	sleeps = nil
+	renameAttempts = 0
+	testseam.Swap(t, &agentCacheRenameFile, func(string, string) error {
+		renameAttempts++
+		return busyErr
+	})
+	storeCachedAgentSnapshot(key3, validSnap)
+	if renameAttempts != 4 || len(sleeps) != 3 {
+		t.Fatalf("rename exhaustion = attempts:%d sleeps:%v", renameAttempts, sleeps)
+	}
+	testseam.Swap(t, &agentCacheRenameFile, os.Rename)
+
+	// 5. writeAgentCacheTempFile error cleanup branches: Write / Chmod / Close.
+	for _, tc := range []struct {
+		name string
+		wrap func(*os.File) agentCacheTempFile
+	}{
+		{"write error", func(f *os.File) agentCacheTempFile {
+			return &stubAgentCacheTempFile{File: f, writeErr: errors.New("write")}
+		}},
+		{"chmod error", func(f *os.File) agentCacheTempFile {
+			return &stubAgentCacheTempFile{File: f, chmodErr: errors.New("chmod")}
+		}},
+		{"close error", func(f *os.File) agentCacheTempFile {
+			return &stubAgentCacheTempFile{File: f, closeErr: errors.New("close")}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var createdPath string
+			testseam.Swap(t, &agentCacheCreateTemp, func(d, pattern string) (agentCacheTempFile, error) {
+				f, err := os.CreateTemp(d, pattern)
+				if err != nil {
+					return nil, err
+				}
+				createdPath = f.Name()
+				return tc.wrap(f), nil
+			})
+			if tmpPath, err := writeAgentCacheTempFile(dir, []byte(`{}`)); err == nil || tmpPath != "" {
+				t.Fatalf("expected error in %s, got %q %v", tc.name, tmpPath, err)
+			}
+			if _, err := os.Stat(createdPath); !os.IsNotExist(err) {
+				t.Fatalf("temp file %q was not cleaned up on %s", createdPath, tc.name)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAgentCacheSkipAnchorOverwriteAndLRU(t *testing.T) {
+	t.Setenv(disableAgentCacheEnv, "")
+	cacheDir := t.TempDir()
+	now := time.Unix(1_795_700_000, 0)
+	testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+	testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+
+	var renames atomic.Int32
+	testseam.Swap(t, &agentCacheRenameFile, func(src, dst string) error {
+		renames.Add(1)
+		return os.Rename(src, dst)
+	})
+
+	hostAgent := ancestorProcess{PID: 100, PPID: 1, StartTime: 1000, Comm: "host-agent.exe"}
+	scriptA := ancestorProcess{PID: 201, PPID: 100, StartTime: 2000, Comm: "python.exe"}
+	scriptB := ancestorProcess{PID: 202, PPID: 100, StartTime: 2100, Comm: "node.exe"}
+	hostRaw := []byte(`{"agent":7,"match_tier":"high","os":"windows","execution_mode":"local","process":{"pid":100}}`)
+	hostSnap := parseAgentResult(hostRaw, 0, nil)
+
+	// 1. First store under scriptA writes both anchorKey and scriptA primaryKey.
+	exe := resolveAgentCacheExeIdentity()
+	anchorKey := computeAgentCacheKeyForChainWithIdentity([]ancestorProcess{hostAgent}, exe)
+	primaryA := computeAgentCacheKeyForChainWithIdentity([]ancestorProcess{scriptA, hostAgent}, exe)
+	for _, k := range resolveAgentCacheStoreKeys([]ancestorProcess{scriptA, hostAgent}, primaryA, exe, hostSnap) {
+		storeCachedAgentSnapshot(k, hostSnap)
+	}
+	if renames.Load() != 2 {
+		t.Fatalf("initial anchored writes = %d, want 2", renames.Load())
+	}
+
+	// 2. Second store under scriptB within 12h skips overwriting anchorKey and only writes primaryB.
+	now = now.Add(agentCacheRefreshWindow - time.Minute)
+	primaryB := computeAgentCacheKeyForChainWithIdentity([]ancestorProcess{scriptB, hostAgent}, exe)
+	for _, k := range resolveAgentCacheStoreKeys([]ancestorProcess{scriptB, hostAgent}, primaryB, exe, hostSnap) {
+		storeCachedAgentSnapshot(k, hostSnap)
+	}
+	if renames.Load() != 3 {
+		t.Fatalf("second anchored writes = %d, want 3 (anchorKey skipped, primaryB written)", renames.Load())
+	}
+
+	// 3. Different State/AgentID within 12h must still overwrite immediately.
+	changedSnap := parseAgentResult([]byte(`{"agent":9,"match_tier":"high","os":"windows","execution_mode":"local"}`), 0, nil)
+	storeCachedAgentSnapshot(primaryB, changedSnap)
+	if renames.Load() != 4 {
+		t.Fatalf("changed AgentID did not overwrite: renames=%d", renames.Load())
+	}
+	if got, ok := loadCachedAgentSnapshot(primaryB); !ok || got.AgentID != 9 {
+		t.Fatalf("primaryB after overwrite = %+v ok=%v", got, ok)
+	}
+
+	// 4. Once age >= 12h (remaining TTL <= 12h), anchorKey is refreshed normally.
+	now = now.Add(2 * time.Minute) // total +12h01m from original creation
+	storeCachedAgentSnapshot(anchorKey, hostSnap)
+	if renames.Load() != 5 {
+		t.Fatalf("anchorKey past 12h window was not refreshed: renames=%d", renames.Load())
+	}
+
+	// 5. Hot-key LRU Chtimes refresh and strict 24h TTL enforcement from CreatedAtUnix.
+	lruDir := t.TempDir()
+	baseNow := time.Unix(1_796_000_000, 0)
+	now = baseNow
+	testseam.Swap(t, &userCacheDir, func() (string, error) { return lruDir, nil })
+	testseam.Swap(t, &agentCacheMaxEntries, 3)
+
+	hotKey := "hot-session"
+	storeCachedAgentSnapshot(hotKey, hostSnap)
+	hotPath, _ := agentCacheFilePath(hotKey)
+	if err := os.Chtimes(hotPath, baseNow, baseNow); err != nil {
+		t.Fatal(err)
+	}
+
+	var touchCalls atomic.Int32
+	testseam.Swap(t, &agentCacheChtimes, func(name string, atime, mtime time.Time) error {
+		touchCalls.Add(1)
+		return os.Chtimes(name, atime, mtime)
+	})
+
+	// Within 1h: read hit does NOT call Chtimes.
+	now = baseNow.Add(30 * time.Minute)
+	if snap, ok := loadCachedAgentSnapshot(hotKey); !ok || snap.AgentID != 7 || touchCalls.Load() != 0 {
+		t.Fatalf("within-1h hit = ok:%v id:%d touches:%d", ok, snap.AgentID, touchCalls.Load())
+	}
+
+	// Add two newer cold entries at +40m and +50m.
+	for idx, coldKey := range []string{"cold-1", "cold-2"} {
+		tCold := baseNow.Add(time.Duration(40+idx*10) * time.Minute)
+		now = tCold
+		storeCachedAgentSnapshot(coldKey, hostSnap)
+		p, _ := agentCacheFilePath(coldKey)
+		_ = os.Chtimes(p, tCold, tCold)
+	}
+
+	// After > 1h: read hit refreshes ModTime via Chtimes (even if one call fails, hit still succeeds).
+	now = baseNow.Add(2 * time.Hour)
+	testseam.Swap(t, &agentCacheChtimes, func(string, time.Time, time.Time) error {
+		return errors.New("chtimes denied")
+	})
+	if snap, ok := loadCachedAgentSnapshot(hotKey); !ok || snap.AgentID != 7 {
+		t.Fatalf("chtimes error broke cache hit: ok=%v snap=%+v", ok, snap)
+	}
+	testseam.Swap(t, &agentCacheChtimes, func(name string, atime, mtime time.Time) error {
+		touchCalls.Add(1)
+		return os.Chtimes(name, atime, mtime)
+	})
+	if snap, ok := loadCachedAgentSnapshot(hotKey); !ok || snap.AgentID != 7 || touchCalls.Load() != 1 {
+		t.Fatalf("after-1h hit did not touch ModTime: ok=%v id=%d touches=%d", ok, snap.AgentID, touchCalls.Load())
+	}
+
+	// Write a 4th entry to trigger pruning (max 3): hotKey survives, cold-1 (oldest ModTime) is evicted.
+	now = baseNow.Add(3 * time.Hour)
+	storeCachedAgentSnapshot("cold-3", hostSnap)
+	p3, _ := agentCacheFilePath("cold-3")
+	_ = os.Chtimes(p3, now, now)
+	cold1Path, _ := agentCacheFilePath("cold-1")
+	if _, err := os.Stat(hotPath); err != nil {
+		t.Fatalf("active hot key was evicted by prune: %v", err)
+	}
+	if _, err := os.Stat(cold1Path); !os.IsNotExist(err) {
+		t.Fatalf("oldest cold key was not evicted: err=%v", err)
+	}
+
+	// Strict 24h TTL invariant: touching ModTime at +23h MUST NOT extend expiration past CreatedAtUnix + 24h.
+	now = baseNow.Add(23 * time.Hour)
+	if snap, ok := loadCachedAgentSnapshot(hotKey); !ok || snap.AgentID != 7 {
+		t.Fatalf("hotKey at +23h should still be valid: ok=%v snap=%+v", ok, snap)
+	}
+	info, err := os.Stat(hotPath)
+	if err != nil || !info.ModTime().Equal(now) {
+		t.Fatalf("hotKey ModTime not refreshed at +23h: err=%v mod=%v want=%v", err, info.ModTime(), now)
+	}
+	now = baseNow.Add(agentCacheTTL + time.Second)
+	if _, ok := loadCachedAgentSnapshot(hotKey); ok {
+		t.Fatal("hotKey expired past CreatedAtUnix+24h was still accepted after ModTime refresh")
 	}
 }

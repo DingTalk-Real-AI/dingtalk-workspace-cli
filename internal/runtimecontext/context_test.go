@@ -660,4 +660,43 @@ func TestCrossPlatformCoverageResolveConcurrentUMIDAndAgentBudgets(t *testing.T)
 			t.Fatalf("doctor warm-up did not persist agent cache: hit=%v cached=%+v", hit, cached)
 		}
 	})
+
+	t.Run("Resolve reclaims UMID wait window for in-flight Agent with zero extra delay", func(t *testing.T) {
+		agentDone := make(chan struct{})
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			go func() {
+				time.Sleep(90 * time.Millisecond)
+				callback([]byte("overlap-umid"), 0, nil)
+			}()
+			return nativeSession{}, 1, nil
+		}, successfulLocator, time.Second)
+
+		ap := &agentProvider{
+			locate:  successfulLocator,
+			timeout: agentTimeout,
+			collect: func(string, string) ([]byte, int32, error) {
+				defer close(agentDone)
+				// Exceeds agentBusinessBudget (50ms), finishes before UMID (90ms).
+				time.Sleep(65 * time.Millisecond)
+				return []byte(`{"agent":7,"match_tier":"high","os":"windows","execution_mode":"local"}`), 0, nil
+			},
+		}
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		started := time.Now()
+		res := Resolve()
+		elapsed := time.Since(started)
+		<-agentDone
+
+		if res.State != StateReady || res.token != "overlap-umid" {
+			t.Fatalf("UMID result = %+v", res)
+		}
+		if res.agent.State != StateReady || res.agent.AgentID != 7 {
+			t.Fatalf("expected reclaimed Agent StateReady id=7, got %+v", res.agent)
+		}
+		if elapsed >= 500*time.Millisecond {
+			t.Fatalf("Resolve waited beyond UMID window: %v", elapsed)
+		}
+	})
 }
