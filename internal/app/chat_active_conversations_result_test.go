@@ -25,6 +25,17 @@ func TestCrossPlatformCoverageChatActiveConversationsResultDeliveredInFullAndCom
 		t.Fatalf("declared pagination missing or invalid: %v", err)
 	}
 
+	// Runtime metadata extends the normalized declarations, preserving all
+	// original result fields, cursor semantics and response schemas.
+	wantResult.EnvelopeShape, wantResult.DataRootPath = "unified", "data"
+	wantResult.Collections = []contract.ResultCollectionSpec{{Path: "data.conversations"}}
+	wantPagination.CompletePath = "data.complete"
+	wantPagination.PageSize = &contract.IntBoundsSpec{Default: new(int64(100)), Min: new(int64(1)), Max: new(int64(100))}
+	wantPagination.AutoPage = &contract.AutoPageBounds{
+		EnableParameter: "page-all", PageLimitParameter: "page-limit",
+		PageLimit: &contract.IntBoundsSpec{Default: new(int64(50)), Min: new(int64(1)), Max: new(int64(500))},
+	}
+
 	for _, tc := range []struct {
 		name    string
 		compact bool

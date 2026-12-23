@@ -63,6 +63,7 @@ type ToolSpec struct {
 	Wait            *contract.WaitSpec
 	Result          *contract.ResultSpec
 	Pagination      *contract.PaginationSpec
+	RateLimit       *contract.RateLimitSpec `json:"rate_limit,omitempty"`
 	Safety          contract.SafetySpec
 	Interface       contract.InterfaceSpec
 	Selection       contract.SelectionSpec
@@ -74,6 +75,7 @@ type ToolSpec struct {
 // because JSON literals are polymorphic; they are still typed JSON values and
 // never participate in precedence as map[string]any.
 type ParameterSpec struct {
+	Aliases              []string `json:"aliases,omitempty"`
 	Name                 string
 	Type                 string
 	Description          string
@@ -111,6 +113,7 @@ type RuntimeToolSpecInput struct {
 	Wait            *contract.WaitSpec
 	Result          *contract.ResultSpec
 	Pagination      *contract.PaginationSpec
+	RateLimit       *contract.RateLimitSpec `json:"rate_limit,omitempty"`
 	Safety          contract.SafetySpec
 	Interface       contract.InterfaceSpec
 	Selection       contract.SelectionSpec
@@ -548,6 +551,20 @@ func (t ToolSpec) Validate() error {
 			return fmt.Errorf("tool %s has incomplete interface_ref", id.CanonicalPath)
 		}
 	}
+	aliases := make(map[string]bool)
+	for _, p := range t.Parameters {
+		for _, alias := range p.Aliases {
+			if seen[alias] || aliases[alias] || alias == "" {
+				return fmt.Errorf("tool %s invalid or conflicting parameter alias %q", id.CanonicalPath, alias)
+			}
+			aliases[alias] = true
+		}
+	}
+	if t.RateLimit != nil {
+		if err := t.RateLimit.Validate(); err != nil {
+			return fmt.Errorf("tool %s: %w", id.CanonicalPath, err)
+		}
+	}
 	if t.DryRun != nil {
 		if err := t.DryRun.Validate(id.CanonicalPath); err != nil {
 			return err
@@ -567,6 +584,16 @@ func (t ToolSpec) Validate() error {
 		pagination, err := contract.NormalizePaginationSpec(t.Pagination, id.CanonicalPath)
 		if err != nil {
 			return err
+		}
+		if (pagination.MetaPath != contract.PaginationMetaPath) != (t.Result != nil && t.Result.EnvelopeShape == "legacy") {
+			return fmt.Errorf("tool %s pagination and result envelopes disagree", id.CanonicalPath)
+		}
+		if a := pagination.AutoPage; a != nil {
+			for _, name := range []string{a.EnableParameter, a.PageLimitParameter, a.MaxItemsParameter} {
+				if name != "" && !seen[name] {
+					return fmt.Errorf("tool %s pagination references undeclared parameter %q", id.CanonicalPath, name)
+				}
+			}
 		}
 		if !seen[pagination.CursorParameter] {
 			return fmt.Errorf("tool %s pagination cursor_parameter %q is not a declared parameter", id.CanonicalPath, pagination.CursorParameter)
@@ -760,9 +787,10 @@ func (t ToolSpec) normalized() ToolSpec {
 	sort.Slice(out.Parameters, func(i, j int) bool {
 		return out.Parameters[i].Name < out.Parameters[j].Name
 	})
+	out.RateLimit = t.RateLimit.Clone()
 	out.Constraints = contract.NormalizeRuntimeSchemaConstraints(t.Constraints)
 	if t.DryRun != nil {
-		dryRun := *t.DryRun
+		dryRun := t.DryRun.Clone()
 		dryRun.PreviewKind = strings.TrimSpace(dryRun.PreviewKind)
 		out.DryRun = &dryRun
 	}
@@ -807,6 +835,7 @@ func (p ParameterSpec) normalized() ParameterSpec {
 	out.Name = strings.TrimSpace(out.Name)
 	out.Type = strings.TrimSpace(out.Type)
 	out.Property = strings.TrimSpace(out.Property)
+	out.Aliases = sortedUniqueStrings(out.Aliases)
 	out.Enum = stableUniqueStrings(out.Enum)
 	out.AnyOf = append([]contract.FormatAlternative(nil), out.AnyOf...)
 	return out
@@ -1056,6 +1085,10 @@ func (t ToolSpec) ToPayload() (map[string]any, error) {
 	}
 	if t.DryRun != nil {
 		value, _ := typedJSONValue(t.DryRun)
+		if t.DryRun.SeparateCoverage {
+			payload["dry_run_coverage"] = value
+			value, _ = typedJSONValue(contract.DryRunSpec{PreviewKind: t.DryRun.PreviewKind, RemoteReads: t.DryRun.RemoteReads})
+		}
 		payload["dry_run"] = value
 	}
 	if t.Wait != nil {
@@ -1069,6 +1102,10 @@ func (t ToolSpec) ToPayload() (map[string]any, error) {
 	if t.Pagination != nil {
 		value, _ := typedJSONValue(t.Pagination)
 		payload["pagination"] = value
+	}
+	if t.RateLimit != nil {
+		value, _ := typedJSONValue(t.RateLimit)
+		payload["rate_limit"] = value
 	}
 	applySafetyPayload(payload, t.Safety)
 	applyInterfacePayload(payload, t.Interface)
@@ -1105,6 +1142,9 @@ func (t ToolSpec) ToSummaryPayload() (map[string]any, error) {
 func (p ParameterSpec) ToPayload() (map[string]any, error) {
 	p = p.normalized()
 	payload := map[string]any{}
+	if len(p.Aliases) > 0 {
+		payload["aliases"] = p.Aliases
+	}
 	payload["type"] = p.Type
 	payload["description"] = p.Description
 	payload["required"] = p.Required

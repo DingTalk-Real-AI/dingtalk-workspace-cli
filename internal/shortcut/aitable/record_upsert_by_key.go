@@ -66,7 +66,7 @@ var RecordUpsertByKey = shortcut.Shortcut{
 				Reviewed:   true,
 			}},
 		},
-		DryRun: &contract.DryRunSpec{PreviewKind: "plan", RemoteReads: true},
+		DryRun: contract.CoveredPreview(contract.DryRunPreviewPlan, contract.DryRunCommandReviewed, true).WithLegacyShape(),
 	},
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},

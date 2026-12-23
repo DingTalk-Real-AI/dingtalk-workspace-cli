@@ -10,7 +10,8 @@ enum DTOVersion {
   DTO_VERSION_V2 = 2; // Recognized only so readers can explicitly reject retired DTOs.
   DTO_VERSION_V3 = 3; // Recognized only so readers can explicitly reject retired DTOs.
   DTO_VERSION_V4 = 4; // Recognized only so readers can explicitly reject retired DTOs.
-  DTO_VERSION_V5 = 5;
+  DTO_VERSION_V5 = 5; // Retired: lacks command bounds, envelopes and preview guarantees.
+  DTO_VERSION_V6 = 6;
 }
 
 enum OverviewSummaryKind {
@@ -241,6 +242,7 @@ message ToolSpec {
   Selection selection = 14;
   ProvenanceList field_provenance = 15;
   WaitSpec wait = 16;
+  RateLimit rate_limit = 17;
 }
 
 message WaitSpec {
@@ -282,6 +284,7 @@ message ParameterSpec {
   // single-format lane for parameters that accept alternatives; Format stays
   // for single-format parameters.
   StringList any_of = 16;
+  StringList aliases = 17;
 }
 
 message ToolIdentity {
@@ -318,12 +321,18 @@ message Positional {
 message DryRun {
   string preview_kind = 1;
   bool remote_reads = 2;
+  string coverage = 3;
+  optional bool local_side_effects = 4;
+  bool separate_coverage = 5;
 }
 
 message Result {
   ResultOutcomeList outcomes = 1;
   BytesValue data_schema = 2;
   StringList sensitive_paths = 3;
+  string envelope_shape = 4;
+  string data_root_path = 5;
+  repeated ResultCollection collections = 6;
 }
 message ResultOutcomeList { repeated ResultOutcome items = 1; }
 
@@ -333,6 +342,9 @@ message Pagination {
   string meta_path = 3;
   string endpoint_exhausted_path = 4;
   string next_token_path = 5;
+  IntBounds page_size = 6;
+  AutoPageBounds auto_page = 7;
+  string complete_path = 8;
 }
 
 message Safety {
@@ -401,4 +413,31 @@ message FieldCandidate {
   string precedence = 4;
   string review_reason = 5;
   BoolValue selected = 6;
+}
+
+message IntBounds {
+  optional int64 default = 1;
+  optional int64 min = 2;
+  optional int64 max = 3;
+}
+
+message AutoPageBounds {
+  string enable_parameter = 1;
+  string page_limit_parameter = 2;
+  IntBounds page_limit = 3;
+  string max_items_parameter = 4;
+  IntBounds max_items = 5;
+}
+
+message RateLimit {
+  optional int64 max_concurrency = 1;
+  optional double requests_per_sec = 2;
+  optional int64 burst = 3;
+  optional int64 min_interval_ms = 4;
+  string scope = 5;
+  optional bool respect_retry_after = 6;
+}
+
+message ResultCollection {
+  string path = 1;
 }

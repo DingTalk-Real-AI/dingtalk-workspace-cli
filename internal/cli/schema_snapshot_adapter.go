@@ -65,8 +65,10 @@ type schemaToolWire struct {
 	Constraints         RuntimeSchemaConstraints            `json:"constraints"`
 	Positionals         []contract.RuntimeSchemaPositional  `json:"positionals"`
 	DryRun              *contract.DryRunSpec                `json:"dry_run"`
+	DryRunCoverage      *contract.DryRunSpec                `json:"dry_run_coverage,omitempty"`
 	Wait                *contract.WaitSpec                  `json:"wait"`
 	Result              *contract.ResultSpec                `json:"result"`
+	RateLimit           *contract.RateLimitSpec             `json:"rate_limit,omitempty"`
 	Pagination          *contract.PaginationSpec            `json:"pagination"`
 	Effect              string                              `json:"effect"`
 	EffectSource        string                              `json:"effect_source"`
@@ -92,6 +94,7 @@ type schemaToolWire struct {
 }
 
 type schemaParamWire struct {
+	Aliases              []string                            `json:"aliases,omitempty"`
 	Type                 string                              `json:"type"`
 	Description          string                              `json:"description"`
 	Property             string                              `json:"property"`
@@ -222,6 +225,13 @@ func schemaToolWireFromPayload(payload map[string]any) (schemaToolWire, error) {
 }
 
 func schemaToolSpecFromWire(wire schemaToolWire) (ToolSpec, error) {
+	if grade := wire.DryRunCoverage; grade != nil {
+		base := wire.DryRun
+		if base == nil || base.Coverage != "" || base.LocalSideEffects != nil || grade.PreviewKind != base.PreviewKind || grade.RemoteReads != base.RemoteReads {
+			return ToolSpec{}, fmt.Errorf("dry_run_coverage must extend the same ungraded dry_run")
+		}
+		wire.DryRun = grade.WithLegacyShape()
+	}
 	parameterNames := make([]string, 0, len(wire.Parameters))
 	for name := range wire.Parameters {
 		parameterNames = append(parameterNames, name)
@@ -232,6 +242,7 @@ func schemaToolSpecFromWire(wire schemaToolWire) (ToolSpec, error) {
 		parameter := wire.Parameters[name]
 		parameters = append(parameters, ParameterSpec{
 			Name:                 name,
+			Aliases:              cloneOptionalStrings(parameter.Aliases),
 			Type:                 parameter.Type,
 			Description:          parameter.Description,
 			Property:             parameter.Property,
@@ -275,6 +286,7 @@ func schemaToolSpecFromWire(wire schemaToolWire) (ToolSpec, error) {
 		Wait:           wire.Wait,
 		Result:         wire.Result,
 		Pagination:     wire.Pagination,
+		RateLimit:      wire.RateLimit,
 		Safety: contract.SafetySpec{
 			Effect:       wire.Effect,
 			EffectSource: wire.EffectSource,

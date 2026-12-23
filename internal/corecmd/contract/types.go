@@ -56,8 +56,48 @@ type RuntimeSchemaPositional struct {
 // The whole object is one atomic contract field. Runtime execution remains
 // owned by the command runner; Schema only projects the reviewed capability.
 type DryRunSpec struct {
-	PreviewKind string `json:"preview_kind"`
-	RemoteReads bool   `json:"remote_reads,omitempty"`
+	PreviewKind      string `json:"preview_kind"`
+	RemoteReads      bool   `json:"remote_reads,omitempty"`
+	Coverage         string `json:"coverage,omitempty"`
+	LocalSideEffects *bool  `json:"local_side_effects,omitempty"`
+	// Previously published dry_run objects are atomic for compatibility.
+	// Keep their original wire value and expose the grade alongside it.
+	SeparateCoverage bool `json:"-"`
+}
+
+const (
+	DryRunTransportBarrier = "transport_barrier"
+	DryRunCommandReviewed  = "command_reviewed"
+)
+
+// CoveredPreview is for reviewed paths that cannot perform local writes.
+// The owning dispatch adapter selects coverage, never the safety risk level.
+func CoveredPreview(kind, coverage string, remoteReads bool) *DryRunSpec {
+	return &DryRunSpec{PreviewKind: kind, Coverage: coverage, RemoteReads: remoteReads, LocalSideEffects: new(false)}
+}
+
+// WithLegacyShape grades a previously published atomic dry_run declaration.
+func (d DryRunSpec) WithLegacyShape() *DryRunSpec {
+	d.SeparateCoverage = true
+	return &d
+}
+
+// MarshalJSON keeps the prior sparse wire shape for ungraded previews. A
+// graded preview must distinguish "no remote reads" from "unknown".
+func (d DryRunSpec) MarshalJSON() ([]byte, error) {
+	type wire DryRunSpec
+	if d.Coverage == "" {
+		return json.Marshal(wire(d))
+	}
+	return json.Marshal(struct {
+		wire
+		Reads bool `json:"remote_reads"`
+	}{wire(d), d.RemoteReads})
+}
+
+func (d DryRunSpec) Clone() DryRunSpec {
+	d.LocalSideEffects = copyScalar(d.LocalSideEffects)
+	return d
 }
 
 // Wait modes. Poll executes the leaf's WaitPoll hook on a cadence. Event
@@ -233,26 +273,38 @@ const (
 	PaginationNextTokenPath = "meta.pagination.next_token"
 )
 
-// PaginationSpec is a command-level declaration for framework pagination
-// metadata. It is deliberately separate from ResultSpec because pagination is
-// emitted under envelope meta, not inside the business response data.
+// PaginationSpec declares pagination paths relative to the whole response.
+// Legacy responses may omit the field at CompletePath. Absence does not mean
+// false. Interpret hasMore in the context of the requested paging mode.
 type PaginationSpec struct {
-	Kind                  string `json:"kind"`
-	CursorParameter       string `json:"cursor_parameter"`
-	MetaPath              string `json:"meta_path"`
-	EndpointExhaustedPath string `json:"endpoint_exhausted_path"`
-	NextTokenPath         string `json:"next_token_path"`
+	Kind                  string          `json:"kind"`
+	CursorParameter       string          `json:"cursor_parameter"`
+	MetaPath              string          `json:"meta_path"`
+	EndpointExhaustedPath string          `json:"endpoint_exhausted_path,omitempty"`
+	NextTokenPath         string          `json:"next_token_path"`
+	PageSize              *IntBoundsSpec  `json:"page_size,omitempty"`
+	AutoPage              *AutoPageBounds `json:"auto_page,omitempty"`
+	CompletePath          string          `json:"complete_path,omitempty"`
+}
+
+// ResultCollectionSpec.Path is relative to the entire JSON response.
+// A collection at the data root uses "data", or "$" for a legacy response
+// whose data is the response itself.
+type ResultCollectionSpec struct {
+	Path string `json:"path"`
 }
 
 // ResultSpec is the reviewed return-value contract for one command and is
 // projected unchanged into both full-leaf and compact-leaf Schema. Outcomes
-// and DataSchema are required; Pagination and SensitivePaths are omitted when
-// absent. DataSchema is a canonical recursive JSON Schema object; every path
-// is relative to the unified-output envelope data value.
+// and DataSchema are required. SensitivePaths are relative to the data value,
+// while Collections use response-relative paths.
 type ResultSpec struct {
-	Outcomes       []ResultOutcome `json:"outcomes"`
-	DataSchema     json.RawMessage `json:"data_schema"`
-	SensitivePaths []string        `json:"sensitive_paths,omitempty"`
+	Outcomes       []ResultOutcome        `json:"outcomes"`
+	DataSchema     json.RawMessage        `json:"data_schema"`
+	EnvelopeShape  string                 `json:"envelope_shape,omitempty"`
+	DataRootPath   string                 `json:"data_root_path,omitempty"`
+	Collections    []ResultCollectionSpec `json:"collections,omitempty"`
+	SensitivePaths []string               `json:"sensitive_paths,omitempty"`
 }
 
 // NormalizeResultSpec returns a validated, canonical, defensively copied
@@ -262,7 +314,29 @@ func NormalizeResultSpec(in *ResultSpec, canonical string) (*ResultSpec, error) 
 		return nil, nil
 	}
 	canonical = defaultString(strings.TrimSpace(canonical), "<unknown>")
-	out := &ResultSpec{}
+	out := &ResultSpec{EnvelopeShape: in.EnvelopeShape, DataRootPath: in.DataRootPath}
+	switch in.EnvelopeShape {
+	case "":
+		if in.DataRootPath != "" || len(in.Collections) > 0 {
+			return nil, fmt.Errorf("schema tool %s result paths require an envelope", canonical)
+		}
+	case "unified", "legacy":
+		if in.DataRootPath != "data" && (in.EnvelopeShape != "legacy" || in.DataRootPath != "$") {
+			return nil, fmt.Errorf("schema tool %s invalid data root %q for %s", canonical, in.DataRootPath, in.EnvelopeShape)
+		}
+	default:
+		return nil, fmt.Errorf("schema tool %s invalid envelope %q", canonical, in.EnvelopeShape)
+	}
+	collections := map[string]bool{}
+	for _, c := range in.Collections {
+		validPath := c.Path == in.DataRootPath || (validateResultPath(c.Path) == nil &&
+			(in.DataRootPath == "$" || strings.HasPrefix(c.Path, "data.")))
+		if !validPath || collections[c.Path] {
+			return nil, fmt.Errorf("schema tool %s invalid or duplicate collection %q", canonical, c.Path)
+		}
+		collections[c.Path] = true
+		out.Collections = append(out.Collections, c)
+	}
 	seenOutcomes := make(map[ResultOutcome]bool, len(in.Outcomes))
 	for _, outcome := range in.Outcomes {
 		outcome = ResultOutcome(strings.TrimSpace(string(outcome)))
@@ -331,6 +405,26 @@ func NormalizePaginationSpec(in *PaginationSpec, canonical string) (*PaginationS
 	if cursorParameter == "" || strings.Contains(cursorParameter, ".") {
 		return nil, fmt.Errorf("schema tool %s pagination cursor_parameter must name one CLI flag", canonical)
 	}
+	out := in.Clone()
+	out.Kind, out.CursorParameter = kind, cursorParameter
+	if a := out.AutoPage; !out.PageSize.valid(1) || a != nil && (a.EnableParameter == "" || !a.PageLimit.valid(1) || !a.MaxItems.valid(0) || a.PageLimit != nil && a.PageLimitParameter == "" || a.MaxItems != nil && a.MaxItemsParameter == "") {
+		return nil, fmt.Errorf("schema tool %s invalid pagination bounds", canonical)
+	}
+	if out.CompletePath != "" && validateResultPath(out.CompletePath) != nil {
+		return nil, fmt.Errorf("schema tool %s invalid pagination complete_path", canonical)
+	}
+	// Legacy readers expose continuation directly on the root or data object.
+	// They have no unified endpoint_exhausted bit. Never synthesize one.
+	if out.MetaPath == "$" || out.MetaPath == "data" {
+		prefix := ""
+		if out.MetaPath == "data" {
+			prefix = "data."
+		}
+		if out.EndpointExhaustedPath != "" || out.CompletePath != prefix+"complete" || validateResultPath(out.NextTokenPath) != nil || !strings.HasPrefix(out.NextTokenPath, prefix) {
+			return nil, fmt.Errorf("schema tool %s inconsistent legacy pagination paths", canonical)
+		}
+		return out, nil
+	}
 	provided := []struct{ name, got, want string }{
 		{"meta_path", strings.TrimSpace(in.MetaPath), PaginationMetaPath},
 		{"endpoint_exhausted_path", strings.TrimSpace(in.EndpointExhaustedPath), PaginationExhaustedPath},
@@ -341,13 +435,10 @@ func NormalizePaginationSpec(in *PaginationSpec, canonical string) (*PaginationS
 			return nil, fmt.Errorf("schema tool %s pagination %s is framework-owned and must be %q", canonical, field.name, field.want)
 		}
 	}
-	return &PaginationSpec{
-		Kind:                  kind,
-		CursorParameter:       cursorParameter,
-		MetaPath:              PaginationMetaPath,
-		EndpointExhaustedPath: PaginationExhaustedPath,
-		NextTokenPath:         PaginationNextTokenPath,
-	}, nil
+	out.MetaPath = PaginationMetaPath
+	out.EndpointExhaustedPath = PaginationExhaustedPath
+	out.NextTokenPath = PaginationNextTokenPath
+	return out, nil
 }
 
 func canonicalJSONObject(raw json.RawMessage) (json.RawMessage, error) {
@@ -453,6 +544,12 @@ const (
 // Validate checks preview_kind against the closed reviewed set.
 func (d DryRunSpec) Validate(canonical string) error {
 	canonical = defaultString(strings.TrimSpace(canonical), "<unknown>")
+	if d.LocalSideEffects != nil && *d.LocalSideEffects || d.Coverage != "" && d.LocalSideEffects == nil {
+		return fmt.Errorf("schema tool %s covered dry_run must guarantee local_side_effects=false", canonical)
+	}
+	if d.SeparateCoverage && d.Coverage == "" || d.Coverage != "" && d.Coverage != DryRunCommandReviewed && (d.Coverage != DryRunTransportBarrier || d.RemoteReads) {
+		return fmt.Errorf("schema tool %s invalid dry_run coverage %q or incompatible remote reads", canonical, d.Coverage)
+	}
 	switch strings.TrimSpace(d.PreviewKind) {
 	case DryRunPreviewInvocation, DryRunPreviewRequest, DryRunPreviewPlan, DryRunPreviewDiff:
 		return nil

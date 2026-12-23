@@ -28,7 +28,9 @@ import (
 // format is JSON Schema "format" when present (e.g. "date-time");
 // enum is the schema enum list when present.
 func SuffixLooksLikeValue(suffix, typ, format string, enum []string) bool {
-	if suffix == "" {
+	// A second flag-name segment (--node-identifier) is not a glued
+	// value. Keep negative numbers and signed durations eligible.
+	if suffix == "" || (strings.HasPrefix(suffix, "-") && !startsWithDigitSuffix(suffix[1:])) {
 		return false
 	}
 

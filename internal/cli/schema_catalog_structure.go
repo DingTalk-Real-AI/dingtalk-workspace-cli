@@ -74,11 +74,13 @@ var schemaCatalogToolOptionalKeys = []string{
 	"aliases",
 	"constraints",
 	"dry_run",
+	"dry_run_coverage",
 	"group",
 	"interface_reason",
 	"interface_ref",
 	"metadata_source",
 	"pagination",
+	"rate_limit",
 	"positionals",
 	"result",
 	"wait",
@@ -102,6 +104,7 @@ var schemaCatalogParamRequiredKeys = []string{
 
 // schemaCatalogParamOptionalKeys is the parameter optional whitelist.
 var schemaCatalogParamOptionalKeys = []string{
+	"aliases",
 	"anyOf",
 	"cli_required",
 	"default",
@@ -256,6 +259,10 @@ func validateCatalogToolEntry(toolID string, entry map[string]any, violations *[
 				"meta_path":               contract.PaginationMetaPath,
 				"endpoint_exhausted_path": contract.PaginationExhaustedPath,
 				"next_token_path":         contract.PaginationNextTokenPath,
+			}
+			if result, _ := entry["result"].(map[string]any); result["envelope_shape"] == "legacy" {
+				// Legacy paths are validated by NormalizePaginationSpec on the typed snapshot.
+				want = map[string]string{"kind": contract.PaginationKindCursor}
 			}
 			for field, expected := range want {
 				if value, _ := pagination[field].(string); value != expected {

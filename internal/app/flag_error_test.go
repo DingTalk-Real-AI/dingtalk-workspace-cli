@@ -221,3 +221,24 @@ func TestReviewedFlagProtectionInstallerPreservesLocalHandler(t *testing.T) {
 		t.Fatalf("reviewed guard did not use the central handler: %#v", guarded)
 	}
 }
+
+func TestCrossPlatformCoverageFlagHintPrecedence(t *testing.T) {
+	root := NewRootCommand()
+	for _, c := range []struct{ path, flag, reason, want string }{
+		{"calendar +next-event", "days", "blocked_flag", "calendar +agenda"},
+		{"mail +search-mail", "from", "blocked_flag", "--query"},
+		{"contact +lookup", "dept_id", "blocked_flag", "--depts"},
+		{"chat +chat-messages", "from", "ambiguous_flag", "--sender"},
+		{"drive +list", "space", "ambiguous_flag", "ambiguous"},
+	} {
+		cmd := mustFindCommand(t, root, strings.Fields(c.path)...)
+		err := flagErrorWithSuggestions(cmd, fmt.Errorf("unknown flag: --%s", c.flag))
+		var ae *apperrors.Error
+		if !stderrors.As(err, &ae) || ae.Reason != c.reason || !strings.Contains(ae.Hint, c.want) {
+			t.Fatalf("%s --%s: %#v", c.path, c.flag, ae)
+		}
+		if c.reason == "blocked_flag" && strings.Contains(strings.Join(ae.Actions, " "), c.want) {
+			t.Fatalf("guidance leaked into actions %v", ae.Actions)
+		}
+	}
+}

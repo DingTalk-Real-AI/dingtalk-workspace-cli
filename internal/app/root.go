@@ -657,6 +657,8 @@ func flagErrorWithSuggestions(cmd *cobra.Command, err error) error {
 		if protection == pipeline.FlagProtectionAmbiguous {
 			hint = fmt.Sprintf("Parameter --%s is ambiguous on %q and cannot be normalized safely; choose the intended explicit flag from --help.", flag, cmd.CommandPath())
 			reason = "ambiguous_flag"
+		} else if entry, _ := cli.LookupParamAlias(cmd.CommandPath()); entry.Hints[cmdutil.Morph(flag)] != "" {
+			hint = entry.Hints[cmdutil.Morph(flag)]
 		}
 		return apperrors.MarkLocalRecovery(apperrors.NewValidation(
 			msgWithTail,

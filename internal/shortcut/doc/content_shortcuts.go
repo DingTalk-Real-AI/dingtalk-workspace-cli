@@ -68,13 +68,13 @@ var Create = shortcut.Shortcut{
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium", Confirmation: "not_required", Idempotency: "unknown",
 	},
-	Contract: docContract(
+	Contract: withDryRun(docContract(
 		"+create", "从 Markdown 或 JSONML 创建在线文字文档",
 		"当用户要新建钉钉在线文字文档，并可同时写入 Markdown/JSONML 初始内容、指定文件夹或知识库位置时使用；不会用于普通文件上传或其他在线对象类型。",
 		[]string{`dws doc +create --name "项目周报" --content "# 本周进展"`, `dws doc +create --name "模板" --content @body.json --doc-format jsonml`},
 		contract.ParamDecl{Name: "folder", Property: "folderId"},
 		contract.ParamDecl{Name: "workspace", Property: "workspaceId"},
-	),
+	), contract.CoveredPreview(contract.DryRunPreviewPlan, contract.DryRunCommandReviewed, false)),
 	Flags: []shortcut.Flag{
 		{Name: "name", Type: shortcut.FlagString, Desc: "新文档名称；省略时从Markdown首个一级标题提取，否则使用未命名文档"},
 		{Name: "content", Type: shortcut.FlagString, Desc: docContentInputDescription},

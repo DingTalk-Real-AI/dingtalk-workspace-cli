@@ -16,6 +16,7 @@ package helpers
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -425,6 +426,14 @@ func FromLeafSpec(spec LeafSpec) corecmd.Spec {
 		Validate:      spec.Validate,
 		PostMount:     spec.PostMount,
 		RunE:          spec.RunE,
+	}
+	// Only the plain MCP adapter can guarantee a local request preview.
+	// Custom hooks may read remote state or write local files before dispatch.
+	if spec.Contract.DryRun == nil && spec.Contract.Identity.CanonicalPath != "" &&
+		(spec.Safety.Effect == "write" || spec.Safety.Effect == "destructive") &&
+		spec.Tool != "" && spec.RunE == nil && spec.ResultCall == nil && spec.Call == nil && spec.Validate == nil && spec.PostMount == nil &&
+		!slices.ContainsFunc(spec.Flags, func(f LeafFlag) bool { return f.Transform != nil }) {
+		cs.Contract.DryRun = contract.CoveredPreview(contract.DryRunPreviewRequest, contract.DryRunTransportBarrier, false)
 	}
 	if spec.RunE == nil {
 		if spec.ResultCall != nil {

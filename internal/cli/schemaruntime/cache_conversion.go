@@ -320,7 +320,7 @@ func toolsToProto(in []ToolSpec) (*schemacachepb.ToolList, error) {
 			Identity: toolIdentityToProto(tool.Identity), Display: tool.Display, Title: tool.Title, Description: tool.Description,
 			MetadataSource: tool.MetadataSource, Parameters: parametersToProto(tool.Parameters), Constraints: constraintsToProto(tool.Constraints),
 			Positionals: positionalsToProto(tool.Positionals), DryRun: dryRunToProto(tool.DryRun), Result: result,
-			Pagination: paginationToProto(tool.Pagination), Safety: safetyToProto(tool.Safety), Interface: interfaceToProto(tool.Interface),
+			Pagination: paginationToProto(tool.Pagination), RateLimit: rateLimitToProto(tool.RateLimit), Safety: safetyToProto(tool.Safety), Interface: interfaceToProto(tool.Interface),
 			Selection: selection, FieldProvenance: provenanceToProto(tool.FieldProvenance), Wait: wait,
 		}
 	}
@@ -337,7 +337,7 @@ func toolsFromProto(in *schemacachepb.ToolList) []ToolSpec {
 			Identity: toolIdentityFromProto(tool.GetIdentity()), Display: tool.GetDisplay(), Title: tool.GetTitle(), Description: tool.GetDescription(),
 			MetadataSource: tool.GetMetadataSource(), Parameters: parametersFromProto(tool.GetParameters()), Constraints: constraintsFromProto(tool.GetConstraints()),
 			Positionals: positionalsFromProto(tool.GetPositionals()), DryRun: dryRunFromProto(tool.GetDryRun()), Result: resultFromProto(tool.GetResult()),
-			Pagination: paginationFromProto(tool.GetPagination()), Safety: safetyFromProto(tool.GetSafety()), Interface: interfaceFromProto(tool.GetInterface()),
+			Pagination: paginationFromProto(tool.GetPagination()), RateLimit: rateLimitFromProto(tool.GetRateLimit()), Safety: safetyFromProto(tool.GetSafety()), Interface: interfaceFromProto(tool.GetInterface()),
 			Selection: selectionFromProto(tool.GetSelection()), FieldProvenance: provenanceFromProto(tool.GetFieldProvenance()), Wait: waitFromProto(tool.GetWait()),
 		}
 	}
@@ -356,7 +356,7 @@ func parametersToProto(in []ParameterSpec) *schemacachepb.ParameterList {
 			DefaultValue: bytesToProto(parameter.Default), InterfaceDefault: bytesToProto(parameter.InterfaceDefault), Example: bytesToProto(parameter.Example),
 			Format: parameter.Format, Enum: stringsToProto(parameter.Enum), InterfaceDescription: parameter.InterfaceDescription,
 			InterfaceType: parameter.InterfaceType, FieldProvenance: provenanceToProto(parameter.FieldProvenance),
-			AnyOf: formatAlternativesToProto(parameter.AnyOf),
+			AnyOf: formatAlternativesToProto(parameter.AnyOf), Aliases: stringsToProto(parameter.Aliases),
 		}
 	}
 	return out
@@ -374,7 +374,7 @@ func parametersFromProto(in *schemacachepb.ParameterList) []ParameterSpec {
 			Default: bytesFromProto(parameter.GetDefaultValue()), InterfaceDefault: bytesFromProto(parameter.GetInterfaceDefault()), Example: bytesFromProto(parameter.GetExample()),
 			Format: parameter.GetFormat(), Enum: stringsFromProto(parameter.GetEnum()), InterfaceDescription: parameter.GetInterfaceDescription(),
 			InterfaceType: parameter.GetInterfaceType(), FieldProvenance: provenanceFromProto(parameter.GetFieldProvenance()),
-			AnyOf: formatAlternativesFromProto(parameter.GetAnyOf()),
+			AnyOf: formatAlternativesFromProto(parameter.GetAnyOf()), Aliases: stringsFromProto(parameter.GetAliases()),
 		}
 	}
 	return out
@@ -459,14 +459,14 @@ func dryRunToProto(in *contract.DryRunSpec) *schemacachepb.DryRun {
 	if in == nil {
 		return nil
 	}
-	return &schemacachepb.DryRun{PreviewKind: in.PreviewKind, RemoteReads: in.RemoteReads}
+	return &schemacachepb.DryRun{PreviewKind: in.PreviewKind, RemoteReads: in.RemoteReads, Coverage: in.Coverage, LocalSideEffects: in.Clone().LocalSideEffects, SeparateCoverage: in.SeparateCoverage}
 }
 
 func dryRunFromProto(in *schemacachepb.DryRun) *contract.DryRunSpec {
 	if in == nil {
 		return nil
 	}
-	return &contract.DryRunSpec{PreviewKind: in.GetPreviewKind(), RemoteReads: in.GetRemoteReads()}
+	return &contract.DryRunSpec{PreviewKind: in.GetPreviewKind(), RemoteReads: in.GetRemoteReads(), Coverage: in.GetCoverage(), LocalSideEffects: copyOptional(in.LocalSideEffects), SeparateCoverage: in.GetSeparateCoverage()}
 }
 
 func waitToProto(in *contract.WaitSpec) (*schemacachepb.WaitSpec, error) {
@@ -524,7 +524,11 @@ func resultToProto(in *contract.ResultSpec) (*schemacachepb.Result, error) {
 			return nil, fmt.Errorf("unsupported outcome %q", outcome)
 		}
 	}
-	return &schemacachepb.Result{Outcomes: outcomes, DataSchema: bytesToProto(in.DataSchema), SensitivePaths: stringsToProto(in.SensitivePaths)}, nil
+	out := &schemacachepb.Result{Outcomes: outcomes, DataSchema: bytesToProto(in.DataSchema), SensitivePaths: stringsToProto(in.SensitivePaths), EnvelopeShape: in.EnvelopeShape, DataRootPath: in.DataRootPath}
+	for _, c := range in.Collections {
+		out.Collections = append(out.Collections, &schemacachepb.ResultCollection{Path: c.Path})
+	}
+	return out, nil
 }
 
 func resultFromProto(in *schemacachepb.Result) *contract.ResultSpec {
@@ -532,6 +536,10 @@ func resultFromProto(in *schemacachepb.Result) *contract.ResultSpec {
 		return nil
 	}
 	out := &contract.ResultSpec{DataSchema: bytesFromProto(in.GetDataSchema()), SensitivePaths: stringsFromProto(in.GetSensitivePaths())}
+	out.EnvelopeShape, out.DataRootPath = in.GetEnvelopeShape(), in.GetDataRootPath()
+	for _, c := range in.GetCollections() {
+		out.Collections = append(out.Collections, contract.ResultCollectionSpec{Path: c.GetPath()})
+	}
 	if in.GetOutcomes() != nil {
 		out.Outcomes = make([]contract.ResultOutcome, len(in.Outcomes.Items))
 		for i, outcome := range in.Outcomes.Items {
@@ -575,14 +583,22 @@ func paginationToProto(in *contract.PaginationSpec) *schemacachepb.Pagination {
 	if in == nil {
 		return nil
 	}
-	return &schemacachepb.Pagination{Kind: in.Kind, CursorParameter: in.CursorParameter, MetaPath: in.MetaPath, EndpointExhaustedPath: in.EndpointExhaustedPath, NextTokenPath: in.NextTokenPath}
+	out := &schemacachepb.Pagination{Kind: in.Kind, CursorParameter: in.CursorParameter, MetaPath: in.MetaPath, EndpointExhaustedPath: in.EndpointExhaustedPath, NextTokenPath: in.NextTokenPath, CompletePath: in.CompletePath, PageSize: boundsToProto(in.PageSize)}
+	if a := in.AutoPage; a != nil {
+		out.AutoPage = &schemacachepb.AutoPageBounds{EnableParameter: a.EnableParameter, PageLimitParameter: a.PageLimitParameter, PageLimit: boundsToProto(a.PageLimit), MaxItemsParameter: a.MaxItemsParameter, MaxItems: boundsToProto(a.MaxItems)}
+	}
+	return out
 }
 
 func paginationFromProto(in *schemacachepb.Pagination) *contract.PaginationSpec {
 	if in == nil {
 		return nil
 	}
-	return &contract.PaginationSpec{Kind: in.GetKind(), CursorParameter: in.GetCursorParameter(), MetaPath: in.GetMetaPath(), EndpointExhaustedPath: in.GetEndpointExhaustedPath(), NextTokenPath: in.GetNextTokenPath()}
+	out := &contract.PaginationSpec{Kind: in.GetKind(), CursorParameter: in.GetCursorParameter(), MetaPath: in.GetMetaPath(), EndpointExhaustedPath: in.GetEndpointExhaustedPath(), NextTokenPath: in.GetNextTokenPath(), CompletePath: in.GetCompletePath(), PageSize: boundsFromProto(in.GetPageSize())}
+	if a := in.GetAutoPage(); a != nil {
+		out.AutoPage = &contract.AutoPageBounds{EnableParameter: a.EnableParameter, PageLimitParameter: a.PageLimitParameter, PageLimit: boundsFromProto(a.GetPageLimit()), MaxItemsParameter: a.MaxItemsParameter, MaxItems: boundsFromProto(a.GetMaxItems())}
+	}
+	return out
 }
 
 func safetyToProto(in contract.SafetySpec) *schemacachepb.Safety {
@@ -880,4 +896,40 @@ func cloneProductExact(in ProductSpec) ProductSpec {
 		return out.Tools[i].Identity.CLIPath < out.Tools[j].Identity.CLIPath
 	})
 	return out
+}
+
+func copyOptional[T any](v *T) *T {
+	if v == nil {
+		return nil
+	}
+	return new(*v)
+}
+
+func boundsToProto(b *contract.IntBoundsSpec) *schemacachepb.IntBounds {
+	if b == nil {
+		return nil
+	}
+	return &schemacachepb.IntBounds{Default: copyOptional(b.Default), Min: copyOptional(b.Min), Max: copyOptional(b.Max)}
+}
+
+func boundsFromProto(b *schemacachepb.IntBounds) *contract.IntBoundsSpec {
+	if b == nil {
+		return nil
+	}
+	return &contract.IntBoundsSpec{Default: copyOptional(b.Default), Min: copyOptional(b.Min), Max: copyOptional(b.Max)}
+}
+
+func rateLimitToProto(r *contract.RateLimitSpec) *schemacachepb.RateLimit {
+	if r == nil {
+		return nil
+	}
+	v := r.Clone()
+	return &schemacachepb.RateLimit{MaxConcurrency: v.MaxConcurrency, RequestsPerSec: v.RequestsPerSec, Burst: v.Burst, MinIntervalMs: v.MinIntervalMS, Scope: v.Scope, RespectRetryAfter: v.RespectRetryAfter}
+}
+
+func rateLimitFromProto(r *schemacachepb.RateLimit) *contract.RateLimitSpec {
+	if r == nil {
+		return nil
+	}
+	return (&contract.RateLimitSpec{MaxConcurrency: r.MaxConcurrency, RequestsPerSec: r.RequestsPerSec, Burst: r.Burst, MinIntervalMS: r.MinIntervalMs, Scope: r.Scope, RespectRetryAfter: r.RespectRetryAfter}).Clone()
 }

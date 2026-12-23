@@ -24,8 +24,8 @@ func TestCrossPlatformCoverageSchemaCacheRuntimeFieldInventory(t *testing.T) {
 	}{
 		{SchemaRegistry{}, []string{"Kind:string", "Level:string", "Source:string", "Products:[]schemaruntime.ProductSpec", "AgentMetadata:json.RawMessage"}},
 		{ProductSpec{}, []string{"ID:string", "Name:string", "Description:string", "Runtime:bool", "Tools:[]schemaruntime.ToolSpec", "Selection:contract.SelectionSpec", "FieldProvenance:map[string]contract.FieldProvenance"}},
-		{ToolSpec{}, []string{"Identity:contract.ToolIdentitySpec", "Display:string", "Title:string", "Description:string", "MetadataSource:string", "Parameters:[]schemaruntime.ParameterSpec", "Constraints:contract.RuntimeSchemaConstraints", "Positionals:[]contract.RuntimeSchemaPositional", "DryRun:*contract.DryRunSpec", "Wait:*contract.WaitSpec", "Result:*contract.ResultSpec", "Pagination:*contract.PaginationSpec", "Safety:contract.SafetySpec", "Interface:contract.InterfaceSpec", "Selection:contract.SelectionSpec", "FieldProvenance:map[string]contract.FieldProvenance"}},
-		{ParameterSpec{}, []string{"Name:string", "Type:string", "Description:string", "Property:string", "Required:bool", "CLIRequired:bool", "RequiredWhen:string", "Default:json.RawMessage", "InterfaceDefault:json.RawMessage", "Example:json.RawMessage", "AnyOf:[]contract.FormatAlternative", "Format:string", "Enum:[]string", "InterfaceDescription:string", "InterfaceType:string", "FieldProvenance:map[string]contract.FieldProvenance"}},
+		{ToolSpec{}, []string{"Identity:contract.ToolIdentitySpec", "Display:string", "Title:string", "Description:string", "MetadataSource:string", "Parameters:[]schemaruntime.ParameterSpec", "Constraints:contract.RuntimeSchemaConstraints", "Positionals:[]contract.RuntimeSchemaPositional", "DryRun:*contract.DryRunSpec", "Wait:*contract.WaitSpec", "Result:*contract.ResultSpec", "Pagination:*contract.PaginationSpec", "RateLimit:*contract.RateLimitSpec", "Safety:contract.SafetySpec", "Interface:contract.InterfaceSpec", "Selection:contract.SelectionSpec", "FieldProvenance:map[string]contract.FieldProvenance"}},
+		{ParameterSpec{}, []string{"Aliases:[]string", "Name:string", "Type:string", "Description:string", "Property:string", "Required:bool", "CLIRequired:bool", "RequiredWhen:string", "Default:json.RawMessage", "InterfaceDefault:json.RawMessage", "Example:json.RawMessage", "AnyOf:[]contract.FormatAlternative", "Format:string", "Enum:[]string", "InterfaceDescription:string", "InterfaceType:string", "FieldProvenance:map[string]contract.FieldProvenance"}},
 		{CommandMeta{}, []string{"Identity:schemaruntime.CommandIdentity", "Safety:schemaruntime.CommandSafety", "Selection:schemaruntime.CommandSelection"}},
 		{CommandIdentity{}, []string{"CLIPath:string", "Canonical:string", "Aliases:[]string", "ProductID:string", "Title:string"}},
 		{CommandSafety{}, []string{"Effect:string", "Risk:string", "Confirmation:string", "Idempotency:string"}},
@@ -33,9 +33,13 @@ func TestCrossPlatformCoverageSchemaCacheRuntimeFieldInventory(t *testing.T) {
 		{contract.ToolIdentitySpec{}, []string{"ProductID:string", "SourceProductID:string", "Name:string", "CLIName:string", "CanonicalPath:string", "Path:string", "CLIPath:string", "PrimaryCLIPath:string", "Group:string", "Aliases:[]string", "IsAlias:bool", "Source:string"}},
 		{contract.RuntimeSchemaConstraints{}, []string{"MutuallyExclusive:[][]string", "RequireOneOf:[][]string", "RequireTogether:[][]string"}},
 		{contract.RuntimeSchemaPositional{}, []string{"Name:string", "Type:string", "Description:string", "Required:bool", "Variadic:bool", "Index:int"}},
-		{contract.DryRunSpec{}, []string{"PreviewKind:string", "RemoteReads:bool"}},
-		{contract.ResultSpec{}, []string{"Outcomes:[]contract.ResultOutcome", "DataSchema:json.RawMessage", "SensitivePaths:[]string"}},
-		{contract.PaginationSpec{}, []string{"Kind:string", "CursorParameter:string", "MetaPath:string", "EndpointExhaustedPath:string", "NextTokenPath:string"}},
+		{contract.DryRunSpec{}, []string{"PreviewKind:string", "RemoteReads:bool", "Coverage:string", "LocalSideEffects:*bool", "SeparateCoverage:bool"}},
+		{contract.ResultSpec{}, []string{"Outcomes:[]contract.ResultOutcome", "DataSchema:json.RawMessage", "EnvelopeShape:string", "DataRootPath:string", "Collections:[]contract.ResultCollectionSpec", "SensitivePaths:[]string"}},
+		{contract.PaginationSpec{}, []string{"Kind:string", "CursorParameter:string", "MetaPath:string", "EndpointExhaustedPath:string", "NextTokenPath:string", "PageSize:*contract.IntBoundsSpec", "AutoPage:*contract.AutoPageBounds", "CompletePath:string"}},
+		{contract.ResultCollectionSpec{}, []string{"Path:string"}},
+		{contract.RateLimitSpec{}, []string{"MaxConcurrency:*int64", "RequestsPerSec:*float64", "Burst:*int64", "MinIntervalMS:*int64", "Scope:string", "RespectRetryAfter:*bool"}},
+		{contract.IntBoundsSpec{}, []string{"Default:*int64", "Min:*int64", "Max:*int64"}},
+		{contract.AutoPageBounds{}, []string{"EnableParameter:string", "PageLimitParameter:string", "PageLimit:*contract.IntBoundsSpec", "MaxItemsParameter:string", "MaxItems:*contract.IntBoundsSpec"}},
 		{contract.SafetySpec{}, []string{"Effect:string", "EffectSource:string", "Risk:string", "Confirmation:string", "Idempotency:string"}},
 		{contract.InterfaceRefSpec{}, []string{"ProductID:string", "RPCName:string"}},
 		{contract.InterfaceSpec{}, []string{"Ref:*contract.InterfaceRefSpec", "Mode:string", "Availability:string", "Reason:string"}},
@@ -58,7 +62,7 @@ func TestCrossPlatformCoverageSchemaCacheRuntimeFieldInventory(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageSchemaCacheDescriptorContract(t *testing.T) {
-	const expectedProtoSHA256 = "cd5115522e35946b02fdea2c443533c671b35175703284fedd55425ec9fab3f3"
+	const expectedProtoSHA256 = "56c69127d291adc0627e53e2ece5c71769157a634cc0545b81014a3ceb4a2828"
 	source, err := os.ReadFile("../schemacachepb/schema_cache.proto")
 	if err != nil {
 		t.Fatal(err)

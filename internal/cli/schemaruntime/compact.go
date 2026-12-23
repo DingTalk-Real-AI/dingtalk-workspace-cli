@@ -11,8 +11,8 @@ var compactPayloadKeys = map[string]bool{
 	"agent_summary": true, "description": true,
 	"effect": true, "risk": true, "confirmation": true, "idempotency": true,
 	"interface_mode": true, "availability": true, "interface_reason": true,
-	"parameters": true, "constraints": true, "positionals": true, "dry_run": true, "wait": true,
-	"result": true, "pagination": true,
+	"parameters": true, "constraints": true, "positionals": true, "dry_run": true, "dry_run_coverage": true, "wait": true,
+	"result": true, "pagination": true, "rate_limit": true,
 	"examples": true, "use_when": true, "avoid_when": true,
 }
 
@@ -20,7 +20,7 @@ var compactParamKeys = map[string]bool{
 	"type": true, "description": true, "required": true,
 	"cli_required": true, "required_when": true,
 	"default": true, "interface_default": true, "example": true,
-	"format": true, "enum": true,
+	"format": true, "enum": true, "aliases": true,
 }
 
 // Compact projects a Schema payload onto the reviewed positive Agent allowlist.

@@ -29,7 +29,8 @@ const (
 	DTOVersion_DTO_VERSION_V2          DTOVersion = 2 // Recognized only so readers can explicitly reject retired DTOs.
 	DTOVersion_DTO_VERSION_V3          DTOVersion = 3 // Recognized only so readers can explicitly reject retired DTOs.
 	DTOVersion_DTO_VERSION_V4          DTOVersion = 4 // Recognized only so readers can explicitly reject retired DTOs.
-	DTOVersion_DTO_VERSION_V5          DTOVersion = 5
+	DTOVersion_DTO_VERSION_V5          DTOVersion = 5 // Retired: lacks command bounds, envelopes and preview guarantees.
+	DTOVersion_DTO_VERSION_V6          DTOVersion = 6
 )
 
 // Enum value maps for DTOVersion.
@@ -41,6 +42,7 @@ var (
 		3: "DTO_VERSION_V3",
 		4: "DTO_VERSION_V4",
 		5: "DTO_VERSION_V5",
+		6: "DTO_VERSION_V6",
 	}
 	DTOVersion_value = map[string]int32{
 		"DTO_VERSION_UNSPECIFIED": 0,
@@ -49,6 +51,7 @@ var (
 		"DTO_VERSION_V3":          3,
 		"DTO_VERSION_V4":          4,
 		"DTO_VERSION_V5":          5,
+		"DTO_VERSION_V6":          6,
 	}
 )
 
@@ -2191,6 +2194,7 @@ type ToolSpec struct {
 	Selection       *Selection             `protobuf:"bytes,14,opt,name=selection,proto3" json:"selection,omitempty"`
 	FieldProvenance *ProvenanceList        `protobuf:"bytes,15,opt,name=field_provenance,json=fieldProvenance,proto3" json:"field_provenance,omitempty"`
 	Wait            *WaitSpec              `protobuf:"bytes,16,opt,name=wait,proto3" json:"wait,omitempty"`
+	RateLimit       *RateLimit             `protobuf:"bytes,17,opt,name=rate_limit,json=rateLimit,proto3" json:"rate_limit,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2333,6 +2337,13 @@ func (x *ToolSpec) GetFieldProvenance() *ProvenanceList {
 func (x *ToolSpec) GetWait() *WaitSpec {
 	if x != nil {
 		return x.Wait
+	}
+	return nil
+}
+
+func (x *ToolSpec) GetRateLimit() *RateLimit {
+	if x != nil {
+		return x.RateLimit
 	}
 	return nil
 }
@@ -2606,6 +2617,7 @@ type ParameterSpec struct {
 	// single-format lane for parameters that accept alternatives; Format stays
 	// for single-format parameters.
 	AnyOf         *StringList `protobuf:"bytes,16,opt,name=any_of,json=anyOf,proto3" json:"any_of,omitempty"`
+	Aliases       *StringList `protobuf:"bytes,17,opt,name=aliases,proto3" json:"aliases,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2748,6 +2760,13 @@ func (x *ParameterSpec) GetFieldProvenance() *ProvenanceList {
 func (x *ParameterSpec) GetAnyOf() *StringList {
 	if x != nil {
 		return x.AnyOf
+	}
+	return nil
+}
+
+func (x *ParameterSpec) GetAliases() *StringList {
+	if x != nil {
+		return x.Aliases
 	}
 	return nil
 }
@@ -3073,11 +3092,14 @@ func (x *Positional) GetIndex() int64 {
 }
 
 type DryRun struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PreviewKind   string                 `protobuf:"bytes,1,opt,name=preview_kind,json=previewKind,proto3" json:"preview_kind,omitempty"`
-	RemoteReads   bool                   `protobuf:"varint,2,opt,name=remote_reads,json=remoteReads,proto3" json:"remote_reads,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	PreviewKind      string                 `protobuf:"bytes,1,opt,name=preview_kind,json=previewKind,proto3" json:"preview_kind,omitempty"`
+	RemoteReads      bool                   `protobuf:"varint,2,opt,name=remote_reads,json=remoteReads,proto3" json:"remote_reads,omitempty"`
+	Coverage         string                 `protobuf:"bytes,3,opt,name=coverage,proto3" json:"coverage,omitempty"`
+	LocalSideEffects *bool                  `protobuf:"varint,4,opt,name=local_side_effects,json=localSideEffects,proto3,oneof" json:"local_side_effects,omitempty"`
+	SeparateCoverage bool                   `protobuf:"varint,5,opt,name=separate_coverage,json=separateCoverage,proto3" json:"separate_coverage,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DryRun) Reset() {
@@ -3124,11 +3146,35 @@ func (x *DryRun) GetRemoteReads() bool {
 	return false
 }
 
+func (x *DryRun) GetCoverage() string {
+	if x != nil {
+		return x.Coverage
+	}
+	return ""
+}
+
+func (x *DryRun) GetLocalSideEffects() bool {
+	if x != nil && x.LocalSideEffects != nil {
+		return *x.LocalSideEffects
+	}
+	return false
+}
+
+func (x *DryRun) GetSeparateCoverage() bool {
+	if x != nil {
+		return x.SeparateCoverage
+	}
+	return false
+}
+
 type Result struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Outcomes       *ResultOutcomeList     `protobuf:"bytes,1,opt,name=outcomes,proto3" json:"outcomes,omitempty"`
 	DataSchema     *BytesValue            `protobuf:"bytes,2,opt,name=data_schema,json=dataSchema,proto3" json:"data_schema,omitempty"`
 	SensitivePaths *StringList            `protobuf:"bytes,3,opt,name=sensitive_paths,json=sensitivePaths,proto3" json:"sensitive_paths,omitempty"`
+	EnvelopeShape  string                 `protobuf:"bytes,4,opt,name=envelope_shape,json=envelopeShape,proto3" json:"envelope_shape,omitempty"`
+	DataRootPath   string                 `protobuf:"bytes,5,opt,name=data_root_path,json=dataRootPath,proto3" json:"data_root_path,omitempty"`
+	Collections    []*ResultCollection    `protobuf:"bytes,6,rep,name=collections,proto3" json:"collections,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3184,6 +3230,27 @@ func (x *Result) GetSensitivePaths() *StringList {
 	return nil
 }
 
+func (x *Result) GetEnvelopeShape() string {
+	if x != nil {
+		return x.EnvelopeShape
+	}
+	return ""
+}
+
+func (x *Result) GetDataRootPath() string {
+	if x != nil {
+		return x.DataRootPath
+	}
+	return ""
+}
+
+func (x *Result) GetCollections() []*ResultCollection {
+	if x != nil {
+		return x.Collections
+	}
+	return nil
+}
+
 type ResultOutcomeList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Items         []ResultOutcome        `protobuf:"varint,1,rep,packed,name=items,proto3,enum=dws.schemacache.v2.ResultOutcome" json:"items,omitempty"`
@@ -3235,6 +3302,9 @@ type Pagination struct {
 	MetaPath              string                 `protobuf:"bytes,3,opt,name=meta_path,json=metaPath,proto3" json:"meta_path,omitempty"`
 	EndpointExhaustedPath string                 `protobuf:"bytes,4,opt,name=endpoint_exhausted_path,json=endpointExhaustedPath,proto3" json:"endpoint_exhausted_path,omitempty"`
 	NextTokenPath         string                 `protobuf:"bytes,5,opt,name=next_token_path,json=nextTokenPath,proto3" json:"next_token_path,omitempty"`
+	PageSize              *IntBounds             `protobuf:"bytes,6,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	AutoPage              *AutoPageBounds        `protobuf:"bytes,7,opt,name=auto_page,json=autoPage,proto3" json:"auto_page,omitempty"`
+	CompletePath          string                 `protobuf:"bytes,8,opt,name=complete_path,json=completePath,proto3" json:"complete_path,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -3300,6 +3370,27 @@ func (x *Pagination) GetEndpointExhaustedPath() string {
 func (x *Pagination) GetNextTokenPath() string {
 	if x != nil {
 		return x.NextTokenPath
+	}
+	return ""
+}
+
+func (x *Pagination) GetPageSize() *IntBounds {
+	if x != nil {
+		return x.PageSize
+	}
+	return nil
+}
+
+func (x *Pagination) GetAutoPage() *AutoPageBounds {
+	if x != nil {
+		return x.AutoPage
+	}
+	return nil
+}
+
+func (x *Pagination) GetCompletePath() string {
+	if x != nil {
+		return x.CompletePath
 	}
 	return ""
 }
@@ -4076,6 +4167,270 @@ func (x *FieldCandidate) GetSelected() *BoolValue {
 	return nil
 }
 
+type IntBounds struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Default       *int64                 `protobuf:"varint,1,opt,name=default,proto3,oneof" json:"default,omitempty"`
+	Min           *int64                 `protobuf:"varint,2,opt,name=min,proto3,oneof" json:"min,omitempty"`
+	Max           *int64                 `protobuf:"varint,3,opt,name=max,proto3,oneof" json:"max,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IntBounds) Reset() {
+	*x = IntBounds{}
+	mi := &file_schema_cache_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IntBounds) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IntBounds) ProtoMessage() {}
+
+func (x *IntBounds) ProtoReflect() protoreflect.Message {
+	mi := &file_schema_cache_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IntBounds.ProtoReflect.Descriptor instead.
+func (*IntBounds) Descriptor() ([]byte, []int) {
+	return file_schema_cache_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *IntBounds) GetDefault() int64 {
+	if x != nil && x.Default != nil {
+		return *x.Default
+	}
+	return 0
+}
+
+func (x *IntBounds) GetMin() int64 {
+	if x != nil && x.Min != nil {
+		return *x.Min
+	}
+	return 0
+}
+
+func (x *IntBounds) GetMax() int64 {
+	if x != nil && x.Max != nil {
+		return *x.Max
+	}
+	return 0
+}
+
+type AutoPageBounds struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	EnableParameter    string                 `protobuf:"bytes,1,opt,name=enable_parameter,json=enableParameter,proto3" json:"enable_parameter,omitempty"`
+	PageLimitParameter string                 `protobuf:"bytes,2,opt,name=page_limit_parameter,json=pageLimitParameter,proto3" json:"page_limit_parameter,omitempty"`
+	PageLimit          *IntBounds             `protobuf:"bytes,3,opt,name=page_limit,json=pageLimit,proto3" json:"page_limit,omitempty"`
+	MaxItemsParameter  string                 `protobuf:"bytes,4,opt,name=max_items_parameter,json=maxItemsParameter,proto3" json:"max_items_parameter,omitempty"`
+	MaxItems           *IntBounds             `protobuf:"bytes,5,opt,name=max_items,json=maxItems,proto3" json:"max_items,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *AutoPageBounds) Reset() {
+	*x = AutoPageBounds{}
+	mi := &file_schema_cache_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AutoPageBounds) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AutoPageBounds) ProtoMessage() {}
+
+func (x *AutoPageBounds) ProtoReflect() protoreflect.Message {
+	mi := &file_schema_cache_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AutoPageBounds.ProtoReflect.Descriptor instead.
+func (*AutoPageBounds) Descriptor() ([]byte, []int) {
+	return file_schema_cache_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *AutoPageBounds) GetEnableParameter() string {
+	if x != nil {
+		return x.EnableParameter
+	}
+	return ""
+}
+
+func (x *AutoPageBounds) GetPageLimitParameter() string {
+	if x != nil {
+		return x.PageLimitParameter
+	}
+	return ""
+}
+
+func (x *AutoPageBounds) GetPageLimit() *IntBounds {
+	if x != nil {
+		return x.PageLimit
+	}
+	return nil
+}
+
+func (x *AutoPageBounds) GetMaxItemsParameter() string {
+	if x != nil {
+		return x.MaxItemsParameter
+	}
+	return ""
+}
+
+func (x *AutoPageBounds) GetMaxItems() *IntBounds {
+	if x != nil {
+		return x.MaxItems
+	}
+	return nil
+}
+
+type RateLimit struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	MaxConcurrency    *int64                 `protobuf:"varint,1,opt,name=max_concurrency,json=maxConcurrency,proto3,oneof" json:"max_concurrency,omitempty"`
+	RequestsPerSec    *float64               `protobuf:"fixed64,2,opt,name=requests_per_sec,json=requestsPerSec,proto3,oneof" json:"requests_per_sec,omitempty"`
+	Burst             *int64                 `protobuf:"varint,3,opt,name=burst,proto3,oneof" json:"burst,omitempty"`
+	MinIntervalMs     *int64                 `protobuf:"varint,4,opt,name=min_interval_ms,json=minIntervalMs,proto3,oneof" json:"min_interval_ms,omitempty"`
+	Scope             string                 `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
+	RespectRetryAfter *bool                  `protobuf:"varint,6,opt,name=respect_retry_after,json=respectRetryAfter,proto3,oneof" json:"respect_retry_after,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *RateLimit) Reset() {
+	*x = RateLimit{}
+	mi := &file_schema_cache_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RateLimit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RateLimit) ProtoMessage() {}
+
+func (x *RateLimit) ProtoReflect() protoreflect.Message {
+	mi := &file_schema_cache_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RateLimit.ProtoReflect.Descriptor instead.
+func (*RateLimit) Descriptor() ([]byte, []int) {
+	return file_schema_cache_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *RateLimit) GetMaxConcurrency() int64 {
+	if x != nil && x.MaxConcurrency != nil {
+		return *x.MaxConcurrency
+	}
+	return 0
+}
+
+func (x *RateLimit) GetRequestsPerSec() float64 {
+	if x != nil && x.RequestsPerSec != nil {
+		return *x.RequestsPerSec
+	}
+	return 0
+}
+
+func (x *RateLimit) GetBurst() int64 {
+	if x != nil && x.Burst != nil {
+		return *x.Burst
+	}
+	return 0
+}
+
+func (x *RateLimit) GetMinIntervalMs() int64 {
+	if x != nil && x.MinIntervalMs != nil {
+		return *x.MinIntervalMs
+	}
+	return 0
+}
+
+func (x *RateLimit) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *RateLimit) GetRespectRetryAfter() bool {
+	if x != nil && x.RespectRetryAfter != nil {
+		return *x.RespectRetryAfter
+	}
+	return false
+}
+
+type ResultCollection struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResultCollection) Reset() {
+	*x = ResultCollection{}
+	mi := &file_schema_cache_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResultCollection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResultCollection) ProtoMessage() {}
+
+func (x *ResultCollection) ProtoReflect() protoreflect.Message {
+	mi := &file_schema_cache_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResultCollection.ProtoReflect.Descriptor instead.
+func (*ResultCollection) Descriptor() ([]byte, []int) {
+	return file_schema_cache_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *ResultCollection) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 var File_schema_cache_proto protoreflect.FileDescriptor
 
 const file_schema_cache_proto_rawDesc = "" +
@@ -4230,7 +4585,7 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\tselection\x18\x06 \x01(\v2\x1d.dws.schemacache.v2.SelectionR\tselection\x12M\n" +
 	"\x10field_provenance\x18\a \x01(\v2\".dws.schemacache.v2.ProvenanceListR\x0ffieldProvenance\">\n" +
 	"\bToolList\x122\n" +
-	"\x05items\x18\x01 \x03(\v2\x1c.dws.schemacache.v2.ToolSpecR\x05items\"\xe7\x06\n" +
+	"\x05items\x18\x01 \x03(\v2\x1c.dws.schemacache.v2.ToolSpecR\x05items\"\xa5\a\n" +
 	"\bToolSpec\x12<\n" +
 	"\bidentity\x18\x01 \x01(\v2 .dws.schemacache.v2.ToolIdentityR\bidentity\x12\x18\n" +
 	"\adisplay\x18\x02 \x01(\tR\adisplay\x12\x14\n" +
@@ -4252,7 +4607,9 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\tinterface\x18\r \x01(\v2\x1d.dws.schemacache.v2.InterfaceR\tinterface\x12;\n" +
 	"\tselection\x18\x0e \x01(\v2\x1d.dws.schemacache.v2.SelectionR\tselection\x12M\n" +
 	"\x10field_provenance\x18\x0f \x01(\v2\".dws.schemacache.v2.ProvenanceListR\x0ffieldProvenance\x120\n" +
-	"\x04wait\x18\x10 \x01(\v2\x1c.dws.schemacache.v2.WaitSpecR\x04wait\"\xe4\x02\n" +
+	"\x04wait\x18\x10 \x01(\v2\x1c.dws.schemacache.v2.WaitSpecR\x04wait\x12<\n" +
+	"\n" +
+	"rate_limit\x18\x11 \x01(\v2\x1d.dws.schemacache.v2.RateLimitR\trateLimit\"\xe4\x02\n" +
 	"\bWaitSpec\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12!\n" +
 	"\fpoll_command\x18\x02 \x01(\tR\vpollCommand\x12!\n" +
@@ -4270,7 +4627,7 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\x10WaitTerminalList\x12;\n" +
 	"\x05items\x18\x01 \x03(\v2%.dws.schemacache.v2.WaitTerminalEntryR\x05items\"H\n" +
 	"\rParameterList\x127\n" +
-	"\x05items\x18\x01 \x03(\v2!.dws.schemacache.v2.ParameterSpecR\x05items\"\xd3\x05\n" +
+	"\x05items\x18\x01 \x03(\v2!.dws.schemacache.v2.ParameterSpecR\x05items\"\x8d\x06\n" +
 	"\rParameterSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12 \n" +
@@ -4288,7 +4645,8 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\x15interface_description\x18\r \x01(\tR\x14interfaceDescription\x12%\n" +
 	"\x0einterface_type\x18\x0e \x01(\tR\rinterfaceType\x12M\n" +
 	"\x10field_provenance\x18\x0f \x01(\v2\".dws.schemacache.v2.ProvenanceListR\x0ffieldProvenance\x125\n" +
-	"\x06any_of\x18\x10 \x01(\v2\x1e.dws.schemacache.v2.StringListR\x05anyOf\"\x8b\x03\n" +
+	"\x06any_of\x18\x10 \x01(\v2\x1e.dws.schemacache.v2.StringListR\x05anyOf\x128\n" +
+	"\aaliases\x18\x11 \x01(\v2\x1e.dws.schemacache.v2.StringListR\aaliases\"\x8b\x03\n" +
 	"\fToolIdentity\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x01 \x01(\tR\tproductId\x12*\n" +
@@ -4317,24 +4675,34 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1a\n" +
 	"\brequired\x18\x04 \x01(\bR\brequired\x12\x1a\n" +
 	"\bvariadic\x18\x05 \x01(\bR\bvariadic\x12\x14\n" +
-	"\x05index\x18\x06 \x01(\x03R\x05index\"N\n" +
+	"\x05index\x18\x06 \x01(\x03R\x05index\"\xe1\x01\n" +
 	"\x06DryRun\x12!\n" +
 	"\fpreview_kind\x18\x01 \x01(\tR\vpreviewKind\x12!\n" +
-	"\fremote_reads\x18\x02 \x01(\bR\vremoteReads\"\xd5\x01\n" +
+	"\fremote_reads\x18\x02 \x01(\bR\vremoteReads\x12\x1a\n" +
+	"\bcoverage\x18\x03 \x01(\tR\bcoverage\x121\n" +
+	"\x12local_side_effects\x18\x04 \x01(\bH\x00R\x10localSideEffects\x88\x01\x01\x12+\n" +
+	"\x11separate_coverage\x18\x05 \x01(\bR\x10separateCoverageB\x15\n" +
+	"\x13_local_side_effects\"\xea\x02\n" +
 	"\x06Result\x12A\n" +
 	"\boutcomes\x18\x01 \x01(\v2%.dws.schemacache.v2.ResultOutcomeListR\boutcomes\x12?\n" +
 	"\vdata_schema\x18\x02 \x01(\v2\x1e.dws.schemacache.v2.BytesValueR\n" +
 	"dataSchema\x12G\n" +
-	"\x0fsensitive_paths\x18\x03 \x01(\v2\x1e.dws.schemacache.v2.StringListR\x0esensitivePaths\"L\n" +
+	"\x0fsensitive_paths\x18\x03 \x01(\v2\x1e.dws.schemacache.v2.StringListR\x0esensitivePaths\x12%\n" +
+	"\x0eenvelope_shape\x18\x04 \x01(\tR\renvelopeShape\x12$\n" +
+	"\x0edata_root_path\x18\x05 \x01(\tR\fdataRootPath\x12F\n" +
+	"\vcollections\x18\x06 \x03(\v2$.dws.schemacache.v2.ResultCollectionR\vcollections\"L\n" +
 	"\x11ResultOutcomeList\x127\n" +
-	"\x05items\x18\x01 \x03(\x0e2!.dws.schemacache.v2.ResultOutcomeR\x05items\"\xc8\x01\n" +
+	"\x05items\x18\x01 \x03(\x0e2!.dws.schemacache.v2.ResultOutcomeR\x05items\"\xea\x02\n" +
 	"\n" +
 	"Pagination\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12)\n" +
 	"\x10cursor_parameter\x18\x02 \x01(\tR\x0fcursorParameter\x12\x1b\n" +
 	"\tmeta_path\x18\x03 \x01(\tR\bmetaPath\x126\n" +
 	"\x17endpoint_exhausted_path\x18\x04 \x01(\tR\x15endpointExhaustedPath\x12&\n" +
-	"\x0fnext_token_path\x18\x05 \x01(\tR\rnextTokenPath\"\x9f\x01\n" +
+	"\x0fnext_token_path\x18\x05 \x01(\tR\rnextTokenPath\x12:\n" +
+	"\tpage_size\x18\x06 \x01(\v2\x1d.dws.schemacache.v2.IntBoundsR\bpageSize\x12?\n" +
+	"\tauto_page\x18\a \x01(\v2\".dws.schemacache.v2.AutoPageBoundsR\bautoPage\x12#\n" +
+	"\rcomplete_path\x18\b \x01(\tR\fcompletePath\"\x9f\x01\n" +
 	"\x06Safety\x12\x16\n" +
 	"\x06effect\x18\x01 \x01(\tR\x06effect\x12#\n" +
 	"\reffect_source\x18\x02 \x01(\tR\feffectSource\x12\x12\n" +
@@ -4407,7 +4775,36 @@ const file_schema_cache_proto_rawDesc = "" +
 	"precedence\x18\x04 \x01(\tR\n" +
 	"precedence\x12#\n" +
 	"\rreview_reason\x18\x05 \x01(\tR\freviewReason\x129\n" +
-	"\bselected\x18\x06 \x01(\v2\x1d.dws.schemacache.v2.BoolValueR\bselected*\x8d\x01\n" +
+	"\bselected\x18\x06 \x01(\v2\x1d.dws.schemacache.v2.BoolValueR\bselected\"t\n" +
+	"\tIntBounds\x12\x1d\n" +
+	"\adefault\x18\x01 \x01(\x03H\x00R\adefault\x88\x01\x01\x12\x15\n" +
+	"\x03min\x18\x02 \x01(\x03H\x01R\x03min\x88\x01\x01\x12\x15\n" +
+	"\x03max\x18\x03 \x01(\x03H\x02R\x03max\x88\x01\x01B\n" +
+	"\n" +
+	"\b_defaultB\x06\n" +
+	"\x04_minB\x06\n" +
+	"\x04_max\"\x97\x02\n" +
+	"\x0eAutoPageBounds\x12)\n" +
+	"\x10enable_parameter\x18\x01 \x01(\tR\x0fenableParameter\x120\n" +
+	"\x14page_limit_parameter\x18\x02 \x01(\tR\x12pageLimitParameter\x12<\n" +
+	"\n" +
+	"page_limit\x18\x03 \x01(\v2\x1d.dws.schemacache.v2.IntBoundsR\tpageLimit\x12.\n" +
+	"\x13max_items_parameter\x18\x04 \x01(\tR\x11maxItemsParameter\x12:\n" +
+	"\tmax_items\x18\x05 \x01(\v2\x1d.dws.schemacache.v2.IntBoundsR\bmaxItems\"\xda\x02\n" +
+	"\tRateLimit\x12,\n" +
+	"\x0fmax_concurrency\x18\x01 \x01(\x03H\x00R\x0emaxConcurrency\x88\x01\x01\x12-\n" +
+	"\x10requests_per_sec\x18\x02 \x01(\x01H\x01R\x0erequestsPerSec\x88\x01\x01\x12\x19\n" +
+	"\x05burst\x18\x03 \x01(\x03H\x02R\x05burst\x88\x01\x01\x12+\n" +
+	"\x0fmin_interval_ms\x18\x04 \x01(\x03H\x03R\rminIntervalMs\x88\x01\x01\x12\x14\n" +
+	"\x05scope\x18\x05 \x01(\tR\x05scope\x123\n" +
+	"\x13respect_retry_after\x18\x06 \x01(\bH\x04R\x11respectRetryAfter\x88\x01\x01B\x12\n" +
+	"\x10_max_concurrencyB\x13\n" +
+	"\x11_requests_per_secB\b\n" +
+	"\x06_burstB\x12\n" +
+	"\x10_min_interval_msB\x16\n" +
+	"\x14_respect_retry_after\"&\n" +
+	"\x10ResultCollection\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path*\xa1\x01\n" +
 	"\n" +
 	"DTOVersion\x12\x1b\n" +
 	"\x17DTO_VERSION_UNSPECIFIED\x10\x00\x12\x12\n" +
@@ -4415,7 +4812,8 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\x0eDTO_VERSION_V2\x10\x02\x12\x12\n" +
 	"\x0eDTO_VERSION_V3\x10\x03\x12\x12\n" +
 	"\x0eDTO_VERSION_V4\x10\x04\x12\x12\n" +
-	"\x0eDTO_VERSION_V5\x10\x05*\xb0\x01\n" +
+	"\x0eDTO_VERSION_V5\x10\x05\x12\x12\n" +
+	"\x0eDTO_VERSION_V6\x10\x06*\xb0\x01\n" +
 	"\x13OverviewSummaryKind\x12%\n" +
 	"!OVERVIEW_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12'\n" +
 	"#OVERVIEW_SUMMARY_KIND_AGENT_SUMMARY\x10\x01\x12\"\n" +
@@ -4450,7 +4848,7 @@ func file_schema_cache_proto_rawDescGZIP() []byte {
 }
 
 var file_schema_cache_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_schema_cache_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
+var file_schema_cache_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_schema_cache_proto_goTypes = []any{
 	(DTOVersion)(0),                      // 0: dws.schemacache.v2.DTOVersion
 	(OverviewSummaryKind)(0),             // 1: dws.schemacache.v2.OverviewSummaryKind
@@ -4512,6 +4910,10 @@ var file_schema_cache_proto_goTypes = []any{
 	(*FieldProvenance)(nil),              // 57: dws.schemacache.v2.FieldProvenance
 	(*CandidateList)(nil),                // 58: dws.schemacache.v2.CandidateList
 	(*FieldCandidate)(nil),               // 59: dws.schemacache.v2.FieldCandidate
+	(*IntBounds)(nil),                    // 60: dws.schemacache.v2.IntBounds
+	(*AutoPageBounds)(nil),               // 61: dws.schemacache.v2.AutoPageBounds
+	(*RateLimit)(nil),                    // 62: dws.schemacache.v2.RateLimit
+	(*ResultCollection)(nil),             // 63: dws.schemacache.v2.ResultCollection
 }
 var file_schema_cache_proto_depIdxs = []int32{
 	5,  // 0: dws.schemacache.v2.StringListList.items:type_name -> dws.schemacache.v2.StringList
@@ -4561,52 +4963,59 @@ var file_schema_cache_proto_depIdxs = []int32{
 	52, // 44: dws.schemacache.v2.ToolSpec.selection:type_name -> dws.schemacache.v2.Selection
 	55, // 45: dws.schemacache.v2.ToolSpec.field_provenance:type_name -> dws.schemacache.v2.ProvenanceList
 	36, // 46: dws.schemacache.v2.ToolSpec.wait:type_name -> dws.schemacache.v2.WaitSpec
-	38, // 47: dws.schemacache.v2.WaitSpec.terminal:type_name -> dws.schemacache.v2.WaitTerminalList
-	2,  // 48: dws.schemacache.v2.WaitTerminalEntry.outcome:type_name -> dws.schemacache.v2.ResultOutcome
-	37, // 49: dws.schemacache.v2.WaitTerminalList.items:type_name -> dws.schemacache.v2.WaitTerminalEntry
-	40, // 50: dws.schemacache.v2.ParameterList.items:type_name -> dws.schemacache.v2.ParameterSpec
-	6,  // 51: dws.schemacache.v2.ParameterSpec.default_value:type_name -> dws.schemacache.v2.BytesValue
-	6,  // 52: dws.schemacache.v2.ParameterSpec.interface_default:type_name -> dws.schemacache.v2.BytesValue
-	6,  // 53: dws.schemacache.v2.ParameterSpec.example:type_name -> dws.schemacache.v2.BytesValue
-	5,  // 54: dws.schemacache.v2.ParameterSpec.enum:type_name -> dws.schemacache.v2.StringList
-	55, // 55: dws.schemacache.v2.ParameterSpec.field_provenance:type_name -> dws.schemacache.v2.ProvenanceList
-	5,  // 56: dws.schemacache.v2.ParameterSpec.any_of:type_name -> dws.schemacache.v2.StringList
-	5,  // 57: dws.schemacache.v2.ToolIdentity.aliases:type_name -> dws.schemacache.v2.StringList
-	9,  // 58: dws.schemacache.v2.Constraints.mutually_exclusive:type_name -> dws.schemacache.v2.StringListList
-	9,  // 59: dws.schemacache.v2.Constraints.require_one_of:type_name -> dws.schemacache.v2.StringListList
-	9,  // 60: dws.schemacache.v2.Constraints.require_together:type_name -> dws.schemacache.v2.StringListList
-	44, // 61: dws.schemacache.v2.PositionalList.items:type_name -> dws.schemacache.v2.Positional
-	47, // 62: dws.schemacache.v2.Result.outcomes:type_name -> dws.schemacache.v2.ResultOutcomeList
-	6,  // 63: dws.schemacache.v2.Result.data_schema:type_name -> dws.schemacache.v2.BytesValue
-	5,  // 64: dws.schemacache.v2.Result.sensitive_paths:type_name -> dws.schemacache.v2.StringList
-	2,  // 65: dws.schemacache.v2.ResultOutcomeList.items:type_name -> dws.schemacache.v2.ResultOutcome
-	51, // 66: dws.schemacache.v2.Interface.ref:type_name -> dws.schemacache.v2.InterfaceRef
-	5,  // 67: dws.schemacache.v2.Selection.use_when:type_name -> dws.schemacache.v2.StringList
-	5,  // 68: dws.schemacache.v2.Selection.avoid_when:type_name -> dws.schemacache.v2.StringList
-	5,  // 69: dws.schemacache.v2.Selection.prerequisites:type_name -> dws.schemacache.v2.StringList
-	5,  // 70: dws.schemacache.v2.Selection.tips:type_name -> dws.schemacache.v2.StringList
-	5,  // 71: dws.schemacache.v2.Selection.workflow_refs:type_name -> dws.schemacache.v2.StringList
-	5,  // 72: dws.schemacache.v2.Selection.examples:type_name -> dws.schemacache.v2.StringList
-	53, // 73: dws.schemacache.v2.Selection.example_dispositions:type_name -> dws.schemacache.v2.ExampleDispositionList
-	7,  // 74: dws.schemacache.v2.Selection.reviewed:type_name -> dws.schemacache.v2.BoolValue
-	5,  // 75: dws.schemacache.v2.Selection.source_refs:type_name -> dws.schemacache.v2.StringList
-	54, // 76: dws.schemacache.v2.ExampleDispositionList.items:type_name -> dws.schemacache.v2.ExampleDisposition
-	8,  // 77: dws.schemacache.v2.ExampleDisposition.index:type_name -> dws.schemacache.v2.IntValue
-	3,  // 78: dws.schemacache.v2.ExampleDisposition.mode:type_name -> dws.schemacache.v2.ExampleDispositionMode
-	4,  // 79: dws.schemacache.v2.ExampleDisposition.reason_code:type_name -> dws.schemacache.v2.ExampleDispositionReasonCode
-	56, // 80: dws.schemacache.v2.ProvenanceList.items:type_name -> dws.schemacache.v2.ProvenanceEntry
-	57, // 81: dws.schemacache.v2.ProvenanceEntry.value:type_name -> dws.schemacache.v2.FieldProvenance
-	6,  // 82: dws.schemacache.v2.FieldProvenance.value:type_name -> dws.schemacache.v2.BytesValue
-	58, // 83: dws.schemacache.v2.FieldProvenance.candidates:type_name -> dws.schemacache.v2.CandidateList
-	58, // 84: dws.schemacache.v2.FieldProvenance.overridden_candidates:type_name -> dws.schemacache.v2.CandidateList
-	59, // 85: dws.schemacache.v2.CandidateList.items:type_name -> dws.schemacache.v2.FieldCandidate
-	6,  // 86: dws.schemacache.v2.FieldCandidate.value:type_name -> dws.schemacache.v2.BytesValue
-	7,  // 87: dws.schemacache.v2.FieldCandidate.selected:type_name -> dws.schemacache.v2.BoolValue
-	88, // [88:88] is the sub-list for method output_type
-	88, // [88:88] is the sub-list for method input_type
-	88, // [88:88] is the sub-list for extension type_name
-	88, // [88:88] is the sub-list for extension extendee
-	0,  // [0:88] is the sub-list for field type_name
+	62, // 47: dws.schemacache.v2.ToolSpec.rate_limit:type_name -> dws.schemacache.v2.RateLimit
+	38, // 48: dws.schemacache.v2.WaitSpec.terminal:type_name -> dws.schemacache.v2.WaitTerminalList
+	2,  // 49: dws.schemacache.v2.WaitTerminalEntry.outcome:type_name -> dws.schemacache.v2.ResultOutcome
+	37, // 50: dws.schemacache.v2.WaitTerminalList.items:type_name -> dws.schemacache.v2.WaitTerminalEntry
+	40, // 51: dws.schemacache.v2.ParameterList.items:type_name -> dws.schemacache.v2.ParameterSpec
+	6,  // 52: dws.schemacache.v2.ParameterSpec.default_value:type_name -> dws.schemacache.v2.BytesValue
+	6,  // 53: dws.schemacache.v2.ParameterSpec.interface_default:type_name -> dws.schemacache.v2.BytesValue
+	6,  // 54: dws.schemacache.v2.ParameterSpec.example:type_name -> dws.schemacache.v2.BytesValue
+	5,  // 55: dws.schemacache.v2.ParameterSpec.enum:type_name -> dws.schemacache.v2.StringList
+	55, // 56: dws.schemacache.v2.ParameterSpec.field_provenance:type_name -> dws.schemacache.v2.ProvenanceList
+	5,  // 57: dws.schemacache.v2.ParameterSpec.any_of:type_name -> dws.schemacache.v2.StringList
+	5,  // 58: dws.schemacache.v2.ParameterSpec.aliases:type_name -> dws.schemacache.v2.StringList
+	5,  // 59: dws.schemacache.v2.ToolIdentity.aliases:type_name -> dws.schemacache.v2.StringList
+	9,  // 60: dws.schemacache.v2.Constraints.mutually_exclusive:type_name -> dws.schemacache.v2.StringListList
+	9,  // 61: dws.schemacache.v2.Constraints.require_one_of:type_name -> dws.schemacache.v2.StringListList
+	9,  // 62: dws.schemacache.v2.Constraints.require_together:type_name -> dws.schemacache.v2.StringListList
+	44, // 63: dws.schemacache.v2.PositionalList.items:type_name -> dws.schemacache.v2.Positional
+	47, // 64: dws.schemacache.v2.Result.outcomes:type_name -> dws.schemacache.v2.ResultOutcomeList
+	6,  // 65: dws.schemacache.v2.Result.data_schema:type_name -> dws.schemacache.v2.BytesValue
+	5,  // 66: dws.schemacache.v2.Result.sensitive_paths:type_name -> dws.schemacache.v2.StringList
+	63, // 67: dws.schemacache.v2.Result.collections:type_name -> dws.schemacache.v2.ResultCollection
+	2,  // 68: dws.schemacache.v2.ResultOutcomeList.items:type_name -> dws.schemacache.v2.ResultOutcome
+	60, // 69: dws.schemacache.v2.Pagination.page_size:type_name -> dws.schemacache.v2.IntBounds
+	61, // 70: dws.schemacache.v2.Pagination.auto_page:type_name -> dws.schemacache.v2.AutoPageBounds
+	51, // 71: dws.schemacache.v2.Interface.ref:type_name -> dws.schemacache.v2.InterfaceRef
+	5,  // 72: dws.schemacache.v2.Selection.use_when:type_name -> dws.schemacache.v2.StringList
+	5,  // 73: dws.schemacache.v2.Selection.avoid_when:type_name -> dws.schemacache.v2.StringList
+	5,  // 74: dws.schemacache.v2.Selection.prerequisites:type_name -> dws.schemacache.v2.StringList
+	5,  // 75: dws.schemacache.v2.Selection.tips:type_name -> dws.schemacache.v2.StringList
+	5,  // 76: dws.schemacache.v2.Selection.workflow_refs:type_name -> dws.schemacache.v2.StringList
+	5,  // 77: dws.schemacache.v2.Selection.examples:type_name -> dws.schemacache.v2.StringList
+	53, // 78: dws.schemacache.v2.Selection.example_dispositions:type_name -> dws.schemacache.v2.ExampleDispositionList
+	7,  // 79: dws.schemacache.v2.Selection.reviewed:type_name -> dws.schemacache.v2.BoolValue
+	5,  // 80: dws.schemacache.v2.Selection.source_refs:type_name -> dws.schemacache.v2.StringList
+	54, // 81: dws.schemacache.v2.ExampleDispositionList.items:type_name -> dws.schemacache.v2.ExampleDisposition
+	8,  // 82: dws.schemacache.v2.ExampleDisposition.index:type_name -> dws.schemacache.v2.IntValue
+	3,  // 83: dws.schemacache.v2.ExampleDisposition.mode:type_name -> dws.schemacache.v2.ExampleDispositionMode
+	4,  // 84: dws.schemacache.v2.ExampleDisposition.reason_code:type_name -> dws.schemacache.v2.ExampleDispositionReasonCode
+	56, // 85: dws.schemacache.v2.ProvenanceList.items:type_name -> dws.schemacache.v2.ProvenanceEntry
+	57, // 86: dws.schemacache.v2.ProvenanceEntry.value:type_name -> dws.schemacache.v2.FieldProvenance
+	6,  // 87: dws.schemacache.v2.FieldProvenance.value:type_name -> dws.schemacache.v2.BytesValue
+	58, // 88: dws.schemacache.v2.FieldProvenance.candidates:type_name -> dws.schemacache.v2.CandidateList
+	58, // 89: dws.schemacache.v2.FieldProvenance.overridden_candidates:type_name -> dws.schemacache.v2.CandidateList
+	59, // 90: dws.schemacache.v2.CandidateList.items:type_name -> dws.schemacache.v2.FieldCandidate
+	6,  // 91: dws.schemacache.v2.FieldCandidate.value:type_name -> dws.schemacache.v2.BytesValue
+	7,  // 92: dws.schemacache.v2.FieldCandidate.selected:type_name -> dws.schemacache.v2.BoolValue
+	60, // 93: dws.schemacache.v2.AutoPageBounds.page_limit:type_name -> dws.schemacache.v2.IntBounds
+	60, // 94: dws.schemacache.v2.AutoPageBounds.max_items:type_name -> dws.schemacache.v2.IntBounds
+	95, // [95:95] is the sub-list for method output_type
+	95, // [95:95] is the sub-list for method input_type
+	95, // [95:95] is the sub-list for extension type_name
+	95, // [95:95] is the sub-list for extension extendee
+	0,  // [0:95] is the sub-list for field type_name
 }
 
 func init() { file_schema_cache_proto_init() }
@@ -4614,13 +5023,16 @@ func file_schema_cache_proto_init() {
 	if File_schema_cache_proto != nil {
 		return
 	}
+	file_schema_cache_proto_msgTypes[40].OneofWrappers = []any{}
+	file_schema_cache_proto_msgTypes[55].OneofWrappers = []any{}
+	file_schema_cache_proto_msgTypes[57].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_schema_cache_proto_rawDesc), len(file_schema_cache_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   55,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -43,7 +43,7 @@ var MediaInsert = shortcut.Shortcut{
 	Safety:      contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "unknown"},
 	Contract: withDryRun(docContract("+media-insert", "上传本地图片或文件并插入文档正文",
 		"当用户要把工作目录内的本地图片或附件作为正文 block 插入在线文档时使用；组合本地校验、上传凭证、OSS PUT 和插块，失败后保留稳定 ID，禁止改走手写 HTTP。",
-		[]string{`dws doc +media-insert --node <DOC_ID> --file ./report.pdf`, `dws doc +media-insert --node <DOC_ID> --file ./image.png --ref-block <BLOCK_ID> --where after`}), contract.DryRunPreviewPlan, false),
+		[]string{`dws doc +media-insert --node <DOC_ID> --file ./report.pdf`, `dws doc +media-insert --node <DOC_ID> --file ./image.png --ref-block <BLOCK_ID> --where after`}), contract.CoveredPreview(contract.DryRunPreviewPlan, contract.DryRunCommandReviewed, false).WithLegacyShape()),
 	Flags: []shortcut.Flag{
 		{Name: "file-view", Type: shortcut.FlagString, Enum: []string{"preview", "summary"}, Desc: "附件展示方式；仅附件有效，图片拒绝；省略沿用原默认"},
 		{Name: "from-clipboard", Type: shortcut.FlagBool, Desc: "读取系统剪贴板PNG，与本地file及image互斥"},
@@ -152,7 +152,7 @@ var ResourceUpdate = shortcut.Shortcut{
 	Safety:      contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "idempotent"},
 	Contract: withDryRun(docContract("+resource-update", "从本地图片或 HTTPS URL 设置文档封面",
 		"当用户要设置或替换文档顶部封面图时使用；本地图片会先上传，HTTPS URL 由服务端转存。",
-		[]string{`dws doc +resource-update --node <DOC_ID> --image https://example.com/cover.png`, `dws doc +resource-update --node <DOC_ID> --file ./cover.png`}), contract.DryRunPreviewRequest, false),
+		[]string{`dws doc +resource-update --node <DOC_ID> --image https://example.com/cover.png`, `dws doc +resource-update --node <DOC_ID> --file ./cover.png`}), contract.CoveredPreview(contract.DryRunPreviewRequest, contract.DryRunCommandReviewed, false).WithLegacyShape()),
 	Flags: []shortcut.Flag{
 		{Name: "from-clipboard", Type: shortcut.FlagBool, Desc: "读取系统剪贴板PNG，与本地file及image互斥"},
 		{Name: "position", Type: shortcut.FlagString, Default: "0.5", Desc: "封面竖直位置[0,1]，0顶部、1底部；沿用原子接口坐标"},
