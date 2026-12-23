@@ -76,7 +76,7 @@ OA/好友/员工变更/听记/AI 表格各 EventKey 用 `ruleType=all`、`filter
 - 单事件 ready：`[event] ready event_key=<key> bus_pid=<pid> subscribe_id=<id>`。
 - 多事件先逐条输出 subscription，全部就绪后输出 `[event] ready event_count=<n> bus_pid=<pid>`；等 ready，不用 `sleep` 猜测。
 - 有界任务用 `--max-events N`/`--duration 10m`，干净退出取消本次新订阅；无界任务用 SIGTERM 或 bounded exit，不用 `kill -9`。
-- 自发消息会被 self-loop 过滤；回复用真实 `conversation_id`/`sender_open_dingtalk_id`，见[回复交接](references/event-im-output.md)。
+- 暂未实现 self-loop 自动过滤，自动回复请自行防环（限定他人 `sender`/记自发 ID/限频）；回复用真实 `conversation_id`/`sender_open_dingtalk_id`，见[回复交接](references/event-im-output.md)。
 - 消息字段按事件读取：`reader_open_dingtalk_id`、`recaller_open_dingtalk_id`、`reaction_name`、`operation_type`。媒体用 `--download-resources` 或 `dws chat message download-media`。
 - 卡片操作者和触发时间读取 `operatorDTO.uid`、`triggerTimestamp`。
 
