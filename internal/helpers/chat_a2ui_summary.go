@@ -10,6 +10,18 @@ import (
 
 const defaultChatA2UISummary = "互动卡片"
 
+// NormalizeChatA2UIModelSummary omits blank optional context and preserves the
+// original nonblank string, including JSON and whitespace. The limit is bytes.
+func NormalizeChatA2UIModelSummary(value string) (string, error) {
+	if strings.TrimSpace(value) == "" {
+		return "", nil
+	}
+	if len(value) > 8192 {
+		return "", apperrors.NewValidation("--summary-for-model must not exceed 8192 UTF-8 bytes")
+	}
+	return value, nil
+}
+
 // NormalizeChatA2UISummary validates the fallback summary supplied at creation
 // through the named flag. The server shows it where a client cannot render the
 // card; finished cards take their conversation summary from annotated

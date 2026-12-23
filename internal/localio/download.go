@@ -118,14 +118,14 @@ func downloadWithClientLimit(ctx context.Context, rawURL string, opts DownloadOp
 
 	tmp, tmpName, err := createDownloadTemp(target.parentRoot)
 	if err != nil {
-		return DownloadResult{}, fmt.Errorf("创建下载临时文件失败: %w", err)
+		return DownloadResult{}, localFaultError("创建下载临时文件失败", err)
 	}
 	cleanup := func() {
 		_ = tmp.Close()
 		_ = target.parentRoot.Remove(tmpName)
 	}
 	digest := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(tmp, digest), io.LimitReader(resp.Body, maxBytes+1))
+	size, copyErr := io.Copy(io.MultiWriter(localFileWriter{tmp}, digest), io.LimitReader(resp.Body, maxBytes+1))
 	if copyErr == nil && opts.ExpectedSize != nil && size != *opts.ExpectedSize {
 		copyErr = fmt.Errorf("download size mismatch: got %d, want %d", size, *opts.ExpectedSize)
 	}
@@ -133,10 +133,12 @@ func downloadWithClientLimit(ctx context.Context, rawURL string, opts DownloadOp
 		copyErr = fmt.Errorf("LOCAL_DOWNLOAD_TOO_LARGE: 下载内容超过上限 %d 字节", maxBytes)
 	}
 	if copyErr == nil {
-		copyErr = tmp.Sync()
+		if err := tmp.Sync(); err != nil {
+			copyErr = localFaultError("同步下载临时文件失败", err)
+		}
 	}
-	if closeErr := tmp.Close(); copyErr == nil {
-		copyErr = closeErr
+	if closeErr := tmp.Close(); copyErr == nil && closeErr != nil {
+		copyErr = localFaultError("关闭下载临时文件失败", closeErr)
 	}
 	if copyErr != nil {
 		cleanup()
@@ -220,20 +222,20 @@ func openDownloadTargetMode(baseDir, output, rawURL, preferredName string, overw
 		var err error
 		baseDir, err = localGetwd()
 		if err != nil {
-			return nil, fmt.Errorf("读取工作目录失败: %w", err)
+			return nil, localFaultError("读取工作目录失败", err)
 		}
 	}
 	absBase, err := localAbs(baseDir)
 	if err != nil {
-		return nil, fmt.Errorf("解析工作目录失败: %w", err)
+		return nil, localFaultError("解析工作目录失败", err)
 	}
 	realBase, err := localEvalSymlinks(absBase)
 	if err != nil {
-		return nil, fmt.Errorf("解析工作目录失败: %w", err)
+		return nil, localFaultError("解析工作目录失败", err)
 	}
 	baseRoot, err := openDownloadRoot(realBase)
 	if err != nil {
-		return nil, fmt.Errorf("打开工作目录失败: %w", err)
+		return nil, localFaultError("打开工作目录失败", err)
 	}
 	fail := func(err error) (*downloadTarget, error) {
 		_ = baseRoot.Close()
@@ -257,12 +259,12 @@ func openDownloadTargetMode(baseDir, output, rawURL, preferredName string, overw
 	}
 	parentRoot, err := openDownloadParent(baseRoot, parent)
 	if err != nil {
-		return fail(fmt.Errorf("固定输出目录失败: %w", err))
+		return fail(localFaultError("固定输出目录失败", err))
 	}
 	parentInfo, err := downloadRootStat(parentRoot, ".")
 	if err != nil {
 		_ = parentRoot.Close()
-		return fail(fmt.Errorf("读取输出目录身份失败: %w", err))
+		return fail(localFaultError("读取输出目录身份失败", err))
 	}
 	currentParent, err := downloadRootStat(baseRoot, parent)
 	if err != nil || !os.SameFile(parentInfo, currentParent) {
@@ -289,7 +291,7 @@ func openDownloadTargetMode(baseDir, output, rawURL, preferredName string, overw
 		}
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		_ = parentRoot.Close()
-		return fail(fmt.Errorf("检查输出文件失败: %w", statErr))
+		return fail(localFaultError("检查输出文件失败", statErr))
 	}
 	return &downloadTarget{
 		baseRoot:        baseRoot,
@@ -389,12 +391,12 @@ func ensureSafeParent(root *os.Root, parent string) error {
 		info, statErr := downloadRootLstat(root, current)
 		if errors.Is(statErr, os.ErrNotExist) {
 			if err := downloadRootMkdir(root, current, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
-				return fmt.Errorf("创建输出目录失败: %w", err)
+				return localFaultError("创建输出目录失败", err)
 			}
 			info, statErr = downloadRootLstat(root, current)
 		}
 		if statErr != nil {
-			return fmt.Errorf("检查输出目录失败: %w", statErr)
+			return localFaultError("检查输出目录失败", statErr)
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return fmt.Errorf("LOCAL_PATH_UNSAFE: --output 父路径必须是非符号链接目录")
@@ -417,10 +419,10 @@ func publishTempFile(root *os.Root, tempName, destinationName string) error {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("LOCAL_FILE_EXISTS: 目标文件已存在")
 		}
-		return fmt.Errorf("发布下载文件失败: %w", err)
+		return localFaultError("发布下载文件失败", err)
 	}
 	if err := downloadRootRemove(root, tempName); err != nil {
-		return fmt.Errorf("清理下载临时文件失败: %w", err)
+		return localFaultError("清理下载临时文件失败", err)
 	}
 	return nil
 }
@@ -455,10 +457,10 @@ func replaceDownloadFile(root *os.Root, tempName, destinationName string) error 
 			return fmt.Errorf("LOCAL_PATH_UNSAFE: 覆盖目标不是普通文件")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return localFaultError("检查覆盖目标失败", err)
 	}
 	if err := root.Rename(tempName, destinationName); err != nil {
-		return fmt.Errorf("发布覆盖文件失败: %w", err)
+		return localFaultError("发布覆盖文件失败", err)
 	}
 	return nil
 }

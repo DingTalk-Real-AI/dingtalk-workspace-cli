@@ -20,10 +20,10 @@ import (
 	"strconv"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 // Create maps helper `create_personal_todo`.
@@ -135,11 +135,8 @@ var GetMyTasks = shortcut.Shortcut{
 			}
 			delete(params, "pageNum")
 			delete(params, "pageSize")
-			cards, err := listAllTodoCards(rt, params, maxPages)
-			if err != nil {
-				return err
-			}
-			return rt.Output(map[string]any{"count": len(cards), "todos": cards, "complete": true})
+			cards, read := listAllTodoCards(rt, params, maxPages)
+			return outputTodoList(rt, read, cards)
 		}
 		data, err := rt.CallMCPReadData("todo", "get_user_todos_in_current_org", params)
 		if err != nil {
@@ -153,7 +150,7 @@ var GetMyTasks = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(cards), "todos": cards, "page": page, "size": size, "hasMore": hasMore})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(cards), "todos": cards, "page": page, "size": size, "hasMore": hasMore}, !hasMore))
 	},
 }
 
@@ -272,7 +269,7 @@ var ListSub = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(subs), "subTasks": subs})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(subs), "subTasks": subs}, true))
 	},
 }
 
@@ -471,7 +468,7 @@ var ListAttachment = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(atts), "attachments": atts})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(atts), "attachments": atts}, true))
 	},
 }
 
@@ -627,7 +624,7 @@ var ListComment = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(comments), "comments": comments})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(comments), "comments": comments}, true))
 	},
 }
 

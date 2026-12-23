@@ -14,6 +14,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 const oaCompositeReason = "Reviewed OA Shortcut composite: the executable CLI owns strict business-success validation, exact collection paths, stable identity checks, truthful pagination, output projection, and confirmation; no single MCP interface represents the complete command contract."
@@ -28,7 +29,7 @@ func oaCollectionResult(collection, description string) *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		DataSchema: json.RawMessage(fmt.Sprintf(
-			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","description":"当前响应中的有效审批记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"严格验证后的 OA 审批业务记录","additionalProperties":true}},"complete":{"type":"boolean","description":"服务端分页证据是否证明结果完整"}},"required":["count",%q,"complete"],"additionalProperties":true}`,
+			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","description":"当前响应中的有效审批记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"严格验证后的 OA 审批业务记录","additionalProperties":true}},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"complete":{"type":"boolean","description":"服务端分页证据是否证明结果完整"}},"required":["count",%q,"complete"],"additionalProperties":true}`,
 			description, collection, description, collection,
 		)),
 		SensitivePaths: []string{collection + ".title", collection + ".originatorName", collection + ".formValueVOS", collection + ".userId"},
@@ -360,12 +361,12 @@ func oaCursorPage(result map[string]any, operation string, current int) (oaPageE
 func oaHasMorePage(result map[string]any, operation string, currentPage int) (oaPageEvidence, error) {
 	raw, present := result["hasMore"]
 	if !present {
-		// These three OA endpoints omit hasMore for an empty terminal page.
+		// These numbered OA endpoints omit hasMore for an empty terminal page.
 		// Callers validate business success and result.values before reaching
 		// this adapter. Inspect the raw array, never a locally filtered list,
 		// and do not extend this encoding to other OA or cursor endpoints.
 		switch operation {
-		case "oa/get_todo_tasks", "oa/get_done_tasks", "oa/get_submitted_instances":
+		case "oa/get_todo_tasks", "oa/get_done_tasks", "oa/get_submitted_instances", "oa/get_noticed_instances":
 			values, validArray := result["values"].([]any)
 			if validArray && values != nil && len(values) == 0 && currentPage > 0 {
 				next := result["nextCursor"]
@@ -412,7 +413,7 @@ func outputOAPage(rt *shortcut.RuntimeContext, collection string, items []map[st
 }
 
 func outputOACompleteCollection(rt *shortcut.RuntimeContext, collection string, items []map[string]any) error {
-	payload := map[string]any{"count": len(items), collection: items, "complete": true}
+	payload := collabpaging.Single(map[string]any{"count": len(items), collection: items}, true)
 	if !output.UsesUnifiedResult(rt.Command()) {
 		return rt.Output(payload)
 	}

@@ -136,9 +136,7 @@ func TestCrossPlatformCoverageRecordAttachmentRetainsActualReadbackFailure(t *te
 				wantKind, wantReads := "unavailable", 1
 				if mismatch {
 					wantKind = "mismatch"
-					if command == "+record-upsert" {
-						wantReads += len(recordUpsertReadbackDelays)
-					}
+
 					if result.Verification["mismatchedFieldId"] != "F" {
 						t.Fatal("ordinary field mismatch was hidden behind attachment diagnostics")
 					}

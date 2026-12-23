@@ -1,5 +1,7 @@
 # Drive 低频能力参考
 
+兼容入口 `dws drive +search-docs --query "计划" --limit 10 --page-all --page-limit 2` 搜索在线文档。单页从 `--cursor` 传回服务端的 pageToken，不能单独传 `--page-limit`。钉盘文件列表仍用 `--max-pages`。读取 `complete`、`stopReason` 和 `warnings`，分页失败时 `partialResult` 仅包含已读结果。
+
 仅在根 Skill 的 Golden Route 不足时读取本文件的一个相关章节。高频搜索、列表、检查、单文件传输和文件夹同步直接按根 Skill 执行。
 
 ## 身份与目标位置

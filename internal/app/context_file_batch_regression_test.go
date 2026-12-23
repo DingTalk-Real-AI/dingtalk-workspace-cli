@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -86,6 +88,68 @@ func TestCrossPlatformCoverageContextFileBatchDefaultTransfer(t *testing.T) {
 				t.Fatalf("submission did not preserve pending state: %v", got)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageContextFileBatchLearningCommandOnlyTracksConfirmedDatasetFiles(t *testing.T) {
+	first := "f19e1c05-f454-480b-bf31-e50c344744d3"
+	second := "2e93030d-de19-420b-8c41-753657a002b4"
+	file := func(id, phase string) contextFileBatchResult {
+		return contextFileBatchResult{value: map[string]any{"fileId": id, "phase": phase}}
+	}
+	rows := []contextFileBatchResult{file(first, "SUCCEEDED"), file(first, "SUCCEEDED"), file(second, "RUNNING"), file("", "SUCCEEDED")}
+	next, hint := contextFileBatchLearningCommand(learningDatasetID, rows)
+	if !strings.Contains(hint, "2/4") || strings.Count(next, first) != 1 || strings.Contains(next, second) {
+		t.Fatalf("incorrect follow-up: %s %s", hint, next)
+	}
+	for _, space := range []string{learningSetID, learningDatasetID} {
+		if got, _ := contextFileBatchLearningCommand(space, rows[2:]); got != "" {
+			t.Fatalf("generated a command without a confirmed Dataset file: %s", got)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageContextFileBatchLearningReceiptWithFailedUpload(t *testing.T) {
+	const fileID = "f19e1c05-f454-480b-bf31-e50c344744d3"
+	var uploadNumber atomic.Int32
+	runtime := contextStubSession(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+		switch tool {
+		case "context_file_capabilities":
+			return contextTestResult(t, contextTestCapabilities()), nil
+		case "context_file_batch_register":
+			return contextTestResult(t, map[string]any{"taskId": "ecb_" + learningDatasetID + "_partial", "items": []any{map[string]any{"index": 0, "idempotencyKey": "first"}, map[string]any{"index": 1, "idempotencyKey": "second"}}}), nil
+		case "context_file_upload_init":
+			if uploadNumber.Add(1) == 2 {
+				return transport.ToolCallResult{}, apperrors.NewAPI("mock upload init rejected")
+			}
+			meta := contextUploadMeta()
+			meta["uploadId"], meta["operationId"] = "ticket", "operation"
+			return contextTestResult(t, meta), nil
+		case "context_file_upload_complete", "context_file_operation_get":
+			return contextTestResult(t, map[string]any{"operationId": "operation", "phase": "SUCCEEDED", "fileId": fileID}), nil
+		default:
+			return transport.ToolCallResult{}, fmt.Errorf("unexpected tool: %s with %v", tool, args)
+		}
+	})
+	runtime.transfer = func(context.Context, contextUploadInput, map[string]any) error { return nil }
+	dir := t.TempDir()
+	for _, file := range []string{"first.txt", "second.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := contextGuidanceRunRoot(t, runtime, "put-batch", "--context-set", learningDatasetID, "--directory", dir, "--concurrency", "1", "--yes")
+	if got["outcome"] != "partial_failure" {
+		t.Fatalf("expected partial receipt: %v", got)
+	}
+	operation := got["meta"].(map[string]any)["operation"].(map[string]any)
+	want := "dws ec item status-batch --context-set " + learningDatasetID + " --item-ids " + fileID + " --format json"
+	if operation["next_command"] != want {
+		t.Fatalf("wrong follow-up command: %v", operation)
+	}
+	got, exit := contextGuidanceRunRoot(t, runtime, "task", "status-batch", "--operation-ids", "operation")
+	if exit != 0 || got["outcome"] != "success" || got["meta"] != nil {
+		t.Fatalf("operation-only query leaked learning guidance: %v", got)
 	}
 }
 
@@ -193,6 +257,20 @@ func TestCrossPlatformCoverageContextFileOperationRechecksOnlyOriginalTask(t *te
 	if got := reconcileContextFileBatchUpload(t.Context(), contextSession{}, contextBatchUploadRecovery{}, map[string]any{"phase": "PENDING"}); got != nil {
 		t.Fatalf("untransferred object was confirmed: %v", got)
 	}
+	var calls []string
+	session := contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+		calls = append(calls, tool)
+		if tool == "context_file_upload_complete" {
+			return contextTestResult(t, map[string]any{"success": false, "code": contextFileBatchGatewayUnknownCode}), nil
+		}
+		return contextTestResult(t, map[string]any{"phase": "SUCCEEDED", "operationId": args["operationId"]}), nil
+	}}
+	recovery := contextBatchUploadRecovery{operationID: "original", complete: map[string]any{"uploadId": "ticket", "idempotencyKey": "original-key"}}
+	got := reconcileContextFileBatchUpload(t.Context(), session, recovery, map[string]any{"phase": "PENDING"})
+	if strings.Join(calls, ",") != "context_file_upload_complete,context_file_operation_get" ||
+		got["phase"] != "SUCCEEDED" || got["operationId"] != "original" {
+		t.Fatalf("expected a status check after an ambiguous confirmation replay, calls=%v receipt=%v", calls, got)
+	}
 }
 
 func TestCrossPlatformCoverageContextPutPreservesRulesAndRejectsFailedCreate(t *testing.T) {
@@ -257,19 +335,212 @@ func TestCrossPlatformCoverageContextFileRetryRejectsChangedInput(t *testing.T) 
 	}
 }
 
+func TestCrossPlatformCoverageContextFileBatchRetriesTransientInit(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sample.txt")
+	if err := os.WriteFile(file, []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, space := range []string{"set-a", learningDatasetID} {
+		t.Run(space, func(t *testing.T) {
+			testContextBatchTransientInit(t, space, file)
+		})
+	}
+}
+
+func testContextBatchTransientInit(t *testing.T, space, file string) {
+	synctest.Test(t, func(t *testing.T) {
+		var initKeys []any
+		var initTimes []time.Time
+		var transfers, completions int
+		runtime := contextStubSession(t, func(tool string, params map[string]any) (transport.ToolCallResult, error) {
+			switch tool {
+			case "context_file_capabilities":
+				return contextTestResult(t, contextTestCapabilities()), nil
+			case "context_file_batch_register":
+				return contextTestResult(t, map[string]any{"taskId": "ecb_opaque", "items": []any{map[string]any{"index": 0, "idempotencyKey": "server-key"}}}), nil
+			case "context_file_upload_init":
+				initKeys = append(initKeys, params["idempotencyKey"])
+				initTimes = append(initTimes, time.Now())
+				switch len(initKeys) {
+				case 1:
+					return contextTestResult(t, map[string]any{
+						"success": false, "code": "RATE_LIMIT_ERROR", "message": "请求被限流。",
+						"retry_after_seconds": 12,
+					}), nil
+				case 2:
+					return contextTestResult(t, map[string]any{
+						"success": false, "errorCode": "PRODUCT_PERMISSION_UNAVAILABLE",
+					}), nil
+				}
+				return contextTestResult(t, map[string]any{"uploadId": "ticket", "operationId": "original"}), nil
+			case "context_file_upload_complete":
+				completions++
+				return contextTestResult(t, map[string]any{"operationId": "original", "phase": "SUCCEEDED"}), nil
+			default:
+				return transport.ToolCallResult{}, fmt.Errorf("unexpected tool: %s", tool)
+			}
+		})
+		runtime.transfer = func(context.Context, contextUploadInput, map[string]any) error {
+			transfers++
+			return nil
+		}
+		result, err := runtime.uploadContextFileBatch(t.Context(), space, []string{file}, 1, io.Discard)
+		if err != nil || result.Outcome() != output.OutcomeSuccess {
+			t.Fatalf("batch did not recover: %v, %v", result, err)
+		}
+		if len(initKeys) != 3 || (space == learningDatasetID && initKeys[0] != "server-key") || initKeys[0] == "" || initKeys[1] != initKeys[0] || initKeys[2] != initKeys[0] ||
+			initTimes[1].Sub(initTimes[0]) < 12*time.Second || initTimes[2].Sub(initTimes[1]) < 2*time.Second ||
+			transfers != 1 || completions != 1 {
+			t.Fatalf("unexpected attempts: keys=%v times=%v transfers=%d completions=%d", initKeys, initTimes, transfers, completions)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageContextFileBatchRetryBudget(t *testing.T) {
+	gateway := func(retryAfter string) apperrors.Option {
+		return apperrors.WithCause(&transport.CallError{HTTPStatus: http.StatusTooManyRequests, RetryAfter: retryAfter})
+	}
+	now := time.Now()
+	for _, tc := range []struct {
+		name string
+		opt  apperrors.Option
+		min  time.Duration
+	}{
+		{"server hint beyond budget", apperrors.WithRetryAfterSeconds(31), 0},
+		{"HTTP seconds", gateway("12"), 12 * time.Second},
+		{"HTTP seconds beyond budget", gateway("31"), 0},
+		{"HTTP date", gateway(now.Add(15 * time.Second).UTC().Format(http.TimeFormat)), 13 * time.Second},
+		{"absolute hint beyond budget", apperrors.WithNextRetryAt(now.Add(time.Minute)), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := apperrors.NewAPI("rate limited", tc.opt,
+				apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "RATE_LIMIT_ERROR"}))
+			delay, retry := contextFileBatchRetryDelay(err, 0, true)
+			if retry != (tc.min > 0) || delay < tc.min {
+				t.Fatalf("retry=%t after %s, expected minimum %s", retry, delay, tc.min)
+			}
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		calls := 0
+		original := apperrors.NewAPI("response unavailable", apperrors.WithReason("published_mcp_execution_unknown"))
+		session := contextSession{invoke: func(_ context.Context, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+			calls++
+			return transport.ToolCallResult{}, original
+		}}
+		_, err := callContextFileBatch(ctx, session, "context_file_upload_init", nil)
+		if !errors.Is(err, original) || calls != 1 {
+			t.Fatalf("cancellation lost the original error or retried: calls=%d err=%v", calls, err)
+		}
+		if _, err := callContextFileBatch(ctx, session, "context_file_upload_init", nil); !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+			t.Fatalf("cancelled batch sent another call: calls=%d err=%v", calls, err)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageContextFileBatchConcurrentTransientFailures(t *testing.T) {
+	dir := t.TempDir()
+	files := make([]string, 200)
+	failures := make(map[string]string)
+	for i := range files {
+		name := fmt.Sprintf("sample-%03d.txt", i)
+		files[i] = filepath.Join(dir, name)
+		if err := os.WriteFile(files[i], []byte("same file content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case i%40 == 0:
+			failures[name] = "RATE_LIMIT_ERROR"
+		case i%65 == 1 && i < 195:
+			failures[name] = "PRODUCT_PERMISSION_UNAVAILABLE"
+		case i%33 == 2 && i < 198:
+			failures[name] = "published_mcp_execution_unknown"
+			if i%2 == 0 {
+				failures[name] = contextFileBatchGatewayUnknownCode
+			}
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		keys := make(map[string]any)
+		transfers := make(map[string]int)
+		completions := make(map[string]int)
+		retries := 0
+		runtime := contextStubSession(t, func(tool string, params map[string]any) (transport.ToolCallResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch tool {
+			case "context_file_capabilities":
+				return contextTestResult(t, contextTestCapabilities()), nil
+			case "context_file_upload_init":
+				name := stringMapValue(params, "originalName")
+				key := params["idempotencyKey"]
+				if first, seen := keys[name]; seen {
+					retries++
+					if key != first {
+						t.Errorf("reallocated %s with a different key", name)
+					}
+				} else {
+					keys[name] = key
+					switch code := failures[name]; code {
+					case "RATE_LIMIT_ERROR", "PRODUCT_PERMISSION_UNAVAILABLE", contextFileBatchGatewayUnknownCode:
+						return contextTestResult(t, map[string]any{"success": false, "code": code}), nil
+					case "published_mcp_execution_unknown":
+						return transport.ToolCallResult{}, apperrors.NewAPI("init response unavailable", apperrors.WithReason(code))
+					}
+				}
+				id := strings.TrimSuffix(name, ".txt")
+				return contextTestResult(t, map[string]any{"uploadId": id, "operationId": id}), nil
+			case "context_file_upload_complete":
+				id := stringMapValue(params, "uploadId")
+				completions[id]++
+				return contextTestResult(t, map[string]any{"operationId": id, "phase": "SUCCEEDED"}), nil
+			default:
+				return transport.ToolCallResult{}, fmt.Errorf("unexpected tool: %s", tool)
+			}
+		})
+		runtime.transfer = func(_ context.Context, input contextUploadInput, _ map[string]any) error {
+			mu.Lock()
+			defer mu.Unlock()
+			transfers[input.Name]++
+			return nil
+		}
+		result, err := runtime.uploadContextFileBatch(t.Context(), "set-a", files, 5, io.Discard)
+		if err != nil || result.Outcome() != output.OutcomeSuccess {
+			t.Fatalf("batch did not recover: %v, %v", result, err)
+		}
+		items := result.Data().(map[string]any)["items"].([]any)
+		if len(items) != len(files) || retries != len(failures) {
+			t.Fatalf("got %d items and %d retries, want %d and %d", len(items), retries, len(files), len(failures))
+		}
+		for i, item := range items {
+			name := filepath.Base(files[i])
+			id := strings.TrimSuffix(name, ".txt")
+			entry := item.(map[string]any)
+			if entry["phase"] != "SUCCEEDED" || entry["file"] != files[i] || entry["operationId"] != id ||
+				transfers[name] != 1 || completions[id] != 1 {
+				t.Fatalf("unexpected receipt or duplicate transfer/complete for %s: %v", name, entry)
+			}
+		}
+	})
+}
+
 func TestCrossPlatformCoverageContextFileBatchUnconfirmedWriteReceipts(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		initUnknown bool
+		noTicket    bool
 		completeErr error
 		replyID     string
 		wantLookups int
-		wantOutcome string
 	}{
-		{"lost init reply", true, nil, "", 0, "unknown"},
-		{"expired credential", false, apperrors.NewAPI("expired", apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "FILE_UPLOAD_EXPIRED"})), "", 1, "failed"},
-		{"different operation", false, nil, "unrelated", 1, "failed"},
-		{"local completion error", false, errors.New("fixture failed"), "", 0, "failed"},
+		{name: "lost init reply", initUnknown: true},
+		{name: "replayed init without credentials", noTicket: true},
+		{name: "expired credential", completeErr: apperrors.NewAPI("expired", apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "FILE_UPLOAD_EXPIRED"})), wantLookups: 1},
+		{name: "different operation", replyID: "unrelated", wantLookups: 1},
+		{name: "local completion error", completeErr: errors.New("fixture failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "sample.txt")
@@ -285,7 +556,7 @@ func TestCrossPlatformCoverageContextFileBatchUnconfirmedWriteReceipts(t *testin
 					if tc.initUnknown {
 						return transport.ToolCallResult{}, apperrors.NewAPI("init response unavailable", apperrors.WithReason("published_mcp_execution_unknown"))
 					}
-					return contextTestResult(t, map[string]any{"uploadId": "ticket", "operationId": "original"}), nil
+					return contextTestResult(t, map[string]any{"uploadId": "ticket", "operationId": "original", "credentialsAvailable": !tc.noTicket}), nil
 				case "context_file_upload_complete":
 					if tc.initUnknown {
 						t.Error("an unconfirmed init was completed")
@@ -304,21 +575,28 @@ func TestCrossPlatformCoverageContextFileBatchUnconfirmedWriteReceipts(t *testin
 					return transport.ToolCallResult{}, fmt.Errorf("unexpected tool: %s", tool)
 				}
 			})
-			runtime.transfer = func(context.Context, contextUploadInput, map[string]any) error { return nil }
-			result, err := runtime.uploadContextFileBatch(t.Context(), "set-a", []string{file}, 1, io.Discard)
-			typed := requireContextReason(t, err, "context_file_batch_unconfirmed")
-			failed, _ := typed.Details["failed"].([]output.PartialFailedEntry)
-			unknown, _ := typed.Details["unknown"].([]output.PartialUnknownEntry)
-			if result != nil || int(lookups.Load()) != tc.wantLookups {
-				t.Fatalf("unexpected result or task lookups: %v, %d", result, lookups.Load())
-			}
-			if tc.wantOutcome == "unknown" {
-				if len(failed) != 0 || len(unknown) != 1 || unknown[0].ID != file {
-					t.Fatalf("lost init receipt did not preserve the file in unknown: %v", typed.Details)
+			runtime.transfer = func(context.Context, contextUploadInput, map[string]any) error {
+				if tc.noTicket || tc.initUnknown {
+					t.Error("sent file bytes without a usable ticket")
 				}
-			} else if len(failed) != 1 || len(unknown) != 0 {
-				t.Fatalf("a rejected receipt was not recorded as failed: %v", typed.Details)
+				return nil
 			}
+			synctest.Test(t, func(t *testing.T) {
+				result, err := runtime.uploadContextFileBatch(t.Context(), "set-a", []string{file}, 1, io.Discard)
+				typed := requireContextReason(t, err, "context_file_batch_unconfirmed")
+				failed, _ := typed.Details["failed"].([]output.PartialFailedEntry)
+				unknown, _ := typed.Details["unknown"].([]output.PartialUnknownEntry)
+				if result != nil || int(lookups.Load()) != tc.wantLookups {
+					t.Fatalf("unexpected result or task lookups: %v, %d", result, lookups.Load())
+				}
+				if len(failed) != 1 || len(unknown) != 0 {
+					t.Fatalf("a rejected receipt was not recorded as failed: %v", typed.Details)
+				}
+				if (tc.initUnknown || tc.noTicket) && (failed[0].Error.Stage != "file_upload_init" ||
+					!strings.Contains(failed[0].Error.Message, "文件尚未直传")) {
+					t.Fatalf("init failure did not explain the ingestion outcome: %+v", failed[0].Error)
+				}
+			})
 		})
 	}
 }
@@ -413,7 +691,7 @@ func TestCrossPlatformCoverageContextBatchRejectsRepeatedUnconfirmedOperation(t 
 		{err: unknown},
 		{err: unknown},
 	}
-	got, err := contextFileBatchOutput([]string{"finished.md", "first.md", "second.md"}, rows, true)
+	got, err := contextFileBatchOutput([]string{"finished.md", "first.md", "second.md"}, rows, true, "", "", "")
 	if got != nil || err == nil || !strings.Contains(err.Error(), "duplicate-operation") {
 		t.Fatalf("inconsistent batch receipts escaped validation: %v, %v", got, err)
 	}

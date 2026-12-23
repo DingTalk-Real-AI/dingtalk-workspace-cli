@@ -26,6 +26,9 @@ func chatListAllConversationsResult() *contract.ResultSpec {
 					"nextCursor":{"description":"hasMore=true 时用于续页的游标"}
 				},"required":["conversationList","hasMore"],"additionalProperties":true},
 				"paging":{"type":"object","description":"--page-all 的完整性账本","properties":{
+					"complete":{"type":"boolean","description":"是否有证据证明已读至查询末尾"},
+					"stopReason":{"type":"string","description":"分页停止的原因"},
+					"warnings":{"type":"array","items":{"type":"string"},"description":"限制完整性或恢复能力的提示"},
 					"truncated":{"type":"boolean","description":"是否因本地页数或条数边界截断"},
 					"hasMore":{"type":"boolean","description":"停止时服务端是否仍有后续页"},
 					"sourceExhausted":{"type":"boolean","description":"是否已确认读到服务端末页"},
@@ -87,6 +90,7 @@ func chatMessageRangeAllResult() *contract.ResultSpec {
 							"senderId":{"description":"发送者稳定身份 ID"},
 							"senderType":{"description":"发送者类型"},
 							"messageType":{"description":"消息类型"},
+							"cardSummaryForModel":{"type":"string","description":"当前消息经服务端授权返回的卡片模型业务上下文；非空原样透传，缺省省略，不从正文反解析"},
 							"text":{"type":["string","null"],"description":"适合直接阅读的正文或资源摘要；消息无可读正文时为 null"},
 							"content":{"description":"兼容保留的下层消息内容"},
 							"createTime":{"description":"消息创建时间"},
@@ -98,6 +102,9 @@ func chatMessageRangeAllResult() *contract.ResultSpec {
 					"nextCursor":{"description":"hasMore=true 时用于续页的游标"}
 				},"required":["conversationMessagesList","hasMore"],"additionalProperties":true},
 				"paging":{"type":"object","description":"--page-all 的完整性账本","properties":{
+					"complete":{"type":"boolean","description":"是否有证据证明已读至查询末尾"},
+					"stopReason":{"type":"string","description":"分页停止的原因"},
+					"warnings":{"type":"array","items":{"type":"string"},"description":"限制完整性或恢复能力的提示"},
 					"truncated":{"type":"boolean","description":"是否因页数或条数边界截断"},
 					"hasMore":{"type":"boolean","description":"停止时服务端是否仍有后续页"},
 					"lastCursor":{"description":"安全续页游标；页内截断时不可依赖"},
@@ -117,6 +124,7 @@ func chatMessageRangeAllResult() *contract.ResultSpec {
 			"additionalProperties":true
 		}`),
 		SensitivePaths: []string{
+			"result.conversationMessagesList.messages.cardSummaryForModel",
 			"result.conversationMessagesList.messages.senderId",
 			"result.conversationMessagesList.messages.text",
 			"result.conversationMessagesList.messages.content",

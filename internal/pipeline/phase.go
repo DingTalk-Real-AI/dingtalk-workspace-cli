@@ -194,6 +194,7 @@ func (e *BoolValueConflictError) Error() string {
 // schema. PreParse handlers use this to recognise valid flag names
 // when performing fuzzy matching or alias resolution.
 type FlagInfo struct {
+	RootPersistent bool // Root-owned flags may be suggested, but never fuzzy-corrected.
 	// Name is the canonical kebab-case flag name (e.g. "user-id").
 	Name string
 

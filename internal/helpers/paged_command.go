@@ -11,13 +11,14 @@ import (
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/spf13/cobra"
 )
 
 const (
-	defaultPagedCommandPageLimit = 50
+	defaultPagedCommandPageLimit = paging.DefaultPageLimit
 	maxPagedCommandPageLimit     = 500
-	defaultPagedCommandDelayMS   = 200
+	defaultPagedCommandDelayMS   = int(paging.DefaultInterPageDelay / time.Millisecond)
 )
 
 type PagedCursorKind int
@@ -65,7 +66,7 @@ type pagedCommandOptions struct {
 }
 
 func AddPagedMCPFlags(cmd *cobra.Command) {
-	cmd.Flags().Bool("page-all", false, "自动按 nextCursor 拉取所有分页；未设置时保持单页调用")
+	cmd.Flags().Bool("page-all", false, "自动按 nextCursor 翻页并返回 paging.complete、stopReason、warnings；未设置时保持单页调用")
 	cmd.Flags().Int("page-limit", defaultPagedCommandPageLimit, "自动翻页最多请求页数（默认 50，范围 1-500；仅 --page-all 生效）")
 	cmd.Flags().Int("max-items", 0, "自动翻页最多返回条数（默认 0 表示不限制；仅 --page-all 生效）")
 	cmd.Flags().Int("page-delay", defaultPagedCommandDelayMS, "自动翻页每页之间等待毫秒数（默认 200；0 表示不等待；仅 --page-all 生效）")
@@ -170,102 +171,83 @@ func validatePagedConfig(cfg PagedMCPCommandConfig) error {
 }
 
 func runPagedMCPCommand(cmd *cobra.Command, cfg PagedMCPCommandConfig, opts pagedCommandOptions, args map[string]any) error {
-	var envelope map[string]any
-	ctx := cmd.Context()
+	operation := cfg.ServerID + "/" + cfg.ToolName
 	items := newPagedCollection(cfg)
-	seenCursors := map[string]bool{}
-	currentCursor := cursorValueKey(args[cfg.CursorArg], cfg.CursorKind)
-	lastCursor := args[cfg.CursorArg]
-	hasMore := true
-
-	for page := 1; page <= opts.pageLimit && hasMore; page++ {
-		if opts.maxItems > 0 && strings.TrimSpace(cfg.PageSizeArg) != "" {
+	var envelope map[string]any
+	cursorArg := args[cfg.CursorArg]
+	initialCursor := cursorValueKey(cursorArg, cfg.CursorKind)
+	var cursorErr error
+	result := paging.FetchAll(cmd.Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		if cursor != initialCursor {
+			args[cfg.CursorArg] = cursorArg
+		}
+		if strings.TrimSpace(cfg.PageSizeArg) != "" {
 			clampPagedCommandPageSize(args, cfg.PageSizeArg, opts.maxItems-items.Total())
 		}
-		pageCursor := args[cfg.CursorArg]
-		seenCursors[currentCursor] = true
 		text, err := callMCPToolReturnTextOnServer(ctx, cfg.ServerID, cfg.ToolName, args)
 		if err != nil {
-			return handlePagedCommandError(cmd, envelope, cfg, items, page, currentCursor, err, true, true, true)
+			return paging.Page{}, err
 		}
-		var parsed map[string]any
-		var pageItems []any
-		var nextCursor any
-		var more bool
-		if cfg.ParsePage != nil {
-			parsed, pageItems, nextCursor, more, err = cfg.ParsePage(text)
-		} else {
-			parsed, pageItems, nextCursor, more, err = parsePagedCommandPage(text, cfg)
+		parse := cfg.ParsePage
+		if parse == nil {
+			parse = func(text string) (map[string]any, []any, any, bool, error) {
+				return parsePagedCommandPage(text, cfg)
+			}
 		}
+		parsed, pageItems, cursorValue, more, err := parse(text)
 		if err != nil {
-			return handlePagedCommandError(cmd, envelope, cfg, items, page, currentCursor, err, false, false, false)
+			// The response does not establish a trustworthy recovery cursor.
+			return paging.Page{StopReason: paging.StopInvalidPagination}, err
 		}
 		if envelope == nil {
 			envelope = parsed
 		}
+		before := items.Total()
 		if err := items.Add(pageItems); err != nil {
-			return handlePagedCommandError(cmd, envelope, cfg, items, page, currentCursor, err, false, false, true)
+			return paging.Page{StopReason: paging.StopBadItems}, err
 		}
-		hasMore = more
-
-		if opts.maxItems > 0 && items.Total() > opts.maxItems {
-			items.Truncate(opts.maxItems)
-			return writePagedCommandResult(cmd, envelope, cfg, items, pagingMetadata{
-				Truncated:           true,
-				HasMore:             true,
-				RequestSatisfied:    true,
-				LastCursor:          pageCursor,
-				Pages:               page,
-				Total:               items.Total(),
-				TruncatedWithinPage: true,
-			})
-		}
-		lastCursor = nextCursor
-		if opts.maxItems > 0 && items.Total() == opts.maxItems && hasMore {
-			return writePagedCommandResult(cmd, envelope, cfg, items, pagingMetadata{
-				Truncated:        true,
-				HasMore:          true,
-				RequestSatisfied: true,
-				LastCursor:       lastCursor,
-				Pages:            page,
-				Total:            items.Total(),
-			})
-		}
-		if !hasMore {
-			return writePagedCommandResult(cmd, envelope, cfg, items, pagingMetadata{
-				Truncated:        false,
-				HasMore:          false,
-				RequestSatisfied: true,
-				LastCursor:       lastCursor,
-				Pages:            page,
-				Total:            items.Total(),
-			})
-		}
-		nextKey := cursorValueKey(nextCursor, cfg.CursorKind)
-		if nextKey == "" || nextKey == currentCursor || seenCursors[nextKey] {
-			err := fmt.Errorf("pagination cursor did not advance: %s", nextKey)
-			return handlePagedCommandError(cmd, envelope, cfg, items, page+1, "", err, false, false, true)
-		}
-		normalizedCursor, err := normalizeCursorArg(nextCursor, cfg.CursorKind)
-		if err != nil {
-			return handlePagedCommandError(cmd, envelope, cfg, items, page+1, "", err, false, false, true)
-		}
-		currentCursor = nextKey
-		args[cfg.CursorArg] = normalizedCursor
-		if opts.delayMS > 0 {
-			if err := sleepPagedCommandDelay(ctx, time.Duration(opts.delayMS)*time.Millisecond); err != nil {
-				return handlePagedCommandError(cmd, envelope, cfg, items, page+1, currentCursor, err, true, true, true)
+		page := paging.Page{RawCount: len(pageItems), Collected: items.Total() - before, Exhausted: !more}
+		cursorArg = cursorValue
+		if more {
+			if cursorValueKey(cursorValue, cfg.CursorKind) == "" {
+				page.StopReason = paging.StopMissingCursor
+				cursorErr = errors.New("pagination response has no next cursor")
+			} else {
+				cursorArg, cursorErr = normalizeCursorArg(cursorValue, cfg.CursorKind)
+				if cursorErr != nil {
+					page.StopReason = paging.StopInvalidPagination
+				} else {
+					page.NextCursor = cursorValueKey(cursorArg, cfg.CursorKind)
+				}
 			}
 		}
-	}
-
-	return writePagedCommandResult(cmd, envelope, cfg, items, pagingMetadata{
-		Truncated:  hasMore,
-		HasMore:    hasMore,
-		LastCursor: lastCursor,
-		Pages:      opts.pageLimit,
-		Total:      items.Total(),
+		return page, nil
+	}, paging.Options{
+		InitialCursor:  initialCursor,
+		PageLimit:      opts.pageLimit,
+		MaxItems:       opts.maxItems,
+		InterPageDelay: time.Duration(opts.delayMS) * time.Millisecond,
 	})
+
+	if result.Err == nil {
+		result.Err = cursorErr
+	}
+	failure := PagingError(result, operation)
+	if envelope == nil {
+		return PagedFailureForCommand(cmd, failure, nil)
+	}
+	if result.TruncatedWithinPage {
+		items.Truncate(opts.maxItems)
+	}
+	if !result.Complete && result.LastCursor == "" {
+		cursorArg = ""
+	}
+	legacy := buildPagedCommandResult(envelope, cfg, items, result, cursorArg, failure)
+	projected := pagedCommandResultProjection(legacy, cfg)
+	if failure != nil {
+		return returnPagedCommandFailure(cmd, cfg, legacy, projected, result, failure)
+	}
+	return writePagedCommandResult(cmd, cfg, legacy, projected, result)
 }
 
 func parsePagedCommandPage(text string, cfg PagedMCPCommandConfig) (map[string]any, []any, any, bool, error) {
@@ -300,87 +282,34 @@ func parsePagedCommandPage(text string, cfg PagedMCPCommandConfig) (map[string]a
 	return parsed, items, nextCursor, hasMore, nil
 }
 
-type pagingMetadata struct {
-	Truncated bool
-	HasMore   bool
-	// HasMoreReliable marks HasMore as source-backed; the error path's true
-	// only means "not finished", not that the lower layer reported a state.
-	HasMoreReliable      bool
-	RequestSatisfied     bool
-	LastCursor           any
-	Pages                int
-	Total                int
-	TruncatedWithinPage  bool
-	ResumeCursorReliable bool
-	Partial              bool
-	FailedPage           int
-	FailedCursor         string
-	PagesFetched         int
-	ItemsFetched         int
-	Error                string
-}
-
-// hasMoreReliable is false when the failing response could not be parsed, so
-// its pagination fields are unreadable rather than merely absent.
-func handlePagedCommandError(
-	cmd *cobra.Command,
-	envelope map[string]any,
-	cfg PagedMCPCommandConfig,
-	items *pagedCollection,
-	failedPage int,
-	failedCursor string,
-	err error,
-	fallbackRetryable bool,
-	resumeCursorReliable bool,
-	hasMoreReliable bool,
-) error {
-	if envelope == nil {
-		return err
+func returnPagedCommandFailure(cmd *cobra.Command, cfg PagedMCPCommandConfig, legacy, projected map[string]any, result paging.Result, cause error) error {
+	terminalErr := cause
+	if result.Pages > 0 {
+		terminalErr = PagedFailureForCommand(cmd, cause, projected)
 	}
-	meta := pagingMetadata{
-		Truncated:            true,
-		HasMore:              true,
-		HasMoreReliable:      hasMoreReliable,
-		LastCursor:           failedCursor,
-		Pages:                failedPage - 1,
-		Total:                items.Total(),
-		Partial:              true,
-		FailedPage:           failedPage,
-		FailedCursor:         failedCursor,
-		PagesFetched:         failedPage - 1,
-		ItemsFetched:         items.Total(),
-		Error:                err.Error(),
-		ResumeCursorReliable: resumeCursorReliable,
+	var raw apperrors.RawStderrError
+	if !output.UsesUnifiedResult(cmd) && !errors.As(cause, &raw) {
+		failedPage := result.FailurePage()
+		fmt.Fprintf(cmd.ErrOrStderr(), "pagination stopped at page %d: %v\n", failedPage, cause)
+		if output.CommandRollout(cmd) == output.RolloutDualValidate {
+			terminalErr = NewIncompleteResultError(
+				fmt.Sprintf("pagination stopped at page %d after retaining %d items", failedPage, result.Items),
+				cause, result.HasMore,
+				apperrors.WithOperation(cfg.ServerID+"/"+cfg.ToolName),
+				apperrors.WithFailureStage("pagination"),
+				apperrors.WithExecutionStarted(true),
+				apperrors.WithReason("pagination_partial_failure"),
+				apperrors.WithDetails(map[string]any{"partialResult": projected}),
+			)
+		}
 	}
-	legacyPartial := buildPagedCommandResult(envelope, cfg, items, meta)
-	partialPayload := pagedCommandResultProjection(legacyPartial, cfg)
-	typedErr := NewIncompleteResultError(
-		fmt.Sprintf("pagination stopped at page %d after retaining %d items", failedPage, items.Total()),
-		err,
-		fallbackRetryable,
-		apperrors.WithOperation(cfg.ServerID+"/"+cfg.ToolName),
-		apperrors.WithOrigin("mcp"),
-		apperrors.WithFailureStage("pagination"),
-		apperrors.WithExecutionStarted(true),
-		apperrors.WithReason("pagination_partial_failure"),
-		apperrors.WithHint("复用错误 details.partialResult 中的游标和原查询参数继续读取；不要丢弃已返回的数据"),
-		apperrors.WithDetails(map[string]any{"partialResult": partialPayload}),
-	)
-	if !output.UsesUnifiedResult(cmd) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "pagination stopped at page %d: %v\n", failedPage, err)
-	}
-	return ReturnIncompleteResult(
-		cmd,
-		output.Success(partialPayload),
-		typedErr,
-		err,
+	return ReturnIncompleteResult(cmd, output.Success(projected), terminalErr, cause,
 		func() error {
-			if outputErr := writeLegacyPagedPayload(cmd, cfg, legacyPartial, partialPayload); outputErr != nil {
-				return errors.Join(err, outputErr)
+			if outputErr := writeLegacyPagedPayload(cmd, cfg, legacy, projected); outputErr != nil {
+				return errors.Join(cause, outputErr)
 			}
 			return nil
-		},
-	)
+		})
 }
 
 // NewIncompleteResultError adds retained business data to a stable outer
@@ -391,6 +320,11 @@ func handlePagedCommandError(
 // The outer opts own the operation, stage, reason and partialResult; retry
 // timing and server diagnostics are copied from the cause.
 func NewIncompleteResultError(message string, cause error, fallbackRetryable bool, opts ...apperrors.Option) error {
+	// Permission receipts own exit 4. A structured API wrapper would override
+	// that code and could incorrectly authorize a retry.
+	if apperrors.ExitCode(cause) == ExitPermission {
+		return cause
+	}
 	category := apperrors.CategoryAPI
 	retryable := fallbackRetryable
 	var causeOrigin string
@@ -426,6 +360,17 @@ func NewIncompleteResultError(message string, cause error, fallbackRetryable boo
 			opts = append(opts, apperrors.WithServerDiag(typed.ServerDiag))
 		}
 	}
+	var legacy *CLIError
+	if typed == nil && errors.As(cause, &legacy) {
+		switch legacy.ExitCode() {
+		case ExitAuth:
+			category, retryable = apperrors.CategoryAuth, false
+		case ExitValidation:
+			category, retryable = apperrors.CategoryValidation, false
+		case ExitInternal:
+			category = apperrors.CategoryInternal
+		}
+	}
 	// The wrapping operation owns origin. Preserve the cause origin only as a
 	// fallback by applying it before the caller-provided options.
 	if causeOrigin != "" {
@@ -453,32 +398,8 @@ func NewIncompleteResultError(message string, cause error, fallbackRetryable boo
 	}
 }
 
-func writePagedCommandResult(cmd *cobra.Command, envelope map[string]any, cfg PagedMCPCommandConfig, items *pagedCollection, meta pagingMetadata) error {
-	legacyEnvelope := buildPagedCommandResult(envelope, cfg, items, meta)
-	resultEnvelope := pagedCommandResultProjection(legacyEnvelope, cfg)
-	frameworkMeta, metaErr := pagedCommandFrameworkMeta(cfg, meta)
-	if metaErr != nil {
-		typedErr := NewIncompleteResultError(
-			"分页结果没有可安全发布的续页游标",
-			metaErr,
-			false,
-			apperrors.WithOperation(cfg.ServerID+"/"+cfg.ToolName),
-			apperrors.WithOrigin("client"),
-			apperrors.WithFailureStage("result_projection"),
-			apperrors.WithExecutionStarted(true),
-			apperrors.WithReason("invalid_result_pagination"),
-			apperrors.WithHint("保留 details.partialResult 中的结果；不要使用不可靠游标继续读取"),
-			apperrors.WithDetails(map[string]any{"partialResult": resultEnvelope}),
-		)
-		return ReturnIncompleteResult(
-			cmd,
-			output.Success(resultEnvelope),
-			typedErr,
-			nil,
-			func() error { return writeLegacyPagedPayload(cmd, cfg, legacyEnvelope, resultEnvelope) },
-		)
-	}
-	result := output.Success(resultEnvelope, output.WithMeta(frameworkMeta))
+func writePagedCommandResult(cmd *cobra.Command, cfg PagedMCPCommandConfig, legacy, projected map[string]any, read paging.Result) error {
+	result := output.Success(projected, output.WithMeta(PagingMeta(read)))
 	if output.UsesUnifiedResult(cmd) {
 		return output.StoreResult(cmd.Context(), result)
 	}
@@ -487,7 +408,7 @@ func writePagedCommandResult(cmd *cobra.Command, envelope map[string]any, cfg Pa
 			return err
 		}
 	}
-	return writeLegacyPagedPayload(cmd, cfg, legacyEnvelope, resultEnvelope)
+	return writeLegacyPagedPayload(cmd, cfg, legacy, projected)
 }
 
 func writeLegacyPagedPayload(cmd *cobra.Command, cfg PagedMCPCommandConfig, legacy, projected map[string]any) error {
@@ -509,25 +430,6 @@ func pagedCommandResultProjection(legacy map[string]any, cfg PagedMCPCommandConf
 		copy[key] = value
 	}
 	return cfg.ResultProjection(copy)
-}
-
-func pagedCommandFrameworkMeta(cfg PagedMCPCommandConfig, meta pagingMetadata) (*output.Meta, error) {
-	frameworkMeta := &output.Meta{Count: output.NewCount(meta.Total)}
-	if meta.TruncatedWithinPage {
-		return frameworkMeta, fmt.Errorf("result was truncated within a page; lastCursor would skip retained page-tail items")
-	}
-	nextToken := ""
-	if meta.HasMore {
-		nextToken = cursorValueKey(meta.LastCursor, cfg.CursorKind)
-	}
-	pagination, err := output.NewPagination(!meta.HasMore, nextToken)
-	if err != nil {
-		return frameworkMeta, err
-	}
-	pagination.Pages = meta.Pages
-	pagination.Items = meta.Total
-	frameworkMeta.Pagination = pagination
-	return frameworkMeta, nil
 }
 
 func clampPagedCommandPageSize(args map[string]any, name string, remaining int) {
@@ -554,34 +456,36 @@ func clampPagedCommandPageSize(args map[string]any, name string, remaining int) 
 	}
 }
 
-func buildPagedCommandResult(envelope map[string]any, cfg PagedMCPCommandConfig, items *pagedCollection, meta pagingMetadata) map[string]any {
+func buildPagedCommandResult(envelope map[string]any, cfg PagedMCPCommandConfig, items *pagedCollection, read paging.Result, lastCursor any, failure error) map[string]any {
+	hasMore := read.HasMore || read.TruncatedWithinPage || failure != nil
 	_ = setJSONPath(envelope, cfg.ItemPath, items.Values())
-	_ = setJSONPath(envelope, cfg.HasMorePath, meta.HasMore)
-	_ = setJSONPath(envelope, cfg.CursorPath, meta.LastCursor)
-	paging := map[string]any{
-		"truncated":        meta.Truncated,
-		"hasMore":          meta.HasMore,
-		"sourceExhausted":  !meta.HasMore,
-		"requestSatisfied": meta.RequestSatisfied && !meta.Partial,
-		"lastCursor":       meta.LastCursor,
-		"pages":            meta.Pages,
-		"total":            meta.Total,
+	_ = setJSONPath(envelope, cfg.HasMorePath, hasMore)
+	_ = setJSONPath(envelope, cfg.CursorPath, lastCursor)
+	state := map[string]any{
+		"truncated":        !read.Complete,
+		"hasMore":          hasMore,
+		"sourceExhausted":  read.Complete,
+		"requestSatisfied": failure == nil && (read.Complete || read.StopReason == paging.StopMaxItems),
+		"lastCursor":       lastCursor,
+		"pages":            read.Pages,
+		"total":            items.Total(),
 	}
-	if meta.Partial {
-		paging["partial"] = true
-		paging["failedPage"] = meta.FailedPage
-		paging["failedCursor"] = meta.FailedCursor
-		paging["pagesFetched"] = meta.PagesFetched
-		paging["itemsFetched"] = meta.ItemsFetched
-		paging["error"] = meta.Error
-		paging["resumeCursorReliable"] = meta.ResumeCursorReliable
-		paging["hasMoreReliable"] = meta.HasMoreReliable
+	AddPagingOutcome(state, read)
+	if failure != nil {
+		state["partial"] = true
+		state["failedPage"] = read.FailurePage()
+		state["failedCursor"] = read.LastCursor
+		state["pagesFetched"] = read.Pages
+		state["itemsFetched"] = items.Total()
+		state["error"] = failure.Error()
+		state["resumeCursorReliable"] = read.HasMore
+		state["hasMoreReliable"] = read.HasMore || read.StopReason == paging.StopCursorCycle
 	}
-	if meta.TruncatedWithinPage {
-		paging["truncatedWithinPage"] = true
-		paging["resumeCursorReliable"] = false
+	if read.TruncatedWithinPage {
+		state["truncatedWithinPage"] = true
+		state["resumeCursorReliable"] = false
 	}
-	envelope["paging"] = paging
+	envelope["paging"] = state
 	if cfg.ProjectResult != nil {
 		envelope = cfg.ProjectResult(envelope)
 	}

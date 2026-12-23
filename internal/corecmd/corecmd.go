@@ -2137,12 +2137,13 @@ func attachContractPayload(cmd *cobra.Command, safety contract.SafetySpec, decl 
 		Title:       strings.TrimSpace(decl.Title),
 		Description: strings.TrimSpace(decl.Description),
 		Safety:      schemaSafetyFromDecl(safety),
+		RateLimit:   decl.RateLimit.Clone(),
 	}
 	if n := len(decl.Positionals); n > 0 {
 		payload.Positionals = append([]contract.RuntimeSchemaPositional(nil), decl.Positionals...)
 	}
 	if decl.DryRun != nil && strings.TrimSpace(decl.DryRun.PreviewKind) != "" {
-		d := *decl.DryRun
+		d := decl.DryRun.Clone()
 		d.PreviewKind = strings.TrimSpace(d.PreviewKind)
 		payload.DryRun = &d
 	}

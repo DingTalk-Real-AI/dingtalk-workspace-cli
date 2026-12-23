@@ -4,6 +4,7 @@
 package wiki
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -17,7 +18,7 @@ const wikiCopySourceIDRequirement = "--node 必须是稳定节点 ID；不接受
 var NodeList = readShortcut("+node-list", "严格分页列出知识库节点", "浏览知识库根目录或指定文件夹；只有显式 nodes:[] 才表示空目录，并完整保留 nextCursor/hasMore。", "nodes", "dws wiki +node-list --workspace <workspaceId> --format json", []shortcut.Flag{
 	{Name: "workspace", Type: shortcut.FlagString, Required: true, Desc: "知识库 ID"}, {Name: "folder", Type: shortcut.FlagString, Desc: "父节点 ID"}, {Name: "limit", Type: shortcut.FlagInt, Default: "50", Desc: "每页数量 1-50"}, {Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标", Aliases: []string{"page-token"}, AliasesVisible: true},
 }, []contract.ParamDecl{{Name: "workspace", Property: "workspaceId"}, {Name: "folder", Property: "folderId"}, {Name: "limit", Property: "pageSize"}, {Name: "cursor", Property: "pageToken"}}, func(rt *shortcut.RuntimeContext) error {
-	items, page, err := collectWikiPages(rt, "wiki/list_nodes", rt.Int("limit"), []string{"nodes", "items", "list"}, func(cursor string, size int) (map[string]any, error) {
+	items, page, err := collectWikiPages(rt, "wiki/list_nodes", rt.Int("limit"), []string{"nodes", "items", "list"}, func(ctx context.Context, cursor string, size int) (map[string]any, error) {
 		params := map[string]any{"workspaceId": rt.Str("workspace"), "pageSize": size}
 		if rt.Changed("folder") {
 			params["folderId"] = rt.Str("folder")
@@ -25,15 +26,14 @@ var NodeList = readShortcut("+node-list", "严格分页列出知识库节点", "
 		if cursor != "" {
 			params["pageToken"] = cursor
 		}
-		return rt.CallMCPData("doc", "list_nodes", params)
+		return rt.CallMCPReadDataContext(ctx, "doc", "list_nodes", params)
 	})
 	if err != nil {
 		return err
 	}
 	nodes := projectWikiRowsPreservingSource(items, nodeAliases())
 	out := map[string]any{"count": len(nodes), "nodes": nodes}
-	addWikiPagination(out, page)
-	return rt.Output(out)
+	return outputWikiPage(rt, out, page)
 })
 
 func nodeAliases() map[string][]string {
@@ -163,7 +163,7 @@ var NodeSearch = readShortcut("+node-search", "严格分页搜索知识库节点
 	if pageSize < 1 || pageSize > 30 {
 		return fmt.Errorf("--limit 必须是 1-30 之间的整数")
 	}
-	items, page, err := collectWikiPages(rt, "doc/search_documents", pageSize, []string{"documents", "docs", "nodes", "items", "list"}, func(cursor string, size int) (map[string]any, error) {
+	items, page, err := collectWikiPages(rt, "doc/search_documents", pageSize, []string{"documents", "docs", "nodes", "items", "list"}, func(ctx context.Context, cursor string, size int) (map[string]any, error) {
 		params := map[string]any{"workspaceIds": []string{rt.Str("workspace")}, "keyword": rt.Str("query"), "pageSize": size}
 		if rt.Changed("extensions") {
 			params["extensions"] = rt.StrSlice("extensions")
@@ -171,15 +171,14 @@ var NodeSearch = readShortcut("+node-search", "严格分页搜索知识库节点
 		if cursor != "" {
 			params["pageToken"] = cursor
 		}
-		return rt.CallMCPData("doc", "search_documents", params)
+		return rt.CallMCPReadDataContext(ctx, "doc", "search_documents", params)
 	})
 	if err != nil {
 		return err
 	}
 	nodes := projectWikiRowsPreservingSource(items, nodeAliases())
 	out := map[string]any{"count": len(nodes), "nodes": nodes}
-	addWikiPagination(out, page)
-	return rt.Output(out)
+	return outputWikiPage(rt, out, page)
 })
 
 var NodeCreate = writeShortcut("+node-create", "创建知识库节点并严格读回验证", "在知识库根目录或文件夹中创建文档、表格、白板、脑图或文件夹；只有新 nodeId、workspace、名称、类型和显式父文件夹读回一致才成功。", "dws wiki +node-create --workspace <workspaceId> --name \"新文档\" --format json", shortcut.RiskWrite, wikiWriteSafety(false), []shortcut.Flag{{Name: "workspace", Type: shortcut.FlagString, Required: true, Desc: "知识库 ID"}, {Name: "name", Type: shortcut.FlagString, Required: true, Desc: "节点名称"}, {Name: "type", Type: shortcut.FlagString, Default: "adoc", Desc: "节点类型", Enum: []string{"adoc", "axls", "able", "appt", "adraw", "amind", "folder"}}, {Name: "folder", Type: shortcut.FlagString, Desc: "父文件夹 ID"}}, []contract.ParamDecl{{Name: "workspace", Property: "workspaceId"}, {Name: "name", Property: "name"}, {Name: "type", Property: "type"}, {Name: "folder", Property: "folderId"}}, func(rt *shortcut.RuntimeContext) error {
@@ -387,7 +386,7 @@ var NodeDelete = writeShortcut("+node-delete", "删除知识库节点", "明确�
 })
 
 var FeedList = readShortcut("+feed-list", "严格分页列出知识库动态", "查看谁在何时创建、更新或评论了知识库内容；严格验证 feeds 数组并保留游标。", "feeds", "dws wiki +feed-list --workspace <workspaceId> --format json", []shortcut.Flag{{Name: "workspace", Type: shortcut.FlagString, Required: true, Desc: "知识库 ID 或 URL"}, {Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数量 1-20"}, {Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标"}, {Name: "exclude-file", Type: shortcut.FlagBool, Desc: "排除普通文件动态"}}, []contract.ParamDecl{{Name: "workspace", Property: "workspaceId"}, {Name: "limit", Property: "maxResults"}, {Name: "cursor", Property: "nextToken"}, {Name: "exclude-file", Property: "excludeFile"}}, func(rt *shortcut.RuntimeContext) error {
-	items, page, err := collectWikiPages(rt, "wiki/list_workspace_feeds", rt.Int("limit"), []string{"feeds", "items", "list"}, func(cursor string, size int) (map[string]any, error) {
+	items, page, err := collectWikiPages(rt, "wiki/list_workspace_feeds", rt.Int("limit"), []string{"feeds", "items", "list"}, func(ctx context.Context, cursor string, size int) (map[string]any, error) {
 		params := map[string]any{"workspaceId": rt.Str("workspace"), "maxResults": size}
 		if cursor != "" {
 			params["nextToken"] = cursor
@@ -395,15 +394,14 @@ var FeedList = readShortcut("+feed-list", "严格分页列出知识库动态", "
 		if rt.Changed("exclude-file") {
 			params["excludeFile"] = rt.Bool("exclude-file")
 		}
-		return rt.CallMCPData("wiki", "list_workspace_feeds", params)
+		return rt.CallMCPReadDataContext(ctx, "wiki", "list_workspace_feeds", params)
 	})
 	if err != nil {
 		return err
 	}
 	feeds := projectWikiRowsPreservingSource(items, map[string][]string{"id": {"id", "feedId"}, "type": {"type", "feedType", "action"}, "time": {"time", "createTime"}, "name": {"name", "title", "fileName"}, "nodeId": {"nodeId", "fileId"}})
 	out := map[string]any{"count": len(feeds), "feeds": feeds}
-	addWikiPagination(out, page)
-	return rt.Output(out)
+	return outputWikiPage(rt, out, page)
 })
 
 func init() {

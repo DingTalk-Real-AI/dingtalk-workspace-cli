@@ -223,6 +223,45 @@ func TestCrossPlatformCoverageContextSharedSourceHelpExplainsManifest(t *testing
 	}
 }
 
+func TestCrossPlatformCoverageContextConnectorSourceGuidance(t *testing.T) {
+	root := newECTrialTestRoot()
+	var help bytes.Buffer
+	root.SetOut(&help)
+	root.SetArgs([]string{"ec", "add-resource", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(help.String(), contextConnectorSourceExample) {
+		t.Fatal("add-resource help must include a complete connector manifest example")
+	}
+	sources, err := contextReadSources(contextManifest(t, contextConnectorSourceExample))
+	if err != nil || len(sources) != 1 || !contextHasConnectorSources(sources) {
+		t.Fatalf("invalid documented connector manifest: %v, %v", sources, err)
+	}
+	tool := executeSchemaQueryWithRoot(t, newECTrialTestRoot(), "--cli-path", "ec add-resource", "--compact")
+	param, _ := schemaContractMap(tool["parameters"])["sources-file"]["description"].(string)
+	for _, value := range []string{"EC_CONNECTOR", "OPEN_PLATFORM", "connector ls", "connector call", "pickerRefs", "resourceLocator", "expectedCapabilityVersion", "businessGroupId", "displayName"} {
+		if !strings.Contains(param, value) {
+			t.Errorf("compact sources-file schema omits %q", value)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageContextConnectorSourceRejectsInvalidSelection(t *testing.T) {
+	for _, tc := range []struct{ name, old, replacement, message string }{
+		{"wrong platform", "OPEN_PLATFORM", "DINGTALK", "EC_CONNECTOR / OPEN_PLATFORM"},
+		{"missing reference", "resourceLocator", "otherLocator", "缺少 selection.resourceLocator"},
+		{"unknown selection", "menuKey", "extra", "不支持连接器来源字段 selection.extra"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := contextManifest(t, strings.Replace(contextConnectorSourceExample, tc.old, tc.replacement, 1))
+			if _, err := contextReadSources(manifest); err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("expected %q, got %v", tc.message, err)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageContextSharedVariantsExplainEachUse(t *testing.T) {
 	root := newECTrialTestRoot()
 	for _, tc := range []struct {

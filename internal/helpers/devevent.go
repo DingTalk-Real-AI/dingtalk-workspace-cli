@@ -237,7 +237,7 @@ func devEventSafetyWrite() contract.SafetySpec {
 // devEventDryRun 是全树共用的 dry-run 声明：只出本地 invocation 预览，
 // 不为预览发起远端读取。
 func devEventDryRun() *contract.DryRunSpec {
-	return &contract.DryRunSpec{PreviewKind: "invocation", RemoteReads: false}
+	return contract.CoveredPreview(contract.DryRunPreviewInvocation, contract.DryRunTransportBarrier, false).WithLegacyShape()
 }
 
 // devEventInterface 声明这批叶子背后是未 pin 的远端适配器：op-app 上的事件

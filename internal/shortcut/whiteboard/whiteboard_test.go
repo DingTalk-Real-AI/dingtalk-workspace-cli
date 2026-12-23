@@ -199,6 +199,77 @@ func validStandaloneWhiteboardUpdateResponse(nodeID, mode string, previous, comm
 	return string(envelope)
 }
 
+func TestCrossPlatformCoverageWhiteboardExactQueryChecksActualVersion(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		for _, test := range []struct {
+			name, requested string
+			actual          any
+			wantError       bool
+		}{
+			{"exact version", "13", 13, false},
+			{"zero is explicit", "0", 0, false},
+			{"maximum version", "2147483647", 2147483647, false},
+			{"server ignored version", "13", 14, true},
+			{"server omitted version", "13", nil, true},
+			{"string is not version evidence", "13", "13", true},
+			{"negative response", "13", -1, true},
+		} {
+			t.Run(fmt.Sprintf("embedded=%t/%s", embedded, test.name), func(t *testing.T) {
+				tool := toolQueryStandalone
+				body := validStandaloneWhiteboardQueryResponse("wb", "all", 13, `[]`)
+				args := []string{"--node", "wb", "--view", "all", "--revision", test.requested}
+				if embedded {
+					tool, body = toolQuery, validWhiteboardQueryResponse(`[]`)
+					args = []string{"--node", "doc", "--part-id", "part", "--revision", test.requested}
+				}
+				var response map[string]any
+				if err := json.Unmarshal([]byte(body), &response); err != nil {
+					t.Fatal(err)
+				}
+				delete(response, "revision")
+				if test.actual != nil {
+					response["revision"] = test.actual
+				}
+				encoded, _ := json.Marshal(response)
+				caller := &whiteboardCoverageCaller{responses: map[string][]string{tool: {string(encoded)}}}
+				stdout, err := runWhiteboardCoverageOutput(t, Query, caller, "", args...)
+				if (err != nil) != test.wantError || len(caller.calls) != 1 || caller.calls[0].tool != tool {
+					t.Fatalf("exact query returned wrong result or fell back: %v %#v", err, caller.calls)
+				}
+				if fmt.Sprint(caller.calls[0].args["revision"]) != test.requested {
+					t.Fatalf("lost requested version: %#v", caller.calls)
+				}
+				if !test.wantError {
+					var result struct {
+						Data map[string]any `json:"data"`
+					}
+					if err := json.Unmarshal(stdout, &result); err != nil || result.Data["revision"] != float64(test.actual.(int)) {
+						t.Fatalf("lost actual version: %s %v", stdout, err)
+					}
+				}
+			})
+		}
+	}
+	for _, revision := range []string{"-1", "2147483648"} {
+		caller := &whiteboardCoverageCaller{}
+		if err := runWhiteboardCoverage(t, Query, caller, "", "--node", "doc", "--part-id", "part", "--revision", revision); err == nil || len(caller.calls) != 0 {
+			t.Fatalf("invalid revision reached server: %v %#v", err, caller.calls)
+		}
+	}
+	// A legacy response without DOC version remains valid only for an omitted
+	// revision. Optional version echoes are retained and validated when present.
+	for _, raw := range []string{``, `,"revision":13`, `,"revision":null`, `,"revision":2147483648`} {
+		body := validWhiteboardQueryResponse(`[]`)
+		body = strings.TrimSuffix(body, "}") + raw + "}"
+		caller := &whiteboardCoverageCaller{responses: map[string][]string{toolQuery: {body}}}
+		_, err := runWhiteboardCoverageOutput(t, Query, caller, "", "--node", "doc", "--part-id", "part")
+		wantError := strings.Contains(raw, "null") || strings.Contains(raw, "2147483648")
+		if (err != nil) != wantError || caller.calls[0].args["revision"] != nil {
+			t.Fatalf("legacy query drift: %v %#v", err, caller.calls)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageWhiteboardStandaloneReceiptRequestIDCompatibility(t *testing.T) {
 	expected, err := parseWhiteboardSource(`{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"text"}]}}`)
 	if err != nil {
@@ -698,18 +769,23 @@ func TestCrossPlatformCoverageWhiteboardUpdateReceiptSchemaAndRuntimeBranches(t 
 	properties := schema["properties"].(map[string]any)
 	receiptSchema := properties["receipt"].(map[string]any)
 	branches, ok := receiptSchema["oneOf"].([]any)
-	if !ok || len(branches) != 2 {
-		t.Fatal("receipt must declare mutually exclusive execution and preview branches")
+	if !ok || len(branches) != 3 {
+		t.Fatal("receipt must declare mutually exclusive legacy execution, preview and OP branches")
 	}
 	branchRequired := [][]any{
 		{"message", "createdNodeIds", "idMap", "deletedNodeCount"},
 		{"dryRun", "executed"},
 	}
-	for index, raw := range branches {
+	for index, raw := range branches[:2] {
 		branch := raw.(map[string]any)
 		if !reflect.DeepEqual(branch["required"], branchRequired[index]) || branch["additionalProperties"] != false {
 			t.Fatalf("receipt branch %d permits empty, partial or mixed receipts: %#v", index, branch)
 		}
+	}
+	opBranch := branches[2].(map[string]any)
+	opProps := opBranch["properties"].(map[string]any)
+	if opBranch["additionalProperties"] != false || opProps["receiptVersion"].(map[string]any)["const"] != "2.0" || opProps["status"].(map[string]any)["const"] != "APPLIED" {
+		t.Fatal("OP branch must discriminate a closed 2.0 APPLIED receipt")
 	}
 	previewProps := branches[1].(map[string]any)["properties"].(map[string]any)
 	for field, want := range map[string]bool{"dryRun": true, "executed": false} {
@@ -736,7 +812,12 @@ func TestCrossPlatformCoverageWhiteboardUpdateReceiptSchemaAndRuntimeBranches(t 
 		} else if !reflect.DeepEqual(state["not"], map[string]any{"required": []any{"source"}}) {
 			t.Fatal("executed result must not contain a full source snapshot")
 		}
-		if !reflect.DeepEqual(props["receipt"].(map[string]any)["required"], wantReceipt) {
+		if index == 0 {
+			choices := props["receipt"].(map[string]any)["anyOf"].([]any)
+			if len(choices) != 2 || !reflect.DeepEqual(choices[0].(map[string]any)["required"], wantReceipt) || !reflect.DeepEqual(choices[1].(map[string]any)["required"], []any{"receiptVersion"}) {
+				t.Fatal("executed state lost legacy or OP discriminator")
+			}
+		} else if !reflect.DeepEqual(props["receipt"].(map[string]any)["required"], wantReceipt) {
 			t.Fatalf("state %d is not bound to its receipt kind", index)
 		}
 	}

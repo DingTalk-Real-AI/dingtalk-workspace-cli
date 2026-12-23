@@ -1,5 +1,7 @@
 # 钉钉白板内容操作
 
+个人、团队和公共白板模板列表默认单页。例：`dws whiteboard template personal list --page-all --max-pages 3`。检查 `complete`、`stopReason` 和 `warnings`，中断时从 `partialResult.templates` 查看已读模板。续读使用同一范围、搜索词与返回的安全游标。
+
 OpenNodes 不是白板专属名称：独立脑图的 mind-v1 页面/主题树使用 [mind.md](./mind.md)，不能传给白板；仅提到 OpenNodes 而目标未明时先消歧。
 
 本页覆盖两个相互独立的目标，不能互相推断、转换或回退：
@@ -26,7 +28,15 @@ CLI 未提供 `--part-id` 时会寻址独立白板，但 Agent 必须先确认�
 读取已有白板或普通定位不需要额外 Reference。每个普通任务最多读取一份操作
 Reference；只有操作页仍缺少具体字段时，才读取一份精确协议章节。
 
-## Agent 带内容创建：先预览，再确认
+## 千问办公：直接创建和编辑
+
+仅使用调用方显式提供、CLI 校验后精确为 `DWS_AGENT_PRODUCT=qwenwork` 的产品标识（与 `x-dws-agent-product` 同源，含千仔，cloud/desktop 一致）。不自行设置，不依据 UI 或默认 IM 尾标推断；非法值报错。策略不代替鉴权，不适用于文件删除、权限、模板管理或文档卡片。
+
+- 意图和目标明确时，直接 `create-with-content` 或 `+update`，不自动 render、+diff、展示预览或等待确认，不传 `--yes`。主动预览仍可用；只要求预览或 dry-run 时不提交。
+- 追加、改内容、调布局、覆盖、删除内容都保留正常读取和结构检查。独立白板从 `+query` 取真实 revision 传 `--expected-revision`，创建和更新各用稳定 `--request-id`。覆盖指定 pageId，保留未删除内容，一次写入完整终态；冲突不得强写。未预览时省略 `--expected-source-digest`，不能伪造；显式提供则必须匹配。
+- 插图保留目标和资源检查。核验真实回执与同板读回，UNKNOWN 先只读对账。原子 `update` 也免确认，但不会替代 `+update` 的精确读回。跳过下面两个确认流程，继续执行通用契约。
+
+## 其他或未设置产品的 Agent 带内容创建：先预览，再确认
 
 用户要求新建日历、课表、流程图等需要 Agent 编排 OpenNodes 的白板时，
 预渲染是默认必经步骤，不以用户是否提到“预览”为条件：
@@ -46,7 +56,7 @@ Reference；只有操作页仍缺少具体字段时，才读取一份精确协�
 此规则限定 Agent 使用 OpenNodes 带内容创建；不新增 CLI 运行时强制拦截，
 不改变 MCP 入参回参。空白创建、直接套用模板、已有白板更新仍遵循各自流程。
 
-## Agent 更新：先 diff，再确认
+## 其他或未设置产品的 Agent 更新：先 diff，再确认
 
 更新只设一个用户确认点：先完成所需的 render 和必需的 +diff，再把视觉预览（如有）、差异与覆盖影响一起展示并一次确认；不要在 render 后先索要确认、获准后才补做 diff 再次询问。同一目标、revision、source 和模式已获确认后，直接提交；只有这些内容变化或出现未披露的实质风险才重新确认。
 
@@ -67,6 +77,39 @@ diff 不可用、失败或存在 blocker 时停止，不换原子 update 绕过�
 删除部分内容若需 overwrite，完整终态必须保留其余内容，并说明旧节点删除重建影响。
 此规则是 Agent 工作流要求，不新增 CLI 强制拦截、不改变 MCP 接口。
 
+## 精确版本查询与 OP 接口兼容
+
+`whiteboard query` 和 `whiteboard +query` 可传 `--revision 0..2147483647`。
+独立目标使用白板版本，内嵌目标使用承载 DOC 的版本；内嵌仍须提供真实 `nodeId + partId`。
+不传时保持最新查询。指定版本后必须收到匹配的顶层实际 `revision`；字段缺失、非法或
+错版均失败，只执行一次查询，不回退 latest。`+query` 保留实际 DOC 版本，原子查询
+保留原始 `resultJson`。旧服务默认查询可省略内嵌版本，但不能据此证明精确查询成功。
+
+查询版本不能代替写入提交证明。新 OP 实际返回 `writeReceipt.receiptVersion=2.0`
+时，原子 `update` 与 `+update` 校验其中的状态、目标、request/GUID、版本及映射关系；
+HSF 业务对象位于 `result`，服务端扁平输出仍保留 `writeReceipt`。原子命令保留原回包，
+`+update` 另按回执的实际提交版只读一次，再检查节点 ID、属性和 overwrite 数量。
+内嵌 `committedRevision` 是承载 DOC 版本；组合命令不会先读 latest 或回退 latest。
+
+`UNKNOWN` / `COMMITTED_UNVERIFIED` 始终失败并保留已有提交事实，不重发写入或
+重复上传；错误验证版不能替换原提交版。`NO_CHANGE` 的旧新端兼容尚未证明，保持失败，
+不能推造提交版或把空覆盖当作普通成功。没有真实恢复查询 API 时只给只读对账提示，
+不编造 `next_command`。Long 提交版超出精确查询范围时保留原值并报告未验证，不截断。
+
+旧 DOC 组合写允许终态说明位于外层 `message`，但仍须有完整 `resultJson` 节点回执并通过读回校验；不能仅凭说明文字判成功。
+旧服务不返回 `writeReceipt` 或 Java 可选字段为 null 时，保留旧 `resultJson`、参数和
+严格 ID/属性/数量断言。已识别的旧 DOC overwrite 网关会把缺省字段投影为
+`writeReceipt:{"createdNodeIds":null}`：仅在独立的旧 `resultJson` 回执通过目标、模式、
+ID 映射及数量校验后移除此占位，组合命令仍须读回核验；不产生 OP APPLIED、GUID 或验证版。
+其余非空新回执一旦出现，空对象、陌生版本或状态关系冲突均失败，不降级到旧成功路径。
+旧独立 CP 的顶层 `committedRevision` 不能当作新 OP GUID 归属证明。
+实际是否启用新 OP 仍以服务端真实能力和回执为准，不能仅从 CLI Help/Schema 推断。
+
+已确认的新 OP append 契约是在受理时检查 `expectedRevision`，受理后走标准 OT；
+后续 head 前进本身不应导致拒绝，此参数不构成提交时 CAS 或串行化保证。
+overwrite / 清页保持严格的单独准入。这里说明待接入契约，不表示当前公共写接口
+已经提供新 OP 状态或提交版本；公共写参数和旧 `resultJson` 兼容保持不变。
+
 ## 执行契约
 
 - 同一 profile，目标须有真实身份：独立白板使用 `nodeId`；内嵌白板使用承载文档
@@ -75,8 +118,8 @@ diff 不可用、失败或存在 blocker 时停止，不换原子 update 绕过�
 - 独立白板命令不传 `--part-id`；文档内嵌白板内容命令必须传真实非空 `--part-id`。
   Agent 先按用户目标确定类型，再构造参数；缺少身份、空值、权限、网络、Feature
   Switch 或 revision 冲突均须停止，不得切换或回退到另一目标。
-- Runtime 确认后执行层才添加 `--yes`；存储示例不得预置确认。
-- Agent 更新前必须执行 `+diff` 并等待差异确认。独立白板把 diff 返回的 `target.revision` 传给
+- 仅 `user_required` 的命令在 Runtime 确认后才添加 `--yes`；存储示例不得预置确认。
+- 非千问办公的 Agent 更新前必须执行 `+diff` 并等待差异确认。独立白板把 diff 返回的 `target.revision` 传给
   `+update --expected-revision`，两类白板都把 `sourceDigest` 传给
   `+update --expected-source-digest`；任一值或 source 变化都重新 diff 和确认。
 - 成功须同时满足终态 receipt、请求节点映射和同板读回；`verified=false`、partial、
@@ -127,10 +170,12 @@ diff 不可用、失败或存在 blocker 时停止，不换原子 update 绕过�
 | `dws whiteboard +diff` | read | 读取当前白板并预览 proposed OpenNodes 更新的节点、媒体与风险变化 |
 | `dws whiteboard +insert-image` | high-risk-write | 把本地 PNG/JPEG 插入已有文档内嵌或独立白板 |
 | `dws whiteboard +query` | read | 严格读取文档内嵌或独立白板的 OpenNodes 快照 |
-| `dws whiteboard +update` | high-risk-write | 确认后更新文档内嵌或独立白板并精确读回 |
+| `dws whiteboard +update` | high-risk-write | 按产品策略更新文档内嵌或独立白板并精确读回 |
 <!-- VISIBLE_SHORTCUTS_END -->
 
 ## 定位与调用
+
+下列示例含标准预览步骤。千问办公跳过 `render`、`+diff` 和相应摘要参数，更新用正常读取的版本；模板与导出按各自契约执行。
 
 文档内嵌白板和独立白板文件分别寻址。以下两组命令只展示各自已经明确的目标，
 不能把其中一组当作另一组的创建、发现或失败回退流程。
@@ -233,7 +278,7 @@ dws whiteboard export-get --job-id <JOB_ID> \
 这不改变更新规则：append 仍要求至少一个节点。普通空白创建仍优先使用文档创建能力。
 CLI 校验后只向 `create_whiteboard` 发送 `source` JSON 字符串，不接受或暴露 checkpoint。
 
-创建前视觉确认使用纯本地 `whiteboard render`。它不访问网络、不创建白板，只写入
+非千问办公创建前视觉确认使用纯本地 `whiteboard render`。它不访问网络、不创建白板，只写入
 SVG artifact，并返回规范化 `sourceDigest`、`fidelity` 和逐节点 warnings。Agent 必须
 展示 SVG、“近似预览”提示和 warnings 后停止执行，等待用户明确确认当前版本，不能在同一轮自动创建。最初的创建请求、Agent 自检和摘要匹配都不代表看过预览后的确认。用户要求修改时重新渲染、展示并再次等待确认；只有确认后才可添加 --yes，并把同一摘要传给
 `create-with-content --expected-source-digest`。摘要不一致时停止创建并重新渲染，不能
@@ -254,6 +299,10 @@ SVG artifact，并返回规范化 `sourceDigest`、`fidelity` 和逐节点 warni
    最多再 query 同一白板一次，按回执真实 ID 对账，不循环轮询。
 2. **提交状态不明**：连接中断、缺少回执或暂未读到节点，都不能证明未提交；
    停止写入，按同一稳定目标只读对账，仍不明确则报告阻塞，不重放。
+   更新遇到 `WHITEBOARD_RECOVERY_UNAVAILABLE` 或 `STATE_PROVIDER_UNAVAILABLE` 时，
+   内嵌板由 CLI 按原 node 和 part 至多读一次，`whiteboard_readback` 仅记录观察到的页数和节点数，
+   不证明提交成功或失败，不再轮询；独立板保留原 requestId 并核对内容和 revision。
+   保留 traceId 和错误码排查，不换号、改用覆盖或重复上传图片。
 3. **明确未提交**：仅本地预检未发请求，或服务端明确保证未提交/无副作用，才可
    修正相关字段后至多重试一次；`retryable=false` 的服务错误仍须先解决阻塞条件。
 

@@ -519,22 +519,26 @@ Env vars: `DWS_NO_SKILLS=1` (npm, `install.sh`, and `install.ps1`; skips the com
 The [shared Skill](./skills/multi/dingtalk-shared/SKILL.md) covers routing, authentication, output, and error handling. Product references and workflow scripts live with their respective Skills.
 
 <details>
-<summary><strong>Ready-made scripts</strong> — Python scripts for common multi-step workflows</summary>
+<summary><strong>Common workflows</strong> — native commands and helper scripts</summary>
 
-| Script | Description |
+| Command or script | Description |
 |--------|-------------|
 | `calendar_schedule_meeting.py` | Create event + add participants + find & book available meeting room |
-| `calendar_free_slot_finder.py` | Find common free slots across multiple people, recommend best meeting time |
-| `calendar_today_agenda.py` | View today/tomorrow/this week's schedule |
+| `dws calendar +suggest-time` / `+freebusy` | Check every participant, the time window and duration. Use busy intervals to find all common gaps. |
+| `calendar_today_agenda.py` | Discover and aggregate owned DingTalk and mail calendars across today/yesterday/tomorrow/week or a time window |
 | `import_records.py` | Batch import records from CSV/JSON into AITable |
 | `bulk_add_fields.py` | Batch add fields to an AITable data table |
 | `upload_attachment.py` | Upload attachment to AITable attachment field |
 | `todo_batch_create.py` | Batch create todos from JSON (with priority, due date, executors) |
 | `todo_daily_summary.py` | Summarize today/this week's incomplete todos |
 | `todo_overdue_check.py` | Scan overdue todos and output overdue list |
-| `contact_dept_members.py` | Search department by name and list all members |
-| `attendance_my_record.py` | View my attendance records for today/this week/specific date |
-| `attendance_team_shift.py` | Query team shift schedules and attendance statistics |
+| `dws contact +dept-members` | Resolve one department and list direct members. Confirm ambiguous names and check subdepartments separately. |
+| `dws contact user get-self` → `dws attendance record get --user <id> --date <date>` | Get personal attendance details for one day. Use `attendance +check-record` for raw punches only. |
+| `dws attendance shift list --users <ids> --start <date> --end <date>` | Read planned shifts for Monday–Friday or the requested dates. Limit each batch to 50 people and 7 days. Report missing batches. |
+| `dws oa +list-pending` → `oa approval detail` | Pass both epoch millisecond bounds and keep filters across pages. A null response cannot establish an empty list. |
+| `dws oa approval tasks` → `approve` or `reject` | Match each task to its instance, preview and confirm each decision, then check the records. Never replay successful items. |
+| `dws mail +triage` / `+search-mail` | Filter unread messages by account and local day with KQL. Check pagination before reporting totals. |
+| `dws mail message send` → `mail message verify` | Preview the sender, recipients, subject, `--content` and `--cc`. Send once after confirmation and verify the returned `internetMessageId`. |
 | [`report_received_today.py`](./skills/multi/dingtalk-misc/scripts/report_received_today.py) | Summarize received reports and use `dws report entry get` to read a selected report |
 
 </details>
@@ -823,6 +827,7 @@ See [`docs/robot-quickstart.md`](./docs/robot-quickstart.md) for the full 4-step
 |---------|---------|--------------|
 | Contact | `contact` | Look up users, departments, labels, roster profiles and dismissals; create enterprises and enterprise accounts; invite employees |
 | Chat / IM | `chat` (`im`) | Send / reply / search messages, group & member management, bot & webhook messaging, reactions, recall |
+| Conference | `conference` | Query deduplicated participant lists for ongoing and ended video meetings |
 | Calendar | `calendar` | Events CRUD, attendees, meeting rooms, free/busy & time suggestions |
 | Todo | `todo` | Create / list / update / complete tasks and comments |
 | Approval | `oa` | Approve / reject / revoke / transfer; query pending / initiated / CC instances and forms |
@@ -845,13 +850,6 @@ See [`docs/robot-quickstart.md`](./docs/robot-quickstart.md) for the full 4-step
 > Full command listing with usage scenarios: [`docs/command-index.md`](./docs/command-index.md). Run `dws --help` for the top-level tree, or `dws <service> --help` for any service's subcommands.
 
 > **Note on `chat bot`**: bot capabilities (`send-by-bot` / `recall-by-bot` / `add-bot` / `send-by-webhook` / bot search) are merged into the relevant `chat` subtrees (e.g. `dws chat message send-by-bot`, `dws chat group members add-bot`) so the agent-facing command surface stays flat and discoverable. There is no longer a separate top-level `bot` product.
-
-<details>
-<summary>Coming soon</summary>
-
-- `conference` (video meetings)
-
-</details>
 
 <h2 id="security-by-design">Security by Design</h2>
 

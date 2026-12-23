@@ -40,12 +40,9 @@ var Book = shortcut.Shortcut{
 	Service:     "calendar",
 	Command:     "+book",
 	Product:     "calendar",
-	Description: "创建日程，并可按姓名邀请参会人（自动解析 userId，失败自动回滚删除日程）",
-	Intent: "当你想快速排一个会/日程、并顺手把几位同事按姓名拉进来时使用；" +
-		"内部先建日程拿到 eventId，再把每个姓名解析成唯一 userId 批量加为参会人。" +
-		"如果加参会人失败，会自动删除刚建好的日程回滚，避免留下一个没人的空日程。" +
-		"会真实创建日程并发出参会邀请。",
-	Risk: shortcut.RiskWrite,
+	Description: "创建日程并按姓名或 userId 邀请参会人",
+	Intent:      "创建带参会人的日程时使用。--with 接受姓名或 userId，重名时传 userId。先确认全部参会人，再创建日程；邀请失败会回滚。--dry-run 通过 invitees 回显姓名(userId)。",
+	Risk:        shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium",
 		Confirmation: "user_required", Idempotency: "unknown",
@@ -58,15 +55,15 @@ var Book = shortcut.Shortcut{
 			CLIPath:        "calendar +book",
 			PrimaryCLIPath: "calendar +book",
 		},
-		Description: "创建日程，并可按姓名邀请参会人（自动解析 userId，失败自动回滚删除日程）",
+		Description: "创建日程并按姓名或 userId 邀请参会人",
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "创建日程，并可按姓名邀请参会人（自动解析 userId，失败自动回滚删除日程）",
-			UseWhen:      []string{"当你想快速排一个会/日程、并顺手把几位同事按姓名拉进来时使用；内部先建日程拿到 eventId，再把每个姓名解析成唯一 userId 批量加为参会人。如果加参会人失败，会自动删除刚建好的日程回滚，避免留下一个没人的空日程。会真实创建日程并发出参会邀请。"},
+			AgentSummary: "创建日程并按姓名或 userId 邀请参会人",
+			UseWhen:      []string{"创建带参会人的日程时使用。--with 接受姓名或 userId，重名时传 userId。先确认全部参会人，再创建日程；邀请失败会回滚。--dry-run 通过 invitees 回显姓名(userId)。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples: []string{
 				"dws calendar +book --title \"周会\" --start \"2026-03-10T14:00:00+08:00\" --end \"2026-03-10T15:00:00+08:00\"",
@@ -78,7 +75,7 @@ var Book = shortcut.Shortcut{
 		{Name: "title", Type: shortcut.FlagString, Desc: "日程标题", Required: true},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（ISO8601，如 2026-03-10T14:00:00+08:00）", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（ISO8601，如 2026-03-10T15:00:00+08:00）", Required: true},
-		{Name: "with", Type: shortcut.FlagString, Desc: "参会人姓名，逗号分隔（可选）"},
+		{Name: "with", Type: shortcut.FlagString, Desc: "参会人姓名或 userId，逗号分隔（可选）"},
 	},
 	Tips: []string{
 		`dws calendar +book --title "周会" --start "2026-03-10T14:00:00+08:00" --end "2026-03-10T15:00:00+08:00"`,
@@ -102,6 +99,7 @@ var Book = shortcut.Shortcut{
 		// creating the event, so an unknown/ambiguous name fails cheaply without
 		// leaving a dangling event behind.
 		var userIDs []string
+		invitees := []string{}
 		withPeople := rt.Changed("with") && strings.TrimSpace(rt.Str("with")) != ""
 		if withPeople {
 			for _, name := range strings.Split(rt.Str("with"), ",") {
@@ -114,9 +112,10 @@ var Book = shortcut.Shortcut{
 					return err
 				}
 				userIDs = append(userIDs, user.userID)
+				invitees = append(invitees, personLabel(user))
 			}
 			if len(userIDs) == 0 {
-				return apperrors.NewValidation("--with 需要至少一个有效的参会人姓名")
+				return apperrors.NewValidation("--with 需要至少一个有效的参会人姓名或 userId")
 			}
 		}
 
@@ -129,6 +128,7 @@ var Book = shortcut.Shortcut{
 				"executed":     false,
 				"wouldCreate":  createArgs,
 				"inviteeCount": len(userIDs),
+				"invitees":     invitees,
 			})
 		}
 

@@ -37,7 +37,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func TestRootHelpHidesCompatibilityOnlyCommands(t *testing.T) {
+func TestRootHelpListsVisibleServicesAndHidesInternalCommands(t *testing.T) {
 	cmd := NewRootCommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -47,10 +47,11 @@ func TestRootHelpHidesCompatibilityOnlyCommands(t *testing.T) {
 		t.Fatalf("root help: %v\n%s", err, out.String())
 	}
 	help := out.String()
-	if strings.Contains(help, "● conference") {
-		t.Fatalf("root help should hide conference compatibility command:\n%s", help)
+	if strings.Contains(help, "● catalog") || strings.Contains(help, "• catalog") {
+		t.Fatalf("root help should hide internal catalog command:\n%s", help)
 	}
 	for _, want := range []string{
+		"● conference",
 		"● dev",
 		"• aicard",
 		"• upgrade",

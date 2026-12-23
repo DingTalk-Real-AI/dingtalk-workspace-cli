@@ -277,6 +277,7 @@ func TestCrossPlatformCoverageRootFlagsPluginsAndOutputRemainingCoverage(t *test
 	}
 	_ = file.Close()
 
+	defer CloseFileLogger() // This test initializes the logger directly.
 	for _, flags := range []*GlobalFlags{nil, {Debug: true}, {Verbose: true}, {}} {
 		configureLogLevel(flags)
 	}

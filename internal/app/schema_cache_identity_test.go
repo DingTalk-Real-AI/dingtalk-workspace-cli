@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -80,6 +81,58 @@ func TestCrossPlatformCoverageProductionSchemaCacheIsNotCompileTimeEnabled(t *te
 	}
 	if identity, ok := cli.SchemaCacheFastPathIdentity(); ok {
 		t.Fatalf("root construction enabled compile-time Schema cache identity: %#v", identity)
+	}
+}
+
+func TestCrossPlatformCoverageWhiteboardSchemaCacheProductSwitch(t *testing.T) {
+	if !schemacache.PersistentBackendEnabled(runtime.GOOS, runtime.GOARCH) {
+		t.Skip("persistent cache backend is intentionally disabled on this target")
+	}
+	const phaseEnv = "DWS_TEST_WHITEBOARD_CACHE_PHASE"
+	phase := os.Getenv(phaseEnv)
+	if phase == "" {
+		isolateSchemaCacheHome(t)
+		t.Setenv(schemaCacheTestEnv, "1")
+		t.Setenv(schemaCacheDisableEnv, "")
+		for _, step := range []struct{ product, phase string }{
+			{"", "cold"}, {"qwenwork", "cold"}, {"other", "warm"}, {"qwenwork", "warm"}, {"", "warm"},
+		} {
+			child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+			child.Env = append(os.Environ(), "DWS_AGENT_PRODUCT="+step.product, phaseEnv+"="+step.phase)
+			if result, err := child.CombinedOutput(); err != nil {
+				t.Fatalf("product=%q cache=%s: %v\n%s", step.product, step.phase, err, result)
+			}
+		}
+		return
+	}
+
+	before, hit := cli.SchemaCacheFastPathIdentity()
+	if hit != (phase == "warm") {
+		t.Fatalf("before Schema query: disk identity loaded=%t, expected %s cache", hit, phase)
+	}
+	direct := os.Getenv("DWS_AGENT_PRODUCT") == "qwenwork"
+	confirmation, action := "user_required", "await_user_confirmation"
+	if direct {
+		confirmation, action = "not_required", "preview_complete"
+	}
+	for _, path := range []string{"whiteboard create-with-content", "whiteboard update", "whiteboard +update", "whiteboard +insert-image"} {
+		payload := executeShortcutSchemaQuery(t, "--cli-path", path)
+		description := schemaContractString(payload["description"])
+		if description == "" || strings.Contains(description, "千问办公") != direct || payload["confirmation"] != confirmation || payload["effect"] != "write" {
+			t.Fatalf("%s: description=%q confirmation=%v effect=%v", path, description, payload["confirmation"], payload["effect"])
+		}
+	}
+	render := executeShortcutSchemaQuery(t, "--cli-path", "whiteboard render")
+	result, _ := render["result"].(map[string]any)
+	schema, _ := result["data_schema"].(map[string]any)
+	properties, _ := schema["properties"].(map[string]any)
+	next, _ := properties["nextAction"].(map[string]any)
+	if next["const"] != action || render["confirmation"] != "user_required" {
+		t.Fatalf("render: nextAction=%v confirmation=%v", next["const"], render["confirmation"])
+	}
+	after, ok := cli.SchemaCacheFastPathIdentity()
+	if !ok || (hit && before.BuildID != after.BuildID) {
+		t.Fatal("Schema cache identity missing or changed on a warm read")
 	}
 }
 
@@ -181,7 +234,7 @@ func isolateSchemaCacheHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(testHome) })
-	t.Setenv("HOME", testHome)
+	setTestHome(t, testHome)
 	cacheBase := filepath.Join(testHome, ".cache")
 	if runtime.GOOS == "darwin" {
 		cacheBase = filepath.Join(testHome, "Library", "Caches")

@@ -39,6 +39,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/safety"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
+	whiteboardcore "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/configmeta"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
@@ -412,6 +413,7 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 	if networkErr != nil {
 		return executor.Result{}, networkErr
 	}
+	beginRemoteWork(ctx)
 	if r.transport == nil {
 		return r.fallback.Run(ctx, invocation)
 	}
@@ -1045,6 +1047,33 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		return executor.Result{}, err
 	}
 
+	// A whiteboard receipt can retain a committed/unknown write even when the
+	// original downstream code resembles an auth failure. Never replay that
+	// write through authentication recovery or discard its nested evidence.
+	if invocation.CanonicalProduct == "whiteboard" && (invocation.Tool == whiteboardcore.EmbeddedUpdateTool || invocation.Tool == whiteboardcore.StandaloneUpdateTool) {
+		receipt, receiptErr := whiteboardcore.NormalizeWriteReceipt(callResult.Content, invocation.Tool, invocation.Params)
+		if receiptErr != nil {
+			return executor.Result{}, receiptErr
+		}
+		if receipt != nil && callResult.IsError {
+			return executor.Result{}, receipt.Failure("mcp_tool_error", nil)
+		}
+		if receipt != nil {
+			// APPLIED is also committed evidence: a later classifier must not
+			// trigger authentication replay, and scan failures must retain ACK.
+			scanReport, scanErr := r.scanContent(callResult.Content)
+			if scanErr != nil {
+				return executor.Result{}, receipt.Failure("response_scan_failed", scanErr)
+			}
+			invocation.Implemented = true
+			response := map[string]any{"endpoint": transport.RedactURL(endpoint), "content": callResult.Content}
+			if r.includeScanReport && scanReport.Scanned {
+				response["safety"] = scanReport
+			}
+			return executor.Result{Invocation: invocation, Response: response}, nil
+		}
+	}
+
 	// ---- Edition hook gets first dibs (preserves overlay PATError passthrough) ----
 	if fn := edition.Get().ClassifyToolResult; fn != nil {
 		if editionErr := fn(callResult.Content); editionErr != nil {
@@ -1249,6 +1278,17 @@ func (r *runtimeRunner) executeStdioInvocationAtEndpoint(
 			apperrors.WithOperation("tools/call"),
 			apperrors.WithReason("stdio_error"),
 		)
+	}
+
+	// Preserve whiteboard business evidence before the stdio isError projection.
+	if invocation.CanonicalProduct == "whiteboard" && (invocation.Tool == whiteboardcore.EmbeddedUpdateTool || invocation.Tool == whiteboardcore.StandaloneUpdateTool) {
+		receipt, receiptErr := whiteboardcore.NormalizeWriteReceipt(callResult.Content, invocation.Tool, invocation.Params)
+		if receiptErr != nil {
+			return executor.Result{}, receiptErr
+		}
+		if receipt != nil && callResult.IsError {
+			return executor.Result{}, receipt.Failure("mcp_tool_error", nil)
+		}
 	}
 
 	if callResult.IsError {

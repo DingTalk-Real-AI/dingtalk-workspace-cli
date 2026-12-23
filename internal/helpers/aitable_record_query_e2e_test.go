@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -184,7 +185,7 @@ func TestCrossPlatformCoverageRecordQueryCLIFailsClosedE2E(t *testing.T) {
 
 func TestCrossPlatformCoverageRecordQueryCLIInitialCursorE2E(t *testing.T) {
 	caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
-		recordQueryTextStep(`{"records":[]}`),
+		recordQueryTextStep(`{"records":[],"hasMore":false}`),
 	}}
 	if out, err := runRecordQueryCLI(t, caller, "--cursor", "resume-from-here", "--page-limit", "0"); err != nil || out == "" {
 		t.Fatalf("resume query = %q, %v", out, err)
@@ -402,5 +403,101 @@ func TestNonResumableCursorResponseError(t *testing.T) {
 		if typed.ExecutionStarted == nil || *typed.ExecutionStarted != executionStarted {
 			t.Fatalf("executionStarted = %#v, want %v", typed.ExecutionStarted, executionStarted)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageRecordQueryRejectsUnprovenEmptyAndProtectionCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		steps []recordQueryE2EStep
+		stop  string
+	}{
+		{"empty without endpoint evidence", []recordQueryE2EStep{recordQueryTextStep(`{"records":[]}`)}, "missing_pagination"},
+		{"changing cursors on empty pages", []recordQueryE2EStep{
+			recordQueryTextStep(`{"records":[],"nextCursor":"a"}`),
+			recordQueryTextStep(`{"records":[],"nextCursor":"b"}`),
+			recordQueryTextStep(`{"records":[],"nextCursor":"c"}`),
+		}, "empty_pages"},
+		{"protection cursor hidden by malformed metadata", []recordQueryE2EStep{
+			recordQueryTextStep(`{"records":[{"recordId":"stale"}],"nextCursor":"old"}`),
+			recordQueryTextStep(`{"hasMore":"invalid","data":{"pagination":{"cursor":"error-v1:INVALID_CURSOR"}}}`),
+		}, "fetch_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &recordQueryE2ECaller{steps: tc.steps}
+			out, err := runRecordQueryCLI(t, caller, "--page-limit", "0")
+			var typed *apperrors.Error
+			if out != "" || !errors.As(err, &typed) || len(caller.calls) != len(tc.steps) {
+				t.Fatalf("out=%q calls=%d err=%v", out, len(caller.calls), err)
+			}
+			incomplete, _ := typed.Details["incomplete_result"].(map[string]any)
+			if tc.name == "protection cursor hidden by malformed metadata" &&
+				(typed.Details["discard_previous_results"] != true || incomplete["cursor"] != nil || incomplete["records"] != nil || typed.Details["partialResult"] != nil) {
+				t.Fatalf("stale query data escaped: %#v", typed.Details)
+			}
+			if fmt.Sprint(incomplete["stopReason"]) != tc.stop {
+				t.Fatalf("stopReason = %v, want %s", incomplete["stopReason"], tc.stop)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordQueryGuardCursorShape(t *testing.T) {
+	for _, tc := range []struct {
+		payload map[string]any
+		want    string
+	}{
+		{},
+		{map[string]any{"nextCursor": "ordinary"}, ""},
+		{map[string]any{"result": map[string]any{"next_cursor": "  error-v1:invalid "}}, "error-v1:invalid"},
+	} {
+		if got := RecordQueryGuardCursor(tc.payload); got != tc.want {
+			t.Fatalf("guard(%#v) = %q", tc.payload, got)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageAtomicRecordQueryTimeoutAndFailureCodes(t *testing.T) {
+	t.Run("before first page", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		caller := &aitableTestCaller{}
+		out := installAitableDeps(t, caller)
+		err := recordQueryFetchAll(ctx, nil, 1)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Reason != "timeout" || !typed.Retryable ||
+			apperrors.ExitCode(err) != 1 || out.Len() != 0 || len(caller.calls) != 0 {
+			t.Fatalf("out=%q err=%#v calls=%d", out.String(), err, len(caller.calls))
+		}
+	})
+	t.Run("deadline while pacing pages", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		caller := &aitableTestCaller{responses: []string{`{"records":[{"recordId":"kept"}],"nextCursor":"resume"}`}}
+		out := installAitableDeps(t, caller)
+		if err := recordQueryFetchAll(ctx, nil, 3); err != nil || len(caller.calls) != 1 ||
+			!strings.Contains(out.String(), `"stopReason": "deadline"`) ||
+			!strings.Contains(out.String(), `"nextCursor": "resume"`) {
+			t.Fatalf("out=%s err=%v calls=%d", out.String(), err, len(caller.calls))
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"expired session", &CLIError{Code: CodeAuthTokenExpired, Message: "HTTP 401"}, 2},
+		{"PAT permission", &apperrors.PATError{RawJSON: `{"success":false,"code":"PAT_NO_PERMISSION"}`}, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
+				recordQueryTextStep(`{"records":[{"recordId":"kept"}],"nextCursor":"resume"}`),
+				{err: tc.err},
+			}}
+			out, err := runRecordQueryCLI(t, caller, "--page-limit", "2")
+			if out != "" || apperrors.ExitCode(err) != tc.code || len(caller.calls) != 2 {
+				t.Fatalf("out=%q error=%v calls=%d", out, err, len(caller.calls))
+			}
+		})
 	}
 }

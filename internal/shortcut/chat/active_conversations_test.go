@@ -30,6 +30,9 @@ func executeActiveConversationsContextForTest(t *testing.T, parent context.Conte
 	t.Helper()
 	helpers.InitDepsForTest(t, caller)
 	cmd := corecmd.New(shortcut.FromShortcut(ActiveConversations))
+	if err := cmd.Flags().Set("page-all", "true"); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Flags().Set("page-delay", "0"); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +51,21 @@ func executeActiveConversationsContextForTest(t *testing.T, parent context.Conte
 		return nil, err
 	}
 	if err := ActiveConversations.Execute(rt); err != nil {
+		var paged *helpers.PagedReadFailure
+		if errors.As(err, &paged) {
+			if stdout.Len() != 0 {
+				t.Fatalf("failure leaked success: %s", stdout.String())
+			}
+			b, marshalErr := json.Marshal(paged.PartialResult)
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
+			}
+			var partial map[string]any
+			if decodeErr := json.Unmarshal(b, &partial); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			return partial, err
+		}
 		return nil, err
 	}
 	code, emitted, err := output.EmitStoredResult(cmd)
@@ -59,12 +77,6 @@ func executeActiveConversationsContextForTest(t *testing.T, parent context.Conte
 		t.Fatalf("decode output: %v\n%s", err, stdout.String())
 	}
 	wantCode := 0
-	if envelope["outcome"] == "partial_failure" {
-		wantCode = apperrors.ExitCodePartial
-		if envelope["ok"] != false || envelope["error"] != nil {
-			t.Fatalf("partial envelope = %#v", envelope)
-		}
-	}
 	if code != wantCode || stderr.Len() != 0 {
 		t.Fatalf("code=%d want=%d stderr=%s", code, wantCode, stderr.String())
 	}
@@ -268,12 +280,13 @@ func TestCrossPlatformCoverageActiveConversationsLaterPageFailurePreservesVerifi
 			}}
 			if second == "" {
 				caller.failProductToolAt = map[string]int{activeConversationsOperation: 2}
+				caller.failProductAtCause = map[string]error{activeConversationsOperation: apperrors.NewAPI("failed read")}
 			}
 			envelope, err := executeActiveConversationsForTest(t, caller, map[string]string{
 				"start": "2026-09-07", "end": "2026-09-08", "limit": "10",
 			})
-			if err != nil {
-				t.Fatal(err)
+			if err == nil || apperrors.ExitCode(err) != 1 {
+				t.Fatalf("expected API failure: %v", err)
 			}
 			batch := assertActiveConversationsPartialForTest(t, envelope, 1, 1, "cursor-2")
 			row := batch["conversations"].([]any)[0].(map[string]any)
@@ -287,29 +300,15 @@ func TestCrossPlatformCoverageActiveConversationsLaterPageFailurePreservesVerifi
 	}
 }
 
-func assertActiveConversationsPartialForTest(t *testing.T, envelope map[string]any, pages, count int, cursor string) map[string]any {
+func assertActiveConversationsPartialForTest(t *testing.T, batch map[string]any, pages, count int, cursor string) map[string]any {
 	t.Helper()
-	if envelope["ok"] != false || envelope["outcome"] != "partial_failure" {
-		t.Fatalf("expected partial failure: %#v", envelope)
+	if batch["count"] != float64(count) || batch["pagesFetched"] != float64(pages) || batch["complete"] != false || batch["nextCursor"] != cursor || batch["hasMore"] != true || len(batch["warnings"].([]any)) == 0 {
+		t.Fatalf("verified aggregate or continuation lost: %#v", batch)
 	}
-	data := envelope["data"].(map[string]any)
-	succeeded := data["succeeded"].([]any)
-	failed := data["failed"].([]any)
-	if data["total"] != float64(2) || len(succeeded) != 1 || len(failed) != 1 || len(data["unknown"].([]any)) != 0 {
-		t.Fatalf("partial ledger = %#v", data)
-	}
-	batch := succeeded[0].(map[string]any)
-	if batch["id"] != "completed-pages" || batch["count"] != float64(count) || batch["pagesFetched"] != float64(pages) || batch["complete"] != false {
-		t.Fatalf("verified aggregate = %#v", batch)
-	}
-	failure := failed[0].(map[string]any)["error"].(map[string]any)
+	failure := batch["failure"].(map[string]any)
 	details := failure["details"].(map[string]any)
 	if details["failedPage"] != float64(pages+1) || details["failedCursor"] != cursor || failure["message"] == "" || failure["type"] == "" {
 		t.Fatalf("failed page = %#v", failure)
-	}
-	pagination := envelope["meta"].(map[string]any)["pagination"].(map[string]any)
-	if pagination["endpoint_exhausted"] != false || pagination["next_token"] != cursor || pagination["pages"] != float64(pages) {
-		t.Fatalf("partial continuation = %#v", pagination)
 	}
 	return batch
 }
@@ -317,11 +316,11 @@ func assertActiveConversationsPartialForTest(t *testing.T, envelope map[string]a
 func TestCrossPlatformCoverageActiveConversationsEmptyPageThenFailure(t *testing.T) {
 	caller := &larkAlignmentCaller{
 		responses:         map[string]string{activeConversationsOperation: `{"result":{"conversationMessagesList":[],"hasMore":true,"nextCursor":"cursor-2"}}`},
-		failProductToolAt: map[string]int{activeConversationsOperation: 2},
+		failProductToolAt: map[string]int{activeConversationsOperation: 2}, failProductAtCause: map[string]error{activeConversationsOperation: apperrors.NewAPI("failed read")},
 	}
 	envelope, err := executeActiveConversationsForTest(t, caller, map[string]string{"start": "2026-09-07", "end": "2026-09-08"})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || apperrors.ExitCode(err) != 1 {
+		t.Fatalf("expected API failure: %v", err)
 	}
 	assertActiveConversationsPartialForTest(t, envelope, 1, 0, "cursor-2")
 }
@@ -407,14 +406,11 @@ func TestCrossPlatformCoverageActiveConversationsCancelPaginationWait(t *testing
 	caller.afterRead = func() { time.AfterFunc(20*time.Millisecond, cancel) }
 	started := time.Now()
 	envelope, err := executeActiveConversationsContextForTest(t, ctx, caller, map[string]string{"start": "2026-09-07", "end": "2026-09-08", "page-delay": "60000"})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation lost: %v", err)
 	}
 	if time.Since(started) > 2*time.Second || len(caller.calls) != 1 {
 		t.Fatalf("cancellation failed to stop paging: %#v", caller.calls)
 	}
 	assertActiveConversationsPartialForTest(t, envelope, 1, 0, "cursor-2")
-	if err := waitActiveConversationPage(ctx, 0); !errors.Is(err, context.Canceled) {
-		t.Fatalf("zero-delay path ignored cancellation: %v", err)
-	}
 }

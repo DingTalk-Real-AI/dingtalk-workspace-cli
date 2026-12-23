@@ -104,7 +104,7 @@ func TestCrossPlatformCoverageSchemaFormatAlternativesRejectInvalidAnnotations(t
 		{"multiple values", []string{"[]", "[]"}, "", "invalid or conflicting"},
 		{"explicit format", []string{`[{"format":"date"},{"format":"date-time"}]`}, "date-time", "invalid or conflicting"},
 		{"invalid json", []string{"["}, "", "anyOf:"},
-		{"unknown branch field", []string{`[{"pattern":".*"}]`}, "", "unknown field"},
+		{"unknown branch field", []string{`[{"unexpected":".*"}]`}, "", "unknown field"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := &cobra.Command{Use: "sample"}
@@ -143,5 +143,36 @@ func TestCrossPlatformCoverageSchemaFormatAlternativesPayloadAndProvenance(t *te
 	delete(registry.Products[0].Tools[0].Parameters[0].FieldProvenance, "anyOf")
 	if err := validateFinalSchemaProvenanceCoverage(registry); err == nil || !strings.Contains(err.Error(), "has no provenance for anyOf") {
 		t.Fatalf("missing provenance accepted: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageCatalogFormatAlternativesLocalSearchTime(t *testing.T) {
+	cmd := &cobra.Command{Use: "sample"}
+	cmd.Flags().String("time", "", "RFC3339")
+	union := []contract.FormatAlternative{{Format: "date"}, {Format: "date-time"}, {Pattern: contract.LocalSearchTimePattern}}
+	decl := contract.ParamDecl{Name: "time", AnyOf: union}
+	if err := contractfinal.ApplyParamDecls(cmd, []contract.ParamDecl{decl}); err != nil {
+		t.Fatal(err)
+	}
+	params, err := runtimeCommandParameterSpecs(cmd, "sample.run", RuntimeSchemaConstraints{})
+	if err != nil || len(params) != 1 || params[0].Format != "" || !reflect.DeepEqual(params[0].AnyOf, union) {
+		t.Fatalf("declaration not rendered: %v, %v", params, err)
+	}
+	p, err := params[0].ToPayload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := validCatalogToolEntry()
+	entry["parameters"].(map[string]any)["base-id"].(map[string]any)["anyOf"] = p["anyOf"]
+	if err := ValidateCatalogStructure(catalogPayload(t, entry)); err != nil {
+		t.Fatal(err)
+	}
+	decl.AnyOf = []contract.FormatAlternative{{Format: "date"}, {Pattern: ".*"}}
+	if err := contractfinal.ApplyParamDecls(cmd, []contract.ParamDecl{decl}); err == nil {
+		t.Fatal("unreviewed pattern accepted by declaration")
+	}
+	cmd.Flags().Lookup("time").Annotations[runtimeannotate.AnnotationFlagAnyOf] = []string{`[{"format":"date"},{"pattern":".*"}]`}
+	if _, err := runtimeCommandParameterSpecs(cmd, "sample.run", RuntimeSchemaConstraints{}); err == nil {
+		t.Fatal("unreviewed pattern accepted via annotation")
 	}
 }

@@ -481,6 +481,10 @@ func FlagInfoFromCommand(cmd *cobra.Command) []FlagInfo {
 		appendFlagInfo(&infos, seen, f)
 	})
 
+	for i := range infos {
+		flag := cmd.Flags().Lookup(infos[i].Name)
+		infos[i].RootPersistent = flag != nil && cmd.Root().PersistentFlags().Lookup(flag.Name) == flag
+	}
 	return infos
 }
 

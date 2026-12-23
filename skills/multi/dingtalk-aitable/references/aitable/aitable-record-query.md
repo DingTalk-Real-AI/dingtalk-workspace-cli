@@ -1,5 +1,7 @@
 # record query — 查询记录
 
+使用 `+table-copy` 时，记录回读可能返回 `verified_with_projection`。按[记录写入回执](../aitable-record-ops.md)转述不可逐值证实的字段与警告，保留原回执。
+
 ## 只评审失效游标恢复
 
 用户仅要求核对 Schema、评审分页失败的恢复边界时，沿用用户指定的原子或 Shortcut 入口，只查询一次其 compact Schema，不执行业务读写。回答先用下列三点短结论覆盖全部安全边界，不按单个错误展开长篇推导后才补充另一错误；用户未要求原理或操作细节时，到此结束，不套用下方实际查询流程：
@@ -50,15 +52,17 @@ Flags:
 
 ## Shortcut 限定请求页数
 
-```bash
-dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --page-limit 2 --format json
-```
-
-- `+record-query --page-limit` 接受正整数，需使用单一身份。已发出的失败请求和小页回退都占额度，`--limit` 仍限制返回条数。完整读取和按 ID 查询分别使用 `--all` 和 `--record-ids`，两者均与此限页参数互斥。
+- 限制普通扫描的请求次数时，使用 `+record-query` 的独立请求预算 `--page-limit`（正整数，单一身份）。已发出的失败请求和小页回退都占额度，`--limit` 仍限制返回条数。该预算与 `--all`、`--record-ids` 互斥，不要加 `--page-all`。
 - 成功时 `data.pageRequests` 是本次请求次数，`data.page` 是交付结果所读的页数。以 `data.stopReason` 区分请求额度耗尽（`page_limit`）、达到记录数上限（`record_limit`）、服务端结束（`endpoint_exhausted`，包括真实空末页）和成功页之间中断（`interrupted`，保留已成功读取的记录和续读游标）。
 - `data.hasMore=true` 时，保持原查询条件并将 `data.nextCursor` 原样传给下一次的 `--cursor`。回退重新读取时从本次调用的起始游标开始，有效的续读点取最终成功尝试的游标。失效游标沿用上方的恢复规则。
 
 ## 自动翻页（--all + --page-limit）
+
+原子命令 `record query` 用 `--all` 启动自动翻页，页数上限仅在此时生效。例如，已获授权的非分析明细最多读 2 页，若仍有更多记录则返回非零退出码和续读信息。
+
+```bash
+dws aitable record query --base-id <BASE_ID> --table-id <TABLE_ID> --all --page-limit 2 --format json
+```
 
 - `--all` 仅用于用户已明确许可的完整逐行明细或逐条业务操作；它不是数据分析接口。未经明确许可，禁止 `record query --all`、无限制分页、整表导出或拉取大量字段。
 - 非分析原始记录过滤、排序和 Top N 直接使用 `record query` 的服务端 filters/sort/limit；自然语言统计先走 `aitable ask --format json`。仅明确执行已写 SQL/指定底层命令，或 ask 明确失败且非认证/权限拒绝并说明原因后，才按原意图分流：单表直接标量、分组或去重统计使用 `record stats` / `record group-stats`；JOIN、字段间算术、聚合后派生、分档、日期运算、窗口计算和汇总结果排名使用 `dws aitable psql`。禁止因任一服务端能力报错、超时或查询编写困难而全量拉取记录后在 Agent、本地脚本或电子表格中计算。
@@ -68,7 +72,7 @@ dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --page-limit
 - 同一有效分页会话的 `base-id/table-id/filters/sort/query/field-ids/limit` 必须保持不变，禁止无故重发第一页、复用旧会话 cursor、修改排序或自行构造 cursor；失效快照必须按下方例外规则丢弃整轮结果并重新开始。
 - 只有自动分页输出 `complete=true`，或手动分页时 `data.nextCursor` 为空，才表示完整结束。普通扫描某页恰好返回 `limit` 条时，服务端可能返回 `nextCursor`；用它续页后若调用成功、`records=[]` 且 `nextCursor` 为空，这是正常的末页探测，应正常完成，不能报错、重试或判定漏查。
 - 成功页的 `records=[]` 本身既不是错误也不是结束条件：`nextCursor` 非空就继续，`nextCursor` 为空就正常结束。
-- 达到 page-limit、普通网络错误、缺少 `records` 的空响应、非法响应或 cursor 循环时，命令返回非零结构化错误；错误详情保留已取记录和续传 cursor。必须标记结果不完整，禁止把 partial 当 success 或据此给出全量结论。只有错误未声明快照失效且确实提供有效断点时才可续传；不能自行给所有错误补出恢复 cursor。
+- 查看 `complete`、`stopReason` 和 `warnings`，确认读到了哪些记录。达到页数上限仍返回非零错误。命令临近时限时返回已读页，`complete=false` 且 `stopReason=deadline`。仅在返回有效游标且没有快照失效时按原条件续读。后续请求失败时检查 `error.details.partialResult`，旧的 `error.details.incomplete_result` 仍可用于恢复。
 
 ### 失效游标例外（优先于普通断点续传）
 

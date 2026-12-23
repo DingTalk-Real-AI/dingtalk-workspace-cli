@@ -148,17 +148,13 @@ func TestCrossPlatformCoverageRecordFieldReadFailureKeepsReceipt(t *testing.T) {
 					t.Fatalf("missing write/error facts: output=%s err=%#v", out, err)
 				}
 				result := typed.Details["result"].(compositeResult)
-				if result.Status != "unknown" || result.Verification["status"] != "pending" || len(result.CompletedSteps) != 1 || result.CompletedSteps[0].Result == nil || !strings.Contains(mustJSONText(t, result), "r1") || !strings.Contains(result.Verification["error"].(string), cause.Error()) {
+				if result.Status != "unknown" || result.Verification["readback"] != "unavailable" || len(result.CompletedSteps) != 1 || result.CompletedSteps[0].Result == nil || !strings.Contains(mustJSONText(t, result), "r1") || !strings.Contains(result.Verification["error"].(string), cause.Error()) {
 					t.Fatal("lost receipt or falsely reported value mismatch", result)
 				}
 				if command == "+record-upsert-by-key" && result.Checkpoint["recordId"] != "r1" {
 					t.Fatal("lost the ID obtained during read-back", result.Checkpoint)
 				}
-				wantReads := 1
-				if command == "+record-upsert" || command == "+record-batch-create" || (command == "+record-upsert-by-key" && !existing) {
-					wantReads = 3
-				}
-				if writes != 1 || reads != wantReads {
+				if writes != 1 || reads != 1 {
 					t.Fatalf("write replay or unbounded metadata reads: writes=%d fields=%d", writes, reads)
 				}
 			})
@@ -238,11 +234,15 @@ func TestCrossPlatformCoverageRecordCreateDelayedReadback(t *testing.T) {
 					if reads != 3 || waits != 2 || result.Verification["status"] != "pending" {
 						t.Fatal("unbounded retry or false success", reads, waits, result)
 					}
-				case "cancelled", "metadata cancelled":
+				case "cancelled":
 					if !errors.Is(err, context.Canceled) || reads != 1 || waits != 1 {
 						t.Fatal("cancellation ignored", err, reads, waits)
 					}
-					if mode == "metadata cancelled" && command == "+record-upsert-by-key" && result.Checkpoint["recordId"] != "r1" {
+				case "metadata cancelled":
+					if !errors.Is(err, cause) || reads != 1 || waits != 0 {
+						t.Fatal("metadata failure was retried", err)
+					}
+					if command == "+record-upsert-by-key" && result.Checkpoint["recordId"] != "r1" {
 						t.Fatal("cancellation lost observed record ID", result.Checkpoint)
 					}
 				case "read error":
@@ -298,7 +298,7 @@ func TestCrossPlatformCoverageRecordVerificationDirectoryAndRecovery(t *testing.
 			{text: raw},
 		}}
 		_, err := runRecordBatchCLI(t, caller, "+record-update", []map[string]any{{"recordId": "r1", "cells": map[string]any{"标题": "任务"}}})
-		if !isPendingRecordReadback(err) || len(caller.calls) != 3 || caller.calls[0].tool != "update_records" || caller.calls[2].tool != "get_fields" {
+		if err == nil || isPendingRecordReadback(err) || len(caller.calls) != 3 || caller.calls[0].tool != "update_records" || caller.calls[2].tool != "get_fields" {
 			t.Fatalf("directory=%s err=%v calls=%v", raw, err, caller.calls)
 		}
 	}
@@ -311,25 +311,20 @@ func TestCrossPlatformCoverageRecordVerificationDirectoryAndRecovery(t *testing.
 		{text: `{"data":{"fieldList":[{"id":"F","name":"金额","type":"number"}]},"hasMore":false,"nextCursor":"echoed"}`},
 	}}
 	out, err := runRecordBatchCLI(t, caller, "+record-upsert", []map[string]any{{"cells": map[string]any{"金额": 42}}, {"cells": map[string]any{"金额": 42}}})
-	if err != nil || !strings.Contains(out, `"status": "verified"`) {
-		t.Fatalf("output=%s err=%v", out, err)
-	}
-	for i, tool := range []string{"record_upsert", "query_records", "get_fields", "query_records", "get_fields"} {
-		if len(caller.calls) != 5 || caller.calls[i].tool != tool {
-			t.Fatal("unexpected retry sequence", caller.calls)
-		}
+	if err == nil || out != "" || isPendingRecordReadback(err) || len(caller.calls) != 3 {
+		t.Fatalf("metadata failure triggered retry: out=%s err=%v calls=%v", out, err, caller.calls)
 	}
 }
 
 func TestCrossPlatformCoverageRecordVerificationCannotGuessOrHideMismatch(t *testing.T) {
 	for _, tc := range []struct {
-		cells   map[string]any
-		fields  string
-		pending bool
+		cells    map[string]any
+		fields   string
+		readback string
 	}{
-		{map[string]any{"标题": "任务"}, `[{"id":"F","name":"标题"},{"id":"G","name":"标题"}]`, true},
-		{map[string]any{"标题": "甲", "F": "乙"}, `[{"id":"F","name":"标题"}]`, true},
-		{map[string]any{"标题": "wrong"}, `[{"id":"F","name":"标题"}]`, false},
+		{map[string]any{"标题": "任务"}, `[{"id":"F","name":"标题"},{"id":"G","name":"标题"}]`, "unavailable"},
+		{map[string]any{"标题": "甲", "F": "乙"}, `[{"id":"F","name":"标题"}]`, "unavailable"},
+		{map[string]any{"标题": "wrong"}, `[{"id":"F","name":"标题"}]`, "mismatch"},
 	} {
 		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{
 			{text: `{"updatedCount":1}`},
@@ -337,8 +332,10 @@ func TestCrossPlatformCoverageRecordVerificationCannotGuessOrHideMismatch(t *tes
 			{text: `{"fields":` + tc.fields + `}`},
 		}}
 		out, err := runRecordBatchCLI(t, caller, "+record-update", []map[string]any{{"recordId": "r1", "cells": tc.cells}})
-		if err == nil || out != "" || isPendingRecordReadback(err) != tc.pending || len(caller.calls) != 3 {
-			t.Fatalf("output=%s err=%v pending=%v calls=%v", out, err, tc.pending, caller.calls)
+		diagnostics := map[string]any{}
+		addRecordReadbackDiagnostics(diagnostics, err)
+		if err == nil || out != "" || diagnostics["readback"] != tc.readback || len(caller.calls) != 3 {
+			t.Fatalf("output=%s err=%v readback=%v calls=%v", out, err, diagnostics, caller.calls)
 		}
 	}
 }

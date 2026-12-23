@@ -1,18 +1,18 @@
 # OA 审批核心参考
 
-本文件只保留 OA 高频查询、角色路由和写操作闭环。已知命令直接执行；只有 leaf 参数或安全语义不确定时读取精确 compact Schema，只有 Cobra flag 不确定时读取精确 leaf Help，不要加载产品级 Catalog。
+已知命令直接执行。参数或安全语义不明时只查对应 leaf 的 compact Schema，Cobra flag 不明时查该 leaf 的 Help。不要加载产品级 Catalog。
 
 ## 按需加载
 
 | 当前任务 | 读取范围 |
 |---|---|
-| 查询表单、待处理、我发起、我处理、抄送、详情、任务、记录、管理员列表 | 只读本文件 |
-| 同意、拒绝、转交、评论、追加抄送、撤销 | 本文件足够；遇到错误再按 shared 契约读取对应错误 reference |
-| 发起审批、预测流程、组装表单字段 | 继续读 [oa-create.md](oa-create.md)；按其中条件加载控件和节点 reference |
-| 下载链接、下载/预览授权、上传审批附件 | 继续读 [oa-attachments.md](oa-attachments.md) |
-| 创建审批模板、更新审批模板、模板 JSON 文档模式 | 继续读 [oa-template-write.md](oa-template-write.md)；按其中索引加载控件和节点 reference |
+| 表单、个人和管理员列表、详情、任务、记录查询 | 只读本文件 |
+| 同意、拒绝、转交、评论、追加抄送、撤销 | 只读本文件，报错再按 shared 契约查错误说明 |
+| 发起审批、预测流程、组装字段 | [oa-create.md](oa-create.md)，按需查控件和节点 |
+| 下载链接、下载/预览授权、上传附件 | [oa-attachments.md](oa-attachments.md) |
+| 创建、更新模板及模板 JSON 文档模式 | [oa-template-write.md](oa-template-write.md)，按索引查控件和节点 |
 
-不要为普通查询预读创建、控件、节点、附件或模板写入全文。
+普通查询不预读专项文档。
 
 ## 角色来源是对象身份的一部分
 
@@ -20,20 +20,22 @@
 
 | 用户意图 | 唯一主来源 | 说明 |
 |---|---|---|
-| 待我处理、我要审批 | `dws oa approval list-pending` | 只有这里返回的当前任务可作为审批人操作对象 |
+| 待我处理、我要审批 | `dws oa +list-pending` 或 `dws oa approval list-pending` | 只处理当前账号待办中的任务 |
 | 抄送我的、CC 我的 | `dws oa approval list-cc` | 不得用 pending、executed、submitted 或 admin 实例替代 |
 | 我发起/提交过的审批 | `dws oa approval list-submitted` | 支持可选关键词；适合个人全景和模糊定位 |
 | 已知模板和时间范围，查我发起的实例 | `dws oa approval list-initiated` | `processCode` 来自真实表单或详情 |
 | 我处理过的审批 | `dws oa approval list-executed` | 不等于当前待处理，也不等于抄送关系 |
 | 企业内某模板的审批、管理员统计 | `dws oa approval list-by-admin` | 仅在用户明确管理员意图且当前账号有权限时使用 |
 
-实例可被 `detail` 访问只证明“可访问”，不证明它属于用户指定的角色关系。主来源无目标时，不得静默切换来源寻找相似对象；管理员权限失败时也不得用个人列表冒充管理员结果。
+`detail` 可访问不证明角色关系。主来源无目标时不得静默切换来源。管理员权限失败时不得用个人列表替代。
 
-四类个人审批列表使用当前登录身份；切换组织或账号使用全局 `--profile`，不通过 `--user-id` 覆盖当前用户。
+个人列表使用登录身份。切换组织或账号用全局 `--profile`，不得用 `--user-id` 覆盖。
 
-`list-pending` 明确为空时，结论仅限“当前无待处理”；除非用户另行要求，不得改查 `list-submitted` 或 `list-initiated`。
+当前范围完整且待办为空时只报该范围无匹配，不得改查 `list-submitted` 或 `list-initiated`。
 
 ## 查询收敛与分页
+
+抄送用 `dws oa +list-cc`。默认只返回当前页。非空页缺 `hasMore` 时只补读一次，空页确认结束，非空则从该页续查。取前两页用 `--page-all --page-limit 2`。核对 `complete`、`stopReason`、`warnings`，中断时只引用 `partialResult`，不推断无审批。
 
 ### 时间字段与兼容入口
 
@@ -46,13 +48,13 @@
 - 需要直接按日期查待办：`dws oa approval list-pending --create-time-from 2026-11-20 --create-time-to 2026-11-30`。
 - `+my-initiated` 当前不要求起止时间。需要“这个月发起的审批”，先按用户时区明确自然月边界，再用 `dws oa +list-submitted --create-time-from 2026-11-01 --create-time-to 2026-11-30`；不要把无时间的 `+my-initiated` 当成本月筛选。
 
-1. 先按用户给出的角色、时间范围和关键词查询。
-2. 若返回明确空结果，只在有业务依据时放宽一个条件，例如去掉关键词或扩大到用户允许的时间范围；说明放宽内容。放宽后已有候选就停止继续拆词或枚举同义词。
-3. 若响应给出 `hasMore`、`nextCursor`、总数或其他未读完证据，按用户要求继续分页。用户要求“全部/完整”时必须读到 endpoint exhaustion；没有分页证据时不要盲翻页。
-4. 合理放宽后仍明确为空，立即交付“指定来源内无匹配”，不要切换角色来源。空结果可以是正确业务结果。
-5. 候选定位阶段只保留必要字段；选中后再调用 `detail`、`tasks`、`records`，不要为无关候选读取完整详情。只读任务要求字段或后续查询时，少量近似候选不应成为停点：逐个执行所需读取并按候选分组交付；只有写操作必须先选定唯一模板或实例。
+1. 固定用户指定的角色、时间和关键词。
+2. 确认读完仍为空，有依据才放宽一个条件（如去除关键词），说明变化且不超授权范围。有候选就停止扩展。
+3. 按 `hasMore`、续页标识或总数判断余页。“全部”须确认读完，无证据不盲翻。
+4. 放宽后仍明确为空就报告指定来源无匹配，不切换角色。
+5. 定位时只取必要字段，选定后才读详情、任务或记录。只读请求涉及多个近似候选时逐个查证并分组交付，写入前须唯一定位每个对象。
 
-这里没有固定“最多两次查询”的机械限制；每次扩展都必须有新证据或明确业务理由。
+没有固定“最多两次查询”的机械限制，每次扩展须有新证据或业务理由。
 
 ## 目标绑定与写操作闭环
 
@@ -65,7 +67,7 @@
 
 缺少或不匹配任何一项都停止。用户说“就是这条”只确认此前摘要中的同一实例；重新搜索到的相似对象必须重新核对。业务前提检查失败时，不得在审批意见里宣称该前提已满足。
 
-写操作的确认要求以精确 leaf Schema 的最终 `confirmation` 为准。需要确认时先展示对象、动作和影响，得到明确同意后才追加 `--yes`。写后按真实返回和对应读取命令验证，不得仅凭退出码、对象可访问或另一种附件能力宣称成功。
+按精确叶子的确认要求执行，仅在要求且已确认时追加 `--yes`。写后核对业务字段，退出码或能访问对象不足以证明成功。
 
 ## 证据绑定
 
@@ -80,13 +82,15 @@
 ### 待处理审批及完整上下文
 
 ```bash
-dws oa approval list-pending --create-time-from "<yyyy-MM-dd>" --create-time-to "<yyyy-MM-dd>" --query "<可选关键词>" --page 1 --limit 20 --format json
+dws oa +list-pending --start 1785513600000 --end 1786118399999 --page 1 --limit 20 --query "补卡" --format json
 dws oa approval detail --instance-id <processInstanceId> --format json
 dws oa approval tasks --instance-id <processInstanceId> --format json
 dws oa approval records --instance-id <processInstanceId> --format json
 ```
 
-`list-pending` 的创建/完成时间筛选使用 `yyyy-MM-dd`，不再接受旧的 `--start/--end`；还可按 `--process-code` 或 `--originator-user-id` 收窄。先选定真实实例，再读取详情、当前任务和处理记录。需要排序时转换毫秒时间戳为当前时区后比较。
+示例查上海时间 2026 年 8 月 1–7 日待办中的“补卡”。近 7 天按请求重算起止毫秒，精确时段再核对 `createTime`，缺时间不能断定匹配。保留关键词、模板和发起人筛选（`--query`、`--process-code`、`--originator-user-id`）。`--limit` 为 1–100，有后页按 `meta.pagination.next_token` 的页码续传 `--page`。核对 `instances` 和 `complete`，`null` 不作空页。中断保留 `partialResult` 并说明缺页，不能报零。仅完整成功的空数组可报无匹配。需排序时按真实创建时间比较。
+
+`+list-pending` 为兼容入口，不在公开快捷命令目录。从目标行取 `processInstanceId`，按需查详情。成功回执中的 `result.formComponentValues` 才是表单字段，缺失不当空表。
 
 ### 个人审批全景
 
@@ -136,6 +140,10 @@ dws oa approval list-by-admin --process-code <processCode> --start "<ISO-8601>" 
 
 ## 审批处理闭环
 
+批量同意或拒绝须先读完所选范围的待办，再逐项核对 `detail` 和 `tasks`，指定实例也不例外。只认本人当前唯一可办的数字 `taskId`，缺失、歧义或不能精确表示时停止，禁选首项或传占位值。
+
+按顺序预览总数、排除项及每项实例、任务、业务明细、动作、意见与影响。**逐项获确认**后才提交该项，变化须重审。按下表逐项回读，区分成功、失败和未知。未决先查证，禁止重放成功项，仅将确认未生效且仍需处理的项重新预览并确认。
+
 | 意图 | 前置 | 写命令 | 写后验证 |
 |---|---|---|---|
 | 同意 | `list-pending → detail/tasks/records` | `dws oa approval approve --instance-id <id> --task-id <taskId> --remark "<意见>" --format json` | `detail` + `records` + 必要时 `list-executed` |
@@ -172,15 +180,6 @@ dws oa approval list-by-admin --process-code <processCode> --start "<ISO-8601>" 
 - 业务错误先读 JSON 中的 `retryable`、`retry_after_seconds`、`next_retry_at`、`hint` 和 `actions`；只有明确可重试才重试，参数变体不重置预算。
 - 权限错误、不可重试错误或重复业务错误立即停止，不切换角色来源或相邻能力碰运气。
 - 预留最终答复时间；没有成功字段和写后证据时明确说“未完成”。
-
-## 自动化脚本
-
-| 场景 | 用法 |
-|---|---|
-| 查看 7 天待审批并逐条显示详情 | `python scripts/oa_pending_review.py --days 7` |
-| 批量同意/拒绝 | `python scripts/oa_batch_approve.py --action approve --days 7` |
-
-批量决策仍需逐项核对对象、业务前提和最终 Schema 的确认要求；不要因脚本批量执行而跳过验证。
 
 <!-- VISIBLE_SHORTCUTS_START -->
 ## Shortcuts（无专用脚本/recipe 时优先）

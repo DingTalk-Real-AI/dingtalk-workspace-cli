@@ -78,10 +78,7 @@ func devMCPContract(cmd *cobra.Command, tool, cliPath, description string, dryRu
 		},
 	}
 	if dryRun {
-		decl.DryRun = &contract.DryRunSpec{
-			PreviewKind: contract.DryRunPreviewInvocation,
-			RemoteReads: false,
-		}
+		decl.DryRun = contract.CoveredPreview(contract.DryRunPreviewInvocation, contract.DryRunTransportBarrier, false).WithLegacyShape()
 	}
 	return decl
 }

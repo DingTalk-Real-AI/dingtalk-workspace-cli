@@ -21,7 +21,8 @@ const (
 	ReasonPolicyDisabled = "policy_disabled"
 	// ReasonBatchDecryptFailed marks a batch decrypt call that returned no
 	// per-message results at all.
-	ReasonBatchDecryptFailed = "batch_decrypt_failed"
+	ReasonBatchDecryptFailed        = "batch_decrypt_failed"
+	ReasonBatchDecryptLimitExceeded = "crypto_batch_limit_exceeded"
 	// ReasonUnmatchedDecryptResult marks a policy-allowed decrypt request that
 	// could not be attributed to any unambiguous item in the batch response.
 	ReasonUnmatchedDecryptResult = "unmatched_decrypt_result"
@@ -65,6 +66,14 @@ type DecryptTargets struct {
 // CollectDecryptItems gathers each message and its immediate quote. The chat
 // shortcut also opts in to its existing traversal of forwarded messages.
 func CollectDecryptItems(messages []map[string]any, includeForwarded bool) ([]messagecrypto.BatchDecryptItem, DecryptTargets) {
+	return CollectDecryptItemsWithFallback(messages, includeForwarded, "")
+}
+
+// CollectDecryptItemsWithFallback behaves like CollectDecryptItems, using
+// fallbackConversationID for messages that carry no conversation identity
+// (such as grouped search responses that hold openConversationId on the group).
+func CollectDecryptItemsWithFallback(messages []map[string]any, includeForwarded bool, fallbackConversationID string) ([]messagecrypto.BatchDecryptItem, DecryptTargets) {
+	fallbackConversationID = strings.TrimSpace(fallbackConversationID)
 	items := make([]messagecrypto.BatchDecryptItem, 0)
 	targets := DecryptTargets{
 		byKey:       map[decryptItemKey][]DecryptTarget{},
@@ -97,6 +106,9 @@ func CollectDecryptItems(messages []map[string]any, includeForwarded bool) ([]me
 	var walk func(map[string]any)
 	walk = func(message map[string]any) {
 		conversationID := decryptID(ConversationID(message))
+		if conversationID == "" {
+			conversationID = fallbackConversationID
+		}
 		add(message, conversationID, false)
 		if quote := quotedMessageMap(message); quote != nil {
 			quoteConversationID := decryptID(ConversationID(quote))
@@ -171,6 +183,10 @@ func (targets DecryptTargets) ApplyBatchDecryptResult(
 ) (int, []map[string]any) {
 	decryptedCount := 0
 	failures := make([]map[string]any, 0, len(result.Failures))
+	allowedSet := make(map[decryptItemKey]struct{}, len(allowed))
+	for _, req := range allowed {
+		allowedSet[decryptItemKey{conversationID: req.ConversationID, messageID: req.MessageID}] = struct{}{}
+	}
 	accounted := make(map[decryptItemKey]bool, len(allowed))
 	for _, item := range result.Items {
 		if item.Status != "" && item.Status != "success" {
@@ -187,13 +203,20 @@ func (targets DecryptTargets) ApplyBatchDecryptResult(
 			}
 			continue
 		}
-		if key, ok := targets.rewriteKey(item); ok {
+		key, ok := targets.resolveKey(item.MessageID, item.ConversationID)
+		if !ok {
+			continue
+		}
+		if _, permitted := allowedSet[key]; !permitted {
+			continue
+		}
+		if _, rewritten := targets.rewriteKey(item); rewritten {
 			decryptedCount++
 			accounted[key] = true
 		}
 	}
 	for _, item := range result.Failures {
-		failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, item.Reason))
+		failures = append(failures, BatchDecryptFailureForItemResult(item))
 		if key, ok := targets.resolveKey(item.MessageID, item.ConversationID); ok {
 			accounted[key] = true
 		}
@@ -341,6 +364,34 @@ func decryptFailure(messageID, conversationID, reason string) map[string]any {
 		failure["conversationId"] = strings.TrimSpace(conversationID)
 	}
 	return failure
+}
+
+// BatchDecryptFailureForItemResult preserves the server counts on over-limit failures.
+func BatchDecryptFailureForItemResult(item messagecrypto.BatchDecryptItemResult) map[string]any {
+	if item.Reason == ReasonBatchDecryptLimitExceeded {
+		failure := decryptFailureWithHint(item.MessageID, item.ConversationID,
+			ReasonBatchDecryptLimitExceeded, batchLimitHint(item))
+		failure["errorCode"] = messagecrypto.BatchLimitExceededCode
+		if item.ActualCount > 0 {
+			failure["actualCount"] = item.ActualCount
+		}
+		if item.MaxBatchSize > 0 {
+			failure["maxBatchSize"] = item.MaxBatchSize
+		}
+		return failure
+	}
+	return decryptFailure(item.MessageID, item.ConversationID, item.Reason)
+}
+
+func batchLimitHint(item messagecrypto.BatchDecryptItemResult) string {
+	if strings.TrimSpace(item.Hint) != "" {
+		return item.Hint
+	}
+	if item.MaxBatchSize > 0 {
+		return fmt.Sprintf("服务端批量解密上限为 %d 条，请将单批条数控制在 %d 条以内，分批提交后重试。",
+			item.MaxBatchSize, item.MaxBatchSize)
+	}
+	return "本次提交超过服务端批量解密上限被整批拒绝，请减少单批条数分批重试。"
 }
 
 func decryptFailureWithHint(messageID, conversationID, reason, hint string) map[string]any {

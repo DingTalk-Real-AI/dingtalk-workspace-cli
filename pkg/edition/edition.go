@@ -19,6 +19,10 @@ package edition
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
@@ -207,6 +211,11 @@ type Hooks struct {
 var (
 	mu      sync.RWMutex
 	current = defaultHooks()
+
+	registryMu                  sync.RWMutex
+	registeredStaticServers     []ServerInfo
+	registeredSupplementServers []ServerInfo
+	registeredVisibleProducts   []string
 )
 
 // Get returns the active edition hooks (never nil).
@@ -224,6 +233,165 @@ func Override(h *Hooks) {
 	mu.Lock()
 	defer mu.Unlock()
 	current = h
+}
+
+// Update applies fn to a shallow copy of the active edition hooks while holding
+// the package lock, then publishes the updated hooks. A nil fn is a no-op.
+func Update(fn func(*Hooks)) {
+	if fn == nil {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	hooks := *current
+	fn(&hooks)
+	current = &hooks
+}
+
+// RegisterStaticServer registers an additional static MCP server endpoint.
+// Registered static servers are merged into defaultHooks().StaticServers() and
+// their IDs are included in defaultHooks().VisibleProducts(). Panics if ID or
+// Endpoint is empty/has surrounding whitespace, or if ID duplicates any built-in
+// or previously registered server ID.
+func RegisterStaticServer(info ServerInfo) {
+	registerServer(&registeredStaticServers, info)
+}
+
+// RegisterSupplementServer registers an additional supplement MCP server endpoint.
+// Registered supplement servers are merged into defaultHooks().SupplementServers()
+// without automatically adding their IDs to defaultHooks().VisibleProducts().
+// Panics if ID or Endpoint is empty/has surrounding whitespace, or if ID
+// duplicates any built-in or previously registered server ID.
+func RegisterSupplementServer(info ServerInfo) {
+	registerServer(&registeredSupplementServers, info)
+}
+
+// RegisterVisibleProduct registers an additional visible product ID merged into
+// defaultHooks().VisibleProducts(). Panics if id is empty or has surrounding
+// whitespace. Duplicate IDs are deduplicated.
+func RegisterVisibleProduct(id string) {
+	if id == "" || strings.TrimSpace(id) != id {
+		panic(fmt.Sprintf("edition: invalid visible product ID %q", id))
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if slices.Contains(registeredVisibleProducts, id) {
+		return
+	}
+	registeredVisibleProducts = append(registeredVisibleProducts, id)
+	sort.Strings(registeredVisibleProducts)
+}
+
+func registerServer(target *[]ServerInfo, info ServerInfo) {
+	if info.ID == "" || strings.TrimSpace(info.ID) != info.ID {
+		panic(fmt.Sprintf("edition: invalid server ID %q", info.ID))
+	}
+	if info.Endpoint == "" || strings.TrimSpace(info.Endpoint) != info.Endpoint {
+		panic(fmt.Sprintf("edition: invalid server endpoint %q for %q", info.Endpoint, info.ID))
+	}
+	cloned := cloneServerInfo(info)
+
+	registryMu.Lock()
+	defer registryMu.Unlock()
+
+	if hasServerID(openStaticServers(), cloned.ID) ||
+		hasServerID(openSupplementServers(), cloned.ID) ||
+		hasServerID(registeredStaticServers, cloned.ID) ||
+		hasServerID(registeredSupplementServers, cloned.ID) {
+		panic(fmt.Sprintf("edition: duplicate server ID %q", cloned.ID))
+	}
+
+	*target = append(*target, cloned)
+	sort.Slice(*target, func(i, j int) bool {
+		return (*target)[i].ID < (*target)[j].ID
+	})
+}
+
+func cloneServerInfo(info ServerInfo) ServerInfo {
+	cloned := info
+	if info.Prefixes != nil {
+		cloned.Prefixes = append([]string(nil), info.Prefixes...)
+	}
+	return cloned
+}
+
+func hasServerID(servers []ServerInfo, id string) bool {
+	for _, s := range servers {
+		if s.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultStaticServers() []ServerInfo {
+	base := openStaticServers()
+	registryMu.RLock()
+	extra := make([]ServerInfo, len(registeredStaticServers))
+	for i, s := range registeredStaticServers {
+		extra[i] = cloneServerInfo(s)
+	}
+	registryMu.RUnlock()
+
+	out := make([]ServerInfo, 0, len(base)+len(extra))
+	for _, s := range base {
+		out = append(out, cloneServerInfo(s))
+	}
+	out = append(out, extra...)
+	return out
+}
+
+func defaultSupplementServers() []ServerInfo {
+	base := openSupplementServers()
+	registryMu.RLock()
+	extra := make([]ServerInfo, len(registeredSupplementServers))
+	for i, s := range registeredSupplementServers {
+		extra[i] = cloneServerInfo(s)
+	}
+	registryMu.RUnlock()
+
+	out := make([]ServerInfo, 0, len(base)+len(extra))
+	for _, s := range base {
+		out = append(out, cloneServerInfo(s))
+	}
+	out = append(out, extra...)
+	return out
+}
+
+func defaultVisibleProducts() []string {
+	base := openVisibleProducts()
+	registryMu.RLock()
+	extraStatic := make([]string, len(registeredStaticServers))
+	for i, s := range registeredStaticServers {
+		extraStatic[i] = s.ID
+	}
+	extraVisible := append([]string(nil), registeredVisibleProducts...)
+	registryMu.RUnlock()
+
+	out := make([]string, 0, len(base)+len(extraStatic)+len(extraVisible))
+	seen := make(map[string]bool, len(base)+len(extraStatic)+len(extraVisible))
+	for _, id := range base {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for _, id := range extraStatic {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for _, id := range extraVisible {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // ClawType returns the message-display identity for the active edition.

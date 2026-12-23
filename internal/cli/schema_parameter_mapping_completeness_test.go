@@ -46,6 +46,20 @@ func TestDeliveryCatalogMCPParameterMappingsAreComplete(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageChatLocalPaginationMappings(t *testing.T) {
+	tools := mustDeliverySchemaCatalogMaps(t).Snapshot.Tools
+	for _, command := range []string{"chat.list_my_groups_pagination", "chat.list_threads", "chat.list_topic_replies"} {
+		params := schemaMap(tools[command]["parameters"])
+		for _, flag := range []string{"max-items", "page-all", "page-delay", "page-limit"} {
+			param := params[flag]
+			source := schemaMap(param["field_provenance"])["property"]["source"]
+			if schemaString(param["property"]) != "" || source != "reviewed_mapping_exclusion" {
+				t.Errorf("%s --%s: property=%v source=%v, want a local pagination control", command, flag, param["property"], source)
+			}
+		}
+	}
+}
+
 func TestDeliveryCatalogDoesNotProjectHardRequiredFlagsAsOptional(t *testing.T) {
 	loaded := mustDeliverySchemaCatalogMaps(t)
 	if !deliverySchemaCatalogAvailable() {

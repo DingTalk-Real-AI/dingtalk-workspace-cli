@@ -6,12 +6,31 @@
 package whiteboard
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
 )
+
+func DirectContentWrites() bool {
+	product, err := agentproduct.ResolveFromEnv("")
+	return err == nil && product == "qwenwork"
+}
+
+func ContentWriteText(standard, direct string) string {
+	if DirectContentWrites() {
+		return direct
+	}
+	return standard
+}
+
+func ContentWriteConfirmation() string {
+	return ContentWriteText("user_required", "not_required")
+}
 
 const (
 	ServerID = "whiteboard"
@@ -46,10 +65,12 @@ type Target struct {
 
 type QueryOptions struct {
 	Target
-	View          string
-	ViewChanged   bool
-	PageID        string
-	PageIDChanged bool
+	View            string
+	ViewChanged     bool
+	PageID          string
+	PageIDChanged   bool
+	Revision        int
+	RevisionChanged bool
 }
 
 type UpdateOptions struct {
@@ -98,14 +119,19 @@ func BuildQueryCall(options QueryOptions) (Call, error) {
 	if err != nil {
 		return Call{}, err
 	}
+	if options.RevisionChanged && (options.Revision < 0 || options.Revision > math.MaxInt32) {
+		return Call{}, validation("--revision 必须是 0..2147483647 的整数；内嵌白板使用承载 DOC 的版本")
+	}
+	args := map[string]any{"nodeId": strings.TrimSpace(options.NodeID)}
+	if options.RevisionChanged {
+		args["revision"] = options.Revision
+	}
 	if kind == KindEmbedded {
 		if options.ViewChanged || options.PageIDChanged {
-			return Call{}, validation("内嵌白板查询不支持 --view 或 --page-id；请仅提供 --node 和 --part-id")
+			return Call{}, validation("内嵌白板查询不支持 --view 或 --page-id；使用 --node、--part-id 及可选 --revision")
 		}
-		return Call{Kind: kind, Tool: EmbeddedQueryTool, Args: map[string]any{
-			"nodeId": strings.TrimSpace(options.NodeID),
-			"partId": strings.TrimSpace(options.PartID),
-		}}, nil
+		args["partId"] = strings.TrimSpace(options.PartID)
+		return Call{Kind: kind, Tool: EmbeddedQueryTool, Args: args}, nil
 	}
 
 	view := strings.TrimSpace(options.View)
@@ -127,11 +153,62 @@ func BuildQueryCall(options QueryOptions) (Call, error) {
 	default:
 		return Call{}, validation("--view 只能是 summary、page 或 all")
 	}
-	args := map[string]any{"nodeId": strings.TrimSpace(options.NodeID), "view": view}
+	args["view"] = view
 	if view == "page" {
 		args["pageId"] = strings.TrimSpace(options.PageID)
 	}
 	return Call{Kind: kind, Tool: StandaloneQueryTool, Args: args}, nil
+}
+
+// RequireQueryRevision checks evidence from the response, not just whether the
+// server accepted the argument. Older servers may omit or ignore revision.
+// Omitting the option preserves the legacy latest-query contract.
+func RequireQueryRevision(call Call, response map[string]any) error {
+	expected, exact := call.Args["revision"]
+	if !exact {
+		return nil
+	}
+	wanted, valid := queryRevision(expected)
+	if !valid {
+		return apperrors.NewValidation("精确查询的 revision 必须为 0..2147483647 的整数")
+	}
+	response = ServicePayload(response)
+	actual, valid := queryRevision(response["revision"])
+	if !valid {
+		return apperrors.NewAPI("精确查询缺少有效的实际 revision，无法证明服务端按指定版本读取",
+			apperrors.WithOperation(ServerID+"/"+call.Tool), apperrors.WithReason("invalid_revision"),
+			apperrors.WithFailureStage("response_validation"), apperrors.WithRetryable(false))
+	}
+	if actual != wanted {
+		return apperrors.NewAPI("精确查询返回的实际 revision 与请求不一致，不回退 latest",
+			apperrors.WithOperation(ServerID+"/"+call.Tool), apperrors.WithReason("query_revision_mismatch"),
+			apperrors.WithFailureStage("response_validation"), apperrors.WithRetryable(false))
+	}
+	return nil
+}
+
+func queryRevision(raw any) (int64, bool) {
+	var value int64
+	switch typed := raw.(type) {
+	case json.Number:
+		parsed, err := typed.Int64()
+		if err != nil {
+			return 0, false
+		}
+		value = parsed
+	case int:
+		value = int64(typed)
+	case int64:
+		value = typed
+	case float64:
+		if math.IsNaN(typed) || typed < 0 || typed > math.MaxInt32 || typed != math.Trunc(typed) {
+			return 0, false
+		}
+		value = int64(typed)
+	default:
+		return 0, false
+	}
+	return value, value >= 0 && value <= math.MaxInt32
 }
 
 // BuildUpdateCall applies the same compatibility split to writes. The caller

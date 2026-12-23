@@ -59,12 +59,21 @@
 
 `forecast-process` 必须使用已核验的真实 `deptId` 和准备提交的最终表单值，任一值变化后重新预测；缺少的必填业务值必须追问，不得自行补齐。否则前置未满足，不能将失败归因于 API。
 
+按步骤分别执行。每次先检查 DWS 退出码，成功后才把本次结果送入投影脚本。任一步非零都保留错误并停止，不能继续创建。
+
 ```bash
 dws oa +search-forms --query "<模板关键词>" --format json
-dws oa approval form-schema --process-code <processCode> --format json \
-  | python3 scripts/oa_create_preflight.py form-schema --process-code <processCode>
-dws oa approval forecast-process --process-code <processCode> --dept-id <deptId> --form-values '<JSON对象>' --format json \
-  | python3 scripts/oa_create_preflight.py forecast
+
+schema_json=$(dws oa approval form-schema --process-code "<processCode>" --format json) \
+  || { rc=$?; printf '%s\n' "$schema_json" >&2; exit "$rc"; }
+python3 scripts/oa_create_preflight.py form-schema --process-code "<processCode>" <<< "$schema_json" || exit $?
+
+# 仅在 blockers 为空且已核对完整表单值和部门后预测
+forecast_json=$(dws oa approval forecast-process --process-code "<processCode>" --dept-id "<deptId>" --form-values '<JSON对象>' --format json) \
+  || { rc=$?; printf '%s\n' "$forecast_json" >&2; exit "$rc"; }
+python3 scripts/oa_create_preflight.py forecast <<< "$forecast_json" || exit $?
+
+# 核对预测并取得用户对完整摘要的确认后，按上述规则提交一次
 dws oa approval create-instance --process-code <processCode> --dept-id <deptId> --form-values '<JSON对象>' --format json
 dws oa approval detail --instance-id <processInstanceId> --format json
 ```

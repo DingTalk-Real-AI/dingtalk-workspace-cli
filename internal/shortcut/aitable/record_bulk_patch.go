@@ -19,7 +19,7 @@ var RecordBulkPatch = shortcut.Shortcut{
 	Command:     "+record-bulk-patch",
 	Product:     serverMain,
 	Description: "完整查询目标记录后批量合并同一组 cells，自动分片并逐条读回验证",
-	Intent:      "当你要按 filters/关键词/recordIds 对一批已有记录应用相同字段补丁时使用；必须显式选择范围或 --all，并受 max-matches 写前上限保护。" + recordAttachmentRecoveryHelp,
+	Intent:      "当你要按 filters/关键词/recordIds 对一批已有记录应用相同字段补丁时使用；必须显式选择范围或 --all，并受 max-matches 写前上限保护。" + recordReadbackHelp + recordAttachmentRecoveryHelp,
 	Risk:        shortcut.RiskHighWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "high", Confirmation: "user_required", Idempotency: "idempotent",
@@ -27,7 +27,7 @@ var RecordBulkPatch = shortcut.Shortcut{
 	Contract: aitableCompositeContract(
 		"+record-bulk-patch",
 		"完整查询目标记录后批量合并同一组 cells，自动分片并逐条读回验证",
-		"当你要按 filters/关键词/recordIds 对一批已有记录应用相同字段补丁时使用；必须显式选择范围或 --all，并受 max-matches 写前上限保护。",
+		"当你要按 filters/关键词/recordIds 对一批已有记录应用相同字段补丁时使用；必须显式选择范围或 --all，并受 max-matches 写前上限保护。"+recordReadbackHelp,
 		"单条已知 recordId 用 record update；每条记录写不同值用 record update/upsert；未明确范围时不要执行",
 		`dws aitable +record-bulk-patch --base-id B --table-id T --query "待处理" --patch '{"fldStatus":"完成"}'`,
 	),

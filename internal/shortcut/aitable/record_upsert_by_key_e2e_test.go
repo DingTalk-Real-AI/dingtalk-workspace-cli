@@ -673,11 +673,11 @@ func TestCrossPlatformCoverageRecordQueryFailureAndContinuationBranches(t *testi
 		}}
 		helpers.InitDepsForTest(t, caller)
 		rt := shortcut.RuntimeContextForTest(&cobra.Command{Use: "query"}, RecordQuery)
-		if _, err := queryRecordWindow(rt, map[string]any{}, 1); err == nil || !strings.Contains(err.Error(), "no progress") {
+		if _, err := queryRecordWindow(rt, map[string]any{}, 1); err == nil || !strings.Contains(err.Error(), "缺少有效的分页结束证据") {
 			t.Fatalf("sustained empty pages error = %v", err)
 		}
-		if len(caller.calls) != recordQueryMaxConsecutiveEmptyPages {
-			t.Fatalf("query calls = %d, want %d", len(caller.calls), recordQueryMaxConsecutiveEmptyPages)
+		if len(caller.calls) != 3 {
+			t.Fatalf("query calls = %d, want %d", len(caller.calls), 3)
 		}
 	})
 
@@ -837,7 +837,7 @@ func TestCrossPlatformCoverageRecordQueryFailureAndContinuationBranches(t *testi
 			return fmt.Sprintf(`{"success":true,"data":{"records":[],"hasMore":true,"nextCursor":"c%d"}}`, verificationPage), nil
 		}}
 		out, err := runRecordDeleteCLI(t, caller, []string{"r1"})
-		if err == nil || out != "" || len(caller.calls) != recordQueryMaxConsecutiveEmptyPages+2 {
+		if err == nil || out != "" || len(caller.calls) != 3+2 {
 			t.Fatalf("delete stalled continuation output=%q error=%v calls=%#v", out, err, caller.calls)
 		}
 		var typed *apperrors.Error

@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 )
+
+const messageMarkdownSummary = "；可返回消息类型 messageType 和独立 Markdown 标题 markdownTitle，引用及转发使用各自消息的标题"
 
 const messageEmotionSummary = "；消息层 isEmotion（表情标记）和 emotionType（SYSTEM/CUSTOM 或未知类型）按键存在性独立原值透传，缺省省略，保留 false/null，不继承父消息"
 
@@ -34,37 +37,30 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 						"sender":{"description":"发送者展示值；可能为姓名或下层身份对象"},
 						"senderId":{"description":"发送者稳定身份 ID；具体 ID 域以 senderType 和调用结果为准"},
 						"senderType":{"description":"发送者类型；保留现有类型字段，缺省时取上游 sendType 的原值"},
-						"messageType":{"description":"消息类型，如 text、image、file、audio 或 video"},
+						"messageType":{"description":"消息类型，如 text、markdown、reply、image、file、audio 或 video"},
 						"isEmotion":{"description":"消息层表情标记；仅上游键存在时独立原值透传，保留 false、null 和未知值；不推断、不从父消息继承"},
 						"emotionType":{"description":"消息层表情类型，如 SYSTEM 或 CUSTOM；仅上游键存在时独立原值透传，保留 null 和未知值；缺省省略，不从 isEmotion 推断"},
 						"contact":{"description":"上游返回的名片数据；键缺省时省略，保留上游原值"},
 						"flowStatus":{"description":"上游返回的流式卡片状态；键缺省时省略，保留上游原值"},
 						"messageAiSendFlag":{"description":"消息 AI 发送标记；仅下层返回时存在"},
+						"cardSummaryForModel":{"type":"string","description":"当前消息经服务端授权返回的卡片模型业务上下文；非空原样透传，缺省省略，引用及转发子消息各自保留，不从正文反解析"},
+						"markdownTitle":{"type":"string","description":"消息自身的独立 Markdown 标题；仅有标题时返回"},
 						"text":{"type":["string","null"],"description":"适合直接阅读的消息正文或资源摘要；消息无可读正文时为 null"},
 						"atOpenDingTalkIds":{"type":"array","items":{"type":"string"},"description":"消息明确 @ 的人员 ID，使用查询人视角的 openDingTalkId"},
 						"atAll":{"type":"boolean","description":"消息包含 @所有人时为 true"},
 						"time":{"description":"搜索结果兼容时间字段；保留下层可用类型和值"},
 						"createTime":{"description":"消息创建时间；保留下层可用类型和值"},
 						"updateTime":{"description":"消息更新时间；仅确有更新证据时存在"},
-						"reactions":{"type":"object","description":"消息表情回应；仅请求且存在时返回","properties":{
-							"counts":{"type":"array","description":"按表情统计的数量；上游无总数时取本次可见人数"},
-							"details":{"type":"array","description":"按表情组织的回应人员明细","items":{"type":"object","properties":{
-								"emoji":{"description":"回应表情"},
-								"replyUsers":{"type":"array","description":"回应人展示昵称"},
-								"replyUserDetails":{"type":"array","description":"带稳定 ID 的回应人","items":{"type":"object","properties":{
-									"openDingTalkId":{"type":"string","description":"查询人视角的回应人 ID"},
-									"name":{"type":"string","description":"档案可用时的回应人昵称"}
-								}}},
-								"replyUsersScope":{"type":"string","description":"人员明细的来源范围，sample 表示采样"}
-							}}}
-						}},
+						"reactions":` + chatmsg.ReactionResultSchema + `,
 						"quotedMessage":{"type":"object","description":"被引用消息的单层投影","properties":{
 							"senderId":{"description":"被引用消息的发送者稳定 ID"},
 							"senderType":{"description":"被引用消息的发送者类型，缺省时取上游 sendType 的原值"},
 							"contact":{"description":"被引用消息的名片原值；键缺省时省略"},
-							"flowStatus":{"description":"被引用消息的流式卡片状态原值；键缺省时省略"}
+							"flowStatus":{"description":"被引用消息的流式卡片状态原值；键缺省时省略"},
+							"markdownTitle":{"type":"string","description":"被引用消息自身的独立 Markdown 标题"}
 						},"additionalProperties":true},
-						"forwarded":{"type":"array","description":"转发消息的稳定投影","items":{"type":"object","description":"转发子消息","additionalProperties":true}},
+						"forwarded":{"type":"array","description":"转发消息的稳定投影","items":{"type":"object","description":"转发子消息","properties":{"markdownTitle":{"type":"string","description":"转发子消息自身的独立 Markdown 标题"}},"additionalProperties":true}},
+						"thread":{"type":"object","description":"按需补查的话题详情","properties":{"replies":{"type":"array","description":"话题回复的稳定投影","items":{"type":"object","properties":{"markdownTitle":{"type":"string","description":"话题回复自身的独立 Markdown 标题"}},"additionalProperties":true}}},"additionalProperties":true},
 						"resourceRefs":{"type":"array","description":"可继续下载的媒体或文件引用","items":{"type":"object","description":"资源引用","properties":{"type":{"type":"string","description":"资源类型 mediaId 或 fileId"},"resourceId":{"description":"稳定资源 ID"},"messageId":{"description":"资源所属消息 ID"},"openConversationId":{"description":"资源所属会话 ID"},"name":{"type":"string","description":"资源名称；仅下层返回时存在"}},"additionalProperties":true}}
 					},
 					"additionalProperties":true
@@ -105,9 +101,22 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 			"additionalProperties":true
 		}`),
 		SensitivePaths: []string{
-			"messages.senderId", "messages.senderOpenDingTalkId", "messages.text", "messages.resourceRefs",
-			"messages.atOpenDingTalkIds", "messages.reactions.details",
-			"messages.contact", "messages.quotedMessage.senderId", "messages.quotedMessage.contact", "messages.forwarded",
+			"messages.cardSummaryForModel",
+			"messages.senderId",
+			"messages.senderOpenDingTalkId",
+			"messages.text",
+			"messages.markdownTitle",
+			"messages.quotedMessage.senderId",
+			"messages.quotedMessage.markdownTitle",
+			"messages.quotedMessage.contact",
+			"messages.forwarded.markdownTitle",
+			// The full containers cover titles in recursively projected messages.
+			"messages.forwarded",
+			"messages.thread.replies",
+			"messages.resourceRefs",
+			"messages.atOpenDingTalkIds",
+			"messages.reactions.details",
+			"messages.contact",
 		},
 	}
 }

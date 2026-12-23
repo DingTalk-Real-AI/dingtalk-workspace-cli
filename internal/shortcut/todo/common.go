@@ -4,6 +4,7 @@
 package todo
 
 import (
+	"context"
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 const (
@@ -34,7 +37,7 @@ func todoCollectionResult(collection, description string) *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess},
 		DataSchema: json.RawMessage(fmt.Sprintf(
-			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","description":"结果数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"待办结果条目","additionalProperties":true}}},"required":["count",%q],"additionalProperties":true}`,
+			`{"type":"object","description":%q,"properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","description":"结果数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"待办结果条目","additionalProperties":true}}},"required":["count",%q],"additionalProperties":true}`,
 			description, collection, description, collection,
 		)),
 	}
@@ -44,7 +47,7 @@ func todoPagedCollectionResult(collection, description string) *contract.ResultS
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess},
 		DataSchema: json.RawMessage(fmt.Sprintf(
-			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","description":"结果数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"待办结果条目","additionalProperties":true}},"page":{"type":"integer","description":"当前页码；全量模式省略"},"size":{"type":"integer","description":"当前页大小；全量模式省略"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页；全量模式省略"},"complete":{"type":"boolean","description":"全量模式是否确认遍历耗尽"}},"required":["count",%q],"additionalProperties":false}`,
+			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","description":"结果数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"待办结果条目","additionalProperties":true}},"page":{"type":"integer","description":"当前页码；全量模式省略"},"size":{"type":"integer","description":"当前页大小；全量模式省略"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页；全量模式省略"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"complete":{"type":"boolean","description":"全量模式是否确认遍历耗尽"}},"required":["count",%q],"additionalProperties":false}`,
 			description, collection, description, collection,
 		)),
 	}
@@ -134,33 +137,43 @@ func findTodoHasMore(m map[string]any, depth int) (bool, error) {
 	return false, todoResponseError("todo/pagination", "missing_has_more", "响应缺少 hasMore，无法证明分页已完成")
 }
 
-func listAllTodoCards(rt *shortcut.RuntimeContext, base map[string]any, maxPages int) ([]map[string]any, error) {
+func listAllTodoCards(rt *shortcut.RuntimeContext, base map[string]any, maxPages int) ([]map[string]any, paging.Result) {
 	all := make([]map[string]any, 0)
-	for page := 1; page <= maxPages; page++ {
+	page := 0
+	result := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, _ string) (paging.Page, error) {
+		page++
 		params := make(map[string]any, len(base)+2)
-		for key, value := range base {
-			params[key] = value
+		for k, v := range base {
+			params[k] = v
 		}
 		params["pageNum"] = strconv.Itoa(page)
 		params["pageSize"] = strconv.Itoa(todoPageSize)
-		data, err := rt.CallMCPReadData("todo", "get_user_todos_in_current_org", params)
+		data, err := rt.CallMCPReadDataContext(ctx, "todo", "get_user_todos_in_current_org", params)
 		if err != nil {
-			return nil, err
+			return paging.Page{}, err
 		}
-		pageItems, err := getMyTasksProjectStrict(data)
+		items, err := getMyTasksProjectStrict(data)
 		if err != nil {
-			return nil, err
+			return paging.Page{}, err
 		}
-		hasMore, err := todoHasMore(data)
+		more, err := todoHasMore(data)
 		if err != nil {
-			return nil, err
+			return paging.Page{}, err
 		}
-		all = append(all, pageItems...)
-		if !hasMore {
-			return all, nil
+		all = append(all, items...)
+		next := ""
+		if more {
+			next = strconv.Itoa(page + 1)
 		}
+		return paging.Page{Collected: len(items), Exhausted: !more, NextCursor: next}, nil
+	}, paging.Options{PageLimit: maxPages, InitialCursor: "1"})
+	if !result.Complete {
+		if result.Err == nil || result.StopReason == paging.StopPageLimit {
+			result.Err = todoResponseError("todo/get_user_todos_in_current_org", "pagination_limit_reached", "未耗尽待办分页")
+		}
+
 	}
-	return nil, todoResponseError("todo/get_user_todos_in_current_org", "pagination_limit_reached", fmt.Sprintf("连续 %d 页仍返回 hasMore=true，拒绝把不完整结果当作完整结果", maxPages))
+	return all, result
 }
 
 func findTodoCollection(m map[string]any, keys []string, depth int) ([]any, bool, error) {
@@ -396,4 +409,12 @@ func todoWriteVerificationError(operation string, cause error) error {
 		return apperrors.NewAuth(message, options...)
 	}
 	return apperrors.NewAPI(message, options...)
+}
+
+func outputTodoList(rt *shortcut.RuntimeContext, result paging.Result, cards []map[string]any) error {
+	data := map[string]any{"todos": cards, "count": len(cards)}
+	if !result.Complete {
+		return collabpaging.Failure(rt, result, data)
+	}
+	return rt.Output(collabpaging.Single(data, true))
 }

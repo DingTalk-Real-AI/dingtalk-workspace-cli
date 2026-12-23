@@ -69,11 +69,15 @@ var messageResultContractV1 = MessageResultContract{
 		"senderId",
 		"senderType",
 		"messageType",
+		"markdownTitle",
 		"messageAiSendFlag",
+		"cardSummaryForModel",
 		"contact",
 		"flowStatus",
 		"isEmotion",
 		"emotionType",
+		"readStatus",
+		"mediaContent",
 		"text",
 		"atOpenDingTalkIds",
 		"atAll",
@@ -146,6 +150,15 @@ func ApplyTruncation(payload map[string]any) {
 	byPage, _ := payload["truncatedByPageLimit"].(bool)
 	byItems, _ := payload["truncatedByResultLimit"].(bool)
 	payload["truncated"] = byPage || byItems
+}
+
+// AddPaginationWarning records a read bound without replacing the message
+// list's existing warning entries.
+func AddPaginationWarning(payload map[string]any, reason, message string) {
+	warnings, _ := payload["warnings"].([]map[string]any)
+	warnings = append(warnings, map[string]any{"kind": reason, "message": message})
+	payload["warnings"] = warnings
+	payload["warningCount"] = len(warnings)
 }
 
 // ListMessageItems returns message rows from the common list response envelopes.
@@ -350,6 +363,14 @@ func MessageType(m map[string]any) any {
 	return firstMessageValue(m, "msgType", "messageType", "message_type", "type")
 }
 
+func markdownTitle(message map[string]any) string {
+	title, _ := message["markdownTitle"].(string)
+	if strings.TrimSpace(title) == "" {
+		return ""
+	}
+	return title
+}
+
 // MessageAISendFlag preserves the lower IM marker that identifies a message
 // sent through an AI client. The service currently publishes the exact
 // messageAiSendFlag field (for example "DWS"); readers must not infer it from
@@ -452,8 +473,10 @@ func projectMessageV1(
 		"text":       projectedResourceText(m, ownedResources),
 		"createTime": CreateTime(m),
 	}
+	copyCardModelSummary(row, m)
 	CopyMessageMetadata(row, m)
 	CopyMentionFields(row, m)
+	copyReadableMessageFields(row, m)
 	if value := MessageID(m); value != nil {
 		row["messageId"] = value
 	}
@@ -468,6 +491,9 @@ func projectMessageV1(
 	}
 	if value := MessageType(m); value != nil {
 		row["messageType"] = value
+	}
+	if title := markdownTitle(m); title != "" {
+		row["markdownTitle"] = title
 	}
 	if value := MessageAISendFlag(m); value != nil {
 		row["messageAiSendFlag"] = value
@@ -509,6 +535,15 @@ func projectMessageV1(
 	return row
 }
 
+func copyReadableMessageFields(target, source map[string]any) {
+	if readStatus, ok := source["readStatus"].(string); ok && readStatus != "" {
+		target["readStatus"] = readStatus
+	}
+	if content, ok := source["mediaContent"].(map[string]any); ok && len(content) > 0 {
+		target["mediaContent"] = content
+	}
+}
+
 // QuotedMessage projects one level of quoted/replied-to context. It is
 // deliberately non-recursive: a reply chain may be arbitrarily deep or even
 // cyclic after gateway reshaping, while an Agent primarily needs the quoted
@@ -519,8 +554,10 @@ func QuotedMessage(m map[string]any) map[string]any {
 		return nil
 	}
 	out := map[string]any{}
+	copyCardModelSummary(out, quoted)
 	CopyMessageMetadata(out, quoted)
 	CopyMentionFields(out, quoted)
+	copyReadableMessageFields(out, quoted)
 	if value := MessageID(quoted); value != nil {
 		out["messageId"] = value
 	}
@@ -543,6 +580,9 @@ func QuotedMessage(m map[string]any) map[string]any {
 	if value := MessageType(quoted); value != nil {
 		out["messageType"] = value
 	}
+	if title := markdownTitle(quoted); title != "" {
+		out["markdownTitle"] = title
+	}
 	if value := MessageAISendFlag(quoted); value != nil {
 		out["messageAiSendFlag"] = value
 	}
@@ -559,6 +599,14 @@ func quotedMessageMap(m map[string]any) map[string]any {
 		}
 	}
 	return nil
+}
+
+// Only copy the current message's authorized structured field. The server owns
+// the text section; CLI projection must neither append nor recover it from text.
+func copyCardModelSummary(dst, src map[string]any) {
+	if value, ok := src["cardSummaryForModel"].(string); ok && strings.TrimSpace(value) != "" {
+		dst["cardSummaryForModel"] = value
+	}
 }
 
 func firstMessageValue(m map[string]any, keys ...string) any {
@@ -1121,7 +1169,7 @@ func UpdateTime(m map[string]any) any {
 //
 //	"reactions": {
 //	  "counts":  [{"emoji": "赞", "count": 3}],
-//	  "details": [{"emoji": "赞", "replyUsers": ["..."]}]
+//	  "details": [{"emoji": "赞", "replyUsers": ["..."], "emotionId": "...", "backgroundId": "..."}]
 //	}
 func Reactions(m map[string]any) map[string]any {
 	var raw []any
@@ -1154,9 +1202,6 @@ func Reactions(m map[string]any) map[string]any {
 		users := reactionUsers(entry)
 		userDetails := nestedMessageMaps(entry["replyUserDetails"])
 		count := reactionCount(entry, max(len(users), len(userDetails)))
-		if emoji == nil && count == 0 && len(users) == 0 && len(userDetails) == 0 {
-			continue
-		}
 
 		countRow := map[string]any{"count": count}
 		detailRow := map[string]any{}
@@ -1167,11 +1212,19 @@ func Reactions(m map[string]any) map[string]any {
 		if len(users) > 0 {
 			detailRow["replyUsers"] = users
 		}
+		for _, key := range []string{"emotionId", "backgroundId"} {
+			if id, ok := entry[key].(string); ok && strings.TrimSpace(id) != "" {
+				detailRow[key] = id
+			}
+		}
 		if len(userDetails) > 0 {
 			detailRow["replyUserDetails"] = userDetails
 		}
 		if scope := firstReactionValue(entry, "replyUsersScope"); scope != nil {
 			detailRow["replyUsersScope"] = scope
+		}
+		if len(detailRow) == 0 && count == 0 {
+			continue
 		}
 		counts = append(counts, countRow)
 		if len(detailRow) > 0 {
@@ -1595,6 +1648,9 @@ func attachResourceContentType(value any, id string, target map[string]any) {
 	switch v := value.(type) {
 	case map[string]any:
 		if fmt.Sprint(v["resourceId"]) == id {
+			if fileType, ok := v["fileType"].(string); ok && strings.TrimSpace(fileType) != "" {
+				target["fileType"] = fileType
+			}
 			if kind, ok := v["resourceType"].(string); ok && kind != "mediaId" && kind != "fileId" && kind != "" {
 				target["contentType"] = kind
 			}

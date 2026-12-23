@@ -179,6 +179,18 @@
           },
           "description": "Command-scoped emitted->realFlag aliases. Never promoted to a global concept member."
         },
+        "hints": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/flagToken"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Reject this spelling and explain how to express the intended request. Never overrides native, aliased or ambiguous flags."
+        },
         "block": {
           "type": "array",
           "minItems": 1,

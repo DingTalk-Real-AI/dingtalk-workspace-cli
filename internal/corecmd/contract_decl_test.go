@@ -42,6 +42,7 @@ func TestCrossPlatformCoverageNewCommandEmbedsFullContractDeclAsFinalSource(t *t
 			Description: "Create Desc",
 			Positionals: []contract.RuntimeSchemaPositional{{Name: "id", Required: true, Index: 0}},
 			DryRun:      &contract.DryRunSpec{PreviewKind: "invocation", RemoteReads: true},
+			RateLimit:   &contract.RateLimitSpec{MaxConcurrency: new(int64(3))},
 			Result: &contract.ResultSpec{
 				Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess},
 				DataSchema: []byte(`{"type":"object"}`),
@@ -74,6 +75,9 @@ func TestCrossPlatformCoverageNewCommandEmbedsFullContractDeclAsFinalSource(t *t
 	final, ok := contractfinal.RuntimeContractFinal(cmd)
 	if !ok {
 		t.Fatal("expected typed ContractFinal registration")
+	}
+	if final.RateLimit == nil || *final.RateLimit.MaxConcurrency != 3 || (ContractDecl{RateLimit: final.RateLimit}).Empty() {
+		t.Fatal("rate limit declaration was lost")
 	}
 	if final.Title != "Create Title" || final.Description != "Create Desc" {
 		t.Fatalf("title/desc = %q %q (payload stores declared Contract text; Catalog may prefer Cobra Long)", final.Title, final.Description)

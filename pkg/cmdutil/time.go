@@ -15,9 +15,11 @@ package cmdutil
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // Ship IANA locations on systems without a zoneinfo database.
 )
 
 // FlexTimeLayouts is the ordered list of time formats tried by ParseISOTimeToMillis.
@@ -35,42 +37,52 @@ var FlexTimeLayouts = []string{
 	"20060102",
 }
 
-// ParseISOTimeToMillis parses a time string into a millisecond Unix timestamp.
-// Supports RFC3339, UTC Z, timezone-less, space-separated, date-only, and more.
-// When the input lacks an explicit timezone, Asia/Shanghai is assumed.
-func ParseISOTimeToMillis(flagName, value string) (int64, error) {
-	value = strings.TrimSpace(value)
-	value = strings.Trim(value, "\"'")
+// timeInputError supplies the same classification to legacy and unified callers.
+type timeInputError struct{ error }
+
+func (timeInputError) ExitCode() int         { return 3 }
+func (timeInputError) ErrorCategory() string { return "validation" }
+
+// ParseFlexibleTime retains an explicit offset. Only wall-clock inputs depend
+// on DWS_TIMEZONE. Ten and thirteen decimal digits denote seconds and millis.
+func ParseFlexibleTime(flagName, value string) (time.Time, error) {
+	value = strings.Trim(strings.TrimSpace(value), "\"'")
 	if value == "" {
-		return 0, fmt.Errorf("flag --%s is required\n  hint: example: 2026-03-10T14:00:00+08:00", flagName)
+		return time.Time{}, timeInputError{fmt.Errorf("flag --%s is required", flagName)}
 	}
-	if isDecimalDigits(value) {
-		switch len(value) {
-		case 13:
-			ms, err := strconv.ParseInt(value, 10, 64)
-			if err == nil {
-				return ms, nil
-			}
-		case 10:
-			sec, err := strconv.ParseInt(value, 10, 64)
-			if err == nil {
-				return sec * 1000, nil
-			}
+	if isDecimalDigits(value) && (len(value) == 10 || len(value) == 13) {
+		n, _ := strconv.ParseInt(value, 10, 64) // at most thirteen decimal digits
+		if len(value) == 10 {
+			return time.Unix(n, 0).UTC(), nil
 		}
+		return time.UnixMilli(n).UTC(), nil
 	}
-	loc, _ := time.LoadLocation("Asia/Shanghai")
-	if loc == nil {
-		loc = time.Local
+	if instant, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return instant, nil
+	}
+	zone := strings.TrimSpace(os.Getenv("DWS_TIMEZONE"))
+	if zone == "" {
+		zone = "Asia/Shanghai"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return time.Time{}, timeInputError{fmt.Errorf("invalid DWS_TIMEZONE %q: %w", zone, err)}
 	}
 	for _, layout := range FlexTimeLayouts {
-		t, err := time.ParseInLocation(layout, value, loc)
-		if err == nil {
-			return t.UnixMilli(), nil
+		if instant, err := time.ParseInLocation(layout, value, loc); err == nil {
+			return instant, nil
 		}
 	}
-	return 0, fmt.Errorf(
-		"cannot parse time for --%s (input: %q)\n  hint: supported formats: 2026-03-23T14:00:00+08:00, 2026-03-23 14:00:00, 2026-03-23",
-		flagName, value)
+	return time.Time{}, timeInputError{fmt.Errorf("cannot parse time for --%s (input: %q)\n  hint: supported formats: RFC3339, YYYY-MM-DD HH:mm:ss, YYYY-MM-DD", flagName, value)}
+}
+
+// ParseISOTimeToMillis projects the shared parser onto epoch milliseconds.
+func ParseISOTimeToMillis(flagName, value string) (int64, error) {
+	instant, err := ParseFlexibleTime(flagName, value)
+	if err != nil {
+		return 0, err
+	}
+	return instant.UnixMilli(), nil
 }
 
 func isDecimalDigits(value string) bool {

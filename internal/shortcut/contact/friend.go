@@ -4,6 +4,7 @@
 package contact
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -11,9 +12,12 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 const (
@@ -94,23 +98,7 @@ var ListFriends = shortcut.Shortcut{
 		`dws contact +friend-list --cursor 100 --size 50`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		data, err := rt.CallMCPData("contact", "get_friend_list", map[string]any{
-			"cursor": rt.Int("cursor"),
-			"size":   rt.Int("size"),
-		})
-		if err != nil {
-			return err
-		}
-		friends, cursor, hasMore, err := strictFriendList(data, friendOperationList)
-		if err != nil {
-			return err
-		}
-		payload := map[string]any{"count": len(friends), "cursor": cursor, "hasMore": hasMore, "friends": friends}
-		meta, err := friendListPagination(friendOperationList, hasMore, cursor)
-		if err != nil {
-			return err
-		}
-		return rt.OutputWithMeta(payload, meta)
+		return readFriendPages(rt, false)
 	},
 }
 
@@ -171,31 +159,7 @@ var ListFriendRequests = shortcut.Shortcut{
 		`dws contact +friend-request-list --size 50`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		args := map[string]any{}
-		if rt.Int("cursor") > 0 {
-			args["cursor"] = rt.Int("cursor")
-		}
-		args["size"] = rt.Int("size")
-		data, err := rt.CallMCPData("contact", "get_friend_request_list", args)
-		if err != nil {
-			return err
-		}
-		requests, cursor, hasMore, pendingCount, err := strictFriendRequestList(data, friendOperationRequestList)
-		if err != nil {
-			return err
-		}
-		payload := map[string]any{
-			"count":        len(requests),
-			"pendingCount": pendingCount,
-			"cursor":       cursor,
-			"hasMore":      hasMore,
-			"requests":     requests,
-		}
-		meta, err := friendListPagination(friendOperationRequestList, hasMore, cursor)
-		if err != nil {
-			return err
-		}
-		return rt.OutputWithMeta(payload, meta)
+		return readFriendPages(rt, true)
 	},
 }
 
@@ -408,6 +372,7 @@ var RemoveFriend = shortcut.Shortcut{
 }
 
 func init() {
+	collabpaging.Enable(&ListFriends, &ListFriendRequests)
 	finalizeContactShortcut(&ListFriends, friendCollectionResult("friends", "好友列表项"), true)
 	finalizeContactShortcut(&ListFriendRequests, friendRequestCollectionResult(), true)
 	finalizeContactShortcut(&SendFriendRequest, contactObjectResult(SendFriendRequest.Description), true)
@@ -433,7 +398,7 @@ func friendCollectionResult(collection, description string) *contract.ResultSpec
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		DataSchema: json.RawMessage(fmt.Sprintf(
-			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","minimum":0,"description":"当前响应中通过严格校验的项目数量"},"cursor":{"type":"number","description":"分页游标"},"hasMore":{"type":"boolean","description":"是否还有更多数据"},%q:{"type":"array","description":%q,"items":%s}},"required":["count","cursor","hasMore",%q],"additionalProperties":false}`,
+			`{"type":"object","description":%q,"properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","minimum":0,"description":"当前响应中通过严格校验的项目数量"},"cursor":{"type":"number","description":"分页游标"},"hasMore":{"type":"boolean","description":"是否还有更多数据"},%q:{"type":"array","description":%q,"items":%s}},"required":["count","cursor","hasMore",%q],"additionalProperties":false}`,
 			description, collection, description, itemSchema, collection,
 		)),
 		SensitivePaths: []string{"friends.openDingTalkId", "friends.nick", "friends.alias", "friends.remark"},
@@ -445,7 +410,7 @@ func friendRequestCollectionResult() *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		DataSchema: json.RawMessage(fmt.Sprintf(
-			`{"type":"object","description":"好友申请列表","properties":{"count":{"type":"integer","minimum":0,"description":"当前响应中通过严格校验的项目数量"},"pendingCount":{"type":"number","description":"待处理申请数量"},"cursor":{"type":"number","description":"分页游标"},"hasMore":{"type":"boolean","description":"是否还有更多数据"},"requests":{"type":"array","description":"好友申请列表","items":%s}},"required":["count","pendingCount","cursor","hasMore","requests"],"additionalProperties":false}`,
+			`{"type":"object","description":"好友申请列表","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","minimum":0,"description":"当前响应中通过严格校验的项目数量"},"pendingCount":{"type":"number","description":"待处理申请数量"},"cursor":{"type":"number","description":"分页游标"},"hasMore":{"type":"boolean","description":"是否还有更多数据"},"requests":{"type":"array","description":"好友申请列表","items":%s}},"required":["count","pendingCount","cursor","hasMore","requests"],"additionalProperties":false}`,
 			itemSchema,
 		)),
 		SensitivePaths: []string{"requests.openDingTalkId", "requests.nick", "requests.remark"},
@@ -594,4 +559,68 @@ func strictFriendRequestList(data map[string]any, operation string) ([]map[strin
 		out = append(out, row)
 	}
 	return out, cursor, hasMore, pendingCount, nil
+}
+
+func readFriendPages(rt *shortcut.RuntimeContext, requests bool) error {
+	tool, key, operation := "get_friend_list", "friends", friendOperationList
+	if requests {
+		tool, key, operation = "get_friend_request_list", "requests", friendOperationRequestList
+	}
+	items := collabpaging.Rows{}
+	data := map[string]any{}
+	// A caller requesting just one page owns the input cursor. Only
+	// automatic traversal needs to track it for cycle detection.
+	opts := collabpaging.Options(rt, "")
+	if !opts.SinglePage {
+		opts.InitialCursor = strconv.Itoa(rt.Int("cursor"))
+	}
+	outcome := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, token string) (paging.Page, error) {
+		cursor := rt.Int("cursor")
+		if token != "" {
+			cursor, _ = strconv.Atoi(token)
+		}
+		args := map[string]any{"size": rt.Int("size")}
+		if !requests || cursor > 0 {
+			args["cursor"] = cursor
+		}
+		body, err := rt.CallMCPReadDataContext(ctx, "contact", tool, args)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		var rows collabpaging.Rows
+		var next, pending int64
+		var more bool
+		if requests {
+			rows, next, more, pending, err = strictFriendRequestList(body, operation)
+		} else {
+			rows, next, more, err = strictFriendList(body, operation)
+		}
+		if err != nil {
+			return paging.Page{}, err
+		}
+		meta, err := friendListPagination(operation, more, next)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		items = append(items, rows...)
+		data[key], data["count"], data["cursor"], data["hasMore"] = items, len(items), next, more
+		if requests {
+			data["pendingCount"] = pending
+		}
+		return paging.Page{Collected: len(rows), NextCursor: meta.Pagination.NextToken, Exhausted: !more}, nil
+	}, opts)
+	outcome.Err = helpers.PagingError(outcome, operation)
+	if outcome.StopReason == paging.StopEmptyPages {
+		// The last response's cursor is not a safe continuation.
+		delete(data, "cursor")
+		delete(data, "hasMore")
+		if outcome.Err == nil {
+			outcome.Err = responsecheck.Error(operation, string(outcome.StopReason), "好友列表连续返回空页，无法确认分页结束")
+		}
+	}
+	if outcome.Err != nil {
+		return collabpaging.Failure(rt, outcome, data)
+	}
+	helpers.AddPagingOutcome(data, outcome)
+	return rt.OutputWithMeta(data, helpers.PagingMeta(outcome))
 }

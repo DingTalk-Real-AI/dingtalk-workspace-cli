@@ -33,6 +33,7 @@ type ContractFinalPayload struct {
 	Wait        *WaitSpec
 	Result      *ResultSpec
 	Pagination  *PaginationSpec
+	RateLimit   *RateLimitSpec
 	Interface   *InterfaceSpec
 	Selection   *SelectionSpec
 	Identity    *ToolIdentitySpec

@@ -13,6 +13,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
 )
 
@@ -28,10 +29,12 @@ func attendanceIntegerObjectResult(description, identity string) *contract.Resul
 	}
 }
 
+const attendancePagingProperties = `"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},`
+
 func attendanceApproveTemplateResult() *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
-		DataSchema: json.RawMessage(`{"type":"object","description":"严格校验且绑定请求类型的考勤审批模板","properties":{"count":{"type":"integer","minimum":0,"description":"当前响应中的有效审批模板数量"},"templates":{"type":"array","description":"可发起的考勤审批模板","items":{"type":"object","description":"具备稳定流程身份与提交入口的考勤审批模板","properties":{"processCode":{"type":"string","minLength":1,"description":"模板的稳定唯一流程编码"},"approveType":{"type":"string","enum":["REPAIR_CHECK","LEAVE","OVERTIME","TRAVEL","OUT"],"description":"与请求精确绑定的审批类型"},"submitUrl":{"type":"string","minLength":1,"description":"非空审批提交入口"},"formName":{"type":"string","description":"审批模板展示名称"}},"required":["processCode","approveType","submitUrl"],"additionalProperties":true}}},"required":["count","templates"],"additionalProperties":false}`),
+		DataSchema: json.RawMessage(`{"type":"object","description":"严格校验且绑定请求类型的考勤审批模板","properties":{` + attendancePagingProperties + `"count":{"type":"integer","minimum":0,"description":"当前响应中的有效审批模板数量"},"templates":{"type":"array","description":"可发起的考勤审批模板","items":{"type":"object","description":"具备稳定流程身份与提交入口的考勤审批模板","properties":{"processCode":{"type":"string","minLength":1,"description":"模板的稳定唯一流程编码"},"approveType":{"type":"string","enum":["REPAIR_CHECK","LEAVE","OVERTIME","TRAVEL","OUT"],"description":"与请求精确绑定的审批类型"},"submitUrl":{"type":"string","minLength":1,"description":"非空审批提交入口"},"formName":{"type":"string","description":"审批模板展示名称"}},"required":["processCode","approveType","submitUrl"],"additionalProperties":true}}},"required":["count","templates"],"additionalProperties":false}`),
 	}
 }
 
@@ -43,7 +46,7 @@ func attendanceCollectionResult(collection, description, identity, identityType 
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		DataSchema: json.RawMessage(fmt.Sprintf(
-			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","minimum":0,"description":"当前响应中的有效业务记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"具备稳定身份的考勤业务记录","properties":{%q:{"type":%q,%s,"description":"记录的稳定业务身份"}},"required":[%q],"additionalProperties":true}}},"required":["count",%q],"additionalProperties":false}`,
+			`{"type":"object","description":%q,"properties":{`+attendancePagingProperties+`"count":{"type":"integer","minimum":0,"description":"当前响应中的有效业务记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"具备稳定身份的考勤业务记录","properties":{%q:{"type":%q,%s,"description":"记录的稳定业务身份"}},"required":[%q],"additionalProperties":true}}},"required":["count",%q],"additionalProperties":false}`,
 			description, collection, description, identity, identityType, identityConstraint, identity, collection,
 		)),
 	}
@@ -200,7 +203,7 @@ func attendanceCollectionPayload(collection string, items []map[string]any, comp
 	for key, value := range extra {
 		payload[key] = value
 	}
-	return payload
+	return collabpaging.Single(payload, complete)
 }
 
 func attendanceOutputCollection(rt *shortcut.RuntimeContext, collection string, items []map[string]any, complete bool, legacyExtra map[string]any, paginated bool, nextToken string) error {
@@ -208,7 +211,7 @@ func attendanceOutputCollection(rt *shortcut.RuntimeContext, collection string, 
 	if !output.UsesUnifiedResult(rt.Command()) {
 		return rt.Output(payload)
 	}
-	business := map[string]any{"count": len(items), collection: items}
+	business := collabpaging.Single(map[string]any{"count": len(items), collection: items}, complete)
 	meta := &output.Meta{Count: output.NewCount(len(items))}
 	if paginated {
 		pagination, err := output.NewPagination(complete, nextToken)
@@ -557,4 +560,35 @@ func attendanceInt(value any) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// Resolve exactly one employee in the active organization. Never default a
+// malformed explicit selection or an ambiguous identity to a broader query.
+func attendanceReadUsers(rt *shortcut.RuntimeContext) ([]string, error) {
+	if rt.Changed("users") || rt.Changed("user") {
+		ids := attendanceCheckResultUsers(rt)
+		return ids, attendanceValidateUserIDs(ids, 0)
+	}
+	const operation = "contact/get_current_user_profile"
+	profile, err := rt.CallMCPReadData("contact", "get_current_user_profile", nil)
+	if err != nil {
+		return nil, err
+	}
+	row, err := responsecheck.RequireSingleObjectResult(profile, operation)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := row["userId"].(string)
+	if raw, present := row["orgEmployeeModel"]; present {
+		employee, _ := raw.(map[string]any)
+		nested, _ := employee["userId"].(string)
+		if nested == "" || id != "" && id != nested {
+			return nil, responsecheck.Error(operation, "ambiguous_identity", "当前组织用户身份不明确")
+		}
+		id = nested
+	}
+	if strings.TrimSpace(id) == "" {
+		return nil, responsecheck.Error(operation, "missing_identity", "当前登录身份缺少 userId")
+	}
+	return []string{strings.TrimSpace(id)}, nil
 }

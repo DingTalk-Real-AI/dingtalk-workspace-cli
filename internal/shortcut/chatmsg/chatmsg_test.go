@@ -656,12 +656,15 @@ func TestCrossPlatformCoverageReactionsNormalizesEmotionReplyList(t *testing.T) 
 	got := Reactions(map[string]any{
 		"emotionReplyList": []any{
 			map[string]any{
-				"emoji":      "赞",
-				"replyUsers": []any{"user-a", "user-b"},
+				"emoji":        "赞",
+				"replyUsers":   []any{"user-a", "user-b"},
+				"emotionId":    "corp_text_1",
+				"backgroundId": "im_bg_1",
 			},
 			map[string]any{
-				"emotionName": "收到",
-				"replyCount":  float64(3),
+				"emotionName":  "收到",
+				"replyCount":   float64(3),
+				"backgroundId": "  ",
 			},
 		},
 	})
@@ -682,6 +685,17 @@ func TestCrossPlatformCoverageReactionsNormalizesEmotionReplyList(t *testing.T) 
 	users, ok := details[0]["replyUsers"].([]any)
 	if !ok || len(users) != 2 {
 		t.Errorf("reaction users = %#v", details[0]["replyUsers"])
+	}
+	if details[0]["emotionId"] != "corp_text_1" || details[0]["backgroundId"] != "im_bg_1" {
+		t.Errorf("text emotion IDs = %#v", details[0])
+	}
+	for _, key := range []string{"emotionId", "backgroundId"} {
+		if _, exists := details[1][key]; exists {
+			t.Errorf("reaction without %s has %#v", key, details[1])
+		}
+		if _, exists := counts[0][key]; exists {
+			t.Errorf("reaction count contains %s: %#v", key, counts[0])
+		}
 	}
 	if got := Reactions(map[string]any{}); got != nil {
 		t.Errorf("empty reactions = %#v, want nil", got)
@@ -1001,5 +1015,16 @@ func TestCrossPlatformCoverageMessageMetadataPreservesPresenceAndOwnership(t *te
 	forwardQuote := forward["quotedMessage"].(map[string]any)
 	if value, ok := forwardQuote["flowStatus"]; !ok || value != nil {
 		t.Fatalf("explicit null flow status: %#v", forwardQuote)
+	}
+}
+
+func TestCrossPlatformCoveragePaginationWarningPreservesMessageWarnings(t *testing.T) {
+	existing := map[string]any{"kind": "identity_unverified"}
+	payload := map[string]any{"warnings": []map[string]any{existing}}
+	AddPaginationWarning(payload, "page_limit", "bounded")
+	got := payload["warnings"].([]map[string]any)
+	if payload["warningCount"] != 2 || len(got) != 2 ||
+		got[0]["kind"] != "identity_unverified" || got[1]["kind"] != "page_limit" || got[1]["message"] != "bounded" {
+		t.Fatalf("warnings = %#v", payload)
 	}
 }

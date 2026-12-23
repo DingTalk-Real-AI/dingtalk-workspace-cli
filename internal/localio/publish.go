@@ -40,7 +40,7 @@ func PublishBytes(payload []byte, opts PublishBytesOptions) (DownloadResult, err
 	}
 	tmp, tmpName, err := createDownloadTemp(target.parentRoot)
 	if err != nil {
-		return DownloadResult{}, fmt.Errorf("创建输出临时文件失败: %w", err)
+		return DownloadResult{}, localFaultError("创建输出临时文件失败", err)
 	}
 	cleanup := func() {
 		_ = tmp.Close()
@@ -48,15 +48,15 @@ func PublishBytes(payload []byte, opts PublishBytesOptions) (DownloadResult, err
 	}
 	if _, err := tmp.Write(payload); err != nil {
 		cleanup()
-		return DownloadResult{}, fmt.Errorf("写入输出临时文件失败: %w", err)
+		return DownloadResult{}, localFaultError("写入输出临时文件失败", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		cleanup()
-		return DownloadResult{}, fmt.Errorf("同步输出临时文件失败: %w", err)
+		return DownloadResult{}, localFaultError("同步输出临时文件失败", err)
 	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
-		return DownloadResult{}, fmt.Errorf("关闭输出临时文件失败: %w", err)
+		return DownloadResult{}, localFaultError("关闭输出临时文件失败", err)
 	}
 	if err := verifyPublishTarget(target); err != nil {
 		cleanup()

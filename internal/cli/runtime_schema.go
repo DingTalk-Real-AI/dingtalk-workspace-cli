@@ -778,6 +778,14 @@ func runtimeCommandParameterSpecs(cmd *cobra.Command, canonicalPath string, cons
 				resolveErr = fmt.Errorf("parameter %s anyOf: %w", flag.Name, err)
 				return
 			}
+			if !contract.IsLocalSearchTimeUnion(parameter.AnyOf) {
+				for _, branch := range parameter.AnyOf {
+					if branch.Pattern != "" {
+						resolveErr = fmt.Errorf("parameter %s has an unregistered anyOf pattern", flag.Name)
+						return
+					}
+				}
+			}
 			// Explicit format alternatives replace help-derived single-format inference.
 			parameter.Format = ""
 			delete(fieldProvenance, "format")

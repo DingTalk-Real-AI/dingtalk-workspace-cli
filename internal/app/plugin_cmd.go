@@ -96,8 +96,8 @@ func newPluginInstallCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: i18n.T("安装插件"),
-		Example: `  dws plugin install --dir ./conference
-  dws plugin install --git https://github.com/DingTalk-Real-AI/conference.git`,
+		Example: `  dws plugin install --dir ./my-plugin
+  dws plugin install --git https://github.com/DingTalk-Real-AI/my-plugin.git`,
 		DisableAutoGenTag: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dirPath, _ := cmd.Flags().GetString("dir")

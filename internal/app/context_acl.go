@@ -21,7 +21,7 @@ const (
 	contextACLRevokeTool = "context_set_permission_revoke"
 	contextACLOrgTool    = "context_set_permission_org_set"
 
-	contextACLGrantExample = `[{"principal":{"type":"DEPARTMENT","id":"123"},"spaceRole":"SPACE_MEMBER","contentVisibility":"SOURCE_ACL"}]`
+	contextACLGrantExample = `[{"principal":{"type":"USER","id":"123"},"spaceRole":"SPACE_MEMBER","contentVisibility":"SOURCE_ACL"}]`
 )
 
 var (
@@ -33,7 +33,7 @@ var (
 func newContextACLGroup(runtime *contextRuntime) *cobra.Command {
 	acl := contextGroup("acl", "配置知识空间的成员权限和问答范围")
 	acl.Long = "使用与网页相同的空间权限。全组织开关只开放成员已有原文权限的知识；单独授权支持个人、部门和通讯录角色，可分别设置空间角色与问答范围。"
-	bindings := contextRequiredFlag("bindings", "bindings", "授权 JSON 数组，支持 @文件 或 -（标准输入）。主体用 USER、DEPARTMENT 或 DIRECTORY_ROLE")
+	bindings := contextRequiredFlag("bindings", "bindings", "授权 JSON 数组，支持 @文件 或 -（标准输入）。USER 的 principal.id 填被授权人的钉钉原生 UID，勿用工号或未经核实的 userId。DEPARTMENT 填部门 ID，DIRECTORY_ROLE 填通讯录角色 ID")
 	bindings.Input = []string{corecmd.InputFile, corecmd.InputStdin}
 	bindings.Transform = contextACLBindings
 	grants := contextRequiredFlag("grant-id", "grantIds", "撤销的授权 ID，可重复或逗号分隔")

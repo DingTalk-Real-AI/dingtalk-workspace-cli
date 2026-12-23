@@ -258,18 +258,23 @@ func contextClassifyBusinessText(value string) error {
 	if success, ok := payload["success"].(bool); !ok || success {
 		return err
 	}
-	code := stringMapValue(payload, "errorCode")
+	diagnostics := transport.ExtractServerDiagnosticsFromMap(payload)
+	code := diagnostics.ServerErrorCode
 	message := "Context MCP 业务调用失败: " + contextErrorMessage(payload)
 	if code == contextProductGrayDeniedCode {
 		message = contextProductGrayDeniedMessage
 	}
-	diagnostics := transport.ExtractServerDiagnosticsFromMap(payload)
-	return apperrors.NewAPI(message,
+	options := []apperrors.Option{
 		apperrors.WithReason("context_business_error"),
 		apperrors.WithServerDiag(apperrors.ServerDiagnostics{
 			TraceID: contextBusinessTraceID(payload), ServerErrorCode: code,
 			ErrorStage: diagnostics.ErrorStage, ServerRetryable: diagnostics.ServerRetryable,
-		}))
+		}),
+	}
+	if seconds, ok := contextGeneration(payload["retry_after_seconds"]); ok {
+		options = append(options, apperrors.WithRetryAfterSeconds(int64(seconds)))
+	}
+	return apperrors.NewAPI(message, options...)
 }
 
 // EC business results report a trace separately from request and operation IDs.
@@ -310,11 +315,13 @@ func (s contextSession) call(ctx context.Context, tool string, args map[string]a
 	switch tool {
 	case contextSaveRecommendationsTool:
 		payload, err = contextRecommendationReceipt(result)
-	case contextCompleteAddTool:
+	case contextCompleteAddTool, contextConnectorAddTool:
 		payload, err = contextCompleteAddPayload(result)
 	case contextDatasetRefreshPolicyGetTool, contextDatasetRefreshPolicySetTool:
 		// OpenDev maps these outputs to top-level fields, including success.
 		payload, err = contextBusinessPayload(result)
+	case contextWikiRebuildTool, contextWikiRebuildStatusTool:
+		payload, err = contextWikiRebuildPayload(result)
 	default:
 		payload, err = contextBusinessResult(result)
 	}
@@ -355,8 +362,32 @@ func newContextCommand(caller edition.ToolCaller, runner executor.Runner, flags 
 	return newContextCommandWithRuntime(&contextRuntime{caller: caller, runner: runner, flags: flags})
 }
 
+const contextFileQuickStart = `快速开始 · 导入一份本地资料并核对原句
+
+  1. 选择已有空间，先发现可检索空间，再核对权限。
+` + contextSpaceSelectionExamples + `
+  2. 将 FILE 改为本机样例文件的路径（如 ./制度.md）。确认目标空间和写入权限后导入。
+     dws ec put --context-set "$SPACE_ID" --file "$FILE" --format json
+  3. 从导入回执的 data.result.operationId 取 OPERATION_ID，查到接入 SUCCEEDED 后，再核对该文件的学习状态。
+     dws ec task status --operation-id "$OPERATION_ID" --format json
+     dws ec item ls --context-set "$SPACE_ID" --name "$(basename "$FILE")" --format json
+  4. 文件的 processingStatus 为 COMPLETED 后，将 SENTENCE 设为文件中的完整短句，用有原文读取权限的身份核对 matches。
+     dws ec grep --context-set "$SPACE_ID" --source raw --pattern "$SENTENCE" --format json
+     用任务回执的 data.result.fileId 核对学习条目的 itemId 和命中的 resourceId，不能仅凭同名认定来源。
+  5. 遇到 INDEX_NOT_READY、CAPABILITY_DISABLED 或未找到目标文件的命中时，保留任务，不重复导入。只读定位原文：
+     dws ec search --context-set "$SPACE_ID" --source raw --query "$SENTENCE" --format json
+     在 data.evidence 中核对 title 和 documentId（须等于 fileId），将该条 readRef 原样填入 READ_REF。
+     dws ec grep --read-ref "$READ_REF" --source raw --pattern "$SENTENCE" --format json
+     从 data.matches 中取 resourceId 等于 fileId 的命中，将其 readRef 原样填入 MATCH_REF，回读 data.content。
+     dws ec read --read-ref "$MATCH_REF" --format json
+     partial_failure 仅能核对 data.succeeded[0].result 中已返回的内容。scanComplete=false 不能判定查全。
+     无权读取或无法核对同源时停止，不猜引用。
+
+  Skill  dingtalk-ec → 知识接入与检索流程（references/workflows.md）
+  SPEC   ` + contextFindSpecReadCommand
+
 func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
-	guidance := contextScenarioRouting + "\n\n" + contextInitGuidance + "\n\n" + contextTenantRoutingGuidance + "\n\n" + contextUploadBatchGuidance + "\n\n" + contextServiceFailureReportGuidance
+	guidance := contextScenarioRouting + "\n\n" + contextCustomerGraphGuidance + "\n\n" + contextInitGuidance + "\n\n" + contextTenantRoutingGuidance + "\n\n" + contextUploadBatchGuidance + "\n\n" + contextServiceFailureReportGuidance
 	contract.RegisterProductDecl(contract.ProductDecl{
 		ID: "ec",
 		HelpReferences: contract.HelpReferences{
@@ -375,14 +406,14 @@ func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
 		},
 	})
 	root := contextGroup("ec", "企业 Context 知识接入与检索")
-	root.Long = guidance
+	root.Long = contextFileQuickStart + "\n\n" + guidance
 	task := contextGroup("task", "任务与订阅")
 	watch := contextGroup("watch", "自动刷新策略")
 	watch.Hidden = true
 	watch.AddCommand(newContextSetRefreshPolicyCommand(runtime))
 	refreshPolicy := contextGroup("refresh-policy", "Dataset 知识空间定时刷新")
 	refreshPolicy.AddCommand(newContextDatasetRefreshPolicyGetCommand(runtime), newContextDatasetRefreshPolicySetCommand(runtime))
-	task.AddCommand(newContextFileOperationCommand(runtime), newContextFileOperationBatchCommand(runtime), watch, refreshPolicy)
+	task.AddCommand(newContextFileTaskListCommand(runtime), newContextFileOperationCommand(runtime), newContextFileOperationBatchCommand(runtime), watch, refreshPolicy)
 	file := contextGroup("file", "本地文件接入")
 	file.AddCommand(newContextFileCapabilitiesCommand(runtime))
 
@@ -396,11 +427,11 @@ func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
 		newContextSourceRemoveCommand(runtime),
 	)
 	items := contextGroup("item", "学习条目及进度")
-	items.AddCommand(newContextItemProgressCommand(runtime), newContextItemListCommand(runtime), newContextItemGetCommand(runtime))
+	items.AddCommand(newContextItemProgressCommand(runtime), newContextItemListCommand(runtime), newContextItemGetCommand(runtime), newContextItemStatusBatchCommand(runtime))
 	root.AddCommand(
 		newContextMemoryCommand(), newContextScenarioCommand(),
 		newContextSetCreateCommand(runtime), newContextSetListCommand(runtime), newContextSetGetCommand(runtime),
-		newContextSourceAddCommand(runtime), newContextFileUploadCommand(runtime),
+		newContextSourceAddCommand(runtime), newContextConnectorCommand(runtime), newContextFileUploadCommand(runtime),
 		newContextFileUploadBatchCommand(runtime), newContextItemRetryCommand(runtime),
 		task, file, sources, items,
 	)
@@ -408,6 +439,7 @@ func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
 	mountContextManagement(root, runtime)
 	mountContextWiki(root, runtime)
 	mountContextRetrieval(root, runtime)
+	mountContextCustomerGraph(root, runtime)
 	return root
 }
 

@@ -6,6 +6,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -39,7 +41,7 @@ func mountContextRetrieval(root *cobra.Command, runtime *contextRuntime) {
 	root.AddCommand(
 		newContextRetrievalCommand(runtime, "search", "ask", contextAskTool,
 			"根据自然语言检索原文和 Wiki 的证据",
-			"省略空间时由服务端发现可查询范围。检查 sourceResults 和 errors。证据中的 readRef 可原样交给 ec read。只有文档 ID 或展示链接时，先用 ec find 取得回读引用。\n\n"+contextFindSpecGuidance,
+			"省略空间时由服务端发现可查询范围。完整返回时用 --format table 逐条查看证据，--format pretty 或 JSON 查看详情。将每条 readRef 原样交给 dws ec read --read-ref。只有文档 ID 或展示链接时，先用 ec find 取得回读引用。\n\npartial_failure（退出码 7）表示检索范围不完整。table 仍显示嵌套结果，可在原命令末尾追加以下参数逐条查看已有证据，核对 sourceResults 和 errors 后再判断覆盖范围：\n  --jq '.outcome, ((.data.succeeded[0].result // .data) | (.evidence[] | {title,kind,snippet,readRef}), {sourceResults,errors})'\n\n"+contextFindSpecGuidance,
 			"dws ec search --query '发布窗口和放行条件是什么？' --source raw",
 			[]corecmd.FlagSpec{query, scope, source, topK,
 				{Name: "original-query", Bind: "originalQuery", OmitEmpty: true, Usage: "原始问题文本"},
@@ -275,10 +277,45 @@ func (r *contextRuntime) retrieve(c *corecmd.Ctx, tool string, request map[strin
 	if err != nil {
 		return nil, err
 	}
+	if tool == contextAskTool && output.ResolveFormat(c.Command(), output.FormatJSON) == output.FormatTable {
+		return contextRetrievalOutput(tool, payload, collection, paged, output.WithTablePresentation(renderContextSearchTable))
+	}
 	return contextRetrievalOutput(tool, payload, collection, paged)
 }
 
-func contextRetrievalOutput(tool string, payload map[string]any, collection string, paged bool) (output.CommandResult, error) {
+func renderContextSearchTable(w io.Writer, data any) error {
+	payload := data.(map[string]any)
+	evidence := payload["evidence"].([]any)
+	var body strings.Builder
+	if len(evidence) == 0 {
+		body.WriteString("未找到匹配的证据。\n")
+	}
+	for i, item := range evidence {
+		hit, _ := item.(map[string]any)
+		title := strings.Join(strings.Fields(output.SanitizeForTerminal(stringMapValue(hit, "title"))), " ")
+		kind := strings.Join(strings.Fields(output.SanitizeForTerminal(stringMapValue(hit, "kind"))), " ")
+		snippet := strings.Join(strings.Fields(output.SanitizeForTerminal(stringMapValue(hit, "snippet"))), " ")
+		if i > 0 {
+			body.WriteByte('\n')
+		}
+		fmt.Fprintf(&body, "%d. %s\n", i+1, firstNonEmpty(title, "标题未返回"))
+		fmt.Fprintf(&body, "   来源 %s\n", firstNonEmpty(kind, "未返回"))
+		fmt.Fprintf(&body, "   证据 %s\n", firstNonEmpty(snippet, "原句未返回"))
+		ref, _ := hit["readRef"].(string)
+		switch {
+		case strings.TrimSpace(ref) == "":
+			body.WriteString("   回读引用未返回\n")
+		case helpers.ShellQuoteArg(ref) != ref:
+			body.WriteString("   回读 请将 JSON 中的 readRef 原样传给 dws ec read --read-ref\n")
+		default:
+			fmt.Fprintf(&body, "   回读 dws ec read --read-ref=%s\n", ref)
+		}
+	}
+	_, err := io.WriteString(w, body.String())
+	return err
+}
+
+func contextRetrievalOutput(tool string, payload map[string]any, collection string, paged bool, opts ...output.ResultOption) (output.CommandResult, error) {
 	status := stringMapValue(payload, "status")
 	if status == "error" {
 		return nil, contextRetrievalFailure(tool, payload)
@@ -292,7 +329,6 @@ func contextRetrievalOutput(tool string, payload map[string]any, collection stri
 			return nil, apperrors.NewAPI("正文回读未返回 content", apperrors.WithReason("context_output_contract_missing"))
 		}
 	}
-	var opts []output.ResultOption
 	if paged {
 		next := stringMapValue(payload, "nextCursor")
 		if raw := payload["nextCursor"]; raw != nil {

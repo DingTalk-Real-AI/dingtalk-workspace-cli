@@ -16,6 +16,8 @@
 package busctl
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
 )
 
@@ -31,7 +34,7 @@ import (
 const createNewProcessGroup = 0x00000200
 
 var (
-	spawnWindowsDial         = transport.Dial
+	spawnWindowsDial         = transport.DialContext
 	spawnWindowsPollInterval = 25 * time.Millisecond
 )
 
@@ -59,7 +62,8 @@ func Spawn(cfg SpawnConfig) (pid int, err error) {
 
 	args := append([]string{"event", "_bus", "--client-id", cfg.ClientID}, cfg.ExtraArgs...)
 	cmd := exec.Command(cfg.ExecPath, args...)
-	cmd.Env = withoutReadyFDEnv(cfg.Env)
+	deadline := time.Now().Add(ReadyTimeout)
+	cmd.Env = append(withoutReadyFDEnv(cfg.Env), bus.ChildStartupDeadlineEnv(deadline))
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -71,29 +75,37 @@ func Spawn(cfg SpawnConfig) (pid int, err error) {
 
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- cmd.Wait() }()
-	timer := time.NewTimer(ReadyTimeout)
-	defer timer.Stop()
 	ticker := time.NewTicker(spawnWindowsPollInterval)
 	defer ticker.Stop()
 
+	ctx := callerContext(cfg.Context)
+	readyCtx, cancelReady := context.WithDeadlineCause(ctx, deadline, ErrSpawnTimeout)
+	defer cancelReady()
 	for {
-		if conn, dialErr := spawnWindowsDial(cfg.IPCEndpoint); dialErr == nil {
+		if conn, dialErr := spawnWindowsDial(readyCtx, cfg.IPCEndpoint); dialErr == nil {
 			_ = conn.Close()
 			return pid, nil
 		}
 		select {
-		case waitErr := <-waitDone:
-			if waitErr == nil {
-				return pid, fmt.Errorf("%w: child exited before binding named pipe", ErrSpawnFailed)
+		case <-readyCtx.Done():
+			if context.Cause(readyCtx) != ErrSpawnTimeout {
+				return pid, ctx.Err()
 			}
-			return pid, fmt.Errorf("%w: %v", ErrSpawnFailed, waitErr)
-		case <-timer.C:
 			_ = cmd.Process.Kill()
 			select {
 			case <-waitDone:
 			case <-time.After(time.Second):
 			}
 			return pid, ErrSpawnTimeout
+		case waitErr := <-waitDone:
+			var exitErr *exec.ExitError
+			if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == bus.StartupTimeoutExitCode {
+				return pid, ErrSpawnTimeout
+			}
+			if waitErr == nil {
+				return pid, fmt.Errorf("%w: child exited before binding named pipe", ErrSpawnFailed)
+			}
+			return pid, fmt.Errorf("%w: %v", ErrSpawnFailed, waitErr)
 		case <-ticker.C:
 		}
 	}

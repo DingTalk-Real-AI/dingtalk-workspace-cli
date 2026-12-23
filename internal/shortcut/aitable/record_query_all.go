@@ -4,14 +4,18 @@
 package aitable
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"path/filepath"
 	"strings"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 // Ordinary record-query scans support 100-row service responses. Exact-ID reads
@@ -19,17 +23,15 @@ import (
 // boundary: exact-ID responses may omit continuation for IDs beyond one page.
 // Larger pages are opt-in at the read-only command entry, not a shared default.
 const (
-	recordQueryServicePageSize          = 20
-	recordQueryScanPageSize             = 100
-	recordQueryMaxConsecutiveEmptyPages = 3
+	recordQueryServicePageSize = 20
+	recordQueryScanPageSize    = 100
+	recordQueryMaxPages        = 10000
 )
 
 type recordQueryWindow struct {
-	Interrupted   bool
+	paging.Result
 	Records       []map[string]any
-	HasMore       bool
 	NextCursor    string
-	Pages         int
 	TotalCount    any
 	HasTotalCount bool
 }
@@ -38,107 +40,128 @@ func queryRecordWindow(rt *shortcut.RuntimeContext, params map[string]any, limit
 	return queryRecordWindowWithPolicy(rt, params, limit, recordQueryReadPolicy{pageSize: recordQueryServicePageSize})
 }
 
-// queryRecordWindowWithPolicy preserves the existing cursor and completeness
-// checks while allowing the ordinary read-only query to select a larger page.
 func queryRecordWindowWithPolicy(rt *shortcut.RuntimeContext, params map[string]any, limit int, policy recordQueryReadPolicy) (recordQueryWindow, error) {
 	if limit <= 0 {
 		return recordQueryWindow{}, fmt.Errorf("record query limit must be positive, got %d", limit)
 	}
+	opts := paging.Options{PageLimit: paging.UnlimitedPageLimit, MaxItems: limit}
+	if policy.budget != nil {
+		opts.PageLimit = policy.budget.remaining
+	}
+	window := readRecordQuery(rt, params, policy, opts, true)
+	return window, recordQueryReadError(window.Result, policy)
+}
+
+// readRecordQuery adapts the response and per-request size. FetchAll owns
+// page limits, progression, and timeout handling.
+func readRecordQuery(rt *shortcut.RuntimeContext, params map[string]any, policy recordQueryReadPolicy, opts paging.Options, window bool) recordQueryWindow {
 	request := cloneAnyMap(params)
 	cursor, _ := request["cursor"].(string)
-	cursor = strings.TrimSpace(cursor)
-	seen := map[string]bool{}
-	if cursor != "" {
-		seen[cursor] = true
+	opts.InitialCursor = strings.TrimSpace(cursor)
+	baseSize := policy.pageSize
+	if requested, ok := params["limit"].(int); !window && ok && requested > 0 {
+		baseSize = min(baseSize, requested)
 	}
-	window := recordQueryWindow{Records: make([]map[string]any, 0, limit)}
-	consecutiveEmptyPages := 0
 	seenRecords := map[string]bool{}
-
-	for len(window.Records) < limit && (policy.budget == nil || policy.budget.remaining > 0) {
-		if policy.budget != nil {
-			if err := rt.Command().Context().Err(); err != nil {
-				if window.Pages > 0 {
-					window.Interrupted = true
-					return window, nil
-				}
-				return recordQueryWindow{}, apperrors.NewAPI("记录查询在读取前停止",
-					apperrors.WithReason("record_query_interrupted"), apperrors.WithCause(err))
-			}
+	state := recordQueryReadState{query: params}
+	ctx := rt.Command().Context()
+	if policy.ctx != nil {
+		ctx = policy.ctx
+	}
+	read := paging.FetchAll(ctx, func(ctx context.Context, cursor string) (paging.Page, error) {
+		state.pageSize = baseSize
+		if window {
+			state.pageSize = min(baseSize, opts.MaxItems-state.fetched)
 		}
-		pageSize := minInt(policy.pageSize, limit-len(window.Records))
-		request["limit"] = pageSize
+		request["limit"] = state.pageSize
 		if cursor == "" {
 			delete(request, "cursor")
 		} else {
 			request["cursor"] = cursor
 		}
-		data, err := policy.callPage(rt, request)
+		data, err := policy.callPage(ctx, request)
 		if err != nil {
-			return recordQueryWindow{}, helpers.RecordQueryRecoveryError(err)
+			return paging.Page{}, helpers.RecordQueryRecoveryError(err)
 		}
-		if guard := responseGuardCursor(data); guard != "" {
-			return recordQueryWindow{}, helpers.NonResumableCursorResponseError(guard, true)
-		}
-		if !window.HasTotalCount {
-			window.TotalCount, window.HasTotalCount = responseTotalCount(data)
+		if guard := helpers.RecordQueryGuardCursor(data); guard != "" {
+			return paging.Page{StopReason: paging.StopInvalidPagination}, helpers.NonResumableCursorResponseError(guard, true)
 		}
 		records, found := findRecords(data)
-		if err := policy.validateEmptyPage(data, records, found, recordQueryReadState{query: params, fetched: len(window.Records), total: window.TotalCount, hasTotal: window.HasTotalCount, pageSize: pageSize}); err != nil {
-			return recordQueryWindow{}, err
+		if !state.hasTotal {
+			state.total, state.hasTotal = responseTotalCount(data)
 		}
-		if !found {
-			if explicitEmptyRecordQuery(data) {
-				window.Pages++
-				window.HasMore = false
-				window.NextCursor = ""
-				return window, nil
+		if err := policy.validateEmptyPage(data, records, found, state); err != nil {
+			return paging.Page{StopReason: paging.StopInvalidPagination}, err
+		}
+		legacyEmpty := explicitEmptyRecordQuery(data)
+		if !found && !legacyEmpty {
+			return paging.Page{StopReason: paging.StopBadItems}, fmt.Errorf("query_records response is missing the records collection")
+		}
+		if window && !policy.scan && len(records) > opts.MaxItems-state.fetched {
+			return paging.Page{StopReason: paging.StopBadItems}, fmt.Errorf("query_records returned more rows than requested")
+		}
+		page := responsecheck.StringCursorPage(data)
+		if legacyEmpty || (page.StopReason == paging.StopMissingPagination && !policy.scan && found) {
+			// Exact-ID and composite reads accept the legacy records-array shape.
+			page.Exhausted, page.StopReason = true, ""
+		}
+		if page.StopReason == paging.StopMissingPagination && opts.InitialCursor == "" && state.hasTotal {
+			// An exact total confirms exhaustion only when every prior page
+			// was part of this read. A caller-supplied cursor does not prove that.
+			total, err := recordQueryEmptyCount(state.total)
+			if err == nil && total == int64(state.fetched+len(records)) {
+				page.Exhausted, page.StopReason = true, ""
 			}
-			return recordQueryWindow{}, fmt.Errorf("query_records page %d is missing the records collection", window.Pages+1)
 		}
 		for _, record := range records {
 			id := recordID(record)
 			if id == "" {
-				return recordQueryWindow{}, fmt.Errorf("query_records result is missing recordId")
+				return paging.Page{StopReason: paging.StopBadItems}, fmt.Errorf("query_records result is missing recordId")
 			}
 			if seenRecords[id] {
-				return recordQueryWindow{}, fmt.Errorf("query_records returned duplicate recordId across pages; completeness cannot be established")
+				return paging.Page{StopReason: paging.StopDuplicatePage}, fmt.Errorf("query_records repeated recordId; completeness cannot be established")
 			}
 			seenRecords[id] = true
+			page.Records = append(page.Records, record)
 		}
-		window.Records = append(window.Records, records...)
-		window.Pages++
-
-		if !responseHasMore(data) {
-			window.HasMore = false
-			window.NextCursor = ""
-			return window, nil
-		}
-		if len(records) == 0 {
-			consecutiveEmptyPages++
-			if consecutiveEmptyPages >= recordQueryMaxConsecutiveEmptyPages {
-				return recordQueryWindow{}, fmt.Errorf(
-					"query_records made no progress for %d consecutive pages",
-					consecutiveEmptyPages,
-				)
-			}
-		} else {
-			consecutiveEmptyPages = 0
-		}
-		next := responseCursor(data)
-		if next == "" {
-			return recordQueryWindow{}, fmt.Errorf("query_records page %d reports more data but no next cursor", window.Pages)
-		}
-		if seen[next] {
-			return recordQueryWindow{}, fmt.Errorf("query_records cursor cycle detected at %q", next)
-		}
-		seen[next] = true
-		cursor = next
-		window.HasMore = true
-		window.NextCursor = next
+		state.fetched += len(records)
+		return page, nil
+	}, opts)
+	records := make([]map[string]any, 0, len(read.Records))
+	for _, record := range read.Records {
+		records = append(records, record.(map[string]any))
 	}
+	return recordQueryWindow{Result: read, Records: records, NextCursor: read.LastCursor, TotalCount: state.total, HasTotalCount: state.hasTotal}
+}
 
-	return window, nil
+func recordQueryReadError(read paging.Result, policy recordQueryReadPolicy) error {
+	if policy.ctx != nil && (read.StopReason == paging.StopCanceled || read.StopReason == paging.StopDeadline) {
+		return recordQueryFallbackStopped(read.Err)
+	}
+	// A partial scan can be shown to a reader, but it cannot prove absence
+	// for a preflight, a write verification or a composite operation.
+	if !policy.scan && read.StopReason == paging.StopDeadline {
+		return apperrors.NewAPI("记录核验超时，无法确认查询结果",
+			apperrors.WithOperation("aitable.query_records"), apperrors.WithFailureStage("pagination"),
+			apperrors.WithReason("timeout"), apperrors.WithRetryable(true), apperrors.WithCause(read.Err))
+	}
+	if read.StopReason == paging.StopCanceled && policy.budget != nil {
+		if read.Pages > 0 {
+			return nil
+		}
+		return apperrors.NewAPI("记录查询在读取前停止",
+			apperrors.WithReason("record_query_interrupted"), apperrors.WithCause(read.Err))
+	}
+	if read.StopReason == paging.StopCursorCycle {
+		return fmt.Errorf("query_records cursor cycle: %w", read.Err)
+	}
+	if err := helpers.PagingError(read, "aitable.query_records"); err != nil {
+		return err
+	}
+	if read.StopReason == paging.StopMissingCursor || read.StopReason == paging.StopInvalidPagination || read.StopReason == paging.StopEmptyPages {
+		return fmt.Errorf("query_records stopped without a valid continuation: %s", read.StopReason)
+	}
+	return nil
 }
 
 // explicitEmptyRecordQuery recognizes the service's reviewed zero-match wire
@@ -238,27 +261,30 @@ func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) erro
 	}
 	if rt.Bool("all") {
 		maxRecords := rt.Int("max-records")
-		var records []map[string]any
+		var result recordQueryWindow
 		if exactIDQuery {
-			records, err = queryRecordsByIDParams(rt, params, requestedIDs)
+			result.Records, err = queryRecordsByIDParams(rt, params, requestedIDs)
 		} else {
 			params["limit"] = limit
-			records, err = queryAllRecordsForScan(rt, params, maxRecords)
+			result, err = queryAllRecordsForScan(rt, params, maxRecords)
 		}
 		if err != nil {
-			return err
+			return recordQueryPartialFailure(rt, result, err)
 		}
 		if exactIDQuery {
-			// queryRecordsByIDParams validates each disjoint ID chunk. Only
-			// completeness remains to check after joining those chunks.
-			if len(records) != len(requestedIDs) {
+			// The disjoint ID reads have already validated each chunk.
+			if len(result.Records) != len(requestedIDs) {
 				return fmt.Errorf("exact-ID full read is incomplete; one or more requested records were not returned")
 			}
-			if len(records) > maxRecords {
+			if len(result.Records) > maxRecords {
 				return fmt.Errorf("exact-ID result exceeds --max-records")
 			}
+			result.Complete, result.StopReason = true, paging.StopComplete
 		}
-		return outputRecordQuery(rt, records, map[string]any{"success": true, "status": "success", "data": map[string]any{"records": records, "hasMore": false, "size": len(records)}})
+		if rt.Changed("export-output") && !result.Complete {
+			return fmt.Errorf("record query stopped at %s; incomplete pages are not exported", result.StopReason)
+		}
+		return outputRecordQuery(rt, result.Records, recordQueryPayload(result, true))
 	}
 	var window recordQueryWindow
 	if exactIDQuery {
@@ -269,7 +295,7 @@ func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) erro
 		window, err = queryRecordWindowForScan(rt, params, limit, pageBudget)
 	}
 	if err != nil {
-		return err
+		return recordQueryPartialFailure(rt, window, err)
 	}
 	if exactIDQuery {
 		complete, err := validateExactRecordQuery(window.Records, requestedIDs)
@@ -284,27 +310,25 @@ func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) erro
 			window.NextCursor = ""
 		}
 	}
-	records := make([]any, 0, len(window.Records))
-	for _, record := range window.Records {
-		records = append(records, record)
-	}
-	data := map[string]any{
-		"records": records,
-		"hasMore": window.HasMore,
-		"page":    window.Pages,
-		"size":    len(window.Records),
-	}
+	// The unbounded legacy window has no ledger when the ordinary read
+	// completes or satisfies its row limit. New incomplete states stay visible.
+	includeOutcome := pageBudget != nil || window.TruncatedWithinPage ||
+		(!window.Complete && window.StopReason != paging.StopMaxItems && !exactIDQuery)
+	payload := recordQueryPayload(window, includeOutcome)
+	data := payload["data"].(map[string]any)
 	if pageBudget != nil {
-		stopReason := "endpoint_exhausted"
-		if window.HasMore {
-			stopReason = "record_limit"
-			if window.Interrupted {
-				stopReason = "interrupted"
-			} else if pageBudget.remaining == 0 {
-				stopReason = "page_limit"
+		// Retain the published OPT-01 labels for its original stop states.
+		switch window.StopReason {
+		case paging.StopComplete:
+			data["stopReason"] = "endpoint_exhausted"
+		case paging.StopMaxItems:
+			data["stopReason"] = "record_limit"
+			if pageBudget.remaining == 0 && window.HasMore {
+				data["stopReason"] = "page_limit"
 			}
+		case paging.StopCanceled, paging.StopDeadline:
+			data["stopReason"] = "interrupted"
 		}
-		data["stopReason"] = stopReason
 		data["pageRequests"] = pageBudget.attempts
 	}
 
@@ -322,19 +346,47 @@ func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) erro
 		data["missingRecordIds"] = missing
 		data["unqueriedRecordIds"] = append([]string{}, requestedIDs[limit:]...)
 		data["requestedCount"] = len(requestedIDs)
-		data["complete"] = len(missing) == 0 && limit == len(requestedIDs)
+		complete := len(missing) == 0 && limit == len(requestedIDs)
+		data["complete"] = complete
+		if complete {
+			data["stopReason"] = string(paging.StopComplete)
+		} else {
+			data["stopReason"] = string(paging.StopSinglePage)
+		}
 	}
-	if window.NextCursor != "" {
+	return rt.Output(payload)
+}
+
+func recordQueryPayload(window recordQueryWindow, includeOutcome bool) map[string]any {
+	data := map[string]any{
+		"records": window.Records,
+		"hasMore": window.HasMore || window.TruncatedWithinPage,
+		"page":    window.Pages,
+		"size":    len(window.Records),
+	}
+	if includeOutcome {
+		helpers.AddPagingOutcome(data, window.Result)
+	}
+	if window.TruncatedWithinPage {
+		data["truncatedWithinPage"] = true
+	} else if window.NextCursor != "" {
 		data["nextCursor"] = window.NextCursor
 	}
 	if window.HasTotalCount {
 		data["totalCount"] = window.TotalCount
 	}
-	return rt.Output(map[string]any{
-		"success": true,
-		"status":  "success",
-		"data":    data,
-	})
+	return map[string]any{"success": true, "status": "success", "data": data}
+}
+
+func recordQueryPartialFailure(rt *shortcut.RuntimeContext, window recordQueryWindow, cause error) error {
+	if window.Pages == 0 || window.StopReason != paging.StopFetchError {
+		return cause
+	}
+	var typed *apperrors.Error
+	if errors.As(cause, &typed) && typed.Details["discard_previous_results"] == true {
+		return cause
+	}
+	return shortcut.PagedReadFailure(rt, cause, recordQueryPayload(window, true))
 }
 
 func responseTotalCount(data map[string]any) (any, bool) {
@@ -389,90 +441,30 @@ func validateExactRecordQuery(records []map[string]any, requestedIDs []string) (
 }
 
 func queryAllRecords(rt *shortcut.RuntimeContext, params map[string]any, maxRecords int) ([]map[string]any, error) {
-	return queryAllRecordsWithPolicy(rt, params, maxRecords, recordQueryReadPolicy{pageSize: recordQueryServicePageSize})
+	window, err := queryAllRecordsWithPolicy(rt, params, maxRecords, recordQueryReadPolicy{pageSize: recordQueryServicePageSize})
+	if err != nil {
+		return nil, err
+	}
+	return window.Records, nil
 }
 
-// queryAllRecordsWithPolicy keeps shared composite reads on their existing
-// page policy; only the ordinary record-query command opts into larger pages.
-func queryAllRecordsWithPolicy(rt *shortcut.RuntimeContext, params map[string]any, maxRecords int, policy recordQueryReadPolicy) ([]map[string]any, error) {
-	all := make([]map[string]any, 0)
-	cursor, _ := params["cursor"].(string)
-	seen := map[string]bool{}
-	if cursor != "" {
-		seen[cursor] = true
+func queryAllRecordsWithPolicy(rt *shortcut.RuntimeContext, params map[string]any, maxRecords int, policy recordQueryReadPolicy) (recordQueryWindow, error) {
+	// Collect one row beyond the cap to distinguish an exact fit from overflow.
+	opts := paging.Options{PageLimit: recordQueryMaxPages}
+	if maxRecords > 0 {
+		opts.MaxItems = maxRecords + 1
 	}
-	emptyPages := 0
-	seenRecordIDs := map[string]bool{}
-	state := recordQueryReadState{query: params}
-	for page := 0; ; page++ {
-		request := cloneAnyMap(params)
-		request["limit"] = policy.pageSize
-		if requested, ok := params["limit"].(int); ok && requested > 0 && requested < policy.pageSize {
-			request["limit"] = requested
-		}
-		if cursor != "" {
-			request["cursor"] = cursor
-		}
-		data, err := policy.callPage(rt, request)
-		if err != nil {
-			return nil, helpers.RecordQueryRecoveryError(err)
-		}
-		if guard := responseGuardCursor(data); guard != "" {
-			return nil, helpers.NonResumableCursorResponseError(guard, true)
-		}
-		records, found := findRecords(data)
-		if !state.hasTotal {
-			state.total, state.hasTotal = responseTotalCount(data)
-		}
-		state.fetched = len(all)
-		state.pageSize = request["limit"].(int)
-		if err := policy.validateEmptyPage(data, records, found, state); err != nil {
-			return nil, err
-		}
-		if !found {
-			if explicitEmptyRecordQuery(data) {
-				return all, nil
-			}
-			return nil, fmt.Errorf("query_records page %d is missing the records collection", page+1)
-		}
-		for _, record := range records {
-			id := recordID(record)
-			if id == "" {
-				return nil, fmt.Errorf("query_records page %d is missing recordId", page+1)
-			}
-			if seenRecordIDs[id] {
-				return nil, fmt.Errorf("query_records page %d repeats a recordId from an earlier page; completeness cannot be established", page+1)
-			}
-			seenRecordIDs[id] = true
-		}
-		all = append(all, records...)
-		if maxRecords > 0 && len(all) > maxRecords {
-			return nil, fmt.Errorf("query matched more than the allowed %d records", maxRecords)
-		}
-		if !responseHasMore(data) {
-			return all, nil
-		}
-		if len(records) == 0 {
-			emptyPages++
-			if emptyPages >= recordQueryMaxConsecutiveEmptyPages {
-				return nil, fmt.Errorf("query_records made no progress across empty pages")
-			}
-		} else {
-			emptyPages = 0
-		}
-		next := responseCursor(data)
-		if next == "" {
-			return nil, fmt.Errorf("query_records page %d reports more data but no next cursor", page+1)
-		}
-		if seen[next] || next == cursor {
-			return nil, fmt.Errorf("query_records cursor cycle detected at %q", next)
-		}
-		seen[next] = true
-		cursor = next
-		if page >= 9999 {
-			return nil, fmt.Errorf("query_records exceeded the 10000-page safety bound")
-		}
+	read := readRecordQuery(rt, params, policy, opts, false)
+	if len(read.Records) > maxRecords && maxRecords > 0 {
+		return recordQueryWindow{}, fmt.Errorf("query matched more than the allowed %d records", maxRecords)
 	}
+	if err := recordQueryReadError(read.Result, policy); err != nil {
+		return read, err
+	}
+	if read.Complete || (policy.scan && read.StopReason == paging.StopDeadline) {
+		return read, nil
+	}
+	return read, fmt.Errorf("query_records could not establish a complete result: %s", read.StopReason)
 }
 
 func responseCursor(data map[string]any) string {
@@ -492,35 +484,6 @@ func responseCursor(data map[string]any) string {
 		if nested, ok := data[key].(map[string]any); ok {
 			if cursor := responseCursor(nested); cursor != "" {
 				return cursor
-			}
-		}
-	}
-	return ""
-}
-
-// responseGuardCursor reports the first non-resumable protection cursor
-// (error-v1:) embedded in an otherwise successful query_records response. The
-// service returns success but stamps this guard into nextCursor/cursor to signal
-// that the pagination result cannot be resumed. responseHasMore/responseCursor
-// deliberately ignore the guard, so callers must consult this separately and
-// fail closed: without it, a page carrying only a guard cursor looks like a
-// clean terminal page and would silently drop accumulated records or let a
-// unique-key preflight write against an unverified result set.
-func responseGuardCursor(data map[string]any) string {
-	if data == nil {
-		return ""
-	}
-	for _, key := range []string{"nextCursor", "next_cursor", "cursor"} {
-		if value, ok := data[key].(string); ok {
-			if trimmed := strings.TrimSpace(value); strings.HasPrefix(trimmed, "error-v1:") {
-				return trimmed
-			}
-		}
-	}
-	for _, key := range []string{"data", "result", "pagination", "page"} {
-		if nested, ok := data[key].(map[string]any); ok {
-			if guard := responseGuardCursor(nested); guard != "" {
-				return guard
 			}
 		}
 	}

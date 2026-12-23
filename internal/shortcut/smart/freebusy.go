@@ -35,10 +35,9 @@ var FreeBusy = shortcut.Shortcut{
 	Service:     "calendar",
 	Command:     "+free",
 	Product:     "calendar",
-	Description: "按姓名查询某人在指定时间段内的忙闲状态（自动解析 userId）",
-	Intent: "当你只知道对方姓名、想知道 TA 在某段时间内是空闲还是被日程占用（比如约会前先看看有没有空）而不想先手动查 userId 时使用；" +
-		"内部先按姓名搜通讯录解析出唯一 userId，姓名匹配到多人时会列出候选让你区分，再按时间范围查询忙闲。只读，不产生任何日程变更。",
-	Risk: shortcut.RiskRead,
+	Description: "按姓名或 userId 查询单人的忙闲状态",
+	Intent:      "按姓名或 userId 查看指定时段的单人忙闲。重名时传 userId，缺少该用户的忙闲回执时报错。",
+	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
 		Confirmation: "not_required", Idempotency: "idempotent",
@@ -51,21 +50,21 @@ var FreeBusy = shortcut.Shortcut{
 			CLIPath:        "calendar +free",
 			PrimaryCLIPath: "calendar +free",
 		},
-		Description: "按姓名查询某人在指定时间段内的忙闲状态（自动解析 userId）",
+		Description: "按姓名或 userId 查询单人的忙闲状态",
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "按姓名查询某人在指定时间段内的忙闲状态（自动解析 userId）",
-			UseWhen:      []string{"当你只知道对方姓名、想知道 TA 在某段时间内是空闲还是被日程占用（比如约会前先看看有没有空）而不想先手动查 userId 时使用；内部先按姓名搜通讯录解析出唯一 userId，姓名匹配到多人时会列出候选让你区分，再按时间范围查询忙闲。只读，不产生任何日程变更。"},
+			AgentSummary: "按姓名或 userId 查询单人的忙闲状态",
+			UseWhen:      []string{"按姓名或 userId 查看指定时段的单人忙闲。重名时传 userId，缺少该用户的忙闲回执时报错。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws calendar +free --who 张三 --start \"2026-03-10T14:00:00+08:00\" --end \"2026-03-10T18:00:00+08:00\""},
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "who", Type: shortcut.FlagString, Desc: "要查忙闲的人的姓名/花名", Required: true},
+		{Name: "who", Type: shortcut.FlagString, Desc: "要查询的姓名、花名或 userId", Required: true},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（ISO8601，如 2026-03-10T14:00:00+08:00）", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（ISO8601，如 2026-03-10T18:00:00+08:00）", Required: true},
 	},
@@ -102,7 +101,7 @@ var FreeBusy = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		busy, err := calendarSmartBusySlots(data)
+		busy, err := calendarSmartBusySlots(data, user.userID)
 		if err != nil {
 			return err
 		}
@@ -113,20 +112,6 @@ var FreeBusy = shortcut.Shortcut{
 			"free":   len(busy) == 0,
 		})
 	},
-}
-
-// freebusyDateTime pulls the readable timestamp out of a {date,dateTime,timeZone}
-// object, falling back to the raw value.
-func freebusyDateTime(v any) any {
-	if m, ok := v.(map[string]any); ok {
-		if dt, ok := m["dateTime"]; ok && dt != nil {
-			return dt
-		}
-		if d, ok := m["date"]; ok && d != nil {
-			return d
-		}
-	}
-	return v
 }
 
 // freebusyParseMillis parses an ISO8601 timestamp into epoch milliseconds,

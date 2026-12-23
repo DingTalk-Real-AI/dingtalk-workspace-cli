@@ -144,6 +144,16 @@ func TestCrossPlatformCoverageMultiTargetObservation(t *testing.T) {
 			t.Fatalf("merged receipts: %+v", merged)
 		}
 	})
+	t.Run("junction trailing separator", func(t *testing.T) {
+		// Windows NTFS junctions return an absolute target with a trailing
+		// path separator from os.Readlink.
+		target := filepath.Join(canonical, anchor) + string(filepath.Separator)
+		testseam.Swap(t, &skillStateReadlink, func(string) (string, error) { return target, nil })
+		linked, ok := ObserveMultiTarget(destination, canonical, anchor)
+		if !ok || linked.Method != SkillLink || !SameMultiTargetPath(linked.Canonical, canonical) {
+			t.Fatalf("junction link receipt: %+v, %v", linked, ok)
+		}
+	})
 	t.Run("foreign link", func(t *testing.T) {
 		testseam.Swap(t, &skillStateReadlink, func(string) (string, error) { return filepath.Join(parent, "other", anchor), nil })
 		if _, ok := ObserveMultiTarget(destination, canonical, anchor); ok {

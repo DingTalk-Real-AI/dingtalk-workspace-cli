@@ -11,6 +11,9 @@ import (
 	"io"
 	"maps"
 	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,6 +24,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/whiteboard"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
 )
@@ -28,6 +32,56 @@ import (
 type whiteboardReconciliationCall struct {
 	tool string
 	args map[string]any
+}
+
+func TestCrossPlatformCoverageWhiteboardAtomicUnconfirmedFailureSurvivesRoot(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		for _, body := range []string{"", `{"resultJson":"{"}`} {
+			t.Run(fmt.Sprintf("embedded=%t/body=%q", embedded, body), func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				path := filepath.Join(".", "source.json")
+				if err := os.WriteFile(path, []byte(`{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"group","x":10}]}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				args := []string{"whiteboard", "update", "--node", "node", "--source", path, "--yes", "--format", "json"}
+				tool := "whiteboard/update_whiteboard_content"
+				if embedded {
+					tool = "whiteboard/update_whiteboard"
+					args = append(args, "--part-id", "part")
+				} else {
+					args = append(args, "--expected-revision", "12", "--request-id", "stable-request")
+				}
+				testseam.Swap(t, &os.Args, append([]string{"dws"}, args...))
+				root := NewRootCommand()
+				caller := &whiteboardReconciliationCaller{responses: map[string][]whiteboardReconciliationResponse{tool: {{body: body}}}}
+				helpers.InitDepsForTest(t, caller)
+				var stdout, stderr bytes.Buffer
+				root.SetOut(&stdout)
+				root.SetErr(&stderr)
+				root.SetArgs(args)
+				err := root.Execute()
+				if err == nil || stdout.Len() != 0 || len(caller.calls) != 1 || caller.calls[0].tool != tool {
+					t.Fatalf("unconfirmed atomic write escaped root or replayed: err=%v out=%s calls=%#v", err, stdout.String(), caller.calls)
+				}
+				leaf, _, findErr := root.Find([]string{"whiteboard", "update"})
+				if findErr != nil {
+					t.Fatal(findErr)
+				}
+				code, emitErr := output.EmitResult(leaf, output.Failure(errorInfoFromExecutionError(err)))
+				var envelope output.Envelope
+				if emitErr != nil || code != 1 || json.Unmarshal(stdout.Bytes(), &envelope) != nil || envelope.OK || envelope.Outcome != output.OutcomeFailure || envelope.Data != nil || envelope.Error == nil {
+					t.Fatalf("incorrect failure envelope: exit=%d err=%v out=%s", code, emitErr, stdout.String())
+				}
+				failure := envelope.Error
+				if failure.Retryable || failure.ExecutionStarted == nil || !*failure.ExecutionStarted || failure.Stage != "response_validation" || failure.Details["nodeId"] != "node" || !strings.Contains(failure.Hint, "不要重发") {
+					t.Fatalf("root lost no-replay recovery facts: %+v", failure)
+				}
+				if !embedded && failure.Details["requestId"] != "stable-request" || embedded && failure.Details["partId"] != "part" {
+					t.Fatalf("root lost original request identity: %+v", failure)
+				}
+			})
+		}
+	}
 }
 
 type whiteboardReconciliationResponse struct {
@@ -75,7 +129,7 @@ func runWhiteboardReconciliationCommand(t *testing.T, caller *whiteboardReconcil
 	leaf := corecmd.New(shortcut.FromShortcut(whiteboard.Update))
 	group.AddCommand(leaf)
 	root.AddCommand(group)
-	root.SetArgs(append([]string{"whiteboard", "+update", "--yes"}, args...))
+	root.SetArgs(append([]string{"whiteboard", "+update"}, args...))
 	var code int
 	if err := corecmd.ExecuteForTest(root); err != nil {
 		var emitErr error
@@ -98,17 +152,56 @@ func runWhiteboardReconciliationCommand(t *testing.T, caller *whiteboardReconcil
 	return envelope, code
 }
 
+func TestCrossPlatformCoverageWhiteboardSchemaCacheEdition(t *testing.T) {
+	t.Setenv("DWS_AGENT_PRODUCT", "")
+	standard := schemaCacheEdition()
+	for _, product := range []string{"other", "QwenWork", "bad product", "qwenwork", " qwenwork\t"} {
+		t.Setenv("DWS_AGENT_PRODUCT", product)
+		direct := strings.TrimSpace(product) == "qwenwork"
+		if (schemaCacheEdition() != standard) != direct {
+			t.Errorf("wrong schema cache namespace for product %q", product)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageWhiteboardQwenworkContractAndExecution(t *testing.T) {
+	if os.Getenv("DWS_AGENT_PRODUCT") != "qwenwork" {
+		child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+		child.Env = append(os.Environ(), "DWS_AGENT_PRODUCT=qwenwork")
+		if result, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("qwenwork CLI: %v\n%s", err, result)
+		}
+		return
+	}
+	for _, path := range []string{"whiteboard create-with-content", "whiteboard update", "whiteboard +update", "whiteboard +insert-image", "whiteboard render", "whiteboard template personal save"} {
+		want := "not_required"
+		if path == "whiteboard render" || path == "whiteboard template personal save" {
+			want = "user_required"
+		}
+		for _, flags := range [][]string{nil, {"--compact"}} {
+			payload := executeShortcutSchemaQuery(t, append([]string{"--cli-path", path}, flags...)...)
+			if payload["confirmation"] != want || payload["effect"] != "write" {
+				t.Fatalf("%s %v: effect=%v confirmation=%v", path, flags, payload["effect"], payload["confirmation"])
+			}
+			if want == "not_required" && !strings.Contains(schemaContractString(payload["description"]), "千问办公") {
+				t.Errorf("%s missing direct workflow: %v", path, payload["description"])
+			}
+		}
+	}
+	checkStandaloneWhiteboardReconciliation(t, false)
+}
+
 func TestCrossPlatformCoverageWhiteboardCommittedFailureSurvivesUnifiedOutput(t *testing.T) {
 	const source = `{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"group","x":40}]}}`
 	caller := &whiteboardReconciliationCaller{responses: map[string][]whiteboardReconciliationResponse{
 		"whiteboard/update_whiteboard": {{
-			body: `{"success":true,"nodeId":"doc","partId":"part","resultJson":{"mode":"append","message":"completed","createdNodeIds":["real-1"],"idMap":{"n1":"real-1"},"deletedNodeCount":0}}`,
+			body: `{"success":true,"nodeId":"doc","partId":"part","message":"completed","resultJson":{"mode":"append","createdNodeIds":["real-1"],"idMap":{"n1":"real-1"},"deletedNodeCount":0}}`,
 		}},
 		"whiteboard/read_whiteboard_content": {{
 			body: `{"success":true,"resultJson":{"schemaVersion":"1.0","catalogVersion":"dml-v1","pages":[{"id":"page-1","nodes":[{"id":"real-1","type":"group","x":41}]}]},"resultSummary":{"nodeCount":1,"pageCount":1,"readOnlyNodeCount":0,"unknownNodeCount":0,"resultBytes":1,"resultSha256":"digest"}}`,
 		}},
 	}}
-	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--node", "doc", "--part-id", "part", "--source", source)
+	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--yes", "--node", "doc", "--part-id", "part", "--source", source)
 	if code != 1 || envelope.OK || envelope.Outcome != output.OutcomeFailure || envelope.Data != nil || envelope.Error == nil {
 		t.Fatalf("incorrect failure envelope (exit %d): %+v", code, envelope)
 	}
@@ -141,7 +234,7 @@ func TestCrossPlatformCoverageWhiteboardNoReceiptRemainsUnconfirmedInUnifiedOutp
 	caller := &whiteboardReconciliationCaller{responses: map[string][]whiteboardReconciliationResponse{
 		writeTool: {{body: `{"success":true,"nodeId":"doc","partId":"part"}`}},
 	}}
-	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--node", "doc", "--part-id", "part", "--source", source)
+	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--yes", "--node", "doc", "--part-id", "part", "--source", source)
 	failure := envelope.Error
 	if code != 1 || envelope.OK || envelope.Outcome != output.OutcomeFailure || envelope.Data != nil || failure == nil ||
 		failure.Subtype != "missing_terminal_receipt" || failure.Details["commitState"] != nil ||
@@ -157,6 +250,36 @@ func TestCrossPlatformCoverageWhiteboardNoReceiptRemainsUnconfirmedInUnifiedOutp
 }
 
 func TestCrossPlatformCoverageWhiteboardStandaloneCommittedCommandCompatibility(t *testing.T) {
+	checkStandaloneWhiteboardReconciliation(t, true)
+}
+
+func TestCrossPlatformCoverageWhiteboardUnavailableUnifiedOutput(t *testing.T) {
+	const source = `{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"text"}]}}`
+	const writeTool = "whiteboard/update_whiteboard"
+	const readTool = "whiteboard/read_whiteboard_content"
+	for _, serverCode := range []string{"STATE_PROVIDER_UNAVAILABLE", "WHITEBOARD_RECOVERY_UNAVAILABLE"} {
+		t.Run(serverCode, func(t *testing.T) {
+			upstream := newServerFailureAPIError("Try again later", "business_error", "Check parameters", "whiteboard", "update_whiteboard",
+				apperrors.ServerDiagnostics{ServerErrorCode: serverCode, TraceID: "trace-1"})
+			caller := &whiteboardReconciliationCaller{responses: map[string][]whiteboardReconciliationResponse{
+				writeTool: {{err: upstream}},
+				readTool:  {{body: `{"success":true,"resultJson":"{\"pages\":[{\"nodes\":[]}]}"}`}},
+			}}
+			envelope, code := runWhiteboardReconciliationCommand(t, caller, "--yes", "--node", "doc", "--part-id", "part", "--source", source)
+			failure := envelope.Error
+			if code != 1 || envelope.OK || envelope.Data != nil || failure == nil || failure.Retryable || failure.UpstreamCode != serverCode || failure.TraceID != "trace-1" || !strings.Contains(failure.Hint, "不要自动重发") {
+				t.Fatalf("incorrect failure envelope: exit=%d, %+v", code, failure)
+			}
+			want := map[string]any{"status": "observed", "page_count": float64(1), "node_count": float64(0)}
+			if !reflect.DeepEqual(failure.Details["whiteboard_readback"], want) || failure.Details["commitState"] != nil || len(caller.calls) != 2 || caller.calls[0].tool != writeTool || caller.calls[1].tool != readTool {
+				t.Fatalf("readback or call sequence: %+v, %#v", failure, caller.calls)
+			}
+		})
+	}
+}
+
+func checkStandaloneWhiteboardReconciliation(t *testing.T, confirmed bool) {
+	t.Helper()
 	const (
 		writeTool = "whiteboard/update_whiteboard_content"
 		readTool  = "whiteboard/get_whiteboard_detail"
@@ -220,7 +343,13 @@ func TestCrossPlatformCoverageWhiteboardStandaloneCommittedCommandCompatibility(
 		{name: "overwrite/same revision", overwrite: true, readRevision: 13},
 		{name: "overwrite/retains strict summary validation", overwrite: true, readRevision: 13,
 			readSummary: map[string]any{"pageCount": 2, "nodeCount": 3}, wantReason: "summary_count_mismatch", wantCode: 1},
-		{name: "overwrite/latest advanced", overwrite: true, readRevision: 14, wantReason: "readback_revision_mismatch", wantCode: 1},
+		{name: "overwrite/latest advanced reads committed version", overwrite: true, readRevision: 14, exactRead: &standaloneWhiteboardReconciliationRead{revision: 13}},
+		{name: "overwrite/legacy receipt exact read", overwrite: true, legacyReceipt: true, readRevision: 14, exactRead: &standaloneWhiteboardReconciliationRead{revision: 13}},
+		{name: "overwrite/ignores requested revision", overwrite: true, readRevision: 14, exactRead: &standaloneWhiteboardReconciliationRead{revision: 14}, wantReason: "readback_revision_mismatch", wantCode: 1},
+		{name: "overwrite/exact read wrong page", overwrite: true, readRevision: 14, exactRead: &standaloneWhiteboardReconciliationRead{revision: 13, pageID: "other"}, wantReason: "query_page_mismatch", wantCode: 1},
+		{name: "overwrite/exact read retains strict summary", overwrite: true, readRevision: 14, exactRead: &standaloneWhiteboardReconciliationRead{revision: 13, summary: map[string]any{"pageCount": 2, "nodeCount": 3}}, wantReason: "summary_count_mismatch", wantCode: 1},
+		{name: "overwrite/exact read unavailable", overwrite: true, readRevision: 14, exactRead: &standaloneWhiteboardReconciliationRead{err: apperrors.NewAPI("history unavailable", apperrors.WithReason("read_unavailable"), apperrors.WithRetryable(true))}, wantReason: "read_unavailable", wantCode: 1},
+		{name: "overwrite/out-of-range receipt", overwrite: true, committedRevision: int64(math.MaxInt32) + 1, readRevision: int64(math.MaxInt32) + 2, wantReason: "readback_revision_mismatch", wantCode: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mode, deleted := "append", 0
@@ -229,6 +358,9 @@ func TestCrossPlatformCoverageWhiteboardStandaloneCommittedCommandCompatibility(
 			}
 			source := fmt.Sprintf(`{"overwrite":%t,"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"text"}]}}`, test.overwrite)
 			args := []string{"--node", "board", "--expected-revision", "12", "--request-id", "req-1", "--source", source}
+			if confirmed {
+				args = append(args, "--yes")
+			}
 			writeArgs := map[string]any{
 				"nodeId": "board", "mode": mode, "expectedRevision": 12, "requestId": "req-1", "nodes": `[{"id":"n1","type":"text"}]`,
 			}

@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,7 @@ import (
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 )
@@ -1238,5 +1240,26 @@ func TestCrossPlatformCoverageExecuteInvocationClassifiesTodoCreateUpstreamInter
 	}
 	if typed.ServerDiag.TraceID != "trace-todo-replay" || typed.ServerDiag.ServerErrorCode != "999" {
 		t.Fatalf("diagnostics = %#v", typed.ServerDiag)
+	}
+}
+
+func TestCrossPlatformCoverageCryptoBatchLimitSurvivesBusinessErrorConversion(t *testing.T) {
+	for name, fields := range map[string]map[string]any{
+		"arguments":            {"arguments": []any{float64(2), float64(1)}},
+		"wrapped_named_counts": {"details": map[string]any{"actualCount": float64(2), "maxBatchSize": float64(1)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := maps.Clone(fields)
+			body["success"] = false
+			body["errorCode"] = messagecrypto.BatchLimitExceededCode
+			body["errorMsg"] = "Reduce the number of items and retry in smaller batches"
+			content := map[string]any{"errorCode": messagecrypto.BatchLimitExceededCode, "content": []any{map[string]any{"errorMsg": "wrapper"}, body}}
+			diag := transport.ExtractServerDiagnosticsFromMap(content)
+			err := newServerFailureAPIError(detectBusinessError(content), "business_error", "", "im", "batch_ding_decrypt_messages", diag, content)
+			info, ok := messagecrypto.DetectBatchLimitExceeded(err)
+			if !ok || info.ActualCount != 2 || info.MaxBatchSize != 1 {
+				t.Fatalf("batch diagnostics = %+v, matched = %t", info, ok)
+			}
+		})
 	}
 }

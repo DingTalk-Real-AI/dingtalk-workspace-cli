@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/usage"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
@@ -38,17 +39,22 @@ func (r recordingToolCaller) WithCallDeadline(ctx context.Context) edition.ToolC
 }
 
 func (r recordingToolCaller) CallTool(ctx context.Context, product, tool string, args map[string]any) (*edition.ToolResult, error) {
+	dryRun := r.inner.DryRun()
+	if !dryRun {
+		beginRemoteWork(ctx)
+	}
 	recordedArgs := cloneToolArgs(args)
 	res, err := r.inner.CallTool(ctx, product, tool, args)
-	usage.Append(product, tool, recordedArgs, err == nil, r.inner.DryRun())
+	usage.Append(product, tool, recordedArgs, err == nil, dryRun)
 	return res, err
 }
 
 func (r recordingToolCaller) CallReadTool(ctx context.Context, product, tool string, args map[string]any) (*edition.ToolResult, error) {
 	inner, ok := r.inner.(edition.ReadToolCaller)
 	if !ok {
-		return nil, fmt.Errorf("ToolCaller read-only dry-run lookup is not configured")
+		return nil, apperrors.NewInternal("ToolCaller read-only dry-run lookup is not configured")
 	}
+	beginRemoteWork(ctx)
 	recordedArgs := cloneToolArgs(args)
 	res, err := inner.CallReadTool(ctx, product, tool, args)
 	// This is a real read even though the outer command is a dry-run. Record it
@@ -65,6 +71,7 @@ func (r recordingToolCaller) ResolveToolProduct(ctx context.Context, products []
 		}
 		return products[0], nil
 	}
+	beginRemoteWork(ctx)
 	return inner.ResolveToolProduct(ctx, products, tool)
 }
 
@@ -74,6 +81,7 @@ func (r recordingToolCaller) SupportsMCPTool(ctx context.Context, product, tool 
 	if !ok {
 		return false, nil
 	}
+	beginRemoteWork(ctx)
 	return reader.SupportsMCPTool(ctx, product, tool)
 }
 
@@ -82,6 +90,7 @@ func (r recordingToolCaller) SupportsMCPBooleanParameter(ctx context.Context, pr
 	if !ok {
 		return false, nil
 	}
+	beginRemoteWork(ctx)
 	return reader.SupportsMCPBooleanParameter(ctx, product, tool, parameter)
 }
 
@@ -100,11 +109,15 @@ func (r recordingToolCaller) CallToolWithToken(
 ) (*edition.ToolResult, error) {
 	inner, ok := r.inner.(tokenOverrideToolCaller)
 	if !ok {
-		return nil, fmt.Errorf("ToolCaller token override is not configured")
+		return nil, apperrors.NewInternal("ToolCaller token override is not configured")
+	}
+	dryRun := r.inner.DryRun()
+	if !dryRun {
+		beginRemoteWork(ctx)
 	}
 	recordedArgs := cloneToolArgs(args)
 	res, err := inner.CallToolWithToken(ctx, token, product, tool, args)
-	usage.Append(product, tool, recordedArgs, err == nil, r.inner.DryRun())
+	usage.Append(product, tool, recordedArgs, err == nil, dryRun)
 	return res, err
 }
 

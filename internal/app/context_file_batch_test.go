@@ -22,6 +22,133 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 )
 
+func TestCrossPlatformCoverageContextFileBatchRecoveryGuidance(t *testing.T) {
+	const operation = "fixture-operation"
+	const fileID = "fixture-file"
+	const correction = "修正路径后只重试此文件"
+	const lookup = "ec task status --operation-id " + operation
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "valid.txt")
+	missing := filepath.Join(dir, "99-不存在.md")
+	if err := os.WriteFile(valid, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		files    []string
+		lost     bool
+		outcome  string
+		exitCode int
+		calls    []string
+	}{
+		{"missing", []string{missing}, false, "failure", 1, nil},
+		{"mixed", []string{valid, missing}, false, "partial_failure", apperrors.ExitCodePartial, []string{"init", "transfer", "complete"}},
+		{"unknown", []string{valid}, true, "failure", 1, []string{"init", "transfer", "complete", "status"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			runtime := contextStubSession(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+				switch tool {
+				case "context_file_capabilities":
+					return contextTestResult(t, contextTestCapabilities()), nil
+				case "context_file_upload_init":
+					calls = append(calls, "init")
+					if args["originalName"] != "valid.txt" {
+						t.Errorf("unexpected file init: %v", args)
+					}
+					return contextTestResult(t, map[string]any{"uploadId": "fixture-upload", "operationId": operation}), nil
+				case "context_file_upload_complete":
+					calls = append(calls, "complete")
+					if tc.lost {
+						return transport.ToolCallResult{}, apperrors.NewAPI("response lost", apperrors.WithReason("published_mcp_execution_unknown"))
+					}
+					return contextTestResult(t, map[string]any{"operationId": operation, "fileId": fileID, "phase": "SUCCEEDED"}), nil
+				case "context_file_operation_get":
+					calls = append(calls, "status")
+					if args["operationId"] != operation {
+						t.Errorf("queried an unrelated task: %v", args)
+					}
+					return transport.ToolCallResult{}, fmt.Errorf("status unavailable")
+				default:
+					return transport.ToolCallResult{}, fmt.Errorf("unexpected tool: %s", tool)
+				}
+			})
+			runtime.transfer = func(_ context.Context, input contextUploadInput, _ map[string]any) error {
+				calls = append(calls, "transfer")
+				if input.Name != "valid.txt" {
+					t.Errorf("unexpected transfer: %s", input.Name)
+				}
+				return nil
+			}
+			argv := []string{"put-batch", "--context-set", "set-a", "--yes", "--concurrency", "1"}
+			for _, path := range tc.files {
+				argv = append(argv, "--files", path)
+			}
+			var stderr bytes.Buffer
+			ctx, store := output.WithResultStore(t.Context())
+			got, exit := contextGuidanceRunRootWithIO(t, ctx, runtime, &stderr, argv...)
+			if code, emitted := output.StoredExitCode(store); emitted {
+				exit = code
+			}
+			if exit != tc.exitCode || got["outcome"] != tc.outcome || !reflect.DeepEqual(calls, tc.calls) {
+				t.Fatalf("exit=%d calls=%v result=%v", exit, calls, got)
+			}
+			var details map[string]any
+			if tc.outcome == "partial_failure" {
+				details = got["data"].(map[string]any)
+				accepted := details["succeeded"].([]any)
+				want := map[string]any{"file": valid, "fileId": fileID, "operationId": operation, "phase": "SUCCEEDED"}
+				if len(accepted) != 1 || !reflect.DeepEqual(accepted[0], want) {
+					t.Fatalf("accepted file receipt changed: %v", accepted)
+				}
+			} else {
+				failure := got["error"].(map[string]any)
+				if failure["type"] != "api" || failure["subtype"] != "context_file_batch_unconfirmed" {
+					t.Fatalf("batch error classification changed: %v", failure)
+				}
+				details = failure["details"].(map[string]any)
+				if !tc.lost {
+					message := stringMapValue(failure, "message")
+					if !strings.Contains(message, fmt.Sprintf("%q", missing)) || !strings.Contains(message, "无法读取本地文件") ||
+						!strings.Contains(message, correction) || strings.Contains(stringMapValue(failure, "hint"), "只读") || failure["actions"] != nil {
+						t.Errorf("whole-batch error did not explain the local fix: %v", failure)
+					}
+				}
+			}
+			failed := details["failed"].([]any)
+			unknown := details["unknown"].([]any)
+			if tc.lost {
+				if len(failed) != 0 || len(unknown) != 1 {
+					t.Fatalf("lost completion was not kept unknown: %v", details)
+				}
+				item := unknown[0].(map[string]any)
+				if item["id"] != operation || !strings.Contains(stringMapValue(item, "reason"), lookup) ||
+					!strings.Contains(stderr.String(), "核对原接入任务") || !strings.Contains(stderr.String(), lookup) ||
+					strings.Contains(stderr.String(), correction) {
+					t.Fatalf("lost completion did not point to the original task: %v\n%s", item, &stderr)
+				}
+				return
+			}
+			if len(failed) != 1 || len(unknown) != 0 {
+				t.Fatalf("local file failure was not kept separate: %v", details)
+			}
+			item := failed[0].(map[string]any)
+			info := item["error"].(map[string]any)
+			if item["id"] != missing || info["type"] != "validation" || info["message"] != "无法读取本地文件" ||
+				!strings.Contains(stringMapValue(info, "hint"), correction) {
+				t.Errorf("local failure receipt changed: %v", item)
+			}
+			_, afterName, found := strings.Cut(stderr.String(), filepath.Base(missing))
+			firstRelated, _, _ := strings.Cut(afterName, "\n")
+			if !found || !strings.Contains(stderr.String(), fmt.Sprintf("%q", missing)) ||
+				!strings.Contains(firstRelated, "无法读取本地文件") || !strings.Contains(firstRelated, correction) ||
+				strings.Contains(firstRelated, "未确认") {
+				t.Errorf("first progress line for the local file did not explain the fix:\n%s", &stderr)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageContextFileBatchSharesSessionAndReconcilesOnlyOriginalUpload(t *testing.T) {
 	const space = "cs_01M4YPWVQ5W42KHMCS9DT1H3CA"
 	dir := t.TempDir()
@@ -95,7 +222,9 @@ func TestCrossPlatformCoverageContextFileBatchSharesSessionAndReconcilesOnlyOrig
 					id := stringMapValue(args, "uploadId")
 					complete[id] = append(complete[id], args["idempotencyKey"])
 					if id == "recover" && len(complete[id]) == 1 {
-						return transport.ToolCallResult{}, apperrors.NewAPI("confirmation response lost", apperrors.WithReason("published_mcp_execution_unknown"))
+						return contextTestResult(t, map[string]any{
+							"success": false, "code": contextFileBatchGatewayUnknownCode, "message": "未知系统异常",
+						}), nil
 					}
 					return contextTestResult(t, map[string]any{"operationId": id, "fileId": "file-" + id, "phase": "SUCCEEDED"}), nil
 				case "context_file_operation_get":

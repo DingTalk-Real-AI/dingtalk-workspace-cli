@@ -261,6 +261,7 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 				items = append(items, map[string]any{"openMessageId": id, "emotionReplyList": []map[string]any{{
 					"emoji": "smile", "replyUsers": []string{"u1"}, "replyUsersScope": "sample",
 					"replyUserDetails": []map[string]any{{"openDingTalkId": "D-reaction"}},
+					"emotionId":        "text-1", "backgroundId": "im_bg_1",
 				}}})
 			}
 			return map[string]any{"result": map[string]any{"messages": items}}, nil
@@ -289,7 +290,8 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 		detail := item["reactions"].(map[string]any)["details"].([]any)[0].(map[string]any)
 		if detail["replyUsersScope"] != "sample" ||
 			!reflect.DeepEqual(detail["replyUserDetails"], []any{map[string]any{"openDingTalkId": "D-reaction"}}) ||
-			!reflect.DeepEqual(detail["replyUsers"], []any{"u1"}) {
+			!reflect.DeepEqual(detail["replyUsers"], []any{"u1"}) ||
+			detail["emotionId"] != "text-1" || detail["backgroundId"] != "im_bg_1" {
 			t.Fatalf("dedicated reaction lookup lost people: %#v", detail)
 		}
 	}
@@ -402,6 +404,186 @@ func TestCrossPlatformCoverageMgetEnrichmentFailureKeepsMessages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCrossPlatformCoverageMessageMarkdownDetails(t *testing.T) {
+	f := &mgetTestCaller{call: func(tool string, args map[string]any) (map[string]any, error) {
+		if tool != "im/list_messages_by_ids" {
+			t.Fatalf("unexpected %s", tool)
+		}
+		return map[string]any{"result": []map[string]any{
+			{"openMessageId": "same-id", "messageType": "markdown", "markdownTitle": " title ", "content": "body"},
+			{"openMessageId": "historical", "msgType": "markdown", "markdownTitle": " ", "content": "historical body"},
+		}}, nil
+	}}
+	out, err := runMgetTest(t, f, "--msg-ids", "same-id,historical", "--no-reactions", "--no-threads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := out["messages"].([]any)
+	row := rows[0].(map[string]any)
+	if row["messageId"] != "same-id" || row["messageType"] != "markdown" || row["msgType"] != "markdown" ||
+		row["markdownTitle"] != " title " || row["text"] != "body" {
+		t.Fatalf("details = %#v", row)
+	}
+	historical := rows[1].(map[string]any)
+	if historical["messageType"] != "markdown" || historical["msgType"] != "markdown" || historical["text"] != "historical body" {
+		t.Fatalf("legacy type or body = %#v", historical)
+	}
+	if _, present := historical["markdownTitle"]; present {
+		t.Fatalf("blank title = %#v", historical)
+	}
+}
+
+func TestCrossPlatformCoverageMgetMediaAndMessageState(t *testing.T) {
+	f := &mgetTestCaller{call: func(tool string, args map[string]any) (map[string]any, error) {
+		switch tool {
+		case "im/list_messages_by_ids":
+			return map[string]any{"result": []map[string]any{
+				{"openMessageId": "audio", "openConversationId": "cid", "readStatus": "READ",
+					"mediaContent": map[string]any{"type": "audio_transcript", "status": "available", "text": "spoken words"}},
+				{"openMessageId": "image", "openConversationId": "cid", "readStatus": "UNREAD",
+					"mediaContent": map[string]any{"type": "image_ocr", "status": "available", "text": "image words"}},
+				{"openMessageId": "file", "openConversationId": "other", "resources": []map[string]any{
+					{"resourceId": "fc", "resourceIdType": "fileId", "resourceType": "file", "fileName": "report.pdf", "fileType": "pdf"},
+				}},
+			}}, nil
+		case "im/list_pin_messages":
+			if args["openConversationId"] == "other" {
+				return nil, apperrors.NewAPI("pin query failed")
+			}
+			return map[string]any{"result": map[string]any{
+				"messages": []map[string]any{{"openMessageId": "audio"}}, "hasMore": true, "nextCursor": 120,
+			}}, nil
+		case "im/list_message_favorites":
+			return map[string]any{"result": map[string]any{
+				"items": []map[string]any{{"openMessageId": "image"}}, "hasMore": false,
+			}}, nil
+		default:
+			t.Fatalf("unexpected %s", tool)
+			return nil, nil
+		}
+	}}
+	out, err := runMgetTest(t, f, "--msg-ids", "audio,image,file", "--no-reactions", "--no-threads", "--with-message-state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 4 || out["complete"] != false || out["messagesComplete"] != true {
+		t.Fatalf("calls=%d output=%#v", len(f.calls), out)
+	}
+	items := out["messages"].([]any)
+	audio, image, file := items[0].(map[string]any), items[1].(map[string]any), items[2].(map[string]any)
+	if audio["readStatus"] != "READ" || audio["pinned"] != true || audio["favorited"] != false ||
+		audio["mediaContent"].(map[string]any)["text"] != "spoken words" {
+		t.Fatalf("audio: %#v", audio)
+	}
+	if image["readStatus"] != "UNREAD" || image["pinned"] != nil || image["favorited"] != true ||
+		image["mediaContent"].(map[string]any)["text"] != "image words" {
+		t.Fatalf("image: %#v", image)
+	}
+	if file["readStatus"] != nil || file["pinned"] != nil || file["favorited"] != false || file["mediaContent"] != nil {
+		t.Fatalf("file: %#v", file)
+	}
+	ref := file["resourceRefs"].([]any)[0].(map[string]any)
+	if ref["fileType"] != "pdf" || ref["name"] != "report.pdf" || ref["download"].(map[string]any)["ready"] != true {
+		t.Fatalf("resource: %#v", ref)
+	}
+	state := out["messageState"].(map[string]any)
+	pins := state["pinQueries"].([]any)
+	if state["complete"] != false || pins[0].(map[string]any)["nextCursor"] != float64(120) ||
+		pins[1].(map[string]any)["status"] != "lookup_failed" {
+		t.Fatalf("state: %#v", state)
+	}
+}
+
+func TestCrossPlatformCoverageMgetStateKeepsUnknownWhenFavoriteResponseFails(t *testing.T) {
+	f := &mgetTestCaller{call: func(tool string, _ map[string]any) (map[string]any, error) {
+		switch tool {
+		case "im/list_messages_by_ids":
+			return map[string]any{"result": []map[string]any{{"openMessageId": "m", "openConversationId": "cid"}}}, nil
+		case "im/list_pin_messages":
+			return map[string]any{"messages": []any{}, "hasMore": false}, nil
+		case "im/list_message_favorites":
+			return map[string]any{"result": map[string]any{"hasMore": false}}, nil
+		default:
+			t.Fatalf("unexpected %s", tool)
+			return nil, nil
+		}
+	}}
+	out, err := runMgetTest(t, f, "--msg-ids", "m", "--no-reactions", "--no-threads", "--with-message-state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := out["messages"].([]any)[0].(map[string]any)
+	state := out["messageState"].(map[string]any)
+	if message["pinned"] != false || message["favorited"] != nil || out["complete"] != false ||
+		state["favoriteQuery"].(map[string]any)["status"] != "response_shape_unknown" {
+		t.Fatalf("output: %#v", out)
+	}
+}
+
+func TestCrossPlatformCoverageMgetStatePreservesUnknownForUnidentifiedFavorites(t *testing.T) {
+	f := &mgetTestCaller{call: func(tool string, _ map[string]any) (map[string]any, error) {
+		switch tool {
+		case "im/list_messages_by_ids":
+			return map[string]any{"messages": []map[string]any{{"openMessageId": "m"}, {"openMessageId": "other"}}}, nil
+		case "im/list_message_favorites":
+			return map[string]any{"items": []map[string]any{{"openMsgId": "m"}, {"openMessageId": true}}, "hasMore": false}, nil
+		default:
+			t.Fatalf("unexpected %s", tool)
+			return nil, nil
+		}
+	}}
+	out, err := runMgetTest(t, f, "--msg-ids", "m,other", "--no-reactions", "--no-threads", "--with-message-state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := out["messages"].([]any)
+	first, other := items[0].(map[string]any), items[1].(map[string]any)
+	state := out["messageState"].(map[string]any)
+	pins := state["pinQueries"].([]any)
+	if first["favorited"] != true || other["favorited"] != nil || first["pinned"] != nil ||
+		len(pins) != 1 || pins[0].(map[string]any)["status"] != "conversation_missing" {
+		t.Fatalf("output: %#v", out)
+	}
+}
+
+func TestCrossPlatformCoverageMgetStateSkipsEmptyOrAbortedBatches(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		f := &mgetTestCaller{call: func(tool string, _ map[string]any) (map[string]any, error) {
+			if tool != "im/list_messages_by_ids" {
+				t.Fatalf("unexpected %s", tool)
+			}
+			return map[string]any{"messages": []any{}}, nil
+		}}
+		out, err := runMgetTest(t, f, "--msg-ids", "missing", "--no-reactions", "--no-threads", "--with-message-state")
+		if err != nil || out["messageState"].(map[string]any)["favoriteQuery"].(map[string]any)["status"] != "no_messages" {
+			t.Fatalf("output: %#v err=%v", out, err)
+		}
+	})
+	t.Run("aborted after partial result", func(t *testing.T) {
+		f := &mgetTestCaller{call: func(tool string, args map[string]any) (map[string]any, error) {
+			if tool != "im/list_messages_by_ids" {
+				t.Fatalf("unexpected %s", tool)
+			}
+			ids := args["openMsgIds"].([]string)
+			if len(ids) > 1 {
+				return nil, invalidMgetIDError()
+			}
+			if ids[0] == "m" {
+				return map[string]any{"messages": []map[string]any{{"openMessageId": "m", "readStatus": "READ"}}}, nil
+			}
+			return nil, errors.New("transport stopped")
+		}}
+		out, err := runMgetTest(t, f, "--msg-ids", "m,bad", "--no-reactions", "--no-threads", "--with-message-state")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out["messageState"].(map[string]any)["status"] != "query_aborted" ||
+			out["messages"].([]any)[0].(map[string]any)["readStatus"] != "READ" || out["complete"] != false {
+			t.Fatalf("output: %#v", out)
+		}
+	})
 }
 
 func TestCrossPlatformCoverageMgetRetainsDecryptLedgerForOverlappingReplies(t *testing.T) {

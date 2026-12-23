@@ -88,7 +88,7 @@ func run(
 ) int {
 	var overallPaths stringList
 	var baselinePaths stringList
-	var diffPaths, changedPackages stringList
+	var diffPaths, changedPackages, changedFiles stringList
 	var baseRef string
 	var modulePath string
 	var baselineOverall float64
@@ -104,6 +104,7 @@ func run(
 	flags.Var(&overallPaths, "overall-profile", "coverage profile used for overall coverage (repeatable)")
 	flags.Var(&baselinePaths, "baseline-profile", "merge-base coverage profile evaluated with the same model as the candidate (repeatable)")
 	flags.Var(&diffPaths, "diff-profile", "coverage profile used for changed-code coverage (repeatable)")
+	flags.Var(&changedFiles, "changed-file", "limit changed-only probe to a repository-relative file (repeatable)")
 	flags.Var(&changedPackages, "changed-package", "limit changed-only probe to this ./package directory (repeatable)")
 	flags.StringVar(&baseRef, "base-ref", "", "Git merge-base or previous main SHA")
 	flags.StringVar(&modulePath, "module", "", "Go module path used to normalize profile filenames")
@@ -121,6 +122,10 @@ func run(
 
 	if len(changedPackages) > 0 && !changedOnly {
 		fmt.Fprintln(stderr, "--changed-package requires --changed-only")
+		return 2
+	}
+	if len(changedFiles) > 0 && !changedOnly {
+		fmt.Fprintln(stderr, "--changed-file requires --changed-only")
 		return 2
 	}
 	if math.IsNaN(overallFloor) || overallFloor < 0 || overallFloor > 100 {
@@ -175,9 +180,10 @@ func run(
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	if len(changedPackages) > 0 {
+	if len(changedPackages) > 0 || len(changedFiles) > 0 {
 		for path := range changed {
-			if !slices.Contains(changedPackages, "./"+filepath.ToSlash(filepath.Dir(path))) {
+			if (len(changedPackages) > 0 && !slices.Contains(changedPackages, "./"+filepath.ToSlash(filepath.Dir(path)))) ||
+				(len(changedFiles) > 0 && !slices.Contains(changedFiles, filepath.ToSlash(path))) {
 				delete(changed, path)
 			}
 		}

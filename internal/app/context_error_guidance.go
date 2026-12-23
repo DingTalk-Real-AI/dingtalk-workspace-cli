@@ -62,8 +62,11 @@ func contextRecoverError(err error, cmd *cobra.Command, path, effect string) err
 	if !errors.As(err, &typed) || typed.Category == apperrors.CategoryAuth || apperrors.IsConfirmationRequired(err) {
 		return err
 	}
+	if path == "ec put-batch" && typed.Reason == contextFileBatchUnconfirmed && contextFileLocalReadError(typed.Cause) {
+		return err
+	}
 	if errors.Is(err, context.DeadlineExceeded) &&
-		((path != contextDatasetRefreshUpdatePath && path != contextSpaceUpgradePath) || typed.Reason != "published_mcp_execution_unknown") {
+		((path != contextDatasetRefreshUpdatePath && path != contextSpaceUpgradePath && path != contextWikiRebuildPath) || typed.Reason != "published_mcp_execution_unknown") {
 		return err
 	}
 	if !strings.HasPrefix(typed.Reason, "context_") && typed.Reason != "published_mcp_execution_unknown" && !(typed.Category == apperrors.CategoryValidation && typed.Reason == "") {
@@ -99,7 +102,7 @@ func contextRecoverError(err error, cmd *cobra.Command, path, effect string) err
 			copy.Hint += " Agent 应按 dws ec -h 的服务错误说明生成执行报告，附上实际链路和回执中的 Trace ID（如有）。"
 		}
 	}
-	if copy.Category != apperrors.CategoryValidation && (effect == "write" || effect == "destructive") {
+	if copy.Category != apperrors.CategoryValidation && (effect == "write" || effect == "destructive") && path != contextWikiRebuildPath {
 		copy.Hint = contextWriteRecoveryHint(cmd, path, &copy) + " " + copy.Hint
 	}
 	if contextFileRecoveryStopped(code) {
@@ -119,6 +122,14 @@ func contextRecoverError(err error, cmd *cobra.Command, path, effect string) err
 }
 
 func contextWriteRecoveryHint(cmd *cobra.Command, path string, failure *apperrors.Error) string {
+	if path == "ec acl grant" {
+		switch failure.ServerDiag.ServerErrorCode {
+		case "INVALID_PARAMETER":
+			return "核对 bindings 的主体类型、ID、角色和问答范围。USER 的 principal.id 使用被授权人的钉钉原生 UID，勿用工号或未经核实的 userId。确认有误并修正前不要重试或换号试探。"
+		case "CREATOR_BINDING_PROTECTED":
+			return "创建者授权受保护。停止重试，回读授权列表核对创建者和其他成员，勿修改创建者授权。"
+		}
+	}
 	if failure.Reason == "context_source_uid_contract_unavailable" {
 		return "本次来源写入请求尚未发出。保留原来源清单中的 sourceUid。"
 	}
@@ -275,6 +286,9 @@ func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []str
 			return actions
 		}
 		return []string{"dws ec item status" + base + " --scope space --format json"}
+	}
+	if path == "ec acl grant" && (code == "INVALID_PARAMETER" || code == "CREATOR_BINDING_PROTECTED") {
+		return []string{"dws ec acl ls" + typedScope + " --format json"}
 	}
 	if code == "CONTEXT_SET_ACCESS_VERSION_CHANGED" || code == "FORBIDDEN" {
 		return []string{"dws ec acl get" + typedScope + " --format json"}

@@ -989,6 +989,8 @@ func checkToolCompatibility(toolPath string, oldTool, newTool toolSchema) []stri
 			oldParameter.Format = newParameter.Format
 			oldParameter.AnyOf = newParameter.AnyOf
 			oldParameter.RequiredWhen = newParameter.RequiredWhen
+		} else if compatibleReviewedLocalSearchTime(toolPath, parameter, oldTool, newTool) {
+			oldParameter.Format, oldParameter.AnyOf = newParameter.Format, newParameter.AnyOf
 		}
 		failures = append(failures, checkParameterCompatibility(toolPath, parameter, oldParameter, newParameter)...)
 	}

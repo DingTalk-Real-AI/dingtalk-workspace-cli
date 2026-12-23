@@ -50,6 +50,7 @@ def uuid_title_pairs_from_payload(
                 item.get('taskUuid')
                 or item.get('id')
                 or item.get('task_uuid')
+                or item.get('uuid')
             )
             if not uuid:
                 continue
@@ -74,6 +75,7 @@ def uuid_title_pairs_from_payload(
                     parsed.get('taskUuid')
                     or parsed.get('id')
                     or parsed.get('task_uuid')
+                    or parsed.get('uuid')
                 )
                 if not uuid:
                     continue

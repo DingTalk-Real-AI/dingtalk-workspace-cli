@@ -29,7 +29,7 @@ var CreateWithMedia = func() shortcut.Shortcut {
 	s.Contract = docContract(s.Command, s.Description, s.Intent, s.Tips,
 		contract.ParamDecl{Name: "folder", Property: "folderId"},
 		contract.ParamDecl{Name: "workspace", Property: "workspaceId"})
-	s.Contract.DryRun = &contract.DryRunSpec{PreviewKind: contract.DryRunPreviewPlan, RemoteReads: false}
+	s.Contract.DryRun = contract.CoveredPreview(contract.DryRunPreviewPlan, contract.DryRunCommandReviewed, false).WithLegacyShape()
 	s.Contract.Result = &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, DataSchema: json.RawMessage(`{"type":"object","properties":{"executed":{"type":"boolean","description":"是否执行创建和媒体上传"},"preview_kind":{"type":"string","description":"dry-run计划类型"},"nodeId":{"type":"string","description":"已创建文档ID"},"result":{"type":"object","description":"底层创建回执"},"verified":{"type":"boolean","description":"初始正文或文档已独立读回核对"},"verification":{"type":"object","description":"初始内容读回证据"},"media":{"type":"array","description":"按输入顺序排列的媒体插入回执","items":{"type":"object"}},"mediaPlacement":{"type":"string","description":"媒体位置，append_in_order表示按序追加"},"steps":{"type":"array","description":"已完成步骤","items":{"type":"object"}},"warnings":{"type":"array","description":"内容转换和验证边界说明","items":{"type":"string"}},"create":{"type":"object","description":"dry-run创建请求"},"docFormat":{"type":"string","description":"初始正文格式"},"contentBytes":{"type":"integer","description":"初始正文长度"},"mediaFiles":{"type":"array","description":"已校验的本地媒体路径","items":{"type":"string"}},"chunkPlan":{"type":"object","description":"长Markdown分片计划"}}}`), SensitivePaths: []string{"create.markdown"}}
 	s.OutputRollout = output.RolloutUnifiedActive
 	return s

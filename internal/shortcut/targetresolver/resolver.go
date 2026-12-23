@@ -17,6 +17,7 @@ import (
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/profilectx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
 )
 
 // Status is the stable resolution outcome used in successful plans and errors.
@@ -44,6 +45,7 @@ const (
 	IdentityAny            IdentityRequirement = "any"
 	IdentityUserID         IdentityRequirement = "user_id"
 	IdentityOpenDingTalkID IdentityRequirement = "open_dingtalk_id"
+	IdentityUserAndOpenID  IdentityRequirement = "user_and_open_dingtalk_id"
 )
 
 // Reader is the minimal read-only transport needed by natural target
@@ -115,6 +117,153 @@ func ResolveUser(rt Reader, query string, requirement IdentityRequirement) (User
 		)
 	}
 	return resolveUserCandidates(ExtractUsers(data), query, requirement)
+}
+
+// ResolveUserNameOrStableID resolves the mixed targets of calendar, todo and
+// document shortcuts. An employee ID absent from keyword search must be
+// verified by a profile with that exact ID before any downstream operation.
+func ResolveUserNameOrStableID(rt Reader, query string, requirement IdentityRequirement) (UserResolution, error) {
+	query = strings.TrimSpace(query)
+	if LooksLikeCurrentDOpenDingTalkID(query) {
+		if requirement != IdentityUserAndOpenID {
+			return ResolveUserTarget(rt, query, requirement)
+		}
+		return resolveOpenIDForEmployee(rt, query)
+	}
+	data, err := rt.CallMCPData("contact", "search_contact_by_key_word", map[string]any{"keyword": query})
+	if err != nil {
+		return UserResolution{}, err
+	}
+	candidates := dedupeUsers(ExtractUsers(data))
+	var stable, exactNames []User
+	for _, user := range candidates {
+		if query != "" && (user.UserID == query || user.OpenDingTalkID == query) {
+			stable = append(stable, user)
+		} else if strings.EqualFold(user.Name, query) {
+			exactNames = append(exactNames, user)
+		}
+	}
+	// A visible ID/name collision is ambiguous on any page. A nonterminal
+	// page cannot rule out a hidden exact name, even when it has an ID match.
+	if len(stable) > 1 || (len(stable) == 1 && len(exactNames) > 0) {
+		return UserResolution{}, newResolutionError(StatusAmbiguous, "user", query, append(stable, exactNames...))
+	}
+	if cause := incompleteUserSearchCause(data, "通讯录搜索"); cause != "" {
+		return UserResolution{}, newIncompleteUserResolutionError(query, candidates, cause)
+	}
+	if matches := filterUsersByIdentity(stable, requirement); len(matches) == 1 {
+		return stableUserResolution(query, matches[0]), nil
+	}
+
+	if len(exactNames) == 0 && query != "" && strings.IndexFunc(query, func(r rune) bool { return r <= ' ' || r > '~' }) == -1 {
+		user, err := lookupExactEmployee(rt, query, requirement)
+		if err != nil {
+			return UserResolution{}, err
+		}
+		// A successful read that confirms no employee still allows a name lookup.
+		if user.UserID != "" {
+			return stableUserResolution(query, user), nil
+		}
+	}
+	if len(exactNames) == 0 && (len(stable) > 0 || strings.ContainsAny(query, "0123456789")) {
+		return UserResolution{}, newResolutionError(StatusNotFound, "user", query, candidates)
+	}
+	return resolveUserCandidates(candidates, query, requirement)
+}
+
+func stableUserResolution(query string, user User) UserResolution {
+	return UserResolution{
+		Status: StatusResolved, EntityType: "user", Query: query,
+		MatchType: "stable_id", Selected: user, Profile: profilectx.Get(),
+	}
+}
+
+func lookupExactEmployee(rt Reader, userID string, requirement IdentityRequirement) (User, error) {
+	const tool = "get_user_info_by_user_ids"
+	const operation = "contact/" + tool
+	data, err := rt.CallMCPData("contact", tool, map[string]any{"user_id_list": []string{userID}})
+	if err != nil {
+		return User{}, err
+	}
+	rows, err := responsecheck.RequireObjectCollection(data, operation, "result")
+	if err != nil {
+		return User{}, err
+	}
+	if len(rows) == 0 {
+		return User{}, nil
+	}
+	if len(rows) != 1 {
+		return User{}, responsecheck.Error(operation, "unexpected_detail_count", "单个 userId 的资料回查返回了多条结果")
+	}
+	raw, present := rows[0]["orgEmployeeModel"]
+	if present && raw == nil {
+		return User{}, nil
+	}
+	model, ok := raw.(map[string]any)
+	if !ok || len(model) == 0 {
+		return User{}, responsecheck.Error(operation, "malformed_result", "资料回查缺少有效的 orgEmployeeModel")
+	}
+	actual, _ := model["orgUserId"].(string)
+	if actual == "" {
+		actual, _ = model["userId"].(string)
+	}
+	if actual != userID {
+		return User{}, responsecheck.Error(operation, "identity_mismatch", "资料回查返回的 userId 与请求不一致")
+	}
+	user := User{UserID: userID, Name: stringValue(model, "orgUserName", "name")}
+	if requirement == IdentityOpenDingTalkID || requirement == IdentityUserAndOpenID {
+		openID, err := employeeOpenID(rt, user)
+		user.OpenDingTalkID = openID
+		return user, err
+	}
+	return user, nil
+}
+
+func employeeOpenID(rt Reader, user User) (string, error) {
+	if user.Name == "" {
+		return "", newResolutionError(StatusNotFound, "user", user.UserID, []User{user})
+	}
+	data, err := rt.CallMCPData("contact", "search_contact_by_key_word", map[string]any{"keyword": user.Name})
+	if err != nil {
+		return "", err
+	}
+	candidates := ExtractUsers(data)
+	var matches []User
+	for _, candidate := range candidates {
+		if candidate.UserID == user.UserID && candidate.OpenDingTalkID != "" {
+			if len(matches) == 0 || candidate.OpenDingTalkID != matches[0].OpenDingTalkID {
+				matches = append(matches, candidate)
+			}
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0].OpenDingTalkID, nil
+	case 0:
+		if cause := incompleteUserSearchCause(data, "按资料姓名反查 openDingTalkId"); cause != "" {
+			return "", newIncompleteUserResolutionError(user.UserID, dedupeUsers(candidates), cause)
+		}
+		return "", newResolutionError(StatusNotFound, "user", user.UserID, []User{user})
+	default:
+		return "", newResolutionError(StatusAmbiguous, "user", user.UserID, matches)
+	}
+}
+
+func resolveOpenIDForEmployee(rt Reader, openID string) (UserResolution, error) {
+	const tool = "get_user_id_by_open_dingtalk_id"
+	data, err := rt.CallMCPData("contact", tool, map[string]any{"open_dingtalk_id": openID})
+	if err != nil {
+		return UserResolution{}, err
+	}
+	envelope, err := responsecheck.RequireSuccess(data, "contact/"+tool)
+	if err != nil {
+		return UserResolution{}, err
+	}
+	userID := stringValue(envelope, "user_id")
+	if userID == "" {
+		return UserResolution{}, newResolutionError(StatusNotFound, "user", openID, nil)
+	}
+	return stableUserResolution(openID, User{UserID: userID, OpenDingTalkID: openID}), nil
 }
 
 // ResolveUserTarget accepts the mixed user target used by public convenience
@@ -902,6 +1051,10 @@ func filterUsersByIdentity(users []User, requirement IdentityRequirement) []User
 			if user.OpenDingTalkID == "" {
 				continue
 			}
+		case IdentityUserAndOpenID:
+			if user.UserID == "" || user.OpenDingTalkID == "" {
+				continue
+			}
 		}
 		filtered = append(filtered, user)
 	}
@@ -1019,7 +1172,7 @@ func newIncompleteUserResolutionError(query string, candidates []User, cause str
 		apperrors.WithFailureStage("target_resolution"),
 		apperrors.WithExecutionStarted(false),
 		apperrors.WithRetryable(true),
-		apperrors.WithHint("请重试，或直接传 userId/openDingTalkId 跳过姓名解析"),
+		apperrors.WithHint("请缩小搜索范围或改用当前命令的专用 ID 参数；支持 openDingTalkId 时请直接传 openDingTalkId"),
 		apperrors.WithDetails(details),
 	)
 }

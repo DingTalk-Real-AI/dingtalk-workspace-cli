@@ -39,7 +39,16 @@ dws aitable record create --base-id <B> --table-id <T> \
 
 只需传入需修改的字段；省略字段或传 `null` 都保留原值。普通文本用 `""` 清空，附件用 `[]` 清空。`+record-update`、`+record-upsert` 会跳过只含 `null` 的更新项，`updatedRecordIds` 只含实际更新项；整批无写入时为 `status=success`、`executed=false`、`verification.status=skipped`。按键 upsert 命中已有记录且只有 `null` 更新时为 `status=success`、`executed=false`、`result.action=unchanged`，不表示已清空。
 
-记录复合写入沿用服务端的 fieldId/唯一字段名寻址，CLI 不在写前读取字段目录或改写字段键；更新项会移除表示保留原值的 `null`。回读先直接比较；仅缺少对应字段键或需要类型投影时，才读取 `get_fields`，将校验期望中的字段名精确映射为 fieldId，同一轮校验复用目录。字段目录读取失败、不完整或映射存在歧义时，保留写入回执和已知 recordId，返回非零退出码、unknown 与 verification.status=pending，不代表写入失败，也不自动重发写入；`+record-upsert`、`+record-batch-create` 与按键创建复用有界只读回读重试（500ms、1500ms）；预算耗尽仍报告未确认，不重发写入。目录是写后观测，不能证明与写入时的 schema 原子一致。`+record-upsert-by-key` 的 `--key-field-id` 仍只接受字段 ID，原有唯一键预检不变。dry-run 不新增字段请求；`+record-bulk-patch` 仍查询匹配记录，按键 upsert 仍查询唯一键以生成计划。
+记录复合写入沿用服务端的 fieldId/唯一字段名寻址，CLI 不在写前读取字段目录或改写字段键；更新项会移除表示保留原值的 `null`。回读先直接比较；仅缺少对应字段键或需要类型投影时，才读取 `get_fields`，将校验期望中的字段名精确映射为 fieldId，同一轮校验复用目录。目录是写后观测，不能证明与写入时的 schema 原子一致。`+record-upsert-by-key` 的 `--key-field-id` 仍只接受字段 ID，原有唯一键预检不变。dry-run 不新增字段请求；`+record-bulk-patch` 仍查询匹配记录，按键 upsert 仍查询唯一键以生成计划。
+
+普通记录写入按下列 `verification` 回执处理。保留原写入回执与已知 recordId；附件未确认时按附件专项恢复说明核对。
+
+| 回读结果 | 含义与处理 |
+| --- | --- |
+| `verified_with_projection` | `verification.status` 与 `verification.readback` 均为此值。人员、部门、群的内部 ID、金额舍入或富文本版式等转换只能核对可比较部分。`verification.unprovableFields` 列出无法逐值证实的字段 ID，`warnings` 说明原因。退出码 0，跳过退避并继续原计划后续分片；投影成功不授权重放写入。 |
+| `failed` / `readback=unavailable` | 字段目录读取失败、不完整或映射有歧义，无法完成比较。非零退出并停止只读退避，保留回执供只读核对。 |
+| `failed` / `readback=mismatch` | 字段缺失或内容不符（含富文本正文或链接丢失），退出码 1。 |
+| `pending` / `readback=pending` | 记录尚不可见。`+record-upsert`、`+record-batch-create` 与按键创建仅在此时按 500ms、1500ms 退避重读。预算耗尽仍报告未确认，按原 ID 或唯一键只读核对。 |
 
 已知 recordId：
 

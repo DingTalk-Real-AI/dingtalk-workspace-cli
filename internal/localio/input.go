@@ -33,7 +33,7 @@ func ReadTextInput(spec string, stdin io.Reader, maxBytes int64) (string, error)
 		}
 		data, err := readTextInputAll(io.LimitReader(stdin, maxBytes+1))
 		if err != nil {
-			return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+			return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 		}
 		if int64(len(data)) > maxBytes {
 			return "", fmt.Errorf("LOCAL_INPUT_TOO_LARGE: stdin 超过 %d 字节", maxBytes)
@@ -59,15 +59,15 @@ func ReadTextInput(spec string, stdin io.Reader, maxBytes int64) (string, error)
 	}
 	cwd, err := localGetwd()
 	if err != nil {
-		return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+		return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 	}
 	realBase, err := localEvalSymlinks(cwd)
 	if err != nil {
-		return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+		return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 	}
 	realPath, err := localEvalSymlinks(filepath.Join(realBase, clean))
 	if err != nil {
-		return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+		return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 	}
 	rel, err := readTextInputRel(realBase, realPath)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
@@ -75,7 +75,7 @@ func ReadTextInput(spec string, stdin io.Reader, maxBytes int64) (string, error)
 	}
 	pathInfo, err := statTextInputPath(realPath)
 	if err != nil {
-		return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+		return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 	}
 	if !pathInfo.Mode().IsRegular() {
 		return "", fmt.Errorf("LOCAL_INPUT_INVALID: @file 必须是普通文件")
@@ -85,12 +85,12 @@ func ReadTextInput(spec string, stdin io.Reader, maxBytes int64) (string, error)
 	}
 	file, err := openTextInputFile(realPath)
 	if err != nil {
-		return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+		return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+		return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("LOCAL_INPUT_INVALID: @file 必须是普通文件")
@@ -100,7 +100,7 @@ func ReadTextInput(spec string, stdin io.Reader, maxBytes int64) (string, error)
 	}
 	data, err := readTextInputAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("LOCAL_INPUT_READ_FAILED: %w", err)
+		return "", localFaultError("LOCAL_INPUT_READ_FAILED", err)
 	}
 	if int64(len(data)) > maxBytes {
 		return "", fmt.Errorf("LOCAL_INPUT_TOO_LARGE: 文件超过 %d 字节", maxBytes)

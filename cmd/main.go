@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/telemetry"
 )
@@ -37,6 +38,7 @@ var (
 )
 
 func main() {
+	bus.ArmChildStartupDeadline(os.Args[1:])
 	if code := run(); code != 0 {
 		exitProcess(code)
 	}

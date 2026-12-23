@@ -63,6 +63,7 @@ type paramConceptSpec struct {
 type paramCommandOverride struct {
 	Bind          map[string]string `json:"bind,omitempty"`
 	ScopedAliases map[string]string `json:"scoped_aliases,omitempty"`
+	Hints         map[string]string `json:"hints,omitempty"`
 	Block         []string          `json:"block,omitempty"`
 	Ambiguous     []string          `json:"ambiguous,omitempty"`
 	Confirm       bool              `json:"confirm,omitempty"`
@@ -112,6 +113,7 @@ type CommandOverride struct {
 	CommandPath   string
 	Bind          map[string]string
 	ScopedAliases map[string]string
+	Hints         map[string]string
 	Block         []string
 	Ambiguous     []string
 	Confirm       bool
@@ -324,8 +326,8 @@ func decodeParamCommandOverrides(specs map[string]paramCommandOverride, byConcep
 			return nil, fmt.Errorf("command_overrides contains invalid command path %q", path)
 		}
 		spec := specs[path]
-		if len(spec.Bind) == 0 && len(spec.ScopedAliases) == 0 && len(spec.Block) == 0 && len(spec.Ambiguous) == 0 {
-			return nil, fmt.Errorf("command_override %q declares no bind/scoped_aliases/block/ambiguous", path)
+		if len(spec.Bind) == 0 && len(spec.ScopedAliases) == 0 && len(spec.Block) == 0 && len(spec.Ambiguous) == 0 && len(spec.Hints) == 0 {
+			return nil, fmt.Errorf("command_override %q declares no bind/scoped_aliases/block/ambiguous/hints", path)
 		}
 		for flag, conceptID := range spec.Bind {
 			if !paramFlagTokenPattern.MatchString(flag) {
@@ -353,6 +355,7 @@ func decodeParamCommandOverrides(specs map[string]paramCommandOverride, byConcep
 			CommandPath:   path,
 			Bind:          cloneStringMap(spec.Bind),
 			ScopedAliases: cloneStringMap(spec.ScopedAliases),
+			Hints:         cloneStringMap(spec.Hints),
 			Block:         append([]string(nil), spec.Block...),
 			Ambiguous:     append([]string(nil), spec.Ambiguous...),
 			Confirm:       spec.Confirm,
@@ -472,6 +475,7 @@ func cloneConcept(c Concept) Concept {
 func cloneCommandOverride(o CommandOverride) CommandOverride {
 	o.Bind = cloneStringMap(o.Bind)
 	o.ScopedAliases = cloneStringMap(o.ScopedAliases)
+	o.Hints = cloneStringMap(o.Hints)
 	o.Block = append([]string(nil), o.Block...)
 	o.Ambiguous = append([]string(nil), o.Ambiguous...)
 	return o

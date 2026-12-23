@@ -22,14 +22,16 @@
 
 ### 记录、结果与统计
 
+`+check-result`、`+check-record`、`+list-approve` 等按用户列表查询的命令省略 `--users` 时只查当前登录用户。查他人须明确提供 ID。例：`dws attendance +check-result --start 2026-04-01 --end 2026-04-02 --page-all --page-limit 2`。检查 `complete`、`stopReason` 和 `warnings`，遇到 `partialResult` 不做全量考勤结论。
+
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
 | 某人某天个人考勤详情 | `dws attendance record get` | `--user <userId> --date YYYY-MM-DD`；返回详情，不替代跨日统计 |
-| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `--users <ids> --start YYYY-MM-DD --end YYYY-MM-DD`；区间不超过 1 个月 |
+| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `[--users <ids>] --start YYYY-MM-DD --end YYYY-MM-DD`；区间不超过 1 个月 |
 | 打卡判定：Normal/Late/Early/NotSigned/Absenteeism | `dws attendance +check-result` | 同上；最多 100 人；`--limit 1..1000 --offset >=0` |
 | 周/月摘要 | `dws attendance summary` | `--user <id> --date <日期> --stats-type week\|month` |
 | 当天适用考勤组、范围与规则 | `dws attendance rules` | `--date YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm:ss` |
-| 未来 7 天内计划班次 | `dws attendance shift list` | `--users <ids> --start YYYY-MM-DD --end YYYY-MM-DD`；最多 50 人、最多 7 天 |
+| 团队班次、计划打卡时间与休息日 | `dws attendance shift list` | `--users <ids> --start YYYY-MM-DD --end YYYY-MM-DD`，每批最多 50 人、7 天 |
 | 已导入的排班记录 | `dws attendance schedule get` | `--users <ids> --start <日期> --end <日期>`；只查看/对照时直接用，不强制导出 Excel |
 | 签到/外勤签到记录 | `dws attendance checkin records` | `--operator-corp-id`、`--operator-staff-id`、`--staff-ids`、`--start/--end` 接受日期或完整时间；最多 100 人、最多 7 天 |
 
@@ -54,7 +56,7 @@
 
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
-| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | `--users <ids> --types overtime,trip,leave,patch --start YYYY-MM-DD --end YYYY-MM-DD` |
+| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | `[--users <ids>] --types overtime,trip,leave,patch --start YYYY-MM-DD --end YYYY-MM-DD` |
 | 获取可提交表单入口 | `dws attendance +get-approve-template` | `--type leave\|overtime\|repair-check\|travel\|out`；只返回入口，不代填提交 |
 | 计算考勤审批时长 | `dws attendance +calculate-approve-duration` | `--biz-type 1..8 --duration-mode 1..5 --start <时间> --end <时间>`；半天模式补 `--half-start/--half-end AM\|PM`；只计算，不提交 |
 | 校验出差/外出同行人班次 | `dws attendance +check-companion-schedules` | `--approve-type 1\|2 --starts <时间列表> --ends <时间列表> --duration-unit DAY\|HOUR`；有同行人时传 `--principal-users`；`valid=false` 是业务拒绝 |
@@ -144,12 +146,23 @@
 | `dws attendance +search-overtime-rule` | read | 查询当前用户可管理的加班规则列表 |
 <!-- VISIBLE_SHORTCUTS_END -->
 
-## 复用脚本
+## 本人考勤与团队班次
 
-- [attendance_my_record.py](../scripts/attendance_my_record.py)：自动解析当前用户，查询今天或指定日期的本人考勤记录；适合“查我今天考勤”这类单人快捷查询。
-- [attendance_team_shift.py](../scripts/attendance_team_shift.py)：按明确的 userId 列表查询团队日期范围内的排班；默认本周一至周五，最多 50 人。
+### 单日详情和打卡流水
 
-脚本已覆盖身份解析、日期默认值或批量边界时直接运行；不要先手写同一批查询再让脚本重复调用。
+- 查“我今天的考勤”或指定日详情，先用 `dws contact user get-self --format json` 确认当前组织和本人 `userId`，再用 `dws attendance record get --user <userId> --date 2026-03-16 --format json`。日期换成目标日，核对实际返回的班次、考勤组、工时和加班。身份解析失败就停止，字段缺失标未知。
+- 只问实际打卡时间、地点或方式时，用 `dws attendance +check-record --start 2026-03-16 --end 2026-03-16 --format json`。本人省略 `--users`，单日两端相同，跨日不超过 1 个月。按打卡时间整理 `records`。**无打卡流水不等于无班次**，也不能据此判定缺勤。
+
+### 团队计划班次
+
+```bash
+dws attendance shift list --users userId1,userId2 --start 2026-03-16 --end 2026-03-20 --format json
+```
+
+1. 显式传原用户集合，不能省略或改查本人。默认按本周一至周五换算日期，用户指定范围或要求含周末时按所问日期执行。
+2. **每批最多 50 人、7 天**（含首尾）。超出时分别分组和分段，逐一查询每个人员组与每个日期段的组合。保留各批人员、日期、成功状态及失败原因。
+3. 按 `userId`、`workDate` 逐人逐日核对覆盖，按 `planCheckTime` 展示各 `checkType` 的计划时间及 `isRest`。计划时间不能当作实际打卡或出勤统计。
+4. **缺批或部分失败不能报“无班次”**。保留已读，列出未确认的人员和日期。空值、缺行或权限不足不能推断休息。只有全部批次成功、范围完整且返回明确空集合，才能报告该范围无班次。
 
 ## 日期、结果与聚合
 

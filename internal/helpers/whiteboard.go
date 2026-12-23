@@ -74,7 +74,9 @@ func newWhiteboardCommand() *cobra.Command {
 		Short: "读取白板内容",
 		Long: `读取白板内容。显式提供非空 --part-id 时读取文档内嵌白板；未提供时默认读取独立白板。
 
-	独立白板支持 summary、all 和 page 三种视图，默认 summary；view=page 时必须提供 --page-id。`,
+	独立白板支持 summary、all 和 page 三种视图，默认 summary；view=page 时必须提供 --page-id。
+	可用 --revision 指定 0..2147483647 的精确版本；内嵌白板使用承载 DOC 的版本。
+	不传时读最新版本；指定后必须有匹配的实际 revision 回显，不回退 latest。`,
 		Example: `  dws whiteboard query --node DOC_ID_OR_URL --part-id WHITEBOARD_PART_ID --format json
   dws whiteboard query --node WHITEBOARD_NODE_ID --view all --format json
   dws whiteboard query --node WHITEBOARD_NODE_ID --view page --page-id PAGE_ID --format json`,
@@ -85,6 +87,7 @@ func newWhiteboardCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "node"); err != nil {
 				return err
 			}
+			revision, _ := cmd.Flags().GetInt("revision")
 			call, err := whiteboardcore.BuildQueryCall(whiteboardcore.QueryOptions{
 				Target: whiteboardcore.Target{
 					NodeID: mustGetFlag(cmd, "node"), PartID: mustGetFlag(cmd, "part-id"),
@@ -92,6 +95,7 @@ func newWhiteboardCommand() *cobra.Command {
 				},
 				View: mustGetFlag(cmd, "view"), ViewChanged: cmd.Flags().Changed("view"),
 				PageID: mustGetFlag(cmd, "page-id"), PageIDChanged: cmd.Flags().Changed("page-id"),
+				Revision: revision, RevisionChanged: cmd.Flags().Changed("revision"),
 			})
 			if err != nil {
 				return err
@@ -103,6 +107,7 @@ func newWhiteboardCommand() *cobra.Command {
 	queryCmd.Flags().String("part-id", "", "文档内白板 part ID；显式提供时选择内嵌白板")
 	queryCmd.Flags().String("view", "summary", "独立白板查询视图: summary / page / all")
 	queryCmd.Flags().String("page-id", "", "独立白板页面 ID（view=page 时必填）")
+	queryCmd.Flags().Int("revision", 0, "可选精确版本 0..2147483647；内嵌指承载 DOC 版本，不传读最新；缺少实际回版或错版即失败")
 	DeclareLeafMetadata(queryCmd, LeafSpec{
 		Safety: contract.SafetySpec{
 			Effect: "read", Risk: "low",
@@ -136,21 +141,25 @@ func newWhiteboardCommand() *cobra.Command {
 				{Name: "part-id", Property: "partId", Required: boolPtr(false)},
 				{Name: "view", Property: "view", Required: boolPtr(false), Enum: []string{"summary", "page", "all"}},
 				{Name: "page-id", Property: "pageId", Required: boolPtr(false), RequiredWhen: "独立白板且 view=page 时"},
+				{Name: "revision", Property: "revision", Required: boolPtr(false)},
 			},
 		},
 	})
 
+	updateSummary := whiteboardcore.ContentWriteText("经用户确认后向已有白板追加 OpenNodes 或整页重建", "千问办公直接追加 OpenNodes 或整页重建，无需 render、+diff、二次确认或 --yes。独立白板从正常读取取得 revision，使用稳定 requestId；写后核验回执并读回。")
 	updateCmd := &cobra.Command{
 		Use:   "update",
 		Short: "追加或整页重建白板内容",
 		Long: `从 JSON 文件读取 OpenNodes V1 更新请求并更新已有白板。
 
-Agent 对已有白板追加、修改、删除或清空内容，必须先执行 whiteboard +diff，展示差异后停止并等待用户确认，再通过 +update 携带 sourceDigest 提交；不得使用本原子入口绕过预览确认。diff 失败或有 blocker 时不得写入。此工作流要求不改变本命令的脚本兼容性。
+` + whiteboardcore.ContentWriteText(`Agent 对已有白板追加、修改、删除或清空内容，必须先执行 whiteboard +diff，展示差异后停止并等待用户确认，再通过 +update 携带 sourceDigest 提交；不得使用本原子入口绕过预览确认。diff 失败或有 blocker 时不得写入。此工作流要求不改变本命令的脚本兼容性。执行前必须取得用户确认；非交互执行仅在确认后添加 --yes。`, updateSummary) + `
 
 	更新模式由文件顶层的 overwrite 字段决定。overwrite=false 表示追加，
 	overwrite=true 表示整页重建。显式提供非空 --part-id 时更新文档内嵌白板；未提供时
 	默认更新独立白板，并要求 --expected-revision 和 --request-id。两种模式都会写入
-	远端白板，执行前必须取得用户确认；非交互执行仅在确认后添加 --yes。`,
+	远端白板。
+	空或损坏的写响应不表示成功：保留原目标/requestId，只读对账，不要重发写入。
+	新 OP 2.0 writeReceipt 仅在 APPLIED 且版本/目标/映射证据完整时成功；UNKNOWN、COMMITTED_UNVERIFIED 及尚未证兼容的 NO_CHANGE 均失败。原子命令消费服务端验证回执，+update 另外按实际提交版读回校验。`,
 		Example: `  dws whiteboard update --node DOC_ID_OR_URL --part-id WHITEBOARD_PART_ID --source ./whiteboard.json --format json
   dws whiteboard update --node WHITEBOARD_NODE_ID --source ./whiteboard.json --expected-revision 12 --request-id wb-update-001 --format json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -197,7 +206,7 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 	DeclareLeafMetadata(updateCmd, LeafSpec{
 		Safety: contract.SafetySpec{
 			Effect: "write", Risk: "high",
-			Confirmation: "user_required", Idempotency: "unknown",
+			Confirmation: whiteboardcore.ContentWriteConfirmation(), Idempotency: "unknown",
 		},
 		Contract: LeafContract{
 			Identity: contract.ToolIdentitySpec{
@@ -207,7 +216,8 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 				CLIPath:        "whiteboard update",
 				PrimaryCLIPath: "whiteboard update",
 			},
-			Description: "经用户确认后向已有白板追加 OpenNodes 或整页重建",
+			Description: updateSummary + " 新 OP 回执仅 APPLIED 且版本/映射关系完整时成功，未知和未验证保留证据并失败。",
+			Result:      whiteboardAtomicUpdateResultSpec(),
 			DryRun:      &contract.DryRunSpec{PreviewKind: "request", RemoteReads: false},
 			Interface: &contract.InterfaceSpec{
 				Mode:         "composite",
@@ -215,8 +225,8 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 				Reason:       "命令包含本地 OpenNodes 校验、显式白板服务路由与结构化结果解码，不能绑定为单一 interface_ref",
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "经用户确认后向已有白板追加 OpenNodes 或整页重建",
-				UseWhen:      []string{"已有合规 OpenNodes V1 文件，用户确认后要更新独立白板，或已知 nodeId+partId 要更新文档内嵌白板时"},
+				AgentSummary: updateSummary,
+				UseWhen:      []string{"已有合规 OpenNodes V1 文件，要更新独立白板，或已知 nodeId+partId 要更新文档内嵌白板时"},
 				AvoidWhen:    []string{"只读取内容用 whiteboard query；创建文档内白板卡片用 doc whiteboard insert；不要用真实节点 ID 做局部修改"},
 				Examples: []string{
 					"dws whiteboard update --node <DOC_ID> --part-id <WHITEBOARD_PART_ID> --source ./whiteboard.json --format json",
@@ -421,11 +431,24 @@ func callWhiteboardTool(cmd *cobra.Command, toolName string, args map[string]any
 }
 
 func callWhiteboardToolResult(cmd *cobra.Command, toolName string, args map[string]any) (map[string]any, error) {
+	if toolName == whiteboardUpdateTool || toolName == standaloneWhiteboardUpdateTool {
+		data, _, err := CallWhiteboardUpdateResult(cmd, toolName, args)
+		return data, err
+	}
 	text, err := callMCPToolReturnTextOnServer(cmd.Context(), whiteboardServerID, toolName, args)
 	if err != nil {
 		return nil, WithWhiteboardRecovery(err)
 	}
-	return decodeWhiteboardToolResult(toolName, text)
+	response, err := decodeWhiteboardToolResult(toolName, text)
+	if err != nil {
+		return nil, err
+	}
+	if toolName == whiteboardQueryTool || toolName == standaloneWhiteboardQueryTool {
+		if err := whiteboardcore.RequireQueryRevision(whiteboardcore.Call{Tool: toolName, Args: args}, response); err != nil {
+			return nil, err
+		}
+	}
+	return response, nil
 }
 
 func decodeWhiteboardToolResult(toolName, text string) (map[string]any, error) {

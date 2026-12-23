@@ -17,11 +17,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
+	"github.com/spf13/cobra"
 )
 
 // Individual Cobra executions close their audit sink at command completion.
@@ -31,6 +33,28 @@ import (
 type processOwnedTestAuditSink struct{ audit.Sink }
 
 func (processOwnedTestAuditSink) Close() error { return nil }
+
+// Direct Cobra tests bypass ExecuteWithTelemetry, which normally owns the
+// diagnostic log. Cobra runs finalizers on command errors as well as success.
+// Keep the process-wide logger alive through nested command executions.
+func installTestFileLoggerCleanup() {
+	var owners atomic.Int32
+	cobra.OnInitialize(func() { owners.Add(1) })
+	cobra.OnFinalize(func() {
+		if owners.Add(-1) == 0 {
+			CloseFileLogger()
+		}
+	})
+
+	// The real entry point still needs the log after Cobra returns to report
+	// errors. Leave its existing deferred CloseFileLogger in charge.
+	execute := rootExecuteCommand
+	rootExecuteCommand = func(root *cobra.Command) (*cobra.Command, error) {
+		owners.Add(1)
+		defer owners.Add(-1)
+		return execute(root)
+	}
+}
 
 // TestMain isolates the on-disk keychain storage to a process-wide
 // temporary directory for the entire internal/app test binary.
@@ -103,6 +127,7 @@ func TestMain(m *testing.M) {
 	// source factory as NewRootCommand without constructing a root so ResolveMeta
 	// tests never depend on an earlier test having initialized process state.
 	registerSchemaRuntimeDelivery()
+	installTestFileLoggerCleanup()
 	code := m.Run()
 	StopAllStdioClients()
 	CloseAuditSink()

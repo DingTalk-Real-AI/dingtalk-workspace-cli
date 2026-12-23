@@ -100,6 +100,7 @@ var MessagesSend = shortcut.Shortcut{
 		{Name: "file", Type: shortcut.FlagString, Desc: "工作目录内安全相对文件路径（user 的 file/audio/video；bot 仅单目标 file）"},
 		{Name: "a2ui-messages", Type: shortcut.FlagString, Input: []string{"file", "stdin"}, Desc: "user 的 A2UI JSON 字符串数组；与正文/媒体互斥，不接受 Lark Card JSON"},
 		{Name: "card-summary", Type: shortcut.FlagString, Desc: "A2UI 卡片无法渲染时的降级文案；省略时为“互动卡片”，显式空白会被拒绝"},
+		{Name: "summary-for-model", Type: shortcut.FlagString, Desc: "A2UI 创建时的模型业务上下文，非客户端正文；最多 8192 UTF-8 字节，空白省略，非空原样透传；仅用于 --a2ui-messages"},
 		{Name: "xpn-content", Type: shortcut.FlagString, Desc: "A2UI 可选通知文案，与 --card-summary 独立；省略沿用默认通知行为，显式空白会被拒绝；仅用于 --a2ui-messages"},
 		{Name: "support-forward", Type: shortcut.FlagBool, Default: "false", Desc: "允许转发 A2UI 卡片，默认 false；仅用于 --a2ui-messages"},
 		{Name: "biz-card-id", Type: shortcut.FlagString, Desc: "A2UI 业务标识，省略生成；不承诺消息幂等"},

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"strconv"
 	"strings"
 	"testing"
@@ -620,7 +621,7 @@ func TestCrossPlatformCoverageRecordQueryPageSafetyBoundE2E(t *testing.T) {
 	}}
 	out, err := runAITableCompositeCLI(t, caller, "+record-bulk-patch",
 		"--base-id", "base", "--table-id", "table", "--all", "--patch", `{"f":1}`, "--yes")
-	if err == nil || out != "" || len(caller.calls) != recordQueryMaxConsecutiveEmptyPages {
+	if err == nil || out != "" || len(caller.calls) != 3 {
 		t.Fatalf("page safety = output:%q err:%v calls:%d", out, err, len(caller.calls))
 	}
 }
@@ -794,28 +795,28 @@ func TestResponseHasMoreIgnoresErrorGuardCursor(t *testing.T) {
 }
 
 func TestResponseGuardCursorShape(t *testing.T) {
-	if responseGuardCursor(nil) != "" {
+	if helpers.RecordQueryGuardCursor(nil) != "" {
 		t.Fatal("nil payload must not carry a guard cursor")
 	}
-	if got := responseGuardCursor(map[string]any{"nextCursor": "error-v1:A"}); got != "error-v1:A" {
+	if got := helpers.RecordQueryGuardCursor(map[string]any{"nextCursor": "error-v1:A"}); got != "error-v1:A" {
 		t.Fatalf("nextCursor guard = %q", got)
 	}
-	if got := responseGuardCursor(map[string]any{"next_cursor": "  error-v1:B  "}); got != "error-v1:B" {
+	if got := helpers.RecordQueryGuardCursor(map[string]any{"next_cursor": "  error-v1:B  "}); got != "error-v1:B" {
 		t.Fatalf("next_cursor guard must be trimmed = %q", got)
 	}
-	if got := responseGuardCursor(map[string]any{"cursor": "error-v1:C"}); got != "error-v1:C" {
+	if got := helpers.RecordQueryGuardCursor(map[string]any{"cursor": "error-v1:C"}); got != "error-v1:C" {
 		t.Fatalf("cursor guard = %q", got)
 	}
-	if got := responseGuardCursor(map[string]any{"nextCursor": 123, "cursor": "error-v1:D"}); got != "error-v1:D" {
+	if got := helpers.RecordQueryGuardCursor(map[string]any{"nextCursor": 123, "cursor": "error-v1:D"}); got != "error-v1:D" {
 		t.Fatalf("non-string cursor must be skipped, then guard found = %q", got)
 	}
-	if got := responseGuardCursor(map[string]any{"nextCursor": "normal-cursor"}); got != "" {
+	if got := helpers.RecordQueryGuardCursor(map[string]any{"nextCursor": "normal-cursor"}); got != "" {
 		t.Fatalf("normal cursor must not be a guard = %q", got)
 	}
-	if got := responseGuardCursor(map[string]any{"data": map[string]any{"pagination": map[string]any{"cursor": "error-v1:E"}}}); got != "error-v1:E" {
+	if got := helpers.RecordQueryGuardCursor(map[string]any{"data": map[string]any{"pagination": map[string]any{"cursor": "error-v1:E"}}}); got != "error-v1:E" {
 		t.Fatalf("nested guard = %q", got)
 	}
-	if got := responseGuardCursor(map[string]any{"data": map[string]any{"nextCursor": "normal"}}); got != "" {
+	if got := helpers.RecordQueryGuardCursor(map[string]any{"data": map[string]any{"nextCursor": "normal"}}); got != "" {
 		t.Fatalf("guard-free nested payload = %q", got)
 	}
 }
