@@ -142,7 +142,7 @@ func localEventRule(raw string) (map[string]any, error) {
 	if strings.TrimSpace(raw) == "" {
 		return map[string]any{}, nil
 	}
-	invalid := errors.New(`user_local_event 的 --filter-json 仅支持 {} 或 {"type":"disk_alert"}`)
+	invalid := errors.New(`user_local_event 的 --filter-json 仅支持 {} 或包含非空 type 字符串的对象，例如 {"type":"task_completed"}`)
 	d := json.NewDecoder(strings.NewReader(raw))
 	if t, err := d.Token(); err != nil || t != json.Delim('{') {
 		return nil, invalid

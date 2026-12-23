@@ -433,7 +433,7 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
 	f.StringVar(&personalOpts.Name, "name", "",
 		"个人事件订阅名称")
 	f.StringVar(&personalOpts.FilterJSON, "filter-json", "",
-		`个人事件 Filter DSL JSON；user_local_event 仅支持 {} 或 {"type":"disk_alert"}`)
+		`个人事件 Filter DSL JSON；user_local_event 支持 {} 或按 type 精确过滤，例如 {"type":"task_completed"}`)
 	f.StringVar(&personalOpts.QueryCSV, "query", "",
 		"按消息文本关键词过滤，逗号分隔")
 	f.DurationVar(&personalOpts.TTL, "ttl", 0,
