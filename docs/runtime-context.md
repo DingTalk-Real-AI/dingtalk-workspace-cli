@@ -127,20 +127,29 @@ Ordinary business requests use a `1.5s` wait budget (`Resolve`), while
 interactive login (`ResolveWithTimeout(LoginTimeout)`) and `dws doctor`
 (`ResolveFresh(DoctorTimeout)`) retain a `3s` UMID budget. Within `Resolve` and
 `ResolveWithTimeout`, UMID initialization and host-agent resolution run
-concurrently: host-agent resolution first performs a deterministic local cache
-lookup (~0.2ms) and, on a cache miss, launches a single background native
-collection while waiting at most `50ms` (`agentBusinessBudget`) before releasing
-the business or login request with `agent_id=0`. Background native collection is
-not cancelled on that short wait: if it finishes while the CLI process is still
-alive (for example during a business HTTP round trip), it atomically writes the
-valid `StateReady` or `AgentUnknown` snapshot to the local `24h` cache and
-publishes it so later reads in the same process—including detached telemetry
-before exit via `ResolveAgent`'s `3s` wait—receive the completed snapshot.
-`dws doctor` (`ResolveFresh`) waits up to `max(timeout, 6s)`
-(`doctorAgentTimeout`) for host-agent collection so slow hosts can complete a
-full signature check and warm the local `24h` cache in one run. Built-in MCP
-requests and trusted-gateway `mcp-meta` discovery calls start runtime context
-resolution asynchronously before local auth snapshot resolution
+concurrently: host-agent resolution starts immediately in a single background
+goroutine (so process-ancestry enumeration and local cache lookup never delay
+UMID startup), checks the local cache (~0.2ms), and on a cache miss runs a
+single native collection; once UMID returns, host-agent resolution waits only
+for the remaining portion of the `50ms` (`agentBusinessBudget`) window (or
+reads non-blockingly when UMID already consumed at least `50ms`), collecting
+any snapshot that completed during the UMID wait with zero extra latency before
+releasing the business or login request with `agent_id=0`.
+Background native collection is not cancelled on that short wait: if it
+finishes while the CLI process is still alive (for example during a business
+HTTP round trip), it atomically writes the valid `StateReady` or `AgentUnknown`
+snapshot to the local `24h` cache and publishes it so later reads in the same
+process—including detached telemetry before exit via `ResolveAgent`'s `3s`
+wait—receive the completed snapshot. On Windows, the UMID loader and host-agent
+collector share a reference-counted `SKILLTRACE_CONFIG` environment scope
+around the first `LoadLibrary` and native collection calls: concurrent callers
+targeting the same `skt.bin` proceed without blocking one another, and the
+original environment value is restored only after the last active caller exits.
+`dws doctor` (`ResolveFresh`) waits concurrently up to
+`max(timeout, 6s)` (`doctorAgentTimeout`) for host-agent collection so slow
+hosts can complete a full signature check and warm the local `24h` cache in one
+run. Built-in MCP requests and trusted-gateway `mcp-meta` discovery calls start
+runtime context resolution asynchronously before local auth snapshot resolution
 (`runnerResolveAuthSnapshot`) so healthy invocations overlap native runtime
 initialization with local credential/Keychain lookup and identity header
 assembly, while keeping plugins, runner calls, `--dry-run`/`--mock`, and
@@ -156,17 +165,35 @@ verification when host-agent cache misses.
 
 Host-agent snapshots (`full_info=0`) are cached under
 `<user-cache>/dws/runtime-context/agent-cache/<payload-version>/` with a `24h`
-TTL, `0600` atomic writes, symlink rejection (`Lstat`), and bounded pruning
-(64 entries). Cache keys normalize away immediate transparent passthrough
-launchers (common shells plus `env`, `timeout`, `gtimeout`, `nice`, `nohup`,
-`time`, `xargs`, `stdbuf`, and `setsid`). When a `StateReady` snapshot reports a
-matched host `process.pid` ancestor, writes anchor to that host ancestor chain
-while also storing the caller's normalized chain key; `AgentUnknown` writes skip
-only transparent passthrough wrappers. Cache lookups walk outward strictly
-through the transparent wrapper allowlist and stop immediately at any
-non-wrapper process, ensuring newly launched or sibling agents sharing a
-terminal or host parent never reuse a prior `AgentUnknown` or foreign agent
-entry.
+TTL (always enforced strictly from the JSON `created_at_unix` timestamp),
+`os.CreateTemp` + `0600` atomic writes, symlink rejection (`Lstat`), and
+bounded pruning (64 entries). Process ancestry collection walks up to 16 levels starting from the current
+CLI process's own `StartTime` as the first-hop baseline and halts immediately
+if any parent's start time is newer than its child's, preventing reused PIDs
+from injecting unrelated ancestors (a reused first-hop parent PID abandons the
+cache path and falls back directly to native collection). If either side's
+`StartTime` is `0` (unavailable), that hop's time check is skipped
+conservatively; if a system wall-clock rollback occurs on platforms using
+wall-clock start times (Windows/macOS), a child may appear older than its
+parent and conservatively truncate or bypass cache rather than reusing a
+potentially mismatched cache entry. Cache keys normalize
+away immediate transparent passthrough launchers—common shells, `conhost`,
+`openconsole`, `winpty-agent`, `winpty`, `git-bash`, `git-cmd`, plus `env`,
+`timeout`, `gtimeout`, `nice`, `nohup`, `time`, `xargs`, `stdbuf`, and
+`setsid`—and cap the normalized chain at 6 entries so extra outer wrappers do
+not drift the key or evict the matched host ancestor. When a `StateReady`
+snapshot reports a matched host `process.pid` ancestor, writes anchor to that
+host ancestor chain while also storing the caller's normalized chain key;
+`AgentUnknown` writes skip only transparent passthrough wrappers. Cache lookups
+walk outward strictly through the transparent wrapper allowlist and stop
+immediately at any non-wrapper process, ensuring newly launched or sibling
+agents sharing a terminal or host parent never reuse a prior `AgentUnknown` or
+foreign agent entry. On Windows, cache reads and atomic renames retry transient
+`ERROR_SHARING_VIOLATION` / `ERROR_ACCESS_DENIED` conflicts up to 3 times
+(`2ms`/`5ms`/`10ms`), valid entries whose `State` and `AgentID` match and still
+have more than `12h` of TTL remaining skip redundant overwrites, and cache hits
+older than `1h` by `ModTime` refresh file `ModTime` (best-effort) so active
+hot keys survive LRU pruning without extending their `24h` TTL.
 
 To prevent repeated stalls when remote initialization fails persistently,
 transient failures (`callback_failed`, `initialization_timeout`,

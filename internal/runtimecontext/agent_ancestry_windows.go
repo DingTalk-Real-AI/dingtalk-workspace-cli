@@ -27,9 +27,11 @@ func collectProcessAncestry(maxDepth int) ([]ancestorProcess, bool) {
 	if !ok {
 		return nil, false
 	}
-	return walkProcessAncestry(os.Getppid(), maxDepth, 1, func(pid int) (ancestorProcess, bool) {
+	lookup := func(pid int) (ancestorProcess, bool) {
 		return windowsLookupProcess(procs, pid)
-	})
+	}
+	self, _ := lookup(os.Getpid())
+	return walkProcessAncestry(os.Getppid(), maxDepth, 1, self.StartTime, lookup)
 }
 
 func windowsLookupProcess(procs map[int]windowsProcEntry, pid int) (ancestorProcess, bool) {

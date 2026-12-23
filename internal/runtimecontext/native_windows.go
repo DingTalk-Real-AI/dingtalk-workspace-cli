@@ -5,6 +5,7 @@ package runtimecontext
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -34,13 +35,23 @@ var (
 	}
 )
 
+func openWindowsNativeLibrary(path string) (uintptr, error) {
+	config := filepath.Join(filepath.Dir(path), "skt.bin")
+	if info, err := os.Stat(config); err == nil && info.Mode().IsRegular() {
+		if release, err := acquireNativeAgentConfig(config); err == nil {
+			defer release()
+		}
+	}
+	return openNativeLibrary(path)
+}
+
 func startNative(path string, callback func([]byte, int32, error)) (session nativeSession, accepted int32, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("%w: %v", errNativeBinding, recovered)
 		}
 	}()
-	handle, err := openNativeLibrary(path)
+	handle, err := openWindowsNativeLibrary(path)
 	if err != nil {
 		return nativeSession{}, 0, fmt.Errorf("%w: %v", errNativeLoad, err)
 	}
