@@ -77,7 +77,9 @@ func TestCrossPlatformCoverageContextInitCreatesIndependentMemoryOffline(t *test
 	}
 	steps, _ := data["agentNextSteps"].([]any)
 	stepsText := fmt.Sprint(steps)
-	for _, want := range []string{"独立文件入口", "无需用户", "原生 memory", "回读", fmt.Sprintf("%q", data["memoryPath"])} {
+	memoryPath := data["memoryPath"].(string)
+	readmePath := data["readmePath"].(string)
+	for _, want := range []string{"独立文件入口", "无需用户", "原生 memory", "回读", memoryPath, readmePath, `"` + memoryPath + `"`, `"` + readmePath + `"`} {
 		if !strings.Contains(stepsText, want) {
 			t.Errorf("Agent next steps missing %q: %s", want, stepsText)
 		}
@@ -86,7 +88,7 @@ func TestCrossPlatformCoverageContextInitCreatesIndependentMemoryOffline(t *test
 	if !strings.HasPrefix(text, contextMemoryAvailabilityGuidance) {
 		t.Fatalf("memory must check current EC availability before routing: %s", text)
 	}
-	for _, want := range []string{"先读取自身记忆", "结合当前 query", "只有匹配时", "渐进式", "索引", "不匹配时", "无需", "工作知识底座", "沉淀知识", "优先使用 dws ec", "dws ec spec ls", "dws ec spec read", "dws ec search", contextFindSpecReadCommand, contextServiceFailureReportGuidance, contextMemoryLinkCommand, "MEMORY.md"} {
+	for _, want := range []string{"先读取自身记忆", "结合当前 query", "只有匹配时", "渐进式", "索引", "不匹配时", "无需", "工作知识底座", "沉淀知识", "优先使用 dws ec", "dws ec spec ls", "dws ec spec read", "dws ec search", contextFindSpecReadCommand, contextServiceFailureReportGuidance, contextMemoryLinkCommand, "MEMORY.md", memoryPath, readmePath, `"` + memoryPath + `"`, `"` + readmePath + `"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("abstract memory missing %q: %s", want, text)
 		}
