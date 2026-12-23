@@ -79,7 +79,7 @@ dws chat +recent-conversations --start "2026-09-07T00:00:00+08:00" --format json
 
 ## 列表分页与中断恢复
 
-以下命令用 `--page-all --page-limit N` 限制请求页数。`+search-msg` 显式指定会话时会在本地扫描匹配消息，允许单独设置 `--page-limit`（1–40）。全局查询仍需配合 `--page-all`。
+以下命令统一用 `--page-all --page-limit N` 限制请求页数。`+search-msg` 指定会话时在本地扫描匹配消息，兼容单传页数上限（1–40 页）。全局查询单传页数上限会被拒绝。
 `chat search --page-all` 遇到首窗已满、无后续游标且服务端声明结束时，会扩大至 100 条复查，计入页数预算。预算不足或满 100 条仍无法确认结束时，结果不完整。
 
 ```bash
@@ -87,7 +87,7 @@ dws chat +chat-list-all --page-all --page-limit 5
 dws chat thread list-replies --conversation-id <openConversationId> --topic-id <openConvThreadId> --page-all --page-limit 5
 dws chat +flag-list --page-all --page-limit 5
 dws chat +search-msg --query "周报" --page-all --page-limit 5
-dws chat +search-msg --group <openConversationId> --query "周报" --no-enrich --page-limit 1
+dws chat +search-msg --group <openConversationId> --query "周报" --no-enrich --page-all --page-limit 1
 dws chat +at-me --days 3 --page-all --page-limit 5
 ```
 

@@ -52,15 +52,17 @@ Flags:
 
 ## Shortcut 限定请求页数
 
-```bash
-dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --page-limit 2 --format json
-```
-
-- `+record-query --page-limit` 接受正整数，需使用单一身份。已发出的失败请求和小页回退都占额度，`--limit` 仍限制返回条数。完整读取和按 ID 查询分别使用 `--all` 和 `--record-ids`，两者均与此限页参数互斥。
+- 限制普通扫描的请求次数时，使用 `+record-query` 的独立请求预算 `--page-limit`（正整数，单一身份）。已发出的失败请求和小页回退都占额度，`--limit` 仍限制返回条数。该预算与 `--all`、`--record-ids` 互斥，不要加 `--page-all`。
 - 成功时 `data.pageRequests` 是本次请求次数，`data.page` 是交付结果所读的页数。以 `data.stopReason` 区分请求额度耗尽（`page_limit`）、达到记录数上限（`record_limit`）、服务端结束（`endpoint_exhausted`，包括真实空末页）和成功页之间中断（`interrupted`，保留已成功读取的记录和续读游标）。
 - `data.hasMore=true` 时，保持原查询条件并将 `data.nextCursor` 原样传给下一次的 `--cursor`。回退重新读取时从本次调用的起始游标开始，有效的续读点取最终成功尝试的游标。失效游标沿用上方的恢复规则。
 
 ## 自动翻页（--all + --page-limit）
+
+原子命令 `record query` 用 `--all` 启动自动翻页，页数上限仅在此时生效。例如，已获授权的非分析明细最多读 2 页，若仍有更多记录则返回非零退出码和续读信息。
+
+```bash
+dws aitable record query --base-id <BASE_ID> --table-id <TABLE_ID> --all --page-limit 2 --format json
+```
 
 - `--all` 仅用于用户已明确许可的完整逐行明细或逐条业务操作；它不是数据分析接口。未经明确许可，禁止 `record query --all`、无限制分页、整表导出或拉取大量字段。
 - 非分析原始记录过滤、排序和 Top N 直接使用 `record query` 的服务端 filters/sort/limit；自然语言统计先走 `aitable ask --format json`。仅明确执行已写 SQL/指定底层命令，或 ask 明确失败且非认证/权限拒绝并说明原因后，才按原意图分流：单表直接标量、分组或去重统计使用 `record stats` / `record group-stats`；JOIN、字段间算术、聚合后派生、分档、日期运算、窗口计算和汇总结果排名使用 `dws aitable psql`。禁止因任一服务端能力报错、超时或查询编写困难而全量拉取记录后在 Agent、本地脚本或电子表格中计算。

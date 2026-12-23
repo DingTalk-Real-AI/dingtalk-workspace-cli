@@ -314,6 +314,6 @@ dws aitable advperm role-delete --base-id BASE_ID --role-id ROLE_ID --yes --form
 ### 关闭高级权限（恢复全员可见）
 
 ```bash
-dws aitable advperm role-list --base-id BASE_ID --format json > /tmp/roles-backup.json
+dws aitable advperm role-list --base-id BASE_ID --format json > ./roles-backup.json || exit $?
 dws aitable advperm disable --base-id BASE_ID --yes --format json
 ```

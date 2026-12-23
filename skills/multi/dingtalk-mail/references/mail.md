@@ -506,8 +506,8 @@ Example:
   dws mail attachment list --email user@company.com --id <messageId>
   # 再下载指定附件到当前目录（每次只能下载一个附件）
   dws mail attachment download --email user@company.com --message-id <messageId> --attachment-id <attachmentId> --name report.pdf
-  # 下载到指定目录
-  dws mail attachment download --email user@company.com --message-id <messageId> --attachment-id <attachmentId> --name img.png --output /tmp
+  # 下载到当前工作目录下已有的附件目录
+  dws mail attachment download --email user@company.com --message-id <messageId> --attachment-id <attachmentId> --name img.png --output ./attachments
 Flags:
       --email string           用户邮箱地址 (必填)
       --message-id string      邮件唯一标识 messageId (必填)

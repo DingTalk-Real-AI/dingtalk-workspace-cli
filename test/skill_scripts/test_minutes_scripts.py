@@ -2,10 +2,11 @@
 
 import io
 import re
+import runpy
 import subprocess
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -85,6 +86,23 @@ class MinutesScriptContractTest(unittest.TestCase):
             uuid_title_pairs_from_payload(payload), [('u1', '周会')]
         )
 
+    def test_uuid_only_rows_are_used_for_summaries(self):
+        rows = {'result': {'itemList': [{'uuid': 'u1'}, '{"uuid":"u2"}']}}
+        output = io.StringIO()
+        with mock.patch.object(
+            minutes_recent_summary, 'run_dws',
+            side_effect=[rows, {'fullSummary': '摘要一'}, {'fullSummary': '摘要二'}],
+        ) as run, mock.patch.object(sys, 'argv', ['minutes_recent_summary.py']):
+            with redirect_stdout(output):
+                minutes_recent_summary.main()
+        self.assertEqual(run.call_args_list[1:], [
+            mock.call(['minutes', 'get', 'summary', '--id', uuid, '--format', 'json'])
+            for uuid in ('u1', 'u2')
+        ])
+        self.assertIn('# 最近 2 条听记摘要', output.getvalue())
+        self.assertIn('## 1. 无标题\n\n摘要一', output.getvalue())
+        self.assertIn('## 2. 无标题\n\n摘要二', output.getvalue())
+
     def test_summary_accepts_runtime_full_summary(self):
         payload = {'result': {'fullSummary': '完整摘要'}}
         self.assertEqual(
@@ -101,6 +119,23 @@ class MinutesScriptContractTest(unittest.TestCase):
         ):
             with self.assertRaises(minutes_recent_summary.DWSCommandError):
                 minutes_recent_summary.run_dws(['minutes', 'list', 'mine'])
+
+    def test_list_or_summary_failure_exits_nonzero(self):
+        script = str(SCRIPTS_DIR / 'minutes_recent_summary.py')
+        listed = subprocess.CompletedProcess(['dws'], 0, '[{"uuid":"u1"}]', '')
+        failed = subprocess.CompletedProcess(['dws'], 2, '', 'boom')
+        cases = [('list', [failed]), ('summary', [listed, failed])]
+        for stage, responses in cases:
+            with self.subTest(stage=stage), mock.patch.object(sys, 'argv', [script]):
+                out, err = io.StringIO(), io.StringIO()
+                dws = mock.patch.object(subprocess, 'run', side_effect=responses)
+                with dws, redirect_stdout(out), redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as exit_info:
+                        runpy.run_path(script, run_name='__main__')
+                self.assertEqual(exit_info.exception.code, 1)
+                self.assertIn('boom', err.getvalue())
+                self.assertNotIn('未找到听记', out.getvalue())
+                self.assertNotIn('暂无听记', out.getvalue())
 
     def test_summary_dry_run_never_starts_subprocess(self):
         argv = ['minutes_recent_summary.py', '--max', '2', '--dry-run']
