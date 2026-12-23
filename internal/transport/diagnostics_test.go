@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+func TestCrossPlatformCoverageRetryAfterDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		payload string
+		want    int64
+	}{
+		{`{"retry_after_seconds":0}`, 0},
+		{`{"retry_after_seconds":9,"error":{"retryAfterSeconds":"3"}}`, 3},
+		{`{"content":[{"result":{"success":false,"retryAfterSeconds":6}}]}`, 6},
+		{`{"retry_after_seconds":-1}`, -1},
+		{`{"retry_after_seconds":"bad"}`, -1},
+		{`{"retry_after_seconds":2.5}`, -1},
+		{`{"retryable":true}`, -1},
+	} {
+		diag := ExtractServerDiagnostics(json.RawMessage(tc.payload))
+		if tc.want < 0 {
+			if diag.RetryAfterSeconds != nil {
+				t.Fatalf("unexpected delay from %s", tc.payload)
+			}
+		} else if diag.IsEmpty() || diag.RetryAfterSeconds == nil || *diag.RetryAfterSeconds != tc.want || diag.ServerRetryable != nil {
+			t.Fatalf("want %d seconds without inferred retryability from %s, got %#v", tc.want, tc.payload, diag)
+		}
+	}
+}
+
 func TestExtractServerDiagnostics_SnakeCase(t *testing.T) {
 	t.Parallel()
 	data := json.RawMessage(`{"trace_id":"abc123","code":"PARAM_ERROR","technical_detail":"field required","friendly_hint":"请开通消息搜索权益","action_url":"https://example.test/enable-search","retryable":false}`)

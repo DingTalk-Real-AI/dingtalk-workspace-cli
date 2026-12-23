@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/spf13/cobra"
 )
 
@@ -1428,6 +1428,13 @@ func topicQuoteReadFailure(operation string, err error) error {
 	if topicQuoteLimited(&failure) {
 		failure.Retryable, failure.RetryableSet = true, true
 		failure.Message += "，请稍后重试"
+		if hint := strings.TrimSpace(failure.ServerDiag.FriendlyHint); hint != "" {
+			failure.Hint = hint
+		} else if failure.RetryAfterSeconds != nil {
+			failure.Hint = fmt.Sprintf("请等待 %d 秒后重试。", *failure.RetryAfterSeconds)
+		} else {
+			failure.Hint = "请降低请求频率，稍后重试。"
+		}
 	}
 	return &failure
 }
@@ -1460,6 +1467,9 @@ func topicQuoteBusinessFailure(err *CLIError) apperrors.Error {
 			failure.Message = "读取会话或消息失败"
 		}
 	}
+	diag := transport.ExtractServerDiagnosticsFromMap(body)
+	failure.RetryAfterSeconds = diag.RetryAfterSeconds
+	failure.ServerDiag.FriendlyHint = diag.FriendlyHint
 	nested, _ := body["error"].(map[string]any)
 	for _, fields := range []map[string]any{body, nested} {
 		if code := firstStringField(fields, "server_error_code", "errorCode", "error_code", "errcode", "err_code", "code"); code != "" {
@@ -1470,9 +1480,6 @@ func topicQuoteBusinessFailure(err *CLIError) apperrors.Error {
 		}
 		if retry, ok := fields["retryable"].(bool); ok {
 			failure.Retryable, failure.RetryableSet = retry, true
-		}
-		if seconds, e := strconv.ParseInt(firstStringField(fields, "retry_after_seconds", "retryAfterSeconds"), 10, 64); e == nil && seconds >= 0 {
-			failure.RetryAfterSeconds = &seconds
 		}
 	}
 	if !failure.RetryableSet && !topicQuoteLimited(&failure) {
