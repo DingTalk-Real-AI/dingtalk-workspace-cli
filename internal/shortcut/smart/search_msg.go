@@ -93,6 +93,10 @@ var SearchMsg = shortcut.Shortcut{
 			},
 		},
 		Result: chatMessageLedgerResult("消息搜索命中、实际查询范围、完整性账本和安全续页动作"),
+		Parameters: []contract.ParamDecl{
+			shortcut.LocalSearchTimeParam("start"), shortcut.LocalSearchTimeParam("start-time"),
+			shortcut.LocalSearchTimeParam("end"), shortcut.LocalSearchTimeParam("end-time"),
+		},
 		Pagination: &contract.PaginationSpec{
 			Kind:                  contract.PaginationKindCursor,
 			CursorParameter:       "cursor",
@@ -125,10 +129,10 @@ var SearchMsg = shortcut.Shortcut{
 		{Name: "chat-type", Type: shortcut.FlagString, Desc: "--conversation-type 的 lark-cli 对齐别名"},
 		{Name: "all-time", Type: shortcut.FlagBool, Desc: "不向搜索接口附加默认时间范围；不承诺服务端覆盖全部历史"},
 		{Name: "days", Type: shortcut.FlagInt, Desc: "默认时间窗的回溯天数", Default: "7"},
-		{Name: "start", Type: shortcut.FlagString, Desc: "精确开始时间（RFC3339，可独立指定；未指定结束时由服务定义上界）"},
-		{Name: "start-time", Type: shortcut.FlagString, Desc: "--start 的 lark-cli 对齐别名（RFC3339，可独立指定；未指定结束时由服务定义上界）"},
-		{Name: "end", Type: shortcut.FlagString, Desc: "精确结束时间（RFC3339，可独立指定；未指定开始时由服务定义下界）"},
-		{Name: "end-time", Type: shortcut.FlagString, Desc: "--end 的 lark-cli 对齐别名（RFC3339，可独立指定；未指定开始时由服务定义下界）"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（YYYY-MM-DD、本地日期时间或 RFC3339，无偏移使用本地时区）；仅传日期时查询本地当天，精确时间可单独指定"},
+		{Name: "start-time", Type: shortcut.FlagString, Desc: "--start 的 lark-cli 对齐别名，使用相同日期和时区规则"},
+		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（YYYY-MM-DD、本地日期时间或 RFC3339，无偏移使用本地时区）；日期包含本地当天，可单独指定"},
+		{Name: "end-time", Type: shortcut.FlagString, Desc: "--end 的 lark-cli 对齐别名，使用相同日期和时区规则"},
 		{Name: "order", Type: shortcut.FlagString, Enum: []string{"asc", "desc"}, Desc: "按消息创建时间稳定排列输出 asc/desc（可选，默认 desc）"},
 		{Name: "sort", Type: shortcut.FlagString, Enum: []string{"asc", "desc"}, Desc: "--order 的 lark-cli 对齐别名（可选）"},
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页返回数量（1-100）", Default: "100"},
@@ -179,7 +183,7 @@ var SearchMsg = shortcut.Shortcut{
 			if err := validateSearchConversationScope(rt, requestedConversationIDs); err != nil {
 				return err
 			}
-			if scopedConversationReactionStreamEligible(rt) {
+			if scopedConversationReactionStreamEligible(rt, params) {
 				return executeScopedConversationReactionSearch(rt, params, resolvedFilters, requestedConversationIDs)
 			}
 			// The downstream search currently drops invalid CID filters and does
@@ -450,9 +454,9 @@ var newSearchResultPagination = output.NewPagination
 // that stream without weakening the established search contract. More complex
 // structured predicates stay on search_messages until the conversation list
 // interface exposes equally strong typed facts for them.
-func scopedConversationReactionStreamEligible(rt *shortcut.RuntimeContext) bool {
-	startSet := strings.TrimSpace(rt.StrFirst("start", "start-time")) != ""
-	endSet := strings.TrimSpace(rt.StrFirst("end", "end-time")) != ""
+func scopedConversationReactionStreamEligible(rt *shortcut.RuntimeContext, params map[string]any) bool {
+	_, startSet := params["startTime"]
+	_, endSet := params["endTime"]
 	return rt.Bool("has-reactions") &&
 		!rt.Bool("with-threads") && !rt.Bool("all-time") && startSet == endSet &&
 		!rt.Changed("cursor") &&
@@ -950,6 +954,29 @@ type searchResolvedFilters struct {
 
 func searchMsgParams(rt *shortcut.RuntimeContext) (map[string]any, searchResolvedFilters, error) {
 	params := map[string]any{"limit": rt.IntFirst("limit", "page-size")}
+	startValue := rt.StrFirst("start", "start-time")
+	endValue := rt.StrFirst("end", "end-time")
+	if startValue != "" || endValue != "" {
+		start, end, exclusiveEnd, err := shortcut.LocalSearchBounds(startValue, endValue)
+		if err != nil {
+			return nil, searchResolvedFilters{}, err
+		}
+		hasEnd := endValue != "" || exclusiveEnd
+		if !start.IsZero() && !end.IsZero() && !end.After(start) {
+			return nil, searchResolvedFilters{}, apperrors.NewValidation("--end 必须晚于 --start")
+		}
+		if startValue != "" {
+			params["startTime"] = start.UnixMilli()
+		}
+		if hasEnd {
+			endMillis := end.UnixMilli()
+			if exclusiveEnd {
+				endMillis--
+			}
+			params["endTime"] = endMillis
+		}
+	}
+
 	resolvedFilters := searchResolvedFilters{}
 	if value := rt.StrFirst("query", "keyword", "text", "text-query"); value != "" {
 		params["keyword"] = value
@@ -1023,30 +1050,7 @@ func searchMsgParams(rt *shortcut.RuntimeContext) (map[string]any, searchResolve
 		params["searchConvType"] = kind
 	}
 
-	startValue := rt.StrFirst("start", "start-time")
-	endValue := rt.StrFirst("end", "end-time")
-	if startValue != "" || endValue != "" {
-		var start, end time.Time
-		if startValue != "" {
-			var err error
-			start, err = time.Parse(time.RFC3339, startValue)
-			if err != nil {
-				return nil, searchResolvedFilters{}, apperrors.NewValidation("--start 必须是RFC3339时间")
-			}
-			params["startTime"] = start.UnixMilli()
-		}
-		if endValue != "" {
-			var err error
-			end, err = time.Parse(time.RFC3339, endValue)
-			if err != nil {
-				return nil, searchResolvedFilters{}, apperrors.NewValidation("--end 必须是RFC3339时间")
-			}
-			params["endTime"] = end.UnixMilli()
-		}
-		if !start.IsZero() && !end.IsZero() && !end.After(start) {
-			return nil, searchResolvedFilters{}, apperrors.NewValidation("--end 必须晚于 --start")
-		}
-	} else if !rt.Bool("all-time") {
+	if startValue == "" && endValue == "" && !rt.Bool("all-time") {
 		start, end := shortcut.LookbackWindow(time.Now(), rt.Int("days"))
 		params["startTime"] = start.UnixMilli()
 		params["endTime"] = end.UnixMilli()

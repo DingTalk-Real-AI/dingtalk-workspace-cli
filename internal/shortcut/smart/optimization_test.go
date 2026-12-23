@@ -197,7 +197,11 @@ func TestCrossPlatformCoverageReactionStreamKeepsExtendedSearchPredicates(t *tes
 				t.Fatal(err)
 			}
 			rt := shortcut.RuntimeContextForTest(cmd, SearchMsg)
-			if got := scopedConversationReactionStreamEligible(rt); got != tc.eligible {
+			params, _, err := searchMsgParams(rt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := scopedConversationReactionStreamEligible(rt, params); got != tc.eligible {
 				t.Fatalf("eligible=%v want %v", got, tc.eligible)
 			}
 		})

@@ -5,7 +5,7 @@
 
 ## 专用规则（#9 非 lite 步骤必守）
 
-- **KQL 语法强制**：邮件搜索的查询条件**只能**通过 `--query` 参数以 KQL 语法传入（如 `subject:周报`），多条件必须写显式 `AND`（如 `hasAttachments:true AND folderId:2`）；**禁止臆造** `--subject`、`--sender`、`--from-address` 等不存在的 flag。详见 [mail.md](./mail.md) 中 KQL 查询字段说明。
+- **KQL 语法强制**：主题、发件人等邮件内容条件通过 `--query` 参数以 KQL 语法传入（如 `subject:周报`），多条件必须写显式 `AND`（如 `hasAttachments:true AND folderId:2`）；**禁止臆造** `--subject`、`--sender`、`--from-address` 等不存在的 flag。时间范围可使用 `+search-mail --start/--end`。详见 [mail.md](./mail.md) 中时间和 KQL 查询字段说明。
 - **邮箱地址前置**：大部分邮件命令需要 `--email` 或 `--from` 参数，执行前**必须**先通过 `mail mailbox list` 获取当前用户邮箱，禁止猜测邮箱地址。
 - **查找他人邮箱**：需要获取某人邮箱地址时，**不要用 `mailbox list`**（只返回自己的），必须走三路并发查询流程（见 [mail.md](./mail.md) 中「查找他人邮箱地址」章节）。
 - **附件下载三步走**：先 `message search` 搜索邮件获取 messageId，再 `attachment list` 取附件 ID 和文件名，最后逐个 `attachment download`。用户只要首个/任一单附件时，初始最多检查 3 个相关候选；均未命中只能说明已检查范围并询问是否继续，不能断言不存在。用户要求全部/批量附件时，必须沿搜索游标遍历全部匹配页和邮件，再逐个下载每个附件。**不存在 `download_batch` / `download_all` 等批量下载命令，禁止编造**。

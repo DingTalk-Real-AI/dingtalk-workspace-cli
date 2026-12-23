@@ -29,6 +29,8 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 | 查看 Favorite | `dws chat +flag-list` |
 | 已知话题主消息或 thread/topic ID 读取回复 | `dws chat +thread-replies` |
 
+按本地日期搜索用 `dws chat +search-msg --start 2026-11-20`，单独传日期覆盖当天至最后一毫秒。无偏移日期或时刻使用 CLI 进程时区。用户时区与进程不一致时，使用该时区算出的 RFC3339 起止端点。`dws chat +at-me --start 2026-11-20` 查询本地零点至现在，也可用旧的 `--days N`，两者互斥。
+
 `+chat-messages` 是指定会话的粗粒度读取；`+search-msg` 是目标条件明确的单/跨会话检索。
 `chat message list-all` 是跨全部可见会话按时间范围读取的唯一推荐入口；虽然路径不带 `+`，
 它提供受控翻页、完整性和 Result，不需要先列会话逐群循环。
