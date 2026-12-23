@@ -28,6 +28,12 @@ dws doc +background-delete --node <DOC_ID> --format json
 
 封面不是正文媒体 block；背景仅接受 `#RRGGBB` 纯色。设置/清除后用一次 `+inspect --include-style` 验证，禁止为这些已知能力查询 shortcut Catalog。
 
+## 表格单元格内附件
+
+- 表格单元格中插入的附件在 Markdown 读取与 element 格式块列表中会塌缩为占位文本，`+fetch`/`doc read` 正文与 `block list` 都拿不到其 resourceId。
+- 这类附件必须用 `+media-list` 发现：它同时扫描正文与表格单元格内嵌卡片，返回行中 `location: table-cell` 表示该资源位于表格内。
+- 单元格卡片的 `metadata.id`、卡片 `uuid` 和块 `uuid` 都不是 resourceId；只有返回行的 `resourceId` 字段可用于 `+media-download`/`+media-preview`。误用这些 UUID 会导致服务端 internalError。
+
 ## 稳定 ID 与结果
 
 - `resourceId`、`blockId`、`nodeId` 必须来自真实 media/block 返回，不能从标题或本地文件名猜测。
@@ -38,7 +44,7 @@ dws doc +background-delete --node <DOC_ID> --format json
 
 ## 失败最短路径
 
-- `download_doc_attachment` 失败：保留 `nodeId/resourceId` 和服务端错误，停止。
+- `download_doc_attachment` 失败：CLI 会自动比对文档媒体清单——resourceId 不属于该文档时，错误直接列出可用的真实 resourceId（`reason=doc_media_resource_id_not_in_document`，不可重试，换用列表中的 id）；id 确属于文档仍失败时，保留 `nodeId/resourceId` 和服务端错误，停止。
 - 临时链接过期：重新调用 `+media-download` 获取新链接，由 CLI 内部下载。
 - 禁止把 `+fetch` 返回的临时 OSS URL 交给 `curl/wget`。
 - 禁止安装图片、Office 或 Python 依赖作为隐式降级。
