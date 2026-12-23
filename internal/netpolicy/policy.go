@@ -12,15 +12,20 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/domainmap"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Settings is the versioned, non-secret persisted network configuration.
@@ -38,7 +43,7 @@ var systemCertPool = x509.SystemCertPool
 
 func SnapshotEnvironment() Environment {
 	e := Environment{}
-	for _, k := range []string{"DWS_PROXY", "DWS_NO_PROXY", "DWS_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "ALL_PROXY", "all_proxy", "REQUEST_METHOD"} {
+	for _, k := range []string{"DWS_PROXY", "DWS_NO_PROXY", "DWS_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "ALL_PROXY", "all_proxy", "REQUEST_METHOD", "DWS_CONFIG_DIR", "DWS_DOMAIN_MAP_ENABLED", "DWS_DOMAIN_MAP_FILE", "DWS_DOMAIN_MAP_STRICT", "DWS_DOMAIN_MAP_BYPASS"} {
 		if v, ok := os.LookupEnv(k); ok {
 			e[k] = v
 		}
@@ -55,6 +60,7 @@ type bypassRule struct {
 
 // Policy is immutable after Resolve; only its owned connection-pool cache changes.
 type Policy struct {
+	domainMap                                      *domainmap.Config
 	mode, source, noProxy, noProxySource, caBundle string
 	httpProxy, httpsProxy                          *url.URL
 	rules                                          []bypassRule
@@ -74,6 +80,34 @@ func value(e Environment, upper, lower string) string {
 // Resolve validates the selected configuration before any request can be sent.
 func Resolve(s Settings, o Overrides, e Environment) (*Policy, error) {
 	p := &Policy{mode: "auto", source: "default", noProxySource: "default", cgi: e["REQUEST_METHOD"] != "", transports: map[*http.Transport]*http.Transport{}}
+	var rules []bypassRule
+	var all bool
+	dm, err := domainmap.Load(e, func(host, port string) bool {
+		if all {
+			return true
+		}
+		ip, _ := netip.ParseAddr(host)
+		ip = ip.Unmap()
+		for _, r := range rules {
+			if r.port != "" && r.port != port {
+				continue
+			}
+			if (r.ip.IsValid() && r.ip == ip) || r.network.Contains(ip) || (r.host != "" && ((!r.subdomains && host == r.host) || (r.subdomains && strings.HasSuffix(host, "."+r.host)))) {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	if dm != nil {
+		rules, all, err = parseBypass(e["DWS_DOMAIN_MAP_BYPASS"], true, "DWS_DOMAIN_MAP_BYPASS")
+		if err != nil {
+			return nil, err
+		}
+		p.domainMap = dm
+	}
 	if s.Proxy != nil {
 		p.mode, p.source = *s.Proxy, "profile"
 	}
@@ -309,17 +343,22 @@ func (p *Policy) Proxy(req *http.Request) (*url.URL, error) {
 
 // Explanation contains no URL paths, queries, userinfo or credentials.
 type Explanation struct {
-	Mode            string `json:"mode"`
-	Source          string `json:"source"`
-	NoProxySource   string `json:"no_proxy_source"`
-	Target          string `json:"target,omitempty"`
-	Route           string `json:"route,omitempty"`
-	Reason          string `json:"reason,omitempty"`
-	Proxy           string `json:"proxy,omitempty"`
-	HTTPProxy       string `json:"http_proxy,omitempty"`
-	HTTPSProxy      string `json:"https_proxy,omitempty"`
-	CustomCA        bool   `json:"custom_ca"`
-	ALLProxyIgnored bool   `json:"all_proxy_ignored"`
+	DomainMapEnabled bool   `json:"domain_map_enabled"`
+	DomainMapStrict  bool   `json:"domain_map_strict"`
+	DomainMapRules   int    `json:"domain_map_rules"`
+	DomainMapAction  string `json:"domain_map_action,omitempty"`
+	Gateway          string `json:"gateway,omitempty"`
+	Mode             string `json:"mode"`
+	Source           string `json:"source"`
+	NoProxySource    string `json:"no_proxy_source"`
+	Target           string `json:"target,omitempty"`
+	Route            string `json:"route,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	Proxy            string `json:"proxy,omitempty"`
+	HTTPProxy        string `json:"http_proxy,omitempty"`
+	HTTPSProxy       string `json:"https_proxy,omitempty"`
+	CustomCA         bool   `json:"custom_ca"`
+	ALLProxyIgnored  bool   `json:"all_proxy_ignored"`
 }
 
 // Origin returns only the scheme and host, including a port when present.
@@ -332,17 +371,36 @@ func Origin(u *url.URL) string {
 
 // Summary reports the effective settings without evaluating a target.
 func (p *Policy) Summary() Explanation {
-	return Explanation{Mode: p.mode, Source: p.source, NoProxySource: p.noProxySource, HTTPProxy: Origin(p.httpProxy), HTTPSProxy: Origin(p.httpsProxy), CustomCA: p.roots != nil, ALLProxyIgnored: p.unsupportedAllProxy}
+	e := Explanation{Mode: p.mode, Source: p.source, NoProxySource: p.noProxySource, HTTPProxy: Origin(p.httpProxy), HTTPSProxy: Origin(p.httpsProxy), CustomCA: p.roots != nil, ALLProxyIgnored: p.unsupportedAllProxy}
+	if dm := p.domainMap; dm != nil {
+		e.DomainMapEnabled = true
+		e.DomainMapStrict = dm.Strict
+		e.DomainMapRules = dm.Count()
+	}
+	return e
 }
 
 func (p *Policy) Explain(u *url.URL) (Explanation, error) {
 	e := p.Summary()
 	if u != nil {
+		e.Target = Origin(u)
+		if dm := p.domainMap; dm != nil {
+			var action string
+			u, action, _ = dm.Evaluate(u)
+			e.DomainMapAction = action
+			if action == "blocked" {
+				e.Route = "blocked"
+				return e, nil
+			}
+			if action == "mapped" {
+				e.Gateway = Origin(u)
+			}
+		}
 		proxy, reason, err := p.route(u)
 		if err != nil {
 			return e, err
 		}
-		e.Target = u.Scheme + "://" + u.Host
+
 		e.Route = "direct"
 		e.Reason = reason
 		if proxy != nil {
@@ -370,6 +428,24 @@ func (p *Policy) Transport(base *http.Transport) *http.Transport {
 	}
 	t := base.Clone()
 	t.Proxy = p.Proxy
+	if dm := p.domainMap; dm != nil && dm.Strict {
+		dial := t.DialContext
+		if dial == nil {
+			dial = (&net.Dialer{}).DialContext
+		}
+		t.DialTLS = nil
+		t.DialTLSContext = nil
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			h, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, errors.New("network: invalid dial address")
+			}
+			if !dm.IsAllowedDialHost(h, port) && !proxyAddress(p.httpProxy, addr) && !proxyAddress(p.httpsProxy, addr) {
+				return nil, errors.New("network: domain map strict denied dial")
+			}
+			return dial(ctx, network, addr)
+		}
+	}
 	if p.roots != nil {
 		if t.TLSClientConfig == nil {
 			t.TLSClientConfig = &tls.Config{}
@@ -388,13 +464,185 @@ func (p *Policy) CloseIdleConnections() {
 	}
 }
 
-// Current returns the invocation policy, or a fresh environment policy for
-// standalone callers.
+// Keep only the latest standalone policy. File identity catches atomic
+// replacement even when size and modification time are preserved.
+type fallbackKey struct {
+	environment, mapPath          string
+	mapping, bundle, bundleTarget os.FileInfo
+}
+
+func snapshotKey(env Environment) fallbackKey {
+	// fmt orders string map keys; %#v quotes keys and values unambiguously.
+	k := fallbackKey{environment: fmt.Sprintf("%#v", env)}
+	// Resolve reports configuration and file errors. Missing metadata never
+	// matches an existing file.
+	k.mapPath, _ = domainmap.FilePath(env)
+	if k.mapPath != "" {
+		k.mapping, _ = os.Lstat(k.mapPath)
+	}
+	if path := env["DWS_CA_BUNDLE"]; path != "" {
+		k.bundle, _ = os.Lstat(path)
+		k.bundleTarget, _ = os.Stat(path) // Also track CA rotation behind a symlink.
+	}
+	return k
+}
+
+func sameFileState(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && os.SameFile(a, b)
+}
+
+func (k fallbackKey) matches(other fallbackKey) bool {
+	return k.environment == other.environment && k.mapPath == other.mapPath &&
+		sameFileState(k.mapping, other.mapping) && sameFileState(k.bundle, other.bundle) && sameFileState(k.bundleTarget, other.bundleTarget)
+}
+
+var fallback struct {
+	sync.Mutex
+	key    fallbackKey
+	policy *Policy
+}
+
+// A nil candidate is a lookup. Recheck on publication so concurrent
+// resolutions of the same snapshot share a single pool.
+func cachedPolicy(key fallbackKey, candidate *Policy) *Policy {
+	fallback.Lock()
+	old := fallback.policy
+	if old != nil && key.matches(fallback.key) {
+		fallback.Unlock()
+		return old
+	}
+	if candidate != nil {
+		fallback.key, fallback.policy = key, candidate
+	}
+	fallback.Unlock()
+	if candidate != nil && old != nil {
+		old.CloseIdleConnections()
+	}
+	return candidate
+}
+
+// Current prefers the invocation policy over the standalone snapshot.
 func Current(ctx context.Context) (*Policy, error) {
 	if p := FromContext(ctx); p != nil {
 		return p, nil
 	}
-	return Resolve(Settings{}, Overrides{}, SnapshotEnvironment())
+	env := SnapshotEnvironment()
+	key := snapshotKey(env)
+	if p := cachedPolicy(key, nil); p != nil {
+		return p, nil
+	}
+	p, err := Resolve(Settings{}, Overrides{}, env)
+	if err != nil {
+		return nil, err
+	}
+	// Do not cache a policy under metadata that changed during resolution.
+	if !key.matches(snapshotKey(env)) {
+		return nil, errors.New("network: configuration changed during resolution")
+	}
+	return cachedPolicy(key, p), nil
+}
+
+func proxyAddress(u *url.URL, addr string) bool {
+	if u == nil {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		switch u.Scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		default:
+			port = "1080"
+		}
+	}
+	return strings.EqualFold(addr, net.JoinHostPort(u.Hostname(), port))
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (p *Policy) RoundTripper(base http.RoundTripper) http.RoundTripper {
+	if wrapper, ok := base.(interface {
+		WithNetworkPolicy(*Policy) http.RoundTripper
+	}); ok {
+		return wrapper.WithNetworkPolicy(p)
+	}
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if t, ok := base.(*http.Transport); ok {
+		base = p.Transport(t)
+	}
+	if p.domainMap == nil {
+		return base
+	}
+	gateway := edition.Get().GatewayRoundTrip
+	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		v, err := p.domainMap.Rewrite(req.URL)
+		if err != nil {
+			if req.Body != nil {
+				req.Body.Close()
+			}
+			return nil, err
+		}
+		if v == req.URL {
+			return base.RoundTrip(req)
+		}
+		clone := req.Clone(req.Context())
+		clone.URL = v
+		clone.Host = ""
+		if gateway != nil {
+			return gatewayHop(clone, base, gateway)
+		}
+		return base.RoundTrip(clone)
+	})
+}
+
+// A hook and the transport can both close the shared upload on error.
+type gatewayBody struct {
+	io.Reader
+	closeOnce func() error
+}
+
+func (b *gatewayBody) Close() error { return b.closeOnce() }
+
+func gatewayHop(req *http.Request, base http.RoundTripper, hook func(*http.Request, http.RoundTripper) (*http.Response, error)) (*http.Response, error) {
+	// Capture values before handing a mutable request to overlay code.
+	target, ctx := *req.URL, req.Context()
+	body := req.Body
+	if body != nil && body != http.NoBody {
+		body = &gatewayBody{Reader: body, closeOnce: sync.OnceValue(body.Close)}
+		req.Body = body
+	}
+	var used atomic.Bool
+	next := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if used.Swap(true) {
+			return nil, errors.New("network: gateway next already used")
+		}
+		// Pin the complete mapped path including its escaping.
+		if r == nil || r.URL == nil || r.Host != "" || r.URL.User != nil || r.URL.Opaque != "" || r.RequestURI != "" ||
+			r.URL.Scheme != target.Scheme || r.URL.Host != target.Host || r.URL.Path != target.Path || r.URL.EscapedPath() != target.EscapedPath() ||
+			strings.Contains(target.Path, "\\") || strings.Contains("/"+target.Path+"/", "/../") {
+			return nil, errors.New("network: gateway destination changed or unsafe")
+		}
+		deadline, ok := ctx.Deadline()
+		got, has := r.Context().Deadline()
+		if ctx.Done() != r.Context().Done() || ok != has || !deadline.Equal(got) {
+			return nil, errors.New("network: gateway request context changed")
+		}
+		return base.RoundTrip(r.Clone(r.Context()))
+	})
+	resp, err := hook(req, next)
+	sent := used.Swap(true) // Invalidate a retained next after the hook returns.
+	if body != nil && (!sent || err != nil || resp == nil) {
+		body.Close()
+	}
+	return resp, err
 }
 
 // bind keeps the caller's settings and custom round trippers.
@@ -406,10 +654,49 @@ func bind(p *Policy, client *http.Client) *http.Client {
 	if copy.Transport == nil {
 		copy.Transport = http.DefaultTransport
 	}
-	if t, ok := copy.Transport.(*http.Transport); ok {
-		copy.Transport = p.Transport(t)
-	}
+	copy.Transport = p.RoundTripper(copy.Transport)
 	return &copy
+}
+
+func gatewayRedirectPolicy(dm *domainmap.Config, original func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(next *http.Request, via []*http.Request) error {
+		prior := via[len(via)-1]
+		if v, a, prefix := dm.Evaluate(prior.URL); a == "mapped" {
+			dest := next.URL
+			// Go resolves relative Location against the logical request. Check it against the wire URL instead.
+			if next.Response != nil {
+				location, err := url.Parse(next.Response.Header.Get("Location"))
+				if err != nil {
+					return errors.New("network: invalid gateway redirect")
+				}
+				dest = v.ResolveReference(location)
+			}
+			decoded, _ := url.PathUnescape(prefix)
+			clean := path.Clean(dest.Path)
+			if dest.User != nil || dest.Scheme != v.Scheme || !strings.EqualFold(dest.Host, v.Host) || (decoded != "" && clean != decoded && !strings.HasPrefix(clean, decoded+"/")) {
+				return errors.New("network: gateway redirect denied")
+			}
+			// Restore the logical origin for upstream redirect checks and the next hop.
+			escaped := dest.EscapedPath()
+			if prefix != "" && escaped != prefix && !strings.HasPrefix(escaped, prefix+"/") {
+				return errors.New("network: gateway redirect denied")
+			}
+			logical := *dest
+			logical.Scheme = prior.URL.Scheme
+			logical.Host = prior.URL.Host
+			logical.RawPath = strings.TrimPrefix(escaped, prefix)
+			logical.Path, _ = url.PathUnescape(logical.RawPath)
+			next.URL = &logical
+			next.Host = ""
+		}
+		if original != nil {
+			return original(next, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
 }
 
 // Do preserves caller injection (including mocks), timeouts and redirects.
@@ -418,7 +705,11 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := bind(p, client).Do(req)
+	bound := bind(p, client)
+	if p.domainMap != nil {
+		bound.CheckRedirect = gatewayRedirectPolicy(p.domainMap, bound.CheckRedirect)
+	}
+	resp, err := bound.Do(req)
 	// net/http includes the full request URL in url.Error. Signed resource
 	// URLs and OAPI access_token queries must not escape through diagnostics.
 	var requestError *url.Error

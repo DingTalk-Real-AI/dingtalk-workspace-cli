@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -552,4 +553,121 @@ func TestCrossPlatformCoverageDirectModeRejectsMalformedStoredBypass(t *testing.
 	if _, err := Resolve(f.Default, Overrides{}, Environment{"NO_PROXY": "bad.example:65536"}); err != nil {
 		t.Fatalf("direct mode should ignore unused environment bypass: %v", err)
 	}
+}
+
+func TestCrossPlatformCoverageFallbackPolicy(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("DWS_CONFIG_DIR", dir)
+	t.Setenv("DWS_DOMAIN_MAP_ENABLED", "off")
+	t.Setenv("DWS_DOMAIN_MAP_FILE", "")
+	t.Setenv("DWS_DOMAIN_MAP_STRICT", "0")
+	t.Setenv("DWS_DOMAIN_MAP_BYPASS", "")
+	t.Setenv("DWS_CA_BUNDLE", "")
+	t.Setenv("DWS_PROXY", "http://proxy.example:8080")
+	current := func() *Policy {
+		t.Helper()
+		p, err := Current(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	reject := func() {
+		t.Helper()
+		if p, err := Current(ctx); err == nil || p != nil {
+			t.Fatal("expected invalid snapshot to fail closed")
+		}
+	}
+	first := current()
+	base := &http.Transport{}
+	if again := current(); again != first || again.Transport(base) != first.Transport(base) {
+		t.Fatal("standalone pool not reused")
+	}
+	t.Setenv("DWS_PROXY", "://bad")
+	reject()
+	if got, err := Current(WithPolicy(ctx, first)); got != first || err != nil {
+		t.Fatal("invocation policy not preferred")
+	}
+	t.Setenv("DWS_PROXY", "http://proxy.example:8080")
+	if current() != first {
+		t.Fatal("failed resolution displaced cached policy")
+	}
+	t.Setenv("DWS_PROXY", "http://next.example:8080")
+	results := make(chan *Policy, 16)
+	for range cap(results) {
+		go func() {
+			p, err := Current(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- p
+		}()
+	}
+	next := current()
+	for range cap(results) {
+		if <-results != next {
+			t.Error("concurrent callers received different policies")
+		}
+	}
+	if next == first {
+		t.Fatal("proxy change ignored")
+	}
+
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mapping := filepath.Join(dir, "domain-map.json")
+	t.Setenv("DWS_DOMAIN_MAP_ENABLED", "yes")
+	write(mapping, []byte("{}"))
+	empty := current()
+	t.Setenv("DWS_DOMAIN_MAP_STRICT", "invalid")
+	reject()
+	t.Setenv("DWS_DOMAIN_MAP_STRICT", "0")
+	if current() != empty {
+		t.Fatal("invalid strict mode displaced cached policy")
+	}
+	write(mapping, []byte(`{"api.example":"gateway.example"}`))
+	if updated := current(); updated == empty || updated.domainMap.Count() != 1 {
+		t.Fatal("map update ignored")
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(mapping, 0666); err != nil {
+			t.Fatal(err)
+		}
+		reject()
+		if err := os.Chmod(mapping, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(mapping); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	t.Setenv("DWS_DOMAIN_MAP_ENABLED", "0")
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	ca := filepath.Join(dir, "bundle.pem")
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	write(ca, cert)
+	t.Setenv("DWS_CA_BUNDLE", ca)
+	trusted := current()
+	if current() != trusted || trusted.roots == nil {
+		t.Fatal("CA policy not reused")
+	}
+	write(ca, []byte("invalid"))
+	reject()
+	write(ca, append(cert, '\n'))
+	if current() == trusted {
+		t.Fatal("CA replacement ignored")
+	}
+	t.Setenv("DWS_PROXY", "http://rotate.example")
+	testseam.Swap(t, &systemCertPool, func() (*x509.CertPool, error) {
+		write(ca, []byte("rotated during resolve"))
+		return x509.NewCertPool(), nil
+	})
+	reject()
 }

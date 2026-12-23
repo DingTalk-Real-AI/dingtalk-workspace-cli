@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // Only controlled local diagnostics use this type. Never wrap network errors
@@ -29,7 +31,7 @@ func (e contextUploadFailure) Error() string { return string(e) }
 // client has no OAuth middleware, redirects, or automatic write retries.
 func contextSendUpload(ctx context.Context, input contextUploadInput, meta map[string]any) error {
 	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return contextTransferUpload(ctx, input, meta, client.Do)
+	return contextTransferUpload(ctx, input, meta, netpolicy.Sender(client))
 }
 
 func contextTransferUpload(ctx context.Context, input contextUploadInput, meta map[string]any, do func(*http.Request) (*http.Response, error)) error {

@@ -32,6 +32,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 const (
@@ -421,7 +423,7 @@ func probeRangeSupport(ctx context.Context, creds *driveCredentialState) (int64,
 			req.Header.Set(k, v)
 		}
 		req.Header.Set("Range", "bytes=0-0")
-		resp, err := driveRangeClient.Do(req)
+		resp, err := netpolicy.Do(driveRangeClient, req)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -855,7 +857,7 @@ func fetchRangeInto(ctx context.Context, urlStr string, headers map[string]strin
 		req.Header.Set(k, v)
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", part.offset, part.offset+part.length-1))
-	resp, err := driveRangeClient.Do(req)
+	resp, err := netpolicy.Do(driveRangeClient, req)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 const githubCredentialTimeout = 2 * time.Second
@@ -66,6 +68,11 @@ func normalizeGitHubToken(token string) string {
 type githubMetadataTransport struct {
 	base  http.RoundTripper
 	token string
+}
+
+func (transport githubMetadataTransport) WithNetworkPolicy(policy *netpolicy.Policy) http.RoundTripper {
+	transport.base = policy.RoundTripper(transport.base)
+	return transport
 }
 
 func (t githubMetadataTransport) RoundTrip(req *http.Request) (*http.Response, error) {

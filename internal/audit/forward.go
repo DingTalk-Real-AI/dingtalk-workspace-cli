@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 type HTTPForwarder struct {
@@ -102,7 +104,7 @@ func (f *HTTPForwarder) send(evt Event) {
 		req.Header.Set("Authorization", "Bearer "+f.token)
 	}
 
-	resp, err := f.client.Do(req)
+	resp, err := netpolicy.Do(f.client, req)
 	if err != nil {
 		f.report("forward request failed: %v", err)
 		return

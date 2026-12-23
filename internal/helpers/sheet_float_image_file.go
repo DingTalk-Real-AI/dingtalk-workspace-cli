@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
 )
@@ -323,7 +324,7 @@ func putFloatImageFileWithClient(ctx context.Context, client *http.Client, rawUR
 	}
 	request.ContentLength = local.size
 	request.Header.Set("Content-Type", local.mimeType)
-	response, err := client.Do(request)
+	response, err := netpolicy.Do(client, request)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("浮动图片文件上传已取消: %w", ctxErr)

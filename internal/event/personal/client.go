@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
 
@@ -648,7 +649,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	resp, err := hc.Do(req)
+	resp, err := netpolicy.Do(hc, req)
 	if err != nil {
 		return fmt.Errorf("personal event: send request: %w", err)
 	}

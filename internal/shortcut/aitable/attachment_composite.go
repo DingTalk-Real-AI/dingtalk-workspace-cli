@@ -16,6 +16,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
 
@@ -28,7 +29,7 @@ func rejectAttachmentUploadRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-var attachmentHTTPDo = (&http.Client{CheckRedirect: rejectAttachmentUploadRedirect}).Do
+var attachmentHTTPDo = netpolicy.Sender(&http.Client{CheckRedirect: rejectAttachmentUploadRedirect})
 
 var AttachmentPut = shortcut.Shortcut{
 	Service:     "aitable",

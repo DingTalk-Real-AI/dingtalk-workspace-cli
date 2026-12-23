@@ -22,6 +22,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
@@ -36,7 +37,7 @@ const importUploadRequestTimeout = 10 * time.Minute
 var importUploadLookupIPAddr = net.DefaultResolver.LookupIPAddr
 var importUploadDial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 
-var importHTTPDo = newImportUploadHTTPClient().Do
+var importHTTPDo = netpolicy.PinnedSender(newImportUploadHTTPClient())
 
 var importNewRequestWithContext = http.NewRequestWithContext
 var importUploadURLValidator = validateImportUploadURL

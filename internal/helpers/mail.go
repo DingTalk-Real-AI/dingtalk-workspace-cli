@@ -15,6 +15,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 )
 
 // ──────────────────────────────────────────────────────────
@@ -4191,7 +4192,7 @@ func httpPutMailAttachment(ctx context.Context, accountType string, uploadURL st
 	req.Header.Set("Content-Type", "application/octet-stream")
 
 	client := mailHTTPClient()
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("attachment upload failed: %w", err)
 	}
@@ -4307,7 +4308,7 @@ func httpGetMailAttachment(ctx context.Context, accountType string, downloadURL 
 	}
 
 	client := mailHTTPClient()
-	resp, err := client.Do(req)
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return fmt.Errorf("attachment download failed: %w", err)
 	}
