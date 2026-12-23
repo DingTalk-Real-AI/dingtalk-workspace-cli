@@ -620,7 +620,8 @@ func resourcesWithAuth(m map[string]any, auth downloadAuth) []map[string]any {
 	sort.Strings(fileIDs)
 	fileNames := make(map[string]resourceNameCandidate)
 	collectResourceNames(m, "fileid", fileNames)
-	if len(mediaIDs) == 0 && len(fileIDs) == 0 {
+	folders := folderReferences(m["resources"])
+	if len(mediaIDs) == 0 && len(fileIDs) == 0 && len(folders) == 0 {
 		return nil
 	}
 
@@ -679,7 +680,25 @@ func resourcesWithAuth(m map[string]any, auth downloadAuth) []map[string]any {
 		resource["resourceIdType"] = resource["type"]
 		attachResourceContentType(m, fmt.Sprint(resource["resourceId"]), resource)
 	}
-	return out
+	return append(out, folders...)
+}
+
+func folderReferences(raw any) []map[string]any {
+	var refs []map[string]any
+	seen := map[string]bool{}
+	for _, r := range nestedMessageMaps(raw) {
+		id := resourceIDScalar(r["resourceId"])
+		if id == "" || seen[id] || !strings.EqualFold(resourceIDScalar(r["resourceIdType"]), "dentryUuid") || !strings.EqualFold(resourceIDScalar(r["resourceType"]), "folder") {
+			continue
+		}
+		seen[id] = true
+		name, _ := firstMessageValue(r, "fileName", "name").(string)
+		refs = append(refs, map[string]any{
+			"type": "dentryUuid", "resourceIdType": "dentryUuid", "resourceType": "folder", "resourceId": id, "name": name,
+			"browse": map[string]any{"shortcut": "+messages-resource-folder", "arguments": map[string]any{"folder": id}, "ready": true},
+		})
+	}
+	return refs
 }
 
 // ResourcesDeep returns resources from a message and each nested quoted,
@@ -927,6 +946,9 @@ func recordResourceName(
 func collectResourceIDs(value any, targetKey string, textPattern *regexp.Regexp, out *[]string) {
 	switch typed := value.(type) {
 	case map[string]any:
+		if strings.EqualFold(resourceIDScalar(typed["resourceType"]), "folder") && strings.EqualFold(resourceIDScalar(typed["resourceIdType"]), "dentryUuid") {
+			return
+		}
 		if targetKey == "mediaid" && typed["type"] == "image" {
 			if data, ok := typed["data"].(map[string]any); ok {
 				if destination, ok := data["url"].(string); ok {

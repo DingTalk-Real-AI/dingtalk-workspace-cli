@@ -182,7 +182,7 @@ func executeAtMe(rt *shortcut.RuntimeContext) error {
 		results = projected
 	}
 	if rt.Bool("download-resources") && readErr == nil {
-		payload["resourceDownloads"] = chatshortcut.DownloadMessageResources(rt, items, groupID)
+		chatshortcut.AttachMessageResourceDownloads(payload, chatshortcut.DownloadMessageResources(rt, items, groupID))
 	}
 	if len(results) == 0 {
 		payload["messages"] = []map[string]any{}

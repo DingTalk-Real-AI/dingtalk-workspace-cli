@@ -1263,8 +1263,11 @@ func DownloadMessageResourcesWithCause(
 	}
 	outputDir := strings.TrimRight(rt.Str("output-dir"), `/\`)
 	downloads := make([]map[string]any, 0, len(resources))
-	failures := make([]map[string]any, 0)
-	var firstCause error
+	duplicates := discoveredCount - len(resources)
+	resources, failures, firstCause, childDuplicates := expandResourceFolders(rt, resources, seen)
+	duplicates += childDuplicates
+	requested := len(resources) + len(failures)
+	discoveredCount = requested + duplicates
 	downloadedNames := map[string]bool{}
 	for _, resource := range resources {
 		resourceType := strings.TrimSpace(fmt.Sprint(resource["type"]))
@@ -1383,8 +1386,8 @@ func DownloadMessageResourcesWithCause(
 		"ok":                len(failures) == 0,
 		"partial":           len(downloads) > 0 && len(failures) > 0,
 		"discoveredCount":   discoveredCount,
-		"requestedCount":    len(resources),
-		"deduplicatedCount": discoveredCount - len(resources),
+		"requestedCount":    requested,
+		"deduplicatedCount": duplicates,
 		"downloadedCount":   len(downloads),
 		"failedCount":       len(failures),
 		"downloads":         downloads,

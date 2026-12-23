@@ -215,6 +215,11 @@ func parseFileInbound(content interface{}) fileInboundInfo {
 	if !ok {
 		return info
 	}
+	// A folder callback has no single-file download credential.
+	if strings.EqualFold(stringField(m, "resourceType"), "folder") {
+		info.FileName = stringField(m, "fileName", "name")
+		return info
+	}
 	info.DownloadCode = stringField(m, "downloadCode", "fileDownloadCode")
 	info.MediaID = stringField(m, "mediaId", "mediaID")
 	info.OpenMessageID = stringField(m, "openMessageId", "openMessageID")
