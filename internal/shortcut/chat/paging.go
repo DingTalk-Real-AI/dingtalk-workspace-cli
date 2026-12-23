@@ -29,6 +29,8 @@ type CursorList[T any] struct {
 	CursorOnly bool
 }
 
+// ReadCursorList collects distinct rows and preserves the last safe request
+// boundary for retry when a later page omits pagination data or a cursor.
 func ReadCursorList[T any](rt *shortcut.RuntimeContext, list CursorList[T]) ([]map[string]any, map[string]any, error) {
 	seen := map[string]bool{}
 	rows := make([]map[string]any, 0)
@@ -81,8 +83,9 @@ func ReadCursorList[T any](rt *shortcut.RuntimeContext, list CursorList[T]) ([]m
 	if result.TruncatedWithinPage {
 		rows = rows[:result.Items]
 	}
-	if result.StopReason == paging.StopMissingCursor && result.Pages > 1 {
+	if result.Pages > 1 && (result.StopReason == paging.StopMissingCursor || result.StopReason == paging.StopMissingPagination) {
 		result.LastCursor, candidate = inputKey, input
+		result.HasMore = inputKey != ""
 	}
 	operation := list.Product + "/" + list.Tool
 	payload, err := listOutcome(result, operation, list.Label, known, short)
@@ -160,6 +163,8 @@ func OutputList(rt *shortcut.RuntimeContext, payload map[string]any, err error) 
 	}
 	return rt.Output(payload)
 }
+
+const stopSinglePageFullUntrusted paging.StopReason = "single_page_full_untrusted"
 
 // A legacy endpoint may report hasMore=false for a full initial window.
 // Only auto reads may retry that window at the maximum size. The wider
@@ -248,7 +253,7 @@ func readChatWindow(rt *shortcut.RuntimeContext, q chatWindow) ([]map[string]any
 			known = false
 			switch {
 			case !q.scan:
-				page.StopReason = "single_page_full_untrusted"
+				page.StopReason = stopSinglePageFullUntrusted
 			case size < q.maxSize && rt.Int("page-limit") == 1:
 				page.StopReason = paging.StopPageLimit
 			case size < q.maxSize && cursor == "0":

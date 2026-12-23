@@ -43,8 +43,10 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 `name=""`、`nameKnown=false`。两个时间参数都省略时查询最近 24 小时；仅传 `--end` 时，
 默认 `start=end-24h`。可用 `--days N` 从有效结束时间回看 1–3650 天，不能同时传 `--start`。
 显式 `--start` 仍支持本地日期，空值或纯空白报错。`--page-delay` 默认 200ms，范围 0–60000ms，分页等待可被取消。
-`--timeout` 只接受正整数秒，默认 20。`--total-timeout` 默认 300 秒（1–3600）。
-所有页、重试和等待共用较短的时限，父调用的更早截止时间仍有效。
+`+recent-conversations` 和 `+active-conversations` 的本地 `--timeout` 设置查询总预算（正整数秒，默认 20 秒）。
+它遮蔽全局同名 `--timeout`，调大查询预算后，单次 HTTP 请求仍受默认 30 秒超时限制。
+所有页、重试和等待共用 `--timeout` 与 `--total-timeout`（默认 300 秒，范围 1–3600 秒）中较短的时限，父调用的更早截止时间仍有效。
+迁移多页脚本时请加 `--page-all`，按数据量调大 `--timeout`，并检查 `complete` 和 `stopReason`。
 
 查询边界 `--start/--end` 仅支持整秒；显式传入非零小数秒会在参数校验时失败。省略
 `--end` 时，将本次查询取到的当前时间向下取整秒后固定，因此不包含当前尚未结束的
@@ -177,7 +179,7 @@ dws chat +search-msg --group "项目群" --has-reactions --page-all --format jso
 
 | 任务 | 入口 |
 |---|---|
-| Favorite 列表 | `+flag-list`；要求全部时加 `--page-all`，页大小 1–30 |
+| Favorite 列表 | `+flag-list` 要求全部时加 `--page-all`，页大小 1–30。遇到 `deadline` 时保留已读收藏，跳过详情富化 |
 | 消息 Pin 列表 | `message list-pin-msg --open-conversation-id <cid>` |
 | 批量 reaction/文字回应 | `message list-emotion-replies --msg-ids <id...>` |
 | 已读/未读状态 | `message read-status --conversation-id <cid> --message-id <id>` |

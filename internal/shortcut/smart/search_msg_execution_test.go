@@ -35,6 +35,7 @@ type searchMsgExecutionCaller struct {
 	failPreflight         bool
 	preflightError        error
 	searchResponse        string
+	searchPages           []string
 	wrongMgetScope        bool
 	missingMgetCID        bool
 	firstResponse         string
@@ -103,6 +104,11 @@ func (f *searchMsgExecutionCaller) CallTool(_ context.Context, product, tool str
 		}
 		return searchMsgToolResult(`{"result":[{"openConversationId":"cid-resolved-group","title":"` + args["keyword"].(string) + `"}],"hasMore":false}`), nil
 	case "search_messages":
+		if len(f.searchPages) > 0 {
+			page := f.searchPages[0]
+			f.searchPages = f.searchPages[1:]
+			return searchMsgToolResult(page), nil
+		}
 		if f.searchResponse != "" {
 			return searchMsgToolResult(f.searchResponse), nil
 		}
@@ -1241,6 +1247,36 @@ func TestCrossPlatformCoverageSearchMsgPagingEvidence(t *testing.T) {
 	malformed := &searchMsgExecutionCaller{searchResponse: `{"result":{"messages":"invalid","hasMore":false}}`}
 	if _, err := executeSearchMsgResult(malformed, "--query", "周报", "--page-all"); apperrors.ExitCode(err) != 1 {
 		t.Fatalf("bad rows: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageSearchMsgScopePaginationFailure(t *testing.T) {
+	const first = `{"result":{"messages":[{"openMessageId":"m1","openConversationId":"cid-1"}],"hasMore":true,"nextCursor":"A"}}`
+	const second = `{"result":{"messages":[],"hasMore":true,"nextCursor":"B"}}`
+	for _, tc := range []struct {
+		name  string
+		pages []string
+	}{
+		{"missing cursor", []string{first, `{"result":{"messages":[],"hasMore":true}}`}},
+		{"missing pagination", []string{first, `{"result":{"messages":[]}}`}},
+		{"cycle", []string{first, second, first}},
+		{"empty pages", []string{first, second, `{"result":{"messages":[],"hasMore":true,"nextCursor":"C"}}`, `{"result":{"messages":[],"hasMore":true,"nextCursor":"D"}}`}},
+	} {
+		for _, flag := range []string{"group", "groups", "conversation-id", "id", "chat-id", "chat-query"} {
+			t.Run(tc.name+"/"+flag, func(t *testing.T) {
+				value := "cid-1"
+				if flag == "chat-query" {
+					value = "项目群"
+				}
+				caller := &searchMsgExecutionCaller{searchPages: tc.pages, groupResponse: `{"result":[{"openConversationId":"cid-1","title":"项目群"}],"hasMore":false}`}
+				err, partial := executeSearchMsgIncomplete(t, caller, "--"+flag, value, "--all-time", "--no-enrich", "--page-all")
+				scope, _ := partial["scope"].(map[string]any)
+				if apperrors.ExitCode(err) != 1 || partial["stopReason"] != "pagination_error" || partial["complete"] != false ||
+					partial["pagesFetched"] != len(tc.pages) || partial["count"] != 1 || scope["sourceComplete"] != false {
+					t.Fatalf("unproven search scope: %v %#v", err, partial)
+				}
+			})
+		}
 	}
 }
 

@@ -107,7 +107,7 @@ var ActiveConversations = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "days", Type: shortcut.FlagInt, Desc: "从有效 --end 往前回看天数（1-3650），不能与 --start 同用；省略时默认最近 24 小时"},
-		{Name: "timeout", Type: shortcut.FlagInt, Default: "20", Desc: "本次查询时限（正整数秒，默认 20），与 --total-timeout 取较小值，超时保留已验证页"},
+		{Name: "timeout", Type: shortcut.FlagInt, Default: "20", Desc: "查询总预算（正整数秒，默认 20），与 --total-timeout 取较小值，超时保留已验证页。本地参数遮蔽全局 --timeout，单次 HTTP 请求超时仍默认 30 秒"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动翻页，默认单页；--page-limit 仅与 --page-all 一起使用。检查 complete、stopReason、warnings 判断完整性"},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（包含），选填；省略时从有效 --end 往前推 24 小时，两个时间参数都省略时查询最近 24 小时；支持 RFC3339、YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD；查询时间边界仅支持整秒，拒绝非零小数秒；显式传入 --start 时不能为空白；--end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（不包含），格式同 --start；查询时间边界仅支持整秒，拒绝非零小数秒；不传时固定为本次查询当前时间向下取整秒，不包含当前未结束秒；有效整秒区间的 --end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
@@ -211,7 +211,11 @@ func executeActiveConversations(rt *shortcut.RuntimeContext) error {
 		initial = "0"
 	}
 	pageSize := rt.Int("limit")
-	ctx, cancel := context.WithTimeout(rt.Command().Context(), activeConversationTimeout(rt))
+	parent := rt.Command().Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, activeConversationTimeout(rt))
 	defer cancel()
 	states := make(map[string]*activeConversationState)
 	seen := map[string]bool{"0": true, initial: true}

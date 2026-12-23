@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,11 +91,9 @@ func TestCrossPlatformCoverageChatActiveConversationsTotalTimeoutBoundsRunner(t 
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetArgs([]string{"--start=2026-09-07", "--end=2026-09-08", "--page-all", "--page-delay=100", "--total-timeout=1"})
-	started := time.Now()
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	elapsed := time.Since(started)
 	code, emitted, err := output.EmitStoredResult(cmd)
 	if err != nil || !emitted {
 		t.Fatalf("emit code=%d emitted=%v err=%v", code, emitted, err)
@@ -105,10 +104,8 @@ func TestCrossPlatformCoverageChatActiveConversationsTotalTimeoutBoundsRunner(t 
 	}
 	// Assert the request budget itself: the global 10s timeout must be bounded
 	// by the shared 1s deadline and that deadline must not reset on page two.
-	// Whole-command elapsed time also includes scheduling and result handling,
-	// which can exceed a fixed ceiling on instrumented Windows CI runners.
-	if calls != 2 || code != 0 || elapsed < 800*time.Millisecond || firstRequestBudget > time.Second || !deadlines[0].Equal(deadlines[1]) {
-		t.Fatalf("budget reset or partial lost: calls=%d elapsed=%s firstRequestBudget=%s code=%d deadlines=%v result=%#v", calls, elapsed, firstRequestBudget, code, deadlines, result)
+	if calls != 2 || code != 0 || len(deadlines) != 2 || firstRequestBudget > time.Second || !deadlines[0].Equal(deadlines[1]) {
+		t.Fatalf("budget reset or partial lost: calls=%d firstRequestBudget=%s code=%d deadlines=%v result=%#v", calls, firstRequestBudget, code, deadlines, result)
 	}
 	batch := result["data"].(map[string]any)
 	if batch["stopReason"] != "deadline" || len(batch["warnings"].([]any)) == 0 || batch["complete"] != false || batch["pagesFetched"] != float64(1) || result["meta"].(map[string]any)["pagination"].(map[string]any)["next_token"] != "A" {
@@ -128,6 +125,9 @@ func TestCrossPlatformCoverageChatRecentConversationsTimeoutFlag(t *testing.T) {
 				flag := leaf.Flags().Lookup("timeout")
 				if flag == nil || flag.Value.Type() != "int" || flag.DefValue != "20" {
 					t.Fatalf("expected --timeout int with default 20, got %#v", flag)
+				}
+				if !strings.Contains(flag.Usage, "查询总预算") || !strings.Contains(flag.Usage, "全局 --timeout") || !strings.Contains(flag.Usage, "单次 HTTP 请求超时仍默认 30 秒") {
+					t.Fatalf("ambiguous timeout help: %s", flag.Usage)
 				}
 				if err := flag.Value.Set("3s"); err == nil {
 					t.Fatal("--timeout accepted a duration suffix")

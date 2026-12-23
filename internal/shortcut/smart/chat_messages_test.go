@@ -1283,6 +1283,10 @@ func TestCrossPlatformCoverageChatMessagesStreamPublishesResumeToken(t *testing.
 }
 
 func TestCrossPlatformCoverageChatPagingStreamResumesAfterTwoSeconds(t *testing.T) {
+	synctest.Test(t, checkChatPagingStreamResume)
+}
+
+func checkChatPagingStreamResume(t *testing.T) {
 	boundary := time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC()
 	caller := &chatMessagesPagingCaller{responses: []string{
 		fmt.Sprintf(`{"result":{"hasMore":true,"nextCursor":%d,"messages":[{"openMessageId":"m1","createTime":%q}]}}`, boundary.UnixMilli(), boundary.Format(time.RFC3339Nano)),
@@ -1309,6 +1313,8 @@ func TestCrossPlatformCoverageChatPagingStreamResumesAfterTwoSeconds(t *testing.
 	if token == "" {
 		t.Fatal("no resume token")
 	}
+	// Advance the virtual clock across whole seconds so recalculating --days
+	// instead of reusing the token's original window would change the query.
 	time.Sleep(2 * time.Second)
 	args = append(args, "--page-token", token)
 	if tail := read("m2"); tail["complete"] != true || len(caller.args) != 2 || caller.args[1]["time"] != boundary.Format(time.RFC3339Nano) {

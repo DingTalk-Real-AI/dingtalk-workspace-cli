@@ -384,7 +384,8 @@ var SearchMsg = shortcut.Shortcut{
 			}
 		}
 		if scopedSearch {
-			payload["scope"] = searchScopePayload(requestedConversationIDs, paginationKnown && !hasMore)
+			// A missing or cyclic cursor prevents continuation without proving exhaustion.
+			payload["scope"] = searchScopePayload(requestedConversationIDs, result.Complete)
 		}
 		if rt.Bool("has-reactions") {
 			payload["reactionFilter"] = map[string]any{
@@ -421,7 +422,7 @@ var SearchMsg = shortcut.Shortcut{
 		if len(failures) > 0 {
 			return searchMsgIncompleteError(rt, payload, failures, terminalCause)
 		}
-		pagination, paginationErr := newSearchResultPagination(paginationKnown && !hasMore, nextCursor)
+		pagination, paginationErr := newSearchResultPagination(result.Complete, nextCursor)
 		if paginationErr != nil {
 			return apperrors.NewInternal(
 				"消息搜索生成了不可发布的分页元数据",
