@@ -55,7 +55,7 @@ var SearchMsg = shortcut.Shortcut{
 	Command:       "+search-msg",
 	Aliases:       []string{"+messages-search"},
 	Product:       "im",
-	Description:   "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
+	Description:   "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageMarkdownSummary + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 	Intent:        searchMsgIntent,
 	Risk:          shortcut.RiskRead,
 	Safety: contract.SafetySpec{
@@ -71,14 +71,14 @@ var SearchMsg = shortcut.Shortcut{
 			PrimaryCLIPath: "chat +search-msg",
 			Aliases:        []string{"chat +messages-search"},
 		},
-		Description: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
+		Description: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageMarkdownSummary + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed message-query adapter: it combines structured predicates, cursor pagination, batched detail enrichment, stable identity checks, completeness accounting, and optional safe resource downloads.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
+			AgentSummary: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageMarkdownSummary + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 			UseWhen:      []string{searchMsgIntent},
 			AvoidWhen: []string{
 				"跨文档、邮件和消息按主题发现内容时使用 aisearch enterprise；查询当前用户参与的发送、接收、创建或分享行为轨迹时使用 aisearch behavior",

@@ -69,6 +69,7 @@ var messageResultContractV1 = MessageResultContract{
 		"senderId",
 		"senderType",
 		"messageType",
+		"markdownTitle",
 		"messageAiSendFlag",
 		"contact",
 		"flowStatus",
@@ -352,6 +353,14 @@ func MessageType(m map[string]any) any {
 	return firstMessageValue(m, "msgType", "messageType", "message_type", "type")
 }
 
+func markdownTitle(message map[string]any) string {
+	title, _ := message["markdownTitle"].(string)
+	if strings.TrimSpace(title) == "" {
+		return ""
+	}
+	return title
+}
+
 // MessageAISendFlag preserves the lower IM marker that identifies a message
 // sent through an AI client. The service currently publishes the exact
 // messageAiSendFlag field (for example "DWS"); readers must not infer it from
@@ -472,6 +481,9 @@ func projectMessageV1(
 	if value := MessageType(m); value != nil {
 		row["messageType"] = value
 	}
+	if title := markdownTitle(m); title != "" {
+		row["markdownTitle"] = title
+	}
 	if value := MessageAISendFlag(m); value != nil {
 		row["messageAiSendFlag"] = value
 	}
@@ -555,6 +567,9 @@ func QuotedMessage(m map[string]any) map[string]any {
 	}
 	if value := MessageType(quoted); value != nil {
 		out["messageType"] = value
+	}
+	if title := markdownTitle(quoted); title != "" {
+		out["markdownTitle"] = title
 	}
 	if value := MessageAISendFlag(quoted); value != nil {
 		out["messageAiSendFlag"] = value

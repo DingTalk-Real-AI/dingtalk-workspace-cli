@@ -292,7 +292,7 @@ var MessagesBatchRecallByBot = shortcut.Shortcut{
 var MessagesList = shortcut.Shortcut{
 	Service:     "chat",
 	Command:     "+messages-list",
-	Description: "拉取群聊会话消息",
+	Description: "拉取群聊会话消息，返回可用的 messageType 和独立 Markdown 标题 markdownTitle",
 	Intent:      "当你想按时间拉取某个群的历史聊天记录（做回顾或分析）时使用；只读，需传群 openConversationId 和起始时间，--forward 控制往新还是往旧方向翻。",
 	Risk:        shortcut.RiskRead,
 	Flags: []shortcut.Flag{
@@ -1028,7 +1028,7 @@ var MessagesMget = shortcut.Shortcut{
 	Service:     "chat",
 	Command:     "+messages-mget",
 	Product:     "im",
-	Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
+	Description: "根据消息 ID 批量查询消息（最多 50 条），返回可用的 messageType 和独立 Markdown 标题 markdownTitle" + chatmsg.MessageMetadataSummary,
 	Intent:      "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--with-message-state 补查首屏 Pin 和收藏并输出查询范围。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。",
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
@@ -1049,14 +1049,14 @@ var MessagesMget = shortcut.Shortcut{
 			CLIPath:        "chat +messages-mget",
 			PrimaryCLIPath: "chat +messages-mget",
 		},
-		Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
+		Description: "根据消息 ID 批量查询消息（最多 50 条），返回可用的 messageType 和独立 Markdown 标题 markdownTitle" + chatmsg.MessageMetadataSummary,
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
+			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条），返回可用的 messageType 和独立 Markdown 标题 markdownTitle" + chatmsg.MessageMetadataSummary,
 			UseWhen:      []string{"当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--with-message-state 补查首屏 Pin 和收藏并输出查询范围。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws chat +messages-mget --msg-ids msgId1,msgId2"},

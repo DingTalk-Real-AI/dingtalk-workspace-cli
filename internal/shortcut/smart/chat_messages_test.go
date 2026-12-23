@@ -1231,6 +1231,38 @@ func TestCrossPlatformCoverageChatMessagesTerminalIncompleteResultKinds(t *testi
 	})
 }
 
+func TestCrossPlatformCoverageSmartMessageMarkdown(t *testing.T) {
+	message := map[string]any{
+		"openMessageId": "same-id", "messageType": "reply", "content": "reply body",
+		"quotedMessage": map[string]any{
+			"openMessageId": "quote-id", "msgType": "markdown", "markdownTitle": "quote title", "content": "quote body",
+		},
+		"forwardMessages": []any{
+			map[string]any{"message_type": "markdown", "markdownTitle": "forward title", "content": "forward body"},
+			map[string]any{"type": "markdown", "content": "historical body"},
+		},
+	}
+	for name, project := range map[string]func(map[string]any) map[string]any{
+		"list": projectChatMessage, "search": searchMsgProject,
+	} {
+		t.Run(name, func(t *testing.T) {
+			row := project(message)
+			if row["messageId"] != "same-id" || row["messageType"] != "reply" || row["text"] != "reply body" || row["markdownTitle"] != nil {
+				t.Fatalf("reply projection = %#v", row)
+			}
+			quoted := row["quotedMessage"].(map[string]any)
+			if quoted["messageType"] != "markdown" || quoted["markdownTitle"] != "quote title" || quoted["text"] != "quote body" {
+				t.Fatalf("quote projection = %#v", quoted)
+			}
+			forwarded := row["forwarded"].([]map[string]any)
+			if forwarded[0]["messageType"] != "markdown" || forwarded[0]["markdownTitle"] != "forward title" ||
+				forwarded[1]["messageType"] != "markdown" || forwarded[1]["text"] != "historical body" || forwarded[1]["markdownTitle"] != nil {
+				t.Fatalf("forward projection = %#v", forwarded)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageChatMessagesStreamPublishesResumeToken(t *testing.T) {
 	caller := &chatMessagesPagingCaller{responses: []string{
 		`{"result":{"hasMore":true,"nextCursor":1767225600123,"messages":[{"openMessageId":"m1","content":"line one\nline two"}]}}`,

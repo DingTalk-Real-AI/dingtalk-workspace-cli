@@ -404,6 +404,35 @@ func TestCrossPlatformCoverageMgetEnrichmentFailureKeepsMessages(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageMessageMarkdownDetails(t *testing.T) {
+	f := &mgetTestCaller{call: func(tool string, args map[string]any) (map[string]any, error) {
+		if tool != "im/list_messages_by_ids" {
+			t.Fatalf("unexpected %s", tool)
+		}
+		return map[string]any{"result": []map[string]any{
+			{"openMessageId": "same-id", "messageType": "markdown", "markdownTitle": " title ", "content": "body"},
+			{"openMessageId": "historical", "msgType": "markdown", "markdownTitle": " ", "content": "historical body"},
+		}}, nil
+	}}
+	out, err := runMgetTest(t, f, "--msg-ids", "same-id,historical", "--no-reactions", "--no-threads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := out["messages"].([]any)
+	row := rows[0].(map[string]any)
+	if row["messageId"] != "same-id" || row["messageType"] != "markdown" || row["msgType"] != "markdown" ||
+		row["markdownTitle"] != " title " || row["text"] != "body" {
+		t.Fatalf("details = %#v", row)
+	}
+	historical := rows[1].(map[string]any)
+	if historical["messageType"] != "markdown" || historical["msgType"] != "markdown" || historical["text"] != "historical body" {
+		t.Fatalf("legacy type or body = %#v", historical)
+	}
+	if _, present := historical["markdownTitle"]; present {
+		t.Fatalf("blank title = %#v", historical)
+	}
+}
+
 func TestCrossPlatformCoverageMgetMediaAndMessageState(t *testing.T) {
 	f := &mgetTestCaller{call: func(tool string, args map[string]any) (map[string]any, error) {
 		switch tool {

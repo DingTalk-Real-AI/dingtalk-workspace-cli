@@ -6,6 +6,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,13 @@ import (
 )
 
 func TestCrossPlatformCoverageChatNarrowSchemaReplacesRoutineHelp(t *testing.T) {
+	markdownSensitivePaths := []string{
+		"messages.markdownTitle",
+		"messages.quotedMessage.markdownTitle",
+		"messages.forwarded.markdownTitle",
+		"messages.forwarded",
+		"messages.thread.replies",
+	}
 	for _, testCase := range []struct {
 		path             string
 		parameters       []string
@@ -35,14 +43,20 @@ func TestCrossPlatformCoverageChatNarrowSchemaReplacesRoutineHelp(t *testing.T) 
 			pagination:       true,
 		},
 		{
-			path:             "chat +chat-messages",
-			parameters:       []string{"group", "user", "time", "page-all"},
-			resultProperties: []string{"messages", "messages[].messageId", "messages[].conversationId", "messages[].sender", "messages[].text", "messages[].createTime", "complete", "nextActions"},
+			path:       "chat +chat-messages",
+			parameters: []string{"group", "user", "time", "page-all"},
+			resultProperties: []string{
+				"messages", "messages[].messageId", "messages[].conversationId", "messages[].sender",
+				"messages[].text", "messages[].createTime", "messages[].thread.replies[].markdownTitle",
+				"complete", "nextActions",
+			},
+			sensitivePaths: markdownSensitivePaths,
 		},
 		{
 			path:             "chat +search-msg",
 			parameters:       []string{"query", "group", "sender", "days", "cursor"},
 			resultProperties: []string{"messages", "messages[].messageId", "messages[].conversationId", "messages[].sender", "messages[].text", "messages[].createTime", "complete", "warnings", "resourceDownloads", "nextActions"},
+			sensitivePaths:   markdownSensitivePaths,
 			pagination:       true,
 		},
 		{
@@ -121,15 +135,9 @@ func TestCrossPlatformCoverageChatNarrowSchemaReplacesRoutineHelp(t *testing.T) 
 					t.Errorf("%s declared Result missing property %q", testCase.path, propertyPath)
 				}
 			}
-			if len(testCase.sensitivePaths) > 0 {
-				got := make(map[string]bool)
-				for _, path := range normalized.SensitivePaths {
-					got[path] = true
-				}
-				for _, path := range testCase.sensitivePaths {
-					if !got[path] {
-						t.Errorf("%s Result missing sensitive path %q", testCase.path, path)
-					}
+			for _, path := range testCase.sensitivePaths {
+				if !slices.Contains(normalized.SensitivePaths, path) {
+					t.Errorf("%s Result missing sensitive path %q", testCase.path, path)
 				}
 			}
 		})

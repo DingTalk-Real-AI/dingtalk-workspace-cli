@@ -11,9 +11,11 @@
 
 <!-- DWS_MESSAGE_RESULT_CONTRACT_START -->
 - `version`: `im.message-list.v1`
-- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `messageAiSendFlag`, `contact`, `flowStatus`, `isEmotion`, `emotionType`, `readStatus`, `mediaContent`, `text`, `atOpenDingTalkIds`, `atAll`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
+- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `markdownTitle`, `messageAiSendFlag`, `contact`, `flowStatus`, `isEmotion`, `emotionType`, `readStatus`, `mediaContent`, `text`, `atOpenDingTalkIds`, `atAll`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
 - `envelope_fields`: `contractVersion`, `messages`, `count`, `resolvedFilters`, `queryRange`, `pagesFetched`, `paginationKnown`, `complete`, `hasMore`, `nextPage`, `stopReason`, `truncated`, `truncatedByPageLimit`, `truncatedByResultLimit`, `failedCount`, `failures`, `partial`, `scope`, `resourceDownloads`
 <!-- DWS_MESSAGE_RESULT_CONTRACT_END -->
+
+`+chat-messages`、`+search-msg` 和 `+messages-mget` 返回服务端提供的 `messageType`。有独立 Markdown 标题时返回 `markdownTitle`，引用和转发子消息各自取值。正文仍在 `text`。
 
 `isEmotion`、`emotionType` 按上游消息层原值独立透传。仅在上游缺少对应键时省略该字段，显式 `false`、`null` 和未知类型值均原样保留。
 系统图片表情通常返回 `true` / `SYSTEM`，自定义收藏图片表情通常返回 `true` / `CUSTOM`。
