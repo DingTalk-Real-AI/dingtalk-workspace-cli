@@ -5,6 +5,7 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -376,7 +377,7 @@ func projectChatThreadsPayload(items []map[string]any, conversationID string) ma
 	topics := make([]map[string]any, 0)
 	for _, item := range items {
 		threadID := strings.TrimSpace(fmt.Sprint(chatmsg.ThreadID(item)))
-		if threadID == "" || threadID == "<nil>" {
+		if threadID == "" || threadID == "<nil>" || item["threadRootMessage"] == false {
 			continue
 		}
 		row := chatmsg.ProjectMessageV1(item, true)
@@ -1130,6 +1131,43 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 		case topicContainerUnknown:
 			return topicQuoteGuardUnavailable("im/search_groups", "群搜索无法确认同一会话的 channel 标识，已阻止发送")
 		}
+	}
+	return nil
+}
+
+// rejectGroupRoleReplyTarget blocks the group-role mention flag when the reply
+// target conversation is a single chat; group identities cannot be mentioned
+// there. Only positive singleChat evidence rejects, so partial conversation
+// payloads that parse cleanly without the field keep working. Fetch, parse,
+// empty-result or empty-conversationInfo failures fail closed: an unverifiable
+// target must not proceed to send with group identity params.
+func rejectGroupRoleReplyTarget(ctx context.Context, openConversationID string) error {
+	if Caller(ctx).DryRun() {
+		return nil
+	}
+	raw, err := callMCPToolReturnTextOnServer(ctx, "chat", "get_conversation_info", map[string]any{
+		"openConversationId": openConversationID,
+	})
+	if err != nil {
+		return apperrors.NewValidation("会话信息读取失败，无法确认回复目标为群聊；--at-open-group-role-ids 已阻断，未执行写入")
+	}
+	var data map[string]any
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return apperrors.NewValidation("会话信息返回格式异常，无法确认回复目标为群聊；--at-open-group-role-ids 已阻断，未执行写入")
+	}
+	result, ok := data["result"].(map[string]any)
+	if !ok || len(result) == 0 {
+		return apperrors.NewValidation("会话信息返回内容缺失，无法确认回复目标为群聊；--at-open-group-role-ids 已阻断，未执行写入")
+	}
+	info := result
+	if inner, ok := result["conversationInfo"].(map[string]any); ok {
+		info = inner
+	}
+	if len(info) == 0 {
+		return apperrors.NewValidation("会话信息返回内容缺失，无法确认回复目标为群聊；--at-open-group-role-ids 已阻断，未执行写入")
+	}
+	if single, ok := info["singleChat"].(bool); ok && single {
+		return apperrors.NewValidation("--at-open-group-role-ids 仅支持群聊回复，不支持单聊")
 	}
 	return nil
 }

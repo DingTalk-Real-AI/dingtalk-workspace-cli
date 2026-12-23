@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,8 +23,8 @@ func employeeToolProcessForwarder(t *testing.T, channel string) forwarder {
 	t.Setenv("DWS_EMPLOYEE_TOOL_PROCESS", "1")
 	argv := []string{os.Args[0], "-test.run=^TestEmployeeToolProgressProcess$", "--"}
 	if channel == "qoder" || channel == "qoderwork" {
-		testseam.Swap(t, &qoderExecCommand, func(_ string, args ...string) *exec.Cmd {
-			return exec.Command(argv[0], append(argv[1:], args...)...)
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, argv[0], append(argv[1:], args...)...)
 		})
 		f := &qoderStreamForwarder{name: channel, bin: os.Args[0], timeout: 5 * time.Second}
 		t.Cleanup(func() { _ = f.close() })
@@ -315,25 +314,9 @@ func TestEmployeeToolProgressProcess(t *testing.T) {
 		fmt.Println(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1","content":"private_output","is_error":false},{"type":"tool_result","tool_use_id":"tool-2","content":"private_error","is_error":true}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","result":"测试完成"}`)
 	}
-	if !strings.Contains(strings.Join(os.Args, " "), "--input-format") {
-		if os.Getenv("DWS_EMPLOYEE_TOOL_PLAIN") == "1" {
-			fmt.Print("测试完成")
-			return
-		}
-		run()
+	if os.Getenv("DWS_EMPLOYEE_TOOL_PLAIN") == "1" {
+		fmt.Print("测试完成")
 		return
 	}
-	scanner := bufio.NewScanner(os.Stdin)
-	for scanner.Scan() {
-		var request map[string]any
-		if json.Unmarshal(scanner.Bytes(), &request) != nil {
-			continue
-		}
-		switch request["type"] {
-		case "control_request":
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": request["request_id"], "response": map[string]any{}}})
-		case "user":
-			run()
-		}
-	}
+	run()
 }

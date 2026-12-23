@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/personal"
@@ -45,15 +46,21 @@ func prepareEmployeeForwarder(parent context.Context, fwd forwarder) error {
 		defer client.close()
 		return client.initialize(ctx)
 	case *qoderStreamForwarder:
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.ensureLocked(ctx)
+		if strings.TrimSpace(f.bin) == "" {
+			return fmt.Errorf("missing agent executable")
+		}
+		_, err := exec.LookPath(f.bin)
+		return err
 	case *opencode2Forwarder:
 		return f.prepare(ctx)
 	case *opencodeForwarder:
 		_, err := f.server.ensure(ctx)
 		return err
+	case *paseoForwarder:
+		return f.preflight(ctx)
 	case *orcaForwarder:
+		return f.preflight(ctx)
+	case *t3codeForwarder:
 		return f.preflight(ctx)
 	case *execForwarder:
 		if len(f.argv) == 0 {
@@ -120,9 +127,19 @@ type employeeTurnFailure struct {
 
 // 文本与卡片必须使用同一执行结果分类，已提交但未知的任务不能提示重跑。
 func employeeSharedTurnFailure(err error) *employeeTurnFailure {
+	if pe := paseoError(err); pe != nil {
+		if pe.Code == paseoCodeTurnFailed || !pe.submitted() {
+			return &employeeTurnFailure{Title: "任务未完成，已保留现有结果", Reply: pe.Error(), Code: pe.Code, Execution: "failure"}
+		}
+		return &employeeTurnFailure{Title: "请在 Paseo 中核实任务状态", Reply: pe.Error(), Code: pe.Code, Execution: "unknown"}
+	}
 	var orca *orcaTurnError
 	if errors.As(err, &orca) {
 		return employeeOrcaTurnFailure(orca)
+	}
+	var t3 *t3codeTurnError
+	if errors.As(err, &t3) {
+		return employeeT3CodeTurnFailure(t3)
 	}
 	var shared *codexDesktopTurnError
 	if !errors.As(err, &shared) {
@@ -148,6 +165,23 @@ func employeeOrcaTurnFailure(e *orcaTurnError) *employeeTurnFailure {
 		Reply: "暂时无法连接 Orca，本轮消息未发送。请确认 Orca 桌面端正在运行、工作目录已在 Orca 中打开后重试。",
 	}
 	switch e.Code {
+	case orcaCodeBotsDisabled:
+		failure.Reply = "本机 Orca 尚未开启 Bots（Settings › Bots › Enable bots），本轮消息未发送。"
+	case orcaCodeBotNotFound:
+		failure.Reply = "本机 Orca 未找到目标 Bot，本轮消息未发送。请确认 Bot 存在且位于本机。"
+	case orcaCodeBotPaused:
+		failure.Reply = "目标 Orca Bot 当前已暂停，本轮消息未发送。请先在 Orca 中恢复该 Bot。"
+	case orcaCodeBotChatClosed:
+		failure.Reply = "原 Orca Bot 会话已关闭或不存在，本轮消息未发送。如需继续处理，请明确说“新开会话”。"
+	case orcaCodeBotTurnFailed:
+		failure.Reply = "Orca Bot 的本轮任务执行失败或已取消，请在 Orca 中查看该 Bot 的会话状态。"
+	case orcaCodeBotSessionMismatch:
+		failure.Reply = "请求的会话与目标 Orca Bot 不匹配，本轮消息未发送。"
+	case orcaCodeBotNotSupported:
+		failure.Reply = "当前节点不支持 Orca Bots 调度，本轮消息未发送。"
+	case orcaCodeWaitCancelled:
+		failure.Execution, failure.Title = "unknown", "已停止等待"
+		failure.Reply = "已停止等待，但本轮消息已提交给本机 Orca，可能仍在继续执行。请到 Orca 原会话确认或手动停止。"
 	case orcaCodeBotRefused:
 		failure.Reply = "Orca Bot 本轮消息未发送。请确认 Orca 桌面端和专用普通 shell 终端仍在运行，并检查 Bot 与终端配置。"
 	case orcaCodeChatUnavailable:
@@ -164,6 +198,22 @@ func employeeOrcaTurnFailure(e *orcaTurnError) *employeeTurnFailure {
 			failure.Execution, failure.Title = "unknown", "任务结果待确认"
 			failure.Reply = "本轮消息可能已提交到 Orca，结果暂未确认。请先在 Orca 中查看该会话的任务状态，避免重复执行。"
 		}
+	}
+	return failure
+}
+
+// T3 Code 复用 t3codeTurnError.Error() 作为唯一脱敏文案源，仅补齐执行态分类与标题。
+func employeeT3CodeTurnFailure(e *t3codeTurnError) *employeeTurnFailure {
+	failure := &employeeTurnFailure{
+		Title: "任务未完成，已保留现有结果", Execution: "failure", Code: e.Code, Reply: e.Error(),
+	}
+	switch {
+	case e.Code == t3codeCodeNeedsInput && e.Submitted:
+		failure.Execution, failure.Title = "unknown", "等待输入确认"
+	case e.Code == t3codeCodeWaitCancelled:
+		failure.Execution, failure.Title = "unknown", "已停止等待"
+	case e.Submitted && e.Code != t3codeCodeTurnFailed:
+		failure.Execution, failure.Title = "unknown", "任务结果待确认"
 	}
 	return failure
 }

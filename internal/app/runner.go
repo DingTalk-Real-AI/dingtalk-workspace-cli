@@ -37,6 +37,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/safety"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
@@ -356,7 +357,7 @@ func (r *runtimeRunner) listProductTools(ctx context.Context, productID, toolNam
 		}
 	}
 	invocation := executor.NewHelperInvocation("overlay."+productID+".tools-list", productID, toolName, nil)
-	headers := requestHeaders(ctx, invocation)
+	headers := resolveMCPRequestHeadersForRunner(ctx, r, invocation, endpoint)
 	base := r.transport
 	if productID == xiaodingRunnerProductID {
 		if err := validateRunnerEndpoint(endpoint); err != nil {
@@ -420,6 +421,9 @@ func (r *runtimeRunner) Run(ctx context.Context, invocation executor.Invocation)
 		return executor.Result{}, apperrors.NewValidation(err.Error())
 	}
 	if multi {
+		if aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool) {
+			return executor.Result{}, apperrors.NewValidation("--page-limit 需要单一身份，不能跨多个 profile 查询记录")
+		}
 		// Credential commands bind one Base to one authenticated identity.
 		if aitableprotocol.IsSQLSheetKeyOperation(invocation.CanonicalProduct, invocation.Tool) {
 			return executor.Result{}, aitableprotocol.SQLSheetKeyProfileError()
@@ -479,12 +483,19 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 		return r.executeInvocation(ctx, endpoint, invocation)
 	}
 
-	// Prefetch the Keychain token in the background. Keychain access costs
-	// ~70ms on macOS; starting it here lets the load overlap with endpoint
-	// resolution below.
-	if prefetchToken {
+	// Prefetch the Keychain token in the background only when this invocation
+	// actually needs stored credentials, and join the goroutine before returning
+	// so early exits cannot leave background auth readers touching configDir.
+	if r.shouldPrefetchStoredToken(ctx, invocation, prefetchToken) {
+		prefetchCtx, cancelPrefetch := context.WithCancel(ctx)
+		prefetchDone := make(chan struct{})
+		defer func() {
+			cancelPrefetch()
+			<-prefetchDone
+		}()
 		go func() {
-			_, _ = runnerGetCachedRuntimeToken(ctx)
+			defer close(prefetchDone)
+			_, _ = runnerGetCachedRuntimeToken(prefetchCtx)
 		}()
 	}
 
@@ -503,6 +514,22 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 	return r.handleCatalogMiss(ctx, invocation, "no dynamic endpoint registered for product or tool")
 }
 
+func (r *runtimeRunner) shouldPrefetchStoredToken(ctx context.Context, invocation executor.Invocation, prefetchToken bool) bool {
+	if execctx.IsServerMode(ctx) || !prefetchToken || invocation.DryRun {
+		return false
+	}
+	if r.globalFlags != nil && (r.globalFlags.Mock || strings.TrimSpace(r.globalFlags.Token) != "") {
+		return false
+	}
+	if _, hasRequestToken := scopedAuthToken(ctx); hasRequestToken {
+		return false
+	}
+	if _, hasPluginAuth := LookupPluginAuth(invocation.CanonicalProduct); hasPluginAuth {
+		return false
+	}
+	return true
+}
+
 func (r *runtimeRunner) runtimeEndpoint(ctx context.Context, profile, productID, toolName string) (string, bool, error) {
 	if productID == xiaodingRunnerProductID && execctx.IsServerMode(ctx) {
 		return "", false, apperrors.NewValidation("FORBIDDEN_IN_SERVER_MODE")
@@ -519,7 +546,7 @@ func (r *runtimeRunner) runtimeEndpoint(ctx context.Context, profile, productID,
 		}
 		token = snapshot.AccessToken
 	}
-	endpoint, err := discoverIdentityMCPEndpoint(ctx, r.transport, token, resolveIdentityHeaders(), xiaodingRunnerMCPID, "Runner")
+	endpoint, err := discoverIdentityMCPEndpoint(ctx, r.transport, token, nil, xiaodingRunnerMCPID, "Runner")
 	return endpoint, err == nil, err
 }
 
@@ -871,6 +898,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	nonRefreshableAuth := hasPluginAuth || hasRequestToken
 
 	authToken := ""
+	var prewarmedRuntimeContext <-chan runtimecontext.Result
 	if hasRequestToken {
 		reportActor(audit.Actor{}, true)
 		authToken = requestToken
@@ -888,6 +916,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		reportActor(audit.Actor{}, true)
 		authToken = pluginAuth.Token
 	} else if !invocation.DryRun && (r.globalFlags == nil || !r.globalFlags.Mock) {
+		if !execctx.IsServerMode(ctx) && shouldPrewarmRuntimeContext(invocation, endpoint, isRunner) {
+			prewarmedRuntimeContext = resolveRuntimeContextAsync()
+		}
 		snapshot, tokenErr := runnerResolveAuthSnapshot(r, ctx)
 		if tokenErr != nil {
 			reportActor(audit.Actor{}, true)
@@ -908,8 +939,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		}
 	}
 
+	singleRecordPage := aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool)
 	retryAuth := func(err error) (executor.Result, error, bool) {
-		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth)
+		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth || singleRecordPage)
 	}
 
 	if isRunner {
@@ -983,12 +1015,9 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	} else {
 		// Default path: use DingTalk OAuth token with identity headers. Agent
 		// metadata is resolved exactly once per invocation and is excluded from
-		// helper-only service-discovery requests.
-		if r.agentMetadata != nil {
-			tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForInvocation(invocation, *r.agentMetadata))
-		} else {
-			tc = invocationTransport.WithAuth(authToken, requestHeaders(ctx, invocation))
-		}
+		// helper-only service-discovery requests; x-dingtalk-ext is attached to
+		// mcp-meta only for trusted official DingTalk MCP gateways.
+		tc = invocationTransport.WithAuth(authToken, resolveMCPRequestHeadersForRunnerWithRuntimeContext(ctx, r, invocation, endpoint, prewarmedRuntimeContext))
 	}
 
 	tc.ExtraHeaders = applyDelegatorHeaders(ctx, tc.ExtraHeaders, endpoint, invocation, hasPluginAuth || hasRequestToken)
@@ -1050,7 +1079,11 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 			tc.ExtraHeaders[aitableprotocol.RecordClientTokenHeader] = token
 		}
 	}
-	callResult, err := runnerCallTool(tc.WithMaxRetries(0), callCtx, endpoint, invocation.Tool, wireParams)
+	invokeTransport := tc.WithMaxRetries(0)
+	if singleRecordPage {
+		invokeTransport = invokeTransport.WithRedirectsDisabled()
+	}
+	callResult, err := runnerCallTool(invokeTransport, callCtx, endpoint, invocation.Tool, wireParams)
 	if !execctx.IsServerMode(ctx) {
 		traceWhiteboardTransportResponse(invocation, callResult, err, ctx)
 	}
@@ -1066,7 +1099,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		return r.sqlSheetKeyResult(endpoint, invocation, callResult.Content)
 	}
 	if err != nil {
-		if !hasRequestToken && isRefreshableTransportAuthError(err) {
+		if !hasRequestToken && !singleRecordPage && isRefreshableTransportAuthError(err) {
 			if fn := edition.Get().OnAuthError; fn != nil {
 				if overrideErr := fn(defaultConfigDir(), err); overrideErr != nil {
 					if result, retryErr, handled := retryAuth(overrideErr); handled {
@@ -1082,7 +1115,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		}
 		// PAT scope error: offer human-readable output and retry after authorization
 		if isPatScopeError(err) {
-			if hasRequestToken {
+			if hasRequestToken || singleRecordPage {
 				return executor.Result{}, err
 			}
 			scopeErr := extractPatScopeError(err)
@@ -1097,7 +1130,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	if fn := edition.Get().ClassifyToolResult; fn != nil {
 		if editionErr := fn(callResult.Content); editionErr != nil {
 			if patCheck := apperrors.AsPatAuthCheckError(editionErr); patCheck != nil {
-				if hasRequestToken {
+				if hasRequestToken || singleRecordPage {
 					return executor.Result{}, patCheck
 				}
 				if IsPatRetrying(ctx) {
@@ -1117,7 +1150,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 
 	// ---- Structured PAT auth check (open-source fallback) ----
 	if patCheck := apperrors.ClassifyPatAuthCheck(callResult.Content); patCheck != nil {
-		if hasRequestToken {
+		if hasRequestToken || singleRecordPage {
 			return executor.Result{}, patCheck
 		}
 		if IsPatRetrying(ctx) {
@@ -1176,7 +1209,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		logBusinessError(fl, serverFailureReason(mcpErr, "mcp_tool_error"), invocation, callResult.Content, diag)
 		// PAT scope error in business response: offer human-readable output and retry
 		if isPatScopeError(mcpErr) {
-			if hasRequestToken {
+			if hasRequestToken || singleRecordPage {
 				return executor.Result{}, mcpErr
 			}
 			scopeErr := extractPatScopeError(mcpErr)

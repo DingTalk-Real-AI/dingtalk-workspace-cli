@@ -916,11 +916,11 @@ fileDirectoryId   归档目录 ID（数字，可选）`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw := strings.TrimSpace(MustGetStringFlag(cmd, "project-ids"))
 			if raw == "" {
-				return fmt.Errorf("--project-ids 为必填参数")
+				return apperrors.NewValidation("--project-ids 为必填参数")
 			}
 			ids, err := parseContractInt64CSV(raw)
 			if err != nil {
-				return fmt.Errorf("--project-ids 须为逗号分隔的整数: %w", err)
+				return apperrors.NewValidation("--project-ids 须为逗号分隔的整数", apperrors.WithReason("invalid_export_ids"))
 			}
 			req := map[string]any{"projectIds": ids}
 			if v := strings.TrimSpace(MustGetStringFlag(cmd, "process-code")); v != "" {
@@ -1323,11 +1323,11 @@ JSON 中须包含 subjectId, partyType, name 等必填字段。`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw := strings.TrimSpace(MustGetStringFlag(cmd, "subject-ids"))
 			if raw == "" {
-				return fmt.Errorf("--subject-ids 为必填参数")
+				return apperrors.NewValidation("--subject-ids 为必填参数")
 			}
 			ids, err := parseContractInt64CSV(raw)
 			if err != nil {
-				return fmt.Errorf("--subject-ids 须为逗号分隔的整数: %w", err)
+				return apperrors.NewValidation("--subject-ids 须为逗号分隔的整数", apperrors.WithReason("invalid_export_ids"))
 			}
 			req := map[string]any{"subjectIds": ids}
 			if v := strings.TrimSpace(MustGetStringFlag(cmd, "process-code")); v != "" {

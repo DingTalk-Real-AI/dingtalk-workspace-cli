@@ -222,6 +222,8 @@ type schemaCacheRuntime struct {
 	indexOnce sync.Once
 	index     schemaruntime.DecodedSchemaPayloadIndex
 	indexErr  error
+	// A live rebuild can occur while rendering help, before logging is set up.
+	fallbackErr atomic.Pointer[error]
 	// freshIndex is seeded by the repair path after a republish so the next
 	// read uses the rebuilt generation without reopening.
 	freshIndex atomic.Pointer[schemaruntime.DecodedSchemaPayloadIndex]
@@ -849,8 +851,8 @@ func (r *schemaCacheRuntime) userCacheBackend() *schemacache.Cache {
 // root-owned read-only shared cache holding corrupted artifacts. A repair an
 // earlier process persisted there becomes loadable (and this process's own
 // repair is persisted for later ones), so each new process stops re-paying
-// live assembly. Returns false when no per-user cache is available.
-func (r *schemaCacheRuntime) switchToUserCache() bool {
+// live assembly.
+func (r *schemaCacheRuntime) switchToUserCache() (*schemacache.Cache, error) {
 	opts := r.optionsSnapshot()
 	options := []schemacache.Option{schemacache.WithUserOnly()}
 	if opts.Counters != nil {
@@ -858,7 +860,7 @@ func (r *schemaCacheRuntime) switchToUserCache() bool {
 	}
 	cache, err := schemacache.Open(opts.cacheEdition(), options...)
 	if err != nil {
-		return false
+		return nil, err
 	}
 	r.userCacheMu.Lock()
 	r.userCache = cache
@@ -866,13 +868,13 @@ func (r *schemaCacheRuntime) switchToUserCache() bool {
 	// Handles opened against the shared backend reference replaced inodes and
 	// must not serve later reads; drop them so reads reopen via opened().
 	r.resetPayloadsHandle()
-	if identity, ok := peekLocalSchemaCacheIdentity(cache.Directory()); ok && schemaCacheEditionMatches(identity.Edition, opts.cacheEdition()) {
+	if identity, ok := peekLocalSchemaCacheIdentity(identityStore(cache)); ok && schemaCacheEditionMatches(identity.Edition, opts.cacheEdition()) {
 		updated := r.optionsSnapshot()
 		updated.Identity = identity
 		updated.AllowGenerate = false
 		r.storeOptions(updated)
 	}
-	return true
+	return cache, nil
 }
 
 func (r *schemaCacheRuntime) waitForPublishedGeneration(cache *schemacache.Cache, recheck func() (any, error)) (any, error) {
@@ -881,7 +883,7 @@ func (r *schemaCacheRuntime) waitForPublishedGeneration(cache *schemacache.Cache
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if identity, ok := peekLocalSchemaCacheIdentity(cache.Directory()); ok && schemaCacheEditionMatches(identity.Edition, r.cacheEdition()) {
+		if identity, ok := peekLocalSchemaCacheIdentity(identityStore(cache)); ok && schemaCacheEditionMatches(identity.Edition, r.cacheEdition()) {
 			r.adoptGeneratedIdentity(identity)
 			r.resetPayloadsHandle()
 		}
@@ -929,6 +931,18 @@ func (r *schemaCacheRuntime) openRepairBackend() (*schemacache.Cache, error) {
 	return cache, err
 }
 
+// TakeSchemaCacheFallbackError reports a failed open only when it forced a
+// live rebuild. Speculative probes and ordinary cold starts stay silent.
+func TakeSchemaCacheFallbackError() error {
+	reg := schemaCacheRegistrationValue.Load()
+	if reg != nil && reg.runtime != nil {
+		if cause := reg.runtime.fallbackErr.Swap(nil); cause != nil {
+			return *cause
+		}
+	}
+	return nil
+}
+
 // repairSchemaCache is the sole miss/corruption coordinator. The lock-holder
 // rechecks with low-level readers before touching the process-wide live Once.
 func repairSchemaCache(r *schemaCacheRuntime, recheck func() (any, error)) (any, loadedSchemaCatalog, error) {
@@ -938,9 +952,8 @@ func repairSchemaCache(r *schemaCacheRuntime, recheck func() (any, error)) (any,
 	cache, openErr := r.opened()
 	if schemaCacheRuntimeUncertain.Load() {
 		cache, openErr = r.openRepairBackend()
-		if openErr != nil && r.switchToUserCache() {
-			cache = r.userCacheBackend()
-			openErr = nil
+		if openErr != nil {
+			cache, openErr = r.switchToUserCache()
 		}
 	}
 	if openErr == nil {
@@ -973,13 +986,16 @@ func repairSchemaCache(r *schemaCacheRuntime, recheck func() (any, error)) (any,
 				return value, loadedSchemaCatalog{}, nil
 			}
 		}
-		if !errors.Is(lockErr, schemacache.ErrLockTimeout) && r.switchToUserCache() {
+		var userCache *schemacache.Cache
+		if !errors.Is(lockErr, schemacache.ErrLockTimeout) {
+			userCache, openErr = r.switchToUserCache()
+		}
+		if userCache != nil {
 			// Publish the per-user generation under that cache's rebuild lock:
 			// two binaries (an upgrade's old and new versions) can fall back
 			// concurrently, and unsynchronized Registry/Payloads/Meta writes
 			// would interleave into a mixed generation neither can validate.
-			cache = r.userCacheBackend()
-			userLock, userLockErr := cache.AcquireLock(context.Background(), r.optionsSnapshot().LockTimeout)
+			userLock, userLockErr := userCache.AcquireLock(context.Background(), r.optionsSnapshot().LockTimeout)
 			if userLockErr == nil {
 				defer userLock.Release()
 				r.resetPayloadsHandle()
@@ -987,13 +1003,13 @@ func repairSchemaCache(r *schemaCacheRuntime, recheck func() (any, error)) (any,
 					return value, loadedSchemaCatalog{}, nil
 				}
 				if schemaCacheRuntimeUncertain.Load() {
-					return r.repairWithIsolatedBuilder(cache, recheck)
+					return r.repairWithIsolatedBuilder(userCache, recheck)
 				}
 				loaded := deliverySchemaCatalog()
 				if runtimeDeliverySchemaCatalogErr != nil {
 					return nil, loadedSchemaCatalog{}, runtimeDeliverySchemaCatalogErr
 				}
-				r.publishGeneratedOrMatching(cache, loaded)
+				r.publishGeneratedOrMatching(userCache, loaded)
 				return nil, loaded, nil
 			}
 			// Another process owns the per-user repair; stay live-only.
@@ -1003,6 +1019,9 @@ func repairSchemaCache(r *schemaCacheRuntime, recheck func() (any, error)) (any,
 	}
 	if schemaCacheRuntimeUncertain.Load() {
 		return nil, loadedSchemaCatalog{}, fmt.Errorf("Schema cache repair requires the isolated builder")
+	}
+	if openErr != nil {
+		r.fallbackErr.Store(&openErr)
 	}
 	loaded := deliverySchemaCatalog()
 	if runtimeDeliverySchemaCatalogErr != nil {
@@ -1030,7 +1049,7 @@ func (r *schemaCacheRuntime) publishGeneratedOrMatching(cache *schemacache.Cache
 	if err := cache.Publish(identity.ExpectedIdentity(), artifacts.RegistryArtifact(), artifacts.MetaArtifact(), artifacts.PayloadArtifact()); err != nil {
 		return
 	}
-	_ = persistLocalSchemaCacheIdentity(cache.Directory(), identity)
+	_ = persistLocalSchemaCacheIdentity(identityStore(cache), identity)
 }
 
 func (r *schemaCacheRuntime) publishGeneratedResult(cache *schemacache.Cache, result SchemaCacheBuildResult) error {
@@ -1051,7 +1070,7 @@ func (r *schemaCacheRuntime) publishGeneratedResult(cache *schemacache.Cache, re
 	if err := cache.Publish(identity.ExpectedIdentity(), result.Artifacts.RegistryArtifact(), result.Artifacts.MetaArtifact(), result.Artifacts.PayloadArtifact()); err != nil {
 		return err
 	}
-	if err := persistLocalSchemaCacheIdentity(cache.Directory(), identity); err != nil {
+	if err := persistLocalSchemaCacheIdentity(identityStore(cache), identity); err != nil {
 		return err
 	}
 	return nil

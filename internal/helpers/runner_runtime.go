@@ -38,6 +38,7 @@ type runnerTurnKey struct{}
 type runnerTurn struct {
 	strictID string
 	progress func(agentProgress)
+	onSubmit func()
 }
 
 func runnerTurnFrom(ctx context.Context) (runnerTurn, bool) {
@@ -69,7 +70,10 @@ func backendReply(ctx context.Context, raw string) (string, error) {
 	return agentBackendErrorReply(raw), nil
 }
 
-var errRunnerResumeStrictFailed = errors.New("runner strict session resume failed")
+var (
+	errRunnerResumeStrictFailed  = errors.New("runner strict session resume failed")
+	errRunnerOperationNotAllowed = errors.New("runner operation not allowed")
+)
 
 // Claude runs with project-only settings to keep user hooks out. Gemini uses
 // HTTP, so it cannot discover a CLI model itself. Read only the model field.
@@ -139,14 +143,33 @@ var (
 		scope := b.Profile + "\x00" + b.BindingID
 		if b.Channel == "orca" {
 			scope += "\x00" + opts.WorkDir + "\x00" + opts.OrcaAgent
+			if opts.OrcaBot != "" {
+				scope += "\x00bot\x00" + opts.OrcaBot
+			}
 		}
 		fwd, err := newLocalAgentForwarder(b.Channel, "runner-"+runnerScopeHash(scope), opts)
 		if err != nil {
 			return nil, err
 		}
 		switch f := fwd.(type) {
+		case *t3codeForwarder:
+			if err := f.preflight(ctx); err != nil {
+				return nil, err
+			}
+		case *paseoForwarder:
+			if err := f.preflight(ctx); err != nil {
+				return nil, err
+			}
 		case *orcaForwarder:
 			f.localRunner = true
+			sessionPath := orcaSessionStorePath("runner-" + runnerScopeHash(scope))
+			if f.bot != "" {
+				if _, err := f.resolveBotHomeChatID(ctx, f.bot); err != nil {
+					return nil, err
+				}
+				f.prepareRunnerBotStorage(sessionPath, scope)
+				break
+			}
 			f.agent, err = f.defaultAgent(ctx)
 			if err != nil {
 				return nil, err
@@ -154,8 +177,10 @@ var (
 			// A changed desktop default must not inherit another Agent's chats.
 			if opts.OrcaAgent == "" && f.sessions != nil {
 				f.legacyRunnerChats = f.sessions
-				f.sessions = newOpencodeSessions(orcaSessionStorePath("runner-" + runnerScopeHash(scope+f.agent)))
+				sessionPath = orcaSessionStorePath("runner-" + runnerScopeHash(scope+f.agent))
+				f.sessions = newOpencodeSessions(sessionPath)
 			}
+			f.prepareRunnerBotStorage(sessionPath, scope)
 		case *codexAppServerForwarder:
 			f.developerInstructions = runnerCodexDeveloperInstructions
 			f.initialPermissionMode = opts.CodexInitialPermissionMode
@@ -191,6 +216,8 @@ var (
 	runnerProgressMinInterval   = 500 * time.Millisecond
 	runnerReadyWaitTimeout      = runnerReadyTimeout
 	runnerDefaultHeartbeatEvery = runnerDefaultHeartbeat
+	runnerStartMaxAttempts      = 3
+	runnerStartRetryBackoff     = 300 * time.Millisecond
 	runnerCompleteMaxAttempts   = 3
 	runnerCompleteRetryBackoff  = 500 * time.Millisecond
 	runnerShutdownGrace         = 2 * time.Second
@@ -208,16 +235,27 @@ type runnerWorker struct {
 	client  runnerBridgeClient
 	fwd     forwarder
 
-	activeTasks atomic.Int32
-	sem         chan struct{}
-	wakeups     chan runnerWakeup
-	fatal       chan error
-	replaying   atomic.Bool
-	turns       runnerKeyLocks
-	delivering  runnerKeyLocks
-	issued      map[string]string // protected by the forwarder session mutex
-	deliveryCtx context.Context
-	wg          sync.WaitGroup
+	activeTasks                atomic.Int32
+	botsEnabled                atomic.Bool
+	botsUnsupported            atomic.Bool // sticky for this worker if any required gateway field is rejected
+	proactiveNotifyEnabled     atomic.Bool
+	proactiveNotifyUnsupported atomic.Bool // sticky if gateway lacks local_runner_notify tool
+	botsMu                     sync.RWMutex
+	botsPayload                string
+	botsContentKey             string
+	botsScanTrigger            chan struct{}
+	proactiveNotifyTrigger     chan struct{}
+	notifyAutoCache            orcaNotifyAutomationCache
+	sem                        chan struct{}
+	wakeups                    chan runnerWakeup
+	botsRefresh                chan struct{}
+	fatal                      chan error
+	replaying                  atomic.Bool
+	turns                      runnerKeyLocks
+	delivering                 runnerKeyLocks
+	issued                     map[string]string // protected by the forwarder session mutex
+	deliveryCtx                context.Context
+	wg                         sync.WaitGroup
 }
 
 // Only local labels and allowlisted RPC codes reach stderr. Provider errors,
@@ -232,7 +270,8 @@ func (w *runnerWorker) logError(stage, taskID, code string, err error) {
 	}
 	switch rpc := runnerErrorCode(err); rpc {
 	case runnerErrUnauthorized, runnerErrOrgForbidden, runnerErrRunnerRevoked, runnerErrRunnerNotFound,
-		runnerErrTaskConflict, runnerErrInvalidArgument, runnerErrServiceDisabled:
+		runnerErrTaskConflict, runnerErrInvalidArgument, runnerErrServiceDisabled, runnerErrRateLimited,
+		runnerErrProactiveNotifyDisabled, runnerErrNotifyOutcomeUnknown, runnerErrNotifyDeliveryFailed, runnerErrNotifyRouteUnavailable:
 		code = rpc
 	}
 	detail := ""
@@ -247,8 +286,11 @@ func (w *runnerWorker) logError(stage, taskID, code string, err error) {
 		}
 	}
 	var status runnerBackendStatus
+	var resume *runnerCodexResumeError
 	var exit *exec.ExitError
 	switch {
+	case errors.As(err, &resume):
+		detail += " reason=" + resume.reason
 	case errors.As(err, &status):
 		detail += fmt.Sprintf(" http=%d", status)
 	case errors.As(err, &exit):
@@ -269,11 +311,14 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		maxConc = 1
 	}
 	w := &runnerWorker{
-		binding: binding,
-		client:  runnerNewBridgeClient(),
-		sem:     make(chan struct{}, maxConc),
-		wakeups: make(chan runnerWakeup, 32),
-		fatal:   make(chan error, 4),
+		binding:                binding,
+		client:                 runnerNewBridgeClient(),
+		sem:                    make(chan struct{}, maxConc),
+		wakeups:                make(chan runnerWakeup, 32),
+		botsRefresh:            make(chan struct{}, 1),
+		botsScanTrigger:        make(chan struct{}, 1),
+		proactiveNotifyTrigger: make(chan struct{}, 1),
+		fatal:                  make(chan error, 4),
 	}
 
 	fwd, err := runnerNewForwarder(ctx, binding)
@@ -303,31 +348,6 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		}
 	}()
 
-	caps := runnerChannelCapabilities(binding.Channel)
-	ops := []string{runnerOpELTaskV1}
-	regResp, err := w.client.Register(ctx, runnerRegisterRequest{
-		BindingID:       binding.BindingID,
-		Name:            binding.Name,
-		Channel:         binding.Channel,
-		ProtocolVersion: runnerProtocolVersion,
-		RunnerVersion:   runnerVersionDefault,
-		Location:        binding.Location,
-		WorkspaceName:   sanitizeRunnerWorkspaceName(binding.Options.WorkDir),
-		Operations:      ops,
-		Tags:            binding.Tags,
-		Capabilities:    caps,
-		MaxConcurrency:  maxConc,
-	})
-	if err != nil {
-		w.logError("register", "", "RPC_FAILED", err)
-		return err
-	}
-	registered = true
-	if regResp.BindingLimitReached {
-		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
-	}
-	w.startCompletionReplay(ctx)
-
 	consumer := internalPersonalEventConsumer
 	if consumer == nil {
 		w.logError("stream", "", "CONSUMER_UNAVAILABLE", nil)
@@ -345,6 +365,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	go func() {
 		defer w.wg.Done()
 		consumerDone <- consumer(ctx, personal.EventXiaodingTaskAvailable, InternalPersonalEventCallbacks{
+			SourceID: runnerPersonalStreamSourceID(binding.DeviceID),
 			OnReady: func() {
 				select {
 				case readyCh <- struct{}{}:
@@ -408,7 +429,40 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		}
 	}
 
-	// Show the first useful action only once both sides of the stream are ready.
+	caps := runnerChannelCapabilities(binding.Channel)
+	ops := runnerChannelOperations(binding.Channel)
+	// Register only after both sides of the personal event stream are ready so
+	// cloud status does not report online=true/ready while local bus discovery
+	// is failing. Never discover local Bots or upload SOUL.md summaries before
+	// the server explicitly grants orcaBotsEnabled=true.
+	regReq := runnerRegisterRequest{
+		BindingID:       binding.BindingID,
+		Name:            binding.Name,
+		Channel:         binding.Channel,
+		ProtocolVersion: runnerProtocolVersion,
+		RunnerVersion:   runnerVersionDefault,
+		Location:        binding.Location,
+		WorkspaceName:   sanitizeRunnerWorkspaceName(binding.Options.WorkDir),
+		Operations:      w.effectiveOperations(ops),
+		Tags:            binding.Tags,
+		Capabilities:    w.effectiveCapabilities(caps),
+		MaxConcurrency:  maxConc,
+	}
+	regResp, err := w.register(ctx, regReq)
+	if err != nil {
+		w.logError("register", "", "RPC_FAILED", err)
+		return err
+	}
+	registered = true
+	w.setServerBotsEnabled(regResp.OrcaBotsEnabled)
+	proactiveEnabled, _ := effectiveProactiveNotifyEnabled(regResp.ProactiveNotifyEnabled, regResp.ConfigJSON)
+	w.setServerProactiveNotifyEnabled(proactiveEnabled)
+	if regResp.BindingLimitReached {
+		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
+	}
+	w.startCompletionReplay(ctx)
+
+	// Show the first useful action only once both the event stream and cloud registration are ready.
 	if hint := runnerReadyHint(binding.Name); hint != "" {
 		fmt.Fprintln(os.Stderr, hint)
 	}
@@ -423,6 +477,11 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	hbTicker := time.NewTicker(heartbeatEvery)
 	defer hbTicker.Stop()
 
+	if f, isOrca := w.fwd.(*orcaForwarder); isOrca && f.localRunner && orcaBotLocalEnabled() {
+		w.startOrcaBotsDiscoveryLoop(ctx, f)
+		w.startOrcaProactiveNotifyLoop(ctx, f)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -432,6 +491,10 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		case err := <-consumerDone:
 			return streamExit(err)
 		case <-hbTicker.C:
+			if err := w.sendHeartbeat(ctx, maxConc, caps, ops); err != nil {
+				return err
+			}
+		case <-w.botsRefresh:
 			if err := w.sendHeartbeat(ctx, maxConc, caps, ops); err != nil {
 				return err
 			}
@@ -486,16 +549,240 @@ func (w *runnerWorker) handleWakeupEvent(raw json.RawMessage) {
 	w.enqueueWakeup(runnerWakeup{AssignmentID: assignmentID, ExpectedTaskID: taskID})
 }
 
+func (w *runnerWorker) setServerBotsEnabled(enabled bool) {
+	w.botsMu.Lock()
+	defer w.botsMu.Unlock()
+	if _, isOrca := w.fwd.(*orcaForwarder); !isOrca || !w.supportsOrcaBots() {
+		enabled = false
+	}
+	prev := w.botsEnabled.Swap(enabled)
+	if enabled {
+		if !prev {
+			w.triggerBotsScan()
+		}
+		return
+	}
+	w.botsPayload = ""
+	w.botsContentKey = ""
+	w.proactiveNotifyEnabled.Store(false)
+}
+
+func effectiveProactiveNotifyEnabled(flag *bool, configJSON string) (bool, bool) {
+	if flag != nil && *flag {
+		return true, true
+	}
+	if raw := strings.TrimSpace(configJSON); raw != "" {
+		var cfg struct {
+			ProactiveNotifyEnabled *bool `json:"proactiveNotifyEnabled"`
+		}
+		if json.Unmarshal([]byte(raw), &cfg) == nil && cfg.ProactiveNotifyEnabled != nil {
+			return *cfg.ProactiveNotifyEnabled, true
+		}
+	}
+	if flag != nil {
+		return *flag, true
+	}
+	return false, false
+}
+
+func (w *runnerWorker) supportsOrcaProactiveNotify() bool {
+	return w.supportsOrcaBots() && !w.proactiveNotifyUnsupported.Load()
+}
+
+func (w *runnerWorker) setServerProactiveNotifyEnabled(enabled bool) {
+	if _, isOrca := w.fwd.(*orcaForwarder); !isOrca || !w.botsEnabled.Load() || !w.supportsOrcaProactiveNotify() {
+		enabled = false
+	}
+	prev := w.proactiveNotifyEnabled.Swap(enabled)
+	if enabled && !prev {
+		w.triggerProactiveNotifyScan()
+	}
+}
+
+func (w *runnerWorker) disableUnsupportedProactiveNotify() {
+	w.proactiveNotifyUnsupported.Store(true)
+	w.proactiveNotifyEnabled.Store(false)
+}
+
+func (w *runnerWorker) triggerProactiveNotifyScan() {
+	if w.proactiveNotifyTrigger == nil {
+		return
+	}
+	select {
+	case w.proactiveNotifyTrigger <- struct{}{}:
+	default:
+	}
+}
+
+func (w *runnerWorker) supportsOrcaBots() bool {
+	return !w.botsUnsupported.Load() && orcaBotLocalEnabled()
+}
+
+func (w *runnerWorker) disableUnsupportedBots() {
+	w.botsUnsupported.Store(true)
+	w.setServerBotsEnabled(false)
+}
+
+func (w *runnerWorker) triggerBotsScan() {
+	if w.botsScanTrigger == nil {
+		return
+	}
+	select {
+	case w.botsScanTrigger <- struct{}{}:
+	default:
+	}
+}
+
+func (w *runnerWorker) cachedBotsPayload() string {
+	w.botsMu.RLock()
+	defer w.botsMu.RUnlock()
+	if !w.botsEnabled.Load() || !w.supportsOrcaBots() {
+		return ""
+	}
+	return w.botsPayload
+}
+
+func (w *runnerWorker) startOrcaBotsDiscoveryLoop(ctx context.Context, f *orcaForwarder) {
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		watchPeriod := orcaBotWatchInterval
+		if watchPeriod <= 0 {
+			watchPeriod = runnerOrcaBotWatchPeriod
+		}
+		rescanPeriod := orcaBotRescanInterval
+		if rescanPeriod <= 0 {
+			rescanPeriod = runnerOrcaBotRescanEvery
+		}
+		watchTicker := time.NewTicker(watchPeriod)
+		defer watchTicker.Stop()
+		rescanTicker := time.NewTicker(rescanPeriod)
+		defer rescanTicker.Stop()
+
+		lastDirFP := ""
+		runScan := func() {
+			snap := f.discoverLocalBots(ctx)
+			payload := marshalOrcaBotsSnapshot(snap)
+			contentKey := botsSnapshotContentKey(snap)
+			w.botsMu.Lock()
+			// A heartbeat or gateway fallback may have disabled discovery mid-scan.
+			if !w.botsEnabled.Load() || ctx.Err() != nil {
+				w.botsMu.Unlock()
+				return
+			}
+			changed := contentKey != w.botsContentKey || w.botsPayload == ""
+			w.botsPayload = payload
+			w.botsContentKey = contentKey
+			w.botsMu.Unlock()
+			if changed {
+				select {
+				case w.botsRefresh <- struct{}{}:
+				default:
+				}
+			}
+		}
+
+		if w.botsEnabled.Load() {
+			lastDirFP = orcaBotsDirFingerprint()
+			runScan()
+		}
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.botsScanTrigger:
+				if !w.botsEnabled.Load() {
+					continue
+				}
+				lastDirFP = orcaBotsDirFingerprint()
+				runScan()
+			case <-watchTicker.C:
+				if !w.botsEnabled.Load() {
+					lastDirFP = ""
+					continue
+				}
+				fp := orcaBotsDirFingerprint()
+				if fp != "" && fp != lastDirFP {
+					lastDirFP = fp
+					runScan()
+				}
+			case <-rescanTicker.C:
+				if !w.botsEnabled.Load() {
+					continue
+				}
+				runScan()
+			}
+		}
+	}()
+}
+
+func (w *runnerWorker) effectiveCapabilities(caps []string) []string {
+	if w.supportsOrcaBots() {
+		return caps
+	}
+	filtered := make([]string, 0, len(caps))
+	for _, c := range caps {
+		if c != runnerCapOrcaBots {
+			filtered = append(filtered, c)
+		}
+	}
+	return filtered
+}
+
+func (w *runnerWorker) effectiveOperations(ops []string) []string {
+	if w.supportsOrcaBots() {
+		return ops
+	}
+	filtered := make([]string, 0, len(ops))
+	for _, op := range ops {
+		if op != runnerOpELOrcaBotV1 {
+			filtered = append(filtered, op)
+		}
+	}
+	if len(filtered) == 0 {
+		return []string{runnerOpELTaskV1}
+	}
+	return filtered
+}
+
+func (w *runnerWorker) claimOperations() []string {
+	if w.binding.Channel != "orca" || !w.botsEnabled.Load() || !w.supportsOrcaBots() {
+		return nil
+	}
+	return []string{runnerOpELTaskV1, runnerOpELOrcaBotV1}
+}
+
+func (w *runnerWorker) register(ctx context.Context, req runnerRegisterRequest) (runnerRegisterData, error) {
+	resp, err := w.client.Register(ctx, req)
+	if err != nil && slices.Contains(req.Operations, runnerOpELOrcaBotV1) && isRunnerExtraFieldUnsupportedErr(err) {
+		w.disableUnsupportedBots()
+		req.Operations = w.effectiveOperations(req.Operations)
+		req.Capabilities = w.effectiveCapabilities(req.Capabilities)
+		return w.client.Register(ctx, req)
+	}
+	return resp, err
+}
+
 func (w *runnerWorker) sendHeartbeat(ctx context.Context, maxConc int, caps, ops []string) error {
-	resp, err := w.client.Heartbeat(ctx, runnerHeartbeatRequest{
+	hbReq := runnerHeartbeatRequest{
 		BindingID:      w.binding.BindingID,
 		RunnerVersion:  runnerVersionDefault,
 		ActiveTasks:    int(w.activeTasks.Load()),
 		MaxConcurrency: maxConc,
 		Tags:           w.binding.Tags,
-		Capabilities:   caps,
-		Operations:     ops,
-	})
+		Capabilities:   w.effectiveCapabilities(caps),
+		Operations:     w.effectiveOperations(ops),
+		BotsJSON:       w.cachedBotsPayload(),
+	}
+	resp, err := w.client.Heartbeat(ctx, hbReq)
+	if err != nil && hbReq.BotsJSON != "" && isRunnerBotsJSONUnsupportedErr(err) {
+		w.disableUnsupportedBots()
+		hbReq.BotsJSON = ""
+		hbReq.Capabilities = w.effectiveCapabilities(caps)
+		hbReq.Operations = w.effectiveOperations(ops)
+		resp, err = w.client.Heartbeat(ctx, hbReq)
+	}
 	if err != nil {
 		w.logError("heartbeat", "", "RPC_FAILED", err)
 		if isRunnerTerminalRPCError(err) {
@@ -506,6 +793,10 @@ func (w *runnerWorker) sendHeartbeat(ctx context.Context, maxConc int, caps, ops
 	if resp.Revoked {
 		w.logError("heartbeat", "", runnerErrRunnerRevoked, nil)
 		return &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrRunnerRevoked, Message: "runner revoked"}
+	}
+	w.setServerBotsEnabled(resp.OrcaBotsEnabled)
+	if proactiveEnabled, known := effectiveProactiveNotifyEnabled(resp.ProactiveNotifyEnabled, resp.ConfigJSON); known {
+		w.setServerProactiveNotifyEnabled(proactiveEnabled)
 	}
 	w.startCompletionReplay(ctx)
 	if resp.HasPendingTasks {
@@ -521,12 +812,19 @@ func (w *runnerWorker) handleWakeup(ctx context.Context, wake runnerWakeup) erro
 		default:
 			return nil
 		}
-		resp, err := w.client.Claim(ctx, runnerClaimRequest{
+		claimReq := runnerClaimRequest{
 			BindingID:      w.binding.BindingID,
 			AssignmentID:   wake.AssignmentID,
 			ExpectedTaskID: wake.ExpectedTaskID,
 			WaitMs:         0,
-		})
+			Operations:     w.claimOperations(),
+		}
+		resp, err := w.client.Claim(ctx, claimReq)
+		if err != nil && len(claimReq.Operations) > 0 && isRunnerExtraFieldUnsupportedErr(err) {
+			w.disableUnsupportedBots()
+			claimReq.Operations = nil
+			resp, err = w.client.Claim(ctx, claimReq)
+		}
 		if err != nil {
 			<-w.sem
 			w.logError("claim", wake.ExpectedTaskID, "RPC_FAILED", err)
@@ -691,15 +989,52 @@ func buildRunnerPrompt(task runnerClaimedTask) string {
 	return instruction + "\n\n输入参数（JSON）：\n" + inputJSON
 }
 
+func isRunnerStartRetryableErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || isRunnerTerminalRPCError(err) {
+		return false
+	}
+	return runnerErrorCode(err) == ""
+}
+
+func (w *runnerWorker) startTaskWithRetry(ctx context.Context, startReq *runnerStartRequest) (runnerStartData, error) {
+	attempts := max(runnerStartMaxAttempts, 1)
+	for attempt := 1; ; attempt++ {
+		resp, err := w.client.Start(ctx, *startReq)
+		if err != nil && len(startReq.Operations) > 0 && isRunnerExtraFieldUnsupportedErr(err) {
+			w.disableUnsupportedBots()
+			startReq.Operations = nil
+			resp, err = w.client.Start(ctx, *startReq)
+		}
+		if err == nil {
+			return resp, nil
+		}
+		if attempt >= attempts || !isRunnerStartRetryableErr(err) {
+			return runnerStartData{}, err
+		}
+		delay := runnerStartRetryBackoff * time.Duration(attempt)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return runnerStartData{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+}
+
 func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTask) {
 	w.activeTasks.Add(1)
 	defer w.activeTasks.Add(-1)
 
-	startResp, err := w.client.Start(parent, runnerStartRequest{
+	startReq := runnerStartRequest{
 		BindingID:    w.binding.BindingID,
 		TaskID:       task.TaskID,
 		AssignmentID: task.AssignmentID,
-	})
+		Operations:   w.claimOperations(),
+	}
+	startResp, err := w.startTaskWithRetry(parent, &startReq)
 	if err != nil {
 		w.logError("start", task.TaskID, "RPC_FAILED", err)
 		if isRunnerTerminalRPCError(err) {
@@ -717,6 +1052,9 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		WorkspaceName: sanitizeRunnerWorkspaceName(w.binding.Options.WorkDir),
 	}
 	if startResp.CancelRequested {
+		if startResp.State == "failed" {
+			return
+		}
 		w.completeTask(task, "cancelled", "", "CANCELLED", "task cancelled before execution", meta)
 		return
 	}
@@ -875,18 +1213,47 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		}
 	}
 
+	if route, _, routeErr := extractRunnerOrcaBotRoute(task); routeErr == nil && route != nil {
+		if title := sanitizeOrcaBotText(route.SessionTitle, 60); title != "" {
+			meta.SessionTitle = title
+		} else if name := sanitizeOrcaBotText(route.BotName, 60); name != "" {
+			meta.SessionTitle = name
+		}
+	}
 	reply, id, execErr := w.forwardTurn(taskCtx, convKey, resumeID, task, emitProgress)
 	close(pollStop)
 	<-pollDone
 	meta.ExternalSessionID = id
 
-	// Cancelling the local wait does not cancel work accepted by Orca.
-	// Keep both a confirmed result and a submitted error authoritative.
+	// Cancelling the local wait does not cancel work accepted by Orca, Paseo or T3 Code.
+	// Keep both a confirmed result and a submitted error authoritative, while
+	// preserving explicit wait-cancel semantics (`ORCA_WAIT_CANCELLED` / `T3CODE_WAIT_CANCELLED`).
 	var orcaErr *orcaTurnError
-	submitted := errors.As(execErr, &orcaErr) && orcaErr.Submitted
-	completedOrca := w.binding.Channel == "orca" && execErr == nil
+	var t3Err *t3codeTurnError
+	submitted := (errors.As(execErr, &orcaErr) && orcaErr.Submitted) || (errors.As(execErr, &t3Err) && t3Err.Submitted)
+	if orcaErr != nil && orcaErr.Code == orcaCodeWaitCancelled {
+		status, code := "failed", orcaCodeResultUnknown
+		if cancelledByServer.Load() {
+			status, code = "cancelled", orcaCodeWaitCancelled
+		}
+		w.completeTask(task, status, "", strings.ToUpper(code),
+			"已停止等待，但本轮任务已提交给本机 Orca，可能仍在继续执行，请在 Orca 中确认或手动停止。", meta)
+		return
+	}
+	if t3Err != nil && t3Err.Code == t3codeCodeWaitCancelled {
+		status, code := "failed", t3codeCodeResultUnknown
+		if cancelledByServer.Load() {
+			status, code = "cancelled", t3codeCodeWaitCancelled
+		}
+		w.completeTask(task, status, "", strings.ToUpper(code),
+			"已停止等待，但本轮任务已提交给本机 T3 Code，可能仍在继续执行，请在 T3 Code 原线程确认或手动停止。", meta)
+		return
+	}
+	pe := paseoError(execErr)
+	submitted = submitted || (pe != nil && pe.submitted())
+	completedSubmittedADE := (w.binding.Channel == "orca" || w.binding.Channel == "paseo" || w.binding.Channel == "t3code") && execErr == nil
 	cancelled := cancelledByServer.Load() || errors.Is(execErr, context.Canceled)
-	if cancelled && !submitted && !completedOrca {
+	if cancelled && !submitted && !completedSubmittedADE {
 		w.completeTask(task, "cancelled", "", "CANCELLED", "task cancelled", meta)
 		return
 	}
@@ -895,7 +1262,9 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	}
 	if execErr != nil {
 		code, msg := "EXECUTION_FAILED", "local agent execution failed"
-		if orcaErr != nil {
+		if pe != nil {
+			code, msg = strings.ToUpper(pe.Code), pe.Error()
+		} else if orcaErr != nil {
 			code, msg = strings.ToUpper(orcaErr.Code), employeeOrcaTurnFailure(orcaErr).Reply
 			switch orcaErr.Code {
 			case orcaCodeTurnFenced:
@@ -909,14 +1278,27 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 				msg = "已收到取消请求，但任务已提交至 Orca，结果待确认。请先在 Orca 原会话核对结果，避免重复执行。"
 			}
 			fmt.Fprintf(os.Stderr, "[runner] orca task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, orcaErr.Submitted)
+		} else if t3Err != nil {
+			code, msg = strings.ToUpper(t3Err.Code), t3Err.Error()
+			if cancelled && t3Err.Submitted {
+				msg = "已收到取消请求，但任务已提交至本机 T3 Code，结果待确认。请先在 T3 Code 原线程核对结果，避免重复执行。"
+			}
+			fmt.Fprintf(os.Stderr, "[runner] t3code task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, t3Err.Submitted)
+		} else if errors.Is(execErr, errRunnerOperationNotAllowed) {
+			code, msg = "OPERATION_NOT_ALLOWED", "当前节点不支持该任务操作类型，本轮未执行"
 		} else if errors.Is(execErr, context.DeadlineExceeded) {
 			code, msg = "TASK_TIMEOUT", "task deadline exceeded"
 		} else if errors.Is(execErr, errRunnerBackend) {
 			code, msg = "AGENT_BACKEND_ERROR", "local agent backend failed"
 		} else if errors.Is(execErr, errRunnerResumeStrictFailed) || errors.Is(execErr, errCodexEmployeeResumeFailed) {
 			code, msg = "RESUME_FAILED", "strict session resume failed"
-			if w.binding.Channel == "orca" {
+			var resume *runnerCodexResumeError
+			if errors.As(execErr, &resume) {
+				msg = resume.Error()
+			} else if w.binding.Channel == "orca" {
 				msg = "无法恢复原 Orca 会话，本轮未发送。请核对原工作区和 Agent，恢复原 Chat 后重试，或明确说“新开会话”。"
+			} else if w.binding.Channel == "t3code" {
+				msg = "无法恢复原 T3 Code 线程，本轮未发送。请核对原项目目录和线程状态（未归档且非只读）后重试，或明确说“新开会话”。"
 			}
 		}
 		w.logError("execute", task.TaskID, code, execErr)
@@ -945,6 +1327,26 @@ func (l *runnerKeyLocks) acquire(ctx context.Context, key string) (func(), error
 }
 
 func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task runnerClaimedTask, emit func(agentProgress)) (string, string, error) {
+	op := strings.TrimSpace(task.Operation)
+	if op != "" && op != runnerOpELTaskV1 && op != runnerOpELOrcaBotV1 {
+		return "", "", errRunnerOperationNotAllowed
+	}
+	route, prompt, routeErr := extractRunnerOrcaBotRoute(task)
+	if routeErr != nil {
+		return "", "", routeErr
+	}
+	if op == runnerOpELOrcaBotV1 {
+		if route == nil {
+			return "", "", &orcaTurnError{Code: orcaCodeBotRefused, Detail: "缺少有效的 Orca Bot 路由参数，本轮未发送"}
+		}
+		return w.forwardBotTurn(ctx, key, id, route, prompt, task, emit)
+	}
+	if f, ok := w.fwd.(*orcaForwarder); ok && f.bot != "" {
+		return w.forwardDefaultBotTask(ctx, key, id, prompt, task, emit)
+	}
+	if _, _, isBotSession := parseOrcaBotSessionID(id); isBotSession {
+		return "", "", &orcaTurnError{Code: orcaCodeBotSessionMismatch, Detail: "不能在普通对话中续接 Orca Bot 会话，本轮未发送"}
+	}
 	release, err := w.turns.acquire(ctx, key)
 	if err != nil {
 		return "", "", err
@@ -952,17 +1354,25 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	defer release()
 	s := runnerSessions(w.fwd, key)
 	_, orca := w.fwd.(*orcaForwarder)
-	// Even an implicit Orca hint is a specific chat. A missing local proof
-	// must not silently fall through to an unrelated mapping or a launch.
-	restore, err := w.prepareRunnerResumeSession(s, id, task.ResumeStrict || (orca && id != ""))
+	_, t3code := w.fwd.(*t3codeForwarder)
+	_, paseo := w.fwd.(*paseoForwarder)
+	// Explicit ADE targets must never fall through to another session.
+	strict := task.ResumeStrict || (paseo && id != "")
+	restore, err := w.prepareRunnerResumeSession(s, id, strict || ((orca || t3code) && id != ""))
 	if err != nil {
+		if _, codex := w.fwd.(*codexAppServerForwarder); codex {
+			return "", "", resumeNoProof
+		}
 		return "", "", err
 	}
 	turn := runnerTurn{progress: emit}
-	if task.ResumeStrict {
+	if strict || (t3code && id != "") {
 		turn.strictID = id
 	}
-	reply, err := runRunnerForwardTurn(context.WithValue(ctx, runnerTurnKey{}, turn), w.fwd, key, buildRunnerPrompt(task), emit)
+	if paseo && restore != nil {
+		turn.onSubmit = func() { restore = nil }
+	}
+	reply, err := runRunnerForwardTurn(context.WithValue(ctx, runnerTurnKey{}, turn), w.fwd, key, prompt, emit)
 	actual := s.currentID()
 	var turnErr *orcaTurnError
 	if orca && actual != "" && errors.As(err, &turnErr) && turnErr.Code == orcaCodeTurnFenced {
@@ -971,11 +1381,18 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 		saveConvSessionMap(s.issuedPath(), w.issued)
 		s.mu.Unlock()
 	}
-	if err == nil && task.ResumeStrict && actual != id {
+	if err == nil && strict && actual != id {
 		err = errRunnerResumeStrictFailed
+		if _, codex := w.fwd.(*codexAppServerForwarder); codex {
+			err = resumeAfterTurn
+		}
 	}
 	if err != nil {
-		if restore != nil {
+		// Keep the verified target thread mapping when the turn was already
+		// submitted to T3 Code (e.g., waiting for input, cancelled, or unknown
+		// outcome); rolling back to the previous thread would misroute follow-ups.
+		var t3Err *t3codeTurnError
+		if restore != nil && !(errors.As(err, &t3Err) && t3Err.Submitted) {
 			restore()
 		}
 		return "", "", err
@@ -988,6 +1405,174 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 		s.mu.Lock()
 		w.rememberSession(s, valid)
 		s.mu.Unlock()
+	}
+	return reply, valid, nil
+}
+
+func (w *runnerWorker) ensureIssuedLoadedLocked(s runnerSessionMap) {
+	if w.issued != nil {
+		return
+	}
+	w.issued = loadConvSessionMap(s.issuedPath())
+	if w.issued == nil {
+		w.issued = make(map[string]string)
+	}
+	oldSize := len(w.issued)
+	for _, existing := range s.ids {
+		if existing != "" && w.issued[existing] == "" {
+			w.issued[existing] = "1"
+		}
+	}
+	if len(w.issued) != oldSize {
+		saveConvSessionMap(s.issuedPath(), w.issued)
+	}
+}
+
+func (w *runnerWorker) forwardBotTurn(
+	ctx context.Context,
+	key, resumeID string,
+	route *runnerOrcaBotRoute,
+	prompt string,
+	task runnerClaimedTask,
+	emit func(agentProgress),
+) (string, string, error) {
+	f, ok := w.fwd.(*orcaForwarder)
+	if !ok || !orcaBotLocalEnabled() {
+		return "", "", &orcaTurnError{Code: orcaCodeBotNotSupported, Detail: "当前节点不支持 Orca Bots，本轮未发送"}
+	}
+	if !w.botsEnabled.Load() {
+		return "", "", &orcaTurnError{Code: orcaCodeBotsDisabled, Detail: "当前账号或节点未启用 Orca Bots，本轮未发送"}
+	}
+	if task.ResumeStrict && resumeID == "" {
+		return "", "", errRunnerResumeStrictFailed
+	}
+	lockKey := "bot:" + route.BotID
+	release, err := w.turns.acquire(ctx, lockKey)
+	if err != nil {
+		return "", "", err
+	}
+	defer release()
+
+	s := runnerSessions(w.fwd, key)
+	resumeChatID := ""
+	if resumeID != "" {
+		parsedBotID, parsedChatID, validBotSession := parseOrcaBotSessionID(resumeID)
+		if !validBotSession || parsedBotID != route.BotID {
+			return "", "", &orcaTurnError{Code: orcaCodeBotSessionMismatch, Detail: "会话标识与目标 Orca Bot 不匹配，本轮未发送"}
+		}
+		if s.mu != nil {
+			s.mu.Lock()
+			w.ensureIssuedLoadedLocked(s)
+			issuedState := w.issued[resumeID]
+			if issuedState == "" && route.BotID == f.bot {
+				issuedState = w.issued[parsedChatID]
+			}
+			s.mu.Unlock()
+			if issuedState == "" || issuedState == "fenced" {
+				return "", "", errRunnerResumeStrictFailed
+			}
+		} else {
+			return "", "", errRunnerResumeStrictFailed
+		}
+		resumeChatID = parsedChatID
+	}
+
+	reply, actualChatID, err := f.forwardRunnerBot(ctx, route.BotID, route.SessionTitle, resumeChatID, route.NewSession, prompt, emit)
+	// forwardRunnerBot checks the admitted chat against the pinned resume ID
+	// and reports a mismatch as submitted with an unknown result.
+	if err != nil {
+		// Never return or remember an unconfirmed session ID on failure; Runtime
+		// remains the single authority for session continuity and failed recovery.
+		return "", "", err
+	}
+	valid, _ := validateRunnerResumeSessionID(encodeOrcaBotSessionID(route.BotID, actualChatID))
+	if valid != "" && s.mu != nil {
+		s.mu.Lock()
+		w.ensureIssuedLoadedLocked(s)
+		w.rememberSession(s, valid)
+		if route.BotID == f.bot && actualChatID != "" {
+			w.rememberSession(s, actualChatID)
+		}
+		s.mu.Unlock()
+	}
+	return reply, valid, nil
+}
+
+// forwardDefaultBotTask routes ordinary `el.task.v1` dispatches (without an
+// explicit `_xiaoding_route`, e.g., when Runtime has not yet rolled out
+// defaultBotId promotion or orcaBots gray is off) to the node's configured
+// default Orca Bot (`f.bot`), reusing its Home chat on first turn and opening
+// `--chat new` only when Runtime clears resumeID after an existing session.
+// Plain chatID (without `orca-bot:` prefix) is returned for compatibility with
+// legacy Runtimes that reject bot-prefixed sessions on plain tasks.
+func (w *runnerWorker) forwardDefaultBotTask(
+	ctx context.Context,
+	key, resumeID, prompt string,
+	task runnerClaimedTask,
+	emit func(agentProgress),
+) (string, string, error) {
+	f, ok := w.fwd.(*orcaForwarder)
+	if !ok || f.bot == "" {
+		return "", "", &orcaTurnError{Code: orcaCodeBotNotSupported, Detail: "当前节点未配置默认 Orca Bot，本轮未发送"}
+	}
+	if task.ResumeStrict && resumeID == "" {
+		return "", "", errRunnerResumeStrictFailed
+	}
+	lockKey := "bot:" + f.bot
+	release, err := w.turns.acquire(ctx, lockKey)
+	if err != nil {
+		return "", "", err
+	}
+	defer release()
+
+	s := runnerSessions(w.fwd, key)
+	resumeChatID := ""
+	if resumeID != "" {
+		if parsedBotID, parsedChatID, isBotSession := parseOrcaBotSessionID(resumeID); isBotSession {
+			if parsedBotID != f.bot {
+				return "", "", &orcaTurnError{Code: orcaCodeBotSessionMismatch, Detail: "会话标识与默认 Orca Bot 不匹配，本轮未发送"}
+			}
+			resumeChatID = parsedChatID
+		} else {
+			resumeChatID = normalizeOrcaBotChatID(resumeID)
+		}
+		if resumeChatID == "" {
+			return "", "", errRunnerResumeStrictFailed
+		}
+		if s.mu != nil {
+			s.mu.Lock()
+			w.ensureIssuedLoadedLocked(s)
+			issuedState := w.issued[resumeChatID]
+			if issuedState == "" {
+				issuedState = w.issued[encodeOrcaBotSessionID(f.bot, resumeChatID)]
+			}
+			s.mu.Unlock()
+			if issuedState == "" || issuedState == "fenced" {
+				return "", "", errRunnerResumeStrictFailed
+			}
+		} else {
+			return "", "", errRunnerResumeStrictFailed
+		}
+	}
+
+	explicitNew := resumeChatID == "" && s.currentID() != ""
+	reply, actualChatID, err := f.forwardRunnerBot(ctx, f.bot, "", resumeChatID, explicitNew, prompt, emit)
+	if err != nil {
+		return "", "", err
+	}
+	valid, _ := validateRunnerResumeSessionID(actualChatID)
+	if valid != "" && s.mu != nil {
+		unlock := w.lockSessionUpdate(s)
+		w.ensureIssuedLoadedLocked(s)
+		if s.ids != nil {
+			s.ids[s.key] = valid
+			saveConvSessionMap(s.path, s.ids)
+		}
+		w.rememberSession(s, valid)
+		if full := encodeOrcaBotSessionID(f.bot, valid); full != "" {
+			w.rememberSession(s, full)
+		}
+		unlock()
 	}
 	return reply, valid, nil
 }
@@ -1006,7 +1591,11 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 		conv = f.sessions
 	case *piForwarder:
 		conv = f.sessions
+	case *paseoForwarder:
+		conv = f.sessions
 	case *opencode2Forwarder:
+		conv = f.sessions
+	case *t3codeForwarder:
 		conv = f.sessions
 	case *codexAppServerForwarder:
 		if s := f.sessions; s != nil {
@@ -1018,7 +1607,7 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 		}
 	case *orcaForwarder:
 		if s := f.sessions; s != nil {
-			return runnerSessionMap{&s.mu, s.m, opencodeConvKey(key), s.path}
+			return runnerSessionMap{&s.mu, s.m, opencodeConvKey(f.sessionKey(key)), s.path}
 		}
 	}
 	if conv != nil {
@@ -1255,6 +1844,26 @@ func (w *runnerWorker) deliverCompletion(ctx context.Context, path string, req r
 	}
 }
 
+// Only these fixed labels and messages may cross the Runner boundary. RPC
+// errors can include thread IDs, local paths or raw provider responses.
+type runnerCodexResumeError struct{ reason, message string }
+
+func (e *runnerCodexResumeError) Error() string { return "Codex [" + e.reason + "] " + e.message }
+func (e *runnerCodexResumeError) Unwrap() error { return errRunnerResumeStrictFailed }
+
+var (
+	resumeNoProof     = &runnerCodexResumeError{"LOCAL_PROOF_MISSING", "当前绑定无法确认原会话，请核对设备和绑定。"}
+	resumeWrongThread = &runnerCodexResumeError{"THREAD_MISMATCH", "会话标识不一致，本轮未发送。"}
+	resumeWorkspace   = &runnerCodexResumeError{"WORKSPACE_MISMATCH", "无法确认原工作目录，请核对目录和绑定。"}
+	resumeUnreadable  = &runnerCodexResumeError{"THREAD_READ_FAILED", "无法读取原会话，请检查本机 Codex。"}
+	resumeMissing     = &runnerCodexResumeError{"THREAD_NOT_FOUND", "本机未找到原会话，请核对 Codex 会话记录。"}
+	resumeNotLoaded   = &runnerCodexResumeError{"THREAD_NOT_LOADED", "本机未加载原会话，请确认会话仍可用。"}
+	resumeBusy        = &runnerCodexResumeError{"ACTIVE_WRITER", "原会话正被占用，请等待其他进程释放后重试。"}
+	resumePermissions = &runnerCodexResumeError{"PERMISSION_MISMATCH", "恢复时权限校验失败，本轮未发送。"}
+	resumeRejected    = &runnerCodexResumeError{"THREAD_RESUME_FAILED", "无法恢复原会话，请检查本机 Codex。"}
+	resumeAfterTurn   = &runnerCodexResumeError{"SESSION_CHANGED", "执行后会话标识发生变化，请核对原会话，避免重复执行。"}
+)
+
 // A Runner binding owns its workspace and permission mode across turns.
 func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *codexAppServerClient, threadID string) (map[string]any, error) {
 	id := cli.requestID()
@@ -1266,16 +1875,22 @@ func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *c
 		return nil, err
 	}
 	var saved struct{ Thread struct{ ID, Cwd string } }
-	if json.Unmarshal(raw, &saved) != nil || saved.Thread.ID != threadID || !filepath.IsAbs(saved.Thread.Cwd) {
-		return nil, errRunnerResumeStrictFailed
+	if json.Unmarshal(raw, &saved) != nil || saved.Thread.ID == "" {
+		return nil, resumeUnreadable
+	}
+	if saved.Thread.ID != threadID {
+		return nil, resumeWrongThread
+	}
+	if !filepath.IsAbs(saved.Thread.Cwd) {
+		return nil, resumeWorkspace
 	}
 	cwd, err := filepath.EvalSymlinks(f.cwd())
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(resumeWorkspace, err)
 	}
 	threadDir, err := filepath.EvalSymlinks(saved.Thread.Cwd)
 	if err != nil || threadDir != cwd {
-		return nil, errRunnerResumeStrictFailed
+		return nil, resumeWorkspace
 	}
 	params := f.threadParams("")
 	delete(params, "developerInstructions")
@@ -1290,21 +1905,59 @@ func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *c
 }
 
 func (f *codexAppServerForwarder) resumeRunnerThread(ctx context.Context, cli *codexAppServerClient, threadID string, turn runnerTurn) (string, error) {
-	params, err := f.runnerResumeParams(ctx, cli, threadID)
-	var resumed string
-	if err == nil {
-		resumed, err = cli.resumeThread(ctx, params)
+	// Only retry explicit pre-turn refusals. Re-read the same thread and
+	// verify the workspace and permissions on every attempt. Never retry a turn.
+	for attempt := 0; ; attempt++ {
+		params, err := f.runnerResumeParams(ctx, cli, threadID)
+		var resumed string
+		if err == nil {
+			resumed, err = cli.resumeThread(ctx, params)
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err == nil && resumed == threadID {
+			return resumed, nil
+		}
+		reason := classifyCodexResume(err, params == nil)
+		if reason == resumeMissing && turn.strictID == "" {
+			return "", nil // Only an ordinary stale mapping may be rebuilt.
+		}
+		if attempt >= 2 || (reason != resumeBusy && reason != resumeNotLoaded) {
+			return "", reason
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 250 * time.Millisecond):
+		}
 	}
-	if ctx.Err() != nil {
-		return "", ctx.Err()
+}
+
+func classifyCodexResume(err error, reading bool) *runnerCodexResumeError {
+	var known *runnerCodexResumeError
+	var rpc *codexRPCError
+	switch {
+	case err == nil:
+		return resumeWrongThread
+	case errors.As(err, &known):
+		return known
+	case errors.Is(err, errCodexSavedPermissions):
+		return resumePermissions
+	case codexThreadHasActiveWriter(err):
+		return resumeBusy
+	case errors.As(err, &rpc):
+		if rpc.Code == -32600 && strings.HasPrefix(rpc.Message, "thread not loaded:") {
+			return resumeNotLoaded
+		}
+		if rpc.Message == "thread not found" || strings.HasPrefix(rpc.Message, "thread not found:") {
+			return resumeMissing
+		}
 	}
-	if err == nil && resumed == threadID {
-		return resumed, nil
+	if reading {
+		return resumeUnreadable
 	}
-	if turn.strictID != "" {
-		return "", errRunnerResumeStrictFailed
-	}
-	return "", nil // The ordinary turn may rebuild its stale local mapping.
+	return resumeRejected
 }
 
 func runnerOpenCodeEnv(env []string) []string {

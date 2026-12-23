@@ -12,6 +12,7 @@ import (
 	dwsevent "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 var errBusctlInjected = errors.New("injected busctl failure")
@@ -327,6 +328,149 @@ func TestCrossPlatformCoverageStopInjectedEdges(t *testing.T) {
 	stopAlive = func(int) bool { return true }
 	if err := Stop(StopConfig{WorkDir: "x", Timeout: time.Millisecond}); err == nil {
 		t.Fatal("timeout expected")
+	}
+}
+
+func TestCrossPlatformCoverageDiscoverAcrossTempDirs(t *testing.T) {
+	skipOnWindows(t)
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	workDir := t.TempDir()
+	root := shortTempDir(t)
+	t.Setenv("TMPDIR", root)
+	entry := BusEntry{WorkDir: workDir, State: BusStateRunning, HolderPID: os.Getpid()}
+	recorded := entry.IPCEndpoint()
+	t.Cleanup(startStubBus(t, recorded))
+	t.Setenv("TMPDIR", shortTempDir(t))
+	primary := entry.IPCEndpoint()
+	if primary == recorded {
+		t.Fatal("expected distinct sockets under separate temporary directories")
+	}
+	meta := bus.Meta{IPCEndpoint: recorded, BusPID: os.Getpid()}
+	if err := bus.WriteMeta(workDir, meta); err != nil {
+		t.Fatal(err)
+	}
+	entry.Meta = &meta
+	if entry.IPCEndpoint() != recorded {
+		t.Fatal("expected recorded endpoint")
+	}
+	assertReuse := func() {
+		t.Helper()
+		conn, err := Discover(DiscoverConfig{
+			WorkDir: workDir, IPCEndpoint: primary, ClientID: "client",
+			Spawn: func(SpawnConfig) (int, error) {
+				t.Fatal("should reuse the existing bus")
+				return 0, ErrSpawnFailed
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+	}
+	assertReuse()
+
+	testseam.Swap(t, &queryStatus, func(ep string) (*transport.StatusResp, error) {
+		if ep == recorded {
+			return &transport.StatusResp{}, nil
+		}
+		return nil, errBusctlInjected
+	})
+	if QueryEntry(entry).Live == nil {
+		t.Fatal("status did not find the recorded endpoint")
+	}
+	// A legacy daemon has no ipc_endpoint. Its system temporary root
+	// can still differ from the isolated caller's TMPDIR.
+	if err := bus.WriteMeta(workDir, bus.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	testseam.Swap(t, &discoverSystemTempDir, func() string { return root })
+	assertReuse()
+}
+
+func TestCrossPlatformCoverageDiscoverFallbackPolicy(t *testing.T) {
+	workDir := t.TempDir()
+	primary := filepath.Join(t.TempDir(), "dws-event-501", "dws-evt-test.sock")
+	root := t.TempDir()
+	recorded := filepath.Join(root, "dws-event-501", "dws-evt-test.sock")
+	pid := os.Getpid()
+	if err := bus.WriteMeta(workDir, bus.Meta{IPCEndpoint: recorded, BusPID: pid}); err != nil {
+		t.Fatal(err)
+	}
+	testseam.Swap(t, &discoverGOOS, "windows")
+	if got := discoverFallbackEndpoints(workDir, primary, pid); len(got) != 0 {
+		t.Fatalf("Windows must keep the named pipe: %v", got)
+	}
+	testseam.Swap(t, &discoverGOOS, "linux")
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	testseam.Swap(t, &discoverDial, func(ep string) (net.Conn, error) {
+		if ep == recorded {
+			return client, nil
+		}
+		return nil, errBusctlInjected
+	})
+	if got, err := dialDiscoverEndpoint(workDir, primary); err != nil || got != client {
+		t.Fatalf("recorded endpoint: %v, %v", got, err)
+	}
+	var calls int
+	testseam.Swap(t, &stopRequest, func(ep string) error {
+		calls++
+		if ep == recorded {
+			return nil
+		}
+		return errStopDial
+	})
+	if err := requestBusStopAny(workDir, primary, pid); err != nil || calls != 2 {
+		t.Fatalf("stop via recorded endpoint: %v, calls=%d", err, calls)
+	}
+	calls = 0
+	if err := requestBusStopAny(workDir, primary, pid+1); !errors.Is(err, errStopDial) || calls != 1 {
+		t.Fatalf("stale PID must not select recorded endpoint: %v, calls=%d", err, calls)
+	}
+	calls = 0
+	testseam.Swap(t, &stopRequest, func(string) error { calls++; return errBusctlInjected })
+	if err := requestBusStopAny(workDir, primary, pid); !errors.Is(err, errBusctlInjected) || calls != 1 {
+		t.Fatalf("stop must not be replayed after connection: %v, calls=%d", err, calls)
+	}
+
+	if err := bus.WriteMeta(workDir, bus.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range discoverFallbackEndpoints(workDir, primary, pid) {
+		if !validRecordedEndpoint(ep, primary) || ep == primary {
+			t.Fatalf("invalid system default: %q", ep)
+		}
+	}
+	testseam.Swap(t, &discoverSystemTempDir, func() string { return root })
+	if got := discoverFallbackEndpoints(workDir, primary, pid); len(got) == 0 || got[0] != recorded {
+		t.Fatalf("legacy system root: %v", got)
+	}
+	testseam.Swap(t, &discoverSystemTempDir, func() string { return "/tmp" })
+	if got := discoverFallbackEndpoints(workDir, primary, 0); len(got) > 1 {
+		t.Fatalf("duplicate default roots: %v", got)
+	}
+}
+
+func TestCrossPlatformCoverageDiscoverRejectsUnrelatedEndpoints(t *testing.T) {
+	entry := BusEntry{WorkDir: t.TempDir(), State: BusStateRunning}
+	primary := entry.IPCEndpoint()
+	testseam.Swap(t, &queryStatus, func(string) (*transport.StatusResp, error) {
+		return nil, errBusctlInjected
+	})
+	for _, ep := range []string{
+		primary, filepath.Base(primary), filepath.Join(filepath.Dir(primary), "another.sock"),
+		filepath.Join(t.TempDir(), "another-user", filepath.Base(primary)),
+	} {
+		if err := bus.WriteMeta(entry.WorkDir, bus.Meta{IPCEndpoint: ep}); err != nil {
+			t.Fatal(err)
+		}
+		if got := discoverFallbackEndpoints(entry.WorkDir, primary, 0); len(got) != 0 {
+			t.Fatalf("unexpected fallback for %q: %v", ep, got)
+		}
+		if QueryEntry(entry).Live != nil {
+			t.Fatal("unexpected live status")
+		}
 	}
 }
 

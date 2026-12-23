@@ -147,7 +147,6 @@ func TestCrossPlatformCoverageLockFailureInjection(t *testing.T) {
 	origTry := busTryAcquire
 	origSeek := busSeek
 	origRead := busReadAll
-	origAlive := busProcessAlive
 	origTruncate := busTruncate
 	origFprintf := busFprintf
 	origSync := busSync
@@ -155,7 +154,6 @@ func TestCrossPlatformCoverageLockFailureInjection(t *testing.T) {
 		busTryAcquire = origTry
 		busSeek = origSeek
 		busReadAll = origRead
-		busProcessAlive = origAlive
 		busTruncate = origTruncate
 		busFprintf = origFprintf
 		busSync = origSync
@@ -172,20 +170,23 @@ func TestCrossPlatformCoverageLockFailureInjection(t *testing.T) {
 		t.Fatal("seek error expected")
 	}
 	busSeek = origSeek
-	busReadAll = func(io.Reader) ([]byte, error) { return nil, errBusInjected }
-	if _, err := Acquire(newPath("read")); err == nil {
-		t.Fatal("read error expected")
-	}
-	busReadAll = origRead
 	path := newPath("alive")
-	if err := os.WriteFile(path, []byte("123\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getppid()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	busProcessAlive = func(int) bool { return true }
-	if _, err := Acquire(path); !errors.Is(err, ErrStaleOwnerAlive) {
-		t.Fatalf("alive error = %v", err)
+	busReadAll = func(io.Reader) ([]byte, error) { return nil, errBusInjected }
+	if _, err := ValidateHolderOwnership(path, os.Getppid()); !errors.Is(err, errBusInjected) {
+		t.Fatalf("read error = %v", err)
 	}
-	busProcessAlive = origAlive
+	busReadAll = origRead
+	takeover, err := Acquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadHolderPID(path); got != os.Getpid() {
+		t.Errorf("takeover PID = %d, want %d", got, os.Getpid())
+	}
+	_ = takeover.Close()
 	busTruncate = func(*os.File, int64) error { return errBusInjected }
 	if _, err := Acquire(newPath("write")); err == nil {
 		t.Fatal("write PID error expected")
@@ -268,6 +269,76 @@ type edgeSource struct {
 }
 
 func (s edgeSource) Start(ctx context.Context, emit dwsevent.EmitFn) error { return s.start(ctx, emit) }
+
+func TestCrossPlatformCoverageAcquireReusedPID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), LockFileName)
+	if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getpid()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := Acquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if got := ReadHolderPID(path); got != os.Getpid() {
+		t.Fatalf("holder PID = %d, want %d", got, os.Getpid())
+	}
+}
+
+func TestCrossPlatformCoverageBusyLockStartupFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, LockFileName)
+	holder, err := busTryAcquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	pid := os.Getpid() + 1
+	if err := truncateAndWritePID(holder.File(), pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Acquire(path); !errors.Is(err, ErrBusy) {
+		t.Fatalf("Acquire = %v, want ErrBusy", err)
+	}
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	var logs bytes.Buffer
+	err = Run(t.Context(), Config{
+		WorkDir: dir, Source: edgeSource{}, ReadyPipe: pw,
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "acquire lock") {
+		t.Fatalf("Run = %v, want lock contention", err)
+	}
+	if got := ReadHolderPID(path); got != pid {
+		t.Fatalf("holder PID changed to %d, want %d", got, pid)
+	}
+	if got, readErr := io.ReadAll(pr); readErr != nil || string(got) != "E"+err.Error() {
+		t.Fatalf("ready pipe = %q, %v", got, readErr)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), err.Error()) {
+		t.Fatalf("missing startup error in log: %s", logs.String())
+	}
+}
+
+func TestCrossPlatformCoverageFailReadyBoundsText(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	want := errors.New(strings.Repeat("x", 5000))
+	if got := failReady(pw, want); got != want {
+		t.Fatalf("failReady changed the returned error")
+	}
+	if got, err := io.ReadAll(pr); err != nil || string(got) != "E"+want.Error()[:4000] {
+		t.Fatalf("ready pipe size = %d, err = %v", len(got), err)
+	}
+}
 
 func TestCrossPlatformCoverageRunStartupAndSourceEdges(t *testing.T) {
 	if err := Run(context.Background(), Config{}); err == nil {

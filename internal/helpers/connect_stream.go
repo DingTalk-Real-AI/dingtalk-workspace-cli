@@ -150,6 +150,26 @@ func forwardConnectTurn(ctx context.Context, fwd forwarder, convID, prompt strin
 	return fwd.forward(ctx, convID, prompt)
 }
 
+func connectTurnFailureReply(fwd forwarder, channel, convID string, err error) string {
+	var t3Err *t3codeTurnError
+	if errors.As(err, &t3Err) && t3Err.Submitted {
+		// Submitted turn: preserve session mapping and never invite retry.
+		return fmt.Sprintf("（%s）", t3Err.Error())
+	}
+	if pe := paseoError(err); pe != nil {
+		return "（" + pe.Error() + "）"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		// Self-recovery: drop the conversation's session so the next
+		// message starts fresh instead of reusing a stuck one.
+		if r, ok := fwd.(sessionResetter); ok {
+			r.resetSession(convID)
+		}
+		return fmt.Sprintf("（%s 回复超时，已自动重置会话，请重试。如需调整超时上限可用 --agent-timeout）", channel)
+	}
+	return fmt.Sprintf("（%s 调用失败：%v）", channel, err)
+}
+
 // sessionResetter is an optional capability: a forwarder that can forget a
 // conversation's agent session, so a built-in /new or /clear command starts a
 // fresh context. Forwarders with per-conversation memory (Claude-family exec,
@@ -688,6 +708,14 @@ func locateBinary(names []string, globs []string) (string, bool) {
 // agentNotInstalled builds a clear "install the dependency first" error, surfaced
 // at connect time (preflight) rather than failing mid-message.
 func agentNotInstalled(channel, app, installHint string) error {
+	if channel == "t3code" {
+		return apperrors.NewValidation(fmt.Sprintf(
+			"渠道 %q 需要 %s，但本机没找到。请先安装：%s",
+			channel, app, installHint))
+	}
+	if channel == "paseo" {
+		return apperrors.NewValidation("未找到 Paseo CLI，请" + installHint)
+	}
 	return apperrors.NewValidation(fmt.Sprintf(
 		"渠道 %q 需要 %s，但本机没找到。请先安装：%s（或用 DWS_AGENT_CMD 指定可执行命令）",
 		channel, app, installHint))
@@ -811,11 +839,19 @@ var agentSpecs = map[string]agentSpec{
 	"opencode2": {app: "OpenCode v2", bins: []string{"opencode2", "opencode"},
 		install: []string{"npm", "i", "-g", "@opencode/cli"}, hint: "npm i -g @opencode/cli（与 v1 共存时请用独立 prefix）",
 		modelFlag: "--model"},
+	"paseo": {app: "Paseo（本地 ADE）", bins: []string{"paseo"}, modelFlag: "--model",
+		globs: []string{"/Applications/Paseo.app/Contents/Resources/bin/paseo"},
+		hint:  "安装并启动 Paseo，确保 paseo 在 PATH 中并配置可用的 provider"},
 	// orca drives a chat agent inside the local Orca ADE through the Orca CLI
 	// (agent launch / send / wait / read, see connect_orca.go). The CLI ships
 	// with the desktop app (Linux: orca-ide), so it is hint-only.
 	"orca": {app: "Orca（本地 ADE）", bins: orcaCLINames(runtime.GOOS),
 		hint:      "安装并启动 Orca 桌面端（https://onorca.dev），在 Settings → General → Orca CLI 注册命令行（Linux 为 orca-ide）",
+		modelFlag: "--model"},
+	// t3code drives threads inside the local T3 Code server through the `t3` CLI
+	// (thread list / show / start / send, see connect_t3code.go). Hint-only.
+	"t3code": {app: "T3 Code（本地 ADE）", bins: []string{"t3"},
+		hint:      "安装并启动 T3 Code 桌面端，确保 `t3` CLI 在 PATH 或 ~/.t3/bin/t3 可用（验证基线 v0.1.16-nightly）",
 		modelFlag: "--model"},
 	// desktop-app-bundled CLIs — hint only (can't silently install a GUI app); the
 	// bundled CLI is used automatically once the app is installed.
@@ -938,7 +974,13 @@ func connectCliStatus(channel string) map[string]any {
 	if !ok {
 		return map[string]any{"required": "", "installed": false}
 	}
-	path, found := previewAgentBinary(channel, spec)
+	var path string
+	var found bool
+	if channel == "t3code" {
+		path, found = locateT3CodeBinary(spec)
+	} else {
+		path, found = previewAgentBinary(channel, spec)
+	}
 	status := map[string]any{
 		"required":    spec.app,
 		"installed":   found,
@@ -960,7 +1002,13 @@ func connectCliStatus(channel string) map[string]any {
 // ignores DWS_AGENT_CMD because its channel is app-server only. Preflighted at
 // connect time, not on the first DingTalk message.
 func resolveExecAgent(channel string) (argv []string, env []string, err error) {
+	if channel == "paseo" && strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "" {
+		return nil, nil, apperrors.NewValidation(paseoOverrideMessage)
+	}
 	if v := strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")); v != "" && channel != "codex" && channel != "opencode2" && channel != "orca" {
+		if channel == "t3code" {
+			return nil, nil, apperrors.NewValidation(t3codeCommandOverrideMessage)
+		}
 		return strings.Fields(v), nil, nil
 	}
 	if channel == "custom" {
@@ -972,7 +1020,13 @@ func resolveExecAgent(channel string) (argv []string, env []string, err error) {
 	if !ok {
 		return nil, nil, apperrors.NewValidation(fmt.Sprintf("渠道 %q 不是 exec 型渠道", channel))
 	}
-	bin, found := locateAgentBinary(channel, spec)
+	var bin string
+	var found bool
+	if channel == "t3code" {
+		bin, found = locateT3CodeBinary(spec)
+	} else {
+		bin, found = locateAgentBinary(channel, spec)
+	}
 	if !found && channel == "opencode" && bin != "" {
 		return nil, nil, apperrors.NewValidation("检测到 OpenCode v2，请使用 --channel opencode2 或将 v1 的 opencode 放在 PATH 前面")
 	}
@@ -1017,8 +1071,14 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 		return nil, apperrors.NewValidation(fmt.Sprintf("渠道 %q 不是 stream-bridge 渠道，无 forwarder", channel))
 	}
 	overridden := (opts.Command != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "") && channel != "codex"
+	if channel == "paseo" && overridden {
+		return nil, apperrors.NewValidation(paseoOverrideMessage)
+	}
 	if channel == "orca" && overridden {
 		return nil, apperrors.NewValidation(orcaCommandOverrideMessage)
+	}
+	if channel == "t3code" && overridden {
+		return nil, apperrors.NewValidation(t3codeCommandOverrideMessage)
 	}
 	if channel == "opencode2" && overridden {
 		return nil, apperrors.NewValidation("opencode2 仅支持官方 v2 服务，自定义命令请使用 --channel custom")
@@ -1038,11 +1098,17 @@ func newLocalAgentForwarder(channel, scopeID string, opts connectAgentOptions) (
 	if err != nil {
 		return nil, err
 	}
+	if channel == "t3code" {
+		return newT3CodeForwarder(argv[0], timeout, opts, clientID)
+	}
 	// A DWS_AGENT_CMD override is a fully user-controlled argv: do not splice in
 	// model or session flags we cannot know are valid for it. Codex ignores the
 	// override because its channel is app-server only; custom commands belong on
 	// --channel custom.
 	userPickedModel := opts.Model != "" || strings.TrimSpace(os.Getenv("DWS_AGENT_MODEL")) != ""
+	if channel == "paseo" {
+		return newPaseoForwarder(argv[0], timeout, opts, scopeID)
+	}
 	if opts.PrivateDiagnostics || channel == "orca" {
 		// extra env 覆盖继承值，数字员工 Agent 不接收 DWS 应用或 Token 凭据。
 		env = append(env, "DWS_CLIENT_ID=", "DWS_CLIENT_SECRET=", "DWS_ACCESS_TOKEN=", "DWS_TOKEN=", "DWS_DUMP_RAW=0")
@@ -1482,6 +1548,9 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 							cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 							if err := c.clearSession(cctx, convID); err != nil {
 								fmt.Fprintf(os.Stderr, "[connect] /clear 删除会话失败 (%s, msgId=%s): %v\n", channel, msgID, err)
+								if channel == "paseo" {
+									ackText = "未能确认删除 Paseo 会话，已保留关联。请在 Paseo 中核实，或用 /new 开始新会话。"
+								}
 								// v2 retains the mapping until deletion is confirmed.
 								if _, v2 := fwd.(*opencode2Forwarder); v2 {
 									ackText = "未能确认删除 OpenCode v2 会话，已保留会话关联。请重试 /clear，或用 /new 开始新会话。"
@@ -1572,16 +1641,7 @@ func runStreamConnector(ctx context.Context, channel, clientID, clientSecret str
 			reply, err := forwardConnectTurn(ctx, fwd, convID, prompt, attachments, onDelta)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[connect] 转发失败 (%s, 耗时 %s): %v\n", channel, time.Since(started).Round(time.Millisecond), err)
-				if errors.Is(err, context.DeadlineExceeded) {
-					// Self-recovery: drop the conversation's session so the next
-					// message starts fresh instead of reusing a stuck one.
-					if r, ok := fwd.(sessionResetter); ok {
-						r.resetSession(convID)
-					}
-					reply = fmt.Sprintf("（%s 回复超时，已自动重置会话，请重试。如需调整超时上限可用 --agent-timeout）", channel)
-				} else {
-					reply = fmt.Sprintf("（%s 调用失败：%v）", channel, err)
-				}
+				reply = connectTurnFailureReply(fwd, channel, convID, err)
 				health.onError(err)
 			} else {
 				fmt.Fprintf(os.Stderr, "[connect] agent 已生成回复 (%s, 耗时 %s): %s\n", channel, time.Since(started).Round(time.Millisecond), truncateRunes(reply, 80))

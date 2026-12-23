@@ -182,6 +182,13 @@ func buildConnectPlan(channel, clientID, robotCode string) map[string]any {
 				},
 			}
 		}
+		if channel == "paseo" {
+			return map[string]any{
+				"method":  "stream-bridge-paseo-cli",
+				"summary": "通过本机 Paseo CLI 流式回复，权限由 Paseo 管理",
+				"steps":   []string{"检查 daemon 和 provider", "在后台工作区创建或恢复 Agent", "核对本轮日志后回复钉钉"},
+			}
+		}
 		if channel == "opencode2" {
 			return map[string]any{
 				"method":  "stream-bridge-opencode2-server",
@@ -213,15 +220,27 @@ func buildConnectPlan(channel, clientID, robotCode string) map[string]any {
 				},
 			}
 		}
+		if channel == "t3code" {
+			return map[string]any{
+				"method":  "stream-bridge-t3code-cli",
+				"summary": "Go 原生 Stream 建联，通过 t3 CLI 驱动本地 T3 Code 指定项目中的线程",
+				"steps": []string{
+					"定位 t3 CLI（PATH > $T3CODE_HOME/bin/t3 > ~/.t3/bin/t3），要求 T3 Code 服务运行且项目已注册",
+					"用 clientId/clientSecret 起 Stream，注册 TOPIC_ROBOT 回调",
+					"收到消息 → 通过 t3 thread start/send --wait --json（stdin 传入）获取一次性回复，按会话保留 threadId 续聊",
+					"经 sessionWebhook/AI 卡片把回复发回钉钉；提交后超时或结果未知时不自动重发",
+				},
+			}
+		}
 		if channel == "qoder" || channel == "qoderwork" {
 			return map[string]any{
 				"method":  "stream-bridge-qoder-stream",
-				"summary": fmt.Sprintf("Go 原生 Stream 建联，转发到本地 %s 的常驻 qodercli stream-json 子进程", spec.app),
+				"summary": fmt.Sprintf("Go 原生 Stream 建联，转发到本地 %s 的 qodercli stream-json 无头命令", spec.app),
 				"steps": []string{
 					"自动定位 qodercli（PATH 或 app 自带）",
 					"用 clientId/clientSecret 起 Stream，注册 TOPIC_ROBOT 回调",
-					"启动并复用 qodercli --print --output-format stream-json --input-format stream-json",
-					"收到消息 → 按 conversationId 传入 Qoder session_id → 读取 assistant/result JSON 作为回复",
+					"按轮调用 qodercli --print --output-format stream-json，并通过 stdin 传入提示词",
+					"收到消息 → 按 conversationId 传入 --session-id / --resume → 读取 assistant/result JSON 作为回复",
 					"经 sessionWebhook/AI 卡片把回复发回钉钉，并记录发送成功/失败",
 				},
 			}
@@ -307,6 +326,16 @@ func launchConnector(cmd *cobra.Command, runner executor.Runner, channel, client
 		fwd, err := forwarderForChannel(channel, clientID, opts)
 		if err != nil {
 			return err
+		}
+		if f, ok := fwd.(*t3codeForwarder); ok {
+			if err := f.preflight(cmd.Context()); err != nil {
+				return err
+			}
+		}
+		if f, ok := fwd.(*paseoForwarder); ok {
+			if err := f.preflight(cmd.Context()); err != nil {
+				return err
+			}
 		}
 		var cardCli *aiCardClient
 		replyStyle := "text/markdown"
@@ -505,10 +534,10 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 			}
 			channel, detectedBy := resolveConnectChannel(channelFlag)
 			if channel == "" {
-				return apperrors.NewValidation("无法探测 agent 渠道；请用 --channel 指定 (openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|pi)，或用 --agent-cmd \"<命令>\" 接入自研/未支持的 AI（custom 渠道），或设置 DWS_AGENT_CHANNEL")
+				return apperrors.NewValidation("无法探测 agent 渠道；请用 --channel 指定 (openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code)，或用 --agent-cmd \"<命令>\" 接入自研/未支持的 AI（custom 渠道），或设置 DWS_AGENT_CHANNEL")
 			}
 			if _, ok := connectChannels[channel]; !ok {
-				return apperrors.NewValidation(fmt.Sprintf("未知渠道 %q（支持 openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|pi|custom）", channel))
+				return apperrors.NewValidation(fmt.Sprintf("未知渠道 %q（支持 openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code|custom）", channel))
 			}
 
 			clientID := devAppStringFlag(cmd, "robot-client-id")
@@ -620,7 +649,7 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 		newDevAppRobotConnectListCommand(runner),
 	)
 	newHybridGroupCommand(cmd)
-	cmd.Flags().String("channel", "auto", "渠道：auto(默认,自动探测)|openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|pi|custom(自研/未支持的 AI，配 --agent-cmd)。"+orcaConnectHelp)
+	cmd.Flags().String("channel", "auto", "渠道：auto(默认,自动探测)|openclaw|qoder|qoderwork|hermes|workbuddy|claudecode|codebuddy|codex|gemini|opencode|opencode2|orca|paseo|pi|t3code|custom(自研/未支持的 AI，配 --agent-cmd)。"+localADEConnectHelp)
 	cmd.Flags().String("agent-cmd", "", "自研/未支持的 AI 工具命令（无头/一次性：问题作为最后一个参数追加，答案打到 stdout）；用来接入内置渠道之外的 AI（如网易有道龙虾 LobsterAI）；等价于 --channel custom + 设 DWS_AGENT_CMD；env: DWS_AGENT_CMD")
 	// 用 robot-client-* 而非 client-id/client-secret：后者是全局 OAuth 客户端覆盖
 	// 持久 flag（见 internal/app/flags.go），同名会 shadow 全局 flag。这里是要建联的
@@ -630,7 +659,7 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 	cmd.Flags().String("unified-app-id", "", "统一应用 ID：复用 dev app credentials get 自动取凭证（替代手填 robot-client-id/secret）")
 	cmd.Flags().String("agent-model", "", "覆盖 agent 模型（如 claude 的 sonnet/opus、gemini-2.5-pro；默认用渠道内置模型，求快）；env: DWS_AGENT_MODEL")
 	cmd.Flags().String("agent-workdir", "", "本地 agent 的运行目录（放知识文件可给机器人上下文；默认空白临时目录，求快）；env: DWS_AGENT_WORKDIR")
-	cmd.Flags().Bool("agent-memory", true, "按会话续聊：同一群/单聊共享 agent 会话上下文（codex/opencode/opencode2/pi/qoder/qoderwork/claudecode/codebuddy/workbuddy 支持；--agent-memory=false 关闭）")
+	cmd.Flags().Bool("agent-memory", true, "按会话续聊：同一群/单聊共享 agent 会话上下文（codex/opencode/opencode2/paseo/pi/t3code/qoder/qoderwork/claudecode/codebuddy/workbuddy 支持；--agent-memory=false 关闭）")
 	cmd.Flags().Int("agent-timeout", 0, "每次 agent 调用的超时时间（秒），0=不限制（默认）；env: DWS_AGENT_TIMEOUT_MS（毫秒）")
 	cmd.Flags().String("agent-permission-mode", "", "agent 权限模式：bypass(默认, 最高权限)|ask(需要确认/受限)；env: DWS_AGENT_PERMISSION_MODE")
 	cmd.Flags().String("agent-approval-mode", "", "agent 审批模式：yolo(默认, 最高权限)|ask(需要确认/受限)，兼容 Gemini/Codex 社区语义；env: DWS_AGENT_APPROVAL_MODE")
@@ -674,9 +703,21 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 	return cmd
 }
 
+const localADEConnectHelp = "Orca（Chat 与 Bot）、Paseo 和 T3 Code 的权限与审批由本机管理，不接受 --agent-permission-mode、--agent-approval-mode、--yolo 或 --agent-cmd。"
+
 // Both connect commands must reject unsupported overrides before preview,
 // credential resolution or launch. The generic Yolo default is not user intent.
 func connectOptionsForChannel(cmd *cobra.Command, channel string) (connectAgentOptions, error) {
+	if channel == "t3code" {
+		if err := rejectT3CodeOverrideFlags(cmd); err != nil {
+			return connectAgentOptions{}, err
+		}
+		opts := readConnectAgentOptions(cmd, false)
+		return opts, validateT3CodeOptions(opts)
+	}
+	if channel == "paseo" {
+		return paseoOptions(cmd)
+	}
 	if channel != "orca" {
 		return connectAgentOptionsFromCommand(cmd)
 	}
@@ -862,6 +903,11 @@ func connectAgentOptionsPayload(channel string, opts connectAgentOptions) map[st
 		} else {
 			memory = "disabled"
 		}
+	} else if channel == "paseo" {
+		memory = "disabled"
+		if opts.Memory {
+			memory = "per-conversation-paseo-agent"
+		}
 	} else if channel == "opencode2" {
 		memory = "disabled"
 		if opts.Memory {
@@ -876,6 +922,12 @@ func connectAgentOptionsPayload(channel string, opts connectAgentOptions) map[st
 	} else if channel == "orca" {
 		if opts.Memory {
 			memory = "per-conversation-orca-chat"
+		} else {
+			memory = "disabled"
+		}
+	} else if channel == "t3code" {
+		if opts.Memory {
+			memory = "per-conversation-t3code-thread"
 		} else {
 			memory = "disabled"
 		}

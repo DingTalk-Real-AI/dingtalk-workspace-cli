@@ -13,6 +13,7 @@ import (
 	"time"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/spf13/cobra"
 )
 
@@ -75,14 +76,30 @@ func callAitableCreateWithWait(cmd *cobra.Command, tool string, args map[string]
 		receiptErr = waitAitableCreatedFields(ctx, baseID, tableID, ids, fields)
 	}
 	if receiptErr != nil {
+		details := map[string]any{
+			"receipt": receipt, "baseId": baseID, "tableId": tableID,
+			"fieldIds": ids, "readiness": "unconfirmed", "readbackError": receiptErr.Error(),
+		}
+		var readback *apperrors.Error
+		if errors.As(receiptErr, &readback) {
+			details["readbackDiagnostics"] = map[string]any{
+				"category": readback.Category, "reason": readback.Reason,
+				"server_error_code": readback.ServerDiag.ServerErrorCode, "trace_id": readback.ServerDiag.TraceID,
+			}
+		} else {
+			var raw apperrors.RawStderrError
+			if errors.As(receiptErr, &raw) {
+				diag := transport.ExtractServerDiagnostics([]byte(raw.RawStderr()))
+				details["readbackDiagnostics"] = map[string]any{
+					"exit_code": apperrors.ExitCode(receiptErr), "server_error_code": diag.ServerErrorCode, "trace_id": diag.TraceID,
+				}
+			}
+		}
 		return apperrors.NewAPI("创建已发起，但字段结构尚未确认可读；不要重复创建",
 			apperrors.WithReason("create_readback_unconfirmed"),
 			apperrors.WithExecutionStarted(true), apperrors.WithRetryable(false),
 			apperrors.WithHint("保留 receipt；使用 field get 核对已有 tableId/fieldId；缺失 ID 时先用 table get 查目录，禁止自动重放创建"),
-			apperrors.WithDetails(map[string]any{
-				"receipt": receipt, "baseId": baseID, "tableId": tableID,
-				"fieldIds": ids, "readiness": "unconfirmed", "readbackError": receiptErr.Error(),
-			}))
+			apperrors.WithDetails(details))
 	}
 	// Keep the legacy MCP envelope and its verificationStatus intact. Readiness
 	// is an additive client observation, not a replacement for server truth.
@@ -122,21 +139,20 @@ func aitableReceiptData(receipt any) map[string]any {
 }
 
 func aitableCreatedFieldIDs(data map[string]any, count int) ([]string, error) {
-	results, ok := data["results"].([]any)
-	if !ok || len(results) != count || count == 0 {
-		return nil, fmt.Errorf("create_fields receipt must contain one result for each requested field")
-	}
+	results, _ := data["results"].([]any)
 	ids := make([]string, 0, count)
 	seen := map[string]bool{}
-	for index, raw := range results {
+	for _, raw := range results {
 		result, _ := raw.(map[string]any)
 		id, _ := result["fieldId"].(string)
 		success, _ := result["success"].(bool)
-		if !success || strings.TrimSpace(id) == "" || seen[id] {
-			return ids, fmt.Errorf("create_fields results[%d] lacks a unique acknowledged fieldId; inspect the original receipt", index)
+		if success && strings.TrimSpace(id) != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
 		}
-		seen[id] = true
-		ids = append(ids, id)
+	}
+	if count == 0 || len(results) != count || len(ids) != count {
+		return ids, fmt.Errorf("create_fields receipt must contain one unique acknowledged fieldId for each requested field; inspect the original receipt")
 	}
 	return ids, nil
 }
@@ -156,6 +172,21 @@ func waitAitableCreatedFields(ctx context.Context, baseID, tableID string, ids [
 			return fmt.Errorf("%w; last observation: %v", err, lastErr)
 		}
 		actual, err := readAitableCreatedFields(ctx, baseID, tableID, ids)
+		if err != nil {
+			// Stop immediately on authorization and other definitive rejections.
+			switch apperrors.ExitCode(err) {
+			case ExitAuth, ExitPermission, ExitValidation, apperrors.ExitCodeDiscovery:
+				return err
+			}
+			var readback *apperrors.Error
+			if errors.As(err, &readback) && readback.ServerDiag.ServerRetryable != nil && !*readback.ServerDiag.ServerRetryable {
+				// MCP can return FIELD_NOT_FOUND before acknowledged field IDs
+				// become visible. Keep polling those IDs within the readback deadline.
+				if len(ids) == 0 || readback.ServerDiag.ServerErrorCode != "FIELD_NOT_FOUND" {
+					return err
+				}
+			}
+		}
 		if err == nil {
 			err = matchAitableCreatedFields(actual, ids, expected)
 		}
@@ -184,7 +215,7 @@ func readAitableCreatedFields(ctx context.Context, baseID, tableID string, ids [
 		}
 		raw, err := CallMCPToolDataOnServer(ctx, "aitable", "get_fields", args)
 		if err != nil {
-			return nil, err
+			return nil, aitableCatalogReadError("get_fields", "", err)
 		}
 		page, ok := aitableReceiptData(raw)["fields"].([]any)
 		if !ok {

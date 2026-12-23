@@ -54,3 +54,7 @@ dws doc +fetch --node <DOC_ID> --scope keyword --keyword "风险|结论" --conte
 - 富结构专家编辑：确实需要原始 JSONML 或 shortcut 未公开的参数时，先读取精确 leaf Schema，再使用原子 `doc read`/`doc block`。
 
 禁止把原子 `doc read` 当作默认入口，也不要在读取后无条件整篇回写。筛选结果只用于读取，不能把虚拟 fragment 容器整体写回文档；同一次任务里已拿到稳定 `nodeId` 后，后续调用直接复用，避免再次按标题搜索。
+
+## 原子读取入口
+
+- `doc read --node <ID或URL>` 也接受 `--node-id` 和 `--url`。读取前须提供节点。同用多种拼写时必须指向同一节点，否则返回 validation（退出码 3）。

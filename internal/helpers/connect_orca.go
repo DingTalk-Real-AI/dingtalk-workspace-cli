@@ -49,7 +49,6 @@ const (
 	orcaReadLimit              = 100
 	orcaAgentEnv               = "DWS_ORCA_AGENT"
 	orcaCommandOverrideMessage = "Orca 渠道不支持 --agent-cmd 或 DWS_AGENT_CMD，自定义命令请使用 --channel custom"
-	orcaConnectHelp            = "Orca Chat 与 Bot 的权限和审批由本机 Orca 管理，不接受 --agent-permission-mode、--agent-approval-mode、--yolo 或 --agent-cmd"
 )
 
 // Orca 失败分类码；Submitted 表示消息可能已进入 Orca，调用方不得自动重发。
@@ -730,19 +729,64 @@ func (f *orcaForwarder) call(ctx context.Context, args []string) orcaCallResult 
 	return f.callWithInput(ctx, args, nil)
 }
 
+// orcaCallerIdentityEnvKeys lists environment variables injected by Orca into
+// an agent session or terminal pane that identify the parent caller. Stripping
+// them from DWS's own `orca` subprocesses prevents `orca orchestration send
+// --from term_...` from being fenced (`consumer_fenced`) or misattributed when
+// `dws` itself was launched from inside an Orca Agent session or Orca terminal.
+var orcaCallerIdentityEnvKeys = map[string]struct{}{
+	"ORCA_AGENT_SESSION_ID":          {},
+	"ORCA_STRUCTURED_SESSION":        {},
+	"ORCA_AGENT_SESSION_SPAWN_TOKEN": {},
+	"ORCA_TERMINAL_HANDLE":           {},
+	"ORCA_RUN_ID":                    {},
+	"ORCA_DISPATCH_ID":               {},
+	"ORCA_DISPATCH_CAPABILITY":       {},
+}
+
+func orcaSubprocessEnv(base, extra []string) []string {
+	env := make([]string, 0, len(base)+len(extra))
+	for _, entry := range base {
+		if key, _, ok := strings.Cut(entry, "="); ok {
+			if _, strip := orcaCallerIdentityEnvKeys[strings.ToUpper(key)]; strip {
+				continue
+			}
+		}
+		env = append(env, entry)
+	}
+	return append(env, extra...)
+}
+
 func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin io.Reader) orcaCallResult {
 	argv := append(append([]string(nil), args...), "--json")
 	if f.localRunner {
-		argv = append(argv, "--environment", "local")
+		hasEnvFlag := false
+		for _, a := range args {
+			if a == "--environment" {
+				hasEnvFlag = true
+				break
+			}
+		}
+		if !hasEnvFlag {
+			argv = append(argv, "--environment", "local")
+		}
 	}
 	cmd := orcaExecCommand(ctx, f.bin, argv...)
 	cmd.Dir = f.workDir
 	cmd.Stdin = stdin
-	cmd.Env = append(os.Environ(), f.env...)
+	cmd.Env = orcaSubprocessEnv(os.Environ(), f.env)
+	// Bound pipe drain after context cancellation so a descendant inheriting
+	// stdout/stderr (especially on Windows) cannot hang cmd.Wait indefinitely.
+	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	// A descendant holding a pipe open does not invalidate a successful exit.
+	// The response still needs to pass the usual JSON checks below.
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		err = nil
+	}
 	res := orcaCallResult{stderr: stderr.String(), runErr: err}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {

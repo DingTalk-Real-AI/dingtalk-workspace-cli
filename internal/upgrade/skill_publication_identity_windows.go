@@ -5,6 +5,7 @@ package upgrade
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -47,13 +48,26 @@ func skillPathFileIdentityImpl(path string) (id string) {
 			windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0,
 		); err == nil {
 			defer windows.CloseHandle(handle)
-			var info windows.ByHandleFileInformation
-			if err := windows.GetFileInformationByHandle(handle, &info); err == nil {
-				id = fmt.Sprintf("%d:%d:%d", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow)
-			}
+			return skillPathFileIdentityFromHandle(handle)
 		}
 	}
 	return
+}
+
+func skillPathHandleIdentityImpl(file *os.File, _ os.FileInfo) string {
+	if file == nil {
+		return ""
+	}
+	defer runtime.KeepAlive(file)
+	return skillPathFileIdentityFromHandle(windows.Handle(file.Fd()))
+}
+
+func skillPathFileIdentityFromHandle(handle windows.Handle) string {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d:%d", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow)
 }
 
 // skillPathIdentityProven is the real identity proof on Windows. An empty

@@ -16,7 +16,17 @@ GENERATED={
 
 def normalize(case,value):
     path=case['path']
-    if isinstance(value,list):return [normalize(case,v) for v in value]
+    if isinstance(value,list):
+        if path in ('ec put','ec put-batch','ec add-resource') and value and all(isinstance(r,dict) and 'mcp_method' in r for r in value):
+            # Preserve generated key relationships across upload-init/complete.
+            keys={}
+            for request in value:
+                args=request.get('arguments')
+                if not isinstance(args,dict):continue
+                match=re.fullmatch(r'(dws-context-(?:add|file-init|file-complete)-)([0-9a-f]{32})',str(args.get('idempotencyKey','')))
+                if match:
+                    args['idempotencyKey']=match[1]+str(keys.setdefault(match[2],len(keys)))
+        return [normalize(case,v) for v in value]
     if not isinstance(value,dict):return value
     out={}
     for key,item in value.items():

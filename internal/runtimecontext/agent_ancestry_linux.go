@@ -16,7 +16,8 @@ import (
 var linuxReadProcStat = os.ReadFile
 
 func collectProcessAncestry(maxDepth int) ([]ancestorProcess, bool) {
-	return walkProcessAncestry(os.Getppid(), maxDepth, 2, linuxLookupProcess)
+	self, _ := linuxLookupProcess(os.Getpid())
+	return walkProcessAncestry(os.Getppid(), maxDepth, 2, self.StartTime, linuxLookupProcess)
 }
 
 func linuxLookupProcess(pid int) (ancestorProcess, bool) {

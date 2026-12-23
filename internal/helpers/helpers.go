@@ -156,7 +156,11 @@ func copyFlags(src, dst *cobra.Command, flagNames ...string) {
 
 // InternalPersonalEventCallbacks receives live lifecycle and flattened event
 // JSON lines from an in-process internal personal-event subscription.
+// SourceID optionally overrides the default personal stream sourceId so
+// independent devices under the same account can receive wake-up events
+// concurrently while same-device listeners share one local bus.
 type InternalPersonalEventCallbacks struct {
+	SourceID    string
 	OnReady     func()
 	OnTransport func(transport.StatusSource)
 	OnEvent     func(json.RawMessage)

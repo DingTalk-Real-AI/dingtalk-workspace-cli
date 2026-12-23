@@ -68,6 +68,12 @@ def configure(case):
 
 
 def prepare(case,cwd):
+    if case['path'].startswith('ec '):
+        (cwd/'sources.json').write_text('[{"sourceType":"TODO","platform":"DINGTALK","memberIds":["123"]}]')
+        (cwd/'bindings.json').write_text('[{"principal":{"type":"USER","id":"123"},"spaceRole":"SPACE_MEMBER","contentVisibility":"SOURCE_ACL"}]')
+        (cwd/'recommendations.json').write_text('[{"name":"Guide","description":"Help","materials":[{"sourceType":"DOC","sourceId":"doc-1"}]}]')
+        for name in ('a.txt','b.txt'):(cwd/name).write_text(name)
+
     # Valid OpenNodes input supports pure rendering and read/write comparisons.
     (cwd/'whiteboard.json').write_text(json.dumps({'schemaVersion':'1.0','catalogVersion':'dml-v1','nodes':[{'id':'n1','type':'shape','text':{'blocks':[{'type':'paragraph','runs':[{'text':'fixture'}]}]},'x':0,'y':0,'width':200,'height':80}]}))
     (cwd/'report.json').write_text(json.dumps([{'key':'fixture','sort':1,'content':'fixture','contentType':'markdown','type':1}]))

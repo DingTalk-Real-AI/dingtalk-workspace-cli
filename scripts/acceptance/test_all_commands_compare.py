@@ -6,6 +6,19 @@ import all_commands_replay as replay
 import all_commands_mock as mock
 
 class AcceptanceComparisonTests(unittest.TestCase):
+    def test_ec_upload_key_relationship_is_preserved(self):
+        def requests(first, second):
+            return [{'mcp_method':'tools/call','arguments':{'idempotencyKey':'dws-context-file-'+stage+'-'+suffix}}
+                    for stage,suffix in [('init',first),('complete',second)]]
+        case={'path':'ec put'}
+        a,b='a'*32,'b'*32
+        expected=compare.normalize(case,requests(a,a))
+        self.assertEqual(expected,compare.normalize(case,requests(b,b)))
+        self.assertNotEqual(expected,compare.normalize(case,requests(a,b)))
+        self.assertNotEqual(expected,compare.normalize(case,requests('bad','bad')))
+        self.assertNotEqual(compare.normalize({'path':'other'},requests(a,a)),
+                            compare.normalize({'path':'other'},requests(b,b)))
+
     def test_generated_uuid_scope_is_narrow(self):
         value={'requestId':'11111111-1111-4111-8111-111111111111','bizCardId':'22222222-2222-4222-8222-222222222222','userId':'11111111-1111-4111-8111-111111111111'}
         result=compare.normalize({'path':'aicard preview'},value)

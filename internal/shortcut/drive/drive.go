@@ -27,6 +27,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/readnode"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
 
@@ -151,12 +152,16 @@ var Info = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "node", Type: shortcut.FlagString, Desc: "节点 ID (dentryUuid)", Required: true},
+		{Name: "node", Type: shortcut.FlagString, Desc: "节点 ID (dentryUuid) 或文档节点 URL，可用 --node-id 或 --url", Required: true, Aliases: []string{"node-id", "url"}},
 		{Name: "space-id", Type: shortcut.FlagString, Desc: "节点所属空间 ID"},
 	},
 	Tips: []string{`dws drive +info --node <dentryUuid>`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		params := map[string]any{"fileId": rt.Str("node")}
+		nodeID, err := readnode.Resolve(rt.Command().Flags(), "node-id", "url")
+		if err != nil {
+			return err
+		}
+		params := map[string]any{"fileId": nodeID}
 		if rt.Changed("space-id") {
 			params["spaceId"] = rt.Str("space-id")
 		}

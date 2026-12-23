@@ -278,7 +278,7 @@ func TestCrossPlatformCoverageAtomicThreadListsPublishPaginationInMeta(t *testin
 		{
 			name: "topics",
 			response: map[string]string{
-				"chat/list_conversation_message_v2": `{"result":{"messages":[{"openMessageId":"root-1","openConvThreadId":"thread-1"}],"hasMore":true,"nextCursor":1787000000123}}`,
+				"chat/list_conversation_message_v2": `{"result":{"messages":[{"openMessageId":"root-1","openConvThreadId":"thread-1"},{"openMessageId":"reply-1","openConvThreadId":"thread-1","threadRootMessage":false}],"hasMore":true,"nextCursor":1787000000123}}`,
 			},
 			args:      []string{"thread", "list", "--conversation-id", "topic-1"},
 			wantItems: 1,

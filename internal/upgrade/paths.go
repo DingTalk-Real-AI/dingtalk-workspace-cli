@@ -888,7 +888,11 @@ func upgradeMultiSkillLocations(homeDir, multiRoot string, skills []string) (*Sk
 			result.Results = append(result.Results, SkillDirResult{Dir: destBase, Status: SkillDirFailed, Err: victimErr})
 			continue
 		}
-		if err := publishLinkedUpgradeTarget(homeDir, destBase, canonicalBase, skills, victims); err != nil {
+		var err error
+		if runtime.GOOS != "openharmony" {
+			err = publishLinkedUpgradeTarget(homeDir, destBase, canonicalBase, skills, victims)
+		}
+		if runtime.GOOS == "openharmony" || err != nil {
 			// An uncertain destination may belong to a concurrent writer;
 			// the copy fallback must not displace it.
 			if errors.Is(err, ErrSkillPathPublicationUncertain) {

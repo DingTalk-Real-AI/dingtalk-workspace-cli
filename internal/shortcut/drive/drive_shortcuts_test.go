@@ -150,6 +150,17 @@ func TestCrossPlatformCoverageDriveCollectionsRejectFalseEmptySuccess(t *testing
 	}
 }
 
+func TestCrossPlatformCoverageDriveInfoRejectsConflictingNodeSelectors(t *testing.T) {
+	caller := &driveCoverageCaller{}
+	_, err := runDriveCoverageRaw(t, Info, caller, "--node", "node-a", "--url", "https://alidocs.dingtalk.com/i/nodes/node-b")
+	if apperrors.ExitCode(err) != apperrors.ExitCodeValidation || !strings.Contains(err.Error(), "指向不同节点") {
+		t.Fatalf("conflicting selectors returned %v, want a node validation error", err)
+	}
+	if len(caller.calls) != 0 {
+		t.Fatalf("conflicting selectors reached the file service: %#v", caller.calls)
+	}
+}
+
 func TestCrossPlatformCoverageDriveCreateAndInspectReadback(t *testing.T) {
 	caller := &driveCoverageCaller{responses: map[string][]string{
 		"create_folder": {driveJSON(map[string]any{"success": true, "result": map[string]any{"fileId": "folder-1"}})},

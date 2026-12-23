@@ -5,6 +5,7 @@ comparison evidence. State is separate for each case and mode.
 """
 
 def response(path,tool,args,url,state):
+    if path.startswith("ec ") and tool:return context_response(tool,args,url)
     if tool=='get_scheduled_reports':return {'success':True,'result':{'report_list':[{'report_id':'1001','scheduledSendTime':'1792576800000','report_name':'fixture','report_template_id':'1001','report_template_name':'fixture'}]},'hasMore':False}
     if tool=='cancel_scheduled_report':return {'success':True,'reportId':args['reportId'],'cancelResult':'CANCELLED'}
     if path=='aitable app inspect' and tool=='get_app':return {'status':'success','data':{'created':False,'app':{'appId':'1001','pages':[]}}}
@@ -91,3 +92,30 @@ def artifact(path):
         def chunk(k,b):return struct.pack('>I',len(b))+k+b+struct.pack('>I',zlib.crc32(k+b)&0xffffffff)
         return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',1,1,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b'\x00\xff\x00\x00'))+chunk(b'IEND',b'')
     return b'fixture\n'
+
+def context_response(tool,args,url):
+    data=dict(contextSetId='fixture',generation=2,learningGeneration=2,hasMore=False,runtimeHasMore=False,
+              contextSets=[],sources=[],items=[],results=[],matches=[],nodes=[],edges=[],pages=[],operations=[],
+              grants=[],bindings=[],changes=[],status='SUCCESS',operationId='1001',taskId='1001',pageId='1001',
+              name='fixture',content='fixture',enabled=True,success=True,complete=True,
+              contractVersion=1,accessVersion=2,deleted=True,sourceHasMore=False,accepted=True,
+              outcome='NOTHING_TO_RETRY',tree={'pages':[]},evidence=[],spaces=[])
+    data.update(phase='SUCCEEDED',operationId=args.get('operationId','1001'),contextSetId=args.get('contextSetId','fixture'),
+                type='article',bodyMd='fixture',materialized=True,learningMethods=['emb','wiki'])
+    if tool in ('get_context_set_refresh_policy','set_context_set_refresh_policy'):return dict(success=True,refreshPolicies=[],contextSetId=args['contextSetId'])
+    if tool=='get_document_info':data.update(nodeId='FixtureDocument123456',nodeType='file',extension='adoc',contentType='ALIDOC')
+    if tool=='save_space_recommendations':return dict(success=True,result=True)
+    if tool=='context_set_permission_list':data['items']=[dict(grantId='1001',spaceRole='SPACE_MEMBER',contentVisibility='SOURCE_ACL')]
+    if tool.startswith('context_set_permission_'):data.update(committedAccessVersion=2,outcome='COMMITTED',organizationWideEnabled=True,grantIds=['1001'])
+    if tool in ('context_sources_validate','context_sources_add','context_set_sources_add'):
+        data['results']=[dict(clientItemId='doc-1',status='ALLOWED' if tool=='context_sources_validate' else 'ADDED')]
+    if tool in ('list_spaces','search','read','find','ask','graph_expand','graph_search','grep'):data['status']='complete'
+    if tool=='context_file_operation_get':data['status']='SUCCEEDED'
+    if tool=='context_wiki_page_edit_detail':data['editTaskId']='1001'
+    if tool=='context_file_capabilities':
+        data=dict(uploadAvailable=True,learningAvailable=True,maxFileBytes=1024,
+                  formatLimits=[dict(extensions=['txt'],uploadAvailable=True,maxBytes=1024)])
+    if tool=='context_file_upload_init':
+        data.update(credentialsAvailable=True,expiresAt=1<<60,uploadType='OSS_PRESIGNED_PUT',uploadUrl=url,
+                    uploadHeaders={'Content-Type':'text/plain'},uploadId='ticket')
+    return dict(success=True,result=data)

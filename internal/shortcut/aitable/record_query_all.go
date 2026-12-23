@@ -5,6 +5,7 @@ package aitable
 
 import (
 	"fmt"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"path/filepath"
@@ -24,6 +25,7 @@ const (
 )
 
 type recordQueryWindow struct {
+	Interrupted   bool
 	Records       []map[string]any
 	HasMore       bool
 	NextCursor    string
@@ -53,7 +55,17 @@ func queryRecordWindowWithPolicy(rt *shortcut.RuntimeContext, params map[string]
 	consecutiveEmptyPages := 0
 	seenRecords := map[string]bool{}
 
-	for len(window.Records) < limit {
+	for len(window.Records) < limit && (policy.budget == nil || policy.budget.remaining > 0) {
+		if policy.budget != nil {
+			if err := rt.Command().Context().Err(); err != nil {
+				if window.Pages > 0 {
+					window.Interrupted = true
+					return window, nil
+				}
+				return recordQueryWindow{}, apperrors.NewAPI("记录查询在读取前停止",
+					apperrors.WithReason("record_query_interrupted"), apperrors.WithCause(err))
+			}
+		}
 		pageSize := minInt(policy.pageSize, limit-len(window.Records))
 		request["limit"] = pageSize
 		if cursor == "" {
@@ -150,6 +162,10 @@ func explicitEmptyRecordQuery(data map[string]any) bool {
 }
 
 func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) error {
+	var pageBudget *recordQueryPageBudget
+	if rt.Changed("page-limit") {
+		pageBudget = &recordQueryPageBudget{remaining: rt.Int("page-limit")}
+	}
 	if rt.Bool("all") && rt.Changed("cursor") {
 		return fmt.Errorf("--all 必须从第一页开始，不能与 --cursor 同用")
 	}
@@ -250,7 +266,7 @@ func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) erro
 		window.Records, err = queryRecordsByIDParams(rt, params, selected)
 		window.Pages = (len(selected) + recordQueryServicePageSize - 1) / recordQueryServicePageSize
 	} else {
-		window, err = queryRecordWindowForScan(rt, params, limit)
+		window, err = queryRecordWindowForScan(rt, params, limit, pageBudget)
 	}
 	if err != nil {
 		return err
@@ -278,6 +294,20 @@ func executeRecordQuery(rt *shortcut.RuntimeContext, params map[string]any) erro
 		"page":    window.Pages,
 		"size":    len(window.Records),
 	}
+	if pageBudget != nil {
+		stopReason := "endpoint_exhausted"
+		if window.HasMore {
+			stopReason = "record_limit"
+			if window.Interrupted {
+				stopReason = "interrupted"
+			} else if pageBudget.remaining == 0 {
+				stopReason = "page_limit"
+			}
+		}
+		data["stopReason"] = stopReason
+		data["pageRequests"] = pageBudget.attempts
+	}
+
 	if exactIDQuery {
 		found := map[string]bool{}
 		for _, r := range window.Records {

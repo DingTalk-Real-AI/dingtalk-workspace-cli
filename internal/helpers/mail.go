@@ -2650,7 +2650,7 @@ user 对象字段：
 			keyword := mustGetFlag(cmd, "keyword")
 			employeeNo := mustGetFlag(cmd, "employee-no")
 			if keyword == "" && employeeNo == "" {
-				return fmt.Errorf("--keyword 与 --employee-no 至少需要提供一个")
+				return apperrors.NewValidation("--keyword 与 --employee-no 至少需要提供一个")
 			}
 			toolArgs := map[string]any{}
 			if keyword != "" {

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,11 +15,14 @@ import (
 )
 
 const (
-	agentCacheFormatVersion = 1
-	agentCacheMaxDepth      = 6
-	agentCacheTTL           = 10 * time.Minute
-	agentCacheMaxFileBytes  = MaxAgentJSONBytes + 4096
-	disableAgentCacheEnv    = "DWS_DISABLE_AGENT_CACHE"
+	agentCacheFormatVersion      = 1
+	agentCacheMaxDepth           = 16
+	agentCacheNormalizedMaxDepth = 6
+	agentCacheTTL                = 24 * time.Hour
+	agentCacheRefreshWindow      = 12 * time.Hour
+	agentCacheTouchInterval      = time.Hour
+	agentCacheMaxFileBytes       = MaxAgentJSONBytes + 4096
+	disableAgentCacheEnv         = "DWS_DISABLE_AGENT_CACHE"
 )
 
 type ancestorProcess struct {
@@ -43,27 +45,41 @@ type cachedAgentRecord struct {
 	Raw            json.RawMessage `json:"raw"`
 }
 
+type agentCacheTempFile interface {
+	Name() string
+	Write([]byte) (int, error)
+	Chmod(os.FileMode) error
+	Close() error
+}
+
 var (
 	agentCacheNow        = time.Now
 	agentCacheMaxEntries = 64
 	agentCacheAncestry   = func() ([]ancestorProcess, bool) {
 		return collectProcessAncestry(agentCacheMaxDepth)
 	}
-	agentCacheKey        = computeAgentCacheKey
+	agentCacheKey        func() (string, bool)
 	agentCacheLookup     = loadCachedAgentSnapshot
 	agentCacheStore      = storeCachedAgentSnapshot
 	agentCacheReadFile   = os.ReadFile
-	agentCacheWriteFile  = os.WriteFile
-	agentCacheRenameFile = os.Rename
-	agentCacheLstat      = os.Lstat
+	agentCacheCreateTemp = func(dir, pattern string) (agentCacheTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	}
+	agentCacheRenameFile  = os.Rename
+	agentCacheLstat       = os.Lstat
+	agentCacheChtimes     = os.Chtimes
+	agentCacheFileBusy    = platformAgentCacheFileBusy
+	agentCacheRetryDelays = []time.Duration{2 * time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond}
+	agentCacheSleep       = time.Sleep
 )
 
-func walkProcessAncestry(startPID, maxDepth int, minPID int, lookup func(int) (ancestorProcess, bool)) ([]ancestorProcess, bool) {
+func walkProcessAncestry(startPID, maxDepth int, minPID int, selfStartTime int64, lookup func(int) (ancestorProcess, bool)) ([]ancestorProcess, bool) {
 	if startPID < minPID || maxDepth <= 0 {
 		return nil, false
 	}
 	chain := make([]ancestorProcess, 0, maxDepth)
 	seen := make(map[int]struct{}, maxDepth)
+	childStartTime := selfStartTime
 	for pid := startPID; len(chain) < maxDepth && pid >= minPID; {
 		if _, dup := seen[pid]; dup {
 			break
@@ -73,35 +89,168 @@ func walkProcessAncestry(startPID, maxDepth int, minPID int, lookup func(int) (a
 		if !ok {
 			break
 		}
+		if childStartTime > 0 && proc.StartTime > 0 && proc.StartTime > childStartTime {
+			break
+		}
 		chain = append(chain, proc)
+		childStartTime = proc.StartTime
 		if proc.PPID < minPID || proc.PPID == pid {
 			break
 		}
 		pid = proc.PPID
 	}
-	return chain, len(chain) > 0
+	if len(chain) == 0 {
+		return nil, false
+	}
+	return chain, true
 }
 
-// normalizeAncestryForCache drops immediate transient wrapper shells (e.g. an
-// ephemeral "zsh -lc ..." spawned per tool call) when a longer-lived ancestor
-// exists above them, so consecutive tool calls from the same host agent share
-// one cache key instead of creating a new entry per shell invocation.
+// normalizeAncestryForCache drops immediate transient passthrough wrappers
+// (such as ephemeral shells or env/timeout/xargs launchers) when a longer-lived
+// ancestor exists above them, so consecutive tool calls from the same host
+// agent share one cache key instead of creating a new entry per invocation.
 func normalizeAncestryForCache(chain []ancestorProcess) []ancestorProcess {
-	for len(chain) > 1 && isTransientShell(chain[0].Comm) {
+	for len(chain) > 1 && isTransientWrapper(chain[0].Comm) {
 		chain = chain[1:]
+	}
+	if len(chain) > agentCacheNormalizedMaxDepth {
+		return chain[:agentCacheNormalizedMaxDepth]
 	}
 	return chain
 }
 
-func isTransientShell(comm string) bool {
+func isTransientWrapper(comm string) bool {
 	name := strings.ToLower(strings.TrimPrefix(filepath.Base(strings.TrimSpace(comm)), "-"))
 	name = strings.TrimSuffix(name, ".exe")
 	switch name {
-	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "cmd", "powershell", "pwsh":
+	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "cmd", "powershell", "pwsh",
+		"conhost", "openconsole", "winpty-agent", "winpty", "git-bash", "git-cmd",
+		"env", "timeout", "gtimeout", "nice", "nohup", "time", "xargs", "stdbuf", "setsid":
 		return true
 	default:
 		return false
 	}
+}
+
+type agentCacheExeIdentity struct {
+	size    int64
+	modUnix int64
+}
+
+func resolveAgentCacheExeIdentity() agentCacheExeIdentity {
+	var id agentCacheExeIdentity
+	if executable, err := osExecutable(); err == nil {
+		if resolved, err := evalSymlinks(executable); err == nil {
+			executable = resolved
+		}
+		if info, err := os.Stat(executable); err == nil {
+			id.size = info.Size()
+			id.modUnix = info.ModTime().UnixNano()
+		}
+	}
+	return id
+}
+
+func computeAgentCacheKeyForChain(chain []ancestorProcess) string {
+	return computeAgentCacheKeyForChainWithIdentity(chain, resolveAgentCacheExeIdentity())
+}
+
+func computeAgentCacheKeyForChainWithIdentity(chain []ancestorProcess, exe agentCacheExeIdentity) string {
+	// Fixed primitive struct; json.Marshal cannot fail.
+	material, _ := json.Marshal(struct {
+		Version        int               `json:"v"`
+		PayloadVersion string            `json:"pv"`
+		Target         string            `json:"t"`
+		UID            int               `json:"u"`
+		ExeSize        int64             `json:"es"`
+		ExeMod         int64             `json:"em"`
+		Chain          []ancestorProcess `json:"c"`
+	}{
+		Version:        agentCacheFormatVersion,
+		PayloadVersion: PayloadVersion,
+		Target:         currentGOOS + "/" + currentGOARCH,
+		UID:            os.Geteuid(),
+		ExeSize:        exe.size,
+		ExeMod:         exe.modUnix,
+		Chain:          chain,
+	})
+	sum := sha256.Sum256(material)
+	return hex.EncodeToString(sum[:])
+}
+
+func extractMatchedAgentPID(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var payload struct {
+		Process struct {
+			PID int `json:"pid"`
+		} `json:"process"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || payload.Process.PID <= 0 {
+		return 0
+	}
+	return payload.Process.PID
+}
+
+func lookupCachedAgentForChainWithIdentity(
+	normChain []ancestorProcess,
+	exe agentCacheExeIdentity,
+	lookup func(string) (AgentSnapshot, bool),
+) (snapshot AgentSnapshot, primaryKey string, hit bool) {
+	if len(normChain) == 0 || lookup == nil {
+		return AgentSnapshot{}, "", false
+	}
+	for i := 0; i < len(normChain); i++ {
+		key := computeAgentCacheKeyForChainWithIdentity(normChain[i:], exe)
+		if i == 0 {
+			primaryKey = key
+		}
+		if cached, ok := lookup(key); ok {
+			return cached, primaryKey, true
+		}
+		if i+1 >= len(normChain) || !isTransientWrapper(normChain[i].Comm) {
+			break
+		}
+	}
+	return AgentSnapshot{}, primaryKey, false
+}
+
+func resolveAgentCacheStoreKeys(
+	normChain []ancestorProcess,
+	primaryKey string,
+	exe agentCacheExeIdentity,
+	snapshot AgentSnapshot,
+) []string {
+	if (snapshot.State != StateReady && snapshot.State != AgentUnknown) || snapshot.ErrorCode != 0 || len(snapshot.raw) == 0 {
+		return nil
+	}
+	if snapshot.State == StateReady && len(normChain) > 1 {
+		if matchedPID := extractMatchedAgentPID(snapshot.raw); matchedPID > 0 {
+			for idx := 1; idx < len(normChain); idx++ {
+				if normChain[idx].PID == matchedPID {
+					anchorKey := computeAgentCacheKeyForChainWithIdentity(normChain[idx:], exe)
+					if primaryKey != "" && primaryKey != anchorKey {
+						return []string{anchorKey, primaryKey}
+					}
+					return []string{anchorKey}
+				}
+			}
+		}
+	}
+	if snapshot.State == AgentUnknown && len(normChain) > 1 {
+		idx := 0
+		for idx+1 < len(normChain) && isTransientWrapper(normChain[idx].Comm) {
+			idx++
+		}
+		if idx > 0 {
+			return []string{computeAgentCacheKeyForChainWithIdentity(normChain[idx:], exe)}
+		}
+	}
+	if primaryKey == "" {
+		return nil
+	}
+	return []string{primaryKey}
 }
 
 func agentCacheDisabled() bool {
@@ -117,37 +266,7 @@ func computeAgentCacheKey() (string, bool) {
 	if !ok || len(chain) == 0 {
 		return "", false
 	}
-	chain = normalizeAncestryForCache(chain)
-	var exeSize, exeModUnix int64
-	if executable, err := osExecutable(); err == nil {
-		if resolved, err := evalSymlinks(executable); err == nil {
-			executable = resolved
-		}
-		if info, err := os.Stat(executable); err == nil {
-			exeSize = info.Size()
-			exeModUnix = info.ModTime().UnixNano()
-		}
-	}
-	// Fixed primitive struct; json.Marshal cannot fail.
-	material, _ := json.Marshal(struct {
-		Version        int               `json:"v"`
-		PayloadVersion string            `json:"pv"`
-		Target         string            `json:"t"`
-		UID            int               `json:"u"`
-		ExeSize        int64             `json:"es"`
-		ExeMod         int64             `json:"em"`
-		Chain          []ancestorProcess `json:"c"`
-	}{
-		Version:        agentCacheFormatVersion,
-		PayloadVersion: PayloadVersion,
-		Target:         currentGOOS + "/" + currentGOARCH,
-		UID:            os.Geteuid(),
-		ExeSize:        exeSize,
-		ExeMod:         exeModUnix,
-		Chain:          chain,
-	})
-	sum := sha256.Sum256(material)
-	return hex.EncodeToString(sum[:]), true
+	return computeAgentCacheKeyForChain(normalizeAncestryForCache(chain)), true
 }
 
 func agentCacheFilePath(key string) (string, bool) {
@@ -161,33 +280,87 @@ func agentCacheFilePath(key string) (string, bool) {
 	return filepath.Join(cacheDir, "dws", "runtime-context", "agent-cache", PayloadVersion, key+".json"), true
 }
 
-func loadCachedAgentSnapshot(key string) (AgentSnapshot, bool) {
-	path, ok := agentCacheFilePath(key)
+func readAgentCacheFile(path string) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		data, err := agentCacheReadFile(path)
+		if err == nil || !agentCacheFileBusy(err) || attempt >= len(agentCacheRetryDelays) {
+			return data, err
+		}
+		agentCacheSleep(agentCacheRetryDelays[attempt])
+	}
+}
+
+func renameAgentCacheFile(src, dst string) error {
+	for attempt := 0; ; attempt++ {
+		err := agentCacheRenameFile(src, dst)
+		if err == nil || !agentCacheFileBusy(err) || attempt >= len(agentCacheRetryDelays) {
+			return err
+		}
+		agentCacheSleep(agentCacheRetryDelays[attempt])
+	}
+}
+
+func writeAgentCacheTempFile(dir string, data []byte) (string, error) {
+	tmpFile, err := agentCacheCreateTemp(dir, ".agent-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	return tmpPath, nil
+}
+
+func readCachedAgentEntry(key string) (path string, info os.FileInfo, record cachedAgentRecord, snapshot AgentSnapshot, ok bool) {
+	path, ok = agentCacheFilePath(key)
 	if !ok {
-		return AgentSnapshot{}, false
+		return "", nil, cachedAgentRecord{}, AgentSnapshot{}, false
 	}
 	info, err := agentCacheLstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > agentCacheMaxFileBytes {
-		return AgentSnapshot{}, false
+		return "", nil, cachedAgentRecord{}, AgentSnapshot{}, false
 	}
-	data, err := agentCacheReadFile(path)
+	data, err := readAgentCacheFile(path)
 	if err != nil {
-		return AgentSnapshot{}, false
+		return "", nil, cachedAgentRecord{}, AgentSnapshot{}, false
 	}
-	var record cachedAgentRecord
 	if json.Unmarshal(data, &record) != nil {
-		return AgentSnapshot{}, false
+		return "", nil, cachedAgentRecord{}, AgentSnapshot{}, false
 	}
 	if record.Version != agentCacheFormatVersion || record.PayloadVersion != PayloadVersion || record.Key != key || record.ErrorCode != 0 {
-		return AgentSnapshot{}, false
+		return "", nil, cachedAgentRecord{}, AgentSnapshot{}, false
 	}
 	age := agentCacheNow().Unix() - record.CreatedAtUnix
 	if age < 0 || time.Duration(age)*time.Second > agentCacheTTL {
+		return "", nil, cachedAgentRecord{}, AgentSnapshot{}, false
+	}
+	snapshot = parseAgentResult(record.Raw, record.ErrorCode, nil)
+	if snapshot.State != StateReady && snapshot.State != AgentUnknown {
+		return "", nil, cachedAgentRecord{}, AgentSnapshot{}, false
+	}
+	return path, info, record, snapshot, true
+}
+
+func loadCachedAgentSnapshot(key string) (AgentSnapshot, bool) {
+	path, info, _, snapshot, ok := readCachedAgentEntry(key)
+	if !ok {
 		return AgentSnapshot{}, false
 	}
-	snapshot := parseAgentResult(record.Raw, record.ErrorCode, nil)
-	if snapshot.State != StateReady && snapshot.State != AgentUnknown {
-		return AgentSnapshot{}, false
+	now := agentCacheNow()
+	if now.Sub(info.ModTime()) > agentCacheTouchInterval {
+		_ = agentCacheChtimes(path, now, now)
 	}
 	return snapshot, true
 }
@@ -200,6 +373,13 @@ func storeCachedAgentSnapshot(key string, snapshot AgentSnapshot) {
 	if !ok {
 		return
 	}
+	now := agentCacheNow()
+	if _, _, existingRecord, existingSnapshot, exists := readCachedAgentEntry(key); exists {
+		age := time.Duration(now.Unix()-existingRecord.CreatedAtUnix) * time.Second
+		if existingSnapshot.State == snapshot.State && existingSnapshot.AgentID == snapshot.AgentID && age < agentCacheRefreshWindow {
+			return
+		}
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
@@ -208,19 +388,18 @@ func storeCachedAgentSnapshot(key string, snapshot AgentSnapshot) {
 		Version:        agentCacheFormatVersion,
 		PayloadVersion: PayloadVersion,
 		Key:            key,
-		CreatedAtUnix:  agentCacheNow().Unix(),
+		CreatedAtUnix:  now.Unix(),
 		ErrorCode:      snapshot.ErrorCode,
 		Raw:            snapshot.raw,
 	})
 	if err != nil || len(data) > agentCacheMaxFileBytes {
 		return
 	}
-	tmpPath := filepath.Join(dir, fmt.Sprintf(".agent-%d-%d.tmp", os.Getpid(), agentCacheNow().UnixNano()))
-	if err := agentCacheWriteFile(tmpPath, data, 0o600); err != nil {
-		_ = os.Remove(tmpPath)
+	tmpPath, err := writeAgentCacheTempFile(dir, data)
+	if err != nil {
 		return
 	}
-	if err := agentCacheRenameFile(tmpPath, path); err != nil {
+	if err := renameAgentCacheFile(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return
 	}

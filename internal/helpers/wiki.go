@@ -439,7 +439,7 @@ func newWikiCommand() *cobra.Command {
 			// 常规搜索场景：query 必填
 			query := flagOrFallback(cmd, "query", "keyword")
 			if query == "" {
-				return fmt.Errorf("flag --query is required")
+				return apperrors.NewValidation("flag --query is required")
 			}
 			toolArgs := map[string]any{
 				"keyword": query,

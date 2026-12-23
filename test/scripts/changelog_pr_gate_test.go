@@ -1296,12 +1296,14 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		"name: Test (workflow and release contracts)",
 		"needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.release_sensitive == 'true'",
 		"needs.lint.outputs.full_suite == 'true'",
-		"-coverpkg=\"$coverpkg\"",
-		"changed \"$COVERAGE_BASE_REF\" \"$COVERAGE_HEAD_REF\"",
-		"list \"$COVERAGE_BASE_REF\" \"$COVERAGE_HEAD_REF\"",
+		`name: "Coverage (scoped: ${{ matrix.shard }})"`,
+		`./scripts/ci/run-coverage-shard.sh run-scoped \`,
+		`"$COVERAGE_SHARD" "$COVERAGE_BASE_REF" "$COVERAGE_HEAD_REF" "$profile"`,
 		"current_expected=success",
 		"supporting_expected=skipped",
+		"baseline_expected=skipped",
 		"baseline_expected=success",
+		`COVERAGE_BASELINE_PROFILE="$baseline_profile"`,
 		"Validate scoped policy",
 		"Interface Integrity is unaffected by this classified revision.",
 		"CLI Smoke is unaffected by this classified revision.",
@@ -1466,10 +1468,13 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 	for _, want := range []string{
 		`FULL_SUITE: ${{ needs.lint.outputs.full_suite }}`,
 		"policy_profile=coverage-policy.txt\n" +
+			"          baseline_profile=coverage-base.txt\n" +
 			`          if [ "$FULL_SUITE" != true ]; then` + "\n" +
 			"            policy_profile=\n" +
+			"            baseline_profile=\n" +
 			"          fi",
 		`COVERAGE_DIFF_PROFILE="$policy_profile"`,
+		`COVERAGE_BASELINE_PROFILE="$baseline_profile"`,
 		`COVERAGE_ADDITIONAL_DIFF_PROFILE="$additional_profile"`,
 	} {
 		if !strings.Contains(coverageJob, want) {

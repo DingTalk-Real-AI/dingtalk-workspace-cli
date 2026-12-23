@@ -160,15 +160,17 @@ func TestCrossPlatformCoverageAitableCreateWaitCLI(t *testing.T) {
 	for _, kind := range []string{"table", "field"} {
 		t.Run(kind, func(t *testing.T) {
 			receipt := `{"status":"success","data":{"tableId":"t"}}`
+			notVisible := `{"data":{"fields":[]}}`
 			args := []string{kind, "create", "--base-id=b", `--fields=[{"fieldName":"N","type":"text"}]`, "--wait"}
 			if kind == "field" {
 				receipt = `{"status":"success","data":{"results":[{"success":true,"fieldId":"f","verificationStatus":"pending"}]}}`
+				notVisible = `{"success":true,"status":"error","error":{"type":"INPUT_ERROR","code":"FIELD_NOT_FOUND","message":"Fields not found in table t: f","retryable":false}}`
 				args = append(args, "--table-id=t")
 			} else {
 				args = append(args, "--name=T")
 			}
 			visible := `{"data":{"fields":[{"fieldId":"f","fieldName":"N","type":"text"}]}}`
-			caller := &aitableTestCaller{responses: []string{receipt, visible, `{"data":{"fields":[]}}`, visible, visible}}
+			caller := &aitableTestCaller{responses: []string{receipt, visible, notVisible, visible, visible}}
 			out := installAitableDeps(t, caller)
 			root := newAitableCommand()
 			installExampleGlobalFlags(root)
@@ -183,6 +185,9 @@ func TestCrossPlatformCoverageAitableCreateWaitCLI(t *testing.T) {
 				if i > 0 && call.tool != "get_fields" {
 					t.Fatalf("replayed write: %#v", call)
 				}
+				if i > 0 && kind == "field" && !reflect.DeepEqual(call.args["fieldIds"], []string{"f"}) {
+					t.Fatalf("did not read the acknowledged field: %#v", call)
+				}
 				if _, ok := call.args["wait"]; ok {
 					t.Fatal("local flag leaked to MCP")
 				}
@@ -194,6 +199,37 @@ func TestCrossPlatformCoverageAitableCreateWaitCLI(t *testing.T) {
 				t.Fatalf("upstream receipt overwritten: %s", out)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageAitableCreateWaitFieldVisibilityTimeout(t *testing.T) {
+	const notVisible = `{"status":"error","error":{"code":"FIELD_NOT_FOUND","message":"Field not visible yet","retryable":false}}`
+	caller := &aitableTestCaller{responses: []string{
+		`{"status":"success","data":{"results":[{"fieldId":"f","success":true}]}}`, notVisible, notVisible,
+	}}
+	installAitableDeps(t, caller)
+	waits := 0
+	testseam.Swap(t, &aitableCreateReadbackWait, func(ctx context.Context, delay time.Duration) error {
+		if _, ok := ctx.Deadline(); !ok || delay <= 0 {
+			t.Fatal("readback must have a wait interval and a deadline")
+		}
+		waits++
+		if waits == 2 {
+			return context.DeadlineExceeded
+		}
+		return nil
+	})
+
+	err := callAitableCreateWithWait(aitableWaitCommand(t, "--wait", "--wait-timeout=1"), "create_fields",
+		map[string]any{"baseId": "b", "tableId": "t"}, []any{map[string]any{"fieldName": "N"}})
+	var failure *apperrors.Error
+	if !errors.As(err, &failure) || failure.Reason != "create_readback_unconfirmed" || failure.Retryable ||
+		failure.Details["receipt"] == nil || !reflect.DeepEqual(failure.Details["fieldIds"], []string{"f"}) {
+		t.Fatalf("timeout must preserve the creation receipt without permitting replay: %v", err)
+	}
+	if waits != 2 || len(caller.calls) != 3 || caller.calls[0].tool != "create_fields" ||
+		caller.calls[1].tool != "get_fields" || caller.calls[2].tool != "get_fields" {
+		t.Fatalf("expected one write and bounded readback: waits=%d calls=%#v", waits, caller.calls)
 	}
 }
 
@@ -252,6 +288,47 @@ func TestCrossPlatformCoverageAitableCreateWaitFailures(t *testing.T) {
 			t.Fatalf("dry/nonwait calls: %#v", caller.calls)
 		}
 	}
+}
+
+func TestCrossPlatformCoverageAitableCreateWaitReadRejected(t *testing.T) {
+	for _, tc := range []struct{ response, code string }{
+		{`{"success":false,"code":"PAT_MEDIUM_RISK_NO_PERMISSION"}`, "PAT_MEDIUM_RISK_NO_PERMISSION"},
+		{`{"status":"error","error":{"code":"BASE_NOT_FOUND","message":"Base unavailable","retryable":false}}`, "BASE_NOT_FOUND"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			caller := &aitableTestCaller{responses: []string{
+				`{"status":"success","data":{"results":[{"fieldId":"f","success":true}]}}`, tc.response,
+			}}
+			installAitableDeps(t, caller)
+			testseam.Swap(t, &aitableCreateReadbackWait, func(context.Context, time.Duration) error {
+				t.Fatal("read rejection should end polling immediately")
+				return nil
+			})
+			err := callAitableCreateWithWait(aitableWaitCommand(t, "--wait"), "create_fields",
+				map[string]any{"baseId": "b", "tableId": "t"}, []any{map[string]any{"fieldName": "N"}})
+			var failure *apperrors.Error
+			if !errors.As(err, &failure) || failure.Reason != "create_readback_unconfirmed" ||
+				failure.Retryable || failure.Details["receipt"] == nil || !reflect.DeepEqual(failure.Details["fieldIds"], []string{"f"}) ||
+				len(caller.calls) != 2 || caller.calls[1].tool != "get_fields" {
+				t.Fatalf("lost write receipt or performed extra calls: %v / %#v", err, caller.calls)
+			}
+			diag, _ := failure.Details["readbackDiagnostics"].(map[string]any)
+			if diag["server_error_code"] != tc.code {
+				t.Fatalf("lost readback diagnostics: %#v", diag)
+			}
+		})
+	}
+
+	t.Run("partial receipt retains later acknowledgements", func(t *testing.T) {
+		var receipt map[string]any
+		if err := json.Unmarshal([]byte(`{"results":[{"success":false},{"success":true,"fieldId":"kept"}]}`), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		ids, err := aitableCreatedFieldIDs(receipt, 2)
+		if err == nil || !reflect.DeepEqual(ids, []string{"kept"}) {
+			t.Fatalf("partial receipt lost its acknowledged IDs: %v, %v", ids, err)
+		}
+	})
 }
 
 func TestCrossPlatformCoverageAitableCreateWaitReadbackPrimitives(t *testing.T) {

@@ -23,7 +23,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
@@ -215,22 +217,169 @@ func resolveMCPRequestHeadersWithSnapshot(snapshot agentMetadataSnapshot) map[st
 	return applyAgentMetadataSnapshot(resolveIdentityHeaders(), snapshot)
 }
 
-// resolveMCPRequestHeadersForInvocation resolves one immutable Header snapshot
-// for an invocation. The helper-only mcp-meta server performs endpoint
-// discovery rather than an ordinary MCP product call, so caller-declared
-// Agent metadata must not cross that boundary.
-func resolveMCPRequestHeadersForInvocation(invocation executor.Invocation, snapshots ...agentMetadataSnapshot) map[string]string {
-	headers := resolveIdentityHeaders()
-	removeRuntimeContextHeader(headers)
+const defaultTrustedDingTalkMCPGatewayEndpoint = "https://mcp-gw.dingtalk.com"
+
+func resolveRuntimeContextAsync() <-chan runtimecontext.Result {
+	fn := runtimeContextResolve
+	rtCh := make(chan runtimecontext.Result, 1)
+	go func() {
+		defer func() {
+			if recover() != nil {
+				rtCh <- runtimecontext.Result{}
+			}
+		}()
+		rtCh <- fn()
+	}()
+	return rtCh
+}
+
+// shouldPrewarmRuntimeContext reports whether executeInvocation may start
+// runtime context resolution before runnerResolveAuthSnapshot without crossing
+// plugin, runner, dry-run/mock, or untrusted mcp-meta boundaries.
+func shouldPrewarmRuntimeContext(invocation executor.Invocation, endpoint string, isRunner bool) bool {
+	if isRunner {
+		return false
+	}
 	if strings.EqualFold(strings.TrimSpace(invocation.CanonicalProduct), mcpMetaServerID) {
+		if !isTrustedDingTalkMCPGatewayEndpoint(endpoint) {
+			return false
+		}
+		if override := authpkg.MCPBaseURLOverride(); override != "" && !isTrustedDingTalkMCPGatewayEndpoint(override) {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveIdentityAndRuntimeHeadersWithRuntimeContext(includeRuntimeContext bool, rtCh <-chan runtimecontext.Result) map[string]string {
+	if !includeRuntimeContext {
+		headers := resolveIdentityHeaders()
+		removeRuntimeContextHeader(headers)
 		return headers
 	}
+	if rtCh == nil {
+		rtCh = resolveRuntimeContextAsync()
+	}
+	headers := resolveIdentityHeaders()
+	removeRuntimeContextHeader(headers)
+	return applyRuntimeContextHeader(headers, <-rtCh)
+}
+
+// resolveMCPMetaRequestHeaders builds headers for helper-only mcp-meta
+// requests. Official HTTPS DingTalk MCP gateways receive x-dingtalk-ext
+// concurrently with identity resolution, while caller-declared Agent metadata
+// and delegator headers are always stripped. Untrusted or custom endpoints
+// never trigger runtime context resolution.
+func resolveMCPMetaRequestHeaders(endpoint string, baseHeaders map[string]string) map[string]string {
+	return resolveMCPMetaRequestHeadersWithRuntimeContext(endpoint, baseHeaders, nil)
+}
+
+func resolveMCPMetaRequestHeadersWithRuntimeContext(endpoint string, baseHeaders map[string]string, rtCh <-chan runtimecontext.Result) map[string]string {
+	trusted := isTrustedDingTalkMCPGatewayEndpoint(endpoint)
+	var headers map[string]string
+	if baseHeaders == nil {
+		headers = resolveIdentityAndRuntimeHeadersWithRuntimeContext(trusted, rtCh)
+	} else {
+		headers = make(map[string]string, len(baseHeaders))
+		for k, v := range baseHeaders {
+			headers[k] = v
+		}
+		removeRuntimeContextHeader(headers)
+		if trusted {
+			if rtCh == nil {
+				rtCh = resolveRuntimeContextAsync()
+			}
+			headers = applyRuntimeContextHeader(headers, <-rtCh)
+		}
+	}
+	removeAgentMetadataHeaders(headers)
+	requestmeta.RemoveDelegatorHeaders(headers)
+	return headers
+}
+
+// resolveMCPRequestHeadersForInvocation resolves one immutable Header snapshot
+// for an invocation targeting the default DingTalk MCP gateway.
+func resolveMCPRequestHeadersForInvocation(invocation executor.Invocation, snapshots ...agentMetadataSnapshot) map[string]string {
+	return resolveMCPRequestHeadersForInvocationEndpoint(invocation, defaultTrustedDingTalkMCPGatewayEndpoint, snapshots...)
+}
+
+// resolveMCPRequestHeadersForInvocationEndpoint resolves one immutable Header
+// snapshot for an invocation against endpoint. The helper-only mcp-meta server
+// performs endpoint discovery rather than an ordinary MCP product call, so
+// caller-declared Agent metadata must not cross that boundary; x-dingtalk-ext
+// is attached to mcp-meta only when endpoint targets a trusted official
+// DingTalk MCP gateway.
+func resolveMCPRequestHeadersForInvocationEndpoint(invocation executor.Invocation, endpoint string, snapshots ...agentMetadataSnapshot) map[string]string {
+	return resolveMCPRequestHeadersForInvocationEndpointWithRuntimeContext(invocation, endpoint, nil, snapshots...)
+}
+
+func resolveMCPRequestHeadersForInvocationEndpointWithRuntimeContext(invocation executor.Invocation, endpoint string, rtCh <-chan runtimecontext.Result, snapshots ...agentMetadataSnapshot) map[string]string {
+	if strings.EqualFold(strings.TrimSpace(invocation.CanonicalProduct), mcpMetaServerID) {
+		return resolveMCPMetaRequestHeadersWithRuntimeContext(endpoint, nil, rtCh)
+	}
+	if rtCh == nil {
+		rtCh = resolveRuntimeContextAsync()
+	}
+	headers := resolveIdentityHeaders()
+	removeRuntimeContextHeader(headers)
 	snapshot := readAgentMetadataSnapshot()
 	if len(snapshots) > 0 {
 		snapshot = snapshots[0]
 	}
 	headers = applyAgentMetadataSnapshot(headers, snapshot)
-	return applyRuntimeContextHeader(headers, runtimeContextResolve())
+	return applyRuntimeContextHeader(headers, <-rtCh)
+}
+
+// resolveMCPRequestHeadersForRunner resolves request headers for a runner
+// invocation, short-circuiting mcp-meta before resolving Agent metadata
+// snapshots so service-discovery calls never pay snapshot evaluation cost.
+func resolveMCPRequestHeadersForRunner(ctx context.Context, runner executor.Runner, invocation executor.Invocation, endpoint string) map[string]string {
+	return resolveMCPRequestHeadersForRunnerWithRuntimeContext(ctx, runner, invocation, endpoint, nil)
+}
+
+func resolveMCPRequestHeadersForRunnerWithRuntimeContext(ctx context.Context, runner executor.Runner, invocation executor.Invocation, endpoint string, rtCh <-chan runtimecontext.Result) map[string]string {
+	if execctx.IsServerMode(ctx) {
+		return serverMCPHeaders(ctx, invocation, endpoint)
+	}
+	if strings.EqualFold(strings.TrimSpace(invocation.CanonicalProduct), mcpMetaServerID) {
+		return resolveMCPMetaRequestHeadersWithRuntimeContext(endpoint, nil, rtCh)
+	}
+	return resolveMCPRequestHeadersForInvocationEndpointWithRuntimeContext(invocation, endpoint, rtCh, resolveAgentMetadataSnapshotForRunner(ctx, runner))
+}
+
+// resolvePublishedMCPRequestHeaders resolves request headers for a dynamically
+// discovered published MCP server endpoint. x-dingtalk-ext and x-dws-agent-*
+// are attached only when endpoint targets a trusted official HTTPS DingTalk
+// MCP gateway. Independent published MCP transports remain outside the
+// delegator protocol.
+func resolvePublishedMCPRequestHeaders(ctx context.Context, runner executor.Runner, endpoint string) map[string]string {
+	if execctx.IsServerMode(ctx) {
+		return serverMCPHeaders(ctx, executor.Invocation{}, endpoint)
+	}
+	if !isTrustedDingTalkMCPGatewayEndpoint(endpoint) {
+		headers := resolveIdentityHeaders()
+		removeRuntimeContextHeader(headers)
+		removeAgentMetadataHeaders(headers)
+		requestmeta.RemoveDelegatorHeaders(headers)
+		return headers
+	}
+	rtCh := resolveRuntimeContextAsync()
+	headers := resolveIdentityHeaders()
+	removeRuntimeContextHeader(headers)
+	snapshot := resolveAgentMetadataSnapshotForRunner(ctx, runner)
+	headers = applyAgentMetadataSnapshot(headers, snapshot)
+	requestmeta.RemoveDelegatorHeaders(headers)
+	return applyRuntimeContextHeader(headers, <-rtCh)
+}
+
+func resolveAgentMetadataSnapshotForRunner(ctx context.Context, runner executor.Runner) agentMetadataSnapshot {
+	if runtime, ok := runner.(*runtimeRunner); ok && runtime != nil && runtime.agentMetadata != nil {
+		return *runtime.agentMetadata
+	}
+	if snapshot, ok := agentMetadataSnapshotFromContext(ctx); ok {
+		return snapshot
+	}
+	return readAgentMetadataSnapshot()
 }
 
 var runtimeContextResolve = runtimecontext.Resolve
@@ -274,4 +423,17 @@ func pluginRequestHeaders(pluginAuth *PluginAuth) map[string]string {
 		return nil
 	}
 	return headers
+}
+
+// Never collect machine runtime metadata or forward delegator fields on
+// discovery requests. Published endpoints outside the official gateway
+// receive no agent metadata.
+func serverMCPHeaders(ctx context.Context, inv executor.Invocation, endpoint string) map[string]string {
+	h := requestHeaders(ctx, inv)
+	removeRuntimeContextHeader(h)
+	if strings.EqualFold(strings.TrimSpace(inv.CanonicalProduct), mcpMetaServerID) || !isTrustedDingTalkMCPGatewayEndpoint(endpoint) {
+		removeAgentMetadataHeaders(h)
+		requestmeta.RemoveDelegatorHeaders(h)
+	}
+	return h
 }

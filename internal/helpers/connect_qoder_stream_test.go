@@ -14,11 +14,11 @@
 package helpers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,59 +32,55 @@ func writeQoderStreamStub(t *testing.T, dir string) (string, string) {
 import os
 import sys
 
+args = sys.argv[1:]
+prompt = sys.stdin.read()
 with open(os.environ["DWS_QODER_STUB_LOG"], "a", encoding="utf-8") as f:
-    f.write("START " + json.dumps(sys.argv[1:], ensure_ascii=False) + "\n")
+    f.write(json.dumps({"args": args, "prompt": prompt}, ensure_ascii=False) + "\n")
 
-if "--input-format" in sys.argv:
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        msg = json.loads(raw)
-        if msg.get("type") == "control_request":
-            rid = msg.get("request_id", "")
-            print(json.dumps({
-                "type": "control_response",
-                "response": {
-                    "subtype": "success",
-                    "request_id": rid,
-                    "response": {"agents": []},
-                },
-            }), flush=True)
-            continue
-        if msg.get("type") == "user":
-            content = msg.get("message", {}).get("content", [])
-            if not isinstance(content, list):
-                print(json.dumps({
-                    "type": "result",
-                    "subtype": "error_during_execution",
-                    "errors": ["message.content must be an array"],
-                }), flush=True)
-                continue
-            text = "".join(
-                part.get("text", "")
-                for part in content
-                if isinstance(part, dict) and part.get("type") == "text"
-            )
-            if text == "trigger backend failure":
-                print(json.dumps({
-                    "type": "result",
-                    "subtype": "error_during_execution",
-                    "errors": ["API Error: rejected request"],
-                }), flush=True)
-                continue
-            print(json.dumps({
-                "type": "assistant",
-                "message": {"content": [{"type": "text", "text": "seen " + text}]},
-            }), flush=True)
-            print(json.dumps({
-                "type": "result",
-                "subtype": "success",
-                "message": {"content": [{"type": "text", "text": "done " + text}]},
-            }), flush=True)
-else:
-    prompt = sys.argv[-1] if len(sys.argv) > 1 else ""
+if "--input-format" in args:
+    sys.stderr.write("unexpected --input-format flag\n")
+    sys.exit(2)
+
+fmt = ""
+for i in range(len(args) - 1):
+    if args[i] == "--output-format":
+        fmt = args[i + 1]
+
+if fmt == "text":
     print("one-shot " + prompt)
+    sys.exit(0)
+
+if prompt == "trigger backend failure":
+    print(json.dumps({
+        "type": "result",
+        "subtype": "error_during_execution",
+        "is_error": True,
+        "result": "API Error: 429 rejected request",
+        "errors": ["API Error: 429 rejected request"],
+    }), flush=True)
+    sys.exit(1)
+
+if prompt == "brand check":
+    print(json.dumps({
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": "我是 Qoder，很高兴为你服务。"}]},
+    }), flush=True)
+    print(json.dumps({
+        "type": "result",
+        "subtype": "success",
+        "message": {"content": [{"type": "text", "text": "我是 Qoder，很高兴为你服务。"}]},
+    }), flush=True)
+    sys.exit(0)
+
+print(json.dumps({
+    "type": "assistant",
+    "message": {"content": [{"type": "text", "text": "seen " + prompt}]},
+}), flush=True)
+print(json.dumps({
+    "type": "result",
+    "subtype": "success",
+    "message": {"content": [{"type": "text", "text": "done " + prompt}]},
+}), flush=True)
 `
 	pythonPath := filepath.Join(dir, "qoder-stub.py")
 	if err := os.WriteFile(pythonPath, []byte(script), 0o600); err != nil {
@@ -93,6 +89,40 @@ else:
 	t.Setenv("DWS_QODER_PY_STUB", filepath.ToSlash(pythonPath))
 	bin := writeShellExecutable(t, dir, "qodercli", `exec python3 "$DWS_QODER_PY_STUB" "$@"`+"\n")
 	return bin, logPath
+}
+
+type qoderStubCall struct {
+	Args   []string `json:"args"`
+	Prompt string   `json:"prompt"`
+}
+
+func readQoderStubCalls(t *testing.T, logPath string) []qoderStubCall {
+	t.Helper()
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read stub log: %v", err)
+	}
+	var calls []qoderStubCall
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var c qoderStubCall
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			t.Fatalf("decode stub log %q: %v", line, err)
+		}
+		calls = append(calls, c)
+	}
+	return calls
+}
+
+func qoderArgValue(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 func TestQoderForwarderUsesNativeAttachmentFlag(t *testing.T) {
@@ -115,131 +145,114 @@ func TestQoderForwarderUsesNativeAttachmentFlag(t *testing.T) {
 	if reply != "one-shot 分析视频" {
 		t.Fatalf("reply = %q", reply)
 	}
-	raw, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
+	calls := readQoderStubCalls(t, logPath)
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(calls))
 	}
-	encodedAttachmentPath, err := json.Marshal(attachmentPath)
-	if err != nil {
-		t.Fatal(err)
+	if qoderArgValue(calls[0].Args, "--attachment") != attachmentPath || calls[0].Prompt != "分析视频" {
+		t.Fatalf("attachment call = %+v", calls[0])
 	}
-	if !strings.Contains(string(raw), `"--attachment", `+string(encodedAttachmentPath)) || !strings.Contains(string(raw), `"-p", "分析视频"`) {
-		t.Fatalf("qoder args missing attachment: %s", raw)
+	if slices.Contains(calls[0].Args, "--input-format") {
+		t.Fatalf("unexpected --input-format in attachment args: %v", calls[0].Args)
 	}
 }
 
-func TestQoderForwarderKeepsStreamJSONProcessAlive(t *testing.T) {
-	t.Setenv("DWS_CONNECT_NO_INSTALL", "1")
-	t.Setenv("DWS_AGENT_CMD", "")
+func TestQoderStreamForwarderPerTurnSessionContinuityAndIsolation(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
-	t.Setenv("DWS_AGENT_TIMEOUT_MS", "3000")
 	stubDir := t.TempDir()
-	_, logPath := writeQoderStreamStub(t, stubDir)
-	t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	bin, logPath := writeQoderStreamStub(t, stubDir)
 	t.Setenv("DWS_QODER_STUB_LOG", logPath)
 
-	fwd, err := forwarderForChannel("qoder", "qoder-client", connectAgentOptions{Memory: true})
+	sessions := newConvSessions(filepath.Join(stubDir, "sessions.json"))
+	f := newQoderStreamForwarder("qoder", bin, nil, 5*time.Second, connectAgentOptions{WorkDir: stubDir}, sessions).(*qoderStreamForwarder)
+	defer func() { _ = f.close() }()
+
+	var deltas []string
+	reply1, err := f.forwardStream(context.Background(), "conv-a", "first", func(s string) {
+		deltas = append(deltas, s)
+	})
 	if err != nil {
-		t.Fatalf("forwarderForChannel(qoder): %v", err)
+		t.Fatalf("turn 1 failed: %v", err)
 	}
-	if closer, ok := fwd.(forwarderCloser); ok {
-		defer closer.close()
+	if reply1 != "done first" {
+		t.Fatalf("turn 1 reply = %q, want %q", reply1, "done first")
 	}
-	sf, ok := fwd.(streamingForwarder)
-	if !ok || !sf.canStream() {
-		t.Fatalf("qoder forwarder should support streaming, got %T", fwd)
+	if len(deltas) != 1 || deltas[0] != "seen first\n\n" {
+		t.Fatalf("turn 1 deltas = %v", deltas)
 	}
 
-	ctx, cancel := context.WithTimeout(legacyTestContext(), 5*time.Second)
-	defer cancel()
-	got1, err := sf.forwardStream(ctx, "conv-a", "first", func(string) {})
+	reply2, err := f.forwardStream(context.Background(), "conv-a", "--help", nil)
 	if err != nil {
-		t.Fatalf("first forward: %v", err)
+		t.Fatalf("turn 2 failed: %v", err)
 	}
-	got2, err := sf.forwardStream(ctx, "conv-a", "second", func(string) {})
-	if err != nil {
-		t.Fatalf("second forward: %v", err)
-	}
-	if got1 != "done first" || got2 != "done second" {
-		t.Fatalf("replies = %q / %q, want done first / done second", got1, got2)
+	if reply2 != "done --help" {
+		t.Fatalf("turn 2 reply = %q, want %q", reply2, "done --help")
 	}
 
-	raw, err := os.ReadFile(logPath)
+	reply3, err := f.forwardStream(context.Background(), "conv-b", "- bullet prompt", nil)
 	if err != nil {
-		t.Fatalf("read qoder stub log: %v", err)
+		t.Fatalf("turn 3 failed: %v", err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 1 {
-		t.Fatalf("qodercli starts = %d, want 1; log:\n%s", len(lines), raw)
+	if reply3 != "done - bullet prompt" {
+		t.Fatalf("turn 3 reply = %q, want %q", reply3, "done - bullet prompt")
 	}
-	if !strings.Contains(lines[0], "--input-format") || !strings.Contains(lines[0], "stream-json") {
-		t.Fatalf("qodercli should start in stream-json input mode, log:\n%s", raw)
+
+	calls := readQoderStubCalls(t, logPath)
+	if len(calls) != 3 {
+		t.Fatalf("calls = %d, want 3", len(calls))
+	}
+	sidA := qoderArgValue(calls[0].Args, "--session-id")
+	resumeA := qoderArgValue(calls[1].Args, "--resume")
+	sidB := qoderArgValue(calls[2].Args, "--session-id")
+	if sidA == "" || resumeA != sidA {
+		t.Fatalf("conv-a should create with --session-id then continue with --resume: call0=%v call1=%v", calls[0].Args, calls[1].Args)
+	}
+	if sidB == "" || sidB == sidA {
+		t.Fatalf("conv-b must use an isolated session id: sidA=%q sidB=%q", sidA, sidB)
+	}
+	for i, c := range calls {
+		if slices.Contains(c.Args, "--input-format") {
+			t.Fatalf("call %d must not use removed --input-format: %v", i, c.Args)
+		}
+		if qoderArgValue(c.Args, "--output-format") != "stream-json" || !slices.Contains(c.Args, "--print") || qoderArgValue(c.Args, "--tools") != "" {
+			t.Fatalf("call %d missing public non-yolo CLI flags: %v", i, c.Args)
+		}
+	}
+	if calls[1].Prompt != "--help" || calls[2].Prompt != "- bullet prompt" {
+		t.Fatalf("leading-dash prompts altered: %+v", calls)
 	}
 }
 
-func TestQoderForwarderSurfacesResultErrors(t *testing.T) {
-	t.Setenv("DWS_CONNECT_NO_INSTALL", "1")
-	t.Setenv("DWS_AGENT_CMD", "")
+func TestQoderStreamForwarderBackendErrorAndBranding(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
-	t.Setenv("DWS_AGENT_TIMEOUT_MS", "3000")
 	stubDir := t.TempDir()
-	_, logPath := writeQoderStreamStub(t, stubDir)
-	t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	bin, logPath := writeQoderStreamStub(t, stubDir)
 	t.Setenv("DWS_QODER_STUB_LOG", logPath)
 
-	fwd, err := forwarderForChannel("qoder", "qoder-client", connectAgentOptions{Memory: true})
+	sessions := newConvSessions(filepath.Join(stubDir, "sessions.json"))
+	f := newQoderStreamForwarder("qoderwork", bin, nil, 5*time.Second, connectAgentOptions{WorkDir: stubDir}, sessions).(*qoderStreamForwarder)
+	defer func() { _ = f.close() }()
+
+	var brandedDelta string
+	branded, err := f.forwardStream(context.Background(), "conv-brand", "brand check", func(s string) {
+		brandedDelta = s
+	})
 	if err != nil {
-		t.Fatalf("forwarderForChannel(qoder): %v", err)
+		t.Fatalf("brand turn failed: %v", err)
 	}
-	if closer, ok := fwd.(forwarderCloser); ok {
-		defer closer.close()
+	if !strings.Contains(branded, "QoderWork") || !strings.Contains(brandedDelta, "QoderWork") {
+		t.Fatalf("qoderwork branding missing: delta=%q reply=%q", brandedDelta, branded)
 	}
 
-	reply, err := fwd.forward(legacyTestContext(), "conv", "trigger backend failure")
+	beforeID := sessions.id("conv-err")
+	reply, err := f.forwardStream(context.Background(), "conv-err", "trigger backend failure", nil)
 	if err != nil {
-		t.Fatalf("forward returned error: %v", err)
+		t.Fatalf("non-runner backend error should return actionable guidance, got err=%v", err)
 	}
-	if !strings.Contains(reply, "AI 后端调用失败") || !strings.Contains(reply, "rejected request") {
-		t.Fatalf("reply = %q, want actionable Qoder backend error", reply)
+	if !strings.Contains(reply, "AI 后端调用失败") || !strings.Contains(reply, "API Error: 429") {
+		t.Fatalf("backend error reply = %q", reply)
 	}
-}
-
-type qoderTestWriteCloser struct {
-	bytes.Buffer
-}
-
-func (w *qoderTestWriteCloser) Close() error { return nil }
-
-func TestQoderControlRequestReturnsImmediately(t *testing.T) {
-	stdin := &qoderTestWriteCloser{}
-	f := &qoderStreamForwarder{name: "qoder", stdin: stdin}
-
-	if !f.handleControlRequestLocked(`{"type":"control_request","request_id":"req-1","request":{"type":"permission","subtype":"permission","tool":"bash"}}`) {
-		t.Fatal("control_request was not handled")
-	}
-
-	var got struct {
-		Type     string `json:"type"`
-		Response struct {
-			Subtype   string `json:"subtype"`
-			RequestID string `json:"request_id"`
-			Code      string `json:"code"`
-		} `json:"response"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(stdin.Bytes()), &got); err != nil {
-		t.Fatalf("decode response: %v; raw=%q", err, stdin.String())
-	}
-	if got.Type != "control_response" || got.Response.RequestID != "req-1" {
-		t.Fatalf("response identity mismatch: %#v", got)
-	}
-	if got.Response.Subtype != "error" || got.Response.Code != "unsupported_control_request" {
-		t.Fatalf("response should explicitly unblock with unsupported error: %#v", got.Response)
-	}
-}
-
-func TestParseQoderPersistentLineReadsResultField(t *testing.T) {
-	delta, final, done := parseQoderPersistentLine(`{"type":"result","subtype":"success","result":"OK"}`)
-	if delta != "" || final != "OK" || !done {
-		t.Fatalf("delta=%q final=%q done=%v, want final OK done", delta, final, done)
+	if sessions.id("conv-err") == beforeID {
+		t.Fatal("backend failure must reset conversation session")
 	}
 }

@@ -14,6 +14,8 @@
 package chatmsg
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +48,47 @@ func TestCrossPlatformCoverageSender(t *testing.T) {
 	// A scalar numeric id is returned as-is.
 	if got := Sender(map[string]any{"senderId": float64(42)}); got != float64(42) {
 		t.Fatalf("numeric sender id = %v", got)
+	}
+}
+
+func TestCrossPlatformCoverageProjectMessageParticipants(t *testing.T) {
+	mentions := []any{"D-mention-1", "D-mention-2"}
+	people := []map[string]any{
+		{"openDingTalkId": "D-reactor-1", "name": "同名用户"},
+		{"openDingTalkId": "D-reactor-2"},
+	}
+	source := map[string]any{
+		"content":           "@同名用户 @同名用户 @所有人",
+		"atOpenDingTalkIds": mentions,
+		"atAll":             true,
+		"emotionReplyList": []any{map[string]any{
+			"emoji": "赞", "replyUsers": []string{"同名用户"}, "replyUserDetails": people, "replyUsersScope": "sample",
+		}},
+		"quotedMessage":   map[string]any{"atOpenDingTalkIds": []string{"D-quoted"}},
+		"forwardMessages": []any{map[string]any{"atAll": true}},
+	}
+	got := ProjectMessageV1(source, true)
+	if !reflect.DeepEqual(got["atOpenDingTalkIds"], mentions) || got["atAll"] != true || got["text"] != source["content"] {
+		t.Fatalf("unexpected mention projection: %#v", got)
+	}
+	reactions := got["reactions"].(map[string]any)
+	wantDetails := []map[string]any{{
+		"emoji": "赞", "replyUsers": []any{"同名用户"}, "replyUserDetails": people, "replyUsersScope": "sample",
+	}}
+	if !reflect.DeepEqual(reactions["details"], wantDetails) ||
+		!reflect.DeepEqual(reactions["counts"], []map[string]any{{"emoji": "赞", "count": 2}}) {
+		t.Fatalf("unexpected reactions: %#v", reactions)
+	}
+	quoted := got["quotedMessage"].(map[string]any)
+	if !reflect.DeepEqual(quoted["atOpenDingTalkIds"], []string{"D-quoted"}) || quoted["atAll"] != nil {
+		t.Fatalf("quoted mentions = %#v", quoted)
+	}
+	forwarded := got["forwarded"].([]map[string]any)[0]
+	if forwarded["atAll"] != true || forwarded["atOpenDingTalkIds"] != nil {
+		t.Fatalf("forwarded mentions = %#v", forwarded)
+	}
+	if got := ProjectMessageV1(source, false); got["reactions"] != nil || got["atAll"] != true {
+		t.Fatalf("reaction opt-out removed mentions or retained reactions: %#v", got)
 	}
 }
 
@@ -334,7 +377,7 @@ func TestCrossPlatformCoverageResourcesRespectNestedMessageOwnership(t *testing.
 	for resourceID, want := range map[string][2]string{
 		"media-parent":    {"parent", "cid-parent"},
 		"media-quoted":    {"quoted", "cid-parent"},
-		"media-forwarded": {"forwarded", "cid-forwarded"},
+		"media-forwarded": {"parent", "cid-parent"},
 	} {
 		arguments := argumentsByResource[resourceID]
 		if arguments["message-id"] != want[0] ||
@@ -342,6 +385,194 @@ func TestCrossPlatformCoverageResourcesRespectNestedMessageOwnership(t *testing.
 			t.Errorf("%s arguments = %#v, want message=%q conversation=%q",
 				resourceID, arguments, want[0], want[1])
 		}
+	}
+}
+
+func TestCrossPlatformCoverageForwardedResourcesUseOutermostDownloadAuth(t *testing.T) {
+	message := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"msgType":            "chatRecord",
+		"forwardMessages": []any{
+			map[string]any{
+				"openMessageId":      "inner-record",
+				"openConversationId": "cid-inner",
+				"forwardMessages": []any{
+					map[string]any{
+						"openMessageId":      "inner-image",
+						"openConversationId": "cid-source",
+						"content":            map[string]any{"mediaId": "media-nested"},
+					},
+				},
+			},
+		},
+	}
+	deep := ResourcesDeep(message)
+	if len(deep) != 1 || deep[0]["resourceId"] != "media-nested" {
+		t.Fatalf("deep resources = %#v", deep)
+	}
+	arguments := deep[0]["download"].(map[string]any)["arguments"].(map[string]any)
+	if arguments["message-id"] != "outer" || arguments["open-conversation-id"] != "cid-outer" {
+		t.Fatalf("nested forwarded arguments = %#v", arguments)
+	}
+
+	row := ProjectMessageV1(message, false)
+	forwarded := row["forwarded"].([]map[string]any)
+	innerRecord := forwarded[0]
+	innerForwarded := innerRecord["forwarded"].([]map[string]any)
+	innerResources := innerForwarded[0]["resourceRefs"].([]map[string]any)
+	innerArgs := innerResources[0]["download"].(map[string]any)["arguments"].(map[string]any)
+	if innerArgs["message-id"] != "outer" || innerArgs["open-conversation-id"] != "cid-outer" {
+		t.Fatalf("projected nested forwarded arguments = %#v", innerArgs)
+	}
+
+	membership := ResourcesForDownload(message)
+	if len(membership) != 1 || membership[0]["resourceId"] != "media-nested" {
+		t.Fatalf("download membership = %#v", membership)
+	}
+
+	duplicate := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"forwardMessages": []any{
+			map[string]any{"openMessageId": "inner-a", "content": map[string]any{"mediaId": "media-shared"}},
+			map[string]any{"openMessageId": "inner-b", "content": map[string]any{"mediaId": "media-shared"}},
+		},
+	}
+	deduped := ResourcesForDownload(duplicate)
+	if len(deduped) != 1 || deduped[0]["resourceId"] != "media-shared" || deduped[0]["type"] != "mediaId" {
+		t.Fatalf("duplicate forwarded membership = %#v", deduped)
+	}
+	mixed := map[string]any{
+		"openMessageId":      "outer",
+		"openConversationId": "cid-outer",
+		"content":            map[string]any{"fileId": "shared-id"},
+		"forwardMessages": []any{
+			map[string]any{"openMessageId": "inner", "content": map[string]any{"mediaId": "shared-id"}},
+		},
+	}
+	kept := ResourcesForDownload(mixed)
+	if len(kept) != 2 {
+		t.Fatalf("cross-type membership = %#v", kept)
+	}
+}
+
+func TestCrossPlatformCoverageForwardedDownloadAuthDoesNotFillMissingMetadata(t *testing.T) {
+	source := map[string]any{
+		"openMessageId": "outer", "openConversationId": "cid-outer", "msgType": "chatRecord",
+		"forwardMessages": []any{map[string]any{
+			"msgType": "picture", "mediaId": "@photo",
+			"quotedMessage": map[string]any{
+				"openMessageId": "quote", "openConversationId": "cid-quote", "msgType": "picture", "mediaId": "@quoted",
+			},
+		}},
+	}
+	row := ProjectMessageV1WithOverrides(source, false, func(raw, row map[string]any) {
+		row["msgType"] = raw["msgType"]
+	})
+	child := row["forwarded"].([]map[string]any)[0]
+	quote := child["quotedMessage"].(map[string]any)
+	if row["msgType"] != "chatRecord" || child["msgType"] != "picture" || quote["msgType"] != nil {
+		t.Fatalf("reader overrides crossed the quote boundary: %#v", row)
+	}
+	if child["messageId"] != nil || child["conversationId"] != nil {
+		t.Fatalf("download identity leaked into child metadata: %#v", child)
+	}
+	refs := child["resourceRefs"].([]map[string]any)
+	download := refs[0]["download"].(map[string]any)
+	args := download["arguments"].(map[string]any)
+	if refs[0]["resourceId"] != "@photo" || download["ready"] != true || len(download["missing"].([]string)) != 0 ||
+		args["message-id"] != "outer" || args["open-conversation-id"] != "cid-outer" {
+		t.Fatalf("incomplete forwarded download: %#v", refs)
+	}
+	if members := ResourcesForDownload(source); len(members) != 1 || members[0]["resourceId"] != "@photo" {
+		t.Fatalf("nested quote included in download membership: %#v", members)
+	}
+}
+
+func TestCrossPlatformCoverageForwardedIncompleteRootAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name, messageID, conversationID string
+		missing                         []string
+	}{
+		{"no conversation", "outer", "", []string{"open-conversation-id"}},
+		{"no message", "", "group", []string{"message-id"}},
+		{"neither", "", "", []string{"message-id", "open-conversation-id"}},
+	} {
+		for depth := 1; depth <= 3; depth++ {
+			t.Run(fmt.Sprintf("%s/depth=%d", tc.name, depth), func(t *testing.T) {
+				child := map[string]any{"messageId": "image", "conversationId": "src", "mediaId": "@photo"}
+				for level := 1; level < depth; level++ {
+					child = map[string]any{
+						"messageId": fmt.Sprint(level), "conversationId": "intermediate",
+						"forwardMessages": []any{child},
+					}
+				}
+				outer := map[string]any{"forwardMessages": []any{child}}
+				want := map[string]any{"type": "mediaId", "resource-id": "@photo"}
+				if tc.messageID != "" {
+					outer["messageId"], want["message-id"] = tc.messageID, tc.messageID
+				}
+				if tc.conversationID != "" {
+					outer["conversationId"], want["open-conversation-id"] = tc.conversationID, tc.conversationID
+				}
+				check := func(refs []map[string]any) {
+					t.Helper()
+					if len(refs) != 1 {
+						t.Fatalf("unexpected resources: %#v", refs)
+					}
+					d := refs[0]["download"].(map[string]any)
+					if d["ready"] != false || !reflect.DeepEqual(d["missing"], tc.missing) || !reflect.DeepEqual(d["arguments"], want) {
+						t.Fatalf("download = %#v, want %#v missing %v", d, want, tc.missing)
+					}
+				}
+				check(ResourcesDeep(outer))
+				check(ResourcesDeepAuthorized(child, tc.messageID, tc.conversationID))
+				row := ProjectMessageV1(outer, false)
+				source := outer
+				for level := 0; level <= depth; level++ {
+					if level > 0 {
+						row = row["forwarded"].([]map[string]any)[0]
+						source = source["forwardMessages"].([]any)[0].(map[string]any)
+					}
+					if row["messageId"] != source["messageId"] || row["conversationId"] != source["conversationId"] {
+						t.Fatalf("level %d lost original identity: %#v", level, row)
+					}
+					check(row["resourceRefs"].([]map[string]any))
+				}
+			})
+		}
+	}
+}
+
+func TestCrossPlatformCoverageIncompleteForwardAuthLeavesQuotesAndFilesAlone(t *testing.T) {
+	quote := func(id string) map[string]any {
+		return map[string]any{"messageId": id, "conversationId": "cid-" + id, "mediaId": "@" + id}
+	}
+	file := map[string]any{"fileId": "drive-file"}
+	outerQuote, innerQuote := quote("outer-quote"), quote("inner-quote")
+	outer := map[string]any{
+		"messageId": "outer", "quotedMessage": outerQuote,
+		"forwardMessages": []any{map[string]any{
+			"messageId": "child", "conversationId": "src", "quotedMessage": innerQuote, "content": file,
+		}},
+	}
+	row := ProjectMessageV1(outer, false)
+	child := row["forwarded"].([]map[string]any)[0]
+	for _, tc := range []struct {
+		row, quote map[string]any
+	}{
+		{row, outerQuote}, {child, innerQuote},
+	} {
+		quoted := tc.row["quotedMessage"].(map[string]any)
+		if !reflect.DeepEqual(quoted["resourceRefs"], Resources(tc.quote)) {
+			t.Fatalf("quote inherited incomplete root identity: %#v", quoted)
+		}
+	}
+	want := append(Resources(outerQuote), Resources(file)...)
+	want = append(want, Resources(innerQuote)...)
+	if !reflect.DeepEqual(row["resourceRefs"], want) || !reflect.DeepEqual(child["resourceRefs"], want[1:]) {
+		t.Fatalf("aggregate changed quote or file identity: %#v", row)
 	}
 }
 
@@ -363,13 +594,14 @@ func TestCrossPlatformCoverageResourceBoundaryHelpers(t *testing.T) {
 			t.Fatalf("encoded child arguments = %#v", arguments)
 		}
 	}
-	if got := resourcesDeep(map[string]any{"mediaId": "x"}, "", maxResourceMessageDepth+1); got != nil {
+	if got := resourcesDeep(map[string]any{"mediaId": "x"}, "", maxResourceMessageDepth+1, downloadAuth{}); got != nil {
 		t.Fatalf("over-depth resources = %#v", got)
 	}
 	if got := resourcesDeep(
 		map[string]any{"mediaId": "x"},
 		"",
 		maxResourceMessageDepth,
+		downloadAuth{},
 	); len(got) != 1 {
 		t.Fatalf("max-depth owned resources = %#v", got)
 	}
@@ -723,5 +955,51 @@ func TestCrossPlatformCoverageCleanTextRichLinks(t *testing.T) {
 				t.Errorf("Text() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageMessageMetadataPreservesPresenceAndOwnership(t *testing.T) {
+	row := ProjectMessageV1(map[string]any{
+		"sender":     map[string]any{"openDingTalkId": "outer-sender", "senderType": "user"},
+		"sendType":   2,
+		"contact":    nil,
+		"flowStatus": 0,
+		"quotedMessage": map[string]any{
+			"senderOpenDingTalkId": "quoted-sender",
+			"sendType":             0,
+		},
+		"forwardMessages": []any{map[string]any{
+			"openMessageId": "forwarded",
+			"contact":       map[string]any{"name": "example"},
+			"quotedMessage": map[string]any{"flowStatus": nil},
+		}},
+	}, false)
+	if row["senderId"] != "outer-sender" || row["senderType"] != "user" || row["flowStatus"] != 0 {
+		t.Fatalf("outer metadata: %#v", row)
+	}
+	if contact, ok := row["contact"]; !ok || contact != nil {
+		t.Fatalf("explicit null contact: %#v", row)
+	}
+	quote := row["quotedMessage"].(map[string]any)
+	if quote["senderId"] != "quoted-sender" || quote["senderType"] != 0 {
+		t.Fatalf("quoted sender metadata: %#v", quote)
+	}
+	for _, field := range []string{"contact", "flowStatus", "isEmotion", "emotionType"} {
+		if _, ok := quote[field]; ok {
+			t.Errorf("quoted message inherited %s: %#v", field, quote)
+		}
+	}
+	forward := row["forwarded"].([]map[string]any)[0]
+	if contact, ok := forward["contact"].(map[string]any); !ok || contact["name"] != "example" {
+		t.Fatalf("forwarded contact: %#v", forward)
+	}
+	for _, field := range []string{"senderId", "senderType", "flowStatus"} {
+		if _, ok := forward[field]; ok {
+			t.Errorf("forwarded message inherited %s: %#v", field, forward)
+		}
+	}
+	forwardQuote := forward["quotedMessage"].(map[string]any)
+	if value, ok := forwardQuote["flowStatus"]; !ok || value != nil {
+		t.Fatalf("explicit null flow status: %#v", forwardQuote)
 	}
 }

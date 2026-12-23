@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 )
@@ -43,7 +44,7 @@ var oauthHTTPClient = &http.Client{
 var (
 	oauthListen               = net.Listen
 	oauthOpenBrowser          = openBrowser
-	resolveAuthRuntimeContext = runtimecontext.Resolve
+	resolveAuthRuntimeContext = func() runtimecontext.Result { return runtimecontext.ResolveWithTimeout(runtimecontext.LoginTimeout) }
 	oauthLoginTimeout         = 5 * time.Minute
 	oauthApprovalTimeout      = 10 * time.Minute
 	oauthPollInterval         = 5 * time.Second
@@ -1003,6 +1004,9 @@ func (p *OAuthProvider) refreshFromOrgSlot(ctx context.Context, current *TokenDa
 	if corpID == "" {
 		return nil, fmt.Errorf("current token has no corpId")
 	}
+	// The first exchange may have outlived its Keychain preflight. Recheck
+	// the mirror before consuming its distinct refresh token.
+	keychain.InvalidateDEKCache(keychain.Service)
 	orgData, err := tokenLoadKeychainForCorpID(corpID)
 	if err != nil {
 		return nil, err
@@ -1058,6 +1062,7 @@ func (p *OAuthProvider) recoverRefreshFromLegacyGlobalSlot(ctx context.Context, 
 		"user_id", strings.TrimSpace(selected.UserID),
 		"refresh_error_code", exchangeErr.Code,
 	)
+	keychain.InvalidateDEKCache(keychain.Service)
 	legacy, loadErr := tokenLoadKeychain()
 	if loadErr != nil {
 		logging.AuthDebug("auth.refresh.legacy_recovery.failed", "step", "load_legacy", "error", loadErr)

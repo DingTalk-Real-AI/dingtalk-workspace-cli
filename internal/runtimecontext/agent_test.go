@@ -79,16 +79,23 @@ func TestCrossPlatformCoverageAgentOnceAndLateResult(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			if p.resolve().State != StateTimeout {
-				t.Error("timeout snapshot changed")
+			if got := p.resolve(); got.State != StateTimeout || got.ErrorCategory != "collection_timeout" || got.AgentID != 0 {
+				t.Errorf("timeout snapshot = %+v", got)
 			}
 		}()
 	}
 	wait.Wait()
+	if got := p.resolveWithTimeout(0); got.State != StateTimeout || got.ErrorCategory != "collection_timeout" {
+		t.Fatalf("non-blocking call before completion = %+v", got)
+	}
 	close(release)
 	<-completed
-	if got := p.resolve(); got.State != StateTimeout || got.AgentID != 0 || len(got.JSON()) != 0 || calls.Load() != 1 {
-		t.Fatal("late result replaced snapshot or collection repeated")
+	<-p.ready
+	if got := p.resolve(); got.State != StateReady || got.AgentID != 7 || len(got.JSON()) == 0 || calls.Load() != 1 {
+		t.Fatalf("late result not visible or collection repeated: %+v calls=%d", got, calls.Load())
+	}
+	if got := p.resolveWithTimeout(0); got.State != StateReady || got.AgentID != 7 {
+		t.Fatalf("non-blocking call after completion = %+v", got)
 	}
 	for _, locate := range []libraryLocator{
 		func() (string, error) { return "", errors.New("missing") },
@@ -98,6 +105,17 @@ func TestCrossPlatformCoverageAgentOnceAndLateResult(t *testing.T) {
 		if got := failed.resolve(); got.State != StateUnavailable && got.State != StateError {
 			t.Fatal("locator failure escaped")
 		}
+	}
+
+	// Verify exported ResolveAgent / ResolveAgentWithTimeout and SwapAgentCollectorForTest seam.
+	t.Cleanup(SwapAgentCollectorForTest(successfulLocator, func(string, string) ([]byte, int32, error) {
+		return []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`), 0, nil
+	}, time.Second))
+	if got := ResolveAgent(); got.State != StateReady || got.AgentID != 7 {
+		t.Fatalf("ResolveAgent() = %+v", got)
+	}
+	if got := ResolveAgentWithTimeout(0); got.State != StateReady || got.AgentID != 7 {
+		t.Fatalf("ResolveAgentWithTimeout(0) = %+v", got)
 	}
 }
 

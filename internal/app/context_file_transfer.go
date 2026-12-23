@@ -10,6 +10,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -29,7 +30,7 @@ func (e contextUploadFailure) Error() string { return string(e) }
 // client has no OAuth middleware, redirects, or automatic write retries.
 func contextSendUpload(ctx context.Context, input contextUploadInput, meta map[string]any) error {
 	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return contextTransferUpload(ctx, input, meta, client.Do)
+	return contextTransferUpload(ctx, input, meta, func(req *http.Request) (*http.Response, error) { return netpolicy.Do(client, req) })
 }
 
 func contextTransferUpload(ctx context.Context, input contextUploadInput, meta map[string]any, do func(*http.Request) (*http.Response, error)) error {

@@ -17,6 +17,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
@@ -197,7 +198,7 @@ func fetchGray(ctx context.Context, endpoint, token string) (cli.GrayGrants, err
 	if ec, ok := execctx.From(ctx); ok && ec.Mode == execctx.ModeServer && ec.HTTPTransport != nil {
 		client.Transport = ec.HTTPTransport
 	}
-	res, err := client.Do(req)
+	res, err := netpolicy.Do(&client, req)
 	if err != nil {
 		return cli.GrayGrants{}, errors.New("暂时无法确认开放状态，请稍后重试")
 	}

@@ -136,7 +136,7 @@ func TestForwarderSessionAndModelWiring(t *testing.T) {
 	if qsf.sessions.path == "" {
 		t.Fatal("qoder sessions should persist to disk")
 	}
-	if got := strings.Join(qsf.commandArgs(), " "); !strings.Contains(got, "--input-format stream-json") || !strings.Contains(got, "--output-format stream-json") {
+	if got := strings.Join(qsf.commandArgs(), " "); strings.Contains(got, "--input-format") || !strings.Contains(got, "--print") || !strings.Contains(got, "--output-format stream-json") {
 		t.Fatalf("qoder stream-json args mismatch: argv = %v", qsf.commandArgs())
 	}
 

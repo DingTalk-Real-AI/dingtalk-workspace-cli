@@ -46,6 +46,7 @@ var (
 	stopAlive               = process.Alive
 	stopFindProcess         = os.FindProcess
 	stopSignalProcess       = func(proc *os.Process, signal os.Signal) error { return proc.Signal(signal) }
+	errStopDial             = errors.New("busctl: dial bus for stop")
 	stopDial                = transport.Dial
 	stopRequest             = requestBusStop
 	stopWaitForBusExit      = waitForBusExit
@@ -95,7 +96,7 @@ func Stop(cfg StopConfig) error {
 		return fmt.Errorf("busctl: find process %d: %w", pid, err)
 	}
 	if strings.TrimSpace(cfg.IPCEndpoint) != "" {
-		if err := stopRequest(cfg.IPCEndpoint); err == nil && stopWaitForBusExit(pid, cfg.Timeout) {
+		if requestBusStopAny(cfg.WorkDir, cfg.IPCEndpoint, pid) == nil && stopWaitForBusExit(pid, cfg.Timeout) {
 			return nil
 		}
 	}
@@ -135,10 +136,25 @@ func Stop(cfg StopConfig) error {
 	return fmt.Errorf("busctl: bus pid=%d did not exit within %s", pid, cfg.Timeout)
 }
 
+// Never resend a stop after a successful connection. The daemon may have
+// processed it even if the reply was lost.
+func requestBusStopAny(workDir, primary string, pid int) error {
+	err := stopRequest(primary)
+	if !errors.Is(err, errStopDial) {
+		return err
+	}
+	for _, fallback := range discoverFallbackEndpoints(workDir, primary, pid) {
+		if fbErr := stopRequest(fallback); !errors.Is(fbErr, errStopDial) {
+			return fbErr
+		}
+	}
+	return err
+}
+
 func requestBusStop(endpoint string) error {
 	conn, err := stopDial(endpoint)
 	if err != nil {
-		return fmt.Errorf("busctl: dial bus for stop: %w", err)
+		return fmt.Errorf("%w: %w", errStopDial, err)
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(DefaultStatusRPCTimeout))

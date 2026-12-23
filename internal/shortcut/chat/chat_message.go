@@ -384,7 +384,10 @@ func listMessageProjectOne(m map[string]any) map[string]any {
 }
 
 func listMessageProjectOneWithReactions(m map[string]any, includeReactions bool) map[string]any {
-	row := chatmsg.ProjectMessageV1(m, includeReactions)
+	return chatmsg.ProjectMessageV1WithOverrides(m, includeReactions, applyListMessageFields)
+}
+
+func applyListMessageFields(m, row map[string]any) {
 	if original, ok := m[messageDecryptFailedOriginalContentKey].(string); ok && strings.TrimSpace(original) != "" {
 		row["text"] = original
 	}
@@ -397,15 +400,9 @@ func listMessageProjectOneWithReactions(m map[string]any, includeReactions bool)
 	}
 	// Keep the historical mget/list msgType alias while adding the canonical
 	// messageType field from MessageViewV1.
-	if messageType := chatmsg.MessageType(m); messageType != nil {
+	if messageType := row["messageType"]; messageType != nil {
 		row["msgType"] = messageType
 	}
-	if forwarded := chatmsg.Forwarded(m, func(item map[string]any) map[string]any {
-		return listMessageProjectOneWithReactions(item, includeReactions)
-	}); len(forwarded) > 0 {
-		row["forwarded"] = forwarded
-	}
-	return row
 }
 
 // listMessagesResolveList locates the list payload, tolerating a bare top-level
@@ -1031,7 +1028,7 @@ var MessagesMget = shortcut.Shortcut{
 	Service:     "chat",
 	Command:     "+messages-mget",
 	Product:     "im",
-	Description: "根据消息 ID 批量查询消息（最多 50 条）",
+	Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
 	Intent:      "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。",
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
@@ -1051,14 +1048,14 @@ var MessagesMget = shortcut.Shortcut{
 			CLIPath:        "chat +messages-mget",
 			PrimaryCLIPath: "chat +messages-mget",
 		},
-		Description: "根据消息 ID 批量查询消息（最多 50 条）",
+		Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条）",
+			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
 			UseWhen:      []string{"当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws chat +messages-mget --msg-ids msgId1,msgId2"},
@@ -1305,6 +1302,9 @@ func DownloadMessageResourcesWithCause(
 		data, callErr := resolveMessageResourceDownloadData(
 			rt, resourceType, resourceID, messageID, conversationID)
 		if callErr != nil {
+			if owner := messageForResourceDownload(messages, messageID, conversationID); owner != nil {
+				callErr = clarifyMergedForwardDownloadError(owner, resourceID, callErr)
+			}
 			if firstCause == nil {
 				firstCause = callErr
 			}
@@ -2355,6 +2355,8 @@ func listPinProject(data map[string]any) []map[string]any {
 			continue
 		}
 		row := map[string]any{}
+		chatmsg.CopyEmotionFields(row, m)
+		chatmsg.CopyMentionFields(row, m)
 		if v, ok := listPinFirst(m, "openMessageId", "openMsgId", "messageId", "msgId"); ok {
 			row["messageId"] = v
 		}

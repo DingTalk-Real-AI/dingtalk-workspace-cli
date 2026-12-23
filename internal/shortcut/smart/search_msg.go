@@ -55,7 +55,7 @@ var SearchMsg = shortcut.Shortcut{
 	Command:       "+search-msg",
 	Aliases:       []string{"+messages-search"},
 	Product:       "im",
-	Description:   "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化",
+	Description:   "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 	Intent:        searchMsgIntent,
 	Risk:          shortcut.RiskRead,
 	Safety: contract.SafetySpec{
@@ -71,14 +71,14 @@ var SearchMsg = shortcut.Shortcut{
 			PrimaryCLIPath: "chat +search-msg",
 			Aliases:        []string{"chat +messages-search"},
 		},
-		Description: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化",
+		Description: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed message-query adapter: it combines structured predicates, cursor pagination, batched detail enrichment, stable identity checks, completeness accounting, and optional safe resource downloads.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化",
+			AgentSummary: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 			UseWhen:      []string{searchMsgIntent},
 			AvoidWhen: []string{
 				"跨文档、邮件和消息按主题发现内容时使用 aisearch enterprise；查询当前用户参与的发送、接收、创建或分享行为轨迹时使用 aisearch behavior",
@@ -446,7 +446,7 @@ var SearchMsg = shortcut.Shortcut{
 		if hasMore && nextCursor != "" && nextCursor != "<nil>" {
 			payload["nextCursor"] = nextCursor
 		}
-		attachChatMessageContinuation(payload, "chat +search-msg")
+		attachChatMessageContinuation(payload, "chat +search-msg", false)
 		attachSearchMsgEnrichmentRetries(payload, failures)
 		failureCountBeforeDownloads := len(failures)
 		if rt.Bool("download-resources") {
@@ -1356,24 +1356,16 @@ func searchMsgItems(data map[string]any) []map[string]any {
 	return chatmsg.SearchItems(data)
 }
 
-// searchMsgProject adds search-only sender/time aliases and forwarded-message
-// expansion to the shared message projection.
+// searchMsgProject adds search-only sender/time aliases to each message.
 func searchMsgProject(m map[string]any) map[string]any {
 	return searchMsgProjectWithReactions(m, true)
 }
 
 func searchMsgProjectWithReactions(m map[string]any, includeReactions bool) map[string]any {
-	row := chatmsg.ProjectMessageV1(m, includeReactions)
-	// Keep search-only aliases while messageId/text stay owned by the shared
-	// projection used by typed message search.
-	row["sender"] = searchMsgSender(m)
-	row["time"] = searchMsgTime(m)
-	if forwarded := chatmsg.Forwarded(m, func(item map[string]any) map[string]any {
-		return searchMsgProjectWithReactions(item, includeReactions)
-	}); len(forwarded) > 0 {
-		row["forwarded"] = forwarded
-	}
-	return row
+	return chatmsg.ProjectMessageV1WithOverrides(m, includeReactions, func(source, row map[string]any) {
+		row["sender"] = searchMsgSender(source)
+		row["time"] = searchMsgTime(source)
+	})
 }
 
 // searchMsgSender reads a message's sender display name/id, tolerating the

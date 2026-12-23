@@ -21,6 +21,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/readnode"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -1635,7 +1636,7 @@ func newDocCommand() *cobra.Command {
   dws doc read --node PUBLIC_URL --password <ACCESS_PASSWORD>
   dws doc read --node DOC_ID --version 3`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			nodeID, err := mustFlagOrFallback(cmd, "node", "url", "id", "node-id", "doc-id", "file-id")
+			nodeID, err := readnode.Resolve(cmd.Flags(), "url", "id", "node-id", "doc-id", "file-id")
 			if err != nil {
 				return err
 			}
@@ -2967,7 +2968,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 	infoCmd.Flags().String("node", "", "文档 ID 或 URL (必填)")
 
 	// read
-	readCmd.Flags().String("node", "", "文档 ID 或 URL (必填)")
+	readCmd.Flags().String("node", "", "文档 ID 或 URL (必填，可用 --node-id 或 --url)")
 	readCmd.Flags().String("content-format", "", "输出格式: 默认为 markdown，可选 jsonml")
 	readCmd.Flags().String("output", "", "输出到本地文件路径（仅 --content-format jsonml 时生效）")
 	readCmd.Flags().String("scope", "", "按 scope 筛选节点(需 --content-format jsonml): outline(全部 h1-h6 标题)/range(区间)/section(单块)/tags(配合 --tags 自定义 tag)")
@@ -3107,6 +3108,10 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 		c.Flags().String("file-id", "", "--node 的别名 (跨产品兼容 drive)")
 		_ = c.Flags().MarkHidden("url")
 		_ = c.Flags().MarkHidden("id")
+		if c == readCmd {
+			corecmd.AnnotateFlagAlias(c, "node-id", "node")
+			corecmd.AnnotateFlagAlias(c, "url", "node")
+		}
 		_ = c.Flags().MarkHidden("node-id")
 		_ = c.Flags().MarkHidden("doc-id")
 		_ = c.Flags().MarkHidden("file-id")

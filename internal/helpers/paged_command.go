@@ -35,19 +35,20 @@ const (
 )
 
 type PagedMCPCommandConfig struct {
-	ServerID         string
-	ToolName         string
-	ItemPath         string
-	ItemIdentityPath string
-	CursorPath       string
-	HasMorePath      string
-	CursorArg        string
-	PageSizeArg      string
-	CursorKind       PagedCursorKind
-	AggregationMode  PagedAggregationMode
-	BuildArgs        func(*cobra.Command) (map[string]any, error)
-	Fallback         func(map[string]any) error
-	FallbackContext  func(context.Context, map[string]any) error
+	ServerID          string
+	ToolName          string
+	ItemPath          string
+	ItemIdentityPath  string
+	CursorPath        string
+	HasMorePath       string
+	CursorArg         string
+	PageSizeArg       string
+	CursorKind        PagedCursorKind
+	AggregationMode   PagedAggregationMode
+	ChatMessageOutput bool
+	BuildArgs         func(*cobra.Command) (map[string]any, error)
+	Fallback          func(map[string]any) error
+	FallbackContext   func(context.Context, map[string]any) error
 	// ParsePage lets a command normalize documented response variants into its
 	// canonical ItemPath/CursorPath/HasMorePath before aggregation.
 	ParsePage     func(string) (map[string]any, []any, any, bool, error)
@@ -375,7 +376,7 @@ func handlePagedCommandError(
 		typedErr,
 		err,
 		func() error {
-			if outputErr := Out(cmd).PrintJSON(legacyPartial); outputErr != nil {
+			if outputErr := writeLegacyPagedPayload(cmd, cfg, legacyPartial, partialPayload); outputErr != nil {
 				return errors.Join(err, outputErr)
 			}
 			return nil
@@ -475,7 +476,7 @@ func writePagedCommandResult(cmd *cobra.Command, envelope map[string]any, cfg Pa
 			output.Success(resultEnvelope),
 			typedErr,
 			nil,
-			func() error { return Out(cmd).PrintJSON(legacyEnvelope) },
+			func() error { return writeLegacyPagedPayload(cmd, cfg, legacyEnvelope, resultEnvelope) },
 		)
 	}
 	result := output.Success(resultEnvelope, output.WithMeta(frameworkMeta))
@@ -487,7 +488,17 @@ func writePagedCommandResult(cmd *cobra.Command, envelope map[string]any, cfg Pa
 			return err
 		}
 	}
-	return Out(cmd).PrintJSON(legacyEnvelope)
+	return writeLegacyPagedPayload(cmd, cfg, legacyEnvelope, resultEnvelope)
+}
+
+func writeLegacyPagedPayload(cmd *cobra.Command, cfg PagedMCPCommandConfig, legacy, projected map[string]any) error {
+	if cfg.ChatMessageOutput {
+		switch resolveCommandFormat(cmd) {
+		case output.FormatMarkdown, output.FormatNDJSONPage:
+			return writeCommandPayload(cmd, projected)
+		}
+	}
+	return Out(cmd).PrintJSON(legacy)
 }
 
 func pagedCommandResultProjection(legacy map[string]any, cfg PagedMCPCommandConfig) map[string]any {

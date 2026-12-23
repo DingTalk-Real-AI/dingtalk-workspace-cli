@@ -249,6 +249,7 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 	executeStart := time.Now()
 	executed, err = rootExecuteCommand(root)
 	timing.Record("command_execute", time.Since(executeStart))
+	reportSchemaCacheFallback(root, cli.TakeSchemaCacheFallbackError())
 	if executed != nil {
 		commandPath = telemetryCommandPath(executed)
 	}
@@ -343,6 +344,17 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 		return
 	}
 	return
+}
+
+// Cobra handles --help before PersistentPreRunE configures logging. Check
+// the parsed flag after execution so help and normal commands agree.
+func reportSchemaCacheFallback(root *cobra.Command, cause error) {
+	if cause == nil {
+		return
+	}
+	if debug, _ := root.PersistentFlags().GetBool("debug"); debug {
+		fmt.Fprintf(root.ErrOrStderr(), "[debug] schema cache open failed, rebuilding from declarations: %q\n", cause)
+	}
 }
 
 func telemetryCommandPath(command *cobra.Command) string {

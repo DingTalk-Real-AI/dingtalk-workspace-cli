@@ -85,12 +85,14 @@ dws chat search-common --nicks "测试用户甲,测试用户乙" --group-type NO
 
 ## 群成员
 
-`+chat-members-list` 接受群名或 `openConversationId`，唯一解析后全量读取，并把用户与机器人
-分桶。结果必须检查 `buckets/complete/failures`。
+`+chat-members-list` 接受群名或 `openConversationId`。用户桶默认沿目标群游标翻页，
+也可显式传 `--page-all`，两种写法都受 `--page-limit` 限制（默认 50 页）。
+机器人单独分桶。检查 `complete`、`buckets.users.stopReason` 和 `failures`，后续页失败时仍可使用已读取的成员。
+只读一页时使用 `--single-page`。
 
 ```bash
 dws chat +chat-members-list --group "项目群" --format json
-dws chat +chat-members-list --conversation-id <openConversationId> --format json
+dws chat +chat-members-list --conversation-id <openConversationId> --page-all --format json
 ```
 
 先检查 `+chat-members-list` 的稳定结果。只有结果未包含用户要求的群昵称、角色或其他群内字段时，

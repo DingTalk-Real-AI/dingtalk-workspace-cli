@@ -338,3 +338,14 @@ func onlyContractCall(t *testing.T, caller *contractDefectCaller) guardedMutatio
 	}
 	return all[0]
 }
+
+func TestContractExportRejectsInvalidIDsBeforeDispatch(t *testing.T) {
+	for _, kind := range []string{"project", "subject"} {
+		caller := &contractDefectCaller{}
+		_, err := executeContractDefectCommand(t, caller, newContractCommand, kind, "export", "--"+kind+"-ids", "ProbeInvalid")
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Reason != "invalid_export_ids" || len(caller.calls)+len(caller.readCalls) != 0 {
+			t.Fatalf("%s: expected validation before dispatch, got %v", kind, err)
+		}
+	}
+}

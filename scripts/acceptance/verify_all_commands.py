@@ -4,9 +4,10 @@ from all_commands_fixtures import configure, prepare, FAIL_CLOSED
 import all_commands_replay as replay
 import all_commands_mock as fixtures_mock
 import all_commands_compare as compare
+import copy
 import ssl, struct, zlib, shutil, io, zipfile
 import argparse, collections, concurrent.futures, hashlib, http.server, json, os, pathlib, re, shlex, signal, socket, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
-FORBIDDEN=('auth','profile','upgrade','plugin','skill','config','cache','completion','event','dev','devapp','serve','audit','doctor','recovery','dingtalk-tag connect','drive sync','drive status','drive pull','drive push','chat message send-by-webhook','chat +messages-send-by-webhook','chat crypto','dingtalk-tag manage login')
+FORBIDDEN=('ec memory link','auth','profile','upgrade','plugin','skill','config','cache','completion','event','dev','devapp','serve','audit','doctor','recovery','dingtalk-tag connect','drive sync','drive status','drive pull','drive push','chat message send-by-webhook','chat +messages-send-by-webhook','chat crypto','dingtalk-tag manage login')
 RETIRED={'chat thread promote','contract review analysis','contract review benefit','contract review create','contract review result'}
 GLOBAL={'token','client-id','client-secret','debug','dry-run','fields','format','jq','mock','no-proxy','proxy','output','profile','timeout','verbose','yes','delegator-user-id','delegator-corp-id','delegator-open-dingtalk-id'}
 def forbidden(path):return any(path==p or path.startswith(p+' ') for p in FORBIDDEN)
@@ -139,6 +140,9 @@ class Mock(http.server.BaseHTTPRequestHandler):
         try:self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError):pass
     def dispatch(self):
+        if self.path.endswith('/cli/dws/gray'):
+            self.reply(200,{'grayProducts':['ec'],'grayCommands':[],'ttlSeconds':300})
+            return
         if self.headers.get('Transfer-Encoding','').lower()=='chunked':
             chunks=[];total=0
             while True:
@@ -222,11 +226,13 @@ class Mock(http.server.BaseHTTPRequestHandler):
         if params.get('name')=='batch_ding_decrypt_messages':payload={'success':True,'result':{'items':[{'messageId':'manual','status':'success','plaintextContent':'fixture','keyVersion':9}]}}
         with self.lock: specific=fixtures_mock.response(current_path,params.get('name'),arguments,url,self.states.setdefault(marker,{}))
         if specific is not None:payload=specific
+        if current_path.startswith('ec ') and params.get('name')=='get_mcp_server_url':
+            payload={'success':True,'result':{'mcpURL':'https://mcp-gw.dingtalk.com/fixture-ec'}}
         ident=marker.removeprefix('fixture-').split('-')[0]
         chosen=self.overrides.get(ident,{}).get(params.get('name'))
         if chosen is not None:payload=adapt_candidate(chosen['value'],arguments,url)
         if body.get('method')=='initialize':self.reply(200,{'jsonrpc':'2.0','id':body.get('id'),'result':{'protocolVersion':'2024-11-05','capabilities':{},'serverInfo':{'name':'fixture','version':'1'}}});return
-        if body.get('method')=='tools/list':self.reply(200,{'jsonrpc':'2.0','id':body.get('id'),'result':{'tools':[{'name':n,'description':'owned mock operation','inputSchema':{'type':'object','properties':{'autoCreate':{'type':'boolean'}}} if n in ('get_app','list_app_pages') else {'type':'object'}} for n in sorted(self.tools)]}});return
+        if body.get('method')=='tools/list':self.reply(200,{'jsonrpc':'2.0','id':body.get('id'),'result':{'tools':[{'name':n,'description':'owned mock operation','inputSchema':{'type':'object','properties':{'autoCreate':{'type':'boolean'}}} if n in ('get_app','list_app_pages') else {'type':'object','properties':{'contextSetId':{'type':'string'},'learningMethods':{'type':'array','items':{'type':'string'}}}} if n in ('context_set_create','context_set_learning_upgrade') else {'type':'object'}} for n in sorted(self.tools)]}});return
         if body.get('jsonrpc') or body.get('method')=='tools/call':self.reply(200,{'jsonrpc':'2.0','id':body.get('id',3),'result':{'content':[{'type':'text','text':json.dumps(payload)}]}});return
         if self.path=='/v1.0/assistant/skills/upload':self.reply(200,{'success':True,'data':{'fileUrl':url}});return
         if self.command=='GET' and self.path.startswith('/artifact/'):self.reply(200,self.artifacts.get(resource.group(1),fixtures_mock.artifact(current_path)) if resource else fixtures_mock.artifact(current_path),'application/octet-stream');return
@@ -245,7 +251,7 @@ def execute_cases(args,cases):
       with tempfile.TemporaryDirectory(prefix='dws-all-') as tmp:
         root=pathlib.Path(tmp).resolve();jail=root/'jail';jail.mkdir();home=root/'home';home.mkdir();owned_tmp=root/'tmp';owned_tmp.mkdir()
         env={k:v for k,v in os.environ.items() if k in ('PATH','TMPDIR','TMP','TEMP','LANG','LC_ALL','TZ','GOMAXPROCS','SYSTEMROOT','WINDIR','PATHEXT')}
-        env.update(TMPDIR=str(owned_tmp),HOME=str(home),DWS_CONFIG_DIR=str(home/'config'),DWS_CACHE_DIR=str(home/'cache'),DWS_KEYCHAIN_DIR=str(home/'keychain'),DWS_KEYCHAIN_TEST_NAMESPACE=str(home),DWS_DISABLE_KEYCHAIN='1',DO_NOT_TRACK='1',DWS_NO_UPDATE_CHECK='1',DWS_CONNECT_NO_INSTALL='1',DWS_ALLOW_HTTP_ENDPOINTS='1',DWS_TRUSTED_DOMAINS='127.0.0.1,fixture.oss-cn-hangzhou.aliyuncs.com,api.dingtalk.com,oapi.dingtalk.com',DWS_CA_BUNDLE=args.tls+'.pem',NO_COLOR='1',DWS_PROXY=endpoint,DWS_NO_PROXY='')
+        env.update(TMPDIR=str(owned_tmp),HOME=str(home),DWS_CONFIG_DIR=str(home/'config'),DWS_CACHE_DIR=str(home/'cache'),DWS_KEYCHAIN_DIR=str(home/'keychain'),DWS_KEYCHAIN_TEST_NAMESPACE=str(home),DWS_DISABLE_KEYCHAIN='1',DO_NOT_TRACK='1',DWS_NO_UPDATE_CHECK='1',DWS_CONNECT_NO_INSTALL='1',DWS_ALLOW_HTTP_ENDPOINTS='1',DWS_TRUSTED_DOMAINS='127.0.0.1,mcp.dingtalk.com,mcp-gw.dingtalk.com,fixture.oss-cn-hangzhou.aliyuncs.com,api.dingtalk.com,oapi.dingtalk.com',DWS_CA_BUNDLE=args.tls+'.pem',NO_COLOR='1',DWS_PROXY=endpoint,DWS_NO_PROXY='')
         local_home=root/'local-home';local_home.mkdir()
         seed_env=dict(os.environ,DWS_ALL_COMMANDS_LOCAL_HOME=str(local_home));seed_env.pop('CODEX_HOME',None)
         seeded=subprocess.run([args.go,'test','./internal/app','-run','^TestAllCommandsSeedLocalProfile$','-count=1','-v'],cwd=args.repo,env=seed_env,capture_output=True,text=True)
@@ -317,6 +323,10 @@ def execute_cases(args,cases):
                             if not path.exists():path.write_text('# fixture\n')
                     if mode=='local':
                         e=dict(env,DWS_TOKEN=token,DINGTALK_TRACE_ID=marker,HOME=str(local_home),DWS_CONFIG_DIR=str(local_home/'config'),DWS_CACHE_DIR=str(local_home/'cache'),DWS_KEYCHAIN_DIR=str(local_home/'keychain'),DWS_KEYCHAIN_TEST_NAMESPACE=str(local_home))
+                        # Cached product discovery must start cold in both modes.
+                        # Other CLI processes can write profile-specific gray grants.
+                        if case['path'] in ('help','--help','schema'):
+                            e['DWS_CONFIG_DIR']=str(root/('presentation-'+ident))
                         if case['path']=='aitable +build-plan-verify':
                             prerequisite=[a.replace('+build-plan-verify','+build-plan') for a in argv]
                             pp=subprocess.run(wrapper+[args.binary]+prerequisite+['--token='+token],env=e,cwd=cwd,text=True,capture_output=True,timeout=args.timeout)
@@ -423,12 +433,17 @@ def execute_cases(args,cases):
             selected_paths={c['path'] for c in json.loads(pathlib.Path(args.failed_from).read_text()) if c.get('local') is not None and not c.get('pass')} if args.failed_from else None
             selected=[c for c in cases if (not args.match or re.search(args.match,c['path'])) and (selected_paths is None or c['path'] in selected_paths)]
             with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-                futures={pool.submit(with_recordings,c):c for c in selected}
+                # Only the coordinator mutates cases while serializing checkpoints.
+                futures={pool.submit(with_recordings,copy.deepcopy(c)):c for c in selected}
                 for completed,f in enumerate(concurrent.futures.as_completed(futures),1):
                     
-                    try:c=f.result()
+                    c=futures[f]
+                    try:
+                        result=f.result()
+                        c.clear()
+                        c.update(result)
                     except Exception as exc:
-                        c=futures[f];c['fixture_error']=str(exc);c['pass']=False
+                        c['fixture_error']=str(exc);c['pass']=False
                     print(('PASS' if c['pass'] else 'FAIL')+' '+c['path']+' local='+str((c.get('local') or {}).get('exit_code'))+'/'+str((c.get('local') or {}).get('upstream_hits'))+' server='+str((c.get('server') or {}).get('exit_code'))+'/'+str((c.get('server') or {}).get('upstream_hits')),flush=True)
                     if completed%25==0:pathlib.Path(args.output).write_text(json.dumps(cases,ensure_ascii=False,indent=2)+'\n')
             pathlib.Path(args.output).write_text(json.dumps(cases,ensure_ascii=False,indent=2)+'\n')
@@ -466,11 +481,23 @@ def main():
     cases=[make_case(nodes.get(path,{'Path':path}),tools.get(path)) for path in sorted(paths)]
     for case in cases:
         configure(case)
+        if case['path']=='ec source validate':
+            case['argv'].remove('--local-only')
+            case['argv']+=['--context-set','fixture']
+        if case['path'] in ('ec space upgrade','ec task refresh-policy status','ec task refresh-policy update'):
+            case['argv'][case['argv'].index('--context-set')+1]='12345678-1234-4234-8234-123456789abc'
+        if case['path']=='ec task status-batch':case['argv'][case['argv'].index('1001')]='1002'
+        if case['path'] in ('ec source rm','ec retry','ec write','ec rm','ec mkdir','ec acl set','ec acl grant','ec acl revoke','ec acl update'):case['argv']+=['--idempotency-key','fixture-key']
+        if case['path']=='ec add-resource':case['argv'][case['argv'].index('--source')+1]='https://alidocs.dingtalk.com/i/nodes/FixtureDocument123456'
+        if case['path']=='ec put-batch':case['argv']=['ec','put-batch','--context-set','fixture','--files','a.txt','--files','b.txt','--concurrency','1','--yes','-f','json']
         seed=args.case_seed.get(case['path'])
         if seed and seed['category']==case['category'] and case['category']!='server-forbidden':
             for key in ('argv','stdin','mock_parameters','recorded_fixture'):
                 if key in seed:case[key]=json.loads(json.dumps(seed[key]))
             case['fixture_seed']=True
+        # An implicit clock can tick between the two independent executions.
+        if case['path']=='chat message list' and '--time' not in case['argv']:
+            case['argv']+=['--time','2026-12-01 10:00:00']
         if case['path'] in ('help','--help','--version'):
             case['category']='local';case['argv']=[case['path']];case['classification_reason']='Cobra runtime help or root presentation flag';case['record_kind']='runtime-presentation'
 

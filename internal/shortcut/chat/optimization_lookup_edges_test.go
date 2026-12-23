@@ -129,7 +129,7 @@ func TestCrossPlatformCoverageOptimizationDownloadIdentityRejections(t *testing.
 	for _, kind := range []string{"image", "mediaId", "file"} {
 		f := &larkAlignmentCaller{responses: map[string]string{"im/list_messages_by_ids": data}}
 		rt := optimizationRuntime(t, f, MessagesResourceDownload, map[string]string{"resource-id": "r", "message-id": "m", "type": kind})
-		_, _, _, err := resolveDownloadIdentity(rt)
+		_, _, _, _, err := resolveDownloadIdentity(rt)
 		if (kind == "file") != (err == nil) {
 			t.Fatalf("%s %v", kind, err)
 		}
@@ -179,12 +179,12 @@ func TestCrossPlatformCoverageOptimizationGroupProjectionFailures(t *testing.T) 
 	}
 	f.failProductTool = "im/list_messages_by_ids"
 	rt = optimizationRuntime(t, f, MessagesResourceDownload, map[string]string{"message-id": "m", "resource-id": "r"})
-	if _, _, _, err := resolveDownloadIdentity(rt); err == nil {
+	if _, _, _, _, err := resolveDownloadIdentity(rt); err == nil {
 		t.Fatal("lookup failure accepted")
 	}
 	f = &larkAlignmentCaller{responses: map[string]string{"im/list_messages_by_ids": `{"result":{"messages":[{"openMessageId":"m","openConversationId":"cid","resources":[{"resourceId":"r","resourceIdType":"fileId","resourceType":"file"},{"resourceId":"r","resourceIdType":"mediaId","resourceType":"image"}]}]}}`}}
 	rt = optimizationRuntime(t, f, MessagesResourceDownload, map[string]string{"message-id": "m", "resource-id": "r"})
-	if _, _, _, err := resolveDownloadIdentity(rt); err == nil {
+	if _, _, _, _, err := resolveDownloadIdentity(rt); err == nil {
 		t.Fatal("ambiguous resource identity accepted")
 	}
 }
@@ -195,7 +195,7 @@ func TestCrossPlatformCoverageOptimizationUnknownResourceTypeStopsDownload(t *te
 	})
 	f := &larkAlignmentCaller{responses: map[string]string{"im/list_messages_by_ids": `{"result":{"messages":[{"openMessageId":"m","openConversationId":"cid"}]}}`}}
 	rt := optimizationRuntime(t, f, MessagesResourceDownload, map[string]string{"message-id": "m", "resource-id": "r"})
-	if _, _, _, err := resolveDownloadIdentity(rt); err == nil || len(f.calls) != 1 {
+	if _, _, _, _, err := resolveDownloadIdentity(rt); err == nil || len(f.calls) != 1 {
 		t.Fatal("unknown ID type was downloaded")
 	}
 }

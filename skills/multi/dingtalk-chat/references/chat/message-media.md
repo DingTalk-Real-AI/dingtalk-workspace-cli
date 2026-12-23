@@ -81,17 +81,28 @@ dws chat +messages-query-send-status --open-task-id <openTaskId> --format json
 
 任务要求从某条消息中定位并下载资源时，优先在限定会话、消息或时间范围的查询中加
 `--download-resources --output-dir <目录>`，并检查下载 ledger。`+messages-resource-download`
-只用于已经持有完整、真实且属于当前组织/profile 的独立资源引用、无需再定位消息的场景。
+用于已经持有真实且属于当前组织/profile 的独立资源引用、无需再定位消息的场景。
 若 `fileId` 返回 `RESOURCE_NOT_FOUND`，不得把同一个 ID 改称 `mediaId` 重试，也不得原样
 重复调用；应回到消息查询并使用 `--download-resources`。
+
+下载合并转发中的媒体时，顶层和各层 `forwarded` 都使用最外层可读消息的下载身份。
+子消息的 `messageId` 和 `conversationId` 仍标识原消息，不要用它们补齐下载参数。
+`quotedMessage` 中的媒体保留引用消息自身的下载身份。
+
+- `resourceRefs[].download.ready` 为 `true` 时，直接使用该项的 `download.arguments`。
+- `missing` 仅含 `open-conversation-id` 时，单资源下载可省略该参数，由 `+messages-resource-download`
+  按外层消息 ID 补查。批量下载可使用查询时已知的外层会话。
+- `missing` 含 `message-id` 时，先重新定位最外层可读消息，再下载媒体。
 
 已有完整资源引用时使用公开 Shortcut：
 
 ```bash
 dws chat +messages-resource-download --type mediaId --resource-id <mediaId> \
   --message-id <openMessageId> --open-conversation-id <openConversationId> \
-  --output ./downloads/
+  --output "./downloads/现场 照片.png"
 ```
+
+`--output` 相对于命令当前工作目录。指定完整相对文件名可固定保存名，指定带尾部斜杠的目录（如 `./downloads/`）时由 CLI 取名。
 
 原子 `message download-media` 仅用于 Shortcut 未发布的底层字段或原始响应。
 

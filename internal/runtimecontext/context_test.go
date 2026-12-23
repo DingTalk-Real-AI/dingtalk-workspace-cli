@@ -18,8 +18,11 @@ import (
 )
 
 func TestCrossPlatformCoverageProviderReadyAndHeader(t *testing.T) {
-	if initializationEnvironment != 0 || defaultTimeout != 3*time.Second {
-		t.Fatalf("runtime defaults = env %d, timeout %v", initializationEnvironment, defaultTimeout)
+	if initializationEnvironment != 0 || defaultTimeout != 1500*time.Millisecond || LoginTimeout != 3*time.Second || DoctorTimeout != 3*time.Second {
+		t.Fatalf("runtime defaults = env %d, timeout %v, login %v, doctor %v", initializationEnvironment, defaultTimeout, LoginTimeout, DoctorTimeout)
+	}
+	if defaultAgentProvider.timeout != 3*time.Second {
+		t.Fatalf("defaultAgentProvider.timeout = %v, want 3s", defaultAgentProvider.timeout)
 	}
 	provider := newProvider(func(path string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
 		if path != "/payload/library" {
@@ -428,4 +431,399 @@ func TestCrossPlatformCoverageAdjacentActualSymlinkAndWorkingDirectory(t *testin
 			}
 		}
 	}
+}
+
+func TestCrossPlatformCoverageCachedLibraryLocator(t *testing.T) {
+	t.Run("nil locator returns error without caching", func(t *testing.T) {
+		locator := newCachedLibraryLocator(nil)
+		if path, err := locator.Resolve(); err == nil || path != "" {
+			t.Fatalf("nil locator = %q, %v; want error", path, err)
+		}
+	})
+
+	t.Run("failure and empty path are not cached, subsequent success is cached", func(t *testing.T) {
+		var calls atomic.Int32
+		locator := newCachedLibraryLocator(func() (string, error) {
+			switch calls.Add(1) {
+			case 1:
+				return "", errors.New("transient error")
+			case 2:
+				return "", nil
+			default:
+				return "/resolved/runtime/lib", nil
+			}
+		})
+
+		if path, err := locator.Resolve(); err == nil || path != "" {
+			t.Fatalf("first resolve = %q, %v; want error", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "" {
+			t.Fatalf("second resolve = %q, %v; want empty nil", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "/resolved/runtime/lib" {
+			t.Fatalf("third resolve = %q, %v; want /resolved/runtime/lib", path, err)
+		}
+		if path, err := locator.Resolve(); err != nil || path != "/resolved/runtime/lib" {
+			t.Fatalf("fourth resolve = %q, %v; want cached path", path, err)
+		}
+		if got := calls.Load(); got != 3 {
+			t.Fatalf("underlying locate calls = %d, want 3", got)
+		}
+	})
+
+	t.Run("concurrent callers invoke underlying locator once", func(t *testing.T) {
+		var calls atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		locator := newCachedLibraryLocator(func() (string, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return "/shared/runtime/lib", nil
+		})
+
+		const workers = 16
+		results := make(chan string, workers)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				path, err := locator.Resolve()
+				if err != nil {
+					t.Errorf("concurrent resolve error: %v", err)
+					return
+				}
+				results <- path
+			}()
+		}
+		<-started
+		close(release)
+		wg.Wait()
+		close(results)
+
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("concurrent locate calls = %d, want 1", got)
+		}
+		count := 0
+		for path := range results {
+			if path != "/shared/runtime/lib" {
+				t.Fatalf("concurrent path = %q, want /shared/runtime/lib", path)
+			}
+			count++
+		}
+		if count != workers {
+			t.Fatalf("received %d results, want %d", count, workers)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageResolveConcurrentUMIDAndAgentBudgets(t *testing.T) {
+	if agentBusinessBudget != 50*time.Millisecond || doctorAgentTimeout != 6*time.Second {
+		t.Fatalf("agent budgets = business %v, doctor %v", agentBusinessBudget, doctorAgentTimeout)
+	}
+
+	t.Run("Resolve runs UMID and Agent concurrently and caps slow Agent to business budget", func(t *testing.T) {
+		umidStarted := make(chan struct{})
+		agentStarted := make(chan struct{})
+		agentRelease := make(chan struct{})
+		agentDone := make(chan struct{})
+
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			close(umidStarted)
+			// Proves Agent started concurrently before UMID finishes.
+			select {
+			case <-agentStarted:
+			case <-time.After(time.Second):
+				t.Error("Agent did not start concurrently with UMID")
+			}
+			callback([]byte("concurrent-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, time.Second)
+
+		ap := &agentProvider{
+			locate:  successfulLocator,
+			timeout: agentTimeout,
+			collect: func(string, string) ([]byte, int32, error) {
+				close(agentStarted)
+				defer close(agentDone)
+				<-agentRelease
+				return []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`), 0, nil
+			},
+		}
+		t.Cleanup(func() {
+			close(agentRelease)
+			<-agentDone
+			<-ap.ready
+		})
+
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		started := time.Now()
+		res := Resolve()
+		elapsed := time.Since(started)
+
+		if res.State != StateReady || res.token != "concurrent-umid" {
+			t.Fatalf("UMID result = %+v", res)
+		}
+		if res.agent.State != StateTimeout || res.agent.AgentID != 0 {
+			t.Fatalf("expected short-budget Agent timeout, got %+v", res.agent)
+		}
+		if elapsed >= 500*time.Millisecond {
+			t.Fatalf("Resolve blocked on slow Agent: %v", elapsed)
+		}
+		header, ok := res.HeaderValue()
+		if !ok || header != `{"umid":"concurrent-umid","agent_id":0}` {
+			t.Fatalf("header = %q, %v", header, ok)
+		}
+	})
+
+	t.Run("ResolveWithTimeout keeps short business budget for login URLs", func(t *testing.T) {
+		agentRelease := make(chan struct{})
+		agentDone := make(chan struct{})
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			callback([]byte("login-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, LoginTimeout)
+		ap := &agentProvider{
+			locate:  successfulLocator,
+			timeout: agentTimeout,
+			collect: func(string, string) ([]byte, int32, error) {
+				defer close(agentDone)
+				<-agentRelease
+				return []byte(`{"agent":7,"match_tier":"high"}`), 0, nil
+			},
+		}
+		t.Cleanup(func() {
+			close(agentRelease)
+			<-agentDone
+			<-ap.ready
+		})
+
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		started := time.Now()
+		res := ResolveWithTimeout(LoginTimeout)
+		elapsed := time.Since(started)
+		if res.State != StateReady || res.token != "login-umid" {
+			t.Fatalf("login result = %+v", res)
+		}
+		if elapsed >= 500*time.Millisecond {
+			t.Fatalf("ResolveWithTimeout(LoginTimeout) blocked on slow Agent: %v", elapsed)
+		}
+	})
+
+	t.Run("ResolveFresh waits with doctor budget and persists agent cache", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		now := time.Unix(1_795_700_000, 0)
+		testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+		testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{{PID: 7171, PPID: 1, StartTime: 333, Comm: "host"}}, true
+		})
+		t.Setenv(disableAgentCacheEnv, "")
+
+		raw := []byte(`{"agent":7,"match_tier":"high","os":"mac","execution_mode":"local"}`)
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			callback([]byte("doctor-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, DoctorTimeout)
+		ap := &agentProvider{
+			locate:   successfulLocator,
+			timeout:  agentTimeout,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				// Exceeds agentBusinessBudget (50ms), well within doctorAgentTimeout (6s).
+				time.Sleep(120 * time.Millisecond)
+				return raw, 0, nil
+			},
+		}
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		res := ResolveFresh(100 * time.Millisecond)
+		if res.State != StateReady || res.token != "doctor-umid" {
+			t.Fatalf("ResolveFresh UMID = %+v", res)
+		}
+		if res.agent.State != StateReady || res.agent.AgentID != 7 {
+			t.Fatalf("ResolveFresh Agent = %+v, want StateReady id=7", res.agent)
+		}
+		key, ok := computeAgentCacheKey()
+		if !ok {
+			t.Fatal("expected cache key")
+		}
+		cached, hit := loadCachedAgentSnapshot(key)
+		if !hit || cached.State != StateReady || cached.AgentID != 7 {
+			t.Fatalf("doctor warm-up did not persist agent cache: hit=%v cached=%+v", hit, cached)
+		}
+	})
+
+	t.Run("Resolve reclaims UMID wait window for in-flight Agent with zero extra delay", func(t *testing.T) {
+		var ap *agentProvider
+		ap = &agentProvider{
+			locate:  successfulLocator,
+			timeout: agentTimeout,
+			collect: func(string, string) ([]byte, int32, error) {
+				// Exceeds agentBusinessBudget (50ms) so remaining budget is <= 0 when UMID finishes.
+				time.Sleep(agentBusinessBudget + 15*time.Millisecond)
+				return []byte(`{"agent":7,"match_tier":"high","os":"windows","execution_mode":"local"}`), 0, nil
+			},
+		}
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			go func() {
+				// Deterministic ordering: finish UMID strictly after Agent has closed ap.ready.
+				<-ap.ready
+				callback([]byte("overlap-umid"), 0, nil)
+			}()
+			return nativeSession{}, 1, nil
+		}, successfulLocator, time.Second)
+
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+
+		res := Resolve()
+		if res.State != StateReady || res.token != "overlap-umid" {
+			t.Fatalf("UMID result = %+v", res)
+		}
+		if res.agent.State != StateReady || res.agent.AgentID != 7 {
+			t.Fatalf("expected reclaimed Agent StateReady id=7, got %+v", res.agent)
+		}
+	})
+
+	t.Run("Resolve returns StateTimeout when UMID finishes first and late Agent still persists", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		now := time.Unix(1_795_700_000, 0)
+		testseam.Swap(t, &userCacheDir, func() (string, error) { return cacheDir, nil })
+		testseam.Swap(t, &agentCacheNow, func() time.Time { return now })
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{{PID: 7272, PPID: 1, StartTime: 444, Comm: "host"}}, true
+		})
+		t.Setenv(disableAgentCacheEnv, "")
+
+		agentEntered := make(chan struct{})
+		agentRelease := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseAgent := func() { releaseOnce.Do(func() { close(agentRelease) }) }
+
+		raw := []byte(`{"agent":7,"match_tier":"high","os":"windows","execution_mode":"local"}`)
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			callback([]byte("fast-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, time.Second)
+		ap := &agentProvider{
+			locate:   successfulLocator,
+			timeout:  agentTimeout,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				close(agentEntered)
+				<-agentRelease
+				return raw, 0, nil
+			},
+		}
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+		t.Cleanup(func() {
+			releaseAgent()
+			if ap.ready != nil {
+				<-ap.ready
+			}
+		})
+
+		res := Resolve()
+		if res.State != StateReady || res.token != "fast-umid" {
+			t.Fatalf("UMID result = %+v", res)
+		}
+		if res.agent.State != StateTimeout || res.agent.AgentID != 0 {
+			t.Fatalf("expected Agent StateTimeout while blocked, got %+v", res.agent)
+		}
+		<-agentEntered
+
+		releaseAgent()
+		<-ap.ready
+		if late := ap.resolveWithTimeout(0); late.State != StateReady || late.AgentID != 7 {
+			t.Fatalf("late in-process snapshot = %+v, want StateReady id=7", late)
+		}
+		key, ok := computeAgentCacheKey()
+		if !ok {
+			t.Fatal("expected cache key")
+		}
+		if cached, hit := loadCachedAgentSnapshot(key); !hit || cached.State != StateReady || cached.AgentID != 7 {
+			t.Fatalf("late Agent did not persist to disk cache: hit=%v cached=%+v", hit, cached)
+		}
+	})
+
+	t.Run("Resolve runs UMID without waiting on blocked agent cache lookup", func(t *testing.T) {
+		t.Setenv(disableAgentCacheEnv, "")
+		lookupEntered := make(chan struct{})
+		lookupRelease := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseLookup := func() { releaseOnce.Do(func() { close(lookupRelease) }) }
+
+		testseam.Swap(t, &agentCacheAncestry, func() ([]ancestorProcess, bool) {
+			return []ancestorProcess{{PID: 8383, PPID: 1, StartTime: 555, Comm: "host"}}, true
+		})
+		testseam.Swap(t, &agentCacheLookup, func(string) (AgentSnapshot, bool) {
+			close(lookupEntered)
+			<-lookupRelease
+			return AgentSnapshot{}, false
+		})
+
+		umidStarted := make(chan struct{})
+		up := newProvider(func(_ string, callback func([]byte, int32, error)) (nativeSession, int32, error) {
+			close(umidStarted)
+			callback([]byte("unblocked-umid"), 0, nil)
+			return nativeSession{}, 1, nil
+		}, successfulLocator, time.Second)
+		ap := &agentProvider{
+			locate:   successfulLocator,
+			timeout:  agentTimeout,
+			useCache: true,
+			collect: func(string, string) ([]byte, int32, error) {
+				return []byte(`{"agent":7,"match_tier":"high"}`), 0, nil
+			},
+		}
+		testseam.Swap(t, &defaultProvider, up)
+		testseam.Swap(t, &defaultAgentProvider, ap)
+		t.Cleanup(func() {
+			releaseLookup()
+			if ap.ready != nil {
+				<-ap.ready
+			}
+		})
+
+		resolveDone := make(chan Result, 1)
+		go func() {
+			resolveDone <- Resolve()
+		}()
+
+		select {
+		case <-umidStarted:
+		case <-time.After(time.Second):
+			t.Fatal("UMID was delayed by blocked agent cache lookup")
+		}
+		select {
+		case <-lookupEntered:
+		case <-time.After(time.Second):
+			t.Fatal("agent cache lookup did not start concurrently")
+		}
+
+		var res Result
+		select {
+		case res = <-resolveDone:
+		case <-time.After(time.Second):
+			t.Fatal("Resolve blocked past business budget while agent cache lookup was stalled")
+		}
+		if res.State != StateReady || res.token != "unblocked-umid" {
+			t.Fatalf("UMID result = %+v", res)
+		}
+		if res.agent.State != StateTimeout || res.agent.AgentID != 0 {
+			t.Fatalf("expected StateTimeout while cache lookup is blocked, got %+v", res.agent)
+		}
+
+		releaseLookup()
+		<-ap.ready
+	})
 }

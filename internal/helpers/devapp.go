@@ -57,6 +57,8 @@ const (
 	devAppPermissionListTool = "list_dev_app_permissions"
 	devAppPermissionAddTool  = "apply_dev_app_permissions"
 	devAppPermissionRmTool   = "remove_dev_app_permissions"
+	// 数据范围查询：网关工具名即新 facade 的网关注册名，无远端映射。
+	devAppPermissionDataScopeGetTool = "list_dev_app_data_scopes"
 
 	devAppMemberListTool     = "list_dev_app_members"
 	devAppMemberAddTool      = "add_dev_app_members"
@@ -244,6 +246,18 @@ func newDevAppCommand(runner executor.Runner) *cobra.Command {
 		newDevAppPermissionAddCommand(runner),
 		newDevAppPermissionRemoveCommand(runner),
 	)
+
+	dataScope := &cobra.Command{
+		Use:               "data-scope",
+		Short:             "开放平台应用权限的数据范围",
+		Args:              cobra.NoArgs,
+		TraverseChildren:  true,
+		DisableAutoGenTag: true,
+		RunE:              devAppGroupHelp,
+	}
+	newGroupCommand(dataScope)
+	dataScope.AddCommand(newDevAppPermissionDataScopeGetCommand(runner))
+	permission.AddCommand(dataScope)
 
 	credentials := &cobra.Command{
 		Use:               "credentials",
@@ -1130,6 +1144,59 @@ func newDevAppPermissionAddCommand(runner executor.Runner) *cobra.Command {
 		},
 		Call:      devAppCall(runner),
 		PostMount: devAppMeta(devAppPermissionAddTool),
+	})
+}
+
+// 已保存与待生效的条件组共用这个 Schema。
+const devAppDataScopeConditionGroupSchema = `{
+	"type":"array",
+	"description":"一个条件组",
+	"items":{
+		"type":"object", "description":"单个条件", "properties":{
+			"dim":{"type":"string","description":"条件维度：user 人员、department 部门、role 角色、dynamicGroup 动态组"},
+			"operator":{"type":"string","description":"条件算子：IN 属于、NOTIN 不属于、EQ 等于、NE 不等于"},
+			"ids":{"type":"array","description":"原始策略条件值；user 维度为内部 UID","items":{"type":"string","description":"维度取值"}},
+			"users":{"type":"array","description":"dim=user 时只返回查到工号的人员，不与原始 ids 按下标对应","items":{
+				"type":"object","description":"单个人员","properties":{
+					"userId":{"type":"string","description":"组织内字符串工号，与应用可见范围一致"}
+				}
+			}}
+		}
+	}
+}`
+
+// newDevAppPermissionDataScopeGetCommand 查询应用全部或指定权限点的已保存与待生效数据范围。
+// dim=user 的原始 ids 不变；users 仅回填已匹配的外部 userId（字符串工号）。
+func newDevAppPermissionDataScopeGetCommand(runner executor.Runner) *cobra.Command {
+	return NewLeafCommand(LeafSpec{
+		Use:           "get",
+		Short:         "查询应用权限的数据范围",
+		Example:       "  dws dev app permission data-scope get --unified-app-id UNIFIED_APP_ID --format json",
+		Tool:          devAppPermissionDataScopeGetTool,
+		OutputRollout: output.RolloutUnifiedActive,
+		Safety:        devAppSafetyRead(),
+		Flags: []LeafFlag{
+			{Name: "unified-app-id", Usage: "开放平台统一应用 ID（必填）", Bind: "unifiedAppId", Trim: true, Required: true, RequiredHint: "--unified-app-id 为必填"},
+			{Name: "scope-value", Usage: "精确权限点 scopeValue；不传时查询全部权限点", Bind: "scopeValue", Trim: true, OmitEmpty: true},
+		},
+		Contract: LeafContract{
+			Identity:    contract.ToolIdentitySpec{ProductID: "dev", Name: devAppPermissionDataScopeGetTool, CanonicalPath: "dev." + devAppPermissionDataScopeGetTool, CLIPath: "dev app permission data-scope get", PrimaryCLIPath: "dev app permission data-scope get"},
+			Description: "查询企业内部应用权限点的授权状态及已保存、待生效范围；可按 scopeValue 精确过滤，不传查全部",
+			DryRun:      devAppDryRun,
+			Result:      &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, DataSchema: json.RawMessage(`{"type":"object","description":"应用权限数据范围查询回执","properties":{"app":{"type":"object","description":"应用基本信息","properties":{"unifiedAppId":{"type":"string","description":"统一应用 ID"},"name":{"type":"string","description":"应用名称"},"appKey":{"type":"string","description":"应用 AppKey"}}},"totalCount":{"type":"integer","description":"本次匹配的权限点数量；精确查询时为 0 或 1"},"items":{"type":"array","description":"本次匹配的权限点列表","items":{"type":"object","description":"单个权限点的数据范围","properties":{"scopeValue":{"type":"string","description":"权限点标识"},"scopeName":{"type":"string","description":"权限点名称"},"authed":{"type":"boolean","description":"是否已开通"},"supportsDataScope":{"type":"boolean","description":"该权限点是否有数据范围定义或历史策略；false 时范围字段为空"},"defStatus":{"type":"integer","description":"数据范围定义状态：1 启用、0 停用、-1 下线或历史占位，不表示是否已授权"},"dataScopeType":{"type":"integer","description":"数据范围模式：0 复用应用可见范围、1 自定义"},"dataScopeStatus":{"type":"string","description":"数据范围状态：NOT_CONFIGURED 未配置、CONFIGURED 已保存、PENDING_EFFECTIVE 有待生效变更"},"contentType":{"type":"string","description":"已保存数据范围内容类型：ALL 全员、PARTIAL 按条件限定"},"allPermit":{"type":"boolean","description":"已保存配置是否全员"},"conditionGroups":{"type":"array","description":"已保存配置的条件组，组间并集、组内交集","items":` + devAppDataScopeConditionGroupSchema + `},"pendingOperation":{"type":"string","description":"待生效操作：SAVE 保存或更新、DELETE 删除"},"pendingType":{"type":"integer","description":"待生效范围模式：0 复用应用可见范围、1 自定义"},"pendingContentType":{"type":"string","description":"待生效配置的内容类型（ALL 或 PARTIAL）"},"pendingAllPermit":{"type":"boolean","description":"待生效配置是否全员"},"pendingConditionGroups":{"type":"array","description":"待生效配置的条件组，结构同 conditionGroups","items":` + devAppDataScopeConditionGroupSchema + `}}}}},"additionalProperties":true}`)},
+			Interface:   devAppCompositeInterface(),
+			Selection: contract.SelectionSpec{
+				AgentSummary: "查询应用权限的数据范围（含成员工号）",
+				UseWhen:      []string{"需要查看应用权限点已保存或待生效的数据范围，或核对数据范围工号时；只查已知权限点时用 --scope-value"},
+				AvoidWhen:    []string{"只查权限授权状态使用 dev app permission list", "应用可见范围使用 dev app scope get"},
+				Examples: []string{
+					"dws dev app permission data-scope get --unified-app-id <unifiedAppId> --format json",
+					"dws dev app permission data-scope get --unified-app-id <unifiedAppId> --scope-value Calendar.Event.Write --format json",
+				},
+			},
+		},
+		Call:      devAppCall(runner),
+		PostMount: devAppMeta(devAppPermissionDataScopeGetTool),
 	})
 }
 
