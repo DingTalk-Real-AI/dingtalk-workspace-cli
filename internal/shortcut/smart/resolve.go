@@ -18,23 +18,23 @@ type contactUser struct {
 }
 
 func resolveUser(rt *shortcut.RuntimeContext, name string) (contactUser, error) {
-	return resolveUserByName(rt, name, false)
+	return resolvePerson(rt, name, targetresolver.IdentityUserID)
 }
 
 func resolveOpenDingTalkUser(rt *shortcut.RuntimeContext, name string) (contactUser, error) {
-	return resolveUserByName(rt, name, true)
+	return resolvePerson(rt, name, targetresolver.IdentityOpenDingTalkID)
 }
 
-func resolveUserByName(rt *shortcut.RuntimeContext, name string, includeOpenIDOnly bool) (contactUser, error) {
-	requirement := targetresolver.IdentityUserID
-	if includeOpenIDOnly {
-		requirement = targetresolver.IdentityOpenDingTalkID
+func resolvePerson(rt *shortcut.RuntimeContext, name string, requirement targetresolver.IdentityRequirement) (contactUser, error) {
+	resolved, err := targetresolver.ResolveUserNameOrStableID(rt, name, requirement)
+	return fromResolvedUser(resolved.Selected), err
+}
+
+func personLabel(user contactUser) string {
+	if user.name == "" {
+		return user.userID
 	}
-	resolved, err := targetresolver.ResolveUser(rt, name, requirement)
-	if err != nil {
-		return contactUser{}, err
-	}
-	return fromResolvedUser(resolved.Selected), nil
+	return user.name + "(" + user.userID + ")"
 }
 
 func usersWithUserID(users []contactUser) []contactUser {

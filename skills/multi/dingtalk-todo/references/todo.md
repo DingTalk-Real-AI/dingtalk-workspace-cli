@@ -1,5 +1,10 @@
 # 待办 (todo) 命令参考
 
+## 快捷命令身份与结果
+
+- `todo +assign/+assign-multi --to` 接受姓名、花名或 `userId`。重名时传已确认的 `userId`。
+- `todo +assign --dry-run` 用 `assignee` 回显 `姓名(userId)`。 `+assign-multi --dry-run` 用 `executors` 列出执行人。
+
 ## 命令总览
 
 ### 创建待办

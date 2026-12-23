@@ -27,6 +27,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/calendarcompat"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 )
 
@@ -672,7 +673,7 @@ var BusySearch = shortcut.Shortcut{
 	Command:     "+freebusy",
 	Product:     "calendar",
 	Description: "查询用户 / 会议室闲忙状态（--users 与 --rooms 至少其一）",
-	Intent:      "当你要在约会前确认某些人或会议室在指定时间段是否有空、避免冲突时使用；传入 --start/--end 时间段并至少给出 --users 或 --rooms 其一，返回各对象在该区间的忙/闲时段。只看忙闲结果、不看具体日程内容，需要系统给出建议时段可用 +suggestion。",
+	Intent:      "当你要在约会前确认某些人或会议室在指定时间段是否有空、避免冲突时使用；传入 --start/--end 时间段并至少给出 --users 或 --rooms 其一，返回各对象在该区间的忙/闲时段。每个 --users 输入的 userId 都需有可读回执，缺少任何一人的回执便返回错误。需要共同可用时段可用 calendar event suggest。",
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -694,7 +695,7 @@ var BusySearch = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "查询用户 / 会议室闲忙状态（--users 与 --rooms 至少其一）",
-			UseWhen:      []string{"当你要在约会前确认某些人或会议室在指定时间段是否有空、避免冲突时使用；传入 --start/--end 时间段并至少给出 --users 或 --rooms 其一，返回各对象在该区间的忙/闲时段。只看忙闲结果、不看具体日程内容，需要系统给出建议时段可用 +suggestion。"},
+			UseWhen:      []string{"当你要在约会前确认某些人或会议室在指定时间段是否有空、避免冲突时使用；传入 --start/--end 时间段并至少给出 --users 或 --rooms 其一，返回各对象在该区间的忙/闲时段。每个 --users 输入的 userId 都需有可读回执，缺少任何一人的回执便返回错误。需要共同可用时段可用 calendar event suggest。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws calendar +freebusy --users userId1,userId2 --start \"2026-03-10T14:00:00+08:00\" --end \"2026-03-10T18:00:00+08:00\""},
 		},
@@ -724,8 +725,9 @@ var BusySearch = shortcut.Shortcut{
 			"startTime": startMs,
 			"endTime":   endMs,
 		}
-		if len(rt.StrSlice("users")) > 0 {
-			params["userIds"] = rt.StrSlice("users")
+		users := rt.StrSlice("users")
+		if len(users) > 0 {
+			params["userIds"] = users
 		}
 		if len(rt.StrSlice("rooms")) > 0 {
 			params["roomIds"] = rt.StrSlice("rooms")
@@ -734,7 +736,7 @@ var BusySearch = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		busy, err := busySearchProject(data)
+		busy, err := busySearchProject(data, users)
 		if err != nil {
 			return err
 		}
@@ -742,48 +744,12 @@ var BusySearch = shortcut.Shortcut{
 	},
 }
 
-func busySearchProject(data map[string]any) ([]map[string]any, error) {
-	entries, _, err := requireCalendarCollection(data, "calendar/query_busy_status", "busy", "entries")
+func busySearchProject(data map[string]any, users []string) ([]map[string]any, error) {
+	entries, _, err := requireCalendarCollection(data, calendarcompat.BusyStatusOperation, "busy", "entries")
 	if err != nil {
 		return nil, err
 	}
-	out := make([]map[string]any, 0)
-	for entryIndex, rawEntry := range entries {
-		entry := rawEntry.(map[string]any)
-		rawItems, present := entry["scheduleItems"]
-		if !present {
-			return nil, calendarResponseError("calendar/query_busy_status", "missing_schedule_items", fmt.Sprintf("result[%d] 缺少 scheduleItems", entryIndex))
-		}
-		items, ok := rawItems.([]any)
-		if !ok {
-			return nil, calendarResponseError("calendar/query_busy_status", "malformed_schedule_items", fmt.Sprintf("result[%d].scheduleItems 不是数组", entryIndex))
-		}
-		if err := validateCalendarCollectionItems(items, "calendar/query_busy_status", "scheduleItems"); err != nil {
-			return nil, err
-		}
-		for itemIndex, rawItem := range items {
-			item := rawItem.(map[string]any)
-			start := calendarBusyDateTime(item["start"])
-			end := calendarBusyDateTime(item["end"])
-			if calendarEmptyValue(start) || calendarEmptyValue(end) {
-				return nil, calendarResponseError("calendar/query_busy_status", "malformed_schedule_time", fmt.Sprintf("scheduleItems[%d] 缺少开始或结束时间", itemIndex))
-			}
-			out = append(out, map[string]any{"start": start, "end": end})
-		}
-	}
-	return out, nil
-}
-
-func calendarBusyDateTime(value any) any {
-	if object, ok := value.(map[string]any); ok {
-		if dateTime, present := object["dateTime"]; present {
-			return dateTime
-		}
-		if date, present := object["date"]; present {
-			return date
-		}
-	}
-	return value
+	return calendarcompat.BusySlots(entries, users)
 }
 
 // ── attachment: 附件 ──────────────────────────────────────────

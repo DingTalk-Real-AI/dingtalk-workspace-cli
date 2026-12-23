@@ -1,5 +1,10 @@
 # 通讯录 (contact) 命令参考
 
+## 快捷命令身份与结果
+
+- `contact +list-dept-members --depts -1` 可查询资料中明确标为 `-1` 的根部门。传入已确认的非零整数部门 ID。 `0`、非整数和重复 ID 会返回 `validation`（退出码 3）。
+- `contact +org/+team` 使用用户资料中的主部门 ID，支持 `-1`。按名称解析部门时，同 ID 同名候选合并，并提示核对同 ID 异名或同名异 ID 的结果。
+
 > **CRITICAL — 命令合法性**：contact 二级子命令包括 `user` / `dept` / `label` / `relation` / `org` / `account`；此外 contact 还提供一组 `+friend-*` shortcut（`+friend-list` / `+friend-request-list` / `+friend-request-send` / `+friend-request-accept` / `+friend-request-reject` / `+friend-remove`）用于好友关系操作。
 > 不存在 `contact search`、`contact find`、`contact list`、`contact get`、`contact user find/list`。
 > 构造命令前必须确认路径在下方「命令总览」中存在；不确定时，**根据意图对照下方「意图判断」选择正确命令**。
@@ -9,7 +14,7 @@
 > - 用户说"创建企业 / 新建企业 / 开通企业 / 初始化企业"（**不含"账号"二字**）→ **`org create`**（创建企业组织本身）
 > - **判断口径**：先检查 query 是否含"账号"关键词；含则必须路由 `account create`，**禁止**路由 `org create`。
 >
-> **CRITICAL — 根部门**：钉钉根部门 `deptId=1`。单部门命令查根部门通常传 `--dept 1`；`dept list-members` 传 `--ids 1`。`dept search` 精确命中企业根部门时可能返回 `deptId=-1` 哨兵，后续部门命令必须规范化为 `1`。不要传 `self / me / root / 0`。
+> **CRITICAL — 根部门**：查根部门前先确认主部门 ID。原子命令示例使用 `deptId=1`，`+list-dept-members` 也接受已确认的根部门 `-1`。部门 ID 应为非零整数。
 
 ## 命令总览
 

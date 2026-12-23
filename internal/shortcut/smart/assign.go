@@ -36,10 +36,9 @@ var Assign = shortcut.Shortcut{
 	Service:       "todo",
 	Command:       "+assign",
 	Product:       "todo",
-	Description:   "按姓名给某人创建并指派一条待办（自动解析 userId）",
-	Intent: "当你想把一件事指派给某位同事、但只知道对方姓名不想先查 userId 时使用；" +
-		"内部先按姓名解析出唯一 userId，再创建待办并把 TA 设为执行人。会真实创建待办。",
-	Risk: shortcut.RiskWrite,
+	Description:   "按姓名或 userId 创建并指派单人待办",
+	Intent:        "要为一位同事创建待办时使用。--to 接受姓名、花名或 userId，重名时传 userId。--dry-run 通过 assignee 回显姓名(userId)。",
+	Risk:          shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium",
 		Confirmation: "user_required", Idempotency: "unknown",
@@ -52,7 +51,7 @@ var Assign = shortcut.Shortcut{
 			CLIPath:        "todo +assign",
 			PrimaryCLIPath: "todo +assign",
 		},
-		Description: "按姓名给某人创建并指派一条待办（自动解析 userId）",
+		Description: "按姓名或 userId 创建并指派单人待办",
 		DryRun:      &contract.DryRunSpec{PreviewKind: contract.DryRunPreviewPlan, RemoteReads: true},
 		Result:      &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"已验证的单人指派待办","properties":{"taskId":{"type":"string","description":"新待办稳定 taskId"},"subject":{"type":"string","description":"待办标题"},"executorId":{"type":"string","description":"解析出的执行人 userId"},"verified":{"type":"boolean","description":"是否完成详情读回核验"}},"required":["taskId","subject","executorId","verified"],"additionalProperties":false}`)},
 		Interface: &contract.InterfaceSpec{
@@ -61,15 +60,15 @@ var Assign = shortcut.Shortcut{
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary:        "按姓名给某人创建并指派一条待办（自动解析 userId）",
-			UseWhen:             []string{"当你想把一件事指派给某位同事、但只知道对方姓名不想先查 userId 时使用；内部先按姓名解析出唯一 userId，再创建待办并把 TA 设为执行人。会真实创建待办。"},
+			AgentSummary:        "按姓名或 userId 创建并指派单人待办",
+			UseWhen:             []string{"要为一位同事创建待办时使用。--to 接受姓名、花名或 userId，重名时传 userId。--dry-run 通过 assignee 回显姓名(userId)。"},
 			AvoidWhen:           []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:            []string{"dws todo +assign --to 张三 --task \"整理周报\""},
 			ExampleDispositions: todoStatefulPreviewExampleDispositions(),
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "to", Type: shortcut.FlagString, Desc: "执行人姓名/花名", Required: true},
+		{Name: "to", Type: shortcut.FlagString, Desc: "执行人姓名、花名或 userId", Required: true},
 		{Name: "task", Type: shortcut.FlagString, Desc: "待办标题/内容", Required: true},
 		{Name: "due", Type: shortcut.FlagString, Desc: "截止时间（ISO8601，可选）"},
 	},
@@ -92,7 +91,7 @@ var Assign = shortcut.Shortcut{
 			return err
 		}
 		if rt.DryRun() {
-			preview := map[string]any{"dryRun": true, "executed": false, "preview_kind": "plan", "subject": task, "assigneeQuery": name, "executorId": user.userID}
+			preview := map[string]any{"dryRun": true, "executed": false, "preview_kind": "plan", "subject": task, "assigneeQuery": name, "executorId": user.userID, "assignee": personLabel(user)}
 			if dueProvided {
 				preview["dueTime"] = dueMillis
 			}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
@@ -153,19 +154,19 @@ func validateContactPositiveInt(rt *shortcut.RuntimeContext, operation, flag str
 	return nil
 }
 
-func validateContactPositiveIDList(rt *shortcut.RuntimeContext, operation, flag string) error {
+func validateContactDepartmentIDs(rt *shortcut.RuntimeContext, flag string) error {
 	values := rt.StrSlice(flag)
 	if len(values) == 0 {
-		return responsecheck.Error(operation, "empty_parameter", "--"+flag+" 至少需要一个正整数 ID")
+		return apperrors.NewValidation("--"+flag+" 至少需要一个非零整数 ID", apperrors.WithReason("empty_parameter"))
 	}
 	seen := make(map[int64]bool, len(values))
 	for _, value := range values {
 		parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-		if err != nil || parsed <= 0 {
-			return responsecheck.Error(operation, "invalid_parameter", "--"+flag+" 每项都必须为正整数")
+		if err != nil || parsed == 0 {
+			return apperrors.NewValidation("--"+flag+" 每项都必须为非零整数", apperrors.WithReason("invalid_parameter"))
 		}
 		if seen[parsed] {
-			return responsecheck.Error(operation, "duplicate_parameter", "--"+flag+" 不能包含重复 ID")
+			return apperrors.NewValidation("--"+flag+" 不能包含重复 ID", apperrors.WithReason("duplicate_parameter"))
 		}
 		seen[parsed] = true
 	}

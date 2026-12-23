@@ -1,5 +1,11 @@
 # 日历 (calendar) 命令参考
 
+## 快捷命令身份与结果
+
+- `calendar +free` 的 `--who`，以及 `+suggest-time/+invite/+book` 的 `--with` 接受姓名或 `userId`。重名时传已确认的 `userId`。
+- `calendar +freebusy`、`+suggest-time` 和 `calendar event suggest` 核对每个请求的 `userId` 是否有可读的忙闲回执。空时段占位会被跳过。查不到或无权查看任一人时停止，避免把该用户算作空闲。
+- `+book/+invite --dry-run` 用 `invitees` 回显 `姓名(userId)`。 `+suggest-time` 的 `participants` 列出实际读取忙闲的参会人。
+
 ## CLI 命令树与黄金路径
 
 - **二级子命令（必选其一）**：`event`（日程）、`attendee`（参会人）、`room`（会议室）、`busy`（闲忙）、`attachment`（日程附件）、`book`（我能看哪些日历本）、`acl`（我的日历共享给了谁）。`dws calendar` 后**必须**紧跟上述之一；**禁止**只执行 `dws calendar`（无子命令）。

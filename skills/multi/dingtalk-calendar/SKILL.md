@@ -26,22 +26,22 @@ metadata:
 |---|---|---|
 | `dws calendar +agenda` | read | 查询日程列表（不传时间默认查询今天） |
 | `dws calendar +attendee-list` | read | 查看日程参会人 |
-| `dws calendar +book` | write | 创建日程，并可按姓名邀请参会人（自动解析 userId，失败自动回滚删除日程） |
+| `dws calendar +book` | write | 创建日程并按姓名或 userId 邀请参会人 |
 | `dws calendar +book-list` | read | 查询用户的日历本列表 |
 | `dws calendar +book-search` | read | 按名称模糊搜索日历本 |
 | `dws calendar +cancel-event` | high-risk-write | 取消（删除）一个已有日程（删除前先确认它真实存在） |
 | `dws calendar +conflicts` | read | 检测我某天日程的时间冲突（重叠/双重预订，默认今天） |
-| `dws calendar +free` | read | 按姓名查询某人在指定时间段内的忙闲状态（自动解析 userId） |
+| `dws calendar +free` | read | 按姓名或 userId 查询单人的忙闲状态 |
 | `dws calendar +free-slots` | read | 找我某天工作时段内的空闲时间段（默认今天 09:00-18:00） |
 | `dws calendar +freebusy` | read | 查询用户 / 会议室闲忙状态（--users 与 --rooms 至少其一） |
-| `dws calendar +invite` | write | 按姓名把参会人加入已有日程（自动解析 userId 后批量添加） |
+| `dws calendar +invite` | write | 按姓名或 userId 批量向已有日程添加参会人 |
 | `dws calendar +my-free` | read | 查我自己在某时间段的忙闲（默认今天，无需输入姓名） |
 | `dws calendar +next-event` | read | 查看接下来最近的一个日程（默认扫描未来 7 天） |
 | `dws calendar +reschedule` | write | 改一个已有日程的时间（只动开始/结束时间，其他字段不变） |
 | `dws calendar +room-find` | read | 按时间段搜索可用会议室（不传时间默认当前起 1 小时） |
 | `dws calendar +room-groups` | read | 会议室分组列表 |
 | `dws calendar +room-search` | read | 按名称模糊搜索会议室（不检查可用性） |
-| `dws calendar +suggest-time` | read | 按姓名解析多位参与者，推荐大家都有空的可开会时间段（自动解析 userId） |
+| `dws calendar +suggest-time` | read | 按姓名或 userId 推荐多人共同可用时段 |
 | `dws calendar +today` | read | 列出我今天的日程（自动计算今天的起止时间，无需手动填时间范围） |
 | `dws calendar +tomorrow` | read | 列出我明天的日程（自动计算明天的起止时间，无需手动填时间范围） |
 | `dws calendar +week` | read | 列出我本周的日程（自动按周一为周首计算本周起止时间，无需手动填时间范围） |
@@ -58,8 +58,8 @@ metadata:
 | "今天 / 昨天 / 明天 / 本周日程" | `python scripts/calendar_today_agenda.py [today\|yesterday\|tomorrow\|week] --format json`（脚本先发现日历本，再汇总本人日历） |
 | "某个时间段的日程" | `python scripts/calendar_today_agenda.py --start "<起始ISO>" --end "<结束ISO>" --format json` |
 | "约会议（含参会人 + 会议室）" | 先搜房取 `roomId`，再一次 `event create --attendees <ids> --rooms <roomId>`；复杂降级才用 `calendar_schedule_meeting.py` |
-| "多人共同空闲" | `python scripts/calendar_free_slot_finder.py --users <ids> --date <yyyy-MM-dd>` |
-| "查闲忙" | `dws calendar busy search --users <userIds> --start "<ISO>" --end "<ISO>"` |
+| "多人共同空闲" | `dws calendar event suggest --users <userIds> --start "<ISO>" --end "<ISO>" --duration <分钟>` |
+| "查闲忙" | `dws calendar +freebusy --users <userIds> --start "<ISO>" --end "<ISO>"` |
 | "加参会人" / "订房" / "取消" | `dws calendar attendee add` / `room add` / `event delete` |
 
 ## 常用快路径（省略 Help / Reference）
@@ -68,8 +68,8 @@ metadata:
 
 | 意图 | 直接命令 |
 |---|---|
-| 按姓名推荐共同时间 | `dws calendar +suggest-time --with "姓名1,姓名2" --start "<ISO>" --end "<ISO>" --duration <分钟> --format json` |
-| 按姓名创建会议（无会议室） | `dws calendar +book --title "<主题>" --start "<ISO>" --end "<ISO>" --with "姓名1,姓名2" --format json`；Runtime 要求确认后才精确重放并加 `--yes` |
+| 按姓名或 userId 推荐共同时间 | `dws calendar +suggest-time --with "姓名1,姓名2" --start "<ISO>" --end "<ISO>" --duration <分钟> --format json` |
+| 按姓名或 userId 创建会议（无会议室） | `dws calendar +book --title "<主题>" --start "<ISO>" --end "<ISO>" --with "姓名1,姓名2" --format json`；Runtime 要求确认后才精确重放并加 `--yes` |
 | 检查第 N 天冲突 | `dws calendar +conflicts --in-days <N> --format json`（今天 `N=0`） |
 | 查第 N 天空闲窗口 | `dws calendar +free-slots --from <开始小时> --to <结束小时> --in-days <N> --format json` |
 | 搜索空闲会议室 | `dws calendar room search --start "<ISO>" --end "<ISO>" [--group-id <ID>] --available --format json` |

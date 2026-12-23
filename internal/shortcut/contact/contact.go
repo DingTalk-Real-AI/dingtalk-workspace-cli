@@ -688,7 +688,7 @@ var ListDeptMembers = shortcut.Shortcut{
 	Command:     "+list-dept-members",
 	Product:     "contact",
 	Description: "查看部门成员（仅本部门，不含下级）",
-	Intent:      "当你想列出一个或多个部门本级的员工（不含下级子部门）以便群发通知、统计或指派任务时使用；输入部门 ID 列表（--depts，逗号分隔），返回这些部门下的成员，如需含下级需自行遍历子部门。",
+	Intent:      "当你想列出一个或多个部门本级的员工（不含下级子部门）以便群发通知、统计或指派任务时使用；输入逗号分隔的 --depts 非零整数 ID，支持根部门 -1。需要下级成员时先遍历子部门。",
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -710,18 +710,18 @@ var ListDeptMembers = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "查看部门成员（仅本部门，不含下级）",
-			UseWhen:      []string{"当你想列出一个或多个部门本级的员工（不含下级子部门）以便群发通知、统计或指派任务时使用；输入部门 ID 列表（--depts，逗号分隔），返回这些部门下的成员，如需含下级需自行遍历子部门。"},
+			UseWhen:      []string{"当你想列出一个或多个部门本级的员工（不含下级子部门）以便群发通知、统计或指派任务时使用；输入逗号分隔的 --depts 非零整数 ID，支持根部门 -1。需要下级成员时先遍历子部门。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws contact +list-dept-members --depts 12345,67890"},
 		},
 		Parameters: []contract.ParamDecl{{Name: "depts", Property: "depts"}},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "depts", Type: shortcut.FlagStringSlice, Desc: "部门 ID 列表，逗号分隔；--depts 每项都必须为正整数且不能重复", Required: true},
+		{Name: "depts", Type: shortcut.FlagStringSlice, Desc: "部门 ID 列表，逗号分隔；每项为非零整数（根部门可为 -1），且不能重复", Required: true},
 	},
-	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"depts"}, Description: "--depts 每项都必须为正整数且不能重复"}},
+	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"depts"}, Description: "--depts 每项都必须为非零整数且不能重复"}},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		return validateContactPositiveIDList(rt, "contact/get_dept_members_by_deptId", "depts")
+		return validateContactDepartmentIDs(rt, "depts")
 	},
 	Tips: []string{
 		`dws contact +list-dept-members --depts 12345,67890`,

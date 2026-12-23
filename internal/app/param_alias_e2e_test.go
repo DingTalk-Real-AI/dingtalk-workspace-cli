@@ -67,7 +67,13 @@ func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string 
 	case "list_meeting_room_groups":
 		return `{"success":true,"result":{"groups":[]}}`
 	case "query_busy_status":
-		return `{"success":true,"result":[]}`
+		userIDs, _ := c.lastParamAliasCall().args["userIds"].([]string)
+		result := make([]map[string]any, 0, len(userIDs))
+		for _, userID := range userIDs {
+			result = append(result, map[string]any{"userId": userID, "scheduleItems": []any{}})
+		}
+		encoded, _ := json.Marshal(map[string]any{"success": true, "result": result})
+		return string(encoded)
 	case "list_suggested_event_times":
 		return `{"success":true,"result":{"recommendEventTimes":[]}}`
 	case "list_by_keyword_and_time_range":

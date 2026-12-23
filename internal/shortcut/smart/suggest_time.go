@@ -14,6 +14,7 @@
 package smart
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -36,11 +37,9 @@ var SuggestTime = shortcut.Shortcut{
 	Service:     "calendar",
 	Command:     "+suggest-time",
 	Product:     "calendar",
-	Description: "按姓名解析多位参与者，推荐大家都有空的可开会时间段（自动解析 userId）",
-	Intent: "当你想为几个人凑一个大家都空闲的开会时间、但只知道他们的姓名而不想逐个手动查 userId 时使用；" +
-		"内部会把 --with 里的姓名逐个搜通讯录解析成唯一 userId（任何一个没匹配到或匹配到多人都会明确报出来，绝不瞎猜），" +
-		"再基于所有参与者的忙闲，在给定时间范围内推荐若干可用时段。只读，不创建任何日程。",
-	Risk: shortcut.RiskRead,
+	Description: "按姓名或 userId 推荐多人共同可用时段",
+	Intent:      "要协调多人会议时间时使用。--with 接受姓名或 userId，重名时传 userId。任一人的忙闲缺少可读回执时停止推荐，成功结果用 participants 列出姓名(userId)。",
+	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
 		Confirmation: "not_required", Idempotency: "idempotent",
@@ -53,15 +52,15 @@ var SuggestTime = shortcut.Shortcut{
 			CLIPath:        "calendar +suggest-time",
 			PrimaryCLIPath: "calendar +suggest-time",
 		},
-		Description: "按姓名解析多位参与者，推荐大家都有空的可开会时间段（自动解析 userId）",
+		Description: "按姓名或 userId 推荐多人共同可用时段",
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "按姓名解析多位参与者，推荐大家都有空的可开会时间段（自动解析 userId）",
-			UseWhen:      []string{"当你想为几个人凑一个大家都空闲的开会时间、但只知道他们的姓名而不想逐个手动查 userId 时使用；内部会把 --with 里的姓名逐个搜通讯录解析成唯一 userId（任何一个没匹配到或匹配到多人都会明确报出来，绝不瞎猜），再基于所有参与者的忙闲，在给定时间范围内推荐若干可用时段。只读，不创建任何日程。"},
+			AgentSummary: "按姓名或 userId 推荐多人共同可用时段",
+			UseWhen:      []string{"要协调多人会议时间时使用。--with 接受姓名或 userId，重名时传 userId。任一人的忙闲缺少可读回执时停止推荐，成功结果用 participants 列出姓名(userId)。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples: []string{
 				"dws calendar +suggest-time --with 张三,李四 --start \"2026-03-10T09:00:00+08:00\" --end \"2026-03-10T18:00:00+08:00\"",
@@ -70,7 +69,7 @@ var SuggestTime = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "with", Type: shortcut.FlagStringSlice, Desc: "参与者姓名（逗号分隔的 CSV，如 张三,李四）", Required: true},
+		{Name: "with", Type: shortcut.FlagStringSlice, Desc: "参与者姓名或 userId，逗号分隔", Required: true},
 		{Name: "start", Type: shortcut.FlagString, Desc: "时间范围开始（ISO8601，如 2026-03-10T09:00:00+08:00）", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "时间范围结束（ISO8601，如 2026-03-10T18:00:00+08:00）", Required: true},
 		{Name: "duration", Type: shortcut.FlagString, Desc: "会议时长（分钟，可选）", Required: false},
@@ -80,7 +79,8 @@ var SuggestTime = shortcut.Shortcut{
 		`dws calendar +suggest-time --with 张三,李四,王五 --start "2026-03-10T09:00:00+08:00" --end "2026-03-10T18:00:00+08:00" --duration 30`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		if err := calendarSmartValidateRange(rt.Str("start"), rt.Str("end")); err != nil {
+		start, end, err := calendarSmartRange(rt.Str("start"), rt.Str("end"))
+		if err != nil {
 			return err
 		}
 		// Step 1 — resolve every participant name to a unique userId.
@@ -89,6 +89,7 @@ var SuggestTime = shortcut.Shortcut{
 			return apperrors.NewValidation("--with 至少需要一个参与者姓名")
 		}
 		userIDs := make([]string, 0, len(names))
+		participants := make([]string, 0, len(names))
 		var failures []string
 		for _, raw := range names {
 			name := strings.TrimSpace(raw)
@@ -101,6 +102,7 @@ var SuggestTime = shortcut.Shortcut{
 				continue
 			}
 			userIDs = append(userIDs, user.userID)
+			participants = append(participants, personLabel(user))
 		}
 		if len(failures) > 0 {
 			return apperrors.NewValidation(
@@ -108,6 +110,16 @@ var SuggestTime = shortcut.Shortcut{
 		}
 		if len(userIDs) == 0 {
 			return apperrors.NewValidation("--with 至少需要一个有效的参与者姓名")
+		}
+
+		busy, err := rt.CallMCPData("calendar", "query_busy_status", map[string]any{
+			"userIds": userIDs, "startTime": start.UnixMilli(), "endTime": end.UnixMilli(),
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := calendarSmartBusySlots(busy, userIDs...); err != nil {
+			return err
 		}
 
 		// Step 2 — assemble the suggest-times request exactly as the calendar
@@ -134,11 +146,12 @@ var SuggestTime = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(suggestions), "suggestions": suggestions, "complete": true})
+		return rt.Output(map[string]any{"count": len(suggestions), "suggestions": suggestions, "participants": participants, "complete": true})
 	},
 }
 
 func init() {
 	finalizeCalendarSmart(&SuggestTime, "严格校验的共同空闲建议时段")
+	SuggestTime.Contract.Result.DataSchema = json.RawMessage(`{"type":"object","description":"严格校验的共同空闲建议时段","properties":{"participants":{"type":"array","description":"已读取忙闲的参会人，格式为姓名(userId)","items":{"type":"string"}}},"additionalProperties":true}`)
 	shortcut.Register(SuggestTime)
 }

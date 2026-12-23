@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
@@ -25,7 +26,7 @@ func contactSmartResult(item *shortcut.Shortcut) *contract.ResultSpec {
 		result.DataSchema = json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q,"properties":{"count":{"type":"integer","minimum":0,"description":"严格校验的直属成员数量"},"members":{"type":"array","description":"带稳定 userId 的直属成员","items":{"type":"object","description":"带稳定用户身份的直属成员","properties":{"userId":{"type":"string","minLength":1,"description":"稳定用户 ID"},"name":{"type":"string","description":"成员姓名"}},"required":["userId"],"additionalProperties":false}}},"required":["count","members"],"additionalProperties":false}`, item.Description))
 		result.SensitivePaths = []string{"members.userId", "members.name"}
 	case "+org":
-		result.DataSchema = json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q,"properties":{"department":{"type":"object","description":"与用户主部门 ID 精确绑定的部门详情","properties":{"deptId":{"type":"integer","minimum":1,"description":"稳定部门 ID"},"deptName":{"type":"string","description":"部门名称"}},"required":["deptId"],"additionalProperties":true}},"required":["department"],"additionalProperties":false}`, item.Description))
+		result.DataSchema = json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q,"properties":{"department":{"type":"object","description":"与用户主部门 ID 精确绑定的部门详情","properties":{"deptId":{"type":"integer","not":{"const":0},"description":"非零整数部门 ID，含已确认的根部门 -1"},"deptName":{"type":"string","description":"部门名称"}},"required":["deptId"],"additionalProperties":true}},"required":["department"],"additionalProperties":false}`, item.Description))
 		result.SensitivePaths = []string{"department.deptName"}
 	case "+resolve-dept":
 		result.DataSchema = json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q,"properties":{"resolved":{"type":"boolean","description":"是否唯一解析为一个部门"},"deptId":{"type":"string","minLength":1,"description":"唯一命中时的稳定部门 ID"},"name":{"type":"string","description":"唯一命中时的部门名称"},"count":{"type":"integer","minimum":0,"description":"多命中时的候选数量"},"candidates":{"type":"array","description":"多命中时供消歧的部门候选","items":{"type":"object","description":"带稳定部门身份的候选","properties":{"deptId":{"type":"string","minLength":1,"description":"稳定部门 ID"},"name":{"type":"string","description":"部门名称"}},"required":["deptId","name"],"additionalProperties":false}}},"required":["resolved"],"additionalProperties":false}`, item.Description))
@@ -296,20 +297,30 @@ func strictDeptCandidates(data map[string]any, operation string) ([]deptMembersD
 		return nil, err
 	}
 	out := make([]deptMembersDept, 0, len(items))
-	seen := map[int64]bool{}
+	namesByID := make(map[int64]string, len(items))
+	idsByName := make(map[string]int64, len(items))
 	for index, item := range items {
 		id, ok := strictContactInt64(item["deptId"])
-		if !ok || id <= 0 {
+		if !ok || id == 0 {
 			return nil, responsecheck.Error(operation, "missing_stable_identity", fmt.Sprintf("部门结果第 %d 项缺少有效 deptId", index))
 		}
-		if seen[id] {
-			return nil, responsecheck.Error(operation, "duplicate_stable_identity", fmt.Sprintf("部门结果包含重复 deptId %d", id))
-		}
-		seen[id] = true
-		name := stripHighlightTags(strictContactString(item, "deptName"))
+		name := strings.TrimSpace(stripHighlightTags(strictContactString(item, "deptName")))
 		if name == "" {
 			return nil, responsecheck.Error(operation, "malformed_item", fmt.Sprintf("部门结果第 %d 项缺少 deptName", index))
 		}
+		if previous, seen := namesByID[id]; seen {
+			if previous != name {
+				return nil, responsecheck.Error(operation, "duplicate_stable_identity",
+					fmt.Sprintf("deptId %d 对应多个名称 %q、%q，请核对部门资料", id, previous, name))
+			}
+			continue
+		}
+		if previous, seen := idsByName[name]; seen {
+			return nil, apperrors.NewValidation(fmt.Sprintf(
+				"部门 %q 对应多个 deptId（%d、%d），请核对并使用确定的 deptId", name, previous, id),
+				apperrors.WithReason("ambiguous_department"))
+		}
+		namesByID[id], idsByName[name] = name, id
 		out = append(out, deptMembersDept{id: id, name: name})
 	}
 	return out, nil
@@ -360,10 +371,10 @@ func strictDeptDetail(data map[string]any, expectedID int64, operation string) (
 		return nil, err
 	}
 	id, ok := strictContactInt64(detail["deptId"])
-	if !ok || id <= 0 {
+	if !ok || id == 0 {
 		return nil, responsecheck.Error(operation, "missing_stable_identity", "部门详情缺少有效 deptId")
 	}
-	if expectedID > 0 && id != expectedID {
+	if expectedID != 0 && id != expectedID {
 		return nil, responsecheck.Error(operation, "identity_mismatch", "部门详情稳定身份与请求不一致")
 	}
 	if _, _, valid := strictContactOptionalString(detail, "deptName"); !valid {
@@ -386,7 +397,7 @@ func strictPrimaryDeptID(model map[string]any, operation string) (int64, error) 
 			return 0, responsecheck.Error(operation, "malformed_item", fmt.Sprintf("depts[%d] 不是非空对象", index))
 		}
 		id, ok := strictContactInt64(dept["deptId"])
-		if !ok || id <= 0 {
+		if !ok || id == 0 {
 			return 0, responsecheck.Error(operation, "missing_stable_identity", fmt.Sprintf("depts[%d] 缺少有效 deptId", index))
 		}
 		if seen[id] {
