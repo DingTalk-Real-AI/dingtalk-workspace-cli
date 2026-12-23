@@ -3,6 +3,7 @@
 Business identities, credentials, selectors and payloads stay exact. A clock
 window is equivalent only when its width is exact and starts differ by <=5s.
 """
+import json
 import re
 UUID=re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
 GENERATED={
@@ -17,6 +18,13 @@ GENERATED={
 def normalize(case,value):
     path=case['path']
     if isinstance(value,list):
+        if (path=='ec task status-batch' and value and isinstance(value[0],dict)
+                and value[0].get('tool')=='get_mcp_server_url'
+                and all(isinstance(r,dict) and (r.get('mcp_method')=='tools/list'
+                    or r.get('tool')=='context_file_operation_get') for r in value[1:])):
+            # Independent parallel reads may finish in either order. Compare
+            # the full multiset after discovery, never reorder result rows.
+            value=[value[0]]+sorted(value[1:],key=lambda r:json.dumps(r,sort_keys=True))
         if path in ('ec put','ec put-batch','ec add-resource') and value and all(isinstance(r,dict) and 'mcp_method' in r for r in value):
             # Preserve generated key relationships across upload-init/complete.
             keys={}

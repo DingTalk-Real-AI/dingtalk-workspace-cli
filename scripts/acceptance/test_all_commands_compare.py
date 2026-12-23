@@ -6,6 +6,16 @@ import all_commands_replay as replay
 import all_commands_mock as mock
 
 class AcceptanceComparisonTests(unittest.TestCase):
+    def test_ec_parallel_reads_keep_multiplicity_arguments_and_result_order(self):
+        case={'path':'ec task status-batch'}
+        meta={'tool':'get_mcp_server_url'}
+        a,b=[{'tool':'context_file_operation_get','arguments':{'operationId':i}} for i in ('a','b')]
+        norm=lambda rows:compare.normalize(case,rows)
+        self.assertEqual(norm([meta,a,b]),norm([meta,b,a]))
+        self.assertNotEqual(norm([meta,a,b]),norm([meta,a,a]))
+        self.assertNotEqual(norm([meta,a,b]),norm([meta,a]))
+        self.assertNotEqual(norm([a,b]),norm([b,a]))
+
     def test_ec_upload_key_relationship_is_preserved(self):
         def requests(first, second):
             return [{'mcp_method':'tools/call','arguments':{'idempotencyKey':'dws-context-file-'+stage+'-'+suffix}}
