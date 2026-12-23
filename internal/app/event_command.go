@@ -84,7 +84,7 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 		HelpReferences: contract.HelpReferences{
 			RelatedSkills: []string{"dingtalk-event"},
 			Documentation: []contract.HelpDocumentation{
-				contract.SkillDocumentation("自建应用三方事件发送", "dingtalk-event", "references/event-send.md"),
+				contract.SkillDocumentation("本地事件和自建应用三方事件发送", "dingtalk-event", "references/event-send.md"),
 				contract.SkillDocumentation("事件订阅深度指南", "dingtalk-event", "references/event-im.md"),
 				contract.SkillDocumentation("互动卡片回调事件", "dingtalk-event", "references/event-card.md"),
 				contract.SkillDocumentation("日历个人事件", "dingtalk-event", "references/event-calendar.md"),
@@ -93,8 +93,9 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
-			AgentSummary: "实时监听当前用户相关的个人 IM、OA 审批、宜搭、VoIP、待办、日历、互动卡片回调、听记、会议与 AI 表格对象事件，管理订阅生命周期，并用企业自建应用身份上报三方事件",
+			AgentSummary: "实时监听当前用户相关的个人 IM、OA 审批、宜搭、VoIP、待办、日历、互动卡片回调、听记、会议与 AI 表格对象事件，管理订阅生命周期、给自己发送自定义本地事件或用企业自建应用身份上报三方事件",
 			UseWhen: []string{
+				"需要发送或按类型订阅个人本地事件（任务完成、状态变化、监控告警等）",
 				"需要一键监听或按事件码选择订阅宜搭个人审批和表单事件",
 				"需要用企业自建应用凭证向指定企业内 userId 发送该应用的三方事件",
 				"需要实时监听未来发生的个人消息、消息动作、群生命周期、OA 审批任务/实例、VoIP 通话邀请、待办创建/更新/删除、日程创建/新增参与/修改/取消、user_card_action_triggered 互动卡片回调或听记创建/纪要生成事件，或管理个人事件订阅生命周期",
@@ -107,8 +108,8 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	})
 	cmd := &cobra.Command{
 		Use:               "event",
-		Short:             "事件订阅与企业自建应用事件发送",
-		Long:              "通过 DingTalk Stream 长连接订阅事件并以 NDJSON 输出，或用企业自建应用凭证上报三方事件。详见 `dws event consume --help` 和 `dws event send --help`。",
+		Short:             "事件订阅、本地事件和应用事件发送",
+		Long:              "通过 DingTalk Stream 长连接订阅事件并以 NDJSON 输出，或用企业自建应用凭证上报三方事件。本地脚本或程序用 `dws event send-local` 给当前登录用户发送自定义事件。详见 `dws event consume --help`、`dws event send-local --help` 和 `dws event send --help`。",
 		Args:              cobra.NoArgs,
 		TraverseChildren:  true,
 		DisableAutoGenTag: true,
@@ -116,6 +117,7 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 	}
 	cmd.AddCommand(
 		newEventSendCommand(globalFlags...),
+		newEventSendLocalCommand(globalFlags...),
 		newEventListenIMCommand(globalFlags...),
 		newEventListenMeetingInvitedCommand(globalFlags...),
 		newEventListenYidaCommand(globalFlags...),
@@ -431,7 +433,7 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
 	f.StringVar(&personalOpts.Name, "name", "",
 		"个人事件订阅名称")
 	f.StringVar(&personalOpts.FilterJSON, "filter-json", "",
-		"个人事件 Filter DSL JSON")
+		`个人事件 Filter DSL JSON；user_local_event 支持 {} 或按 type 精确过滤，例如 {"type":"task_completed"}`)
 	f.StringVar(&personalOpts.QueryCSV, "query", "",
 		"按消息文本关键词过滤，逗号分隔")
 	f.DurationVar(&personalOpts.TTL, "ttl", 0,

@@ -184,38 +184,43 @@ func normalizeEventSendUserIDs(values []string) []string {
 }
 
 func readEventSendPayload(source string, stdin io.Reader) (json.RawMessage, error) {
+	data, err := readEventObject(source, stdin, "--payload")
+	if err == nil && len(data) > eventSendPayloadLimit {
+		return nil, apperrors.NewValidation("--payload 超过 32KB 上限")
+	}
+	return data, err
+}
+
+func readEventObject(source string, stdin io.Reader, flag string) (json.RawMessage, error) {
 	reader := io.Reader(strings.NewReader(source))
 	if source == "-" {
 		if stdin == nil {
-			return nil, apperrors.NewValidation("--payload 指定 stdin，但标准输入不可用")
+			return nil, apperrors.NewValidation(flag + " 指定 stdin，但标准输入不可用")
 		}
 		reader = stdin
 	} else if strings.HasPrefix(source, "@") {
 		path := strings.TrimSpace(strings.TrimPrefix(source, "@"))
 		if path == "" {
-			return nil, apperrors.NewValidation("--payload 的 @file 路径不能为空")
+			return nil, apperrors.NewValidation(flag + " 的 @file 路径不能为空")
 		}
 		file, err := os.Open(path)
 		if err != nil {
-			return nil, apperrors.NewValidation("无法读取 --payload 文件", apperrors.WithReason("payload_file_unreadable"))
+			return nil, apperrors.NewValidation("无法读取 "+flag+" 文件", apperrors.WithReason("payload_file_unreadable"))
 		}
 		defer file.Close()
 		reader = file
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, config.MaxResponseBodySize+1))
 	if err != nil {
-		return nil, apperrors.NewValidation("无法读取 --payload 内容")
+		return nil, apperrors.NewValidation("无法读取 " + flag + " 内容")
 	}
 	if len(data) > config.MaxResponseBodySize {
-		return nil, apperrors.NewValidation("--payload 输入超过 10MB 读取上限")
+		return nil, apperrors.NewValidation(flag + " 输入超过 10MB 读取上限")
 	}
 	data = bytes.TrimSpace(data)
 	var compact bytes.Buffer
 	if len(data) == 0 || data[0] != '{' || json.Compact(&compact, data) != nil {
-		return nil, apperrors.NewValidation("--payload 必须是有效的 JSON 对象")
-	}
-	if compact.Len() > eventSendPayloadLimit {
-		return nil, apperrors.NewValidation("--payload 超过 32KB 上限")
+		return nil, apperrors.NewValidation(flag + " 必须是有效的 JSON 对象")
 	}
 	return json.RawMessage(compact.Bytes()), nil
 }

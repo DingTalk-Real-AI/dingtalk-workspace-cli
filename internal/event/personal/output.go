@@ -1202,9 +1202,9 @@ func ProjectOutputWithOptions(ev transport.Event, options ProjectionOptions) (an
 	case eventType == EventXiaodingTaskAvailable:
 		return projectXiaodingTaskAvailableEvent(ev, base, data.Payload)
 	default:
-		if _, ok := Lookup(eventType); !ok {
-			// Registry-unknown keys are application events (or future official
-			// events): project them generically and keep the business payload
+		if _, ok := Lookup(eventType); !ok || eventType == EventLocal {
+			// Application events, future official events, and local events
+			// keep the business payload
 			// verbatim under the payload key, matching the jq_root_path
 			// ".payload" published by the event schema document.
 			return AppEventOutput{
@@ -1916,6 +1916,8 @@ func transportEnvelopeSchema(eventKey string) map[string]any {
 
 func outputTypeForEvent(eventKey string) reflect.Type {
 	switch {
+	case eventKey == EventLocal:
+		return reflect.TypeOf(AppEventOutput{})
 	case eventKey == EventMailMessageCreated:
 		return reflect.TypeOf(MailEventOutput{})
 	case eventKey == EventCalendarEventChanged:

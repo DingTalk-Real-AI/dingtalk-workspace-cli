@@ -162,6 +162,8 @@ func (e *SchemaPendingError) Error() string {
 	return fmt.Sprintf("%s schema is pending; try user_im_message_receive_at or user_im_message_receive_o2o first", e.EventKey)
 }
 
+const EventLocal = "user_local_event"
+
 var definitions = []Definition{
 	{
 		EventKey:       EventMention,
@@ -815,6 +817,12 @@ var definitions = []Definition{
 		Auth: map[string]any{"identity": "user"}, Public: true,
 	},
 	{
+		EventKey: EventLocal, DisplayName: "本地事件", Category: "local",
+		Description: "接收当前用户用 dws event send-local 上报的事件，支持按 type 精确过滤",
+		RuleType:    "all", Status: StatusEnabled, Public: true,
+		Auth: map[string]any{"identity": "user"},
+	},
+	{
 		EventKey: EventXiaodingTaskAvailable, DisplayName: "小钉本地任务唤醒通知",
 		Description: "小钉云端向本机 LocalRunner 发送的轻量任务唤醒信号，仅含 taskId、assignmentId 和 expiresAt，不含任务正文。",
 		Category:    "xiaoding", RuleType: "all", Status: StatusEnabled,
@@ -913,6 +921,17 @@ func BuildSchemaDocumentForMode(def Definition, flatten bool) SchemaDocument {
 	if flatten {
 		jqRootPath = "."
 		schema = outputSchema(def.EventKey)
+	}
+	if def.EventKey == EventLocal {
+		payload := localEventPayloadSchema()
+		props := schema["properties"].(map[string]any)
+		if flatten {
+			props["payload"] = payload
+		} else {
+			props["data"].(map[string]any)["content_schema"] = map[string]any{
+				"type": "object", "properties": map[string]any{"payload": payload},
+			}
+		}
 	}
 	if !flatten && isAITableEvent(def.EventKey) {
 		schema = aitableTransportSchema(def.EventKey)

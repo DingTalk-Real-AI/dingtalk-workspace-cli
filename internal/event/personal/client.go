@@ -633,7 +633,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		if err != nil {
 			return fmt.Errorf("personal event: encode request: %w", err)
 		}
-		requestLog = sanitizeLogPayload(b)
+		if path != localEventPath {
+			requestLog = sanitizeLogPayload(b)
+		}
 		r = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, r)
@@ -657,7 +659,10 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	if err != nil {
 		return fmt.Errorf("personal event: read response: %w", err)
 	}
-	responseLog := sanitizeLogPayload(data)
+	responseLog := ""
+	if path != localEventPath {
+		responseLog = sanitizeLogPayload(data)
+	}
 	responseID := firstNonEmpty(responseRequestID(data), responseHeaderRequestID(resp.Header))
 	responseTrace := firstNonEmpty(responseBodyTraceID(data), responseTraceID(resp.Header))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
