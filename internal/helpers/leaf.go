@@ -436,10 +436,7 @@ func FromLeafSpec(spec LeafSpec) corecmd.Spec {
 				if spec.Call != nil {
 					return spec.Call(c.Command(), spec.Tool, toolArgs)
 				}
-				if spec.Server != "" {
-					return callMCPToolOnServer(spec.Server, spec.Tool, toolArgs)
-				}
-				return callMCPTool(spec.Tool, toolArgs)
+				return callMCPToolInternalOptsContext(c.Command().Context(), spec.Server, spec.Tool, toolArgs, false)
 			}
 		}
 	}

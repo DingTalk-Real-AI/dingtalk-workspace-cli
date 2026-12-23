@@ -1201,9 +1201,7 @@ func newRootWithGrayAccess(rootCtx context.Context, engine *pipeline.Engine, loa
 			}
 			helpers.SetFilePutClientTimeout(time.Duration(putTimeoutSeconds) * time.Second)
 
-			installOutputSinkRunBoundary(cmd)
-			// 输出初始化在业务 RunE 外层，也可能失败；清理必须包住整个执行入口。
-			cmd.RunE = wrapDelegatorInvocationHook(flags.delegatorInvocation, cmd.RunE, false)
+			prepareInvocationRun(cmd, flags.delegatorInvocation)
 			if fn := edition.Get().AfterPersistentPreRun; fn != nil && !isAuthStatusReadOnlyCommand(cmd) && !isContextScenarioCommand(cmd) && !isContextInitCommand(cmd) {
 				if err := fn(cmd, args); err != nil {
 					return err
@@ -1841,9 +1839,7 @@ func configureOutputSink(cmd *cobra.Command) error {
 	if outputPath == "" {
 		return nil
 	}
-	// A public root may be reused across ExecuteC calls, accumulating one Run
-	// wrapper per execution. When the sink for this invocation is already open,
-	// an inner wrapper must not replace it with a second temporary file.
+	// Keep the sink owned by the current invocation if it was already opened.
 	if state := outputSinkForCommand(cmd); state != nil {
 		state.mu.Lock()
 		finished := state.finished

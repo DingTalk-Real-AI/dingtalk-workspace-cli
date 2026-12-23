@@ -54,7 +54,7 @@ func registerSchemaRuntimeDelivery() {
 		cli.RegisterSchemaSourceRoot(func() *cobra.Command {
 			return NewSchemaSourceRootCommand()
 		})
-		builder := cli.SchemaCacheIsolatedBuilder(buildSchemaCacheInChild)
+		builder := cli.SchemaCacheIsolatedBuilder(buildSchemaCacheWithFallback)
 		if testing.Testing() {
 			builder = buildSchemaCacheInProcessForTest
 		}

@@ -412,6 +412,7 @@ func (r *runtimeRunner) runSingle(ctx context.Context, invocation executor.Invoc
 	if networkErr != nil {
 		return executor.Result{}, networkErr
 	}
+	beginRemoteWork(ctx)
 	if r.transport == nil {
 		return r.fallback.Run(ctx, invocation)
 	}
