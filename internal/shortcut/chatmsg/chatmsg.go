@@ -1149,7 +1149,7 @@ func UpdateTime(m map[string]any) any {
 //
 //	"reactions": {
 //	  "counts":  [{"emoji": "赞", "count": 3}],
-//	  "details": [{"emoji": "赞", "replyUsers": ["..."]}]
+//	  "details": [{"emoji": "赞", "replyUsers": ["..."], "emotionId": "...", "backgroundId": "..."}]
 //	}
 func Reactions(m map[string]any) map[string]any {
 	var raw []any
@@ -1182,9 +1182,6 @@ func Reactions(m map[string]any) map[string]any {
 		users := reactionUsers(entry)
 		userDetails := nestedMessageMaps(entry["replyUserDetails"])
 		count := reactionCount(entry, max(len(users), len(userDetails)))
-		if emoji == nil && count == 0 && len(users) == 0 && len(userDetails) == 0 {
-			continue
-		}
 
 		countRow := map[string]any{"count": count}
 		detailRow := map[string]any{}
@@ -1195,11 +1192,19 @@ func Reactions(m map[string]any) map[string]any {
 		if len(users) > 0 {
 			detailRow["replyUsers"] = users
 		}
+		for _, key := range []string{"emotionId", "backgroundId"} {
+			if id, ok := entry[key].(string); ok && strings.TrimSpace(id) != "" {
+				detailRow[key] = id
+			}
+		}
 		if len(userDetails) > 0 {
 			detailRow["replyUserDetails"] = userDetails
 		}
 		if scope := firstReactionValue(entry, "replyUsersScope"); scope != nil {
 			detailRow["replyUsersScope"] = scope
+		}
+		if len(detailRow) == 0 && count == 0 {
+			continue
 		}
 		counts = append(counts, countRow)
 		if len(detailRow) > 0 {

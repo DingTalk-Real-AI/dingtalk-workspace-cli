@@ -261,6 +261,7 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 				items = append(items, map[string]any{"openMessageId": id, "emotionReplyList": []map[string]any{{
 					"emoji": "smile", "replyUsers": []string{"u1"}, "replyUsersScope": "sample",
 					"replyUserDetails": []map[string]any{{"openDingTalkId": "D-reaction"}},
+					"emotionId":        "text-1", "backgroundId": "im_bg_1",
 				}}})
 			}
 			return map[string]any{"result": map[string]any{"messages": items}}, nil
@@ -289,7 +290,8 @@ func TestCrossPlatformCoverageMgetEnrichesReactionsAndBoundedThreads(t *testing.
 		detail := item["reactions"].(map[string]any)["details"].([]any)[0].(map[string]any)
 		if detail["replyUsersScope"] != "sample" ||
 			!reflect.DeepEqual(detail["replyUserDetails"], []any{map[string]any{"openDingTalkId": "D-reaction"}}) ||
-			!reflect.DeepEqual(detail["replyUsers"], []any{"u1"}) {
+			!reflect.DeepEqual(detail["replyUsers"], []any{"u1"}) ||
+			detail["emotionId"] != "text-1" || detail["backgroundId"] != "im_bg_1" {
 			t.Fatalf("dedicated reaction lookup lost people: %#v", detail)
 		}
 	}

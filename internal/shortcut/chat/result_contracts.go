@@ -7,7 +7,25 @@ import (
 	"encoding/json"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 )
+
+func messageReadResult() *contract.ResultSpec {
+	return &contract.ResultSpec{
+		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
+		DataSchema: json.RawMessage(`{
+			"type":"object",
+			"description":"消息读取结果",
+			"properties":{
+				"messages":{"type":"array","description":"投影后的消息记录","items":{
+					"type":"object",
+					"properties":{"reactions":` + chatmsg.ReactionResultSchema + `}
+				}}
+			}
+		}`),
+		SensitivePaths: []string{"messages.senderId", "messages.senderOpenDingTalkId", "messages.text", "messages.resourceRefs"},
+	}
+}
 
 func conversationDiscoveryResult() *contract.ResultSpec {
 	return &contract.ResultSpec{

@@ -41,7 +41,7 @@ import (
 const (
 	searchMsgIntent = "当资源范围仅为 IM、答案需要可枚举的消息记录，并以发送者、会话、关键词、@对象、消息类型、机器人来源、reaction 或精确时间范围作为结构化谓词时使用。" +
 		"自然名称由命令解析为唯一稳定身份；显式会话范围会校验并在客户端复核，防止下层忽略过滤条件。" +
-		"要求完整集合时使用 --page-all；结果中的 complete、hasMore、nextCursor 和 failures 决定能否作完整或零命中结论。"
+		"要求完整集合时使用 --page-all；结果中的 complete、hasMore、nextCursor 和 failures 决定能否作完整或零命中结论" + chatmsg.ReactionIDSummary
 	searchMsgReactionConstraint = "--has-reactions 必须与 --page-all 一起使用，且不能与 --no-enrich 组合"
 )
 
