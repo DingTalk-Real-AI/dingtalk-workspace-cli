@@ -139,6 +139,9 @@ func initializeContextMemory(configDir string, check, preview bool) (contextInit
 	if check || preview {
 		data.HostMemoryStatus = "not_requested"
 	}
+	if err := checkContextParentDir(filepath.Dir(dir)); err != nil {
+		return contextInitResult{}, err
+	}
 	info, err := os.Lstat(dir)
 	if err != nil && !os.IsNotExist(err) {
 		return contextInitResult{}, contextInitIOError(err)
@@ -179,6 +182,9 @@ func ensureContextMemoryFile(dir, name, body string, write, preview bool) (conte
 	if preview {
 		state.Status = "planned"
 	}
+	if err := checkContextParentDir(dir); err != nil {
+		return state, err
+	}
 	info, err := os.Lstat(path)
 	if err == nil {
 		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
@@ -215,6 +221,13 @@ func ensureContextMemoryFile(dir, name, body string, write, preview bool) (conte
 	}
 	state.Status = "created"
 	return state, nil
+}
+
+func checkContextParentDir(dir string) error {
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		return contextInitIOError(fmt.Errorf("%s: not a directory", dir))
+	}
+	return nil
 }
 
 func contextInitIOError(err error) error {
