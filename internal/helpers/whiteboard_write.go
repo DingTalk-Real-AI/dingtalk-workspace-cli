@@ -42,6 +42,12 @@ func CallWhiteboardUpdateResult(cmd *cobra.Command, tool string, args map[string
 		return nil, nil, apperrors.NewValidation("白板写结果入口仅允许非 dry-run 的两个既有 update 工具")
 	}
 	text, callErr := callMCPToolReturnTextOnServer(cmd.Context(), whiteboardServerID, tool, args)
+	recoverCallError := func() error {
+		if failure := WhiteboardUpdateFailure(cmd, tool, args, callErr); failure != nil {
+			return failure
+		}
+		return WithWhiteboardRecovery(callErr)
+	}
 	if callErr != nil {
 		var typed *apperrors.Error
 		if errors.As(callErr, &typed) && typed.Operation == whiteboardServerID+"/"+tool {
@@ -52,7 +58,7 @@ func CallWhiteboardUpdateResult(cmd *cobra.Command, tool string, args map[string
 		}
 		var business *CLIError
 		if !errors.As(callErr, &business) || business.Code != CodeMCPToolError {
-			return nil, nil, WithWhiteboardRecovery(callErr)
+			return nil, nil, recoverCallError()
 		}
 		text = business.Message
 	}
@@ -67,7 +73,7 @@ func CallWhiteboardUpdateResult(cmd *cobra.Command, tool string, args map[string
 		decodeErr = ensureWhiteboardJSONEOF(decoder)
 	}
 	if callErr != nil && decodeErr != nil {
-		return nil, nil, WithWhiteboardRecovery(callErr)
+		return nil, nil, recoverCallError()
 	}
 	if decodeErr == nil && data != nil {
 		if legacy, normalized := whiteboardcore.LegacyGatewayResponse(data, tool, args); normalized {
@@ -99,7 +105,7 @@ func CallWhiteboardUpdateResult(cmd *cobra.Command, tool string, args map[string
 		}
 	}
 	if callErr != nil {
-		return nil, nil, WithWhiteboardRecovery(callErr)
+		return nil, nil, recoverCallError()
 	}
 	if strings.TrimSpace(text) == "" {
 		return nil, nil, whiteboardUnconfirmedUpdateResponse(tool, args, nil)

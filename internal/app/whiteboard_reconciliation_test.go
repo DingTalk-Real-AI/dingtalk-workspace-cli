@@ -12,6 +12,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -128,7 +129,7 @@ func runWhiteboardReconciliationCommand(t *testing.T, caller *whiteboardReconcil
 	leaf := corecmd.New(shortcut.FromShortcut(whiteboard.Update))
 	group.AddCommand(leaf)
 	root.AddCommand(group)
-	root.SetArgs(append([]string{"whiteboard", "+update", "--yes"}, args...))
+	root.SetArgs(append([]string{"whiteboard", "+update"}, args...))
 	var code int
 	if err := corecmd.ExecuteForTest(root); err != nil {
 		var emitErr error
@@ -151,6 +152,45 @@ func runWhiteboardReconciliationCommand(t *testing.T, caller *whiteboardReconcil
 	return envelope, code
 }
 
+func TestCrossPlatformCoverageWhiteboardSchemaCacheEdition(t *testing.T) {
+	t.Setenv("DWS_AGENT_PRODUCT", "")
+	standard := schemaCacheEdition()
+	for _, product := range []string{"other", "QwenWork", "bad product", "qwenwork", " qwenwork\t"} {
+		t.Setenv("DWS_AGENT_PRODUCT", product)
+		direct := strings.TrimSpace(product) == "qwenwork"
+		if (schemaCacheEdition() != standard) != direct {
+			t.Errorf("wrong schema cache namespace for product %q", product)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageWhiteboardQwenworkContractAndExecution(t *testing.T) {
+	if os.Getenv("DWS_AGENT_PRODUCT") != "qwenwork" {
+		child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+		child.Env = append(os.Environ(), "DWS_AGENT_PRODUCT=qwenwork")
+		if result, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("qwenwork CLI: %v\n%s", err, result)
+		}
+		return
+	}
+	for _, path := range []string{"whiteboard create-with-content", "whiteboard update", "whiteboard +update", "whiteboard +insert-image", "whiteboard render", "whiteboard template personal save"} {
+		want := "not_required"
+		if path == "whiteboard render" || path == "whiteboard template personal save" {
+			want = "user_required"
+		}
+		for _, flags := range [][]string{nil, {"--compact"}} {
+			payload := executeShortcutSchemaQuery(t, append([]string{"--cli-path", path}, flags...)...)
+			if payload["confirmation"] != want || payload["effect"] != "write" {
+				t.Fatalf("%s %v: effect=%v confirmation=%v", path, flags, payload["effect"], payload["confirmation"])
+			}
+			if want == "not_required" && !strings.Contains(schemaContractString(payload["description"]), "千问办公") {
+				t.Errorf("%s missing direct workflow: %v", path, payload["description"])
+			}
+		}
+	}
+	checkStandaloneWhiteboardReconciliation(t, false)
+}
+
 func TestCrossPlatformCoverageWhiteboardCommittedFailureSurvivesUnifiedOutput(t *testing.T) {
 	const source = `{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"group","x":40}]}}`
 	caller := &whiteboardReconciliationCaller{responses: map[string][]whiteboardReconciliationResponse{
@@ -161,7 +201,7 @@ func TestCrossPlatformCoverageWhiteboardCommittedFailureSurvivesUnifiedOutput(t 
 			body: `{"success":true,"resultJson":{"schemaVersion":"1.0","catalogVersion":"dml-v1","pages":[{"id":"page-1","nodes":[{"id":"real-1","type":"group","x":41}]}]},"resultSummary":{"nodeCount":1,"pageCount":1,"readOnlyNodeCount":0,"unknownNodeCount":0,"resultBytes":1,"resultSha256":"digest"}}`,
 		}},
 	}}
-	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--node", "doc", "--part-id", "part", "--source", source)
+	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--yes", "--node", "doc", "--part-id", "part", "--source", source)
 	if code != 1 || envelope.OK || envelope.Outcome != output.OutcomeFailure || envelope.Data != nil || envelope.Error == nil {
 		t.Fatalf("incorrect failure envelope (exit %d): %+v", code, envelope)
 	}
@@ -194,7 +234,7 @@ func TestCrossPlatformCoverageWhiteboardNoReceiptRemainsUnconfirmedInUnifiedOutp
 	caller := &whiteboardReconciliationCaller{responses: map[string][]whiteboardReconciliationResponse{
 		writeTool: {{body: `{"success":true,"nodeId":"doc","partId":"part"}`}},
 	}}
-	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--node", "doc", "--part-id", "part", "--source", source)
+	envelope, code := runWhiteboardReconciliationCommand(t, caller, "--yes", "--node", "doc", "--part-id", "part", "--source", source)
 	failure := envelope.Error
 	if code != 1 || envelope.OK || envelope.Outcome != output.OutcomeFailure || envelope.Data != nil || failure == nil ||
 		failure.Subtype != "missing_terminal_receipt" || failure.Details["commitState"] != nil ||
@@ -210,6 +250,36 @@ func TestCrossPlatformCoverageWhiteboardNoReceiptRemainsUnconfirmedInUnifiedOutp
 }
 
 func TestCrossPlatformCoverageWhiteboardStandaloneCommittedCommandCompatibility(t *testing.T) {
+	checkStandaloneWhiteboardReconciliation(t, true)
+}
+
+func TestCrossPlatformCoverageWhiteboardUnavailableUnifiedOutput(t *testing.T) {
+	const source = `{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"text"}]}}`
+	const writeTool = "whiteboard/update_whiteboard"
+	const readTool = "whiteboard/read_whiteboard_content"
+	for _, serverCode := range []string{"STATE_PROVIDER_UNAVAILABLE", "WHITEBOARD_RECOVERY_UNAVAILABLE"} {
+		t.Run(serverCode, func(t *testing.T) {
+			upstream := newServerFailureAPIError("Try again later", "business_error", "Check parameters", "whiteboard", "update_whiteboard",
+				apperrors.ServerDiagnostics{ServerErrorCode: serverCode, TraceID: "trace-1"})
+			caller := &whiteboardReconciliationCaller{responses: map[string][]whiteboardReconciliationResponse{
+				writeTool: {{err: upstream}},
+				readTool:  {{body: `{"success":true,"resultJson":"{\"pages\":[{\"nodes\":[]}]}"}`}},
+			}}
+			envelope, code := runWhiteboardReconciliationCommand(t, caller, "--yes", "--node", "doc", "--part-id", "part", "--source", source)
+			failure := envelope.Error
+			if code != 1 || envelope.OK || envelope.Data != nil || failure == nil || failure.Retryable || failure.UpstreamCode != serverCode || failure.TraceID != "trace-1" || !strings.Contains(failure.Hint, "不要自动重发") {
+				t.Fatalf("incorrect failure envelope: exit=%d, %+v", code, failure)
+			}
+			want := map[string]any{"status": "observed", "page_count": float64(1), "node_count": float64(0)}
+			if !reflect.DeepEqual(failure.Details["whiteboard_readback"], want) || failure.Details["commitState"] != nil || len(caller.calls) != 2 || caller.calls[0].tool != writeTool || caller.calls[1].tool != readTool {
+				t.Fatalf("readback or call sequence: %+v, %#v", failure, caller.calls)
+			}
+		})
+	}
+}
+
+func checkStandaloneWhiteboardReconciliation(t *testing.T, confirmed bool) {
+	t.Helper()
 	const (
 		writeTool = "whiteboard/update_whiteboard_content"
 		readTool  = "whiteboard/get_whiteboard_detail"
@@ -288,6 +358,9 @@ func TestCrossPlatformCoverageWhiteboardStandaloneCommittedCommandCompatibility(
 			}
 			source := fmt.Sprintf(`{"overwrite":%t,"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"text"}]}}`, test.overwrite)
 			args := []string{"--node", "board", "--expected-revision", "12", "--request-id", "req-1", "--source", source}
+			if confirmed {
+				args = append(args, "--yes")
+			}
 			writeArgs := map[string]any{
 				"nodeId": "board", "mode": mode, "expectedRevision": 12, "requestId": "req-1", "nodes": `[{"id":"n1","type":"text"}]`,
 			}

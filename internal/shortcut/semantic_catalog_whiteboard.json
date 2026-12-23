@@ -21,7 +21,7 @@
     },
     "+update": {
       "disposition": "primary_smart",
-      "semantic_delta": "首次远端调用前完成分支参数、OpenNodes V1、可选 expected-source-digest 与用户确认校验；内嵌分支保持旧接口，独立分支使用 revision/requestId 写入，两者均校验终态回执、节点映射并只从同类接口精确读回。",
+      "semantic_delta": "首次远端调用前完成分支参数、OpenNodes V1、可选 expected-source-digest 校验并应用产品确认策略；内嵌分支保持旧接口，独立分支使用 revision/requestId 写入，两者均校验终态回执、节点映射并只从同类接口精确读回。",
       "risk": "high-risk-write",
       "availability": "available",
       "public": true,
@@ -29,7 +29,7 @@
     },
     "+insert-image": {
       "disposition": "primary_smart",
-      "semantic_delta": "本地校验 PNG/JPEG 与画布布局后只读预览目标，用户确认后上传托管资源，以真实资源运行 diff；目标未变且无 blocker 时 append 并按原更新链路精确读回，dry-run 不上传。",
+      "semantic_delta": "本地校验 PNG/JPEG 与画布布局后读取目标，按产品确认策略上传托管资源，校验真实资源和目标差异；目标未变且无 blocker 时 append 并按原更新链路精确读回，dry-run 不上传。",
       "risk": "high-risk-write",
       "availability": "available",
       "public": true,

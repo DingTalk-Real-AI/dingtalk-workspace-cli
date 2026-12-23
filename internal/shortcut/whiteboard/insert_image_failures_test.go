@@ -388,7 +388,7 @@ func TestCrossPlatformCoverageInsertImageQueryFailurePreventsUpload(t *testing.T
 
 func TestCrossPlatformCoverageInsertImageWriteAndVerificationFailuresKeepReceipts(t *testing.T) {
 	for _, kind := range []string{"embedded", "standalone"} {
-		for _, failure := range []string{"write-error", "invalid-receipt", "readback-error", "invalid-readback", "missing-written-node", "revision-mismatch"} {
+		for _, failure := range []string{"write-error", "provider-unavailable", "invalid-receipt", "readback-error", "invalid-readback", "missing-written-node", "revision-mismatch"} {
 			if kind == "embedded" && failure == "revision-mismatch" {
 				continue
 			}
@@ -416,6 +416,9 @@ func TestCrossPlatformCoverageInsertImageWriteAndVerificationFailuresKeepReceipt
 					responses[updateTool] = []string{update}
 				}
 				switch failure {
+				case "provider-unavailable":
+					responses[updateTool] = []string{`{"success":false,"errorCode":"STATE_PROVIDER_UNAVAILABLE"}`}
+					responses[queryTool] = append(responses[queryTool], initial)
 				case "invalid-receipt":
 					if kind == "standalone" {
 						responses[updateTool] = []string{`{"success":true,"nodeId":"wb","mode":"append"}`}
@@ -450,7 +453,7 @@ func TestCrossPlatformCoverageInsertImageWriteAndVerificationFailuresKeepReceipt
 				if err := json.Unmarshal(data, &receipt); err != nil {
 					t.Fatal(err)
 				}
-				committed := failure != "write-error" && failure != "invalid-receipt"
+				committed := failure != "write-error" && failure != "provider-unavailable" && failure != "invalid-receipt"
 				if receipt["uploaded"] != true || receipt["committed"] != committed || receipt["verified"] != false {
 					t.Fatalf("receipt lost the last confirmed state: %#v", receipt)
 				}

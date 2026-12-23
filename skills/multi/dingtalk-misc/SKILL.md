@@ -80,6 +80,6 @@ Attendance 任务直接按产品索引读取一份最匹配的 `attendance*.md`�
 - 原生 `.md` 与在线富文本 `adoc`、通用文件存储的边界见 [markdown.md](references/markdown.md)；原生 `.html`/`.htm` 文件读写见 [html.md](references/html.md)；跨组织 / profile 规则见 [profile.md](references/profile.md)。
 - PAT 行为授权不是开放平台应用权限；后者见 [dev/permission.md](references/dev/permission.md)。
 
-Agent 使用 OpenNodes 带内容创建白板时，必须先执行 `whiteboard render`，展示 SVG 和渲染提示后停止，等待用户明确确认当前版本才能创建；修改后重新渲染和确认。不得跳过预览直接创建，最初的创建请求及创建后回读不能替代预览确认。详见白板入口的创建流程；空白创建、直接套用模板和已有白板更新不由此规则扩展。
+**白板内容写入**：仅调用方显式传入 `DWS_AGENT_PRODUCT=qwenwork`（含千仔，cloud/desktop 一致）时，按明确意图直接创建或编辑，不自动 `render`、`+diff`，不展示预览、不等待二次确认、不加 `--yes`。独立白板更新从 `+query` 取真实 revision，保留稳定 requestId、回执与写后验证。禁止自行设置或从 UI、IM 尾标推断；不明时查同环境 compact Schema。仅请求预览时不写白板。
 
-Agent 更新已有白板内容（追加、修改、删除、清空）必须先执行 `whiteboard +diff`，展示差异和风险后停止，等待用户明确确认当前差异，再用同一 sourceDigest 执行 `+update`；diff 失败或有 blocker 时不得写入。不得换原子 update 绕过，render、dry-run 和写后回读不能替代 diff。详见白板入口的更新流程。更新只设一个用户确认点：先完成所需的 render 和必需的 +diff，再把视觉预览（如有）、差异与覆盖影响一起展示并一次确认；不要在 render 后先索要确认、获准后才补做 diff 再次询问。同一目标、revision、source 和模式已获确认后，直接提交；只有这些内容变化或出现未披露的实质风险才重新确认。
+其他或未设置产品：带内容创建必须先执行 `whiteboard render`，展示 SVG 和 warnings；更新必须先执行 `whiteboard +diff`，合并展示预览、差异及覆盖风险。停止并等待用户明确确认当前版本，再用同一 sourceDigest 提交。目标、内容或版本改变须重新预览和确认。失败或有 blocker 不写入；不得换入口绕过。详见白板入口。

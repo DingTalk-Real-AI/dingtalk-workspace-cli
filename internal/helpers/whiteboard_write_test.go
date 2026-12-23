@@ -4,6 +4,7 @@ package helpers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -170,15 +171,23 @@ func TestCrossPlatformCoverageWhiteboardOPOptionalNullKeepsLegacyResultJSON(t *t
 }
 
 func TestCrossPlatformCoverageWhiteboardGatewayFailureBoundaries(t *testing.T) {
-	for _, name := range []string{"legacy-placeholder", "typed-unknown", "business-error-without-ack"} {
+	for _, name := range []string{"legacy-placeholder", "typed-unknown", "unknown-with-recovery-unavailable", "business-error-without-ack"} {
 		t.Run(name, func(t *testing.T) {
 			args := map[string]any{"nodeId": "board", "partId": "part-a", "mode": "overwrite", "nodes": `[{"id":"client-1"}]`}
 			caller := &whiteboardTestCaller{response: func(whiteboardTestCall, int) string {
 				return `{"success":true,"nodeId":"board","partId":"part-a","writeReceipt":{"createdNodeIds":null},"resultJson":"{\"pageId\":\"page\",\"mode\":\"overwrite\",\"message\":\"replaced\",\"createdNodeIds\":[\"fixed-1\"],\"idMap\":{\"client-1\":\"fixed-1\"},\"deletedNodeCount\":1}"}`
 			}}
 			var original error
-			if name == "typed-unknown" {
-				original = apperrors.NewAPI("original unknown", apperrors.WithOperation("whiteboard/"+whiteboardUpdateTool), apperrors.WithDetails(map[string]any{"writeReceipt": map[string]any{"receiptVersion": "2.0", "status": "UNKNOWN", "guid": "original-guid"}}))
+			hasReceipt := name == "typed-unknown" || name == "unknown-with-recovery-unavailable"
+			if hasReceipt {
+				options := []apperrors.Option{
+					apperrors.WithOperation("whiteboard/" + whiteboardUpdateTool),
+					apperrors.WithDetails(map[string]any{"writeReceipt": map[string]any{"receiptVersion": "2.0", "status": "UNKNOWN", "guid": "original-guid"}}),
+				}
+				if name == "unknown-with-recovery-unavailable" {
+					options = append(options, apperrors.WithServerKey(whiteboardServerID), apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "WHITEBOARD_RECOVERY_UNAVAILABLE"}))
+				}
+				original = apperrors.NewAPI("original unknown", options...)
 			} else if name == "business-error-without-ack" {
 				original = &CLIError{Code: CodeMCPToolError, Message: `{}`}
 			}
@@ -186,7 +195,9 @@ func TestCrossPlatformCoverageWhiteboardGatewayFailureBoundaries(t *testing.T) {
 				caller.err = func(whiteboardTestCall, int) error { return original }
 			}
 			installWhiteboardTestCaller(t, caller)
-			data, receipt, err := CallWhiteboardUpdateResult(&cobra.Command{}, whiteboardUpdateTool, args)
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			data, receipt, err := CallWhiteboardUpdateResult(cmd, whiteboardUpdateTool, args)
 			if len(caller.calls) != 1 {
 				t.Fatal("write replayed", caller.calls)
 			}
@@ -196,7 +207,7 @@ func TestCrossPlatformCoverageWhiteboardGatewayFailureBoundaries(t *testing.T) {
 				}
 			} else if err == nil || !errors.Is(err, original) || data != nil {
 				t.Fatalf("original failure lost: %#v %#v %v", data, receipt, err)
-			} else if name == "typed-unknown" && (receipt == nil || receipt.Data["guid"] != "original-guid") {
+			} else if hasReceipt && (receipt == nil || receipt.Data["guid"] != "original-guid" || err != original) {
 				t.Fatal("unknown evidence lost", receipt)
 			}
 		})

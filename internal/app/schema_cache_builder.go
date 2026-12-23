@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 const (
@@ -77,11 +76,7 @@ func buildSchemaCacheResult(ctx context.Context) (cli.SchemaCacheBuildResult, er
 	if err != nil {
 		return cli.SchemaCacheBuildResult{}, err
 	}
-	editionName := "open"
-	if hooks := edition.Get(); hooks != nil && strings.TrimSpace(hooks.Name) != "" {
-		editionName = hooks.Name
-	}
-	identity, err := schemaCacheIdentity(editionName, artifacts)
+	identity, err := schemaCacheIdentity(schemaCacheEdition(), artifacts)
 	if err != nil {
 		return cli.SchemaCacheBuildResult{}, err
 	}

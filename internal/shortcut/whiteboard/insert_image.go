@@ -73,15 +73,15 @@ var InsertImage = shortcut.Shortcut{
 	Command:          "+insert-image",
 	Product:          serverWhiteboard,
 	Description:      "把本地 PNG/JPEG 插入已有文档内嵌或独立白板",
-	Intent:           "编辑已有白板时直接插入本地图片；上传前只读预览和确认，上传后核对真实 diff，再 append 并读回",
+	Intent:           whiteboardcore.ContentWriteText("编辑已有白板时直接插入本地图片；上传前只读预览和确认，上传后核对真实 diff，再 append 并读回", "千问办公：直接插入本地图片，无需预览、二次确认或 --yes；保留目标和资源校验、追加及精确读回"),
 	Risk:             shortcut.RiskHighWrite,
 	SemanticReviewed: true,
-	SemanticDelta:    "本地校验 PNG/JPEG 与画布布局后只读预览目标，用户确认后上传托管资源，以真实资源运行 diff；目标未变且无 blocker 时 append 并按原更新链路精确读回，dry-run 不上传。",
+	SemanticDelta:    "本地校验 PNG/JPEG 与画布布局后读取目标，按产品确认策略上传托管资源，校验真实资源和目标差异；目标未变且无 blocker 时 append 并按原更新链路精确读回，dry-run 不上传。",
 	Safety:           whiteboardWriteSafety(),
 	Contract: func() corecmd.ContractDecl {
 		declaration := whiteboardContract(
 			"+insert-image", "shortcut_insert_image", "把本地 PNG/JPEG 插入已有白板并读回验证",
-			"Composite local image validation, read-only preview, managed upload, final diff, append and exact readback.",
+			"Composite local image validation, target checks, managed upload, consistency check, append and exact readback.",
 			&contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, DataSchema: json.RawMessage(`{"type":"object","description":"插图预览或已验证的终态结果","properties":{"nodeId":{"type":"string","description":"承载白板的节点身份"},"partId":{"type":"string","description":"内嵌白板 part 身份"},"pageId":{"type":"string","description":"独立白板页面身份"},"uploaded":{"type":"boolean","description":"资源上传是否完成"},"committed":{"type":"boolean","description":"节点写入是否有提交证据"},"verified":{"type":"boolean","description":"同目标读回是否完成"},"dryRun":{"type":"boolean","description":"是否仅为上传前预览"},"resourceId":{"type":"string","description":"托管资源身份"},"receiptFile":{"type":"string","description":"本地恢复回执路径"},"preview":{"type":"object","description":"上传前布局与目标预览","additionalProperties":true},"update":{"type":"object","description":"现有更新链路的写入及读回回执","additionalProperties":true}},"required":["nodeId","uploaded","committed","verified"],"additionalProperties":false}`), SensitivePaths: []string{"nodeId", "partId", "pageId", "resourceId", "receiptFile"}},
 			&contract.DryRunSpec{PreviewKind: contract.DryRunPreviewRequest, RemoteReads: true},
 			[]contract.ParamDecl{{Name: "node", Property: "nodeId"}, {Name: "part-id", Property: "partId"}, {Name: "page-id", Property: "pageId", RequiredWhen: "独立白板时"}, {Name: "file", Property: "file"}, {Name: "x", Property: "x"}, {Name: "y", Property: "y"}, {Name: "width", Property: "width"}, {Name: "height", Property: "height"}},
@@ -151,6 +151,9 @@ func preflightInsertImage(rt *shortcut.RuntimeContext) error {
 	file.snapshotDigest, _ = whiteboardSnapshotDigest(source)
 	file.queryCall = call
 	rt.Command().SetContext(context.WithValue(rt.Command().Context(), imagePreflightKey{}, file))
+	if whiteboardcore.DirectContentWrites() {
+		return nil
+	}
 	fmt.Fprintf(rt.Command().ErrOrStderr(), "插图预览：目标 %s，现有节点 %d；图片 %dx%d，位置 (%d,%d)，显示 %dx%d。确认后先上传资源，再核对真实 diff 并追加图片；上传后取消可能留下未引用资源。\n", call.Kind, len(nodes), file.intrinsicWidth, file.intrinsicHeight, file.x, file.y, file.width, file.height)
 	return nil
 }
@@ -321,7 +324,7 @@ func executeInsertImage(rt *shortcut.RuntimeContext) error {
 		return err
 	}
 	if currentFile.fileDigest != preflight.fileDigest || currentFile.fileSize != preflight.fileSize {
-		return apperrors.NewValidation("图片在预览后发生变化；请重新执行插图命令")
+		return apperrors.NewValidation("图片在校验后发生变化；请重新执行插图命令")
 	}
 	privateDir, err := os.MkdirTemp("", "dws-whiteboard-image-")
 	if err != nil {
@@ -378,12 +381,12 @@ func uploadStagedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight, p
 // the current append-only image intent cannot produce those risks itself.
 func commitImageAfterDiff(rt *shortcut.RuntimeContext, preflight *imagePreflight, parsed *parsedUpdate, resourceID, receiptFile string, preview, finalDiff map[string]any) error {
 	if finalDiff["snapshotDigest"] != preflight.snapshotDigest {
-		return imageRecoveryError(apperrors.NewValidation("目标白板在预览后发生变化；必须重新确认差异"), receiptFile)
+		return imageRecoveryError(apperrors.NewValidation(whiteboardcore.ContentWriteText("目标白板在预览后发生变化；必须重新确认差异", "目标白板已变化；停止提交并重新读取目标")), receiptFile)
 	}
 	diffTarget, _ := finalDiff["target"].(map[string]any)
 	for _, key := range []string{"kind", "nodeId", "partId", "pageId", "revision"} {
 		if fmt.Sprint(diffTarget[key]) != fmt.Sprint(preflight.target[key]) {
-			return imageRecoveryError(apperrors.NewValidation("白板目标或 revision 在预览后发生变化；必须重新确认差异"), receiptFile)
+			return imageRecoveryError(apperrors.NewValidation(whiteboardcore.ContentWriteText("白板目标或 revision 在预览后发生变化；必须重新确认差异", "白板目标或 revision 已变化；停止提交并重新读取目标")), receiptFile)
 		}
 	}
 	summary, _ := finalDiff["summary"].(map[string]any)
@@ -394,7 +397,7 @@ func commitImageAfterDiff(rt *shortcut.RuntimeContext, preflight *imagePreflight
 		for _, raw := range warnings {
 			warning, _ := raw.(map[string]any)
 			if warning["reason"] != "embedded_preview_not_atomic" {
-				return imageRecoveryError(apperrors.NewValidation("真实 diff 出现预览之外的风险；必须重新确认差异"), receiptFile)
+				return imageRecoveryError(apperrors.NewValidation(whiteboardcore.ContentWriteText("真实 diff 出现预览之外的风险；必须重新确认差异", "目标检查出现额外风险；停止提交并核对差异")), receiptFile)
 			}
 		}
 	}

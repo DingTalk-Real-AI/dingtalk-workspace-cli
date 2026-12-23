@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	whiteboardcore "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard/opennodes"
 )
 
@@ -46,7 +47,7 @@ func validateExpectedSourceDigest(expected string, changed bool, parsed *parsedU
 	}
 	if !strings.EqualFold(expected, actual) {
 		return apperrors.NewValidation(
-			"--source 已不同于 +diff 预览时的内容，请重新执行 dws whiteboard +diff",
+			whiteboardcore.ContentWriteText("--source 已不同于 +diff 预览时的内容，请重新执行 dws whiteboard +diff", "--source 与显式提供的 --expected-source-digest 不匹配，请核对输入"),
 			apperrors.WithReason("source_digest_mismatch"),
 			apperrors.WithExecutionStarted(false),
 			apperrors.WithRetryable(false),

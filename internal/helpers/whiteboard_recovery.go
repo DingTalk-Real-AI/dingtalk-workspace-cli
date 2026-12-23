@@ -3,7 +3,18 @@
 
 package helpers
 
-import apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	whiteboardcore "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard"
+)
 
 // The update request has already been issued. Missing or undecodable business
 // data cannot prove either rejection or commitment. Preserve only the original
@@ -36,6 +47,14 @@ func whiteboardUnconfirmedUpdateResponse(toolName string, args map[string]any, c
 // boundary. Never call it from generic MCP parsing: these server codes are not
 // globally unique. Auth, transport and already-guided failures pass unchanged.
 func WithWhiteboardRecovery(err error) error {
+	if typed, ok := err.(*apperrors.Error); ok && typed != nil && typed.Category == apperrors.CategoryAPI && typed.ServerKey == whiteboardServerID && typed.ServerDiag.FriendlyHint == "" {
+		if hint := whiteboardRecoverySuggestion(typed.ServerDiag.ServerErrorCode); hint != "" {
+			projected := *typed
+			projected.Hint = hint
+			projected.Cause = err
+			return &projected
+		}
+	}
 	failure, ok := err.(*CLIError)
 	if !ok || failure == nil || failure.Code != CodeMCPToolError || failure.Suggestion != "" {
 		return err
@@ -55,9 +74,9 @@ func WithWhiteboardRecovery(err error) error {
 func whiteboardRecoverySuggestion(code string) string {
 	switch code {
 	case "SCHEMA_INVALID", "OVERWRITE_UNSAFE":
-		return "根据服务端字段路径修正 OpenNodes；重新 render/+diff 并确认后提交，不要原样重试"
+		return whiteboardcore.ContentWriteText("根据服务端字段路径修正 OpenNodes；重新 render/+diff 并确认后提交，不要原样重试", "根据服务端字段路径修正 OpenNodes，检查更新范围，不要原样重试")
 	case "REVISION_MISMATCH":
-		return "白板已有新版本：重新 query 获取 revision，重新生成差异并确认；不要只替换 expectedRevision 重提旧请求"
+		return whiteboardcore.ContentWriteText("白板已有新版本：重新 query 获取 revision，重新生成差异并确认；不要只替换 expectedRevision 重提旧请求", "白板已有新版本：重新 query 获取 revision 并检查冲突；不要只替换 expectedRevision 重提旧请求")
 	case "STATE_TIMEOUT", "COMMIT_FAILED", "CREATE_RESULT_UNKNOWN", "WHITEBOARD_COMMIT_UNKNOWN", "WHITEBOARD_COMMITTED_UNVERIFIED", "WHITEBOARD_RECOVERY_UNAVAILABLE", "WHITEBOARD_RECEIPT_UNSUPPORTED":
 		return "白板写入结果需要核实：先查询最终内容和 revision，保留原 requestId；不要自动重发或更换 requestId"
 	case "CHECKPOINT_INVALID", "CHECKPOINT_DECODE_FAILED", "CHECKPOINT_HYDRATION_FAILED":
@@ -65,4 +84,84 @@ func whiteboardRecoverySuggestion(code string) string {
 	default:
 		return ""
 	}
+}
+
+func WhiteboardUpdateFailure(cmd *cobra.Command, tool string, args map[string]any, err error) *apperrors.Error {
+	if tool != whiteboardUpdateTool && tool != standaloneWhiteboardUpdateTool {
+		return nil
+	}
+	var failure apperrors.Error
+	switch original := err.(type) {
+	case *apperrors.Error:
+		if original == nil || original.Category != apperrors.CategoryAPI || original.ServerKey != whiteboardServerID {
+			return nil
+		}
+		failure = *original
+	case *CLIError:
+		if original == nil || original.Code != CodeMCPToolError {
+			return nil
+		}
+		failure = apperrors.Error{Category: apperrors.CategoryAPI, ServerKey: whiteboardServerID, Operation: "tools/call", Reason: "business_error"}
+		failure.ServerDiag.ServerErrorCode = original.ServerCode
+	default:
+		return nil
+	}
+	switch failure.ServerDiag.ServerErrorCode {
+	case "WHITEBOARD_RECOVERY_UNAVAILABLE":
+		failure.Message = "白板写入回执暂不可核实，不能判定是否已提交"
+	case "STATE_PROVIDER_UNAVAILABLE":
+		failure.Message = "白板写入服务暂不可用，未取得成功回执"
+	default:
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	if legacy, ok := err.(*CLIError); ok {
+		var body struct {
+			TraceID string `json:"traceId"`
+		}
+		if json.Unmarshal([]byte(legacy.Message), &body) == nil {
+			failure.ServerDiag.TraceID = body.TraceID
+		}
+	}
+	failure.Cause = err
+	failure.Retryable, failure.RetryableSet = false, true
+	failure.RetryAfterSeconds, failure.NextRetryAt = nil, nil
+	failure.Actions = []string{"保留 Trace ID 和服务端错误码联系白板服务维护者"}
+	failure.Hint = "保留原 requestId，按原 --node 只读核对内容和 revision；不要自动重发、覆盖或换号重试"
+	if tool == whiteboardUpdateTool {
+		failure.Hint = "仅按原 --node 和 --part-id 核对，当前内容不能证明本次提交结果；不要自动重发或改用覆盖"
+		failure.Details = maps.Clone(failure.Details)
+		if failure.Details == nil {
+			failure.Details = make(map[string]any)
+		}
+		failure.Details["whiteboard_readback"] = embeddedReadback(cmd, args)
+	}
+	return &failure
+}
+
+func embeddedReadback(cmd *cobra.Command, args map[string]any) map[string]any {
+	node, _ := args["nodeId"].(string)
+	part, _ := args["partId"].(string)
+	if strings.TrimSpace(node) == "" || strings.TrimSpace(part) == "" || cmd == nil || cmd.Context() == nil || cmd.Context().Err() != nil {
+		return map[string]any{"status": "not_attempted"}
+	}
+	response, err := callWhiteboardToolResult(cmd, whiteboardQueryTool, map[string]any{"nodeId": node, "partId": part})
+	source, _ := response["resultJson"].(map[string]any)
+	pages, _ := source["pages"].([]any)
+	if err != nil || response["success"] != true || len(pages) == 0 ||
+		(response["nodeId"] != nil && response["nodeId"] != node) || (response["partId"] != nil && response["partId"] != part) {
+		return map[string]any{"status": "unavailable"}
+	}
+	count := 0
+	for _, raw := range pages {
+		page, _ := raw.(map[string]any)
+		nodes, ok := page["nodes"].([]any)
+		if !ok {
+			return map[string]any{"status": "unavailable"}
+		}
+		count += len(nodes)
+	}
+	return map[string]any{"status": "observed", "page_count": len(pages), "node_count": count}
 }

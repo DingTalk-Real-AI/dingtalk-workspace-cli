@@ -22,6 +22,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/schemacache"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
 )
@@ -75,6 +76,17 @@ func applyProductionSchemaCache() {
 	}
 }
 
+func schemaCacheEdition() string {
+	name := "open"
+	if hooks := edition.Get(); hooks != nil && strings.TrimSpace(hooks.Name) != "" {
+		name = hooks.Name
+	}
+	if whiteboard.DirectContentWrites() {
+		return name + ".wb-direct"
+	}
+	return name
+}
+
 func productionSchemaCacheOptions() (cli.SchemaCacheOptions, bool) {
 	if testing.Testing() && strings.TrimSpace(os.Getenv(schemaCacheTestEnv)) == "" {
 		return cli.SchemaCacheOptions{}, false
@@ -82,11 +94,7 @@ func productionSchemaCacheOptions() (cli.SchemaCacheOptions, bool) {
 	if !schemacache.PersistentBackendEnabled(schemaCacheGOOS, schemaCacheGOARCH) {
 		return cli.SchemaCacheOptions{}, false
 	}
-	hooks := edition.Get()
-	editionName := "open"
-	if hooks != nil && strings.TrimSpace(hooks.Name) != "" {
-		editionName = hooks.Name
-	}
+	editionName := schemaCacheEdition()
 	identity, _ := cli.TryLoadLocalSchemaCacheIdentity(editionName)
 	return cli.SchemaCacheOptions{
 		Enabled:       true,
@@ -100,7 +108,7 @@ func productionSchemaCacheOptions() (cli.SchemaCacheOptions, bool) {
 				return false
 			}
 			current := edition.Get()
-			return current != nil && current.Name == editionName && current.RegisterExtraCommands == nil
+			return current != nil && current.Name != "" && schemaCacheEdition() == editionName && current.RegisterExtraCommands == nil
 		},
 	}, true
 }

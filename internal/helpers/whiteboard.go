@@ -146,17 +146,18 @@ func newWhiteboardCommand() *cobra.Command {
 		},
 	})
 
+	updateSummary := whiteboardcore.ContentWriteText("经用户确认后向已有白板追加 OpenNodes 或整页重建", "千问办公直接追加 OpenNodes 或整页重建，无需 render、+diff、二次确认或 --yes。独立白板从正常读取取得 revision，使用稳定 requestId；写后核验回执并读回。")
 	updateCmd := &cobra.Command{
 		Use:   "update",
 		Short: "追加或整页重建白板内容",
 		Long: `从 JSON 文件读取 OpenNodes V1 更新请求并更新已有白板。
 
-Agent 对已有白板追加、修改、删除或清空内容，必须先执行 whiteboard +diff，展示差异后停止并等待用户确认，再通过 +update 携带 sourceDigest 提交；不得使用本原子入口绕过预览确认。diff 失败或有 blocker 时不得写入。此工作流要求不改变本命令的脚本兼容性。
+` + whiteboardcore.ContentWriteText(`Agent 对已有白板追加、修改、删除或清空内容，必须先执行 whiteboard +diff，展示差异后停止并等待用户确认，再通过 +update 携带 sourceDigest 提交；不得使用本原子入口绕过预览确认。diff 失败或有 blocker 时不得写入。此工作流要求不改变本命令的脚本兼容性。执行前必须取得用户确认；非交互执行仅在确认后添加 --yes。`, updateSummary) + `
 
 	更新模式由文件顶层的 overwrite 字段决定。overwrite=false 表示追加，
 	overwrite=true 表示整页重建。显式提供非空 --part-id 时更新文档内嵌白板；未提供时
 	默认更新独立白板，并要求 --expected-revision 和 --request-id。两种模式都会写入
-	远端白板，执行前必须取得用户确认；非交互执行仅在确认后添加 --yes。
+	远端白板。
 	空或损坏的写响应不表示成功：保留原目标/requestId，只读对账，不要重发写入。
 	新 OP 2.0 writeReceipt 仅在 APPLIED 且版本/目标/映射证据完整时成功；UNKNOWN、COMMITTED_UNVERIFIED 及尚未证兼容的 NO_CHANGE 均失败。原子命令消费服务端验证回执，+update 另外按实际提交版读回校验。`,
 		Example: `  dws whiteboard update --node DOC_ID_OR_URL --part-id WHITEBOARD_PART_ID --source ./whiteboard.json --format json
@@ -205,7 +206,7 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 	DeclareLeafMetadata(updateCmd, LeafSpec{
 		Safety: contract.SafetySpec{
 			Effect: "write", Risk: "high",
-			Confirmation: "user_required", Idempotency: "unknown",
+			Confirmation: whiteboardcore.ContentWriteConfirmation(), Idempotency: "unknown",
 		},
 		Contract: LeafContract{
 			Identity: contract.ToolIdentitySpec{
@@ -215,7 +216,7 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 				CLIPath:        "whiteboard update",
 				PrimaryCLIPath: "whiteboard update",
 			},
-			Description: "经用户确认后向已有白板追加 OpenNodes 或整页重建；新OP回执仅APPLIED且版本/映射关系完整时成功，未知和未验证保留证据并失败",
+			Description: updateSummary + " 新 OP 回执仅 APPLIED 且版本/映射关系完整时成功，未知和未验证保留证据并失败。",
 			Result:      whiteboardAtomicUpdateResultSpec(),
 			DryRun:      &contract.DryRunSpec{PreviewKind: "request", RemoteReads: false},
 			Interface: &contract.InterfaceSpec{
@@ -224,8 +225,8 @@ Agent 对已有白板追加、修改、删除或清空内容，必须先执行 w
 				Reason:       "命令包含本地 OpenNodes 校验、显式白板服务路由与结构化结果解码，不能绑定为单一 interface_ref",
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "经用户确认后向已有白板追加 OpenNodes 或整页重建",
-				UseWhen:      []string{"已有合规 OpenNodes V1 文件，用户确认后要更新独立白板，或已知 nodeId+partId 要更新文档内嵌白板时"},
+				AgentSummary: updateSummary,
+				UseWhen:      []string{"已有合规 OpenNodes V1 文件，要更新独立白板，或已知 nodeId+partId 要更新文档内嵌白板时"},
 				AvoidWhen:    []string{"只读取内容用 whiteboard query；创建文档内白板卡片用 doc whiteboard insert；不要用真实节点 ID 做局部修改"},
 				Examples: []string{
 					"dws whiteboard update --node <DOC_ID> --part-id <WHITEBOARD_PART_ID> --source ./whiteboard.json --format json",

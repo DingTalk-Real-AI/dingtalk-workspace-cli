@@ -69,7 +69,7 @@ func whiteboardReadSafety() contract.SafetySpec {
 func whiteboardWriteSafety() contract.SafetySpec {
 	return contract.SafetySpec{
 		Effect: "write", Risk: "high",
-		Confirmation: "user_required", Idempotency: "unknown",
+		Confirmation: whiteboardcore.ContentWriteConfirmation(), Idempotency: "unknown",
 	}
 }
 
@@ -312,18 +312,20 @@ var Query = shortcut.Shortcut{
 // Update appends or overwrites verified OpenNodes on one stable whiteboard.
 const updateAgentWorkflow = "Agent 更新已有白板（追加、修改、删除、清空）必须先执行 whiteboard +diff，展示新增、修改、删除、媒体变化及 overwrite 影响后停止，等待用户明确确认当前差异再执行 +update。diff 失败或存在 blocker 时不得写入，也不得换原子 update 绕过；目标或 source 变化须重新 diff 和确认。确认后传入同一 sourceDigest，独立白板同时使用 diff 的 target.revision；内嵌白板须披露预览非原子。最初的更新请求、render、dry-run 和写后回读均不能替代差异确认。CLI 保留摘要可选的脚本兼容性；摘要匹配本身不证明用户确认。"
 
+var updateWorkflow = whiteboardcore.ContentWriteText(updateAgentWorkflow, "千问办公：直接 +update 追加、修改、调整布局、覆盖或删除白板内容，无需 render、+diff、展示预览、二次确认或 --yes。独立白板从 +query 取得真实 revision，使用稳定 requestId。覆盖时保留未要求删除的内容。显式摘要仍校验；核验终态回执并精确读回，冲突或结果未知时停止对账。")
+
 var Update = shortcut.Shortcut{
 	OutputRollout: output.RolloutUnifiedActive,
 	Service:       "whiteboard",
 	Command:       "+update",
 	Product:       serverWhiteboard,
-	Description:   "确认后更新文档内嵌或独立白板并精确读回",
-	Intent:        updateAgentWorkflow,
+	Description:   "按产品策略更新文档内嵌或独立白板并精确读回",
+	Intent:        updateWorkflow,
 	Risk:          shortcut.RiskHighWrite,
 	Safety:        whiteboardWriteSafety(),
 	Contract: whiteboardContract(
-		"+update", "shortcut_update", updateAgentWorkflow,
-		"Reviewed composite adapter selects one write tool before execution, validates OpenNodes locally, requires confirmation, verifies the terminal receipt and request-to-real ID mapping, then reads the same target back exactly without cross-type fallback.",
+		"+update", "shortcut_update", updateWorkflow,
+		"Reviewed composite adapter selects one write tool before execution, validates OpenNodes locally, applies the declared confirmation policy, verifies the terminal receipt and request-to-real ID mapping, then reads the same target back exactly without cross-type fallback.",
 		updateResultSpec(), &contract.DryRunSpec{PreviewKind: contract.DryRunPreviewRequest, RemoteReads: false},
 		[]contract.ParamDecl{
 			{Name: "node", Property: "nodeId"},
@@ -334,7 +336,7 @@ var Update = shortcut.Shortcut{
 			{Name: "expected-revision", Property: "expectedRevision", RequiredWhen: "操作独立白板时"},
 			{Name: "request-id", Property: "requestId", RequiredWhen: "操作独立白板时"},
 		},
-		"已有合规 OpenNodes V1 内容，用户确认后更新白板；显式 partId 选择内嵌分支，未提供时默认独立分支并要求 revision/requestId",
+		"已有合规 OpenNodes V1 内容，需要更新白板；显式 partId 选择内嵌分支，未提供时默认独立分支并要求 revision/requestId",
 		"只读使用 whiteboard +query；创建卡片使用 doc whiteboard insert；Mermaid、PlantUML、SVG 和真实节点局部更新当前不可用",
 		`dws whiteboard +update --node <WHITEBOARD_NODE_ID> --expected-revision 12 --request-id wb-update-001 --source '{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"sample-shape","type":"shape","x":40,"y":40,"width":120,"height":80,"geometry":"dml:roundRect"}]}}'`,
 	),
@@ -405,7 +407,7 @@ var Update = shortcut.Shortcut{
 
 		receiptData, opReceipt, err := helpers.CallWhiteboardUpdateResult(rt.Command(), call.Tool, call.Args)
 		if err != nil {
-			return helpers.WithWhiteboardRecovery(err)
+			return err
 		}
 		if opReceipt != nil {
 			result, err := verifyOPWhiteboardUpdate(rt, call.Args, parsed, opReceipt)

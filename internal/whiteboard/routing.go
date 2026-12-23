@@ -13,7 +13,24 @@ import (
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
 )
+
+func DirectContentWrites() bool {
+	product, err := agentproduct.ResolveFromEnv("")
+	return err == nil && product == "qwenwork"
+}
+
+func ContentWriteText(standard, direct string) string {
+	if DirectContentWrites() {
+		return direct
+	}
+	return standard
+}
+
+func ContentWriteConfirmation() string {
+	return ContentWriteText("user_required", "not_required")
+}
 
 const (
 	ServerID = "whiteboard"

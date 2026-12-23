@@ -386,6 +386,17 @@ func TestCrossPlatformCoverageWhiteboardStandaloneUpdateRoutesExactCASArgs(t *te
 		t.Fatalf("args = %#v, want %#v", caller.calls[0].args, want)
 	}
 
+	t.Run("qwenwork without confirmation", func(t *testing.T) {
+		t.Setenv("DWS_AGENT_PRODUCT", "qwenwork")
+		caller.calls = nil
+		direct := newWhiteboardCommand()
+		direct.SetIn(strings.NewReader(""))
+		direct.SetArgs([]string{"update", "--node", "wb-1", "--source", path, "--page-id", "page-1", "--expected-revision", "12", "--request-id", "req-1"})
+		if err := corecmd.ExecuteForTest(direct); err != nil || len(caller.calls) != 1 || !reflect.DeepEqual(caller.calls[0].args, want) {
+			t.Fatalf("direct overwrite: err=%v calls=%#v", err, caller.calls)
+		}
+	})
+
 	for _, args := range [][]string{
 		{"update", "--node", "wb-1", "--source", path, "--page-id", "page-1", "--request-id", "req-1", "--yes"},
 		{"update", "--node", "wb-1", "--source", path, "--expected-revision", "12", "--request-id", "req-1", "--yes"},
