@@ -356,7 +356,16 @@ func parametersToProto(in []ParameterSpec) *schemacachepb.ParameterList {
 			DefaultValue: bytesToProto(parameter.Default), InterfaceDefault: bytesToProto(parameter.InterfaceDefault), Example: bytesToProto(parameter.Example),
 			Format: parameter.Format, Enum: stringsToProto(parameter.Enum), InterfaceDescription: parameter.InterfaceDescription,
 			InterfaceType: parameter.InterfaceType, FieldProvenance: provenanceToProto(parameter.FieldProvenance),
-			AnyOf: formatAlternativesToProto(parameter.AnyOf), Aliases: stringsToProto(parameter.Aliases),
+			Aliases: stringsToProto(parameter.Aliases),
+		}
+		if contract.IsLocalSearchTimeUnion(parameter.AnyOf) {
+			out.Items[i].StringAlternatives = &schemacachepb.StringAlternativeList{Items: []*schemacachepb.StringAlternative{
+				{Assertion: &schemacachepb.StringAlternative_Format{Format: parameter.AnyOf[0].Format}},
+				{Assertion: &schemacachepb.StringAlternative_Format{Format: parameter.AnyOf[1].Format}},
+				{Assertion: &schemacachepb.StringAlternative_Pattern{Pattern: parameter.AnyOf[2].Pattern}},
+			}}
+		} else {
+			out.Items[i].AnyOf = formatAlternativesToProto(parameter.AnyOf)
 		}
 	}
 	return out
@@ -374,10 +383,21 @@ func parametersFromProto(in *schemacachepb.ParameterList) []ParameterSpec {
 			Default: bytesFromProto(parameter.GetDefaultValue()), InterfaceDefault: bytesFromProto(parameter.GetInterfaceDefault()), Example: bytesFromProto(parameter.GetExample()),
 			Format: parameter.GetFormat(), Enum: stringsFromProto(parameter.GetEnum()), InterfaceDescription: parameter.GetInterfaceDescription(),
 			InterfaceType: parameter.GetInterfaceType(), FieldProvenance: provenanceFromProto(parameter.GetFieldProvenance()),
-			AnyOf: formatAlternativesFromProto(parameter.GetAnyOf()), Aliases: stringsFromProto(parameter.GetAliases()),
+			AnyOf: parameterAlternativesFromProto(parameter), Aliases: stringsFromProto(parameter.GetAliases()),
 		}
 	}
 	return out
+}
+
+func parameterAlternativesFromProto(p *schemacachepb.ParameterSpec) []contract.FormatAlternative {
+	if mixed := p.GetStringAlternatives(); mixed != nil {
+		out := make([]contract.FormatAlternative, len(mixed.Items))
+		for i, item := range mixed.Items {
+			out[i] = contract.FormatAlternative{Format: item.GetFormat(), Pattern: item.GetPattern()}
+		}
+		return out
+	}
+	return formatAlternativesFromProto(p.GetAnyOf())
 }
 
 func formatAlternativesToProto(in []contract.FormatAlternative) *schemacachepb.StringList {

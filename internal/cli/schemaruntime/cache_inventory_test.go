@@ -17,7 +17,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-func TestCrossPlatformCoverageSchemaCacheRuntimeFieldInventory(t *testing.T) {
+func TestCrossPlatformCoverageSchemaCacheInventoryRuntimeFields(t *testing.T) {
 	tests := []struct {
 		value any
 		want  []string
@@ -26,6 +26,7 @@ func TestCrossPlatformCoverageSchemaCacheRuntimeFieldInventory(t *testing.T) {
 		{ProductSpec{}, []string{"ID:string", "Name:string", "Description:string", "Runtime:bool", "Tools:[]schemaruntime.ToolSpec", "Selection:contract.SelectionSpec", "FieldProvenance:map[string]contract.FieldProvenance"}},
 		{ToolSpec{}, []string{"Identity:contract.ToolIdentitySpec", "Display:string", "Title:string", "Description:string", "MetadataSource:string", "Parameters:[]schemaruntime.ParameterSpec", "Constraints:contract.RuntimeSchemaConstraints", "Positionals:[]contract.RuntimeSchemaPositional", "DryRun:*contract.DryRunSpec", "Wait:*contract.WaitSpec", "Result:*contract.ResultSpec", "Pagination:*contract.PaginationSpec", "RateLimit:*contract.RateLimitSpec", "Safety:contract.SafetySpec", "Interface:contract.InterfaceSpec", "Selection:contract.SelectionSpec", "FieldProvenance:map[string]contract.FieldProvenance"}},
 		{ParameterSpec{}, []string{"Aliases:[]string", "Name:string", "Type:string", "Description:string", "Property:string", "Required:bool", "CLIRequired:bool", "RequiredWhen:string", "Default:json.RawMessage", "InterfaceDefault:json.RawMessage", "Example:json.RawMessage", "AnyOf:[]contract.FormatAlternative", "Format:string", "Enum:[]string", "InterfaceDescription:string", "InterfaceType:string", "FieldProvenance:map[string]contract.FieldProvenance"}},
+		{contract.FormatAlternative{}, []string{"Format:string", "Pattern:string"}},
 		{CommandMeta{}, []string{"Identity:schemaruntime.CommandIdentity", "Safety:schemaruntime.CommandSafety", "Selection:schemaruntime.CommandSelection"}},
 		{CommandIdentity{}, []string{"CLIPath:string", "Canonical:string", "Aliases:[]string", "ProductID:string", "Title:string"}},
 		{CommandSafety{}, []string{"Effect:string", "Risk:string", "Confirmation:string", "Idempotency:string"}},
@@ -61,8 +62,8 @@ func TestCrossPlatformCoverageSchemaCacheRuntimeFieldInventory(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageSchemaCacheDescriptorContract(t *testing.T) {
-	const expectedProtoSHA256 = "56c69127d291adc0627e53e2ece5c71769157a634cc0545b81014a3ceb4a2828"
+func TestCrossPlatformCoverageSchemaCacheInventoryDescriptorContract(t *testing.T) {
+	const expectedProtoSHA256 = "23ce95ba19591ef0428e7c6736f43943f3bd5ee14ef16a2551f0725e4d85f11f"
 	source, err := os.ReadFile("../schemacachepb/schema_cache.proto")
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +102,11 @@ func TestCrossPlatformCoverageSchemaCacheDescriptorContract(t *testing.T) {
 	assertFieldNumbers(t, (&schemacachepb.CommandMetaEntryShard{}).ProtoReflect().Descriptor(), []protoreflect.FieldNumber{1, 2, 3})
 	assertFieldNumbers(t, (&schemacachepb.CommandPayloadEntry{}).ProtoReflect().Descriptor(), []protoreflect.FieldNumber{1, 2, 3, 4, 5, 6, 7})
 	assertFieldNumbers(t, (&schemacachepb.SchemaPayloadIndex{}).ProtoReflect().Descriptor(), []protoreflect.FieldNumber{1, 2, 3})
+	parameter := (&schemacachepb.ParameterSpec{}).ProtoReflect().Descriptor()
+	if parameter.Fields().ByName("any_of").Number() != 16 || parameter.Fields().ByName("aliases").Number() != 17 || parameter.Fields().ByName("string_alternatives").Number() != 18 {
+		t.Fatal("string alternatives must preserve the format-only cache field")
+	}
+	assertFieldNumbers(t, (&schemacachepb.StringAlternative{}).ProtoReflect().Descriptor(), []protoreflect.FieldNumber{1, 2})
 }
 
 func shortTypeName(value reflect.Type) string {

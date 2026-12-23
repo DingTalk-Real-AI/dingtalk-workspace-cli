@@ -16,7 +16,7 @@ func TestCrossPlatformCoverageGeneratedSchemaCacheAccessors(t *testing.T) {
 		String() string
 		Number() protoreflect.EnumNumber
 	}{
-		DTOVersion_DTO_VERSION_V5, DTOVersion(99),
+		DTOVersion_DTO_VERSION_V5, DTOVersion_DTO_VERSION_V6, DTOVersion_DTO_VERSION_V7, DTOVersion(99),
 		OverviewSummaryKind_OVERVIEW_SUMMARY_KIND_USE_WHEN, OverviewSummaryKind(99),
 		ResultOutcome_RESULT_OUTCOME_SUCCESS, ResultOutcome(99),
 		ExampleDispositionMode_EXAMPLE_DISPOSITION_MODE_CONTRACT_ONLY, ExampleDispositionMode(99),
@@ -83,6 +83,9 @@ func TestCrossPlatformCoverageGeneratedSchemaCacheAccessors(t *testing.T) {
 		&ToolSpec{Identity: &ToolIdentity{Name: "run"}, Display: "D", Title: "T", Description: "d", MetadataSource: "c", Parameters: &ParameterList{}, Constraints: &Constraints{}, Positionals: &PositionalList{}, DryRun: &DryRun{}, Result: &Result{}, Pagination: &Pagination{}, Safety: &Safety{}, Interface: &Interface{}, Selection: &Selection{}, FieldProvenance: &ProvenanceList{}},
 		&ParameterList{Items: []*ParameterSpec{{Name: "n"}}},
 		&ParameterSpec{Name: "n", Type: "string", Description: "d", Property: "p", Required: true, CliRequired: true, RequiredWhen: "always", DefaultValue: &BytesValue{Value: []byte("null")}, InterfaceDefault: &BytesValue{Value: []byte("null")}, Example: &BytesValue{Value: []byte("null")}, Format: "token", Enum: &StringList{Items: []string{"a"}}, InterfaceDescription: "id", InterfaceType: "string", FieldProvenance: &ProvenanceList{}},
+		&StringAlternativeList{Items: []*StringAlternative{{Assertion: &StringAlternative_Format{Format: "date"}}}},
+		&StringAlternative{Assertion: &StringAlternative_Format{Format: "date"}},
+		&StringAlternative{Assertion: &StringAlternative_Pattern{Pattern: "pattern"}},
 		&ToolIdentity{ProductId: "p", SourceProductId: "s", Name: "run", CliName: "run", CanonicalPath: "p.run", Path: "p.run", CliPath: "p run", PrimaryCliPath: "p run", Group: "g", Aliases: &StringList{Items: []string{"a"}}, IsAlias: false, Source: "runtime"},
 		&Constraints{MutuallyExclusive: &StringListList{Items: []*StringList{{Items: []string{"a", "b"}}}}, RequireOneOf: &StringListList{}, RequireTogether: &StringListList{}},
 		&PositionalList{Items: []*Positional{{Name: "p"}}},

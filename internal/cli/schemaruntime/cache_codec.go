@@ -14,13 +14,15 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli/schemacachepb"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const (
 	// SchemaCacheDTOVersion is the independently validated private DTO version.
-	SchemaCacheDTOVersion = 6
+	SchemaCacheDTOVersion = 7
 	MaxSchemaMetaBytes    = 4 << 20
 	MaxSchemaProductBytes = 8 << 20
 	MaxSchemaShardData    = 64<<20 - 208
@@ -457,7 +459,7 @@ func BuildSchemaCache(registry SchemaRegistry, lookup map[string]CommandMeta, ov
 			return BuiltSchemaCache{}, fmt.Errorf("convert product %q: %w", registry.Products[i].ID, conversionErr)
 		}
 		root := &schemacachepb.SchemaProductCache{
-			DtoVersion: schemacachepb.DTOVersion_DTO_VERSION_V6,
+			DtoVersion: schemacachepb.DTOVersion_DTO_VERSION_V7,
 			Registry:   registryFieldsToProto(registry),
 			Product:    product,
 		}
@@ -516,7 +518,7 @@ func BuildSchemaCache(registry SchemaRegistry, lookup map[string]CommandMeta, ov
 			blobs = append(blobs, leaf.blob...)
 		}
 		header, marshalErr := MarshalSchemaCacheDeterministic(&schemacachepb.SchemaCommandPayloadCache{
-			DtoVersion:        schemacachepb.DTOVersion_DTO_VERSION_V6,
+			DtoVersion:        schemacachepb.DTOVersion_DTO_VERSION_V7,
 			ProductId:         productID,
 			Entries:           &schemacachepb.CommandPayloadEntryList{Items: entries},
 			RenderedLeafIndex: &schemacachepb.RenderedSchemaLeafRefList{Items: refs},
@@ -544,7 +546,7 @@ func BuildSchemaCache(registry SchemaRegistry, lookup map[string]CommandMeta, ov
 		result.PayloadShards = append(result.PayloadShards, payload...)
 	}
 	indexRoot := &schemacachepb.SchemaPayloadIndex{
-		DtoVersion: schemacachepb.DTOVersion_DTO_VERSION_V6,
+		DtoVersion: schemacachepb.DTOVersion_DTO_VERSION_V7,
 		Locators:   locatorsToProto(locators),
 		Products:   payloadDescriptorsToProto(result.PayloadDescriptors),
 	}
@@ -562,7 +564,7 @@ func BuildSchemaCache(registry SchemaRegistry, lookup map[string]CommandMeta, ov
 	result.PayloadDataSize = uint64(len(result.PayloadShards))
 	result.PayloadSHA256 = sha256.Sum256(result.PayloadShards)
 	meta := &schemacachepb.SchemaMetaCache{
-		DtoVersion:                schemacachepb.DTOVersion_DTO_VERSION_V6,
+		DtoVersion:                schemacachepb.DTOVersion_DTO_VERSION_V7,
 		Registry:                  registryFieldsToProto(registry),
 		CommandEntryShards:        commandEntryShards,
 		Overview:                  overviewToProto(overview),
@@ -653,7 +655,7 @@ func decodeSchemaProductCache(payload []byte, descriptor ProductDescriptor, meta
 	if err := rejectUnknownFieldsAndEnums(&root); err != nil {
 		return DecodedSchemaProduct{}, err
 	}
-	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V6 {
+	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V7 {
 		return DecodedSchemaProduct{}, fmt.Errorf("product %q DTO version is %d, want %d", descriptor.ProductID, root.GetDtoVersion(), SchemaCacheDTOVersion)
 	}
 	if root.GetRegistry() == nil || root.GetProduct() == nil {
@@ -765,7 +767,7 @@ func decodeCommandPayloadHeader(header []byte, descriptor CommandPayloadDescript
 	if err := rejectUnknownFieldsAndEnums(&root); err != nil {
 		return DecodedCommandPayloads{}, err
 	}
-	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V6 {
+	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V7 {
 		return DecodedCommandPayloads{}, fmt.Errorf("product %q command payload DTO version is %d, want %d", descriptor.ProductID, root.GetDtoVersion(), SchemaCacheDTOVersion)
 	}
 	if root.GetProductId() != descriptor.ProductID || root.GetEntries() == nil || root.GetRenderedLeafIndex() == nil {
@@ -833,7 +835,7 @@ func DecodeSchemaPayloadIndex(region []byte) (DecodedSchemaPayloadIndex, error) 
 	if err := rejectUnknownFieldsAndEnums(&root); err != nil {
 		return DecodedSchemaPayloadIndex{}, err
 	}
-	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V6 {
+	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V7 {
 		return DecodedSchemaPayloadIndex{}, fmt.Errorf("Schema payload index DTO version is %d, want %d", root.GetDtoVersion(), SchemaCacheDTOVersion)
 	}
 	if root.GetLocators() == nil || root.GetProducts() == nil {
@@ -978,7 +980,7 @@ func DecodeAllSchemaProducts(shards []byte, meta DecodedSchemaMeta) (SchemaRegis
 }
 
 func validateAndConvertMeta(root *schemacachepb.SchemaMetaCache) (DecodedSchemaMeta, error) {
-	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V6 {
+	if root.GetDtoVersion() != schemacachepb.DTOVersion_DTO_VERSION_V7 {
 		return DecodedSchemaMeta{}, fmt.Errorf("Schema Meta DTO version is %d, want %d", root.GetDtoVersion(), SchemaCacheDTOVersion)
 	}
 	if root.GetRegistry() == nil || root.GetCommandEntryShards() == nil || root.GetOverview() == nil || root.GetLocators() == nil || root.GetProductDescriptors() == nil {
@@ -1214,7 +1216,17 @@ func rejectUnknownFieldsAndEnums(message proto.Message) error {
 			}
 		}
 	case *schemacachepb.ParameterSpec:
-		return check(value.DefaultValue, value.InterfaceDefault, value.Example, value.Enum, value.AnyOf, value.Aliases, value.FieldProvenance)
+		if value.StringAlternatives != nil && (value.AnyOf != nil || value.Type != "string" || value.Format != "" ||
+			!contract.IsLocalSearchTimeUnion(parameterAlternativesFromProto(value))) {
+			return fmt.Errorf("parameter %q contains invalid cached string alternatives", value.Name)
+		}
+		return check(value.DefaultValue, value.InterfaceDefault, value.Example, value.Enum, value.AnyOf, value.StringAlternatives, value.Aliases, value.FieldProvenance)
+	case *schemacachepb.StringAlternativeList:
+		for _, item := range value.Items {
+			if err := rejectUnknownFieldsAndEnums(item); err != nil {
+				return err
+			}
+		}
 	case *schemacachepb.ToolIdentity:
 		return check(value.Aliases)
 	case *schemacachepb.Constraints:

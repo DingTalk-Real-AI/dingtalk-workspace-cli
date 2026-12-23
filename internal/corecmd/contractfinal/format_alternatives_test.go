@@ -1,10 +1,13 @@
 package contractfinal
 
 import (
+	"encoding/json"
+	"slices"
+	"testing"
+
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/runtimeannotate"
 	"github.com/spf13/cobra"
-	"testing"
 )
 
 func TestCrossPlatformCoverageParamFormatAlternativesValidation(t *testing.T) {
@@ -17,6 +20,8 @@ func TestCrossPlatformCoverageParamFormatAlternativesValidation(t *testing.T) {
 		{name: "empty branch", branches: []contract.FormatAlternative{{Format: "date"}, {}}},
 		{name: "duplicate", branches: []contract.FormatAlternative{{Format: "date"}, {Format: "date"}}},
 		{name: "whitespace", branches: []contract.FormatAlternative{{Format: " date"}, {Format: "date-time"}}},
+		{name: "reordered local search time", branches: []contract.FormatAlternative{{Format: "date-time"}, {Format: "date"}, {Pattern: contract.LocalSearchTimePattern}}},
+		{name: "unreviewed pattern", branches: []contract.FormatAlternative{{Format: "date"}, {Format: "date-time"}, {Pattern: ".*"}}},
 		{name: "nonstring", branches: []contract.FormatAlternative{{Format: "date"}, {Format: "date-time"}}, nonstring: true},
 		{name: "top format", branches: []contract.FormatAlternative{{Format: "date"}, {Format: "date-time"}}, format: true},
 	} {
@@ -71,5 +76,31 @@ func TestCrossPlatformCoverageParamFormatAlternativesAnnotation(t *testing.T) {
 	}
 	if branches[0].Format != "date-time" {
 		t.Fatal("annotation sorting mutated declaration")
+	}
+}
+
+func TestCrossPlatformCoverageLocalSearchTimeUnionAnnotation(t *testing.T) {
+	cmd := &cobra.Command{Use: "sample"}
+	flag := cmd.Flags()
+	flag.String("time", "", "")
+	branches := []contract.FormatAlternative{
+		{Format: "date"},
+		{Format: "date-time"},
+		{Pattern: contract.LocalSearchTimePattern},
+	}
+	want := slices.Clone(branches)
+	if err := ApplyParamDecls(cmd, []contract.ParamDecl{{Name: "time", AnyOf: branches}}); err != nil {
+		t.Fatal(err)
+	}
+	values := flag.Lookup("time").Annotations[runtimeannotate.AnnotationFlagAnyOf]
+	if len(values) != 1 {
+		t.Fatalf("expected one anyOf annotation, got %v", values)
+	}
+	var got []contract.FormatAlternative
+	if err := json.Unmarshal([]byte(values[0]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("published anyOf = %#v, want %#v", got, want)
 	}
 }

@@ -1168,7 +1168,15 @@ func (p ParameterSpec) ToPayload() (map[string]any, error) {
 			return nil, fmt.Errorf("parameter %q anyOf requires string type and no top-level format", p.Name)
 		}
 		branches := make([]any, len(p.AnyOf))
+		localSearchTime := contract.IsLocalSearchTimeUnion(p.AnyOf)
 		for i, branch := range p.AnyOf {
+			if localSearchTime && i == 2 {
+				branches[i] = map[string]any{"pattern": branch.Pattern}
+				continue
+			}
+			if branch.Pattern != "" {
+				return nil, fmt.Errorf("parameter %q has an unregistered anyOf pattern", p.Name)
+			}
 			branches[i] = map[string]any{"format": branch.Format}
 		}
 		payload["anyOf"] = branches

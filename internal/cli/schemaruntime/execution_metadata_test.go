@@ -74,8 +74,8 @@ func TestCrossPlatformCoverageCommandMetadataCodec(t *testing.T) {
 	if err := rejectUnknownFieldsAndEnums(decoded); err == nil {
 		t.Fatal("unknown nested field accepted")
 	}
-	if SchemaCacheDTOVersion != 6 {
-		t.Fatal("v5 lacks execution metadata")
+	if SchemaCacheDTOVersion != 7 {
+		t.Fatal("cache version must cover execution metadata and typed string alternatives")
 	}
 	for _, bad := range []func(*ToolSpec){
 		func(s *ToolSpec) { s.RateLimit = &contract.RateLimitSpec{} },

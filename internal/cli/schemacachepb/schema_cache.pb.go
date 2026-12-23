@@ -30,7 +30,8 @@ const (
 	DTOVersion_DTO_VERSION_V3          DTOVersion = 3 // Recognized only so readers can explicitly reject retired DTOs.
 	DTOVersion_DTO_VERSION_V4          DTOVersion = 4 // Recognized only so readers can explicitly reject retired DTOs.
 	DTOVersion_DTO_VERSION_V5          DTOVersion = 5 // Retired: lacks command bounds, envelopes and preview guarantees.
-	DTOVersion_DTO_VERSION_V6          DTOVersion = 6
+	DTOVersion_DTO_VERSION_V6          DTOVersion = 6 // Retired: lacks typed string alternatives.
+	DTOVersion_DTO_VERSION_V7          DTOVersion = 7
 )
 
 // Enum value maps for DTOVersion.
@@ -43,6 +44,7 @@ var (
 		4: "DTO_VERSION_V4",
 		5: "DTO_VERSION_V5",
 		6: "DTO_VERSION_V6",
+		7: "DTO_VERSION_V7",
 	}
 	DTOVersion_value = map[string]int32{
 		"DTO_VERSION_UNSPECIFIED": 0,
@@ -52,6 +54,7 @@ var (
 		"DTO_VERSION_V4":          4,
 		"DTO_VERSION_V5":          5,
 		"DTO_VERSION_V6":          6,
+		"DTO_VERSION_V7":          7,
 	}
 )
 
@@ -2616,10 +2619,11 @@ type ParameterSpec struct {
 	// Multiple accepted value formats (e.g. date and date-time). Replaces the
 	// single-format lane for parameters that accept alternatives; Format stays
 	// for single-format parameters.
-	AnyOf         *StringList `protobuf:"bytes,16,opt,name=any_of,json=anyOf,proto3" json:"any_of,omitempty"`
-	Aliases       *StringList `protobuf:"bytes,17,opt,name=aliases,proto3" json:"aliases,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AnyOf              *StringList            `protobuf:"bytes,16,opt,name=any_of,json=anyOf,proto3" json:"any_of,omitempty"`
+	Aliases            *StringList            `protobuf:"bytes,17,opt,name=aliases,proto3" json:"aliases,omitempty"`
+	StringAlternatives *StringAlternativeList `protobuf:"bytes,18,opt,name=string_alternatives,json=stringAlternatives,proto3" json:"string_alternatives,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ParameterSpec) Reset() {
@@ -2767,6 +2771,13 @@ func (x *ParameterSpec) GetAnyOf() *StringList {
 func (x *ParameterSpec) GetAliases() *StringList {
 	if x != nil {
 		return x.Aliases
+	}
+	return nil
+}
+
+func (x *ParameterSpec) GetStringAlternatives() *StringAlternativeList {
+	if x != nil {
+		return x.StringAlternatives
 	}
 	return nil
 }
@@ -4431,6 +4442,134 @@ func (x *ResultCollection) GetPath() string {
 	return ""
 }
 
+// Pattern-bearing alternatives use this typed representation. Format-only
+// alternatives retain the historical StringList encoding.
+type StringAlternativeList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*StringAlternative   `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StringAlternativeList) Reset() {
+	*x = StringAlternativeList{}
+	mi := &file_schema_cache_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StringAlternativeList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StringAlternativeList) ProtoMessage() {}
+
+func (x *StringAlternativeList) ProtoReflect() protoreflect.Message {
+	mi := &file_schema_cache_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StringAlternativeList.ProtoReflect.Descriptor instead.
+func (*StringAlternativeList) Descriptor() ([]byte, []int) {
+	return file_schema_cache_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *StringAlternativeList) GetItems() []*StringAlternative {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type StringAlternative struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Assertion:
+	//
+	//	*StringAlternative_Format
+	//	*StringAlternative_Pattern
+	Assertion     isStringAlternative_Assertion `protobuf_oneof:"assertion"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StringAlternative) Reset() {
+	*x = StringAlternative{}
+	mi := &file_schema_cache_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StringAlternative) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StringAlternative) ProtoMessage() {}
+
+func (x *StringAlternative) ProtoReflect() protoreflect.Message {
+	mi := &file_schema_cache_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StringAlternative.ProtoReflect.Descriptor instead.
+func (*StringAlternative) Descriptor() ([]byte, []int) {
+	return file_schema_cache_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *StringAlternative) GetAssertion() isStringAlternative_Assertion {
+	if x != nil {
+		return x.Assertion
+	}
+	return nil
+}
+
+func (x *StringAlternative) GetFormat() string {
+	if x != nil {
+		if x, ok := x.Assertion.(*StringAlternative_Format); ok {
+			return x.Format
+		}
+	}
+	return ""
+}
+
+func (x *StringAlternative) GetPattern() string {
+	if x != nil {
+		if x, ok := x.Assertion.(*StringAlternative_Pattern); ok {
+			return x.Pattern
+		}
+	}
+	return ""
+}
+
+type isStringAlternative_Assertion interface {
+	isStringAlternative_Assertion()
+}
+
+type StringAlternative_Format struct {
+	Format string `protobuf:"bytes,1,opt,name=format,proto3,oneof"`
+}
+
+type StringAlternative_Pattern struct {
+	Pattern string `protobuf:"bytes,2,opt,name=pattern,proto3,oneof"`
+}
+
+func (*StringAlternative_Format) isStringAlternative_Assertion() {}
+
+func (*StringAlternative_Pattern) isStringAlternative_Assertion() {}
+
 var File_schema_cache_proto protoreflect.FileDescriptor
 
 const file_schema_cache_proto_rawDesc = "" +
@@ -4627,7 +4766,7 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\x10WaitTerminalList\x12;\n" +
 	"\x05items\x18\x01 \x03(\v2%.dws.schemacache.v2.WaitTerminalEntryR\x05items\"H\n" +
 	"\rParameterList\x127\n" +
-	"\x05items\x18\x01 \x03(\v2!.dws.schemacache.v2.ParameterSpecR\x05items\"\x8d\x06\n" +
+	"\x05items\x18\x01 \x03(\v2!.dws.schemacache.v2.ParameterSpecR\x05items\"\xe9\x06\n" +
 	"\rParameterSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12 \n" +
@@ -4646,7 +4785,8 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\x0einterface_type\x18\x0e \x01(\tR\rinterfaceType\x12M\n" +
 	"\x10field_provenance\x18\x0f \x01(\v2\".dws.schemacache.v2.ProvenanceListR\x0ffieldProvenance\x125\n" +
 	"\x06any_of\x18\x10 \x01(\v2\x1e.dws.schemacache.v2.StringListR\x05anyOf\x128\n" +
-	"\aaliases\x18\x11 \x01(\v2\x1e.dws.schemacache.v2.StringListR\aaliases\"\x8b\x03\n" +
+	"\aaliases\x18\x11 \x01(\v2\x1e.dws.schemacache.v2.StringListR\aaliases\x12Z\n" +
+	"\x13string_alternatives\x18\x12 \x01(\v2).dws.schemacache.v2.StringAlternativeListR\x12stringAlternatives\"\x8b\x03\n" +
 	"\fToolIdentity\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x01 \x01(\tR\tproductId\x12*\n" +
@@ -4804,7 +4944,13 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\x10_min_interval_msB\x16\n" +
 	"\x14_respect_retry_after\"&\n" +
 	"\x10ResultCollection\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path*\xa1\x01\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"T\n" +
+	"\x15StringAlternativeList\x12;\n" +
+	"\x05items\x18\x01 \x03(\v2%.dws.schemacache.v2.StringAlternativeR\x05items\"V\n" +
+	"\x11StringAlternative\x12\x18\n" +
+	"\x06format\x18\x01 \x01(\tH\x00R\x06format\x12\x1a\n" +
+	"\apattern\x18\x02 \x01(\tH\x00R\apatternB\v\n" +
+	"\tassertion*\xb5\x01\n" +
 	"\n" +
 	"DTOVersion\x12\x1b\n" +
 	"\x17DTO_VERSION_UNSPECIFIED\x10\x00\x12\x12\n" +
@@ -4813,7 +4959,8 @@ const file_schema_cache_proto_rawDesc = "" +
 	"\x0eDTO_VERSION_V3\x10\x03\x12\x12\n" +
 	"\x0eDTO_VERSION_V4\x10\x04\x12\x12\n" +
 	"\x0eDTO_VERSION_V5\x10\x05\x12\x12\n" +
-	"\x0eDTO_VERSION_V6\x10\x06*\xb0\x01\n" +
+	"\x0eDTO_VERSION_V6\x10\x06\x12\x12\n" +
+	"\x0eDTO_VERSION_V7\x10\a*\xb0\x01\n" +
 	"\x13OverviewSummaryKind\x12%\n" +
 	"!OVERVIEW_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12'\n" +
 	"#OVERVIEW_SUMMARY_KIND_AGENT_SUMMARY\x10\x01\x12\"\n" +
@@ -4848,7 +4995,7 @@ func file_schema_cache_proto_rawDescGZIP() []byte {
 }
 
 var file_schema_cache_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_schema_cache_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
+var file_schema_cache_proto_msgTypes = make([]protoimpl.MessageInfo, 61)
 var file_schema_cache_proto_goTypes = []any{
 	(DTOVersion)(0),                      // 0: dws.schemacache.v2.DTOVersion
 	(OverviewSummaryKind)(0),             // 1: dws.schemacache.v2.OverviewSummaryKind
@@ -4914,6 +5061,8 @@ var file_schema_cache_proto_goTypes = []any{
 	(*AutoPageBounds)(nil),               // 61: dws.schemacache.v2.AutoPageBounds
 	(*RateLimit)(nil),                    // 62: dws.schemacache.v2.RateLimit
 	(*ResultCollection)(nil),             // 63: dws.schemacache.v2.ResultCollection
+	(*StringAlternativeList)(nil),        // 64: dws.schemacache.v2.StringAlternativeList
+	(*StringAlternative)(nil),            // 65: dws.schemacache.v2.StringAlternative
 }
 var file_schema_cache_proto_depIdxs = []int32{
 	5,  // 0: dws.schemacache.v2.StringListList.items:type_name -> dws.schemacache.v2.StringList
@@ -4975,47 +5124,49 @@ var file_schema_cache_proto_depIdxs = []int32{
 	55, // 56: dws.schemacache.v2.ParameterSpec.field_provenance:type_name -> dws.schemacache.v2.ProvenanceList
 	5,  // 57: dws.schemacache.v2.ParameterSpec.any_of:type_name -> dws.schemacache.v2.StringList
 	5,  // 58: dws.schemacache.v2.ParameterSpec.aliases:type_name -> dws.schemacache.v2.StringList
-	5,  // 59: dws.schemacache.v2.ToolIdentity.aliases:type_name -> dws.schemacache.v2.StringList
-	9,  // 60: dws.schemacache.v2.Constraints.mutually_exclusive:type_name -> dws.schemacache.v2.StringListList
-	9,  // 61: dws.schemacache.v2.Constraints.require_one_of:type_name -> dws.schemacache.v2.StringListList
-	9,  // 62: dws.schemacache.v2.Constraints.require_together:type_name -> dws.schemacache.v2.StringListList
-	44, // 63: dws.schemacache.v2.PositionalList.items:type_name -> dws.schemacache.v2.Positional
-	47, // 64: dws.schemacache.v2.Result.outcomes:type_name -> dws.schemacache.v2.ResultOutcomeList
-	6,  // 65: dws.schemacache.v2.Result.data_schema:type_name -> dws.schemacache.v2.BytesValue
-	5,  // 66: dws.schemacache.v2.Result.sensitive_paths:type_name -> dws.schemacache.v2.StringList
-	63, // 67: dws.schemacache.v2.Result.collections:type_name -> dws.schemacache.v2.ResultCollection
-	2,  // 68: dws.schemacache.v2.ResultOutcomeList.items:type_name -> dws.schemacache.v2.ResultOutcome
-	60, // 69: dws.schemacache.v2.Pagination.page_size:type_name -> dws.schemacache.v2.IntBounds
-	61, // 70: dws.schemacache.v2.Pagination.auto_page:type_name -> dws.schemacache.v2.AutoPageBounds
-	51, // 71: dws.schemacache.v2.Interface.ref:type_name -> dws.schemacache.v2.InterfaceRef
-	5,  // 72: dws.schemacache.v2.Selection.use_when:type_name -> dws.schemacache.v2.StringList
-	5,  // 73: dws.schemacache.v2.Selection.avoid_when:type_name -> dws.schemacache.v2.StringList
-	5,  // 74: dws.schemacache.v2.Selection.prerequisites:type_name -> dws.schemacache.v2.StringList
-	5,  // 75: dws.schemacache.v2.Selection.tips:type_name -> dws.schemacache.v2.StringList
-	5,  // 76: dws.schemacache.v2.Selection.workflow_refs:type_name -> dws.schemacache.v2.StringList
-	5,  // 77: dws.schemacache.v2.Selection.examples:type_name -> dws.schemacache.v2.StringList
-	53, // 78: dws.schemacache.v2.Selection.example_dispositions:type_name -> dws.schemacache.v2.ExampleDispositionList
-	7,  // 79: dws.schemacache.v2.Selection.reviewed:type_name -> dws.schemacache.v2.BoolValue
-	5,  // 80: dws.schemacache.v2.Selection.source_refs:type_name -> dws.schemacache.v2.StringList
-	54, // 81: dws.schemacache.v2.ExampleDispositionList.items:type_name -> dws.schemacache.v2.ExampleDisposition
-	8,  // 82: dws.schemacache.v2.ExampleDisposition.index:type_name -> dws.schemacache.v2.IntValue
-	3,  // 83: dws.schemacache.v2.ExampleDisposition.mode:type_name -> dws.schemacache.v2.ExampleDispositionMode
-	4,  // 84: dws.schemacache.v2.ExampleDisposition.reason_code:type_name -> dws.schemacache.v2.ExampleDispositionReasonCode
-	56, // 85: dws.schemacache.v2.ProvenanceList.items:type_name -> dws.schemacache.v2.ProvenanceEntry
-	57, // 86: dws.schemacache.v2.ProvenanceEntry.value:type_name -> dws.schemacache.v2.FieldProvenance
-	6,  // 87: dws.schemacache.v2.FieldProvenance.value:type_name -> dws.schemacache.v2.BytesValue
-	58, // 88: dws.schemacache.v2.FieldProvenance.candidates:type_name -> dws.schemacache.v2.CandidateList
-	58, // 89: dws.schemacache.v2.FieldProvenance.overridden_candidates:type_name -> dws.schemacache.v2.CandidateList
-	59, // 90: dws.schemacache.v2.CandidateList.items:type_name -> dws.schemacache.v2.FieldCandidate
-	6,  // 91: dws.schemacache.v2.FieldCandidate.value:type_name -> dws.schemacache.v2.BytesValue
-	7,  // 92: dws.schemacache.v2.FieldCandidate.selected:type_name -> dws.schemacache.v2.BoolValue
-	60, // 93: dws.schemacache.v2.AutoPageBounds.page_limit:type_name -> dws.schemacache.v2.IntBounds
-	60, // 94: dws.schemacache.v2.AutoPageBounds.max_items:type_name -> dws.schemacache.v2.IntBounds
-	95, // [95:95] is the sub-list for method output_type
-	95, // [95:95] is the sub-list for method input_type
-	95, // [95:95] is the sub-list for extension type_name
-	95, // [95:95] is the sub-list for extension extendee
-	0,  // [0:95] is the sub-list for field type_name
+	64, // 59: dws.schemacache.v2.ParameterSpec.string_alternatives:type_name -> dws.schemacache.v2.StringAlternativeList
+	5,  // 60: dws.schemacache.v2.ToolIdentity.aliases:type_name -> dws.schemacache.v2.StringList
+	9,  // 61: dws.schemacache.v2.Constraints.mutually_exclusive:type_name -> dws.schemacache.v2.StringListList
+	9,  // 62: dws.schemacache.v2.Constraints.require_one_of:type_name -> dws.schemacache.v2.StringListList
+	9,  // 63: dws.schemacache.v2.Constraints.require_together:type_name -> dws.schemacache.v2.StringListList
+	44, // 64: dws.schemacache.v2.PositionalList.items:type_name -> dws.schemacache.v2.Positional
+	47, // 65: dws.schemacache.v2.Result.outcomes:type_name -> dws.schemacache.v2.ResultOutcomeList
+	6,  // 66: dws.schemacache.v2.Result.data_schema:type_name -> dws.schemacache.v2.BytesValue
+	5,  // 67: dws.schemacache.v2.Result.sensitive_paths:type_name -> dws.schemacache.v2.StringList
+	63, // 68: dws.schemacache.v2.Result.collections:type_name -> dws.schemacache.v2.ResultCollection
+	2,  // 69: dws.schemacache.v2.ResultOutcomeList.items:type_name -> dws.schemacache.v2.ResultOutcome
+	60, // 70: dws.schemacache.v2.Pagination.page_size:type_name -> dws.schemacache.v2.IntBounds
+	61, // 71: dws.schemacache.v2.Pagination.auto_page:type_name -> dws.schemacache.v2.AutoPageBounds
+	51, // 72: dws.schemacache.v2.Interface.ref:type_name -> dws.schemacache.v2.InterfaceRef
+	5,  // 73: dws.schemacache.v2.Selection.use_when:type_name -> dws.schemacache.v2.StringList
+	5,  // 74: dws.schemacache.v2.Selection.avoid_when:type_name -> dws.schemacache.v2.StringList
+	5,  // 75: dws.schemacache.v2.Selection.prerequisites:type_name -> dws.schemacache.v2.StringList
+	5,  // 76: dws.schemacache.v2.Selection.tips:type_name -> dws.schemacache.v2.StringList
+	5,  // 77: dws.schemacache.v2.Selection.workflow_refs:type_name -> dws.schemacache.v2.StringList
+	5,  // 78: dws.schemacache.v2.Selection.examples:type_name -> dws.schemacache.v2.StringList
+	53, // 79: dws.schemacache.v2.Selection.example_dispositions:type_name -> dws.schemacache.v2.ExampleDispositionList
+	7,  // 80: dws.schemacache.v2.Selection.reviewed:type_name -> dws.schemacache.v2.BoolValue
+	5,  // 81: dws.schemacache.v2.Selection.source_refs:type_name -> dws.schemacache.v2.StringList
+	54, // 82: dws.schemacache.v2.ExampleDispositionList.items:type_name -> dws.schemacache.v2.ExampleDisposition
+	8,  // 83: dws.schemacache.v2.ExampleDisposition.index:type_name -> dws.schemacache.v2.IntValue
+	3,  // 84: dws.schemacache.v2.ExampleDisposition.mode:type_name -> dws.schemacache.v2.ExampleDispositionMode
+	4,  // 85: dws.schemacache.v2.ExampleDisposition.reason_code:type_name -> dws.schemacache.v2.ExampleDispositionReasonCode
+	56, // 86: dws.schemacache.v2.ProvenanceList.items:type_name -> dws.schemacache.v2.ProvenanceEntry
+	57, // 87: dws.schemacache.v2.ProvenanceEntry.value:type_name -> dws.schemacache.v2.FieldProvenance
+	6,  // 88: dws.schemacache.v2.FieldProvenance.value:type_name -> dws.schemacache.v2.BytesValue
+	58, // 89: dws.schemacache.v2.FieldProvenance.candidates:type_name -> dws.schemacache.v2.CandidateList
+	58, // 90: dws.schemacache.v2.FieldProvenance.overridden_candidates:type_name -> dws.schemacache.v2.CandidateList
+	59, // 91: dws.schemacache.v2.CandidateList.items:type_name -> dws.schemacache.v2.FieldCandidate
+	6,  // 92: dws.schemacache.v2.FieldCandidate.value:type_name -> dws.schemacache.v2.BytesValue
+	7,  // 93: dws.schemacache.v2.FieldCandidate.selected:type_name -> dws.schemacache.v2.BoolValue
+	60, // 94: dws.schemacache.v2.AutoPageBounds.page_limit:type_name -> dws.schemacache.v2.IntBounds
+	60, // 95: dws.schemacache.v2.AutoPageBounds.max_items:type_name -> dws.schemacache.v2.IntBounds
+	65, // 96: dws.schemacache.v2.StringAlternativeList.items:type_name -> dws.schemacache.v2.StringAlternative
+	97, // [97:97] is the sub-list for method output_type
+	97, // [97:97] is the sub-list for method input_type
+	97, // [97:97] is the sub-list for extension type_name
+	97, // [97:97] is the sub-list for extension extendee
+	0,  // [0:97] is the sub-list for field type_name
 }
 
 func init() { file_schema_cache_proto_init() }
@@ -5026,13 +5177,17 @@ func file_schema_cache_proto_init() {
 	file_schema_cache_proto_msgTypes[40].OneofWrappers = []any{}
 	file_schema_cache_proto_msgTypes[55].OneofWrappers = []any{}
 	file_schema_cache_proto_msgTypes[57].OneofWrappers = []any{}
+	file_schema_cache_proto_msgTypes[60].OneofWrappers = []any{
+		(*StringAlternative_Format)(nil),
+		(*StringAlternative_Pattern)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_schema_cache_proto_rawDesc), len(file_schema_cache_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   59,
+			NumMessages:   61,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli/schemaruntime"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 )
 
@@ -392,7 +393,7 @@ func validateCatalogParam(toolID, paramName string, param map[string]any, violat
 		branches, ok := raw.([]any)
 		if !ok || len(branches) < 2 {
 			report("parameter %q: anyOf must contain at least two format branches", paramName)
-		} else {
+		} else if !schemaruntime.IsLocalSearchTimePayload(raw) {
 			seen := map[string]bool{}
 			for i, rawBranch := range branches {
 				branch, ok := rawBranch.(map[string]any)

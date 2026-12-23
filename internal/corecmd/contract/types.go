@@ -752,10 +752,11 @@ func cloneExampleDispositions(in []ExampleDisposition) []ExampleDisposition {
 	return out
 }
 
-// FormatAlternative is a format-only JSON Schema anyOf branch. The parameter
-// owns its type; branches describe alternative accepted string formats.
+// FormatAlternative is a JSON Schema anyOf string branch. Exactly one
+// assertion is emitted. The parameter owns its type.
 type FormatAlternative struct {
-	Format string `json:"format"`
+	Format  string `json:"format,omitempty"`
+	Pattern string `json:"pattern,omitempty"`
 }
 
 // ParamDecl is one parameter-level Schema fact declared on a command. It is

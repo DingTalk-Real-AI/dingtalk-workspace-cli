@@ -11,7 +11,8 @@ enum DTOVersion {
   DTO_VERSION_V3 = 3; // Recognized only so readers can explicitly reject retired DTOs.
   DTO_VERSION_V4 = 4; // Recognized only so readers can explicitly reject retired DTOs.
   DTO_VERSION_V5 = 5; // Retired: lacks command bounds, envelopes and preview guarantees.
-  DTO_VERSION_V6 = 6;
+  DTO_VERSION_V6 = 6; // Retired: lacks typed string alternatives.
+  DTO_VERSION_V7 = 7;
 }
 
 enum OverviewSummaryKind {
@@ -285,6 +286,7 @@ message ParameterSpec {
   // for single-format parameters.
   StringList any_of = 16;
   StringList aliases = 17;
+  StringAlternativeList string_alternatives = 18;
 }
 
 message ToolIdentity {
@@ -440,4 +442,14 @@ message RateLimit {
 
 message ResultCollection {
   string path = 1;
+}
+
+// Pattern-bearing alternatives use this typed representation. Format-only
+// alternatives retain the historical StringList encoding.
+message StringAlternativeList { repeated StringAlternative items = 1; }
+message StringAlternative {
+  oneof assertion {
+    string format = 1;
+    string pattern = 2;
+  }
 }

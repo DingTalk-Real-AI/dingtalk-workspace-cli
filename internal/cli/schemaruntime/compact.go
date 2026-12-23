@@ -3,6 +3,8 @@
 
 package schemaruntime
 
+import "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+
 var compactPayloadKeys = map[string]bool{
 	"kind": true, "level": true, "count": true, "tool_count": true,
 	"products": true, "product": true, "tools": true,
@@ -123,7 +125,7 @@ func compactValue(value any) any {
 func compactParam(parameter map[string]any) map[string]any {
 	result := make(map[string]any, len(parameter))
 	for key, value := range parameter {
-		if compactParamKeys[key] {
+		if compactParamKeys[key] || key == "anyOf" && IsLocalSearchTimePayload(value) {
 			result[key] = value
 		}
 	}
@@ -141,3 +143,21 @@ func CompactValue(value any) any { return compactValue(value) }
 
 // CompactParameter applies the reviewed parameter allowlist to one parameter.
 func CompactParameter(parameter map[string]any) map[string]any { return compactParam(parameter) }
+
+// IsLocalSearchTimePayload recognizes the reviewed union in rendered Schema.
+func IsLocalSearchTimePayload(value any) bool {
+	branches, ok := value.([]any)
+	if !ok || len(branches) != 3 {
+		return false
+	}
+	var parsed [3]contract.FormatAlternative
+	for i, raw := range branches {
+		branch, ok := raw.(map[string]any)
+		if !ok || len(branch) != 1 {
+			return false
+		}
+		parsed[i].Format, _ = branch["format"].(string)
+		parsed[i].Pattern, _ = branch["pattern"].(string)
+	}
+	return contract.IsLocalSearchTimeUnion(parsed[:])
+}
