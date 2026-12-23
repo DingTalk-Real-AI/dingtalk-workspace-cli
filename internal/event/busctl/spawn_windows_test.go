@@ -16,14 +16,19 @@
 package busctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
+	"golang.org/x/sys/windows"
 )
 
 func TestCrossPlatformCoverageWindowsSpawnUsesNamedPipeReadiness(t *testing.T) {
@@ -125,8 +130,79 @@ func TestCrossPlatformCoverageWindowsSpawnRemovesInheritedReadyFD(t *testing.T) 
 	}
 }
 
-func TestCrossPlatformCoverageWindowsUnixReadyPipeValidation(t *testing.T) {
-	if _, err := spawnWithReadyPipe(SpawnConfig{}); err == nil {
-		t.Fatal("spawnWithReadyPipe() unexpectedly accepted an empty client ID")
+func TestCrossPlatformCoverageWindowsSpawnRequiresClientID(t *testing.T) {
+	if _, err := Spawn(SpawnConfig{}); err == nil {
+		t.Fatal("Spawn accepted an empty client ID")
+	}
+}
+
+func TestCrossPlatformCoverageWindowsCallerCancellationLeavesBusRunning(t *testing.T) {
+	endpoint := fmt.Sprintf(`\\.\pipe\dws-c51-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	testseam.Swap(t, &spawnWindowsDial, func(dialCtx context.Context, _ string) (net.Conn, error) {
+		cancel()
+		return nil, dialCtx.Err()
+	})
+	pid, err := spawnWithMarker(t, "windows-ready", func(cfg *SpawnConfig) {
+		cfg.Context = ctx
+		cfg.IPCEndpoint = endpoint
+		cfg.Env = append(cfg.Env, childEndpointEnv+"="+endpoint)
+	})
+	if pid <= 0 || err != context.Canceled {
+		t.Fatalf("spawn: pid=%d err=%v", pid, err)
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.Kill()
+	until := time.Now().Add(5 * time.Second)
+	for time.Now().Before(until) {
+		conn, err := transport.Dial(endpoint)
+		if err == nil {
+			_ = conn.Close()
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("shared bus never became available after caller cancellation")
+}
+
+func TestCrossPlatformCoverageWindowsCanceledCallerLeavesStartupDeadline(t *testing.T) {
+	endpoint := fmt.Sprintf(`\\.\pipe\dws-c51-stalled-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	testseam.Swap(t, &ReadyTimeout, time.Second)
+	testseam.Swap(t, &spawnWindowsDial, func(dialCtx context.Context, _ string) (net.Conn, error) {
+		cancel()
+		return nil, dialCtx.Err()
+	})
+
+	pid, err := spawnWithMarker(t, "windows-stall", func(cfg *SpawnConfig) {
+		cfg.Context = ctx
+		cfg.IPCEndpoint = endpoint
+	})
+	if pid <= 0 || err != context.Canceled {
+		t.Fatalf("spawn: pid=%d err=%v", pid, err)
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.Release()
+	defer proc.Kill()
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(handle)
+	wait, err := windows.WaitForSingleObject(handle, 5000)
+	if wait != windows.WAIT_OBJECT_0 || err != nil {
+		t.Fatalf("stalled child outlived its startup deadline: wait=%d err=%v", wait, err)
+	}
+	var exitCode uint32
+	if err := windows.GetExitCodeProcess(handle, &exitCode); err != nil || exitCode != bus.StartupTimeoutExitCode {
+		t.Fatalf("child did not enforce its own startup deadline: exit=%d err=%v", exitCode, err)
 	}
 }

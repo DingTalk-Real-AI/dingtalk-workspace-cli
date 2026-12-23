@@ -503,7 +503,7 @@ func TestRun_ExitReasonSignal(t *testing.T) {
 
 // T2c: closing stdin triggers a graceful shutdown (reason=signal), with no
 // --max-events / --duration set.
-func TestRun_StdinEOFShutsDown(t *testing.T) {
+func TestCrossPlatformCoverageRunStdinEOFShutsDown(t *testing.T) {
 	skipOnWindows(t)
 	dir, sock, cancel, runDone, _ := bringUpBus(t, nil)
 	defer func() { cancel(); <-runDone }()

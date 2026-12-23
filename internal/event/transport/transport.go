@@ -13,7 +13,10 @@
 
 package transport
 
-import "net"
+import (
+	"context"
+	"net"
+)
 
 // Listener is the bus-side accept loop. Implementations bind a Unix socket
 // (darwin/linux) or Windows Named Pipe at the given Endpoint; calling Close
@@ -43,5 +46,10 @@ func Listen(path string) (Listener, error) {
 // the caller can wrap with NewReader/NewWriter. Closes are independent —
 // closing the conn does not close the listener.
 func Dial(path string) (net.Conn, error) {
-	return dial(path)
+	return DialContext(context.Background(), path)
+}
+
+// DialContext connects to the local bus and stops dialing when ctx is done.
+func DialContext(ctx context.Context, path string) (net.Conn, error) {
+	return dial(ctx, path)
 }

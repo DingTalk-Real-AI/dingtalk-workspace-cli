@@ -14,11 +14,11 @@
 package busctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +52,9 @@ var ErrSpawnTimeout = errors.New("busctl: bus child did not signal readiness wit
 
 // SpawnConfig describes one spawn attempt.
 type SpawnConfig struct {
+	// Context limits waiting for readiness, without owning the detached child.
+	Context context.Context
+
 	// ExecPath is the dws binary to exec. Default os.Executable().
 	ExecPath string
 
@@ -68,81 +71,15 @@ type SpawnConfig struct {
 	ExtraArgs []string
 
 	// Env to pass to the child. Defaults to os.Environ(). Unix appends the
-	// ReadyFDEnv entry automatically; Windows removes any inherited copy.
+	// ReadyFDEnv entry automatically; Windows supplies a startup deadline.
 	Env []string
 }
 
-// spawnWithReadyPipe is the Unix implementation behind Spawn. It forks a
-// detached `dws event _bus --client-id <id>` child and waits for the inherited
-// ready pipe. Windows has a named-pipe implementation in spawn_windows.go.
-//
-// stdio detach (plan invariant #7):
-//   - cmd.Stdout / cmd.Stderr set to nil so the child's own writes don't
-//     pollute the parent's NDJSON stream
-//   - Setsid on Unix so the child survives parent SIGHUP / parent exit
-//   - CREATE_NEW_PROCESS_GROUP on Windows (set in spawn_windows.go)
-//
-// Child startup (handled by the eventcmd._bus handler, P6):
-//   - Opens os.NewFile(<DWS_EVENT_BUS_READY_FD>, "ready")
-//   - On startup success → writes 'R' and closes
-//   - On startup failure  → writes 'E' and closes (child exits)
-//
-// Parent (this function):
-//   - Holds the read end open until either 1 byte is read or ReadyTimeout
-//   - Returns ErrSpawnFailed for 'E', ErrSpawnTimeout otherwise
-func spawnWithReadyPipe(cfg SpawnConfig) (pid int, err error) {
-	if cfg.ClientID == "" {
-		return 0, errors.New("busctl: SpawnConfig.ClientID is required")
+func callerContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
 	}
-	if cfg.ExecPath == "" {
-		execPath, err := spawnExecutable()
-		if err != nil {
-			return 0, fmt.Errorf("busctl: locate executable: %w", err)
-		}
-		cfg.ExecPath = execPath
-	}
-	if cfg.Env == nil {
-		cfg.Env = os.Environ()
-	}
-
-	pr, pw, err := spawnPipe()
-	if err != nil {
-		return 0, fmt.Errorf("busctl: pipe: %w", err)
-	}
-	defer pr.Close()
-	// pw is passed to the child; close in parent after Start so only the
-	// child holds the write end (so reads return EOF if child dies before
-	// signalling, helping us distinguish death from slow startup).
-
-	args := append([]string{"event", "_bus", "--client-id", cfg.ClientID}, cfg.ExtraArgs...)
-	cmd := exec.Command(cfg.ExecPath, args...)
-	cmd.Env = append(cfg.Env, ReadyFDEnv+"=3")
-	cmd.ExtraFiles = []*os.File{pw} // child sees fd 3 = pw
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	applyDetach(cmd) // platform-specific Setsid / new process group
-
-	if err := cmd.Start(); err != nil {
-		_ = pw.Close()
-		return 0, fmt.Errorf("busctl: start %s: %w", cfg.ExecPath, err)
-	}
-	pid = cmd.Process.Pid
-
-	// Close parent's copy of the write end immediately. Now only the child
-	// holds it; reading on pr will return EOF when the child exits without
-	// signalling, instead of blocking forever.
-	_ = pw.Close()
-
-	// The detached child owns its own process group. Wait in the background to
-	// release its process resources; the caller only retains the numeric PID.
-	go func() { _ = cmd.Wait() }()
-
-	// Wait for ready byte.
-	if err := waitReady(pr); err != nil {
-		return pid, err
-	}
-	return pid, nil
+	return ctx
 }
 
 // waitReady reads the child's ready signal within ReadyTimeout. The first
@@ -150,7 +87,7 @@ func spawnWithReadyPipe(cfg SpawnConfig) (pid int, err error) {
 // error text after the byte and close the pipe, which we surface so the
 // caller sees WHY the bus failed to start (instead of an opaque
 // ErrSpawnFailed). pr is closed by the caller on return.
-func waitReady(pr *os.File) error {
+func waitReady(ctx context.Context, pr *os.File) error {
 	type result struct {
 		b   byte
 		msg string
@@ -198,6 +135,8 @@ func waitReady(pr *os.File) error {
 		}
 	case <-time.After(ReadyTimeout):
 		return ErrSpawnTimeout
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

@@ -172,7 +172,7 @@ func waitForBuffer(t *testing.T, b *synchronizedBuffer, want string) {
 	t.Fatalf("buffer did not contain %q:\n%s", want, b.String())
 }
 
-func TestRunManyWaitsForAllConsumersAndStopsOneAtATime(t *testing.T) {
+func TestCrossPlatformCoverageRunManyWaitsForAllConsumersAndStopsOneAtATime(t *testing.T) {
 	secondAck := make(chan struct{})
 	busA := newManyFakeBus(101, nil)
 	busB := newManyFakeBus(101, secondAck)
@@ -448,7 +448,7 @@ func TestCrossPlatformCoverageRunManySetupAndHandshakeEdges(t *testing.T) {
 	}
 }
 
-func TestRunManyDurationAndStdinEOFStopTheWholeGroup(t *testing.T) {
+func TestCrossPlatformCoverageRunManyDurationAndStdinEOFStopTheWholeGroup(t *testing.T) {
 	t.Run("duration", func(t *testing.T) {
 		busA := newManyFakeBus(301, nil)
 		busB := newManyFakeBus(301, nil)
@@ -511,7 +511,7 @@ func TestCrossPlatformCoverageRunManySourceStateAndBusShutdown(t *testing.T) {
 	}
 }
 
-func TestRunManyOutputAndReadFailures(t *testing.T) {
+func TestCrossPlatformCoverageRunManyOutputAndReadFailures(t *testing.T) {
 	t.Run("broken output pipe is graceful", func(t *testing.T) {
 		busA := newManyFakeBus(501, nil)
 		busB := newManyFakeBus(501, nil)
