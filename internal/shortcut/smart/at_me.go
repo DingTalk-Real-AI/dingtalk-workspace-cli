@@ -55,13 +55,14 @@ const (
 //
 //	dws chat +at-me
 //	dws chat +at-me --days 3
+//	dws chat +at-me --start 2026-11-20
 var AtMe = shortcut.Shortcut{
 	Service:     "chat",
 	Command:     "+at-me",
 	Product:     "chat",
 	Description: "查最近 @我 的消息（自动算时间窗，投影发送人/时间/内容/会话）",
 	Intent: "当你想快速看回最近谁在群里或单聊里 @了你、但不想手动把起止时间换算成毫秒、也不想记 list-mentions 的一堆参数时使用；" +
-		"内部按本地时区算出「最近 N 天」（默认 7 天，可用 --days 调整回溯天数）的时间窗，搜索这段时间内 @我 的消息，" +
+		"内部按本地时区算出「最近 N 天」（默认 7 天，可用 --days 调整回溯天数）的时间窗，也可用 --start 指定起点，搜索这段时间内 @我 的消息，" +
 		"再在本地把每条消息投影成发送人、时间、内容、所在会话四个关键字段。" +
 		"默认只读且不会发送、撤回或标记任何消息；--download-resources 使用工作目录内安全路径、默认不覆盖和原子落盘，按既有安全下载约定无需交互确认。",
 	Risk: shortcut.RiskRead,
@@ -85,7 +86,7 @@ var AtMe = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "查最近 @我 的消息（自动算时间窗，投影发送人/时间/内容/会话）",
-			UseWhen:      []string{"当你想快速看回最近谁在群里或单聊里 @了你、但不想手动把起止时间换算成毫秒、也不想记 list-mentions 的一堆参数时使用；内部按本地时区算出「最近 N 天」（默认 7 天，可用 --days 调整回溯天数）的时间窗，搜索这段时间内 @我 的消息，再在本地把每条消息投影成发送人、时间、内容、所在会话四个关键字段。默认只读且不会发送、撤回或标记任何消息；--download-resources 使用工作目录内安全路径、默认不覆盖和原子落盘，按既有安全下载约定无需交互确认。"},
+			UseWhen:      []string{"当你想快速看回最近谁在群里或单聊里 @了你、但不想手动把起止时间换算成毫秒、也不想记 list-mentions 的一堆参数时使用；内部按本地时区算出「最近 N 天」（默认 7 天，可用 --days 调整回溯天数）的时间窗，也可用 --start 指定起点，搜索这段时间内 @我 的消息，再在本地把每条消息投影成发送人、时间、内容、所在会话四个关键字段。默认只读且不会发送、撤回或标记任何消息；--download-resources 使用工作目录内安全路径、默认不覆盖和原子落盘，按既有安全下载约定无需交互确认。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples: []string{
 				"dws chat +at-me",
@@ -98,6 +99,7 @@ var AtMe = shortcut.Shortcut{
 		{Name: "chat-query", Type: shortcut.FlagString, Desc: "--group 的旧版自然名称入口", Hidden: true},
 		{Name: "group-query", Type: shortcut.FlagString, Desc: "--chat-query 的兼容别名", Hidden: true},
 		{Name: "days", Type: shortcut.FlagInt, Desc: "回溯天数（默认 7）；--days 必须在 1-3650 之间", Default: "7", Required: false},
+		{Name: "start", Type: shortcut.FlagString, Desc: "搜索起点（YYYY-MM-DD、本地日期时间或 RFC3339），终点为当前时间；无偏移时使用本地时区"},
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页返回数量（默认 50）；--limit 必须大于 0", Default: "50"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，翻页传上次的 nextCursor", Default: "0"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿 nextCursor 自动读取全部 @我 消息；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
@@ -106,6 +108,7 @@ var AtMe = shortcut.Shortcut{
 	}, shortcut.AutoPageControlFlags()...), chatshortcut.MessageResourceDownloadFlags()...),
 	Constraints: append(append([]shortcut.Constraint{
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"group", "chat-query", "group-query"}},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "start"}},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"days"}, Description: "--days 必须在 1-3650 之间"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "--limit 必须大于 0"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
@@ -113,6 +116,7 @@ var AtMe = shortcut.Shortcut{
 	Tips: []string{
 		`dws chat +at-me`,
 		`dws chat +at-me --days 3`,
+		`dws chat +at-me --start 2026-11-20`,
 		`dws chat +at-me --group "项目群"`,
 		`dws chat +at-me --days 30 --page-all --page-limit 50`,
 	},
@@ -120,7 +124,20 @@ var AtMe = shortcut.Shortcut{
 	Execute:  executeAtMe,
 }
 
+var atMeNow = time.Now
+
 func executeAtMe(rt *shortcut.RuntimeContext) error {
+	start, now := shortcut.LookbackWindow(atMeNow(), rt.Int("days"))
+	if rt.Changed("start") {
+		var err error
+		start, _, err = shortcut.ParseLocalSearchTime("start", rt.Str("start"))
+		if err != nil {
+			return err
+		}
+		if !start.Before(now) {
+			return apperrors.NewValidation("--start 必须早于当前时间")
+		}
+	}
 	groupID := ""
 	directTarget := strings.TrimSpace(rt.Str("group"))
 	queryTarget := strings.TrimSpace(rt.StrFirst("chat-query", "group-query"))
@@ -132,19 +149,12 @@ func executeAtMe(rt *shortcut.RuntimeContext) error {
 		groupID = resolved.Selected.OpenConversationID
 	}
 
-	// Step 1 — look-back window [now-Nd, now] in epoch millis. Validation has
-	// already constrained days to the published 1-3650 range.
-	days := rt.Int("days")
-	start, end := shortcut.LookbackWindow(time.Now(), days)
-	startMs := start.UnixMilli()
-	endMs := end.UnixMilli()
-
-	// Step 2 — search @me messages. startTime/endTime/limit/cursor and the
+	// Search @me messages. startTime/endTime/limit/cursor and the
 	// first-page defaults (limit 50, cursor "0") mirror
 	// helpers.chatMessageListMentionsCmd's search_at_me_message call.
 	params := map[string]any{
-		"startTime": startMs,
-		"endTime":   endMs,
+		"startTime": start.UnixMilli(),
+		"endTime":   now.UnixMilli(),
 		"limit":     rt.Int("limit"),
 		"cursor":    rt.Str("cursor"),
 	}

@@ -28,7 +28,7 @@ metadata:
 | `dws mail +folder-list` | read | 列出顶层文件夹或指定父文件夹下的子文件夹 |
 | `dws mail +message` | read | 读取一封邮件的完整正文与附件元数据 |
 | `dws mail +messages` | read | 按请求顺序读取多封邮件并逐封验证身份 |
-| `dws mail +search-mail` | read | 按 KQL 关键词搜索邮件并投影列表（主题/发件人/时间/messageId） |
+| `dws mail +search-mail` | read | 按 KQL 条件或时间搜索邮件并投影列表（主题/发件人/时间/messageId） |
 | `dws mail +thread` | read | 读取完整邮件会话并精确验证 conversationId |
 | `dws mail +triage` | read | 列出或筛选邮件摘要，自动解析邮箱与收件箱 |
 | `dws mail +user-search` | read | 按关键词或工号搜索邮箱用户（仅企业邮箱） |

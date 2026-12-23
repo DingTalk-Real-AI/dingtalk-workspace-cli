@@ -37,12 +37,13 @@ var Search = shortcut.Shortcut{
 	Contract: withMinutesListResult(minutesContract("+search", "按范围、标题关键词和时间搜索听记，无条件默认列最近听记",
 		"需要按标题关键词或时间范围搜索自己创建、他人共享或全部可访问听记，并拿到可继续操作的 taskUuid 时使用",
 		[]string{"只想无条件浏览一页时可用 +list-mine/+list-shared/+list-all", "DWS 后端不支持 owner/participant 精确过滤，不要伪造该条件"},
-		[]string{`dws minutes +search --query "周会" --scope all`, `dws minutes +search --start "2026-08-01T00:00:00+08:00" --scope mine --page-all`})),
+		[]string{`dws minutes +search --query "周会" --scope all`, `dws minutes +search --start "2026-08-01T00:00:00+08:00" --scope mine --page-all`},
+		shortcut.LocalSearchTimeParam("start"), shortcut.LocalSearchTimeParam("end"))),
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "标题关键词；无条件默认列最近听记，shortcut 会对后端结果再次精确包含过滤"},
 		{Name: "scope", Type: shortcut.FlagString, Default: "all", Desc: "搜索范围", Enum: []string{"mine", "shared", "all"}},
-		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 RFC3339"},
-		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 RFC3339"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（YYYY-MM-DD、本地日期时间或 RFC3339，无偏移使用本地时区）；仅传日期时查询本地当天"},
+		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（YYYY-MM-DD、本地日期时间或 RFC3339，无偏移使用本地时区）；日期包含本地当天"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: "每页条数，必须大于 0"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "起始 nextToken"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动翻页，--scope all 时分别读取 mine 和 shared。" + minutesPageLimitRule},
@@ -51,7 +52,7 @@ var Search = shortcut.Shortcut{
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: minutesPageLimitRule},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit", "page-limit"}, Description: "--limit/--page-limit 必须大于 0"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "时间必须是 RFC3339 且开始时间不能晚于结束时间"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "开始时间不能晚于结束时间"},
 	},
 	Tips: []string{`dws minutes +search --query "周会" --scope all`, `dws minutes +search --start "2026-08-01T00:00:00+08:00" --scope mine --page-all`},
 	Validate: func(rt *shortcut.RuntimeContext) error {
@@ -563,23 +564,20 @@ func executeMinutesSpeakerReplace(rt *shortcut.RuntimeContext) error {
 }
 
 func minutesTimeRange(startRaw, endRaw string) (int64, int64, error) {
-	parse := func(name, raw string) (int64, error) {
-		if strings.TrimSpace(raw) == "" {
-			return 0, nil
-		}
-		value, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			return 0, apperrors.NewValidation(fmt.Sprintf("--%s 必须是 RFC3339 时间: %v", name, err))
-		}
-		return value.UnixMilli(), nil
-	}
-	start, err := parse("start", startRaw)
+	startRaw, endRaw = strings.TrimSpace(startRaw), strings.TrimSpace(endRaw)
+	startTime, endTime, exclusiveEnd, err := shortcut.LocalSearchBounds(startRaw, endRaw)
 	if err != nil {
 		return 0, 0, err
 	}
-	end, err := parse("end", endRaw)
-	if err != nil {
-		return 0, 0, err
+	var start, end int64
+	if startRaw != "" {
+		start = startTime.UnixMilli()
+	}
+	if endRaw != "" || exclusiveEnd {
+		end = endTime.UnixMilli()
+		if exclusiveEnd {
+			end--
+		}
 	}
 	if start != 0 && end != 0 && start > end {
 		return 0, 0, apperrors.NewValidation("--start 不能晚于 --end")

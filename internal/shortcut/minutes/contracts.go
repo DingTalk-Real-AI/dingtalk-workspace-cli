@@ -44,7 +44,7 @@ func minutesCursorPagination() *contract.PaginationSpec {
 	}
 }
 
-func minutesContract(command, description, useWhen string, avoidWhen []string, examples []string) corecmd.ContractDecl {
+func minutesContract(command, description, useWhen string, avoidWhen []string, examples []string, params ...contract.ParamDecl) corecmd.ContractDecl {
 	name := "shortcut_" + strings.ReplaceAll(strings.TrimPrefix(command, "+"), "-", "_")
 	return corecmd.ContractDecl{
 		Identity: contract.ToolIdentitySpec{
@@ -55,6 +55,7 @@ func minutesContract(command, description, useWhen string, avoidWhen []string, e
 			PrimaryCLIPath: "minutes " + command,
 		},
 		Description: description,
+		Parameters:  params,
 		Interface: &contract.InterfaceSpec{
 			Mode:         contract.InterfaceModeComposite,
 			Availability: contract.InterfaceAvailable,
