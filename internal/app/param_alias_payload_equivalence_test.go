@@ -455,7 +455,8 @@ var paramAliasCandidateCompleteCommands = map[string][]string{
 	"minutes +list-all":           {"minutes", "+list-all", "--limit", "7"},
 	"minutes +record-pause":       {"minutes", "+record-pause", "--id", "u1", "--yes"},
 	"minutes +replace-batch":      {"minutes", "+replace-batch", "--id", "u1", "--pair", "old=>new", "--yes"},
-	"minutes +search":             {"minutes", "+search", "--query", "fixture", "--cursor", "cursor-1"},
+	"minutes +search":             {"minutes", "+search", "--query", "fixture", "--cursor", "cursor-1", "--end", "2026-03-01T00:00:00Z"},
+	"chat +recent-conversations":  {"chat", "+recent-conversations", "--page-all", "--page-limit", "2"},
 	"minutes +share":              {"minutes", "+share", "--ids", "u1,u2", "--member-uids", "user-1,user-2", "--permission", "view", "--yes"},
 	"minutes +speaker-replace":    {"minutes", "+speaker-replace", "--id", "u1", "--from", "old", "--to", "new", "--target-uid", "user-1", "--yes"},
 	"minutes +summary":            {"minutes", "+summary", "--id", "u1", "--content", "fixture", "--yes"},
@@ -1754,4 +1755,20 @@ func removeExactArg(args []string, target string) ([]string, int) {
 		out = append(out, arg)
 	}
 	return out, removals
+}
+
+func TestCrossPlatformCoverageCommandMetadataAliasRequests(t *testing.T) {
+	for _, tc := range []struct {
+		path, flag, alias string
+	}{
+		{"contact +lookup", "name", "keyword"},
+		{"mail +search-mail", "query", "keyword"},
+		{"drive +info", "node", "node-id"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			args := append(strings.Fields(tc.path), "--"+tc.flag, "dummy123")
+			alias, _ := replaceLongFlag(args, tc.flag, tc.alias)
+			assertParamAliasFinalPayloadEquivalent(t, tc.path, args, alias)
+		})
+	}
 }

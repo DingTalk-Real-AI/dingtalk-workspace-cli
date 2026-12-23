@@ -174,9 +174,9 @@ func TestCrossPlatformCoverageActiveConversationsResultSchemaBranches(t *testing
 		t.Fatalf("result contract does not normalize: %v", err)
 	}
 	if !reflect.DeepEqual(normalized.Outcomes, []contract.ResultOutcome{
-		contract.ResultOutcomeSuccess, contract.ResultOutcomePartialFailure, contract.ResultOutcomeFailure,
+		contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure,
 	}) {
-		t.Fatalf("result outcomes do not expose partial failure: %v", normalized.Outcomes)
+		t.Fatalf("unexpected outcomes for paged read: %v", normalized.Outcomes)
 	}
 	var schema map[string]any
 	if err := json.Unmarshal(normalized.DataSchema, &schema); err != nil {
@@ -189,57 +189,28 @@ func TestCrossPlatformCoverageActiveConversationsResultSchemaBranches(t *testing
 	if !reflect.DeepEqual(schema, declaredSchema) {
 		t.Fatal("result normalization changed or discarded part of the static schema")
 	}
-	branches, ok := schema["oneOf"].([]any)
-	if schema["type"] != "object" || !ok || len(branches) != 2 {
-		t.Fatalf("success/partial data must have distinct object branches: %#v", schema)
+	assertActiveConversationSchemaRequiredForTest(t, schema, "start", "end", "rangeSemantics", "count", "complete", "pagesFetched", "pageSize", "unknownTypeCount", "conversations", "hasMore", "nextCursor", "stopReason", "warnings")
+	if !strings.Contains(schema["description"].(string), "error.details.partialResult") {
+		t.Fatal("missing failure contract")
 	}
-	success := branches[0].(map[string]any)
-	partial := branches[1].(map[string]any)
-	aggregateFields := []string{"start", "end", "rangeSemantics", "count", "complete", "pagesFetched", "pageSize", "unknownTypeCount", "conversations"}
-	assertActiveConversationSchemaRequiredForTest(t, success, aggregateFields...)
-	assertActiveConversationSchemaRequiredForTest(t, partial, "total", "succeeded", "failed", "unknown")
-	properties := partial["properties"].(map[string]any)
-	if properties["total"].(map[string]any)["const"] != float64(2) || properties["unknown"].(map[string]any)["maxItems"] != float64(0) {
-		t.Fatalf("partial ledger processing-unit count changed: %#v", properties)
-	}
-	succeeded := properties["succeeded"].(map[string]any)
-	failed := properties["failed"].(map[string]any)
-	for name, channel := range map[string]map[string]any{"succeeded": succeeded, "failed": failed} {
-		if channel["minItems"] != float64(1) || channel["maxItems"] != float64(1) {
-			t.Fatalf("%s must contain exactly one processing unit: %#v", name, channel)
+	aggregateProperties := schema["properties"].(map[string]any)
+	for _, field := range []string{"start", "end"} {
+		if !strings.Contains(aggregateProperties[field].(map[string]any)["description"].(string), "整秒") {
+			t.Fatalf("%s must explain whole-second precision", field)
 		}
 	}
-	batch := succeeded["items"].(map[string]any)
-	assertActiveConversationSchemaRequiredForTest(t, batch, append(aggregateFields, "id")...)
-	batchProperties := batch["properties"].(map[string]any)
-	if batchProperties["id"].(map[string]any)["const"] != "completed-pages" || batchProperties["complete"].(map[string]any)["const"] != false {
-		t.Fatalf("partial batch must identify incomplete preserved pages: %#v", batchProperties)
+	if !strings.Contains(aggregateProperties["end"].(map[string]any)["description"].(string), "向下取整") {
+		t.Fatal("end must explain how the default upper bound is fixed")
 	}
-	for name, aggregate := range map[string]map[string]any{"success": success, "partial batch": batch} {
-		aggregateProperties := aggregate["properties"].(map[string]any)
-		for _, field := range []string{"start", "end"} {
-			if !strings.Contains(aggregateProperties[field].(map[string]any)["description"].(string), "整秒") {
-				t.Fatalf("%s %s must explain the query's whole-second precision", name, field)
-			}
-		}
-		if !strings.Contains(aggregateProperties["end"].(map[string]any)["description"].(string), "向下取整") {
-			t.Fatalf("%s end must explain how the default upper bound is fixed", name)
-		}
-		row := aggregateProperties["conversations"].(map[string]any)["items"].(map[string]any)
-		assertActiveConversationSchemaRequiredForTest(t, row, "conversationId", "name", "nameKnown", "type", "latestMessageTime")
-		if row["additionalProperties"] != false {
-			t.Fatalf("%s row lacks strict return shape: %#v", name, row)
-		}
-		latest := row["properties"].(map[string]any)["latestMessageTime"].(map[string]any)
-		if !strings.Contains(latest["description"].(string), "原始精度") {
-			t.Fatalf("%s latest message time must retain message precision", name)
-		}
+	row := aggregateProperties["conversations"].(map[string]any)["items"].(map[string]any)
+	assertActiveConversationSchemaRequiredForTest(t, row, "conversationId", "name", "nameKnown", "type", "latestMessageTime")
+	if row["additionalProperties"] != false {
+		t.Fatalf("row lacks strict return shape: %#v", row)
 	}
-	failedItem := failed["items"].(map[string]any)
-	assertActiveConversationSchemaRequiredForTest(t, failedItem, "id", "error")
-	errorSchema := failedItem["properties"].(map[string]any)["error"].(map[string]any)
-	details := errorSchema["properties"].(map[string]any)["details"].(map[string]any)
-	assertActiveConversationSchemaRequiredForTest(t, details, "failedPage", "failedCursor")
+	latest := row["properties"].(map[string]any)["latestMessageTime"].(map[string]any)
+	if !strings.Contains(latest["description"].(string), "原始精度") {
+		t.Fatal("latest message time must retain message precision")
+	}
 }
 
 func assertActiveConversationSchemaRequiredForTest(t *testing.T, schema map[string]any, fields ...string) {

@@ -260,7 +260,7 @@ func TestCrossPlatformCoverageDocShareFailureExitContracts(t *testing.T) {
 		return contactUser{name: name, userID: "user-" + name, openDingTalkID: "open-" + name}, nil
 	}
 	testseam.Swap(t, &resolveDocShareUser, resolve)
-	testseam.Swap(t, &resolveDocPermissionUser, resolve)
+	testseam.Swap(t, &resolveDocGrantAndShareUser, resolve)
 
 	assertFailure := func(t *testing.T, payload map[string]any, err error, wantStatus string, wantSucceeded, wantFailed int) {
 		t.Helper()
@@ -308,7 +308,7 @@ func TestCrossPlatformCoverageDocGrantAndSharePartialPermissionFailure(t *testin
 	resolve := func(_ *shortcut.RuntimeContext, name string) (contactUser, error) {
 		return contactUser{name: name, userID: "user-" + name, openDingTalkID: "open-" + name}, nil
 	}
-	testseam.Swap(t, &resolveDocPermissionUser, resolve)
+	testseam.Swap(t, &resolveDocGrantAndShareUser, resolve)
 
 	responses := docAccessCoverageResponses(`{"result":[{"userId":"user-bob","roleId":"READER"}]}`)
 	caller := &smartCoverageCaller{responses: responses, failAt: map[string]int{"doc/update_permission": 1}}

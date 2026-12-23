@@ -29,7 +29,7 @@ func TestCrossPlatformCoveragePublicProductCommandsBuildCompleteUniqueTrees(t *t
 	}
 
 	for _, want := range []string{
-		"agoal", "aisearch", "aitable", "attendance", "calendar", "chat",
+		"agoal", "aisearch", "aitable", "attendance", "calendar", "chat", "conference",
 		"contact", "devdoc", "ding", "doc", "drive", "html", "live", "mail",
 		"markdown", "minutes", "oa", "report", "sheet", "sport", "todo", "wiki", "whiteboard",
 	} {

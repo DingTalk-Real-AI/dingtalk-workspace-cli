@@ -111,10 +111,16 @@ func renderParamAliases(entries []cli.ParamAliasEntry) ([]byte, error) {
 	for _, entry := range entries {
 		b.WriteString("\t{\n")
 		fmt.Fprintf(&b, "\t\tCLIPath: %q,\n", entry.CLIPath)
-		if len(entry.Aliases) > 0 {
-			b.WriteString("\t\tAliases: map[string]string{\n")
-			for _, key := range sortedKeys(entry.Aliases) {
-				fmt.Fprintf(&b, "\t\t\t%q: %q,\n", key, entry.Aliases[key])
+		for _, field := range []struct {
+			name   string
+			values map[string]string
+		}{{"Aliases", entry.Aliases}, {"Hints", entry.Hints}} {
+			if len(field.values) == 0 {
+				continue
+			}
+			fmt.Fprintf(&b, "\t\t%s: map[string]string{\n", field.name)
+			for _, key := range sortedKeys(field.values) {
+				fmt.Fprintf(&b, "\t\t\t%q: %q,\n", key, field.values[key])
 			}
 			b.WriteString("\t\t},\n")
 		}

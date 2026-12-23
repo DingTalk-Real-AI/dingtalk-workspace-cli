@@ -12,12 +12,19 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
 )
 
 var (
-	resolveDocPermissionUser = resolveUser
-	resolveDocShareUser      = resolveOpenDingTalkUser
-	legacyShareDoc           shortcut.Shortcut
+	resolveDocPermissionUser = func(rt *shortcut.RuntimeContext, name string) (contactUser, error) {
+		resolved, err := targetresolver.ResolveUser(rt, name, targetresolver.IdentityUserID)
+		return fromResolvedUser(resolved.Selected), err
+	}
+	resolveDocShareUser         = resolveOpenDingTalkUser
+	resolveDocGrantAndShareUser = func(rt *shortcut.RuntimeContext, name string) (contactUser, error) {
+		return resolvePerson(rt, name, targetresolver.IdentityUserAndOpenID)
+	}
+	legacyShareDoc shortcut.Shortcut
 )
 
 func docSmartContract(command, description, intent string, examples []string, dryRun bool) corecmd.ContractDecl {
@@ -56,12 +63,12 @@ func canonicalizeShareDoc() {
 	legacyShareDoc.Execute = executeShare
 	ShareDoc.Command = "+share"
 	ShareDoc.Aliases = nil
-	ShareDoc.Description = "按姓名发送文档链接，不改变文档权限"
-	ShareDoc.Intent = "当用户已有文档 URL、要按姓名私信给一个或多个人但不改变权限时使用；第一次发消息前先完成全部姓名唯一解析。"
+	ShareDoc.Description = "按姓名或稳定 ID 私信发送文档链接，不改变文档权限"
+	ShareDoc.Intent = "将现有文档 URL 私信发给一位或多位收件人，保留现有文档权限；--to 支持姓名、userId 和 openDingTalkId，重名时传稳定 ID。发送前完成所有收件人解析。"
 	ShareDoc.Contract = docSmartContract("+share", ShareDoc.Description, ShareDoc.Intent,
 		[]string{`dws doc +share --to 张三 --url https://alidocs.dingtalk.com/i/nodes/<DOC_ID> --note "请帮忙 review"`}, false)
 	ShareDoc.Flags = []shortcut.Flag{
-		{Name: "to", Type: shortcut.FlagString, Desc: "接收人姓名列表（多个姓名用逗号分隔）", Required: true},
+		{Name: "to", Type: shortcut.FlagString, Desc: docShareTargetsDescription, Required: true},
 		{Name: "url", Type: shortcut.FlagString, Desc: "文档链接", Required: true},
 		{Name: "note", Type: shortcut.FlagString, Desc: "附言"},
 		shortcut.AIMessageTagFlag(),
@@ -82,7 +89,7 @@ var AccessGrant = shortcut.Shortcut{
 	Flags: permissionFlags(true),
 	Tips:  []string{`dws doc +access-grant --node <DOC_ID> --to 张三,李四 --role READER`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		users, err := resolveDocUsers(rt, false)
+		users, err := resolveDocUsers(rt, resolveDocPermissionUser, true)
 		if err != nil {
 			return err
 		}
@@ -110,7 +117,7 @@ var AccessChange = shortcut.Shortcut{
 	Flags: permissionFlags(true),
 	Tips:  []string{`dws doc +access-change --node <DOC_ID> --to 张三 --role EDITOR`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		users, err := resolveDocUsers(rt, false)
+		users, err := resolveDocUsers(rt, resolveDocPermissionUser, true)
 		if err != nil {
 			return err
 		}
@@ -146,7 +153,7 @@ var AccessRevoke = shortcut.Shortcut{
 	Flags: permissionFlags(false),
 	Tips:  []string{`dws doc +access-revoke --node <DOC_ID> --to 张三`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		users, err := resolveDocUsers(rt, false)
+		users, err := resolveDocUsers(rt, resolveDocPermissionUser, true)
 		if err != nil {
 			return err
 		}
@@ -173,20 +180,19 @@ var AccessRevoke = shortcut.Shortcut{
 	},
 }
 
+const docShareTargetsDescription = "收件人姓名、userId 或 openDingTalkId，逗号分隔"
+const docGrantShareIntent = "当用户要确保多人获得指定文档角色后再私信链接时使用；重名时向 --to 传 userId 或 openDingTalkId，身份解析成功后才检查或调整权限并向权限足够的人发送。"
+
 var GrantAndShare = shortcut.Shortcut{
 	Service: "doc", Command: "+grant-and-share", Product: "doc",
-	Description: "确保目标角色后按姓名逐人发送文档链接",
-	Intent:      "当用户要确保多人获得指定文档角色后再私信链接时使用；缺少权限时授权、角色不足时升级，无法识别当前角色则停止，再只向权限已经足够的人发送。",
+	Description: "确保目标角色后逐人发送文档链接",
+	Intent:      docGrantShareIntent,
 	Risk:        shortcut.RiskWrite,
 	Safety:      contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "unknown"},
-	Contract: docSmartContract("+grant-and-share", "确保目标角色后按姓名逐人发送文档链接",
-		"当用户要确保多人获得指定文档角色后再私信链接时使用；缺少权限时授权、角色不足时升级，无法识别当前角色则停止，再只向权限已经足够的人发送。",
+	Contract: docSmartContract("+grant-and-share", "确保目标角色后逐人发送文档链接",
+		docGrantShareIntent,
 		[]string{`dws doc +grant-and-share --node <DOC_ID> --url https://alidocs.dingtalk.com/i/nodes/<DOC_ID> --to 张三,李四 --role READER`}, false),
-	Flags: append(permissionFlags(true),
-		shortcut.Flag{Name: "url", Type: shortcut.FlagString, Desc: "文档链接", Required: true},
-		shortcut.Flag{Name: "note", Type: shortcut.FlagString, Desc: "附言"},
-		shortcut.AIMessageTagFlag(),
-	),
+	Flags:   grantAndShareFlags(),
 	Tips:    []string{`dws doc +grant-and-share --node <DOC_ID> --url https://alidocs.dingtalk.com/i/nodes/<DOC_ID> --to 张三,李四 --role READER`},
 	Execute: executeGrantAndShare,
 }
@@ -203,7 +209,17 @@ func permissionFlags(withRole bool) []shortcut.Flag {
 	return flags
 }
 
-func resolveDocUsers(rt *shortcut.RuntimeContext, requireOpenID bool) ([]contactUser, error) {
+func grantAndShareFlags() []shortcut.Flag {
+	flags := permissionFlags(true)
+	flags[1].Desc = docShareTargetsDescription
+	return append(flags,
+		shortcut.Flag{Name: "url", Type: shortcut.FlagString, Desc: "文档链接", Required: true},
+		shortcut.Flag{Name: "note", Type: shortcut.FlagString, Desc: "附言"},
+		shortcut.AIMessageTagFlag(),
+	)
+}
+
+func resolveDocUsers(rt *shortcut.RuntimeContext, resolve func(*shortcut.RuntimeContext, string) (contactUser, error), requireUserID bool) ([]contactUser, error) {
 	names := rt.StrSlice("to")
 	if len(names) == 0 {
 		names = strings.Split(rt.Str("to"), ",")
@@ -215,27 +231,24 @@ func resolveDocUsers(rt *shortcut.RuntimeContext, requireOpenID bool) ([]contact
 		if name == "" {
 			continue
 		}
-		var user contactUser
-		var err error
-		if requireOpenID {
-			user, err = resolveDocShareUser(rt, name)
-		} else {
-			user, err = resolveDocPermissionUser(rt, name)
-		}
+		user, err := resolve(rt, name)
 		if err != nil {
 			return nil, err
 		}
-		if user.userID == "" && !requireOpenID {
+		if requireUserID && user.userID == "" {
 			return nil, apperrors.NewValidation(fmt.Sprintf("%s 缺少 userId，不能管理文档权限", name))
 		}
-		key := user.userID + "\x00" + user.openDingTalkID
+		key := user.userID
+		if !requireUserID {
+			key = user.openDingTalkID
+		}
 		if !seen[key] {
 			seen[key] = true
 			users = append(users, user)
 		}
 	}
 	if len(users) == 0 {
-		return nil, apperrors.NewValidation("--to 至少需要一个可唯一解析的姓名")
+		return nil, apperrors.NewValidation("--to 至少需要一个可唯一解析的用户目标")
 	}
 	return users, nil
 }
@@ -393,7 +406,7 @@ func permissionUserLabels(users []contactUser) []string {
 }
 
 func executeShare(rt *shortcut.RuntimeContext) error {
-	users, err := resolveDocUsers(rt, true)
+	users, err := resolveDocUsers(rt, resolveDocShareUser, false)
 	if err != nil {
 		return err
 	}
@@ -404,7 +417,7 @@ func executeShare(rt *shortcut.RuntimeContext) error {
 }
 
 func executeGrantAndShare(rt *shortcut.RuntimeContext) error {
-	users, err := resolveDocUsers(rt, false)
+	users, err := resolveDocUsers(rt, resolveDocGrantAndShareUser, true)
 	if err != nil {
 		return err
 	}

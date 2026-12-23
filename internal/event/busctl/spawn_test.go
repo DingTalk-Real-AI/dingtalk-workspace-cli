@@ -14,6 +14,7 @@
 package busctl
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
 )
 
@@ -51,6 +53,7 @@ const (
 // behaviour before delegating to the normal test runner. Production
 // invocations never have this env var set so the dispatch is a no-op.
 func TestMain(m *testing.M) {
+	bus.ArmChildStartupDeadline(os.Args[1:])
 	switch os.Getenv(childEnvMarker) {
 	case "ready":
 		writeReady('R')
@@ -79,6 +82,7 @@ func TestMain(m *testing.M) {
 			os.Exit(3)
 		}
 		defer listener.Close()
+		bus.MarkChildReady()
 		conn, err := listener.Accept()
 		if err != nil {
 			os.Exit(4)
@@ -93,8 +97,40 @@ func TestMain(m *testing.M) {
 	case "windows-stall":
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
+	case "startup-ready":
+		bus.MarkChildReady()
+		time.Sleep(2 * time.Second)
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+func TestCrossPlatformCoverageChildStartupDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		marker   string
+		duration time.Duration
+		wantCode int
+	}{
+		{name: "expired before initialization", marker: "windows-stall", duration: -time.Second, wantCode: bus.StartupTimeoutExitCode},
+		{name: "stalled", marker: "windows-stall", duration: time.Second, wantCode: bus.StartupTimeoutExitCode},
+		{name: "ready before deadline", marker: "startup-ready", duration: time.Second, wantCode: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "event", "_bus")
+			cmd.Env = append(os.Environ(), childEnvMarker+"="+tc.marker, bus.ChildStartupDeadlineEnv(time.Now().Add(tc.duration)))
+			if err := cmd.Run(); err != nil {
+				var exitErr *exec.ExitError
+				if tc.wantCode == 0 || !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.wantCode {
+					t.Fatalf("child exited with %v, want code %d", err, tc.wantCode)
+				}
+			} else if tc.wantCode != 0 {
+				t.Fatalf("child succeeded, want exit code %d", tc.wantCode)
+			}
+		})
+	}
 }
 
 func writeReady(b byte) {
@@ -123,7 +159,7 @@ func spawnWithMarker(t *testing.T, marker string, opts ...func(*SpawnConfig)) (i
 	return Spawn(cfg)
 }
 
-func TestSpawn_ReadySuccess(t *testing.T) {
+func TestCrossPlatformCoverageSpawnReadySuccess(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Spawn uses Unix Setsid; Windows path covered separately")
 	}
@@ -141,7 +177,7 @@ func TestSpawn_ReadySuccess(t *testing.T) {
 	}
 }
 
-func TestSpawn_ReadyFailReportsErrSpawnFailed(t *testing.T) {
+func TestCrossPlatformCoverageSpawnReadyFailReportsErrSpawnFailed(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Spawn uses Unix Setsid")
 	}
@@ -289,7 +325,7 @@ func TestWaitReady_FailureSurfacesChildError(t *testing.T) {
 		_, _ = io.WriteString(pw, reason)
 		_ = pw.Close()
 	}()
-	err = waitReady(pr)
+	err = waitReady(context.Background(), pr)
 	if !errors.Is(err, ErrSpawnFailed) {
 		t.Fatalf("want ErrSpawnFailed, got %v", err)
 	}
@@ -309,7 +345,7 @@ func TestWaitReady_BareFailureByte(t *testing.T) {
 	}
 	defer pr.Close()
 	go func() { _, _ = pw.Write([]byte{'E'}); _ = pw.Close() }()
-	if err := waitReady(pr); !errors.Is(err, ErrSpawnFailed) {
+	if err := waitReady(context.Background(), pr); !errors.Is(err, ErrSpawnFailed) {
 		t.Fatalf("want ErrSpawnFailed, got %v", err)
 	}
 }

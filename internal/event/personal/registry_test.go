@@ -64,6 +64,7 @@ func TestCatalogEnabledEvents(t *testing.T) {
 		EventYidaFormRecordDeleted,
 		EventYidaFormRecordCommented,
 		EventVoIPCallReceiveInvite,
+		EventVoIPCallEnded,
 		EventTodoTaskCreated,
 		EventTodoTaskUpdated,
 		EventTodoTaskDeleted,
@@ -309,24 +310,24 @@ func TestCrossPlatformCoverageYidaEventCatalogDefinitions(t *testing.T) {
 
 func TestCrossPlatformCoverageVoIPEventCatalogDefinitionAndSchema(t *testing.T) {
 	items := Catalog("voip", true, false)
-	if len(items) != 1 {
-		t.Fatalf("Catalog(voip) = %#v, want one event", items)
+	if len(items) != 2 {
+		t.Fatalf("Catalog(voip) = %#v, want two events", items)
 	}
-	item := items[0]
-	if item.EventKey != EventVoIPCallReceiveInvite || item.Category != "voip" || item.RuleType != "all" || item.Status != StatusEnabled || !item.Public {
-		t.Fatalf("Catalog(voip)[0] = %#v, want public enabled voip/all event", item)
+	inviteItem := items[0]
+	if inviteItem.EventKey != EventVoIPCallReceiveInvite || inviteItem.Category != "voip" || inviteItem.RuleType != "all" || inviteItem.Status != StatusEnabled || !inviteItem.Public {
+		t.Fatalf("Catalog(voip)[0] = %#v, want public enabled voip/all event", inviteItem)
 	}
-	if len(item.RequiredParams) != 0 || item.Constraints != nil || item.Auth["identity"] != "user" {
-		t.Fatalf("Catalog(voip)[0] parameters/auth = %#v/%#v/%#v", item.RequiredParams, item.Constraints, item.Auth)
+	if len(inviteItem.RequiredParams) != 0 || inviteItem.Constraints != nil || inviteItem.Auth["identity"] != "user" {
+		t.Fatalf("Catalog(voip)[0] parameters/auth = %#v/%#v/%#v", inviteItem.RequiredParams, inviteItem.Constraints, inviteItem.Auth)
 	}
 
-	doc := BuildSchemaDocumentForMode(item, true)
-	if doc.JQRootPath != "." {
-		t.Fatalf("jq_root_path = %q, want .", doc.JQRootPath)
+	inviteDoc := BuildSchemaDocumentForMode(inviteItem, true)
+	if inviteDoc.JQRootPath != "." {
+		t.Fatalf("jq_root_path = %q, want .", inviteDoc.JQRootPath)
 	}
-	properties, ok := doc.Schema["properties"].(map[string]any)
+	properties, ok := inviteDoc.Schema["properties"].(map[string]any)
 	if !ok {
-		t.Fatalf("schema.properties = %#v", doc.Schema["properties"])
+		t.Fatalf("schema.properties = %#v", inviteDoc.Schema["properties"])
 	}
 	wantProperties := []string{
 		"type", "event_id", "timestamp", "subscribe_id", "biz_id", "corp_id",
@@ -343,6 +344,57 @@ func TestCrossPlatformCoverageVoIPEventCatalogDefinitionAndSchema(t *testing.T) 
 	}
 	if _, ok := properties["room_code"]; ok {
 		t.Fatalf("schema.properties unexpectedly exposes sensitive room_code: %#v", properties["room_code"])
+	}
+
+	endedItem := items[1]
+	if endedItem.EventKey != EventVoIPCallEnded || endedItem.Category != "voip" || endedItem.RuleType != "all" || endedItem.Status != StatusEnabled || !endedItem.Public {
+		t.Fatalf("Catalog(voip)[1] = %#v, want public enabled voip/all event", endedItem)
+	}
+	if len(endedItem.RequiredParams) != 0 || endedItem.Constraints != nil || endedItem.Auth["identity"] != "user" {
+		t.Fatalf("Catalog(voip)[1] parameters/auth = %#v/%#v/%#v", endedItem.RequiredParams, endedItem.Constraints, endedItem.Auth)
+	}
+
+	endedDoc := BuildSchemaDocumentForMode(endedItem, true)
+	if endedDoc.JQRootPath != "." {
+		t.Fatalf("ended jq_root_path = %q, want .", endedDoc.JQRootPath)
+	}
+	endedProps, ok := endedDoc.Schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("ended schema.properties = %#v", endedDoc.Schema["properties"])
+	}
+	wantEndedProperties := []string{
+		"type", "event_id", "timestamp", "subscribe_id", "biz_id", "event_time",
+		"corp_id", "biz_type", "caller_open_dingtalk_id", "callee_open_dingtalk_id",
+		"caller_nick_name", "callee_nick_name", "connected", "end_reason",
+		"start_time", "connect_time", "end_time", "duration_ms", "task_id", "projection_error",
+	}
+	if len(endedProps) != len(wantEndedProperties) {
+		t.Fatalf("ended schema.properties = %#v, want exactly %d fields", endedProps, len(wantEndedProperties))
+	}
+	for _, name := range wantEndedProperties {
+		if _, ok := endedProps[name].(map[string]any); !ok {
+			t.Fatalf("ended schema.properties.%s = %#v, want object", name, endedProps[name])
+		}
+	}
+	for _, forbidden := range []string{"room_code", "sdk_token", "receivers"} {
+		if _, ok := endedProps[forbidden]; ok {
+			t.Fatalf("ended schema.properties unexpectedly exposes %s: %#v", forbidden, endedProps[forbidden])
+		}
+	}
+	for _, name := range []string{"caller_open_dingtalk_id", "callee_open_dingtalk_id"} {
+		prop := endedProps[name].(map[string]any)
+		if prop["type"] != "string" || prop["format"] != "open_dingtalk_id" {
+			t.Fatalf("ended schema.properties.%s = %#v, want string/open_dingtalk_id", name, prop)
+		}
+	}
+	if prop := endedProps["connected"].(map[string]any); prop["type"] != "boolean" {
+		t.Fatalf("ended schema.properties.connected = %#v, want boolean", prop)
+	}
+	for _, name := range []string{"event_time", "start_time", "connect_time", "end_time"} {
+		prop := endedProps[name].(map[string]any)
+		if prop["type"] != "integer" || prop["format"] != "timestamp_ms" {
+			t.Fatalf("ended schema.properties.%s = %#v, want integer/timestamp_ms", name, prop)
+		}
 	}
 }
 
@@ -425,6 +477,7 @@ func TestSchemaDocumentsDefaultToTransportEnvelope(t *testing.T) {
 		EventOAApprovalInstanceTerminated,
 		EventOAApprovalInstanceFinished,
 		EventVoIPCallReceiveInvite,
+		EventVoIPCallEnded,
 		EventTodoTaskCreated,
 		EventTodoTaskUpdated,
 		EventTodoTaskDeleted,
@@ -962,6 +1015,7 @@ func TestBuildRuleParamAllEvents(t *testing.T) {
 		EventOAApprovalInstanceFinished,
 		EventYidaApprovalTaskCreated,
 		EventVoIPCallReceiveInvite,
+		EventVoIPCallEnded,
 	} {
 		t.Run(eventKey, func(t *testing.T) {
 			rule, param, err := BuildRuleParam(eventKey, RuleOptions{})
@@ -1275,6 +1329,7 @@ func TestSupportsMessageFilter(t *testing.T) {
 		EventOAApprovalInstanceTerminated,
 		EventOAApprovalInstanceFinished,
 		EventVoIPCallReceiveInvite,
+		EventVoIPCallEnded,
 		EventTodoTaskCreated,
 		EventTodoTaskUpdated,
 		EventTodoTaskDeleted,

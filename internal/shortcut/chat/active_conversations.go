@@ -17,9 +17,11 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 const (
@@ -51,7 +53,7 @@ var ActiveConversations = shortcut.Shortcut{
 	Command:       "+recent-conversations",
 	Product:       "chat",
 	Description:   "列出指定时间以来有新消息的单聊和群聊",
-	Intent:        "当你只需要知道最近 24 小时或指定时间范围内哪些单聊或群聊出现了新消息，而不需要读取消息正文时使用；省略 --start 时从有效 --end 往前推 24 小时，省略 --end 时固定为当前时间取整秒；CLI 自动翻页、按 openConversationId 去重，并返回会话名称、类型和时间窗内最新消息时间。",
+	Intent:        "当你只需要知道最近 24 小时或指定时间范围内哪些单聊或群聊出现了新消息，而不需要读取消息正文时使用；省略 --start 时从有效 --end 往前推 24 小时，省略 --end 时固定为当前时间取整秒；可用 --days 指定回看天数，默认读取一页，--page-all 自动翻页；按 openConversationId 去重，并返回会话名称、类型和时间窗内最新消息时间。",
 	Risk:          shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -75,10 +77,10 @@ var ActiveConversations = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "列出指定时间以来有新消息的单聊和群聊",
-			UseWhen:      []string{"当你只需要知道最近 24 小时或指定时间范围内哪些单聊或群聊出现了新消息，而不需要读取消息正文时使用；省略 --start 时从有效 --end 往前推 24 小时，省略 --end 时固定为当前时间取整秒；CLI 自动翻页、按 openConversationId 去重，并返回会话名称、类型和时间窗内最新消息时间。"},
+			UseWhen:      []string{"当你只需要知道最近 24 小时或指定时间范围内哪些单聊或群聊出现了新消息，而不需要读取消息正文时使用；省略 --start 时从有效 --end 往前推 24 小时，省略 --end 时固定为当前时间取整秒；可用 --days 指定回看天数，默认读取一页，--page-all 自动翻页；按 openConversationId 去重，并返回会话名称、类型和时间窗内最新消息时间。"},
 			AvoidWhen:    []string{"需要读取消息正文或按发送者、关键词、@对象筛选时使用 +search-msg；需要不区分是否有新消息的全部会话时使用 +conversation-list；监听未来消息时使用 event +listen-im"},
 			Examples: []string{
-				"dws chat +recent-conversations",
+				"dws chat +recent-conversations --days 3 --limit 5 --timeout 3",
 				"dws chat +recent-conversations --start \"2026-09-07T00:00:00+08:00\" --end \"2026-09-08T00:00:00+08:00\"",
 			},
 		},
@@ -89,11 +91,10 @@ var ActiveConversations = shortcut.Shortcut{
 			{Name: "cursor", Property: "cursor"},
 		},
 		Result: &contract.ResultSpec{
-			Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomePartialFailure, contract.ResultOutcomeFailure},
+			Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 			DataSchema: activeConversationsResultSchema(),
 			SensitivePaths: []string{
 				"conversations.conversationId", "conversations.name",
-				"succeeded.conversations.conversationId", "succeeded.conversations.name",
 			},
 		},
 		Pagination: &contract.PaginationSpec{
@@ -105,15 +106,20 @@ var ActiveConversations = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
+		{Name: "days", Type: shortcut.FlagInt, Desc: "从有效 --end 往前回看天数（1-3650），不能与 --start 同用；省略时默认最近 24 小时"},
+		{Name: "timeout", Type: shortcut.FlagInt, Default: "20", Desc: "查询总预算（正整数秒，默认 20），与 --total-timeout 取较小值，超时保留已验证页。本地参数遮蔽全局 --timeout，单次 HTTP 请求超时仍默认 30 秒"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动翻页，默认单页；--page-limit 仅与 --page-all 一起使用。检查 complete、stopReason、warnings 判断完整性"},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（包含），选填；省略时从有效 --end 往前推 24 小时，两个时间参数都省略时查询最近 24 小时；支持 RFC3339、YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD；查询时间边界仅支持整秒，拒绝非零小数秒；显式传入 --start 时不能为空白；--end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（不包含），格式同 --start；查询时间边界仅支持整秒，拒绝非零小数秒；不传时固定为本次查询当前时间向下取整秒，不包含当前未结束秒；有效整秒区间的 --end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultLimit), Desc: "底层每页消息数量；--limit 必须在 1-100 之间"},
 		{Name: "cursor", Type: shortcut.FlagString, Default: "0", Desc: "续页游标；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end，不重新计算默认窗口；续页应保持同一 profile、--start、--end 和 --limit（结果 pageSize）；续页批次不包含此前结果，complete 始终为 false"},
-		{Name: "page-limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultPages), Desc: "自动分页安全上限；--page-limit 必须在 1-500 之间；达到上限仍有下一页时返回 complete=false 和 next_token"},
+		{Name: "page-limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultPages), Desc: "自动分页安全上限；--page-limit 仅与 --page-all 一起使用；--page-limit 必须在 1-500 之间；达到上限仍有下一页时返回 complete=false 和 next_token"},
 		{Name: "page-delay", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultDelay), Desc: "自动分页间隔毫秒数；--page-delay 必须在 0-60000 之间；默认 200，0 表示不等待；等待可取消"},
-		{Name: "total-timeout", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsTotalTimeout), Desc: "本次执行的总查询预算（秒，含所有页、重试和分页等待）；--total-timeout 必须在 1-3600 之间；默认 300；不同于全局 --timeout 的单请求上限；超时保留已验证页面"},
+		{Name: "total-timeout", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsTotalTimeout), Desc: "本次执行的总查询预算（秒，含所有页、重试和分页等待）；--total-timeout 必须在 1-3600 之间；默认 300；与 --timeout 取较小值；超时保留已验证页面"},
 	},
 	Constraints: []shortcut.Constraint{
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "start"}},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: "--page-limit 仅与 --page-all 一起使用"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "显式传入 --start 时不能为空白"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "--end 必须晚于 --start"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "查询时间边界仅支持整秒，拒绝非零小数秒"},
@@ -126,7 +132,8 @@ var ActiveConversations = shortcut.Shortcut{
 	Tips: []string{
 		`dws chat +recent-conversations`,
 		`dws chat +recent-conversations --start "2026-09-07 00:00:00" --end "2026-09-08 00:00:00"`,
-		"分页中途失败返回 partial_failure（退出码 7）；已验证页面聚合保存在 data.succeeded[0]，失败页和原始诊断在 data.failed[0].error；先处理错误，再用 meta.pagination.next_token 和相同 profile、start/end/limit 手工续查并合并。",
+		"dws chat +recent-conversations --days 3 --page-all --page-limit 5",
+		"后续页失败时从 error.details.partialResult 取已验证会话及 nextCursor，保留原退出码。正常截断用 meta.pagination.next_token；续查复用 profile、start/end/limit。",
 		"会话 name 始终返回；下层未提供名称时 name 为空字符串、nameKnown=false。",
 		"--cursor 续查不自动合并此前结果，也不能跨次校验查询绑定或检测游标循环；本命令不保存磁盘进度，进程强制终止后需重新查询。",
 	},
@@ -159,11 +166,17 @@ func validateActiveConversations(rt *shortcut.RuntimeContext) error {
 	if pageLimit := rt.Int("page-limit"); pageLimit < 1 || pageLimit > activeConversationsMaxPages {
 		return apperrors.NewValidation("--page-limit 必须在 1-500 之间")
 	}
+	if !rt.Bool("page-all") && rt.Changed("page-limit") {
+		return apperrors.NewValidation("--page-limit 仅与 --page-all 一起使用")
+	}
 	if delay := rt.Int("page-delay"); delay < 0 || delay > activeConversationsMaxDelay {
 		return apperrors.NewValidation("--page-delay 必须在 0-60000 之间")
 	}
 	if timeout := rt.Int("total-timeout"); timeout < 1 || timeout > activeConversationsMaxTimeout {
 		return apperrors.NewValidation("--total-timeout 必须在 1-3600 之间")
+	}
+	if rt.Int("timeout") <= 0 {
+		return apperrors.NewValidation("--timeout 必须为正整数秒")
 	}
 	if cursor := strings.TrimSpace(rt.Str("cursor")); cursor != "" && cursor != "0" && (!rt.Changed("end") || strings.TrimSpace(rt.Str("end")) == "") {
 		return apperrors.NewValidation("使用非首页 --cursor 时必须显式传入上次结果中的同一 --end")
@@ -181,138 +194,86 @@ func validateActiveConversations(rt *shortcut.RuntimeContext) error {
 	return nil
 }
 
+func activeConversationTimeout(rt *shortcut.RuntimeContext) time.Duration {
+	return time.Duration(min(rt.Int("timeout"), rt.Int("total-timeout"))) * time.Second
+}
+
 func executeActiveConversations(rt *shortcut.RuntimeContext) error {
-	parent := rt.Command().Context()
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, time.Duration(rt.Int("total-timeout"))*time.Second)
-	defer cancel()
-	rt.Command().SetContext(ctx)
-	defer rt.Command().SetContext(parent)
 	queryRange, err := activeConversationExecutionRange(rt)
 	if err != nil {
 		return err
 	}
-	cursor := strings.TrimSpace(rt.Str("cursor"))
-	if cursor == "" {
-		cursor = "0"
+	if rt.Int("page-limit") < 1 {
+		return activeConversationResponseError("invalid_pagination", "无效的分页上限")
 	}
-	initialCursor := cursor
-	seenCursors := map[string]bool{cursor: true}
-	states := make(map[string]*activeConversationState)
-	pagesFetched := 0
-	endpointExhausted := false
-	nextCursor := ""
-	var pageFailure error
+	initial := strings.TrimSpace(rt.Str("cursor"))
+	if initial == "" {
+		initial = "0"
+	}
 	pageSize := rt.Int("limit")
-
-	for pagesFetched < rt.Int("page-limit") {
-		delay := time.Duration(0)
-		if pagesFetched > 0 {
-			delay = time.Duration(rt.Int("page-delay")) * time.Millisecond
-		}
-		if err := waitActiveConversationPage(rt.Command().Context(), delay); err != nil {
-			pageFailure = err
-			break
-		}
-		data, callErr := rt.CallMCPReadData("chat", "search_messages_by_time_range", map[string]any{
-			"startTime": queryRange.start.In(activeConversationsLocation).Format("2006-01-02 15:04:05"),
-			"endTime":   queryRange.end.In(activeConversationsLocation).Format("2006-01-02 15:04:05"),
-			"limit":     pageSize,
-			"cursor":    cursor,
+	parent := rt.Command().Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, activeConversationTimeout(rt))
+	defer cancel()
+	states := make(map[string]*activeConversationState)
+	seen := map[string]bool{"0": true, initial: true}
+	result := paging.FetchAll(ctx, func(ctx context.Context, cursor string) (paging.Page, error) {
+		data, err := rt.CallMCPReadDataContext(ctx, "chat", "search_messages_by_time_range", map[string]any{
+			"startTime": queryRange.start.In(activeConversationsLocation).Format(time.DateTime),
+			"endTime":   queryRange.end.In(activeConversationsLocation).Format(time.DateTime),
+			"limit":     pageSize, "cursor": cursor,
 		})
-		if callErr != nil {
-			pageFailure = callErr
-			break
+		if err != nil {
+			return paging.Page{}, err
 		}
 		if err := ctx.Err(); err != nil {
-			pageFailure = err
-			break
+			return paging.Page{}, err
 		}
-		groups, more, next, pageErr := parseActiveConversationPage(data)
-		if pageErr != nil {
-			pageFailure = pageErr
-			break
-		}
-		next = strings.TrimSpace(next)
-		if more && (next == "" || next == "0" || seenCursors[next]) {
-			pageFailure = activeConversationResponseError("invalid_pagination", "下层返回 hasMore=true，但 nextCursor 缺失、回到首页、停滞或形成循环")
-			break
-		}
-		if err := mergeActiveConversationPage(states, groups, queryRange); err != nil {
-			pageFailure = err
-			break
-		}
-		pagesFetched++
-		if !more {
-			endpointExhausted = true
-			nextCursor = ""
-			break
-		}
-		nextCursor = next
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
-	}
-	if pageFailure != nil {
-		if pagesFetched == 0 {
-			return pageFailure
-		}
-		// Retry the failed page, never a cursor from an unvalidated response.
-		nextCursor = cursor
-	}
-
-	rows, unknownTypes := projectActiveConversations(states)
-	complete := initialCursor == "0" && endpointExhausted
-	pagination, err := output.NewPagination(endpointExhausted, nextCursor)
-	if err != nil {
-		return activeConversationResponseError("invalid_pagination", err.Error())
-	}
-	pagination.Pages = pagesFetched
-	pagination.Items = len(rows)
-	payload := map[string]any{
-		"start":            queryRange.start.In(activeConversationsLocation).Format(time.RFC3339),
-		"end":              queryRange.end.In(activeConversationsLocation).Format(time.RFC3339),
-		"rangeSemantics":   activeConversationsRangeSemantic,
-		"count":            len(rows),
-		"complete":         complete,
-		"pagesFetched":     pagesFetched,
-		"pageSize":         pageSize,
-		"unknownTypeCount": unknownTypes,
-		"conversations":    rows,
-	}
-	meta := &output.Meta{Count: output.NewCount(len(rows)), Pagination: pagination}
-	if pageFailure != nil {
-		// These are two processing units: a verified aggregate batch and the
-		// failed page. total is neither the number of pages nor conversations.
-		payload["id"] = "completed-pages"
-		partial, err := output.NewPartialData(2, []any{payload}, []output.PartialFailedEntry{{
-			ID:    fmt.Sprintf("page:%d", pagesFetched+1),
-			Error: activeConversationPageErrorInfo(pageFailure, pagesFetched+1, cursor),
-		}}, nil)
+		groups, more, next, err := parseActiveConversationPage(data)
 		if err != nil {
+			return paging.Page{}, err
+		}
+		if more && seen[next] {
+			return paging.Page{}, activeConversationResponseError("invalid_pagination", "下层返回的 nextCursor 未前进或重复")
+		}
+		before := len(states)
+		if err := mergeActiveConversationPage(states, groups, queryRange); err != nil {
+			return paging.Page{}, err
+		}
+		page := paging.Page{RawCount: len(groups), Collected: len(states) - before, Exhausted: !more}
+		if more {
+			seen[next] = true
+			page.NextCursor = next
+		}
+		return page, nil
+	}, paging.Options{InitialCursor: initial, SinglePage: !rt.Bool("page-all"), PageLimit: rt.Int("page-limit"), InterPageDelay: time.Duration(rt.Int("page-delay")) * time.Millisecond})
+	failure := helpers.PagingError(result, activeConversationsOperation)
+	if result.Pages == 0 {
+		return failure
+	}
+	rows, unknownTypes := projectActiveConversations(states)
+	payload := map[string]any{
+		"start":          queryRange.start.In(activeConversationsLocation).Format(time.RFC3339),
+		"end":            queryRange.end.In(activeConversationsLocation).Format(time.RFC3339),
+		"rangeSemantics": activeConversationsRangeSemantic,
+		"count":          len(rows), "pagesFetched": result.Pages, "pageSize": pageSize,
+		"unknownTypeCount": unknownTypes, "conversations": rows,
+		"hasMore": result.HasMore, "nextCursor": result.LastCursor,
+	}
+	helpers.AddPagingOutcome(payload, result)
+	// A resumed batch can exhaust the endpoint without covering earlier pages.
+	payload["complete"] = initial == "0" && result.Complete
+	if failure != nil {
+		info := activeConversationPageErrorInfo(failure, result.FailurePage(), result.LastCursor)
+		if err := info.Validate(); err != nil {
 			return err
 		}
-		return output.StoreResult(rt.Command().Context(), output.Partial(partial, output.WithMeta(meta)))
+		payload["failure"] = info
+		return shortcut.PagedReadFailure(rt, failure, payload)
 	}
-	return output.StoreResult(rt.Command().Context(), output.Success(payload, output.WithMeta(meta)))
-}
-
-func waitActiveConversationPage(ctx context.Context, delay time.Duration) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if delay <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
+	return rt.OutputWithMeta(payload, helpers.PagingMeta(result))
 }
 
 // Stage only the current page's affected conversations. Nothing from a failed
@@ -343,7 +304,15 @@ func activeConversationTimeRange(rt *shortcut.RuntimeContext) (activeConversatio
 	if rt.Changed("start") && strings.TrimSpace(rt.Str("start")) == "" {
 		return activeConversationRange{}, apperrors.NewValidation("--start 不能为空白")
 	}
-	return resolveActiveConversationTimeRange(rt.Str("start"), rt.Str("end"), time.Now())
+	window, err := resolveActiveConversationTimeRange(rt.Str("start"), rt.Str("end"), time.Now())
+	if err == nil && rt.Changed("days") {
+		days := rt.Int("days")
+		if rt.Changed("start") || days < 1 || days > shortcut.MaxLookbackDays {
+			return activeConversationRange{}, apperrors.NewValidation("--days 必须在 1-3650 之间，不能与 --start 同用")
+		}
+		window.start, _ = shortcut.LookbackWindow(window.end.In(activeConversationsLocation), days)
+	}
+	return window, err
 }
 
 func activeConversationExecutionRange(rt *shortcut.RuntimeContext) (activeConversationRange, error) {

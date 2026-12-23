@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/busctl"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/runtimecred"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
 )
@@ -50,7 +49,7 @@ var runManyIsCtxCancelled = isCtxCancelled
 // RunMany consumes multiple independently isolated subscriptions in one
 // process. It shares one formatter/sink pipeline and one command lifecycle,
 // while retaining one bus IPC connection per subscription.
-func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
+func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) (result error) {
 	if cfg.WorkDir == "" || cfg.IPCEndpoint == "" || cfg.ClientID == "" {
 		return errors.New("consume: WorkDir, IPCEndpoint, and ClientID are required")
 	}
@@ -78,17 +77,10 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 		return nil
 	}
 
-	parentCtx := ctx
-	var timeoutCtx context.Context
-	if cfg.Duration > 0 {
-		var cancel context.CancelFunc
-		timeoutCtx, cancel = context.WithTimeout(ctx, cfg.Duration)
-		defer cancel()
-		ctx = timeoutCtx
-	}
-	runCtx, cancelRun := context.WithCancel(ctx)
+	ctx, cancelRun := listenContext(ctx, cfg.Duration)
 	defer cancelRun()
-	ctx = runCtx
+	exit := listenExit{started: time.Now()}
+	defer exit.finish(ctx, cfg.Stderr, &result)
 
 	pipeline, err := BuildPipeline(
 		cfg.Format,
@@ -112,12 +104,7 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 	defer closeSessions()
 
 	for _, spec := range specs {
-		conn, err := discoverBus(busctl.DiscoverConfig{
-			WorkDir:        cfg.WorkDir,
-			IPCEndpoint:    cfg.IPCEndpoint,
-			ClientID:       cfg.ClientID,
-			SpawnExtraArgs: cfg.SpawnExtraArgs,
-		})
+		conn, err := discoverListener(ctx, cfg)
 		if err != nil {
 			return fmt.Errorf("consume: discover bus for %s: %w", spec.EventKey, err)
 		}
@@ -128,7 +115,8 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 			r:    transport.NewReader(conn),
 		}
 		sessions = append(sessions, session)
-		closeOnContext(ctx, session.conn)
+		handshakeError, stopHandshakeInterrupt := interruptOnCancel(ctx, session.conn)
+		defer stopHandshakeInterrupt()
 		hello := transport.Hello{
 			Type:        transport.FrameTypeHello,
 			ConsumerPID: os.Getpid(),
@@ -141,10 +129,10 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 			hello.CredentialMode = transport.CredentialModeRuntimeToken
 		}
 		if err := session.w.WriteJSON(hello); err != nil {
-			return fmt.Errorf("consume: write hello for %s: %w", spec.EventKey, err)
+			return fmt.Errorf("consume: write hello for %s: %w", spec.EventKey, handshakeError(err))
 		}
 		if err := session.r.ReadJSON(&session.ack); err != nil {
-			return fmt.Errorf("consume: read hello_ack for %s: %w", spec.EventKey, err)
+			return fmt.Errorf("consume: read hello_ack for %s: %w", spec.EventKey, handshakeError(err))
 		}
 		if session.ack.Type != transport.FrameTypeHelloAck {
 			return fmt.Errorf("consume: unexpected first frame type %q for %s", session.ack.Type, spec.EventKey)
@@ -157,10 +145,15 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 			return fmt.Errorf("consume: consumers connected to different bus processes (%d and %d)", sessions[0].ack.BusPID, session.ack.BusPID)
 		}
 		if err := negotiateRuntimeToken(session.w, session.r, session.ack, cfg.RuntimeToken); err != nil {
-			return fmt.Errorf("consume: runtime credential handshake for %s: %w", spec.EventKey, err)
+			return fmt.Errorf("consume: runtime credential handshake for %s: %w", spec.EventKey, handshakeError(err))
 		}
+		stopHandshakeInterrupt()
+		defer closeOnCancel(ctx, session.conn)()
 	}
 
+	if ctx.Err() != nil {
+		return errStartupInterrupted
+	}
 	if !cfg.Quiet {
 		for _, session := range sessions {
 			fmt.Fprintf(cfg.Stderr, "[event] subscription event_key=%s subscribe_id=%s\n",
@@ -174,7 +167,7 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 	}
 
 	if cfg.Stdin != nil {
-		go watchStdinEOF(runCtx, cfg.Stdin, cfg.Stderr, cancelRun)
+		go watchStdinEOF(ctx, cfg.Stdin, cfg.Stderr, cancelRun)
 	}
 
 	frames := make(chan manyFrame, len(sessions)*2)
@@ -184,31 +177,15 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 		go readManySession(ctx, index, session, frames)
 	}
 
-	received := 0
-	start := time.Now()
-	reason := ""
-	defer func() {
-		if !cfg.Quiet && reason != "" {
-			fmt.Fprintf(cfg.Stderr, "[event] exited — received %d event(s) in %s (reason: %s)\n",
-				received, time.Since(start).Round(time.Millisecond), reason)
-		}
-	}()
-	classifyCancel := func() string {
-		if timeoutCtx != nil && errors.Is(timeoutCtx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
-			return "timeout"
-		}
-		return "signal"
-	}
-
 	for len(active) > 0 {
 		select {
 		case <-ctx.Done():
-			reason = classifyCancel()
+			exit.reason = cancelReason(ctx)
 			return nil
 		case frame := <-frames:
 			if frame.err != nil {
 				if runManyIsCtxCancelled(ctx) {
-					reason = classifyCancel()
+					exit.reason = cancelReason(ctx)
 					return nil
 				}
 				return fmt.Errorf("consume: read frame for %s: %w", sessions[frame.index].spec.EventKey, frame.err)
@@ -226,15 +203,15 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 				if err := pipeline.Deliver(ev); err != nil {
 					if errors.Is(err, ErrPipeClosed) {
 						sendManyBye(sessions, active, "client_done")
-						reason = "signal"
+						exit.reason = "signal"
 						return nil
 					}
 					return fmt.Errorf("consume: deliver event: %w", err)
 				}
-				received++
-				if cfg.MaxEvents > 0 && received >= cfg.MaxEvents {
+				exit.received++
+				if cfg.MaxEvents > 0 && exit.received >= cfg.MaxEvents {
 					sendManyBye(sessions, active, "client_done")
-					reason = "limit"
+					exit.reason = "limit"
 					return nil
 				}
 			case transport.FrameTypeBye:
@@ -257,7 +234,7 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 				if !cfg.Quiet {
 					fmt.Fprintf(cfg.Stderr, "[event] bus closing: %s\n", bye.Reason)
 				}
-				reason = "bus_shutdown"
+				exit.reason = "bus_shutdown"
 				return nil
 			case transport.FrameTypeSourceState:
 				if !cfg.Quiet && frame.index == firstActiveSession(active) {
@@ -271,7 +248,7 @@ func RunMany(ctx context.Context, cfg Config, specs []ConsumerSpec) error {
 			}
 		}
 	}
-	reason = "subscriptions_stopped"
+	exit.reason = "subscriptions_stopped"
 	return nil
 }
 

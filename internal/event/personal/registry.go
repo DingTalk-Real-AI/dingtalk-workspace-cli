@@ -74,6 +74,7 @@ const (
 	EventYidaFormRecordDeleted        = "user_yida_form_record_deleted"
 	EventYidaFormRecordCommented      = "user_yida_form_record_commented"
 	EventVoIPCallReceiveInvite        = "user_voip_call_receive_invite"
+	EventVoIPCallEnded                = "user_voip_call_ended"
 	EventTodoTaskCreated              = "user_todo_task_create"
 	EventTodoTaskUpdated              = "user_todo_task_update"
 	EventTodoTaskDeleted              = "user_todo_task_delete"
@@ -435,6 +436,17 @@ var definitions = []Definition{
 		EventKey:       EventVoIPCallReceiveInvite,
 		DisplayName:    "语音通话接收邀请",
 		Description:    "被叫用户收到语音通话邀请，通话已切换为会议模式",
+		Category:       "voip",
+		RuleType:       "all",
+		Status:         StatusEnabled,
+		RequiredParams: nil,
+		Auth:           map[string]any{"identity": "user"},
+		Public:         true,
+	},
+	{
+		EventKey:       EventVoIPCallEnded,
+		DisplayName:    "VoIP 通话结束",
+		Description:    "当前用户参与的 1v1 VoIP 通话（含 AI 语音外呼）结束，返回接通状态、结束原因及可选外呼 taskId",
 		Category:       "voip",
 		RuleType:       "all",
 		Status:         StatusEnabled,

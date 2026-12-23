@@ -14,6 +14,7 @@
 package smart
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -46,8 +47,8 @@ var Transcript = shortcut.Shortcut{
 	Product:       "minutes",
 	Description:   "读取指定或我最新一条听记的完整逐字稿，并交付分页完整性证据",
 	Intent: "当你要读取已知 taskUuid（--id）的完整逐字稿，或不传 --id 自动选择自己最新听记时使用；" +
-		"默认追完 nextToken、跨页去重，并在 data 输出 complete/pages、在 meta.pagination 输出端点耗尽状态和续页 token；只有显式 --single-page 才停在一页。" +
-		"可用 --direction 控制排序，--keyword 仅在自动选择最新听记时缩小候选；任何分页漂移或中途失败都返回非零而不是把部分原文当成全集。",
+		"默认追完 nextToken 并跨页去重。检查 data.complete、stopReason、warnings 和 meta.pagination。显式 --single-page 只读一页。后续页失败时 error.details.partialResult 保留已读段落。" +
+		"可用 --direction 控制排序，--keyword 仅在自动选择最新听记时缩小候选。命令临近时限时返回已读页并标记 complete=false。其他读取失败返回非零。",
 	Risk: shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent",
@@ -64,7 +65,7 @@ var Transcript = shortcut.Shortcut{
 		{Name: "id", Type: shortcut.FlagString, Desc: "听记 taskUuid；不传时选择我最新的一条"},
 		{Name: "keyword", Type: shortcut.FlagString, Desc: "按关键字过滤听记（可选）", Required: false},
 		{Name: "direction", Type: shortcut.FlagString, Desc: "排序方向: 0=正序(默认), 1=倒序（可选）", Required: false, Enum: []string{"0", "1"}},
-		{Name: "cursor", Type: shortcut.FlagString, Desc: "单页/续拉的起始 nextToken"},
+		{Name: "cursor", Type: shortcut.FlagString, Desc: "单页/续拉的起始 nextToken。续读时用 --id 指定上次返回的 taskUuid，保持原 --direction；无有效游标时停止续读"},
 		{Name: "single-page", Type: shortcut.FlagBool, Desc: "只读取一页；输出 data.complete 与 meta.pagination.next_token"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "自动翻页安全上限"},
 	},
@@ -120,12 +121,12 @@ var Transcript = shortcut.Shortcut{
 }
 
 func collectMinutesTranscript(rt *shortcut.RuntimeContext, taskUUID, direction, cursor string, singlePage bool, pageLimit int) (minutesdata.TranscriptResult, error) {
-	return minutesdata.CollectTranscript(func(nextToken string) (map[string]any, error) {
+	return minutesdata.CollectTranscript(rt.Command().Context(), func(ctx context.Context, nextToken string) (map[string]any, error) {
 		params := map[string]any{"taskUuid": taskUUID, "direction": direction}
 		if nextToken != "" {
 			params["nextToken"] = nextToken
 		}
-		return rt.CallMCPData("minutes", "get_minutes_transcription", params)
+		return rt.CallMCPReadDataContext(ctx, "minutes", "get_minutes_transcription", params)
 	}, cursor, singlePage, pageLimit)
 }
 
@@ -137,6 +138,7 @@ func minutesTranscriptReadError(taskUUID string, result minutesdata.TranscriptRe
 		apperrors.WithFailureStage("pagination"),
 		apperrors.WithReason("minutes_transcript_incomplete"),
 		apperrors.WithRetryable(false),
+		apperrors.WithCause(cause),
 		apperrors.WithDetails(map[string]any{
 			"taskUuid":       taskUUID,
 			"pages":          result.Pages,

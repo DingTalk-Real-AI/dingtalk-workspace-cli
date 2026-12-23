@@ -21,7 +21,7 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 | <!-- dws-intent: chat.read.conversation -->浏览或导出一个指定群聊/单聊 | `dws chat +chat-messages` |
 | <!-- dws-intent: chat.read.reactions -->筛选指定会话中存在 reaction 的消息 | `dws chat +search-msg --group <群名或ID> --has-reactions --page-all` |
 | <!-- dws-intent: chat.search.filtered -->发送者、关键词、@对象或消息类型是主要条件 | `dws chat +search-msg` |
-| <!-- dws-intent: chat.conversation.active-since -->最近 24 小时或指定时间以来哪些会话有新消息，只要会话摘要 | `dws chat +recent-conversations`；可选 `--start/--end` |
+| <!-- dws-intent: chat.conversation.active-since -->最近 24 小时或指定时间以来哪些会话有新消息，只要会话摘要 | `dws chat +recent-conversations`，可选 `--days` 或 `--start/--end` |
 | 跨全部可见会话读取、总结或统计时间范围 | `dws chat message list-all` |
 | 已知消息 IDs 读取详情 | `dws chat +messages-mget` |
 | 查看 @我的消息 | `dws chat +at-me` |
@@ -37,26 +37,27 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 旧名 `+active-conversations` 保留为隐藏但可执行的兼容入口；新调用使用 `+recent-conversations`。
 两者共用实现、参数和结果，使用旧名不会额外告警。
 
-`+recent-conversations` 不返回消息正文。它自动沿 `nextCursor` 翻页，按 `openConversationId`
+`+recent-conversations` 不返回消息正文。默认单页，显式传 `--page-all` 才沿 `nextCursor` 翻页。按 `openConversationId`
 去重，并返回 `conversationId`、`name`、
 `nameKnown`、`direct/group/unknown` 类型及时间窗内的最大消息时间。名称未知时仍返回
 `name=""`、`nameKnown=false`。两个时间参数都省略时查询最近 24 小时；仅传 `--end` 时，
-默认 `start=end-24h`，不是当天零点。显式 `--start` 保持原有时间解析规则，空值或纯空白仍报错；
-`--page-delay` 默认 200ms，范围 0–60000ms，分页等待可被取消。`--total-timeout` 默认
-300 秒（1–3600），约束本次所有页、重试和等待共用的查询预算；全局 `--timeout` 仍是单次请求上限。
+默认 `start=end-24h`。可用 `--days N` 从有效结束时间回看 1–3650 天，不能同时传 `--start`。
+显式 `--start` 仍支持本地日期，空值或纯空白报错。`--page-delay` 默认 200ms，范围 0–60000ms，分页等待可被取消。
+`+recent-conversations` 和 `+active-conversations` 的本地 `--timeout` 设置查询总预算（正整数秒，默认 20 秒）。
+它遮蔽全局同名 `--timeout`，调大查询预算后，单次 HTTP 请求仍受默认 30 秒超时限制。
+所有页、重试和等待共用 `--timeout` 与 `--total-timeout`（默认 300 秒，范围 1–3600 秒）中较短的时限，父调用的更早截止时间仍有效。
+迁移多页脚本时请加 `--page-all`，按数据量调大 `--timeout`，并检查 `complete` 和 `stopReason`。
 
 查询边界 `--start/--end` 仅支持整秒；显式传入非零小数秒会在参数校验时失败。省略
 `--end` 时，将本次查询取到的当前时间向下取整秒后固定，因此不包含当前尚未结束的
 这一秒，再从有效 `end` 倒推默认 `start`。最终有效整秒区间必须满足 `end > start`；同一 `start/end` 用于所有页请求、结果返回
 和续查。该限制只作用于查询边界，消息 `latestMessageTime` 仍保留毫秒精度。
 
-成功时会话摘要位于 `data`，其中 `pageSize` 记录本次 `--limit`。达到 `--page-limit` 仍有
-下一页时，保留 `data.complete=false` 和 `meta.pagination.next_token`。后续页失败时返回
-`outcome=partial_failure`（退出码 7）：`data.succeeded[0]` 的 `id=completed-pages`，其余
-字段是已成功页面的同形聚合摘要，`complete=false`；`data.failed[0]` 的 `id=page:N`，
-其 `error` 保留原始错误诊断，`error.details.failedPage/failedCursor` 标明失败页及输入
-游标，`meta.pagination.next_token` 也指向该失败页。首个请求页失败时返回普通 `failure`。
-遇到分页错误先按真实错误排查，不自动重试；不能只因拿到部分数据就报告查询完成。
+成功时会话摘要位于 `data`，`pageSize` 记录本次 `--limit`。先看 `complete`、`stopReason` 和 `warnings`。
+单页仍有后续结果、达到页数上限、读到一页后预算耗尽时，分别返回 `single_page`、`page_limit`、`deadline`。
+这三种情况均保留已验证会话，`complete=false`，从 `meta.pagination.next_token` 取续查游标。
+首页前超时返回可重试的 API 错误（退出码 1）。后续页请求失败时，`error.details.partialResult`
+保留已读摘要、`nextCursor` 和 `failure.details.failedPage/failedCursor`。根据原始错误决定是否续查。
 
 本命令不保存磁盘进度，进程强制终止后需要重新查询。`pagesFetched` 仅计本次已验证页面。
 分页耗尽不保证服务端索引无延迟或提供一致性快照。
@@ -70,9 +71,31 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 
 ```bash
 dws chat +recent-conversations --format json
+dws chat +recent-conversations --limit 1 --timeout 3
+dws chat +recent-conversations --days 3 --page-all --page-limit 5
 dws chat +recent-conversations --end "2026-09-08T15:30:00+08:00" --format json
 dws chat +recent-conversations --start "2026-09-07T00:00:00+08:00" --format json
 ```
+
+## 列表分页与中断恢复
+
+以下命令统一用 `--page-all --page-limit N` 限制请求页数。`+search-msg` 指定会话时在本地扫描匹配消息，兼容单传页数上限（1–40 页）。全局查询单传页数上限会被拒绝。
+`chat search --page-all` 遇到首窗已满、无后续游标且服务端声明结束时，会扩大至 100 条复查，计入页数预算。预算不足或满 100 条仍无法确认结束时，结果不完整。
+
+```bash
+dws chat +chat-list-all --page-all --page-limit 5
+dws chat thread list-replies --conversation-id <openConversationId> --topic-id <openConvThreadId> --page-all --page-limit 5
+dws chat +flag-list --page-all --page-limit 5
+dws chat +search-msg --query "周报" --page-all --page-limit 5
+dws chat +search-msg --group <openConversationId> --query "周报" --no-enrich --page-all --page-limit 1
+dws chat +at-me --days 3 --page-all --page-limit 5
+```
+
+按 `complete`、`stopReason` 和 `warnings` 判断结果是否完整。群列表等原子命令的自动分页信息位于 `paging`。
+后续页失败保留 API 1、认证 2、PAT 4 退出码。统一信封从 `error.details.partialResult` 提取已读结果。
+旧输出模式从标准输出读取已读内容，同时检查退出码和标准错误。PAT 原始错误仍走其原渠道。
+`-f ndjson-page` 逐行输出消息，最后一行 `type=page` 提供状态，失败时不会在尾行重复消息。
+`+chat-messages` 续查请复用原查询条件和 `--page-token <nextPageToken>`，跨秒后也沿用原时间窗。
 
 ## 指定会话读取
 
@@ -156,7 +179,7 @@ dws chat +search-msg --group "项目群" --has-reactions --page-all --format jso
 
 | 任务 | 入口 |
 |---|---|
-| Favorite 列表 | `+flag-list`；要求全部时加 `--page-all`，页大小 1–30 |
+| Favorite 列表 | `+flag-list` 要求全部时加 `--page-all`，页大小 1–30。遇到 `deadline` 时保留已读收藏，跳过详情富化 |
 | 消息 Pin 列表 | `message list-pin-msg --open-conversation-id <cid>` |
 | 批量 reaction/文字回应 | `message list-emotion-replies --msg-ids <id...>` |
 | 已读/未读状态 | `message read-status --conversation-id <cid> --message-id <id>` |
@@ -176,8 +199,7 @@ Favorite、消息 Pin、消息 Top 和会话 Top 是不同对象。写入或取�
 | `message list-by-ids` | 已知消息 ID 的原始详情响应 |
 
 Typed `chat message` 自动翻页只由 `--page-all` 触发；只传 `--page-limit`、`--max-items`
-或 `--page-delay` 仍是单页。非第一页失败时保留 partial 结果、失败页和 continuation，不能
-把 partial result 表述成完整成功。
+或 `--page-delay` 仍是单页。自动翻页时检查 `paging.complete`、`stopReason` 和 `warnings`。页内截断会清空游标，续读必须有实际返回的有效游标。后续页失败时，Unified 从 `error.details.partialResult` 读取已取得内容，Legacy 读取已有输出并检查退出码。
 
 ## 完成与错误
 

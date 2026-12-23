@@ -9,6 +9,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 // TriageMail aligns the Lark task-level triage entry while preserving DWS's
@@ -37,7 +38,7 @@ var TriageMail = shortcut.Shortcut{
 		Parameters: []contract.ParamDecl{{Name: "limit", Property: "size"}, {Name: "cursor", Property: "cursor"}, {Name: "query", Property: "query"}},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "query", Type: shortcut.FlagString, Desc: "可选 KQL 条件；不传时列出收件箱"},
+		{Name: "query", Type: shortcut.FlagString, Desc: "可选 KQL 条件或纯关键词（匹配主题或正文）；不传时列出收件箱"},
 		{Name: "email", Type: shortcut.FlagString, Desc: "邮箱地址；不传时自动取当前身份首个邮箱"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: "每页摘要数量，必须在 1-100 之间"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标"},
@@ -55,7 +56,7 @@ var TriageMail = shortcut.Shortcut{
 			}
 			email = resolved
 		}
-		query := rt.Str("query")
+		query := smartMailKQL(rt.Str("query"))
 		if query == "" {
 			folderID, err := recentMailInboxFolder(rt, email)
 			if err != nil {
@@ -64,39 +65,27 @@ var TriageMail = shortcut.Shortcut{
 			query = "folderId:" + folderID
 		}
 		args := map[string]any{"email": email, "query": query, "size": strconv.Itoa(rt.Int("limit"))}
-		if rt.Changed("cursor") {
-			args["cursor"] = rt.Str("cursor")
-		}
-		data, err := rt.CallMCPData("mail", "search_emails", args)
-		if err != nil {
-			return err
-		}
-		messages, err := smartMailSearchRows(data, "mail/search_emails")
-		if err != nil {
-			return err
-		}
-		rows := make([]map[string]any, 0, len(messages))
-		for _, message := range messages {
-			from, err := searchMailFrom(message)
-			if err != nil {
-				return err
+		return smartMailSearchPages(rt, args, func(messages collabpaging.Rows) (collabpaging.Rows, error) {
+			rows := make([]map[string]any, 0, len(messages))
+			for _, message := range messages {
+				from, err := searchMailFrom(message)
+				if err != nil {
+					return nil, err
+				}
+				rows = append(rows, map[string]any{
+					"messageId": searchMailFirstString(message, "id"),
+					"subject":   searchMailFirstString(message, "subject"),
+					"from":      from,
+					"date":      searchMailFirstAny(message, "receivedDateTime", "date", "sentDateTime"),
+				})
 			}
-			rows = append(rows, map[string]any{
-				"messageId": searchMailFirstString(message, "id"),
-				"subject":   searchMailFirstString(message, "subject"),
-				"from":      from,
-				"date":      searchMailFirstAny(message, "receivedDateTime", "date", "sentDateTime"),
-			})
-		}
-		complete, next, err := smartMailPage(data, "mail/search_emails", "", rt.Str("cursor"))
-		if err != nil {
-			return err
-		}
-		return smartMailOutputPage(rt, "messages", rows, complete, next)
+			return rows, nil
+		})
 	},
 }
 
 func init() {
+	collabpaging.Enable(&TriageMail)
 	hardenSmartMail(&TriageMail, "messages", "严格校验的邮件摘要与分页证据")
 	shortcut.Register(TriageMail)
 }

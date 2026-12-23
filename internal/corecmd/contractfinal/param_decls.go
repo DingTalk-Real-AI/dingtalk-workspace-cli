@@ -49,9 +49,12 @@ func ApplyParamDecls(cmd *cobra.Command, decls []contract.ParamDecl) error {
 			if len(flag.Annotations[runtimeannotate.AnnotationFlagFormat]) > 0 {
 				return fmt.Errorf("ParamDecl %q cannot combine format and anyOf", name)
 			}
+			if contract.IsLocalSearchTimeUnion(p.AnyOf) {
+				continue
+			}
 			seen := map[string]bool{}
 			for _, branch := range p.AnyOf {
-				if branch.Format == "" || strings.TrimSpace(branch.Format) != branch.Format || seen[branch.Format] {
+				if branch.Pattern != "" || branch.Format == "" || strings.TrimSpace(branch.Format) != branch.Format || seen[branch.Format] {
 					return fmt.Errorf("ParamDecl %q anyOf formats must be nonempty, trimmed and unique", name)
 				}
 				seen[branch.Format] = true
@@ -80,7 +83,9 @@ func ApplyParamDecls(cmd *cobra.Command, decls []contract.ParamDecl) error {
 		}
 		if len(p.AnyOf) > 0 {
 			branches := append([]contract.FormatAlternative(nil), p.AnyOf...)
-			sort.Slice(branches, func(i, j int) bool { return branches[i].Format < branches[j].Format })
+			if !contract.IsLocalSearchTimeUnion(branches) {
+				sort.Slice(branches, func(i, j int) bool { return branches[i].Format < branches[j].Format })
+			}
 			data, _ := json.Marshal(branches)
 			runtimeannotate.SetFlagAnnotation(runtimeannotate.CommandFlag(cmd, name), runtimeannotate.AnnotationFlagAnyOf, string(data))
 		}

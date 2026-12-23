@@ -14,12 +14,16 @@
 package smart
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 // todoPageSize is the per-page fetch size for get_user_todos_in_current_org.
@@ -46,33 +50,48 @@ func todoStatefulPreviewExampleDispositions() []contract.ExampleDisposition {
 // shortcutListAllTodoCards pages through get_user_todos_in_current_org, merging
 // every page's todoCards into one slice so callers match/filter across the FULL
 // list instead of silently seeing only the first page. base carries the call's
-// fixed params (roleTypes, date window, todoStatus, …); pageNum / pageSize are
-// managed here. Paging stops when a page returns fewer than pageSize cards or
-// the safety cap is hit.
-func shortcutListAllTodoCards(rt *shortcut.RuntimeContext, base map[string]any) ([]map[string]any, error) {
-	var all []map[string]any
-	for page := 1; page <= todoMaxPages; page++ {
+// fixed params. Only a validated hasMore=false proves completion.
+func shortcutListAllTodoCards(rt *shortcut.RuntimeContext, base map[string]any) (collabpaging.Rows, error) {
+	// Mutation preflight must never act on a partial match.
+	rows, r := readTodoCards(rt, base)
+	if r.Err != nil {
+		return nil, r.Err
+	}
+	return rows, nil
+}
+
+func readTodoCards(rt *shortcut.RuntimeContext, base map[string]any) (collabpaging.Rows, paging.Result) {
+	all := collabpaging.Rows{}
+	page := 0
+	result := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, _ string) (paging.Page, error) {
+		page++
 		params := make(map[string]any, len(base)+2)
 		for k, v := range base {
 			params[k] = v
 		}
 		params["pageNum"] = strconv.Itoa(page)
 		params["pageSize"] = strconv.Itoa(todoPageSize)
-
-		data, err := rt.CallMCPReadData("todo", "get_user_todos_in_current_org", params)
+		data, err := rt.CallMCPReadDataContext(ctx, "todo", "get_user_todos_in_current_org", params)
 		if err != nil {
-			return nil, err
+			return paging.Page{}, err
 		}
-		cards, hasMore, err := shortcutTodoCardsStrict(data)
+		cards, more, err := shortcutTodoCardsStrict(data)
 		if err != nil {
-			return nil, err
+			return paging.Page{}, err
 		}
 		all = append(all, cards...)
-		if !hasMore {
-			return all, nil
+		next := ""
+		if more {
+			next = strconv.Itoa(page + 1)
 		}
+		return paging.Page{Collected: len(cards), NextCursor: next, Exhausted: !more}, nil
+	}, paging.Options{PageLimit: todoMaxPages, InitialCursor: "1"})
+	if result.StopReason == paging.StopPageLimit || result.StopReason == paging.StopCursorCycle {
+		result.Err = shortcutTodoResponseError("pagination_limit_reached", "待办分页达到上限或游标循环，未读取全部记录")
+	} else if !result.Complete && result.Err == nil {
+		result.Err = shortcutTodoResponseError("pagination_incomplete", "待办分页未耗尽")
 	}
-	return nil, shortcutTodoResponseError("pagination_limit_reached", fmt.Sprintf("连续 %d 页仍返回 hasMore=true，拒绝把不完整列表当作完整结果", todoMaxPages))
+	return all, result
 }
 
 func shortcutTodoCardsStrict(data map[string]any) ([]map[string]any, bool, error) {
@@ -134,4 +153,12 @@ func shortcutTodoResponseError(reason, message string) error {
 		apperrors.WithRetryable(false),
 		apperrors.WithReason(reason),
 	)
+}
+
+func outputTodoRead(rt *shortcut.RuntimeContext, read paging.Result, payload map[string]any) error {
+	if read.Err != nil {
+		return collabpaging.Failure(rt, read, payload)
+	}
+	helpers.AddPagingOutcome(payload, read)
+	return rt.Output(payload)
 }

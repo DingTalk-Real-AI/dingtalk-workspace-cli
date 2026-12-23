@@ -41,12 +41,26 @@ type contextSetListing struct {
 	Next  string            `json:"-"`
 }
 
+const contextSpaceSelectionExamples = `     dws ec ls --format json
+     按名称查 data.contextSets。partial_failure 表示结果不全，remaining-pages 时已取到的空间在 data.succeeded[0].contextSets。
+     找不到目标时，从第一页重查，单页最多 100 条：
+     dws ec ls --page-size 100 --format json
+     单页看 data，部分返回（coverage）看 data.succeeded[0].result 中的 contextSets 和 errors。
+     仅在本页返回非空 nextCursor 时将其原样填入 CURSOR，保持页大小续查：
+     dws ec ls --page-size 100 --cursor "$CURSOR" --format json
+     无游标时停止翻页。部分结果不能判定查全。需要管理目录时单独按类型查（TEAM、ENTERPRISE 或 PERSONAL）：
+     dws ec ls --space-type TEAM --format json
+     管理目录不可用时可回到发现模式定位可检索空间，完整管理目录需稍后重查。
+     核对名称和 contextSetId，将目标 ID 填入 SPACE_ID。同名无法区分时停止。
+     dws ec stat --context-set "$SPACE_ID" --view metadata --format json
+     核对空间 ID、类型及 allowedActions，确认有 SPACE_VIEW 和 KNOWLEDGE_ADD 后再导入。`
+
 func newContextSetListCommand(runtime *contextRuntime) *cobra.Command {
 	const guidance = "省略 --space-type 时发现可检索空间及原文、Wiki、图谱能力，默认自动翻页。需要手动分页时传 --page-size，续页用上一页的 nextCursor 并保持页大小。按 TEAM、ENTERPRISE 或 PERSONAL 查询管理列表时，传 --space-type 由 CLI 自动翻页，省略 --page-size 和 --cursor。"
 	return newContextLeaf(corecmd.Spec{
 		Use: "ls", Short: "发现当前用户可通过 MCP 使用的知识空间",
 		Long:          guidance,
-		Example:       "  dws ec ls --format json\n  dws ec ls --space-type PERSONAL --format json",
+		Example:       contextSpaceSelectionExamples,
 		OutputRollout: output.RolloutUnifiedActive,
 		Flags: []corecmd.FlagSpec{
 			contextSpaceTypeFlag("按 TEAM、ENTERPRISE 或 PERSONAL 查询管理列表，自动翻页；省略时发现可检索空间"),

@@ -36,7 +36,7 @@ def parse_test_cases(content: str) -> list[TestCase]:
 
         # Detect product section (### product_name)
         if line.startswith('### ') and '（' in line:
-            match = re.match(r'### (\w+)（\d+ 条）', line)
+            match = re.match(r'### ([\w-]+)（\d+ 条）', line)
             if match:
                 current_product = match.group(1)
 
@@ -343,6 +343,8 @@ def get_reference_path(product: str) -> str:
         return 'references/intent-guide.md'
     if product == 'event':
         return 'skills/multi/dingtalk-event/SKILL.md'
+    if product == 'service-window':
+        return 'internal/app/context_skill/service-window/references/service-window.md'
     return f'references/products/{get_reference_file(product)}'
 
 def generate_report(results: list[dict]) -> str:

@@ -24,8 +24,44 @@ import (
 	"testing"
 	"time"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	whiteboardcore "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
+
+// The actual stdio JSON-RPC decoder must preserve Java Long evidence before
+// receipt validation; the endpoint bytes are synthetic, not a live HSF call.
+func TestCrossPlatformCoverageStdioWhiteboardReportedLong(t *testing.T) {
+	for _, shape := range []string{"content", "text", "structuredContent"} {
+		t.Run(shape, func(t *testing.T) {
+			payload := `{"success":false,"errorCode":"PROVIDER_RAW_CODE","result":{"writeReceipt":{"receiptVersion":"future","status":"FUTURE_STATE","nodeId":"board","partId":"part-a","mode":"append","requestId":"original-request","guid":"original-guid","committedRevision":9223372036854775806}}}`
+			result := `{"` + shape + `":` + payload + `}`
+			if shape == "text" {
+				encoded, _ := json.Marshal(payload)
+				result = `{"content":[{"type":"text","text":` + string(encoded) + `}]}`
+			}
+			writer := &stdioTestWriteCloser{}
+			client := &StdioClient{started: true, stdin: writer, stdout: bufio.NewReader(strings.NewReader(`{"jsonrpc":"2.0","id":1,"result":` + result + "}\n"))}
+			args := map[string]any{"nodeId": "board", "partId": "part-a", "mode": "append"}
+			decoded, err := client.CallTool(context.Background(), "update_whiteboard", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = whiteboardcore.NormalizeWriteReceipt(decoded.Content, "update_whiteboard", args)
+			var failure *apperrors.Error
+			if !errors.As(err, &failure) || failure.Retryable || failure.ServerDiag.ServerErrorCode != "PROVIDER_RAW_CODE" {
+				t.Fatalf("lost failure: %v", err)
+			}
+			fields := failure.Details["writeReceipt"].(map[string]any)
+			if fields["committedRevision"] != json.Number("9223372036854775806") || fields["requestId"] != "original-request" || fields["guid"] != "original-guid" {
+				t.Fatalf("lost original evidence: %#v", fields)
+			}
+			if strings.Count(writer.String(), "\n") != 1 {
+				t.Fatalf("stdio replayed: %s", writer.String())
+			}
+		})
+	}
+}
 
 func TestCrossPlatformCoverageStdioListToolsRecordsRawBytesAndPreservesSchemaNumbers(t *testing.T) {
 	t.Parallel()

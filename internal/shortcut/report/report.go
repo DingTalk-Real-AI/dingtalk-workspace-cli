@@ -5,15 +5,20 @@
 package report
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 const (
@@ -56,7 +61,7 @@ func reportValidateRange(startName, startValue, endName, endValue string, maximu
 	}
 	if maximumDays > 0 && end-start > int64(maximumDays)*int64(24*time.Hour/time.Millisecond) {
 		return 0, 0, apperrors.NewValidation(
-			fmt.Sprintf("时间范围不能超过 %d 天", maximumDays),
+			fmt.Sprintf("服务端查询时间范围不能超过 %d 天", maximumDays),
 			apperrors.WithReason("time_range_too_large"),
 		)
 	}
@@ -77,13 +82,13 @@ func reportValidateContinuation(page reportPageEvidence, current int, operation 
 var InboxList = shortcut.Shortcut{
 	Service: "report", Command: "+inbox-list", Product: "report",
 	Description:   "列出我收到的日志",
-	Intent:        "需要按明确时间范围读取别人发给我的日志摘要并取得稳定 reportId 时使用；后端必须提供可验证的终止或严格前进 cursor。",
+	Intent:        "默认读取近 7 天，按 20 天分窗读取别人发给我的日志摘要并取得稳定 reportId 时使用；后端必须提供可验证的终止或严格前进 cursor。",
 	Risk:          shortcut.RiskRead,
 	Safety:        reportReadSafety(),
 	OutputRollout: output.RolloutUnifiedActive,
 	Contract: reportContract(
 		"+inbox-list", "列出我收到的日志",
-		"需要按明确时间范围读取别人发给我的日志摘要并取得稳定 reportId 时使用；后端必须提供可验证的终止或严格前进 cursor。",
+		"默认读取近 7 天，按 20 天分窗读取别人发给我的日志摘要并取得稳定 reportId 时使用；后端必须提供可验证的终止或严格前进 cursor。",
 		reportCollectionResult("reports", "严格验证的收件箱日志页"), reportPagination(),
 		[]contract.ParamDecl{
 			{Name: "start", Property: "start"}, {Name: "end", Property: "end"},
@@ -93,8 +98,8 @@ var InboxList = shortcut.Shortcut{
 		"dws report +inbox-list --start \"2026-03-10T00:00:00+08:00\" --end \"2026-03-10T23:59:59+08:00\" --cursor 0 --size 20",
 	),
 	Flags: []shortcut.Flag{
-		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 ISO-8601；结束时间必须晚于开始时间，跨度不得超过 180 天", Required: true},
-		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 ISO-8601；结束时间必须晚于开始时间，跨度不得超过 180 天", Required: true},
+		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 ISO-8601；结束时间必须晚于开始时间，跨度不得超过 180 天；两端均省略时默认近 7 天"},
+		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 ISO-8601；结束时间必须晚于开始时间，跨度不得超过 180 天；两端均省略时默认近 7 天"},
 		{Name: "cursor", Type: shortcut.FlagInt, Default: "0", Desc: "分页游标；--cursor 不能小于 0，续页 cursor 必须严格前进"},
 		{Name: "size", Type: shortcut.FlagInt, Default: "20", Desc: "每页条数；--size 必须在 1 到 20 之间"},
 		{Name: "sender-user-ids", Type: shortcut.FlagStringSlice, Desc: "发送人 staffId 列表"},
@@ -109,12 +114,12 @@ var InboxList = shortcut.Shortcut{
 		if err := reportValidatePage(rt.Int("cursor"), rt.Int("size")); err != nil {
 			return err
 		}
-		_, _, err := reportValidateRange("start", rt.Str("start"), "end", rt.Str("end"), reportMaximumInboxDays)
+		_, _, err := inboxRange(rt)
 		return err
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		const operation = "report/get_received_report_list"
-		start, end, err := reportValidateRange("start", rt.Str("start"), "end", rt.Str("end"), reportMaximumInboxDays)
+
+		start, end, err := inboxRange(rt)
 		if err != nil {
 			return err
 		}
@@ -125,31 +130,20 @@ var InboxList = shortcut.Shortcut{
 		if rt.Changed("sender-user-ids") {
 			params["senderUserIds"] = rt.StrSlice("sender-user-ids")
 		}
-		data, err := rt.CallMCPData("report", "get_received_report_list", params)
-		if err != nil {
-			return err
-		}
-		reports, page, err := reportProjectEntries(data, operation)
-		if err != nil {
-			return err
-		}
-		if err := reportValidateContinuation(page, rt.Int("cursor"), operation); err != nil {
-			return err
-		}
-		return outputReportPage(rt, "reports", reports, page)
+		return readReportWindows(rt, "get_received_report_list", params)
 	},
 }
 
 var OutboxList = shortcut.Shortcut{
 	Service: "report", Command: "+outbox-list", Product: "report",
 	Description:   "列出我发出的日志",
-	Intent:        "需要按创建或修改时间回顾自己提交的日志并取得稳定 reportId 时使用；每次创建或修改时间窗不得超过 20 天。",
+	Intent:        "需要按创建或修改时间回顾自己提交的日志并取得稳定 reportId 时使用；最长 180 天，自动按 20 天分窗。",
 	Risk:          shortcut.RiskRead,
 	Safety:        reportReadSafety(),
 	OutputRollout: output.RolloutUnifiedActive,
 	Contract: reportContract(
 		"+outbox-list", "列出我发出的日志",
-		"需要按创建或修改时间回顾自己提交的日志并取得稳定 reportId 时使用；每次创建或修改时间窗不得超过 20 天。",
+		"需要按创建或修改时间回顾自己提交的日志并取得稳定 reportId 时使用；最长 180 天，自动按 20 天分窗。",
 		reportCollectionResult("reports", "严格验证的发件箱日志页"), reportPagination(),
 		[]contract.ParamDecl{
 			{Name: "cursor", Property: "cursor"}, {Name: "size", Property: "size"},
@@ -162,17 +156,17 @@ var OutboxList = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "cursor", Type: shortcut.FlagInt, Default: "0", Desc: "分页游标；--cursor 不能小于 0，续页 cursor 必须严格前进"},
 		{Name: "size", Type: shortcut.FlagInt, Default: "20", Desc: "每页条数；--size 必须在 1 到 20 之间"},
-		{Name: "start", Type: shortcut.FlagString, Desc: "创建开始时间 ISO-8601；创建时间范围必须有效且不得超过 20 天"},
-		{Name: "end", Type: shortcut.FlagString, Desc: "创建结束时间 ISO-8601；创建时间范围必须有效且不得超过 20 天"},
-		{Name: "modified-start", Type: shortcut.FlagString, Desc: "修改开始时间 ISO-8601；修改时间必须成对提供、范围有效且不得超过 20 天"},
-		{Name: "modified-end", Type: shortcut.FlagString, Desc: "修改结束时间 ISO-8601；修改时间必须成对提供、范围有效且不得超过 20 天"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "创建开始时间 ISO-8601；创建时间范围必须有效且不得超过 180 天，按 20 天分窗"},
+		{Name: "end", Type: shortcut.FlagString, Desc: "创建结束时间 ISO-8601；创建时间范围必须有效且不得超过 180 天，按 20 天分窗"},
+		{Name: "modified-start", Type: shortcut.FlagString, Desc: "修改开始时间 ISO-8601；修改时间必须成对提供、范围有效且不得超过 180 天，按 20 天分窗"},
+		{Name: "modified-end", Type: shortcut.FlagString, Desc: "修改结束时间 ISO-8601；修改时间必须成对提供、范围有效且不得超过 180 天，按 20 天分窗"},
 		{Name: "template-name", Type: shortcut.FlagString, Desc: "日志模板名称"},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"cursor"}, Description: "--cursor 不能小于 0，续页 cursor 必须严格前进"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"size"}, Description: "--size 必须在 1 到 20 之间"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "创建时间范围必须有效且不得超过 20 天"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"modified-start", "modified-end"}, Description: "修改时间必须成对提供、范围有效且不得超过 20 天"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "创建时间范围必须有效且不得超过 180 天，按 20 天分窗"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"modified-start", "modified-end"}, Description: "修改时间必须成对提供、范围有效且不得超过 180 天，按 20 天分窗"},
 	},
 	Tips: []string{"dws report +outbox-list --cursor 0 --size 20"},
 	Validate: func(rt *shortcut.RuntimeContext) error {
@@ -180,7 +174,7 @@ var OutboxList = shortcut.Shortcut{
 			return err
 		}
 		if rt.Changed("start") && rt.Changed("end") {
-			if _, _, err := reportValidateRange("start", rt.Str("start"), "end", rt.Str("end"), reportMaximumOutboxDays); err != nil {
+			if _, _, err := reportValidateRange("start", rt.Str("start"), "end", rt.Str("end"), reportMaximumInboxDays); err != nil {
 				return err
 			}
 		}
@@ -188,13 +182,13 @@ var OutboxList = shortcut.Shortcut{
 			return apperrors.NewValidation("--modified-start 与 --modified-end 必须同时提供", apperrors.WithReason("incomplete_modified_range"))
 		}
 		if rt.Changed("modified-start") {
-			_, _, err := reportValidateRange("modified-start", rt.Str("modified-start"), "modified-end", rt.Str("modified-end"), reportMaximumOutboxDays)
+			_, _, err := reportValidateRange("modified-start", rt.Str("modified-start"), "modified-end", rt.Str("modified-end"), reportMaximumInboxDays)
 			return err
 		}
 		return nil
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		const operation = "report/get_send_report_list"
+
 		now := time.Now()
 		defaultEnd := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, now.Location())
 		startValue := defaultEnd.Add(-reportMaximumOutboxDays * 24 * time.Hour).Format(time.RFC3339)
@@ -205,7 +199,7 @@ var OutboxList = shortcut.Shortcut{
 		if rt.Changed("end") {
 			endValue = rt.Str("end")
 		}
-		start, end, err := reportValidateRange("start", startValue, "end", endValue, reportMaximumOutboxDays)
+		start, end, err := reportValidateRange("start", startValue, "end", endValue, reportMaximumInboxDays)
 		if err != nil {
 			return err
 		}
@@ -214,7 +208,7 @@ var OutboxList = shortcut.Shortcut{
 			"startTime": start, "endTime": end,
 		}
 		if rt.Changed("modified-start") {
-			modifiedStart, modifiedEnd, rangeErr := reportValidateRange("modified-start", rt.Str("modified-start"), "modified-end", rt.Str("modified-end"), reportMaximumOutboxDays)
+			modifiedStart, modifiedEnd, rangeErr := reportValidateRange("modified-start", rt.Str("modified-start"), "modified-end", rt.Str("modified-end"), reportMaximumInboxDays)
 			if rangeErr != nil {
 				return rangeErr
 			}
@@ -223,18 +217,7 @@ var OutboxList = shortcut.Shortcut{
 		if name := strings.TrimSpace(rt.Str("template-name")); name != "" {
 			params["report_template_name"] = name
 		}
-		data, err := rt.CallMCPData("report", "get_send_report_list", params)
-		if err != nil {
-			return err
-		}
-		reports, page, err := reportProjectEntries(data, operation)
-		if err != nil {
-			return err
-		}
-		if err := reportValidateContinuation(page, rt.Int("cursor"), operation); err != nil {
-			return err
-		}
-		return outputReportPage(rt, "reports", reports, page)
+		return readReportWindows(rt, "get_send_report_list", params)
 	},
 }
 
@@ -278,7 +261,7 @@ var TemplateSearch = shortcut.Shortcut{
 				matches = append(matches, template)
 			}
 		}
-		payload := map[string]any{"count": len(matches), "templates": matches}
+		payload := collabpaging.Single(map[string]any{"count": len(matches), "templates": matches}, true)
 		if !output.UsesUnifiedResult(rt.Command()) {
 			return rt.Output(payload)
 		}
@@ -288,5 +271,119 @@ var TemplateSearch = shortcut.Shortcut{
 }
 
 func init() {
+	collabpaging.Enable(&InboxList, &OutboxList)
 	shortcut.Register(InboxList, OutboxList, TemplateSearch)
+}
+
+func inboxRange(rt *shortcut.RuntimeContext) (int64, int64, error) {
+	if !rt.Changed("start") && !rt.Changed("end") {
+		now := time.Now()
+		return now.Add(-7 * 24 * time.Hour).UnixMilli(), now.UnixMilli(), nil
+	}
+	return reportValidateRange("start", rt.Str("start"), "end", rt.Str("end"), reportMaximumInboxDays)
+}
+
+// Both server filters are inclusive. Walk newest windows first and reset
+// the server cursor at every boundary. A cursor belongs to just one window.
+func reportWindows(params map[string]any, startKey, endKey string) []map[string]any {
+	start, ok := params[startKey].(int64)
+	if !ok {
+		return []map[string]any{params}
+	}
+	windows := []map[string]any{}
+	for end := params[endKey].(int64); end >= start; {
+		window := maps.Clone(params)
+		lower := max(start, end-int64(reportMaximumOutboxDays*24*time.Hour/time.Millisecond))
+		window[startKey], window[endKey] = lower, end
+		windows = append(windows, window)
+		end = lower - 1
+	}
+	return windows
+}
+
+func readReportWindows(rt *shortcut.RuntimeContext, tool string, params map[string]any) error {
+	var windows []map[string]any
+	for _, window := range reportWindows(params, "startTime", "endTime") {
+		windows = append(windows, reportWindows(window, "modifiedStartTime", "modifiedEndTime")...)
+	}
+	operation := "report/" + tool
+	project := reportProjectEntries
+	if tool == "get_scheduled_reports" {
+		project = projectScheduledList
+	}
+	rows := collabpaging.Rows{}
+	seen := map[string]bool{}
+	pages := 0
+	var result paging.Result
+	data := map[string]any{}
+	for i, w := range windows {
+		opts := collabpaging.Options(rt, "0")
+		if i == 0 {
+			opts.InitialCursor = strconv.Itoa(rt.Int("cursor"))
+		}
+		opts.PageLimit -= pages
+		result = paging.FetchAll(rt.Command().Context(), func(ctx context.Context, token string) (paging.Page, error) {
+			cursor, _ := strconv.Atoi(token)
+			args := maps.Clone(w)
+			args["cursor"] = cursor
+			response, err := rt.CallMCPReadDataContext(ctx, "report", tool, args)
+			if err != nil {
+				return paging.Page{}, err
+			}
+			items, page, err := project(response, operation)
+			if err != nil {
+				return paging.Page{}, err
+			}
+			if err := reportValidateContinuation(page, cursor, operation); err != nil {
+				return paging.Page{}, err
+			}
+			before := len(rows)
+			for _, item := range items {
+				id := item["reportId"].(string)
+				if !seen[id] {
+					rows = append(rows, item)
+					seen[id] = true
+				}
+			}
+			return paging.Page{RawCount: len(items), Collected: len(rows) - before, Exhausted: !page.HasMore, NextCursor: page.Next}, nil
+		}, opts)
+		pages += result.Pages
+		result.Pages = pages
+		data["reports"], data["count"] = rows, len(rows)
+		if !result.Complete {
+			if len(windows) > 1 {
+				data["window"] = reportWindowBounds(w)
+			}
+			break
+		}
+		if rt.Bool("page-all") && pages >= rt.Int("page-limit") && i+1 < len(windows) {
+			result.Complete = false
+			result.StopReason = paging.StopPageLimit
+			result.Warnings = []string{"已到达页数上限，仍有未读取的时间窗"}
+			data["window"] = reportWindowBounds(windows[i+1])
+			break
+		}
+	}
+	result.Err = helpers.PagingError(result, operation)
+	if result.Err != nil {
+		return collabpaging.Failure(rt, result, data)
+	}
+	helpers.AddPagingOutcome(data, result)
+	result.Items = len(rows)
+	meta := helpers.PagingMeta(result)
+	if result.HasMore && !output.UsesUnifiedResult(rt.Command()) {
+		data["nextCursor"] = result.LastCursor
+	}
+	return rt.OutputWithMeta(data, meta)
+}
+
+// Do not echo sender filters or the first request's cursor in a resume hint.
+func reportWindowBounds(w map[string]any) map[string]any {
+	bounds := map[string]any{}
+	for _, key := range []string{"startTime", "endTime", "modifiedStartTime", "modifiedEndTime"} {
+		if v, ok := w[key]; ok {
+			bounds[key] = v
+		}
+	}
+	return bounds
 }

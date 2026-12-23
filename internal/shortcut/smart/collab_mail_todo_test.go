@@ -1,0 +1,99 @@
+// Copyright 2026 Alibaba Group
+// Licensed under the Apache License, Version 2.0
+
+package smart
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+)
+
+func TestCrossPlatformCoverageCollabRelatedTasks(t *testing.T) {
+	const tool = "todo/get_user_todos_in_current_org"
+	const records = `{"success":true,"result":{"todoCards":[{"taskId":"a","finalStatusStage":"DONE"},{"taskId":"b","isDone":false},{"taskId":"b","isDone":true},{"taskId":"c","status":"TODO"}],"hasMore":false}}`
+	for _, tc := range []struct {
+		status, want string
+		count        int
+	}{{"done", "true", 1}, {"undone", "false", 2}} {
+		c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: records}}}}
+		data, raw, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--status", tc.status)
+		if err != nil || data["count"] != float64(tc.count) || c.calls[0].args["todoStatus"] != tc.want || strings.Contains(strings.ReplaceAll(raw, " ", ""), `"taskId":"a"`) != (tc.status == "done") {
+			t.Fatalf("%v %v %s", err, c.calls, raw)
+		}
+	}
+	if _, _, err := runCalendarSmartCLI(t, &calendarSmartTestCaller{}, "todo", "+get-related-tasks", "--status", "bad"); err == nil {
+		t.Fatal("bad status")
+	}
+	unknown := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: `{"success":true,"result":{"todoCards":[{"taskId":"x"}],"hasMore":false}}`}}}}
+	if data, _, err := runCalendarSmartCLI(t, unknown, "todo", "+get-related-tasks", "--status", "undone"); err != nil || data["count"] != float64(0) || data["complete"] != false || data["stopReason"] != "bad_items" {
+		t.Fatal(data, err)
+	}
+	malformed := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: `{"success":true,"result":{}}`}}}}
+	if _, _, err := runCalendarSmartCLI(t, malformed, "todo", "+get-related-tasks"); err == nil {
+		t.Fatal("malformed todo page")
+	}
+	unavailable := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{err: apperrors.NewAuth("expired")}}}}
+	if _, _, err := runCalendarSmartCLI(t, unavailable, "todo", TodoDone.Command, "--task", "review", "--dry-run"); err == nil || len(unavailable.calls) != 1 {
+		t.Fatal(err, unavailable.calls)
+	}
+	for code, cause := range map[int]error{1: apperrors.NewAPI("failed"), 2: apperrors.NewAuth("expired"), 4: &apperrors.PATError{RawJSON: "{}"}} {
+		c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: strings.Replace(records, "false}}", "true}}", 1)}, {err: cause}}}}
+		_, _, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--status", "done")
+		var f *helpers.PagedReadFailure
+		if !errors.As(err, &f) || apperrors.ExitCode(err) != code || f.PartialResult["count"] != 1 {
+			t.Fatalf("%d %T %v", code, err, err)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageCollabRelatedTasksPageLimit(t *testing.T) {
+	const tool = "todo/get_user_todos_in_current_org"
+	steps := make([]calendarSmartTestStep, todoMaxPages)
+	for i := range steps {
+		steps[i].text = fmt.Sprintf(`{"success":true,"result":{"todoCards":[{"taskId":"t%d"}],"hasMore":true}}`, i)
+	}
+	c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: steps}}
+	_, _, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks")
+	var api *apperrors.Error
+	var partial *helpers.PagedReadFailure
+	if len(c.calls) != 40 || apperrors.ExitCode(err) != 1 || !errors.As(err, &api) || api.Reason != "pagination_limit_reached" {
+		t.Fatalf("calls=%d err=%v", len(c.calls), err)
+	}
+	if !errors.As(err, &partial) || partial.PartialResult["count"] != 40 || partial.PartialResult["stopReason"] != "page_limit" || partial.PartialResult["retryCursor"] != "41" {
+		t.Fatalf("lost partial tasks: %#v", partial)
+	}
+	tasks, _ := partial.PartialResult["tasks"].([]map[string]any)
+	if len(tasks) != 40 || tasks[0]["taskId"] != "t0" || tasks[39]["taskId"] != "t39" {
+		t.Fatalf("unexpected partial tasks: %v", tasks)
+	}
+}
+
+func TestCrossPlatformCoverageCollabMailAndRemind(t *testing.T) {
+	for _, cmd := range []string{"+search-mail", "+triage"} {
+		c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{"mail/search_emails": {{text: `{"success":true,"messages":[{"id":"m","from":"a@example.org"}],"nextCursor":"next"}`}, {text: `{"success":true,"messages":[],"nextCursor":"$"}`}}}}
+		data, _, err := runCalendarSmartCLI(t, c, "mail", cmd, "--query", "测试", "--email", "a@example.org", "--page-all")
+		if err != nil || data["complete"] != true || len(c.calls) != 2 || c.calls[0].args["query"] != `subject:"测试" OR body:"测试"` || c.calls[1].args["cursor"] != "next" {
+			t.Fatal(cmd, data, err, c.calls)
+		}
+	}
+	if smartMailKQL("from:alice") != "from:alice" || smartMailKQL(`a" OR x`) != `subject:"a\" OR x" OR body:"a\" OR x"` {
+		t.Fatal("KQL quoting")
+	}
+	for _, zone := range []string{"", "UTC"} {
+		t.Setenv("DWS_TIMEZONE", zone)
+		loc := time.Local
+		if zone == "UTC" {
+			loc = time.UTC
+		}
+		data, _, err := runCalendarSmartCLI(t, &calendarSmartTestCaller{}, "todo", "+remind", "--task", "review", "--at", "2026-12-09 10:00", "--dry-run")
+		if err != nil || data["complete"] != true || data["executed"] != false || data["dueTime"] != float64(time.Date(2026, 12, 9, 10, 0, 0, 0, loc).UnixMilli()) {
+			t.Fatal(err, data)
+		}
+	}
+}

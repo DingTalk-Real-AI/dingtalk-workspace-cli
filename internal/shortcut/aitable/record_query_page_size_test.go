@@ -4,12 +4,16 @@
 package aitable
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/spf13/cobra"
@@ -223,6 +227,90 @@ func TestCrossPlatformCoverageRecordQueryLargePageFailuresEmitNoPartialSuccess(t
 			result, err := runRecordQueryShortcutCLI(t, caller, 100, "--all")
 			if err == nil || result != nil || len(caller.calls) != 2 {
 				t.Fatalf("unsafe partial success: result=%#v err=%v calls=%d", result, err, len(caller.calls))
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordQueryPartialPagesWithoutStaleRecoveryData(t *testing.T) {
+	first := upsertByKeyStep{text: `{"records":[{"recordId":"kept"}],"nextCursor":"resume"}`}
+	t.Run("page failure keeps rows and retry timing", func(t *testing.T) {
+		cause := apperrors.NewAPI("temporarily unavailable", apperrors.WithRetryAfterSeconds(11), apperrors.WithRetryable(true))
+		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{first, {err: cause}}}
+		payload, err := runRecordQueryShortcutCLI(t, caller, 100)
+		var typed *apperrors.Error
+		if payload != nil || !errors.As(err, &typed) || typed.RetryAfterSeconds == nil ||
+			*typed.RetryAfterSeconds != 11 || apperrors.ExitCode(err) != 1 {
+			t.Fatalf("payload=%v failure=%v", payload, err)
+		}
+		partial := typed.Details["partialResult"].(map[string]any)
+		data := partial["data"].(map[string]any)
+		rows := data["records"].([]map[string]any)
+		if len(rows) != 1 || recordID(rows[0]) != "kept" || responseCursor(partial) != "resume" {
+			t.Fatalf("partial result=%#v", partial)
+		}
+	})
+	t.Run("full read needs evidence", func(t *testing.T) {
+		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: `{"records":[{"recordId":"unconfirmed"}]}`}}}
+		payload, err := runRecordQueryShortcutCLI(t, caller, 100, "--all")
+		if err == nil || payload != nil || !strings.Contains(err.Error(), "missing_pagination") {
+			t.Fatalf("payload=%#v failure=%v", payload, err)
+		}
+	})
+	t.Run("bounded window rejects a missing cursor", func(t *testing.T) {
+		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: `{"records":[{"recordId":"kept"}],"hasMore":true}`}}}
+		payload, err := runRecordQueryShortcutCLI(t, caller, 100)
+		if err == nil || payload != nil || !strings.Contains(err.Error(), "missing_cursor") {
+			t.Fatalf("payload=%#v failure=%v", payload, err)
+		}
+	})
+	t.Run("paging budget and record limit reach the same boundary", func(t *testing.T) {
+		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{first}}
+		payload, err := runRecordQueryShortcutCLI(t, caller, 1, "--page-limit", "1")
+		if err != nil || payload["data"].(map[string]any)["stopReason"] != "page_limit" {
+			t.Fatalf("payload=%#v failure=%v", payload, err)
+		}
+	})
+	t.Run("shared exact-ID read cannot hide extra rows by trimming", func(t *testing.T) {
+		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{
+			{text: `{"records":[{"recordId":"expected"},{"recordId":"unexpected"}],"hasMore":false}`},
+		}}
+		payload, err := runRecordQueryShortcutCLI(t, caller, 1, "--record-ids", "expected")
+		if err == nil || payload != nil || !strings.Contains(err.Error(), "more rows than requested") {
+			t.Fatalf("payload=%#v failure=%v", payload, err)
+		}
+	})
+	for _, export := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deadline export=%t", export), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 550*time.Millisecond)
+			defer cancel()
+			caller := &upsertByKeyCaller{callFn: func(index int, _, _ string, _ map[string]any) (string, error) {
+				if index == 0 {
+					return first.text, nil
+				}
+				// A transport call finishing at the deadline leaves the earlier
+				// page available to the command.
+				<-ctx.Done()
+				return "", ctx.Err()
+			}}
+			args := []string{"--all"}
+			if export {
+				t.Chdir(t.TempDir())
+				args = append(args, "--export-output", "rows.ndjson")
+			}
+			payload, err := runRecordQueryShortcutCLIContext(t, ctx, caller, 100, args...)
+			if export {
+				if err == nil || payload != nil || !strings.Contains(err.Error(), "incomplete pages are not exported") {
+					t.Fatalf("incomplete export: payload=%#v failure=%v", payload, err)
+				}
+				return
+			}
+			if err != nil || payload == nil || responseCursor(payload) != "resume" {
+				t.Fatalf("payload=%#v failure=%v", payload, err)
+			}
+			data := payload["data"].(map[string]any)
+			if data["complete"] != false || data["stopReason"] != "deadline" {
+				t.Fatalf("deadline reported as complete: %#v", data)
 			}
 		})
 	}

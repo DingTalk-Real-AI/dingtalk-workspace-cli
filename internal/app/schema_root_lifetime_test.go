@@ -16,7 +16,7 @@ import (
 // A leaf points back to its parents. A process-global strong registration of
 // even one leaf retains the entire discarded tree, including output buffers.
 func TestCrossPlatformCoverageSchemaSourceRootsAreCollectible(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	for _, factory := range []struct {
 		name  string
 		build func() *cobra.Command

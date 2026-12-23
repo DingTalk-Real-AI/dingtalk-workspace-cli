@@ -388,7 +388,7 @@ func TestCrossPlatformCoverageInsertImageQueryFailurePreventsUpload(t *testing.T
 
 func TestCrossPlatformCoverageInsertImageWriteAndVerificationFailuresKeepReceipts(t *testing.T) {
 	for _, kind := range []string{"embedded", "standalone"} {
-		for _, failure := range []string{"write-error", "invalid-receipt", "readback-error", "invalid-readback", "missing-written-node", "revision-mismatch"} {
+		for _, failure := range []string{"write-error", "provider-unavailable", "invalid-receipt", "readback-error", "invalid-readback", "missing-written-node", "revision-mismatch"} {
 			if kind == "embedded" && failure == "revision-mismatch" {
 				continue
 			}
@@ -416,6 +416,9 @@ func TestCrossPlatformCoverageInsertImageWriteAndVerificationFailuresKeepReceipt
 					responses[updateTool] = []string{update}
 				}
 				switch failure {
+				case "provider-unavailable":
+					responses[updateTool] = []string{`{"success":false,"errorCode":"STATE_PROVIDER_UNAVAILABLE"}`}
+					responses[queryTool] = append(responses[queryTool], initial)
 				case "invalid-receipt":
 					if kind == "standalone" {
 						responses[updateTool] = []string{`{"success":true,"nodeId":"wb","mode":"append"}`}
@@ -450,9 +453,16 @@ func TestCrossPlatformCoverageInsertImageWriteAndVerificationFailuresKeepReceipt
 				if err := json.Unmarshal(data, &receipt); err != nil {
 					t.Fatal(err)
 				}
-				committed := failure != "write-error" && failure != "invalid-receipt"
+				committed := failure != "write-error" && failure != "provider-unavailable" && failure != "invalid-receipt"
 				if receipt["uploaded"] != true || receipt["committed"] != committed || receipt["verified"] != false {
 					t.Fatalf("receipt lost the last confirmed state: %#v", receipt)
+				}
+				if recoveryError.Retryable || !recoveryError.RetryableSet || recoveryError.ExecutionStarted == nil || !*recoveryError.ExecutionStarted ||
+					recoveryError.Details["uploaded"] != true || recoveryError.Details["receiptFile"] == "" {
+					t.Fatalf("recovery lost upload evidence or permits replay: %#v", recoveryError)
+				}
+				if committed && (recoveryError.Details["commitState"] != "committed" || recoveryError.Details["verified"] != false || recoveryError.Details["receipt"] == nil) {
+					t.Fatalf("recovery lost confirmed write evidence: %#v", recoveryError)
 				}
 				writes := 0
 				for _, call := range caller.calls {
@@ -562,6 +572,10 @@ func TestCrossPlatformCoverageInsertImageStopsWhenReceiptDisappearsBeforeVerific
 	if err == nil || !strings.Contains(err.Error(), "图片资源已上传") || queries != 3 {
 		t.Fatalf("lost receipt after successful readback was accepted: %v, queries=%d", err, queries)
 	}
+	var failure *apperrors.Error
+	if !errors.As(err, &failure) || failure.Reason != "receipt_persistence_failed" || failure.Details["commitState"] != "committed" || failure.Details["verified"] != true || failure.Details["receipt"] == nil || failure.Retryable {
+		t.Fatalf("local receipt failure lost verified remote result: %#v", failure)
+	}
 }
 
 func TestCrossPlatformCoverageImageReceiptCorruptionAndAtomicUpdate(t *testing.T) {
@@ -610,5 +624,72 @@ func TestCrossPlatformCoverageImageReceiptCorruptionAndAtomicUpdate(t *testing.T
 	testseam.Swap(t, &imageReceiptDirectory, func() (string, error) { return "", errors.New("receipt directory unavailable") })
 	if _, err := persistImageReceipt(rt, &imagePreflight{}, nil); err == nil {
 		t.Fatal("receipt directory failure accepted")
+	}
+}
+
+func TestCrossPlatformCoverageInsertImageExactReadNeverUploadsOrWritesAgain(t *testing.T) {
+	const nodes = `[{"id":"real-image","type":"image","x":0,"y":0,"width":120,"height":80,"resizeMode":"fixedAspectRatio","intrinsicWidth":120,"intrinsicHeight":80,"resource":{"kind":"managed","resourceId":"res-1","url":"https://resource.example.test/image.png"}}]`
+	for _, test := range []struct {
+		name          string
+		exactRevision int
+	}{
+		{"committed snapshot", 4},
+		{"server ignores revision", 5},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			receiptDir := t.TempDir()
+			testseam.Swap(t, &imageReceiptDirectory, func() (string, error) { return receiptDir, nil })
+			testseam.Swap(t, &newImageNodeID, func() string { return "fixed" })
+			uploads := 0
+			helpers.SetHTTPPutFile(func(context.Context, string, map[string]string, string, int64) error { uploads++; return nil })
+			t.Cleanup(func() { helpers.SetHTTPPutFile(nil) })
+			initial := validStandaloneWhiteboardQueryResponse("wb", "page", 3, `[]`)
+			caller := &whiteboardCoverageCaller{responses: map[string][]string{
+				toolQueryStandalone:              {initial, initial, validStandaloneWhiteboardQueryResponse("wb", "page", 5, nodes), validStandaloneWhiteboardQueryResponse("wb", "page", test.exactRevision, nodes)},
+				"get_doc_attachment_upload_info": {`{"uploadUrl":"https://upload.example.test/token","resourceId":"res-1","resourceUrl":"https://resource.example.test/image.png"}`},
+				toolUpdateStandalone:             {validStandaloneWhiteboardUpdateResponse("wb", "append", 3, 4, []string{"image-fixed"}, []string{"real-image"}, 0)},
+			}}
+			err := runWhiteboardCoverage(t, InsertImage, caller, "", "--node", "wb", "--page-id", "page-1", "--file", testPNG(t), "--yes")
+			if test.exactRevision == 4 {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var failure *apperrors.Error
+				if !errors.As(err, &failure) || failure.Reason != "readback_revision_mismatch" || failure.Retryable || failure.Details["commitState"] != "committed" || failure.Details["committedRevision"] != 4 || failure.Details["requestId"] == "" || failure.Details["receipt"] == nil {
+					t.Fatalf("lost committed reconciliation evidence: %#v, %v", failure, err)
+				}
+			}
+			writes, queries, uploadRequests := 0, 0, 0
+			for _, call := range caller.calls {
+				switch call.tool {
+				case toolUpdateStandalone:
+					writes++
+				case toolQueryStandalone:
+					queries++
+					if queries == 4 && (call.args["revision"] != 4 || call.args["nodeId"] != "wb" || call.args["pageId"] != "page-1") {
+						t.Fatalf("wrong exact read target: %#v", call)
+					}
+				case "get_doc_attachment_upload_info":
+					uploadRequests++
+				}
+			}
+			if uploads != 1 || uploadRequests != 1 || writes != 1 || queries != 4 {
+				t.Fatalf("unexpected replay: uploads=%d requests=%d writes=%d reads=%d", uploads, uploadRequests, writes, queries)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageImageRecoveryPreservesDiagnosticsWithoutMutatingCause(t *testing.T) {
+	original := apperrors.NewAuth("read forbidden", apperrors.WithOperation("whiteboard/get_whiteboard_detail"), apperrors.WithReason("http_403"),
+		apperrors.WithTraceID("trace-image"), apperrors.WithRPCCode(-32001), apperrors.WithRetryable(true), apperrors.WithRetryAfterSeconds(5),
+		apperrors.WithDetails(map[string]any{"commitState": "committed", "requestId": "req-image", "committedRevision": 4}), apperrors.WithHint("original hint")).(*apperrors.Error)
+	failure := imageRecoveryError(original, "receipt.json").(*apperrors.Error)
+	if !errors.Is(failure, original) || failure.ExitCode() != original.ExitCode() || failure.Reason != original.Reason || failure.Operation != original.Operation || failure.ServerDiag.TraceID != original.ServerDiag.TraceID || failure.RPCCode != original.RPCCode || failure.Details["requestId"] != "req-image" || failure.Details["committedRevision"] != 4 {
+		t.Fatalf("lost original error classification or evidence: %#v", failure)
+	}
+	if !original.Retryable || original.RetryAfterSeconds == nil || original.Hint != "original hint" || len(original.Details) != 3 || failure.Retryable || failure.RetryAfterSeconds != nil || failure.NextRetryAt != nil {
+		t.Fatalf("mutated cause or retained replay hints: original=%#v result=%#v", original, failure)
 	}
 }

@@ -5,15 +5,20 @@
 package oa
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 const oaApprovalListDateLayout = "2006-01-02"
@@ -212,21 +217,87 @@ func oaApprovalListParams(rt *shortcut.RuntimeContext, options oaApprovalListOpt
 }
 
 func oaInstancePage(rt *shortcut.RuntimeContext, tool string, params map[string]any, page int) error {
+	return oaNumberedPages(rt, tool, "instances", params, page)
+}
+
+func oaNumberedPages(rt *shortcut.RuntimeContext, tool, collection string, params map[string]any, page int) error {
 	operation := "oa/" + tool
-	data, err := rt.CallMCPData("oa", tool, params)
-	if err != nil {
-		return err
+	rows := collabpaging.Rows{}
+	seen := map[string]bool{}
+	// In single-page mode a missing marker permits one lookahead. Its rows
+	// belong to the next request, even if the probe itself is the last page.
+	singlePage := !rt.Bool("page-all")
+	var nextPage string
+	result := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		number, _ := strconv.Atoi(cursor)
+		request := maps.Clone(params)
+		request["pageNumber"] = number
+		if collection == "initiated" {
+			request["pageNumber"] = float64(number)
+		}
+		data, err := rt.CallMCPReadDataContext(ctx, "oa", tool, request)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		items, err := oaProjectInstances(data, operation, "result.values")
+		if err != nil {
+			return paging.Page{}, err
+		}
+		body := data["result"].(map[string]any)
+		_, marked := body["hasMore"]
+		if !marked && len(items) > 0 {
+			if next := body["nextCursor"]; next != nil && next != "" {
+				return paging.Page{}, oaResponseError(operation, "conflicting_pagination", "缺少 hasMore 且包含冲突游标")
+			}
+			body["hasMore"] = true
+		}
+		evidence, err := oaHasMorePage(body, operation, number)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		part := paging.Page{RawCount: len(items), NextCursor: evidence.Next, Exhausted: !evidence.HasMore}
+		if !marked && len(items) > 0 {
+			part.Warnings = []string{"审批列表缺少 hasMore，按页码补读确认"}
+		}
+		if marked && evidence.HasMore && singlePage {
+			part.StopReason = paging.StopSinglePage
+			nextPage = evidence.Next
+		}
+		for _, item := range items {
+			id := fmt.Sprint(item["processInstanceId"])
+			if !seen[id] {
+				if singlePage && number != page {
+					nextPage = cursor
+					return paging.Page{RawCount: len(items), StopReason: paging.StopSinglePage}, nil
+				}
+				rows = append(rows, item)
+				seen[id] = true
+				part.Collected++
+			}
+		}
+		if len(items) > 0 && part.Collected == 0 {
+			return paging.Page{}, oaResponseError(operation, "duplicate_page", "审批列表重复返回已读取页")
+		}
+		return part, nil
+	}, paging.Options{InitialCursor: strconv.Itoa(page), PageLimit: rt.Int("page-limit")})
+	if nextPage != "" {
+		result.LastCursor, result.HasMore = nextPage, true
 	}
-	instances, err := oaProjectInstances(data, operation, "result.values")
-	if err != nil {
-		return err
+	data := map[string]any{collection: rows, "count": len(rows)}
+	result.Err = helpers.PagingError(result, operation)
+	if result.StopReason == paging.StopEmptyPages && result.Err == nil {
+		result.Err = oaResponseError(operation, string(result.StopReason), "审批列表连续返回空页，无法确认分页结束")
 	}
-	result, _ := data["result"].(map[string]any)
-	evidence, err := oaHasMorePage(result, operation, page)
-	if err != nil {
-		return err
+	if result.Err != nil {
+		return collabpaging.Failure(rt, result, data)
 	}
-	return outputOAPage(rt, "instances", instances, evidence)
+	helpers.AddPagingOutcome(data, result)
+	if result.HasMore && !output.UsesUnifiedResult(rt.Command()) {
+		data["nextPage"] = result.LastCursor
+	}
+	result.Items = len(rows)
+	meta := helpers.PagingMeta(result)
+	return rt.OutputWithMeta(data, meta)
 }
 
 var ListPending = shortcut.Shortcut{
@@ -290,20 +361,19 @@ var ListForms = shortcut.Shortcut{
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		const operation = "oa/list_user_visible_process"
-		data, err := rt.CallMCPData("oa", "list_user_visible_process", map[string]any{"cursor": rt.Int("cursor"), "pageSize": rt.Int("limit")})
-		if err != nil {
-			return err
-		}
-		forms, err := oaProjectForms(data, operation, "result.processCodeList")
-		if err != nil {
-			return err
-		}
-		result, _ := data["result"].(map[string]any)
-		page, err := oaCursorPage(result, operation, rt.Int("cursor"))
-		if err != nil {
-			return err
-		}
-		return outputOAPage(rt, "forms", forms, page)
+		return collabpaging.List(rt, "forms", "nextPage", collabpaging.Options(rt, strconv.Itoa(rt.Int("cursor"))), func(ctx context.Context, token string) (collabpaging.Rows, string, error) {
+			cursor, _ := strconv.Atoi(token)
+			data, err := rt.CallMCPReadDataContext(ctx, "oa", "list_user_visible_process", map[string]any{"cursor": cursor, "pageSize": rt.Int("limit")})
+			if err != nil {
+				return nil, "", err
+			}
+			forms, err := oaProjectForms(data, operation, "result.processCodeList")
+			if err != nil {
+				return nil, "", err
+			}
+			page, err := oaCursorPage(data["result"].(map[string]any), operation, cursor)
+			return forms, page.Next, err
+		})
 	},
 }
 
@@ -386,10 +456,11 @@ var ListSubmitted = oaNumberedInstanceShortcut(
 
 var ListCc = oaNumberedInstanceShortcut(
 	"+list-cc", "get_noticed_instances", "获取抄送当前用户的审批单列表",
-	"需要查看抄送给当前用户的审批实例时使用；没有安全非空抄送 fixture 前不会进入公开发现。",
+	"查看抄送给当前用户的审批实例。默认仅返回当前页，缺 hasMore 时最多补读一页确认，补读非空时从该页续查。",
 	oaApprovalListOptions{includeUnreadOnly: true},
 )
 
 func init() {
+	collabpaging.Enable(&ListPending, &ListForms, &ListExecuted, &ListSubmitted, &ListCc)
 	shortcut.Register(ListPending, ListForms, SearchForms, ListExecuted, ListSubmitted, ListCc)
 }

@@ -42,3 +42,13 @@ func copyRecordReadbackDiagnostics(target map[string]any, kind, fieldID string) 
 		target["mismatchedFieldId"] = fieldID
 	}
 }
+
+// A metadata failure prevents comparison. Retrying the write cannot repair it.
+type recordMetadataError struct{ error }
+
+func (e *recordMetadataError) Unwrap() error { return e.error }
+
+func retryableRecordReadback(err error) bool {
+	var metadata *recordMetadataError
+	return !isPendingRecordReadback(err) && !errors.As(err, &metadata)
+}

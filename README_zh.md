@@ -475,22 +475,26 @@ multi setup 或 upgrade 后，DWS 会把官方 bundle 快照和统一所有权�
 [共享 Skill](./skills/multi/dingtalk-shared/SKILL.md)维护跨产品路由、认证、输出与错误处理规则。产品参考与自动化脚本位于对应 Skill 目录。
 
 <details>
-<summary><strong>现成脚本</strong> — 常见多步工作流的 Python 脚本</summary>
+<summary><strong>常用工作流</strong> — 原生命令与辅助脚本</summary>
 
-| 脚本 | 说明 |
+| 命令或脚本 | 说明 |
 |------|------|
 | `calendar_schedule_meeting.py` | 一键创建日程 + 添加参与者 + 搜索并预定空闲会议室 |
-| `calendar_free_slot_finder.py` | 查询多人共同空闲时段，推荐最佳会议时间 |
-| `calendar_today_agenda.py` | 查看今天/明天/本周的日程安排 |
+| `dws calendar +suggest-time` / `+freebusy` | 逐人核对忙闲、时间窗和时长。查全部共同空档时用忙段求补集。 |
+| `calendar_today_agenda.py` | 发现并汇总本人钉钉及邮箱日历在今天/昨天/明天/本周或指定时间窗内的日程 |
 | `import_records.py` | 从 CSV/JSON 批量导入记录到 AI 表格 |
 | `bulk_add_fields.py` | 批量添加字段到 AI 表格数据表 |
 | `upload_attachment.py` | 上传附件到 AI 表格 attachment 字段 |
 | `todo_batch_create.py` | 从 JSON 文件批量创建待办（含优先级、截止时间、执行者） |
 | `todo_daily_summary.py` | 汇总今天/本周未完成的待办 |
 | `todo_overdue_check.py` | 扫描已过截止时间但未完成的待办，输出逾期清单 |
-| `contact_dept_members.py` | 按部门名称搜索并列出所有成员 |
-| `attendance_my_record.py` | 查看我今天/本周/指定日期的考勤记录 |
-| `attendance_team_shift.py` | 查询团队成员本周排班和出勤统计 |
+| `dws contact +dept-members` | 按名称查直接成员，重名先确认部门 ID，子部门另查。 |
+| `dws contact user get-self` → `dws attendance record get --user <id> --date <日期>` | 查本人单日考勤详情，只查打卡流水时用 `attendance +check-record`。 |
+| `dws attendance shift list --users <ids> --start <日期> --end <日期>` | 查周一至周五或指定日期的计划班次。每批最多 50 人、7 天，缺批需说明。 |
+| `dws oa +list-pending` → `oa approval detail` | 成对传起止毫秒，续页保留筛选条件，`null` 不作空页。 |
+| `dws oa approval tasks` → `approve` 或 `reject` | 核对实例和任务，逐项预览、确认、提交并回读，成功项不重放。 |
+| `dws mail +triage` / `+search-mail` | 按账号和本地日期用 KQL 查未读明细，读完才报总数。 |
+| `dws mail message send` → `mail message verify` | 预览发件人、收件人、主题、正文 `--content` 和抄送 `--cc`。确认后单次提交，再用返回的 `internetMessageId` 核验状态。 |
 | [`report_received_today.py`](./skills/multi/dingtalk-misc/scripts/report_received_today.py) | 汇总收到的日志，使用 `dws report entry get` 读取指定正文 |
 
 </details>
@@ -791,18 +795,12 @@ dws dev connect --channel auto --robot-client-id <id> --robot-client-secret <sec
 | 开发者文档 | `devdoc` | 搜索开放平台文档并排查 API 错误 |
 | AI 搜问 | `aisearch` | 企业人员搜索：按姓名 / 部门 / 角色 / 职责 / 上下级 / 手机号 / 工号 |
 | 直播 | `live` | 查看我的直播列表 |
+| 视频会议 | `conference` | 查询进行中及已结束会议的去重参会人名单 |
 | Raw API | `api` | 直接调用支持 App Token 的钉钉服务端 OpenAPI，自动管理应用级 Token |
 
 > 完整命令清单（带描述与使用场景）：[`docs/command-index.md`](./docs/command-index.md)。运行 `dws --help` 查看顶层命令树，或 `dws <service> --help` 查看任一服务的子命令。
 
 > **关于 `chat bot`**：机器人能力（`send-by-bot` / `recall-by-bot` / `add-bot` / `send-by-webhook` / bot 搜索）已合并到对应的 `chat` 子树下（例如 `dws chat message send-by-bot`、`dws chat group members add-bot`），保持 agent 视角下的命令面扁平易发现。不再有独立的顶层 `bot` 产品。
-
-<details>
-<summary>即将推出</summary>
-
-- `conference`（视频会议）
-
-</details>
 
 ## 安全设计
 

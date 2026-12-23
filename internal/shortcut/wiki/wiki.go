@@ -6,6 +6,7 @@
 package wiki
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -36,20 +37,19 @@ var SpaceList = readShortcut("+space-list", "严格分页列出知识库并保�
 	if err != nil {
 		return err
 	}
-	items, page, err := collectWikiPages(rt, "wiki/list_wikiSpaces", pageSize, []string{"wikiSpaces", "spaces"}, func(cursor string, size int) (map[string]any, error) {
+	items, page, err := collectWikiPages(rt, "wiki/list_wikiSpaces", pageSize, []string{"wikiSpaces", "spaces"}, func(ctx context.Context, cursor string, size int) (map[string]any, error) {
 		params := map[string]any{"wikiSpaceType": rt.Str("type"), "pageSize": size}
 		if cursor != "" {
 			params["pageToken"] = cursor
 		}
-		return rt.CallMCPData("wiki", "list_wikiSpaces", params)
+		return rt.CallMCPReadDataContext(ctx, "wiki", "list_wikiSpaces", params)
 	})
 	if err != nil {
 		return err
 	}
 	spaces := projectWikiRows(items, map[string][]string{"workspaceId": {"workspaceId", "spaceId", "id"}, "name": {"name", "spaceName", "title"}, "description": {"description", "desc"}, "createTime": {"createTime", "createdAt"}, "url": {"spaceUrl", "url"}, "spaceType": {"spaceType", "wikiSpaceType", "type"}})
 	out := map[string]any{"count": len(spaces), "requestedType": rt.Str("type"), "spaces": spaces}
-	addWikiPagination(out, page)
-	return rt.Output(out)
+	return outputWikiPage(rt, out, page)
 })
 
 var SpaceSearch = wikiWithInterfaceReason(readShortcut("+space-search", "严格搜索知识库", "按名称关键词定位知识库；严格验证搜索数组，避免内部异常被误报为零命中。", "spaces", "dws wiki +space-search --query \"产品文档\" --format json", []shortcut.Flag{
@@ -69,8 +69,7 @@ var SpaceSearch = wikiWithInterfaceReason(readShortcut("+space-search", "严格�
 	}
 	spaces := projectWikiRows(items, map[string][]string{"workspaceId": {"workspaceId", "spaceId", "id"}, "name": {"name", "spaceName", "title"}, "description": {"description", "desc"}, "url": {"spaceUrl", "url"}})
 	out := map[string]any{"count": len(spaces), "spaces": spaces}
-	addWikiPagination(out, page)
-	return rt.Output(out)
+	return outputWikiPage(rt, out, page)
 }), wikiSpaceSearchCompositeReason)
 
 var SpaceGet = readShortcut("+space-get", "获取知识库详情", "已知 workspace ID 或知识库 URL 时读取并验证空间详情。", "", "dws wiki +space-get --workspace <workspaceId> --format json", []shortcut.Flag{{Name: "workspace", Type: shortcut.FlagString, Required: true, Desc: "知识库 ID 或 URL"}}, []contract.ParamDecl{{Name: "workspace", Property: "workspaceId"}}, func(rt *shortcut.RuntimeContext) error {
@@ -219,8 +218,7 @@ var MemberList = readShortcut("+member-list", "严格列出知识库成员", "�
 	}
 	members := projectWikiRows(items, map[string][]string{"id": {"id", "userId"}, "name": {"name", "nick"}, "role": {"role", "roleId"}, "type": {"type"}, "outer": {"outer"}})
 	out := map[string]any{"count": len(members), "members": members}
-	addWikiPagination(out, page)
-	return rt.Output(out)
+	return outputWikiPage(rt, out, page)
 })
 
 func init() {

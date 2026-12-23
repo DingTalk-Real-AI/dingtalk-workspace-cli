@@ -14,6 +14,7 @@
 package busctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -39,6 +40,8 @@ type SpawnFunc func(SpawnConfig) (pid int, err error)
 // directory so WorkDir may reside on a shared filesystem without socket
 // support. The caller must mkdir WorkDir with pkg/config.DirPerm beforehand.
 type DiscoverConfig struct {
+	// Context limits this caller's wait. The shared daemon has its own lifetime.
+	Context     context.Context
 	WorkDir     string
 	IPCEndpoint string
 	ClientID    string
@@ -63,7 +66,7 @@ const (
 )
 
 var (
-	discoverDial          = transport.Dial
+	discoverDial          = transport.DialContext
 	discoverMkdirAll      = os.MkdirAll
 	discoverSpawn         = Spawn
 	discoverGOOS          = runtime.GOOS
@@ -122,14 +125,20 @@ func discoverFallbackEndpoints(workDir, primary string, holderPID int) []string 
 	return out
 }
 
-func dialDiscoverEndpoint(workDir, primary string) (net.Conn, error) {
-	conn, err := discoverDial(primary)
+func dialDiscoverEndpoint(ctx context.Context, workDir, primary string) (net.Conn, error) {
+	conn, err := discoverDial(ctx, primary)
 	if err == nil {
 		return conn, nil
 	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	for _, fallback := range discoverFallbackEndpoints(workDir, primary, 0) {
-		if fbConn, fbErr := discoverDial(fallback); fbErr == nil {
+		if fbConn, fbErr := discoverDial(ctx, fallback); fbErr == nil {
 			return fbConn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 	}
 	return nil, err
@@ -152,6 +161,7 @@ func dialDiscoverEndpoint(workDir, primary string) (net.Conn, error) {
 // fall through to the retry-dial loop in step 3 and connect to the bus
 // the winner brought up.
 func Discover(cfg DiscoverConfig) (net.Conn, error) {
+	ctx := callerContext(cfg.Context)
 	if cfg.WorkDir == "" {
 		return nil, errors.New("busctl: WorkDir is required")
 	}
@@ -176,8 +186,11 @@ func Discover(cfg DiscoverConfig) (net.Conn, error) {
 
 	// Step 1: try dial (primary first, then recorded/system fallbacks if a
 	// running bus was started under a different TMPDIR).
-	if conn, err := dialDiscoverEndpoint(cfg.WorkDir, cfg.IPCEndpoint); err == nil {
+	if conn, err := dialDiscoverEndpoint(ctx, cfg.WorkDir, cfg.IPCEndpoint); err == nil {
 		return conn, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	// Step 2: ensure WorkDir, then spawn _bus.
@@ -185,11 +198,15 @@ func Discover(cfg DiscoverConfig) (net.Conn, error) {
 		return nil, fmt.Errorf("busctl: mkdir workdir: %w", err)
 	}
 	_, spawnErr := cfg.Spawn(SpawnConfig{
+		Context:     ctx,
 		ClientID:    cfg.ClientID,
 		IPCEndpoint: cfg.IPCEndpoint,
 		ExtraArgs:   cfg.SpawnExtraArgs,
 	})
 	if spawnErr != nil && !errors.Is(spawnErr, ErrSpawnFailed) {
+		if spawnErr == ctx.Err() {
+			return nil, spawnErr
+		}
 		// Hard error (couldn't even exec the child). Stop here — no bus
 		// will come up.
 		return nil, fmt.Errorf("busctl: spawn bus: %w", spawnErr)
@@ -204,12 +221,16 @@ func Discover(cfg DiscoverConfig) (net.Conn, error) {
 	backoff := cfg.DialBackoff
 	var lastDialErr error
 	for time.Now().Before(deadline) {
-		conn, err := dialDiscoverEndpoint(cfg.WorkDir, cfg.IPCEndpoint)
+		conn, err := dialDiscoverEndpoint(ctx, cfg.WorkDir, cfg.IPCEndpoint)
 		if err == nil {
 			return conn, nil
 		}
 		lastDialErr = err
-		time.Sleep(backoff)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(backoff):
+		}
 		backoff *= 2
 		if backoff > cfg.DialMaxBackoff {
 			backoff = cfg.DialMaxBackoff

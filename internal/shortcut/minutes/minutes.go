@@ -16,13 +16,17 @@
 package minutes
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/minutesdata"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 // listeningNoteCmdTool is the gateway-registered name of the 听记指令 tool.
@@ -69,10 +73,10 @@ var ListMine = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字筛选"},
-		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数"},
+		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数，必须大于 0"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页 token (首页留空)"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取该范围全部分页"},
-		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "自动翻页安全上限"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取该范围全部分页。" + minutesPageLimitRule},
+		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "自动翻页上限，必须大于 0。" + minutesPageLimitRule},
 	},
 	Constraints: minutesListConstraints(false),
 	Tips:        []string{`dws minutes +list-mine --query "周会" --limit 10`},
@@ -119,10 +123,10 @@ var ListShared = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字筛选"},
-		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数"},
+		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数，必须大于 0"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页 token (首页留空)"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取该范围全部分页"},
-		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "自动翻页安全上限"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取该范围全部分页。" + minutesPageLimitRule},
+		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "自动翻页上限，必须大于 0。" + minutesPageLimitRule},
 	},
 	Constraints: minutesListConstraints(false),
 	Tips:        []string{`dws minutes +list-shared --limit 20`},
@@ -169,10 +173,10 @@ var ListAll = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字筛选"},
-		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数"},
+		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数，必须大于 0"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "单端点预览的分页 token；不能与 --page-all 同用"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "分别追完 mine/shared 并合并 accessible 全集"},
-		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "每个范围的自动翻页安全上限"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "分别追完 mine/shared 并合并 accessible 全集。" + minutesPageLimitRule},
+		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "每个范围的自动翻页上限，必须大于 0。" + minutesPageLimitRule},
 	},
 	Constraints: minutesListConstraints(true),
 	Tips:        []string{`dws minutes +list-all --query "周会" --page-all`},
@@ -185,8 +189,13 @@ var ListAll = shortcut.Shortcut{
 	},
 }
 
+const minutesPageLimitRule = "--page-limit 仅与 --page-all 一起使用"
+
 func minutesListConstraints(accessible bool) []shortcut.Constraint {
-	constraints := []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"limit", "page-limit"}, Description: "--limit 和 --page-limit 必须大于 0"}}
+	constraints := []shortcut.Constraint{
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit", "page-limit"}, Description: "--limit 和 --page-limit 必须大于 0"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: minutesPageLimitRule},
+	}
 	if accessible {
 		constraints = append(constraints, shortcut.Constraint{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"cursor", "page-all"}})
 	}
@@ -194,6 +203,9 @@ func minutesListConstraints(accessible bool) []shortcut.Constraint {
 }
 
 func validateMinutesList(rt *shortcut.RuntimeContext) error {
+	if rt.Changed("page-limit") && !rt.Bool("page-all") {
+		return fmt.Errorf(minutesPageLimitRule)
+	}
 	if rt.Int("limit") <= 0 || rt.Int("page-limit") <= 0 {
 		return fmt.Errorf("--limit 和 --page-limit 必须大于 0")
 	}
@@ -206,6 +218,8 @@ type minutesListCollection struct {
 	Complete          bool
 	EndpointExhausted bool
 	NextToken         string
+	StopReason        paging.StopReason
+	Warnings          []string
 }
 
 // callList wraps one list_by_keyword_and_time_range scope. mine/shared may
@@ -238,7 +252,7 @@ func callAccessibleList(rt *shortcut.RuntimeContext, extra map[string]any) error
 	}
 	payload := minutesListPayload("all", result)
 	payload["scopeLedger"] = ledger
-	if err != nil {
+	if err != nil && result.NextToken != "" {
 		payload["nextAction"] = "retry the incomplete scope with its reported nextToken"
 	}
 	return outputMinutesListResult(rt, payload, result, err)
@@ -272,65 +286,59 @@ func collectAccessibleMinutes(rt *shortcut.RuntimeContext, extra map[string]any)
 		}
 		ledger = append(ledger, ledgerEntry)
 		if err != nil {
-			return minutesListCollection{Rows: rows, Pages: pages, Complete: false, EndpointExhausted: false, NextToken: part.NextToken}, ledger, err
+			return minutesListCollection{Rows: rows, Pages: pages, Complete: false, EndpointExhausted: false, NextToken: part.NextToken, StopReason: part.StopReason, Warnings: part.Warnings}, ledger, err
 		}
 	}
-	return minutesListCollection{Rows: rows, Pages: pages, Complete: true, EndpointExhausted: true}, ledger, nil
+	return minutesListCollection{Rows: rows, Pages: pages, Complete: true, EndpointExhausted: true, StopReason: paging.StopComplete}, ledger, nil
 }
 
 func collectMinutesListScope(rt *shortcut.RuntimeContext, base map[string]any, cursor string, pageAll bool, pageLimit int) (minutesListCollection, error) {
 	result := minutesListCollection{Rows: make([]map[string]any, 0)}
 	seenIDs := map[string]bool{}
-	seenTokens := map[string]bool{}
-	token := cursor
-	for {
-		if seenTokens[token] {
-			return result, fmt.Errorf("minutes list cursor stalled or cycled")
-		}
-		seenTokens[token] = true
+	outcome := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, token string) (paging.Page, error) {
 		params := cloneMinutesListParams(base)
 		if token != "" {
 			params["nextToken"] = token
 		}
-		data, err := rt.CallMCPData("minutes", "list_by_keyword_and_time_range", params)
+		data, err := rt.CallMCPReadDataContext(ctx, "minutes", "list_by_keyword_and_time_range", params)
 		if err != nil {
-			return result, err
+			return paging.Page{}, err
 		}
 		page, err := minutesdata.ParseListPage(data)
 		if err != nil {
-			return result, err
+			return paging.Page{}, err
 		}
 		if !page.HasMoreKnown {
-			return result, fmt.Errorf("minutes list response omits pagination completeness")
+			return paging.Page{}, fmt.Errorf("minutes list response omits pagination completeness")
 		}
 		projected, err := minutesdata.ProjectList(page)
 		if err != nil {
-			return result, err
+			return paging.Page{}, err
 		}
+		before := len(result.Rows)
 		for _, row := range projected {
 			id, _ := row["taskUuid"].(string)
-			if seenIDs[id] {
-				continue
+			if !seenIDs[id] {
+				seenIDs[id] = true
+				result.Rows = append(result.Rows, row)
 			}
-			seenIDs[id] = true
-			result.Rows = append(result.Rows, row)
 		}
-		result.Pages++
-		result.EndpointExhausted = !page.HasMore
-		result.NextToken = page.NextToken
-		if !page.HasMore {
-			result.Complete = true
-			result.NextToken = ""
-			return result, nil
+		next := ""
+		if page.HasMore {
+			next = page.NextToken
 		}
-		if !pageAll {
-			return result, nil
-		}
-		if result.Pages >= pageLimit {
-			return result, fmt.Errorf("minutes list exceeded page safety limit %d", pageLimit)
-		}
-		token = page.NextToken
+		return paging.Page{Collected: len(result.Rows) - before, RawCount: len(projected), Exhausted: !page.HasMore, NextCursor: next}, nil
+	}, paging.Options{InitialCursor: cursor, SinglePage: !pageAll, PageLimit: pageLimit})
+	result.Pages, result.NextToken = outcome.Pages, outcome.LastCursor
+	result.Complete, result.EndpointExhausted = outcome.Complete, outcome.Complete
+	result.StopReason, result.Warnings = outcome.StopReason, outcome.Warnings
+	if !outcome.Complete && outcome.LastCursor == "" && outcome.Err == nil {
+		return result, apperrors.NewAPI("听记列表未读取完整，缺少安全的续页位置",
+			apperrors.WithOperation("minutes/list_by_keyword_and_time_range"),
+			apperrors.WithFailureStage("pagination"), apperrors.WithReason(string(outcome.StopReason)),
+			apperrors.WithExecutionStarted(true))
 	}
+	return result, outcome.Err
 }
 
 func minutesListPayload(scope string, result minutesListCollection) map[string]any {
@@ -338,6 +346,11 @@ func minutesListPayload(scope string, result minutesListCollection) map[string]a
 		"scope": scope, "count": len(result.Rows), "minutes": result.Rows,
 		"pages": result.Pages, "complete": result.Complete, "endpointExhausted": result.EndpointExhausted,
 	}
+	reason := result.StopReason
+	if !result.Complete && reason == paging.StopComplete {
+		reason = paging.StopSinglePage
+	}
+	helpers.AddPagingOutcome(payload, paging.Result{Complete: result.Complete, StopReason: reason, Warnings: result.Warnings})
 	if result.NextToken != "" {
 		payload["nextToken"] = result.NextToken
 	}

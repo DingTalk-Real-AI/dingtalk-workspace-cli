@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	stdimage "image"
 	"image/png"
@@ -102,9 +103,7 @@ func TestAgentExamplesDryRun(t *testing.T) {
 		selected++
 		execution := execution
 		t.Run(fmt.Sprintf("%s/%d", strings.ReplaceAll(execution.CanonicalPath, ".", "/"), execution.Index), func(t *testing.T) {
-			if strings.HasPrefix(execution.CanonicalPath, "ec.") {
-				seedECGrayDiscoveryFixture(t, t.TempDir())
-			}
+			seedAgentExampleGrayGrant(t, execution.CanonicalPath)
 			if strings.HasPrefix(execution.CanonicalPath, "dev.runner_") {
 				seedRunnerGrayDiscoveryFixture(t, t.TempDir())
 			}
@@ -152,6 +151,23 @@ func TestAgentExamplesDryRun(t *testing.T) {
 	sort.Strings(reasonCodes)
 	for _, reasonCode := range reasonCodes {
 		t.Logf("Agent examples contract_only[%s]=%d", reasonCode, plan.ContractOnlyByReason[cli.AgentExampleReasonCode(reasonCode)])
+	}
+}
+
+// seedAgentExampleGrayGrant enrolls every packaged gray product that owns the
+// example. Gray products are pruned before dispatch unless a discovery grant
+// names them, and this sandbox starts with an empty cache.
+func seedAgentExampleGrayGrant(t *testing.T, canonicalPath string) {
+	t.Helper()
+	products, err := packagedGrayProducts()
+	if err != nil {
+		t.Fatalf("load packaged gray products: %v", err)
+	}
+	for _, product := range products {
+		if strings.HasPrefix(canonicalPath, product.id+".") {
+			seedGrayDiscoveryFixture(t, t.TempDir(), product.id)
+			return
+		}
 	}
 }
 
@@ -338,6 +354,7 @@ func newAgentExampleFiles(t testing.TB, root string) agentExampleFiles {
 		t.Fatal(err)
 	}
 	for path, content := range map[string][]byte{
+		filepath.Join(root, "body.json"):                         []byte(`["root",{},["p",{},["span",{},"预览"]]]`),
 		filepath.Join(root, "ai-interview-invite.json"):          []byte(`{"candidateInfoList":[{"candidateId":"c","jobId":"j","bizFlowId":"f"}],"sendSms":false,"sendMail":false}`),
 		filepath.Join(root, "ai-interview-question-add.json"):    []byte(`{"questionGroupCode":"PROFESSIONAL_SKILL","description":"请介绍仓库管理经验","examinationPoint":"仓库管理","evaluationMethod":"SCORING","questionType":"QUESTION_ANSWER","answerTime":180000}`),
 		filepath.Join(root, "ai-interview-question-update.json"): []byte(`{"description":"请介绍仓库管理经验","examinationPoint":"仓库管理","evaluationMethod":"SCORING","questionType":"QUESTION_ANSWER","answerTime":180000,"options":[],"optionReferenceAnswer":[],"textReferenceAnswer":""}`),
@@ -515,6 +532,19 @@ func agentExampleDryRunObserved(capture agentExampleCapture) bool {
 }
 
 func agentExampleDryRunEvidence(capture agentExampleCapture) (string, bool) {
+	// Legacy doc.create uses its existing nested preview. Require explicit
+	// evidence of non-execution as well as the command-specific plan marker.
+	var doc struct {
+		Operation string
+		Data      struct {
+			Executed    *bool
+			PreviewKind string
+			Create      map[string]any
+		}
+	}
+	if json.Unmarshal([]byte(capture.Output), &doc) == nil && doc.Operation == "doc.create" && doc.Data.Executed != nil && !*doc.Data.Executed && doc.Data.PreviewKind == "plan" && doc.Data.Create != nil {
+		return contract.DryRunPreviewPlan, true
+	}
 	normalized := strings.ToLower(capture.Output)
 	if agentExampleDryRunJSONPattern.MatchString(capture.Output) && agentExampleDryRunPlanPattern.MatchString(capture.Output) {
 		return contract.DryRunPreviewPlan, true
@@ -728,5 +758,23 @@ func TestAgentExampleChatGroupMuteMemberUsesCommandDryRunPreview(t *testing.T) {
 	}
 	if strings.Contains(capture.Output, `"openDingTalkIds"`) {
 		t.Fatalf("group-mute-member dry-run unexpectedly resolved user IDs remotely\noutput:\n%s", capture.Output)
+	}
+}
+
+func TestCrossPlatformCoverageCommandMetadataDocumentPreview(t *testing.T) {
+	const plan = `{"operation":"doc.create","data":{"executed":false,"previewKind":"plan","create":{"name":"demo"}}}`
+	if kind, ok := agentExampleDryRunEvidence(agentExampleCapture{Output: plan}); !ok || kind != contract.DryRunPreviewPlan {
+		t.Fatalf("missing document preview: %q, %v", kind, ok)
+	}
+	for _, invalid := range []string{
+		strings.Replace(plan, "false", "true", 1),
+		strings.Replace(plan, "doc.create", "doc.read", 1),
+		strings.Replace(plan, "executed", "complete", 1),
+		strings.Replace(plan, "previewKind", "status", 1),
+		strings.Replace(plan, `"create"`, `"details"`, 1),
+	} {
+		if agentExampleDryRunObserved(agentExampleCapture{Output: invalid}) {
+			t.Fatalf("accepted incomplete or executed document preview: %s", invalid)
+		}
 	}
 }

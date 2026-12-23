@@ -21,7 +21,6 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
@@ -85,7 +84,7 @@ var ChatSearch = shortcut.Shortcut{
 		{Name: "size", Type: shortcut.FlagInt, Desc: "--limit 的旧版别名", Hidden: true},
 		{Name: "cursor", Type: shortcut.FlagString, Default: "0", Desc: "分页游标，翻页传 nextCursor"},
 		{Name: "page-token", Type: shortcut.FlagString, Desc: "--cursor 的 Lark 对齐别名"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部群搜索分页；--page-limit 仅与 --page-all 一起使用且范围 1-500"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部群搜索分页；--page-limit 仅与 --page-all 一起使用且范围 1-500。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 		{Name: "exclude-muted", Type: shortcut.FlagBool, Desc: "排除已设置免打扰的群聊"},
 		{Name: "group-type", Type: shortcut.FlagString, Desc: "按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；大小写与首尾空白自动归一化；不传保持原范围"},
@@ -196,163 +195,18 @@ func executeChatSearch(rt *shortcut.RuntimeContext) error {
 	query := strings.TrimSpace(rt.StrFirst("query", "keyword"))
 	groupType, _ := chatSearchGroupType(rt)
 	pageSize := chatSearchPageSize(rt)
-	requestPageSize := pageSize
-	pageLimit := 1
-	if groupSearchNeedsScan(rt) {
-		pageLimit = rt.Int("page-limit")
-	}
 	cursor := chatSearchStartCursor(rt)
 	if rt.DryRun() {
 		return rt.CallMCP("search_groups", chatSearchRequestParams(query, pageSize, cursor, rt.Bool("exclude-muted"), groupType))
 	}
-	initialCursor := cursor
-	seenCursors := map[string]bool{cursor: true}
-	seenChats := map[string]bool{}
-	chats := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	paginationKnown := true
-	complete := false
-	hasMore := false
-	nextCursor := ""
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	maxWindowProbeUsed := false
-	completionEvidence := ""
-
-	for pagesFetched < pageLimit {
-		if pagesFetched > 0 {
-			if err := shortcut.WaitAutoPageDelay(rt); err != nil {
-				failures = append(failures, map[string]any{"stage": "delay", "error": err.Error()})
-				stopReason = "delay_interrupted"
-				break
-			}
-		}
-		params := chatSearchRequestParams(query, requestPageSize, cursor, rt.Bool("exclude-muted"), groupType)
-		data, err := rt.CallMCPData("im", "search_groups", params)
-		if err != nil {
-			if pagesFetched == 0 {
-				return err
-			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "cursor": cursor, "error": err.Error(),
-			})
-			stopReason = "read_failure"
-			break
-		}
-		pagesFetched++
-		if _, shapeErr := StrictChatCollection(data, "groups", "chats", "items", "list"); shapeErr != nil {
-			return shapeErr
-		}
-		pageItems := chatSearchItems(data)
-		for _, row := range pageItems {
-			if shortcutString(row, "openConversationId") == "" {
-				return apperrors.NewAPI("群搜索结果缺少稳定会话ID")
-			}
-		}
-		for _, chat := range pageItems {
-			id := strings.TrimSpace(fmt.Sprint(chat["openConversationId"]))
-			if id != "" && id != "<nil>" && seenChats[id] {
-				continue
-			}
-			if id != "" && id != "<nil>" {
-				seenChats[id] = true
-			}
-			chats = append(chats, chat)
-		}
-
-		page := chatmsg.Pagination(data)
-		pageHasMore, hasMoreKnown := page["hasMore"].(bool)
-		nextCursor = chatSearchCursorString(page["nextCursor"])
-		if !hasMoreKnown {
-			switch {
-			case nextCursor != "":
-				pageHasMore = true
-			case len(pageItems) < requestPageSize:
-				paginationKnown = false
-				complete = true
-				hasMore = false
-				stopReason = "legacy_short_page"
-			default:
-				paginationKnown = false
-				failures = append(failures, map[string]any{
-					"page": pagesFetched, "stage": "pagination",
-					"error": "群搜索返回满页结果但缺少 hasMore/nextCursor，无法证明结果完整",
-				})
-				stopReason = "pagination_error"
-			}
-			if complete || len(failures) > 0 {
-				break
-			}
-		}
-		hasMore = pageHasMore
-		if !hasMore {
-			// A full first page with hasMore=false/no cursor is the live legacy
-			// shape that can hide additional rows. Once a prior page supplied a
-			// valid continuation cursor, its terminal hasMore=false is trustworthy.
-			fullPageWithoutCursor := len(pageItems) >= requestPageSize && nextCursor == "" &&
-				(pagesFetched == 1 || (maxWindowProbeUsed && pagesFetched == 2))
-			if fullPageWithoutCursor {
-				paginationKnown = false
-				if groupSearchNeedsScan(rt) && initialCursor == "0" && !maxWindowProbeUsed && requestPageSize < chatSearchMaxWindowSize && pagesFetched < pageLimit {
-					maxWindowProbeUsed = true
-					requestPageSize = chatSearchMaxWindowSize
-					cursor = initialCursor
-					stopReason = "max_window_probe"
-					continue
-				}
-				if !groupSearchNeedsScan(rt) {
-					complete = false
-					stopReason = "single_page_full_untrusted"
-					break
-				}
-				if pagesFetched >= pageLimit && requestPageSize < chatSearchMaxWindowSize {
-					truncatedByPageLimit = true
-					complete = false
-					stopReason = "page_limit"
-					break
-				}
-				failures = append(failures, map[string]any{
-					"page": pagesFetched, "stage": "pagination",
-					"error": "群搜索在最大窗口仍返回满页且没有可用 nextCursor，无法证明结果完整",
-				})
-				complete = false
-				stopReason = "pagination_error"
-				break
-			}
-			complete = true
-			nextCursor = ""
-			if maxWindowProbeUsed {
-				paginationKnown = false
-				completionEvidence = "max_window_short_page"
-				stopReason = "max_window_short_page"
-			} else {
-				completionEvidence = "backend_has_more_false_short_page"
-				stopReason = "source_complete"
-			}
-			break
-		}
-		if nextCursor == "" || seenCursors[nextCursor] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "群搜索返回 hasMore=true，但 nextCursor 缺失或未前进",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if !groupSearchNeedsScan(rt) {
-			stopReason = "single_page"
-			break
-		}
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
-	}
-
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit {
-		truncatedByPageLimit = groupSearchNeedsScan(rt)
-		if truncatedByPageLimit {
-			stopReason = "page_limit"
-		}
+	chats, payload, readErr := readChatWindow(rt, chatWindow{
+		tool: "search_groups", initial: cursor, size: pageSize, maxSize: chatSearchMaxWindowSize, scan: groupSearchNeedsScan(rt),
+		params: func(cursor string, size int) map[string]any {
+			return chatSearchRequestParams(query, size, cursor, rt.Bool("exclude-muted"), groupType)
+		},
+	})
+	if payload == nil {
+		return readErr
 	}
 	chats, filterErr := filterVerifiedGroups(rt, chats)
 	if filterErr != nil {
@@ -361,27 +215,8 @@ func executeChatSearch(rt *shortcut.RuntimeContext) error {
 	if err := sortVerifiedGroups(chats, rt.Str("sort"), false); err != nil {
 		return err
 	}
-	payload := map[string]any{
-		"query":                query,
-		"sortScope":            "returned_items",
-		"count":                len(chats),
-		"chats":                chats,
-		"pagesFetched":         pagesFetched,
-		"paginationKnown":      paginationKnown,
-		"complete":             complete && len(failures) == 0,
-		"hasMore":              hasMore,
-		"nextCursor":           nextCursor,
-		"stopReason":           stopReason,
-		"truncatedByPageLimit": truncatedByPageLimit,
-		"failedCount":          len(failures),
-		"failures":             failures,
-		"partial":              len(failures) > 0 && len(chats) > 0,
-		"requestedPageSize":    pageSize,
-		"effectivePageSize":    requestPageSize,
-	}
-	if completionEvidence != "" {
-		payload["completionEvidence"] = completionEvidence
-	}
+	payload["query"], payload["chats"], payload["count"] = query, chats, len(chats)
+	payload["partial"] = readErr != nil && len(chats) > 0
 	if rt.Bool("exclude-muted") || groupType != "" {
 		filter := map[string]any{}
 		if rt.Bool("exclude-muted") {
@@ -392,22 +227,7 @@ func executeChatSearch(rt *shortcut.RuntimeContext) error {
 		}
 		payload["filter"] = filter
 	}
-	if err := rt.Output(payload); err != nil {
-		return err
-	}
-	if len(failures) > 0 {
-		return apperrors.NewAPI(
-			fmt.Sprintf("群搜索分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-			apperrors.WithOperation("im/search_groups"),
-			apperrors.WithReason("chat_search_incomplete"),
-			apperrors.WithOrigin("mcp_gateway"),
-			apperrors.WithFailureStage("pagination"),
-			apperrors.WithExecutionStarted(true),
-			apperrors.WithRetryable(true),
-			apperrors.WithHint("请根据 failures 和 nextCursor 重试"),
-		)
-	}
-	return nil
+	return OutputList(rt, payload, readErr)
 }
 
 func chatSearchItems(data map[string]any) []map[string]any {
@@ -963,7 +783,7 @@ var ChatListAll = shortcut.Shortcut{
 	Flags: append([]shortcut.Flag{
 		{Name: "limit", Type: shortcut.FlagInt, Default: "100", Desc: "每页返回数量；--limit 必须在 1-200 之间"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，翻页传 nextCursor"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿 nextCursor 自动读取全部已加入群；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿 nextCursor 自动读取全部已加入群；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 	}, shortcut.AutoPageControlFlags()...),
 	Constraints: append([]shortcut.Constraint{
@@ -1006,10 +826,7 @@ func executeChatListAll(rt *shortcut.RuntimeContext) error {
 	}
 	if rt.Bool("page-all") {
 		payload, err := readAllChatListAll(rt, params)
-		if outputErr := rt.Output(payload); outputErr != nil {
-			return outputErr
-		}
-		return err
+		return OutputList(rt, payload, err)
 	}
 	data, err := rt.CallMCPData("im", "list_my_groups_pagination", params)
 	if err != nil {
@@ -1019,6 +836,7 @@ func executeChatListAll(rt *shortcut.RuntimeContext) error {
 	payload := map[string]any{"count": len(groups), "groups": groups}
 	chatmsg.ApplyPagination(payload, data)
 	payload["pagesFetched"] = 1
+	payload["warnings"] = []string{}
 	if payload["complete"] == true {
 		payload["stopReason"] = "source_complete"
 	} else {
@@ -1028,151 +846,28 @@ func executeChatListAll(rt *shortcut.RuntimeContext) error {
 }
 
 func readAllChatListAll(rt *shortcut.RuntimeContext, baseParams map[string]any) (map[string]any, error) {
-	pageLimit := rt.Int("page-limit")
-	cursorValue := baseParams["cursor"]
-	cursorKey := chatListAllCursorString(cursorValue)
-	if cursorKey == "" {
-		cursorKey = "0"
-	}
-	seenCursors := map[string]bool{cursorKey: true}
-	seenGroups := map[string]bool{}
-	allGroups := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	complete := false
-	hasMore := false
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	truncatedByResultLimit := false
-	paginationKnown := true
-	var nextCursor any
-
-	for pagesFetched < pageLimit {
-		if pagesFetched > 0 {
-			if err := shortcut.WaitAutoPageDelay(rt); err != nil {
-				failures = append(failures, map[string]any{
-					"page": pagesFetched + 1, "stage": "delay", "cursor": cursorKey, "error": err.Error(),
-				})
-				stopReason = "delay_interrupted"
-				break
+	cursor := baseParams["cursor"]
+	size, _ := baseParams["limit"].(int)
+	groups, payload, err := ReadCursorList(rt, CursorList[any]{
+		Product: "im", Tool: "list_my_groups_pagination", Label: "已加入群列表", Size: size, Initial: chatListAllCursorString(cursor),
+		Params: func(size int, next any) map[string]any {
+			params := map[string]any{"limit": size}
+			if next == nil {
+				next = cursor
 			}
-		}
-		pageSize, _ := baseParams["limit"].(int)
-		params := map[string]any{"limit": shortcut.AutoPageRequestSize(rt, pageSize, len(allGroups))}
-		if cursorKey != "0" {
-			params["cursor"] = cursorValue
-		}
-		data, err := rt.CallMCPData("im", "list_my_groups_pagination", params)
-		if err != nil {
-			if pagesFetched == 0 {
-				return nil, err
+			if chatListAllCursorString(next) != "" {
+				params["cursor"] = next
 			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "cursor": cursorKey, "error": err.Error(),
-			})
-			stopReason = "read_failure"
-			break
-		}
-		pagesFetched++
-		pageGroups := chatListAllProject(data)
-		overflowOnPage := false
-		for _, group := range pageGroups {
-			id := strings.TrimSpace(fmt.Sprint(group["openConversationId"]))
-			if id == "<nil>" {
-				id = ""
-			}
-			if id != "" && seenGroups[id] {
-				continue
-			}
-			if id != "" {
-				seenGroups[id] = true
-			}
-			if maxItems := rt.Int("max-items"); maxItems > 0 && len(allGroups) >= maxItems {
-				truncatedByResultLimit = true
-				overflowOnPage = true
-				continue
-			}
-			allGroups = append(allGroups, group)
-		}
-
-		page := chatmsg.Pagination(data)
-		pageHasMore, known := page["hasMore"].(bool)
-		if !known {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "已加入群列表下层未返回可靠的 hasMore，无法证明结果完整",
-			})
-			paginationKnown = false
-			stopReason = "pagination_error"
-			break
-		}
-		hasMore = pageHasMore
-		if overflowOnPage {
-			hasMore = true
-			nextCursor = nil
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "已加入群列表下层返回条数超过请求的剩余额度，无法生成不跳项的安全续页游标",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if !hasMore {
-			complete = true
-			nextCursor = nil
-			stopReason = "source_complete"
-			break
-		}
-		nextCursor = page["nextCursor"]
-		nextKey := chatListAllCursorString(nextCursor)
-		if nextKey == "" || seenCursors[nextKey] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "已加入群列表下层返回 hasMore=true，但 nextCursor 缺失、无效或未前进",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		seenCursors[nextKey] = true
-		cursorKey = nextKey
-		cursorValue = nextCursor
-		if maxItems := rt.Int("max-items"); maxItems > 0 && len(allGroups) >= maxItems {
-			truncatedByResultLimit = true
-			stopReason = "result_limit"
-			break
-		}
+			return params
+		},
+		Rows:   chatListAllProject,
+		ID:     func(item map[string]any) string { return shortcutString(item, "openConversationId") },
+		Cursor: func(value any) (string, any) { return chatListAllCursorString(value), value },
+	})
+	if payload != nil {
+		payload["groups"] = groups
 	}
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit && !truncatedByResultLimit {
-		truncatedByPageLimit = true
-		stopReason = "page_limit"
-	}
-
-	payload := map[string]any{
-		"count": len(allGroups), "groups": allGroups,
-		"pagesFetched": pagesFetched, "paginationKnown": paginationKnown,
-		"complete": complete && len(failures) == 0, "hasMore": hasMore,
-		"stopReason": stopReason, "truncatedByPageLimit": truncatedByPageLimit,
-		"truncatedByResultLimit": truncatedByResultLimit,
-		"failedCount":            len(failures), "failures": failures,
-		"partial": len(failures) > 0 && len(allGroups) > 0,
-	}
-	chatmsg.ApplyTruncation(payload)
-	if hasMore && nextCursor != nil {
-		payload["nextCursor"] = nextCursor
-	}
-	if len(failures) == 0 {
-		return payload, nil
-	}
-	return payload, apperrors.NewAPI(
-		fmt.Sprintf("已加入群列表分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-		apperrors.WithOperation("im/list_my_groups_pagination"),
-		apperrors.WithReason("chat_list_all_incomplete"),
-		apperrors.WithOrigin("mcp_gateway"),
-		apperrors.WithFailureStage("pagination"),
-		apperrors.WithExecutionStarted(true),
-		apperrors.WithRetryable(true),
-		apperrors.WithHint("请根据 failures 和 nextCursor 重试"),
-	)
+	return payload, err
 }
 
 func chatListAllCursorString(value any) string {

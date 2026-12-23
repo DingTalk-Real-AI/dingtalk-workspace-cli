@@ -515,7 +515,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"<!-- dws-intent: event.listen.drive -->",
 		"<!-- dws-intent: event.listen.meeting.invited -->",
 		"16 个 EventKey",
-		"75 个公开个人 EventKey",
+		"76 个公开个人 EventKey",
 		"references/event-mail.md",
 		"references/event-yida.md",
 	} {
@@ -594,6 +594,7 @@ func TestStandaloneEventSkillOwnsAllPersonalEventContracts(t *testing.T) {
 		"user_oa_approval_instance_terminated",
 		"user_oa_approval_instance_finished",
 		"user_voip_call_receive_invite",
+		"user_voip_call_ended",
 		"user_todo_task_create",
 		"user_todo_task_update",
 		"user_todo_task_delete",

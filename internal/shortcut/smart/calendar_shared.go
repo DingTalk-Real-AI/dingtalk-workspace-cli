@@ -237,43 +237,8 @@ func calendarSmartEventPage(data map[string]any) ([]map[string]any, bool, string
 	return events, hasMore, next, nil
 }
 
-func calendarSmartBusySlots(data map[string]any) ([]map[string]any, error) {
-	data, err := calendarSmartRequireSuccess(data, "calendar/query_busy_status")
-	if err != nil {
-		return nil, err
-	}
-	entries, ok := data["result"].([]any)
-	if !ok {
-		return nil, calendarSmartError("calendar/query_busy_status", "missing_result", "响应 result 不是显式忙闲数组")
-	}
-	out := make([]map[string]any, 0)
-	for entryIndex, entry := range entries {
-		object, ok := entry.(map[string]any)
-		if !ok || len(object) == 0 {
-			return nil, calendarSmartError("calendar/query_busy_status", "malformed_result_item", fmt.Sprintf("result[%d] 不是非空对象", entryIndex))
-		}
-		rawItems, present := object["scheduleItems"]
-		if !present {
-			return nil, calendarSmartError("calendar/query_busy_status", "missing_schedule_items", fmt.Sprintf("result[%d] 缺少 scheduleItems", entryIndex))
-		}
-		items, ok := rawItems.([]any)
-		if !ok {
-			return nil, calendarSmartError("calendar/query_busy_status", "malformed_schedule_items", fmt.Sprintf("result[%d].scheduleItems 不是数组", entryIndex))
-		}
-		for itemIndex, item := range items {
-			schedule, ok := item.(map[string]any)
-			if !ok || len(schedule) == 0 {
-				return nil, calendarSmartError("calendar/query_busy_status", "malformed_schedule_item", fmt.Sprintf("scheduleItems[%d] 不是非空对象", itemIndex))
-			}
-			start := freebusyDateTime(schedule["start"])
-			end := freebusyDateTime(schedule["end"])
-			if start == nil || end == nil || strings.TrimSpace(fmt.Sprint(start)) == "" || strings.TrimSpace(fmt.Sprint(end)) == "" {
-				return nil, calendarSmartError("calendar/query_busy_status", "malformed_schedule_time", "忙闲条目缺少开始或结束时间")
-			}
-			out = append(out, map[string]any{"start": start, "end": end})
-		}
-	}
-	return out, nil
+func calendarSmartBusySlots(data map[string]any, users ...string) ([]map[string]any, error) {
+	return calendarcompat.BusyResponseSlots(data, users)
 }
 
 func calendarSmartSuggestedSlots(data map[string]any) ([]map[string]any, error) {
@@ -364,18 +329,23 @@ func calendarSmartNotFound(err error) bool {
 }
 
 func calendarSmartValidateRange(start, end string) error {
+	_, _, err := calendarSmartRange(start, end)
+	return err
+}
+
+func calendarSmartRange(start, end string) (time.Time, time.Time, error) {
 	startTime, startErr := time.Parse(time.RFC3339, strings.TrimSpace(start))
 	if startErr != nil {
-		return apperrors.NewValidation("--start 时间格式无效，请使用 RFC3339/ISO8601")
+		return time.Time{}, time.Time{}, apperrors.NewValidation("--start 时间格式无效，请使用 RFC3339/ISO8601")
 	}
 	endTime, endErr := time.Parse(time.RFC3339, strings.TrimSpace(end))
 	if endErr != nil {
-		return apperrors.NewValidation("--end 时间格式无效，请使用 RFC3339/ISO8601")
+		return time.Time{}, time.Time{}, apperrors.NewValidation("--end 时间格式无效，请使用 RFC3339/ISO8601")
 	}
 	if !endTime.After(startTime) {
-		return apperrors.NewValidation("--end 必须晚于 --start")
+		return time.Time{}, time.Time{}, apperrors.NewValidation("--end 必须晚于 --start")
 	}
-	return nil
+	return startTime, endTime, nil
 }
 
 func calendarSmartWriteReceipt(data map[string]any, operation string) error {

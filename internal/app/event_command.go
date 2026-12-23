@@ -90,6 +90,7 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 				contract.SkillDocumentation("日历个人事件", "dingtalk-event", "references/event-calendar.md"),
 				contract.SkillDocumentation("AI 表格对象事件", "dingtalk-event", "references/event-aitable.md"),
 				contract.SkillDocumentation("宜搭个人事件", "dingtalk-event", "references/event-yida.md"),
+				contract.SkillDocumentation("VoIP 通话事件", "dingtalk-event", "references/event-voip.md"),
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
@@ -97,7 +98,7 @@ func newEventCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 			UseWhen: []string{
 				"需要一键监听或按事件码选择订阅宜搭个人审批和表单事件",
 				"需要用企业自建应用凭证向指定企业内 userId 发送该应用的三方事件",
-				"需要实时监听未来发生的个人消息、消息动作、群生命周期、OA 审批任务/实例、VoIP 通话邀请、待办创建/更新/删除、日程创建/新增参与/修改/取消、user_card_action_triggered 互动卡片回调或听记创建/纪要生成事件，或管理个人事件订阅生命周期",
+				"需要实时监听未来发生的个人消息、消息动作、群生命周期、OA 审批任务/实例、VoIP 通话邀请/通话结束、待办创建/更新/删除、日程创建/新增参与/修改/取消、user_card_action_triggered 互动卡片回调、听记创建/纪要生成或会议开始/参会人入会/会议结束事件，或管理个人事件订阅生命周期",
 				"需要监听 AI 表格记录、字段、视图、内部表或仪表盘已提交的增删改通知；查询当前态使用 aitable",
 			},
 			AvoidWhen: []string{
@@ -220,8 +221,13 @@ stderr 告警。
 无需目标参数、必须加 --flatten。room_id 是 MeetingSDK 入会用的会议实例 ID，不要用
 room_code 代替；corp_id 可选，会议无所属组织时省略；sdk_token 是敏感入会凭证且默认
 输出，只把 stdout 安全管道传给入会进程，服务端未签发凭证时整组 sdk_* 字段省略。
-邀请覆盖外部组织成员与 AI 数字员工，不含仅日程邀请；语音通话邀请用
-user_voip_call_receive_invite。
+邀请覆盖外部组织成员与 AI 数字员工，不含仅日程邀请。
+
+VoIP 通话事件使用 user_voip_call_receive_invite（来电邀请）和 user_voip_call_ended
+（1v1 通话及 AI 语音外呼结束），支持单事件或同命令联合监听，无需目标参数，业务消费
+必须加 --flatten，按 biz_id 去重、按 event_time 排序。user_voip_call_ended 输出接通
+状态、end_reason、时长及可选外呼 task_id，含 projection_error 的记录为协议异常，不作为
+业务事件处理；--include-voip-sdk-token 仅对 user_voip_call_receive_invite 生效。
 
 文档节点事件使用 user_drive_node_* 系列（创建/编辑/回收/重命名、评论增删改、
 成员增删改、共享范围变化），--resource-type 指定订阅场域：my_file/my_wiki 无需
@@ -235,7 +241,8 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
   dws event consume user_drive_node_create --resource-type my_file --flatten -f ndjson
   dws event consume user_im_group_member_added --group cid-example --flatten --max-events 1 -f ndjson
   dws event consume user_meeting_started user_meeting_member_joined user_meeting_ended --flatten --duration 5m -f ndjson
-  dws event consume user_meeting_invited --flatten --duration 5m -f ndjson`,
+  dws event consume user_meeting_invited --flatten --duration 5m -f ndjson
+  dws event consume user_voip_call_ended --flatten --duration 5m -f ndjson`,
 		Args:              cobra.ArbitraryArgs,
 		DisableAutoGenTag: true,
 		RunE: func(c *cobra.Command, args []string) error {
@@ -514,6 +521,7 @@ doc/wiki/drive 后续操作。业务消费必须加 --flatten，按 biz_id 去�
 					"需要监听 AI 表格记录、字段、视图、内部表或仪表盘的增删改：user_aitable_<record|field|view|table|dashboard>_<created|updated|deleted>；必须传 --preflight-base-id，由同一身份预检管理员资格与服务端支持范围；按 all 订阅；notification.after 输出创建/更新后的源值，value_format=notable_core，删除仅保留对象标识；按 notification.base_id 关联公开 Base；仅旧消息的 document_id 是内部 docId，不能当 MCP baseId；公开 1.0 正文按 resource.baseId 筛选，遇 projection_error 不处理业务",
 					"需要监听当前用户所在会议的开始（user_meeting_started）、参会人入会（user_meeting_member_joined）或会议结束（user_meeting_ended）通知，必须加 --flatten，按 biz_id 去重，不支持串联同一场会议",
 					"需要接收发给当前用户的会议邀请（user_meeting_invited）并据 room_id 入会，必须加 --flatten；只要邀请意图时优先 event +listen-meeting-invited，sdk_token 默认输出且敏感",
+					"需要监听当前用户参与的 VoIP 来电邀请（user_voip_call_receive_invite）或 1v1 VoIP/AI 语音外呼通话结束（user_voip_call_ended）事件，支持同命令联合监听，无需目标参数，必须加 --flatten，按 biz_id 去重；遇 projection_error 不作为业务事件处理",
 					"需要监听文档节点创建、编辑、重命名、评论、成员变动或共享范围变化（user_drive_node_*），用 --resource-type 指定订阅场域，node_id 可直接对接后续 doc/wiki 操作；订阅需目标资源 manager 及以上权限",
 					"用户显式给出原始 EventKey、Filter DSL、subscribe_id，要求原始 transport envelope，或需要普通 IM facade 不提供的高级多事件控制",
 				},

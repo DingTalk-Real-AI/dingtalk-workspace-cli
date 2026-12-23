@@ -17,7 +17,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 )
+
+const contextUploadTimeoutGuidance = "EC 直传按文件计时，默认 30 分钟。用 --timeout 指定秒数，例如 --timeout 3600 调至 1 小时。低于 1800 秒仍按 30 分钟，最长 24 小时。"
 
 // Only controlled local diagnostics use this type. Never wrap network errors
 // or upload metadata: those can contain temporary credentials and signed URLs.
@@ -27,9 +31,16 @@ func (e contextUploadFailure) Error() string { return string(e) }
 
 // Upload credentials never enter the CLI result or an error string. The HTTP
 // client has no OAuth middleware, redirects, or automatic write retries.
+func newContextUploadClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport:     transport,
+		Timeout:       max(30*time.Minute, helpers.FilePutClientTimeout()),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 func contextSendUpload(ctx context.Context, input contextUploadInput, meta map[string]any) error {
-	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return contextTransferUpload(ctx, input, meta, client.Do)
+	return contextTransferUpload(ctx, input, meta, newContextUploadClient(nil).Do)
 }
 
 func contextTransferUpload(ctx context.Context, input contextUploadInput, meta map[string]any, do func(*http.Request) (*http.Response, error)) error {

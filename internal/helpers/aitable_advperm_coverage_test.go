@@ -40,9 +40,9 @@ func TestCrossPlatformCoverageAITableAdvpermRoleMemberCommandsDispatchExactParam
 	}{
 		{
 			name:     "add members",
-			args:     []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":" U ","memberType":" 2 "}]`},
+			args:     []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":" 9223372036854775807 ","memberType":" 2 "}]`},
 			wantTool: "add_role_members",
-			wantArgs: map[string]any{"baseId": "B", "roleId": "R", "members": []any{map[string]any{"id": "U", "memberType": "2"}}},
+			wantArgs: map[string]any{"baseId": "B", "roleId": "R", "members": []any{map[string]any{"id": "9223372036854775807", "memberType": "2"}}},
 		},
 		{
 			name:     "replace cross org members preserves String and number",
@@ -127,7 +127,7 @@ func TestCrossPlatformCoverageAITableAdvpermRoleMemberCommandsPropagateMCPFailur
 		name string
 		args []string
 	}{
-		{"add members", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"U","memberType":"2"}]`}},
+		{"add members", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":"2"}]`}},
 		{"replace members", []string{"role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]", "--default-role-mode", "0"}},
 		{"copy role", []string{"role-copy", "--base-id", "B", "--source-role-id", "R"}},
 		{"query user roles", []string{"role-query-user", "--base-id", "B"}},
@@ -161,7 +161,7 @@ func TestCrossPlatformCoverageAITableAdvpermDirectRouteSafety(t *testing.T) {
 		tool string
 		args []string
 	}{
-		{"add_role_members", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"U","memberType":"2"}]`}},
+		{"add_role_members", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":"2"}]`}},
 		{"update_role_members", []string{"role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]", "--default-role-mode", "0"}},
 		{"copy_role", []string{"role-copy", "--base-id", "B", "--source-role-id", "R"}},
 		{"query_user_roles", []string{"role-query-user", "--base-id", "B"}},
@@ -237,9 +237,11 @@ func TestCrossPlatformCoverageAITableAdvpermRoleMemberValidation(t *testing.T) {
 		{"add too many members", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", string(tooManyJSON)}, "最多 200"},
 		{"add numeric member type", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":2}]`}, "id 和 memberType"},
 		{"add numeric member id", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":12345,"memberType":"2"}]`}, "id 和 memberType"},
+		{"add negative uid", []string{"role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"-1","memberType":"2"}]`}, "--members[0].id"},
 		{"add missing base", []string{"role-members-add", "--role-id", "R", "--members", "[]"}, "base-id"},
 		{"update missing members", []string{"role-members-update", "--base-id", "B", "--role-id", "R", "--default-role-mode", "0"}, "members"},
 		{"update null members", []string{"role-members-update", "--base-id", "B", "--role-id", "R", "--members", "null", "--default-role-mode", "0"}, "不能是 null"},
+		{"update mixed uids", []string{"role-members-update", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":"2"},{"id":"-1","memberType":"2"}]`, "--default-role-mode", "0"}, "--members[1].id"},
 		{"update missing default mode", []string{"role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]"}, "default-role-mode"},
 		{"update missing base", []string{"role-members-update", "--role-id", "R", "--members", "[]", "--default-role-mode", "0"}, "base-id"},
 		{"update invalid default mode", []string{"role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]", "--default-role-mode", "3"}, "仅支持"},

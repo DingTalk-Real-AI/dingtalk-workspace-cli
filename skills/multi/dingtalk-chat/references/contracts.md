@@ -11,14 +11,24 @@
 
 <!-- DWS_MESSAGE_RESULT_CONTRACT_START -->
 - `version`: `im.message-list.v1`
-- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `messageAiSendFlag`, `contact`, `flowStatus`, `isEmotion`, `emotionType`, `text`, `atOpenDingTalkIds`, `atAll`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
+- `message_fields`: `messageId`, `conversationId`, `threadId`, `sender`, `senderId`, `senderType`, `messageType`, `markdownTitle`, `messageAiSendFlag`, `cardSummaryForModel`, `contact`, `flowStatus`, `isEmotion`, `emotionType`, `readStatus`, `mediaContent`, `text`, `atOpenDingTalkIds`, `atAll`, `createTime`, `updateTime`, `reactions`, `quotedMessage`, `forwarded`, `resourceRefs`
 - `envelope_fields`: `contractVersion`, `messages`, `count`, `resolvedFilters`, `queryRange`, `pagesFetched`, `paginationKnown`, `complete`, `hasMore`, `nextPage`, `stopReason`, `truncated`, `truncatedByPageLimit`, `truncatedByResultLimit`, `failedCount`, `failures`, `partial`, `scope`, `resourceDownloads`
 <!-- DWS_MESSAGE_RESULT_CONTRACT_END -->
+
+`+chat-messages`、`+search-msg` 和 `+messages-mget` 返回服务端提供的 `messageType`。有独立 Markdown 标题时返回 `markdownTitle`，引用和转发子消息各自取值。正文仍在 `text`。
 
 `isEmotion`、`emotionType` 按上游消息层原值独立透传。仅在上游缺少对应键时省略该字段，显式 `false`、`null` 和未知类型值均原样保留。
 系统图片表情通常返回 `true` / `SYSTEM`，自定义收藏图片表情通常返回 `true` / `CUSTOM`。
 上游只返回一个键时仅保留该键。不要从另一字段、正文或图片类型推断表情标记或类型。
 同样覆盖引用及合并转发子消息；`+at-me` 和 `+messages-list-pin` 的独立投影也透传这两个字段。
+
+`+messages-mget` 透传查询者视角的 `readStatus`。`mediaContent` 包含识别类型与状态，
+只有取得转写或 OCR 文本时才带 `text`。文件根据 `resourceRefs` 的文件标识和下载命令获取，
+有文件类型时读取 `fileType`，下载后再将文件交给已有授权的解析入口读取正文。
+
+`--with-message-state` 补查各会话的 Pin 首屏和查询者的收藏首屏。
+匹配到时返回 `pinned` 或 `favorited` 为 `true`。对应列表明确耗尽且未命中时返回 `false`。
+字段缺失时结合 `messageState` 中的查询状态、分页范围和游标判断，首屏之外或查询失败时状态未知。
 
 `atOpenDingTalkIds` 为查询人可用的 @ 对象 ID，`atAll=true` 表示消息包含 @所有人。
 `reactions.details[].replyUsers` 保留昵称列表，`replyUserDetails` 提供 `openDingTalkId` 和可用的 `name`。

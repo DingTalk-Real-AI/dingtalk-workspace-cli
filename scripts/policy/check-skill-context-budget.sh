@@ -6,55 +6,11 @@ cd "$ROOT"
 
 python3 scripts/gen_skill_shortcut_sections.py --check
 
+python3 scripts/policy/skill_context_budget.py
+
 chat_skill="skills/multi/dingtalk-chat/SKILL.md"
 aisearch_skill="skills/multi/dingtalk-aisearch/SKILL.md"
 doc_skill="skills/multi/dingtalk-doc/SKILL.md"
-event_skill="skills/multi/dingtalk-event/SKILL.md"
-runtime_contract="skills/multi/dingtalk-shared/references/runtime-contract.md"
-chat_target_bytes=9500
-chat_max_overage_percent=0
-chat_max_bytes=$((chat_target_bytes * (100 + chat_max_overage_percent) / 100))
-aisearch_max_bytes=9000
-doc_target_bytes=12000
-doc_max_overage_percent=0
-doc_max_bytes=$((doc_target_bytes * (100 + doc_max_overage_percent) / 100))
-event_max_bytes=10000
-runtime_contract_max_bytes=3000
-
-chat_bytes="$(wc -c < "$chat_skill" | tr -d ' ')"
-if [ "$chat_bytes" -gt "$chat_max_bytes" ]; then
-	printf '%s\n' \
-		"skill context budget exceeded: $chat_skill is ${chat_bytes} bytes (target ${chat_target_bytes}, max ${chat_max_bytes} with ${chat_max_overage_percent}% allowance)" >&2
-	exit 1
-fi
-
-aisearch_bytes="$(wc -c < "$aisearch_skill" | tr -d ' ')"
-if [ "$aisearch_bytes" -gt "$aisearch_max_bytes" ]; then
-	printf '%s\n' \
-		"skill context budget exceeded: $aisearch_skill is ${aisearch_bytes} bytes (max ${aisearch_max_bytes})" >&2
-	exit 1
-fi
-
-doc_bytes="$(wc -c < "$doc_skill" | tr -d ' ')"
-if [ "$doc_bytes" -gt "$doc_max_bytes" ]; then
-	printf '%s\n' \
-		"skill context budget exceeded: $doc_skill is ${doc_bytes} bytes (target ${doc_target_bytes}, max ${doc_max_bytes} with ${doc_max_overage_percent}% allowance)" >&2
-	exit 1
-fi
-
-event_bytes="$(wc -c < "$event_skill" | tr -d ' ')"
-if [ "$event_bytes" -gt "$event_max_bytes" ]; then
-	printf '%s\n' \
-		"skill context budget exceeded: $event_skill is ${event_bytes} bytes (max ${event_max_bytes})" >&2
-	exit 1
-fi
-
-runtime_contract_bytes="$(wc -c < "$runtime_contract" | tr -d ' ')"
-if [ "$runtime_contract_bytes" -gt "$runtime_contract_max_bytes" ]; then
-	printf '%s\n' \
-		"skill context budget exceeded: $runtime_contract is ${runtime_contract_bytes} bytes (max ${runtime_contract_max_bytes})" >&2
-	exit 1
-fi
 
 shortcut_rows="$(
 	awk '
@@ -224,5 +180,4 @@ do
 	fi
 done
 
-printf '%s\n' \
-	"skill context budget: ok (chat_bytes=$chat_bytes chat_target=$chat_target_bytes chat_max=$chat_max_bytes chat_allowance=${chat_max_overage_percent}% aisearch_bytes=$aisearch_bytes aisearch_max=$aisearch_max_bytes doc_bytes=$doc_bytes doc_target=$doc_target_bytes doc_max=$doc_max_bytes doc_allowance=${doc_max_overage_percent}% event_bytes=$event_bytes event_max=$event_max_bytes runtime_contract_bytes=$runtime_contract_bytes runtime_contract_max=$runtime_contract_max_bytes shortcut_rows=$shortcut_rows doc_shortcut_rows=$doc_shortcut_rows)"
+printf '%s\n' "skill context routes: ok (shortcut_rows=$shortcut_rows doc_shortcut_rows=$doc_shortcut_rows)"

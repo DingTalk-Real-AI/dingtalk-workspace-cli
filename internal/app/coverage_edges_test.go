@@ -1095,7 +1095,7 @@ func TestCrossPlatformCoverageAuthLoginTokenCommandCoverage(t *testing.T) {
 func TestCrossPlatformCoveragePluginCommandLifecycleCoverage(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -1223,8 +1223,23 @@ func TestCrossPlatformCoveragePluginCommandLifecycleCoverage(t *testing.T) {
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"name":"build-plugin","version":"0.1.0","type":"user","build":{"command":"mkdir -p bin && touch bin/server","output":"bin/server"}}`
-	if err := os.WriteFile(filepath.Join(buildDir, "plugin.json"), []byte(manifest), 0o600); err != nil {
+	buildCommand := "mkdir -p bin && touch bin/server"
+	if runtime.GOOS == "windows" {
+		buildCommand = `mkdir bin && type nul > bin\server`
+	}
+	manifest, err := json.Marshal(map[string]any{
+		"name":    "build-plugin",
+		"version": "0.1.0",
+		"type":    "user",
+		"build": map[string]string{
+			"command": buildCommand,
+			"output":  "bin/server",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "plugin.json"), manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if output, err := run(t, newPluginBuildCommand(), buildDir); err != nil || !strings.Contains(output, "succeeded") {
@@ -1259,7 +1274,7 @@ func TestCrossPlatformCoverageUpgradeCommandHTTPAndDryRunCoverage(t *testing.T) 
 	oldEdition := edition.Get()
 	oldVersion := version
 	t.Cleanup(func() { edition.Override(oldEdition); version = oldVersion })
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	assetName := "dws-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
 	if runtime.GOOS == "windows" {
 		assetName = "dws-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip"

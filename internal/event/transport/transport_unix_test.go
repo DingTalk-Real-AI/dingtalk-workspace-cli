@@ -45,7 +45,7 @@ func shortSecureTempDir(t *testing.T) string {
 	return dir
 }
 
-func TestListen_DialRoundtrip(t *testing.T) {
+func TestCrossPlatformCoverageListenDialRoundtrip(t *testing.T) {
 	path := filepath.Join(shortSecureTempDir(t), "bus.sock")
 	l, err := Listen(path)
 	if err != nil {

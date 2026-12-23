@@ -19,6 +19,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/spf13/cobra"
 )
 
@@ -304,7 +305,7 @@ func newChatThreadListCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list",
 		Short:   "分页列出群聊中的话题主消息",
-		Long:    "分页读取普通群或话题圈中的 Thread 主消息，用于浏览话题列表或概览，不返回某个 Thread 的逐条回复。--conversation-id 传父群 openConversationId；每次返回一页，续页状态通过统一结果的 meta.pagination 返回。如需读取具体回复，使用 chat thread list-replies。",
+		Long:    "分页读取普通群或话题圈中的 Thread 主消息，用于浏览话题列表或概览，不返回某个 Thread 的逐条回复。--conversation-id 传父群 openConversationId；默认返回一页，--page-all 时合并分页并披露 complete、stopReason、warnings；续页状态通过统一结果的 meta.pagination 返回。如需读取具体回复，使用 chat thread list-replies。",
 		Example: `  dws chat thread list --conversation-id <openConversationId> --limit 50`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			conversationID := mustGetFlag(cmd, "conversation-id")
@@ -322,24 +323,7 @@ func newChatThreadListCommand() *cobra.Command {
 			if limit, _ := cmd.Flags().GetInt("limit"); limit > 0 {
 				args["limit"] = limit
 			}
-			if deps.Caller.DryRun() {
-				return storeChatThreadDryRun(cmd, "chat", "list_conversation_message_v2", args)
-			}
-			raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", "list_conversation_message_v2", args)
-			if err != nil {
-				return err
-			}
-			data := map[string]any{}
-			if err := unmarshalJSONUseNumber(raw, &data); err != nil {
-				return chatThreadResponseValidationError("chat/list_conversation_message_v2", err)
-			}
-			items := chatmsg.ListMessageItems(data)
-			payload := projectChatThreadsPayload(items, conversationID)
-			meta, err := chatThreadPaginationMeta("chat/list_conversation_message_v2", data, items, payload["count"].(int), messageDirection(forward))
-			if err != nil {
-				return err
-			}
-			return output.StoreResult(cmd.Context(), output.Success(payload, output.WithMeta(meta)))
+			return runThreadPages(cmd, "list_conversation_message_v2", args, forward, "topics", func(items []map[string]any) map[string]any { return projectChatThreadsPayload(items, conversationID) })
 		},
 	}
 	cmd.Flags().String("conversation-id", "", "会话 openConversationId (必填)")
@@ -349,6 +333,7 @@ func newChatThreadListCommand() *cobra.Command {
 	cmd.Flags().String("direction", "", "时间方向: newer=从给定时间往现在拉，older=从给定时间往以前拉（未传 --time 时默认 older）")
 	cmd.Flags().String("forward", "false", "兼容方向参数")
 	_ = cmd.Flags().MarkHidden("forward")
+	AddPagedMCPFlags(cmd)
 	DeclareLeafMetadata(cmd, LeafSpec{
 		OutputRollout: output.RolloutUnifiedActive,
 		Safety:        contract.SafetySpec{Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"},
@@ -368,7 +353,7 @@ func newChatThreadListCommand() *cobra.Command {
 			Parameters: []contract.ParamDecl{{Name: "conversation-id", Property: "openconversation_id"}, {Name: "time", Property: "time"}, {Name: "direction", Property: "forward"}, {Name: "limit", Property: "limit"}},
 			Result: &contract.ResultSpec{
 				Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess},
-				DataSchema: json.RawMessage(`{"type":"object","description":"群会话中的一页 Thread 主消息","properties":{"topics":{"type":"array","description":"包含 openConvThreadId 的 Thread 主消息","items":{"type":"object","description":"Thread 主消息","additionalProperties":true}},"count":{"type":"integer","description":"当前页 Thread 数量"}},"required":["topics","count"],"additionalProperties":true}`),
+				DataSchema: json.RawMessage(`{"type":"object","description":"群会话中的一页 Thread 主消息","properties":{"complete":{"type":"boolean","description":"自动翻页是否已耗尽"},"stopReason":{"type":"string","description":"自动翻页停止原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string"}},"topics":{"type":"array","description":"包含 openConvThreadId 的 Thread 主消息","items":{"type":"object","description":"Thread 主消息","additionalProperties":true}},"count":{"type":"integer","description":"当前页 Thread 数量"}},"required":["topics","count"],"additionalProperties":true}`),
 			},
 			Pagination: chatThreadCursorPagination(),
 		},
@@ -396,7 +381,7 @@ func newChatThreadListRepliesCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list-replies",
 		Short:   "分页读取指定 Thread 的回复",
-		Long:    "分页读取一个 Thread 的逐条回复，普通群和话题圈均可使用。--conversation-id 传父群 openConversationId，--topic-id 传该 Thread 的 openConvThreadId。每次返回一页；如需自动读取全部页面、排序或下载资源，可使用 chat +thread-replies --page-all。",
+		Long:    "分页读取一个 Thread 的逐条回复，普通群和话题圈均可使用。--conversation-id 传父群 openConversationId，--topic-id 传该 Thread 的 openConvThreadId。默认返回一页；--page-all 时合并分页，检查 complete、stopReason、warnings。排序或下载资源，可使用 chat +thread-replies --page-all。",
 		Example: `  dws chat thread list-replies --conversation-id <openConversationId> --topic-id <openConvThreadId>`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			forward, err := resolveMessageForward(cmd, false)
@@ -414,28 +399,9 @@ func newChatThreadListRepliesCommand() *cobra.Command {
 			if limit, _ := cmd.Flags().GetInt("limit"); limit > 0 {
 				args["pageSize"] = limit
 			}
-			if deps.Caller.DryRun() {
-				return storeChatThreadDryRun(cmd, "chat", "list_topic_replies", args)
-			}
-			raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", "list_topic_replies", args)
-			if err != nil {
-				return err
-			}
-			data := map[string]any{}
-			if err := unmarshalJSONUseNumber(raw, &data); err != nil {
-				return chatThreadResponseValidationError("chat/list_topic_replies", err)
-			}
-			items := chatmsg.ListMessageItems(data)
-			payload := projectAtomicThreadRepliesPayload(
-				items,
-				mustGetFlag(cmd, "conversation-id"),
-				mustGetFlag(cmd, "topic-id"),
-			)
-			meta, err := chatThreadPaginationMeta("chat/list_topic_replies", data, items, len(items), messageDirection(forward))
-			if err != nil {
-				return err
-			}
-			return output.StoreResult(cmd.Context(), output.Success(payload, output.WithMeta(meta)))
+			return runThreadPages(cmd, "list_topic_replies", args, forward, "replies", func(items []map[string]any) map[string]any {
+				return projectAtomicThreadRepliesPayload(items, mustGetFlag(cmd, "conversation-id"), mustGetFlag(cmd, "topic-id"))
+			})
 		},
 	}
 	cmd.Flags().String("conversation-id", "", "父会话 openConversationId (必填)")
@@ -447,6 +413,7 @@ func newChatThreadListRepliesCommand() *cobra.Command {
 	cmd.Flags().String("direction", "", "时间方向: newer=从给定时间往现在拉，older=从给定时间往以前拉（推荐，默认 older）")
 	cmd.Flags().String("forward", "false", "兼容方向参数")
 	_ = cmd.Flags().MarkHidden("forward")
+	AddPagedMCPFlags(cmd)
 	DeclareLeafMetadata(cmd, LeafSpec{
 		OutputRollout: output.RolloutUnifiedActive,
 		Safety:        contract.SafetySpec{Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"},
@@ -463,12 +430,83 @@ func newChatThreadListRepliesCommand() *cobra.Command {
 			Parameters: []contract.ParamDecl{{Name: "conversation-id", Property: "openconversationId"}, {Name: "topic-id", Property: "topicId"}, {Name: "time", Property: "startTime"}, {Name: "direction", Property: "forward"}, {Name: "limit", Property: "pageSize"}},
 			Result: &contract.ResultSpec{
 				Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess},
-				DataSchema: json.RawMessage(`{"type":"object","description":"指定话题的一页回复","properties":{"openConversationId":{"type":"string","description":"父会话 openConversationId"},"openConvThreadId":{"type":"string","description":"话题 openConvThreadId"},"replies":{"type":"array","description":"当前页回复","items":{"type":"object","description":"话题回复","additionalProperties":true}},"count":{"type":"integer","description":"当前页回复数量"}},"required":["openConversationId","openConvThreadId","replies","count"],"additionalProperties":true}`),
+				DataSchema: json.RawMessage(`{"type":"object","description":"指定话题的一页回复","properties":{"complete":{"type":"boolean","description":"自动翻页是否已耗尽"},"stopReason":{"type":"string","description":"自动翻页停止原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string"}},"openConversationId":{"type":"string","description":"父会话 openConversationId"},"openConvThreadId":{"type":"string","description":"话题 openConvThreadId"},"replies":{"type":"array","description":"当前页回复","items":{"type":"object","description":"话题回复","additionalProperties":true}},"count":{"type":"integer","description":"当前页回复数量"}},"required":["openConversationId","openConvThreadId","replies","count"],"additionalProperties":true}`),
 			},
 			Pagination: chatThreadCursorPagination(),
 		},
 	})
 	return cmd
+}
+
+// Thread RPCs use different timestamp fields. Project before counting to avoid
+// charging ordinary group messages against a limit on topic roots.
+func runThreadPages(cmd *cobra.Command, tool string, args map[string]any, forward bool, key string, project func([]map[string]any) map[string]any) error {
+	opts, err := chatPagingOptions(cmd)
+	if err != nil {
+		return err
+	}
+	if deps.Caller.DryRun() {
+		return storeChatThreadDryRun(cmd, "chat", tool, args)
+	}
+	timeKey, sizeKey := "time", "limit"
+	if key == "replies" {
+		timeKey, sizeKey = "startTime", "pageSize"
+	}
+	initial, _ := args[timeKey].(string)
+	seen := map[string]bool{}
+	var payload map[string]any
+	rows := make([]map[string]any, 0)
+	op := "chat/" + tool
+	read := paging.FetchAll(cmd.Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		params := cloneStringAnyMap(args)
+		if cursor != "" {
+			params[timeKey] = cursor
+		}
+		clampPagedCommandPageSize(params, sizeKey, opts.maxItems-len(rows))
+		raw, err := callMCPToolReturnTextOnServer(ctx, "chat", tool, params)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		var data map[string]any
+		if err := unmarshalJSONUseNumber(raw, &data); err != nil {
+			return paging.Page{}, chatThreadResponseValidationError(op, err)
+		}
+		items := chatmsg.ListMessageItems(data)
+		meta, err := chatThreadPaginationMeta(op, data, items, len(items), messageDirection(forward))
+		if err != nil {
+			return paging.Page{}, err
+		}
+		payload = project(items)
+		before := len(rows)
+		for _, row := range payload[key].([]map[string]any) {
+			id := chatmsg.StableMessageID(row)
+			if opts.pageAll && id != "" && seen[id] {
+				continue
+			}
+			seen[id] = true
+			rows = append(rows, row)
+		}
+		return paging.Page{RawCount: len(items), Collected: len(rows) - before, Exhausted: meta.Pagination.EndpointExhausted, NextCursor: meta.Pagination.NextToken}, nil
+	}, paging.Options{InitialCursor: initial, SinglePage: !opts.pageAll, MaxItems: opts.maxItems, PageLimit: opts.pageLimit, InterPageDelay: time.Duration(opts.delayMS) * time.Millisecond})
+	cause := PagingError(read, op)
+	if read.Pages == 0 {
+		return cause
+	}
+	payload[key], payload["count"] = rows[:read.Items], read.Items
+	if opts.pageAll {
+		AddPagingOutcome(payload, read)
+		payload["pagesFetched"], payload["hasMore"] = read.Pages, read.HasMore
+		if read.HasMore {
+			payload["nextPage"] = map[string]any{"time": read.LastCursor, "direction": messageDirection(forward)}
+		}
+		if !output.UsesUnifiedResult(cmd) {
+			return writeChatRead(cmd, payload, read, cause)
+		}
+	}
+	if cause != nil {
+		return PagedFailureForCommand(cmd, cause, payload)
+	}
+	return output.StoreResult(cmd.Context(), output.Success(payload, output.WithMeta(PagingMeta(read))))
 }
 
 func projectAtomicThreadRepliesPayload(items []map[string]any, conversationID, openConvThreadID string) map[string]any {

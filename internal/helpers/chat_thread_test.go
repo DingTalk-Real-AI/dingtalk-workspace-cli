@@ -38,12 +38,16 @@ type chatThreadCaller struct {
 	responses      map[string]string
 	responseQueues map[string][]string
 	errors         map[string]error
+	secondPageErr  error
 	dryRun         bool
 }
 
 func (c *chatThreadCaller) CallTool(_ context.Context, product, tool string, args map[string]any) (*edition.ToolResult, error) {
 	c.calls = append(c.calls, chatThreadCall{product: product, tool: tool, args: args})
 	key := product + "/" + tool
+	if len(c.calls) == 2 && c.secondPageErr != nil {
+		return nil, c.secondPageErr
+	}
 	if err := c.errors[key]; err != nil {
 		return nil, err
 	}
@@ -573,9 +577,9 @@ func TestCrossPlatformCoverageChatThreadPublishesCanonicalParameters(t *testing.
 		"create-group":         {"name", "type", "users"},
 		"send":                 {"ai-tag", "at-all", "at-open-dingtalk-ids", "content", "conversation-id", "file", "idempotency-key", "media-id", "msg-type", "title"},
 		"promote":              {"conversation-id", "message-id"},
-		"list":                 {"conversation-id", "direction", "limit", "time"},
+		"list":                 {"conversation-id", "direction", "limit", "page-all", "page-limit", "max-items", "page-delay", "time"},
 		"reply":                {"ai-tag", "at-all", "at-open-dingtalk-ids", "content", "conversation-id", "file", "idempotency-key", "media-id", "msg-type", "title"},
-		"list-replies":         {"conversation-id", "direction", "limit", "time", "topic-id"},
+		"list-replies":         {"conversation-id", "direction", "limit", "page-all", "page-limit", "max-items", "page-delay", "time", "topic-id"},
 		"forward":              {"dest-conversation-id", "src-conversation-id", "src-msg-id", "src-thread-id"},
 		"recall-message":       {"conversation-id", "message-id"},
 		"add-emoji":            {"conversation-id", "emoji", "message-id"},
@@ -1623,6 +1627,63 @@ func TestCrossPlatformCoverageDetectTopicChannelState(t *testing.T) {
 				t.Fatalf("state = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageChatThreadPaging(t *testing.T) {
+	const tool = "chat/list_topic_replies"
+	const first = `{"result":{"messages":[{"openMessageId":"r1"}],"hasMore":true,"nextCursor":1787000000123}}`
+	const last = `{"result":{"messages":[{"openMessageId":"r1"},{"openMessageId":"r2"}],"hasMore":false}}`
+	flags := []string{"--conversation-id", "cid", "--topic-id", "topic", "--page-all", "--page-delay", "0"}
+	args := append([]string{"thread", "list-replies"}, flags...)
+	for _, path := range [][]string{args, append([]string{"message", "list-topic-replies"}, flags...)} {
+		caller := &chatThreadCaller{responseQueues: map[string][]string{tool: {first, last}}}
+		out, err := executeAtomicThreadCommandOutput(t, caller, path...)
+		if err != nil || len(caller.calls) != 2 || caller.calls[1].args["startTime"] == nil || !bytes.Contains(out, []byte("r2")) || bytes.Count(out, []byte("r1")) != 1 || !bytes.Contains(out, []byte("warnings")) {
+			t.Fatalf("thread merge: %v %s %#v", err, out, caller.calls)
+		}
+	}
+	for code, cause := range map[int]error{1: apperrors.NewAPI("api"), 2: apperrors.NewAuth("expired"), 4: &apperrors.PATError{RawJSON: `{"code":"denied"}`}} {
+		caller := &chatThreadCaller{responses: map[string]string{tool: first}, secondPageErr: cause}
+		out, err := executeAtomicThreadCommandOutput(t, caller, args...)
+		var partial *PagedReadFailure
+		if len(out) != 0 || apperrors.ExitCode(err) != code || !errors.As(err, &partial) || partial.PartialResult["count"] != 1 || partial.PartialResult["nextPage"] == nil {
+			t.Fatalf("page 2: code=%d err=%v partial=%#v stdout=%s", code, err, partial, out)
+		}
+	}
+	for _, args := range [][]string{
+		{"thread", "list", "--conversation-id", "cid", "--page-limit", "2"},
+		{"message", "list-topic-replies", "--conversation-id", "cid", "--topic-id", "topic", "--page-limit", "2"},
+		{"group", "list-all", "--page-all", "--page-limit", "0"},
+	} {
+		caller := &chatThreadCaller{}
+		if err := executeAtomicThreadCommand(t, caller, args...); apperrors.ExitCode(err) != apperrors.ExitCodeValidation || len(caller.calls) != 0 {
+			t.Fatalf("invalid flags: %q %v", args, err)
+		}
+	}
+	caller := &chatThreadCaller{responseQueues: map[string][]string{"im/list_my_groups_pagination": {
+		`{"result":{"groups":[{"openConversationId":"g1"}],"hasMore":true,"nextCursor":"n"}}`,
+		`{"result":{"groups":[{"openConversationId":"g2"}],"hasMore":false}}`,
+	}}}
+	out, err := executeAtomicThreadCommandOutput(t, caller, "group", "list-all", "--page-all", "--page-delay", "0")
+	if err != nil || len(caller.calls) != 2 || caller.calls[1].args["cursor"] != "n" || !bytes.Contains(out, []byte("g2")) {
+		t.Fatalf("groups: %v %s %#v", err, out, caller.calls)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingGroupShapes(t *testing.T) {
+	for _, bad := range []string{"invalid", `{"result":{"groups":[]}}`, `{"result":{"hasMore":false}}`} {
+		if _, _, _, _, err := parseChatGroupsPage(bad); apperrors.ExitCode(err) != 1 {
+			t.Fatalf("bad response %q: %v", bad, err)
+		}
+	}
+	caller := &chatThreadCaller{responseQueues: map[string][]string{"im/search_groups": {
+		`{"result":[{"openConversationId":"first"}],"hasMore":true,"nextCursor":"b"}`,
+		`{"result":{"chats":[{"openConversationId":"last"}],"hasMore":false}}`,
+	}}}
+	out, err := executeAtomicThreadCommandOutput(t, caller, "search", "--query", "项目", "--page-all", "--page-delay", "0")
+	if err != nil || len(caller.calls) != 2 || caller.calls[1].args["cursor"] != "b" || !bytes.Contains(out, []byte("first")) || !bytes.Contains(out, []byte("last")) {
+		t.Fatalf("search: %v %s %#v", err, out, caller.calls)
 	}
 }
 

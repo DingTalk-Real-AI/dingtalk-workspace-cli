@@ -61,12 +61,13 @@ func TestCrossPlatformCoverageNewPreParseValidationErrorPreservesAuthoritativeEr
 
 func TestCrossPlatformCoverageLeadingPersistentFlagVariantsReachTheRealCommand(t *testing.T) {
 	tests := []struct {
-		name string
-		args []string
+		name   string
+		reject bool
+		args   []string
 	}{
 		{name: "camel case", args: []string{"--dryRun", "chat", "bot", "find", "--help"}},
-		{name: "fuzzy boolean", args: []string{"--dry-rnu", "chat", "bot", "find", "--help"}},
-		{name: "fuzzy value", args: []string{"--profle", "corp:user", "chat", "bot", "find", "--help"}},
+		{name: "fuzzy boolean", reject: true, args: []string{"--dry-rnu", "chat", "bot", "find", "--help"}},
+		{name: "fuzzy value", reject: true, args: []string{"--profle", "corp:user", "chat", "bot", "find", "--help"}},
 		{name: "sticky value", args: []string{"--timeout30", "chat", "bot", "find", "--help"}},
 		{name: "sticky boolean value", args: []string{"--verbosefalse", "chat", "bot", "find", "--help"}},
 	}
@@ -76,12 +77,25 @@ func TestCrossPlatformCoverageLeadingPersistentFlagVariantsReachTheRealCommand(t
 			root := NewSchemaSourceRootCommand()
 			root.SetOut(io.Discard)
 			root.SetErr(io.Discard)
+			root.SetArgs(test.args)
 			ctx, err := pipeline.RunPreParseArgs(root, newPipelineEngine(), test.args)
 			if err != nil {
 				t.Fatalf("RunPreParseArgs(%v) error = %v", test.args, err)
 			}
-			if ctx == nil || ctx.Command != "dws chat bot find" || len(ctx.Corrections) == 0 {
+			if ctx == nil || ctx.Command != "dws chat bot find" {
 				t.Fatalf("RunPreParseArgs(%v) context = %#v", test.args, ctx)
+			}
+			if test.reject {
+				if !slices.Equal(ctx.Args, test.args) {
+					t.Fatalf("global typo rewritten: %v", ctx.Args)
+				}
+				if err := root.Execute(); err == nil || apperrors.ExitCode(err) != 3 {
+					t.Fatalf("global typo executed: %v", err)
+				}
+				return
+			}
+			if len(ctx.Corrections) == 0 {
+				t.Fatal("expected spelling normalization")
 			}
 			if err := root.Execute(); err != nil {
 				t.Fatalf("corrected leading persistent flag failed: %v", err)
@@ -103,11 +117,11 @@ func TestCrossPlatformCoverageFuzzyRootBooleanBetweenGroupAndLeafKeepsLeafPrePar
 		t.Fatalf("RunPreParseArgs(%v) error = %v", args, err)
 	}
 	if ctx == nil || ctx.Command != "dws aisearch enterprise" ||
-		!slices.Contains(ctx.Args, "--yes") || !slices.Contains(ctx.Args, "--types") || !slices.Contains(ctx.Args, "--time-range") {
+		!slices.Contains(ctx.Args, "--yess") || !slices.Contains(ctx.Args, "--types") || !slices.Contains(ctx.Args, "--time-range") {
 		t.Fatalf("group-middle fuzzy flag skipped leaf PreParse: context=%#v", ctx)
 	}
-	if err := root.Execute(); err != nil {
-		t.Fatalf("corrected group-middle persistent flag failed: %v", err)
+	if err := root.Execute(); err == nil || apperrors.ExitCode(err) != 3 {
+		t.Fatalf("misspelled group-middle persistent flag: %v", err)
 	}
 }
 

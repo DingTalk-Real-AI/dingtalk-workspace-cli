@@ -4,6 +4,8 @@
 
 本文件只在必须使用原子命令、需要确认 URL/参数边界，或 Shortcut 无法表达底层控制时读取。Golden Route 已能完成任务时不要降级为手写多步原子调用。
 
+读取 `+transcript` 后检查 `data.complete`、`stopReason` 和 `warnings`。后续页失败时从 `error.details.partialResult` 取得已读段落。续读时从成功结果的 `meta.pagination.next_token` 或失败结果的 `error.details.partialResult.nextToken` 取有效游标，没有有效游标就停止。即使首次省略了 `--id`，续读也必须用上次返回的 `taskUuid` 显式传入 `--id <taskUuid>`，保持原 `--direction` 并传入 `--cursor`，避免新听记出现后错用游标。
+
 ## Reference 与脚本索引
 
 本页同时是 Minutes 的二级导航页。根 Skill 只链接任务级入口；需要继续下钻时，从这里进入一个最精确的 Reference，不要一次预读多个文件。
@@ -59,6 +61,8 @@ dws minutes <group> <leaf> --help
 | `minutes list mine` | 我创建的 | 单页接口；继续读取必须透传真实 cursor/nextToken |
 | `minutes list shared` | 共享给我的 | 单页接口；继续读取必须透传真实 cursor/nextToken |
 | `minutes list all` | 后端 noLimit 视图 | 不能仅凭该端点宣称等于完整 `mine + shared` |
+
+无筛选条件的 `dws minutes +search` 默认列出最近听记。预览不能证明全量。`--page-limit` 必须配合 `--page-all` 使用。`--scope all --page-all --page-limit 3` 会分别读取 `mine` 和 `shared`，每个范围最多 3 页。核对 `complete`、`stopReason` 和 `warnings`，中途失败从 `partialResult` 查看已读听记。
 
 完整检索优先用 `+search --page-all` 或 `+list-* --page-all`。这些 Shortcut 使用统一结果信封：业务集合与范围完整性位于 `data.scope/count/minutes/pages/complete`，端点耗尽与续页信息位于 `meta.pagination.endpoint_exhausted/next_token`。原子列表只有一页，必须解析真实 `itemList`，不能把未知响应形态当空数组。
 

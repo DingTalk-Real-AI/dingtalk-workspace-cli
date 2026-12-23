@@ -140,6 +140,7 @@ func TestCrossPlatformCoverageCalendarSmartReadCommands(t *testing.T) {
 	}
 	suggest := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{
 		"contact/search_contact_by_key_word":  {{text: smartContact().text}},
+		"calendar/query_busy_status":          {{text: `{"success":true,"result":[{"userId":"user-placeholder","scheduleItems":[]}]}`}},
 		"calendar/list_suggested_event_times": {{text: `{"success":true,"result":{"recommendEventTimes":[]}}`}},
 	}}
 	if _, _, err := runCalendarSmartCLI(t, suggest, "calendar", "+suggest-time", "--with", "fixture person", "--start", smartCoverageStart, "--end", smartCoverageEnd, "--duration", "30"); err != nil {

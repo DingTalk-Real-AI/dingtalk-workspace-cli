@@ -12,6 +12,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,6 +97,13 @@ func TestCrossPlatformCoverageInsertImageUploadAppendAndReadback(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageInsertImageStandaloneUploadAppendAndReadback(t *testing.T) {
+	if os.Getenv("DWS_AGENT_PRODUCT") != "qwenwork" {
+		child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+		child.Env = append(os.Environ(), "DWS_AGENT_PRODUCT=qwenwork")
+		if result, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("qwenwork image append: %v\n%s", err, result)
+		}
+	}
 	file := testPNG(t)
 	testseam.Swap(t, &newImageNodeID, func() string { return "fixed" })
 	testseam.Swap(t, &imageReceiptDirectory, func() (string, error) { return t.TempDir(), nil })
@@ -107,7 +115,11 @@ func TestCrossPlatformCoverageInsertImageStandaloneUploadAppendAndReadback(t *te
 		"get_doc_attachment_upload_info": {`{"uploadUrl":"https://upload.example.test/token","resourceId":"res-1","resourceUrl":"https://resource.example.test/image.png"}`},
 		toolUpdateStandalone:             {validStandaloneWhiteboardUpdateResponse("wb", "append", 3, 4, []string{"image-fixed"}, []string{"real-image"}, 0)},
 	}}
-	raw, err := runWhiteboardCoverageOutput(t, InsertImage, caller, "", "--node", "wb", "--page-id", "page-1", "--file", file, "--yes")
+	args := []string{"--node", "wb", "--page-id", "page-1", "--file", file}
+	if os.Getenv("DWS_AGENT_PRODUCT") != "qwenwork" {
+		args = append(args, "--yes")
+	}
+	raw, err := runWhiteboardCoverageOutput(t, InsertImage, caller, "", args...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,11 +6,11 @@ package minutes
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/spf13/cobra"
@@ -148,10 +148,13 @@ func TestCrossPlatformCoverageMinutesListPaginationFailsClosedE2E(t *testing.T) 
 				`{"success":true,"result":{"itemList":[{"taskUuid":"u2"}],"hasNext":true,"nextToken":"same"}}`,
 			},
 		}}
-		payload, raw, err := runMinutesAlignmentCLI(t, caller, "minutes", "+list-mine", "--page-all")
-		pagination := minutesPaginationFromOutput(t, raw)
-		if err == nil || payload["outcome"] != "failure" || pagination["next_token"] != "same" || pagination["endpoint_exhausted"] != false {
-			t.Fatalf("cycle payload=%#v err=%v", payload, err)
+		_, raw, err := runMinutesAlignmentCLI(t, caller, "minutes", "+list-mine", "--page-all")
+		var f *helpers.PagedReadFailure
+		if !errors.As(err, &f) || raw != "" || f.PartialResult["complete"] != false || f.PartialResult["stopReason"] != "cursor_cycle" || f.PartialResult["count"] != 2 {
+			t.Fatalf("invalid partial result: %#v, output=%s", err, raw)
+		}
+		if f.PartialResult["nextToken"] != nil {
+			t.Fatal("unsafe continuation")
 		}
 	})
 
@@ -159,10 +162,13 @@ func TestCrossPlatformCoverageMinutesListPaginationFailsClosedE2E(t *testing.T) 
 		caller := &minutesE2ECaller{responses: map[string][]string{
 			"minutes/list_by_keyword_and_time_range": {`{"success":true,"result":{"itemList":[{"taskUuid":"u1"}],"hasNext":true,"nextToken":"n2"}}`},
 		}}
-		payload, raw, err := runMinutesAlignmentCLI(t, caller, "minutes", "+list-shared", "--page-all", "--page-limit", "1")
-		pagination := minutesPaginationFromOutput(t, raw)
-		if err == nil || payload["outcome"] != "failure" || pagination["next_token"] != "n2" || pagination["endpoint_exhausted"] != false {
-			t.Fatalf("limit payload=%#v err=%v", payload, err)
+		_, raw, err := runMinutesAlignmentCLI(t, caller, "minutes", "+list-shared", "--page-all", "--page-limit", "1")
+		var f *helpers.PagedReadFailure
+		if !errors.As(err, &f) || raw != "" || f.PartialResult["complete"] != false || f.PartialResult["stopReason"] != "page_limit" || f.PartialResult["count"] != 1 {
+			t.Fatalf("invalid partial result: %#v, output=%s", err, raw)
+		}
+		if f.PartialResult["nextToken"] != "n2" {
+			t.Fatal("lost continuation")
 		}
 	})
 
@@ -173,17 +179,13 @@ func TestCrossPlatformCoverageMinutesListPaginationFailsClosedE2E(t *testing.T) 
 			},
 			failAt: map[string]int{"minutes/list_by_keyword_and_time_range": 2},
 		}
-		payload, raw, err := runMinutesAlignmentCLI(t, caller, "minutes", "+list-all", "--page-all")
-		if err == nil || payload["outcome"] != "failure" {
-			t.Fatalf("aggregate failure payload=%#v err=%v", payload, err)
+		_, raw, err := runMinutesAlignmentCLI(t, caller, "minutes", "+list-all", "--page-all")
+		var f *helpers.PagedReadFailure
+		if !errors.As(err, &f) || raw != "" || f.PartialResult["complete"] != false || f.PartialResult["stopReason"] != "fetch_error" || f.PartialResult["count"] != 1 {
+			t.Fatalf("invalid partial result: %#v, output=%s", err, raw)
 		}
-		var envelope map[string]any
-		if decodeErr := json.Unmarshal([]byte(raw), &envelope); decodeErr != nil {
-			t.Fatal(decodeErr)
-		}
-		meta, _ := envelope["meta"].(map[string]any)
-		if meta == nil || meta["pagination"] != nil {
-			t.Fatalf("aggregate failure published non-reusable cursor: %#v", envelope)
+		if f.PartialResult["nextToken"] != nil {
+			t.Fatal("unsafe continuation")
 		}
 	})
 

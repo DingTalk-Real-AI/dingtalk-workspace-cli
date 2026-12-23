@@ -20,6 +20,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	outputpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
@@ -30,6 +31,63 @@ type whiteboardTestCall struct {
 	server string
 	tool   string
 	args   map[string]any
+}
+
+func TestCrossPlatformCoverageWhiteboardAtomicUpdateUnconfirmedResponse(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		for _, overwrite := range []bool{false, true} {
+			for _, body := range []string{"", "  ", `{}`, `null`, `{`, `[]`, `{} {}`, `{"resultJson":"{"}`} {
+				t.Run(fmt.Sprintf("embedded=%t/overwrite=%t/body=%q", embedded, overwrite, body), func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), "source.json")
+					source := fmt.Sprintf(`{"overwrite":%t,"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"group","x":10}]}}`, overwrite)
+					if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+						t.Fatal(err)
+					}
+					caller := &whiteboardTestCaller{format: "json", response: func(whiteboardTestCall, int) string { return body }}
+					out := installWhiteboardTestCaller(t, caller)
+					cmd := newWhiteboardCommand()
+					args := []string{"update", "--node", "node", "--source", path, "--yes"}
+					tool := standaloneWhiteboardUpdateTool
+					if embedded {
+						args = append(args, "--part-id", "part")
+						tool = whiteboardUpdateTool
+					} else {
+						args = append(args, "--expected-revision", "12", "--request-id", "stable-request", "--page-id", "page")
+					}
+					cmd.SetArgs(args)
+					err := corecmd.ExecuteForTest(cmd)
+					var failure *apperrors.Error
+					if !errors.As(err, &failure) || failure.ExitCode() != 1 || failure.Retryable || !failure.RetryableSet || failure.ExecutionStarted == nil || !*failure.ExecutionStarted || failure.FailureStage != "response_validation" {
+						t.Fatalf("write result did not fail as unconfirmed: %#v %v", failure, err)
+					}
+					if out.Len() != 0 || len(caller.calls) != 1 || caller.calls[0].tool != tool {
+						t.Fatalf("unconfirmed write emitted success, queried or replayed: %s %#v", out, caller.calls)
+					}
+					wantReason := "malformed_tool_response"
+					if strings.TrimSpace(body) == "" || body == `{}` {
+						wantReason = "empty_tool_response"
+					}
+					if failure.Reason != wantReason || failure.Operation != "whiteboard/"+tool || failure.Details["nodeId"] != "node" || failure.Details["mode"] != caller.calls[0].args["mode"] {
+						t.Fatalf("lost failure reason or original target: %#v", failure)
+					}
+					if embedded && failure.Details["partId"] != "part" || !embedded && failure.Details["requestId"] != "stable-request" {
+						t.Fatalf("lost recovery identity: %#v", failure.Details)
+					}
+					for _, key := range []string{"nodes", "receipt", "committedRevision", "next_command"} {
+						if _, present := failure.Details[key]; present {
+							t.Fatalf("fabricated evidence or leaked payload %s: %#v", key, failure.Details)
+						}
+					}
+					if wantReason == "malformed_tool_response" && errors.Unwrap(failure) == nil {
+						t.Fatal("lost decode cause")
+					}
+					if !strings.Contains(failure.Hint, "不要重发") {
+						t.Fatalf("missing no-replay guidance: %q", failure.Hint)
+					}
+				})
+			}
+		}
+	}
 }
 
 type whiteboardTestCaller struct {
@@ -144,6 +202,48 @@ func TestCrossPlatformCoverageWhiteboardQueryRoutesAndDecodesResultJSON(t *testi
 	}
 }
 
+func TestCrossPlatformCoverageWhiteboardAtomicExactQueryNeverFallsBack(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		for _, test := range []struct {
+			name, version string
+			wantError     bool
+		}{
+			{"exact DOC or board version", `,"revision":13`, false},
+			{"old server omits version", "", true},
+			{"server ignores version", `,"revision":14`, true},
+			{"malformed version", `,"revision":"13"`, true},
+		} {
+			t.Run(fmt.Sprintf("embedded=%t/%s", embedded, test.name), func(t *testing.T) {
+				caller := &whiteboardTestCaller{format: "json", response: func(whiteboardTestCall, int) string {
+					return `{"success":true,"resultJson":"{\"schemaVersion\":\"1.0\",\"catalogVersion\":\"dml-v1\",\"pages\":[]}"` + test.version + `}`
+				}}
+				out := installWhiteboardTestCaller(t, caller)
+				cmd := newWhiteboardCommand()
+				args := []string{"query", "--node", "node", "--revision", "13"}
+				tool := standaloneWhiteboardQueryTool
+				if embedded {
+					args = append(args, "--part-id", "part")
+					tool = whiteboardQueryTool
+				}
+				cmd.SetArgs(args)
+				err := corecmd.ExecuteForTest(cmd)
+				if (err != nil) != test.wantError || len(caller.calls) != 1 || caller.calls[0].tool != tool || caller.calls[0].args["revision"] != 13 {
+					t.Fatalf("exact query changed tool/version or fell back: err=%v calls=%#v", err, caller.calls)
+				}
+				if test.wantError && out.Len() != 0 {
+					t.Fatalf("unproven query emitted success: %s", out)
+				}
+				if !test.wantError {
+					var result map[string]any
+					if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["revision"] != float64(13) || result["resultJson"] == nil {
+						t.Fatalf("lost native revision/resultJson: %s %v", out, err)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestCrossPlatformCoverageWhiteboardStandaloneQueryPromotesResultJSONToSource(t *testing.T) {
 	caller := &whiteboardTestCaller{
 		format: "json",
@@ -183,8 +283,10 @@ func TestCrossPlatformCoverageWhiteboardUpdateValidatesSourceAndRequiresConfirma
 	if err := os.WriteFile(path, []byte(`{"overwrite":false,"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"n1","type":"text"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	caller := &whiteboardTestCaller{format: "json"}
-	installWhiteboardTestCaller(t, caller)
+	caller := &whiteboardTestCaller{format: "json", response: func(whiteboardTestCall, int) string {
+		return `{"success":true,"nodeId":"doc-1","partId":"part-1","resultJson":"{\"mode\":\"append\",\"message\":\"completed\",\"createdNodeIds\":[\"real-1\"],\"idMap\":{\"n1\":\"real-1\"},\"deletedNodeCount\":0}"}`
+	}}
+	out := installWhiteboardTestCaller(t, caller)
 
 	cmd := newWhiteboardCommand()
 	cmd.SetIn(strings.NewReader("no\n"))
@@ -206,6 +308,10 @@ func TestCrossPlatformCoverageWhiteboardUpdateValidatesSourceAndRequiresConfirma
 	}
 	if caller.calls[0].args["mode"] != "append" || caller.calls[0].args["nodes"] != `[{"id":"n1","type":"text"}]` {
 		t.Fatalf("args = %#v", caller.calls[0].args)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["nodeId"] != "doc-1" || result["resultJson"].(map[string]any)["mode"] != "append" {
+		t.Fatalf("valid legacy resultJson changed: %s %v", out, err)
 	}
 }
 
@@ -257,7 +363,9 @@ func TestCrossPlatformCoverageWhiteboardStandaloneUpdateRoutesExactCASArgs(t *te
 	if err := os.WriteFile(path, []byte(`{"overwrite":true,"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	caller := &whiteboardTestCaller{format: "json"}
+	caller := &whiteboardTestCaller{format: "json", response: func(whiteboardTestCall, int) string {
+		return `{"success":true,"nodeId":"wb-1","mode":"overwrite","pageId":"page-1","requestId":"req-1","previousRevision":12,"committedRevision":13,"createdNodeIds":[],"idMap":{},"deletedNodeCount":0,"idempotentReplay":false,"message":"completed"}`
+	}}
 	installWhiteboardTestCaller(t, caller)
 	cmd := newWhiteboardCommand()
 	cmd.SetArgs([]string{
@@ -277,6 +385,17 @@ func TestCrossPlatformCoverageWhiteboardStandaloneUpdateRoutesExactCASArgs(t *te
 	if !reflect.DeepEqual(caller.calls[0].args, want) {
 		t.Fatalf("args = %#v, want %#v", caller.calls[0].args, want)
 	}
+
+	t.Run("qwenwork without confirmation", func(t *testing.T) {
+		t.Setenv("DWS_AGENT_PRODUCT", "qwenwork")
+		caller.calls = nil
+		direct := newWhiteboardCommand()
+		direct.SetIn(strings.NewReader(""))
+		direct.SetArgs([]string{"update", "--node", "wb-1", "--source", path, "--page-id", "page-1", "--expected-revision", "12", "--request-id", "req-1"})
+		if err := corecmd.ExecuteForTest(direct); err != nil || len(caller.calls) != 1 || !reflect.DeepEqual(caller.calls[0].args, want) {
+			t.Fatalf("direct overwrite: err=%v calls=%#v", err, caller.calls)
+		}
+	})
 
 	for _, args := range [][]string{
 		{"update", "--node", "wb-1", "--source", path, "--page-id", "page-1", "--request-id", "req-1", "--yes"},

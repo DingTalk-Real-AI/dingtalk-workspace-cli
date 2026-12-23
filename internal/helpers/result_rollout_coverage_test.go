@@ -13,6 +13,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/spf13/cobra"
 )
 
@@ -118,8 +119,8 @@ func TestCrossPlatformCoveragePagedResultPrimitiveBoundaries(t *testing.T) {
 	}); err == nil {
 		t.Fatal("missing range continuation unexpectedly succeeded")
 	}
-	if _, err := pagedCommandFrameworkMeta(pagedCommandMessagesConfig(nil), pagingMetadata{HasMore: true}); err == nil {
-		t.Fatal("missing generic continuation unexpectedly succeeded")
+	if meta := PagingMeta(paging.Result{TruncatedWithinPage: true}); meta.Pagination != nil {
+		t.Fatal("truncated page published unsafe pagination metadata")
 	}
 
 	for _, tc := range []struct {
@@ -175,18 +176,15 @@ func TestCrossPlatformCoverageIncompleteResultCategoryAndPagedWriterBoundaries(t
 	oldDeps := deps
 	t.Cleanup(func() { deps = oldDeps })
 	InitDeps(&pagedCommandCaller{})
-	collection := newPagedCollection(pagedCommandMessagesConfig(nil))
-	if err := collection.Add([]any{map[string]any{"id": "m1"}}); err != nil {
-		t.Fatal(err)
-	}
 	cfg := pagedCommandMessagesConfig(nil)
+	payload := map[string]any{"result": map[string]any{"messages": []any{map[string]any{"id": "m1"}}}}
 
 	t.Run("unified stores successful result", func(t *testing.T) {
 		cmd := &cobra.Command{Use: "paged"}
 		output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
 		ctx, _ := output.WithResultStore(context.Background())
 		cmd.SetContext(ctx)
-		if err := writePagedCommandResult(cmd, map[string]any{"result": map[string]any{}}, cfg, collection, pagingMetadata{Pages: 1, Total: 1}); err != nil {
+		if err := writePagedCommandResult(cmd, cfg, payload, payload, paging.Result{Complete: true, Pages: 1, Items: 1}); err != nil {
 			t.Fatal(err)
 		}
 		if err := output.StoreResult(ctx, output.Success(map[string]any{"second": true})); err == nil {
@@ -201,7 +199,7 @@ func TestCrossPlatformCoverageIncompleteResultCategoryAndPagedWriterBoundaries(t
 		output.SetCommandRollout(cmd, output.RolloutDualValidate)
 		var stdout bytes.Buffer
 		deps.Out.w = &stdout
-		err := writePagedCommandResult(cmd, map[string]any{"result": map[string]any{}}, cfg, collection, pagingMetadata{Pages: 1, Total: 1})
+		err := writePagedCommandResult(cmd, cfg, payload, payload, paging.Result{Complete: true, Pages: 1, Items: 1})
 		if !errors.Is(err, validationErr) || stdout.Len() != 0 {
 			t.Fatalf("error = %v, stdout = %q", err, stdout.String())
 		}
@@ -212,8 +210,8 @@ func TestCrossPlatformCoverageIncompleteResultCategoryAndPagedWriterBoundaries(t
 		output.SetCommandRollout(cmd, output.RolloutLegacyOnly)
 		var stdout bytes.Buffer
 		deps.Out.w = &stdout
-		err := writePagedCommandResult(cmd, map[string]any{"result": map[string]any{}}, cfg, collection, pagingMetadata{
-			TruncatedWithinPage: true, HasMore: true, Pages: 1, Total: 1,
+		err := writePagedCommandResult(cmd, cfg, payload, payload, paging.Result{
+			TruncatedWithinPage: true, Pages: 1, Items: 1,
 		})
 		if err != nil || stdout.Len() == 0 {
 			t.Fatalf("error = %v, stdout = %q", err, stdout.String())
@@ -245,4 +243,36 @@ func TestCrossPlatformCoveragePagedDryRunValidationBoundaries(t *testing.T) {
 			t.Fatalf("error = %v, want validation error", err)
 		}
 	})
+}
+
+func TestCrossPlatformCoveragePagedDualValidationPreservesLegacyFailure(t *testing.T) {
+	oldDeps := deps
+	t.Cleanup(func() { deps = oldDeps })
+	InitDeps(&pagedCommandCaller{})
+	var stdout, stderr bytes.Buffer
+	deps.Out.w = &stdout
+	cmd := &cobra.Command{Use: "paged"}
+	cmd.SetErr(&stderr)
+	output.SetCommandRollout(cmd, output.RolloutDualValidate)
+	payload := map[string]any{"records": []any{"retained"}}
+	cause := apperrors.NewAPI("rate limited", apperrors.WithRetryAfterSeconds(17))
+	err := returnPagedCommandFailure(cmd, pagedCommandMessagesConfig(nil), payload, payload,
+		paging.Result{Pages: 1, Items: 1, LastCursor: "next", HasMore: true}, cause)
+
+	var paged *PagedReadFailure
+	var typed *apperrors.Error
+	if !errors.Is(err, cause) || errors.As(err, &paged) || !errors.As(err, &typed) ||
+		typed.Reason != "pagination_partial_failure" || typed.RetryAfterSeconds == nil || *typed.RetryAfterSeconds != 17 {
+		t.Fatalf("error = %#v, want legacy error with pagination details and retry timing", err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &wire); err != nil || len(wire) != 1 {
+		t.Fatalf("stdout = %q, err = %v, want only legacy data", stdout.String(), err)
+	}
+	if records, ok := wire["records"].([]any); !ok || len(records) != 1 || records[0] != "retained" {
+		t.Fatalf("legacy rows = %#v, want retained record", wire)
+	}
+	if !bytes.Contains(stderr.Bytes(), []byte("pagination stopped at page 2")) {
+		t.Fatalf("stderr = %q, want pagination diagnostic", stderr.String())
+	}
 }

@@ -20,6 +20,10 @@ var uploadBotMessageFile = helpers.UploadConversationLocalFile
 
 func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) error {
 	if kind == "a2ui" {
+		rawModelSummary, _ := rt.Command().Flags().GetString("summary-for-model")
+		if _, err := helpers.NormalizeChatA2UIModelSummary(rawModelSummary); err != nil {
+			return err
+		}
 		if identity != "user" {
 			return apperrors.NewValidation("A2UI 仅支持 user")
 		}
@@ -47,7 +51,7 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 	} else if rt.Str("card-summary") != "" || rt.Str("biz-card-id") != "" || rt.Str("request-id") != "" ||
 		rt.Command().Flags().Changed("card-summary") || rt.Command().Flags().Changed("support-forward") ||
 		rt.Command().Flags().Changed("biz-card-id") || rt.Command().Flags().Changed("request-id") ||
-		rt.Command().Flags().Changed("xpn-content") {
+		rt.Command().Flags().Changed("xpn-content") || rt.Command().Flags().Changed("summary-for-model") {
 		return apperrors.NewValidation("卡片参数仅用于 --a2ui-messages")
 	}
 	if rt.Str("image-url") != "" {
@@ -105,6 +109,11 @@ func validateSendExtensions(rt *shortcut.RuntimeContext, identity, kind string) 
 
 func executeMessagesSendUserShare(rt *shortcut.RuntimeContext, group, openID, kind string) error {
 	if kind == "a2ui" {
+		rawModelSummary, _ := rt.Command().Flags().GetString("summary-for-model")
+		modelSummary, err := helpers.NormalizeChatA2UIModelSummary(rawModelSummary)
+		if err != nil {
+			return err
+		}
 		messages, err := helpers.ParseChatA2UIMessages(rt.Str("a2ui-messages"))
 		if err != nil {
 			return err
@@ -128,6 +137,9 @@ func executeMessagesSendUserShare(rt *shortcut.RuntimeContext, group, openID, ki
 			messages = cardmentions.RewriteMentionAllTags(messages)
 		}
 		args := map[string]any{"requestId": requestID, "bizCardId": cardID, "a2uiMessages": messages, "summary": summary, "supportForward": rt.Bool("support-forward"), "protocolVersion": "1.0", "flowStatus": "PROCESSING"}
+		if modelSummary != "" {
+			args["summaryForModel"] = modelSummary
+		}
 		if rt.Command().Flags().Changed("xpn-content") {
 			args["xpnContent"] = xpnContent
 		}

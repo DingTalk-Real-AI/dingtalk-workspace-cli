@@ -57,6 +57,7 @@ func contextGuidanceHTTPFixture(t *testing.T, respond func(string, map[string]an
 				"context_set_metadata_get", contextSourceGetTool, contextSourceStatusTool, "context_item_progress", "context_set_profile_update",
 				"context_file_capabilities", "context_file_upload_init", "context_file_upload_complete", "context_file_operation_get",
 				contextWikiStatusTool, contextWikiListTool, contextWikiEditDetailTool, contextWikiEditTool, contextWikiOperationTool, contextWikiPageTool,
+				contextWikiRebuildTool, contextWikiRebuildStatusTool,
 			} {
 				tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object"}})
 			}
@@ -259,7 +260,22 @@ func TestCrossPlatformCoverageContextWikiWriteTaskAndReadHTTP(t *testing.T) {
 
 func contextGuidanceRunRoot(t *testing.T, runtime *contextRuntime, argv ...string) (map[string]any, int) {
 	t.Helper()
-	root := newRootWithGrayAccess(context.Background(), nil, false, true, false, enrolledECGrayAccess, func(root *cobra.Command) {
+	return contextGuidanceRunRootWithIO(t, t.Context(), runtime, io.Discard, argv...)
+}
+
+func contextGuidanceRunRootWithIO(t *testing.T, ctx context.Context, runtime *contextRuntime, stderr io.Writer, argv ...string) (map[string]any, int) {
+	t.Helper()
+	text, exit := contextGuidanceRunRootText(t, ctx, runtime, stderr, append(argv, "--format", "json")...)
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(text), &envelope); err != nil {
+		t.Fatalf("JSON: %v: %s", err, text)
+	}
+	return envelope, exit
+}
+
+func contextGuidanceRunRootText(t *testing.T, ctx context.Context, runtime *contextRuntime, stderr io.Writer, argv ...string) (string, int) {
+	t.Helper()
+	root := newRootWithGrayAccess(ctx, nil, false, true, false, enrolledECGrayAccess, func(root *cobra.Command) {
 		old, _, err := root.Find([]string{"ec"})
 		if err != nil {
 			t.Fatal(err)
@@ -267,11 +283,11 @@ func contextGuidanceRunRoot(t *testing.T, runtime *contextRuntime, argv ...strin
 		root.RemoveCommand(old)
 		root.AddCommand(newContextCommandWithRuntime(runtime))
 	})
-	root.SetArgs(append([]string{"ec"}, append(argv, "--format", "json")...))
+	root.SetArgs(append([]string{"ec"}, argv...))
 	root.SetIn(strings.NewReader("yes\n"))
 	var out bytes.Buffer
 	root.SetOut(&out)
-	root.SetErr(io.Discard)
+	root.SetErr(stderr)
 	leaf, err := root.ExecuteC()
 	exit := 0
 	if err != nil {
@@ -280,11 +296,7 @@ func contextGuidanceRunRoot(t *testing.T, runtime *contextRuntime, argv ...strin
 			t.Fatal(emitErr)
 		}
 	}
-	var envelope map[string]any
-	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
-		t.Fatalf("JSON: %v: %s", err, out.String())
-	}
-	return envelope, exit
+	return out.String(), exit
 }
 
 func TestCrossPlatformCoverageContextGuidanceHTTPImportVisibilityRecovery(t *testing.T) {

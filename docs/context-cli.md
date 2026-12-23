@@ -6,6 +6,10 @@
 
 自然语言检索请将旧脚本的 `ec find --query` 切换为 `ec search --query`。稳定 Schema 标识 `ec.ask` 现指向 `ec search`。按标题、路径或文件名定位使用 `ec find`，按字面正文匹配用 `ec grep`。`ec read --read-ref` 读取不透明证据引用，既有 `ec read --context-set --page-id` 仍读取 Wiki 页面。`ec graph-search` 和 `ec graph-expand` 用于已发布图谱。
 
+客户图谱使用 `dws ec customer-graph-search --query '某客户的在跟商机' --type opportunity`。拿到对象或证据 ID 后，用 `dws ec customer-graph-get --id '<回执中的 ID>'` 读详情。查某客户联系人时可加 `--relation contacts`。查客户总数使用 `--type customer` 回执里的 `source_result.total_count`。当 `has_more=true` 且有 `next_cursor` 时，原样传入 `--cursor` 并保持查询条件。登录身份需要有当前组织的客户图谱读取权限。
+
+用 `dws ec tree --context-set <空间ID> --format json` 浏览 Wiki 目录。可预览的 `data.result.tree.pages` 项会附带 `previewCommand`。按标题或类型选择页面，在同一登录环境执行该项的命令即可读取正文。若查询固定了版本，命令会沿用该版本。
+
 通过 `dws ec spec read --id knowledge-retrieval --format json` 查看证据、范围、续读与覆盖的操作说明。依据 `sourceResults` 和 `errors` 核对覆盖范围。
 
 ## 关联 Agent 本地记忆
@@ -153,6 +157,10 @@ Dataset 创建回执返回空间 ID 后，`ec mkdir` 确认实际类型。需要
 
 创建、添加和校验共用同一个业务格式。已有目标空间使用 `dws ec ls` 查到的空间 ID，填入 `--context-set`。每项 `sourceIds` 填原系统资源 ID 的字符串数组。接入后，使用回执里的 `sourceScopeId` 查状态。CLI 会按来源类型映射请求字段。
 
+添加已配置连接器中的文档时，先用 `dws ec connector ls --format json` 获取当前身份可见的实例、授权状态和工具 Schema。通过 `dws ec connector call` 按工具 Schema 调用 `list_options`（如提供）和 `list_resources`。将选中文档的 `resourceLocator` 原样保留，若回执包含非空 `displayName`，将它填入 `selection.name`。将本次查询的 `selectedPath` 序列化一次得到 `selection.pickerRefs`。`dws ec add-resource -h` 有完整数组示例，`dws schema --cli-path 'ec add-resource' --compact --format json` 的 `sources-file` 参数也列出了字段来源。`EC_CONNECTOR / OPEN_PLATFORM` 清单单独提交，每篇文档一项。
+
+用 `dws ec add-resource --context-set <空间ID> --sources-file ./connector-sources.json` 提交。按 `results[].requestIndex` 对应清单行，以回执的 `sourceScopeId` 执行 `dws ec item status --context-set <空间ID> --source-id <来源ID>`。授权取当前登录会话，连接器选源权限与目标空间写权限分别由服务端校验。语雀预发工具带 `keyword` 搜索时使用 `pageSize=20`。
+
 下表提供取值建议，其他已知有效的来源标识符仍按既有规则传入。查询时可加 `--format json`。命令返回多个标识时，用同条资源链接或详情核对标题、类型和归属，再原样传入所选字段。无法确认时，指出缺的是哪个标识符。
 
 | 平台与来源类型 | 推荐查找方式 | 清单取值 |
@@ -271,17 +279,19 @@ CLI 根据明确的类型进行字段映射，但并不保证资源已授权或�
 ./dws ec acl revoke --context-set '<空间ID>' --grant-id '<授权ID>'
 ```
 
-全组织开关让组织成员查看和问答已有原文权限的知识，单独授权的较高权限继续生效。单独授权支持 `USER`、`DEPARTMENT`、`DIRECTORY_ROLE`，`principal.id` 填对应主体的数字 ID 字符串。 以下 `123` 只展示请求结构，必须替换为当前组织中与类型匹配的真实主体 ID。`--dry-run` 只验证请求结构。通过 `spaceRole` 选择空间成员、知识贡献者或空间管理员，通过 `contentVisibility` 选择仅原文有权或空间全部知识。
+全组织开关让组织成员查看和问答已有原文权限的知识，单独授权的较高权限继续生效。单独授权支持 `USER`、`DEPARTMENT`、`DIRECTORY_ROLE`，`principal.id` 填对应主体的数字 ID 字符串。以下 USER 示例中的 `123` 仅为占位，须替换为被授权人在目标组织中已核实的钉钉原生 UID。不要用工号、未经核实的通讯录 `userId`、`corpId` 或 `unionId`。`--dry-run` 只验证请求结构，数字格式不能证明身份。通过 `spaceRole` 选择空间成员、知识贡献者或空间管理员，通过 `contentVisibility` 选择仅原文有权或空间全部知识。
 
 ```json
 [
   {
-    "principal": {"type": "DEPARTMENT", "id": "123"},
+    "principal": {"type": "USER", "id": "123"},
     "spaceRole": "SPACE_MEMBER",
     "contentVisibility": "SOURCE_ACL"
   }
 ]
 ```
+
+授权前后用 `dws ec acl ls --context-set "$SPACE_ID" --format json` 核对已有记录。遇到 `INVALID_PARAMETER`，先核对主体类型、ID 和权限字段，勿换号试错。遇到 `CREATOR_BINDING_PROTECTED`，停止重试，保留创建者授权。
 
 `acl ls` 的 `result.items` 返回单独授权。续页使用 `meta.pagination.next_token`。修改已有授权时可只提供一项，CLI 会从同一权限版本读取并保留另一项。变更实际授权前需确认对象、角色和问答范围。写入使用权限版本和幂等键，遇到版本冲突先重新核对；恢复同一请求时复用原版本、幂等键和完整权限值。
 
@@ -298,15 +308,38 @@ CLI 根据明确的类型进行字段映射，但并不保证资源已授权或�
 ./dws ec task status --operation-id '<文件接口返回的任务ID>'
 ```
 
+### 从另一台终端找回 Dataset 批次
+
+使用提交时的账号和组织，从 `ec ls` 获取空间 ID。无需本地回执即可查看近七天本人提交且仍有查看权限的批次。
+
+```sh
+./dws ec task list --context-set '<空间ID>' --limit 1 --format json
+./dws ec task list --context-set '<空间ID>' --limit 1 --cursor '<上一页的 nextCursor>' --format json
+./dws ec task list --context-set '<空间ID>' --status FAILED --format json
+./dws ec task status --operation-id '<列表中的 taskId>' --limit 10 --format json
+```
+
+列表按提交时间倒序返回。可用 `--from`（含）、`--to`（不含）限制 Unix 毫秒范围。`FAILED` 也命中包含失败项的混合批次。列表和详情分别使用自己的游标，每页 1 至 100 项。空页也要检查 `nextCursor`，有值时保持原查询条件继续翻页。
+
+`put-batch` 为 Dataset 中通过预检的文件按顺序登记一批（最多 1000 份），返回 `taskId` 和逐文件回执。登记失败时停止上传。受理不明时先按空间查找，避免重复提交。已登记文件不会自动换键重传。批次详情在 `result.summary` 给出全批统计，`result.items` 按登记顺序返回当前页。`uploadPhase=SUCCEEDED` 仅表示接入成功，文件学习以 `learningStatus` 为准。整批学习成功时 `learningReady=true`。单文件仍可按原 `operationId` 查询接入。
+
+### 上传与接入
+
 省略创建来源时可创建待上传空间。`ec put --name` 先创建默认的团队空间，仅构建 RAG（`emb`），再准备文件上传。需要指定空间类型或学习方式时，先用 `ec mkdir` 创建，再按空间 ID 上传。新空间尚未准备好时，CLI 返回 pending、真实空间 ID 及继续上传的命令。
 
-同一已有空间用 `ec put-batch` 一次提交文件列表，或通过 `--directory` 上传目录下一级可见普通文件。CLI 内部按每组最多 5 份调度，默认同时上传 5 份，可用 `--concurrency` 调低，复用进程内连接和文件能力查询。stderr 展示逐项进度，JSON 逐项返回接入状态和已获得的 ID。用 `ec task status-batch --operation-ids <ID1> --operation-ids <ID2>` 并行查询接入，用 `ec item status` 查询学习和发布。
+每个文件的字节直传默认超时 30 分钟。`ec put` 和 `ec put-batch` 均可用 `--timeout 3600` 将其调至 1 小时，单位为秒，低于 1800 秒仍按 30 分钟，最高 24 小时。批量上传逐文件计时。此设置不会延长上传凭据有效期或后台学习时限。
 
-直传后立即确认接入。确认结果不明时查原任务，确认直传完成且原任务仍为 `PENDING` 时用原幂等键再次确认。服务端确认原任务因凭据过期而失败后，CLI 为未变化的本地文件重新申请一次上传凭据。部分失败时保留已受理项和待确认项的回执。
+同一已有空间用 `ec put-batch` 一次提交文件列表，或通过 `--directory` 上传目录下一级可见普通文件。CLI 内部按每组最多 5 份调度，默认同时上传 5 份，可用 `--concurrency` 调低，复用进程内连接和文件能力查询。stderr 展示逐项进度，JSON 逐项返回接入状态和已获得的 ID。用 `ec task status-batch --operation-ids <ID1> --operation-ids <ID2>` 并行查询接入。
+
+Dataset 文件接入成功后由后台学习。保存回执给出的 `dws ec item status-batch` 命令，新开终端也可按原文件 ID 回读。命令只查回执中已接入且有文件 ID 的文件，逐项保留 `processingStatus` 与服务端失败详情。回查失败的条目按 ID 单独报告。学习成功以条目的服务端状态为准。
+
+未登记的批量上传在限流或产品权限暂时无法核验时，CLI 对原请求最多退避重试两次。若仍未取得可用上传凭据，逐文件返回申请凭据阶段的错误，文件尚未直传。直传后提交结果不明确时，使用原 `operationId` 核对接入状态。
+
+直传后立即确认接入。确认结果不明时查原任务，对未登记的上传，确认直传完成且原任务仍为 `PENDING` 时用原幂等键再次确认。服务端确认原任务因凭据过期而失败后，CLI 为未变化的本地文件重新申请一次上传凭据。部分失败时保留已受理项和待确认项的回执。
 
 上传先读取服务端当前的全局及逐格式限制。服务端为音频声明了时长限制但没有单独字节上限时，CLI 按全局字节上限检查，最终准入以服务端初始化回执为准。上传和学习不可用、格式不支持、大小超限或依赖未就绪时，不初始化上传。每个上传条目必须为非空普通文件，上传期间保持打开的文件描述符，并在完成提交前检查大小及修改时间。
 
-文件字节通过短期上传信息直传，支持 `OSS_POST`、`OSS_PRESIGNED_PUT` 与原生 `STS_SIGNATURE`。未支持的协议（例如协商为 `HTTP_TO_CENTER`）会明确失败，不会猜测协议或降级到其它组织/存储。直传不会打印上传凭据、附加业务 OAuth 或跟随重定向。单文件模式不会自动重传文件字节。批量模式仅在原任务被服务端确认为凭据过期且文件未变化时重新传输。
+文件字节通过短期上传信息直传，支持 `OSS_POST`、`OSS_PRESIGNED_PUT` 与原生 `STS_SIGNATURE`。未支持的协议（例如协商为 `HTTP_TO_CENTER`）会明确失败，不会猜测协议或降级到其它组织/存储。直传不会打印上传凭据、附加业务 OAuth 或跟随重定向。单文件模式不会自动重传文件字节。未登记的批量模式仅在原任务被服务端确认为凭据过期且文件未变化时重新传输。
 
 收到完整传输确认后才提交 complete。传输结果未知时不会提交学习，错误保留 uploadId/operationId 供核实。文件任务 SUCCEEDED 返回 success，并以 learningReady=false 提醒另查学习状态；上传接入操作与来源学习 READY 是不同状态；使用 `ec item status --context-set <空间ID> --scope space` 核对学习结果。命令 dry-run 不访问业务服务或上传字节，不能用作真实业务验收结果。
 

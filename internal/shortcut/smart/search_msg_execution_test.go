@@ -35,6 +35,7 @@ type searchMsgExecutionCaller struct {
 	failPreflight         bool
 	preflightError        error
 	searchResponse        string
+	searchPages           []string
 	wrongMgetScope        bool
 	missingMgetCID        bool
 	firstResponse         string
@@ -103,6 +104,11 @@ func (f *searchMsgExecutionCaller) CallTool(_ context.Context, product, tool str
 		}
 		return searchMsgToolResult(`{"result":[{"openConversationId":"cid-resolved-group","title":"` + args["keyword"].(string) + `"}],"hasMore":false}`), nil
 	case "search_messages":
+		if len(f.searchPages) > 0 {
+			page := f.searchPages[0]
+			f.searchPages = f.searchPages[1:]
+			return searchMsgToolResult(page), nil
+		}
 		if f.searchResponse != "" {
 			return searchMsgToolResult(f.searchResponse), nil
 		}
@@ -1212,5 +1218,87 @@ func TestCrossPlatformCoverageSearchMsgLarkTimeAliasesAndAscendingOrder(t *testi
 	rangeMeta := payload["queryRange"].(map[string]any)
 	if rangeMeta["order"] != "asc" || rangeMeta["semantics"] != "[start,end)" {
 		t.Fatalf("queryRange = %#v", rangeMeta)
+	}
+}
+
+func TestCrossPlatformCoverageSearchMsgPagingExitCodes(t *testing.T) {
+	if _, err := executeSearchMsgResult(&searchMsgExecutionCaller{}, "--query", "周报", "--page-limit", "2"); apperrors.ExitCode(err) != apperrors.ExitCodeValidation {
+		t.Fatalf("bare page-limit: %v", err)
+	}
+	for code, cause := range map[int]error{1: apperrors.NewAPI("api"), 2: apperrors.NewAuth("expired"), 4: &apperrors.PATError{RawJSON: `{"code":"denied"}`}} {
+		payload, err := executeSearchMsgResult(&searchMsgExecutionCaller{failSecondPage: true, secondPageError: cause}, "--query", "周报", "--page-all", "--no-enrich")
+		if apperrors.ExitCode(err) != code || payload["complete"] != false || payload["count"] != float64(1) || payload["stopReason"] != "read_failure" {
+			t.Fatalf("code=%d err=%v payload=%v", code, err, payload)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageSearchMsgPagingEvidence(t *testing.T) {
+	caller := &searchMsgExecutionCaller{firstResponse: `{"result":{"messages":[{"openMessageId":"m2","openConversationId":"cid-2"}],"hasMore":true,"nextCursor":"c2"}}`}
+	payload := executeSearchMsg(t, caller, "--query", "周报", "--no-enrich", "--page-all")
+	if payload["count"] != float64(1) || payload["pagesFetched"] != float64(2) || payload["complete"] != true {
+		t.Fatalf("duplicate rows: %v", payload)
+	}
+	caller = &searchMsgExecutionCaller{searchResponse: `{"result":{"messages":[{"openMessageId":"m1"}],"hasMore":true}}`}
+	_, partial := executeSearchMsgIncomplete(t, caller, "--query", "周报", "--no-enrich", "--page-all")
+	if partial["stopReason"] != "pagination_error" || partial["complete"] != false {
+		t.Fatalf("unproven result: %v", partial)
+	}
+	malformed := &searchMsgExecutionCaller{searchResponse: `{"result":{"messages":"invalid","hasMore":false}}`}
+	if _, err := executeSearchMsgResult(malformed, "--query", "周报", "--page-all"); apperrors.ExitCode(err) != 1 {
+		t.Fatalf("bad rows: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageSearchMsgScopePaginationFailure(t *testing.T) {
+	const first = `{"result":{"messages":[{"openMessageId":"m1","openConversationId":"cid-1"}],"hasMore":true,"nextCursor":"A"}}`
+	const second = `{"result":{"messages":[],"hasMore":true,"nextCursor":"B"}}`
+	for _, tc := range []struct {
+		name  string
+		pages []string
+	}{
+		{"missing cursor", []string{first, `{"result":{"messages":[],"hasMore":true}}`}},
+		{"missing pagination", []string{first, `{"result":{"messages":[]}}`}},
+		{"cycle", []string{first, second, first}},
+		{"empty pages", []string{first, second, `{"result":{"messages":[],"hasMore":true,"nextCursor":"C"}}`, `{"result":{"messages":[],"hasMore":true,"nextCursor":"D"}}`}},
+	} {
+		for _, flag := range []string{"group", "groups", "conversation-id", "id", "chat-id", "chat-query"} {
+			t.Run(tc.name+"/"+flag, func(t *testing.T) {
+				value := "cid-1"
+				if flag == "chat-query" {
+					value = "项目群"
+				}
+				caller := &searchMsgExecutionCaller{searchPages: tc.pages, groupResponse: `{"result":[{"openConversationId":"cid-1","title":"项目群"}],"hasMore":false}`}
+				err, partial := executeSearchMsgIncomplete(t, caller, "--"+flag, value, "--all-time", "--no-enrich", "--page-all")
+				scope, _ := partial["scope"].(map[string]any)
+				if apperrors.ExitCode(err) != 1 || partial["stopReason"] != "pagination_error" || partial["complete"] != false ||
+					partial["pagesFetched"] != len(tc.pages) || partial["count"] != 1 || scope["sourceComplete"] != false {
+					t.Fatalf("unproven search scope: %v %#v", err, partial)
+				}
+			})
+		}
+	}
+}
+
+func TestCrossPlatformCoverageSearchMsgScopePageLimit(t *testing.T) {
+	for _, flag := range []string{"group", "groups", "conversation-id", "id", "chat-id", "chat-query"} {
+		t.Run(flag, func(t *testing.T) {
+			value := "cid-1"
+			if flag == "chat-query" {
+				value = "项目群"
+			}
+			caller := &searchMsgExecutionCaller{searchResponse: `{"result":{"messages":[],"hasMore":true,"nextCursor":"n"}}`}
+			got, err := executeSearchMsgResult(caller, "--"+flag, value, "--query", "周报", "--no-enrich", "--page-limit", "1")
+			if err != nil || got["stopReason"] != "page_limit" || got["complete"] != false {
+				t.Fatalf("flag=%s err=%v payload=%#v", flag, err, got)
+			}
+		})
+	}
+	for _, args := range [][]string{{"--groups", " "}, {"--conversation-type", "group"}, {"--at-me"}, {"--group", "cid-1", "--page-limit", "41"}} {
+		caller := &searchMsgExecutionCaller{}
+		_, err := executeSearchMsgResult(caller, append([]string{"--query", "周报", "--page-limit", "1"}, args...)...)
+		if apperrors.ExitCode(err) != apperrors.ExitCodeValidation || len(caller.calls) != 0 {
+			t.Fatalf("args=%v err=%v calls=%#v", args, err, caller.calls)
+		}
 	}
 }

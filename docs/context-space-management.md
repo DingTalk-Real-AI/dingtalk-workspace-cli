@@ -9,7 +9,7 @@ Context 空间管理命令使用当前登录身份；所有操作都必须指定
 | 查看权限 | `dws ec acl get` |
 | 组织访问开关 | `dws ec acl set --enabled=true` |
 | 成员列表 | `dws ec acl ls --page-size 20` |
-| 授权成员 | `dws ec acl grant --members @members.json` |
+| 授权成员 | `dws ec acl grant --bindings @bindings.json` |
 | 撤销授权 | `dws ec acl revoke --grant-id <授权记录ID>` |
 
 资料更新仅修改显式提供的字段；例如 `--description ''` 清空说明，
@@ -28,22 +28,8 @@ Context 空间管理命令使用当前登录身份；所有操作都必须指定
 
 ## 成员与分页
 
-`members.json` 是 1～50 个授权的数组：
-
-```json
-[
-  {
-    "principal": {"type": "USER", "id": "<目标 UID>"},
-    "actionCode": "contextSet.view",
-    "expiresAt": "2027-01-01T00:00:00+08:00"
-  }
-]
-```
-
-将目标 UID 替换为真实成员的数字字符串。`expiresAt` 可省略；
-提供时必须是带时区的 RFC3339 时间。授权只包含空间查看权限，
-不同时授予来源系统的访问权限。重复成员、未知字段和重复 JSON 键会被拒绝。
-`--members` 也支持内联 JSON 或 `-` 从标准输入读取；
+`bindings.json` 是 1～50 条授权组成的数组。人员授权的 `principal.id` 填被授权人的钉钉原生 UID，勿用工号或未经核实的通讯录 `userId`。授权前后用 `dws ec acl ls --context-set "$SPACE_ID"` 核对记录。示例和错误处理见 [EC CLI 授权说明](context-cli.md)。
+`--bindings` 也支持内联 JSON 或 `-` 从标准输入读取；
 标准输入方式须同时指定 `--yes` 或 `--dry-run`，避免确认提示消费 JSON。
 
 成员列表一次返回一页。将 `meta.pagination.next_token` 传入下一次的

@@ -73,6 +73,7 @@ func RuntimeContractFinal(cmd *cobra.Command) (contract.ContractFinalPayload, bo
 
 func cloneContractFinalPayload(in contract.ContractFinalPayload) contract.ContractFinalPayload {
 	out := in
+	out.RateLimit = in.RateLimit.Clone()
 	out.Positionals = cloneSlice(in.Positionals)
 	out.Parameters = cloneSlice(in.Parameters)
 	for i := range out.Parameters {
@@ -88,7 +89,7 @@ func cloneContractFinalPayload(in contract.ContractFinalPayload) contract.Contra
 		out.Safety = &value
 	}
 	if in.DryRun != nil {
-		value := *in.DryRun
+		value := in.DryRun.Clone()
 		out.DryRun = &value
 	}
 	if in.Wait != nil {
@@ -104,12 +105,12 @@ func cloneContractFinalPayload(in contract.ContractFinalPayload) contract.Contra
 		value := *in.Result
 		value.Outcomes = cloneSlice(in.Result.Outcomes)
 		value.DataSchema = cloneSlice(in.Result.DataSchema)
+		value.Collections = cloneSlice(in.Result.Collections)
 		value.SensitivePaths = cloneSlice(in.Result.SensitivePaths)
 		out.Result = &value
 	}
 	if in.Pagination != nil {
-		value := *in.Pagination
-		out.Pagination = &value
+		out.Pagination = in.Pagination.Clone()
 	}
 	if in.Interface != nil {
 		value := *in.Interface

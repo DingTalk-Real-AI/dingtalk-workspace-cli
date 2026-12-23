@@ -69,7 +69,7 @@ func whiteboardReadSafety() contract.SafetySpec {
 func whiteboardWriteSafety() contract.SafetySpec {
 	return contract.SafetySpec{
 		Effect: "write", Risk: "high",
-		Confirmation: "user_required", Idempotency: "unknown",
+		Confirmation: whiteboardcore.ContentWriteConfirmation(), Idempotency: "unknown",
 	}
 }
 
@@ -82,7 +82,7 @@ func queryResultSpec() *contract.ResultSpec {
 			"properties":{
 				"nodeId":{"type":"string","description":"承载文档或独立白板的稳定节点身份"},
 				"partId":{"type":"string","description":"文档内白板的稳定 part 身份"},
-				"revision":{"type":"integer","minimum":0,"description":"独立白板当前 revision"},
+				"revision":{"type":"integer","minimum":0,"description":"实际读取版本；内嵌为承载 DOC 的版本。指定 --revision 时必须存在且精确匹配；旧服务默认查询可省略内嵌版本"},
 				"view":{"type":"string","enum":["summary","page","all"],"description":"经校验的独立白板查询视图；兼容服务省略 view 回显时，按请求及完整响应内容校验后投影"},
 				"source":{"type":"object","description":"显式 OpenNodes V1 快照，包含 pages 以及每页的 nodes 数组","additionalProperties":true},
 				"resultDownloadUrl":{"type":"string","description":"独立白板大结果下载地址，与 source 互斥"},
@@ -91,7 +91,7 @@ func queryResultSpec() *contract.ResultSpec {
 			},
 			"required":["nodeId","summary"],
 			"oneOf":[
-				{"required":["partId","source"],"not":{"anyOf":[{"required":["revision"]},{"required":["view"]}]}},
+				{"required":["partId","source"],"not":{"required":["view"]}},
 				{"required":["revision","view"],"not":{"required":["partId"]}}
 			],
 			"additionalProperties":false
@@ -112,8 +112,10 @@ func updateResultSpec() *contract.ResultSpec {
 				"pageId":{"type":"string","description":"独立白板实际更新页 ID"},
 				"mode":{"type":"string","description":"实际执行的 append 或 overwrite 模式"},
 				"expectedRevision":{"type":"integer","minimum":0,"description":"独立白板 dry-run 中的预期 revision"},
-				"previousRevision":{"type":"integer","minimum":0,"description":"独立白板提交前 revision"},
-				"committedRevision":{"type":"integer","minimum":0,"description":"独立白板提交后 revision"},
+				"previousRevision":{"type":"integer","minimum":0,"description":"原受理基线；新OP内嵌时为承载DOC版本"},
+				"committedRevision":{"type":"integer","minimum":0,"description":"本次提交版本；新OP内嵌时为承载DOC版本，以writeReceipt为准"},
+				"verifiedRevision":{"type":"integer","minimum":0,"description":"新OP由DWS精确读回验证的实际提交版"},
+				"guid":{"type":"string","minLength":1,"description":"新OP原稳定提交GUID；不授权重发"},
 				"requestId":{"type":"string","description":"独立白板稳定幂等请求 ID"},
 				"verified":{"type":"boolean","description":"远端更新成功并完成独立读回时为 true；dry-run 请求预览为 false"},
 				"verifiedNodeCount":{"type":"integer","description":"按请求稳定节点身份读回验证的节点数"},
@@ -131,8 +133,10 @@ func updateResultSpec() *contract.ResultSpec {
 								"deletedNodeCount":{"type":"integer","minimum":0,"description":"本次 overwrite 删除的页面自有节点数；append 为零"},
 								"pageId":{"type":"string","description":"独立白板实际更新页 ID"},
 								"requestId":{"type":"string","description":"独立白板稳定幂等请求 ID"},
-								"previousRevision":{"type":"integer","minimum":0,"description":"独立白板提交前 revision"},
-								"committedRevision":{"type":"integer","minimum":0,"description":"独立白板提交后 revision"},
+								"previousRevision":{"type":"integer","minimum":0,"description":"原受理基线；新OP内嵌时为承载DOC版本"},
+								"committedRevision":{"type":"integer","minimum":0,"description":"本次提交版本；新OP内嵌时为承载DOC版本，以writeReceipt为准"},
+				"verifiedRevision":{"type":"integer","minimum":0,"description":"新OP由DWS精确读回验证的实际提交版"},
+				"guid":{"type":"string","minLength":1,"description":"新OP原稳定提交GUID；不授权重发"},
 								"idempotentReplay":{"type":"boolean","description":"独立白板是否命中幂等重放"}
 							},
 							"required":["message","createdNodeIds","idMap","deletedNodeCount"],
@@ -145,6 +149,35 @@ func updateResultSpec() *contract.ResultSpec {
 							},
 							"required":["dryRun","executed"],
 							"additionalProperties":false
+						},
+						{
+							"type":"object","description":"Solution 2.0 APPLIED回执；组合命令已按该提交版额外校验ID/属性/数量",
+							"properties":{
+								"receiptVersion":{"type":"string","const":"2.0","description":"业务回执版本2.0"},
+								"status":{"type":"string","const":"APPLIED","description":"REJECTED/UNKNOWN/COMMITTED_UNVERIFIED/APPLIED/NO_CHANGE"},
+								"commitState":{"type":"string","const":"committed","description":"not_submitted/unknown/committed"},
+								"submitted":{"type":"boolean","const":true,"description":"确证是否提交；UNKNOWN时缺省"},
+								"executionStarted":{"type":"boolean","const":true,"description":"已发起或不能排除发起"},
+								"retryable":{"type":"boolean","const":false,"description":"OP未知结果不得自动重发"},
+								"nodeId":{"type":"string","description":"目标稳定节点身份"},
+								"partId":{"type":"string","description":"内嵌白板part身份"},
+								"pageId":{"type":"string","description":"实际目标页"},
+								"docType":{"type":"string","description":"DOC/DRAW/WBD"},
+								"mode":{"type":"string","description":"append/overwrite"},
+								"guid":{"type":"string","description":"原稳定提交GUID"},
+								"requestId":{"type":"string","description":"独立请求原幂等ID；内嵌不增加公开requestId"},
+								"previousRevision":{"type":"integer","minimum":0,"description":"实际生成基线，DOC时为所属文档版"},
+								"committedRevision":{"type":"integer","minimum":0,"description":"本次V2 opVersion或原GUID查证版，未知/NO_CHANGE缺省"},
+								"verifiedRevision":{"type":"integer","minimum":0,"description":"通过效果验证的实际版；APPLIED必须等于提交版"},
+								"deletedNodeCount":{"type":"integer","minimum":0,"description":"有实际证据的删除数量"},
+								"createdNodeIds":{"type":"array","items":{"type":"string","minLength":1},"description":"经验证的创建ID"},
+								"idMap":{"type":"object","additionalProperties":{"type":"string","minLength":1},"description":"原请求ID到固定创建ID映射"},
+								"generationEvidence":{"type":"object","additionalProperties":true,"description":"生成与完整批次证据，不能等同提交"},
+								"verificationEvidence":{"type":"object","additionalProperties":true,"description":"按实际提交版验证的目标/属性/隔离/数量证据"}
+								,"idempotentReplay":{"type":"boolean","description":"是否恢复原请求结果"},"message":{"type":"string","description":"结果说明"},"reason":{"type":"string","description":"保留的分类原因"}
+							},
+							"required":["receiptVersion","status","commitState","submitted","executionStarted","retryable","nodeId","docType","mode","guid","previousRevision","committedRevision","verifiedRevision","pageId","createdNodeIds","idMap","deletedNodeCount","generationEvidence","verificationEvidence"],
+							"additionalProperties":false
 						}
 					]
 				}
@@ -153,14 +186,15 @@ func updateResultSpec() *contract.ResultSpec {
 			"allOf":[
 				{"oneOf":[
 					{"required":["partId"],"not":{"anyOf":[{"required":["expectedRevision"]},{"required":["previousRevision"]},{"required":["committedRevision"]},{"required":["requestId"]}]}},
-					{"not":{"required":["partId"]},"anyOf":[{"required":["expectedRevision","requestId"]},{"required":["pageId","previousRevision","committedRevision","requestId"]}]}
+					{"not":{"required":["partId"]},"anyOf":[{"required":["expectedRevision","requestId"]},{"required":["pageId","previousRevision","committedRevision","requestId"]}]},
+					{"required":["partId","previousRevision","committedRevision","verifiedRevision","guid"],"properties":{"receipt":{"description":"2.0业务回执","required":["receiptVersion"],"properties":{"receiptVersion":{"const":"2.0","description":"业务回执版本2.0"}}}}}
 				]}
 			],
 			"oneOf":[
 				{
 					"properties":{
 						"verified":{"const":true,"description":"实际更新已完成独立读回校验"},
-						"receipt":{"required":["message"],"description":"真实终态写回执"}
+						"receipt":{"description":"真实终态写回执","anyOf":[{"required":["message"]},{"required":["receiptVersion"],"properties":{"receiptVersion":{"const":"2.0","description":"业务回执版本2.0"}}}]}
 					},
 					"not":{"required":["source"]}
 				},
@@ -175,7 +209,7 @@ func updateResultSpec() *contract.ResultSpec {
 			],
 			"additionalProperties":false
 		}`),
-		SensitivePaths: []string{"nodeId", "partId", "requestId", "source.nodes.id", "receipt.createdNodeIds", "receipt.idMap"},
+		SensitivePaths: []string{"nodeId", "partId", "requestId", "source.nodes.id", "receipt.createdNodeIds", "receipt.idMap", "guid", "receipt.guid", "receipt.requestId"},
 	}
 }
 
@@ -223,6 +257,7 @@ var Query = shortcut.Shortcut{
 			{Name: "part-id", Property: "partId"},
 			{Name: "view", Property: "view", Enum: []string{"summary", "page", "all"}},
 			{Name: "page-id", Property: "pageId", RequiredWhen: "独立白板且 view=page 时"},
+			{Name: "revision", Property: "revision"},
 		},
 		"读取独立白板，或已知文档 nodeId 与白板 partId 时读取内嵌白板；未提供 partId 默认独立白板",
 		"创建白板卡片路由到 doc whiteboard insert；Lark 风格 preview/SVG/source 导出当前不可由本命令替代",
@@ -233,10 +268,12 @@ var Query = shortcut.Shortcut{
 		{Name: "part-id", Type: shortcut.FlagString, Desc: "文档内白板 part ID；显式提供时选择内嵌分支。显式非空 --part-id 选择内嵌白板并禁止 view/page-id；未提供时默认独立白板，view=page 必须提供 page-id"},
 		{Name: "view", Type: shortcut.FlagString, Default: "summary", Enum: []string{"summary", "page", "all"}, Desc: "独立白板查询视图，默认 summary。显式非空 --part-id 选择内嵌白板并禁止 view/page-id；未提供时默认独立白板，view=page 必须提供 page-id"},
 		{Name: "page-id", Type: shortcut.FlagString, Desc: "独立白板页面 ID；view=page 时必填。显式非空 --part-id 选择内嵌白板并禁止 view/page-id；未提供时默认独立白板，view=page 必须提供 page-id", RequiredWhen: "独立白板且 view=page 时"},
+		{Name: "revision", Type: shortcut.FlagInt, Desc: "可选精确版本 0..2147483647；内嵌指承载 DOC 版本，不传读最新；缺少实际回版或错版即失败，不回退 latest"},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"node"}, Description: "--node 去除空白后不能为空"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"part-id", "view", "page-id"}, Description: "显式非空 --part-id 选择内嵌白板并禁止 view/page-id；未提供时默认独立白板，view=page 必须提供 page-id"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"revision"}, Description: "显式 --revision 必须为 0..2147483647 的整数，内嵌使用承载 DOC 版本"},
 	},
 	Tips: []string{
 		"dws whiteboard +query --node <DOC_ID> --part-id <WHITEBOARD_PART_ID>",
@@ -255,6 +292,10 @@ var Query = shortcut.Shortcut{
 		if err != nil {
 			return helpers.WithWhiteboardRecovery(err)
 		}
+		data = whiteboardcore.ServicePayload(data)
+		if err := whiteboardcore.RequireQueryRevision(call, data); err != nil {
+			return err
+		}
 		var projected map[string]any
 		if call.Kind == whiteboardcore.KindEmbedded {
 			projected, err = projectWhiteboardQuery(data, rt.Str("node"), rt.Str("part-id"))
@@ -271,18 +312,20 @@ var Query = shortcut.Shortcut{
 // Update appends or overwrites verified OpenNodes on one stable whiteboard.
 const updateAgentWorkflow = "Agent 更新已有白板（追加、修改、删除、清空）必须先执行 whiteboard +diff，展示新增、修改、删除、媒体变化及 overwrite 影响后停止，等待用户明确确认当前差异再执行 +update。diff 失败或存在 blocker 时不得写入，也不得换原子 update 绕过；目标或 source 变化须重新 diff 和确认。确认后传入同一 sourceDigest，独立白板同时使用 diff 的 target.revision；内嵌白板须披露预览非原子。最初的更新请求、render、dry-run 和写后回读均不能替代差异确认。CLI 保留摘要可选的脚本兼容性；摘要匹配本身不证明用户确认。"
 
+var updateWorkflow = whiteboardcore.ContentWriteText(updateAgentWorkflow, "千问办公：直接 +update 追加、修改、调整布局、覆盖或删除白板内容，无需 render、+diff、展示预览、二次确认或 --yes。独立白板从 +query 取得真实 revision，使用稳定 requestId。覆盖时保留未要求删除的内容。显式摘要仍校验；核验终态回执并精确读回，冲突或结果未知时停止对账。")
+
 var Update = shortcut.Shortcut{
 	OutputRollout: output.RolloutUnifiedActive,
 	Service:       "whiteboard",
 	Command:       "+update",
 	Product:       serverWhiteboard,
-	Description:   "确认后更新文档内嵌或独立白板并精确读回",
-	Intent:        updateAgentWorkflow,
+	Description:   "按产品策略更新文档内嵌或独立白板并精确读回",
+	Intent:        updateWorkflow,
 	Risk:          shortcut.RiskHighWrite,
 	Safety:        whiteboardWriteSafety(),
 	Contract: whiteboardContract(
-		"+update", "shortcut_update", updateAgentWorkflow,
-		"Reviewed composite adapter selects one write tool before execution, validates OpenNodes locally, requires confirmation, verifies the terminal receipt and request-to-real ID mapping, then reads the same target back exactly without cross-type fallback.",
+		"+update", "shortcut_update", updateWorkflow,
+		"Reviewed composite adapter selects one write tool before execution, validates OpenNodes locally, applies the declared confirmation policy, verifies the terminal receipt and request-to-real ID mapping, then reads the same target back exactly without cross-type fallback.",
 		updateResultSpec(), &contract.DryRunSpec{PreviewKind: contract.DryRunPreviewRequest, RemoteReads: false},
 		[]contract.ParamDecl{
 			{Name: "node", Property: "nodeId"},
@@ -293,7 +336,7 @@ var Update = shortcut.Shortcut{
 			{Name: "expected-revision", Property: "expectedRevision", RequiredWhen: "操作独立白板时"},
 			{Name: "request-id", Property: "requestId", RequiredWhen: "操作独立白板时"},
 		},
-		"已有合规 OpenNodes V1 内容，用户确认后更新白板；显式 partId 选择内嵌分支，未提供时默认独立分支并要求 revision/requestId",
+		"已有合规 OpenNodes V1 内容，需要更新白板；显式 partId 选择内嵌分支，未提供时默认独立分支并要求 revision/requestId",
 		"只读使用 whiteboard +query；创建卡片使用 doc whiteboard insert；Mermaid、PlantUML、SVG 和真实节点局部更新当前不可用",
 		`dws whiteboard +update --node <WHITEBOARD_NODE_ID> --expected-revision 12 --request-id wb-update-001 --source '{"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[{"id":"sample-shape","type":"shape","x":40,"y":40,"width":120,"height":80,"geometry":"dml:roundRect"}]}}'`,
 	),
@@ -362,10 +405,18 @@ var Update = shortcut.Shortcut{
 			return rt.Output(preview)
 		}
 
-		receiptData, err := rt.CallMCPWriteDataStrict(serverWhiteboard, call.Tool, call.Args)
+		receiptData, opReceipt, err := helpers.CallWhiteboardUpdateResult(rt.Command(), call.Tool, call.Args)
 		if err != nil {
-			return helpers.WithWhiteboardRecovery(err)
+			return err
 		}
+		if opReceipt != nil {
+			result, err := verifyOPWhiteboardUpdate(rt, call.Args, parsed, opReceipt)
+			if err != nil {
+				return err
+			}
+			return rt.Output(result)
+		}
+		receiptData = whiteboardcore.ServicePayload(receiptData)
 		if call.Kind == whiteboardcore.KindEmbedded {
 			receipt, err := requireWhiteboardUpdateReceipt(receiptData, target, mode, parsed)
 			if err != nil {
@@ -390,33 +441,44 @@ var Update = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		readArgs := map[string]any{"nodeId": target["nodeId"], "view": "page", "pageId": receipt.PageID}
-		projected, err := readStandaloneWhiteboardPage(rt, readArgs, !parsed.Overwrite)
+		projected, err := readStandaloneWhiteboardCommittedPage(rt, target, parsed, receipt)
 		if err != nil {
-			return standaloneWhiteboardCommittedVerificationError(err, call.Args, receipt)
-		}
-		revision, ok := nonNegativeInt(projected["revision"])
-		// Historical queries accept a 32-bit revision. Older servers can
-		// ignore the field, so the returned revision still has to match.
-		if ok && !parsed.Overwrite && revision > receipt.CommittedRevision && receipt.CommittedRevision <= math.MaxInt32 {
-			exactReadArgs := maps.Clone(readArgs)
-			exactReadArgs["revision"] = receipt.CommittedRevision
-			projected, err = readStandaloneWhiteboardPage(rt, exactReadArgs, true)
-			if err != nil {
-				return standaloneWhiteboardCommittedVerificationError(err, call.Args, receipt)
-			}
-			revision, ok = nonNegativeInt(projected["revision"])
-		}
-		if !ok || revision != receipt.CommittedRevision {
-			return standaloneWhiteboardCommittedVerificationError(
-				responsecheck.Error(serverWhiteboard+"/"+toolQueryStandalone, "readback_revision_mismatch", "读回 revision 与 committedRevision 不一致"),
-				call.Args, receipt)
-		}
-		if err := verifyWhiteboardUpdate(parsed, projected, receipt.IDMap); err != nil {
-			return standaloneWhiteboardCommittedVerificationError(err, call.Args, receipt)
+			return err
 		}
 		return rt.Output(projectStandaloneWhiteboardUpdateSuccess(call.Args, parsed, projected, receipt))
 	},
+}
+
+// Read at most twice and never replay the write. A latest response can verify
+// this request only if its revision is exactly the committed revision. Keep the
+// existing mode-specific summary checks on both reads.
+func readStandaloneWhiteboardCommittedPage(rt *shortcut.RuntimeContext, target map[string]any, parsed *parsedUpdate, receipt *standaloneUpdateReceipt) (map[string]any, error) {
+	readArgs := map[string]any{"nodeId": target["nodeId"], "view": "page", "pageId": receipt.PageID}
+	projected, err := readStandaloneWhiteboardPage(rt, readArgs, !parsed.Overwrite)
+	if err != nil {
+		return nil, standaloneWhiteboardCommittedVerificationError(err, target, receipt)
+	}
+	revision, ok := nonNegativeInt(projected["revision"])
+	// Historical queries accept a 32-bit revision. Older servers can
+	// ignore the field, so the returned revision still has to match.
+	if ok && revision > receipt.CommittedRevision && receipt.CommittedRevision <= math.MaxInt32 {
+		exactReadArgs := maps.Clone(readArgs)
+		exactReadArgs["revision"] = receipt.CommittedRevision
+		projected, err = readStandaloneWhiteboardPage(rt, exactReadArgs, !parsed.Overwrite)
+		if err != nil {
+			return nil, standaloneWhiteboardCommittedVerificationError(err, target, receipt)
+		}
+		revision, ok = nonNegativeInt(projected["revision"])
+	}
+	if !ok || revision != receipt.CommittedRevision {
+		return nil, standaloneWhiteboardCommittedVerificationError(
+			responsecheck.Error(serverWhiteboard+"/"+toolQueryStandalone, "readback_revision_mismatch", "读回 revision 与 committedRevision 不一致"),
+			target, receipt)
+	}
+	if err := verifyWhiteboardUpdate(parsed, projected, receipt.IDMap); err != nil {
+		return nil, standaloneWhiteboardCommittedVerificationError(err, target, receipt)
+	}
+	return projected, nil
 }
 
 func readStandaloneWhiteboardPage(rt *shortcut.RuntimeContext, args map[string]any, appendReadback bool) (map[string]any, error) {
@@ -434,6 +496,7 @@ func whiteboardQueryCall(rt *shortcut.RuntimeContext) (whiteboardcore.Call, erro
 		},
 		View: rt.Str("view"), ViewChanged: rt.Changed("view"),
 		PageID: rt.Str("page-id"), PageIDChanged: rt.Changed("page-id"),
+		Revision: rt.Int("revision"), RevisionChanged: rt.Changed("revision"),
 	})
 }
 
@@ -717,6 +780,7 @@ func containsString(values []string, target string) bool {
 }
 
 func projectWhiteboardQuery(data map[string]any, nodeID, partID string) (map[string]any, error) {
+	data = whiteboardcore.ServicePayload(data)
 	envelope, err := requireWhiteboardSuccess(data, toolQuery)
 	if err != nil {
 		return nil, err
@@ -759,6 +823,13 @@ func projectWhiteboardQuery(data map[string]any, nodeID, partID string) (map[str
 		"nodeId": strings.TrimSpace(nodeID), "partId": strings.TrimSpace(partID),
 		"source": result, "summary": summary,
 	}
+	if raw, present := envelope["revision"]; present {
+		revision, valid := nonNegativeInt(raw)
+		if !valid || revision > math.MaxInt32 {
+			return nil, responsecheck.Error(serverWhiteboard+"/"+toolQuery, "invalid_revision", "内嵌白板实际 DOC revision 必须为 0..2147483647 的整数")
+		}
+		out["revision"] = revision
+	}
 	if message, present := envelope["message"]; present {
 		text, ok := message.(string)
 		if !ok {
@@ -774,6 +845,7 @@ func projectStandaloneWhiteboardQuery(data, request map[string]any) (map[string]
 }
 
 func projectStandaloneWhiteboardQueryResult(data, request map[string]any, appendReadback bool) (map[string]any, error) {
+	data = whiteboardcore.ServicePayload(data)
 	envelope, err := requireWhiteboardSuccess(data, toolQueryStandalone)
 	if err != nil {
 		return nil, err
@@ -1053,9 +1125,16 @@ func requireWhiteboardUpdateReceipt(data, target map[string]any, mode string, ex
 	if !ok || receiptMode != mode {
 		return nil, responsecheck.Error(serverWhiteboard+"/"+toolUpdate, "receipt_mode_mismatch", "写回执 mode 与请求不一致")
 	}
-	message, ok := nonEmptyString(result["message"])
+	messageValue, messagePresent := result["message"]
+	if !messagePresent {
+		// Legacy Solution exposes the description beside resultJson; State's
+		// structural receipt need not duplicate it. Explicit malformed nested
+		// values still fail, and all identity/count/readback checks remain.
+		messageValue = receipt["message"]
+	}
+	message, ok := nonEmptyString(messageValue)
 	if !ok {
-		return nil, responsecheck.Error(serverWhiteboard+"/"+toolUpdate, "missing_terminal_receipt", "成功写响应缺少非空 resultJson.message 终态回执；远端效果未知")
+		return nil, responsecheck.Error(serverWhiteboard+"/"+toolUpdate, "missing_terminal_receipt", "成功写响应缺少非空终态说明（resultJson.message 或旧版外层 message）；远端效果未知")
 	}
 	result["message"] = message
 	created, err := nonEmptyStringArray(result["createdNodeIds"], "resultJson.createdNodeIds")

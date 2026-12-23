@@ -1,5 +1,7 @@
 # record update — 更新记录
 
+使用 `+record-update` 时，记录回读可能返回 `verified_with_projection`。按[记录写入回执](../aitable-record-ops.md)转述不可逐值证实的字段与警告，保留原回执。
+
 `--records` 的完整值是记录数组 `[{"recordId":"<原记录ID>","cells":{}}]`，实际 cells 按原请求填写。原子入口的 --records-file 文件顶层同样是数组，不给未发布此 flag 的 Shortcut 添加它。`{"records":[...]}` 是 RPC 外层对象，不能整个传给该 flag 或作为文件顶层；草稿必须展示数组本身。
 
 ## 命令格式

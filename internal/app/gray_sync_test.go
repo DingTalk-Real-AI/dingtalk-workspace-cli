@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pipeline"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillprovenance"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/skillstate"
@@ -33,14 +35,20 @@ import (
 
 func grayTestProfile(t *testing.T) (string, string) {
 	t.Helper()
-	return grayTestProfileIn(t, t.TempDir())
+	profile, cache := grayTestProfileIn(t, t.TempDir())
+	if runtime.GOOS == "windows" {
+		t.Cleanup(func() { _ = keychain.RemoveAuthTokenEntries(keychain.Service) })
+	}
+	return profile, cache
 }
 
 func grayTestProfileIn(t *testing.T, dir string) (string, string) {
 	t.Helper()
+	keychainDir := filepath.Join(dir, "keychain")
 	t.Setenv("DWS_CONFIG_DIR", dir)
-	t.Setenv("DWS_KEYCHAIN_DIR", filepath.Join(dir, "keychain"))
+	t.Setenv("DWS_KEYCHAIN_DIR", keychainDir)
 	t.Setenv("DWS_DISABLE_KEYCHAIN", "1")
+	t.Setenv(keychain.TestNamespaceEnv, keychainDir)
 	data := &auth.TokenData{UserID: "gray-user", CorpID: "gray-org", AccessToken: "test-gray-token", ExpiresAt: time.Now().Add(time.Hour)}
 	if err := auth.SaveLoginTokenData(dir, data); err != nil {
 		t.Fatal(err)
@@ -72,9 +80,14 @@ func grayInstallFixture(t *testing.T) (home, config string, root, ordinary *cobr
 	home = t.TempDir()
 	config = filepath.Join(home, ".dws")
 	testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
+	keychainDir := filepath.Join(config, "keychain")
 	t.Setenv("DWS_CONFIG_DIR", config)
-	t.Setenv("DWS_KEYCHAIN_DIR", filepath.Join(config, "keychain"))
+	t.Setenv("DWS_KEYCHAIN_DIR", keychainDir)
 	t.Setenv("DWS_DISABLE_KEYCHAIN", "1")
+	t.Setenv(keychain.TestNamespaceEnv, keychainDir)
+	if runtime.GOOS == "windows" {
+		t.Cleanup(func() { _ = keychain.RemoveAuthTokenEntries(keychain.Service) })
+	}
 	t.Setenv("DWS_SKILL_SOURCE", "")
 	bundle := fstest.MapFS{
 		"SKILL.md":            {Data: []byte("---\nname: dingtalk-trial\ndescription: Trial Skill\n---\n[Guide](references/guide.md)\n")},
@@ -452,7 +465,7 @@ func TestCrossPlatformCoverageGrayPortalErrors(t *testing.T) {
 
 func TestCrossPlatformCoverageGrayPublishFailures(t *testing.T) {
 	denied := errors.New("publication unavailable")
-	for _, step := range []string{"stat", "stage", "render", "publish", "switch", "link", "foreign file", "foreign link", "relative target", "activation"} {
+	for _, step := range []string{"stat", "stage", "render", "publish", "switch", "link", "foreign file", "foreign link", "relative target", "trailing separator target", "activation"} {
 		t.Run(step, func(t *testing.T) {
 			dir := t.TempDir()
 			var catalog []graySkill
@@ -481,17 +494,22 @@ func TestCrossPlatformCoverageGrayPublishFailures(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "active"), []byte("user"), 0600); err != nil {
 					t.Fatal(err)
 				}
-			case "foreign link", "relative target":
+			case "foreign link", "relative target", "trailing separator target":
 				target := "unmanaged"
-				if step == "relative target" {
+				switch step {
+				case "relative target":
 					target = "view-previous"
+				case "trailing separator target":
+					// Windows NTFS junctions return an absolute target with a
+					// trailing separator from os.Readlink.
+					target = filepath.Join(dir, "view-previous") + string(filepath.Separator)
 				}
 				// Windows directory junctions store an absolute target. Exercise
-				// the relative-link compatibility path on every platform.
+				// the relative-link and trailing-separator compatibility paths on every platform.
 				testseam.Swap(t, &skillSetupReadlink, func(string) (string, error) { return target, nil })
 			}
 			_, err := publishGraySkillView(dir, g, catalog)
-			if step == "relative target" {
+			if step == "relative target" || step == "trailing separator target" {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -880,6 +898,11 @@ func TestCrossPlatformCoverageGrayCatalogMatchesDeclarations(t *testing.T) {
 	testseam.Swap(t, &skillSetupReadlink, func(string) (string, error) { return "view-previous", nil })
 	if !hasGraySkillView(filepath.Join(dir, "active")) {
 		t.Fatal("legacy relative link not recognized")
+	}
+	trailingTarget := filepath.Join(dir, "view-previous") + string(filepath.Separator)
+	testseam.Swap(t, &skillSetupReadlink, func(string) (string, error) { return trailingTarget, nil })
+	if !hasGraySkillView(filepath.Join(dir, "active")) {
+		t.Fatal("junction target with trailing separator not recognized")
 	}
 }
 

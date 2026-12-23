@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli/schemaruntime"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 )
 
@@ -74,11 +75,13 @@ var schemaCatalogToolOptionalKeys = []string{
 	"aliases",
 	"constraints",
 	"dry_run",
+	"dry_run_coverage",
 	"group",
 	"interface_reason",
 	"interface_ref",
 	"metadata_source",
 	"pagination",
+	"rate_limit",
 	"positionals",
 	"result",
 	"wait",
@@ -102,6 +105,7 @@ var schemaCatalogParamRequiredKeys = []string{
 
 // schemaCatalogParamOptionalKeys is the parameter optional whitelist.
 var schemaCatalogParamOptionalKeys = []string{
+	"aliases",
 	"anyOf",
 	"cli_required",
 	"default",
@@ -257,6 +261,10 @@ func validateCatalogToolEntry(toolID string, entry map[string]any, violations *[
 				"endpoint_exhausted_path": contract.PaginationExhaustedPath,
 				"next_token_path":         contract.PaginationNextTokenPath,
 			}
+			if result, _ := entry["result"].(map[string]any); result["envelope_shape"] == "legacy" {
+				// Legacy paths are validated by NormalizePaginationSpec on the typed snapshot.
+				want = map[string]string{"kind": contract.PaginationKindCursor}
+			}
 			for field, expected := range want {
 				if value, _ := pagination[field].(string); value != expected {
 					report("field %q.%s = %q, want %q", "pagination", field, value, expected)
@@ -385,7 +393,7 @@ func validateCatalogParam(toolID, paramName string, param map[string]any, violat
 		branches, ok := raw.([]any)
 		if !ok || len(branches) < 2 {
 			report("parameter %q: anyOf must contain at least two format branches", paramName)
-		} else {
+		} else if !schemaruntime.IsLocalSearchTimePayload(raw) {
 			seen := map[string]bool{}
 			for i, rawBranch := range branches {
 				branch, ok := rawBranch.(map[string]any)

@@ -17,6 +17,13 @@
 | "把这个在线表格导出为 xlsx 文件" | 在线表格格式转换 | `dws sheet export` | `dws drive download` | `export` 是 axls → xlsx 的导出转换；`download` 只能下载已有的 xlsx 节点 |
 | "帮我记一下明天要做的事" | 创建个人待办 | `todo` | `doc` | 个人待办提醒，非文档内容 |
 | "给自己留一个明天下午的时间块/建个个人日程" | 创建个人日程 | `calendar event create` | `todo` | 个人 schedule 仍属于日历事件，不是待办 |
+| "今天有几个日程" / "本周有哪些会" | 个人日历 | `calendar +today` / `+tomorrow` / `+week`，指定窗口用 `+agenda` | `todo` | 核对时区和完整性，只答所问 |
+| "找大家共同空闲" | 推荐或列出可用时段 | `calendar +suggest-time`，全部空档按 `+freebusy` 求补集 | 扫日程 | 核对人、时间窗与时长，缺人不能推断空闲 |
+| "列出研发部的成员" | 部门直接成员 | `contact +dept-members`，已知 ID 用 `contact dept list-members` | 按角色找人 | 先消歧，下级另查 |
+| "今天未读邮件" | 当日未读明细 | `mail +triage` / `+search-mail` 加 KQL | 文件夹总数 | 限定邮箱和日期，核对续页 |
+| "发邮件并抄送" | 带抄送发送 | `mail message send` → `mail message verify` | 用预览证明成功 | 先展示收件范围与内容，确认后提交并回读 |
+| "我今天的考勤详情" | 单日详情 | `contact user get-self` → `attendance record get` | 仅查打卡流水 | 只问流水再用 `attendance +check-record` |
+| "团队本周班次" | 计划打卡安排 | `attendance shift list` | 出勤统计 | 每批最多 50 人、7 天，缺批不能报无班次 |
 | "帮我把这个文件传到网盘" | 钉盘上传 | `drive upload` | — | 文件上传是存储层操作，归 drive |
 | "上传文件到钉盘/我的文件" | 钉盘上传 | `drive upload` | — | 提到"钉盘/网盘/我的文件"→ drive |
 | "上传文件"（未指定目标） | 默认钉盘 | `drive upload` | — | 未明确目标时默认上传到钉盘 |
@@ -272,16 +279,17 @@ alidocs 链接表面长得一样（`https://alidocs.dingtalk.com/i/nodes/{id}`�
 
 ---
 
-### 4. 视频会议已下线 — 一律走 calendar
+### 4. 视频会议（conference）与日历日程（calendar）边界
 
-视频会议产品已从当前开源 CLI 下线，发起会议、邀请入会、会中控制请在钉钉客户端操作。涉及"开会/约会议"的诉求按日程处理：
+视频会议（`dws conference`）当前提供按会议号或会议实例 ID 查询进行中及已结束会议的参会人名单（`dws conference member list`，详见 `dingtalk-misc/references/conference.md`）；发起实时视频会议、邀请入会和会中控制请在钉钉客户端操作。涉及“开会/约会议”的诉求按日程处理：
 
+- "查一下会议号 123456789 的参会人名单" — 视频会议参会人查询，`conference member list`
 - "明天下午安排个会" — 日程管理（可含会议室），`calendar event create`
 - "给自己留两个小时写方案/建个个人日程" — 个人日历事件，仍用 `calendar event create`
 - "帮我约几个人开会" — 创建日程 + 添加参与者
 - "看看下午有没有空闲会议室" — 会议室管理
 - "帮我查一下同事有空吗" — 闲忙查询
-- "发起视频会议/共享屏幕/静音/邀请入会" — CLI 已下线，引导用户在钉钉客户端操作；如需预约时间改用 `calendar event create`
+- "发起视频会议/共享屏幕/静音/邀请入会" — 引导用户在钉钉客户端操作；如需预约时间改用 `calendar event create`
 ---
 
 ### 5. chat 内部 — 消息发送与撤回
@@ -410,8 +418,8 @@ dws chat message send --conversation-id <openConversationId> --msg-type location
 - 用户提到“请假单 / 加班单 / 出差单 / 补卡单 / 考勤审批”等考勤上下文
 
 **用 `oa approval` 的场景**（通用 OA 审批中心）：
-- "我的待审批 / 待办审批 / 已审批记录" — `oa approval list-pending`
-- "某审批单详情 / 同意或驳回审批 / 撤销我发起的审批" — `oa approval detail/approve/reject/revoke`
+- “我的待审批”按范围用 `oa +list-pending`（起止毫秒）或 `oa approval list-pending`（创建日期），核对分页，`null` 不作空页。“我处理过的”用 `oa approval list-executed`。
+- 同意或拒绝先核实待办来源与 `oa approval detail`、`tasks`，预览并逐项确认后执行 `approve` 或 `reject`。回读详情和处理记录，未决先查证，成功项不重放。撤销用 `oa approval revoke`。
 - "查业务审批记录 / 审批转交 / 添加评论与抄送" — `oa approval records/transfer/comment/cc`
 - 用户提到“报销 / 采购 / 用印 / 合同 等非考勤类审批”
 

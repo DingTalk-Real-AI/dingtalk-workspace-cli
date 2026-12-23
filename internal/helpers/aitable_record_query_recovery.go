@@ -6,6 +6,7 @@ package helpers
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
@@ -129,4 +130,33 @@ func NonResumableCursorResponseError(guardCursor string, executionStarted bool) 
 			"guard_cursor":             guardCursor,
 		}),
 	)
+}
+
+// RecordQueryGuardCursor reports the first non-resumable protection cursor
+// (error-v1:) embedded in an otherwise successful query_records response. The
+// service returns success but stamps this guard into nextCursor/cursor to signal
+// that the pagination result cannot be resumed. The CLI pagination fields
+// deliberately ignore the guard, so callers must consult this separately and
+// fail closed: without it, a page carrying only a guard cursor looks like a
+// clean terminal page and would silently drop accumulated records or let a
+// unique-key preflight write against an unverified result set.
+func RecordQueryGuardCursor(data map[string]any) string {
+	if data == nil {
+		return ""
+	}
+	for _, key := range []string{"nextCursor", "next_cursor", "cursor"} {
+		if value, ok := data[key].(string); ok {
+			if trimmed := strings.TrimSpace(value); strings.HasPrefix(trimmed, "error-v1:") {
+				return trimmed
+			}
+		}
+	}
+	for _, key := range []string{"data", "result", "pagination", "page"} {
+		if nested, ok := data[key].(map[string]any); ok {
+			if guard := RecordQueryGuardCursor(nested); guard != "" {
+				return guard
+			}
+		}
+	}
+	return ""
 }

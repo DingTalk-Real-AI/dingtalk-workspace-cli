@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -298,6 +300,39 @@ func TestCrossPlatformCoverageContactInputConstraintsFailBeforeRemoteCall(t *tes
 	}
 }
 
+func TestCrossPlatformCoverageDeptMembersSignedIDAndValidationExit(t *testing.T) {
+	for _, tc := range []struct {
+		input, reason string
+	}{
+		{"-1", ""},
+		{"0", "invalid_parameter"},
+		{"9223372036854775808", "invalid_parameter"},
+		{"not-an-id", "invalid_parameter"},
+		{"-1,-01", "duplicate_parameter"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			caller := &contactCaller{payload: `{"success":true,"deptUserList":[]}`}
+			helpers.InitDepsForTest(t, caller)
+			command := corecmd.New(shortcut.FromShortcut(ListDeptMembers))
+			command.SetArgs([]string{"--depts", tc.input})
+			command.SilenceErrors, command.SilenceUsage = true, true
+			err := corecmd.ExecuteForTest(command)
+			if tc.reason == "" {
+				ids, _ := caller.args["deptIds"].([]string)
+				if err != nil || caller.calls != 1 || len(ids) != 1 || ids[0] != "-1" {
+					t.Fatalf("root args=%#v calls=%d err=%v", caller.args, caller.calls, err)
+				}
+				return
+			}
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.ExitCode() != 3 || string(typed.Category) != "validation" ||
+				typed.Reason != tc.reason || caller.calls != 0 {
+				t.Fatalf("err = %v (%#v), calls = %d, want validation/%s", err, typed, caller.calls, tc.reason)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageListRolesCompatibilityUsesStrictLegacyMCP(t *testing.T) {
 	caller := &contactCaller{payload: `{"success":true,"result":[{"groupName":"Fixture group","labels":[{"labelId":1,"name":"Fixture role"},{"labelId":null,"name":null}]}]}`}
 	helpers.InitDepsForTest(t, caller)
@@ -559,14 +594,14 @@ func TestCrossPlatformCoverageContactValidatorsAcceptCanonicalInputs(t *testing.
 		validateContactOptionalNonBlank(rt, "contact/test", "optional"),
 		validateContactPositiveStringID(rt, "contact/test", "id"),
 		validateContactPositiveInt(rt, "contact/test", "dept"),
-		validateContactPositiveIDList(rt, "contact/test", "depts"),
+		validateContactDepartmentIDs(rt, "depts"),
 	} {
 		if err != nil {
 			t.Fatalf("canonical validation failed: %v", err)
 		}
 	}
 	command.Flags().StringSlice("empty-list", nil, "")
-	if err := validateContactPositiveIDList(rt, "contact/test", "empty-list"); err == nil {
+	if err := validateContactDepartmentIDs(rt, "empty-list"); err == nil {
 		t.Fatal("empty ID list returned success")
 	}
 }

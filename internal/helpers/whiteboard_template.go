@@ -4,17 +4,19 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
-	"github.com/spf13/cobra"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	whiteboardcore "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
+	"github.com/spf13/cobra"
 )
 
 func newWhiteboardTemplateCommand() *cobra.Command {
@@ -109,7 +111,7 @@ func newWhiteboardTemplateListCommand(scope whiteboardcore.TemplateScope) *cobra
 		{Name: "query", Usage: "可选模板名称关键词；提供时在当前 scope 内搜索", Bind: "query", Trim: true},
 		{Name: "limit", Usage: "单页返回数量，默认 20，最大 50", Kind: LeafInt, Bind: "maxResults", Default: "20", ArgDefault: "20"},
 		{Name: "cursor", Usage: "分页游标；首次不传，续页原样回填 next_token", Bind: "nextCursor", Trim: true, OmitEmpty: true},
-		{Name: "page-all", Usage: "有界读取全部分页", Kind: LeafBool, Bind: "pageAll"},
+		{Name: "page-all", Usage: "有界读取全部分页，返回 complete、stopReason、warnings", Kind: LeafBool, Bind: "pageAll"},
 		{Name: "max-pages", Usage: "--page-all 最大页数，默认 10，最大 100", Kind: LeafInt, Bind: "maxPages", Default: "10", ArgDefault: "10"},
 	}
 	params := []contract.ParamDecl{
@@ -410,10 +412,7 @@ func callWhiteboardTemplateListResult(cmd *cobra.Command, tool string, args map[
 	pageAll, _ := args["pageAll"].(bool)
 	maxPages := whiteboardTemplateInt(args["maxPages"], 10)
 	cursor := strings.TrimSpace(whiteboardString(args["nextCursor"]))
-	all := make([]any, 0)
-	pages := 0
-	exhausted := false
-	for {
+	result := paging.FetchAll(cmd.Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
 		request := cloneWhiteboardTemplateArgs(args)
 		delete(request, "pageAll")
 		delete(request, "maxPages")
@@ -422,38 +421,52 @@ func callWhiteboardTemplateListResult(cmd *cobra.Command, tool string, args map[
 		} else {
 			request["nextCursor"] = cursor
 		}
-		response, err := callWhiteboardToolResult(cmd, tool, request)
+		text, err := callMCPToolReturnTextOnServer(ctx, whiteboardServerID, tool, request)
 		if err != nil {
-			return nil, err
+			return paging.Page{}, err
 		}
-		result := unwrapWhiteboardResult(response)
-		items, next, hasMore, err := validateWhiteboardTemplatePage(result, tool, args)
+		response, err := decodeWhiteboardToolResult(tool, text)
 		if err != nil {
-			return nil, invalidWhiteboardTemplateResult(tool, err)
+			return paging.Page{}, err
 		}
-		all = append(all, items...)
-		pages++
-		exhausted = !hasMore
-		if exhausted || !pageAll {
-			cursor = next
-			break
+		items, next, more, err := validateWhiteboardTemplatePage(unwrapWhiteboardResult(response), tool, args)
+		if err != nil {
+			return paging.Page{}, invalidWhiteboardTemplateResult(tool, err)
 		}
-		if next == "" || next == cursor {
-			return nil, invalidWhiteboardTemplateResult(tool, fmt.Errorf("pagination did not advance"))
-		}
-		if pages >= maxPages {
-			return nil, invalidWhiteboardTemplateResult(tool, fmt.Errorf("分页在 --max-pages=%d 内未耗尽，nextCursor=%s", maxPages, next))
-		}
-		cursor = next
+		return paging.Page{Records: items, NextCursor: next, Exhausted: !more}, nil
+	}, paging.Options{InitialCursor: cursor, SinglePage: !pageAll, PageLimit: maxPages})
+	operation := whiteboardServerID + "/" + tool
+	switch result.StopReason {
+	case paging.StopPageLimit:
+		result.Err = apperrors.NewAPI(fmt.Sprintf("白板模板在 --max-pages=%d 内未耗尽", maxPages),
+			apperrors.WithOperation(operation), apperrors.WithFailureStage("pagination"),
+			apperrors.WithReason("page_limit_reached"), apperrors.WithCause(result.Err))
+	case paging.StopCursorCycle:
+		result.Err = apperrors.NewAPI("白板模板分页游标形成循环",
+			apperrors.WithOperation(operation), apperrors.WithFailureStage("pagination"),
+			apperrors.WithReason("cyclic_cursor"), apperrors.WithCause(result.Err))
+	case paging.StopEmptyPages:
+		result.Err = invalidWhiteboardTemplateResult(tool, apperrors.NewAPI("白板模板连续返回空页，无法确认分页结束",
+			apperrors.WithOperation(operation), apperrors.WithFailureStage("pagination"),
+			apperrors.WithReason(string(result.StopReason)), apperrors.WithExecutionStarted(true)))
+	default:
+		result.Err = PagingError(result, operation)
 	}
-	data := map[string]any{"scope": whiteboardTemplateScopeForTool(tool), "templates": all}
+	data := map[string]any{"scope": whiteboardTemplateScopeForTool(tool), "templates": result.Records}
 	if query := strings.TrimSpace(whiteboardString(args["query"])); query != "" {
 		data["query"] = query
 	}
-	meta := &output.Meta{Count: output.NewCount(len(all)), Pagination: &output.Pagination{
-		EndpointExhausted: exhausted, Pages: pages, Items: len(all), NextToken: cursor,
-	}}
-	return output.Success(data, output.WithMeta(meta)), nil
+	AddPagingOutcome(data, result)
+	if result.Err != nil {
+		if result.Pages == 0 {
+			return nil, result.Err
+		}
+		if result.LastCursor != "" {
+			data["retryCursor"] = result.LastCursor
+		}
+		return nil, PagedFailureForCommand(cmd, result.Err, data)
+	}
+	return output.Success(data, output.WithMeta(PagingMeta(result))), nil
 }
 
 func validateWhiteboardTemplatePage(result map[string]any, tool string, args map[string]any) ([]any, string, bool, error) {
@@ -492,7 +505,10 @@ func validateWhiteboardTemplatePage(result map[string]any, tool string, args map
 		}
 	}
 	next := strings.TrimSpace(whiteboardString(result["nextCursor"]))
-	hasMore, _ := result["hasMore"].(bool)
+	hasMore, known := result["hasMore"].(bool)
+	if !known || (!hasMore && next != "") {
+		return nil, "", false, fmt.Errorf("invalid template pagination")
+	}
 	if hasMore && next == "" {
 		return nil, "", false, fmt.Errorf("hasMore=true requires nextCursor")
 	}
@@ -634,7 +650,7 @@ func whiteboardTemplateSaveResultSpec() *contract.ResultSpec {
 func whiteboardTemplateListResultSpec() *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes:       []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
-		DataSchema:     json.RawMessage(`{"type":"object","description":"独立白板模板查询结果；续页信息位于 meta.pagination","properties":{"scope":{"type":"string","description":"模板所有权域"},"query":{"type":"string","description":"本次名称搜索关键词"},"templates":{"type":"array","description":"白板模板列表","items":{"type":"object","description":"白板模板摘要","properties":{"templateId":{"type":"string","description":"模板稳定 ID"},"name":{"type":"string","description":"模板名称"},"description":{"type":"string","description":"模板描述"},"coverUrl":{"type":"string","description":"模板封面 URL"},"scope":{"type":"string","description":"模板所有权域"},"templateWorkspaceId":{"type":"string","description":"团队模板所属 Workspace ID"},"resourceType":{"type":"integer","description":"固定为独立白板模板类型 9"}},"required":["templateId","resourceType"],"additionalProperties":true}}},"required":["scope","templates"],"additionalProperties":true}`),
+		DataSchema:     json.RawMessage(`{"type":"object","description":"独立白板模板查询结果；续页信息位于 meta.pagination","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"scope":{"type":"string","description":"模板所有权域"},"query":{"type":"string","description":"本次名称搜索关键词"},"templates":{"type":"array","description":"白板模板列表","items":{"type":"object","description":"白板模板摘要","properties":{"templateId":{"type":"string","description":"模板稳定 ID"},"name":{"type":"string","description":"模板名称"},"description":{"type":"string","description":"模板描述"},"coverUrl":{"type":"string","description":"模板封面 URL"},"scope":{"type":"string","description":"模板所有权域"},"templateWorkspaceId":{"type":"string","description":"团队模板所属 Workspace ID"},"resourceType":{"type":"integer","description":"固定为独立白板模板类型 9"}},"required":["templateId","resourceType"],"additionalProperties":true}}},"required":["scope","templates"],"additionalProperties":true}`),
 		SensitivePaths: []string{"templates.templateId", "templates.templateWorkspaceId"},
 	}
 }

@@ -38,11 +38,10 @@ metadata:
 
 | 用户说 | 命令 |
 |--------|------|
-| "发邮件给 a@b.com" | `dws mail mailbox list --format json` → `dws mail message send --from <邮箱> --to a@b.com --subject "<标题>" --content "<正文>" --format json` |
+| "发邮件" / "带抄送发送" | `dws mail message send`，正文 `--content`、抄送 `--cc`，按 SOP-3 确认并验证 |
 | "回复 / 全部回复 / 转发" | `dws mail message reply` / `reply-all` / `forward` |
-| "今天未读邮件" | `python scripts/mail_unread_summary.py` |
+| "今天未读邮件" | `dws mail +triage` / `+search-mail`，按[今日未读](references/mail.md#今日未读)筛选 |
 | "订阅企业邮箱的新邮件通知" / "监听新邮件" | 转到 [dingtalk-event](../dingtalk-event/SKILL.md) 订阅新邮件事件 |
-| "带抄送发送" | `python scripts/mail_send_with_cc.py --to a@b.com --cc c@d.com --subject "<标题>" --body "<正文>"` |
 
 ## 标准 SOP（必遵流程）
 
@@ -60,22 +59,18 @@ metadata:
 
 **触发**：查邮件/搜邮件/某主题邮件/某人发的邮件。
 
-1. **拿邮箱（必须）**：先按 SOP-1 取 `email`；用户已明确提供可跳过。
-2. **执行（必须）**：浏览文件夹 `dws mail message list --email <邮箱> --limit <n> --format json`；KQL 搜索 `dws mail message search --email <邮箱> --query "<KQL>" --limit 20 --format json`（KQL 如 `subject:周报`、`from:alice@x.com`、`folderId:2`、`hasAttachments:true`，**只通过 `--query` 传**）。
-3. **取正文（必须）**：`dws mail message get --email <邮箱> --id <messageId> --format json`；`messageId` 从列表/搜索结果取，**禁止**编造。
-
-**禁止**：把 KQL 拆成多个 flag、跳过 `message list/search` 直接猜 messageId。
+1. 按 SOP-1 核实邮箱。今日未读用 `+triage --email <邮箱> --query "<KQL>" --limit 20`，限定未读与当地日期，沿游标读完。文件夹未读总数另查，缺页或失败不报零。
+2. 浏览用 `dws mail message list --email <邮箱> --limit 20`。搜索用 `dws mail message search --email <邮箱> --query "<KQL>" --limit 20`，KQL 只传给 `--query`。
+3. 需要正文才用 `dws mail message get --email <邮箱> --id <messageId>`，ID 取自真实列表或搜索结果。
 
 ### SOP-3 发邮件（send-mail）
 
 **触发**：发邮件/写邮件/群发。
 
-1. **发件邮箱（必须）**：`dws mail mailbox list` 取自己邮箱。
-2. **收件邮箱（必须）**：地址直接用；姓名按 [mail.md](references/mail.md) "查找他人邮箱地址"流程（`mail user search` 等）获取，**禁止**猜测。
-3. **执行（必须）**：`dws mail message send --from <发件邮箱> --to <收件邮箱> --subject "<主题>" --content "<正文>" --format json`；按需 `--cc`/`--attachment`/`--inline-attachment`。
-4. **验证（必须）**：从发送返回取真实 `internetMessageId`，执行 `dws mail message verify --email <发件邮箱> --internet-message-id <internetMessageId> --format json` 查发送状态；不要把普通 `messageId` 传给 verify。
-
-**禁止**：猜测收件邮箱、发送后不确认状态就答复"已发送"。
+1. 按 SOP-1 选发件账号，按 [mail.md](references/mail.md) 核实收件和抄送地址。
+2. 预览发件人、收件人、抄送、主题、正文及附件。预览未发送，内容改变须重新确认。
+3. 明确确认后只提交一次 `dws mail message send --from <邮箱> --to <收件人> --subject "<主题>" --content "<正文>"`，按需加 `--cc`、`--attachment`、`--inline-attachment`。
+4. 用原邮箱与真实回执执行 `dws mail message verify --email <邮箱> --internet-message-id <internetMessageId>`。仅 `sendStatus=success` 报已发送，结果未明先查证，禁止盲目重发。
 
 ### SOP-4 回复 / 转发（reply-forward）
 

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/spf13/cobra"
@@ -196,6 +198,12 @@ func TestCrossPlatformCoverageGrayExplicitRefreshConcurrent(t *testing.T) {
 		t.Fatalf("failed refresh must not authorize expired data: %v, %v", grants, err)
 	}
 	unavailable.Store(false)
+	// Windows wall-clock ticks can remain unchanged across back-to-back calls
+	// in the same millisecond; wait for the clock to advance past FailedAt so
+	// the next invocation is strictly later than the failed refresh.
+	for failedAt := readGraySnapshot(cache).FailedAt; time.Now().UnixNano() <= failedAt; {
+		time.Sleep(time.Millisecond)
+	}
 	if grants, err := explicitGrayAccess(context.Background(), dir, "managed", cli.GrayDiscover); err != nil || len(grants.Products) != 1 || calls.Load() != 3 {
 		t.Fatalf("the next invocation can retry immediately: %v, %v, requests=%d", grants, err, calls.Load())
 	}
@@ -306,9 +314,14 @@ func TestCrossPlatformCoverageGrayPortalResponse(t *testing.T) {
 
 func TestCrossPlatformCoverageGrayCachesDiscoveryPerAccountAndRechecksExecution(t *testing.T) {
 	dir := t.TempDir()
+	keychainDir := filepath.Join(dir, "keychain")
 	t.Setenv("DWS_CONFIG_DIR", dir)
-	t.Setenv("DWS_KEYCHAIN_DIR", filepath.Join(dir, "keychain"))
+	t.Setenv("DWS_KEYCHAIN_DIR", keychainDir)
 	t.Setenv("DWS_DISABLE_KEYCHAIN", "1")
+	t.Setenv(keychain.TestNamespaceEnv, keychainDir)
+	if runtime.GOOS == "windows" {
+		t.Cleanup(func() { _ = keychain.RemoveAuthTokenEntries(keychain.Service) })
+	}
 	t.Setenv("DWS_ALLOW_HTTP_ENDPOINTS", "1")
 	t.Setenv("DWS_TRUSTED_DOMAINS", "127.0.0.1")
 	var calls atomic.Int32

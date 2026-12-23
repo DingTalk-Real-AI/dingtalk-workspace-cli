@@ -17,6 +17,7 @@ import (
 )
 
 type chatMessagePageAllCaller struct {
+	afterRead context.CancelFunc
 	steps     []scriptedToolStep
 	responses map[string]string
 	dry       bool
@@ -42,6 +43,9 @@ func (c *chatMessagePageAllCaller) CallTool(_ context.Context, serverID, toolNam
 	step := c.steps[index]
 	if step.err != nil {
 		return nil, step.err
+	}
+	if c.afterRead != nil {
+		c.afterRead()
 	}
 	return textToolResult(step.text), nil
 }
@@ -968,7 +972,8 @@ func TestCrossPlatformCoverageChatMessageListPageAllDelayCancelledContextFails(t
 		{text: `{"result":{"messages":[{"openMessageId":"m1"}],"hasMore":true,"nextCursor":1787000000123}}`},
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
+	caller.afterRead = cancel
 	got, err := executeChatMessagePageAllCommandRaw(t, caller, ctx, &bytes.Buffer{},
 		"message", "list", "--conversation-id", "cidAAAAAAAAAA1", "--time", "2025-03-01 00:00:00", "--direction", "older", "--page-all", "--page-delay", "5000")
 	if err == nil {

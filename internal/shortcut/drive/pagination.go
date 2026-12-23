@@ -4,19 +4,23 @@
 package drive
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 type drivePageOptions struct {
 	PageAll        bool
 	PageSize       int
 	MaxPages       int
-	MaxItems       int
+	MaxItems       int // Zero means only MaxPages applies, as in +search-docs.
 	Cursor         string
 	Server         string
 	Tool           string
@@ -75,45 +79,40 @@ func collectDrivePages(rt *shortcut.RuntimeContext, base map[string]any, options
 	if options.MaxPages <= 0 {
 		options.MaxPages = 20
 	}
-	if options.MaxItems <= 0 {
-		options.MaxItems = 500
-	}
-	pageLimit := 1
-	if options.PageAll {
-		pageLimit = options.MaxPages
-	}
-
 	items := make([]map[string]any, 0)
 	seenItems := map[string]bool{}
-	seenCursors := map[string]bool{}
-	cursor := strings.TrimSpace(options.Cursor)
-	if cursor != "" {
-		seenCursors[cursor] = true
-	}
-	pagesRead := 0
-
-	for page := 1; ; page++ {
+	page := 0
+	var lastRequest string
+	outcome := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		page++
+		lastRequest = cursor
 		remaining := options.MaxItems - len(items)
 		requestPageSize := options.PageSize
-		if requestPageSize > remaining {
+		if options.MaxItems > 0 && requestPageSize > remaining {
 			requestPageSize = remaining
 		}
 		params := cloneDriveMap(base)
-		params[options.PageSizeParam] = requestPageSize
+		// SearchDocs leaves page size to the server when --limit is absent.
+		if requestPageSize > 0 {
+			params[options.PageSizeParam] = requestPageSize
+		}
 		if cursor != "" {
 			params[options.CursorParam] = cursor
 		}
-		data, err := rt.CallMCPData(options.Server, options.Tool, params)
+		data, err := rt.CallMCPReadDataContext(ctx, options.Server, options.Tool, params)
 		if err != nil {
-			return drivePageResult{}, drivePaginationError(options, "page_read_failed", err, page, items, drivePaginationErrorCursors{
+			if apperrors.ExitCode(err) == 2 || apperrors.ExitCode(err) == 4 {
+				return paging.Page{}, err
+			}
+			return paging.Page{}, drivePaginationError(options, "page_read_failed", err, page, items, drivePaginationErrorCursors{
 				Request: cursor,
 				Retry:   cursor,
 			})
 		}
-		pagesRead++
+
 		rawItems, pageState, err := requireDriveCollection(data, options.Server+"/"+options.Tool, options.CollectionKeys...)
 		if err != nil {
-			return drivePageResult{}, drivePaginationError(options, "invalid_page", err, page, items, drivePaginationErrorCursors{Request: cursor})
+			return paging.Page{}, drivePaginationError(options, "invalid_page", err, page, items, drivePaginationErrorCursors{Request: cursor})
 		}
 		projected := options.Project(rawItems)
 		pageItems := make([]map[string]any, 0, len(projected))
@@ -128,9 +127,31 @@ func collectDrivePages(rt *shortcut.RuntimeContext, base map[string]any, options
 			}
 			pageItems = append(pageItems, item)
 		}
-		if len(pageItems) > remaining {
-			return drivePageResult{}, drivePaginationError(options, "page_size_exceeded", nil, page, items, drivePaginationErrorCursors{Request: cursor})
+		if options.MaxItems > 0 && len(pageItems) > remaining {
+			return paging.Page{}, drivePaginationError(options, "page_size_exceeded", nil, page, items, drivePaginationErrorCursors{Request: cursor})
 		}
+		pageHasMore, hasMoreKnown, next := drivePageState(pageState)
+		nextCursor := strings.TrimSpace(next)
+		if hasMoreKnown && !pageHasMore && nextCursor != "" {
+			return paging.Page{}, drivePaginationError(options, "inconsistent_state", nil, page, items, drivePaginationErrorCursors{Request: cursor})
+		}
+
+		endpointExhausted := false
+		var stop paging.StopReason
+		switch {
+		case hasMoreKnown && !pageHasMore:
+			endpointExhausted = true
+		case hasMoreKnown && pageHasMore && nextCursor == "":
+			return paging.Page{}, drivePaginationError(options, "missing_next_cursor", nil, page, items, drivePaginationErrorCursors{Request: cursor})
+		case nextCursor != "":
+		case options.Tool == "search_documents" && len(projected) > 0 && len(projected) >= requestPageSize:
+			stop = paging.StopMissingPagination
+		case len(projected) == 0 || len(projected) < requestPageSize:
+			endpointExhausted = true
+		default:
+			return paging.Page{}, drivePaginationError(options, "pagination_unproven", nil, page, items, drivePaginationErrorCursors{Request: cursor})
+		}
+
 		for _, item := range pageItems {
 			if key := drivePageItemKey(item); key != "" {
 				seenItems[key] = true
@@ -138,46 +159,29 @@ func collectDrivePages(rt *shortcut.RuntimeContext, base map[string]any, options
 			items = append(items, item)
 		}
 
-		pageHasMore, hasMoreKnown, next := drivePageState(pageState)
-		nextCursor := strings.TrimSpace(next)
-		if hasMoreKnown && !pageHasMore && nextCursor != "" {
-			return drivePageResult{}, drivePaginationError(options, "inconsistent_state", nil, page, items, drivePaginationErrorCursors{Request: cursor})
-		}
-
-		endpointExhausted := false
-		switch {
-		case hasMoreKnown && !pageHasMore:
-			endpointExhausted = true
-		case hasMoreKnown && pageHasMore && nextCursor == "":
-			return drivePageResult{}, drivePaginationError(options, "missing_next_cursor", nil, page, items, drivePaginationErrorCursors{Request: cursor})
-		case nextCursor != "":
-		case len(projected) < requestPageSize:
-			endpointExhausted = true
-		default:
-			return drivePageResult{}, drivePaginationError(options, "pagination_unproven", nil, page, items, drivePaginationErrorCursors{Request: cursor})
-		}
-
-		if !endpointExhausted && seenCursors[nextCursor] {
-			return drivePageResult{}, drivePaginationError(options, "stalled_cursor", nil, page, items, drivePaginationErrorCursors{Request: cursor})
-		}
-
-		result := drivePageResult{
-			Business:          map[string]any{options.OutputKey: items},
-			EndpointExhausted: endpointExhausted,
-			NextToken:         nextCursor,
-			Pages:             pagesRead,
-			Items:             len(items),
-		}
-		if endpointExhausted || !options.PageAll || len(items) >= options.MaxItems || page == pageLimit {
-			return result, nil
-		}
-
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
+		return paging.Page{StopReason: stop, RawCount: len(rawItems), Collected: len(pageItems), NextCursor: nextCursor, Exhausted: endpointExhausted}, nil
+	}, paging.Options{InitialCursor: strings.TrimSpace(options.Cursor), PageLimit: options.MaxPages, MaxItems: options.MaxItems, SinglePage: !options.PageAll})
+	data := map[string]any{options.OutputKey: items}
+	switch outcome.StopReason {
+	case paging.StopCursorCycle:
+		outcome.Err = drivePaginationError(options, "stalled_cursor", nil, page, items, drivePaginationErrorCursors{Request: lastRequest})
+	case paging.StopEmptyPages:
+		outcome.Err = drivePaginationError(options, "empty_pages", nil, page, items, drivePaginationErrorCursors{})
 	}
+	outcome.Err = helpers.PagingError(outcome, options.Server+"/"+options.Tool)
+	if outcome.Err != nil {
+		data["count"] = len(items)
+		return drivePageResult{}, collabpaging.Failure(rt, outcome, data)
+	}
+	helpers.AddPagingOutcome(data, outcome)
+	return drivePageResult{Business: data, EndpointExhausted: outcome.Complete, NextToken: outcome.LastCursor, Pages: outcome.Pages, Items: len(items)}, nil
 }
 
 func outputDrivePageResult(rt *shortcut.RuntimeContext, result drivePageResult) error {
+	if !result.EndpointExhausted && result.NextToken == "" && result.Business["stopReason"] != nil {
+		result.Business["count"] = result.Items
+		return rt.OutputWithMeta(result.Business, &output.Meta{Count: output.NewCount(result.Items)})
+	}
 	pagination, err := output.NewPagination(result.EndpointExhausted, result.NextToken)
 	if err != nil {
 		return fmt.Errorf("drive pagination result is invalid: %w", err)

@@ -59,7 +59,7 @@ func TestCrossPlatformCoverageSkillSetupCanonicalTargetsAndAgentCapabilities(t *
 	if err := os.WriteFile(filepath.Join(claudeSkills, "dingtalk-chat"), []byte("unexpected file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("missing-target", filepath.Join(claudeSkills, "dingtalk-shared")); err != nil {
+	if err := createSkillSetupDirLink(filepath.Join(claudeSkills, "missing-target"), filepath.Join(claudeSkills, "dingtalk-shared")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -368,6 +368,7 @@ func TestCrossPlatformCoverageSkillSetupLinkValidationFallback(t *testing.T) {
 			testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
 			testseam.Swap(t, &skillSetupGetenv, func(string) string { return "" })
 
+			origSymlink := skillSetupSymlink
 			var stagedPath string
 			calls := 0
 			testseam.Swap(t, &skillSetupSymlink, func(target, link string) error {
@@ -378,7 +379,7 @@ func TestCrossPlatformCoverageSkillSetupLinkValidationFallback(t *testing.T) {
 				stagedPath = link
 				// Real link so the staging identity lstat observes an entry; the
 				// target may not resolve, which the mocked stat checks cover.
-				return os.Symlink(target, link)
+				return origSymlink(target, link)
 			})
 			if tc.failTemp {
 				testseam.Swap(t, &skillSetupPublishTemp, func(dir, pattern string) (string, error) {
@@ -473,10 +474,11 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 		testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
 		testseam.Swap(t, &skillSetupGetenv, func(string) string { return "" })
 
+		origSymlink := skillSetupSymlink
 		var stagedPath string
 		testseam.Swap(t, &skillSetupSymlink, func(target, link string) error {
 			stagedPath = link
-			return os.Symlink(target, link)
+			return origSymlink(target, link)
 		})
 		testseam.Swap(t, &skillSetupStat, func(path string) (os.FileInfo, error) {
 			if stagedPath != "" && path == stagedPath {
@@ -532,13 +534,14 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 		testseam.Swap(t, &skillSetupUserHomeDir, func() (string, error) { return home, nil })
 		testseam.Swap(t, &skillSetupGetenv, func(string) string { return "" })
 
+		origSymlink := skillSetupSymlink
 		linkCalls := 0
 		firstStaged := ""
 		testseam.Swap(t, &skillSetupSymlink, func(target, link string) error {
 			linkCalls++
 			if linkCalls == 1 {
 				firstStaged = link
-				return os.Symlink(target, link)
+				return origSymlink(target, link)
 			}
 			return errors.New("second link failure")
 		})
@@ -754,7 +757,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 		if err := os.MkdirAll(claude, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(canonicalSkill, claudeSkill); err != nil {
+		if err := createSkillSetupDirLink(canonicalSkill, claudeSkill); err != nil {
 			t.Fatal(err)
 		}
 
@@ -951,7 +954,7 @@ func TestCrossPlatformCoverageSkillSetupStagingCleanupFailureBlocksFallback(t *t
 		if err := os.MkdirAll(target, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(target, itemDir); err != nil {
+		if err := createSkillSetupDirLink(target, itemDir); err != nil {
 			t.Fatal(err)
 		}
 		root := skillSetupStagedRoot{path: liveDir, identity: &skillSetupFileInfo{name: "stage-root"}, fileID: "id1"}

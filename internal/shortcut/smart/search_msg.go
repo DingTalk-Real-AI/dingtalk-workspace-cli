@@ -14,15 +14,16 @@
 package smart
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
@@ -31,6 +32,7 @@ import (
 	chatshortcut "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chat"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 // SearchMsg is the semantic message-search entry point. It exposes the native
@@ -41,8 +43,9 @@ import (
 const (
 	searchMsgIntent = "当资源范围仅为 IM、答案需要可枚举的消息记录，并以发送者、会话、关键词、@对象、消息类型、机器人来源、reaction 或精确时间范围作为结构化谓词时使用。" +
 		"自然名称由命令解析为唯一稳定身份；显式会话范围会校验并在客户端复核，防止下层忽略过滤条件。" +
-		"要求完整集合时使用 --page-all；结果中的 complete、hasMore、nextCursor 和 failures 决定能否作完整或零命中结论。"
-	searchMsgReactionConstraint = "--has-reactions 必须与 --page-all 一起使用，且不能与 --no-enrich 组合"
+		"要求完整集合时使用 --page-all；结果中的 complete、hasMore、nextCursor 和 failures 决定能否作完整或零命中结论" + chatmsg.ReactionIDSummary
+	searchMsgPageLimitDescription = "--page-all 或显式会话范围本地扫描的最大页数（1-40）"
+	searchMsgReactionConstraint   = "--has-reactions 必须与 --page-all 一起使用，且不能与 --no-enrich 组合"
 )
 
 var SearchMsg = shortcut.Shortcut{
@@ -55,7 +58,7 @@ var SearchMsg = shortcut.Shortcut{
 	Command:       "+search-msg",
 	Aliases:       []string{"+messages-search"},
 	Product:       "im",
-	Description:   "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
+	Description:   "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageMarkdownSummary + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 	Intent:        searchMsgIntent,
 	Risk:          shortcut.RiskRead,
 	Safety: contract.SafetySpec{
@@ -71,14 +74,14 @@ var SearchMsg = shortcut.Shortcut{
 			PrimaryCLIPath: "chat +search-msg",
 			Aliases:        []string{"chat +messages-search"},
 		},
-		Description: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
+		Description: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageMarkdownSummary + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed message-query adapter: it combines structured predicates, cursor pagination, batched detail enrichment, stable identity checks, completeness accounting, and optional safe resource downloads.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageEmotionSummary + chatmsg.MessageMetadataSummary,
+			AgentSummary: "按稳定 ID、内容、时间等条件搜索消息，可校验会话范围、全量翻页并批量富化" + messageMarkdownSummary + messageEmotionSummary + chatmsg.MessageMetadataSummary,
 			UseWhen:      []string{searchMsgIntent},
 			AvoidWhen: []string{
 				"跨文档、邮件和消息按主题发现内容时使用 aisearch enterprise；查询当前用户参与的发送、接收、创建或分享行为轨迹时使用 aisearch behavior",
@@ -132,8 +135,8 @@ var SearchMsg = shortcut.Shortcut{
 		{Name: "page-size", Type: shortcut.FlagInt, Desc: "--limit 的 lark-cli 对齐别名（1-100）"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，翻页传上次的 nextCursor", Default: "0"},
 		{Name: "page-token", Type: shortcut.FlagString, Desc: "--cursor 的 lark-cli 对齐别名"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动连续拉取所有游标页；" + searchMsgReactionConstraint},
-		{Name: "page-limit", Type: shortcut.FlagInt, Desc: "--page-all 或显式会话范围本地扫描的最大页数（1-40）", Default: "20"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动连续拉取所有游标页。--page-limit 设置 " + searchMsgPageLimitDescription + "。检查 complete、stopReason、warnings，后续页失败保留 partialResult；" + searchMsgReactionConstraint},
+		{Name: "page-limit", Type: shortcut.FlagInt, Desc: searchMsgPageLimitDescription, Default: "20"},
 		{Name: "no-enrich", Type: shortcut.FlagBool, Desc: "不再按消息 ID 批量查询完整详情；" + searchMsgReactionConstraint},
 		{Name: "with-threads", Type: shortcut.FlagBool, Desc: "有界补查Thread回复，每Thread10条/总计500条；不可与no-enrich并用"},
 		{Name: "no-reactions", Type: shortcut.FlagBool, Desc: "不输出命中消息的 reaction（默认输出）"},
@@ -155,6 +158,7 @@ var SearchMsg = shortcut.Shortcut{
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"limit", "page-size"}},
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"cursor", "page-token"}},
 		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"with-threads", "no-enrich"}},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: searchMsgPageLimitDescription},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"has-reactions", "page-all", "no-enrich"}, Description: searchMsgReactionConstraint},
 	}, chatshortcut.MessageResourceDownloadConstraints()...),
 	Tips: []string{
@@ -184,129 +188,76 @@ var SearchMsg = shortcut.Shortcut{
 			delete(params, "openConversationIds")
 		}
 
-		pageLimit := 1
-		scanAllPages := rt.Bool("page-all") || scopedSearch || rt.Changed("page-limit")
-		if scanAllPages {
-			pageLimit = rt.Int("page-limit")
-		}
-		cursor := rt.StrFirst("page-token", "cursor")
-		seenCursors := map[string]bool{}
-		if cursor != "" {
-			seenCursors[cursor] = true
-		}
 		messages := make([]map[string]any, 0)
 		seen := map[string]bool{}
 		failures := make([]map[string]any, 0)
 		warnings := make([]map[string]any, 0)
-		pagesFetched := 0
-		complete := true
-		hasMore := false
-		nextCursor := ""
 		paginationKnown := true
-		stopReason := "source_complete"
-		truncatedByPageLimit := false
-		var terminalCause error
-
-		for pagesFetched < pageLimit {
-			params["cursor"] = cursor
-			data, callErr := rt.CallMCPData("im", "search_messages", params)
-			if callErr != nil {
-				if pagesFetched == 0 {
-					return callErr
-				}
-				failures = append(failures, map[string]any{
-					"stage":  "search-page",
-					"cursor": cursor,
-					"error":  callErr.Error(),
-				})
-				terminalCause = callErr
-				complete = false
-				stopReason = "read_failure"
-				break
+		result := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+			args := maps.Clone(params)
+			args["cursor"] = cursor
+			data, err := rt.CallMCPReadDataContext(ctx, "im", "search_messages", args)
+			if err != nil {
+				return paging.Page{}, err
 			}
-			pagesFetched++
-			pageMessages, shapeErr := verifiedSearchItems(data)
-			if shapeErr != nil {
-				return shapeErr
+			rows, err := verifiedSearchItems(data)
+			if err != nil {
+				return paging.Page{}, err
 			}
+			page := paging.Page{RawCount: len(rows)}
 			if scopedSearch {
-				var unverifiableMessageIDs []string
-				pageMessages, unverifiableMessageIDs = chatmsg.FilterConversationScope(pageMessages, requestedConversationIDs)
-				if len(unverifiableMessageIDs) > 0 {
-					return searchScopeUnverifiedError(requestedConversationIDs, unverifiableMessageIDs)
+				var unverified []string
+				rows, unverified = chatmsg.FilterConversationScope(rows, requestedConversationIDs)
+				if len(unverified) > 0 {
+					return paging.Page{}, searchScopeUnverifiedError(requestedConversationIDs, unverified)
 				}
 			}
-			for _, message := range pageMessages {
-				messageID := strings.TrimSpace(fmt.Sprint(searchMsgMessageID(message)))
-				if messageID != "" && messageID != "<nil>" {
-					if seen[messageID] {
-						continue
-					}
-					seen[messageID] = true
+			for _, message := range rows {
+				id := strings.TrimSpace(fmt.Sprint(searchMsgMessageID(message)))
+				if id != "" && id != "<nil>" && seen[id] {
+					continue
 				}
+				seen[id] = true
 				messages = append(messages, message)
+				page.Collected++
 			}
-
-			page := chatmsg.Pagination(data)
-			hasMoreValue, hasMoreKnown := page["hasMore"].(bool)
-			candidateCursor, cursorValid := searchMsgContinuationCursor(page["nextCursor"])
-			if !hasMoreKnown {
-				paginationFailure := fmt.Errorf("下层未返回 hasMore，无法证明结果完整")
-				paginationKnown = false
-				complete = false
-				if cursorValid && !seenCursors[candidateCursor] {
-					hasMore = true
-					nextCursor = candidateCursor
-				} else {
-					hasMore = false
-					nextCursor = ""
-				}
-				failures = append(failures, map[string]any{
-					"stage": "search-pagination",
-					"error": paginationFailure.Error(),
-				})
-				terminalCause = paginationFailure
-				stopReason = "pagination_error"
-				break
+			evidence := chatmsg.Pagination(data)
+			more, known := evidence["hasMore"].(bool)
+			paginationKnown = known
+			if !known {
+				page.StopReason = paging.StopMissingPagination
+			} else if !more {
+				page.Exhausted = true
+			} else if next, valid := searchMsgContinuationCursor(evidence["nextCursor"]); valid {
+				page.NextCursor = next
+			} else {
+				page.StopReason = paging.StopMissingCursor
 			}
-			hasMore = hasMoreValue
-			if !hasMore {
-				complete = true
-				nextCursor = ""
-				stopReason = "source_complete"
-				break
-			}
-			if !cursorValid || seenCursors[candidateCursor] {
-				paginationFailure := fmt.Errorf("下层返回 hasMore=true，但缺少可继续且会前进的 nextCursor")
-				failures = append(failures, map[string]any{
-					"stage": "search-pagination",
-					"error": paginationFailure.Error(),
-				})
-				terminalCause = paginationFailure
-				complete = false
-				stopReason = "pagination_error"
-				nextCursor = ""
-				break
-			}
-			nextCursor = candidateCursor
-			if !scanAllPages {
-				complete = false
-				stopReason = "single_page"
-				break
-			}
-			seenCursors[nextCursor] = true
-			cursor = nextCursor
+			return page, nil
+		}, paging.Options{InitialCursor: rt.StrFirst("page-token", "cursor"), SinglePage: !rt.Bool("page-all") && !scopedSearch, PageLimit: rt.Int("page-limit")})
+		terminalCause := helpers.PagingError(result, "im/search_messages")
+		if result.Pages == 0 {
+			return terminalCause
 		}
-		if scanAllPages && hasMore && pagesFetched == pageLimit {
-			complete = false
-			if len(failures) == 0 {
-				stopReason = "page_limit"
-				truncatedByPageLimit = true
-			}
+		pagesFetched, complete, hasMore, nextCursor := result.Pages, result.Complete, result.HasMore, result.LastCursor
+		truncatedByPageLimit := result.StopReason == paging.StopPageLimit
+		stopReason := string(result.StopReason)
+		switch result.StopReason {
+		case paging.StopComplete:
+			stopReason = "source_complete"
+		case paging.StopFetchError, paging.StopCanceled:
+			stopReason = "read_failure"
+			failures = append(failures, map[string]any{"stage": "search-page", "cursor": nextCursor, "error": terminalCause.Error()})
+		case paging.StopMissingPagination, paging.StopMissingCursor, paging.StopCursorCycle, paging.StopEmptyPages:
+			stopReason = "pagination_error"
+			terminalCause = apperrors.NewAPI("消息搜索未返回可靠的 hasMore 或可前进的 nextCursor")
+			failures = append(failures, map[string]any{"stage": "search-pagination", "error": terminalCause.Error()})
 		}
-
+		for _, warning := range result.Warnings {
+			warnings = append(warnings, map[string]any{"kind": stopReason, "message": warning})
+		}
 		enrichedCount := 0
-		if !rt.Bool("no-enrich") && len(messages) > 0 {
+		if result.StopReason != paging.StopDeadline && !rt.Bool("no-enrich") && len(messages) > 0 {
 			var enrichFailures []map[string]any
 			var enrichCause error
 			messages, enrichedCount, enrichFailures, enrichCause = enrichSearchMessages(rt, messages)
@@ -363,7 +314,7 @@ var SearchMsg = shortcut.Shortcut{
 		decryptLedger := chatmsg.DecryptChatMessageItems(rt.Command().Context(), rt, messages)
 		var detailLedger map[string]any
 		var threadViews map[string]map[string]any
-		if rt.Bool("with-threads") {
+		if result.StopReason != paging.StopDeadline && rt.Bool("with-threads") {
 			detailLedger, threadViews, _ = chatshortcut.EnrichMessageDetails(rt, messages)
 			if fs, ok := detailLedger["failures"].([]map[string]any); ok {
 				failures = append(failures, fs...)
@@ -371,7 +322,7 @@ var SearchMsg = shortcut.Shortcut{
 			if detailLedger["complete"] != true {
 				complete = false
 			}
-		} else if !rt.Bool("no-reactions") {
+		} else if result.StopReason != paging.StopDeadline && !rt.Bool("no-reactions") {
 			_, _, reactionFailures := chatshortcut.EnrichMessageReactions(rt, messages)
 			failures = append(failures, reactionFailures...)
 			if len(reactionFailures) > 0 {
@@ -433,7 +384,8 @@ var SearchMsg = shortcut.Shortcut{
 			}
 		}
 		if scopedSearch {
-			payload["scope"] = searchScopePayload(requestedConversationIDs, paginationKnown && !hasMore)
+			// A missing or cyclic cursor prevents continuation without proving exhaustion.
+			payload["scope"] = searchScopePayload(requestedConversationIDs, result.Complete)
 		}
 		if rt.Bool("has-reactions") {
 			payload["reactionFilter"] = map[string]any{
@@ -449,7 +401,7 @@ var SearchMsg = shortcut.Shortcut{
 		attachChatMessageContinuation(payload, "chat +search-msg", false)
 		attachSearchMsgEnrichmentRetries(payload, failures)
 		failureCountBeforeDownloads := len(failures)
-		if rt.Bool("download-resources") {
+		if result.StopReason != paging.StopDeadline && rt.Bool("download-resources") {
 			resourceLedger, resourceCause := chatshortcut.DownloadMessageResourcesWithCause(rt, messages, "")
 			chatshortcut.AttachMessageResourceDownloads(
 				payload,
@@ -470,7 +422,7 @@ var SearchMsg = shortcut.Shortcut{
 		if len(failures) > 0 {
 			return searchMsgIncompleteError(rt, payload, failures, terminalCause)
 		}
-		pagination, paginationErr := newSearchResultPagination(paginationKnown && !hasMore, nextCursor)
+		pagination, paginationErr := newSearchResultPagination(result.Complete, nextCursor)
 		if paginationErr != nil {
 			return apperrors.NewInternal(
 				"消息搜索生成了不可发布的分页元数据",
@@ -849,7 +801,7 @@ func searchMsgIncompleteError(rt *shortcut.RuntimeContext, payload map[string]an
 			"partialResult": payload,
 		}),
 	)
-	return rt.OutputIncomplete(payload, incompleteErr)
+	return rt.OutputIncomplete(payload, helpers.PagedFailureForCommand(rt.Command(), incompleteErr, payload))
 }
 
 func searchMessageTimeCoverage(rt *shortcut.RuntimeContext) map[string]any {
@@ -895,14 +847,19 @@ func validateSearchMsgWithResources(rt *shortcut.RuntimeContext) error {
 	return chatshortcut.ValidateMessageResourceDownload(rt)
 }
 
+func searchMsgHasExplicitConversationScope(rt *shortcut.RuntimeContext) bool {
+	return rt.StrFirst("group", "conversation-id", "id") != "" ||
+		len(uniqueSearchStrings(rt.StrSlice("groups"))) > 0 ||
+		len(uniqueSearchStrings(rt.StrSlice("chat-id"))) > 0 ||
+		len(uniqueSearchStrings(rt.StrSlice("chat-query"))) > 0
+}
+
 func validateSearchMsg(rt *shortcut.RuntimeContext) error {
 	if kind := rt.Str("message-type"); kind != "" && kind != "file" {
 		return apperrors.NewValidation("--message-type 当前仅支持已验证的file；其他枚举尚无可靠筛选合同")
 	}
-	hasFilter := rt.Bool("all-time") || rt.Changed("start") || rt.Changed("start-time") || rt.Changed("end") || rt.Changed("end-time") || rt.StrFirst("query", "keyword", "text", "text-query", "group", "conversation-id", "id", "message-type", "conversation-type", "chat-type") != "" ||
-		len(rt.StrSlice("groups")) > 0 ||
-		len(rt.StrSlice("chat-id")) > 0 ||
-		len(rt.StrSlice("chat-query")) > 0 ||
+	hasFilter := rt.Bool("all-time") || rt.Changed("start") || rt.Changed("start-time") || rt.Changed("end") || rt.Changed("end-time") || rt.StrFirst("query", "keyword", "text", "text-query", "message-type", "conversation-type", "chat-type") != "" ||
+		searchMsgHasExplicitConversationScope(rt) ||
 		len(rt.StrSlice("senders")) > 0 ||
 		len(rt.StrSlice("sender")) > 0 ||
 		len(rt.StrSlice("sender-query")) > 0 ||
@@ -917,12 +874,15 @@ func validateSearchMsg(rt *shortcut.RuntimeContext) error {
 	if rt.Bool("all-time") && (rt.Changed("days") || rt.Changed("start") || rt.Changed("start-time") || rt.Changed("end") || rt.Changed("end-time")) {
 		return apperrors.NewValidation("--all-time 与显式时间范围互斥")
 	}
-	if days := rt.Int("days"); days < 1 || days > 3650 {
+	if days := rt.Int("days"); days < 1 || days > shortcut.MaxLookbackDays {
 		return apperrors.NewValidation("--days 必须在 1-3650 之间")
 	}
 	limit := rt.IntFirst("limit", "page-size")
 	if limit < 1 || limit > 100 {
 		return apperrors.NewValidation("--limit 必须在 1-100 之间")
+	}
+	if !rt.Bool("page-all") && !searchMsgHasExplicitConversationScope(rt) && rt.Changed("page-limit") {
+		return apperrors.NewValidation("--page-limit 需要 --page-all 或显式会话范围")
 	}
 	if pageLimit := rt.Int("page-limit"); pageLimit < 1 || pageLimit > 40 {
 		return apperrors.NewValidation("--page-limit 必须在 1-40 之间")
@@ -1087,9 +1047,9 @@ func searchMsgParams(rt *shortcut.RuntimeContext) (map[string]any, searchResolve
 			return nil, searchResolvedFilters{}, apperrors.NewValidation("--end 必须晚于 --start")
 		}
 	} else if !rt.Bool("all-time") {
-		now := time.Now()
-		params["startTime"] = now.AddDate(0, 0, -rt.Int("days")).UnixMilli()
-		params["endTime"] = now.UnixMilli()
+		start, end := shortcut.LookbackWindow(time.Now(), rt.Int("days"))
+		params["startTime"] = start.UnixMilli()
+		params["endTime"] = end.UnixMilli()
 	}
 
 	return params, resolvedFilters, nil

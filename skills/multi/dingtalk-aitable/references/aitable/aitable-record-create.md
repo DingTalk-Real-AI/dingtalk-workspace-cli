@@ -1,5 +1,7 @@
 # record create — 新增记录
 
+使用 `+record-batch-create` 时，记录回读可能返回 `verified_with_projection`。按[记录写入回执](../aitable-record-ops.md)转述不可逐值证实的字段与警告，保留原回执。
+
 ## 命令格式
 
 ```

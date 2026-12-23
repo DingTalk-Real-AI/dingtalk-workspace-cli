@@ -66,7 +66,7 @@ var CreatedTodos = shortcut.Shortcut{
 			PrimaryCLIPath: "todo +created-todos",
 		},
 		Description: "列出我创建的待办（我作为创建人 creator 发起的待办，而非分配给我执行的）",
-		Result:      &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"我创建的全部待办","properties":{"created":{"type":"array","description":"创建人角色待办","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["created"],"additionalProperties":false}`)},
+		Result:      &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"我创建的全部待办","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"created":{"type":"array","description":"创建人角色待办","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["created"],"additionalProperties":false}`)},
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
@@ -92,12 +92,9 @@ var CreatedTodos = shortcut.Shortcut{
 		// page for pageSize>20, so the previous hard-coded pageSize=50 made this
 		// command always return empty even when the creator had todos. The pager
 		// also merges every page instead of only the first.
-		cards, err := shortcutListAllTodoCards(rt, map[string]any{
+		cards, read := readTodoCards(rt, map[string]any{
 			"roleTypes": []string{"creator"},
 		})
-		if err != nil {
-			return err
-		}
 
 		// Step 2 — project each card to {subject, taskId, dueTime}, parsing
 		// fields defensively (helpers reused from todo_done.go / overdue.go).
@@ -115,7 +112,7 @@ var CreatedTodos = shortcut.Shortcut{
 		}
 
 		// Step 3 — print the projected list of todos I created.
-		return rt.Output(map[string]any{"created": created})
+		return outputTodoRead(rt, read, map[string]any{"created": created})
 	},
 }
 

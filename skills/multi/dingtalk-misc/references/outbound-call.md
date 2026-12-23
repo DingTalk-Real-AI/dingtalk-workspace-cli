@@ -5,7 +5,7 @@
 ## 选择与准备
 
 - 需要发起钉钉语音通话、钉钉语音电话或 AI 语音外呼时使用本产品，例如“用钉钉给张三打电话”“帮我打个电话给张三”“外呼一下李四”“AI打电话给XXX”“发起外呼”“语音外呼”。不要求用户先说“AI”或“外呼”，先说明这会由 AI 助手代为通话，再补齐参数、预览并确认。
-- 电话 DING、短信 DING 使用 `dws ding`；通话纪要自动开启设置使用 `dws voip`；来电或通话邀请监听使用 `dws event`。用户明确要求本人手动进行语音或视频通话、打开拨号界面时，本产品不提供人工通话控制。
+- 电话 DING、短信 DING 使用 `dws ding`。通话纪要自动开启设置使用 `dws voip`。单独监听来电邀请或通话结束使用 `dws event`。用户明确要求本人手动进行语音或视频通话、打开拨号界面时，本产品不提供人工通话控制。[VoIP 事件参考](../../dingtalk-event/references/event-voip.md)
 - `--callee` 填写被呼叫人的钉钉 userId，每次仅支持一名被呼叫人。只有姓名时，先通过通讯录查询确认 userId。
 - 发起前确认被呼叫人、任务说明和开场白；创建会真实呼叫用户，不能自动重试。
 - 已有 taskId 时使用 `detail` 查询，不要再次创建。
@@ -110,7 +110,20 @@ XX，你好！我是张三的 AI 助手，想和你确认一下明天上午九�
 
 使用 `dws outbound-call create`，将被呼叫人的真实 userId 传给 `--callee`，将四栏任务文本作为一个参数值传给 `--task`，开场白传给 `--opening`，并加 `--dry-run` 预览。
 
-发起前检查四个标签是否齐全、角色与开场白是否声明 AI 身份、通话信息是否有依据。`--dry-run` 仅在本地校验并显示请求。确认预览中的 `greeting` 与 `prompt` 内两处开场白逐字一致，并以问句结尾。将预览交给用户确认后，以相同参数将 `--dry-run` 替换为 `--yes` 执行。
+发起前检查四个标签是否齐全、角色与开场白是否声明 AI 身份、通话信息是否有依据。`--dry-run` 仅在本地校验并显示请求。确认预览中的 `greeting` 与 `prompt` 内两处开场白逐字一致，并以问句结尾。将预览交给用户确认。若用户只要求提交任务，确认后用相同参数将 `--dry-run` 替换为 `--yes` 执行一次，返回创建回执。需要跟进这次通话的结果时，按以下步骤先监听再提交。
+
+### 监听通话结束并查询任务详情
+
+1. 用户确认预览后，在独立子进程启动监听，同时读取 stderr 和 stdout（不要传 `--quiet`，避免抑制就绪行）。监听、创建和查询使用同一身份，指定 `--profile` 时三条命令都传相同值。按任务设置 `--duration`，例如 5 分钟。订阅会收到本人的其他通话事件，`--max-events 1` 可能在目标事件到来前结束监听。
+
+   ```bash
+   dws event consume user_voip_call_ended --flatten --duration 5m -f ndjson
+   ```
+
+   启动后**必须阻塞等待本次目标监听子进程的 stderr 输出 `[event] ready`（含 `event_key=user_voip_call_ended`）**，确认消费者已注册到 personal bus 后才能进入下一步提交外呼。若监听在输出 `[event] ready` 前提前退出、启动失败或等待超时，必须中止流程并向用户报告监听建立失败，禁止继续执行 `dws outbound-call create`。
+2. 收到本次监听的 `[event] ready` 后，保持监听进程运行，用相同的外呼参数将 `--dry-run` 替换为 `--yes`，加 `--format json` 执行一次 `dws outbound-call create`。从 `outcome=pending` 的回执读取 `meta.operation.id`。由于外呼提交后至创建回执返回前可能快速拒接或失败，需暂存就绪后、创建回执返回前到达的有效结束事件，以便拿到 `meta.operation.id` 后立即匹配。
+3. 检查暂存和随后到达的 NDJSON 记录。仅当 `type` 为 `user_voip_call_ended`、没有 `projection_error`，且非空字符串 `task_id` 与 `meta.operation.id` 完全相同时，用该 ID 调用下方的 `detail` 命令一次。两个 ID 均保留原始字符串，避免长数字 ID 转成数值时丢失精度。忽略普通通话、其他任务和重复事件。即使 `connected=false`，匹配的结束事件也可触发查询。
+4. 收到匹配事件、回执无可匹配 ID、超时或用户取消时，立即优雅退出本次启动的监听子进程（仍在运行时发送 SIGTERM 并等待退出回收）。若没收到匹配事件就结束，报告创建结果和已有任务 ID，并说明通话结束尚未确认。若 `detail` 查询失败，分别报告已收到的结束事件和查询错误。
 
 ## 查询与结果
 
@@ -118,7 +131,7 @@ XX，你好！我是张三的 AI 助手，想和你确认一下明天上午九�
 dws outbound-call detail --task-id TASK_ID --format json
 ```
 
-接口业务回执放在统一输出的 `data` 中，按接口提供的业务字段返回。创建回执能识别单一 taskId 时，返回 `outcome=pending`，`meta.operation.next_command` 提供查询指令。回执未提供单一 taskId 时保留业务结果，不生成虚构的任务 ID。创建接口调用成功仅代表取得回执，不代表通话完成。
+已有任务 ID 且用户只要求查看当前详情时，直接调用该命令。接口业务回执放在统一输出的 `data` 中，按接口提供的业务字段返回。创建回执能识别单一 taskId 时，返回 `outcome=pending`，`meta.operation.next_command` 提供查询指令。回执未提供单一 taskId 时保留业务结果，不生成虚构的任务 ID。创建接口调用成功仅代表取得回执，不代表通话完成。
 
 详情中的 callStatus、errMsg、callStartTs、callEndTs、taskUrl 等字段在服务端提供时原样返回；查询的 `outcome=success` 不表示通话成功。不在本地猜测状态枚举，不自动轮询。
 

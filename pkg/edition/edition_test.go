@@ -89,15 +89,6 @@ func TestOpenVisibleProductsExcludesCompatibilityOnlyCommands(t *testing.T) {
 	for _, id := range visible {
 		byID[id] = true
 	}
-	if byID["conference"] {
-		t.Fatal("conference must remain hidden compatibility-only and not appear in VisibleProducts")
-	}
-
-	for _, server := range openStaticServers() {
-		if server.ID == "conference" {
-			t.Fatal("conference must remain compatibility-only and not be added to StaticServers")
-		}
-	}
 	if byID["mcp-meta"] {
 		t.Fatal("mcp-meta is helper-only and must not appear in VisibleProducts")
 	}
@@ -106,6 +97,30 @@ func TestOpenVisibleProductsExcludesCompatibilityOnlyCommands(t *testing.T) {
 	}
 	if byID["dingtalk-file"] {
 		t.Fatal("dingtalk-file is helper-only and must not appear in VisibleProducts")
+	}
+}
+
+func TestCrossPlatformCoverageConferenceIsVisibleTopLevelProduct(t *testing.T) {
+	visible := openVisibleProducts()
+	foundVisible := false
+	for _, id := range visible {
+		if id == "conference" {
+			foundVisible = true
+			break
+		}
+	}
+	if !foundVisible {
+		t.Fatal("conference must appear in VisibleProducts")
+	}
+
+	foundEndpoint := false
+	for _, server := range openSupplementServers() {
+		if server.ID == "conference" {
+			foundEndpoint = server.Endpoint == "https://mcp-gw.dingtalk.com/server/8bdad53455a0f4fe88bda77ecca5147d12d1bdef1cf6aa8ed41e01d8111d5d9b"
+		}
+	}
+	if !foundEndpoint {
+		t.Fatal("openSupplementServers() missing conference MCP endpoint")
 	}
 }
 

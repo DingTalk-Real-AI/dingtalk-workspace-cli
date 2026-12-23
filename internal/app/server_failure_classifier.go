@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
 )
 
 // Match an explicit rejection of robotCode itself, not an unrelated invalid
@@ -361,6 +362,19 @@ func newServerFailureAPIError(
 	if len(content) > 0 {
 		for key, value := range docDeletePartialFailureDetails(serverKey, tool, content[0]) {
 			details[key] = value
+		}
+		if serverKey == "im" && tool == "batch_ding_decrypt_messages" &&
+			strings.EqualFold(diag.ServerErrorCode, messagecrypto.BatchLimitExceededCode) {
+			info := messagecrypto.BatchLimitPayload(content[0])
+			if info.ActualCount > 0 {
+				details["actualCount"] = info.ActualCount
+			}
+			if info.MaxBatchSize > 0 {
+				details["maxBatchSize"] = info.MaxBatchSize
+			}
+			if info.Hint != "" {
+				message = info.Hint
+			}
 		}
 	}
 	if diag.ErrorCategory != "" {

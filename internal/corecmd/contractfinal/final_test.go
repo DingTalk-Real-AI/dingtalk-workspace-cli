@@ -282,3 +282,20 @@ func TestCrossPlatformCoverageOwnedRuntimeContractFinalKeepsReadIsolation(t *tes
 func TestCrossPlatformCoverageRegisterOwnedRuntimeContractFinalNilCommand(t *testing.T) {
 	RegisterOwnedRuntimeContractFinal(nil, contract.ContractFinalPayload{Title: "ignored"})
 }
+
+func TestCrossPlatformCoverageCommandMetadataIsolation(t *testing.T) {
+	value := contract.ContractFinalPayload{
+		RateLimit:  &contract.RateLimitSpec{MaxConcurrency: new(int64(3))},
+		Result:     &contract.ResultSpec{Collections: []contract.ResultCollectionSpec{{Path: "data.items"}}},
+		Pagination: &contract.PaginationSpec{PageSize: &contract.IntBoundsSpec{Min: new(int64(1))}},
+		DryRun:     contract.CoveredPreview("request", contract.DryRunTransportBarrier, false),
+	}
+	c := cloneContractFinalPayload(value)
+	*c.RateLimit.MaxConcurrency = 9
+	c.Result.Collections[0].Path = "other"
+	*c.Pagination.PageSize.Min = 2
+	*c.DryRun.LocalSideEffects = true
+	if *value.RateLimit.MaxConcurrency != 3 || value.Result.Collections[0].Path != "data.items" || *value.Pagination.PageSize.Min != 1 || *value.DryRun.LocalSideEffects {
+		t.Fatal("shared contract state")
+	}
+}

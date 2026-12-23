@@ -74,47 +74,34 @@ func recordQueryFallbackPolicy(rt *shortcut.RuntimeContext, err error) (recordQu
 // callPage preserves the normal runtime for all initial and exact-ID reads.
 // Timeout recovery uses a bounded context, and an explicit page limit
 // prohibits implicit replays. Neither overrides the command context.
-func (policy recordQueryReadPolicy) callPage(rt *shortcut.RuntimeContext, params map[string]any) (map[string]any, error) {
-	var data map[string]any
-	var err error
-	ctx := policy.ctx
-	if ctx != nil {
-		if err := policy.ctx.Err(); err != nil {
-			// Context errors at this boundary need an API classification; a bare
-			// deadline/cancellation would otherwise surface as an internal failure.
-			return nil, apperrors.NewAPI("记录查询回退已停止；请丢弃本轮累计结果",
-				apperrors.WithOperation("aitable.query_records"),
-				apperrors.WithOrigin("client"),
-				apperrors.WithFailureStage("pagination"),
-				apperrors.WithExecutionStarted(true),
-				apperrors.WithReason("record_query_fallback_stopped"),
-				apperrors.WithRetryable(false),
-				apperrors.WithHint("查询已取消或回退预算已耗尽。需要重新读取时，仅从第一页重新执行只读查询；不要重跑含写入的流程。"),
-				apperrors.WithDetails(map[string]any{"discard_previous_results": true, "restart_from_first_page": true}),
-				apperrors.WithCause(err))
-		}
-	}
+func (policy recordQueryReadPolicy) callPage(ctx context.Context, params map[string]any) (map[string]any, error) {
 	if policy.budget != nil {
-		if ctx == nil {
-			ctx = rt.Command().Context()
-		}
 		ctx = aitableprotocol.WithSingleRecordPageRequest(ctx)
 		policy.budget.remaining--
 		policy.budget.attempts++
 	}
-	if ctx == nil {
-		data, err = rt.CallMCPData(serverMain, "query_records", params)
-	} else {
-		var text string
-		text, err = helpers.CallMCPReadToolTextOnServerContext(ctx, serverMain, "query_records", params)
-		if err == nil && strings.TrimSpace(text) != "" {
-			if decodeErr := json.Unmarshal([]byte(text), &data); decodeErr != nil {
-				err = apperrors.NewInternal(fmt.Sprintf("解析 query_records 返回失败: %v", decodeErr))
-			}
+	text, err := helpers.CallMCPReadToolTextOnServerContext(ctx, serverMain, "query_records", params)
+	var data map[string]any
+	if err == nil && strings.TrimSpace(text) != "" {
+		if decodeErr := json.Unmarshal([]byte(text), &data); decodeErr != nil {
+			err = apperrors.NewInternal(fmt.Sprintf("解析 query_records 返回失败: %v", decodeErr))
 		}
 	}
 	if size, _ := params["limit"].(int); policy.scan && size > recordQueryServicePageSize && recordQueryRPCTimeout(err) {
 		return nil, &recordQueryLargePageTimeout{err: err}
 	}
 	return data, err
+}
+
+func recordQueryFallbackStopped(err error) error {
+	return apperrors.NewAPI("记录查询回退已停止；请丢弃本轮累计结果",
+		apperrors.WithOperation("aitable.query_records"),
+		apperrors.WithOrigin("client"),
+		apperrors.WithFailureStage("pagination"),
+		apperrors.WithExecutionStarted(true),
+		apperrors.WithReason("record_query_fallback_stopped"),
+		apperrors.WithRetryable(false),
+		apperrors.WithHint("查询已取消或回退预算已耗尽。需要重新读取时，仅从第一页重新执行只读查询；不要重跑含写入的流程。"),
+		apperrors.WithDetails(map[string]any{"discard_previous_results": true, "restart_from_first_page": true}),
+		apperrors.WithCause(err))
 }

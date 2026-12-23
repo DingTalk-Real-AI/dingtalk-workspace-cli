@@ -117,7 +117,7 @@ fi
 
 count=0
 for command in $current_commands; do
-  if [ "$command" != ec ]; then
+  if [ "$command" != ec ] && [ "$command" != service-window ]; then
     run_command_help "$command"
     count=$((count + 1))
   fi
@@ -136,10 +136,24 @@ if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type 
   printf '%s\n' 'error: offline EC execution must fail closed without an EC gray grant' >&2
   exit 1
 fi
+# service-window is a gray product as well and needs its own grant.
+if printf '%s\n' "$root_help" | grep -Eq '^[[:space:]]+service-window[[:space:]]' ||
+	run_command_help service-window >/dev/null 2>&1; then
+	printf '%s\n' 'error: dws help must hide service-window without a service-window gray grant' >&2
+	exit 1
+fi
+denied_status=0
+denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
+  "$BIN" service-window my accounts --mock --format json)" || denied_status=$?
+if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type == "validation" and .error.subtype == "gray_not_enabled" and .error.execution_started == false' >/dev/null; then
+  printf '%s\n' 'error: offline service-window execution must fail closed without a service-window gray grant' >&2
+  exit 1
+fi
 DWS_CONFIG_DIR="$SNAPSHOT_HOME/ec-fixture"
 mkdir "$DWS_CONFIG_DIR"
 DWS_EC_GRAY_TEST_CONFIG_DIR="$DWS_CONFIG_DIR" go test -count=1 ./internal/app -run '^TestContextWriteGrayPolicyFixture$'
 root_help="$(capture_help)"
 run_command_help ec
+run_command_help service-window
 
-printf 'CLI smoke check: ok (root + %s public top-level commands + EC gray grant)\n' "$count"
+printf 'CLI smoke check: ok (root + %s public top-level commands + EC/service-window gray grants)\n' "$count"

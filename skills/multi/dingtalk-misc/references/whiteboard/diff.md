@@ -1,10 +1,11 @@
 # 白板写入前 Diff 预览
 
-Agent 对已有白板追加、修改、删除或清空内容时必读本页，不能因用户未要求预览而跳过。
+`DWS_AGENT_PRODUCT=qwenwork` 时仅按需预览，更新不执行下述确认闭环：使用正常读取的 revision 和稳定 requestId 直接 +update，无需 +diff、二次确认或 --yes。仅请求预览时不提交。
+其他来源的 Agent 对已有白板追加、修改、删除或清空内容时必读本页，不能因用户未要求预览而跳过。
 `+diff` 是 CLI-only 只读 Shortcut：它读取一个完整页面，在本地比较 proposed
 OpenNodes source，不调用任何白板写 Tool。
 
-## 必经闭环
+## 非千问办公来源的必经闭环
 
 更新只设一个用户确认点：先完成所需的 render 和必需的 +diff，再把视觉预览（如有）、差异与覆盖影响一起展示并一次确认；不要在 render 后先索要确认、获准后才补做 diff 再次询问。同一目标、revision、source 和模式已获确认后，直接提交；只有这些内容变化或出现未披露的实质风险才重新确认。
 

@@ -25,8 +25,18 @@ func TestCrossPlatformCoverageMessageEmotionResultSchema(t *testing.T) {
 				}
 				// These existing dual_validate leaves still emit legacy output. Publishing
 				// the unified-envelope Result would disagree with their runtime contract.
-				if _, published := payload["result"]; published {
-					t.Fatalf("compact=%v: dual_validate must keep Result internal", compact)
+				if path == "chat +chat-messages" {
+					result, _ := payload["result"].(map[string]any)
+					collections, _ := result["collections"].([]any)
+					if result["envelope_shape"] != "legacy" || result["data_root_path"] != "$" || len(collections) != 1 {
+						t.Fatalf("compact=%v: expected legacy history result: %v", compact, result)
+					}
+					list, _ := collections[0].(map[string]any)
+					if list["path"] != "messages" {
+						t.Fatalf("compact=%v: unexpected history path: %v", compact, list)
+					}
+				} else if _, published := payload["result"]; published {
+					t.Fatalf("compact=%v: dual_validate must keep the shadow result internal", compact)
 				}
 			}
 		})

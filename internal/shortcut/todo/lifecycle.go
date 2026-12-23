@@ -309,10 +309,7 @@ var Search = shortcut.Shortcut{
 		if rt.Changed("status") {
 			base["todoStatus"] = rt.Str("status")
 		}
-		cards, err := listAllTodoCards(rt, base, maxPages)
-		if err != nil {
-			return err
-		}
+		cards, read := listAllTodoCards(rt, base, maxPages)
 		matches := make([]map[string]any, 0)
 		for _, card := range cards {
 			subject, ok := card["subject"].(string)
@@ -323,7 +320,7 @@ var Search = shortcut.Shortcut{
 				matches = append(matches, card)
 			}
 		}
-		return rt.Output(map[string]any{"count": len(matches), "todos": matches, "complete": true})
+		return outputTodoList(rt, read, matches)
 	},
 }
 

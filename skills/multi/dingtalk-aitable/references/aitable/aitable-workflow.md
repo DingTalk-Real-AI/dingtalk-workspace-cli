@@ -139,7 +139,7 @@ cat workflow.json | dws aitable workflow create --base-id BASE_ID --dsl - --form
 
 ```bash
 # 先留底现有详情，再提交完整目标 DSL
-dws aitable workflow get --base-id BASE_ID --workflow-id WORKFLOW_ID --format json > /tmp/workflow-backup.json
+dws aitable workflow get --base-id BASE_ID --workflow-id WORKFLOW_ID --format json > ./workflow-backup.json || exit $?
 dws aitable workflow update \
   --base-id BASE_ID \
   --workflow-id WORKFLOW_ID \
@@ -328,15 +328,15 @@ dws aitable workflow disable --base-id BASE_ID --workflow-id WORKFLOW_ID --forma
 ### 创建并确认一个工作流
 
 ```bash
-# 1. 按本文 DSL Demo 生成 /tmp/workflow.json
-dws aitable workflow create --base-id BASE_ID --dsl @/tmp/workflow.json --locale zh-CN --format json \
-  | tee /tmp/workflow-result.json
+# 1. 按本文 DSL Demo 生成 ./workflow.json
+dws aitable workflow create --base-id BASE_ID --dsl @./workflow.json --locale zh-CN --format json \
+  > ./workflow-result.json || exit $?
 
 # 2. valid 必须为 true；保存 flowId
-jq '{valid: .data.valid, flowId: .data.flowId, issues: .data.issues}' /tmp/workflow-result.json
+jq '{valid: .data.valid, flowId: .data.flowId, issues: .data.issues}' ./workflow-result.json || exit $?
 
 # 3. 确认运行状态，需要时显式启用
-FLOW_ID=$(jq -r '.data.flowId' /tmp/workflow-result.json)
+FLOW_ID=$(jq -r '.data.flowId' ./workflow-result.json) || exit $?
 dws aitable workflow list --base-id BASE_ID --format json \
   | jq --arg id "$FLOW_ID" '.data.list[] | select(.flowId == $id) | {flowId, name, status}'
 ```
@@ -351,7 +351,7 @@ dws aitable workflow list --base-id BASE_ID --format json | jq '.data | {total: 
 
 ```bash
 # 1. 留底当前状态
-dws aitable workflow get --base-id BASE_ID --workflow-id WORKFLOW_ID --format json > /tmp/wf-backup.json
+dws aitable workflow get --base-id BASE_ID --workflow-id WORKFLOW_ID --format json > ./wf-backup.json || exit $?
 
 # 2. 禁用
 dws aitable workflow disable --base-id BASE_ID --workflow-id WORKFLOW_ID --format json

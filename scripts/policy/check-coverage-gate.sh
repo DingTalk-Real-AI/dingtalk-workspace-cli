@@ -14,9 +14,13 @@ ENFORCE_OVERALL_NON_REGRESSION="${COVERAGE_ENFORCE_OVERALL_NON_REGRESSION:-false
 OVERALL_FLOOR="${COVERAGE_OVERALL_FLOOR:-75}"
 CHANGED_ONLY="false"
 SCOPE_BUILDABLE="false"
+CHANGED_PACKAGES=""
+CHANGED_FILES=""
+NL='
+'
 
 usage() {
-  printf '%s\n' "usage: $0 --base-ref <ref> [--changed-only] [--scope-buildable] [--overall-profile <file>] [--additional-diff-profile <file>] [--baseline-profile <file>] [--diff-profile <file>]" >&2
+  printf '%s\n' "usage: $0 --base-ref <ref> [--changed-only] [--scope-buildable] [--changed-package <pkg>] [--changed-file <file>] [--overall-profile <file>] [--additional-diff-profile <file>] [--baseline-profile <file>] [--diff-profile <file>]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -53,6 +57,16 @@ while [ "$#" -gt 0 ]; do
     --scope-buildable)
       SCOPE_BUILDABLE="true"
       shift
+      ;;
+    --changed-package)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      CHANGED_PACKAGES="${CHANGED_PACKAGES}${2}${NL}"
+      shift 2
+      ;;
+    --changed-file)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      CHANGED_FILES="${CHANGED_FILES}${2}${NL}"
+      shift 2
       ;;
     *)
       printf 'error: unknown argument: %s\n' "$1" >&2
@@ -105,5 +119,17 @@ else
 fi
 if [ "$SCOPE_BUILDABLE" = "true" ]; then
   set -- "$@" --scope-buildable
+fi
+if [ -n "$CHANGED_PACKAGES" ]; then
+  printf '%s' "$CHANGED_PACKAGES" > "$TMP_ROOT/changed-packages"
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] && set -- "$@" --changed-package "$pkg"
+  done < "$TMP_ROOT/changed-packages"
+fi
+if [ -n "$CHANGED_FILES" ]; then
+  printf '%s' "$CHANGED_FILES" > "$TMP_ROOT/changed-files"
+  while IFS= read -r file; do
+    [ -n "$file" ] && set -- "$@" --changed-file "$file"
+  done < "$TMP_ROOT/changed-files"
 fi
 "$@"

@@ -18,78 +18,16 @@ import (
 )
 
 func activeConversationsResultSchema() json.RawMessage {
-	partial := map[string]any{
-		"type":        "object",
-		"description": "部分读取成功：一个已验证页面的聚合批次和一个失败页面；不是会话级成功失败计数",
-		"properties": map[string]any{
-			"total": map[string]any{
-				"type": "integer", "const": 2,
-				"description": "两个处理单元：已验证页面聚合批次和失败页面；不是页数或会话数",
-			},
-			"succeeded": map[string]any{
-				"type": "array", "minItems": 1, "maxItems": 1,
-				"description": "已成功读取并完整校验的所有页面合并为一个去重聚合批次",
-				"items":       activeConversationAggregateSchema(true),
-			},
-			"failed": map[string]any{
-				"type": "array", "minItems": 1, "maxItems": 1,
-				"description": "终止本次查询的失败页面和原始错误诊断",
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"id": map[string]any{
-							"type": "string", "pattern": "^page:[1-9][0-9]*$",
-							"description": "失败页标识，格式为 page:N；N 是本次查询中从 1 开始的页序号",
-						},
-						"error": map[string]any{
-							"type": "object", "description": "原始错误类型、上游诊断、重试信息及恢复所需的失败页上下文",
-							"properties": map[string]any{
-								"type": map[string]any{
-									"type": "string", "enum": []string{"api", "auth", "validation", "permission", "discovery", "internal"},
-									"description": "稳定错误分类；权限或认证错误保留自身类别",
-								},
-								"message": map[string]any{"type": "string", "description": "原始错误说明"},
-								"hint":    map[string]any{"type": "string", "description": "先处理失败原因，再使用原查询参数和失败游标继续读取的建议"},
-								"details": map[string]any{
-									"type": "object", "description": "保留原始错误详情，并补充失败页序号和输入游标",
-									"properties": map[string]any{
-										"failedPage":   map[string]any{"type": "integer", "minimum": 1, "description": "本次查询中失败页的序号，从 1 开始"},
-										"failedCursor": map[string]any{"type": "string", "minLength": 1, "description": "失败页面请求使用的输入游标，和 meta.pagination.next_token 相同"},
-									},
-									"required": []string{"failedPage", "failedCursor"}, "additionalProperties": true,
-								},
-							},
-							"required": []string{"type", "message", "hint", "details"}, "additionalProperties": true,
-						},
-					},
-					"required": []string{"id", "error"}, "additionalProperties": false,
-				},
-			},
-			"unknown": map[string]any{
-				"type": "array", "maxItems": 0,
-				"description": "本命令只读取数据，没有写入终态不明的条目，始终为空数组",
-				"items":       map[string]any{"type": "object"},
-			},
-		},
-		"required": []string{"total", "succeeded", "failed", "unknown"}, "additionalProperties": false,
-	}
-	// This declaration contains only fixed JSON-safe maps, slices and scalar
-	// values. NormalizeResultSpec still validates the complete result contract.
-	schema, _ := json.Marshal(map[string]any{
-		"type":        "object",
-		"description": "正常返回时间窗内的去重会话；后续页面失败时保留已验证页面的聚合批次及失败信息",
-		"oneOf":       []any{activeConversationAggregateSchema(false), partial},
-	})
-	return schema
-}
-
-func activeConversationAggregateSchema(partial bool) map[string]any {
 	properties := map[string]any{
-		"start":            map[string]any{"type": "string", "format": "date-time", "description": "整秒精度的有效查询开始时间（包含）；省略 --start 时从有效 end 往前推 24 小时；续页时显式复用该值"},
+		"start":            map[string]any{"type": "string", "format": "date-time", "description": "整秒精度的有效查询开始时间（包含）；省略 --start 时从有效 end 往前推 --days 天（默认 24 小时）；续页时显式复用该值"},
 		"end":              map[string]any{"type": "string", "format": "date-time", "description": "整秒精度的固定查询结束时间（不包含）；默认将本次执行开始时间向下取整到当前秒；续页时保持不变"},
 		"rangeSemantics":   map[string]any{"type": "string", "enum": []string{"[start,end)"}, "description": "查询时间范围为左闭右开区间"},
 		"count":            map[string]any{"type": "integer", "minimum": 0, "description": "按 openConversationId 去重后的会话数量"},
 		"complete":         map[string]any{"type": "boolean", "description": "是否从首页开始并已观察到服务端分页耗尽；--cursor 续页和部分失败批次始终为 false；不保证服务端索引无延迟或一致性快照"},
+		"stopReason":       map[string]any{"type": "string", "description": "停止原因，例如 complete、single_page、page_limit、deadline 或 fetch_error"},
+		"warnings":         map[string]any{"type": "array", "description": "分页未完成时的提示", "items": map[string]any{"type": "string"}},
+		"nextCursor":       map[string]any{"type": "string", "description": "安全续页游标，无可用游标时为空"},
+		"hasMore":          map[string]any{"type": "boolean", "description": "是否有安全续页游标"},
 		"pagesFetched":     map[string]any{"type": "integer", "minimum": 1, "description": "本次成功读取且完整校验的消息分页数量，不包含失败页面或此前执行的页面"},
 		"pageSize":         map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "本次底层每页消息数量；续页时使用同一 --limit"},
 		"unknownTypeCount": map[string]any{"type": "integer", "minimum": 0, "description": "下层未返回 singleChat 因而类型未知的会话数量"},
@@ -109,15 +47,12 @@ func activeConversationAggregateSchema(partial bool) map[string]any {
 		},
 	}
 	required := []string{"start", "end", "rangeSemantics", "count", "complete", "pagesFetched", "pageSize", "unknownTypeCount", "conversations"}
-	if partial {
-		properties["id"] = map[string]any{"type": "string", "const": "completed-pages", "description": "已完整校验页面的聚合批次标识"}
-		properties["complete"].(map[string]any)["const"] = false
-		required = append(required, "id")
-	}
-	return map[string]any{
-		"type": "object", "description": "指定时间窗内已完整校验页面的去重会话及完整性证据",
+	required = append(required, "stopReason", "warnings", "hasMore", "nextCursor")
+	schema, _ := json.Marshal(map[string]any{
+		"type": "object", "description": "时间窗口内已验证的去重会话。后续页失败时，error.details.partialResult 保留这些字段及 failure 诊断。",
 		"properties": properties, "required": required, "additionalProperties": false,
-	}
+	})
+	return schema
 }
 
 // activeConversationPageErrorInfo preserves the original error classification
@@ -239,7 +174,7 @@ func activeConversationPageErrorInfo(err error, failedPage int, failedCursor str
 	details["failedPage"] = failedPage
 	details["failedCursor"] = failedCursor
 	info.Details = details
-	const resumeHint = "已保留此前完整校验页面的聚合结果；先处理本次失败原因，再保持同一 profile、--start、--end 和 --limit（结果 pageSize），使用 meta.pagination.next_token 继续查询，并按 conversationId 合并各批次。"
+	const resumeHint = "已保留此前完整校验页面的聚合结果；先处理本次失败原因，再保持同一 profile、--start、--end 和 --limit（结果 pageSize），使用 partialResult.nextCursor（正常截断为 meta.pagination.next_token）继续查询，并按 conversationId 合并各批次。"
 	if info.Hint = strings.TrimSpace(info.Hint); info.Hint == "" {
 		info.Hint = resumeHint
 	} else {
