@@ -14,15 +14,42 @@ coverpkg="$2"
 timeout="$3"
 shift 3
 tools_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-.}}/dws-platform-tests.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+scratch_root="${RUNNER_TEMP:-${TMPDIR:-${GOTMPDIR:-.}}}"
+scratch_root="$(CDPATH= cd -- "$scratch_root" && pwd -P)"
+scratch="$(mktemp -d "$scratch_root/dws-platform-tests.XXXXXX")"
 scratch="$(CDPATH= cd -- "$scratch" && pwd -P)"
+goexe=""
+cleanup() {
+	_rc=$?
+	trap - EXIT HUP INT TERM
+	if [ -n "${scratch:-}" ] && [ -e "$scratch" ]; then
+		_attempt=0
+		while [ "$_attempt" -lt 3 ]; do
+			if rm -rf "$scratch" 2>/dev/null; then
+				break
+			fi
+			_attempt=$((_attempt + 1))
+			sleep 1
+		done
+		if [ -e "$scratch" ]; then
+			rm -rf "$scratch" 2>/dev/null || [ "$goexe" = ".exe" ] || rm -rf "$scratch"
+		fi
+	fi
+	exit "$_rc"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+goexe="$(go env GOEXE)"
 pattern='^(TestAllShortcuts|TestCrossPlatformCoverage)'
 app_package=''
+helpers_package=''
 : > "$scratch/packages"
 for package in "$@"; do
 	case "$package" in
 		./internal/app|*/internal/app) app_package="$package" ;;
+		./internal/helpers|*/internal/helpers) helpers_package="$package" ;;
 		*) printf '%s\n' "$package" >> "$scratch/packages" ;;
 	esac
 done
@@ -36,11 +63,61 @@ if [ "$#" -gt 0 ]; then
 		-coverpkg="$coverpkg" -coverprofile="$scratch/packages.txt" -covermode=atomic "$@"
 fi
 
+run_batched_coverage() {
+	batch_package="$1"
+	batch_name="$2"
+	batch_size="$3"
+	shift 3
+	# Discover on this OS, then include every selected top-level test exactly
+	# once. Exact anchors also avoid accidentally rerunning prefix neighbours.
+	if [ "$goexe" = ".exe" ]; then
+		batch_dir="$(go list -f '{{.Dir}}' "$batch_package")"
+		list_binary="$scratch/$batch_name-list.test$goexe"
+		compile_rc=0
+		go test -c -o "$list_binary" "$batch_package" >"$scratch/$batch_name-compile.out" || compile_rc=$?
+		if [ "$compile_rc" -ne 0 ]; then
+			if [ -s "$scratch/$batch_name-compile.out" ]; then
+				cat "$scratch/$batch_name-compile.out" >&2
+			fi
+			return "$compile_rc"
+		fi
+		if [ -f "$list_binary" ]; then
+			(cd "$batch_dir" && "$list_binary" "-test.list=$pattern") </dev/null > "$scratch/$batch_name.list"
+		else
+			: > "$scratch/$batch_name.list"
+		fi
+	else
+		go test -list "$pattern" "$batch_package" > "$scratch/$batch_name.list"
+	fi
+	awk -v size="$batch_size" '/^(TestAllShortcuts|TestCrossPlatformCoverage)/ {
+		if (count % size == 0) {
+			if (count) print ")$"
+			printf "^("
+		} else printf "|"
+		printf "%s", $1
+		count++
+	}
+	END { if (count) print ")$"; else print "^$" }' "$scratch/$batch_name.list" > "$scratch/$batch_name.batches"
+	batch=0
+	while IFS= read -r batch_pattern; do
+		batch=$((batch + 1))
+		printf 'native %s coverage batch %s: %s\n' "$batch_name" "$batch" "$batch_pattern"
+		go test -count=1 -timeout="$timeout" -run "$batch_pattern" \
+			-coverpkg="$coverpkg" -coverprofile="$scratch/$batch_name-$batch.txt" -covermode=atomic "$@" "$batch_package"
+	done < "$scratch/$batch_name.batches"
+}
+
+if [ -n "$helpers_package" ]; then
+	# Thousands of helpers tests can exceed a package-wide ten-minute timeout
+	# on Windows. Keep that timeout per batch; -v records individual durations
+	# so a slow test can be distinguished from cumulative suite time.
+	run_batched_coverage "$helpers_package" helpers 100 -v
+fi
 if [ -n "$app_package" ]; then
 	# Build the instrumented executable once. Run it in the package directory
 	# like go test, using a fresh process and profile for each batch.
 	app_dir="$(go list -f '{{.Dir}}' "$app_package")"
-	app_binary="$scratch/app.test$(go env GOEXE)"
+	app_binary="$scratch/app.test$goexe"
 	coverage_dir="$scratch"
 	case "$app_binary" in
 		*.exe) coverage_dir="$(cygpath -am "$scratch")" ;;
