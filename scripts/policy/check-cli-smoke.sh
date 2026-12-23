@@ -137,10 +137,16 @@ if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type 
   exit 1
 fi
 # service-window is a gray product as well and needs its own grant.
+if printf '%s\n' "$root_help" | grep -Eq '^[[:space:]]+service-window[[:space:]]' ||
+	run_command_help service-window >/dev/null 2>&1; then
+	printf '%s\n' 'error: dws help must hide service-window without a service-window gray grant' >&2
+	exit 1
+fi
 denied_status=0
-denied="$(capture_help service-window --format json)" || denied_status=$?
-if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.reason == "unknown_subcommand" and .error.details.input == "service-window"' >/dev/null; then
-  printf '%s\n' 'error: dws service-window help must report an unknown subcommand without a service-window gray grant' >&2
+denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
+  "$BIN" service-window my accounts --mock --format json)" || denied_status=$?
+if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type == "validation" and .error.subtype == "gray_not_enabled" and .error.execution_started == false' >/dev/null; then
+  printf '%s\n' 'error: offline service-window execution must fail closed without a service-window gray grant' >&2
   exit 1
 fi
 DWS_CONFIG_DIR="$SNAPSHOT_HOME/ec-fixture"
