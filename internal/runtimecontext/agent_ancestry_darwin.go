@@ -12,7 +12,8 @@ import (
 )
 
 func collectProcessAncestry(maxDepth int) ([]ancestorProcess, bool) {
-	return walkProcessAncestry(os.Getppid(), maxDepth, 2, darwinLookupProcess)
+	self, _ := darwinLookupProcess(os.Getpid())
+	return walkProcessAncestry(os.Getppid(), maxDepth, 2, self.StartTime, darwinLookupProcess)
 }
 
 func darwinLookupProcess(pid int) (ancestorProcess, bool) {

@@ -512,59 +512,15 @@ func atMeProject(m map[string]any) map[string]any {
 }
 
 func atMeProjectWithReactions(m map[string]any, includeReactions bool) map[string]any {
-	row := map[string]any{
-		"sender":       atMeSender(m),
-		"time":         atMeTime(m),
-		"text":         atMeCleanText(m),
-		"conversation": atMeConversation(m),
-	}
-	chatmsg.CopyMessageMetadata(row, m)
-	chatmsg.CopyMentionFields(row, m)
-	if messageID := chatmsg.MessageID(m); messageID != nil {
-		row["messageId"] = messageID
-	}
-	if conversationID := chatmsg.ConversationID(m); conversationID != nil {
-		row["conversationId"] = conversationID
-	}
-	if threadID := chatmsg.ThreadID(m); threadID != nil {
-		row["threadId"] = threadID
-	}
-	if messageType := chatmsg.MessageType(m); messageType != nil {
-		row["messageType"] = messageType
-	}
-	if aiSendFlag := chatmsg.MessageAISendFlag(m); aiSendFlag != nil {
-		row["messageAiSendFlag"] = aiSendFlag
-	}
-	if updateTime := chatmsg.UpdateTime(m); updateTime != nil {
-		row["updateTime"] = updateTime
-	}
-	if value, ok := m["contentDecrypted"]; ok {
-		row["contentDecrypted"] = value
-	}
-	if value, ok := m["cryptoLayer"]; ok {
-		row["cryptoLayer"] = value
-	}
-	if value, ok := m["dingKeyVersion"]; ok {
-		row["dingKeyVersion"] = value
-	}
-	if includeReactions {
-		if reactions := chatmsg.Reactions(m); len(reactions) > 0 {
-			row["reactions"] = reactions
-		}
-	}
-	if quoted := chatmsg.QuotedMessage(m); len(quoted) > 0 {
-		row["quotedMessage"] = quoted
-	}
-	if resources := chatmsg.ResourcesDeep(m); len(resources) > 0 {
-		row["resourceRefs"] = resources
-	}
-	projectForwarded := func(item map[string]any) map[string]any {
-		return atMeProjectWithReactions(item, includeReactions)
-	}
-	if forwarded := chatmsg.Forwarded(m, projectForwarded); len(forwarded) > 0 {
-		row["forwarded"] = forwarded
-	}
-	return row
+	return chatmsg.ProjectMessageV1WithOverrides(m, includeReactions, func(source, row map[string]any) {
+		// Preserve the existing @me field set and lookup order.
+		delete(row, "createTime")
+		delete(row, "threadRootMessage")
+		row["sender"] = atMeSender(source)
+		row["time"] = atMeTime(source)
+		row["text"] = atMeCleanText(source)
+		row["conversation"] = atMeConversation(source)
+	})
 }
 
 // atMeCleanText runs atMeText's extraction through chatmsg.CleanText so

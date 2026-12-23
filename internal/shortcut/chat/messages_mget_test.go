@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
@@ -47,7 +48,7 @@ func runMgetTest(t *testing.T, f *mgetTestCaller, args ...string) (map[string]an
 	var buf bytes.Buffer
 	root.SetOut(&buf)
 	root.SetArgs(append([]string{"chat", "+messages-mget"}, args...))
-	err := root.Execute()
+	err := corecmd.ExecuteForTest(root)
 	out := map[string]any{}
 	if buf.Len() > 0 {
 		if e := json.Unmarshal(buf.Bytes(), &out); e != nil {
@@ -55,6 +56,96 @@ func runMgetTest(t *testing.T, f *mgetTestCaller, args ...string) (map[string]an
 		}
 	}
 	return out, err
+}
+
+func TestCrossPlatformCoverageMgetForwardedResourceAuth(t *testing.T) {
+	quote := func(id string) map[string]any {
+		return map[string]any{"openMessageId": id, "openConversationId": "cid-" + id, "mediaId": "@" + id}
+	}
+	image := map[string]any{
+		"openMessageId": "image", "openConversationId": "cid-image", "msgType": "picture",
+		"content": `{"mediaId":"@photo","fileId":"drive-file"}`, "quotedMessage": quote("image-quote"),
+	}
+	record := func(id string, child map[string]any) map[string]any {
+		return map[string]any{
+			"openMessageId": id, "openConversationId": "cid-" + id, "msgType": "chatRecord",
+			"forwardMessages": []any{child},
+		}
+	}
+	inner := record("inner", image)
+	for _, tc := range []struct {
+		name  string
+		child map[string]any
+		path  []string
+	}{
+		{"single", image, []string{"outer", "image"}},
+		{"nested", inner, []string{"outer", "inner", "image"}},
+		{"three levels", record("middle", inner), []string{"outer", "middle", "inner", "image"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outer := record("outer", tc.child)
+			outer["quotedMessage"] = quote("outer-quote")
+			caller := &mgetTestCaller{call: func(tool string, _ map[string]any) (map[string]any, error) {
+				if tool != "im/list_messages_by_ids" {
+					t.Fatalf("unexpected call to %s", tool)
+				}
+				return map[string]any{"result": []any{outer}}, nil
+			}}
+			out, err := runMgetTest(t, caller, "--msg-ids", "outer", "--no-reactions", "--no-threads")
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := out["messages"].([]any)[0].(map[string]any)
+			for depth, id := range tc.path {
+				if depth > 0 {
+					row = row["forwarded"].([]any)[0].(map[string]any)
+				}
+				if row["messageId"] != id || row["conversationId"] != "cid-"+id ||
+					row["msgType"] != row["messageType"] || row["msgType"] == nil {
+					t.Fatalf("%s lost its identity or type alias: %#v", id, row)
+				}
+				want := map[string]string{"@photo": "outer", "@image-quote": "image-quote", "drive-file": ""}
+				if id == "outer" {
+					want["@outer-quote"] = "outer-quote"
+				}
+				checkMgetDownloadArgs(t, row, want)
+				if id == "outer" || id == "image" {
+					quoted := row["quotedMessage"].(map[string]any)
+					quoteID := id + "-quote"
+					if quoted["messageId"] != quoteID || quoted["conversationId"] != "cid-"+quoteID {
+						t.Fatalf("%s lost quote identity: %#v", id, quoted)
+					}
+					checkMgetDownloadArgs(t, quoted, map[string]string{"@" + quoteID: quoteID})
+				}
+			}
+		})
+	}
+}
+
+func checkMgetDownloadArgs(t *testing.T, row map[string]any, wantOwners map[string]string) {
+	t.Helper()
+	refs, _ := row["resourceRefs"].([]any)
+	// Each media ID has a download owner. Drive files need only their file ID.
+	for _, raw := range refs {
+		ref := raw.(map[string]any)
+		id := ref["resourceId"].(string)
+		owner, ok := wantOwners[id]
+		if !ok {
+			t.Fatalf("%v unexpected resource %q", row["messageId"], id)
+		}
+		delete(wantOwners, id)
+		want := map[string]any{"type": "fileId", "resource-id": id}
+		if owner != "" {
+			want = map[string]any{"type": "mediaId", "resource-id": id, "message-id": owner, "open-conversation-id": "cid-" + owner}
+		}
+		download := ref["download"].(map[string]any)
+		if download["ready"] != true || !reflect.DeepEqual(download["arguments"], want) {
+			t.Errorf("%v resource %s download = %#v, want ready with %#v", row["messageId"], id, download, want)
+		}
+	}
+	if len(wantOwners) != 0 {
+		t.Fatalf("%v missing resources: %v", row["messageId"], wantOwners)
+	}
 }
 
 func TestCrossPlatformCoverageMgetIsolatesBadIDsAndKeepsRequestOrder(t *testing.T) {

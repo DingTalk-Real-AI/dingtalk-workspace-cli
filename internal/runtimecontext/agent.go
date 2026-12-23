@@ -48,13 +48,14 @@ var errAgentTooLarge = errors.New("agent result exceeds limit")
 
 type agentCollector func(string, string) ([]byte, int32, error)
 type agentProvider struct {
-	initOnce sync.Once
-	ready    chan struct{}
-	result   AgentSnapshot
-	collect  agentCollector
-	locate   libraryLocator
-	timeout  time.Duration
-	useCache bool
+	initOnce  sync.Once
+	ready     chan struct{}
+	cacheDone chan struct{}
+	result    AgentSnapshot
+	collect   agentCollector
+	locate    libraryLocator
+	timeout   time.Duration
+	useCache  bool
 }
 
 var defaultAgentProvider = &agentProvider{collect: collectNativeAgent, locate: defaultCachedLibraryLocator.Resolve, timeout: agentTimeout, useCache: true}
@@ -81,6 +82,13 @@ func (p *agentProvider) resolve() AgentSnapshot {
 
 func (p *agentProvider) resolveWithTimeout(timeout time.Duration) AgentSnapshot {
 	p.ensureStarted()
+	if timeout <= 0 {
+		<-p.cacheDone
+	}
+	return p.awaitReady(timeout)
+}
+
+func (p *agentProvider) awaitReady(timeout time.Duration) AgentSnapshot {
 	select {
 	case <-p.ready:
 		return p.result.clone()
@@ -102,7 +110,9 @@ func (p *agentProvider) resolveWithTimeout(timeout time.Duration) AgentSnapshot 
 func (p *agentProvider) ensureStarted() {
 	p.initOnce.Do(func() {
 		p.ready = make(chan struct{})
+		p.cacheDone = make(chan struct{})
 		useCache := p.useCache
+		cacheDisabled := agentCacheDisabled()
 		computeKey := agentCacheKey
 		resolveAncestry := agentCacheAncestry
 		lookupCache := agentCacheLookup
@@ -110,14 +120,29 @@ func (p *agentProvider) ensureStarted() {
 		locate := p.locate
 		collect := p.collect
 
-		var (
-			cacheKey  string
-			normChain []ancestorProcess
-			exe       agentCacheExeIdentity
-		)
-		if useCache {
-			usedChain := false
-			if !agentCacheDisabled() {
+		go func() {
+			snapshot := AgentSnapshot{State: StateError, ErrorCategory: "native_failed"}
+			cacheClosed := false
+			closeCache := func() {
+				if !cacheClosed {
+					cacheClosed = true
+					close(p.cacheDone)
+				}
+			}
+			defer func() {
+				_ = recover()
+				p.result = snapshot
+				close(p.ready)
+				closeCache()
+			}()
+
+			var (
+				cacheKey  string
+				normChain []ancestorProcess
+				exe       agentCacheExeIdentity
+			)
+			if useCache && !cacheDisabled {
+				usedChain := false
 				if chain, ok := resolveAncestry(); ok && len(chain) > 0 {
 					usedChain = true
 					normChain = normalizeAncestryForCache(chain)
@@ -125,31 +150,22 @@ func (p *agentProvider) ensureStarted() {
 					cached, primaryKey, hit := lookupCachedAgentForChainWithIdentity(normChain, exe, lookupCache)
 					cacheKey = primaryKey
 					if hit {
-						p.result = cached
-						close(p.ready)
+						snapshot = cached
 						return
 					}
 				}
-			}
-			if !usedChain {
-				if key, ok := computeKey(); ok {
-					cacheKey = key
-					if cached, hit := lookupCache(key); hit {
-						p.result = cached
-						close(p.ready)
-						return
+				if !usedChain && computeKey != nil {
+					if key, ok := computeKey(); ok {
+						cacheKey = key
+						if cached, hit := lookupCache(key); hit {
+							snapshot = cached
+							return
+						}
 					}
 				}
 			}
-		}
+			closeCache()
 
-		go func() {
-			snapshot := AgentSnapshot{State: StateError, ErrorCategory: "native_failed"}
-			defer func() {
-				_ = recover()
-				p.result = snapshot
-				close(p.ready)
-			}()
 			path, err := locate()
 			if err != nil {
 				snapshot.State, snapshot.ErrorCategory = StateUnavailable, classifyLocationError(err)
@@ -157,7 +173,7 @@ func (p *agentProvider) ensureStarted() {
 			}
 			raw, code, err := collect(path, filepath.Join(filepath.Dir(path), "skt.bin"))
 			snapshot = parseAgentResult(raw, code, err)
-			if useCache && (snapshot.State == StateReady || snapshot.State == AgentUnknown) && snapshot.ErrorCode == 0 && len(snapshot.raw) > 0 {
+			if useCache && !cacheDisabled && (snapshot.State == StateReady || snapshot.State == AgentUnknown) && snapshot.ErrorCode == 0 && len(snapshot.raw) > 0 {
 				keys := resolveAgentCacheStoreKeys(normChain, cacheKey, exe, snapshot)
 				if len(keys) > 0 {
 					persisted := snapshot.clone()

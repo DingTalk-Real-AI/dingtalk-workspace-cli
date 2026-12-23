@@ -1356,24 +1356,16 @@ func searchMsgItems(data map[string]any) []map[string]any {
 	return chatmsg.SearchItems(data)
 }
 
-// searchMsgProject adds search-only sender/time aliases and forwarded-message
-// expansion to the shared message projection.
+// searchMsgProject adds search-only sender/time aliases to each message.
 func searchMsgProject(m map[string]any) map[string]any {
 	return searchMsgProjectWithReactions(m, true)
 }
 
 func searchMsgProjectWithReactions(m map[string]any, includeReactions bool) map[string]any {
-	row := chatmsg.ProjectMessageV1(m, includeReactions)
-	// Keep search-only aliases while messageId/text stay owned by the shared
-	// projection used by typed message search.
-	row["sender"] = searchMsgSender(m)
-	row["time"] = searchMsgTime(m)
-	if forwarded := chatmsg.Forwarded(m, func(item map[string]any) map[string]any {
-		return searchMsgProjectWithReactions(item, includeReactions)
-	}); len(forwarded) > 0 {
-		row["forwarded"] = forwarded
-	}
-	return row
+	return chatmsg.ProjectMessageV1WithOverrides(m, includeReactions, func(source, row map[string]any) {
+		row["sender"] = searchMsgSender(source)
+		row["time"] = searchMsgTime(source)
+	})
 }
 
 // searchMsgSender reads a message's sender display name/id, tolerating the

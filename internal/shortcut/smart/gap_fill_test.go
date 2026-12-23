@@ -6,6 +6,8 @@ package smart
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -45,7 +47,17 @@ func TestCrossPlatformCoverageAtMeEmptyResultKeepsMessagesAndItemsIterable(t *te
 }
 
 func TestCrossPlatformCoverageMessageReadShortcutsPublishResourceDownloadPlans(t *testing.T) {
-	message := `{"openMessageId":"msg","openConversationId":"cid","content":"{\"mediaId\":\"@image\"}","quotedMessage":{"openMessageId":"quoted","content":"{\"fileId\":\"@quoted-file\"}"}}`
+	message := `{
+		"openMessageId":"msg", "openConversationId":"cid", "content":"{\"mediaId\":\"@image\"}",
+		"quotedMessage":{"openMessageId":"quoted","content":"{\"fileId\":\"@quoted-file\"}"},
+		"forwardMessages":[{
+			"openMessageId":"record", "openConversationId":"cid-record", "msgType":"chatRecord",
+			"forwardMessages":[{
+				"openMessageId":"image", "openConversationId":"cid-image", "msgType":"picture",
+				"senderName":"Alice", "msgTime":"t", "threadRootMessage":false, "content":{"mediaId":"@photo"}
+			}]
+		}]
+	}`
 	tests := []struct {
 		name      string
 		tool      string
@@ -110,16 +122,118 @@ func TestCrossPlatformCoverageMessageReadShortcutsPublishResourceDownloadPlans(t
 			}
 			row, _ := rows[0].(map[string]any)
 			resources, _ := row["resourceRefs"].([]any)
-			if len(resources) != 2 {
+			if len(resources) != 3 {
 				t.Fatalf("visible resources = %#v", resources)
+			}
+			record := row["forwarded"].([]any)[0].(map[string]any)
+			image := record["forwarded"].([]any)[0].(map[string]any)
+			checkForwardedPhoto(t, row, "msg", "cid")
+			checkForwardedPhoto(t, record, "record", "cid-record")
+			checkForwardedPhoto(t, image, "image", "cid-image")
+			if (tc.name == "at me" || tc.name == "search") && (image["sender"] != "Alice" || image["time"] != "t") {
+				t.Errorf("missing forwarded sender/time aliases: %#v", image)
+			}
+			if tc.name == "at me" && (image["conversation"] != "cid-image" || image["threadRootMessage"] != nil) {
+				t.Errorf("unexpected @me fields: %#v", image)
 			}
 			ledger, _ := payload["resourceDownloads"].(map[string]any)
 			if ledger["dryRun"] != true ||
-				ledger["discoveredCount"] != float64(2) ||
-				ledger["requestedCount"] != float64(2) {
+				ledger["discoveredCount"] != float64(3) ||
+				ledger["requestedCount"] != float64(3) {
 				t.Fatalf("resource plan = %#v", ledger)
 			}
 		})
+	}
+}
+
+func checkForwardedPhoto(t *testing.T, row map[string]any, messageID, conversationID string) {
+	t.Helper()
+	if row["messageId"] != messageID || row["conversationId"] != conversationID {
+		t.Fatalf("%s lost its original identity: %#v", messageID, row)
+	}
+	refs, _ := row["resourceRefs"].([]any)
+	for _, raw := range refs {
+		ref := raw.(map[string]any)
+		if ref["resourceId"] != "@photo" {
+			continue
+		}
+		args := ref["download"].(map[string]any)["arguments"].(map[string]any)
+		if args["message-id"] != "msg" || args["open-conversation-id"] != "cid" || args["resource-id"] != "@photo" {
+			t.Errorf("%s forwarded photo download arguments = %#v", row["messageId"], args)
+		}
+		return
+	}
+	t.Fatalf("%s missing forwarded photo: %#v", row["messageId"], refs)
+}
+
+func TestCrossPlatformCoverageMessageReadersKeepIncompleteForwardedAuth(t *testing.T) {
+	for _, reader := range []struct {
+		tool string
+		args []string
+	}{
+		{"im/list_messages_by_ids", []string{"+messages-mget", "--msg-ids", "outer", "--no-threads"}},
+		{"im/search_messages", []string{"+search-msg", "--query", "x", "--no-enrich"}},
+		{"chat/search_at_me_message", []string{"+at-me"}},
+		{"chat/list_conversation_message_v2", []string{"+chat-messages", "--conversation-id", "group"}},
+	} {
+		for _, tc := range []struct {
+			identity, missing string
+			want              map[string]any
+		}{
+			{`"messageId":"outer"`, "open-conversation-id", map[string]any{"type": "mediaId", "resource-id": "@photo", "message-id": "outer"}},
+			{`"conversationId":"group"`, "message-id", map[string]any{"type": "mediaId", "resource-id": "@photo", "open-conversation-id": "group"}},
+		} {
+			child := `{"messageId":"image","conversationId":"src","mediaId":"@photo"}`
+			for depth := 1; depth <= 3; depth++ {
+				response := `{"result":{"hasMore":false,"messages":[{` + tc.identity + `,"forwardMessages":[` + child + `]}]}}`
+				child = fmt.Sprintf(`{"messageId":"record%d","conversationId":"intermediate","forwardMessages":[%s]}`, depth, child)
+				t.Run(fmt.Sprintf("%s/missing-%s/depth=%d", reader.args[0], tc.missing, depth), func(t *testing.T) {
+					helpers.InitDeps(&smartCoverageCaller{responses: map[string][]string{reader.tool: {response}}})
+					root := newPlatformCoverageRoot()
+					var output bytes.Buffer
+					root.SetOut(&output)
+					args := append([]string{"chat"}, reader.args...)
+					root.SetArgs(append(args, "--no-reactions"))
+					err := corecmd.ExecuteForTest(root)
+					if reader.args[0] == "+search-msg" && tc.missing == "message-id" {
+						// Search rejects unidentified results before projection.
+						if err == nil || err.Error() != "搜索项缺少消息身份" {
+							t.Fatalf("expected missing search identity, got %v", err)
+						}
+						return
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					var payload map[string]any
+					if err := json.Unmarshal(output.Bytes(), &payload); err != nil {
+						t.Fatalf("decode output: %v\n%s", err, output.String())
+					}
+					rows, _ := payload["messages"].([]any)
+					if reader.args[0] == "+messages-mget" && tc.missing == "message-id" {
+						// A result without an ID cannot be matched to the requested message.
+						if len(rows) != 0 || !reflect.DeepEqual(payload["notFoundMessageIds"], []any{"outer"}) {
+							t.Fatalf("unmatched message leaked: %#v", payload)
+						}
+						return
+					}
+					if len(rows) != 1 {
+						t.Fatalf("expected one message: %#v", payload)
+					}
+					row := rows[0].(map[string]any)
+					for level := 0; level <= depth; level++ {
+						if level > 0 {
+							row = row["forwarded"].([]any)[0].(map[string]any)
+						}
+						ref := row["resourceRefs"].([]any)[0].(map[string]any)
+						d := ref["download"].(map[string]any)
+						if d["ready"] != false || !reflect.DeepEqual(d["missing"], []any{tc.missing}) || !reflect.DeepEqual(d["arguments"], tc.want) {
+							t.Fatalf("level %d download = %#v", level, d)
+						}
+					}
+				})
+			}
+		}
 	}
 }
 
