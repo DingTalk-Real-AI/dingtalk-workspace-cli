@@ -125,7 +125,7 @@ func writeFormShareURL(cmd *cobra.Command, raw string) error {
 		data["qrFile"] = artifact.AbsolutePath
 	}
 	// 由根执行边界统一输出，避免已启用统一契约的命令直接写信封却未提交 CommandResult。
-	return output.StoreResult(cmd.Context(), output.Success(data))
+	return output.StoreResult(CommandContext(cmd), output.Success(data))
 }
 
 // RunAitableFormShareUpdate shares cover validation and local-file orchestration with the Shortcut.
@@ -149,7 +149,7 @@ func RunAitableFormShareUpdate(cmd *cobra.Command, params map[string]any, update
 	if !cmd.Flags().Changed("form-cover-file") {
 		return update(params)
 	}
-	local, err := openFloatImageLocalFileNamed(mustGetFlag(cmd, "form-cover-file"), "--form-cover-file")
+	local, err := openFloatImageLocalFileNamedContext(CommandContext(cmd), mustGetFlag(cmd, "form-cover-file"), "--form-cover-file")
 	if err != nil {
 		// Missing paths are invalid input; permission and other I/O errors retain their classification.
 		if errors.Is(err, os.ErrNotExist) {
@@ -169,17 +169,17 @@ func RunAitableFormShareUpdate(cmd *cobra.Command, params map[string]any, update
 	local.mimeType = "image/" + format
 	// 下游按扩展名区分图片资源；使用已识别的真实格式，不信任输入文件名。
 	local.name = strings.TrimSuffix(local.name, filepath.Ext(local.name)) + "." + format
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		params["formCoverResourceId"] = "<uploaded-image-resource-id>"
 		return update(params)
 	}
 	// Reuse the document resource upload contract for the same Base. The server
 	// receives the resource ID, not its authenticated URL or temporary signed URL.
-	info, err := resolveFloatImageUploadInfo(cmd.Context(), params["baseId"], local)
+	info, err := resolveFloatImageUploadInfo(CommandContext(cmd), params["baseId"], local)
 	if err != nil {
 		return err
 	}
-	if err := putFloatImageFileWithClient(cmd.Context(), newFloatImageUploadClient(), info.uploadURL, local); err != nil {
+	if err := putFloatImageFileWithClient(CommandContext(cmd), newFloatImageUploadClient(CommandContext(cmd)), info.uploadURL, local); err != nil {
 		return err
 	}
 	params["formCoverResourceId"] = info.resourceID

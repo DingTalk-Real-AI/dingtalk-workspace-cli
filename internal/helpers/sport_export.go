@@ -119,11 +119,11 @@ func sportParseTaskID(raw string) (any, error) {
 
 // 新工具回执有明确的 ServiceResult 契约；调用仍走统一错误分类，单独解码以免 Long 被 float64 截断。
 func sportServiceCallResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	caller := GetCaller()
+	caller := Caller(CommandContext(cmd))
 	if caller == nil || corecmd.BoolFlag(cmd, "dry-run") || caller.DryRun() {
 		return sportCallResult(cmd, tool, args)
 	}
-	text, err := CallMCPToolTextOnServerContext(cmd.Context(), sportServerID, tool, args)
+	text, err := CallMCPToolTextOnServerContext(CommandContext(cmd), sportServerID, tool, args)
 	if err != nil {
 		return nil, err
 	}

@@ -318,14 +318,14 @@ func aitableCommentListParameters() []contract.ParamDecl {
 }
 
 func callAitableCommentTool(cmd *cobra.Command, tool string, args map[string]any) error {
-	return callAitableToolContext(cmd.Context(), tool, args)
+	return callAitableToolContext(CommandContext(cmd), tool, args)
 }
 
 func callAitableCommentResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if result, ok := aitableUnifiedDryRunResult(tool, args); ok {
+	if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), tool, args); ok {
 		return result, nil
 	}
-	data, err := callAitableUnifiedDataContext(cmd.Context(), tool, args)
+	data, err := callAitableUnifiedDataContext(CommandContext(cmd), tool, args)
 	if err != nil {
 		return nil, err
 	}

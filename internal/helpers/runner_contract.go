@@ -448,7 +448,7 @@ func runnerBindingLookupMiss(err error) bool {
 }
 
 func callRunnerMCPOnce(ctx context.Context, tool string, req any, dest any) error {
-	if deps == nil || deps.Caller == nil {
+	if Caller(ctx) == nil {
 		return apperrors.NewInternal("MCP caller is not initialized")
 	}
 	raw, err := json.Marshal(req)

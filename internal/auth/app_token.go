@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"net/http"
@@ -148,7 +149,13 @@ func FetchAppToken(ctx context.Context, appKey, appSecret string) (token string,
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := netpolicy.Do(appTokenHTTPClient, req)
+	client := appTokenHTTPClient
+	if ec, ok := execctx.From(ctx); ok && ec.HTTPTransport != nil {
+		copy := *client
+		copy.Transport = ec.HTTPTransport
+		client = &copy
+	}
+	resp, err := netpolicy.Do(client, req)
 	if err != nil {
 		return "", 0, fmt.Errorf("fetching app token: %w", err)
 	}
@@ -195,6 +202,9 @@ type AppTokenProvider struct {
 // GetToken returns a valid app-level access token.
 // Tokens are cached in keychain and auto-refreshed when expired (with 5-min buffer).
 func (p *AppTokenProvider) GetToken(ctx context.Context) (string, error) {
+	if execctx.IsServerMode(ctx) {
+		return RequestToken(ctx)
+	}
 	if p.AppKey == "" || p.AppSecret == "" {
 		return "", fmt.Errorf("缺少应用凭证 (appKey/appSecret)，请通过 --client-id/--client-secret 指定或先执行 dws auth login")
 	}

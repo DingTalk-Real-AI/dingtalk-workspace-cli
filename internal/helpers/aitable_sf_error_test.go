@@ -88,7 +88,7 @@ func TestCrossPlatformCoverageAitableSFProjectionBoundaries(t *testing.T) {
 	const legacyRaw = `{"status":"error","error":{"code":"FIELD_GROUP_FUTURE_ERROR","message":"Legacy failure","retryable":true}}`
 	caller := &aitableAppCaller{response: legacyRaw}
 	InitDepsForTest(t, caller)
-	_, err := CallMCPToolTextOnServer("aitable", "ungroup_field_group", nil)
+	_, err := CallMCPToolTextOnServerContext(legacyTestContext(), "aitable", "ungroup_field_group", nil)
 	var legacy *CLIError
 	if !errors.As(err, &legacy) || legacy.Code != CodeMCPToolError || legacy.Message != legacyRaw || len(caller.calls) != 1 {
 		t.Fatalf("legacy raw response contract changed: %#v %v", legacy, err)

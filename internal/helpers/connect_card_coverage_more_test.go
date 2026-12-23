@@ -21,7 +21,7 @@ func TestCrossPlatformCoverageAICardAccessTokenRemainingEdges(t *testing.T) {
 		return nil, errors.New("transport")
 	})}
 	dingtalkCardAPIBase = "https://api.invalid"
-	if _, err := client.accessToken(context.Background()); err == nil {
+	if _, err := client.accessToken(legacyTestContext()); err == nil {
 		t.Fatal("token transport error returned nil")
 	}
 
@@ -44,7 +44,7 @@ func TestCrossPlatformCoverageAICardAccessTokenRemainingEdges(t *testing.T) {
 			defer server.Close()
 			dingtalkCardAPIBase = server.URL
 			client := newAICardClient("client", "secret", "template")
-			got, err := client.accessToken(context.Background())
+			got, err := client.accessToken(legacyTestContext())
 			if tc.ok && (err != nil || got != "token") {
 				t.Fatalf("token=%q err=%v", got, err)
 			}
@@ -66,17 +66,17 @@ func TestCrossPlatformCoverageAICardCallRawAndCheckedRemainingEdges(t *testing.T
 	}
 
 	c := cached()
-	if _, err := c.callRaw(context.Background(), http.MethodPost, "/path", map[string]any{"bad": make(chan int)}); err == nil {
+	if _, err := c.callRaw(legacyTestContext(), http.MethodPost, "/path", map[string]any{"bad": make(chan int)}); err == nil {
 		t.Fatal("payload marshal error returned nil")
 	}
 	dingtalkCardAPIBase = "%"
-	if _, err := newAICardClient("client", "secret", "template").callRaw(context.Background(), http.MethodGet, "/path", nil); err == nil {
+	if _, err := newAICardClient("client", "secret", "template").callRaw(legacyTestContext(), http.MethodGet, "/path", nil); err == nil {
 		t.Fatal("access token error returned nil")
 	}
-	if _, err := cached().callRaw(context.Background(), http.MethodGet, "/path", nil); err == nil {
+	if _, err := cached().callRaw(legacyTestContext(), http.MethodGet, "/path", nil); err == nil {
 		t.Fatal("request construction error returned nil")
 	}
-	if err := cached().callChecked(context.Background(), http.MethodGet, "/path", nil); err == nil {
+	if err := cached().callChecked(legacyTestContext(), http.MethodGet, "/path", nil); err == nil {
 		t.Fatal("checked transport error returned nil")
 	}
 
@@ -85,7 +85,7 @@ func TestCrossPlatformCoverageAICardCallRawAndCheckedRemainingEdges(t *testing.T
 	c.httpClient = &http.Client{Transport: mailRoundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("transport")
 	})}
-	if _, err := c.callRaw(context.Background(), http.MethodGet, "/path", nil); err == nil {
+	if _, err := c.callRaw(legacyTestContext(), http.MethodGet, "/path", nil); err == nil {
 		t.Fatal("call transport error returned nil")
 	}
 
@@ -94,7 +94,7 @@ func TestCrossPlatformCoverageAICardCallRawAndCheckedRemainingEdges(t *testing.T
 	}))
 	defer server.Close()
 	dingtalkCardAPIBase = server.URL
-	if err := cached().callChecked(context.Background(), http.MethodPost, "/deliver", nil); err == nil {
+	if err := cached().callChecked(legacyTestContext(), http.MethodPost, "/deliver", nil); err == nil {
 		t.Fatal("business failure returned nil")
 	}
 }
@@ -104,32 +104,32 @@ func TestCrossPlatformCoverageAICardDeliveryStreamingAndSleepEdges(t *testing.T)
 	withCardAPIBase(t, server.URL)
 	c := newAICardClient("client", "secret", defaultAICardTemplateID)
 	recorder.fail["POST /v1.0/card/instances/deliver"] = 500
-	if _, err := c.createAndDeliver(context.Background(), groupCallback()); err == nil {
+	if _, err := c.createAndDeliver(legacyTestContext(), groupCallback()); err == nil {
 		t.Fatal("deliver error returned nil")
 	}
 	recorder.fail = map[string]int{}
-	if _, err := c.createAndDeliver(context.Background(), &chatbot.BotCallbackDataModel{}); err == nil {
+	if _, err := c.createAndDeliver(legacyTestContext(), &chatbot.BotCallbackDataModel{}); err == nil {
 		t.Fatal("one-to-one missing sender returned nil")
 	}
 
 	long := strings.Repeat("界", aiCardMaxContent+1)
-	if err := c.streamingUpdate(context.Background(), &aiCardInstance{outTrackID: "track"}, long, false, false); err != nil {
+	if err := c.streamingUpdate(legacyTestContext(), &aiCardInstance{outTrackID: "track"}, long, false, false); err != nil {
 		t.Fatalf("long streaming update: %v", err)
 	}
-	if err := sleepCtx(context.Background(), time.Nanosecond); err != nil {
+	if err := sleepCtx(legacyTestContext(), time.Nanosecond); err != nil {
 		t.Fatalf("timer sleep: %v", err)
 	}
 
 	originalGap := aiCardFrameGap
 	aiCardFrameGap = time.Hour
 	defer func() { aiCardFrameGap = originalGap }()
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := c.finalize(cancelled, &aiCardInstance{outTrackID: "track"}, "content"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("finalize cancel=%v", err)
 	}
 
-	finishCtx := context.Background()
+	finishCtx := legacyTestContext()
 	finishServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	}))

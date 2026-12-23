@@ -40,7 +40,7 @@ func TestCrossPlatformCoverageEmployeeFailureRepliesToUser(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageEmployeeFeedbackSerializesAndCoalesces(t *testing.T) {
-	f := newEmployeeFeedback(context.Background(), "corp:employee", t.TempDir())
+	f := newEmployeeFeedback(legacyTestContext(), "corp:employee", t.TempDir())
 	e := employeeEvent{ConversationID: "conversation", MessageID: "message"}
 	started, release := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
@@ -90,7 +90,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackFailureRecoveryAndIsolation(t *tes
 	for _, failure := range []string{"remove", "add", "create", "missing-id"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
-			f := newEmployeeFeedback(context.Background(), "corp:employee", dir)
+			f := newEmployeeFeedback(legacyTestContext(), "corp:employee", dir)
 			e := employeeEvent{ConversationID: "conversation", MessageID: "message"}
 			old := employeeEmotion{ID: "owned-old", Label: "思考中"}
 			record := employeeFeedbackRecord{ConversationID: e.ConversationID, MessageID: e.MessageID, Owned: []employeeEmotion{old}, Applied: old.Label}
@@ -111,7 +111,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackFailureRecoveryAndIsolation(t *tes
 				}
 				return map[string]any{"success": true, "emotionId": "new-id"}, nil
 			})
-			if err := f.apply(context.Background(), e, &record, "已完成"); err == nil {
+			if err := f.apply(legacyTestContext(), e, &record, "已完成"); err == nil {
 				t.Fatal("忽略了表情失败")
 			}
 			if record.Status != "failed" || record.Desired != "已完成" {
@@ -124,7 +124,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackFailureRecoveryAndIsolation(t *tes
 				t.Fatal("未保存结果未知的表情 ID")
 			}
 			fail = false
-			restarted := newEmployeeFeedback(context.Background(), "corp:employee", dir)
+			restarted := newEmployeeFeedback(legacyTestContext(), "corp:employee", dir)
 			restarted.recover(e, "已完成")
 			restarted.wait()
 			raw, err := os.ReadFile(f.path(e))
@@ -149,7 +149,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackFailureRecoveryAndIsolation(t *tes
 
 func TestCrossPlatformCoverageEmployeeFeedbackShutdownAndCache(t *testing.T) {
 	dir := t.TempDir()
-	f := newEmployeeFeedback(context.Background(), "corp:employee", dir)
+	f := newEmployeeFeedback(legacyTestContext(), "corp:employee", dir)
 	var created int
 	var mu sync.Mutex
 	testseam.Swap(t, &employeeFeedbackCall, func(ctx context.Context, _, operation string, _ employeeEvent, _ employeeEmotion) (map[string]any, error) {
@@ -178,8 +178,8 @@ func TestCrossPlatformCoverageEmployeeFeedbackShutdownAndCache(t *testing.T) {
 		t.Fatalf("stop = %+v", record)
 	}
 	before := created
-	restarted := newEmployeeFeedback(context.Background(), "corp:employee", dir)
-	if _, err := restarted.emotionID(context.Background(), e, "已中断，待核查"); err != nil {
+	restarted := newEmployeeFeedback(legacyTestContext(), "corp:employee", dir)
+	if _, err := restarted.emotionID(legacyTestContext(), e, "已中断，待核查"); err != nil {
 		t.Fatal(err)
 	}
 	if created != before {
@@ -236,7 +236,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackWireAndCommands(t *testing.T) {
 				}
 				return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEmployeeFeedbackSubprocessFixture$")
 			})
-			if _, err := runEmployeeFeedbackCall(context.Background(), "corp:employee", operation, employeeEvent{ConversationID: "c", MessageID: "m"}, employeeEmotion{ID: "real-id", Label: "思考中"}); err != nil {
+			if _, err := runEmployeeFeedbackCall(legacyTestContext(), "corp:employee", operation, employeeEvent{ConversationID: "c", MessageID: "m"}, employeeEmotion{ID: "real-id", Label: "思考中"}); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -246,7 +246,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackWireAndCommands(t *testing.T) {
 func TestCrossPlatformCoverageEmployeeFeedbackRejectsCorruptCache(t *testing.T) {
 	for _, body := range []string{`{"思考中":1}`, `{"思考中":""}`, `{"思考中":"real-id","已完成":1}`} {
 		t.Run(body, func(t *testing.T) {
-			f := newEmployeeFeedback(context.Background(), "corp:employee", t.TempDir())
+			f := newEmployeeFeedback(legacyTestContext(), "corp:employee", t.TempDir())
 			if err := os.WriteFile(filepath.Join(f.dir, "feedback-emotions.json"), []byte(body), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -255,7 +255,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackRejectsCorruptCache(t *testing.T) 
 				return nil, nil
 			})
 			for i := 0; i < 2; i++ {
-				if _, err := f.emotionID(context.Background(), employeeEvent{}, "思考中"); err == nil {
+				if _, err := f.emotionID(legacyTestContext(), employeeEvent{}, "思考中"); err == nil {
 					t.Fatal("缓存损坏被忽略")
 				}
 			}
@@ -274,7 +274,7 @@ func TestEmployeeFeedbackSubprocessFixture(t *testing.T) {
 func TestCrossPlatformCoverageEmployeeFeedbackCorruptOwnershipStops(t *testing.T) {
 	for _, body := range []string{`{`, `{"conversationId":"someone-else","messageId":"m"}`} {
 		t.Run(body, func(t *testing.T) {
-			f := newEmployeeFeedback(context.Background(), "corp:employee", t.TempDir())
+			f := newEmployeeFeedback(legacyTestContext(), "corp:employee", t.TempDir())
 			e := employeeEvent{ConversationID: "c", MessageID: "m"}
 			if err := os.MkdirAll(filepath.Dir(f.path(e)), 0700); err != nil {
 				t.Fatal(err)
@@ -313,7 +313,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackFollowsExecutionAndReceipt(t *test
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			r, e := employeeLedgerFixture(t)
-			r.feedback = newEmployeeFeedback(context.Background(), "corp:employee", r.dir)
+			r.feedback = newEmployeeFeedback(legacyTestContext(), "corp:employee", r.dir)
 			var sent int
 			t.Setenv("DWS_EMPLOYEE_FEEDBACK_FIXTURE", scenario.receipt)
 			testseam.Swap(t, &employeeFeedbackCall, func(context.Context, string, string, employeeEvent, employeeEmotion) (map[string]any, error) {
@@ -366,7 +366,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackFollowsExecutionAndReceipt(t *test
 
 func TestCrossPlatformCoverageEmployeeFeedbackDoesNotBlockExecutionOrFinishBeforeReply(t *testing.T) {
 	r, e := employeeLedgerFixture(t)
-	r.feedback = newEmployeeFeedback(context.Background(), "corp:employee", r.dir)
+	r.feedback = newEmployeeFeedback(legacyTestContext(), "corp:employee", r.dir)
 	feedbackStarted, releaseFeedback := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	var mu sync.Mutex
@@ -485,7 +485,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackRecoveryPreservesKnownFacts(t *tes
 
 func TestCrossPlatformCoverageEmployeeFeedbackQueuesOnlyBehindPendingTurn(t *testing.T) {
 	r, e := employeeLedgerFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	r.ctx = ctx
 	r.feedback = newEmployeeFeedback(ctx, "corp:employee", r.dir)
 	defer func() { cancel(); r.wg.Wait(); r.feedback.wait() }()
@@ -616,12 +616,12 @@ func TestCrossPlatformCoverageEmployeeCodexEmptyCompletion(t *testing.T) {
 			})
 			// 机器人仍按原契约拒绝无正文回合；仅数字员工将已确认完成转换为表情回应。
 			f := &codexAppServerForwarder{bin: "fixture"}
-			if _, err := f.forward(context.Background(), "conversation", "无需文字回复"); err == nil {
+			if _, err := f.forward(legacyTestContext(), "conversation", "无需文字回复"); err == nil {
 				t.Fatal("改变了机器人空回复契约")
 			}
 			r, e := employeeLedgerFixture(t)
 			r.fwd = f
-			r.feedback = newEmployeeFeedback(context.Background(), "corp:employee", r.dir)
+			r.feedback = newEmployeeFeedback(legacyTestContext(), "corp:employee", r.dir)
 			testseam.Swap(t, &employeeFeedbackCall, func(context.Context, string, string, employeeEvent, employeeEmotion) (map[string]any, error) {
 				return map[string]any{"success": true, "emotionId": "real-id"}, nil
 			})

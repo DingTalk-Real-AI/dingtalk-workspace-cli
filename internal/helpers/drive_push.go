@@ -150,7 +150,7 @@ func runDrivePush(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("扫描本地目录失败: %w", err)
 	}
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	// 远端现状：已存在的文件（用于 --if-exists 判断）与目录（rel_path → fileId，用于复用/定位父目录）。
 	remoteFiles, remoteFolders, err := fetchRemoteTreeForPush(ctx, spaceID, remoteDirID)
 	if err != nil {
@@ -160,12 +160,12 @@ func runDrivePush(cmd *cobra.Command, _ []string) error {
 	preflight := buildMirrorPreflight(localDirs, localFiles, remoteFiles, remoteFolders)
 
 	res := drivePushResult{Items: make([]drivePushItem, 0, len(localDirs)+len(localFiles))}
-	if deps.Caller.DryRun() {
-		return printDrivePushDryRunWithPreflight(ifExists, remoteFiles, remoteFolders, localDirs, localFiles, preflight)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return printDrivePushDryRunWithPreflight(CommandContext(cmd), ifExists, remoteFiles, remoteFolders, localDirs, localFiles, preflight)
 	}
 	if len(preflight) > 0 {
 		appendDrivePushPreflightFailures(&res, preflight)
-		if perr := deps.Out.PrintJSON(res); perr != nil {
+		if perr := Out(cmd).PrintJSON(res); perr != nil {
 			return perr
 		}
 		return &drivePushFailure{failed: res.Summary.Failed}
@@ -254,7 +254,7 @@ func runDrivePush(cmd *cobra.Command, _ []string) error {
 	}
 
 	// 结构化结果始终打印到 stdout；有失败则额外以非零退出码退出。
-	if perr := deps.Out.PrintJSON(res); perr != nil {
+	if perr := Out(cmd).PrintJSON(res); perr != nil {
 		return perr
 	}
 	if res.Summary.Failed > 0 {
@@ -358,16 +358,16 @@ func walkRemoteForPush(ctx context.Context, spaceID, parentID, relBase string, f
 	return nil
 }
 
-func printDrivePushDryRun(ifExists string, remoteFiles map[string]*remoteFile, remoteFolders map[string]string, localDirs []string, localFiles []localPushFile) error {
-	return printDrivePushDryRunWithPreflight(ifExists, remoteFiles, remoteFolders, localDirs, localFiles,
+func printDrivePushDryRun(ctx context.Context, ifExists string, remoteFiles map[string]*remoteFile, remoteFolders map[string]string, localDirs []string, localFiles []localPushFile) error {
+	return printDrivePushDryRunWithPreflight(ctx, ifExists, remoteFiles, remoteFolders, localDirs, localFiles,
 		buildMirrorPreflight(localDirs, localFiles, remoteFiles, remoteFolders))
 }
 
-func printDrivePushDryRunWithPreflight(ifExists string, remoteFiles map[string]*remoteFile, remoteFolders map[string]string, localDirs []string, localFiles []localPushFile, preflight map[string]string) error {
+func printDrivePushDryRunWithPreflight(ctx context.Context, ifExists string, remoteFiles map[string]*remoteFile, remoteFolders map[string]string, localDirs []string, localFiles []localPushFile, preflight map[string]string) error {
 	plan := drivePushResult{Items: make([]drivePushItem, 0, len(localDirs)+len(localFiles))}
 	if len(preflight) > 0 {
 		appendDrivePushPreflightFailures(&plan, preflight)
-		return deps.Out.PrintJSON(drivePushDryRunResult{
+		return OutContext(ctx).PrintJSON(drivePushDryRunResult{
 			DryRun: true, Executed: false, PreviewKind: "plan", Operation: "drive push",
 			IfExists: ifExists, Plan: plan,
 		})
@@ -420,7 +420,7 @@ func printDrivePushDryRunWithPreflight(ifExists string, remoteFiles map[string]*
 		}
 		plan.Items = append(plan.Items, drivePushItem{RelPath: lf.RelPath, Action: action, SizeBytes: &size})
 	}
-	return deps.Out.PrintJSON(drivePushDryRunResult{
+	return OutContext(ctx).PrintJSON(drivePushDryRunResult{
 		DryRun: true, Executed: false, PreviewKind: "plan", Operation: "drive push",
 		IfExists: ifExists, Plan: plan,
 	})
@@ -831,7 +831,7 @@ func defaultPushPutOpenedFile(ctx context.Context, url string, headers map[strin
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	resp, err := (&http.Client{Timeout: filePutClientTimeout}).Do(req)
+	resp, err := (&http.Client{Timeout: FilePutClientTimeout(ctx)}).Do(req)
 	if err != nil {
 		return fmt.Errorf("file upload failed: %w", err)
 	}

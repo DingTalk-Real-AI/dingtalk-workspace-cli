@@ -604,19 +604,19 @@ func TestCrossPlatformCoverageContactDirectExecutors(t *testing.T) {
 				t.Fatal(err)
 			}
 			rt := shortcut.RuntimeContextForTest(command, declaration)
-			if err := declaration.Execute(rt); err != nil {
+			if err := shortcut.ExecuteDeclarationForTest(declaration, rt); err != nil {
 				t.Fatalf("success execution: %v", err)
 			}
 			if caller.tool != test.tool {
 				t.Fatalf("tool=%q want=%q", caller.tool, test.tool)
 			}
 			caller.err = errors.New("transport")
-			if err := declaration.Execute(rt); err == nil {
+			if err := shortcut.ExecuteDeclarationForTest(declaration, rt); err == nil {
 				t.Fatal("transport error returned success")
 			}
 			caller.err = nil
 			caller.payload = `{"success":true}`
-			if err := declaration.Execute(rt); err == nil {
+			if err := shortcut.ExecuteDeclarationForTest(declaration, rt); err == nil {
 				t.Fatal("projection error returned success")
 			}
 		})

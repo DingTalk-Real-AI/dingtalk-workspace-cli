@@ -89,7 +89,7 @@ func executeGuardedMutationCommandCaptureOut(t *testing.T, caller edition.ToolCa
 		root.SetIn(strings.NewReader(""))
 	}
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	// Execute through corecmd.ExecuteContextCForTest so the self-built tree runs
 	// the same PrepareCommandTree adapters (FlagErrorFunc/ValidationErrorFunc)
 	// as production, per the AGENTS.md test-execution helper discipline.

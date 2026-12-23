@@ -15,8 +15,10 @@ package apiclient
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"mime"
 	"net/http"
@@ -30,6 +32,7 @@ import (
 
 // ResponseOptions controls how an API response is processed.
 type ResponseOptions struct {
+	Context    context.Context
 	OutputPath string        // --output file path for binary responses
 	Format     output.Format // output format (json|table|raw)
 	JqExpr     string        // --jq expression
@@ -206,6 +209,18 @@ func handleBinaryResponse(resp *RawAPIResponse, opts ResponseOptions) error {
 		}
 	}
 
+	if execctx.IsServerMode(opts.Context) {
+		reader, closeFn := responseBodyReader(resp)
+		if closeFn != nil {
+			defer closeFn()
+		}
+		written, err := execctx.WriteStreamAtomic(opts.Context, outputPath, reader)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(opts.ErrOut, "已保存到: %s (%d 字节)\n", outputPath, written)
+		return nil
+	}
 	dir := filepath.Dir(outputPath)
 	if dir != "." && dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

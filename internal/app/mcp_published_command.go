@@ -25,6 +25,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/jsonutil"
@@ -466,6 +467,9 @@ func resolveMCPPublishedClientConfig(
 	base, token, err := resolveMCPPublishedTransportBase(ctx, runner, flags)
 	if err != nil {
 		return nil, "", nil, err
+	}
+	if execctx.IsServerMode(ctx) {
+		return base, token, requestHeaders(ctx, executor.Invocation{}), nil
 	}
 	return base, token, resolveIdentityHeaders(), nil
 }

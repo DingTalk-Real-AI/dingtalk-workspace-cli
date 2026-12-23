@@ -41,7 +41,7 @@ func newSheetCommentCmd() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("range"); v != "" {
 				toolArgs["range"] = v
 			}
-			return callMCPToolOnServer("doc-comment", "list_sheet_comments", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "list_sheet_comments", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentListCmd, LeafSpec{
@@ -100,7 +100,7 @@ func newSheetCommentCmd() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("mention"); v != "" {
 				toolArgs["mentionedUserIds"] = parseCommentMentionIds(v)
 			}
-			return callMCPToolOnServer("doc-comment", "create_sheet_comment", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "create_sheet_comment", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentCreateCmd, LeafSpec{
@@ -163,7 +163,7 @@ func newSheetCommentCmd() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("mention"); v != "" {
 				toolArgs["mentionedUserIds"] = parseCommentMentionIds(v)
 			}
-			return callMCPToolOnServer("doc-comment", "reply_comment", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "reply_comment", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(commentReplyCmd, LeafSpec{
@@ -211,7 +211,7 @@ func newSheetCommentCmd() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "content", "comment-key"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("doc-comment", "update_comment", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "update_comment", map[string]any{
 				"nodeId":     nodeID,
 				"commentKey": mustGetFlag(cmd, "comment-key"),
 				"content":    mustGetFlag(cmd, "content"),
@@ -262,7 +262,7 @@ func newSheetCommentCmd() *cobra.Command {
 				return err
 			}
 			commentKey := mustGetFlag(cmd, "comment-key")
-			return callMCPToolOnServer("doc-comment", "delete_comment", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "doc-comment", "delete_comment", map[string]any{
 				"nodeId":     nodeID,
 				"commentKey": commentKey,
 			})

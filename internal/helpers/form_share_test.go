@@ -237,7 +237,7 @@ func TestCrossPlatformCoverageFormShareURL(t *testing.T) {
 	cmd.Flags().String("qr-file", "", "")
 	output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
 	write := func(raw string) error {
-		ctx, _ := output.WithResultStore(context.Background())
+		ctx, _ := output.WithResultStore(legacyTestContext())
 		cmd.SetContext(ctx)
 		if err := writeFormShareURL(cmd, raw); err != nil {
 			return err
@@ -301,7 +301,7 @@ func TestCrossPlatformCoverageFormCoverUpload(t *testing.T) {
 	for _, scenario := range []string{"plain", "missing", "directory", "empty", "invalid", "large", "dry-run", "credential-error", "put-error", "update-error", "success"} {
 		t.Run(scenario, func(t *testing.T) {
 			cmd := &cobra.Command{}
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			cmd.Flags().String("form-cover-file", "", "")
 			caller := &floatImageTestCaller{dryRun: scenario == "dry-run", call: func(_ context.Context, product, tool string, args map[string]any, _ int) (*edition.ToolResult, error) {
 				if product != "doc" || tool != "get_doc_attachment_upload_info" || args["nodeId"] != "base" {
@@ -415,7 +415,7 @@ func TestCrossPlatformCoverageFormCoverPartialResultKeepsResource(t *testing.T) 
 	installExampleGlobalFlags(root)
 	root.SetOut(&out)
 	root.SetArgs([]string{"form", "share", "update", "--base-id=base", "--table-id=table", "--view-id=view", "--form-cover-file=" + file, "--yes"})
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	leaf, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -508,7 +508,7 @@ func TestCrossPlatformCoverageFormCoverFormatAllowlist(t *testing.T) {
 					})
 					testseam.Swap(t, &http.DefaultTransport, transport)
 					cmd := &cobra.Command{}
-					cmd.SetContext(context.Background())
+					cmd.SetContext(legacyTestContext())
 					cmd.Flags().String("form-cover-file", "", "")
 					if err := cmd.Flags().Set("form-cover-file", file); err != nil {
 						t.Fatal(err)
@@ -564,7 +564,7 @@ func TestCrossPlatformCoverageFormShareURLUnifiedExecution(t *testing.T) {
 				args = append(args, "--qr-file=form.png")
 			}
 			root.SetArgs(args)
-			ctx, _ := output.WithResultStore(context.Background())
+			ctx, _ := output.WithResultStore(legacyTestContext())
 			leaf, err := corecmd.ExecuteContextCForTest(root, ctx)
 			if err != nil {
 				t.Fatal(err)

@@ -76,11 +76,11 @@ func runPullTOCTOUCase(t *testing.T, command string, root string) error {
 	t.Helper()
 	rf := &remoteFile{RelPath: "sub/a.txt", FileID: "F"}
 	if command == "pull" {
-		_, err := pullOneFileAtRoot(context.Background(), "", rf, root, rf.RelPath, ifExistsOverwrite)
+		_, err := pullOneFileAtRoot(legacyTestContext(), "", rf, root, rf.RelPath, ifExistsOverwrite)
 		return err
 	}
 	res := &driveSyncResult{}
-	syncPullFile(res, context.Background(), "", rf, root, rf.RelPath, syncDirectionPull)
+	syncPullFile(res, legacyTestContext(), "", rf, root, rf.RelPath, syncDirectionPull)
 	if res.Summary.Failed != 1 || len(res.Items) != 1 {
 		t.Fatalf("sync TOCTOU result = %#v", res)
 	}
@@ -208,7 +208,7 @@ func TestCrossPlatformCoverageDriveSyncKeepBothRejectsAncestorSwapWithoutRollbac
 	})
 
 	res := &driveSyncResult{}
-	syncKeepBoth(res, context.Background(), "", &remoteFile{FileID: "FID"}, root, "sub/a.txt", map[string]bool{})
+	syncKeepBoth(res, legacyTestContext(), "", &remoteFile{FileID: "FID"}, root, "sub/a.txt", map[string]bool{})
 
 	if res.Summary.Failed != 1 || len(res.Items) != 1 {
 		t.Fatalf("keep-both TOCTOU result = %#v", res)
@@ -387,7 +387,7 @@ func TestCrossPlatformCoveragePinnedPullFilesystemErrorBranches(t *testing.T) {
 func TestCrossPlatformCoveragePinnedPullPublicationErrorBranches(t *testing.T) {
 	call := func(t *testing.T, root string) error {
 		t.Helper()
-		_, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
+		_, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
 		return err
 	}
 
@@ -485,18 +485,18 @@ func TestCrossPlatformCoverageDefaultPullDownloadFileBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer destination.Close()
-	if err := defaultPullDownloadFile(context.Background(), ":", nil, destination); err == nil {
+	if err := defaultPullDownloadFile(legacyTestContext(), ":", nil, destination); err == nil {
 		t.Fatal("expected invalid request URL")
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := defaultPullDownloadFile(cancelled, server.URL, nil, destination); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled error = %v", err)
 	}
-	if err := defaultPullDownloadFile(context.Background(), server.URL+"/status", map[string]string{"X-Test": "yes"}, destination); err == nil {
+	if err := defaultPullDownloadFile(legacyTestContext(), server.URL+"/status", map[string]string{"X-Test": "yes"}, destination); err == nil {
 		t.Fatal("expected HTTP status failure")
 	}
-	if err := defaultPullDownloadFile(context.Background(), server.URL+"/ok", map[string]string{"X-Test": "yes"}, destination); err != nil {
+	if err := defaultPullDownloadFile(legacyTestContext(), server.URL+"/ok", map[string]string{"X-Test": "yes"}, destination); err != nil {
 		t.Fatal(err)
 	}
 
@@ -505,7 +505,7 @@ func TestCrossPlatformCoverageDefaultPullDownloadFileBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = closed.Close()
-	if err := defaultPullDownloadFile(context.Background(), server.URL+"/ok", map[string]string{"X-Test": "yes"}, closed); err == nil {
+	if err := defaultPullDownloadFile(legacyTestContext(), server.URL+"/ok", map[string]string{"X-Test": "yes"}, closed); err == nil {
 		t.Fatal("expected destination copy failure")
 	}
 }
@@ -542,7 +542,7 @@ func TestCrossPlatformCoverageDriveSyncKeepBothLinkRemainsPinnedWhenParentMoves(
 	})
 
 	res := &driveSyncResult{}
-	syncKeepBoth(res, context.Background(), "", &remoteFile{FileID: "FID"}, root, "sub/a.txt", map[string]bool{})
+	syncKeepBoth(res, legacyTestContext(), "", &remoteFile{FileID: "FID"}, root, "sub/a.txt", map[string]bool{})
 	if res.Summary.Failed != 1 || links != 1 {
 		t.Fatalf("result=%#v links=%d", res, links)
 	}
@@ -589,7 +589,7 @@ func TestCrossPlatformCoverageDriveSyncKeepBothDetectsCandidateMutationDuringTra
 			})
 
 			res := &driveSyncResult{}
-			syncKeepBoth(res, context.Background(), "", &remoteFile{FileID: "FID"}, root, "a.txt", map[string]bool{})
+			syncKeepBoth(res, legacyTestContext(), "", &remoteFile{FileID: "FID"}, root, "a.txt", map[string]bool{})
 			if res.Summary.Failed != 1 || res.Summary.Pulled != 0 || len(res.Items) != 1 {
 				t.Fatalf("result=%#v", res)
 			}
@@ -779,7 +779,7 @@ func TestCrossPlatformCoverageDrivePullReappliesSkipAndSmartAtPublish(t *testing
 				}
 				return os.WriteFile(filepath.Join(root, "a.txt"), []byte("concurrent"), 0o600)
 			})
-			action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", policy)
+			action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", policy)
 			if err != nil || action != pullActionSkipped {
 				t.Fatalf("action=%q err=%v", action, err)
 			}
@@ -795,7 +795,7 @@ func TestCrossPlatformCoverageDrivePullPublicationIdentityAndLinkFailures(t *tes
 		root := t.TempDir()
 		installPinnedPullSuccess(t)
 		testseam.Swap(t, &pullLink, func(*os.Root, string, string) error { return errTestDownload })
-		action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsSkip)
+		action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsSkip)
 		if err == nil || action != pullActionFailed || !strings.Contains(err.Error(), "发布目标文件失败") {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -823,7 +823,7 @@ func TestCrossPlatformCoverageDrivePullPublicationIdentityAndLinkFailures(t *tes
 			}
 			return root.Lstat(name)
 		})
-		action, err := pullOneFileAtRoot(context.Background(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
+		action, err := pullOneFileAtRoot(legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "a.txt", ifExistsOverwrite)
 		if err == nil || action != pullActionFailed {
 			t.Fatalf("action=%q err=%v", action, err)
 		}
@@ -891,19 +891,19 @@ func TestCrossPlatformCoverageDrivePullSyncKeepBothRejectRootInternalRedirect(t 
 				rf := &remoteFile{RelPath: "sub/a.txt", FileID: "F"}
 				switch command {
 				case "pull":
-					action, err := pullOneFileAtRoot(context.Background(), "", rf, root, rf.RelPath, ifExistsOverwrite)
+					action, err := pullOneFileAtRoot(legacyTestContext(), "", rf, root, rf.RelPath, ifExistsOverwrite)
 					if err == nil || action != pullActionFailed {
 						t.Fatalf("action=%q err=%v", action, err)
 					}
 				case "sync":
 					res := &driveSyncResult{}
-					syncPullFile(res, context.Background(), "", rf, root, rf.RelPath, syncDirectionPull)
+					syncPullFile(res, legacyTestContext(), "", rf, root, rf.RelPath, syncDirectionPull)
 					if res.Summary.Failed != 1 || res.Summary.Pulled != 0 {
 						t.Fatalf("sync result=%#v", res)
 					}
 				default:
 					res := &driveSyncResult{}
-					syncKeepBoth(res, context.Background(), "", rf, root, rf.RelPath, map[string]bool{})
+					syncKeepBoth(res, legacyTestContext(), "", rf, root, rf.RelPath, map[string]bool{})
 					if res.Summary.Failed != 1 || res.Summary.Pulled != 0 {
 						t.Fatalf("keep-both result=%#v", res)
 					}

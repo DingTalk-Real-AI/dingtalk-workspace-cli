@@ -4,7 +4,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -34,7 +33,7 @@ func TestCrossPlatformCoverageAitableReceiptCompatibility(t *testing.T) {
 		t.Run(tc.response, func(t *testing.T) {
 			caller := &aitableTestCaller{responses: []string{tc.response}}
 			out := installAitableDeps(t, caller)
-			err := callAitableCompatibleReceipt(context.Background(), tc.tool, nil)
+			err := callAitableCompatibleReceipt(legacyTestContext(), tc.tool, nil)
 			if (err != nil) != tc.wantErr || len(caller.calls) != 1 {
 				t.Fatalf("%v / %#v", err, caller.calls)
 			}
@@ -61,12 +60,12 @@ func TestCrossPlatformCoverageAitableReceiptCompatibility(t *testing.T) {
 	}
 	caller := &aitableTestCaller{dryRun: true}
 	installAitableDeps(t, caller)
-	if err := callAitableCompatibleReceipt(context.Background(), "create_records", nil); err != nil || len(caller.calls) != 0 {
+	if err := callAitableCompatibleReceipt(legacyTestContext(), "create_records", nil); err != nil || len(caller.calls) != 0 {
 		t.Fatalf("dry run: %v / %#v", err, caller.calls)
 	}
 	caller = &aitableTestCaller{errors: []error{errors.New("disconnected")}}
 	installAitableDeps(t, caller)
-	if err := callAitableCompatibleReceipt(context.Background(), "create_records", nil); err == nil || len(caller.calls) != 1 {
+	if err := callAitableCompatibleReceipt(legacyTestContext(), "create_records", nil); err == nil || len(caller.calls) != 1 {
 		t.Fatalf("uncertain write retried: %v / %#v", err, caller.calls)
 	}
 }
@@ -91,7 +90,7 @@ func TestCrossPlatformCoverageAitableReceiptReadRetryOnly(t *testing.T) {
 	for _, tool := range []string{"list_bases", "create_records"} {
 		caller := &aitableTestCaller{errors: []error{errors.New("connection reset"), errors.New("connection reset"), errors.New("connection reset"), errors.New("connection reset")}}
 		installAitableDeps(t, caller)
-		err := callAitableCompatibleReceipt(context.Background(), tool, nil)
+		err := callAitableCompatibleReceipt(legacyTestContext(), tool, nil)
 		wantCalls := 1
 		if tool == "list_bases" {
 			wantCalls = aitableMaxRetries + 1

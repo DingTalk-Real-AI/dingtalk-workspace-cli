@@ -722,7 +722,7 @@ var ExportGet = shortcut.Shortcut{
 		if rt.Str("output") == "" {
 			return nil
 		}
-		return localio.ValidateOutput(rt.Str("output"))
+		return localio.ValidateOutputContext(rt.Command().Context(), rt.Str("output"))
 	},
 	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"output"}, Description: "提供 --output 时必须是工作目录内相对路径；默认 no-clobber"}},
 	Tips:        []string{`dws doc +export-get --job-id JOB_ID`, `dws doc +export-get --job-id JOB_ID --output ./exports/`},

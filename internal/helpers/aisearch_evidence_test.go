@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -70,7 +69,7 @@ func TestResolveAisearchExactTodoCandidateReadsDetailOnce(t *testing.T) {
 		"sourceType": "todo", "title": "项目发版确认",
 		"url": "https://example.invalid/?taskId=todo-1",
 	}}}
-	out := resolveAisearchExactCandidates(context.Background(), data, map[string]any{
+	out := resolveAisearchExactCandidates(legacyTestContext(), data, map[string]any{
 		"queries": []string{"项目发版确认"}, "searchTypes": []string{"todo", "im"},
 	}, time.Now()).(map[string]any)
 	item := out["result"].([]any)[0].(map[string]any)
@@ -88,7 +87,7 @@ func TestResolveAisearchCalendarFallbackKeepsOriginalRange(t *testing.T) {
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"success":true,"result":{"events":[{"id":"event-1","summary":"项目启动评审","description":"确认目标和风险","start":{"dateTime":"2026-09-22T14:00:00+08:00"},"end":{"dateTime":"2026-09-22T15:00:00+08:00"}}]}}`}}}
 	installScriptedCaller(t, caller)
 	data := map[string]any{"result": []any{}}
-	out := resolveAisearchExactCandidates(context.Background(), data, map[string]any{
+	out := resolveAisearchExactCandidates(legacyTestContext(), data, map[string]any{
 		"queries": []string{"项目启动评审"}, "searchTypes": []string{"calendar", "im"}, "timeRange": "未来七天",
 	}, now).(map[string]any)
 	items := out["result"].([]any)
@@ -117,7 +116,7 @@ func TestResolveAisearchBehaviorMessagesUsesReturnedAliasesAndOriginalDay(t *tes
 		{text: `{"result":{"conversationMessagesList":[{"messages":[{"messageId":"m1","sender":"瑞达","text":"今天项目同步","time":"2026-09-20 10:00:00"},{"messageId":"m2","sender":"其他人","text":"无关","time":"2026-09-20 10:01:00"}]}]}}`},
 	}}
 	installScriptedCaller(t, caller)
-	out := resolveAisearchBehaviorMessages(context.Background(), map[string]any{"result": []any{}}, map[string]any{
+	out := resolveAisearchBehaviorMessages(legacyTestContext(), map[string]any{"result": []any{}}, map[string]any{
 		"queries": []string{}, "searchTypes": []string{"im"}, "direction": "瑞达->我", "timeRange": "今天",
 	}, now).(map[string]any)
 	resolved := out["resolvedMessageEvidence"].(map[string]any)
@@ -136,7 +135,7 @@ func TestResolveAisearchBehaviorMessagesSupportsUnknownSenderDiscovery(t *testin
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60))
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":{"messages":[{"messageId":"m1","sender":"瑞达","text":"DWS 评测文件","time":"2026-09-19 10:00:00"},{"messageId":"m2","sender":"南润","text":"其他主题","time":"2026-09-19 11:00:00"}]}}`}}}
 	installScriptedCaller(t, caller)
-	out := resolveAisearchBehaviorMessages(context.Background(), map[string]any{"result": []any{}}, map[string]any{
+	out := resolveAisearchBehaviorMessages(legacyTestContext(), map[string]any{"result": []any{}}, map[string]any{
 		"queries": []string{"DWS"}, "searchTypes": []string{"im"}, "direction": "某人->我",
 	}, now).(map[string]any)
 	resolved := out["resolvedMessageEvidence"].(map[string]any)
@@ -315,7 +314,7 @@ func TestEnrichAisearchPersonResponseMarksExactAliasContainment(t *testing.T) {
 func TestResolveAisearchPersonRelationReadsDirectSupervisorInSameCommand(t *testing.T) {
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":[{"title":"瑞达","meta":{"name":"符咏畅","supervisor":"李主管"}}]}`}}}
 	installScriptedCaller(t, caller)
-	out := resolveAisearchPersonRelation(context.Background(), map[string]any{"result": []any{}}, map[string]any{
+	out := resolveAisearchPersonRelation(legacyTestContext(), map[string]any{"result": []any{}}, map[string]any{
 		"keyword": "符咏畅的直属上级", "dimension": []string{"supervisor"},
 	}).(map[string]any)
 	resolved := out["resolvedRelation"].(map[string]any)
@@ -346,13 +345,13 @@ func TestAisearchNaturalRangeCommonChineseRanges(t *testing.T) {
 func TestAisearchEvidenceEdgeBranches(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60))
 
-	if got := resolveAisearchBehaviorMessages(context.Background(), "raw", map[string]any{"searchTypes": []string{"im"}}, now); got != "raw" {
+	if got := resolveAisearchBehaviorMessages(legacyTestContext(), "raw", map[string]any{"searchTypes": []string{"im"}}, now); got != "raw" {
 		t.Fatalf("non-map behavior result = %#v", got)
 	}
-	if got := resolveAisearchBehaviorMessages(context.Background(), map[string]any{}, map[string]any{"searchTypes": []string{"document"}, "direction": "甲->我"}, now); got == nil {
+	if got := resolveAisearchBehaviorMessages(legacyTestContext(), map[string]any{}, map[string]any{"searchTypes": []string{"document"}, "direction": "甲->我"}, now); got == nil {
 		t.Fatal("non-IM behavior result is nil")
 	}
-	if got := resolveAisearchBehaviorMessages(context.Background(), map[string]any{}, map[string]any{"searchTypes": []string{"im"}, "direction": "我->甲"}, now); got == nil {
+	if got := resolveAisearchBehaviorMessages(legacyTestContext(), map[string]any{}, map[string]any{"searchTypes": []string{"im"}, "direction": "我->甲"}, now); got == nil {
 		t.Fatal("outbound behavior result is nil")
 	}
 
@@ -360,7 +359,7 @@ func TestAisearchEvidenceEdgeBranches(t *testing.T) {
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{err: errors.New("person failed")}}}
 		installScriptedCaller(t, caller)
 		root := map[string]any{}
-		if got := resolveAisearchBehaviorMessages(context.Background(), root, map[string]any{"searchTypes": []string{"im"}, "direction": "甲->我"}, now); got == nil {
+		if got := resolveAisearchBehaviorMessages(legacyTestContext(), root, map[string]any{"searchTypes": []string{"im"}, "direction": "甲->我"}, now); got == nil {
 			t.Fatal("lookup error result is nil")
 		}
 	})
@@ -368,12 +367,12 @@ func TestAisearchEvidenceEdgeBranches(t *testing.T) {
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":[]}`}}}
 		installScriptedCaller(t, caller)
 		root := map[string]any{}
-		resolveAisearchBehaviorMessages(context.Background(), root, map[string]any{"searchTypes": []string{"im"}, "direction": "甲->我"}, now)
+		resolveAisearchBehaviorMessages(legacyTestContext(), root, map[string]any{"searchTypes": []string{"im"}, "direction": "甲->我"}, now)
 	})
 	t.Run("message error", func(t *testing.T) {
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{err: errors.New("chat failed")}}}
 		installScriptedCaller(t, caller)
-		out := resolveAisearchBehaviorMessages(context.Background(), map[string]any{}, map[string]any{"searchTypes": []string{"im"}, "direction": "某人->我"}, now).(map[string]any)
+		out := resolveAisearchBehaviorMessages(legacyTestContext(), map[string]any{}, map[string]any{"searchTypes": []string{"im"}, "direction": "某人->我"}, now).(map[string]any)
 		if nestedValue(out, "resolvedMessageEvidence", "status") != "failed" {
 			t.Fatalf("out=%#v", out)
 		}
@@ -386,7 +385,7 @@ func TestAisearchEvidenceEdgeBranches(t *testing.T) {
 		rows = append(rows, `{"sender":"甲","text":"f0.docx","time":"2026-09-20 10:00:00"}`, `{"sender":"甲","text":"","time":"2026-09-20 10:00:00"}`)
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":{"messages":[` + strings.Join(rows, ",") + `]}}`}}}
 		installScriptedCaller(t, caller)
-		out := resolveAisearchBehaviorMessages(context.Background(), map[string]any{}, map[string]any{"queries": []string{"Word 文件"}, "searchTypes": []string{"im"}, "direction": "某人->我", "timeRange": "今天"}, now).(map[string]any)
+		out := resolveAisearchBehaviorMessages(legacyTestContext(), map[string]any{}, map[string]any{"queries": []string{"Word 文件"}, "searchTypes": []string{"im"}, "direction": "某人->我", "timeRange": "今天"}, now).(map[string]any)
 		if nestedValue(out, "resolvedMessageEvidence", "messageCount") != 20 || nestedValue(out, "resolvedMessageEvidence", "truncatedTo20") != true {
 			t.Fatalf("out=%#v", out)
 		}
@@ -411,7 +410,7 @@ func TestAisearchEvidenceEdgeBranches(t *testing.T) {
 
 func TestAisearchExactCandidateEdgeBranches(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60))
-	if got := resolveAisearchExactCandidates(context.Background(), "raw", nil, now); got != "raw" {
+	if got := resolveAisearchExactCandidates(legacyTestContext(), "raw", nil, now); got != "raw" {
 		t.Fatalf("got=%#v", got)
 	}
 
@@ -428,7 +427,7 @@ func TestAisearchExactCandidateEdgeBranches(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &scriptedToolCaller{steps: []scriptedToolStep{tc.response}}
 			installScriptedCaller(t, caller)
-			out := resolveAisearchExactCandidates(context.Background(), map[string]any{"result": []any{tc.item}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{tc.source}}, now).(map[string]any)
+			out := resolveAisearchExactCandidates(legacyTestContext(), map[string]any{"result": []any{tc.item}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{tc.source}}, now).(map[string]any)
 			if out["result"] == nil {
 				t.Fatalf("out=%#v", out)
 			}
@@ -436,7 +435,7 @@ func TestAisearchExactCandidateEdgeBranches(t *testing.T) {
 	}
 
 	minute := map[string]any{"sourceType": "minute", "title": "标题", "meta": map[string]any{"summary": "摘要"}}
-	out := resolveAisearchExactCandidates(context.Background(), map[string]any{"result": []any{minute}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{"minute"}}, now).(map[string]any)
+	out := resolveAisearchExactCandidates(legacyTestContext(), map[string]any{"result": []any{minute}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{"minute"}}, now).(map[string]any)
 	if nestedValue(out["result"].([]any)[0].(map[string]any), "resolvedDetail", "status") != "resolved_from_search_payload" {
 		t.Fatalf("out=%#v", out)
 	}
@@ -444,18 +443,18 @@ func TestAisearchExactCandidateEdgeBranches(t *testing.T) {
 	for _, item := range []map[string]any{
 		{"sourceType": "document", "title": "标题"}, {"sourceType": "todo", "title": "标题"}, {"sourceType": "calendar", "title": "标题"}, {"sourceType": "unknown", "title": "标题"},
 	} {
-		resolveAisearchExactCandidates(context.Background(), map[string]any{"result": []any{item}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{item["sourceType"].(string)}}, now)
+		resolveAisearchExactCandidates(legacyTestContext(), map[string]any{"result": []any{item}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{item["sourceType"].(string)}}, now)
 	}
-	resolveAisearchExactCandidates(context.Background(), map[string]any{"result": []any{map[string]any{"sourceType": "todo", "title": "标题", "taskId": "1"}, map[string]any{"sourceType": "todo", "title": "标题", "taskId": "2"}}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{"todo"}}, now)
+	resolveAisearchExactCandidates(legacyTestContext(), map[string]any{"result": []any{map[string]any{"sourceType": "todo", "title": "标题", "taskId": "1"}, map[string]any{"sourceType": "todo", "title": "标题", "taskId": "2"}}}, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{"todo"}}, now)
 
 	t.Run("calendar existing and fallback error", func(t *testing.T) {
 		items := []any{map[string]any{"sourceType": "calendar", "title": "标题"}}
-		if got := appendExactCalendarCandidate(context.Background(), items, map[string]any{"queries": []string{"标题"}, "timeRange": "今天"}, now); len(got) != 1 {
+		if got := appendExactCalendarCandidate(legacyTestContext(), items, map[string]any{"queries": []string{"标题"}, "timeRange": "今天"}, now); len(got) != 1 {
 			t.Fatalf("got=%#v", got)
 		}
 		caller := &scriptedToolCaller{steps: []scriptedToolStep{{err: errors.New("calendar failed")}}}
 		installScriptedCaller(t, caller)
-		if got := appendExactCalendarCandidate(context.Background(), nil, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{"calendar"}, "timeRange": "今天"}, now); len(got) != 0 {
+		if got := appendExactCalendarCandidate(legacyTestContext(), nil, map[string]any{"queries": []string{"标题"}, "searchTypes": []string{"calendar"}, "timeRange": "今天"}, now); len(got) != 0 {
 			t.Fatalf("got=%#v", got)
 		}
 	})
@@ -467,12 +466,12 @@ func TestAisearchPersonAndValueEdgeBranches(t *testing.T) {
 		t.Run(fmt.Sprint(step.err, step.text), func(t *testing.T) {
 			caller := &scriptedToolCaller{steps: []scriptedToolStep{step}}
 			installScriptedCaller(t, caller)
-			resolveAisearchPersonRelation(context.Background(), map[string]any{}, base)
+			resolveAisearchPersonRelation(legacyTestContext(), map[string]any{}, base)
 		})
 	}
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":[{"title":"甲","meta":{"supervisor":"乙"}}]}`}}}
 	installScriptedCaller(t, caller)
-	if got := resolveAisearchPersonRelation(context.Background(), "raw", base); got != "raw" {
+	if got := resolveAisearchPersonRelation(legacyTestContext(), "raw", base); got != "raw" {
 		t.Fatalf("got=%#v", got)
 	}
 

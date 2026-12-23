@@ -381,7 +381,12 @@ func installDocDelegationAuth(cmd *cobra.Command) {
 	// be declared in every leaf Schema ParamDecl instead.
 	cmd.PersistentFlags().String(FlagPrincipalUserID, "", "委托鉴权：指定委托人用户 ID")
 	_ = cmd.PersistentFlags().MarkHidden(FlagPrincipalUserID)
+	var previousContext context.Context
 	cmd.PersistentPreRunE = func(c *cobra.Command, args []string) error {
+		if previousContext != nil {
+			c.SetContext(previousContext)
+			previousContext = nil
+		}
 		// Chain the root command's PersistentPreRunE: cobra only executes the
 		// nearest ancestor's PersistentPreRunE, so without explicit chaining
 		// the root's --output/--debug/--profile/agent metadata validation and
@@ -400,27 +405,21 @@ func installDocDelegationAuth(cmd *cobra.Command) {
 		if principalID == "" {
 			return nil
 		}
-		if deps == nil || deps.Caller == nil {
+		if Caller(CommandContext(c)) == nil {
 			return &CLIError{
 				Code:    CodeMCPToolError,
 				Message: "MCP caller is not initialized",
 			}
 		}
-		prev := deps.Caller
+		prev := Caller(CommandContext(c))
 		d := &docDelegationAuthCaller{
 			inner:       prev,
 			principalID: principalID,
 			checked:     map[string]bool{},
 		}
 		wrapped := wrapDocDelegationAuthCaller(d, prev)
-		deps.Caller = wrapped
-		// OnFinalize 闭包在进程内累积；仅当 deps.Caller 仍是本次包装实例时
-		// 才还原，避免陈旧闭包覆盖后续安装的 caller。
-		cobra.OnFinalize(func() {
-			if deps != nil && deps.Caller == wrapped {
-				deps.Caller = prev
-			}
-		})
+		previousContext = CommandContext(c)
+		c.SetContext(WithCaller(previousContext, wrapped))
 		return nil
 	}
 }

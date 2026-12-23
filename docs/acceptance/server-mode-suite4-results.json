@@ -1,0 +1,600 @@
+{
+  "baseline_source": "002042271440ee8642ef5a0ce3dd0352fc31070f",
+  "baseline": {
+    "cli_32": {
+      "P50": 3082.908,
+      "P95": 3491.872,
+      "P99": 3621.94,
+      "QPS": 10.02595253355312,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "cli_serial": {
+      "P50": 586.275,
+      "P95": 601.103,
+      "P99": 652.403,
+      "QPS": 1.695775618456952,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "go_version": "go1.26.7",
+    "mock_rtt": {
+      "P50": 0.071,
+      "P95": 0.094,
+      "P99": 0.11,
+      "QPS": 13150.324648639764,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "p95_reduction_percent": 97.27234766753784,
+    "platform": "darwin/arm64",
+    "relative_targets_pass": true,
+    "server_32": {
+      "P50": 103.921,
+      "P95": 280.503,
+      "P99": 392.807,
+      "QPS": 244.9452486133037,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "server_serial": {
+      "P50": 14.3,
+      "P95": 16.396,
+      "P99": 16.62,
+      "QPS": 66.83047560282883,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "throughput_speedup": 24.431119915395907,
+    "upstream_requests": 1020
+  },
+  "phase4_measurement": {
+    "absolute_targets_pass": true,
+    "acceptance_pass": true,
+    "cli_32": {
+      "P50": 886.471,
+      "P95": 1100.694,
+      "P99": 1225.747,
+      "QPS": 35.26121892772507,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "cli_serial": {
+      "P50": 339.41,
+      "P95": 1135.203,
+      "P99": 2392.72,
+      "QPS": 1.9299914266626257,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "go_version": "go1.26.7",
+    "mock_rtt": {
+      "P50": 0.075,
+      "P95": 0.097,
+      "P99": 0.118,
+      "QPS": 12544.887174420975,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "p95_reduction_percent": 99.93789657004078,
+    "platform": "darwin/arm64",
+    "relative_targets_pass": true,
+    "server_32": {
+      "P50": 4.132,
+      "P95": 10.576,
+      "P99": 13.956,
+      "QPS": 6202.415840970058,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "server_serial": {
+      "P50": 0.587,
+      "P95": 0.705,
+      "P99": 2.732,
+      "QPS": 1638.1028220432747,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "soak": {
+      "actual_qps": 99.90875989906648,
+      "after": {
+        "HeapInuse": 98033664,
+        "Goroutines": 3,
+        "FD": 6
+      },
+      "before": {
+        "HeapInuse": 98492416,
+        "Goroutines": 3,
+        "FD": 6
+      },
+      "concurrency": 32,
+      "configured_duration_seconds": 600,
+      "duration_seconds": 600.427829042,
+      "errors": 0,
+      "fd_delta": 0,
+      "goroutine_delta": 0,
+      "heap_growth_percent": -0.4657739332945221,
+      "pass": true,
+      "requests": 59988,
+      "samples": [
+        {
+          "elapsed_seconds": 30.00189775,
+          "errors": 0,
+          "requests": 3000,
+          "resources": {
+            "HeapInuse": 77938688,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 60.001424334,
+          "errors": 0,
+          "requests": 6000,
+          "resources": {
+            "HeapInuse": 75350016,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 90.002051125,
+          "errors": 0,
+          "requests": 9000,
+          "resources": {
+            "HeapInuse": 77430784,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 120.0018845,
+          "errors": 0,
+          "requests": 12000,
+          "resources": {
+            "HeapInuse": 83124224,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 150.00191175,
+          "errors": 0,
+          "requests": 14999,
+          "resources": {
+            "HeapInuse": 86761472,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 180.001684959,
+          "errors": 0,
+          "requests": 17999,
+          "resources": {
+            "HeapInuse": 78225408,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 210.001578625,
+          "errors": 0,
+          "requests": 20997,
+          "resources": {
+            "HeapInuse": 80052224,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 240.001926834,
+          "errors": 0,
+          "requests": 23992,
+          "resources": {
+            "HeapInuse": 82436096,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 270.001894542,
+          "errors": 0,
+          "requests": 26992,
+          "resources": {
+            "HeapInuse": 89194496,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 300.001920625,
+          "errors": 0,
+          "requests": 29992,
+          "resources": {
+            "HeapInuse": 81248256,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 330.001852834,
+          "errors": 0,
+          "requests": 32992,
+          "resources": {
+            "HeapInuse": 83615744,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 360.001935709,
+          "errors": 0,
+          "requests": 35992,
+          "resources": {
+            "HeapInuse": 89579520,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 390.001402042,
+          "errors": 0,
+          "requests": 38992,
+          "resources": {
+            "HeapInuse": 93831168,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 420.001881584,
+          "errors": 0,
+          "requests": 41991,
+          "resources": {
+            "HeapInuse": 90710016,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 450.000333667,
+          "errors": 0,
+          "requests": 44991,
+          "resources": {
+            "HeapInuse": 88195072,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 480.001832542,
+          "errors": 0,
+          "requests": 47991,
+          "resources": {
+            "HeapInuse": 85204992,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 510.000437375,
+          "errors": 0,
+          "requests": 50991,
+          "resources": {
+            "HeapInuse": 90521600,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 540.001862709,
+          "errors": 0,
+          "requests": 53989,
+          "resources": {
+            "HeapInuse": 87097344,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 570.002060542,
+          "errors": 0,
+          "requests": 56989,
+          "resources": {
+            "HeapInuse": 95494144,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        }
+      ],
+      "target_qps": 100
+    },
+    "throughput_speedup": 175.89907636724504,
+    "upstream_requests": 61328
+  },
+  "measurement_note": "Measurements include concurrent local validation load; final commit identity and exact-head rerun receipts are linked in DWSH-7408. No OS security settings or request credentials are changed.",
+  "tree_benchmark_raw": "goos: darwin\ngoarch: arm64\npkg: github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app\ncpu: Apple M6\nBenchmarkNewRequestRootCommand-12    \t      20\t  19366504 ns/op\t20432769 B/op\t  245605 allocs/op\nBenchmarkNewRequestRootCommand-12    \t      20\t  18341883 ns/op\t20433606 B/op\t  245626 allocs/op\nBenchmarkNewRequestRootCommand-12    \t      20\t  18781008 ns/op\t20435460 B/op\t  245613 allocs/op\nBenchmarkServerRoutedTree-12         \t      20\t    285148 ns/op\t  501636 B/op\t    4737 allocs/op\nBenchmarkServerRoutedTree-12         \t      20\t    297167 ns/op\t  501134 B/op\t    4736 allocs/op\nBenchmarkServerRoutedTree-12         \t      20\t    285377 ns/op\t  501952 B/op\t    4737 allocs/op\nPASS\nok  \tgithub.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app\t2.253s\n",
+  "frozen_source_final_run": {
+    "absolute_targets_pass": true,
+    "acceptance_pass": true,
+    "cli_32": {
+      "P50": 3157.936,
+      "P95": 3389.483,
+      "P99": 3438.442,
+      "QPS": 9.747985532779161,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "cli_serial": {
+      "P50": 650.439,
+      "P95": 786.199,
+      "P99": 992.506,
+      "QPS": 1.4707939905378153,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "go_version": "go1.26.7",
+    "mock_rtt": {
+      "P50": 0.083,
+      "P95": 0.142,
+      "P99": 0.17,
+      "QPS": 10552.233184937279,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "p95_reduction_percent": 99.86339336478423,
+    "platform": "darwin/arm64",
+    "relative_targets_pass": true,
+    "server_32": {
+      "P50": 6.11,
+      "P95": 19.86,
+      "P99": 22.757,
+      "QPS": 3951.0010285838525,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "server_serial": {
+      "P50": 0.698,
+      "P95": 1.074,
+      "P99": 1.454,
+      "QPS": 1311.89980297036,
+      "Errors": 0,
+      "Requests": 200
+    },
+    "soak": {
+      "actual_qps": 99.92376018867056,
+      "after": {
+        "HeapInuse": 85123072,
+        "Goroutines": 3,
+        "FD": 6
+      },
+      "before": {
+        "HeapInuse": 97148928,
+        "Goroutines": 3,
+        "FD": 6
+      },
+      "concurrency": 32,
+      "configured_duration_seconds": 600,
+      "duration_seconds": 600.437771625,
+      "errors": 0,
+      "fd_delta": 0,
+      "goroutine_delta": 0,
+      "heap_growth_percent": -12.378784045872337,
+      "pass": true,
+      "requests": 59998,
+      "samples": [
+        {
+          "elapsed_seconds": 30.001895292,
+          "errors": 0,
+          "requests": 3000,
+          "resources": {
+            "HeapInuse": 79781888,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 60.001911042,
+          "errors": 0,
+          "requests": 6000,
+          "resources": {
+            "HeapInuse": 83116032,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 90.001935625,
+          "errors": 0,
+          "requests": 8999,
+          "resources": {
+            "HeapInuse": 76898304,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 120.001860208,
+          "errors": 0,
+          "requests": 11999,
+          "resources": {
+            "HeapInuse": 79331328,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 150.001932833,
+          "errors": 0,
+          "requests": 14999,
+          "resources": {
+            "HeapInuse": 77848576,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 180.001913417,
+          "errors": 0,
+          "requests": 17999,
+          "resources": {
+            "HeapInuse": 80207872,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 210.0019035,
+          "errors": 0,
+          "requests": 20999,
+          "resources": {
+            "HeapInuse": 86376448,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 240.001925167,
+          "errors": 0,
+          "requests": 23999,
+          "resources": {
+            "HeapInuse": 79724544,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 270.001903875,
+          "errors": 0,
+          "requests": 26999,
+          "resources": {
+            "HeapInuse": 90349568,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 300.001913875,
+          "errors": 0,
+          "requests": 29999,
+          "resources": {
+            "HeapInuse": 81190912,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 330.001916792,
+          "errors": 0,
+          "requests": 32999,
+          "resources": {
+            "HeapInuse": 86188032,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 360.00191175,
+          "errors": 0,
+          "requests": 35999,
+          "resources": {
+            "HeapInuse": 82255872,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 390.001928667,
+          "errors": 0,
+          "requests": 38999,
+          "resources": {
+            "HeapInuse": 89350144,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 420.001923333,
+          "errors": 0,
+          "requests": 41999,
+          "resources": {
+            "HeapInuse": 84271104,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 450.001917375,
+          "errors": 0,
+          "requests": 44999,
+          "resources": {
+            "HeapInuse": 82526208,
+            "Goroutines": 41,
+            "FD": 10
+          }
+        },
+        {
+          "elapsed_seconds": 480.001931792,
+          "errors": 0,
+          "requests": 47999,
+          "resources": {
+            "HeapInuse": 90570752,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 510.0019195,
+          "errors": 0,
+          "requests": 50999,
+          "resources": {
+            "HeapInuse": 84475904,
+            "Goroutines": 44,
+            "FD": 12
+          }
+        },
+        {
+          "elapsed_seconds": 540.002039542,
+          "errors": 0,
+          "requests": 53999,
+          "resources": {
+            "HeapInuse": 94560256,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 570.00192575,
+          "errors": 0,
+          "requests": 56999,
+          "resources": {
+            "HeapInuse": 87949312,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        },
+        {
+          "elapsed_seconds": 600.000057167,
+          "errors": 0,
+          "requests": 59998,
+          "resources": {
+            "HeapInuse": 94560256,
+            "Goroutines": 47,
+            "FD": 14
+          }
+        }
+      ],
+      "target_qps": 100
+    },
+    "throughput_speedup": 405.3146175995009,
+    "upstream_requests": 61338
+  },
+  "tls_100_receipt": {
+    "requests": 100,
+    "reused": 99,
+    "mismatches": 0,
+    "honeypot": 0,
+    "environment_mutations": 0
+  }
+}

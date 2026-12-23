@@ -40,6 +40,11 @@ func NormalizeFlagToken(argument string, known map[string]bool) (string, bool) {
 		suffix = bare[index:]
 		bare = bare[:index]
 	}
+	// Cobra installs help lazily during Execute. Never turn its control flag
+	// into a nearby business flag before that installation (e.g. help -> http).
+	if strings.EqualFold(bare, "help") {
+		return "", false
+	}
 	if known[bare] {
 		return "", false
 	}
@@ -124,6 +129,11 @@ func FuzzyMatchFlag(argument string, known map[string]bool, candidates []string)
 	if index := strings.IndexByte(bare, '='); index >= 0 {
 		suffix = bare[index:]
 		bare = bare[:index]
+	}
+	// Cobra installs help lazily during Execute. Never turn its control flag
+	// into a nearby business flag before that installation (e.g. help -> http).
+	if strings.EqualFold(bare, "help") {
+		return "", false
 	}
 	if known[bare] {
 		return "", false

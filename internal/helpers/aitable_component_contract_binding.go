@@ -23,7 +23,7 @@ func prepareAitableComponentContract(cmd *cobra.Command, args map[string]any) er
 	if strings.TrimSpace(version) == "" {
 		return apperrors.NewValidation("--component-contract-version must not be blank")
 	}
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		args["componentContractVersion"] = version
 		return nil // A preview does not claim that the live service was verified.
 	}
@@ -48,7 +48,7 @@ func prepareAitableComponentContract(cmd *cobra.Command, args map[string]any) er
 // after a write is unknown delivery, never permission to downgrade or replay.
 func callAitableChartWriteWithContract(ctx context.Context, tool string, args map[string]any) error {
 	version, bound := args["componentContractVersion"]
-	if !bound || deps.Caller.DryRun() {
+	if !bound || Caller(ctx).DryRun() {
 		if tool == "create_chart" {
 			return callMCPToolContext(ctx, tool, args)
 		}
@@ -76,5 +76,5 @@ func callAitableChartWriteWithContract(ctx context.Context, tool string, args ma
 			apperrors.WithRetryable(false), apperrors.WithDetails(details))
 	}
 	// Inspect the acknowledgement without re-encoding config numbers or strings.
-	return renderLegacyMCPText(tool, raw, false)
+	return renderLegacyMCPText(ctx, tool, raw, false)
 }

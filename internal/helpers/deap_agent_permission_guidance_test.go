@@ -6,7 +6,7 @@ package helpers
 import (
 	"archive/zip"
 	"bytes"
-	"context"
+
 	"errors"
 	"fmt"
 	"strings"
@@ -71,7 +71,7 @@ func TestCrossPlatformCoverageDeapAgentSkillUpdateMissingPermissionMessage(t *te
 				args["enabled"] = false
 			}
 			cmd := newDeapAgentSkillUpdateCommand()
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			err := deapAgentCallSkillUpdate(cmd, deapAgentSkillUpdateTool, args)
 			if err == nil || !strings.Contains(err.Error(), "https://workforce.dingtalk.com/#/dai/role-manage") ||
 				!strings.Contains(err.Error(), "若已是") || strings.Contains(err.Error(), "下游错误详情已脱敏") {

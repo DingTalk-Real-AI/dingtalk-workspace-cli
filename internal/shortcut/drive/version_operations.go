@@ -120,7 +120,7 @@ var VersionDownload = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		cwd, err := driveGetwd()
+		cwd, err := driveWorkingDir(rt.Command().Context())
 		if err != nil {
 			return err
 		}

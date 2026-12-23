@@ -78,9 +78,9 @@ func executeChatFilePathCommand(t *testing.T, caller *chatFilePathCaller, args .
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	root.SetOut(&stdout)
-	root.SetErr(io.Discard)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		return stdout.String(), err

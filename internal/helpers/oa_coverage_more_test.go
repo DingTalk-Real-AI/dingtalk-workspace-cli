@@ -31,8 +31,8 @@ func executeOACommand(t *testing.T, caller *scriptedToolCaller, args ...string) 
 	cmd.PersistentFlags().Bool("yes", false, "跳过确认")
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetArgs(args)
 	return corecmd.ExecuteForTest(cmd)
 }

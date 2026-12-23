@@ -80,7 +80,7 @@ func newToolbarUpdateCustomCommand() *cobra.Command {
 				toolArgs["extension"] = ext
 			}
 
-			err = callMCPToolOnServer("im", "update_custom_shortcut", toolArgs)
+			err = callMCPToolOnServerContext(cmd.Context(), "im", "update_custom_shortcut", toolArgs)
 			if isSystemBusy(err) {
 				return toolbarNewSystemBusyError()
 			}

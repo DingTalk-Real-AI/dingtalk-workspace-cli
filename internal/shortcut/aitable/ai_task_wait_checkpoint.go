@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	filelock "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/lock"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
 
@@ -92,14 +92,14 @@ func openAIWaitCheckpoint(rt *shortcut.RuntimeContext, targets []map[string]any)
 		return nil, nil, nil, err
 	}
 	state.Identity = identity
-	path, err = aitableTaskAbsPath(path)
+	path, err = taskAbsPath(rt.Command().Context(), path)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err = execctx.MkdirAll(rt.Command().Context(), filepath.Dir(path), 0700); err != nil {
 		return nil, nil, nil, err
 	}
-	lock, err := filelock.TryAcquire(path + ".lock")
+	lock, err := taskLock(rt.Command().Context(), path+".lock")
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -108,7 +108,7 @@ func openAIWaitCheckpoint(rt *shortcut.RuntimeContext, targets []map[string]any)
 		// Decode into a separate object. Unmarshal can reuse slices/maps and
 		// otherwise overwrite the caller's targets before identity comparison.
 		var loaded aiWaitCheckpoint
-		readErr := readAitableTaskFile(path, &loaded)
+		readErr := readAitableTaskFile(path, &loaded, rt.Command().Context())
 		want, _ := json.Marshal(targets)
 		got, _ := json.Marshal(loaded.Targets)
 		if readErr != nil || loaded.Version != 1 || loaded.Kind != "ai_wait" || loaded.Identity != identity || loaded.BaseID != rt.Str("base-id") || loaded.TableID != rt.Str("table-id") || string(want) != string(got) {
@@ -118,7 +118,7 @@ func openAIWaitCheckpoint(rt *shortcut.RuntimeContext, targets []map[string]any)
 		*state = loaded
 		state.MetricsPartial = state.MetricsPartial || !state.InvocationComplete
 	} else {
-		f, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		f, createErr := execctx.OpenFile(rt.Command().Context(), path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if createErr != nil {
 			closeLock()
 			return nil, nil, nil, fmt.Errorf("新等待拒绝覆盖已有检查点: %w", createErr)
@@ -130,7 +130,7 @@ func openAIWaitCheckpoint(rt *shortcut.RuntimeContext, targets []map[string]any)
 		if err != nil {
 			return err
 		}
-		return aitableTaskWriteJSON(path, append(raw, '\n'))
+		return taskWriteJSON(rt.Command().Context(), path, append(raw, '\n'))
 	}
 	return state, save, closeLock, nil
 }

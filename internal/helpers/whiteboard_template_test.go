@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/spf13/cobra"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
@@ -17,7 +18,7 @@ func prepareWhiteboardTemplateTestCommand() *cobra.Command {
 	cmd := newWhiteboardCommand()
 	cmd.PersistentFlags().Bool("yes", false, "")
 	cmd.PersistentFlags().Bool("dry-run", false, "")
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	return cmd
 }
@@ -32,7 +33,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateSaveDestination(t *testing.T) {
 	installWhiteboardTestCaller(t, caller)
 	cmd := prepareWhiteboardTemplateTestCommand()
 	cmd.SetArgs([]string{"template", "team", "save", "--node", "wb", "--name", "n", "--request-id", "destination-1", "--template-workspace", " target-ws ", "--dry-run"})
-	if err := cmd.Execute(); err != nil {
+	if err := corecmd.ExecuteForTest(cmd); err != nil {
 		t.Fatal(err)
 	}
 	result := map[string]any{"templateId": "tpl", "requestId": "r1", "scope": "team", "resourceType": 9, "templateWorkspaceId": "wrong-ws"}
@@ -64,7 +65,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateSaveLanguage(t *testing.T) {
 			cmd := prepareWhiteboardTemplateTestCommand()
 			args := []string{"template", scope, "save", "--node", "wb", "--name", "n", "--request-id", "language-1", "--dry-run"}
 			cmd.SetArgs(append(args, tc.args...))
-			if err := cmd.Execute(); err != nil {
+			if err := corecmd.ExecuteForTest(cmd); err != nil {
 				t.Fatal(err)
 			}
 			if len(caller.calls) != 1 {
@@ -83,7 +84,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateUnknownCommitDoesNotRetry(t *tes
 			installWhiteboardTestCaller(t, caller)
 			cmd := prepareWhiteboardTemplateTestCommand()
 			cmd.SetArgs([]string{"template", scope, "save", "--node", "wb", "--name", "n", "--request-id", "save-unknown", "--yes"})
-			err := cmd.Execute()
+			err := corecmd.ExecuteForTest(cmd)
 			if err == nil {
 				t.Fatal("unknown commit unexpectedly succeeded")
 			}
@@ -187,7 +188,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateSaveRoutesScopesAndValidatesRece
 	for _, scope := range []string{"personal", "team"} {
 		cmd := prepareWhiteboardTemplateTestCommand()
 		cmd.SetArgs([]string{"template", scope, "save", "--node", "wb-1", "--name", "复盘", "--request-id", "save-1", "--yes"})
-		if err := cmd.Execute(); err != nil {
+		if err := corecmd.ExecuteForTest(cmd); err != nil {
 			t.Fatalf("%s save: %v", scope, err)
 		}
 		call := caller.calls[len(caller.calls)-1]
@@ -209,7 +210,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateSaveRequiresConfirmationAndRemot
 	cmd := prepareWhiteboardTemplateTestCommand()
 	cmd.SetIn(strings.NewReader("no\n"))
 	cmd.SetArgs([]string{"template", "personal", "save", "--node", "wb", "--name", "n", "--request-id", "save-1"})
-	if err := cmd.Execute(); err == nil {
+	if err := corecmd.ExecuteForTest(cmd); err == nil {
 		t.Fatal("save without confirmation unexpectedly succeeded")
 	}
 	if len(caller.calls) != 0 {
@@ -222,7 +223,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateSaveRequiresConfirmationAndRemot
 	installWhiteboardTestCaller(t, caller)
 	cmd = prepareWhiteboardTemplateTestCommand()
 	cmd.SetArgs([]string{"template", "team", "save", "--node", "wb", "--name", "n", "--request-id", "save-1", "--dry-run"})
-	if err := cmd.Execute(); err != nil {
+	if err := corecmd.ExecuteForTest(cmd); err != nil {
 		t.Fatal(err)
 	}
 	if len(caller.calls) != 1 || caller.calls[0].args["dryRun"] != true {
@@ -246,7 +247,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateListPaginationAndScope(t *testin
 	installWhiteboardTestCaller(t, caller)
 	cmd := prepareWhiteboardTemplateTestCommand()
 	cmd.SetArgs([]string{"template", "team", "list", "--template-workspace", "ws-1", "--query", "复盘", "--page-all", "--max-pages", "2"})
-	if err := cmd.Execute(); err != nil {
+	if err := corecmd.ExecuteForTest(cmd); err != nil {
 		t.Fatal(err)
 	}
 	if len(caller.calls) != 2 {
@@ -267,7 +268,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateRejectsInvalidPagingAndType(t *t
 	} {
 		cmd := prepareWhiteboardTemplateTestCommand()
 		cmd.SetArgs(args)
-		if err := cmd.Execute(); err == nil {
+		if err := corecmd.ExecuteForTest(cmd); err == nil {
 			t.Fatalf("args %v unexpectedly succeeded", args)
 		}
 	}
@@ -283,7 +284,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateCreateValidatesTemplateReceipt(t
 	installWhiteboardTestCaller(t, caller)
 	cmd := prepareWhiteboardTemplateTestCommand()
 	cmd.SetArgs([]string{"template", "team", "create", "--template-workspace", "ws-1", "--template-id", "tpl-1", "--request-id", "create-1"})
-	if err := cmd.Execute(); err != nil {
+	if err := corecmd.ExecuteForTest(cmd); err != nil {
 		t.Fatal(err)
 	}
 
@@ -292,7 +293,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateCreateValidatesTemplateReceipt(t
 	}
 	cmd = prepareWhiteboardTemplateTestCommand()
 	cmd.SetArgs([]string{"template", "team", "create", "--template-workspace", "ws-1", "--template-id", "tpl-1", "--request-id", "create-1"})
-	if err := cmd.Execute(); err == nil {
+	if err := corecmd.ExecuteForTest(cmd); err == nil {
 		t.Fatal("cross-scope create receipt unexpectedly succeeded")
 	}
 }
@@ -316,7 +317,7 @@ func TestCrossPlatformCoverageWhiteboardTemplatePreviewRejectsInvalidReceipts(t 
 			installWhiteboardTestCaller(t, caller)
 			cmd := prepareWhiteboardTemplateTestCommand()
 			cmd.SetArgs([]string{"template", "personal", "save", "--node", "wb", "--name", "n", "--request-id", "preflight-invalid", "--dry-run"})
-			if err := cmd.Execute(); err == nil {
+			if err := corecmd.ExecuteForTest(cmd); err == nil {
 				t.Fatal("invalid receipt accepted")
 			}
 			if len(caller.calls) != 1 || caller.calls[0].args["dryRun"] != true {
@@ -360,7 +361,7 @@ func TestCrossPlatformCoverageWhiteboardTemplateListPreservesQueryAcrossPages(t 
 					args = append(args, "--template-workspace", "ws")
 				}
 				cmd.SetArgs(append(args, query.flags...))
-				if err := cmd.Execute(); err != nil {
+				if err := corecmd.ExecuteForTest(cmd); err != nil {
 					t.Fatal(err)
 				}
 				if len(caller.calls) != 2 {

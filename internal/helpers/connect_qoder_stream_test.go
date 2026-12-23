@@ -138,7 +138,7 @@ func TestQoderForwarderUsesNativeAttachmentFlag(t *testing.T) {
 		name: "qoderwork", bin: bin,
 		timeout: 5 * time.Second, sessions: newConvSessions(""),
 	}
-	reply, err := f.forwardWithAttachments(context.Background(), "conv", "分析视频", []connectMediaAttachment{{LocalPath: attachmentPath, FileName: "forwarded.mov", MediaType: "video"}})
+	reply, err := f.forwardWithAttachments(legacyTestContext(), "conv", "分析视频", []connectMediaAttachment{{LocalPath: attachmentPath, FileName: "forwarded.mov", MediaType: "video"}})
 	if err != nil {
 		t.Fatal(err)
 	}

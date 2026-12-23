@@ -72,17 +72,17 @@ func newAitableEntityCommand() *cobra.Command {
 					apperrors.WithReason("invalid_entity_reference"),
 					apperrors.WithExecutionStarted(false))
 			}
-			if result, ok := aitableUnifiedDryRunResult("search_entities", map[string]any{
+			if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), "search_entities", map[string]any{
 				"entityType": string(entityType), "keyword": keyword, "limit": aitabletarget.EntitySearchPageSize,
 			}); ok {
-				return output.StoreResult(cmd.Context(), result)
+				return output.StoreResult(CommandContext(cmd), result)
 			}
 			result, err := aitabletarget.SearchEntities(
-				nativeAitableEntityReader{ctx: cmd.Context()}, entityType, keyword)
+				nativeAitableEntityReader{ctx: CommandContext(cmd)}, entityType, keyword)
 			if err != nil {
 				return err
 			}
-			return output.StoreResult(cmd.Context(), output.Success(result))
+			return output.StoreResult(CommandContext(cmd), output.Success(result))
 		},
 	}
 	searchCmd.Flags().String("entity-type", "", "实体类型：PERSON、DEPARTMENT 或 GROUP (必填)")

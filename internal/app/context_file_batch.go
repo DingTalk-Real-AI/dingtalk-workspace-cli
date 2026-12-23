@@ -18,6 +18,8 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -78,7 +80,7 @@ func newContextFileUploadBatchCommand(r *contextRuntime) *cobra.Command {
 			}
 			if directory, _ := args["directory"].(string); directory != "" {
 				var err error
-				files, err = contextUploadDirectoryFiles(directory)
+				files, err = contextUploadDirectoryFilesForContext(c.Command().Context(), directory)
 				if err != nil {
 					return nil, err
 				}
@@ -159,7 +161,16 @@ func validateContextFileBatch(values []string, name string, normalize func(strin
 }
 
 func contextUploadDirectoryFiles(directory string) ([]string, error) {
-	entries, err := os.ReadDir(directory)
+	return contextUploadDirectoryFilesForContext(context.Background(), directory)
+}
+func contextUploadDirectoryFilesForContext(ctx context.Context, directory string) ([]string, error) {
+	var entries []os.DirEntry
+	var err error
+	if execctx.IsServerMode(ctx) {
+		entries, err = execctx.ReadDir(ctx, directory)
+	} else {
+		entries, err = os.ReadDir(directory)
+	}
 	if err != nil {
 		return nil, apperrors.NewValidation("无法读取指定上传目录")
 	}
@@ -213,7 +224,7 @@ func (r *contextRuntime) uploadContextFileBatch(ctx context.Context, space strin
 			return http.ErrUseLastResponse
 		}}
 		transfer = func(ctx context.Context, input contextUploadInput, meta map[string]any) error {
-			return contextTransferUpload(ctx, input, meta, client.Do)
+			return contextTransferUpload(ctx, input, meta, func(req *http.Request) (*http.Response, error) { return netpolicy.Do(client, req) })
 		}
 	}
 	batch := &contextBatchUploadSession{session: session, capabilities: caps, transfer: transfer}

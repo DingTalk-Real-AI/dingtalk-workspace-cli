@@ -128,7 +128,7 @@ func TestCrossPlatformCoverageDownloadSingleStreamTOCTOU(t *testing.T) {
 	defer SetHTTPGetFile(nil)
 
 	dest := filepath.Join(t.TempDir(), "toctou.bin")
-	err := downloadSingleWithAuthRetry(context.Background(), nil, "https://old.example.com/f", nil, dest, false)
+	err := downloadSingleWithAuthRetry(legacyTestContext(), nil, "https://old.example.com/f", nil, dest, false)
 	if err == nil {
 		t.Fatal("竞态注入目标后发布应失败")
 	}
@@ -157,7 +157,7 @@ func TestCrossPlatformCoverageDownloadSingleStreamTOCTOUOverwrite(t *testing.T) 
 	defer SetHTTPGetFile(nil)
 
 	dest := filepath.Join(t.TempDir(), "toctou-overwrite.bin")
-	if err := downloadSingleWithAuthRetry(context.Background(), nil, "https://old.example.com/f", nil, dest, true); err != nil {
+	if err := downloadSingleWithAuthRetry(legacyTestContext(), nil, "https://old.example.com/f", nil, dest, true); err != nil {
 		t.Fatalf("--overwrite 应容忍竞态注入: %v", err)
 	}
 
@@ -191,7 +191,7 @@ func TestCrossPlatformCoverageRangedPartsTOCTOU(t *testing.T) {
 		}
 	}
 
-	err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts)
+	err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts)
 	if err == nil {
 		t.Fatal("竞态注入目标后发布应失败")
 	}
@@ -229,7 +229,7 @@ func TestCrossPlatformCoverageRangedPartsTOCTOUOverwrite(t *testing.T) {
 		}
 	}
 
-	if err := driveTransferDownload(context.Background(), nil, srv.URL, nil, dest, opts); err != nil {
+	if err := driveTransferDownload(legacyTestContext(), nil, srv.URL, nil, dest, opts); err != nil {
 		t.Fatalf("--overwrite 应容忍竞态注入: %v", err)
 	}
 	verifyFile(t, dest, content)

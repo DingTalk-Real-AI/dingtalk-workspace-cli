@@ -73,7 +73,7 @@ func TestCrossPlatformCoverageEmployeeSkillUploadKeepsValidatedFile(t *testing.T
 				caller, _ := newDeapAgentTestTree(t, false)
 				caller.resultText = `{"success":true,"data":{"skillId":"skill-1"}}`
 				cmd := newDeapAgentSkillCreateCommand()
-				cmd.SetContext(context.Background())
+				cmd.SetContext(legacyTestContext())
 				args := map[string]any{"agentUuid": "agent", "skillId": "skill-1", "file": path}
 				if operation == "create" {
 					err = deapAgentCallSkillCreate(cmd, deapAgentSkillCreateFileTool, args)

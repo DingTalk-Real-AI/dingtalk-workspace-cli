@@ -2,7 +2,7 @@ package helpers
 
 import (
 	"context"
-	"io"
+
 	"reflect"
 	"testing"
 
@@ -33,8 +33,8 @@ func TestCrossPlatformCoverageChatToolbarMountedThroughParentDeps(t *testing.T) 
 	installHelpersCoreDeps(t, caller)
 
 	root := newChatCommand()
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	if command, _, err := root.Find([]string{"toolbar", "list"}); err != nil || command == nil || command.Name() != "list" {
 		t.Fatalf("find chat toolbar list = command %v, err %v", command, err)
 	}

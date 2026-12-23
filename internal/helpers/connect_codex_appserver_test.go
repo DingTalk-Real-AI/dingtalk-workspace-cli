@@ -14,7 +14,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -148,7 +147,7 @@ while IFS= read -r line; do
 	}
 
 	var deltas []string
-	reply, err := fwd.forwardStreamWithAttachments(context.Background(), "conv-1", "第一问", []connectMediaAttachment{{LocalPath: imagePath, FileName: "forwarded.png", MediaType: "image"}}, func(s string) {
+	reply, err := fwd.forwardStreamWithAttachments(legacyTestContext(), "conv-1", "第一问", []connectMediaAttachment{{LocalPath: imagePath, FileName: "forwarded.png", MediaType: "image"}}, func(s string) {
 		deltas = append(deltas, s)
 	})
 	if err != nil {
@@ -161,7 +160,7 @@ while IFS= read -r line; do
 		t.Fatalf("deltas = %v, want [你 你好]", deltas)
 	}
 
-	if _, err := fwd.forwardStream(context.Background(), "conv-1", "第二问", nil); err != nil {
+	if _, err := fwd.forwardStream(legacyTestContext(), "conv-1", "第二问", nil); err != nil {
 		t.Fatalf("second forward: %v", err)
 	}
 	logBytes, err := os.ReadFile(logPath)
@@ -202,7 +201,7 @@ done
 		workDir: dir,
 	}
 
-	reply, err := fwd.forward(context.Background(), "conv-1", "hello")
+	reply, err := fwd.forward(legacyTestContext(), "conv-1", "hello")
 	if err == nil {
 		t.Fatal("forward should return the app-server error instead of falling back to exec")
 	}

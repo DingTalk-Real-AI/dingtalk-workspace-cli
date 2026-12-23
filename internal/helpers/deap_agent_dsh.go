@@ -21,10 +21,10 @@ func resolveExactOperatorOpenDingTalkID(ctx context.Context, accessToken, userID
 	// 数字员工 Access Token 查询主管，才能与该员工收到的事件发送者 ID 保持一致。
 	accessToken = strings.TrimSpace(accessToken)
 	userID = strings.TrimSpace(userID)
-	if accessToken == "" || userID == "" || deps == nil || deps.Caller == nil {
+	if accessToken == "" || userID == "" || Caller(ctx) == nil {
 		return "", fmt.Errorf("resolve supervisor operator identity is unavailable")
 	}
-	caller, ok := deps.Caller.(managedIdentityTokenCaller)
+	caller, ok := Caller(ctx).(managedIdentityTokenCaller)
 	if !ok {
 		return "", fmt.Errorf("resolve supervisor operator identity is unavailable")
 	}

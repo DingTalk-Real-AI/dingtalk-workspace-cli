@@ -167,7 +167,7 @@ func TestCrossPlatformCoverageDeapAgentPublishChecksEditorWithoutWritingDraft(t 
 func TestCrossPlatformCoverageDeapAgentPublishResolvesOperatorFromSupervisorProfile(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		setupServerBindingSupervisor(t)
-		operator, err := deapAgentPublishOperatorUserID(context.Background())
+		operator, err := deapAgentPublishOperatorUserID(legacyTestContext())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +181,7 @@ func TestCrossPlatformCoverageDeapAgentPublishResolvesOperatorFromSupervisorProf
 		testseam.Swap(t, &deapConnectLoadSupervisorToken, func(context.Context, string) (*auth.TokenData, error) {
 			return nil, errors.New("profile unavailable")
 		})
-		if _, err := deapAgentPublishOperatorUserID(context.Background()); err == nil || !strings.Contains(err.Error(), "profile unavailable") {
+		if _, err := deapAgentPublishOperatorUserID(legacyTestContext()); err == nil || !strings.Contains(err.Error(), "profile unavailable") {
 			t.Fatalf("operator profile error = %v", err)
 		}
 	})

@@ -271,13 +271,13 @@ func decodeAPIKeyData(raw json.RawMessage, target any, fields ...string) bool {
 
 // callAitableAPIKeyResult validates the credential response and projects the declared output fields.
 func callAitableAPIKeyResult(cmd *cobra.Command, tool string, args map[string]any) (output.CommandResult, error) {
-	if preview, ok := aitableUnifiedDryRunResult(tool, args); ok {
+	if preview, ok := aitableUnifiedDryRunResult(CommandContext(cmd), tool, args); ok {
 		return preview, nil
 	}
-	if deps == nil || deps.Caller == nil {
+	if Caller(CommandContext(cmd)) == nil {
 		return nil, aitableprotocol.SQLSheetKeyFailure(tool, "")
 	}
-	result, err := deps.Caller.CallTool(cmd.Context(), "aitable", tool, args)
+	result, err := Caller(CommandContext(cmd)).CallTool(CommandContext(cmd), "aitable", tool, args)
 	if err != nil {
 		return nil, aitableprotocol.SQLSheetKeyCallError(tool, err)
 	}

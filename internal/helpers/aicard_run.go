@@ -4,8 +4,8 @@ package helpers
 
 import (
 	"encoding/json"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io/fs"
-	"os"
 	"strings"
 	"sync"
 
@@ -38,12 +38,12 @@ var aicardPreflight = (*a2ui.Protocol).Preflight
 var aicardExistingContentPreflight = (*a2ui.Protocol).PreflightForExistingContent
 
 func aicardFailure(cmd *cobra.Command, kind, message string, details map[string]any) error {
-	return output.StoreResult(cmd.Context(), output.Failure(&output.ErrorInfo{Type: kind, Message: message, Details: details}))
+	return output.StoreResult(CommandContext(cmd), output.Failure(&output.ErrorInfo{Type: kind, Message: message, Details: details}))
 }
 
 func aicardReport(cmd *cobra.Command, report a2ui.Report) error {
 	if report.Valid {
-		return output.StoreResult(cmd.Context(), output.Success(report))
+		return output.StoreResult(CommandContext(cmd), output.Success(report))
 	}
 	b, err := json.Marshal(report)
 	if err != nil {
@@ -79,9 +79,9 @@ func runAicardLint(cmd *cobra.Command, _ []string) error {
 		if err := p.CheckExplainAssets(); err != nil {
 			return aicardFailure(cmd, "internal", "Cannot verify the embedded explain contracts: "+err.Error(), nil)
 		}
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{"ready": true, "manifest": p.Manifest(), "renderingVerified": false}))
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{"ready": true, "manifest": p.Manifest(), "renderingVerified": false}))
 	}
-	data, err := os.ReadFile(file)
+	data, err := execctx.ReadFile(CommandContext(cmd), file)
 	if err != nil {
 		return aicardFailure(cmd, "validation", "Cannot read file: "+err.Error(), nil)
 	}
@@ -140,7 +140,7 @@ func runAicardExplain(cmd *cobra.Command, args []string) error {
 				return aicardFailure(cmd, "validation", "At least one name is not registered in the protocol", result)
 			}
 		}
-		return output.StoreResult(cmd.Context(), output.Success(result))
+		return output.StoreResult(CommandContext(cmd), output.Success(result))
 	}
 	result, err := store.Lookup(args[0])
 	if err != nil {
@@ -149,7 +149,7 @@ func runAicardExplain(cmd *cobra.Command, args []string) error {
 	if result["kind"] == "unknown" {
 		return aicardFailure(cmd, "validation", "The name is not registered in the protocol", result)
 	}
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }
 
 func runAicardPreview(cmd *cobra.Command, _ []string) error {
@@ -166,7 +166,7 @@ func runAicardPreview(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return aicardFailure(cmd, "internal", err.Error(), nil)
 	}
-	data, err := os.ReadFile(file)
+	data, err := execctx.ReadFile(CommandContext(cmd), file)
 	if err != nil {
 		return aicardFailure(cmd, "validation", err.Error(), nil)
 	}
@@ -187,17 +187,17 @@ func runAicardPreview(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	if commandDryRun(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(map[string]any{
+		return output.StoreResult(CommandContext(cmd), output.Success(map[string]any{
 			"executed": false, "requestAccepted": false, "deliveryVerified": false, "renderingVerified": false,
 			"flowStatus": "PROCESSING", "summary": summary, "supportForward": supportForward,
 			"a2uiMessages": report.A2UIMessages, "preflight": preflight,
 		}, output.WithDryRun()))
 	}
-	userID, err := getCurrentUserID(cmd.Context())
+	userID, err := getCurrentUserID(CommandContext(cmd))
 	if err != nil {
 		return err
 	}
-	receiver, err := resolveOpenDingTalkID(cmd.Context(), userID)
+	receiver, err := resolveOpenDingTalkID(CommandContext(cmd), userID)
 	if err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func runAicardPreview(cmd *cobra.Command, _ []string) error {
 		"supportForward": supportForward, "flowStatus": defaultA2UIFlowStatus,
 		"a2uiMessages": report.A2UIMessages, "summary": summary, "receiverOpenDingTalkId": receiver,
 	}
-	raw, err := CallMCPToolDataOnServer(cmd.Context(), "im", "create_and_send_a2ui_card", args)
+	raw, err := CallMCPToolDataOnServer(CommandContext(cmd), "im", "create_and_send_a2ui_card", args)
 	if err != nil {
 		return aicardFailure(cmd, "api", "No confirmable send receipt; delivery state is unknown: "+err.Error(), map[string]any{"requestId": requestID, "bizCardId": bizCardID, "retryAutomatically": false})
 	}
@@ -233,5 +233,5 @@ func runAicardPreview(cmd *cobra.Command, _ []string) error {
 	}
 	// A card creation openTaskId is not a current-user message send task.
 	// Keep it in the receipt; query_message_send_status cannot verify this card.
-	return output.StoreResult(cmd.Context(), output.Success(result))
+	return output.StoreResult(CommandContext(cmd), output.Success(result))
 }

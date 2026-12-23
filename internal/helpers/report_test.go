@@ -65,7 +65,7 @@ func TestCrossPlatformCoverageReportReadableListEnrichment(t *testing.T) {
 			map[string]any{"title": "no id"},
 		},
 	}
-	got := enrichReportListReadable(context.Background(), "sent", body).(map[string]any)
+	got := enrichReportListReadable(legacyTestContext(), "sent", body).(map[string]any)
 	rows := got["result"].([]map[string]string)
 	if len(rows) != 2 || got["count"] != 2 || !got["agentDisplayContentIncluded"].(bool) {
 		t.Fatalf("enriched sent list = %#v", got)
@@ -78,17 +78,17 @@ func TestCrossPlatformCoverageReportReadableListEnrichment(t *testing.T) {
 	}
 
 	caller.err = errors.New("detail unavailable")
-	inbox := enrichReportListReadable(context.Background(), "list", map[string]any{
+	inbox := enrichReportListReadable(legacyTestContext(), "list", map[string]any{
 		"result": map[string]any{"items": []any{map[string]any{"reportId": "id"}}, "cursor": "nested"},
 	}).(map[string]any)
 	if inbox["agentDisplayContentIncluded"].(bool) || inbox["cursor"] != "nested" {
 		t.Fatalf("enriched inbox = %#v", inbox)
 	}
-	if enrichReportListReadable(context.Background(), "list", []any{"not-map"}) == nil {
+	if enrichReportListReadable(legacyTestContext(), "list", []any{"not-map"}) == nil {
 		t.Fatal("non-map list enrichment changed value")
 	}
 	plain := map[string]any{"success": "ok"}
-	if got := enrichReportListReadable(context.Background(), "list", plain).(map[string]any); got["success"] != "ok" || len(got) != 1 {
+	if got := enrichReportListReadable(legacyTestContext(), "list", plain).(map[string]any); got["success"] != "ok" || len(got) != 1 {
 		t.Fatalf("map without list was changed: %#v", got)
 	}
 }
@@ -220,34 +220,34 @@ func TestCrossPlatformCoverageReportResponseTraversalAndLinks(t *testing.T) {
 func TestCrossPlatformCoverageReportCreateEnrichmentBranches(t *testing.T) {
 	caller := &reportTestCaller{format: "json", response: `{"result":{"url":"dingtalk://detail"}}`}
 	out, _ := installReportTestDeps(t, caller)
-	if enrichReportCreateWithDetailURL(context.Background(), []any{"unchanged"}) == nil {
+	if enrichReportCreateWithDetailURL(legacyTestContext(), []any{"unchanged"}) == nil {
 		t.Fatal("non-map create response changed")
 	}
-	direct := enrichReportCreateWithDetailURL(context.Background(), map[string]any{"url": "dingtalk://direct"}).(map[string]any)
+	direct := enrichReportCreateWithDetailURL(legacyTestContext(), map[string]any{"url": "dingtalk://direct"}).(map[string]any)
 	if direct["dingtalkOpenUrl"] != "dingtalk://direct" {
 		t.Fatalf("direct URL enrichment = %#v", direct)
 	}
-	missing := enrichReportCreateWithDetailURL(context.Background(), map[string]any{}).(map[string]any)
+	missing := enrichReportCreateWithDetailURL(legacyTestContext(), map[string]any{}).(map[string]any)
 	if missing["urlLookupError"] == nil {
 		t.Fatal("missing report ID had no lookup error")
 	}
-	resolved := enrichReportCreateWithDetailURL(context.Background(), map[string]any{"reportId": "id"}).(map[string]any)
+	resolved := enrichReportCreateWithDetailURL(legacyTestContext(), map[string]any{"reportId": "id"}).(map[string]any)
 	if resolved["url"] != "dingtalk://detail" {
 		t.Fatalf("detail URL enrichment = %#v", resolved)
 	}
 
 	caller.response = "not-json"
-	invalid := enrichReportCreateWithDetailURL(context.Background(), map[string]any{"reportId": "id"}).(map[string]any)
+	invalid := enrichReportCreateWithDetailURL(legacyTestContext(), map[string]any{"reportId": "id"}).(map[string]any)
 	if !strings.Contains(invalid["urlLookupError"].(string), "parse") {
 		t.Fatalf("invalid detail response = %#v", invalid)
 	}
 	caller.response = `{}`
-	noURL := enrichReportCreateWithDetailURL(context.Background(), map[string]any{"reportId": "id"}).(map[string]any)
+	noURL := enrichReportCreateWithDetailURL(legacyTestContext(), map[string]any{"reportId": "id"}).(map[string]any)
 	if noURL["urlLookupError"] == nil {
 		t.Fatalf("detail without URL = %#v", noURL)
 	}
 	caller.err = errors.New("lookup failed")
-	failed := enrichReportCreateWithDetailURL(context.Background(), map[string]any{"reportId": "id"}).(map[string]any)
+	failed := enrichReportCreateWithDetailURL(legacyTestContext(), map[string]any{"reportId": "id"}).(map[string]any)
 	if !strings.Contains(failed["urlLookupError"].(string), "lookup failed") {
 		t.Fatalf("detail lookup error = %#v", failed)
 	}
@@ -255,11 +255,11 @@ func TestCrossPlatformCoverageReportCreateEnrichmentBranches(t *testing.T) {
 	caller.err = nil
 	caller.response = `{}`
 	out.Reset()
-	if err := printReportCreateWithDetailURL(context.Background(), "not-json"); err != nil || out.String() != "not-json\n" {
+	if err := printReportCreateWithDetailURL(legacyTestContext(), "not-json"); err != nil || out.String() != "not-json\n" {
 		t.Fatalf("raw create output = %q, %v", out.String(), err)
 	}
 	out.Reset()
-	if err := printReportCreateWithDetailURL(context.Background(), `{}`); err != nil || !strings.Contains(out.String(), "urlLookupError") {
+	if err := printReportCreateWithDetailURL(legacyTestContext(), `{}`); err != nil || !strings.Contains(out.String(), "urlLookupError") {
 		t.Fatalf("JSON create output = %q, %v", out.String(), err)
 	}
 }
@@ -267,15 +267,15 @@ func TestCrossPlatformCoverageReportCreateEnrichmentBranches(t *testing.T) {
 func TestCrossPlatformCoverageCallReportCreateWithDetailURLCoverage(t *testing.T) {
 	caller := &reportTestCaller{dry: true, format: "json", response: `{"ok":true}`}
 	installReportTestDeps(t, caller)
-	_ = callReportCreateWithDetailURL(map[string]any{"template_id": "template"})
+	_ = callReportCreateWithDetailURL(legacyTestContext(), map[string]any{"template_id": "template"})
 
 	caller.dry = false
 	caller.response = `{"reportId":"id","url":"dingtalk://direct"}`
-	if err := callReportCreateWithDetailURL(map[string]any{"template_id": "template"}); err != nil {
+	if err := callReportCreateWithDetailURL(legacyTestContext(), map[string]any{"template_id": "template"}); err != nil {
 		t.Fatal(err)
 	}
 	caller.err = errors.New("create failed")
-	if err := callReportCreateWithDetailURL(map[string]any{}); err == nil {
+	if err := callReportCreateWithDetailURL(legacyTestContext(), map[string]any{}); err == nil {
 		t.Fatal("report create error was ignored")
 	}
 }
@@ -438,23 +438,23 @@ func TestCrossPlatformCoverageReportDispatchHintsAndDeprecation(t *testing.T) {
 	if reportDispatchHint("create", "PARAM_ERROR") == "" || reportDispatchHint("unknown", "bad") != "" {
 		t.Fatal("dispatch hint routing changed")
 	}
-	if err := withReportDispatchHint("list", nil); err != nil || !strings.Contains(out.String(), "可复用") {
+	if err := withReportDispatchHint(legacyTestContext(), "list", nil); err != nil || !strings.Contains(out.String(), "可复用") {
 		t.Fatalf("successful dispatch hint = %q, %v", out.String(), err)
 	}
 	caller.format = "json"
-	if err := withReportDispatchHint("list", nil); err != nil {
+	if err := withReportDispatchHint(legacyTestContext(), "list", nil); err != nil {
 		t.Fatal(err)
 	}
 	plain := errors.New("plain")
-	if withReportDispatchHint("list", plain) != plain {
+	if withReportDispatchHint(legacyTestContext(), "list", plain) != plain {
 		t.Fatal("plain error was wrapped")
 	}
 	cli := &CLIError{Code: CodeMCPToolError, Message: "bad"}
-	if got := withReportDispatchHint("list", cli); got != cli || cli.Suggestion == "" {
+	if got := withReportDispatchHint(legacyTestContext(), "list", cli); got != cli || cli.Suggestion == "" {
 		t.Fatalf("CLI dispatch hint = %#v", got)
 	}
 	cli.Suggestion = "existing"
-	_ = withReportDispatchHint("list", cli)
+	_ = withReportDispatchHint(legacyTestContext(), "list", cli)
 	if !strings.Contains(cli.Suggestion, "existing\n") {
 		t.Fatalf("existing suggestion = %q", cli.Suggestion)
 	}

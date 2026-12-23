@@ -82,7 +82,7 @@ var ConversationInfo = shortcut.Shortcut{
 			params["openDingTalkId"] = rt.Str("open-dingtalk-id")
 		}
 		if len(params) == 0 {
-			return fmt.Errorf("--group 或 --open-dingtalk-id 必填其一")
+			return apperrors.NewValidation("--group 或 --open-dingtalk-id 必填其一")
 		}
 		return rt.CallMCP("get_conversation_info", params)
 	},

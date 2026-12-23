@@ -102,9 +102,9 @@ func TestCrossPlatformCoverageDryRunReadLookupUsesExplicitCapability(t *testing.
 		readResult: textToolResult(`{"success":true,"result":{"groups":[{"id":"g1"}]}}`),
 	}
 	installHelpersCoreDeps(t, caller)
-	got, err := CallMCPReadToolTextOnServer("im", "search_groups", map[string]any{"keyword": "x"})
+	got, err := CallMCPReadToolTextOnServerContext(legacyTestContext(), "im", "search_groups", map[string]any{"keyword": "x"})
 	if err != nil {
-		t.Fatalf("CallMCPReadToolTextOnServer() error = %v", err)
+		t.Fatalf("CallMCPReadToolTextOnServerContext(legacyTestContext(), ) error = %v", err)
 	}
 	if !strings.Contains(got, `"groups"`) || caller.readCalls != 1 || caller.calls != 0 {
 		t.Fatalf("read result/calls = %q, read=%d regular=%d", got, caller.readCalls, caller.calls)
@@ -112,7 +112,7 @@ func TestCrossPlatformCoverageDryRunReadLookupUsesExplicitCapability(t *testing.
 
 	failClosed := &helpersCoreCaller{format: "json", dry: true}
 	installHelpersCoreDeps(t, failClosed)
-	if _, err := CallMCPReadToolTextOnServer("im", "search_groups", nil); err == nil {
+	if _, err := CallMCPReadToolTextOnServerContext(legacyTestContext(), "im", "search_groups", nil); err == nil {
 		t.Fatal("dry-run read lookup without explicit capability was accepted")
 	}
 	if failClosed.calls != 0 {
@@ -124,7 +124,7 @@ func TestCrossPlatformCoverageReadLookupInitializationAndRegularExecution(t *tes
 	old := deps
 	t.Cleanup(func() { deps = old })
 	deps = nil
-	if _, err := CallMCPReadToolTextOnServer("im", "search_groups", nil); err == nil {
+	if _, err := CallMCPReadToolTextOnServerContext(legacyTestContext(), "im", "search_groups", nil); err == nil {
 		t.Fatal("uninitialized read lookup unexpectedly succeeded")
 	}
 
@@ -133,7 +133,7 @@ func TestCrossPlatformCoverageReadLookupInitializationAndRegularExecution(t *tes
 		result: textToolResult(`{"success":true,"result":{"groups":[]}}`),
 	}
 	installHelpersCoreDeps(t, caller)
-	got, err := CallMCPReadToolTextOnServer("im", "search_groups", nil)
+	got, err := CallMCPReadToolTextOnServerContext(legacyTestContext(), "im", "search_groups", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestCrossPlatformCoverageReadLookupInitializationAndRegularExecution(t *tes
 func TestCrossPlatformCoverageMCPContextWrappersPreserveCancellation(t *testing.T) {
 	caller := &helpersContextCaller{helpersCoreCaller: &helpersCoreCaller{format: "json"}}
 	installHelpersCoreDeps(t, caller)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 
 	if _, err := CallMCPToolTextOnServerContext(ctx, "aitable", "get_fields", nil); err == nil {
@@ -201,27 +201,27 @@ func TestCrossPlatformCoverageSharedDependenciesRoutingAndWrappers(t *testing.T)
 	oldArgs := os.Args
 	t.Cleanup(func() { os.Args = oldArgs })
 	os.Args = []string{"dws", "--format", "json", "doc", "get"}
-	if got := resolveProductID(); got != "doc" {
-		t.Fatalf("resolveProductID() = %q", got)
+	if got := resolveProductID(legacyTestContext()); got != "doc" {
+		t.Fatalf("resolveProductID(legacyTestContext()) = %q", got)
 	}
 	os.Args = []string{"dws", "unknown"}
-	if got := resolveProductID(); got != "" {
-		t.Fatalf("unknown resolveProductID() = %q", got)
+	if got := resolveProductID(legacyTestContext()); got != "" {
+		t.Fatalf("unknown resolveProductID(legacyTestContext()) = %q", got)
 	}
-	if _, err := callMCPToolReturnText(context.Background(), "tool", nil); err == nil {
+	if _, err := callMCPToolReturnText(legacyTestContext(), "tool", nil); err == nil {
 		t.Fatal("unroutable return-text call should fail")
 	}
 	os.Args = []string{"dws", "doc"}
-	if got, err := callMCPToolReturnText(context.Background(), "tool", nil); err != nil || got != `{"ok":true}` {
+	if got, err := callMCPToolReturnText(legacyTestContext(), "tool", nil); err != nil || got != `{"ok":true}` {
 		t.Fatalf("callMCPToolReturnText() = %q, %v", got, err)
 	}
 	if err := CallMCPToolOnServer("doc", "tool", nil); err != nil {
 		t.Fatalf("CallMCPToolOnServer(): %v", err)
 	}
 
-	root := &cobra.Command{Use: "root"}
+	root := legacyCommand(&cobra.Command{Use: "root"})
 	root.PersistentFlags().String("inherited", "fallback", "")
-	child := &cobra.Command{Use: "child"}
+	child := legacyCommand(&cobra.Command{Use: "child"})
 	root.AddCommand(child)
 	if got := MustGetStringFlag(child, "inherited"); got != "fallback" {
 		t.Fatalf("MustGetStringFlag() = %q", got)
@@ -246,28 +246,28 @@ func TestCrossPlatformCoverageMCPReturnTextClassification(t *testing.T) {
 	}
 	for _, tc := range cases {
 		caller.result = textToolResult(tc.text)
-		if _, err := callMCPToolReturnTextOnServer(context.Background(), "server", "tool", nil); err == nil {
+		if _, err := callMCPToolReturnTextOnServer(legacyTestContext(), "server", "tool", nil); err == nil {
 			t.Errorf("%s response should be classified", tc.name)
 		}
 	}
 	caller.result = &edition.ToolResult{Content: []edition.ContentBlock{{Type: "image", Text: "ignored"}, {Type: "text"}}}
-	if got, err := callMCPToolReturnTextOnServer(context.Background(), "server", "tool", nil); err != nil || got != "" {
+	if got, err := callMCPToolReturnTextOnServer(legacyTestContext(), "server", "tool", nil); err != nil || got != "" {
 		t.Fatalf("low-level empty text representation = %q, %v", got, err)
 	}
 	caller.result = nil
-	if _, err := callMCPToolReturnTextOnServer(context.Background(), "server", "tool", nil); err == nil {
+	if _, err := callMCPToolReturnTextOnServer(legacyTestContext(), "server", "tool", nil); err == nil {
 		t.Fatal("nil result must fail")
 	}
 	caller.result = textToolResult("shortcut result")
-	if got, err := CallMCPToolTextOnServer("server", "tool", nil); err != nil || got != "shortcut result" {
+	if got, err := CallMCPToolTextOnServerContext(legacyTestContext(), "server", "tool", nil); err != nil || got != "shortcut result" {
 		t.Fatalf("exported text result = %q, %v", got, err)
 	}
 	caller.err = errors.New("request failed with PAT_HIGH_RISK_NO_PERMISSION")
-	if _, err := callMCPToolReturnTextOnServer(context.Background(), "server", "tool", nil); err == nil {
+	if _, err := callMCPToolReturnTextOnServer(legacyTestContext(), "server", "tool", nil); err == nil {
 		t.Fatal("PAT transport error should be classified")
 	}
 	caller.err = errors.New("ordinary transport failure")
-	if _, err := callMCPToolReturnTextOnServer(context.Background(), "server", "tool", nil); err == nil {
+	if _, err := callMCPToolReturnTextOnServer(legacyTestContext(), "server", "tool", nil); err == nil {
 		t.Fatal("ordinary transport error should be wrapped")
 	}
 }
@@ -299,10 +299,10 @@ func TestCrossPlatformCoverageMCPOutputModesAndDevdocFormatting(t *testing.T) {
 		t.Fatalf("devdoc table = %q", out.String())
 	}
 	out.Reset()
-	if !formatDevdocSearchTable(`{"Result":{"Items":[]}}`) || !strings.Contains(out.String(), "no matching") {
+	if !formatDevdocSearchTable(legacyTestContext(), `{"Result":{"Items":[]}}`) || !strings.Contains(out.String(), "no matching") {
 		t.Fatalf("empty devdoc table = %q", out.String())
 	}
-	if formatDevdocSearchTable("{") {
+	if formatDevdocSearchTable(legacyTestContext(), "{") {
 		t.Fatal("invalid devdoc JSON should not format")
 	}
 
@@ -351,16 +351,16 @@ func TestCrossPlatformCoverageCurrentUserResponseShapes(t *testing.T) {
 		`{"result":{"userId":"object-user"}}`,
 	} {
 		caller.result = textToolResult(response)
-		if got, err := getCurrentUserID(context.Background()); err != nil || got == "" {
+		if got, err := getCurrentUserID(legacyTestContext()); err != nil || got == "" {
 			t.Errorf("getCurrentUserID(%s) = %q, %v", response, got, err)
 		}
 	}
 	caller.result = &edition.ToolResult{Content: []edition.ContentBlock{{Type: "image"}, {Type: "text", Text: "{"}}}
-	if _, err := getCurrentUserID(context.Background()); err == nil {
+	if _, err := getCurrentUserID(legacyTestContext()); err == nil {
 		t.Fatal("unparseable current user should fail")
 	}
 	caller.err = errors.New("offline")
-	if _, err := getCurrentUserID(context.Background()); err == nil {
+	if _, err := getCurrentUserID(legacyTestContext()); err == nil {
 		t.Fatal("current-user transport failure should fail")
 	}
 }
@@ -400,7 +400,7 @@ func TestCrossPlatformCoverageCoreClassificationSuggestionsAndConfirmation(t *te
 	oldArgs, oldStdin := os.Args, os.Stdin
 	t.Cleanup(func() { os.Args, os.Stdin = oldArgs, oldStdin })
 	os.Args = []string{"dws", "--yes"}
-	if !confirmDelete("doc", "id") {
+	if !confirmDelete(legacyTestContext(), "doc", "id") {
 		t.Fatal("--yes should confirm")
 	}
 	for _, tc := range []struct {
@@ -417,7 +417,7 @@ func TestCrossPlatformCoverageCoreClassificationSuggestionsAndConfirmation(t *te
 		}
 		os.Stdin = file
 		os.Args = []string{"dws"}
-		if got := confirmDelete("doc", "id"); got != tc.want {
+		if got := confirmDelete(legacyTestContext(), "doc", "id"); got != tc.want {
 			t.Errorf("confirmDelete(%q) = %v", tc.answer, got)
 		}
 		_ = file.Close()
@@ -430,7 +430,7 @@ func TestCrossPlatformCoverageCamelCaseAliasesAndFlagCopying(t *testing.T) {
 			t.Errorf("toCamelCase(%q) = %q, want %q", input, got, want)
 		}
 	}
-	root := &cobra.Command{Use: "root"}
+	root := legacyCommand(&cobra.Command{Use: "root"})
 	root.Flags().Int("int-value", 0, "")
 	root.Flags().Int64("long-value", 0, "")
 	root.Flags().Float64("float-value", 0, "")
@@ -438,7 +438,7 @@ func TestCrossPlatformCoverageCamelCaseAliasesAndFlagCopying(t *testing.T) {
 	root.Flags().StringSlice("slice-value", nil, "")
 	root.Flags().String("text-value", "", "")
 	root.Flags().String("textValue", "existing", "")
-	child := &cobra.Command{Use: "child"}
+	child := legacyCommand(&cobra.Command{Use: "child"})
 	child.Flags().String("child-value", "", "")
 	root.AddCommand(child)
 	RegisterCamelCaseAliases(root)
@@ -455,7 +455,7 @@ func TestCrossPlatformCoverageCamelCaseAliasesAndFlagCopying(t *testing.T) {
 		t.Fatal("existing camel-case flag should be preserved")
 	}
 
-	src, dst := &cobra.Command{Use: "src"}, &cobra.Command{Use: "dst"}
+	src, dst := legacyCommand(&cobra.Command{Use: "src"}), legacyCommand(&cobra.Command{Use: "dst"})
 	src.Flags().String("copied", "value", "")
 	copyFlags(src, dst, "missing", "copied")
 	if flag := dst.Flags().Lookup("copied"); flag == nil || flag.DefValue != "value" {

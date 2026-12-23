@@ -21,14 +21,14 @@ func RenderAitableFieldDetails(ctx context.Context, args map[string]any) error {
 // renderAitableCatalogRead keeps the original success output and decodes the
 // first response before the legacy formatter flattens its business error.
 func renderAitableCatalogRead(ctx context.Context, tool string, args map[string]any) error {
-	if deps.Caller.DryRun() {
+	if Caller(ctx).DryRun() {
 		return callMCPToolInternalOptsContext(ctx, "aitable", tool, args, false)
 	}
 	text, err := CallMCPToolTextOnServerContext(ctx, "aitable", tool, args)
 	if err := aitableCatalogReadError(tool, text, err); err != nil {
 		return err
 	}
-	return renderLegacyMCPText(tool, text, false)
+	return renderLegacyMCPText(ctx, tool, text, false)
 }
 
 func aitableCatalogReadError(tool, text string, original error) error {

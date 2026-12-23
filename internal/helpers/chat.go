@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -206,11 +207,11 @@ func callProjectedChatMessages(cmd *cobra.Command, toolName string, args map[str
 }
 
 func callProjectedMessagesOnServer(cmd *cobra.Command, serverID, toolName string, args map[string]any, search bool, paginationDirection string) error {
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer(serverID, toolName, args)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), serverID, toolName, args)
 	}
 	operation := serverID + "/" + toolName
-	text, err := callMCPToolReturnTextOnServer(cmd.Context(), serverID, toolName, args)
+	text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), serverID, toolName, args)
 	if err != nil {
 		return withProjectedChatOperation(operation, err)
 	}
@@ -222,10 +223,10 @@ func callProjectedMessagesOnServer(cmd *cobra.Command, serverID, toolName string
 }
 
 func callProjectedAtomicChatMessages(cmd *cobra.Command, toolName string, args map[string]any, search bool) error {
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer("chat", toolName, args)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), "chat", toolName, args)
 	}
-	text, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", toolName, args)
+	text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "chat", toolName, args)
 	if err != nil {
 		return withProjectedChatOperation("chat/"+toolName, err)
 	}
@@ -263,10 +264,10 @@ func applyProjectedChatPagination(payload, source map[string]any, paginationDire
 }
 
 func callProjectedAtomicIMMessages(cmd *cobra.Command, toolName string, args map[string]any) error {
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer("im", toolName, args)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), "im", toolName, args)
 	}
-	text, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", toolName, args)
+	text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", toolName, args)
 	if err != nil {
 		return withProjectedChatOperation("im/"+toolName, err)
 	}
@@ -278,10 +279,10 @@ func callProjectedAtomicIMMessages(cmd *cobra.Command, toolName string, args map
 func callProjectedIMMessageSendStatus(cmd *cobra.Command, openTaskID string) error {
 	const toolName = "query_message_send_status"
 	args := map[string]any{"openTaskId": openTaskID}
-	if deps.Caller.DryRun() {
-		return callMCPToolOnServer("im", toolName, args)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return CallMCPToolOnServerContext(CommandContext(cmd), "im", toolName, args)
 	}
-	text, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", toolName, args)
+	text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", toolName, args)
 	if err != nil {
 		return withProjectedChatOperation("im/"+toolName, err)
 	}
@@ -326,13 +327,13 @@ func writeProjectedChatPayload(
 				apperrors.WithCause(err),
 			)
 		}
-		deps.Out.PrintRaw(text)
+		Out(cmd).PrintRaw(text)
 		return nil
 	}
 
 	projected := project(data)
 	if output.UsesUnifiedResult(cmd) {
-		return output.StoreResult(cmd.Context(), output.Success(projected))
+		return output.StoreResult(CommandContext(cmd), output.Success(projected))
 	}
 	return writeCommandPayload(cmd, projected)
 }
@@ -412,7 +413,7 @@ func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string
 	if len(batchItems) == 0 {
 		return ledger
 	}
-	result, err := chatCryptoClient.BatchDecryptInbound(cmd.Context(), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{}, batchItems)
+	result, err := chatCryptoClient.BatchDecryptInbound(CommandContext(cmd), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{}, batchItems)
 	if err != nil {
 		failures := append([]map[string]any{}, policyFailures...)
 		for _, item := range batchItems {
@@ -438,7 +439,7 @@ func filterProjectedDecryptItemsByPolicy(cmd *cobra.Command, items []messagecryp
 	filtered := make([]messagecrypto.BatchDecryptItem, 0, len(items))
 	failures := make([]map[string]any, 0)
 	for _, item := range items {
-		decision, err := chatCryptoClient.PolicyDecision(cmd.Context(), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{
+		decision, err := chatCryptoClient.PolicyDecision(CommandContext(cmd), chatCryptoRuntime{cmd: cmd}, messagecrypto.Options{
 			Identity:           "user",
 			MsgType:            "text",
 			OpenConversationID: item.ConversationID,
@@ -626,26 +627,26 @@ func projectChatMessageItem(item map[string]any, context map[string]any) map[str
 
 func sendPersonalMessageForCommand(cmd *cobra.Command, params map[string]any) error {
 	if !output.UsesUnifiedResult(cmd) {
-		return callMCPTool("send_personal_message", params)
+		return callMCPToolContext(CommandContext(cmd), "send_personal_message", params)
 	}
-	if deps.Caller.DryRun() {
-		return storeChatThreadDryRun(cmd, resolveProductID(), "send_personal_message", params)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return storeChatThreadDryRun(cmd, resolveProductID(CommandContext(cmd)), "send_personal_message", params)
 	}
-	data, err := CallMCPToolDataOnServer(cmd.Context(), resolveProductID(), "send_personal_message", params)
+	data, err := CallMCPToolDataOnServer(CommandContext(cmd), resolveProductID(CommandContext(cmd)), "send_personal_message", params)
 	if err != nil {
 		return err
 	}
 	if response, ok := data.(map[string]any); ok {
 		receipt := chatmsg.ProjectMessageSendReceipt(response)
 		if taskID, _ := receipt["openTaskId"].(string); taskID != "" {
-			return output.StoreResult(cmd.Context(), output.Pending(data, &output.OperationInfo{
+			return output.StoreResult(CommandContext(cmd), output.Pending(data, &output.OperationInfo{
 				ID:          taskID,
 				State:       "processing",
 				NextCommand: "dws chat message query-send-status --open-task-id " + taskID,
 			}))
 		}
 	}
-	return output.StoreResult(cmd.Context(), output.Success(data))
+	return output.StoreResult(CommandContext(cmd), output.Success(data))
 }
 
 func resolveMessageForward(cmd *cobra.Command, defaultForward bool) (bool, error) {
@@ -685,10 +686,14 @@ func chatCompatibilityHintSubCmd(use, hint string) *cobra.Command {
 	return command
 }
 
-type nativeChatTargetReader struct{}
+type nativeChatTargetReader struct{ ctx context.Context }
 
-func (nativeChatTargetReader) CallMCPData(product, tool string, params map[string]any) (map[string]any, error) {
-	text, err := CallMCPReadToolTextOnServer(product, tool, params)
+func (reader nativeChatTargetReader) CallMCPData(product, tool string, params map[string]any) (map[string]any, error) {
+	ctx := reader.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	text, err := CallMCPReadToolTextOnServerContext(ctx, product, tool, params)
 	if err != nil {
 		return nil, err
 	}
@@ -702,12 +707,12 @@ func (nativeChatTargetReader) CallMCPData(product, tool string, params map[strin
 	return data, nil
 }
 
-func resolveNativeChatTarget(raw string) (string, error) {
+func resolveNativeChatTarget(ctx context.Context, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if targetresolver.LooksLikeOpenConversationID(raw) {
 		return raw, nil
 	}
-	resolved, err := targetresolver.ResolveChat(nativeChatTargetReader{}, raw)
+	resolved, err := targetresolver.ResolveChat(nativeChatTargetReader{ctx: ctx}, raw)
 	if err != nil {
 		return "", err
 	}
@@ -1066,7 +1071,7 @@ func runConversationScopedMessageSearchWithProjector(
 ) error {
 	conversationIDs = uniqueNonEmptyStrings(conversationIDs)
 	if len(conversationIDs) == 0 {
-		return callMCPToolOnServer(serverID, toolName, toolArgs)
+		return CallMCPToolOnServerContext(CommandContext(cmd), serverID, toolName, toolArgs)
 	}
 	opts, err := readPagedCommandOptions(cmd)
 	if err != nil {
@@ -1075,7 +1080,7 @@ func runConversationScopedMessageSearchWithProjector(
 	if commandDryRun(cmd) {
 		return writeConversationScopedSearchPreview(cmd, serverID, toolName, scopeParam, toolArgs, conversationIDs, opts)
 	}
-	if err := validateNativeSearchConversationScope(conversationIDs); err != nil {
+	if err := validateNativeSearchConversationScope(cmd.Context(), conversationIDs); err != nil {
 		return err
 	}
 
@@ -1111,7 +1116,7 @@ func runConversationScopedMessageSearchWithProjector(
 		}
 		scanArgs["limit"] = requestLimit
 		scanArgs["cursor"] = cursor
-		text, err := CallMCPToolTextOnServer(serverID, toolName, scanArgs)
+		text, err := CallMCPToolTextOnServerContext(CommandContext(cmd), serverID, toolName, scanArgs)
 		if err != nil {
 			return err
 		}
@@ -1174,7 +1179,7 @@ func runConversationScopedMessageSearchWithProjector(
 		}
 		cursor = next
 		if opts.pageAll && opts.delayMS > 0 {
-			if err := sleepPagedCommandDelay(cmd.Context(), time.Duration(opts.delayMS)*time.Millisecond); err != nil {
+			if err := sleepPagedCommandDelay(CommandContext(cmd), time.Duration(opts.delayMS)*time.Millisecond); err != nil {
 				return err
 			}
 		}
@@ -1272,9 +1277,9 @@ func writeConversationScopedSearchPreview(
 	})
 }
 
-func validateNativeSearchConversationScope(conversationIDs []string) error {
+func validateNativeSearchConversationScope(ctx context.Context, conversationIDs []string) error {
 	for _, conversationID := range conversationIDs {
-		_, err := CallMCPToolTextOnServer("chat", "get_conversation_info", map[string]any{
+		_, err := CallMCPToolTextOnServerContext(ctx, "chat", "get_conversation_info", map[string]any{
 			"openConversationId": conversationID,
 		})
 		if err == nil {
@@ -1333,10 +1338,10 @@ func chatMessageListBySenderArgs(cmd *cobra.Command) (map[string]any, error) {
 	senderUserID := flagOrFallback(cmd, "sender-user-id", "sender")
 	senderOpenDingTalkID, _ := cmd.Flags().GetString("sender-open-dingtalk-id")
 	if senderUserID != "" && senderOpenDingTalkID != "" {
-		return nil, fmt.Errorf("--sender-user-id and --sender-open-dingtalk-id are mutually exclusive, specify exactly one")
+		return nil, apperrors.NewValidation("--sender-user-id and --sender-open-dingtalk-id are mutually exclusive, specify exactly one")
 	}
 	if senderUserID == "" && senderOpenDingTalkID == "" {
-		return nil, fmt.Errorf("--sender-user-id or --sender-open-dingtalk-id is required")
+		return nil, apperrors.NewValidation("--sender-user-id or --sender-open-dingtalk-id is required")
 	}
 	if senderOpenDingTalkID != "" {
 		if err := targetresolver.ValidateExplicitOpenDingTalkID("--sender-open-dingtalk-id", senderOpenDingTalkID); err != nil {
@@ -1634,6 +1639,7 @@ func pagedChatMessagesConfig(toolName string, build func(*cobra.Command) (map[st
 		CursorArg:         "cursor",
 		CursorKind:        PagedCursorString,
 		BuildArgs:         build,
+		FallbackContext:   func(ctx context.Context, args map[string]any) error { return callMCPToolContext(ctx, toolName, args) },
 		Fallback: func(args map[string]any) error {
 			return callMCPTool(toolName, args)
 		},
@@ -1649,6 +1655,7 @@ func pagedChatConversationMessagesConfig(toolName string, build func(*cobra.Comm
 
 func pagedProjectedChatSearchConfig(cmd *cobra.Command, toolName string, build func(*cobra.Command) (map[string]any, error)) PagedMCPCommandConfig {
 	cfg := pagedChatConversationMessagesConfig(toolName, build)
+	cfg.FallbackContext = nil
 	cfg.Fallback = func(args map[string]any) error {
 		return callProjectedChatMessages(cmd, toolName, args, true, "")
 	}
@@ -1659,6 +1666,7 @@ func pagedProjectedChatSearchConfig(cmd *cobra.Command, toolName string, build f
 }
 
 func pagedProjectedAtomicChatMessagesConfig(cmd *cobra.Command, cfg PagedMCPCommandConfig) PagedMCPCommandConfig {
+	cfg.FallbackContext = nil
 	cfg.Fallback = func(args map[string]any) error {
 		return callProjectedAtomicChatMessages(cmd, cfg.ToolName, args, true)
 	}
@@ -1680,11 +1688,12 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 		}
 		return args, err
 	}
+	cfg.FallbackContext = nil
 	cfg.Fallback = func(args map[string]any) error {
-		if deps.Caller.DryRun() {
-			return callMCPToolOnServer("chat", cfg.ToolName, args)
+		if Caller(CommandContext(cmd)).DryRun() {
+			return CallMCPToolOnServerContext(CommandContext(cmd), "chat", cfg.ToolName, args)
 		}
-		text, err := callMCPToolReturnTextOnServer(cmd.Context(), "chat", cfg.ToolName, args)
+		text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "chat", cfg.ToolName, args)
 		if err != nil {
 			return withProjectedChatOperation("chat/"+cfg.ToolName, err)
 		}
@@ -1712,7 +1721,7 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 					apperrors.WithCause(err),
 				)
 			}
-			deps.Out.PrintRaw(text)
+			Out(cmd).PrintRaw(text)
 			return nil
 		}
 		legacyProjected := projectExistingChatMessageCollections(data)
@@ -1743,7 +1752,7 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 		}
 		result := output.Success(projected, output.WithMeta(meta))
 		if output.UsesUnifiedResult(cmd) {
-			return output.StoreResult(cmd.Context(), result)
+			return output.StoreResult(CommandContext(cmd), result)
 		}
 		if output.CommandRollout(cmd) == output.RolloutDualValidate {
 			if err := validateRuntimeResult(result); err != nil {
@@ -1949,6 +1958,7 @@ func stripChatReactionFields(value any) {
 }
 
 func pagedProjectedAtomicIMMessagesConfig(cmd *cobra.Command, cfg PagedMCPCommandConfig) PagedMCPCommandConfig {
+	cfg.FallbackContext = nil
 	cfg.Fallback = func(args map[string]any) error {
 		return callProjectedAtomicIMMessages(cmd, cfg.ToolName, args)
 	}
@@ -1959,6 +1969,9 @@ func pagedProjectedAtomicIMMessagesConfig(cmd *cobra.Command, cfg PagedMCPComman
 func pagedChatConversationMessagesOnServerConfig(serverID, toolName string, build func(*cobra.Command) (map[string]any, error)) PagedMCPCommandConfig {
 	cfg := pagedChatConversationMessagesConfig(toolName, build)
 	cfg.ServerID = serverID
+	cfg.FallbackContext = func(ctx context.Context, args map[string]any) error {
+		return CallMCPToolOnServerContext(ctx, serverID, toolName, args)
+	}
 	cfg.Fallback = func(args map[string]any) error {
 		return callMCPToolOnServer(serverID, toolName, args)
 	}
@@ -1968,6 +1981,9 @@ func pagedChatConversationMessagesOnServerConfig(serverID, toolName string, buil
 func pagedChatMessagesOnServerConfig(serverID, toolName string, build func(*cobra.Command) (map[string]any, error)) PagedMCPCommandConfig {
 	cfg := pagedChatMessagesConfig(toolName, build)
 	cfg.ServerID = serverID
+	cfg.FallbackContext = func(ctx context.Context, args map[string]any) error {
+		return CallMCPToolOnServerContext(ctx, serverID, toolName, args)
+	}
 	cfg.Fallback = func(args map[string]any) error {
 		return callMCPToolOnServer(serverID, toolName, args)
 	}
@@ -2107,6 +2123,9 @@ func chatListAllConversationsPagedConfig() PagedMCPCommandConfig {
 		CursorKind:       PagedCursorInt64,
 		BuildArgs:        chatListAllConversationsArgs,
 		ParsePage:        parseChatListAllConversationsPage,
+		FallbackContext: func(ctx context.Context, args map[string]any) error {
+			return CallMCPToolOnServerContext(ctx, "im", "list_all_conversations", args)
+		},
 		Fallback: func(args map[string]any) error {
 			return callMCPToolOnServer("im", "list_all_conversations", args)
 		},
@@ -2163,7 +2182,7 @@ func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	if groupType != "" {
 		toolArgs["groupType"] = groupType
 	}
-	return callMCPToolOnServer("im", "search_groups", toolArgs)
+	return CallMCPToolOnServerContext(CommandContext(cmd), "im", "search_groups", toolArgs)
 }
 
 func newChatGroupSearchCommand(hidden bool) *cobra.Command {
@@ -2233,7 +2252,7 @@ func runChatSearchCommon(cmd *cobra.Command, _ []string) error {
 			return toolArgs, nil
 		},
 		Fallback: func(args map[string]any) error {
-			return callMCPTool("search_common_groups", args)
+			return callMCPToolContext(CommandContext(cmd), "search_common_groups", args)
 		},
 	})
 }
@@ -3001,7 +3020,7 @@ func runChatCrossOrgDataAuth(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	return callMCPToolOnServer("im", "chat_permission_grant", toolArgs)
+	return CallMCPToolOnServerContext(CommandContext(cmd), "im", "chat_permission_grant", toolArgs)
 }
 
 func buildChatGroupShareInviteArgs(cmd *cobra.Command) (map[string]any, error) {
@@ -3098,7 +3117,10 @@ func putChatChmodParam(params map[string]string, key, value string) {
 }
 
 func fileMD5Hex(filePath string) (string, error) {
-	file, err := os.Open(filePath)
+	return fileMD5HexContext(context.Background(), filePath)
+}
+func fileMD5HexContext(ctx context.Context, filePath string) (string, error) {
+	file, err := execctx.OpenFile(ctx, filePath, os.O_RDONLY, 0)
 	if err != nil {
 		return "", fmt.Errorf("failed to open file for md5: %w", err)
 	}
@@ -3156,6 +3178,16 @@ type conversationLocalFileMeta struct {
 var chatFileMD5 = fileMD5Hex
 
 func buildConversationLocalFileMeta(filePath, fileName, md5Value string) (conversationLocalFileMeta, error) {
+	return buildConversationLocalFileMetaContext(context.Background(), filePath, fileName, md5Value)
+}
+func buildConversationLocalFileMetaContext(ctx context.Context, filePath, fileName, md5Value string) (conversationLocalFileMeta, error) {
+	if execctx.IsServerMode(ctx) {
+		resolved, err := execctx.ResolvePath(ctx, filePath)
+		if err != nil {
+			return conversationLocalFileMeta{}, err
+		}
+		filePath = resolved
+	}
 	fi, err := os.Stat(filePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return conversationLocalFileMeta{}, apperrors.NewValidation(
@@ -3175,7 +3207,11 @@ func buildConversationLocalFileMeta(filePath, fileName, md5Value string) (conver
 	}
 	fileType := strings.TrimPrefix(filepath.Ext(fileName), ".")
 	if md5Value == "" {
-		md5Value, err = chatFileMD5(filePath)
+		if execctx.IsServerMode(ctx) {
+			md5Value, err = fileMD5HexContext(ctx, filePath)
+		} else {
+			md5Value, err = chatFileMD5(filePath)
+		}
 		if err != nil {
 			return conversationLocalFileMeta{}, err
 		}
@@ -3223,13 +3259,13 @@ func uploadConversationLocalFile(ctx context.Context, targetArgs map[string]any,
 }
 
 func uploadConversationFileOnlyResult(cmd *cobra.Command, _ string, args map[string]any) (output.CommandResult, error) {
-	filePath, err := apperrors.SafeInputPath(stringFromJSONScalar(args["filePath"]))
+	filePath, err := apperrors.SafeInputPathContext(CommandContext(cmd), stringFromJSONScalar(args["filePath"]))
 	if err != nil {
 		return nil, err
 	}
 	fileName := stringFromJSONScalar(args["fileName"])
 	md5Value := stringFromJSONScalar(args["md5"])
-	meta, err := buildConversationLocalFileMeta(filePath, fileName, md5Value)
+	meta, err := buildConversationLocalFileMetaContext(CommandContext(cmd), filePath, fileName, md5Value)
 	if err != nil {
 		return nil, err
 	}
@@ -3239,7 +3275,7 @@ func uploadConversationFileOnlyResult(cmd *cobra.Command, _ string, args map[str
 			targetArgs[property] = value
 		}
 	}
-	if deps.Caller.DryRun() {
+	if Caller(CommandContext(cmd)).DryRun() {
 		return output.Success(map[string]any{
 			"executed": false,
 			"target":   targetArgs,
@@ -3251,7 +3287,7 @@ func uploadConversationFileOnlyResult(cmd *cobra.Command, _ string, args map[str
 		}, output.WithDryRun()), nil
 	}
 
-	ctx, cancel := context.WithTimeout(cmd.Context(), filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 	defer cancel()
 	commitText, err := uploadConversationLocalFile(ctx, targetArgs, meta, stringFromJSONScalar(args["uuid"]))
 	if err != nil {
@@ -3310,15 +3346,15 @@ func uploadRobotMessageLocalFile(
 	if err != nil {
 		return "", err
 	}
-	if deps.Caller.DryRun() {
-		deps.Out.PrintKeyValue("操作", "上传本地文件并由机器人发送")
-		deps.Out.PrintKeyValue("文件", meta.LocalPath)
-		deps.Out.PrintKeyValue("名称", meta.FileName)
-		deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", meta.FileSize))
+	if Caller(CommandContext(cmd)).DryRun() {
+		Out(cmd).PrintKeyValue("操作", "上传本地文件并由机器人发送")
+		Out(cmd).PrintKeyValue("文件", meta.LocalPath)
+		Out(cmd).PrintKeyValue("名称", meta.FileName)
+		Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", meta.FileSize))
 		return "", nil
 	}
 
-	ctx, cancel := context.WithTimeout(cmd.Context(), filePutFlowTimeout())
+	ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 	defer cancel()
 	commitText, err := uploadConversationLocalFile(ctx, uploadTarget, meta, "")
 	if err != nil {
@@ -3536,7 +3572,7 @@ func newChatCommand() *cobra.Command {
 					apperrors.WithActions("确认授权 scope 和影响范围", "获得用户确认后使用 --yes 执行"),
 				)
 			}
-			return callMCPToolOnServer("im", "chat_permission_grant", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "chat_permission_grant", toolArgs)
 		},
 	}
 	chatChmodCmd.Flags().String("agentCode", "wukong", "Agent 标识，默认 wukong")
@@ -3677,7 +3713,7 @@ func newChatCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "name", "users"); err != nil {
 				return err
 			}
-			ctx := cmd.Context()
+			ctx := CommandContext(cmd)
 
 			// 校验 --type 取值
 			groupType, _ := cmd.Flags().GetString("type")
@@ -3724,9 +3760,9 @@ func newChatCommand() *cobra.Command {
 			var resp map[string]any
 			if json.Unmarshal([]byte(raw), &resp) == nil {
 				normalizeChatGroupCreateResponse(resp)
-				return deps.Out.PrintJSON(resp)
+				return Out(cmd).PrintJSON(resp)
 			}
-			deps.Out.PrintRaw(raw)
+			Out(cmd).PrintRaw(raw)
 			return nil
 		},
 	}
@@ -3839,7 +3875,7 @@ func newChatCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPTool("get_group_members", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "get_group_members", toolArgs)
 		},
 	}
 	newHybridGroupCommand(chatGroupMembersCmd)
@@ -3855,7 +3891,7 @@ func newChatCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "robot-code", "id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("bot", "add_robot_to_group", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "add_robot_to_group", map[string]any{
 				"robotCode":          mustGetFlag(cmd, "robot-code"),
 				"openConversationId": mustGetFlag(cmd, "id"),
 			})
@@ -3905,7 +3941,7 @@ func newChatCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "id", "name"); err != nil {
 				return err
 			}
-			return callMCPTool("update_group_name", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "update_group_name", map[string]any{
 				"openconversation_id": mustGetFlag(cmd, "id"),
 				"group_name":          mustGetFlag(cmd, "name"),
 			})
@@ -3960,7 +3996,7 @@ func newChatCommand() *cobra.Command {
 				"openconversation_id": mustGetFlag(cmd, "id"),
 			}
 			appendChatIDArgs(toolArgs, parseCSVValues(mustGetFlag(cmd, "users")), "userId", "openDingtalkIds")
-			return callMCPTool("add_group_member", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "add_group_member", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupMemberAddCmd, LeafSpec{
@@ -4009,10 +4045,10 @@ func newChatCommand() *cobra.Command {
 			groupID := mustGetFlag(cmd, "id")
 			removeValues := parseCSVValues(mustGetFlag(cmd, "users"))
 			// 群主防护：移出群主会产生无群主的孤儿群，先在客户端拦截。
-			if err := guardGroupOwnerRemoval(cmd.Context(), groupID, removeValues); err != nil {
+			if err := guardGroupOwnerRemoval(CommandContext(cmd), groupID, removeValues); err != nil {
 				return err
 			}
-			return callMCPTool("remove_group_member", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "remove_group_member", map[string]any{
 				"openConversationId": groupID,
 				"userIdList":         removeValues,
 			})
@@ -4373,7 +4409,7 @@ func newChatCommand() *cobra.Command {
 				userID = ""
 			}
 			if commandBoolFlag(cmd, "debug") || commandBoolFlag(cmd, "verbose") {
-				fmt.Fprintf(os.Stderr, "[debug] message send after normalization: groupID=%q userID=%q openDingTalkID=%q\n", groupID, userID, openDingTalkID)
+				fmt.Fprintf(cmd.ErrOrStderr(), "[debug] message send after normalization: groupID=%q userID=%q openDingTalkID=%q\n", groupID, userID, openDingTalkID)
 			}
 
 			mediaId, _ := cmd.Flags().GetString("media-id")
@@ -4412,12 +4448,12 @@ func newChatCommand() *cobra.Command {
 						)
 					}
 					if filePath != "" {
-						meta, err := buildConversationLocalFileMeta(filePath, "", "")
+						meta, err := buildConversationLocalFileMetaContext(CommandContext(cmd), filePath, "", "")
 						if err == nil && dentryId != 0 && spaceId != 0 {
 							contentJSON, _ = buildConversationFileContent(dentryId, spaceId, meta)
 						} else if err == nil {
 							targetArgs := conversationUploadTargetArgs(groupID, openDingTalkID, userID)
-							if deps.Caller.DryRun() {
+							if Caller(CommandContext(cmd)).DryRun() {
 								if output.UsesUnifiedResult(cmd) {
 									previewArgs := map[string]any{
 										"msgType":  "file",
@@ -4428,15 +4464,15 @@ func newChatCommand() *cobra.Command {
 									for key, value := range targetArgs {
 										previewArgs[key] = value
 									}
-									return storeChatThreadDryRun(cmd, resolveProductID(), "send_personal_message", previewArgs)
+									return storeChatThreadDryRun(cmd, resolveProductID(CommandContext(cmd)), "send_personal_message", previewArgs)
 								}
-								deps.Out.PrintKeyValue("操作", "上传本地文件并发送 file 消息")
-								deps.Out.PrintKeyValue("文件", meta.LocalPath)
-								deps.Out.PrintKeyValue("名称", meta.FileName)
-								deps.Out.PrintKeyValue("大小", fmt.Sprintf("%d bytes", meta.FileSize))
+								Out(cmd).PrintKeyValue("操作", "上传本地文件并发送 file 消息")
+								Out(cmd).PrintKeyValue("文件", meta.LocalPath)
+								Out(cmd).PrintKeyValue("名称", meta.FileName)
+								Out(cmd).PrintKeyValue("大小", fmt.Sprintf("%d bytes", meta.FileSize))
 								return nil
 							}
-							ctx, cancel := context.WithTimeout(cmd.Context(), filePutFlowTimeout())
+							ctx, cancel := context.WithTimeout(CommandContext(cmd), filePutFlowTimeout(CommandContext(cmd)))
 							defer cancel()
 							commitText, err := uploadConversationLocalFile(ctx, targetArgs, meta, "")
 							if err != nil {
@@ -4541,7 +4577,7 @@ func newChatCommand() *cobra.Command {
 				title = sanitizeTitleFromText(text)
 			}
 			if strings.Contains(text, "![") {
-				resolved, report, err := ResolveMarkdownLocalImages(cmd.Context(), text, MarkdownImageOptions{DryRun: deps.Caller.DryRun()})
+				resolved, report, err := ResolveMarkdownLocalImages(CommandContext(cmd), text, MarkdownImageOptions{DryRun: Caller(CommandContext(cmd)).DryRun()})
 				if err != nil {
 					return err
 				}
@@ -4553,7 +4589,7 @@ func newChatCommand() *cobra.Command {
 						title = sanitizeTitleFromText(prefix)
 					}
 				}
-				if report.LocalCount > 0 && deps.Caller.DryRun() {
+				if report.LocalCount > 0 && Caller(CommandContext(cmd)).DryRun() {
 					preview := map[string]any{"msgType": "markdown", "imageCount": report.LocalCount, "uniquePathCount": report.UniqueCount, "content": "[本地图文内容已脱敏]"}
 					if groupID != "" {
 						preview["openConversationId"] = groupID
@@ -4562,7 +4598,7 @@ func newChatCommand() *cobra.Command {
 					} else {
 						preview["receiverUserId"] = userID
 					}
-					return storeChatThreadDryRun(cmd, resolveProductID(), "send_personal_message", preview)
+					return storeChatThreadDryRun(cmd, resolveProductID(CommandContext(cmd)), "send_personal_message", preview)
 				}
 				text = resolved
 			}
@@ -4758,7 +4794,7 @@ func newChatCommand() *cobra.Command {
 					return err
 				}
 				if !isOpenDingTalkID(refSender) {
-					resolved, err := resolveOpenDingTalkID(cmd.Context(), refSender)
+					resolved, err := resolveOpenDingTalkID(CommandContext(cmd), refSender)
 					if err != nil {
 						return err
 					}
@@ -4776,7 +4812,7 @@ func newChatCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if deps.Caller.DryRun() {
+				if Caller(CommandContext(cmd)).DryRun() {
 					return nil
 				}
 			}
@@ -4844,7 +4880,7 @@ func newChatCommand() *cobra.Command {
 				if isAtAll, _ := cmd.Flags().GetBool("at-all"); isAtAll {
 					toolArgs["isAtAll"] = "true"
 				}
-				return callMCPToolOnServer("bot", "send_robot_group_message", toolArgs)
+				return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "send_robot_group_message", toolArgs)
 			}
 
 			toolArgs := buildRobotMessageArgs(text)
@@ -4865,7 +4901,7 @@ func newChatCommand() *cobra.Command {
 			if isAtAll, _ := cmd.Flags().GetBool("at-all"); isAtAll {
 				toolArgs["isAtAll"] = "true"
 			}
-			return callMCPToolOnServer("bot", "batch_send_robot_msg_to_users", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "batch_send_robot_msg_to_users", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageSendByBotCmd, LeafSpec{
@@ -4931,13 +4967,13 @@ func newChatCommand() *cobra.Command {
 			}
 			chatID := flagOrFallback(cmd, "conversation-id", "group", "id", "chat")
 			if chatID != "" {
-				return callMCPToolOnServer("bot", "recall_robot_group_message", map[string]any{
+				return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "recall_robot_group_message", map[string]any{
 					"robotCode":          mustGetFlag(cmd, "robot-code"),
 					"openConversationId": chatID,
 					"processQueryKeys":   processQueryKeys,
 				})
 			}
-			return callMCPToolOnServer("bot", "batch_recall_robot_users_msg", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "batch_recall_robot_users_msg", map[string]any{
 				"robotCode":        mustGetFlag(cmd, "robot-code"),
 				"processQueryKeys": processQueryKeys,
 			})
@@ -5016,13 +5052,13 @@ func newChatCommand() *cobra.Command {
 				toolArgs["atUserIds"] = atUserIds
 			}
 			// dry-run 只预览参数，不实际发送，交回标准调用路径。
-			if deps.Caller.DryRun() {
-				return callMCPToolOnServer("bot", "send_message_by_custom_robot", toolArgs)
+			if Caller(CommandContext(cmd)).DryRun() {
+				return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "send_message_by_custom_robot", toolArgs)
 			}
 			// 自定义机器人 webhook 即使发送失败（如 errcode=300005 token 不存在）
 			// HTTP 仍是 200，会被包成 success:true。这里取原始响应显式识别 errcode，
 			// 非 0 时按失败返回，避免 agent 误判消息已发出。
-			raw, err := callMCPToolReturnTextOnServer(context.Background(), "bot", "send_message_by_custom_robot", toolArgs)
+			raw, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "bot", "send_message_by_custom_robot", toolArgs)
 			if err != nil {
 				return err
 			}
@@ -5035,9 +5071,9 @@ func newChatCommand() *cobra.Command {
 			}
 			var parsed any
 			if json.Unmarshal([]byte(raw), &parsed) == nil {
-				return deps.Out.PrintJSON(parsed)
+				return Out(cmd).PrintJSON(parsed)
 			}
-			deps.Out.PrintRaw(raw)
+			Out(cmd).PrintRaw(raw)
 			return nil
 		},
 	}
@@ -5106,7 +5142,7 @@ func newChatCommand() *cobra.Command {
 				return err
 			}
 			toolArgs["forward"] = forward
-			return callMCPTool("list_topic_replies", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_topic_replies", toolArgs)
 		},
 	}
 	chatMessageListAllCmd := &cobra.Command{
@@ -5331,7 +5367,7 @@ func newChatCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetBool("exclude-muted"); v {
 				toolArgs["excludeMuted"] = true
 			}
-			return callMCPTool("list_top_conversations", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "list_top_conversations", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageListTopConversationsCmd, LeafSpec{
@@ -5376,7 +5412,7 @@ func newChatCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetBool("exclude-muted"); v {
 				toolArgs["excludeMuted"] = true
 			}
-			return callMCPTool("unread_message_conversation_list", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "unread_message_conversation_list", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageListUnreadConversationsCmd, LeafSpec{
@@ -5484,11 +5520,12 @@ func newChatCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			conversationIDs := parseCSVValues(flagOrFallback(cmd, "conversation-ids", "groups", "group"))
 			cfg := pagedChatConversationMessagesOnServerConfig("im", "search_messages", chatMessageSearchAdvancedArgs)
+			cfg.FallbackContext = nil
 			cfg.Fallback = func(args map[string]any) error {
-				if deps.Caller.DryRun() {
-					return callMCPToolOnServer("im", "search_messages", args)
+				if Caller(CommandContext(cmd)).DryRun() {
+					return CallMCPToolOnServerContext(CommandContext(cmd), "im", "search_messages", args)
 				}
-				text, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "search_messages", args)
+				text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "search_messages", args)
 				if err != nil {
 					return withProjectedChatOperation("im/search_messages", err)
 				}
@@ -5622,7 +5659,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err := validateRequiredFlagWithAliases(cmd, "message-id", "msg-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "recall_message", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "recall_message", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"openMessageId":      flagOrFallback(cmd, "message-id", "msg-id"),
 			})
@@ -5724,7 +5761,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if len(atOpenIDs) > 0 {
 				toolArgs["atOpenDingTalkIds"] = atOpenIDs
 			}
-			return callMCPToolOnServer("im", "edit_message", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "edit_message", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageEditCmd, LeafSpec{
@@ -5796,7 +5833,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if usersStr, _ := cmd.Flags().GetString("target-open-dingtalk-ids"); usersStr != "" {
 				appendChatIDArgs(toolArgs, parseCSVValues(usersStr), "targetUserIds", "targetOpenDingTalkIds")
 			}
-			return callMCPToolOnServer("im", "query_msg_read_status", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "query_msg_read_status", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageReadStatusCmd, LeafSpec{
@@ -5910,7 +5947,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if v, _ := cmd.Flags().GetString("name"); v != "" {
 				toolArgs["robotName"] = v
 			}
-			return callMCPToolOnServer("bot", "search_my_robots", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "search_my_robots", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatBotSearchCmd, LeafSpec{
@@ -6342,10 +6379,10 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 				}
 			}
 			if specified > 1 {
-				return fmt.Errorf("--conversation-id, --user and --open-dingtalk-id are mutually exclusive, specify exactly one")
+				return apperrors.NewValidation("--conversation-id, --user and --open-dingtalk-id are mutually exclusive, specify exactly one")
 			}
 			if specified == 0 {
-				return fmt.Errorf("--conversation-id, --user or --open-dingtalk-id is required")
+				return apperrors.NewValidation("--conversation-id, --user or --open-dingtalk-id is required")
 			}
 
 			userID := rawUserID
@@ -6367,7 +6404,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 				// 服务端 get_conversation_info 单聊只认 openDingTalkId（传 userId 键会被
 				// 忽略并报「openCid、cid、peerUid不能同时为空」）。这里把 --user 的 userId
 				// 先解析成 openDingTalkId 再走与 --open-dingtalk-id 相同的通路。
-				resolved, rerr := resolveOpenDingTalkID(context.Background(), userID)
+				resolved, rerr := resolveOpenDingTalkID(CommandContext(cmd), userID)
 				if rerr != nil {
 					return rerr
 				}
@@ -6376,7 +6413,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if openDingTalkID != "" {
 				toolArgs["openDingTalkId"] = openDingTalkID
 			}
-			return callMCPToolOnServer("chat", "get_conversation_info", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "chat", "get_conversation_info", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatConversationInfoCmd, LeafSpec{
@@ -6550,7 +6587,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 		Example: `  dws chat category list
   # 返回当前用户的所有自定义会话分组`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("im", "list_user_define_conv_categories", map[string]any{})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_user_define_conv_categories", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(chatCategoryListCmd, LeafSpec{
@@ -6594,7 +6631,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if v, _ := cmd.Flags().GetBool("exclude-muted"); v {
 				toolArgs["excludeMuted"] = true
 			}
-			return callMCPToolOnServer("im", "list_conversations_by_category", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_conversations_by_category", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatCategoryConvsCmd, LeafSpec{
@@ -6638,7 +6675,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "create_conv_category", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "create_conv_category", map[string]any{
 				"title": title,
 			})
 		},
@@ -6693,7 +6730,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 					apperrors.WithActions("确认目标会话分组", "获得用户确认后使用 --yes 执行"),
 				)
 			}
-			return callMCPToolOnServer("im", "delete_conv_category", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "delete_conv_category", map[string]any{
 				"categoryId": categoryId,
 			})
 		},
@@ -6747,7 +6784,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "rename_conv_category", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "rename_conv_category", map[string]any{
 				"categoryId": categoryId,
 				"title":      title,
 			})
@@ -6804,7 +6841,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err != nil {
 				return fmt.Errorf("--category-ids: %w", err)
 			}
-			return callMCPToolOnServer("im", "add_conv_to_categories", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "add_conv_to_categories", map[string]any{
 				"openConversationId": groupID,
 				"categoryIds":        categoryIds,
 			})
@@ -6863,7 +6900,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err != nil {
 				return fmt.Errorf("--category-ids: %w", err)
 			}
-			return callMCPToolOnServer("im", "remove_conv_from_categories", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_conv_from_categories", map[string]any{
 				"openConversationId": groupID,
 				"categoryIds":        categoryIds,
 			})
@@ -6913,7 +6950,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err := validateRequiredFlagWithAliases(cmd, "conversation-id", "group", "id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "list_conv_categories_by_conv", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_conv_categories_by_conv", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id"),
 			})
 		},
@@ -6965,7 +7002,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err != nil {
 				return fmt.Errorf("--category-ids: %w", err)
 			}
-			return callMCPToolOnServer("im", "get_conv_categories_info", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "get_conv_categories_info", map[string]any{
 				"categoryIds": categoryIDs,
 			})
 		},
@@ -7010,7 +7047,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
   # 群号为数字类型的群ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			groupId, _ := cmd.Flags().GetInt64("group-id")
-			return callMCPToolOnServer("im", "get_conv_info_by_group_id", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "get_conv_info_by_group_id", map[string]any{
 				"groupId": groupId,
 			})
 		},
@@ -7111,7 +7148,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err := validateRequiredFlags(cmd, "emoji"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "add_emoji_reaction", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "add_emoji_reaction", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat", "open-conversation-id"),
 				"openMsgId":          flagOrFallback(cmd, "message-id", "msg-id"),
 				"emojiName":          mustGetFlag(cmd, "emoji"),
@@ -7180,7 +7217,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err := validateRequiredFlags(cmd, "emoji"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "remove_emoji_reaction", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_emoji_reaction", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat", "open-conversation-id"),
 				"openMsgId":          flagOrFallback(cmd, "message-id", "msg-id"),
 				"emojiName":          mustGetFlag(cmd, "emoji"),
@@ -7248,7 +7285,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err := validateRequiredFlags(cmd, "emotion-id", "emotion-name", "text", "background-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "add_text_emotion", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "add_text_emotion", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat", "open-conversation-id"),
 				"openMsgId":          flagOrFallback(cmd, "message-id", "msg-id"),
 				"emotionId":          mustGetFlag(cmd, "emotion-id"),
@@ -7321,7 +7358,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err := validateRequiredFlags(cmd, "emotion-id", "emotion-name", "text", "background-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "remove_text_emotion", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_text_emotion", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat", "open-conversation-id"),
 				"openMsgId":          flagOrFallback(cmd, "message-id", "msg-id"),
 				"emotionId":          mustGetFlag(cmd, "emotion-id"),
@@ -7394,7 +7431,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if err := validateRequiredFlags(cmd, "old-emotion-id", "emotion-id", "emotion-name", "text", "background-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "update_text_emotion", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_text_emotion", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat", "open-conversation-id"),
 				"openMsgId":          flagOrFallback(cmd, "message-id", "msg-id"),
 				"oldEmotionId":       mustGetFlag(cmd, "old-emotion-id"),
@@ -7483,7 +7520,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 			if v, _ := cmd.Flags().GetString("background-id"); v != "" {
 				params["backgroundId"] = v
 			}
-			return callMCPToolOnServer("im", "create_text_emotion", params)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "create_text_emotion", params)
 		},
 	}
 	DeclareLeafMetadata(chatMessageCreateTextEmotionCmd, LeafSpec{
@@ -7562,13 +7599,13 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				}
 			}
 			if receiver != "" {
-				resolved, err := resolveOpenDingTalkID(cmd.Context(), receiver)
+				resolved, err := resolveOpenDingTalkID(CommandContext(cmd), receiver)
 				if err != nil {
 					return err
 				}
 				toolArgs["receiverOpenDingTalkId"] = resolved
 			}
-			return callMCPToolOnServer("im", "create_and_send_card", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "create_and_send_card", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageSendCardCmd, LeafSpec{
@@ -7717,14 +7754,14 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			}
 			if groupID != "" {
 				toolArgs["openConversationId"] = groupID
-				return callMCPToolOnServer("im", "create_and_send_a2ui_card", toolArgs)
+				return CallMCPToolOnServerContext(CommandContext(cmd), "im", "create_and_send_a2ui_card", toolArgs)
 			}
-			resolved, err := resolveOpenDingTalkID(cmd.Context(), receiver)
+			resolved, err := resolveOpenDingTalkID(CommandContext(cmd), receiver)
 			if err != nil {
 				return err
 			}
 			toolArgs["receiverOpenDingTalkId"] = resolved
-			return callMCPToolOnServer("im", "create_and_send_a2ui_card", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "create_and_send_a2ui_card", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageSendA2UICardCmd, LeafSpec{
@@ -7823,7 +7860,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 					},
 				})
 			}
-			text, err := CallMCPToolTextOnServer("im", "update_streaming_card", params)
+			text, err := CallMCPToolTextOnServerContext(CommandContext(cmd), "im", "update_streaming_card", params)
 			if err != nil {
 				return err
 			}
@@ -7924,7 +7961,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if cmd.Flags().Changed("a2ui-annotations") {
 				params["a2uiAnnotations"] = annotations
 			}
-			return callMCPToolOnServer("im", "update_a2ui_card", params)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_a2ui_card", params)
 		},
 	}
 	DeclareLeafMetadata(chatMessageUpdateA2UICardCmd, LeafSpec{
@@ -8026,7 +8063,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			conversationID := mustGetFlag(cmd, "open-conversation-id")
 			messageID := mustGetFlag(cmd, "message-id")
 			outputPath := mustGetFlag(cmd, "output")
-			jsonMode := deps.Caller.Format() == "json"
+			jsonMode := Caller(CommandContext(cmd)).Format() == "json"
 
 			switch resourceType {
 			case "mediaId":
@@ -8035,21 +8072,21 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				return fmt.Errorf("unsupported resource type: %s (supported: mediaId)", resourceType)
 			}
 
-			if deps.Caller.DryRun() {
-				deps.Out.PrintKeyValue("操作", "下载消息资源")
-				deps.Out.PrintKeyValue("类型", resourceType)
-				deps.Out.PrintKeyValue("资源ID", resourceID)
-				deps.Out.PrintKeyValue("消息ID", messageID)
-				deps.Out.PrintKeyValue("会话ID", conversationID)
-				deps.Out.PrintKeyValue("输出", outputPath)
+			if Caller(CommandContext(cmd)).DryRun() {
+				Out(cmd).PrintKeyValue("操作", "下载消息资源")
+				Out(cmd).PrintKeyValue("类型", resourceType)
+				Out(cmd).PrintKeyValue("资源ID", resourceID)
+				Out(cmd).PrintKeyValue("消息ID", messageID)
+				Out(cmd).PrintKeyValue("会话ID", conversationID)
+				Out(cmd).PrintKeyValue("输出", outputPath)
 				return nil
 			}
 
-			ctx := context.Background()
+			ctx := CommandContext(cmd)
 
 			// Step 1: 获取下载 URL
 			if !jsonMode {
-				deps.Out.PrintInfo("[1/2] 获取资源下载链接...")
+				Out(cmd).PrintInfo("[1/2] 获取资源下载链接...")
 			}
 			text, err := callMCPToolReturnTextOnServer(ctx, "im", "get_resource_download_url", map[string]any{
 				"resourceType":       resourceType,
@@ -8084,20 +8121,20 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 
 			// Step 2: HTTP GET 下载文件
 			if !jsonMode {
-				deps.Out.PrintInfo(fmt.Sprintf("[2/2] 下载资源到 %s ...", outputPath))
+				Out(cmd).PrintInfo(fmt.Sprintf("[2/2] 下载资源到 %s ...", outputPath))
 			}
 			if err := httpGetFile(ctx, resourceURL, dlHeaders, outputPath); err != nil {
 				return err
 			}
 
 			if jsonMode {
-				return deps.Out.PrintJSONUnescaped(map[string]any{
+				return Out(cmd).PrintJSONUnescaped(map[string]any{
 					"success":     true,
 					"downloadUrl": resourceURL,
-					"output":      outputPath,
+					"output":      execctx.DisplayPath(ctx, "output", outputPath),
 				})
 			}
-			deps.Out.PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
+			Out(cmd).PrintInfo(fmt.Sprintf("下载完成: %s", outputPath))
 			return nil
 		},
 	}
@@ -8181,12 +8218,12 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				return fmt.Errorf("flag --new-owner or --user is required")
 			}
 			if !isOpenDingTalkID(newOwner) {
-				return callMCPToolOnServer("im", "transfer_group_owner", map[string]any{
+				return CallMCPToolOnServerContext(CommandContext(cmd), "im", "transfer_group_owner", map[string]any{
 					"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 					"newOwnerUid":        newOwner,
 				})
 			}
-			return callMCPToolOnServer("im", "transfer_group_owner", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "transfer_group_owner", map[string]any{
 				"openConversationId":     flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"newOwnerOpenDingTalkId": newOwner,
 			})
@@ -8248,7 +8285,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetInt64("expires-seconds"); v >= 0 && cmd.Flags().Changed("expires-seconds") {
 				toolArgs["expiresSeconds"] = v
 			}
-			return callMCPToolOnServer("im", "get_group_invite_url", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "get_group_invite_url", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupInviteUrlCmd, LeafSpec{
@@ -8299,7 +8336,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				return fmt.Errorf("flag --conversation-id is required\n  hint: dws chat mute --conversation-id <openConversationId>")
 			}
 			off, _ := cmd.Flags().GetBool("off")
-			return callMCPToolOnServer("im", "update_notification_off", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_notification_off", map[string]any{
 				"openConversationId": convID,
 				"mute":               !off,
 			})
@@ -8355,7 +8392,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "conversation-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "quit_group", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "quit_group", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 			})
 		},
@@ -8411,7 +8448,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if iconMediaID == "" {
 				return fmt.Errorf("invalid --icon-media-id: mediaId 不能为空\n  hint: 请使用上游媒体上传能力返回的有效 mediaId；DWS CLI 不提供本地文件到 mediaId 的上传命令")
 			}
-			return callMCPToolOnServer("im", "update_group_icon", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_group_icon", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"iconMediaId":        iconMediaID,
 			})
@@ -8486,7 +8523,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				return fmt.Errorf("flag --status is required (0=关闭, 1=开启)")
 			}
 			status, _ := cmd.Flags().GetInt("status")
-			return callMCPToolOnServer("im", "update_group_settings", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_group_settings", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"settingKey":         mustGetFlag(cmd, "setting-key"),
 				"status":             status,
@@ -8571,7 +8608,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			}
 			refSender := mustGetFlag(cmd, "ref-sender")
 			if !isOpenDingTalkID(refSender) {
-				resolved, err := resolveOpenDingTalkID(cmd.Context(), refSender)
+				resolved, err := resolveOpenDingTalkID(CommandContext(cmd), refSender)
 				if err != nil {
 					return err
 				}
@@ -8611,7 +8648,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
 			}
-			return callMCPTool("send_personal_message", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "send_personal_message", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageReplyCmd, LeafSpec{
@@ -8698,7 +8735,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
 			}
-			return callMCPToolOnServer("im", "forward_message", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "forward_message", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageForwardCmd, LeafSpec{
@@ -8759,7 +8796,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				return err
 			}
 			off, _ := cmd.Flags().GetBool("off")
-			return callMCPToolOnServer("im", "set_top_conversation", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "set_top_conversation", map[string]any{
 				"openConversationId": mustGetFlag(cmd, "conversation-id"),
 				"top":                !off,
 			})
@@ -8811,7 +8848,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlagWithAliases(cmd, "conversation-id", "group"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "get_group_mute_config", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "get_group_mute_config", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group"),
 			})
 		},
@@ -8865,7 +8902,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				return fmt.Errorf("flag --group is required\n  hint: dws chat group-mute --conversation-id <openConversationId>")
 			}
 			off, _ := cmd.Flags().GetBool("off")
-			return callMCPToolOnServer("im", "set_group_mute", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "set_group_mute", map[string]any{
 				"openConversationId": groupID,
 				"mute":               !off,
 			})
@@ -8939,8 +8976,8 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			// 与 message send 一致：先把 userId 解析为 openDingTalkId；解析失败再降级透传 uids。
 			// Resolving userId to openDingTalkId is a remote preflight. A dry-run
 			// must preserve the supplied uids in its preview without calling MCP.
-			if len(userIDs) > 0 && !deps.Caller.DryRun() {
-				if resolved, err := resolveOpenDingTalkIDs(cmd.Context(), userIDs); err == nil {
+			if len(userIDs) > 0 && !Caller(CommandContext(cmd)).DryRun() {
+				if resolved, err := resolveOpenDingTalkIDs(CommandContext(cmd), userIDs); err == nil {
 					openDingTalkIDs = append(openDingTalkIDs, resolved...)
 					userIDs = nil
 				}
@@ -8963,7 +9000,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				}
 				toolArgs["muteTime"] = muteTime
 			}
-			return callMCPToolOnServer("im", "set_group_member_mute_list", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "set_group_member_mute_list", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupMuteMemberCmd, LeafSpec{
@@ -9043,7 +9080,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if len(openDingTalkIDs) > 0 {
 				toolArgs["openDingTalkIds"] = openDingTalkIDs
 			}
-			return callMCPToolOnServer("im", "update_conv_member_roles", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_conv_member_roles", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupSetAdminCmd, LeafSpec{
@@ -9156,7 +9193,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if groupID == "" {
 				return fmt.Errorf("flag --group is required\n  hint: dws chat group-role list --conversation-id <openConversationId>")
 			}
-			return callMCPToolOnServer("im", "list_custom_group_roles", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_custom_group_roles", map[string]any{
 				"openConversationId": groupID,
 			})
 		},
@@ -9202,7 +9239,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "conversation-id", "name"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "add_custom_group_role", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "add_custom_group_role", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"name":               mustGetFlag(cmd, "name"),
 			})
@@ -9251,7 +9288,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "conversation-id", "role-id", "name"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "update_custom_group_role", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_custom_group_role", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"openRoleId":         mustGetFlag(cmd, "role-id"),
 				"name":               mustGetFlag(cmd, "name"),
@@ -9304,7 +9341,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "conversation-id", "role-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "remove_custom_group_role", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_custom_group_role", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"openRoleId":         mustGetFlag(cmd, "role-id"),
 			})
@@ -9376,7 +9413,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			} else {
 				toolArgs["userId"] = user
 			}
-			return callMCPToolOnServer("im", "set_custom_user_roles", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "set_custom_user_roles", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupRoleSetUserCmd, LeafSpec{
@@ -9447,7 +9484,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			} else {
 				toolArgs["userId"] = user
 			}
-			return callMCPToolOnServer("im", "remove_custom_user_roles", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_custom_user_roles", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupRoleRemoveUserCmd, LeafSpec{
@@ -9510,7 +9547,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			} else {
 				toolArgs["userId"] = user
 			}
-			return callMCPToolOnServer("im", "query_custom_user_roles", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "query_custom_user_roles", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupRoleQueryUserCmd, LeafSpec{
@@ -9572,11 +9609,11 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "group"); err != nil {
 				return err
 			}
-			groupID, err := resolveNativeChatTarget(mustGetFlag(cmd, "group"))
+			groupID, err := resolveNativeChatTarget(cmd.Context(), mustGetFlag(cmd, "group"))
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("bot", "list_group_bots", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "list_group_bots", map[string]any{
 				"openConversationId": groupID,
 			})
 		},
@@ -9625,7 +9662,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "id", "bot-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("bot", "remove_robot_in_group", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "remove_robot_in_group", map[string]any{
 				"openConversationId": mustGetFlag(cmd, "id"),
 				"openBotId":          mustGetFlag(cmd, "bot-id"),
 			})
@@ -9702,7 +9739,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPToolOnServer("bot", "search_bots", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "bot", "search_bots", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatBotFindCmd, LeafSpec{
@@ -9754,7 +9791,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "conversation-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "dismiss_group", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "dismiss_group", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 			})
 		},
@@ -9817,7 +9854,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			default:
 				return fmt.Errorf("--option must be one of FORBIDDEN | RECENT_100 | ALL, got %q", option)
 			}
-			return callMCPToolOnServer("im", "update_show_history_msg_option", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_show_history_msg_option", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"option":             option,
 			})
@@ -9881,7 +9918,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
 			}
-			return callMCPToolOnServer("im", "combine_forward_messages", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "combine_forward_messages", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageCombineForwardCmd, LeafSpec{
@@ -9949,7 +9986,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				"srcOpenConvThreadId":    mustGetFlag(cmd, "src-thread-id"),
 				"destOpenConversationId": mustGetFlag(cmd, "dest-conversation-id"),
 			}
-			return callMCPToolOnServer("im", "forward_topic", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "forward_topic", toolArgs)
 		},
 	}
 	chatMessageForwardTopicCmd.Flags().String("src-msg-id", "", "源消息 openMessageId (必填，要转发的消息)")
@@ -9979,7 +10016,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if _, err := chatMessageID(cmd); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "set_pin_message", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "set_pin_message", map[string]any{
 				"openConversationId": mustGetFlag(cmd, "open-conversation-id"),
 				"openMessageId":      flagOrFallback(cmd, "message-id", "msg-id"),
 			})
@@ -10036,7 +10073,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if _, err := chatMessageID(cmd); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "unset_pin_message", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "unset_pin_message", map[string]any{
 				"openConversationId": mustGetFlag(cmd, "open-conversation-id"),
 				"openMessageId":      flagOrFallback(cmd, "message-id", "msg-id"),
 			})
@@ -10101,7 +10138,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetInt("size"); v > 0 {
 				toolArgs["count"] = v
 			}
-			return callMCPToolOnServer("im", "list_pin_messages", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_pin_messages", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatMessageListPinCmd, LeafSpec{
@@ -10152,7 +10189,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "open-message-id", "open-conversation-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "add_message_favorite", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "add_message_favorite", map[string]any{
 				"openMessageId":      mustGetFlag(cmd, "open-message-id"),
 				"openConversationId": mustGetFlag(cmd, "open-conversation-id"),
 			})
@@ -10201,7 +10238,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if err := validateRequiredFlags(cmd, "open-message-id", "open-conversation-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "remove_message_favorite", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "remove_message_favorite", map[string]any{
 				"openMessageId":      mustGetFlag(cmd, "open-message-id"),
 				"openConversationId": mustGetFlag(cmd, "open-conversation-id"),
 			})
@@ -10319,7 +10356,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetBool("exclude-muted"); v {
 				toolArgs["excludeMuted"] = true
 			}
-			return callMCPToolOnServer("im", "list_owned_or_admin_groups", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_owned_or_admin_groups", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupListMyGroupsCmd, LeafSpec{
@@ -10375,7 +10412,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" && v != "0" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPToolOnServer("im", "list_my_groups_pagination", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_my_groups_pagination", toolArgs)
 		},
 	}
 	chatGroupListAllCmd.Flags().Int("limit", 100, "每页返回数量（默认 100，最大 200）")
@@ -10430,7 +10467,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPToolOnServer("im", "list_apply_join_group_records", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_apply_join_group_records", toolArgs)
 		},
 	}
 	chatGroupListJoinValidationsCmd.Flags().Int("limit", 20, "单页数量（默认 20，最大 50）")
@@ -10517,7 +10554,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if v, _ := cmd.Flags().GetString("description"); v != "" {
 				toolArgs["auditDescription"] = v
 			}
-			return callMCPToolOnServer("im", "audit_join_group", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "audit_join_group", toolArgs)
 		},
 	}
 	corecmd.RegisterFlags(chatGroupAuditJoinValidationCmd, []LeafFlag{{
@@ -10600,7 +10637,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if err := validateRequiredFlags(cmd, "items"); err != nil {
 				return err
 			}
-			items, err := ParseBatchAuditJoinItems(mustGetFlag(cmd, "items"))
+			items, err := ParseBatchAuditJoinItemsContext(CommandContext(cmd), mustGetFlag(cmd, "items"))
 			if err != nil {
 				return err
 			}
@@ -10608,7 +10645,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group"),
 				"items":              items,
 			}
-			if deps.Caller.DryRun() {
+			if Caller(CommandContext(cmd)).DryRun() {
 				return output.StoreResult(cmd.Context(), output.Success(map[string]any{
 					"tool": "batch_audit_join_group", "arguments": toolArgs, "executed": false,
 				}, output.WithDryRun()))
@@ -10687,17 +10724,17 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 	// the Schema delivery path; the legacy rollout keeps the print path.
 	callChatGroupJoinTool := func(cmd *cobra.Command, tool string, args map[string]any) error {
 		if !output.UsesUnifiedResult(cmd) {
-			return callMCPToolOnServer("im", tool, args)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", tool, args)
 		}
-		if deps.Caller.DryRun() {
+		if Caller(CommandContext(cmd)).DryRun() {
 			return storeChatThreadDryRun(cmd, "im", tool, args)
 		}
-		data, err := CallMCPToolDataOnServer(cmd.Context(), "im", tool, args)
+		data, err := CallMCPToolDataOnServer(CommandContext(cmd), "im", tool, args)
 		result, err := chatGroupJoinCommandResult(tool, args, data, err)
 		if err != nil {
 			return err
 		}
-		return output.StoreResult(cmd.Context(), result)
+		return output.StoreResult(CommandContext(cmd), result)
 	}
 
 	// ── group join-by-group-id: 群号申请入群 ─────────────────────────
@@ -10954,7 +10991,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if convID == "" {
 				return fmt.Errorf("flag --conversation-id is required\n  hint: dws chat mark-unread --conversation-id <openConversationId>")
 			}
-			return callMCPToolOnServer("im", "mark_conversation_unread", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "mark_conversation_unread", map[string]any{
 				"openConversationId": convID,
 			})
 		},
@@ -11014,7 +11051,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if convID == "" {
 				return fmt.Errorf("flag --conversation-id is required\n  hint: dws chat clear-red-point --conversation-id <openConversationId>")
 			}
-			return callMCPToolOnServer("im", "clear_conversation_red_point", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "clear_conversation_red_point", map[string]any{
 				"openConversationId": convID,
 			})
 		},
@@ -11065,7 +11102,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 		Long:    `一键清除当前用户所有会话的未读红点，等效于“全部已读”。`,
 		Example: `  dws chat clear-all-red-point`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPToolOnServer("im", "clear_all_red_point", map[string]any{})
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "clear_all_red_point", map[string]any{})
 		},
 	}
 	DeclareLeafMetadata(chatClearAllRedPointCmd, LeafSpec{
@@ -11183,7 +11220,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 					apperrors.WithActions("确认目标会话", "获得用户确认后使用 --yes 执行"),
 				)
 			}
-			return callMCPToolOnServer("im", "clear_conversation_messages", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "clear_conversation_messages", map[string]any{
 				"openConversationId": convID,
 			})
 		},
@@ -11249,7 +11286,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "mark_message_read", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "mark_message_read", map[string]any{
 				"openConversationId": convID,
 				"openMessageId":      messageID,
 			})
@@ -11314,7 +11351,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if _, err := chatMessageID(cmd); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "set_top_message", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "set_top_message", map[string]any{
 				"openConversationId": mustGetFlag(cmd, "open-conversation-id"),
 				"openMessageId":      flagOrFallback(cmd, "message-id", "msg-id"),
 			})
@@ -11374,7 +11411,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if _, err := chatMessageID(cmd); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "unset_top_message", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "unset_top_message", map[string]any{
 				"openConversationId": mustGetFlag(cmd, "open-conversation-id"),
 				"openMessageId":      flagOrFallback(cmd, "message-id", "msg-id"),
 			})
@@ -11433,7 +11470,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				return err
 			}
 			nick, _ := cmd.Flags().GetString("nick")
-			return callMCPToolOnServer("im", "update_group_nick", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_group_nick", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"nick":               nick,
 			})
@@ -11489,7 +11526,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if err := validateRequiredFlags(cmd, "conversation-id", "alias-title"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "update_user_group_alias", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_user_group_alias", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"aliasTitle":         mustGetFlag(cmd, "alias-title"),
 			})
@@ -11546,7 +11583,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if convID == "" {
 				return fmt.Errorf("flag --conversation-id is required\n  hint: dws chat hide --conversation-id <openConversationId>")
 			}
-			return callMCPToolOnServer("im", "hide_conversation", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "hide_conversation", map[string]any{
 				"openConversationId": convID,
 			})
 		},
@@ -11604,7 +11641,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				return fmt.Errorf("flag --conversation-id is required\n  hint: dws chat mute-at-all --conversation-id <openConversationId>")
 			}
 			off, _ := cmd.Flags().GetBool("off")
-			return callMCPToolOnServer("im", "update_at_all_notification_off", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_at_all_notification_off", map[string]any{
 				"openConversationId": convID,
 				"mute":               !off,
 			})
@@ -11665,7 +11702,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				return fmt.Errorf("flag --conversation-id is required\n  hint: dws chat mute-red-envelope --conversation-id <openConversationId>")
 			}
 			off, _ := cmd.Flags().GetBool("off")
-			return callMCPToolOnServer("im", "update_red_env_notification_off", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "update_red_env_notification_off", map[string]any{
 				"openConversationId": convID,
 				"mute":               !off,
 			})
@@ -11725,7 +11762,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				return err
 			}
 			users := parseCSVValues(mustGetFlag(cmd, "users"))
-			return callMCPToolOnServer("im", "list_group_member_by_ids", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_group_member_by_ids", map[string]any{
 				"openConversationId":    mustGetFlag(cmd, "id"),
 				"memberOpenDingTalkIds": users,
 			})
@@ -11805,7 +11842,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				toolArgs["scheduled"] = true
 				toolArgs["runAtText"] = v
 			}
-			return callMCPToolOnServer("im", "create_group_notice", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "create_group_notice", toolArgs)
 		},
 	}
 	chatGroupNoticeCreateCmd.Flags().String("conversation-id", "", "群聊 openConversationId (必填)")
@@ -11882,7 +11919,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if cmd.Flags().Changed("must-read") {
 				toolArgs["mustRead"], _ = cmd.Flags().GetBool("must-read")
 			}
-			return callMCPToolOnServer("im", "edit_group_notice", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "edit_group_notice", toolArgs)
 		},
 	}
 	chatGroupNoticeEditCmd.Flags().String("conversation-id", "", "群聊 openConversationId (必填)")
@@ -11942,7 +11979,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if err := validateRequiredFlags(cmd, "conversation-id", "notice-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "get_group_notice", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "get_group_notice", map[string]any{
 				"openConversationId": flagOrFallback(cmd, "conversation-id", "group", "id", "chat"),
 				"dataId":             mustGetFlag(cmd, "notice-id"),
 			})
@@ -12009,7 +12046,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if v, _ := cmd.Flags().GetBool("scheduled"); v {
 				toolArgs["scheduled"] = true
 			}
-			return callMCPToolOnServer("im", "list_group_notices", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_group_notices", toolArgs)
 		},
 	}
 	chatGroupNoticeListCmd.Flags().String("conversation-id", "", "群聊 openConversationId (必填)")
@@ -12065,7 +12102,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 			if err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "share_group_invite_url", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "share_group_invite_url", toolArgs)
 		},
 	}
 	chatGroupShareInviteCmd.Flags().String("source", "", "被分享群的 openConversationId (必填)")
@@ -12146,7 +12183,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				}
 				toolArgs["extension"] = extension
 			}
-			return callMCPToolOnServer("im", "upgrade_group_to_external", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "upgrade_group_to_external", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatGroupUpgradeToExternalCmd, LeafSpec{
@@ -12214,7 +12251,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				}
 				toolArgs["memberOpenDingTalkIds"] = values
 			}
-			return callMCPToolOnServer("im", "create_smart_conv_category", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "create_smart_conv_category", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(chatCategoryCreateSmartCmd, LeafSpec{
@@ -12263,7 +12300,7 @@ AuditApplying 是记录的待处理状态，不是审批操作；未知值会被
 				return err
 			}
 			msgIds := parseCSVValues(mustGetFlag(cmd, "msg-ids"))
-			return callMCPToolOnServer("im", "list_message_emotion_replies", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_message_emotion_replies", map[string]any{
 				"openMessageIds": msgIds,
 			})
 		},
@@ -12329,7 +12366,7 @@ pl_PL, sv_SE, fi_FI, cs_CZ, ar_SA, tl_PH, he_IL, nl_NL, lo_LA, it_IT`,
 			if !supportedTranslateLanguages[toLang] {
 				return fmt.Errorf("unsupported target language: %s", toLang)
 			}
-			return callMCPToolOnServer("im", "translate", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "translate", map[string]any{
 				"query": mustGetFlag(cmd, "query"),
 				"to":    toLang,
 			})
@@ -12395,7 +12432,7 @@ pl_PL, sv_SE, fi_FI, cs_CZ, ar_SA, tl_PH, he_IL, nl_NL, lo_LA, it_IT`,
 			if len(convIds) > 100 {
 				return fmt.Errorf("--groups batch size %d exceeds limit 100", len(convIds))
 			}
-			return callMCPToolOnServer("im", "batch_query_group_chat_settings", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "batch_query_group_chat_settings", map[string]any{
 				"openConversationIds": convIds,
 			})
 		},
@@ -12454,7 +12491,7 @@ pl_PL, sv_SE, fi_FI, cs_CZ, ar_SA, tl_PH, he_IL, nl_NL, lo_LA, it_IT`,
 					return fmt.Errorf("--items[%d] 缺少非空 openConversationId", i)
 				}
 			}
-			return callMCPToolOnServer("im", "batch_update_group_chat_settings", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "batch_update_group_chat_settings", map[string]any{
 				"items": items,
 			})
 		},

@@ -99,14 +99,14 @@ func TestAICardCreateFinalizeSequence(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", defaultAICardTemplateID)
-	card, err := c.createAndDeliver(context.Background(), groupCallback())
+	card, err := c.createAndDeliver(legacyTestContext(), groupCallback())
 	if err != nil {
 		t.Fatalf("createAndDeliver: %v", err)
 	}
 	if !strings.HasPrefix(card.outTrackID, "dws_") {
 		t.Fatalf("outTrackID = %q, want dws_ prefix", card.outTrackID)
 	}
-	if err := c.finalize(context.Background(), card, "你好，**答案是 42**"); err != nil {
+	if err := c.finalize(legacyTestContext(), card, "你好，**答案是 42**"); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
 
@@ -169,7 +169,7 @@ func TestAICardDeliverOneToOne(t *testing.T) {
 
 	c := newAICardClient("ding-client", "ding-secret", defaultAICardTemplateID)
 	data := &chatbot.BotCallbackDataModel{ConversationType: "1", SenderStaffId: "staff-9"}
-	if _, err := c.createAndDeliver(context.Background(), data); err != nil {
+	if _, err := c.createAndDeliver(legacyTestContext(), data); err != nil {
 		t.Fatalf("createAndDeliver: %v", err)
 	}
 	deliver := rec.bodies[1]
@@ -190,12 +190,12 @@ func TestAICardCreateFailure(t *testing.T) {
 	rec.fail["POST /v1.0/card/instances"] = 500
 
 	c := newAICardClient("ding-client", "ding-secret", defaultAICardTemplateID)
-	if _, err := c.createAndDeliver(context.Background(), groupCallback()); err == nil {
+	if _, err := c.createAndDeliver(legacyTestContext(), groupCallback()); err == nil {
 		t.Fatal("want error when card create fails")
 	}
 
 	rec.fail = map[string]int{}
-	if _, err := c.createAndDeliver(context.Background(),
+	if _, err := c.createAndDeliver(legacyTestContext(),
 		&chatbot.BotCallbackDataModel{ConversationType: "1"}); err == nil {
 		t.Fatal("want error for 1:1 without senderStaffId")
 	}
@@ -208,7 +208,7 @@ func TestAICardMarkFailed(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", defaultAICardTemplateID)
-	c.markFailed(context.Background(), &aiCardInstance{outTrackID: "dws_x"})
+	c.markFailed(legacyTestContext(), &aiCardInstance{outTrackID: "dws_x"})
 	last := rec.bodies[len(rec.bodies)-1]
 	pm := last["cardData"].(map[string]any)["cardParamMap"].(map[string]any)
 	if pm["flowStatus"] != aiCardFlowFailed {
@@ -254,10 +254,10 @@ func TestAICardEmotions(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", defaultAICardTemplateID)
-	if err := c.markThinking(context.Background(), "cid-1", "msg-1"); err != nil {
+	if err := c.markThinking(legacyTestContext(), "cid-1", "msg-1"); err != nil {
 		t.Fatalf("markThinking: %v", err)
 	}
-	c.swapThinkingToDone(context.Background(), "cid-1", "msg-1")
+	c.swapThinkingToDone(legacyTestContext(), "cid-1", "msg-1")
 
 	wantSeq := []string{
 		"POST /v1.0/robot/emotion/reply",  // Thinking
@@ -281,7 +281,7 @@ func TestAICardEmotions(t *testing.T) {
 	}
 
 	// Missing ids must error (e.g. payloads without MsgId).
-	if err := c.markThinking(context.Background(), "", "msg-1"); err == nil {
+	if err := c.markThinking(legacyTestContext(), "", "msg-1"); err == nil {
 		t.Fatal("want error for missing conversation id")
 	}
 }
@@ -292,7 +292,7 @@ func TestAICardCustomTemplate(t *testing.T) {
 	withCardAPIBase(t, srv.URL)
 
 	c := newAICardClient("ding-client", "ding-secret", "my-own-template.schema")
-	if _, err := c.createAndDeliver(context.Background(), groupCallback()); err != nil {
+	if _, err := c.createAndDeliver(legacyTestContext(), groupCallback()); err != nil {
 		t.Fatalf("createAndDeliver: %v", err)
 	}
 	if rec.bodies[0]["cardTemplateId"] != "my-own-template.schema" {
@@ -304,14 +304,14 @@ func TestAICardOTOAndRepairCoverage(t *testing.T) {
 	rec, srv := newCardAPIServer(t)
 	withCardAPIBase(t, srv.URL)
 	c := newAICardClient("ding-client", "ding-secret", defaultAICardTemplateID)
-	if err := c.sendOTOText(context.Background(), nil, "ignored"); err != nil {
+	if err := c.sendOTOText(legacyTestContext(), nil, "ignored"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.sendOTOText(context.Background(), []string{"u1", "u2"}, "hello"); err != nil {
+	if err := c.sendOTOText(legacyTestContext(), []string{"u1", "u2"}, "hello"); err != nil {
 		t.Fatal(err)
 	}
-	c.repair(context.Background(), &aiCardInstance{outTrackID: "track"}, "fixed")
-	cancelled, cancel := context.WithCancel(context.Background())
+	c.repair(legacyTestContext(), &aiCardInstance{outTrackID: "track"}, "fixed")
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	oldDelay := aiCardRepairDelay
 	aiCardRepairDelay = time.Hour
@@ -330,13 +330,13 @@ func TestAtMentionSendGroupReplyCoverage(t *testing.T) {
 		channel:   "test",
 		botClient: newAICardClient("ding-client", "ding-secret", ""),
 	}
-	if err := poller.sendGroupReply(context.Background(), "conversation", "reply"); err != nil {
+	if err := poller.sendGroupReply(legacyTestContext(), "conversation", "reply"); err != nil {
 		t.Fatal(err)
 	}
 
 	oldBase := dingtalkCardAPIBase
 	dingtalkCardAPIBase = "%"
-	if err := poller.sendGroupReply(context.Background(), "conversation", "reply"); err == nil {
+	if err := poller.sendGroupReply(legacyTestContext(), "conversation", "reply"); err == nil {
 		t.Fatal("invalid group reply URL succeeded")
 	}
 	dingtalkCardAPIBase = oldBase

@@ -189,7 +189,7 @@ func newDingCommand() *cobra.Command {
 					receiverUserIdList = append(receiverUserIdList, u)
 				}
 			}
-			return callMCPTool("send_ding_message", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "send_ding_message", map[string]any{
 				"robotCode":          robotCode,
 				"remindType":         remindType,
 				"receiverUserIdList": receiverUserIdList,
@@ -253,7 +253,7 @@ func newDingCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return callMCPTool("recall_ding_message", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "recall_ding_message", map[string]any{
 				"robotCode":  robotCode,
 				"openDingId": mustGetFlag(cmd, "id"),
 			})
@@ -311,7 +311,7 @@ func newDingCommand() *cobra.Command {
 				t = "ALL"
 			}
 			toolArgs["type"] = t
-			return callMCPToolOnServer("im", "list_ding_messages", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_ding_messages", toolArgs)
 		},
 	}
 
@@ -325,7 +325,7 @@ func newDingCommand() *cobra.Command {
 			if err := validateRequiredFlags(cmd, "ding-id"); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "list_ding_receiver_status", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "list_ding_receiver_status", map[string]any{
 				"openDingId": mustGetFlag(cmd, "ding-id"),
 			})
 		},
@@ -360,7 +360,7 @@ func newDingCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
 			}
-			return callMCPToolOnServer("im", "send_personal_ding", toolArgs)
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "send_personal_ding", toolArgs)
 		},
 	}
 
@@ -395,19 +395,19 @@ func newDingCommand() *cobra.Command {
 			if v, _ := cmd.Flags().GetString("uuid"); v != "" {
 				toolArgs["uuid"] = v
 			}
-			if deps.Caller.DryRun() {
-				return callMCPToolOnServer("im", "send_ding_by_message", toolArgs)
+			if Caller(CommandContext(cmd)).DryRun() {
+				return CallMCPToolOnServerContext(CommandContext(cmd), "im", "send_ding_by_message", toolArgs)
 			}
-			text, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "send_ding_by_message", toolArgs)
+			text, err := callMCPToolReturnTextOnServer(CommandContext(cmd), "im", "send_ding_by_message", toolArgs)
 			if err != nil {
 				return err
 			}
-			dumpRawToolResponse("im", "send_ding_by_message", text)
+			dumpRawToolResponse("im", "send_ding_by_message", text, commandDiagnosticContext(cmd))
 			receipt, err := enrichDingConversionReceipt(text, mustGetFlag(cmd, "group"), mustGetFlag(cmd, "message-id"))
 			if err != nil {
 				return err
 			}
-			return RenderLegacyMCPText("send_ding_by_message", receipt)
+			return RenderLegacyMCPTextContext(CommandContext(cmd), "send_ding_by_message", receipt)
 		},
 	}
 
@@ -426,7 +426,7 @@ func newDingCommand() *cobra.Command {
 			if err := validateDingRecallTarget(mustGetFlag(cmd, "id")); err != nil {
 				return err
 			}
-			return callMCPToolOnServer("im", "recall_personal_ding", map[string]any{
+			return CallMCPToolOnServerContext(CommandContext(cmd), "im", "recall_personal_ding", map[string]any{
 				"openDingId": mustGetFlag(cmd, "id"),
 			})
 		},

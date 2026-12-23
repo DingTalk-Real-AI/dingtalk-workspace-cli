@@ -9,11 +9,11 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
 
-func callMCPToolSheetInfo(toolArgs map[string]any) error {
-	if deps.Caller.DryRun() {
-		return callMCPTool("get_sheet", toolArgs)
+func callMCPToolSheetInfo(ctx context.Context, toolArgs map[string]any) error {
+	if Caller(ctx).DryRun() {
+		return callMCPToolContext(ctx, "get_sheet", toolArgs)
 	}
-	text, err := callMCPToolReturnText(context.Background(), "get_sheet", toolArgs)
+	text, err := callMCPToolReturnText(ctx, "get_sheet", toolArgs)
 	if err != nil {
 		return err
 	}
@@ -28,7 +28,7 @@ func callMCPToolSheetInfo(toolArgs map[string]any) error {
 		return sheetInfoResponseError("get_sheet returned a null response")
 	}
 	normalizeSheetInfoCoordinatesForAgent(parsed)
-	return deps.Out.PrintJSON(parsed)
+	return OutContext(ctx).PrintJSON(parsed)
 }
 
 func sheetInfoResponseError(message string) error {
@@ -148,8 +148,8 @@ func sheetColumnLetterFromZeroBased(index int) string {
 }
 
 // callMCPToolCellInfos 调用 get_cell_infos 并清理 MCP 框架填充的空元数据壳。
-func callMCPToolCellInfos(toolArgs map[string]any) error {
-	text, err := callMCPToolReturnText(context.Background(), "get_cell_infos", toolArgs)
+func callMCPToolCellInfos(ctx context.Context, toolArgs map[string]any) error {
+	text, err := callMCPToolReturnText(ctx, "get_cell_infos", toolArgs)
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func callMCPToolCellInfos(toolArgs map[string]any) error {
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 		// 非 JSON，原样输出
-		deps.Out.PrintRaw(text)
+		OutContext(ctx).PrintRaw(text)
 		return nil
 	}
 	if parsed == nil {
@@ -195,7 +195,7 @@ func callMCPToolCellInfos(toolArgs map[string]any) error {
 			}
 		}
 	}
-	return deps.Out.PrintJSON(parsed)
+	return OutContext(ctx).PrintJSON(parsed)
 }
 
 // isEmptyDataValidation 判断 dataValidation 是否为全 null 的空壳（MCP 框架按 schema 填充的）。

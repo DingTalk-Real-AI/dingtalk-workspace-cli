@@ -185,17 +185,17 @@ func runAitablePsql(cmd *cobra.Command, _ []string) error {
 		}
 		render = func(out io.Writer, data any) error { return renderPgQuery(out, data, expanded) }
 	}
-	if result, ok := aitableUnifiedDryRunResult(toolName, toolArgs); ok {
-		return output.StoreResult(cmd.Context(), result)
+	if result, ok := aitableUnifiedDryRunResult(CommandContext(cmd), toolName, toolArgs); ok {
+		return output.StoreResult(CommandContext(cmd), result)
 	}
-	data, err := callAitablePsqlTool(cmd.Context(), toolName, toolArgs)
+	data, err := callAitablePsqlTool(CommandContext(cmd), toolName, toolArgs)
 	if err != nil {
 		return err
 	}
 	if err := render(io.Discard, data); err != nil {
 		return apperrors.NewInternal(fmt.Sprintf("%s returned invalid data: %v", toolName, err), apperrors.WithCause(err))
 	}
-	return output.StoreResult(cmd.Context(), output.Success(data, output.WithTablePresentation(render)))
+	return output.StoreResult(CommandContext(cmd), output.Success(data, output.WithTablePresentation(render)))
 }
 
 func callAitablePsqlTool(ctx context.Context, toolName string, args map[string]any) (any, error) {
@@ -208,7 +208,7 @@ func callAitableEnvelopeToolOnServer(ctx context.Context, serverID, toolName str
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	result, err := callerForContext(ctx).CallTool(ctx, serverID, toolName, args)
+	result, err := Caller(ctx).CallTool(ctx, serverID, toolName, args)
 	if err != nil {
 		return nil, err
 	}

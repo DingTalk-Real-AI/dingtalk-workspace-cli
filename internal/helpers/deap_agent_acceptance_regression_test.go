@@ -49,7 +49,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackWireFailures(t *testing.T) {
 			testseam.Swap(t, &employeeExecCommand, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 				return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEmployeeFeedbackErrorSubprocessFixture$")
 			})
-			_, err := runEmployeeFeedbackCall(context.Background(), "corp:employee", "add-text-emotion", employeeEvent{}, employeeEmotion{})
+			_, err := runEmployeeFeedbackCall(legacyTestContext(), "corp:employee", "add-text-emotion", employeeEvent{}, employeeEmotion{})
 			want := "feedback_command_failed"
 			if mode == "overflow" {
 				want = "feedback_output_overflow"
@@ -97,7 +97,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackKeepsSafeDiagnostic(t *testing.T) 
 	testseam.Swap(t, &employeeExecCommand, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEmployeeFeedbackErrorSubprocessFixture$")
 	})
-	_, err := runEmployeeFeedbackCall(context.Background(), "corp:employee", "add-text-emotion", employeeEvent{ConversationID: "c", MessageID: "m"}, employeeEmotion{ID: "id", Label: "回复发送失败"})
+	_, err := runEmployeeFeedbackCall(legacyTestContext(), "corp:employee", "add-text-emotion", employeeEvent{ConversationID: "c", MessageID: "m"}, employeeEmotion{ID: "id", Label: "回复发送失败"})
 	var classified *employeeRunError
 	if !errors.As(err, &classified) || classified.CardDiagnostic == nil || classified.CardDiagnostic.ExecutionID != "feedback-request" || !strings.Contains(classified.CardDiagnostic.Cause, "unknown authority") {
 		t.Fatalf("底层反馈错误及关联请求丢失：%v", err)
@@ -123,7 +123,7 @@ func TestCrossPlatformCoverageEmployeeLifecycleDryRunDoesNotControlHost(t *testi
 			}
 			cmd.Flags().Bool("dry-run", true, "test")
 			_ = cmd.Flags().Set("agent-uuid", b.AgentUUID)
-			cmd.SetContext(context.Background())
+			cmd.SetContext(legacyTestContext())
 			var out bytes.Buffer
 			cmd.SetOut(&out)
 			err := runDigitalEmployeeLifecycle(cmd, action)
@@ -140,7 +140,7 @@ func TestCrossPlatformCoverageEmployeeStreamingSlowWriteCoalescesLatest(t *testi
 	// Keep the throttle assertion independent of runner scheduling and disk latency.
 	synctest.Test(t, func(t *testing.T) {
 		r, e := employeeLedgerFixture(t)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(legacyTestContext(), 5*time.Second)
 		defer cancel()
 		r.ctx = ctx
 		started, release := make(chan struct{}), make(chan struct{})
@@ -286,7 +286,7 @@ func TestCrossPlatformCoverageEmployeeCardNoticeSafety(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageEmployeeFeedbackDiagnosticPersistence(t *testing.T) {
-	f := newEmployeeFeedback(context.Background(), "corp:employee", t.TempDir())
+	f := newEmployeeFeedback(legacyTestContext(), "corp:employee", t.TempDir())
 	e := employeeEvent{ConversationID: "c", MessageID: "m"}
 	testseam.Swap(t, &employeeFeedbackCall, func(context.Context, string, string, employeeEvent, employeeEmotion) (map[string]any, error) {
 		return nil, employeeFeedbackResponseError(nil, []byte(`{"error":{"category":"api","reason":"connection_refused","stage":"request","execution_id":"feedback-request","cause":"connection refused"}}`))
@@ -304,7 +304,7 @@ func TestCrossPlatformCoverageEmployeeFeedbackDiagnosticPersistence(t *testing.T
 }
 
 func TestCrossPlatformCoverageCodexDesktopActivePollCadence(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 750*time.Millisecond)
 	defer cancel()
 	if err := codexDesktopPause(ctx); err != nil {
 		t.Fatalf("活跃流式回合仍按一秒轮询：%v", err)

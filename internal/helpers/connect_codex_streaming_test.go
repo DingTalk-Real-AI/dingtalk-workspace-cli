@@ -32,7 +32,7 @@ func TestCrossPlatformCoverageCodexSingleParagraphStreaming(t *testing.T) {
 // 在真实卡片消费者处等待中间帧，防止只有最终快照的测试误报流式通过。
 func TestCrossPlatformCoverageEmployeeCodexStreamingFrames(t *testing.T) {
 	r, e := employeeLedgerFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(legacyTestContext(), 8*time.Second)
 	defer cancel()
 	r.ctx = ctx
 	surface := newEmployeeCardTestSurface()

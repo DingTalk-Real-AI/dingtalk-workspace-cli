@@ -4,6 +4,7 @@ package doc
 
 import (
 	"encoding/json"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,11 +72,16 @@ func executeDocScript(rt *shortcut.RuntimeContext) error {
 		return rt.Output(map[string]any{"command": rt.Str("command"), "executed": false, "preview_kind": "plan"})
 	}
 	if rt.Str("command") == "init-draft" {
-		cwd, err := docGetwd()
+		cwd, err := docWorkingDir(rt)
 		if err != nil {
 			return err
 		}
-		dir, err := docMkdirTemp(cwd, "doc-draft-")
+		var dir string
+		if execctx.IsServerMode(rt.Command().Context()) {
+			dir, err = execctx.MkdirTemp(rt.Command().Context(), cwd, "doc-draft-")
+		} else {
+			dir, err = docMkdirTemp(cwd, "doc-draft-")
+		}
 		if err != nil {
 			return err
 		}
@@ -86,8 +92,14 @@ func executeDocScript(rt *shortcut.RuntimeContext) error {
 			initial = `["root",{}]`
 		}
 		draft := filepath.Join(dir, "draft"+suffix)
-		if err := os.WriteFile(draft, []byte(initial), 0600); err != nil {
-			_ = os.RemoveAll(dir)
+		write := os.WriteFile
+		if execctx.IsServerMode(rt.Command().Context()) {
+			write = func(path string, data []byte, perm os.FileMode) error {
+				return execctx.WriteFile(rt.Command().Context(), path, data, perm)
+			}
+		}
+		if err := write(draft, []byte(initial), 0600); err != nil {
+			_ = execctx.RemoveAll(rt.Command().Context(), dir)
 			return err
 		}
 		return rt.Output(map[string]any{"command": "init-draft", "executed": true, "workspace": filepath.Base(dir), "draft_path": filepath.ToSlash(filepath.Join(filepath.Base(dir), "draft"+suffix))})

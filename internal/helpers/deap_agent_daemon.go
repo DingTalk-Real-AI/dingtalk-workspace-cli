@@ -25,7 +25,7 @@ func startDigitalEmployeeDaemon(cmd *cobra.Command, cfg digitalEmployeeAdapterCo
 		return fmt.Errorf("当前平台不支持后台运行")
 	}
 	dir := digitalEmployeeRuntimeDir(cfg.Binding.DWSProfile)
-	proc, err := employeeCommand(context.Background(), cfg.Binding.DWSProfile, "dingtalk-tag", "connect", "--agent-uuid", cfg.Binding.AgentUUID, "--channel", cfg.Binding.Channel, "--local-supervise", "--yes", "--format", "json")
+	proc, err := employeeCommand(CommandContext(cmd), cfg.Binding.DWSProfile, "dingtalk-tag", "connect", "--agent-uuid", cfg.Binding.AgentUUID, "--channel", cfg.Binding.Channel, "--local-supervise", "--yes", "--format", "json")
 	if err != nil {
 		return err
 	}
@@ -67,8 +67,8 @@ func startDigitalEmployeeDaemon(cmd *cobra.Command, cfg digitalEmployeeAdapterCo
 			}
 		case exitErr := <-done:
 			return fmt.Errorf("数字员工后台进程退出（%v）；Profile 已保留，请检查 connect status；若被系统终止，请检查主机执行策略", exitErr)
-		case <-cmd.Context().Done():
-			return cmd.Context().Err()
+		case <-CommandContext(cmd).Done():
+			return CommandContext(cmd).Err()
 		case <-timer.C:
 			return fmt.Errorf("数字员工尚未 ready；后台可能在等待服务端重试窗口，请检查 connect status 或 stop")
 		}
@@ -84,7 +84,7 @@ func runDigitalEmployeeSaved(cmd *cobra.Command) error {
 	if cfg.Binding.AgentUUID != devAppStringFlag(cmd, "agent-uuid") || cfg.Binding.Channel != devAppStringFlag(cmd, "channel") {
 		return fmt.Errorf("saved adapter identity mismatch")
 	}
-	ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(CommandContext(cmd), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if commandBoolFlag(cmd, "local-supervise") {
 		return superviseDigitalEmployee(ctx, cfg)
@@ -271,7 +271,7 @@ func runDigitalEmployeeLifecycle(cmd *cobra.Command, action string) error {
 	items := []map[string]any{}
 	for _, b := range bindings {
 		if action == "stop" || action == "restart" {
-			lock, err := auth.AcquireDualLock(cmd.Context(), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "operation"))
+			lock, err := auth.AcquireDualLock(CommandContext(cmd), filepath.Join(digitalEmployeeRuntimeDir(b.DWSProfile), "operation"))
 			if err != nil {
 				return err
 			}
@@ -287,7 +287,7 @@ func runDigitalEmployeeLifecycle(cmd *cobra.Command, action string) error {
 			if err := updateEmployeeBinding(b); err != nil {
 				return err
 			}
-			if err := stopEmployeeRuntime(cmd.Context(), b); err != nil {
+			if err := stopEmployeeRuntime(CommandContext(cmd), b); err != nil {
 				return err
 			}
 			if action == "restart" {
@@ -305,10 +305,10 @@ func runDigitalEmployeeLifecycle(cmd *cobra.Command, action string) error {
 					return err
 				}
 				if bindingChannel(b) == "dsh" {
-					if _, err := registerEmployeeDSH(cmd.Context(), digitalEmployeeAdapterConfig{Binding: b}); err != nil {
+					if _, err := registerEmployeeDSH(CommandContext(cmd), digitalEmployeeAdapterConfig{Binding: b}); err != nil {
 						return err
 					}
-					r, err := employeeDSHControl(cmd.Context(), b, "start")
+					r, err := employeeDSHControl(CommandContext(cmd), b, "start")
 					if err != nil {
 						return err
 					}
@@ -324,7 +324,7 @@ func runDigitalEmployeeLifecycle(cmd *cobra.Command, action string) error {
 				}
 			}
 		}
-		items = append(items, employeeLifecycleStatus(cmd.Context(), b))
+		items = append(items, employeeLifecycleStatus(CommandContext(cmd), b))
 	}
 	if action == "list" {
 		return writeDWSMachineEnvelope(cmd, map[string]any{"items": items})

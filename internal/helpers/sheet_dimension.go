@@ -90,7 +90,7 @@ func newDimensionCmds() []*cobra.Command {
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("insert_dimension", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "insert_dimension", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(insertDimensionCmd, LeafSpec{
@@ -178,7 +178,7 @@ func newDimensionCmds() []*cobra.Command {
 			if destinationIndex == "" {
 				return fmt.Errorf("--destination-index 为必填参数，请使用 --help 查看参数说明")
 			}
-			return callMCPTool("move_dimension", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "move_dimension", map[string]any{
 				"nodeId":           mustGetFlag(cmd, "node"),
 				"sheetId":          mustGetFlag(cmd, "sheet-id"),
 				"dimension":        dimension,
@@ -253,7 +253,7 @@ func newDimensionCmds() []*cobra.Command {
 			if length > 5000 {
 				return fmt.Errorf("--length 最大为 5000，当前值: %d", length)
 			}
-			return callMCPTool("add_dimension", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "add_dimension", map[string]any{
 				"nodeId":    mustGetFlag(cmd, "node"),
 				"sheetId":   mustGetFlag(cmd, "sheet-id"),
 				"dimension": dimension,
@@ -334,7 +334,7 @@ rangeAddress 也支持带工作表前缀的写法，如 Sheet1!A1:B3，此时将
 			if v, _ := cmd.Flags().GetString("merge-type"); v != "" {
 				toolArgs["mergeType"] = v
 			}
-			return callMCPTool("merge_cells", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "merge_cells", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(mergeCellsCmd, LeafSpec{
@@ -389,7 +389,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
   # 取消整个工作表的合并
   dws sheet unmerge-cells --node NODE_ID --sheet-id SHEET_ID --range "A1:ZZ10000"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("unmerge_range", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "unmerge_range", map[string]any{
 				"nodeId":       mustGetFlag(cmd, "node"),
 				"sheetId":      mustGetFlag(cmd, "sheet-id"),
 				"rangeAddress": mustGetFlag(cmd, "range"),
@@ -472,7 +472,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			if length > 5000 {
 				return fmt.Errorf("--length 最大为 5000，当前值: %d", length)
 			}
-			return callMCPTool("delete_dimension", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_dimension", map[string]any{
 				"nodeId":    mustGetFlag(cmd, "node"),
 				"sheetId":   mustGetFlag(cmd, "sheet-id"),
 				"dimension": dimension,
@@ -618,7 +618,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			if sizeType != "" {
 				toolArgs["sizeType"] = sizeType
 			}
-			return callMCPTool("update_dimension", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_dimension", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(updateDimensionCmd, LeafSpec{
@@ -693,7 +693,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			default:
 				return fmt.Errorf("--group-state 必须为 expand 或 fold，当前值: %s", groupState)
 			}
-			return callMCPTool("group_dimension", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "group_dimension", map[string]any{
 				"nodeId":     mustGetFlag(cmd, "node"),
 				"sheetId":    mustGetFlag(cmd, "sheet-id"),
 				"range":      mustGetFlag(cmd, "range"),
@@ -753,7 +753,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			if err := validateRequiredFlags(cmd, "node", "sheet-id", "range"); err != nil {
 				return err
 			}
-			return callMCPTool("ungroup_dimension", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "ungroup_dimension", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 				"range":   mustGetFlag(cmd, "range"),
@@ -885,7 +885,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			if multiSelect, _ := cmd.Flags().GetBool("multi-select"); multiSelect {
 				toolArgs["enableMultiSelect"] = true
 			}
-			return callMCPTool("set_dropdown_lists", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_dropdown_lists", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(setDropdownCmd, LeafSpec{
@@ -958,7 +958,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
   # 查询多列范围
   dws sheet get-dropdown --node NODE_ID --sheet-id SHEET_ID --range "A1:D10"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_dropdown_lists", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_dropdown_lists", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 				"range":   mustGetFlag(cmd, "range"),
@@ -1015,7 +1015,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
   # 获得用户确认后删除多列范围的下拉列表
   dws sheet delete-dropdown --node NODE_ID --sheet-id SHEET_ID --range "B1:D10" --yes`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("delete_dropdown_lists", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "delete_dropdown_lists", map[string]any{
 				"nodeId":  mustGetFlag(cmd, "node"),
 				"sheetId": mustGetFlag(cmd, "sheet-id"),
 				"range":   mustGetFlag(cmd, "range"),

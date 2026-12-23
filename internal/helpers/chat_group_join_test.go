@@ -1,7 +1,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -205,15 +204,15 @@ func TestCrossPlatformCoverageChatGroupJoinLegacyRolloutPrintPath(t *testing.T) 
 			root.PersistentFlags().Bool("verbose", false, "")
 			root.SilenceErrors = true
 			root.SilenceUsage = true
-			root.SetOut(io.Discard)
-			root.SetErr(io.Discard)
+			root.SetOut(GetFormatter().w)
+			root.SetErr(GetFormatter().errW)
 			root.SetArgs([]string{"group", tc.command, tc.flag, "--yes"})
 			leaf, _, err := root.Find([]string{"group", tc.command})
 			if err != nil {
 				t.Fatal(err)
 			}
 			output.SetCommandRollout(leaf, output.RolloutLegacyOnly)
-			ctx, _ := output.WithResultStore(context.Background())
+			ctx, _ := output.WithResultStore(legacyTestContext())
 			if _, err := corecmd.ExecuteContextCForTest(root, ctx); err != nil {
 				t.Fatal(err)
 			}

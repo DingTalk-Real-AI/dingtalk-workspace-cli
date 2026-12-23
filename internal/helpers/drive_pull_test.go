@@ -245,7 +245,7 @@ func TestCrossPlatformCoveragePullOneFile_downloadFailureKeepsOriginal(t *testin
 	})
 
 	rf := &remoteFile{RelPath: "a.txt", FileID: "F1"}
-	action, err := pullOneFile(context.Background(), "", rf, target, ifExistsOverwrite)
+	action, err := pullOneFile(legacyTestContext(), "", rf, target, ifExistsOverwrite)
 	if action != pullActionFailed || err == nil {
 		t.Fatalf("expected failed action with error, got action=%q err=%v", action, err)
 	}
@@ -281,7 +281,7 @@ func TestCrossPlatformCoveragePullOneFile_downloadSuccessReplacesTarget(t *testi
 	})
 
 	rf := &remoteFile{RelPath: "a.txt", FileID: "F1"}
-	action, err := pullOneFile(context.Background(), "", rf, target, ifExistsOverwrite)
+	action, err := pullOneFile(legacyTestContext(), "", rf, target, ifExistsOverwrite)
 	if err != nil || action != pullActionDownloaded {
 		t.Fatalf("expected downloaded, got action=%q err=%v", action, err)
 	}

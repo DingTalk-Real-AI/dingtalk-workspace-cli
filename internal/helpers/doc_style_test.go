@@ -127,13 +127,13 @@ func TestCrossPlatformCoverageDocStyleCoverSetFileUploadFailure(t *testing.T) {
 func TestCrossPlatformCoverageUploadDocStyleImageFailures(t *testing.T) {
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{err: errors.New("cred failed")}}}
 	installScriptedCaller(t, caller)
-	if _, err := uploadDocStyleImage(context.Background(), "n1", "a.png", "a.png", "image/png", 10); err == nil {
+	if _, err := uploadDocStyleImage(legacyTestContext(), "n1", "a.png", "a.png", "image/png", 10); err == nil {
 		t.Fatal("cred failure returned nil")
 	}
 
 	caller = &scriptedToolCaller{steps: []scriptedToolStep{{text: `not json`}}}
 	installScriptedCaller(t, caller)
-	if _, err := uploadDocStyleImage(context.Background(), "n1", "a.png", "a.png", "image/png", 10); err == nil {
+	if _, err := uploadDocStyleImage(legacyTestContext(), "n1", "a.png", "a.png", "image/png", 10); err == nil {
 		t.Fatal("invalid upload info returned nil")
 	}
 }
@@ -179,7 +179,7 @@ func TestCrossPlatformCoverageDocStyleCoverSetSizeLimitViaCommand(t *testing.T) 
 }
 
 func TestCrossPlatformCoverageDocStyleCoverSetNilContextFallback(t *testing.T) {
-	// 直接调用 RunE（不经 Execute），cmd.Context() 为 nil，覆盖 context.Background() 兜底分支。
+	// 直接调用 RunE（不经 Execute），cmd.Context() 为 nil，覆盖 legacyTestContext() 兜底分支。
 	path := writeTempImage(t, "cover.png")
 	stubHTTPPutFile(t, nil)
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{
@@ -223,7 +223,7 @@ func TestCrossPlatformCoverageDocStyleCoverSetUsesCommandContext(t *testing.T) {
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	root.SetArgs([]string{"cover", "set", "--node", "n1", "--file", path})
-	if err := corecmd.ExecuteContextForTest(root, context.Background()); err != nil {
+	if err := corecmd.ExecuteContextForTest(root, legacyTestContext()); err != nil {
 		t.Fatal(err)
 	}
 	if caller.calls != 2 {

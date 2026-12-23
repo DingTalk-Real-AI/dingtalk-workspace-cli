@@ -14,8 +14,10 @@
 package apiclient
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,13 +33,16 @@ import (
 //   - "@file" to read from a JSON file
 //   - Empty string returns nil (no params)
 func ParseJSONMap(raw, flagName string, stdin io.Reader) (map[string]any, error) {
+	return ParseJSONMapContext(context.Background(), raw, flagName, stdin)
+}
+func ParseJSONMapContext(ctx context.Context, raw, flagName string, stdin io.Reader) (map[string]any, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
 	}
 
 	if raw == "-" || strings.HasPrefix(raw, "@") {
-		data, err := readJSONInput(raw, flagName, stdin)
+		data, err := readJSONInput(raw, flagName, stdin, ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -60,6 +65,9 @@ func ParseJSONMap(raw, flagName string, stdin io.Reader) (map[string]any, error)
 // ParseOptionalBody parses a --data flag value into a request body.
 // Returns nil for empty input. GET requests are not allowed to have a body.
 func ParseOptionalBody(method, raw string, stdin io.Reader) (any, error) {
+	return ParseOptionalBodyContext(context.Background(), method, raw, stdin)
+}
+func ParseOptionalBodyContext(ctx context.Context, method, raw string, stdin io.Reader) (any, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
@@ -70,7 +78,7 @@ func ParseOptionalBody(method, raw string, stdin io.Reader) (any, error) {
 	}
 
 	if raw == "-" || strings.HasPrefix(raw, "@") {
-		data, err := readJSONInput(raw, "--data", stdin)
+		data, err := readJSONInput(raw, "--data", stdin, ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +98,7 @@ func ParseOptionalBody(method, raw string, stdin io.Reader) (any, error) {
 	return result, nil
 }
 
-func readJSONInput(raw, flagName string, stdin io.Reader) ([]byte, error) {
+func readJSONInput(raw, flagName string, stdin io.Reader, contexts ...context.Context) ([]byte, error) {
 	var reader io.Reader
 	var closeFn func() error
 	description := "stdin"
@@ -110,7 +118,13 @@ func readJSONInput(raw, flagName string, stdin io.Reader) ([]byte, error) {
 		if strings.ContainsAny(path, "\r\n\t") {
 			return nil, fmt.Errorf("%s file 路径不能包含换行或制表符", flagName)
 		}
-		file, err := os.Open(path)
+		var file *os.File
+		var err error
+		if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+			file, err = execctx.OpenFile(contexts[0], path, os.O_RDONLY, 0)
+		} else {
+			file, err = os.Open(path)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("打开 %s 文件 %q 失败: %w", flagName, path, err)
 		}

@@ -16,7 +16,7 @@ import (
 )
 
 func driveDepthTestCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	cmd.Flags().String("cursor", "", "")
 	cmd.Flags().String("next-token", "", "")
 	cmd.Flags().Int("limit", 0, "")
@@ -309,7 +309,7 @@ func TestCrossPlatformCoverageEmitDriveDepthResult(t *testing.T) {
 		{"name": "a-file.xlsx", "rel_path": "a", "depth": 2, "fileId": "f1"},
 		{"name": "skip-me.csv", "rel_path": "c", "depth": 1, "fileId": "f3"},
 	}
-	if err := emitDriveDepthResult(items, nil, false, "*.xlsx", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err != nil {
+	if err := emitDriveDepthResult(legacyTestContext(), items, nil, false, "*.xlsx", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	result := decodeDepthResult(t, out)
@@ -328,7 +328,7 @@ func TestCrossPlatformCoverageEmitDriveDepthResult(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := emitDriveDepthResult(nil, nil, false, "", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err != nil {
+	if err := emitDriveDepthResult(legacyTestContext(), nil, nil, false, "", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	result = decodeDepthResult(t, out)
@@ -341,7 +341,7 @@ func TestCrossPlatformCoverageEmitDriveDepthResult(t *testing.T) {
 		{"name": "dup", "rel_path": "p/dup", "fileId": "a1"},
 	}
 	out.Reset()
-	if err := emitDriveDepthResult(samePath, nil, false, "", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err != nil {
+	if err := emitDriveDepthResult(legacyTestContext(), samePath, nil, false, "", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	got = decodeDepthResult(t, out)["items"].([]any)
@@ -350,14 +350,14 @@ func TestCrossPlatformCoverageEmitDriveDepthResult(t *testing.T) {
 	}
 
 	deps.Out.w = failingWriter{}
-	if err := emitDriveDepthResult(nil, nil, false, "", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err == nil {
+	if err := emitDriveDepthResult(legacyTestContext(), nil, nil, false, "", 0, 0, newDrivePanDepthRoute(), driveListFilter{}); err == nil {
 		t.Fatal("failing writer returned nil")
 	}
 }
 
 func TestCrossPlatformCoveragePrintDriveDepthDryRun(t *testing.T) {
 	jsonOut := installDepthCaller(t, &scriptedToolCaller{format: "json", dry: true})
-	if err := printDriveDepthDryRun(newDrivePanDepthRoute(), map[string]any{"spaceId": "s1"}, 3); err != nil {
+	if err := printDriveDepthDryRun(legacyTestContext(), newDrivePanDepthRoute(), map[string]any{"spaceId": "s1"}, 3); err != nil {
 		t.Fatal(err)
 	}
 	var payload map[string]any
@@ -369,7 +369,7 @@ func TestCrossPlatformCoveragePrintDriveDepthDryRun(t *testing.T) {
 	}
 
 	installDepthCaller(t, &scriptedToolCaller{format: "table", dry: true})
-	if err := printDriveDepthDryRun(newDocDepthRoute(), map[string]any{"workspaceId": "w1"}, 2); err != nil {
+	if err := printDriveDepthDryRun(legacyTestContext(), newDocDepthRoute(), map[string]any{"workspaceId": "w1"}, 2); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -384,7 +384,7 @@ func useDriveDepthArgs(t *testing.T) {
 func runDepthBFS(t *testing.T, caller *scriptedToolCaller, route driveDepthRoute, root string, maxDepth int, pattern string) (map[string]any, error) {
 	t.Helper()
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, route, map[string]any{}, root, maxDepth, pattern, true, 0, driveListFilter{})
 	return decodeDepthResult(t, out), err
 }
@@ -392,7 +392,7 @@ func runDepthBFS(t *testing.T, caller *scriptedToolCaller, route driveDepthRoute
 func TestCrossPlatformCoverageRunDriveListDepthDryRun(t *testing.T) {
 	caller := &scriptedToolCaller{format: "json", dry: true}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	if err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 2, "", true, 0, driveListFilter{}); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestCrossPlatformCoverageRunDriveListDepthPanBFS(t *testing.T) {
 		{text: `{"items":[{"fileId":"fY","name":"y.txt","type":"FILE"}]}`},
 	}}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	if err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", false, 0, driveListFilter{}); err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +550,7 @@ func TestCrossPlatformCoverageRunDriveListDepthRateLimitResumesFromFailedPage(t 
 	out := &bytes.Buffer{}
 	deps.Out.w = out
 	deps.Out.errW = io.Discard
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	if err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{}); err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +595,7 @@ func TestCrossPlatformCoverageRunDriveListDepthRootFailure(t *testing.T) {
 		{text: `{"errorCode":"invalidRequest.rateLimited","errorMsg":"slow down"}`},
 	}}
 	installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	if err == nil {
 		t.Fatal("root failure returned nil")
@@ -612,7 +612,7 @@ func TestCrossPlatformCoverageRunDriveListDepthUnrecoverable(t *testing.T) {
 		{text: `{"errorCode":"DWS_SERVICE_UNAUTHORIZED"}`},
 	}}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	if err == nil {
 		t.Fatal("unrecoverable returned nil")
@@ -637,7 +637,7 @@ func TestCrossPlatformCoverageRunDriveListDepthUnrecoverableEmitFailure(t *testi
 	}}
 	installDepthCaller(t, caller)
 	deps.Out.w = failingWriter{}
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	if err == nil || !strings.Contains(err.Error(), "write failed") {
 		t.Fatalf("err = %v, want emit failure", err)
@@ -650,7 +650,7 @@ func TestCrossPlatformCoverageRunDriveListDepthPaginationLoop(t *testing.T) {
 		{text: `{"items":[],"nextToken":"t","hasMore":true}`},
 	}}
 	installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	if err == nil || !strings.Contains(err.Error(), "cursor loop suspected") {
 		t.Fatalf("err = %v, want pagination anomaly", err)
@@ -689,9 +689,9 @@ func TestCrossPlatformCoverageRunDriveListDepthCancelled(t *testing.T) {
 	useDriveDepthArgs(t)
 	caller := &scriptedToolCaller{}
 	out := installDepthCaller(t, caller)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	cmd.SetContext(ctx)
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	var cancelErr *driveDepthCancelledError
@@ -709,9 +709,9 @@ func TestCrossPlatformCoverageRunDriveListDepthCancelledEmitFailure(t *testing.T
 	caller := &scriptedToolCaller{}
 	installDepthCaller(t, caller)
 	deps.Out.w = failingWriter{}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	cmd.SetContext(ctx)
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	if err == nil || !strings.Contains(err.Error(), "write failed") {
@@ -726,7 +726,7 @@ func TestCrossPlatformCoverageRunDriveListDepthFinalEmitFailure(t *testing.T) {
 	}}
 	installDepthCaller(t, caller)
 	deps.Out.w = failingWriter{}
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	if err == nil || !strings.Contains(err.Error(), "write failed") {
 		t.Fatalf("err = %v, want emit failure", err)
@@ -761,7 +761,7 @@ func (c *cancelOnCallCaller) CallTool(ctx context.Context, productID, toolName s
 
 func TestCrossPlatformCoverageRunDriveListDepthCancelledInsidePagination(t *testing.T) {
 	useDriveDepthArgs(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	t.Cleanup(cancel)
 	route := newDrivePanDepthRoute()
 	baseParse := route.parsePage
@@ -773,7 +773,7 @@ func TestCrossPlatformCoverageRunDriveListDepthCancelledInsidePagination(t *test
 		{text: `{"items":[{"fileId":"fX","name":"x.txt","type":"FILE"}],"nextToken":"more"}`},
 	}}
 	out := installDepthCaller(t, caller)
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	cmd.SetContext(ctx)
 	err := runDriveListDepth(cmd, route, map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	var cancelErr *driveDepthCancelledError
@@ -788,7 +788,7 @@ func TestCrossPlatformCoverageRunDriveListDepthCancelledInsidePagination(t *test
 
 func TestCrossPlatformCoverageRunDriveListDepthCancelledAfterFetch(t *testing.T) {
 	useDriveDepthArgs(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	t.Cleanup(cancel)
 	caller := &cancelOnCallCaller{
 		scriptedToolCaller: scriptedToolCaller{steps: []scriptedToolStep{
@@ -802,7 +802,7 @@ func TestCrossPlatformCoverageRunDriveListDepthCancelledAfterFetch(t *testing.T)
 	out := &bytes.Buffer{}
 	deps.Out.w = out
 	deps.Out.errW = io.Discard
-	cmd := &cobra.Command{Use: "list"}
+	cmd := legacyCommand(&cobra.Command{Use: "list"})
 	cmd.SetContext(ctx)
 	err := runDriveListDepth(cmd, newDrivePanDepthRoute(), map[string]any{}, "", 3, "", true, 0, driveListFilter{})
 	var cancelErr *driveDepthCancelledError

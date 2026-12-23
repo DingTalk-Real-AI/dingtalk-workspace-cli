@@ -361,7 +361,7 @@ func TestFriendRequestSendExecuteMapsRemark(t *testing.T) {
 	if err := decl.Validate(rt); err != nil {
 		t.Fatalf("valid flags rejected: %v", err)
 	}
-	if err := decl.Execute(rt); err != nil {
+	if err := shortcut.ExecuteDeclarationForTest(decl, rt); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	if caller.calls != 1 || caller.tool != "send_friend_request" {
@@ -527,7 +527,7 @@ func executeFriendShortcutForEnvelope(t *testing.T, decl shortcut.Shortcut, call
 	if err := decl.Validate(rt); err != nil {
 		return nil, err
 	}
-	if err := decl.Execute(rt); err != nil {
+	if err := shortcut.ExecuteDeclarationForTest(decl, rt); err != nil {
 		return nil, err
 	}
 	code, emitted, err := output.EmitStoredResult(cmd)

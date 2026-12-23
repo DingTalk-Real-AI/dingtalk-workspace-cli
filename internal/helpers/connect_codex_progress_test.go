@@ -57,7 +57,7 @@ func TestCrossPlatformCoverageCodexProgressRuntimeIntegration(t *testing.T) {
 			if resumed {
 				f.sessions.setThreadID(codexManagedConversationKey("conversation"), "thread")
 			}
-			answer, err := f.forwardProgress(context.Background(), "conversation", "question", func(p agentProgress) { emitted = append(emitted, p) })
+			answer, err := f.forwardProgress(legacyTestContext(), "conversation", "question", func(p agentProgress) { emitted = append(emitted, p) })
 			if err != nil || answer != "最终答案" || len(emitted) != 1 {
 				t.Fatalf("reply=%s progress=%v err=%v", answer, emitted, err)
 			}
@@ -93,7 +93,7 @@ func TestCrossPlatformCoverageCodexProgressRuntimeIntegration(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageCodexProgressInterruptedIsNotSuccess(t *testing.T) {
-	ctx := context.WithValue(context.Background(), agentProgressKey{}, func(agentProgress) {})
+	ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(agentProgress) {})
 	c := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":{"status":"interrupted","items":[{"type":"agentMessage","text":"partial"}]}}`)})
 	if _, err := c.runTurn(ctx, "thread", "question", nil, nil); err == nil {
 		t.Fatal("interrupted turn was reported as success")
@@ -109,7 +109,7 @@ func TestCrossPlatformCoverageCodexProgressRequiresCompletedConfirmation(t *test
 		{"in_progress", `{"status":"inProgress","items":[{"type":"agentMessage","text":"已有最终正文"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.WithValue(context.Background(), agentProgressKey{}, func(agentProgress) {})
+			ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(agentProgress) {})
 			c := unitCodexClient(&bufferWriteCloser{},
 				codexRPCMessage{Method: "item/agentMessage/delta", Params: json.RawMessage(`{"threadId":"thread","delta":"已有流式正文"}`)},
 				codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":` + tc.turn + `}`)},
@@ -134,7 +134,7 @@ func TestCrossPlatformCoverageCodexManagedThreadResetAndCancelledFrames(t *testi
 	if f.sessions.threadID("conv") != "" || f.sessions.threadID(codexManagedConversationKey("conv")) != "" {
 		t.Fatal("reset left managed history")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	c := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{Method: "turn/completed"})
 	if _, err := c.next(ctx); err != context.Canceled {
@@ -185,7 +185,7 @@ func TestCrossPlatformCoverageCodexProgressFinalAnswerIsNotPreview(t *testing.T)
 	answer := strings.Repeat("完整结果", 20000)
 	completed, _ := json.Marshal(map[string]any{"threadId": "thread", "turn": map[string]any{"status": "completed", "items": []map[string]any{{"type": "agentMessage", "text": answer}}}})
 	c := unitCodexClient(&bufferWriteCloser{}, codexRPCMessage{Method: "turn/completed", Params: completed})
-	ctx := context.WithValue(context.Background(), agentProgressKey{}, func(agentProgress) {})
+	ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(agentProgress) {})
 	actual, err := c.runTurn(ctx, "thread", "question", nil, nil)
 	if err != nil || actual != answer {
 		t.Fatalf("final answer truncated: length=%d err=%v", len(actual), err)

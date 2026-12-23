@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/netpolicy"
 	"io"
 	"log/slog"
@@ -90,6 +91,9 @@ var supportedProtocolVersions = []string{
 }
 
 type Client struct {
+	sharedTransport  bool
+	requestScoped    bool
+	allowHTTP        bool
 	HTTPClient       *http.Client
 	MaxRetries       int
 	RetryDelay       time.Duration
@@ -442,7 +446,17 @@ func defaultTransport() *http.Transport {
 	}
 }
 
-func NewClient(httpClient *http.Client) *Client {
+func NewClient(httpClient *http.Client, shared ...*http.Transport) *Client {
+	if httpClient != nil {
+		copy := *httpClient
+		httpClient = &copy
+	}
+	if len(shared) > 0 && shared[0] != nil {
+		if httpClient == nil {
+			httpClient = &http.Client{Timeout: defaultHTTPTimeout}
+		}
+		httpClient.Transport = shared[0]
+	}
 	if httpClient == nil {
 		httpClient = &http.Client{
 			Timeout:       defaultHTTPTimeout,
@@ -458,10 +472,11 @@ func NewClient(httpClient *http.Client) *Client {
 		}
 	}
 	return &Client{
-		HTTPClient:    httpClient,
-		MaxRetries:    defaultMaxRetries,
-		RetryDelay:    defaultRetryDelay,
-		RetryMaxDelay: defaultRetryMaxDelay,
+		HTTPClient:      httpClient,
+		sharedTransport: len(shared) > 0 && shared[0] != nil,
+		MaxRetries:      defaultMaxRetries,
+		RetryDelay:      defaultRetryDelay,
+		RetryMaxDelay:   defaultRetryMaxDelay,
 	}
 }
 
@@ -515,7 +530,8 @@ func sameOrigin(left, right *url.URL) bool {
 // to use concurrently with the original.
 func (c *Client) WithAuth(token string, headers map[string]string) *Client {
 	return &Client{
-		HTTPClient:       c.HTTPClient,
+		HTTPClient:      c.HTTPClient,
+		sharedTransport: c.sharedTransport, requestScoped: c.requestScoped, allowHTTP: c.allowHTTP,
 		MaxRetries:       c.MaxRetries,
 		RetryDelay:       c.RetryDelay,
 		RetryMaxDelay:    c.RetryMaxDelay,
@@ -555,7 +571,7 @@ func (c *Client) WithHTTPTimeout(timeout time.Duration) *Client {
 	}
 	httpCopy := *c.HTTPClient
 	httpCopy.Timeout = timeout
-	if transport, ok := c.HTTPClient.Transport.(*http.Transport); ok && transport != nil {
+	if transport, ok := c.HTTPClient.Transport.(*http.Transport); ok && transport != nil && !c.sharedTransport {
 		transportCopy := transport.Clone()
 		transportCopy.ResponseHeaderTimeout = timeout
 		httpCopy.Transport = transportCopy
@@ -1168,7 +1184,7 @@ func (c *Client) isEndpointTrusted(endpoint string) bool {
 		if !strings.EqualFold(parsed.Scheme, "http") {
 			return false
 		}
-		if os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") != "1" {
+		if (c.requestScoped && !c.allowHTTP) || (!c.requestScoped && os.Getenv("DWS_ALLOW_HTTP_ENDPOINTS") != "1") {
 			return false
 		}
 		// Even with the bypass, only allow loopback addresses.
@@ -1195,6 +1211,9 @@ func (c *Client) isEndpointTrusted(endpoint string) bool {
 func (c *Client) trustedDomainsList() []string {
 	if len(c.TrustedDomains) > 0 {
 		return c.TrustedDomains
+	}
+	if c.requestScoped {
+		return strings.Split(defaultTrustedDomains, ",")
 	}
 	if envVal := strings.TrimSpace(os.Getenv(trustedDomainsEnv)); envVal != "" {
 		return strings.Split(envVal, ",")
@@ -1534,4 +1553,22 @@ func discoveryActions(snapshotPath string) []string {
 	}
 	_ = snapshotPath
 	return actions
+}
+
+// NewClientForContext binds a request to the runtime's frozen host trust and pool.
+func NewClientForContext(ctx context.Context, client *http.Client) *Client {
+	ec, ok := execctx.From(ctx)
+	if !ok || ec.Mode != execctx.ModeServer {
+		return NewClient(client)
+	}
+	c := NewClient(client, ec.HTTPTransport)
+	c.requestScoped = true
+	c.allowHTTP = ec.AllowHTTPEndpoints
+	c.Stderr = ec.IO.Err
+	for _, domain := range ec.HTTPTrustedDomains {
+		if strings.TrimSpace(domain) != "" {
+			c.TrustedDomains = append(c.TrustedDomains, domain)
+		}
+	}
+	return c
 }

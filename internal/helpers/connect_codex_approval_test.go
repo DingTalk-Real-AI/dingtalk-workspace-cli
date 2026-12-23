@@ -24,7 +24,7 @@ func TestCrossPlatformCoverageCodexApprovalProtocol(t *testing.T) {
 	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"} {
 		for _, allow := range []bool{false, true} {
 			t.Run(method+"/"+jsonScalar(allow), func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				ctx, cancel := context.WithTimeout(legacyTestContext(), time.Second)
 				defer cancel()
 				called := false
 				ctx = context.WithValue(ctx, codexApprovalKey{}, codexApprovalHandler(func(_ context.Context, m string, p json.RawMessage) bool {
@@ -95,7 +95,7 @@ func TestCrossPlatformCoverageCodexApprovalProtocol(t *testing.T) {
 func TestCrossPlatformCoverageCodexApprovalResolution(t *testing.T) {
 	for _, scenario := range []string{"resolved", "cancelled", "send-error", "duplicate", "wrong-turn", "unknown", "disabled"} {
 		t.Run(scenario, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), 100*time.Millisecond)
 			defer cancel()
 			ctx = context.WithValue(ctx, codexApprovalKey{}, codexApprovalHandler(func(ctx context.Context, _ string, _ json.RawMessage) bool {
 				if scenario == "resolved" || scenario == "cancelled" {
@@ -119,7 +119,7 @@ func TestCrossPlatformCoverageCodexApprovalResolution(t *testing.T) {
 				msg.Params = json.RawMessage(`{"threadId":"thread","turnId":"other","itemId":"item"}`)
 			}
 			if scenario == "disabled" {
-				ctx = context.Background()
+				ctx = legacyTestContext()
 			}
 			started := c.startApproval(ctx, msg, "thread", "turn")
 			if scenario == "unknown" || scenario == "wrong-turn" || scenario == "disabled" {
@@ -164,7 +164,7 @@ func TestCrossPlatformCoverageCodexApprovalResolution(t *testing.T) {
 func TestCrossPlatformCoverageCodexDesktopApproval(t *testing.T) {
 	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"} {
 		t.Run(method, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), time.Second)
 			defer cancel()
 			ctx = context.WithValue(ctx, codexApprovalKey{}, codexApprovalHandler(func(context.Context, string, json.RawMessage) bool { return true }))
 			a := newCodexDesktopApprovals(ctx)
@@ -215,7 +215,7 @@ func TestCrossPlatformCoverageCodexDesktopApproval(t *testing.T) {
 		})
 	}
 	// 已在 Codex 回答/撤销的请求应取消卡片等待。
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 	ctx = context.WithValue(ctx, codexApprovalKey{}, codexApprovalHandler(func(ctx context.Context, _ string, _ json.RawMessage) bool { <-ctx.Done(); return false }))
 	a := newCodexDesktopApprovals(ctx)
@@ -228,7 +228,7 @@ func TestCrossPlatformCoverageCodexDesktopApproval(t *testing.T) {
 	if err := a.update(ctx, c, nil, "turn"); err != nil || len(a.waits) != 0 {
 		t.Fatal("stale approval retained")
 	}
-	if err := newCodexDesktopApprovals(context.Background()).update(ctx, c, nil, ""); err != nil {
+	if err := newCodexDesktopApprovals(legacyTestContext()).update(ctx, c, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -236,7 +236,7 @@ func TestCrossPlatformCoverageCodexDesktopApproval(t *testing.T) {
 func TestCrossPlatformCoverageCodexApprovalCleanupAndForwarder(t *testing.T) {
 	for _, scenario := range []string{"resolved", "turn-finished"} {
 		t.Run(scenario, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			ctx, cancel := context.WithTimeout(legacyTestContext(), time.Second)
 			defer cancel()
 			entered := make(chan struct{})
 			ctx = context.WithValue(ctx, codexApprovalKey{}, codexApprovalHandler(func(ctx context.Context, _ string, _ json.RawMessage) bool {
@@ -271,7 +271,7 @@ func TestCrossPlatformCoverageCodexApprovalCleanupAndForwarder(t *testing.T) {
 	writer := &bufferWriteCloser{}
 	c := unitCodexClient(writer, codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(`{}`)}, codexRPCMessage{ID: codexIntPtr(2), Result: json.RawMessage(`{"thread":{"id":"thread"}}`)}, codexRPCMessage{ID: codexIntPtr(3), Result: json.RawMessage(`{"turn":{"id":"turn"}}`)}, codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":{"status":"completed","items":[{"type":"agentMessage","text":"done"}]}}`)})
 	testseam.Swap(t, &codexNewAppServerClient, func(context.Context, string, []string, string) (*codexAppServerClient, error) { return c, nil })
-	ctx := context.WithValue(context.Background(), codexApprovalKey{}, codexApprovalHandler(func(context.Context, string, json.RawMessage) bool { return false }))
+	ctx := context.WithValue(legacyTestContext(), codexApprovalKey{}, codexApprovalHandler(func(context.Context, string, json.RawMessage) bool { return false }))
 	f := &codexAppServerForwarder{developerInstructions: "employee"}
 	if _, err := f.forwardAppServer(ctx, "conversation", "hello", nil, nil); err != nil {
 		t.Fatal(err)
@@ -279,8 +279,8 @@ func TestCrossPlatformCoverageCodexApprovalCleanupAndForwarder(t *testing.T) {
 	if !strings.Contains(writer.String(), `"approvalPolicy":"on-request"`) || !strings.Contains(writer.String(), `"approvalsReviewer":"auto_review"`) {
 		t.Fatal("thread did not default to auto review")
 	}
-	a := newCodexDesktopApprovals(context.WithValue(context.Background(), codexApprovalKey{}, codexApprovalHandler(func(ctx context.Context, _ string, _ json.RawMessage) bool { <-ctx.Done(); return false })))
-	if err := a.update(context.Background(), &codexDesktopClient{thread: "thread"}, []codexDesktopApproval{{ID: json.RawMessage(`1`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread","turnId":"turn","itemId":"item"}`)}}, "turn"); err != nil {
+	a := newCodexDesktopApprovals(context.WithValue(legacyTestContext(), codexApprovalKey{}, codexApprovalHandler(func(ctx context.Context, _ string, _ json.RawMessage) bool { <-ctx.Done(); return false })))
+	if err := a.update(legacyTestContext(), &codexDesktopClient{thread: "thread"}, []codexDesktopApproval{{ID: json.RawMessage(`1`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread","turnId":"turn","itemId":"item"}`)}}, "turn"); err != nil {
 		t.Fatal(err)
 	}
 	a.close()

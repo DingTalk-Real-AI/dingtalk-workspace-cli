@@ -60,11 +60,11 @@ func TestCrossPlatformCoverageDriveMirrorCoverageGaps(t *testing.T) {
 		root := t.TempDir()
 		remote := map[string]*remoteFile{"A.txt": {RelPath: "A.txt"}, "a.txt": {RelPath: "a.txt"}}
 		testseam.Swap(t, &deps, &Deps{Out: &Formatter{w: failingWriter{}}})
-		if err := printDrivePullDryRun(root, ifExistsSkip, remote, []string{"A.txt", "a.txt"}, true); err == nil {
+		if err := printDrivePullDryRun(legacyTestContext(), root, ifExistsSkip, remote, []string{"A.txt", "a.txt"}, true); err == nil {
 			t.Fatal("pull dry-run preflight must propagate output failure")
 		}
 		local := []localPushFile{{RelPath: "a.txt"}}
-		if err := printDrivePushDryRun(ifExistsSkip,
+		if err := printDrivePushDryRun(legacyTestContext(), ifExistsSkip,
 			map[string]*remoteFile{"A.txt": {RelPath: "A.txt"}}, map[string]string{"": "ROOT"}, nil, local); err == nil {
 			t.Fatal("push dry-run preflight must propagate output failure")
 		}
@@ -99,14 +99,14 @@ func TestCrossPlatformCoverageDriveMirrorCoverageGaps(t *testing.T) {
 			"smart.txt": {RelPath: "smart.txt", ModifiedTime: smartMTime - 1, ModifiedTimeValid: true},
 		}
 		testseam.Swap(t, &deps, &Deps{Out: &Formatter{w: io.Discard}})
-		if err := printDrivePullDryRunWithPreflight(root, ifExistsSkip, remote, []string{"skip.txt"}, false, nil); err != nil {
+		if err := printDrivePullDryRunWithPreflight(legacyTestContext(), root, ifExistsSkip, remote, []string{"skip.txt"}, false, nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := printDrivePullDryRunWithPreflight(root, ifExistsSmart, remote, []string{"smart.txt"}, false, nil); err != nil {
+		if err := printDrivePullDryRunWithPreflight(legacyTestContext(), root, ifExistsSmart, remote, []string{"smart.txt"}, false, nil); err != nil {
 			t.Fatal(err)
 		}
 		remote["smart.txt"] = &remoteFile{RelPath: "smart.txt"}
-		if err := printDrivePullDryRunWithPreflight(root, ifExistsSmart, remote, []string{"smart.txt"}, false, nil); err != nil {
+		if err := printDrivePullDryRunWithPreflight(legacyTestContext(), root, ifExistsSmart, remote, []string{"smart.txt"}, false, nil); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -117,7 +117,7 @@ func TestCrossPlatformCoverageDriveMirrorCoverageGaps(t *testing.T) {
 		testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 		testseam.Swap(t, &os.Args, []string{"dws", "drive"})
 		testseam.Swap(t, &pullMkdirAll, func(string, os.FileMode) error { return errTestDownload })
-		if action, err := pullOneFile(context.Background(), "", &remoteFile{FileID: "F"},
+		if action, err := pullOneFile(legacyTestContext(), "", &remoteFile{FileID: "F"},
 			filepath.Join(root, "blocked", "x.txt"), ifExistsOverwrite); action != pullActionFailed || err == nil {
 			t.Fatalf("mkdir failure = (%q, %v)", action, err)
 		}
@@ -129,7 +129,7 @@ func TestCrossPlatformCoverageDriveMirrorCoverageGaps(t *testing.T) {
 		swapPullDownloadPath(t, func(_ context.Context, _ string, _ map[string]string, dest string) error {
 			return os.WriteFile(dest, []byte("remote"), 0o644)
 		})
-		if action, err := pullOneFile(context.Background(), "", &remoteFile{FileID: "F"},
+		if action, err := pullOneFile(legacyTestContext(), "", &remoteFile{FileID: "F"},
 			filepath.Join(targetDir, "target.txt"), ifExistsOverwrite); action != pullActionFailed || err == nil {
 			t.Fatalf("replace failure = (%q, %v)", action, err)
 		}
@@ -142,7 +142,7 @@ func TestCrossPlatformCoverageDriveMirrorCoverageGaps(t *testing.T) {
 			t.Skipf("symlink unsupported: %v", err)
 		}
 		res := &driveSyncResult{}
-		syncPullFile(res, context.Background(), "", &remoteFile{FileID: "F"}, root, "sub/a.txt", syncDirectionPull)
+		syncPullFile(res, legacyTestContext(), "", &remoteFile{FileID: "F"}, root, "sub/a.txt", syncDirectionPull)
 		if res.Summary.Failed != 1 {
 			t.Fatalf("escape failed = %d", res.Summary.Failed)
 		}
@@ -154,7 +154,7 @@ func TestCrossPlatformCoverageDriveMirrorCoverageGaps(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(root, "sub")); err != nil {
 			t.Skipf("symlink unsupported: %v", err)
 		}
-		action, err := pullRemoteFile(context.Background(), "", &remoteFile{FileID: "F"}, root,
+		action, err := pullRemoteFile(legacyTestContext(), "", &remoteFile{FileID: "F"}, root,
 			"sub/a.txt", ifExistsOverwrite)
 		if action != pullActionFailed || err == nil {
 			t.Fatalf("pull remote TOCTOU guard = (%q, %v)", action, err)

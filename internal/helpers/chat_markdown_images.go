@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,10 @@ var markdownImageSpan = markdownImageDestinationSpan
 
 // ResolveMarkdownLocalImages preserves source Markdown and changes only image destinations.
 func ResolveMarkdownLocalImages(ctx context.Context, body string, opts MarkdownImageOptions) (string, MarkdownImageReport, error) {
-	refs, report, err := collectMarkdownImageRefs(body, opts.SafePath)
+	if execctx.IsServerMode(ctx) {
+		opts.SafePath = func(path string) (string, error) { return execctx.ResolvePath(ctx, path) }
+	}
+	refs, report, err := collectMarkdownImageRefs(body, opts.SafePath, ctx)
 	if err != nil || len(refs) == 0 {
 		return body, report, err
 	}
@@ -58,7 +62,7 @@ func ResolveMarkdownLocalImages(ctx context.Context, body string, opts MarkdownI
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	images, paths, err := prepareMarkdownImages(refs)
+	images, paths, err := prepareMarkdownImagesContext(ctx, refs)
 	if err != nil {
 		return "", report, err
 	}
@@ -80,7 +84,7 @@ func ResolveMarkdownLocalImages(ctx context.Context, body string, opts MarkdownI
 	return replaceMarkdownImageRefs(body, refs), report, nil
 }
 
-func collectMarkdownImageRefs(body string, safePath func(string) (string, error)) ([]markdownImageRef, MarkdownImageReport, error) {
+func collectMarkdownImageRefs(body string, safePath func(string) (string, error), contexts ...context.Context) ([]markdownImageRef, MarkdownImageReport, error) {
 	var report MarkdownImageReport
 	if !strings.Contains(body, "![") {
 		return nil, report, nil
@@ -122,7 +126,12 @@ func collectMarkdownImageRefs(body string, safePath func(string) (string, error)
 				}
 				value = resolved
 			}
-			absolute, spanErr := markdownImageAbsPath(value)
+			var absolute string
+			if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+				absolute, spanErr = execctx.ResolvePath(contexts[0], value)
+			} else {
+				absolute, spanErr = markdownImageAbsPath(value)
+			}
 			if spanErr != nil {
 				return ast.WalkStop, errors.New("无法解析本地图片路径。请检查 DWS 进程工作目录是否可访问")
 			}

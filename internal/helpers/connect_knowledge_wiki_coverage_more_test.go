@@ -1,14 +1,13 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"os"
 	"testing"
 )
 
 func TestCrossPlatformCoverageWikiPullRemainingCoverage(t *testing.T) {
-	ctx := context.Background()
+	ctx := legacyTestContext()
 	if _, err := pullWikiDocs(ctx, fakeWikiFetcher{readErrFor: map[string]error{"doc": errors.New("read")}}, knowledgeSource{kind: knowledgeSourceDoc, ref: "doc"}); err == nil {
 		t.Fatal("single doc read error returned nil")
 	}
@@ -66,12 +65,12 @@ func TestCrossPlatformCoverageWikiCacheFailureRemainingCoverage(t *testing.T) {
 	wikiRemoveAll = func(string) error { return boom }
 	wikiMkdirAll = originalMkdir
 	wikiWriteFile = originalWrite
-	if kb := loadWikiKnowledgeBase(context.Background(), fetcher, knowledgeSource{kind: knowledgeSourceDoc, ref: "doc"}, t.TempDir(), nil); len(kb.chunks) == 0 {
+	if kb := loadWikiKnowledgeBase(legacyTestContext(), fetcher, knowledgeSource{kind: knowledgeSourceDoc, ref: "doc"}, t.TempDir(), nil); len(kb.chunks) == 0 {
 		t.Fatal("write failure did not build in memory")
 	}
 	wikiRemoveAll = originalRemove
 	wikiLoadKnowledgeBase = func(string) (*knowledgeBase, error) { return nil, boom }
-	if kb := loadWikiKnowledgeBase(context.Background(), fetcher, knowledgeSource{kind: knowledgeSourceDoc, ref: "doc"}, t.TempDir(), nil); kb == nil || len(kb.chunks) != 0 {
+	if kb := loadWikiKnowledgeBase(legacyTestContext(), fetcher, knowledgeSource{kind: knowledgeSourceDoc, ref: "doc"}, t.TempDir(), nil); kb == nil || len(kb.chunks) != 0 {
 		t.Fatalf("load failure base = %#v", kb)
 	}
 }

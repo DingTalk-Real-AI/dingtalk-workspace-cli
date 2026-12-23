@@ -144,7 +144,7 @@ func submitRobotCreateTask(runner executor.Runner, cmd *cobra.Command, name, rob
 		"previewMediaId": "",
 	}
 	inv := executor.NewHelperInvocation(cobracmd.LegacyCommandPath(cmd), devAppProduct, devAppRobotSubmitTool, params)
-	res, err := runner.Run(cmd.Context(), inv)
+	res, err := runner.Run(CommandContext(cmd), inv)
 	if err != nil {
 		return "", err
 	}
@@ -160,7 +160,7 @@ func pollRobotCreateResult(runner executor.Runner, cmd *cobra.Command, taskID st
 	const maxAttempts = 10
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		inv := executor.NewHelperInvocation(cobracmd.LegacyCommandPath(cmd), devAppProduct, devAppRobotResultTool, map[string]any{"taskId": taskID})
-		res, err := runner.Run(cmd.Context(), inv)
+		res, err := runner.Run(CommandContext(cmd), inv)
 		if err != nil {
 			return connectCreds{}, err
 		}
@@ -176,7 +176,7 @@ func pollRobotCreateResult(runner executor.Runner, cmd *cobra.Command, taskID st
 		}
 		if attempt < maxAttempts {
 			fmt.Fprintf(out, "  建号进行中（%d/%d，状态=%s），稍候…\n", attempt, maxAttempts, status)
-			_ = connectOnboardingSleep(cmd.Context(), 3*time.Second)
+			_ = connectOnboardingSleep(CommandContext(cmd), 3*time.Second)
 		}
 	}
 	return connectCreds{}, apperrors.NewInternal(fmt.Sprintf("建号结果轮询超时，taskId=%s；可稍后用 `dws dev app robot result --task-id %s` 继续查询", taskID, taskID))

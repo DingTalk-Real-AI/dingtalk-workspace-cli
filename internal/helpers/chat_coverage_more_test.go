@@ -173,36 +173,36 @@ func TestCrossPlatformCoverageChatContactMappingCoverage(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageResolveOpenDingTalkIDsCoverage(t *testing.T) {
-	if id, err := resolveOpenDingTalkID(context.Background(), helperCurrentDOpenID); err != nil || id != helperCurrentDOpenID {
+	if id, err := resolveOpenDingTalkID(legacyTestContext(), helperCurrentDOpenID); err != nil || id != helperCurrentDOpenID {
 		t.Fatalf("direct ID = %q, %v", id, err)
 	}
-	if _, err := resolveOpenDingTalkID(context.Background(), ""); err == nil {
+	if _, err := resolveOpenDingTalkID(legacyTestContext(), ""); err == nil {
 		t.Fatal("empty ID unexpectedly resolved")
 	}
-	if ids, err := resolveOpenDingTalkIDs(context.Background(), []string{" " + helperCurrentDOpenID + " ", ""}); err != nil || ids[0] != helperCurrentDOpenID {
+	if ids, err := resolveOpenDingTalkIDs(legacyTestContext(), []string{" " + helperCurrentDOpenID + " ", ""}); err != nil || ids[0] != helperCurrentDOpenID {
 		t.Fatalf("direct IDs = %#v, %v", ids, err)
 	}
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{"result":[{"userId":"u1","openDingTalkId":"` + helperCurrentDOpenID2 + `"}]}`}}}
 	installScriptedCaller(t, caller)
-	if ids, err := resolveOpenDingTalkIDs(context.Background(), []string{"u1", "u1"}); err != nil || ids[1] != helperCurrentDOpenID2 {
+	if ids, err := resolveOpenDingTalkIDs(legacyTestContext(), []string{"u1", "u1"}); err != nil || ids[1] != helperCurrentDOpenID2 {
 		t.Fatalf("resolved IDs = %#v, %v", ids, err)
 	}
 	caller.steps = []scriptedToolStep{{text: `{}`}, {text: `{}`}}
 	caller.index = 0
-	_, _ = resolveOpenDingTalkID(context.Background(), "missing")
+	_, _ = resolveOpenDingTalkID(legacyTestContext(), "missing")
 	caller.steps = []scriptedToolStep{{err: errors.New("contact")}, {err: errors.New("fallback")}}
 	caller.index = 0
-	_, _ = resolveOpenDingTalkIDs(context.Background(), []string{"missing"})
+	_, _ = resolveOpenDingTalkIDs(legacyTestContext(), []string{"missing"})
 	caller.steps = []scriptedToolStep{{text: `{`}}
 	caller.index = 0
-	_, _ = lookupOpenDingTalkIDsByUserID(context.Background(), []string{"u1"})
+	_, _ = lookupOpenDingTalkIDsByUserID(legacyTestContext(), []string{"u1"})
 
 	caller.steps = []scriptedToolStep{
 		{text: `{"result":[{"userId":"u2","name":"Alice"}]}`},
 		{text: `{"result":[{"userId":"u2","openDingTalkId":"D2"}]}`},
 	}
 	caller.index = 0
-	if got, err := lookupOpenDingTalkIDsByUserID(context.Background(), []string{"", "u2"}); err != nil || got["u2"] != "D2" {
+	if got, err := lookupOpenDingTalkIDsByUserID(legacyTestContext(), []string{"", "u2"}); err != nil || got["u2"] != "D2" {
 		t.Fatalf("aisearch mapping = %#v, %v", got, err)
 	}
 
@@ -212,13 +212,13 @@ func TestCrossPlatformCoverageResolveOpenDingTalkIDsCoverage(t *testing.T) {
 		{text: `{"result":[{"userId":"u3","openDingTalkId":"D3"}]}`},
 	}
 	caller.index = 0
-	if got, err := lookupOpenDingTalkIDsByUserID(context.Background(), []string{"u3"}); err != nil || got["u3"] != "D3" {
+	if got, err := lookupOpenDingTalkIDsByUserID(legacyTestContext(), []string{"u3"}); err != nil || got["u3"] != "D3" {
 		t.Fatalf("contact fallback mapping = %#v, %v", got, err)
 	}
 
 	caller.steps = []scriptedToolStep{{text: `{}`}, {text: `{`}}
 	caller.index = 0
-	if _, err := lookupOpenDingTalkIDsByUserID(context.Background(), []string{"u4"}); err == nil {
+	if _, err := lookupOpenDingTalkIDsByUserID(legacyTestContext(), []string{"u4"}); err == nil {
 		t.Fatal("invalid fallback response returned nil")
 	}
 
@@ -228,7 +228,7 @@ func TestCrossPlatformCoverageResolveOpenDingTalkIDsCoverage(t *testing.T) {
 		{text: `{}`},
 	}
 	caller.index = 0
-	if got, err := lookupOpenDingTalkIDsByUserID(context.Background(), []string{"u5"}); err != nil || got["u5"] != "" {
+	if got, err := lookupOpenDingTalkIDsByUserID(legacyTestContext(), []string{"u5"}); err != nil || got["u5"] != "" {
 		t.Fatalf("duplicate-keyword fallback = %#v, %v", got, err)
 	}
 
@@ -237,13 +237,13 @@ func TestCrossPlatformCoverageResolveOpenDingTalkIDsCoverage(t *testing.T) {
 		{text: `{}`},
 	}
 	caller.index = 0
-	if got, err := lookupOpenDingTalkIDsByUserID(context.Background(), []string{"u6", "u7"}); err != nil || got["u6"] != "D6" {
+	if got, err := lookupOpenDingTalkIDsByUserID(legacyTestContext(), []string{"u6", "u7"}); err != nil || got["u6"] != "D6" {
 		t.Fatalf("partially mapped fallback = %#v, %v", got, err)
 	}
 
 	caller.steps = []scriptedToolStep{{text: `{`}}
 	caller.index = 0
-	if err := lookupOpenDingTalkIDsByAisearchPerson(context.Background(), "bad", map[string]string{}, map[string]string{}); err == nil {
+	if err := lookupOpenDingTalkIDsByAisearchPerson(legacyTestContext(), "bad", map[string]string{}, map[string]string{}); err == nil {
 		t.Fatal("invalid aisearch response returned nil")
 	}
 }
@@ -387,7 +387,7 @@ func TestCrossPlatformCoverageUploadConversationLocalFileCoverage(t *testing.T) 
 			caller := &scriptedToolCaller{steps: tc.steps}
 			installScriptedCaller(t, caller)
 			httpPutFile = func(context.Context, string, map[string]string, string, int64) error { return tc.put }
-			_, _ = uploadConversationLocalFile(context.Background(), map[string]any{"target": "id"}, meta, "uuid")
+			_, _ = uploadConversationLocalFile(legacyTestContext(), map[string]any{"target": "id"}, meta, "uuid")
 		})
 	}
 }
@@ -639,12 +639,12 @@ func TestCrossPlatformCoverageGuardGroupOwnerRemovalCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &scriptedToolCaller{steps: tc.steps}
 			installScriptedCaller(t, caller)
-			_ = guardGroupOwnerRemoval(context.Background(), "group", tc.remove)
+			_ = guardGroupOwnerRemoval(legacyTestContext(), "group", tc.remove)
 		})
 	}
 	caller := &scriptedToolCaller{steps: []scriptedToolStep{{text: `{}`}}}
 	installScriptedCaller(t, caller)
-	if owner, err := groupOwnerOpenDingTalkID(context.Background(), "group"); err != nil || owner != "" {
+	if owner, err := groupOwnerOpenDingTalkID(legacyTestContext(), "group"); err != nil || owner != "" {
 		t.Fatalf("missing owner = %q, %v", owner, err)
 	}
 }
@@ -657,10 +657,10 @@ func TestCrossPlatformCoverageChatCommandFinalBranches(t *testing.T) {
 		installExampleGlobalFlags(root)
 		root.SilenceErrors = true
 		root.SilenceUsage = true
-		root.SetOut(io.Discard)
-		root.SetErr(io.Discard)
+		root.SetOut(GetFormatter().w)
+		root.SetErr(GetFormatter().errW)
 		root.SetArgs([]string{"chmod", "chat.message:send", "--conversation-id", "cid"})
-		if err := corecmd.ExecuteContextForTest(root, context.Background()); err == nil || !strings.Contains(err.Error(), "需要用户确认") {
+		if err := corecmd.ExecuteContextForTest(root, legacyTestContext()); err == nil || !strings.Contains(err.Error(), "需要用户确认") {
 			t.Fatalf("chmod without yes error = %v", err)
 		}
 	})

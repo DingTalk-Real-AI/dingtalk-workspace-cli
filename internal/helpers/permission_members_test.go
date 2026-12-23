@@ -2,9 +2,9 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"fmt"
-	"io"
+
 	"strings"
 	"testing"
 
@@ -349,8 +349,8 @@ func newNotifyCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error { return nil },
 	}
 	cmd.Flags().Bool("notify", false, "")
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	return cmd
@@ -589,7 +589,7 @@ func TestCrossPlatformCoverageNullToolResponseRendersEmptyObject(t *testing.T) {
 			installScriptedCaller(t, caller)
 			out := &bytes.Buffer{}
 			deps.Out.w = out
-			if err := callMCPToolInternalOptsContext(context.Background(), "drive", "update_permission", nil, false); err != nil {
+			if err := callMCPToolInternalOptsContext(legacyTestContext(), "drive", "update_permission", nil, false); err != nil {
 				t.Fatalf("null tool response should render as {}: %v", err)
 			}
 			if got := strings.TrimSpace(out.String()); got != "{}" {
@@ -604,7 +604,7 @@ func TestCrossPlatformCoverageNullToolResponseRendersEmptyObject(t *testing.T) {
 			installScriptedCaller(t, caller)
 			out := &bytes.Buffer{}
 			deps.Out.w = out
-			if err := callMCPToolInternalOptsContext(context.Background(), "drive", "update_node_permission", nil, false); err != nil {
+			if err := callMCPToolInternalOptsContext(legacyTestContext(), "drive", "update_node_permission", nil, false); err != nil {
 				t.Fatalf("null passthrough should not error: %v", err)
 			}
 			if got := strings.TrimSpace(out.String()); got != "null" {

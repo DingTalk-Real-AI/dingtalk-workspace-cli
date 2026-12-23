@@ -38,7 +38,7 @@ func htmlFallbackCommand(t *testing.T, filePath string) *cobra.Command {
 	oldArgs := os.Args
 	os.Args = []string{"dws", "doc"}
 	t.Cleanup(func() { os.Args = oldArgs })
-	cmd := &cobra.Command{Use: "import"}
+	cmd := legacyCommand(&cobra.Command{Use: "import"})
 	cmd.Flags().String("file", "", "")
 	cmd.Flags().String("name", "", "")
 	cmd.Flags().String("folder", "", "")

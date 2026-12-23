@@ -59,7 +59,7 @@ func outboundCallTestRoot(t *testing.T, caller edition.ToolCaller, args ...strin
 func TestCrossPlatformCoverageOutboundCallSingleInput(t *testing.T) {
 	caller := &outboundCallCapture{text: `{"taskId":"t"}`}
 	root := outboundCallTestRoot(t, caller, "create", "--callee", "fixture-user-id", "--task", " p ", "--opening", " g ", "--yes")
-	ctx := context.WithValue(context.Background(), outboundCallContextKey{}, "invocation")
+	ctx := context.WithValue(legacyTestContext(), outboundCallContextKey{}, "invocation")
 	leaf, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err != nil {
 		t.Fatal(err)

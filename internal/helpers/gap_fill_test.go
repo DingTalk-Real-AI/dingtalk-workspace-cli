@@ -48,7 +48,7 @@ func TestCrossPlatformCoverageConversationFileShortcutWrappersReuseNativeFlow(t 
 	}}
 	installScriptedCaller(t, caller)
 	commit, err := UploadConversationLocalFile(
-		context.Background(),
+		legacyTestContext(),
 		map[string]any{"openConversationId": "cid"},
 		meta,
 		"uuid",
@@ -79,7 +79,7 @@ func TestCrossPlatformCoverageReadToolNameContractAndHelperBoundary(t *testing.T
 		readResult:        textToolResult(`{"success":true}`),
 	}
 	installHelpersCoreDeps(t, caller)
-	if _, err := CallMCPReadToolTextOnServer("chat", "send_personal_message", nil); err == nil {
+	if _, err := CallMCPReadToolTextOnServerContext(legacyTestContext(), "chat", "send_personal_message", nil); err == nil {
 		t.Fatal("write tool was accepted by the read helper boundary")
 	}
 	if caller.readCalls != 0 || caller.calls != 0 {

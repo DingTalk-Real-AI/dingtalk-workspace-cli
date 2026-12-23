@@ -85,7 +85,7 @@ func TestCrossPlatformCoverageEmployeeCardCodexNativeImageProgress(t *testing.T)
 	)
 	testseam.Swap(t, &codexNewAppServerClient, func(context.Context, string, []string, string) (*codexAppServerClient, error) { return c, nil })
 	var progress []agentProgress
-	ctx := context.WithValue(context.Background(), agentProgressKey{}, func(p agentProgress) { progress = append(progress, p) })
+	ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(p agentProgress) { progress = append(progress, p) })
 	fwd := &codexAppServerForwarder{bin: "codex", sessions: newCodexThreadSessions("")}
 	attachments := []connectMediaAttachment{{LocalPath: "/fixture/image.png", MediaType: "image"}}
 	answer, err := forwardEmployeeTurn(ctx, fwd, "conversation", "请识别图片", attachments...)

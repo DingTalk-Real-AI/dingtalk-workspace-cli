@@ -25,6 +25,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
@@ -337,6 +338,9 @@ func resolveMCPRequestHeadersForRunner(ctx context.Context, runner executor.Runn
 }
 
 func resolveMCPRequestHeadersForRunnerWithRuntimeContext(ctx context.Context, runner executor.Runner, invocation executor.Invocation, endpoint string, rtCh <-chan runtimecontext.Result) map[string]string {
+	if execctx.IsServerMode(ctx) {
+		return serverMCPHeaders(ctx, invocation, endpoint)
+	}
 	if strings.EqualFold(strings.TrimSpace(invocation.CanonicalProduct), mcpMetaServerID) {
 		return resolveMCPMetaRequestHeadersWithRuntimeContext(endpoint, nil, rtCh)
 	}
@@ -349,6 +353,9 @@ func resolveMCPRequestHeadersForRunnerWithRuntimeContext(ctx context.Context, ru
 // MCP gateway. Independent published MCP transports remain outside the
 // delegator protocol.
 func resolvePublishedMCPRequestHeaders(ctx context.Context, runner executor.Runner, endpoint string) map[string]string {
+	if execctx.IsServerMode(ctx) {
+		return serverMCPHeaders(ctx, executor.Invocation{}, endpoint)
+	}
 	if !isTrustedDingTalkMCPGatewayEndpoint(endpoint) {
 		headers := resolveIdentityHeaders()
 		removeRuntimeContextHeader(headers)
@@ -416,4 +423,17 @@ func pluginRequestHeaders(pluginAuth *PluginAuth) map[string]string {
 		return nil
 	}
 	return headers
+}
+
+// Never collect machine runtime metadata or forward delegator fields on
+// discovery requests. Published endpoints outside the official gateway
+// receive no agent metadata.
+func serverMCPHeaders(ctx context.Context, inv executor.Invocation, endpoint string) map[string]string {
+	h := requestHeaders(ctx, inv)
+	removeRuntimeContextHeader(h)
+	if strings.EqualFold(strings.TrimSpace(inv.CanonicalProduct), mcpMetaServerID) || !isTrustedDingTalkMCPGatewayEndpoint(endpoint) {
+		removeAgentMetadataHeaders(h)
+		requestmeta.RemoveDelegatorHeaders(h)
+	}
+	return h
 }

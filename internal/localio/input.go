@@ -4,7 +4,9 @@
 package localio
 
 import (
+	"context"
 	"fmt"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,6 +26,9 @@ var (
 // File symlinks must resolve inside the current working directory and all input
 // forms are bounded to prevent accidental unbounded memory use.
 func ReadTextInput(spec string, stdin io.Reader, maxBytes int64) (string, error) {
+	return ReadTextInputContext(context.Background(), spec, stdin, maxBytes)
+}
+func ReadTextInputContext(ctx context.Context, spec string, stdin io.Reader, maxBytes int64) (string, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultTextInputLimit
 	}
@@ -49,6 +54,28 @@ func ReadTextInput(spec string, stdin io.Reader, maxBytes int64) (string, error)
 	path := strings.TrimSpace(strings.TrimPrefix(spec, "@"))
 	if path == "" {
 		return "", fmt.Errorf("LOCAL_INPUT_INVALID: @file 路径不能为空")
+	}
+	if execctx.IsServerMode(ctx) {
+		file, err := execctx.OpenFile(ctx, path, os.O_RDONLY, 0)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("LOCAL_INPUT_INVALID")
+		}
+		data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+		if err != nil {
+			return "", err
+		}
+		if int64(len(data)) > maxBytes {
+			return "", fmt.Errorf("LOCAL_INPUT_TOO_LARGE")
+		}
+		return string(data), nil
 	}
 	if filepath.IsAbs(path) {
 		return "", fmt.Errorf("LOCAL_INPUT_UNSAFE: @file 只接受工作目录内的相对路径")

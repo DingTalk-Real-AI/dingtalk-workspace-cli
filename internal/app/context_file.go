@@ -16,6 +16,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -147,7 +148,12 @@ func (r *contextRuntime) uploadContextFileWithSession(ctx context.Context, args 
 		}
 	}
 	path, _ := args["file"].(string)
-	f, err := openContextInput(path)
+	var f *os.File
+	if execctx.IsServerMode(ctx) {
+		f, err = execctx.OpenFile(ctx, path, os.O_RDONLY, 0)
+	} else {
+		f, err = openContextInput(path)
+	}
 	if err != nil {
 		return nil, apperrors.NewValidation("无法读取本地文件")
 	}

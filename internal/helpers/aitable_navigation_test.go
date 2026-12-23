@@ -4,7 +4,7 @@ package helpers
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -79,7 +79,7 @@ func TestCrossPlatformCoverageAitableGetNullableNavigationRuntime(t *testing.T) 
 			root := newAitableCommand()
 			installExampleGlobalFlags(root)
 			root.SetArgs(args)
-			if err := corecmd.ExecuteContextForTest(root, context.Background()); err != nil {
+			if err := corecmd.ExecuteContextForTest(root, legacyTestContext()); err != nil {
 				t.Fatal(err)
 			}
 			var result map[string]any

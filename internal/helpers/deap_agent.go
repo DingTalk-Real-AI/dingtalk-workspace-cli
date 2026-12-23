@@ -175,7 +175,7 @@ func newDeapAgentLoginCommand() *cobra.Command {
 			if commandDryRun(cmd) {
 				return nil
 			}
-			if deps == nil || deps.Caller == nil {
+			if Caller(CommandContext(cmd)) == nil {
 				return apperrors.NewInternal("MCP caller is not initialized")
 			}
 			return nil
@@ -685,9 +685,9 @@ func newDeapAgentTraceCommand() *cobra.Command {
 	})
 }
 
-func deapAgentCallWithProfile(_ *cobra.Command, tool string, args map[string]any) error {
+func deapAgentCallWithProfile(cmd *cobra.Command, tool string, args map[string]any) error {
 	deapAgentPrepareProfile(args)
-	return callMCPToolOnServer(deapAgentServerID, tool, args)
+	return CallMCPToolOnServerContext(CommandContext(cmd), deapAgentServerID, tool, args)
 }
 
 func deapAgentPrepareProfile(args map[string]any) {

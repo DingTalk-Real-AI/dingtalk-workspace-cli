@@ -35,8 +35,8 @@ func runContactUpdateCommand(t *testing.T, input string, args ...string) (*conta
 	root.PersistentFlags().Bool("yes", false, "skip confirmation")
 	RegisterCamelCaseAliases(root)
 	root.SetIn(strings.NewReader(input))
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
+	root.SetOut(GetFormatter().w)
+	root.SetErr(GetFormatter().errW)
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	root.SetArgs(args)

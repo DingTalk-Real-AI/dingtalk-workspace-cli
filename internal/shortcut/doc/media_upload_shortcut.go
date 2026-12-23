@@ -3,9 +3,11 @@
 package doc
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"io"
 	"os"
 
@@ -32,8 +34,10 @@ var MediaUpload = shortcut.Shortcut{
 		{Name: "mime-type", Type: shortcut.FlagString, Desc: "可选MIME类型，默认按扩展名"},
 	},
 	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"file"}, Description: "file必须为工作目录内的相对文件路径"}},
-	Validate:    func(rt *shortcut.RuntimeContext) error { return validateWorkspaceInputPath("file", rt.Str("file")) },
-	Execute:     executeMediaUpload,
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		return validateWorkspaceInputPath("file", rt.Str("file"), rt.Command().Context())
+	},
+	Execute: executeMediaUpload,
 }
 
 func mediaUploadContract() corecmd.ContractDecl {
@@ -43,8 +47,14 @@ func mediaUploadContract() corecmd.ContractDecl {
 	d.Result = &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, DataSchema: json.RawMessage(`{"type":"object","properties":{"preview_kind":{"type":"string","description":"dry-run的计划类型plan"},"nodeId":{"type":"string","description":"资源所属文档"},"resourceId":{"type":"string","description":"已上传资源ID"},"resourceUrl":{"type":"string","description":"同文档可引用的资源URL"},"fileName":{"type":"string","description":"资源名称"},"mimeType":{"type":"string","description":"资源MIME类型"},"size":{"type":"integer","description":"资源字节数"},"sha256":{"type":"string","description":"上传前与下载后相同的SHA256"},"verified":{"type":"boolean","description":"是否独立下载核对字节"},"executed":{"type":"boolean","description":"是否执行上传"},"inserted":{"type":"boolean","description":"是否插入正文，本入口恒false"}}}`), SensitivePaths: []string{"resourceUrl"}}
 	return d
 }
-func hashDocFile(path string) (string, error) {
-	f, err := os.Open(path)
+func hashDocFile(path string, contexts ...context.Context) (string, error) {
+	var f *os.File
+	var err error
+	if len(contexts) > 0 && execctx.IsServerMode(contexts[0]) {
+		f, err = execctx.OpenFile(contexts[0], path, os.O_RDONLY, 0)
+	} else {
+		f, err = os.Open(path)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -59,7 +69,7 @@ func executeMediaUpload(rt *shortcut.RuntimeContext) error {
 	if rt.DryRun() {
 		return rt.Output(map[string]any{"nodeId": rt.Str("node"), "executed": false, "preview_kind": "plan", "inserted": false, "verified": false})
 	}
-	expected, err := hashDocFile(rt.Str("file"))
+	expected, err := hashDocFile(rt.Str("file"), rt.Command().Context())
 	if err != nil {
 		return err
 	}
@@ -75,16 +85,21 @@ func executeMediaUpload(rt *shortcut.RuntimeContext) error {
 		if err != nil {
 			return fail(err)
 		}
-		dir, err := docMkdirTemp("", "dws-doc-upload-verify-")
+		var dir string
+		if execctx.IsServerMode(rt.Command().Context()) {
+			dir, err = execctx.MkdirTemp(rt.Command().Context(), "", "dws-doc-upload-verify-")
+		} else {
+			dir, err = docMkdirTemp("", "dws-doc-upload-verify-")
+		}
 		if err != nil {
 			return fail(err)
 		}
-		defer os.RemoveAll(dir)
+		defer execctx.RemoveAll(rt.Command().Context(), dir)
 		result, err := downloadResolvedResource(rt, receipt, dir, ".")
 		if err != nil {
 			return fail(err)
 		}
-		got, err := hashDocFile(result.AbsolutePath)
+		got, err := hashDocFile(result.AbsolutePath, rt.Command().Context())
 		if err != nil {
 			return fail(err)
 		}

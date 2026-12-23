@@ -123,31 +123,31 @@ func TestDingTalkApprovalCardSenderCoverage(t *testing.T) {
 		t.Fatal("approval sender type mismatch")
 	}
 	req := &ApprovalRequest{ID: "approval", Summary: "Create todo", Requester: "requester"}
-	track, err := sender.SendApprovalCard(context.Background(), "owner", req)
+	track, err := sender.SendApprovalCard(legacyTestContext(), "owner", req)
 	if err != nil || track != "dws_approval_approval" {
 		t.Fatalf("SendApprovalCard() = %q, %v", track, err)
 	}
-	if err := sender.UpdateApprovalCard(context.Background(), track, "done"); err != nil {
+	if err := sender.UpdateApprovalCard(legacyTestContext(), track, "done"); err != nil {
 		t.Fatal(err)
 	}
 	rec.fail["PUT /v1.0/card/instances"] = 500
-	if err := sender.UpdateApprovalCard(context.Background(), track, "failed"); err == nil {
+	if err := sender.UpdateApprovalCard(legacyTestContext(), track, "failed"); err == nil {
 		t.Fatal("approval update HTTP failure was ignored")
 	}
 	rec.fail = map[string]int{"POST /v1.0/card/instances": 500}
-	if _, err := sender.SendApprovalCard(context.Background(), "owner", req); err == nil {
+	if _, err := sender.SendApprovalCard(legacyTestContext(), "owner", req); err == nil {
 		t.Fatal("approval create HTTP failure was ignored")
 	}
 }
 
 func TestApprovalAutoRetryLifecycleCoverage(t *testing.T) {
 	var nilOrchestrator *approvalOrchestrator
-	nilOrchestrator.startAutoRetry(context.Background(), time.Millisecond)
-	(&approvalOrchestrator{}).startAutoRetry(context.Background(), time.Millisecond)
+	nilOrchestrator.startAutoRetry(legacyTestContext(), time.Millisecond)
+	(&approvalOrchestrator{}).startAutoRetry(legacyTestContext(), time.Millisecond)
 	notifier := &fakeNotifier{}
 	orchestrator := &approvalOrchestrator{notifier: notifier, gate: newApprovalGate("")}
-	orchestrator.startAutoRetry(context.Background(), 0)
-	ctx, cancel := context.WithCancel(context.Background())
+	orchestrator.startAutoRetry(legacyTestContext(), 0)
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	orchestrator.startAutoRetry(ctx, time.Millisecond)
 	time.Sleep(3 * time.Millisecond)
 	cancel()
@@ -227,7 +227,7 @@ func TestHandleCardCallback_DrivesDecide(t *testing.T) {
 			CardPrivateData: card.CardPrivateData{ActionIdList: []string{approvalActionApprove}},
 		},
 	}
-	if _, err := o.handleCardCallback(context.Background(), req); err != nil {
+	if _, err := o.handleCardCallback(legacyTestContext(), req); err != nil {
 		t.Fatalf("callback err: %v", err)
 	}
 	if got := gate.Get(app.ID); !got.approved() {
@@ -274,7 +274,7 @@ func TestHandleReply_RejectDoesNotExecute(t *testing.T) {
 	}()
 
 	agentReply := `好的。[[ACTION:todo.create title="交方案"]]`
-	out, handled := o.handleReply(context.Background(), "requester", "conv-1", agentReply, reply)
+	out, handled := o.handleReply(legacyTestContext(), "requester", "conv-1", agentReply, reply)
 	if !handled {
 		t.Fatal("an action reply must be handled by the gate")
 	}
@@ -391,7 +391,7 @@ func TestHandleReply_ReadClassBypassesGate(t *testing.T) {
 
 	reply := func(_ context.Context, _, _ string) error { return nil }
 	agentReply := `好的，已为你查到。[[ACTION:todo.create title="交方案"]]`
-	out, handled := o.handleReply(context.Background(), "requester", "conv-1", agentReply, reply)
+	out, handled := o.handleReply(legacyTestContext(), "requester", "conv-1", agentReply, reply)
 
 	if handled {
 		t.Fatal("a read-class action must NOT be handled by the gate")
@@ -472,7 +472,7 @@ func TestHandleReply_TextMode_OwnerApproves(t *testing.T) {
 	o := newTextApprovalOrchestrator(gate, runner, "owner", notifier)
 
 	// A group requester (not the owner) asks for an action.
-	out, handled := o.handleReply(context.Background(), "requester", "conv-group", `好的。[[ACTION:todo.create title="交方案"]]`, nil)
+	out, handled := o.handleReply(legacyTestContext(), "requester", "conv-group", `好的。[[ACTION:todo.create title="交方案"]]`, nil)
 	if !handled || out != "" {
 		t.Fatalf("text-mode action: handled=%v out=%q, want handled with empty out (requester sees nothing)", handled, out)
 	}
@@ -491,7 +491,7 @@ func TestHandleReply_TextMode_OwnerApproves(t *testing.T) {
 	}
 
 	// A non-owner saying 同意 must not decide or execute.
-	if o.handleOwnerDecision(context.Background(), "intruder", "同意") {
+	if o.handleOwnerDecision(legacyTestContext(), "intruder", "同意") {
 		t.Fatal("non-owner must not be able to approve")
 	}
 	if runner.count() != 0 {
@@ -500,7 +500,7 @@ func TestHandleReply_TextMode_OwnerApproves(t *testing.T) {
 
 	// The owner saying 同意 decides and executes; the requester then gets the
 	// outcome.
-	if !o.handleOwnerDecision(context.Background(), "owner", "同意") {
+	if !o.handleOwnerDecision(legacyTestContext(), "owner", "同意") {
 		t.Fatal("owner approval must be consumed")
 	}
 	if runner.count() != 1 {
@@ -528,7 +528,7 @@ func TestHandleReply_TextMode_OwnerSelfAutoApproves(t *testing.T) {
 	reply := func(_ context.Context, _, text string) error { replies = append(replies, text); return nil }
 
 	// The OWNER asks for the action themselves.
-	out, handled := o.handleReply(context.Background(), "owner", "conv-owner", `好。[[ACTION:todo.create title="自己的待办"]]`, reply)
+	out, handled := o.handleReply(legacyTestContext(), "owner", "conv-owner", `好。[[ACTION:todo.create title="自己的待办"]]`, reply)
 	if !handled || out != "" {
 		t.Fatalf("owner self-request: handled=%v out=%q", handled, out)
 	}
@@ -575,7 +575,7 @@ func TestAudit_RecordsTerminalOutcomes(t *testing.T) {
 	reply := func(_ context.Context, _, _ string) error { return nil }
 
 	// Owner self-request → auto-executed → audited once, as executed.
-	o.handleReply(context.Background(), "owner", "conv-o", `[[ACTION:todo.create title="自己"]]`, reply)
+	o.handleReply(legacyTestContext(), "owner", "conv-o", `[[ACTION:todo.create title="自己"]]`, reply)
 	if audit.count() != 1 {
 		t.Fatalf("auto-exec must produce one audit record, got %d", audit.count())
 	}
@@ -584,11 +584,11 @@ func TestAudit_RecordsTerminalOutcomes(t *testing.T) {
 	}
 
 	// Someone else's request, approved by the owner → audited as executed.
-	o.handleReply(context.Background(), "requester", "conv-g", `[[ACTION:todo.create title="别人"]]`, reply)
+	o.handleReply(legacyTestContext(), "requester", "conv-g", `[[ACTION:todo.create title="别人"]]`, reply)
 	if audit.count() != 1 {
 		t.Fatal("a pending (not yet decided) request must not be audited yet")
 	}
-	o.handleOwnerDecision(context.Background(), "owner", "同意")
+	o.handleOwnerDecision(legacyTestContext(), "owner", "同意")
 	if audit.count() != 2 {
 		t.Fatalf("owner approval must produce a second audit record, got %d", audit.count())
 	}
@@ -609,8 +609,8 @@ func TestDeferredExecution_HoldsAndRetries(t *testing.T) {
 	o := newTextApprovalOrchestrator(gate, runner, "owner", notifier)
 
 	// A non-owner request, approved by the owner, but execution fails → deferred.
-	o.handleReply(context.Background(), "requester", "conv-g", `[[ACTION:todo.create title="待恢复"]]`, nil)
-	if !o.handleOwnerDecision(context.Background(), "owner", "同意") {
+	o.handleReply(legacyTestContext(), "requester", "conv-g", `[[ACTION:todo.create title="待恢复"]]`, nil)
+	if !o.handleOwnerDecision(legacyTestContext(), "owner", "同意") {
 		t.Fatal("owner approval must be consumed")
 	}
 	rec := gate.list()[0]
@@ -626,13 +626,13 @@ func TestDeferredExecution_HoldsAndRetries(t *testing.T) {
 	}
 
 	// A bare non-retry word from the owner should pass through (not consumed).
-	if o.handleOwnerDecision(context.Background(), "owner", "在吗") {
+	if o.handleOwnerDecision(legacyTestContext(), "owner", "在吗") {
 		t.Fatal("ordinary owner message must not be consumed")
 	}
 
 	// Owner recovers (identity now works) and replies "重试" → backlog flushes.
 	runner.setFail(false)
-	if !o.handleOwnerDecision(context.Background(), "owner", "重试") {
+	if !o.handleOwnerDecision(legacyTestContext(), "owner", "重试") {
 		t.Fatal("retry word must be consumed")
 	}
 	if gate.list()[0].State != approvalExecuted {
@@ -652,7 +652,7 @@ func TestConfirmPolicy_Auto(t *testing.T) {
 	o := newTextApprovalOrchestrator(gate, runner, "owner", notifier)
 	o.confirmPolicy = "auto"
 
-	_, handled := o.handleReply(context.Background(), "someone", "c1", `[[ACTION:todo.create title="x"]]`, func(_ context.Context, _, _ string) error { return nil })
+	_, handled := o.handleReply(legacyTestContext(), "someone", "c1", `[[ACTION:todo.create title="x"]]`, func(_ context.Context, _, _ string) error { return nil })
 	if !handled {
 		t.Fatal("auto policy should handle (run) the action")
 	}
@@ -672,7 +672,7 @@ func TestConfirmPolicy_Manual(t *testing.T) {
 	notifier := &fakeNotifier{}
 	o := newTextApprovalOrchestrator(gate, runner, "owner", notifier) // no policy = manual
 
-	o.handleReply(context.Background(), "someone", "c1", `[[ACTION:todo.create title="x"]]`, nil)
+	o.handleReply(legacyTestContext(), "someone", "c1", `[[ACTION:todo.create title="x"]]`, nil)
 	if runner.count() != 0 {
 		t.Fatal("manual policy must NOT execute before the owner decides")
 	}
@@ -694,18 +694,18 @@ func TestConfirmPolicy_Remember(t *testing.T) {
 	o.confirmPolicy = "remember"
 
 	// First todo.create from a non-owner → asks (pending).
-	o.handleReply(context.Background(), "someone", "c1", `[[ACTION:todo.create title="第一次"]]`, nil)
+	o.handleReply(legacyTestContext(), "someone", "c1", `[[ACTION:todo.create title="第一次"]]`, nil)
 	if gate.latestPending() == nil {
 		t.Fatal("first request should ask the owner")
 	}
 	// Owner approves → remembered, executes.
-	o.handleOwnerDecision(context.Background(), "owner", "同意")
+	o.handleOwnerDecision(legacyTestContext(), "owner", "同意")
 	if runner.count() != 1 {
 		t.Fatalf("approved request should execute, ran %d", runner.count())
 	}
 
 	// Second todo.create → reused decision, auto-runs (no new pending).
-	_, handled := o.handleReply(context.Background(), "someone", "c2", `[[ACTION:todo.create title="第二次"]]`, func(_ context.Context, _, _ string) error { return nil })
+	_, handled := o.handleReply(legacyTestContext(), "someone", "c2", `[[ACTION:todo.create title="第二次"]]`, func(_ context.Context, _, _ string) error { return nil })
 	if !handled || runner.count() != 2 {
 		t.Fatalf("remembered approve should auto-run the 2nd request, handled=%v ran=%d", handled, runner.count())
 	}
@@ -722,7 +722,7 @@ func TestScopeEnforcement(t *testing.T) {
 	o.allowedScopes = []string{"todo"} // HR-style: only todo
 
 	// doc.create is out of scope → refused, NOT gated, requester told.
-	out, handled := o.handleReply(context.Background(), "requester", "c1", `[[ACTION:doc.create name="周报"]]`, nil)
+	out, handled := o.handleReply(legacyTestContext(), "requester", "c1", `[[ACTION:doc.create name="周报"]]`, nil)
 	if handled {
 		t.Fatal("out-of-scope action must not be handled by the gate")
 	}
@@ -734,7 +734,7 @@ func TestScopeEnforcement(t *testing.T) {
 	}
 
 	// todo.create is in scope → proceeds (owner self-request auto-executes).
-	o.handleReply(context.Background(), "owner", "c2", `[[ACTION:todo.create title="排期"]]`, func(_ context.Context, _, _ string) error { return nil })
+	o.handleReply(legacyTestContext(), "owner", "c2", `[[ACTION:todo.create title="排期"]]`, func(_ context.Context, _, _ string) error { return nil })
 	if len(gate.list()) != 1 {
 		t.Fatalf("in-scope action should be processed, got %d requests", len(gate.list()))
 	}
@@ -756,14 +756,14 @@ func TestAutoFlushDeferred(t *testing.T) {
 	o := newTextApprovalOrchestrator(gate, runner, "owner", notifier)
 
 	// Defer one (identity not ready).
-	o.handleReply(context.Background(), "owner", "conv-o", `[[ACTION:todo.create title="自动恢复"]]`, func(_ context.Context, _, _ string) error { return nil })
+	o.handleReply(legacyTestContext(), "owner", "conv-o", `[[ACTION:todo.create title="自动恢复"]]`, func(_ context.Context, _, _ string) error { return nil })
 	deferNotices := notifier.count() // the deferred DM
 	if gate.list()[0].State != approvalDeferred {
 		t.Fatalf("want deferred, got %s", gate.list()[0].State)
 	}
 
 	// Auto-retry while still failing → stays deferred, NO new owner message.
-	o.autoFlushDeferred(context.Background())
+	o.autoFlushDeferred(legacyTestContext())
 	if gate.list()[0].State != approvalDeferred {
 		t.Fatal("should still be deferred while identity is wrong")
 	}
@@ -773,7 +773,7 @@ func TestAutoFlushDeferred(t *testing.T) {
 
 	// Identity recovers → auto-retry drains it and notifies once.
 	runner.setFail(false)
-	o.autoFlushDeferred(context.Background())
+	o.autoFlushDeferred(legacyTestContext())
 	if gate.list()[0].State != approvalExecuted {
 		t.Fatalf("auto-retry should execute once identity is back, got %s", gate.list()[0].State)
 	}
@@ -811,13 +811,13 @@ func TestFlushDeferred_ReportsCompletedItems(t *testing.T) {
 	notifier := &fakeNotifier{}
 	o := newTextApprovalOrchestrator(gate, runner, "owner", notifier)
 
-	o.handleReply(context.Background(), "owner", "conv-o", `[[ACTION:todo.create title="我的待办"]]`, func(_ context.Context, _, _ string) error { return nil })
+	o.handleReply(legacyTestContext(), "owner", "conv-o", `[[ACTION:todo.create title="我的待办"]]`, func(_ context.Context, _, _ string) error { return nil })
 	if gate.list()[0].State != approvalDeferred {
 		t.Fatalf("want deferred, got %s", gate.list()[0].State)
 	}
 
 	runner.setFail(false)
-	o.handleOwnerDecision(context.Background(), "owner", "重试")
+	o.handleOwnerDecision(legacyTestContext(), "owner", "重试")
 
 	notifier.mu.Lock()
 	var last string
@@ -853,8 +853,8 @@ func TestHandleReply_TextMode_OwnerRejects(t *testing.T) {
 	notifier := &fakeNotifier{}
 	o := newTextApprovalOrchestrator(gate, runner, "owner", notifier)
 
-	o.handleReply(context.Background(), "requester", "conv-group", `[[ACTION:todo.create title="x"]]`, nil)
-	if !o.handleOwnerDecision(context.Background(), "owner", "拒绝") {
+	o.handleReply(legacyTestContext(), "requester", "conv-group", `[[ACTION:todo.create title="x"]]`, nil)
+	if !o.handleOwnerDecision(legacyTestContext(), "owner", "拒绝") {
 		t.Fatal("owner rejection must be consumed")
 	}
 	if runner.count() != 0 {
@@ -873,7 +873,7 @@ func TestHandleOwnerDecision_NotADecision(t *testing.T) {
 	o := newTextApprovalOrchestrator(gate, &fakeRunner{}, "owner", &fakeNotifier{})
 	gate.Submit(ApprovalRequest{ConvID: "conv-1", Summary: "x", State: approvalPending})
 
-	if o.handleOwnerDecision(context.Background(), "owner", "顺便帮我查下天气") {
+	if o.handleOwnerDecision(legacyTestContext(), "owner", "顺便帮我查下天气") {
 		t.Fatal("a non-decision owner message must pass through to the agent")
 	}
 }

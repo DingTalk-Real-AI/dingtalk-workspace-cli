@@ -63,7 +63,7 @@ func TestCrossPlatformCoverageEmployeeCRStreamFailure(t *testing.T) {
 				f.sessions = newConvSessions("")
 			}
 			var seen string
-			answer, err := f.forwardStream(context.Background(), "audit", "audit", func(s string) { seen = s })
+			answer, err := f.forwardStream(legacyTestContext(), "audit", "audit", func(s string) { seen = s })
 			if calls != 1 {
 				t.Fatalf("已有部分输出后不应自动重试: %d", calls)
 			}
@@ -104,7 +104,7 @@ func TestCrossPlatformCoverageEmployeeCRLegacyAsk(t *testing.T) {
 	if _, err := loadDigitalEmployeeConfig(cfg.Binding.DWSProfile); err == nil {
 		t.Fatal("未知保存模式被恢复为默认权限")
 	}
-	if _, err := digitalEmployeeNewForwarder(context.Background(), bad); err == nil {
+	if _, err := digitalEmployeeNewForwarder(legacyTestContext(), bad); err == nil {
 		t.Fatal("未知模式启动了 forwarder")
 	}
 	f := &codexAppServerForwarder{developerInstructions: "employee", initialPermissionMode: loaded.Options.CodexInitialPermissionMode}
@@ -169,7 +169,7 @@ func TestCrossPlatformCoverageEmployeeCRLegacyActionBinding(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageEmployeeCREmptyPermissionBaseline(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(legacyTestContext())
 	defer cancel()
 	a := newCodexDesktopApprovals(ctx)
 	defer a.close()
@@ -415,7 +415,7 @@ func TestCrossPlatformCoverageEmployeeCRQoderAttachmentFailure(t *testing.T) {
 	sessions := newConvSessions("")
 	old := sessions.id("conversation")
 	f := &qoderStreamForwarder{name: "qoder", bin: os.Args[0], sessions: sessions, timeout: 5 * time.Second, env: []string{"DWS_EMPLOYEE_CR_PROCESS=1"}}
-	ctx := context.WithValue(context.Background(), agentProgressKey{}, func(agentProgress) {})
+	ctx := context.WithValue(legacyTestContext(), agentProgressKey{}, func(agentProgress) {})
 	if _, err := f.forwardWithAttachments(ctx, "conversation", "fixture", []connectMediaAttachment{{MediaType: "image", LocalPath: filepath.Join(t.TempDir(), "image.png")}}); err == nil {
 		t.Fatal("附件执行失败不能显示完成")
 	}
@@ -439,7 +439,7 @@ func TestCrossPlatformCoverageEmployeeCREmptySessionRecovery(t *testing.T) {
 			sessions := newConvSessions("")
 			old := sessions.id("conversation")
 			f := &execForwarder{name: "claudecode", argv: []string{"fixture"}, streamArgv: []string{"fixture"}, parser: "cc", sessions: sessions, workDir: t.TempDir(), timeout: 10 * time.Second}
-			answer, err := f.forwardStream(context.Background(), "conversation", "fixture", func(string) {})
+			answer, err := f.forwardStream(legacyTestContext(), "conversation", "fixture", func(string) {})
 			if calls != 2 || sessions.id("conversation") == old {
 				t.Fatalf("无正文的确定会话缺失只允许恢复一次: calls=%d", calls)
 			}

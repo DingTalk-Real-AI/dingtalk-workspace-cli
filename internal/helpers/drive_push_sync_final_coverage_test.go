@@ -132,7 +132,7 @@ func TestCrossPlatformCoverageDrivePushFinalPinnedUploadGuards(t *testing.T) {
 		rootPath, root, local := openDriveFinalCoverageRoot(t)
 		moved := filepath.Join(filepath.Dir(rootPath), "moved-root")
 		replacePinnedMirrorRoot(t, rootPath, moved)
-		if err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, local); err == nil {
+		if err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, local); err == nil {
 			t.Fatal("replaced root must abort before opening upload")
 		}
 	})
@@ -140,7 +140,7 @@ func TestCrossPlatformCoverageDrivePushFinalPinnedUploadGuards(t *testing.T) {
 	t.Run("open and stat failures", func(t *testing.T) {
 		_, root, local := openDriveFinalCoverageRoot(t)
 		_ = root.root.Close()
-		if err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, local); err == nil {
+		if err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, local); err == nil {
 			t.Fatal("closed pinned root must fail file open")
 		}
 	})
@@ -150,14 +150,14 @@ func TestCrossPlatformCoverageDrivePushFinalPinnedUploadGuards(t *testing.T) {
 		testseam.Swap(t, &pushStatOpenedFile, func(*os.File) (os.FileInfo, error) {
 			return nil, errDriveFinalCoverage
 		})
-		if err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, local); err == nil {
+		if err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, local); err == nil {
 			t.Fatal("stat failure must abort upload")
 		}
 	})
 
 	t.Run("non regular replaced and changed", func(t *testing.T) {
 		rootPath, root, local := openDriveFinalCoverageRoot(t)
-		if err := pushUploadFilePinned(context.Background(), "", "P", "", "root", root, localPushFile{RelPath: "."}); err == nil {
+		if err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "root", root, localPushFile{RelPath: "."}); err == nil {
 			t.Fatal("directory upload must fail")
 		}
 		other := filepath.Join(rootPath, "other")
@@ -165,12 +165,12 @@ func TestCrossPlatformCoverageDrivePushFinalPinnedUploadGuards(t *testing.T) {
 		otherInfo, _ := os.Lstat(other)
 		replaced := local
 		replaced.scanInfo = otherInfo
-		if err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, replaced); err == nil {
+		if err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, replaced); err == nil {
 			t.Fatal("replaced scan identity must fail")
 		}
 		changed := local
 		changed.Size++
-		if err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, changed); err == nil {
+		if err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, changed); err == nil {
 			t.Fatal("changed size must fail")
 		}
 	})
@@ -180,7 +180,7 @@ func TestCrossPlatformCoverageDrivePushFinalPinnedUploadGuards(t *testing.T) {
 		testseam.Swap(t, &pushVerifyPinnedSourceRoot, func(*pinnedPullRoot) error {
 			return errDriveFinalCoverage
 		})
-		if err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, local); !errors.Is(err, errDriveFinalCoverage) {
+		if err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, local); !errors.Is(err, errDriveFinalCoverage) {
 			t.Fatalf("second verification error=%v", err)
 		}
 	})
@@ -220,7 +220,7 @@ func TestCrossPlatformCoverageDrivePushFinalPinnedUploadGuards(t *testing.T) {
 				return nil
 			})
 
-			err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, local)
+			err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, local)
 			if err == nil || !strings.Contains(err.Error(), "在传输期间被修改") {
 				t.Fatalf("PUT-time mutation must abort commit, got err=%v", err)
 			}
@@ -251,7 +251,7 @@ func TestCrossPlatformCoverageDrivePushFinalPinnedUploadGuards(t *testing.T) {
 				return nil
 			})
 
-			err := pushUploadFilePinned(context.Background(), "", "P", "", "a.txt", root, local)
+			err := pushUploadFilePinned(legacyTestContext(), "", "P", "", "a.txt", root, local)
 			if err == nil || !strings.Contains(err.Error(), "上传后读取本地上传文件身份失败") {
 				t.Fatalf("post-PUT stat failure must abort commit, got %v", err)
 			}
@@ -385,18 +385,18 @@ func TestCrossPlatformCoverageDrivePushFinalDefaultOpenedPUTAndCommit(t *testing
 		defer file.Close()
 		return defaultPushPutOpenedFile(ctx, url, headers, file, 7)
 	}
-	if err := put(context.Background(), ":", nil); err == nil {
+	if err := put(legacyTestContext(), ":", nil); err == nil {
 		t.Fatal("invalid PUT URL must fail")
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(legacyTestContext())
 	cancel()
 	if err := put(cancelled, server.URL, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled PUT error=%v", err)
 	}
-	if err := put(context.Background(), server.URL+"/status", map[string]string{"X-Test": "yes"}); err == nil {
+	if err := put(legacyTestContext(), server.URL+"/status", map[string]string{"X-Test": "yes"}); err == nil {
 		t.Fatal("non-200 PUT must fail")
 	}
-	if err := put(context.Background(), server.URL+"/ok", map[string]string{"X-Test": "yes"}); err != nil {
+	if err := put(legacyTestContext(), server.URL+"/ok", map[string]string{"X-Test": "yes"}); err != nil {
 		t.Fatal(err)
 	}
 	closed, err := os.Open(path)
@@ -404,7 +404,7 @@ func TestCrossPlatformCoverageDrivePushFinalDefaultOpenedPUTAndCommit(t *testing
 		t.Fatal(err)
 	}
 	_ = closed.Close()
-	if err := defaultPushPutOpenedFile(context.Background(), server.URL, nil, closed, 7); err == nil {
+	if err := defaultPushPutOpenedFile(legacyTestContext(), server.URL, nil, closed, 7); err == nil {
 		t.Fatal("closed upload file must fail seek")
 	}
 
@@ -416,7 +416,7 @@ func TestCrossPlatformCoverageDrivePushFinalDefaultOpenedPUTAndCommit(t *testing
 	}}
 	testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 	testseam.Swap(t, &os.Args, []string{"dws", "drive"})
-	if err := pushUploadWithTransport(context.Background(), "", "P", "", "a.txt", 7, func(string, map[string]string) error { return nil }); err == nil || !strings.Contains(err.Error(), "parse commit_upload") {
+	if err := pushUploadWithTransport(legacyTestContext(), "", "P", "", "a.txt", 7, func(string, map[string]string) error { return nil }); err == nil || !strings.Contains(err.Error(), "parse commit_upload") {
 		t.Fatalf("malformed commit error=%v", err)
 	}
 }
@@ -436,7 +436,7 @@ func TestCrossPlatformCoverageDrivePushOpenedPUTKeepsCallerOwnedHandle(t *testin
 	}
 	defer file.Close()
 
-	if err := defaultPushPutOpenedFile(context.Background(), server.URL, nil, file, 7); err != nil {
+	if err := defaultPushPutOpenedFile(legacyTestContext(), server.URL, nil, file, 7); err != nil {
 		t.Fatalf("PUT failed: %v", err)
 	}
 	if _, err := file.Stat(); err != nil {
@@ -477,12 +477,12 @@ func TestCrossPlatformCoverageDriveSyncFinalPreflightAndKeepBothErrors(t *testin
 		path := filepath.Join(t.TempDir(), "file")
 		mustWrite(t, path, "x")
 		pullResult := &driveSyncResult{}
-		syncPullFile(pullResult, context.Background(), "", &remoteFile{}, path, "a", syncDirectionPull)
+		syncPullFile(pullResult, legacyTestContext(), "", &remoteFile{}, path, "a", syncDirectionPull)
 		if pullResult.Summary.Failed != 1 {
 			t.Fatalf("pull result=%#v", pullResult)
 		}
 		keepResult := &driveSyncResult{}
-		syncKeepBoth(keepResult, context.Background(), "", &remoteFile{}, path, "a", map[string]bool{})
+		syncKeepBoth(keepResult, legacyTestContext(), "", &remoteFile{}, path, "a", map[string]bool{})
 		if keepResult.Summary.Failed != 1 {
 			t.Fatalf("keep result=%#v", keepResult)
 		}
@@ -491,7 +491,7 @@ func TestCrossPlatformCoverageDriveSyncFinalPreflightAndKeepBothErrors(t *testin
 	t.Run("missing and non-regular local versions", func(t *testing.T) {
 		rootPath := t.TempDir()
 		missing := &driveSyncResult{}
-		syncKeepBoth(missing, context.Background(), "", &remoteFile{FileID: "F"}, rootPath, "missing.txt", map[string]bool{})
+		syncKeepBoth(missing, legacyTestContext(), "", &remoteFile{FileID: "F"}, rootPath, "missing.txt", map[string]bool{})
 		if missing.Summary.Failed != 1 || !strings.Contains(missing.Items[0].Error, "不存在") {
 			t.Fatalf("missing result=%#v", missing)
 		}
@@ -499,7 +499,7 @@ func TestCrossPlatformCoverageDriveSyncFinalPreflightAndKeepBothErrors(t *testin
 			t.Fatal(err)
 		}
 		nonRegular := &driveSyncResult{}
-		syncKeepBoth(nonRegular, context.Background(), "", &remoteFile{FileID: "F"}, rootPath, "dir", map[string]bool{})
+		syncKeepBoth(nonRegular, legacyTestContext(), "", &remoteFile{FileID: "F"}, rootPath, "dir", map[string]bool{})
 		if nonRegular.Summary.Failed != 1 || !strings.Contains(nonRegular.Items[0].Error, "不是常规文件") {
 			t.Fatalf("non-regular result=%#v", nonRegular)
 		}
@@ -519,7 +519,7 @@ func TestCrossPlatformCoverageDriveSyncFinalPreflightAndKeepBothErrors(t *testin
 			return root.Lstat(name)
 		})
 		res := &driveSyncResult{}
-		syncKeepBoth(res, context.Background(), "", &remoteFile{FileID: "F"}, rootPath, "a.txt", map[string]bool{})
+		syncKeepBoth(res, legacyTestContext(), "", &remoteFile{FileID: "F"}, rootPath, "a.txt", map[string]bool{})
 		if res.Summary.Failed != 1 || !strings.Contains(res.Items[0].Error, "身份不一致") {
 			t.Fatalf("result=%#v", res)
 		}
@@ -532,7 +532,7 @@ func TestCrossPlatformCoverageDriveSyncFinalPreflightAndKeepBothErrors(t *testin
 			return pullActionFailed, nil
 		})
 		res := &driveSyncResult{}
-		syncKeepBoth(res, context.Background(), "", &remoteFile{FileID: "F"}, rootPath, "a.txt", map[string]bool{})
+		syncKeepBoth(res, legacyTestContext(), "", &remoteFile{FileID: "F"}, rootPath, "a.txt", map[string]bool{})
 		if res.Summary.Failed != 1 || !strings.Contains(res.Items[0].Error, "未能拉取") {
 			t.Fatalf("result=%#v", res)
 		}
@@ -652,7 +652,7 @@ func TestCrossPlatformCoverageDriveSyncFinalPullWrapperSuccess(t *testing.T) {
 	rootPath := t.TempDir()
 	installPinnedPullSuccess(t)
 	res := &driveSyncResult{}
-	syncPullFile(res, context.Background(), "", &remoteFile{FileID: "F"}, rootPath, "a.txt", syncDirectionPull)
+	syncPullFile(res, legacyTestContext(), "", &remoteFile{FileID: "F"}, rootPath, "a.txt", syncDirectionPull)
 	if res.Summary.Pulled != 1 || res.Summary.Failed != 0 {
 		t.Fatalf("result=%#v", res)
 	}
@@ -733,7 +733,7 @@ func TestCrossPlatformCoverageDrivePushFinalRemoteWalkerFailClosedEdges(t *testi
 			}}
 			testseam.Swap(t, &deps, &Deps{Caller: caller, Out: &Formatter{w: io.Discard}})
 			testseam.Swap(t, &os.Args, []string{"dws", "drive"})
-			_, _, err := fetchRemoteTreeForPush(context.Background(), "", "ROOT")
+			_, _, err := fetchRemoteTreeForPush(legacyTestContext(), "", "ROOT")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error=%v, want %q", err, tc.want)
 			}

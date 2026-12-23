@@ -30,8 +30,8 @@ func executeMailEdge(t *testing.T, caller *scriptedToolCaller, args ...string) e
 	cmd := newMailCommand()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
+	cmd.SetOut(GetFormatter().w)
+	cmd.SetErr(GetFormatter().errW)
 	cmd.SetArgs(args)
 	return corecmd.ExecuteForTest(cmd)
 }
@@ -168,7 +168,7 @@ func TestCrossPlatformCoverageMailDraftInlineFailureEdges(t *testing.T) {
 		previous := deps
 		InitDeps(caller)
 		deps.Out.w, deps.Out.errW = io.Discard, io.Discard
-		_, _ = runMailDraftWithAttachment("create_draft", map[string]any{"from": "a@example.com"}, "", "body", nil, []string{inline})
+		_, _ = runMailDraftWithAttachment(legacyTestContext(), "create_draft", map[string]any{"from": "a@example.com"}, "", "body", nil, []string{inline})
 		deps = previous
 	}
 
@@ -178,13 +178,13 @@ func TestCrossPlatformCoverageMailDraftInlineFailureEdges(t *testing.T) {
 	previous := deps
 	InitDeps(&scriptedToolCaller{steps: []scriptedToolStep{{text: mailboxes}, {text: draft}, {text: upload}}})
 	deps.Out.w, deps.Out.errW = io.Discard, io.Discard
-	_, _ = runMailDraftWithAttachment("create_draft", map[string]any{"from": "a@example.com"}, "", "body", nil, []string{inline})
+	_, _ = runMailDraftWithAttachment(legacyTestContext(), "create_draft", map[string]any{"from": "a@example.com"}, "", "body", nil, []string{inline})
 	deps = previous
 
 	previous = deps
 	InitDeps(&scriptedToolCaller{steps: []scriptedToolStep{{text: mailboxes}, {err: boom}}})
 	deps.Out.w, deps.Out.errW = io.Discard, io.Discard
-	_, _ = runMailDraftWithAttachment("ignored", map[string]any{"from": "a@example.com"}, "message", "body", nil, nil)
+	_, _ = runMailDraftWithAttachment(legacyTestContext(), "ignored", map[string]any{"from": "a@example.com"}, "message", "body", nil, nil)
 	deps = previous
 }
 
@@ -241,10 +241,10 @@ func TestCrossPlatformCoverageMailHTTPAndLimitRemainingEdges(t *testing.T) {
 	if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := httpPutMailAttachment(context.Background(), "PERSONAL", "http://[::1", file, 4); err == nil {
+	if err := httpPutMailAttachment(legacyTestContext(), "PERSONAL", "http://[::1", file, 4); err == nil {
 		t.Fatal("invalid upload URL returned nil")
 	}
-	if err := httpGetMailAttachment(context.Background(), "PERSONAL", "http://[::1", filepath.Join(t.TempDir(), "out")); err == nil {
+	if err := httpGetMailAttachment(legacyTestContext(), "PERSONAL", "http://[::1", filepath.Join(t.TempDir(), "out")); err == nil {
 		t.Fatal("invalid download URL returned nil")
 	}
 
@@ -255,7 +255,7 @@ func TestCrossPlatformCoverageMailHTTPAndLimitRemainingEdges(t *testing.T) {
 			return nil, errors.New("round trip")
 		})}
 	}
-	if err := httpPutMailAttachment(context.Background(), "PERSONAL", "https://upload.invalid", file, 4); err == nil {
+	if err := httpPutMailAttachment(legacyTestContext(), "PERSONAL", "https://upload.invalid", file, 4); err == nil {
 		t.Fatal("upload transport error returned nil")
 	}
 
@@ -264,7 +264,7 @@ func TestCrossPlatformCoverageMailHTTPAndLimitRemainingEdges(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: mailFailingReadCloser{}}, nil
 		})}
 	}
-	if err := httpGetMailAttachment(context.Background(), "PERSONAL", "https://download.invalid", filepath.Join(t.TempDir(), "out")); err == nil {
+	if err := httpGetMailAttachment(legacyTestContext(), "PERSONAL", "https://download.invalid", filepath.Join(t.TempDir(), "out")); err == nil {
 		t.Fatal("download copy error returned nil")
 	}
 

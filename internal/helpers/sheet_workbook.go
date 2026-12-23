@@ -27,7 +27,7 @@ func newWorkbookCmds() []*cobra.Command {
 			if v := flagOrFallback(cmd, "workspace", "workspace-id"); v != "" {
 				toolArgs["workspaceId"] = v
 			}
-			return callMCPTool("create_workspace_sheet", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_workspace_sheet", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(createCmd, LeafSpec{
@@ -81,7 +81,7 @@ nodeId 支持传入文档链接 URL 或文档 ID（dentryUuid），系统自动�
 		Example: `  dws sheet list --node NODE_ID
   dws sheet list --node "https://alidocs.dingtalk.com/i/nodes/<DOC_UUID>"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return callMCPTool("get_all_sheets", map[string]any{
+			return callMCPToolContext(CommandContext(cmd), "get_all_sheets", map[string]any{
 				"nodeId": mustGetFlag(cmd, "node"),
 			})
 		},
@@ -149,7 +149,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 			if v, _ := cmd.Flags().GetStringSlice("include"); len(v) > 0 {
 				toolArgs["include"] = v
 			}
-			return callMCPToolSheetInfo(toolArgs)
+			return callMCPToolSheetInfo(CommandContext(cmd), toolArgs)
 		},
 	}
 	DeclareLeafMetadata(infoCmd, LeafSpec{
@@ -200,7 +200,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("create_sheet", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "create_sheet", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(newCmd, LeafSpec{
@@ -325,7 +325,7 @@ sheetId 支持传入工作表 ID 或工作表名称，可通过 sheet list 获�
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("update_sheet", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "update_sheet", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(updateSheetCmd, LeafSpec{
@@ -406,7 +406,7 @@ name 不能包含 / \ ? * [ ] : 等特殊字符，最长 100 字符。`,
 				}
 				toolArgs["index"] = index
 			}
-			return callMCPTool("copy_sheet", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "copy_sheet", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(copySheetCmd, LeafSpec{
@@ -461,7 +461,7 @@ name 不能包含 / \ ? * [ ] : 等特殊字符，最长 100 字符。`,
 				return err
 			}
 			toolArgs["nodeId"] = mustGetFlag(cmd, "node")
-			return callMCPTool("delete_sheet", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "delete_sheet", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(deleteSheetCmd, LeafSpec{
@@ -514,7 +514,7 @@ name 不能包含 / \ ? * [ ] : 等特殊字符，最长 100 字符。`,
 				return err
 			}
 			toolArgs["nodeId"] = nodeID
-			return callMCPTool("set_gridline_visibility", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_gridline_visibility", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(showGridlineCmd, LeafSpec{
@@ -567,7 +567,7 @@ name 不能包含 / \ ? * [ ] : 等特殊字符，最长 100 字符。`,
 				return err
 			}
 			toolArgs["nodeId"] = nodeID
-			return callMCPTool("set_gridline_visibility", toolArgs)
+			return callMCPToolContext(CommandContext(cmd), "set_gridline_visibility", toolArgs)
 		},
 	}
 	DeclareLeafMetadata(hideGridlineCmd, LeafSpec{

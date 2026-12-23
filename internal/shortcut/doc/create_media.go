@@ -4,9 +4,9 @@ package doc
 
 import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
-	"os"
 	"strings"
 )
 
@@ -21,17 +21,21 @@ func validateDocCreateMedia(rt *shortcut.RuntimeContext) ([]string, error) {
 		if seen[file] {
 			return nil, apperrors.NewValidation("media-files不能重复")
 		}
-		if err := validateWorkspaceInputPath("media-files", file); err != nil {
+		if err := validateWorkspaceInputPath("media-files", file, rt.Command().Context()); err != nil {
 			return nil, err
 		}
-		st, err := os.Stat(file)
+		st, err := execctx.Stat(rt.Command().Context(), file)
 		if err != nil {
 			return nil, err
 		}
 		if !st.Mode().IsRegular() || st.Size() <= 0 {
 			return nil, apperrors.NewValidation("媒体文件必须是非空普通文件")
 		}
-		seen[file], files[i] = true, file
+		seen[file] = true
+		files[i], err = execctx.ResolvePath(rt.Command().Context(), file)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return files, nil
 }

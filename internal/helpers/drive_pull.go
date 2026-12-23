@@ -208,7 +208,7 @@ func runDrivePull(cmd *cobra.Command, _ []string) error {
 	}
 	defer rootPlan.close()
 
-	ctx := cmd.Context()
+	ctx := CommandContext(cmd)
 	// 复用 status 的远端遍历：按 parentId 递归拿到所有 type=FILE 的文件（key 为 rel_path）。
 	remote, err := fetchRemoteDriveTree(ctx, spaceID, remoteDirID, false)
 	if err != nil {
@@ -225,14 +225,14 @@ func runDrivePull(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if deps.Caller.DryRun() {
-		return printDrivePullDryRunWithLocalInfo(ifExists, remote, relPaths, preflight, localInfo)
+	if Caller(CommandContext(cmd)).DryRun() {
+		return printDrivePullDryRunWithLocalInfo(CommandContext(cmd), ifExists, remote, relPaths, preflight, localInfo)
 	}
 	// 镜像契约独立于当前主机文件系统：远端 A/a 或 NFC/NFD 异写（包括目录
 	// 前缀）在任何落盘前整批拒绝，避免同一远端树在不同平台得到不同镜像。
 	if len(preflight) > 0 {
 		res := drivePullPreflightFailureResult(relPaths, preflight)
-		if perr := deps.Out.PrintJSON(res); perr != nil {
+		if perr := Out(cmd).PrintJSON(res); perr != nil {
 			return perr
 		}
 		return &drivePartialFailure{failed: res.Summary.Failed}
@@ -265,7 +265,7 @@ func runDrivePull(cmd *cobra.Command, _ []string) error {
 	}
 
 	// 结构化结果始终打印到 stdout；有失败则额外以非零退出码退出。
-	if perr := deps.Out.PrintJSON(res); perr != nil {
+	if perr := Out(cmd).PrintJSON(res); perr != nil {
 		return perr
 	}
 	if res.Summary.Failed > 0 {
@@ -274,12 +274,12 @@ func runDrivePull(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func printDrivePullDryRun(absDir, ifExists string, remote map[string]*remoteFile, relPaths []string, caseInsensitive bool) error {
-	return printDrivePullDryRunWithPreflight(absDir, ifExists, remote, relPaths, caseInsensitive,
+func printDrivePullDryRun(ctx context.Context, absDir, ifExists string, remote map[string]*remoteFile, relPaths []string, caseInsensitive bool) error {
+	return printDrivePullDryRunWithPreflight(ctx, absDir, ifExists, remote, relPaths, caseInsensitive,
 		buildDrivePullPreflight(absDir, remote))
 }
 
-func printDrivePullDryRunWithPreflight(absDir, ifExists string, remote map[string]*remoteFile, relPaths []string, caseInsensitive bool, preflight map[string]string) error {
+func printDrivePullDryRunWithPreflight(ctx context.Context, absDir, ifExists string, remote map[string]*remoteFile, relPaths []string, caseInsensitive bool, preflight map[string]string) error {
 	localInfo := make(map[string]os.FileInfo, len(relPaths))
 	for _, rel := range relPaths {
 		localPath, err := resolveLocalTarget(absDir, rel)
@@ -291,14 +291,14 @@ func printDrivePullDryRunWithPreflight(absDir, ifExists string, remote map[strin
 		}
 	}
 	_ = caseInsensitive // 保留 helper 的平台预览参数兼容性。
-	return printDrivePullDryRunWithLocalInfo(ifExists, remote, relPaths, preflight, localInfo)
+	return printDrivePullDryRunWithLocalInfo(ctx, ifExists, remote, relPaths, preflight, localInfo)
 }
 
-func printDrivePullDryRunWithLocalInfo(ifExists string, remote map[string]*remoteFile, relPaths []string, preflight map[string]string, localInfo map[string]os.FileInfo) error {
+func printDrivePullDryRunWithLocalInfo(ctx context.Context, ifExists string, remote map[string]*remoteFile, relPaths []string, preflight map[string]string, localInfo map[string]os.FileInfo) error {
 	plan := drivePullResult{Items: make([]drivePullItem, 0, len(relPaths))}
 	if len(preflight) > 0 {
 		plan = drivePullPreflightFailureResult(relPaths, preflight)
-		return deps.Out.PrintJSON(drivePullDryRunResult{
+		return OutContext(ctx).PrintJSON(drivePullDryRunResult{
 			DryRun: true, Executed: false, PreviewKind: "plan", Operation: "drive pull",
 			IfExists: ifExists, Plan: plan,
 		})
@@ -323,7 +323,7 @@ func printDrivePullDryRunWithLocalInfo(ifExists string, remote map[string]*remot
 		}
 		plan.Items = append(plan.Items, drivePullItem{RelPath: rel, Action: action})
 	}
-	return deps.Out.PrintJSON(drivePullDryRunResult{
+	return OutContext(ctx).PrintJSON(drivePullDryRunResult{
 		DryRun: true, Executed: false, PreviewKind: "plan", Operation: "drive pull",
 		IfExists: ifExists, Plan: plan,
 	})

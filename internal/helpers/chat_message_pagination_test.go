@@ -59,9 +59,9 @@ func executeChatMessagePaginationCommand(t *testing.T, caller *chatMessagePagina
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	root.SetOut(out)
-	root.SetErr(io.Discard)
+	root.SetErr(GetFormatter().errW)
 	root.SetArgs(args)
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	executed, err := corecmd.ExecuteContextCForTest(root, ctx)
 	if err == nil && out.Len() == 0 && executed != nil {
 		if _, _, emitErr := output.EmitStoredResult(executed); emitErr != nil {

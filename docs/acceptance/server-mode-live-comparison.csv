@@ -1,0 +1,2253 @@
+批次,命令,检查,Server 退出码/分类,Local 退出码/分类,归因,尝试序号
+A,aicard template create,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,aicard template update,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,aicard template get,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable comment create,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable entity search,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable psql,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable supabase api-key revoke,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable comment reply,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable +record-write-result,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable +record-upsert-by-key,dry0,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,
+A,aitable +record-upsert-by-key,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,aitable comment update,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,audit export,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,audit tail,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,audit verify,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,chat crypto decrypt,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,chat message download-media,dry0,3/validation,0/success,沙箱拒绝绝对路径，相对路径两端 0/success,
+A,chat thread promote,help,0/missing_flags,0/missing_flags,3 已下线兼容入口,
+A,chat thread promote,dry0,3/validation,3/validation,3 已下线兼容入口,
+A,chat message send-by-webhook,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,chat +messages-send-by-webhook,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,chat conversation-file upload,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,chat conversation-file upload,dry1,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,chat conversation-file upload,dry2,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,config network explain,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,config network set,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,config network show,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,config network reset,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,config network set,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,config network reset,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app permission add,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app member add,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev connect,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev connect list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app permission add,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev connect restart,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app member add,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev connect restart,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev connect status,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev connect stop,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev connect stop,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version create,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app create,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev connect stop,dry1,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event create,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp create,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event debug,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app delete,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp delete,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event debug,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app disable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app delete,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp delete,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app disable,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot disable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot disable,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app enable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot enable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app credentials get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app enable,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot enable,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app get,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev app credentials get,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app scope get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version status,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app scope get,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version status,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version get,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot get,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event get,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app webapp get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp detail,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp credential,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app webapp get,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event lint,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app list,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app member list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app event list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app permission list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app member list,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app event list,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app permission list,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version list,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event list,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp auth save,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp auth get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential bind,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp auth save,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential bind,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential debug,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential debug,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential delete,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential delete,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential save,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential save,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential unbind,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp credential unbind,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp hsf method-list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp member add,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp member list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp member add,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp member remove,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp member remove,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp url get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service delete,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service create,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service delete,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service update,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp service update,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool create-hsf,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool debug,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool create-hsf,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool delete,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool create,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool debug,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool delete,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool update-hsf,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool publish,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool update-hsf,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool update,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool publish,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool versions,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev mcp tool update,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev app version publish,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot result,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version publish,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event publish,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app member remove,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot result,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app permission remove,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event publish,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app member remove,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app permission remove,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event offline,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event offline,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot config,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev doc search,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app scope set,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot config,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev app webapp config,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app scope set,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev app webapp config,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev app robot submit,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app event subscribe,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app event unsubscribe,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app robot submit,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app event subscribe,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app update,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app event unsubscribe,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app update,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev app security config,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app security config,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp update,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event update,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version check-approval,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp update,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event update,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dev event validate,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp update,dry1,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev app version check-approval,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev event validate,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp update,dry2,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp update,dry3,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp update,dry4,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dev liteapp update,dry5,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +credentials-get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +delete,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +enable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +disable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +event-list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +event-subscribe,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +member-add,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +member-list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +permission-list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +robot-config,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +robot-disable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +member-remove,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +robot-enable,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +robot-get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +version-check-approval,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +update,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +version-create,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +version-get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +version-status,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +version-list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +webapp-config,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,devapp +webapp-get,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect restart,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect status,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect stop,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect,dry0,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect unbind,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect restart,dry0,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect stop,dry0,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag connect unbind,dry0,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag capability mcp create,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,dingtalk-tag capability skill create,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,dingtalk-tag manage login,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag manage login,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,dingtalk-tag capability mcp update,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,dingtalk-tag capability skill update,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,doc download,dry0,3/validation,0/success,沙箱拒绝绝对路径，相对路径两端 0/success,
+A,doc media insert,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,doc media upload,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,doc +create-with-media,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,doc +download-overwrite,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,doc +media-insert,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,doc +media-upload,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,doc +resource-update,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,doc upload,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,drive push,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,drive pull,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,drive sync,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,drive status,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,drive pull,dry0,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,
+A,drive push,dry0,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,
+A,drive sync,dry0,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,
+A,drive upload,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,event +listen-im,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event consume,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event list,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event schema,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event send,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event send,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,html create,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,html create,dry1,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,html overwrite,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,html patch,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,event status,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event stop,help,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event stop,dry0,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,event stop,dry1,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,
+A,html overwrite,dry1,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,markdown create,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,markdown diff,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,markdown create,dry1,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,mind node create,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,mind create,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,markdown overwrite,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,markdown patch,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,markdown overwrite,dry1,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,minutes +replace-batch,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,minutes +speaker-replace,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,minutes +upload,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,minutes +upload-and-analyze,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,minutes +upload-and-notify,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,oa approval attachment upload,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,oa approval template create,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,oa approval image upload,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,oa approval template update,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,oa approval template update,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,sheet create-float-image,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,sheet create-with-data,dry0,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,
+A,sheet media-upload,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,sheet update-float-image,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,sheet write-image,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,sport competition create,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,sport competition export-task,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,sport competition create,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,sport step export,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,sport competition update,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,todo task add-attachment,dry0,3/validation,5/other,沙箱拒绝绝对路径，相对路径两端 5/other,
+A,todo +reminder,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,todo +assign,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,todo +update,dry1,3/validation,3/validation,3 两端同类，参数校验,
+A,todo +update,dry2,3/validation,3/validation,3 两端同类，参数校验,
+A,todo +assign-multi,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,whiteboard create-with-content,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,whiteboard export,dry0,3/validation,0/success,沙箱拒绝绝对路径，相对路径两端 0/success,
+A,whiteboard template public create,dry0,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,
+A,whiteboard template personal create,dry0,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,
+A,whiteboard template team create,dry0,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,
+A,whiteboard export-get,dry0,3/validation,0/success,沙箱拒绝绝对路径，相对路径两端 0/success,
+A,todo +todo-done,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,whiteboard +insert-image,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,whiteboard +update,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,whiteboard update,dry0,3/validation,3/validation,3 两端同类，参数校验,
+A,whiteboard template personal save,dry0,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,
+A,whiteboard template team save,dry0,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,
+B,aicard chart explain,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,aicard explain,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,aicard lint,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,aisearch +search-behavior,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,aitable +template-search,B,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+B,attendance report columns,B,1/auth_error,1/auth_error,3 复核两端均有权限提示,1
+B,audit export,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,audit tail,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,audit verify,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,calendar +room-find,B,1/other,1/other,3 复核两端均有参数提示,1
+B,calendar room search,B,1/other,1/other,3 复核两端均有参数提示,1
+B,chat +bot-find,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat +chat-bots,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat +chat-invite-url,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat +chat-members-list,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat +chat-messages,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat +chat-search,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat +conversation-info,B,5/other,5/other,3 复核两端均有参数提示,1
+B,chat +recent-conversations,B,4/other,124/timeout,总预算耗尽，300 秒复测两端 0,1
+B,chat +search-msg,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat +thread-replies,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat conversation-info,B,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B,chat message list,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,chat message list-by-sender,B,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B,config network show,B,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B,contact +get-roster,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contact +list-roster-fields,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contact ext-field list,B,1/permission_denied,1/permission_denied,3 复核两端均有权限提示,1
+B,contact org invite-info,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contact org invite-list,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contact user dismission search,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contact user profile fields,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contact user profile get,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contract account list,B,1/other,1/other,3 复核两端均有参数提示,1
+B,contract review benefit,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,dev app get,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev app list,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,dev connect list,B,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B,dev doc search,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev liteapp credential,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev liteapp detail,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev liteapp list,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp auth get,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp credential get,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp credential list,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp member list,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp service get,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp service list,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp tool get,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp tool list,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp tool versions,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,dev mcp url get,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,devapp +list,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,devdoc article search,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,dingtalk-tag connect list,B,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B,doc +fetch,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,event list,B,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B,event schema,B,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B,event status,B,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B,hrbrain +search-employees,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,hrbrain +search-fields,B,1/other,1/other,3 复核两端均有参数提示,1
+B,hrbrain search employees,B,1/other,1/other,3 复核两端均有参数提示,1
+B,hrbrain search fields,B,1/other,1/other,3 复核两端均有参数提示,1
+B,live +list-my-lives,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,mail +user-search,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,mail user search,B,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B,mcp published tools,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,mcp url get,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,minutes +detail,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,minutes +download,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,minutes +search,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,oa +list-cc,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,oa approval forecast-process,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,oa approval list-by-admin,B,3/validation,3/validation,3 两端同类，参数校验,1
+B,oa approval template list,B,1/other,1/other,3 复核两端均有参数提示,1
+B,sport competition list,B,1/other,1/other,3 复核两端均有参数提示,1
+B,sport competition my-can-join-count,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,sport competition my-list,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,sport competition my-participated,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,sport competition my-participated-count,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,sport org admin,B,1/validation,1/validation,3 两端同类，参数校验,1
+B,wiki space search,B,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B2,aicard chart explain,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,aisearch +search-behavior,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,audit export,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B2,config network show,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B2,contract account list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev app get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,devapp +list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B2,devdoc article search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,dingtalk-tag connect list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B2,doc +fetch,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,event list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B2,live +list-my-lives,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,mcp published tools,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,sport competition list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,audit tail,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B2,chat +bot-find,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,dev app list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B2,event schema,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,hrbrain +search-employees,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,mcp url get,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,minutes +detail,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,oa +list-cc,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,sport competition my-can-join-count,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,aicard explain,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,audit verify,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B2,contact +get-roster,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev connect list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B2,event status,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B2,hrbrain +search-fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,minutes +download,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,sport competition my-list,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,wiki space search,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B2,aicard lint,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,aitable +template-search,live-read,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+B2,dev doc search,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,hrbrain search employees,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,mail +user-search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,sport competition my-participated,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,chat +chat-bots,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,dev liteapp credential,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,hrbrain search fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,sport competition my-participated-count,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,chat +chat-invite-url,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,contact +list-roster-fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev liteapp detail,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,sport org admin,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B2,calendar +room-find,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,contract review benefit,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,dev liteapp list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B2,mail user search,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B2,contact ext-field list,live-read,1/permission_denied,1/permission_denied,3 复核两端均有权限提示,1
+B2,dev mcp auth get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,minutes +search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,oa approval forecast-process,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,contact org invite-info,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev mcp credential get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,oa approval list-by-admin,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,contact org invite-list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev mcp credential list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,chat +chat-members-list,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,dev mcp member list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,chat +chat-messages,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,contact user dismission search,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev mcp service get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,attendance report columns,live-read,1/auth_error,1/auth_error,3 复核两端均有权限提示,1
+B2,chat +chat-search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,dev mcp service list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B2,chat +conversation-info,live-read,5/other,5/other,3 复核两端均有参数提示,1
+B2,contact user profile fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev mcp tool get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,contact user profile get,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev mcp tool list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,oa approval template list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev mcp tool versions,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,calendar room search,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B2,dev mcp url get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B2,chat +recent-conversations,live-read,4/other,124/timeout,总预算耗尽，300 秒复测两端 0,1
+B2,chat +search-msg,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,chat +thread-replies,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,chat conversation-info,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B2,chat message list,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B2,chat message list-by-sender,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B3,aicard chart explain,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,aisearch +search-behavior,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,audit export,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B3,config network show,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B3,contract account list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev app get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,devapp +list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B3,devdoc article search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,dingtalk-tag connect list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B3,doc +fetch,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,event list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B3,live +list-my-lives,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,mcp published tools,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,sport competition list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,audit tail,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B3,chat +bot-find,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,dev app list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B3,event schema,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,hrbrain +search-employees,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,mcp url get,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,minutes +detail,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,oa +list-cc,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,sport competition my-can-join-count,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,aicard explain,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,audit verify,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B3,contact +get-roster,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev connect list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B3,event status,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B3,hrbrain +search-fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,minutes +download,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,sport competition my-list,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,wiki space search,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B3,aicard lint,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,aitable +template-search,live-read,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+B3,dev doc search,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,hrbrain search employees,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,mail +user-search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,sport competition my-participated,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,chat +chat-bots,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,dev liteapp credential,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,hrbrain search fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,sport competition my-participated-count,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,chat +chat-invite-url,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,contact +list-roster-fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev liteapp detail,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,sport org admin,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B3,calendar +room-find,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,contract review benefit,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,dev liteapp list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B3,mail user search,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B3,contact ext-field list,live-read,1/permission_denied,1/permission_denied,3 复核两端均有权限提示,1
+B3,dev mcp auth get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,minutes +search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,oa approval forecast-process,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,contact org invite-info,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev mcp credential get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,oa approval list-by-admin,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,contact org invite-list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev mcp credential list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,chat +chat-members-list,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,dev mcp member list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,chat +chat-messages,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,contact user dismission search,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev mcp service get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,attendance report columns,live-read,1/auth_error,1/auth_error,3 复核两端均有权限提示,1
+B3,chat +chat-search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,dev mcp service list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B3,chat +conversation-info,live-read,5/other,5/other,3 复核两端均有参数提示,1
+B3,contact user profile fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev mcp tool get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,contact user profile get,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev mcp tool list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,oa approval template list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev mcp tool versions,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,calendar room search,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B3,dev mcp url get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B3,chat +recent-conversations,live-read,4/other,124/timeout,总预算耗尽，300 秒复测两端 0,1
+B3,chat +search-msg,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,chat +thread-replies,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,chat conversation-info,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B3,chat message list,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B3,chat message list-by-sender,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B4,aicard chart explain,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,aisearch +search-behavior,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,audit export,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B4,config network show,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B4,contract account list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev app get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,devapp +list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B4,devdoc article search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,dingtalk-tag connect list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B4,doc +fetch,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,event list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B4,live +list-my-lives,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,mcp published tools,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,sport competition list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,audit tail,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B4,chat +bot-find,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,dev app list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B4,event schema,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,hrbrain +search-employees,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,mcp url get,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,minutes +detail,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,oa +list-cc,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,sport competition my-can-join-count,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,aicard explain,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,audit verify,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B4,contact +get-roster,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev connect list,live-read,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+B4,event status,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B4,hrbrain +search-fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,minutes +download,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,sport competition my-list,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,wiki space search,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B4,aicard lint,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,aitable +template-search,live-read,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+B4,dev doc search,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,hrbrain search employees,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,mail +user-search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,sport competition my-participated,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,chat +chat-bots,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,dev liteapp credential,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,hrbrain search fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,sport competition my-participated-count,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,chat +chat-invite-url,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,contact +list-roster-fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev liteapp detail,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,sport org admin,live-read,1/validation,1/validation,3 两端同类，参数校验,1
+B4,calendar +room-find,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,contract review benefit,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,dev liteapp list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B4,mail user search,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B4,contact ext-field list,live-read,1/permission_denied,1/permission_denied,3 复核两端均有权限提示,1
+B4,dev mcp auth get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,minutes +search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,oa approval forecast-process,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,contact org invite-info,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev mcp credential get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,oa approval list-by-admin,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,contact org invite-list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev mcp credential list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,chat +chat-members-list,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,dev mcp member list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,chat +chat-messages,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,contact user dismission search,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev mcp service get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,attendance report columns,live-read,1/auth_error,1/auth_error,3 复核两端均有权限提示,1
+B4,chat +chat-search,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,dev mcp service list,live-read,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+B4,chat +conversation-info,live-read,5/other,5/other,3 复核两端均有参数提示,1
+B4,contact user profile fields,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev mcp tool get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,contact user profile get,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev mcp tool list,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,oa approval template list,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev mcp tool versions,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,calendar room search,live-read,1/other,1/other,3 复核两端均有参数提示,1
+B4,dev mcp url get,live-read,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+B4,chat +recent-conversations,live-read,4/other,124/timeout,总预算耗尽，300 秒复测两端 0,1
+B4,chat +search-msg,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,chat +thread-replies,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,chat conversation-info,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+B4,chat message list,live-read,3/validation,3/validation,3 两端同类，参数校验,1
+B4,chat message list-by-sender,live-read,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+U,contact user profile get,U,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,agoal +report-submit-detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aicard chart explain,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aicard chart explain,C,3/validation,3/validation,3 两端同类，参数校验,2
+C,aicard explain,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aicard explain,C,3/validation,3/validation,3 两端同类，参数校验,2
+C,aicard lint,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aicard lint,C,3/validation,3/validation,3 两端同类，参数校验,2
+C,aicard template get,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aisearch +search-behavior,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,aisearch +search-enterprise,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,aitable +app-block-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +app-block-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +app-page-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +base-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +base-get-primary-doc-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +base-schema-snapshot,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +build-plan-verify,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aitable +chart-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +chart-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +chart-templates,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +dashboard-diagnose,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C,aitable +dashboard-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +dashboard-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +dashboard-preview,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C,aitable +dashboard-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +data-query,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +data-query,C,3/validation,3/validation,3 两端同类，参数校验,2
+C,aitable +datasource-get-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +datasource-get-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +datasource-list-sources,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +datasource-sync-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +field-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +field-wait-ai,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aitable +find-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +form-field-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +form-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +form-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +form-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +list-tables,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +read-batch,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aitable +record-download-attachment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +record-history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +record-primary-doc-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +record-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +record-query-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +resolve-base,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aitable +resolve-field,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +resolve-table,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +resolve-view,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +role-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +role-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +role-query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +section-list-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +section-list-nodes,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +table-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +task-report,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aitable +template-search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +view-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +view-get-frozen-cols,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +view-get-lock,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +view-get-row-height,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +workflow-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable +workflow-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable advperm role-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable advperm role-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable advperm role-query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable app inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable app page get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable app page list-readonly,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable app widget get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable app widget list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable base get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable base get-primary-doc-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable chart get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable chart share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable chart templates,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aitable comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable dashboard get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable dashboard preview,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C,aitable dashboard share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable datasource get-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable datasource get-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable datasource list-sources,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable datasource sync-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable field ai-plugins,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable field get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable field list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable field search-options,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable field task-status,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,aitable field-group list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable form field list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable form get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable form list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable form share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable form share url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable record get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable record history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable record ids,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable record primary-doc-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable record query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable record query-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable record stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable section list-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable section list-nodes,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable supabase api-key list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable table get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable table list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get aggregate,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get card,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get field-widths,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get fill-color-rule,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get filter,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get frozen-cols,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get group,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get hidden-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get lock,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get row-height,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get sort,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get timebar,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view get visible-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable view list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable workflow get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable workflow history,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,aitable workflow list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +check-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +check-result,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +get-adjustment-rule,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,attendance +get-approve-template,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +get-approve-template,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,2
+C,attendance +get-approve-template,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,3
+C,attendance +get-approve-template,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,4
+C,attendance +get-checkin-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +get-class,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +get-leave-records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +get-overtime-rule,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,attendance +get-schedule,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +get-self-setting,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +get-summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance +list-approve,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance approve leave-check,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,attendance approve leave-duration,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance approve list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance approve supply-check,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance approve templates,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance approve templates,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,2
+C,attendance approve templates,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,3
+C,attendance approve templates,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,4
+C,attendance check record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance check result,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance checkin records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance class get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance globalsetting get,C,1/permission_denied,1/permission_denied,3 两端同类，权限关键词,1
+C,attendance group filtered-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance group get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance report columns,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C,attendance report query-leave,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C,attendance schedule get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance selfsetting get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance vacation balance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,attendance vacation records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,audit export,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,audit tail,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,audit verify,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,calendar +attendee-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar +free,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,calendar +get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar +room-find,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar +suggest-time,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,calendar attendee list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar book get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar busy search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar event get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar event instances,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar event share-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,calendar room search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +category-list-conversations,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +chat-bots,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +chat-get-by-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +chat-invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +chat-members-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +chat-members-list,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +chat-messages,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +chat-role-list,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,chat +chat-role-query-user,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,chat +conversation-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +feed-group-query-item,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +group-members,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,chat +messages-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +messages-list-direct,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +messages-list-pin,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +messages-mget,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +messages-query-send-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +messages-read-status,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,chat +messages-resource-download,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,chat +messages-resource-folder,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +messages-resource-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat +recent-conversations,C,4/other,124/timeout,总预算耗尽，300 秒复测两端 0,1
+C,chat +thread-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,chat category list-by-conv,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat category list-conversations,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat conversation-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group bots,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,chat group get-by-group-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group get-info-by-invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group get-mute-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group members list-by-ids,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group notice get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group notice list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group-role list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat group-role query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat message download-media,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C,chat message list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat message list-by-ids,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,chat message list-by-sender,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,chat message list-direct,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat message list-emotion-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,chat message list-pin-msg,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat message query-send-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat message read-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat text translate,C,1/other,0/success,首次差异，原参复测两端 0,1
+C,chat thread list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat thread list-emotion-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,chat thread list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,chat toolbar list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,config network explain,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C,config network show,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C,contact +by-mobile,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,contact +dept-members,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,contact +get-roster,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact +list-dept-members,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,contact +list-dept-members,C,3/validation,3/validation,3 两端同类，参数校验,2
+C,contact +list-roster-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact +lookup,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,contact +org,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,contact +resolve-dept,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,contact +team,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,contact ext-field list,C,1/permission_denied,1/permission_denied,3 两端同类，权限关键词,1
+C,contact org invite-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact org invite-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact user dismission search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact user get-by-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact user get-by-open-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact user get-open-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact user profile fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contact user profile get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contract account get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contract account list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contract project detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contract project digests,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contract project export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C,contract project list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contract review analysis,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,contract review benefit,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,contract review result,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,contract subject detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,contract subject export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C,dev app credentials get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app event list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app member list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app permission list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app robot get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app robot result,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app scope get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app version check-approval,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app version get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app version list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app version status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev app webapp get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev connect list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C,dev doc search,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev event get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev event lint,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C,dev event list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev event validate,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev liteapp credential,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C,dev liteapp detail,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C,dev liteapp list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp auth get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp credential get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp credential list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp hsf method-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp member list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp service get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp service list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp tool get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp tool list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp tool versions,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dev mcp url get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +credentials-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +event-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +member-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +permission-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +robot-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +version-check-approval,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +version-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +version-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +version-status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,devapp +webapp-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,ding +receiver-status,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,dingtalk-tag capability mcp list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,dingtalk-tag capability mcp query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,dingtalk-tag capability skill list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,dingtalk-tag capability skill query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,dingtalk-tag channel binding,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,dingtalk-tag connect list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C,dingtalk-tag connect status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,dingtalk-tag manage detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,dingtalk-tag run run-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,dingtalk-tag run trace,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +comment-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C,doc +export-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +export-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C,doc +export-submit,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C,doc +fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +media-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +media-download,C,3/validation,3/validation,3 两端同类，参数校验,2
+C,doc +media-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,3
+C,doc +media-download,C,3/validation,3/validation,3 两端同类，参数校验,4
+C,doc +media-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +media-preview,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +media-preview,C,3/validation,3/validation,3 两端同类，参数校验,2
+C,doc +media-preview,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,3
+C,doc +media-preview,C,3/validation,3/validation,3 两端同类，参数校验,4
+C,doc +resource-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +review,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc +version-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc block list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C,doc export get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc media download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc permission list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc style get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,doc version list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive +cover,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive +download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C,drive +info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive +inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive +publish-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive +stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive +version-download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C,drive +version-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive +version-history,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive comment list-v2,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive cover,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive download-version,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C,drive export get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive permission apply-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive permission get-setting,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive permission list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive publish get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,drive task get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,drive upload-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,event list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C,event schema,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C,event status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C,hrbrain +get-pool,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +list-pool-employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +profile-career,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +profile-labels,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,hrbrain +profile-metadata,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +profile-performance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +query-profile,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +search-employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +search-employees-structured,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain +search-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain profile career,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain profile metadata,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain profile performance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain profile query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain search employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain search employees-structured,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain search fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain talent-pool detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,hrbrain talent-pool employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,html fetch,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C,html fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C,live +list-my-lives,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,mail +contact-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +folder-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +message,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +messages,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +search-mail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +tag-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +template-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +thread,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail +thread-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail attachment download,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail attachment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail calendar list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail calendar-event list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail contact list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail folder list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail message export,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail message get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail message list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail message search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail tag list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail template get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail template list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail thread get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mail user batch-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,markdown comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,markdown diff,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,markdown fetch,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C,markdown fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C,mcp published tools,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mcp url get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,mind node list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes +detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes +download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes +search,C,4/other,0/success,30秒预算超时，延长预算后复测见报告,1
+C,minutes get audio,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes get info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes get keywords,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes get summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes get todos,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes get transcription,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes mind-graph status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes speaker summary get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,minutes tag query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa +list-cc,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,oa approval attachment download-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval forecast-process,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval form-schema,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval list-by-admin,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval tasks,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval template detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,oa approval template list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,report entry get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,report entry stats,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,report template get,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sheet +list-sheets,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet +read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet changeset-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet chart list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet cond-format list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet csv-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C,sheet export-csv,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet filter get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet filter-view get-criteria,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet filter-view info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet filter-view list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet filter-view list-criteria,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet find,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet formula-verify,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet get-dropdown,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet get-float-image,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet import get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet list-float-images,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet pivot-table list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet range read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet revision-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet table-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sheet version list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport competition activity-detail,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport competition config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport competition current-instance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport competition instances,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport competition list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport competition my-achievement,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport competition my-can-join-count,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport competition my-list,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport competition my-participated,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport competition my-participated-count,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport competition next-instance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport competition rank-top,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport competition ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport competition rule-detail,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport org admin,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport stats participants,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport stats participants-daily,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport stats reached,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport stats signup,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport stats trend,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,sport step dept-emp-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport step dept-infos,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport step dept-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport step emp-info,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport step emp-infos,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport step emp-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport step org-info,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,sport step org-total,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,todo +get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,todo +list-attachment,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,todo +list-comment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,todo +list-sub,C,1/validation,1/validation,3 两端同类，参数校验,1
+C,todo comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,todo task get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,todo task list-attachment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,whiteboard +diff,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,whiteboard +query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,whiteboard export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C,whiteboard export-get,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C,whiteboard query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,whiteboard template team list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki +feed-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki +member-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki +node-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki +node-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki +node-search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki +resolve-space,C,3/validation,3/validation,3 两端同类，参数校验,1
+C,wiki +space-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki feed list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki member list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki node list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki node search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C,wiki space get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,agoal +report-submit-detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aicard chart explain,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aicard chart explain,C,3/validation,3/validation,3 两端同类，参数校验,2
+C2,aicard explain,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aicard explain,C,3/validation,3/validation,3 两端同类，参数校验,2
+C2,aicard lint,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aicard lint,C,3/validation,3/validation,3 两端同类，参数校验,2
+C2,aicard template get,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aisearch +search-behavior,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,aisearch +search-enterprise,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,aitable +app-block-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +app-block-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +app-page-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +base-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +base-get-primary-doc-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +base-schema-snapshot,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +build-plan-verify,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aitable +chart-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +chart-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +chart-templates,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +dashboard-diagnose,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C2,aitable +dashboard-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +dashboard-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +dashboard-preview,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C2,aitable +dashboard-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +data-query,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +data-query,C,3/validation,3/validation,3 两端同类，参数校验,2
+C2,aitable +datasource-get-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +datasource-get-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +datasource-list-sources,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +datasource-sync-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +field-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +field-wait-ai,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aitable +find-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +form-field-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +form-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +form-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +form-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +list-tables,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +read-batch,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aitable +record-download-attachment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +record-history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +record-primary-doc-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +record-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +record-query-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +resolve-base,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aitable +resolve-field,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +resolve-table,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +resolve-view,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +role-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +role-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +role-query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +section-list-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +section-list-nodes,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +table-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +task-report,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aitable +template-search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +view-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +view-get-frozen-cols,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +view-get-lock,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +view-get-row-height,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +workflow-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable +workflow-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable advperm role-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable advperm role-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable advperm role-query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable app inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable app page get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable app page list-readonly,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable app widget get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable app widget list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable base get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable base get-primary-doc-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable chart get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable chart share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable chart templates,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aitable comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable dashboard get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable dashboard preview,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C2,aitable dashboard share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable datasource get-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable datasource get-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable datasource list-sources,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable datasource sync-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable field ai-plugins,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable field get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable field list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable field search-options,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable field task-status,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,aitable field-group list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable form field list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable form get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable form list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable form share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable form share url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable record get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable record history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable record ids,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable record primary-doc-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable record query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable record query-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable record stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable section list-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable section list-nodes,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable supabase api-key list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable table get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable table list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get aggregate,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get card,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get field-widths,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get fill-color-rule,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get filter,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get frozen-cols,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get group,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get hidden-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get lock,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get row-height,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get sort,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get timebar,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view get visible-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable view list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable workflow get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable workflow history,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,aitable workflow list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +check-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +check-result,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +get-adjustment-rule,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,attendance +get-approve-template,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +get-approve-template,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,2
+C2,attendance +get-approve-template,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,3
+C2,attendance +get-checkin-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +get-class,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +get-leave-records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +get-overtime-rule,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,attendance +get-schedule,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +get-self-setting,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +get-summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance +list-approve,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance approve leave-check,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,attendance approve leave-duration,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance approve list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance approve supply-check,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance approve templates,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance approve templates,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,2
+C2,attendance approve templates,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,3
+C2,attendance check record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance check result,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance checkin records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance class get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance globalsetting get,C,1/permission_denied,1/permission_denied,3 两端同类，权限关键词,1
+C2,attendance group filtered-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance group get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance report columns,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C2,attendance report query-leave,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C2,attendance schedule get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance selfsetting get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance vacation balance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,attendance vacation records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,audit export,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,audit tail,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,audit verify,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,calendar +attendee-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar +free,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,calendar +get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar +room-find,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar +suggest-time,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,calendar attendee list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar book get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar busy search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar event get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar event instances,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar event share-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,calendar room search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +category-list-conversations,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +chat-bots,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +chat-get-by-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +chat-invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +chat-members-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +chat-members-list,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +chat-messages,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +chat-role-list,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,chat +chat-role-query-user,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,chat +conversation-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +feed-group-query-item,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +group-members,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,chat +messages-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +messages-list-direct,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +messages-list-pin,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +messages-mget,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +messages-query-send-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +messages-read-status,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,chat +messages-resource-download,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,chat +messages-resource-folder,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +messages-resource-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat +recent-conversations,C,4/other,124/timeout,总预算耗尽，300 秒复测两端 0,1
+C2,chat +thread-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,chat category list-by-conv,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat category list-conversations,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat conversation-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group bots,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,chat group get-by-group-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group get-info-by-invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group get-mute-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group members list-by-ids,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group notice get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group notice list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group-role list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat group-role query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat message download-media,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C2,chat message list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat message list-by-ids,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,chat message list-by-sender,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,chat message list-direct,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat message list-emotion-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,chat message list-pin-msg,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat message query-send-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat message read-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat thread list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat thread list-emotion-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,chat thread list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,chat toolbar list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,config network explain,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C2,config network show,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C2,contact +by-mobile,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,contact +dept-members,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,contact +get-roster,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact +list-dept-members,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,contact +list-dept-members,C,3/validation,3/validation,3 两端同类，参数校验,2
+C2,contact +list-roster-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact +lookup,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,contact +org,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,contact +resolve-dept,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,contact +team,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,contact ext-field list,C,1/permission_denied,1/permission_denied,3 两端同类，权限关键词,1
+C2,contact org invite-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact org invite-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact user dismission search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact user get-by-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact user get-by-open-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact user get-open-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact user profile fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contact user profile get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contract account get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contract account list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contract project detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contract project digests,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contract project export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C2,contract project list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contract review analysis,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,contract review benefit,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,contract review result,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,contract subject detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,contract subject export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C2,dev app credentials get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app event list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app member list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app permission list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app robot get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app robot result,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app scope get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app version check-approval,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app version get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app version list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app version status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev app webapp get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev connect list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C2,dev doc search,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev event get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev event lint,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C2,dev event list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev event validate,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev liteapp credential,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C2,dev liteapp detail,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C2,dev liteapp list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp auth get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp credential get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp credential list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp hsf method-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp member list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp service get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp service list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp tool get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp tool list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp tool versions,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dev mcp url get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +credentials-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +event-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +member-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +permission-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +robot-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +version-check-approval,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +version-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +version-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +version-status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,devapp +webapp-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,ding +receiver-status,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,dingtalk-tag capability mcp list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,dingtalk-tag capability mcp query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,dingtalk-tag capability skill list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,dingtalk-tag capability skill query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,dingtalk-tag channel binding,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,dingtalk-tag connect list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C2,dingtalk-tag connect status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,dingtalk-tag manage detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,dingtalk-tag run run-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,dingtalk-tag run trace,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +comment-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C2,doc +export-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +export-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C2,doc +export-submit,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C2,doc +fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +media-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +media-download,C,3/validation,3/validation,3 两端同类，参数校验,2
+C2,doc +media-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,3
+C2,doc +media-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +media-preview,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +media-preview,C,3/validation,3/validation,3 两端同类，参数校验,2
+C2,doc +media-preview,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,3
+C2,doc +resource-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +review,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc +version-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc block list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C2,doc export get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc media download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc permission list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc style get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,doc version list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive +cover,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive +download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C2,drive +info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive +inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive +publish-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive +stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive +version-download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C2,drive +version-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive +version-history,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive comment list-v2,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive cover,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive download-version,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C2,drive export get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive permission apply-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive permission get-setting,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive permission list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive publish get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,drive task get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,drive upload-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,event list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C2,event schema,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C2,event status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C2,hrbrain +get-pool,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +list-pool-employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +profile-career,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +profile-labels,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,hrbrain +profile-metadata,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +profile-performance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +query-profile,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +search-employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +search-employees-structured,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain +search-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain profile career,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain profile metadata,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain profile performance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain profile query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain search employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain search employees-structured,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain search fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain talent-pool detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,hrbrain talent-pool employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,html fetch,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,html fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C2,live +list-my-lives,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,mail +contact-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +folder-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +message,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +messages,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +search-mail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +tag-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +template-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +thread,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail +thread-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail attachment download,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail attachment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail calendar list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail calendar-event list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail contact list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail folder list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail message export,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail message get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail message list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail message search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail tag list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail template get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail template list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail thread get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mail user batch-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,markdown comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,markdown diff,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,markdown fetch,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,markdown fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C2,mcp published tools,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mcp url get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,mind node list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes +detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes +download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes +search,C,4/other,0/success,30秒预算超时，延长预算后复测见报告,1
+C2,minutes get audio,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes get info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes get keywords,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes get summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes get todos,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes get transcription,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes mind-graph status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes speaker summary get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,minutes tag query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa +list-cc,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,oa approval attachment download-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval forecast-process,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval form-schema,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval list-by-admin,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval tasks,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval template detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,oa approval template list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,report entry get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,report entry stats,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,report template get,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sheet +list-sheets,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet +read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet changeset-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet chart list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet cond-format list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet csv-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C2,sheet export-csv,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet filter get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet filter-view get-criteria,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet filter-view info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet filter-view list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet filter-view list-criteria,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet find,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet formula-verify,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet get-dropdown,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet get-float-image,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet import get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet list-float-images,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet pivot-table list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet range read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet revision-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet table-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sheet version list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport competition activity-detail,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport competition config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport competition current-instance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport competition instances,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport competition list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport competition my-achievement,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport competition my-can-join-count,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport competition my-list,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport competition my-participated,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport competition my-participated-count,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport competition next-instance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport competition rank-top,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport competition ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport competition rule-detail,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport org admin,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport stats participants,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport stats participants-daily,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport stats reached,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport stats signup,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport stats trend,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,sport step dept-emp-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport step dept-infos,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport step dept-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport step emp-info,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport step emp-infos,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport step emp-ranking,C,1/validation,1/other,分类波动，原参复测两端 1/invalid_request,1
+C2,sport step org-info,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,sport step org-total,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,todo +get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,todo +list-attachment,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,todo +list-comment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,todo +list-sub,C,1/validation,1/validation,3 两端同类，参数校验,1
+C2,todo comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,todo task get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,todo task list-attachment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,whiteboard +diff,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,whiteboard +query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,whiteboard export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C2,whiteboard export-get,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C2,whiteboard query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,whiteboard template team list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki +feed-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki +member-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki +node-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki +node-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki +node-search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki +resolve-space,C,3/validation,3/validation,3 两端同类，参数校验,1
+C2,wiki +space-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki feed list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki member list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki node list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki node search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C2,wiki space get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,agoal +report-submit-detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aicard chart explain,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aicard chart explain,C,3/validation,3/validation,3 两端同类，参数校验,2
+C3,aicard explain,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aicard explain,C,3/validation,3/validation,3 两端同类，参数校验,2
+C3,aicard lint,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aicard lint,C,3/validation,3/validation,3 两端同类，参数校验,2
+C3,aicard template get,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aisearch +search-behavior,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,aisearch +search-enterprise,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,aitable +app-block-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +app-block-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +app-page-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +base-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +base-get-primary-doc-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +base-schema-snapshot,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +build-plan-verify,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aitable +chart-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +chart-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +chart-templates,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +dashboard-diagnose,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C3,aitable +dashboard-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +dashboard-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +dashboard-preview,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C3,aitable +dashboard-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +data-query,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +data-query,C,3/validation,3/validation,3 两端同类，参数校验,2
+C3,aitable +datasource-get-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +datasource-get-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +datasource-list-sources,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +datasource-sync-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +field-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +field-wait-ai,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aitable +find-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +form-field-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +form-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +form-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +form-share-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +list-tables,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +read-batch,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aitable +record-download-attachment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +record-history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +record-primary-doc-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +record-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +record-query-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +resolve-base,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aitable +resolve-field,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +resolve-table,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +resolve-view,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +role-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +role-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +role-query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +section-list-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +section-list-nodes,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +table-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +task-report,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aitable +template-search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +view-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +view-get-frozen-cols,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +view-get-lock,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +view-get-row-height,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +workflow-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable +workflow-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable advperm role-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable advperm role-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable advperm role-query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable app inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable app page get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable app page list-readonly,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable app widget get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable app widget list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable base get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable base get-primary-doc-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable chart get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable chart share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable chart templates,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aitable comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable dashboard get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable dashboard preview,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C3,aitable dashboard share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable datasource get-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable datasource get-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable datasource list-sources,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable datasource sync-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable field ai-plugins,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable field get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable field list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable field search-options,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable field task-status,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,aitable field-group list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable form field list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable form get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable form list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable form share get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable form share url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable record get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable record history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable record ids,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable record primary-doc-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable record query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable record query-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable record stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable section list-empty,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable section list-nodes,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable supabase api-key list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable table get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable table list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get aggregate,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get card,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get field-widths,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get fill-color-rule,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get filter,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get frozen-cols,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get group,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get hidden-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get lock,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get row-height,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get sort,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get timebar,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view get visible-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable view list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable workflow get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable workflow history,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,aitable workflow list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +check-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +check-result,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +get-adjustment-rule,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,attendance +get-approve-template,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +get-approve-template,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,2
+C3,attendance +get-approve-template,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,3
+C3,attendance +get-checkin-record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +get-class,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +get-leave-records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +get-overtime-rule,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,attendance +get-schedule,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +get-self-setting,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +get-summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance +list-approve,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance approve leave-check,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,attendance approve leave-duration,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance approve list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance approve supply-check,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance approve templates,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance approve templates,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,2
+C3,attendance approve templates,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,3
+C3,attendance check record,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance check result,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance checkin records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance class get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance globalsetting get,C,1/permission_denied,1/permission_denied,3 两端同类，权限关键词,1
+C3,attendance group filtered-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance group get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance report columns,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C3,attendance report query-leave,C,1/auth_error,1/auth_error,3 两端同类，鉴权关键词,1
+C3,attendance schedule get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance selfsetting get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance vacation balance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,attendance vacation records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,audit export,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,audit tail,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,audit verify,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,calendar +attendee-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar +free,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,calendar +get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar +room-find,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar +suggest-time,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,calendar attendee list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar book get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar busy search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar event get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar event instances,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar event share-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,calendar room search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +category-list-conversations,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +chat-bots,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +chat-get-by-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +chat-invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +chat-members-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +chat-members-list,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +chat-messages,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +chat-role-list,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,chat +chat-role-query-user,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,chat +conversation-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +feed-group-query-item,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +group-members,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,chat +messages-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +messages-list-direct,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +messages-list-pin,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +messages-mget,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +messages-query-send-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +messages-read-status,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,chat +messages-resource-download,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,chat +messages-resource-folder,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +messages-resource-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat +thread-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,chat category list-by-conv,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat category list-conversations,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat conversation-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group bots,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,chat group get-by-group-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group get-info-by-invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group get-mute-config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group invite-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group members list-by-ids,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group notice get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group notice list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group-role list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat group-role query-user,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat message download-media,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C3,chat message list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat message list-by-ids,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,chat message list-by-sender,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,chat message list-direct,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat message list-emotion-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,chat message list-pin-msg,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat message query-send-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat message read-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat thread list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat thread list-emotion-replies,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,chat thread list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,chat toolbar list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,config network explain,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C3,config network show,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C3,contact +by-mobile,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,contact +dept-members,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,contact +get-roster,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact +list-dept-members,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,contact +list-dept-members,C,3/validation,3/validation,3 两端同类，参数校验,2
+C3,contact +list-roster-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact +lookup,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,contact +org,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,contact +resolve-dept,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,contact +team,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,contact ext-field list,C,1/permission_denied,1/permission_denied,3 两端同类，权限关键词,1
+C3,contact org invite-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact org invite-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact user dismission search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact user get-by-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact user get-by-open-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact user get-open-dingtalk-id,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact user profile fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contact user profile get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contract account get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contract account list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contract project detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contract project digests,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contract project export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C3,contract project list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contract review analysis,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,contract review benefit,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,contract review result,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,contract subject detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,contract subject export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C3,dev app credentials get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app event list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app member list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app permission list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app robot get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app robot result,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app scope get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app version check-approval,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app version get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app version list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app version status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev app webapp get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev connect list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C3,dev doc search,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev event get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev event lint,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C3,dev event list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev event validate,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev liteapp credential,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C3,dev liteapp detail,C,3/forbidden,3/validation,2 禁用清单，HTTP 403 已核验,1
+C3,dev liteapp list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp auth get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp credential get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp credential list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp hsf method-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp member list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp service get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp service list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp tool get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp tool list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp tool versions,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dev mcp url get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +credentials-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +event-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +member-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +permission-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +robot-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +version-check-approval,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +version-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +version-list,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +version-status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,devapp +webapp-get,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,ding +receiver-status,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,dingtalk-tag capability mcp list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,dingtalk-tag capability mcp query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,dingtalk-tag capability skill list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,dingtalk-tag capability skill query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,dingtalk-tag channel binding,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,dingtalk-tag connect list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C3,dingtalk-tag connect status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,dingtalk-tag manage detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,dingtalk-tag run run-status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,dingtalk-tag run trace,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +comment-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C3,doc +export-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +export-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C3,doc +export-submit,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C3,doc +fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +history-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +media-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +media-download,C,3/validation,3/validation,3 两端同类，参数校验,2
+C3,doc +media-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,3
+C3,doc +media-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +media-preview,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +media-preview,C,3/validation,3/validation,3 两端同类，参数校验,2
+C3,doc +media-preview,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,3
+C3,doc +resource-download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +review,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc +version-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc block list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C3,doc export get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc media download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc permission list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc style get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,doc version list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive +cover,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive +download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C3,drive +info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive +inspect,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive +publish-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive +stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive +version-download,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C3,drive +version-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive +version-history,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive comment list-v2,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive cover,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive download-version,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C3,drive export get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive permission apply-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive permission get-setting,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive permission list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive publish get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive stats,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,drive task get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,drive upload-info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,event list,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C3,event schema,C,3/forbidden,0/success,2 禁用清单，HTTP 403 已核验,1
+C3,event status,C,3/forbidden,5/other,2 禁用清单，HTTP 403 已核验,1
+C3,hrbrain +get-pool,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +list-pool-employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +profile-career,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +profile-labels,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,hrbrain +profile-metadata,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +profile-performance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +query-profile,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +search-employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +search-employees-structured,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain +search-fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain profile career,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain profile metadata,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain profile performance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain profile query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain search employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain search employees-structured,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain search fields,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain talent-pool detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,hrbrain talent-pool employees,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,html fetch,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,html fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C3,live +list-my-lives,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,mail +contact-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +folder-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +message,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +messages,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +search-mail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +tag-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +template-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +thread,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail +thread-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail attachment download,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail attachment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail calendar list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail calendar-event list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail contact list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail folder list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail message export,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail message get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail message list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail message search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail tag list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail template get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail template list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail thread get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mail user batch-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,markdown comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,markdown diff,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,markdown fetch,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,markdown fetch,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+C3,mcp published tools,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mcp url get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,mind node list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes +detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes +download,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes get audio,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes get info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes get keywords,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes get summary,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes get todos,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes get transcription,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes list mine,C,1/other,0/success,首次差异，原参复测两端 0,1
+C3,minutes list mine,C,3/unknown_command,3/unknown_command,3 两端同类，探针参数或指令不识别,2
+C3,minutes mind-graph status,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes speaker summary get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,minutes tag query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa +list-cc,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,oa approval attachment download-url,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval forecast-process,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval form-schema,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval list-by-admin,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval records,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval tasks,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval template detail,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,oa approval template list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,report entry get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,report entry stats,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,report template get,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sheet +list-sheets,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet +read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet changeset-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet chart list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet comment batch-query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet comment list-replies,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet cond-format list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet csv-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C3,sheet export-csv,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet filter get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet filter-view get-criteria,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet filter-view info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet filter-view list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet filter-view list-criteria,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet find,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet formula-verify,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet get-dropdown,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet get-float-image,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet import get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet info,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet list-float-images,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet pivot-table list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet range read,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet revision-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet table-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sheet version list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport competition activity-detail,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport competition config,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport competition current-instance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport competition instances,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport competition list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport competition my-achievement,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport competition my-can-join-count,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport competition my-list,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport competition my-participated,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport competition my-participated-count,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport competition next-instance,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport competition rank-top,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport competition ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport competition rule-detail,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport org admin,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport stats participants,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport stats participants-daily,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport stats reached,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport stats signup,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport stats trend,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,sport step dept-emp-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport step dept-infos,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport step dept-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport step emp-info,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport step emp-infos,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport step emp-ranking,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport step org-info,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,sport step org-total,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,todo +get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,todo +list-attachment,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,todo +list-comment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,todo +list-sub,C,1/validation,1/validation,3 两端同类，参数校验,1
+C3,todo comment list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,todo task get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,todo task list-attachment,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,whiteboard +diff,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,whiteboard +query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,whiteboard export,C,None/safety_hold,,未向生产发起，见隔离对照,1
+C3,whiteboard export-get,C,3/validation,1/other,沙箱拒绝绝对路径，相对路径两端 1/other,1
+C3,whiteboard query,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,whiteboard template team list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki +feed-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki +member-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki +node-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki +node-list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki +node-search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki +resolve-space,C,3/validation,3/validation,3 两端同类，参数校验,1
+C3,wiki +space-get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki feed list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki member list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki node list,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki node search,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+C3,wiki space get,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+extra2,aitable +export-data,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+extra2,aitable ask,C,3/validation,3/validation,3 两端同类，参数校验,1
+extra2,aitable export data,C,5/other,5/other,3 两端同类，业务或探针错误，细因未判定,1
+extra2,aitable psql,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+extra2,minutes +export-pack,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,1
+extra2,sport competition export-task,C,3/validation,3/validation,3 两端同类，参数校验,1
+extra2,sport competition export-task,C,1/other,1/other,3 两端同类，业务或探针错误，细因未判定,2
+D,aitable export data,sealed,1/permission_denied,5/other,模拟身份与拒绝代理，无生产凭证,1
+D,contract project export,sealed,1/permission_denied,5/other,模拟身份与拒绝代理，无生产凭证,1
+D,contract subject export,sealed,1/permission_denied,5/other,模拟身份与拒绝代理，无生产凭证,1
+D,doc +export,sealed,2/permission_denied,1/other,模拟身份与拒绝代理，无生产凭证,1
+D,doc +export-submit,sealed,2/permission_denied,1/other,模拟身份与拒绝代理，无生产凭证,1
+D,drive export,sealed,1/permission_denied,5/other,模拟身份与拒绝代理，无生产凭证,1
+D,sheet export,sealed,1/permission_denied,5/other,模拟身份与拒绝代理，无生产凭证,1
+D,whiteboard export,sealed,1/permission_denied,5/other,模拟身份与拒绝代理，无生产凭证,1

@@ -31,7 +31,7 @@ type fakeDevAppRunner struct {
 }
 
 func prepareDevAppLeafTestCommand(cmd *cobra.Command) *cobra.Command {
-	ctx, _ := output.WithResultStore(context.Background())
+	ctx, _ := output.WithResultStore(legacyTestContext())
 	cmd.SetContext(ctx)
 	return cmd
 }

@@ -1,0 +1,2066 @@
+COMMAND: make build
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-committed-build.log
+Runtime payload verified: 5 libraries, 3 configurations, 6 targets, no ps files.
+Prepared runtime payload for darwin/arm64.
+/tmp/multica-task-2098949940/dws-runtime-bundle.6zhYTj/.dws-runtime/20261104/x7k2m9p4q1w8.dylib: replacing existing signature
+/Users/chensong/multica_workspaces_costack.alibaba-inc.com/dws-harness-72d7fff97430/dwsh-7408-2d710ebbf05a/workdir/dingtalk-workspace-cli/dws: replacing existing signature
+Attached runtime payload for darwin/arm64.
+
+
+COMMAND: env -u CODEX_HOME DWS_PACKAGE_VERSION=0.0.0-test go test -race -timeout=60m ./internal/execctx/... ./internal/server/... ./internal/app/... ./internal/pipeline/... ./internal/pat/... ./test/servermode/...
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-frozen-v2-race.log
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/execctx	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/server	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/server/perfprobe	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app	1916.254s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pipeline	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pipeline/handlers	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pat	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/test/servermode	35.486s
+
+
+COMMAND: go test -race -timeout=60m (helpers/corecmd/localio/acceptancecapture/event-lock and changed shortcut packages)
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-frozen-v2-extra-race.log
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers	687.606s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers/chat	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers/doc	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/commandstore	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/runtimeannotate	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio	3.013s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/acceptancecapture	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/lock	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/doc	4.603s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/drive	2.018s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/minutes	5.313s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/pat	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/aitable	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/smart	10.986s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/attendance	(cached)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chat	9.419s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/whiteboard	2.941s
+
+
+COMMAND: verify_all_commands.py: fresh inventory/schema + independent 1735-case actual CLI/HTTP execution
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-v2-full.log
+{"total": 1735, "categories": {"local": 29, "business": 1530, "server-forbidden": 176}}
+PASS network containment: non-loopback connect denied EPERM
+PASS agoal +obj-template-list local=0/1 server=0/1
+PASS --version local=0/0 server=0/0
+PASS --help local=0/0 server=0/0
+PASS agoal +report-submit-detail local=0/1 server=0/1
+PASS agoal +report-statistics-list local=0/1 server=0/1
+PASS agoal +contract-fields local=0/1 server=0/1
+PASS agoal +user-rules local=0/1 server=0/1
+PASS agoal contract detail local=0/1 server=0/1
+PASS agoal contract fields local=0/1 server=0/1
+PASS agoal contract list local=0/1 server=0/1
+PASS agoal contract update local=0/1 server=0/1
+PASS agoal obj-template create-or-update local=0/1 server=0/1
+PASS agoal obj-template list local=0/1 server=0/1
+PASS agoal report list-statistics local=0/1 server=0/1
+PASS agoal report submit-detail local=0/1 server=0/1
+PASS agoal scorecard detail local=0/1 server=0/1
+PASS agoal scorecard entity-detail local=0/1 server=0/1
+PASS agoal scorecard search-entities local=0/1 server=0/1
+PASS agoal scorecard update local=0/1 server=0/1
+PASS agoal strategy detail local=0/1 server=0/1
+PASS agoal strategy list local=0/1 server=0/1
+PASS agoal strategy update local=0/1 server=0/1
+PASS agoal user objectives local=0/1 server=0/1
+PASS agoal user rules local=0/1 server=0/1
+PASS aicard chart explain local=0/0 server=0/0
+PASS aicard chart list local=0/0 server=0/0
+PASS aicard explain local=0/0 server=0/0
+PASS aicard chart build local=0/0 server=0/0
+PASS aicard lint local=0/0 server=0/0
+PASS aicard preview local=0/2 server=0/2
+PASS aicard template create local=0/3 server=0/3
+PASS aicard template get local=0/3 server=0/3
+PASS aisearch +search-behavior local=1/0 server=1/0
+PASS aisearch +search-enterprise local=1/0 server=1/0
+PASS aisearch behavior local=0/1 server=0/1
+PASS aisearch +search-person local=0/1 server=0/1
+PASS aisearch enterprise local=0/1 server=0/1
+PASS aicard template update local=0/3 server=0/3
+PASS aisearch person local=0/1 server=0/1
+PASS aitable +advperm-disable local=0/2 server=0/2
+PASS aitable +app-block-create local=0/2 server=0/2
+PASS aitable +app-block-delete local=0/3 server=0/3
+PASS aitable +app-block-get local=0/1 server=0/1
+PASS aitable +advperm-enable local=0/2 server=0/2
+PASS aitable +app-block-list local=0/1 server=0/1
+PASS aitable +app-block-update local=0/2 server=0/2
+PASS aitable +app-get local=0/2 server=0/2
+PASS aitable +app-page-create local=0/2 server=0/2
+PASS aitable +app-page-delete local=0/2 server=0/2
+PASS aitable +app-page-get local=0/1 server=0/1
+PASS aitable +app-page-list local=0/1 server=0/1
+PASS aitable +app-page-update local=0/2 server=0/2
+PASS aitable +attachment-put local=0/5 server=0/5
+PASS aitable +attachment-remove local=0/1 server=0/1
+PASS aitable +attachment-upload local=0/1 server=0/1
+PASS aitable +base-bootstrap local=0/5 server=0/5
+PASS aitable +base-copy local=0/2 server=0/2
+PASS aitable +base-delete local=0/1 server=0/1
+PASS aitable +base-get-primary-doc-id local=0/1 server=0/1
+PASS aitable +base-get local=0/1 server=0/1
+PASS aitable +base-list local=0/1 server=0/1
+PASS aitable +base-search local=0/1 server=0/1
+PASS aitable +base-update local=0/1 server=0/1
+PASS aitable +base-schema-snapshot local=0/4 server=0/4
+PASS aitable +build-plan local=0/2 server=0/2
+PASS aitable +chart-create local=0/3 server=0/3
+PASS aitable +chart-get local=0/1 server=0/1
+PASS aitable +chart-delete local=0/1 server=0/1
+PASS aitable +chart-share-get local=0/1 server=0/1
+PASS aitable +chart-share-update local=0/1 server=0/1
+PASS aitable +chart-templates local=0/2 server=0/2
+PASS aitable +chart-update local=0/1 server=0/1
+PASS aitable +chart-widgets-example local=0/1 server=0/1
+PASS aitable +charts-create local=0/4 server=0/4
+PASS aitable +dashboard-arrange local=0/2 server=0/2
+PASS aitable +build-plan-verify local=0/1 server=0/1
+PASS aitable +dashboard-config-example local=0/1 server=0/1
+PASS aitable +dashboard-create local=0/2 server=0/2
+PASS aitable +dashboard-delete local=0/1 server=0/1
+PASS aitable +dashboard-diagnose local=0/1 server=0/1
+PASS aitable +dashboard-get local=0/1 server=0/1
+PASS aitable +dashboard-list local=0/1 server=0/1
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 64276)
+Traceback (most recent call last):
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 683, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 360, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 747, in __init__
+    self.handle()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 436, in handle
+    self.handle_one_request()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 402, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socket.py", line 704, in readinto
+    return self._sock.recv_into(b)
+ConnectionResetError: [Errno 54] Connection reset by peer
+----------------------------------------
+PASS aitable +dashboard-preview local=0/2 server=0/2
+PASS aitable +dashboard-share-get local=0/1 server=0/1
+PASS aitable +dashboard-share-update local=0/1 server=0/1
+PASS aitable +data-query local=0/1 server=0/1
+PASS aitable +dashboard-update local=0/1 server=0/1
+PASS aitable +datasource-create local=0/1 server=0/1
+PASS aitable +datasource-get-config local=0/1 server=0/1
+PASS aitable +datasource-get-fields local=0/1 server=0/1
+PASS aitable +datasource-list-sources local=0/1 server=0/1
+PASS aitable +datasource-sync local=0/1 server=0/1
+PASS aitable +datasource-sync-status local=0/1 server=0/1
+PASS aitable +datasource-update local=0/1 server=0/1
+PASS aitable +export-data local=0/1 server=0/1
+PASS aitable +field-create local=0/1 server=0/1
+PASS aitable +field-delete local=0/1 server=0/1
+PASS aitable +field-get local=0/1 server=0/1
+PASS aitable +field-run-ai local=0/2 server=0/2
+PASS aitable +field-update local=0/1 server=0/1
+PASS aitable +field-wait-ai local=0/1 server=0/1
+PASS aitable +find-record local=0/1 server=0/1
+PASS aitable +form-create local=0/5 server=0/5
+PASS aitable +form-delete local=0/2 server=0/2
+PASS aitable +form-field-hide local=0/2 server=0/2
+PASS aitable +form-field-update local=0/2 server=0/2
+PASS aitable +form-field-list local=0/2 server=0/2
+PASS aitable +form-list local=0/2 server=0/2
+PASS aitable +form-get local=0/6 server=0/6
+PASS aitable +form-share-get local=0/2 server=0/2
+PASS aitable +form-questions-remove local=0/10 server=0/10
+PASS aitable +form-share-update local=0/2 server=0/2
+PASS aitable +form-submit local=0/4 server=0/4
+PASS aitable +form-update local=0/2 server=0/2
+PASS aitable +import-data local=0/1 server=0/1
+PASS aitable +import-file local=0/1 server=0/1
+PASS aitable +import-upload local=0/1 server=0/1
+PASS aitable +list-tables local=0/1 server=0/1
+PASS aitable +read-batch local=0/1 server=0/1
+PASS aitable +record-batch-create local=0/2 server=0/2
+PASS aitable +record-bulk-patch local=0/1 server=0/1
+PASS aitable +record-delete local=0/1 server=0/1
+PASS aitable +record-download-attachment local=0/2 server=0/2
+PASS aitable +record-history-list local=0/2 server=0/2
+PASS aitable +record-primary-doc-create local=0/1 server=0/1
+PASS aitable +record-query local=0/1 server=0/1
+PASS aitable +record-primary-doc-get local=0/2 server=0/2
+PASS aitable +record-query-empty local=0/2 server=0/2
+PASS aitable +record-share-links local=0/2 server=0/2
+PASS aitable +record-update local=0/2 server=0/2
+PASS aitable +record-share-url local=0/2 server=0/2
+PASS aitable +record-upsert local=0/4 server=0/4
+PASS aitable +record-upsert-by-key local=0/3 server=0/3
+PASS aitable +record-write-result local=0/1 server=0/1
+PASS aitable +resolve-base local=0/1 server=0/1
+PASS aitable +resolve-field local=0/1 server=0/1
+PASS aitable +resolve-table local=0/1 server=0/1
+PASS aitable +resolve-view local=0/1 server=0/1
+PASS aitable +role-copy local=0/1 server=0/1
+PASS aitable +role-create local=0/2 server=0/2
+PASS aitable +role-delete local=0/2 server=0/2
+PASS aitable +role-get local=0/2 server=0/2
+PASS aitable +role-members-add local=0/1 server=0/1
+PASS aitable +role-list local=0/2 server=0/2
+PASS aitable +role-members-update local=0/1 server=0/1
+PASS aitable +role-query-user local=0/1 server=0/1
+PASS aitable +role-update local=0/2 server=0/2
+PASS aitable +section-create local=0/2 server=0/2
+PASS aitable +section-delete local=0/2 server=0/2
+PASS aitable +section-list-nodes local=0/2 server=0/2
+PASS aitable +section-list-empty local=0/2 server=0/2
+PASS aitable +section-move-node local=0/2 server=0/2
+PASS aitable +section-rename local=0/2 server=0/2
+PASS aitable +table-bootstrap local=0/3 server=0/3
+PASS aitable +section-reorder local=0/2 server=0/2
+PASS aitable +table-copy local=0/3 server=0/3
+PASS aitable +table-delete local=0/1 server=0/1
+PASS aitable +task-report local=0/0 server=0/0
+PASS aitable +table-update local=0/1 server=0/1
+PASS aitable +table-get local=0/1 server=0/1
+PASS aitable +url-resolve local=0/0 server=0/0
+PASS aitable +template-search local=0/1 server=0/1
+PASS aitable +view-delete local=0/1 server=0/1
+PASS aitable +view-get local=0/1 server=0/1
+PASS aitable +view-duplicate local=0/2 server=0/2
+PASS aitable +view-get-frozen-cols local=0/2 server=0/2
+PASS aitable +view-get-lock local=0/2 server=0/2
+PASS aitable +view-get-row-height local=0/2 server=0/2
+PASS aitable +view-preset-apply local=0/1 server=0/1
+PASS aitable +view-lock local=0/2 server=0/2
+PASS aitable +view-set-fill-color-rule local=0/1 server=0/1
+PASS aitable +view-set-frozen-cols local=0/2 server=0/2
+PASS aitable +view-set-row-height local=0/2 server=0/2
+PASS aitable +view-update local=0/1 server=0/1
+PASS aitable +workflow-deploy local=0/5 server=0/5
+PASS aitable +workflow-disable local=0/2 server=0/2
+PASS aitable +workflow-list local=0/2 server=0/2
+PASS aitable +workflow-enable local=0/2 server=0/2
+PASS aitable +workflow-get local=0/2 server=0/2
+PASS aitable advperm disable local=0/1 server=0/1
+PASS aitable advperm enable local=0/2 server=0/2
+PASS aitable advperm role-copy local=0/1 server=0/1
+PASS aitable advperm role-delete local=0/1 server=0/1
+PASS aitable advperm role-create local=0/2 server=0/2
+PASS aitable advperm role-members-add local=0/1 server=0/1
+PASS aitable advperm role-get local=0/2 server=0/2
+PASS aitable advperm role-list local=0/2 server=0/2
+PASS aitable advperm role-members-update local=0/1 server=0/1
+PASS aitable advperm role-query-user local=0/1 server=0/1
+PASS aitable advperm role-update local=0/2 server=0/2
+PASS aitable app get local=0/1 server=0/1
+PASS aitable app page create local=0/1 server=0/1
+PASS aitable app page delete local=0/1 server=0/1
+PASS aitable app page get local=0/1 server=0/1
+PASS aitable app page list local=0/1 server=0/1
+PASS aitable app page move local=0/1 server=0/1
+PASS aitable app page update local=0/1 server=0/1
+PASS aitable app update local=0/1 server=0/1
+PASS aitable app widget create local=0/1 server=0/1
+PASS aitable app widget delete local=0/1 server=0/1
+PASS aitable app widget get local=0/1 server=0/1
+PASS aitable app widget list local=0/1 server=0/1
+PASS aitable app widget update local=0/1 server=0/1
+PASS aitable attachment remove local=0/1 server=0/1
+PASS aitable attachment upload local=0/1 server=0/1
+PASS aitable base copy local=0/1 server=0/1
+PASS aitable base create local=0/1 server=0/1
+PASS aitable base delete local=0/1 server=0/1
+PASS aitable base get local=0/1 server=0/1
+PASS aitable base get-primary-doc-id local=0/1 server=0/1
+PASS aitable base search local=0/1 server=0/1
+PASS aitable base list local=0/1 server=0/1
+PASS aitable base update local=0/1 server=0/1
+PASS aitable chart batch-create local=0/1 server=0/1
+PASS aitable chart create local=0/2 server=0/2
+PASS aitable chart delete local=0/1 server=0/1
+PASS aitable chart get local=0/1 server=0/1
+PASS aitable chart share get local=0/1 server=0/1
+PASS aitable chart share update local=0/1 server=0/1
+PASS aitable chart templates local=0/1 server=0/1
+PASS aitable chart update local=0/1 server=0/1
+PASS aitable chart widgets-example local=0/1 server=0/1
+PASS aitable comment create local=0/1 server=0/1
+PASS aitable comment list local=0/1 server=0/1
+PASS aitable comment delete local=0/1 server=0/1
+PASS aitable comment reply local=0/1 server=0/1
+PASS aitable comment update local=0/1 server=0/1
+PASS aitable create local=0/1 server=0/1
+PASS aitable dashboard arrange local=0/2 server=0/2
+PASS aitable dashboard config-example local=0/1 server=0/1
+PASS aitable dashboard create local=0/1 server=0/1
+PASS aitable dashboard delete local=0/1 server=0/1
+PASS aitable dashboard get local=0/1 server=0/1
+PASS aitable dashboard share get local=0/1 server=0/1
+PASS aitable dashboard preview local=0/2 server=0/2
+PASS aitable dashboard share update local=0/1 server=0/1
+PASS aitable datasource create local=0/1 server=0/1
+PASS aitable dashboard update local=0/1 server=0/1
+PASS aitable datasource get-config local=0/1 server=0/1
+PASS aitable datasource get-fields local=0/1 server=0/1
+PASS aitable datasource list-sources local=0/1 server=0/1
+PASS aitable datasource sync local=0/1 server=0/1
+PASS aitable datasource sync-status local=0/1 server=0/1
+PASS aitable datasource update local=0/1 server=0/1
+PASS aitable entity search local=0/1 server=0/1
+PASS aitable export data local=0/1 server=0/1
+PASS aitable field ai-plugins local=0/1 server=0/1
+PASS aitable field create local=0/1 server=0/1
+PASS aitable field delete local=0/1 server=0/1
+PASS aitable field get local=0/1 server=0/1
+PASS aitable field search-options local=0/1 server=0/1
+PASS aitable field update local=0/1 server=0/1
+PASS aitable field task-status local=0/1 server=0/1
+PASS aitable field list local=0/1 server=0/1
+PASS aitable field run-ai local=0/1 server=0/1
+PASS aitable field-group create local=0/1 server=0/1
+PASS aitable field-group list local=0/1 server=0/1
+PASS aitable field-group move-fields local=0/1 server=0/1
+PASS aitable field-group ungroup local=0/1 server=0/1
+PASS aitable field-group update local=0/1 server=0/1
+PASS aitable form field hide local=0/2 server=0/2
+PASS aitable form delete local=0/1 server=0/1
+PASS aitable form create local=0/1 server=0/1
+PASS aitable form field list local=0/2 server=0/2
+PASS aitable form field update local=0/2 server=0/2
+PASS aitable form get local=0/2 server=0/2
+PASS aitable form questions create local=0/1 server=0/1
+PASS aitable form list local=0/2 server=0/2
+PASS aitable form questions delete local=0/1 server=0/1
+PASS aitable form share notify local=0/1 server=0/1
+PASS aitable form share update local=0/2 server=0/2
+PASS aitable form share get local=0/2 server=0/2
+PASS aitable form share url local=0/2 server=0/2
+PASS aitable form submit local=0/1 server=0/1
+PASS aitable import data local=0/1 server=0/1
+PASS aitable psql local=0/1 server=0/1
+PASS aitable import upload local=0/1 server=0/1
+PASS aitable info local=0/1 server=0/1
+PASS aitable list local=0/1 server=0/1
+PASS aitable form update local=0/2 server=0/2
+PASS aitable record batch-update local=0/1 server=0/1
+PASS aitable record create local=0/1 server=0/1
+PASS aitable record create-sub local=0/1 server=0/1
+PASS aitable record delete local=0/1 server=0/1
+PASS aitable record ids local=0/1 server=0/1
+PASS aitable record group-stats local=0/1 server=0/1
+PASS aitable record get local=0/1 server=0/1
+PASS aitable record history-list local=0/2 server=0/2
+PASS aitable record list local=0/1 server=0/1
+PASS aitable record primary-doc-create local=0/1 server=0/1
+PASS aitable record primary-doc-get local=0/1 server=0/1
+PASS aitable record query local=0/1 server=0/1
+PASS aitable record stats local=0/1 server=0/1
+PASS aitable record share-url local=0/2 server=0/2
+PASS aitable record query-empty local=0/2 server=0/2
+PASS aitable record update local=0/1 server=0/1
+PASS aitable record upsert local=0/2 server=0/2
+PASS aitable search local=0/1 server=0/1
+PASS aitable section delete local=0/1 server=0/1
+PASS aitable section create local=0/2 server=0/2
+PASS aitable section list-empty local=0/2 server=0/2
+PASS aitable supabase api-key create local=0/1 server=0/1
+PASS aitable section list-nodes local=0/2 server=0/2
+PASS aitable section rename local=0/2 server=0/2
+PASS aitable section move-node local=0/2 server=0/2
+PASS aitable section reorder local=0/2 server=0/2
+PASS aitable supabase api-key list local=0/1 server=0/1
+PASS aitable supabase api-key revoke local=0/1 server=0/1
+PASS aitable table create local=0/1 server=0/1
+PASS aitable table delete local=0/1 server=0/1
+PASS aitable table get local=0/1 server=0/1
+PASS aitable table update local=0/1 server=0/1
+PASS aitable template search local=0/1 server=0/1
+PASS aitable table list local=0/1 server=0/1
+PASS aitable view create local=0/1 server=0/1
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 64926)
+Traceback (most recent call last):
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 683, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 360, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 747, in __init__
+    self.handle()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 436, in handle
+    self.handle_one_request()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 402, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socket.py", line 704, in readinto
+    return self._sock.recv_into(b)
+ConnectionResetError: [Errno 54] Connection reset by peer
+----------------------------------------
+PASS aitable view delete local=0/1 server=0/1
+PASS aitable view get aggregate local=0/1 server=0/1
+PASS aitable view duplicate local=0/2 server=0/2
+PASS aitable view get card local=0/1 server=0/1
+PASS aitable view get field-widths local=0/1 server=0/1
+PASS aitable view get filter local=0/1 server=0/1
+PASS aitable view get fill-color-rule local=0/1 server=0/1
+PASS aitable view get frozen-cols local=0/2 server=0/2
+PASS aitable view get group local=0/1 server=0/1
+PASS aitable view get hidden-fields local=0/1 server=0/1
+PASS aitable view get timebar local=0/1 server=0/1
+PASS aitable view get visible-fields local=0/1 server=0/1
+PASS aitable view get sort local=0/1 server=0/1
+PASS aitable view get lock local=0/2 server=0/2
+PASS aitable view get row-height local=0/2 server=0/2
+PASS aitable view list local=0/1 server=0/1
+PASS aitable view lock local=0/2 server=0/2
+PASS aitable view update card local=0/2 server=0/2
+PASS aitable view update aggregate local=0/2 server=0/2
+PASS aitable view update field-widths local=0/2 server=0/2
+PASS aitable view update fill-color-rule local=0/1 server=0/1
+PASS aitable view update filter local=0/3 server=0/3
+PASS aitable view update group local=0/1 server=0/1
+PASS aitable view update frozen-cols local=0/2 server=0/2
+PASS aitable view update name local=0/1 server=0/1
+PASS aitable view update sort local=0/1 server=0/1
+PASS aitable view update row-height local=0/2 server=0/2
+PASS aitable view update timebar local=0/2 server=0/2
+PASS aitable workflow create local=0/1 server=0/1
+PASS aitable view update visible-fields local=0/1 server=0/1
+PASS aitable workflow disable local=0/1 server=0/1
+PASS aitable workflow edit-example local=0/1 server=0/1
+PASS aitable workflow enable local=0/2 server=0/2
+PASS aitable workflow history local=0/1 server=0/1
+PASS aitable workflow get local=0/2 server=0/2
+PASS aitable workflow list local=0/2 server=0/2
+PASS aitable workflow run local=0/1 server=0/1
+PASS aitable workflow update local=0/1 server=0/1
+PASS attendance +check-companion-schedules local=0/1 server=0/1
+PASS api local=0/1 server=0/1
+PASS attendance +calculate-approve-duration local=0/1 server=0/1
+PASS attendance +check-record local=0/1 server=0/1
+PASS attendance +get-approve-template local=0/1 server=0/1
+PASS attendance +check-result local=0/1 server=0/1
+PASS attendance +get-class local=0/1 server=0/1
+PASS attendance +get-adjustment-rule local=0/1 server=0/1
+PASS attendance +get-checkin-record local=0/1 server=0/1
+PASS attendance +get-leave-records local=0/1 server=0/1
+PASS attendance +get-complex-overtime-setting local=0/1 server=0/1
+PASS attendance +get-overtime-rule local=0/1 server=0/1
+PASS attendance +get-schedule local=0/1 server=0/1
+PASS attendance +get-self-setting local=0/1 server=0/1
+PASS attendance +list-leave-types local=0/1 server=0/1
+PASS attendance +list-approve local=0/1 server=0/1
+PASS attendance +get-summary local=0/1 server=0/1
+PASS attendance +my-attendance local=0/2 server=0/2
+PASS attendance +query-report-data local=0/1 server=0/1
+PASS attendance +search-adjustment-rule local=0/1 server=0/1
+PASS attendance +search-class local=0/1 server=0/1
+PASS attendance +search-group local=0/1 server=0/1
+PASS attendance +search-overtime-rule local=0/1 server=0/1
+PASS attendance +this-month local=0/2 server=0/2
+PASS attendance adjustment get local=0/1 server=0/1
+PASS attendance adjustment search local=0/1 server=0/1
+PASS attendance approve leave-check local=0/1 server=0/1
+PASS attendance approve leave-duration local=0/1 server=0/1
+PASS attendance approve leave-types local=0/1 server=0/1
+PASS attendance approve list local=0/1 server=0/1
+PASS attendance approve supply-plans local=0/1 server=0/1
+PASS attendance approve supply-check local=0/1 server=0/1
+PASS attendance check result local=0/1 server=0/1
+PASS attendance boss-check local=0/1 server=0/1
+PASS attendance check record local=0/1 server=0/1
+PASS attendance approve templates local=0/1 server=0/1
+PASS attendance checkin records local=0/1 server=0/1
+PASS attendance class create local=0/1 server=0/1
+PASS attendance class get local=0/1 server=0/1
+PASS attendance class update local=0/1 server=0/1
+PASS attendance class search local=0/1 server=0/1
+PASS attendance globalsetting get local=0/1 server=0/1
+PASS attendance group create local=0/1 server=0/1
+PASS attendance globalsetting save local=0/1 server=0/1
+PASS attendance group filtered-get local=0/1 server=0/1
+PASS attendance group get local=0/1 server=0/1
+PASS attendance group search local=0/1 server=0/1
+PASS attendance record get local=0/1 server=0/1
+PASS attendance group update-members local=0/1 server=0/1
+PASS attendance overtime get local=0/1 server=0/1
+PASS attendance report columns local=0/1 server=0/1
+PASS attendance overtime search local=0/1 server=0/1
+PASS attendance group update local=0/1 server=0/1
+PASS attendance report query-data local=0/1 server=0/1
+PASS attendance report query-leave local=0/1 server=0/1
+PASS attendance schedule get local=0/1 server=0/1
+PASS attendance rules local=0/1 server=0/1
+PASS attendance schedule import local=0/1 server=0/1
+PASS attendance selfsetting get local=0/1 server=0/1
+PASS attendance shift list local=0/1 server=0/1
+PASS attendance selfsetting save local=0/1 server=0/1
+PASS attendance summary local=0/1 server=0/1
+PASS attendance vacation balance local=0/1 server=0/1
+PASS attendance vacation records local=0/1 server=0/1
+PASS attendance vacation save-balance local=0/1 server=0/1
+PASS attendance vacation types local=0/1 server=0/1
+PASS attendance vacation update-type local=0/1 server=0/1
+PASS audit verify local=0/0 server=3/0
+PASS audit tail local=0/0 server=3/0
+PASS audit export local=0/0 server=3/0
+PASS auth exchange local=0/0 server=3/0
+PASS auth reset local=0/0 server=3/0
+PASS auth export local=0/0 server=3/0
+PASS auth import local=0/0 server=3/0
+PASS auth migrate-keychain local=0/0 server=3/0
+PASS auth logout local=0/0 server=3/0
+PASS auth login local=0/0 server=3/0
+PASS auth status local=0/0 server=3/0
+PASS cache clean local=0/0 server=3/0
+PASS cache refresh local=0/0 server=3/0
+PASS cache status local=0/0 server=3/0
+PASS calendar +book local=0/2 server=0/2
+PASS calendar +attendee-list local=0/1 server=0/1
+PASS calendar +book-search local=0/1 server=0/1
+PASS calendar +book-list local=0/1 server=0/1
+PASS calendar +agenda local=0/1 server=0/1
+PASS calendar +cancel-event local=0/3 server=0/3
+PASS calendar +conflicts local=0/1 server=0/1
+PASS calendar +create local=0/2 server=0/2
+PASS calendar +free-slots local=0/1 server=0/1
+PASS calendar +free local=0/2 server=0/2
+PASS calendar +freebusy local=0/1 server=0/1
+PASS calendar +my-free local=0/2 server=0/2
+PASS calendar +get local=0/1 server=0/1
+PASS calendar +invite local=0/3 server=0/3
+PASS calendar +next-event local=0/1 server=0/1
+PASS calendar +reschedule local=0/3 server=0/3
+PASS calendar +rsvp local=0/3 server=0/3
+PASS calendar +suggest-time local=0/3 server=0/3
+PASS calendar +room-groups local=0/1 server=0/1
+PASS calendar +room-find local=0/1 server=0/1
+PASS calendar +room-search local=0/1 server=0/1
+PASS calendar +search-event local=0/1 server=0/1
+PASS calendar +suggestion local=0/1 server=0/1
+PASS calendar +today local=0/1 server=0/1
+PASS calendar +tomorrow local=0/1 server=0/1
+PASS calendar +update local=0/3 server=0/3
+PASS calendar +week local=0/1 server=0/1
+PASS calendar acl delete local=0/1 server=0/1
+PASS calendar acl list local=0/1 server=0/1
+PASS calendar acl add local=0/1 server=0/1
+PASS calendar attachment add local=0/1 server=0/1
+PASS calendar attendee add local=0/1 server=0/1
+PASS calendar attendee delete local=0/1 server=0/1
+PASS calendar attendee list local=0/1 server=0/1
+PASS calendar book get local=0/1 server=0/1
+PASS calendar book list local=0/1 server=0/1
+PASS calendar book search local=0/1 server=0/1
+PASS calendar book update local=0/1 server=0/1
+PASS calendar busy search local=0/1 server=0/1
+PASS calendar event create local=0/1 server=0/1
+PASS calendar event delete local=0/1 server=0/1
+PASS calendar event get local=0/1 server=0/1
+PASS calendar event list local=0/1 server=0/1
+PASS calendar event instances local=0/1 server=0/1
+PASS calendar event respond local=0/1 server=0/1
+PASS calendar event share-info local=0/1 server=0/1
+PASS calendar event suggest local=0/1 server=0/1
+PASS calendar event update local=0/1 server=0/1
+PASS calendar room add local=0/1 server=0/1
+PASS calendar room delete local=0/1 server=0/1
+PASS calendar room search local=0/1 server=0/1
+PASS chat +at-me local=0/1 server=0/1
+PASS calendar room list-groups local=0/1 server=0/1
+PASS chat +bot-find local=0/1 server=0/1
+PASS chat +bot-search local=0/1 server=0/1
+PASS chat +broadcast local=0/6 server=0/6
+PASS chat +category-add-conversation local=0/1 server=0/1
+PASS chat +category-create local=0/1 server=0/1
+PASS chat +category-delete local=0/1 server=0/1
+PASS chat +category-list local=0/1 server=0/1
+PASS chat +category-list-conversations local=0/1 server=0/1
+PASS chat +category-remove-conversation local=0/1 server=0/1
+PASS chat +category-rename local=0/1 server=0/1
+PASS chat +chat-add-bot local=0/1 server=0/1
+PASS chat +chat-audit-join local=0/1 server=0/1
+PASS chat +chat-bots local=0/2 server=0/2
+PASS chat +chat-create local=0/2 server=0/2
+PASS chat +chat-get-by-id local=0/1 server=0/1
+PASS chat +chat-list local=0/1 server=0/1
+PASS chat +chat-list-all local=0/1 server=0/1
+PASS chat +chat-dismiss local=0/1 server=0/1
+PASS chat +chat-list-join-requests local=0/1 server=0/1
+PASS chat +chat-invite-url local=0/2 server=0/2
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 65530)
+Traceback (most recent call last):
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 683, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 360, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 747, in __init__
+    self.handle()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 436, in handle
+    self.handle_one_request()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 402, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socket.py", line 704, in readinto
+    return self._sock.recv_into(b)
+ConnectionResetError: [Errno 54] Connection reset by peer
+----------------------------------------
+PASS chat +chat-list-mine local=0/1 server=0/1
+PASS chat +chat-members-get local=0/1 server=0/1
+PASS chat +chat-messages local=0/1 server=0/1
+PASS chat +chat-mute-member local=0/3 server=0/3
+PASS chat +chat-mute local=0/1 server=0/1
+PASS chat +chat-quit local=0/1 server=0/1
+PASS chat +chat-remove-bot local=0/1 server=0/1
+PASS chat +chat-members-list local=0/3 server=0/3
+PASS chat +chat-role-add local=0/2 server=0/2
+PASS chat +chat-role-list local=0/2 server=0/2
+PASS chat +chat-role-set-user local=0/3 server=0/3
+PASS chat +chat-role-query-user local=0/2 server=0/2
+PASS chat +chat-role-remove local=0/2 server=0/2
+PASS chat +chat-search local=0/1 server=0/1
+PASS chat +chat-role-update local=0/2 server=0/2
+PASS chat +chat-role-remove-user local=0/3 server=0/3
+PASS chat +chat-set-admin local=0/1 server=0/1
+PASS chat +chat-set-history local=0/1 server=0/1
+PASS chat +chat-transfer-owner local=0/1 server=0/1
+PASS chat +chat-update-icon local=0/1 server=0/1
+PASS chat +chat-update-nick local=0/1 server=0/1
+PASS chat +chat-update-settings local=0/1 server=0/1
+PASS chat +chat-update-alias local=0/1 server=0/1
+PASS chat +chat-update local=0/2 server=0/2
+PASS chat +conversation-clear-messages local=0/1 server=0/1
+PASS chat +conversation-clear-all-red-point local=0/1 server=0/1
+PASS chat +conversation-info local=0/1 server=0/1
+PASS chat +conversation-hide local=0/1 server=0/1
+PASS chat +conversation-list-top local=0/1 server=0/1
+PASS chat +conversation-clear-red-point local=0/1 server=0/1
+PASS chat +conversation-list local=0/1 server=0/1
+PASS chat +conversation-mark-read local=0/1 server=0/1
+PASS chat +conversation-mark-unread local=0/1 server=0/1
+PASS chat +conversation-mute local=0/1 server=0/1
+PASS chat +conversation-set-top local=0/1 server=0/1
+PASS chat +dm local=0/2 server=0/2
+PASS chat +feed-shortcut-create local=0/1 server=0/1
+PASS chat +feed-shortcut-remove local=0/1 server=0/1
+PASS chat +feed-group-query-item local=0/2 server=0/2
+PASS chat +flag-cancel local=0/2 server=0/2
+PASS chat +flag-list local=0/1 server=0/1
+PASS chat +flag-create local=0/2 server=0/2
+PASS chat +messages-add-emoji local=0/1 server=0/1
+PASS chat +group-members local=0/2 server=0/2
+PASS chat +messages-combine-forward local=0/1 server=0/1
+PASS chat +messages-add-text-emotion local=0/1 server=0/1
+PASS chat +messages-batch-send-by-bot local=0/1 server=0/1
+PASS chat +messages-batch-recall-by-bot local=0/1 server=0/1
+PASS chat +messages-create-text-emotion local=0/1 server=0/1
+PASS chat +messages-edit local=0/2 server=0/2
+PASS chat +messages-forward local=0/1 server=0/1
+PASS chat +messages-forward-topic local=0/1 server=0/1
+PASS chat +messages-list local=0/1 server=0/1
+PASS chat +messages-list-direct local=0/1 server=0/1
+PASS chat +messages-mget local=0/1 server=0/1
+PASS chat +messages-list-unread-conversations local=0/1 server=0/1
+PASS chat +messages-list-pin local=0/1 server=0/1
+PASS chat +messages-query-send-status local=0/1 server=0/1
+PASS chat +messages-read-status local=0/2 server=0/2
+PASS chat +messages-recall local=0/1 server=0/1
+PASS chat +messages-resource-download local=0/2 server=0/2
+PASS chat +messages-recall-by-bot local=0/1 server=0/1
+PASS chat +messages-remove-emoji local=0/1 server=0/1
+PASS chat +messages-remove-text-emotion local=0/1 server=0/1
+PASS chat +messages-reply local=0/2 server=0/2
+PASS chat +messages-resource-url local=0/1 server=0/1
+PASS chat +messages-send local=0/1 server=0/1
+PASS chat +messages-send-by-bot local=0/1 server=0/1
+PASS chat +messages-send-by-webhook local=0/0 server=3/0
+PASS chat +messages-send-card local=0/1 server=0/1
+PASS chat +messages-set-top local=0/1 server=0/1
+PASS chat +messages-unset-pin local=0/1 server=0/1
+PASS chat +messages-set-pin local=0/1 server=0/1
+PASS chat +messages-unset-top local=0/1 server=0/1
+PASS chat +messages-update-card local=0/1 server=0/1
+PASS chat +search-msg local=0/1 server=0/1
+PASS chat +recent-conversations local=0/1 server=0/1
+PASS chat +my-groups local=0/1 server=0/1
+PASS chat +thread-replies local=0/1 server=0/1
+PASS chat bot find local=0/1 server=0/1
+PASS chat +unread-chats local=0/1 server=0/1
+PASS chat bot search local=0/1 server=0/1
+PASS chat +send-to-group local=0/2 server=0/2
+PASS chat category add-conv local=0/1 server=0/1
+PASS chat category batch-info local=0/1 server=0/1
+PASS chat category create local=0/1 server=0/1
+PASS chat category create-smart local=0/1 server=0/1
+PASS chat category delete local=0/1 server=0/1
+PASS chat category list-by-conv local=0/1 server=0/1
+PASS chat category list local=0/1 server=0/1
+PASS chat category list-conversations local=0/1 server=0/1
+PASS chat category remove-conv local=0/1 server=0/1
+PASS chat category rename local=0/1 server=0/1
+PASS chat chmod local=0/1 server=0/1
+PASS chat crypto decrypt local=0/1 server=0/1
+PASS chat conversation-info local=0/1 server=0/1
+PASS chat clear-messages local=0/1 server=0/1
+PASS chat clear-all-red-point local=0/1 server=0/1
+PASS chat clear-red-point local=0/1 server=0/1
+PASS chat conversation-file upload local=0/3 server=0/3
+PASS chat data-auth cross-org local=0/1 server=0/1
+PASS chat emotion list local=0/1 server=0/1
+PASS chat emotion favorite local=0/1 server=0/1
+PASS chat group dismiss local=0/1 server=0/1
+PASS chat group audit-join-validation local=0/1 server=0/1
+PASS chat emotion send local=0/1 server=0/1
+PASS chat group bots local=0/2 server=0/2
+PASS chat group create local=0/2 server=0/2
+PASS chat group get-by-group-id local=0/1 server=0/1
+PASS chat group get-info-by-invite-url local=0/1 server=0/1
+PASS chat group get-mute-config local=0/1 server=0/1
+PASS chat group invite-url local=0/1 server=0/1
+PASS chat group join-by-invite-url local=0/1 server=0/1
+PASS chat group list-all local=0/1 server=0/1
+PASS chat group join-by-group-id local=0/1 server=0/1
+PASS chat group list-join-validations local=0/1 server=0/1
+PASS chat group list-my-groups local=0/1 server=0/1
+PASS chat group members add local=0/1 server=0/1
+PASS chat group members add-bot local=0/1 server=0/1
+PASS chat group members list-by-ids local=0/1 server=0/1
+PASS chat group members remove-bot local=0/1 server=0/1
+PASS chat group notice get local=0/1 server=0/1
+PASS chat group notice edit local=0/1 server=0/1
+PASS chat group notice create local=0/1 server=0/1
+PASS chat group members remove local=0/2 server=0/2
+PASS chat group notice list local=0/1 server=0/1
+PASS chat group quit local=0/1 server=0/1
+PASS chat group transfer-owner local=0/1 server=0/1
+PASS chat group set-admin local=0/1 server=0/1
+PASS chat group share-invite local=0/1 server=0/1
+PASS chat group update-alias local=0/1 server=0/1
+PASS chat group rename local=0/1 server=0/1
+PASS chat group set-history local=0/1 server=0/1
+PASS chat group update-icon local=0/1 server=0/1
+PASS chat group update-nick local=0/1 server=0/1
+PASS chat group update-settings local=0/1 server=0/1
+PASS chat group user-settings query local=0/1 server=0/1
+PASS chat group upgrade-to-external local=0/1 server=0/1
+PASS chat group-mute local=0/1 server=0/1
+PASS chat group user-settings set local=0/1 server=0/1
+PASS chat group-mute-member local=0/4 server=0/4
+PASS chat group-role add local=0/1 server=0/1
+PASS chat group-role list local=0/1 server=0/1
+PASS chat group-role update local=0/1 server=0/1
+PASS chat group-role query-user local=0/1 server=0/1
+PASS chat group-role remove local=0/1 server=0/1
+PASS chat group-role remove-user local=0/1 server=0/1
+PASS chat hide local=0/1 server=0/1
+PASS chat list-all-conversations local=0/1 server=0/1
+PASS chat group-role set-user local=0/1 server=0/1
+PASS chat list-top-conversations local=0/1 server=0/1
+PASS chat media upload local=3/0 server=3/0
+PASS chat mark-read local=0/1 server=0/1
+PASS chat message add-text-emotion local=0/1 server=0/1
+PASS chat mark-unread local=0/1 server=0/1
+PASS chat message add-emoji local=0/1 server=0/1
+PASS chat message add-favorite local=0/1 server=0/1
+PASS chat message combine-forward local=0/1 server=0/1
+PASS chat message create-text-emotion local=0/1 server=0/1
+PASS chat message download-media local=0/2 server=0/2
+PASS chat message edit local=0/1 server=0/1
+PASS chat message forward local=0/1 server=0/1
+PASS chat message list local=0/1 server=0/1
+PASS chat message list-by-ids local=0/1 server=0/1
+PASS chat message list-by-sender local=0/1 server=0/1
+PASS chat message list-all local=0/1 server=0/1
+PASS chat message list-direct local=0/1 server=0/1
+PASS chat message list-emotion-replies local=0/1 server=0/1
+PASS chat message list-focused local=0/1 server=0/1
+PASS chat message list-unread-conversations local=0/1 server=0/1
+PASS chat message query-send-status local=0/1 server=0/1
+PASS chat message list-favorites local=0/1 server=0/1
+PASS chat message list-pin-msg local=0/1 server=0/1
+PASS chat message list-mentions local=0/1 server=0/1
+PASS chat message read-status local=0/1 server=0/1
+PASS chat message recall local=0/1 server=0/1
+PASS chat message reply local=0/3 server=0/3
+PASS chat message remove-emoji local=0/1 server=0/1
+PASS chat message remove-favorite local=0/1 server=0/1
+PASS chat message recall-by-bot local=0/1 server=0/1
+PASS chat message remove-text-emotion local=0/1 server=0/1
+PASS chat message search-advanced local=0/1 server=0/1
+PASS chat message search local=0/1 server=0/1
+PASS chat message send local=0/1 server=0/1
+PASS chat message send-a2ui-card local=0/1 server=0/1
+PASS chat message send-by-webhook local=0/0 server=3/0
+PASS chat message send-by-bot local=0/1 server=0/1
+PASS chat message send-card local=0/1 server=0/1
+PASS chat message set-top-msg local=0/1 server=0/1
+PASS chat message unset-pin-msg local=0/1 server=0/1
+PASS chat message set-pin-msg local=0/1 server=0/1
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 49891)
+Traceback (most recent call last):
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 683, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 360, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 747, in __init__
+    self.handle()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 436, in handle
+    self.handle_one_request()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 402, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socket.py", line 704, in readinto
+    return self._sock.recv_into(b)
+ConnectionResetError: [Errno 54] Connection reset by peer
+----------------------------------------
+PASS chat message update-a2ui-card local=0/1 server=0/1
+PASS chat message unset-top-msg local=0/1 server=0/1
+PASS chat search-common local=0/1 server=0/1
+PASS chat message update-card local=0/1 server=0/1
+PASS chat mute-red-envelope local=0/1 server=0/1
+PASS chat mute-at-all local=0/1 server=0/1
+PASS chat mute local=0/1 server=0/1
+PASS chat message update-text-emotion local=0/1 server=0/1
+PASS chat search local=0/1 server=0/1
+PASS chat set-top local=0/1 server=0/1
+PASS chat text translate local=0/1 server=0/1
+PASS chat thread add-emoji local=0/2 server=0/2
+PASS chat thread add-text-emotion local=0/2 server=0/2
+PASS chat thread list-emotion-replies local=0/2 server=0/2
+PASS chat thread forward local=0/1 server=0/1
+PASS chat thread list local=0/1 server=0/1
+PASS chat thread create-group local=0/2 server=0/2
+PASS chat thread list-replies local=0/1 server=0/1
+PASS chat thread promote local=3/0 server=3/0
+PASS chat thread remove-text-emotion local=0/2 server=0/2
+PASS chat thread recall-message local=0/2 server=0/2
+PASS chat thread remove-emoji local=0/2 server=0/2
+PASS chat thread update-text-emotion local=0/2 server=0/2
+PASS chat thread reply local=0/1 server=0/1
+PASS chat thread send local=0/1 server=0/1
+PASS chat toolbar add local=0/1 server=0/1
+PASS completion local=0/0 server=3/0
+PASS config list local=0/0 server=3/0
+PASS config network explain local=0/0 server=3/0
+PASS chat toolbar update-custom local=0/1 server=0/1
+PASS chat toolbar hide local=0/1 server=0/1
+PASS chat toolbar create-custom local=0/1 server=0/1
+PASS chat toolbar list local=0/1 server=0/1
+PASS chat toolbar remove-custom local=0/1 server=0/1
+PASS chat toolbar sort local=0/1 server=0/1
+PASS config network set local=0/0 server=3/0
+PASS config network reset local=0/0 server=3/0
+PASS config network show local=0/0 server=3/0
+PASS contact +dept-members local=0/2 server=0/2
+PASS contact +by-mobile local=0/2 server=0/2
+PASS contact +friend-list local=0/1 server=0/1
+PASS contact +friend-request-accept local=0/1 server=0/1
+PASS contact +friend-remove local=0/1 server=0/1
+PASS contact +friend-request-list local=0/1 server=0/1
+PASS contact +list-dept-members local=0/1 server=0/1
+PASS contact +friend-request-send local=0/1 server=0/1
+PASS contact +friend-request-reject local=0/1 server=0/1
+PASS contact +list-followings local=0/1 server=0/1
+PASS contact +get-roster local=0/1 server=0/1
+PASS contact +list-role-members local=0/1 server=0/1
+PASS contact +list-roles local=0/1 server=0/1
+PASS contact +list-sub-depts local=0/1 server=0/1
+PASS contact +list-roster-fields local=0/1 server=0/1
+PASS contact +me local=0/1 server=0/1
+PASS contact +resolve-dept local=0/1 server=0/1
+PASS contact +lookup local=0/2 server=0/2
+PASS contact +search-user local=0/1 server=0/1
+PASS contact +org local=0/3 server=0/3
+PASS contact +search-mobile local=0/1 server=0/1
+PASS contact +team local=0/3 server=0/3
+PASS contact account create local=0/1 server=0/1
+PASS contact dept get-info local=0/1 server=0/1
+PASS contact dept create local=0/1 server=0/1
+PASS contact dept list-members local=0/1 server=0/1
+PASS contact account update local=0/1 server=0/1
+PASS contact dept search local=0/1 server=0/1
+PASS contact dept invite-audit local=0/1 server=0/1
+PASS contact dept list-children local=0/1 server=0/1
+PASS contact dept update local=0/1 server=0/1
+PASS contact exclusive-account disable local=0/1 server=0/1
+PASS contact exclusive-account enable local=0/1 server=0/1
+PASS contact ext-field create local=0/1 server=0/1
+PASS contact ext-field delete local=0/1 server=0/1
+PASS contact ext-field list local=0/1 server=0/1
+PASS contact ext-field update local=0/1 server=0/1
+PASS contact label add-members local=0/1 server=0/1
+PASS contact label create local=0/1 server=0/1
+PASS contact label list local=0/1 server=0/1
+PASS contact label update local=0/1 server=0/1
+PASS contact label delete local=0/1 server=0/1
+PASS contact label update-member-scope local=0/1 server=0/1
+PASS contact label remove-members local=0/1 server=0/1
+PASS contact label get local=0/1 server=0/1
+PASS contact label list-members local=0/1 server=0/1
+PASS contact org apply-approve local=0/1 server=0/1
+PASS contact org apply-block local=0/1 server=0/1
+PASS contact org apply-list local=0/1 server=0/1
+PASS contact org create local=0/1 server=0/1
+PASS contact org apply-reject local=0/1 server=0/1
+PASS contact org apply-remove local=0/1 server=0/1
+PASS contact org invite-info local=0/1 server=0/1
+PASS contact org invite-audit local=0/1 server=0/1
+PASS contact org invite-list local=0/1 server=0/1
+PASS contact org invite-switch local=0/1 server=0/1
+PASS contact relation list-my-followings local=0/1 server=0/1
+PASS contact user get local=0/1 server=0/1
+PASS contact user dismission search local=0/1 server=0/1
+PASS contact user get-by-open-dingtalk-id local=0/1 server=0/1
+PASS contact user get-open-dingtalk-id local=0/1 server=0/1
+PASS contact user get-by-dingtalk-id local=0/1 server=0/1
+PASS contact user get-self local=0/1 server=0/1
+PASS contact user invite local=0/1 server=0/1
+PASS contact user profile fields local=0/1 server=0/1
+PASS contact user search local=0/1 server=0/1
+PASS contact user profile get local=0/1 server=0/1
+PASS contact user update-self local=0/1 server=0/1
+PASS contact user update-ownness local=0/1 server=0/1
+PASS contact user update local=0/1 server=0/1
+PASS contact user search-mobile local=0/1 server=0/1
+PASS contract account create local=0/1 server=0/1
+PASS contract account get local=0/1 server=0/1
+PASS contract account delete local=0/1 server=0/1
+PASS contract draft local=0/1 server=0/1
+PASS contract file-directories local=0/1 server=0/1
+PASS contract archive local=0/1 server=0/1
+PASS contract account list local=0/1 server=0/1
+PASS contract account update local=0/1 server=0/1
+PASS contract import batch local=0/1 server=0/1
+PASS contract import batch-result local=0/1 server=0/1
+PASS contract process-templates local=0/1 server=0/1
+PASS contract project add local=0/1 server=0/1
+PASS contract project export local=0/1 server=0/1
+PASS contract project detail local=0/1 server=0/1
+PASS contract project delete local=0/1 server=0/1
+PASS contract project digests local=0/1 server=0/1
+PASS contract project import local=0/1 server=0/1
+PASS contract project import-template local=0/1 server=0/1
+PASS contract project import-result local=0/1 server=0/1
+PASS contract project update local=0/1 server=0/1
+PASS contract record get local=0/1 server=0/1
+PASS contract record list local=0/1 server=0/1
+PASS contract record create local=0/1 server=0/1
+PASS contract project list local=0/1 server=0/1
+PASS contract project set-status local=0/1 server=0/1
+PASS contract record quantity-by-type local=0/1 server=0/1
+PASS contract review analysis local=3/0 server=3/0
+PASS contract review benefit local=3/0 server=3/0
+PASS contract review result local=3/0 server=3/0
+PASS contract review create local=3/0 server=3/0
+PASS contract subject auto-fill local=0/1 server=0/1
+PASS contract subject add local=0/1 server=0/1
+PASS contract subject base-info local=0/1 server=0/1
+PASS contract subject batch-delete local=0/1 server=0/1
+PASS contract subject delete local=0/1 server=0/1
+PASS contract subject detail local=0/1 server=0/1
+PASS contract subject detect-risk local=0/1 server=0/1
+PASS contract subject export local=0/1 server=0/1
+PASS contract subject import local=0/1 server=0/1
+PASS contract subject import-result local=0/1 server=0/1
+PASS contract subject import-template local=0/1 server=0/1
+PASS contract subject list local=0/1 server=0/1
+PASS contract subject sort local=0/1 server=0/1
+PASS dev app create local=0/0 server=3/0
+PASS dev app disable local=0/0 server=3/0
+PASS dev app credentials get local=0/0 server=3/0
+PASS dev app delete local=0/0 server=3/0
+PASS dev app enable local=0/0 server=3/0
+PASS contract subject update local=0/1 server=0/1
+PASS dev app event list local=0/0 server=3/0
+PASS dev app event subscribe local=0/0 server=3/0
+PASS dev app event unsubscribe local=0/0 server=3/0
+PASS dev app list local=0/0 server=3/0
+PASS dev app get local=0/0 server=3/0
+PASS dev app member add local=0/0 server=3/0
+PASS dev app member list local=0/0 server=3/0
+PASS dev app member remove local=0/0 server=3/0
+PASS dev app permission add local=0/0 server=3/0
+PASS dev app permission list local=0/0 server=3/0
+PASS dev app permission remove local=0/0 server=3/0
+PASS dev app robot config local=0/0 server=3/0
+PASS dev app robot disable local=0/0 server=3/0
+PASS dev app robot enable local=0/0 server=3/0
+PASS dev app robot get local=0/0 server=3/0
+PASS dev app robot result local=0/0 server=3/0
+PASS dev app robot submit local=0/0 server=3/0
+PASS dev app scope get local=0/0 server=3/0
+PASS dev app scope set local=0/0 server=3/0
+PASS dev app security config local=0/0 server=3/0
+PASS dev app version create local=0/0 server=3/0
+PASS dev app version check-approval local=0/0 server=3/0
+PASS dev app update local=0/0 server=3/0
+PASS dev app version list local=0/0 server=3/0
+PASS dev app version get local=0/0 server=3/0
+PASS dev app version publish local=0/0 server=3/0
+PASS dev connect stop local=0/0 server=3/0
+PASS dev app webapp config local=0/0 server=3/0
+PASS dev connect restart local=0/0 server=3/0
+PASS dev connect list local=0/0 server=3/0
+PASS dev connect status local=0/0 server=3/0
+PASS dev app webapp get local=0/0 server=3/0
+PASS dev connect local=0/0 server=3/0
+PASS dev app version status local=0/0 server=3/0
+PASS dev doc search local=0/0 server=3/0
+PASS dev event lint local=0/0 server=3/0
+PASS dev event create local=0/0 server=3/0
+PASS dev event get local=0/0 server=3/0
+PASS dev event debug local=0/0 server=3/0
+PASS dev event list local=0/0 server=3/0
+PASS dev event offline local=0/0 server=3/0
+PASS dev event publish local=0/0 server=3/0
+PASS dev event update local=0/0 server=3/0
+PASS dev event validate local=0/0 server=3/0
+PASS dev liteapp create local=0/0 server=3/0
+PASS dev liteapp update local=0/0 server=3/0
+PASS dev liteapp detail local=0/0 server=3/0
+PASS dev liteapp list local=0/0 server=3/0
+PASS dev mcp auth get local=0/0 server=3/0
+PASS dev liteapp credential local=0/0 server=3/0
+PASS dev liteapp delete local=0/0 server=3/0
+PASS dev mcp auth save local=0/0 server=3/0
+PASS dev mcp credential bind local=0/0 server=3/0
+PASS dev mcp credential delete local=0/0 server=3/0
+PASS dev mcp credential debug local=0/0 server=3/0
+PASS dev mcp credential get local=0/0 server=3/0
+PASS dev mcp credential save local=0/0 server=3/0
+PASS dev mcp credential list local=0/0 server=3/0
+PASS dev mcp credential unbind local=0/0 server=3/0
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 50483)
+Traceback (most recent call last):
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 683, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 360, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 747, in __init__
+    self.handle()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 436, in handle
+    self.handle_one_request()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 402, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socket.py", line 704, in readinto
+    return self._sock.recv_into(b)
+ConnectionResetError: [Errno 54] Connection reset by peer
+----------------------------------------
+PASS dev mcp hsf method-list local=0/0 server=3/0
+PASS dev mcp member add local=0/0 server=3/0
+PASS dev mcp member list local=0/0 server=3/0
+PASS dev mcp member remove local=0/0 server=3/0
+PASS dev mcp service create local=0/0 server=3/0
+PASS dev mcp service delete local=0/0 server=3/0
+PASS dev mcp service get local=0/0 server=3/0
+PASS dev mcp service list local=0/0 server=3/0
+PASS dev mcp service update local=0/0 server=3/0
+PASS dev mcp tool create local=0/0 server=3/0
+PASS dev mcp tool create-hsf local=0/0 server=3/0
+PASS dev mcp tool publish local=0/0 server=3/0
+PASS dev mcp tool list local=0/0 server=3/0
+PASS dev mcp tool get local=0/0 server=3/0
+PASS dev mcp tool delete local=0/0 server=3/0
+PASS dev mcp tool debug local=0/0 server=3/0
+PASS dev mcp tool update local=0/0 server=3/0
+PASS dev mcp tool update-hsf local=0/0 server=3/0
+PASS dev mcp tool versions local=0/0 server=3/0
+PASS dev mcp url get local=0/0 server=3/0
+PASS devapp +disable local=0/0 server=3/0
+PASS devapp +create local=0/0 server=3/0
+PASS devapp +delete local=0/0 server=3/0
+PASS devapp +enable local=0/0 server=3/0
+PASS devapp +credentials-get local=0/0 server=3/0
+PASS devapp +event-list local=0/0 server=3/0
+PASS devapp +event-subscribe local=0/0 server=3/0
+PASS devapp +get local=0/0 server=3/0
+PASS devapp +list local=0/0 server=3/0
+PASS devapp +member-add local=0/0 server=3/0
+PASS devapp +member-list local=0/0 server=3/0
+PASS devapp +member-remove local=0/0 server=3/0
+PASS devapp +permission-list local=0/0 server=3/0
+PASS devapp +robot-config local=0/0 server=3/0
+PASS devapp +robot-disable local=0/0 server=3/0
+PASS devapp +robot-get local=0/0 server=3/0
+PASS devapp +robot-enable local=0/0 server=3/0
+PASS devapp +version-get local=0/0 server=3/0
+PASS devapp +version-list local=0/0 server=3/0
+PASS devapp +version-check-approval local=0/0 server=3/0
+PASS devapp +update local=0/0 server=3/0
+PASS devapp +version-create local=0/0 server=3/0
+PASS devapp +version-status local=0/0 server=3/0
+PASS devapp +webapp-get local=0/0 server=3/0
+PASS devapp +webapp-config local=0/0 server=3/0
+PASS ding +receiver-status local=0/1 server=0/1
+PASS devdoc +search-docs local=0/1 server=0/1
+PASS ding +list local=0/1 server=0/1
+PASS devdoc article search local=0/1 server=0/1
+PASS ding +recall-personal local=0/1 server=0/1
+PASS ding +send-by-message local=6/0 server=6/0
+PASS ding message list local=0/1 server=0/1
+PASS ding +send-personal local=0/1 server=0/1
+PASS ding message recall local=0/1 server=0/1
+PASS ding message recall-personal local=0/1 server=0/1
+PASS ding message receiver-status local=0/1 server=0/1
+PASS ding message send-by-message local=0/1 server=0/1
+PASS ding message send local=0/1 server=0/1
+PASS ding message send-personal local=0/1 server=0/1
+PASS dingtalk-tag capability mcp delete local=0/1 server=0/1
+PASS dingtalk-tag capability mcp create local=0/2 server=0/2
+PASS dingtalk-tag capability skill create local=0/3 server=0/3
+PASS dingtalk-tag capability mcp list local=0/1 server=0/1
+PASS dingtalk-tag capability skill list local=0/1 server=0/1
+PASS dingtalk-tag capability skill delete local=0/1 server=0/1
+PASS dingtalk-tag capability mcp query local=0/1 server=0/1
+PASS dingtalk-tag capability mcp update local=0/2 server=0/2
+PASS dingtalk-tag capability skill query local=0/1 server=0/1
+PASS dingtalk-tag capability skill update local=0/1 server=0/1
+PASS dingtalk-tag channel binding local=0/0 server=0/0
+PASS dingtalk-tag connect local=0/0 server=3/0
+PASS dingtalk-tag connect list local=0/0 server=3/0
+PASS dingtalk-tag channel capabilities local=0/0 server=0/0
+PASS dingtalk-tag channel operator-private local=0/1 server=0/1
+PASS dingtalk-tag channel reply local=0/2 server=0/2
+PASS dingtalk-tag connect status local=0/0 server=3/0
+PASS dingtalk-tag connect restart local=0/0 server=3/0
+PASS dingtalk-tag connect stop local=0/0 server=3/0
+PASS dingtalk-tag connect unbind local=0/0 server=3/0
+PASS dingtalk-tag manage create local=0/1 server=0/1
+PASS dingtalk-tag manage delete local=0/1 server=0/1
+PASS dingtalk-tag manage detail local=0/1 server=0/1
+PASS dingtalk-tag manage list local=0/1 server=0/1
+PASS dingtalk-tag manage login local=0/0 server=3/0
+PASS dingtalk-tag manage publish local=0/2 server=0/2
+PASS dingtalk-tag manage set-visibility local=0/1 server=0/1
+PASS dingtalk-tag run run-status local=0/1 server=0/1
+PASS dingtalk-tag manage save-draft local=0/1 server=0/1
+PASS dingtalk-tag run trace local=0/1 server=0/1
+PASS doc +access-grant local=0/3 server=0/3
+PASS doc +access-change local=0/3 server=0/3
+PASS doc +access-revoke local=0/3 server=0/3
+PASS doc +background-delete local=0/1 server=0/1
+PASS doc +background-update local=0/1 server=0/1
+PASS doc +comment-create local=0/1 server=0/1
+PASS doc +comment-delete local=0/1 server=0/1
+PASS doc +comment-list local=0/1 server=0/1
+PASS doc +checkpoint-update local=0/3 server=0/3
+PASS doc +comment-reply local=0/1 server=0/1
+PASS doc +comment-update local=0/1 server=0/1
+PASS doc +copy local=0/1 server=0/1
+PASS doc +create local=0/2 server=0/2
+PASS doc +create-from-template local=0/1 server=0/1
+PASS doc +doc-append local=0/1 server=0/1
+PASS doc +download-overwrite local=0/2 server=0/2
+PASS doc +create-with-media local=0/6 server=0/6
+PASS doc +export-get local=0/1 server=0/1
+PASS doc +export local=0/3 server=0/3
+PASS doc +export-submit local=0/1 server=0/1
+PASS doc +fetch local=0/1 server=0/1
+PASS doc +find-doc local=0/1 server=0/1
+PASS doc +history-list local=0/1 server=0/1
+PASS doc +grant-and-share local=0/3 server=0/3
+PASS doc +inspect local=0/1 server=0/1
+PASS doc +history-revert local=0/3 server=0/3
+PASS doc +history-save local=0/1 server=0/1
+PASS doc +list local=0/1 server=0/1
+PASS doc +media-insert local=0/4 server=0/4
+PASS doc +media-list local=0/1 server=0/1
+PASS doc +media-download local=0/2 server=0/2
+PASS doc +move local=0/1 server=0/1
+PASS doc +media-preview local=0/2 server=0/2
+PASS doc +media-upload local=0/4 server=0/4
+PASS doc +resource-delete local=0/1 server=0/1
+PASS doc +resource-download local=0/2 server=0/2
+PASS doc +resource-update local=0/1 server=0/1
+PASS doc +script local=0/1 server=0/1
+PASS doc +search local=0/1 server=0/1
+PASS doc +review local=0/2 server=0/2
+PASS doc +share local=0/2 server=0/2
+PASS doc +share-doc local=0/2 server=0/2
+PASS doc +import local=0/5 server=0/5
+PASS doc +template-list local=0/1 server=0/1
+PASS doc +template-search local=0/1 server=0/1
+PASS doc +update local=0/1 server=0/1
+PASS doc +version-revert local=0/3 server=0/3
+PASS doc block insert local=0/1 server=0/1
+PASS doc +version-list local=0/1 server=0/1
+PASS doc block delete local=0/1 server=0/1
+PASS doc block list local=0/1 server=0/1
+PASS doc block update local=0/1 server=0/1
+PASS doc +version-save local=0/1 server=0/1
+PASS doc comment batch-query local=0/1 server=0/1
+PASS doc comment create local=0/1 server=0/1
+PASS doc comment delete local=0/1 server=0/1
+PASS doc comment list-replies local=0/1 server=0/1
+PASS doc comment create-inline local=0/1 server=0/1
+PASS doc comment list local=0/1 server=0/1
+PASS doc comment react-reply local=0/1 server=0/1
+PASS doc comment reply local=0/1 server=0/1
+PASS doc comment resolve local=0/1 server=0/1
+PASS doc comment restore local=0/1 server=0/1
+PASS doc comment update local=0/1 server=0/1
+PASS doc copy local=0/1 server=0/1
+PASS doc delete local=0/1 server=0/1
+PASS doc create local=0/1 server=0/1
+PASS doc export get local=0/1 server=0/1
+PASS doc download local=0/3 server=0/3
+PASS doc file create local=0/1 server=0/1
+PASS doc folder create local=0/1 server=0/1
+PASS doc import get local=0/1 server=0/1
+PASS doc info local=0/1 server=0/1
+PASS doc list local=0/1 server=0/1
+PASS doc media download local=0/1 server=0/1
+PASS doc move local=0/1 server=0/1
+PASS doc media insert local=0/4 server=0/4
+PASS doc media upload local=0/2 server=0/2
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 50979)
+Traceback (most recent call last):
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 683, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 360, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 747, in __init__
+    self.handle()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 436, in handle
+    self.handle_one_request()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 402, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socket.py", line 704, in readinto
+    return self._sock.recv_into(b)
+ConnectionResetError: [Errno 54] Connection reset by peer
+----------------------------------------
+PASS doc permission add local=0/1 server=0/1
+PASS doc permission remove local=0/1 server=0/1
+PASS doc permission update local=0/1 server=0/1
+PASS doc permission list local=0/1 server=0/1
+PASS doc style background clear local=0/1 server=0/1
+PASS doc rename local=0/1 server=0/1
+PASS doc search local=0/1 server=0/1
+PASS doc read local=0/1 server=0/1
+PASS doc style background set local=0/1 server=0/1
+PASS doc style cover set local=0/1 server=0/1
+PASS doc template search local=0/1 server=0/1
+PASS doc template apply local=0/1 server=0/1
+PASS doc style get local=0/1 server=0/1
+PASS doc template list local=0/1 server=0/1
+PASS doc update local=0/1 server=0/1
+PASS doc style cover clear local=0/1 server=0/1
+PASS doc upload local=0/3 server=0/3
+PASS doctor local=0/0 server=3/0
+PASS doc version list local=0/1 server=0/1
+PASS doc version revert local=0/2 server=0/2
+PASS doc version save local=0/1 server=0/1
+PASS drive +create-folder local=0/2 server=0/2
+PASS drive +cover local=0/1 server=0/1
+PASS drive +copy local=0/3 server=0/3
+PASS drive +create-shortcut local=0/2 server=0/2
+PASS drive +find-file local=0/1 server=0/1
+PASS drive +inspect local=0/1 server=0/1
+PASS drive +info local=0/1 server=0/1
+PASS drive +list local=0/1 server=0/1
+PASS drive +download local=0/2 server=0/2
+PASS drive +delete local=0/1 server=0/1
+PASS drive +move local=0/2 server=0/2
+PASS drive +publish-get local=0/1 server=0/1
+PASS drive +recycle-list local=0/1 server=0/1
+PASS drive +publish-set local=0/2 server=0/2
+PASS drive +recent local=0/1 server=0/1
+PASS drive +recycle-restore local=0/3 server=0/3
+PASS drive +publish-unset local=0/2 server=0/2
+PASS drive +rename local=0/3 server=0/3
+PASS drive +star-list local=0/1 server=0/1
+PASS drive +search-docs local=0/1 server=0/1
+PASS drive +star-add local=0/1 server=0/1
+PASS drive +search local=0/1 server=0/1
+PASS drive +stats local=0/1 server=0/1
+PASS drive +star-remove local=0/1 server=0/1
+PASS drive +version-get local=0/1 server=0/1
+PASS drive +upload local=0/4 server=0/4
+PASS drive +version-download local=0/3 server=0/3
+PASS drive +version-history local=0/1 server=0/1
+PASS doc whiteboard insert local=0/5 server=0/5
+PASS drive comment create local=0/1 server=0/1
+PASS drive comment list local=0/1 server=0/1
+PASS drive comment create-v2 local=0/1 server=0/1
+PASS drive comment delete local=0/1 server=0/1
+PASS drive +version-revert local=0/3 server=0/3
+PASS drive comment batch-query local=0/1 server=0/1
+PASS drive comment list-replies local=0/1 server=0/1
+PASS drive comment list-v2 local=0/1 server=0/1
+PASS drive comment react-reply local=0/1 server=0/1
+PASS drive comment reply local=0/1 server=0/1
+PASS drive comment resolve local=0/1 server=0/1
+PASS drive comment restore local=0/1 server=0/1
+PASS drive commit local=0/1 server=0/1
+PASS drive comment update local=0/1 server=0/1
+PASS drive cover local=0/1 server=0/1
+PASS drive delete local=0/1 server=0/1
+PASS drive download local=0/1 server=0/1
+PASS drive download-version local=0/2 server=0/2
+PASS drive export local=0/2 server=0/2
+PASS drive export get local=0/1 server=0/1
+PASS drive mkdir local=0/1 server=0/1
+PASS drive list local=0/1 server=0/1
+PASS drive info local=0/1 server=0/1
+PASS drive list-spaces local=0/1 server=0/1
+PASS drive permission add local=0/1 server=0/1
+PASS drive permission apply local=0/1 server=0/1
+PASS drive permission remove local=0/1 server=0/1
+PASS drive permission apply-info local=0/1 server=0/1
+PASS drive permission list local=0/1 server=0/1
+PASS drive permission get-setting local=0/1 server=0/1
+PASS drive permission set-share-scope local=0/1 server=0/1
+PASS drive copy local=0/2 server=0/2
+PASS drive permission transfer-owner local=0/1 server=0/1
+PASS drive permission update local=0/1 server=0/1
+PASS drive pull local=0/0 server=3/0
+PASS drive publish get local=0/1 server=0/1
+PASS drive publish set local=0/1 server=0/1
+PASS drive publish unset local=0/1 server=0/1
+PASS drive push local=0/0 server=3/0
+PASS drive quota local=0/1 server=0/1
+PASS drive quota apps local=0/1 server=0/1
+PASS drive recent local=0/1 server=0/1
+PASS drive recycle list local=0/1 server=0/1
+PASS drive recycle restore local=0/1 server=0/1
+PASS drive move local=0/2 server=0/2
+PASS drive star add local=0/1 server=0/1
+PASS drive shortcut local=0/1 server=0/1
+PASS drive search local=0/2 server=0/2
+PASS drive rename local=0/2 server=0/2
+PASS drive revert local=0/1 server=0/1
+PASS drive star remove local=0/1 server=0/1
+PASS drive star list local=0/1 server=0/1
+PASS drive status local=0/0 server=3/0
+PASS drive sync local=0/0 server=3/0
+PASS drive upload local=0/3 server=0/3
+PASS drive stats local=0/1 server=0/1
+PASS drive task get local=0/1 server=0/1
+PASS drive upload-info local=0/1 server=0/1
+PASS event +listen-im local=0/0 server=3/0
+PASS event consume local=0/0 server=3/0
+PASS event list local=0/0 server=3/0
+PASS event schema local=0/0 server=3/0
+PASS event send local=0/0 server=3/0
+PASS event stop local=0/0 server=3/0
+PASS event status local=0/0 server=3/0
+PASS help local=0/0 server=0/0
+PASS hrbrain +get-pool local=0/1 server=0/1
+PASS hrbrain +list-pool-employees local=0/1 server=0/1
+PASS hrbrain +list-pools local=0/1 server=0/1
+PASS hrbrain +profile-metadata local=0/1 server=0/1
+PASS hrbrain +profile-career local=0/1 server=0/1
+PASS hrbrain +query-profile local=0/1 server=0/1
+PASS hrbrain +profile-performance local=0/1 server=0/1
+PASS hrbrain +profile-labels local=0/1 server=0/1
+PASS hrbrain +search-employees local=0/1 server=0/1
+PASS hrbrain +search-employees-structured local=0/1 server=0/1
+PASS hrbrain +search-fields local=0/1 server=0/1
+PASS hrbrain profile labels local=0/1 server=0/1
+PASS hrbrain profile career local=0/1 server=0/1
+PASS hrbrain profile query local=0/1 server=0/1
+PASS hrbrain profile metadata local=0/1 server=0/1
+PASS hrbrain search employees local=0/1 server=0/1
+PASS hrbrain profile performance local=0/1 server=0/1
+PASS hrbrain search employees-structured local=0/1 server=0/1
+PASS hrbrain search fields local=0/1 server=0/1
+PASS hrbrain talent-pool detail local=0/1 server=0/1
+PASS hrbrain talent-pool list local=0/1 server=0/1
+PASS hrbrain talent-pool employees local=0/1 server=0/1
+PASS hrbrain talent-pool move-members local=0/1 server=0/1
+PASS hrbrain talent-pool save local=0/1 server=0/1
+PASS html create local=0/3 server=0/3
+PASS html fetch local=0/2 server=0/2
+PASS html patch local=0/3 server=0/3
+PASS html overwrite local=0/5 server=0/5
+PASS mail +draft-create local=0/2 server=0/2
+PASS live +list-my-lives local=1/0 server=1/0
+PASS live stream list local=0/1 server=0/1
+PASS mail +contact-list local=0/1 server=0/1
+PASS mail +draft-edit local=0/2 server=0/2
+PASS mail +find-mail-user local=0/1 server=0/1
+PASS mail +message local=0/2 server=0/2
+PASS mail +folder-list local=0/1 server=0/1
+PASS mail +messages local=0/2 server=0/2
+PASS mail +tag-list local=0/1 server=0/1
+PASS mail +template-list local=0/1 server=0/1
+PASS mail +recent-mail local=0/3 server=0/3
+PASS mail +template-create local=0/2 server=0/2
+PASS mail +search-mail local=0/2 server=0/2
+PASS mail +template-update local=0/2 server=0/2
+PASS mail +thread local=0/1 server=0/1
+PASS mail +triage local=0/3 server=0/3
+PASS mail +thread-list local=0/1 server=0/1
+PASS mail +unread-mail local=0/2 server=0/2
+PASS mail +user-search local=0/1 server=0/1
+PASS mail allow-list list local=0/1 server=0/1
+PASS mail allow-list add local=0/1 server=0/1
+PASS mail allow-list remove local=0/1 server=0/1
+PASS mail attachment list local=0/1 server=0/1
+PASS mail attachment download local=0/3 server=0/3
+PASS mail auto-reply get local=0/1 server=0/1
+PASS mail block-list add local=0/1 server=0/1
+PASS mail block-list remove local=0/1 server=0/1
+PASS mail block-list list local=0/1 server=0/1
+PASS mail auto-reply update local=0/1 server=0/1
+PASS mail calendar list local=0/1 server=0/1
+PASS mail calendar-event list local=0/1 server=0/1
+PASS mail contact batch-delete local=0/1 server=0/1
+PASS mail contact create local=0/1 server=0/1
+PASS mail contact update local=0/1 server=0/1
+PASS mail contact list local=0/1 server=0/1
+PASS mail draft create local=0/1 server=0/1
+PASS mail draft send local=0/1 server=0/1
+PASS mail draft update local=0/1 server=0/1
+PASS mail folder create local=0/1 server=0/1
+PASS mail folder delete local=0/1 server=0/1
+PASS mail folder list local=0/1 server=0/1
+PASS mail folder update local=0/1 server=0/1
+PASS mail mailbox list local=0/1 server=0/1
+PASS mail mailbox profile local=0/1 server=0/1
+PASS mail mailbox shared-with-me local=0/1 server=0/1
+PASS mail message batch-delete local=0/1 server=0/1
+PASS mail message batch-get local=0/1 server=0/1
+PASS mail message batch-move local=0/1 server=0/1
+PASS mail message batch-update local=0/1 server=0/1
+PASS mail message export local=0/1 server=0/1
+PASS mail message get local=0/1 server=0/1
+PASS mail message list local=0/1 server=0/1
+PASS mail message forward local=0/3 server=0/3
+PASS mail message reply local=0/3 server=0/3
+PASS mail message reply-all local=0/3 server=0/3
+PASS mail message send local=0/1 server=0/1
+PASS mail message search local=0/1 server=0/1
+PASS mail message share-to-chat local=0/1 server=0/1
+PASS mail message verify local=0/1 server=0/1
+PASS mail rule adjust local=0/1 server=0/1
+PASS mail rule create local=0/1 server=0/1
+PASS mail rule update local=0/1 server=0/1
+PASS mail rule delete local=0/1 server=0/1
+PASS mail rule list local=0/1 server=0/1
+PASS mail sent-message recall local=0/1 server=0/1
+PASS mail tag create local=0/1 server=0/1
+PASS mail sent-message recall-detail local=0/1 server=0/1
+PASS mail tag delete local=0/1 server=0/1
+PASS mail tag list local=0/1 server=0/1
+PASS mail tag update local=0/1 server=0/1
+PASS mail template create local=0/1 server=0/1
+PASS mail template delete local=0/1 server=0/1
+PASS mail template get local=0/1 server=0/1
+PASS mail thread get local=0/1 server=0/1
+PASS mail thread batch-trash local=0/1 server=0/1
+PASS mail thread list local=0/1 server=0/1
+PASS mail template update local=0/1 server=0/1
+PASS mail thread trash local=0/1 server=0/1
+PASS mail template list local=0/1 server=0/1
+PASS mail thread update local=0/1 server=0/1
+PASS mail thread batch-update local=0/1 server=0/1
+PASS markdown create local=0/3 server=0/3
+PASS mail user batch-get local=0/1 server=0/1
+PASS mail user get local=0/1 server=0/1
+PASS markdown fetch local=0/2 server=0/2
+PASS mail user search local=0/1 server=0/1
+PASS markdown comment list local=0/1 server=0/1
+PASS markdown diff local=0/5 server=0/5
+PASS mcp market search local=0/1 server=0/1
+PASS markdown overwrite local=0/5 server=0/5
+PASS markdown patch local=0/3 server=0/3
+PASS mind create local=0/1 server=0/1
+PASS mcp url get local=0/1 server=0/1
+PASS mind node create local=0/1 server=0/1
+PASS mcp published tools local=0/2 server=0/2
+PASS mcp published invoke local=0/3 server=0/3
+PASS mind node delete local=0/1 server=0/1
+PASS mind node list local=0/1 server=0/1
+PASS mind node update local=0/1 server=0/1
+PASS minutes +apply-permission local=0/1 server=0/1
+PASS minutes +action-items local=0/1 server=0/1
+PASS minutes +detail local=0/2 server=0/2
+PASS minutes +latest local=0/2 server=0/2
+PASS minutes +export-pack local=0/1 server=0/1
+PASS minutes +list-all local=0/1 server=0/1
+PASS minutes +download local=0/2 server=0/2
+PASS minutes +list-shared local=0/1 server=0/1
+PASS minutes +list-mine local=0/1 server=0/1
+PASS minutes +mindmap local=0/1 server=0/1
+PASS minutes +minutes-search local=0/1 server=0/1
+PASS minutes +prepare-asr local=0/3 server=0/3
+PASS minutes +record-resume local=0/1 server=0/1
+PASS minutes +record-pause local=0/1 server=0/1
+PASS minutes +record-start local=0/1 server=0/1
+PASS minutes +record-stop local=0/1 server=0/1
+PASS minutes +record-wrap-up local=0/2 server=0/2
+PASS minutes +replace-batch local=0/3 server=0/3
+PASS minutes +search local=0/1 server=0/1
+PASS minutes +summary local=0/1 server=0/1
+PASS minutes +speaker-insights local=0/1 server=0/1
+PASS minutes +share local=0/1 server=0/1
+PASS minutes +speaker-replace local=0/5 server=0/5
+PASS minutes +sync-asr local=0/4 server=0/4
+PASS minutes +update local=0/1 server=0/1
+PASS minutes +transcript local=0/1 server=0/1
+PASS minutes audio-memo list local=0/1 server=0/1
+PASS minutes +unshare local=0/2 server=0/2
+PASS minutes +upload-and-notify local=0/4 server=0/4
+PASS minutes +upload local=0/4 server=0/4
+PASS minutes +upload-and-analyze local=0/5 server=0/5
+PASS minutes get audio local=0/1 server=0/1
+PASS minutes get batch local=0/1 server=0/1
+PASS minutes get info local=0/1 server=0/1
+PASS minutes get keywords local=0/1 server=0/1
+PASS minutes get todos local=0/1 server=0/1
+PASS minutes get summary local=0/1 server=0/1
+PASS minutes hot-word add local=0/1 server=0/1
+PASS minutes hot-word delete local=0/1 server=0/1
+PASS minutes get transcription local=0/1 server=0/1
+PASS minutes hot-word list local=0/1 server=0/1
+PASS minutes list all local=0/1 server=0/1
+PASS minutes list mine local=0/1 server=0/1
+PASS minutes mind-graph create local=0/1 server=0/1
+PASS minutes list shared local=0/1 server=0/1
+PASS minutes mind-graph status local=0/1 server=0/1
+PASS minutes permission add local=0/1 server=0/1
+PASS minutes permission apply local=0/1 server=0/1
+PASS minutes permission remove local=0/1 server=0/1
+PASS minutes record pause local=0/1 server=0/1
+PASS minutes record resume local=0/1 server=0/1
+PASS minutes record start local=0/1 server=0/1
+PASS minutes record stop local=0/1 server=0/1
+PASS minutes replace-text local=0/1 server=0/1
+PASS minutes speaker replace local=0/1 server=0/1
+PASS minutes speaker summary create local=0/1 server=0/1
+PASS minutes tag add local=0/1 server=0/1
+PASS minutes speaker summary get local=0/1 server=0/1
+PASS minutes tag remove local=0/1 server=0/1
+PASS minutes tag create local=0/1 server=0/1
+PASS minutes template create local=0/1 server=0/1
+PASS minutes tag list local=0/1 server=0/1
+PASS minutes tag delete local=0/1 server=0/1
+PASS minutes template delete local=0/1 server=0/1
+PASS minutes template list-custom local=0/1 server=0/1
+PASS minutes tag query local=0/1 server=0/1
+PASS minutes template set-default local=0/1 server=0/1
+PASS minutes template update local=0/1 server=0/1
+PASS minutes template list-system local=0/1 server=0/1
+PASS minutes update title local=0/1 server=0/1
+PASS minutes upload complete local=0/1 server=0/1
+PASS minutes upload cancel local=0/1 server=0/1
+PASS minutes update summary local=0/1 server=0/1
+PASS minutes upload create local=0/1 server=0/1
+PASS oa +list-executed local=0/1 server=0/1
+PASS oa +list-cc local=0/1 server=0/1
+PASS oa +done-approvals local=0/1 server=0/1
+PASS oa +approve-by local=0/4 server=0/4
+PASS minutes upload create-and-notify local=0/1 server=0/1
+PASS oa +list-forms local=0/1 server=0/1
+PASS oa +list-pending local=0/1 server=0/1
+PASS oa +list-submitted local=0/1 server=0/1
+PASS oa +search-forms local=0/1 server=0/1
+PASS oa +my-initiated local=0/1 server=0/1
+PASS oa approval append-task local=0/1 server=0/1
+PASS oa approval attachment authorize-download local=0/1 server=0/1
+PASS oa approval attachment download-url local=0/1 server=0/1
+PASS oa approval attachment authorize-preview local=0/1 server=0/1
+PASS oa approval approve local=0/1 server=0/1
+PASS oa +pending local=0/1 server=0/1
+PASS oa approval attachment upload local=0/3 server=0/3
+PASS oa approval create-instance local=0/1 server=0/1
+PASS oa approval image upload local=0/1 server=0/1
+PASS oa approval detail local=0/1 server=0/1
+PASS oa approval list-by-admin local=0/1 server=0/1
+PASS oa approval form-schema local=0/1 server=0/1
+PASS oa approval forecast-process local=0/1 server=0/1
+PASS oa approval ding-info local=0/1 server=0/1
+PASS oa approval list-cc local=0/1 server=0/1
+PASS oa approval list-executed local=0/1 server=0/1
+PASS oa approval oa-cc-noticer local=0/1 server=0/1
+PASS oa approval list-forms local=0/1 server=0/1
+PASS oa approval list-pending local=0/1 server=0/1
+PASS oa approval list-initiated local=0/1 server=0/1
+PASS oa approval list-submitted local=0/1 server=0/1
+PASS oa approval oa-comments local=0/1 server=0/1
+PASS oa approval redirect-task local=0/1 server=0/1
+PASS oa approval records local=0/1 server=0/1
+PASS oa approval revert-task local=0/1 server=0/1
+PASS oa approval reject local=0/1 server=0/1
+PASS oa approval tasks local=0/1 server=0/1
+PASS oa approval search-forms local=0/1 server=0/1
+PASS oa approval revoke local=0/1 server=0/1
+PASS oa approval template create local=0/1 server=0/1
+PASS oa approval revert-activities local=0/1 server=0/1
+PASS oa approval template detail local=0/1 server=0/1
+PASS oa approval template list local=0/1 server=0/1
+PASS oa approval template update local=0/1 server=0/1
+PASS pat +authorize local=3/0 server=3/0
+PASS pat browser-policy local=0/0 server=0/0
+PASS pat +browser-policy local=0/0 server=0/0
+PASS outbound-call detail local=0/1 server=0/1
+PASS outbound-call create local=0/1 server=0/1
+PASS pat chmod local=0/1 server=0/1
+PASS plugin build local=0/0 server=3/0
+PASS plugin config set local=0/0 server=3/0
+PASS plugin dev local=0/0 server=3/0
+PASS plugin config get local=0/0 server=3/0
+PASS plugin config unset local=0/0 server=3/0
+PASS plugin create local=0/0 server=3/0
+PASS plugin config list local=0/0 server=3/0
+PASS plugin disable local=0/0 server=3/0
+PASS plugin enable local=0/0 server=3/0
+PASS plugin validate local=0/0 server=3/0
+PASS plugin info local=0/0 server=3/0
+PASS plugin remove local=0/0 server=3/0
+PASS plugin list local=0/0 server=3/0
+PASS plugin install local=0/0 server=3/0
+PASS profile list local=0/0 server=3/0
+PASS profile switch local=0/0 server=3/0
+PASS profile use local=0/0 server=3/0
+PASS recovery execute local=0/0 server=3/0
+PASS recovery finalize local=0/0 server=3/0
+PASS recovery plan local=0/0 server=3/0
+PASS report +inbox-list local=0/1 server=0/1
+PASS report +outbox-list local=0/1 server=0/1
+PASS report +report-latest local=0/2 server=0/2
+PASS report +template-search local=0/1 server=0/1
+PASS report create local=0/1 server=0/1
+PASS report created local=0/1 server=0/1
+PASS report inbox list local=0/1 server=0/1
+PASS report entry get local=0/1 server=0/1
+PASS report detail local=0/1 server=0/1
+PASS report entry submit local=0/1 server=0/1
+PASS report entry stats local=0/1 server=0/1
+PASS report list local=0/1 server=0/1
+PASS report outbox list local=0/1 server=0/1
+PASS report sent local=0/1 server=0/1
+PASS report stats local=0/1 server=0/1
+PASS serve local=0/0 server=3/0
+PASS report template detail local=0/1 server=0/1
+PASS report template list local=0/1 server=0/1
+PASS report template get local=0/1 server=0/1
+PASS schema local=0/0 server=0/0
+PASS sheet +list-sheets local=0/1 server=0/1
+PASS sheet +read local=0/1 server=0/1
+PASS sheet add-dimension local=0/1 server=0/1
+PASS sheet changeset-get local=0/1 server=0/1
+PASS sheet append local=0/1 server=0/1
+PASS sheet batch-update local=0/1 server=0/1
+PASS sheet chart create local=0/1 server=0/1
+PASS sheet chart delete local=0/1 server=0/1
+PASS sheet chart update local=0/1 server=0/1
+PASS sheet comment list-replies local=0/1 server=0/1
+PASS sheet chart list local=0/1 server=0/1
+PASS sheet comment list local=0/1 server=0/1
+PASS sheet comment create local=0/1 server=0/1
+PASS sheet comment batch-query local=0/1 server=0/1
+PASS sheet comment delete local=0/1 server=0/1
+PASS sheet comment react-reply local=0/1 server=0/1
+PASS sheet comment reply local=0/1 server=0/1
+PASS sheet comment resolve local=0/1 server=0/1
+PASS sheet comment restore local=0/1 server=0/1
+PASS sheet cond-format update local=0/1 server=0/1
+PASS sheet copy local=0/1 server=0/1
+PASS sheet create local=0/1 server=0/1
+PASS sheet comment update local=0/1 server=0/1
+PASS sheet cond-format create local=0/1 server=0/1
+PASS sheet cond-format delete local=0/1 server=0/1
+PASS sheet cond-format list local=0/1 server=0/1
+PASS sheet csv-get local=0/1 server=0/1
+PASS sheet create-float-image local=0/1 server=0/1
+PASS sheet delete-dimension local=0/1 server=0/1
+PASS sheet csv-put local=0/1 server=0/1
+PASS sheet delete-float-image local=0/1 server=0/1
+PASS sheet delete-sheet local=0/1 server=0/1
+PASS sheet delete-dropdown local=0/1 server=0/1
+PASS sheet create-with-data local=0/4 server=0/4
+PASS sheet export-csv local=0/1 server=0/1
+PASS sheet filter clear-criteria local=0/1 server=0/1
+PASS sheet filter update local=0/1 server=0/1
+PASS sheet filter create local=0/1 server=0/1
+PASS sheet filter delete local=0/1 server=0/1
+PASS sheet filter get local=0/1 server=0/1
+PASS sheet filter sort local=0/1 server=0/1
+PASS sheet filter-view create local=0/1 server=0/1
+PASS sheet filter-view info local=0/1 server=0/1
+PASS sheet filter-view get-criteria local=0/1 server=0/1
+PASS sheet filter-view list local=0/1 server=0/1
+PASS sheet filter-view delete local=0/1 server=0/1
+PASS sheet filter-view list-criteria local=0/1 server=0/1
+PASS sheet filter-view delete-criteria local=0/1 server=0/1
+PASS sheet filter-view update local=0/1 server=0/1
+PASS sheet filter-view update-criteria local=0/1 server=0/1
+PASS sheet find local=0/1 server=0/1
+PASS sheet formula-verify local=0/1 server=0/1
+PASS sheet get-dropdown local=0/1 server=0/1
+PASS sheet get-float-image local=0/1 server=0/1
+PASS sheet group-dimension local=0/1 server=0/1
+PASS sheet export local=0/2 server=0/2
+PASS sheet hide-gridline local=0/1 server=0/1
+PASS sheet import get local=0/1 server=0/1
+PASS sheet info local=0/1 server=0/1
+PASS sheet insert-dimension local=0/1 server=0/1
+PASS sheet list local=0/1 server=0/1
+PASS sheet merge-cells local=0/1 server=0/1
+PASS sheet media-upload local=0/2 server=0/2
+PASS sheet list-float-images local=0/1 server=0/1
+PASS sheet move-dimension local=0/1 server=0/1
+PASS sheet new local=0/1 server=0/1
+PASS sheet pivot-table create local=0/1 server=0/1
+PASS sheet pivot-table delete local=0/1 server=0/1
+PASS sheet pivot-table list local=0/1 server=0/1
+PASS sheet range batch-set-style local=0/1 server=0/1
+PASS sheet pivot-table update local=0/1 server=0/1
+PASS sheet range batch-clear local=0/1 server=0/1
+PASS sheet range clear local=0/1 server=0/1
+PASS sheet range fill local=0/1 server=0/1
+PASS sheet range copy-to local=0/1 server=0/1
+PASS sheet range set-style local=0/1 server=0/1
+PASS sheet range move-to local=0/1 server=0/1
+PASS sheet range sort local=0/1 server=0/1
+PASS sheet range read local=0/1 server=0/1
+PASS sheet import create local=0/4 server=0/4
+PASS sheet range update local=0/1 server=0/1
+PASS sheet revision-get local=0/1 server=0/1
+PASS sheet replace local=0/1 server=0/1
+PASS sheet set-dropdown local=0/1 server=0/1
+PASS sheet show-gridline local=0/1 server=0/1
+PASS sheet table-get local=0/1 server=0/1
+PASS sheet table-put local=0/1 server=0/1
+PASS sheet template search local=0/1 server=0/1
+PASS sheet template list local=0/1 server=0/1
+PASS sheet template apply local=0/1 server=0/1
+PASS sheet ungroup-dimension local=0/1 server=0/1
+PASS sheet unmerge-cells local=0/1 server=0/1
+PASS sheet update local=0/1 server=0/1
+PASS sheet update-float-image local=0/1 server=0/1
+PASS sheet update-dimension local=0/1 server=0/1
+PASS sheet version list local=0/1 server=0/1
+PASS sheet version revert local=0/1 server=0/1
+PASS sheet version save local=0/1 server=0/1
+PASS sheet write-image local=0/3 server=0/3
+PASS skill get local=0/0 server=3/0
+PASS skill install local=0/0 server=3/0
+PASS skill search local=0/0 server=3/0
+PASS skill setup local=0/0 server=3/0
+PASS sport competition audit local=0/1 server=0/1
+PASS sport competition activity-detail local=0/1 server=0/1
+PASS sport competition announce local=0/1 server=0/1
+PASS sport competition config local=0/1 server=0/1
+PASS sport competition create local=0/1 server=0/1
+PASS sport competition delete local=0/1 server=0/1
+PASS sport competition current-instance local=0/1 server=0/1
+PASS sport competition export local=0/1 server=0/1
+PASS sport competition invite local=0/1 server=0/1
+PASS sport competition my-can-join-count local=0/1 server=0/1
+PASS sport competition instances local=0/1 server=0/1
+PASS sport competition list local=0/1 server=0/1
+PASS sport competition my-achievement local=0/1 server=0/1
+PASS sport competition export-task local=0/1 server=0/1
+PASS sport competition my-list local=0/1 server=0/1
+PASS sport competition my-participated-count local=0/1 server=0/1
+PASS sport competition update local=0/1 server=0/1
+PASS sport competition rank-top local=0/1 server=0/1
+PASS sport competition my-participated local=0/1 server=0/1
+PASS sport competition next-instance local=0/1 server=0/1
+PASS sport competition ranking local=0/1 server=0/1
+PASS sport competition rule-detail local=0/1 server=0/1
+PASS sport org admin local=0/1 server=0/1
+PASS sport org status local=0/1 server=0/1
+PASS sport stats participants local=0/1 server=0/1
+PASS sport stats participants-daily local=0/1 server=0/1
+PASS sport stats reached local=0/1 server=0/1
+PASS sport stats signup local=0/1 server=0/1
+PASS sport stats trend local=0/1 server=0/1
+PASS sport step dept-emp-ranking local=0/1 server=0/1
+PASS sport step dept-infos local=0/1 server=0/1
+PASS sport step dept-ranking local=0/1 server=0/1
+PASS sport step export local=0/1 server=0/1
+PASS sport step emp-info local=0/1 server=0/1
+PASS sport step emp-ranking local=0/1 server=0/1
+PASS sport step org-info local=0/1 server=0/1
+PASS sport step emp-infos local=0/1 server=0/1
+PASS todo +assign local=0/3 server=0/3
+PASS sport step org-total local=0/1 server=0/1
+PASS todo +assign-multi local=0/3 server=0/3
+PASS todo +comment local=0/3 server=0/3
+PASS todo +create local=0/2 server=0/2
+PASS todo +due-today local=0/1 server=0/1
+PASS todo +created-todos local=0/1 server=0/1
+PASS todo +complete local=0/1 server=0/1
+PASS todo +get-my-tasks local=0/1 server=0/1
+PASS todo +get local=0/1 server=0/1
+PASS todo +get-related-tasks local=0/1 server=0/1
+PASS todo +list-attachment local=0/1 server=0/1
+PASS todo +list-comment local=0/1 server=0/1
+PASS todo +list-sub local=0/1 server=0/1
+PASS todo +overdue local=0/1 server=0/1
+PASS todo +remind local=0/3 server=0/3
+PASS todo +reopen local=0/1 server=0/1
+PASS todo +reminder local=0/1 server=0/1
+PASS todo +search local=0/1 server=0/1
+PASS todo +todo-done local=0/3 server=0/3
+PASS todo +upload-attachment local=3/0 server=3/0
+PASS todo +update local=0/2 server=0/2
+PASS todo comment add local=0/1 server=0/1
+PASS todo tag add local=0/1 server=0/1
+PASS todo comment delete local=0/1 server=0/1
+PASS todo comment list local=0/1 server=0/1
+PASS todo tag create local=0/1 server=0/1
+PASS todo tag delete local=0/1 server=0/1
+PASS todo tag list local=0/1 server=0/1
+PASS todo task add-reminder local=0/1 server=0/1
+PASS todo task add-participant local=0/1 server=0/1
+PASS todo task add-executor local=0/1 server=0/1
+PASS todo tag update local=0/1 server=0/1
+PASS todo task add-attachment local=0/4 server=0/4
+PASS todo task create local=0/1 server=0/1
+PASS todo task create-sub local=0/1 server=0/1
+PASS todo task list local=0/1 server=0/1
+PASS todo task get local=0/1 server=0/1
+PASS todo task done local=0/2 server=0/2
+PASS todo task delete local=0/1 server=0/1
+PASS todo task list-attachment local=0/2 server=0/2
+PASS todo task list-sub local=0/1 server=0/1
+PASS todo task remove-attachment local=0/1 server=0/1
+PASS todo task remove-executor local=0/1 server=0/1
+PASS todo task remove-participant local=0/1 server=0/1
+PASS upgrade local=0/0 server=3/0
+PASS todo task reset-reminder local=0/1 server=0/1
+PASS version local=0/0 server=0/0
+PASS todo task update local=0/1 server=0/1
+PASS whiteboard +diff local=0/1 server=0/1
+PASS voip minutes auto-start local=0/1 server=0/1
+PASS whiteboard +insert-image local=0/6 server=0/6
+PASS whiteboard +query local=0/1 server=0/1
+PASS whiteboard +update local=0/2 server=0/2
+PASS whiteboard render local=0/0 server=0/0
+PASS whiteboard create-with-content local=0/1 server=0/1
+PASS whiteboard export-get local=0/2 server=0/2
+PASS whiteboard template personal create local=0/1 server=0/1
+PASS whiteboard query local=0/1 server=0/1
+PASS whiteboard export local=0/3 server=0/3
+PASS whiteboard template personal list local=0/2 server=0/2
+PASS whiteboard template personal save local=0/1 server=0/1
+PASS whiteboard template public create local=0/1 server=0/1
+PASS whiteboard template public list local=0/1 server=0/1
+PASS whiteboard template team save local=0/1 server=0/1
+PASS whiteboard template team create local=0/1 server=0/1
+PASS whiteboard template team list local=0/2 server=0/2
+PASS whiteboard update local=0/1 server=0/1
+PASS wiki +delete-space local=0/2 server=0/2
+PASS wiki +feed-list local=0/1 server=0/1
+PASS wiki +move local=0/3 server=0/3
+PASS wiki +member-list local=0/1 server=0/1
+PASS wiki +move-to-drive local=0/4 server=0/4
+PASS wiki +member-remove local=0/1 server=0/1
+PASS wiki +member-add local=0/1 server=0/1
+PASS wiki +member-update local=0/1 server=0/1
+PASS wiki +node-copy local=0/3 server=0/3
+PASS wiki +node-create local=0/2 server=0/2
+PASS wiki +space-create local=0/2 server=0/2
+PASS wiki +resolve-space local=0/1 server=0/1
+PASS wiki +node-list local=0/1 server=0/1
+PASS wiki +node-delete local=0/2 server=0/2
+PASS wiki +space-get local=0/1 server=0/1
+PASS wiki +node-get local=0/1 server=0/1
+PASS wiki +node-search local=0/1 server=0/1
+PASS wiki +space-list local=0/1 server=0/1
+PASS wiki +space-search local=0/1 server=0/1
+PASS wiki feed list local=0/1 server=0/1
+PASS wiki member add local=0/1 server=0/1
+PASS wiki member list local=0/1 server=0/1
+PASS wiki +wiki-new-doc local=0/3 server=0/3
+PASS wiki member remove local=0/1 server=0/1
+PASS wiki member update local=0/1 server=0/1
+PASS wiki node copy local=0/1 server=0/1
+PASS wiki node create local=0/1 server=0/1
+PASS wiki node search local=0/1 server=0/1
+PASS wiki node move local=0/1 server=0/1
+PASS wiki space create local=0/1 server=0/1
+PASS wiki node list local=0/1 server=0/1
+PASS wiki permission set-share-scope local=0/1 server=0/1
+PASS wiki space delete local=0/1 server=0/1
+PASS wiki node delete local=0/1 server=0/1
+PASS wiki space get local=0/1 server=0/1
+PASS wiki space list local=0/1 server=0/1
+PASS wiki space search local=0/1 server=0/1
+{"total": 1735, "executed": 1735, "passed": 1735, "failed": 0}
+
+
+COMMAND: ./scripts/acceptance/verify-server-mode.sh
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-stage2.log
+PASS A-UDS-jailed/ready 1.5ms
+PASS A-UDS-jailed/EQ-01-json 768.9ms
+PASS A-UDS-jailed/EQ-02-fields-jq 801.2ms
+PASS A-UDS-jailed/EQ-03-dry-run 765.8ms
+PASS A-UDS-jailed/EQ-04-preparse 637.2ms
+PASS A-UDS-jailed/EQ-05-validation 625.1ms
+PASS A-UDS-jailed/EQ-06-unknown-flag 615.6ms
+PASS A-UDS-jailed/EQ-07-expired 623.7ms
+PASS A-UDS-jailed/EQ-08-schema 2738.9ms
+PASS A-UDS-jailed/EQ-09-shortcut 1957.4ms
+PASS A-UDS-jailed/EQ-09-shortcut-help 3020.7ms
+PASS A-UDS-jailed/EQ-10-help 634.2ms
+PASS A-UDS-jailed/EQ-10-version 628.5ms
+PASS A-UDS-jailed/SEC-01-no-fallback 21.7ms
+PASS A-UDS-jailed/schema-get 0.6ms
+PASS A-UDS-jailed/SEC-02-env 1.6ms
+PASS A-UDS-jailed/SEC-05-deny 0.8ms
+PASS A-UDS-jailed/SEC-06-confirm 0.1ms
+PASS A-UDS-jailed/SEC-04-fs 7.7ms
+PASS A-UDS-jailed/SEC-07-413 502.6ms
+PASS A-UDS-jailed/SEC-07-SIGTERM 11.4ms
+PASS A-UDS-jailed/SEC-03-log-redaction 0.4ms
+PASS B-TCP-disabled/ready 0.8ms
+PASS B-TCP-disabled/EQ-01-json 706.5ms
+PASS B-TCP-disabled/EQ-02-fields-jq 659.3ms
+PASS B-TCP-disabled/EQ-03-dry-run 766.4ms
+PASS B-TCP-disabled/EQ-04-preparse 748.7ms
+PASS B-TCP-disabled/EQ-05-validation 784.3ms
+PASS B-TCP-disabled/EQ-06-unknown-flag 784.3ms
+PASS B-TCP-disabled/EQ-07-expired 694.7ms
+PASS B-TCP-disabled/EQ-08-schema 2951.3ms
+PASS B-TCP-disabled/EQ-09-shortcut 1301.1ms
+PASS B-TCP-disabled/EQ-09-shortcut-help 2527.0ms
+PASS B-TCP-disabled/EQ-10-help 1318.3ms
+PASS B-TCP-disabled/EQ-10-version 1163.5ms
+PASS B-TCP-disabled/SEC-01-no-fallback 23.0ms
+PASS B-TCP-disabled/schema-get 0.8ms
+PASS B-TCP-disabled/SEC-02-env 2.0ms
+PASS B-TCP-disabled/SEC-05-deny 2.5ms
+PASS B-TCP-disabled/SEC-06-confirm 0.3ms
+PASS B-TCP-disabled/SEC-04-fs 1.1ms
+PASS B-TCP-disabled/SEC-07-413 501.8ms
+PASS B-TCP-disabled/SEC-07-SIGTERM 23.8ms
+PASS B-TCP-disabled/SEC-03-log-redaction 0.3ms
+PASS total=44 duration_ms=31930.5
+
+
+COMMAND: ./scripts/acceptance/verify-server-client.py ./dws
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-client.log
+PASS {"mode": "local", "argv": ["contact", "user", "--help"], "exit_code": 0, "duration_ms": 740.319, "stdout": "人员管理：通讯录用户查询、修改员工信息、邀请员工加入企业、用户档案（花名册）查询、离职员工查询。\n\n【何时用哪个命令】\n  - 查询用户的部门、主管、管理员权限         → contact user get\n  - 已知钉钉号（dingtalkId）获取 userId       → contact user get-by-dingtalk-id\n  - 已知开放钉钉号ID（openDingTalkId）获取 userId → contact user get-by-open-dingtalk-id\n  - 修改员工信息（姓名 / 部门 / 直属主管）   → contact user update\n  - 更新当前用户自己的 profile（昵称 / 头像） → contact user update-self\n  - 更新用户个人状态（如「居家办公中」）     → contact user update-ownness\n  - 邀请员工加入企业                         → contact user invite\n  - 查询用户的学历、家庭、银行卡、合同等档案 → contact user profile get\n  - 查询离职员工列表                         → contact user dismission search\n\nUsage:\n  dws contact user [flags]\n  dws contact user [command]\n\nAvailable Commands:\n  dismission              离职员工查询\n  get                     批量获取用户详情（组织管理信息）\n  get-by-dingtalk-id      按钉钉号获取用户ID\n  get-by-open-dingtalk-id 按开放钉钉号ID获取用户ID\n  get-open-dingtalk-id    按手机号或钉钉号获取 openDingTalkId\n  get-self                获取当前用户信息（我是谁 / 本人）\n  invite                  邀请员工加入企业\n  profile                 用户档案（花名册）\n  search                  按关键词搜索用户\n  search-mobile           按手机号搜索用户\n  update                  修改员工信息\n  update-ownness          更新用户个人状态\n  update-self             更新当前用户自己的 profile 信息\n\nFlags:\n  -h, --help   help for user\n\nGlobal Flags:\n      --client-id string       覆盖 OAuth 客户端 ID (钉钉 AppKey)\n      --client-secret string   覆盖 OAuth 客户端密钥 (钉钉 AppSecret)\n      --debug                  显示调试日志\n      --dry-run                预览操作内容，不实际执行\n      --fields string          筛选输出字段 (逗号分隔, 如: name,id,status)\n  -f, --format string          输出格式: json|table|raw|pretty|ndjson|csv (default \"json\")\n      --jq string              jq 表达式过滤输出 (如: '.items[] | .name')\n      --mock                   使用 Mock 数据 (开发调试用)\n      --no-proxy string        核心 HTTP 直连目标 CSV；显式空值清空绕过列表\n      --profile string         一次性指定组织或账号；支持 corpId/corpName 与 userId/userName 组合，推荐使用 profile list 返回的 corpId:userId；多个按 CSV 逗号分隔\n      --proxy string           核心 HTTP 出口：auto、direct 或代理 URL（覆盖范围见 config network --help）\n      --timeout int            HTTP 请求与文件直传超时时间 (秒)；文件直传最低保留 5 分钟 (default 30)\n  -v, --verbose                显示详细日志\n  -y, --yes                    跳过确认提示 (AI Agent 模式)\n\nUse \"dws contact user [command] --help\" for more information about a command.\n", "stderr": ""}
+PASS {"mode": "local", "argv": ["auth", "status"], "exit_code": 0, "duration_ms": 690.673, "stdout": "{\n  \"version_check\": {\n    \"current\": \"dev\",\n    \"status\": \"skipped\"\n  },\n  \"success\": true,\n  \"authenticated\": false,\n  \"message\": \"未登录\"\n}\n", "stderr": ""}
+PASS {"mode": "proxy", "argv": ["contact", "user", "--help"], "exit_code": 0, "duration_ms": 38.31, "stdout": "人员管理：通讯录用户查询、修改员工信息、邀请员工加入企业、用户档案（花名册）查询、离职员工查询。\n\n【何时用哪个命令】\n  - 查询用户的部门、主管、管理员权限         → contact user get\n  - 已知钉钉号（dingtalkId）获取 userId       → contact user get-by-dingtalk-id\n  - 已知开放钉钉号ID（openDingTalkId）获取 userId → contact user get-by-open-dingtalk-id\n  - 修改员工信息（姓名 / 部门 / 直属主管）   → contact user update\n  - 更新当前用户自己的 profile（昵称 / 头像） → contact user update-self\n  - 更新用户个人状态（如「居家办公中」）     → contact user update-ownness\n  - 邀请员工加入企业                         → contact user invite\n  - 查询用户的学历、家庭、银行卡、合同等档案 → contact user profile get\n  - 查询离职员工列表                         → contact user dismission search\n\nUsage:\n  dws contact user [flags]\n  dws contact user [command]\n\nAvailable Commands:\n  dismission              离职员工查询\n  get                     批量获取用户详情（组织管理信息）\n  get-by-dingtalk-id      按钉钉号获取用户ID\n  get-by-open-dingtalk-id 按开放钉钉号ID获取用户ID\n  get-open-dingtalk-id    按手机号或钉钉号获取 openDingTalkId\n  get-self                获取当前用户信息（我是谁 / 本人）\n  invite                  邀请员工加入企业\n  profile                 用户档案（花名册）\n  search                  按关键词搜索用户\n  search-mobile           按手机号搜索用户\n  update                  修改员工信息\n  update-ownness          更新用户个人状态\n  update-self             更新当前用户自己的 profile 信息\n\nFlags:\n  -h, --help   help for user\n\nGlobal Flags:\n      --client-id string       覆盖 OAuth 客户端 ID (钉钉 AppKey)\n      --client-secret string   覆盖 OAuth 客户端密钥 (钉钉 AppSecret)\n      --debug                  显示调试日志\n      --dry-run                预览操作内容，不实际执行\n      --fields string          筛选输出字段 (逗号分隔, 如: name,id,status)\n  -f, --format string          输出格式: json|table|raw|pretty|ndjson|csv (default \"json\")\n      --jq string              jq 表达式过滤输出 (如: '.items[] | .name')\n      --mock                   使用 Mock 数据 (开发调试用)\n      --no-proxy string        核心 HTTP 直连目标 CSV；显式空值清空绕过列表\n      --profile string         一次性指定组织或账号；支持 corpId/corpName 与 userId/userName 组合，推荐使用 profile list 返回的 corpId:userId；多个按 CSV 逗号分隔\n      --proxy string           核心 HTTP 出口：auto、direct 或代理 URL（覆盖范围见 config network --help）\n      --timeout int            HTTP 请求与文件直传超时时间 (秒)；文件直传最低保留 5 分钟 (default 30)\n  -v, --verbose                显示详细日志\n  -y, --yes                    跳过确认提示 (AI Agent 模式)\n\nUse \"dws contact user [command] --help\" for more information about a command.\n", "stderr": ""}
+PASS {"mode": "proxy", "argv": ["auth", "status"], "exit_code": 3, "duration_ms": 22.509, "stdout": "", "stderr": "dws server client: HTTP 403: request rejected or unavailable\n"}
+PASS local/proxy help byte equality
+PASS missing socket exit5
+PASS SIGTERM service cleanup exit0
+PASS V4 real binary demonstration
+
+
+COMMAND: test_all_commands.py (5 tests)
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-python-tests.log
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.000s
+
+OK
+
+
+COMMAND: test_all_commands_compare.py (9 tests)
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-compare-tests.log
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.040s
+
+OK
+
+
+COMMAND: test_all_commands_summary.py (4 tests)
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-summary-tests.log
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.005s
+
+OK
+
+
+COMMAND: ./scripts/policy/check-server-isolation.sh
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-policy-server-isolation.log
+server isolation inventory: 1009 occurrences; no additions
+
+
+COMMAND: ./scripts/policy/check-manual-cobra-parsing.sh
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-policy-manual-cobra-parsing.log
+manual Cobra parsing inventory: 1 reviewed wiki proxy call
+
+
+COMMAND: ./scripts/policy/check-typed-validation-errors.sh
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-policy-typed-validation-errors.log
+manual Cobra parsing inventory: 1 reviewed wiki proxy call
+patching file command.go
+patching file command_test.go
+ok  	github.com/spf13/cobra	0.812s
+ok  	github.com/spf13/cobra/doc	0.366s
+Cobra upstream integrity and dependency tests: ok
+distribution validation coverage: 2116 nodes
+runtime extension validation coverage: 5 executed cases
+typed validation error gate ok (framework lifecycle boundaries)
+
+
+COMMAND: ./scripts/policy/check-generated-drift.sh
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-policy-generated-drift.log
+generated parameter aliases: output=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.iU5qYAphIz/param_aliases_generated.go commands=921
+generated parameter aliases: output=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.iU5qYAphIz/param_aliases_generated-second.go commands=921
+generated command path fallbacks: output=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.iU5qYAphIz/command_path_fallbacks_generated.go entries=34
+generated command path fallbacks: output=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.iU5qYAphIz/command_path_fallbacks_generated-second.go entries=34
+injected build-time Agent metadata: products=37 tools=1618 surface_tools=1618
+generated schema catalog: output=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.xb0WfFRJDZ/schema_catalog_a meta_index=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.xb0WfFRJDZ/schema_meta_index_a.gob registry_commands=1618 tools=1618 products=37 registry_hash=sha256:34e4265376bd5bc075bee60495f4f46448a51120d2572b24f32a2106f8fdc2a4 source_hash=sha256:eb1995efac63619c892546aa50ad4366b5621738cc6109b1e27551ac291599ab
+injected build-time Agent metadata: products=37 tools=1618 surface_tools=1618
+generated schema catalog: output=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.xb0WfFRJDZ/schema_catalog_b meta_index=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.xb0WfFRJDZ/schema_meta_index_b.gob registry_commands=1618 tools=1618 products=37 registry_hash=sha256:34e4265376bd5bc075bee60495f4f46448a51120d2572b24f32a2106f8fdc2a4 source_hash=sha256:eb1995efac63619c892546aa50ad4366b5621738cc6109b1e27551ac291599ab
+schema assembly determinism check: ok
+schema cache proto check: skipped (install libprotoc 35.1 or set SCHEMA_CACHE_PROTO_CHECK=1)
+generated drift check: ok
+
+
+COMMAND: ./scripts/policy/check-cobra-patch.sh
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-policy-cobra-patch.log
+patching file command.go
+patching file command_test.go
+ok  	github.com/spf13/cobra	0.513s
+ok  	github.com/spf13/cobra/doc	0.111s
+Cobra upstream integrity and dependency tests: ok
+
+
+COMMAND: ./scripts/policy/check-schema-catalog.sh
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-policy-schema-catalog.log
+injected build-time Agent metadata: products=37 tools=1618 surface_tools=1618
+generated schema catalog: output=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.k2Oc97hRxN/schema_catalog meta_index=/var/folders/tk/zkp2ltjd7vz_jlg6f2zt0glm0000gn/T/tmp.k2Oc97hRxN/schema_meta_index.gob registry_commands=1618 tools=1618 products=37 registry_hash=sha256:34e4265376bd5bc075bee60495f4f46448a51120d2572b24f32a2106f8fdc2a4 source_hash=sha256:eb1995efac63619c892546aa50ad4366b5621738cc6109b1e27551ac291599ab
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli/homology	1.356s
+runtime confirmation truth ok (live Contract SafetySpec homology)
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli	69.872s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli/homology	0.820s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers	1.022s
+ok  	github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app	22.072s
+schema catalog check: ok (37 products, 1618 tools)
+
+
+COMMAND: GOOS=linux GOARCH=amd64 go build ./...
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-build-linux-amd64.log
+
+
+COMMAND: GOOS=darwin GOARCH=arm64 go build ./...
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-build-darwin-arm64.log
+
+
+COMMAND: GOOS=windows GOARCH=amd64 go build ./...
+EXIT_CODE: 0
+SOURCE_LOG: all-commands-final-build-windows-amd64.log
+
