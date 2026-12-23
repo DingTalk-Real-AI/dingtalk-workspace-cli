@@ -65,7 +65,17 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 							"flowStatus":{"description":"被引用消息的流式卡片状态原值；键缺省时省略"}
 						},"additionalProperties":true},
 						"forwarded":{"type":"array","description":"转发消息的稳定投影","items":{"type":"object","description":"转发子消息","additionalProperties":true}},
-						"resourceRefs":{"type":"array","description":"可继续下载的媒体或文件引用","items":{"type":"object","description":"资源引用","properties":{"type":{"type":"string","description":"资源类型 mediaId 或 fileId"},"resourceId":{"description":"稳定资源 ID"},"messageId":{"description":"资源所属消息 ID"},"openConversationId":{"description":"资源所属会话 ID"},"name":{"type":"string","description":"资源名称；仅下层返回时存在"}},"additionalProperties":true}}
+						"resourceRefs":{"type":"array","description":"媒体、文件下载或文件夹浏览引用","items":{"type":"object","description":"资源引用","properties":{
+							"type":{"type":"string","description":"资源类型 mediaId、fileId 或 dentryUuid"},
+							"resourceIdType":{"type":"string","description":"与 type 相同的资源 ID 类型"},
+							"resourceType":{"type":"string","description":"文件夹为 folder"},
+							"download":{"type":"object","description":"仅 mediaId/fileId，使用 +messages-resource-download","additionalProperties":true},
+							"browse":{"type":"object","description":"仅 dentryUuid 文件夹，不提供 download","properties":{
+								"shortcut":{"type":"string","description":"+messages-resource-folder"},
+								"ready":{"type":"boolean","description":"是否可浏览"},
+								"arguments":{"type":"object","description":"浏览参数","properties":{"folder":{"type":"string","description":"文件夹 dentryUuid"}}}}},
+							"resourceId":{"description":"稳定资源 ID"},"messageId":{"description":"资源所属消息 ID"},"openConversationId":{"description":"资源所属会话 ID"},"name":{"type":"string","description":"资源名称；仅下层返回时存在"}
+						},"additionalProperties":true}}
 					},
 					"additionalProperties":true
 				}},
@@ -93,7 +103,12 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 				"senderFilter":{"type":"object","description":"会话消息读取的可选发送者过滤状态","additionalProperties":true},
 				"identityResult":{"type":"object","description":"稳定身份比较与负面结论是否允许的证据","additionalProperties":true},
 				"scope":{"type":"object","description":"显式会话范围的服务端校验和本地过滤证据","additionalProperties":true},
-				"resourceDownloads":{"type":"object","description":"可选资源下载的成功与逐项失败账本","additionalProperties":true},
+				"resourceDownloads":{"type":"object","description":"可选资源下载的成功与逐项失败账本","properties":{
+					"folderCount":{"type":"integer","description":"去重后的文件夹引用数"},
+					"referenceCount":{"type":"integer","description":"展开前原始引用数"},
+					"expandedFileCount":{"type":"integer","description":"展开得到的子文件数，含重复"},
+					"duplicateChildCount":{"type":"integer","description":"重复子文件数"}
+				},"additionalProperties":true},
 				"export":{"type":"object","description":"可选原子 JSON 导出的路径、大小或预演信息","additionalProperties":true},
 				"decryptCandidateCount":{"type":"integer","minimum":0,"description":"需要解密处理的候选消息数量"},
 				"decryptedCount":{"type":"integer","minimum":0,"description":"成功解密的消息数量"},

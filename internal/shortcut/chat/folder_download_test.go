@@ -11,7 +11,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
-const folderMessageJSON = `{"openMessageId":"msg","openConversationId":"cid","messageType":"file","resources":[{"fileName":"docs","resourceId":"root","resourceType":"folder","resourceIdType":"dentryUuid"}]}`
+const folderMessageJSON = `{"openMessageId":"msg","openConversationId":"cid","messageType":"file","content":"[文件夹] docs fileId: root","resources":[{"fileName":"docs","resourceId":"root","resourceType":"folder","resourceIdType":"dentryUuid"}]}`
 
 func TestCrossPlatformCoverageFolderProjection(t *testing.T) {
 	for tool, args := range map[string][]string{
@@ -96,6 +96,15 @@ func TestCrossPlatformCoverageFolderDownload(t *testing.T) {
 				f.calls[0].args["recursive"] != true ||
 				tc.downloaded > 0 && f.calls[1].args["fileId"] != "leaf" {
 				t.Fatalf("%v %#v %#v", err, ledger, f.calls)
+			}
+			if ledger["folderCount"] != 1 || ledger["referenceCount"] != 1 {
+				t.Fatal(ledger)
+			}
+			if tc.name == "empty" && (ledger["expandedFileCount"] != 0 || ledger["ok"] != true) {
+				t.Fatal(ledger)
+			}
+			if tc.name == "nested" && (ledger["expandedFileCount"] != 2 || ledger["duplicateChildCount"] != 1) {
+				t.Fatal(ledger)
 			}
 			if tc.name == "download failure" && ledger["failures"].([]map[string]any)[0]["resourceId"] != "bad" {
 				t.Fatal(ledger)

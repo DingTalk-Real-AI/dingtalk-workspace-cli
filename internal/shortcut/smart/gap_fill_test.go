@@ -365,3 +365,27 @@ func TestCrossPlatformCoverageSearchMsgFlattensRealGroupedResponse(t *testing.T)
 		t.Fatal("non-map child was accepted")
 	}
 }
+
+func TestCrossPlatformCoverageFolderAtMeDenied(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const browse = "im/list_message_resource_folder"
+	caller := &smartCoverageCaller{responses: map[string][]string{
+		"chat/search_at_me_message": {`{"result":{"hasMore":false,"conversationMessagesList":[{"openConversationId":"cid","messages":[{"openMessageId":"msg","content":"fileId: root","resources":[{"resourceId":"root","resourceIdType":"dentryUuid","resourceType":"folder"}]}]}]}}`},
+		browse:                      {`{"success":false,"errorCode":"FEATURE_DISABLED","message":"folder browse disabled"}`},
+	}}
+	helpers.InitDeps(caller)
+	root := newPlatformCoverageRoot()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"chat", "+at-me", "--download-resources"})
+	err := corecmd.ExecuteForTest(root)
+	var payload map[string]any
+	if err == nil || !bytes.Contains(out.Bytes(), []byte("FEATURE_DISABLED")) || json.Unmarshal(out.Bytes(), &payload) != nil || payload["partial"] != true || payload["complete"] != false ||
+		payload["messagesComplete"] != true || payload["stopReason"] != "resource_download_failed" || payload["failedCount"] != float64(1) ||
+		caller.counts[browse] != 1 || caller.counts["drive/download_file"] != 0 {
+		t.Fatalf("error=%v output=%s calls=%v", err, out.String(), caller.counts)
+	}
+	if len(payload["messages"].([]any)) != 1 || payload["failures"].([]any)[0].(map[string]any)["resourceStage"] != "folder-list" {
+		t.Fatal(payload)
+	}
+}

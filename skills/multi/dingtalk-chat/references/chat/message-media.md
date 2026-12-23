@@ -70,6 +70,10 @@ dws chat +messages-query-send-status --open-task-id <openTaskId> --format json
 
 ## 文件夹浏览
 
+当 `resourceRefs[]` 的 `resourceIdType=dentryUuid`、`resourceType=folder` 时，
+使用 `browse.arguments.folder` 调用 `+messages-resource-folder`。文件夹没有 `download`，
+不要将目录 ID 传入单文件下载，也不要按名称猜搜。
+
 取得真实文件夹 ID 或 URL 后，使用 `dws chat +messages-resource-folder --folder <ID或URL>`。
 `--folder` 必填，默认返回一层子项；需要嵌套目录树时加 `--recursive`。目录按当前 profile 的权限读取。
 检查 `complete/truncated/stopReason` 和节点错误；部分失败会保留已读取的内容，退出码为 7。
@@ -94,7 +98,12 @@ dws chat +messages-query-send-status --open-task-id <openTaskId> --format json
   按外层消息 ID 补查。批量下载可使用查询时已知的外层会话。
 - `missing` 含 `message-id` 时，先重新定位最外层可读消息，再下载媒体。
 
-已有完整资源引用时使用公开 Shortcut：
+批量 `--download-resources` 递归展开目录，按 fileId 去重后平铺保存。
+试运行只统计引用，不展开目录。实跑检查 `resourceDownloads` 的 `folderCount`（去重目录数）、
+`expandedFileCount`（含重复子文件数）、`duplicateChildCount` 和 `failures`。
+展开截断或失败时保留已下载文件，检查 `stopReason` 和 `nodeErrors`。
+
+已有完整的 `mediaId` 或 `fileId` 单文件引用时使用公开 Shortcut：
 
 ```bash
 dws chat +messages-resource-download --type mediaId --resource-id <mediaId> \

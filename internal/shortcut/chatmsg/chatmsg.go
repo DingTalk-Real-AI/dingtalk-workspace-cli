@@ -46,7 +46,9 @@ import (
 const MessageListContractVersion = "im.message-list.v1"
 
 // MessageMetadataSummary documents the projected fields for legacy-output Shortcuts.
-const MessageMetadataSummary = "；消息及其引用、转发中的 senderId 保留发送者 ID，senderType 可取上游 sendType；contact（名片）和 flowStatus（流式状态）按键原值透传，缺省字段省略"
+const MessageMetadataSummary = "；消息及其引用、转发中的 senderId 保留发送者 ID，senderType 可取上游 sendType；contact（名片）和 flowStatus（流式状态）按键原值透传，缺省字段省略" + ResourceRouteSummary
+
+const ResourceRouteSummary = "；resourceRefs 中 mediaId/fileId 用 download，dentryUuid 文件夹用 browse.arguments.folder 调用 +messages-resource-folder"
 
 // MessageResultContract is the reviewed additive contract shared by message
 // list, search, mget, @me and thread projections. Keep this descriptor small:
@@ -657,7 +659,15 @@ func resourcesWithAuth(m map[string]any, auth downloadAuth) []map[string]any {
 		}
 		out = append(out, resource)
 	}
+	// Structured folders take precedence over legacy fileId text.
+	folderIDs := make(map[string]bool, len(folders))
+	for _, folder := range folders {
+		folderIDs[folder["resourceId"].(string)] = true
+	}
 	for _, id := range fileIDs {
+		if folderIDs[id] {
+			continue
+		}
 		resource := map[string]any{
 			"type":       "fileId",
 			"resourceId": id,
