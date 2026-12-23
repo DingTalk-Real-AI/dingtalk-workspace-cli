@@ -58,7 +58,10 @@ var MessagesSend = shortcut.Shortcut{
 			PrimaryCLIPath: "chat +messages-send",
 		},
 		Description: "按身份和目标统一发送消息，Bot 多群返回逐目标 ledger",
-		Parameters:  []contract.ParamDecl{{Name: helpers.GroupRoleMentionFlag, Property: "atOpenGroupRoleIds"}},
+		Parameters: []contract.ParamDecl{
+			{Name: helpers.GroupRoleMentionFlag, Property: "atOpenGroupRoleIds"},
+			{Name: "reference-open-message-id", Property: "replyTo.referenceOpenMessageId"},
+		},
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
@@ -67,7 +70,7 @@ var MessagesSend = shortcut.Shortcut{
 		Selection: contract.SelectionSpec{
 			AgentSummary: "按身份和目标统一发送消息，Bot 多群返回逐目标 ledger",
 			UseWhen:      []string{"以 user、bot 或 webhook 身份发送消息；user 的 Markdown 正文可内联本地图片，群聊 Markdown 可 @群身份"},
-			AvoidWhen:    []string{"Bot 原生音视频、Webhook 富媒体及任意 Lark Card JSON 未接入；Thread 直接回复使用 +messages-reply --reply-in-thread，A2UI 创建可用 --a2ui-messages，更新仍用 chat message update-a2ui-card"},
+			AvoidWhen:    []string{"Bot 原生音视频、Webhook 富媒体及任意 Lark Card JSON 未接入；Thread 直接回复使用 +messages-reply --reply-in-thread，A2UI 创建可用 --a2ui-messages（引用回复加 --reference-open-message-id），更新仍用 chat message update-a2ui-card"},
 			Examples: []string{
 				`dws chat +messages-send --as user --chat-id <openConversationId> --markdown "<@roleId> 请确认" --at-open-group-role-ids roleId`,
 				"dws chat +messages-send --as user --chat-id <openConversationId> --markdown \"结果：![截图](./console.png)\"",
@@ -104,6 +107,7 @@ var MessagesSend = shortcut.Shortcut{
 		{Name: "support-forward", Type: shortcut.FlagBool, Default: "false", Desc: "允许转发 A2UI 卡片，默认 false；仅用于 --a2ui-messages"},
 		{Name: "biz-card-id", Type: shortcut.FlagString, Desc: "A2UI 业务标识，省略生成；不承诺消息幂等"},
 		{Name: "request-id", Type: shortcut.FlagString, Desc: "A2UI 链路追踪标识，省略生成；不是幂等键"},
+		{Name: "reference-open-message-id", Type: shortcut.FlagString, Desc: "A2UI 卡片引用回复的源消息 openMessageId；须属于目标会话，显式空白会被拒绝；仅用于 --a2ui-messages，更新卡片时不再传"},
 		{Name: "image-url", Type: shortcut.FlagString, Desc: "Bot 图片的 HTTP(S) URL（不接受已有 mediaId）"},
 		{Name: "contact-id", Type: shortcut.FlagString, Desc: "user 发送名片的 openDingTalkId"},
 		{Name: "share-chat-id", Type: shortcut.FlagString, Desc: "user 分享的源群 openConversationId；发送群邀请链接，不是 Lark share_chat 对象"},
