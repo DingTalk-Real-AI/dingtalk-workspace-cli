@@ -15,11 +15,14 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
+	"github.com/spf13/cobra"
 )
 
 func TestCrossPlatformCoverageContextCompleteManifestReferences(t *testing.T) {
@@ -291,6 +294,40 @@ func TestCrossPlatformCoverageContextCompleteUploadTransportRejectsUnsafeRespons
 	}
 	if err := contextTransferUpload(context.Background(), contextUploadInput{}, contextUploadMeta(), func(*http.Request) (*http.Response, error) { return nil, nil }); err == nil {
 		t.Fatal("nil response accepted")
+	}
+}
+
+func TestContextUploadClientTimeout(t *testing.T) {
+	previous := helpers.FilePutClientTimeout()
+	t.Cleanup(func() { helpers.SetFilePutClientTimeout(previous) })
+
+	for _, tc := range []struct {
+		seconds string
+		want    time.Duration
+	}{
+		{"", 30 * time.Minute},
+		{"600", 30 * time.Minute},
+		{"1800", 30 * time.Minute},
+		{"3600", time.Hour},
+		{"90000", 24 * time.Hour},
+	} {
+		root := newRootCommandWithAssembly(nil, nil, func(root *cobra.Command) {
+			root.AddCommand(&cobra.Command{Use: "ec-upload-probe", Run: func(*cobra.Command, []string) {}})
+		})
+		args := []string{"ec-upload-probe"}
+		if tc.seconds != "" {
+			args = append(args, "--timeout", tc.seconds)
+		}
+		root.SetArgs(args)
+		if _, err := corecmd.ExecuteCForTest(root); err != nil {
+			t.Fatal(err)
+		}
+		for _, tr := range []http.RoundTripper{nil, &http.Transport{MaxIdleConnsPerHost: 5}} {
+			client := newContextUploadClient(tr)
+			if client.Timeout != tc.want || client.Transport != tr {
+				t.Fatalf("args %v, transport %T: got timeout %v, transport %T; want %v and original transport", args, tr, client.Timeout, client.Transport, tc.want)
+			}
+		}
 	}
 }
 

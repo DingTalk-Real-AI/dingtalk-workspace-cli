@@ -244,6 +244,39 @@ func TestCrossPlatformCoverageECEntryAndFirstUseGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := help.String()
+	remaining := text
+	for _, step := range []string{
+		"快速开始 · 导入一份本地资料并核对原句",
+		"dws ec ls --format json",
+		"remaining-pages", "data.succeeded[0].contextSets",
+		"dws ec ls --page-size 100 --format json",
+		"coverage", "data.succeeded[0].result", "nextCursor",
+		`dws ec ls --page-size 100 --cursor "$CURSOR" --format json`,
+		"dws ec ls --space-type TEAM --format json",
+		"contextSetId", `dws ec stat --context-set "$SPACE_ID" --view metadata --format json`,
+		"SPACE_VIEW", "KNOWLEDGE_ADD",
+		`dws ec put --context-set "$SPACE_ID" --file "$FILE" --format json`,
+		`dws ec task status --operation-id "$OPERATION_ID" --format json`,
+		`dws ec item ls --context-set "$SPACE_ID" --name "$(basename "$FILE")" --format json`,
+		`dws ec grep --context-set "$SPACE_ID" --source raw --pattern "$SENTENCE" --format json`,
+		"data.result.fileId", "itemId", "resourceId",
+		"INDEX_NOT_READY", "CAPABILITY_DISABLED", "不重复导入",
+		`dws ec search --context-set "$SPACE_ID" --source raw --query "$SENTENCE" --format json`,
+		"data.evidence", "title", "documentId", "readRef",
+		`dws ec grep --read-ref "$READ_REF" --source raw --pattern "$SENTENCE" --format json`,
+		"data.matches", "resourceId", "fileId", "readRef",
+		`dws ec read --read-ref "$MATCH_REF" --format json`,
+		"partial_failure", "data.succeeded[0].result", "scanComplete=false", "无权读取",
+		"dingtalk-ec → 知识接入与检索流程（references/workflows.md）",
+		contextFindSpecReadCommand,
+		"Usage:",
+	} {
+		_, rest, found := strings.Cut(remaining, step)
+		if !found {
+			t.Fatalf("quick start is missing %q or out of order: %s", step, text)
+		}
+		remaining = rest
+	}
 	check := strings.Index(text, contextMemoryLinkCommand+" --check --format json")
 	link := strings.Index(text, contextMemoryLinkCommand+" --format json")
 	if check < 0 || link <= check || !strings.Contains(text, "首次接入") || !strings.Contains(text, "入口有效且文件齐全时直接复用") ||
@@ -260,6 +293,27 @@ func TestCrossPlatformCoverageECEntryAndFirstUseGuidance(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageECSpaceSelectionHelp(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	root := newECTrialTestRoot()
+	var help bytes.Buffer
+	root.SetOut(&help)
+	root.SetArgs([]string{"ec", "ls", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"partial_failure", "remaining-pages", "coverage", "仅在本页返回非空 nextCursor",
+		`dws ec ls --page-size 100 --cursor "$CURSOR" --format json`,
+		"无游标", "管理目录不可用", "dws ec ls --space-type TEAM --format json",
+		`dws ec stat --context-set "$SPACE_ID" --view metadata --format json`,
+	} {
+		if !strings.Contains(help.String(), want) {
+			t.Errorf("ec ls help missing %q", want)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageECProductAndGroupSchemaNavigation(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	t.Cleanup(CloseFileLogger)
@@ -267,6 +321,7 @@ func TestCrossPlatformCoverageECProductAndGroupSchemaNavigation(t *testing.T) {
 		"ec":                     "product",
 		"ec acl":                 "group",
 		"ec source":              "group",
+		"ec connector":           "group",
 		"ec wiki task":           "group",
 		"ec spec":                "group",
 		"ec memory":              "group",

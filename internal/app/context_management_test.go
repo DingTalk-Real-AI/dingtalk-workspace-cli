@@ -378,3 +378,21 @@ func TestCrossPlatformCoverageContextManagementMemberInputSources(t *testing.T) 
 		}
 	}
 }
+
+func TestCrossPlatformCoverageContextACLGrantIdentityGuidance(t *testing.T) {
+	for code, hint := range map[string]string{"INVALID_PARAMETER": "钉钉原生 UID", "CREATOR_BINDING_PROTECTED": "创建者授权受保护"} {
+		t.Run(code, func(t *testing.T) {
+			f := &contextManagementFixture{respond: func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+				if tool != contextACLGrantTool {
+					t.Fatalf("unexpected tool %s", tool)
+				}
+				return contextTestResult(t, map[string]any{"success": false, "errorCode": code, "errorMsg": "grant rejected", "traceId": "grant-trace"}), nil
+			}}
+			_, err := f.run(t, false, "acl", "grant", "--context-set", "cs-test", "--bindings", contextACLGrantExample, "--expected-access-version", "1", "--yes")
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.ServerDiag.ServerErrorCode != code || !strings.Contains(typed.Hint, hint) || len(f.calls) != 1 || !reflect.DeepEqual(typed.Actions, []string{"dws ec acl ls --context-set cs-test --format json"}) {
+				t.Fatalf("grant calls=%d, err=%+v", len(f.calls), typed)
+			}
+		})
+	}
+}

@@ -189,8 +189,17 @@ func TestCrossPlatformCoverageContextWikiReadPreservesFieldsAndScope(t *testing.
 			if err != nil || got["outcome"] != "success" || calls != 1 {
 				t.Fatalf("result %v, error %v, calls %d", got, err, calls)
 			}
+			body := wikiBusiness(got)
+			if tc.tool == contextWikiTreeTool {
+				page := body["tree"].(map[string]any)["pages"].([]any)[0].(map[string]any)
+				const command = "dws ec read --context-set=set-a --page-id=page-a --version-token=v1"
+				if page["previewCommand"] != command {
+					t.Fatalf("unexpected preview command: %v", page)
+				}
+				delete(page, "previewCommand")
+			}
 			want, _ := json.Marshal(tc.payload)
-			actual, _ := json.Marshal(wikiBusiness(got))
+			actual, _ := json.Marshal(body)
 			if !bytes.Equal(want, actual) {
 				t.Fatalf("business fields changed: %s != %s", actual, want)
 			}
@@ -210,6 +219,10 @@ func TestCrossPlatformCoverageContextWikiWindowContinuesWithoutMutatingResponse(
 			payload[field] = items
 			if kind == "tree" {
 				delete(payload, "items")
+				for _, item := range items {
+					page := item.(map[string]any)
+					page["pageId"] = page["id"]
+				}
 				payload["tree"] = map[string]any{"total": 3, "pages": items}
 			}
 			runtime := wikiRuntime(t, func(_ string, _ map[string]any) (transport.ToolCallResult, error) {
@@ -231,6 +244,11 @@ func TestCrossPlatformCoverageContextWikiWindowContinuesWithoutMutatingResponse(
 			if kind == "tree" {
 				body = body["tree"].(map[string]any)
 				field = "pages"
+				page := body[field].([]any)[0].(map[string]any)
+				command := "dws ec read --context-set=set-a --page-id=c"
+				if page["previewCommand"] != command || items[2].(map[string]any)["previewCommand"] != nil {
+					t.Fatalf("second page command or upstream payload changed: %v %v", page, items[2])
+				}
 			}
 			if len(body[field].([]any)) != 1 || body[field].([]any)[0].(map[string]any)["id"] != "c" {
 				t.Fatalf("last page %v", body)
@@ -239,6 +257,43 @@ func TestCrossPlatformCoverageContextWikiWindowContinuesWithoutMutatingResponse(
 				t.Fatalf("incomplete final page %v", second)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageContextWikiPreviewCommandIsReadOnlyAndPortable(t *testing.T) {
+	items := []any{
+		map[string]any{"pageId": "--literal", "title": "页面", "type": "index"},
+		map[string]any{"pageId": "page&echo", "previewCommand": "untrusted"},
+		map[string]any{"pageId": strings.Repeat("x", 8193)},
+		map[string]any{"pageId": ""},
+		"unsupported row",
+	}
+	out := contextWikiPreviewPages(items, "set-a", "")
+	page := out[0].(map[string]any)
+	command, _ := page["previewCommand"].(string)
+	if command != "dws ec read --context-set=set-a --page-id=--literal" || page["title"] != "页面" || page["type"] != "index" {
+		t.Fatalf("incorrect preview or page metadata: %v", page)
+	}
+	for _, raw := range out[1:4] {
+		if _, exists := raw.(map[string]any)["previewCommand"]; exists {
+			t.Fatalf("emitted an unsafe preview command: %v", raw)
+		}
+	}
+	if out[4] != items[4] || items[0].(map[string]any)["previewCommand"] != nil {
+		t.Fatal("preview projection changed the original entries")
+	}
+	pinned := contextWikiPreviewPages(items[:1], "set-a", "v%PATH%")
+	if _, exists := pinned[0].(map[string]any)["previewCommand"]; exists {
+		t.Fatal("emitted a command with a version token subject to shell expansion")
+	}
+	runtime := wikiRuntime(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+		if tool != contextWikiPageTool || args["pageId"] != "--literal" {
+			t.Fatalf("preview read dispatched to %s with %v", tool, args)
+		}
+		return contextTestResult(t, map[string]any{"contextSetId": "set-a", "page": map[string]any{"pageId": "--literal"}}), nil
+	})
+	if got, err := runWiki(t, runtime, strings.Fields(command)[2:]...); err != nil || got["outcome"] != "success" {
+		t.Fatalf("preview command did not run through ec read: %v %v", got, err)
 	}
 }
 

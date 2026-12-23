@@ -17,6 +17,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -33,7 +34,7 @@ const (
 )
 
 func mountContextWiki(root *cobra.Command, runtime *contextRuntime) {
-	wiki := contextGroup("wiki", "浏览知识空间生成的 Wiki")
+	wiki := contextGroup("wiki", "浏览 Wiki、按已保存规则重建 Wiki 或查询重建状态")
 	scope := corecmd.FlagSpec{Name: "context-set", Usage: "目标知识空间 ID (必填)", Required: true, MarkRequired: true, Trim: true, Bind: "contextSetId"}
 	version := corecmd.FlagSpec{Name: "version-token", Usage: "先前读取返回的原始版本标记", Trim: true, OmitEmpty: true, Bind: "versionToken"}
 	wikiID := corecmd.FlagSpec{Name: "wiki-id", Usage: "列表返回的 Wiki ID；省略按空间聚合", Trim: true, OmitEmpty: true, Bind: "wikiId"}
@@ -45,6 +46,8 @@ func mountContextWiki(root *cobra.Command, runtime *contextRuntime) {
 	wiki.AddCommand(
 		newContextWikiReadCommand(runtime, "ec wiki ls", "wiki_list", contextWikiListTool, "列出空间生成的 Wiki", append([]corecmd.FlagSpec{scope}, window...), "items"),
 		newContextWikiReadCommand(runtime, "ec wiki stat", "wiki_get", contextWikiStatusTool, "读取 Wiki 构建和发布状态", append([]corecmd.FlagSpec{scope, wikiID, version, {Name: "view", Usage: "状态视图", Default: "status", Enum: []string{"status"}, Bind: "localView"}}, window...), "sources"),
+		newContextWikiRebuildCommand(runtime, false),
+		newContextWikiRebuildCommand(runtime, true),
 	)
 	readScope, readPage := scope, pageID
 	readScope.Required, readScope.MarkRequired, readScope.OmitEmpty = false, false, true
@@ -103,6 +106,11 @@ func newContextWikiReadCommand(runtime *contextRuntime, path, name, tool, title 
 		const guidance = "若 Wiki 列表暂不可用，浏览已有页面可尝试 ec tree，并按目录返回的页面 ID 使用 ec read。保留列表失败回执供排查。"
 		long += " " + guidance
 		decl.Selection.AvoidWhen = append(decl.Selection.AvoidWhen, guidance)
+	}
+	if tool == contextWikiTreeTool {
+		const preview = "在同一登录环境执行目录项的 previewCommand，可直接读取所选页面正文。"
+		long += " " + preview
+		decl.Selection.AgentSummary += "。" + preview
 	}
 	if collection != "" {
 		decl.Pagination = &contract.PaginationSpec{Kind: contract.PaginationKindCursor, CursorParameter: "cursor", MetaPath: contract.PaginationMetaPath, EndpointExhaustedPath: contract.PaginationExhaustedPath, NextTokenPath: contract.PaginationNextTokenPath}
@@ -299,18 +307,47 @@ func contextWikiWindow(tool string, remote, result, args map[string]any, path st
 	size := args["localPageSize"].(int)
 	end := min(offset+size, len(items))
 	data := maps.Clone(result)
+	window := items[offset:end]
 	if path == "tree.pages" {
 		parent = maps.Clone(parent)
 		data["tree"] = parent
+		window = contextWikiPreviewPages(window, stringMapValue(remote, "contextSetId"), stringMapValue(remote, "versionToken"))
 	} else {
 		parent = data
 	}
-	parent[field] = items[offset:end]
+	parent[field] = window
 	next := ""
 	if end < len(items) {
 		next = fingerprint + ":" + strconv.Itoa(end)
 	}
 	return output.Success(map[string]any{"contextSetId": remote["contextSetId"], "result": data}, output.WithMeta(&output.Meta{Count: output.NewCount(end - offset), Pagination: &output.Pagination{EndpointExhausted: next == "", NextToken: next, Pages: 1, Items: end - offset}})), nil
+}
+
+func contextWikiPreviewPages(items []any, scope, version string) []any {
+	// Commands in JSON may be copied to a different shell or platform. Use
+	// only arguments that the shared quoting rules consider safe unquoted.
+	safeSelection := helpers.ShellQuoteArg(scope) == scope && (version == "" || helpers.ShellQuoteArg(version) == version)
+	pages := make([]any, len(items))
+	for i, item := range items {
+		pages[i] = item
+		page, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		page = maps.Clone(page)
+		delete(page, "previewCommand")
+		pages[i] = page
+		id := stringMapValue(page, "pageId")
+		if !safeSelection || len(id) > 8192 || helpers.ShellQuoteArg(id) != id {
+			continue
+		}
+		command := "dws ec read --context-set=" + scope + " --page-id=" + id
+		if version != "" {
+			command += " --version-token=" + version
+		}
+		page["previewCommand"] = command
+	}
+	return pages
 }
 
 func contextWikiCursor(value string) (string, int, error) {

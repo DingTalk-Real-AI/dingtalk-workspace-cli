@@ -20,9 +20,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const contextUploadBatchGuidance = "上传多个本地文件时，使用 dws ec put-batch --context-set <空间ID> --files <路径>，可重复传 --files，也可用 --directory 选择目录。CLI 内部每组最多 5 个，展示进度及逐项接入回执。用 ec task status-batch 集中查询接入，学习和发布进度用 ec item status。仅返回 SPACE_CREATED_UPLOAD_PENDING 表示空间已创建，文件待上传。"
+const contextUploadBatchGuidance = "上传多个本地文件时，使用 dws ec put-batch --context-set <空间ID> --files <路径>，可重复传 --files，也可用 --directory 选择目录。CLI 内部每组最多 5 个，展示进度及逐项接入回执。忘记回执用 ec task list --context-set <空间ID> 找回 Dataset 近期批次。用 ec task status-batch 集中查询接入，学习和发布进度用 ec item status。仅返回 SPACE_CREATED_UPLOAD_PENDING 表示空间已创建，文件待上传。"
 
-const contextFileTaskStatusGuidance = "按上传回执中的 operationId 查询接入阶段。PENDING 或 RUNNING 时保留原任务，按回执节奏稍后集中查询。接入 SUCCEEDED 后如需核对学习或发布，使用 dws ec item status。"
+const contextFileTaskStatusGuidance = "用 --operation-id 传 ec task list 返回的 ecb_ 批次 taskId 查询逐文件 uploadPhase 与 learningStatus，按 nextCursor 用 --cursor 继续。批次上传成功不等于学习完成。也可按上传回执中的 operationId 查询接入阶段。PENDING 或 RUNNING 时保留原任务，按回执节奏稍后集中查询。接入 SUCCEEDED 后如需核对学习或发布，使用 dws ec item status。"
 
 type contextUploadInput struct {
 	Reader      io.Reader
@@ -54,7 +54,7 @@ func contextFileContract(name, path, description string, params []contract.Param
 		Selection: contract.SelectionSpec{AgentSummary: description, UseWhen: useWhen, AvoidWhen: []string{"文档或在线来源使用 ec source；本命令仅处理本地文件"}, Examples: examples},
 		Result: contextResultSpec([]contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomePending, contract.ResultOutcomeFailure}, map[string]any{
 			"result":        map[string]any{"type": "object", "description": "服务端能力或操作结果，不包含上传凭据", "additionalProperties": true},
-			"learningReady": map[string]any{"type": "boolean", "description": "接入任务和来源学习分别查询；学习及发布进度见 ec item status"},
+			"learningReady": map[string]any{"type": "boolean", "description": "批次仅在整批学习成功时为 true，单文件学习及发布进度见 ec item status"},
 		}),
 	}
 }
@@ -114,7 +114,7 @@ func contextFileResponseError() error {
 
 func newContextFileUploadCommand(r *contextRuntime) *cobra.Command {
 	decl := contextFileContract("upload", "ec put", "上传本地文件并挂载到已有或新建空间", []contract.ParamDecl{contextSetParam(), {Name: "name", Description: "新建默认团队空间，仅构建 RAG（emb）"}, {Name: "file", Description: "读取本地文件；字节通过短期上传凭据传输", Required: contextBoolPtr(true)}, contextWikiRulesParam()})
-	return newContextLeaf(corecmd.Spec{Use: "put", Short: "上传一个本地文件并接入知识空间", Long: "CLI 写入前会检查服务端准入。通过 --context-set 指定已有空间，或用 --name 新建默认团队空间，仅构建 RAG（emb）。仅 --name 路径可设置后续 Wiki 学习使用的规则。需要 Wiki 或其他空间类型时先用 ec mkdir 显式选择，再按空间 ID 上传。文件字节直传，接入与学习分别处理。\n\n" + contextUploadBatchGuidance, OutputRollout: output.RolloutUnifiedActive,
+	return newContextLeaf(corecmd.Spec{Use: "put", Short: "上传一个本地文件并接入知识空间", Long: "CLI 写入前会检查服务端准入。通过 --context-set 指定已有空间，或用 --name 新建默认团队空间，仅构建 RAG（emb）。仅 --name 路径可设置后续 Wiki 学习使用的规则。需要 Wiki 或其他空间类型时先用 ec mkdir 显式选择，再按空间 ID 上传。文件字节直传，接入与学习分别处理。\n\n" + contextUploadTimeoutGuidance + "\n\n" + contextUploadBatchGuidance, OutputRollout: output.RolloutUnifiedActive,
 		Flags: []corecmd.FlagSpec{contextOptionalSetFlag(), {Name: "name", Usage: "新空间名称；与 --context-set 互斥", Bind: "name"}, {Name: "file", Usage: "本地文件路径", Required: true, MarkRequired: true, Bind: "file"}, contextWikiRulesFlagSpec()},
 		Constraints: []corecmd.Constraint{
 			{Kind: corecmd.ExactlyOne, Flags: []string{"context-set", "name"}},
@@ -149,7 +149,7 @@ func (r *contextRuntime) uploadContextFileWithSession(ctx context.Context, args 
 	path, _ := args["file"].(string)
 	f, err := openContextInput(path)
 	if err != nil {
-		return nil, apperrors.NewValidation("无法读取本地文件")
+		return nil, apperrors.NewValidation("无法读取本地文件", apperrors.WithCause(err))
 	}
 	defer f.Close()
 	info, err := f.Stat()
@@ -260,13 +260,27 @@ func (r *contextRuntime) uploadContextFileWithSession(ctx context.Context, args 
 	}
 	stage, writeSent = "file_upload_init", true
 	recovery.report("申请上传凭据")
-	init, err := session.callIdempotent(ctx, "context_file_upload_init", map[string]any{"contextSetId": id, "originalName": input.Name, "byteSize": input.Size, "declaredContentType": input.ContentType, "idempotencyKey": "dws-context-file-init-" + key})
+	initArgs := map[string]any{"contextSetId": id, "originalName": input.Name, "byteSize": input.Size, "declaredContentType": input.ContentType, "idempotencyKey": "dws-context-file-init-" + key}
+	var init map[string]any
+	if recovery != nil && recovery.initKey != "" {
+		initArgs["idempotencyKey"] = recovery.initKey
+		// A registered upload may back off on a definite rejection, never replay an unknown submission.
+		init, err = callContextFileBatchWithRetry(ctx, session, "context_file_upload_init", initArgs, false)
+	} else if batch == nil {
+		init, err = session.callIdempotent(ctx, "context_file_upload_init", initArgs)
+	} else {
+		init, err = callContextFileBatch(ctx, session, "context_file_upload_init", initArgs)
+	}
 	if err != nil {
 		return nil, err
 	}
 	uploadID, operationID = stringMapValue(init, "uploadId"), stringMapValue(init, "operationId")
 	if !contextRecoverySafeID(uploadID) || !contextRecoverySafeID(stringMapValue(init, "operationId")) {
 		return nil, contextFileResponseError()
+	}
+	if batch != nil && init["credentialsAvailable"] == false {
+		return nil, apperrors.NewAPI("原任务已返回，但服务端没有返回可用的上传凭据",
+			apperrors.WithReason("context_file_credentials_unavailable"))
 	}
 	if recovery != nil {
 		expires, _ := contextGeneration(init["expiresAt"])
@@ -308,7 +322,7 @@ func (r *contextRuntime) uploadContextFileWithSession(ctx context.Context, args 
 		result, err = session.callIdempotent(ctx, "context_file_upload_complete", complete)
 	} else {
 		recovery.complete = complete
-		result, err = session.call(ctx, "context_file_upload_complete", complete)
+		result, err = callContextFileBatch(ctx, session, "context_file_upload_complete", complete)
 		if err == nil && stringMapValue(result, "operationId") != operationID {
 			return nil, contextFileResponseError()
 		}
@@ -373,9 +387,18 @@ func contextFilePolicyMissing() error {
 }
 
 func newContextFileOperationCommand(r *contextRuntime) *cobra.Command {
-	return newContextLeaf(corecmd.Spec{Use: "status", Short: "查询文件接入任务的真实阶段", Long: contextFileTaskStatusGuidance, OutputRollout: output.RolloutUnifiedActive,
-		Flags: []corecmd.FlagSpec{{Name: "operation-id", Usage: "文件接口返回的任务 ID", Required: true, MarkRequired: true, Bind: "operationId"}}, Safety: contextReadSafety(),
-		Contract: contextFileContract("operation", "ec task status", "查询文件接入任务状态及失败原因", []contract.ParamDecl{{Name: "operation-id", Property: "operationId", Required: contextBoolPtr(true)}}),
+	flags := append([]corecmd.FlagSpec{contextRequiredFlag("operation-id", "operationId", "文件 operationId 或 ec task list 返回的批次 taskId")}, contextTaskPageFlags("100")...)
+	decl := contextFileContract("operation", "ec task status", "查询文件接入阶段或批次逐项学习状态", contextTaskParams(flags))
+	decl.Pagination = &contract.PaginationSpec{Kind: "cursor", CursorParameter: "cursor"}
+	return newContextLeaf(corecmd.Spec{Use: "status", Short: "查询文件接入任务或批次学习详情", Long: contextFileTaskStatusGuidance, OutputRollout: output.RolloutUnifiedActive,
+		Flags: flags, Safety: contextReadSafety(), Contract: decl,
+		Validate: func(c *cobra.Command, _ []string) error {
+			id, _ := c.Flags().GetString("operation-id")
+			if !strings.HasPrefix(id, "ecb_") && (c.Flags().Changed("cursor") || c.Flags().Changed("limit")) {
+				return apperrors.NewValidation("--cursor 和 --limit 仅用于批次 taskId")
+			}
+			return contextValidateTaskPage(c)
+		},
 		ResultInvoke: func(c *corecmd.Ctx, args map[string]any) (output.CommandResult, error) {
 			if r.dryRun() {
 				return output.Success(map[string]any{"executed": false}, output.WithDryRun()), nil
@@ -385,6 +408,9 @@ func newContextFileOperationCommand(r *contextRuntime) *cobra.Command {
 				return nil, err
 			}
 			operationID, _ := args["operationId"].(string)
+			if strings.HasPrefix(operationID, "ecb_") {
+				return contextTaskDetail(c.Command().Context(), session, operationID, args)
+			}
 			result, err := session.call(c.Command().Context(), "context_file_operation_get", map[string]any{"operationId": operationID})
 			if err != nil {
 				return nil, err

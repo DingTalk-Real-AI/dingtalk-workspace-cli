@@ -37,6 +37,12 @@ func contextNormalizeSourceInput(raw json.RawMessage) ([]any, error) {
 	if json.Unmarshal(raw, &fields) != nil || len(fields) == 0 {
 		return nil, fmt.Errorf("必须提供来源对象")
 	}
+	var sourceType, platform string
+	_ = json.Unmarshal(fields["sourceType"], &sourceType)
+	_ = json.Unmarshal(fields["platform"], &platform)
+	if sourceType == "EC_CONNECTOR" || platform == "OPEN_PLATFORM" {
+		return contextConnectorSourceInput(raw)
+	}
 	var sourceUID *int64
 	if value, exists := fields["sourceUid"]; exists {
 		if err := json.Unmarshal(value, &sourceUID); err != nil || sourceUID != nil && *sourceUID <= 0 {
@@ -58,6 +64,32 @@ func contextNormalizeSourceInput(raw json.RawMessage) ([]any, error) {
 		}
 	}
 	return refs, nil
+}
+
+func contextConnectorSourceInput(raw json.RawMessage) ([]any, error) {
+	var source struct {
+		SourceType string            `json:"sourceType"`
+		Platform   string            `json:"platform"`
+		Selection  map[string]string `json:"selection"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&source) != nil || source.SourceType != "EC_CONNECTOR" || source.Platform != "OPEN_PLATFORM" {
+		return nil, fmt.Errorf("连接器来源应使用 EC_CONNECTOR / OPEN_PLATFORM 和 selection 字符串映射")
+	}
+	for _, key := range []string{"connectorId", "instanceId", "businessGroupId", "expectedCapabilityVersion", "resourceLocator", "pickerRefs"} {
+		if strings.TrimSpace(source.Selection[key]) == "" {
+			return nil, fmt.Errorf("连接器来源缺少 selection.%s，请从连接器发现和选源回包取得", key)
+		}
+	}
+	for key := range source.Selection {
+		switch key {
+		case "connectorId", "instanceId", "businessGroupId", "expectedCapabilityVersion", "resourceLocator", "pickerRefs", "menuKey", "name":
+		default:
+			return nil, fmt.Errorf("不支持连接器来源字段 selection.%s", key)
+		}
+	}
+	return []any{map[string]any{"sourceType": source.SourceType, "platform": source.Platform, "selection": source.Selection}}, nil
 }
 
 func contextNormalizeSourceFields(raw json.RawMessage, fields map[string]json.RawMessage) ([]any, error) {
