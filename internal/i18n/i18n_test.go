@@ -1,6 +1,14 @@
 package i18n
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -142,4 +150,128 @@ func TestCrossPlatformCoverageLangPinnedByEnvOnlyHonorsDWSLang(t *testing.T) {
 	if !LangPinnedByEnv() {
 		t.Fatal("DWS_LANG must pin the locale")
 	}
+}
+
+func TestCrossPlatformCoverageCatalogParity(t *testing.T) {
+	Init()
+	directive := regexp.MustCompile(`%([-+#0 ]*([0-9]+|\*)?(\.([0-9]+|\*)?)?(\[[0-9]+\])?[a-zA-Z%])`)
+	for key, zh := range zhCatalog {
+		en, ok := enCatalog[key]
+		if !ok {
+			t.Errorf("missing English translation for %q", key)
+			continue
+		}
+		if !slices.Equal(directive.FindAllString(zh, -1), directive.FindAllString(en, -1)) {
+			t.Errorf("format mismatch for %q: zh=%q en=%q", key, zh, en)
+		}
+	}
+	for key := range enCatalog {
+		if _, ok := zhCatalog[key]; !ok {
+			t.Errorf("missing Chinese translation for %q", key)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageCatalogCalls(t *testing.T) {
+	Init()
+	fset := token.NewFileSet()
+	type sourcePackage struct {
+		constants map[string]ast.Expr
+		keys      []ast.Expr
+	}
+	packages := make(map[string]*sourcePackage)
+	// Parse all platforms, including files excluded by the host's build tags.
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		id := filepath.Join(filepath.Dir(path), file.Name.Name)
+		src := packages[id]
+		if src == nil {
+			src = &sourcePackage{constants: make(map[string]ast.Expr)}
+			packages[id] = src
+		}
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			var values []ast.Expr
+			for _, spec := range gen.Specs {
+				v := spec.(*ast.ValueSpec)
+				if len(v.Values) > 0 {
+					values = v.Values
+				}
+				for i, name := range v.Names {
+					if i < len(values) {
+						src.constants[name.Name] = values[i]
+					}
+				}
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "T" && sel.Sel.Name != "Tf") {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if !ok || pkg.Name != "i18n" {
+				return true
+			}
+			src.keys = append(src.keys, call.Args[0])
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resolve after walking so constants may be declared in another file.
+	for _, src := range packages {
+		for _, expr := range src.keys {
+			key, ok := catalogKey(expr, src.constants)
+			if !ok {
+				t.Errorf("%s: unresolved translation key", fset.Position(expr.Pos()))
+				continue
+			}
+			if strings.TrimSpace(enCatalog[key]) == "" || strings.TrimSpace(zhCatalog[key]) == "" {
+				t.Errorf("%s: missing %q", fset.Position(expr.Pos()), key)
+			}
+		}
+	}
+}
+
+func catalogKey(expr ast.Expr, constants map[string]ast.Expr) (string, bool) {
+	switch e := ast.Unparen(expr).(type) {
+	case *ast.BasicLit:
+		if e.Kind == token.STRING {
+			s, err := strconv.Unquote(e.Value)
+			return s, err == nil
+		}
+	case *ast.BinaryExpr:
+		if e.Op == token.ADD {
+			a, ok := catalogKey(e.X, constants)
+			b, ok2 := catalogKey(e.Y, constants)
+			return a + b, ok && ok2
+		}
+	case *ast.Ident:
+		if value, ok := constants[e.Name]; ok {
+			return catalogKey(value, constants)
+		}
+	}
+	return "", false
 }
