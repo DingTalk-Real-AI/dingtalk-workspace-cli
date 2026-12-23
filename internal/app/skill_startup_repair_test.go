@@ -114,6 +114,7 @@ func TestCrossPlatformCoverageStartupWarningIsReadOnlyAndDoesNotBypassConfirmati
 	cmd.SetContext(context.Background())
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)
+	defer CloseFileLogger() // Invoke the pre-run hook without Cobra's execute/finalize cycle.
 	if err := root.PersistentPreRunE(cmd, nil); err != nil {
 		t.Fatal(err)
 	}

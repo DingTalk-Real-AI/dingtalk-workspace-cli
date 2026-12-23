@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/consume"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/personal"
 )
 
@@ -33,8 +34,10 @@ func TestCrossPlatformCoveragePersonalVoIPEventListSchemaAndValidation(t *testin
 	if err := corecmd.ExecuteForTest(list); err != nil {
 		t.Fatalf("event list --category voip error = %v", err)
 	}
-	if !strings.Contains(listOut.String(), personal.EventVoIPCallReceiveInvite) {
-		t.Fatalf("VoIP event list missing %s:\n%s", personal.EventVoIPCallReceiveInvite, listOut.String())
+	for _, key := range []string{personal.EventVoIPCallReceiveInvite, personal.EventVoIPCallEnded} {
+		if !strings.Contains(listOut.String(), key) {
+			t.Fatalf("VoIP event list missing %s:\n%s", key, listOut.String())
+		}
 	}
 	if strings.Contains(listOut.String(), personal.EventMention) || strings.Contains(listOut.String(), personal.EventOAApprovalTaskCreated) {
 		t.Fatalf("VoIP category list leaked another category:\n%s", listOut.String())
@@ -82,19 +85,81 @@ func TestCrossPlatformCoveragePersonalVoIPEventListSchemaAndValidation(t *testin
 		t.Fatalf("VoIP sdk_token schema does not document explicit opt-in: %#v", property)
 	}
 
-	if err := validatePersonalBusinessEventOptions(personal.EventVoIPCallReceiveInvite, personalConsumeOptions{}); err != nil {
-		t.Fatalf("VoIP event without target/filter options error = %v", err)
-	}
-	for name, opts := range map[string]personalConsumeOptions{
-		"--user":             {UserID: "user-1"},
-		"--open-dingtalk-id": {OpenDingTalkID: "open-user-1"},
-		"--group":            {GroupID: "cid-1"},
-		"--query":            {QueryCSV: "urgent"},
-		"--filter-json":      {FilterJSON: `{"field":"content","op":"eq","value":"urgent"}`},
-	} {
-		err := validatePersonalBusinessEventOptions(personal.EventVoIPCallReceiveInvite, opts)
-		if err == nil || !strings.Contains(err.Error(), name+" not supported for VoIP event "+personal.EventVoIPCallReceiveInvite) {
-			t.Fatalf("VoIP %s validation error = %v", name, err)
+	for _, eventKey := range []string{personal.EventVoIPCallReceiveInvite, personal.EventVoIPCallEnded} {
+		if err := validatePersonalBusinessEventOptions(eventKey, personalConsumeOptions{}); err != nil {
+			t.Fatalf("VoIP event %s without target/filter options error = %v", eventKey, err)
 		}
+		for name, opts := range map[string]personalConsumeOptions{
+			"--user":             {UserID: "user-1"},
+			"--open-dingtalk-id": {OpenDingTalkID: "open-user-1"},
+			"--group":            {GroupID: "cid-1"},
+			"--query":            {QueryCSV: "urgent"},
+			"--filter-json":      {FilterJSON: `{"field":"content","op":"eq","value":"urgent"}`},
+		} {
+			err := validatePersonalBusinessEventOptions(eventKey, opts)
+			if err == nil || !strings.Contains(err.Error(), name+" not supported for VoIP event "+eventKey) {
+				t.Fatalf("VoIP %s %s validation error = %v", eventKey, name, err)
+			}
+		}
+	}
+}
+
+func TestCrossPlatformCoveragePersonalVoIPCallEndedSchemaAndOutputMode(t *testing.T) {
+	schema := newEventSchemaCommand()
+	schema.SilenceUsage = true
+	schema.SilenceErrors = true
+	var schemaOut bytes.Buffer
+	schema.SetOut(&schemaOut)
+	schema.SetArgs([]string{personal.EventVoIPCallEnded, "--flatten"})
+	if err := corecmd.ExecuteForTest(schema); err != nil {
+		t.Fatalf("event schema %s --flatten error = %v", personal.EventVoIPCallEnded, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(schemaOut.Bytes(), &doc); err != nil {
+		t.Fatalf("decode VoIP ended schema: %v\n%s", err, schemaOut.String())
+	}
+	if doc["event_key"] != personal.EventVoIPCallEnded || doc["category"] != "voip" || doc["rule_type"] != "all" || doc["jq_root_path"] != "." {
+		t.Fatalf("VoIP ended schema document = %#v", doc)
+	}
+	schemaBody := doc["schema"].(map[string]any)
+	properties := schemaBody["properties"].(map[string]any)
+	for _, name := range []string{
+		"biz_id", "event_time", "corp_id", "biz_type",
+		"caller_open_dingtalk_id", "callee_open_dingtalk_id",
+		"caller_nick_name", "callee_nick_name",
+		"connected", "end_reason", "start_time", "connect_time", "end_time",
+		"duration_ms", "task_id", "projection_error",
+	} {
+		if _, ok := properties[name].(map[string]any); !ok {
+			t.Fatalf("VoIP ended schema property %s = %#v", name, properties[name])
+		}
+	}
+	for _, forbidden := range []string{"room_code", "sdk_token", "receivers"} {
+		if _, ok := properties[forbidden]; ok {
+			t.Fatalf("VoIP ended schema unexpectedly exposes %s: %#v", forbidden, properties[forbidden])
+		}
+	}
+
+	// Single user_voip_call_ended rejects --include-voip-sdk-token and unguarded --format raw.
+	if err := validatePersonalEventOutputModeWithOptions([]string{personal.EventVoIPCallEnded}, true, false, true, consume.FormatNDJSON); err == nil || !strings.Contains(err.Error(), "--include-voip-sdk-token requires event "+personal.EventVoIPCallReceiveInvite) {
+		t.Fatalf("expected --include-voip-sdk-token rejection for ended event, got %v", err)
+	}
+	if err := validatePersonalEventOutputModeWithOptions([]string{personal.EventVoIPCallEnded}, false, false, false, consume.FormatRaw); err == nil || !strings.Contains(err.Error(), "--format raw for VoIP events requires explicit --debug-raw-events") {
+		t.Fatalf("expected --format raw rejection for ended event, got %v", err)
+	}
+	if err := validatePersonalEventOutputModeWithOptions([]string{personal.EventVoIPCallEnded}, false, true, false, consume.FormatRaw); err != nil {
+		t.Fatalf("expected --format raw with --debug-raw-events allowed, got %v", err)
+	}
+
+	// Combined consumption of invite + ended shares VoIP output guards seamlessly.
+	combined := []string{personal.EventVoIPCallReceiveInvite, personal.EventVoIPCallEnded}
+	if err := validatePersonalEventOutputModeWithOptions(combined, true, false, false, consume.FormatNDJSON); err != nil {
+		t.Fatalf("combined VoIP flatten error = %v", err)
+	}
+	if err := validatePersonalEventOutputModeWithOptions(combined, true, false, true, consume.FormatNDJSON); err != nil {
+		t.Fatalf("combined VoIP flatten with sdk token error = %v", err)
+	}
+	if err := validatePersonalEventOutputModeWithOptions(combined, false, false, false, consume.FormatRaw); err == nil || !strings.Contains(err.Error(), "--format raw for VoIP events requires explicit --debug-raw-events") {
+		t.Fatalf("expected --format raw rejection for combined VoIP events, got %v", err)
 	}
 }

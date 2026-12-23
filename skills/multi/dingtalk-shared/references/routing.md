@@ -51,7 +51,7 @@ reference，不要加载全部长尾产品文档。
 - `.md` 内容读写走 `markdown`（`dingtalk-misc`）；复制、移动、删除等实体操作走 `drive`。
 - `aitable`：字段/记录式数据表；`sheet`：单元格、公式、多工作表。`sheet` 位于
   [`dingtalk-misc`](../../dingtalk-misc/references/sheet.md)。
-- `calendar`：日历事件、参会人和会议室；视频会议（conference）当前 CLI 不支持，请在钉钉客户端操作；
+- `calendar`：日历事件、日程受邀人和会议室；`conference`（位于 `dingtalk-misc`）：按会议号或会议实例 ID 查询视频会议参会人名单（发起实时会议/会中控制在钉钉客户端操作）；
   `minutes`：会后听记内容。
 - `report`：钉钉日志系统中的日报/周报；`doc`：普通文档创作；`todo`：个人任务。
 - `contract`：合同台账、起草、归档、项目、相对方和账款；合同审批实例处理走 `oa`，经营合约走 `agoal`，合同文件存储走 `drive`，花名册合同字段走 `contact`。按听记起草时先由 `minutes` 取得真实 `taskUuid`，再调用 `contract draft`。

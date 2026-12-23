@@ -110,21 +110,83 @@ func TestCrossPlatformCoverageConversationListProjectUnwrapsGatewayTuple(t *test
 	}
 }
 
+func TestCrossPlatformCoverageConversationLatestMessageTime(t *testing.T) {
+	const iso = "2026-12-16T08:15:12.345+08:00"
+	const millis = int64(1797380112345)
+	for _, tc := range []struct {
+		name    string
+		project func(map[string]any) []map[string]any
+		field   string
+		value   any
+	}{
+		{"ordinary", conversationListProject, "lastMsgCreateAt", iso},
+		{"unread", listUnreadConversationsProject, "lastMessageTime", millis},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := tc.project(map[string]any{"list": []any{
+				map[string]any{"openConversationId": "cid-1", "lastMsgCreateAt": tc.value, "updateTime": "other"},
+				map[string]any{"openConversationId": "cid-2", "createAt": "created", "createTime": "created"},
+			}})
+			if len(rows) != 2 || rows[0][tc.field] != tc.value {
+				t.Fatalf("expected %s = %v, got %#v", tc.field, tc.value, rows)
+			}
+			if _, ok := rows[1][tc.field]; ok {
+				t.Fatalf("unexpected %s for conversation without a message time: %#v", tc.field, rows[1])
+			}
+		})
+	}
+
+	// lastMsgCreateAt 与 lastMessageTime 同时存在且不同值时，两个投影都必须以
+	// lastMsgCreateAt 为准（本次修复的优先级语义），不得退回旧的 lastMessageTime。
+	t.Run("priority", func(t *testing.T) {
+		const otherMillis = int64(1797380999999)
+		ordinary := conversationListProject(map[string]any{"list": []any{
+			map[string]any{"openConversationId": "cid-priority", "lastMsgCreateAt": iso, "lastMessageTime": otherMillis, "updateTime": "other"},
+		}})
+		if len(ordinary) != 1 || ordinary[0]["lastMsgCreateAt"] != iso {
+			t.Fatalf("ordinary lastMsgCreateAt priority = %#v", ordinary)
+		}
+		if _, ok := ordinary[0]["lastMessageTime"]; ok {
+			t.Fatalf("ordinary must not fabricate lastMessageTime: %#v", ordinary[0])
+		}
+		unread := listUnreadConversationsProject(map[string]any{"list": []any{
+			map[string]any{"openConversationId": "cid-priority", "lastMsgCreateAt": iso, "lastMessageTime": otherMillis, "updateTime": "other"},
+		}})
+		if len(unread) != 1 || unread[0]["lastMessageTime"] != iso {
+			t.Fatalf("unread lastMsgCreateAt priority = %#v", unread)
+		}
+		if _, ok := unread[0]["lastMsgCreateAt"]; ok {
+			t.Fatalf("unread must project lastMessageTime only: %#v", unread[0])
+		}
+	})
+}
+
 func TestCrossPlatformCoverageConversationListPageAllFollowsTypedCursor(t *testing.T) {
 	fake := &larkAlignmentCaller{sequenceResponses: map[string][]string{
 		"im/list_all_conversations": {
 			`{"result":{"conversationList":[{"openConversationId":"cid-1","title":"一"}],"hasMore":true,"nextCursor":2}}`,
-			`{"result":{"conversationList":[{"openConversationId":"cid-2","title":"二"}],"hasMore":false}}`,
+			`{"result":{"conversationList":[{"openConversationId":"cid-2","title":"二","lastMsgCreateAt":"2026-12-16T00:15:12Z"}],"hasMore":false}}`,
 		},
 	}}
 	helpers.InitDeps(fake)
 	root := newPlatformCoverageRoot()
+	var output bytes.Buffer
+	root.SetOut(&output)
 	root.SetArgs([]string{"chat", "+conversation-list", "--page-all"})
 	if err := corecmd.ExecuteForTest(root); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 2 || fake.calls[1].args["cursor"] != int64(2) {
 		t.Fatalf("calls = %#v", fake.calls)
+	}
+	var payload struct {
+		Conversations []map[string]any `json:"conversations"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Conversations) != 2 || payload.Conversations[1]["lastMsgCreateAt"] != "2026-12-16T00:15:12Z" {
+		t.Fatalf("page-all conversations = %#v", payload.Conversations)
 	}
 }
 
@@ -225,10 +287,10 @@ func TestCrossPlatformCoverageConversationListPropagatesDelayCancellation(t *tes
 	fake := &larkAlignmentCaller{responses: map[string]string{
 		"im/list_all_conversations": `{"result":{"conversationList":[{"openConversationId":"cid-1"}],"hasMore":true,"nextCursor":2}}`,
 	}}
-	helpers.InitDeps(fake)
-	root := newPlatformCoverageRoot()
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
+	helpers.InitDeps(&activeConversationsObservedCaller{larkAlignmentCaller: fake, afterRead: cancel})
+	root := newPlatformCoverageRoot()
 	root.SetContext(ctx)
 	var output bytes.Buffer
 	root.SetOut(&output)
@@ -330,5 +392,23 @@ func TestCrossPlatformCoverageConversationListDeduplicatesStableIDs(t *testing.T
 	}
 	if payload["count"] != float64(1) {
 		t.Fatalf("deduplicated payload = %#v", payload)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingEmptyWindowStops(t *testing.T) {
+	caller := &larkAlignmentCaller{sequenceResponses: map[string][]string{"im/list_all_conversations": {
+		`{"result":{"conversationList":[],"hasMore":true,"nextCursor":1}}`,
+		`{"result":{"conversationList":[],"hasMore":true,"nextCursor":2}}`,
+		`{"result":{"conversationList":[],"hasMore":true,"nextCursor":3}}`,
+	}}}
+	helpers.InitDepsForTest(t, caller)
+	root := newPlatformCoverageRoot()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"chat", "+conversation-list", "--page-all", "--page-delay", "0"})
+	err := corecmd.ExecuteForTest(root)
+	var payload map[string]any
+	if apperrors.ExitCode(err) != 1 || len(caller.calls) != 3 || json.Unmarshal(buf.Bytes(), &payload) != nil || payload["complete"] != false || payload["stopReason"] != "pagination_error" {
+		t.Fatalf("unproven empty result: %v %s", err, buf.String())
 	}
 }

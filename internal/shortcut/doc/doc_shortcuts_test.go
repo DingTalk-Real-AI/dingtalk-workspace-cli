@@ -436,7 +436,14 @@ func TestCrossPlatformCoverageMediaFailuresKeepStableIDsAndForbidPathEscape(t *t
 		t.Fatal("absolute import input unexpectedly accepted")
 	}
 
-	resolveFailure := &docCoverageCaller{failAt: 1, responses: map[string][]map[string]any{}}
+	// The document media scan still finds the requested resourceId, so the
+	// resolve failure keeps retryable server-fault semantics.
+	resolveFailure := &docCoverageCaller{failAt: 1, responses: map[string][]map[string]any{
+		"list_document_blocks": {{
+			"blocks":  []any{map[string]any{"element": map[string]any{"id": "block-1", "attachment": map[string]any{"resourceId": "ca246787-99c8-4b8e-9d8f-3f6a2b1c0d4e"}}}},
+			"hasMore": false,
+		}},
+	}}
 	err := runDocCoverage(t, MediaDownload, resolveFailure, "--node", "node-1", "--resource-id", "ca246787-99c8-4b8e-9d8f-3f6a2b1c0d4e", "--output", "media.bin")
 	var typed *apperrors.Error
 	if !errors.As(err, &typed) || typed.Reason != "doc_media_resolve_failed" || typed.Details["nodeId"] != "node-1" || typed.Details["resourceId"] != "ca246787-99c8-4b8e-9d8f-3f6a2b1c0d4e" {
@@ -444,6 +451,174 @@ func TestCrossPlatformCoverageMediaFailuresKeepStableIDsAndForbidPathEscape(t *t
 	}
 	if !strings.Contains(strings.Join(typed.Actions, " "), "不要 curl/wget") {
 		t.Fatalf("media recovery actions = %#v", typed.Actions)
+	}
+}
+
+func TestCrossPlatformCoverageMediaListMergesTableCellAttachments(t *testing.T) {
+	// element pass: one body attachment; jsonml pass: the same body attachment
+	// (deduped) plus a table-cell card whose lookalike metadata.id is not a
+	// resourceId.
+	elementPage := map[string]any{
+		"blocks":  []any{map[string]any{"element": map[string]any{"id": "block-1", "attachment": map[string]any{"resourceId": "0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e001", "name": "body.pdf"}}}},
+		"hasMore": false,
+	}
+	jsonmlPage := map[string]any{
+		"blocks": []any{
+			map[string]any{"id": "block-1", "jsonml": `["p",{"uuid":"block-1"},["card",{"cardType":"hetu","resourceId":"0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e001","name":"body.pdf"}]]`},
+			map[string]any{
+				"id":     "block-2",
+				"jsonml": `["table",{"uuid":"block-2"},["tc",{},["card",{"cardType":"hetu","resourceId":"0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e002","name":"无标题演示文稿.pptx","metadata":{"id":"b8e1d3de-0f1a-4c0f-9a2f-6e7f7f7f7f7f","type":"application/x-alidocs-plugin-attachment"}}]]]`,
+			},
+		},
+		"hasMore": false,
+	}
+	caller := &docCoverageCaller{responses: map[string][]map[string]any{
+		"list_document_blocks": {elementPage, jsonmlPage},
+	}}
+	envelope := runDocCoverageEnvelope(t, MediaList, caller, "--node", "n")
+	data := envelope["data"].(map[string]any)
+	media := data["media"].([]any)
+	if data["count"].(float64) != 2 || len(media) != 2 {
+		t.Fatalf("media list count = %#v", data)
+	}
+	first := media[0].(map[string]any)
+	second := media[1].(map[string]any)
+	if first["resourceId"] != "0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e001" {
+		t.Fatalf("body attachment missing: %#v", media)
+	}
+	if second["resourceId"] != "0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e002" || second["location"] != "table-cell" || second["blockId"] != "block-2" {
+		t.Fatalf("table-cell attachment not discovered: %#v", second)
+	}
+	if second["name"] != "无标题演示文稿.pptx" {
+		t.Fatalf("table-cell attachment metadata dropped: %#v", second)
+	}
+	if warnings := envelope["warnings"].([]any); len(warnings) != 0 {
+		t.Fatalf("complete scan must not warn: %#v", warnings)
+	}
+}
+
+func TestCrossPlatformCoverageMediaListDegradesWithWarningWhenNestedScanFails(t *testing.T) {
+	// First call: element listing succeeds. Second call (jsonml scan) fails,
+	// so the listing degrades to element-only rows plus a warning.
+	caller := &docCoverageCaller{failAt: 2, responses: map[string][]map[string]any{
+		"list_document_blocks": {{
+			"blocks": []any{map[string]any{"element": map[string]any{"id": "block-1", "attachment": map[string]any{"resourceId": "0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e001"}}}},
+		}},
+	}}
+	envelope := runDocCoverageEnvelope(t, MediaList, caller, "--node", "n")
+	warnings := envelope["warnings"].([]any)
+	if len(warnings) != 1 || !strings.Contains(warnings[0].(string), "表格") {
+		t.Fatalf("nested scan degradation must warn: %#v", warnings)
+	}
+	data := envelope["data"].(map[string]any)
+	if data["count"].(float64) != 1 {
+		t.Fatalf("element rows must survive nested scan failure: %#v", data)
+	}
+}
+
+func TestCrossPlatformCoverageMediaResolveFailureListsRealResourceIDs(t *testing.T) {
+	// download fails for a lookalike id; the doc scan proves the id is not a
+	// media resource of this document and the error lists the real one.
+	invalidID := "ca246787-99c8-4b8e-9d8f-3f6a2b1c0d4e"
+	newPages := func() map[string][]map[string]any {
+		return map[string][]map[string]any{
+			"list_document_blocks": {
+				{"blocks": []any{map[string]any{"element": map[string]any{"id": "block-1", "paragraph": map[string]any{"text": "no media here"}}}}, "hasMore": false},
+				{"blocks": []any{
+					map[string]any{
+						"id":     "block-3",
+						"jsonml": `["table",{"uuid":"block-3"},["tc",{},["card",{"cardType":"hetu","resourceId":"0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e002","name":"无标题演示文稿.pptx"}]]]`,
+					},
+					map[string]any{
+						// duplicate of block-3's resourceId in another block: the
+						// candidate list must not repeat it.
+						"id":     "block-4",
+						"jsonml": `["table",{"uuid":"block-4"},["tc",{},["card",{"cardType":"hetu","resourceId":"0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e002","name":"副本附件.pptx"}]]]`,
+					},
+				}, "hasMore": false},
+			},
+		}
+	}
+	for _, decl := range []shortcut.Shortcut{MediaDownload, MediaPreview} {
+		caller := &docCoverageCaller{failAt: 1, responses: newPages()}
+		args := []string{"--node", "node-1", "--resource-id", invalidID}
+		if decl.Command == "+media-download" {
+			args = append(args, "--output", "media.bin")
+		}
+		err := runDocCoverage(t, decl, caller, args...)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) {
+			t.Fatalf("%s resolve diagnosis must return typed error: %#v", decl.Command, err)
+		}
+		if typed.Reason != "doc_media_resource_id_not_in_document" || typed.Retryable {
+			t.Fatalf("%s resolve diagnosis reason/retryable = %q/%v", decl.Command, typed.Reason, typed.Retryable)
+		}
+		candidates, _ := typed.Details["candidateResourceIds"].([]string)
+		if len(candidates) != 1 || candidates[0] != "0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e002" {
+			t.Fatalf("%s resolve diagnosis candidates = %#v", decl.Command, candidates)
+		}
+		if !strings.Contains(typed.Message, invalidID) {
+			t.Fatalf("%s resolve diagnosis message must name the bad id: %q", decl.Command, typed.Message)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageMediaResolveFailureKeepsRetryableWhenURLOnlyRowExists(t *testing.T) {
+	// A real resource A represented only by URL (no resourceId) plus an
+	// attachment B carrying a resourceId: the identity inventory cannot be
+	// proven complete, so a transient resolve failure of A must stay a
+	// retryable server fault and must not point at B as a replacement.
+	realID := "0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e00a"
+	for _, urlOnly := range []string{
+		"https://docs.dingtalk.com/core/api/resources/att/" + realID + ".pdf",
+		"https://download.dingtalk.com/pic.png",
+	} {
+		newPages := func() map[string][]map[string]any {
+			return map[string][]map[string]any{
+				"list_document_blocks": {
+					{"blocks": []any{map[string]any{"element": map[string]any{"id": "block-1", "paragraph": map[string]any{"text": "no media here"}}}}, "hasMore": false},
+					{"blocks": []any{
+						map[string]any{
+							"id":     "block-url",
+							"jsonml": `["p",{"uuid":"block-url"},["card",{"cardType":"hetu","resourceUrl":"` + urlOnly + `"}]]`,
+						},
+						map[string]any{
+							"id":     "block-3",
+							"jsonml": `["table",{"uuid":"block-3"},["tc",{},["card",{"cardType":"hetu","resourceId":"0b4d2f0e-7b0c-4b4d-9a7f-1f21c4b2e002","name":"无标题演示文稿.pptx"}]]]`,
+						},
+					}, "hasMore": false},
+				},
+			}
+		}
+		for _, decl := range []shortcut.Shortcut{MediaDownload, MediaPreview} {
+			caller := &docCoverageCaller{failAt: 1, responses: newPages()}
+			args := []string{"--node", "node-1", "--resource-id", realID}
+			if decl.Command == "+media-download" {
+				args = append(args, "--output", "media.bin")
+			}
+			err := runDocCoverage(t, decl, caller, args...)
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.Reason != "doc_media_resolve_failed" || !typed.Retryable {
+				t.Fatalf("%s url-only row (%s) must keep retryable server fault: %#v", decl.Command, urlOnly, err)
+			}
+		}
+	}
+}
+
+func TestCrossPlatformCoverageMediaResolveFailureKeepsServerErrorWhenScanIncomplete(t *testing.T) {
+	// download fails AND the jsonml scan cannot complete (malformed pages):
+	// the original retryable server-fault error is kept, never a false
+	// "not in document".
+	caller := &docCoverageCaller{failAt: 1, responses: map[string][]map[string]any{
+		"list_document_blocks": {
+			{"blocks": []any{map[string]any{"element": map[string]any{"id": "block-1", "paragraph": map[string]any{"text": "no media here"}}}}, "hasMore": false},
+			{"hasMore": false},
+		},
+	}}
+	err := runDocCoverage(t, MediaDownload, caller, "--node", "node-1", "--resource-id", "ca246787-99c8-4b8e-9d8f-3f6a2b1c0d4e", "--output", "media.bin")
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) || typed.Reason != "doc_media_resolve_failed" || !typed.Retryable {
+		t.Fatalf("incomplete scan must keep retryable server fault: %#v", err)
 	}
 }
 

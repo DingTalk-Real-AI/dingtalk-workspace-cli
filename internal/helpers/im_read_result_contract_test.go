@@ -47,6 +47,7 @@ type imReadResultCaller struct {
 	calls     []imReadResultCall
 	args      map[string]any
 	dryRun    bool
+	policies  map[string]string
 }
 
 type imReadFakeCipher struct{}
@@ -93,6 +94,10 @@ func (c *imReadResultCaller) CallTool(_ context.Context, productID, toolName str
 	}
 	if result, ok := c.results[toolName]; ok {
 		return result, nil
+	}
+	if toolName == "get_message_crypto_policy" && c.policies != nil {
+		conversation, _ := args["openConversationId"].(string)
+		return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: c.policies[conversation]}}}, nil
 	}
 	return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: c.responses[toolName]}}}, nil
 }
@@ -640,6 +645,222 @@ func TestCrossPlatformCoverageChatMessageListDecryptFailureLedgerEdges(t *testin
 		ledger = decryptProjectedChatMessagesByPolicy(cmd, messages)
 		if ledger["decryptedCount"] != 1 || messages[0]["dingKeyVersion"] != 7 {
 			t.Fatalf("key version ledger = %#v message = %#v", ledger, messages[0])
+		}
+	})
+}
+
+func TestCrossPlatformCoverageChatMessageListAllDecryptsEncryptedMessages(t *testing.T) {
+	old := chatCryptoClient
+	t.Cleanup(func() { chatCryptoClient = old })
+
+	const encrypted = "SwzNkAraDE6lUHUNlVT3mjFdbxL6dWvmt77XtjACdpJx9VFibzTbW9KtDbkzGOYP||2||1||1"
+	newCryptoClient := func() *messagecrypto.Client {
+		return &messagecrypto.Client{
+			Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+				return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+			},
+			OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+				return &messagecrypto.Session{Cipher: imReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+			},
+			BackendReady: func() bool { return true },
+			PolicyCache:  messagecrypto.NewPolicyCache(nil),
+		}
+	}
+	payload := `{"result":{"conversationMessagesList":[{"openConversationId":"cid","title":"项目群","messages":[{"openMessageId":"msg-1","content":"` + encrypted + `"}]}],"hasMore":false}}`
+
+	t.Run("plain messages keep their output when no decryption is needed", func(t *testing.T) {
+		SetChatCryptoClient(newCryptoClient())
+		caller := &imReadResultCaller{responses: map[string]string{
+			"search_messages_by_time_range": `{"result":{"conversationMessagesList":[{"messages":null},{"messages":[{"openMessageId":"plain","content":"普通文本"}]}],"hasMore":false}}`,
+		}}
+		got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand, "message", "list-all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := json.Unmarshal([]byte(got), &result); err != nil {
+			t.Fatal(err)
+		}
+		groups := result["result"].(map[string]any)["conversationMessagesList"].([]any)
+		message := groups[1].(map[string]any)["messages"].([]any)[0].(map[string]any)
+		if message["content"] != "普通文本" || len(caller.calls) != 1 {
+			t.Fatalf("expected one history call and plain content, got %v and %#v", caller.calls, message)
+		}
+		if _, exists := result["decryptCandidateCount"]; exists {
+			t.Fatalf("plain messages must not count as decryption candidates: %#v", result)
+		}
+	})
+
+	t.Run("missing message collection has no decryption ledger", func(t *testing.T) {
+		SetChatCryptoClient(newCryptoClient())
+		cmd := &cobra.Command{Use: "list-all"}
+		ledger := decryptChatMessageRangeAllEnvelope(cmd, map[string]any{
+			"result": map[string]any{"conversationMessagesList": []any{map[string]any{"messages": nil}}},
+		})
+		if ledger != nil {
+			t.Fatalf("unexpected ledger without a message collection: %#v", ledger)
+		}
+	})
+
+	t.Run("flat response decrypts with the message conversation identity", func(t *testing.T) {
+		SetChatCryptoClient(newCryptoClient())
+		caller := &imReadResultCaller{responses: map[string]string{
+			"search_messages_by_time_range": `{"result":{"messages":[{"openMessageId":"msg-1","openConversationId":"cid","content":"` + encrypted + `"}],"hasMore":false}}`,
+			"get_message_crypto_policy":     `{"result":{"mode":"required"}}`,
+			"batch_ding_decrypt_messages":   `{"result":{"items":[{"messageId":"msg-1","status":"success","plaintextContent":"明文"}]}}`,
+		}}
+		got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand, "message", "list-all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := json.Unmarshal([]byte(got), &result); err != nil {
+			t.Fatal(err)
+		}
+		messages := result["result"].(map[string]any)["messages"].([]any)
+		if len(messages) != 1 || messages[0].(map[string]any)["content"] != "明文" ||
+			result["decryptedCount"] != float64(1) {
+			t.Fatalf("expected one decrypted flat message, got %s", got)
+		}
+	})
+
+	t.Run("writeback requires a permitted conversation and message pair", func(t *testing.T) {
+		SetChatCryptoClient(newCryptoClient())
+		caller := &imReadResultCaller{
+			responses: map[string]string{
+				"search_messages_by_time_range": `{"result":{"messages":[
+					{"openMessageId":"shared","openConversationId":"allowed","content":"` + encrypted + `"},
+					{"openMessageId":"shared","openConversationId":"denied","content":"` + encrypted + `"},
+					{"openMessageId":"shared","openConversationId":"allowed","content":"keep existing text"}
+				],"hasMore":false}}`,
+				"batch_ding_decrypt_messages": `{"result":{"items":[
+					{"messageId":"shared","conversationId":"allowed","plaintextContent":"allowed text"},
+					{"messageId":"shared","conversationId":"denied","plaintextContent":"invalid response"},
+					{"messageId":"shared","plaintextContent":"ambiguous response"}
+				]}}`,
+			},
+			policies: map[string]string{
+				"allowed": `{"result":{"mode":"required"}}`,
+				"denied":  `{"result":{"mode":"off"}}`,
+			},
+		}
+		got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand, "message", "list-all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := json.Unmarshal([]byte(got), &result); err != nil {
+			t.Fatal(err)
+		}
+		messages := result["result"].(map[string]any)["messages"].([]any)
+		for index, want := range []string{"allowed text", encrypted, "keep existing text"} {
+			if message := messages[index].(map[string]any); message["content"] != want {
+				t.Fatalf("messages[%d] = %#v, want content %q", index, message, want)
+			}
+		}
+		if result["decryptCandidateCount"] != float64(2) || result["decryptAllowedCount"] != float64(1) || result["decryptedCount"] != float64(1) ||
+			result["decryptFailedCount"] != float64(1) || result["partial"] != true {
+			t.Fatalf("unexpected decrypt ledger: %s", got)
+		}
+	})
+
+	t.Run("single page falls back to group conversation identity", func(t *testing.T) {
+		SetChatCryptoClient(newCryptoClient())
+		caller := &imReadResultCaller{responses: map[string]string{
+			"search_messages_by_time_range": payload,
+			"get_message_crypto_policy":     `{"result":{"mode":"required"}}`,
+			"batch_ding_decrypt_messages":   `{"result":{"items":[{"messageId":"msg-1","status":"success","plaintextContent":"明文","keyVersion":2}]}}`,
+		}}
+		got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand, "message", "list-all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(caller.calls, []imReadResultCall{
+			{productID: "chat", toolName: "search_messages_by_time_range"},
+			{productID: "im", toolName: "get_message_crypto_policy"},
+			{productID: "im", toolName: "batch_ding_decrypt_messages"},
+		}) {
+			t.Fatalf("calls = %#v", caller.calls)
+		}
+		items, _ := caller.args["items"].([]map[string]any)
+		if len(items) != 1 || items[0]["messageId"] != "msg-1" || items[0]["conversationId"] != "cid" {
+			t.Fatalf("batch decrypt items = %#v, want the group conversation identity fallback", caller.args)
+		}
+		var result map[string]any
+		if err := json.Unmarshal([]byte(got), &result); err != nil {
+			t.Fatalf("decode command output: %v\noutput: %s", err, got)
+		}
+		first := firstGroupedChatMessage(result)
+		if first["content"] != "明文" || first["contentDecrypted"] != true || first["dingKeyVersion"] != float64(2) {
+			t.Fatalf("decrypted grouped message = %#v", first)
+		}
+		if result["decryptCandidateCount"] != float64(1) || result["decryptAllowedCount"] != float64(1) ||
+			result["decryptedCount"] != float64(1) || result["decryptFailedCount"] != float64(0) {
+			t.Fatalf("decrypt ledger = %#v", result)
+		}
+		if result["partial"] == true {
+			t.Fatalf("fully decrypted output must not be partial: %#v", result)
+		}
+	})
+
+	t.Run("page all decrypts aggregated conversations", func(t *testing.T) {
+		SetChatCryptoClient(newCryptoClient())
+		caller := &imReadResultCaller{responses: map[string]string{
+			"search_messages_by_time_range": payload,
+			"get_message_crypto_policy":     `{"result":{"mode":"required"}}`,
+			"batch_ding_decrypt_messages":   `{"result":{"items":[{"messageId":"msg-1","status":"success","plaintextContent":"明文"}]}}`,
+		}}
+		got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand, "message", "list-all", "--page-all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(caller.calls, []imReadResultCall{
+			{productID: "chat", toolName: "search_messages_by_time_range"},
+			{productID: "im", toolName: "get_message_crypto_policy"},
+			{productID: "im", toolName: "batch_ding_decrypt_messages"},
+		}) {
+			t.Fatalf("calls = %#v", caller.calls)
+		}
+		var result map[string]any
+		if err := json.Unmarshal([]byte(got), &result); err != nil {
+			t.Fatalf("decode command output: %v\noutput: %s", err, got)
+		}
+		first := firstGroupedChatMessage(result)
+		if first["content"] != "明文" || first["contentDecrypted"] != true {
+			t.Fatalf("decrypted aggregated message = %#v", first)
+		}
+		if result["decryptCandidateCount"] != float64(1) || result["decryptedCount"] != float64(1) {
+			t.Fatalf("decrypt ledger = %#v", result)
+		}
+		paging, ok := result["paging"].(map[string]any)
+		if !ok || paging["pages"] != float64(1) {
+			t.Fatalf("paging = %#v", result["paging"])
+		}
+	})
+
+	t.Run("policy off keeps ciphertext and marks partial", func(t *testing.T) {
+		SetChatCryptoClient(newCryptoClient())
+		caller := &imReadResultCaller{responses: map[string]string{
+			"search_messages_by_time_range": payload,
+			"get_message_crypto_policy":     `{"result":{"mode":"off","reason":"org_crypto_disabled"}}`,
+		}}
+		got, err := executeIMReadCommand(t, caller, []string{"dws", "chat"}, newChatCommand, "message", "list-all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(caller.calls) != 2 {
+			t.Fatalf("calls = %#v, want search plus policy only", caller.calls)
+		}
+		var result map[string]any
+		if err := json.Unmarshal([]byte(got), &result); err != nil {
+			t.Fatalf("decode command output: %v\noutput: %s", err, got)
+		}
+		first := firstGroupedChatMessage(result)
+		if first["content"] != encrypted || first["contentDecrypted"] == true {
+			t.Fatalf("policy-off message = %#v", first)
+		}
+		if result["decryptFailedCount"] != float64(1) || result["partial"] != true {
+			t.Fatalf("policy-off ledger = %#v", result)
 		}
 	})
 }
@@ -1438,4 +1659,48 @@ func TestCrossPlatformCoverageAtomicChatListDecryptsQuotedMessage(t *testing.T) 
 			t.Fatalf("failed quote should preserve ciphertext and expose displayText: %#v", quote)
 		}
 	})
+}
+
+func TestCrossPlatformCoverageChatMessageListBatchLimitExceededClassification(t *testing.T) {
+	old := chatCryptoClient
+	t.Cleanup(func() { chatCryptoClient = old })
+
+	const encrypted = "SwzNkAraDE6lUHUNlVT3mjFdbxL6dWvmt77XtjACdpJx9VFibzTbW9KtDbkzGOYP||2||1||1"
+	SetChatCryptoClient(&messagecrypto.Client{
+		Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+			return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+			return &messagecrypto.Session{Cipher: imReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  messagecrypto.NewPolicyCache(nil),
+	})
+	limitErr := errors.New(`{"success":false,"errorCode":"CRYPTO_BATCH_LIMIT_EXCEEDED",` +
+		`"errorMsg":"批量解密条数超过服务端上限，请按 maxBatchSize 分批提交后重试: actualCount=2, maxBatchSize=1"}`)
+	caller := &imReadResultCaller{
+		responses: map[string]string{"get_message_crypto_policy": `{"result":{"mode":"required"}}`},
+		errors:    map[string]error{"batch_ding_decrypt_messages": limitErr},
+	}
+	InitDeps(caller)
+	ledger := decryptProjectedChatMessagesByPolicy(&cobra.Command{}, []map[string]any{
+		{"openMessageId": "msg-1", "openConversationId": "cid", "content": encrypted},
+		{"openMessageId": "msg-2", "openConversationId": "cid", "content": encrypted},
+	})
+
+	if ledger["decryptFailedCount"] != 2 || ledger["partial"] != true || ledger["decryptedCount"] != 0 {
+		t.Fatalf("ledger = %#v", ledger)
+	}
+	failures, _ := ledger["decryptFailures"].([]map[string]any)
+	if len(failures) != 2 || failures[0]["messageId"] != "msg-1" || failures[1]["messageId"] != "msg-2" {
+		t.Fatalf("unexpected failures: %#v", failures)
+	}
+	for _, failure := range failures {
+		if failure["reason"] != chatmsg.ReasonBatchDecryptLimitExceeded || failure["actualCount"] != 2 || failure["maxBatchSize"] != 1 {
+			t.Fatalf("failure = %#v", failure)
+		}
+		if hint, _ := failure["hint"].(string); !strings.Contains(hint, "分批") {
+			t.Fatalf("failure = %#v", failure)
+		}
+	}
 }

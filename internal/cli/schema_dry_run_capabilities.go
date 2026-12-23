@@ -15,6 +15,7 @@ package cli
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -134,11 +135,11 @@ func loadReviewedDryRunCapabilities() (map[string]contract.DryRunSpec, error) {
 			mergeErr = fmt.Errorf("declared dry-run capability %s has non-contract.DryRunSpec value", canonical)
 			return false
 		}
-		if manual, exists := out[canonical]; exists && manual != spec {
+		if manual, exists := out[canonical]; exists && !reflect.DeepEqual(manual, spec) {
 			mergeErr = fmt.Errorf("dry-run capability %s declared as %#v conflicts with manual reviewed entry %#v", canonical, spec, manual)
 			return false
 		}
-		out[canonical] = spec
+		out[canonical] = spec.Clone()
 		return true
 	})
 	if mergeErr != nil {
@@ -176,7 +177,7 @@ func ValidateReviewedDryRunCapabilityDelivery(registry SchemaRegistry) error {
 			problems = append(problems, fmt.Sprintf("reviewed dry-run capability %s is missing from final Schema", canonical))
 			continue
 		}
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			problems = append(problems, fmt.Sprintf("Schema dry-run capability %s = %#v, want %#v", canonical, got, want))
 		}
 	}

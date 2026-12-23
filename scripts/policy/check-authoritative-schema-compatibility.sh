@@ -475,8 +475,16 @@ HOME="$TMP_ROOT/stable-home" DWS_LANG=zh \
 HOME="$TMP_ROOT/candidate-home" DWS_LANG=zh \
 	"$CANDIDATE_BIN" schema --all --format json >"$CANDIDATE_RAW"
 
-"$CHECKER" --normalize "$BASE_RAW" >"$BASELINE"
-"$CHECKER" --normalize "$STABLE_RAW" >"$STABLE_BASELINE"
+EFFECTIVE_BASE_RAW="$BASE_RAW"
+EFFECTIVE_STABLE_RAW="$STABLE_RAW"
+EFFECTIVE_CANDIDATE_RAW="$CANDIDATE_RAW"
+policy_locate_product_gray_migration
+if [ "$product_gray_approval" = true ]; then
+	policy_prepare_product_gray_migration
+fi
+
+"$CHECKER" --normalize "$EFFECTIVE_BASE_RAW" >"$BASELINE"
+"$CHECKER" --normalize "$EFFECTIVE_STABLE_RAW" >"$STABLE_BASELINE"
 
 check_parameter_declarations() {
 	[ "$CHECK_PARAMETER_DECLARATIONS" = true ] || return 0
@@ -485,7 +493,7 @@ check_parameter_declarations() {
 	# This validates the new policy/plan for human review, never replaces the old
 	# checker, and must be built before installing the base-owned snapshot helper.
 	printf '%s\n' 'validating pending Schema parameter declarations (no bootstrap authorization)'
-	"$PARAMETER_DECLARATION_CHECKER" --check "$BASELINE" --current "$CANDIDATE_RAW" \
+	"$PARAMETER_DECLARATION_CHECKER" --check "$BASELINE" --current "$EFFECTIVE_CANDIDATE_RAW" \
 		--approved-schema-parameter-migrations "$EMPTY_MANIFEST" \
 		--candidate-schema-parameter-migrations "$CANDIDATE_WORKTREE/$PARAMETER_MIGRATION_MANIFEST_REL" \
 		--parameter-migration-base-schema "$BASELINE" \
@@ -506,13 +514,14 @@ check_schema_contract() {
 	fi
 	printf 'checking complete Schema contract against %s %s\n' \
 		"$historical_kind" "$historical_ref"
-	"$CHECKER" --check "$historical_baseline" --current "$CANDIDATE_RAW" "$@"
+	"$CHECKER" --check "$historical_baseline" --current "$EFFECTIVE_CANDIDATE_RAW" "$@"
 }
 
 if [ "$USE_MIGRATION_GOVERNANCE" = false ]; then
 	check_schema_contract "PR merge-base" "$BASE_REF" "$BASELINE"
 	check_schema_contract "stable" "$STABLE_REF" "$STABLE_BASELINE"
 	check_parameter_declarations
+	policy_check_pending_product_gray_migration "$BASE_RAW" "$STABLE_RAW" "$CANDIDATE_RAW"
 	exit 0
 fi
 
@@ -575,3 +584,4 @@ check_with_migrations() {
 check_with_migrations "PR merge-base" "$BASE_REF" "$BASELINE"
 check_with_migrations "stable" "$STABLE_REF" "$STABLE_BASELINE"
 check_parameter_declarations
+policy_check_pending_product_gray_migration "$BASE_RAW" "$STABLE_RAW" "$CANDIDATE_RAW"

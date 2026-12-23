@@ -146,11 +146,11 @@ func newContextManagementCommand(runtime *contextRuntime, s contextManagementSpe
 	var constraints []corecmd.Constraint
 	switch s.tool {
 	case contextSetProfileUpdateTool:
-		long = s.short + "。只修改显式提供的资料字段。省略 --wiki-learning-instructions 保留原规则，传 {} 清空，传非空对象整体替换。修改后用 ec stat 回读。规则用于后续 Wiki 学习，编辑不会触发重建。规则入参适用于支持 Wiki 学习规则的 Dataset 空间，并依赖已上架的规则对象契约。"
+		long = s.short + "。只修改显式提供的资料字段。省略 --wiki-learning-instructions 保留原规则，传 {} 清空，传非空对象整体替换。修改后用 ec stat 回读。仅对后续构建生效时，保存规则即可。用户确认按新规则重建已有 Wiki 时，保存成功后再用 ec wiki rebuild。规则入参适用于支持 Wiki 学习规则的 Dataset 空间。"
 	case contextSourceRemoveTool:
 		long = s.short + "。Dataset 空间按空间 ID 和来源 ID 移除，可省略 --expected-generation；其他空间省略时读取最新配置代次。"
 	case contextACLGrantTool:
-		long = s.short + "。--bindings 接受 1～50 条 JSON 授权。spaceRole 可选 SPACE_MEMBER、KNOWLEDGE_CONTRIBUTOR、SPACE_ADMIN。contentVisibility 可选 SOURCE_ACL（已有原文权限）或 SPACE_ALL（空间全部知识）。示例只展示结构，提交前将 123 替换为当前组织内实际存在且与 principal.type 匹配的主体 ID。--dry-run 只检查和展示请求结构，服务端校验实际主体及授权条件。结构示例 " + contextACLGrantExample
+		long = s.short + "。--bindings 接受 1～50 条 JSON 授权。spaceRole 可选 SPACE_MEMBER、KNOWLEDGE_CONTRIBUTOR、SPACE_ADMIN。contentVisibility 可选 SOURCE_ACL（已有原文权限）或 SPACE_ALL（空间全部知识）。先用 dws ec acl ls 核对现有授权，写后回读。USER 示例中的 123 须替换为目标组织中被授权人的钉钉原生 UID，不能凭数字格式把工号或通讯录 userId 当作 UID。--dry-run 只检查和展示请求结构，不核实身份。人员授权示例 " + contextACLGrantExample
 	case contextACLUpdateTool:
 		long = s.short + "。可选一项或同时修改两项；只指定一项时读取同一版本的原授权，保留另一项。版本冲突时重新核对授权。"
 		constraints = []corecmd.Constraint{{Kind: corecmd.AtLeastOne, Flags: []string{"space-role", "content-visibility"}}}

@@ -94,7 +94,7 @@ func TestCrossPlatformCoverageDocVerificationMetadataAndMissingContent(t *testin
 	if summary["kind"] != "metadata" || summary["nodeId"] != "node-1" || summary["revision"] != 3 {
 		t.Fatalf("metadata summary = %#v", summary)
 	}
-	if got := matchingDocumentContent(map[string]any{"markdown": "old"}, "new", "overwrite", "markdown"); got != "" {
+	if got := matchDocContent(map[string]any{"markdown": "old"}, "new", "overwrite", "markdown").candidate; got != "" {
 		t.Fatalf("unexpected matching content = %q", got)
 	}
 }
@@ -359,7 +359,7 @@ func TestCrossPlatformCoverageMarkdownSemanticDifferencesRemainStrict(t *testing
 		{name: "inline code", left: "`sales_data`", right: "`sales\\_data`"},
 		{name: "fenced code", left: "```\nsales_data\n```", right: "```\nsales\\_data\n```"},
 		{name: "link destination", left: "[source](https://example.com/a)", right: "[source](https://example.com/b)"},
-		{name: "table alignment", left: "|a|\n|---|\n|x|", right: "|a|\n|:---|\n|x|"},
+		{name: "table alignment", left: "|a|\n|---:|\n|x|", right: "|a|\n|:---|\n|x|"},
 		{name: "table columns", left: "|a|b|\n|---|---|\n|x|y|", right: "|a|\n|---|\n|x|"},
 		{name: "table content", left: "|a|\n|---|\n|x|", right: "|a|\n|---|\n|y|"},
 	} {
@@ -1056,5 +1056,38 @@ func TestCrossPlatformCoverageDocMentionPairingRequiresBijection(t *testing.T) {
 	}
 	if got := docFingerprintLinkDestination("open\x00link:bare"); got != "bare" {
 		t.Fatalf("a token without a title separator must still yield its destination: %q", got)
+	}
+}
+
+func verifyUpdatedDocumentContent(value any, expected, mode, format string) bool {
+	return matchDocContent(value, expected, mode, format).ok
+}
+func markdownSemanticallyEquivalent(actual, expected string) bool {
+	ok, _ := compareDocMarkdown(actual, expected, false)
+	return ok
+}
+func markdownSemanticallyEndsWith(actual, expected string) bool {
+	ok, _ := compareDocMarkdown(actual, expected, true)
+	return ok
+}
+
+func markdownServiceSemanticFingerprint(source string) (string, bool) {
+	tokens, ok := markdownServiceSemanticTokens(source)
+	return strings.Join(tokens, ";"), ok
+}
+func TestCrossPlatformCoverageDocCreateTableProjection(t *testing.T) {
+	authored := docMentionAuthored + "\n\n| Name | Amount |\n| :--- | ---: |\n| A | 50 |"
+	actual := "# Generated title\n\n" + docMentionServer + "\n\n| Name | Amount |\n| --- | ---: |\n| A | 50 |"
+	caller := &docCoverageCaller{responses: map[string][]map[string]any{"create_document": {{"nodeId": "N"}}, "get_document_content": {{"markdown": actual}}}}
+	out := runDocCoverageEnvelope(t, Create, caller, "--name", "Generated title", "--content", authored, "--yes")
+	warnings, _ := out["warnings"].([]any)
+	if out["ok"] != true || len(warnings) != 2 || !strings.Contains(warnings[1].(string), "列对齐") {
+		t.Fatalf("create receipt: %v", out)
+	}
+	if matchDocContent(map[string]any{"markdown": strings.Replace(actual, "50", "5", 1)}, authored, "overwrite", "markdown").ok {
+		t.Fatal("changed amount accepted")
+	}
+	if lostTableAlignment("open\x00table:none", "open\x00table:left,right") {
+		t.Fatal("lost column accepted")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 const mailCompositeReason = "Reviewed Mail Shortcut composite: the executable CLI owns strict response validation, pagination evidence, stable-identity checks, output projection, and confirmation; no single MCP interface represents the complete command contract."
@@ -27,7 +28,7 @@ func mailCollectionResult(collection, description string) *contract.ResultSpec {
 		Outcomes:       []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		SensitivePaths: mailCollectionSensitivePaths(collection),
 		DataSchema: json.RawMessage(fmt.Sprintf(
-			`{"type":"object","description":%q,"properties":{"count":{"type":"integer","minimum":0,"description":"当前响应中的有效记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"严格校验后的邮件业务记录",%s,"additionalProperties":true}}},"required":["count",%q],"additionalProperties":false}`,
+			`{"type":"object","description":%q,"properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","minimum":0,"description":"当前响应中的有效记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"严格校验后的邮件业务记录",%s,"additionalProperties":true}}},"required":["count",%q],"additionalProperties":false}`,
 			description, collection, description, identity, collection,
 		)),
 	}
@@ -457,7 +458,7 @@ func mailCollectionPayload(collection string, items []map[string]any, complete b
 }
 
 func mailBusinessCollectionPayload(collection string, items []map[string]any) map[string]any {
-	return map[string]any{"count": len(items), collection: items}
+	return collabpaging.Single(map[string]any{"count": len(items), collection: items}, true)
 }
 
 // mailOutputPage preserves legacy payload compatibility while keeping cursor

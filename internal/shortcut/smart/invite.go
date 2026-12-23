@@ -34,11 +34,9 @@ var Invite = shortcut.Shortcut{
 	Service:     "calendar",
 	Command:     "+invite",
 	Product:     "calendar",
-	Description: "按姓名把参会人加入已有日程（自动解析 userId 后批量添加）",
-	Intent: "当你已经有一个日程（知道 eventId），想按姓名把几位同事拉进来当参会人时使用；" +
-		"内部先把 --with 里每个姓名解析成唯一 userId，再一次性把他们全部加到 --event 指定的日程里。" +
-		"会真实修改日程并发出参会邀请。",
-	Risk: shortcut.RiskWrite,
+	Description: "按姓名或 userId 批量向已有日程添加参会人",
+	Intent:      "已有 eventId 且要批量添加参会人时使用。--with 接受姓名或 userId，重名时传 userId。--dry-run 通过 invitees 回显姓名(userId)。",
+	Risk:        shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium",
 		Confirmation: "user_required", Idempotency: "unknown",
@@ -51,15 +49,15 @@ var Invite = shortcut.Shortcut{
 			CLIPath:        "calendar +invite",
 			PrimaryCLIPath: "calendar +invite",
 		},
-		Description: "按姓名把参会人加入已有日程（自动解析 userId 后批量添加）",
+		Description: "按姓名或 userId 批量向已有日程添加参会人",
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "按姓名把参会人加入已有日程（自动解析 userId 后批量添加）",
-			UseWhen:      []string{"当你已经有一个日程（知道 eventId），想按姓名把几位同事拉进来当参会人时使用；内部先把 --with 里每个姓名解析成唯一 userId，再一次性把他们全部加到 --event 指定的日程里。会真实修改日程并发出参会邀请。"},
+			AgentSummary: "按姓名或 userId 批量向已有日程添加参会人",
+			UseWhen:      []string{"已有 eventId 且要批量添加参会人时使用。--with 接受姓名或 userId，重名时传 userId。--dry-run 通过 invitees 回显姓名(userId)。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples: []string{
 				"dws calendar +invite --event EVENT_ID --with 张三",
@@ -69,7 +67,7 @@ var Invite = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "event", Type: shortcut.FlagString, Desc: "已有日程的 eventId", Required: true},
-		{Name: "with", Type: shortcut.FlagString, Desc: "参会人姓名，逗号分隔", Required: true},
+		{Name: "with", Type: shortcut.FlagString, Desc: "参会人姓名或 userId，逗号分隔", Required: true},
 	},
 	Tips: []string{
 		`dws calendar +invite --event EVENT_ID --with 张三`,
@@ -83,7 +81,7 @@ var Invite = shortcut.Shortcut{
 
 		// Resolve every participant name to a unique userId first, so an
 		// unknown/ambiguous name fails before we touch the event.
-		var userIDs []string
+		var userIDs, invitees []string
 		for _, name := range strings.Split(rt.Str("with"), ",") {
 			name = strings.TrimSpace(name)
 			if name == "" {
@@ -94,9 +92,10 @@ var Invite = shortcut.Shortcut{
 				return err
 			}
 			userIDs = append(userIDs, user.userID)
+			invitees = append(invitees, personLabel(user))
 		}
 		if len(userIDs) == 0 {
-			return apperrors.NewValidation("--with 需要至少一个有效的参会人姓名")
+			return apperrors.NewValidation("--with 需要至少一个有效的参会人姓名或 userId")
 		}
 
 		preflight, err := rt.CallMCPData("calendar", "get_calendar_detail", map[string]any{"eventId": eventID})
@@ -113,6 +112,7 @@ var Invite = shortcut.Shortcut{
 				"executed":     false,
 				"eventId":      eventID,
 				"inviteeCount": len(userIDs),
+				"invitees":     invitees,
 			})
 		}
 

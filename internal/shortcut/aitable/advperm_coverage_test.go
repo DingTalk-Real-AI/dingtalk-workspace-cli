@@ -61,9 +61,9 @@ func TestCrossPlatformCoverageAdvpermShortcutsDispatchExactParameters(t *testing
 	}{
 		{
 			name:     "add members",
-			args:     []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":" U ","memberType":" 2 "}]`, "--yes"},
+			args:     []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":" 9223372036854775807 ","memberType":" 2 "}]`, "--yes"},
 			wantTool: "add_role_members",
-			wantArgs: map[string]any{"baseId": "B", "roleId": "R", "members": []any{map[string]any{"id": "U", "memberType": "2"}}},
+			wantArgs: map[string]any{"baseId": "B", "roleId": "R", "members": []any{map[string]any{"id": "9223372036854775807", "memberType": "2"}}},
 		},
 		{
 			name:     "replace cross org members preserves String and number",
@@ -155,7 +155,7 @@ func TestCrossPlatformCoverageAdvpermShortcutsDirectRouteSafety(t *testing.T) {
 		tool string
 		args []string
 	}{
-		{"add_role_members", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"U","memberType":"2"}]`}},
+		{"add_role_members", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":"2"}]`}},
 		{"update_role_members", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]", "--default-role-mode", "0"}},
 		{"copy_role", []string{"+role-copy", "--base-id", "B", "--source-role-id", "R"}},
 		{"query_user_roles", []string{"+role-query-user", "--base-id", "B"}},
@@ -207,7 +207,7 @@ func TestCrossPlatformCoverageAdvpermShortcutsProjectBusinessDataOnly(t *testing
 		name string
 		args []string
 	}{
-		{"add", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"U","memberType":"2"}]`, "--yes"}},
+		{"add", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":"2"}]`, "--yes"}},
 		{"update", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]", "--default-role-mode", "0", "--yes"}},
 		{"copy", []string{"+role-copy", "--base-id", "B", "--source-role-id", "R", "--yes"}},
 		{"query", []string{"+role-query-user", "--base-id", "B"}},
@@ -349,8 +349,10 @@ func TestCrossPlatformCoverageAdvpermShortcutValidationStopsBeforeMCP(t *testing
 		{"add empty member", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", "[{}]"}, "id 和 memberType"},
 		{"add numeric member type", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":2}]`}, "id 和 memberType"},
 		{"add numeric member id", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":12345,"memberType":"2"}]`}, "id 和 memberType"},
+		{"add negative uid", []string{"+role-members-add", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"-1","memberType":"2"}]`}, "--members[0].id"},
 		{"update missing members", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--default-role-mode", "0"}, "members"},
 		{"update null members", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--members", "null", "--default-role-mode", "0"}, "JSON"},
+		{"update mixed uids", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--members", `[{"id":"12345","memberType":"2"},{"id":"-1","memberType":"2"}]`, "--default-role-mode", "0"}, "--members[1].id"},
 		{"update missing default mode", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]"}, "default-role-mode"},
 		{"update invalid mode", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]", "--default-role-mode", "3"}, "仅支持"},
 		{"update missing custom default", []string{"+role-members-update", "--base-id", "B", "--role-id", "R", "--members", "[]", "--default-role-mode", "1"}, "default-role-id"},

@@ -137,3 +137,14 @@ func TestSuffixLooksLikeValue_UTF8FirstRune(t *testing.T) {
 		})
 	}
 }
+
+func TestCrossPlatformCoverageFlagSegments(t *testing.T) {
+	for _, suffix := range []string{"-id", "-identifier", "-name", "-foo-bar", "-"} {
+		if SuffixLooksLikeValue(suffix, "string", "", nil) {
+			t.Errorf("flag segment treated as glued value: %s", suffix)
+		}
+	}
+	if !SuffixLooksLikeValue("-10", "int", "", nil) || !SuffixLooksLikeValue("-2s", "duration", "", nil) {
+		t.Fatal("signed values no longer recognized")
+	}
+}

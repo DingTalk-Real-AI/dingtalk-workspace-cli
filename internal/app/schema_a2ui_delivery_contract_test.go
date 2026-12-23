@@ -32,4 +32,13 @@ func TestCrossPlatformCoverageA2UIDeliveryOptionsReachFinalSchema(t *testing.T) 
 	if atomic["summary"]["property"] != "summary" || atomic["support-forward"]["property"] != "supportForward" {
 		t.Errorf("MCP field mapping=%v", atomic)
 	}
+	for _, canonical := range []string{"chat.create_and_send_a2ui_card", "chat.shortcut_messages_send"} {
+		parameters := schemaContractMap(payload.Tools[canonical]["parameters"])
+		if parameters["summary-for-model"]["type"] != "string" || parameters["summary-for-model"]["required"] == true {
+			t.Errorf("%s optional model context parameter=%v", canonical, parameters["summary-for-model"])
+		}
+	}
+	if atomic["summary-for-model"]["property"] != "summaryForModel" {
+		t.Errorf("model context MCP mapping=%v", atomic["summary-for-model"])
+	}
 }

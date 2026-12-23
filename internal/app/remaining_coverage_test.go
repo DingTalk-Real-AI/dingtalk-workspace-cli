@@ -83,7 +83,7 @@ func TestCrossPlatformCoverageRunnerPluginStdioAndDryRunErrorCoverage(t *testing
 		t.Fatal("nil runtime runner error = nil")
 	}
 	t.Setenv(authpkg.AgentCodeEnv, "codex")
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv(envDingtalkAgent, "agent")
 	t.Setenv(envDingtalkTraceID, "trace")
 	t.Setenv(envDingtalkMessageID, "message")

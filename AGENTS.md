@@ -37,10 +37,10 @@ identity from this binary's live declarations, writes authenticated disk
 shards, and later processes load that local identity then verify digests
 before reading protobuf. A missing sidecar generates then uses the cache;
 it is not a permanent live-only mode. Plugins that change the command
-surface delegate cache assembly and repair to an isolated child process
-using the pristine environment captured before plugin registration; the parent
-process does not assemble cache directly, while reading, repairing, and
-publishing authenticated cache remains fully active. Plugin commands never
+surface normally delegate cache assembly and repair to an isolated child process
+using the pristine environment captured before plugin registration. If that
+child cannot start or is killed, the parent uses the same declaration-only
+root to assemble the cache. Child errors and timeouts propagate. Plugin commands never
 enter the Schema surface, cached or live. Tests may also inject identity via
 `RegisterSchemaCacheOptions`.
 See `docs/rfc-schema-runtime-cache.md` for the single RFC covering the
@@ -69,10 +69,11 @@ Schema contract) keep separate authorities — do not merge them with
 - 第三阶段 CI 门禁覆盖框架拥有的参数校验边界：Cobra `Args`、flag parser、
   required/group constraint、`corecmd.Spec.Validate` 和 metadata-only
   `LeafSpec.Validate` 均须保持 `validation` / exit code 3。命令自有的
-  `PreRunE` / `RunE` 不是自动归类边界，其中的参数校验必须显式使用
-  `internal/errors.NewValidation`；框架权威校验阶段可通过
-  `internal/errors.NormalizeValidation` 统一转换。禁止在输出层根据错误文案
-  猜测类别，已分类错误及取消/超时错误必须原样透传。
+  `PreRunE` / `RunE` 中优先用 `internal/errors.NewValidation` 声明参数校验。
+  MCP/Composite 命令的两类 hook 共用单次调用状态，在远端派发前将未分类的
+  输入错误归为 validation。框架权威校验阶段使用
+  `internal/errors.NormalizeValidation`。已分类错误、本机 I/O、取消和超时
+  保留原有含义，输出层使用结构化类别。
 - 参数校验执行由 `corecmd.WithValidation(validate, next)` 编排：Validate 失败时
   不调用 next，next 的业务错误原样透传。Tier1 与 metadata-only Tier2 共用该边界。
   `corecmd.New` 只构造命令；独立执行前必须在完成挂载后调用一次

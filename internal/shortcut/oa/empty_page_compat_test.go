@@ -22,6 +22,7 @@ func TestCrossPlatformCoverageOAEmptyPageCompatibilityEnvelope(t *testing.T) {
 		args        []string
 	}{
 		{ListPending, "get_todo_tasks", "instances", []string{"--start", "1785513600000", "--end", "1788191999000", "--page", "2"}},
+		{ListCc, "get_noticed_instances", "instances", nil},
 		{ListExecuted, "get_done_tasks", "instances", []string{"--page", "2"}},
 		{ListSubmitted, "get_submitted_instances", "instances", []string{"--page", "2"}},
 		{PendingApprovals, "get_todo_tasks", "pending", nil},
@@ -99,17 +100,16 @@ func TestCrossPlatformCoverageOAEmptyPageCompatibilityPreservesValidation(t *tes
 		{ListSubmitted, "get_submitted_instances", nil},
 	} {
 		for name, response := range map[string]string{
-			"nonempty missing hasMore": `{"success":true,"result":{"values":[{"processInstanceId":"i"}]}}`,
-			"missing success":          `{"result":{"values":[]}}`,
-			"business failure":         `{"success":false,"result":{"values":[]}}`,
-			"missing values":           `{"success":true,"result":{}}`,
-			"null values":              `{"success":true,"result":{"values":null}}`,
-			"object values":            `{"success":true,"result":{"values":{}}}`,
-			"bad item":                 `{"success":true,"result":{"values":[{}]}}`,
-			"null hasMore":             `{"success":true,"result":{"values":[],"hasMore":null}}`,
-			"string hasMore":           `{"success":true,"result":{"values":[],"hasMore":"false"}}`,
-			"continuation conflict":    `{"success":true,"result":{"values":[],"nextCursor":"2"}}`,
-			"malformed continuation":   `{"success":true,"result":{"values":[],"nextCursor":false}}`,
+			"missing success":        `{"result":{"values":[]}}`,
+			"business failure":       `{"success":false,"result":{"values":[]}}`,
+			"missing values":         `{"success":true,"result":{}}`,
+			"null values":            `{"success":true,"result":{"values":null}}`,
+			"object values":          `{"success":true,"result":{"values":{}}}`,
+			"bad item":               `{"success":true,"result":{"values":[{}]}}`,
+			"null hasMore":           `{"success":true,"result":{"values":[],"hasMore":null}}`,
+			"string hasMore":         `{"success":true,"result":{"values":[],"hasMore":"false"}}`,
+			"continuation conflict":  `{"success":true,"result":{"values":[],"nextCursor":"2"}}`,
+			"malformed continuation": `{"success":true,"result":{"values":[],"nextCursor":false}}`,
 		} {
 			t.Run(test.declaration.Command+"/"+name, func(t *testing.T) {
 				caller := &oaCoverageCaller{responses: map[string][]string{test.tool: {response}}}
@@ -127,7 +127,6 @@ func TestCrossPlatformCoverageOAEmptyPageCompatibilityPreservesValidation(t *tes
 		tool        string
 		response    string
 	}{
-		{ListCc, "get_noticed_instances", `{"success":true,"result":{"values":[]}}`},
 		{ListForms, "list_user_visible_process", `{"success":true,"result":{"processCodeList":[]}}`},
 	} {
 		t.Run("unconfirmed endpoint/"+test.tool, func(t *testing.T) {

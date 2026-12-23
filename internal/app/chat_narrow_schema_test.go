@@ -6,6 +6,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,13 @@ import (
 )
 
 func TestCrossPlatformCoverageChatNarrowSchemaReplacesRoutineHelp(t *testing.T) {
+	markdownSensitivePaths := []string{
+		"messages.markdownTitle",
+		"messages.quotedMessage.markdownTitle",
+		"messages.forwarded.markdownTitle",
+		"messages.forwarded",
+		"messages.thread.replies",
+	}
 	for _, testCase := range []struct {
 		path             string
 		parameters       []string
@@ -35,14 +43,20 @@ func TestCrossPlatformCoverageChatNarrowSchemaReplacesRoutineHelp(t *testing.T) 
 			pagination:       true,
 		},
 		{
-			path:             "chat +chat-messages",
-			parameters:       []string{"group", "user", "time", "page-all"},
-			resultProperties: []string{"messages", "messages[].messageId", "messages[].conversationId", "messages[].sender", "messages[].text", "messages[].createTime", "complete", "nextActions"},
+			path:       "chat +chat-messages",
+			parameters: []string{"group", "user", "time", "page-all"},
+			resultProperties: []string{
+				"messages", "messages[].messageId", "messages[].conversationId", "messages[].sender",
+				"messages[].text", "messages[].createTime", "messages[].thread.replies[].markdownTitle",
+				"complete", "nextActions",
+			},
+			sensitivePaths: markdownSensitivePaths,
 		},
 		{
 			path:             "chat +search-msg",
 			parameters:       []string{"query", "group", "sender", "days", "cursor"},
 			resultProperties: []string{"messages", "messages[].messageId", "messages[].conversationId", "messages[].sender", "messages[].text", "messages[].createTime", "complete", "warnings", "resourceDownloads", "nextActions"},
+			sensitivePaths:   markdownSensitivePaths,
 			pagination:       true,
 		},
 		{
@@ -121,15 +135,56 @@ func TestCrossPlatformCoverageChatNarrowSchemaReplacesRoutineHelp(t *testing.T) 
 					t.Errorf("%s declared Result missing property %q", testCase.path, propertyPath)
 				}
 			}
-			if len(testCase.sensitivePaths) > 0 {
-				got := make(map[string]bool)
-				for _, path := range normalized.SensitivePaths {
-					got[path] = true
+			for _, path := range testCase.sensitivePaths {
+				if !slices.Contains(normalized.SensitivePaths, path) {
+					t.Errorf("%s Result missing sensitive path %q", testCase.path, path)
 				}
-				for _, path := range testCase.sensitivePaths {
-					if !got[path] {
-						t.Errorf("%s Result missing sensitive path %q", testCase.path, path)
-					}
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChatReactionIDResultSchema(t *testing.T) {
+	for _, path := range []string{"chat +messages-list", "chat +chat-messages", "chat +search-msg", "chat +messages-mget"} {
+		t.Run(path, func(t *testing.T) {
+			root := NewRootCommand()
+			var stdout bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(&stdout)
+			root.SetArgs([]string{"schema", "--cli-path", path, "--compact", "--jq", ".description", "--format", "json"})
+			if err := root.Execute(); err != nil {
+				t.Fatalf("narrow Schema for %q: %v\n%s", path, err, stdout.String())
+			}
+			var description string
+			if err := json.Unmarshal(stdout.Bytes(), &description); err != nil {
+				t.Fatalf("decode narrow Schema description: %v\n%s", err, stdout.String())
+			}
+			for _, field := range []string{"reactions.details", "emotionId", "backgroundId"} {
+				if !strings.Contains(description, field) {
+					t.Errorf("Schema description missing %q: %s", field, description)
+				}
+			}
+
+			command, remaining, err := root.Find(strings.Fields(path))
+			if err != nil || command == nil || len(remaining) != 0 || !command.Runnable() {
+				t.Fatalf("Result declaration route %q does not bind: command=%v remaining=%v err=%v", path, command, remaining, err)
+			}
+			final, ok := contractfinal.RuntimeContractFinal(command)
+			if !ok || final.Result == nil {
+				t.Fatalf("%s missing declared Result: %#v", path, final)
+			}
+			normalized, err := contract.NormalizeResultSpec(final.Result, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var schema map[string]any
+			if err := json.Unmarshal(normalized.DataSchema, &schema); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"emotionId", "backgroundId"} {
+				property := "messages[].reactions.details[]." + id
+				if !resultSchemaHasProperty(schema, property) {
+					t.Errorf("declared Result missing %q", property)
 				}
 			}
 		})

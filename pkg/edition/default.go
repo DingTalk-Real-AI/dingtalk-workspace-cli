@@ -37,9 +37,9 @@ func defaultHooks() *Hooks {
 			base["claw-type"] = DefaultOSSClawType
 			return base
 		},
-		StaticServers:     openStaticServers,
-		SupplementServers: openSupplementServers,
-		VisibleProducts:   openVisibleProducts,
+		StaticServers:     defaultStaticServers,
+		SupplementServers: defaultSupplementServers,
+		VisibleProducts:   defaultVisibleProducts,
 	}
 }
 
@@ -97,6 +97,15 @@ func openSupplementServers() []ServerInfo {
 			Endpoint: "https://mcp-gw.dingtalk.com/server/1b382233a46b7208b9adeb2396bcaac5ffc344b97502f11dea0a3eaa13853e5f",
 			Prefixes: []string{"outbound-call"},
 		},
+		{
+			// 服务窗 MCP 登记在正式网关 mcp-gw 上（server/11126），实例与组织
+			// 由网关按调用者登录身份解析，端点里不能带 access_key。只登记端点
+			// （helper-only），工具名由 helpers 显式声明为 service-window
+			// 产品树的叶子命令（本期 16 个，文章创作类待素材能力就绪后恢复）。
+			ID:       "service-window",
+			Name:     "钉钉服务窗",
+			Endpoint: "https://mcp-gw.dingtalk.com/server/11126",
+		},
 	}
 }
 
@@ -116,7 +125,7 @@ func openStaticServers() []ServerInfo {
 
 func openVisibleProducts() []string {
 	servers := openStaticServers()
-	out := make([]string, 0, len(servers)+1)
+	out := make([]string, 0, len(servers)+2)
 	seen := make(map[string]bool, len(servers))
 	for _, server := range servers {
 		if server.ID == "" || seen[server.ID] {
@@ -129,6 +138,9 @@ func openVisibleProducts() []string {
 	// It has no single static endpoint but still belongs in product navigation.
 	if !seen["ec"] {
 		out = append(out, "ec")
+	}
+	if !seen["conference"] {
+		out = append(out, "conference")
 	}
 	return out
 }

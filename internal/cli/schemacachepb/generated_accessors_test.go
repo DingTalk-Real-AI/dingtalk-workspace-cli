@@ -16,7 +16,7 @@ func TestCrossPlatformCoverageGeneratedSchemaCacheAccessors(t *testing.T) {
 		String() string
 		Number() protoreflect.EnumNumber
 	}{
-		DTOVersion_DTO_VERSION_V5, DTOVersion(99),
+		DTOVersion_DTO_VERSION_V5, DTOVersion_DTO_VERSION_V6, DTOVersion_DTO_VERSION_V7, DTOVersion(99),
 		OverviewSummaryKind_OVERVIEW_SUMMARY_KIND_USE_WHEN, OverviewSummaryKind(99),
 		ResultOutcome_RESULT_OUTCOME_SUCCESS, ResultOutcome(99),
 		ExampleDispositionMode_EXAMPLE_DISPOSITION_MODE_CONTRACT_ONLY, ExampleDispositionMode(99),
@@ -83,11 +83,18 @@ func TestCrossPlatformCoverageGeneratedSchemaCacheAccessors(t *testing.T) {
 		&ToolSpec{Identity: &ToolIdentity{Name: "run"}, Display: "D", Title: "T", Description: "d", MetadataSource: "c", Parameters: &ParameterList{}, Constraints: &Constraints{}, Positionals: &PositionalList{}, DryRun: &DryRun{}, Result: &Result{}, Pagination: &Pagination{}, Safety: &Safety{}, Interface: &Interface{}, Selection: &Selection{}, FieldProvenance: &ProvenanceList{}},
 		&ParameterList{Items: []*ParameterSpec{{Name: "n"}}},
 		&ParameterSpec{Name: "n", Type: "string", Description: "d", Property: "p", Required: true, CliRequired: true, RequiredWhen: "always", DefaultValue: &BytesValue{Value: []byte("null")}, InterfaceDefault: &BytesValue{Value: []byte("null")}, Example: &BytesValue{Value: []byte("null")}, Format: "token", Enum: &StringList{Items: []string{"a"}}, InterfaceDescription: "id", InterfaceType: "string", FieldProvenance: &ProvenanceList{}},
+		&StringAlternativeList{Items: []*StringAlternative{{Assertion: &StringAlternative_Format{Format: "date"}}}},
+		&StringAlternative{Assertion: &StringAlternative_Format{Format: "date"}},
+		&StringAlternative{Assertion: &StringAlternative_Pattern{Pattern: "pattern"}},
 		&ToolIdentity{ProductId: "p", SourceProductId: "s", Name: "run", CliName: "run", CanonicalPath: "p.run", Path: "p.run", CliPath: "p run", PrimaryCliPath: "p run", Group: "g", Aliases: &StringList{Items: []string{"a"}}, IsAlias: false, Source: "runtime"},
 		&Constraints{MutuallyExclusive: &StringListList{Items: []*StringList{{Items: []string{"a", "b"}}}}, RequireOneOf: &StringListList{}, RequireTogether: &StringListList{}},
 		&PositionalList{Items: []*Positional{{Name: "p"}}},
 		&Positional{Name: "p", Type: "string", Description: "d", Required: true, Variadic: true, Index: 1},
-		&DryRun{PreviewKind: "request", RemoteReads: true},
+		&DryRun{PreviewKind: "request", RemoteReads: true, LocalSideEffects: new(false)},
+		&ResultCollection{Path: "data.items"},
+		&IntBounds{Default: new(int64(2)), Min: new(int64(1)), Max: new(int64(20))},
+		&AutoPageBounds{EnableParameter: "page-all", PageLimit: &IntBounds{}},
+		&RateLimit{Scope: "api", MaxConcurrency: new(int64(2)), RequestsPerSec: new(1.5), Burst: new(int64(4)), MinIntervalMs: new(int64(5)), RespectRetryAfter: new(true)},
 		&Result{Outcomes: &ResultOutcomeList{Items: []ResultOutcome{ResultOutcome_RESULT_OUTCOME_SUCCESS}}, DataSchema: &BytesValue{Value: []byte(`{"type":"object"}`)}, SensitivePaths: &StringList{Items: []string{"secret"}}},
 		&ResultOutcomeList{Items: []ResultOutcome{ResultOutcome_RESULT_OUTCOME_FAILURE}},
 		&Pagination{Kind: "cursor", CursorParameter: "cursor", MetaPath: "meta.pagination", EndpointExhaustedPath: "meta.pagination.endpoint_exhausted", NextTokenPath: "meta.pagination.next_token"},

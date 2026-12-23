@@ -51,6 +51,7 @@ func chatCallsByTool(calls []chatMessageSearchCall, toolName string) []chatMessa
 }
 
 type chatMessageSearchCaller struct {
+	afterRead       context.CancelFunc
 	calls           []chatMessageSearchCall
 	searchResponse  string
 	searchResponses []string
@@ -73,6 +74,9 @@ func (c *chatMessageSearchCaller) CallTool(_ context.Context, productID, toolNam
 		text = `{"success":true,"result":{"conversationInfo":{"openConversationId":"` + args["openConversationId"].(string) + `","convThreadEnabled":false}}}`
 	}
 	if toolName == "search_messages_by_keyword" || toolName == "search_messages" {
+		if c.afterRead != nil {
+			c.afterRead()
+		}
 		if c.searchError != nil {
 			c.searchCalls++
 			return nil, c.searchError
@@ -528,7 +532,8 @@ func TestCrossPlatformCoverageNativeScopedSearchFailureAndPaginationBranches(t *
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
+		defer cancel()
+		caller.afterRead = cancel
 		cmd.SetContext(ctx)
 		err := runConversationScopedMessageSearch(
 			cmd,
@@ -1202,5 +1207,33 @@ func TestCrossPlatformCoverageChatSendPreservesLeadingZeroUserID(t *testing.T) {
 	}
 	if got := caller.calls[0].args["receiverUserId"]; got != "00123456" {
 		t.Fatalf("receiverUserId = %#v, args = %#v", got, caller.calls[0].args)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingScopedSearchOverReturn(t *testing.T) {
+	caller := &chatMessageSearchCaller{searchResponse: `{"result":{"messages":[{"openMessageId":"m1","openConversationId":"cid-target"},{"openMessageId":"m2","openConversationId":"cid-target"}],"hasMore":true,"nextCursor":"unsafe"}}`}
+	payload, err := executeNativeScopedSearch(t, caller, "message", "search-advanced", "--query", "周报", "--conversation-ids", "cid-target", "--page-all", "--max-items", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := payload["paging"].(map[string]any)
+	if page["truncatedWithinPage"] != true || page["resumeCursorReliable"] != false || page["lastCursor"] != "" || page["complete"] != false || caller.searchCalls != 1 {
+		t.Fatalf("unsafe continuation after over-return: %v", payload)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingScopedSearchBrokenPages(t *testing.T) {
+	for response, reason := range map[string]string{
+		`<html>invalid</html>`:       "search_response_invalid",
+		`{"result":{"messages":[]}}`: "search_conversation_scope_pagination_unknown",
+	} {
+		caller := &chatMessageSearchCaller{searchResponses: []string{
+			`{"result":{"messages":[{"openMessageId":"m1","openConversationId":"cid-target"}],"hasMore":true,"nextCursor":"c2"}}`, response,
+		}}
+		_, err := executeNativeScopedSearch(t, caller, "message", "search-advanced", "--query", "周报", "--conversation-ids", "cid-target", "--page-all", "--page-delay", "0")
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || caller.searchCalls != 2 || typed.Details["partialResult"] == nil || !errors.As(typed.Cause, &typed) || typed.Reason != reason {
+			t.Fatalf("malformed later page %s: %#v", reason, err)
+		}
 	}
 }

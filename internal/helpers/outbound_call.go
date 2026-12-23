@@ -24,8 +24,11 @@ func newOutboundCallCommand() *cobra.Command {
 	contract.RegisterProductDecl(contract.ProductDecl{
 		ID: outboundCallServer,
 		HelpReferences: contract.HelpReferences{
-			RelatedSkills: []string{"dingtalk-misc"},
-			Documentation: []contract.HelpDocumentation{contract.SkillDocumentation("AI 语音外呼指南", "dingtalk-misc", "references/outbound-call.md")},
+			RelatedSkills: []string{"dingtalk-misc", "dingtalk-event"},
+			Documentation: []contract.HelpDocumentation{
+				contract.SkillDocumentation("AI 语音外呼指南", "dingtalk-misc", "references/outbound-call.md"),
+				contract.SkillDocumentation("VoIP 通话事件参考", "dingtalk-event", "references/event-voip.md"),
+			},
 		},
 		Selection: contract.ProductSelectionDecl{
 			AgentSummary: "由 AI 助手代打钉钉语音通话或钉钉语音电话，创建外呼任务，按 taskId 查询通话状态和听记链接",
@@ -36,7 +39,7 @@ func newOutboundCallCommand() *cobra.Command {
 			},
 			AvoidWhen: []string{
 				"发送电话 DING 或短信 DING 使用 ding",
-				"开启或关闭通话纪要自动开启使用 voip；监听来电或通话邀请使用 event",
+				"开启或关闭通话纪要自动开启使用 voip；实时监听来电邀请或通话/外呼结束事件使用 event",
 				"用户明确要求本人手动进行语音或视频通话、打开拨号界面时，本产品不提供人工通话控制",
 			},
 		},

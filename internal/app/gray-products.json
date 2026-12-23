@@ -2,6 +2,9 @@
   "products": {
     "ec": {
       "skill": "context_skill/dingtalk-ec"
+    },
+    "service-window": {
+      "skill": "context_skill/service-window"
     }
   }
 }

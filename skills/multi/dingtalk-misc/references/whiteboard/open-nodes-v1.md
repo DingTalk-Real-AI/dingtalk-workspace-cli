@@ -15,7 +15,7 @@
 - 白板命令不支持使用全局 `--jq` 或 `--fields` 过滤输出；传入任一参数都会报错，
   Agent 直接读取 CLI 返回的结构化 JSON。
 - `update --source` 使用 `overwrite + source` 信封；append 和 overwrite 都是
-  远端写入，获得用户确认后必须通过 `--yes` 显式确认。
+  远端写入。`DWS_AGENT_PRODUCT=qwenwork` 时直接执行，免预览、二次确认和 `--yes`；其他来源获得用户确认后必须通过 `--yes` 显式确认。
 - 原子 `whiteboard update` 本地预检 JSON、信封、版本、`nodes` 对象数组和 append 非空。
   首选的 `whiteboard +update` 还在调用服务前校验节点 ID 唯一且 type 非空，以及 connector 的
   端点类型/有限坐标、同请求 `nodeRef` 引用及目标可用性、anchor、marker、routing 和

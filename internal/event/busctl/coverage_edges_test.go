@@ -1,6 +1,7 @@
 package busctl
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -28,15 +29,13 @@ func TestCrossPlatformCoverageDiscoverValidationAndFailures(t *testing.T) {
 		}
 	}
 
-	origDial := discoverDial
 	origMkdir := discoverMkdirAll
 	origSpawn := discoverSpawn
 	t.Cleanup(func() {
-		discoverDial = origDial
 		discoverMkdirAll = origMkdir
 		discoverSpawn = origSpawn
 	})
-	discoverDial = func(string) (net.Conn, error) { return nil, errBusctlInjected }
+	testseam.Swap(t, &discoverDial, func(context.Context, string) (net.Conn, error) { return nil, errBusctlInjected })
 	discoverMkdirAll = func(string, os.FileMode) error { return errBusctlInjected }
 	if _, err := Discover(DiscoverConfig{WorkDir: t.TempDir(), IPCEndpoint: "x", ClientID: "id"}); err == nil {
 		t.Fatal("mkdir error expected")
@@ -64,7 +63,7 @@ func TestCrossPlatformCoverageWaitReadyRejectsShortSuccessfulRead(t *testing.T) 
 	}
 	defer read.Close()
 	defer write.Close()
-	if err := waitReady(read); !errors.Is(err, ErrSpawnFailed) {
+	if err := waitReady(context.Background(), read); !errors.Is(err, ErrSpawnFailed) {
 		t.Fatalf("waitReady(short read) error = %v", err)
 	}
 }
@@ -114,7 +113,7 @@ func TestCrossPlatformCoverageSpawnAndReadyFailureEdges(t *testing.T) {
 				_, _ = pw.Write(tc.data)
 			}
 			_ = pw.Close()
-			err = waitReady(pr)
+			err = waitReady(context.Background(), pr)
 			_ = pr.Close()
 			if tc.want == nil && err != nil {
 				t.Fatal(err)
@@ -132,7 +131,7 @@ func TestCrossPlatformCoverageSpawnAndReadyFailureEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = pr.Close()
-	if err := waitReady(pr); err == nil || errors.Is(err, ErrSpawnFailed) {
+	if err := waitReady(context.Background(), pr); err == nil || errors.Is(err, ErrSpawnFailed) {
 		t.Fatalf("closed read error = %v", err)
 	}
 	_ = pw.Close()
@@ -141,7 +140,7 @@ func TestCrossPlatformCoverageSpawnAndReadyFailureEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	ReadyTimeout = time.Millisecond
-	if err := waitReady(pr); !errors.Is(err, ErrSpawnTimeout) {
+	if err := waitReady(context.Background(), pr); !errors.Is(err, ErrSpawnTimeout) {
 		t.Fatalf("timeout error = %v", err)
 	}
 	_ = pr.Close()
@@ -404,13 +403,13 @@ func TestCrossPlatformCoverageDiscoverFallbackPolicy(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()
 	defer server.Close()
-	testseam.Swap(t, &discoverDial, func(ep string) (net.Conn, error) {
+	testseam.Swap(t, &discoverDial, func(_ context.Context, ep string) (net.Conn, error) {
 		if ep == recorded {
 			return client, nil
 		}
 		return nil, errBusctlInjected
 	})
-	if got, err := dialDiscoverEndpoint(workDir, primary); err != nil || got != client {
+	if got, err := dialDiscoverEndpoint(context.Background(), workDir, primary); err != nil || got != client {
 		t.Fatalf("recorded endpoint: %v, %v", got, err)
 	}
 	var calls int

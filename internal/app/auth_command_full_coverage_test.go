@@ -1160,8 +1160,9 @@ func TestCrossPlatformCoverageAuthCoverageStatusAndLogout(t *testing.T) {
 		t.Fatalf("mark-expired = %v, marked=%v", err, marked)
 	}
 
+	logoutDir := t.TempDir()
 	authResolveProfileDeletion = func(string, string) (*authpkg.Profile, bool, error) { return nil, false, errors.New("missing") }
-	if err := logoutOneProfile(nil, context.Background(), "cfg", "x"); err == nil {
+	if err := logoutOneProfile(nil, context.Background(), logoutDir, "x"); err == nil {
 		t.Fatal("missing profile should fail")
 	}
 	authResolveProfileDeletion = func(string, string) (*authpkg.Profile, bool, error) {
@@ -1176,7 +1177,7 @@ func TestCrossPlatformCoverageAuthCoverageStatusAndLogout(t *testing.T) {
 		deletedSelector = selector
 		return errors.New("delete")
 	}
-	if err := logoutOneProfile(nil, context.Background(), "cfg", "x"); err == nil {
+	if err := logoutOneProfile(nil, context.Background(), logoutDir, "x"); err == nil {
 		t.Fatal("profile delete should fail")
 	}
 	if deletedSelector != "ding:user" {
@@ -1186,7 +1187,7 @@ func TestCrossPlatformCoverageAuthCoverageStatusAndLogout(t *testing.T) {
 		deletedSelector = selector
 		return nil
 	}
-	if err := logoutOneProfile(nil, context.Background(), "cfg", "x"); err != nil {
+	if err := logoutOneProfile(nil, context.Background(), logoutDir, "x"); err != nil {
 		t.Fatal(err)
 	}
 	if deletedSelector != "ding:user" {
@@ -1199,7 +1200,7 @@ func TestCrossPlatformCoverageAuthCoverageStatusAndLogout(t *testing.T) {
 	authLoadProfiles = func(string) (*authpkg.ProfilesConfig, error) {
 		return &authpkg.ProfilesConfig{Profiles: []authpkg.Profile{{CorpID: "ding", UserID: "user"}}}, nil
 	}
-	if err := logoutOneProfile(nil, context.Background(), "cfg", "organization-name"); err != nil {
+	if err := logoutOneProfile(nil, context.Background(), logoutDir, "organization-name"); err != nil {
 		t.Fatal(err)
 	}
 	if deletedSelector != "ding" {
@@ -1207,12 +1208,12 @@ func TestCrossPlatformCoverageAuthCoverageStatusAndLogout(t *testing.T) {
 	}
 
 	authEnsureProfilesMigration = func(string) error { return errors.New("migrate") }
-	if err := logoutAllProfiles(nil, context.Background(), "cfg"); err == nil {
+	if err := logoutAllProfiles(nil, context.Background(), logoutDir); err == nil {
 		t.Fatal("migration should fail")
 	}
 	authEnsureProfilesMigration = func(string) error { return nil }
 	authLoadProfiles = func(string) (*authpkg.ProfilesConfig, error) { return nil, errors.New("load") }
-	if err := logoutAllProfiles(nil, context.Background(), "cfg"); err == nil {
+	if err := logoutAllProfiles(nil, context.Background(), logoutDir); err == nil {
 		t.Fatal("load profiles should fail")
 	}
 	revokes := 0
@@ -1223,17 +1224,17 @@ func TestCrossPlatformCoverageAuthCoverageStatusAndLogout(t *testing.T) {
 	}
 	authLoadProfiles = func(string) (*authpkg.ProfilesConfig, error) { return nil, nil }
 	authDeleteAllTokenData = func(string) error { return nil }
-	if err := logoutAllProfiles(nil, context.Background(), "cfg"); err != nil || revokes != 1 {
+	if err := logoutAllProfiles(nil, context.Background(), logoutDir); err != nil || revokes != 1 {
 		t.Fatalf("empty profiles = %v, revokes=%d", err, revokes)
 	}
 	authLoadProfiles = func(string) (*authpkg.ProfilesConfig, error) {
 		return &authpkg.ProfilesConfig{Profiles: []authpkg.Profile{{CorpID: "a"}, {CorpID: "b"}}}, nil
 	}
-	if err := logoutAllProfiles(nil, context.Background(), "cfg"); err != nil || revokes != 3 {
+	if err := logoutAllProfiles(nil, context.Background(), logoutDir); err != nil || revokes != 3 {
 		t.Fatalf("profile revokes = %v, revokes=%d", err, revokes)
 	}
 	authDeleteAllTokenData = func(string) error { return errors.New("delete all") }
-	if err := logoutAllProfiles(nil, context.Background(), "cfg"); err == nil {
+	if err := logoutAllProfiles(nil, context.Background(), logoutDir); err == nil {
 		t.Fatal("delete-all should fail")
 	}
 	logoutFailure := newAuthLogoutCommand()

@@ -6,6 +6,8 @@ package app
 // Context-specific recovery text. Keep upstream codes intact; these hints never
 // authorize retries, mutate scope, or introduce a second error protocol.
 var contextUpstreamHints = map[string]string{
+	"EC_CONNECTOR_AUTH_REQUIRED":          "先在当前组织完成该连接器授权，再用 ec connector ls 重新发现工具。",
+	"EC_CONNECTOR_SCHEMA_CHANGED":         "用 ec connector ls 刷新实例和工具版本，按新 Schema 重新取得选源引用。",
 	"NOT_FOUND_OR_FORBIDDEN":              "当前资源暂不可用；原因尚未确认。可能涉及状态同步、资源状态或访问范围，不能仅凭此码断言同步竞态、资源不存在或无权限。只读诊断成功也不证明先前写入已成功或没有副作用。",
 	"CONTEXT_SET_NOT_FOUND":               "未能取得指定空间。请核对原空间 ID 与当前组织/环境；若刚创建，请先等待后重查。 查询原空间元数据；列表未出现不足以证明空间不存在，不自动重建。",
 	"FORBIDDEN":                           "当前身份不能执行这项管理操作。可读取空间不代表具有管理权限，请核对当前操作要求的角色。 读取原空间访问权限；由具备相应权限的人处理，不重试赋权或自动切换身份。",

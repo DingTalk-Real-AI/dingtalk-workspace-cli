@@ -3,11 +3,17 @@
 
 package minutesdata
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
+)
 
 // TranscriptCaller fetches one transcript page for the supplied nextToken.
 // The empty token means the first page.
-type TranscriptCaller func(nextToken string) (map[string]any, error)
+type TranscriptCaller func(ctx context.Context, nextToken string) (map[string]any, error)
 
 // TranscriptResult is the complete or partial result of transcript pagination.
 type TranscriptResult struct {
@@ -18,74 +24,77 @@ type TranscriptResult struct {
 	NextToken      string
 	FailurePage    int
 	FailureMessage string
+	StopReason     paging.StopReason
+	Warnings       []string
 }
 
 // CollectTranscript follows hasNext/nextToken, de-duplicates paragraphs and
 // fails closed on cursor drift. When a later call fails it returns the partial
 // paragraphs plus the error so callers can publish an honest recovery ledger.
-func CollectTranscript(call TranscriptCaller, initialToken string, singlePage bool, maxPages int) (TranscriptResult, error) {
+func CollectTranscript(ctx context.Context, call TranscriptCaller, initialToken string, singlePage bool, maxPages int) (TranscriptResult, error) {
 	if call == nil {
 		return TranscriptResult{}, fmt.Errorf("minutes transcript caller is nil")
 	}
 	if maxPages <= 0 {
 		maxPages = 1000
 	}
-	result := TranscriptResult{Complete: false, NextToken: initialToken}
-	seenTokens := map[string]bool{}
-	seenItems := map[string]bool{}
-	token := initialToken
-	for pageIndex := 1; pageIndex <= maxPages; pageIndex++ {
-		if seenTokens[token] {
-			result.NextToken = token
-			result.FailurePage = pageIndex
-			result.FailureMessage = "cursor stalled or cycled"
-			return result, fmt.Errorf("minutes transcript cursor stalled or cycled at page %d", pageIndex)
-		}
-		seenTokens[token] = true
-		data, err := call(token)
+	var duplicates int
+	seen := map[string]bool{}
+	read := paging.FetchAll(ctx, func(ctx context.Context, token string) (paging.Page, error) {
+		data, err := call(ctx, token)
 		if err != nil {
-			result.NextToken = token
-			result.FailurePage = pageIndex
-			result.FailureMessage = err.Error()
-			return result, fmt.Errorf("fetch minutes transcript page %d: %w", pageIndex, err)
+			return paging.Page{}, err
 		}
 		page, err := ParseTranscriptPage(data)
 		if err != nil {
-			result.NextToken = token
-			result.FailurePage = pageIndex
-			result.FailureMessage = err.Error()
-			return result, fmt.Errorf("validate minutes transcript page %d: %w", pageIndex, err)
+			return paging.Page{StopReason: paging.StopInvalidPagination}, err
 		}
-		result.Pages++
+		out := paging.Page{
+			NextCursor: page.NextToken,
+			Exhausted:  page.HasMoreKnown && !page.HasMore,
+			RawCount:   len(page.Items),
+		}
 		for _, item := range page.Items {
 			key, err := StableItemKey(item)
 			if err != nil {
-				result.FailurePage = pageIndex
-				result.FailureMessage = err.Error()
-				return result, err
+				return paging.Page{StopReason: paging.StopBadItems}, err
 			}
-			if seenItems[key] {
-				result.Duplicates++
+			if seen[key] {
+				duplicates++
 				continue
 			}
-			seenItems[key] = true
-			result.Paragraphs = append(result.Paragraphs, item)
+			seen[key] = true
+			out.Records = append(out.Records, item)
 		}
-		result.NextToken = page.NextToken
-		if singlePage {
-			result.Complete = !page.HasMore
-			return result, nil
-		}
-		if !page.HasMore {
-			result.Complete = true
-			result.NextToken = ""
-			return result, nil
-		}
-		token = page.NextToken
+		return out, nil
+	}, paging.Options{InitialCursor: initialToken, SinglePage: singlePage, PageLimit: maxPages})
+
+	result := TranscriptResult{
+		Pages:      read.Pages,
+		Duplicates: duplicates,
+		Complete:   read.Complete,
+		NextToken:  read.LastCursor,
+		StopReason: read.StopReason,
+		Warnings:   read.Warnings,
 	}
-	result.FailurePage = maxPages + 1
-	result.FailureMessage = "page safety limit exceeded"
-	return result, fmt.Errorf("minutes transcript exceeded page safety limit %d", maxPages)
+	for _, item := range read.Records {
+		result.Paragraphs = append(result.Paragraphs, item.(map[string]any))
+	}
+	if read.Complete || read.StopReason == paging.StopSinglePage {
+		return result, nil
+	}
+	err := read.Err
+	if read.StopReason == paging.StopDeadline && read.Pages == 0 {
+		err = apperrors.NewAPI("读取第一页逐字稿前已到时限",
+			apperrors.WithOperation("minutes/get_minutes_transcription"),
+			apperrors.WithReason("timeout"), apperrors.WithRetryable(true),
+			apperrors.WithCause(err))
+	}
+	if err == nil {
+		err = fmt.Errorf("minutes transcript stopped without proof of exhaustion: %s", read.StopReason)
+	}
+	result.FailurePage, result.FailureMessage = read.FailurePage(), err.Error()
+	return result, err
 }
 
 // TranscriptPayload converts a pagination result into the stable public view.
@@ -99,6 +108,8 @@ func TranscriptPayload(taskUUID, direction string, result TranscriptResult) map[
 		"direction":      direction,
 		"complete":       result.Complete,
 		"pages":          result.Pages,
+		"stopReason":     string(result.StopReason),
+		"warnings":       append([]string{}, result.Warnings...),
 		"paragraphCount": len(paragraphs),
 		"duplicateCount": result.Duplicates,
 		"paragraphList":  paragraphs,

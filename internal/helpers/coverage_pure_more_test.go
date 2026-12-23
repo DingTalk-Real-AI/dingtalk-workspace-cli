@@ -241,7 +241,7 @@ func TestCrossPlatformCoverageSmallHandlerAndFormatterCoverage(t *testing.T) {
 	if (Manifest{Vendor: " vendor ", Name: " name "}).FullName() != "vendor/name" {
 		t.Fatal("manifest full name")
 	}
-	_ = (openCompatHandler{name: "conference", buildFn: newConferenceCommand}).Name()
+	_ = (wukongHandler{name: "conference", buildFn: newConferenceCommand}).Name()
 	_ = (wukongHandler{name: "doc", buildFn: newDocCommand}).Name()
 	_ = (devHandler{}).Name()
 	_ = newDocCommentCommand()

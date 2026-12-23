@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"reflect"
@@ -286,8 +287,13 @@ func TestCrossPlatformCoverageContextFindBestPractice(t *testing.T) {
 	}
 	detail := got["data"].(map[string]any)
 	if detail["readCommand"] != contextFindSpecReadCommand || detail["specVersion"] != "V4" ||
-		!reflect.DeepEqual(detail["requiredInputs"], []any{"query"}) {
+		!reflect.DeepEqual(detail["requiredInputs"], []any{}) {
 		t.Fatalf("unexpected retrieval metadata: %v", detail)
+	}
+	first := detail["workflow"].([]any)[0].(map[string]any)
+	conditions := fmt.Sprint(first["preconditions"])
+	if !strings.Contains(conditions, "--query、--type 或 --filters") || !strings.Contains(conditions, "ec search") {
+		t.Fatalf("missing route-specific inputs: %v", first)
 	}
 	body := detail["specMarkdown"].(string)
 	for _, want := range []string{"--query", "--context-set", "--source", "raw", "wiki", "适用场景", "渐进式查询", "一次追问一个未确认的问题", "节选", "原文上下文", "learningMethods", "--read-ref", "--learning-method emb", "graph-expand"} {

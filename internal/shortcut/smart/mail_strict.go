@@ -4,8 +4,11 @@
 package smart
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,6 +16,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 func smartMailError(operation, reason, message string) error {
@@ -255,7 +259,7 @@ func smartMailResult(collection, description string) *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes:       []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		SensitivePaths: smartMailSensitivePaths(collection),
-		DataSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q,"properties":{"count":{"type":"integer","minimum":0,"description":"当前响应中的有效记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"严格校验后的邮件记录",%s,"additionalProperties":true}}},"required":["count",%q],"additionalProperties":false}`,
+		DataSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q,"properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","minimum":0,"description":"当前响应中的有效记录数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"严格校验后的邮件记录",%s,"additionalProperties":true}}},"required":["count",%q],"additionalProperties":false}`,
 			description, collection, description, identity, collection)),
 	}
 }
@@ -328,13 +332,49 @@ func smartMailPayload(collection string, items []map[string]any, complete bool, 
 func smartMailOutputPage(rt *shortcut.RuntimeContext, collection string, items []map[string]any, complete bool, next string) error {
 	payload := smartMailPayload(collection, items, complete, next)
 	if !output.UsesUnifiedResult(rt.Command()) {
-		return rt.Output(payload)
+		return rt.Output(collabpaging.Single(payload, complete))
 	}
 	pagination, err := output.NewPagination(complete, next)
 	if err != nil {
 		return smartMailError("mail/pagination", "invalid_pagination", err.Error())
 	}
-	business := map[string]any{"count": len(items), collection: items}
+	business := collabpaging.Single(map[string]any{"count": len(items), collection: items}, complete)
 	meta := &output.Meta{Pagination: pagination, Count: output.NewCount(len(items))}
 	return output.StoreResult(rt.Command().Context(), output.Success(business, output.WithMeta(meta)))
+}
+
+// Recognize explicit field expressions only at the start. A colon, quote
+// or Boolean operator inside free text must not turn it into a KQL clause.
+var mailFieldExpression = regexp.MustCompile(`(?i)^\s*\(*\s*(?:NOT\s+)?[a-z][a-z0-9_]*(?:[:<>=])`)
+
+func smartMailKQL(query string) string {
+	query = strings.TrimSpace(query)
+	if query == "" || mailFieldExpression.MatchString(query) {
+		return query
+	}
+	term := strconv.Quote(query)
+	return "subject:" + term + " OR body:" + term
+}
+
+func smartMailSearchPages(rt *shortcut.RuntimeContext, base map[string]any, project func(collabpaging.Rows) (collabpaging.Rows, error)) error {
+	return collabpaging.List(rt, "messages", "nextCursor", collabpaging.Options(rt, rt.Str("cursor")), func(ctx context.Context, cursor string) (collabpaging.Rows, string, error) {
+		args := maps.Clone(base)
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		data, err := rt.CallMCPReadDataContext(ctx, "mail", "search_emails", args)
+		if err != nil {
+			return nil, "", err
+		}
+		messages, err := smartMailSearchRows(data, "mail/search_emails")
+		if err != nil {
+			return nil, "", err
+		}
+		rows, err := project(messages)
+		if err != nil {
+			return nil, "", err
+		}
+		_, next, err := smartMailPage(data, "mail/search_emails", "", cursor)
+		return rows, next, err
+	})
 }

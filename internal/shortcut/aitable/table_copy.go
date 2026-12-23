@@ -36,7 +36,7 @@ var TableCopy = shortcut.Shortcut{
 	Command:     "+table-copy",
 	Product:     serverMain,
 	Description: "跨 Base 同步复制一张表的可创建字段结构，并可同步复制全部记录",
-	Intent:      "当服务端没有 table copy/task 接口、但你需要在目标 Base 重建一张表时使用；本地编排字段分片、fieldId 映射、记录分片和读回验证。",
+	Intent:      "当服务端没有 table copy/task 接口、但你需要在目标 Base 重建一张表时使用；本地编排字段分片、fieldId 映射、记录分片和读回验证。" + recordProjectionHelp,
 	Risk:        shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "non_idempotent",
@@ -44,7 +44,7 @@ var TableCopy = shortcut.Shortcut{
 	Contract: aitableCompositeContract(
 		"+table-copy",
 		"跨 Base 同步复制一张表的可创建字段结构，并可同步复制全部记录",
-		"当服务端没有 table copy/task 接口、但你需要在目标 Base 重建一张表时使用；本地编排字段分片、fieldId 映射、记录分片和读回验证。",
+		"当服务端没有 table copy/task 接口、但你需要在目标 Base 重建一张表时使用；本地编排字段分片、fieldId 映射、记录分片和读回验证。"+recordProjectionHelp,
 		"复制整个 Base 用 base copy；需要复制公式、查找引用、关联字段或所有视图时先用 schema snapshot 手工处理这些无法安全重映射的依赖",
 		`dws aitable +table-copy --source-base-id B1 --source-table-id T1 --target-base-id B2 --new-name "任务副本"`,
 	),
@@ -240,6 +240,7 @@ func executeTableCopy(rt *shortcut.RuntimeContext) error {
 	}
 	result.CompletedCount = createdCount
 	result.Verification = map[string]any{"status": "verified", "fieldCount": len(createFields), "recordCount": createdCount}
+	reportProjected(&result, recordVerifier.projected)
 	result.Result = map[string]any{"targetBaseId": targetBase, "targetTableId": targetTable, "fieldCount": len(createFields), "recordCount": createdCount}
 	return rt.Output(result)
 }
@@ -258,8 +259,8 @@ func verifyTableCopyRecordsEventually(
 			return err
 		}
 		lastErr = matchCreatedCells(expected, actual, resolver)
-		if lastErr == nil {
-			return nil
+		if !isPendingRecordReadback(lastErr) {
+			return lastErr
 		}
 		if attempt < len(tableCopyRecordReadbackDelays) {
 			if err := tableCopyRecordReadbackWait(rt.Command().Context(), tableCopyRecordReadbackDelays[attempt]); err != nil {

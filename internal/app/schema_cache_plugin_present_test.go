@@ -514,7 +514,7 @@ func TestCrossPlatformCoverageSchemaAssemblyIgnoresRealPluginLoaderSideEffects(t
 
 	configDir := t.TempDir()
 	t.Setenv("DWS_CONFIG_DIR", configDir)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	const (
 		canaryDWS   = "DWS_PLUGIN_LOADER_CANARY"

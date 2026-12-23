@@ -14,21 +14,22 @@
 package busctl
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 func TestCrossPlatformCoveragePortableDefaultFunctionCoverage(t *testing.T) {
-	originalDiscoverDial := discoverDial
 	client, server := net.Pipe()
 	t.Cleanup(func() {
-		discoverDial = originalDiscoverDial
 		_ = client.Close()
 		_ = server.Close()
 	})
-	discoverDial = func(string) (net.Conn, error) { return client, nil }
+	testseam.Swap(t, &discoverDial, func(context.Context, string) (net.Conn, error) { return client, nil })
 	conn, err := Discover(DiscoverConfig{
 		WorkDir:     "unused",
 		IPCEndpoint: "endpoint",

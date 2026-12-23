@@ -182,3 +182,11 @@ func TestRenderParamAliasesDeterministicShape(t *testing.T) {
 		t.Fatalf("formatter error = %v", err)
 	}
 }
+
+func TestCrossPlatformCoverageRenderRejectionHints(t *testing.T) {
+	rendered, err := renderParamAliases([]cli.ParamAliasEntry{{CLIPath: "demo show", Hints: map[string]string{"sender": "用 --query", "folder": "用 --folder-id"}}})
+	s := string(rendered)
+	if err != nil || !strings.Contains(s, "Hints:") || !strings.Contains(s, "用 --query") || strings.Index(s, "folder") > strings.Index(s, "sender") {
+		t.Fatalf("hint generation: %s, %v", s, err)
+	}
+}

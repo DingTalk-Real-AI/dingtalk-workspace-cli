@@ -67,7 +67,13 @@ func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string 
 	case "list_meeting_room_groups":
 		return `{"success":true,"result":{"groups":[]}}`
 	case "query_busy_status":
-		return `{"success":true,"result":[]}`
+		userIDs, _ := c.lastParamAliasCall().args["userIds"].([]string)
+		result := make([]map[string]any, 0, len(userIDs))
+		for _, userID := range userIDs {
+			result = append(result, map[string]any{"userId": userID, "scheduleItems": []any{}})
+		}
+		encoded, _ := json.Marshal(map[string]any{"success": true, "result": result})
+		return string(encoded)
 	case "list_suggested_event_times":
 		return `{"success":true,"result":{"recommendEventTimes":[]}}`
 	case "list_by_keyword_and_time_range":
@@ -137,8 +143,14 @@ func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string 
 		return `{"result":{"messages":[{"openMessageId":"message-1","openConversationId":"fixture-conversation","senderOpenDingTalkId":"` + appFixtureCurrentDOpenID + `","content":"fixture message","resources":[{"resourceId":"resource-1","resourceIdType":"mediaId","resourceType":"image"}]}]}}`
 	case "get_conversation_info":
 		return `{"result":{"openConversationId":"fixture-conversation","convThreadEnabled":false}}`
+	case "list_user_mailboxes":
+		return `{"success":true,"emailAccounts":["test@example.invalid"]}`
+	case "search_emails":
+		return `{"success":true,"messages":[],"hasMore":false,"nextCursor":""}`
+	case "get_user_info_by_user_ids":
+		return `{"success":true,"result":[{"orgEmployeeModel":{"orgUserId":"fixture-user"}}]}`
 	case "search_contact_by_key_word":
-		return `{"result":[{"name":"Fixture User","userId":"fixture-user","openDingTalkId":"D-fixture-user"}]}`
+		return `{"success":true,"result":[{"name":"Fixture User","userId":"fixture-user","openDingTalkId":"D-fixture-user"}]}`
 	case "list_doc_versions":
 		return `{"result":{"items":[{"version":3}]}}`
 	case "revert_doc_version":
@@ -1002,6 +1014,25 @@ func TestCrossPlatformCoverageAllReviewedParamAliasGuardsReachRuntimeContract(t 
 	}
 	if guardCounts[pipeline.FlagProtectionBlocked] == 0 || guardCounts[pipeline.FlagProtectionAmbiguous] == 0 {
 		t.Fatalf("reviewed guard coverage is vacuous: blocked %d ambiguous %d", guardCounts[pipeline.FlagProtectionBlocked], guardCounts[pipeline.FlagProtectionAmbiguous])
+	}
+}
+
+func TestCrossPlatformCoverageDriveDownloadOutputDirBlocked(t *testing.T) {
+	for _, flags := range [][]string{{"--output-dir", "downloads"}, {"--output-dir=downloads/"}} {
+		caller := &paramAliasCaptureCaller{}
+		args := append([]string{"drive", "+download", "--node", "n1"}, flags...)
+		ctx, err := executeParamAliasE2E(t, caller, args...)
+		var appErr *apperrors.Error
+		if !stderrors.As(err, &appErr) || appErr.Reason != "blocked_flag" || apperrors.ExitCode(err) != 3 {
+			t.Fatalf("%v: expected blocked_flag before download, got %v", flags, err)
+		}
+		if ctx == nil || ctx.ProtectedFlags["output-dir"] != pipeline.FlagProtectionBlocked || len(caller.calls) != 0 {
+			t.Fatalf("%v: unprotected directory flag or unexpected dispatch", flags)
+		}
+		if !strings.Contains(appErr.Hint, "--output ./downloads/") || !strings.Contains(appErr.Hint, "文件路径") ||
+			!reflect.DeepEqual(appErr.Actions, []string{"Run 'dws drive +download --help' for valid flags"}) {
+			t.Fatalf("%v: hint %q, actions %v", flags, appErr.Hint, appErr.Actions)
+		}
 	}
 }
 

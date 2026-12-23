@@ -29,7 +29,7 @@ func newVoipCommand() *cobra.Command {
 			RelatedSkills: []string{"dingtalk-misc", "dingtalk-event"},
 			Documentation: []contract.HelpDocumentation{
 				contract.SkillDocumentation("VoIP 通话命令参考", "dingtalk-misc", "references/voip.md"),
-				contract.SkillDocumentation("VoIP 通话邀请事件参考", "dingtalk-event", "references/event-voip.md"),
+				contract.SkillDocumentation("VoIP 通话事件参考", "dingtalk-event", "references/event-voip.md"),
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
@@ -39,7 +39,7 @@ func newVoipCommand() *cobra.Command {
 			},
 			AvoidWhen: []string{
 				"查询或导出听记内容用 dws minutes，不要用本产品",
-				"监听 VoIP 通话邀请事件用 dws event，不要用本产品",
+				"监听 VoIP 通话邀请或通话结束事件用 dws event，不要用本产品",
 				"视频会议预约/邀请/会中控制不要用本产品",
 			},
 		},
@@ -108,7 +108,7 @@ func newVoipMinutesAutoStartCommand() *cobra.Command {
 				UseWhen:      []string{"用户要开启或关闭个人 VoIP 通话的通话纪要自动开启时"},
 				AvoidWhen: []string{
 					"查询或导出听记内容用 dws minutes",
-					"监听 VoIP 通话邀请事件用 dws event consume user_voip_call_receive_invite",
+					"监听 VoIP 通话邀请或通话结束事件用 dws event（--category voip）",
 				},
 				Examples: []string{
 					"dws voip minutes auto-start --enable",

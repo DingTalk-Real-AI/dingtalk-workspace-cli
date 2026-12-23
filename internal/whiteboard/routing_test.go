@@ -4,13 +4,70 @@
 package whiteboard
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard/opennodes"
 )
+
+func TestCrossPlatformCoverageWhiteboardExactQueryRevisionEvidence(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		for _, revision := range []int{0, 13, math.MaxInt32} {
+			options := QueryOptions{Target: Target{NodeID: "node"}, Revision: revision, RevisionChanged: true}
+			if embedded {
+				options.PartID, options.PartIDChanged = "part", true
+			}
+			call, err := BuildQueryCall(options)
+			if err != nil || call.Args["revision"] != revision {
+				t.Fatalf("lost exact revision: %#v %v", call, err)
+			}
+			if err := RequireQueryRevision(call, map[string]any{"revision": json.Number(fmt.Sprint(revision))}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, revision := range []int{-1, math.MaxInt32 + 1} {
+			if _, err := BuildQueryCall(QueryOptions{Target: Target{NodeID: "node", PartID: "part", PartIDChanged: embedded}, Revision: revision, RevisionChanged: true}); err == nil {
+				t.Fatalf("invalid query revision %d accepted", revision)
+			}
+		}
+	}
+	call := Call{Tool: EmbeddedQueryTool, Args: map[string]any{"revision": 13}}
+	for _, revision := range []any{13, int64(13), float64(13), json.Number("13")} {
+		if err := RequireQueryRevision(call, map[string]any{"content": map[string]any{"revision": revision}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, revision := range []any{nil, "13", true, -1, int64(-1), float64(-1), math.NaN(), math.Inf(1), 13.5, float64(math.MaxInt32) + 1, json.Number("13.5"), json.Number("9223372036854775808"), 14, json.Number("2147483648")} {
+		err := RequireQueryRevision(call, map[string]any{"revision": revision})
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || apperrors.ExitCode(err) != 1 || typed.Retryable || !typed.RetryableSet || typed.FailureStage != "response_validation" {
+			t.Fatalf("unproven revision lost API failure/no-retry contract: %#v %v", revision, err)
+		}
+		wantReason := "invalid_revision"
+		if revision == 14 {
+			wantReason = "query_revision_mismatch"
+		}
+		if typed.Reason != wantReason {
+			t.Fatalf("revision %v failure reason = %q, want %q", revision, typed.Reason, wantReason)
+		}
+	}
+	if err := RequireQueryRevision(call, map[string]any{"resultJson": map[string]any{"revision": 13}}); err == nil {
+		t.Fatal("nested snapshot field mistaken for top-level DOC revision")
+	}
+	if err := RequireQueryRevision(Call{Args: map[string]any{"revision": "bad"}}, nil); err == nil {
+		t.Fatal("invalid exact-query state accepted")
+	}
+	legacy, err := BuildQueryCall(QueryOptions{Target: Target{NodeID: "node"}, Revision: 13})
+	if err != nil || legacy.Args["revision"] != nil || RequireQueryRevision(legacy, nil) != nil {
+		t.Fatalf("omitted option changed legacy latest query: %#v %v", legacy, err)
+	}
+}
 
 func TestCrossPlatformCoverageWhiteboardResolveKindPreservesEmbeddedCompatibility(t *testing.T) {
 	tests := []struct {

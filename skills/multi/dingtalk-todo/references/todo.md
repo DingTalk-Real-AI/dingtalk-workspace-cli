@@ -1,5 +1,10 @@
 # 待办 (todo) 命令参考
 
+## 快捷命令身份与结果
+
+- `todo +assign/+assign-multi --to` 接受姓名、花名或 `userId`。重名时传已确认的 `userId`。
+- `todo +assign --dry-run` 用 `assignee` 回显 `姓名(userId)`。 `+assign-multi --dry-run` 用 `executors` 列出执行人。
+
 ## 命令总览
 
 ### 创建待办
@@ -473,6 +478,9 @@ dws todo tag delete --tag-codes code1,code2 --format json
 | `task list-attachment` | `result[].attachmentId` | `task remove-attachment` 的 --attachment-id |
 
 ## 注意事项
+
+- `dws todo +get-related-tasks --status done` 查已完成，`--status undone` 查未完成。按 taskId 去重并核对返回状态。状态无法判定时排除该项并返回不完整提示。检查 `complete`、`stopReason`、`warnings`，不要将中断时的 `partialResult` 当作总数。
+- `dws todo +remind --task "交周报" --at "2026-12-09 10:00" --dry-run` 预览截止时间。显式时区优先，无时区时按 `DWS_TIMEZONE` 或系统本地时区解释。
 
 - 优先级值: 10=低, 20=普通, 30=较高, 40=紧急
 - `--due` 是截止时间 dueTime，不是提醒时间；使用 ISO-8601 格式（如 2026-03-10T18:00:00+08:00）

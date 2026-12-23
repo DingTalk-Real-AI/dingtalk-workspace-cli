@@ -1,12 +1,16 @@
 package helpers
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/spf13/cobra"
 )
 
@@ -93,180 +97,109 @@ func readAllConversationMessages(cmd *cobra.Command, opts pagedCommandOptions, s
 			},
 		})
 	}
-	seenCursors := map[string]bool{}
-	seenMessages := map[string]bool{}
+	seen := map[string]bool{}
 	allItems := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	complete := false
-	hasMore := false
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	truncatedByResultLimit := false
-	paginationKnown := true
 	var nextPage map[string]any
-	userLimit, hasUserLimit := params["limit"].(int)
-
-	for pagesFetched < opts.pageLimit {
+	initial, _ := params["time"].(string)
+	invalidShape, sourceHasMore := false, false
+	read := paging.FetchAll(cmd.Context(), func(ctx context.Context, boundary string) (paging.Page, error) {
+		args := cloneStringAnyMap(params)
+		if boundary != "" {
+			args["time"] = boundary
+		}
 		if opts.maxItems > 0 {
-			// Clamp each page to the remaining --max-items budget so an
-			// honouring lower layer can never overshoot into in-page
-			// truncation; the post-loop trim stays a violation safety net.
 			remaining := opts.maxItems - len(allItems)
-			if hasUserLimit && userLimit < remaining {
-				params["limit"] = userLimit
-			} else {
-				params["limit"] = remaining
+			if limit, ok := args["limit"].(int); !ok || limit > remaining {
+				args["limit"] = remaining
 			}
 		}
-		raw, err := CallMCPToolDataOnServer(cmd.Context(), serverID, toolName, params)
+		raw, err := CallMCPToolDataOnServer(ctx, serverID, toolName, args)
 		if err != nil {
-			if pagesFetched == 0 {
-				return err
-			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "error": err.Error(),
-			})
-			stopReason = "read_failure"
-			break
+			return paging.Page{}, err
 		}
 		data, _ := raw.(map[string]any)
 		if data == nil {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "error": "下层返回非对象响应",
-			})
-			stopReason = "read_failure"
-			break
+			invalidShape = true
+			return paging.Page{}, apperrors.NewAPI("下层返回非对象响应")
 		}
-		pagesFetched++
-		pageItems := chatmsg.ListMessageItems(data)
-		projected := projectChatMessagesPayload(data, false)
-		pageMessages, _ := projected["messages"].([]map[string]any)
-		for _, item := range pageItems {
+		items := chatmsg.ListMessageItems(data)
+		page := paging.Page{RawCount: len(items)}
+		for _, item := range items {
 			id := chatmsg.StableMessageID(item)
-			if id != "" && seenMessages[id] {
+			if id != "" && seen[id] {
 				continue
 			}
-			if id != "" {
-				seenMessages[id] = true
-			}
+			seen[id] = true
 			allItems = append(allItems, item)
+			page.Collected++
 		}
-
-		pagination := map[string]any{}
-		chatmsg.ApplyMessagePagination(pagination, data, pageMessages, direction)
-		known, _ := pagination["paginationKnown"].(bool)
-		if !known {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "下层未返回可靠的 hasMore，无法证明结果完整",
-			})
-			paginationKnown = false
-			stopReason = "pagination_error"
-			break
+		info := map[string]any{}
+		chatmsg.ApplyMessagePagination(info, data, items, direction)
+		sourceHasMore = info["hasMore"] == true
+		if info["paginationKnown"] != true {
+			page.StopReason = paging.StopMissingPagination
+		} else if info["hasMore"] != true {
+			page.Exhausted = true
+		} else {
+			nextPage, _ = info["nextPage"].(map[string]any)
+			page.NextCursor, _ = nextPage["time"].(string)
 		}
-		hasMore, _ = pagination["hasMore"].(bool)
-		if !hasMore {
-			complete = true
-			nextPage = nil
-			stopReason = "source_complete"
-			break
-		}
-		next, _ := pagination["nextPage"].(map[string]any)
-		boundary, _ := next["time"].(string)
-		cursorKey := fmt.Sprint(next["nextCursor"])
-		if boundary == "" || cursorKey == "" || cursorKey == "<nil>" {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "下层返回 hasMore=true，但 nextCursor 无效或当前页没有消息",
-			})
-			paginationKnown = false
-			stopReason = "pagination_error"
-			break
-		}
-		if seenCursors[cursorKey] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "毫秒 nextCursor 停滞，继续翻页将重复同一结果集",
-			})
-			paginationKnown = false
-			stopReason = "pagination_error"
-			break
-		}
-		seenCursors[cursorKey] = true
-		nextPage = map[string]any{
-			"direction": direction, "time": boundary, "nextCursor": next["nextCursor"],
-		}
-		params["time"] = boundary
-
-		if opts.maxItems > 0 && len(allItems) >= opts.maxItems {
-			truncatedByResultLimit = true
-			stopReason = "result_limit"
-			hasMore = true
-			break
-		}
-		if opts.delayMS > 0 {
-			if err := sleepPagedCommandDelay(cmd.Context(), time.Duration(opts.delayMS)*time.Millisecond); err != nil {
-				failures = append(failures, map[string]any{
-					"page": pagesFetched + 1, "stage": "delay", "error": err.Error(),
-				})
-				stopReason = "read_failure"
-				break
-			}
-		}
+		return page, nil
+	}, paging.Options{InitialCursor: initial, PageLimit: opts.pageLimit, MaxItems: opts.maxItems, InterPageDelay: time.Duration(opts.delayMS) * time.Millisecond})
+	failure := PagingError(read, serverID+"/"+toolName)
+	if read.Pages == 0 && !invalidShape {
+		return failure
 	}
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= opts.pageLimit && !truncatedByResultLimit {
-		truncatedByPageLimit = true
-		stopReason = "page_limit"
-	}
-
-	if opts.maxItems > 0 && len(allItems) > opts.maxItems {
-		// Lower layer violated the clamped limit. Truncate to the requested
-		// budget, but publish no resume boundary: the page-tail cursor would
-		// skip the dropped tail messages, so the safe answer is no nextPage.
-		allItems = allItems[:opts.maxItems]
-		truncatedByResultLimit = true
-		stopReason = "result_limit"
-		nextPage = nil
-	}
+	allItems = allItems[:read.Items]
 	ledger := decryptProjectedChatMessagesByPolicy(cmd, allItems)
 	messages := make([]map[string]any, 0, len(allItems))
 	for _, item := range allItems {
 		messages = append(messages, projectChatMessageItem(item, nil))
 	}
 	payload := chatmsg.NewMessageListPayload(messages)
-	for key, value := range ledger {
-		payload[key] = value
-	}
-	payload["pagesFetched"] = pagesFetched
-	payload["paginationKnown"] = paginationKnown
-	payload["complete"] = complete && len(failures) == 0 && !truncatedByResultLimit
-	payload["hasMore"] = hasMore
-	payload["stopReason"] = stopReason
-	payload["truncatedByPageLimit"] = truncatedByPageLimit
-	payload["truncatedByResultLimit"] = truncatedByResultLimit
+	maps.Copy(payload, ledger)
+	AddPagingOutcome(payload, read)
+	payload["pagesFetched"] = read.Pages
+	payload["paginationKnown"] = true
+	payload["hasMore"] = sourceHasMore
+	payload["truncatedByPageLimit"] = read.StopReason == paging.StopPageLimit
+	payload["truncatedByResultLimit"] = read.StopReason == paging.StopMaxItems
 	chatmsg.ApplyTruncation(payload)
-	payload["failedCount"] = len(failures)
-	payload["failures"] = failures
-	decryptPartial, _ := payload["partial"].(bool)
-	payload["partial"] = decryptPartial || len(failures) > 0 && len(allItems) > 0
-	if hasMore && nextPage != nil {
+	if read.HasMore && nextPage != nil {
 		payload["nextPage"] = nextPage
 	}
-	if err := writeCommandPayload(cmd, payload); err != nil {
-		return err
+	stage := "read"
+	switch read.StopReason {
+	case paging.StopComplete:
+		payload["stopReason"] = "source_complete"
+	case paging.StopMaxItems:
+		payload["stopReason"] = "result_limit"
+	case paging.StopFetchError, paging.StopCanceled:
+		payload["stopReason"] = "read_failure"
+		if read.Attempts == read.Pages {
+			stage = "delay"
+		}
+	case paging.StopMissingPagination, paging.StopCursorCycle, paging.StopEmptyPages:
+		stage = "pagination"
+		payload["paginationKnown"] = false
+		payload["stopReason"] = "pagination_error"
+		failure = apperrors.NewAPI("会话消息没有可靠的 hasMore 或未前进的时间游标", apperrors.WithReason("messages_list_incomplete"))
 	}
-	if len(failures) == 0 {
-		return nil
+	if failure != nil {
+		payload["failedCount"] = 1
+		payload["failures"] = []map[string]any{{"page": read.FailurePage(), "stage": stage, "error": failure.Error()}}
+		payload["partial"] = len(messages) > 0
 	}
-	return apperrors.NewAPI(
-		fmt.Sprintf("会话消息分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-		apperrors.WithOperation(serverID+"/"+toolName),
-		apperrors.WithReason("messages_list_incomplete"),
-		apperrors.WithOrigin("mcp_gateway"),
-		apperrors.WithFailureStage("pagination"),
-		apperrors.WithExecutionStarted(true),
-		apperrors.WithRetryable(true),
-		apperrors.WithHint("请根据 failures 和 nextPage 重试"),
-	)
+	return writeChatRead(cmd, payload, read, failure)
+}
+
+func writeChatRead(cmd *cobra.Command, payload map[string]any, read paging.Result, failure error) error {
+	if failure == nil {
+		return writeCommandPayload(cmd, payload)
+	}
+	if read.Pages > 0 {
+		failure = NewIncompleteResultError("聊天分页中断，已保留已读数据", failure, read.HasMore,
+			apperrors.WithFailureStage("pagination"), apperrors.WithDetails(map[string]any{"partialResult": payload}))
+	}
+	return ReturnIncompleteResult(cmd, output.Success(payload), PagedFailureForCommand(cmd, failure, payload), failure, func() error { return writeCommandPayload(cmd, payload) })
 }

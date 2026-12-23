@@ -551,7 +551,7 @@ func TestCrossPlatformCoverageChatMessagesPageAllPublishesBoundedContinuation(t 
 	wantBoundary := time.UnixMilli(cursorMillis).UTC().Format(time.RFC3339Nano)
 	if payload["complete"] != false || payload["hasMore"] != true ||
 		payload["truncatedByPageLimit"] != true || payload["stopReason"] != "page_limit" ||
-		next["time"] != wantBoundary || next["nextCursor"] != float64(cursorMillis) {
+		len(payload["warnings"].([]any)) != 1 || next["time"] != wantBoundary || next["nextCursor"] != float64(cursorMillis) {
 		t.Fatalf("bounded payload = %#v", payload)
 	}
 }
@@ -1231,6 +1231,38 @@ func TestCrossPlatformCoverageChatMessagesTerminalIncompleteResultKinds(t *testi
 	})
 }
 
+func TestCrossPlatformCoverageSmartMessageMarkdown(t *testing.T) {
+	message := map[string]any{
+		"openMessageId": "same-id", "messageType": "reply", "content": "reply body",
+		"quotedMessage": map[string]any{
+			"openMessageId": "quote-id", "msgType": "markdown", "markdownTitle": "quote title", "content": "quote body",
+		},
+		"forwardMessages": []any{
+			map[string]any{"message_type": "markdown", "markdownTitle": "forward title", "content": "forward body"},
+			map[string]any{"type": "markdown", "content": "historical body"},
+		},
+	}
+	for name, project := range map[string]func(map[string]any) map[string]any{
+		"list": projectChatMessage, "search": searchMsgProject,
+	} {
+		t.Run(name, func(t *testing.T) {
+			row := project(message)
+			if row["messageId"] != "same-id" || row["messageType"] != "reply" || row["text"] != "reply body" || row["markdownTitle"] != nil {
+				t.Fatalf("reply projection = %#v", row)
+			}
+			quoted := row["quotedMessage"].(map[string]any)
+			if quoted["messageType"] != "markdown" || quoted["markdownTitle"] != "quote title" || quoted["text"] != "quote body" {
+				t.Fatalf("quote projection = %#v", quoted)
+			}
+			forwarded := row["forwarded"].([]map[string]any)
+			if forwarded[0]["messageType"] != "markdown" || forwarded[0]["markdownTitle"] != "forward title" ||
+				forwarded[1]["messageType"] != "markdown" || forwarded[1]["text"] != "historical body" || forwarded[1]["markdownTitle"] != nil {
+				t.Fatalf("forward projection = %#v", forwarded)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageChatMessagesStreamPublishesResumeToken(t *testing.T) {
 	caller := &chatMessagesPagingCaller{responses: []string{
 		`{"result":{"hasMore":true,"nextCursor":1767225600123,"messages":[{"openMessageId":"m1","content":"line one\nline two"}]}}`,
@@ -1247,5 +1279,58 @@ func TestCrossPlatformCoverageChatMessagesStreamPublishesResumeToken(t *testing.
 	if len(lines) != 2 || !strings.Contains(lines[0], `"messageId":"m1"`) ||
 		!strings.Contains(lines[0], `line one\nline two`) || !strings.Contains(lines[1], `"nextPageToken":"dws-chat-v1.`) {
 		t.Fatalf("unexpected chat stream: %s", stdout.String())
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingStreamResumesAfterTwoSeconds(t *testing.T) {
+	synctest.Test(t, checkChatPagingStreamResume)
+}
+
+func checkChatPagingStreamResume(t *testing.T) {
+	boundary := time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC()
+	caller := &chatMessagesPagingCaller{responses: []string{
+		fmt.Sprintf(`{"result":{"hasMore":true,"nextCursor":%d,"messages":[{"openMessageId":"m1","createTime":%q}]}}`, boundary.UnixMilli(), boundary.Format(time.RFC3339Nano)),
+		fmt.Sprintf(`{"result":{"hasMore":false,"messages":[{"openMessageId":"m2","createTime":%q}]}}`, boundary.Add(-time.Minute).Format(time.RFC3339Nano)),
+	}}
+	helpers.InitDepsForTest(t, caller)
+	args := []string{"chat", "+chat-messages", "--no-reactions", "--conversation-id", "cid", "--days", "3", "--format", "ndjson-page"}
+	read := func(id string) map[string]any {
+		root := newPlatformCoverageRoot()
+		var buf bytes.Buffer
+		root.SetOut(&buf)
+		root.SetArgs(args)
+		if err := corecmd.ExecuteContextForTest(root, t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		var page map[string]any
+		if len(lines) != 2 || !strings.Contains(lines[0], id) || json.Unmarshal([]byte(lines[1]), &page) != nil || page["type"] != "page" {
+			t.Fatalf("stream for %s: %s", id, buf.String())
+		}
+		return page
+	}
+	token, _ := read("m1")["nextPageToken"].(string)
+	if token == "" {
+		t.Fatal("no resume token")
+	}
+	// Advance the virtual clock across whole seconds so recalculating --days
+	// instead of reusing the token's original window would change the query.
+	time.Sleep(2 * time.Second)
+	args = append(args, "--page-token", token)
+	if tail := read("m2"); tail["complete"] != true || len(caller.args) != 2 || caller.args[1]["time"] != boundary.Format(time.RFC3339Nano) {
+		t.Fatalf("resumed tail=%v args=%v", tail, caller.args)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingMalformedMessages(t *testing.T) {
+	caller := &chatMessagesPagingCaller{responses: []string{`{"result":{"messages":"invalid","hasMore":false}}`}}
+	helpers.InitDepsForTest(t, caller)
+	root := newPlatformCoverageRoot()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"chat", "+chat-messages", "--conversation-id", "cid", "--page-all", "--no-reactions"})
+	err := corecmd.ExecuteContextForTest(root, t.Context())
+	if apperrors.ExitCode(err) != 1 || !bytes.Contains(buf.Bytes(), []byte("response_shape_error")) || len(caller.args) != 1 {
+		t.Fatalf("malformed message page: %v %s", err, buf.String())
 	}
 }

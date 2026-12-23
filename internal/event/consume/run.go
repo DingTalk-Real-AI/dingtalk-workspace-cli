@@ -22,6 +22,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/busctl"
@@ -177,7 +178,7 @@ func (e *RuntimeTokenUpdateError) Unwrap() error { return ErrRuntimeTokenUpdate 
 // Returns nil on graceful exits (ctx done, max-events reached, bye
 // received, stdout pipe closed). Returns a non-nil error only for
 // connection / protocol failures.
-func Run(ctx context.Context, cfg Config) error {
+func Run(ctx context.Context, cfg Config) (result error) {
 	if cfg.WorkDir == "" || cfg.IPCEndpoint == "" || cfg.ClientID == "" {
 		return errors.New("consume: WorkDir, IPCEndpoint, and ClientID are required")
 	}
@@ -201,29 +202,10 @@ func Run(ctx context.Context, cfg Config) error {
 		return nil
 	}
 
-	// Distinguish the exit cause for the contract's `exited` line:
-	//   duration deadline    → timeout
-	//   parentCtx cancelled  → signal (SIGTERM/SIGINT)
-	//   runCtx-only cancelled → signal (stdin EOF)
-	parentCtx := ctx
-
-	// --duration: layer a deadline on top of caller-provided ctx. Run
-	// returns nil on deadline (clean exit) rather than surfacing the
-	// context.DeadlineExceeded as an error to the user.
-	var timeoutCtx context.Context
-	if cfg.Duration > 0 {
-		var cancel context.CancelFunc
-		timeoutCtx, cancel = context.WithTimeout(ctx, cfg.Duration)
-		defer cancel()
-		ctx = timeoutCtx
-	}
-
-	// runCtx lets the stdin watcher and the read loop share one cancel
-	// without disturbing the timeout/parent contexts (so we can still tell
-	// stdin-EOF from a real signal from a duration deadline).
-	runCtx, cancelRun := context.WithCancel(ctx)
+	ctx, cancelRun := listenContext(ctx, cfg.Duration)
 	defer cancelRun()
-	ctx = runCtx
+	exit := listenExit{started: time.Now()}
+	defer exit.finish(ctx, cfg.Stderr, &result)
 
 	pipeline, err := BuildPipeline(
 		cfg.Format,
@@ -238,19 +220,14 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer pipeline.Close()
 
-	conn, err := discoverBus(busctl.DiscoverConfig{
-		WorkDir:        cfg.WorkDir,
-		IPCEndpoint:    cfg.IPCEndpoint,
-		ClientID:       cfg.ClientID,
-		SpawnExtraArgs: cfg.SpawnExtraArgs,
-	})
+	conn, err := discoverListener(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("consume: discover bus: %w", err)
 	}
 	defer conn.Close()
 
-	// Ensure the conn closes when ctx cancels so blocked Read returns.
-	closeOnContext(ctx, conn)
+	handshakeError, stopHandshakeInterrupt := interruptOnCancel(ctx, conn)
+	defer stopHandshakeInterrupt()
 
 	w := transport.NewWriter(conn)
 	r := transport.NewReader(conn)
@@ -267,18 +244,23 @@ func Run(ctx context.Context, cfg Config) error {
 		hello.CredentialMode = transport.CredentialModeRuntimeToken
 	}
 	if err := w.WriteJSON(hello); err != nil {
-		return fmt.Errorf("consume: write hello: %w", err)
+		return fmt.Errorf("consume: write hello: %w", handshakeError(err))
 	}
 
 	var ack transport.HelloAck
 	if err := r.ReadJSON(&ack); err != nil {
-		return fmt.Errorf("consume: read hello_ack: %w", err)
+		return fmt.Errorf("consume: read hello_ack: %w", handshakeError(err))
 	}
 	if ack.Type != transport.FrameTypeHelloAck {
 		return fmt.Errorf("consume: unexpected first frame type %q", ack.Type)
 	}
 	if err := negotiateRuntimeToken(w, r, ack, cfg.RuntimeToken); err != nil {
-		return err
+		return handshakeError(err)
+	}
+	stopHandshakeInterrupt()
+	defer closeOnCancel(ctx, conn)()
+	if ctx.Err() != nil {
+		return errStartupInterrupted
 	}
 	if !cfg.Quiet {
 		// Contract: a fixed ready line on stderr BEFORE any stdout event.
@@ -303,40 +285,18 @@ func Run(ctx context.Context, cfg Config) error {
 	// The cobra layer only sets Stdin when the watcher should arm (a
 	// pipe-style, unbounded run); tests inject it directly.
 	if cfg.Stdin != nil {
-		go watchStdinEOF(runCtx, cfg.Stdin, cfg.Stderr, cancelRun)
-	}
-
-	// Exit-reason contract: on a graceful exit emit a final stderr line
-	//   [event] exited — received N event(s) in Xs (reason: <r>)
-	// Error returns leave reason empty → no `exited` line (an `Error:` line
-	// is printed by the cobra layer instead).
-	received := 0
-	start := time.Now()
-	reason := ""
-	defer func() {
-		if !cfg.Quiet && reason != "" {
-			fmt.Fprintf(cfg.Stderr, "[event] exited — received %d event(s) in %s (reason: %s)\n",
-				received, time.Since(start).Round(time.Millisecond), reason)
-		}
-	}()
-
-	// classifyCancel maps a context-cancelled exit to a contract reason.
-	classifyCancel := func() string {
-		if timeoutCtx != nil && errors.Is(timeoutCtx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
-			return "timeout"
-		}
-		return "signal"
+		go watchStdinEOF(ctx, cfg.Stdin, cfg.Stderr, cancelRun)
 	}
 
 	for {
 		raw, err := r.Read()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				reason = "bus_shutdown" // peer closed cleanly
+				exit.reason = "bus_shutdown" // peer closed cleanly
 				return nil
 			}
 			if isCtxCancelled(ctx) {
-				reason = classifyCancel()
+				exit.reason = cancelReason(ctx)
 				return nil
 			}
 			return fmt.Errorf("consume: read frame: %w", err)
@@ -359,18 +319,18 @@ func Run(ctx context.Context, cfg Config) error {
 						Type:   transport.FrameTypeBye,
 						Reason: "client_done",
 					})
-					reason = "signal"
+					exit.reason = "signal"
 					return nil
 				}
 				return fmt.Errorf("consume: deliver event: %w", err)
 			}
-			received++
-			if cfg.MaxEvents > 0 && received >= cfg.MaxEvents {
+			exit.received++
+			if cfg.MaxEvents > 0 && exit.received >= cfg.MaxEvents {
 				_ = w.WriteJSON(transport.Bye{
 					Type:   transport.FrameTypeBye,
 					Reason: "client_done",
 				})
-				reason = "limit"
+				exit.reason = "limit"
 				return nil
 			}
 		case transport.FrameTypeBye:
@@ -382,7 +342,7 @@ func Run(ctx context.Context, cfg Config) error {
 			if !cfg.Quiet {
 				fmt.Fprintf(cfg.Stderr, "[event] bus closing: %s\n", bye.Reason)
 			}
-			reason = "bus_shutdown"
+			exit.reason = "bus_shutdown"
 			return nil
 		case transport.FrameTypeSourceState:
 			if !cfg.Quiet {
@@ -461,13 +421,78 @@ func hasCapability(capabilities []string, want string) bool {
 	return false
 }
 
-// closeOnContext spawns a goroutine that closes conn when ctx is done.
-// This unblocks any pending Read on conn so the main loop can return.
-func closeOnContext(ctx context.Context, conn net.Conn) {
-	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
-	}()
+// A listener owns its duration deadline. Parent deadlines and cancellation use
+// the existing signal exit, including when they interrupt a startup operation.
+var errDurationElapsed = errors.New("consume duration elapsed")
+var errStartupInterrupted = errors.New("consume startup interrupted")
+
+func listenContext(parent context.Context, duration time.Duration) (context.Context, context.CancelFunc) {
+	if duration > 0 {
+		return context.WithTimeoutCause(parent, duration, errDurationElapsed)
+	}
+	return context.WithCancel(parent)
+}
+
+func cancelReason(ctx context.Context) string {
+	if context.Cause(ctx) == errDurationElapsed {
+		return "timeout"
+	}
+	return "signal"
+}
+
+type listenExit struct {
+	started  time.Time
+	received int
+	reason   string
+}
+
+func (e *listenExit) finish(ctx context.Context, stderr io.Writer, result *error) {
+	if errors.Is(*result, errStartupInterrupted) {
+		e.reason = cancelReason(ctx)
+		*result = nil
+	}
+	if e.reason != "" {
+		fmt.Fprintf(stderr, "[event] exited — received %d event(s) in %s (reason: %s)\n",
+			e.received, time.Since(e.started).Round(time.Millisecond), e.reason)
+	}
+}
+
+func discoverListener(ctx context.Context, cfg Config) (net.Conn, error) {
+	conn, err := discoverBus(busctl.DiscoverConfig{
+		Context:        ctx,
+		WorkDir:        cfg.WorkDir,
+		IPCEndpoint:    cfg.IPCEndpoint,
+		ClientID:       cfg.ClientID,
+		SpawnExtraArgs: cfg.SpawnExtraArgs,
+	})
+	if err != nil && err == ctx.Err() {
+		return nil, errStartupInterrupted
+	}
+	return conn, err
+}
+
+// IPC connections have no other read/write deadlines. Interrupt blocked I/O
+// with a local deadline so peer EOF, rejected credentials and invalid frames
+// keep their original errors even when cancellation races with the handshake.
+// The caller still closes each connection on return.
+func interruptOnCancel(ctx context.Context, conn net.Conn) (classify func(error) error, stop func() bool) {
+	var interrupted atomic.Bool
+	stop = context.AfterFunc(ctx, func() {
+		interrupted.Store(true)
+		_ = conn.SetDeadline(time.Now())
+	})
+	return func(err error) error {
+		var timeout net.Error
+		if interrupted.Load() && errors.As(err, &timeout) && timeout.Timeout() {
+			return errStartupInterrupted
+		}
+		return err
+	}, stop
+}
+
+// Free the bus connection even if delivery is blocked writing to stdout.
+func closeOnCancel(ctx context.Context, conn net.Conn) func() bool {
+	return context.AfterFunc(ctx, func() { _ = conn.Close() })
 }
 
 func isCtxCancelled(ctx context.Context) bool {

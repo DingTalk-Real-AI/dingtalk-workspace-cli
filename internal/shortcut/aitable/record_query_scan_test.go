@@ -60,7 +60,7 @@ func TestCrossPlatformCoverageRecordQueryEmptyPageRetainsEarlierCount(t *testing
 			{"legacy_dropped_count", "120", recordQueryLegacyEmptyFixture, true},
 			{"invalid_earlier_count", `"bad"`, `{"data":{"records":[]}}`, true},
 			{"valid_terminal_probe", "1", `{"data":{"records":[]}}`, false},
-			{"earlier_nullable_total", "null", `{"data":{"records":[]}}`, false},
+			{"earlier_nullable_total", "null", `{"data":{"records":[],"hasMore":false}}`, false},
 		} {
 			t.Run(fmt.Sprintf("all_%t/%s", all, tc.name), func(t *testing.T) {
 				first := fmt.Sprintf(`{"data":{"records":[{"recordId":"first"}],"nextCursor":"next","totalCount":%s}}`, tc.total)
@@ -89,7 +89,7 @@ func TestCrossPlatformCoverageRecordQueryValidEmptyAndEmptyContinuation(t *testi
 			limits []int
 		}{
 			{"explicit_zero", []upsertByKeyStep{{text: `{"data":{"records":[],"totalCount":0}}`}}, []int{100}},
-			{"nullable_total", []upsertByKeyStep{{text: `{"data":{"records":[],"totalCount":null}}`}}, []int{100}},
+			{"nullable_total", []upsertByKeyStep{{text: `{"data":{"records":[],"totalCount":null,"hasMore":false}}`}}, []int{100}},
 			{"legacy_proven_zero", []upsertByKeyStep{{text: `{"success":true,"status":"success","data":{},"totalCount":"0"}`}}, []int{100}},
 			{"nested_zero", []upsertByKeyStep{{text: `{"data":{"records":[],"totalCount":0},"totalCount":0,"pagination":{"hasMore":false,"nextCursor":null}}`}}, []int{100}},
 			{"legacy_unproven_zero", []upsertByKeyStep{{text: recordQueryLegacyEmptyFixture}, {text: recordQueryLegacyEmptyFixture}}, []int{100, 20}},
@@ -117,7 +117,7 @@ func TestCrossPlatformCoverageRecordQueryValidEmptyAndEmptyContinuation(t *testi
 	}
 	// A caller resuming after an already-read full page can legitimately receive
 	// an empty terminal page with a positive total for the whole query.
-	caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: `{"data":{"records":[],"totalCount":100}}`}}}
+	caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: `{"data":{"records":[],"totalCount":100,"hasMore":false}}`}}}
 	result, err := runRecordQueryShortcutCLI(t, caller, 100, "--cursor", "already-read")
 	if err != nil || responseHasMore(result) || len(caller.calls) != 1 {
 		t.Fatal(result, err, caller.calls)

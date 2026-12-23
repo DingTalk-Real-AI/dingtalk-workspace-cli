@@ -231,6 +231,171 @@ func TestCrossPlatformCoverageContextDatasetAddUsesOptionalGeneration(t *testing
 	}
 }
 
+func TestCrossPlatformCoverageContextConnectorAddsWithReferenceReceipt(t *testing.T) {
+	const source = `{"sourceType":"EC_CONNECTOR","platform":"OPEN_PLATFORM","selection":{"connectorId":"yuque","instanceId":"default","businessGroupId":"documents","expectedCapabilityVersion":"9007199254740993","resourceLocator":"opaque-signed-ref","pickerRefs":"[]","menuKey":"TEAM","name":"语雀测试文档 A"}}`
+	manifest := contextManifest(t, "["+source+"]")
+	var want map[string]any
+	if err := json.Unmarshal([]byte(source), &want); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const target = "cs_01M4YPWVQ5W42KHMCS9DT1H3CA"
+	var calls int
+	r := &contextRuntime{sessionFn: func(_ context.Context, service string, scope []string) (contextSession, error) {
+		if service != contextSourceMCPID || len(scope) != 1 || scope[0] != target {
+			t.Fatalf("unexpected scope: %s %v", service, scope)
+		}
+		return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+			calls++
+			if tool != contextConnectorAddTool || len(args) != 2 || args["contextSetId"] != target {
+				t.Fatalf("unexpected connector write: %s %v", tool, args)
+			}
+			items := args["sources"].([]any)
+			got, err := json.Marshal(items[0])
+			if err != nil || !bytes.Equal(got, wantJSON) {
+				t.Fatalf("connector reference changed: %s, %v", got, err)
+			}
+			return contextTestResult(t, map[string]any{"results": []any{map[string]any{
+				"requestIndex": 0, "status": "ALREADY_ATTACHED", "sourceScopeId": "current-source",
+			}}}), nil
+		}}, nil
+	}}
+	result, exit := contextGuidanceRunRoot(t, r, "add-resource", "--context-set", target, "--sources-file", manifest, "--yes")
+	if exit != 0 || calls != 1 || result["outcome"] != "pending" {
+		t.Fatalf("calls=%d exit=%d result=%v", calls, exit, result)
+	}
+}
+
+func TestCrossPlatformCoverageContextConnectorDiscoveryAndCall(t *testing.T) {
+	var tools []string
+	r := &contextRuntime{sessionFn: func(_ context.Context, service string, scope []string) (contextSession, error) {
+		if service != contextSourceMCPID || len(scope) != 0 {
+			t.Fatalf("unexpected connector scope: %s %v", service, scope)
+		}
+		return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+			tools = append(tools, tool)
+			switch tool {
+			case contextConnectorListTool:
+				if !reflect.DeepEqual(args, map[string]any{"connectorId": "yuque"}) {
+					t.Fatal(args)
+				}
+				return contextTestResult(t, map[string]any{"connectors": []any{}}), nil
+			case contextConnectorCallTool:
+				input := args["arguments"].(map[string]any)
+				if args["capabilityVersion"] != int64(9007199254740993) || input["pageSize"] != json.Number("2") || input["selectedPath"] == nil {
+					t.Fatal(args)
+				}
+				return contextTestResult(t, map[string]any{"content": []any{}, "structuredContent": map[string]any{"hasMore": false}}), nil
+			default:
+				t.Fatalf("unexpected connector tool %q", tool)
+				return transport.ToolCallResult{}, nil
+			}
+		}}, nil
+	}}
+	discovery, exit := contextGuidanceRunRoot(t, r, "connector", "ls", "--connector-id", "yuque")
+	if exit != 0 || discovery["outcome"] != "success" {
+		t.Fatal(exit, discovery)
+	}
+	args := []string{"connector", "call", "--connector-id", "yuque", "--instance-id", "default", "--group-id", "documents",
+		"--tool-name", "list_resources", "--capability-version", "9007199254740993", "--arguments"}
+	const input = `{"pageSize":2,"selectedPath":[]}`
+	result, exit := contextGuidanceRunRoot(t, r, append(args, input+" \t\n")...)
+	if exit != 0 || result["outcome"] != "success" {
+		t.Fatal(exit, result)
+	}
+	for _, invalid := range []string{"[]", input + "garbage", input + "{}"} {
+		result, exit = contextGuidanceRunRoot(t, r, append(args, invalid)...)
+		if exit != 3 || result["outcome"] != "failure" {
+			t.Fatalf("--arguments %q: exit=%d result=%v", invalid, exit, result)
+		}
+	}
+	badVersion := append([]string(nil), args...)
+	badVersion[len(badVersion)-2] = "0"
+	result, exit = contextGuidanceRunRoot(t, r, append(badVersion, "{}")...)
+	if exit != 3 || !strings.Contains(result["error"].(map[string]any)["message"].(string), "--capability-version") {
+		t.Fatal(exit, result)
+	}
+	if !reflect.DeepEqual(tools, []string{contextConnectorListTool, contextConnectorCallTool}) {
+		t.Fatal(tools)
+	}
+}
+
+func TestCrossPlatformCoverageContextConnectorReportsTransportFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session func(context.Context, string, []string) (contextSession, error)
+	}{
+		{"session unavailable", func(context.Context, string, []string) (contextSession, error) {
+			return contextSession{}, apperrors.NewAPI("connector session unavailable")
+		}},
+		{"tool unavailable", func(context.Context, string, []string) (contextSession, error) {
+			return contextSession{invoke: func(context.Context, string, map[string]any) (transport.ToolCallResult, error) {
+				return transport.ToolCallResult{}, apperrors.NewAPI("connector tool unavailable")
+			}}, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, exit := contextGuidanceRunRoot(t, &contextRuntime{sessionFn: tc.session}, "connector", "ls")
+			if exit == 0 || got["error"].(map[string]any)["message"] != "connector "+tc.name {
+				t.Fatal(exit, got)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageContextConnectorManifestPreflight(t *testing.T) {
+	runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
+		t.Fatal("invalid connector manifests must not reach MCP")
+		return contextSession{}, nil
+	}}
+	manifest := contextManifest(t, contextConnectorSourceExample)
+	if _, _, err := runtime.completeCreate(t.Context(), map[string]any{"sourcesFile": manifest}); err == nil ||
+		!strings.Contains(err.Error(), "需先创建目标空间") {
+		t.Fatalf("expected existing space guidance, got %v", err)
+	}
+	content := strings.TrimSuffix(contextConnectorSourceExample, "]") +
+		`,{"sourceType":"DOCUMENT","platform":"DINGTALK","sourceIds":["doc-fixture"]}]`
+	mixed := contextManifest(t, content)
+	got, exit := contextGuidanceRunRoot(t, runtime, "add-resource", "--context-set", "set-a", "--sources-file", mixed, "--yes")
+	if exit != 3 || !strings.Contains(got["error"].(map[string]any)["message"].(string), "单独的清单") {
+		t.Fatal(exit, got)
+	}
+}
+
+func TestCrossPlatformCoverageContextConnectorIncompleteReceipts(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		results     []any
+	}{
+		{"unrecognized status", "SOURCE_VERIFICATION_PENDING", []any{map[string]any{"requestIndex": 0, "status": "NEW_STATUS"}}},
+		{"missing item", "SOURCE_VERIFICATION_PENDING", []any{}},
+		{"accepted without source scope", "ACCEPTED", []any{map[string]any{"requestIndex": 0, "status": "ADDED"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+					if tool != contextConnectorAddTool {
+						t.Fatalf("unexpected tool %s", tool)
+					}
+					return contextTestResult(t, map[string]any{"results": tc.results}), nil
+				}}, nil
+			}}
+			manifest := contextManifest(t, contextConnectorSourceExample)
+			got, exit := contextGuidanceRunRoot(t, runtime, "add-resource", "--context-set", "set-a", "--sources-file", manifest, "--yes")
+			if exit != 0 || got["outcome"] != "pending" {
+				t.Fatal(exit, got)
+			}
+			op := got["meta"].(map[string]any)["operation"].(map[string]any)
+			if op["state"] != tc.state || op["next_command"] != "dws ec source status --context-set set-a --wait" {
+				t.Fatalf("expected space-wide verification, got %v", op)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageContextCompleteAddReportsItemFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, outcome, trace string

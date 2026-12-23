@@ -177,6 +177,83 @@ func TestCrossPlatformCoverageRecordingReadToolCaller(t *testing.T) {
 
 type nonReadToolCaller struct{}
 
+type capabilityRecordingCaller struct{ crossPlatformCoverageCaller }
+
+func (*capabilityRecordingCaller) ResolveToolProduct(context.Context, []string, string) (string, error) {
+	return "chat", nil
+}
+
+func (*capabilityRecordingCaller) SupportsMCPTool(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+func (*capabilityRecordingCaller) SupportsMCPBooleanParameter(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+
+func TestCrossPlatformCoverageRecordingToolCallerTracksInvocationDispatch(t *testing.T) {
+	t.Setenv("DWS_USAGE_TRACKING", "0")
+	inner := &capabilityRecordingCaller{}
+	caller := recordingToolCaller{inner: inner}
+	for _, tc := range []struct {
+		name   string
+		dryRun bool
+		remote bool
+		call   func(context.Context) error
+	}{
+		{name: "call tool", remote: true, call: func(ctx context.Context) error {
+			_, err := caller.CallTool(ctx, "chat", "tool", nil)
+			return err
+		}},
+		{name: "ordinary dry run", dryRun: true, call: func(ctx context.Context) error {
+			_, err := caller.CallTool(ctx, "chat", "tool", nil)
+			return err
+		}},
+		{name: "actual read in dry run", dryRun: true, remote: true, call: func(ctx context.Context) error {
+			_, err := caller.CallReadTool(ctx, "chat", "tool", nil)
+			return err
+		}},
+		{name: "resolve product", remote: true, call: func(ctx context.Context) error {
+			_, err := caller.ResolveToolProduct(ctx, []string{"chat"}, "tool")
+			return err
+		}},
+		{name: "tool capability", remote: true, call: func(ctx context.Context) error {
+			_, err := caller.SupportsMCPTool(ctx, "chat", "tool")
+			return err
+		}},
+		{name: "boolean capability", remote: true, call: func(ctx context.Context) error {
+			_, err := caller.SupportsMCPBooleanParameter(ctx, "chat", "tool", "flag")
+			return err
+		}},
+		{name: "explicit token", remote: true, call: func(ctx context.Context) error {
+			_, err := caller.CallToolWithToken(ctx, "test-token", "chat", "tool", nil)
+			return err
+		}},
+		{name: "explicit token dry run", dryRun: true, call: func(ctx context.Context) error {
+			_, err := caller.CallToolWithToken(ctx, "test-token", "chat", "tool", nil)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inner.dryRun = tc.dryRun
+			phase := &invocationPhase{}
+			ctx := context.WithValue(context.Background(), invocationPhaseKey{}, phase)
+			if err := tc.call(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := phase.remote.Load(); got != tc.remote {
+				t.Fatalf("remote phase = %t, want %t", got, tc.remote)
+			}
+		})
+	}
+	phase := &invocationPhase{}
+	ctx := context.WithValue(context.Background(), invocationPhaseKey{}, phase)
+	unavailable := recordingToolCaller{inner: nonReadToolCaller{}}
+	if _, err := unavailable.CallToolWithToken(ctx, "test-token", "chat", "tool", nil); err == nil || phase.remote.Load() {
+		t.Fatalf("unavailable token override produced an invalid dispatch state: %v", err)
+	}
+}
+
 func (nonReadToolCaller) CallTool(context.Context, string, string, map[string]any) (*edition.ToolResult, error) {
 	return &edition.ToolResult{}, nil
 }

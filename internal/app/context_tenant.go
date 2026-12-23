@@ -23,7 +23,7 @@ func contextCommandTenant(ctx context.Context) string {
 func contextSupportsTenant(tool string) bool {
 	switch tool {
 	case contextACLGetTool, contextACLListTool, contextACLGrantTool, contextACLUpdateTool, contextACLRevokeTool, contextACLOrgTool,
-		contextCompleteAddTool, contextSourceChangeRefreshTool, contextSourceRemoveTool,
+		contextCompleteAddTool, contextConnectorAddTool, contextSourceChangeRefreshTool, contextSourceRemoveTool,
 		"context_set_metadata_get", "context_set_refresh_full", "context_set_refresh_incremental",
 		"context_set_archive_update", "context_set_delete":
 		return true

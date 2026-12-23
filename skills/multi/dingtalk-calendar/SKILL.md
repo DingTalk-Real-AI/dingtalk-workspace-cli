@@ -1,6 +1,6 @@
 ---
 name: dingtalk-calendar
-description: 钉钉日历与会议室。Use when 用户说 约会议/查日程/订会议室/查闲忙/加参会人/改期/取消会议/今天的日程/本周日程/共同空闲。不做视频会议发起/邀请入会/会中控制（走 dingtalk-misc）、AI 听记（走 dingtalk-minutes）、待办任务（走 dingtalk-todo）。命令前缀：dws calendar。
+description: 钉钉日历与会议室。Use when 用户说 约会议/查日程/订会议室/查闲忙/加参会人/改期/取消会议/今天的日程/本周日程/共同空闲。不做视频会议参会人查询（走 dingtalk-misc）、AI 听记（走 dingtalk-minutes）、待办任务（走 dingtalk-todo）。命令前缀：dws calendar。
 metadata:
   cli_version: ">=0.2.14"
   category: product
@@ -26,22 +26,22 @@ metadata:
 |---|---|---|
 | `dws calendar +agenda` | read | 查询日程列表（不传时间默认查询今天） |
 | `dws calendar +attendee-list` | read | 查看日程参会人 |
-| `dws calendar +book` | write | 创建日程，并可按姓名邀请参会人（自动解析 userId，失败自动回滚删除日程） |
+| `dws calendar +book` | write | 创建日程并按姓名或 userId 邀请参会人 |
 | `dws calendar +book-list` | read | 查询用户的日历本列表 |
 | `dws calendar +book-search` | read | 按名称模糊搜索日历本 |
 | `dws calendar +cancel-event` | high-risk-write | 取消（删除）一个已有日程（删除前先确认它真实存在） |
 | `dws calendar +conflicts` | read | 检测我某天日程的时间冲突（重叠/双重预订，默认今天） |
-| `dws calendar +free` | read | 按姓名查询某人在指定时间段内的忙闲状态（自动解析 userId） |
+| `dws calendar +free` | read | 按姓名或 userId 查询单人的忙闲状态 |
 | `dws calendar +free-slots` | read | 找我某天工作时段内的空闲时间段（默认今天 09:00-18:00） |
 | `dws calendar +freebusy` | read | 查询用户 / 会议室闲忙状态（--users 与 --rooms 至少其一） |
-| `dws calendar +invite` | write | 按姓名把参会人加入已有日程（自动解析 userId 后批量添加） |
+| `dws calendar +invite` | write | 按姓名或 userId 批量向已有日程添加参会人 |
 | `dws calendar +my-free` | read | 查我自己在某时间段的忙闲（默认今天，无需输入姓名） |
 | `dws calendar +next-event` | read | 查看接下来最近的一个日程（默认扫描未来 7 天） |
 | `dws calendar +reschedule` | write | 改一个已有日程的时间（只动开始/结束时间，其他字段不变） |
 | `dws calendar +room-find` | read | 按时间段搜索可用会议室（不传时间默认当前起 1 小时） |
 | `dws calendar +room-groups` | read | 会议室分组列表 |
 | `dws calendar +room-search` | read | 按名称模糊搜索会议室（不检查可用性） |
-| `dws calendar +suggest-time` | read | 按姓名解析多位参与者，推荐大家都有空的可开会时间段（自动解析 userId） |
+| `dws calendar +suggest-time` | read | 按姓名或 userId 推荐多人共同可用时段 |
 | `dws calendar +today` | read | 列出我今天的日程（自动计算今天的起止时间，无需手动填时间范围） |
 | `dws calendar +tomorrow` | read | 列出我明天的日程（自动计算明天的起止时间，无需手动填时间范围） |
 | `dws calendar +week` | read | 列出我本周的日程（自动按周一为周首计算本周起止时间，无需手动填时间范围） |
@@ -58,8 +58,8 @@ metadata:
 | "今天 / 昨天 / 明天 / 本周日程" | `python scripts/calendar_today_agenda.py [today\|yesterday\|tomorrow\|week] --format json`（脚本先发现日历本，再汇总本人日历） |
 | "某个时间段的日程" | `python scripts/calendar_today_agenda.py --start "<起始ISO>" --end "<结束ISO>" --format json` |
 | "约会议（含参会人 + 会议室）" | 先搜房取 `roomId`，再一次 `event create --attendees <ids> --rooms <roomId>`；复杂降级才用 `calendar_schedule_meeting.py` |
-| "多人共同空闲" | `python scripts/calendar_free_slot_finder.py --users <ids> --date <yyyy-MM-dd>` |
-| "查闲忙" | `dws calendar busy search --users <userIds> --start "<ISO>" --end "<ISO>"` |
+| "多人共同空闲" | `dws calendar +suggest-time`（见下方快路径） |
+| "查闲忙" | `dws calendar +freebusy --users <userIds> --start "<ISO>" --end "<ISO>"` |
 | "加参会人" / "订房" / "取消" | `dws calendar attendee add` / `room add` / `event delete` |
 
 ## 常用快路径（省略 Help / Reference）
@@ -68,8 +68,8 @@ metadata:
 
 | 意图 | 直接命令 |
 |---|---|
-| 按姓名推荐共同时间 | `dws calendar +suggest-time --with "姓名1,姓名2" --start "<ISO>" --end "<ISO>" --duration <分钟> --format json` |
-| 按姓名创建会议（无会议室） | `dws calendar +book --title "<主题>" --start "<ISO>" --end "<ISO>" --with "姓名1,姓名2" --format json`；Runtime 要求确认后才精确重放并加 `--yes` |
+| 按姓名或 userId 推荐共同时间 | `dws calendar +suggest-time --with "姓名1,姓名2" --start "<ISO>" --end "<ISO>" --duration <分钟> --format json` |
+| 按姓名或 userId 创建会议（无会议室） | `dws calendar +book --title "<主题>" --start "<ISO>" --end "<ISO>" --with "姓名1,姓名2" --format json`；Runtime 要求确认后才精确重放并加 `--yes` |
 | 检查第 N 天冲突 | `dws calendar +conflicts --in-days <N> --format json`（今天 `N=0`） |
 | 查第 N 天空闲窗口 | `dws calendar +free-slots --from <开始小时> --to <结束小时> --in-days <N> --format json` |
 | 搜索空闲会议室 | `dws calendar room search --start "<ISO>" --end "<ISO>" [--group-id <ID>] --available --format json` |
@@ -79,7 +79,7 @@ metadata:
 
 ## 标准 SOP（必遵流程）
 
-> 命中以下意图**必须**按对应 SOP 顺序执行；**禁止**跳步、替换命令、编造 userId/eventId。每条命令必须带 `--format json`，时间参数**必须**是 ISO-8601（如 `2026-07-03T14:00:00+08:00`）。
+> 命中以下意图**必须**按对应 SOP 顺序执行；**禁止**跳步、替换命令、编造 userId/eventId。每条命令必须带 `--format json`，下列 SOP 使用带时区的 ISO-8601 时间（如 `2026-07-03T14:00:00+08:00`）。`+agenda` 也接受日期或本地日期时间，按 `DWS_TIMEZONE`（默认 `Asia/Shanghai`）解析。
 
 ### SOP-1 查日程（list-events）
 
@@ -110,12 +110,12 @@ metadata:
 
 1. **解析对象（必须）**：姓名 → `dws aisearch person --query "<姓名>" --dimension name --format json` 取 `userId`；会议室用 `roomId`。
 2. **收敛时段（必须）**：`--start`/`--end` **必须**由用户给出或明确收敛；时段不明确**必须先追问**，**禁止**默认全天窗口。
-3. **执行（必须）**：`dws calendar busy search --users <userId1,userId2> --start "<ISO>" --end "<ISO>" --format json`（查会议室换 `--rooms <roomId...>`，可同时传）。**禁止**用 `event list` 扫日程替代闲忙查询。
-4. **空闲时段（必须）**：找共同空闲用 `python scripts/calendar_free_slot_finder.py`。
+3. 推荐共同时间用上方 `+suggest-time`，明确时长，逐人核对 `participants`、窗口与冲突。无建议不等于无空档。
+4. 查原始忙闲或全部空档用 `dws calendar +freebusy --users <userIds> --start "<ISO>" --end "<ISO>" --format json`（会议室用 `--rooms`）。缺人或失败不得推断空闲。
 
 若指定窗口内确实没有满足时长的共同空闲，明确给出最长共同空闲窗口并询问是否缩短时长、扩大时间范围或换日期；未经用户确认不得擅自改时间，也不得声称已安排会议。
 
-**禁止**：用 `event list` 冒充 `busy search`、未确认时段就默认全天查询。
+**禁止**用 `event list` 推断忙闲或擅自查询全天。
 
 ## 执行硬约束
 
@@ -133,7 +133,7 @@ metadata:
 
 ## 跨产品协作
 
-- 视频会议发起 / 入会链接 / 邀请入会 / 会中控制 → 当前 CLI **不支持**；请在钉钉客户端完成
+- 视频会议参会人名单查询 → 切到 `dingtalk-misc`（`dws conference member list`）；发起实时视频会议 / 会中控制请在钉钉客户端完成
 - 会后摘要 / 待办 → 切到 `dingtalk-minutes`
 - 参会人按人名 → 先用 `dingtalk-aisearch` 解析
 

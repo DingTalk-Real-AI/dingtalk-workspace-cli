@@ -78,12 +78,12 @@ func TestCrossPlatformCoverageMeetingEventSchemaFields(t *testing.T) {
 		want   []string
 		absent []string
 	}{
-		EventMeetingStarted:      {want: []string{"started_time"}, absent: []string{"created_time", "end_time", "member", "receivers"}},
-		EventMeetingMemberJoined: {want: []string{"member"}, absent: []string{"started_time", "created_time", "end_time", "receivers"}},
-		EventMeetingEnded:        {want: []string{"created_time", "end_time"}, absent: []string{"started_time", "member", "receivers"}},
+		EventMeetingStarted:      {want: []string{"started_time"}, absent: []string{"created_time", "end_time", "member", "minutes", "receivers"}},
+		EventMeetingMemberJoined: {want: []string{"member"}, absent: []string{"started_time", "created_time", "end_time", "minutes", "receivers"}},
+		EventMeetingEnded:        {want: []string{"created_time", "end_time", "minutes"}, absent: []string{"started_time", "member", "receivers"}},
 		EventMeetingInvited: {
 			want:   []string{"room_id", "invite_time", "inviter_nick_name", "sdk_app_id", "sdk_app_uid", "sdk_expire_time", "sdk_token"},
-			absent: []string{"started_time", "created_time", "end_time", "member", "receivers"},
+			absent: []string{"started_time", "created_time", "end_time", "member", "minutes", "receivers"},
 		},
 	}
 	for key, tc := range cases {
@@ -112,6 +112,13 @@ func TestCrossPlatformCoverageMeetingEventSchemaFields(t *testing.T) {
 		}
 	}
 	endedProps := outputSchema(EventMeetingEnded)["properties"].(map[string]any)
+	minutesSchema := endedProps["minutes"].(map[string]any)
+	minutesProps, _ := minutesSchema["properties"].(map[string]any)
+	for _, name := range []string{"cloud_record_task_uuid", "ai_minutes_task_uuid"} {
+		if _, ok := minutesProps[name]; !ok {
+			t.Fatalf("minutes schema missing %s: %#v", name, minutesSchema)
+		}
+	}
 	projectionError := endedProps["projection_error"].(map[string]any)
 	if description, _ := projectionError["description"].(string); !strings.Contains(description, "missing_required_field:end_time") || strings.Contains(description, "member.join_time") {
 		t.Fatalf("ended projection_error description: %#v", projectionError)
@@ -169,8 +176,117 @@ func TestCrossPlatformCoverageMeetingEventProjectionFull(t *testing.T) {
 	if _, ok := eFields["started_time"]; ok {
 		t.Fatalf("ended output must not expose started_time: %#v", eFields)
 	}
+	if _, ok := eFields["minutes"]; ok {
+		t.Fatalf("ended output without minutes should omit minutes: %#v", eFields)
+	}
 	if eFields["created_time"] != float64(1699999990000) {
 		t.Fatalf("created_time: %#v", eFields["created_time"])
+	}
+}
+
+func TestMeetingEndedProjectionMinutes(t *testing.T) {
+	withMinutes := func(minutesJSON string) string {
+		return strings.Replace(meetingEndedPayload, `"endTime":1700003600050}`, `"endTime":1700003600050,"minutes":`+minutesJSON+`}`, 1)
+	}
+
+	t.Run("both task uuids trimmed", func(t *testing.T) {
+		payload := withMinutes(`{"cloudRecordTaskUuid":" CLOUD_TASK_UUID ","aiMinutesTaskUuid":" AI_TASK_UUID "}`)
+		out, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingEnded, payload)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := out.(MeetingEndedEventOutput)
+		if got.Minutes == nil || got.Minutes.CloudRecordTaskUUID != "CLOUD_TASK_UUID" || got.Minutes.AIMinutesTaskUUID != "AI_TASK_UUID" {
+			t.Fatalf("minutes = %#v", got.Minutes)
+		}
+		fields := meetingOutputFields(t, got)
+		minutesFields := fields["minutes"].(map[string]any)
+		if minutesFields["cloud_record_task_uuid"] != "CLOUD_TASK_UUID" || minutesFields["ai_minutes_task_uuid"] != "AI_TASK_UUID" {
+			t.Fatalf("minutes json = %#v", minutesFields)
+		}
+	})
+
+	t.Run("only cloud record task uuid", func(t *testing.T) {
+		payload := withMinutes(`{"cloudRecordTaskUuid":"CLOUD_TASK_UUID"}`)
+		out, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingEnded, payload)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := meetingOutputFields(t, out)
+		minutesFields := fields["minutes"].(map[string]any)
+		if minutesFields["cloud_record_task_uuid"] != "CLOUD_TASK_UUID" {
+			t.Fatalf("minutes json = %#v", minutesFields)
+		}
+		if _, ok := minutesFields["ai_minutes_task_uuid"]; ok {
+			t.Fatalf("should omit empty ai_minutes_task_uuid: %#v", minutesFields)
+		}
+	})
+
+	t.Run("only ai minutes task uuid", func(t *testing.T) {
+		payload := withMinutes(`{"aiMinutesTaskUuid":"AI_TASK_UUID"}`)
+		out, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingEnded, payload)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := meetingOutputFields(t, out)
+		minutesFields := fields["minutes"].(map[string]any)
+		if minutesFields["ai_minutes_task_uuid"] != "AI_TASK_UUID" {
+			t.Fatalf("minutes json = %#v", minutesFields)
+		}
+		if _, ok := minutesFields["cloud_record_task_uuid"]; ok {
+			t.Fatalf("should omit empty cloud_record_task_uuid: %#v", minutesFields)
+		}
+	})
+
+	for _, tc := range []struct {
+		name        string
+		minutesJSON string
+	}{
+		{"null", `null`},
+		{"empty object", `{}`},
+		{"blank values", `{"cloudRecordTaskUuid":"  ","aiMinutesTaskUuid":""}`},
+	} {
+		t.Run("omit "+tc.name, func(t *testing.T) {
+			out, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingEnded, withMinutes(tc.minutesJSON))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := meetingOutputFields(t, out)
+			if _, ok := fields["minutes"]; ok {
+				t.Fatalf("should omit empty minutes: %#v", fields)
+			}
+			if _, ok := fields["projection_error"]; ok {
+				t.Fatalf("unexpected projection_error: %#v", fields)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageMeetingEndedMinutesProjectionAndErrors(t *testing.T) {
+	TestMeetingEndedProjectionMinutes(t)
+
+	withMinutes := func(minutesJSON string) string {
+		return strings.Replace(meetingEndedPayload, `"endTime":1700003600050}`, `"endTime":1700003600050,"minutes":`+minutesJSON+`}`, 1)
+	}
+	for _, tc := range []struct {
+		name        string
+		minutesJSON string
+		wantErr     string
+	}{
+		{"invalid minutes object", `"bad"`, "invalid_field_type:minutes"},
+		{"invalid cloudRecordTaskUuid", `{"cloudRecordTaskUuid":123}`, "invalid_field_type:minutes.cloud_record_task_uuid"},
+		{"invalid aiMinutesTaskUuid", `{"aiMinutesTaskUuid":true}`, "invalid_field_type:minutes.ai_minutes_task_uuid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := ProjectOutput(transport.Event{Data: meetingEventData(EventMeetingEnded, withMinutes(tc.minutesJSON))})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %s", err, tc.wantErr)
+			}
+			fields := meetingOutputFields(t, out)
+			if fields["projection_error"] != tc.wantErr {
+				t.Fatalf("projection_error = %v, want %s", fields["projection_error"], tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -320,6 +436,9 @@ func TestCrossPlatformCoverageMeetingFieldPath(t *testing.T) {
 		{EventMeetingStarted, "body.startedTime", "started_time"},
 		{EventMeetingEnded, "body.startedTime", "created_time"},
 		{EventMeetingEnded, "body.endTime", "end_time"},
+		{EventMeetingEnded, "body.minutes", "minutes"},
+		{EventMeetingEnded, "body.minutes.cloudRecordTaskUuid", "minutes.cloud_record_task_uuid"},
+		{EventMeetingEnded, "body.minutes.aiMinutesTaskUuid", "minutes.ai_minutes_task_uuid"},
 		{EventMeetingInvited, "body.roomId", "room_id"},
 		{EventMeetingInvited, "body.inviteTime", "invite_time"},
 		{EventMeetingInvited, "body.inviterNickName", "inviter_nick_name"},
@@ -383,6 +502,9 @@ func TestCrossPlatformCoverageMeetingEventProjectionErrors(t *testing.T) {
 		{"missing created_time", EventMeetingEnded, strings.Replace(meetingEndedPayload, `"startedTime":1699999990000,`, ``, 1), "missing_required_field:created_time", "BIZ_ENDED"},
 		{"string startedTime on ended", EventMeetingEnded, strings.Replace(meetingEndedPayload, `"startedTime":1699999990000`, `"startedTime":"x"`, 1), "invalid_field_type:created_time", "BIZ_ENDED"},
 		{"zero endTime", EventMeetingEnded, strings.Replace(meetingEndedPayload, `"endTime":1700003600050`, `"endTime":0`, 1), "invalid_field_value:end_time", "BIZ_ENDED"},
+		{"minutes not object", EventMeetingEnded, strings.Replace(meetingEndedPayload, `"endTime":1700003600050}`, `"endTime":1700003600050,"minutes":123}`, 1), "invalid_field_type:minutes", "BIZ_ENDED"},
+		{"numeric minutes cloudRecordTaskUuid", EventMeetingEnded, strings.Replace(meetingEndedPayload, `"endTime":1700003600050}`, `"endTime":1700003600050,"minutes":{"cloudRecordTaskUuid":123}}`, 1), "invalid_field_type:minutes.cloud_record_task_uuid", "BIZ_ENDED"},
+		{"numeric minutes aiMinutesTaskUuid", EventMeetingEnded, strings.Replace(meetingEndedPayload, `"endTime":1700003600050}`, `"endTime":1700003600050,"minutes":{"aiMinutesTaskUuid":123}}`, 1), "invalid_field_type:minutes.ai_minutes_task_uuid", "BIZ_ENDED"},
 		{"missing invited room_id", EventMeetingInvited, strings.Replace(meetingInvitedPayload, `"roomId":"ROOM_PLACEHOLDER",`, ``, 1), "missing_required_field:room_id", "BIZ_INVITED"},
 		{"blank invited room_id", EventMeetingInvited, strings.Replace(meetingInvitedPayload, `"roomId":"ROOM_PLACEHOLDER"`, `"roomId":" "`, 1), "missing_required_field:room_id", "BIZ_INVITED"},
 		{"numeric invited room_id", EventMeetingInvited, strings.Replace(meetingInvitedPayload, `"roomId":"ROOM_PLACEHOLDER"`, `"roomId":123`, 1), "invalid_field_type:room_id", "BIZ_INVITED"},
@@ -509,6 +631,11 @@ func TestCrossPlatformCoverageMeetingTransportOutputRedaction(t *testing.T) {
 		{"started", EventMeetingStarted, meetingStartedPayload},
 		{"joined", EventMeetingMemberJoined, meetingJoinedPayload},
 		{"ended", EventMeetingEnded, meetingEndedPayload},
+		{
+			"ended with minutes",
+			EventMeetingEnded,
+			strings.Replace(meetingEndedPayload, `"endTime":1700003600050}`, `"endTime":1700003600050,"minutes":{"cloudRecordTaskUuid":"CLOUD_TASK_UUID","aiMinutesTaskUuid":"AI_TASK_UUID"}}`, 1),
+		},
 		{"invited", EventMeetingInvited, meetingInvitedPayload},
 		{
 			"invited with null optional fields",

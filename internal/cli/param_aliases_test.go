@@ -697,3 +697,28 @@ func TestCrossPlatformCoveragePublishedSpaceWorkspaceAliasesRemainExecutable(t *
 		}
 	}
 }
+
+func TestCrossPlatformCoverageHintReduction(t *testing.T) {
+	spec := paramCommandOverride{Hints: map[string]string{"old_name": " use --name "}}
+	overrides, err := decodeParamCommandOverrides(map[string]paramCommandOverride{"demo find": spec}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov := cloneCommandOverride(overrides[0])
+	ov.Hints["other"] = "other"
+	if len(overrides[0].Hints) != 1 {
+		t.Fatal("shared hints")
+	}
+	real := realMap(realFlag{name: "name"})
+	got, problems := reduceLeafParamAliases("demo find", real, nil, ov)
+	if len(problems) != 0 || !got.IsBlocked("old-name") || got.Hints["old-name"] != "use --name" {
+		t.Fatalf("reduced %#v, problems %v", got, problems)
+	}
+	ov.Ambiguous = []string{"id"}
+	ov.ScopedAliases = map[string]string{"person": "name"}
+	ov.Hints = map[string]string{"id": "ambiguous", "name": "real", "person": "alias", "bad key": "invalid", "empty": " ", "old_name": "a", "old-name": "b"}
+	got, problems = reduceLeafParamAliases("demo find", real, nil, ov)
+	if len(problems) != 6 || !got.IsAmbiguous("id") || got.IsBlocked("id") || got.Aliases["person"] != "name" {
+		t.Fatalf("unsafe hint accepted %#v, %v", got, problems)
+	}
+}

@@ -189,3 +189,16 @@ func TestParamNameHandlerNameAndPhase(t *testing.T) {
 		t.Errorf("Phase() = %v, want PreParse", h.Phase())
 	}
 }
+
+func TestCrossPlatformCoverageGlobalFlagFuzzyCorrection(t *testing.T) {
+	ctx := &pipeline.Context{
+		Args:      []string{"--clint-id=x", "--folder-idd=abc"},
+		FlagSpecs: []pipeline.FlagInfo{{Name: "client-id", RootPersistent: true}, {Name: "folder-id"}},
+	}
+	if err := (ParamNameHandler{}).Handle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Args[0] != "--clint-id=x" || ctx.Args[1] != "--folder-id=abc" || len(ctx.Corrections) != 1 {
+		t.Fatalf("unexpected rewrites: %v, %+v", ctx.Args, ctx.Corrections)
+	}
+}

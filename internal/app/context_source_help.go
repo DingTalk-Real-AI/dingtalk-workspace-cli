@@ -15,7 +15,7 @@ func contextSourceCommandExamples(path string) []string {
 	case "ec add-resource":
 		return []string{
 			"dws ec add-resource --context-set <空间ID> --source https://alidocs.dingtalk.com/i/nodes/<文档ID>",
-			"dws ec add-resource --context-set <空间ID> --sources-file ./sources.json",
+			"dws ec add-resource --context-set <空间ID> --sources-file ./connector-sources.json --dry-run",
 		}
 	default:
 		return []string{
@@ -29,7 +29,7 @@ func contextSourceCommandExampleText(path string) string {
 	return "  " + strings.Join(contextSourceCommandExamples(path), "\n  ")
 }
 
-const contextSourceInputDescription = `本地 UTF-8 JSON 来源数组。共用格式为 sourceType、platform、sourceIds（资源 ID 字符串数组）。
+const contextSourceInputDescription = `本地 UTF-8 JSON 来源数组。普通来源填写 sourceType、platform、sourceIds（资源 ID 字符串数组）。
 DINGTALK：DOCUMENT=文件节点 dentryUuid；KNOWLEDGE_BASE=优先取 wiki space list 的 workspaceId；DOCUMENT_DIRECTORY=目录节点 dentryUuid，可加 workspaceKey；IM=会话ID；FLASH_NOTE=听记原始 uuid；TODO=正整数 taskId；APPROVAL=processInstanceId；CALENDAR=事件ID与配套 calendarId；MAIL=邮件ID与配套 mailboxId。下方推荐的取值方式不改变已有入参规则。
 MAIL 示例：{"sourceType":"MAIL","platform":"DINGTALK","mailboxId":"<邮箱ID>","sourceIds":["<邮件ID>"]}。邮件 ID 直接填数组，不写字符串化 JSON。按文件夹选邮件时改用 folderIds 数组，可加成对 RFC3339 startDateTime/endDateTime。
 FEISHU：sourceType=FEISHU_ARCHIVE，resourceDomain=DOCUMENT/WIKI/CHAT/MINUTES/CALENDAR，sourceIds 填该领域资源ID。DOCUMENT 必填 documentType（doc/docx/sheet/bitable/slides/file）；CHAT 可加 chatType（GROUP/P2P）与归档起点 startDateTime，提供起点时必填 chatType；CALENDAR 必须加 calendarId，可改用 startDateTime/endDateTime 范围。
@@ -69,4 +69,20 @@ accessMode=PUBLIC_PUBLISHED、publicLink={"url":"<公开HTTPS链接>"}，无需�
 --source 仅接受钉钉 adoc 文档链接；其他来源一律使用 --sources-file。
 仅本地文件可先执行 dws ec mkdir --name <空间名>，再用 ec put 上传。
 接入受理不等于学习就绪；查询状态的 --source-id 要填回执 sourceScopeId，而不是原始 taskId/邮件ID。
+`
+
+const contextConnectorSourceInputDescription = `连接器文档单独写入 JSON 数组，每篇一项：sourceType=EC_CONNECTOR、platform=OPEN_PLATFORM、selection 为字符串映射。先用 dws ec connector ls 获取实例、工具和输入 Schema，再用 dws ec connector call 调用 list_resources 选源。selection 中的 connectorId、instanceId 取目录实例，businessGroupId 取该列表工具的 groupId，expectedCapabilityVersion 取该工具版本的十进制字符串，resourceLocator 取选中文档的原值，name 取选中文档返回的非空 displayName，pickerRefs 为选源时的 selectedPath 数组序列化一次后的字符串（零层填 "[]"）。需要菜单时保留 menuKey。`
+
+const contextConnectorSourceExample = `[
+  {"sourceType":"EC_CONNECTOR","platform":"OPEN_PLATFORM","selection":{"connectorId":"yuque","instanceId":"default","businessGroupId":"documents","expectedCapabilityVersion":"10","resourceLocator":"<选中文档返回的 resourceLocator>","name":"<选中文档返回的 displayName>","pickerRefs":"[{\"key\":\"repoId\",\"optionRef\":\"<候选引用>\"}]","menuKey":"PERSONAL"}}
+]`
+
+const contextConnectorSourceHelp = `
+
+添加连接器文档
+` + contextConnectorSourceInputDescription + `
+- 语雀个人知识库示例，使用当次查询取得的实例、版本、候选引用和定位符替换示例值：
+` + contextConnectorSourceExample + `
+- 用 dws ec ls 找到已有目标空间。用当前登录组织及成员有权使用的连接器和目标空间，身份字段由登录会话提供。
+- 可先对添加命令运行 --dry-run 检查清单和路由。去掉 --dry-run 后提交，按 results[].requestIndex 对应清单行（从 0 开始），用 ec item status --context-set <空间ID> --source-id <回执中的 sourceScopeId> 查询学习状态。回执不完整时先用 ec source ls 回读已有来源。
 `

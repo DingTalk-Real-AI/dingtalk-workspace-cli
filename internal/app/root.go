@@ -306,8 +306,11 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 			return
 		}
 		var raw apperrors.RawStderrError
+		var incomplete apperrors.IncompletePATError
+		var paged *helpers.PagedReadFailure
 		notice := unknownInvocationNotice(executed, err)
-		if output.UsesUnifiedResult(executed) && !stderrors.As(err, &raw) {
+		if output.ActiveContract(executed) == output.ContractUnified &&
+			(!stderrors.As(err, &raw) || stderrors.As(err, &incomplete) || stderrors.As(err, &paged)) {
 			code, emitErr := emitFailureWithVersionNotice(executed, err, notice)
 			if emitErr == nil {
 				errorMessage = telemetryErrorSummary(err)
@@ -439,7 +442,42 @@ func processArgsFormat(args []string) string {
 // failure body. Exit code and category are derived from the same error value,
 // preventing the wire and process status from drifting apart.
 func errorInfoFromExecutionError(err error) *output.ErrorInfo {
+	info := executionErrorInfo(err)
+	if stderrors.Is(err, context.Canceled) {
+		info.Retryable = false
+		info.RetryAfterSeconds = nil
+		info.NextRetryAt = ""
+	}
+	return info
+}
+
+func executionErrorInfo(err error) *output.ErrorInfo {
+	var paged *helpers.PagedReadFailure
+	if stderrors.As(err, &paged) {
+		info := executionErrorInfo(paged.Cause)
+		details := make(map[string]any, len(info.Details)+1)
+		for key, value := range info.Details {
+			details[key] = value
+		}
+		details["partialResult"] = paged.PartialResult
+		info.Details = details
+		if info.Subtype == "" {
+			info.Subtype = "pagination_partial_failure"
+		}
+		var raw apperrors.RawStderrError
+		if stderrors.As(paged.Cause, &raw) {
+			info.Message = "分页中断，继续读取需要授权"
+		}
+		return info
+	}
 	exitCode := apperrors.ExitCode(err)
+	var incomplete apperrors.IncompletePATError
+	if stderrors.As(err, &incomplete) {
+		info := executionErrorInfo(incomplete.IncompleteFailure())
+		info.ExitCode = exitCode
+		info.Type = errorTypeForExitCode(exitCode)
+		return info
+	}
 	info := &output.ErrorInfo{
 		Type:     errorTypeForExitCode(exitCode),
 		ExitCode: exitCode,
@@ -481,6 +519,10 @@ func errorInfoFromExecutionError(err error) *output.ErrorInfo {
 	}
 	var typed *apperrors.Error
 	if !stderrors.As(err, &typed) || typed == nil {
+		var coder apperrors.CategoryCoder
+		if stderrors.As(err, &coder) {
+			info.Type = coder.ErrorCategory()
+		}
 		return info
 	}
 	if typed.Category == apperrors.CategoryPartial {
@@ -615,6 +657,8 @@ func flagErrorWithSuggestions(cmd *cobra.Command, err error) error {
 		if protection == pipeline.FlagProtectionAmbiguous {
 			hint = fmt.Sprintf("Parameter --%s is ambiguous on %q and cannot be normalized safely; choose the intended explicit flag from --help.", flag, cmd.CommandPath())
 			reason = "ambiguous_flag"
+		} else if entry, _ := cli.LookupParamAlias(cmd.CommandPath()); entry.Hints[cmdutil.Morph(flag)] != "" {
+			hint = entry.Hints[cmdutil.Morph(flag)]
 		}
 		return apperrors.MarkLocalRecovery(apperrors.NewValidation(
 			msgWithTail,
@@ -1189,9 +1233,7 @@ func newRootWithGrayAccess(rootCtx context.Context, engine *pipeline.Engine, loa
 			}
 			helpers.SetFilePutClientTimeout(time.Duration(putTimeoutSeconds) * time.Second)
 
-			installOutputSinkRunBoundary(cmd)
-			// 输出初始化在业务 RunE 外层，也可能失败；清理必须包住整个执行入口。
-			cmd.RunE = wrapDelegatorInvocationHook(flags.delegatorInvocation, cmd.RunE, false)
+			prepareInvocationRun(cmd, flags.delegatorInvocation)
 			if fn := edition.Get().AfterPersistentPreRun; fn != nil && !isAuthStatusReadOnlyCommand(cmd) && !isContextScenarioCommand(cmd) && !isContextInitCommand(cmd) {
 				if err := fn(cmd, args); err != nil {
 					return err
@@ -1667,9 +1709,7 @@ var staticCommands = commandNameSet(builtinCommandNames, "dev", "markdown", "htm
 // by a malicious or misconfigured plugin.
 var reservedCommands = commandNameSet(builtinCommandNames, "login", "logout")
 
-var replaceablePluginFallbacks = map[string]bool{
-	"conference": true,
-}
+var replaceablePluginFallbacks = map[string]bool{}
 
 // addPluginCommandsSafe registers plugin commands with conflict detection.
 //
@@ -1724,8 +1764,8 @@ func addPluginCommandsSafe(root *cobra.Command, pluginCmds []*cobra.Command) {
 		cmd.Aliases = filteredAliases
 
 		// Rule 3: an installed plugin may replace a hidden compatibility
-		// fallback (for example conference), but never a visible distribution
-		// command that participates in the reviewed base interface.
+		// fallback explicitly listed in replaceablePluginFallbacks, but never a
+		// visible distribution command that participates in the reviewed base interface.
 		if existing[name] {
 			for _, old := range root.Commands() {
 				if old.Name() == name {
@@ -1829,9 +1869,7 @@ func configureOutputSink(cmd *cobra.Command) error {
 	if outputPath == "" {
 		return nil
 	}
-	// A public root may be reused across ExecuteC calls, accumulating one Run
-	// wrapper per execution. When the sink for this invocation is already open,
-	// an inner wrapper must not replace it with a second temporary file.
+	// Keep the sink owned by the current invocation if it was already opened.
 	if state := outputSinkForCommand(cmd); state != nil {
 		state.mu.Lock()
 		finished := state.finished

@@ -1,5 +1,12 @@
 # 通讯录 (contact) 命令参考
 
+## 快捷命令身份与结果
+
+`dws contact +friend-list` 和 `+friend-request-list` 默认单页。读取前两页用 `--page-all --page-limit 2`，续页使用同一身份的 `--cursor`。看 `complete`、`stopReason` 和 `warnings` 区分终页与截断，中断时 `partialResult` 不能作为完整名单。
+
+- `contact +list-dept-members --depts -1` 可查询资料中明确标为 `-1` 的根部门。传入已确认的非零整数部门 ID。 `0`、非整数和重复 ID 会返回 `validation`（退出码 3）。
+- `contact +org/+team` 使用用户资料中的主部门 ID，支持 `-1`。按名称解析部门时，同 ID 同名候选合并，并提示核对同 ID 异名或同名异 ID 的结果。
+
 > **CRITICAL — 命令合法性**：contact 二级子命令包括 `user` / `dept` / `label` / `relation` / `org` / `account`；此外 contact 还提供一组 `+friend-*` shortcut（`+friend-list` / `+friend-request-list` / `+friend-request-send` / `+friend-request-accept` / `+friend-request-reject` / `+friend-remove`）用于好友关系操作。
 > 不存在 `contact search`、`contact find`、`contact list`、`contact get`、`contact user find/list`。
 > 构造命令前必须确认路径在下方「命令总览」中存在；不确定时，**根据意图对照下方「意图判断」选择正确命令**。
@@ -9,7 +16,7 @@
 > - 用户说"创建企业 / 新建企业 / 开通企业 / 初始化企业"（**不含"账号"二字**）→ **`org create`**（创建企业组织本身）
 > - **判断口径**：先检查 query 是否含"账号"关键词；含则必须路由 `account create`，**禁止**路由 `org create`。
 >
-> **CRITICAL — 根部门**：钉钉根部门 `deptId=1`。单部门命令查根部门通常传 `--dept 1`；`dept list-members` 传 `--ids 1`。`dept search` 精确命中企业根部门时可能返回 `deptId=-1` 哨兵，后续部门命令必须规范化为 `1`。不要传 `self / me / root / 0`。
+> **CRITICAL — 根部门**：查根部门前先确认主部门 ID。原子命令示例使用 `deptId=1`，`+list-dept-members` 也接受已确认的根部门 `-1`。部门 ID 应为非零整数。
 
 ## 命令总览
 
@@ -276,18 +283,21 @@ Notes:
 ```
 
 #### 查看部门成员
+
+按名称用 `dws contact +dept-members --dept "技术部" --format json`。只返回该部门的直接成员。同名先确认部门 ID，含下级或跨部门汇总按 [通讯录指引](08-directory.md) 逐个核对范围，缺失或失败不得当作空名单。
+
 ```
 Usage:
   dws contact dept list-members [flags]
 Example:
-  dws contact dept list-members --ids 12345,67890
-  dws contact dept list-members --ids 1              # 根部门
+  dws contact dept list-members --depts 12345,67890
+  dws contact dept list-members --depts 1              # 根部门
 Flags:
-      --ids string   部门 ID 列表，逗号分隔 (必填)
+      --depts string   部门 ID 列表，逗号分隔 (必填，兼容 --ids)
 Notes:
-  - **钉钉根部门 `deptId=1`**；查根部门直属成员用 `--ids 1`
+  - **钉钉根部门 `deptId=1`**；查根部门直属成员用 `--depts 1`
   - 仅返回**本部门**直接成员，**不含下级部门**成员；需含下级请先 `dept list-children` 枚举子部门，再对子 deptId 分别/合并调用 `list-members`
-  - 受组织架构可见性控制；`--ids` 支持逗号分隔批量查询多个部门
+  - 受组织架构可见性控制；`--depts` 支持逗号分隔批量查询多个部门
   - 跨层级成员展开见 [08-directory.md](08-directory.md) 的 `cross-level-dept-members` recipe
 ```
 
@@ -666,7 +676,7 @@ dws contact dept get-info --dept <deptId> --format json
 dws contact dept list-children --dept <父deptId> --format json
 
 # 6. 查看部门成员
-dws contact dept list-members --ids <deptId> --format json
+dws contact dept list-members --depts <deptId> --format json
 
 # 7. 获取企业所有角色列表 — 不知道角色名时先浏览
 dws contact label list --format json
@@ -761,7 +771,7 @@ dws contact user get-by-open-dingtalk-id --id <openDingTalkId> --format json
 ## 注意事项
 
 - `user get-self` 是获取 userId 的最快方式，其他产品的 --users/--executor 都需要 userId
-- `user get --ids` 和 `dept list-members --ids` 都支持批量查询，逗号分隔
+- `user get --ids` 和 `dept list-members --depts` 都支持批量查询，逗号分隔
 - `user get` 返回组织管理信息（部门、主管、管理员权限），`user profile get` 返回个人档案信息（学历、家庭、银行卡等），注意区分
 - `user profile get` 的 `--staff-id` 可通过 `user get-self` 或 `aisearch person` 获取
 - `user profile get` 的 `--fields` 可通过 `user profile fields` 获取可用字段 code 列表；不填则查询所有可见字段
@@ -780,9 +790,3 @@ dws contact user get-by-open-dingtalk-id --id <openDingTalkId> --format json
 - `+friend-request-list` 查询后未读申请会被标记为已读，属正常副作用
 - `+friend-remove` 不可逆：删除后需重新发起好友申请才可恢复，执行前必须确认
 - 好友 ≠ 特别关注：特别关注（星标）列表走 `relation list-my-followings`，好友关系走 `+friend-list`，两者互不包含，禁止互路由
-
-## 自动化脚本
-
-| 脚本 | 场景 | 用法 |
-|------|------|------|
-| [contact_dept_members.py](../scripts/contact_dept_members.py) | 按部门名称搜索并列出所有成员 | `python contact_dept_members.py --query "技术部"` |

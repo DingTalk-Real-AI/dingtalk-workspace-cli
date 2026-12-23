@@ -18,12 +18,15 @@
 package mail
 
 import (
+	"context"
+	"maps"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 // ── mailbox ────────────────────────────────────────────────
@@ -87,7 +90,7 @@ var ThreadList = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "email", Type: shortcut.FlagString, Desc: "会话所属邮箱地址", Required: true},
+		{Name: "email", Type: shortcut.FlagString, Desc: "邮箱地址，省略时取当前登录身份首个邮箱"},
 		{Name: "folder", Type: shortcut.FlagString, Desc: "邮件文件夹 ID（不是文件夹名称）", Required: true},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: "本次列出的会话数，最大 100"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，首次请求可不传"},
@@ -106,13 +109,14 @@ var ThreadList = shortcut.Shortcut{
 		`dws mail +thread-list --email user@company.com --folder 104 --limit 20`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		email, err := mailResolveMailbox(rt)
+		if err != nil {
+			return err
+		}
 		params := map[string]any{
-			"email":    rt.Str("email"),
+			"email":    email,
 			"folderId": rt.Str("folder"),
 			"size":     rt.Int("limit"),
-		}
-		if rt.Changed("cursor") {
-			params["cursor"] = rt.Str("cursor")
 		}
 		if rt.Changed("start") {
 			params["startTime"] = rt.Str("start")
@@ -123,21 +127,16 @@ var ThreadList = shortcut.Shortcut{
 		if rt.Changed("ascending") {
 			params["isAscending"] = rt.Bool("ascending")
 		}
-		data, err := rt.CallMCPData("mail", "list_mailbox_threads", params)
-		if err != nil {
-			return err
-		}
-		threads, err := mailProjectCollection(data, "mail/list_mailbox_threads", "result.conversations", []string{"id"}, map[string][]string{
-			"conversationId": {"id"}, "subject": {"subject"}, "lastUpdated": {"lastModifiedDateTime"}, "isRead": {"isRead"},
+		return mailListPages(rt, "threads", "list_mailbox_threads", params, func(data map[string]any, cursor string) (collabpaging.Rows, string, error) {
+			threads, err := mailProjectCollection(data, "mail/list_mailbox_threads", "result.conversations", []string{"id"}, map[string][]string{
+				"conversationId": {"id"}, "subject": {"subject"}, "lastUpdated": {"lastModifiedDateTime"}, "isRead": {"isRead"},
+			})
+			if err != nil {
+				return nil, "", err
+			}
+			_, next, err := mailPage(data, "mail/list_mailbox_threads", "result", cursor)
+			return threads, next, err
 		})
-		if err != nil {
-			return err
-		}
-		complete, next, err := mailPage(data, "mail/list_mailbox_threads", "result", rt.Str("cursor"))
-		if err != nil {
-			return err
-		}
-		return mailOutputPage(rt, "threads", threads, complete, next)
 	},
 }
 
@@ -148,13 +147,18 @@ var ThreadList = shortcut.Shortcut{
 // ThreadBatchTrash 批量删除指定邮件会话（不可撤销）。
 // ── folder ─────────────────────────────────────────────────
 
+const (
+	folderListIntent    = "查看邮箱文件夹及其 ID，供移动邮件、按文件夹列信或创建规则使用。默认查询当前登录身份的首个邮箱，可用 --email 指定邮箱，用 --folder 查询子文件夹。"
+	folderListEmailRule = "显式传入 --email 时不得使用空字符串或纯空白"
+)
+
 // FolderList 列举邮件文件夹。
 var FolderList = shortcut.Shortcut{
 	Service:     "mail",
 	Command:     "+folder-list",
 	Product:     "mail",
 	Description: "列出顶层文件夹或指定父文件夹下的子文件夹",
-	Intent:      "当你需要了解某个邮箱有哪些文件夹、或要取得文件夹 ID 以便移动邮件、按文件夹列信/建规则时使用；传入邮箱（可选父文件夹 ID 查子级），返回文件夹列表及其 ID。",
+	Intent:      folderListIntent,
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -177,25 +181,34 @@ var FolderList = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "列出顶层文件夹或指定父文件夹下的子文件夹",
-			UseWhen:      []string{"当你需要了解某个邮箱有哪些文件夹、或要取得文件夹 ID 以便移动邮件、按文件夹列信/建规则时使用；传入邮箱（可选父文件夹 ID 查子级），返回文件夹列表及其 ID。"},
+			UseWhen:      []string{folderListIntent},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws mail +folder-list --email user@company.com"},
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "email", Type: shortcut.FlagString, Desc: "邮件所属邮箱地址，不能为空", Required: true},
+		{Name: "email", Type: shortcut.FlagString, Desc: "邮箱地址，省略时取当前登录身份的首个邮箱。" + folderListEmailRule},
 		{Name: "folder", Type: shortcut.FlagString, Desc: "父文件夹 ID，不传则返回顶层文件夹"},
 	},
-	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"email"}, Description: "不能为空"}},
+	Constraints: []shortcut.Constraint{
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"email"}, Description: folderListEmailRule},
+	},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		return mailValidateRequiredText(rt, "email")
+		if rt.Changed("email") {
+			return mailValidateRequiredText(rt, "email")
+		}
+		return nil
 	},
 	Tips: []string{
 		`dws mail +folder-list --email user@company.com`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		email, err := mailResolveMailbox(rt)
+		if err != nil {
+			return err
+		}
 		params := map[string]any{
-			"email": rt.Str("email"),
+			"email": email,
 		}
 		if rt.Changed("folder") {
 			params["folderId"] = rt.Str("folder")
@@ -253,14 +266,18 @@ var TagList = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "email", Type: shortcut.FlagString, Desc: "用户的邮箱地址", Required: true},
+		{Name: "email", Type: shortcut.FlagString, Desc: "邮箱地址，省略时取当前登录身份首个邮箱"},
 	},
 	Tips: []string{
 		`dws mail +tag-list --email user@company.com`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		email, err := mailResolveMailbox(rt)
+		if err != nil {
+			return err
+		}
 		data, err := rt.CallMCPData("mail", "list_tags", map[string]any{
-			"email": rt.Str("email"),
+			"email": email,
 		})
 		if err != nil {
 			return err
@@ -365,27 +382,19 @@ var UserSearch = shortcut.Shortcut{
 		if rt.Changed("email") {
 			params["email"] = rt.Str("email")
 		}
-		if rt.Changed("cursor") {
-			params["cursor"] = rt.Str("cursor")
-		}
 		if rt.Changed("limit") {
 			params["size"] = size
 		}
-		data, err := rt.CallMCPData("mail", "search_mail_users", params)
-		if err != nil {
-			return err
-		}
-		users, err := mailProjectCollection(data, "mail/search_mail_users", "users", []string{"id", "email"}, map[string][]string{
-			"name": {"name"}, "email": {"email"}, "employeeNo": {"employeeNo"}, "userId": {"id"},
+		return mailListPages(rt, "users", "search_mail_users", params, func(data map[string]any, cursor string) (collabpaging.Rows, string, error) {
+			users, err := mailProjectCollection(data, "mail/search_mail_users", "users", []string{"id", "email"}, map[string][]string{
+				"name": {"name"}, "email": {"email"}, "employeeNo": {"employeeNo"}, "userId": {"id"},
+			})
+			if err != nil {
+				return nil, "", err
+			}
+			_, next, err := mailPage(data, "mail/search_mail_users", "", cursor)
+			return users, next, err
 		})
-		if err != nil {
-			return err
-		}
-		complete, next, err := mailPage(data, "mail/search_mail_users", "", rt.Str("cursor"))
-		if err != nil {
-			return err
-		}
-		return mailOutputPage(rt, "users", users, complete, next)
 	},
 }
 
@@ -430,7 +439,7 @@ var TemplateList = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "email", Type: shortcut.FlagString, Desc: "用户邮箱地址", Required: true},
+		{Name: "email", Type: shortcut.FlagString, Desc: "邮箱地址，省略时取当前登录身份首个邮箱"},
 		{Name: "limit", Type: shortcut.FlagString, Desc: "每页返回数量，必须是 1-100 之间的整数", Required: true},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，取自响应中的 nextCursor"},
 	},
@@ -442,32 +451,28 @@ var TemplateList = shortcut.Shortcut{
 		`dws mail +template-list --email user@company.com --limit 20`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		email, err := mailResolveMailbox(rt)
+		if err != nil {
+			return err
+		}
 		size, err := mailStringPageSize(rt, "limit", true)
 		if err != nil {
 			return err
 		}
 		params := map[string]any{
-			"email": rt.Str("email"),
+			"email": email,
 			"size":  size,
 		}
-		if rt.Changed("cursor") {
-			params["cursor"] = rt.Str("cursor")
-		}
-		data, err := rt.CallMCPData("mail", "list_user_message_templates", params)
-		if err != nil {
-			return err
-		}
-		templates, err := mailProjectCollection(data, "mail/list_user_message_templates", "templates", []string{"id"}, map[string][]string{
-			"id": {"id"}, "name": {"name"}, "subject": {"subject"},
+		return mailListPages(rt, "templates", "list_user_message_templates", params, func(data map[string]any, cursor string) (collabpaging.Rows, string, error) {
+			templates, err := mailProjectCollection(data, "mail/list_user_message_templates", "templates", []string{"id"}, map[string][]string{
+				"id": {"id"}, "name": {"name"}, "subject": {"subject"},
+			})
+			if err != nil {
+				return nil, "", err
+			}
+			_, next, err := mailPage(data, "mail/list_user_message_templates", "", cursor)
+			return templates, next, err
 		})
-		if err != nil {
-			return err
-		}
-		complete, next, err := mailPage(data, "mail/list_user_message_templates", "", rt.Str("cursor"))
-		if err != nil {
-			return err
-		}
-		return mailOutputPage(rt, "templates", templates, complete, next)
 	},
 }
 
@@ -512,7 +517,7 @@ var ContactList = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "email", Type: shortcut.FlagString, Desc: "用户邮箱地址", Required: true},
+		{Name: "email", Type: shortcut.FlagString, Desc: "邮箱地址，省略时取当前登录身份首个邮箱"},
 		{Name: "limit", Type: shortcut.FlagString, Desc: "每页返回数量，必须是 1-100 之间的整数", Required: true},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，取自响应中的 nextCursor"},
 	},
@@ -524,32 +529,28 @@ var ContactList = shortcut.Shortcut{
 		`dws mail +contact-list --email user@company.com --limit 20`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		email, err := mailResolveMailbox(rt)
+		if err != nil {
+			return err
+		}
 		size, err := mailStringPageSize(rt, "limit", true)
 		if err != nil {
 			return err
 		}
 		params := map[string]any{
-			"email": rt.Str("email"),
+			"email": email,
 			"size":  size,
 		}
-		if rt.Changed("cursor") {
-			params["cursor"] = rt.Str("cursor")
-		}
-		data, err := rt.CallMCPData("mail", "list_user_mail_contacts", params)
-		if err != nil {
-			return err
-		}
-		contacts, err := mailProjectCollection(data, "mail/list_user_mail_contacts", "contacts", []string{"id"}, map[string][]string{
-			"id": {"id"}, "contactEmail": {"contactEmail", "email"}, "displayName": {"displayName", "name"},
+		return mailListPages(rt, "contacts", "list_user_mail_contacts", params, func(data map[string]any, cursor string) (collabpaging.Rows, string, error) {
+			contacts, err := mailProjectCollection(data, "mail/list_user_mail_contacts", "contacts", []string{"id"}, map[string][]string{
+				"id": {"id"}, "contactEmail": {"contactEmail", "email"}, "displayName": {"displayName", "name"},
+			})
+			if err != nil {
+				return nil, "", err
+			}
+			_, next, err := mailPage(data, "mail/list_user_mail_contacts", "", cursor)
+			return contacts, next, err
 		})
-		if err != nil {
-			return err
-		}
-		complete, next, err := mailPage(data, "mail/list_user_mail_contacts", "", rt.Str("cursor"))
-		if err != nil {
-			return err
-		}
-		return mailOutputPage(rt, "contacts", contacts, complete, next)
 	},
 }
 
@@ -566,6 +567,7 @@ var ContactList = shortcut.Shortcut{
 // RuleDelete 删除个人收信规则。
 // RuleAdjust 调整收信规则排序。
 func init() {
+	collabpaging.Enable(&ThreadList, &UserSearch, &TemplateList, &ContactList)
 	hardenPublicMailContracts()
 	shortcut.Register(
 		ThreadList,
@@ -575,4 +577,18 @@ func init() {
 		TemplateList,
 		ContactList,
 	)
+}
+
+func mailListPages(rt *shortcut.RuntimeContext, key, tool string, base map[string]any, project func(map[string]any, string) (collabpaging.Rows, string, error)) error {
+	return collabpaging.List(rt, key, "nextCursor", collabpaging.Options(rt, rt.Str("cursor")), func(ctx context.Context, cursor string) (collabpaging.Rows, string, error) {
+		args := maps.Clone(base)
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		data, err := rt.CallMCPReadDataContext(ctx, "mail", tool, args)
+		if err != nil {
+			return nil, "", err
+		}
+		return project(data, cursor)
+	})
 }

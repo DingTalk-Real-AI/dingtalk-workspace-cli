@@ -14,9 +14,14 @@
 package shortcut
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"time"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 )
 
 const maxAutoPageDelayMS = int64(math.MaxInt64) / int64(time.Millisecond)
@@ -96,4 +101,21 @@ func WaitAutoPageDelay(rt *RuntimeContext) error {
 		// must win even when select chooses the timer branch.
 		return rt.Command().Context().Err()
 	}
+}
+
+// PagedReadFailure exposes retained rows in the command's existing failure
+// channel. Legacy raw receipts keep their established wire format.
+func PagedReadFailure(rt *RuntimeContext, cause error, partial map[string]any) error {
+	if output.ActiveContract(rt.Command()) == output.ContractUnified {
+		return helpers.PagedFailureForCommand(rt.Command(), cause, partial)
+	}
+	var raw apperrors.RawStderrError
+	if errors.As(cause, &raw) {
+		return cause
+	}
+	return helpers.NewIncompleteResultError("分页中断，已保留读取结果", cause, true,
+		apperrors.WithFailureStage("pagination"),
+		apperrors.WithExecutionStarted(true),
+		apperrors.WithReason("pagination_partial_failure"),
+		apperrors.WithDetails(map[string]any{"partialResult": partial}))
 }

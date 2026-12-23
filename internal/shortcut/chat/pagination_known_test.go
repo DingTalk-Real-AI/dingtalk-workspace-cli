@@ -99,6 +99,15 @@ func assertPaginationUnknownLedger(t *testing.T, payload map[string]any, calls i
 	if want.items > 0 && payload["partial"] != true {
 		t.Fatalf("partial = %#v, want true with retained records", payload["partial"])
 	}
+	if want.retryCursor != "" {
+		key := "nextCursor"
+		if want.itemKey == "messages" {
+			key = "nextPage"
+		}
+		if payload["hasMore"] != true || payload[key] == nil {
+			t.Fatalf("missing retry boundary %s for %q: %#v", key, want.retryCursor, payload)
+		}
+	}
 	assertContinuationCursor(t, payload, want.retryCursor)
 }
 
@@ -220,7 +229,7 @@ func TestCrossPlatformCoverageDirectMessagesPageAllKeepsKnownPaginationForOtherS
 			args:      []string{"--page-limit", "5"},
 			wantStop:  "pagination_error",
 			wantCalls: 2,
-			wantNext:  true,
+			wantNext:  false,
 		},
 		{
 			name:      "page limit keeps a reliable continuation",

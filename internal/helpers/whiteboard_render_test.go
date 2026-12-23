@@ -53,6 +53,16 @@ func TestCrossPlatformCoverageWhiteboardInvalidRunStopsRenderAndCreate(t *testin
 }
 
 func TestCrossPlatformCoverageWhiteboardRenderCommandWritesLocalArtifact(t *testing.T) {
+	for _, product := range []string{"other", "qwenwork"} {
+		t.Run(product, func(t *testing.T) {
+			t.Setenv("DWS_AGENT_PRODUCT", product)
+			checkWhiteboardRenderArtifact(t, product == "qwenwork")
+		})
+	}
+}
+
+func checkWhiteboardRenderArtifact(t *testing.T, direct bool) {
+	t.Helper()
 	source := `{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":[
 		{"id":"card","type":"shape","x":40,"y":30,"width":200,"height":100,"geometry":"dml:roundRect","text":{"blocks":[{"type":"paragraph","runs":[{"text":"<确认预览>"}]}]}},
 		{"id":"media","type":"image","x":280,"y":30,"width":120,"height":100,"resource":{"kind":"managed","resourceId":"fixture-media","url":"https://secret.example/image.png"},"intrinsicWidth":120,"intrinsicHeight":100}
@@ -100,7 +110,11 @@ func TestCrossPlatformCoverageWhiteboardRenderCommandWritesLocalArtifact(t *test
 		data["remoteReads"] != false || data["placeholderCount"] != float64(1) {
 		t.Fatalf("render result=%s", buffer.String())
 	}
-	if data["nextAction"] != "await_user_confirmation" || !strings.Contains(data["confirmationInstruction"].(string), "停止执行") {
+	if direct {
+		if data["nextAction"] != "preview_complete" || !strings.Contains(data["confirmationInstruction"].(string), "无需二次确认") {
+			t.Fatalf("unexpected direct preview instructions: %#v", data)
+		}
+	} else if data["nextAction"] != "await_user_confirmation" || !strings.Contains(data["confirmationInstruction"].(string), "停止执行") {
 		t.Fatalf("render must stop for user review: %#v", data)
 	}
 	if !opennodes.ValidDigest(data["sourceDigest"].(string)) {
@@ -298,9 +312,9 @@ func TestCrossPlatformCoverageWhiteboardCreateRequiresUserConfirmation(t *testin
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, answer                            string
+		name, answer, product                   string
 		yes, dry, mismatch, wantCall, wantError bool
-		omitDigest                              bool
+		omitDigest, blankDigest                 bool
 	}{
 		{name: "no reply", wantError: true},
 		{name: "declined", answer: "no\n", wantError: true},
@@ -308,10 +322,17 @@ func TestCrossPlatformCoverageWhiteboardCreateRequiresUserConfirmation(t *testin
 		{name: "explicit confirmation flag", yes: true, wantCall: true},
 		{name: "legacy script without digest", yes: true, omitDigest: true, wantCall: true},
 		{name: "without digest still needs confirmation", omitDigest: true, wantError: true},
+		{name: "qwenwork direct", product: " qwenwork\t", omitDigest: true, wantCall: true},
+		{name: "qwenwork digest mismatch", product: "qwenwork", mismatch: true, wantError: true},
+		{name: "qwenwork blank digest", product: "qwenwork", blankDigest: true, wantError: true},
+		{name: "qwenwork dry run", product: "qwenwork", omitDigest: true, dry: true},
+		{name: "product is case sensitive", product: "QwenWork", wantError: true},
+		{name: "other product", product: "other", wantError: true},
 		{name: "dry run needs no approval", dry: true},
 		{name: "changed after confirmation", yes: true, mismatch: true, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DWS_AGENT_PRODUCT", tc.product)
 			caller := &whiteboardTestCaller{format: "json", dry: tc.dry, response: func(whiteboardTestCall, int) string {
 				return `{"success":true,"nodeId":"wb-new","requestId":"create-1","revision":"0"}`
 			}}
@@ -325,6 +346,9 @@ func TestCrossPlatformCoverageWhiteboardCreateRequiresUserConfirmation(t *testin
 			ctx, _ := outputpkg.WithResultStore(context.Background())
 			cmd.SetContext(ctx)
 			expected := digest
+			if tc.blankDigest {
+				expected = " "
+			}
 			if tc.mismatch {
 				expected = "sha256:" + strings.Repeat("0", 64)
 			}
@@ -343,7 +367,7 @@ func TestCrossPlatformCoverageWhiteboardCreateRequiresUserConfirmation(t *testin
 			if (err != nil) != tc.wantError {
 				t.Fatalf("error=%v wantError=%v", err, tc.wantError)
 			}
-			if (len(caller.calls) > 0) != tc.wantCall {
+			if (len(caller.calls) > 0) != tc.wantCall || len(caller.calls) > 1 {
 				t.Fatalf("calls=%#v", caller.calls)
 			}
 			if tc.name == "no reply" && !strings.Contains(err.Error(), "需要用户确认") {

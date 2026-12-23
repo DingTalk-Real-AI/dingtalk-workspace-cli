@@ -16,16 +16,18 @@ package smart
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	todoshortcut "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/todo"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 )
 
 // Remind: create a personal todo for YOURSELF with an optional due time,
@@ -45,7 +47,7 @@ var Remind = shortcut.Shortcut{
 	Product:       "todo",
 	Description:   "给自己创建一条带可选截止时间的待办",
 	Intent: "当你想给自己记一件事、并（可选）设一个截止时间，又不想先查自己的 userId 时使用；" +
-		"内部先解析当前登录用户的 userId，再显式设置 executorIds，--at 只会按 ISO8601 写入截止时间 dueTime，不会创建独立提醒规则。会真实创建待办。",
+		"内部先解析当前登录用户的 userId，再显式设置 executorIds，--at 支持 ISO8601 或本地时间，写入截止时间 dueTime，不会创建独立提醒规则。会真实创建待办。",
 	Risk: shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium",
@@ -69,7 +71,7 @@ var Remind = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "给自己创建一条带可选截止时间的待办",
-			UseWhen:      []string{"当你想给自己记一件事、并（可选）设一个截止时间，又不想先查自己的 userId 时使用；内部先解析当前登录用户的 userId，再显式设置 executorIds，--at 只会按 ISO8601 写入截止时间 dueTime，不会创建独立提醒规则。会真实创建待办。"},
+			UseWhen:      []string{"当你想给自己记一件事、并（可选）设一个截止时间，又不想先查自己的 userId 时使用；内部先解析当前登录用户的 userId，再显式设置 executorIds，--at 支持 ISO8601 或本地时间，写入截止时间 dueTime，不会创建独立提醒规则。会真实创建待办。"},
 			AvoidWhen: []string{
 				"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令",
 				"用户需要独立提醒规则时改用 dws todo task add-reminder；不要把 --at 解释成提醒时间",
@@ -79,7 +81,7 @@ var Remind = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "task", Type: shortcut.FlagString, Desc: "待办标题/内容", Required: true},
-		{Name: "at", Type: shortcut.FlagString, Desc: "截止时间（ISO8601，可选，写入 dueTime，不是提醒时间）"},
+		{Name: "at", Type: shortcut.FlagString, Desc: "截止时间（ISO8601 或 YYYY-MM-DD HH:mm，按 DWS_TIMEZONE 或本地时区，可选，写入 dueTime，不是提醒时间）"},
 	},
 	Tips: []string{`dws todo +remind --task "交周报" --at 2026-03-10T18:00:00+08:00`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
@@ -98,7 +100,7 @@ var Remind = shortcut.Shortcut{
 			if atProvided {
 				preview["dueTime"] = dueMillis
 			}
-			return rt.Output(preview)
+			return rt.Output(collabpaging.Single(preview, true))
 		}
 
 		profile, err := rt.CallMCPData("contact", "get_current_user_profile", nil)
@@ -137,16 +139,20 @@ var Remind = shortcut.Shortcut{
 	},
 }
 
-// shortcutRemindParseMillis parses an ISO8601 timestamp into epoch milliseconds,
-// returning a clear validation error naming the offending flag. Mirrors the todo
-// helper's parseISOTimeToMillis (which the CLI uses to build dueTime).
+// Explicit offsets take precedence over DWS_TIMEZONE and local wall time.
 func shortcutRemindParseMillis(flag, value string) (int64, error) {
-	t, err := time.Parse(time.RFC3339, value)
-	if err != nil {
-		return 0, apperrors.NewValidation(fmt.Sprintf(
-			"--%s 时间格式无效：%q，请使用 ISO8601（如 2026-03-10T18:00:00+08:00）", flag, value))
+	if strings.TrimSpace(os.Getenv("DWS_TIMEZONE")) == "" {
+		for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
+			if t, err := time.ParseInLocation(layout, value, time.Local); err == nil {
+				return t.UnixMilli(), nil
+			}
+		}
 	}
-	return t.UnixMilli(), nil
+	ms, err := cmdutil.ParseISOTimeToMillis(flag, value)
+	if err != nil {
+		return 0, apperrors.NewValidation(fmt.Sprintf("--%s 时间格式无效，请使用 ISO8601 或 YYYY-MM-DD HH:mm：%v", flag, err))
+	}
+	return ms, nil
 }
 
 func init() {

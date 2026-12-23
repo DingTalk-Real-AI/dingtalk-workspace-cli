@@ -23,6 +23,7 @@
    - 按是否有附件：`hasAttachments:true`
    - 组合：`from:alice AND subject:周报 AND date>2025-06-01T00:00:00Z`
 3. 执行搜索：`mail message search --email <邮箱> --query "<KQL表达式>" --limit 20`
+   今日未读用 `mail +triage` 或 `mail +search-mail`，按[今日未读](mail.md#今日未读)核对邮箱、日期和上限。
 4. 查看详情（按需）：`mail message get --email <邮箱> --id <messageId>`
 
 ### mail-send
@@ -31,7 +32,8 @@
 
 1. 获取邮箱地址：`mail mailbox list` → 取用户邮箱作为 `--from`。
 2. 确定收件人：用户直接提供邮箱地址 → 直接使用；用户提供姓名或工号 → 走「查找他人邮箱地址」三路并发流程（见 [mail.md](./mail.md)）。
-3. 发送：`mail message send --from <发件邮箱> --to <收件邮箱> --subject "<主题>" --content "<正文>"`（可选 `--cc`、`--attachment`、`--inline-attachment`）。
+3. 预览发件、收件、抄送、主题、正文与附件，预览未发送。明确确认后用 `mail message send --from <发件邮箱> --to <收件邮箱> --subject "<主题>" --content "<正文>"`，按需加 `--cc`、`--attachment` 或 `--inline-attachment`。
+4. 用原账号与 `internetMessageId` 做 `mail message verify`，按[发送邮件](mail.md#发送邮件)核实状态，未知不重发。
 
 ### mail-reply-forward
 

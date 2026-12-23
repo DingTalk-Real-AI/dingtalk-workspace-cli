@@ -213,7 +213,9 @@ func TestCrossPlatformCoverageWhiteboardCommandValidationBranches(t *testing.T) 
 }
 
 func TestCrossPlatformCoverageWhiteboardUpdateOverwriteAndSourceErrors(t *testing.T) {
-	caller := &whiteboardTestCaller{format: "json"}
+	caller := &whiteboardTestCaller{format: "json", response: func(whiteboardTestCall, int) string {
+		return `{"success":true,"nodeId":"n","partId":"p","resultJson":{"mode":"overwrite","message":"completed","createdNodeIds":[],"idMap":{},"deletedNodeCount":0}}`
+	}}
 	installWhiteboardTestCaller(t, caller)
 	cmd := newWhiteboardCommand()
 	cmd.SetArgs([]string{"update", "--node", "n", "--part-id", "p", "--source", writeWhiteboardFixture(t,

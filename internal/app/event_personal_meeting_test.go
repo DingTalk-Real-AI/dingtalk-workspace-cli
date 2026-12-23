@@ -40,7 +40,7 @@ func TestPersonalMeetingEventListSchemaAndValidation(t *testing.T) {
 	wantFields := map[string][]string{
 		personal.EventMeetingStarted:      {"biz_id", "event_time", "corp_id", "started_time", "projection_error"},
 		personal.EventMeetingMemberJoined: {"biz_id", "event_time", "corp_id", "member", "projection_error"},
-		personal.EventMeetingEnded:        {"biz_id", "event_time", "corp_id", "created_time", "end_time", "projection_error"},
+		personal.EventMeetingEnded:        {"biz_id", "event_time", "corp_id", "created_time", "end_time", "minutes", "cloud_record_task_uuid", "ai_minutes_task_uuid", "projection_error"},
 	}
 	for _, key := range meetingEventKeys {
 		schema := newEventSchemaCommand()

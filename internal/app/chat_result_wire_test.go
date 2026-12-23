@@ -6,6 +6,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -107,5 +108,28 @@ func TestCrossPlatformCoverageChatResultWireSuccessDryRunAndPartialFailure(t *te
 	}
 	if _, duplicated := details["failures"]; duplicated {
 		t.Fatalf("error details duplicated the canonical partial ledger: %#v", details)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingFailureStream(t *testing.T) {
+	for code, cause := range map[int]error{1: apperrors.NewAPI("api"), 2: apperrors.NewAuth("expired"), 4: &apperrors.PATError{RawJSON: `{"code":"denied"}`}} {
+		partial := map[string]any{
+			"messages": []map[string]any{{"messageId": "m1", "text": "line one\nline two"}},
+			"complete": false, "hasMore": true, "stopReason": "read_failure", "nextPage": map[string]any{"time": "2026-09-07T12:00:00Z", "nextCursor": "p2"},
+		}
+		failure := &helpers.PagedReadFailure{Cause: cause, PartialResult: partial}
+		info := errorInfoFromExecutionError(failure)
+		actual, body := emitChatResultWireForTest(t, output.FailureWithExitCode(info, apperrors.ExitCode(failure)))
+		if actual != code || body["data"] != nil || body["error"].(map[string]any)["details"].(map[string]any)["partialResult"] == nil {
+			t.Fatalf("wire=%v code=%d want %d", body, actual, code)
+		}
+		var buf bytes.Buffer
+		if err := output.WriteEnvelopeTo(&buf, output.NewFailureEnvelope(info), output.FormatNDJSONPage, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) != 2 || !strings.Contains(lines[0], "m1") || !strings.Contains(lines[1], `"outcome":"failure"`) || !strings.Contains(lines[1], `"nextCursor":"p2"`) || !strings.Contains(lines[1], `"time":"2026-09-07T12:00:00Z"`) || strings.Contains(lines[1], "partialResult") {
+			t.Fatalf("missing page or duplicated failure: %s", buf.String())
+		}
 	}
 }

@@ -25,7 +25,9 @@ func parityFormShortcuts() []shortcut.Shortcut {
 			flags = append(flags, shortcut.Flag{Name: "view-id", Type: shortcut.FlagString, Desc: "准确表单 View ID", Required: true})
 			ex += " --view-id V"
 		}
+		projectionHelp := ""
 		if op == "submit" {
+			projectionHelp = recordProjectionHelp
 			flags = append(flags, shortcut.Flag{Name: "value", Type: shortcut.FlagString, Desc: "fieldId 到值的 JSON 对象；提交已开启分享的表单，不代替匿名 token 路线", Required: true})
 			ex += ` --value '{"fldTitle":"已填写"}'`
 		}
@@ -42,7 +44,7 @@ func parityFormShortcuts() []shortcut.Shortcut {
 		if op == "questions-remove" {
 			safety.Idempotency = "idempotent"
 		}
-		s := shortcut.Shortcut{Service: "aitable", Command: command, Product: serverMain, Description: desc, Intent: desc + "；保留旧 form 原子命令。", Risk: risk, Safety: safety, Flags: flags, Contract: aitableCompositeContractWithResult(command, desc, desc+"时", "删除整个表字段用 +field-delete；分享 token 或条件题目不由此入口代替", ex, parityCompositeResultSpec())}
+		s := shortcut.Shortcut{Service: "aitable", Command: command, Product: serverMain, Description: desc, Intent: desc + "；保留旧 form 原子命令。" + projectionHelp, Risk: risk, Safety: safety, Flags: flags, Contract: aitableCompositeContractWithResult(command, desc, desc+"时。"+projectionHelp, "删除整个表字段用 +field-delete；分享 token 或条件题目不由此入口代替", ex, parityCompositeResultSpec())}
 		s.Execute = func(rt *shortcut.RuntimeContext) error { return executeParityForm(rt, op) }
 		out = append(out, withAITableParityAliases(s))
 	}
@@ -161,11 +163,13 @@ func executeParityForm(rt *shortcut.RuntimeContext, op string) error {
 			if len(rows) != 1 {
 				return compositeError(result, fmt.Errorf("submitted row is not readable by its exact ID"), false)
 			}
-			if e = newRecordFieldTypeResolver(rt, rt.Str("base-id"), rt.Str("table-id")).verify(rows[0], values); e != nil {
+			resolver := newRecordFieldTypeResolver(rt, rt.Str("base-id"), rt.Str("table-id"))
+			if e = resolver.verify(rows[0], values); e != nil {
 				return compositeError(result, e, false)
 			}
 			result.Result = map[string]any{"recordId": newID, "record": rows[0]}
 			result.Verification = map[string]any{"status": "verified"}
+			reportProjected(&result, resolver.projected)
 			result.CompletedCount = 1
 			return rt.Output(result)
 		}

@@ -90,3 +90,28 @@ func containsAny(values []string, needle string) bool {
 	}
 	return false
 }
+
+func TestCrossPlatformCoverageRecordReadbackHelpMatchesSelection(t *testing.T) {
+	for _, command := range []string{"+record-update", "+record-upsert", "+record-upsert-by-key", "+record-batch-create", "+record-bulk-patch", "+table-copy", "+form-submit"} {
+		t.Run(command, func(t *testing.T) {
+			for _, item := range shortcut.All() {
+				if item.Service != "aitable" || item.Command != command {
+					continue
+				}
+				required := []string{"verified_with_projection", "verification.unprovableFields", "warnings", "无法逐值证实", "不授权重放写入"}
+				if strings.HasPrefix(command, "+record-") {
+					required = append(required, "verification.status=failed", "verification.readback=unavailable", "停止只读退避", "mismatch", "pending")
+				}
+				for surface, value := range map[string]string{"help": item.Intent, "selection": strings.Join(item.Contract.Selection.UseWhen, " ")} {
+					for _, phrase := range required {
+						if !strings.Contains(value, phrase) {
+							t.Errorf("%s missing %q", surface, phrase)
+						}
+					}
+				}
+				return
+			}
+			t.Fatal("shortcut missing")
+		})
+	}
+}

@@ -127,7 +127,7 @@ func initializeContextMemory(configDir string, check, preview bool) (contextInit
 		MemoryInstruction: contextMemoryInstruction{
 			Key:     fmt.Sprintf("dws-context-routing:%x", digest[:8]),
 			Version: contextMemoryInstructionVersion,
-			Content: contextMemoryAvailabilityGuidance + "\n" + contextMemoryPreference + "\n" + contextMemoryCommandGuidance + fmt.Sprintf("\nContext 独立记忆索引：%q；详细使用说明：%q。后续从自身记忆匹配需求，命中后按上述层次读取所需内容；首次关联或独立文件缺失时使用 "+contextMemoryLinkCommand+"。", memory, readme),
+			Content: contextMemoryAvailabilityGuidance + "\n" + contextMemoryPreference + "\n" + contextMemoryCommandGuidance + fmt.Sprintf("\nContext 独立记忆索引：\"%s\"；详细使用说明：\"%s\"。后续从自身记忆匹配需求，命中后按上述层次读取所需内容；首次关联或独立文件缺失时使用 "+contextMemoryLinkCommand+"。", memory, readme),
 		},
 		Files:          []contextInitFile{},
 		AgentNextSteps: []string{},
@@ -138,6 +138,9 @@ func initializeContextMemory(configDir string, check, preview bool) (contextInit
 	}
 	if check || preview {
 		data.HostMemoryStatus = "not_requested"
+	}
+	if err := checkContextParentDir(filepath.Dir(dir)); err != nil {
+		return contextInitResult{}, err
 	}
 	info, err := os.Lstat(dir)
 	if err != nil && !os.IsNotExist(err) {
@@ -164,7 +167,7 @@ func initializeContextMemory(configDir string, check, preview bool) (contextInit
 	}
 	if write && data.LocalMemoryReady {
 		data.AgentNextSteps = []string{
-			fmt.Sprintf("现在由 Agent 读取 Context 独立记忆索引 %q；仅需了解详细使用约定时再展开说明 %q，理解渐进式读取规则。", memory, readme),
+			fmt.Sprintf("现在由 Agent 读取 Context 独立记忆索引 \"%s\"；仅需了解详细使用约定时再展开说明 \"%s\"，理解渐进式读取规则。", memory, readme),
 			fmt.Sprintf("检查自身原生 memory 中的 %q 或等价 Context 抽象偏好。引导版本落后、缺少独立文件入口或仍引用旧命令时，更新同一条偏好，保留其他记忆。", data.MemoryInstruction.Key),
 			"使用自身 memory 能力自动保存或更新 memoryInstruction.content，无需用户再次说“记住”。保存的是抽象工具使用偏好和独立文件入口，不是当前任务、项目或固定空间的偏好。不要用改写 Agent 规则文件替代原生 memory。",
 			"用自身 memory 工具检索或回读该条，确认抽象偏好与独立文件入口已持久化，再继续原任务。后续先读自身记忆匹配 query，命中才从 Context 索引渐进式展开所需内容；链接有效时直接复用。宿主不可写时如实说明并继续。",
@@ -178,6 +181,9 @@ func ensureContextMemoryFile(dir, name, body string, write, preview bool) (conte
 	state := contextInitFile{Path: path, Status: "missing"}
 	if preview {
 		state.Status = "planned"
+	}
+	if err := checkContextParentDir(dir); err != nil {
+		return state, err
 	}
 	info, err := os.Lstat(path)
 	if err == nil {
@@ -215,6 +221,13 @@ func ensureContextMemoryFile(dir, name, body string, write, preview bool) (conte
 	}
 	state.Status = "created"
 	return state, nil
+}
+
+func checkContextParentDir(dir string) error {
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		return contextInitIOError(fmt.Errorf("%s: not a directory", dir))
+	}
+	return nil
 }
 
 func contextInitIOError(err error) error {

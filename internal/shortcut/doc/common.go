@@ -55,8 +55,8 @@ func docContract(command, description, intent string, examples []string, params 
 	}
 }
 
-func withDryRun(decl corecmd.ContractDecl, kind string, remoteReads bool) corecmd.ContractDecl {
-	decl.DryRun = &contract.DryRunSpec{PreviewKind: kind, RemoteReads: remoteReads}
+func withDryRun(decl corecmd.ContractDecl, preview *contract.DryRunSpec) corecmd.ContractDecl {
+	decl.DryRun = preview
 	return decl
 }
 

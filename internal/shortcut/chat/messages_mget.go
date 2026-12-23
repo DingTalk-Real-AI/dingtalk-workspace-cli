@@ -144,6 +144,10 @@ func readMessagesMget(rt *shortcut.RuntimeContext, ids []string) (mgetBatch, err
 // mgetCollection distinguishes a known empty collection from an unrecognized
 // response; enrichment must not claim success based on an absent result field.
 func mgetCollection(data map[string]any) ([]map[string]any, bool) {
+	return messageCollection(data, "messages", "replies", "items", "list", "records", "result", "data")
+}
+
+func messageCollection(data map[string]any, keys ...string) ([]map[string]any, bool) {
 	scopes := []map[string]any{data}
 	for _, key := range []string{"result", "data"} {
 		if nested, ok := data[key].(map[string]any); ok {
@@ -151,7 +155,7 @@ func mgetCollection(data map[string]any) ([]map[string]any, bool) {
 		}
 	}
 	for _, scope := range scopes {
-		for _, key := range []string{"messages", "replies", "items", "list", "records", "result", "data"} {
+		for _, key := range keys {
 			if values, ok := scope[key].([]any); ok {
 				out := make([]map[string]any, 0, len(values))
 				for _, value := range values {

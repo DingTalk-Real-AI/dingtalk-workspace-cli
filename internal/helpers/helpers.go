@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fatih/color"
@@ -184,6 +185,8 @@ func GetCaller() edition.ToolCaller {
 	return deps.Caller
 }
 
+var cmdToProductMu sync.RWMutex
+
 // cmdToProduct maps CLI command names to MCP server IDs for direct routing.
 var cmdToProduct = map[string]string{
 	"aitable": "aitable", "calendar": "calendar", "contact": "contact",
@@ -219,6 +222,31 @@ var cmdToProduct = map[string]string{
 	"agoal":           "agoal",
 }
 
+// RegisterCommandProduct registers a CLI command name to MCP server ID mapping
+// used by resolveProductID. Panics on empty/whitespace-padded inputs or when
+// re-registering an existing command to a different product.
+func RegisterCommandProduct(command, product string) {
+	if command == "" || strings.TrimSpace(command) != command {
+		panic(fmt.Sprintf("helpers: invalid command name %q", command))
+	}
+	if product == "" || strings.TrimSpace(product) != product {
+		panic(fmt.Sprintf("helpers: invalid product ID %q for command %q", product, command))
+	}
+	cmdToProductMu.Lock()
+	defer cmdToProductMu.Unlock()
+	if existing, ok := cmdToProduct[command]; ok && existing != product {
+		panic(fmt.Sprintf("helpers: conflicting command product mapping for %q: existing %q, got %q", command, existing, product))
+	}
+	cmdToProduct[command] = product
+}
+
+func lookupCommandProduct(command string) (string, bool) {
+	cmdToProductMu.RLock()
+	defer cmdToProductMu.RUnlock()
+	pid, ok := cmdToProduct[command]
+	return pid, ok
+}
+
 // resolveProductID determines the MCP server ID from the CLI args.
 // It scans os.Args for the first known product command name.
 func resolveProductID() string {
@@ -226,7 +254,7 @@ func resolveProductID() string {
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
-		if pid, ok := cmdToProduct[arg]; ok {
+		if pid, ok := lookupCommandProduct(arg); ok {
 			return pid
 		}
 	}

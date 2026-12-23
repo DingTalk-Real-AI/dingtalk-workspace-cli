@@ -44,7 +44,7 @@ func TestCrossPlatformCoveragePublicAttendanceContractsAreUnifiedAndTyped(t *tes
 		if len(attendanceDeclarationByName(item.name).Contract.Result.SensitivePaths) == 0 {
 			t.Errorf("%s must publish reviewed sensitive_paths", item.name)
 		}
-		if strings.Contains(item.resultSchema, `"complete"`) || strings.Contains(item.resultSchema, `"nextPage"`) || strings.Contains(item.resultSchema, `"nextOffset"`) {
+		if strings.Contains(item.resultSchema, `"nextPage"`) || strings.Contains(item.resultSchema, `"nextOffset"`) {
 			t.Errorf("%s Result must not place pagination controls in business data", item.name)
 		}
 		if item.cursor == "" {

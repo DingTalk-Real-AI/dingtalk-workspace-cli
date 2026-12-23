@@ -16,22 +16,26 @@ import (
 
 var MediaList = shortcut.Shortcut{
 	Service: "doc", Command: "+media-list", Product: productDoc,
-	Description: "列出文档正文中的图片和附件资源",
-	Intent:      "当用户要发现文档内可下载或可定位的图片、附件及其 blockId/resourceId 时使用；先取得稳定 ID，再交给 +media-download，禁止提取临时 URL 后 curl。",
+	Description: "列出文档正文中的图片和附件资源，含表格单元格内嵌附件",
+	Intent:      "当用户要发现文档内可下载或可定位的图片、附件及其 blockId/resourceId 时使用；正文和表格单元格内嵌附件都会返回，先取得稳定 ID，再交给 +media-download，禁止提取临时 URL 后 curl。",
 	Risk:        shortcut.RiskRead,
 	Safety:      contract.SafetySpec{Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"},
-	Contract: docContract("+media-list", "列出文档正文中的图片和附件资源",
-		"当用户要发现文档内可下载或可定位的图片、附件及其 blockId/resourceId 时使用；先取得稳定 ID，再交给 +media-download，禁止提取临时 URL 后 curl。",
+	Contract: docContract("+media-list", "列出文档正文中的图片和附件资源，含表格单元格内嵌附件",
+		"当用户要发现文档内可下载或可定位的图片、附件及其 blockId/resourceId 时使用；正文和表格单元格内嵌附件都会返回，先取得稳定 ID，再交给 +media-download，禁止提取临时 URL 后 curl。",
 		[]string{`dws doc +media-list --node <DOC_ID>`}),
 	Flags: []shortcut.Flag{{Name: "node", Type: shortcut.FlagString, Desc: "文档 ID 或 URL", Required: true}},
 	Tips:  []string{`dws doc +media-list --node <DOC_ID>`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		data, err := rt.CallMCPData(productDoc, "list_document_blocks", map[string]any{"nodeId": rt.Str("node"), "format": "element"})
+		items, complete, err := listDocMediaItems(rt, rt.Str("node"))
 		if err != nil {
 			return err
 		}
-		items := collectMediaItems(data)
-		return rt.Output(docEnvelope("doc.media_list", map[string]any{"nodeId": rt.Str("node"), "count": len(items), "media": items}))
+		envelope := docEnvelope("doc.media_list", map[string]any{"nodeId": rt.Str("node"), "count": len(items), "media": items})
+		warnings := []string{}
+		if !complete {
+			warnings = append(warnings, "表格等嵌套容器内的附件扫描未完成，结果可能缺少表格单元格附件；请稍后重试同一命令")
+		}
+		return rt.Output(withDocWarnings(envelope, warnings))
 	},
 }
 
@@ -43,7 +47,7 @@ var MediaInsert = shortcut.Shortcut{
 	Safety:      contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "unknown"},
 	Contract: withDryRun(docContract("+media-insert", "上传本地图片或文件并插入文档正文",
 		"当用户要把工作目录内的本地图片或附件作为正文 block 插入在线文档时使用；组合本地校验、上传凭证、OSS PUT 和插块，失败后保留稳定 ID，禁止改走手写 HTTP。",
-		[]string{`dws doc +media-insert --node <DOC_ID> --file ./report.pdf`, `dws doc +media-insert --node <DOC_ID> --file ./image.png --ref-block <BLOCK_ID> --where after`}), contract.DryRunPreviewPlan, false),
+		[]string{`dws doc +media-insert --node <DOC_ID> --file ./report.pdf`, `dws doc +media-insert --node <DOC_ID> --file ./image.png --ref-block <BLOCK_ID> --where after`}), contract.CoveredPreview(contract.DryRunPreviewPlan, contract.DryRunCommandReviewed, false).WithLegacyShape()),
 	Flags: []shortcut.Flag{
 		{Name: "file-view", Type: shortcut.FlagString, Enum: []string{"preview", "summary"}, Desc: "附件展示方式；仅附件有效，图片拒绝；省略沿用原默认"},
 		{Name: "from-clipboard", Type: shortcut.FlagBool, Desc: "读取系统剪贴板PNG，与本地file及image互斥"},
@@ -125,7 +129,7 @@ var MediaPreview = shortcut.Shortcut{
 		}
 		data, err := rt.CallMCPData(productDoc, "download_doc_attachment", map[string]any{"nodeId": rt.Str("node"), "resourceId": rt.Str("resource-id")})
 		if err != nil {
-			return docMediaRecoveryError("doc_media_resolve_failed", "resolve_download", rt.Str("node"), rt.Str("resource-id"), err)
+			return docMediaResolveFailure(rt, rt.Str("node"), rt.Str("resource-id"), err)
 		}
 		dir, err := docMkdirTemp("", "dws-doc-preview-*")
 		if err != nil {
@@ -152,7 +156,7 @@ var ResourceUpdate = shortcut.Shortcut{
 	Safety:      contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "idempotent"},
 	Contract: withDryRun(docContract("+resource-update", "从本地图片或 HTTPS URL 设置文档封面",
 		"当用户要设置或替换文档顶部封面图时使用；本地图片会先上传，HTTPS URL 由服务端转存。",
-		[]string{`dws doc +resource-update --node <DOC_ID> --image https://example.com/cover.png`, `dws doc +resource-update --node <DOC_ID> --file ./cover.png`}), contract.DryRunPreviewRequest, false),
+		[]string{`dws doc +resource-update --node <DOC_ID> --image https://example.com/cover.png`, `dws doc +resource-update --node <DOC_ID> --file ./cover.png`}), contract.CoveredPreview(contract.DryRunPreviewRequest, contract.DryRunCommandReviewed, false).WithLegacyShape()),
 	Flags: []shortcut.Flag{
 		{Name: "from-clipboard", Type: shortcut.FlagBool, Desc: "读取系统剪贴板PNG，与本地file及image互斥"},
 		{Name: "position", Type: shortcut.FlagString, Default: "0.5", Desc: "封面竖直位置[0,1]，0顶部、1底部；沿用原子接口坐标"},
@@ -265,7 +269,7 @@ func executeMediaDownload(rt *shortcut.RuntimeContext) error {
 	}
 	data, err := rt.CallMCPData(productDoc, "download_doc_attachment", map[string]any{"nodeId": rt.Str("node"), "resourceId": rt.Str("resource-id")})
 	if err != nil {
-		return docMediaRecoveryError("doc_media_resolve_failed", "resolve_download", rt.Str("node"), rt.Str("resource-id"), err)
+		return docMediaResolveFailure(rt, rt.Str("node"), rt.Str("resource-id"), err)
 	}
 	cwd, err := docGetwd()
 	if err != nil {
@@ -299,6 +303,88 @@ func docMediaRecoveryError(reason, stage, nodeID, resourceID string, cause error
 			"nodeId":          nodeID,
 			"resourceId":      resourceID,
 			"stage":           stage,
+		}),
+		apperrors.WithCause(cause),
+	)
+}
+
+// listDocMediaItems merges an element-format listing with a jsonml
+// deep scan so media nested inside table cells (which element format
+// collapses to text) is still discovered. complete=false means the nested
+// scan failed; element-level items are still returned so callers can
+// degrade with a warning instead of failing the whole listing.
+func listDocMediaItems(rt *shortcut.RuntimeContext, nodeID string) ([]map[string]any, bool, error) {
+	data, err := rt.CallMCPData(productDoc, "list_document_blocks", map[string]any{"nodeId": nodeID, "format": "element"})
+	if err != nil {
+		return nil, false, err
+	}
+	items := collectMediaItems(data)
+	all, err := readAllDocumentBlocks(rt, map[string]any{"nodeId": nodeID, "format": "jsonml"})
+	if err != nil {
+		return items, false, nil
+	}
+	// readAllDocumentBlocks 的成功返回必含 blocks 数组，无需重复校验。
+	blocks, _ := documentBlockEntries(all)
+	items = helpers.MergeMediaItems(items, helpers.CollectJSONMLMediaItems(blocks))
+	return items, true, nil
+}
+
+// docMediaResolveFailure turns a download_doc_attachment resolve failure into
+// a deterministic diagnosis: when the requested resourceId is provably not one
+// of the document's media resources, the error lists the real resourceIds
+// instead of inviting blind retries. When the id is valid, any media row is
+// URL-only (its resourceId cannot be enumerated), or the media scan cannot
+// complete, the original retryable server-fault semantics are kept.
+func docMediaResolveFailure(rt *shortcut.RuntimeContext, nodeID, resourceID string, cause error) error {
+	fallback := func() error {
+		return docMediaRecoveryError("doc_media_resolve_failed", "resolve_download", nodeID, resourceID, cause)
+	}
+	items, complete, err := listDocMediaItems(rt, nodeID)
+	if err != nil || !complete {
+		return fallback()
+	}
+	candidates := []string{}
+	candidateSeen := map[string]bool{}
+	for _, item := range items {
+		id, _ := item["resourceId"].(string)
+		if id == "" {
+			// URL-only 行隐藏了真实 resourceId，身份清单不完整；此时把瞬时
+			// 失败改判为"不属于文档"会引导用户下载错误附件，保留可重试语义。
+			return fallback()
+		}
+		if candidateSeen[id] {
+			continue
+		}
+		if id == resourceID {
+			return fallback()
+		}
+		candidateSeen[id] = true
+		candidates = append(candidates, id)
+	}
+	message := fmt.Sprintf("resourceId %s 不属于文档 %s 的正文媒体资源；表格单元格内附件的卡片 metadata.id 和块 uuid 不是 resourceId，请改用下列真实 resourceId 重试", resourceID, nodeID)
+	if len(candidates) == 0 {
+		message = fmt.Sprintf("resourceId %s 无法解析，且文档 %s 未发现可下载的正文媒体资源；请先执行 dws doc +media-list --node %s 确认", resourceID, nodeID, nodeID)
+	}
+	return apperrors.NewAPI(
+		message,
+		apperrors.WithOperation("doc.media_download"),
+		apperrors.WithReason("doc_media_resource_id_not_in_document"),
+		apperrors.WithFailureStage("resolve_download"),
+		apperrors.WithExecutionStarted(false),
+		apperrors.WithRetryable(false),
+		apperrors.WithActions(
+			"dws doc +media-list --node "+nodeID+" （使用返回的 resourceId，不要使用卡片 metadata.id 或块 uuid）",
+			"dws doc +media-download --node "+nodeID+" --resource-id <上面列表中的 resourceId> --output <工作目录相对路径>",
+			"不要 curl/wget 临时 OSS URL，不要安装本地下载或文档转换依赖",
+		),
+		apperrors.WithDetails(map[string]any{
+			"contractVersion":      "doc.operation.v1",
+			"status":               "incomplete",
+			"nodeId":               nodeID,
+			"resourceId":           resourceID,
+			"stage":                "resolve_download",
+			"candidateResourceIds": candidates,
+			"candidateCount":       len(candidates),
 		}),
 		apperrors.WithCause(cause),
 	)

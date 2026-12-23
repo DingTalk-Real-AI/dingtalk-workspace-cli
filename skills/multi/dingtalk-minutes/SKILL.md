@@ -39,7 +39,7 @@ metadata:
 
 | 用户意图 | 唯一推荐入口 | 关键边界 |
 |---|---|---|
-| 按标题或时间找听记 | `dws minutes +search --scope all --query "<关键词>" --page-all` | `scope` 可选 `mine/shared/all`；至少提供 query/start/end 之一。`all --page-all` 分别追完 mine/shared 后去重，不把单个 noLimit 端点当完整全集 |
+| 按标题或时间找听记 | `dws minutes +search --scope all --query "<关键词>" --page-all` | `scope` 可选 `mine/shared/all`；省略 query/start/end 时列出最近听记。`all --page-all` 分别追完 mine/shared 后去重，不把单个 noLimit 端点当完整全集 |
 | 浏览我创建、共享给我或全部可访问听记 | `+list-mine` / `+list-shared` / `+list-all` | 默认是可续拉预览；要声称完整必须加 `--page-all` 并检查 `complete=true`。用户只说“我的听记”不等于明确 `mine`，范围不清时用 `all` |
 | 读取语音备忘、AI 通话、AI 对话记录 | `dws minutes audio-memo list --format json` | 同一入口查询可见语音记录，无需用户指定 type。按真实 `nextCursor` 续页；`items[].text` 是列表展示文本，不是完整对话原话。实际可见范围以服务端已发布版本为准 |
 | 按真实标签找听记 | `dws minutes tag list --format json`，再 `tag query --tag-id <真实tagId>` | 标签不等于关键词；空标签即结束。按标签查找的分页细节见局部意图 |
@@ -72,7 +72,7 @@ dws minutes +list-shared --page-all --format json
 dws minutes +list-all --page-all --format json
 ```
 
-只有用户明确要第一页、预览、样本或限定页数时才省略 `--page-all`，如实保留完整性与续页证据。每页 N 条须首轮及续页均传 `--limit N`，不能取默认数量后只展示 N 条冒充；限定页数用同一 leaf 的 `--cursor <真实 next_token>` 续拉，不扩大为全量。`+list-all` 的 `--cursor` 与 `--page-all` 互斥。有时间窗用 `+search`，因为 `+list-*` 不接受 `--start/--end`。
+只有用户明确要第一页、预览或样本时才省略 `--page-all`，如实保留完整性与续页证据。每页 N 条须首轮及续页均传 `--limit N`，不能取默认数量后只展示 N 条冒充；限定页数用 `--page-all --page-limit N`，手动续页用同一 leaf 的 `--cursor <真实 next_token>`，不扩大为全量。`+list-all` 的 `--cursor` 与 `--page-all` 互斥。有时间窗用 `+search`，因为 `+list-*` 不接受 `--start/--end`。
 
 ## 目标与完整性
 

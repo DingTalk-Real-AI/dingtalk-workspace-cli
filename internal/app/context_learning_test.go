@@ -150,12 +150,136 @@ func runLearningTree(t *testing.T, runtime *contextRuntime, argv []string) (map[
 	return envelope, nil
 }
 
+func TestCrossPlatformCoverageContextBatchLearningFromUploadReceipt(t *testing.T) {
+	first := "f19e1c05-f454-480b-bf31-e50c344744d3"
+	second := "2e93030d-de19-420b-8c41-753657a002b4"
+	third := "816f885c-ee1b-4df9-9e8e-92078487021d"
+	unrelated := "82812b11-c198-4319-8e00-87bd502e1b05"
+	accepted := func(id string) contextFileBatchResult {
+		return contextFileBatchResult{value: map[string]any{"operationId": "upload-" + id, "fileId": id, "phase": "SUCCEEDED"}}
+	}
+	rows := []contextFileBatchResult{accepted(first), accepted(second), accepted(third)}
+	next, hint := contextFileBatchLearningCommand(learningDatasetID, rows)
+	receipt, err := contextFileBatchOutput([]string{"a.md", "b.md", "c.md"}, rows, true, "", next, hint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := receipt.Data().(map[string]any)
+	if data["next_command"] != next || !strings.Contains(hint, "3/3") || len(data["items"].([]any)) != 3 {
+		t.Fatalf("unexpected upload receipt: %v", data)
+	}
+	argv := strings.Fields(next)[2:]
+	argv = argv[:len(argv)-2]
+	for _, mode := range []string{"processing", "learned", "partial", "all queries fail"} {
+		t.Run(mode, func(t *testing.T) {
+			lookup := func(id string) (transport.ToolCallResult, error) {
+				if id == unrelated || (id != first && id != second && id != third) {
+					return transport.ToolCallResult{}, errors.New("unexpected ID: " + id)
+				}
+				if mode == "all queries fail" || (mode == "partial" && id == second) {
+					return transport.ToolCallResult{}, apperrors.NewAPI("read denied", apperrors.WithReason("fixture_denied"))
+				}
+				if mode == "partial" && id == third {
+					return contextTestResult(t, map[string]any{"itemId": unrelated, "processingStatus": "COMPLETED"}), nil
+				}
+				state := "COMPLETED"
+				if mode == "processing" {
+					state = "PROCESSING"
+				} else if mode == "learned" && id == third {
+					state = "FAILED"
+				}
+				return contextTestResult(t, map[string]any{"itemId": id, "processingStatus": state}), nil
+			}
+			runtime := &contextRuntime{flags: &GlobalFlags{}, sessionFn: func(_ context.Context, mcp string, scope []string) (contextSession, error) {
+				if mcp != "10780" || !reflect.DeepEqual(scope, []string{learningDatasetID}) {
+					t.Fatalf("unexpected session: %s %v", mcp, scope)
+				}
+				return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+					if tool != "context_item_get" || args["contextSetId"] != learningDatasetID || len(args) != 2 {
+						t.Errorf("unexpected query: %s %v", tool, args)
+					}
+					return lookup(stringMapValue(args, "itemId"))
+				}}, nil
+			}}
+			env, err := runLearningTree(t, runtime, argv)
+			if mode == "all queries fail" {
+				var typed *apperrors.Error
+				if !errors.As(err, &typed) || len(typed.Details["failed"].([]output.PartialFailedEntry)) != 3 {
+					t.Fatalf("all-failed query lost item errors: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := env["data"].(map[string]any)
+			if mode == "partial" {
+				failed := payload["failed"].([]any)
+				if env["outcome"] != "partial_failure" || len(failed) != 2 || failed[0].(map[string]any)["id"] != second || failed[1].(map[string]any)["id"] != third {
+					t.Fatalf("batch query lost failed entries: %v", env)
+				}
+				return
+			}
+			items := payload["items"].([]any)
+			if len(items) != 3 || env["outcome"] != "success" {
+				t.Fatalf("unexpected batch result: %v", env)
+			}
+			for i, id := range []string{first, second, third} {
+				item := items[i].(map[string]any)
+				if item["itemId"] != id {
+					t.Fatalf("item %d did not match receipt order: %v", i, items)
+				}
+				if mode == "processing" && item["processingStatus"] != "PROCESSING" ||
+					mode == "learned" && i == 2 && item["processingStatus"] != "FAILED" {
+					t.Fatalf("learning status was changed: %v", item)
+				}
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageContextBatchLearningValidation(t *testing.T) {
+	for _, tc := range []struct {
+		space, ids string
+		isValid    bool
+	}{
+		{learningDatasetID, learningDatasetID, true},
+		{learningSetID, learningDatasetID, false},
+		{learningDatasetID, "upload-operation", false},
+		{learningDatasetID, learningDatasetID + "," + learningDatasetID, false},
+	} {
+		argv := []string{"item", "status-batch", "--context-set", tc.space, "--item-ids", tc.ids}
+		env, _, err := executeLearningForSpace(t, tc.space, argv, nil, nil, true)
+		if tc.isValid && (err != nil || env["dry_run"] != true) || !tc.isValid && err == nil {
+			t.Fatalf("unexpected dry-run result for %v: %v %v", argv, env, err)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageContextBatchLearningPropagatesSessionAndResultErrors(t *testing.T) {
+	denied := apperrors.NewAPI("fixture unavailable")
+	runtime := &contextRuntime{flags: &GlobalFlags{}, sessionFn: func(context.Context, string, []string) (contextSession, error) {
+		return contextSession{}, denied
+	}}
+	argv := []string{"item", "status-batch", "--context-set", learningDatasetID, "--item-ids", learningDatasetID}
+	if _, err := runLearningTree(t, runtime, argv); !errors.Is(err, denied) {
+		t.Fatalf("session error lost: %v", err)
+	}
+
+	// The result formatter must surface an invalid partial envelope.
+	rows := []contextFileBatchResult{{value: map[string]any{"itemId": "first"}}, {err: denied}, {err: denied}}
+	if _, err := contextItemStatusBatchOutput([]string{"first", "second", "second"}, rows); err == nil {
+		t.Fatal("duplicate failed rows passed output validation")
+	}
+}
+
 func TestCrossPlatformCoverageContextLearningCommandsAndSchema(t *testing.T) {
 	for _, tc := range []struct{ path, canonical string }{
 		{"ec stat", "ec.set_get"},
 		{"ec item status", "ec.item_progress"},
 		{"ec item ls", "ec.item_list"},
 		{"ec item stat", "ec.item_get"},
+		{"ec item status-batch", "ec.item_status_batch"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			root := newECTrialTestRoot()

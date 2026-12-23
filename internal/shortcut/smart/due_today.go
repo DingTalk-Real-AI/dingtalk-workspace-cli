@@ -72,7 +72,7 @@ var DueToday = shortcut.Shortcut{
 			AvoidWhen:    []string{"查看已经逾期的任务时使用 todo +overdue"},
 			Examples:     []string{"dws todo +due-today"},
 		},
-		Result: &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"今天到期的待办","properties":{"count":{"type":"integer","description":"任务数量"},"tasks":{"type":"array","description":"今天到期的任务","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["count","tasks"],"additionalProperties":false}`)},
+		Result: &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"今天到期的待办","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","description":"任务数量"},"tasks":{"type":"array","description":"今天到期的任务","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["count","tasks"],"additionalProperties":false}`)},
 	},
 	Flags: []shortcut.Flag{
 		{
@@ -117,10 +117,7 @@ var DueToday = shortcut.Shortcut{
 
 		// List ALL matching cards across pages so a todo due today beyond the
 		// first page is not silently dropped.
-		cards, err := shortcutListAllTodoCards(rt, params)
-		if err != nil {
-			return err
-		}
+		cards, read := readTodoCards(rt, params)
 
 		// Step 3 — project the cards. The server already filtered to today's
 		// window; we keep a defensive local guard against any planFinishDate that
@@ -139,7 +136,7 @@ var DueToday = shortcut.Shortcut{
 		}
 
 		// Step 4 — print the projected list.
-		return rt.Output(map[string]any{"count": len(results), "tasks": results})
+		return outputTodoRead(rt, read, map[string]any{"count": len(results), "tasks": results})
 	},
 }
 

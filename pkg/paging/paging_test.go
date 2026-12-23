@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
 
 // stubFetcher 用一个预设的 page 序列模拟翻页响应。
@@ -36,7 +39,7 @@ func (s *stubFetcher) Fetch(ctx context.Context, cursor string) (Page, error) {
 func TestCrossPlatformCoverageFetchAllSinglePage(t *testing.T) {
 	s := &stubFetcher{
 		pages: []Page{
-			{Records: []any{"a", "b", "c"}, NextCursor: ""},
+			{Records: []any{"a", "b", "c"}, Exhausted: true},
 		},
 	}
 	got := FetchAll(context.Background(), s.Fetch, Options{InterPageDelay: 1 * time.Millisecond})
@@ -50,7 +53,7 @@ func TestCrossPlatformCoverageFetchAllMultiPage(t *testing.T) {
 		pages: []Page{
 			{Records: []any{1, 2}, NextCursor: "c1"},
 			{Records: []any{3, 4}, NextCursor: "c2"},
-			{Records: []any{5}, NextCursor: ""},
+			{Records: []any{5}, Exhausted: true},
 		},
 	}
 	got := FetchAll(context.Background(), s.Fetch, Options{InterPageDelay: 1 * time.Millisecond})
@@ -63,7 +66,7 @@ func TestCrossPlatformCoverageFetchAllCompletesOnSuccessfulEmptyTrailingPage(t *
 	s := &stubFetcher{
 		pages: []Page{
 			{Records: []any{1, 2}, NextCursor: "after-full-page"},
-			{Records: []any{}, NextCursor: ""},
+			{Records: []any{}, Exhausted: true},
 		},
 	}
 	got := FetchAll(context.Background(), s.Fetch, Options{InterPageDelay: time.Millisecond})
@@ -80,7 +83,7 @@ func TestCrossPlatformCoverageFetchAllContinuesPastSuccessfulEmptyPageWithCursor
 		pages: []Page{
 			{Records: []any{1}, NextCursor: "c1"},
 			{Records: []any{}, NextCursor: "c2"},
-			{Records: []any{2}, NextCursor: ""},
+			{Records: []any{2}, Exhausted: true},
 		},
 	}
 	got := FetchAll(context.Background(), s.Fetch, Options{InterPageDelay: time.Millisecond})
@@ -145,7 +148,7 @@ func TestCrossPlatformCoverageFetchAllMidErrorPartial(t *testing.T) {
 func TestCrossPlatformCoverageFetchAllInitialCursorResume(t *testing.T) {
 	s := &stubFetcher{
 		pages: []Page{
-			{Records: []any{"resumed"}, NextCursor: ""},
+			{Records: []any{"resumed"}, Exhausted: true},
 		},
 	}
 	got := FetchAll(context.Background(), s.Fetch, Options{InitialCursor: "saved-from-last-time"})
@@ -178,7 +181,7 @@ func TestCrossPlatformCoverageFetchAllUnlimitedPageLimit(t *testing.T) {
 		if i < len(pages)-1 {
 			next = "c" + string(rune('0'+i))
 		}
-		pages[i] = Page{Records: []any{i}, NextCursor: next}
+		pages[i] = Page{Records: []any{i}, NextCursor: next, Exhausted: next == ""}
 	}
 	s := &stubFetcher{pages: pages}
 	got := FetchAll(context.Background(), s.Fetch, Options{
@@ -212,7 +215,7 @@ func TestCrossPlatformCoverageFetchAllUnsupportedNegativeUsesDefaultPageLimit(t 
 	calls := 0
 	got := FetchAll(context.Background(), func(context.Context, string) (Page, error) {
 		calls++
-		return Page{NextCursor: fmt.Sprintf("cursor-%d", calls)}, nil
+		return Page{Records: []any{calls}, NextCursor: fmt.Sprintf("cursor-%d", calls)}, nil
 	}, Options{PageLimit: -2, InterPageDelay: time.Nanosecond})
 	if calls != DefaultPageLimit || got.StopReason != StopPageLimit {
 		t.Fatalf("unsupported negative page limit = %+v calls:%d", got, calls)
@@ -237,7 +240,7 @@ func TestCrossPlatformCoverageFetchAllStopsOnCursorCycle(t *testing.T) {
 	if !got.Partial || got.Complete || got.StopReason != StopCursorCycle || !errors.Is(got.Err, ErrCursorCycle) {
 		t.Fatalf("cursor cycle: got=%+v", got)
 	}
-	if got.Pages != 2 || got.Attempts != 2 || got.LastCursor != "c1" || len(got.Records) != 2 {
+	if got.Pages != 2 || got.Attempts != 2 || got.LastCursor != "" || got.HasMore || len(got.Records) != 2 {
 		t.Fatalf("cursor cycle progress: got=%+v", got)
 	}
 }
@@ -262,7 +265,180 @@ func TestCrossPlatformCoverageFetchAllStopsOnPriorCursorCycle(t *testing.T) {
 		{Records: []any{3}, NextCursor: "c1"},
 	}}
 	got := FetchAll(context.Background(), s.Fetch, Options{InterPageDelay: time.Millisecond})
-	if got.StopReason != StopCursorCycle || got.Pages != 3 || got.LastCursor != "c1" || !errors.Is(got.Err, ErrCursorCycle) {
+	if got.StopReason != StopCursorCycle || got.Pages != 3 || got.LastCursor != "" || !errors.Is(got.Err, ErrCursorCycle) {
 		t.Fatalf("prior cursor cycle = %+v", got)
+	}
+}
+
+func TestCrossPlatformCoverageFetchAllEvidenceAndBounds(t *testing.T) {
+	tests := []struct {
+		name    string
+		options Options
+		pages   []Page
+		reason  StopReason
+		cursor  string
+		items   int
+		empty   bool
+		trimmed bool
+	}{
+		{"first page only", Options{SinglePage: true}, []Page{{Records: []any{1}, NextCursor: "next"}}, StopSinglePage, "next", 1, false, false},
+		{"empty bounded page with continuation", Options{SinglePage: true}, []Page{{NextCursor: "next"}}, StopSinglePage, "next", 0, false, false},
+		{"exact fit", Options{MaxItems: 1}, []Page{{Records: []any{1}, NextCursor: "next"}}, StopMaxItems, "next", 1, false, false},
+		{"trim suffix", Options{MaxItems: 1}, []Page{{Records: []any{1, 2}, NextCursor: "skip"}}, StopMaxItems, "", 1, false, true},
+		{"trim grouped", Options{MaxItems: 1}, []Page{{Collected: 2, Exhausted: true}}, StopMaxItems, "", 1, false, true},
+		{"contradictory evidence", Options{}, []Page{{Exhausted: true, NextCursor: "next"}}, StopInvalidPagination, "", 0, true, false},
+		{"no evidence", Options{}, []Page{{}}, StopMissingPagination, "", 0, true, false},
+		{"missing handle", Options{}, []Page{{StopReason: StopMissingCursor}}, StopMissingCursor, "", 0, true, false},
+		{"bad items", Options{}, []Page{{RawCount: 2, StopReason: StopBadItems, Warnings: []string{"unreadable items"}}}, StopBadItems, "", 0, false, false},
+		{"duplicate page", Options{}, []Page{{Records: []any{1}, NextCursor: "c1", Fingerprint: "same"}, {Records: []any{1}, NextCursor: "c2", Fingerprint: "same"}}, StopDuplicatePage, "", 1, false, false},
+		{"changing cursor without rows", Options{}, []Page{{NextCursor: "a"}, {NextCursor: "b"}, {NextCursor: "c"}}, StopEmptyPages, "", 0, true, false},
+		{"rows filtered locally", Options{}, []Page{{NextCursor: "a", RawCount: 1}, {NextCursor: "b", RawCount: 1}, {NextCursor: "c", RawCount: 1}, {Exhausted: true}}, StopComplete, "", 0, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &stubFetcher{pages: tc.pages}
+			result := FetchAll(context.Background(), stub.Fetch, tc.options)
+			if stub.calls != len(tc.pages) || result.StopReason != tc.reason || result.LastCursor != tc.cursor ||
+				result.Items != tc.items || result.EmptyUnproven() != tc.empty || result.TruncatedWithinPage != tc.trimmed {
+				t.Fatalf("calls=%d result=%+v", stub.calls, result)
+			}
+			if tc.reason != StopComplete && tc.reason != StopSinglePage && len(result.Warnings) == 0 {
+				t.Fatal("missing warning")
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageFetchAllReservesTimeForOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	defer cancel()
+	parentDeadline, _ := ctx.Deadline()
+	result := FetchAll(ctx, func(requestCtx context.Context, cursor string) (Page, error) {
+		if cursor == "" {
+			return Page{Records: []any{"first-page"}, NextCursor: "resume"}, nil
+		}
+		deadline, _ := requestCtx.Deadline()
+		if !deadline.Before(parentDeadline) {
+			t.Fatalf("request deadline %v must precede output deadline %v", deadline, parentDeadline)
+		}
+		<-requestCtx.Done()
+		return Page{}, requestCtx.Err()
+	}, Options{})
+	if result.StopReason != StopDeadline || result.Pages != 1 || result.Attempts != 2 ||
+		result.LastCursor != "resume" || result.Complete || !errors.Is(result.Err, context.DeadlineExceeded) {
+		t.Fatalf("soft landing = %+v", result)
+	}
+
+	ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	result = FetchAll(ctx, func(context.Context, string) (Page, error) {
+		t.Fatal("an expired budget attempted a page")
+		return Page{}, nil
+	}, Options{})
+	if result.StopReason != StopDeadline || result.Pages != 0 || result.Attempts != 0 {
+		t.Fatalf("expired before first page: %+v", result)
+	}
+}
+
+func TestCrossPlatformCoverageZeroInterPageDelay(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Millisecond)
+	defer cancel()
+	stub := &stubFetcher{pages: []Page{
+		{Records: []any{"first"}, NextCursor: "next"},
+		{Records: []any{"last"}, Exhausted: true},
+	}}
+	if result := FetchAll(ctx, stub.Fetch, Options{}); !result.Complete || stub.calls != 2 {
+		t.Fatalf("zero pacing did not allow the next page: %+v", result)
+	}
+}
+
+func TestCrossPlatformCoverageFetchAllPreservesAdapterFailure(t *testing.T) {
+	cause := errors.New("invalid page payload")
+	stub := &stubFetcher{pages: []Page{{Records: []any{1}, NextCursor: "b"}}}
+	var ctx context.Context
+	result := FetchAll(ctx, func(ctx context.Context, cursor string) (Page, error) {
+		if cursor == "b" {
+			return Page{StopReason: StopBadItems}, cause
+		}
+		return stub.Fetch(ctx, cursor)
+	}, Options{})
+	if !errors.Is(result.Err, cause) || result.StopReason != StopBadItems ||
+		result.Pages != 1 || result.Attempts != 2 || result.LastCursor != "" {
+		t.Fatalf("read with rejected page = %+v", result)
+	}
+}
+
+func TestCrossPlatformCoverageFetchAllCancellationKeepsInFlightCause(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cause := errors.New("transport interrupted")
+	result := FetchAll(ctx, func(context.Context, string) (Page, error) {
+		cancel()
+		return Page{}, cause
+	}, Options{})
+	if result.StopReason != StopCanceled || result.Pages != 0 || !errors.Is(result.Err, context.Canceled) || !errors.Is(result.Err, cause) {
+		t.Fatalf("read cancellation lost diagnostics: %+v", result)
+	}
+}
+
+func TestCrossPlatformCoverageFetchAllDeadlineDuringFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cause  error
+		exit   int
+		reason StopReason
+	}{
+		{"401", apperrors.NewAuth("HTTP 401"), 2, StopFetchError},
+		{"PAT", &apperrors.PATError{RawJSON: `{"code":"PAT_NO_PERMISSION"}`}, 4, StopFetchError},
+		{"429", apperrors.NewAPI("HTTP 429", apperrors.WithRetryAfterSeconds(17)), 1, StopFetchError},
+		{"adapter", apperrors.NewAPI("bad rows"), 1, StopBadItems},
+		{"budget", fmt.Errorf("read: %w", context.DeadlineExceeded), 0, StopDeadline},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				r := FetchAll(ctx, func(ctx context.Context, cursor string) (Page, error) {
+					if cursor == "" {
+						return Page{Records: []any{1}, NextCursor: "c2"}, nil
+					}
+					<-ctx.Done()
+					if tc.reason == StopBadItems {
+						return Page{StopReason: StopBadItems}, tc.cause
+					}
+					return Page{}, tc.cause
+				}, Options{})
+				if r.Err != tc.cause || r.StopReason != tc.reason || r.Pages != 1 || r.Items != 1 ||
+					r.FailurePage() != 2 || (tc.exit != 0 && apperrors.ExitCode(r.Err) != tc.exit) {
+					t.Fatalf("lost page or original cause: %+v", r)
+				}
+				var typed *apperrors.Error
+				if tc.name == "429" && (!errors.As(r.Err, &typed) || typed.RetryAfterSeconds == nil || *typed.RetryAfterSeconds != 17) {
+					t.Fatalf("lost rate limit: %#v", r.Err)
+				}
+			})
+		})
+	}
+	clientTimeout := fmt.Errorf("client: %w", context.DeadlineExceeded)
+	r := FetchAll(context.Background(), func(context.Context, string) (Page, error) {
+		return Page{}, clientTimeout
+	}, Options{})
+	if r.StopReason != StopFetchError || r.Err != clientTimeout {
+		t.Fatalf("single RPC timeout exhausted the read budget: %+v", r)
+	}
+}
+
+func TestCrossPlatformCoveragePagingFailurePage(t *testing.T) {
+	for _, reason := range []StopReason{StopMissingCursor, StopMissingPagination, StopEmptyPages, StopCursorCycle} {
+		r := Result{Attempts: 1, Pages: 1, StopReason: reason}
+		if r.FailurePage() != 1 {
+			t.Fatalf("response defect on page one: %+v", r)
+		}
+	}
+	for _, reason := range []StopReason{StopPageLimit, StopCanceled, StopDeadline} {
+		r := Result{Attempts: 1, Pages: 1, StopReason: reason}
+		if r.FailurePage() != 2 {
+			t.Fatalf("stopped between pages: %+v", r)
+		}
 	}
 }

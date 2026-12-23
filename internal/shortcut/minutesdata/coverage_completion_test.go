@@ -4,6 +4,7 @@
 package minutesdata
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"reflect"
@@ -176,32 +177,32 @@ func TestCrossPlatformCoverageMinutesResponseCompletion(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageMinutesPagerCompletion(t *testing.T) {
-	if _, err := CollectTranscript(nil, "", false, 1); err == nil {
+	if _, err := CollectTranscript(context.Background(), nil, "", false, 1); err == nil {
 		t.Fatal("nil transcript caller accepted")
 	}
-	defaulted, err := CollectTranscript(func(string) (map[string]any, error) {
-		return map[string]any{"result": map[string]any{"paragraphList": []any{}}}, nil
+	defaulted, err := CollectTranscript(context.Background(), func(context.Context, string) (map[string]any, error) {
+		return map[string]any{"result": map[string]any{"paragraphList": []any{}, "hasNext": false}}, nil
 	}, "", false, 0)
 	if err != nil || !defaulted.Complete {
 		t.Fatalf("default max pages = %#v, %v", defaulted, err)
 	}
-	invalid, err := CollectTranscript(func(string) (map[string]any, error) { return map[string]any{}, nil }, "", false, 1)
+	invalid, err := CollectTranscript(context.Background(), func(context.Context, string) (map[string]any, error) { return map[string]any{}, nil }, "", false, 1)
 	if err == nil || invalid.FailurePage != 1 || invalid.FailureMessage == "" {
 		t.Fatalf("invalid page = %#v, %v", invalid, err)
 	}
-	badKey, err := CollectTranscript(func(string) (map[string]any, error) {
+	badKey, err := CollectTranscript(context.Background(), func(context.Context, string) (map[string]any, error) {
 		return map[string]any{"result": map[string]any{"paragraphList": []any{map[string]any{"bad": func() {}}}}}, nil
 	}, "", false, 1)
 	if err == nil || badKey.FailurePage != 1 {
 		t.Fatalf("bad key = %#v, %v", badKey, err)
 	}
-	one, err := CollectTranscript(func(string) (map[string]any, error) {
+	one, err := CollectTranscript(context.Background(), func(context.Context, string) (map[string]any, error) {
 		return map[string]any{"result": map[string]any{"paragraphList": []any{}, "hasNext": false}}, nil
 	}, "", true, 1)
 	if err != nil || !one.Complete {
 		t.Fatalf("complete single page = %#v, %v", one, err)
 	}
-	limited, err := CollectTranscript(func(token string) (map[string]any, error) {
+	limited, err := CollectTranscript(context.Background(), func(_ context.Context, token string) (map[string]any, error) {
 		return map[string]any{"result": map[string]any{"paragraphList": []any{}, "hasNext": true, "nextToken": token + "n"}}, nil
 	}, "", false, 1)
 	if err == nil || limited.FailurePage != 2 || limited.FailureMessage == "" {
