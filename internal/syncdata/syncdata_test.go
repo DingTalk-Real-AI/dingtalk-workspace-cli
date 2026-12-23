@@ -4,7 +4,7 @@ import "testing"
 
 func TestCrossPlatformCoverageGeneratedSyncDataIsSelfConsistent(t *testing.T) {
 	servers := StaticServers()
-	routes := CmdToProduct()
+	routes := baseCmdToProduct()
 	if len(servers) == 0 || len(routes) == 0 {
 		t.Fatal("generated sync data is empty")
 	}

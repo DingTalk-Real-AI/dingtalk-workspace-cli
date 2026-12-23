@@ -428,10 +428,10 @@ func TestCrossPlatformCoverageDriveUnifiedPaginationContract(t *testing.T) {
 			if len(rows) != 2 {
 				t.Fatalf("business data=%#v", data)
 			}
-			if data["count"] != float64(2) || data["hasMore"] != false || data["nextCursor"] != nil {
+			if data["complete"] != true || data["stopReason"] != "complete" || data["warnings"] == nil || data["count"] != float64(2) || data["hasMore"] != false || data["nextCursor"] != nil {
 				t.Fatalf("legacy data paths=%#v", data)
 			}
-			for _, leaked := range []string{"pagesRead", "complete", "truncated", "stopReason"} {
+			for _, leaked := range []string{"pagesRead", "truncated"} {
 				if _, found := data[leaked]; found {
 					t.Fatalf("business data leaked pagination field %q: %#v", leaked, data)
 				}
@@ -584,7 +584,7 @@ func TestCrossPlatformCoverageDrivePaginationValidationAndSchema(t *testing.T) {
 			t.Fatalf("%s pagination declaration is incomplete: rollout=%q pagination=%v validate=%v constraints=%#v", declaration.Command, declaration.OutputRollout, declaration.Contract.Pagination != nil, declaration.Validate != nil, declaration.Constraints)
 		}
 		dataSchema := string(declaration.Contract.Result.DataSchema)
-		for _, leaked := range []string{`"pagesRead"`, `"complete"`, `"truncated"`, `"stopReason"`} {
+		for _, leaked := range []string{`"pagesRead"`, `"truncated"`} {
 			if strings.Contains(dataSchema, leaked) {
 				t.Fatalf("%s data_schema leaked pagination field %s: %s", declaration.Command, leaked, dataSchema)
 			}

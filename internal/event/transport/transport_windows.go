@@ -16,8 +16,11 @@
 package transport
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	winio "github.com/Microsoft/go-winio"
 )
@@ -51,8 +54,14 @@ func listen(name string) (Listener, error) {
 	return &pipeListener{l: l, name: name}, nil
 }
 
-func dial(name string) (net.Conn, error) {
-	c, err := winio.DialPipe(name, nil)
+func dial(ctx context.Context, name string) (net.Conn, error) {
+	// Preserve DialPipe's default two-second cap on a busy pipe.
+	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	c, err := winio.DialPipeContext(dialCtx, name)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		err = winio.ErrTimeout
+	}
 	if err != nil {
 		return nil, fmt.Errorf("transport: DialPipe %s: %w", name, err)
 	}

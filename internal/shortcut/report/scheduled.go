@@ -14,6 +14,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 // ScheduledList 列出当前用户未发送的定时日志。get_scheduled_reports 实测返回
@@ -49,21 +50,7 @@ var ScheduledList = shortcut.Shortcut{
 		return reportValidatePage(rt.Int("cursor"), rt.Int("size"))
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		const operation = "report/get_scheduled_reports"
-		data, err := rt.CallMCPData("report", "get_scheduled_reports", map[string]any{
-			"cursor": rt.Int("cursor"), "size": rt.Int("size"),
-		})
-		if err != nil {
-			return err
-		}
-		reports, page, err := projectScheduledList(data, operation)
-		if err != nil {
-			return err
-		}
-		if err := reportValidateContinuation(page, rt.Int("cursor"), operation); err != nil {
-			return err
-		}
-		return outputReportPage(rt, "reports", reports, page)
+		return readReportWindows(rt, "get_scheduled_reports", map[string]any{"size": rt.Int("size")})
 	},
 }
 
@@ -126,6 +113,7 @@ var ScheduledCancel = shortcut.Shortcut{
 }
 
 func init() {
+	collabpaging.Enable(&ScheduledList)
 	shortcut.Register(ScheduledList, ScheduledCancel)
 }
 
@@ -149,7 +137,7 @@ func scheduledRequiredParam(name, property string) contract.ParamDecl {
 func scheduledListResult() *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes:       []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
-		DataSchema:     json.RawMessage(`{"type":"object","description":"当前用户未发送的定时日志页","properties":{"count":{"type":"integer","description":"当前页定时日志数量"},"reports":{"type":"array","description":"未发送的定时日志","items":{"type":"object","description":"一条未发送定时日志摘要","properties":{"reportId":{"type":"string","description":"稳定日志 ID，取消时传给 +scheduled-cancel"},"title":{"type":"string","description":"日志标题"},"templateId":{"type":"string","description":"日志模板 ID"},"templateName":{"type":"string","description":"日志模板名称"},"scheduledSendTime":{"type":"integer","description":"计划发送时间毫秒值"}},"required":["reportId","scheduledSendTime"],"additionalProperties":false}},"complete":{"type":"boolean","description":"服务端分页证据是否证明当前查询已结束"}},"required":["count","reports","complete"],"additionalProperties":false}`),
+		DataSchema:     json.RawMessage(`{"type":"object","description":"当前用户未发送的定时日志页","properties":{"count":{"type":"integer","description":"当前页定时日志数量"},"reports":{"type":"array","description":"未发送的定时日志","items":{"type":"object","description":"一条未发送定时日志摘要","properties":{"reportId":{"type":"string","description":"稳定日志 ID，取消时传给 +scheduled-cancel"},"title":{"type":"string","description":"日志标题"},"templateId":{"type":"string","description":"日志模板 ID"},"templateName":{"type":"string","description":"日志模板名称"},"scheduledSendTime":{"type":"integer","description":"计划发送时间毫秒值"}},"required":["reportId","scheduledSendTime"],"additionalProperties":false}},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"complete":{"type":"boolean","description":"服务端分页证据是否证明当前查询已结束"}},"required":["count","reports","complete"],"additionalProperties":false}`),
 		SensitivePaths: []string{"reports.title", "reports.templateName"},
 	}
 }

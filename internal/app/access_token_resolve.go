@@ -114,6 +114,7 @@ func (m *TokenManager) GetForProfile(ctx context.Context, configDir, explicitTok
 	if token := strings.TrimSpace(explicitToken); token != "" {
 		return AccessTokenSnapshot{AccessToken: token, Source: "explicit", ActorKnown: true}, nil
 	}
+	beginRemoteWork(ctx)
 	if strings.TrimSpace(configDir) == "" {
 		return AccessTokenSnapshot{}, fmt.Errorf("config directory is empty")
 	}

@@ -71,7 +71,7 @@ func queryRecordWindowForScan(rt *shortcut.RuntimeContext, params map[string]any
 
 // queryAllRecordsForScan applies the same bounded fallback to a full read. Its
 // second attempt starts from the original query and retains max-records checks.
-func queryAllRecordsForScan(rt *shortcut.RuntimeContext, params map[string]any, maxRecords int) ([]map[string]any, error) {
+func queryAllRecordsForScan(rt *shortcut.RuntimeContext, params map[string]any, maxRecords int) (recordQueryWindow, error) {
 	records, err := queryAllRecordsWithPolicy(rt, params, maxRecords, recordQueryReadPolicy{pageSize: recordQueryScanPageSize, scan: true})
 	policy, cancel, retry := recordQueryFallbackPolicy(rt, err)
 	if !retry {

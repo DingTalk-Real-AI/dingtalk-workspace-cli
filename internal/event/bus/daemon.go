@@ -197,6 +197,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// scenario where the parent thinks bus is dead but it's actually mid-
 	// startup). Source.Start hasn't yet pulled events from the cloud, but
 	// any consumer that connects gets queued for the first events.
+	MarkChildReady()
 	signalReady(cfg.ReadyPipe)
 
 	// runCtx is a child of the caller's ctx that ALL background goroutines

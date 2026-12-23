@@ -16,6 +16,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
 const (
@@ -31,6 +31,7 @@ const (
 )
 
 var maxSchemaCacheBuilderStderr = 64 << 10
+var errSchemaCacheChildBlocked = errors.New("Schema cache builder subprocess unavailable")
 
 var (
 	schemaCacheBuilderTimeout       = cli.DefaultSchemaCacheBuilderTimeout
@@ -75,11 +76,7 @@ func buildSchemaCacheResult(ctx context.Context) (cli.SchemaCacheBuildResult, er
 	if err != nil {
 		return cli.SchemaCacheBuildResult{}, err
 	}
-	editionName := "open"
-	if hooks := edition.Get(); hooks != nil && strings.TrimSpace(hooks.Name) != "" {
-		editionName = hooks.Name
-	}
-	identity, err := schemaCacheIdentity(editionName, artifacts)
+	identity, err := schemaCacheIdentity(schemaCacheEdition(), artifacts)
 	if err != nil {
 		return cli.SchemaCacheBuildResult{}, err
 	}
@@ -131,7 +128,7 @@ func validateSchemaCacheBuilderProcessOutput(stdout, stderr *cappedBuffer, runEr
 func buildSchemaCacheInChild(ctx context.Context) (cli.SchemaCacheBuildResult, error) {
 	executable, err := schemaCacheBuilderExecutable()
 	if err != nil {
-		return cli.SchemaCacheBuildResult{}, fmt.Errorf("resolve CLI executable: %w", err)
+		return cli.SchemaCacheBuildResult{}, fmt.Errorf("%w: resolve CLI executable: %w", errSchemaCacheChildBlocked, err)
 	}
 	// Ensure child execution is bounded by the builder timeout even if the
 	// caller passes a context without an explicit deadline.
@@ -153,11 +150,39 @@ func buildSchemaCacheInChild(ctx context.Context) (cli.SchemaCacheBuildResult, e
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
 	if err := validateSchemaCacheBuilderProcessOutput(&stdout, &stderr, runErr); err != nil {
+		if runErr != nil {
+			if cause := ctx.Err(); cause != nil {
+				return cli.SchemaCacheBuildResult{}, errors.Join(cause, err)
+			}
+			// ExitCode also returns -1 when there is no ProcessState because
+			// the child could not start.
+			if cmd.ProcessState.ExitCode() == -1 {
+				return cli.SchemaCacheBuildResult{}, fmt.Errorf("%w: %w", errSchemaCacheChildBlocked, err)
+			}
+		}
 		return cli.SchemaCacheBuildResult{}, err
 	}
 	result, err := schemaCacheReadResult(bytes.NewReader(stdout.Bytes()))
 	if err != nil {
 		return cli.SchemaCacheBuildResult{}, err
+	}
+	return result, nil
+}
+
+// Use the same declaration-only root in process if a sandbox prevents the
+// isolated child from running. Normal child, protocol and timeout errors
+// remain authoritative.
+func buildSchemaCacheWithFallback(ctx context.Context) (cli.SchemaCacheBuildResult, error) {
+	result, err := buildSchemaCacheInChild(ctx)
+	if !errors.Is(err, errSchemaCacheChildBlocked) {
+		return result, err
+	}
+	if cause := ctx.Err(); cause != nil {
+		return cli.SchemaCacheBuildResult{}, errors.Join(cause, err)
+	}
+	result, fallbackErr := schemaCacheBuilderAssemble(ctx)
+	if fallbackErr != nil {
+		return cli.SchemaCacheBuildResult{}, errors.Join(err, fallbackErr)
 	}
 	return result, nil
 }

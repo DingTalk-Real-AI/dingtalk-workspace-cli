@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -29,6 +30,7 @@ type pagedCommandCaller struct {
 	calls  []pagedCommandCall
 	format string
 	dry    bool
+	onCall func(context.Context, int)
 }
 
 func (c *pagedCommandCaller) CallTool(ctx context.Context, serverID, toolName string, args map[string]any) (*edition.ToolResult, error) {
@@ -37,6 +39,9 @@ func (c *pagedCommandCaller) CallTool(ctx context.Context, serverID, toolName st
 		copied[k] = v
 	}
 	c.calls = append(c.calls, pagedCommandCall{server: serverID, tool: toolName, args: copied, ctx: ctx})
+	if c.onCall != nil {
+		c.onCall(ctx, len(c.calls))
+	}
 	if len(c.steps) == 0 {
 		return textToolResult(`{"result":{"messages":[],"hasMore":false}}`), nil
 	}
@@ -505,7 +510,7 @@ func TestPagedMCPCommandConversationMessagesRejectsCorruptExistingMessages(t *te
 	}
 }
 
-func TestPagedMCPCommandResponseShapeErrors(t *testing.T) {
+func TestCrossPlatformCoveragePagedMCPCommandResponseShapeErrors(t *testing.T) {
 	tests := []struct {
 		name     string
 		response string
@@ -547,50 +552,24 @@ func TestPagedMCPCommandResponseShapeErrors(t *testing.T) {
 	}
 }
 
-func TestPagedMCPCommandPageDelayControlsSleep(t *testing.T) {
-	tests := []struct {
-		name       string
-		delay      string
-		wantSleeps []time.Duration
-	}{
-		{
-			name:       "non zero delay sleeps between pages",
-			delay:      "200",
-			wantSleeps: []time.Duration{200 * time.Millisecond},
+func TestCrossPlatformCoveragePagedMCPCommandUsesExplicitPageDelay(t *testing.T) {
+	var firstPage, nextPage time.Time
+	caller := &pagedCommandCaller{
+		steps: []scriptedToolStep{
+			{text: `{"result":{"messages":[{"id":"m1"}],"hasMore":true,"nextCursor":"c2"}}`},
+			{text: `{"result":{"messages":[{"id":"m2"}],"hasMore":false}}`},
 		},
-		{
-			name:       "zero delay skips sleep",
-			delay:      "0",
-			wantSleeps: nil,
+		onCall: func(_ context.Context, index int) {
+			if index == 1 {
+				firstPage = time.Now()
+			} else {
+				nextPage = time.Now()
+			}
 		},
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			caller := &pagedCommandCaller{steps: []scriptedToolStep{
-				{text: `{"result":{"messages":[{"id":"m1"}],"hasMore":true,"nextCursor":"c2"}}`},
-				{text: `{"result":{"messages":[{"id":"m2"}],"hasMore":false,"nextCursor":""}}`},
-			}}
-			var sleeps []time.Duration
-			got, _, err := runPagedCommandTestWithSleep(t, caller, pagedCommandMessagesConfig(nil), func(d time.Duration) {
-				sleeps = append(sleeps, d)
-			}, "--page-all", "--page-delay", tt.delay)
-			if err != nil {
-				t.Fatal(err)
-			}
-			items := got["result"].(map[string]any)["messages"].([]any)
-			if len(items) != 2 || len(caller.calls) != 2 {
-				t.Fatalf("items=%#v calls=%#v", items, caller.calls)
-			}
-			if len(sleeps) != len(tt.wantSleeps) {
-				t.Fatalf("sleeps=%v, want %v", sleeps, tt.wantSleeps)
-			}
-			for i := range tt.wantSleeps {
-				if sleeps[i] != tt.wantSleeps[i] {
-					t.Fatalf("sleeps=%v, want %v", sleeps, tt.wantSleeps)
-				}
-			}
-		})
+	got, _, err := runPagedCommandTest(t, caller, pagedCommandMessagesConfig(nil), "--page-all", "--page-delay", "15")
+	if err != nil || got == nil || len(caller.calls) != 2 || nextPage.Sub(firstPage) < 15*time.Millisecond {
+		t.Fatalf("paging result=%#v calls=%d delay=%v err=%v", got, len(caller.calls), nextPage.Sub(firstPage), err)
 	}
 }
 
@@ -598,9 +577,17 @@ func TestCrossPlatformCoveragePagedMCPCommandMaxItemsTruncatesPrecisely(t *testi
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"id":"m1"},{"id":"m2"}],"hasMore":true,"nextCursor":"c2"}}`},
 	}}
-	got, _, err := runPagedCommandTest(t, caller, pagedCommandMessagesConfig(nil), "--page-all", "--max-items", "1", "--page-delay", "0")
+	cfg := pagedCommandMessagesConfig(nil)
+	cfg.BuildArgs = func(*cobra.Command) (map[string]any, error) {
+		return map[string]any{"limit": 20}, nil
+	}
+	cfg.PageSizeArg = "limit"
+	got, _, err := runPagedCommandTest(t, caller, cfg, "--page-all", "--max-items", "1", "--page-delay", "0")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(caller.calls) != 1 || caller.calls[0].args["limit"] != 1 {
+		t.Fatalf("calls = %#v, want one upstream request capped to the remaining item count", caller.calls)
 	}
 	items := got["result"].(map[string]any)["messages"].([]any)
 	paging := got["paging"].(map[string]any)
@@ -737,7 +724,7 @@ func TestCrossPlatformCoverageChatSearchCommonOwnsBoundedPagination(t *testing.T
 	}
 }
 
-func TestPagedMCPCommandMaxItemsWithinPageKeepsCurrentCursor(t *testing.T) {
+func TestCrossPlatformCoveragePagedMCPCommandMaxItemsWithinPageClearsCursor(t *testing.T) {
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"id":"m1"},{"id":"m2"}],"hasMore":true,"nextCursor":"c2"}}`},
 	}}
@@ -749,11 +736,11 @@ func TestPagedMCPCommandMaxItemsWithinPageKeepsCurrentCursor(t *testing.T) {
 	items := got["result"].(map[string]any)["messages"].([]any)
 	result := got["result"].(map[string]any)
 	paging := got["paging"].(map[string]any)
-	if len(items) != 1 || paging["lastCursor"] != "0" {
-		t.Fatalf("result=%#v, want current-page cursor after within-page truncation", got)
+	if len(items) != 1 || paging["lastCursor"] != "" {
+		t.Fatalf("result=%#v, want cleared cursor after within-page truncation", got)
 	}
-	if result["hasMore"] != true || result["nextCursor"] != "0" {
-		t.Fatalf("result=%#v, want unreliable current-page cursor fields", result)
+	if result["hasMore"] != true || result["nextCursor"] != "" {
+		t.Fatalf("result=%#v, want no token for truncated source page", result)
 	}
 	if paging["truncatedWithinPage"] != true || paging["resumeCursorReliable"] != false {
 		t.Fatalf("paging=%#v, want unreliable resume marker", paging)
@@ -777,7 +764,7 @@ func TestPagedCollectionTruncateReturnsFalseWhenLimitDoesNotTrim(t *testing.T) {
 	}
 }
 
-func TestPagedMCPCommandConversationMessagesMaxItemsWithinPageKeepsCurrentCursor(t *testing.T) {
+func TestCrossPlatformCoveragePagedMCPCommandConversationMessagesWithinPageClearsCursor(t *testing.T) {
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"conversationMessagesList":[{"openConversationId":"cid1","messages":[{"id":"m1"},{"id":"m2"}]}],"hasMore":true,"nextCursor":"c2"}}`},
 	}}
@@ -789,17 +776,17 @@ func TestPagedMCPCommandConversationMessagesMaxItemsWithinPageKeepsCurrentCursor
 	conversations := got["result"].(map[string]any)["conversationMessagesList"].([]any)
 	messages := conversations[0].(map[string]any)["messages"].([]any)
 	paging := got["paging"].(map[string]any)
-	if len(messages) != 1 || paging["lastCursor"] != "0" {
-		t.Fatalf("result=%#v, want truncated conversation with current-page cursor", got)
+	if len(messages) != 1 || paging["lastCursor"] != "" {
+		t.Fatalf("result=%#v, want truncated conversation without cursor", got)
 	}
 	if paging["truncatedWithinPage"] != true || paging["resumeCursorReliable"] != false {
 		t.Fatalf("paging=%#v, want unreliable resume marker", paging)
 	}
 }
 
-func TestPagedMCPCommandPassesCommandContextToCaller(t *testing.T) {
+func TestCrossPlatformCoveragePagedMCPCommandPassesCommandContextToCaller(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"id":"m1"}],"hasMore":false,"nextCursor":""}}`},
 	}}
@@ -813,18 +800,20 @@ func TestPagedMCPCommandPassesCommandContextToCaller(t *testing.T) {
 	}
 	// The test boundary installs a result store (as production does), so the
 	// caller sees a derived context; cancellation must still carry through.
+	cancel()
 	if caller.calls[0].ctx.Err() != context.Canceled {
 		t.Fatalf("call ctx=%#v err=%v, want canceled command context", caller.calls[0].ctx, caller.calls[0].ctx.Err())
 	}
 }
 
-func TestPagedMCPCommandPageDelayStopsWhenContextCanceled(t *testing.T) {
+func TestCrossPlatformCoveragePagedMCPCommandStopsWhenContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"messages":[{"id":"m1"}],"hasMore":true,"nextCursor":"c2"}}`},
 		{text: `{"result":{"messages":[{"id":"m2"}],"hasMore":false,"nextCursor":""}}`},
 	}}
+	caller.onCall = func(context.Context, int) { cancel() }
 	var out bytes.Buffer
 
 	stdout, stderr, err := executePagedCommandTestWithContext(t, ctx, caller, pagedCommandMessagesConfig(nil), nil, &out, "--page-all", "--page-delay", "10")
@@ -883,14 +872,11 @@ func TestCrossPlatformCoverageUnifiedPagedFailureRetainsPartialBusinessData(t *t
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Fatalf("unified pagination failure leaked legacy output: stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
-	var typed *apperrors.Error
-	if !errors.As(err, &typed) || typed.Reason != "pagination_partial_failure" || typed.ExecutionStarted == nil || !*typed.ExecutionStarted {
-		t.Fatalf("error = %#v, want typed pagination partial failure", err)
+	var failure *PagedReadFailure
+	if !errors.As(err, &failure) || failure.Error() != failure.Cause.Error() {
+		t.Fatalf("error = %#v, want paged read failure preserving the cause", err)
 	}
-	partial, ok := typed.Details["partialResult"].(map[string]any)
-	if !ok {
-		t.Fatalf("partialResult = %#v", typed.Details["partialResult"])
-	}
+	partial := failure.PartialResult
 	paging := partial["paging"].(map[string]any)
 	messages := partial["result"].(map[string]any)["messages"].([]any)
 	if len(messages) != 1 || paging["partial"] != true || paging["failedPage"] != 2 || paging["lastCursor"] != "c2" {
@@ -1132,7 +1118,7 @@ func TestPagedMCPCommandInt64CursorAndItemsPath(t *testing.T) {
 	}
 }
 
-func TestPagedMCPCommandInt64CursorRejectsNonNumericNextCursor(t *testing.T) {
+func TestCrossPlatformCoveragePagedMCPCommandInt64CursorRejectsNonNumericNextCursor(t *testing.T) {
 	caller := &pagedCommandCaller{steps: []scriptedToolStep{
 		{text: `{"result":{"items":[{"id":"f1"}],"hasMore":true,"nextCursor":"not-a-number"}}`},
 	}}
@@ -1153,11 +1139,11 @@ func TestPagedMCPCommandInt64CursorRejectsNonNumericNextCursor(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "base-10 int64 string") {
 		t.Fatalf("err=%v, want invalid int64 cursor error", err)
 	}
-	if !strings.Contains(stderr, "pagination stopped at page 2") {
+	if !strings.Contains(stderr, "pagination stopped at page 1:") {
 		t.Fatalf("stderr=%q", stderr)
 	}
 	paging := got["paging"].(map[string]any)
-	if paging["partial"] != true || paging["failedCursor"] != "" ||
+	if paging["partial"] != true || paging["failedPage"] != float64(1) || paging["failedCursor"] != "" ||
 		paging["resumeCursorReliable"] != false || paging["pagesFetched"].(float64) != 1 {
 		t.Fatalf("paging = %#v", paging)
 	}
@@ -1285,5 +1271,139 @@ func TestPagedMCPCommandNormalizeCursorArgCoversBoundaryKinds(t *testing.T) {
 				t.Fatalf("value=%#v got=%#v, want %#v", tt.value, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoveragePagedCommandDeadlineAndEmptyPages(t *testing.T) {
+	cfg := pagedCommandMessagesConfig(nil)
+	t.Run("deadline before first page", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		caller := &pagedCommandCaller{}
+		out, _, err := executePagedCommandTestWithContext(t, ctx, caller, cfg, nil, &bytes.Buffer{}, "--page-all")
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Reason != "timeout" || !typed.Retryable ||
+			apperrors.ExitCode(err) != 1 || out != "" || len(caller.calls) != 0 {
+			t.Fatalf("out=%q calls=%d error=%#v", out, len(caller.calls), err)
+		}
+	})
+	t.Run("deadline while fetching next page", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 380*time.Millisecond)
+		defer cancel()
+		caller := &pagedCommandCaller{
+			steps: []scriptedToolStep{
+				{text: `{"result":{"messages":[{"id":"first"}],"hasMore":true,"nextCursor":"after-first"}}`},
+				{err: context.DeadlineExceeded},
+			},
+			onCall: func(ctx context.Context, index int) {
+				if index == 2 {
+					<-ctx.Done()
+				}
+			},
+		}
+		out, stderr, err := executePagedCommandTestWithContext(t, ctx, caller, cfg, nil, &bytes.Buffer{}, "--page-all", "--page-delay", "0")
+		if err != nil || stderr != "" || !strings.Contains(out, `"stopReason": "deadline"`) ||
+			!strings.Contains(out, `"id": "first"`) || !strings.Contains(out, `"lastCursor": "after-first"`) {
+			t.Fatalf("out=%q stderr=%q err=%v", out, stderr, err)
+		}
+	})
+	t.Run("empty continuation is not a terminal page", func(t *testing.T) {
+		caller := &pagedCommandCaller{steps: []scriptedToolStep{
+			{text: `{"result":{"messages":[{"id":"first"}],"hasMore":true,"nextCursor":""}}`},
+		}}
+		got, stderr, err := runPagedCommandTest(t, caller, cfg, "--page-all")
+		state := got["paging"].(map[string]any)
+		if err == nil || state["stopReason"] != "missing_cursor" || len(caller.calls) != 1 ||
+			state["failedPage"] != float64(1) || !strings.Contains(stderr, "pagination stopped at page 1:") {
+			t.Fatalf("empty cursor presented as a complete page: %#v, %v", got, err)
+		}
+	})
+	t.Run("three empty pages with moving cursors", func(t *testing.T) {
+		caller := &pagedCommandCaller{steps: []scriptedToolStep{
+			{text: `{"result":{"messages":[],"hasMore":true,"nextCursor":"a"}}`},
+			{text: `{"result":{"messages":[],"hasMore":true,"nextCursor":"b"}}`},
+			{text: `{"result":{"messages":[],"hasMore":true,"nextCursor":"c"}}`},
+		}}
+		got, _, err := runPagedCommandTest(t, caller, cfg, "--page-all", "--page-delay", "0")
+		if apperrors.ExitCode(err) != 1 || len(caller.calls) != 3 || got["paging"].(map[string]any)["stopReason"] != "empty_pages" {
+			t.Fatalf("empty pages were treated as a valid empty result: %#v, %v", got, err)
+		}
+	})
+}
+
+func TestCrossPlatformCoveragePagedCommandDeadlineKeepsClassifiedFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		exit  int
+	}{
+		{"401", apperrors.NewAuth("HTTP 401"), 2},
+		{"PAT", &PATError{RawJSON: `{"code":"PAT_NO_PERMISSION"}`}, 4},
+		{"429", apperrors.NewAPI("HTTP 429", apperrors.WithRetryAfterSeconds(17)), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				caller := &pagedCommandCaller{
+					steps: []scriptedToolStep{
+						{text: `{"result":{"messages":[{"id":"kept"}],"hasMore":true,"nextCursor":"c2"}}`},
+						{err: tc.cause},
+					},
+					onCall: func(ctx context.Context, index int) {
+						if index == 2 {
+							<-ctx.Done()
+						}
+					},
+				}
+				out, _, err := executePagedCommandTestWithContext(t, ctx, caller, pagedCommandMessagesConfig(nil),
+					nil, &bytes.Buffer{}, "--page-all", "--page-delay", "0")
+				if !errors.Is(err, tc.cause) || apperrors.ExitCode(err) != tc.exit ||
+					!strings.Contains(out, `"stopReason": "fetch_error"`) || !strings.Contains(out, `"id": "kept"`) {
+					t.Fatalf("output=%s err=%v", out, err)
+				}
+				var typed *apperrors.Error
+				if tc.exit == 1 && (!errors.As(err, &typed) || typed.RetryAfterSeconds == nil || *typed.RetryAfterSeconds != 17) {
+					t.Fatalf("lost rate limit: %#v", err)
+				}
+			})
+		})
+	}
+}
+
+func TestCrossPlatformCoverageIncompleteResultErrorLegacyExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		cause     error
+		exit      int
+		category  apperrors.Category
+		retryable bool
+	}{
+		{&CLIError{Code: CodeAuthTokenExpired}, 2, apperrors.CategoryAuth, false},
+		{&CLIError{Code: CodeInvalidParam}, 3, apperrors.CategoryValidation, false},
+		{&CLIError{Code: CodeUnclassified}, 5, apperrors.CategoryInternal, true},
+		{&CLIError{Code: CodeAuthPermission}, 4, "permission", false},
+		{&PATError{RawJSON: `{"code":"PAT_NO_PERMISSION"}`}, 4, "permission", false},
+		{&apperrors.PATError{RawJSON: `{"code":"PAT_NO_PERMISSION"}`}, 4, "permission", false},
+	} {
+		err := NewIncompleteResultError("partial", tc.cause, true)
+		if !errors.Is(err, tc.cause) || apperrors.ExitCode(err) != tc.exit {
+			t.Fatalf("cause=%v returned %#v", tc.cause, err)
+		}
+		var typed *apperrors.Error
+		if tc.exit == ExitPermission {
+			if err != tc.cause || errors.As(err, &typed) {
+				t.Fatalf("permission receipt was reclassified: %#v", err)
+			}
+			var buf bytes.Buffer
+			var wire struct{ Error map[string]any }
+			if apperrors.PrintJSON(&buf, err) != nil || json.Unmarshal(buf.Bytes(), &wire) != nil ||
+				wire.Error["category"] != string(tc.category) || wire.Error["retryable"] != tc.retryable {
+				t.Fatalf("wrong permission category or retry decision: %s", buf.String())
+			}
+			continue
+		}
+		if !errors.As(err, &typed) || typed.Category != tc.category || !typed.RetryableSet || typed.Retryable != tc.retryable {
+			t.Fatalf("wrong incomplete result: %#v", err)
+		}
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
 	"sort"
@@ -292,8 +293,8 @@ var MessagesBatchRecallByBot = shortcut.Shortcut{
 var MessagesList = shortcut.Shortcut{
 	Service:     "chat",
 	Command:     "+messages-list",
-	Description: "拉取群聊会话消息",
-	Intent:      "当你想按时间拉取某个群的历史聊天记录（做回顾或分析）时使用；只读，需传群 openConversationId 和起始时间，--forward 控制往新还是往旧方向翻。",
+	Description: "拉取群聊会话消息，返回可用的 messageType 和独立 Markdown 标题 markdownTitle",
+	Intent:      "当你想按时间拉取某个群的历史聊天记录（做回顾或分析）时使用；只读，需传群 openConversationId 和起始时间，--forward 控制往新还是往旧方向翻" + chatmsg.ReactionIDSummary,
 	Risk:        shortcut.RiskRead,
 	Flags: []shortcut.Flag{
 		{Name: "group", Type: shortcut.FlagString, Desc: "群 openConversationId"},
@@ -333,6 +334,7 @@ var MessagesList = shortcut.Shortcut{
 			direction = "newer"
 		}
 		chatmsg.ApplyMessagePagination(payload, data, listMessagesResolveMaps(data), direction)
+		payload["warnings"] = []string{}
 		return rt.Output(payload)
 	},
 }
@@ -649,7 +651,7 @@ var MessagesListDirect = shortcut.Shortcut{
 		{Name: "forward", Type: shortcut.FlagBool, Default: "true", Desc: "true=往现在拉，false=往以前拉"},
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页返回数量；显式页大小必须大于 0"},
 		{Name: "size", Type: shortcut.FlagInt, Desc: "--limit 的旧版别名；显式页大小必须大于 0", Hidden: true},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿毫秒级 nextCursor 自动读取全部单聊消息；--page-limit 仅与 --page-all 一起使用且范围 1-500"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿毫秒级 nextCursor 自动读取全部单聊消息；--page-limit 仅与 --page-all 一起使用且范围 1-500。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 		{Name: "no-reactions", Type: shortcut.FlagBool, Desc: "不输出消息 reaction（默认输出）"},
 	},
@@ -704,10 +706,7 @@ func executeMessagesListDirect(rt *shortcut.RuntimeContext) error {
 	}
 	if rt.Bool("page-all") {
 		payload, err := readAllDirectMessages(rt, params)
-		if outputErr := rt.Output(payload); outputErr != nil {
-			return outputErr
-		}
-		return err
+		return OutputList(rt, payload, err)
 	}
 	data, err := rt.CallMCPData("chat", "list_individual_chat_message", params)
 	if err != nil {
@@ -723,6 +722,7 @@ func executeMessagesListDirect(rt *shortcut.RuntimeContext) error {
 		direction = "newer"
 	}
 	chatmsg.ApplyMessagePagination(payload, data, listMessagesResolveMaps(data), direction)
+	payload["warnings"] = []string{}
 	if payload["complete"] == true {
 		payload["stopReason"] = "source_complete"
 	} else {
@@ -732,135 +732,49 @@ func executeMessagesListDirect(rt *shortcut.RuntimeContext) error {
 }
 
 func readAllDirectMessages(rt *shortcut.RuntimeContext, params map[string]any) (map[string]any, error) {
-	pageLimit := rt.Int("page-limit")
 	direction := "older"
 	if rt.Bool("forward") {
 		direction = "newer"
 	}
-	seenCursors := map[string]bool{}
-	seenMessages := map[string]bool{}
-	allItems := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	complete := false
-	hasMore := false
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	paginationKnown := true
-	var nextPage map[string]any
-
-	for pagesFetched < pageLimit {
-		data, err := rt.CallMCPData("chat", "list_individual_chat_message", params)
-		if err != nil {
-			if pagesFetched == 0 {
-				return nil, err
+	empty := false
+	items, payload, err := ReadCursorList(rt, CursorList[map[string]any]{
+		Product: "chat", Tool: "list_individual_chat_message", Label: "单聊消息",
+		Params: func(_ int, page map[string]any) map[string]any {
+			request := maps.Clone(params)
+			if page != nil {
+				request["time"] = page["time"]
 			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "error": err.Error(),
-			})
-			stopReason = "read_failure"
-			break
-		}
-		pagesFetched++
-		pageItems := listMessagesResolveMaps(data)
-		for _, item := range pageItems {
-			id := chatmsg.StableMessageID(item)
-			if id != "" && seenMessages[id] {
-				continue
+			return request
+		},
+		Rows: func(data map[string]any) []map[string]any {
+			rows := listMessagesResolveMaps(data)
+			empty = len(rows) == 0
+			return rows
+		},
+		ID: chatmsg.StableMessageID,
+		Cursor: func(value any) (string, map[string]any) {
+			key, boundary, cursorErr := directMessageCursorBoundary(value)
+			if cursorErr != nil || empty {
+				return "", nil
 			}
-			if id != "" {
-				seenMessages[id] = true
-			}
-			allItems = append(allItems, item)
-		}
-
-		page := chatmsg.Pagination(data)
-		pageHasMore, known := page["hasMore"].(bool)
-		if !known {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息下层未返回可靠的 hasMore，无法证明结果完整",
-			})
-			paginationKnown = false
-			stopReason = "pagination_error"
-			break
-		}
-		hasMore = pageHasMore
-		if !hasMore {
-			complete = true
-			nextPage = nil
-			stopReason = "source_complete"
-			break
-		}
-		if len(pageItems) == 0 {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息下层返回 hasMore=true 但当前页没有消息",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		cursorKey, boundary, cursorErr := directMessageCursorBoundary(page["nextCursor"])
-		if cursorErr != nil {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息下层返回 hasMore=true，但 nextCursor 无效: " + cursorErr.Error(),
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if seenCursors[cursorKey] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息毫秒 nextCursor 停滞",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		seenCursors[cursorKey] = true
-		nextPage = map[string]any{
-			"direction": direction, "time": boundary, "nextCursor": page["nextCursor"],
-		}
-		params["time"] = boundary
+			return key, map[string]any{"direction": direction, "time": boundary, "nextCursor": value}
+		},
+	})
+	if payload == nil {
+		return nil, err
 	}
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit {
-		truncatedByPageLimit = true
-		stopReason = "page_limit"
+	decryptLedger := decryptMessageItemsIfRequested(rt, items)
+	messages := projectMessageMapsWithReactions(items, !rt.Bool("no-reactions"))
+	out := chatmsg.NewMessageListPayload(messages)
+	if page, ok := payload["nextCursor"].(map[string]any); ok {
+		out["nextPage"] = page
 	}
-
-	decryptLedger := decryptMessageItemsIfRequested(rt, allItems)
-	messages := projectMessageMapsWithReactions(allItems, !rt.Bool("no-reactions"))
-	payload := chatmsg.NewMessageListPayload(messages)
-	applyMessageDecryptLedger(payload, decryptLedger)
-	payload["pagesFetched"] = pagesFetched
-	payload["paginationKnown"] = paginationKnown
-	payload["complete"] = complete && len(failures) == 0
-	payload["hasMore"] = hasMore
-	payload["stopReason"] = stopReason
-	payload["truncatedByPageLimit"] = truncatedByPageLimit
-	chatmsg.ApplyTruncation(payload)
-	payload["failedCount"] = len(failures)
-	payload["failures"] = failures
-	// The decrypt ledger is applied above, so its partial flag must survive the
-	// pagination failure semantics written here (#1297).
-	decryptPartial, _ := payload["partial"].(bool)
-	payload["partial"] = decryptPartial || len(failures) > 0 && len(messages) > 0
-	if hasMore && nextPage != nil {
-		payload["nextPage"] = nextPage
-	}
-	if len(failures) == 0 {
-		return payload, nil
-	}
-	return payload, apperrors.NewAPI(
-		fmt.Sprintf("单聊消息分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-		apperrors.WithOperation("chat/list_individual_chat_message"),
-		apperrors.WithReason("messages_list_direct_incomplete"),
-		apperrors.WithOrigin("mcp_gateway"),
-		apperrors.WithFailureStage("pagination"),
-		apperrors.WithExecutionStarted(true),
-		apperrors.WithRetryable(true),
-		apperrors.WithHint("请根据 failures 和 nextPage 重试"),
-	)
+	delete(payload, "nextCursor")
+	maps.Copy(out, payload)
+	out["count"] = len(messages)
+	out["partial"] = err != nil && len(messages) > 0
+	applyMessageDecryptLedger(out, decryptLedger)
+	return out, err
 }
 
 func directMessageCursorBoundary(value any) (string, string, error) {
@@ -981,7 +895,7 @@ func listUnreadConversationsProject(data map[string]any) []map[string]any {
 		if v, ok := listUnreadConversationsFirst(m, "unreadCount", "unread", "unReadCount", "count"); ok {
 			row["unreadCount"] = v
 		}
-		if v, ok := listUnreadConversationsFirst(m, "lastMessageTime", "lastMsgTime", "latestMessageTime", "updateTime"); ok {
+		if v, ok := listUnreadConversationsFirst(m, "lastMsgCreateAt", "lastMessageTime", "lastMsgTime", "latestMessageTime", "updateTime"); ok {
 			row["lastMessageTime"] = v
 		}
 		if len(row) > 0 {
@@ -1023,13 +937,15 @@ func listUnreadConversationsFirst(m map[string]any, keys ...string) (any, bool) 
 	return nil, false
 }
 
+const messagesMgetIntent = "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--with-message-state 补查首屏 Pin 和收藏并输出查询范围。--download-resources 可把可识别 mediaId/fileId 和递归展开的文件夹子文件安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认" + chatmsg.ReactionIDSummary
+
 // MessagesMget batch-queries messages by id (list_messages_by_ids, im).
 var MessagesMget = shortcut.Shortcut{
 	Service:     "chat",
 	Command:     "+messages-mget",
 	Product:     "im",
-	Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
-	Intent:      "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把可识别 mediaId/fileId 和递归展开的文件夹子文件安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。",
+	Description: "根据消息 ID 批量查询消息（最多 50 条），返回可用的 messageType 和独立 Markdown 标题 markdownTitle" + chatmsg.MessageMetadataSummary,
+	Intent:      messagesMgetIntent,
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -1040,6 +956,7 @@ var MessagesMget = shortcut.Shortcut{
 			{Name: "msg-ids", Property: "msgIds"},
 			{Name: "no-reactions", Property: "noReactions"},
 			{Name: "no-threads", Property: "noThreads"},
+			{Name: "with-message-state", Property: "withMessageState"},
 		},
 		Identity: contract.ToolIdentitySpec{
 			ProductID:      "chat",
@@ -1048,23 +965,25 @@ var MessagesMget = shortcut.Shortcut{
 			CLIPath:        "chat +messages-mget",
 			PrimaryCLIPath: "chat +messages-mget",
 		},
-		Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
+		Description: "根据消息 ID 批量查询消息（最多 50 条），返回可用的 messageType 和独立 Markdown 标题 markdownTitle" + chatmsg.MessageMetadataSummary,
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
-			UseWhen:      []string{"当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把可识别 mediaId/fileId 和递归展开的文件夹子文件安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。"},
+			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条），返回可用的 messageType 和独立 Markdown 标题 markdownTitle" + chatmsg.MessageMetadataSummary,
+			UseWhen:      []string{messagesMgetIntent},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws chat +messages-mget --msg-ids msgId1,msgId2"},
 		},
+		Result: messageReadResult(),
 	},
 	Flags: append([]shortcut.Flag{
 		{Name: "msg-ids", Type: shortcut.FlagStringSlice, Desc: "消息 openMsgId 列表，兼容 --message-ids / --message-id；--msg-ids 去重后必须包含 1-50 条消息 ID", Required: true, Aliases: []string{"message-ids", "message-id"}},
 		{Name: "no-reactions", Type: shortcut.FlagBool, Desc: "跳过主动 Reaction 补查并不输出 Reaction（默认补查，每批最多 20 条）"},
 		{Name: "no-threads", Type: shortcut.FlagBool, Desc: "跳过 Thread 回复补查（默认每个 Thread 最多 10 条、总计最多 500 条；需要完整回复请用 +thread-replies）"},
+		{Name: "with-message-state", Type: shortcut.FlagBool, Desc: "补查每个会话首屏 Pin 和当前查询人首屏收藏；仅在对应结果覆盖完整时确认未命中"},
 	}, MessageResourceDownloadFlags()...),
 	Constraints: append([]shortcut.Constraint{
 		{
@@ -1122,6 +1041,15 @@ var MessagesMget = shortcut.Shortcut{
 			"enrichedCount":      enrichment["enrichedCount"],
 			"failedCount":        len(failures),
 			"failures":           failures,
+		}
+		if rt.Bool("with-message-state") {
+			if batch.aborted {
+				payload["messageState"] = map[string]any{"status": "query_aborted", "complete": false}
+			} else {
+				state := enrichMgetMessageState(rt, rawMessages, messages)
+				payload["messageState"] = state
+				payload["complete"] = payload["complete"] == true && state["complete"] == true
+			}
 		}
 		applyMessageDecryptLedger(payload, decryptLedger)
 		if len(decryptLedger.failures) > 0 {

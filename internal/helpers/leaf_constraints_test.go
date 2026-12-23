@@ -651,3 +651,24 @@ func TestCrossPlatformCoverageLeafYesFlagAndIntEdges(t *testing.T) {
 		t.Fatal("declined write dispatched despite no --yes flag")
 	}
 }
+
+func TestCrossPlatformCoverageCommandMetadataDispatch(t *testing.T) {
+	s := LeafSpec{Tool: "update", Contract: LeafContract{Identity: contract.ToolIdentitySpec{CanonicalPath: "demo.update"}}, Safety: contract.SafetySpec{Effect: "write"}, Flags: []LeafFlag{{Name: "id"}}}
+	d := FromLeafSpec(s).Contract.DryRun
+	if d == nil || d.Coverage != contract.DryRunTransportBarrier || d.RemoteReads || *d.LocalSideEffects {
+		t.Fatalf("standard adapter %#v", d)
+	}
+	s.Flags[0].Transform = func(raw string) (any, error) { return raw, nil }
+	if FromLeafSpec(s).Contract.DryRun != nil {
+		t.Fatal("custom transform cannot inherit transport coverage")
+	}
+	s.Flags = nil
+	s.Call = func(*cobra.Command, string, map[string]any) error { return nil }
+	if FromLeafSpec(s).Contract.DryRun != nil {
+		t.Fatal("custom dispatch cannot inherit transport coverage")
+	}
+	s.Contract.DryRun = contract.CoveredPreview("plan", contract.DryRunCommandReviewed, true)
+	if !FromLeafSpec(s).Contract.DryRun.RemoteReads {
+		t.Fatal("reviewed capability overwritten")
+	}
+}

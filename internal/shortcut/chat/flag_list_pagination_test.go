@@ -129,7 +129,8 @@ func TestCrossPlatformCoverageFlagListLegacyFullRemainingPageFailsClosed(t *test
 	}
 	if payload["count"] != float64(3) || payload["complete"] != false ||
 		payload["paginationKnown"] != false || payload["stopReason"] != "pagination_error" ||
-		payload["failedCount"] != float64(1) || payload["nextCursor"] != float64(0) {
+		payload["failedCount"] != float64(1) || payload["partial"] != true ||
+		payload["hasMore"] != true || payload["nextCursor"] != float64(7) {
 		t.Fatalf("payload = %#v", payload)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 )
 
@@ -325,5 +326,23 @@ func TestCrossPlatformCoverageChatSearchProjectionEdges(t *testing.T) {
 	root.SetArgs([]string{"chat", "+chat-search", "--query", "项目", "--cursor="})
 	if err := corecmd.ExecuteForTest(root); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingWindowProbeFailure(t *testing.T) {
+	const tool = "im/search_groups"
+	caller := &larkAlignmentCaller{
+		responses:         map[string]string{tool: `{"result":{"groups":[{"openConversationId":"cid-1"}],"hasMore":false}}`},
+		failProductToolAt: map[string]int{tool: 2}, failProductAtCause: map[string]error{tool: apperrors.NewAuth("expired")},
+	}
+	helpers.InitDepsForTest(t, caller)
+	root := newPlatformCoverageRoot()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"chat", "+chat-search", "--query", "项目", "--page-all", "--limit", "1"})
+	err := corecmd.ExecuteForTest(root)
+	var payload map[string]any
+	if apperrors.ExitCode(err) != 2 || json.Unmarshal(buf.Bytes(), &payload) != nil || payload["nextCursor"] != "" || payload["hasMore"] != false || payload["count"] != float64(1) || payload["partial"] != true {
+		t.Fatalf("probe must preserve verified rows without publishing its internal cursor: %v %s", err, buf.String())
 	}
 }

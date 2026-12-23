@@ -243,7 +243,7 @@ func TestCrossPlatformCoverageRootUtilityAndTimingCoverage(t *testing.T) {
 	if timingOut.Len() == 0 {
 		t.Fatal("timing output empty")
 	}
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	if defaultPerfReportPath() == "" {
 		t.Fatal("default perf path empty")
 	}

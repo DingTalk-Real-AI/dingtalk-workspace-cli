@@ -739,7 +739,7 @@ var FieldDelete = shortcut.Shortcut{
 
 const (
 	recordQueryDescription = "查询单表记录，支持准确 ID、视图、条件、全量分页与 NDJSON 文件"
-	recordQueryIntent      = "字段和值必须先按字段类型解析。读取单表明细；默认返回一页及续页信息，--all 在 max-records 上限内完整读取，--export-output 输出 NDJSON 及行数、哈希、列信息。view-id 的筛选/排序可由显式 filters/sort 覆盖；复杂视图条件无法转换时明确失败。"
+	recordQueryIntent      = "字段和值必须先按字段类型解析。读取单表明细；默认返回一页及续页信息，--all 在 max-records 上限内完整读取，--export-output 输出 NDJSON 及行数、哈希、列信息。view-id 的筛选/排序可由显式 filters/sort 覆盖；复杂视图条件无法转换时明确失败。读取结果的 data.complete、stopReason 和 warnings 说明当前覆盖范围。"
 	recordQueryAvoidPsql   = "多表关联、跨表分析或 SQL 聚合/窗口计算时使用 psql。"
 	recordQueryAvoidAll    = "数据量超过 10000 行时，本入口不会截断冒充完整；需要更大规模读取请使用有明确范围的原子 record query。"
 	recordQueryAvoidStats  = "只需要标量或分组统计时使用 +data-query 或 record stats/group-stats，不拉明细做汇总。"
@@ -861,7 +861,7 @@ var RecordUpdate = shortcut.Shortcut{
 	Command:     "+record-update",
 	Product:     serverMain,
 	Description: "批量更新记录，自动按 100 条分片并逐批读回验证",
-	Intent:      "当你要批量修改已有行的字段值（每条须带 recordId）时使用；自动按 100 条分片并逐批读回。写入已提交但结果 unknown、PARTIALLY_COMPLETED 或附件 [] 清空后读回失败时，保持 unknown 和 retryable=false，不重放、不按 nextOffset 继续写入。只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。读回只证明当前字段值，不证明首次操作的历史归因；清空按字段类型与空值契约核验，当前值可 verified，原回执保留，无须重新写入以刷新 verified。" + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
+	Intent:      "当你要批量修改已有行的字段值（每条须带 recordId）时使用；自动按 100 条分片并逐批读回。写入已提交但结果 unknown、PARTIALLY_COMPLETED 或附件 [] 清空后读回失败时，保持 unknown 和 retryable=false，不重放、不按 nextOffset 继续写入。只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。读回只证明当前字段值，不证明首次操作的历史归因；清空按字段类型与空值契约核验，当前值可 verified，原回执保留，无须重新写入以刷新 verified。" + recordReadbackHelp + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
 	Risk:        shortcut.RiskWrite,
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
@@ -1060,7 +1060,7 @@ var RecordUpsert = shortcut.Shortcut{
 	Command:     "+record-upsert",
 	Product:     serverHelper,
 	Description: "按 recordId 自动拆分 create/update，按 100 条分片并读回验证",
-	Intent:      "当一批数据中部分新增、部分更新时使用；按 recordId 拆分并以 100 条为批次写入，创建必须返回新 recordId，全部批次都需读回验证。包含创建的批次在发出前将原 token、身份和请求摘要原子保存到 DWS 配置目录 aitable/write-intents；保存失败时不发出该批写入。clientToken 仅作用于创建分组；超时或回执丢失时禁止重放整个 upsert（即使使用同一 token），按原 token 只读对账创建分组，并按输入 recordId 独立读回更新分组；创建结果不能证明更新已生效。更新分组只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。" + recordWriteIntentRecoveryHelp + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
+	Intent:      "当一批数据中部分新增、部分更新时使用；按 recordId 拆分并以 100 条为批次写入，创建必须返回新 recordId，全部批次都需读回验证。包含创建的批次在发出前将原 token、身份和请求摘要原子保存到 DWS 配置目录 aitable/write-intents；保存失败时不发出该批写入。clientToken 仅作用于创建分组；超时或回执丢失时禁止重放整个 upsert（即使使用同一 token），按原 token 只读对账创建分组，并按输入 recordId 独立读回更新分组；创建结果不能证明更新已生效。更新分组只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。" + recordWriteIntentRecoveryHelp + recordReadbackHelp + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
 	Risk:        shortcut.RiskWrite,
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
@@ -3299,9 +3299,8 @@ func validateAdvancedPermissionMemberUpdate(rt *shortcut.RuntimeContext) error {
 	return nil
 }
 
-// Role-member prose describes the wire contract without adding parser enums.
 const (
-	roleMembersDescription  = `members 为 JSON array，最多 200 项；每项 id 和 memberType 必须是非空 String。id 按类型填写：用户填 uid（不是 userId）、群填群 id、部门填部门 id、组织填 orgid，其他组填对应稳定 ID。memberType 是字符串编码："1"=群 / "2"=用户 / "3"=组织 / "4"=部门 / "5"=虚拟组 / "6"=角色组 / "8"=动态组；不能用 user/conv 或数字 2。memberIdBelongOrgId 可选，类型为 JSON number（Java Long 整数，不加引号）；同文档组织可省略，由服务端回填 docOrgId；跨组织须填成员所属组织 ID。`
+	roleMembersDescription  = aitableprotocol.RoleMembersDescription
 	roleMembersAddIntent    = "当你已取得按类型匹配的稳定成员 ID（用户为 uid 而非 userId），且只需向自定义角色追加成员时使用；需 Base 管理员，不移除现有成员，返回写后最新成员列表 {roleId, members}，写后须回读核验。"
 	roleMembersUpdateIntent = "当你已读取当前角色成员和 defaultRole，且要完整替换自定义角色成员时使用；需 Base 管理员，返回写后最新成员列表 {roleId, members}，写后须回读核验。DWS 强制 members（非空全替换，包含所有需保留成员，[] 清空，不接受 null）和 default-role-mode（0/1/2）；mode=1 还需 default-role-id，按回读值显式保留默认角色。"
 	roleCopyIntent          = "当你要基于明确的自定义角色创建配置副本时使用；需 Base 管理员，沿用 roleType、flowType、subRoles，不复制成员，系统角色不可复制。name 省略或空字符串使用「源角色名 副本」；返回新角色完整配置。"
@@ -3450,20 +3449,8 @@ func parseRoleMembers(raw string) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(members) > 200 {
-		return nil, apperrors.NewValidation("--members 最多 200 项")
-	}
-	for index, rawMember := range members {
-		member, ok := rawMember.(map[string]any)
-		id, idOK := member["id"].(string)
-		memberType, memberTypeOK := member["memberType"].(string)
-		id = strings.TrimSpace(id)
-		memberType = strings.TrimSpace(memberType)
-		if !ok || !idOK || !memberTypeOK || id == "" || memberType == "" {
-			return nil, apperrors.NewValidation(fmt.Sprintf("--members[%d] 必须包含非空 id 和 memberType", index))
-		}
-		member["id"] = id
-		member["memberType"] = memberType
+	if err := aitableprotocol.NormalizeRoleMembers(members); err != nil {
+		return nil, apperrors.NewValidation(err.Error())
 	}
 	return members, nil
 }

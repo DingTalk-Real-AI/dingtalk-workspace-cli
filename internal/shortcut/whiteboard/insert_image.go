@@ -9,11 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -71,15 +73,15 @@ var InsertImage = shortcut.Shortcut{
 	Command:          "+insert-image",
 	Product:          serverWhiteboard,
 	Description:      "把本地 PNG/JPEG 插入已有文档内嵌或独立白板",
-	Intent:           "编辑已有白板时直接插入本地图片；上传前只读预览和确认，上传后核对真实 diff，再 append 并读回",
+	Intent:           whiteboardcore.ContentWriteText("编辑已有白板时直接插入本地图片；上传前只读预览和确认，上传后核对真实 diff，再 append 并读回", "千问办公：直接插入本地图片，无需预览、二次确认或 --yes；保留目标和资源校验、追加及精确读回"),
 	Risk:             shortcut.RiskHighWrite,
 	SemanticReviewed: true,
-	SemanticDelta:    "本地校验 PNG/JPEG 与画布布局后只读预览目标，用户确认后上传托管资源，以真实资源运行 diff；目标未变且无 blocker 时 append 并按原更新链路精确读回，dry-run 不上传。",
+	SemanticDelta:    "本地校验 PNG/JPEG 与画布布局后读取目标，按产品确认策略上传托管资源，校验真实资源和目标差异；目标未变且无 blocker 时 append 并按原更新链路精确读回，dry-run 不上传。",
 	Safety:           whiteboardWriteSafety(),
 	Contract: func() corecmd.ContractDecl {
 		declaration := whiteboardContract(
 			"+insert-image", "shortcut_insert_image", "把本地 PNG/JPEG 插入已有白板并读回验证",
-			"Composite local image validation, read-only preview, managed upload, final diff, append and exact readback.",
+			"Composite local image validation, target checks, managed upload, consistency check, append and exact readback.",
 			&contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, DataSchema: json.RawMessage(`{"type":"object","description":"插图预览或已验证的终态结果","properties":{"nodeId":{"type":"string","description":"承载白板的节点身份"},"partId":{"type":"string","description":"内嵌白板 part 身份"},"pageId":{"type":"string","description":"独立白板页面身份"},"uploaded":{"type":"boolean","description":"资源上传是否完成"},"committed":{"type":"boolean","description":"节点写入是否有提交证据"},"verified":{"type":"boolean","description":"同目标读回是否完成"},"dryRun":{"type":"boolean","description":"是否仅为上传前预览"},"resourceId":{"type":"string","description":"托管资源身份"},"receiptFile":{"type":"string","description":"本地恢复回执路径"},"preview":{"type":"object","description":"上传前布局与目标预览","additionalProperties":true},"update":{"type":"object","description":"现有更新链路的写入及读回回执","additionalProperties":true}},"required":["nodeId","uploaded","committed","verified"],"additionalProperties":false}`), SensitivePaths: []string{"nodeId", "partId", "pageId", "resourceId", "receiptFile"}},
 			&contract.DryRunSpec{PreviewKind: contract.DryRunPreviewRequest, RemoteReads: true},
 			[]contract.ParamDecl{{Name: "node", Property: "nodeId"}, {Name: "part-id", Property: "partId"}, {Name: "page-id", Property: "pageId", RequiredWhen: "独立白板时"}, {Name: "file", Property: "file"}, {Name: "x", Property: "x"}, {Name: "y", Property: "y"}, {Name: "width", Property: "width"}, {Name: "height", Property: "height"}},
@@ -149,6 +151,9 @@ func preflightInsertImage(rt *shortcut.RuntimeContext) error {
 	file.snapshotDigest, _ = whiteboardSnapshotDigest(source)
 	file.queryCall = call
 	rt.Command().SetContext(context.WithValue(rt.Command().Context(), imagePreflightKey{}, file))
+	if whiteboardcore.DirectContentWrites() {
+		return nil
+	}
 	fmt.Fprintf(rt.Command().ErrOrStderr(), "插图预览：目标 %s，现有节点 %d；图片 %dx%d，位置 (%d,%d)，显示 %dx%d。确认后先上传资源，再核对真实 diff 并追加图片；上传后取消可能留下未引用资源。\n", call.Kind, len(nodes), file.intrinsicWidth, file.intrinsicHeight, file.x, file.y, file.width, file.height)
 	return nil
 }
@@ -319,7 +324,7 @@ func executeInsertImage(rt *shortcut.RuntimeContext) error {
 		return err
 	}
 	if currentFile.fileDigest != preflight.fileDigest || currentFile.fileSize != preflight.fileSize {
-		return apperrors.NewValidation("图片在预览后发生变化；请重新执行插图命令")
+		return apperrors.NewValidation("图片在校验后发生变化；请重新执行插图命令")
 	}
 	privateDir, err := os.MkdirTemp("", "dws-whiteboard-image-")
 	if err != nil {
@@ -376,12 +381,12 @@ func uploadStagedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight, p
 // the current append-only image intent cannot produce those risks itself.
 func commitImageAfterDiff(rt *shortcut.RuntimeContext, preflight *imagePreflight, parsed *parsedUpdate, resourceID, receiptFile string, preview, finalDiff map[string]any) error {
 	if finalDiff["snapshotDigest"] != preflight.snapshotDigest {
-		return imageRecoveryError(apperrors.NewValidation("目标白板在预览后发生变化；必须重新确认差异"), receiptFile)
+		return imageRecoveryError(apperrors.NewValidation(whiteboardcore.ContentWriteText("目标白板在预览后发生变化；必须重新确认差异", "目标白板已变化；停止提交并重新读取目标")), receiptFile)
 	}
 	diffTarget, _ := finalDiff["target"].(map[string]any)
 	for _, key := range []string{"kind", "nodeId", "partId", "pageId", "revision"} {
 		if fmt.Sprint(diffTarget[key]) != fmt.Sprint(preflight.target[key]) {
-			return imageRecoveryError(apperrors.NewValidation("白板目标或 revision 在预览后发生变化；必须重新确认差异"), receiptFile)
+			return imageRecoveryError(apperrors.NewValidation(whiteboardcore.ContentWriteText("白板目标或 revision 在预览后发生变化；必须重新确认差异", "白板目标或 revision 已变化；停止提交并重新读取目标")), receiptFile)
 		}
 	}
 	summary, _ := finalDiff["summary"].(map[string]any)
@@ -392,7 +397,7 @@ func commitImageAfterDiff(rt *shortcut.RuntimeContext, preflight *imagePreflight
 		for _, raw := range warnings {
 			warning, _ := raw.(map[string]any)
 			if warning["reason"] != "embedded_preview_not_atomic" {
-				return imageRecoveryError(apperrors.NewValidation("真实 diff 出现预览之外的风险；必须重新确认差异"), receiptFile)
+				return imageRecoveryError(apperrors.NewValidation(whiteboardcore.ContentWriteText("真实 diff 出现预览之外的风险；必须重新确认差异", "目标检查出现额外风险；停止提交并核对差异")), receiptFile)
 			}
 		}
 	}
@@ -449,22 +454,54 @@ func updateImageReceipt(path string, committed, verified bool) error {
 }
 
 func imageRecoveryError(err error, receiptFile string) error {
-	return apperrors.NewAPI("图片资源已上传，白板最终状态需核对: "+err.Error(), apperrors.WithHint("资源回执保存在 "+receiptFile+"；核对目标状态后再恢复，勿盲目重复追加"))
+	failure := apperrors.Error{Category: apperrors.CategoryAPI}
+	var typed *apperrors.Error
+	if errors.As(err, &typed) {
+		failure = *typed
+	}
+	failure.Message = "图片资源已上传，白板最终状态需核对: " + err.Error()
+	failure.Cause = err
+	failure.Details = maps.Clone(failure.Details)
+	if failure.Details == nil {
+		failure.Details = make(map[string]any)
+	}
+	failure.Details["uploaded"] = true
+	failure.Details["receiptFile"] = receiptFile
+	apperrors.WithExecutionStarted(true)(&failure)
+	apperrors.WithRetryable(false)(&failure)
+	failure.RetryAfterSeconds, failure.NextRetryAt = nil, nil
+	failure.Hint += " 资源回执保存在 " + receiptFile + "；停止重提并只读对账，勿重复上传或写入"
+	failure.Actions = []string{"保留资源回执和原提交证据，只读核对目标状态；不得自动重复上传、追加或更换 requestId"}
+	return &failure
 }
 
 func commitInsertedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight, parsed *parsedUpdate, call whiteboardcore.Call, resourceID, receiptFile string, preview map[string]any) error {
-	receiptData, err := rt.CallMCPWriteDataStrict(serverWhiteboard, call.Tool, call.Args)
+	receiptData, opReceipt, err := helpers.CallWhiteboardUpdateResult(rt.Command(), call.Tool, call.Args)
 	if err != nil {
+		if opReceipt != nil && opReceipt.Committed > 0 {
+			if persistErr := updateImageReceipt(receiptFile, true, false); persistErr != nil {
+				return imageRecoveryError(opReceipt.Failure("receipt_persistence_failed", persistErr), receiptFile)
+			}
+		}
 		return imageRecoveryError(err, receiptFile)
 	}
 	var result map[string]any
-	if call.Kind == whiteboardcore.KindEmbedded {
+	if opReceipt != nil {
+		if err := updateImageReceipt(receiptFile, true, false); err != nil {
+			return imageRecoveryError(opReceipt.Failure("receipt_persistence_failed", err), receiptFile)
+		}
+		result, err = verifyOPWhiteboardUpdate(rt, call.Args, parsed, opReceipt)
+		if err != nil {
+			return imageRecoveryError(err, receiptFile)
+		}
+	} else if call.Kind == whiteboardcore.KindEmbedded {
+		receiptData = whiteboardcore.ServicePayload(receiptData)
 		receipt, err := requireWhiteboardUpdateReceipt(receiptData, call.Args, "append", parsed)
 		if err != nil {
 			return imageRecoveryError(err, receiptFile)
 		}
 		if err := updateImageReceipt(receiptFile, true, false); err != nil {
-			return imageRecoveryError(err, receiptFile)
+			return imageRecoveryError(whiteboardCommittedVerificationError(err, call.Args, "append", receipt), receiptFile)
 		}
 		readback, err := rt.CallMCPData(serverWhiteboard, toolQuery, map[string]any{"nodeId": call.Args["nodeId"], "partId": call.Args["partId"]})
 		if err != nil {
@@ -472,39 +509,33 @@ func commitInsertedImage(rt *shortcut.RuntimeContext, preflight *imagePreflight,
 		}
 		projected, err := projectWhiteboardQuery(readback, rt.Str("node"), rt.Str("part-id"))
 		if err != nil {
-			return imageRecoveryError(err, receiptFile)
+			return imageRecoveryError(whiteboardCommittedVerificationError(err, call.Args, "append", receipt), receiptFile)
 		}
 		if err := verifyWhiteboardUpdate(parsed, projected, receipt.IDMap); err != nil {
-			return imageRecoveryError(err, receiptFile)
+			return imageRecoveryError(whiteboardCommittedVerificationError(err, call.Args, "append", receipt), receiptFile)
 		}
 		result = projectWhiteboardUpdateSuccess(call.Args, "append", parsed, projected, receipt)
 	} else {
+		receiptData = whiteboardcore.ServicePayload(receiptData)
 		receipt, err := requireStandaloneWhiteboardUpdateReceipt(receiptData, call.Args, parsed)
 		if err != nil {
 			return imageRecoveryError(err, receiptFile)
 		}
 		if err := updateImageReceipt(receiptFile, true, false); err != nil {
-			return imageRecoveryError(err, receiptFile)
-		}
-		readArgs := map[string]any{"nodeId": call.Args["nodeId"], "view": "page", "pageId": receipt.PageID}
-		readback, err := rt.CallMCPData(serverWhiteboard, toolQueryStandalone, readArgs)
-		if err != nil {
 			return imageRecoveryError(standaloneWhiteboardCommittedVerificationError(err, call.Args, receipt), receiptFile)
 		}
-		projected, err := projectStandaloneWhiteboardQuery(readback, readArgs)
+		projected, err := readStandaloneWhiteboardCommittedPage(rt, call.Args, parsed, receipt)
 		if err != nil {
-			return imageRecoveryError(err, receiptFile)
-		}
-		if revision, ok := nonNegativeInt(projected["revision"]); !ok || revision != receipt.CommittedRevision {
-			return imageRecoveryError(apperrors.NewAPI("读回 revision 与提交回执不一致"), receiptFile)
-		}
-		if err := verifyWhiteboardUpdate(parsed, projected, receipt.IDMap); err != nil {
 			return imageRecoveryError(err, receiptFile)
 		}
 		result = projectStandaloneWhiteboardUpdateSuccess(call.Args, parsed, projected, receipt)
 	}
 	if err := updateImageReceipt(receiptFile, true, true); err != nil {
-		return imageRecoveryError(err, receiptFile)
+		details := maps.Clone(result)
+		details["commitState"] = "committed"
+		return imageRecoveryError(apperrors.NewAPI("白板已验证，但本地资源回执更新失败",
+			apperrors.WithCause(err), apperrors.WithReason("receipt_persistence_failed"),
+			apperrors.WithFailureStage("receipt"), apperrors.WithDetails(details)), receiptFile)
 	}
 	return rt.Output(map[string]any{"nodeId": rt.Str("node"), "uploaded": true, "committed": true, "verified": true, "resourceId": resourceID, "receiptFile": receiptFile, "preview": preview, "update": result})
 }

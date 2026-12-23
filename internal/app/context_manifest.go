@@ -22,9 +22,10 @@ import (
 
 const contextCompleteCreateTool = "context_set_create"
 const contextCompleteAddTool = "context_set_sources_add"
+const contextConnectorAddTool = "context_connector_sources_add"
 
 func contextSourceFileFlag() corecmd.FlagSpec {
-	return corecmd.FlagSpec{Name: "sources-file", Usage: "来源 JSON 文件：sourceType、platform、sourceIds；MAIL 另填 mailboxId；详见下方格式，与 --source 互斥", Bind: "sourcesFile"}
+	return corecmd.FlagSpec{Name: "sources-file", Usage: "来源 JSON 数组文件；字段按来源类型填写，见命令帮助；与 --source 互斥", Bind: "sourcesFile"}
 }
 
 func contextSourceFileParam() contract.ParamDecl {
@@ -33,6 +34,15 @@ func contextSourceFileParam() contract.ParamDecl {
 
 func contextSourcesExclusive() []corecmd.Constraint {
 	return []corecmd.Constraint{{Kind: corecmd.MutuallyExclusive, Flags: []string{"source", "sources-file"}}}
+}
+
+func contextHasConnectorSources(sources []any) bool {
+	for _, item := range sources {
+		if item.(map[string]any)["sourceType"] == "EC_CONNECTOR" {
+			return true
+		}
+	}
+	return false
 }
 
 // Only references are accepted. Identity always comes from the trusted gateway.
@@ -201,6 +211,9 @@ func (r *contextRuntime) completeCreate(ctx context.Context, args map[string]any
 		if err != nil {
 			return nil, "", err
 		}
+		if contextHasConnectorSources(sources) {
+			return nil, "", apperrors.NewValidation("连接器来源需先创建目标空间，再用 ec add-resource --sources-file 添加")
+		}
 	}
 	request := map[string]any{"name": args["name"], "sources": sources}
 	if rules, ok := args[contextWikiRulesKey]; ok {
@@ -295,20 +308,35 @@ func (r *contextRuntime) addCompleteSources(ctx context.Context, args map[string
 }
 
 func (r *contextRuntime) addContextSourceReferences(ctx context.Context, id string, sources []any) (output.CommandResult, error) {
+	connector := contextHasConnectorSources(sources)
+	request := map[string]any{"contextSetId": id, "sources": sources}
+	tool := contextCompleteAddTool
+	if connector {
+		tool = contextConnectorAddTool
+		for _, item := range sources {
+			if item.(map[string]any)["sourceType"] != "EC_CONNECTOR" {
+				return nil, apperrors.NewValidation("请将连接器来源放在单独的清单中，再用 ec add-resource 提交")
+			}
+		}
+	}
 	if r.dryRun() {
-		args := map[string]any{"tool": contextCompleteAddTool, "executed": false, "contextSetId": id, "sources": sources}
-		return output.Success(contextTenantArgs(ctx, contextCompleteAddTool, args), output.WithDryRun()), nil
+		preview := maps.Clone(request)
+		preview["tool"] = tool
+		preview["executed"] = false
+		return output.Success(contextTenantArgs(ctx, tool, preview), output.WithDryRun()), nil
 	}
 	session, err := r.session(ctx, contextSourceMCPID, []string{id})
 	if err != nil {
 		return nil, err
 	}
-	key, err := r.requestKey()
-	if err != nil {
-		return nil, err
+	if !connector {
+		key, err := r.requestKey()
+		if err != nil {
+			return nil, err
+		}
+		request["idempotencyKey"] = "dws-context-add-" + key
 	}
-	request := map[string]any{"contextSetId": id, "sources": sources, "idempotencyKey": "dws-context-add-" + key}
-	if !contextIsDatasetID(id) {
+	if !connector && !contextIsDatasetID(id) {
 		metadata, err := session.call(ctx, contextSetMetadataTool, map[string]any{"contextSetId": id})
 		if err != nil {
 			return nil, err
@@ -319,12 +347,17 @@ func (r *contextRuntime) addContextSourceReferences(ctx context.Context, id stri
 		}
 		request["expectedGeneration"] = generation
 	}
-	result, err := session.callIdempotent(ctx, contextCompleteAddTool, request)
+	var result map[string]any
+	if connector {
+		result, err = session.call(ctx, tool, request)
+	} else {
+		result, err = session.callIdempotent(ctx, contextCompleteAddTool, request)
+	}
 	if err != nil {
 		return nil, err
 	}
 	items, ok := result["results"].([]any)
-	if !ok || len(items) != len(sources) {
+	if !ok || len(items) > len(sources) || (!connector && len(items) != len(sources)) {
 		return nil, apperrors.NewAPI("完整来源挂载回执不完整", apperrors.WithReason("context_output_contract_missing"))
 	}
 	seen := map[int]bool{}
@@ -346,7 +379,7 @@ func (r *contextRuntime) addContextSourceReferences(ctx context.Context, id stri
 		itemID := fmt.Sprintf("source-%d", n+1)
 		switch status {
 		case "FAILED", "REJECTED", "UNSUPPORTED":
-			failed = append(failed, output.PartialFailedEntry{ID: itemID, Error: contextCompleteAddItemError(row, result, id, n, status)})
+			failed = append(failed, output.PartialFailedEntry{ID: itemID, Error: contextCompleteAddItemError(row, result, id, n, status, tool)})
 		case "UNKNOWN":
 			unknown = append(unknown, output.PartialUnknownEntry{
 				ID:     itemID,
@@ -354,13 +387,25 @@ func (r *contextRuntime) addContextSourceReferences(ctx context.Context, id stri
 			})
 		case "ADDED", "ALREADY_ATTACHED":
 			scopeID := stringMapValue(row, "sourceScopeId")
-			if scopeID == "" {
+			if scopeID == "" && !connector {
 				return nil, contextManifestReceiptError()
 			}
-			sourceIDs = append(sourceIDs, scopeID)
+			if scopeID != "" {
+				sourceIDs = append(sourceIDs, scopeID)
+			}
 			accepted = append(accepted, map[string]any{"id": itemID, "receipt": row})
 		default:
-			return nil, contextManifestReceiptError()
+			if !connector {
+				return nil, contextManifestReceiptError()
+			}
+			unknown = append(unknown, output.PartialUnknownEntry{ID: itemID, Reason: "无法确认来源状态，请先查询空间来源。"})
+		}
+	}
+	for n := range sources {
+		if !seen[n] {
+			unknown = append(unknown, output.PartialUnknownEntry{
+				ID: fmt.Sprintf("source-%d", n+1), Reason: "回执缺少该来源，请先查询空间来源。",
+			})
 		}
 	}
 	data := map[string]any{"contextSetId": id, "results": items, "result": result}
@@ -381,8 +426,11 @@ func (r *contextRuntime) addContextSourceReferences(ctx context.Context, id stri
 		}
 		// Validated request indices identify a complete partition; the
 		// constructed failure and unknown entries satisfy the output contract.
-		partial, _ := output.NewPartialData(len(items), accepted, failed, unknown)
+		partial, _ := output.NewPartialData(len(sources), accepted, failed, unknown)
 		return output.Partial(partial), nil
+	}
+	if len(sourceIDs) < len(accepted) {
+		sourceIDs = nil
 	}
 	return output.Pending(data, &output.OperationInfo{ID: id, State: "ACCEPTED", NextCommand: contextStatusNextCommand(id, sourceIDs)}), nil
 }
@@ -414,7 +462,7 @@ func contextCompleteAddPayload(result transport.ToolCallResult) (map[string]any,
 	return receipt, nil
 }
 
-func contextCompleteAddItemError(row, receipt map[string]any, spaceID string, index int, status string) *output.ErrorInfo {
+func contextCompleteAddItemError(row, receipt map[string]any, spaceID string, index int, status, tool string) *output.ErrorInfo {
 	const reason = "context_source_not_accepted"
 	code := stringMapValue(row, "errorCode")
 	message, _ := row["errorMessage"].(string)
@@ -424,7 +472,7 @@ func contextCompleteAddItemError(row, receipt map[string]any, spaceID string, in
 	return &output.ErrorInfo{
 		Type: "api", Subtype: reason, UpstreamCode: code, Message: message,
 		TraceID: contextBusinessTraceID(row, receipt), Hint: contextErrorHint(reason, code),
-		Details: map[string]any{"request_index": index, "status": status, "context_set_id": spaceID, "mcp_tool": contextCompleteAddTool},
+		Details: map[string]any{"request_index": index, "status": status, "context_set_id": spaceID, "mcp_tool": tool},
 	}
 }
 

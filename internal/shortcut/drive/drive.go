@@ -29,6 +29,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/readnode"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 var driveDownload = localio.Download
@@ -395,31 +396,34 @@ var SearchDocs = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "搜索关键词", Required: true},
-		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页数量"},
+		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页数量 1-30，省略时使用服务端默认值"},
+		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，去除首尾空白后传给 pageToken"},
 	},
 	Tips: []string{`dws drive +search-docs --query "季度汇报"`},
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		if rt.Changed("limit") && (rt.Int("limit") < 1 || rt.Int("limit") > 30) {
+			return fmt.Errorf("--limit 必须在 1-30 之间")
+		}
+		return nil
+	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		params := map[string]any{"keyword": rt.Str("query")}
-		if rt.Changed("limit") {
-			params["pageSize"] = rt.Int("limit")
-		}
-		data, err := rt.CallMCPData("doc", "search_documents", params)
+		result, err := collectDrivePages(rt, map[string]any{"keyword": rt.Str("query")}, drivePageOptions{
+			Server: "doc", Tool: "search_documents", OutputKey: "docs",
+			PageAll: rt.Bool("page-all"), MaxPages: rt.Int("page-limit"),
+			PageSize: rt.Int("limit"), PageSizeParam: "pageSize",
+			Cursor: rt.Str("cursor"), CursorParam: "pageToken",
+			CollectionKeys: []string{"documents", "docs", "nodes", "items", "list"}, Project: func(items []any) []map[string]any {
+				return projectDriveRows(items, map[string][]string{
+					"name":   {"name", "title", "docName", "nodeName", "fileName"},
+					"nodeId": {"nodeId", "id", "docId", "dentryUuid", "fileId"},
+					"type":   {"type", "docType", "nodeType", "fileType"},
+					"url":    {"url", "docUrl", "link", "webUrl"},
+				})
+			}})
 		if err != nil {
 			return err
 		}
-		items, page, err := requireDriveCollection(data, "doc/search_documents", "documents", "docs", "nodes", "items", "list")
-		if err != nil {
-			return err
-		}
-		docs := projectDriveRows(items, map[string][]string{
-			"name":   {"name", "title", "docName", "nodeName", "fileName"},
-			"nodeId": {"nodeId", "id", "docId", "dentryUuid", "fileId"},
-			"type":   {"type", "docType", "nodeType", "fileType"},
-			"url":    {"url", "docUrl", "link", "webUrl"},
-		})
-		out := map[string]any{"count": len(docs), "docs": docs}
-		addDrivePagination(out, page)
-		return rt.Output(out)
+		return outputDrivePageResult(rt, result)
 	},
 }
 
@@ -713,6 +717,8 @@ func init() {
 	Info.Contract.Result = driveObjectResult("钉盘节点元数据")
 	Search.Contract.Result = driveCollectionResult("files", "严格校验并投影的钉盘搜索结果页")
 	Search.Contract.Pagination = driveCursorPagination()
+	collabpaging.Enable(&SearchDocs)
+	SearchDocs.Contract.Pagination = driveCursorPagination()
 	SearchDocs.Contract.Result = driveCollectionResult("docs", "兼容入口的在线文档搜索结果页")
 	Copy.Contract.Result = driveObjectResult("复制操作的终态证据")
 	Move.Contract.Result = driveObjectResult("移动操作的终态证据")

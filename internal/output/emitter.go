@@ -52,7 +52,7 @@ func WriteEnvelope(cmd *cobra.Command, env *Envelope, fallback Format) error {
 	if env == nil {
 		env = nilFallbackEnvelope()
 	}
-	if err := renderEnvelope(w, errW, env, format, fields, jq); err != nil {
+	if err := renderEnvelope(w, jqDiagnosticWriter(cmd, errW, jq), env, format, fields, jq); err != nil {
 		return err
 	}
 	// AC-09「不静默」：warning 仅在信封成功写出后补写 stderr——
@@ -153,7 +153,7 @@ func emitResult(cmd *cobra.Command, result CommandResult) (int, bool, error) {
 	if presentation != nil && presentation.renderTable != nil && (env.Outcome == OutcomeSuccess || env.Outcome == OutcomePending) && format == FormatTable && strings.TrimSpace(fields) == "" && strings.TrimSpace(jq) == "" {
 		renderErr = presentation.renderTable(&buf, env.Data)
 	} else {
-		renderErr = renderEnvelope(&buf, stderr, env, format, fields, jq)
+		renderErr = renderEnvelope(&buf, jqDiagnosticWriter(cmd, stderr, jq), env, format, fields, jq)
 	}
 	if renderErr != nil {
 		return exitCodeInternal, false, renderErr
@@ -277,7 +277,11 @@ func renderEnvelopeInto(buf *bytes.Buffer, errW io.Writer, env *Envelope, format
 	}
 	if strings.TrimSpace(jq) != "" {
 		// jq 优先于 format：对完整信封求值后直接输出（§5.2 矩阵行）。
-		return ApplyJQ(buf, env, strings.TrimSpace(jq))
+		diagW := errW
+		if env.Outcome == OutcomePartialFailure {
+			diagW = io.Discard // partial_failure 的 stderr 零输出（§2.3）。
+		}
+		return applyJQ(buf, diagW, env, strings.TrimSpace(jq))
 	}
 
 	switch format {

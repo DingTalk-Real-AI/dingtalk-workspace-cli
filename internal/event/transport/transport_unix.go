@@ -16,6 +16,7 @@
 package transport
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -168,12 +169,12 @@ func listen(path string) (Listener, error) {
 	return &unixListener{l: l, path: path}, nil
 }
 
-func dial(path string) (net.Conn, error) {
+func dial(ctx context.Context, path string) (net.Conn, error) {
 	if err := checkSocketPath(path); err != nil {
 		return nil, err
 	}
 	if err := ensureSocketDir(path, false); err != nil {
 		return nil, err
 	}
-	return net.Dial("unix", path)
+	return (&net.Dialer{}).DialContext(ctx, "unix", path)
 }

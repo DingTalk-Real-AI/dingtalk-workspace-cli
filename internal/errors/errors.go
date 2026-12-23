@@ -397,8 +397,17 @@ func PreserveClassification(err error) bool {
 // unchanged, as do cancellation and deadline errors. Callers must use this at
 // the validation boundary rather than infer categories from error messages.
 func NormalizeValidation(err error, opts ...Option) error {
-	if err == nil || PreserveClassification(err) {
-		return err
+	if PreserveClassification(err) {
+		// A validation boundary may add command-specific options to a foreign
+		// validation error. Keep existing structured failures and all other codes.
+		var typed *Error
+		var coder CategoryCoder
+		if stderrors.As(err, &typed) || !stderrors.As(err, &coder) ||
+			coder.ErrorCategory() != string(CategoryValidation) || coder.ExitCode() != ExitCodeValidation {
+			return err
+		}
+	} else if err == nil {
+		return nil
 	}
 	options := make([]Option, 0, len(opts)+1)
 	options = append(options, WithCause(err))
@@ -423,6 +432,20 @@ type ExitCoder interface {
 	ExitCode() int
 }
 
+// CategoryCoder carries both the wire category and process exit code across package boundaries.
+type CategoryCoder interface {
+	ExitCoder
+	ErrorCategory() string
+}
+
+// IncompletePATError exposes a structured failure for unified output while retaining
+// the original PAT receipt for legacy commands.
+type IncompletePATError interface {
+	RawStderrError
+	ExitCoder
+	IncompleteFailure() *Error
+}
+
 // RawStderrError is implemented by errors that must output raw content
 // directly to stderr, bypassing all CLI formatting (e.g. "Error:" prefix).
 // PAT authorization errors use this to pass JSON through to the desktop runtime.
@@ -433,6 +456,10 @@ type RawStderrError interface {
 
 // ExitCode maps any error to a stable exit code.
 func ExitCode(err error) int {
+	var incomplete IncompletePATError
+	if stderrors.As(err, &incomplete) {
+		return incomplete.ExitCode()
+	}
 	var typed *Error
 	if stderrors.As(err, &typed) {
 		return typed.ExitCode()
@@ -455,8 +482,9 @@ func PrintJSON(w io.Writer, err error) error {
 
 // PrintJSONWithNotice preserves the legacy error shape while adding a system notice.
 func PrintJSONWithNotice(w io.Writer, err error, notice any) error {
+	exitCode := ExitCode(err)
 	errorPayload := map[string]any{
-		"code":     ExitCode(err),
+		"code":     exitCode,
 		"category": category(err),
 		"message":  err.Error(),
 	}
@@ -534,6 +562,11 @@ func PrintJSONWithNotice(w io.Writer, err error, notice any) error {
 		if typed.Cause != nil {
 			errorPayload["cause"] = typed.Cause.Error()
 		}
+	} else if exitCode == ExitCodePermission {
+		// Non-raw permission errors have no structured category. Raw PAT
+		// receipts bypass this renderer and retain their original bytes.
+		errorPayload["category"] = "permission"
+		errorPayload["retryable"] = false
 	}
 	payload := map[string]any{"error": errorPayload}
 	if notice != nil {
@@ -715,6 +748,10 @@ func category(err error) string {
 			return string(CategoryInternal)
 		}
 		return string(typed.Category)
+	}
+	var coder CategoryCoder
+	if stderrors.As(err, &coder) {
+		return coder.ErrorCategory()
 	}
 	return string(CategoryInternal)
 }

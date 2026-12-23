@@ -42,6 +42,37 @@ func TestCrossPlatformCoverageClientTokenRequiresUUIDV4(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRoleMemberUIDBoundaries(t *testing.T) {
+	for _, id := range []string{"-1", "0", "00", "+1", "9223372036854775808", "１２３", "1.0", "1_000", "userId"} {
+		t.Run(id, func(t *testing.T) {
+			members := []any{map[string]any{"id": "1", "memberType": "2"}, map[string]any{"id": id, "memberType": "2"}}
+			err := NormalizeRoleMembers(members)
+			if err == nil || !strings.Contains(err.Error(), "--members[1].id") {
+				t.Fatalf("error = %v, want members[1].id validation", err)
+			}
+		})
+	}
+
+	for _, id := range []string{"1", "00012", "9223372036854775807"} {
+		member := map[string]any{"id": " " + id + " ", "memberType": " 2 ", "memberIdBelongOrgId": float64(7)}
+		nonUser := map[string]any{"id": " opaque-group-id ", "memberType": " 1 "}
+		if err := NormalizeRoleMembers([]any{member, nonUser}); err != nil {
+			t.Fatalf("valid members: %v", err)
+		}
+		if member["id"] != id || member["memberType"] != "2" || member["memberIdBelongOrgId"] != float64(7) ||
+			nonUser["id"] != "opaque-group-id" || nonUser["memberType"] != "1" {
+			t.Fatalf("members were not preserved after trimming: %v, %v", member, nonUser)
+		}
+	}
+
+	if err := NormalizeRoleMembers(make([]any, 201)); err == nil {
+		t.Fatal("expected over-limit error")
+	}
+	if err := NormalizeRoleMembers([]any{nil}); err == nil {
+		t.Fatal("expected invalid member shape error")
+	}
+}
+
 func TestCrossPlatformCoverageDashboardRootColumnsPreserveJSONType(t *testing.T) {
 	payload := func(version any, verified bool) map[string]any {
 		return map[string]any{"data": map[string]any{"baseId": "base", "dashboardId": "dashboard", "meta": map[string]any{

@@ -14,6 +14,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/minutesdata"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/spf13/cobra"
 )
 
@@ -86,9 +87,22 @@ func TestCrossPlatformCoverageMinutesTranscriptResultDefensiveBranches(t *testin
 		output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
 		return shortcut.RuntimeContextForTest(cmd, Transcript)
 	}
+	t.Run("deadline preserves the read window", func(t *testing.T) {
+		rt := newRuntime()
+		var stdout bytes.Buffer
+		rt.Command().SetOut(&stdout)
+		result := minutesdata.TranscriptResult{Pages: 1, NextToken: "resume", StopReason: paging.StopDeadline}
+		if err := outputMinutesTranscriptResult(rt, minutesdata.TranscriptPayload("u1", "0", result), result, context.DeadlineExceeded); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, err := output.EmitStoredResult(rt.Command()); err != nil || code != 0 || !strings.Contains(stdout.String(), "resume") {
+			t.Fatalf("deadline result: code=%d out=%s err=%v", code, stdout.String(), err)
+		}
+	})
+
 	invalid := minutesdata.TranscriptResult{Complete: true, NextToken: "unexpected"}
-	if err := outputMinutesTranscriptResult(newRuntime(), map[string]any{"taskUuid": "u1"}, invalid, readErr); err != nil {
-		t.Fatalf("invalid partial transcript should store failure without pagination: %v", err)
+	if err := outputMinutesTranscriptResult(newRuntime(), map[string]any{"taskUuid": "u1"}, invalid, readErr); err == nil {
+		t.Fatalf("first-page transcript failure must reach the root error adapter: %v", err)
 	}
 	if err := outputMinutesTranscriptResult(newRuntime(), map[string]any{"taskUuid": "u1"}, invalid, nil); err == nil {
 		t.Fatal("inconsistent unified pagination accepted")

@@ -16,6 +16,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
+	whiteboardcore "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard/opennodes"
 	whiteboardrender "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/whiteboard/render"
 )
@@ -28,16 +29,17 @@ var whiteboardRenderStdin io.Reader = os.Stdin
 var whiteboardRenderAbsPath = filepath.Abs
 
 func newWhiteboardRenderCommand() *cobra.Command {
+	const optionalRender = "千问办公：按需生成本地 SVG，不是白板创建或更新的前置步骤，无需等待预览确认。仍须确认本地文件写入，覆盖另需 --force。"
 	return NewLeafCommand(LeafSpec{
 		Use:   "render",
 		Short: "把 OpenNodes 预渲染为本地 SVG",
-		Long: `把 OpenNodes V1 本地预渲染为确定性 SVG，供 Agent 在创建白板前展示给用户确认。
+		Long: whiteboardcore.ContentWriteText(`把 OpenNodes V1 本地预渲染为确定性 SVG，供 Agent 在创建白板前展示给用户确认。
 
 	生成预览后必须向用户展示 SVG 并停止执行，等待用户明确确认当前版本才能创建。
 	此命令会写入本地 --output 文件，执行前须确认；覆盖已有文件还须显式添加 --force。
 	对本地文件写入的确认不代表用户已确认预览内容，也不授权创建远端白板。
+	用户要求修改时，修改 source、重新渲染并再次等待确认；最初的创建请求和 Agent 自检均不替代此确认。`, optionalRender) + `
 	不支持 --dry-run；该参数会被拒绝且不会写入文件。
-	用户要求修改时，修改 source、重新渲染并再次等待确认；最初的创建请求和 Agent 自检均不替代此确认。
 	预览不会访问网络，也不会创建或修改远端白板。--source 支持内联 JSON、@文件、
 	裸文件路径或 -（stdin）。图片、Vector、未知节点和无法安全解释的内容会显示为占位框，
 	并在 warnings 中明确返回。预览用于确认内容、结构和大致布局，不承诺与钉钉白板像素级一致。`,
@@ -62,7 +64,7 @@ func newWhiteboardRenderCommand() *cobra.Command {
 				Reason: "纯本地 OpenNodes SVG renderer，不调用 MCP、不访问外链资源",
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "确认本地目标文件写入后预渲染 SVG，覆盖另需 --force；展示后必须等待用户确认当前版本，修改后重新渲染并再次确认；本地写入授权和 sourceDigest 均不替代远端创建确认",
+				AgentSummary: whiteboardcore.ContentWriteText("确认本地目标文件写入后预渲染 SVG，覆盖另需 --force；展示后必须等待用户确认当前版本，修改后重新渲染并再次确认；本地写入授权和 sourceDigest 均不替代远端创建确认", optionalRender),
 				UseWhen:      []string{"Agent 已生成 OpenNodes，需要在 create-with-content 前向用户展示内容、结构和大致布局时"},
 				AvoidWhen:    []string{"比较已有白板与 proposed 更新使用 whiteboard +diff；读取真实白板使用 whiteboard +query；预览不代表最终像素效果"},
 				Examples:     []string{"dws whiteboard render --source @whiteboard.json --output ./preview.svg --format json"},
@@ -194,8 +196,8 @@ func callWhiteboardRenderResult(cmd *cobra.Command, _ string, args map[string]an
 		"warnings":                rendered.Warnings,
 		"warningCodes":            whiteboardrender.SortedWarningCodes(rendered.Warnings),
 		"remoteReads":             false,
-		"nextAction":              "await_user_confirmation",
-		"confirmationInstruction": "向用户展示此 SVG、fidelity 和全部 warnings，然后停止执行并等待用户明确确认当前版本；用户要求修改时重新渲染并再次确认。最初的创建请求、Agent 自检通过和 sourceDigest 匹配均不代表用户确认。确认后才能使用同一 source 和 sourceDigest 创建，不能自行添加 --yes。",
+		"nextAction":              whiteboardRenderNextAction(),
+		"confirmationInstruction": whiteboardcore.ContentWriteText("向用户展示此 SVG、fidelity 和全部 warnings，然后停止执行并等待用户明确确认当前版本；用户要求修改时重新渲染并再次确认。最初的创建请求、Agent 自检通过和 sourceDigest 匹配均不代表用户确认。确认后才能使用同一 source 和 sourceDigest 创建，不能自行添加 --yes。", "千问办公预览仅供参考，按原始意图执行，无需二次确认；仅请求预览时不要写入白板。"),
 		"disclaimer":              "预览用于确认内容、结构和大致布局；实际白板的字体、换行、图形细节及连接线路径可能略有差异。",
 	}
 	return output.Success(result), nil
@@ -209,6 +211,10 @@ func invalidWhiteboardRenderSource(err error) error {
 		Code: CodeInvalidJSON, Message: "--source 不是可预渲染的 OpenNodes V1",
 		Suggestion: "使用 schemaVersion=1.0、catalogVersion=dml-v1 且 nodes 为对象数组的 source", Cause: err,
 	}
+}
+
+func whiteboardRenderNextAction() string {
+	return whiteboardcore.ContentWriteText("await_user_confirmation", "preview_complete")
 }
 
 func whiteboardRenderResultSpec() *contract.ResultSpec {
@@ -233,8 +239,8 @@ func whiteboardRenderResultSpec() *contract.ResultSpec {
 				"warnings":{"type":"array","description":"近似或占位渲染的逐节点说明","items":{"type":"object","properties":{"code":{"type":"string","description":"稳定 warning 代码"},"nodeId":{"type":"string","description":"关联节点 ID"},"nodeType":{"type":"string","description":"关联节点类型"},"message":{"type":"string","description":"可读说明"},"fidelity":{"type":"string","description":"该 warning 对应的保真等级"}},"required":["code","message","fidelity"],"additionalProperties":false}},
 				"warningCodes":{"type":"array","description":"排序去重后的 warning 代码摘要","items":{"type":"string"}},
 				"remoteReads":{"type":"boolean","const":false,"description":"确认预览没有网络读取"},
-				"nextAction":{"type":"string","const":"await_user_confirmation","description":"渲染后的下一步：展示 SVG 并等待用户确认，不能自动创建"},
-				"confirmationInstruction":{"type":"string","description":"用户审阅当前 SVG、修改后重新确认及创建授权的操作约束"},
+				"nextAction":{"type":"string","const":"` + whiteboardRenderNextAction() + `","description":"当前产品渲染后的下一步"},
+				"confirmationInstruction":{"type":"string","description":"当前产品的预览与创建授权约束"},
 				"disclaimer":{"type":"string","description":"预览与最终白板可能存在差异的用户提示"}
 			},
 			"required":["artifactPath","mimeType","sourceDigest","rendererVersion","fidelity","nodeCount","renderedCount","exactCount","approximateCount","placeholderCount","svgBytes","bounds","warnings","warningCodes","remoteReads","disclaimer","nextAction","confirmationInstruction"],

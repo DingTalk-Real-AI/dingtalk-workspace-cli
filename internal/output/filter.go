@@ -146,12 +146,24 @@ func filterSlice(items []any, wanted map[string]bool) []any {
 // normalised payload. Multiple result values (e.g. from `.[]`) are
 // each written as indented JSON followed by a newline.
 func ApplyJQ(w io.Writer, payload any, expr string) error {
+	return applyJQ(w, io.Discard, payload, expr)
+}
+
+const reasonInvalidOutputFilter = "invalid_output_filter"
+
+func applyJQ(w, stderr io.Writer, payload any, expr string) error {
 	query, err := gojq.Parse(expr)
 	if err != nil {
-		return apperrors.NewValidation(fmt.Sprintf("invalid --jq expression: %v", err))
+		return apperrors.NewValidation(fmt.Sprintf("invalid --jq expression: %v", err),
+			apperrors.WithReason(reasonInvalidOutputFilter))
 	}
 
 	normalised := toGeneric(payload)
+	if stderr != io.Discard {
+		if hint := jqMissHint(query, normalised); hint != "" {
+			defer func() { _, _ = fmt.Fprintln(stderr, "[WARN] "+hint) }()
+		}
+	}
 	iter := query.Run(normalised)
 
 	first := true
@@ -161,7 +173,8 @@ func ApplyJQ(w io.Writer, payload any, expr string) error {
 			break
 		}
 		if err, isErr := value.(error); isErr {
-			return apperrors.NewValidation(fmt.Sprintf("--jq evaluation error: %v", err))
+			return apperrors.NewValidation(fmt.Sprintf("--jq evaluation error: %v", err),
+				apperrors.WithReason(reasonInvalidOutputFilter))
 		}
 		if !first {
 			if _, err := fmt.Fprintln(w); err != nil {

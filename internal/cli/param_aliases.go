@@ -35,6 +35,7 @@ import (
 type ParamAliasEntry struct {
 	CLIPath   string            `json:"cli_path"`
 	Aliases   map[string]string `json:"aliases,omitempty"`
+	Hints     map[string]string `json:"hints,omitempty"`
 	Blocked   []string          `json:"blocked,omitempty"`
 	Ambiguous []string          `json:"ambiguous,omitempty"`
 }
@@ -335,6 +336,22 @@ func reduceLeafParamAliases(path string, realByMorph map[string][]realFlag, conc
 		delete(blockedSet, ma)
 		ambiguous = append(ambiguous, ma)
 	}
+	// Hints also protect the token from sticky-value and typo correction.
+	// Reject overlapping declarations instead of changing alias precedence.
+	var hints map[string]string
+	if len(ov.Hints) > 0 {
+		hints = make(map[string]string, len(ov.Hints))
+		for name, message := range ov.Hints {
+			key := cmdutil.Morph(name)
+			if !paramFlagTokenPattern.MatchString(name) || strings.TrimSpace(message) == "" ||
+				len(realByMorph[key]) != 0 || aliasMap[key] != "" || containsParamAlias(ambiguous, key) || hints[key] != "" {
+				problems = append(problems, fmt.Sprintf("command %q invalid or conflicting hint for %q", path, name))
+				continue
+			}
+			hints[key] = strings.TrimSpace(message)
+			blockedSet[key] = true
+		}
+	}
 	blocked := make([]string, 0, len(blockedSet))
 	for b := range blockedSet {
 		blocked = append(blocked, b)
@@ -346,6 +363,7 @@ func reduceLeafParamAliases(path string, realByMorph map[string][]realFlag, conc
 	return &ParamAliasEntry{
 		CLIPath:   path,
 		Aliases:   aliasMap,
+		Hints:     hints,
 		Blocked:   sortedUnique(blocked),
 		Ambiguous: sortedUnique(ambiguous),
 	}, problems

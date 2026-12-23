@@ -15,12 +15,12 @@ package smart
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -100,7 +100,7 @@ var AtMe = shortcut.Shortcut{
 		{Name: "days", Type: shortcut.FlagInt, Desc: "回溯天数（默认 7）；--days 必须在 1-3650 之间", Default: "7", Required: false},
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页返回数量（默认 50）；--limit 必须大于 0", Default: "50"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，翻页传上次的 nextCursor", Default: "0"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿 nextCursor 自动读取全部 @我 消息；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿 nextCursor 自动读取全部 @我 消息；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 		{Name: "no-reactions", Type: shortcut.FlagBool, Desc: "不输出消息 reaction（默认输出）"},
 	}, shortcut.AutoPageControlFlags()...), chatshortcut.MessageResourceDownloadFlags()...),
@@ -135,9 +135,9 @@ func executeAtMe(rt *shortcut.RuntimeContext) error {
 	// Step 1 — look-back window [now-Nd, now] in epoch millis. Validation has
 	// already constrained days to the published 1-3650 range.
 	days := rt.Int("days")
-	now := time.Now()
-	startMs := now.AddDate(0, 0, -days).UnixMilli()
-	endMs := now.UnixMilli()
+	start, end := shortcut.LookbackWindow(time.Now(), days)
+	startMs := start.UnixMilli()
+	endMs := end.UnixMilli()
 
 	// Step 2 — search @me messages. startTime/endTime/limit/cursor and the
 	// first-page defaults (limit 50, cursor "0") mirror
@@ -169,6 +169,7 @@ func executeAtMe(rt *shortcut.RuntimeContext) error {
 		payload = atMePayload(items, !rt.Bool("no-reactions"))
 		chatmsg.ApplyPagination(payload, data)
 		payload["pagesFetched"] = 1
+		payload["warnings"] = []string{}
 		chatmsg.MergeDecryptLedger(payload, decryptLedger)
 		if payload["complete"] == true {
 			payload["stopReason"] = "source_complete"
@@ -196,10 +197,7 @@ func executeAtMe(rt *shortcut.RuntimeContext) error {
 		payload["messages"] = []map[string]any{}
 		payload["items"] = []map[string]any{}
 	}
-	if err := rt.Output(payload); err != nil {
-		return err
-	}
-	return readErr
+	return chatshortcut.OutputList(rt, payload, readErr)
 }
 
 func validateAtMe(rt *shortcut.RuntimeContext) error {
@@ -207,7 +205,7 @@ func validateAtMe(rt *shortcut.RuntimeContext) error {
 		return err
 	}
 	days := rt.Int("days")
-	if days < 1 || days > 3650 {
+	if days < 1 || days > shortcut.MaxLookbackDays {
 		return localChatOptionError("invalid_lookback_window", "+at-me 的 --days 必须在 1-3650 之间", "--days")
 	}
 	if rt.Int("limit") <= 0 {
@@ -238,151 +236,35 @@ func atMePayload(items []map[string]any, includeReactions bool) map[string]any {
 }
 
 func readAllAtMePages(rt *shortcut.RuntimeContext, baseParams map[string]any) (map[string]any, []map[string]any, error) {
-	pageLimit := defaultChatPageLimit(rt.Int("page-limit"), atMeDefaultPageLimit)
-	cursor := strings.TrimSpace(fmt.Sprint(baseParams["cursor"]))
-	if cursor == "" || cursor == "<nil>" {
+	cursor := atMeCursorString(baseParams["cursor"])
+	if cursor == "" {
 		cursor = "0"
 	}
-	seenCursors := map[string]bool{cursor: true}
-	seenMessages := map[string]bool{}
-	allItems := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	complete := false
-	hasMore := false
-	nextCursor := ""
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	truncatedByResultLimit := false
-	paginationKnown := true
-
-	for pagesFetched < pageLimit {
-		if pagesFetched > 0 {
-			if err := shortcut.WaitAutoPageDelay(rt); err != nil {
-				failures = append(failures, map[string]any{
-					"page": pagesFetched + 1, "stage": "delay", "cursor": cursor, "error": err.Error(),
-				})
-				stopReason = "delay_interrupted"
-				break
+	size, _ := baseParams["limit"].(int)
+	items, payload, err := chatshortcut.ReadCursorList(rt, chatshortcut.CursorList[string]{
+		Product: "chat", Tool: "search_at_me_message", Label: "@我消息", Size: size, Initial: cursor,
+		Params: func(size int, next string) map[string]any {
+			if next == "" {
+				next = cursor
 			}
-		}
-		params := make(map[string]any, len(baseParams))
-		for key, value := range baseParams {
-			params[key] = value
-		}
-		pageSize, _ := baseParams["limit"].(int)
-		params["limit"] = shortcut.AutoPageRequestSize(rt, pageSize, len(allItems))
-		params["cursor"] = cursor
-		data, err := rt.CallMCPData("chat", "search_at_me_message", params)
-		if err != nil {
-			if pagesFetched == 0 {
-				return nil, nil, err
-			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "cursor": cursor, "error": err.Error(),
-			})
-			stopReason = "read_failure"
-			break
-		}
-		pagesFetched++
-		pageItems := atMeMessageItems(data)
-		overflowOnPage := false
-		for _, item := range pageItems {
-			id := chatmsg.StableMessageID(item)
-			if id != "" && seenMessages[id] {
-				continue
-			}
-			if id != "" {
-				seenMessages[id] = true
-			}
-			if maxItems := rt.Int("max-items"); maxItems > 0 && len(allItems) >= maxItems {
-				truncatedByResultLimit = true
-				overflowOnPage = true
-				continue
-			}
-			allItems = append(allItems, item)
-		}
-
-		page := chatmsg.Pagination(data)
-		pageHasMore, known := page["hasMore"].(bool)
-		if !known {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "@我消息下层未返回可靠的 hasMore，无法证明结果完整",
-			})
-			paginationKnown = false
-			stopReason = "pagination_error"
-			break
-		}
-		hasMore = pageHasMore
-		if overflowOnPage {
-			hasMore = true
-			nextCursor = ""
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "@我消息下层返回条数超过请求的剩余额度，无法生成不跳项的安全续页游标",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if !hasMore {
-			complete = true
-			nextCursor = ""
-			stopReason = "source_complete"
-			break
-		}
-		nextCursor = atMeCursorString(page["nextCursor"])
-		if nextCursor == "" || seenCursors[nextCursor] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "@我消息下层返回 hasMore=true，但 nextCursor 缺失、无效或未前进",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
-		if maxItems := rt.Int("max-items"); maxItems > 0 && len(allItems) >= maxItems {
-			truncatedByResultLimit = true
-			stopReason = "result_limit"
-			break
-		}
+			params := maps.Clone(baseParams)
+			params["limit"], params["cursor"] = size, next
+			return params
+		},
+		Rows: atMeMessageItems, ID: chatmsg.StableMessageID,
+		Cursor: func(value any) (string, string) {
+			next := atMeCursorString(value)
+			return next, next
+		},
+	})
+	if payload == nil {
+		return nil, nil, err
 	}
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit && !truncatedByResultLimit {
-		truncatedByPageLimit = true
-		stopReason = "page_limit"
-	}
-
-	decryptLedger := chatmsg.DecryptChatMessageItems(rt.Command().Context(), rt, allItems)
-	payload := atMePayload(allItems, !rt.Bool("no-reactions"))
-	payload["pagesFetched"] = pagesFetched
-	payload["paginationKnown"] = paginationKnown
-	payload["complete"] = complete && len(failures) == 0
-	payload["hasMore"] = hasMore
-	payload["stopReason"] = stopReason
-	payload["truncatedByPageLimit"] = truncatedByPageLimit
-	payload["truncatedByResultLimit"] = truncatedByResultLimit
-	payload["failedCount"] = len(failures)
-	payload["failures"] = failures
-	payload["partial"] = len(failures) > 0 && len(allItems) > 0
-	chatmsg.ApplyTruncation(payload)
-	if hasMore && nextCursor != "" {
-		payload["nextCursor"] = nextCursor
-	}
-	chatmsg.MergeDecryptLedger(payload, decryptLedger)
-	if len(failures) == 0 {
-		return payload, allItems, nil
-	}
-	return payload, allItems, apperrors.NewAPI(
-		fmt.Sprintf("@我消息分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-		apperrors.WithOperation("chat/search_at_me_message"),
-		apperrors.WithReason("at_me_incomplete"),
-		apperrors.WithOrigin("mcp_gateway"),
-		apperrors.WithFailureStage("pagination"),
-		apperrors.WithExecutionStarted(true),
-		apperrors.WithRetryable(true),
-		apperrors.WithHint("请根据 failures 和 nextCursor 重试"),
-	)
+	decryptLedger := chatmsg.DecryptChatMessageItems(rt.Command().Context(), rt, items)
+	out := atMePayload(items, !rt.Bool("no-reactions"))
+	maps.Copy(out, payload)
+	chatmsg.MergeDecryptLedger(out, decryptLedger)
+	return out, items, err
 }
 
 func atMeCursorString(value any) string {

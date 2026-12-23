@@ -11,7 +11,6 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -393,13 +392,11 @@ func runtimeToolSpecFromContractFinal(entry runtimeSchemaEntry, final contract.C
 
 	provenance := contractFinalProvenance(identity, title, description, titleProv, descriptionProv, safety, interfaceSpec, selection, final.DryRun)
 
-	result, pagination := final.Result, final.Pagination
-	if !output.UsesUnifiedResult(entry.Command) {
-		// ResultSpec describes the unified envelope data value and PaginationSpec
-		// describes meta.pagination. Keep both declarations internal while a
-		// command still emits legacy bytes or only shadow-validates the new
-		// contract; publishing them early makes Schema disagree with runtime.
-		result, pagination = nil, nil
+	publishParameterAliases(entry.Command, identity.PrimaryCLIPath, parameters)
+	result, pagination := publishResponse(entry.Command, identity.PrimaryCLIPath, final.Result, final.Pagination)
+	rateLimit := final.RateLimit
+	if rateLimit == nil {
+		rateLimit = serviceLimits(identity.PrimaryCLIPath, interfaceSpec)
 	}
 
 	return ToolSpecFromRuntime(RuntimeToolSpecInput{
@@ -415,6 +412,7 @@ func runtimeToolSpecFromContractFinal(entry runtimeSchemaEntry, final contract.C
 		Wait:            final.Wait,
 		Result:          result,
 		Pagination:      pagination,
+		RateLimit:       rateLimit,
 		Safety:          safety,
 		Interface:       interfaceSpec,
 		Selection:       selection,

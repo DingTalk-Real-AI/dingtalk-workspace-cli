@@ -223,7 +223,10 @@ func TestCrossPlatformCoverageSmartMailPaginationOutputAndIdentitySchema(t *test
 	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"complete", "hasMore", "nextCursor"} {
+	if envelope.Data["complete"] != false || envelope.Data["stopReason"] != "single_page" || envelope.Data["warnings"] == nil {
+		t.Fatalf("outcome=%v", envelope.Data)
+	}
+	for _, field := range []string{"hasMore", "nextCursor"} {
 		if _, exists := envelope.Data[field]; exists {
 			t.Fatalf("pagination field %s leaked into business data", field)
 		}

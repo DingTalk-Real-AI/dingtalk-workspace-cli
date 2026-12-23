@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +30,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -392,11 +394,23 @@ func projectChatMessagesPayloadWithLedger(data map[string]any, search bool, ledg
 }
 
 func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string]any) map[string]any {
+	return decryptProjectedChatMessagesByIdentity(cmd, items, "")
+}
+
+// decryptProjectedChatMessagesByIdentity decrypts encrypted message items in
+// place before projection, mirroring the atomic helpers chat read path. It
+// returns the decrypt ledger payload fields, or nil when decryption must not
+// run (dry-run, missing runtime, or a stub build without the SafeChat backend).
+// It never returns an error: per-message failures land in the ledger and the
+// command exit code stays unchanged. Messages that carry no conversation
+// identity fall back to fallbackConversationID, because grouped search
+// responses keep that identity on the group rather than each message.
+func decryptProjectedChatMessagesByIdentity(cmd *cobra.Command, items []map[string]any, fallbackConversationID string) map[string]any {
 	if cmd == nil || commandBoolFlag(cmd, "dry-run") ||
 		chatCryptoClient == nil || chatCryptoClient.BackendReady == nil || !chatCryptoClient.BackendReady() {
 		return nil
 	}
-	batchItems, targets := chatmsg.CollectDecryptItems(items, false)
+	batchItems, targets := chatmsg.CollectDecryptItemsWithFallback(items, false, fallbackConversationID)
 	decryptCandidateCount := len(batchItems)
 	batchItems, policyFailures := filterProjectedDecryptItemsByPolicy(cmd, batchItems)
 	ledger := map[string]any{
@@ -486,6 +500,61 @@ func firstNonEmptyLiteral(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// decryptChatMessageRangeAllEnvelope decrypts encrypted messages of a
+// search_messages_by_time_range response in place, before the collections are
+// projected. Grouped responses keep the conversation identity on the group, so
+// each group decrypts with its own openConversationId as the fallback identity
+// for messages that carry none. The per-group ledgers are merged into one
+// decrypt ledger, which is returned; nil when decryption did not run or found
+// nothing to decrypt. Plaintext writes land on the original message maps, so
+// the shallow-cloned legacy and unified projections both observe them.
+func decryptChatMessageRangeAllEnvelope(cmd *cobra.Command, payload map[string]any) map[string]any {
+	if cmd == nil || payload == nil || commandBoolFlag(cmd, "dry-run") ||
+		chatCryptoClient == nil || chatCryptoClient.BackendReady == nil || !chatCryptoClient.BackendReady() {
+		return nil
+	}
+	ledger := map[string]any{}
+	decryptChatMessageRangeRoot(cmd, payload, ledger)
+	if result, ok := payload["result"].(map[string]any); ok {
+		decryptChatMessageRangeRoot(cmd, result, ledger)
+	}
+	if len(ledger) == 0 {
+		return nil
+	}
+	return ledger
+}
+
+func decryptChatMessageRangeRoot(cmd *cobra.Command, root map[string]any, ledger map[string]any) {
+	if groups, ok := chatMessageMapItems(root["conversationMessagesList"]); ok {
+		for _, group := range groups {
+			messages, ok := chatMessageMapItems(group["messages"])
+			if !ok {
+				continue
+			}
+			mergeChatMessageRangeDecryptLedger(ledger,
+				decryptProjectedChatMessagesByIdentity(cmd, messages, chatGroupConversationID(group)))
+		}
+		return
+	}
+	if messages, ok := chatMessageMapItems(root["messages"]); ok {
+		mergeChatMessageRangeDecryptLedger(ledger, decryptProjectedChatMessagesByIdentity(cmd, messages, ""))
+	}
+}
+
+func mergeChatMessageRangeDecryptLedger(ledger, groupLedger map[string]any) {
+	if candidates, _ := groupLedger["decryptCandidateCount"].(int); candidates > 0 {
+		chatmsg.MergeDecryptLedger(ledger, groupLedger)
+	}
+}
+
+func chatGroupConversationID(group map[string]any) string {
+	value := strings.TrimSpace(fmt.Sprint(group["openConversationId"]))
+	if value == "<nil>" {
+		return ""
+	}
+	return value
 }
 
 func projectExistingChatMessageCollections(data map[string]any) map[string]any {
@@ -1099,86 +1168,57 @@ func runConversationScopedMessageSearchWithProjector(
 	}
 	messages := make([]map[string]any, 0, capacity)
 	seenMessageIDs := map[string]struct{}{}
-	pagesFetched := 0
-	hasMore := false
-	truncatedWithinPage := false
-	var nextCursor any
-
-	for pagesFetched < pageLimit && (resultLimit == 0 || len(messages) < resultLimit) {
-		requestLimit := pageSize
+	read := paging.FetchAll(cmd.Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		args := cloneStringAnyMap(scanArgs)
 		if !opts.pageAll {
-			requestLimit = resultLimit - len(messages)
+			args["limit"] = resultLimit - len(messages)
 		}
-		scanArgs["limit"] = requestLimit
-		scanArgs["cursor"] = cursor
-		text, err := CallMCPToolTextOnServer(serverID, toolName, scanArgs)
+		args["cursor"] = cursor
+		text, err := CallMCPToolTextOnServerContext(ctx, serverID, toolName, args)
 		if err != nil {
-			return err
+			return paging.Page{}, err
 		}
 		var data map[string]any
 		if err := unmarshalJSONUseNumber(text, &data); err != nil {
-			return apperrors.NewInternal(
-				fmt.Sprintf("解析 %s 返回失败: %v", toolName, err),
-				apperrors.WithReason("search_response_invalid"),
-			)
+			return paging.Page{}, apperrors.NewInternal(fmt.Sprintf("解析 %s 返回失败: %v", toolName, err), apperrors.WithReason("search_response_invalid"))
 		}
-		pagesFetched++
-
 		pageMessages := chatmsg.SearchItems(data)
-		pageMessages, unverifiableMessageIDs := chatmsg.FilterConversationScope(pageMessages, conversationIDs)
-		if len(unverifiableMessageIDs) > 0 {
-			return nativeSearchScopeUnverifiedError(conversationIDs, unverifiableMessageIDs)
+		page := paging.Page{RawCount: len(pageMessages)}
+		pageMessages, unverified := chatmsg.FilterConversationScope(pageMessages, conversationIDs)
+		if len(unverified) > 0 {
+			return paging.Page{}, nativeSearchScopeUnverifiedError(conversationIDs, unverified)
 		}
-		for index, message := range pageMessages {
-			messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
-			if messageID != "" && messageID != "<nil>" {
-				if _, exists := seenMessageIDs[messageID]; exists {
+		evidence := chatmsg.Pagination(data)
+		more, known := evidence["hasMore"].(bool)
+		if !known {
+			return paging.Page{}, apperrors.NewAPI("搜索服务未返回可靠的 hasMore，无法安全完成会话范围过滤", apperrors.WithReason("search_conversation_scope_pagination_unknown"), apperrors.WithRetryable(false))
+		}
+		page.Exhausted = !more
+		if more {
+			page.NextCursor = cleanSearchCursor(evidence["nextCursor"])
+			if page.NextCursor == "" || page.NextCursor == cursor {
+				return paging.Page{}, apperrors.NewAPI("搜索服务声称仍有更多结果，但 nextCursor 缺失或未前进", apperrors.WithReason("search_conversation_scope_cursor_stalled"), apperrors.WithRetryable(false))
+			}
+		}
+		for _, message := range pageMessages {
+			id := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
+			if id != "" && id != "<nil>" {
+				if _, exists := seenMessageIDs[id]; exists {
 					continue
 				}
-				seenMessageIDs[messageID] = struct{}{}
+				seenMessageIDs[id] = struct{}{}
 			}
 			messages = append(messages, message)
-			if resultLimit > 0 && len(messages) == resultLimit {
-				truncatedWithinPage = index < len(pageMessages)-1
-				break
-			}
+			page.Collected++
 		}
-
-		page := chatmsg.Pagination(data)
-		hasMoreValue, paginationKnown := page["hasMore"].(bool)
-		if !paginationKnown {
-			return apperrors.NewAPI(
-				"搜索服务未返回可靠的 hasMore，无法安全完成会话范围过滤",
-				apperrors.WithReason("search_conversation_scope_pagination_unknown"),
-				apperrors.WithRetryable(false),
-			)
-		}
-		hasMore = hasMoreValue || truncatedWithinPage
-		nextCursor = page["nextCursor"]
-		if !hasMore {
-			break
-		}
-		if truncatedWithinPage {
-			break
-		}
-		next := cleanSearchCursor(nextCursor)
-		if next == "" || next == cursor {
-			return apperrors.NewAPI(
-				"搜索服务声称仍有更多结果，但 nextCursor 缺失或未前进",
-				apperrors.WithReason("search_conversation_scope_cursor_stalled"),
-				apperrors.WithRetryable(false),
-			)
-		}
-		if resultLimit > 0 && len(messages) >= resultLimit {
-			break
-		}
-		cursor = next
-		if opts.pageAll && opts.delayMS > 0 {
-			if err := sleepPagedCommandDelay(cmd.Context(), time.Duration(opts.delayMS)*time.Millisecond); err != nil {
-				return err
-			}
-		}
+		return page, nil
+	}, paging.Options{InitialCursor: cursor, PageLimit: pageLimit, MaxItems: resultLimit, InterPageDelay: time.Duration(opts.delayMS) * time.Millisecond})
+	failure := PagingError(read, serverID+"/"+toolName)
+	if read.Pages == 0 {
+		return failure
 	}
+	messages = messages[:read.Items]
+	hasMore, nextCursor, pagesFetched := !read.Complete, read.LastCursor, read.Pages
 
 	result := map[string]any{
 		"conversationMessagesList": chatmsg.GroupSearchMessages(messages),
@@ -1186,7 +1226,7 @@ func runConversationScopedMessageSearchWithProjector(
 		"complete":                 !hasMore,
 		"pagesFetched":             pagesFetched,
 	}
-	if hasMore && nextCursor != nil && cleanSearchCursor(nextCursor) != "" {
+	if hasMore && nextCursor != "" {
 		result["nextCursor"] = nextCursor
 	}
 	payload := map[string]any{
@@ -1208,7 +1248,8 @@ func runConversationScopedMessageSearchWithProjector(
 			"pages":      pagesFetched,
 			"total":      len(messages),
 		}
-		if truncatedWithinPage {
+		AddPagingOutcome(paging, read)
+		if read.TruncatedWithinPage {
 			paging["truncatedWithinPage"] = true
 			paging["resumeCursorReliable"] = false
 		}
@@ -1217,7 +1258,8 @@ func runConversationScopedMessageSearchWithProjector(
 	if projectResult != nil {
 		payload = projectResult(payload)
 	}
-	return writeCommandPayload(cmd, payload)
+	AddPagingOutcome(payload, read)
+	return writeChatRead(cmd, payload, read, failure)
 }
 
 func writeConversationScopedSearchPreview(
@@ -1715,10 +1757,12 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 			deps.Out.PrintRaw(text)
 			return nil
 		}
+		decryptLedger := decryptChatMessageRangeAllEnvelope(cmd, data)
 		legacyProjected := projectExistingChatMessageCollections(data)
 		if omitReactions {
 			stripChatReactionFields(legacyProjected)
 		}
+		chatmsg.MergeDecryptLedger(legacyProjected, decryptLedger)
 		projected := pagedCommandResultProjection(legacyProjected, cfg)
 		meta, metaErr := chatMessageRangeAllFrameworkMeta(projected)
 		if metaErr != nil {
@@ -1754,7 +1798,9 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 	}
 	legacyProject := cfg.ProjectResult
 	cfg.ProjectResult = func(payload map[string]any) map[string]any {
+		decryptLedger := decryptChatMessageRangeAllEnvelope(cmd, payload)
 		payload = legacyProject(payload)
+		chatmsg.MergeDecryptLedger(payload, decryptLedger)
 		if omitReactions {
 			stripChatReactionFields(payload)
 		}
@@ -1858,7 +1904,10 @@ func projectChatMessageRangeAllPayload(payload, requestArgs map[string]any, omit
 	payload["truncated"] = truncated
 	payload["failedCount"] = len(failures)
 	payload["failures"] = failures
-	payload["partial"] = partial || (len(failures) > 0 && messageCount > 0)
+	decryptFailedCount := chatResultInt(payload["decryptFailedCount"])
+	payload["partial"] = partial ||
+		(len(failures) > 0 && messageCount > 0) ||
+		(decryptFailedCount > 0 && messageCount > 0)
 	payload["queryRange"] = map[string]any{
 		"start": requestArgs["startTime"],
 		"end":   requestArgs["endTime"],
@@ -2135,6 +2184,131 @@ func normalizeChatGroupTypeFlag(cmd *cobra.Command) (string, error) {
 	}
 }
 
+func chatPagingOptions(cmd *cobra.Command) (pagedCommandOptions, error) {
+	opts, err := readPagedCommandOptions(cmd)
+	if err != nil {
+		return opts, apperrors.NewValidation(err.Error())
+	}
+	if !opts.pageAll && cmd.Flags().Changed("page-limit") {
+		return opts, apperrors.NewValidation("--page-limit 仅与 --page-all 一起使用")
+	}
+	return opts, nil
+}
+
+// search_groups may return a bare result array with top-level paging,
+// whereas list_my_groups_pagination usually nests both under result.
+// Normalize only auto reads. Single-page callers keep their original wire shape.
+func parseChatGroupsPage(text string) (map[string]any, []any, any, bool, error) {
+	var data map[string]any
+	if err := unmarshalJSONUseNumber(text, &data); err != nil {
+		return nil, nil, nil, false, apperrors.NewAPI("群列表响应不是有效 JSON", apperrors.WithCause(err))
+	}
+	info := chatmsg.Pagination(data)
+	more, known := info["hasMore"].(bool)
+	if !known {
+		return nil, nil, nil, false, apperrors.NewAPI("群列表缺少 hasMore，无法证明结果完整")
+	}
+	for _, path := range []string{"result.groups", "result.conversations", "result.chats", "result.items", "result.list", "result", "data.groups", "groups", "items", "list"} {
+		raw, _ := getJSONPath(data, path)
+		if items, ok := raw.([]any); ok {
+			result := map[string]any{"groups": items, "hasMore": more}
+			return map[string]any{"result": result}, items, info["nextCursor"], more, nil
+		}
+	}
+	return nil, nil, nil, false, apperrors.NewAPI("群列表响应缺少群集合")
+}
+
+func runPagedChatGroups(cmd *cobra.Command, tool string, args map[string]any) error {
+	opts, err := chatPagingOptions(cmd)
+	if err != nil {
+		return err
+	}
+	cfg := PagedMCPCommandConfig{
+		ServerID: "im", ToolName: tool, ParsePage: parseChatGroupsPage, ItemPath: "result.groups", ItemIdentityPath: "openConversationId",
+		CursorPath: "result.nextCursor", HasMorePath: "result.hasMore", CursorArg: "cursor", PageSizeArg: "limit",
+		BuildArgs: func(*cobra.Command) (map[string]any, error) { return args, nil },
+		Fallback:  func(params map[string]any) error { return callMCPToolOnServer("im", tool, params) },
+	}
+	if tool == "search_groups" && opts.pageAll && args["cursor"] == "0" && !deps.Caller.DryRun() {
+		return runChatGroupSearchWindow(cmd, cfg, opts, args)
+	}
+	return RunPagedMCPCommand(cmd, cfg)
+}
+
+// Legacy search_groups may report a full first window as exhausted. A wider
+// read must share the page, item, delay and deadline budgets with normal pages.
+func runChatGroupSearchWindow(cmd *cobra.Command, cfg PagedMCPCommandConfig, opts pagedCommandOptions, args map[string]any) error {
+	const maxWindow = 100
+	items := newPagedCollection(cfg)
+	var envelope map[string]any
+	result := paging.FetchAll(cmd.Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		// The engine starts at "". Reserve "0" for a same-origin probe.
+		request := maps.Clone(args)
+		if cursor == "0" {
+			request["limit"] = maxWindow
+		} else {
+			if cursor != "" {
+				request["cursor"] = cursor
+			}
+			clampPagedCommandPageSize(request, "limit", opts.maxItems-items.Total())
+		}
+		size := request["limit"].(int)
+		text, err := callMCPToolReturnTextOnServer(ctx, cfg.ServerID, cfg.ToolName, request)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		parsed, rows, raw, more, err := parseChatGroupsPage(text)
+		if err != nil {
+			return paging.Page{StopReason: paging.StopInvalidPagination}, err
+		}
+		before := items.Total()
+		if err := items.Add(rows); err != nil {
+			// A malformed row rejects the entire response, including its prefix.
+			items.items = items.items[:before]
+			return paging.Page{StopReason: paging.StopBadItems}, apperrors.NewAPI("群搜索结果缺少稳定会话 ID", apperrors.WithCause(err))
+		}
+		envelope = parsed
+		page := paging.Page{RawCount: len(rows), Collected: items.Total() - before}
+		next := cursorValueKey(raw, cfg.CursorKind)
+		switch {
+		case more:
+			page.NextCursor = next
+			if next == "" {
+				page.StopReason = paging.StopMissingCursor
+			}
+		case (cursor == "" || cursor == "0") && next == "" && len(rows) >= size:
+			if size < maxWindow {
+				page.NextCursor = "0"
+			} else {
+				page.StopReason = paging.StopInvalidPagination
+			}
+		default:
+			page.Exhausted = true
+		}
+		return page, nil
+	}, paging.Options{PageLimit: opts.pageLimit, MaxItems: opts.maxItems, InterPageDelay: time.Duration(opts.delayMS) * time.Millisecond})
+
+	// A probe repeats the first request. It is never a continuation token.
+	if result.LastCursor == "0" {
+		result.LastCursor, result.HasMore = "", false
+	}
+	failure := PagingError(result, "im/search_groups")
+	if envelope == nil {
+		return PagedFailureForCommand(cmd, failure, nil)
+	}
+	if result.TruncatedWithinPage {
+		items.Truncate(opts.maxItems)
+	}
+	if failure == nil && (result.StopReason == paging.StopMissingCursor || result.StopReason == paging.StopInvalidPagination) {
+		failure = apperrors.NewAPI("群搜索未返回可靠的分页游标，无法确认结果完整", apperrors.WithOperation("im/search_groups"), apperrors.WithFailureStage("pagination"))
+	}
+	payload := buildPagedCommandResult(envelope, cfg, items, result, result.LastCursor, failure)
+	if failure != nil {
+		return returnPagedCommandFailure(cmd, cfg, payload, payload, result, failure)
+	}
+	return writePagedCommandResult(cmd, cfg, payload, payload, result)
+}
+
 func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	keyword := flagOrFallback(cmd, "query", "keyword", "name", "group")
 	if len(args) == 1 {
@@ -2163,7 +2337,7 @@ func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	if groupType != "" {
 		toolArgs["groupType"] = groupType
 	}
-	return callMCPToolOnServer("im", "search_groups", toolArgs)
+	return runPagedChatGroups(cmd, "search_groups", toolArgs)
 }
 
 func newChatGroupSearchCommand(hidden bool) *cobra.Command {
@@ -2171,7 +2345,7 @@ func newChatGroupSearchCommand(hidden bool) *cobra.Command {
 		Use:    "search [query]",
 		Short:  "根据关键词搜索群聊",
 		Hidden: hidden,
-		Long: `根据关键词搜索群聊列表。分页参数 --limit（默认 20）和 --cursor（默认 "0"）始终传递；hasMore=true 时用返回的 nextCursor 作为下次 --cursor 继续翻页。
+		Long: `根据关键词搜索群聊列表。默认单页，--page-all 时检查 paging.complete、stopReason、warnings，--page-limit 仅与 --page-all 一起使用。首窗已满却无后续游标且服务端声明结束时，用 100 条复查一次，计入页数上限。分页参数 --limit（默认 20）和 --cursor（默认 "0"）始终传递；hasMore=true 时用返回的 nextCursor 作为下次 --cursor 继续翻页。
 
 注意：
 1. query 不要拆分得太细，应使用群名称中连续的核心词作为关键词（如群名"项目冲刺群"应搜"项目冲刺"而非拆成"项目"+"冲刺"分别搜索）。
@@ -2197,6 +2371,7 @@ func newChatGroupSearchCommand(hidden bool) *cobra.Command {
 	cmd.Flags().String("cursor", "0", "分页游标（默认 \"0\"，翻页传 nextCursor）")
 	cmd.Flags().Bool("exclude-muted", false, "是否排除已设置免打扰的群聊（默认 false）")
 	cmd.Flags().String("group-type", "", "按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；不传保持原范围")
+	AddPagedMCPFlags(cmd)
 	return cmd
 }
 
@@ -5106,6 +5281,15 @@ func newChatCommand() *cobra.Command {
 				return err
 			}
 			toolArgs["forward"] = forward
+			opts, err := chatPagingOptions(cmd)
+			if err != nil {
+				return err
+			}
+			if opts.pageAll {
+				return runThreadPages(cmd, "list_topic_replies", toolArgs, forward, "replies", func(items []map[string]any) map[string]any {
+					return projectAtomicThreadRepliesPayload(items, toolArgs["openconversationId"].(string), mustGetFlag(cmd, "topic-id"))
+				})
+			}
 			return callMCPTool("list_topic_replies", toolArgs)
 		},
 	}
@@ -6117,6 +6301,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	_ = chatBotSearchCmd.Flags().MarkHidden("limit")
 	chatBotSearchCmd.Flags().String("name", "", "按名称搜索")
 
+	AddPagedMCPFlags(chatMessageListTopicRepliesCmd)
 	chatMessageListTopicRepliesCmd.Flags().String("conversation-id", "", "群会话 openconversationId (必填)")
 	_ = chatMessageListTopicRepliesCmd.MarkFlagRequired("conversation-id")
 	chatMessageListTopicRepliesCmd.Flags().String("topic-id", "", "话题 ID，由 dws chat message list 返回 (必填)")
@@ -7623,6 +7808,10 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 		Long:    "向群聊或单聊创建并推送 A2UI 卡片。--content 必须是非空 JSON 字符串数组，传 - 时从 stdin 读取；创建时默认 flowStatus=PROCESSING。--summary 是卡片无法渲染时的降级文案；完结后的会话摘要由 --a2ui-annotations 中的 artifact 组件生成。群聊可用 --at-open-dingtalk-ids/--at-all @ 成员或所有人，检查静态 Markdown 与同批绑定值；合法绑定可在占位创建后填充正文。--extension 可传字符串值的 JSON 对象，业务 key 由服务端白名单控制；省略时不携带该字段。",
 		Example: `  dws chat message send-a2ui-card --conversation-id <openConversationId> --content '["{\"version\":\"v1.0\"}"]'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			modelSummary, err := NormalizeChatA2UIModelSummary(mustGetFlag(cmd, "summary-for-model"))
+			if err != nil {
+				return err
+			}
 			groupID := mustGetFlag(cmd, "conversation-id")
 			receiver := mustGetFlag(cmd, "open-dingtalk-id")
 			if groupID == "" && receiver == "" {
@@ -7693,6 +7882,9 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				"a2uiMessages":    messages,
 				"summary":         summary,
 			}
+			if modelSummary != "" {
+				toolArgs["summaryForModel"] = modelSummary
+			}
 			if cmd.Flags().Changed("xpn-content") {
 				toolArgs["xpnContent"] = xpnContent
 			}
@@ -7758,6 +7950,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 				{Name: "a2ui-annotations", Property: "a2uiAnnotations", Required: boolPtr(false), InterfaceType: "array"},
 				{Name: "support-forward", Property: "supportForward", Required: boolPtr(false), InterfaceType: "boolean"},
 				{Name: "summary", Property: "summary", Required: boolPtr(false), InterfaceType: "string", Description: "卡片无法渲染时的降级文案；省略时为“互动卡片”，显式空白会被拒绝"},
+				{Name: "summary-for-model", Property: "summaryForModel", Required: boolPtr(false), InterfaceType: "string", Description: "创建时写入的模型业务上下文，非客户端正文；最多 8192 UTF-8 字节，空白省略，非空原样透传"},
 				{Name: "xpn-content", Property: "xpnContent", Required: boolPtr(false), InterfaceType: "string", Description: "可选通知文案，与 summary 独立；省略沿用默认通知行为，显式空白会被拒绝"},
 				{Name: "conversation-id", Property: "openConversationId", Required: boolPtr(false)},
 				{Name: "open-dingtalk-id", Property: "receiverOpenDingTalkId", Required: boolPtr(false)},
@@ -7776,6 +7969,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 	chatMessageSendA2UICardCmd.Flags().StringSlice("at-open-dingtalk-ids", nil, "@ 的成员 openDingTalkId（仅群聊；检查静态 Markdown 与同批绑定值，合法绑定可延后填充；透传 atOpenDingTalkIds，声明总数含重复不超过 100）")
 	chatMessageSendA2UICardCmd.Flags().Bool("at-all", false, "@所有人（仅群聊；静态正文须含 <a atId=\"all\">，合法绑定可延后填充；线上传 atAll 并改写已知标签为高亮别名）")
 	chatMessageSendA2UICardCmd.Flags().String("summary", "", "卡片无法渲染时的降级文案；省略时为“互动卡片”，显式传入时不能为空")
+	chatMessageSendA2UICardCmd.Flags().String("summary-for-model", "", "创建时写入的模型业务上下文，非客户端正文；最多 8192 UTF-8 字节，空白省略，非空原样透传")
 	chatMessageSendA2UICardCmd.Flags().String("xpn-content", "", "可选通知文案，与 --summary 独立；省略沿用默认通知行为，显式空白会被拒绝")
 	chatMessageSendA2UICardCmd.Flags().String("content", "", "A2UI 卡片消息 JSON 字符串数组，或 - 从 stdin 读取 (必填)")
 	_ = chatMessageSendA2UICardCmd.MarkFlagRequired("content")
@@ -10363,7 +10557,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 		Use:   "list-all",
 		Short: "分页拉取我所有群列表",
 		Long: `分页获取当前用户加入的所有群聊列表。
-支持分页，每次最多返回 200 个群。`,
+支持分页，每次最多返回 200 个群。默认单页，--page-all 时检查 paging.complete、stopReason、warnings，--page-limit 仅与 --page-all 一起使用。`,
 		Example: `  dws chat group list-all
   dws chat group list-all --limit 50
   dws chat group list-all --limit 100 --cursor <nextCursor>`,
@@ -10375,11 +10569,12 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" && v != "0" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPToolOnServer("im", "list_my_groups_pagination", toolArgs)
+			return runPagedChatGroups(cmd, "list_my_groups_pagination", toolArgs)
 		},
 	}
 	chatGroupListAllCmd.Flags().Int("limit", 100, "每页返回数量（默认 100，最大 200）")
 	chatGroupListAllCmd.Flags().String("cursor", "", "分页游标（首次不传，翻页传返回的 nextCursor）")
+	AddPagedMCPFlags(chatGroupListAllCmd)
 	DeclareLeafMetadata(chatGroupListAllCmd, LeafSpec{
 		Safety: contract.SafetySpec{
 			Effect: "read", Risk: "low",

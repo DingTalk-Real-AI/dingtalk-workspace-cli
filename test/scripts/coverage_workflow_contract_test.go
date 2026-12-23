@@ -156,6 +156,45 @@ esac
 			t.Fatalf("explicit empty COVERAGE_BASELINE_PROFILE still passed --baseline-profile: %q", omittedArgs)
 		}
 	})
+
+	t.Run("forwards repeatable changed-package and changed-file flags", func(t *testing.T) {
+		argsLog := filepath.Join(t.TempDir(), "args.log")
+		cmd := exec.Command(
+			"sh",
+			"./scripts/policy/check-coverage-gate.sh",
+			"--base-ref", "HEAD",
+			"--changed-only",
+			"--scope-buildable",
+			"--diff-profile", "coverage-darwin.txt",
+			"--changed-package", "./internal/app",
+			"--changed-package", "./internal/event/busctl",
+			"--changed-file", "internal/app/schema_source_register.go",
+			"--changed-file", "internal/event/busctl/spawn_unix.go",
+		)
+		cmd.Dir = root
+		cmd.Env = append(append([]string{}, baseEnv...), "COVERAGE_ARGS_LOG="+argsLog)
+		if output, runErr := cmd.CombinedOutput(); runErr != nil {
+			t.Fatalf("coverage gate error = %v\noutput:\n%s", runErr, output)
+		}
+		data, readErr := os.ReadFile(argsLog)
+		if readErr != nil {
+			t.Fatalf("ReadFile(args log) error = %v", readErr)
+		}
+		got := " " + strings.Join(strings.Fields(string(data)), " ") + " "
+		for _, want := range []string{
+			" --changed-only ",
+			" --scope-buildable ",
+			" --diff-profile coverage-darwin.txt ",
+			" --changed-package ./internal/app ",
+			" --changed-package ./internal/event/busctl ",
+			" --changed-file internal/app/schema_source_register.go ",
+			" --changed-file internal/event/busctl/spawn_unix.go ",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in forwarded args: %q", want, got)
+			}
+		}
+	})
 }
 
 // TestCoverageWorkflowShardsAndBaselineCache pins the full-suite coverage

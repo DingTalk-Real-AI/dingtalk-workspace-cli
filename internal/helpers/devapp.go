@@ -2068,10 +2068,7 @@ func devAppSafetyDestructive() contract.SafetySpec {
 
 // devAppDryRun 是 devapp 全树共用的 dry_run 最终声明：本地拼装调用预览
 // （invocation preview），dry-run 不发起任何远端读。
-var devAppDryRun = &contract.DryRunSpec{
-	PreviewKind: "invocation",
-	RemoteReads: false,
-}
+var devAppDryRun = contract.CoveredPreview(contract.DryRunPreviewInvocation, contract.DryRunTransportBarrier, false).WithLegacyShape()
 
 // devAppCompositeInterface 是 devapp 全树共用的 Interface 最终声明。
 func devAppCompositeInterface() *contract.InterfaceSpec {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -144,5 +145,210 @@ func TestNotSelected(t *testing.T) { t.Fatal("non-platform test ran") }
 	write("internal/app/broken_test.go", "package app\nthis is invalid Go\n")
 	if output, err := run(); err == nil {
 		t.Fatalf("expected discovery failure:\n%s", output)
+	}
+}
+
+func TestPlatformCoverageBatchesWindowsHelpersListAndCleanupTolerance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test runs on Unix")
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	realRM, err := exec.LookPath("rm")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	newFixture := func(t *testing.T) (workDir, fakeBin, gotmp, ledger, profile string) {
+		t.Helper()
+		base := t.TempDir()
+		workDir = filepath.Join(base, "work")
+		fakeBin = filepath.Join(base, "bin")
+		gotmp = filepath.Join(base, "gotmp")
+		ledger = filepath.Join(base, "go.log")
+		profile = filepath.Join(base, "coverage.txt")
+		for _, dir := range []string{filepath.Join(workDir, "internal/helpers"), fakeBin, gotmp} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		fakeGo := `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$FAKE_GO_LEDGER"
+case "$1" in
+	env)
+		if [ "${2:-}" = "GOEXE" ]; then
+			printf '.exe\n'
+			exit 0
+		fi
+		printf '\n'
+		exit 0
+		;;
+	list)
+		printf '%s/internal/helpers\n' "$PWD"
+		exit 0
+		;;
+	test)
+		shift
+		if [ "${1:-}" = "-list" ]; then
+			printf 'forbidden bare go test -list on Windows\n' >&2
+			exit 99
+		fi
+		if [ "${1:-}" = "-c" ] && [ "${2:-}" = "-o" ]; then
+			out_bin="$3"
+			case "$out_bin" in
+				*.exe) ;;
+				*) printf 'expected .exe suffix: %s\n' "$out_bin" >&2; exit 98 ;;
+			esac
+			if [ "${FAKE_MODE:-}" = "compile-fail" ]; then
+				printf 'compile error in helpers\n' >&2
+				exit 9
+			fi
+			if [ "${FAKE_MODE:-}" = "no-tests" ]; then
+				printf '?   \texample.com/h/internal/helpers\t[no test files]\n'
+				exit 0
+			fi
+			cat > "$out_bin" <<'EOF'
+#!/bin/sh
+set -eu
+printf 'HELPERS_LIST_EXEC %s\n' "$*" >> "$FAKE_GO_LEDGER"
+if [ "${FAKE_MODE:-}" = "list-fail" ]; then
+	printf 'testmain list failure\n' >&2
+	exit 8
+fi
+printf 'TestCrossPlatformCoverageOne\nTestAllShortcutsTwo\n'
+EOF
+			chmod +x "$out_bin"
+			exit 0
+		fi
+		coverprofile=""
+		for arg in "$@"; do
+			case "$arg" in
+				-coverprofile=*) coverprofile="${arg#-coverprofile=}" ;;
+			esac
+		done
+		printf 'mode: atomic\nexample.com/h/internal/helpers/a.go:1.1,2.1 1 1\n' > "$coverprofile"
+		exit 0
+		;;
+esac
+printf 'unexpected go call: %s\n' "$*" >&2
+exit 97
+`
+		if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fakeRM := `#!/bin/sh
+for arg in "$@"; do
+	case "$arg" in
+		*"dws-platform-tests."*)
+			if [ "${FAKE_LOCK_SCRATCH:-}" = "1" ]; then
+				printf 'rm: busy %s\n' "$arg" >&2
+				exit 1
+			fi
+			;;
+	esac
+done
+exec "` + realRM + `" "$@"
+`
+		if err := os.WriteFile(filepath.Join(fakeBin, "rm"), []byte(fakeRM), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fakeBin, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return workDir, fakeBin, gotmp, ledger, profile
+	}
+
+	buildEnv := func(fakeBin, gotmp, ledger string, extra ...string) []string {
+		var env []string
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "RUNNER_TEMP=") || strings.HasPrefix(kv, "TMPDIR=") || strings.HasPrefix(kv, "PATH=") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		env = append(env,
+			"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"GOTMPDIR="+gotmp,
+			"FAKE_GO_LEDGER="+ledger,
+		)
+		return append(env, extra...)
+	}
+
+	t.Run("lists helpers via compiled exe under GOTMPDIR and tolerates locked cleanup", func(t *testing.T) {
+		workDir, fakeBin, gotmp, ledger, profile := newFixture(t)
+		cmd := exec.Command("sh", filepath.Join(root, "scripts/ci/run-platform-coverage-tests.sh"),
+			profile, "./internal/helpers", "1m", "./internal/helpers")
+		cmd.Dir = workDir
+		cmd.Env = buildEnv(fakeBin, gotmp, ledger, "FAKE_LOCK_SCRATCH=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected success even when locked scratch cleanup fails: %v\n%s", err, out)
+		}
+		data, err := os.ReadFile(ledger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logText := string(data)
+		if strings.Contains(logText, "test -list") {
+			t.Fatalf("bare go test -list must not be called on Windows:\n%s", logText)
+		}
+		if !strings.Contains(logText, "HELPERS_LIST_EXEC -test.list=^(TestAllShortcuts|TestCrossPlatformCoverage)") {
+			t.Fatalf("expected compiled helpers-list.test.exe execution:\n%s", logText)
+		}
+		if !strings.Contains(logText, "-run ^(TestCrossPlatformCoverageOne|TestAllShortcutsTwo)$") {
+			t.Fatalf("expected exact anchored helpers batch run:\n%s", logText)
+		}
+		workEntries, err := os.ReadDir(workDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range workEntries {
+			if strings.HasPrefix(entry.Name(), "dws-platform-tests.") {
+				t.Fatalf("scratch directory leaked into repo workDir instead of GOTMPDIR: %s", entry.Name())
+			}
+		}
+		if _, err := os.Stat(profile); err != nil {
+			t.Fatalf("expected published coverage profile: %v", err)
+		}
+	})
+
+	t.Run("zero-test helpers package falls back to empty selection", func(t *testing.T) {
+		workDir, fakeBin, gotmp, ledger, profile := newFixture(t)
+		cmd := exec.Command("sh", filepath.Join(root, "scripts/ci/run-platform-coverage-tests.sh"),
+			profile, "./internal/helpers", "1m", "./internal/helpers")
+		cmd.Dir = workDir
+		cmd.Env = buildEnv(fakeBin, gotmp, ledger, "FAKE_MODE=no-tests")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("unexpected error for zero-test package: %v\n%s", err, out)
+		}
+		data, err := os.ReadFile(ledger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "-run ^$") {
+			t.Fatalf("expected empty batch selector ^$, ledger:\n%s", data)
+		}
+	})
+
+	for _, mode := range []string{"compile-fail", "list-fail"} {
+		t.Run("helpers discovery error fails closed: "+mode, func(t *testing.T) {
+			workDir, fakeBin, gotmp, ledger, profile := newFixture(t)
+			cmd := exec.Command("sh", filepath.Join(root, "scripts/ci/run-platform-coverage-tests.sh"),
+				profile, "./internal/helpers", "1m", "./internal/helpers")
+			cmd.Dir = workDir
+			cmd.Env = buildEnv(fakeBin, gotmp, ledger, "FAKE_MODE="+mode)
+			if out, err := cmd.CombinedOutput(); err == nil {
+				t.Fatalf("expected failure for %s:\n%s", mode, out)
+			}
+			if _, err := os.Stat(profile); !os.IsNotExist(err) {
+				t.Fatalf("failed discovery must not publish profile: %v", err)
+			}
+		})
 	}
 }

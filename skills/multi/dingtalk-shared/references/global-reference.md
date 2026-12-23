@@ -62,6 +62,7 @@ dws auth status --format json
 | `--format`, `-f` | `json\|table\|raw\|pretty\|ndjson\|csv` | `json` |
 | `--fields` | 逗号分隔的输出字段筛选 | 空 |
 | `--jq` | jq 表达式过滤输出 | 空 |
+| `--quiet` | 抑制 `--jq` 顶层缺键提示 | `false` |
 | `--profile` | 一次性指定组织或账号；支持 CSV 多选的命令由运行时决定 | 当前 profile |
 | `--timeout` | HTTP 请求与文件直传超时秒数（文件直传最低保留 5 分钟） | `30` |
 | `--dry-run` | 请求预览 | 只有 leaf 明确支持时才代表可执行预览 |
@@ -87,6 +88,8 @@ dws auth status --format json
 
 `table`/`pretty` 面向人工阅读，`raw` 保留原始文本，`ndjson`/`csv` 面向列表流转。
 Agent 默认使用 JSON；只有确定列表形状与下游需求时才切换格式。
+
+对支持结果过滤的产品命令，`--jq` 顶层缺键提示走 stderr，并列出实际顶层键及对象型 `data`、`result` 的直接子键。stdout 和退出码仍遵循 jq 求值结果。
 
 ### 错误输出
 

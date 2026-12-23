@@ -200,7 +200,7 @@ func newContextSourceRemoveCommand(runtime *contextRuntime) *cobra.Command {
 func newContextSourceAddCommand(runtime *contextRuntime) *cobra.Command {
 	return newContextTenantLeaf(corecmd.Spec{
 		Use: "add-resource", Short: "向知识空间添加文档或完整来源清单",
-		Long:          "直接提交来源，由服务端校验权限和准入。--source 接受钉钉 adoc 文档链接，--sources-file 传递完整来源。SC 写入使用当前配置代次。出现异常时按回执排查，Dataset 的学习进度用 ec item ls 查询。" + contextSourceManifestHelp,
+		Long:          "向已有知识空间提交来源，由服务端校验权限和准入。--source 接受钉钉 adoc 文档链接。连接器文档及其他完整来源使用 --sources-file。" + contextConnectorSourceHelp + contextSourceManifestHelp,
 		Example:       contextSourceCommandExampleText("ec add-resource"),
 		OutputRollout: output.RolloutUnifiedActive,
 		Flags: []corecmd.FlagSpec{
@@ -212,16 +212,16 @@ func newContextSourceAddCommand(runtime *contextRuntime) *cobra.Command {
 		Safety:      contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "unknown"},
 		Contract: corecmd.ContractDecl{
 			Identity:    contract.ToolIdentitySpec{ProductID: "ec", Name: "source_add", CanonicalPath: "ec.source_add", CLIPath: "ec add-resource", PrimaryCLIPath: "ec add-resource"},
-			Description: "添加 adoc 或完整来源清单；受理不等于构建就绪",
-			Interface:   contextCompositeInterface("Dataset 的 adoc 和完整清单调用 context_set_sources_add；旧 Context 空间按现行契约使用配置代次"),
+			Description: "添加钉钉文档链接、连接器文档或其他完整来源；受理后查询学习状态",
+			Interface:   contextCompositeInterface("连接器来源调用 context_connector_sources_add；普通来源沿用现有接入工具和空间路由"),
 			Parameters: []contract.ParamDecl{
 				{Name: "context-set", Property: "contextSetId", InterfaceType: "string", Required: contextBoolPtr(true)},
 				{Name: "source", Description: "文档链接由可信来源解析步骤转换为 MCP sources 数组"},
-				contextSourceFileParam(),
+				{Name: "sources-file", Description: contextConnectorSourceInputDescription + "\n" + contextSourceInputDescription},
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "直接挂载 adoc 或完整来源清单，由服务端校验准入并返回逐项回执",
-				UseWhen:      []string{"用户明确添加钉钉、飞书或业务系统来源到已有空间时"},
+				AgentSummary: "把 adoc、已选连接器文档或其他来源添加到已有空间；连接器先用 ec connector 选源，再提交单独的 JSON 清单",
+				UseWhen:      []string{"用户明确添加钉钉、飞书、业务系统来源或已选中的连接器文档到已有空间时"},
 				AvoidWhen:    []string{"仅需诊断来源异常时用 ec source validate；查询学习进度使用 ec item status"},
 				Examples:     contextSourceCommandExamples("ec add-resource"),
 			},

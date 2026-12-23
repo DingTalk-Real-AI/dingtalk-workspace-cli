@@ -94,6 +94,9 @@ func withReviewedChatShortcutContracts(values ...shortcut.Shortcut) []shortcut.S
 				out[i].Contract = reviewedChatShortcutContract(value)
 			}
 		}
+		if value.Command == "+messages-list" {
+			out[i].Contract.Result = messageReadResult()
+		}
 		out[i].Contract.Parameters = append(
 			out[i].Contract.Parameters,
 			reviewedChatPrimaryParamDecls(value.Command)...,

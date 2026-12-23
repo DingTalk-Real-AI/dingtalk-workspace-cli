@@ -169,7 +169,7 @@ func TestCrossPlatformCoverageAITableAdvancedPermissionResultReachesBothSchemaPr
 					case strings.Contains(path, "role-members-"):
 						assertContains(description, "管理员", "写后最新成员列表")
 						for _, text := range []string{schemaContractString(params["members"]["description"]), cmd.Flags().Lookup("members").Usage} {
-							assertContains(text, "JSON array", "200", "id 和 memberType 必须是非空 String", "uid（不是 userId）", "群填群 id", "部门填部门 id", "组织填 orgid", `"1"=群`, `"2"=用户`, `"3"=组织`, `"4"=部门`, `"5"=虚拟组`, `"6"=角色组`, `"8"=动态组`, "不能用 user/conv 或数字 2", "memberIdBelongOrgId", "JSON number", "Java Long 整数", "不加引号", "同文档组织可省略", "docOrgId", "跨组织")
+							assertContains(text, "JSON array", "200", "id 和 memberType 必须是非空 String", "uid（不是 userId）", "只含 ASCII 十进制数字的正 int64 字符串", "群填群 id", "部门填部门 id", "组织填 orgid", `"1"=群`, `"2"=用户`, `"3"=组织`, `"4"=部门`, `"5"=虚拟组`, `"6"=角色组`, `"8"=动态组`, "不能用 user/conv 或数字 2", "memberIdBelongOrgId", "JSON number", "Java Long 整数", "不加引号", "同文档组织可省略", "docOrgId", "跨组织")
 						}
 						if params["members"]["required"] != true {
 							t.Fatal("DWS members must remain required")

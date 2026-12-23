@@ -143,6 +143,9 @@ func TestCrossPlatformCoverageAtMePageAllReportsUnknownPagination(t *testing.T) 
 			}
 			tc.want.failure = "@我消息下层未返回可靠的 hasMore，无法证明结果完整"
 			assertPaginationUnknownLedger(t, payload, calls, tc.want)
+			if tc.want.retryCursor != "" && (payload["hasMore"] != true || payload["nextCursor"] != tc.want.retryCursor) {
+				t.Fatalf("missing @me retry cursor %q: %#v", tc.want.retryCursor, payload)
+			}
 		})
 	}
 }

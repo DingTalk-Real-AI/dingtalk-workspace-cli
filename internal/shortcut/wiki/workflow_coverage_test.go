@@ -778,7 +778,7 @@ func TestCrossPlatformCoverageWikiAliasAndCancellationBranches(t *testing.T) {
 	cancel()
 	pageCmd.SetContext(cancelled)
 	pageRT := shortcut.RuntimeContextForTest(pageCmd, SpaceList)
-	_, _, err = collectWikiPages(pageRT, "probe", 1, []string{"items"}, func(string, int) (map[string]any, error) {
+	_, _, err = collectWikiPages(pageRT, "probe", 1, []string{"items"}, func(context.Context, string, int) (map[string]any, error) {
 		return map[string]any{"items": []any{}, "hasMore": true, "nextCursor": "next"}, nil
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -1042,7 +1042,7 @@ func TestCrossPlatformCoverageWikiZeroPageBudgetMakesNoRequest(t *testing.T) {
 	cmd.Flags().String("page-token", "", "")
 	rt := shortcut.RuntimeContextForTest(cmd, SpaceList)
 	calls := 0
-	items, page, err := collectWikiPages(rt, "probe", 1, []string{"items"}, func(string, int) (map[string]any, error) {
+	items, page, err := collectWikiPages(rt, "probe", 1, []string{"items"}, func(context.Context, string, int) (map[string]any, error) {
 		calls++
 		return nil, errors.New("unexpected fetch")
 	})

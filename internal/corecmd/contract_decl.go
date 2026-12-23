@@ -45,6 +45,7 @@ type ContractDecl struct {
 	Wait        *contract.WaitSpec
 	Result      *contract.ResultSpec
 	Pagination  *contract.PaginationSpec
+	RateLimit   *contract.RateLimitSpec
 	Interface   *contract.InterfaceSpec
 	Selection   contract.SelectionSpec
 	Identity    contract.ToolIdentitySpec
@@ -153,7 +154,7 @@ func (s ContractDecl) empty() bool {
 	if s.Result != nil {
 		return false
 	}
-	if s.Pagination != nil {
+	if s.Pagination != nil || s.RateLimit != nil {
 		return false
 	}
 	if s.Interface != nil {

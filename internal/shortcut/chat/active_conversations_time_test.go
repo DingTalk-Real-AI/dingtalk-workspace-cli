@@ -121,6 +121,19 @@ func TestCrossPlatformCoverageActiveConversationsKeepsValidatedDefaultEnd(t *tes
 	}
 }
 
+func TestCrossPlatformCoverageActiveConversationsExecuteWithoutParent(t *testing.T) {
+	caller := &larkAlignmentCaller{responses: map[string]string{
+		"chat/search_messages_by_time_range": `{"result":{"conversationMessagesList":[],"hasMore":true}}`,
+	}}
+	helpers.InitDepsForTest(t, caller)
+	cmd := corecmd.New(shortcut.FromShortcut(ActiveConversations))
+	// Standalone Execute bypasses Cobra and Validate, so no context is installed.
+	err := ActiveConversations.Execute(shortcut.RuntimeContextForTest(cmd, ActiveConversations))
+	if len(caller.calls) != 1 || apperrors.ExitCode(err) != 1 || !strings.Contains(err.Error(), "nextCursor") {
+		t.Fatalf("expected a missing cursor error after one read: calls=%d err=%v", len(caller.calls), err)
+	}
+}
+
 func TestCrossPlatformCoverageActiveConversationsStandaloneExecuteValidatesTime(t *testing.T) {
 	cmd := corecmd.New(shortcut.FromShortcut(ActiveConversations))
 	rt := shortcut.RuntimeContextForTest(cmd, ActiveConversations)

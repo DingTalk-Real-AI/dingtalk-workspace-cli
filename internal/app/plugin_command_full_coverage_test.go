@@ -46,7 +46,7 @@ func TestCrossPlatformCoveragePluginCommandRemainingCoverage(t *testing.T) {
 	})
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

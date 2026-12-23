@@ -33,6 +33,13 @@ func TestCrossPlatformCoverageMinutesPaginationFinalSchemaMatchesRuntimeEnvelope
 			result := schemaContractMap(leaf["result"])
 			dataSchema := schemaContractMap(result["data_schema"])
 			properties := schemaContractMap(dataSchema["properties"])
+			if cliPath == "minutes +transcript" {
+				for _, field := range []string{"complete", "stopReason", "warnings"} {
+					if properties[field] == nil {
+						t.Errorf("%s Result data_schema missing %q", cliPath, field)
+					}
+				}
+			}
 			for _, field := range []string{"endpointExhausted", "nextToken"} {
 				if _, exists := properties[field]; exists {
 					t.Errorf("%s Result data_schema leaked pagination field %q", cliPath, field)

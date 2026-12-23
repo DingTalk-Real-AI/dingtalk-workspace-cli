@@ -222,12 +222,15 @@ func WriteCommandPayload(cmd *cobra.Command, payload any, fallback Format) error
 	if cmd == nil {
 		return Write(io.Discard, fallback, payload)
 	}
+	if jq := strings.TrimSpace(ResolveJQ(cmd)); jq != "" {
+		return applyJQ(cmd.OutOrStdout(), jqDiagnosticWriter(cmd, cmd.ErrOrStderr(), jq), unwrapCompatRuntimePayload(payload), jq)
+	}
 	return WriteFiltered(
 		cmd.OutOrStdout(),
 		ResolveFormat(cmd, fallback),
 		payload,
 		ResolveFields(cmd),
-		ResolveJQ(cmd),
+		"",
 	)
 }
 

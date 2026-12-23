@@ -48,12 +48,9 @@ var AssignMulti = shortcut.Shortcut{
 	Service:       "todo",
 	Command:       "+assign-multi",
 	Product:       "todo",
-	Description:   "把一条待办按姓名一次性指派给多个人（自动把每个姓名解析成 userId）",
-	Intent: "当你想把同一条待办同时指派给好几个同事、但手上只有他们的姓名而不是 userId 时使用；" +
-		"内部会把 --to 里的每个姓名逐个解析成唯一 userId，只要有任何一个姓名查不到或者重名有歧义，" +
-		"就把这些问题一次性汇总报错、并且完全不创建待办（不会建出只指派了一半人的残缺待办）。" +
-		"全部姓名都解析成功后，才用这些 userId 一次性创建这条待办并指派给所有人。会真实创建一条新的待办。",
-	Risk: shortcut.RiskWrite,
+	Description:   "按姓名或 userId 将一条待办指派给多人",
+	Intent:        "要把同一条待办指派给多人时使用。--to 接受姓名、花名或 userId，重名时传 userId。全部身份确认后一次性创建，预览回显执行人。",
+	Risk:          shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium",
 		Confirmation: "user_required", Idempotency: "unknown",
@@ -66,7 +63,7 @@ var AssignMulti = shortcut.Shortcut{
 			CLIPath:        "todo +assign-multi",
 			PrimaryCLIPath: "todo +assign-multi",
 		},
-		Description: "把一条待办按姓名一次性指派给多个人（自动把每个姓名解析成 userId）",
+		Description: "按姓名或 userId 将一条待办指派给多人",
 		DryRun:      &contract.DryRunSpec{PreviewKind: contract.DryRunPreviewPlan, RemoteReads: true},
 		Result:      &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"已验证的多人指派待办","properties":{"taskId":{"type":"string","description":"新待办稳定 taskId"},"subject":{"type":"string","description":"待办标题"},"executors":{"type":"array","description":"已解析执行人摘要","items":{"type":"string"}},"count":{"type":"integer","description":"执行人数"},"verified":{"type":"boolean","description":"是否完成详情读回核验"}},"required":["taskId","subject","executors","count","verified"],"additionalProperties":false}`)},
 		Interface: &contract.InterfaceSpec{
@@ -75,15 +72,15 @@ var AssignMulti = shortcut.Shortcut{
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary:        "把一条待办按姓名一次性指派给多个人（自动把每个姓名解析成 userId）",
-			UseWhen:             []string{"当你想把同一条待办同时指派给好几个同事、但手上只有他们的姓名而不是 userId 时使用；内部会把 --to 里的每个姓名逐个解析成唯一 userId，只要有任何一个姓名查不到或者重名有歧义，就把这些问题一次性汇总报错、并且完全不创建待办（不会建出只指派了一半人的残缺待办）。全部姓名都解析成功后，才用这些 userId 一次性创建这条待办并指派给所有人。会真实创建一条新的待办。"},
+			AgentSummary:        "按姓名或 userId 将一条待办指派给多人",
+			UseWhen:             []string{"要把同一条待办指派给多人时使用。--to 接受姓名、花名或 userId，重名时传 userId。全部身份确认后一次性创建，预览回显执行人。"},
 			AvoidWhen:           []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:            []string{"dws todo +assign-multi --to \"张三,李四\" --task \"周五前提交排期\""},
 			ExampleDispositions: todoStatefulPreviewExampleDispositions(),
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "to", Type: shortcut.FlagStringSlice, Desc: "执行人姓名/花名，逗号分隔（如 张三,李四）", Required: true},
+		{Name: "to", Type: shortcut.FlagStringSlice, Desc: "执行人姓名、花名或 userId，逗号分隔", Required: true},
 		{Name: "task", Type: shortcut.FlagString, Desc: "待办标题", Required: true},
 	},
 	Tips: []string{
@@ -119,7 +116,7 @@ var AssignMulti = shortcut.Shortcut{
 				continue
 			}
 			executorIDs = append(executorIDs, user.userID)
-			resolved = append(resolved, fmt.Sprintf("%s(%s)", user.name, user.userID))
+			resolved = append(resolved, personLabel(user))
 		}
 		if len(failures) > 0 {
 			return apperrors.NewValidation(fmt.Sprintf(

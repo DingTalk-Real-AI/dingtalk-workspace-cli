@@ -31,7 +31,7 @@ var RecordUpsertByKey = shortcut.Shortcut{
 	Command:     "+record-upsert-by-key",
 	Product:     serverMain,
 	Description: "按唯一字段值有则更新、无则创建记录，并读回验证",
-	Intent:      "已知一个应当唯一的 fieldId/value、希望幂等同步一条记录时使用；先完整查询键值，0 条创建、1 条更新、2 条以上停止，写后再次查询并验证所有传入 cells。" + recordAttachmentRecoveryHelp,
+	Intent:      "已知一个应当唯一的 fieldId/value、希望幂等同步一条记录时使用；先完整查询键值，0 条创建、1 条更新、2 条以上停止，写后再次查询并核对传入的 cells。" + recordReadbackHelp + recordAttachmentRecoveryHelp,
 	Risk:        shortcut.RiskWrite,
 	Safety: contract.SafetySpec{
 		Effect: "write", Risk: "medium",
@@ -53,7 +53,7 @@ var RecordUpsertByKey = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "按唯一字段值有则更新、无则创建记录，并读回验证",
-			UseWhen:      []string{"已知一个应当唯一的 fieldId/value、希望幂等同步一条记录时使用；先完整查询键值，0 条创建、1 条更新、2 条以上停止，写后再次查询并验证所有传入 cells。"},
+			UseWhen:      []string{"已知一个应当唯一的 fieldId/value、希望幂等同步一条记录时使用；先完整查询键值，0 条创建、1 条更新、2 条以上停止，写后再次查询并核对传入的 cells。" + recordReadbackHelp},
 			AvoidWhen:    []string{"已经知道 recordId 时用 +record-update；一次处理多条不同键值时使用批量导入或分批调用"},
 			Examples: []string{
 				"dws aitable +record-upsert-by-key --base-id B --table-id T --key-field-id fldKey --key-value TASK-001 --cells '{\"fldStatus\":\"进行中\"}'",
@@ -66,7 +66,7 @@ var RecordUpsertByKey = shortcut.Shortcut{
 				Reviewed:   true,
 			}},
 		},
-		DryRun: &contract.DryRunSpec{PreviewKind: "plan", RemoteReads: true},
+		DryRun: contract.CoveredPreview(contract.DryRunPreviewPlan, contract.DryRunCommandReviewed, true).WithLegacyShape(),
 	},
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
@@ -168,6 +168,7 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 	}
 	result.CompletedSteps = append(result.CompletedSteps, writeStep)
 
+	resolver := newRecordFieldTypeResolver(rt, baseID, tableID)
 	verified, verifyErr := verifyRecordBatchEventually(rt, tool, baseID, tableID, nil, nil,
 		func(rt *shortcut.RuntimeContext, baseID, tableID string, _ []map[string]any, _ map[string]any) (map[string]any, error) {
 			record, err := queryUniqueRecordByKey(rt, baseID, tableID, keyFieldID, keyValue)
@@ -177,8 +178,11 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 			if record == nil {
 				return nil, pendingRecordReadback(fmt.Errorf("read-back found no record for the unique key"))
 			}
-			return record, newRecordFieldTypeResolver(rt, baseID, tableID).verify(record, cells)
+			return record, resolver.verify(record, cells)
 		})
+	if verifyErr == nil && writeErr != nil && len(resolver.projected) > 0 {
+		verifyErr = writeErr
+	}
 	if verifyErr != nil {
 		batch := []map[string]any{writeRecord}
 		if fields := recordAttachmentRecoveryFields(rt, baseID, tableID, batch); len(fields) > 0 {
@@ -206,13 +210,14 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 		// effect could not be read back must be resolved by the unique-key query
 		// first; an immediate blind retry could duplicate the row under eventual
 		// consistency. A schema lookup failure needs only read-side recovery.
-		retryable := action == "update" && !isPendingRecordReadback(verifyErr)
+		retryable := action == "update" && retryableRecordReadback(verifyErr) && len(resolver.projected) == 0
 		result.Retryable = retryable
 		verificationStatus := "failed"
 		if isPendingRecordReadback(verifyErr) {
 			verificationStatus = "pending"
 		}
 		result.Verification = map[string]any{"status": verificationStatus, "error": verifyErr.Error()}
+		addRecordReadbackDiagnostics(result.Verification, verifyErr)
 		if writeErr != nil {
 			result.Warnings = append(result.Warnings, "write call also returned an error: "+writeErr.Error())
 		}
@@ -234,6 +239,7 @@ func executeRecordUpsertByKey(rt *shortcut.RuntimeContext) error {
 		"status": "verified", "recordId": verifiedID,
 		"checkedFields": sortedMapKeys(cells),
 	}
+	reportProjected(&result, resolver.projected)
 	if len(recordAttachmentFields([]map[string]any{writeRecord})) > 0 {
 		result.Verification["attachmentVerification"] = "verified"
 	}
@@ -279,7 +285,7 @@ func queryUniqueRecordByKey(rt *shortcut.RuntimeContext, baseID, tableID, fieldI
 	if err != nil {
 		return nil, err
 	}
-	if guard := responseGuardCursor(data); guard != "" {
+	if guard := helpers.RecordQueryGuardCursor(data); guard != "" {
 		return nil, helpers.NonResumableCursorResponseError(guard, false)
 	}
 	records, found := findRecords(data)
@@ -384,6 +390,11 @@ func recordID(record map[string]any) string {
 }
 
 func verifyRecordCells(record map[string]any, expected map[string]any, fieldTypes map[string]string) error {
+	return compareRecordCells(record, expected, fieldTypes, nil)
+}
+
+func compareRecordCells(record, expected map[string]any, fieldTypes map[string]string, projected *[]string) error {
+	var fields []string
 	actual, ok := record["cells"].(map[string]any)
 	if !ok {
 		return fmt.Errorf("read-back record %q is missing cells", recordID(record))
@@ -401,8 +412,15 @@ func verifyRecordCells(record map[string]any, expected map[string]any, fieldType
 			return &recordReadbackMismatchError{fieldID: fieldID}
 		}
 		if !recordCellValueEqual(got, want, fieldType) {
+			if projected != nil && projectedRecordValue(got, want, fieldType) {
+				fields = append(fields, fieldID)
+				continue
+			}
 			return &recordReadbackMismatchError{fieldID: fieldID}
 		}
+	}
+	if len(fields) > 0 {
+		*projected = uniqueStrings(append(*projected, fields...))
 	}
 	return nil
 }
@@ -520,7 +538,9 @@ func recordCellsMayNeedFields(record map[string]any, expected map[string]any) bo
 		if got == nil && isEmptyRecordText(want) {
 			return true
 		}
-		if exists && !reflect.DeepEqual(got, want) && (selectionProjectionShapes(got, want) || scalarProjectionShapes(got, want)) {
+		_, object := want.(map[string]any)
+		_, list := want.([]any)
+		if exists && !reflect.DeepEqual(got, want) && (object || list || selectionProjectionShapes(got, want) || scalarProjectionShapes(got, want)) {
 			return true
 		}
 	}
@@ -578,6 +598,7 @@ func selectionProjectionShapes(got, want any) bool {
 type recordFieldTypeResolver struct {
 	rt               *shortcut.RuntimeContext
 	baseID, tableID  string
+	projected        []string
 	loaded           bool
 	fieldTypes       map[string]string
 	fieldTypeLoadErr error
@@ -593,6 +614,10 @@ func resolvedRecordFieldTypeResolver(fields []map[string]any) *recordFieldTypeRe
 }
 
 func (r *recordFieldTypeResolver) verify(record map[string]any, expected map[string]any) error {
+	return r.compare(record, expected, &r.projected)
+}
+
+func (r *recordFieldTypeResolver) compare(record, expected map[string]any, projected *[]string) error {
 	exactErr := verifyRecordCells(record, expected, nil)
 	attachment := len(recordAttachmentFields([]map[string]any{{"cells": expected}})) > 0
 	if (exactErr == nil && !attachment) || !recordCellsMayNeedFields(record, expected) {
@@ -600,18 +625,18 @@ func (r *recordFieldTypeResolver) verify(record map[string]any, expected map[str
 	}
 	fieldTypes, err := r.resolve()
 	if err != nil {
-		return pendingRecordReadback(fmt.Errorf("cannot load fields for record verification: %w", err))
+		return &recordMetadataError{fmt.Errorf("cannot load fields for record verification: %w", err)}
 	}
 	canonical, err := recordVerificationCells(expected, record["cells"].(map[string]any), r.fields)
 	if err != nil {
-		return pendingRecordReadback(err)
+		return &recordMetadataError{err}
 	}
 	for _, fieldID := range recordAttachmentFields([]map[string]any{{"cells": canonical}}) {
 		if !strings.EqualFold(fieldTypes[fieldID], "attachment") {
-			return pendingRecordReadback(fmt.Errorf("cannot establish attachment type for field %s", fieldID))
+			return &recordMetadataError{fmt.Errorf("cannot establish attachment type for field %s", fieldID)}
 		}
 	}
-	return verifyRecordCells(record, canonical, fieldTypes)
+	return compareRecordCells(record, canonical, fieldTypes, projected)
 }
 
 // Only verification expectations are rewritten. Writes retain the server's
@@ -676,7 +701,7 @@ func loadRecordFields(rt *shortcut.RuntimeContext, baseID, tableID string) ([]ma
 	}
 	next, more, known := aitabletarget.Pagination(data)
 	if more || (next != "" && !known) {
-		return nil, fmt.Errorf("get_fields response is incomplete; record verification is pending")
+		return nil, fmt.Errorf("get_fields response is incomplete; field metadata is unavailable")
 	}
 	return fields, nil
 }

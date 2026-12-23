@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -203,7 +204,7 @@ func (p *OAuthProvider) Login(ctx context.Context, force bool) (*TokenData, erro
 	// Smart degradation: try silent refresh before opening browser.
 	if !force {
 		data, err := oauthLoadToken(p.configDir)
-		if err != nil && !errors.Is(err, ErrTokenDataNotFound) && !os.IsNotExist(err) {
+		if err != nil && !errors.Is(err, ErrTokenDataNotFound) && !errors.Is(err, fs.ErrNotExist) {
 			// A damaged selected slot must not make browser reauthorization
 			// impossible. The target identity is unknown until token exchange, so
 			// continue into the full flow and let the target-only preflight reject
@@ -823,7 +824,7 @@ func (p *OAuthProvider) GetTokenSnapshotForProfile(ctx context.Context, profile 
 func (p *OAuthProvider) getTokenSnapshotForProfile(ctx context.Context, profile string, load func() (*TokenData, error)) (*TokenData, error) {
 	data, err := load()
 	if err != nil {
-		if errors.Is(err, ErrTokenDataNotFound) || os.IsNotExist(err) {
+		if errors.Is(err, ErrTokenDataNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%s: %w", i18n.T("未登录，请运行 dws auth login"), ErrTokenDataNotFound)
 		}
 		return nil, fmt.Errorf("load access token: %w", err)

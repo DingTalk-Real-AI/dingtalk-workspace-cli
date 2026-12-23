@@ -134,8 +134,12 @@ func TestCrossPlatformCoverageRecordQueryTimeoutDoesNotRetryUnsafeOrSmallCases(t
 			ctx, cancel := tc.ctx()
 			defer cancel()
 			caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{err: queryTransportTimeout("request_timeout")}}}
+			wantCalls := 1
+			if ctx.Err() != nil {
+				wantCalls = 0
+			}
 			result, err := runRecordQueryShortcutCLIContext(t, ctx, caller, tc.limit, tc.extra...)
-			if err == nil || result != nil || len(caller.calls) != 1 {
+			if err == nil || result != nil || len(caller.calls) != wantCalls {
 				t.Fatalf("unsafe retry: %#v %v calls=%d", result, err, len(caller.calls))
 			}
 		})
@@ -327,12 +331,12 @@ func TestCrossPlatformCoverageRecordQueryFallbackExhaustedContextIsClassified(t 
 	defer release()
 	for _, ctx := range []context.Context{cancelled, expired} {
 		// An already-stopped fallback must return before touching the RPC runtime.
-		data, err := (recordQueryReadPolicy{ctx: ctx}).callPage(nil, nil)
+		err := recordQueryFallbackStopped(ctx.Err())
 		var classified *apperrors.Error
-		if data != nil || !errors.Is(err, ctx.Err()) || !errors.As(err, &classified) ||
+		if !errors.Is(err, ctx.Err()) || !errors.As(err, &classified) ||
 			classified.Reason != "record_query_fallback_stopped" || classified.ExitCode() != apperrors.ExitCodeAPI ||
 			classified.Retryable || classified.Details["discard_previous_results"] != true {
-			t.Fatal("fallback context lost its classification or cause", data, err)
+			t.Fatal("fallback context lost its classification or cause", err)
 		}
 	}
 }

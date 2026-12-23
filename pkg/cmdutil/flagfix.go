@@ -170,6 +170,9 @@ func SuggestFlagFix(cmd *cobra.Command, flagErr error) FlagFixResult {
 			return
 		}
 		d := LevenshteinDist(body, f.Name)
+		if d > 1 && cmd.Root().PersistentFlags().Lookup(f.Name) == f {
+			return
+		}
 		if d < bestDist {
 			bestDist = d
 			bestName = f.Name

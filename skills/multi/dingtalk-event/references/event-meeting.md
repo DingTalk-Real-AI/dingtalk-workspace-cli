@@ -16,7 +16,7 @@
 |---|---|
 | `user_meeting_started` | `status=OPEN`；`started_time` 为首个成功入会成员的入会时间 |
 | `user_meeting_member_joined` | `status=OPEN`；`member.join_time` 必有、`nick_name` 可选；接收范围全房间∩UID灰度 |
-| `user_meeting_ended` | `status=CLOSED`；`created_time` 是创会时间而非开始事件的 `started_time`，`end_time` 为结束时间；不要用 `end_time - created_time` 当实际会议时长 |
+| `user_meeting_ended` | `status=CLOSED`；`created_time` 是创会时间而非开始事件的 `started_time`，`end_time` 为结束时间；不要用 `end_time - created_time` 当实际会议时长；可选 `minutes`（`cloud_record_task_uuid` 云录制听记、`ai_minutes_task_uuid` AI 听记），无听记时省略；会议结束时听记可能仍在生成中且不代表已有查看权限，可用该 `taskUuid` 调 `dws minutes +detail` 或 `dws minutes +apply-permission` |
 | `user_meeting_invited` | `room_id`（MeetingSDK 入会实例 ID，不要用 `room_code` 代替）与 `invite_time` 必有；`corp_id`、`inviter_nick_name` 可选；`sdk_app_id/sdk_app_uid/sdk_expire_time/sdk_token` 凭证组，服务端未签发或任一字段缺失时整组省略 |
 
 - `sdk_app_uid` 是被邀请人主企业下的 staffId，`sdk_expire_time` 为 Unix 秒；`sdk_token` 敏感且**默认输出**，只把 stdout 安全管道传给入会进程，不写日志、不转发、不入库。

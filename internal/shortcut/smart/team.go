@@ -42,7 +42,7 @@ var Team = shortcut.Shortcut{
 	Description: "按姓名列出某人所在部门的成员（自动解析 userId 与 deptId）",
 	Intent: "当你只知道某位同事的姓名、想知道 TA 所在部门里都有哪些成员时使用；" +
 		"内部先按姓名解析出唯一 userId，再取 TA 的组织信息拿到主部门 deptId，" +
-		"最后打印该部门的直接成员列表（仅本部门，不递归下级部门）。只读，不做任何修改。",
+		"返回主部门的直属成员，支持资料中的负数根部门 ID。只读，不做任何修改。",
 	Risk: shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -64,7 +64,7 @@ var Team = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "按姓名列出某人所在部门的成员（自动解析 userId 与 deptId）",
-			UseWhen:      []string{"当你只知道某位同事的姓名、想知道 TA 所在部门里都有哪些成员时使用；内部先按姓名解析出唯一 userId，再取 TA 的组织信息拿到主部门 deptId，最后打印该部门的直接成员列表（仅本部门，不递归下级部门）。只读，不做任何修改。"},
+			UseWhen:      []string{"当你只知道某位同事的姓名、想知道 TA 所在部门里都有哪些成员时使用；内部先按姓名解析出唯一 userId，再取 TA 的组织信息拿到主部门 deptId，返回主部门的直属成员，支持资料中的负数根部门 ID。只读，不做任何修改。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws contact +team --name 张三"},
 		},

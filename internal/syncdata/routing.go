@@ -4,6 +4,10 @@
 package syncdata
 
 func CmdToProduct() map[string]string {
+	return mergeRegisteredCmdToProduct(baseCmdToProduct())
+}
+
+func baseCmdToProduct() map[string]string {
 	return map[string]string{
 		"agoal":      "agoal",
 		"aisearch":   "aisearch",

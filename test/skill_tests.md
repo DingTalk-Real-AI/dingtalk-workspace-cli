@@ -51,6 +51,7 @@ Agent 安装 dws skill 后，仅依据 skill 提供的参考文档，将自然�
 | `report` | `references/products/report.md` | 6 | 26 |
 | `routing` | `references/intent-guide.md` | 1 | 3 |
 | `todo` | `references/products/todo.md` | 6 | 30 |
+| `service-window` | `internal/app/context_skill/service-window/references/service-window.md` | 16 | 34 |
 | `workbench` | `references/products/workbench.md` | 2 | 6 |
 
 ---
@@ -1770,5 +1771,200 @@ Agent 安装 dws skill 后，仅依据 skill 提供的参考文档，将自然�
 **workbench_workbench_app_list_003**
 - Prompt: 列出所有钉钉工作台应用
 - Expected: `dws workbench app list --format json`
+
+### service-window（34 条）
+
+#### `dws service-window article resolve-doc`
+
+**service_window_article_resolve_doc_001**
+- Prompt: 这个钉钉文档能直接当服务窗文章正文吗？https://alidocs.dingtalk.com/i/nodes/abcd1234
+- Expected: `dws service-window article resolve-doc --doc-url https://alidocs.dingtalk.com/i/nodes/abcd1234 --format json`
+- Flags: `--doc-url` = `https://alidocs.dingtalk.com/i/nodes/abcd1234`
+
+#### `dws service-window article stat`
+
+**service_window_article_stat_001**
+- Prompt: 看下 recordId 123 这篇文章的阅读、点赞、评论数据
+- Expected: `dws service-window article stat --record-id 123 --format json`
+- Flags: `--record-id` = `123`
+
+**service_window_article_stat_002**
+- Prompt: 这条推送有多少人已读、多少人还没读
+- Expected: `dws service-window article stat --record-id 123 --format json`
+- Flags: `--record-id` = `123`
+
+#### `dws service-window article metric-users`
+
+**service_window_article_metric_users_001**
+- Prompt: 看下 recordId 123 这篇文章有哪些人点过赞，先给我前 50 个
+- Expected: `dws service-window article metric-users --record-id 123 --metric LIKE --size 50 --format json`
+- Flags: `--record-id` = `123`, `--metric` = `LIKE`, `--size` = `50`
+
+**service_window_article_metric_users_002**
+- Prompt: 只要评论过 recordId 123 的用户 uid，不用给我评论内容
+- Expected: `dws service-window article metric-users --record-id 123 --metric COMMENT --format json`
+- Flags: `--record-id` = `123`, `--metric` = `COMMENT`
+
+**service_window_article_metric_users_003**
+- Prompt: 把访问超过 30 秒的用户 uid 给我，我要给他们打标
+- Expected: `dws service-window article metric-users --record-id 123 --metric VISIT --format json`
+- Flags: `--record-id` = `123`, `--metric` = `VISIT`
+
+**service_window_article_metric_users_004**
+- Prompt: 把读过 recordId 123 的用户全部拉出来，我要批量打上 aaa 标签
+- Expected: `dws service-window article metric-users --record-id 123 --metric VISIT --size 200 --format json`
+- Flags: `--record-id` = `123`, `--metric` = `VISIT`, `--size` = `200`
+
+**service_window_article_metric_users_005**
+- Prompt: 给 recordId 123 点赞的人有 800 多个，我要分批拉全 uid，先拉第一批
+- Expected: `dws service-window article metric-users --record-id 123 --metric LIKE --size 200 --format json`
+- Flags: `--record-id` = `123`, `--metric` = `LIKE`, `--size` = `200`
+
+#### `dws service-window article metric-user-count`
+
+**service_window_article_metric_user_count_001**
+- Prompt: recordId 123 这篇文章一共有多少人看过（去重人数）
+- Expected: `dws service-window article metric-user-count --record-id 123 --metric VISIT --format json`
+- Flags: `--record-id` = `123`, `--metric` = `VISIT`
+
+#### `dws service-window article comments`
+
+**service_window_article_comments_001**
+- Prompt: 看下 recordId 123 这篇文章的评论内容
+- Expected: `dws service-window article comments --record-id 123 --format json`
+- Flags: `--record-id` = `123`
+
+#### `dws service-window article list`
+
+**service_window_article_list_001**
+- Prompt: 列出服务窗的草稿文章
+- Expected: `dws service-window article list --record-state DRAFT --format json`
+- Flags: `--record-state` = `DRAFT`
+
+**service_window_article_list_002**
+- Prompt: 列出我上周（12 月 1 日到 12 月 7 日）自己创建的已发布文章
+- Expected: `dws service-window article list --record-state PUBLISHED --created-by-me --start-time 2026-12-01T00:00:00+08:00 --end-time 2026-12-07T23:59:59+08:00 --format json`
+- Flags: `--record-state` = `PUBLISHED`, `--created-by-me`, `--start-time` = `2026-12-01T00:00:00+08:00`, `--end-time` = `2026-12-07T23:59:59+08:00`
+
+**service_window_article_list_003**
+- Prompt: 帮我找一下《季度总结》那篇文章，我要看它的阅读数据
+- Expected: `dws service-window article list --format json`
+
+#### `dws service-window tag list`
+
+**service_window_tag_list_001**
+- Prompt: 服务窗现在有哪些粉丝标签
+- Expected: `dws service-window tag list --format json`
+
+**service_window_tag_list_002** `[ASK_USER]`
+- Prompt: 把“测试标签”这个粉丝标签删掉
+- Expected: `dws service-window tag list --format json`
+
+**service_window_tag_list_003**
+- Prompt: 把读过那篇文章的用户都打上 aaa 标签，先看看有没有这个标签
+- Expected: `dws service-window tag list --format json`
+
+#### `dws service-window tag create`
+
+**service_window_tag_create_001**
+- Prompt: 新建一个粉丝标签，名字叫“双十一活动”
+- Expected: `dws service-window tag create --name 双十一活动 --yes --format json`
+- Flags: `--name` = `双十一活动`
+
+#### `dws service-window tag delete`
+
+**service_window_tag_delete_001**
+- Prompt: 删掉 tagKey 为 abc-uuid 的粉丝标签，我已经确认过是“测试标签”
+- Expected: `dws service-window tag delete --tag-key abc-uuid --yes --format json`
+- Flags: `--tag-key` = `abc-uuid`
+
+#### `dws service-window tag followers`
+
+**service_window_tag_followers_001**
+- Prompt: tagKey 为 abc-uuid 这个标签下有哪些粉丝，先看 20 个
+- Expected: `dws service-window tag followers --tag-key abc-uuid --size 20 --format json`
+- Flags: `--tag-key` = `abc-uuid`, `--size` = `20`
+
+**service_window_tag_followers_002**
+- Prompt: 打标完成了，核对下 abc-uuid 这个标签现在一共多少人
+- Expected: `dws service-window tag followers --tag-key abc-uuid --format json`
+- Flags: `--tag-key` = `abc-uuid`
+
+#### `dws service-window tag add-users`
+
+**service_window_tag_add_users_001**
+- Prompt: 把用户 1001 和 1002 打到 tagKey 为 abc-uuid 的粉丝标签下
+- Expected: `dws service-window tag add-users --tag-key abc-uuid --uids 1001,1002 --yes --format json`
+- Flags: `--tag-key` = `abc-uuid`, `--uids` = `1001,1002`
+
+**service_window_tag_add_users_002**
+- Prompt: 第一批 500 人已经打完，继续把 502 和 503 打到 abc-uuid 这个标签
+- Expected: `dws service-window tag add-users --tag-key abc-uuid --uids 502,503 --yes --format json`
+- Flags: `--tag-key` = `abc-uuid`, `--uids` = `502,503`
+
+#### `dws service-window tag remove-users`
+
+**service_window_tag_remove_users_001**
+- Prompt: 把用户 1001 从 tagKey 为 abc-uuid 的粉丝标签里取消掉
+- Expected: `dws service-window tag remove-users --tag-key abc-uuid --uids 1001 --yes --format json`
+- Flags: `--tag-key` = `abc-uuid`, `--uids` = `1001`
+
+#### `dws service-window my accounts`
+
+**service_window_my_accounts_001**
+- Prompt: 我关注了哪些服务窗
+- Expected: `dws service-window my accounts --format json`
+
+**service_window_my_accounts_002** `[ASK_USER]`
+- Prompt: 帮我把国庆放假通知发到服务窗，我们有 3 个服务窗
+- Expected: `dws service-window my accounts --format json`
+
+**service_window_my_accounts_003**
+- Prompt: 「福利休闲吧」这个服务窗下有哪些粉丝标签
+- Expected: `dws service-window my accounts --format json`
+
+#### `dws service-window my messages`
+
+**service_window_my_messages_001**
+- Prompt: 我最近收到的服务窗推送有哪些
+- Expected: `dws service-window my messages --format json`
+
+**service_window_my_messages_002**
+- Prompt: 推送消息看第二页，每页 10 条
+- Expected: `dws service-window my messages --offset 10 --size 10 --format json`
+- Flags: `--offset` = `10`, `--size` = `10`
+
+**service_window_my_messages_003**
+- Prompt: 只看「福利休闲吧」这个服务窗（id 205070996）收到的推送
+- Expected: `dws service-window my messages --account-id 205070996 --format json`
+- Flags: `--account-id` = `205070996`
+
+#### `dws service-window my articles`
+
+**service_window_my_articles_001**
+- Prompt: 我关注的这些服务窗最近发了什么文章
+- Expected: `dws service-window my articles --format json`
+
+**service_window_my_articles_002**
+- Prompt: 按 12 月 1 日到 12 月 7 日看我关注的服务窗发了哪些文章
+- Expected: `dws service-window my articles --start-time 2026-12-01T00:00:00+08:00 --end-time 2026-12-07T23:59:59+08:00 --format json`
+- Flags: `--start-time` = `2026-12-01T00:00:00+08:00`, `--end-time` = `2026-12-07T23:59:59+08:00`
+
+**service_window_my_articles_003**
+- Prompt: 只看「福利休闲吧」这个服务窗（id 205070996）最近发了哪些文章
+- Expected: `dws service-window my articles --account-id 205070996 --format json`
+- Flags: `--account-id` = `205070996`
+
+#### `dws service-window follower list`
+
+**service_window_follower_list_001**
+- Prompt: 用管理员视角分页看服务窗关注人，按标签 abc-uuid 过滤
+- Expected: `dws service-window follower list --tag-key abc-uuid --format json`
+- Flags: `--tag-key` = `abc-uuid`
+
+**service_window_follower_list_002**
+- Prompt: 继续翻服务窗关注人的下一页，游标 987654321，不用统计总数
+- Expected: `dws service-window follower list --cursor 987654321 --skip-count --format json`
+- Flags: `--cursor` = `987654321`, `--skip-count`
 
 ---

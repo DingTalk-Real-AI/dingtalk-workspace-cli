@@ -2,12 +2,17 @@ package helpers
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/calendarcompat"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/spf13/cobra"
 )
 
@@ -535,7 +540,7 @@ eventId 可通过 dws calendar event list 查询。
 	eventSuggestCmd := &cobra.Command{
 		Use:   "suggest",
 		Short: "建议日程时间",
-		Long:  `对于非明确时间或一段时间范围的约会场景，可基于所有参会人的忙闲状态，推荐多个可用的时间块方案，用于解决会议时间协调问题。`,
+		Long:  `基于参会人的忙闲状态推荐可用时间段。传入 --users 时，先核对每个 userId 的忙闲回执，用户不存在或无权读取时停止推荐。`,
 		Example: `  dws calendar event suggest --users userId1,userId2 --duration 60
   dws calendar event suggest --start "2026-03-10T09:00:00+08:00" --end "2026-03-10T18:00:00+08:00" --users userId1
   dws calendar event suggest --users userId1 --duration 30 --timezone Asia/Tokyo`,
@@ -556,7 +561,7 @@ eventId 可通过 dws calendar event list 查询。
 			if v, _ := cmd.Flags().GetString("duration"); v != "" {
 				toolArgs["durationMinutes"] = v
 			}
-			return callMCPTool("list_suggested_event_times", toolArgs)
+			return callVerifiedCalendarSuggestion(cmd, toolArgs)
 		},
 	}
 	DeclareLeafMetadata(eventSuggestCmd, LeafSpec{
@@ -580,7 +585,7 @@ eventId 可通过 dws calendar event list 查询。
 			},
 			Selection: contract.SelectionSpec{
 				AgentSummary: "建议日程时间",
-				UseWhen:      []string{"时间未定，需要基于参会人闲忙推荐可用时间块时"},
+				UseWhen:      []string{"已知参会人 userId，需推荐共同可用时间段时使用；每个 userId 的忙闲都必须成功读取，缺少回执时停止推荐"},
 				AvoidWhen: []string{
 					"时间已确定只需创建日程时改用 event create",
 					"只查闲忙片段时改用 busy search",
@@ -2702,6 +2707,73 @@ func attachRoomSearchRange(hint map[string]any, toolArgs map[string]any, startPr
 		"endTime":   time.UnixMilli(endMs).In(loc).Format(time.RFC3339),
 		"hint":      rangeHint,
 	}
+}
+
+func callVerifiedCalendarSuggestion(cmd *cobra.Command, args map[string]any) error {
+	users, _ := args["attendeeUserIds"].([]string)
+	if len(users) > 0 && !deps.Caller.DryRun() {
+		start, end, err := calendarSuggestionRange(args, time.Now())
+		if err != nil {
+			return err
+		}
+		raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "calendar", "query_busy_status", map[string]any{
+			"startTime": start.UnixMilli(), "endTime": end.UnixMilli(), "userIds": users,
+		})
+		if err != nil {
+			return err
+		}
+		var data map[string]any
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			return responsecheck.Error(calendarcompat.BusyStatusOperation, "malformed_tool_response", "忙闲工具未返回有效 JSON 对象")
+		}
+		if _, err := calendarcompat.BusyResponseSlots(data, users); err != nil {
+			return err
+		}
+		// Freeze the effective range so both reads refer to the same window,
+		// including relative defaults and timestamps supplied without an offset.
+		args["start"], args["end"] = start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano)
+	}
+	return CallMCPToolOnServerContext(cmd.Context(), "calendar", "list_suggested_event_times", args)
+}
+
+func calendarSuggestionRange(args map[string]any, now time.Time) (time.Time, time.Time, error) {
+	zone, _ := args["timeZone"].(string)
+	if zone == "" {
+		zone = "Asia/Shanghai"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return time.Time{}, time.Time{}, apperrors.NewValidation(fmt.Sprintf("--timezone 不是有效 IANA 时区：%q", zone))
+	}
+	start := now.In(loc)
+	tomorrow := start.AddDate(0, 0, 1)
+	end := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 18, 0, 0, 0, loc)
+	if raw, ok := args["start"].(string); ok {
+		start, err = calendarSuggestionTime("start", raw, loc)
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+	}
+	if raw, ok := args["end"].(string); ok {
+		end, err = calendarSuggestionTime("end", raw, loc)
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+	}
+	if end.UnixMilli() <= start.UnixMilli() {
+		return time.Time{}, time.Time{}, apperrors.NewValidation("--end 必须晚于 --start")
+	}
+	return start, end, nil
+}
+
+func calendarSuggestionTime(flag, raw string, loc *time.Location) (time.Time, error) {
+	raw = strings.Trim(strings.TrimSpace(raw), "\"'")
+	for _, layout := range cmdutil.FlexTimeLayouts {
+		if value, err := time.ParseInLocation(layout, raw, loc); err == nil {
+			return value, nil
+		}
+	}
+	return cmdutil.ParseFlexibleTime(flag, raw)
 }
 
 func callFilteredBusyStatus(cmd *cobra.Command, toolArgs map[string]any) error {

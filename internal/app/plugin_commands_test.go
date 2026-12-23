@@ -349,26 +349,36 @@ func TestPluginOverlayMergesServersWithoutProbingHTTP(t *testing.T) {
 }
 
 func TestPluginCanReplaceHiddenFallbackButNotVisibleDistributionCommand(t *testing.T) {
+	replaceablePluginFallbacks["compat-fallback"] = true
+	defer delete(replaceablePluginFallbacks, "compat-fallback")
+
 	root := &cobra.Command{Use: "dws"}
-	fallback := &cobra.Command{Use: "conference", Hidden: true}
-	fallback.AddCommand(&cobra.Command{Use: "meeting"})
+	fallback := &cobra.Command{Use: "compat-fallback", Hidden: true}
+	fallback.AddCommand(&cobra.Command{Use: "legacy"})
 	distribution := &cobra.Command{Use: "drive"}
 	root.AddCommand(fallback, distribution)
 
-	conference := buildPluginCommands(
-		[]mcptypes.ServerDescriptor{conferencePluginDescriptor()},
+	compatPlugin := buildPluginCommands(
+		[]mcptypes.ServerDescriptor{func() mcptypes.ServerDescriptor {
+			d := conferencePluginDescriptor()
+			d.Key = "compat-fallback-local"
+			d.DisplayName = "compat-fallback/local"
+			d.CLI.ID = "compat-fallback-local"
+			d.CLI.Command = "compat-fallback"
+			return d
+		}()},
 		executor.EchoRunner{},
 		nil,
 	)[0]
 	drive := &cobra.Command{Use: "drive"}
 	cmdutil.MarkPluginSource(drive)
-	addPluginCommandsSafe(root, []*cobra.Command{conference, drive})
+	addPluginCommandsSafe(root, []*cobra.Command{compatPlugin, drive})
 
-	gotConference := requirePluginChild(t, root, "conference")
-	if gotConference == fallback || gotConference.Hidden {
-		t.Fatalf("conference fallback was not replaced: %#v", gotConference)
+	gotFallback := requirePluginChild(t, root, "compat-fallback")
+	if gotFallback == fallback || gotFallback.Hidden {
+		t.Fatalf("compat fallback was not replaced: %#v", gotFallback)
 	}
-	requirePluginChild(t, gotConference, "status")
+	requirePluginChild(t, gotFallback, "status")
 	if gotDrive := requirePluginChild(t, root, "drive"); gotDrive != distribution {
 		t.Fatal("visible distribution command was replaced by a plugin")
 	}
@@ -420,11 +430,18 @@ func TestConflictingPluginDescriptorCannotReplaceDistributionEndpoint(t *testing
 func TestSchemaSourceRootDoesNotLoadRuntimePlugins(t *testing.T) {
 	isolatePluginRuntime(t)
 	var calls atomic.Int32
+	runtimeDescriptor := func() mcptypes.ServerDescriptor {
+		d := conferencePluginDescriptor()
+		d.Key = "sampleplugin-local"
+		d.CLI.ID = "sampleplugin-local"
+		d.CLI.Command = "sampleplugin"
+		return d
+	}
 	testseam.Swap(t, &rootLoadPlugins, func(*cobra.Command, *pipeline.Engine, executor.Runner, string) []*cobra.Command {
 		calls.Add(1)
-		AppendDynamicServer(conferencePluginDescriptor())
+		AppendDynamicServer(runtimeDescriptor())
 		return buildPluginCommands(
-			[]mcptypes.ServerDescriptor{conferencePluginDescriptor()},
+			[]mcptypes.ServerDescriptor{runtimeDescriptor()},
 			executor.EchoRunner{},
 			nil,
 		)
@@ -434,20 +451,19 @@ func TestSchemaSourceRootDoesNotLoadRuntimePlugins(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatalf("Schema source root loaded plugins %d times", calls.Load())
 	}
-	baseConference := requirePluginChild(t, base, "conference")
-	if !baseConference.Hidden || requireOptionalPluginChild(baseConference, "status") != nil {
-		t.Fatal("Schema source root contains installed conference plugin commands")
+	if requireOptionalPluginChild(base, "sampleplugin") != nil {
+		t.Fatal("Schema source root contains installed runtime plugin commands")
 	}
 
 	runtime := NewRootCommand()
 	if calls.Load() != 1 {
 		t.Fatalf("runtime root plugin loads = %d, want 1", calls.Load())
 	}
-	runtimeConference := requirePluginChild(t, runtime, "conference")
-	if runtimeConference.Hidden {
-		t.Fatal("runtime conference plugin is hidden")
+	runtimePlugin := requirePluginChild(t, runtime, "sampleplugin")
+	if runtimePlugin.Hidden {
+		t.Fatal("runtime plugin command is hidden")
 	}
-	requirePluginChild(t, runtimeConference, "status")
+	requirePluginChild(t, runtimePlugin, "status")
 }
 
 func requireOptionalPluginChild(parent *cobra.Command, name string) *cobra.Command {

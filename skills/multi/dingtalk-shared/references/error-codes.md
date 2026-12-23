@@ -18,13 +18,16 @@
 }
 ```
 
-错误写到 stderr。`code` 是 CLI 退出码，`category` 是稳定大类：`api`、`auth`、
-`validation`、`discovery`、`internal`。其他字段按错误类型出现，不保证每次都有。
+传统错误由 stderr 输出。`code` 是 CLI 退出码，`category` 是稳定大类：`api`、`auth`、
+`validation`、`discovery`、`internal`。统一 JSON 结果在 stdout 用 `error.exit_code`、`error.type` 和 `error.subtype` 承载对应信息。
+
+MCP/组合命令在远端调用前拒绝参数时返回 `validation`（退出码 3）。本机文件 I/O 故障返回 `internal`（退出码 5），未登录返回 `auth`（退出码 2）。
 
 ## 错误分类与 Agent 行为
 
 ### 可自行修复
 
+- `--jq` 过滤表达式解析或求值失败返回 `validation/invalid_output_filter`（退出码 3）。写命令可能已经执行，先检查原操作回执或回读结果。
 - `category=validation` 且 `available_flags`/`hint` 给出明确修正：核对 leaf Help，修正
   一次；不要猜 flag。
 - 自然目标返回 `details.candidates`：零命中或多候选都停止并消歧，禁止选择第一项。

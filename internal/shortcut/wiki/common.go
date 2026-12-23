@@ -4,15 +4,20 @@
 package wiki
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 const wikiCompositeReason = "Reviewed Wiki Shortcut composite: the executable CLI owns strict response validation, pagination projection, optional multi-step orchestration, read-back verification, and confirmation; no single MCP interface represents the complete command contract."
@@ -41,14 +46,14 @@ func wikiObjectResult(description string) *contract.ResultSpec {
 
 func wikiCollectionResult(collection, description string) *contract.ResultSpec {
 	return &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(fmt.Sprintf(
-		`{"type":"object","description":%q,"properties":{"count":{"type":"integer","description":"有效结果数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"Wiki 业务条目","additionalProperties":true}},"nextCursor":{"type":"string","description":"下一页游标"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页"}},"required":["count",%q],"additionalProperties":true}`,
+		`{"type":"object","description":%q,"properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","description":"有效结果数量"},%q:{"type":"array","description":%q,"items":{"type":"object","description":"Wiki 业务条目","additionalProperties":true}},"nextCursor":{"type":"string","description":"下一页游标"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页"}},"required":["count",%q],"additionalProperties":true}`,
 		description, collection, description, collection))}
 }
 
 func wikiSpaceListResult() *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess},
-		DataSchema: json.RawMessage(`{"type":"object","description":"带请求范围和分页完成证据的知识库列表","properties":{"count":{"type":"integer","description":"有效空间数量"},"requestedType":{"type":"string","description":"本次服务端查询使用的知识库类型范围","enum":["orgWikiSpace","myWikiSpace"]},"spaces":{"type":"array","description":"请求类型范围内的知识库条目","items":{"type":"object","description":"Wiki 空间条目","properties":{"workspaceId":{"type":"string","description":"知识库 workspaceId"},"name":{"type":"string","description":"知识库名称"},"spaceType":{"type":"string","description":"服务端实际返回的空间类型"}},"additionalProperties":true}},"nextCursor":{"type":"string","description":"下一页游标"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页"},"autoPageComplete":{"type":"boolean","description":"自动分页是否已取完当前类型范围"},"pagesFetched":{"type":"integer","description":"本次累计请求页数"}},"required":["count","requestedType","spaces"],"additionalProperties":true}`),
+		DataSchema: json.RawMessage(`{"type":"object","description":"带请求范围和分页完成证据的知识库列表","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","description":"有效空间数量"},"requestedType":{"type":"string","description":"本次服务端查询使用的知识库类型范围","enum":["orgWikiSpace","myWikiSpace"]},"spaces":{"type":"array","description":"请求类型范围内的知识库条目","items":{"type":"object","description":"Wiki 空间条目","properties":{"workspaceId":{"type":"string","description":"知识库 workspaceId"},"name":{"type":"string","description":"知识库名称"},"spaceType":{"type":"string","description":"服务端实际返回的空间类型"}},"additionalProperties":true}},"nextCursor":{"type":"string","description":"下一页游标"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页"},"autoPageComplete":{"type":"boolean","description":"自动分页是否已取完当前类型范围"},"pagesFetched":{"type":"integer","description":"本次累计请求页数"}},"required":["count","requestedType","spaces"],"additionalProperties":true}`),
 	}
 }
 
@@ -62,7 +67,7 @@ func wikiSpaceCreateResult() *contract.ResultSpec {
 func wikiNodeCollectionResult() *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess},
-		DataSchema: json.RawMessage(`{"type":"object","description":"带类型、层级和分页证据的 Wiki 节点集合","properties":{"count":{"type":"integer","description":"有效节点数量"},"nodes":{"type":"array","description":"服务端返回的 Wiki 节点","items":{"type":"object","description":"带稳定节点身份和层级字段的 Wiki 节点","properties":{"nodeId":{"type":"string","description":"稳定节点 ID"},"name":{"type":"string","description":"节点名称"},"type":{"type":"string","description":"服务端节点种类"},"extension":{"type":"string","description":"文件或在线文档扩展类型"},"contentType":{"type":"string","description":"服务端内容类型"},"hasChildren":{"type":"boolean","description":"服务端是否报告存在子节点"},"workspaceId":{"type":"string","description":"节点所属 workspaceId"},"folderId":{"type":"string","description":"服务端父文件夹 ID"},"parentFolderId":{"type":"string","description":"规范化父文件夹 ID"},"url":{"type":"string","description":"节点访问地址"}},"additionalProperties":true}},"nextCursor":{"type":"string","description":"下一页游标"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页"},"autoPageComplete":{"type":"boolean","description":"自动分页是否已完成"},"pagesFetched":{"type":"integer","description":"本次累计请求页数"}},"required":["count","nodes"],"additionalProperties":true}`),
+		DataSchema: json.RawMessage(`{"type":"object","description":"带类型、层级和分页证据的 Wiki 节点集合","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","description":"有效节点数量"},"nodes":{"type":"array","description":"服务端返回的 Wiki 节点","items":{"type":"object","description":"带稳定节点身份和层级字段的 Wiki 节点","properties":{"nodeId":{"type":"string","description":"稳定节点 ID"},"name":{"type":"string","description":"节点名称"},"type":{"type":"string","description":"服务端节点种类"},"extension":{"type":"string","description":"文件或在线文档扩展类型"},"contentType":{"type":"string","description":"服务端内容类型"},"hasChildren":{"type":"boolean","description":"服务端是否报告存在子节点"},"workspaceId":{"type":"string","description":"节点所属 workspaceId"},"folderId":{"type":"string","description":"服务端父文件夹 ID"},"parentFolderId":{"type":"string","description":"规范化父文件夹 ID"},"url":{"type":"string","description":"节点访问地址"}},"additionalProperties":true}},"nextCursor":{"type":"string","description":"下一页游标"},"hasMore":{"type":"boolean","description":"服务端是否仍有下一页"},"autoPageComplete":{"type":"boolean","description":"自动分页是否已完成"},"pagesFetched":{"type":"integer","description":"本次累计请求页数"}},"required":["count","nodes"],"additionalProperties":true}`),
 	}
 }
 
@@ -220,7 +225,22 @@ func projectWikiRowsPreservingSource(items []any, aliases map[string][]string) [
 	return rows
 }
 
+// Run the same product projection on success and partial failure.
+func outputWikiPage(rt *shortcut.RuntimeContext, out, page map[string]any) error {
+	if result, ok := page["pagingOutcome"].(paging.Result); ok && result.Err != nil {
+		return collabpaging.Failure(rt, result, out)
+	}
+	addWikiPagination(out, page)
+	return rt.Output(out)
+}
+
 func addWikiPagination(out, page map[string]any) {
+	if outcome, ok := page["pagingOutcome"].(paging.Result); ok {
+		helpers.AddPagingOutcome(out, outcome)
+	} else {
+		more, known := page["hasMore"].(bool)
+		collabpaging.Single(out, known && !more)
+	}
 	for _, pair := range [][2]string{{"nextCursor", "nextCursor"}, {"nextToken", "nextCursor"}, {"nextPageToken", "nextCursor"}, {"pageToken", "nextCursor"}, {"hasMore", "hasMore"}, {"truncated", "truncated"}, {"totalCount", "totalCount"}, {"autoPageComplete", "autoPageComplete"}, {"autoPageStopReason", "autoPageStopReason"}, {"pagesFetched", "pagesFetched"}} {
 		if value, ok := page[pair[0]]; ok && value != nil {
 			out[pair[1]] = value
@@ -423,17 +443,28 @@ func wikiDeleteSafety() contract.SafetySpec {
 	return contract.SafetySpec{Effect: "destructive", Risk: "high", Confirmation: "user_required", Idempotency: "unknown"}
 }
 
+const wikiPageLimitRule = "--page-limit 仅与 --page-all 一起使用，且必须大于 0"
+
 func wikiAutoPageFlags() []shortcut.Flag {
 	const evidence = "--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0"
-	return append([]shortcut.Flag{{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动沿游标取完所有页。" + evidence}, {Name: "page-limit", Type: shortcut.FlagInt, Default: "20", Desc: "自动翻页最多请求页数。" + evidence}}, shortcut.AutoPageControlFlags()...)
+	return append([]shortcut.Flag{
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动沿游标取完所有页。" + evidence + "。" + wikiPageLimitRule},
+		{Name: "page-limit", Type: shortcut.FlagInt, Default: "20", Desc: "自动翻页最多请求页数。" + wikiPageLimitRule},
+	}, shortcut.AutoPageControlFlags()...)
 }
 
 func enableWikiAutoPage(item *shortcut.Shortcut) {
 	item.Flags = append(item.Flags, wikiAutoPageFlags()...)
 	item.Constraints = append(item.Constraints, shortcut.AutoPageControlConstraints()...)
+	item.Constraints = append(item.Constraints, shortcut.Constraint{
+		Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: wikiPageLimitRule,
+	})
 	item.Validate = func(rt *shortcut.RuntimeContext) error {
 		if err := shortcut.ValidateAutoPageControls(rt); err != nil {
 			return err
+		}
+		if rt.Changed("page-limit") && !rt.Bool("page-all") {
+			return fmt.Errorf("--page-limit 仅与 --page-all 一起使用")
 		}
 		if rt.Bool("page-all") && rt.Int("page-limit") < 1 {
 			return fmt.Errorf("--page-limit 必须大于 0")
@@ -442,79 +473,64 @@ func enableWikiAutoPage(item *shortcut.Shortcut) {
 	}
 }
 
-type wikiPageFetcher func(cursor string, pageSize int) (map[string]any, error)
+type wikiPageFetcher func(context.Context, string, int) (map[string]any, error)
 
 func collectWikiPages(rt *shortcut.RuntimeContext, operation string, pageSize int, keys []string, fetch wikiPageFetcher) ([]any, map[string]any, error) {
-	if !rt.Bool("page-all") {
-		data, err := fetch(rt.StrFirst("cursor", "page-token"), pageSize)
-		if err != nil {
-			return nil, nil, err
-		}
-		return requireWikiCollection(data, operation, keys...)
+	auto := rt.Bool("page-all")
+	opts := collabpaging.Options(rt, rt.StrFirst("cursor", "page-token"))
+	if auto && opts.PageLimit < 1 {
+		return nil, nil, wikiPageLimitError(operation, 0, nil, "")
 	}
-	all := make([]any, 0)
-	cursor := rt.StrFirst("cursor", "page-token")
-	seenCursors := make(map[string]struct{})
-	if cursor != "" {
-		seenCursors[cursor] = struct{}{}
-	}
-	lastPage := map[string]any{}
-	for pageNumber := 1; pageNumber <= rt.Int("page-limit"); pageNumber++ {
-		requestSize := shortcut.AutoPageRequestSize(rt, pageSize, len(all))
-		data, err := fetch(cursor, requestSize)
+	opts.MaxItems = rt.Int("max-items")
+	opts.InterPageDelay = time.Duration(rt.Int("page-delay")) * time.Millisecond
+	var last map[string]any
+	count := 0
+	r := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		data, err := fetch(ctx, cursor, shortcut.AutoPageRequestSize(rt, pageSize, count))
 		if err != nil {
-			return nil, nil, err
+			return paging.Page{}, err
 		}
 		items, page, err := requireWikiCollection(data, operation, keys...)
 		if err != nil {
-			return nil, nil, err
+			return paging.Page{}, err
 		}
-		maxItems := rt.Int("max-items")
-		if maxItems > 0 {
-			remaining := maxItems - len(all)
-			if len(items) > remaining {
-				items = items[:remaining]
+		more, known := page["hasMore"].(bool)
+		next := firstWikiString(page, "nextCursor", "nextToken", "nextPageToken", "pageToken")
+		if auto && !known {
+			return paging.Page{}, wikiResponseError(operation, "missing_has_more", "--page-all 要求每页响应提供 hasMore 布尔值")
+		}
+		if auto && more && next == "" {
+			return paging.Page{}, wikiResponseError(operation, "missing_next_cursor", "hasMore=true 但响应缺少下一页游标")
+		}
+		count += len(items)
+		last = page
+		return paging.Page{Records: items, NextCursor: next, Exhausted: known && !more}, nil
+	}, opts)
+	switch r.StopReason {
+	case paging.StopCursorCycle:
+		r.Err = wikiResponseError(operation, "cyclic_cursor", "下一页游标形成循环，已停止以避免重复请求")
+	case paging.StopPageLimit:
+		r.Err = wikiPageLimitError(operation, r.Pages, r.Records, r.LastCursor)
+	case paging.StopEmptyPages:
+		r.Err = wikiResponseError(operation, string(r.StopReason), "知识库连续返回空页，无法确认分页结束")
+	default:
+		r.Err = helpers.PagingError(r, operation)
+	}
+	if r.Err != nil && r.Pages == 0 {
+		return nil, nil, r.Err
+	}
+	if auto {
+		last["autoPageComplete"] = r.Complete
+		last["pagesFetched"] = r.Pages
+		if !r.Complete {
+			last["autoPageStopReason"] = string(r.StopReason)
+		}
+		if r.LastCursor == "" {
+			for _, key := range []string{"nextCursor", "nextToken", "nextPageToken", "pageToken"} {
+				delete(last, key)
 			}
 		}
-		all = append(all, items...)
-		lastPage = page
-		if maxItems > 0 && len(all) >= maxItems {
-			lastPage["autoPageComplete"] = false
-			lastPage["autoPageStopReason"] = "max_items"
-			lastPage["pagesFetched"] = pageNumber
-			return all, lastPage, nil
-		}
-		hasMore, present := page["hasMore"]
-		if !present {
-			return nil, nil, wikiResponseError(operation, "missing_has_more", "--page-all 要求每页响应提供 hasMore 布尔值")
-		}
-		more, ok := hasMore.(bool)
-		if !ok {
-			return nil, nil, wikiResponseError(operation, "malformed_has_more", "分页响应 hasMore 不是布尔值")
-		}
-		if !more {
-			lastPage["autoPageComplete"] = true
-			lastPage["pagesFetched"] = pageNumber
-			return all, lastPage, nil
-		}
-		next := firstWikiString(page, "nextCursor", "nextToken", "nextPageToken", "pageToken")
-		if next == "" {
-			return nil, nil, wikiResponseError(operation, "missing_next_cursor", "hasMore=true 但响应缺少下一页游标")
-		}
-		if next == cursor {
-			return nil, nil, wikiResponseError(operation, "stalled_cursor", "下一页游标未变化，已停止以避免死循环")
-		}
-		if _, seen := seenCursors[next]; seen {
-			return nil, nil, wikiResponseError(operation, "cyclic_cursor", "下一页游标形成循环，已停止以避免重复请求")
-		}
-		if pageNumber == rt.Int("page-limit") {
-			return nil, nil, wikiPageLimitError(operation, pageNumber, all, next)
-		}
-		seenCursors[next] = struct{}{}
-		cursor = next
-		if err := shortcut.WaitAutoPageDelay(rt); err != nil {
-			return nil, nil, err
-		}
 	}
-	return nil, nil, wikiResponseError(operation, "page_limit_reached", "达到 --page-limit 时服务端仍有下一页；本次未返回累计结果或续页游标，需要继续时提高 --page-limit 后重新查询")
+	last["pagingOutcome"] = r
+	return r.Records, last, nil
 }

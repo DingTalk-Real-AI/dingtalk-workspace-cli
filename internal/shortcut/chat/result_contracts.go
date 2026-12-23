@@ -7,7 +7,31 @@ import (
 	"encoding/json"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 )
+
+func messageReadResult() *contract.ResultSpec {
+	return &contract.ResultSpec{
+		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
+		DataSchema: json.RawMessage(`{
+			"type":"object",
+			"description":"消息读取结果",
+			"properties":{
+				"complete":{"type":"boolean","description":"是否有证据证明已读完"},
+				"stopReason":{"type":"string","description":"分页停止原因"},
+				"warnings":{"type":"array","description":"分页及消息投影提示","items":{"description":"提示内容"}},
+				"messages":{"type":"array","description":"投影后的消息记录","items":{
+					"type":"object",
+					"properties":{
+						"reactions":` + chatmsg.ReactionResultSchema + `,
+						"resourceRefs":` + chatmsg.ResourceRefsSchema + `
+					}
+				}}
+			}
+		}`),
+		SensitivePaths: []string{"messages.senderId", "messages.senderOpenDingTalkId", "messages.text", "messages.resourceRefs"},
+	}
+}
 
 func conversationDiscoveryResult() *contract.ResultSpec {
 	return &contract.ResultSpec{
@@ -20,13 +44,14 @@ func conversationDiscoveryResult() *contract.ResultSpec {
 			"description":"会话发现结果、完整性账本以及可继续执行的消息读取动作",
 			"properties":{
 				"count":{"type":"integer","minimum":0,"description":"当前结果中的去重会话数量"},
-				"conversations":{"type":"array","description":"发现的会话；字段名可直接用于 --jq/--fields","items":{"type":"object","description":"会话摘要","properties":{"openConversationId":{"description":"后续消息读取使用的稳定会话 ID"},"conversationName":{"type":"string","description":"会话名称；仅下层返回时存在"},"conversationType":{"description":"会话类型；仅下层返回时存在"}},"required":["openConversationId"],"additionalProperties":true}},
+				"conversations":{"type":"array","description":"发现的会话；字段名可直接用于 --jq/--fields","items":{"type":"object","description":"会话摘要","properties":{"openConversationId":{"description":"后续消息读取使用的稳定会话 ID"},"conversationName":{"type":"string","description":"会话名称；仅下层返回时存在"},"conversationType":{"description":"会话类型；仅下层返回时存在"},"lastMsgCreateAt":{"type":"string","description":"最新消息时间（ISO-8601）；仅下层返回时存在"}},"required":["openConversationId"],"additionalProperties":true}},
 				"pagesFetched":{"type":"integer","minimum":0,"description":"已成功读取的分页数量"},
 				"complete":{"type":"boolean","description":"是否有证据证明请求范围已完整读取"},
 				"hasMore":{"type":"boolean","description":"服务端是否仍有后续会话"},
 				"nextCursor":{"type":"integer","description":"可安全续页时使用的整数游标"},
 				"paginationKnown":{"type":"boolean","description":"分页状态是否可验证"},
 				"stopReason":{"type":"string","description":"读取停止原因"},
+				"warnings":{"type":"array","description":"分页提示","items":{"type":"string"}},
 				"truncated":{"type":"boolean","description":"结果是否因本地边界被截断"},
 				"truncatedByPageLimit":{"type":"boolean","description":"是否因达到本地页数上限而截断"},
 				"truncatedByResultLimit":{"type":"boolean","description":"是否因达到本地结果条数上限而截断"},

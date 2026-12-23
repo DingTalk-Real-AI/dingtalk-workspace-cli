@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const expectedECCommandCount = 47
+const expectedECCommandCount = 55
 
 func TestCrossPlatformCoverageContextGuidanceAllLeafSchemaMatchesFlags(t *testing.T) {
 	root := newECTrialTestRoot()

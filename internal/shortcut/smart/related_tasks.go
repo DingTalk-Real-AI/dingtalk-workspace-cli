@@ -16,6 +16,7 @@ package smart
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -23,6 +24,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 // RelatedTasks: list ALL todos related to me in one step — the union of the
@@ -59,7 +61,7 @@ var RelatedTasks = shortcut.Shortcut{
 	Intent: "当你想一次看清『所有和我有关的待办』——不管是我创建(creator)的、指派给我执行(executor)的、还是我作为参与人(participant)协作的——时使用；" +
 		"内部默认拉取你当前组织下 roleTypes=[\"creator\",\"executor\",\"participant\"] 三种角色的待办并集（这三个值正是待办列表支持的角色枚举），" +
 		"再在本地按任务 ID(taskId) 去重（同一条待办可能因多角色重复出现），把每条投影成标题、状态、优先级、创建人、计划完成时间和 taskId 打印出来。" +
-		"可用 --role-types 以逗号分隔覆盖默认角色（取值 creator/executor/participant），可用 --status 透传 todoStatus 过滤状态。" +
+		"可用 --role-types 以逗号分隔覆盖默认角色（取值 creator/executor/participant），可用 --status 按 done 或 undone 过滤。" +
 		"这是纯只读操作，只做列表、去重与投影，不会创建或修改任何待办；若没有与你相关的待办则返回空列表。",
 	Risk: shortcut.RiskRead,
 	Safety: contract.SafetySpec{
@@ -75,7 +77,7 @@ var RelatedTasks = shortcut.Shortcut{
 			AvoidWhen:    []string{"只需默认执行人视角列表时使用 todo +get-my-tasks"},
 			Examples:     []string{"dws todo +get-related-tasks"},
 		},
-		Result: &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"与当前用户相关的待办并集","properties":{"count":{"type":"integer","description":"去重后的任务数量"},"tasks":{"type":"array","description":"按 taskId 去重的任务","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["count","tasks"],"additionalProperties":false}`)},
+		Result: &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"与当前用户相关的待办并集","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"count":{"type":"integer","description":"去重后的任务数量"},"tasks":{"type":"array","description":"按 taskId 去重的任务","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["count","tasks"],"additionalProperties":false}`)},
 	},
 	Flags: []shortcut.Flag{
 		{
@@ -86,13 +88,13 @@ var RelatedTasks = shortcut.Shortcut{
 		{
 			Name: "status",
 			Type: shortcut.FlagString,
-			Desc: "按 todoStatus 过滤（透传给 get_user_todos_in_current_org）",
+			Desc: "done 已完成、undone 未完成，兼容 true / false / TODO",
 		},
 	},
 	Tips: []string{
 		`dws todo +get-related-tasks`,
 		`dws todo +get-related-tasks --role-types creator,executor`,
-		`dws todo +get-related-tasks --status TODO`,
+		`dws todo +get-related-tasks --status done`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		// Step 1 — build params. roleTypes defaults to the three-role union;
@@ -111,21 +113,23 @@ var RelatedTasks = shortcut.Shortcut{
 		params := map[string]any{
 			"roleTypes": roleTypes,
 		}
+		status := ""
 		if rt.Changed("status") {
-			if v := strings.TrimSpace(rt.Str("status")); v != "" {
-				params["todoStatus"] = v
+			switch strings.ToLower(rt.Str("status")) {
+			case "done", "true":
+				status = "true"
+			case "undone", "todo", "false":
+				status = "false"
+			default:
+				return apperrors.NewValidation("--status 应为 done 或 undone")
 			}
+			params["todoStatus"] = status
 		}
-
-		// List ALL related cards across pages so a todo beyond the first page is
-		// not silently dropped from the union/dedupe.
-		cards, err := shortcutListAllTodoCards(rt, params)
-		if err != nil {
-			return err
-		}
+		cards, read := readTodoCards(rt, params)
 
 		// Step 2 — dedupe by taskId and project.
 		seen := make(map[string]bool, len(cards))
+		unknown := false
 		results := make([]map[string]any, 0, len(cards))
 		for _, m := range cards {
 			taskID := shortcutRelatedTaskID(m)
@@ -135,11 +139,26 @@ var RelatedTasks = shortcut.Shortcut{
 				}
 				seen[taskID] = true
 			}
+			if status != "" {
+				actual := relatedCompletion(m)
+				unknown = unknown || actual == ""
+				if actual != status {
+					continue
+				}
+			}
 			results = append(results, shortcutRelatedProject(m, taskID))
 		}
 
 		// Step 3 — print the deduped, projected list.
-		return rt.Output(map[string]any{"tasks": results, "count": len(results)})
+		payload := map[string]any{"tasks": results, "count": len(results)}
+		if unknown {
+			read.Warnings = append(read.Warnings, "部分待办缺少可判定的完成状态，已从筛选结果中排除")
+			if read.Complete {
+				read.Complete = false
+				read.StopReason = paging.StopBadItems
+			}
+		}
+		return outputTodoRead(rt, read, payload)
 	},
 }
 
@@ -223,4 +242,22 @@ func init() {
 	RelatedTasks.Contract.Selection.AgentSummary = RelatedTasks.Description
 	RelatedTasks.Contract.Selection.UseWhen = []string{RelatedTasks.Intent}
 	shortcut.Register(RelatedTasks)
+}
+
+// A missing status is unknown. Never infer "undone" from an absent field.
+func relatedCompletion(card map[string]any) string {
+	for _, key := range []string{"isDone", "done", "finalStatusStage", "statusStage", "todoStatus", "status"} {
+		switch v := card[key].(type) {
+		case bool:
+			return strconv.FormatBool(v)
+		case string:
+			switch strings.ToUpper(strings.TrimSpace(v)) {
+			case "TRUE", "DONE", "FINISHED", "COMPLETED", "COMPLETE":
+				return "true"
+			case "FALSE", "TODO", "UNDONE", "DOING", "IN_PROGRESS", "NOT_STARTED", "UNFINISHED":
+				return "false"
+			}
+		}
+	}
+	return ""
 }

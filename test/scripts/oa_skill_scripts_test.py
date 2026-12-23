@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Regression tests for deterministic OA create preflight projection."""
+"""Regression tests for OA preflight projection and native approval recipes."""
 
 import importlib.util
 import json
 import re
+import shlex
 import subprocess
 import sys
 import unittest
@@ -14,7 +15,6 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "skills" / "multi" / "dingtalk-misc" / "scripts" / "oa_create_preflight.py"
-PENDING_SCRIPT = ROOT / "skills" / "multi" / "dingtalk-misc" / "scripts" / "oa_pending_review.py"
 OA_ROOT = ROOT / "skills" / "multi" / "dingtalk-misc" / "references"
 REPORT_REFERENCE = OA_ROOT / "report.md"
 
@@ -29,7 +29,6 @@ def load_script(name, path):
 
 
 PREFLIGHT = load_script("oa_create_preflight", SCRIPT)
-PENDING = load_script("oa_pending_review", PENDING_SCRIPT)
 
 
 class OAFormProjectionTest(unittest.TestCase):
@@ -495,21 +494,40 @@ class OAForecastProjectionTest(unittest.TestCase):
 
 
 class OAPendingReviewTest(unittest.TestCase):
-    def test_unwraps_detail_result(self):
-        detail = {"result": {"formComponentValues": [{"name": "金额"}]}}
-        self.assertEqual(
-            [{"name": "金额"}],
-            PENDING.unwrap_result(detail)["formComponentValues"],
-        )
+    def setUp(self):
+        text = (OA_ROOT / "oa.md").read_text(encoding="utf-8")
+        self.recipe = text.split("### 待处理审批及完整上下文\n", 1)[1].split("\n### ", 1)[0]
+        self.commands = [
+            shlex.split(line) for line in self.recipe.splitlines() if line.startswith("dws ")
+        ]
 
-    def test_dry_run_passes_query_to_list_pending(self):
-        result = subprocess.run(
-            [sys.executable, str(PENDING_SCRIPT), "--dry-run", "--query", "补卡"],
-            check=True,
-            capture_output=True,
-            text=True,
+    def test_unwraps_detail_result(self):
+        self.assertIn(
+            ["dws", "oa", "approval", "detail", "--instance-id", "<processInstanceId>", "--format", "json"],
+            self.commands,
         )
-        self.assertIn("--query 补卡 --format json", result.stdout)
+        # Exercise the field path taught by the recipe against a wrapped response.
+        path = re.search(r"`([\w.]*formComponentValues)`", self.recipe)
+        self.assertIsNotNone(path)
+        value = {"result": {"formComponentValues": [{"name": "金额"}]}}
+        for key in path.group(1).split("."):
+            value = value[key]
+        self.assertEqual([{"name": "金额"}], value)
+
+    def test_native_list_pending_passes_query_and_paired_milliseconds(self):
+        commands = [args for args in self.commands if args[:3] == ["dws", "oa", "+list-pending"]]
+        self.assertEqual(1, len(commands))
+        args = commands[0][3:]
+        flags = dict(zip(args[::2], args[1::2]))
+        self.assertEqual(len(args), 2 * len(flags))
+        self.assertEqual("补卡", flags["--query"])
+        self.assertEqual("json", flags["--format"])
+        self.assertEqual(("1", "20"), (flags["--page"], flags["--limit"]))
+        for flag in ("--start", "--end"):
+            self.assertRegex(flags[flag], r"^[1-9]\d{12}$")
+        self.assertEqual(
+            7 * 24 * 60 * 60 * 1000, int(flags["--end"]) - int(flags["--start"]) + 1
+        )
 
 
 class OAReferenceContractTest(unittest.TestCase):

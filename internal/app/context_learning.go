@@ -128,6 +128,93 @@ func newContextItemGetCommand(runtime *contextRuntime) *cobra.Command {
 	})
 }
 
+func newContextItemStatusBatchCommand(runtime *contextRuntime) *cobra.Command {
+	const path = "ec item status-batch"
+	const usage = "按本批上传回执中的文件 ID 查询 Dataset 学习条目。只读指定 ID 并保留输入顺序，逐项返回真实学习状态。查询成功表示读到了状态，不代表学习已完成。"
+	const tool = "context_item_get"
+	const example = "dws ec item status-batch --context-set <空间ID> --item-ids <文件ID1> --item-ids <文件ID2>"
+	return newContextLeaf(corecmd.Spec{
+		Use: "status-batch", Short: "只读查询本批文件的学习状态", Long: usage, Example: "  " + example,
+		Flags: []corecmd.FlagSpec{
+			contextRequiredFlag("context-set", "contextSetId", "Dataset 知识空间 ID"),
+			{Name: "item-ids", Bind: "itemIds", Kind: corecmd.KindStringSlice, Required: true, MarkRequired: true, Usage: "上传回执中的文件 ID，可重复指定"},
+		},
+		Safety: contextReadSafety(), OutputRollout: output.RolloutUnifiedActive,
+		Contract: corecmd.ContractDecl{
+			Identity:    contract.ToolIdentitySpec{ProductID: "ec", Name: "item_status_batch", CanonicalPath: "ec.item_status_batch", CLIPath: path, PrimaryCLIPath: path},
+			Description: usage, Interface: contextCompositeInterface("在同一知识空间范围内逐项调用 10780 context_item_get"),
+			Parameters: []contract.ParamDecl{
+				contextScopeParam(),
+				{Name: "item-ids", Property: "itemIds", InterfaceType: "array", Required: contextBoolPtr(true), Description: "本批上传回执中的文件 ID"},
+			},
+			Selection: contract.SelectionSpec{
+				AgentSummary: usage,
+				UseWhen:      []string{"按上传回执跟进同一批文件的学习状态"},
+				AvoidWhen:    []string{"按 operationId 核对接入应使用 ec task status-batch"},
+				Examples:     []string{example},
+			},
+			Result: contextResultSpec([]contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomePartialFailure, contract.ResultOutcomeFailure},
+				map[string]any{"items": map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "文件 ID、学习状态和逐项详情"}}),
+		},
+		ResultInvoke: func(c *corecmd.Ctx, args map[string]any) (output.CommandResult, error) {
+			space, _ := args["contextSetId"].(string)
+			ids, _ := args["itemIds"].([]string)
+			if !contextIsDatasetID(space) {
+				return nil, apperrors.NewValidation("--context-set 必须是该批文件所属的 Dataset 空间 ID")
+			}
+			if err := validateContextFileBatch(ids, "item-ids", strings.ToLower); err != nil {
+				return nil, err
+			}
+			for _, id := range ids {
+				if !contextIsDatasetID(id) {
+					return nil, apperrors.NewValidation("--item-ids 必须使用上传回执中的文件 ID")
+				}
+			}
+			if runtime.dryRun() {
+				return output.Success(map[string]any{"executed": false, "contextSetId": space, "itemIds": ids}, output.WithDryRun()), nil
+			}
+			ctx := c.Command().Context()
+			session, err := runtime.session(ctx, contextSourceMCPID, []string{space})
+			if err != nil {
+				return nil, err
+			}
+			rows := make([]contextFileBatchResult, len(ids))
+			runContextFileBatch(len(ids), contextFileStatusWorkers, func(i int) {
+				payload, err := session.call(ctx, tool, map[string]any{"contextSetId": space, "itemId": ids[i]})
+				if err == nil && (!strings.EqualFold(stringMapValue(payload, "itemId"), ids[i]) || stringMapValue(payload, "processingStatus") == "") {
+					err = apperrors.NewAPI("学习条目回执缺少匹配的文件 ID 或状态", apperrors.WithReason("context_item_status_unconfirmed"))
+				}
+				rows[i] = contextFileBatchResult{value: payload, err: err}
+			})
+			return contextItemStatusBatchOutput(ids, rows)
+		},
+	})
+}
+
+func contextItemStatusBatchOutput(ids []string, rows []contextFileBatchResult) (output.CommandResult, error) {
+	items := make([]any, 0, len(rows))
+	failed := make([]output.PartialFailedEntry, 0)
+	for i, row := range rows {
+		if row.err != nil {
+			failed = append(failed, output.PartialFailedEntry{ID: ids[i], Error: errorInfoFromExecutionError(row.err)})
+			continue
+		}
+		items = append(items, contextLearningFailureHints(row.value))
+	}
+	if len(failed) == 0 {
+		return output.Success(map[string]any{"items": items}), nil
+	}
+	if len(items) == 0 {
+		return nil, apperrors.NewAPI("未读到本批任一文件的学习状态",
+			apperrors.WithReason("context_item_status_unconfirmed"), apperrors.WithDetails(map[string]any{"failed": failed}), apperrors.WithCause(rows[0].err))
+	}
+	partial, err := output.NewPartialData(len(rows), items, failed, nil)
+	if err != nil {
+		return nil, err
+	}
+	return output.Partial(partial), nil
+}
+
 func newContextLearningRead(runtime *contextRuntime, def contextLearningRead) *cobra.Command {
 	flags := append([]corecmd.FlagSpec{{Name: "context-set", Usage: "目标知识空间真实 ID（必填）", Required: true, MarkRequired: true, Trim: true, Bind: "contextSetId"}}, def.flags...)
 	parameters := make([]contract.ParamDecl, 0, len(flags))

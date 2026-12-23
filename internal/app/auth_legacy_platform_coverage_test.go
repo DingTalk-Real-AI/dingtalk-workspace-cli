@@ -146,7 +146,7 @@ func TestCrossPlatformCoverageAuthStatusAndLogoutPreserveExactSelectors(t *testi
 			return nil
 		}
 
-		if err := logoutOneProfile(nil, context.Background(), "cfg", "  "+selector+"  "); err != nil {
+		if err := logoutOneProfile(nil, context.Background(), t.TempDir(), "  "+selector+"  "); err != nil {
 			t.Fatalf("logoutOneProfile() error = %v", err)
 		}
 		if loadedSelector != selector || deletedSelector != selector {

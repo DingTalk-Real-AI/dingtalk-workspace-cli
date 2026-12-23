@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "migrations": [
+    {
+      "product_id": "dingtalk-tag",
+      "state": "pending",
+      "reason": "Enroll dingtalk-tag into DWS 2.0 product-level gray (internal/app/gray-products.json) so visibility follows digital_employee_visibility while preserving full enrolled-gray Schema compatibility and consumed parameter migration history."
+    }
+  ]
+}

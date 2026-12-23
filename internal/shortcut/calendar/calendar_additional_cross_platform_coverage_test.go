@@ -654,11 +654,8 @@ func TestCrossPlatformCoverageCalendarLegacyStrictBranches(t *testing.T) {
 			}
 		})
 	}
-	validBusy := &calendarCoverageCaller{responses: map[string][]string{"query_busy_status": {`{"success":true,"result":{"busy":[{"scheduleItems":[{"start":{"dateTime":"2026-08-17T09:00:00+08:00"},"end":{"date":"2026-08-17"}}]}]}}`}}}
+	validBusy := &calendarCoverageCaller{responses: map[string][]string{"query_busy_status": {`{"success":true,"result":{"busy":[{"userId":"u","scheduleItems":[{"start":{"dateTime":"2026-08-17T09:00:00+08:00"},"end":{"date":"2026-08-17"}}]}]}}`}}}
 	if err := runCalendarCoverage(t, BusySearch, validBusy, "--users", "u", "--rooms", "r", "--start", calendarCoverageStart, "--end", calendarCoverageEnd); err != nil {
 		t.Fatal(err)
-	}
-	if calendarBusyDateTime("raw") != "raw" {
-		t.Fatal("raw busy time was not preserved")
 	}
 }

@@ -7,10 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
+	"strings"
 	"testing"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 )
 
@@ -196,5 +199,97 @@ func TestCrossPlatformCoverageContextRetrievalResultSchema(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
+	reply := map[string]any{"status": "complete", "evidence": []any{
+		map[string]any{"title": "工单复核规则.md", "kind": "raw", "snippet": "紫竹复核岗负责复核。\n受理后 3 个工作日内反馈。", "readRef": "raw1.rule",
+			"sources": []any{map[string]any{"sourceId": "rule-01"}}},
+		map[string]any{"title": "咨询指引", "kind": "wiki", "snippet": "普通咨询由服务台登记。", "readRef": "ct1:guide"},
+		map[string]any{"title": "\x1b[31m引用待核查", "readRef": "unsafe&echo something"},
+		map[string]any{},
+	}, "sourceResults": []any{map[string]any{"engine": "RAG", "status": "complete"}}}
+	runtime := &contextRuntime{sessionFn: func(_ context.Context, _ string, _ []string) (contextSession, error) {
+		return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+			if tool != contextAskTool {
+				t.Fatalf("unexpected tool %q", tool)
+			}
+			return contextTestResult(t, reply), nil
+		}}, nil
+	}}
+	const question = "海棠试点的冲突工单由谁复核，几个工作日内反馈？"
+	run := func(flags ...string) string {
+		t.Helper()
+		out, exit := contextGuidanceRunRootText(t, t.Context(), runtime, io.Discard,
+			append([]string{"search", "--query", question}, flags...)...)
+		if exit != 0 {
+			t.Fatalf("exit %d: %s", exit, out)
+		}
+		return out
+	}
+	table := run("--format", "table")
+	for _, want := range []string{
+		"1. 工单复核规则.md\n   来源 raw\n   证据 紫竹复核岗负责复核。 受理后 3 个工作日内反馈。",
+		"dws ec read --read-ref=raw1.rule\n\n2. 咨询指引\n   来源 wiki",
+		"dws ec read --read-ref=ct1:guide",
+		"3. 引用待核查", "请将 JSON 中的 readRef 原样传给", "4. 标题未返回", "回读引用未返回",
+	} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("missing %q in table:\n%s", want, table)
+		}
+	}
+	if strings.ContainsAny(table, "\x1b&") || strings.Contains(table, "sourceResults") {
+		t.Fatalf("unexpected controls or detailed fields in table:\n%s", table)
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(run()), &envelope); err != nil || !reflect.DeepEqual(envelope["data"], reply) {
+		t.Fatalf("default JSON payload = %#v, err = %v; want %#v", envelope["data"], err, reply)
+	}
+	if got := run("--format", "table", "--jq", ".data.evidence[0].sources[0].sourceId"); strings.TrimSpace(got) != "\"rule-01\"" {
+		t.Fatalf("jq output = %q", got)
+	}
+	if got := run("--format", "pretty"); !strings.Contains(got, "sourceResults") || !strings.Contains(got, "RAG") {
+		t.Fatalf("detailed output lost source metadata: %q", got)
+	}
+	hits := reply["evidence"].([]any)[:2]
+	reply["evidence"] = []any{}
+	if got := run("--format", "table"); got != "未找到匹配的证据。\n" {
+		t.Fatalf("empty table = %q", got)
+	}
+
+	reply["status"] = "partial"
+	reply["evidence"] = hits
+	reply["errors"] = []any{map[string]any{"code": "NOT_FOUND"}}
+	partial := func(flags ...string) string {
+		t.Helper()
+		ctx, store := output.WithResultStore(t.Context())
+		var stderr strings.Builder
+		text, errCode := contextGuidanceRunRootText(t, ctx, runtime, &stderr,
+			append([]string{"search", "--query", question}, flags...)...)
+		if code, emitted := output.StoredExitCode(store); errCode != 0 || !emitted || code != 7 || stderr.Len() != 0 {
+			t.Fatalf("partial exit %d, emitted %t, command error %d, stderr %q", code, emitted, errCode, stderr.String())
+		}
+		return text
+	}
+	for _, flag := range []string{"table", "json"} {
+		text := partial("--format", flag)
+		for _, want := range []string{"紫竹复核岗", "3 个工作日", "咨询指引", "raw1.rule", "ct1:guide", "NOT_FOUND", "检索覆盖不完整"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s lost %q: %s", flag, want, text)
+			}
+		}
+	}
+	help := run("--help")
+	_, tail, found := strings.Cut(help, "--jq '")
+	filter, _, closed := strings.Cut(tail, "'")
+	if !found || !closed || !strings.Contains(help, "范围不完整") {
+		t.Fatalf("missing partial recovery in search help: %s", help)
+	}
+	text := partial("--format", "table", "--jq", filter)
+	for _, want := range []string{"partial_failure", "工单复核规则.md", "紫竹复核岗", "3 个工作日", "raw1.rule", "咨询指引", "ct1:guide", "RAG", "NOT_FOUND"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("filtered output lost %q: %s", want, text)
+		}
 	}
 }

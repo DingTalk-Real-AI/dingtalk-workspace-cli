@@ -11,6 +11,8 @@
 | 顺着命中引用核对正文或续读 | ec read | 原样传 --read-ref，可用 --max-bytes 控制本段大小。已有 Wiki 页面 ID 时仍可用 --context-set 和 --page-id |
 | 查实体、属性或关系 | ec graph-search | --query 和可选的 --context-set。使用已发布图谱 |
 | 展开实体的一跳关系 | ec graph-expand | 原样传 --entity-ref。可用 --direction in、out 或 both |
+| 查当前组织有权访问的客户和业务关系 | ec customer-graph-search | 提供 --query、--type 或 --filters，如 --type customer |
+| 查客户图谱对象、证据或关系分类 | ec customer-graph-get | 原样传回执中的 cg1 或 cg2 ID，可用 --relation contacts 等分类 |
 
 ## 渐进式查询
 
@@ -33,3 +35,7 @@
     dws ec read --read-ref '<回执中的 readRef>' --max-bytes 4096
     dws ec graph-search --context-set '<空间ID>' --query '系统 A 依赖哪些组件？'
     dws ec graph-expand --entity-ref '<回执中的 entityRef>' --direction out
+    dws ec customer-graph-search --query '某客户的在跟商机' --type opportunity
+    dws ec customer-graph-get --id '<客户图谱回执中的 ID>'
+
+客户列表的总数使用 `source_result.total_count`。当 `has_more=true` 且有 `next_cursor` 时，保持查询条件并将游标原样传给 `--cursor`。若无续页游标，当前清单完整性待确认。

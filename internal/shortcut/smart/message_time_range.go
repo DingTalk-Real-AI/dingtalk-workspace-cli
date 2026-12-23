@@ -15,6 +15,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 )
 
 const messageTimeRangeSemantics = "[start,end)"
@@ -39,19 +40,18 @@ func resolveChatMessageTimeRange(rt *shortcut.RuntimeContext, now time.Time) (ch
 	result := chatMessageTimeRange{configured: configured, order: order}
 	if rt.Changed("days") {
 		days := rt.Int("days")
-		if days < 1 || days > 3650 {
+		if days < 1 || days > shortcut.MaxLookbackDays {
 			return chatMessageTimeRange{}, apperrors.NewValidation(chatMessagesDaysConstraint)
 		}
 		if rt.Changed("start") || rt.Changed("start-time") || rt.Changed("end") ||
 			rt.Changed("end-time") || rt.Changed("time") || rt.Changed("direction") {
 			return chatMessageTimeRange{}, apperrors.NewValidation("--days 不能与 --start/--end 及其别名、--time 或 --direction 混用")
 		}
-		end := now.In(dingTalkMessageLocation)
-		start := end.AddDate(0, 0, -days)
+		start, end := shortcut.LookbackWindow(now.In(dingTalkMessageLocation), days)
 		return chatMessageTimeRange{configured: true, start: &start, end: &end, order: order}, nil
 	}
 	if startValue != "" {
-		parsed, err := parseDingTalkMessageTime(startValue)
+		parsed, err := cmdutil.ParseFlexibleTime("start", startValue)
 		if err != nil {
 			return chatMessageTimeRange{}, localChatOptionError(
 				"invalid_start_time", "+chat-messages 的开始时间格式无效", "--start/--start-time")
@@ -59,7 +59,7 @@ func resolveChatMessageTimeRange(rt *shortcut.RuntimeContext, now time.Time) (ch
 		result.start = &parsed
 	}
 	if endValue != "" {
-		parsed, err := parseDingTalkMessageTime(endValue)
+		parsed, err := cmdutil.ParseFlexibleTime("end", endValue)
 		if err != nil {
 			return chatMessageTimeRange{}, localChatOptionError(
 				"invalid_end_time", "+chat-messages 的结束时间格式无效", "--end/--end-time")

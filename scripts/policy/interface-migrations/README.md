@@ -8,6 +8,7 @@
 | `approved-flag-migrations-v1.json` | flag 改名、同名 flag 提升为必填 |
 | `approved-command-migrations-v1.json` | 命令迁移、flag 拆为命令、Schema availability 收紧 |
 | `approved-schema-parameter-migrations-v1.json` | 同一 Schema string 参数的精确 enum 变更 |
+| `approved-product-gray-migrations-v1.json` | 既有 GA 公开产品转入 `internal/app/gray-products.json` 产品级灰度 |
 
 流程：**机制及 pending 审批 → consumed 业务消费 → 保留回执 → GA 追平后可清理**。
 独立 Schema 参数清单的首次机制 MR 可以同时登记 pending，但业务参数必须仍为 before；
@@ -51,3 +52,18 @@ canonical CLI 路径及历史枚举；只新增 pending，不能同时改业务�
   不改原始历史快照，也不按错误字符串删除 finding；目标参数的其他字段漂移仍失败。
 - 参数归属、权限、服务端兼容、CLI 旧值是否继续可执行、发布顺序和迁移影响，须在 MR
   的 reason/说明及证据中明确供真人判断；ledger 不把有意破坏变更自动证明为兼容。
+
+## 公开产品转灰度
+
+已有 GA 公开产品转入 `internal/app/gray-products.json` 产品级灰度时，须通过
+`approved-product-gray-migrations-v1.json` 走两阶段审批：
+
+1. **前置声明 MR（`state: "pending"`）**：仅在清单登记待转灰度的 `product_id` 与原因，业务代码仍保持匿名公开且未写入 `gray-products.json`；原比较器完整校验未改动契约，候选侧只校验声明格式及三份匿名快照仍公开。
+2. **业务消费 MR（`state: "consumed"`）**：前置 MR 合入 `main` 后，业务 MR 将对应条目的 `state` 切换为 `consumed`（禁止修改 `reason` 或其他条目）并将产品接入 `internal/app/gray-products.json`。Schema 兼容门禁由受信任的 `base` 清单与投影脚本驱动：
+   - 严格校验已审批产品已写入 `gray-products.json` 且从匿名 `schema --all` 中隐藏；
+   - 由 `base` 的 `TestContextWriteGrayPolicyFixture` 仅对已审批产品生成离线灰度凭据，获取真实命中灰度态的 `schema --all`；
+   - 仅将已审批产品的灰度态完整工具契约拼接回有效比较快照，继续由原 `schema-compat` 对照 `main` 与 GA 校验全部工具及 `approved-schema-parameter-migrations-v1.json` 历史参数迁移（不跳过整产品、不删除原参数迁移记录）；
+   - 未经审批的匿名消失或灰度内破坏性变更仍直接失败。
+3. **后续全量毕业与 GA 追平后清理**：
+   - 产品退出 `gray-products.json` 并重新出现在匿名 `schema --all` 时，若当前权威 GA（`stable`）仍处于灰度隐藏态，必须继续保留 `consumed` 回执，使毕业 MR 及毕业后直至下一次公开 GA 发版前的普通 MR 持续拼接 `stable` 灰度态快照，保留历史兼容与参数迁移校验；毕业后禁止复用旧 `consumed` 回执重新入灰。
+   - 仅当 `candidate` 与权威 GA（`stable`）均已恢复匿名公开后，才允许移除对应的 `consumed` 记录。

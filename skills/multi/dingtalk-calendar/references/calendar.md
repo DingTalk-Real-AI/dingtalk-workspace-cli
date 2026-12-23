@@ -1,9 +1,18 @@
 # 日历 (calendar) 命令参考
 
+## 快捷命令身份与结果
+
+- `calendar +free` 的 `--who`，以及 `+suggest-time/+invite/+book` 的 `--with` 接受姓名或 `userId`。重名时传已确认的 `userId`。
+- `calendar +freebusy`、`+suggest-time` 和 `calendar event suggest` 核对每个请求的 `userId` 是否有可读的忙闲回执。空时段占位会被跳过。查不到或无权查看任一人时停止，避免把该用户算作空闲。
+- `+book/+invite --dry-run` 用 `invitees` 回显 `姓名(userId)`。 `+suggest-time` 的 `participants` 列出实际读取忙闲的参会人。
+- **多人共同空闲**先确认所有人、日期、时区、窗口和时长。例如 `dws calendar +suggest-time --with userId1,userId2 --start "2026-03-16T09:00:00+08:00" --end "2026-03-16T18:00:00+08:00" --duration 60 --format json`。沿用原工作时段时显式传 09:00–18:00 和 60 分钟，按请求调整。逐一匹配 `participants` 和原 userId，只采用窗口内、时长足够、无冲突的 `suggestions`，按起始时间展示。空数组仅表示无推荐。
+- 要列出全部空档或核实最长空档，用 `dws calendar +freebusy` 在相同窗口传 `--users`。逐人忙闲回执齐全后，将 `busy` 裁到窗口内，按开始时间合并重叠或相接的忙段，取窗口内剩余区间，按时长筛选。缺人、拒绝访问或返回异常时停止推算，不能推断全天有空。
+
 ## CLI 命令树与黄金路径
 
-- **二级子命令（必选其一）**：`event`（日程）、`attendee`（参会人）、`room`（会议室）、`busy`（闲忙）、`attachment`（日程附件）、`book`（我能看哪些日历本）、`acl`（我的日历共享给了谁）。`dws calendar` 后**必须**紧跟上述之一；**禁止**只执行 `dws calendar`（无子命令）。
+- **原子命令分组**：`event`（日程）、`attendee`（参会人）、`room`（会议室）、`busy`（闲忙）、`attachment`（日程附件）、`book`（我能看哪些日历本）、`acl`（我的日历共享给了谁）。可直接使用下列 `+` 快捷命令；**禁止**只执行 `dws calendar`（无子命令）。
 - **个人日程 / 给自己留时间块 / 专注时段**：统一走 **`dws calendar event create`**。当前**没有**单独的 `personal schedule create` / `calendar create` 命令。
+- **按日期查日程**：`dws calendar +agenda --start 2026-11-20 --end 2026-11-21 --format json`。日期从当地午夜开始，无时区的日期时间使用 `DWS_TIMEZONE`（默认 `Asia/Shanghai`）。显式 RFC3339 偏移保留原值，也接受 10 位秒或 13 位毫秒时间戳。
 - **查我的日程**：优先 `python scripts/calendar_today_agenda.py [today|yesterday|tomorrow|week] --format json`；脚本先发现一次日历本，再完整查询自己的钉钉和邮箱日历。CLI 降级必须采用下文「查询日程列表」的同一流程，不能只查默认主日历。
 - **查循环日程实例**：`dws calendar event instances --id <EVENT_ID> --start "<ISO-8601>" --end "<ISO-8601>" --format json`，用于按时间范围展开重复日程的每一个实例。**注意：此接口只能查询重复性日程；普通非循环日程将查不到任何实例信息。**
 - **查用户日历本列表**：`dws calendar book list --format json`，返回 `calendarId`、`summary`、`type`、`privilege`。本人日历按 `privilege=owner` 且 `type` 为 `primary` 或 `shared` 识别，不限于 ID 为 `primary` 的一本；仅有 `reader/writer` 权限的共享日历及订阅、团队、公共日历不自动计入“我的日程”。
@@ -11,8 +20,8 @@
 - **必须**遵循指令说明进行调用。**绝对禁止**使用虚构指令，使用虚构参数。
 
 ## 反模式（禁止）
-1. **禁止**执行 `dws calendar` 且不带二级子命令（会刷出大量帮助文本）。合法二级子命令：`event` / `attendee` / `room` / `busy` / `attachment` / `book` / `acl`。
-2. **禁止**使用不存在的子命令试探（如臆造 `dws calendar list`）；需要日程列表时一律使用 **`dws calendar event list`**（带 `--start` / `--end`，见下文「查询日程列表」示例）；需要日历本列表时使用 **`dws calendar book list`**。
+1. **禁止**执行 `dws calendar` 且不带命令（会刷出大量帮助文本）。除快捷命令外的分组：`event` / `attendee` / `room` / `busy` / `attachment` / `book` / `acl`。
+2. 不用虚构命令试探。查日程按上述窗口选快捷命令，查日历本用 `dws calendar book list`。
 3. **禁止**将完整 `--help`/Usage 输出作为「观察」重复提交给模型；若误触，应直接改用本节黄金路径中的合法命令并重试。
 5. **禁止**为已有日程重新创建日程来预订会议室。若日程已存在（同一会话中刚创建、或用户明确指向某日程），必须使用 `room add --event <已有EVENT_ID> --rooms <ROOM_ID>` 追加会议室，**绝不能**再调一次 `event create --rooms`（会创建重复日程）。
 6. **禁止**用 `--location` 替代会议室预订。`--location` 是纯文本地点备注字段，填入会议室名称**不会**完成任何预订或占用。预订会议室必须通过 `room add --rooms <roomId>` 或 `event create --rooms <roomId>`，roomId 来自 `room search` 返回；`--location` 与 `--rooms` 是两个独立字段，用途完全不同。
@@ -778,7 +787,6 @@ dws calendar event list --start "2026-03-10T14:00:00+08:00" --end "2026-03-10T15
 |------|------|------|
 | [calendar_today_agenda.py](../scripts/calendar_today_agenda.py) | 发现并汇总本人钉钉、邮箱日历（含完整性和来源） | `python calendar_today_agenda.py yesterday --format json` |
 | [calendar_schedule_meeting.py](../scripts/calendar_schedule_meeting.py) | 一键创建日程+添加参会人+预定会议室；搜房失败时输出明确原因并返回非零退出码 | `python calendar_schedule_meeting.py --title "复盘会" --start "2026-03-15T14:00" --end "2026-03-15T15:00" --users userId1 --book-room` |
-| [calendar_free_slot_finder.py](../scripts/calendar_free_slot_finder.py) | 查询多人共同空闲时段 | `python calendar_free_slot_finder.py --users userId1,userId2 --date 2026-03-15` |
 
 脚本默认 `today`，还支持 `yesterday|tomorrow|week`，日期按北京时间计算，时间窗采用 `[start,end)`。指定时间窗用成对且带时区的 `--start/--end`，不与日期预设混用；`--profile <PROFILE>` 只接受单账号并透传所有调用；显式选日历可重复传 `--calendar-id <CALENDAR_ID>`，ID 必须存在于本次发现结果。脚本内部只发现一次，不要在调用脚本前再查询日历本。
 
@@ -788,5 +796,5 @@ dws calendar event list --start "2026-03-10T14:00:00+08:00" --end "2026-03-10T15
 
 ## 相关产品
 
-- conference（视频会议预约） — 仅视频会议预约（返回入会链接），不含参会人/会议室管理
+- `conference`（视频会议） — 按会议号或会议实例 ID 查询进行中及已结束会议的参会人名单（`dws conference member list`，详见 `dingtalk-misc/references/conference.md`）
 - [contact](../../dingtalk-contact/references/contact.md) — 搜索同事 userId，用于 attendee add --attendees

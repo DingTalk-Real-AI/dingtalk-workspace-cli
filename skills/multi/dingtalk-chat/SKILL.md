@@ -28,7 +28,7 @@ metadata:
 ## 对象与路由边界
 
 - `openConversationId` 是会话，`messageId/openMessageId` 是消息，`openTaskId` 是发送任务，不可混用。
-- 会话分组/分类走 `category`，群聊/聊天群走 `chat group`；会话列表无正文，总结/统计读消息。Pin/Top/Favorite 不是分类。
+- 会话分组/分类用 `category`，群聊用 `chat group`。会话列表无正文，总结/统计读消息。Pin/Top/Favorite 非分类。
 
 <!-- VISIBLE_SHORTCUTS_START -->
 ## Shortcut 发现（Shortcut-first）
@@ -45,7 +45,7 @@ metadata:
 | <!-- dws-intent: chat.read.conversation -->读取指定群聊/单聊 | `dws chat +chat-messages --no-reactions` | `--days`/`--page-all --page-limit` |
 | <!-- dws-intent: chat.search.filtered --><!-- dws-intent: chat.read.reactions -->按关键词/发送者/@/类型/reaction 过滤 | `dws chat +search-msg`（reaction 加 `--has-reactions`） | 默认 7 天；范围用 `--start/--end` |
 | 跨会话读取/总结/统计 | `dws chat message list-all --start <开始> --end <结束> --page-all --no-reactions` | 不先列会话逐群循环 |
-| <!-- dws-intent: chat.conversation.active-since -->时间后活跃会话 | `dws chat +recent-conversations --start <时间>` | 摘要；查 `complete`；`+active-conversations` 仅兼容 |
+| <!-- dws-intent: chat.conversation.active-since -->活跃会话 | `dws chat +recent-conversations --start <时间>` | 或用 `--days`。全量加 `--page-all`，查 `complete`。`+active-conversations` 仅兼容 |
 | 查看 @我的消息 | `dws chat +at-me [--group <群名或ID>] --page-all --no-reactions` | 未指定群则跨会话；默认 7 天 |
 | 查看未读消息 | `dws chat +unread-chats` | 需正文时沿 CID 读消息 |
 | 已知消息 ID 批量取详情 | `dws chat +messages-mget` | 看 leaf Schema；保留会话上下文 |
@@ -72,7 +72,7 @@ metadata:
 
 ## 关键结果语义
 
-- 查询保留范围、数量、完整性、停止原因、失败/下载 ledger；不完整不得称成功。消息仅 `--page-all` 翻页，达预算返回有界 partial。
+- 保留范围、数量、完整性、停止原因、失败/下载 ledger。消息仅 `--page-all` 翻页，达预算报部分结果。
 - 子消息用自身 messageId；缺 CID 才继承父 conversationId。写操作沿真实结果传 ID。
 
 ## 写生命周期

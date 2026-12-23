@@ -5,12 +5,14 @@ package output
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
 	"strings"
 	"sync"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/spf13/cobra"
 )
 
@@ -556,12 +558,21 @@ func EmitStoredResult(cmd *cobra.Command) (int, bool, error) {
 			// failure therefore has no externally visible bytes and can safely be
 			// replaced by one minimal typed failure. Write failures keep
 			// bytesRisk=true and must never attempt a second primary result.
-			fallback := Failure(&ErrorInfo{
+			info := &ErrorInfo{
 				Type:            "internal",
 				Subtype:         "result_encoding_failed",
 				Message:         "failed to encode command result",
 				TechnicalDetail: err.Error(),
-			})
+			}
+			var filterErr *apperrors.Error
+			if errors.As(err, &filterErr) && filterErr.Reason == reasonInvalidOutputFilter && filterErr.Category == apperrors.CategoryValidation {
+				info = &ErrorInfo{
+					Type:    string(filterErr.Category),
+					Subtype: filterErr.Reason,
+					Message: filterErr.Message,
+				}
+			}
+			fallback := Failure(info)
 			fallbackCode, fallbackBytesRisk, fallbackErr := emitResult(cmd, fallback)
 			store.bytesRisk = fallbackBytesRisk
 			if fallbackErr == nil {
