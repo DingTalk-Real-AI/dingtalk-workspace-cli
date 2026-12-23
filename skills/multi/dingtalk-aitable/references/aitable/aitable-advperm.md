@@ -190,7 +190,7 @@ dws aitable advperm role-delete --base-id BASE_ID --role-id ROLE_ID --yes --form
 | memberType 字符串编码 | 成员类型 | id 含义（String） |
 |---|---|---|
 | `"1"` | 群 | 群 id |
-| `"2"` | 用户 | uid，不是 userId |
+| `"2"` | 用户 | 内部 UID，使用只含 ASCII 十进制数字的正 int64 字符串（1 到 9223372036854775807） |
 | `"3"` | 组织 | orgid |
 | `"4"` | 部门 | 部门 id |
 | `"5"` | 虚拟组 | 虚拟组 id |
@@ -220,6 +220,7 @@ dws aitable advperm role-delete --base-id BASE_ID --role-id ROLE_ID --yes --form
 成员配置规则：
 
 - `+role-members-add` 是增量追加；`+role-members-update` 是完整覆盖，绝不能用后者仅传一个待追加成员。二者均需管理员，返回写后最新成员列表 `{roleId, members}`。
+- 新增与更新的原子命令和 Shortcut 都会在本地校验用户 UID。遇到 `--members[i].id` 校验失败时，整批不会发给 MCP；按下标重新取得对应用户的可信内部 UID 后再提交。
 - DWS 的 `+role-members-update` 强制 `--members`：非空全替换，`[]` 明确清空，不接受 `null`；同时强制 `--default-role-mode` 为 `0`（无兜底）、`1`（指定自定义角色）或 `2`（继承文档权限）。mode 为 `1` 时必须带非空 long 形态字符串 `--default-role-id`；按刚回读值传入，防止误改默认角色。
 - MCP `update_role_members` 的 members 可省略（不改），传入时须为 array：`[]` 清空，非空全替换；defaultRoleMode/defaultRoleId 都省略时不改默认角色；**这不放宽上述 DWS 必填约束**。
 - `+role-copy` 沿用源角色的 `roleType`、`flowType`、`subRoles`，不复制成员，系统角色不可复制；`name` 省略或空字符串使用「源角色名 副本」，返回新角色完整配置。

@@ -3299,9 +3299,8 @@ func validateAdvancedPermissionMemberUpdate(rt *shortcut.RuntimeContext) error {
 	return nil
 }
 
-// Role-member prose describes the wire contract without adding parser enums.
 const (
-	roleMembersDescription  = `members 为 JSON array，最多 200 项；每项 id 和 memberType 必须是非空 String。id 按类型填写：用户填 uid（不是 userId）、群填群 id、部门填部门 id、组织填 orgid，其他组填对应稳定 ID。memberType 是字符串编码："1"=群 / "2"=用户 / "3"=组织 / "4"=部门 / "5"=虚拟组 / "6"=角色组 / "8"=动态组；不能用 user/conv 或数字 2。memberIdBelongOrgId 可选，类型为 JSON number（Java Long 整数，不加引号）；同文档组织可省略，由服务端回填 docOrgId；跨组织须填成员所属组织 ID。`
+	roleMembersDescription  = aitableprotocol.RoleMembersDescription
 	roleMembersAddIntent    = "当你已取得按类型匹配的稳定成员 ID（用户为 uid 而非 userId），且只需向自定义角色追加成员时使用；需 Base 管理员，不移除现有成员，返回写后最新成员列表 {roleId, members}，写后须回读核验。"
 	roleMembersUpdateIntent = "当你已读取当前角色成员和 defaultRole，且要完整替换自定义角色成员时使用；需 Base 管理员，返回写后最新成员列表 {roleId, members}，写后须回读核验。DWS 强制 members（非空全替换，包含所有需保留成员，[] 清空，不接受 null）和 default-role-mode（0/1/2）；mode=1 还需 default-role-id，按回读值显式保留默认角色。"
 	roleCopyIntent          = "当你要基于明确的自定义角色创建配置副本时使用；需 Base 管理员，沿用 roleType、flowType、subRoles，不复制成员，系统角色不可复制。name 省略或空字符串使用「源角色名 副本」；返回新角色完整配置。"
@@ -3450,20 +3449,8 @@ func parseRoleMembers(raw string) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(members) > 200 {
-		return nil, apperrors.NewValidation("--members 最多 200 项")
-	}
-	for index, rawMember := range members {
-		member, ok := rawMember.(map[string]any)
-		id, idOK := member["id"].(string)
-		memberType, memberTypeOK := member["memberType"].(string)
-		id = strings.TrimSpace(id)
-		memberType = strings.TrimSpace(memberType)
-		if !ok || !idOK || !memberTypeOK || id == "" || memberType == "" {
-			return nil, apperrors.NewValidation(fmt.Sprintf("--members[%d] 必须包含非空 id 和 memberType", index))
-		}
-		member["id"] = id
-		member["memberType"] = memberType
+	if err := aitableprotocol.NormalizeRoleMembers(members); err != nil {
+		return nil, apperrors.NewValidation(err.Error())
 	}
 	return members, nil
 }

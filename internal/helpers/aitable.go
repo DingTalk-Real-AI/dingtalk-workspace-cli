@@ -167,20 +167,8 @@ func parseAitableRoleMembersFlag(raw string) ([]any, error) {
 		}
 		return nil, apperrors.NewValidation("--members 必须是 JSON 数组，不能是 null")
 	}
-	if len(members) > 200 {
-		return nil, apperrors.NewValidation("--members 最多 200 项")
-	}
-	for index, rawMember := range members {
-		member, ok := rawMember.(map[string]any)
-		id, idOK := member["id"].(string)
-		memberType, memberTypeOK := member["memberType"].(string)
-		id = strings.TrimSpace(id)
-		memberType = strings.TrimSpace(memberType)
-		if !ok || !idOK || !memberTypeOK || id == "" || memberType == "" {
-			return nil, apperrors.NewValidation(fmt.Sprintf("--members[%d] 必须包含非空 id 和 memberType", index))
-		}
-		member["id"] = id
-		member["memberType"] = memberType
+	if err := aitableprotocol.NormalizeRoleMembers(members); err != nil {
+		return nil, apperrors.NewValidation(err.Error())
 	}
 	return members, nil
 }
@@ -11013,8 +11001,7 @@ func aitableAdvpermResultSpec() *contract.ResultSpec {
 	}
 }
 
-// aitableRoleMembersDescription describes the wire types, not extra parser validation.
-const aitableRoleMembersDescription = `members 为 JSON array，最多 200 项；每项 id 和 memberType 必须是非空 String。id 按类型填写：用户填 uid（不是 userId）、群填群 id、部门填部门 id、组织填 orgid，其他组填对应稳定 ID。memberType 是字符串编码："1"=群 / "2"=用户 / "3"=组织 / "4"=部门 / "5"=虚拟组 / "6"=角色组 / "8"=动态组；不能用 user/conv 或数字 2。memberIdBelongOrgId 可选，类型为 JSON number（Java Long 整数，不加引号）；同文档组织可省略，由服务端回填 docOrgId；跨组织须填成员所属组织 ID。`
+const aitableRoleMembersDescription = aitableprotocol.RoleMembersDescription
 
 func newAitableRoleMembersAddCommand() *cobra.Command {
 	cmd := &cobra.Command{
