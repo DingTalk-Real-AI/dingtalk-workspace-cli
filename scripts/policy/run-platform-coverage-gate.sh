@@ -132,7 +132,7 @@ list_package_platform_tests() {
 : >"$PACKAGES"
 : >"$TEST_PACKAGES"
 git -c core.quotepath=false diff --name-only --diff-filter=ACMR "$BASE_REF" -- '*.go' >"$TMP_ROOT/changes"
-: >"$TMP_ROOT/windows-files"
+: >"$TMP_ROOT/platform-files"
 	while IFS= read -r file; do
 		case "$file" in
 		*_test.go|test/*) continue ;;
@@ -142,6 +142,11 @@ git -c core.quotepath=false diff --name-only --diff-filter=ACMR "$BASE_REF" -- '
 				*_windows.go|*_windows_*.go|*_unix.go|*_unix_*.go) ;;
 				*) if ! grep -Eq '^[[:space:]]*//go:build[[:space:]]|runtime\.GOOS' "$file"; then continue; fi ;;
 			esac
+		elif [ "$goos" = darwin ]; then
+			case "$file" in
+				*_darwin.go|*_darwin_*.go|*_unix.go|*_unix_*.go) ;;
+				*) if ! grep -Eq '^[[:space:]]*//go:build[[:space:]]|runtime\.GOOS' "$file"; then continue; fi ;;
+			esac
 		fi
 		directory="$(dirname -- "$file")"
 		package="./$directory"
@@ -149,7 +154,7 @@ git -c core.quotepath=false diff --name-only --diff-filter=ACMR "$BASE_REF" -- '
 		active_files="$(go list -e -f '{{range .GoFiles}}{{.}}{{"\n"}}{{end}}{{range .CgoFiles}}{{.}}{{"\n"}}{{end}}' "$package")"
 		if printf '%s\n' "$active_files" | grep -Fqx -- "$(basename -- "$file")"; then
 			printf '%s\n' "$package"
-			printf '%s\n' "$file" >>"$TMP_ROOT/windows-files"
+			printf '%s\n' "$file" >>"$TMP_ROOT/platform-files"
 		fi
 	done <"$TMP_ROOT/changes" >"$PACKAGES"
 
@@ -243,10 +248,24 @@ if [ "$goos" = windows ]; then
 		[ "$package" != . ] || package=./.
 		set -- "$@" --changed-package "$package"
 	done <"$SORTED_PACKAGES"
-	while IFS= read -r file; do set -- "$@" --changed-file "$file"; done <"$TMP_ROOT/windows-files"
+	while IFS= read -r file; do set -- "$@" --changed-file "$file"; done <"$TMP_ROOT/platform-files"
 	checker="$LIST_BIN_DIR/coverage-gate${goexe}"
 	go build -o "$checker" ./scripts/policy/coverage-gate
 	"$checker" "$@"
+	exit $?
+fi
+if [ "$goos" = darwin ]; then
+	if [ ! -s "$SORTED_PACKAGES" ]; then
+		printf '%s\n' 'No buildable platform-sensitive production files'
+		exit 0
+	fi
+	set -- --base-ref "$BASE_REF" --changed-only --scope-buildable --diff-profile "$PROFILE"
+	while IFS= read -r package; do
+		[ "$package" != . ] || package=./.
+		set -- "$@" --changed-package "$package"
+	done <"$SORTED_PACKAGES"
+	while IFS= read -r file; do set -- "$@" --changed-file "$file"; done <"$TMP_ROOT/platform-files"
+	./scripts/policy/check-coverage-gate.sh "$@"
 	exit $?
 fi
 ./scripts/policy/check-coverage-gate.sh \
