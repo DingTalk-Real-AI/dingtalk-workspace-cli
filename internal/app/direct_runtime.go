@@ -27,11 +27,12 @@ import (
 )
 
 var (
-	dynamicMu            sync.RWMutex
-	dynamicEndpoints     map[string]string
-	dynamicProducts      map[string]bool
-	dynamicAliases       map[string]string
-	dynamicToolEndpoints map[string]string // tool name → endpoint
+	dynamicMu                       sync.RWMutex
+	dynamicEndpoints                map[string]string
+	dynamicProducts                 map[string]bool
+	dynamicAliases                  map[string]string
+	dynamicToolEndpoints            map[string]string // tool name → endpoint
+	registeredDirectRuntimeProducts map[string]bool
 )
 
 var legacyDirectRuntimeAliases = map[string]string{
@@ -439,6 +440,21 @@ func isDingTalkMCPGatewayEndpoint(endpoint string) bool {
 	return err == nil && isDingTalkMCPGatewayHost(parsed.Hostname())
 }
 
+// RegisterDirectRuntimeProduct registers a product ID so it remains included in
+// DirectRuntimeProductIDs() regardless of dynamic discovery resets. Panics if
+// productID is empty or has surrounding whitespace; duplicates are deduplicated.
+func RegisterDirectRuntimeProduct(productID string) {
+	if productID == "" || strings.TrimSpace(productID) != productID {
+		panic(fmt.Sprintf("app: invalid direct runtime product ID %q", productID))
+	}
+	dynamicMu.Lock()
+	defer dynamicMu.Unlock()
+	if registeredDirectRuntimeProducts == nil {
+		registeredDirectRuntimeProducts = make(map[string]bool)
+	}
+	registeredDirectRuntimeProducts[productID] = true
+}
+
 // DirectRuntimeProductIDs returns product IDs that should stay visible for
 // direct runtime execution. Dynamic products come from MCP discovery/plugin
 // registration; built-in helper products such as devapp resolve their endpoint
@@ -447,12 +463,15 @@ func DirectRuntimeProductIDs() map[string]bool {
 	dynamicMu.RLock()
 	defer dynamicMu.RUnlock()
 
-	ids := make(map[string]bool, len(dynamicProducts)+6)
+	ids := make(map[string]bool, len(dynamicProducts)+len(registeredDirectRuntimeProducts)+6)
 	ids[defaultPATProductID] = true
 	ids[devappProductID] = true
 	ids[deapDevProductID] = true
 	ids[mcpdevProductID] = true
 	ids[xiaodingRunnerProductID] = true
+	for key := range registeredDirectRuntimeProducts {
+		ids[key] = true
+	}
 	for key := range dynamicProducts {
 		ids[key] = true
 	}

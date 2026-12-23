@@ -37,9 +37,9 @@ func defaultHooks() *Hooks {
 			base["claw-type"] = DefaultOSSClawType
 			return base
 		},
-		StaticServers:     openStaticServers,
-		SupplementServers: openSupplementServers,
-		VisibleProducts:   openVisibleProducts,
+		StaticServers:     defaultStaticServers,
+		SupplementServers: defaultSupplementServers,
+		VisibleProducts:   defaultVisibleProducts,
 	}
 }
 
