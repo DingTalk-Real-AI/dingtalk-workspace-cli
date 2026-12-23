@@ -146,7 +146,7 @@ func TestCrossPlatformCoverageSchemaFormatAlternativesPayloadAndProvenance(t *te
 	}
 }
 
-func TestCrossPlatformCoverageLocalSearchTimeDeclaration(t *testing.T) {
+func TestCrossPlatformCoverageCatalogFormatAlternativesLocalSearchTime(t *testing.T) {
 	cmd := &cobra.Command{Use: "sample"}
 	cmd.Flags().String("time", "", "RFC3339")
 	union := []contract.FormatAlternative{{Format: "date"}, {Format: "date-time"}, {Pattern: contract.LocalSearchTimePattern}}
