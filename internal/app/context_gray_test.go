@@ -14,6 +14,8 @@ import (
 )
 
 // Existing EC behavior and contract tests exercise an enrolled identity.
+// Service-window is a gray product too, so full-delivery comparisons must
+// enroll it or `schema --all` loses leaves the executable tree still owns.
 func newECTrialTestRoot() *cobra.Command {
 	registerSchemaRuntimeDelivery()
 	ctx, _ := output.WithResultStore(context.Background())
@@ -22,7 +24,7 @@ func newECTrialTestRoot() *cobra.Command {
 
 func enrolledECGrayAccess(*GlobalFlags) cli.GrayAccess {
 	return func(*cobra.Command, cli.GrayMode) (cli.GrayGrants, error) {
-		return cli.GrayGrants{Products: []string{"ec"}}, nil
+		return cli.GrayGrants{Products: []string{"ec", "service-window"}}, nil
 	}
 }
 
@@ -39,7 +41,7 @@ func enrolledAllGrayAccess(*GlobalFlags) cli.GrayAccess {
 }
 
 func allGrayTestGrants() cli.GrayGrants {
-	return cli.GrayGrants{Products: []string{"ec"}, Commands: []string{"dev.runner_connect"}}
+	return cli.GrayGrants{Products: []string{"ec", "service-window"}, Commands: []string{"dev.runner_connect"}}
 }
 
 // Seed a synthetic account's discovery cache for offline tests of the built

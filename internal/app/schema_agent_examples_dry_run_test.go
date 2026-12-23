@@ -103,9 +103,7 @@ func TestAgentExamplesDryRun(t *testing.T) {
 		selected++
 		execution := execution
 		t.Run(fmt.Sprintf("%s/%d", strings.ReplaceAll(execution.CanonicalPath, ".", "/"), execution.Index), func(t *testing.T) {
-			if strings.HasPrefix(execution.CanonicalPath, "ec.") {
-				seedECGrayDiscoveryFixture(t, t.TempDir())
-			}
+			seedAgentExampleGrayGrant(t, execution.CanonicalPath)
 			if strings.HasPrefix(execution.CanonicalPath, "dev.runner_") {
 				seedRunnerGrayDiscoveryFixture(t, t.TempDir())
 			}
@@ -153,6 +151,23 @@ func TestAgentExamplesDryRun(t *testing.T) {
 	sort.Strings(reasonCodes)
 	for _, reasonCode := range reasonCodes {
 		t.Logf("Agent examples contract_only[%s]=%d", reasonCode, plan.ContractOnlyByReason[cli.AgentExampleReasonCode(reasonCode)])
+	}
+}
+
+// seedAgentExampleGrayGrant enrolls every packaged gray product that owns the
+// example. Gray products are pruned before dispatch unless a discovery grant
+// names them, and this sandbox starts with an empty cache.
+func seedAgentExampleGrayGrant(t *testing.T, canonicalPath string) {
+	t.Helper()
+	products, err := packagedGrayProducts()
+	if err != nil {
+		t.Fatalf("load packaged gray products: %v", err)
+	}
+	for _, product := range products {
+		if strings.HasPrefix(canonicalPath, product.id+".") {
+			seedGrayDiscoveryFixture(t, t.TempDir(), product.id)
+			return
+		}
 	}
 }
 
