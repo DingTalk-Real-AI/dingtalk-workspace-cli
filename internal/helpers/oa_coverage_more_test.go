@@ -164,6 +164,45 @@ func TestCrossPlatformCoverageOAApprovalCreateInstanceMapsInternalSimpleOptions(
 	}
 }
 
+func TestCrossPlatformCoverageOAApprovalCreateInstancePreservesCalculationAndError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want any
+	}{
+		{
+			name: "label",
+			args: []string{"--process-code", "PROC", "--form-values", `{"付款总额":"120"}`},
+			want: []map[string]string{{"name": "付款总额", "value": "120"}},
+		},
+		{
+			name: "component id and type",
+			args: []string{"--request", `{"processCode":"PROC","formComponentValues":[
+				{"id":"CalculateField-1","name":"付款总额","componentType":"CalculateField","value":"120"}
+			]}`},
+			want: []any{map[string]any{
+				"id": "CalculateField-1", "name": "付款总额", "componentType": "CalculateField", "value": "120",
+			}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			denial := apperrors.NewAPI("系统错误:required error CalculateField-1", apperrors.WithReason("business_error"))
+			caller := &scriptedToolCaller{steps: []scriptedToolStep{{err: denial}}}
+			args := append([]string{"approval", "create-instance", "--yes"}, tc.args...)
+			if err := executeOACommand(t, caller, args...); !errors.Is(err, denial) {
+				t.Fatalf("expected original calculation error, got %v", err)
+			}
+			if caller.calls != 1 || caller.server != "oa" || caller.tool != "start_process_instance" {
+				t.Fatalf("called %s/%s %d times", caller.server, caller.tool, caller.calls)
+			}
+			request, _ := caller.args["ProcessInstanceCreationPopRequest"].(map[string]any)
+			if got := request["formComponentValues"]; !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("formComponentValues = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageOAApprovalCreateInstanceRejectsMixedRequestModes(t *testing.T) {
 	caller := &scriptedToolCaller{}
 	err := executeOACommand(t, caller,

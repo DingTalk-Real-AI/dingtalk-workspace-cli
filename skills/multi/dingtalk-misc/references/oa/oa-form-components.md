@@ -601,7 +601,7 @@ children 条目（位于容器 value 字符串内部，`key`=子控件 props.id�
 | 控件 | componentName | 原因 |
 |------|---------------|------|
 | 文字说明 | `TextNote` | 纯展示，不收集数据 |
-| 计算公式 | `CalculateField` | 由系统自动计算，不可手动填写 |
+| 计算公式 | `CalculateField` | 必填时（含明细子控件）停止 CLI 发起，改用钉钉客户端。非必填时跳过，不手填公式值 |
 | 流水号 | `SeqNumberField` | 由系统自动生成 |
 | OCR 文本识别 | `OcrTextField` | 需要客户端 OCR 交互 |
 | OCR 身份证识别 | `OcrIdCardField` | 需要客户端 OCR 交互 |
