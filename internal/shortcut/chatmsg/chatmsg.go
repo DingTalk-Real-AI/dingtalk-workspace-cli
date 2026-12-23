@@ -46,7 +46,9 @@ import (
 const MessageListContractVersion = "im.message-list.v1"
 
 // MessageMetadataSummary documents the projected fields for legacy-output Shortcuts.
-const MessageMetadataSummary = "；消息及其引用、转发中的 senderId 保留发送者 ID，senderType 可取上游 sendType；contact（名片）和 flowStatus（流式状态）按键原值透传，缺省字段省略"
+const MessageMetadataSummary = "；消息及其引用、转发中的 senderId 保留发送者 ID，senderType 可取上游 sendType；contact（名片）和 flowStatus（流式状态）按键原值透传，缺省字段省略" + ResourceRouteSummary
+
+const ResourceRouteSummary = "；resourceRefs 中 mediaId/fileId 用 download，dentryUuid 文件夹用 browse.arguments.folder 调用 +messages-resource-folder"
 
 // MessageResultContract is the reviewed additive contract shared by message
 // list, search, mget, @me and thread projections. Keep this descriptor small:
@@ -668,7 +670,8 @@ func resourcesWithAuth(m map[string]any, auth downloadAuth) []map[string]any {
 	sort.Strings(fileIDs)
 	fileNames := make(map[string]resourceNameCandidate)
 	collectResourceNames(m, "fileid", fileNames)
-	if len(mediaIDs) == 0 && len(fileIDs) == 0 {
+	folders := folderReferences(m["resources"])
+	if len(mediaIDs) == 0 && len(fileIDs) == 0 && len(folders) == 0 {
 		return nil
 	}
 
@@ -704,7 +707,15 @@ func resourcesWithAuth(m map[string]any, auth downloadAuth) []map[string]any {
 		}
 		out = append(out, resource)
 	}
+	// Structured folders take precedence over legacy fileId text.
+	folderIDs := make(map[string]bool, len(folders))
+	for _, folder := range folders {
+		folderIDs[folder["resourceId"].(string)] = true
+	}
 	for _, id := range fileIDs {
+		if folderIDs[id] {
+			continue
+		}
 		resource := map[string]any{
 			"type":       "fileId",
 			"resourceId": id,
@@ -727,7 +738,25 @@ func resourcesWithAuth(m map[string]any, auth downloadAuth) []map[string]any {
 		resource["resourceIdType"] = resource["type"]
 		attachResourceContentType(m, fmt.Sprint(resource["resourceId"]), resource)
 	}
-	return out
+	return append(out, folders...)
+}
+
+func folderReferences(raw any) []map[string]any {
+	var refs []map[string]any
+	seen := map[string]bool{}
+	for _, r := range nestedMessageMaps(raw) {
+		id := resourceIDScalar(r["resourceId"])
+		if id == "" || seen[id] || !strings.EqualFold(resourceIDScalar(r["resourceIdType"]), "dentryUuid") || !strings.EqualFold(resourceIDScalar(r["resourceType"]), "folder") {
+			continue
+		}
+		seen[id] = true
+		name, _ := firstMessageValue(r, "fileName", "name").(string)
+		refs = append(refs, map[string]any{
+			"type": "dentryUuid", "resourceIdType": "dentryUuid", "resourceType": "folder", "resourceId": id, "name": name,
+			"browse": map[string]any{"shortcut": "+messages-resource-folder", "arguments": map[string]any{"folder": id}, "ready": true},
+		})
+	}
+	return refs
 }
 
 // ResourcesDeep returns resources from a message and each nested quoted,
@@ -975,6 +1004,9 @@ func recordResourceName(
 func collectResourceIDs(value any, targetKey string, textPattern *regexp.Regexp, out *[]string) {
 	switch typed := value.(type) {
 	case map[string]any:
+		if strings.EqualFold(resourceIDScalar(typed["resourceType"]), "folder") && strings.EqualFold(resourceIDScalar(typed["resourceIdType"]), "dentryUuid") {
+			return
+		}
 		if targetKey == "mediaid" && typed["type"] == "image" {
 			if data, ok := typed["data"].(map[string]any); ok {
 				if destination, ok := data["url"].(string); ok {

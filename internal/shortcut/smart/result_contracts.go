@@ -61,7 +61,7 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 						},"additionalProperties":true},
 						"forwarded":{"type":"array","description":"转发消息的稳定投影","items":{"type":"object","description":"转发子消息","properties":{"markdownTitle":{"type":"string","description":"转发子消息自身的独立 Markdown 标题"}},"additionalProperties":true}},
 						"thread":{"type":"object","description":"按需补查的话题详情","properties":{"replies":{"type":"array","description":"话题回复的稳定投影","items":{"type":"object","properties":{"markdownTitle":{"type":"string","description":"话题回复自身的独立 Markdown 标题"}},"additionalProperties":true}}},"additionalProperties":true},
-						"resourceRefs":{"type":"array","description":"可继续下载的媒体或文件引用","items":{"type":"object","description":"资源引用","properties":{"type":{"type":"string","description":"资源类型 mediaId 或 fileId"},"resourceId":{"description":"稳定资源 ID"},"messageId":{"description":"资源所属消息 ID"},"openConversationId":{"description":"资源所属会话 ID"},"name":{"type":"string","description":"资源名称；仅下层返回时存在"}},"additionalProperties":true}}
+						"resourceRefs":` + chatmsg.ResourceRefsSchema + `
 					},
 					"additionalProperties":true
 				}},
@@ -89,7 +89,12 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 				"senderFilter":{"type":"object","description":"会话消息读取的可选发送者过滤状态","additionalProperties":true},
 				"identityResult":{"type":"object","description":"稳定身份比较与负面结论是否允许的证据","additionalProperties":true},
 				"scope":{"type":"object","description":"显式会话范围的服务端校验和本地过滤证据","additionalProperties":true},
-				"resourceDownloads":{"type":"object","description":"可选资源下载的成功与逐项失败账本","additionalProperties":true},
+				"resourceDownloads":{"type":"object","description":"可选资源下载的成功与逐项失败账本","properties":{
+					"folderCount":{"type":"integer","description":"去重后的文件夹引用数"},
+					"referenceCount":{"type":"integer","description":"展开前原始引用数"},
+					"expandedFileCount":{"type":"integer","description":"展开得到的子文件数，含重复"},
+					"duplicateChildCount":{"type":"integer","description":"重复子文件数"}
+				},"additionalProperties":true},
 				"export":{"type":"object","description":"可选原子 JSON 导出的路径、大小或预演信息","additionalProperties":true},
 				"decryptCandidateCount":{"type":"integer","minimum":0,"description":"需要解密处理的候选消息数量"},
 				"decryptedCount":{"type":"integer","minimum":0,"description":"成功解密的消息数量"},

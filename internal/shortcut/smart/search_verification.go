@@ -92,7 +92,7 @@ func verifySearchResultFilters(rt *shortcut.RuntimeContext, params map[string]an
 		if fileFilter {
 			found := false
 			for _, r := range chatmsg.Resources(m) {
-				if r["contentType"] == "file" || r["type"] == "fileId" {
+				if r["contentType"] == "file" || r["type"] == "fileId" || r["resourceType"] == "folder" {
 					found = true
 				}
 			}

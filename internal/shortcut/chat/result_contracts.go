@@ -22,7 +22,10 @@ func messageReadResult() *contract.ResultSpec {
 				"warnings":{"type":"array","description":"分页及消息投影提示","items":{"description":"提示内容"}},
 				"messages":{"type":"array","description":"投影后的消息记录","items":{
 					"type":"object",
-					"properties":{"reactions":` + chatmsg.ReactionResultSchema + `}
+					"properties":{
+						"reactions":` + chatmsg.ReactionResultSchema + `,
+						"resourceRefs":` + chatmsg.ResourceRefsSchema + `
+					}
 				}}
 			}
 		}`),

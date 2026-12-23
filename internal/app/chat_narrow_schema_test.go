@@ -181,6 +181,11 @@ func TestCrossPlatformCoverageChatReactionIDResultSchema(t *testing.T) {
 			if err := json.Unmarshal(normalized.DataSchema, &schema); err != nil {
 				t.Fatal(err)
 			}
+			for _, field := range []string{"resourceIdType", "resourceType", "browse.shortcut", "browse.arguments.folder", "download"} {
+				if !resultSchemaHasProperty(schema, "messages[].resourceRefs[]."+field) {
+					t.Errorf("missing resource field %s", field)
+				}
+			}
 			for _, id := range []string{"emotionId", "backgroundId"} {
 				property := "messages[].reactions.details[]." + id
 				if !resultSchemaHasProperty(schema, property) {
@@ -302,5 +307,17 @@ func TestCrossPlatformCoverageChatLifecycleGoldenRoutesUsePublicSchemaFlags(t *t
 				}
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageFolderCompactSchema(t *testing.T) {
+	for _, path := range []string{"chat +chat-messages", "chat +search-msg", "chat +messages-mget", "chat +at-me"} {
+		leaf := executeShortcutSchemaQuery(t, "--cli-path", path, "--compact")
+		summary, _ := leaf["agent_summary"].(string)
+		for _, term := range []string{"mediaId/fileId", "download", "dentryUuid", "browse.arguments.folder", "+messages-resource-folder"} {
+			if !strings.Contains(summary, term) {
+				t.Errorf("%s missing %s in %s", path, term, summary)
+			}
+		}
 	}
 }

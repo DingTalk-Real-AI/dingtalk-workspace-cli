@@ -49,6 +49,7 @@ func TestCrossPlatformCoverageAtMeEmptyResultKeepsMessagesAndItemsIterable(t *te
 func TestCrossPlatformCoverageMessageReadShortcutsPublishResourceDownloadPlans(t *testing.T) {
 	message := `{
 		"openMessageId":"msg", "openConversationId":"cid", "content":"{\"mediaId\":\"@image\"}",
+		"resources":[{"resourceId":"folder1","resourceIdType":"dentryUuid","resourceType":"folder","fileName":"docs"}],
 		"quotedMessage":{"openMessageId":"quoted","content":"{\"fileId\":\"@quoted-file\"}"},
 		"forwardMessages":[{
 			"openMessageId":"record", "openConversationId":"cid-record", "msgType":"chatRecord",
@@ -122,8 +123,20 @@ func TestCrossPlatformCoverageMessageReadShortcutsPublishResourceDownloadPlans(t
 			}
 			row, _ := rows[0].(map[string]any)
 			resources, _ := row["resourceRefs"].([]any)
-			if len(resources) != 3 {
+			if len(resources) != 4 {
 				t.Fatalf("visible resources = %#v", resources)
+			}
+			folder := resources[1].(map[string]any)
+			browse := folder["browse"].(map[string]any)
+			if folder["name"] != "docs" ||
+				folder["resourceId"] != "folder1" ||
+				folder["type"] != "dentryUuid" ||
+				folder["resourceIdType"] != "dentryUuid" ||
+				folder["resourceType"] != "folder" ||
+				folder["download"] != nil ||
+				browse["shortcut"] != "+messages-resource-folder" ||
+				browse["arguments"].(map[string]any)["folder"] != "folder1" {
+				t.Fatal(folder)
 			}
 			record := row["forwarded"].([]any)[0].(map[string]any)
 			image := record["forwarded"].([]any)[0].(map[string]any)
@@ -138,8 +151,8 @@ func TestCrossPlatformCoverageMessageReadShortcutsPublishResourceDownloadPlans(t
 			}
 			ledger, _ := payload["resourceDownloads"].(map[string]any)
 			if ledger["dryRun"] != true ||
-				ledger["discoveredCount"] != float64(3) ||
-				ledger["requestedCount"] != float64(3) {
+				ledger["discoveredCount"] != float64(4) ||
+				ledger["requestedCount"] != float64(4) {
 				t.Fatalf("resource plan = %#v", ledger)
 			}
 		})
@@ -350,5 +363,29 @@ func TestCrossPlatformCoverageSearchMsgFlattensRealGroupedResponse(t *testing.T)
 	}
 	if searchMsgItems(map[string]any{"result": "invalid"}) != nil {
 		t.Fatal("non-map child was accepted")
+	}
+}
+
+func TestCrossPlatformCoverageFolderAtMeDenied(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const browse = "im/list_message_resource_folder"
+	caller := &smartCoverageCaller{responses: map[string][]string{
+		"chat/search_at_me_message": {`{"result":{"hasMore":false,"conversationMessagesList":[{"openConversationId":"cid","messages":[{"openMessageId":"msg","content":"fileId: root","resources":[{"resourceId":"root","resourceIdType":"dentryUuid","resourceType":"folder"}]}]}]}}`},
+		browse:                      {`{"success":false,"errorCode":"FEATURE_DISABLED","message":"folder browse disabled"}`},
+	}}
+	helpers.InitDeps(caller)
+	root := newPlatformCoverageRoot()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"chat", "+at-me", "--download-resources"})
+	err := corecmd.ExecuteForTest(root)
+	var payload map[string]any
+	if err == nil || !bytes.Contains(out.Bytes(), []byte("FEATURE_DISABLED")) || json.Unmarshal(out.Bytes(), &payload) != nil || payload["partial"] != true || payload["complete"] != false ||
+		payload["messagesComplete"] != true || payload["stopReason"] != "resource_download_failed" || payload["failedCount"] != float64(1) ||
+		caller.counts[browse] != 1 || caller.counts["drive/download_file"] != 0 {
+		t.Fatalf("error=%v output=%s calls=%v", err, out.String(), caller.counts)
+	}
+	if len(payload["messages"].([]any)) != 1 || payload["failures"].([]any)[0].(map[string]any)["resourceStage"] != "folder-list" {
+		t.Fatal(payload)
 	}
 }

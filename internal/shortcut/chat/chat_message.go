@@ -937,7 +937,7 @@ func listUnreadConversationsFirst(m map[string]any, keys ...string) (any, bool) 
 	return nil, false
 }
 
-const messagesMgetIntent = "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--with-message-state 补查首屏 Pin 和收藏并输出查询范围。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认" + chatmsg.ReactionIDSummary
+const messagesMgetIntent = "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--with-message-state 补查首屏 Pin 和收藏并输出查询范围。--download-resources 可把可识别 mediaId/fileId 和递归展开的文件夹子文件安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认" + chatmsg.ReactionIDSummary
 
 // MessagesMget batch-queries messages by id (list_messages_by_ids, im).
 var MessagesMget = shortcut.Shortcut{
@@ -1066,7 +1066,7 @@ var MessagesMget = shortcut.Shortcut{
 // by message list, search, mget, @me and thread-reading Shortcuts.
 func MessageResourceDownloadFlags() []shortcut.Flag {
 	return []shortcut.Flag{
-		{Name: "download-resources", Type: shortcut.FlagBool, Desc: "自动下载消息中的全部可识别 mediaId/fileId 资源"},
+		{Name: "download-resources", Type: shortcut.FlagBool, Desc: "下载 mediaId/fileId 资源，递归展开 dentryUuid 文件夹并平铺保存子文件，截断和失败记入 resourceDownloads"},
 		{Name: "output-dir", Type: shortcut.FlagString, Default: "./downloads", Desc: "资源输出目录；必须是工作目录内的相对路径，禁止绝对路径和 .. 逃逸"},
 		{Name: "overwrite", Type: shortcut.FlagBool, Desc: "允许覆盖工作目录内已存在的本地输出文件（默认拒绝）"},
 	}
@@ -1144,9 +1144,16 @@ func DownloadMessageResourcesWithCause(
 		uniqueResources = append(uniqueResources, resource)
 	}
 	resources = uniqueResources
+	folderCount := 0
+	for _, ref := range resources {
+		if ref["resourceType"] == "folder" {
+			folderCount++
+		}
+	}
 	if rt.DryRun() {
 		return map[string]any{
 			"dryRun":            true,
+			"folderCount":       folderCount,
 			"discoveredCount":   discoveredCount,
 			"requestedCount":    len(resources),
 			"deduplicatedCount": discoveredCount - len(resources),
@@ -1191,8 +1198,14 @@ func DownloadMessageResourcesWithCause(
 	}
 	outputDir := strings.TrimRight(rt.Str("output-dir"), `/\`)
 	downloads := make([]map[string]any, 0, len(resources))
-	failures := make([]map[string]any, 0)
-	var firstCause error
+	referenceCount := discoveredCount
+	directCount := len(resources) - folderCount
+	duplicates := discoveredCount - len(resources)
+	resources, failures, firstCause, childDuplicates := expandResourceFolders(rt, resources, seen)
+	expandedCount := len(resources) - directCount + childDuplicates
+	duplicates += childDuplicates
+	requested := len(resources) + len(failures)
+	discoveredCount = requested + duplicates
 	downloadedNames := map[string]bool{}
 	for _, resource := range resources {
 		resourceType := strings.TrimSpace(fmt.Sprint(resource["type"]))
@@ -1308,15 +1321,19 @@ func DownloadMessageResourcesWithCause(
 		})
 	}
 	return map[string]any{
-		"ok":                len(failures) == 0,
-		"partial":           len(downloads) > 0 && len(failures) > 0,
-		"discoveredCount":   discoveredCount,
-		"requestedCount":    len(resources),
-		"deduplicatedCount": discoveredCount - len(resources),
-		"downloadedCount":   len(downloads),
-		"failedCount":       len(failures),
-		"downloads":         downloads,
-		"failures":          failures,
+		"ok":                  len(failures) == 0,
+		"partial":             len(downloads) > 0 && len(failures) > 0,
+		"discoveredCount":     discoveredCount,
+		"requestedCount":      requested,
+		"referenceCount":      referenceCount,
+		"folderCount":         folderCount,
+		"expandedFileCount":   expandedCount,
+		"duplicateChildCount": childDuplicates,
+		"deduplicatedCount":   duplicates,
+		"downloadedCount":     len(downloads),
+		"failedCount":         len(failures),
+		"downloads":           downloads,
+		"failures":            failures,
 	}, firstCause
 }
 
