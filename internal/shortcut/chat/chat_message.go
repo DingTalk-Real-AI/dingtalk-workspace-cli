@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
 	"sort"
@@ -333,6 +334,7 @@ var MessagesList = shortcut.Shortcut{
 			direction = "newer"
 		}
 		chatmsg.ApplyMessagePagination(payload, data, listMessagesResolveMaps(data), direction)
+		payload["warnings"] = []string{}
 		return rt.Output(payload)
 	},
 }
@@ -649,7 +651,7 @@ var MessagesListDirect = shortcut.Shortcut{
 		{Name: "forward", Type: shortcut.FlagBool, Default: "true", Desc: "true=往现在拉，false=往以前拉"},
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页返回数量；显式页大小必须大于 0"},
 		{Name: "size", Type: shortcut.FlagInt, Desc: "--limit 的旧版别名；显式页大小必须大于 0", Hidden: true},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿毫秒级 nextCursor 自动读取全部单聊消息；--page-limit 仅与 --page-all 一起使用且范围 1-500"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "沿毫秒级 nextCursor 自动读取全部单聊消息；--page-limit 仅与 --page-all 一起使用且范围 1-500。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 		{Name: "no-reactions", Type: shortcut.FlagBool, Desc: "不输出消息 reaction（默认输出）"},
 	},
@@ -704,10 +706,7 @@ func executeMessagesListDirect(rt *shortcut.RuntimeContext) error {
 	}
 	if rt.Bool("page-all") {
 		payload, err := readAllDirectMessages(rt, params)
-		if outputErr := rt.Output(payload); outputErr != nil {
-			return outputErr
-		}
-		return err
+		return OutputList(rt, payload, err)
 	}
 	data, err := rt.CallMCPData("chat", "list_individual_chat_message", params)
 	if err != nil {
@@ -723,6 +722,7 @@ func executeMessagesListDirect(rt *shortcut.RuntimeContext) error {
 		direction = "newer"
 	}
 	chatmsg.ApplyMessagePagination(payload, data, listMessagesResolveMaps(data), direction)
+	payload["warnings"] = []string{}
 	if payload["complete"] == true {
 		payload["stopReason"] = "source_complete"
 	} else {
@@ -732,135 +732,49 @@ func executeMessagesListDirect(rt *shortcut.RuntimeContext) error {
 }
 
 func readAllDirectMessages(rt *shortcut.RuntimeContext, params map[string]any) (map[string]any, error) {
-	pageLimit := rt.Int("page-limit")
 	direction := "older"
 	if rt.Bool("forward") {
 		direction = "newer"
 	}
-	seenCursors := map[string]bool{}
-	seenMessages := map[string]bool{}
-	allItems := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	complete := false
-	hasMore := false
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	paginationKnown := true
-	var nextPage map[string]any
-
-	for pagesFetched < pageLimit {
-		data, err := rt.CallMCPData("chat", "list_individual_chat_message", params)
-		if err != nil {
-			if pagesFetched == 0 {
-				return nil, err
+	empty := false
+	items, payload, err := ReadCursorList(rt, CursorList[map[string]any]{
+		Product: "chat", Tool: "list_individual_chat_message", Label: "单聊消息",
+		Params: func(_ int, page map[string]any) map[string]any {
+			request := maps.Clone(params)
+			if page != nil {
+				request["time"] = page["time"]
 			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "error": err.Error(),
-			})
-			stopReason = "read_failure"
-			break
-		}
-		pagesFetched++
-		pageItems := listMessagesResolveMaps(data)
-		for _, item := range pageItems {
-			id := chatmsg.StableMessageID(item)
-			if id != "" && seenMessages[id] {
-				continue
+			return request
+		},
+		Rows: func(data map[string]any) []map[string]any {
+			rows := listMessagesResolveMaps(data)
+			empty = len(rows) == 0
+			return rows
+		},
+		ID: chatmsg.StableMessageID,
+		Cursor: func(value any) (string, map[string]any) {
+			key, boundary, cursorErr := directMessageCursorBoundary(value)
+			if cursorErr != nil || empty {
+				return "", nil
 			}
-			if id != "" {
-				seenMessages[id] = true
-			}
-			allItems = append(allItems, item)
-		}
-
-		page := chatmsg.Pagination(data)
-		pageHasMore, known := page["hasMore"].(bool)
-		if !known {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息下层未返回可靠的 hasMore，无法证明结果完整",
-			})
-			paginationKnown = false
-			stopReason = "pagination_error"
-			break
-		}
-		hasMore = pageHasMore
-		if !hasMore {
-			complete = true
-			nextPage = nil
-			stopReason = "source_complete"
-			break
-		}
-		if len(pageItems) == 0 {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息下层返回 hasMore=true 但当前页没有消息",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		cursorKey, boundary, cursorErr := directMessageCursorBoundary(page["nextCursor"])
-		if cursorErr != nil {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息下层返回 hasMore=true，但 nextCursor 无效: " + cursorErr.Error(),
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if seenCursors[cursorKey] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "单聊消息毫秒 nextCursor 停滞",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		seenCursors[cursorKey] = true
-		nextPage = map[string]any{
-			"direction": direction, "time": boundary, "nextCursor": page["nextCursor"],
-		}
-		params["time"] = boundary
+			return key, map[string]any{"direction": direction, "time": boundary, "nextCursor": value}
+		},
+	})
+	if payload == nil {
+		return nil, err
 	}
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit {
-		truncatedByPageLimit = true
-		stopReason = "page_limit"
+	decryptLedger := decryptMessageItemsIfRequested(rt, items)
+	messages := projectMessageMapsWithReactions(items, !rt.Bool("no-reactions"))
+	out := chatmsg.NewMessageListPayload(messages)
+	if page, ok := payload["nextCursor"].(map[string]any); ok {
+		out["nextPage"] = page
 	}
-
-	decryptLedger := decryptMessageItemsIfRequested(rt, allItems)
-	messages := projectMessageMapsWithReactions(allItems, !rt.Bool("no-reactions"))
-	payload := chatmsg.NewMessageListPayload(messages)
-	applyMessageDecryptLedger(payload, decryptLedger)
-	payload["pagesFetched"] = pagesFetched
-	payload["paginationKnown"] = paginationKnown
-	payload["complete"] = complete && len(failures) == 0
-	payload["hasMore"] = hasMore
-	payload["stopReason"] = stopReason
-	payload["truncatedByPageLimit"] = truncatedByPageLimit
-	chatmsg.ApplyTruncation(payload)
-	payload["failedCount"] = len(failures)
-	payload["failures"] = failures
-	// The decrypt ledger is applied above, so its partial flag must survive the
-	// pagination failure semantics written here (#1297).
-	decryptPartial, _ := payload["partial"].(bool)
-	payload["partial"] = decryptPartial || len(failures) > 0 && len(messages) > 0
-	if hasMore && nextPage != nil {
-		payload["nextPage"] = nextPage
-	}
-	if len(failures) == 0 {
-		return payload, nil
-	}
-	return payload, apperrors.NewAPI(
-		fmt.Sprintf("单聊消息分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-		apperrors.WithOperation("chat/list_individual_chat_message"),
-		apperrors.WithReason("messages_list_direct_incomplete"),
-		apperrors.WithOrigin("mcp_gateway"),
-		apperrors.WithFailureStage("pagination"),
-		apperrors.WithExecutionStarted(true),
-		apperrors.WithRetryable(true),
-		apperrors.WithHint("请根据 failures 和 nextPage 重试"),
-	)
+	delete(payload, "nextCursor")
+	maps.Copy(out, payload)
+	out["count"] = len(messages)
+	out["partial"] = err != nil && len(messages) > 0
+	applyMessageDecryptLedger(out, decryptLedger)
+	return out, err
 }
 
 func directMessageCursorBoundary(value any) (string, string, error) {

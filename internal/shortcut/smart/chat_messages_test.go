@@ -1281,3 +1281,50 @@ func TestCrossPlatformCoverageChatMessagesStreamPublishesResumeToken(t *testing.
 		t.Fatalf("unexpected chat stream: %s", stdout.String())
 	}
 }
+
+func TestCrossPlatformCoverageChatPagingStreamResumesAfterTwoSeconds(t *testing.T) {
+	boundary := time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC()
+	caller := &chatMessagesPagingCaller{responses: []string{
+		fmt.Sprintf(`{"result":{"hasMore":true,"nextCursor":%d,"messages":[{"openMessageId":"m1","createTime":%q}]}}`, boundary.UnixMilli(), boundary.Format(time.RFC3339Nano)),
+		fmt.Sprintf(`{"result":{"hasMore":false,"messages":[{"openMessageId":"m2","createTime":%q}]}}`, boundary.Add(-time.Minute).Format(time.RFC3339Nano)),
+	}}
+	helpers.InitDepsForTest(t, caller)
+	args := []string{"chat", "+chat-messages", "--no-reactions", "--conversation-id", "cid", "--days", "3", "--format", "ndjson-page"}
+	read := func(id string) map[string]any {
+		root := newPlatformCoverageRoot()
+		var buf bytes.Buffer
+		root.SetOut(&buf)
+		root.SetArgs(args)
+		if err := corecmd.ExecuteContextForTest(root, t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		var page map[string]any
+		if len(lines) != 2 || !strings.Contains(lines[0], id) || json.Unmarshal([]byte(lines[1]), &page) != nil || page["type"] != "page" {
+			t.Fatalf("stream for %s: %s", id, buf.String())
+		}
+		return page
+	}
+	token, _ := read("m1")["nextPageToken"].(string)
+	if token == "" {
+		t.Fatal("no resume token")
+	}
+	time.Sleep(2 * time.Second)
+	args = append(args, "--page-token", token)
+	if tail := read("m2"); tail["complete"] != true || len(caller.args) != 2 || caller.args[1]["time"] != boundary.Format(time.RFC3339Nano) {
+		t.Fatalf("resumed tail=%v args=%v", tail, caller.args)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingMalformedMessages(t *testing.T) {
+	caller := &chatMessagesPagingCaller{responses: []string{`{"result":{"messages":"invalid","hasMore":false}}`}}
+	helpers.InitDepsForTest(t, caller)
+	root := newPlatformCoverageRoot()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"chat", "+chat-messages", "--conversation-id", "cid", "--page-all", "--no-reactions"})
+	err := corecmd.ExecuteContextForTest(root, t.Context())
+	if apperrors.ExitCode(err) != 1 || !bytes.Contains(buf.Bytes(), []byte("response_shape_error")) || len(caller.args) != 1 {
+		t.Fatalf("malformed message page: %v %s", err, buf.String())
+	}
+}

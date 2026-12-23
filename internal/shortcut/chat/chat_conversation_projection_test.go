@@ -225,10 +225,10 @@ func TestCrossPlatformCoverageConversationListPropagatesDelayCancellation(t *tes
 	fake := &larkAlignmentCaller{responses: map[string]string{
 		"im/list_all_conversations": `{"result":{"conversationList":[{"openConversationId":"cid-1"}],"hasMore":true,"nextCursor":2}}`,
 	}}
-	helpers.InitDeps(fake)
-	root := newPlatformCoverageRoot()
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
+	helpers.InitDeps(&activeConversationsObservedCaller{larkAlignmentCaller: fake, afterRead: cancel})
+	root := newPlatformCoverageRoot()
 	root.SetContext(ctx)
 	var output bytes.Buffer
 	root.SetOut(&output)
@@ -330,5 +330,23 @@ func TestCrossPlatformCoverageConversationListDeduplicatesStableIDs(t *testing.T
 	}
 	if payload["count"] != float64(1) {
 		t.Fatalf("deduplicated payload = %#v", payload)
+	}
+}
+
+func TestCrossPlatformCoverageChatPagingEmptyWindowStops(t *testing.T) {
+	caller := &larkAlignmentCaller{sequenceResponses: map[string][]string{"im/list_all_conversations": {
+		`{"result":{"conversationList":[],"hasMore":true,"nextCursor":1}}`,
+		`{"result":{"conversationList":[],"hasMore":true,"nextCursor":2}}`,
+		`{"result":{"conversationList":[],"hasMore":true,"nextCursor":3}}`,
+	}}}
+	helpers.InitDepsForTest(t, caller)
+	root := newPlatformCoverageRoot()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"chat", "+conversation-list", "--page-all", "--page-delay", "0"})
+	err := corecmd.ExecuteForTest(root)
+	var payload map[string]any
+	if apperrors.ExitCode(err) != 1 || len(caller.calls) != 3 || json.Unmarshal(buf.Bytes(), &payload) != nil || payload["complete"] != false || payload["stopReason"] != "pagination_error" {
+		t.Fatalf("unproven empty result: %v %s", err, buf.String())
 	}
 }

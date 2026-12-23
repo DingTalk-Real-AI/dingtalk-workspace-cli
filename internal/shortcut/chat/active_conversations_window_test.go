@@ -142,8 +142,8 @@ func TestCrossPlatformCoverageActiveConversationsWindowFilteringPreservesPageAto
 					activeConversationWindowGroupForTest("invalid", "", nil, "2026-09-07 09:59:59", "bad-time")),
 			}}}
 			envelope, err := executeActiveConversationsForTest(t, caller, map[string]string{"start": "2026-09-07 10:00:00", "end": "2026-09-07 12:00:00"})
-			if err != nil {
-				t.Fatal(err)
+			if err == nil {
+				t.Fatal("missing invalid-page failure")
 			}
 			wantCount := 0
 			if firstTime == "2026-09-07 10:30:00" {

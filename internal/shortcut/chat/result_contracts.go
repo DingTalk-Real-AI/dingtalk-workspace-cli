@@ -17,6 +17,9 @@ func messageReadResult() *contract.ResultSpec {
 			"type":"object",
 			"description":"消息读取结果",
 			"properties":{
+				"complete":{"type":"boolean","description":"是否有证据证明已读完"},
+				"stopReason":{"type":"string","description":"分页停止原因"},
+				"warnings":{"type":"array","description":"分页及消息投影提示","items":{"description":"提示内容"}},
 				"messages":{"type":"array","description":"投影后的消息记录","items":{
 					"type":"object",
 					"properties":{"reactions":` + chatmsg.ReactionResultSchema + `}
@@ -45,6 +48,7 @@ func conversationDiscoveryResult() *contract.ResultSpec {
 				"nextCursor":{"type":"integer","description":"可安全续页时使用的整数游标"},
 				"paginationKnown":{"type":"boolean","description":"分页状态是否可验证"},
 				"stopReason":{"type":"string","description":"读取停止原因"},
+				"warnings":{"type":"array","description":"分页提示","items":{"type":"string"}},
 				"truncated":{"type":"boolean","description":"结果是否因本地边界被截断"},
 				"truncatedByPageLimit":{"type":"boolean","description":"是否因达到本地页数上限而截断"},
 				"truncatedByResultLimit":{"type":"boolean","description":"是否因达到本地结果条数上限而截断"},

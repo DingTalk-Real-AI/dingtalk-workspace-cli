@@ -97,6 +97,10 @@ func TestCrossPlatformCoverageChatActiveConversationsResultDeliveredInFullAndCom
 					t.Fatalf("removed persistence flag still exposed in Schema or Cobra: %s", name)
 				}
 			}
+			timeout, ok := payload.Parameters["timeout"]
+			if !ok || timeout.Type != "integer" || string(timeout.Default) != `"20"` || !strings.Contains(timeout.Description, "正整数秒") {
+				t.Fatalf("expected a 20-second integer timeout: %#v", timeout)
+			}
 			budget, ok := payload.Parameters["total-timeout"]
 			if !ok || budget.Type != "integer" || string(budget.Default) != `"300"` || !strings.Contains(budget.Description, "1-3600") {
 				t.Fatalf("shared total timeout is not discoverable: %#v", budget)
@@ -115,12 +119,13 @@ func TestCrossPlatformCoverageChatActiveConversationsResultDeliveredInFullAndCom
 				t.Fatalf("rolling start published a static default: %s", start.Default)
 			}
 
-			partialSupported := false
-			for _, outcome := range gotResult.Outcomes {
-				partialSupported = partialSupported || outcome == contract.ResultOutcomePartialFailure
+			for _, key := range []string{"days", "page-all"} {
+				if _, ok := payload.Parameters[key]; !ok {
+					t.Errorf("missing parameter %s", key)
+				}
 			}
-			if !partialSupported {
-				t.Fatal("partial_failure outcome is not discoverable")
+			if !strings.Contains(string(gotResult.DataSchema), "error.details.partialResult") {
+				t.Fatal("missing page failure recovery path")
 			}
 			var dataSchema any
 			if err := json.Unmarshal(gotResult.DataSchema, &dataSchema); err != nil {
@@ -128,7 +133,7 @@ func TestCrossPlatformCoverageChatActiveConversationsResultDeliveredInFullAndCom
 			}
 			for name, wantType := range map[string]string{
 				"pageSize": "integer", "name": "string", "nameKnown": "boolean",
-				"succeeded": "array", "failed": "array", "failedPage": "integer", "failedCursor": "string",
+				"warnings": "array", "stopReason": "string", "complete": "boolean", "nextCursor": "string",
 			} {
 				property := activeConversationsDeliveredSchemaProperty(dataSchema, name)
 				if property == nil || property["type"] != wantType {

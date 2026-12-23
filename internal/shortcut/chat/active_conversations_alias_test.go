@@ -29,7 +29,7 @@ func TestCrossPlatformCoverageActiveConversationsCompatibilityMatchesPrimary(t *
 		{name: "default start with explicit end", lastPage: second, wantCalls: 2},
 		{name: "explicit start", flags: []string{"--start", "2026-09-07"}, lastPage: second, wantCalls: 2},
 		{name: "page limit", flags: []string{"--page-limit", "1"}, lastPage: second, wantCalls: 1},
-		{name: "later page failure", lastPage: `{"result":{"hasMore":true}}`, wantCalls: 2, wantExit: 7},
+		{name: "later page failure", lastPage: `{"result":{"hasMore":true}}`, wantCalls: 2, wantError: true},
 		{name: "invalid start", flags: []string{"--start", " "}, wantError: true},
 		{name: "invalid total timeout", flags: []string{"--total-timeout", "0"}, wantError: true},
 	} {
@@ -48,7 +48,7 @@ func TestCrossPlatformCoverageActiveConversationsCompatibilityMatchesPrimary(t *
 				var stdout, stderr bytes.Buffer
 				root.SetOut(&stdout)
 				root.SetErr(&stderr)
-				args := []string{"chat", name, "--end", "2026-09-08", "--page-delay", "0", "--format", "json"}
+				args := []string{"chat", name, "--page-all", "--end", "2026-09-08", "--page-delay", "0", "--format", "json"}
 				root.SetArgs(append(args, tc.flags...))
 				executed, err := root.ExecuteC()
 				if (err != nil) != tc.wantError || len(caller.calls) != tc.wantCalls {

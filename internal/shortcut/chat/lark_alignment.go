@@ -592,7 +592,7 @@ var FlagList = shortcut.Shortcut{
 		{Name: "size", Type: shortcut.FlagInt, Default: "20", Desc: "--page-size 的兼容别名；下游真实上限为 30，显式页大小必须在 1-30 之间"},
 		{Name: "page-token", Type: shortcut.FlagString, Desc: "Lark 对齐的起始分页参数；起始 cursor 必须是非负整数"},
 		{Name: "cursor", Type: shortcut.FlagInt, Default: "0", Desc: "钉钉数字分页游标；起始 cursor 必须是非负整数"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部收藏分页；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部收藏分页；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "20", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 	}, shortcut.AutoPageControlFlags()...),
 	Constraints: append([]shortcut.Constraint{
@@ -666,150 +666,35 @@ func executeFlagList(rt *shortcut.RuntimeContext) error {
 	if rt.DryRun() {
 		return rt.CallMCP("list_message_favorites", flagListRequestParams(cursor, pageSize))
 	}
-	pageLimit := 1
-	if rt.Bool("page-all") {
-		pageLimit = rt.Int("page-limit")
+	items, payload, readErr := ReadCursorList(rt, CursorList[int]{
+		Product: "im", Tool: "list_message_favorites", Label: "收藏列表", Size: pageSize, Initial: strconv.Itoa(cursor), CursorOnly: true,
+		Params: func(size, next int) map[string]any {
+			if next == 0 {
+				next = cursor
+			}
+			return flagListRequestParams(next, size)
+		},
+		Rows: flagListItems,
+		ID: func(item map[string]any) string {
+			return firstNonEmptyMapString(item, "openMessageId", "messageId", "itemId", "id")
+		},
+		Cursor: func(value any) (string, int) {
+			next, _ := flagListNextCursor(value)
+			if next <= 0 {
+				return "", 0
+			}
+			return strconv.Itoa(next), next
+		},
+	})
+	if payload == nil {
+		return readErr
 	}
-	seenCursors := map[int]bool{cursor: true}
-	seenMessages := map[string]bool{}
-	items := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	paginationKnown := true
-	complete := false
-	hasMore := false
-	nextCursor := 0
-	var cursorErr error
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	truncatedByResultLimit := false
-
-	for pagesFetched < pageLimit {
-		if pagesFetched > 0 {
-			if err := shortcut.WaitAutoPageDelay(rt); err != nil {
-				failures = append(failures, map[string]any{
-					"page": pagesFetched + 1, "stage": "delay", "cursor": cursor, "error": err.Error(),
-				})
-				stopReason = "delay_interrupted"
-				break
-			}
-		}
-		requestPageSize := shortcut.AutoPageRequestSize(rt, pageSize, len(items))
-		data, callErr := rt.CallMCPData("im", "list_message_favorites", flagListRequestParams(cursor, requestPageSize))
-		if callErr != nil {
-			if pagesFetched == 0 {
-				return callErr
-			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "cursor": cursor, "error": callErr.Error(),
-			})
-			stopReason = "read_failure"
-			break
-		}
-		pagesFetched++
-		pageItems := flagListItems(data)
-		overflowOnPage := false
-		for _, item := range pageItems {
-			messageID := firstNonEmptyMapString(item, "openMessageId", "messageId", "itemId", "id")
-			if messageID != "" && seenMessages[messageID] {
-				continue
-			}
-			if messageID != "" {
-				seenMessages[messageID] = true
-			}
-			if maxItems := rt.Int("max-items"); maxItems > 0 && len(items) >= maxItems {
-				truncatedByResultLimit = true
-				overflowOnPage = true
-				continue
-			}
-			items = append(items, item)
-		}
-
-		page := chatmsg.Pagination(data)
-		pageHasMore, hasMoreKnown := page["hasMore"].(bool)
-		nextCursor, cursorErr = flagListNextCursor(page["nextCursor"])
-		if !hasMoreKnown {
-			switch {
-			case nextCursor > 0:
-				pageHasMore = true
-			case len(pageItems) < requestPageSize:
-				paginationKnown = false
-				complete = false
-				hasMore = false
-				failures = append(failures, map[string]any{"stage": "pagination", "error": "下游未声明耗尽，短页不能证明完整"})
-				stopReason = "pagination_unknown"
-			default:
-				paginationKnown = false
-				failures = append(failures, map[string]any{
-					"page": pagesFetched, "stage": "pagination",
-					"error": "收藏列表返回满页结果但缺少 hasMore/nextCursor，无法证明结果完整",
-				})
-				stopReason = "pagination_error"
-			}
-			if complete || len(failures) > 0 {
-				break
-			}
-		}
-		hasMore = pageHasMore
-		if overflowOnPage {
-			hasMore = true
-			nextCursor = 0
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "收藏列表下层返回条数超过请求的剩余额度，无法生成不跳项的安全续页游标",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if !hasMore {
-			complete = true
-			nextCursor = 0
-			stopReason = "source_complete"
-			break
-		}
-		if cursorErr != nil || nextCursor <= 0 || seenCursors[nextCursor] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "收藏列表返回 hasMore=true，但数字 nextCursor 缺失、无效或未前进",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if !rt.Bool("page-all") {
-			stopReason = "single_page"
-			break
-		}
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
-		if maxItems := rt.Int("max-items"); maxItems > 0 && len(items) >= maxItems {
-			truncatedByResultLimit = true
-			stopReason = "result_limit"
-			break
-		}
+	payload["items"] = items
+	if _, ok := payload["nextCursor"].(int); !ok {
+		payload["nextCursor"] = 0
 	}
-
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit && !truncatedByResultLimit {
-		truncatedByPageLimit = rt.Bool("page-all")
-		if truncatedByPageLimit {
-			stopReason = "page_limit"
-		}
-	}
-	payload := map[string]any{
-		"count":                  len(items),
-		"items":                  items,
-		"pagesFetched":           pagesFetched,
-		"paginationKnown":        paginationKnown,
-		"complete":               complete && len(failures) == 0,
-		"hasMore":                hasMore,
-		"nextCursor":             nextCursor,
-		"stopReason":             stopReason,
-		"truncatedByPageLimit":   truncatedByPageLimit,
-		"truncatedByResultLimit": truncatedByResultLimit,
-		"failedCount":            len(failures),
-		"failures":               failures,
-		"partial":                len(failures) > 0 && len(items) > 0,
-	}
-	if !rt.Bool("no-enrich") {
+	failures := payload["failures"].([]map[string]any)
+	if !rt.Bool("no-enrich") && readErr == nil && payload["stopReason"] != "deadline" {
 		enrichmentFailures := enrichFavoriteItems(rt, items)
 		failures = append(failures, enrichmentFailures...)
 		payload["enrichmentComplete"] = len(enrichmentFailures) == 0
@@ -823,23 +708,10 @@ func executeFlagList(rt *shortcut.RuntimeContext) error {
 			payload["complete"] = false
 		}
 	}
-	chatmsg.ApplyTruncation(payload)
-	if outputErr := rt.Output(payload); outputErr != nil {
-		return outputErr
+	if readErr == nil && len(failures) > 0 {
+		readErr = apperrors.NewAPI("收藏消息富化未完成", apperrors.WithOperation("im/list_message_favorites"), apperrors.WithReason("flag_list_incomplete"))
 	}
-	if len(failures) > 0 {
-		return apperrors.NewAPI(
-			fmt.Sprintf("收藏消息分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-			apperrors.WithOperation("im/list_message_favorites"),
-			apperrors.WithReason("flag_list_incomplete"),
-			apperrors.WithOrigin("mcp_gateway"),
-			apperrors.WithFailureStage("pagination"),
-			apperrors.WithExecutionStarted(true),
-			apperrors.WithRetryable(true),
-			apperrors.WithHint("请根据 failures 和 nextCursor 重试"),
-		)
-	}
-	return nil
+	return OutputList(rt, payload, readErr)
 }
 
 func flagListRequestParams(cursor, pageSize int) map[string]any {
@@ -1006,7 +878,7 @@ var ChatList = shortcut.Shortcut{
 		{Name: "page-token", Type: shortcut.FlagString, Desc: "分页游标；若提供则必须是非负整数"},
 		{Name: "cursor", Type: shortcut.FlagInt, Desc: "--page-token 的整数别名"},
 		{Name: "page-delay", Type: shortcut.FlagInt, Default: "0", Desc: "后续页间隔毫秒，0–60000"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部会话分页；--page-limit 仅与 --page-all 一起使用且范围 1-500"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部会话分页；--page-limit 仅与 --page-all 一起使用且范围 1-500。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 		{Name: "exclude-muted", Type: shortcut.FlagBool, Desc: "排除已免打扰会话"},
 	},
@@ -1077,208 +949,33 @@ func executeChatList(rt *shortcut.RuntimeContext) error {
 		return err
 	}
 	pageSize := chatListPageSize(rt)
-	requestPageSize := pageSize
-	initialCursor := cursor
-	pageLimit := 1
-	if rt.Bool("page-all") {
-		pageLimit = rt.Int("page-limit")
-	}
-	seenCursors := map[int]bool{cursor: true}
-	seenChats := map[string]bool{}
-	allChats := make([]map[string]any, 0)
-	failures := make([]map[string]any, 0)
-	pagesFetched := 0
-	paginationKnown := true
-	complete := false
-	hasMore := false
-	nextCursor := 0
-	stopReason := "source_complete"
-	truncatedByPageLimit := false
-	maxWindowProbeUsed := false
-	completionEvidence := ""
-
-	for pagesFetched < pageLimit {
-		if pagesFetched > 0 {
-			if err := shortcut.WaitAutoPageDelay(rt); err != nil {
-				failures = append(failures, map[string]any{"stage": "delay", "error": err.Error()})
-				stopReason = "delay_interrupted"
-				break
+	allChats, payload, readErr := readChatWindow(rt, chatWindow{
+		tool: "list_all_conversations", initial: strconv.Itoa(cursor), size: pageSize, maxSize: chatListMaxWindowSize, scan: rt.Bool("page-all"),
+		params: func(cursor string, size int) map[string]any {
+			params := map[string]any{"limit": size}
+			if n, _ := strconv.Atoi(cursor); n > 0 {
+				params["cursor"] = n
 			}
-		}
-		params := map[string]any{"limit": requestPageSize}
-		if cursor > 0 {
-			params["cursor"] = cursor
-		}
-		if rt.Bool("exclude-muted") {
-			params["excludeMuted"] = true
-		}
-		data, callErr := rt.CallMCPData("im", "list_all_conversations", params)
-		if callErr != nil {
-			if pagesFetched == 0 {
-				return callErr
+			if rt.Bool("exclude-muted") {
+				params["excludeMuted"] = true
 			}
-			failures = append(failures, map[string]any{
-				"page": pagesFetched + 1, "stage": "read", "cursor": cursor, "error": callErr.Error(),
-			})
-			stopReason = "read_failure"
-			break
-		}
-		pagesFetched++
-		pageItems := chatListProject(data)
-		for _, chat := range pageItems {
-			id := firstNonEmptyMapString(chat, "openConversationId")
-			if id != "" && seenChats[id] {
-				continue
-			}
-			if id != "" {
-				seenChats[id] = true
-			}
-			allChats = append(allChats, chat)
-		}
-
-		page, paginationErr := chatListPagination(data)
-		if paginationErr != nil {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination", "error": paginationErr.Error(),
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		pageHasMore, hasMoreKnown := page["hasMore"].(bool)
-		nextCursor, err = chatListNextCursor(page["nextCursor"])
-		if !hasMoreKnown {
-			switch {
-			case nextCursor > 0:
-				pageHasMore = true
-			case len(pageItems) < requestPageSize:
-				paginationKnown = false
-				complete = true
-				hasMore = false
-				stopReason = "legacy_short_page"
-			default:
-				paginationKnown = false
-				failures = append(failures, map[string]any{
-					"page": pagesFetched, "stage": "pagination",
-					"error": "会话列表返回满页结果但缺少 hasMore/nextCursor，无法证明结果完整",
-				})
-				stopReason = "pagination_error"
-			}
-			if complete || len(failures) > 0 {
-				break
-			}
-		}
-		hasMore = pageHasMore
-		if !hasMore {
-			// A full first page with hasMore=false/no cursor is the live legacy
-			// shape that can hide additional rows. Once a prior page supplied a
-			// valid continuation cursor, its terminal hasMore=false is trustworthy.
-			fullPageWithoutCursor := len(pageItems) >= requestPageSize && nextCursor <= 0 &&
-				(pagesFetched == 1 || (maxWindowProbeUsed && pagesFetched == 2))
-			if fullPageWithoutCursor {
-				paginationKnown = false
-				if rt.Bool("page-all") && initialCursor == 0 && !maxWindowProbeUsed && requestPageSize < chatListMaxWindowSize && pagesFetched < pageLimit {
-					maxWindowProbeUsed = true
-					requestPageSize = chatListMaxWindowSize
-					cursor = initialCursor
-					stopReason = "max_window_probe"
-					continue
-				}
-				if !rt.Bool("page-all") {
-					complete = false
-					stopReason = "single_page_full_untrusted"
-					break
-				}
-				if pagesFetched >= pageLimit && requestPageSize < chatListMaxWindowSize {
-					truncatedByPageLimit = true
-					complete = false
-					stopReason = "page_limit"
-					break
-				}
-				failures = append(failures, map[string]any{
-					"page": pagesFetched, "stage": "pagination",
-					"error": "会话列表在最大窗口仍返回满页且没有可用 nextCursor，无法证明结果完整",
-				})
-				complete = false
-				stopReason = "pagination_error"
-				break
-			}
-			complete = true
-			nextCursor = 0
-			if maxWindowProbeUsed {
-				paginationKnown = false
-				completionEvidence = "max_window_short_page"
-				stopReason = "max_window_short_page"
-			} else {
-				completionEvidence = "backend_has_more_false_short_page"
-				stopReason = "source_complete"
-			}
-			break
-		}
-		if err != nil || nextCursor <= 0 || seenCursors[nextCursor] {
-			failures = append(failures, map[string]any{
-				"page": pagesFetched, "stage": "pagination",
-				"error": "会话列表返回 hasMore=true，但数字 nextCursor 缺失、无效或未前进",
-			})
-			stopReason = "pagination_error"
-			break
-		}
-		if !rt.Bool("page-all") {
-			stopReason = "single_page"
-			break
-		}
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
-	}
-	if !complete && hasMore && len(failures) == 0 && pagesFetched >= pageLimit {
-		truncatedByPageLimit = rt.Bool("page-all")
-		if truncatedByPageLimit {
-			stopReason = "page_limit"
-		}
+			return params
+		},
+	})
+	if payload == nil {
+		return readErr
 	}
 	chats := chatListFilterTypes(allChats, types)
 	if err := sortVerifiedGroups(chats, rt.Str("sort"), true); err != nil {
 		return err
 	}
-	payload := map[string]any{
-		"sortScope":            "returned_items",
-		"count":                len(chats),
-		"chats":                chats,
-		"requestedTypes":       types,
-		"pagesFetched":         pagesFetched,
-		"paginationKnown":      paginationKnown,
-		"complete":             complete && len(failures) == 0,
-		"hasMore":              hasMore,
-		"nextCursor":           nextCursor,
-		"stopReason":           stopReason,
-		"truncatedByPageLimit": truncatedByPageLimit,
-		"failedCount":          len(failures),
-		"failures":             failures,
-		"partial":              len(failures) > 0 && len(chats) > 0,
-		"requestedPageSize":    pageSize,
-		"effectivePageSize":    requestPageSize,
-	}
-	if completionEvidence != "" {
-		payload["completionEvidence"] = completionEvidence
-	}
+	payload["requestedTypes"], payload["chats"], payload["count"] = types, chats, len(chats)
+	payload["partial"] = readErr != nil && len(chats) > 0
+	payload["nextCursor"], _ = strconv.Atoi(payload["nextCursor"].(string))
 	if rt.Bool("exclude-muted") {
 		payload["filter"] = map[string]any{"excludeMuted": true}
 	}
-	if outputErr := rt.Output(payload); outputErr != nil {
-		return outputErr
-	}
-	if len(failures) > 0 {
-		return apperrors.NewAPI(
-			fmt.Sprintf("会话列表分页未完成：成功读取 %d 页，存在 %d 个失败项", pagesFetched, len(failures)),
-			apperrors.WithOperation("im/list_all_conversations"),
-			apperrors.WithReason("chat_list_incomplete"),
-			apperrors.WithOrigin("mcp_gateway"),
-			apperrors.WithFailureStage("pagination"),
-			apperrors.WithExecutionStarted(true),
-			apperrors.WithRetryable(true),
-			apperrors.WithHint("请根据 failures 和 nextCursor 重试"),
-		)
-	}
-	return nil
+	return OutputList(rt, payload, readErr)
 }
 
 // chatListPagination preserves the shared map/envelope pagination formats and

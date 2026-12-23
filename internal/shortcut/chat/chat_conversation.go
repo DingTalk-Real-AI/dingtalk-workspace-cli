@@ -14,15 +14,16 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
@@ -30,6 +31,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 // ConversationInfo gets conversation info (get_conversation_info, chat server).
@@ -339,7 +341,7 @@ var ConversationList = shortcut.Shortcut{
 		{Name: "limit", Type: shortcut.FlagInt, Default: "100", Desc: "每页数量；--limit 必须在 1-100"},
 		{Name: "cursor", Type: shortcut.FlagInt, Desc: "分页游标（首次不传或 0）"},
 		{Name: "exclude-muted", Type: shortcut.FlagBool, Desc: "排除已免打扰会话"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部分页；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部分页；--page-limit 仅与 --page-all 一起使用且范围 1-500；--max-items/--page-delay 仅与 --page-all 一起使用；值必须大于等于 0。检查 complete、stopReason、warnings，后续页失败保留 partialResult"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "50", Desc: "--page-limit 仅与 --page-all 一起使用且范围 1-500"},
 	}, shortcut.AutoPageControlFlags()...),
 	Constraints: append([]shortcut.Constraint{
@@ -367,33 +369,14 @@ var ConversationList = shortcut.Shortcut{
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		cursor := int64(rt.Int("cursor"))
-		pageLimit := 1
-		if rt.Bool("page-all") {
-			pageLimit = rt.Int("page-limit")
-		}
 		convs := make([]map[string]any, 0)
 		seenConversations := map[string]bool{}
 		seenCursors := map[int64]bool{cursor: true}
-		pagesFetched := 0
-		complete := false
-		hasMore := false
 		nextCursor := int64(0)
-		stopReason := "source_complete"
-		truncatedByPageLimit := false
-		truncatedByResultLimit := false
-		unsafeContinuation := false
-		paginationKnown := true
+		paginationKnown, hasMore := true, false
 		failures := make([]map[string]any, 0)
 		var terminalCause error
-		for pagesFetched < pageLimit {
-			if pagesFetched > 0 {
-				if err := shortcut.WaitAutoPageDelay(rt); err != nil {
-					failures = append(failures, map[string]any{"stage": "conversation-page-delay", "cursor": cursor, "error": err.Error()})
-					terminalCause = err
-					stopReason = "delay_interrupted"
-					break
-				}
-			}
+		read := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, _ string) (paging.Page, error) {
 			params := map[string]any{"limit": shortcut.AutoPageRequestSize(rt, rt.Int("limit"), len(convs))}
 			if cursor > 0 {
 				params["cursor"] = cursor
@@ -401,136 +384,102 @@ var ConversationList = shortcut.Shortcut{
 			if rt.Bool("exclude-muted") {
 				params["excludeMuted"] = true
 			}
-			data, err := rt.CallMCPData("im", "list_all_conversations", params)
+			data, err := rt.CallMCPReadDataContext(ctx, "im", "list_all_conversations", params)
 			if err != nil {
-				if pagesFetched == 0 {
-					return err
-				}
-				failures = append(failures, map[string]any{"stage": "conversation-page", "cursor": cursor, "error": err.Error()})
-				terminalCause = err
-				stopReason = "read_failure"
-				break
+				return paging.Page{}, err
 			}
-			pagesFetched++
-			overflowOnPage := false
-			pageConversations, projectionFailures, projectionCause := conversationListProjectChecked(data)
-			for _, conversation := range pageConversations {
-				id := strings.TrimSpace(fmt.Sprint(conversation["openConversationId"]))
-				if id != "" && id != "<nil>" {
-					if seenConversations[id] {
-						continue
-					}
-					seenConversations[id] = true
-				}
-				if maxItems := rt.Int("max-items"); maxItems > 0 && len(convs) >= maxItems {
-					truncatedByResultLimit = true
-					overflowOnPage = true
+			items, invalid, projectionErr := conversationListProjectChecked(data)
+			page := paging.Page{RawCount: len(items) + len(invalid)}
+			for _, row := range items {
+				id := firstNonEmptyMapString(row, "openConversationId")
+				if id != "" && seenConversations[id] {
 					continue
 				}
-				convs = append(convs, conversation)
+				seenConversations[id] = true
+				convs = append(convs, row)
+				page.Collected++
 			}
-			if len(projectionFailures) > 0 {
-				failures = append(failures, projectionFailures...)
-				unsafeContinuation = true
-			}
-			page, paginationErr := chatListPagination(data)
-			if paginationErr != nil {
-				paginationKnown = false
-				unsafeContinuation = true
-				nextCursor = 0
+			failures = append(failures, invalid...)
+			nextCursor = 0
+			info, paginationErr := chatListPagination(data)
+			hasMore, paginationKnown = info["hasMore"].(bool)
+			candidate, cursorErr := conversationPaginationCursor(info["nextCursor"])
+			valid := cursorErr == nil && candidate > 0 && !seenCursors[candidate]
+			switch {
+			case paginationErr != nil:
 				terminalCause = paginationErr
-				failures = append(failures, map[string]any{
-					"stage": "conversation-pagination",
-					"error": paginationErr.Error(),
-				})
-				stopReason = "pagination_error"
-				break
-			}
-			hasMoreValue, known := page["hasMore"].(bool)
-			candidateCursor, cursorErr := conversationPaginationCursor(page["nextCursor"])
-			hasMore = hasMoreValue
-			if !known {
-				paginationKnown = false
-				paginationFailure := fmt.Errorf("下层未返回 hasMore，无法证明结果完整")
-				if !unsafeContinuation && cursorErr == nil && candidateCursor > 0 && !seenCursors[candidateCursor] {
-					hasMore = true
-					nextCursor = candidateCursor
-				} else {
-					unsafeContinuation = true
-					nextCursor = 0
+				page.StopReason = paging.StopInvalidPagination
+			case !paginationKnown:
+				terminalCause = fmt.Errorf("下层未返回 hasMore，无法证明结果完整")
+				if valid && len(invalid) == 0 {
+					nextCursor, hasMore = candidate, true
 				}
-				failures = append(failures, map[string]any{
-					"stage": "conversation-pagination",
-					"error": paginationFailure.Error(),
-				})
-				terminalCause = paginationFailure
-				stopReason = "pagination_error"
-				break
-			}
-			if len(projectionFailures) > 0 {
-				complete = false
-				unsafeContinuation = true
-				nextCursor = 0
-				terminalCause = projectionCause
-				stopReason = "projection_error"
-				break
-			}
-			if overflowOnPage {
-				paginationFailure := fmt.Errorf("下层返回条数超过请求的剩余额度，无法生成不跳项的安全续页游标")
-				hasMore = true
-				nextCursor = 0
-				unsafeContinuation = true
-				failures = append(failures, map[string]any{"stage": "conversation-pagination", "error": paginationFailure.Error()})
-				terminalCause = paginationFailure
-				stopReason = "pagination_error"
-				break
-			}
-			if !hasMore {
-				complete = true
-				nextCursor = 0
-				stopReason = "source_complete"
-				break
-			}
-			if cursorErr != nil || candidateCursor <= 0 || seenCursors[candidateCursor] {
-				paginationFailure := cursorErr
-				if paginationFailure == nil {
-					paginationFailure = fmt.Errorf("hasMore=true 但 nextCursor 缺失、无效或未前进")
+				page.StopReason = paging.StopMissingPagination
+			case len(invalid) > 0:
+				terminalCause = projectionErr
+				page.StopReason = paging.StopBadItems
+			case !hasMore:
+				page.Exhausted = true
+			case !valid:
+				terminalCause = cursorErr
+				if terminalCause == nil {
+					terminalCause = fmt.Errorf("hasMore=true 但 nextCursor 缺失、无效或未前进")
 				}
-				unsafeContinuation = true
-				nextCursor = 0
-				failures = append(failures, map[string]any{"stage": "conversation-pagination", "error": paginationFailure.Error()})
-				terminalCause = paginationFailure
+				page.StopReason = paging.StopInvalidPagination
+			default:
+				cursor, nextCursor = candidate, candidate
+				seenCursors[cursor] = true
+				page.NextCursor = strconv.FormatInt(cursor, 10)
+			}
+			return page, nil
+		}, paging.Options{SinglePage: !rt.Bool("page-all"), PageLimit: rt.Int("page-limit"), MaxItems: rt.Int("max-items"), InterPageDelay: time.Duration(rt.Int("page-delay")) * time.Millisecond})
+		pagesFetched := read.Pages
+		if pagesFetched == 0 {
+			return helpers.PagingError(read, "im/list_all_conversations")
+		}
+		convs = convs[:read.Items]
+		stopReason := string(read.StopReason)
+		stage := "conversation-pagination"
+		switch read.StopReason {
+		case paging.StopComplete:
+			stopReason = "source_complete"
+		case paging.StopBadItems:
+			stopReason = "projection_error"
+		case paging.StopMaxItems:
+			stopReason = "result_limit"
+			if read.TruncatedWithinPage {
+				hasMore, nextCursor = true, 0
+				terminalCause = fmt.Errorf("下层返回条数超过请求的剩余额度，无法生成不跳项的安全续页游标")
 				stopReason = "pagination_error"
-				break
 			}
-			nextCursor = candidateCursor
-			if !rt.Bool("page-all") {
-				stopReason = "single_page"
-				break
+		case paging.StopEmptyPages, paging.StopMissingPagination, paging.StopInvalidPagination:
+			stopReason = "pagination_error"
+			if terminalCause == nil {
+				terminalCause = fmt.Errorf("连续空页，无法证明结果完整")
 			}
-			if maxItems := rt.Int("max-items"); maxItems > 0 && len(convs) >= maxItems {
-				truncatedByResultLimit = true
-				stopReason = "result_limit"
-				break
+		case paging.StopFetchError, paging.StopCanceled:
+			terminalCause = read.Err
+			stopReason, stage = "read_failure", "conversation-page"
+			if read.Attempts == read.Pages {
+				stopReason, stage = "delay_interrupted", "conversation-page-delay"
 			}
-			seenCursors[nextCursor] = true
-			cursor = nextCursor
 		}
-		if rt.Bool("page-all") && hasMore && pagesFetched == pageLimit && !truncatedByResultLimit && len(failures) == 0 {
-			truncatedByPageLimit = true
-			stopReason = "page_limit"
+		if terminalCause != nil && read.StopReason != paging.StopBadItems {
+			failures = append(failures, map[string]any{"stage": stage, "cursor": cursor, "error": terminalCause.Error()})
 		}
+		unsafeContinuation := len(failures) > 0 && nextCursor == 0
 		payload := map[string]any{
 			"count":                  len(convs),
 			"conversations":          convs,
 			"pagesFetched":           pagesFetched,
-			"complete":               complete,
+			"complete":               read.Complete,
+			"warnings":               append([]string{}, read.Warnings...),
 			"hasMore":                hasMore,
 			"nextCursor":             nextCursor,
 			"paginationKnown":        paginationKnown,
 			"stopReason":             stopReason,
-			"truncatedByPageLimit":   truncatedByPageLimit,
-			"truncatedByResultLimit": truncatedByResultLimit,
+			"truncatedByPageLimit":   read.StopReason == paging.StopPageLimit,
+			"truncatedByResultLimit": read.StopReason == paging.StopMaxItems,
 			"failedCount":            len(failures),
 			"failures":               failures,
 			"partial":                len(failures) > 0 && len(convs) > 0,
@@ -574,7 +523,7 @@ var ConversationList = shortcut.Shortcut{
 					"partialResult": payload,
 				}),
 			)
-			return rt.OutputIncomplete(payload, incompleteErr)
+			return rt.OutputIncomplete(payload, helpers.PagedFailureForCommand(rt.Command(), incompleteErr, payload))
 		}
 		nextToken := ""
 		if nextCursor > 0 {

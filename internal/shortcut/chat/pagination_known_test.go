@@ -220,7 +220,7 @@ func TestCrossPlatformCoverageDirectMessagesPageAllKeepsKnownPaginationForOtherS
 			args:      []string{"--page-limit", "5"},
 			wantStop:  "pagination_error",
 			wantCalls: 2,
-			wantNext:  true,
+			wantNext:  false,
 		},
 		{
 			name:      "page limit keeps a reliable continuation",

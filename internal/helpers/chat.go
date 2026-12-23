@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +30,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -1166,86 +1168,57 @@ func runConversationScopedMessageSearchWithProjector(
 	}
 	messages := make([]map[string]any, 0, capacity)
 	seenMessageIDs := map[string]struct{}{}
-	pagesFetched := 0
-	hasMore := false
-	truncatedWithinPage := false
-	var nextCursor any
-
-	for pagesFetched < pageLimit && (resultLimit == 0 || len(messages) < resultLimit) {
-		requestLimit := pageSize
+	read := paging.FetchAll(cmd.Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		args := cloneStringAnyMap(scanArgs)
 		if !opts.pageAll {
-			requestLimit = resultLimit - len(messages)
+			args["limit"] = resultLimit - len(messages)
 		}
-		scanArgs["limit"] = requestLimit
-		scanArgs["cursor"] = cursor
-		text, err := CallMCPToolTextOnServer(serverID, toolName, scanArgs)
+		args["cursor"] = cursor
+		text, err := CallMCPToolTextOnServerContext(ctx, serverID, toolName, args)
 		if err != nil {
-			return err
+			return paging.Page{}, err
 		}
 		var data map[string]any
 		if err := unmarshalJSONUseNumber(text, &data); err != nil {
-			return apperrors.NewInternal(
-				fmt.Sprintf("解析 %s 返回失败: %v", toolName, err),
-				apperrors.WithReason("search_response_invalid"),
-			)
+			return paging.Page{}, apperrors.NewInternal(fmt.Sprintf("解析 %s 返回失败: %v", toolName, err), apperrors.WithReason("search_response_invalid"))
 		}
-		pagesFetched++
-
 		pageMessages := chatmsg.SearchItems(data)
-		pageMessages, unverifiableMessageIDs := chatmsg.FilterConversationScope(pageMessages, conversationIDs)
-		if len(unverifiableMessageIDs) > 0 {
-			return nativeSearchScopeUnverifiedError(conversationIDs, unverifiableMessageIDs)
+		page := paging.Page{RawCount: len(pageMessages)}
+		pageMessages, unverified := chatmsg.FilterConversationScope(pageMessages, conversationIDs)
+		if len(unverified) > 0 {
+			return paging.Page{}, nativeSearchScopeUnverifiedError(conversationIDs, unverified)
 		}
-		for index, message := range pageMessages {
-			messageID := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
-			if messageID != "" && messageID != "<nil>" {
-				if _, exists := seenMessageIDs[messageID]; exists {
+		evidence := chatmsg.Pagination(data)
+		more, known := evidence["hasMore"].(bool)
+		if !known {
+			return paging.Page{}, apperrors.NewAPI("搜索服务未返回可靠的 hasMore，无法安全完成会话范围过滤", apperrors.WithReason("search_conversation_scope_pagination_unknown"), apperrors.WithRetryable(false))
+		}
+		page.Exhausted = !more
+		if more {
+			page.NextCursor = cleanSearchCursor(evidence["nextCursor"])
+			if page.NextCursor == "" || page.NextCursor == cursor {
+				return paging.Page{}, apperrors.NewAPI("搜索服务声称仍有更多结果，但 nextCursor 缺失或未前进", apperrors.WithReason("search_conversation_scope_cursor_stalled"), apperrors.WithRetryable(false))
+			}
+		}
+		for _, message := range pageMessages {
+			id := strings.TrimSpace(fmt.Sprint(chatmsg.MessageID(message)))
+			if id != "" && id != "<nil>" {
+				if _, exists := seenMessageIDs[id]; exists {
 					continue
 				}
-				seenMessageIDs[messageID] = struct{}{}
+				seenMessageIDs[id] = struct{}{}
 			}
 			messages = append(messages, message)
-			if resultLimit > 0 && len(messages) == resultLimit {
-				truncatedWithinPage = index < len(pageMessages)-1
-				break
-			}
+			page.Collected++
 		}
-
-		page := chatmsg.Pagination(data)
-		hasMoreValue, paginationKnown := page["hasMore"].(bool)
-		if !paginationKnown {
-			return apperrors.NewAPI(
-				"搜索服务未返回可靠的 hasMore，无法安全完成会话范围过滤",
-				apperrors.WithReason("search_conversation_scope_pagination_unknown"),
-				apperrors.WithRetryable(false),
-			)
-		}
-		hasMore = hasMoreValue || truncatedWithinPage
-		nextCursor = page["nextCursor"]
-		if !hasMore {
-			break
-		}
-		if truncatedWithinPage {
-			break
-		}
-		next := cleanSearchCursor(nextCursor)
-		if next == "" || next == cursor {
-			return apperrors.NewAPI(
-				"搜索服务声称仍有更多结果，但 nextCursor 缺失或未前进",
-				apperrors.WithReason("search_conversation_scope_cursor_stalled"),
-				apperrors.WithRetryable(false),
-			)
-		}
-		if resultLimit > 0 && len(messages) >= resultLimit {
-			break
-		}
-		cursor = next
-		if opts.pageAll && opts.delayMS > 0 {
-			if err := sleepPagedCommandDelay(cmd.Context(), time.Duration(opts.delayMS)*time.Millisecond); err != nil {
-				return err
-			}
-		}
+		return page, nil
+	}, paging.Options{InitialCursor: cursor, PageLimit: pageLimit, MaxItems: resultLimit, InterPageDelay: time.Duration(opts.delayMS) * time.Millisecond})
+	failure := PagingError(read, serverID+"/"+toolName)
+	if read.Pages == 0 {
+		return failure
 	}
+	messages = messages[:read.Items]
+	hasMore, nextCursor, pagesFetched := !read.Complete, read.LastCursor, read.Pages
 
 	result := map[string]any{
 		"conversationMessagesList": chatmsg.GroupSearchMessages(messages),
@@ -1253,7 +1226,7 @@ func runConversationScopedMessageSearchWithProjector(
 		"complete":                 !hasMore,
 		"pagesFetched":             pagesFetched,
 	}
-	if hasMore && nextCursor != nil && cleanSearchCursor(nextCursor) != "" {
+	if hasMore && nextCursor != "" {
 		result["nextCursor"] = nextCursor
 	}
 	payload := map[string]any{
@@ -1275,7 +1248,8 @@ func runConversationScopedMessageSearchWithProjector(
 			"pages":      pagesFetched,
 			"total":      len(messages),
 		}
-		if truncatedWithinPage {
+		AddPagingOutcome(paging, read)
+		if read.TruncatedWithinPage {
 			paging["truncatedWithinPage"] = true
 			paging["resumeCursorReliable"] = false
 		}
@@ -1284,7 +1258,8 @@ func runConversationScopedMessageSearchWithProjector(
 	if projectResult != nil {
 		payload = projectResult(payload)
 	}
-	return writeCommandPayload(cmd, payload)
+	AddPagingOutcome(payload, read)
+	return writeChatRead(cmd, payload, read, failure)
 }
 
 func writeConversationScopedSearchPreview(
@@ -2209,6 +2184,131 @@ func normalizeChatGroupTypeFlag(cmd *cobra.Command) (string, error) {
 	}
 }
 
+func chatPagingOptions(cmd *cobra.Command) (pagedCommandOptions, error) {
+	opts, err := readPagedCommandOptions(cmd)
+	if err != nil {
+		return opts, apperrors.NewValidation(err.Error())
+	}
+	if !opts.pageAll && cmd.Flags().Changed("page-limit") {
+		return opts, apperrors.NewValidation("--page-limit 仅与 --page-all 一起使用")
+	}
+	return opts, nil
+}
+
+// search_groups may return a bare result array with top-level paging,
+// whereas list_my_groups_pagination usually nests both under result.
+// Normalize only auto reads. Single-page callers keep their original wire shape.
+func parseChatGroupsPage(text string) (map[string]any, []any, any, bool, error) {
+	var data map[string]any
+	if err := unmarshalJSONUseNumber(text, &data); err != nil {
+		return nil, nil, nil, false, apperrors.NewAPI("群列表响应不是有效 JSON", apperrors.WithCause(err))
+	}
+	info := chatmsg.Pagination(data)
+	more, known := info["hasMore"].(bool)
+	if !known {
+		return nil, nil, nil, false, apperrors.NewAPI("群列表缺少 hasMore，无法证明结果完整")
+	}
+	for _, path := range []string{"result.groups", "result.conversations", "result.chats", "result.items", "result.list", "result", "data.groups", "groups", "items", "list"} {
+		raw, _ := getJSONPath(data, path)
+		if items, ok := raw.([]any); ok {
+			result := map[string]any{"groups": items, "hasMore": more}
+			return map[string]any{"result": result}, items, info["nextCursor"], more, nil
+		}
+	}
+	return nil, nil, nil, false, apperrors.NewAPI("群列表响应缺少群集合")
+}
+
+func runPagedChatGroups(cmd *cobra.Command, tool string, args map[string]any) error {
+	opts, err := chatPagingOptions(cmd)
+	if err != nil {
+		return err
+	}
+	cfg := PagedMCPCommandConfig{
+		ServerID: "im", ToolName: tool, ParsePage: parseChatGroupsPage, ItemPath: "result.groups", ItemIdentityPath: "openConversationId",
+		CursorPath: "result.nextCursor", HasMorePath: "result.hasMore", CursorArg: "cursor", PageSizeArg: "limit",
+		BuildArgs: func(*cobra.Command) (map[string]any, error) { return args, nil },
+		Fallback:  func(params map[string]any) error { return callMCPToolOnServer("im", tool, params) },
+	}
+	if tool == "search_groups" && opts.pageAll && args["cursor"] == "0" && !deps.Caller.DryRun() {
+		return runChatGroupSearchWindow(cmd, cfg, opts, args)
+	}
+	return RunPagedMCPCommand(cmd, cfg)
+}
+
+// Legacy search_groups may report a full first window as exhausted. A wider
+// read must share the page, item, delay and deadline budgets with normal pages.
+func runChatGroupSearchWindow(cmd *cobra.Command, cfg PagedMCPCommandConfig, opts pagedCommandOptions, args map[string]any) error {
+	const maxWindow = 100
+	items := newPagedCollection(cfg)
+	var envelope map[string]any
+	result := paging.FetchAll(cmd.Context(), func(ctx context.Context, cursor string) (paging.Page, error) {
+		// The engine starts at "". Reserve "0" for a same-origin probe.
+		request := maps.Clone(args)
+		if cursor == "0" {
+			request["limit"] = maxWindow
+		} else {
+			if cursor != "" {
+				request["cursor"] = cursor
+			}
+			clampPagedCommandPageSize(request, "limit", opts.maxItems-items.Total())
+		}
+		size := request["limit"].(int)
+		text, err := callMCPToolReturnTextOnServer(ctx, cfg.ServerID, cfg.ToolName, request)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		parsed, rows, raw, more, err := parseChatGroupsPage(text)
+		if err != nil {
+			return paging.Page{StopReason: paging.StopInvalidPagination}, err
+		}
+		before := items.Total()
+		if err := items.Add(rows); err != nil {
+			// A malformed row rejects the entire response, including its prefix.
+			items.items = items.items[:before]
+			return paging.Page{StopReason: paging.StopBadItems}, apperrors.NewAPI("群搜索结果缺少稳定会话 ID", apperrors.WithCause(err))
+		}
+		envelope = parsed
+		page := paging.Page{RawCount: len(rows), Collected: items.Total() - before}
+		next := cursorValueKey(raw, cfg.CursorKind)
+		switch {
+		case more:
+			page.NextCursor = next
+			if next == "" {
+				page.StopReason = paging.StopMissingCursor
+			}
+		case (cursor == "" || cursor == "0") && next == "" && len(rows) >= size:
+			if size < maxWindow {
+				page.NextCursor = "0"
+			} else {
+				page.StopReason = paging.StopInvalidPagination
+			}
+		default:
+			page.Exhausted = true
+		}
+		return page, nil
+	}, paging.Options{PageLimit: opts.pageLimit, MaxItems: opts.maxItems, InterPageDelay: time.Duration(opts.delayMS) * time.Millisecond})
+
+	// A probe repeats the first request. It is never a continuation token.
+	if result.LastCursor == "0" {
+		result.LastCursor, result.HasMore = "", false
+	}
+	failure := PagingError(result, "im/search_groups")
+	if envelope == nil {
+		return PagedFailureForCommand(cmd, failure, nil)
+	}
+	if result.TruncatedWithinPage {
+		items.Truncate(opts.maxItems)
+	}
+	if failure == nil && (result.StopReason == paging.StopMissingCursor || result.StopReason == paging.StopInvalidPagination) {
+		failure = apperrors.NewAPI("群搜索未返回可靠的分页游标，无法确认结果完整", apperrors.WithOperation("im/search_groups"), apperrors.WithFailureStage("pagination"))
+	}
+	payload := buildPagedCommandResult(envelope, cfg, items, result, result.LastCursor, failure)
+	if failure != nil {
+		return returnPagedCommandFailure(cmd, cfg, payload, payload, result, failure)
+	}
+	return writePagedCommandResult(cmd, cfg, payload, payload, result)
+}
+
 func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	keyword := flagOrFallback(cmd, "query", "keyword", "name", "group")
 	if len(args) == 1 {
@@ -2237,7 +2337,7 @@ func runChatGroupSearch(cmd *cobra.Command, args []string) error {
 	if groupType != "" {
 		toolArgs["groupType"] = groupType
 	}
-	return callMCPToolOnServer("im", "search_groups", toolArgs)
+	return runPagedChatGroups(cmd, "search_groups", toolArgs)
 }
 
 func newChatGroupSearchCommand(hidden bool) *cobra.Command {
@@ -2245,7 +2345,7 @@ func newChatGroupSearchCommand(hidden bool) *cobra.Command {
 		Use:    "search [query]",
 		Short:  "根据关键词搜索群聊",
 		Hidden: hidden,
-		Long: `根据关键词搜索群聊列表。分页参数 --limit（默认 20）和 --cursor（默认 "0"）始终传递；hasMore=true 时用返回的 nextCursor 作为下次 --cursor 继续翻页。
+		Long: `根据关键词搜索群聊列表。默认单页，--page-all 时检查 paging.complete、stopReason、warnings，--page-limit 仅与 --page-all 一起使用。首窗已满却无后续游标且服务端声明结束时，用 100 条复查一次，计入页数上限。分页参数 --limit（默认 20）和 --cursor（默认 "0"）始终传递；hasMore=true 时用返回的 nextCursor 作为下次 --cursor 继续翻页。
 
 注意：
 1. query 不要拆分得太细，应使用群名称中连续的核心词作为关键词（如群名"项目冲刺群"应搜"项目冲刺"而非拆成"项目"+"冲刺"分别搜索）。
@@ -2271,6 +2371,7 @@ func newChatGroupSearchCommand(hidden bool) *cobra.Command {
 	cmd.Flags().String("cursor", "0", "分页游标（默认 \"0\"，翻页传 nextCursor）")
 	cmd.Flags().Bool("exclude-muted", false, "是否排除已设置免打扰的群聊（默认 false）")
 	cmd.Flags().String("group-type", "", "按群类型过滤：INTERNAL 内部群、EXTERNAL 外部群（含新旧外部群）、NORMAL 普通群；不传保持原范围")
+	AddPagedMCPFlags(cmd)
 	return cmd
 }
 
@@ -5180,6 +5281,15 @@ func newChatCommand() *cobra.Command {
 				return err
 			}
 			toolArgs["forward"] = forward
+			opts, err := chatPagingOptions(cmd)
+			if err != nil {
+				return err
+			}
+			if opts.pageAll {
+				return runThreadPages(cmd, "list_topic_replies", toolArgs, forward, "replies", func(items []map[string]any) map[string]any {
+					return projectAtomicThreadRepliesPayload(items, toolArgs["openconversationId"].(string), mustGetFlag(cmd, "topic-id"))
+				})
+			}
 			return callMCPTool("list_topic_replies", toolArgs)
 		},
 	}
@@ -6191,6 +6301,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	_ = chatBotSearchCmd.Flags().MarkHidden("limit")
 	chatBotSearchCmd.Flags().String("name", "", "按名称搜索")
 
+	AddPagedMCPFlags(chatMessageListTopicRepliesCmd)
 	chatMessageListTopicRepliesCmd.Flags().String("conversation-id", "", "群会话 openconversationId (必填)")
 	_ = chatMessageListTopicRepliesCmd.MarkFlagRequired("conversation-id")
 	chatMessageListTopicRepliesCmd.Flags().String("topic-id", "", "话题 ID，由 dws chat message list 返回 (必填)")
@@ -10437,7 +10548,7 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 		Use:   "list-all",
 		Short: "分页拉取我所有群列表",
 		Long: `分页获取当前用户加入的所有群聊列表。
-支持分页，每次最多返回 200 个群。`,
+支持分页，每次最多返回 200 个群。默认单页，--page-all 时检查 paging.complete、stopReason、warnings，--page-limit 仅与 --page-all 一起使用。`,
 		Example: `  dws chat group list-all
   dws chat group list-all --limit 50
   dws chat group list-all --limit 100 --cursor <nextCursor>`,
@@ -10449,11 +10560,12 @@ flow-status 取值：1=处理中(PROCESSING)，2=输入中(INPUTTING)，3=完成
 			if v, _ := cmd.Flags().GetString("cursor"); v != "" && v != "0" {
 				toolArgs["cursor"] = v
 			}
-			return callMCPToolOnServer("im", "list_my_groups_pagination", toolArgs)
+			return runPagedChatGroups(cmd, "list_my_groups_pagination", toolArgs)
 		},
 	}
 	chatGroupListAllCmd.Flags().Int("limit", 100, "每页返回数量（默认 100，最大 200）")
 	chatGroupListAllCmd.Flags().String("cursor", "", "分页游标（首次不传，翻页传返回的 nextCursor）")
+	AddPagedMCPFlags(chatGroupListAllCmd)
 	DeclareLeafMetadata(chatGroupListAllCmd, LeafSpec{
 		Safety: contract.SafetySpec{
 			Effect: "read", Risk: "low",
