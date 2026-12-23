@@ -41,7 +41,7 @@ func conversationDiscoveryResult() *contract.ResultSpec {
 			"description":"会话发现结果、完整性账本以及可继续执行的消息读取动作",
 			"properties":{
 				"count":{"type":"integer","minimum":0,"description":"当前结果中的去重会话数量"},
-				"conversations":{"type":"array","description":"发现的会话；字段名可直接用于 --jq/--fields","items":{"type":"object","description":"会话摘要","properties":{"openConversationId":{"description":"后续消息读取使用的稳定会话 ID"},"conversationName":{"type":"string","description":"会话名称；仅下层返回时存在"},"conversationType":{"description":"会话类型；仅下层返回时存在"}},"required":["openConversationId"],"additionalProperties":true}},
+				"conversations":{"type":"array","description":"发现的会话；字段名可直接用于 --jq/--fields","items":{"type":"object","description":"会话摘要","properties":{"openConversationId":{"description":"后续消息读取使用的稳定会话 ID"},"conversationName":{"type":"string","description":"会话名称；仅下层返回时存在"},"conversationType":{"description":"会话类型；仅下层返回时存在"},"lastMsgCreateAt":{"type":"string","description":"最新消息时间（ISO-8601）；仅下层返回时存在"}},"required":["openConversationId"],"additionalProperties":true}},
 				"pagesFetched":{"type":"integer","minimum":0,"description":"已成功读取的分页数量"},
 				"complete":{"type":"boolean","description":"是否有证据证明请求范围已完整读取"},
 				"hasMore":{"type":"boolean","description":"服务端是否仍有后续会话"},

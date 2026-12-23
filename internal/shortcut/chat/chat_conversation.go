@@ -622,7 +622,7 @@ func conversationListProjectChecked(data map[string]any) ([]map[string]any, []ma
 			})
 			continue
 		}
-		row := map[string]any{}
+		row := copyChatBusinessFields(m, "lastMsgCreateAt")
 		if v, ok := conversationListFirst(m, "openConversationId", "conversationId", "id"); ok {
 			id := strings.TrimSpace(fmt.Sprint(v))
 			if id != "" && id != "<nil>" {

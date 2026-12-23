@@ -895,7 +895,7 @@ func listUnreadConversationsProject(data map[string]any) []map[string]any {
 		if v, ok := listUnreadConversationsFirst(m, "unreadCount", "unread", "unReadCount", "count"); ok {
 			row["unreadCount"] = v
 		}
-		if v, ok := listUnreadConversationsFirst(m, "lastMessageTime", "lastMsgTime", "latestMessageTime", "updateTime"); ok {
+		if v, ok := listUnreadConversationsFirst(m, "lastMsgCreateAt", "lastMessageTime", "lastMsgTime", "latestMessageTime", "updateTime"); ok {
 			row["lastMessageTime"] = v
 		}
 		if len(row) > 0 {
