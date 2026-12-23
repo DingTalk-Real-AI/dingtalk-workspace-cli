@@ -3,6 +3,7 @@ package helpers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +19,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 	"github.com/spf13/cobra"
 
@@ -418,10 +420,8 @@ func validateWorkflowHistoryFlags(cmd *cobra.Command, _ []string) error {
 }
 
 // recordQueryFetchAll implements --all auto-pagination for record query.
-// It prints only a complete result. A page limit, empty/invalid response,
-// transport failure, or cursor cycle returns a non-zero structured error whose
-// details retain the incomplete records and retry cursor, unless the server
-// invalidated pagination; invalidated pages must be discarded before restarting.
+// It preserves the legacy --all error protocol and publishes already-read
+// rows when the command deadline would otherwise discard them.
 func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit int) error {
 	const serverID = "aitable"
 
@@ -487,17 +487,27 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 		InitialCursor:  initialCursor,
 	})
 
-	if !result.Complete {
+	switch {
+	case result.StopReason == paging.StopDeadline && result.Pages == 0:
+		return PagingError(result, "aitable.query_records.all")
+	case result.StopReason == paging.StopDeadline:
+		// Publish the retained window while the command can still write it.
+	case result.StopReason == paging.StopMissingPagination && result.RawCount > 0:
+		// Older responses still provide data, even when they omit terminal evidence.
+	case !result.Complete:
 		return recordQueryIncompleteError(result, pageLimit)
+	default:
+		fmt.Fprintf(os.Stderr, "[pagination] complete: %d pages, %d fetched records\n", result.Pages, len(result.Records))
 	}
-
-	fmt.Fprintf(os.Stderr, "[pagination] complete: %d pages, %d fetched records\n", result.Pages, len(result.Records))
 	mergedData := map[string]any{
 		"records":      result.Records,
 		"fetchedCount": len(result.Records),
-		"hasMore":      false,
-		"complete":     true,
+		"hasMore":      result.HasMore,
 		"pages":        result.Pages,
+	}
+	AddPagingOutcome(mergedData, result)
+	if result.LastCursor != "" {
+		mergedData["nextCursor"] = result.LastCursor
 	}
 	if result.TotalCount != nil {
 		mergedData["totalCount"] = *result.TotalCount
@@ -526,8 +536,8 @@ func parseRecordQueryPage(text string) (paging.Page, error) {
 	if err := ClassifyMCPResponseText(text); err != nil {
 		return paging.Page{}, err
 	}
-	if explicitEmptyRecordQueryPage(response) {
-		return paging.Page{Records: []any{}}, nil
+	if cursor := RecordQueryGuardCursor(response); cursor != "" {
+		return paging.Page{}, NonResumableCursorResponseError(cursor, true)
 	}
 
 	payload := response
@@ -539,20 +549,24 @@ func parseRecordQueryPage(text string) (paging.Page, error) {
 		payload = data
 	}
 
+	page := responsecheck.StringCursorPage(response)
+	if page.StopReason == paging.StopMissingCursor || page.StopReason == paging.StopInvalidPagination {
+		return page, fmt.Errorf("query_records returned invalid pagination: %s", page.StopReason)
+	}
+	if explicitEmptyRecordQueryPage(response) && page.NextCursor == "" {
+		return paging.Page{Records: []any{}, Exhausted: true}, nil
+	}
+	totalCount, err := parseOptionalNonNegativeInt(payload["totalCount"])
+	if err != nil {
+		return paging.Page{}, fmt.Errorf("query_records totalCount: %w", err)
+	}
+	page.TotalCount = totalCount
 	rawRecords, exists := payload["records"]
 	if !exists {
-		nextCursor := firstNonEmptyString(payload, "nextCursor", "cursor")
-		if nextCursor != "" {
+		if page.NextCursor != "" {
 			return paging.Page{}, fmt.Errorf("query_records response is missing records")
 		}
-		if hasMore, ok := payload["hasMore"].(bool); ok && hasMore {
-			return paging.Page{}, fmt.Errorf("query_records reported hasMore=true without a next cursor")
-		}
-		totalCount, err := parseOptionalNonNegativeInt(payload["totalCount"])
-		if err != nil {
-			return paging.Page{}, fmt.Errorf("query_records totalCount: %w", err)
-		}
-		return paging.Page{Records: nil, NextCursor: "", TotalCount: totalCount}, nil
+		return page, nil
 	}
 	records, ok := rawRecords.([]any)
 	if !ok {
@@ -564,15 +578,8 @@ func parseRecordQueryPage(text string) (paging.Page, error) {
 		}
 	}
 
-	nextCursor := firstNonEmptyString(payload, "nextCursor", "cursor")
-	if hasMore, ok := payload["hasMore"].(bool); ok && hasMore && nextCursor == "" {
-		return paging.Page{}, fmt.Errorf("query_records reported hasMore=true without a next cursor")
-	}
-	totalCount, err := parseOptionalNonNegativeInt(payload["totalCount"])
-	if err != nil {
-		return paging.Page{}, fmt.Errorf("query_records totalCount: %w", err)
-	}
-	return paging.Page{Records: records, NextCursor: nextCursor, TotalCount: totalCount}, nil
+	page.Records = records
+	return page, nil
 }
 
 // explicitEmptyRecordQueryPage recognizes the service's reviewed zero-match
@@ -593,15 +600,6 @@ func explicitEmptyRecordQueryPage(response map[string]any) bool {
 		}
 	}
 	return true
-}
-
-func firstNonEmptyString(values map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if value, ok := values[key].(string); ok && strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func parseOptionalNonNegativeInt(value any) (*int, error) {
@@ -645,15 +643,18 @@ func recordQueryIncompleteError(result paging.Result, pageLimit int) error {
 		}
 		return recovery
 	}
+	var raw apperrors.RawStderrError
+	if errors.As(result.Err, &raw) {
+		return result.Err
+	}
 	incomplete := map[string]any{
 		"records":      result.Records,
 		"fetchedCount": len(result.Records),
 		"pages":        result.Pages,
 		"attempts":     result.Attempts,
-		"complete":     false,
 		"hasMore":      result.HasMore,
-		"stopReason":   result.StopReason,
 	}
+	AddPagingOutcome(incomplete, result)
 	if result.LastCursor != "" {
 		incomplete["cursor"] = result.LastCursor
 	}
@@ -661,8 +662,12 @@ func recordQueryIncompleteError(result paging.Result, pageLimit int) error {
 		incomplete["totalCount"] = *result.TotalCount
 	}
 
-	retryable := true
-	hint := "retry the command; the structured error details preserve fetched records and the retry cursor"
+	details := map[string]any{"page_limit": pageLimit, "incomplete_result": incomplete}
+	if result.Pages > 0 && result.StopReason == paging.StopFetchError {
+		details["partialResult"] = map[string]any{"data": incomplete}
+	}
+	retryable := result.HasMore || result.StopReason == paging.StopFetchError
+	hint := "preserve the incomplete result and only resume if a cursor is provided"
 	if result.StopReason == paging.StopCursorCycle {
 		retryable = false
 		hint = "do not retry the same query; preserve the incomplete records and report the upstream cursor cycle"
@@ -670,20 +675,15 @@ func recordQueryIncompleteError(result paging.Result, pageLimit int) error {
 		hint = "rerun with --page-limit 0 to require a complete result, or resume from details.cursor"
 	}
 	message := fmt.Sprintf("record pagination incomplete after %d successful page(s) and %d fetched record(s)", result.Pages, len(result.Records))
-	return apperrors.NewAPI(message,
+	return NewIncompleteResultError(message, result.Err, retryable,
 		apperrors.WithOperation("aitable.query_records.all"),
 		apperrors.WithServerKey("aitable"),
 		apperrors.WithOrigin("mcp"),
 		apperrors.WithFailureStage("pagination"),
 		apperrors.WithExecutionStarted(true),
-		apperrors.WithRetryable(retryable),
 		apperrors.WithReason("pagination_"+string(result.StopReason)),
 		apperrors.WithHint(hint),
-		apperrors.WithDetails(map[string]any{
-			"page_limit":        pageLimit,
-			"incomplete_result": incomplete,
-		}),
-		apperrors.WithCause(result.Err),
+		apperrors.WithDetails(details),
 	)
 }
 
@@ -3635,6 +3635,7 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 - 按 ID 取：传入 --record-ids（单次最多 100 个），直接获取指定记录。忽略 filters 和 sort。
 - 条件查：通过 --filters 过滤、--sort 排序、--cursor 分页遍历全表。
 两种模式均可通过 --field-ids（单次最多 100 个）限制返回字段以节省 token。
+--all 输出 data.complete、data.stopReason 和 data.warnings。接近命令时限时保留已读页。只有实际返回有效续页游标时才可继续。
 
 重要说明（公式、引用、关联字段）：
 默认情况下，公式字段（formula）、引用字段（lookup）、关联字段（association）不会返回数据。
@@ -3747,7 +3748,7 @@ verificationStatus=pending 仅表示待核实，继续只读 field get 核对，
 			}
 			// --all: 自动翻页，合并所有页的 records 后统一输出
 			fetchAll, _ := cmd.Flags().GetBool("all")
-			if !fetchAll {
+			if !fetchAll || deps.Caller.DryRun() {
 				return callAitableToolContext(cmd.Context(), "query_records", toolArgs)
 			}
 			// The flag default is already 50; an explicit zero means unlimited.

@@ -852,12 +852,22 @@ func queryDeletedRecordsByIDs(rt *shortcut.RuntimeContext, baseID, tableID strin
 		window, err := queryRecordWindow(rt, map[string]any{
 			"baseId": baseID, "tableId": tableID, "recordIds": chunk,
 		}, len(chunk))
+		if err == nil {
+			err = validateDeletionWindow(window, len(chunk))
+		}
 		if err != nil {
 			return nil, err
 		}
 		remaining = append(remaining, window.Records...)
 	}
 	return remaining, nil
+}
+
+func validateDeletionWindow(window recordQueryWindow, requested int) error {
+	if !window.Complete && len(window.Records) < requested {
+		return fmt.Errorf("cannot verify deleted record IDs from an incomplete query: %s", window.StopReason)
+	}
+	return nil
 }
 
 func recordIDs(records []map[string]any) []string {

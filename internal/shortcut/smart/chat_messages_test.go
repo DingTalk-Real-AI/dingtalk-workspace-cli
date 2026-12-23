@@ -551,7 +551,7 @@ func TestCrossPlatformCoverageChatMessagesPageAllPublishesBoundedContinuation(t 
 	wantBoundary := time.UnixMilli(cursorMillis).UTC().Format(time.RFC3339Nano)
 	if payload["complete"] != false || payload["hasMore"] != true ||
 		payload["truncatedByPageLimit"] != true || payload["stopReason"] != "page_limit" ||
-		next["time"] != wantBoundary || next["nextCursor"] != float64(cursorMillis) {
+		len(payload["warnings"].([]any)) != 1 || next["time"] != wantBoundary || next["nextCursor"] != float64(cursorMillis) {
 		t.Fatalf("bounded payload = %#v", payload)
 	}
 }

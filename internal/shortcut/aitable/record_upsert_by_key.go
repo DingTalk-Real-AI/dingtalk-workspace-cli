@@ -285,7 +285,7 @@ func queryUniqueRecordByKey(rt *shortcut.RuntimeContext, baseID, tableID, fieldI
 	if err != nil {
 		return nil, err
 	}
-	if guard := responseGuardCursor(data); guard != "" {
+	if guard := helpers.RecordQueryGuardCursor(data); guard != "" {
 		return nil, helpers.NonResumableCursorResponseError(guard, false)
 	}
 	records, found := findRecords(data)

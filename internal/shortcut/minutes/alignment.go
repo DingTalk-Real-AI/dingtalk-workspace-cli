@@ -4,6 +4,7 @@
 package minutes
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -725,12 +726,12 @@ func missingMarkdownImages(before, after string) []string {
 }
 
 func collectTranscriptForMinutes(rt *shortcut.RuntimeContext, taskUUID string, pageLimit int) (minutesdata.TranscriptResult, error) {
-	return minutesdata.CollectTranscript(func(nextToken string) (map[string]any, error) {
+	return minutesdata.CollectTranscript(rt.Command().Context(), func(ctx context.Context, nextToken string) (map[string]any, error) {
 		params := map[string]any{"taskUuid": taskUUID, "direction": "0"}
 		if nextToken != "" {
 			params["nextToken"] = nextToken
 		}
-		return rt.CallMCPData("minutes", "get_minutes_transcription", params)
+		return rt.CallMCPReadDataContext(ctx, "minutes", "get_minutes_transcription", params)
 	}, "", false, pageLimit)
 }
 

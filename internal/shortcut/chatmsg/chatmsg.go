@@ -151,6 +151,15 @@ func ApplyTruncation(payload map[string]any) {
 	payload["truncated"] = byPage || byItems
 }
 
+// AddPaginationWarning records a read bound without replacing the message
+// list's existing warning entries.
+func AddPaginationWarning(payload map[string]any, reason, message string) {
+	warnings, _ := payload["warnings"].([]map[string]any)
+	warnings = append(warnings, map[string]any{"kind": reason, "message": message})
+	payload["warnings"] = warnings
+	payload["warningCount"] = len(warnings)
+}
+
 // ListMessageItems returns message rows from the common list response envelopes.
 func ListMessageItems(data map[string]any) []map[string]any {
 	if data == nil {

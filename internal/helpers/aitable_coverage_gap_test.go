@@ -109,7 +109,7 @@ func TestCrossPlatformCoverageAITableIncompleteResultMetadata(t *testing.T) {
 func TestCrossPlatformCoverageAITableExplicitUnlimitedPaginationE2E(t *testing.T) {
 	responses := make([]string, paging.DefaultPageLimit+1)
 	for index := range responses {
-		next := ""
+		next := `,"nextCursor":""`
 		if index < len(responses)-1 {
 			next = fmt.Sprintf(`,"nextCursor":"cursor-%d"`, index+1)
 		}

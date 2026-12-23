@@ -10,9 +10,12 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/minutesdata"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
 func minutesTranscriptResult() *contract.ResultSpec {
@@ -21,7 +24,7 @@ func minutesTranscriptResult() *contract.ResultSpec {
 			contract.ResultOutcomeSuccess,
 			contract.ResultOutcomeFailure,
 		},
-		DataSchema: json.RawMessage(`{"type":"object","description":"带分页完整性证据的听记逐字稿","properties":{"taskUuid":{"type":"string","description":"听记稳定 taskUuid"},"direction":{"type":"string","description":"逐字稿段落排序方向"},"complete":{"type":"boolean","description":"是否已证明逐字稿分页读取完整"},"pages":{"type":"integer","description":"本次实际读取的分页数量"},"paragraphCount":{"type":"integer","description":"跨页去重后的逐字稿段落数量"},"duplicateCount":{"type":"integer","description":"跨页读取时移除的重复段落数量"},"paragraphList":{"type":"array","description":"跨页去重后的逐字稿段落","items":{"type":"object","description":"一条逐字稿段落","additionalProperties":true}}},"required":["taskUuid","direction","complete","pages","paragraphCount","duplicateCount","paragraphList"],"additionalProperties":true}`),
+		DataSchema: json.RawMessage(`{"type":"object","description":"带分页完整性证据的听记逐字稿","properties":{"taskUuid":{"type":"string","description":"听记稳定 taskUuid"},"direction":{"type":"string","description":"逐字稿段落排序方向"},"complete":{"type":"boolean","description":"是否已证明逐字稿分页读取完整"},"stopReason":{"type":"string","description":"逐字稿分页停止的原因"},"warnings":{"type":"array","items":{"type":"string"},"description":"影响读取完整性的提示"},"pages":{"type":"integer","description":"本次实际读取的分页数量"},"paragraphCount":{"type":"integer","description":"跨页去重后的逐字稿段落数量"},"duplicateCount":{"type":"integer","description":"跨页读取时移除的重复段落数量"},"paragraphList":{"type":"array","description":"跨页去重后的逐字稿段落","items":{"type":"object","description":"一条逐字稿段落","additionalProperties":true}}},"required":["taskUuid","direction","complete","pages","paragraphCount","duplicateCount","paragraphList"],"additionalProperties":true}`),
 	}
 }
 
@@ -68,62 +71,41 @@ func withMinutesActionItemsResult(decl corecmd.ContractDecl) corecmd.ContractDec
 }
 
 func outputMinutesTranscriptResult(rt *shortcut.RuntimeContext, payload map[string]any, result minutesdata.TranscriptResult, readErr error) error {
+	if result.StopReason == paging.StopDeadline && result.Pages > 0 {
+		readErr = nil
+	}
 	if !output.UsesUnifiedResult(rt.Command()) {
-		if err := rt.Output(payload); err != nil {
-			return err
+		if readErr == nil {
+			return rt.Output(payload)
 		}
-		if readErr != nil {
+		taskUUID, _ := payload["taskUuid"].(string)
+		return rt.OutputIncomplete(payload, minutesTranscriptReadError(taskUUID, result, readErr))
+	}
+	if readErr != nil {
+		if !apperrors.DeclaresClassification(readErr) {
 			taskUUID, _ := payload["taskUuid"].(string)
-			return minutesTranscriptReadError(taskUUID, result, readErr)
+			readErr = minutesTranscriptReadError(taskUUID, result, readErr)
 		}
-		return nil
+		if result.Pages == 0 {
+			return readErr
+		}
+		return helpers.PagedFailureForCommand(rt.Command(), readErr, payload)
 	}
 
 	business := make(map[string]any, len(payload))
 	for key, value := range payload {
-		if key == "nextToken" {
-			continue
+		if key != "nextToken" {
+			business[key] = value
 		}
-		business[key] = value
 	}
 	meta := &output.Meta{Count: output.NewCount(len(result.Paragraphs))}
-	pagination, paginationErr := output.NewPagination(result.Complete, result.NextToken)
-	if paginationErr == nil {
-		pagination.Pages = result.Pages
-		pagination.Items = len(result.Paragraphs)
+	if result.Complete || result.NextToken != "" {
+		pagination, err := output.NewPagination(result.Complete, result.NextToken)
+		if err != nil {
+			return fmt.Errorf("minutes transcript pagination result is invalid: %w", err)
+		}
+		pagination.Pages, pagination.Items = result.Pages, len(result.Paragraphs)
 		meta.Pagination = pagination
-	}
-	if readErr != nil {
-		taskUUID, _ := payload["taskUuid"].(string)
-		details := map[string]any{
-			"taskUuid":       taskUUID,
-			"pages":          result.Pages,
-			"paragraphCount": len(result.Paragraphs),
-			"cause":          readErr.Error(),
-		}
-		if result.NextToken != "" {
-			details["nextToken"] = result.NextToken
-		}
-		options := []output.ResultOption{output.WithMeta(meta)}
-		if paginationErr != nil {
-			options = nil
-		}
-		started := true
-		return output.StoreResult(rt.Command().Context(), output.Failure(&output.ErrorInfo{
-			Type:             "api",
-			Subtype:          "minutes_transcript_incomplete",
-			Message:          fmt.Sprintf("逐字稿读取不完整：已读取 %d 页、%d 个段落", result.Pages, len(result.Paragraphs)),
-			Hint:             "使用 meta.pagination.next_token 继续读取；若该字段缺失，请从当前听记首页重试。",
-			Operation:        "minutes/get_minutes_transcription",
-			Origin:           "mcp",
-			Stage:            "pagination",
-			ExecutionStarted: &started,
-			Details:          details,
-			TechnicalDetail:  readErr.Error(),
-		}, options...))
-	}
-	if paginationErr != nil {
-		return fmt.Errorf("minutes transcript pagination result is invalid: %w", paginationErr)
 	}
 	return output.StoreResult(rt.Command().Context(), output.Success(business, output.WithMeta(meta)))
 }

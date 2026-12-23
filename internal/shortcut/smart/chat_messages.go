@@ -1047,6 +1047,9 @@ func collectAllChatMessages(rt *shortcut.RuntimeContext, request chatMessagesReq
 	payload["truncatedByPageLimit"] = truncatedByPageLimit
 	payload["truncatedByResultLimit"] = truncatedByResultLimit
 	chatmsg.ApplyTruncation(payload)
+	if payload["truncated"] == true {
+		chatmsg.AddPaginationWarning(payload, stopReason, "已达到读取上限；当前消息并非完整结果")
+	}
 	payload["failedCount"] = len(failures)
 	payload["failures"] = failures
 	payload["partial"] = len(failures) > 0 && len(results) > 0

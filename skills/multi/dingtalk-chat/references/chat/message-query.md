@@ -176,8 +176,7 @@ Favorite、消息 Pin、消息 Top 和会话 Top 是不同对象。写入或取�
 | `message list-by-ids` | 已知消息 ID 的原始详情响应 |
 
 Typed `chat message` 自动翻页只由 `--page-all` 触发；只传 `--page-limit`、`--max-items`
-或 `--page-delay` 仍是单页。非第一页失败时保留 partial 结果、失败页和 continuation，不能
-把 partial result 表述成完整成功。
+或 `--page-delay` 仍是单页。自动翻页时检查 `paging.complete`、`stopReason` 和 `warnings`。页内截断会清空游标，续读必须有实际返回的有效游标。后续页失败时，Unified 从 `error.details.partialResult` 读取已取得内容，Legacy 读取已有输出并检查退出码。
 
 ## 完成与错误
 

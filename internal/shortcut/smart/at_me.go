@@ -135,9 +135,9 @@ func executeAtMe(rt *shortcut.RuntimeContext) error {
 	// Step 1 — look-back window [now-Nd, now] in epoch millis. Validation has
 	// already constrained days to the published 1-3650 range.
 	days := rt.Int("days")
-	now := time.Now()
-	startMs := now.AddDate(0, 0, -days).UnixMilli()
-	endMs := now.UnixMilli()
+	start, end := shortcut.LookbackWindow(time.Now(), days)
+	startMs := start.UnixMilli()
+	endMs := end.UnixMilli()
 
 	// Step 2 — search @me messages. startTime/endTime/limit/cursor and the
 	// first-page defaults (limit 50, cursor "0") mirror
@@ -199,7 +199,7 @@ func validateAtMe(rt *shortcut.RuntimeContext) error {
 		return err
 	}
 	days := rt.Int("days")
-	if days < 1 || days > 3650 {
+	if days < 1 || days > shortcut.MaxLookbackDays {
 		return localChatOptionError("invalid_lookback_window", "+at-me 的 --days 必须在 1-3650 之间", "--days")
 	}
 	if rt.Int("limit") <= 0 {

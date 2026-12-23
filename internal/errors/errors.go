@@ -482,8 +482,9 @@ func PrintJSON(w io.Writer, err error) error {
 
 // PrintJSONWithNotice preserves the legacy error shape while adding a system notice.
 func PrintJSONWithNotice(w io.Writer, err error, notice any) error {
+	exitCode := ExitCode(err)
 	errorPayload := map[string]any{
-		"code":     ExitCode(err),
+		"code":     exitCode,
 		"category": category(err),
 		"message":  err.Error(),
 	}
@@ -561,6 +562,11 @@ func PrintJSONWithNotice(w io.Writer, err error, notice any) error {
 		if typed.Cause != nil {
 			errorPayload["cause"] = typed.Cause.Error()
 		}
+	} else if exitCode == ExitCodePermission {
+		// Non-raw permission errors have no structured category. Raw PAT
+		// receipts bypass this renderer and retain their original bytes.
+		errorPayload["category"] = "permission"
+		errorPayload["retryable"] = false
 	}
 	payload := map[string]any{"error": errorPayload}
 	if notice != nil {

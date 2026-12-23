@@ -26,6 +26,9 @@ func chatListAllConversationsResult() *contract.ResultSpec {
 					"nextCursor":{"description":"hasMore=true 时用于续页的游标"}
 				},"required":["conversationList","hasMore"],"additionalProperties":true},
 				"paging":{"type":"object","description":"--page-all 的完整性账本","properties":{
+					"complete":{"type":"boolean","description":"是否有证据证明已读至查询末尾"},
+					"stopReason":{"type":"string","description":"分页停止的原因"},
+					"warnings":{"type":"array","items":{"type":"string"},"description":"限制完整性或恢复能力的提示"},
 					"truncated":{"type":"boolean","description":"是否因本地页数或条数边界截断"},
 					"hasMore":{"type":"boolean","description":"停止时服务端是否仍有后续页"},
 					"sourceExhausted":{"type":"boolean","description":"是否已确认读到服务端末页"},
@@ -98,6 +101,9 @@ func chatMessageRangeAllResult() *contract.ResultSpec {
 					"nextCursor":{"description":"hasMore=true 时用于续页的游标"}
 				},"required":["conversationMessagesList","hasMore"],"additionalProperties":true},
 				"paging":{"type":"object","description":"--page-all 的完整性账本","properties":{
+					"complete":{"type":"boolean","description":"是否有证据证明已读至查询末尾"},
+					"stopReason":{"type":"string","description":"分页停止的原因"},
+					"warnings":{"type":"array","items":{"type":"string"},"description":"限制完整性或恢复能力的提示"},
 					"truncated":{"type":"boolean","description":"是否因页数或条数边界截断"},
 					"hasMore":{"type":"boolean","description":"停止时服务端是否仍有后续页"},
 					"lastCursor":{"description":"安全续页游标；页内截断时不可依赖"},

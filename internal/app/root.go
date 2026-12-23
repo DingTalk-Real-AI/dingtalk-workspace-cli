@@ -307,8 +307,10 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 		}
 		var raw apperrors.RawStderrError
 		var incomplete apperrors.IncompletePATError
+		var paged *helpers.PagedReadFailure
 		notice := unknownInvocationNotice(executed, err)
-		if output.UsesUnifiedResult(executed) && (!stderrors.As(err, &raw) || stderrors.As(err, &incomplete)) {
+		if output.ActiveContract(executed) == output.ContractUnified &&
+			(!stderrors.As(err, &raw) || stderrors.As(err, &incomplete) || stderrors.As(err, &paged)) {
 			code, emitErr := emitFailureWithVersionNotice(executed, err, notice)
 			if emitErr == nil {
 				errorMessage = telemetryErrorSummary(err)
@@ -440,10 +442,38 @@ func processArgsFormat(args []string) string {
 // failure body. Exit code and category are derived from the same error value,
 // preventing the wire and process status from drifting apart.
 func errorInfoFromExecutionError(err error) *output.ErrorInfo {
+	info := executionErrorInfo(err)
+	if stderrors.Is(err, context.Canceled) {
+		info.Retryable = false
+		info.RetryAfterSeconds = nil
+		info.NextRetryAt = ""
+	}
+	return info
+}
+
+func executionErrorInfo(err error) *output.ErrorInfo {
+	var paged *helpers.PagedReadFailure
+	if stderrors.As(err, &paged) {
+		info := executionErrorInfo(paged.Cause)
+		details := make(map[string]any, len(info.Details)+1)
+		for key, value := range info.Details {
+			details[key] = value
+		}
+		details["partialResult"] = paged.PartialResult
+		info.Details = details
+		if info.Subtype == "" {
+			info.Subtype = "pagination_partial_failure"
+		}
+		var raw apperrors.RawStderrError
+		if stderrors.As(paged.Cause, &raw) {
+			info.Message = "分页中断，继续读取需要授权"
+		}
+		return info
+	}
 	exitCode := apperrors.ExitCode(err)
 	var incomplete apperrors.IncompletePATError
 	if stderrors.As(err, &incomplete) {
-		info := errorInfoFromExecutionError(incomplete.IncompleteFailure())
+		info := executionErrorInfo(incomplete.IncompleteFailure())
 		info.ExitCode = exitCode
 		info.Type = errorTypeForExitCode(exitCode)
 		return info

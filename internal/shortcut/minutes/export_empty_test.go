@@ -35,7 +35,7 @@ func TestCrossPlatformCoverageMinutesExportPackEmptyArtifactsE2E(t *testing.T) {
 				"minutes/get_minutes_basic_info":    {`{"success":true,"result":{"taskUuid":"u1","title":"test"}}`},
 				"minutes/get_minutes_ai_summary":    {`{"success":true,"result":{"fullSummary":` + string(summaryJSON) + `}}`},
 				"minutes/get_minutes_keywords":      {`{"success":true,"result":{"keywords":` + tc.keywords + `}}`},
-				"minutes/get_minutes_transcription": {`{"success":true,"result":{"paragraphList":` + tc.transcript + `}}`},
+				"minutes/get_minutes_transcription": {`{"success":true,"result":{"paragraphList":` + tc.transcript + `,"hasNext":false}}`},
 				"minutes/list_minutes_todos":        {`{"success":true,"result":{"actions":[]}}`},
 			}}
 			args := []string{"minutes", "+export-pack", "--id", "u1", "--output", "pack", "--format", "json"}
@@ -183,7 +183,7 @@ func TestCrossPlatformCoverageMinutesExportPackSuccessfulEmptySummaryObjectE2E(t
 					"minutes/get_minutes_basic_info":    {`{"success":true,"result":{"taskUuid":"u1"}}`},
 					"minutes/get_minutes_ai_summary":    {`{"success":` + success + `,"result":{},"errorMsg":"ok"}`},
 					"minutes/get_minutes_keywords":      {`{"success":true,"result":{"keywords":[]}}`},
-					"minutes/get_minutes_transcription": {`{"success":true,"result":{"paragraphList":[{"paragraphId":"p1","text":"测试。"}]}}`},
+					"minutes/get_minutes_transcription": {`{"success":true,"result":{"paragraphList":[{"paragraphId":"p1","text":"测试。"}],"hasNext":false}}`},
 					"minutes/list_minutes_todos":        {`{"success":true,"result":{"actions":[]}}`},
 				}}
 				payload, _, err := runMinutesAlignmentCLI(t, caller, "minutes", "+export-pack", "--id", "u1", "--output", "pack", "--artifacts", artifacts)

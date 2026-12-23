@@ -917,7 +917,7 @@ func validateSearchMsg(rt *shortcut.RuntimeContext) error {
 	if rt.Bool("all-time") && (rt.Changed("days") || rt.Changed("start") || rt.Changed("start-time") || rt.Changed("end") || rt.Changed("end-time")) {
 		return apperrors.NewValidation("--all-time 与显式时间范围互斥")
 	}
-	if days := rt.Int("days"); days < 1 || days > 3650 {
+	if days := rt.Int("days"); days < 1 || days > shortcut.MaxLookbackDays {
 		return apperrors.NewValidation("--days 必须在 1-3650 之间")
 	}
 	limit := rt.IntFirst("limit", "page-size")
@@ -1087,9 +1087,9 @@ func searchMsgParams(rt *shortcut.RuntimeContext) (map[string]any, searchResolve
 			return nil, searchResolvedFilters{}, apperrors.NewValidation("--end 必须晚于 --start")
 		}
 	} else if !rt.Bool("all-time") {
-		now := time.Now()
-		params["startTime"] = now.AddDate(0, 0, -rt.Int("days")).UnixMilli()
-		params["endTime"] = now.UnixMilli()
+		start, end := shortcut.LookbackWindow(time.Now(), rt.Int("days"))
+		params["startTime"] = start.UnixMilli()
+		params["endTime"] = end.UnixMilli()
 	}
 
 	return params, resolvedFilters, nil

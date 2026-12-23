@@ -203,7 +203,7 @@ func (rt *RuntimeContext) CallMCPData(product, tool string, params map[string]an
 		if !looksReadTool(tool) {
 			return nil, dryRunWriteError(product, tool)
 		}
-		return rt.callMCPReadData(product, tool, params)
+		return rt.callMCPReadData(rt.commandContext(), product, tool, params)
 	}
 	return rt.callMCPData(product, tool, params)
 }
@@ -213,13 +213,18 @@ func (rt *RuntimeContext) CallMCPData(product, tool string, params map[string]an
 // unless the injected ToolCaller separately documents and enforces concurrent
 // safety. Write-shaped tool names fail closed.
 func (rt *RuntimeContext) CallMCPReadData(product, tool string, params map[string]any) (map[string]any, error) {
+	return rt.CallMCPReadDataContext(rt.commandContext(), product, tool, params)
+}
+
+// CallMCPReadDataContext permits a read to use a narrower command deadline.
+func (rt *RuntimeContext) CallMCPReadDataContext(ctx context.Context, product, tool string, params map[string]any) (map[string]any, error) {
 	if !looksReadTool(tool) {
 		return nil, apperrors.NewValidation(fmt.Sprintf(
 			"并发只读入口拒绝写工具 %s/%s；写操作必须使用 CallMCPWriteData",
 			product, tool,
 		))
 	}
-	return rt.callMCPReadData(product, tool, params)
+	return rt.callMCPReadData(ctx, product, tool, params)
 }
 
 // CallMCPWriteData dispatches a write tool call and returns its parsed response.
@@ -271,11 +276,11 @@ func (rt *RuntimeContext) callMCPData(product, tool string, params map[string]an
 	return out, nil
 }
 
-func (rt *RuntimeContext) callMCPReadData(product, tool string, params map[string]any) (map[string]any, error) {
+func (rt *RuntimeContext) callMCPReadData(ctx context.Context, product, tool string, params map[string]any) (map[string]any, error) {
 	if params == nil {
 		params = map[string]any{}
 	}
-	text, err := helpers.CallMCPReadToolTextOnServerContext(rt.commandContext(), product, tool, params)
+	text, err := helpers.CallMCPReadToolTextOnServerContext(ctx, product, tool, params)
 	if err != nil {
 		return nil, err
 	}

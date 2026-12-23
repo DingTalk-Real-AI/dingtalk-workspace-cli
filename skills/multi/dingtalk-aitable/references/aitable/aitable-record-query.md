@@ -70,7 +70,7 @@ dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --page-limit
 - 同一有效分页会话的 `base-id/table-id/filters/sort/query/field-ids/limit` 必须保持不变，禁止无故重发第一页、复用旧会话 cursor、修改排序或自行构造 cursor；失效快照必须按下方例外规则丢弃整轮结果并重新开始。
 - 只有自动分页输出 `complete=true`，或手动分页时 `data.nextCursor` 为空，才表示完整结束。普通扫描某页恰好返回 `limit` 条时，服务端可能返回 `nextCursor`；用它续页后若调用成功、`records=[]` 且 `nextCursor` 为空，这是正常的末页探测，应正常完成，不能报错、重试或判定漏查。
 - 成功页的 `records=[]` 本身既不是错误也不是结束条件：`nextCursor` 非空就继续，`nextCursor` 为空就正常结束。
-- 达到 page-limit、普通网络错误、缺少 `records` 的空响应、非法响应或 cursor 循环时，命令返回非零结构化错误；错误详情保留已取记录和续传 cursor。必须标记结果不完整，禁止把 partial 当 success 或据此给出全量结论。只有错误未声明快照失效且确实提供有效断点时才可续传；不能自行给所有错误补出恢复 cursor。
+- 查看 `complete`、`stopReason` 和 `warnings`，确认读到了哪些记录。达到页数上限仍返回非零错误。命令临近时限时返回已读页，`complete=false` 且 `stopReason=deadline`。仅在返回有效游标且没有快照失效时按原条件续读。后续请求失败时检查 `error.details.partialResult`，旧的 `error.details.incomplete_result` 仍可用于恢复。
 
 ### 失效游标例外（优先于普通断点续传）
 

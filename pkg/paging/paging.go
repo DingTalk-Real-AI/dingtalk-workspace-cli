@@ -11,16 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package paging 提供跨产品复用的"自动翻页"工具，封装"取一页 → 取下一页 cursor →
-// 继续取"循环。设计目标：
-//
-//  1. 调用方只需提供 fetcher（拿单页）和 cursor 提取函数，循环逻辑由本包处理
-//  2. 支持分页安全阀（零值默认 50 页；显式 UnlimitedPageLimit 才不限页数）
-//  3. 支持页间退避，避免触发上游限流（默认 200ms）
-//  4. 任何一页失败时保留已取数据和可重试 cursor，并显式标记结果不完整
-//
-// 当前已知调用方：dws aitable record query --all（PR-H）；后续 chat message list
-// / sheet range query / mail search 也将复用本工具。
+// Package paging collects bounded pages and records the evidence for stopping.
 package paging
 
 import (
@@ -29,253 +20,248 @@ import (
 	"time"
 )
 
-// Page 是单次 fetcher 调用的返回值。
-//
-//   - Records 是本页累计到结果集的数据条目（具体结构由调用方决定）
-//   - NextCursor 为空字符串时表示已无更多页
+// Page contains the projected records and the service's pagination evidence.
+// An empty NextCursor alone does not establish exhaustion.
 type Page struct {
 	Records    []any
 	NextCursor string
-	// TotalCount 是服务端报告的完整结果总数。未知时保持 nil；FetchAll
-	// 不会用 len(Records) 猜测或覆盖它。
+	Exhausted  bool
+	StopReason StopReason
 	TotalCount *int
+	Warnings   []string
+
+	// RawCount includes rows removed by filtering or deduplication.
+	RawCount int
+	// Collected counts items stored by an adapter with its own aggregation,
+	// such as messages grouped under their conversations. Leave Records nil
+	// when using Collected. The adapter trims its output when asked.
+	Collected int
+	// Fingerprint optionally identifies a stable page before projection.
+	Fingerprint string
 }
 
-// Fetcher 是调用方需要实现的"取单页"函数。
-//
-//   - ctx：上游传入的 context，本包负责检查 Done
-//   - cursor：本次请求的 cursor（首次调用传 ""）
-//
-// 返回 Page 或 error。返回 error 时本包会停止翻页并把已累计数据作为 partial
-// 返回给调用方，不直接中断流程。
-type Fetcher func(ctx context.Context, cursor string) (Page, error)
+// Fetcher reads one page. The empty cursor denotes the first request.
+type Fetcher func(context.Context, string) (Page, error)
 
-// Options 控制 FetchAll 的行为。零值使用默认页数上限和默认页间退避。
 type Options struct {
-	// PageLimit 最大翻页次数。
-	//   - 0  使用 DefaultPageLimit，保持 Options{} 的安全默认语义
-	//   - UnlimitedPageLimit 显式表示不限页数（取到 NextCursor 为空为止）
-	//   - >0 达到该次数后立即停止，返回 LastCursor 让调用方手动续拉
+	// PageLimit defaults to DefaultPageLimit. UnlimitedPageLimit disables it.
 	PageLimit int
-
-	// InterPageDelay 是页间退避时长。默认 200ms。
-	// 仅在抓到非首页时生效（首次调用不 sleep）。
+	// MaxItems bounds projected items. Zero leaves the item count unbounded.
+	MaxItems int
+	// SinglePage stops after the first successful request.
+	SinglePage bool
+	// InterPageDelay is an explicit pause between requests. Zero skips it.
 	InterPageDelay time.Duration
-
-	// InitialCursor 是起始 cursor。常用于"接续上次断点"场景。
-	// 默认空串表示从头开始。
-	InitialCursor string
+	InitialCursor  string
 }
 
 const (
-	// UnlimitedPageLimit 是调用方明确选择无限分页时使用的哨兵值。
-	// 零值保留 DefaultPageLimit 的兼容和资源安全语义。
-	UnlimitedPageLimit = -1
-
-	// DefaultPageLimit 是 PageLimit 字段的默认值。
-	DefaultPageLimit = 50
-
-	// DefaultInterPageDelay 是 InterPageDelay 字段的默认值。
+	UnlimitedPageLimit    = -1
+	DefaultPageLimit      = 50
 	DefaultInterPageDelay = 200 * time.Millisecond
+	maxConsecutiveEmpty   = 3
+	maxDeadlineReserve    = 100 * time.Millisecond
 )
 
-// StopReason 是 FetchAll 停止翻页的稳定原因。
 type StopReason string
 
 const (
-	StopComplete    StopReason = "complete"
-	StopPageLimit   StopReason = "page_limit"
-	StopFetchError  StopReason = "fetch_error"
-	StopCanceled    StopReason = "canceled"
-	StopCursorCycle StopReason = "cursor_cycle"
+	StopComplete          StopReason = "complete"
+	StopSinglePage        StopReason = "single_page"
+	StopMaxItems          StopReason = "max_items"
+	StopPageLimit         StopReason = "page_limit"
+	StopDeadline          StopReason = "deadline"
+	StopCanceled          StopReason = "canceled"
+	StopFetchError        StopReason = "fetch_error"
+	StopMissingPagination StopReason = "missing_pagination"
+	StopMissingCursor     StopReason = "missing_cursor"
+	StopInvalidPagination StopReason = "invalid_pagination"
+	StopCursorCycle       StopReason = "cursor_cycle"
+	StopDuplicatePage     StopReason = "duplicate_page"
+	StopEmptyPages        StopReason = "empty_pages"
+	StopBadItems          StopReason = "bad_items"
 )
 
-// Result 是 FetchAll 的最终返回。
-//
-//   - Records 已累计的所有数据
-//   - HasMore 触发 PageLimit 或被 fetcher 中断时为 true，可凭 LastCursor 续拉
-//   - LastCursor 最后成功取得的下一页 cursor（仅 HasMore=true 时有意义）
-//   - Pages 成功取得的页数；Attempts 包含失败的最后一次请求
-//   - Complete 仅在服务端明确返回空 NextCursor 时为 true
-//   - Partial 中途遇到错误时为 true，Records 包含错误发生前的数据
-//   - Err 中途错误（调用方应根据业务决定是否报警；本包不主动失败）
+// Result records the accepted pages. Attempts includes a failed request.
+// LastCursor is set only when the query can safely resume from that cursor.
 type Result struct {
-	Records    []any
-	HasMore    bool
-	LastCursor string
-	Pages      int
-	Attempts   int
-	Complete   bool
-	Partial    bool
-	StopReason StopReason
-	TotalCount *int
-	Err        error
+	Records             []any
+	RawCount            int
+	Items               int
+	HasMore             bool
+	LastCursor          string
+	Pages               int
+	Attempts            int
+	Complete            bool
+	Partial             bool
+	TruncatedWithinPage bool
+	StopReason          StopReason
+	TotalCount          *int
+	Warnings            []string
+	Err                 error
 }
 
-// FetchAll 循环调 fetcher 拉全数据。
-//
-// 行为：
-//  1. 起始 cursor = opts.InitialCursor
-//  2. 循环：fetcher(cursor) → 累计 Records → 取 NextCursor → sleep → 继续
-//  3. 终止条件（任一命中）：
-//     a) NextCursor == "" → 拉完，HasMore=false 返回
-//     b) 翻页数达 PageLimit → HasMore=true, LastCursor 保留断点
-//     c) ctx.Done() → HasMore=true, LastCursor 保留
-//     d) fetcher 返回 error → Partial=true, Err 保留，LastCursor 为失败请求的 cursor
-//     e) 服务端 cursor 停滞/成环 → Partial=true，避免无限循环和重复记录
-//
-// 不会主动抛 error；上游可基于 Result.Err / Result.Partial 决定如何向用户报告。
+// EmptyUnproven reports a read that saw no source rows and lacks valid
+// evidence of exhaustion.
+func (r Result) EmptyUnproven() bool {
+	return r.RawCount == 0 && r.responseDefect()
+}
+
+func (r Result) responseDefect() bool {
+	switch r.StopReason {
+	case StopMissingPagination, StopInvalidPagination, StopMissingCursor, StopCursorCycle, StopDuplicatePage, StopEmptyPages, StopBadItems:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r Result) stop(reason StopReason, cursor string, err error) Result {
+	r.StopReason, r.LastCursor, r.Err = reason, cursor, err
+	r.Complete = reason == StopComplete
+	r.HasMore = cursor != ""
+	r.Partial = reason == StopFetchError || reason == StopCanceled || reason == StopCursorCycle
+	if !r.Complete && reason != StopSinglePage {
+		r.Warnings = append(r.Warnings, "分页未完成（"+string(reason)+"）")
+	}
+	return r
+}
+
+// FailurePage identifies the rejected response or the next attempted page.
+// Evidence checks can fail after the current page has already been counted.
+func (r Result) FailurePage() int {
+	if r.Pages > 0 && r.Attempts == r.Pages && r.responseDefect() {
+		return r.Pages
+	}
+	return r.Pages + 1
+}
+
+func (r Result) contextStop(ctx context.Context, cursor string, err error) Result {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
+			err = errors.Join(err, context.Canceled)
+		}
+		return r.stop(StopCanceled, cursor, err)
+	}
+	return r.stop(StopDeadline, cursor, err)
+}
+
+// FetchAll follows the service's continuation while preserving accepted pages
+// when the read encounters a bound, a timeout, or an error.
 func FetchAll(ctx context.Context, fetcher Fetcher, opts Options) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	pageLimit := opts.PageLimit
-	if pageLimit == UnlimitedPageLimit {
+	switch {
+	case pageLimit == UnlimitedPageLimit:
 		pageLimit = 0
-	} else if pageLimit <= 0 {
+	case pageLimit <= 0:
 		pageLimit = DefaultPageLimit
 	}
-	delay := opts.InterPageDelay
-	if delay == 0 {
-		delay = DefaultInterPageDelay
+
+	requestCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		// Keep part of the caller's budget available for projecting and writing
+		// the result. A short overall timeout gets a proportionally smaller reserve.
+		reserve := min(maxDeadlineReserve, max(0, time.Until(deadline)/10))
+		var cancel context.CancelFunc
+		requestCtx, cancel = context.WithDeadline(ctx, deadline.Add(-reserve))
+		defer cancel()
 	}
 
-	var (
-		allRecords []any
-		cursor     = opts.InitialCursor
-		pages      int
-		attempts   int
-		totalCount *int
-		seen       = map[string]struct{}{}
-	)
-	if cursor != "" {
-		seen[cursor] = struct{}{}
-	}
-
+	result := Result{Records: []any{}}
+	cursor := opts.InitialCursor
+	seenCursors := map[string]bool{cursor: cursor != ""}
+	seenPages := map[string]bool{}
+	emptyPages := 0
 	for {
-		// ctx 已取消：保留断点 cursor 优雅退出
-		if err := ctx.Err(); err != nil {
-			return Result{
-				Records:    allRecords,
-				HasMore:    cursor != "",
-				LastCursor: cursor,
-				Pages:      pages,
-				Attempts:   attempts,
-				Partial:    true,
-				StopReason: StopCanceled,
-				TotalCount: totalCount,
-				Err:        err,
-			}
+		if requestCtx.Err() != nil || (result.Pages > 0 && !waitForNextPage(requestCtx, opts.InterPageDelay)) {
+			return result.contextStop(ctx, cursor, requestCtx.Err())
 		}
 
-		// 翻页之间退避（首页不 sleep）
-		if pages > 0 && delay > 0 {
-			select {
-			case <-ctx.Done():
-				return Result{
-					Records:    allRecords,
-					HasMore:    cursor != "",
-					LastCursor: cursor,
-					Pages:      pages,
-					Attempts:   attempts,
-					Partial:    true,
-					StopReason: StopCanceled,
-					TotalCount: totalCount,
-					Err:        ctx.Err(),
-				}
-			case <-time.After(delay):
-			}
-		}
-
-		requestCursor := cursor
-		page, err := fetcher(ctx, requestCursor)
-		attempts++
-
+		page, err := fetcher(requestCtx, cursor)
+		result.Attempts++
 		if err != nil {
-			// 优雅降级：保留已累计数据 + 记录错误
-			// LastCursor 用本次请求时的 cursor（这页未成功，需用同 cursor 重试）
-			return Result{
-				Records:    allRecords,
-				HasMore:    true,
-				LastCursor: requestCursor,
-				Pages:      pages,
-				Attempts:   attempts,
-				Partial:    true,
-				StopReason: StopFetchError,
-				TotalCount: totalCount,
-				Err:        err,
+			// An RPC can return a classified failure as the budget expires.
+			// A wrapped client timeout alone does not exhaust the whole read.
+			ctxErr := requestCtx.Err()
+			if ctxErr == context.Canceled || errors.Is(err, context.Canceled) ||
+				(errors.Is(err, context.DeadlineExceeded) && (ctxErr != nil || err == context.DeadlineExceeded)) {
+				return result.contextStop(requestCtx, cursor, err)
 			}
+			if page.StopReason != "" {
+				return result.stop(page.StopReason, "", err)
+			}
+			return result.stop(StopFetchError, cursor, err)
 		}
+		result.Pages++
+		if page.TotalCount != nil && result.TotalCount == nil {
+			total := *page.TotalCount
+			result.TotalCount = &total
+		}
+		result.Warnings = append(result.Warnings, page.Warnings...)
+		visible := max(page.Collected, len(page.Records))
+		raw := max(page.RawCount, visible)
+		result.RawCount += raw
+		if raw == 0 {
+			emptyPages++
+		} else {
+			emptyPages = 0
+		}
+		if page.Fingerprint != "" {
+			if seenPages[page.Fingerprint] {
+				return result.stop(StopDuplicatePage, "", nil)
+			}
+			seenPages[page.Fingerprint] = true
+		}
+		if remaining := opts.MaxItems - result.Items; opts.MaxItems > 0 && visible > remaining {
+			result.Records = append(result.Records, page.Records[:min(remaining, len(page.Records))]...)
+			result.Items += remaining
+			result.TruncatedWithinPage = true
+			return result.stop(StopMaxItems, "", nil)
+		}
+		result.Records = append(result.Records, page.Records...)
+		result.Items += visible
 
-		allRecords = append(allRecords, page.Records...)
-		pages++
-		if page.TotalCount != nil && totalCount == nil {
-			value := *page.TotalCount
-			totalCount = &value
+		next := page.NextCursor
+		switch {
+		case page.Exhausted && next != "":
+			return result.stop(StopInvalidPagination, "", nil)
+		case page.StopReason != "":
+			return result.stop(page.StopReason, "", nil)
+		case page.Exhausted:
+			return result.stop(StopComplete, "", nil)
+		case next == "":
+			return result.stop(StopMissingPagination, "", nil)
+		case seenCursors[next]:
+			return result.stop(StopCursorCycle, "", ErrCursorCycle)
+		case emptyPages >= maxConsecutiveEmpty:
+			return result.stop(StopEmptyPages, "", nil)
+		case opts.MaxItems > 0 && result.Items == opts.MaxItems:
+			return result.stop(StopMaxItems, next, nil)
+		case opts.SinglePage:
+			return result.stop(StopSinglePage, next, nil)
+		case pageLimit > 0 && result.Pages >= pageLimit:
+			return result.stop(StopPageLimit, next, ErrPageLimitReached)
 		}
-		cursor = page.NextCursor
-
-		// 终止条件：服务端已无更多数据
-		if cursor == "" {
-			return Result{
-				Records:    allRecords,
-				HasMore:    false,
-				LastCursor: "",
-				Pages:      pages,
-				Attempts:   attempts,
-				Complete:   true,
-				StopReason: StopComplete,
-				TotalCount: totalCount,
-			}
-		}
-
-		if cursor == requestCursor {
-			return Result{
-				Records:    allRecords,
-				HasMore:    true,
-				LastCursor: cursor,
-				Pages:      pages,
-				Attempts:   attempts,
-				Partial:    true,
-				StopReason: StopCursorCycle,
-				TotalCount: totalCount,
-				Err:        ErrCursorCycle,
-			}
-		}
-		if _, exists := seen[cursor]; exists {
-			return Result{
-				Records:    allRecords,
-				HasMore:    true,
-				LastCursor: cursor,
-				Pages:      pages,
-				Attempts:   attempts,
-				Partial:    true,
-				StopReason: StopCursorCycle,
-				TotalCount: totalCount,
-				Err:        ErrCursorCycle,
-			}
-		}
-		seen[cursor] = struct{}{}
-
-		// 终止条件：达到安全阀
-		if pageLimit > 0 && pages >= pageLimit {
-			return Result{
-				Records:    allRecords,
-				HasMore:    true,
-				LastCursor: cursor,
-				Pages:      pages,
-				Attempts:   attempts,
-				Partial:    false,
-				StopReason: StopPageLimit,
-				TotalCount: totalCount,
-				Err:        ErrPageLimitReached,
-			}
-		}
+		seenCursors[next] = true
+		cursor = next
 	}
 }
 
-// ErrPageLimitReached 表示翻页因 PageLimit 安全阀被截断（不算错误，仅作信号）。
-// 上游可通过 errors.Is(result.Err, ErrPageLimitReached) 判定，决定提示用户
-// "数据被截断，请用 --cursor <LastCursor> 续拉"。
-var ErrPageLimitReached = errors.New("paging: page-limit reached, more data available via LastCursor")
+func waitForNextPage(ctx context.Context, delay time.Duration) bool {
+	if delay <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return ctx.Err() == nil
+}
 
-// ErrCursorCycle 表示服务端返回了当前或曾用过的 cursor。继续翻页会无限循环
-// 或重复累计记录，因此 FetchAll 会保留当前结果并以不完整状态停止。
+var ErrPageLimitReached = errors.New("paging: page-limit reached, more data available via LastCursor")
 var ErrCursorCycle = errors.New("paging: next cursor stalled or formed a cycle")

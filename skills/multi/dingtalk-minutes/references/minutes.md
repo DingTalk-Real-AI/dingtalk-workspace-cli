@@ -4,6 +4,8 @@
 
 本文件只在必须使用原子命令、需要确认 URL/参数边界，或 Shortcut 无法表达底层控制时读取。Golden Route 已能完成任务时不要降级为手写多步原子调用。
 
+读取 `+transcript` 后检查 `data.complete`、`stopReason` 和 `warnings`。后续页失败时从 `error.details.partialResult` 取得已读段落。续读时从成功结果的 `meta.pagination.next_token` 或失败结果的 `error.details.partialResult.nextToken` 取有效游标，没有有效游标就停止。即使首次省略了 `--id`，续读也必须用上次返回的 `taskUuid` 显式传入 `--id <taskUuid>`，保持原 `--direction` 并传入 `--cursor`，避免新听记出现后错用游标。
+
 ## Reference 与脚本索引
 
 本页同时是 Minutes 的二级导航页。根 Skill 只链接任务级入口；需要继续下钻时，从这里进入一个最精确的 Reference，不要一次预读多个文件。

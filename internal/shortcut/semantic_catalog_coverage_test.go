@@ -296,7 +296,7 @@ func TestCrossPlatformCoverageRuntimeReadDataBranches(t *testing.T) {
 	rt := &RuntimeContext{}
 
 	caller.text = ""
-	if got, err := rt.callMCPReadData("im", "search_groups", nil); err != nil || len(got) != 0 {
+	if got, err := rt.callMCPReadData(rt.commandContext(), "im", "search_groups", nil); err != nil || len(got) != 0 {
 		t.Fatalf("empty read = %#v, %v", got, err)
 	}
 	if caller.args == nil {
@@ -304,18 +304,18 @@ func TestCrossPlatformCoverageRuntimeReadDataBranches(t *testing.T) {
 	}
 
 	caller.err = errors.New("read failed")
-	if _, err := rt.callMCPReadData("im", "search_groups", nil); err == nil {
+	if _, err := rt.callMCPReadData(rt.commandContext(), "im", "search_groups", nil); err == nil {
 		t.Fatal("read error was swallowed")
 	}
 	caller.err = nil
 
 	caller.text = `not-json`
-	if _, err := rt.callMCPReadData("im", "search_groups", map[string]any{"keyword": "x"}); err == nil {
+	if _, err := rt.callMCPReadData(rt.commandContext(), "im", "search_groups", map[string]any{"keyword": "x"}); err == nil {
 		t.Fatal("invalid read JSON was accepted")
 	}
 
 	caller.text = `{"result":{"groups":[]}}`
-	got, err := rt.callMCPReadData("im", "search_groups", map[string]any{"keyword": "x"})
+	got, err := rt.CallMCPReadDataContext(rt.commandContext(), "im", "search_groups", map[string]any{"keyword": "x"})
 	if err != nil || !strings.Contains(caller.text, "groups") || got["result"] == nil {
 		t.Fatalf("valid read = %#v, %v", got, err)
 	}

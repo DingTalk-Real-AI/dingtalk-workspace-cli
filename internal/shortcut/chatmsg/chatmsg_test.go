@@ -1017,3 +1017,14 @@ func TestCrossPlatformCoverageMessageMetadataPreservesPresenceAndOwnership(t *te
 		t.Fatalf("explicit null flow status: %#v", forwardQuote)
 	}
 }
+
+func TestCrossPlatformCoveragePaginationWarningPreservesMessageWarnings(t *testing.T) {
+	existing := map[string]any{"kind": "identity_unverified"}
+	payload := map[string]any{"warnings": []map[string]any{existing}}
+	AddPaginationWarning(payload, "page_limit", "bounded")
+	got := payload["warnings"].([]map[string]any)
+	if payload["warningCount"] != 2 || len(got) != 2 ||
+		got[0]["kind"] != "identity_unverified" || got[1]["kind"] != "page_limit" || got[1]["message"] != "bounded" {
+		t.Fatalf("warnings = %#v", payload)
+	}
+}
