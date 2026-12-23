@@ -69,6 +69,39 @@ diff 不可用、失败或存在 blocker 时停止，不换原子 update 绕过�
 删除部分内容若需 overwrite，完整终态必须保留其余内容，并说明旧节点删除重建影响。
 此规则是 Agent 工作流要求，不新增 CLI 强制拦截、不改变 MCP 接口。
 
+## 精确版本查询与 OP 接口兼容
+
+`whiteboard query` 和 `whiteboard +query` 可传 `--revision 0..2147483647`。
+独立目标使用白板版本，内嵌目标使用承载 DOC 的版本；内嵌仍须提供真实 `nodeId + partId`。
+不传时保持最新查询。指定版本后必须收到匹配的顶层实际 `revision`；字段缺失、非法或
+错版均失败，只执行一次查询，不回退 latest。`+query` 保留实际 DOC 版本，原子查询
+保留原始 `resultJson`。旧服务默认查询可省略内嵌版本，但不能据此证明精确查询成功。
+
+查询版本不能代替写入提交证明。新 OP 实际返回 `writeReceipt.receiptVersion=2.0`
+时，原子 `update` 与 `+update` 校验其中的状态、目标、request/GUID、版本及映射关系；
+HSF 业务对象位于 `result`，服务端扁平输出仍保留 `writeReceipt`。原子命令保留原回包，
+`+update` 另按回执的实际提交版只读一次，再检查节点 ID、属性和 overwrite 数量。
+内嵌 `committedRevision` 是承载 DOC 版本；组合命令不会先读 latest 或回退 latest。
+
+`UNKNOWN` / `COMMITTED_UNVERIFIED` 始终失败并保留已有提交事实，不重发写入或
+重复上传；错误验证版不能替换原提交版。`NO_CHANGE` 的旧新端兼容尚未证明，保持失败，
+不能推造提交版或把空覆盖当作普通成功。没有真实恢复查询 API 时只给只读对账提示，
+不编造 `next_command`。Long 提交版超出精确查询范围时保留原值并报告未验证，不截断。
+
+旧 DOC 组合写允许终态说明位于外层 `message`，但仍须有完整 `resultJson` 节点回执并通过读回校验；不能仅凭说明文字判成功。
+旧服务不返回 `writeReceipt` 或 Java 可选字段为 null 时，保留旧 `resultJson`、参数和
+严格 ID/属性/数量断言。已识别的旧 DOC overwrite 网关会把缺省字段投影为
+`writeReceipt:{"createdNodeIds":null}`：仅在独立的旧 `resultJson` 回执通过目标、模式、
+ID 映射及数量校验后移除此占位，组合命令仍须读回核验；不产生 OP APPLIED、GUID 或验证版。
+其余非空新回执一旦出现，空对象、陌生版本或状态关系冲突均失败，不降级到旧成功路径。
+旧独立 CP 的顶层 `committedRevision` 不能当作新 OP GUID 归属证明。
+实际是否启用新 OP 仍以服务端真实能力和回执为准，不能仅从 CLI Help/Schema 推断。
+
+已确认的新 OP append 契约是在受理时检查 `expectedRevision`，受理后走标准 OT；
+后续 head 前进本身不应导致拒绝，此参数不构成提交时 CAS 或串行化保证。
+overwrite / 清页保持严格的单独准入。这里说明待接入契约，不表示当前公共写接口
+已经提供新 OP 状态或提交版本；公共写参数和旧 `resultJson` 兼容保持不变。
+
 ## 执行契约
 
 - 同一 profile，目标须有真实身份：独立白板使用 `nodeId`；内嵌白板使用承载文档

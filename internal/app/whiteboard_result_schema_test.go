@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/whiteboard"
 )
 
@@ -51,6 +52,31 @@ func TestCrossPlatformCoverageWhiteboardReceiptDeliveredInFullAndCompactSchema(t
 		}
 		if !reflect.DeepEqual(gotSchema, wantSchema) || !reflect.DeepEqual(got.Outcomes, want.Outcomes) || !reflect.DeepEqual(got.SensitivePaths, want.SensitivePaths) {
 			t.Fatalf("compact=%v lost or changed receipt branch constraints", compact)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageWhiteboardQueryRevisionDeliveredInSchema(t *testing.T) {
+	for _, path := range []string{"whiteboard query", "whiteboard +query"} {
+		for _, compact := range []bool{false, true} {
+			args := []string{"--cli-path", path}
+			if compact {
+				args = append(args, "--compact")
+			}
+			payload := executeShortcutSchemaQuery(t, args...)
+			params := schemaContractMap(payload["parameters"])
+			revision, present := params["revision"]
+			if !present || revision["required"] == true || !strings.Contains(schemaContractString(revision["description"]), "DOC") {
+				t.Fatalf("%s compact=%v lost optional DOC revision: %#v", path, compact, revision)
+			}
+			if path == "whiteboard +query" {
+				result := schemaContractMap(payload["result"])
+				schema := schemaContractMap(result["data_schema"])
+				properties := schemaContractMap(schema["properties"])
+				if !strings.Contains(schemaContractString(properties["revision"]["description"]), "DOC") {
+					t.Fatalf("query Result lost DOC version: %#v", result)
+				}
+			}
 		}
 	}
 }
@@ -303,5 +329,44 @@ func TestCrossPlatformCoverageSchemaWhiteboardMergedCapabilities(t *testing.T) {
 				t.Fatalf("capability absent from Schema: %#v", payload)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageWhiteboardOPResultSchemasDelivered(t *testing.T) {
+	for _, path := range []string{"whiteboard update", "whiteboard +update"} {
+		for _, compact := range []bool{false, true} {
+			args := []string{"--cli-path", path}
+			if compact {
+				args = append(args, "--compact")
+			}
+			payload := executeShortcutSchemaQuery(t, args...)
+			result := payload["result"]
+			if path == "whiteboard update" {
+				// Native Result describes unified data; the atomic command retains
+				// legacy bytes, so repository policy intentionally keeps it internal.
+				if result != nil {
+					t.Fatal("legacy atomic command advertised a unified envelope")
+				}
+				root := NewRootCommand()
+				leaf, _, err := root.Find([]string{"whiteboard", "update"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				final, ok := contractfinal.RuntimeContractFinal(leaf)
+				if !ok || final.Result == nil {
+					t.Fatal("atomic native Result declaration missing")
+				}
+				result = final.Result
+			}
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, text := range []string{"APPLIED", "2.0", "committedRevision", "verifiedRevision"} {
+				if !bytes.Contains(encoded, []byte(text)) {
+					t.Fatalf("%s compact=%v missing %s: %s", path, compact, text, encoded)
+				}
+			}
+		}
 	}
 }
