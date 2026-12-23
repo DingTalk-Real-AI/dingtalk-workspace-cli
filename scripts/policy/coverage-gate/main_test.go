@@ -316,14 +316,22 @@ func TestCrossPlatformCoverageChangedPackageProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	load := func(string) (map[string][]lineRange, error) {
-		return map[string][]lineRange{"pkg/a.go": {{2, 2}}, "pkg/child/b.go": {{2, 2}}}, nil
+		return map[string][]lineRange{"pkg/a.go": {{2, 2}}, "pkg/child/b.go": {{2, 2}}, "pkg/plain.go": {{2, 2}}}, nil
 	}
-	args := []string{"--changed-package", "./pkg", "--module", "example.org", "--base-ref", "base", "--diff-profile", profile}
+	pkgArgs := []string{"--changed-package", "./pkg", "--module", "example.org", "--base-ref", "base", "--diff-profile", profile}
 	var stdout, stderr bytes.Buffer
-	if code := run(args, &stdout, &stderr, load, nil); code != 2 || !strings.Contains(stderr.String(), "requires --changed-only") {
-		t.Fatalf("overall gate accepted scope: %d %s", code, stderr.String())
+	if code := run(pkgArgs, &stdout, &stderr, load, nil); code != 2 || !strings.Contains(stderr.String(), "requires --changed-only") {
+		t.Fatalf("overall gate accepted package scope: %d %s", code, stderr.String())
 	}
-	if code := run(append(args, "--changed-only"), &stdout, &stderr, load, nil); code != 0 || !strings.Contains(stdout.String(), "100.0000% (1 executable statements") {
+	stderr.Reset()
+	fileArgs := []string{"--changed-file", "pkg/a.go", "--module", "example.org", "--base-ref", "base", "--diff-profile", profile}
+	if code := run(fileArgs, &stdout, &stderr, load, nil); code != 2 || !strings.Contains(stderr.String(), "--changed-file requires --changed-only") {
+		t.Fatalf("overall gate accepted file scope: %d %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	scopedArgs := append(append([]string{}, pkgArgs...), "--changed-file", "pkg/a.go", "--changed-only")
+	if code := run(scopedArgs, &stdout, &stderr, load, nil); code != 0 || !strings.Contains(stdout.String(), "100.0000% (1 executable statements") {
 		t.Fatalf("scoped gate: %d %s %s", code, stdout.String(), stderr.String())
 	}
 }

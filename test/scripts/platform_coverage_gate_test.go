@@ -455,7 +455,9 @@ exec "` + realRM + `" "$@"
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(gateArgs), "--changed-package ./pkg/win") ||
-		!strings.Contains(string(gateArgs), "--changed-package ./pkg/notest") {
+		!strings.Contains(string(gateArgs), "--changed-package ./pkg/notest") ||
+		!strings.Contains(string(gateArgs), "--changed-file pkg/win/win_windows.go") ||
+		!strings.Contains(string(gateArgs), "--changed-file pkg/notest/notest_windows.go") {
 		t.Fatalf("unexpected coverage-gate args:\n%s", gateArgs)
 	}
 }
