@@ -43,6 +43,7 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 						"contact":{"description":"上游返回的名片数据；键缺省时省略，保留上游原值"},
 						"flowStatus":{"description":"上游返回的流式卡片状态；键缺省时省略，保留上游原值"},
 						"messageAiSendFlag":{"description":"消息 AI 发送标记；仅下层返回时存在"},
+						"cardSummaryForModel":{"type":"string","description":"当前消息经服务端授权返回的卡片模型业务上下文；非空原样透传，缺省省略，引用及转发子消息各自保留，不从正文反解析"},
 						"markdownTitle":{"type":"string","description":"消息自身的独立 Markdown 标题；仅有标题时返回"},
 						"text":{"type":["string","null"],"description":"适合直接阅读的消息正文或资源摘要；消息无可读正文时为 null"},
 						"atOpenDingTalkIds":{"type":"array","items":{"type":"string"},"description":"消息明确 @ 的人员 ID，使用查询人视角的 openDingTalkId"},
@@ -100,6 +101,7 @@ func chatMessageLedgerResult(description string) *contract.ResultSpec {
 			"additionalProperties":true
 		}`),
 		SensitivePaths: []string{
+			"messages.cardSummaryForModel",
 			"messages.senderId",
 			"messages.senderOpenDingTalkId",
 			"messages.text",

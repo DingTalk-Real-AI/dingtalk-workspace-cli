@@ -90,6 +90,7 @@ func chatMessageRangeAllResult() *contract.ResultSpec {
 							"senderId":{"description":"发送者稳定身份 ID"},
 							"senderType":{"description":"发送者类型"},
 							"messageType":{"description":"消息类型"},
+							"cardSummaryForModel":{"type":"string","description":"当前消息经服务端授权返回的卡片模型业务上下文；非空原样透传，缺省省略，不从正文反解析"},
 							"text":{"type":["string","null"],"description":"适合直接阅读的正文或资源摘要；消息无可读正文时为 null"},
 							"content":{"description":"兼容保留的下层消息内容"},
 							"createTime":{"description":"消息创建时间"},
@@ -123,6 +124,7 @@ func chatMessageRangeAllResult() *contract.ResultSpec {
 			"additionalProperties":true
 		}`),
 		SensitivePaths: []string{
+			"result.conversationMessagesList.messages.cardSummaryForModel",
 			"result.conversationMessagesList.messages.senderId",
 			"result.conversationMessagesList.messages.text",
 			"result.conversationMessagesList.messages.content",

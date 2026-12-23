@@ -71,6 +71,7 @@ var messageResultContractV1 = MessageResultContract{
 		"messageType",
 		"markdownTitle",
 		"messageAiSendFlag",
+		"cardSummaryForModel",
 		"contact",
 		"flowStatus",
 		"isEmotion",
@@ -472,6 +473,7 @@ func projectMessageV1(
 		"text":       projectedResourceText(m, ownedResources),
 		"createTime": CreateTime(m),
 	}
+	copyCardModelSummary(row, m)
 	CopyMessageMetadata(row, m)
 	CopyMentionFields(row, m)
 	copyReadableMessageFields(row, m)
@@ -552,6 +554,7 @@ func QuotedMessage(m map[string]any) map[string]any {
 		return nil
 	}
 	out := map[string]any{}
+	copyCardModelSummary(out, quoted)
 	CopyMessageMetadata(out, quoted)
 	CopyMentionFields(out, quoted)
 	copyReadableMessageFields(out, quoted)
@@ -596,6 +599,14 @@ func quotedMessageMap(m map[string]any) map[string]any {
 		}
 	}
 	return nil
+}
+
+// Only copy the current message's authorized structured field. The server owns
+// the text section; CLI projection must neither append nor recover it from text.
+func copyCardModelSummary(dst, src map[string]any) {
+	if value, ok := src["cardSummaryForModel"].(string); ok && strings.TrimSpace(value) != "" {
+		dst["cardSummaryForModel"] = value
+	}
 }
 
 func firstMessageValue(m map[string]any, keys ...string) any {
