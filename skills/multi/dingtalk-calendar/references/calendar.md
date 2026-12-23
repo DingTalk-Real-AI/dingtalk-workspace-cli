@@ -4,6 +4,7 @@
 
 - **二级子命令（必选其一）**：`event`（日程）、`attendee`（参会人）、`room`（会议室）、`busy`（闲忙）、`attachment`（日程附件）、`book`（我能看哪些日历本）、`acl`（我的日历共享给了谁）。`dws calendar` 后**必须**紧跟上述之一；**禁止**只执行 `dws calendar`（无子命令）。
 - **个人日程 / 给自己留时间块 / 专注时段**：统一走 **`dws calendar event create`**。当前**没有**单独的 `personal schedule create` / `calendar create` 命令。
+- **按日期查日程**：`dws calendar +agenda --start 2026-11-20 --end 2026-11-21 --format json`。日期从当地午夜开始，无时区的日期时间使用 `DWS_TIMEZONE`（默认 `Asia/Shanghai`）。显式 RFC3339 偏移保留原值，也接受 10 位秒或 13 位毫秒时间戳。
 - **查我的日程**：优先 `python scripts/calendar_today_agenda.py [today|yesterday|tomorrow|week] --format json`；脚本先发现一次日历本，再完整查询自己的钉钉和邮箱日历。CLI 降级必须采用下文「查询日程列表」的同一流程，不能只查默认主日历。
 - **查循环日程实例**：`dws calendar event instances --id <EVENT_ID> --start "<ISO-8601>" --end "<ISO-8601>" --format json`，用于按时间范围展开重复日程的每一个实例。**注意：此接口只能查询重复性日程；普通非循环日程将查不到任何实例信息。**
 - **查用户日历本列表**：`dws calendar book list --format json`，返回 `calendarId`、`summary`、`type`、`privilege`。本人日历按 `privilege=owner` 且 `type` 为 `primary` 或 `shared` 识别，不限于 ID 为 `primary` 的一本；仅有 `reader/writer` 权限的共享日历及订阅、团队、公共日历不自动计入“我的日程”。

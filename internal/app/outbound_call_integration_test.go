@@ -243,7 +243,7 @@ func TestCrossPlatformCoverageOutboundCallRootDispatch(t *testing.T) {
 			testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
 				return AccessTokenSnapshot{AccessToken: "fixture-token"}, nil
 			})
-			stubOutboundCallTokenPrefetch(t, tc.calls > 0)
+			stubRuntimeTokenPrefetch(t, tc.calls > 0)
 			var logs bytes.Buffer
 			client := transport.NewClient(nil)
 			client.FileLogger = slog.New(slog.NewTextHandler(&logs, nil))
@@ -362,7 +362,7 @@ func TestCrossPlatformCoverageOutboundCallHTTPFailures(t *testing.T) {
 			testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
 				return AccessTokenSnapshot{AccessToken: "fixture-token"}, nil
 			})
-			stubOutboundCallTokenPrefetch(t, true)
+			stubRuntimeTokenPrefetch(t, true)
 			args := []string{"outbound-call", "detail", "--task-id", "fixture-task"}
 			if tc.verb == "create" {
 				args = []string{"outbound-call", "create", "--callee", "fixture-user", "--task", "fixture-task", "--opening", "fixture-opening", "--yes"}
@@ -493,7 +493,7 @@ func executeOutboundCallTestCommand(t *testing.T, factory func(*GlobalFlags) exe
 	return envelope, nil, code
 }
 
-func stubOutboundCallTokenPrefetch(t *testing.T, expectPrefetch bool) {
+func stubRuntimeTokenPrefetch(t *testing.T, expectPrefetch bool) {
 	t.Helper()
 	done := make(chan struct{})
 	testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {

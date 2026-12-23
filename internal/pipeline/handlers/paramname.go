@@ -42,10 +42,12 @@ func (ParamNameHandler) Handle(ctx *pipeline.Context) error {
 	}
 
 	known := buildFlagSet(ctx.FlagSpecs)
+	rootFlags := make(map[string]bool)
 	names := make([]string, 0, len(ctx.FlagSpecs))
 	for _, spec := range ctx.FlagSpecs {
 		if spec.Name != "" {
 			names = append(names, spec.Name)
+			rootFlags[spec.Name] = spec.RootPersistent
 		}
 	}
 
@@ -60,7 +62,8 @@ func (ParamNameHandler) Handle(ctx *pipeline.Context) error {
 			continue
 		}
 		rewritten, ok := tryFuzzyMatch(arg, known, names)
-		if ok {
+		name, _, _ := splitFlagToken(rewritten)
+		if ok && !rootFlags[name] {
 			ctx.AddCorrection("paramname", pipeline.PreParse, rewritten, arg, rewritten, "fuzzy")
 			result = append(result, rewritten)
 		} else {

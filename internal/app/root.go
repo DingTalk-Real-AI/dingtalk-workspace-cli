@@ -306,8 +306,9 @@ func ExecuteWithTelemetry() (exitCode int, commandPath string, errorMessage stri
 			return
 		}
 		var raw apperrors.RawStderrError
+		var incomplete apperrors.IncompletePATError
 		notice := unknownInvocationNotice(executed, err)
-		if output.UsesUnifiedResult(executed) && !stderrors.As(err, &raw) {
+		if output.UsesUnifiedResult(executed) && (!stderrors.As(err, &raw) || stderrors.As(err, &incomplete)) {
 			code, emitErr := emitFailureWithVersionNotice(executed, err, notice)
 			if emitErr == nil {
 				errorMessage = telemetryErrorSummary(err)
@@ -440,6 +441,13 @@ func processArgsFormat(args []string) string {
 // preventing the wire and process status from drifting apart.
 func errorInfoFromExecutionError(err error) *output.ErrorInfo {
 	exitCode := apperrors.ExitCode(err)
+	var incomplete apperrors.IncompletePATError
+	if stderrors.As(err, &incomplete) {
+		info := errorInfoFromExecutionError(incomplete.IncompleteFailure())
+		info.ExitCode = exitCode
+		info.Type = errorTypeForExitCode(exitCode)
+		return info
+	}
 	info := &output.ErrorInfo{
 		Type:     errorTypeForExitCode(exitCode),
 		ExitCode: exitCode,
@@ -481,6 +489,10 @@ func errorInfoFromExecutionError(err error) *output.ErrorInfo {
 	}
 	var typed *apperrors.Error
 	if !stderrors.As(err, &typed) || typed == nil {
+		var coder apperrors.CategoryCoder
+		if stderrors.As(err, &coder) {
+			info.Type = coder.ErrorCategory()
+		}
 		return info
 	}
 	if typed.Category == apperrors.CategoryPartial {

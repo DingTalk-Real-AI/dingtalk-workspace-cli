@@ -14,10 +14,14 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func setTestHome(t *testing.T, home string) {
@@ -26,6 +30,45 @@ func setTestHome(t *testing.T, home string) {
 	if runtime.GOOS == "windows" {
 		// os.UserHomeDir uses USERPROFILE on Windows rather than HOME.
 		t.Setenv("USERPROFILE", home)
+	}
+}
+
+func TestCrossPlatformCoverageCobraFileLoggerOwnership(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DWS_CONFIG_DIR", dir)
+	t.Cleanup(CloseFileLogger)
+	wantErr := errors.New("test command failed")
+	newCommand := func() *cobra.Command {
+		cmd := &cobra.Command{Use: "outer", SilenceErrors: true, SilenceUsage: true, RunE: func(*cobra.Command, []string) error {
+			configureLogLevel(&GlobalFlags{})
+			nested := &cobra.Command{Use: "inner", Run: func(*cobra.Command, []string) {}}
+			nested.SetArgs([]string{})
+			if err := nested.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if FileLoggerInstance() == nil {
+				t.Fatal("nested command closed the outer logger")
+			}
+			return wantErr
+		}}
+		cmd.SetArgs([]string{})
+		return cmd
+	}
+	if err := newCommand().Execute(); err != wantErr || FileLoggerInstance() != nil {
+		t.Fatalf("direct Cobra execution: err=%v, logger still open=%t", err, FileLoggerInstance() != nil)
+	}
+	if _, err := rootExecuteCommand(newCommand()); err != wantErr {
+		t.Fatalf("process command: %v", err)
+	}
+	logger := FileLoggerInstance()
+	if logger == nil {
+		t.Fatal("process owner lost the logger before it could report the error")
+	}
+	logger.Error(wantErr.Error())
+	CloseFileLogger()
+	data, err := os.ReadFile(filepath.Join(dir, "logs", "dws.log"))
+	if err != nil || !strings.Contains(string(data), wantErr.Error()) {
+		t.Fatalf("missing post-execution error log: %v", err)
 	}
 }
 

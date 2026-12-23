@@ -24,20 +24,14 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 )
 
-// parseMillis converts an ISO-8601 / RFC3339 timestamp (e.g.
-// "2026-03-10T14:00:00+08:00") into Unix epoch milliseconds, matching the
-// helper's parseISOTimeToMillis behaviour for the millis-based MCP tools.
-func parseMillis(field, v string) (int64, error) {
-	t, err := time.Parse(time.RFC3339, v)
-	if err != nil {
-		return 0, fmt.Errorf("invalid --%s time %q: expected ISO-8601 like 2026-03-10T14:00:00+08:00", field, v)
-	}
-	return t.UnixMilli(), nil
+func parseMillis(field, value string) (int64, error) {
+	return cmdutil.ParseISOTimeToMillis(field, value)
 }
 
 // ── event: 日程 ──────────────────────────────────────────────
@@ -79,8 +73,8 @@ var EventList = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 ISO-8601；起止时间必须是 RFC3339/ISO-8601，且 end 晚于 start；默认今天 00:00"},
-		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 ISO-8601；起止时间必须是 RFC3339/ISO-8601，且 end 晚于 start；默认今天 23:59"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 ISO-8601；支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start；默认今天 00:00"},
+		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 ISO-8601；支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start；默认今天 23:59"},
 		{Name: "calendar-id", Type: shortcut.FlagString, Desc: "日历 ID (默认 primary 主日历)"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标 (上一次返回的 nextCursor)"},
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页返回条数（服务端默认 100）；limit 必须在 1-100 之间"},
@@ -141,7 +135,7 @@ func calendarAgendaParams(rt *shortcut.RuntimeContext, now time.Time) (map[strin
 		params["limit"] = rt.Int("limit")
 	}
 	if params["endTime"].(int64) <= params["startTime"].(int64) {
-		return nil, fmt.Errorf("--end 必须晚于 --start")
+		return nil, apperrors.NewValidation("--end 必须晚于 --start")
 	}
 	return params, nil
 }
@@ -450,8 +444,8 @@ var RoomFind = shortcut.Shortcut{
 		contract.ParamDecl{Name: "page", Property: "pageIndex"},
 	),
 	Flags: []shortcut.Flag{
-		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 ISO-8601；起止时间必须是 RFC3339/ISO-8601，且 end 晚于 start"},
-		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 ISO-8601；起止时间必须是 RFC3339/ISO-8601，且 end 晚于 start"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 ISO-8601；支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start"},
+		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 ISO-8601；支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start"},
 		{Name: "available", Type: shortcut.FlagBool, Desc: "仅返回可用会议室；保留已发布参数兼容性"},
 		{Name: "group-id", Type: shortcut.FlagString, Desc: "会议室分组 ID"},
 		{Name: "room-name", Type: shortcut.FlagString, Desc: "会议室名称过滤"},
@@ -463,7 +457,7 @@ var RoomFind = shortcut.Shortcut{
 		return err
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "起止时间必须是 RFC3339/ISO-8601，且 end 晚于 start"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "limit 必须在 1-100 之间"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"page"}, Description: "page 不能小于 0"},
 	},
@@ -493,7 +487,7 @@ var RoomFind = shortcut.Shortcut{
 			return err
 		}
 		if endMs <= startMs {
-			return fmt.Errorf("--end 必须晚于 --start")
+			return apperrors.NewValidation("--end 必须晚于 --start")
 		}
 		params := map[string]any{
 			"startTime": startMs,
@@ -979,7 +973,7 @@ func init() {
 		return rt.RangeInt("limit", 1, 100)
 	}
 	EventList.Constraints = []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "起止时间必须是 RFC3339/ISO-8601，且 end 晚于 start"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "limit 必须在 1-100 之间"},
 	}
 	finalizeCalendarShortcut(&EventList, calendarCollectionResult("events", "严格校验并保留分页证据的日程当前页"), calendarCursorPagination())

@@ -81,12 +81,12 @@ func putFileWithClient(ctx context.Context, rawURL, path string, maxBytes int64,
 	}
 	file, err := openUploadFile(path)
 	if err != nil {
-		return UploadResult{}, fmt.Errorf("打开上传文件失败: %w", err)
+		return UploadResult{}, localFaultError("打开上传文件失败", err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return UploadResult{}, fmt.Errorf("读取上传文件失败: %w", err)
+		return UploadResult{}, localFaultError("读取上传文件失败", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxBytes {
 		return UploadResult{}, fmt.Errorf("上传文件必须是 1..%d 字节的普通文件", maxBytes)

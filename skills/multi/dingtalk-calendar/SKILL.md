@@ -79,7 +79,7 @@ metadata:
 
 ## 标准 SOP（必遵流程）
 
-> 命中以下意图**必须**按对应 SOP 顺序执行；**禁止**跳步、替换命令、编造 userId/eventId。每条命令必须带 `--format json`，时间参数**必须**是 ISO-8601（如 `2026-07-03T14:00:00+08:00`）。
+> 命中以下意图**必须**按对应 SOP 顺序执行；**禁止**跳步、替换命令、编造 userId/eventId。每条命令必须带 `--format json`，下列 SOP 使用带时区的 ISO-8601 时间（如 `2026-07-03T14:00:00+08:00`）。`+agenda` 也接受日期或本地日期时间，按 `DWS_TIMEZONE`（默认 `Asia/Shanghai`）解析。
 
 ### SOP-1 查日程（list-events）
 

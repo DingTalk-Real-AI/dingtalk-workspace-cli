@@ -15,6 +15,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 )
 
 const messageTimeRangeSemantics = "[start,end)"
@@ -51,7 +52,7 @@ func resolveChatMessageTimeRange(rt *shortcut.RuntimeContext, now time.Time) (ch
 		return chatMessageTimeRange{configured: true, start: &start, end: &end, order: order}, nil
 	}
 	if startValue != "" {
-		parsed, err := parseDingTalkMessageTime(startValue)
+		parsed, err := cmdutil.ParseFlexibleTime("start", startValue)
 		if err != nil {
 			return chatMessageTimeRange{}, localChatOptionError(
 				"invalid_start_time", "+chat-messages 的开始时间格式无效", "--start/--start-time")
@@ -59,7 +60,7 @@ func resolveChatMessageTimeRange(rt *shortcut.RuntimeContext, now time.Time) (ch
 		result.start = &parsed
 	}
 	if endValue != "" {
-		parsed, err := parseDingTalkMessageTime(endValue)
+		parsed, err := cmdutil.ParseFlexibleTime("end", endValue)
 		if err != nil {
 			return chatMessageTimeRange{}, localChatOptionError(
 				"invalid_end_time", "+chat-messages 的结束时间格式无效", "--end/--end-time")
