@@ -58,7 +58,7 @@ metadata:
 | "今天 / 昨天 / 明天 / 本周日程" | `python scripts/calendar_today_agenda.py [today\|yesterday\|tomorrow\|week] --format json`（脚本先发现日历本，再汇总本人日历） |
 | "某个时间段的日程" | `python scripts/calendar_today_agenda.py --start "<起始ISO>" --end "<结束ISO>" --format json` |
 | "约会议（含参会人 + 会议室）" | 先搜房取 `roomId`，再一次 `event create --attendees <ids> --rooms <roomId>`；复杂降级才用 `calendar_schedule_meeting.py` |
-| "多人共同空闲" | `dws calendar event suggest --users <userIds> --start "<ISO>" --end "<ISO>" --duration <分钟>` |
+| "多人共同空闲" | `dws calendar +suggest-time`（见下方快路径） |
 | "查闲忙" | `dws calendar +freebusy --users <userIds> --start "<ISO>" --end "<ISO>"` |
 | "加参会人" / "订房" / "取消" | `dws calendar attendee add` / `room add` / `event delete` |
 
@@ -110,12 +110,12 @@ metadata:
 
 1. **解析对象（必须）**：姓名 → `dws aisearch person --query "<姓名>" --dimension name --format json` 取 `userId`；会议室用 `roomId`。
 2. **收敛时段（必须）**：`--start`/`--end` **必须**由用户给出或明确收敛；时段不明确**必须先追问**，**禁止**默认全天窗口。
-3. **执行（必须）**：`dws calendar busy search --users <userId1,userId2> --start "<ISO>" --end "<ISO>" --format json`（查会议室换 `--rooms <roomId...>`，可同时传）。**禁止**用 `event list` 扫日程替代闲忙查询。
-4. **空闲时段（必须）**：找共同空闲用 `python scripts/calendar_free_slot_finder.py`。
+3. 推荐共同时间用上方 `+suggest-time`，明确时长，逐人核对 `participants`、窗口与冲突。无建议不等于无空档。
+4. 查原始忙闲或全部空档用 `dws calendar +freebusy --users <userIds> --start "<ISO>" --end "<ISO>" --format json`（会议室用 `--rooms`）。缺人或失败不得推断空闲。
 
 若指定窗口内确实没有满足时长的共同空闲，明确给出最长共同空闲窗口并询问是否缩短时长、扩大时间范围或换日期；未经用户确认不得擅自改时间，也不得声称已安排会议。
 
-**禁止**：用 `event list` 冒充 `busy search`、未确认时段就默认全天查询。
+**禁止**用 `event list` 推断忙闲或擅自查询全天。
 
 ## 执行硬约束
 

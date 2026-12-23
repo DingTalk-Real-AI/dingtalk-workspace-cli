@@ -283,18 +283,21 @@ Notes:
 ```
 
 #### 查看部门成员
+
+按名称用 `dws contact +dept-members --dept "技术部" --format json`。只返回该部门的直接成员。同名先确认部门 ID，含下级或跨部门汇总按 [通讯录指引](08-directory.md) 逐个核对范围，缺失或失败不得当作空名单。
+
 ```
 Usage:
   dws contact dept list-members [flags]
 Example:
-  dws contact dept list-members --ids 12345,67890
-  dws contact dept list-members --ids 1              # 根部门
+  dws contact dept list-members --depts 12345,67890
+  dws contact dept list-members --depts 1              # 根部门
 Flags:
-      --ids string   部门 ID 列表，逗号分隔 (必填)
+      --depts string   部门 ID 列表，逗号分隔 (必填，兼容 --ids)
 Notes:
-  - **钉钉根部门 `deptId=1`**；查根部门直属成员用 `--ids 1`
+  - **钉钉根部门 `deptId=1`**；查根部门直属成员用 `--depts 1`
   - 仅返回**本部门**直接成员，**不含下级部门**成员；需含下级请先 `dept list-children` 枚举子部门，再对子 deptId 分别/合并调用 `list-members`
-  - 受组织架构可见性控制；`--ids` 支持逗号分隔批量查询多个部门
+  - 受组织架构可见性控制；`--depts` 支持逗号分隔批量查询多个部门
   - 跨层级成员展开见 [08-directory.md](08-directory.md) 的 `cross-level-dept-members` recipe
 ```
 
@@ -673,7 +676,7 @@ dws contact dept get-info --dept <deptId> --format json
 dws contact dept list-children --dept <父deptId> --format json
 
 # 6. 查看部门成员
-dws contact dept list-members --ids <deptId> --format json
+dws contact dept list-members --depts <deptId> --format json
 
 # 7. 获取企业所有角色列表 — 不知道角色名时先浏览
 dws contact label list --format json
@@ -768,7 +771,7 @@ dws contact user get-by-open-dingtalk-id --id <openDingTalkId> --format json
 ## 注意事项
 
 - `user get-self` 是获取 userId 的最快方式，其他产品的 --users/--executor 都需要 userId
-- `user get --ids` 和 `dept list-members --ids` 都支持批量查询，逗号分隔
+- `user get --ids` 和 `dept list-members --depts` 都支持批量查询，逗号分隔
 - `user get` 返回组织管理信息（部门、主管、管理员权限），`user profile get` 返回个人档案信息（学历、家庭、银行卡等），注意区分
 - `user profile get` 的 `--staff-id` 可通过 `user get-self` 或 `aisearch person` 获取
 - `user profile get` 的 `--fields` 可通过 `user profile fields` 获取可用字段 code 列表；不填则查询所有可见字段
@@ -787,9 +790,3 @@ dws contact user get-by-open-dingtalk-id --id <openDingTalkId> --format json
 - `+friend-request-list` 查询后未读申请会被标记为已读，属正常副作用
 - `+friend-remove` 不可逆：删除后需重新发起好友申请才可恢复，执行前必须确认
 - 好友 ≠ 特别关注：特别关注（星标）列表走 `relation list-my-followings`，好友关系走 `+friend-list`，两者互不包含，禁止互路由
-
-## 自动化脚本
-
-| 脚本 | 场景 | 用法 |
-|------|------|------|
-| [contact_dept_members.py](../scripts/contact_dept_members.py) | 按部门名称搜索并列出所有成员 | `python contact_dept_members.py --query "技术部"` |

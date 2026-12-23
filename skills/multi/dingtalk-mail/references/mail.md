@@ -185,6 +185,19 @@ Flags:
 | `total` | `int32` | 符合条件的总邮件数 |
 | `nextCursor` | `string` | 下一页游标，传入 `--cursor` 翻页；值为 `$` 表示已到达列表尾部 |
 
+### 今日未读
+
+先用 `dws mail mailbox list --format json` 核实组织和账号，多个邮箱无法唯一确定时先确认。按用户时区把当地今天零点和次日零点分别换算为 UTC。例如东八区 2026-03-16 的未读明细可任选一条查询。
+
+```bash
+dws mail +triage --email user@example.com --query "isRead:false AND date>=2026-03-15T16:00:00Z AND date<2026-03-16T16:00:00Z" --limit 20 --format json
+dws mail +search-mail --email user@example.com --query "isRead:false AND date>=2026-03-15T16:00:00Z AND date<2026-03-16T16:00:00Z" --size 20 --format json
+```
+
+- 仅查某文件夹时，按真实 ID 补 `AND folderId:2`（示例 ID）。指定查询条件后不要假定只搜收件箱。文件夹的 `unreadItemCount` 是该文件夹全部未读数，不能代替今日命中数。
+- 每页 1–100 条，默认 20。保持账号和 KQL 不变，按 `meta.pagination.next_token` 或 `nextCursor` 续传 `--cursor`。按请求上限展示 `messages` 的主题、发件人和时间，需最新时在完整候选中按时间降序选取。
+- 达到上限只报告已读范围。仅业务成功、确认读完且集合明确为空才报 0。中断保留已读和 `partialResult`，缺少终页证据、游标异常或失败时总数未知。
+
 ### 搜索邮件 (KQL 语法)
 ```
 Usage:
@@ -286,6 +299,14 @@ Flags:
 > **注意：** 如果某个邮件 ID 获取失败，整个命令会报错并中止。建议先通过 `message search` 或 `message list` 确认邮件 ID 有效后再批量获取。
 
 ### 发送邮件
+
+带抄送的邮件分四步处理。
+
+1. **预览**。核实发件账号和全部收件、抄送地址，多人用英文逗号分隔。展示主题、正文、附件和收件范围，此时未发送。仅要求预览时到此停止。
+2. **确认**。取得针对本次完整预览的明确同意，任何变化均重新预览并确认。
+3. **提交**。按确认内容执行一次，例如 `dws mail message send --from user@example.com --to colleague@example.com --cc team@example.com --subject "周报" --content "本周进展" --format json`。正文用 `--content`，兼容旧 `--body`。受理回执不能证明发送成功。
+4. **回读**。用原发件邮箱和返回的 `internetMessageId` 执行 `dws mail message verify --email user@example.com --internet-message-id <internetMessageId> --format json`，不能替换为普通 `messageId`。核对邮件和 `sendStatus`。仅 `success` 报发送成功，`partial_success` 报部分成功，`posting` 报投递中，`none` 和 `failed` 分别报未发送和失败。无 ID、超时、`unknown` 或核验失败先查证，禁止直接重发。
+
 ```
 Usage:
   dws mail message send [flags]
