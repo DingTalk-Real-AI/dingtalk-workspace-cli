@@ -10,10 +10,11 @@ from pathlib import Path
 from unittest import mock
 
 
-SCRIPTS_DIR = Path(__file__).resolve().parent
-SKILL_DIR = SCRIPTS_DIR.parent
+SKILL_DIR = Path(__file__).resolve().parents[2] / 'skills/multi/dingtalk-minutes'
+SCRIPTS_DIR = SKILL_DIR / 'scripts'
 SKILL_FILE = SKILL_DIR / 'SKILL.md'
 REFERENCES_DIR = SKILL_DIR / 'references'
+sys.dont_write_bytecode = True
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 

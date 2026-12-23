@@ -2,6 +2,7 @@
 
 `skills/multi` 是产品与共享 Skill 的源目录。安装行为见
 [DWS 预制 Skill 安装与升级 RFC](rfc-skill-installation-and-upgrade.md)。
+正文边界、分页判据、写前确认和脚本清单见 [Skill 工程指南](skill-engineering-guide.md)。
 
 ## 1. 产品 Skill 目录
 

@@ -1,16 +1,39 @@
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-SCRIPT = Path(__file__).with_name('format_timestamp.py')
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / 'skills/multi/dingtalk-minutes/scripts/format_timestamp.py'
 
 
 class FormatTimestampTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.env = os.environ.copy()
+        # Native Windows Python may lack the IANA database. Use the Go
+        # toolchain's real TZif files for the child process in that case.
+        zones = ('Asia/Shanghai', 'America/New_York', 'UTC')
+        try:
+            for zone in zones:
+                ZoneInfo(zone)
+        except ZoneInfoNotFoundError:
+            if not os.environ.get('GOROOT'):
+                raise
+            directory = tempfile.TemporaryDirectory()
+            cls.addClassCleanup(directory.cleanup)
+            with zipfile.ZipFile(Path(os.environ['GOROOT']) / 'lib/time/zoneinfo.zip') as db:
+                db.extractall(directory.name, members=zones)
+            cls.env['PYTHONTZPATH'] = directory.name
+
     def run_script(self, *args):
-        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=self.env)
 
     def test_seconds_milliseconds_and_observed_date(self):
         for raw, unit in [('1783906929', 's'), ('1783906929000', 'ms')]:
