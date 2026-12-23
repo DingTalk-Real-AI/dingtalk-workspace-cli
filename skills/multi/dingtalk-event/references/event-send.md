@@ -1,15 +1,23 @@
 # 给当前用户发送本地事件
 
-在接收端运行 `dws event consume user_local_event` 监听全部类型。若只关注磁盘告警，使用以下命令并等待订阅就绪。
+本地脚本或程序可以发送自定义事件，例如任务完成、状态变化、监控告警。业务类型由发送方定义。
+
+在接收端运行 `dws event consume user_local_event` 监听全部类型。若只关注某一类型，可以按 `type` 过滤。以下以磁盘告警为例，发送前等待订阅就绪。
 
 ```sh
 dws event consume user_local_event --filter-json '{"type":"disk_alert"}'
 ```
 
-在发送端使用同一组织的登录账号。以下命令会将告警上传到服务端，只能发给当前用户。加 `--dry-run` 可先预览。
+在发送端使用同一组织的登录账号，将本地事件上报服务端并投递给当前用户。加 `--dry-run` 可先预览。
 
 ```sh
 dws event send-local --type disk_alert --type-description '磁盘使用率达到阈值' --message '根分区使用率已达 95%' --data '{"device":"mbp"}'
+```
+
+也可以发送任务完成事件。接收端监听全部类型，或按 `task_completed` 过滤。
+
+```sh
+dws event send-local --type task_completed --type-description '本地任务完成' --message '构建任务执行成功'
 ```
 
 前三项必填，`--data` 可省略或提供 JSON 对象、`@file`、`-`。可选 `--occurred-at` 使用带时区的 ISO 8601 时间。脚本重试时用 `--event-id` 指定原 ID 并保持内容一致。用回执的 `bizId` 对照接收端的 `payload.bizid`。事件内容在 `payload.body` 中。接纳回执不能证明送达。收到 429 时退避，413 时缩小整个请求。未开放时不要改用应用身份重试。

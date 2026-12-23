@@ -29,12 +29,13 @@ func newEventSendLocalCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 		flags = globalFlags[0]
 	}
 	const example = `dws event send-local --type disk_alert --type-description '磁盘使用率达到阈值' --message '根分区使用率已达 95%' --dry-run`
+	const taskExample = `dws event send-local --type task_completed --type-description '本地任务完成' --message '构建任务执行成功' --dry-run`
 	return helpers.NewLeafCommand(helpers.LeafSpec{
 		Use: "send-local", Short: "使用当前登录身份给自己发送本地事件",
-		Long:    "将 user_local_event 上报到服务端，按订阅投递给当前用户。先运行 dws event consume user_local_event 监听。\n重试请沿用原 --event-id 和原内容。ACCEPTED 和 DUPLICATE 表示已接纳，送达需核对订阅端。\n--dry-run 仅预览，不读取凭证、文件或标准输入。",
-		Example: "  " + example, OutputRollout: output.RolloutUnifiedActive,
+		Long:    "将本地脚本或程序产生的自定义事件（如任务完成、状态变化、监控告警）以 user_local_event 上报到服务端，按订阅投递给当前用户。先运行 dws event consume user_local_event 监听。\n重试请沿用原 --event-id 和原内容。ACCEPTED 和 DUPLICATE 表示已接纳，送达需核对订阅端。\n--dry-run 仅预览，不读取凭证、文件或标准输入。",
+		Example: "  " + example + "\n  " + taskExample, OutputRollout: output.RolloutUnifiedActive,
 		Flags: []helpers.LeafFlag{
-			{Name: "type", Bind: "type", Usage: "业务类型，例如 disk_alert", Required: true, MarkRequired: true, Trim: true},
+			{Name: "type", Bind: "type", Usage: "业务类型，例如 task_completed、disk_alert", Required: true, MarkRequired: true, Trim: true},
 			{Name: "type-description", Bind: "typeDescription", Usage: "该类事件的含义和触发条件", Required: true, MarkRequired: true, Trim: true},
 			{Name: "message", Bind: "message", Usage: "本次事件的具体描述", Required: true, MarkRequired: true, Trim: true},
 			{Name: "data", Bind: "data", Usage: "可选 JSON 对象，支持 @file 和 - 读取标准输入", Trim: true, OmitEmpty: true},
@@ -46,7 +47,7 @@ func newEventSendLocalCommand(globalFlags ...*GlobalFlags) *cobra.Command {
 			Identity:    contract.ToolIdentitySpec{ProductID: "event", Name: "send-local", CanonicalPath: "event.send-local", CLIPath: "event send-local", PrimaryCLIPath: "event send-local"},
 			Description: "使用当前用户身份向服务端上报个人本地事件",
 			Interface:   &contract.InterfaceSpec{Mode: contract.InterfaceModeComposite, Availability: contract.InterfaceAvailable, Reason: "Resolve the current user and submit one POST /dws/event/send request."},
-			Selection:   contract.SelectionSpec{AgentSummary: "发送本机脚本触发的个人告警", UseWhen: []string{"把本地事件发送给当前用户"}, AvoidWhen: []string{"企业应用事件用 event send"}, Examples: []string{example}},
+			Selection:   contract.SelectionSpec{AgentSummary: "发送本地脚本或程序产生的自定义事件给当前用户", UseWhen: []string{"上报本地任务完成、状态变化、监控告警等自定义事件"}, AvoidWhen: []string{"企业应用事件用 event send"}, Examples: []string{example, taskExample}},
 			Parameters:  []contract.ParamDecl{{Name: "type", Property: "type"}, {Name: "type-description", Property: "typeDescription"}, {Name: "message", Property: "message"}, {Name: "data", Property: "data"}, {Name: "event-id", Property: "eventId"}, {Name: "occurred-at", Property: "occurredAt"}},
 			Result: &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 				DataSchema: json.RawMessage(`{"oneOf":[

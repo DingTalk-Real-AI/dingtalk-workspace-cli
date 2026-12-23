@@ -1,6 +1,6 @@
 ---
 name: dingtalk-event
-description: 本地告警发送与订阅、企业自建应用三方事件发送与个人 IM 等事件监听。Use when 本地脚本告警、发送三方事件或监听消息/@我/某人/某群/全部消息、已读/撤回/reaction、群成员加入/群成员退出、审批任务创建/完成/转交、审批实例发起/抄送/终止/完成、VoIP 通话邀请、待办创建/更新/删除、新邮件、日程创建/新增参与/修改/取消、好友申请/添加、员工职位/部门变更、听记创建/纪要生成、互动卡片回调、AI 表格对象、文档节点/评论/成员/共享范围、监听宜搭审批/普通表单变化、会议开始/入会/结束/邀请，或发现应用事件、查询 Schema、消费事件。前缀：dws event。
+description: 本地事件发送与订阅、企业自建应用三方事件发送与个人 IM 等事件监听。Use when 本地脚本或程序发送/订阅自定义事件（任务完成、状态变化、监控告警等）、发送三方事件或监听消息/@我/某人/某群/全部消息、已读/撤回/reaction、群成员加入/群成员退出、审批任务创建/完成/转交、审批实例发起/抄送/终止/完成、VoIP 通话邀请、待办创建/更新/删除、新邮件、日程创建/新增参与/修改/取消、好友申请/添加、员工职位/部门变更、听记创建/纪要生成、互动卡片回调、AI 表格对象、文档节点/评论/成员/共享范围、监听宜搭审批/普通表单变化、会议开始/入会/结束/邀请，或发现应用事件、查询 Schema、消费事件。前缀：dws event。
 metadata:
   cli_version: ">=0.2.14"
   category: product
@@ -15,7 +15,7 @@ metadata:
 
 个人事件以外，应用事件经远端目录发现（见 [应用事件参考](references/event-app.md)）；消息、审批、待办、日程操作分别走 `dingtalk-chat`、`dingtalk-misc`、`dingtalk-todo`、`dingtalk-calendar`。
 
-本地脚本用 `dws event send-local` 给当前用户发送告警，监听 `user_local_event`；企业自建应用用 `dws event send` 上报三方事件，见[发送参考](references/event-send.md)。
+本地脚本或程序用 `dws event send-local` 给当前用户发送自定义事件，接收端监听 `user_local_event` 并可按业务类型过滤；企业自建应用用 `dws event send` 上报三方事件，见[发送参考](references/event-send.md)。
 
 <!-- dws-intent: event.listen.im -->消息、reaction、已读和撤回的默认监听入口是 `dws event +listen-im`；
 只有群生命周期、Filter DSL、原始 envelope 或底层订阅控制才使用 `event consume`。
@@ -45,7 +45,7 @@ metadata:
 | 听记创建/纪要生成 | <!-- dws-intent: event.listen.minutes -->`dws event consume`，见 [听记参考](references/event-minutes.md) |
 | AI 表格记录/字段/视图/内部表/仪表盘增删改 | `dws event consume`，先用 `event list --category aitable`，见 [AI 表格参考](references/event-aitable.md) |
 | 应用事件发现 → 事件 Schema → 消费 | [event-app.md](references/event-app.md)：`event list --category appEvent`、`event schema`、`event consume` |
-| 本地脚本告警 | 先用 `dws event consume user_local_event` 监听，再用 `dws event send-local` 发送，见[发送参考](references/event-send.md) |
+| 发送或订阅本地事件（任务完成、状态变化、监控告警等） | 先用 `dws event consume user_local_event` 监听，再用 `dws event send-local` 发送，见[发送参考](references/event-send.md) |
 | 企业自建应用上报三方事件 | `dws event send`，见 [发送参考](references/event-send.md) |
 | 会议开始/入会/结束 | `dws event consume user_meeting_started user_meeting_member_joined user_meeting_ended --flatten -f ndjson` |
 | 接收会议邀请 | <!-- dws-intent: event.listen.meeting.invited -->`dws event +listen-meeting-invited`，见 [会议参考](references/event-meeting.md) |
