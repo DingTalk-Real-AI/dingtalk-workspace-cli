@@ -21,6 +21,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
 )
 
@@ -78,7 +79,7 @@ var ListFollowings = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(followings), "followings": followings})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(followings), "followings": followings}, true))
 	},
 }
 
@@ -173,7 +174,7 @@ var SearchUser = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(users), "users": users})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(users), "users": users}, true))
 	},
 }
 
@@ -275,9 +276,9 @@ var SearchMobile = shortcut.Shortcut{
 			return err
 		}
 		if !found {
-			return rt.Output(map[string]any{"count": 0, "users": []map[string]any{}})
+			return rt.Output(collabpaging.Single(map[string]any{"count": 0, "users": []map[string]any{}}, true))
 		}
-		return rt.Output(map[string]any{"count": 1, "users": []map[string]any{user}})
+		return rt.Output(collabpaging.Single(map[string]any{"count": 1, "users": []map[string]any{user}}, true))
 	},
 }
 
@@ -327,7 +328,7 @@ var ListRoles = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(roles), "roles": roles})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(roles), "roles": roles}, true))
 	},
 }
 
@@ -482,7 +483,7 @@ var ListRoleMembers = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(members), "members": members})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(members), "members": members}, true))
 	},
 }
 
@@ -614,7 +615,7 @@ var ListSubDepts = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(depts), "depts": depts})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(depts), "depts": depts}, true))
 	},
 }
 
@@ -737,7 +738,7 @@ var ListDeptMembers = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		return rt.Output(map[string]any{"count": len(members), "members": members})
+		return rt.Output(collabpaging.Single(map[string]any{"count": len(members), "members": members}, true))
 	},
 }
 

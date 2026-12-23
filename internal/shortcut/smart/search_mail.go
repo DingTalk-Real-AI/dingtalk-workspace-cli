@@ -21,6 +21,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 // SearchMail: search a mailbox by keyword and project a compact list in one step.
@@ -82,7 +83,7 @@ var SearchMail = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "query", Type: shortcut.FlagString, Desc: "KQL 搜索表达式（如 subject:周报、from:alice、folderId:2），不能为空", Required: true},
+		{Name: "query", Type: shortcut.FlagString, Desc: "纯关键词自动按主题或正文匹配，也支持 KQL 搜索表达式（如 subject:周报、from:alice、folderId:2），不能为空", Required: true},
 		{Name: "email", Type: shortcut.FlagString, Desc: "要搜索的邮箱地址（可选，默认取你绑定的第一个邮箱）", Required: false},
 		{Name: "size", Type: shortcut.FlagString, Desc: "返回条数上限（可选，默认 20；显式提供时必须是 1-100 之间的整数）", Required: false},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，取自上一页 nextCursor", Required: false},
@@ -125,40 +126,25 @@ var SearchMail = shortcut.Shortcut{
 		// call in helpers.messageSearch; size is passed as a string.
 		args := map[string]any{
 			"email": email,
-			"query": rt.Str("query"),
+			"query": smartMailKQL(rt.Str("query")),
 			"size":  size,
 		}
-		if rt.Changed("cursor") {
-			args["cursor"] = rt.Str("cursor")
-		}
-		data, err := rt.CallMCPData("mail", "search_emails", args)
-		if err != nil {
-			return err
-		}
-
-		// Step 3 — project each message to a compact record.
-		messages, err := smartMailSearchRows(data, "mail/search_emails")
-		if err != nil {
-			return err
-		}
-		out := make([]map[string]any, 0, len(messages))
-		for _, m := range messages {
-			from, err := searchMailFrom(m)
-			if err != nil {
-				return err
+		return smartMailSearchPages(rt, args, func(messages collabpaging.Rows) (collabpaging.Rows, error) {
+			out := make([]map[string]any, 0, len(messages))
+			for _, m := range messages {
+				from, err := searchMailFrom(m)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, map[string]any{
+					"subject":   searchMailFirstString(m, "subject", "title", "topic"),
+					"from":      from,
+					"date":      searchMailFirstAny(m, "date", "sentDate", "receivedDate", "sentTime", "internalDate", "createTime"),
+					"messageId": searchMailFirstString(m, "messageId", "id", "mailId", "emailId", "internetMessageId"),
+				})
 			}
-			out = append(out, map[string]any{
-				"subject":   searchMailFirstString(m, "subject", "title", "topic"),
-				"from":      from,
-				"date":      searchMailFirstAny(m, "date", "sentDate", "receivedDate", "sentTime", "internalDate", "createTime"),
-				"messageId": searchMailFirstString(m, "messageId", "id", "mailId", "emailId", "internetMessageId"),
-			})
-		}
-		complete, next, err := smartMailPage(data, "mail/search_emails", "", rt.Str("cursor"))
-		if err != nil {
-			return err
-		}
-		return smartMailOutputPage(rt, "messages", out, complete, next)
+			return out, nil
+		})
 	},
 }
 
@@ -292,6 +278,7 @@ func searchMailFirstAny(m map[string]any, keys ...string) any {
 }
 
 func init() {
+	collabpaging.Enable(&SearchMail)
 	hardenSmartMail(&SearchMail, "messages", "严格校验的邮件搜索摘要")
 	shortcut.Register(SearchMail)
 }

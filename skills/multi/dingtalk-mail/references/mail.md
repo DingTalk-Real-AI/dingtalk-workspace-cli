@@ -1,5 +1,11 @@
 # 邮箱 (mail) 命令参考
 
+## 快捷列表与关键词
+
+`dws mail +folder-list`、`+thread-list`、`+tag-list`、`+template-list` 和 `+contact-list` 省略 `--email` 时使用当前身份绑定的首个邮箱。指定其他邮箱时显式传入地址。`+folder-list` 会拒绝空字符串或仅含空白字符的 `--email` 值。
+
+`dws mail +search-mail --query "测试"` 和 `+triage --query "测试"` 自动把纯关键词转成带引号的主题或正文查询，已有 KQL 表达式直接传递。需要多页时加 `--page-all --page-limit 3`。检查 `complete`、`stopReason` 和 `warnings`，中途失败只引用 `partialResult` 的已读邮件。
+
 ## 命令速查目录
 
 | 命令 | 功能简述 |

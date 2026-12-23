@@ -62,6 +62,8 @@ dws minutes <group> <leaf> --help
 | `minutes list shared` | 共享给我的 | 单页接口；继续读取必须透传真实 cursor/nextToken |
 | `minutes list all` | 后端 noLimit 视图 | 不能仅凭该端点宣称等于完整 `mine + shared` |
 
+无筛选条件的 `dws minutes +search` 默认列出最近听记。预览不能证明全量。`--page-limit` 必须配合 `--page-all` 使用。`--scope all --page-all --page-limit 3` 会分别读取 `mine` 和 `shared`，每个范围最多 3 页。核对 `complete`、`stopReason` 和 `warnings`，中途失败从 `partialResult` 查看已读听记。
+
 完整检索优先用 `+search --page-all` 或 `+list-* --page-all`。这些 Shortcut 使用统一结果信封：业务集合与范围完整性位于 `data.scope/count/minutes/pages/complete`，端点耗尽与续页信息位于 `meta.pagination.endpoint_exhausted/next_token`。原子列表只有一页，必须解析真实 `itemList`，不能把未知响应形态当空数组。
 
 定位规则：

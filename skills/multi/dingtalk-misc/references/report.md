@@ -28,7 +28,7 @@ Report 查询优先使用下方严格 Shortcut；它们会校验响应、稳定 
 | 在线文档里的周报模板 | `dws doc` | 不要当成 Report 日志模板 |
 | 用户明确要求转发到聊天 | Report 提交后再按用户指定目标协作 | 不要把“提交日志”默认解释成发消息 |
 
-在明确的 Report 时间窗内返回空列表，表示该范围内没有可用结果。应如实报告并停止；除非用户明确要求扩大范围或跨产品搜索，否则不要自行探测其它产品或旧文件。
+在明确的 Report 时间窗内读完全部分页并返回空列表，表示该范围内没有可用结果。应如实报告并停止；除非用户明确要求扩大范围或跨产品搜索，否则不要自行探测其它产品或旧文件。
 
 ## Golden Routes
 
@@ -36,7 +36,7 @@ Report 查询优先使用下方严格 Shortcut；它们会校验响应、稳定 
 |---|---|---|
 | 列出收到的日志 | `dws report +inbox-list --start <ISO> --end <ISO> --cursor 0 --size 20 --format json` | 从返回的 `reports[]` 使用稳定 `reportId`；模板名筛选在当前返回页本地完成 |
 | 按发件人列出收到的日志 | 先 `dws aisearch person --query "<姓名>" --dimension name --format json`，再 `dws report +inbox-list --start <ISO> --end <ISO> --sender-user-ids <USER_ID> --cursor 0 --size 20 --format json` | 只过滤当前 profile 的收件箱；人员零命中或多候选时停止并消歧，禁止默认选择第一项或改查他人的发件箱 |
-| 列出自己发出的日志 | `dws report +outbox-list --start <ISO> --end <ISO> --template-name <NAME> --cursor 0 --size 20 --format json` | 创建/修改时间窗最多 20 天；模板明确时服务端过滤 |
+| 列出自己发出的日志 | `dws report +outbox-list --start <ISO> --end <ISO> --template-name <NAME> --cursor 0 --size 20 --format json` | 创建/修改范围最长 180 天，按 20 天自动分窗；模板明确时服务端过滤 |
 | 自己最近一篇日志详情 | `dws report +report-latest --format json` | 需要模板关键词时加 `--keyword <TEXT>` |
 | 搜索模板 | `dws report +template-search --query <TEXT> --format json` | 返回当前用户模板中的匹配项和稳定 `templateId` |
 | 完整列出可用模板 | `dws report template list --format json` | 只投影名称/ID再输出，避免大对象导致截断；“全部”必须有完整性证据 |
@@ -66,6 +66,8 @@ Report 查询优先使用下方严格 Shortcut；它们会校验响应、稳定 
 <!-- VISIBLE_SHORTCUTS_END -->
 
 ## 收件箱：范围、筛选与分页
+
+`dws report +inbox-list` 默认近 7 天，指定时间时同时给出起止值。收发箱均按 20 天分窗，从最近的窗口开始，超过 180 天返回参数错误。要取全部记录加 `--page-all`，指定页数用 `--page-all --page-limit 10`。检查 `complete`、`stopReason` 和 `warnings`。若窗口内还有下一页，游标只适用于当前窗口，换窗从 0 开始。中途失败时 `partialResult` 只代表已读范围。`+scheduled-list` 同样支持 `--page-all --page-limit 3`，仅查询未发送的定时日志。
 
 1. 把“最近 N 天”“今天”等自然语言按 `Asia/Shanghai` 转成带 `+08:00` 的 ISO-8601 起止时间。
 2. 按发件人筛选时，先用 `aisearch person` 在同一 profile 下解析稳定 `userId/staffId`，再把唯一 ID 传给 `--sender-user-ids`；零命中、多候选或身份不完整时停止并消歧，禁止选择第一项。

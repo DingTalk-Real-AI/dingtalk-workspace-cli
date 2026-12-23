@@ -781,7 +781,10 @@ func TestCrossPlatformCoverageAttendancePaginationLivesInEnvelopeMeta(t *testing
 	if !ok || data["count"] != float64(1) {
 		t.Fatalf("business data=%#v", envelope["data"])
 	}
-	for _, forbidden := range []string{"complete", "limit", "nextOffset", "nextPage", "totalCount", "totalPage"} {
+	if data["complete"] != false || data["stopReason"] != "single_page" || data["warnings"] == nil {
+		t.Fatalf("missing paging outcome: %#v", data)
+	}
+	for _, forbidden := range []string{"limit", "nextOffset", "nextPage", "totalCount", "totalPage"} {
 		if _, present := data[forbidden]; present {
 			t.Errorf("pagination field %q leaked into business data", forbidden)
 		}
@@ -1110,7 +1113,8 @@ func TestCrossPlatformCoverageAttendanceChangedValidators(t *testing.T) {
 	}{
 		{"check result valid", CheckResult, map[string]string{"users": "u1", "start": "2026-01-01", "end": "2026-01-31", "limit": "1", "offset": "0"}, true},
 		{"check record valid", CheckRecord, map[string]string{"users": "u1", "start": "2026-01-01", "end": "2026-01-31"}, true},
-		{"approve empty users", ListApprove, map[string]string{"types": "leave", "start": "2026-01-01", "end": "2026-01-31"}, false},
+		{"approve omitted users", ListApprove, map[string]string{"types": "leave", "start": "2026-01-01", "end": "2026-01-31"}, true},
+		{"approve duplicate users", ListApprove, map[string]string{"users": "u,u", "types": "leave", "start": "2026-01-01", "end": "2026-01-31"}, false},
 		{"approve empty types", ListApprove, map[string]string{"users": "u1", "start": "2026-01-01", "end": "2026-01-31"}, false},
 		{"approve invalid start", ListApprove, map[string]string{"users": "u1", "types": "leave", "start": "bad", "end": "2026-01-31"}, false},
 		{"approve invalid end", ListApprove, map[string]string{"users": "u1", "types": "leave", "start": "2026-01-01", "end": "bad"}, false},

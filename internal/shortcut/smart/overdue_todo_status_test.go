@@ -45,12 +45,16 @@ func TestCrossPlatformCoverageOverdueTodoStatus(t *testing.T) {
 		}
 	}
 
-	var got map[string][]map[string]any
+	var got struct {
+		Complete   bool             `json:"complete"`
+		StopReason string           `json:"stopReason"`
+		Overdue    []map[string]any `json:"overdue"`
+	}
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("decode output: %v (output %s)", err, out.String())
 	}
 	want := []map[string]any{{"subject": "Review", "dueTime": float64(1234), "taskId": "open"}}
-	if !reflect.DeepEqual(got["overdue"], want) {
-		t.Errorf("got %s, want overdue %v", out.String(), want)
+	if !got.Complete || got.StopReason != "complete" || !reflect.DeepEqual(got.Overdue, want) {
+		t.Errorf("got %s, want complete overdue %v", out.String(), want)
 	}
 }

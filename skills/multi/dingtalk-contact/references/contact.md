@@ -2,6 +2,8 @@
 
 ## 快捷命令身份与结果
 
+`dws contact +friend-list` 和 `+friend-request-list` 默认单页。读取前两页用 `--page-all --page-limit 2`，续页使用同一身份的 `--cursor`。看 `complete`、`stopReason` 和 `warnings` 区分终页与截断，中断时 `partialResult` 不能作为完整名单。
+
 - `contact +list-dept-members --depts -1` 可查询资料中明确标为 `-1` 的根部门。传入已确认的非零整数部门 ID。 `0`、非整数和重复 ID 会返回 `validation`（退出码 3）。
 - `contact +org/+team` 使用用户资料中的主部门 ID，支持 `-1`。按名称解析部门时，同 ID 同名候选合并，并提示核对同 ID 异名或同名异 ID 的结果。
 

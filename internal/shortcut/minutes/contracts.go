@@ -20,7 +20,7 @@ func minutesListResult() *contract.ResultSpec {
 			contract.ResultOutcomeSuccess,
 			contract.ResultOutcomeFailure,
 		},
-		DataSchema: json.RawMessage(`{"type":"object","description":"带范围与完整性证据的听记列表","properties":{"scope":{"type":"string","description":"本次列表的产品范围"},"count":{"type":"integer","description":"本次返回的去重听记数量"},"scannedCount":{"type":"integer","description":"标题过滤前扫描到的去重听记数量"},"minutes":{"type":"array","description":"稳定投影后的听记条目","items":{"type":"object","description":"包含稳定 taskUuid 的听记条目","additionalProperties":true,"properties":{"orgName":{"type":"string","description":"列表原样提供的组织显示名，不证明资源所有权或当前执行组织"},"flashUserInfo":{"type":"object","description":"服务端闪记用户显示信息，不等同已验证创建者或所有者","properties":{"name":{"type":"string","description":"原始 flashUserInfo.name 显示名"}},"additionalProperties":false}}}},"pages":{"type":"integer","description":"本次实际读取的页数"},"complete":{"type":"boolean","description":"是否已证明目标产品范围完整"},"nextAction":{"type":"string","description":"当前结果不完整时的安全继续方式"},"scopeLedger":{"type":"array","description":"accessible 聚合时各范围的完整性台账","items":{"type":"object","description":"一个底层范围的分页与结果状态","additionalProperties":true}}},"required":["scope","count","minutes","pages","complete"],"additionalProperties":true}`),
+		DataSchema: json.RawMessage(`{"type":"object","description":"带范围与完整性证据的听记列表","properties":{"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"scope":{"type":"string","description":"本次列表的产品范围"},"count":{"type":"integer","description":"本次返回的去重听记数量"},"scannedCount":{"type":"integer","description":"标题过滤前扫描到的去重听记数量"},"minutes":{"type":"array","description":"稳定投影后的听记条目","items":{"type":"object","description":"包含稳定 taskUuid 的听记条目","additionalProperties":true,"properties":{"orgName":{"type":"string","description":"列表原样提供的组织显示名，不证明资源所有权或当前执行组织"},"flashUserInfo":{"type":"object","description":"服务端闪记用户显示信息，不等同已验证创建者或所有者","properties":{"name":{"type":"string","description":"原始 flashUserInfo.name 显示名"}},"additionalProperties":false}}}},"pages":{"type":"integer","description":"本次实际读取的页数"},"complete":{"type":"boolean","description":"是否已证明目标产品范围完整"},"nextAction":{"type":"string","description":"当前结果不完整时的安全继续方式"},"scopeLedger":{"type":"array","description":"accessible 聚合时各范围的完整性台账","items":{"type":"object","description":"一个底层范围的分页与结果状态","additionalProperties":true}}},"required":["scope","count","minutes","pages","complete"],"additionalProperties":true}`),
 	}
 }
 
@@ -108,6 +108,12 @@ func withMinutesListResult(decl corecmd.ContractDecl) corecmd.ContractDecl {
 // metadata separate. Legacy projection is retained for defensive direct use,
 // while the five published Minutes pagination routes use the unified result.
 func outputMinutesListResult(rt *shortcut.RuntimeContext, payload map[string]any, result minutesListCollection, readErr error) error {
+	if readErr != nil && result.Pages > 0 {
+		if _, aggregate := payload["scopeLedger"]; aggregate {
+			delete(payload, "nextToken")
+		}
+		return shortcut.PagedReadFailure(rt, readErr, payload)
+	}
 	if !output.UsesUnifiedResult(rt.Command()) {
 		if err := rt.Output(payload); err != nil {
 			return err
@@ -125,53 +131,16 @@ func outputMinutesListResult(rt *shortcut.RuntimeContext, payload map[string]any
 
 	meta := &output.Meta{Count: output.NewCount(len(result.Rows))}
 	pagination, paginationErr := output.NewPagination(result.EndpointExhausted, result.NextToken)
-	_, aggregateResult := payload["scopeLedger"]
-	if readErr != nil && aggregateResult {
-		// The token belongs to one internal mine/shared leg and cannot be passed
-		// safely to the public aggregate command's --cursor flag.
-		pagination = nil
-		paginationErr = fmt.Errorf("aggregate pagination cannot publish an internal scope cursor")
-	}
 	if paginationErr == nil {
 		pagination.Pages = result.Pages
 		pagination.Items = len(result.Rows)
 		meta.Pagination = pagination
-	}
-	if readErr != nil {
-		details := map[string]any{
-			"pages":     result.Pages,
-			"itemCount": len(result.Rows),
-			"cause":     readErr.Error(),
-		}
-		if result.NextToken != "" && !aggregateResult {
-			details["nextToken"] = result.NextToken
-		}
-		options := []output.ResultOption{output.WithMeta(meta)}
-		hint := "使用 meta.pagination.next_token 继续读取；若该字段缺失，请从未完成的范围首页重试。"
-		if paginationErr != nil {
-			meta.Pagination = nil
-			hint = "当前聚合范围没有可安全复用的公开 cursor；请重新执行同一条 --page-all 命令。"
-		}
-		return output.StoreResult(rt.Command().Context(), output.Failure(&output.ErrorInfo{
-			Type:             "api",
-			Subtype:          "minutes_pagination_incomplete",
-			Message:          fmt.Sprintf("听记分页读取不完整：已读取 %d 页、%d 条听记", result.Pages, len(result.Rows)),
-			Hint:             hint,
-			Operation:        "minutes/list_by_keyword_and_time_range",
-			Origin:           "mcp",
-			Stage:            "pagination",
-			ExecutionStarted: boolPointer(true),
-			Details:          details,
-			TechnicalDetail:  readErr.Error(),
-		}, options...))
 	}
 	if paginationErr != nil {
 		return fmt.Errorf("minutes pagination result is invalid: %w", paginationErr)
 	}
 	return output.StoreResult(rt.Command().Context(), output.Success(business, output.WithMeta(meta)))
 }
-
-func boolPointer(value bool) *bool { return &value }
 
 func withMinutesRecordResult(decl corecmd.ContractDecl) corecmd.ContractDecl {
 	decl.Result = minutesRecordResult()

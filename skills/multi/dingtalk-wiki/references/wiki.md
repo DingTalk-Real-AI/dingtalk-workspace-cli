@@ -1,5 +1,7 @@
 # Wiki 空间、分页与动态参考
 
+空间、节点、节点搜索、动态列表默认单页。取前两页用 `--page-all --page-limit 2`，不要单传 `--page-limit`。检查 `complete`、`stopReason` 和 `warnings`，中断时保留 `partialResult`，没有安全续页游标时不要自行构造。
+
 只在根 Skill 的 Golden Route 不足时读取相关章节。节点写操作和成员管理分别读取对应 operation reference。
 
 ## 空间定位
@@ -34,10 +36,10 @@ dws wiki +node-list --workspace <ID> --page-all --max-items 500 --format json
 dws wiki +feed-list --workspace <ID> --page-all --format json
 ```
 
-- `--page-all` 才启用自动翻页；`--max-items/--page-delay` 必须配合它使用，`--page-limit` 只在自动翻页时生效。
+- `--page-limit`、`--max-items` 和 `--page-delay` 都必须配合 `--page-all` 使用。`--page-limit` 至少为 1，单独传入会报参数错误。
 - `autoPageComplete=true` 且 endpoint exhausted 才表示端点取完。
 - 达到 `--max-items` 返回部分结果，标记 `autoPageComplete=false`、`autoPageStopReason=max_items`，不能宣称全量。
-- 达到 `--page-limit` 返回 `page_limit_reached` 错误，不返回累计结果或续页游标；需要继续时提高页数上限重新查询。
+- 达到 `--page-limit` 后仍有下一页时，返回 `page_limit_reached` 错误。`partialResult` 保留已读结果，可将其中的 `retryCursor` 传给 `--cursor` 继续查询。
 - 游标缺失、停滞、循环或后续页失败均不能返回“全部”。
 - `+node-search` 默认保留服务端单页 cursor；需要完整命中集时加 `--page-all`，由 Shortcut 沿真实 cursor 自动续页。游标缺失、停滞、循环或后续页失败均不能报告完整结果。
 

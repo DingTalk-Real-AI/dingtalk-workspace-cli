@@ -24,6 +24,7 @@
 package attendance
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -36,6 +37,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
 )
 
@@ -244,14 +246,14 @@ var CheckResult = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "用户 ID 列表不能为空，逗号分隔，最多 100 个且不能重复；兼容 --user，两种写法不可同时提供", Required: true, Aliases: []string{"user"}, AliasesVisible: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，用户 ID 列表不能为空，逗号分隔，最多 100 个且不能重复；兼容 --user，两种写法不可同时提供", Aliases: []string{"user"}, AliasesVisible: true},
 		{Name: "start", Type: shortcut.FlagString, Desc: "--start 必须是 YYYY-MM-DD", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月", Required: true},
 		{Name: "offset", Type: shortcut.FlagInt, Default: "0", Desc: "--offset 不能小于 0，默认 0"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "100", Desc: "--limit 必须大于 0 且不超过 1000，默认 100"},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "--users（兼容 --user）不能为空，用户 ID 不能重复，最多 100 个，两种写法不可同时提供"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users（兼容 --user）不能为空，用户 ID 不能重复，最多 100 个，两种写法不可同时提供"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "--start 必须是 YYYY-MM-DD"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "--limit 必须大于 0 且不超过 1000"},
@@ -261,8 +263,10 @@ var CheckResult = shortcut.Shortcut{
 		if rt.Changed("users") && rt.Changed("user") {
 			return fmt.Errorf("--users 与 --user 不可同时提供")
 		}
-		if err := attendanceValidateUserIDs(attendanceCheckResultUsers(rt), 100); err != nil {
-			return err
+		if rt.Changed("users") || rt.Changed("user") {
+			if err := attendanceValidateUserIDs(attendanceCheckResultUsers(rt), 100); err != nil {
+				return err
+			}
 		}
 		if err := attendanceValidateMonthRange(rt.Str("start"), rt.Str("end")); err != nil {
 			return err
@@ -277,7 +281,10 @@ var CheckResult = shortcut.Shortcut{
 	},
 	Tips: []string{`dws attendance +check-result --users userId1,userId2 --start 2026-04-01 --end 2026-04-30 --limit 50`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		users := attendanceCheckResultUsers(rt)
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
 		limit, offset := rt.Int("limit"), rt.Int("offset")
 		if limit < 1 || limit > 1000 {
 			return fmt.Errorf("--limit 必须在 1 到 1000 之间")
@@ -293,40 +300,39 @@ var CheckResult = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		params := map[string]any{
-			"QueryCheckResultRequest": map[string]any{
-				"userIds":      users,
-				"workDateFrom": from,
-				"workDateTo":   to,
-				"offset":       offset,
-				"limit":        limit,
-			},
-		}
-		data, err := rt.CallMCPData(serverWukong, "query_check_result", params)
-		if err != nil {
-			return err
-		}
-		records, err := responsecheck.RequireObjectCollection(data, serverWukong+"/query_check_result", "result")
-		if err != nil {
-			return err
-		}
-		if err := attendanceValidatePositiveIntegerIDs(records, serverWukong+"/query_check_result", "id"); err != nil {
-			return err
-		}
-		startMillis, _ := dayMillis(rt.Str("start"))
-		endMillis, _ := dateToMillis(rt.Str("end"), true)
-		if err := attendanceValidateUserAndTimeBinding(records, serverWukong+"/query_check_result", users, "userId", "workDate", startMillis, endMillis); err != nil {
-			return err
-		}
-		complete := len(records) < limit
-		extra := map[string]any{"limit": limit}
-		nextToken := ""
-		if !complete {
-			nextOffset := offset + len(records)
-			extra["nextOffset"] = nextOffset
-			nextToken = strconv.Itoa(nextOffset)
-		}
-		return attendanceOutputCollection(rt, "records", records, complete, extra, true, nextToken)
+		return collabpaging.List(rt, "records", "nextOffset", collabpaging.Options(rt, strconv.Itoa(offset)), func(ctx context.Context, token string) (collabpaging.Rows, string, error) {
+			offset, _ := strconv.Atoi(token)
+			params := map[string]any{
+				"QueryCheckResultRequest": map[string]any{
+					"userIds":      users,
+					"workDateFrom": from,
+					"workDateTo":   to,
+					"offset":       offset,
+					"limit":        limit,
+				},
+			}
+			data, err := rt.CallMCPReadDataContext(ctx, serverWukong, "query_check_result", params)
+			if err != nil {
+				return nil, "", err
+			}
+			records, err := responsecheck.RequireObjectCollection(data, serverWukong+"/query_check_result", "result")
+			if err != nil {
+				return nil, "", err
+			}
+			if err := attendanceValidatePositiveIntegerIDs(records, serverWukong+"/query_check_result", "id"); err != nil {
+				return nil, "", err
+			}
+			startMillis, _ := dayMillis(rt.Str("start"))
+			endMillis, _ := dateToMillis(rt.Str("end"), true)
+			if err := attendanceValidateUserAndTimeBinding(records, serverWukong+"/query_check_result", users, "userId", "workDate", startMillis, endMillis); err != nil {
+				return nil, "", err
+			}
+			next := ""
+			if len(records) >= limit {
+				next = strconv.Itoa(offset + len(records))
+			}
+			return records, next, nil
+		})
 	},
 }
 
@@ -371,23 +377,29 @@ var CheckRecord = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "--users 不能为空，用户 ID 不能重复，逗号分隔", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，--users 不能为空，用户 ID 不能重复，逗号分隔"},
 		{Name: "start", Type: shortcut.FlagString, Desc: "--start 必须是 YYYY-MM-DD", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月", Required: true},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "--users 不能为空，用户 ID 不能重复"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users 时不能为空，用户 ID 不能重复"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "--start 必须是 YYYY-MM-DD"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月"},
 	},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
-			return err
+		if rt.Changed("users") {
+			if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
+				return err
+			}
 		}
 		return attendanceValidateMonthRange(rt.Str("start"), rt.Str("end"))
 	},
 	Tips: []string{`dws attendance +check-record --users userId1 --start 2026-04-01 --end 2026-04-30`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
 		from, err := dayDateTime(rt.Str("start"))
 		if err != nil {
 			return err
@@ -398,7 +410,7 @@ var CheckRecord = shortcut.Shortcut{
 		}
 		data, err := rt.CallMCPData(serverWukong, "query_check_record", map[string]any{
 			"QueryCheckRecordRequest": map[string]any{
-				"userIds":       rt.StrSlice("users"),
+				"userIds":       users,
 				"checkDateFrom": from,
 				"checkDateTo":   to,
 			},
@@ -416,7 +428,7 @@ var CheckRecord = shortcut.Shortcut{
 		}
 		startMillis, _ := dayMillis(rt.Str("start"))
 		endMillis, _ := dateToMillis(rt.Str("end"), true)
-		if err := attendanceValidateUserAndTimeBinding(items, operation, rt.StrSlice("users"), "userId", "userCheckTime", startMillis, endMillis); err != nil {
+		if err := attendanceValidateUserAndTimeBinding(items, operation, users, "userId", "userCheckTime", startMillis, endMillis); err != nil {
 			return err
 		}
 		return attendanceOutputCollection(rt, "records", items, true, nil, false, "")
@@ -459,20 +471,22 @@ var ListApprove = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "--users 不能为空，用户 ID 不能重复，逗号分隔", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，--users 不能为空，用户 ID 不能重复，逗号分隔"},
 		{Name: "types", Type: shortcut.FlagStringSlice, Desc: "--types 不能为空，映射后的审批类型不能重复；overtime/加班、trip/travel/出差/外出、leave/请假、patch/补卡", Required: true},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始日期：" + helpers.AttendanceApprovalDayFormat, Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束日期：" + helpers.AttendanceApprovalDayFormat + "，且不能早于 --start", Required: true},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "--users 不能为空，用户 ID 不能重复"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users 时不能为空，用户 ID 不能重复"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"types"}, Description: "--types 不能为空，映射后的审批类型不能重复"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "开始日期：" + helpers.AttendanceApprovalDayFormat},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: "结束日期：" + helpers.AttendanceApprovalDayFormat + "，且不能早于 --start"},
 	},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
-			return err
+		if rt.Changed("users") {
+			if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
+				return err
+			}
 		}
 		start, err := helpers.ParseAttendanceApprovalDay(rt.Str("start"), time.Local)
 		if err != nil {
@@ -503,6 +517,10 @@ var ListApprove = shortcut.Shortcut{
 	},
 	Tips: []string{`dws attendance +list-approve --users userId1 --types overtime,leave --start 2026-04-01 --end 2026-04-30`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
 		from, err := helpers.ParseAttendanceApprovalDay(rt.Str("start"), time.Local)
 		if err != nil {
 			return err
@@ -525,7 +543,7 @@ var ListApprove = shortcut.Shortcut{
 		}
 		return attendanceCallCollection(rt, serverWukong, "query_user_approve", map[string]any{
 			"QueryUserApproveRequest": map[string]any{
-				"userIds":  rt.StrSlice("users"),
+				"userIds":  users,
 				"bizTypes": bizTypes,
 				"fromDate": from.Format("2006-01-02 15:04:05"),
 				"toDate":   to.Format("2006-01-02 15:04:05"),
@@ -538,7 +556,7 @@ var ListApprove = shortcut.Shortcut{
 			for _, value := range bizTypes {
 				requestedTypes[value] = struct{}{}
 			}
-			return attendanceValidateApprovalBinding(items, serverWukong+"/query_user_approve", rt.StrSlice("users"), requestedTypes, from.UnixMilli(), to.AddDate(0, 0, 1).Add(-time.Millisecond).UnixMilli())
+			return attendanceValidateApprovalBinding(items, serverWukong+"/query_user_approve", users, requestedTypes, from.UnixMilli(), to.AddDate(0, 0, 1).Add(-time.Millisecond).UnixMilli())
 		}, "result")
 	},
 }
@@ -1031,16 +1049,18 @@ var GetComplexOvertimeSetting = shortcut.Shortcut{
 		Result: attendanceComplexOvertimeSettingResult(),
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "员工 userId 列表，不能为空、不能重复，逗号分隔", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，员工 userId 列表，不能为空、不能重复，逗号分隔"},
 		{Name: "work-date", Type: shortcut.FlagString, Desc: "规则生效日期，--work-date 如传入，必须为 YYYY-MM-DD 或 yyyy-MM-dd HH:mm:ss；不传时使用服务端当前时间"},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "--users 不能为空且用户 ID 不能重复"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users 时不能为空且用户 ID 不能重复"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"work-date"}, Description: "--work-date 如传入，必须为 YYYY-MM-DD 或 yyyy-MM-dd HH:mm:ss"},
 	},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
-			return err
+		if rt.Changed("users") {
+			if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
+				return err
+			}
 		}
 		if rt.Str("work-date") != "" {
 			if _, err := flexMillis(rt.Str("work-date")); err != nil {
@@ -1051,7 +1071,11 @@ var GetComplexOvertimeSetting = shortcut.Shortcut{
 	},
 	Tips: []string{`dws attendance +get-complex-overtime-setting --users userId1`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		params := map[string]any{"userIds": rt.StrSlice("users")}
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
+		params := map[string]any{"userIds": users}
 		if rt.Str("work-date") != "" {
 			workDate, err := flexMillis(rt.Str("work-date"))
 			if err != nil {
@@ -1102,18 +1126,20 @@ var GetSchedule = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "--users 不能为空，用户 ID 不能重复，逗号分隔", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，--users 不能为空，用户 ID 不能重复，逗号分隔"},
 		{Name: "start", Type: shortcut.FlagString, Desc: "--start 必须是 YYYY-MM-DD 或 yyyy-MM-dd HH:mm:ss", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "--end 必须是 YYYY-MM-DD 或 yyyy-MM-dd HH:mm:ss，且不能早于 --start", Required: true},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "--users 不能为空，用户 ID 不能重复"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users 时不能为空，用户 ID 不能重复"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "--start 必须是 YYYY-MM-DD 或 yyyy-MM-dd HH:mm:ss"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: "--end 必须是 YYYY-MM-DD 或 yyyy-MM-dd HH:mm:ss，且不能早于 --start"},
 	},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
-			return err
+		if rt.Changed("users") {
+			if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
+				return err
+			}
 		}
 		start, err := dateToMillis(rt.Str("start"), false)
 		if err != nil {
@@ -1130,6 +1156,10 @@ var GetSchedule = shortcut.Shortcut{
 	},
 	Tips: []string{`dws attendance +get-schedule --users user001,user002 --start 2026-04-01 --end 2026-04-30`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
 		begin, err := dateToMillis(rt.Str("start"), false)
 		if err != nil {
 			return err
@@ -1140,7 +1170,7 @@ var GetSchedule = shortcut.Shortcut{
 		}
 		return attendanceCallCollection(rt, serverWukong, "getScheduleByRange", map[string]any{
 			"GetScheduleByRangeRequest": map[string]any{
-				"userIdList":    rt.StrSlice("users"),
+				"userIdList":    users,
 				"workDateBegin": begin,
 				"workDateEnd":   end,
 			},
@@ -1148,7 +1178,7 @@ var GetSchedule = shortcut.Shortcut{
 			if err := attendanceValidatePositiveIntegerIDs(items, serverWukong+"/getScheduleByRange", "id"); err != nil {
 				return err
 			}
-			return attendanceValidateUserAndTimeBinding(items, serverWukong+"/getScheduleByRange", rt.StrSlice("users"), "userId", "workDate", begin, end)
+			return attendanceValidateUserAndTimeBinding(items, serverWukong+"/getScheduleByRange", users, "userId", "workDate", begin, end)
 		}, "result")
 	},
 }
@@ -2358,13 +2388,17 @@ var QueryReportData = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "目标用户 userId 列表，逗号分隔，最多 20 人", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，目标用户 userId 列表，逗号分隔，最多 20 人"},
 		{Name: "columns", Type: shortcut.FlagStringSlice, Desc: "字段 ID 列表，逗号分隔（可用 +list-report-columns 获取）", Required: true},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 yyyy-MM-dd HH:mm:ss", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 yyyy-MM-dd HH:mm:ss，跨度不超过 32 天", Required: true},
 	},
 	Tips: []string{`dws attendance +query-report-data --users userId1,userId2 --columns 1001,1002 --start "2026-03-01 00:00:00" --end "2026-03-31 23:59:59"`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
 		startStr := rt.Str("start")
 		endStr := rt.Str("end")
 		if _, err := time.ParseInLocation("2006-01-02 15:04:05", startStr, time.Local); err != nil {
@@ -2387,7 +2421,7 @@ var QueryReportData = shortcut.Shortcut{
 		}
 		return attendanceCallValue(rt, serverWukong, "get_report_columns_value", map[string]any{
 			"McpQueryParam": map[string]any{
-				"targetUserIds": rt.StrSlice("users"),
+				"targetUserIds": users,
 				"columnIds":     columnIds,
 				"fromDate":      startStr,
 				"toDate":        endStr,
@@ -2405,13 +2439,17 @@ var QueryReportLeave = shortcut.Shortcut{
 	Intent:      "当你要统计一批员工在某时间段内按假期类型的休假时长（如各人休了多少年假、病假）时使用，常用于假期核算或报表；输入 userId 列表（最多 20 人）、可选的假期名称列表（不填查全部）和不超过 32 天的时间区间，返回各假期类型的时长数据。仅管理员可用。",
 	Risk:        shortcut.RiskRead,
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "目标用户 userId 列表，逗号分隔，最多 20 人", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，目标用户 userId 列表，逗号分隔，最多 20 人"},
 		{Name: "leave-names", Type: shortcut.FlagStringSlice, Desc: "假期类型名称列表，逗号分隔，不填则查询所有假期类型"},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 yyyy-MM-dd HH:mm:ss", Required: true},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 yyyy-MM-dd HH:mm:ss，跨度不超过 32 天", Required: true},
 	},
 	Tips: []string{`dws attendance +query-report-leave --users userId1 --leave-names 年假,病假 --start "2026-03-01 00:00:00" --end "2026-03-31 23:59:59"`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
 		startStr := rt.Str("start")
 		endStr := rt.Str("end")
 		if _, err := time.ParseInLocation("2006-01-02 15:04:05", startStr, time.Local); err != nil {
@@ -2422,7 +2460,7 @@ var QueryReportLeave = shortcut.Shortcut{
 		}
 		return rt.CallMCP("get_leave_time_by_leave_names", map[string]any{
 			"McpLeaveQueryParam": map[string]any{
-				"targetUserIds": rt.StrSlice("users"),
+				"targetUserIds": users,
 				"leaveNames":    rt.StrSlice("leave-names"),
 				"fromDate":      startStr,
 				"toDate":        endStr,
@@ -2485,13 +2523,17 @@ var GetLeaveBalance = shortcut.Shortcut{
 	Intent:      "当你想知道某些员工当前还剩多少假（如还有几天年假可用）时使用；输入 userId 列表，可选传假期规则 code 只查某类假（不传则返回所有假期类型的余额），返回各员工的假期剩余额度。假期 code 可用 +list-leave-types 获取。",
 	Risk:        shortcut.RiskRead,
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "目标员工 userId 列表，逗号分隔", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，目标员工 userId 列表，逗号分隔"},
 		{Name: "leave-code", Type: shortcut.FlagString, Desc: "假期规则 code（不传则查询所有假期）"},
 	},
 	Tips: []string{`dws attendance +get-leave-balance --users userId1,userId2 --leave-code a1b2c3d4-e5f6-7890-abcd-ef1234567890`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		users, err := attendanceReadUsers(rt)
+		if err != nil {
+			return err
+		}
 		req := map[string]any{
-			"targetUserIds": rt.StrSlice("users"),
+			"targetUserIds": users,
 		}
 		if v := rt.Str("leave-code"); v != "" {
 			req["leaveCode"] = v
@@ -2846,6 +2888,7 @@ var BossCheck = shortcut.Shortcut{
 }
 
 func init() {
+	collabpaging.Enable(&CheckResult)
 	hardenPublicAttendanceContracts()
 	shortcut.Register(
 		CheckResult,

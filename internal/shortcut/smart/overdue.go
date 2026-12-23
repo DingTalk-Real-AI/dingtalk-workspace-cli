@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
-
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -66,7 +65,7 @@ var Overdue = shortcut.Shortcut{
 			PrimaryCLIPath: "todo +overdue",
 		},
 		Description: "列出我已过期未完成的待办",
-		Result:      &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"逾期未完成待办","properties":{"overdue":{"type":"array","description":"逾期未完成任务","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["overdue"],"additionalProperties":false}`)},
+		Result:      &contract.ResultSpec{Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess}, DataSchema: json.RawMessage(`{"type":"object","description":"逾期未完成待办","properties":{"complete":{"type":"boolean","description":"当前范围是否完整"},"stopReason":{"type":"string","description":"停止翻页的原因"},"warnings":{"type":"array","description":"分页提示","items":{"type":"string","description":"提示信息"}},"overdue":{"type":"array","description":"逾期未完成任务","items":{"type":"object","description":"待办条目","additionalProperties":true}}},"required":["overdue"],"additionalProperties":false}`)},
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
@@ -84,15 +83,13 @@ var Overdue = shortcut.Shortcut{
 		`dws todo +overdue`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		// Step 1 — request only unfinished todos on every page (#1746).
-		// Completed OA approvals can lack completion markers and exhaust the page limit.
-		cards, err := shortcutListAllTodoCards(rt, map[string]any{
+		// Step 1 — request only unfinished todos across pages (#1746) so
+		// completed OA approvals cannot exhaust the page limit and overdue
+		// items beyond the first page are not silently undercounted.
+		cards, read := readTodoCards(rt, map[string]any{
 			"roleTypes":  []string{"executor"},
 			"todoStatus": "false",
 		})
-		if err != nil {
-			return err
-		}
 
 		// Step 2 — filter locally: dueTime present, in the past, not done.
 		now := time.Now().UnixMilli()
@@ -115,7 +112,7 @@ var Overdue = shortcut.Shortcut{
 		}
 
 		// Step 3 — print the projected overdue list.
-		return rt.Output(map[string]any{"overdue": overdue})
+		return outputTodoRead(rt, read, map[string]any{"overdue": overdue})
 	},
 }
 

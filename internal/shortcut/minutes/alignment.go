@@ -30,31 +30,34 @@ var (
 var Search = shortcut.Shortcut{
 	OutputRollout: output.RolloutUnifiedActive,
 	Service:       "minutes", Command: "+search", Product: "minutes",
-	Description: "按范围、标题关键词和时间搜索听记，支持安全全量翻页",
+	Description: "按范围、标题关键词和时间搜索听记，无条件默认列最近听记",
 	Intent:      "需要按标题关键词或时间范围搜索自己创建、他人共享或全部可访问听记时使用；对后端返回再做确定性标题匹配，返回稳定 taskUuid 投影与完整性信息。",
 	Risk:        shortcut.RiskRead,
 	Safety:      contract.SafetySpec{Effect: "read", Risk: "low", Confirmation: "not_required", Idempotency: "idempotent"},
-	Contract: withMinutesListResult(minutesContract("+search", "按范围、标题关键词和时间搜索听记，支持安全全量翻页",
+	Contract: withMinutesListResult(minutesContract("+search", "按范围、标题关键词和时间搜索听记，无条件默认列最近听记",
 		"需要按标题关键词或时间范围搜索自己创建、他人共享或全部可访问听记，并拿到可继续操作的 taskUuid 时使用",
 		[]string{"只想无条件浏览一页时可用 +list-mine/+list-shared/+list-all", "DWS 后端不支持 owner/participant 精确过滤，不要伪造该条件"},
 		[]string{`dws minutes +search --query "周会" --scope all`, `dws minutes +search --start "2026-08-01T00:00:00+08:00" --scope mine --page-all`})),
 	Flags: []shortcut.Flag{
-		{Name: "query", Type: shortcut.FlagString, Desc: "标题关键词；shortcut 会对后端结果再次精确包含过滤"},
+		{Name: "query", Type: shortcut.FlagString, Desc: "标题关键词；无条件默认列最近听记，shortcut 会对后端结果再次精确包含过滤"},
 		{Name: "scope", Type: shortcut.FlagString, Default: "all", Desc: "搜索范围", Enum: []string{"mine", "shared", "all"}},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 RFC3339"},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 RFC3339"},
-		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: "每页条数"},
+		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: "每页条数，必须大于 0"},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "起始 nextToken"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取全部页"},
-		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "自动翻页安全上限"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动翻页，--scope all 时分别读取 mine 和 shared。" + minutesPageLimitRule},
+		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "翻页上限必须大于 0，--scope all 时 mine 和 shared 分别计页。" + minutesPageLimitRule},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintAtLeastOne, Flags: []string{"query", "start", "end"}},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: minutesPageLimitRule},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit", "page-limit"}, Description: "--limit/--page-limit 必须大于 0"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "时间必须是 RFC3339 且开始时间不能晚于结束时间"},
 	},
 	Tips: []string{`dws minutes +search --query "周会" --scope all`, `dws minutes +search --start "2026-08-01T00:00:00+08:00" --scope mine --page-all`},
 	Validate: func(rt *shortcut.RuntimeContext) error {
+		if rt.Changed("page-limit") && !rt.Bool("page-all") {
+			return apperrors.NewValidation(minutesPageLimitRule)
+		}
 		if rt.Int("limit") <= 0 || rt.Int("page-limit") <= 0 {
 			return apperrors.NewValidation("--limit 和 --page-limit 必须大于 0")
 		}
@@ -305,7 +308,7 @@ func executeMinutesSearch(rt *shortcut.RuntimeContext) error {
 	if scope == "all" && !rt.Bool("page-all") {
 		payload["nextAction"] = "rerun with --page-all to prove accessible completeness"
 	}
-	if readErr != nil {
+	if readErr != nil && result.NextToken != "" {
 		payload["nextAction"] = "resume the incomplete scope from its reported nextToken"
 	}
 	return outputMinutesListResult(rt, payload, result, readErr)

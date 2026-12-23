@@ -1,5 +1,7 @@
 # 钉钉白板内容操作
 
+个人、团队和公共白板模板列表默认单页。例：`dws whiteboard template personal list --page-all --max-pages 3`。检查 `complete`、`stopReason` 和 `warnings`，中断时从 `partialResult.templates` 查看已读模板。续读使用同一范围、搜索词与返回的安全游标。
+
 OpenNodes 不是白板专属名称：独立脑图的 mind-v1 页面/主题树使用 [mind.md](./mind.md)，不能传给白板；仅提到 OpenNodes 而目标未明时先消歧。
 
 本页覆盖两个相互独立的目标，不能互相推断、转换或回退：

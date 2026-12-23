@@ -1,18 +1,18 @@
 # OA 审批核心参考
 
-本文件只保留 OA 高频查询、角色路由和写操作闭环。已知命令直接执行；只有 leaf 参数或安全语义不确定时读取精确 compact Schema，只有 Cobra flag 不确定时读取精确 leaf Help，不要加载产品级 Catalog。
+已知命令直接执行。参数或安全语义不明时只查对应 leaf 的 compact Schema，Cobra flag 不明时查该 leaf 的 Help。不要加载产品级 Catalog。
 
 ## 按需加载
 
 | 当前任务 | 读取范围 |
 |---|---|
-| 查询表单、待处理、我发起、我处理、抄送、详情、任务、记录、管理员列表 | 只读本文件 |
-| 同意、拒绝、转交、评论、追加抄送、撤销 | 本文件足够；遇到错误再按 shared 契约读取对应错误 reference |
-| 发起审批、预测流程、组装表单字段 | 继续读 [oa-create.md](oa-create.md)；按其中条件加载控件和节点 reference |
-| 下载链接、下载/预览授权、上传审批附件 | 继续读 [oa-attachments.md](oa-attachments.md) |
-| 创建审批模板、更新审批模板、模板 JSON 文档模式 | 继续读 [oa-template-write.md](oa-template-write.md)；按其中索引加载控件和节点 reference |
+| 表单、个人和管理员列表、详情、任务、记录查询 | 只读本文件 |
+| 同意、拒绝、转交、评论、追加抄送、撤销 | 只读本文件，报错再按 shared 契约查错误说明 |
+| 发起审批、预测流程、组装字段 | [oa-create.md](oa-create.md)，按需查控件和节点 |
+| 下载链接、下载/预览授权、上传附件 | [oa-attachments.md](oa-attachments.md) |
+| 创建、更新模板及模板 JSON 文档模式 | [oa-template-write.md](oa-template-write.md)，按索引查控件和节点 |
 
-不要为普通查询预读创建、控件、节点、附件或模板写入全文。
+普通查询不预读专项文档。
 
 ## 角色来源是对象身份的一部分
 
@@ -27,13 +27,15 @@
 | 我处理过的审批 | `dws oa approval list-executed` | 不等于当前待处理，也不等于抄送关系 |
 | 企业内某模板的审批、管理员统计 | `dws oa approval list-by-admin` | 仅在用户明确管理员意图且当前账号有权限时使用 |
 
-实例可被 `detail` 访问只证明“可访问”，不证明它属于用户指定的角色关系。主来源无目标时，不得静默切换来源寻找相似对象；管理员权限失败时也不得用个人列表冒充管理员结果。
+`detail` 可访问不证明角色关系。主来源无目标时不得静默切换来源。管理员权限失败时不得用个人列表替代。
 
-四类个人审批列表使用当前登录身份；切换组织或账号使用全局 `--profile`，不通过 `--user-id` 覆盖当前用户。
+个人列表使用登录身份。切换组织或账号用全局 `--profile`，不得用 `--user-id` 覆盖。
 
 `list-pending` 明确为空时，结论仅限“当前无待处理”；除非用户另行要求，不得改查 `list-submitted` 或 `list-initiated`。
 
 ## 查询收敛与分页
+
+抄送用 `dws oa +list-cc`。默认只返回当前页。非空页缺 `hasMore` 时只补读一次，空页确认结束，非空则从该页续查。取前两页用 `--page-all --page-limit 2`。核对 `complete`、`stopReason`、`warnings`，中断时只引用 `partialResult`，不推断无审批。
 
 ### 时间字段与兼容入口
 

@@ -22,10 +22,12 @@
 
 ### 记录、结果与统计
 
+`+check-result`、`+check-record`、`+list-approve` 和 `+get-schedule` 等按用户列表查询的命令省略 `--users` 时只查当前登录用户。查他人须明确提供 ID。例：`dws attendance +check-result --start 2026-04-01 --end 2026-04-02 --page-all --page-limit 2`。检查 `complete`、`stopReason` 和 `warnings`，遇到 `partialResult` 不做全量考勤结论。
+
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
 | 某人某天个人考勤详情 | `dws attendance record get` | `--user <userId> --date YYYY-MM-DD`；返回详情，不替代跨日统计 |
-| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `--users <ids> --start YYYY-MM-DD --end YYYY-MM-DD`；区间不超过 1 个月 |
+| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `[--users <ids>] --start YYYY-MM-DD --end YYYY-MM-DD`；区间不超过 1 个月 |
 | 打卡判定：Normal/Late/Early/NotSigned/Absenteeism | `dws attendance +check-result` | 同上；最多 100 人；`--limit 1..1000 --offset >=0` |
 | 周/月摘要 | `dws attendance summary` | `--user <id> --date <日期> --stats-type week\|month` |
 | 当天适用考勤组、范围与规则 | `dws attendance rules` | `--date YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm:ss` |
@@ -54,7 +56,7 @@
 
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
-| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | `--users <ids> --types overtime,trip,leave,patch --start YYYY-MM-DD --end YYYY-MM-DD` |
+| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | `[--users <ids>] --types overtime,trip,leave,patch --start YYYY-MM-DD --end YYYY-MM-DD` |
 | 获取可提交表单入口 | `dws attendance +get-approve-template` | `--type leave\|overtime\|repair-check\|travel\|out`；只返回入口，不代填提交 |
 | 计算考勤审批时长 | `dws attendance +calculate-approve-duration` | `--biz-type 1..8 --duration-mode 1..5 --start <时间> --end <时间>`；半天模式补 `--half-start/--half-end AM\|PM`；只计算，不提交 |
 | 校验出差/外出同行人班次 | `dws attendance +check-companion-schedules` | `--approve-type 1\|2 --starts <时间列表> --ends <时间列表> --duration-unit DAY\|HOUR`；有同行人时传 `--principal-users`；`valid=false` 是业务拒绝 |

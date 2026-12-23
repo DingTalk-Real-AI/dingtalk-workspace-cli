@@ -13,6 +13,7 @@ import (
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 )
 
 func oaFirstPageOnly(rt *shortcut.RuntimeContext, tool, collection string, params map[string]any) error {
@@ -134,25 +135,12 @@ var MyInitiated = shortcut.Shortcut{
 	Tips:     []string{`dws oa +my-initiated`, `dws oa +my-initiated --query 报销`, `dws oa +my-initiated --page 2 --limit 50`},
 	Validate: func(rt *shortcut.RuntimeContext) error { return validateOAPage(rt.Int("page"), rt.Int("limit")) },
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		const operation = "oa/get_submitted_instances"
+
 		params := map[string]any{"pageNumber": float64(rt.Int("page")), "pageSize": float64(rt.Int("limit"))}
 		if query := rt.Str("query"); query != "" {
 			params["query"] = query
 		}
-		data, err := rt.CallMCPData("oa", "get_submitted_instances", params)
-		if err != nil {
-			return err
-		}
-		items, err := oaProjectInstances(data, operation, "result.values")
-		if err != nil {
-			return err
-		}
-		result, _ := data["result"].(map[string]any)
-		page, err := oaHasMorePage(result, operation, rt.Int("page"))
-		if err != nil {
-			return err
-		}
-		return outputOAPage(rt, "initiated", items, page)
+		return oaNumberedPages(rt, "get_submitted_instances", "initiated", params, rt.Int("page"))
 	},
 }
 
@@ -277,5 +265,6 @@ var Approve = shortcut.Shortcut{
 }
 
 func init() {
+	collabpaging.Enable(&MyInitiated)
 	shortcut.Register(PendingApprovals, DoneApprovals, Approve, MyInitiated)
 }
