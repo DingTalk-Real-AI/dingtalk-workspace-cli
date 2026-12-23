@@ -8,20 +8,25 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
 
 type fakeRuntime struct {
-	dryRun   bool
-	reads    []fakeCall
-	writes   []fakeCall
-	read     map[string]any
-	write    map[string]any
-	readErr  error
-	writeErr error
+	dryRun      bool
+	reads       []fakeCall
+	writes      []fakeCall
+	read        map[string]any
+	write       map[string]any
+	readErr     error
+	writeErr    error
+	writeErrSeq []error
+	writeSeq    []map[string]any
 }
 
 type fakeCall struct {
@@ -40,10 +45,29 @@ func (r *fakeRuntime) CallMCPReadData(product, tool string, params map[string]an
 
 func (r *fakeRuntime) CallMCPWriteDataStrict(product, tool string, params map[string]any) (map[string]any, error) {
 	r.writes = append(r.writes, fakeCall{product: product, tool: tool, params: cloneMap(params)})
+	if len(r.writeErrSeq) > 0 {
+		err := r.writeErrSeq[0]
+		r.writeErrSeq = r.writeErrSeq[1:]
+		if err != nil {
+			return nil, err
+		}
+		return r.currentWrite(), nil
+	}
 	if r.writeErr != nil {
 		return nil, r.writeErr
 	}
-	return r.write, nil
+	return r.currentWrite(), nil
+}
+
+func (r *fakeRuntime) currentWrite() map[string]any {
+	if len(r.writeSeq) > 0 {
+		write := r.writeSeq[0]
+		r.writeSeq = r.writeSeq[1:]
+		if write != nil {
+			return write
+		}
+	}
+	return r.write
 }
 
 func (r *fakeRuntime) DryRun() bool {
@@ -489,15 +513,154 @@ func TestBatchDecryptInboundShouldReturnSessionError(t *testing.T) {
 	}
 }
 
-func TestBatchDecryptInboundShouldReturnDingBatchCallError(t *testing.T) {
+func TestBatchDecryptInboundShouldRecordDingBatchCallErrorAsItemFailure(t *testing.T) {
 	client, _ := newTestClient(t)
 
-	_, err := client.BatchDecryptInbound(context.Background(), &fakeRuntime{writeErr: errors.New("ding boom")}, Options{}, []BatchDecryptItem{
+	got, err := client.BatchDecryptInbound(context.Background(), &fakeRuntime{writeErr: errors.New("ding boom")}, Options{}, []BatchDecryptItem{
 		{MessageID: "m1", Ciphertext: "safe-1"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "ding boom") {
-		t.Fatalf("err = %v", err)
+	if err != nil {
+		t.Fatalf("chunk failure should stay isolated, err = %v", err)
 	}
+	if len(got.Items) != 0 || len(got.Failures) != 1 ||
+		got.Failures[0].MessageID != "m1" || got.Failures[0].Reason != batchDecryptFailedReason {
+		t.Fatalf("result = %#v", got)
+	}
+}
+
+func TestBatchDecryptInboundShouldSplitBatchesAtTwentyItems(t *testing.T) {
+	rt := &fakeRuntime{write: map[string]any{"result": map[string]any{"items": []any{}}}}
+	client, _ := newTestClient(t)
+	items := make([]BatchDecryptItem, 0, 25)
+	for i := 0; i < 25; i++ {
+		items = append(items, BatchDecryptItem{MessageID: fmt.Sprintf("m%d", i), ConversationID: "cid", Ciphertext: fmt.Sprintf("safe-%d", i)})
+	}
+
+	got, err := client.BatchDecryptInbound(context.Background(), rt, Options{}, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.writes) != 2 {
+		t.Fatalf("writes = %d, want 2", len(rt.writes))
+	}
+	first, _ := rt.writes[0].params["items"].([]map[string]any)
+	second, _ := rt.writes[1].params["items"].([]map[string]any)
+	if len(first) != 20 || len(second) != 5 {
+		t.Fatalf("chunk sizes = %d + %d, want 20 + 5", len(first), len(second))
+	}
+	if len(got.Items) != 0 && got.Items[0].MessageID != "" {
+		t.Fatalf("unexpected items = %#v", got.Items)
+	}
+}
+
+func TestBatchDecryptInboundShouldSplitSmallerOnlyOnExplicitLimitError(t *testing.T) {
+	rt := &fakeRuntime{
+		writeSeq: []map[string]any{
+			{"result": map[string]any{"items": []any{
+				map[string]any{"messageId": "m1", "status": "success", "plaintextContent": "p1"},
+			}}},
+			{"result": map[string]any{"items": []any{
+				map[string]any{"messageId": "m2", "status": "success", "plaintextContent": "p2"},
+				map[string]any{"messageId": "m3", "status": "success", "plaintextContent": "p3"},
+			}}},
+		},
+		writeErrSeq: []error{limitError()},
+	}
+	client, _ := newTestClient(t)
+
+	got, err := client.BatchDecryptInbound(context.Background(), rt, Options{}, []BatchDecryptItem{
+		{MessageID: "m1", ConversationID: "cid", Ciphertext: "safe-1"},
+		{MessageID: "m2", ConversationID: "cid", Ciphertext: "safe-2"},
+		{MessageID: "m3", ConversationID: "cid", Ciphertext: "safe-3"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.writes) != 3 {
+		t.Fatalf("writes = %d, want 1 over-limit call plus 2 split calls", len(rt.writes))
+	}
+	first, _ := rt.writes[0].params["items"].([]map[string]any)
+	left, _ := rt.writes[1].params["items"].([]map[string]any)
+	right, _ := rt.writes[2].params["items"].([]map[string]any)
+	if len(first) != 3 || len(left) != 1 || len(right) != 2 {
+		t.Fatalf("chunk sizes = %d, %d, %d, want 3, 1, 2", len(first), len(left), len(right))
+	}
+	if left[0]["messageId"] != "m1" || right[0]["messageId"] != "m2" || right[1]["messageId"] != "m3" {
+		t.Fatalf("split halves = %#v / %#v", left, right)
+	}
+	if len(got.Items) != 3 || len(got.Failures) != 0 {
+		t.Fatalf("result = %#v", got)
+	}
+}
+
+func TestBatchDecryptInboundShouldRecordFailureWhenLimitErrorPersistsAtSingleItem(t *testing.T) {
+	rt := &fakeRuntime{writeErr: limitError()}
+	client, _ := newTestClient(t)
+
+	got, err := client.BatchDecryptInbound(context.Background(), rt, Options{}, []BatchDecryptItem{
+		{MessageID: "m1", ConversationID: "cid", Ciphertext: "safe-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.writes) != 1 {
+		t.Fatalf("writes = %d, want a single attempt without splitting a one-item batch", len(rt.writes))
+	}
+	if len(got.Failures) != 1 || got.Failures[0].MessageID != "m1" || got.Failures[0].Reason != batchDecryptFailedReason {
+		t.Fatalf("result = %#v", got)
+	}
+}
+
+func TestBatchDecryptInboundShouldIsolateNonLimitChunkFailures(t *testing.T) {
+	rt := &fakeRuntime{
+		write:       map[string]any{"result": map[string]any{"items": []any{}}},
+		writeErrSeq: []error{errors.New("ding boom")},
+	}
+	client, _ := newTestClient(t)
+	items := make([]BatchDecryptItem, 0, 21)
+	for i := 0; i < 21; i++ {
+		items = append(items, BatchDecryptItem{MessageID: fmt.Sprintf("m%d", i), ConversationID: "cid", Ciphertext: fmt.Sprintf("safe-%d", i)})
+	}
+
+	got, err := client.BatchDecryptInbound(context.Background(), rt, Options{}, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.writes) != 2 {
+		t.Fatalf("writes = %d, want 2 (failed first chunk still isolates the second)", len(rt.writes))
+	}
+	if len(got.Failures) != 20 || got.Failures[0].Reason != batchDecryptFailedReason {
+		t.Fatalf("failures = %d, want 20 isolated first-chunk items", len(got.Failures))
+	}
+}
+
+func TestIsBatchDecryptLimitErrorShouldMatchExplicitSignalsOnly(t *testing.T) {
+	if !isBatchDecryptLimitError(limitError()) {
+		t.Fatal("explicit server limit diagnostics should match")
+	}
+	if !isBatchDecryptLimitError(apperrors.NewAPI("Too many items")) {
+		t.Fatal("explicit English server limit should match")
+	}
+	for name, err := range map[string]error{
+		"plain":       errors.New("items 批量超过上限"),
+		"other_api":   apperrors.NewAPI("ding boom"),
+		"batch_error": apperrors.NewAPI("批量解密服务不可用"),
+		"batch_size":  apperrors.NewAPI("permission denied while checking maximum batch size"),
+		"other_code":  apperrors.NewAPI("param invalid", apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "PARAM_ERROR"})),
+		"nil":         nil,
+	} {
+		if isBatchDecryptLimitError(err) {
+			t.Fatalf("%s error should not match", name)
+		}
+	}
+}
+
+func limitError() error {
+	return apperrors.NewAPI("批量解密条目数超过单批上限",
+		apperrors.WithServerDiag(apperrors.ServerDiagnostics{
+			ServerErrorCode: "PARAM_ERROR",
+			TechnicalDetail: "batch size 25 exceeds max batch limit 20",
+		}))
 }
 
 func TestPolicyCacheShouldDropExpiredAndSkipNonPositiveTTL(t *testing.T) {
@@ -647,7 +810,12 @@ func TestCrossPlatformCoverageMessageCryptoPackage(t *testing.T) {
 		{"batch_dedupe", TestBatchDecryptInboundShouldDeduplicateAndTrimItems},
 		{"batch_safechat_failures", TestBatchDecryptInboundShouldRecordSafeChatFailuresAndSkipDingWhenAllFail},
 		{"batch_session_error", TestBatchDecryptInboundShouldReturnSessionError},
-		{"batch_ding_call_error", TestBatchDecryptInboundShouldReturnDingBatchCallError},
+		{"batch_ding_call_error", TestBatchDecryptInboundShouldRecordDingBatchCallErrorAsItemFailure},
+		{"batch_split_twenty", TestBatchDecryptInboundShouldSplitBatchesAtTwentyItems},
+		{"batch_limit_split", TestBatchDecryptInboundShouldSplitSmallerOnlyOnExplicitLimitError},
+		{"batch_limit_single_item", TestBatchDecryptInboundShouldRecordFailureWhenLimitErrorPersistsAtSingleItem},
+		{"batch_chunk_isolation", TestBatchDecryptInboundShouldIsolateNonLimitChunkFailures},
+		{"batch_limit_matcher", TestIsBatchDecryptLimitErrorShouldMatchExplicitSignalsOnly},
 		{"cache_expired", TestPolicyCacheShouldDropExpiredAndSkipNonPositiveTTL},
 		{"cache_default_clock", TestNewPolicyCacheShouldUseDefaultClockWhenNil},
 		{"int_variants", TestHelpersShouldParseIntegerFieldVariants},

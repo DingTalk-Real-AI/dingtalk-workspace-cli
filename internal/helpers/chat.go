@@ -392,11 +392,23 @@ func projectChatMessagesPayloadWithLedger(data map[string]any, search bool, ledg
 }
 
 func decryptProjectedChatMessagesByPolicy(cmd *cobra.Command, items []map[string]any) map[string]any {
+	return decryptProjectedChatMessagesByIdentity(cmd, items, "")
+}
+
+// decryptProjectedChatMessagesByIdentity decrypts encrypted message items in
+// place before projection, mirroring the atomic helpers chat read path. It
+// returns the decrypt ledger payload fields, or nil when decryption must not
+// run (dry-run, missing runtime, or a stub build without the SafeChat backend).
+// It never returns an error: per-message failures land in the ledger and the
+// command exit code stays unchanged. Messages that carry no conversation
+// identity fall back to fallbackConversationID, because grouped search
+// responses keep that identity on the group rather than each message.
+func decryptProjectedChatMessagesByIdentity(cmd *cobra.Command, items []map[string]any, fallbackConversationID string) map[string]any {
 	if cmd == nil || commandBoolFlag(cmd, "dry-run") ||
 		chatCryptoClient == nil || chatCryptoClient.BackendReady == nil || !chatCryptoClient.BackendReady() {
 		return nil
 	}
-	batchItems, targets := chatmsg.CollectDecryptItems(items, false)
+	batchItems, targets := chatmsg.CollectDecryptItemsWithFallback(items, false, fallbackConversationID)
 	decryptCandidateCount := len(batchItems)
 	batchItems, policyFailures := filterProjectedDecryptItemsByPolicy(cmd, batchItems)
 	ledger := map[string]any{
@@ -486,6 +498,61 @@ func firstNonEmptyLiteral(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// decryptChatMessageRangeAllEnvelope decrypts encrypted messages of a
+// search_messages_by_time_range response in place, before the collections are
+// projected. Grouped responses keep the conversation identity on the group, so
+// each group decrypts with its own openConversationId as the fallback identity
+// for messages that carry none. The per-group ledgers are merged into one
+// decrypt ledger, which is returned; nil when decryption did not run or found
+// nothing to decrypt. Plaintext writes land on the original message maps, so
+// the shallow-cloned legacy and unified projections both observe them.
+func decryptChatMessageRangeAllEnvelope(cmd *cobra.Command, payload map[string]any) map[string]any {
+	if cmd == nil || payload == nil || commandBoolFlag(cmd, "dry-run") ||
+		chatCryptoClient == nil || chatCryptoClient.BackendReady == nil || !chatCryptoClient.BackendReady() {
+		return nil
+	}
+	ledger := map[string]any{}
+	decryptChatMessageRangeRoot(cmd, payload, ledger)
+	if result, ok := payload["result"].(map[string]any); ok {
+		decryptChatMessageRangeRoot(cmd, result, ledger)
+	}
+	if len(ledger) == 0 {
+		return nil
+	}
+	return ledger
+}
+
+func decryptChatMessageRangeRoot(cmd *cobra.Command, root map[string]any, ledger map[string]any) {
+	if groups, ok := chatMessageMapItems(root["conversationMessagesList"]); ok {
+		for _, group := range groups {
+			messages, ok := chatMessageMapItems(group["messages"])
+			if !ok {
+				continue
+			}
+			mergeChatMessageRangeDecryptLedger(ledger,
+				decryptProjectedChatMessagesByIdentity(cmd, messages, chatGroupConversationID(group)))
+		}
+		return
+	}
+	if messages, ok := chatMessageMapItems(root["messages"]); ok {
+		mergeChatMessageRangeDecryptLedger(ledger, decryptProjectedChatMessagesByIdentity(cmd, messages, ""))
+	}
+}
+
+func mergeChatMessageRangeDecryptLedger(ledger, groupLedger map[string]any) {
+	if candidates, _ := groupLedger["decryptCandidateCount"].(int); candidates > 0 {
+		chatmsg.MergeDecryptLedger(ledger, groupLedger)
+	}
+}
+
+func chatGroupConversationID(group map[string]any) string {
+	value := strings.TrimSpace(fmt.Sprint(group["openConversationId"]))
+	if value == "<nil>" {
+		return ""
+	}
+	return value
 }
 
 func projectExistingChatMessageCollections(data map[string]any) map[string]any {
@@ -1715,10 +1782,12 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 			deps.Out.PrintRaw(text)
 			return nil
 		}
+		decryptLedger := decryptChatMessageRangeAllEnvelope(cmd, data)
 		legacyProjected := projectExistingChatMessageCollections(data)
 		if omitReactions {
 			stripChatReactionFields(legacyProjected)
 		}
+		chatmsg.MergeDecryptLedger(legacyProjected, decryptLedger)
 		projected := pagedCommandResultProjection(legacyProjected, cfg)
 		meta, metaErr := chatMessageRangeAllFrameworkMeta(projected)
 		if metaErr != nil {
@@ -1754,7 +1823,9 @@ func pagedChatMessageRangeAllConfig(cmd *cobra.Command) PagedMCPCommandConfig {
 	}
 	legacyProject := cfg.ProjectResult
 	cfg.ProjectResult = func(payload map[string]any) map[string]any {
+		decryptLedger := decryptChatMessageRangeAllEnvelope(cmd, payload)
 		payload = legacyProject(payload)
+		chatmsg.MergeDecryptLedger(payload, decryptLedger)
 		if omitReactions {
 			stripChatReactionFields(payload)
 		}
@@ -1858,7 +1929,10 @@ func projectChatMessageRangeAllPayload(payload, requestArgs map[string]any, omit
 	payload["truncated"] = truncated
 	payload["failedCount"] = len(failures)
 	payload["failures"] = failures
-	payload["partial"] = partial || (len(failures) > 0 && messageCount > 0)
+	decryptFailedCount := chatResultInt(payload["decryptFailedCount"])
+	payload["partial"] = partial ||
+		(len(failures) > 0 && messageCount > 0) ||
+		(decryptFailedCount > 0 && messageCount > 0)
 	payload["queryRange"] = map[string]any{
 		"start": requestArgs["startTime"],
 		"end":   requestArgs["endTime"],

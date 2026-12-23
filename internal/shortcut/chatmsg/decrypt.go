@@ -65,6 +65,14 @@ type DecryptTargets struct {
 // CollectDecryptItems gathers each message and its immediate quote. The chat
 // shortcut also opts in to its existing traversal of forwarded messages.
 func CollectDecryptItems(messages []map[string]any, includeForwarded bool) ([]messagecrypto.BatchDecryptItem, DecryptTargets) {
+	return CollectDecryptItemsWithFallback(messages, includeForwarded, "")
+}
+
+// CollectDecryptItemsWithFallback behaves like CollectDecryptItems, using
+// fallbackConversationID for messages that carry no conversation identity
+// (such as grouped search responses that hold openConversationId on the group).
+func CollectDecryptItemsWithFallback(messages []map[string]any, includeForwarded bool, fallbackConversationID string) ([]messagecrypto.BatchDecryptItem, DecryptTargets) {
+	fallbackConversationID = strings.TrimSpace(fallbackConversationID)
 	items := make([]messagecrypto.BatchDecryptItem, 0)
 	targets := DecryptTargets{
 		byKey:       map[decryptItemKey][]DecryptTarget{},
@@ -97,6 +105,9 @@ func CollectDecryptItems(messages []map[string]any, includeForwarded bool) ([]me
 	var walk func(map[string]any)
 	walk = func(message map[string]any) {
 		conversationID := decryptID(ConversationID(message))
+		if conversationID == "" {
+			conversationID = fallbackConversationID
+		}
 		add(message, conversationID, false)
 		if quote := quotedMessageMap(message); quote != nil {
 			quoteConversationID := decryptID(ConversationID(quote))
@@ -171,6 +182,10 @@ func (targets DecryptTargets) ApplyBatchDecryptResult(
 ) (int, []map[string]any) {
 	decryptedCount := 0
 	failures := make([]map[string]any, 0, len(result.Failures))
+	allowedSet := make(map[decryptItemKey]struct{}, len(allowed))
+	for _, req := range allowed {
+		allowedSet[decryptItemKey{conversationID: req.ConversationID, messageID: req.MessageID}] = struct{}{}
+	}
 	accounted := make(map[decryptItemKey]bool, len(allowed))
 	for _, item := range result.Items {
 		if item.Status != "" && item.Status != "success" {
@@ -187,7 +202,14 @@ func (targets DecryptTargets) ApplyBatchDecryptResult(
 			}
 			continue
 		}
-		if key, ok := targets.rewriteKey(item); ok {
+		key, ok := targets.resolveKey(item.MessageID, item.ConversationID)
+		if !ok {
+			continue
+		}
+		if _, permitted := allowedSet[key]; !permitted {
+			continue
+		}
+		if _, rewritten := targets.rewriteKey(item); rewritten {
 			decryptedCount++
 			accounted[key] = true
 		}

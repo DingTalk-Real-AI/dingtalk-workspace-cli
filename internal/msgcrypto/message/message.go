@@ -12,7 +12,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
+
+// batchDecryptChunkSize is the client-side split for the Ding batch decrypt
+// call. The server rejects larger batches with an explicit limit error, which
+// triggers a halving retry instead of a blind smaller split.
+const batchDecryptChunkSize = 20
+
+// batchDecryptFailedReason marks items of a chunk whose batch decrypt call
+// failed; it mirrors the stable helper-layer ledger reason.
+const batchDecryptFailedReason = "batch_decrypt_failed"
 
 const (
 	ModeOff        = "off"
@@ -209,6 +220,14 @@ func (c *Client) DecryptInbound(ctx context.Context, rt Runtime, opts Options) (
 	return DecryptResult{Layer: layer, Plaintext: plaintext, DingCiphertext: dingCiphertext, KeyVersion: item.KeyVersion}, nil
 }
 
+// dingDecryptItem pairs a normalized decrypt item with the server payload
+// built from its SafeChat-layer plaintext, so a split retry reuses the local
+// decrypt result instead of running the SafeChat cipher again.
+type dingDecryptItem struct {
+	source  BatchDecryptItem
+	payload map[string]any
+}
+
 func (c *Client) BatchDecryptInbound(ctx context.Context, rt Runtime, opts Options, items []BatchDecryptItem) (res BatchDecryptResult, retErr error) {
 	items = normalizeBatchDecryptItems(items)
 	if len(items) == 0 {
@@ -223,7 +242,7 @@ func (c *Client) BatchDecryptInbound(ctx context.Context, rt Runtime, opts Optio
 			retErr = errors.Join(retErr, closeErr)
 		}
 	}()
-	dingItems := make([]map[string]any, 0, len(items))
+	dingItems := make([]dingDecryptItem, 0, len(items))
 	result := BatchDecryptResult{}
 	for _, item := range items {
 		plain, err := session.Cipher.DecryptMessage(ctx, session.CorpID, session.StaffID, []byte(item.Ciphertext))
@@ -236,23 +255,105 @@ func (c *Client) BatchDecryptInbound(ctx context.Context, rt Runtime, opts Optio
 			})
 			continue
 		}
-		dingItems = append(dingItems, map[string]any{
-			"messageId":      item.MessageID,
-			"conversationId": item.ConversationID,
-			"dingCiphertext": string(plain),
+		dingItems = append(dingItems, dingDecryptItem{
+			source: item,
+			payload: map[string]any{
+				"messageId":      item.MessageID,
+				"conversationId": item.ConversationID,
+				"dingCiphertext": string(plain),
+			},
 		})
 	}
 	if len(dingItems) == 0 {
 		return result, nil
 	}
+	c.decryptDingItems(ctx, rt, dingItems, &result)
+	return result, nil
+}
+
+// decryptDingItems submits the Ding-layer ciphertexts in bounded chunks. A
+// chunk failure stays isolated to its own items: the remaining chunks still
+// decrypt and only the failed ones land in result.Failures.
+func (c *Client) decryptDingItems(ctx context.Context, rt Runtime, items []dingDecryptItem, result *BatchDecryptResult) {
+	for start := 0; start < len(items); start += batchDecryptChunkSize {
+		end := start + batchDecryptChunkSize
+		if end > len(items) {
+			end = len(items)
+		}
+		c.decryptDingChunk(ctx, rt, items[start:end], result)
+	}
+}
+
+func (c *Client) decryptDingChunk(ctx context.Context, rt Runtime, chunk []dingDecryptItem, result *BatchDecryptResult) {
+	payloads := make([]map[string]any, 0, len(chunk))
+	for _, item := range chunk {
+		payloads = append(payloads, item.payload)
+	}
 	data, err := rt.CallMCPWriteDataStrict("im", "batch_ding_decrypt_messages", map[string]any{
-		"items": dingItems,
+		"items": payloads,
 	})
 	if err != nil {
-		return BatchDecryptResult{}, err
+		if isBatchDecryptLimitError(err) && len(chunk) > 1 {
+			mid := len(chunk) / 2
+			c.decryptDingChunk(ctx, rt, chunk[:mid], result)
+			c.decryptDingChunk(ctx, rt, chunk[mid:], result)
+			return
+		}
+		for _, item := range chunk {
+			result.Failures = append(result.Failures, BatchDecryptItemResult{
+				MessageID:      item.source.MessageID,
+				ConversationID: item.source.ConversationID,
+				Status:         "failed",
+				Reason:         batchDecryptFailedReason,
+			})
+		}
+		return
 	}
 	result.Items = append(result.Items, parseBatchDecryptResults(data)...)
-	return result, nil
+}
+
+// isBatchDecryptLimitError reports whether the batch decrypt call failed
+// specifically because the item count exceeded the server's single-batch
+// limit. Only such an explicit signal justifies splitting a chunk smaller; a
+// generic failure must not amplify into more requests.
+func isBatchDecryptLimitError(err error) bool {
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) {
+		return false
+	}
+	for _, text := range []string{
+		typed.Message,
+		typed.Hint,
+		typed.ServerDiag.ServerErrorCode,
+		typed.ServerDiag.TechnicalDetail,
+		typed.ServerDiag.FriendlyHint,
+	} {
+		if batchLimitSignal(text) {
+			return true
+		}
+	}
+	return false
+}
+
+func batchLimitSignal(text string) bool {
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "too many items") ||
+		(containsAny(lower, "batch limit", "batch size") && containsAny(lower, "exceed", "too large", "limit reached")) {
+		return true
+	}
+	if strings.Contains(text, "批量") && containsAny(text, "上限", "超限", "超过", "最大") {
+		return true
+	}
+	return false
+}
+
+func containsAny(text string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) currentIdentity(ctx context.Context, rt Runtime, configDir string) (Identity, error) {
