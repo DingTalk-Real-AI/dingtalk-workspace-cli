@@ -551,6 +551,7 @@ func executeRecordBatches(
 		}
 	}
 
+	var projected []string
 	verifiedCount := 0
 	result.Executed = false
 	for index, batch := range batches {
@@ -629,6 +630,10 @@ func executeRecordBatches(
 			return compositeError(result, writeErr, false)
 		}
 		verification, verifyErr := verifyRecordBatchEventually(rt, tool, baseID, tableID, batch, writeData, verify)
+		batchFields, _ := verification["unprovableFields"].([]string)
+		if verifyErr == nil && writeErr != nil && len(batchFields) > 0 {
+			verifyErr = writeErr
+		}
 		if verifyErr != nil {
 			if fields := recordAttachmentRecoveryFields(rt, baseID, tableID, batch); len(fields) > 0 {
 				cause := unconfirmedRecordAttachmentError(batch, writeData, fields, verifyErr)
@@ -667,11 +672,12 @@ func executeRecordBatches(
 				}
 			}
 			result.Verification = map[string]any{"status": verificationStatus, "error": verifyErr.Error(), "batchOffset": offset}
+			addRecordReadbackDiagnostics(result.Verification, verifyErr)
 			result.Checkpoint["nextOffset"], result.Checkpoint["batchSize"] = offset, recordBatchSize
 			if writeErr != nil {
 				result.Warnings = append(result.Warnings, "write response error: "+writeErr.Error())
 			}
-			retryable := !isPendingRecordReadback(verifyErr)
+			retryable := retryableRecordReadback(verifyErr) && len(batchFields) == 0
 			if tool == "create_records" {
 				retryable = false
 				result.Checkpoint["clientToken"] = clientToken
@@ -690,6 +696,7 @@ func executeRecordBatches(
 			step.Status = "recovered"
 			result.Warnings = append(result.Warnings, fmt.Sprintf("batch at offset %d had a write-response error but its final state was proven by read-back", offset))
 		}
+		projected = append(projected, batchFields...)
 		step.Result = verification
 		result.CompletedSteps = append(result.CompletedSteps, step)
 		result.CompletedCount = end
@@ -697,6 +704,7 @@ func executeRecordBatches(
 		result.KnownEffects = append(result.KnownEffects, map[string]any{"tool": tool, "offset": offset, "count": len(batch)})
 	}
 	result.Verification = map[string]any{"status": "verified", "verifiedCount": verifiedCount}
+	reportProjected(&result, projected)
 	if !result.Executed {
 		result.Verification["status"] = "skipped"
 	}
@@ -738,7 +746,7 @@ func verifyUpdateBatch(rt *shortcut.RuntimeContext, baseID, tableID string, batc
 	return verifyUpdateBatchState(rt, baseID, tableID, batch, newRecordFieldTypeResolver(rt, baseID, tableID), false)
 }
 
-func verifyUpdateBatchState(rt *shortcut.RuntimeContext, baseID, tableID string, batch []map[string]any, resolver *recordFieldTypeResolver, pendingMismatch bool) (map[string]any, error) {
+func verifyUpdateBatchState(rt *shortcut.RuntimeContext, baseID, tableID string, batch []map[string]any, resolver *recordFieldTypeResolver, pendingMissing bool) (map[string]any, error) {
 	ids := recordIDs(batch)
 	actual, err := queryRecordsByIDs(rt, baseID, tableID, ids)
 	if err != nil {
@@ -753,19 +761,18 @@ func verifyUpdateBatchState(rt *shortcut.RuntimeContext, baseID, tableID string,
 		got := byID[id]
 		if got == nil {
 			err := fmt.Errorf("read-back is missing updated record %s", id)
-			if pendingMismatch {
+			if pendingMissing {
 				return nil, pendingRecordReadback(err)
 			}
 			return nil, err
 		}
 		if err := resolver.verify(got, expected["cells"].(map[string]any)); err != nil {
-			if pendingMismatch {
-				return nil, pendingRecordReadback(err)
-			}
 			return nil, err
 		}
 	}
-	return map[string]any{"status": "verified", "recordIds": ids}, nil
+	verification := map[string]any{"status": "verified", "recordIds": ids}
+	markProjected(verification, resolver.projected)
+	return verification, nil
 }
 
 func verifyUpsertBatch(rt *shortcut.RuntimeContext, baseID, tableID string, batch []map[string]any, writeData map[string]any) (map[string]any, error) {
@@ -797,11 +804,13 @@ func verifyUpsertBatch(rt *shortcut.RuntimeContext, baseID, tableID string, batc
 			return nil, err
 		}
 		if err := matchCreatedCells(creates, actual, resolver); err != nil {
-			return nil, pendingRecordReadback(err)
+			return nil, err
 		}
 		verifiedIDs = append(verifiedIDs, createdIDs...)
 	}
-	return map[string]any{"status": "verified", "recordIds": verifiedIDs}, nil
+	verification := map[string]any{"status": "verified", "recordIds": verifiedIDs}
+	markProjected(verification, resolver.projected)
+	return verification, nil
 }
 
 func queryRecordsByIDs(rt *shortcut.RuntimeContext, baseID, tableID string, ids []string) ([]map[string]any, error) {
@@ -918,38 +927,51 @@ func createdRecordIDs(data map[string]any) []string {
 
 func matchCreatedCells(expected, actual []map[string]any, resolver *recordFieldTypeResolver) error {
 	if len(actual) != len(expected) {
-		return fmt.Errorf("read-back returned %d created records, want %d", len(actual), len(expected))
+		return pendingRecordReadback(fmt.Errorf("read-back returned %d created records, want %d", len(actual), len(expected)))
 	}
-	used := make([]bool, len(actual))
-	for _, wantRecord := range expected {
-		wantCells := wantRecord["cells"].(map[string]any)
-		matched := false
-		var pendingErr error
-		for index, gotRecord := range actual {
-			if used[index] {
-				continue
-			}
-			var verifyErr error
-			if resolver == nil {
-				verifyErr = verifyRecordCells(gotRecord, wantCells, nil)
-			} else {
-				verifyErr = resolver.verify(gotRecord, wantCells)
-			}
-			if verifyErr != nil {
-				if isPendingRecordReadback(verifyErr) {
-					pendingErr = verifyErr
+	// Reads may be reordered. If an opaque projection can match two rows, a
+	// later exact identity can displace the earlier match. Keep only the
+	// projection evidence of the final one-to-one assignment.
+	owner := make([]int, len(actual)) // input index + 1, or zero for a free row
+	fields := make([][]string, len(actual))
+	var pair func(int, []bool) bool
+	var comparisonErr error
+	pair = func(input int, seen []bool) bool {
+		cells := expected[input]["cells"].(map[string]any)
+		for _, occupied := range []bool{false, true} {
+			for j, row := range actual {
+				if seen[j] || (owner[j] != 0) != occupied {
+					continue
 				}
-				continue
+				var projected []string
+				var err error
+				if resolver == nil {
+					err = verifyRecordCells(row, cells, nil)
+				} else {
+					err = resolver.compare(row, cells, &projected)
+				}
+				if err != nil {
+					comparisonErr = err
+					continue
+				}
+				seen[j] = true
+				if !occupied || pair(owner[j]-1, seen) {
+					owner[j] = input + 1
+					fields[j] = projected
+					return true
+				}
 			}
-			used[index] = true
-			matched = true
-			break
 		}
-		if !matched {
-			if pendingErr != nil {
-				return pendingErr
-			}
-			return fmt.Errorf("no created read-back record matches cells %#v", wantCells)
+		return false
+	}
+	for i := range expected {
+		if !pair(i, make([]bool, len(actual))) {
+			return comparisonErr
+		}
+	}
+	if resolver != nil {
+		for _, f := range fields {
+			resolver.projected = uniqueStrings(append(resolver.projected, f...))
 		}
 	}
 	return nil

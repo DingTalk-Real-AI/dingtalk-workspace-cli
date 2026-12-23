@@ -861,7 +861,7 @@ var RecordUpdate = shortcut.Shortcut{
 	Command:     "+record-update",
 	Product:     serverMain,
 	Description: "批量更新记录，自动按 100 条分片并逐批读回验证",
-	Intent:      "当你要批量修改已有行的字段值（每条须带 recordId）时使用；自动按 100 条分片并逐批读回。写入已提交但结果 unknown、PARTIALLY_COMPLETED 或附件 [] 清空后读回失败时，保持 unknown 和 retryable=false，不重放、不按 nextOffset 继续写入。只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。读回只证明当前字段值，不证明首次操作的历史归因；清空按字段类型与空值契约核验，当前值可 verified，原回执保留，无须重新写入以刷新 verified。" + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
+	Intent:      "当你要批量修改已有行的字段值（每条须带 recordId）时使用；自动按 100 条分片并逐批读回。写入已提交但结果 unknown、PARTIALLY_COMPLETED 或附件 [] 清空后读回失败时，保持 unknown 和 retryable=false，不重放、不按 nextOffset 继续写入。只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。读回只证明当前字段值，不证明首次操作的历史归因；清空按字段类型与空值契约核验，当前值可 verified，原回执保留，无须重新写入以刷新 verified。" + recordReadbackHelp + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
 	Risk:        shortcut.RiskWrite,
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
@@ -1060,7 +1060,7 @@ var RecordUpsert = shortcut.Shortcut{
 	Command:     "+record-upsert",
 	Product:     serverHelper,
 	Description: "按 recordId 自动拆分 create/update，按 100 条分片并读回验证",
-	Intent:      "当一批数据中部分新增、部分更新时使用；按 recordId 拆分并以 100 条为批次写入，创建必须返回新 recordId，全部批次都需读回验证。包含创建的批次在发出前将原 token、身份和请求摘要原子保存到 DWS 配置目录 aitable/write-intents；保存失败时不发出该批写入。clientToken 仅作用于创建分组；超时或回执丢失时禁止重放整个 upsert（即使使用同一 token），按原 token 只读对账创建分组，并按输入 recordId 独立读回更新分组；创建结果不能证明更新已生效。更新分组只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。" + recordWriteIntentRecoveryHelp + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
+	Intent:      "当一批数据中部分新增、部分更新时使用；按 recordId 拆分并以 100 条为批次写入，创建必须返回新 recordId，全部批次都需读回验证。包含创建的批次在发出前将原 token、身份和请求摘要原子保存到 DWS 配置目录 aitable/write-intents；保存失败时不发出该批写入。clientToken 仅作用于创建分组；超时或回执丢失时禁止重放整个 upsert（即使使用同一 token），按原 token 只读对账创建分组，并按输入 recordId 独立读回更新分组；创建结果不能证明更新已生效。更新分组只读核对模板（尚未执行）：dws aitable +record-query --base-id <BASE_ID> --table-id <TABLE_ID> --record-ids <RECORD_ID> --format json。" + recordWriteIntentRecoveryHelp + recordReadbackHelp + recordAttachmentRecoveryHelp + "\n\n" + aitableprotocol.RecordRecoveryReviewHelp,
 	Risk:        shortcut.RiskWrite,
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},

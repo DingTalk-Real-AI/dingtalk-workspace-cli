@@ -187,17 +187,19 @@ var Create = shortcut.Shortcut{
 			verifyTool = "get_document_content"
 			verifyParams["format"] = format
 		}
+		var match docContentMatch
 		verification, err := readDocVerification(rt, verifyTool, verifyParams, func(data map[string]any) bool {
-			return content == "" || verifyUpdatedDocumentContent(data, expected, "overwrite", format)
+			match = matchDocContent(data, expected, "overwrite", format)
+			return content == "" || match.ok
 		})
 		if err != nil {
 			return docVerificationError("doc.create", "verify", nodeID, err, append(steps, map[string]any{"name": "verify", "status": "failed"}))
 		}
-		if content != "" && !verifyUpdatedDocumentContent(verification, expected, "overwrite", format) {
+		if content != "" && !match.ok {
 			return docVerificationError("doc.create", "verify", nodeID, fmt.Errorf("回读结果与完整初始内容不一致"), append(steps, map[string]any{"name": "verify", "status": "failed"}))
 		}
 		steps = append(steps, map[string]any{"name": "verify", "status": "success"})
-		verificationSummary := compactDocVerification(verification, content, "overwrite", format, nil)
+		verificationSummary := match.summary(verification, content, "overwrite", format, nil)
 		data := map[string]any{"nodeId": nodeID, "result": created, "verified": true, "verification": verificationSummary}
 		if len(contentChunks) > 1 {
 			data["chunkPlan"] = chunkPlan.Summary()
@@ -212,7 +214,7 @@ var Create = shortcut.Shortcut{
 		}
 		annotateMentionVerificationScope(data, steps, content)
 		return outputCreatedDoc(rt, withDocWarnings(docEnvelope("doc.create", data, steps...),
-			withMentionTargetWarning(chunkPlan.Warnings(), content)))
+			match.warnings(withMentionTargetWarning(chunkPlan.Warnings(), content))))
 	},
 }
 
@@ -612,19 +614,21 @@ var CheckpointUpdate = shortcut.Shortcut{
 			}
 			steps = append(steps, map[string]any{"name": stepName, "status": "success"})
 		}
+		var match docContentMatch
 		verification, err := readDocVerification(rt, "get_document_content", map[string]any{"nodeId": rt.Str("node"), "format": "markdown"}, func(data map[string]any) bool {
-			return verifyUpdatedDocumentContent(data, expected, rt.Str("mode"), "markdown")
+			match = matchDocContent(data, expected, rt.Str("mode"), "markdown")
+			return match.ok
 		})
 		if err != nil {
 			return checkpointPartialWriteError(rt.Str("node"), checkpoint, "verify", "doc_checkpoint_verification_failed", err,
 				append(steps, map[string]any{"name": "verify", "status": "failed"}))
 		}
-		if !verifyUpdatedDocumentContent(verification, expected, rt.Str("mode"), "markdown") {
+		if !match.ok {
 			return checkpointPartialWriteError(rt.Str("node"), checkpoint, "verify", "doc_checkpoint_verification_failed", fmt.Errorf("回读结果未匹配预期变更"),
 				append(steps, map[string]any{"name": "verify", "status": "failed"}))
 		}
 		steps = append(steps, map[string]any{"name": "verify", "status": "success"})
-		verificationSummary := compactDocVerification(verification, content, rt.Str("mode"), "markdown", nil)
+		verificationSummary := match.summary(verification, content, rt.Str("mode"), "markdown", nil)
 		data := map[string]any{"nodeId": rt.Str("node"), "verified": true, "verification": verificationSummary}
 		if len(chunks) > 1 {
 			data["chunksWritten"] = len(chunks)
@@ -632,7 +636,7 @@ var CheckpointUpdate = shortcut.Shortcut{
 		}
 		annotateMentionVerificationScope(data, steps, content)
 		return rt.Output(withDocWarnings(docEnvelope("doc.checkpoint_update", data, steps...),
-			withMentionTargetWarning(chunkPlan.Warnings(), content)))
+			match.warnings(withMentionTargetWarning(chunkPlan.Warnings(), content))))
 	},
 }
 
@@ -1008,17 +1012,19 @@ func executeVerifiedDocContentMutation(rt *shortcut.RuntimeContext, firstParams 
 		}
 		steps = append(steps, map[string]any{"name": stepName, "status": "success"})
 	}
+	var match docContentMatch
 	verification, err := readDocVerification(rt, "get_document_content", map[string]any{"nodeId": nodeID, "format": format}, func(data map[string]any) bool {
-		return verifyUpdatedDocumentContent(data, expected, mode, format)
+		match = matchDocContent(data, expected, mode, format)
+		return match.ok
 	})
 	if err != nil {
 		return docVerificationUnavailableError("doc.update", "verify", nodeID, err, append(steps, map[string]any{"name": "verify", "status": "failed"}))
 	}
-	if !verifyUpdatedDocumentContent(verification, expected, mode, format) {
+	if !match.ok {
 		return docVerificationError("doc.update", "verify", nodeID, fmt.Errorf("回读结果未包含预期内容"), append(steps, map[string]any{"name": "verify", "status": "failed"}))
 	}
 	steps = append(steps, map[string]any{"name": "verify", "status": "success"})
-	verificationSummary := compactDocVerification(verification, content, mode, format, nil)
+	verificationSummary := match.summary(verification, content, mode, format, nil)
 	data := map[string]any{
 		"nodeId": nodeID, "mode": mode, "chunksWritten": len(chunks), "verified": true, "verification": verificationSummary,
 	}
@@ -1027,7 +1033,7 @@ func executeVerifiedDocContentMutation(rt *shortcut.RuntimeContext, firstParams 
 	}
 	annotateMentionVerificationScope(data, steps, content)
 	return rt.Output(withDocWarnings(docEnvelope("doc.update", data, steps...),
-		withMentionTargetWarning(chunkPlan.Warnings(), content)))
+		match.warnings(withMentionTargetWarning(chunkPlan.Warnings(), content))))
 }
 
 const docVerificationExcerptRunes = 160
@@ -1036,6 +1042,10 @@ const docVerificationExcerptRunes = 160
 // avoiding a second copy of the full document or block collection in the
 // Shortcut result. Full content remains available through doc +fetch.
 func compactDocVerification(value map[string]any, expected, mode, format string, mutation map[string]any) map[string]any {
+	return matchDocContent(value, expected, mode, format).summary(value, expected, mode, format, mutation)
+}
+
+func (m docContentMatch) summary(value map[string]any, expected, mode, format string, mutation map[string]any) map[string]any {
 	summary := map[string]any{"verified": true}
 	if expected != "" {
 		summary["kind"] = "content"
@@ -1050,7 +1060,7 @@ func compactDocVerification(value map[string]any, expected, mode, format string,
 			summary["verified"] = false
 			summary["mentionTargetsVerified"] = false
 		}
-		candidate := matchingDocumentContent(value, expected, mode, format)
+		candidate := m.candidate
 		if candidate != "" {
 			normalized := normalizeDocumentContentForVerification(candidate, format)
 			digest := sha256.Sum256([]byte(normalized))
@@ -1083,15 +1093,6 @@ func compactDocVerification(value map[string]any, expected, mode, format string,
 		summary["revision"] = revision
 	}
 	return summary
-}
-
-func matchingDocumentContent(value map[string]any, expected, mode, format string) string {
-	for _, candidate := range documentContentCandidates(value, format) {
-		if verifyUpdatedDocumentContent(map[string]any{"content": candidate}, expected, mode, format) {
-			return candidate
-		}
-	}
-	return ""
 }
 
 func docVerificationExcerpt(content, mode string, maxRunes int) string {
@@ -1304,30 +1305,39 @@ func containsText(value any, needle string) bool {
 	return false
 }
 
-func verifyUpdatedDocumentContent(value any, expected, mode, format string) bool {
-	expectedRaw := expected
-	expected = normalizeDocumentContentForVerification(expectedRaw, format)
-	for _, candidate := range documentContentCandidates(value, format) {
-		actualRaw := candidate
-		actual := normalizeDocumentContentForVerification(actualRaw, format)
-		if mode == "overwrite" {
-			if actual == expected || (format == "markdown" && stripReadbackDocumentTitle(actual) == expected) {
-				return true
-			}
-			if format == "markdown" && (markdownSemanticallyEquivalent(actualRaw, expectedRaw) ||
-				markdownSemanticallyEquivalent(stripReadbackDocumentTitle(actualRaw), expectedRaw)) {
-				return true
-			}
-			continue
+type docContentMatch struct {
+	ok               bool
+	candidate        string
+	alignmentDropped bool
+}
+
+func (m docContentMatch) warnings(existing []string) []string {
+	if m.alignmentDropped {
+		return append(existing, "文档服务未保留表格列对齐，表格内容已通过回读校验。")
+	}
+	return existing
+}
+
+func matchDocContent(value any, expectedRaw, mode, format string) docContentMatch {
+	expected := normalizeDocumentContentForVerification(expectedRaw, format)
+	for _, raw := range documentContentCandidates(value, format) {
+		actual := normalizeDocumentContentForVerification(raw, format)
+		suffix := mode != "overwrite"
+		if actual == expected || (suffix && strings.HasSuffix(actual, "\n"+expected)) ||
+			(!suffix && format == "markdown" && stripReadbackDocumentTitle(actual) == expected) {
+			return docContentMatch{ok: true, candidate: raw}
 		}
-		if actual == expected || strings.HasSuffix(actual, "\n"+expected) {
-			return true
-		}
-		if format == "markdown" && markdownSemanticallyEndsWith(actualRaw, expectedRaw) {
-			return true
+		if format == "markdown" {
+			matched, dropped := compareDocMarkdown(raw, expectedRaw, suffix)
+			if stripped := stripReadbackDocumentTitle(raw); !matched && !suffix && stripped != raw {
+				matched, dropped = compareDocMarkdown(stripped, expectedRaw, false)
+			}
+			if matched {
+				return docContentMatch{ok: true, candidate: raw, alignmentDropped: dropped}
+			}
 		}
 	}
-	return false
+	return docContentMatch{}
 }
 
 // The document service rewrites the private mention protocol into a DingTalk
@@ -1425,9 +1435,8 @@ func docFingerprintLinkDestination(token string) string {
 	return rest
 }
 
-// markdownMentionAwareTokensEqual compares two fingerprint token sequences,
-// tolerating exactly one kind of difference: an authored mention protocol link
-// may appear as a profile link in the readback.
+// compareDocReadbackTokens compares two fingerprint token sequences,
+// allowing a profile link at an authored mention and loss of table alignment.
 //
 // Pairs are additionally required to form a consistent bijection: one
 // openDingTalkId must resolve to one profile target throughout the document, and
@@ -1440,76 +1449,73 @@ func docFingerprintLinkDestination(token string) string {
 // weaker implementation — closing it needs the service to report what it
 // rewrote, or a reverse openDingTalkId lookup that the CLI surface does not
 // expose.
-func markdownMentionAwareTokensEqual(actual, expected []string) bool {
+func compareDocReadbackTokens(actual, expected []string) (bool, bool) {
 	if len(actual) != len(expected) {
-		return false
+		return false, false
 	}
+	dropped := false
 	resolved := map[string]string{}
 	claimed := map[string]string{}
 	for index := range expected {
 		if actual[index] == expected[index] {
 			continue
 		}
+		if lostTableAlignment(actual[index], expected[index]) {
+			dropped = true
+			continue
+		}
 		if !isMentionProtocolLinkToken(expected[index]) || !isProfileLinkToken(actual[index]) {
-			return false
+			return false, false
 		}
 		mention := docFingerprintLinkDestination(expected[index])
 		target := docFingerprintLinkDestination(actual[index])
 		if previous, seen := resolved[mention]; seen && previous != target {
-			return false
+			return false, false
 		}
 		if previous, seen := claimed[target]; seen && previous != mention {
-			return false
+			return false, false
 		}
 		resolved[mention] = target
 		claimed[target] = mention
 	}
+	return true, dropped
+}
+
+// Only removal of authored alignment is a permitted directional conversion.
+func lostTableAlignment(actual, expected string) bool {
+	kind, want, _ := strings.Cut(expected, ":")
+	prefix := kind + ":"
+	if (kind != "open\x00table" && kind != "open\x00table_cell") || !strings.HasPrefix(actual, prefix) {
+		return false
+	}
+	got := strings.Split(strings.TrimPrefix(actual, prefix), ",")
+	columns := strings.Split(want, ",")
+	if len(got) != len(columns) {
+		return false
+	}
+	for i, align := range columns {
+		if got[i] != align && got[i] != "none" {
+			return false
+		}
+	}
 	return true
 }
 
-func markdownSemanticallyEquivalent(left, right string) bool {
-	leftFingerprint, leftOK := markdownSemanticFingerprint(left)
-	rightFingerprint, rightOK := markdownSemanticFingerprint(right)
-	if leftOK && rightOK && leftFingerprint == rightFingerprint {
-		return true
+func compareDocMarkdown(actual, expected string, suffix bool) (bool, bool) {
+	left, lok := markdownSemanticFingerprint(actual)
+	right, rok := markdownSemanticFingerprint(expected)
+	if lok && rok && (left == right || suffix && strings.HasSuffix(left, right)) {
+		return true, false
 	}
-	leftFingerprint, leftOK = markdownServiceSemanticFingerprint(left)
-	rightFingerprint, rightOK = markdownServiceSemanticFingerprint(right)
-	if leftOK && rightOK && leftFingerprint == rightFingerprint {
-		return true
+	a, aok := markdownServiceSemanticTokens(actual)
+	b, bok := markdownServiceSemanticTokens(expected)
+	if !aok || !bok || len(a) < len(b) {
+		return false, false
 	}
-	// Cheap short-circuit: with no authored mention there is nothing to pair, so
-	// the token comparison could only repeat the verdict above.
-	if !docContentHasMentionLink(right) {
-		return false
+	if suffix {
+		a = a[len(a)-len(b):]
 	}
-	leftTokens, leftTokensOK := markdownServiceSemanticTokens(left)
-	rightTokens, rightTokensOK := markdownServiceSemanticTokens(right)
-	return leftTokensOK && rightTokensOK &&
-		markdownMentionAwareTokensEqual(leftTokens, rightTokens)
-}
-
-func markdownSemanticallyEndsWith(content, suffix string) bool {
-	contentFingerprint, contentOK := markdownSemanticFingerprint(content)
-	suffixFingerprint, suffixOK := markdownSemanticFingerprint(suffix)
-	if contentOK && suffixOK && strings.HasSuffix(contentFingerprint, suffixFingerprint) {
-		return true
-	}
-	contentFingerprint, contentOK = markdownServiceSemanticFingerprint(content)
-	suffixFingerprint, suffixOK = markdownServiceSemanticFingerprint(suffix)
-	if contentOK && suffixOK && strings.HasSuffix(contentFingerprint, suffixFingerprint) {
-		return true
-	}
-	if !docContentHasMentionLink(suffix) {
-		return false
-	}
-	contentTokens, contentTokensOK := markdownServiceSemanticTokens(content)
-	suffixTokens, suffixTokensOK := markdownServiceSemanticTokens(suffix)
-	if !contentTokensOK || !suffixTokensOK || len(contentTokens) < len(suffixTokens) {
-		return false
-	}
-	return markdownMentionAwareTokensEqual(
-		contentTokens[len(contentTokens)-len(suffixTokens):], suffixTokens)
+	return compareDocReadbackTokens(a, b)
 }
 
 func markdownSemanticFingerprint(source string) (string, bool) {
@@ -1523,27 +1529,10 @@ func markdownSemanticFingerprint(source string) (string, bool) {
 	return rendered.String(), true
 }
 
-// markdownServiceSemanticFingerprint preserves Markdown structure and authored
-// values while ignoring layout-only normalization performed by the document
-// service, such as hard/soft line breaks, list tightness, and insignificant
-// whitespace. Exact rendered HTML remains the first comparison path above.
-func markdownServiceSemanticFingerprint(source string) (string, bool) {
-	value, _, ok := markdownStructuralFingerprint(source)
-	return value, ok
-}
-
-// markdownServiceSemanticTokens exposes the same walk as an ordered token
-// sequence. Positional comparison is what lets mention pairing stay exact: the
-// fingerprint keeps every authored destination, and only the comparison decides
-// which single position may legitimately differ.
+// Retain token boundaries for positional comparison of mentions and table cells.
 func markdownServiceSemanticTokens(source string) ([]string, bool) {
-	_, tokens, ok := markdownStructuralFingerprint(source)
-	return tokens, ok
-}
-
-func markdownStructuralFingerprint(source string) (string, []string, bool) {
 	if len(source) > docMarkdownVerifyMax {
-		return "", nil, false
+		return nil, false
 	}
 	sourceBytes := []byte(normalizeDocInputLineEndings(source))
 	document := docMarkdown.Parser().Parse(goldmarktext.NewReader(sourceBytes))
@@ -1623,11 +1612,10 @@ func markdownStructuralFingerprint(source string) (string, []string, bool) {
 		return goldmarkast.WalkContinue, nil
 	})
 	builder.flushText()
-	return builder.value.String(), builder.tokens, true
+	return builder.tokens, true
 }
 
 type markdownFingerprintBuilder struct {
-	value       strings.Builder
 	tokens      []string
 	pendingText strings.Builder
 }
@@ -1646,7 +1634,6 @@ func (builder *markdownFingerprintBuilder) text(value string) {
 
 func (builder *markdownFingerprintBuilder) token(kind, value string) {
 	builder.flushText()
-	fmt.Fprintf(&builder.value, "%s:%d:%s;", kind, len(value), value)
 	builder.tokens = append(builder.tokens, kind+"\x00"+value)
 }
 
@@ -1655,7 +1642,6 @@ func (builder *markdownFingerprintBuilder) flushText() {
 		return
 	}
 	value := builder.pendingText.String()
-	fmt.Fprintf(&builder.value, "text:%d:%s;", len(value), value)
 	builder.tokens = append(builder.tokens, "text\x00"+value)
 	builder.pendingText.Reset()
 }
