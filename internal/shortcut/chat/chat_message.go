@@ -1029,7 +1029,7 @@ var MessagesMget = shortcut.Shortcut{
 	Command:     "+messages-mget",
 	Product:     "im",
 	Description: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
-	Intent:      "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。",
+	Intent:      "当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--with-message-state 补查首屏 Pin 和收藏并输出查询范围。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。",
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -1040,6 +1040,7 @@ var MessagesMget = shortcut.Shortcut{
 			{Name: "msg-ids", Property: "msgIds"},
 			{Name: "no-reactions", Property: "noReactions"},
 			{Name: "no-threads", Property: "noThreads"},
+			{Name: "with-message-state", Property: "withMessageState"},
 		},
 		Identity: contract.ToolIdentitySpec{
 			ProductID:      "chat",
@@ -1056,7 +1057,7 @@ var MessagesMget = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "根据消息 ID 批量查询消息（最多 50 条）" + chatmsg.MessageMetadataSummary,
-			UseWhen:      []string{"当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。"},
+			UseWhen:      []string{"当你已有一批消息 openMsgId、需要批量取回完整详情、reaction 和可执行资源引用时使用；一次最多 50 条；ID 参数错误会有界拆分隔离，其他错误停止拆分；默认主动补查 Reaction 和每个 Thread 最多 10 条回复，使用 complete、messagesComplete、enrichment 披露完整性。--with-message-state 补查首屏 Pin 和收藏并输出查询范围。--download-resources 可把所有可识别 mediaId/fileId 安全下载到工作目录内，并逐资源返回成功/失败 ledger；本地下载路径受限于工作目录、默认不覆盖同名文件，按既有安全下载约定无需交互确认。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws chat +messages-mget --msg-ids msgId1,msgId2"},
 		},
@@ -1065,6 +1066,7 @@ var MessagesMget = shortcut.Shortcut{
 		{Name: "msg-ids", Type: shortcut.FlagStringSlice, Desc: "消息 openMsgId 列表，兼容 --message-ids / --message-id；--msg-ids 去重后必须包含 1-50 条消息 ID", Required: true, Aliases: []string{"message-ids", "message-id"}},
 		{Name: "no-reactions", Type: shortcut.FlagBool, Desc: "跳过主动 Reaction 补查并不输出 Reaction（默认补查，每批最多 20 条）"},
 		{Name: "no-threads", Type: shortcut.FlagBool, Desc: "跳过 Thread 回复补查（默认每个 Thread 最多 10 条、总计最多 500 条；需要完整回复请用 +thread-replies）"},
+		{Name: "with-message-state", Type: shortcut.FlagBool, Desc: "补查每个会话首屏 Pin 和当前查询人首屏收藏；仅在对应结果覆盖完整时确认未命中"},
 	}, MessageResourceDownloadFlags()...),
 	Constraints: append([]shortcut.Constraint{
 		{
@@ -1122,6 +1124,15 @@ var MessagesMget = shortcut.Shortcut{
 			"enrichedCount":      enrichment["enrichedCount"],
 			"failedCount":        len(failures),
 			"failures":           failures,
+		}
+		if rt.Bool("with-message-state") {
+			if batch.aborted {
+				payload["messageState"] = map[string]any{"status": "query_aborted", "complete": false}
+			} else {
+				state := enrichMgetMessageState(rt, rawMessages, messages)
+				payload["messageState"] = state
+				payload["complete"] = payload["complete"] == true && state["complete"] == true
+			}
 		}
 		applyMessageDecryptLedger(payload, decryptLedger)
 		if len(decryptLedger.failures) > 0 {

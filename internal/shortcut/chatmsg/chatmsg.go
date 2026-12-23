@@ -74,6 +74,8 @@ var messageResultContractV1 = MessageResultContract{
 		"flowStatus",
 		"isEmotion",
 		"emotionType",
+		"readStatus",
+		"mediaContent",
 		"text",
 		"atOpenDingTalkIds",
 		"atAll",
@@ -454,6 +456,7 @@ func projectMessageV1(
 	}
 	CopyMessageMetadata(row, m)
 	CopyMentionFields(row, m)
+	copyReadableMessageFields(row, m)
 	if value := MessageID(m); value != nil {
 		row["messageId"] = value
 	}
@@ -509,6 +512,15 @@ func projectMessageV1(
 	return row
 }
 
+func copyReadableMessageFields(target, source map[string]any) {
+	if readStatus, ok := source["readStatus"].(string); ok && readStatus != "" {
+		target["readStatus"] = readStatus
+	}
+	if content, ok := source["mediaContent"].(map[string]any); ok && len(content) > 0 {
+		target["mediaContent"] = content
+	}
+}
+
 // QuotedMessage projects one level of quoted/replied-to context. It is
 // deliberately non-recursive: a reply chain may be arbitrarily deep or even
 // cyclic after gateway reshaping, while an Agent primarily needs the quoted
@@ -521,6 +533,7 @@ func QuotedMessage(m map[string]any) map[string]any {
 	out := map[string]any{}
 	CopyMessageMetadata(out, quoted)
 	CopyMentionFields(out, quoted)
+	copyReadableMessageFields(out, quoted)
 	if value := MessageID(quoted); value != nil {
 		out["messageId"] = value
 	}
@@ -1595,6 +1608,9 @@ func attachResourceContentType(value any, id string, target map[string]any) {
 	switch v := value.(type) {
 	case map[string]any:
 		if fmt.Sprint(v["resourceId"]) == id {
+			if fileType, ok := v["fileType"].(string); ok && strings.TrimSpace(fileType) != "" {
+				target["fileType"] = fileType
+			}
 			if kind, ok := v["resourceType"].(string); ok && kind != "mediaId" && kind != "fileId" && kind != "" {
 				target["contentType"] = kind
 			}
