@@ -7,8 +7,11 @@ package helpers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -1082,11 +1085,11 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 	if deps.Caller.DryRun() {
 		return nil
 	}
-	raw, err := callMCPToolReturnTextOnServer(cmd.Context(), "im", "list_messages_by_ids", map[string]any{
+	raw, err := readTopicQuoteGuard(cmd.Context(), "im", "list_messages_by_ids", map[string]any{
 		"openMsgIds": []string{openMessageID},
 	})
 	if err != nil {
-		return topicQuoteGuardUnavailable("im/list_messages_by_ids", "读取被引用消息失败，无法确认其是否属于话题圈，已阻止发送")
+		return err
 	}
 	messageData := map[string]any{}
 	if err := json.Unmarshal([]byte(raw), &messageData); err != nil {
@@ -1095,11 +1098,11 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 	if err := validateTopicQuoteMessage(messageData, openConversationID, openMessageID); err != nil {
 		return topicQuoteGuardUnavailable("im/list_messages_by_ids", "无法确认被引用消息的会话与话题归属，已阻止发送")
 	}
-	raw, err = callMCPToolReturnTextOnServer(cmd.Context(), "chat", "get_conversation_info", map[string]any{
+	raw, err = readTopicQuoteGuard(cmd.Context(), "chat", "get_conversation_info", map[string]any{
 		"openConversationId": openConversationID,
 	})
 	if err != nil {
-		return topicQuoteGuardUnavailable("chat/get_conversation_info", "无法确认引用回复目标是否属于话题圈，已阻止发送")
+		return err
 	}
 	var data any
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
@@ -1113,13 +1116,13 @@ func guardTopicQuoteReply(cmd *cobra.Command, openConversationID, openMessageID 
 		if !inspection.needsChannelLookup {
 			return topicQuoteGuardUnavailable("chat/get_conversation_info", "会话信息无法确认有效的话题圈标识，已阻止发送")
 		}
-		raw, err = callMCPToolReturnTextOnServer(cmd.Context(), "im", "search_groups", map[string]any{
+		raw, err = readTopicQuoteGuard(cmd.Context(), "im", "search_groups", map[string]any{
 			"keyword": inspection.conversationTitle,
 			"limit":   100,
 			"cursor":  "0",
 		})
 		if err != nil {
-			return topicQuoteGuardUnavailable("im/search_groups", "无法读取会话类型，已阻止发送")
+			return err
 		}
 		var searchData any
 		if err := json.Unmarshal([]byte(raw), &searchData); err != nil {
@@ -1350,7 +1353,130 @@ func topicQuoteGuardUnavailable(operation, message string) error {
 		apperrors.WithOperation(operation),
 		apperrors.WithReason("topic_quote_guard_unavailable"),
 		apperrors.WithOrigin("mcp_gateway"),
-		apperrors.WithRetryable(true),
+		apperrors.WithRetryable(false),
 		apperrors.WithHint("确认消息与会话信息可读取后重试；Thread 回复请使用 chat thread reply"),
 	)
+}
+
+// Only the failed preflight read may be replayed. Validation and the write
+// stay outside this loop.
+func readTopicQuoteGuard(ctx context.Context, server, tool string, args map[string]any) (string, error) {
+	operation := server + "/" + tool
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		raw, err := callMCPToolReturnTextOnServer(ctx, server, tool, args)
+		if err == nil {
+			return raw, nil
+		}
+		failure := topicQuoteReadFailure(operation, err)
+		var api *apperrors.Error
+		if !errors.As(failure, &api) || !topicQuoteLimited(api) || attempt >= 2 {
+			return "", failure
+		}
+		delay := time.Second << attempt
+		if seconds := api.RetryAfterSeconds; seconds != nil {
+			delay = time.Duration(min(*seconds, 10)) * time.Second
+		}
+		if err := waitTopicQuoteRetry(ctx, delay); err != nil {
+			return "", fmt.Errorf("%s 预检等待中断，操作尚未发送: %w", operation, err)
+		}
+	}
+}
+
+var waitTopicQuoteRetry = func(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func topicQuoteReadFailure(operation string, err error) error {
+	prefix := operation + " 预检失败，操作尚未发送："
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s%w", prefix, err)
+	}
+	var typed *apperrors.Error
+	var legacy *CLIError
+	var failure apperrors.Error
+	switch {
+	case errors.As(err, &typed):
+		failure = *typed
+	case errors.As(err, &legacy) && (legacy.Code == CodeMCPToolError || legacy.Code == CodeUnclassified):
+		failure = topicQuoteBusinessFailure(legacy)
+	default:
+		return fmt.Errorf("%s%w", prefix, err)
+	}
+	failure.Operation = operation
+	failure.Message = prefix + failure.Message
+	code := failure.ServerDiag.ServerErrorCode
+	if code != "" && !strings.Contains(failure.Message, code) {
+		failure.Message += " (" + code + ")"
+	}
+	if failure.Category != apperrors.CategoryAPI {
+		return &failure
+	}
+	serverRetry := failure.ServerDiag.ServerRetryable
+	if serverRetry != nil && (!failure.RetryableSet || !*serverRetry) {
+		failure.Retryable, failure.RetryableSet = *serverRetry, true
+	}
+	if topicQuoteLimited(&failure) {
+		failure.Retryable, failure.RetryableSet = true, true
+		failure.Message += "，请稍后重试"
+	}
+	return &failure
+}
+
+func topicQuoteLimited(failure *apperrors.Error) bool {
+	if failure.Category != apperrors.CategoryAPI || (failure.RetryableSet && !failure.Retryable) {
+		return false
+	}
+	code := failure.ServerDiag.ServerErrorCode
+	return code == "430104" || code == "429" || failure.Reason == "http_429" ||
+		(failure.Retryable && (failure.Reason == "rate_limited" || code == "RATE_LIMIT_ERROR" || failure.RetryAfterSeconds != nil))
+}
+
+// The helper text adapter retains the business JSON in CLIError.Message.
+// Project only diagnostic fields, never the full response.
+func topicQuoteBusinessFailure(err *CLIError) apperrors.Error {
+	failure := apperrors.Error{
+		Category: apperrors.CategoryAPI, Reason: "topic_quote_guard_unavailable",
+		Origin: "mcp_gateway", Message: err.Message,
+	}
+	failure.ServerDiag.ServerErrorCode = err.ServerCode
+	var body map[string]any
+	if json.Unmarshal([]byte(err.Message), &body) != nil {
+		return failure
+	}
+	failure.Message = businessErrorMessage(body)
+	if failure.Message == "" {
+		failure.Message = firstStringField(body, "errmsg", "error_msg", "msg")
+		if failure.Message == "" {
+			failure.Message = "读取会话或消息失败"
+		}
+	}
+	nested, _ := body["error"].(map[string]any)
+	for _, fields := range []map[string]any{body, nested} {
+		if code := firstStringField(fields, "server_error_code", "errorCode", "error_code", "errcode", "err_code", "code"); code != "" {
+			failure.ServerDiag.ServerErrorCode = code
+		}
+		if trace := firstStringField(fields, "trace_id", "traceId", "logId"); trace != "" {
+			failure.ServerDiag.TraceID = trace
+		}
+		if retry, ok := fields["retryable"].(bool); ok {
+			failure.Retryable, failure.RetryableSet = retry, true
+		}
+		if seconds, e := strconv.ParseInt(firstStringField(fields, "retry_after_seconds", "retryAfterSeconds"), 10, 64); e == nil && seconds >= 0 {
+			failure.RetryAfterSeconds = &seconds
+		}
+	}
+	if !failure.RetryableSet && !topicQuoteLimited(&failure) {
+		failure.RetryableSet = true
+	}
+	return failure
 }

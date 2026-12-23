@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
@@ -1622,5 +1623,126 @@ func TestCrossPlatformCoverageDetectTopicChannelState(t *testing.T) {
 				t.Fatalf("state = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageTopicQuoteRetry(t *testing.T) {
+	const list = "im/list_messages_by_ids"
+	const info = "chat/get_conversation_info"
+	const search = "im/search_groups"
+	const limit = `{"errorCode":430104,"errorMsg":"操作频繁","traceId":"trace"}`
+	const delayed = `{"error":{"code":"430104","message":"操作频繁","retry_after_seconds":3,"trace_id":"trace","retryable":true}}`
+	const denied = `{"errorCode":"403","errorMsg":"无权限","retryable":false,"traceId":"trace"}`
+	for _, tc := range []struct {
+		name, step, body string
+		recover, topic   bool
+		reads, sends     int
+		waits            []time.Duration
+	}{
+		{"recover", list, limit, true, false, 3, 1, []time.Duration{time.Second}},
+		{"exhaust", list, limit, false, false, 3, 0, []time.Duration{time.Second, 2 * time.Second}},
+		{"permission", list, denied, false, false, 1, 0, nil},
+		{"conversation", info, delayed, false, false, 4, 0, []time.Duration{3 * time.Second, 3 * time.Second}},
+		{"search", search, delayed, false, false, 5, 0, []time.Duration{3 * time.Second, 3 * time.Second}},
+		{"still blocked", list, limit, true, true, 3, 0, []time.Duration{time.Second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var waits []time.Duration
+			testseam.Swap(t, &waitTopicQuoteRetry, func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil })
+			caller := &chatThreadCaller{responses: map[string]string{
+				list: `{"result":{"messages":[{"openMessageId":"m","openConversationId":"cid"}]}}`,
+				info: fmt.Sprintf(`{"success":true,"result":{"conversationInfo":{"openConversationId":"cid","convThreadEnabled":%t}}}`, tc.topic),
+			}}
+			if tc.step == search {
+				caller.responses[info] = `{"success":true,"result":{"conversationInfo":{"openConversationId":"cid","title":"topic group","singleChat":false}}}`
+			}
+			if tc.recover {
+				caller.responseQueues = map[string][]string{tc.step: {tc.body}}
+			} else {
+				caller.responses[tc.step] = tc.body
+			}
+			err := executeAtomicThreadCommand(t, caller, "message", "reply", "--conversation-id", "cid", "--ref-msg-id", "m", "--ref-sender", "DAAAAAAAAAAAiE", "--text", "回复")
+			sends := 0
+			for _, call := range caller.calls {
+				if call.tool == "send_personal_message" {
+					sends++
+				}
+			}
+			if sends != tc.sends || len(caller.calls) != tc.reads+tc.sends || !reflect.DeepEqual(waits, tc.waits) {
+				t.Fatalf("calls=%v waits=%v err=%v", caller.calls, waits, err)
+			}
+			if tc.sends == 1 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected preflight failure")
+			}
+			var buf bytes.Buffer
+			if e := apperrors.PrintJSON(&buf, err); e != nil {
+				t.Fatal(e)
+			}
+			var result struct{ Error map[string]any }
+			if e := json.Unmarshal(buf.Bytes(), &result); e != nil {
+				t.Fatal(e)
+			}
+			payload := result.Error
+			if tc.topic {
+				if payload["reason"] != "topic_quote_reply_disabled" {
+					t.Fatal(buf.String())
+				}
+				return
+			}
+			code, msg := "430104", "操作频繁"
+			if tc.body == denied {
+				code, msg = "403", "无权限"
+			}
+			message := fmt.Sprint(payload["message"])
+			if payload["operation"] != tc.step || payload["code"] != float64(1) ||
+				payload["server_error_code"] != code || payload["trace_id"] != "trace" || payload["retryable"] != (tc.body != denied) ||
+				!strings.Contains(message, msg) || !strings.Contains(message, "尚未发送") || !strings.Contains(message, tc.step) ||
+				(tc.body != denied && !strings.Contains(message, "重试")) || (tc.body == delayed && payload["retry_after_seconds"] != float64(3)) {
+				t.Fatal(buf.String())
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageTopicQuoteBoundaries(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if !errors.Is(waitTopicQuoteRetry(ctx, time.Hour), context.Canceled) || waitTopicQuoteRetry(context.Background(), 0) != nil {
+		t.Fatal("timer")
+	}
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded, &PATError{RawJSON: "pat"}} {
+		if !errors.Is(topicQuoteReadFailure("lookup", err), err) {
+			t.Fatal(err)
+		}
+	}
+	no := false
+	for _, err := range []error{apperrors.NewAuth("auth"), apperrors.NewAPI("timeout", apperrors.WithRetryable(true)), apperrors.NewAPI("limited", apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "430104", ServerRetryable: &no}))} {
+		got := topicQuoteReadFailure("lookup", err).(*apperrors.Error)
+		if topicQuoteLimited(got) || got.Category != err.(*apperrors.Error).Category {
+			t.Fatal(got)
+		}
+	}
+	testseam.Protect(t, &deps)
+	caller := &chatThreadCaller{errors: map[string]error{"im/list_messages_by_ids": apperrors.NewAPI("HTTP 429", apperrors.WithReason("http_429"), apperrors.WithRetryable(true), apperrors.WithRetryAfterSeconds(999))}}
+	InitDeps(caller)
+	testseam.Swap(t, &waitTopicQuoteRetry, func(_ context.Context, d time.Duration) error {
+		if d != 10*time.Second {
+			t.Fatal(d)
+		}
+		return context.Canceled
+	})
+	for _, c := range []context.Context{ctx, context.Background()} {
+		if _, err := readTopicQuoteGuard(c, "im", "list_messages_by_ids", nil); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if len(caller.calls) != 1 {
+		t.Fatal(caller.calls)
 	}
 }
