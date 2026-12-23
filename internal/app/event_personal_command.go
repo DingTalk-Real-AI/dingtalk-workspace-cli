@@ -1192,7 +1192,7 @@ func validatePersonalEventOutputModeWithOptions(eventKeys []string, flatten, deb
 	if format == consume.FormatRaw && !debugRawEvents {
 		for _, eventKey := range eventKeys {
 			key := strings.TrimSpace(eventKey)
-			if key == personal.EventVoIPCallReceiveInvite {
+			if personal.IsVoIPEvent(key) {
 				return fmt.Errorf("--format raw for VoIP events requires explicit --debug-raw-events")
 			}
 			if personal.IsMeetingEvent(key) {

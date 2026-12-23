@@ -116,7 +116,7 @@ func openStaticServers() []ServerInfo {
 
 func openVisibleProducts() []string {
 	servers := openStaticServers()
-	out := make([]string, 0, len(servers)+1)
+	out := make([]string, 0, len(servers)+2)
 	seen := make(map[string]bool, len(servers))
 	for _, server := range servers {
 		if server.ID == "" || seen[server.ID] {
@@ -129,6 +129,9 @@ func openVisibleProducts() []string {
 	// It has no single static endpoint but still belongs in product navigation.
 	if !seen["ec"] {
 		out = append(out, "ec")
+	}
+	if !seen["conference"] {
+		out = append(out, "conference")
 	}
 	return out
 }

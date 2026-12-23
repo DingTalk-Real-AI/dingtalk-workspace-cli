@@ -795,18 +795,12 @@ dws dev connect --channel auto --robot-client-id <id> --robot-client-secret <sec
 | 开发者文档 | `devdoc` | 搜索开放平台文档并排查 API 错误 |
 | AI 搜问 | `aisearch` | 企业人员搜索：按姓名 / 部门 / 角色 / 职责 / 上下级 / 手机号 / 工号 |
 | 直播 | `live` | 查看我的直播列表 |
+| 视频会议 | `conference` | 查询进行中及已结束会议的去重参会人名单 |
 | Raw API | `api` | 直接调用支持 App Token 的钉钉服务端 OpenAPI，自动管理应用级 Token |
 
 > 完整命令清单（带描述与使用场景）：[`docs/command-index.md`](./docs/command-index.md)。运行 `dws --help` 查看顶层命令树，或 `dws <service> --help` 查看任一服务的子命令。
 
 > **关于 `chat bot`**：机器人能力（`send-by-bot` / `recall-by-bot` / `add-bot` / `send-by-webhook` / bot 搜索）已合并到对应的 `chat` 子树下（例如 `dws chat message send-by-bot`、`dws chat group members add-bot`），保持 agent 视角下的命令面扁平易发现。不再有独立的顶层 `bot` 产品。
-
-<details>
-<summary>即将推出</summary>
-
-- `conference`（视频会议）
-
-</details>
 
 ## 安全设计
 

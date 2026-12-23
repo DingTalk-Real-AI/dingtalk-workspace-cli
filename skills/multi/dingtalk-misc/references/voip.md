@@ -10,13 +10,13 @@
 
 前置条件：当前登录用户身份（目标用户由服务端按登录态确定，调用方不传 uid）。
 
-Use when：用户要开启或关闭自己的 VoIP 通话纪要自动开启；配合 `dws event consume user_voip_call_receive_invite` 做通话链路验证时提前设置纪要自动开启。
+Use when：用户要开启或关闭自己的 VoIP 通话纪要自动开启；配合 `dws event consume user_voip_call_receive_invite user_voip_call_ended` 做通话起止全链路验证时提前设置纪要自动开启。
 
 Avoid when：
 
 - 查询或导出听记内容（原文/摘要/关键词）走 `dws minutes`。
-- 监听 VoIP 通话邀请事件走 `dws event`（参考 [dingtalk-event 的 VoIP 事件文档](../../dingtalk-event/references/event-voip.md)）。
-- 视频会议预约/邀请入会/会中控制不在本能力范围（会中控制由会议控制插件提供）。
+- 监听 VoIP 通话邀请或通话结束事件走 `dws event`（参考 [dingtalk-event 的 VoIP 事件文档](../../dingtalk-event/references/event-voip.md)）。
+- 查询视频会议参会人名单走 [conference.md](conference.md)（`dws conference member list`）；发起视频会议或会中音视频控制在钉钉客户端操作。
 
 ## 意图路由
 

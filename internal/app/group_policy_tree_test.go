@@ -22,6 +22,7 @@ import (
 func TestCrossPlatformCoverageFinalCommandTreesDeclareGroupPolicy(t *testing.T) {
 	distribution := NewSchemaSourceRootCommand()
 	for _, path := range []string{
+		"conference member list",
 		"sheet range read",
 		"pat chmod",
 		"plugin list",
@@ -36,10 +37,13 @@ func TestCrossPlatformCoverageFinalCommandTreesDeclareGroupPolicy(t *testing.T) 
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	testseam.Swap(t, &rootLoadPlugins, func(root *cobra.Command, _ *pipeline.Engine, runner executor.Runner, _ string) []*cobra.Command {
 		descriptor := conferencePluginDescriptor()
+		descriptor.Key = "sampleplugin-local"
+		descriptor.CLI.ID = "sampleplugin-local"
+		descriptor.CLI.Command = "sampleplugin"
 		return buildPluginCommands([]mcptypes.ServerDescriptor{descriptor}, runner, root)
 	})
 	runtime := NewRootCommand()
-	requireFinalCommandPath(t, runtime, "conference camera open")
+	requireFinalCommandPath(t, runtime, "sampleplugin camera open")
 	if err := cobracmd.ValidateGroupTree(runtime); err != nil {
 		t.Fatalf("runtime command tree GroupPolicy invariant: %v", err)
 	}

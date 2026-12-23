@@ -796,5 +796,5 @@ dws calendar event list --start "2026-03-10T14:00:00+08:00" --end "2026-03-10T15
 
 ## 相关产品
 
-- conference（视频会议预约） — 仅视频会议预约（返回入会链接），不含参会人/会议室管理
+- `conference`（视频会议） — 按会议号或会议实例 ID 查询进行中及已结束会议的参会人名单（`dws conference member list`，详见 `dingtalk-misc/references/conference.md`）
 - [contact](../../dingtalk-contact/references/contact.md) — 搜索同事 userId，用于 attendee add --attendees

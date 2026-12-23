@@ -1709,9 +1709,7 @@ var staticCommands = commandNameSet(builtinCommandNames, "dev", "markdown", "htm
 // by a malicious or misconfigured plugin.
 var reservedCommands = commandNameSet(builtinCommandNames, "login", "logout")
 
-var replaceablePluginFallbacks = map[string]bool{
-	"conference": true,
-}
+var replaceablePluginFallbacks = map[string]bool{}
 
 // addPluginCommandsSafe registers plugin commands with conflict detection.
 //
@@ -1766,8 +1764,8 @@ func addPluginCommandsSafe(root *cobra.Command, pluginCmds []*cobra.Command) {
 		cmd.Aliases = filteredAliases
 
 		// Rule 3: an installed plugin may replace a hidden compatibility
-		// fallback (for example conference), but never a visible distribution
-		// command that participates in the reviewed base interface.
+		// fallback explicitly listed in replaceablePluginFallbacks, but never a
+		// visible distribution command that participates in the reviewed base interface.
 		if existing[name] {
 			for _, old := range root.Commands() {
 				if old.Name() == name {

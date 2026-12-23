@@ -138,12 +138,15 @@ func TestPluginDescriptorBlankIdentityAndDistributionOwnership(t *testing.T) {
 		t.Fatalf("blank descriptor candidates = %#v, want one accepted candidate", accepted)
 	}
 
+	replaceablePluginFallbacks["compat-fallback"] = true
+	defer delete(replaceablePluginFallbacks, "compat-fallback")
+
 	if distributionRootOwns(nil, "visible") {
 		t.Fatal("nil root claimed a command")
 	}
 	root := &cobra.Command{Use: "dws"}
 	visible := &cobra.Command{Use: "visible", Aliases: []string{" visible-alias "}}
-	hiddenFallback := &cobra.Command{Use: "conference", Hidden: true}
+	hiddenFallback := &cobra.Command{Use: "compat-fallback", Hidden: true}
 	hiddenOwned := &cobra.Command{Use: "hidden-owned", Hidden: true}
 	pluginOwned := &cobra.Command{Use: "plugin-owned", Aliases: []string{"plugin-alias"}}
 	cmdutil.MarkPluginSource(pluginOwned)
@@ -154,7 +157,7 @@ func TestPluginDescriptorBlankIdentityAndDistributionOwnership(t *testing.T) {
 			t.Errorf("distribution root did not claim %q", name)
 		}
 	}
-	for _, name := range []string{"conference", "plugin-owned", "plugin-alias", "missing"} {
+	for _, name := range []string{"compat-fallback", "plugin-owned", "plugin-alias", "missing"} {
 		if distributionRootOwns(root, name) {
 			t.Errorf("distribution root unexpectedly claimed %q", name)
 		}
@@ -163,11 +166,14 @@ func TestPluginDescriptorBlankIdentityAndDistributionOwnership(t *testing.T) {
 
 func TestReplaceableFallbackIdentitySurvivesDistributionConflictChecks(t *testing.T) {
 	isolatePluginRuntime(t)
+	replaceablePluginFallbacks["compat-fallback"] = true
+	defer delete(replaceablePluginFallbacks, "compat-fallback")
+
 	SetDynamicServers([]mcptypes.ServerDescriptor{
 		{
-			Key:      "conference",
-			Endpoint: "https://example.com/conference/mcp",
-			CLI:      mcptypes.CLIOverlay{ID: "conference"},
+			Key:      "compat-fallback",
+			Endpoint: "https://example.com/compat-fallback/mcp",
+			CLI:      mcptypes.CLIOverlay{ID: "compat-fallback"},
 		},
 		{
 			Key:      "chat",
@@ -177,15 +183,15 @@ func TestReplaceableFallbackIdentitySurvivesDistributionConflictChecks(t *testin
 	})
 
 	root := &cobra.Command{Use: "dws"}
-	root.AddCommand(&cobra.Command{Use: "conference", Hidden: true})
+	root.AddCommand(&cobra.Command{Use: "compat-fallback", Hidden: true})
 	distributionProducts := DirectRuntimeProductIDs()
 
-	conferenceDescriptor := mcptypes.ServerDescriptor{
-		Key:         "conference-local",
-		DisplayName: "conference/conference-local",
-		CLI:         mcptypes.CLIOverlay{ID: "conference-local", Command: "conference"},
+	fallbackDescriptor := mcptypes.ServerDescriptor{
+		Key:         "compat-fallback-local",
+		DisplayName: "compat-fallback/local",
+		CLI:         mcptypes.CLIOverlay{ID: "compat-fallback-local", Command: "compat-fallback"},
 	}
-	if pluginDescriptorConflictsWithDistribution(root, conferenceDescriptor, distributionProducts) {
+	if pluginDescriptorConflictsWithDistribution(root, fallbackDescriptor, distributionProducts) {
 		t.Fatal("replaceable fallback identity blocked plugin server selection")
 	}
 
@@ -207,24 +213,24 @@ func TestReplaceableFallbackIdentitySurvivesDistributionConflictChecks(t *testin
 		t.Fatal("reserved command name no longer conflicts")
 	}
 
-	first := &plugin.Plugin{Manifest: plugin.Manifest{Name: "conference"}}
+	first := &plugin.Plugin{Manifest: plugin.Manifest{Name: "compat-fallback"}}
 	second := &plugin.Plugin{Manifest: plugin.Manifest{Name: "other"}}
 	accepted := selectPluginServerCandidates(root, []pluginServerCandidate{
-		{owner: first, descriptor: conferenceDescriptor},
+		{owner: first, descriptor: fallbackDescriptor},
 		{
 			owner: second,
 			descriptor: mcptypes.ServerDescriptor{
-				Key:         "conference-other",
-				DisplayName: "other/conference-other",
-				CLI:         mcptypes.CLIOverlay{ID: "conference-other", Command: "conference"},
+				Key:         "compat-fallback-other",
+				DisplayName: "other/compat-fallback-other",
+				CLI:         mcptypes.CLIOverlay{ID: "compat-fallback-other", Command: "compat-fallback"},
 			},
 		},
 	})
 	if len(accepted) != 1 {
-		t.Fatalf("accepted candidates = %d, want the first conference plugin only", len(accepted))
+		t.Fatalf("accepted candidates = %d, want the first plugin only", len(accepted))
 	}
 	if accepted[0].owner != first {
-		t.Fatalf("accepted owner = %q, want the first conference plugin", accepted[0].owner.Manifest.Name)
+		t.Fatalf("accepted owner = %q, want the first plugin", accepted[0].owner.Manifest.Name)
 	}
 }
 

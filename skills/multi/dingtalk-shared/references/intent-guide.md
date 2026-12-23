@@ -279,16 +279,17 @@ alidocs 链接表面长得一样（`https://alidocs.dingtalk.com/i/nodes/{id}`�
 
 ---
 
-### 4. 视频会议已下线 — 一律走 calendar
+### 4. 视频会议（conference）与日历日程（calendar）边界
 
-视频会议产品已从当前开源 CLI 下线，发起会议、邀请入会、会中控制请在钉钉客户端操作。涉及"开会/约会议"的诉求按日程处理：
+视频会议（`dws conference`）当前提供按会议号或会议实例 ID 查询进行中及已结束会议的参会人名单（`dws conference member list`，详见 `dingtalk-misc/references/conference.md`）；发起实时视频会议、邀请入会和会中控制请在钉钉客户端操作。涉及“开会/约会议”的诉求按日程处理：
 
+- "查一下会议号 123456789 的参会人名单" — 视频会议参会人查询，`conference member list`
 - "明天下午安排个会" — 日程管理（可含会议室），`calendar event create`
 - "给自己留两个小时写方案/建个个人日程" — 个人日历事件，仍用 `calendar event create`
 - "帮我约几个人开会" — 创建日程 + 添加参与者
 - "看看下午有没有空闲会议室" — 会议室管理
 - "帮我查一下同事有空吗" — 闲忙查询
-- "发起视频会议/共享屏幕/静音/邀请入会" — CLI 已下线，引导用户在钉钉客户端操作；如需预约时间改用 `calendar event create`
+- "发起视频会议/共享屏幕/静音/邀请入会" — 引导用户在钉钉客户端操作；如需预约时间改用 `calendar event create`
 ---
 
 ### 5. chat 内部 — 消息发送与撤回

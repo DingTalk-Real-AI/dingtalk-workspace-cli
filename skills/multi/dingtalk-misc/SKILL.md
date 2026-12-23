@@ -15,9 +15,9 @@ metadata:
 
 本文件只负责产品路由。先由下表确定唯一产品：单一、清晰的 Mind、Whiteboard、Attendance、Report、Sheet 或 Dev 任务直接读取对应 reference（内含该任务所需的最小执行契约）；其它产品先读取 [`dingtalk-shared`](../dingtalk-shared/SKILL.md)，再读取唯一产品 reference。仅在实际触发认证、profile、确认或错误恢复时补读一份精确 shared reference，不做冷启动预读。
 
-通话相关请求按动作路由：给某人打电话、发起钉钉语音通话或让助手电话沟通 → [outbound-call.md](references/outbound-call.md)；开启/关闭通话纪要自动开启 → [voip.md](references/voip.md)；电话 DING、短信 DING 等强提醒 → [ding.md](references/ding.md)；监听收到的来电邀请 → [event-voip.md](../dingtalk-event/references/event-voip.md)。只读取命中的参考，不把“语音通话”一律分给 voip 或 event。
+通话请求按动作路由：打电话/语音通话/AI外呼 → [outbound-call.md](references/outbound-call.md)；通话纪要自动开启 → [voip.md](references/voip.md)；电话/短信 DING → [ding.md](references/ding.md)；监听来电邀请或 VoIP/外呼结束 → [event-voip.md](../dingtalk-event/references/event-voip.md)。仅读命中参考，不把语音通话一律分给 voip 或 event。
 
-普通“帮我打电话”无需包含“AI/外呼”关键词，先说明由 AI 助手代为通话，再按外呼流程补齐参数、预览并确认。用户明确要求本人手动通话、视频通话或打开拨号界面时，不擅自替换成 AI 外呼。voip/event 的局部能力限制不能作为“DWS 无法打电话”的依据。
+普通“帮我打电话”无需带“AI/外呼”，先说明由 AI 代打再按外呼流程补参、预览确认；明确要求本人手动/视频通话或开拨号界面时不替换为 AI 外呼。voip/event 局部限制不等于“DWS 无法打电话”。
 
 同一请求同时出现日报、周报或简报名称与审批人、抄送人、审批路径、审批单等审批意图时，审批意图优先，统一路由 OA 并读取 `oa.md`；本次任务不得执行 `dws report`。OA 中没有同名模板也不能降级提交 Report，只能交付 OA 搜索结果或请求消歧。只有用户明确要求提交钉钉日志，且没有审批流语义时，才路由 Report。
 
@@ -52,9 +52,10 @@ Attendance 任务直接按产品索引读取一份最匹配的 `attendance*.md`�
 | 原生 Markdown / `.md` 原文 / Markdown 版本比较 / 本地草稿 diff / 覆盖 Markdown / 局部替换 Markdown / Markdown 评论 | 原生 `.md` 文件读取、创建、版本或草稿对比、全量覆盖、局部替换与评论列表 | `dws markdown` | [markdown.md](references/markdown.md) |
 | 原生 HTML / `.html` 文件 / 新建 HTML 页面 / 上传 HTML 文件 / 读取 HTML 原文 / 覆盖 HTML / 局部替换 HTML | 原生 `.html`/`.htm` 文件读取、创建、全量覆盖与局部替换（钉盘或文档空间） | `dws html` | [html.md](references/html.md) |
 | PAT 授权 / 行为权限 / scope 授权 / 一次性授权 / 会话授权 / 永久授权 / 授权浏览器策略 | PAT 行为授权与本地浏览器策略 | `dws pat` | [pat.md](references/pat.md) |
-| 发起钉钉语音通话 / 帮我打个电话给张三 / 外呼一下李四 / AI打电话给XXX / 外呼 / 语音外呼 / 查询外呼状态和听记 | AI 语音外呼：发起通话、查询任务状态与听记链接 | `dws outbound-call` | [outbound-call.md](references/outbound-call.md) |
+| 钉钉语音通话 / 打电话 / 外呼 / AI打电话 / 语音外呼 / 外呼状态和听记 | AI 语音外呼：发起通话、查状态与听记 | `dws outbound-call` | [outbound-call.md](references/outbound-call.md) |
 | 钉钉运动 / 企业运动健康 / 步数榜 / 步数排行 / 部门步数 / 挑战赛 / 运动比赛 / 我的比赛 / 比赛排行榜 / 我的达标 / 开赛播报 / 比赛报名参与达标 / 比赛邀请 / 编辑删除审批比赛 / 比赛导出 / 步数报表 | 企业步数榜、企业与我的比赛及排行、比赛创建与管理邀请审批、统计及异步数据导出 | `dws sport` | [sport.md](references/sport.md) |
-| VoIP通话纪要自动开启 / 通话纪要自动开启 / 自动听记开关 / 通话自动纪要 | 个人 VoIP 通话（1v1 音视频通话）纪要自动开启设置（开启/关闭；目标用户按登录身份，需用户确认后写入） | `dws voip minutes auto-start` | [voip.md](references/voip.md) |
+| VoIP通话纪要自动开启 / 通话纪要自动开启 / 自动听记开关 | 个人 1v1 VoIP 通话纪要自动开启开关（按登录身份，需确认后写入） | `dws voip minutes auto-start` | [voip.md](references/voip.md) |
+| 视频会议参会人 / 会议参会人名单 / 按会议号查参会人 | 查六个月内进行中/已结束会议的实际入会去重参会人 | `dws conference member list` | [conference.md](references/conference.md) |
 | 切换组织 / 换组织 / 跨组织 / 多组织 / profile / 看登录了哪些组织 | 多组织 / profile 管理与跨组织取数 | `dws profile` / `dws auth` / `--profile` | [profile.md](references/profile.md) |
 | 创建或配置宜搭表单、查询已有记录 / AI应用脚本 / 财务辅助脚本（未产品化） | **无**稳定命令面；仅仓库内辅助脚本 | （非默认路由） | [unsupported-scripts.md](references/unsupported-scripts.md) |
 
