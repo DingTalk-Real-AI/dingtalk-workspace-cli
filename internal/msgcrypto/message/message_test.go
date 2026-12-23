@@ -554,6 +554,18 @@ func TestBatchDecryptInboundShouldSplitBatchesAtTwentyItems(t *testing.T) {
 }
 
 func TestBatchDecryptInboundShouldSplitSmallerOnlyOnExplicitLimitError(t *testing.T) {
+	t.Run("legacy_parameter_error", func(t *testing.T) {
+		testBatchDecryptSplit(t, limitError())
+	})
+	t.Run("legacy_stable_error_code", func(t *testing.T) {
+		err := apperrors.NewAPI("batch size exceeded",
+			apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: BatchLimitExceededCode}))
+		testBatchDecryptSplit(t, err)
+	})
+}
+
+func testBatchDecryptSplit(t *testing.T, limitErr error) {
+	t.Helper()
 	rt := &fakeRuntime{
 		writeSeq: []map[string]any{
 			{"result": map[string]any{"items": []any{
@@ -564,7 +576,7 @@ func TestBatchDecryptInboundShouldSplitSmallerOnlyOnExplicitLimitError(t *testin
 				map[string]any{"messageId": "m3", "status": "success", "plaintextContent": "p3"},
 			}}},
 		},
-		writeErrSeq: []error{limitError()},
+		writeErrSeq: []error{limitErr},
 	}
 	client, _ := newTestClient(t)
 
@@ -855,4 +867,95 @@ func cloneMap(in map[string]any) map[string]any {
 		out[key] = value
 	}
 	return out
+}
+
+func TestCrossPlatformCoverageDetectBatchLimitExceededShouldParseStructuredPayload(t *testing.T) {
+	payload := `[MCP_TOOL_ERROR] {"success":false,"errorCode":"CRYPTO_BATCH_LIMIT_EXCEEDED",` +
+		`"errorMsg":"请按服务端上限分批重试",` +
+		`"arguments":[25,20]} (operation: im/batch_ding_decrypt_messages)`
+
+	info, ok := DetectBatchLimitExceeded(errors.New(payload))
+	if !ok || info != (BatchLimitExceeded{ActualCount: 25, MaxBatchSize: 20, Hint: "请按服务端上限分批重试"}) {
+		t.Fatalf("info = %#v, classified = %t", info, ok)
+	}
+}
+
+func TestCrossPlatformCoverageDetectBatchLimitExceededShouldFallBackToCountMarkers(t *testing.T) {
+	info, ok := DetectBatchLimitExceeded(errors.New("call failed: CRYPTO_BATCH_LIMIT_EXCEEDED actualCount=31, maxBatchSize=30"))
+	if !ok {
+		t.Fatal("expected over-limit classification")
+	}
+	if info.ActualCount != 31 || info.MaxBatchSize != 30 || info.Hint != "" {
+		t.Fatalf("info = %#v", info)
+	}
+}
+
+func TestCrossPlatformCoverageDetectBatchLimitExceededShouldRejectOtherErrors(t *testing.T) {
+	if _, ok := DetectBatchLimitExceeded(nil); ok {
+		t.Fatal("nil error must not classify")
+	}
+	for _, text := range []string{
+		`{"success":false,"errorCode":"PERMISSION_DENIED","errorMsg":"denied"}`,
+		"network timeout",
+		"LEGACY_CRYPTO_BATCH_LIMIT_EXCEEDED_OTHER",
+		`{"success":false,"errorCode":"KEY_LOAD_FAILED","errorMsg":"prior error CRYPTO_BATCH_LIMIT_EXCEEDED"}`,
+		`{"success":false,"error_code":"PERMISSION_DENIED","message":"prior error CRYPTO_BATCH_LIMIT_EXCEEDED"}`,
+		`{"error":{"code":"KEY_LOAD_FAILED","message":"prior error CRYPTO_BATCH_LIMIT_EXCEEDED"}}`,
+	} {
+		if _, ok := DetectBatchLimitExceeded(errors.New(text)); ok {
+			t.Fatalf("unexpected classification for %q", text)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageBatchDecryptInboundShouldReportStructuredRejectionWithoutRetry(t *testing.T) {
+	writeErr := errors.New(`[MCP_TOOL_ERROR] {"success":false,"errorCode":"CRYPTO_BATCH_LIMIT_EXCEEDED",` +
+		`"errorMsg":"批量解密条数超过服务端上限，请按 maxBatchSize 分批提交后重试: actualCount=25, maxBatchSize=20"}`)
+	rt := &fakeRuntime{writeErr: writeErr}
+	client, _ := newTestClient(t)
+
+	got, err := client.BatchDecryptInbound(context.Background(), rt, Options{}, []BatchDecryptItem{
+		{MessageID: "m1", ConversationID: "cid", Ciphertext: "safe-1"},
+		{MessageID: "m2", ConversationID: "cid", Ciphertext: "safe-2"},
+	})
+	if err != nil || len(rt.writes) != 1 || len(got.Failures) != 2 {
+		t.Fatalf("calls = %d, result = %#v, err = %v", len(rt.writes), got, err)
+	}
+	if got.Failures[1].MessageID != "m2" {
+		t.Fatalf("result = %#v", got)
+	}
+	failure := got.Failures[0]
+	if failure.MessageID != "m1" || failure.Reason != batchDecryptLimitExceededReason {
+		t.Fatalf("failure = %#v", failure)
+	}
+	if failure.ActualCount != 25 || failure.MaxBatchSize != 20 || !strings.Contains(failure.Hint, "actualCount=25") {
+		t.Fatalf("structured counts or hint missing: %#v", failure)
+	}
+}
+
+func TestCrossPlatformCoverageDetectTypedBatchLimitDetails(t *testing.T) {
+	err := apperrors.NewAPI("批量解密超限",
+		apperrors.WithDetails(map[string]any{"actualCount": 25}),
+		apperrors.WithServerDiag(apperrors.ServerDiagnostics{
+			ServerErrorCode: BatchLimitExceededCode,
+			FriendlyHint:    "请分批重试",
+			Details:         map[string]any{"maxBatchSize": 20},
+		}))
+	got, ok := DetectBatchLimitExceeded(err)
+	if !ok || got != (BatchLimitExceeded{ActualCount: 25, MaxBatchSize: 20, Hint: "请分批重试"}) {
+		t.Fatalf("info = %#v, classified = %t", got, ok)
+	}
+	permission := apperrors.NewAPI("previous batch exceeded limit: "+BatchLimitExceededCode,
+		apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "PERMISSION_DENIED"}))
+	if _, ok := DetectBatchLimitExceeded(permission); ok || isBatchDecryptLimitError(permission) {
+		t.Fatal("explicit permission error must not trigger a split")
+	}
+	legacy := errors.New("call failed: " + BatchLimitExceededCode + " {invalid")
+	if _, ok := DetectBatchLimitExceeded(legacy); !ok {
+		t.Fatal("legacy error text must preserve the stable code")
+	}
+	malformed := errors.New("call failed: " + BatchLimitExceededCode + " {invalid}")
+	if info, ok := DetectBatchLimitExceeded(malformed); !ok || info != (BatchLimitExceeded{}) {
+		t.Fatalf("malformed detail = %#v, classified = %t", info, ok)
+	}
 }

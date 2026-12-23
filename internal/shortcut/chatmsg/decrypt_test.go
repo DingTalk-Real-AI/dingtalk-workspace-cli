@@ -6,6 +6,8 @@ package chatmsg
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -876,5 +878,46 @@ func TestCrossPlatformCoverageDecryptTargetAndApplyEdges(t *testing.T) {
 	}
 	if messages[0]["dingKeyVersion"] != 5 || failures[0]["reason"] != "empty_plaintext" || failures[1]["reason"] != "safechat_decrypt_failed" {
 		t.Fatalf("unexpected rewrite/failures: msg=%#v failures=%#v", messages[0], failures)
+	}
+}
+
+func TestCrossPlatformCoverageBatchDecryptFailureWithoutServerHint(t *testing.T) {
+	item := messagecrypto.BatchDecryptItemResult{
+		MessageID: "m1", Reason: ReasonBatchDecryptLimitExceeded, MaxBatchSize: 20,
+	}
+	if got := BatchDecryptFailureForItemResult(item); got["maxBatchSize"] != 20 || got["errorCode"] != messagecrypto.BatchLimitExceededCode ||
+		got["hint"] != "服务端批量解密上限为 20 条，请将单批条数控制在 20 条以内，分批提交后重试。" {
+		t.Fatalf("failure = %#v", got)
+	}
+	item.MaxBatchSize = 0
+	failure := BatchDecryptFailureForItemResult(item)
+	if _, has := failure["maxBatchSize"]; has || !strings.Contains(failure["hint"].(string), "分批") {
+		t.Fatalf("failure = %#v", failure)
+	}
+}
+
+func TestCrossPlatformCoverageChatDecryptRecordsBatchLimitExceeded(t *testing.T) {
+	swapDecryptTestClient(t, newDecryptTestClient(&decryptTestCipher{plain: "ding-cipher"}, true))
+	rt := &decryptTestRuntime{read: decryptTestPolicyRead, writeErr: errors.New(
+		`{"success":false,"errorCode":"CRYPTO_BATCH_LIMIT_EXCEEDED",` +
+			`"errorMsg":"批量解密条数超过服务端上限，请按 maxBatchSize 分批提交后重试: actualCount=1, maxBatchSize=1"}`)}
+	item := map[string]any{"openMessageId": "m1", "openConversationId": "cid-1", "content": decryptTestCiphertext}
+
+	got := DecryptChatMessageItems(context.Background(), rt, []map[string]any{item})
+	if got == nil {
+		t.Fatal("ledger = nil")
+	}
+	if got["decryptFailedCount"] != 1 || got["partial"] != true || got["decryptedCount"] != 0 {
+		t.Fatalf("ledger = %#v", got)
+	}
+	failures, ok := got["decryptFailures"].([]map[string]any)
+	if !ok || len(failures) != 1 || failures[0]["reason"] != ReasonBatchDecryptLimitExceeded {
+		t.Fatalf("decryptFailures = %#v", got["decryptFailures"])
+	}
+	if failures[0]["actualCount"] != 1 || failures[0]["maxBatchSize"] != 1 {
+		t.Fatalf("failure = %#v", failures[0])
+	}
+	if item["contentDecrypted"] == true {
+		t.Fatalf("ciphertext must be kept on over-limit rejection: %#v", item)
 	}
 }

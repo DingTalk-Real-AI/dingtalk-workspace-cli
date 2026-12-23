@@ -1660,3 +1660,47 @@ func TestCrossPlatformCoverageAtomicChatListDecryptsQuotedMessage(t *testing.T) 
 		}
 	})
 }
+
+func TestCrossPlatformCoverageChatMessageListBatchLimitExceededClassification(t *testing.T) {
+	old := chatCryptoClient
+	t.Cleanup(func() { chatCryptoClient = old })
+
+	const encrypted = "SwzNkAraDE6lUHUNlVT3mjFdbxL6dWvmt77XtjACdpJx9VFibzTbW9KtDbkzGOYP||2||1||1"
+	SetChatCryptoClient(&messagecrypto.Client{
+		Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+			return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+			return &messagecrypto.Session{Cipher: imReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  messagecrypto.NewPolicyCache(nil),
+	})
+	limitErr := errors.New(`{"success":false,"errorCode":"CRYPTO_BATCH_LIMIT_EXCEEDED",` +
+		`"errorMsg":"批量解密条数超过服务端上限，请按 maxBatchSize 分批提交后重试: actualCount=2, maxBatchSize=1"}`)
+	caller := &imReadResultCaller{
+		responses: map[string]string{"get_message_crypto_policy": `{"result":{"mode":"required"}}`},
+		errors:    map[string]error{"batch_ding_decrypt_messages": limitErr},
+	}
+	InitDeps(caller)
+	ledger := decryptProjectedChatMessagesByPolicy(&cobra.Command{}, []map[string]any{
+		{"openMessageId": "msg-1", "openConversationId": "cid", "content": encrypted},
+		{"openMessageId": "msg-2", "openConversationId": "cid", "content": encrypted},
+	})
+
+	if ledger["decryptFailedCount"] != 2 || ledger["partial"] != true || ledger["decryptedCount"] != 0 {
+		t.Fatalf("ledger = %#v", ledger)
+	}
+	failures, _ := ledger["decryptFailures"].([]map[string]any)
+	if len(failures) != 2 || failures[0]["messageId"] != "msg-1" || failures[1]["messageId"] != "msg-2" {
+		t.Fatalf("unexpected failures: %#v", failures)
+	}
+	for _, failure := range failures {
+		if failure["reason"] != chatmsg.ReasonBatchDecryptLimitExceeded || failure["actualCount"] != 2 || failure["maxBatchSize"] != 1 {
+			t.Fatalf("failure = %#v", failure)
+		}
+		if hint, _ := failure["hint"].(string); !strings.Contains(hint, "分批") {
+			t.Fatalf("failure = %#v", failure)
+		}
+	}
+}

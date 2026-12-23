@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -906,5 +907,62 @@ func TestCrossPlatformCoverageMessagesMgetNestedQuoteAndAmbiguousResult(t *testi
 	quote := parent["quotedMessage"].(map[string]any)
 	if quote["text"] != "[加密消息，无法解码]" {
 		t.Fatalf("failed nested quote text = %#v", quote)
+	}
+}
+
+func TestCrossPlatformCoverageMessagesMgetRecordsBatchLimitExceeded(t *testing.T) {
+	swapMessageReadCryptoClient(t, &messagecrypto.Client{
+		Identity: func(context.Context, string) (messagecrypto.Identity, error) {
+			return messagecrypto.Identity{CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		OpenSession: func(context.Context, messagecrypto.SessionOptions) (*messagecrypto.Session, error) {
+			return &messagecrypto.Session{Cipher: messageReadFakeCipher{}, CorpID: "corp-1", StaffID: "staff-1"}, nil
+		},
+		BackendReady: func() bool { return true },
+		PolicyCache:  messagecrypto.NewPolicyCache(nil),
+	})
+	limitErr := errors.New(`{"success":false,"errorCode":"CRYPTO_BATCH_LIMIT_EXCEEDED",` +
+		`"errorMsg":"批量解密条数超过服务端上限，请按 maxBatchSize 分批提交后重试: actualCount=1, maxBatchSize=1"}`)
+	fake := &larkAlignmentCaller{
+		responses: map[string]string{
+			"im/list_messages_by_ids":      `{"result":[{"openMessageId":"m1","openConversationId":"cid","content":"` + testCipher + `"}]}`,
+			"im/get_message_crypto_policy": `{"result":{"mode":"required","reason":"admin-required"}}`,
+		},
+		failProductTool:  "im/batch_ding_decrypt_messages",
+		failProductCause: limitErr,
+	}
+	helpers.InitDeps(fake)
+	root := newPlatformCoverageRoot()
+	var output bytes.Buffer
+	root.SetOut(&output)
+	root.SetArgs([]string{"chat", "+messages-mget", "--msg-ids", "m1", "--no-reactions"})
+	if err := corecmd.ExecuteForTest(root); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(output.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["decryptFailedCount"] != float64(1) || payload["partial"] != true || payload["decryptedCount"] != float64(0) {
+		t.Fatalf("decrypt ledger = %#v", payload)
+	}
+	failures, _ := payload["decryptFailures"].([]any)
+	if len(failures) != 1 {
+		t.Fatalf("decryptFailures = %#v", payload["decryptFailures"])
+	}
+	failure, _ := failures[0].(map[string]any)
+	if failure["reason"] != chatmsg.ReasonBatchDecryptLimitExceeded {
+		t.Fatalf("failure = %#v", failure)
+	}
+	if failure["actualCount"] != float64(1) || failure["maxBatchSize"] != float64(1) {
+		t.Fatalf("failure = %#v", failure)
+	}
+	if hint, _ := failure["hint"].(string); !strings.Contains(hint, "分批") {
+		t.Fatalf("failure = %#v", failure)
+	}
+	messages, _ := payload["messages"].([]any)
+	first, _ := messages[0].(map[string]any)
+	if first["text"] != testCipher || first["contentDecrypted"] == true {
+		t.Fatalf("fallback message = %#v", first)
 	}
 }

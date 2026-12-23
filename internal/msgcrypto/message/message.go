@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +26,14 @@ const batchDecryptChunkSize = 20
 // batchDecryptFailedReason marks items of a chunk whose batch decrypt call
 // failed; it mirrors the stable helper-layer ledger reason.
 const batchDecryptFailedReason = "batch_decrypt_failed"
+
+const batchDecryptLimitExceededReason = "crypto_batch_limit_exceeded"
+
+var (
+	batchLimitCodePattern  = regexp.MustCompile(`\bCRYPTO_BATCH_LIMIT_EXCEEDED\b`)
+	batchLimitCountPattern = regexp.MustCompile(`actualCount=(\d+)`)
+	batchLimitMaxPattern   = regexp.MustCompile(`maxBatchSize=(\d+)`)
+)
 
 const (
 	ModeOff        = "off"
@@ -129,11 +139,154 @@ type BatchDecryptItemResult struct {
 	PlaintextContent string
 	KeyVersion       int
 	Reason           string
+	ActualCount      int
+	MaxBatchSize     int
+	Hint             string
 }
 
 type BatchDecryptResult struct {
 	Items    []BatchDecryptItemResult
 	Failures []BatchDecryptItemResult
+}
+
+// BatchLimitExceededCode identifies a server-side batch size rejection.
+const BatchLimitExceededCode = "CRYPTO_BATCH_LIMIT_EXCEEDED"
+
+const legacyBatchLimitMessage = "batch size exceeded"
+
+// BatchLimitExceeded carries the server counts and retry guidance.
+type BatchLimitExceeded struct {
+	ActualCount  int
+	MaxBatchSize int
+	Hint         string
+	legacy       bool
+}
+
+// DetectBatchLimitExceeded recognizes the stable code and recovers its diagnostics.
+func DetectBatchLimitExceeded(err error) (BatchLimitExceeded, bool) {
+	if err == nil {
+		return BatchLimitExceeded{}, false
+	}
+	var typed *apperrors.Error
+	if errors.As(err, &typed) {
+		code := strings.TrimSpace(typed.ServerDiag.ServerErrorCode)
+		if code != "" {
+			if !strings.EqualFold(code, BatchLimitExceededCode) {
+				return BatchLimitExceeded{}, false
+			}
+			detail := typed.ServerDiag.TechnicalDetail + " " + typed.Message
+			info := parseBatchLimitInfo(detail, extractJSONObject(detail))
+			for _, details := range []map[string]any{typed.Details, typed.ServerDiag.Details} {
+				if info.ActualCount <= 0 {
+					info.ActualCount = max(0, intField(details, "actualCount"))
+				}
+				if info.MaxBatchSize <= 0 {
+					info.MaxBatchSize = max(0, intField(details, "maxBatchSize"))
+				}
+			}
+			info.legacy = info.ActualCount == 0 && info.MaxBatchSize == 0 &&
+				strings.EqualFold(firstNonEmpty(info.Hint, typed.Message), legacyBatchLimitMessage)
+			info.Hint = firstNonEmpty(typed.ServerDiag.FriendlyHint, info.Hint)
+			return info, true
+		}
+	}
+
+	text := err.Error()
+	body := extractJSONObject(text)
+	nested, _ := body["error"].(map[string]any)
+	code := firstNonEmpty(stringField(body, "errorCode", "error_code", "code"), stringField(nested, "code"))
+	if code != "" {
+		if !strings.EqualFold(code, BatchLimitExceededCode) {
+			return BatchLimitExceeded{}, false
+		}
+	} else if !batchLimitCodePattern.MatchString(text) {
+		return BatchLimitExceeded{}, false
+	}
+	info := parseBatchLimitInfo(text, body)
+	info.legacy = info.ActualCount == 0 && info.MaxBatchSize == 0 &&
+		strings.EqualFold(info.Hint, legacyBatchLimitMessage)
+	return info, true
+}
+
+// BatchLimitPayload extracts the server diagnostics before MCP reduces the error to text.
+func BatchLimitPayload(payload map[string]any) BatchLimitExceeded {
+	return batchLimitPayload(payload, 0)
+}
+
+func batchLimitPayload(payload any, depth int) BatchLimitExceeded {
+	if depth > 8 {
+		return BatchLimitExceeded{}
+	}
+	switch body := payload.(type) {
+	case []any:
+		for _, child := range body {
+			item, _ := child.(map[string]any)
+			code := stringField(item, "errorCode", "error_code", "code")
+			if len(body) > 1 && !strings.EqualFold(code, BatchLimitExceededCode) {
+				continue
+			}
+			if info := batchLimitPayload(item, depth+1); info != (BatchLimitExceeded{}) {
+				return info
+			}
+		}
+	case map[string]any:
+		info := BatchLimitExceeded{Hint: stringField(body, "errorMsg")}
+		info.ActualCount, info.MaxBatchSize = max(0, intField(body, "actualCount")), max(0, intField(body, "maxBatchSize"))
+		if counts, ok := body["arguments"].([]any); ok && len(counts) == 2 {
+			if info.ActualCount == 0 {
+				info.ActualCount = parseBatchCount(counts[0])
+			}
+			if info.MaxBatchSize == 0 {
+				info.MaxBatchSize = parseBatchCount(counts[1])
+			}
+		}
+		for _, key := range []string{"error", "errorDetail", "error_detail", "details", "result", "data", "content"} {
+			nested := batchLimitPayload(body[key], depth+1)
+			if nested == (BatchLimitExceeded{}) {
+				continue
+			}
+			if info.ActualCount == 0 {
+				info.ActualCount = nested.ActualCount
+			}
+			if info.MaxBatchSize == 0 {
+				info.MaxBatchSize = nested.MaxBatchSize
+			}
+			info.Hint = firstNonEmpty(info.Hint, nested.Hint)
+			break
+		}
+		return info
+	}
+	return BatchLimitExceeded{}
+}
+
+func parseBatchCount(raw any) int {
+	count, _ := strconv.Atoi(fmt.Sprint(raw))
+	return max(0, count)
+}
+
+func parseBatchLimitInfo(text string, body map[string]any) BatchLimitExceeded {
+	info := BatchLimitPayload(body)
+
+	if m := batchLimitCountPattern.FindStringSubmatch(text); info.ActualCount == 0 && m != nil {
+		info.ActualCount, _ = strconv.Atoi(m[1])
+	}
+	if m := batchLimitMaxPattern.FindStringSubmatch(text); info.MaxBatchSize == 0 && m != nil {
+		info.MaxBatchSize, _ = strconv.Atoi(m[1])
+	}
+	return info
+}
+
+// extractJSONObject recognizes the business payload wrapped by the MCP renderer.
+func extractJSONObject(text string) map[string]any {
+	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	if start < 0 || end <= start {
+		return nil
+	}
+	var body map[string]any
+	if json.Unmarshal([]byte(text[start:end+1]), &body) != nil {
+		return nil
+	}
+	return body
 }
 
 type PolicyDecision struct {
@@ -293,13 +446,18 @@ func (c *Client) decryptDingChunk(ctx context.Context, rt Runtime, chunk []dingD
 		"items": payloads,
 	})
 	if err != nil {
-		if isBatchDecryptLimitError(err) && len(chunk) > 1 {
+		limit, isLimit := DetectBatchLimitExceeded(err)
+		if len(chunk) > 1 && (limit.legacy || (!isLimit && isBatchDecryptLimitError(err))) {
 			mid := len(chunk) / 2
 			c.decryptDingChunk(ctx, rt, chunk[:mid], result)
 			c.decryptDingChunk(ctx, rt, chunk[mid:], result)
 			return
 		}
 		for _, item := range chunk {
+			if isLimit {
+				result.Failures = append(result.Failures, batchLimitFailure(item.source, limit))
+				continue
+			}
 			result.Failures = append(result.Failures, BatchDecryptItemResult{
 				MessageID:      item.source.MessageID,
 				ConversationID: item.source.ConversationID,
@@ -321,6 +479,9 @@ func isBatchDecryptLimitError(err error) bool {
 	if !errors.As(err, &typed) {
 		return false
 	}
+	if code := strings.TrimSpace(typed.ServerDiag.ServerErrorCode); code != "" && !strings.EqualFold(code, "PARAM_ERROR") {
+		return false
+	}
 	for _, text := range []string{
 		typed.Message,
 		typed.Hint,
@@ -335,8 +496,20 @@ func isBatchDecryptLimitError(err error) bool {
 	return false
 }
 
+func batchLimitFailure(source BatchDecryptItem, limit BatchLimitExceeded) BatchDecryptItemResult {
+	return BatchDecryptItemResult{
+		MessageID:      source.MessageID,
+		ConversationID: source.ConversationID,
+		Status:         "failed",
+		Reason:         batchDecryptLimitExceededReason,
+		ActualCount:    limit.ActualCount,
+		MaxBatchSize:   limit.MaxBatchSize,
+		Hint:           limit.Hint,
+	}
+}
+
 func batchLimitSignal(text string) bool {
-	lower := strings.ToLower(text)
+	lower := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(text, "_", " "), "-", " "))
 	if strings.Contains(lower, "too many items") ||
 		(containsAny(lower, "batch limit", "batch size") && containsAny(lower, "exceed", "too large", "limit reached")) {
 		return true

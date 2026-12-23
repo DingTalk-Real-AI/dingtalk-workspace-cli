@@ -21,7 +21,8 @@ const (
 	ReasonPolicyDisabled = "policy_disabled"
 	// ReasonBatchDecryptFailed marks a batch decrypt call that returned no
 	// per-message results at all.
-	ReasonBatchDecryptFailed = "batch_decrypt_failed"
+	ReasonBatchDecryptFailed        = "batch_decrypt_failed"
+	ReasonBatchDecryptLimitExceeded = "crypto_batch_limit_exceeded"
 	// ReasonUnmatchedDecryptResult marks a policy-allowed decrypt request that
 	// could not be attributed to any unambiguous item in the batch response.
 	ReasonUnmatchedDecryptResult = "unmatched_decrypt_result"
@@ -215,7 +216,7 @@ func (targets DecryptTargets) ApplyBatchDecryptResult(
 		}
 	}
 	for _, item := range result.Failures {
-		failures = append(failures, decryptFailure(item.MessageID, item.ConversationID, item.Reason))
+		failures = append(failures, BatchDecryptFailureForItemResult(item))
 		if key, ok := targets.resolveKey(item.MessageID, item.ConversationID); ok {
 			accounted[key] = true
 		}
@@ -363,6 +364,34 @@ func decryptFailure(messageID, conversationID, reason string) map[string]any {
 		failure["conversationId"] = strings.TrimSpace(conversationID)
 	}
 	return failure
+}
+
+// BatchDecryptFailureForItemResult preserves the server counts on over-limit failures.
+func BatchDecryptFailureForItemResult(item messagecrypto.BatchDecryptItemResult) map[string]any {
+	if item.Reason == ReasonBatchDecryptLimitExceeded {
+		failure := decryptFailureWithHint(item.MessageID, item.ConversationID,
+			ReasonBatchDecryptLimitExceeded, batchLimitHint(item))
+		failure["errorCode"] = messagecrypto.BatchLimitExceededCode
+		if item.ActualCount > 0 {
+			failure["actualCount"] = item.ActualCount
+		}
+		if item.MaxBatchSize > 0 {
+			failure["maxBatchSize"] = item.MaxBatchSize
+		}
+		return failure
+	}
+	return decryptFailure(item.MessageID, item.ConversationID, item.Reason)
+}
+
+func batchLimitHint(item messagecrypto.BatchDecryptItemResult) string {
+	if strings.TrimSpace(item.Hint) != "" {
+		return item.Hint
+	}
+	if item.MaxBatchSize > 0 {
+		return fmt.Sprintf("服务端批量解密上限为 %d 条，请将单批条数控制在 %d 条以内，分批提交后重试。",
+			item.MaxBatchSize, item.MaxBatchSize)
+	}
+	return "本次提交超过服务端批量解密上限被整批拒绝，请减少单批条数分批重试。"
 }
 
 func decryptFailureWithHint(messageID, conversationID, reason, hint string) map[string]any {
