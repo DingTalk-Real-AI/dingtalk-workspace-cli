@@ -181,7 +181,7 @@ func isolateSchemaCacheHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(testHome) })
-	t.Setenv("HOME", testHome)
+	setTestHome(t, testHome)
 	cacheBase := filepath.Join(testHome, ".cache")
 	if runtime.GOOS == "darwin" {
 		cacheBase = filepath.Join(testHome, "Library", "Caches")

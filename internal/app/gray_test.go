@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/spf13/cobra"
@@ -306,9 +308,14 @@ func TestCrossPlatformCoverageGrayPortalResponse(t *testing.T) {
 
 func TestCrossPlatformCoverageGrayCachesDiscoveryPerAccountAndRechecksExecution(t *testing.T) {
 	dir := t.TempDir()
+	keychainDir := filepath.Join(dir, "keychain")
 	t.Setenv("DWS_CONFIG_DIR", dir)
-	t.Setenv("DWS_KEYCHAIN_DIR", filepath.Join(dir, "keychain"))
+	t.Setenv("DWS_KEYCHAIN_DIR", keychainDir)
 	t.Setenv("DWS_DISABLE_KEYCHAIN", "1")
+	t.Setenv(keychain.TestNamespaceEnv, keychainDir)
+	if runtime.GOOS == "windows" {
+		t.Cleanup(func() { _ = keychain.RemoveAuthTokenEntries(keychain.Service) })
+	}
 	t.Setenv("DWS_ALLOW_HTTP_ENDPOINTS", "1")
 	t.Setenv("DWS_TRUSTED_DOMAINS", "127.0.0.1")
 	var calls atomic.Int32
