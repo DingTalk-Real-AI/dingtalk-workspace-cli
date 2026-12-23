@@ -198,6 +198,12 @@ func TestCrossPlatformCoverageGrayExplicitRefreshConcurrent(t *testing.T) {
 		t.Fatalf("failed refresh must not authorize expired data: %v, %v", grants, err)
 	}
 	unavailable.Store(false)
+	// Windows wall-clock ticks can remain unchanged across back-to-back calls
+	// in the same millisecond; wait for the clock to advance past FailedAt so
+	// the next invocation is strictly later than the failed refresh.
+	for failedAt := readGraySnapshot(cache).FailedAt; time.Now().UnixNano() <= failedAt; {
+		time.Sleep(time.Millisecond)
+	}
 	if grants, err := explicitGrayAccess(context.Background(), dir, "managed", cli.GrayDiscover); err != nil || len(grants.Products) != 1 || calls.Load() != 3 {
 		t.Fatalf("the next invocation can retry immediately: %v, %v, requests=%d", grants, err, calls.Load())
 	}
