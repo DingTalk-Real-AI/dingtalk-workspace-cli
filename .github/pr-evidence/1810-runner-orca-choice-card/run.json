@@ -1,0 +1,33 @@
+{
+  "code_sha": "21942dfa30b09c078d138b3a4ba41e0974b67f42",
+  "go": "go version go1.25.1 darwin/arm64",
+  "package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+  "runs": {
+    "runner": {
+      "command": [
+        "go",
+        "test",
+        "-mod=readonly",
+        "-json",
+        "-count=1",
+        "-race",
+        "-run",
+        "^TestCrossPlatformCoverage(Runner|Orca)",
+        "./internal/helpers"
+      ],
+      "environment": {
+        "DWS_DISABLE_KEYCHAIN": "1"
+      },
+      "started_at_utc": "2026-12-24T07:42:24Z",
+      "finished_at": "2026-12-24T15:43:01.328536+08:00",
+      "elapsed_seconds": 36.6,
+      "raw_jsonl_sha256": "2b53ac4aeb96013ca6e324aacbf04a3f3da437309a278445b8d59fd3d0e09016",
+      "exit_code": 0,
+      "top_level": 107,
+      "subtests": 251,
+      "passed": 358,
+      "failed": 0,
+      "skipped": 0
+    }
+  }
+}
