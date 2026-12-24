@@ -449,7 +449,11 @@ func (r *employeeRuntime) processCard(e employeeEvent, record *employeeTaskRecor
 	var agentErr error
 	cleanup := func() {}
 	if attachments == nil {
-		attachments, cleanup, agentErr = prepareEmployeeImages(r.ctx, r.cfg.Binding.DWSProfile, r.dir, e)
+		if isAgyAskForwarder(fwd) && employeeEventHasImages(e) {
+			agentErr = agyAttachmentDeniedError()
+		} else {
+			attachments, cleanup, agentErr = prepareEmployeeImages(r.ctx, r.cfg.Binding.DWSProfile, r.dir, e)
+		}
 	}
 	defer cleanup()
 	var answer string

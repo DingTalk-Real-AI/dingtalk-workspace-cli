@@ -25,6 +25,7 @@ DWS 直接托管本地 Agent 时，回复模式默认是 `--reply-mode a2ui`；�
 | `paseo` | 支持 | 支持正文流 | 仅显示工具状态，审批在 Paseo 中处理 |
 | `opencode2` | 支持 | 支持 SSE 正文流 | 展示工具状态，隐藏推理、参数和结果 |
 | `opencode` | 支持 | 原生事件流可用时支持 | 支持原生工具事件；事件流不可用时使用本轮响应中的工具结果 |
+| `agy` | 支持 | 支持正文流 | 支持原生工具事件（默认 `ask` 受限模式禁用本地工具与附件读取，放行需 `--agent-permission-mode bypass` 或 `--yolo`） |
 | `gemini`（API）、`t3code`、`custom` | 支持 | 执行期间保留占位，完成后更新最终答案 | 无增量工具事件；`t3code` 需指定已注册项目的 `--agent-workdir`，权限由本机 T3 Code 管理 |
 
 流式正文使用 Agent 提供的公开文本快照，卡片按 250 毫秒间隔合并刷新（实际速度受 Agent 事件及发送耗时影响），最终答案替换预览。更新粒度由 Agent 协议决定：Qoder 按公开 assistant 消息片段更新，单段回答可能只产生一次预览；Claude Code 等按公开正文增量更新。展开区按真实工具标识更新同一执行项，显示命令执行、文件读取/修改/搜索、网页检索、MCP 或协作 Agent 等固定类型，不显示任意工具名、参数、结果或内部推理；未知工具只显示“工具调用”。工具输入块结束不代表执行完成，收到原生结果后才显示完成或失败；回合取消时收尾为取消，缺少工具结果时只确认结束，不推断成功。OpenCode 在提交前建立事件订阅，并同时按会话、本轮用户消息和对应 assistant 消息过滤；断流不会重放请求。图片及引用消息保留原生附件协议和精确权限参数，支持的渠道可同时更新正文与工具状态。执行面板在思考中、处理中默认展开，过程内容使用浅色文字；运行期间保留用户的展开/收起选择，结束时切换到默认收起的终态面板并移除生成动画；最终答案在面板外展示；超出单批容量的正文分段写入同一卡片，全部成功后才完结。会话控制命令仍使用最终文本。DSH 等外部宿主接入由宿主负责回复。
@@ -49,7 +50,9 @@ dws dingtalk-tag connect restart --agent-uuid <agentUuid> --format json
 
 连接使用数字员工 Profile 启动 Event Consumer，调用与 dev connect 共用的 Agent 协议，以员工身份按回复模式更新 A2UI 卡片，或引用回复最终文本。后台结果只有在 ready 后才返回运行成功；不支持的 Agent 或缺失的依赖必须明确报错。
 
-支持 `qoder/qoderwork/workbuddy/claudecode/codebuddy/codex/gemini/opencode/opencode2/paseo/pi/t3code/custom`；custom 使用 `--agent-cmd`，问题作为最后一个参数、stdout 作为答案。模型、工作目录、会话和权限参数沿用 dev connect，模型推理是否远端执行由 Agent 自身决定。
+支持 `qoder/qoderwork/workbuddy/claudecode/codebuddy/codex/gemini/opencode/opencode2/paseo/pi/t3code/agy/custom`；custom 使用 `--agent-cmd`，问题作为最后一个参数、stdout 作为答案。模型、工作目录、会话和权限参数沿用 dev connect，模型推理是否远端执行由 Agent 自身决定。
+
+Antigravity CLI（`--channel agy`）支持 `--agent-model <model>[#<effort>]`，默认 `ask` 受限模式禁用本地工具与附件读取；`/new` 与 `/clear` 仅清除本地映射，`agy` 本地会话留存与 `.agents/hooks.json` / `~/.gemini/config/hooks.json` 钩子不受临时 `--settings` 覆盖。
 
 Paseo 需指定 `--channel paseo`。若多个 provider 可用，用 `--agent-model provider[/model][#thinking]` 选择。不要传命令或权限覆写参数；等待审批或结果待确认时先到 Paseo 核实，不要重发。
 

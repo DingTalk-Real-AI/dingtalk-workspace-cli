@@ -326,9 +326,12 @@ func resolveRunnerChannel(cmd *cobra.Command) (string, error) {
 func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOptions, error) {
 	var opts connectAgentOptions
 	var err error
-	if channel == "paseo" {
+	switch channel {
+	case "paseo":
 		opts, err = paseoOptions(cmd)
-	} else {
+	case "agy":
+		opts, err = agyOptions(cmd)
+	default:
 		opts, err = connectAgentOptionsFromCommand(cmd)
 	}
 	if err != nil {
@@ -340,17 +343,19 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 	}
 	permission := devAppStringFlag(cmd, "agent-permission-mode")
 	approval := devAppStringFlag(cmd, "agent-approval-mode")
-	switch {
-	case cmd.Flags().Changed("yolo") && !commandBoolFlag(cmd, "yolo"):
-		opts.Yolo = false
-	case permission != "":
-		opts.Yolo = permission == "bypass"
-	case approval != "":
-		opts.Yolo = approval == "yolo"
-	case cmd.Flags().Changed("yolo"):
-		opts.Yolo = true
-	case strings.TrimSpace(os.Getenv("DWS_AGENT_PERMISSION_MODE")) == "" && strings.TrimSpace(os.Getenv("DWS_AGENT_APPROVAL_MODE")) == "":
-		opts.Yolo = false
+	if channel != "agy" {
+		switch {
+		case cmd.Flags().Changed("yolo") && !commandBoolFlag(cmd, "yolo"):
+			opts.Yolo = false
+		case permission != "":
+			opts.Yolo = permission == "bypass"
+		case approval != "":
+			opts.Yolo = approval == "yolo"
+		case cmd.Flags().Changed("yolo"):
+			opts.Yolo = true
+		case strings.TrimSpace(os.Getenv("DWS_AGENT_PERMISSION_MODE")) == "" && strings.TrimSpace(os.Getenv("DWS_AGENT_APPROVAL_MODE")) == "":
+			opts.Yolo = false
+		}
 	}
 	opts.CodexInitialPermissionMode = "ask"
 	if channel == "paseo" {

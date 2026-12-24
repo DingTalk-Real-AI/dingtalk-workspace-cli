@@ -85,6 +85,7 @@ func TestEveryStreamBridgeAgentHasAttachmentDeliveryPath(t *testing.T) {
 		"orca":       (*orcaForwarder)(nil),
 		"paseo":      (*paseoForwarder)(nil),
 		"t3code":     (*t3codeForwarder)(nil),
+		"agy":        (*agyForwarder)(nil),
 	}
 	for channel := range agentSpecs {
 		impl, ok := implementations[channel]

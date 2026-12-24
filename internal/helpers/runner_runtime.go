@@ -160,6 +160,10 @@ var (
 			if err := f.preflight(ctx); err != nil {
 				return nil, err
 			}
+		case *agyForwarder:
+			if err := f.preflight(ctx); err != nil {
+				return nil, err
+			}
 		case *orcaForwarder:
 			f.localRunner = true
 			sessionPath := orcaSessionStorePath("runner-" + runnerScopeHash(scope))
@@ -1284,6 +1288,12 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 				msg = "已收到取消请求，但任务已提交至本机 T3 Code，结果待确认。请先在 T3 Code 原线程核对结果，避免重复执行。"
 			}
 			fmt.Fprintf(os.Stderr, "[runner] t3code task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, t3Err.Submitted)
+		} else if ae := agyError(execErr); ae != nil {
+			if errors.Is(execErr, errRunnerBackend) {
+				code, msg = "AGENT_BACKEND_ERROR", ae.Error()
+			} else {
+				code, msg = strings.ToUpper(ae.Code), ae.Error()
+			}
 		} else if errors.Is(execErr, errRunnerOperationNotAllowed) {
 			code, msg = "OPERATION_NOT_ALLOWED", "当前节点不支持该任务操作类型，本轮未执行"
 		} else if errors.Is(execErr, context.DeadlineExceeded) {
@@ -1299,6 +1309,8 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 				msg = "无法恢复原 Orca 会话，本轮未发送。请核对原工作区和 Agent，恢复原 Chat 后重试，或明确说“新开会话”。"
 			} else if w.binding.Channel == "t3code" {
 				msg = "无法恢复原 T3 Code 线程，本轮未发送。请核对原项目目录和线程状态（未归档且非只读）后重试，或明确说“新开会话”。"
+			} else if w.binding.Channel == "agy" {
+				msg = "无法恢复原 Antigravity CLI 会话，本轮未新建会话。请确认原会话仍存在于本机后重试，或明确说“新开会话”。"
 			}
 		}
 		w.logError("execute", task.TaskID, code, execErr)
@@ -1356,8 +1368,9 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	_, orca := w.fwd.(*orcaForwarder)
 	_, t3code := w.fwd.(*t3codeForwarder)
 	_, paseo := w.fwd.(*paseoForwarder)
-	// Explicit ADE targets must never fall through to another session.
-	strict := task.ResumeStrict || (paseo && id != "")
+	_, agy := w.fwd.(*agyForwarder)
+	// Explicit ADE/session targets must never fall through to another session.
+	strict := task.ResumeStrict || ((paseo || agy) && id != "")
 	restore, err := w.prepareRunnerResumeSession(s, id, strict || ((orca || t3code) && id != ""))
 	if err != nil {
 		if _, codex := w.fwd.(*codexAppServerForwarder); codex {
@@ -1596,6 +1609,8 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 	case *opencode2Forwarder:
 		conv = f.sessions
 	case *t3codeForwarder:
+		conv = f.sessions
+	case *agyForwarder:
 		conv = f.sessions
 	case *codexAppServerForwarder:
 		if s := f.sessions; s != nil {

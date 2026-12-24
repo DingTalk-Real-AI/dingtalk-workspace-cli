@@ -31,6 +31,24 @@ const employeeImageMaxBytes = 20 << 20
 
 type employeeImageRef struct{ mediaID, messageID, conversationID string }
 
+func employeeEventHasImages(e employeeEvent) bool {
+	if _, control := parseConnectControlCommand(e.Content); control {
+		return false
+	}
+	if employeeImagePattern.MatchString(e.Content) {
+		return true
+	}
+	if e.QuotedMessage != nil && employeeImagePattern.MatchString(e.QuotedMessage.Content) {
+		return true
+	}
+	for _, message := range e.ForwardMessages {
+		if employeeImagePattern.MatchString(message.Content) {
+			return true
+		}
+	}
+	return false
+}
+
 func employeeImageRefs(e employeeEvent) ([]employeeImageRef, error) {
 	if _, control := parseConnectControlCommand(e.Content); control {
 		return nil, nil
