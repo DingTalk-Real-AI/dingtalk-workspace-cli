@@ -2268,6 +2268,84 @@ func newOaCommand() *cobra.Command {
 		},
 	}
 
+	DeclareLeafMetadata(approvalRevertActivitiesCmd, LeafSpec{
+		Safety: contract.SafetySpec{
+			Effect: "read", Risk: "low",
+			Confirmation: "not_required", Idempotency: "idempotent",
+		},
+		Contract: LeafContract{
+			Identity: contract.ToolIdentitySpec{
+				ProductID:      "oa",
+				Name:           "get_inst_revert_activities",
+				CanonicalPath:  "oa.get_inst_revert_activities",
+				CLIPath:        "oa approval revert-activities",
+				PrimaryCLIPath: "oa approval revert-activities",
+			},
+			Description: "获取审批任务可回退的节点信息",
+			Interface: &contract.InterfaceSpec{
+				Mode:         "mcp",
+				Availability: "available",
+				Ref:          &contract.InterfaceRefSpec{ProductID: "oa", RPCName: "get_inst_revert_activities"},
+			},
+			Selection: contract.SelectionSpec{
+				AgentSummary: "查询审批任务可退回的节点及对应退回方式",
+				UseWhen: []string{
+					"用户要退回审批任务时，先用 taskId 查询可退回节点，取得 revert-task 所需的 activityId 与 revertAction",
+				},
+				AvoidWhen: []string{
+					"该命令只读，不执行退回；确认目标节点后改用 dws oa approval revert-task",
+					"要驳回整单改用 reject，要转交他人改用 redirect-task",
+				},
+				Examples: []string{
+					"dws oa approval revert-activities --task-id <taskId>",
+					"dws oa approval revert-activities --task-id <taskId> --format json",
+				},
+			},
+		},
+	})
+	DeclareLeafMetadata(approvalRevertTaskCmd, LeafSpec{
+		Safety: contract.SafetySpec{
+			Effect: "write", Risk: "medium",
+			Confirmation: "not_required", Idempotency: "unknown",
+		},
+		Contract: LeafContract{
+			Identity: contract.ToolIdentitySpec{
+				ProductID:      "oa",
+				Name:           "revert_task",
+				CanonicalPath:  "oa.revert_task",
+				CLIPath:        "oa approval revert-task",
+				PrimaryCLIPath: "oa approval revert-task",
+			},
+			Description: "退回审批任务到指定节点（审批人或发起人）",
+			Interface: &contract.InterfaceSpec{
+				Mode:         "mcp",
+				Availability: "available",
+				Ref:          &contract.InterfaceRefSpec{ProductID: "oa", RPCName: "revert_task"},
+			},
+			Selection: contract.SelectionSpec{
+				AgentSummary: "把审批任务退回到发起人重提或某个审批节点重新审批",
+				UseWhen: []string{
+					"用户明确要求退回审批，且已通过 revert-activities 确认目标 activityId 与 revertAction 时",
+				},
+				AvoidWhen: []string{
+					"未先用 revert-activities 查询可退回节点，或目标节点与退回方式未经用户确认时不要退回",
+					"要直接驳回整单改用 reject，要交给他人处理改用 redirect-task",
+				},
+				Examples: []string{
+					"dws oa approval revert-task --instance-id <processInstanceId> --task-id <taskId> --target-activity-id sid-startevent --action REVERT_FOR_RESUBMIT --remark \"补充说明后重提\"",
+					"dws oa approval revert-task --instance-id <processInstanceId> --task-id <taskId> --target-activity-id <activityId> --action REVERT_FOR_APPROVAL --remark \"重新审批\"",
+				},
+			},
+			Parameters: []contract.ParamDecl{
+				{Name: "action", Property: "RevertTaskRequest.revertAction"},
+				{Name: "instance-id", Property: "RevertTaskRequest.processInstanceId"},
+				{Name: "remark", Property: "RevertTaskRequest.remark"},
+				{Name: "target-activity-id", Property: "RevertTaskRequest.targetActivityId"},
+				{Name: "task-id", Property: "RevertTaskRequest.taskId"},
+			},
+		},
+	})
+
 	templateListCmd := NewLeafCommand(LeafSpec{
 		Use:           "list",
 		Short:         "查询用户在当前组织可管理的审批模板",
