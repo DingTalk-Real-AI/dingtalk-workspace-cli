@@ -2504,4 +2504,217 @@ func TestCrossPlatformCoverageOrcaNeedsYouChoiceCard(t *testing.T) {
 			}
 		})
 	}
+
+	// 4. Post-question approval constraints must be preserved while duplicate prompt/option lines are removed.
+	postConstraintItem := orcaBotItemRecord{
+		UID:    "item-post-constraint",
+		Number: 851,
+		Title:  "发布审批",
+		Status: "needs_you",
+		Question: &orcaBotItemQuestionRec{
+			EventID: "e27",
+			Text:    "已复核。\n是否发布？\n\n- 发布 (recommended): 先发灰度\n* 暂缓\n仅批准灰度，禁止全量\n- 发布：禁止在周五执行",
+			Decisions: []orcaBotItemDecisionRec{{
+				Question: "是否发布？",
+				Replies: []orcaBotItemReplyRec{
+					{Label: "发布", Detail: "先发灰度", Recommended: true},
+					{Label: "暂缓"},
+				},
+			}},
+		},
+	}
+	cPost := buildNeedsYouChoicePayload(bot, postConstraintItem)
+	if cPost == nil {
+		t.Fatalf("expected choice payload for post-constraint item")
+	}
+	if !strings.Contains(cPost.Context, "已复核。") || !strings.Contains(cPost.Context, "仅批准灰度，禁止全量") || !strings.Contains(cPost.Context, "- 发布：禁止在周五执行") {
+		t.Fatalf("post-question approval constraints must be preserved, got %q", cPost.Context)
+	}
+	if strings.Contains(cPost.Context, "是否发布？") || strings.Contains(cPost.Context, "- 发布 (recommended)") || strings.Contains(cPost.Context, "* 暂缓") {
+		t.Fatalf("duplicate prompt/option lines should be stripped from context, got %q", cPost.Context)
+	}
+	if !strings.Contains(cPost.Context, "A. 发布：先发灰度") {
+		t.Fatalf("expected structured option detail in context, got %q", cPost.Context)
+	}
+
+	// Non-duplicate bullet lines inside option block (different detail or non-matching text) must be preserved.
+	nonDupBulletItem := orcaBotItemRecord{
+		UID:    "item-nondup-bullet",
+		Number: 852,
+		Title:  "额外约束审批",
+		Status: "needs_you",
+		Question: &orcaBotItemQuestionRec{
+			EventID: "e28",
+			Text:    "是否发布？\n- 发布：仅限灰度集群\n- 发布前先备份",
+			Decisions: []orcaBotItemDecisionRec{{
+				Question: "是否发布？",
+				Replies: []orcaBotItemReplyRec{
+					{Label: "发布", Detail: "常规发布"},
+					{Label: "取消"},
+				},
+			}},
+		},
+	}
+	cNonDup := buildNeedsYouChoicePayload(bot, nonDupBulletItem)
+	if cNonDup == nil || !strings.Contains(cNonDup.Context, "- 发布：仅限灰度集群") || !strings.Contains(cNonDup.Context, "- 发布前先备份") {
+		t.Fatalf("non-duplicate bullet constraints must not be stripped, got %+v", cNonDup)
+	}
+
+	// Question at line 0 followed immediately by constraint (no pre-question text).
+	afterOnlyItem := orcaBotItemRecord{
+		UID:    "item-after-only",
+		Number: 853,
+		Title:  "后置约束",
+		Status: "needs_you",
+		Question: &orcaBotItemQuestionRec{
+			EventID: "e29",
+			Text:    "是否发布？\n仅批准灰度，禁止全量",
+			Gist:    "不应该覆盖后置正文",
+			Decisions: []orcaBotItemDecisionRec{{
+				Question: "是否发布？",
+				Replies:  []orcaBotItemReplyRec{{Label: "发布"}, {Label: "取消"}},
+			}},
+		},
+	}
+	cAfterOnly := buildNeedsYouChoicePayload(bot, afterOnlyItem)
+	if cAfterOnly == nil || cAfterOnly.Context != "仅批准灰度，禁止全量" {
+		t.Fatalf("expected post-question constraint preserved over gist, got %+v", cAfterOnly)
+	}
+}
+
+func TestCrossPlatformCoverageOrcaNeedsYouChoiceMixedBatchIsolation(t *testing.T) {
+	nowMs := int64(1_700_001_000_000)
+	f := scriptedOrca(t,
+		orcaOK("bot list", `{"bots":[{"id":"bot-1","name":"小6"}]}`),
+		orcaOK("bot item list --bot bot-1 --status needs-you --limit 50", `{"items":[
+			{
+				"uid":"u-bad-decisions-obj",
+				"number":101,
+				"title":"异常 decisions 对象",
+				"status":"needs_you",
+				"updatedAt":1700000900000,
+				"chat":{"id":"chat-101","kind":"chat"},
+				"question":{
+					"eventId":"e1",
+					"text":"请确认异常 decisions 事项",
+					"decisions":{"question":"旧形状对象"},
+					"partiallyAnswered":{"nested":true}
+				}
+			},
+			{
+				"uid":"u-bad-detail-obj",
+				"number":102,
+				"title":"异常 detail 对象",
+				"status":"needs_you",
+				"updatedAt":1700000901000,
+				"chat":{"id":"chat-102","kind":"chat"},
+				"question":{
+					"eventId":"e2",
+					"text":"请确认异常 detail 事项",
+					"decisions":[{"question":"是否继续？","replies":[{"label":"是","detail":{"nested":"obj"}},{"label":"否"}]}]
+				}
+			},
+			{
+				"uid":"u-bad-gist-valid-choice",
+				"number":103,
+				"title":"异常 gist 但卡片正常",
+				"description":"来自 desc 的兜底上下文",
+				"status":"needs_you",
+				"updatedAt":1700000902000,
+				"chat":{"id":"chat-103","kind":"chat"},
+				"question":{
+					"eventId":"e3",
+					"text":"是否上线？",
+					"gist":{"unexpected":"obj"},
+					"partiallyAnswered":"legacy-string",
+					"decisions":[{"question":"是否上线？","replies":[{"label":"上线"},{"label":"暂缓"}]}]
+				}
+			},
+			{
+				"uid":"u-good-choice",
+				"number":104,
+				"title":"正常单选事项",
+				"status":"needs_you",
+				"updatedAt":1700000903000,
+				"chat":{"id":"chat-104","kind":"chat"},
+				"question":{
+					"eventId":"e4",
+					"text":"是否通过？",
+					"gist":"来自 JSON raw gist",
+					"decisions":[{"question":"是否通过？","replies":[{"label":"通过","recommended":true},{"label":"打回"}]}]
+				}
+			},
+			{
+				"uid":"u-plain-no-decisions",
+				"number":105,
+				"title":"无 decisions 纯文本",
+				"status":"needs_you",
+				"updatedAt":1700000904000,
+				"chat":{"id":"chat-105","kind":"chat"},
+				"question":{
+					"eventId":"e5",
+					"text":"请补充说明"
+				}
+			}
+		]}`),
+		orcaOK("bot item list --bot bot-1 --status done --limit 20", `{"items":[]}`),
+		orcaOK("automations list", `{"automations":[]}`),
+		orcaOK("worktree ps", `{"worktrees":[]}`),
+	)
+
+	w := &runnerWorker{binding: runnerBinding{BindingID: "b-mix", Channel: "orca", Profile: "p1"}}
+	ledger := newOrcaNotifyLedgerState()
+	ledger.BaselineDone = true
+	ledger.DoneItemsBaselineDone = true
+	ledger.ChatTurnsBaselineDone = true
+
+	events, _, complete := w.collectProactiveEvents(context.Background(), f, ledger, nowMs)
+	if !complete {
+		t.Fatalf("mixed batch with malformed optional choice fields must still complete")
+	}
+	if len(events) != 5 {
+		t.Fatalf("expected all 5 items emitted without blocking batch, got %d: %+v", len(events), events)
+	}
+
+	byID := make(map[string]runnerNotifyRequest, len(events))
+	for _, ev := range events {
+		byID[ev.EventID] = ev
+	}
+	parseMeta := func(ev runnerNotifyRequest) (choice *orcaNotifyChoicePayload) {
+		var m struct {
+			Choice *orcaNotifyChoicePayload `json:"choice"`
+		}
+		if err := json.Unmarshal([]byte(ev.MetaJSON), &m); err != nil {
+			t.Fatalf("unmarshal metaJson for %s: %v", ev.EventID, err)
+		}
+		return m.Choice
+	}
+
+	// Malformed decisions object -> falls back to Markdown, original summary intact.
+	ev1 := byID["item:u-bad-decisions-obj:e1"]
+	if ev1.Summary != "请确认异常 decisions 事项" || parseMeta(ev1) != nil {
+		t.Fatalf("expected Markdown fallback for bad decisions object, got %+v", ev1)
+	}
+	// Malformed reply.detail object -> falls back to Markdown, original summary intact.
+	ev2 := byID["item:u-bad-detail-obj:e2"]
+	if ev2.Summary != "请确认异常 detail 事项" || parseMeta(ev2) != nil {
+		t.Fatalf("expected Markdown fallback for bad reply detail object, got %+v", ev2)
+	}
+	// Malformed gist + string partiallyAnswered -> ignored safely, valid choice card still built with desc fallback.
+	ev3 := byID["item:u-bad-gist-valid-choice:e3"]
+	c3 := parseMeta(ev3)
+	if c3 == nil || c3.Title != "是否上线？" || c3.Context != "来自 desc 的兜底上下文" {
+		t.Fatalf("expected valid choice card with desc fallback, got %+v", c3)
+	}
+	// Normal choice item in same batch -> emits full choice card with JSON raw gist.
+	ev4 := byID["item:u-good-choice:e4"]
+	c4 := parseMeta(ev4)
+	if c4 == nil || c4.Title != "是否通过？" || c4.Context != "来自 JSON raw gist" || c4.Recommended == nil || *c4.Recommended != 0 {
+		t.Fatalf("expected full choice card for normal item, got %+v", c4)
+	}
+	// Plain item without decisions -> emits Markdown.
+	ev5 := byID["item:u-plain-no-decisions:e5"]
+	if ev5.Summary != "请补充说明" || parseMeta(ev5) != nil {
+		t.Fatalf("expected Markdown for plain item without decisions, got %+v", ev5)
+	}
 }

@@ -85,11 +85,43 @@ type orcaNotifyChoicePayload struct {
 }
 
 type orcaBotItemQuestionRec struct {
-	EventID           string                   `json:"eventId"`
-	Text              string                   `json:"text"`
-	Gist              string                   `json:"gist"`
-	Decisions         []orcaBotItemDecisionRec `json:"decisions"`
-	PartiallyAnswered bool                     `json:"partiallyAnswered"`
+	EventID      string                   `json:"eventId"`
+	Text         string                   `json:"text"`
+	Gist         string                   `json:"-"`
+	RawGist      json.RawMessage          `json:"gist,omitempty"`
+	Decisions    []orcaBotItemDecisionRec `json:"-"`
+	RawDecisions json.RawMessage          `json:"decisions,omitempty"`
+}
+
+func (q *orcaBotItemQuestionRec) resolvedGist() string {
+	if q.Gist != "" {
+		return q.Gist
+	}
+	if len(q.RawGist) == 0 {
+		return ""
+	}
+	var gist string
+	if err := json.Unmarshal(q.RawGist, &gist); err != nil {
+		return ""
+	}
+	return gist
+}
+
+func (q *orcaBotItemQuestionRec) resolvedDecisions() ([]orcaBotItemDecisionRec, bool) {
+	if q == nil {
+		return nil, false
+	}
+	if len(q.Decisions) > 0 {
+		return q.Decisions, true
+	}
+	if len(q.RawDecisions) == 0 {
+		return nil, false
+	}
+	var decisions []orcaBotItemDecisionRec
+	if err := json.Unmarshal(q.RawDecisions, &decisions); err != nil {
+		return nil, false
+	}
+	return decisions, true
 }
 
 type orcaBotItemRecord struct {
@@ -777,17 +809,82 @@ func truncateUTF8Bytes(raw string, maxBytes int) string {
 	return strings.TrimSpace(raw[:cut])
 }
 
+func stripNeedsYouOptionBullet(line string) (string, bool) {
+	trimmed := sanitizeOrcaBotText(line, 0)
+	for _, prefix := range []string{"- ", "* ", "• "} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, prefix)), true
+		}
+	}
+	return "", false
+}
+
+func isDuplicateNeedsYouOptionLine(line string, replies []orcaBotItemReplyRec) bool {
+	content, ok := stripNeedsYouOptionBullet(line)
+	if !ok {
+		return false
+	}
+	for _, reply := range replies {
+		label := sanitizeOrcaBotText(reply.Label, 0)
+		if label == "" || !strings.HasPrefix(content, label) {
+			continue
+		}
+		rest := strings.TrimSpace(content[len(label):])
+		for _, tag := range []string{"(recommended)", "(Recommended)", "（推荐）", "(推荐)"} {
+			if strings.HasPrefix(rest, tag) {
+				rest = strings.TrimSpace(strings.TrimPrefix(rest, tag))
+				break
+			}
+		}
+		if rest == "" {
+			return true
+		}
+		afterSep := ""
+		matchedSep := false
+		for _, sep := range []string{":", "："} {
+			if strings.HasPrefix(rest, sep) {
+				afterSep = strings.TrimSpace(strings.TrimPrefix(rest, sep))
+				matchedSep = true
+				break
+			}
+		}
+		if matchedSep && afterSep != "" && afterSep == sanitizeOrcaBotText(reply.Detail, 160) {
+			return true
+		}
+	}
+	return false
+}
+
 func extractNeedsYouChoiceContext(item orcaBotItemRecord, questionPrompt string, replies []orcaBotItemReplyRec) string {
 	var body string
 	if item.Question != nil {
 		rawText := strings.ReplaceAll(strings.ReplaceAll(item.Question.Text, "\r\n", "\n"), "\r", "\n")
-		if prompt := strings.TrimSpace(questionPrompt); prompt != "" {
-			if idx := strings.Index(rawText, prompt); idx > 0 {
-				body = sanitizeOrcaNotifyMultiline(rawText[:idx], 0)
+		normalizedPrompt := sanitizeOrcaBotText(questionPrompt, 0)
+		lines := strings.Split(rawText, "\n")
+		kept := make([]string, 0, len(lines))
+		removedPrompt := false
+		inOptionBlock := false
+		for _, line := range lines {
+			normalizedLine := sanitizeOrcaBotText(line, 0)
+			if !removedPrompt && normalizedPrompt != "" && normalizedLine == normalizedPrompt {
+				removedPrompt = true
+				inOptionBlock = true
+				continue
 			}
+			if inOptionBlock {
+				if normalizedLine == "" {
+					continue
+				}
+				if isDuplicateNeedsYouOptionLine(line, replies) {
+					continue
+				}
+				inOptionBlock = false
+			}
+			kept = append(kept, line)
 		}
+		body = sanitizeOrcaNotifyMultiline(strings.Join(kept, "\n"), 0)
 		if body == "" {
-			body = sanitizeOrcaNotifyMultiline(item.Question.Gist, 0)
+			body = sanitizeOrcaNotifyMultiline(item.Question.resolvedGist(), 0)
 		}
 	}
 	if body == "" {
@@ -812,10 +909,11 @@ func extractNeedsYouChoiceContext(item orcaBotItemRecord, questionPrompt string,
 }
 
 func buildNeedsYouChoicePayload(bot runnerOrcaBotInfo, item orcaBotItemRecord) *orcaNotifyChoicePayload {
-	if item.Question == nil || len(item.Question.Decisions) != 1 {
+	decisions, ok := item.Question.resolvedDecisions()
+	if !ok || len(decisions) != 1 {
 		return nil
 	}
-	dec := item.Question.Decisions[0]
+	dec := decisions[0]
 	if dec.Multi || len(dec.Replies) < 2 || len(dec.Replies) > 6 {
 		return nil
 	}
