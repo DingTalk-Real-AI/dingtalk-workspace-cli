@@ -819,16 +819,16 @@ func buildNeedsYouChoicePayload(bot runnerOrcaBotInfo, item orcaBotItemRecord) *
 	if dec.Multi || len(dec.Replies) < 2 || len(dec.Replies) > 6 {
 		return nil
 	}
-	title := sanitizeOrcaBotText(dec.Question, 80)
-	if title == "" {
+	title := sanitizeOrcaBotText(dec.Question, 0)
+	if title == "" || utf8.RuneCountInString(title) > 80 {
 		return nil
 	}
 	options := make([]string, 0, len(dec.Replies))
 	seen := make(map[string]struct{}, len(dec.Replies))
 	var recommended *int
 	for i, reply := range dec.Replies {
-		label := sanitizeOrcaBotText(reply.Label, 40)
-		if label == "" {
+		label := sanitizeOrcaBotText(reply.Label, 0)
+		if label == "" || utf8.RuneCountInString(label) > 40 {
 			return nil
 		}
 		if _, dup := seen[label]; dup {

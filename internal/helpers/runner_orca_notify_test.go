@@ -2368,24 +2368,140 @@ func TestCrossPlatformCoverageOrcaNeedsYouChoiceCard(t *testing.T) {
 		t.Fatalf("unexpected detail-only context: %+v", c)
 	}
 
-	// 3. Guardrails: non-resumable chat, multi-select, multi-decision, <2 options, empty prompt/label, duplicate labels -> nil choice (graceful Markdown fallback).
+	// 3. Guardrails & data-driven contract eval matrix:
+	// non-resumable chat, multi-select, multi-decision, <2/>6 options, empty prompt/label,
+	// duplicate labels, exact 80/40 rune boundaries vs 81/41 over-limit (must NOT truncate — fall back to Markdown).
 	noChat := item
 	noChat.Chat = nil
 	reqNoChat, emitNoChat := buildNeedsYouNotifyRequest("bind-1", bot, noChat, nowMs)
 	if !emitNoChat || strings.Contains(reqNoChat.MetaJSON, `"choice"`) {
 		t.Fatalf("non-resumable item must not emit choice card: %s", reqNoChat.MetaJSON)
 	}
-	badItems := []orcaBotItemRecord{
-		{UID: "u-nil-q", Status: "needs_you"},
-		{UID: "u-multi", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "多选？", Multi: true, Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "B"}}}}}},
-		{UID: "u-one-opt", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "单选？", Replies: []orcaBotItemReplyRec{{Label: "A"}}}}}},
-		{UID: "u-empty-q", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "   ", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "B"}}}}}},
-		{UID: "u-empty-lbl", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "空标签？", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "   "}}}}}},
-		{UID: "u-dup-lbl", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "重复？", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "A"}}}}}},
+	evalCases := []struct {
+		name        string
+		item        orcaBotItemRecord
+		wantChoice  bool
+		wantOpts    int
+		wantRec     *int
+		wantTitleIn string
+	}{
+		{
+			name:       "nil_question_falls_back_to_markdown",
+			item:       orcaBotItemRecord{UID: "u-nil-q", Status: "needs_you"},
+			wantChoice: false,
+		},
+		{
+			name:       "multi_select_falls_back_to_markdown",
+			item:       orcaBotItemRecord{UID: "u-multi", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "多选？", Multi: true, Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "B"}}}}}},
+			wantChoice: false,
+		},
+		{
+			name: "multi_decision_falls_back_to_markdown",
+			item: orcaBotItemRecord{UID: "u-two-ask", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{
+				{Question: "问题1？", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "B"}}},
+				{Question: "问题2？", Replies: []orcaBotItemReplyRec{{Label: "C"}, {Label: "D"}}},
+			}}},
+			wantChoice: false,
+		},
+		{
+			name:       "zero_options_falls_back_to_markdown",
+			item:       orcaBotItemRecord{UID: "u-zero-opt", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "纯文本问询？"}}}},
+			wantChoice: false,
+		},
+		{
+			name:       "one_option_falls_back_to_markdown",
+			item:       orcaBotItemRecord{UID: "u-one-opt", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "单选？", Replies: []orcaBotItemReplyRec{{Label: "A"}}}}}},
+			wantChoice: false,
+		},
+		{
+			name: "seven_options_falls_back_to_markdown",
+			item: orcaBotItemRecord{UID: "u-seven-opt", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "七选一？", Replies: []orcaBotItemReplyRec{
+				{Label: "1"}, {Label: "2"}, {Label: "3"}, {Label: "4"}, {Label: "5"}, {Label: "6"}, {Label: "7"},
+			}}}}},
+			wantChoice: false,
+		},
+		{
+			name: "six_options_allowed_with_recommended",
+			item: orcaBotItemRecord{UID: "u-six-opt", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "六选一？", Replies: []orcaBotItemReplyRec{
+				{Label: "1"}, {Label: "2"}, {Label: "3", Recommended: true}, {Label: "4"}, {Label: "5"}, {Label: "6"},
+			}}}}},
+			wantChoice:  true,
+			wantOpts:    6,
+			wantRec:     func() *int { v := 2; return &v }(),
+			wantTitleIn: "六选一？",
+		},
+		{
+			name:       "empty_question_falls_back_to_markdown",
+			item:       orcaBotItemRecord{UID: "u-empty-q", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "   ", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "B"}}}}}},
+			wantChoice: false,
+		},
+		{
+			name:       "empty_label_falls_back_to_markdown",
+			item:       orcaBotItemRecord{UID: "u-empty-lbl", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "空标签？", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "   "}}}}}},
+			wantChoice: false,
+		},
+		{
+			name:       "duplicate_labels_fall_back_to_markdown",
+			item:       orcaBotItemRecord{UID: "u-dup-lbl", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "重复？", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "A"}}}}}},
+			wantChoice: false,
+		},
+		{
+			name: "exact_80_rune_question_and_40_rune_option_allowed",
+			item: orcaBotItemRecord{UID: "u-exact-limit", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{
+				Question: strings.Repeat("问", 80),
+				Replies:  []orcaBotItemReplyRec{{Label: strings.Repeat("选", 40)}, {Label: "取消"}},
+			}}}},
+			wantChoice:  true,
+			wantOpts:    2,
+			wantTitleIn: strings.Repeat("问", 80),
+		},
+		{
+			name: "over_80_rune_question_must_not_truncate_and_falls_back",
+			item: orcaBotItemRecord{UID: "u-over-q", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{
+				Question: strings.Repeat("问", 81),
+				Replies:  []orcaBotItemReplyRec{{Label: "同意"}, {Label: "拒绝"}},
+			}}}},
+			wantChoice: false,
+		},
+		{
+			name: "over_40_rune_option_must_not_truncate_and_falls_back",
+			item: orcaBotItemRecord{UID: "u-over-opt", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{
+				Question: "是否执行？",
+				Replies:  []orcaBotItemReplyRec{{Label: strings.Repeat("选", 41)}, {Label: "暂缓"}},
+			}}}},
+			wantChoice: false,
+		},
+		{
+			name: "whitespace_collapsed_within_limit_allowed",
+			item: orcaBotItemRecord{UID: "u-ws-collapse", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{
+				Question: "   " + strings.Repeat("问", 78) + "   \n\t  吗 ",
+				Replies:  []orcaBotItemReplyRec{{Label: "  " + strings.Repeat("选", 38) + "   项 "}, {Label: "取消"}},
+			}}}},
+			wantChoice: true,
+			wantOpts:   2,
+		},
 	}
-	for _, bad := range badItems {
-		if c := buildNeedsYouChoicePayload(bot, bad); c != nil {
-			t.Fatalf("expected nil choice for %s, got %+v", bad.UID, c)
-		}
+	for _, tc := range evalCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := buildNeedsYouChoicePayload(bot, tc.item)
+			if !tc.wantChoice {
+				if c != nil {
+					t.Fatalf("expected nil choice for %s, got %+v", tc.name, c)
+				}
+				return
+			}
+			if c == nil {
+				t.Fatalf("expected choice payload for %s, got nil", tc.name)
+			}
+			if len(c.Options) != tc.wantOpts {
+				t.Fatalf("expected %d options, got %d (%+v)", tc.wantOpts, len(c.Options), c.Options)
+			}
+			if tc.wantRec != nil && (c.Recommended == nil || *c.Recommended != *tc.wantRec) {
+				t.Fatalf("expected recommended=%d, got %+v", *tc.wantRec, c.Recommended)
+			}
+			if tc.wantTitleIn != "" && c.Title != tc.wantTitleIn {
+				t.Fatalf("expected exact untruncated title %q, got %q", tc.wantTitleIn, c.Title)
+			}
+		})
 	}
 }
