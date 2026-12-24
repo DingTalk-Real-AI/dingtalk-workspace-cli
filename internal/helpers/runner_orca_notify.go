@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -62,6 +63,35 @@ type orcaNotifyAutomationCache struct {
 	items     []orcaAutomationRecord
 }
 
+type orcaBotItemReplyRec struct {
+	Label       string `json:"label"`
+	Detail      string `json:"detail"`
+	Recommended bool   `json:"recommended"`
+}
+
+type orcaBotItemDecisionRec struct {
+	Question string                `json:"question"`
+	Replies  []orcaBotItemReplyRec `json:"replies"`
+	Multi    bool                  `json:"multi"`
+}
+
+type orcaNotifyChoicePayload struct {
+	Tags        []string `json:"tags,omitempty"`
+	Title       string   `json:"title"`
+	Text        string   `json:"text,omitempty"`
+	Context     string   `json:"context,omitempty"`
+	Options     []string `json:"options"`
+	Recommended *int     `json:"recommended,omitempty"`
+}
+
+type orcaBotItemQuestionRec struct {
+	EventID           string                   `json:"eventId"`
+	Text              string                   `json:"text"`
+	Gist              string                   `json:"gist"`
+	Decisions         []orcaBotItemDecisionRec `json:"decisions"`
+	PartiallyAnswered bool                     `json:"partiallyAnswered"`
+}
+
 type orcaBotItemRecord struct {
 	UID       string `json:"uid"`
 	Number    int    `json:"number"`
@@ -81,11 +111,8 @@ type orcaBotItemRecord struct {
 		Title string `json:"title"`
 		Gone  bool   `json:"gone"`
 	} `json:"chat"`
-	Question *struct {
-		EventID string `json:"eventId"`
-		Text    string `json:"text"`
-	} `json:"question"`
-	Wait *struct {
+	Question *orcaBotItemQuestionRec `json:"question"`
+	Wait     *struct {
 		Text string `json:"text"`
 		At   int64  `json:"at"`
 	} `json:"wait"`
@@ -739,6 +766,110 @@ func buildBotChatTurnNotifyRequest(bindingID string, bot runnerOrcaBotInfo, chat
 	}
 }
 
+func truncateUTF8Bytes(raw string, maxBytes int) string {
+	if maxBytes <= 0 || len(raw) <= maxBytes {
+		return raw
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(raw[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(raw[:cut])
+}
+
+func extractNeedsYouChoiceContext(item orcaBotItemRecord, questionPrompt string, replies []orcaBotItemReplyRec) string {
+	var body string
+	if item.Question != nil {
+		rawText := strings.ReplaceAll(strings.ReplaceAll(item.Question.Text, "\r\n", "\n"), "\r", "\n")
+		if prompt := strings.TrimSpace(questionPrompt); prompt != "" {
+			if idx := strings.Index(rawText, prompt); idx > 0 {
+				body = sanitizeOrcaNotifyMultiline(rawText[:idx], 0)
+			}
+		}
+		if body == "" {
+			body = sanitizeOrcaNotifyMultiline(item.Question.Gist, 0)
+		}
+	}
+	if body == "" {
+		body = sanitizeOrcaNotifyMultiline(item.Desc, 0)
+	}
+	var detailLines []string
+	for i, reply := range replies {
+		if detail := sanitizeOrcaBotText(reply.Detail, 160); detail != "" {
+			label := sanitizeOrcaBotText(reply.Label, 40)
+			detailLines = append(detailLines, fmt.Sprintf("%c. %s：%s", 'A'+i, label, detail))
+		}
+	}
+	if len(detailLines) > 0 {
+		detailBlock := strings.Join(detailLines, "\n")
+		if body != "" {
+			body = body + "\n\n" + detailBlock
+		} else {
+			body = detailBlock
+		}
+	}
+	return truncateUTF8Bytes(strings.TrimSpace(body), 1900)
+}
+
+func buildNeedsYouChoicePayload(bot runnerOrcaBotInfo, item orcaBotItemRecord) *orcaNotifyChoicePayload {
+	if item.Question == nil || len(item.Question.Decisions) != 1 {
+		return nil
+	}
+	dec := item.Question.Decisions[0]
+	if dec.Multi || len(dec.Replies) < 2 || len(dec.Replies) > 6 {
+		return nil
+	}
+	title := sanitizeOrcaBotText(dec.Question, 80)
+	if title == "" {
+		return nil
+	}
+	options := make([]string, 0, len(dec.Replies))
+	seen := make(map[string]struct{}, len(dec.Replies))
+	var recommended *int
+	for i, reply := range dec.Replies {
+		label := sanitizeOrcaBotText(reply.Label, 40)
+		if label == "" {
+			return nil
+		}
+		if _, dup := seen[label]; dup {
+			return nil
+		}
+		seen[label] = struct{}{}
+		options = append(options, label)
+		if reply.Recommended && recommended == nil {
+			idx := i
+			recommended = &idx
+		}
+	}
+	botTag := "Orca"
+	if name := sanitizeOrcaBotText(bot.Name, 16); name != "" {
+		botTag = "Orca · " + name
+	}
+	tags := []string{botTag, "Needs you"}
+
+	itemTitle := sanitizeOrcaBotText(item.Title, 120)
+	subtitle := ""
+	switch {
+	case item.Number > 0 && itemTitle != "":
+		subtitle = fmt.Sprintf("事项 #%d · %s", item.Number, itemTitle)
+	case item.Number > 0:
+		subtitle = fmt.Sprintf("事项 #%d", item.Number)
+	default:
+		subtitle = itemTitle
+	}
+	subtitle = truncateUTF8Bytes(subtitle, 480)
+	ctxBody := extractNeedsYouChoiceContext(item, dec.Question, dec.Replies)
+
+	return &orcaNotifyChoicePayload{
+		Tags:        tags,
+		Title:       title,
+		Text:        subtitle,
+		Context:     ctxBody,
+		Options:     options,
+		Recommended: recommended,
+	}
+}
+
 func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item orcaBotItemRecord, nowMs int64) (runnerNotifyRequest, bool) {
 	uid := strings.TrimSpace(item.UID)
 	status := strings.ToLower(strings.TrimSpace(item.Status))
@@ -760,7 +891,8 @@ func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item or
 	}
 	eventID := fmt.Sprintf("item:%s:%s", uid, marker)
 
-	title := sanitizeOrcaBotText(item.Title, orcaNotifyTitleMaxRunes)
+	rawItemTitle := sanitizeOrcaBotText(item.Title, orcaNotifyTitleMaxRunes)
+	title := rawItemTitle
 	if item.Number > 0 && title != "" {
 		title = sanitizeOrcaBotText(fmt.Sprintf("#%d %s", item.Number, title), orcaNotifyTitleMaxRunes)
 	}
@@ -790,14 +922,22 @@ func buildNeedsYouNotifyRequest(bindingID string, bot runnerOrcaBotInfo, item or
 	if occurredAt <= 0 {
 		occurredAt = nowMs
 	}
+	var choice *orcaNotifyChoicePayload
+	if chatID != "" {
+		choice = buildNeedsYouChoicePayload(bot, item)
+	}
 	metaRaw, _ := json.Marshal(struct {
-		Source     string `json:"source"`
-		ItemUID    string `json:"itemUid"`
-		ItemNumber int    `json:"itemNumber,omitempty"`
+		Source     string                   `json:"source"`
+		ItemUID    string                   `json:"itemUid"`
+		ItemNumber int                      `json:"itemNumber,omitempty"`
+		ItemTitle  string                   `json:"itemTitle,omitempty"`
+		Choice     *orcaNotifyChoicePayload `json:"choice,omitempty"`
 	}{
 		Source:     "orca_bot_item",
 		ItemUID:    uid,
 		ItemNumber: item.Number,
+		ItemTitle:  rawItemTitle,
+		Choice:     choice,
 	})
 	return runnerNotifyRequest{
 		BindingID:    bindingID,

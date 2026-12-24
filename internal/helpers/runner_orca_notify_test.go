@@ -62,10 +62,7 @@ func TestCrossPlatformCoverageBuildNeedsYouNotifyRequest(t *testing.T) {
 			Title string `json:"title"`
 			Gone  bool   `json:"gone"`
 		}{ID: "chat:chat-abc", Kind: "chat", Title: "Deploy"},
-		Question: &struct {
-			EventID string `json:"eventId"`
-			Text    string `json:"text"`
-		}{EventID: "ev_q1", Text: "Line 1\r\nLine 2"},
+		Question: &orcaBotItemQuestionRec{EventID: "ev_q1", Text: "Line 1\r\nLine 2"},
 	}, nowMs)
 	if !ok {
 		t.Fatal("expected valid needs-you request")
@@ -2253,5 +2250,142 @@ func TestCrossPlatformCoverageOrcaProactiveNotifyHardeningRegressions(t *testing
 	wDefFenced := &runnerWorker{fwd: fDefFenced, issued: map[string]string{"chat-plain-fenced": "fenced"}}
 	if _, err := wDefFenced.registerProactiveBotChatSession("bot-def", "chat-plain-fenced"); !errors.Is(err, errProactiveBotChatFenced) {
 		t.Fatalf("default bot plain fenced chat must return errProactiveBotChatFenced, got %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageOrcaNeedsYouChoiceCard(t *testing.T) {
+	nowMs := time.Now().UnixMilli()
+	bot := runnerOrcaBotInfo{ID: "bot-66", Name: "66"}
+
+	// 1. Structured single-select Needs you item builds full choice card payload (tags, title, subtitle, context + option details, recommended).
+	item := orcaBotItemRecord{
+		UID:    "item-850",
+		Number: 850,
+		Title:  "Release 模板 V53→V55 推全量 (default 100%)",
+		Status: "needs_you",
+		Chat: &struct {
+			ID    string `json:"id"`
+			Kind  string `json:"kind"`
+			Title string `json:"title"`
+			Gone  bool   `json:"gone"`
+		}{ID: "chat-850", Kind: "chat"},
+		Question: &orcaBotItemQuestionRec{
+			EventID: "e23",
+			Text:    "已复核原单，只剩最终审批确认。\n\nAICF 12175607 普通审批2 请你本人点，点完回「批了」？\n   - 好了 (recommended): 立即继续推进\n   - 稍后再说: 先挂起",
+			Gist:    "短摘要",
+			Decisions: []orcaBotItemDecisionRec{{
+				Question: "AICF 12175607 普通审批2 请你本人点，点完回「批了」？",
+				Replies: []orcaBotItemReplyRec{
+					{Label: "好了", Detail: "立即继续推进", Recommended: true},
+					{Label: "稍后再说", Detail: "先挂起"},
+				},
+			}},
+		},
+	}
+	req, emit := buildNeedsYouNotifyRequest("bind-1", bot, item, nowMs)
+	if !emit {
+		t.Fatalf("expected needs_you item to emit")
+	}
+	var meta struct {
+		Source     string                   `json:"source"`
+		ItemUID    string                   `json:"itemUid"`
+		ItemNumber int                      `json:"itemNumber"`
+		ItemTitle  string                   `json:"itemTitle"`
+		Choice     *orcaNotifyChoicePayload `json:"choice"`
+	}
+	if err := json.Unmarshal([]byte(req.MetaJSON), &meta); err != nil {
+		t.Fatalf("unmarshal metaJson: %v", err)
+	}
+	if meta.Choice == nil {
+		t.Fatalf("expected structured choice payload in metaJson, got %s", req.MetaJSON)
+	}
+	if meta.ItemNumber != 850 || meta.ItemTitle != "Release 模板 V53→V55 推全量 (default 100%)" {
+		t.Fatalf("unexpected item metadata: %+v", meta)
+	}
+	if len(meta.Choice.Tags) != 2 || meta.Choice.Tags[0] != "Orca · 66" || meta.Choice.Tags[1] != "Needs you" {
+		t.Fatalf("unexpected tags: %+v", meta.Choice.Tags)
+	}
+	if meta.Choice.Title != "AICF 12175607 普通审批2 请你本人点，点完回「批了」？" {
+		t.Fatalf("unexpected choice title: %q", meta.Choice.Title)
+	}
+	if meta.Choice.Text != "事项 #850 · Release 模板 V53→V55 推全量 (default 100%)" {
+		t.Fatalf("unexpected choice subtitle: %q", meta.Choice.Text)
+	}
+	if !strings.Contains(meta.Choice.Context, "已复核原单，只剩最终审批确认。") || !strings.Contains(meta.Choice.Context, "A. 好了：立即继续推进") {
+		t.Fatalf("unexpected choice context: %q", meta.Choice.Context)
+	}
+	if meta.Choice.Recommended == nil || *meta.Choice.Recommended != 0 {
+		t.Fatalf("expected recommended=0, got %+v", meta.Choice.Recommended)
+	}
+
+	// 2. Context fallbacks (gist, desc, detail-only) + subtitle variants + nameless bot + UTF-8 truncation.
+	if got := truncateUTF8Bytes("你好世界", 5); got != "你" {
+		t.Fatalf("expected clean UTF-8 truncation, got %q", got)
+	}
+	gistItem := item
+	gistItem.Number = 0
+	gistItem.Title = "无编号事项"
+	gistItem.Question = &orcaBotItemQuestionRec{
+		EventID: "e24",
+		Text:    "是否发布？",
+		Gist:    "来自 gist 的上下文",
+		Decisions: []orcaBotItemDecisionRec{{
+			Question: "是否发布？",
+			Replies:  []orcaBotItemReplyRec{{Label: "发布"}, {Label: "取消"}},
+		}},
+	}
+	if c := buildNeedsYouChoicePayload(runnerOrcaBotInfo{ID: "bot-noname"}, gistItem); c == nil || c.Tags[0] != "Orca" || c.Text != "无编号事项" || c.Context != "来自 gist 的上下文" {
+		t.Fatalf("unexpected gist fallback choice: %+v", c)
+	}
+
+	descItem := gistItem
+	descItem.Number = 12
+	descItem.Title = ""
+	descItem.Desc = "来自 description 的上下文"
+	descItem.Question = &orcaBotItemQuestionRec{
+		EventID: "e25",
+		Text:    "继续吗？",
+		Decisions: []orcaBotItemDecisionRec{{
+			Question: "继续吗？",
+			Replies:  []orcaBotItemReplyRec{{Label: "是"}, {Label: "否"}},
+		}},
+	}
+	if c := buildNeedsYouChoicePayload(bot, descItem); c == nil || c.Text != "事项 #12" || c.Context != "来自 description 的上下文" {
+		t.Fatalf("unexpected desc fallback choice: %+v", c)
+	}
+
+	detailOnly := descItem
+	detailOnly.Desc = ""
+	detailOnly.Question = &orcaBotItemQuestionRec{
+		EventID: "e26",
+		Text:    "选哪个？",
+		Decisions: []orcaBotItemDecisionRec{{
+			Question: "选哪个？",
+			Replies:  []orcaBotItemReplyRec{{Label: "甲", Detail: "快"}, {Label: "乙"}},
+		}},
+	}
+	if c := buildNeedsYouChoicePayload(bot, detailOnly); c == nil || c.Context != "A. 甲：快" {
+		t.Fatalf("unexpected detail-only context: %+v", c)
+	}
+
+	// 3. Guardrails: non-resumable chat, multi-select, multi-decision, <2 options, empty prompt/label, duplicate labels -> nil choice (graceful Markdown fallback).
+	noChat := item
+	noChat.Chat = nil
+	reqNoChat, emitNoChat := buildNeedsYouNotifyRequest("bind-1", bot, noChat, nowMs)
+	if !emitNoChat || strings.Contains(reqNoChat.MetaJSON, `"choice"`) {
+		t.Fatalf("non-resumable item must not emit choice card: %s", reqNoChat.MetaJSON)
+	}
+	badItems := []orcaBotItemRecord{
+		{UID: "u-nil-q", Status: "needs_you"},
+		{UID: "u-multi", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "多选？", Multi: true, Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "B"}}}}}},
+		{UID: "u-one-opt", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "单选？", Replies: []orcaBotItemReplyRec{{Label: "A"}}}}}},
+		{UID: "u-empty-q", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "   ", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "B"}}}}}},
+		{UID: "u-empty-lbl", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "空标签？", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "   "}}}}}},
+		{UID: "u-dup-lbl", Status: "needs_you", Question: &orcaBotItemQuestionRec{Decisions: []orcaBotItemDecisionRec{{Question: "重复？", Replies: []orcaBotItemReplyRec{{Label: "A"}, {Label: "A"}}}}}},
+	}
+	for _, bad := range badItems {
+		if c := buildNeedsYouChoicePayload(bot, bad); c != nil {
+			t.Fatalf("expected nil choice for %s, got %+v", bad.UID, c)
+		}
 	}
 }
