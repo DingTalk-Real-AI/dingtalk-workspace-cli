@@ -52,5 +52,12 @@ func validateEmployeeReply(rt *shortcut.RuntimeContext) error {
 }
 
 func validateEmployeeSend(rt *shortcut.RuntimeContext) error {
-	return helpers.ValidateEmployeeChatContext(rt.Command(), "operator-private", "", "", rt.StrFirst("open-dingtalk-id", "user-id"), rt.StrFirst("idempotency-key", "uuid"))
+	operation := "operator-private"
+	if rt.Bool("employee-proactive") {
+		if rt.Str("employee-context") == "" {
+			return fmt.Errorf("--employee-proactive requires --employee-context")
+		}
+		operation = "proactive-private"
+	}
+	return helpers.ValidateEmployeeChatContext(rt.Command(), operation, "", "", rt.StrFirst("open-dingtalk-id", "user-id"), rt.StrFirst("idempotency-key", "uuid"))
 }
