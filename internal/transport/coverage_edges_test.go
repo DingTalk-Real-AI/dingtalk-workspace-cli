@@ -578,7 +578,7 @@ func TestCrossPlatformCoverageHTTPStatusAndDiagnosticsEdges(t *testing.T) {
 		{"tools/call", http.StatusServiceUnavailable},
 		{"tools/list", http.StatusServiceUnavailable},
 	} {
-		if err := httpStatusError(tc.method, "https://x.test?q=secret", tc.code, "snap", "trace"); err == nil {
+		if err := httpStatusError(tc.method, "https://x.test?q=secret", tc.code, "snap", http.Header{"X-Trace-Id": {"trace"}}); err == nil {
 			t.Fatalf("HTTP %d returned nil", tc.code)
 		}
 	}

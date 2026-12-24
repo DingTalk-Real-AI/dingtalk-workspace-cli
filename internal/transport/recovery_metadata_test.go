@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -30,8 +31,42 @@ func TestCrossPlatformCoverageResponseReadFailurePreservesCause(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageHTTPRetryAfterMetadata(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		for _, tc := range []struct {
+			header string
+			want   int64 // -1 means absent
+		}{
+			{"0", 0},
+			{"86400", 86400},
+			{now.Add(7 * time.Second).UTC().Format(http.TimeFormat), 7},
+			{now.Add(-time.Minute).UTC().Format(http.TimeFormat), 0},
+			{"", -1},
+			{"-1", -1},
+			{"1.5", -1},
+			{"9223372036854775808", -1},
+		} {
+			headers := http.Header{"Retry-After": {tc.header}}
+			err := httpStatusError("tools/call", "https://example.test", http.StatusTooManyRequests, "", headers)
+			var api *apperrors.Error
+			var call *CallError
+			if !errors.As(err, &api) || !errors.As(err, &call) || !api.Retryable {
+				t.Fatalf("lost HTTP 429 diagnostics: %v", err)
+			}
+			if tc.want < 0 {
+				if api.RetryAfterSeconds != nil || call.RetryAfter != "" {
+					t.Fatalf("accepted invalid Retry-After %q", tc.header)
+				}
+			} else if api.RetryAfterSeconds == nil || *api.RetryAfterSeconds != tc.want || call.RetryAfter != tc.header {
+				t.Fatalf("Retry-After %q: want %d seconds and original header, got %#v / %#v", tc.header, tc.want, api, call)
+			}
+		}
+	})
+}
+
 func TestHTTPStatusErrorIncludesCallMetadata(t *testing.T) {
-	err := httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusTooManyRequests, "", "")
+	err := httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusTooManyRequests, "", nil)
 
 	var callErr *CallError
 	if !errors.As(err, &callErr) {
@@ -129,10 +164,10 @@ func TestHTTPAndRPCRecoveryGuidanceRoutesDoctorSelectively(t *testing.T) {
 		err        error
 		wantDoctor bool
 	}{
-		{name: "HTTP unauthorized", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusUnauthorized, "", ""), wantDoctor: true},
-		{name: "HTTP forbidden", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusForbidden, "", "")},
-		{name: "HTTP bad request", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusBadRequest, "", "")},
-		{name: "HTTP upstream failure", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusServiceUnavailable, "", "")},
+		{name: "HTTP unauthorized", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusUnauthorized, "", nil), wantDoctor: true},
+		{name: "HTTP forbidden", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusForbidden, "", nil)},
+		{name: "HTTP bad request", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusBadRequest, "", nil)},
+		{name: "HTTP upstream failure", err: httpStatusError("tools/call", "https://mcp.dingtalk.com/server", http.StatusServiceUnavailable, "", nil)},
 		{name: "RPC unauthorized", err: jsonrpcEnvelopeError("tools/call", &RPCError{Code: http.StatusUnauthorized, Message: "unauthorized"}, "", ""), wantDoctor: true},
 		{name: "RPC forbidden", err: jsonrpcEnvelopeError("tools/call", &RPCError{Code: http.StatusForbidden, Message: "forbidden"}, "", "")},
 		{name: "RPC invalid params", err: jsonrpcEnvelopeError("tools/call", &RPCError{Code: -32602, Message: "invalid params"}, "", "")},

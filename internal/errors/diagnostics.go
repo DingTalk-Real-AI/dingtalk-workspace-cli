@@ -42,13 +42,16 @@ type ServerDiagnostics struct {
 	ExecutionStarted *bool          `json:"execution_started,omitempty"`
 	Actions          []string       `json:"actions,omitempty"`
 	Details          map[string]any `json:"details,omitempty"`
+
+	// Error already exposes this field in both output formats.
+	RetryAfterSeconds *int64 `json:"-"`
 }
 
 // IsEmpty returns true when no diagnostic field has been populated.
 func (d ServerDiagnostics) IsEmpty() bool {
 	return d.TraceID == "" && d.ServerErrorCode == "" && d.ErrorStage == "" && d.ErrorCategory == "" &&
 		d.TechnicalDetail == "" && d.ErrorType == "" && d.FriendlyHint == "" &&
-		d.ActionURL == "" && d.ServerRetryable == nil && d.Reason == "" &&
+		d.ActionURL == "" && d.ServerRetryable == nil && d.RetryAfterSeconds == nil && d.Reason == "" &&
 		d.Operation == "" && d.Origin == "" && d.FailureStage == "" &&
 		d.NextCommand == "" && d.Outcome == "" && d.ContractVersion == "" &&
 		d.Unknown == nil && d.ExecutionStarted == nil && len(d.Actions) == 0 && len(d.Details) == 0
@@ -76,6 +79,9 @@ func WithServerDiag(diag ServerDiagnostics) Option {
 		if diag.ServerRetryable != nil {
 			e.Retryable = *diag.ServerRetryable
 			e.RetryableSet = true
+		}
+		if diag.RetryAfterSeconds != nil && e.RetryAfterSeconds == nil {
+			WithRetryAfterSeconds(*diag.RetryAfterSeconds)(e)
 		}
 	}
 }
