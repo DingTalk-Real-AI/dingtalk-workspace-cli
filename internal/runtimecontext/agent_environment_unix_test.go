@@ -284,9 +284,10 @@ func TestCrossPlatformCoverageUnixStartNativeAndCollectHappensBefore(t *testing.
 			}
 			return envErr
 		})
+		stopErr := errors.New("stop-after-load")
 		testseam.Swap(t, &openNativeLibrary, func(string) (uintptr, error) {
 			openCalls.Add(1)
-			return 99, nil
+			return 0, stopErr
 		})
 
 		_, _, err := startNative(libPath, func([]byte, int32, error) {})
@@ -299,9 +300,8 @@ func TestCrossPlatformCoverageUnixStartNativeAndCollectHappensBefore(t *testing.
 
 		// Failure must not lock unixNativeEnvInitialized; a subsequent call can retry.
 		testseam.Swap(t, &configureUnixAgentEnv, func(string) error { return nil })
-		if _, _, err := startNative(libPath, func([]byte, int32, error) {}); err == nil {
-			// lookupNativeSymbol on fake handle 99 will fail after openNativeLibrary runs.
-			t.Fatal("expected downstream symbol lookup error on fake handle")
+		if _, _, err := startNative(libPath, func([]byte, int32, error) {}); !errors.Is(err, errNativeLoad) {
+			t.Fatalf("startNative retry err = %v, want errNativeLoad", err)
 		}
 		if got := openCalls.Load(); got != 1 {
 			t.Fatalf("openNativeLibrary called %d times on retry, want 1", got)
