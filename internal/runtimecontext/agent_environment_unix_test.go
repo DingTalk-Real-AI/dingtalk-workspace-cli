@@ -266,6 +266,70 @@ func TestCrossPlatformCoverageUnixStartNativeAndCollectHappensBefore(t *testing.
 		}
 	})
 
+	t.Run("startNative aborts before openNativeLibrary when adjacent skt.bin config fails", func(t *testing.T) {
+		resetUnixNativeAgentConfigForTest(t)
+
+		dir := t.TempDir()
+		libPath := filepath.Join(dir, "libx7k2m9p4q1w8.so")
+		configPath := filepath.Join(dir, "skt.bin")
+		if err := os.WriteFile(configPath, []byte("cfg"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		envErr := errors.New("unix env setup failed")
+		var openCalls atomic.Int32
+		testseam.Swap(t, &configureUnixAgentEnv, func(got string) error {
+			if got != configPath {
+				t.Errorf("configureUnixAgentEnv path = %q, want %q", got, configPath)
+			}
+			return envErr
+		})
+		testseam.Swap(t, &openNativeLibrary, func(string) (uintptr, error) {
+			openCalls.Add(1)
+			return 99, nil
+		})
+
+		_, _, err := startNative(libPath, func([]byte, int32, error) {})
+		if !errors.Is(err, errNativeBinding) || !errors.Is(err, envErr) {
+			t.Fatalf("startNative err = %v, want wrapped errNativeBinding + envErr", err)
+		}
+		if got := openCalls.Load(); got != 0 {
+			t.Fatalf("openNativeLibrary called %d times after SKILLTRACE_CONFIG failure, want 0", got)
+		}
+
+		// Failure must not lock unixNativeEnvInitialized; a subsequent call can retry.
+		testseam.Swap(t, &configureUnixAgentEnv, func(string) error { return nil })
+		if _, _, err := startNative(libPath, func([]byte, int32, error) {}); err == nil {
+			// lookupNativeSymbol on fake handle 99 will fail after openNativeLibrary runs.
+			t.Fatal("expected downstream symbol lookup error on fake handle")
+		}
+		if got := openCalls.Load(); got != 1 {
+			t.Fatalf("openNativeLibrary called %d times on retry, want 1", got)
+		}
+	})
+
+	t.Run("startNative skips env config when adjacent skt.bin is absent", func(t *testing.T) {
+		resetUnixNativeAgentConfigForTest(t)
+
+		dir := t.TempDir()
+		libPath := filepath.Join(dir, "libx7k2m9p4q1w8.so")
+		testseam.Swap(t, &configureUnixAgentEnv, func(string) error {
+			t.Fatal("configureUnixAgentEnv must not be called when skt.bin is absent")
+			return nil
+		})
+		var openCalls atomic.Int32
+		testseam.Swap(t, &openNativeLibrary, func(string) (uintptr, error) {
+			openCalls.Add(1)
+			return 0, errors.New("stop-after-load")
+		})
+		if _, _, err := startNative(libPath, func([]byte, int32, error) {}); !errors.Is(err, errNativeLoad) {
+			t.Fatalf("startNative err = %v, want errNativeLoad", err)
+		}
+		if got := openCalls.Load(); got != 1 {
+			t.Fatalf("openNativeLibrary called %d times, want 1", got)
+		}
+	})
+
 	t.Run("concurrent startNative and collectNativeAgent share single happens-before init", func(t *testing.T) {
 		helper := resetUnixNativeAgentConfigForTest(t)
 		if err := os.Unsetenv(nativeAgentConfigEnvKey); err != nil {

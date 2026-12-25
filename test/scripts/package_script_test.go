@@ -3727,6 +3727,111 @@ func TestReleaseCrossCompilerEnvMatchesWrapper(t *testing.T) {
 	}
 }
 
+func TestDevBuildScriptPreservesGoEnvCGOLDFlagsOnLinux(t *testing.T) {
+	t.Parallel()
+
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("LookPath(go) error = %v", err)
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("Abs(repository root) error = %v", err)
+	}
+	buildScriptSrc, err := os.ReadFile(filepath.Join(root, "scripts", "dev", "build.sh"))
+	if err != nil {
+		t.Fatalf("ReadFile(scripts/dev/build.sh) error = %v", err)
+	}
+
+	cases := []struct {
+		name           string
+		goenvContent   string
+		processLDFlags *string
+		wantLDFlags    string
+	}{
+		{
+			name:         "preserves persisted GOENV CGO_LDFLAGS when process env is unset",
+			goenvContent: "CGO_LDFLAGS=-L/custom/lib\n",
+			wantLDFlags:  "-L/custom/lib -Wl,--exclude-libs,ALL",
+		},
+		{
+			name:         "does not duplicate exclude-libs already present in GOENV",
+			goenvContent: "CGO_LDFLAGS=-L/custom/lib -Wl,--exclude-libs,ALL\n",
+			wantLDFlags:  "-L/custom/lib -Wl,--exclude-libs,ALL",
+		},
+		{
+			name:           "process CGO_LDFLAGS takes precedence over GOENV",
+			goenvContent:   "CGO_LDFLAGS=-L/custom/lib\n",
+			processLDFlags: func() *string { s := "-Wl,--export-dynamic"; return &s }(),
+			wantLDFlags:    "-Wl,--export-dynamic -Wl,--exclude-libs,ALL",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			scriptsDev := filepath.Join(work, "scripts", "dev")
+			scriptsPolicy := filepath.Join(work, "scripts", "policy")
+			scriptsBuild := filepath.Join(work, "scripts", "build")
+			binDir := filepath.Join(work, "fake-bin")
+			for _, dir := range []string{scriptsDev, scriptsPolicy, scriptsBuild, binDir} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			stagedBuild := filepath.Join(scriptsDev, "build.sh")
+			mustWriteFile(t, stagedBuild, buildScriptSrc, 0o755)
+			mustWriteFile(t, filepath.Join(scriptsPolicy, "check-runtime-payload.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+			mustWriteFile(t, filepath.Join(scriptsBuild, "attach-runtime-payload.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+			mustWriteFile(t, filepath.Join(binDir, "uname"), []byte("#!/bin/sh\ncase \"${1:-}\" in\n  -s) printf 'Linux\\n' ;;\n  -m) printf 'x86_64\\n' ;;\n  *) exit 1 ;;\nesac\n"), 0o755)
+
+			envLog := filepath.Join(work, "go-build.env")
+			// Delegate `go env` to the real Go toolchain so GOENV file parsing is
+			// exercised end-to-end, while intercepting `go build` to record CGO_LDFLAGS.
+			mustWriteFile(t, filepath.Join(binDir, "go"), []byte(fmt.Sprintf(`#!/bin/sh
+if [ "${1:-}" = "env" ]; then
+  exec %q "$@"
+fi
+printf '%%s\n' "${CGO_LDFLAGS:-}" > %q
+`, realGo, envLog)), 0o755)
+
+			goenvPath := filepath.Join(work, "goenv")
+			mustWriteFile(t, goenvPath, []byte(tc.goenvContent), 0o600)
+
+			var env []string
+			for _, kv := range os.Environ() {
+				if strings.HasPrefix(kv, "CGO_LDFLAGS=") || strings.HasPrefix(kv, "GOENV=") || strings.HasPrefix(kv, "GOOS=") || strings.HasPrefix(kv, "CGO_ENABLED=") || strings.HasPrefix(kv, "PATH=") {
+					continue
+				}
+				env = append(env, kv)
+			}
+			env = append(env,
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"GOENV="+goenvPath,
+			)
+			if tc.processLDFlags != nil {
+				env = append(env, "CGO_LDFLAGS="+*tc.processLDFlags)
+			}
+
+			cmd := exec.Command(stagedBuild)
+			cmd.Dir = work
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build.sh failed: %v\n%s", err, out)
+			}
+			gotBytes, err := os.ReadFile(envLog)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", envLog, err)
+			}
+			got := strings.TrimSpace(string(gotBytes))
+			if got != tc.wantLDFlags {
+				t.Fatalf("CGO_LDFLAGS passed to go build = %q, want %q", got, tc.wantLDFlags)
+			}
+		})
+	}
+}
+
 func TestFinalizeGitHubReleaseDoesNotPublishAfterUploadFailure(t *testing.T) {
 	t.Parallel()
 

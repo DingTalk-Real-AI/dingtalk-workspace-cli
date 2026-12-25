@@ -56,11 +56,12 @@ func ensureUnixNativeAgentConfig(config string) error {
 	return nil
 }
 
-func prepareUnixNativeAgentConfig(libraryPath string) {
+func prepareUnixNativeAgentConfig(libraryPath string) error {
 	config := filepath.Join(filepath.Dir(libraryPath), "skt.bin")
 	if info, err := os.Stat(config); err == nil && info.Mode().IsRegular() {
-		_ = ensureUnixNativeAgentConfig(config)
+		return ensureUnixNativeAgentConfig(config)
 	}
+	return nil
 }
 
 func acquireNativeAgentConfig(config string) (func(), error) {
@@ -76,7 +77,9 @@ func startNative(path string, callback func([]byte, int32, error)) (session nati
 			err = fmt.Errorf("%w: %v", errNativeBinding, recovered)
 		}
 	}()
-	prepareUnixNativeAgentConfig(path)
+	if err := prepareUnixNativeAgentConfig(path); err != nil {
+		return nativeSession{}, 0, fmt.Errorf("%w: %w", errNativeBinding, err)
+	}
 	handle, err := openNativeLibrary(path)
 	if err != nil {
 		return nativeSession{}, 0, fmt.Errorf("%w: %v", errNativeLoad, err)

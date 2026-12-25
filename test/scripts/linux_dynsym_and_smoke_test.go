@@ -92,6 +92,7 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 		goos            string
 		cgoEnabled      string
 		existingLDFlags string
+		goEnvLDFlags    string
 		wantLDFlags     string
 		wantExcludeLibs bool
 	}{
@@ -103,10 +104,19 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			wantExcludeLibs: true,
 		},
 		{
+			name:            "linux CGO preserves go env CGO_LDFLAGS when process env is unset",
+			unameS:          "Linux",
+			unameM:          "x86_64",
+			goEnvLDFlags:    "-L/custom/lib",
+			wantLDFlags:     "-L/custom/lib -Wl,--exclude-libs,ALL",
+			wantExcludeLibs: true,
+		},
+		{
 			name:            "linux CGO preserves existing CGO_LDFLAGS",
 			unameS:          "Linux",
 			unameM:          "aarch64",
 			existingLDFlags: "-Wl,--export-dynamic",
+			goEnvLDFlags:    "-L/ignored/when-env-set",
 			wantLDFlags:     "-Wl,--export-dynamic -Wl,--exclude-libs,ALL",
 			wantExcludeLibs: true,
 		},
@@ -175,8 +185,12 @@ esac
 
 			envLog := filepath.Join(work, "go-env.log")
 			mustWriteFile(t, filepath.Join(binDir, "go"), []byte(fmt.Sprintf(`#!/bin/sh
+if [ "${1:-}" = "env" ] && [ "${2:-}" = "CGO_LDFLAGS" ]; then
+  printf '%%s\n' %q
+  exit 0
+fi
 printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}" > %q
-`, envLog)), 0o755)
+`, tc.goEnvLDFlags, envLog)), 0o755)
 
 			cmd := exec.Command(stagedBuild)
 			cmd.Dir = work
@@ -360,10 +374,14 @@ func TestCheckLinuxOfflineSmokeLauncherModesAndAssertions(t *testing.T) {
 	root := repoRoot(t)
 	script := filepath.Join(root, "scripts", "policy", "check-linux-offline-smoke.sh")
 
-	makeEnvDir := func(t *testing.T, unameS, unshareBehavior, sudoBehavior string, withSetpriv bool) string {
+	makeEnvDir := func(t *testing.T, unameS, unshareBehavior, sudoBehavior string, withSetpriv, withJQ bool) string {
 		t.Helper()
 		binDir := t.TempDir()
-		for _, util := range []string{"id", "mktemp", "mkdir", "cp", "chmod", "rm", "env", "head", "grep", "true"} {
+		utils := []string{"id", "mktemp", "mkdir", "cp", "chmod", "rm", "env", "head", "grep", "true", "awk", "tr"}
+		if withJQ {
+			utils = append(utils, "jq")
+		}
+		for _, util := range utils {
 			if p, err := exec.LookPath(util); err == nil {
 				_ = os.Symlink(p, filepath.Join(binDir, util))
 			}
@@ -422,14 +440,37 @@ if [ "${DWS_DISABLE_AGENT_CACHE:-}" != "1" ]; then
   exit 9
 fi
 # Touch a sibling file to prove staging isolates the caller's binary directory.
-touch "$(dirname "$0")/.dws-runtime-manifest.json"
-printf '{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn"}]}\n'
+: > "${0%/*}/.dws-runtime-manifest.json"
+printf '%s\n' '{
+  "kind": "doctor",
+  "checks": [
+    {
+      "name": "auth",
+      "status": "fail",
+      "message": "not logged in"
+    },
+    {
+      "name": "runtime_context",
+      "status": "warn",
+      "message": "Runtime context unavailable",
+      "detail": {
+        "elapsed_ms": 3001,
+        "environment": "online",
+        "error_category": "initialization_timeout",
+        "payload_version": "20261216",
+        "state": "timeout",
+        "token_fingerprint": "",
+        "token_length": 0
+      }
+    }
+  ]
+}'
 `
 
 	t.Run("prefers unshare -Urn and isolates binary directory", func(t *testing.T) {
 		origDir := t.TempDir()
 		dwsBin := writeFakeDWS(t, origDir, healthyBody)
-		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true)
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -447,7 +488,7 @@ printf '{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn"}]}\
 
 	t.Run("falls back to sudo -n unshare -n setpriv when userns is restricted", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), healthyBody)
-		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", true)
+		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -460,24 +501,136 @@ printf '{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn"}]}\
 		}
 	})
 
-	t.Run("falls back to sudo -n unshare -n without setpriv", func(t *testing.T) {
-		dwsBin := writeFakeDWS(t, t.TempDir(), healthyBody)
-		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", false)
+	t.Run("refuses root fallback when setpriv is unavailable", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "ran-as-root.marker")
+		dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf("touch %q\n%s", marker, healthyBody))
+		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", false, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
 		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("sudo fallback failed: %v\n%s", err, out)
+		if err == nil || !strings.Contains(string(out), "non-root offline network namespace") {
+			t.Fatalf("expected non-root refusal without setpriv, got err=%v out=%s", err, out)
 		}
-		if !strings.Contains(string(out), "mode=sudo-unshare, exit=0") {
-			t.Fatalf("unexpected fallback mode: %s", out)
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Fatal("binary under test was executed as root without setpriv")
+		}
+	})
+
+	t.Run("validates runtime_context native execution diagnostics in both jq and posix branches", func(t *testing.T) {
+		hasJQ := false
+		if _, err := exec.LookPath("jq"); err == nil {
+			hasJQ = true
+		}
+		modes := []struct {
+			name   string
+			withJQ bool
+		}{
+			{name: "posix", withJQ: false},
+		}
+		if hasJQ {
+			modes = append(modes, struct {
+				name   string
+				withJQ bool
+			}{name: "jq", withJQ: true})
+		}
+
+		diagCases := []struct {
+			name     string
+			jsonOut  string
+			wantPass bool
+		}{
+			{
+				name:     "passes on native ready state",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216","environment":"online","token_length":32}}]}`,
+				wantPass: true,
+			},
+			{
+				name:     "passes on offline initialization_timeout with detail before name",
+				jsonOut:  `{"kind":"doctor","checks":[{"detail":{"state":"timeout","error_category":"initialization_timeout","payload_version":"20261216"},"name":"runtime_context","status":"warn"}]}`,
+				wantPass: true,
+			},
+			{
+				name:     "passes on offline callback_failed",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"error","error_category":"callback_failed","callback_code":-7,"payload_version":"20261216"}}]}`,
+				wantPass: true,
+			},
+			{
+				name:     "passes on offline invalid_value callback",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"error","error_category":"invalid_value","payload_version":"20261216"}}]}`,
+				wantPass: true,
+			},
+			{
+				name:     "rejects payload_unavailable",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"unavailable","error_category":"payload_unavailable","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects unsupported_platform",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"unavailable","error_category":"unsupported_platform","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects load_failed",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"error","error_category":"load_failed","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects symbol_unavailable",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"error","error_category":"symbol_unavailable","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects binding_failed",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"error","error_category":"binding_failed","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects initialization_rejected",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"error","error_category":"initialization_rejected","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects missing detail object",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn"}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects empty payload_version",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"timeout","error_category":"initialization_timeout","payload_version":""}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects payload_unavailable even when sibling check has ready state",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"auth","status":"pass","detail":{"state":"ready","payload_version":"20261216"}},{"name":"runtime_context","status":"warn","detail":{"state":"unavailable","error_category":"payload_unavailable","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+		}
+
+		for _, mode := range modes {
+			t.Run(mode.name, func(t *testing.T) {
+				binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, mode.withJQ)
+				for _, dc := range diagCases {
+					t.Run(dc.name, func(t *testing.T) {
+						dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf("printf '%%s\\n' %q", dc.jsonOut))
+						cmd := exec.Command("/bin/sh", script, dwsBin)
+						cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
+						out, err := cmd.CombinedOutput()
+						if dc.wantPass && err != nil {
+							t.Fatalf("[%s] expected pass for %s, got err=%v out=%s", mode.name, dc.name, err, out)
+						}
+						if !dc.wantPass && err == nil {
+							t.Fatalf("[%s] expected rejection for %s, but script passed: %s", mode.name, dc.name, out)
+						}
+					})
+				}
+			})
 		}
 	})
 
 	t.Run("fails on SIGSEGV exit 139", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), "exit 139")
-		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true)
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -489,7 +642,7 @@ printf '{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn"}]}\
 
 	t.Run("fails on non-doctor output", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), `printf '{"ok":true}\n'`)
-		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true)
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -501,19 +654,19 @@ printf '{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn"}]}\
 
 	t.Run("fails closed when no netns mode is permitted", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), healthyBody)
-		binDir := makeEnvDir(t, "Linux", "deny-userns", "deny", true)
+		binDir := makeEnvDir(t, "Linux", "deny-userns", "deny", true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
 		out, err := cmd.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "cannot create an offline network namespace") {
+		if err == nil || !strings.Contains(string(out), "non-root offline network namespace") {
 			t.Fatalf("expected netns fail-closed error, got err=%v out=%s", err, out)
 		}
 	})
 
 	t.Run("rejects non-Linux host", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), healthyBody)
-		binDir := makeEnvDir(t, "Darwin", "allow-userns", "deny", true)
+		binDir := makeEnvDir(t, "Darwin", "allow-userns", "deny", true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}

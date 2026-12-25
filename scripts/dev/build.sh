@@ -19,6 +19,9 @@ cgo_ldflags="${CGO_LDFLAGS:-}"
 # Hide static archive symbols (such as vendored OpenSSL inside libsafechat.a)
 # from .dynsym on Linux CGO builds without leaking ELF flags to macOS/Windows.
 if [ "$target_os" = "linux" ] && [ "$cgo_enabled" != "0" ]; then
+  if [ -z "$cgo_ldflags" ]; then
+    cgo_ldflags="$(go env CGO_LDFLAGS)"
+  fi
   case " $cgo_ldflags " in
     *" -Wl,--exclude-libs,ALL "*|*" -Wl,--exclude-libs=ALL "*) ;;
     *) cgo_ldflags="${cgo_ldflags:+$cgo_ldflags }-Wl,--exclude-libs,ALL" ;;
