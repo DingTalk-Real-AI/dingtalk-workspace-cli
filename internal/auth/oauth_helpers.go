@@ -238,6 +238,9 @@ func (p *OAuthProvider) refreshWithRefreshToken(ctx context.Context, data *Token
 		"refreshToken": data.RefreshToken,
 		"grantType":    "refresh_token",
 	}
+	if err := checkRefreshStorage(); err != nil {
+		return nil, err
+	}
 	resp, err := p.postJSON(ctx, UserAccessTokenURLForLoginRegion(p.loginRegion()), body)
 	if err != nil {
 		return nil, err
@@ -298,6 +301,9 @@ func (p *OAuthProvider) refreshViaMCP(ctx context.Context, data *TokenData) (*To
 			return nil, fmt.Errorf("cannot load the saved OIDC application secret; log in again")
 		}
 		body["clientSecret"] = secret
+	}
+	if err := checkRefreshStorage(); err != nil {
+		return nil, err
 	}
 	var resp []byte
 	var err error
