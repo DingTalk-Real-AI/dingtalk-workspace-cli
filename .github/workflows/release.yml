@@ -1085,6 +1085,19 @@ jobs:
       - name: Verify final release artifacts
         run: ./scripts/release/verify-release-artifacts.sh "$RELEASE_VERSION"
 
+      - name: Verify Linux release dynamic symbols and offline sandbox smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
+          for arch in amd64 arm64; do
+            mkdir -p "$smoke_dir/$arch"
+            tar -xzf "dist/dws-linux-${arch}.tar.gz" -C "$smoke_dir/$arch"
+            ./scripts/policy/check-linux-dynsym.sh "$smoke_dir/$arch/dws"
+          done
+          ./scripts/policy/check-linux-offline-smoke.sh "$smoke_dir/amd64/dws"
+
       # post-goreleaser stages npm before the separately signed target exists.
       - name: Include the verified OpenHarmony archive in the npm fallback
         run: ./scripts/release/stage-npm-package.sh "$RELEASE_VERSION"

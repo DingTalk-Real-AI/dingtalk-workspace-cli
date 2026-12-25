@@ -3394,7 +3394,14 @@ func TestCrossReleaseWrapperVerifiesZigBeforeStartingDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{zigDir + ":/opt/dws-zig:ro", "linux/" + runtime.GOARCH, "build\n--snapshot\n"} {
+	for _, want := range []string{
+		zigDir + ":/opt/dws-zig:ro",
+		filepath.Join(filepath.Dir(scriptPath), "zig-wrappers") + ":/opt/dws-zig-wrappers:ro",
+		"CC_linux_amd64=/opt/dws-zig-wrappers/zig-cc-linux-amd64",
+		"CC_linux_arm64=/opt/dws-zig-wrappers/zig-cc-linux-arm64",
+		"linux/" + runtime.GOARCH,
+		"build\n--snapshot\n",
+	} {
 		if !strings.Contains(string(args), want) {
 			t.Fatalf("Docker arguments missing %q: %s", want, args)
 		}
@@ -3424,14 +3431,19 @@ func TestReleaseBuildsSafeChatBackendByDefaultForEveryPlatform(t *testing.T) {
 		"MACOSX_DEPLOYMENT_TARGET=11.0",
 		"CC_darwin_amd64=o64-clang",
 		"CC_darwin_arm64=oa64-clang",
-		"CC_linux_amd64=/opt/dws-zig/zig cc -target x86_64-linux-gnu.2.17",
-		"CC_linux_arm64=/opt/dws-zig/zig cc -target aarch64-linux-gnu.2.17",
+		"CC_linux_amd64=/opt/dws-zig-wrappers/zig-cc-linux-amd64",
+		"CXX_linux_amd64=/opt/dws-zig-wrappers/zig-cxx-linux-amd64",
+		"CC_linux_arm64=/opt/dws-zig-wrappers/zig-cc-linux-arm64",
+		"CXX_linux_arm64=/opt/dws-zig-wrappers/zig-cxx-linux-arm64",
 		"CC_windows_amd64=x86_64-w64-mingw32-gcc",
 		"CC_windows_arm64=/llvm-mingw/bin/aarch64-w64-mingw32-gcc",
 	} {
 		if !strings.Contains(goreleaser, required) {
 			t.Errorf("SafeChat release build is missing %q", required)
 		}
+	}
+	if strings.Contains(goreleaser, "--exclude-libs") {
+		t.Fatal("release configuration must not pass GNU-only --exclude-libs to Zig 0.15.2 cross-compilers")
 	}
 	if strings.Contains(goreleaser, "CGO_ENABLED=0") {
 		t.Fatal("release configuration must not produce CGO-disabled stub binaries")
@@ -3466,6 +3478,7 @@ func TestReleaseBuildsSafeChatBackendByDefaultForEveryPlatform(t *testing.T) {
 		`zig_sha="02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"`,
 		`zig_sha="958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f"`,
 		`--volume "$zig_dir:/opt/dws-zig:ro"`,
+		`--volume "$zig_wrappers_dir:/opt/dws-zig-wrappers:ro"`,
 		`archive_sha="eaae05b5eba07533bd0f06846b68c808399504784df00c62eb219541fc04e5e2"`,
 		`archive_sha="0102d974373fcdeb77042d1f5897caffa193be36620fdc6c1da43a01ef8e10d3"`,
 		"goreleaser_Linux_${archive_arch}.tar.gz",
@@ -3504,6 +3517,14 @@ func TestReleaseBuildsSafeChatBackendByDefaultForEveryPlatform(t *testing.T) {
 	if strings.Contains(buildSection, "goreleaser/goreleaser-action") {
 		t.Fatal("official release workflow must not bypass the pinned cross toolchain")
 	}
+	for _, required := range []string{
+		"./scripts/policy/check-linux-dynsym.sh",
+		"./scripts/policy/check-linux-offline-smoke.sh",
+	} {
+		if !strings.Contains(workflow, required) {
+			t.Errorf("official release workflow is missing Linux gate %q", required)
+		}
+	}
 
 	ciWorkflow := read(".github/workflows/ci.yml")
 	for _, required := range []string{
@@ -3512,12 +3533,20 @@ func TestReleaseBuildsSafeChatBackendByDefaultForEveryPlatform(t *testing.T) {
 		"- name: Compile SafeChat release matrix",
 		"./scripts/release/run-goreleaser-cross.sh build --snapshot --clean --parallelism=2",
 		"go run ./scripts/build/linux-abi dist/*_linux_*/dws",
+		"./scripts/policy/check-linux-dynsym.sh dist/*_linux_*/dws",
+		`CGO_LDFLAGS="-Wl,--export-dynamic" ./scripts/dev/build.sh`,
+		"./scripts/policy/check-linux-dynsym.sh ./dws",
+		"./scripts/policy/check-linux-offline-smoke.sh",
 		"ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214",
 		`"C:\mingw64\bin\gcc.exe" --version`,
 	} {
 		if !strings.Contains(ciWorkflow, required) {
 			t.Errorf("CI SafeChat release coverage is missing %q", required)
 		}
+	}
+
+	if strings.Contains(ciWorkflow, "go run ./scripts/build/linux-abi ./dws") {
+		t.Fatal("host-gcc CI jobs must not run release GLIBC_2.17 linux-abi check against host-linked ./dws")
 	}
 
 	verifier := read("scripts/release/verify-release-artifacts.sh")
@@ -3551,9 +3580,11 @@ func TestReleaseCrossCompilerEnvCoversEveryTarget(t *testing.T) {
 	}
 	var config struct {
 		Builds []struct {
-			Env    []string `yaml:"env"`
-			Goos   []string `yaml:"goos"`
-			Goarch []string `yaml:"goarch"`
+			Env     []string `yaml:"env"`
+			Flags   []string `yaml:"flags"`
+			Ldflags []string `yaml:"ldflags"`
+			Goos    []string `yaml:"goos"`
+			Goarch  []string `yaml:"goarch"`
 		} `yaml:"builds"`
 	}
 	if err := yaml.Unmarshal(data, &config); err != nil {
@@ -3613,9 +3644,11 @@ func TestReleaseCrossCompilerEnvMatchesWrapper(t *testing.T) {
 
 	var config struct {
 		Builds []struct {
-			Env    []string `yaml:"env"`
-			Goos   []string `yaml:"goos"`
-			Goarch []string `yaml:"goarch"`
+			Env     []string `yaml:"env"`
+			Flags   []string `yaml:"flags"`
+			Ldflags []string `yaml:"ldflags"`
+			Goos    []string `yaml:"goos"`
+			Goarch  []string `yaml:"goarch"`
 		} `yaml:"builds"`
 	}
 	if err := yaml.Unmarshal([]byte(read(".goreleaser.yaml")), &config); err != nil {
@@ -3669,8 +3702,133 @@ func TestReleaseCrossCompilerEnvMatchesWrapper(t *testing.T) {
 				if got != want {
 					t.Errorf("%s differs between wrapper and config: wrapper=%q config=%q", name, got, want)
 				}
+				if strings.ContainsAny(want, " \t") {
+					t.Errorf("%s=%q must be a single-token executable path (multi-word CC triggers Go cmd/link -rdynamic fallback)", name, want)
+				}
 			}
 		}
+	}
+
+	for _, entry := range append(append(slices.Clone(build.Env), build.Flags...), build.Ldflags...) {
+		if strings.Contains(entry, "--exclude-libs") {
+			t.Errorf(".goreleaser.yaml build entry %q must not pass GNU-only --exclude-libs to Zig 0.15.2", entry)
+		}
+	}
+	for _, wrapperName := range []string{
+		"zig-cc-linux-amd64",
+		"zig-cxx-linux-amd64",
+		"zig-cc-linux-arm64",
+		"zig-cxx-linux-arm64",
+	} {
+		content := read(filepath.Join("scripts", "release", "zig-wrappers", wrapperName))
+		if !strings.Contains(content, "-rdynamic|-Wl,--export-dynamic|-Wl,-E") {
+			t.Errorf("Zig wrapper %s must strip dynamic-export flags to keep static OpenSSL symbols out of .dynsym", wrapperName)
+		}
+	}
+}
+
+func TestDevBuildScriptPreservesGoEnvCGOLDFlagsOnLinux(t *testing.T) {
+	t.Parallel()
+
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("LookPath(go) error = %v", err)
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("Abs(repository root) error = %v", err)
+	}
+	buildScriptSrc, err := os.ReadFile(filepath.Join(root, "scripts", "dev", "build.sh"))
+	if err != nil {
+		t.Fatalf("ReadFile(scripts/dev/build.sh) error = %v", err)
+	}
+
+	cases := []struct {
+		name           string
+		goenvContent   string
+		processLDFlags *string
+		wantLDFlags    string
+	}{
+		{
+			name:         "preserves persisted GOENV CGO_LDFLAGS when process env is unset",
+			goenvContent: "CGO_LDFLAGS=-L/custom/lib\n",
+			wantLDFlags:  "-L/custom/lib -Wl,--exclude-libs,ALL",
+		},
+		{
+			name:         "does not duplicate exclude-libs already present in GOENV",
+			goenvContent: "CGO_LDFLAGS=-L/custom/lib -Wl,--exclude-libs,ALL\n",
+			wantLDFlags:  "-L/custom/lib -Wl,--exclude-libs,ALL",
+		},
+		{
+			name:           "process CGO_LDFLAGS takes precedence over GOENV",
+			goenvContent:   "CGO_LDFLAGS=-L/custom/lib\n",
+			processLDFlags: func() *string { s := "-Wl,--export-dynamic"; return &s }(),
+			wantLDFlags:    "-Wl,--export-dynamic -Wl,--exclude-libs,ALL",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			scriptsDev := filepath.Join(work, "scripts", "dev")
+			scriptsPolicy := filepath.Join(work, "scripts", "policy")
+			scriptsBuild := filepath.Join(work, "scripts", "build")
+			binDir := filepath.Join(work, "fake-bin")
+			for _, dir := range []string{scriptsDev, scriptsPolicy, scriptsBuild, binDir} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			stagedBuild := filepath.Join(scriptsDev, "build.sh")
+			mustWriteFile(t, stagedBuild, buildScriptSrc, 0o755)
+			mustWriteFile(t, filepath.Join(scriptsPolicy, "check-runtime-payload.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+			mustWriteFile(t, filepath.Join(scriptsBuild, "attach-runtime-payload.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+			mustWriteFile(t, filepath.Join(binDir, "uname"), []byte("#!/bin/sh\ncase \"${1:-}\" in\n  -s) printf 'Linux\\n' ;;\n  -m) printf 'x86_64\\n' ;;\n  *) exit 1 ;;\nesac\n"), 0o755)
+
+			envLog := filepath.Join(work, "go-build.env")
+			// Delegate `go env` to the real Go toolchain so GOENV file parsing is
+			// exercised end-to-end, while intercepting `go build` to record CGO_LDFLAGS.
+			mustWriteFile(t, filepath.Join(binDir, "go"), []byte(fmt.Sprintf(`#!/bin/sh
+if [ "${1:-}" = "env" ]; then
+  exec %q "$@"
+fi
+printf '%%s\n' "${CGO_LDFLAGS:-}" > %q
+`, realGo, envLog)), 0o755)
+
+			goenvPath := filepath.Join(work, "goenv")
+			mustWriteFile(t, goenvPath, []byte(tc.goenvContent), 0o600)
+
+			var env []string
+			for _, kv := range os.Environ() {
+				if strings.HasPrefix(kv, "CGO_LDFLAGS=") || strings.HasPrefix(kv, "GOENV=") || strings.HasPrefix(kv, "GOOS=") || strings.HasPrefix(kv, "CGO_ENABLED=") || strings.HasPrefix(kv, "PATH=") {
+					continue
+				}
+				env = append(env, kv)
+			}
+			env = append(env,
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"GOENV="+goenvPath,
+			)
+			if tc.processLDFlags != nil {
+				env = append(env, "CGO_LDFLAGS="+*tc.processLDFlags)
+			}
+
+			cmd := exec.Command(stagedBuild)
+			cmd.Dir = work
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build.sh failed: %v\n%s", err, out)
+			}
+			gotBytes, err := os.ReadFile(envLog)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", envLog, err)
+			}
+			got := strings.TrimSpace(string(gotBytes))
+			if got != tc.wantLDFlags {
+				t.Fatalf("CGO_LDFLAGS passed to go build = %q, want %q", got, tc.wantLDFlags)
+			}
+		})
 	}
 }
 
