@@ -118,10 +118,17 @@ var Conflicts = shortcut.Shortcut{
 		sort.Slice(evs, func(i, j int) bool { return evs[i].start.Before(evs[j].start) })
 
 		// Find every overlapping pair. Two intervals [s1,e1),[s2,e2) overlap iff
-		// s1 < e2 && s2 < e1.
+		// s1 < e2 && s2 < e1. Zero-length events (birthday or anniversary
+		// reminders with start == end) occupy no time and never conflict.
 		conflicts := make([]map[string]any, 0)
 		for i := 0; i < len(evs); i++ {
+			if !evs[i].end.After(evs[i].start) {
+				continue
+			}
 			for j := i + 1; j < len(evs); j++ {
+				if !evs[j].end.After(evs[j].start) {
+					continue
+				}
 				if evs[i].start.Before(evs[j].end) && evs[j].start.Before(evs[i].end) {
 					conflicts = append(conflicts, map[string]any{
 						"a":            conflictsLabel(evs[i].title, evs[i].start, evs[i].end),

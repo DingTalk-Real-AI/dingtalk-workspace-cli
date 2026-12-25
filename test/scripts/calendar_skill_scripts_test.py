@@ -40,6 +40,13 @@ def event(eid="event-1", hour=9, status="confirmed", uid=None):
     return value
 
 
+def reminder(eid, at, uid=None):
+    value = event(eid, uid=uid)
+    value["start"]["dateTime"] = at
+    value["end"]["dateTime"] = at
+    return value
+
+
 def page(events, more=False, cursor=None):
     return {"events": events, "hasMore": more, "nextCursor": cursor}
 
@@ -324,6 +331,7 @@ class CalendarAgendaTest(unittest.TestCase):
             ["--profile", "corp:user,other:user"], ["--profile", ""],
             ["--calendar-id", ""],
             ["--start", "", "--end", ""],
+            ["--start", WINDOW[1], "--end", WINDOW[1]],
         ]
         for args in cases:
             with self.subTest(args=args):
@@ -367,6 +375,57 @@ class CalendarAgendaTest(unittest.TestCase):
         ])
         self.assertEqual(code, 0)
         self.assertEqual([e["eventId"] for e in result["events"]], ["spanning"])
+
+    def test_zero_length_reminder_is_kept_and_merged_across_calendars(self):
+        ding = reminder("birthday", "2026-11-24T10:00:00+08:00", uid="birthday-uid")
+        mail = reminder("birthday-mail", "2026-11-24T02:00:00Z", uid="birthday-uid")
+        code, result, _ = self.invoke([reply(BOOKS), reply(page([ding])), reply(page([mail]))])
+        self.assertEqual(code, 0)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["failures"], [])
+        self.assertEqual(result["counts"]["total"], 1)
+        found = result["events"][0]
+        self.assertEqual(found["start"], "2026-11-24T10:00:00+08:00")
+        self.assertEqual(found["end"], found["start"])
+        self.assertEqual({s["eventId"] for s in found["sources"]}, {"birthday", "birthday-mail"})
+
+    def test_zero_length_reminder_uses_half_open_window(self):
+        rows = [
+            reminder("at-start", "2026-11-24T00:00:00+08:00"),
+            reminder("inside", "2026-11-24T12:00:00+08:00"),
+            reminder("at-end", "2026-11-25T00:00:00+08:00"),
+            reminder("before", "2026-11-23T12:00:00+08:00"),
+        ]
+        ended = event("ended")
+        ended["start"]["dateTime"] = "2026-11-23T23:00:00+08:00"
+        ended["end"]["dateTime"] = "2026-11-24T00:00:00+08:00"
+        code, result, _ = self.invoke([reply([BOOKS[0]]), reply(page(rows + [ended]))])
+        self.assertEqual(code, 0)
+        self.assertTrue(result["complete"])
+        self.assertEqual([e["eventId"] for e in result["events"]], ["at-start", "inside"])
+
+    def test_same_day_all_day_reminder_is_preserved(self):
+        all_day = event("anniversary")
+        all_day["start"] = {"date": " 2026-11-24 "}
+        all_day["end"] = {"date": "2026-11-24"}
+        code, result, _ = self.invoke([reply([BOOKS[0]]), reply(page([all_day]))])
+        self.assertEqual(code, 0)
+        self.assertTrue(result["complete"])
+        self.assertTrue(result["events"][0]["isAllDay"])
+        self.assertEqual(result["events"][0]["start"], result["events"][0]["end"])
+
+    def test_reversed_or_mixed_event_times_are_still_rejected(self):
+        reversed_event = event("reversed", 10)
+        reversed_event["end"]["dateTime"] = "2026-11-24T09:00:00+08:00"
+        mixed = event("mixed", 10)
+        mixed["end"] = {"date": "2026-11-25"}
+        for bad in (reversed_event, mixed):
+            with self.subTest(bad=bad["id"]):
+                code, result, _ = self.invoke([reply([BOOKS[0]]), reply(page([bad, event()]))])
+                self.assertEqual(code, 1)
+                self.assertFalse(result["complete"])
+                self.assertEqual(len(result["failures"]), 1)
+                self.assertEqual([e["eventId"] for e in result["events"]], ["event-1"])
 
     def test_text_failure_does_not_announce_no_events(self):
         code, result, _ = self.invoke([{"success": False}], output="text")

@@ -123,6 +123,11 @@ var FreeSlots = shortcut.Shortcut{
 			if !ok {
 				continue
 			}
+			// Zero-length reminders (start == end) occupy no time and must not
+			// split a free window.
+			if !en.After(s) {
+				continue
+			}
 			if en.After(workStart) && s.Before(workEnd) {
 				if s.Before(workStart) {
 					s = workStart
