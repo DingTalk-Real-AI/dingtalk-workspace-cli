@@ -27,8 +27,11 @@ builds:
       - CXX_darwin_amd64=o64-clang++
       - CC_darwin_arm64=oa64-clang
       - CXX_darwin_arm64=oa64-clang++
-      # Single-token Zig wrappers prevent Go's cmd/link linkerFlagSupported
-      # probe from splitting multi-word CC strings and falling back to -rdynamic.
+      # Single-token Zig wrappers strip -rdynamic/-Wl,--export-dynamic/-Wl,-E
+      # because Zig 0.15.2 rejects both -Wl,--export-dynamic-symbol and GNU
+      # static-library exclusion flags; this keeps static archive symbols (such
+      # as vendored OpenSSL inside libsafechat.a) out of Linux .dynsym without
+      # leaking ELF linker flags to Darwin ld64 or Windows MinGW.
       - CC_linux_amd64=/opt/dws-zig-wrappers/zig-cc-linux-amd64
       - CXX_linux_amd64=/opt/dws-zig-wrappers/zig-cxx-linux-amd64
       - CC_linux_arm64=/opt/dws-zig-wrappers/zig-cc-linux-arm64
@@ -42,10 +45,6 @@ builds:
       - GOTOOLCHAIN=go1.26.7
       - 'CC={{ index .Env (print "CC_" .Os "_" .Arch) }}'
       - 'CXX={{ index .Env (print "CXX_" .Os "_" .Arch) }}'
-      # Hide static archive symbols (such as vendored OpenSSL inside libsafechat.a)
-      # from .dynsym on Linux so dlopen'd runtime libraries resolve system OpenSSL.
-      # Scoped strictly to Linux so Darwin ld64 and Windows MinGW never receive it.
-      - 'CGO_LDFLAGS={{ if eq .Os "linux" }}-Wl,--exclude-libs,ALL{{ end }}'
     flags:
       - -buildmode=pie
       - -trimpath

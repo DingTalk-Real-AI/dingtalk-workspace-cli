@@ -41,13 +41,31 @@ func TestZigCompilerWrappersAreExecutableSingleTokenAndForwardArgs(t *testing.T)
 				t.Fatalf("%s is not executable (mode %o)", wrapperPath, info.Mode().Perm())
 			}
 
-			cmd := exec.Command(wrapperPath, "-o", "out file.o", "-Wl,--exclude-libs,ALL")
+			cmd := exec.Command(
+				wrapperPath,
+				"-o", "out file.o",
+				"-rdynamic",
+				"-Wl,--export-dynamic",
+				"-Wl,-E",
+				"-Wl,-z,relro,--export-dynamic",
+				"-Wl,-z,now,-E",
+				"-Wl,-z,relro",
+			)
 			cmd.Env = withEnv(os.Environ(), map[string]string{"DWS_ZIG_BIN": fakeZig})
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("%s failed: %v\n%s", tc.name, err, out)
 			}
-			want := strings.Join([]string{tc.subcmd, "-target", tc.target, "-o", "out file.o", "-Wl,--exclude-libs,ALL"}, "\n") + "\n"
+			want := strings.Join([]string{
+				tc.subcmd,
+				"-target",
+				tc.target,
+				"-o",
+				"out file.o",
+				"-Wl,-z,relro",
+				"-Wl,-z,now",
+				"-Wl,-z,relro",
+			}, "\n") + "\n"
 			if string(out) != want {
 				t.Fatalf("%s forwarded:\n%q\nwant:\n%q", tc.name, string(out), want)
 			}

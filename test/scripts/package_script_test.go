@@ -19,7 +19,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"text/template"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -3438,11 +3437,13 @@ func TestReleaseBuildsSafeChatBackendByDefaultForEveryPlatform(t *testing.T) {
 		"CXX_linux_arm64=/opt/dws-zig-wrappers/zig-cxx-linux-arm64",
 		"CC_windows_amd64=x86_64-w64-mingw32-gcc",
 		"CC_windows_arm64=/llvm-mingw/bin/aarch64-w64-mingw32-gcc",
-		`CGO_LDFLAGS={{ if eq .Os "linux" }}-Wl,--exclude-libs,ALL{{ end }}`,
 	} {
 		if !strings.Contains(goreleaser, required) {
 			t.Errorf("SafeChat release build is missing %q", required)
 		}
+	}
+	if strings.Contains(goreleaser, "--exclude-libs") {
+		t.Fatal("release configuration must not pass GNU-only --exclude-libs to Zig 0.15.2 cross-compilers")
 	}
 	if strings.Contains(goreleaser, "CGO_ENABLED=0") {
 		t.Fatal("release configuration must not produce CGO-disabled stub binaries")
@@ -3579,9 +3580,11 @@ func TestReleaseCrossCompilerEnvCoversEveryTarget(t *testing.T) {
 	}
 	var config struct {
 		Builds []struct {
-			Env    []string `yaml:"env"`
-			Goos   []string `yaml:"goos"`
-			Goarch []string `yaml:"goarch"`
+			Env     []string `yaml:"env"`
+			Flags   []string `yaml:"flags"`
+			Ldflags []string `yaml:"ldflags"`
+			Goos    []string `yaml:"goos"`
+			Goarch  []string `yaml:"goarch"`
 		} `yaml:"builds"`
 	}
 	if err := yaml.Unmarshal(data, &config); err != nil {
@@ -3641,9 +3644,11 @@ func TestReleaseCrossCompilerEnvMatchesWrapper(t *testing.T) {
 
 	var config struct {
 		Builds []struct {
-			Env    []string `yaml:"env"`
-			Goos   []string `yaml:"goos"`
-			Goarch []string `yaml:"goarch"`
+			Env     []string `yaml:"env"`
+			Flags   []string `yaml:"flags"`
+			Ldflags []string `yaml:"ldflags"`
+			Goos    []string `yaml:"goos"`
+			Goarch  []string `yaml:"goarch"`
 		} `yaml:"builds"`
 	}
 	if err := yaml.Unmarshal([]byte(read(".goreleaser.yaml")), &config); err != nil {
@@ -3704,28 +3709,20 @@ func TestReleaseCrossCompilerEnvMatchesWrapper(t *testing.T) {
 		}
 	}
 
-	cgoLdflagsTmpl, ok := declared["CGO_LDFLAGS"]
-	if !ok {
-		t.Fatal(".goreleaser.yaml must declare a Linux-scoped CGO_LDFLAGS template")
+	for _, entry := range append(append(slices.Clone(build.Env), build.Flags...), build.Ldflags...) {
+		if strings.Contains(entry, "--exclude-libs") {
+			t.Errorf(".goreleaser.yaml build entry %q must not pass GNU-only --exclude-libs to Zig 0.15.2", entry)
+		}
 	}
-	parsedTmpl, err := template.New("cgo_ldflags").Parse(cgoLdflagsTmpl)
-	if err != nil {
-		t.Fatalf("parse CGO_LDFLAGS template %q: %v", cgoLdflagsTmpl, err)
-	}
-	for _, goos := range build.Goos {
-		for _, goarch := range build.Goarch {
-			var rendered bytes.Buffer
-			if err := parsedTmpl.Execute(&rendered, struct{ Os, Arch string }{Os: goos, Arch: goarch}); err != nil {
-				t.Fatalf("render CGO_LDFLAGS for %s/%s: %v", goos, goarch, err)
-			}
-			got := rendered.String()
-			if goos == "linux" {
-				if got != "-Wl,--exclude-libs,ALL" {
-					t.Errorf("CGO_LDFLAGS for %s/%s = %q, want %q", goos, goarch, got, "-Wl,--exclude-libs,ALL")
-				}
-			} else if got != "" || strings.Contains(got, "exclude-libs") {
-				t.Errorf("CGO_LDFLAGS for non-Linux target %s/%s = %q, want empty", goos, goarch, got)
-			}
+	for _, wrapperName := range []string{
+		"zig-cc-linux-amd64",
+		"zig-cxx-linux-amd64",
+		"zig-cc-linux-arm64",
+		"zig-cxx-linux-arm64",
+	} {
+		content := read(filepath.Join("scripts", "release", "zig-wrappers", wrapperName))
+		if !strings.Contains(content, "-rdynamic|-Wl,--export-dynamic|-Wl,-E") {
+			t.Errorf("Zig wrapper %s must strip dynamic-export flags to keep static OpenSSL symbols out of .dynsym", wrapperName)
 		}
 	}
 }
