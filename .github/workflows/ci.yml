@@ -113,7 +113,11 @@ jobs:
               typeof filename === 'string' &&
               (
                 filename.startsWith('scripts/release/') ||
+                filename.startsWith('scripts/build/') ||
                 filename.startsWith('scripts/install') ||
+                filename === 'scripts/dev/build.sh' ||
+                filename === 'scripts/policy/check-linux-dynsym.sh' ||
+                filename === 'scripts/policy/check-linux-offline-smoke.sh' ||
                 filename.startsWith('Formula/') ||
                 filename.startsWith('build/') ||
                 filename.startsWith('internal/msgcrypto/') ||
@@ -1075,6 +1079,18 @@ jobs:
               go test -c ./internal/runtimecontext -o "$RUNNER_TEMP/runtimecontext-${os}-${arch}${suffix}"
           done
 
+      - name: Verify Linux CGO .dynsym isolation and offline sandbox smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Force --export-dynamic to prove scripts/dev/build.sh's
+          # -Wl,--exclude-libs,ALL keeps vendored OpenSSL symbols out of .dynsym
+          # even if the Go linker ever falls back to -rdynamic.
+          CGO_LDFLAGS="-Wl,--export-dynamic" ./scripts/dev/build.sh
+          trap 'rm -f ./dws' EXIT
+          ./scripts/policy/check-linux-dynsym.sh ./dws
+          ./scripts/policy/check-linux-offline-smoke.sh ./dws
+
   test-focused:
     name: "Test (focused: ${{ matrix.shard }})"
     needs: lint
@@ -1375,11 +1391,19 @@ jobs:
         run: |
           set -euo pipefail
           go run ./scripts/build/linux-abi dist/*_linux_*/dws
+          ./scripts/policy/check-linux-dynsym.sh dist/*_linux_*/dws
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
           for binary in dist/*_linux_amd64*/dws; do
             docker run --rm --network none --platform linux/amd64 \
               --volume "$PWD/$binary:/usr/local/bin/dws:ro" \
               ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214 \
               dws version
+            staged="$smoke_dir/dws"
+            cp "$binary" "$staged"
+            chmod 0755 "$staged"
+            ./scripts/build/attach-runtime-payload.sh linux amd64 "$staged"
+            ./scripts/policy/check-linux-offline-smoke.sh "$staged"
           done
 
   test-cross-platform:
@@ -3086,6 +3110,12 @@ jobs:
       - name: Check public top-level commands
         if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: make cli-smoke
+
+      - name: Check Linux CGO .dynsym isolation and offline sandbox smoke
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        run: |
+          ./scripts/policy/check-linux-dynsym.sh ./dws
+          ./scripts/policy/check-linux-offline-smoke.sh ./dws
 
       - name: Record admitted-merge reuse
         if: needs.lint.outputs.admitted_merge == 'true'

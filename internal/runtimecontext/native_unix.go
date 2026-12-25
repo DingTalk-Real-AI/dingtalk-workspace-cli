@@ -4,12 +4,18 @@ package runtimecontext
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
 
-const initSymbol = "k9Xm2pQv"
+const (
+	initSymbol              = "k9Xm2pQv"
+	nativeAgentConfigEnvKey = "SKILLTRACE_CONFIG"
+)
 
 type nativeInitializer func(purego.CDecl, int32, uintptr) int32
 type nativeCallbackFunc func(purego.CDecl, unsafe.Pointer, int32) uintptr
@@ -27,7 +33,42 @@ var (
 		purego.RegisterFunc(&initialize, symbol)
 		return initialize
 	}
+
+	unixNativeEnvMu          sync.Mutex
+	unixNativeEnvInitialized bool
+	unixSetGoEnv             = os.Setenv
+	configureUnixAgentEnv    = setUnixNativeAgentConfig
 )
+
+// ensureUnixNativeAgentConfig initializes SKILLTRACE_CONFIG at most once per
+// process under a shared mutex before any native library load or background
+// C++ thread starts, and never unsets it during process execution.
+func ensureUnixNativeAgentConfig(config string) error {
+	unixNativeEnvMu.Lock()
+	defer unixNativeEnvMu.Unlock()
+	if unixNativeEnvInitialized {
+		return nil
+	}
+	if err := configureUnixAgentEnv(config); err != nil {
+		return err
+	}
+	unixNativeEnvInitialized = true
+	return nil
+}
+
+func prepareUnixNativeAgentConfig(libraryPath string) {
+	config := filepath.Join(filepath.Dir(libraryPath), "skt.bin")
+	if info, err := os.Stat(config); err == nil && info.Mode().IsRegular() {
+		_ = ensureUnixNativeAgentConfig(config)
+	}
+}
+
+func acquireNativeAgentConfig(config string) (func(), error) {
+	if err := ensureUnixNativeAgentConfig(config); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
 
 func startNative(path string, callback func([]byte, int32, error)) (session nativeSession, accepted int32, err error) {
 	defer func() {
@@ -35,6 +76,7 @@ func startNative(path string, callback func([]byte, int32, error)) (session nati
 			err = fmt.Errorf("%w: %v", errNativeBinding, recovered)
 		}
 	}()
+	prepareUnixNativeAgentConfig(path)
 	handle, err := openNativeLibrary(path)
 	if err != nil {
 		return nativeSession{}, 0, fmt.Errorf("%w: %v", errNativeLoad, err)
@@ -64,48 +106,69 @@ func bindNativeAgent(getSymbol, freeSymbol uintptr) (func(int32, *int32) unsafe.
 		func(pointer unsafe.Pointer) { free(purego.CDecl{}, pointer) }
 }
 
-// Go's environment table does not update libc getenv in a CGO-disabled binary.
-// Save and restore libc's own value around the synchronous collection call.
-func setNativeAgentConfig(path string) (func(), error) {
+func checkUnixNativeEnvBounded(getenv func(purego.CDecl, string) unsafe.Pointer, key string) error {
+	pointer := getenv(purego.CDecl{}, key)
+	if pointer == nil {
+		return nil
+	}
+	for i := 0; ; i++ {
+		if *(*byte)(unsafe.Add(pointer, i)) == 0 {
+			return nil
+		}
+		if i >= 1<<20 {
+			return errNativeBinding
+		}
+	}
+}
+
+func libcEnvEquals(getenv func(purego.CDecl, string) unsafe.Pointer, key, want string) bool {
+	pointer := getenv(purego.CDecl{}, key)
+	if pointer == nil {
+		return false
+	}
+	for i := 0; i < len(want); i++ {
+		if *(*byte)(unsafe.Add(pointer, i)) != want[i] {
+			return false
+		}
+	}
+	return *(*byte)(unsafe.Add(pointer, len(want))) == 0
+}
+
+// setUnixNativeAgentConfig writes SKILLTRACE_CONFIG once when the target
+// config file exists and either Go's environment or libc's environ differs.
+// Updating both keeps CGO_ENABLED=1 and CGO_ENABLED=0 binaries consistent
+// without ever calling unsetenv during runtime.
+func setUnixNativeAgentConfig(path string) error {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return errNativeBinding
+	}
 	var getenv func(purego.CDecl, string) unsafe.Pointer
 	var setenv func(purego.CDecl, string, string, int32) int32
-	var unsetenv func(purego.CDecl, string) int32
 	for _, binding := range []struct {
 		name string
 		fn   any
 	}{
-		{"getenv", &getenv}, {"setenv", &setenv}, {"unsetenv", &unsetenv},
+		{"getenv", &getenv}, {"setenv", &setenv},
 	} {
 		symbol, err := lookupNativeSymbol(purego.RTLD_DEFAULT, binding.name)
 		if err != nil {
-			return nil, errNativeSymbol
+			return errNativeSymbol
 		}
 		purego.RegisterFunc(binding.fn, symbol)
 	}
-	const key = "SKILLTRACE_CONFIG"
-	previous := getenv(purego.CDecl{}, key)
-	var old string
-	if previous != nil {
-		// Environment values are NUL terminated. Copy before setenv invalidates it.
-		for i := 0; ; i++ {
-			c := *(*byte)(unsafe.Add(previous, i))
-			if c == 0 {
-				old = string(unsafe.Slice((*byte)(previous), i))
-				break
-			}
-			if i >= 1<<20 {
-				return nil, errNativeBinding
-			}
+	if err := checkUnixNativeEnvBounded(getenv, nativeAgentConfigEnvKey); err != nil {
+		return err
+	}
+	if goValue, goExists := os.LookupEnv(nativeAgentConfigEnvKey); !goExists || goValue != path {
+		if err := unixSetGoEnv(nativeAgentConfigEnvKey, path); err != nil {
+			return errNativeBinding
 		}
 	}
-	if setenv(purego.CDecl{}, key, path, 1) != 0 {
-		return nil, errNativeBinding
-	}
-	return func() {
-		if previous == nil {
-			unsetenv(purego.CDecl{}, key)
-		} else {
-			setenv(purego.CDecl{}, key, old, 1)
+	if !libcEnvEquals(getenv, nativeAgentConfigEnvKey, path) {
+		if setenv(purego.CDecl{}, nativeAgentConfigEnvKey, path, 1) != 0 {
+			return errNativeBinding
 		}
-	}, nil
+	}
+	return nil
 }

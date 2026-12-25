@@ -5,24 +5,25 @@ package runtimecontext
 import (
 	"errors"
 	"runtime"
-	"sync/atomic"
 	"testing"
-	"time"
 	"unsafe"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 func TestCrossPlatformCoverageNativeAgentReleasesEveryResult(t *testing.T) {
-	for _, scenario := range []string{"ready", "oversized", "null", "symbol", "free symbol", "configuration", "load", "panic"} {
+	for _, scenario := range []string{"ready", "ready_no_release", "oversized", "null", "symbol", "free symbol", "configuration", "load", "panic"} {
 		t.Run(scenario, func(t *testing.T) {
 			restored, freed := 0, 0
-			testseam.Swap(t, &configureAgentEnvironment, func(config string) (func(), error) {
+			testseam.Swap(t, &prepareNativeAgentEnvironment, func(config string) (func(), error) {
 				if config != "config/skt.bin" {
 					t.Fatal("wrong configuration")
 				}
 				if scenario == "configuration" {
 					return nil, errNativeBinding
+				}
+				if scenario == "ready_no_release" {
+					return nil, nil
 				}
 				return func() { restored++ }, nil
 			})
@@ -70,17 +71,17 @@ func TestCrossPlatformCoverageNativeAgentReleasesEveryResult(t *testing.T) {
 			})
 			raw, code, err := collectNativeAgent("library", "config/skt.bin")
 			expectedFree := 0
-			if scenario == "ready" || scenario == "oversized" {
+			if scenario == "ready" || scenario == "ready_no_release" || scenario == "oversized" {
 				expectedFree = 1
 			}
 			expectedRestore := 1
-			if scenario == "configuration" {
+			if scenario == "configuration" || scenario == "ready_no_release" {
 				expectedRestore = 0
 			}
 			if freed != expectedFree || restored != expectedRestore {
 				t.Fatalf("free=%d restore=%d", freed, restored)
 			}
-			if scenario == "ready" && (len(raw) == 0 || code != 2002 || err != nil) {
+			if (scenario == "ready" || scenario == "ready_no_release") && (len(raw) == 0 || code != 2002 || err != nil) {
 				t.Fatal("valid object lost")
 			}
 			if scenario == "oversized" && !errors.Is(err, errAgentTooLarge) {
@@ -131,113 +132,4 @@ func TestCrossPlatformCoverageNativeAgentBinding(t *testing.T) {
 		t.Fatalf("native round trip: result=%q code=%d releases=%d error=%v", raw, code, freed, err)
 	}
 	runtime.KeepAlive(buffer)
-}
-
-func TestCrossPlatformCoverageNativeAgentConfigRefcountConcurrency(t *testing.T) {
-	t.Run("same config is non-blocking and restores only after last caller exits", func(t *testing.T) {
-		var configured, restored atomic.Int32
-		testseam.Swap(t, &configureAgentEnvironment, func(config string) (func(), error) {
-			if config != "config/skt.bin" {
-				t.Errorf("unexpected config = %q", config)
-			}
-			configured.Add(1)
-			return func() { restored.Add(1) }, nil
-		})
-		testseam.Swap(t, &openNativeLibrary, func(string) (uintptr, error) { return 11, nil })
-		testseam.Swap(t, &lookupNativeSymbol, func(uintptr, string) (uintptr, error) { return 12, nil })
-
-		buffer := []byte(`{"agent":7,"match_tier":"high"}` + "\x00")
-		inCollect := make(chan struct{})
-		releaseCollect := make(chan struct{})
-		testseam.Swap(t, &bindAgentFunctions, func(uintptr, uintptr) (func(int32, *int32) unsafe.Pointer, func(unsafe.Pointer)) {
-			return func(_ int32, code *int32) unsafe.Pointer {
-				*code = 0
-				close(inCollect)
-				<-releaseCollect
-				return unsafe.Pointer(&buffer[0])
-			}, func(unsafe.Pointer) {}
-		})
-
-		collectDone := make(chan error, 1)
-		go func() {
-			_, _, err := collectNativeAgent("library", "config/skt.bin")
-			collectDone <- err
-		}()
-		<-inCollect
-
-		started := time.Now()
-		releaseSecond, err := acquireNativeAgentConfig("config/skt.bin")
-		elapsed := time.Since(started)
-		if err != nil {
-			t.Fatalf("concurrent acquireNativeAgentConfig failed: %v", err)
-		}
-		if elapsed >= 50*time.Millisecond {
-			t.Fatalf("same-config acquire blocked for %v while collectNativeAgent was running", elapsed)
-		}
-		if configured.Load() != 1 || restored.Load() != 0 {
-			t.Fatalf("configured=%d restored=%d, want 1/0", configured.Load(), restored.Load())
-		}
-		// Releasing the second caller (idempotently) must NOT restore while collectNativeAgent still runs.
-		releaseSecond()
-		releaseSecond()
-		if restored.Load() != 0 {
-			t.Fatalf("restored prematurely while collectNativeAgent still active: %d", restored.Load())
-		}
-
-		close(releaseCollect)
-		if err := <-collectDone; err != nil {
-			t.Fatalf("collectNativeAgent err = %v", err)
-		}
-		if configured.Load() != 1 || restored.Load() != 1 {
-			t.Fatalf("final configured=%d restored=%d, want 1/1", configured.Load(), restored.Load())
-		}
-		runtime.KeepAlive(buffer)
-	})
-
-	t.Run("different config waits until active config drains", func(t *testing.T) {
-		var activeCfg atomic.Value
-		activeCfg.Store("")
-		testseam.Swap(t, &configureAgentEnvironment, func(config string) (func(), error) {
-			activeCfg.Store(config)
-			return func() { activeCfg.Store("") }, nil
-		})
-
-		releaseA, err := acquireNativeAgentConfig("config/a/skt.bin")
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		acquiredB := make(chan func(), 1)
-		go func() {
-			rel, err := acquireNativeAgentConfig("config/b/skt.bin")
-			if err != nil {
-				t.Errorf("acquire B failed: %v", err)
-				return
-			}
-			acquiredB <- rel
-		}()
-
-		select {
-		case <-acquiredB:
-			t.Fatal("different config acquired before active config released")
-		case <-time.After(20 * time.Millisecond):
-		}
-		if got := activeCfg.Load().(string); got != "config/a/skt.bin" {
-			t.Fatalf("active config changed prematurely: %q", got)
-		}
-
-		releaseA()
-		select {
-		case releaseB := <-acquiredB:
-			if got := activeCfg.Load().(string); got != "config/b/skt.bin" {
-				t.Fatalf("active config after handoff = %q", got)
-			}
-			releaseB()
-		case <-time.After(time.Second):
-			t.Fatal("config B did not wake after config A released")
-		}
-		if got := activeCfg.Load().(string); got != "" {
-			t.Fatalf("active config not restored after config B released: %q", got)
-		}
-	})
 }

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+ZIG_BIN="${DWS_ZIG_BIN:-/opt/dws-zig/zig}"
+if [ ! -x "$ZIG_BIN" ]; then
+  printf 'zig compiler is not executable: %s\n' "$ZIG_BIN" >&2
+  exit 127
+fi
+
+exec "$ZIG_BIN" c++ -target x86_64-linux-gnu.2.17 "$@"

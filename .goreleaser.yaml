@@ -27,10 +27,12 @@ builds:
       - CXX_darwin_amd64=o64-clang++
       - CC_darwin_arm64=oa64-clang
       - CXX_darwin_arm64=oa64-clang++
-      - CC_linux_amd64=/opt/dws-zig/zig cc -target x86_64-linux-gnu.2.17
-      - CXX_linux_amd64=/opt/dws-zig/zig c++ -target x86_64-linux-gnu.2.17
-      - CC_linux_arm64=/opt/dws-zig/zig cc -target aarch64-linux-gnu.2.17
-      - CXX_linux_arm64=/opt/dws-zig/zig c++ -target aarch64-linux-gnu.2.17
+      # Single-token Zig wrappers prevent Go's cmd/link linkerFlagSupported
+      # probe from splitting multi-word CC strings and falling back to -rdynamic.
+      - CC_linux_amd64=/opt/dws-zig-wrappers/zig-cc-linux-amd64
+      - CXX_linux_amd64=/opt/dws-zig-wrappers/zig-cxx-linux-amd64
+      - CC_linux_arm64=/opt/dws-zig-wrappers/zig-cc-linux-arm64
+      - CXX_linux_arm64=/opt/dws-zig-wrappers/zig-cxx-linux-arm64
       - CC_windows_amd64=x86_64-w64-mingw32-gcc
       - CXX_windows_amd64=x86_64-w64-mingw32-g++
       - CC_windows_arm64=/llvm-mingw/bin/aarch64-w64-mingw32-gcc
@@ -40,6 +42,10 @@ builds:
       - GOTOOLCHAIN=go1.26.7
       - 'CC={{ index .Env (print "CC_" .Os "_" .Arch) }}'
       - 'CXX={{ index .Env (print "CXX_" .Os "_" .Arch) }}'
+      # Hide static archive symbols (such as vendored OpenSSL inside libsafechat.a)
+      # from .dynsym on Linux so dlopen'd runtime libraries resolve system OpenSSL.
+      # Scoped strictly to Linux so Darwin ld64 and Windows MinGW never receive it.
+      - 'CGO_LDFLAGS={{ if eq .Os "linux" }}-Wl,--exclude-libs,ALL{{ end }}'
     flags:
       - -buildmode=pie
       - -trimpath
