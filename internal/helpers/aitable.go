@@ -567,6 +567,10 @@ func parseRecordQueryPage(text string) (paging.Page, error) {
 	}
 
 	page.Records = records
+	if page.StopReason == paging.StopMissingPagination && len(records) > 0 {
+		// The service omits hasMore and nextCursor on the last non-empty page.
+		page.StopReason, page.Exhausted = "", true
+	}
 	return page, nil
 }
 
