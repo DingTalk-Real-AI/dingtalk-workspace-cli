@@ -136,7 +136,7 @@ def event_time(event, key):
         if text(value.get("dateTime")):
             value = value["dateTime"]
         elif text(value.get("date")):
-            return datetime.strptime(value["date"], "%Y-%m-%d").replace(tzinfo=TZ), True
+            return datetime.strptime(text(value["date"]), "%Y-%m-%d").replace(tzinfo=TZ), True
         else:
             raise ValueError(key + " 缺少 dateTime/date")
     if value is None:
@@ -152,7 +152,8 @@ def normalize_event(raw, book):
         raise ValueError("日程缺少 id/eventId")
     start, start_date = event_time(raw, "start")
     end, end_date = event_time(raw, "end")
-    if end <= start or start_date != end_date:
+    # Birthday and anniversary reminders are zero-length (start == end).
+    if end < start or start_date != end_date:
         raise ValueError("日程起止时间无效")
     status = text(raw.get("status") or raw.get("eventStatus") or raw.get("event_status"))
     state = "cancelled" if status.lower() in CANCELLED else "active" if status.lower() in ACTIVE else "unknown"
@@ -210,7 +211,13 @@ def collect_events(book, start, end, profile, report):
                     event = normalize_event(row, book)
                     # Keep overlapping events, but exclude an event that begins
                     # exactly at the next day's boundary if the API includes it.
-                    if parse_iso(event["start"]) < end and parse_iso(event["end"]) > start:
+                    # A zero-length reminder is kept when it falls in [start, end).
+                    ev_start, ev_end = parse_iso(event["start"]), parse_iso(event["end"])
+                    if ev_start == ev_end:
+                        in_window = start <= ev_start < end
+                    else:
+                        in_window = ev_start < end and ev_end > start
+                    if in_window:
                         report["events"].append(event)
                 except (ValueError, TypeError, OverflowError) as exc:
                     fail(report, "event", "第 {} 页第 {} 条：{}".format(book["pages"], index + 1, exc), cid)
