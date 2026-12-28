@@ -1087,16 +1087,38 @@ jobs:
 
       - name: Verify Linux release dynamic symbols and offline sandbox smoke
         shell: bash
+        env:
+          IS_RECOVERY: ${{ needs.release-contract.outputs.is_recovery }}
         run: |
           set -euo pipefail
+          dynsym_script="./scripts/policy/check-linux-dynsym.sh"
+          smoke_script="./scripts/policy/check-linux-offline-smoke.sh"
+          has_dynsym=0
+          has_smoke=0
+          if [ -e "$dynsym_script" ] || [ -L "$dynsym_script" ]; then has_dynsym=1; fi
+          if [ -e "$smoke_script" ] || [ -L "$smoke_script" ]; then has_smoke=1; fi
+          if [ "$has_dynsym" -eq 0 ] && [ "$has_smoke" -eq 0 ]; then
+            if [ "${IS_RECOVERY:-false}" = "true" ]; then
+              printf 'Skipping Linux .dynsym and offline sandbox smoke during release recovery: sealed commit %s predates these policy scripts.\n' "${RELEASE_COMMIT:-unknown}"
+              exit 0
+            fi
+            printf 'error: missing required Linux release verification scripts (%s, %s)\n' "$dynsym_script" "$smoke_script" >&2
+            exit 1
+          fi
+          if [ "$has_dynsym" -ne 1 ] || [ "$has_smoke" -ne 1 ]; then
+            printf 'error: incomplete Linux release verification scripts (check-linux-dynsym.sh=%d, check-linux-offline-smoke.sh=%d)\n' "$has_dynsym" "$has_smoke" >&2
+            exit 1
+          fi
+          [ -f "$dynsym_script" ] && [ -x "$dynsym_script" ] || { printf 'error: %s is not executable\n' "$dynsym_script" >&2; exit 1; }
+          [ -f "$smoke_script" ] && [ -x "$smoke_script" ] || { printf 'error: %s is not executable\n' "$smoke_script" >&2; exit 1; }
           smoke_dir="$(mktemp -d)"
           trap 'rm -rf "$smoke_dir"' EXIT
           for arch in amd64 arm64; do
             mkdir -p "$smoke_dir/$arch"
             tar -xzf "dist/dws-linux-${arch}.tar.gz" -C "$smoke_dir/$arch"
-            ./scripts/policy/check-linux-dynsym.sh "$smoke_dir/$arch/dws"
+            "$dynsym_script" "$smoke_dir/$arch/dws"
           done
-          ./scripts/policy/check-linux-offline-smoke.sh "$smoke_dir/amd64/dws"
+          "$smoke_script" "$smoke_dir/amd64/dws"
 
       # post-goreleaser stages npm before the separately signed target exists.
       - name: Include the verified OpenHarmony archive in the npm fallback

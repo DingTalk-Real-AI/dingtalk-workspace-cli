@@ -1,12 +1,17 @@
 package scripts_test
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestZigCompilerWrappersAreExecutableSingleTokenAndForwardArgs(t *testing.T) {
@@ -437,16 +442,27 @@ func TestCheckLinuxOfflineSmokeLauncherModesAndAssertions(t *testing.T) {
 	root := repoRoot(t)
 	script := filepath.Join(root, "scripts", "policy", "check-linux-offline-smoke.sh")
 
-	makeEnvDir := func(t *testing.T, unameS, unshareBehavior, sudoBehavior string, withSetpriv, withJQ bool) string {
+	shellQuote := func(s string) string {
+		return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+	}
+
+	makeEnvDir := func(t *testing.T, unameS, unshareBehavior, sudoBehavior string, withSetpriv, withJQ, withPython3 bool) string {
 		t.Helper()
 		binDir := t.TempDir()
-		utils := []string{"mktemp", "mkdir", "cp", "chmod", "rm", "env", "head", "grep", "true", "awk", "tr"}
-		if withJQ {
-			utils = append(utils, "jq")
-		}
+		utils := []string{"mktemp", "mkdir", "cp", "chmod", "rm", "env", "head", "true"}
 		for _, util := range utils {
 			if p, err := exec.LookPath(util); err == nil {
 				_ = os.Symlink(p, filepath.Join(binDir, util))
+			}
+		}
+		if withJQ {
+			if p, err := exec.LookPath("jq"); err == nil {
+				mustWriteFile(t, filepath.Join(binDir, "jq"), []byte("#!/bin/sh\nexec "+shellQuote(p)+" \"$@\"\n"), 0o755)
+			}
+		}
+		if withPython3 {
+			if p, err := exec.LookPath("python3"); err == nil {
+				mustWriteFile(t, filepath.Join(binDir, "python3"), []byte("#!/bin/sh\nexec "+shellQuote(p)+" \"$@\"\n"), 0o755)
 			}
 		}
 		// Default non-root caller UID/GID so tests behave identically even in
@@ -542,7 +558,7 @@ printf '%s\n' '{
 	t.Run("prefers unshare -Urn and isolates binary directory", func(t *testing.T) {
 		origDir := t.TempDir()
 		dwsBin := writeFakeDWS(t, origDir, healthyBody)
-		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true)
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -560,7 +576,7 @@ printf '%s\n' '{
 
 	t.Run("falls back to sudo -n unshare -n setpriv when userns is restricted", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), healthyBody)
-		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", true, true)
+		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", true, true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -578,7 +594,7 @@ printf '%s\n' '{
 		dwsMarker := filepath.Join(markerDir, "dws-ran.marker")
 		unshareMarker := filepath.Join(markerDir, "unshare-ran.marker")
 		dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf(": > %q\n%s", dwsMarker, healthyBody))
-		binDir := makeEnvDir(t, "Linux", "allow-userns", "allow", true, true)
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "allow", true, true, true)
 		mustWriteFile(t, filepath.Join(binDir, "id"), []byte(`#!/bin/sh
 case "${1:-}" in
   -u) printf '0\n' ;;
@@ -605,7 +621,7 @@ esac
 	t.Run("refuses root fallback when setpriv is unavailable", func(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "ran-as-root.marker")
 		dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf(": > %q\n%s", marker, healthyBody))
-		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", false, true)
+		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", false, true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -618,22 +634,37 @@ esac
 		}
 	})
 
-	t.Run("validates runtime_context native execution diagnostics in both jq and posix branches", func(t *testing.T) {
-		hasJQ := false
+	t.Run("fails closed when neither jq nor python3 is available", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "ran-without-parser.marker")
+		dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf(": > %q\n%s", marker, healthyBody))
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, false, false)
+
+		cmd := exec.Command("/bin/sh", script, dwsBin)
+		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "jq or python3 is required") {
+			t.Fatalf("expected fail-closed missing JSON parser error, got err=%v out=%s", err, out)
+		}
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Fatal("binary under test was executed even though neither jq nor python3 is available")
+		}
+	})
+
+	t.Run("validates runtime_context native execution diagnostics in both jq and python3 branches", func(t *testing.T) {
+		type parserMode struct {
+			name        string
+			withJQ      bool
+			withPython3 bool
+		}
+		var modes []parserMode
 		if _, err := exec.LookPath("jq"); err == nil {
-			hasJQ = true
+			modes = append(modes, parserMode{name: "jq", withJQ: true, withPython3: false})
 		}
-		modes := []struct {
-			name   string
-			withJQ bool
-		}{
-			{name: "posix", withJQ: false},
+		if _, err := exec.LookPath("python3"); err == nil {
+			modes = append(modes, parserMode{name: "python3", withJQ: false, withPython3: true})
 		}
-		if hasJQ {
-			modes = append(modes, struct {
-				name   string
-				withJQ bool
-			}{name: "jq", withJQ: true})
+		if len(modes) == 0 {
+			t.Fatal("expected jq or python3 to be available in PATH for JSON parser tests")
 		}
 
 		diagCases := []struct {
@@ -746,11 +777,36 @@ esac
 				jsonOut:  `{"kind":"doctor","checks":[{"name":"auth","meta":{"name":"runtime_context"},"detail":{"state":"ready","payload_version":"20261216"}}]}`,
 				wantPass: false,
 			},
+			{
+				name:     "rejects malformed nested JSON syntax even with valid runtime_context fields",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"timeout","error_category":"initialization_timeout","payload_version":"20261216","extra":{"bad":}}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects trailing invalid characters after valid doctor JSON",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216"}}]} trailing`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects trailing second JSON document after valid doctor JSON",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216"}}]}{"extra":true}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects trailing comma in doctor JSON",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216",}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects top-level JSON array wrapping doctor object",
+				jsonOut:  `[{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216"}}]}]`,
+				wantPass: false,
+			},
 		}
 
 		for _, mode := range modes {
 			t.Run(mode.name, func(t *testing.T) {
-				binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, mode.withJQ)
+				binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, mode.withJQ, mode.withPython3)
 				for _, dc := range diagCases {
 					t.Run(dc.name, func(t *testing.T) {
 						dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf("printf '%%s\\n' %q", dc.jsonOut))
@@ -760,8 +816,24 @@ esac
 						if dc.wantPass && err != nil {
 							t.Fatalf("[%s] expected pass for %s, got err=%v out=%s", mode.name, dc.name, err, out)
 						}
-						if !dc.wantPass && err == nil {
-							t.Fatalf("[%s] expected rejection for %s, but script passed: %s", mode.name, dc.name, out)
+						if !dc.wantPass {
+							if err == nil {
+								t.Fatalf("[%s] expected rejection for %s, but script passed: %s", mode.name, dc.name, out)
+							}
+							if !strings.Contains(string(out), "parser="+mode.name) {
+								t.Fatalf("[%s] expected parser=%s in rejection output, got: %s", mode.name, mode.name, out)
+							}
+						}
+					})
+				}
+				if mode.name == "python3" {
+					t.Run("rejects non-standard JSON NaN constant", func(t *testing.T) {
+						dwsBin := writeFakeDWS(t, t.TempDir(), `printf '%s\n' '{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216","elapsed_ms":NaN}}]}'`)
+						cmd := exec.Command("/bin/sh", script, dwsBin)
+						cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
+						out, err := cmd.CombinedOutput()
+						if err == nil || !strings.Contains(string(out), "parser=python3") {
+							t.Fatalf("expected python3 parser to reject NaN constant, got err=%v out=%s", err, out)
 						}
 					})
 				}
@@ -771,7 +843,7 @@ esac
 
 	t.Run("fails on SIGSEGV exit 139", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), "exit 139")
-		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true)
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -783,7 +855,7 @@ esac
 
 	t.Run("fails on non-doctor output", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), `printf '{"ok":true}\n'`)
-		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true)
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "deny", true, true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -795,7 +867,7 @@ esac
 
 	t.Run("fails closed when no netns mode is permitted", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), healthyBody)
-		binDir := makeEnvDir(t, "Linux", "deny-userns", "deny", true, true)
+		binDir := makeEnvDir(t, "Linux", "deny-userns", "deny", true, true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
@@ -807,13 +879,219 @@ esac
 
 	t.Run("rejects non-Linux host", func(t *testing.T) {
 		dwsBin := writeFakeDWS(t, t.TempDir(), healthyBody)
-		binDir := makeEnvDir(t, "Darwin", "allow-userns", "deny", true, true)
+		binDir := makeEnvDir(t, "Darwin", "allow-userns", "deny", true, true, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
 		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "requires a Linux host") {
 			t.Fatalf("expected non-Linux rejection, got err=%v out=%s", err, out)
+		}
+	})
+}
+
+func TestReleaseWorkflowLinuxGateRecoveryCompatibility(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("release workflow Linux gate bash step requires a POSIX shell")
+	}
+
+	root := repoRoot(t)
+	workflowPath := filepath.Join(root, ".github", "workflows", "release.yml")
+	data, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", workflowPath, err)
+	}
+
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name  string            `yaml:"name"`
+				Shell string            `yaml:"shell"`
+				Env   map[string]string `yaml:"env"`
+				Run   string            `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatalf("yaml.Unmarshal(release.yml): %v", err)
+	}
+
+	releaseJob, ok := workflow.Jobs["release"]
+	if !ok {
+		t.Fatal("release.yml is missing jobs.release")
+	}
+
+	const stepName = "Verify Linux release dynamic symbols and offline sandbox smoke"
+	var stepRun, stepShell string
+	var stepEnv map[string]string
+	found := false
+	for _, step := range releaseJob.Steps {
+		if step.Name == stepName {
+			stepRun = step.Run
+			stepShell = step.Shell
+			stepEnv = step.Env
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("release.yml jobs.release is missing step %q", stepName)
+	}
+	if stepShell != "bash" {
+		t.Fatalf("step %q shell = %q, want %q", stepName, stepShell, "bash")
+	}
+	if got := stepEnv["IS_RECOVERY"]; got != "${{ needs.release-contract.outputs.is_recovery }}" {
+		t.Fatalf("step %q env.IS_RECOVERY = %q, want recovery output expression", stepName, got)
+	}
+
+	writeLinuxTarball := func(t *testing.T, archivePath string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(archivePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(archivePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		gz := gzip.NewWriter(f)
+		tw := tar.NewWriter(gz)
+		payload := []byte("#!/bin/sh\nexit 0\n")
+		if err := tw.WriteHeader(&tar.Header{
+			Name: "dws",
+			Mode: 0o755,
+			Size: int64(len(payload)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setupWorkspace := func(t *testing.T, withDynsym, withSmoke bool, smokeMode os.FileMode) (string, string) {
+		t.Helper()
+		work := t.TempDir()
+		writeLinuxTarball(t, filepath.Join(work, "dist", "dws-linux-amd64.tar.gz"))
+		writeLinuxTarball(t, filepath.Join(work, "dist", "dws-linux-arm64.tar.gz"))
+
+		logFile := filepath.Join(work, "invocations.log")
+		policyDir := filepath.Join(work, "scripts", "policy")
+		if withDynsym || withSmoke {
+			if err := os.MkdirAll(policyDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if withDynsym {
+			mustWriteFile(
+				t,
+				filepath.Join(policyDir, "check-linux-dynsym.sh"),
+				[]byte(fmt.Sprintf("#!/bin/sh\nprintf 'dynsym:%%s\\n' \"$1\" >> %q\n", logFile)),
+				0o755,
+			)
+		}
+		if withSmoke {
+			mustWriteFile(
+				t,
+				filepath.Join(policyDir, "check-linux-offline-smoke.sh"),
+				[]byte(fmt.Sprintf("#!/bin/sh\nprintf 'smoke:%%s\\n' \"$1\" >> %q\n", logFile)),
+				smokeMode,
+			)
+		}
+		return work, logFile
+	}
+
+	runStep := func(work, isRecovery, releaseCommit string) ([]byte, error) {
+		cmd := exec.Command("bash", "-c", stepRun)
+		cmd.Dir = work
+		cmd.Env = withEnv(os.Environ(), map[string]string{
+			"IS_RECOVERY":    isRecovery,
+			"RELEASE_COMMIT": releaseCommit,
+		})
+		return cmd.CombinedOutput()
+	}
+
+	t.Run("recovery on historical sealed commit predating both scripts skips cleanly", func(t *testing.T) {
+		work, _ := setupWorkspace(t, false, false, 0o755)
+		out, err := runStep(work, "true", "0123456789abcdef0123456789abcdef01234567")
+		if err != nil {
+			t.Fatalf("expected recovery skip to succeed, got err=%v out=%s", err, out)
+		}
+		if !strings.Contains(string(out), "Skipping Linux .dynsym and offline sandbox smoke during release recovery") ||
+			!strings.Contains(string(out), "0123456789abcdef0123456789abcdef01234567") {
+			t.Fatalf("unexpected recovery skip message: %s", out)
+		}
+	})
+
+	t.Run("normal release fails closed when both scripts are missing", func(t *testing.T) {
+		work, _ := setupWorkspace(t, false, false, 0o755)
+		out, err := runStep(work, "false", "0123456789abcdef0123456789abcdef01234567")
+		if err == nil || !strings.Contains(string(out), "missing required Linux release verification scripts") {
+			t.Fatalf("expected normal release missing-script failure, got err=%v out=%s", err, out)
+		}
+	})
+
+	for _, mode := range []struct {
+		name       string
+		isRecovery string
+	}{
+		{name: "recovery runs both gates when sealed commit includes both scripts", isRecovery: "true"},
+		{name: "normal release runs both gates when both scripts are present", isRecovery: "false"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			work, logFile := setupWorkspace(t, true, true, 0o755)
+			out, err := runStep(work, mode.isRecovery, "abcdefabcdefabcdefabcdefabcdefabcdefabcd")
+			if err != nil {
+				t.Fatalf("expected gate execution to succeed, got err=%v out=%s", err, out)
+			}
+			loggedBytes, err := os.ReadFile(logFile)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", logFile, err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(loggedBytes)), "\n")
+			if len(lines) != 3 {
+				t.Fatalf("expected 3 gate invocations (2 dynsym + 1 smoke), got %d:\n%s", len(lines), loggedBytes)
+			}
+			if !strings.HasPrefix(lines[0], "dynsym:") || !strings.HasSuffix(lines[0], "/amd64/dws") {
+				t.Fatalf("first invocation = %q, want dynsym on /amd64/dws", lines[0])
+			}
+			if !strings.HasPrefix(lines[1], "dynsym:") || !strings.HasSuffix(lines[1], "/arm64/dws") {
+				t.Fatalf("second invocation = %q, want dynsym on /arm64/dws", lines[1])
+			}
+			if !strings.HasPrefix(lines[2], "smoke:") || !strings.HasSuffix(lines[2], "/amd64/dws") {
+				t.Fatalf("third invocation = %q, want smoke on /amd64/dws", lines[2])
+			}
+		})
+	}
+
+	t.Run("recovery fails closed when only check-linux-dynsym.sh exists", func(t *testing.T) {
+		work, _ := setupWorkspace(t, true, false, 0o755)
+		out, err := runStep(work, "true", "abcdefabcdefabcdefabcdefabcdefabcdefabcd")
+		if err == nil || !strings.Contains(string(out), "incomplete Linux release verification scripts") {
+			t.Fatalf("expected incomplete-script failure when smoke script is missing, got err=%v out=%s", err, out)
+		}
+	})
+
+	t.Run("recovery fails closed when only check-linux-offline-smoke.sh exists", func(t *testing.T) {
+		work, _ := setupWorkspace(t, false, true, 0o755)
+		out, err := runStep(work, "true", "abcdefabcdefabcdefabcdefabcdefabcdefabcd")
+		if err == nil || !strings.Contains(string(out), "incomplete Linux release verification scripts") {
+			t.Fatalf("expected incomplete-script failure when dynsym script is missing, got err=%v out=%s", err, out)
+		}
+	})
+
+	t.Run("recovery fails closed when a present gate script is not executable", func(t *testing.T) {
+		work, _ := setupWorkspace(t, true, true, 0o644)
+		out, err := runStep(work, "true", "abcdefabcdefabcdefabcdefabcdefabcdefabcd")
+		if err == nil || !strings.Contains(string(out), "is not executable") {
+			t.Fatalf("expected non-executable gate script failure, got err=%v out=%s", err, out)
 		}
 	})
 }
