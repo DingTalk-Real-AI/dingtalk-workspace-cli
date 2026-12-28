@@ -36,9 +36,10 @@ const runnerCodexDeveloperInstructions = "你是通过钉钉小钉 LocalRunner �
 
 type runnerTurnKey struct{}
 type runnerTurn struct {
-	strictID string
-	progress func(agentProgress)
-	onSubmit func()
+	strictID              string
+	progress              func(agentProgress)
+	onSubmit              func()
+	omitExternalSessionID *bool
 }
 
 func runnerTurnFrom(ctx context.Context) (runnerTurn, bool) {
@@ -1378,7 +1379,8 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 		}
 		return "", "", err
 	}
-	turn := runnerTurn{progress: emit}
+	omitExternalSessionID := false
+	turn := runnerTurn{progress: emit, omitExternalSessionID: &omitExternalSessionID}
 	if strict || (t3code && id != "") {
 		turn.strictID = id
 	}
@@ -1387,6 +1389,9 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	}
 	reply, err := runRunnerForwardTurn(context.WithValue(ctx, runnerTurnKey{}, turn), w.fwd, key, prompt, emit)
 	actual := s.currentID()
+	if omitExternalSessionID {
+		actual = ""
+	}
 	var turnErr *orcaTurnError
 	if orca && actual != "" && errors.As(err, &turnErr) && turnErr.Code == orcaCodeTurnFenced {
 		s.mu.Lock()

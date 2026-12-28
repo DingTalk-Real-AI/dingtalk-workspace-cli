@@ -803,11 +803,15 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			t.Fatalf("turn2 should pass --resume qoder-real-2, got=%v", seenArgs)
 		}
 
-		// Invalid session_id from CLI is ignored and keeps existing valid mapping.
+		// Invalid session_id from CLI omits externalSessionId for this turn while preserving
+		// the previously confirmed mapping for subsequent recovery.
 		t.Setenv("DWS_QODER_HELPER_MODE", "ok-session-invalid")
 		reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t3", Operation: runnerOpELTaskV1}, func(agentProgress) {})
-		if err != nil || reply != "invalid-sid-ok" || extID != "qoder-real-2" {
+		if err != nil || reply != "invalid-sid-ok" || extID != "" {
 			t.Fatalf("turn3 invalid sid: reply=%q extID=%q err=%v", reply, extID, err)
+		}
+		if sessions.current("conv-sync") != "qoder-real-2" || f.confirmed.current("conv-sync") != "qoder-real-2" {
+			t.Fatalf("turn3 invalid sid mutated mapping: sessions=%q confirmed=%q", sessions.current("conv-sync"), f.confirmed.current("conv-sync"))
 		}
 
 		// Strict resume rejects CLI session drift (even when tool/assistant frames arrived
@@ -973,15 +977,24 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			t.Fatalf("fresh conflict must not populate confirmed session, got=%q", got)
 		}
 
-		// Pre-confirmed conversation: conflicting terminal frame must NOT adopt init's A (keeps previous confirmed ID).
+		// Pre-confirmed conversation: conflicting terminal frame preserves historical mapping
+		// for subsequent recovery while omitting externalSessionId on this turn's reply.
 		f.confirmed.set("conv-prev-confirmed", "qoder-old-a")
 		sessions.set("conv-prev-confirmed", "qoder-old-a")
 		reply, extID, err = w.forwardTurn(context.Background(), "conv-prev-confirmed", "", runnerClaimedTask{TaskID: "t-c2", Operation: runnerOpELTaskV1}, func(agentProgress) {})
-		if err != nil || reply != "conflict-ok" || extID != "qoder-old-a" {
+		if err != nil || reply != "conflict-ok" || extID != "" {
 			t.Fatalf("pre-confirmed conflict turn: reply=%q extID=%q err=%v", reply, extID, err)
 		}
 		if got := f.confirmed.current("conv-prev-confirmed"); got != "qoder-old-a" {
 			t.Fatalf("pre-confirmed conflict must keep previous confirmed session without adopting init A, got=%q", got)
+		}
+
+		// Direct forwardStream call without runnerTurn context handles conflict cleanly.
+		if directReply, err := f.forwardStream(context.Background(), "conv-direct-conflict", "hi", nil); err != nil || directReply != "conflict-ok" {
+			t.Fatalf("direct conflict turn: reply=%q err=%v", directReply, err)
+		}
+		if got := f.confirmed.current("conv-direct-conflict"); got != "" {
+			t.Fatalf("direct conflict must not populate confirmed session, got=%q", got)
 		}
 
 		// Invalid/conflicting init frame also taints the turn even if result later carries a single valid ID.

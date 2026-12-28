@@ -427,7 +427,11 @@ readLoop:
 		toolErr = errRunnerResumeStrictFailed
 		return "", errRunnerResumeStrictFailed
 	}
-	if !sessionConflict && observedSessionID != "" {
+	if sessionConflict {
+		if turn.omitExternalSessionID != nil {
+			*turn.omitExternalSessionID = true
+		}
+	} else if observedSessionID != "" {
 		if f.confirmed != nil {
 			f.confirmed.set(convID, observedSessionID)
 		}
