@@ -2256,4 +2256,79 @@ func TestCrossPlatformCoverageRunnerCodexAutoReviewAndInheritedSandboxResume(t *
 	if _, err := f.resumeRunnerThread(t.Context(), cDrift, threadID, runnerTurn{strictID: threadID}); !errors.Is(err, resumePermissions) {
 		t.Fatalf("expected resumePermissions on reviewer drift, got %v", err)
 	}
+
+	// Explicit bypass mode also inherits local sandbox_workspace_write symmetrically on resume.
+	fBypass := &codexAppServerForwarder{
+		bin:                   "codex",
+		workDir:               dir,
+		developerInstructions: runnerCodexDeveloperInstructions,
+		initialPermissionMode: "bypass",
+		sessions:              newCodexThreadSessions(""),
+	}
+	bypassResp, _ := json.Marshal(map[string]any{
+		"thread":                map[string]string{"id": threadID},
+		"cwd":                   dir,
+		"runtimeWorkspaceRoots": []string{dir},
+		"approvalPolicy":        "never",
+		"approvalsReviewer":     "user",
+		"sandbox": map[string]any{
+			"type":                "workspaceWrite",
+			"writableRoots":       []string{"/tmp"},
+			"networkAccess":       true,
+			"excludeTmpdirEnvVar": false,
+			"excludeSlashTmp":     false,
+		},
+	})
+	var bypassWire bufferWriteCloser
+	cBypass := unitCodexClient(&bypassWire,
+		codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(2), Result: bypassResp},
+	)
+	if got, err := fBypass.resumeRunnerThread(t.Context(), cBypass, threadID, runnerTurn{strictID: threadID}); err != nil || got != threadID {
+		t.Fatalf("bypass resumeRunnerThread() = (%q, %v), want (%q, nil)", got, err, threadID)
+	}
+	if strings.Contains(bypassWire.String(), "sandbox_workspace_write") {
+		t.Fatalf("bypass resume must not hardcode sandbox_workspace_write override: %s", bypassWire.String())
+	}
+
+	// Default ask and legacy bindings must keep strict resume sandbox restrictions and
+	// reject permissive local config (e.g., networkAccess=true or extra writableRoots).
+	for _, mode := range []string{"ask", ""} {
+		fStrict := &codexAppServerForwarder{
+			bin:                   "codex",
+			workDir:               dir,
+			developerInstructions: runnerCodexDeveloperInstructions,
+			initialPermissionMode: mode,
+			sessions:              newCodexThreadSessions(""),
+		}
+		wantReviewer := "user"
+		if mode == "" {
+			wantReviewer = "auto_review"
+		}
+		permissiveResp, _ := json.Marshal(map[string]any{
+			"thread":                map[string]string{"id": threadID},
+			"cwd":                   dir,
+			"runtimeWorkspaceRoots": []string{dir},
+			"approvalPolicy":        "on-request",
+			"approvalsReviewer":     wantReviewer,
+			"sandbox": map[string]any{
+				"type":                "workspaceWrite",
+				"writableRoots":       []string{"/tmp"},
+				"networkAccess":       true,
+				"excludeTmpdirEnvVar": false,
+				"excludeSlashTmp":     false,
+			},
+		})
+		var strictWire bufferWriteCloser
+		cStrict := unitCodexClient(&strictWire,
+			codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+			codexRPCMessage{ID: codexIntPtr(2), Result: permissiveResp},
+		)
+		if _, err := fStrict.resumeRunnerThread(t.Context(), cStrict, threadID, runnerTurn{strictID: threadID}); !errors.Is(err, resumePermissions) {
+			t.Fatalf("mode %q must reject permissive resume sandbox, got %v", mode, err)
+		}
+		if !strings.Contains(strictWire.String(), `"network_access":false`) {
+			t.Fatalf("mode %q must send strict sandbox_workspace_write on resume: %s", mode, strictWire.String())
+		}
+	}
 }

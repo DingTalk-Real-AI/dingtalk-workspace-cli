@@ -177,7 +177,15 @@ func digitalEmployeeAdapterFlagNames() []string {
 func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {
 	// 共用 dev connect 的模型/目录/权限解析；未挂载的机器人选项保持零值。
 	channel, _ := resolveDigitalEmployeeChannel(cmd)
-	opts, err := connectOptionsForChannel(cmd, channel)
+	var (
+		opts connectAgentOptions
+		err  error
+	)
+	if channel == "codex" {
+		opts, err = connectAgentOptionsFromCommandForChannel(cmd, channel)
+	} else {
+		opts, err = connectOptionsForChannel(cmd, channel)
+	}
 	if err != nil {
 		return opts, err
 	}

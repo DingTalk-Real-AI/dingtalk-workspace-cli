@@ -288,6 +288,11 @@ func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 	if _, err := connectAgentOptionsFromCommand(okCmd); err != nil {
 		t.Fatalf("connectAgentOptionsFromCommand default failed: %v", err)
 	}
+	robotAutoCmd := newDevAppRobotConnectCommand(nil)
+	_ = robotAutoCmd.Flags().Set("agent-permission-mode", "auto-review")
+	if _, err := connectOptionsForChannel(robotAutoCmd, "codex"); err == nil {
+		t.Fatal("robot dev connect must reject auto-review because robot Codex uses fixed read-only/never")
+	}
 
 	// Mock write rejected; missing owner rejected; direct runRunnerConnect error branches.
 	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "codex", "--mock", "--yes"); err == nil {

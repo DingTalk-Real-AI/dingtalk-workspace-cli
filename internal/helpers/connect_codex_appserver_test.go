@@ -328,4 +328,23 @@ func TestCrossPlatformCoverageCodexAppServerGracefulAndTimeoutClose(t *testing.T
 	if c2.cmd.ProcessState == nil || c2.cmd.ProcessState.Success() {
 		t.Fatalf("expected stubborn process to be killed after grace period, got state=%v", c2.cmd.ProcessState)
 	}
+
+	// Verify WaitDelay bounds close() even when a descendant keeps stderr open after the direct child is killed.
+	testseam.Swap(t, &codexWaitDelay, 100*time.Millisecond)
+	descendantBin := writeShellExecutable(t, dir, "codex-descendant", "sleep 30 </dev/null >/dev/null &\necho '{\"method\":\"ready\",\"params\":{}}'\nwait\n")
+	c3, err := newCodexAppServerClient(t.Context(), descendantBin, nil, dir)
+	if err != nil {
+		t.Fatalf("start descendant stub: %v", err)
+	}
+	readCtx, cancelRead := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRead()
+	if _, err := c3.next(readCtx); err != nil {
+		c3.close()
+		t.Fatalf("wait for descendant ready frame: %v", err)
+	}
+	descStart := time.Now()
+	c3.close()
+	if elapsed := time.Since(descStart); elapsed > 3*time.Second {
+		t.Fatalf("close with descendant holding stderr took too long: %v", elapsed)
+	}
 }

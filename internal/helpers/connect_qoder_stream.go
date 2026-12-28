@@ -408,6 +408,13 @@ readLoop:
 		}
 		tools.finish("failed")
 		resetIfAllowed()
+		if runner {
+			if _, ok := runnerBackendFailure(resultErrText).(runnerBackendStatus); !ok {
+				if status, ok := runnerBackendFailure(strings.TrimSpace(stderrBuf.String())).(runnerBackendStatus); ok {
+					return "", status
+				}
+			}
+		}
 		return backendReply(ctx, resultErrText)
 	}
 	if resultFailed || waitErr != nil {
