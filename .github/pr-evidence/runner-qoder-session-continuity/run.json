@@ -1,7 +1,7 @@
 {
   "command": {
-    "code_sha": "e11c802b19bb375d20849cfe756cc78f336375b4",
-    "go": "go version go1.25.1 darwin/arm64",
+    "code_sha": "b440c15a9434185bdc782ab38e813e2a0996d993",
+    "go": "go version go1.26.7 darwin/arm64",
     "environment": {
       "DWS_DISABLE_KEYCHAIN": "1"
     },
@@ -16,14 +16,14 @@
       "^(TestCrossPlatformCoverageQoder|TestCrossPlatformCoverageParseQoder|TestCrossPlatformCoverageRunnerIssuedSessions|TestCrossPlatformCoverageRunnerBackendError|TestCrossPlatformCoverageRunnerCodex|TestCrossPlatformCoverageEmployeeCRQoder|TestCrossPlatformCoverageBuildConnectPlanQoder|TestQoder|TestParseStreamLineQoder)",
       "./internal/helpers"
     ],
-    "recorded_at_utc": "2026-12-28T05:37:54 UTC",
+    "recorded_at_utc": "2026-12-28T06:06:48 UTC",
     "exit_code": 0,
-    "raw_jsonl_sha256": "6f10a0dcaacb6c4e81699c14f24a0a30c455f81fb72386abc815ac7ac99b21d3",
-    "passed": 69,
+    "raw_jsonl_sha256": "f8cb4dad471356ed4bdea45f20a72bdd8798d54d0be587838d9365f066927162",
+    "passed": 73,
     "failed": 0,
     "skipped": 0,
     "top_level": 16,
-    "subtests": 53,
-    "changed_coverage": "100.0000% (135/135 statements; target 80.0000%)"
+    "subtests": 57,
+    "changed_coverage": "100.0000% (149/149 statements; target 80.0000%)"
   }
 }
