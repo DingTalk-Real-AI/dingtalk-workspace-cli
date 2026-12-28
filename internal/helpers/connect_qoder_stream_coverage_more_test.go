@@ -161,12 +161,16 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 		fmt.Println(`{"type":"system","subtype":"init","session_id":"wrong-session-b"}`)
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"wrong-delta"}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-real-2","result":"spoofed-a"}`)
-	case "strict-buffer-then-verify":
-		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"buffered-part"}]}}`)
-		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-real-2","result":"verified-ok"}`)
+	case "strict-init-a-result-b":
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"qoder-real-2"}`)
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"premature-delta"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"wrong-session-b","result":"drifted-at-result"}`)
 	case "strict-no-sid-acc":
-		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"acc-only-strict"}]}}`)
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"acc-only-strict"}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","result":""}`)
+	case "strict-invalid-sid":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"invalid-sid-delta"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"bad/session id","result":"should-fail"}`)
 	case "ok-session-invalid":
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"bad/session id","result":"invalid-sid-ok"}`)
 	}
@@ -824,24 +828,41 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			t.Fatalf("strict init-B result-A modified session: got=%q", sessions.current("conv-sync"))
 		}
 
-		// Strict resume flushes buffered tool/delta events once an authoritative matching session_id arrives.
-		var verifiedEvents []agentProgress
-		t.Setenv("DWS_QODER_HELPER_MODE", "strict-buffer-then-verify")
+		// Strict resume holds callbacks until terminal verification: init reports A,
+		// assistant emits tool+text, terminal result reports B -> zero callbacks, fails
+		// with errRunnerResumeStrictFailed, and preserves stored session mapping.
+		leakedEvents = nil
+		t.Setenv("DWS_QODER_HELPER_MODE", "strict-init-a-result-b")
 		reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4c", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(p agentProgress) {
-			verifiedEvents = append(verifiedEvents, p)
+			leakedEvents = append(leakedEvents, p)
 		})
-		if err != nil || reply != "verified-ok" || extID != "qoder-real-2" {
-			t.Fatalf("strict buffered verify: reply=%q extID=%q err=%v", reply, extID, err)
+		if !errors.Is(err, errRunnerResumeStrictFailed) || reply != "" || extID != "" {
+			t.Fatalf("strict init-A result-B: reply=%q extID=%q err=%v", reply, extID, err)
 		}
-		if len(verifiedEvents) == 0 {
-			t.Fatal("strict buffered verify should flush progress after matching session_id")
+		if len(leakedEvents) != 0 {
+			t.Fatalf("strict init-A result-B leaked progress events: %+v", leakedEvents)
+		}
+		if sessions.current("conv-sync") != "qoder-real-2" {
+			t.Fatalf("strict init-A result-B modified session: got=%q", sessions.current("conv-sync"))
 		}
 
-		// Strict resume without any session_id in frames still preserves accumulated text fallback.
-		t.Setenv("DWS_QODER_HELPER_MODE", "strict-no-sid-acc")
-		reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4d", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(agentProgress) {})
-		if err != nil || reply != "acc-only-strict" || extID != "qoder-real-2" {
-			t.Fatalf("strict no-sid acc fallback: reply=%q extID=%q err=%v", reply, extID, err)
+		// Strict resume requires valid matching session proof from CLI; missing or invalid
+		// session_id must fail closed with zero reply, zero progress, and preserved mapping.
+		for _, mode := range []string{"strict-no-sid-acc", "strict-invalid-sid"} {
+			leakedEvents = nil
+			t.Setenv("DWS_QODER_HELPER_MODE", mode)
+			reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4-" + mode, Operation: runnerOpELTaskV1, ResumeStrict: true}, func(p agentProgress) {
+				leakedEvents = append(leakedEvents, p)
+			})
+			if !errors.Is(err, errRunnerResumeStrictFailed) || reply != "" || extID != "" {
+				t.Fatalf("%s: reply=%q extID=%q err=%v", mode, reply, extID, err)
+			}
+			if len(leakedEvents) != 0 {
+				t.Fatalf("%s leaked progress events: %+v", mode, leakedEvents)
+			}
+			if sessions.current("conv-sync") != "qoder-real-2" {
+				t.Fatalf("%s modified session: got=%q", mode, sessions.current("conv-sync"))
+			}
 		}
 
 		// Strict resume failure preserves session mapping instead of resetting it,
@@ -866,19 +887,25 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		}
 	})
 
-	t.Run("extract-qoder-session-id", func(t *testing.T) {
+	t.Run("parse-qoder-session-id", func(t *testing.T) {
 		for _, tc := range []struct {
-			line string
-			want string
+			line        string
+			wantID      string
+			wantPresent bool
+			wantValid   bool
 		}{
-			{`not-json`, ""},
-			{`{"type":"system","subtype":"init"}`, ""},
-			{`{"type":"system","session_id":"sess-123"}`, "sess-123"},
-			{`{"type":"result","sessionId":"sess_456:abc"}`, "sess_456:abc"},
-			{`{"type":"result","session_id":"bad/id with space"}`, ""},
+			{`not-json`, "", false, false},
+			{`{"type":"system","subtype":"init"}`, "", false, false},
+			{`{"type":"system","session_id":null}`, "", false, false},
+			{`{"type":"system","session_id":""}`, "", false, false},
+			{`{"type":"system","session_id":123}`, "", true, false},
+			{`{"type":"system","session_id":"sess-123"}`, "sess-123", true, true},
+			{`{"type":"result","sessionId":"sess_456:abc"}`, "sess_456:abc", true, true},
+			{`{"type":"result","session_id":"bad/id with space"}`, "", true, false},
 		} {
-			if got := extractQoderSessionID(tc.line); got != tc.want {
-				t.Fatalf("extractQoderSessionID(%s) = %q, want %q", tc.line, got, tc.want)
+			gotID, gotPresent, gotValid := parseQoderSessionID(tc.line)
+			if gotID != tc.wantID || gotPresent != tc.wantPresent || gotValid != tc.wantValid {
+				t.Fatalf("parseQoderSessionID(%s) = (%q, %t, %t), want (%q, %t, %t)", tc.line, gotID, gotPresent, gotValid, tc.wantID, tc.wantPresent, tc.wantValid)
 			}
 		}
 	})

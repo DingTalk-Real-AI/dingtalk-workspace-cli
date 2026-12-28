@@ -239,10 +239,8 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	var acc strings.Builder
 	finalText := ""
 	observedSessionID := ""
-	strictSessionVerified := turn.strictID == ""
+	strictSessionVerified := false
 	strictSessionMismatch := false
-	var pendingToolLines []string
-	var pendingDeltas []string
 	sawResult := false
 	resultFailed := false
 	resultErrText := ""
@@ -267,41 +265,28 @@ readLoop:
 			if line == "" || !strings.HasPrefix(line, "{") {
 				continue
 			}
-			if sid := extractQoderSessionID(line); sid != "" {
-				if turn.strictID != "" && sid != turn.strictID {
-					strictSessionMismatch = true
-					_ = cmd.Process.Kill()
-					break readLoop
-				}
+			sid, sidPresent, sidValid := parseQoderSessionID(line)
+			if turn.strictID != "" && sidPresent && (!sidValid || sid != turn.strictID) {
+				strictSessionMismatch = true
+				_ = cmd.Process.Kill()
+				break readLoop
+			}
+			if sidValid {
 				observedSessionID = sid
-				if !strictSessionVerified {
+				if turn.strictID != "" {
 					strictSessionVerified = true
-					for _, buffered := range pendingToolLines {
-						tools.handleJSON(buffered)
-					}
-					pendingToolLines = nil
-					for _, buffered := range pendingDeltas {
-						acc.WriteString(buffered)
-						if onDelta != nil {
-							onDelta(brandReply(f.name, acc.String()))
-						}
-					}
-					pendingDeltas = nil
 				}
 			}
 			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
-			if strictSessionVerified {
+			// In strict resume mode, never emit intermediate tool/answer callbacks
+			// before the terminal frame passes session verification.
+			if turn.strictID == "" {
 				tools.handleJSON(line)
-				if delta != "" {
-					acc.WriteString(delta)
-					if onDelta != nil {
-						onDelta(brandReply(f.name, acc.String()))
-					}
-				}
-			} else {
-				pendingToolLines = append(pendingToolLines, line)
-				if delta != "" {
-					pendingDeltas = append(pendingDeltas, delta)
+			}
+			if delta != "" {
+				acc.WriteString(delta)
+				if turn.strictID == "" && onDelta != nil {
+					onDelta(brandReply(f.name, acc.String()))
 				}
 			}
 			if isResult {
@@ -408,17 +393,16 @@ readLoop:
 	}
 
 	if finalText == "" {
-		if !strictSessionVerified {
-			for _, buffered := range pendingDeltas {
-				acc.WriteString(buffered)
-			}
-		}
 		finalText = strings.TrimSpace(acc.String())
 	}
 	if agentReplyIsError(finalText) {
 		tools.finish("failed")
 		resetIfAllowed()
 		return backendReply(ctx, finalText)
+	}
+	if turn.strictID != "" && !strictSessionVerified {
+		toolErr = errRunnerResumeStrictFailed
+		return "", errRunnerResumeStrictFailed
 	}
 	if observedSessionID != "" && f.sessions != nil {
 		f.sessions.set(convID, observedSessionID)
@@ -478,19 +462,35 @@ func (f *qoderStreamForwarder) cwd() string {
 	return f.workDir
 }
 
-func extractQoderSessionID(line string) string {
+func parseQoderSessionID(line string) (id string, present, valid bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal([]byte(line), &fields) != nil {
-		return ""
+		return "", false, false
 	}
 	for _, key := range []string{"session_id", "sessionId"} {
-		if raw := extractStreamJSONString(fields[key]); raw != "" {
-			if valid, err := validateRunnerResumeSessionID(raw); err == nil {
-				return valid
-			}
+		raw, ok := fields[key]
+		if !ok {
+			continue
 		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" || trimmed == "null" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return "", true, false
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		clean, err := validateRunnerResumeSessionID(s)
+		if err != nil {
+			return "", true, false
+		}
+		return clean, true, true
 	}
-	return ""
+	return "", false, false
 }
 
 func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {
