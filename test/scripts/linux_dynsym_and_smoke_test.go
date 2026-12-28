@@ -90,9 +90,12 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 		unameS          string
 		unameM          string
 		goos            string
+		goEnvGOOS       string
 		cgoEnabled      string
+		goEnvCGO        string
 		existingLDFlags string
 		goEnvLDFlags    string
+		wantCGO         string
 		wantLDFlags     string
 		wantExcludeLibs bool
 	}{
@@ -100,6 +103,9 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			name:            "linux default CGO injects exclude-libs",
 			unameS:          "Linux",
 			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "1",
+			wantCGO:         "1",
 			wantLDFlags:     "-Wl,--exclude-libs,ALL",
 			wantExcludeLibs: true,
 		},
@@ -107,7 +113,10 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			name:            "linux CGO preserves go env CGO_LDFLAGS when process env is unset",
 			unameS:          "Linux",
 			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "1",
 			goEnvLDFlags:    "-L/custom/lib",
+			wantCGO:         "1",
 			wantLDFlags:     "-L/custom/lib -Wl,--exclude-libs,ALL",
 			wantExcludeLibs: true,
 		},
@@ -115,8 +124,11 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			name:            "linux CGO preserves existing CGO_LDFLAGS",
 			unameS:          "Linux",
 			unameM:          "aarch64",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "1",
 			existingLDFlags: "-Wl,--export-dynamic",
 			goEnvLDFlags:    "-L/ignored/when-env-set",
+			wantCGO:         "1",
 			wantLDFlags:     "-Wl,--export-dynamic -Wl,--exclude-libs,ALL",
 			wantExcludeLibs: true,
 		},
@@ -124,7 +136,10 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			name:            "linux CGO does not duplicate existing exclude-libs",
 			unameS:          "Linux",
 			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "1",
 			existingLDFlags: "-Wl,--exclude-libs,ALL",
+			wantCGO:         "1",
 			wantLDFlags:     "-Wl,--exclude-libs,ALL",
 			wantExcludeLibs: true,
 		},
@@ -132,7 +147,20 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			name:            "linux CGO=0 does not inject exclude-libs",
 			unameS:          "Linux",
 			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
 			cgoEnabled:      "0",
+			goEnvCGO:        "1",
+			wantCGO:         "0",
+			wantLDFlags:     "",
+			wantExcludeLibs: false,
+		},
+		{
+			name:            "linux persisted go env CGO_ENABLED=0 does not inject exclude-libs",
+			unameS:          "Linux",
+			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "0",
+			wantCGO:         "0",
 			wantLDFlags:     "",
 			wantExcludeLibs: false,
 		},
@@ -140,16 +168,42 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			name:            "darwin default CGO never injects exclude-libs",
 			unameS:          "Darwin",
 			unameM:          "arm64",
+			goEnvGOOS:       "darwin",
+			goEnvCGO:        "1",
+			wantCGO:         "1",
 			wantLDFlags:     "",
 			wantExcludeLibs: false,
 		},
 		{
-			name:            "linux host cross-building darwin never injects exclude-libs",
+			name:            "linux host cross-building darwin via process GOOS never injects exclude-libs",
 			unameS:          "Linux",
 			unameM:          "x86_64",
 			goos:            "darwin",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "1",
+			wantCGO:         "1",
 			wantLDFlags:     "",
 			wantExcludeLibs: false,
+		},
+		{
+			name:            "linux host with persisted go env GOOS=darwin never injects exclude-libs",
+			unameS:          "Linux",
+			unameM:          "x86_64",
+			goEnvGOOS:       "darwin",
+			goEnvCGO:        "1",
+			wantCGO:         "1",
+			wantLDFlags:     "",
+			wantExcludeLibs: false,
+		},
+		{
+			name:            "darwin host with persisted go env GOOS=linux and CGO_ENABLED=1 injects exclude-libs",
+			unameS:          "Darwin",
+			unameM:          "arm64",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "1",
+			wantCGO:         "1",
+			wantLDFlags:     "-Wl,--exclude-libs,ALL",
+			wantExcludeLibs: true,
 		},
 	}
 
@@ -185,12 +239,15 @@ esac
 
 			envLog := filepath.Join(work, "go-env.log")
 			mustWriteFile(t, filepath.Join(binDir, "go"), []byte(fmt.Sprintf(`#!/bin/sh
-if [ "${1:-}" = "env" ] && [ "${2:-}" = "CGO_LDFLAGS" ]; then
-  printf '%%s\n' %q
-  exit 0
+if [ "${1:-}" = "env" ]; then
+  case "${2:-}" in
+    GOOS) printf '%%s\n' %q; exit 0 ;;
+    CGO_ENABLED) printf '%%s\n' %q; exit 0 ;;
+    CGO_LDFLAGS) printf '%%s\n' %q; exit 0 ;;
+  esac
 fi
 printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}" > %q
-`, tc.goEnvLDFlags, envLog)), 0o755)
+`, tc.goEnvGOOS, tc.goEnvCGO, tc.goEnvLDFlags, envLog)), 0o755)
 
 			cmd := exec.Command(stagedBuild)
 			cmd.Dir = work
@@ -209,11 +266,17 @@ printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}
 			if err != nil {
 				t.Fatal(err)
 			}
-			var gotLDFlags string
+			var gotCGO, gotLDFlags string
 			for _, line := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+				if val, ok := strings.CutPrefix(line, "CGO_ENABLED="); ok {
+					gotCGO = val
+				}
 				if val, ok := strings.CutPrefix(line, "CGO_LDFLAGS="); ok {
 					gotLDFlags = val
 				}
+			}
+			if gotCGO != tc.wantCGO {
+				t.Fatalf("CGO_ENABLED = %q, want %q (log:\n%s)", gotCGO, tc.wantCGO, logged)
 			}
 			if gotLDFlags != tc.wantLDFlags {
 				t.Fatalf("CGO_LDFLAGS = %q, want %q (log:\n%s)", gotLDFlags, tc.wantLDFlags, logged)
@@ -377,7 +440,7 @@ func TestCheckLinuxOfflineSmokeLauncherModesAndAssertions(t *testing.T) {
 	makeEnvDir := func(t *testing.T, unameS, unshareBehavior, sudoBehavior string, withSetpriv, withJQ bool) string {
 		t.Helper()
 		binDir := t.TempDir()
-		utils := []string{"id", "mktemp", "mkdir", "cp", "chmod", "rm", "env", "head", "grep", "true", "awk", "tr"}
+		utils := []string{"mktemp", "mkdir", "cp", "chmod", "rm", "env", "head", "grep", "true", "awk", "tr"}
 		if withJQ {
 			utils = append(utils, "jq")
 		}
@@ -386,6 +449,15 @@ func TestCheckLinuxOfflineSmokeLauncherModesAndAssertions(t *testing.T) {
 				_ = os.Symlink(p, filepath.Join(binDir, util))
 			}
 		}
+		// Default non-root caller UID/GID so tests behave identically even in
+		// containerized CI runners where the host process UID may be 0.
+		mustWriteFile(t, filepath.Join(binDir, "id"), []byte(`#!/bin/sh
+case "${1:-}" in
+  -u) printf '1000\n' ;;
+  -g) printf '1000\n' ;;
+  *) exit 1 ;;
+esac
+`), 0o755)
 		mustWriteFile(t, filepath.Join(binDir, "uname"), []byte(fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\n", unameS)), 0o755)
 		mustWriteFile(t, filepath.Join(binDir, "unshare"), []byte(fmt.Sprintf(`#!/bin/sh
 mode=%q
@@ -501,9 +573,38 @@ printf '%s\n' '{
 		}
 	})
 
+	t.Run("refuses root caller uid 0 without executing binary", func(t *testing.T) {
+		markerDir := t.TempDir()
+		dwsMarker := filepath.Join(markerDir, "dws-ran.marker")
+		unshareMarker := filepath.Join(markerDir, "unshare-ran.marker")
+		dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf(": > %q\n%s", dwsMarker, healthyBody))
+		binDir := makeEnvDir(t, "Linux", "allow-userns", "allow", true, true)
+		mustWriteFile(t, filepath.Join(binDir, "id"), []byte(`#!/bin/sh
+case "${1:-}" in
+  -u) printf '0\n' ;;
+  -g) printf '0\n' ;;
+  *) exit 1 ;;
+esac
+`), 0o755)
+		mustWriteFile(t, filepath.Join(binDir, "unshare"), []byte(fmt.Sprintf("#!/bin/sh\n: > %q\nshift\nexec \"$@\"\n", unshareMarker)), 0o755)
+
+		cmd := exec.Command("/bin/sh", script, dwsBin)
+		cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "refusing to run offline Linux smoke as root (uid 0)") {
+			t.Fatalf("expected root uid 0 refusal, got err=%v out=%s", err, out)
+		}
+		if _, statErr := os.Stat(dwsMarker); !os.IsNotExist(statErr) {
+			t.Fatal("binary under test was started under caller uid 0")
+		}
+		if _, statErr := os.Stat(unshareMarker); !os.IsNotExist(statErr) {
+			t.Fatal("unshare was probed even though caller uid was 0")
+		}
+	})
+
 	t.Run("refuses root fallback when setpriv is unavailable", func(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "ran-as-root.marker")
-		dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf("touch %q\n%s", marker, healthyBody))
+		dwsBin := writeFakeDWS(t, t.TempDir(), fmt.Sprintf(": > %q\n%s", marker, healthyBody))
 		binDir := makeEnvDir(t, "Linux", "deny-userns", "allow", false, true)
 
 		cmd := exec.Command("/bin/sh", script, dwsBin)
@@ -543,6 +644,16 @@ printf '%s\n' '{
 			{
 				name:     "passes on native ready state",
 				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216","environment":"online","token_length":32}}]}`,
+				wantPass: true,
+			},
+			{
+				name:     "passes on native ready state with explicit null error_category",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","error_category":null,"payload_version":"20261216"}}]}`,
+				wantPass: true,
+			},
+			{
+				name:     "passes on valid ready detail even when nested sub-object carries error fields",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216","nested":{"state":"unavailable","error_category":"load_failed"}}}]}`,
 				wantPass: true,
 			},
 			{
@@ -603,6 +714,36 @@ printf '%s\n' '{
 			{
 				name:     "rejects payload_unavailable even when sibling check has ready state",
 				jsonOut:  `{"kind":"doctor","checks":[{"name":"auth","status":"pass","detail":{"state":"ready","payload_version":"20261216"}},{"name":"runtime_context","status":"warn","detail":{"state":"unavailable","error_category":"payload_unavailable","payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects nested sub-object spoofing state and payload_version under detail",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"unavailable","error_category":"load_failed","nested":{"state":"ready","payload_version":"20261216"}}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects missing top-level payload_version when nested sub-object provides one",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","nested":{"payload_version":"20261216"}}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects timeout missing top-level error_category when nested sub-object provides initialization_timeout",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"timeout","payload_version":"20261216","nested":{"error_category":"initialization_timeout"}}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects ready state with non-string error_category object",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"ready","error_category":{},"payload_version":"20261216"}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects non-string payload_version object",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":{"v":"20261216"}}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "rejects nested runtime_context name inside non-runtime check",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"auth","meta":{"name":"runtime_context"},"detail":{"state":"ready","payload_version":"20261216"}}]}`,
 				wantPass: false,
 			},
 		}

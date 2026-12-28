@@ -3745,25 +3745,54 @@ func TestDevBuildScriptPreservesGoEnvCGOLDFlagsOnLinux(t *testing.T) {
 
 	cases := []struct {
 		name           string
+		unameS         string
 		goenvContent   string
 		processLDFlags *string
+		wantCGO        string
 		wantLDFlags    string
 	}{
 		{
 			name:         "preserves persisted GOENV CGO_LDFLAGS when process env is unset",
-			goenvContent: "CGO_LDFLAGS=-L/custom/lib\n",
+			unameS:       "Linux",
+			goenvContent: "GOOS=linux\nCGO_ENABLED=1\nCGO_LDFLAGS=-L/custom/lib\n",
+			wantCGO:      "1",
 			wantLDFlags:  "-L/custom/lib -Wl,--exclude-libs,ALL",
 		},
 		{
 			name:         "does not duplicate exclude-libs already present in GOENV",
-			goenvContent: "CGO_LDFLAGS=-L/custom/lib -Wl,--exclude-libs,ALL\n",
+			unameS:       "Linux",
+			goenvContent: "GOOS=linux\nCGO_ENABLED=1\nCGO_LDFLAGS=-L/custom/lib -Wl,--exclude-libs,ALL\n",
+			wantCGO:      "1",
 			wantLDFlags:  "-L/custom/lib -Wl,--exclude-libs,ALL",
 		},
 		{
 			name:           "process CGO_LDFLAGS takes precedence over GOENV",
-			goenvContent:   "CGO_LDFLAGS=-L/custom/lib\n",
+			unameS:         "Linux",
+			goenvContent:   "GOOS=linux\nCGO_ENABLED=1\nCGO_LDFLAGS=-L/custom/lib\n",
 			processLDFlags: func() *string { s := "-Wl,--export-dynamic"; return &s }(),
+			wantCGO:        "1",
 			wantLDFlags:    "-Wl,--export-dynamic -Wl,--exclude-libs,ALL",
+		},
+		{
+			name:         "linux host respects persisted GOENV GOOS=darwin without injecting exclude-libs",
+			unameS:       "Linux",
+			goenvContent: "GOOS=darwin\nCGO_ENABLED=1\n",
+			wantCGO:      "1",
+			wantLDFlags:  "",
+		},
+		{
+			name:         "darwin host respects persisted GOENV GOOS=linux and CGO_ENABLED=1 and injects exclude-libs",
+			unameS:       "Darwin",
+			goenvContent: "GOOS=linux\nCGO_ENABLED=1\nCGO_LDFLAGS=-L/cross/lib\n",
+			wantCGO:      "1",
+			wantLDFlags:  "-L/cross/lib -Wl,--exclude-libs,ALL",
+		},
+		{
+			name:         "linux host respects persisted GOENV CGO_ENABLED=0 without injecting exclude-libs",
+			unameS:       "Linux",
+			goenvContent: "GOOS=linux\nCGO_ENABLED=0\n",
+			wantCGO:      "0",
+			wantLDFlags:  "",
 		},
 	}
 
@@ -3784,16 +3813,16 @@ func TestDevBuildScriptPreservesGoEnvCGOLDFlagsOnLinux(t *testing.T) {
 			mustWriteFile(t, stagedBuild, buildScriptSrc, 0o755)
 			mustWriteFile(t, filepath.Join(scriptsPolicy, "check-runtime-payload.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 			mustWriteFile(t, filepath.Join(scriptsBuild, "attach-runtime-payload.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-			mustWriteFile(t, filepath.Join(binDir, "uname"), []byte("#!/bin/sh\ncase \"${1:-}\" in\n  -s) printf 'Linux\\n' ;;\n  -m) printf 'x86_64\\n' ;;\n  *) exit 1 ;;\nesac\n"), 0o755)
+			mustWriteFile(t, filepath.Join(binDir, "uname"), []byte(fmt.Sprintf("#!/bin/sh\ncase \"${1:-}\" in\n  -s) printf '%%s\\n' %q ;;\n  -m) printf 'x86_64\\n' ;;\n  *) exit 1 ;;\nesac\n", tc.unameS)), 0o755)
 
 			envLog := filepath.Join(work, "go-build.env")
 			// Delegate `go env` to the real Go toolchain so GOENV file parsing is
-			// exercised end-to-end, while intercepting `go build` to record CGO_LDFLAGS.
+			// exercised end-to-end, while intercepting `go build` to record CGO_ENABLED and CGO_LDFLAGS.
 			mustWriteFile(t, filepath.Join(binDir, "go"), []byte(fmt.Sprintf(`#!/bin/sh
 if [ "${1:-}" = "env" ]; then
   exec %q "$@"
 fi
-printf '%%s\n' "${CGO_LDFLAGS:-}" > %q
+printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}" > %q
 `, realGo, envLog)), 0o755)
 
 			goenvPath := filepath.Join(work, "goenv")
@@ -3824,9 +3853,20 @@ printf '%%s\n' "${CGO_LDFLAGS:-}" > %q
 			if err != nil {
 				t.Fatalf("ReadFile(%s): %v", envLog, err)
 			}
-			got := strings.TrimSpace(string(gotBytes))
-			if got != tc.wantLDFlags {
-				t.Fatalf("CGO_LDFLAGS passed to go build = %q, want %q", got, tc.wantLDFlags)
+			var gotCGO, gotLDFlags string
+			for _, line := range strings.Split(strings.TrimSpace(string(gotBytes)), "\n") {
+				if val, ok := strings.CutPrefix(line, "CGO_ENABLED="); ok {
+					gotCGO = val
+				}
+				if val, ok := strings.CutPrefix(line, "CGO_LDFLAGS="); ok {
+					gotLDFlags = val
+				}
+			}
+			if gotCGO != tc.wantCGO {
+				t.Fatalf("CGO_ENABLED passed to go build = %q, want %q", gotCGO, tc.wantCGO)
+			}
+			if gotLDFlags != tc.wantLDFlags {
+				t.Fatalf("CGO_LDFLAGS passed to go build = %q, want %q", gotLDFlags, tc.wantLDFlags)
 			}
 		})
 	}

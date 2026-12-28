@@ -3,16 +3,20 @@ set -eu
 
 "$(dirname "$0")/../policy/check-runtime-payload.sh" --allow-unsupported-tools
 
-cgo_enabled="${CGO_ENABLED:-1}"
-host_os="$(uname -s)"
+# Resolve effective GOOS and CGO_ENABLED via `go env` when process variables
+# are unset so persisted `go env -w` settings match `go build` instead of being
+# overridden by host `uname -s`.
+cgo_enabled="${CGO_ENABLED:-}"
+if [ -z "$cgo_enabled" ]; then
+  cgo_enabled="$(go env CGO_ENABLED)"
+fi
+if [ -z "$cgo_enabled" ]; then
+  cgo_enabled="1"
+fi
+
 target_os="${GOOS:-}"
 if [ -z "$target_os" ]; then
-  case "$host_os" in
-    Darwin) target_os=darwin ;;
-    Linux) target_os=linux ;;
-    MINGW*|MSYS*|CYGWIN*) target_os=windows ;;
-    *) target_os="" ;;
-  esac
+  target_os="$(go env GOOS)"
 fi
 
 cgo_ldflags="${CGO_LDFLAGS:-}"
@@ -34,7 +38,7 @@ else
   CGO_ENABLED="$cgo_enabled" go build -buildmode=pie -trimpath -ldflags="-s -w" -o dws ./cmd
 fi
 
-case "$host_os" in
+case "$(uname -s)" in
   Darwin) runtime_os=darwin ;;
   Linux) runtime_os=linux ;;
   MINGW*|MSYS*|CYGWIN*) runtime_os=windows ;;
