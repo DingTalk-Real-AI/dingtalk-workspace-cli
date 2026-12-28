@@ -1,0 +1,61 @@
+{
+  "code_sha": "a51b25819c0f802faf7356cb7bbdcec3623124cc",
+  "go": "go version go1.25.1 darwin/arm64",
+  "codex": "codex-cli 0.180.0",
+  "package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
+  "runs": {
+    "connect": {
+      "command": [
+        "go",
+        "test",
+        "-mod=readonly",
+        "-json",
+        "-count=1",
+        "-race",
+        "-run",
+        "^Test(CrossPlatformCoverage)?(Codex|Connect|BuildConnectPlan|ParseQoder|Qoder)",
+        "./internal/helpers"
+      ],
+      "environment": {
+        "DWS_DISABLE_KEYCHAIN": "1"
+      },
+      "started_at_utc": "2026-12-28T12:50:40Z",
+      "finished_at": "2026-12-28T20:51:38.466301+08:00",
+      "elapsed_seconds": 56.273,
+      "raw_jsonl_sha256": "59ca1e0a0618c885a07694f4d3bbddfb1d5eb544caacfceca8e96cce7b7cd759",
+      "exit_code": 0,
+      "top_level": 95,
+      "subtests": 156,
+      "passed": 251,
+      "failed": 0,
+      "skipped": 0
+    },
+    "runner": {
+      "command": [
+        "go",
+        "test",
+        "-mod=readonly",
+        "-json",
+        "-count=1",
+        "-race",
+        "-run",
+        "^Test(CrossPlatformCoverage)?Runner",
+        "./internal/helpers"
+      ],
+      "environment": {
+        "DWS_DISABLE_KEYCHAIN": "1",
+        "DWS_RUNNER_CODEX_LIVE": "1"
+      },
+      "started_at_utc": "2026-12-28T12:51:38Z",
+      "finished_at": "2026-12-28T20:52:34.668487+08:00",
+      "elapsed_seconds": 54.218,
+      "raw_jsonl_sha256": "c96810b83e9a9afafaeca67eece20c6facbb2d7142875a9f6b76515a8b09ae40",
+      "exit_code": 0,
+      "top_level": 67,
+      "subtests": 92,
+      "passed": 159,
+      "failed": 0,
+      "skipped": 0
+    }
+  }
+}
