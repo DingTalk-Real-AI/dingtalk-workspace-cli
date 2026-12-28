@@ -1390,6 +1390,9 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	reply, err := runRunnerForwardTurn(context.WithValue(ctx, runnerTurnKey{}, turn), w.fwd, key, prompt, emit)
 	actual := s.currentID()
 	if omitExternalSessionID {
+		if restore != nil {
+			restore()
+		}
 		actual = ""
 	}
 	var turnErr *orcaTurnError

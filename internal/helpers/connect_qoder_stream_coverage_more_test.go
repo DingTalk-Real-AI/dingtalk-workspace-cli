@@ -997,6 +997,33 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			t.Fatalf("direct conflict must not populate confirmed session, got=%q", got)
 		}
 
+		// Non-strict switch from A to issued B with conflicting terminal frame must roll back
+		// provisional target B to A, omit externalSessionId, and let the next turn resume A.
+		f.confirmed.set("conv-switch-conflict", "qoder-sess-a")
+		sessions.set("conv-switch-conflict", "qoder-sess-a")
+		w.issued = map[string]string{"qoder-sess-a": "active", "qoder-sess-b": "active"}
+		var switchArgs [][]string
+		t.Setenv("DWS_QODER_HELPER_MODE", "normal-init-a-result-conflict")
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			switchArgs = append(switchArgs, append([]string(nil), args...))
+			cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+			return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+		})
+		reply, extID, err = w.forwardTurn(context.Background(), "conv-switch-conflict", "qoder-sess-b", runnerClaimedTask{TaskID: "t-c4", Operation: runnerOpELTaskV1}, func(agentProgress) {})
+		if err != nil || reply != "conflict-ok" || extID != "" {
+			t.Fatalf("switch conflict turn: reply=%q extID=%q err=%v", reply, extID, err)
+		}
+		if got := f.confirmed.current("conv-switch-conflict"); got != "qoder-sess-a" {
+			t.Fatalf("switch conflict must roll back confirmed to A, got=%q", got)
+		}
+		t.Setenv("DWS_QODER_HELPER_MODE", "ok-result")
+		if _, _, err := w.forwardTurn(context.Background(), "conv-switch-conflict", "", runnerClaimedTask{TaskID: "t-c5", Operation: runnerOpELTaskV1}, func(agentProgress) {}); err != nil {
+			t.Fatalf("followup after switch conflict: %v", err)
+		}
+		if len(switchArgs) != 2 || !slices.Contains(switchArgs[1], "--resume") || !slices.Contains(switchArgs[1], "qoder-sess-a") {
+			t.Fatalf("followup after switch conflict args = %v, want --resume qoder-sess-a", switchArgs)
+		}
+
 		// Invalid/conflicting init frame also taints the turn even if result later carries a single valid ID.
 		t.Setenv("DWS_QODER_HELPER_MODE", "normal-init-conflict-result-a")
 		reply, extID, err = w.forwardTurn(context.Background(), "conv-init-conflict", "", runnerClaimedTask{TaskID: "t-c3", Operation: runnerOpELTaskV1}, func(agentProgress) {})
