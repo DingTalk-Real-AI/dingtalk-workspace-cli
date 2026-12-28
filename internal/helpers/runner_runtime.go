@@ -1603,7 +1603,7 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 	case *execForwarder:
 		conv = f.sessions
 	case *qoderStreamForwarder:
-		conv = f.sessions
+		conv = f.confirmed
 	case *piForwarder:
 		conv = f.sessions
 	case *paseoForwarder:

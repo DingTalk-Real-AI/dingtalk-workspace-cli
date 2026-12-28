@@ -25,8 +25,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 var (
@@ -53,8 +51,20 @@ type qoderStreamForwarder struct {
 	model              string
 	yolo               bool
 	sessions           *convSessions
+	confirmed          *convSessions
 
 	mu sync.Mutex
+}
+
+func newQoderConfirmedSessions(sessions *convSessions) *convSessions {
+	if sessions == nil {
+		return nil
+	}
+	confirmedPath := ""
+	if sessions.path != "" {
+		confirmedPath = sessions.path + ".confirmed"
+	}
+	return newConvSessions(confirmedPath)
 }
 
 func newQoderStreamForwarder(name, bin string, env []string, timeout time.Duration, opts connectAgentOptions, sessions *convSessions) forwarder {
@@ -68,6 +78,7 @@ func newQoderStreamForwarder(name, bin string, env []string, timeout time.Durati
 		model:              opts.Model,
 		yolo:               opts.Yolo,
 		sessions:           sessions,
+		confirmed:          newQoderConfirmedSessions(sessions),
 	}
 }
 
@@ -172,8 +183,8 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return "", ctx.Err()
 	}
 
-	turn, isRunner := runnerTurnFrom(ctx)
-	if turn.strictID != "" && (f.sessions == nil || f.sessions.current(convID) != turn.strictID) {
+	turn, _ := runnerTurnFrom(ctx)
+	if turn.strictID != "" && (f.confirmed == nil || f.confirmed.current(convID) != turn.strictID) {
 		return "", errRunnerResumeStrictFailed
 	}
 
@@ -203,10 +214,8 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	}
 
 	var args []string
-	if isRunner && f.sessions != nil && f.sessions.current(convID) == "" {
-		// Pass a candidate session ID without committing it to convSessions; only an
-		// authoritative CLI-reported session_id is promoted to Runner externalSessionId.
-		args = append(f.commandArgs(), "--session-id", uuid.NewString())
+	if confirmedID := f.confirmedSessionID(convID); confirmedID != "" {
+		args = append(f.commandArgs(), "--resume", confirmedID)
 	} else {
 		args = f.turnArgs(convID)
 	}
@@ -414,8 +423,13 @@ readLoop:
 		toolErr = errRunnerResumeStrictFailed
 		return "", errRunnerResumeStrictFailed
 	}
-	if observedSessionID != "" && f.sessions != nil {
-		f.sessions.set(convID, observedSessionID)
+	if observedSessionID != "" {
+		if f.confirmed != nil {
+			f.confirmed.set(convID, observedSessionID)
+		}
+		if f.sessions != nil {
+			f.sessions.set(convID, observedSessionID)
+		}
 	}
 	if finalText == "" {
 		return "（本地 agent 无文本输出）", nil
@@ -423,9 +437,19 @@ readLoop:
 	return brandReply(f.name, finalText), nil
 }
 
+func (f *qoderStreamForwarder) confirmedSessionID(convID string) string {
+	if f.confirmed == nil {
+		return ""
+	}
+	return f.confirmed.current(convID)
+}
+
 func (f *qoderStreamForwarder) resetSession(convID string) {
 	if f.sessions != nil {
 		f.sessions.reset(convID)
+	}
+	if f.confirmed != nil {
+		f.confirmed.reset(convID)
 	}
 }
 
@@ -473,13 +497,22 @@ func (f *qoderStreamForwarder) cwd() string {
 }
 
 func parseQoderSessionID(line string) (id string, present, valid bool) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(line), &fields) != nil {
+	dec := json.NewDecoder(strings.NewReader(line))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
 		return "", false, false
 	}
-	for _, key := range []string{"session_id", "sessionId"} {
-		raw, ok := fields[key]
-		if !ok {
+	for dec.More() {
+		kTok, err := dec.Token()
+		if err != nil {
+			return "", false, false
+		}
+		key := kTok.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return "", false, false
+		}
+		if key != "session_id" && key != "sessionId" {
 			continue
 		}
 		trimmed := strings.TrimSpace(string(raw))
@@ -504,6 +537,9 @@ func parseQoderSessionID(line string) (id string, present, valid bool) {
 		id = clean
 		present = true
 		valid = true
+	}
+	if _, err := dec.Token(); err != nil {
+		return "", false, false
 	}
 	return id, present, valid
 }
