@@ -1,5 +1,5 @@
 {
-  "code_sha": "a51b25819c0f802faf7356cb7bbdcec3623124cc",
+  "code_sha": "fe9e1532b008a116fbc09cbc819294ff845f669f",
   "go": "go version go1.25.1 darwin/arm64",
   "codex": "codex-cli 0.180.0",
   "package": "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers",
@@ -19,10 +19,10 @@
       "environment": {
         "DWS_DISABLE_KEYCHAIN": "1"
       },
-      "started_at_utc": "2026-12-28T12:50:40Z",
-      "finished_at": "2026-12-28T20:51:38.466301+08:00",
-      "elapsed_seconds": 56.273,
-      "raw_jsonl_sha256": "59ca1e0a0618c885a07694f4d3bbddfb1d5eb544caacfceca8e96cce7b7cd759",
+      "started_at_utc": "2026-12-28T13:06:32Z",
+      "finished_at": "2026-12-28T21:07:30.423436+08:00",
+      "elapsed_seconds": 57.158,
+      "raw_jsonl_sha256": "2ff030a550a260594dcede4ee6cc940123504cbbd5290b2f66d8e1b5b0724dc6",
       "exit_code": 0,
       "top_level": 95,
       "subtests": 156,
@@ -46,10 +46,10 @@
         "DWS_DISABLE_KEYCHAIN": "1",
         "DWS_RUNNER_CODEX_LIVE": "1"
       },
-      "started_at_utc": "2026-12-28T12:51:38Z",
-      "finished_at": "2026-12-28T20:52:34.668487+08:00",
-      "elapsed_seconds": 54.218,
-      "raw_jsonl_sha256": "c96810b83e9a9afafaeca67eece20c6facbb2d7142875a9f6b76515a8b09ae40",
+      "started_at_utc": "2026-12-28T13:07:30Z",
+      "finished_at": "2026-12-28T21:08:19.956033+08:00",
+      "elapsed_seconds": 47.544,
+      "raw_jsonl_sha256": "d9da8f89577f3d7795cb180c8ef13b54de6dbbf616cf97df539c0bd006cc1c0a",
       "exit_code": 0,
       "top_level": 67,
       "subtests": 92,
