@@ -181,6 +181,12 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 	case "strict-duplicate-sid-key":
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"dup-delta"}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"wrong-b","session_id":"qoder-real-2","result":"dup"}`)
+	case "normal-init-a-result-conflict":
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"qoder-init-a"}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-init-a","sessionId":"qoder-conflict-b","result":"conflict-ok"}`)
+	case "normal-init-conflict-result-a":
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"qoder-init-a","sessionId":"qoder-init-b"}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-init-a","result":"init-conflict-ok"}`)
 	case "ok-session-invalid":
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"bad/session id","result":"invalid-sid-ok"}`)
 	}
@@ -944,6 +950,89 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		f.resetSession("conv-sync")
 		if sessions.current("conv-sync") != "" || f.confirmed.current("conv-sync") != "" {
 			t.Fatalf("resetSession did not clear both maps: sessions=%q confirmed=%q", sessions.current("conv-sync"), f.confirmed.current("conv-sync"))
+		}
+	})
+
+	t.Run("normal-turn-terminal-conflict-does-not-confirm-or-issue-init-id", func(t *testing.T) {
+		sessions := newConvSessions(filepath.Join(t.TempDir(), "qoder-conflict.json"))
+		f := newQoderStreamForwarder("qoder", os.Args[0], nil, 5*time.Second, connectAgentOptions{}, sessions).(*qoderStreamForwarder)
+		w := &runnerWorker{fwd: f, binding: runnerBinding{Channel: "qoder"}}
+
+		t.Setenv("DWS_QODER_HELPER_MODE", "normal-init-a-result-conflict")
+		testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+			return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+		})
+
+		// Fresh conversation: init reports A, result has conflicting session_id vs sessionId -> no confirmed mapping, empty extID.
+		reply, extID, err := w.forwardTurn(context.Background(), "conv-fresh-conflict", "", runnerClaimedTask{TaskID: "t-c1", Operation: runnerOpELTaskV1}, func(agentProgress) {})
+		if err != nil || reply != "conflict-ok" || extID != "" {
+			t.Fatalf("fresh conflict turn: reply=%q extID=%q err=%v", reply, extID, err)
+		}
+		if got := f.confirmed.current("conv-fresh-conflict"); got != "" {
+			t.Fatalf("fresh conflict must not populate confirmed session, got=%q", got)
+		}
+
+		// Pre-confirmed conversation: conflicting terminal frame must NOT adopt init's A (keeps previous confirmed ID).
+		f.confirmed.set("conv-prev-confirmed", "qoder-old-a")
+		sessions.set("conv-prev-confirmed", "qoder-old-a")
+		reply, extID, err = w.forwardTurn(context.Background(), "conv-prev-confirmed", "", runnerClaimedTask{TaskID: "t-c2", Operation: runnerOpELTaskV1}, func(agentProgress) {})
+		if err != nil || reply != "conflict-ok" || extID != "qoder-old-a" {
+			t.Fatalf("pre-confirmed conflict turn: reply=%q extID=%q err=%v", reply, extID, err)
+		}
+		if got := f.confirmed.current("conv-prev-confirmed"); got != "qoder-old-a" {
+			t.Fatalf("pre-confirmed conflict must keep previous confirmed session without adopting init A, got=%q", got)
+		}
+
+		// Invalid/conflicting init frame also taints the turn even if result later carries a single valid ID.
+		t.Setenv("DWS_QODER_HELPER_MODE", "normal-init-conflict-result-a")
+		reply, extID, err = w.forwardTurn(context.Background(), "conv-init-conflict", "", runnerClaimedTask{TaskID: "t-c3", Operation: runnerOpELTaskV1}, func(agentProgress) {})
+		if err != nil || reply != "init-conflict-ok" || extID != "" {
+			t.Fatalf("init conflict turn: reply=%q extID=%q err=%v", reply, extID, err)
+		}
+		if got := f.confirmed.current("conv-init-conflict"); got != "" {
+			t.Fatalf("init conflict must not populate confirmed session, got=%q", got)
+		}
+	})
+
+	t.Run("attachment-resume-failure-resets-confirmed-so-next-text-starts-fresh", func(t *testing.T) {
+		for _, withProgress := range []bool{false, true} {
+			name := "non-stream"
+			if withProgress {
+				name = "stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				sessions := newConvSessions(filepath.Join(t.TempDir(), "qoder-att.json"))
+				f := newQoderStreamForwarder("qoder", "/definitely-missing-qoder-bin-for-att-test", nil, 5*time.Second, connectAgentOptions{}, sessions).(*qoderStreamForwarder)
+				f.confirmed.set("conv-att", "qoder-stale-a")
+				sessions.set("conv-att", "qoder-stale-a")
+
+				ctx := context.Background()
+				if withProgress {
+					ctx = context.WithValue(ctx, agentProgressKey{}, func(agentProgress) {})
+				}
+				_, err := f.forwardWithAttachments(ctx, "conv-att", "see file", []connectMediaAttachment{{LocalPath: "/tmp/nonexistent.txt"}})
+				if err == nil {
+					t.Fatal("expected attachment turn failure")
+				}
+				if sessions.current("conv-att") != "" || f.confirmed.current("conv-att") != "" {
+					t.Fatalf("attachment failure left stale session: sessions=%q confirmed=%q", sessions.current("conv-att"), f.confirmed.current("conv-att"))
+				}
+
+				var seenArgs [][]string
+				t.Setenv("DWS_QODER_HELPER_MODE", "ok-result")
+				testseam.Swap(t, &qoderExecCommandContext, func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+					seenArgs = append(seenArgs, append([]string(nil), args...))
+					cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
+					return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+				})
+				if _, err := f.forwardStream(context.Background(), "conv-att", "next text", nil); err != nil {
+					t.Fatalf("next text turn failed: %v", err)
+				}
+				if len(seenArgs) != 1 || !slices.Contains(seenArgs[0], "--session-id") || slices.Contains(seenArgs[0], "--resume") {
+					t.Fatalf("next text turn after attachment failure args = %v, want fresh --session-id", seenArgs)
+				}
+			})
 		}
 	})
 

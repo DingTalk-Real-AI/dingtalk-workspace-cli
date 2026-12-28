@@ -140,8 +140,8 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 		streamArgv := append([]string{}, argv...)
 		stream := &execForwarder{name: f.name, argv: argv, streamArgv: streamArgv, parser: "qoder", env: f.env, workDir: f.cwd(), timeout: f.timeout}
 		answer, err := stream.forwardProgress(ctx, convID, text, emit)
-		if err != nil && f.sessions != nil {
-			f.sessions.reset(convID)
+		if err != nil {
+			f.resetSession(convID)
 		}
 		return answer, err
 	}
@@ -159,9 +159,7 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 		return backendReply(ctx, reply)
 	}
 	if err != nil {
-		if f.sessions != nil {
-			f.sessions.reset(convID)
-		}
+		f.resetSession(convID)
 		if f.privateDiagnostics {
 			return "", fmt.Errorf("本地 %s agent 附件调用失败：agent_process_exit", f.name)
 		}
@@ -258,6 +256,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	var acc strings.Builder
 	finalText := ""
 	observedSessionID := ""
+	sessionConflict := false
 	strictSessionVerified := false
 	strictSessionMismatch := false
 	sawResult := false
@@ -291,10 +290,15 @@ readLoop:
 				break readLoop
 			}
 			delta, final, errText, isResult, isErr, isAuthSessionFrame := parseQoderStreamLine(line)
-			if sidValid && isAuthSessionFrame {
-				observedSessionID = sid
-				if turn.strictID != "" {
-					strictSessionVerified = true
+			if isAuthSessionFrame && sidPresent {
+				if !sidValid {
+					sessionConflict = true
+					observedSessionID = ""
+				} else if !sessionConflict {
+					observedSessionID = sid
+					if turn.strictID != "" {
+						strictSessionVerified = true
+					}
 				}
 			}
 			// In strict resume mode, never emit intermediate tool/answer callbacks
@@ -423,7 +427,7 @@ readLoop:
 		toolErr = errRunnerResumeStrictFailed
 		return "", errRunnerResumeStrictFailed
 	}
-	if observedSessionID != "" {
+	if !sessionConflict && observedSessionID != "" {
 		if f.confirmed != nil {
 			f.confirmed.set(convID, observedSessionID)
 		}
