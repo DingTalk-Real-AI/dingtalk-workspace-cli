@@ -588,6 +588,31 @@ func (s *convSessions) args(convID string) []string {
 	return []string{"--session-id", id}
 }
 
+// current returns the stored session ID for one conversation without minting a new one.
+func (s *convSessions) current(convID string) string {
+	key := convSessionKey(convID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.m[key]
+}
+
+// set stores a CLI-reported session ID for one conversation, replacing any
+// locally minted UUID so subsequent turns resume the exact session persisted by the CLI.
+func (s *convSessions) set(convID, id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	key := convSessionKey(convID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m[key] == id {
+		return
+	}
+	s.m[key] = id
+	s.persistLocked()
+}
+
 // reset forgets a conversation's session so the next message starts a fresh
 // one (a new UUID — the old one may or may not exist on the agent side, and a
 // fresh ID is safe either way). The removal is persisted so a restart does not

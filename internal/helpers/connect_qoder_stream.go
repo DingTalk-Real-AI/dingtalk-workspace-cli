@@ -170,13 +170,24 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return "", ctx.Err()
 	}
 
+	turn, _ := runnerTurnFrom(ctx)
+	if turn.strictID != "" && (f.sessions == nil || f.sessions.current(convID) != turn.strictID) {
+		return "", errRunnerResumeStrictFailed
+	}
+
 	tools := agentToolProgress{emit: agentProgressSink(ctx)}
 	var toolErr error
 	defer func() { tools.finish(agentToolEndStatus(ctx, toolErr)) }()
 
+	resetIfAllowed := func() {
+		if turn.strictID == "" {
+			f.resetSession(convID)
+		}
+	}
+
 	fail := func(msg string, err error) (string, error) {
 		toolErr = err
-		f.resetSession(convID)
+		resetIfAllowed()
 		if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
 			return "", failure
 		}
@@ -227,6 +238,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 
 	var acc strings.Builder
 	finalText := ""
+	observedSessionID := ""
 	sawResult := false
 	resultFailed := false
 	resultErrText := ""
@@ -252,6 +264,9 @@ readLoop:
 				continue
 			}
 			tools.handleJSON(line)
+			if sid := extractQoderSessionID(line); sid != "" {
+				observedSessionID = sid
+			}
 			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
 			if delta != "" {
 				acc.WriteString(delta)
@@ -332,7 +347,7 @@ readLoop:
 			toolErr = errors.New("agent_result_failed")
 		}
 		tools.finish("failed")
-		f.resetSession(convID)
+		resetIfAllowed()
 		return backendReply(ctx, resultErrText)
 	}
 	if resultFailed || waitErr != nil {
@@ -363,8 +378,17 @@ readLoop:
 	}
 	if agentReplyIsError(finalText) {
 		tools.finish("failed")
-		f.resetSession(convID)
+		resetIfAllowed()
 		return backendReply(ctx, finalText)
+	}
+	if observedSessionID != "" {
+		if turn.strictID != "" && observedSessionID != turn.strictID {
+			toolErr = errRunnerResumeStrictFailed
+			return "", errRunnerResumeStrictFailed
+		}
+		if f.sessions != nil {
+			f.sessions.set(convID, observedSessionID)
+		}
 	}
 	if finalText == "" {
 		return "（本地 agent 无文本输出）", nil
@@ -419,6 +443,21 @@ func (f *qoderStreamForwarder) cwd() string {
 		return abs
 	}
 	return f.workDir
+}
+
+func extractQoderSessionID(line string) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(line), &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"session_id", "sessionId"} {
+		if raw := extractStreamJSONString(fields[key]); raw != "" {
+			if valid, err := validateRunnerResumeSessionID(raw); err == nil {
+				return valid
+			}
+		}
+	}
+	return ""
 }
 
 func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {

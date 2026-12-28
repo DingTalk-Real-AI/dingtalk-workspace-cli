@@ -1490,12 +1490,6 @@ func TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding(t *te
 			}
 			w := newWorker()
 			s := runnerSessions(w.fwd, "chat")
-			if channel == "qoder" || channel == "qoderwork" {
-				if _, err := w.prepareRunnerResumeSession(s, "id", true); !errors.Is(err, errRunnerResumeStrictFailed) || s.currentID() != "" {
-					t.Fatal("unexpected strict resume support")
-				}
-				return
-			}
 			if err := os.WriteFile(s.issuedPath(), []byte("null"), 0o600); err != nil {
 				t.Fatal(err)
 			}
