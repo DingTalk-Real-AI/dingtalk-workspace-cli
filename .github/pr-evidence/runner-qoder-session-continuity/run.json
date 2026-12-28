@@ -1,6 +1,6 @@
 {
   "command": {
-    "code_sha": "9c0bb1be044cbfc0e5c6914d2bd88f271bed124d",
+    "code_sha": "4c62627e4d4e5cb99a50c614d4b8a62388ae188a",
     "go": "go version go1.25.1 darwin/arm64",
     "environment": {
       "DWS_DISABLE_KEYCHAIN": "1"
@@ -16,9 +16,9 @@
       "^(TestCrossPlatformCoverageQoder|TestCrossPlatformCoverageParseQoder|TestCrossPlatformCoverageRunnerIssuedSessions|TestCrossPlatformCoverageRunnerBackendError|TestCrossPlatformCoverageRunnerCodex|TestCrossPlatformCoverageEmployeeCRQoder|TestCrossPlatformCoverageBuildConnectPlanQoder|TestQoder|TestParseStreamLineQoder)",
       "./internal/helpers"
     ],
-    "recorded_at_utc": "2026-12-28T04:06:51 UTC",
+    "recorded_at_utc": "2026-12-28T04:43:57 UTC",
     "exit_code": 0,
-    "raw_jsonl_sha256": "2c84cd78bc3a7ea1535dca19307954dde94b0fcdf9073aed95307ccf77d21377",
+    "raw_jsonl_sha256": "bc88ea37e89dcfbde4c89458d56040f4589824f6d356eaf13c9f51efa2d4c1ad",
     "passed": 67,
     "failed": 0,
     "skipped": 0,

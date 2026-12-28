@@ -1,6 +1,6 @@
 # Qoder / QoderWork Runner 会话连续性与 session_id 同步验证
 
-被测代码为 `9c0bb1be044cbfc0e5c6914d2bd88f271bed124d`，运行环境为 `go version go1.25.1 darwin/arm64`。截图由本次实际 `go test -json -race` 完成事件生成，限于下方列出的本地用例范围。
+被测代码为 `4c62627e4d4e5cb99a50c614d4b8a62388ae188a`，运行环境为 `go version go1.25.1 darwin/arm64`。截图由本次实际 `go test -json -race` 完成事件生成，限于下方列出的本地用例范围。
 
 ## 指令 CI 集成测试 · connect / deap / devapp / runner
 
@@ -10,4 +10,4 @@
 
 ## 复核
 
-[执行记录](run.json) 包含完整命令、环境、退出码和原始 JSONL 的 SHA-256（`2c84cd78bc3a7ea1535dca19307954dde94b0fcdf9073aed95307ccf77d21377`）。[指令结果](command-results.json) 保留全部完成事件。
+[执行记录](run.json) 包含完整命令、环境、退出码和原始 JSONL 的 SHA-256（`bc88ea37e89dcfbde4c89458d56040f4589824f6d356eaf13c9f51efa2d4c1ad`）。[指令结果](command-results.json) 保留全部完成事件。
