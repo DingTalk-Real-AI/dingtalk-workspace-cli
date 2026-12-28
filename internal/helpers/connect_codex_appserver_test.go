@@ -315,7 +315,7 @@ func TestCrossPlatformCoverageCodexAppServerGracefulAndTimeoutClose(t *testing.T
 	}
 
 	testseam.Swap(t, &codexCloseGracePeriod, 40*time.Millisecond)
-	stubbornBin := writeShellExecutable(t, dir, "codex-stubborn", "sleep 30\n")
+	stubbornBin := writeShellExecutable(t, dir, "codex-stubborn", "exec sleep 30\n")
 	c2, err := newCodexAppServerClient(t.Context(), stubbornBin, nil, dir)
 	if err != nil {
 		t.Fatalf("start stubborn stub: %v", err)

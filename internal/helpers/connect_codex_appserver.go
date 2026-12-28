@@ -437,6 +437,7 @@ func codexThreadHasActiveWriter(err error) bool {
 func newCodexAppServerClient(ctx context.Context, bin string, env []string, cwd string) (*codexAppServerClient, error) {
 	// 连接路径会显式选择新建/恢复权限。协议不兼容时默认只读，避免配置回退造成扩权。
 	cmd := codexExecCommandContext(ctx, bin, "app-server", "--stdio", "-c", `sandbox_mode="read-only"`)
+	cmd.WaitDelay = time.Second
 	cmd.Dir = cwd
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
