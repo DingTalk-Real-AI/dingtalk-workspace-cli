@@ -818,7 +818,7 @@ func TestCodeAdmissionEnforcesReviewerRouterWriterBoundary(t *testing.T) {
 		}
 	}
 	start := strings.Index(workflow, "\n  test:\n")
-	end := strings.Index(workflow, "\n  test-darwin:\n")
+	end := strings.Index(workflow, "\n  macos-native:\n")
 	if start < 0 || end <= start {
 		t.Fatal("CI workflow missing Test aggregate boundaries")
 	}
