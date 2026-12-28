@@ -171,6 +171,13 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 	case "strict-invalid-sid":
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"invalid-sid-delta"}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"bad/session id","result":"should-fail"}`)
+	case "strict-non-auth-frame-then-sidless-result":
+		fmt.Println(`{"type":"debug","session_id":"qoder-real-2"}`)
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"debug-delta"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","result":"should-not-trust-debug"}`)
+	case "strict-conflicting-aliases-same-frame":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"alias-delta"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-real-2","sessionId":"other-session-b","result":"conflicting-aliases"}`)
 	case "ok-session-invalid":
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"bad/session id","result":"invalid-sid-ok"}`)
 	}
@@ -846,9 +853,15 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			t.Fatalf("strict init-A result-B modified session: got=%q", sessions.current("conv-sync"))
 		}
 
-		// Strict resume requires valid matching session proof from CLI; missing or invalid
-		// session_id must fail closed with zero reply, zero progress, and preserved mapping.
-		for _, mode := range []string{"strict-no-sid-acc", "strict-invalid-sid"} {
+		// Strict resume requires valid matching session proof from an authoritative frame
+		// (system/init or result); missing, invalid, non-authoritative, or conflicting
+		// alias IDs in the same frame must all fail closed with zero reply/progress and preserved mapping.
+		for _, mode := range []string{
+			"strict-no-sid-acc",
+			"strict-invalid-sid",
+			"strict-non-auth-frame-then-sidless-result",
+			"strict-conflicting-aliases-same-frame",
+		} {
 			leakedEvents = nil
 			t.Setenv("DWS_QODER_HELPER_MODE", mode)
 			reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4-" + mode, Operation: runnerOpELTaskV1, ResumeStrict: true}, func(p agentProgress) {
@@ -863,6 +876,17 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			if sessions.current("conv-sync") != "qoder-real-2" {
 				t.Fatalf("%s modified session: got=%q", mode, sessions.current("conv-sync"))
 			}
+		}
+
+		// Runner first turn succeeding without a valid CLI-reported session_id must NOT
+		// commit the locally generated candidate UUID or expose it as externalSessionId.
+		t.Setenv("DWS_QODER_HELPER_MODE", "ok-result")
+		reply, extID, err = w.forwardTurn(context.Background(), "conv-unconfirmed", "", runnerClaimedTask{TaskID: "t-unconfirmed", Operation: runnerOpELTaskV1}, func(agentProgress) {})
+		if err != nil || reply != "final-ok" || extID != "" {
+			t.Fatalf("unconfirmed first turn: reply=%q extID=%q err=%v", reply, extID, err)
+		}
+		if got := sessions.current("conv-unconfirmed"); got != "" {
+			t.Fatalf("unconfirmed first turn must not persist candidate UUID, got=%q", got)
 		}
 
 		// Strict resume failure preserves session mapping instead of resetting it,
@@ -901,6 +925,8 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			{`{"type":"system","session_id":123}`, "", true, false},
 			{`{"type":"system","session_id":"sess-123"}`, "sess-123", true, true},
 			{`{"type":"result","sessionId":"sess_456:abc"}`, "sess_456:abc", true, true},
+			{`{"type":"result","session_id":"sess-123","sessionId":"sess-123"}`, "sess-123", true, true},
+			{`{"type":"result","session_id":"sess-123","sessionId":"sess-999"}`, "", true, false},
 			{`{"type":"result","session_id":"bad/id with space"}`, "", true, false},
 		} {
 			gotID, gotPresent, gotValid := parseQoderSessionID(tc.line)
@@ -919,24 +945,26 @@ func TestCrossPlatformCoverageParseQoderStreamLine(t *testing.T) {
 		wantErr    string
 		wantResult bool
 		wantIsErr  bool
+		wantAuth   bool
 	}{
-		{`not json`, "", "", "", false, false},
-		{`{"type":"system","subtype":"init"}`, "", "", "", false, false},
-		{`{"type":"assistant","message":"not-an-object"}`, "", "", "", false, false},
-		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false},
-		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false},
-		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false},
-		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false},
-		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true},
-		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true},
-		{`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"obj-err"}}`, "", "", "obj-err", true, true},
-		{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":"not-an-array","result":123}`, "", "", "", true, true},
-		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true},
-		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true},
+		{`not json`, "", "", "", false, false, false},
+		{`{"type":"system","subtype":"init"}`, "", "", "", false, false, true},
+		{`{"type":"system","subtype":"status"}`, "", "", "", false, false, false},
+		{`{"type":"assistant","message":"not-an-object"}`, "", "", "", false, false, false},
+		{`{"type":"assistant","message":{"content":[{"type":"tool_use","text":"skip"}]}}`, "", "", "", false, false, false},
+		{`{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`, "hello\n\n", "", "", false, false, false},
+		{`{"type":"result","subtype":"success","message":{"content":[{"type":"text","text":"from-msg"}]}}`, "", "from-msg", "", true, false, true},
+		{`{"type":"result","subtype":"success","result":"from-result"}`, "", "from-result", "", true, false, true},
+		{`{"type":"result","subtype":"error_during_execution","error":"err1"}`, "", "", "err1", true, true, true},
+		{`{"type":"result","subtype":"success","is_error":true,"error_message":"err2"}`, "", "", "err2", true, true, true},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"error":{"code":500,"message":"obj-err"}}`, "", "", "obj-err", true, true, true},
+		{`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":"not-an-array","result":123}`, "", "", "", true, true, true},
+		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true, true},
+		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true, false},
 	} {
-		d, f, e, isRes, isErr := parseQoderStreamLine(tc.line)
-		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr {
-			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t) want=(%q,%q,%q,%t,%t)", tc.line, d, f, e, isRes, isErr, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr)
+		d, f, e, isRes, isErr, isAuth := parseQoderStreamLine(tc.line)
+		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr || isAuth != tc.wantAuth {
+			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t,%t) want=(%q,%q,%q,%t,%t,%t)", tc.line, d, f, e, isRes, isErr, isAuth, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr, tc.wantAuth)
 		}
 	}
 	if extractStreamJSONResultText("{") != "" {

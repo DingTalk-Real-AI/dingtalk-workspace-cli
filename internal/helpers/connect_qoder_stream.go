@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
@@ -170,7 +172,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return "", ctx.Err()
 	}
 
-	turn, _ := runnerTurnFrom(ctx)
+	turn, isRunner := runnerTurnFrom(ctx)
 	if turn.strictID != "" && (f.sessions == nil || f.sessions.current(convID) != turn.strictID) {
 		return "", errRunnerResumeStrictFailed
 	}
@@ -200,7 +202,15 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return "", fmt.Errorf("本地 %s agent 调用失败：%s: %w", f.name, truncateRunes(msg, 300), err)
 	}
 
-	cmd := qoderExecCommandContext(ctx, f.bin, f.turnArgs(convID)...)
+	var args []string
+	if isRunner && f.sessions != nil && f.sessions.current(convID) == "" {
+		// Pass a candidate session ID without committing it to convSessions; only an
+		// authoritative CLI-reported session_id is promoted to Runner externalSessionId.
+		args = append(f.commandArgs(), "--session-id", uuid.NewString())
+	} else {
+		args = f.turnArgs(convID)
+	}
+	cmd := qoderExecCommandContext(ctx, f.bin, args...)
 	cmd.WaitDelay = qoderWaitDelay
 	cmd.Dir = f.cwd()
 	cmd.Env = append(os.Environ(), f.env...)
@@ -271,13 +281,13 @@ readLoop:
 				_ = cmd.Process.Kill()
 				break readLoop
 			}
-			if sidValid {
+			delta, final, errText, isResult, isErr, isAuthSessionFrame := parseQoderStreamLine(line)
+			if sidValid && isAuthSessionFrame {
 				observedSessionID = sid
 				if turn.strictID != "" {
 					strictSessionVerified = true
 				}
 			}
-			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
 			// In strict resume mode, never emit intermediate tool/answer callbacks
 			// before the terminal frame passes session verification.
 			if turn.strictID == "" {
@@ -488,31 +498,38 @@ func parseQoderSessionID(line string) (id string, present, valid bool) {
 		if err != nil {
 			return "", true, false
 		}
-		return clean, true, true
+		if present && id != clean {
+			return "", true, false
+		}
+		id = clean
+		present = true
+		valid = true
 	}
-	return "", false, false
+	return id, present, valid
 }
 
-func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {
+func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr, isAuthSessionFrame bool) {
 	var head streamJSONHeader
 	if json.Unmarshal([]byte(line), &head) != nil {
-		return "", "", "", false, false
+		return "", "", "", false, false, false
 	}
 	switch head.Type {
+	case "system":
+		return "", "", "", false, false, head.Subtype == "init"
 	case "assistant":
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return t + "\n\n", "", "", false, false
+			return t + "\n\n", "", "", false, false, false
 		}
 	case "result":
 		if head.IsError || (head.Subtype != "" && head.Subtype != "success") {
-			return "", "", extractStreamJSONErrorText(line), true, true
+			return "", "", extractStreamJSONErrorText(line), true, true, true
 		}
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return "", t, "", true, false
+			return "", t, "", true, false, true
 		}
-		return "", extractStreamJSONResultText(line), "", true, false
+		return "", extractStreamJSONResultText(line), "", true, false, true
 	case "error":
-		return "", "", extractStreamJSONErrorText(line), false, true
+		return "", "", extractStreamJSONErrorText(line), false, true, false
 	}
-	return "", "", "", false, false
+	return "", "", "", false, false, false
 }
