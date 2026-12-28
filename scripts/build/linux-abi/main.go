@@ -6,6 +6,7 @@ package main
 
 import (
 	"debug/elf"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +14,20 @@ import (
 	"strings"
 )
 
-var exitProcess = os.Exit
+var (
+	exitProcess                    = os.Exit
+	forbiddenOpenSSLSymbolPrefixes = []string{
+		"OPENSSL_",
+		"EVP_",
+		"CRYPTO_",
+		"BIO_",
+		"X509_",
+		"SSL_",
+		"ERR_",
+		"ASN1_",
+		"BN_",
+	}
+)
 
 func main() {
 	exitProcess(run(os.Args[1:], os.Stderr))
@@ -48,7 +62,63 @@ func verify(path string) error {
 			return fmt.Errorf("%s requires %s; release baseline is GLIBC_2.17", symbol.Name, symbol.Version)
 		}
 	}
+	return verifyDynamicExports(file)
+}
+
+func verifyDynamicExports(file *elf.File) error {
+	symbols, err := file.DynamicSymbols()
+	if err != nil {
+		if errors.Is(err, elf.ErrNoSymbols) {
+			return nil
+		}
+		return err
+	}
+	return verifyNoForbiddenExports(symbols)
+}
+
+func verifyNoForbiddenExports(symbols []elf.Symbol) error {
+	var forbidden []string
+	for _, symbol := range symbols {
+		if !isExportedDynamicSymbol(symbol) {
+			continue
+		}
+		if hasForbiddenOpenSSLPrefix(symbol.Name) {
+			forbidden = append(forbidden, symbol.Name)
+		}
+	}
+	if len(forbidden) > 0 {
+		sample := forbidden
+		if len(sample) > 5 {
+			sample = sample[:5]
+		}
+		return fmt.Errorf(
+			"exports %d forbidden OpenSSL symbol(s) in .dynsym (%s); link Linux CGO binaries with -Wl,--exclude-libs,ALL",
+			len(forbidden),
+			strings.Join(sample, ", "),
+		)
+	}
 	return nil
+}
+
+func isExportedDynamicSymbol(symbol elf.Symbol) bool {
+	if symbol.Section == elf.SHN_UNDEF {
+		return false
+	}
+	bind := elf.ST_BIND(symbol.Info)
+	if bind != elf.STB_GLOBAL && bind != elf.STB_WEAK {
+		return false
+	}
+	visibility := elf.ST_VISIBILITY(symbol.Other)
+	return visibility != elf.STV_HIDDEN && visibility != elf.STV_INTERNAL
+}
+
+func hasForbiddenOpenSSLPrefix(name string) bool {
+	for _, prefix := range forbiddenOpenSSLSymbolPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func compatibleGLIBC(version string) bool {
