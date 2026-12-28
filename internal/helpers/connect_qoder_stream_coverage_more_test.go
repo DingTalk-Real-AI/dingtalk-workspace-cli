@@ -71,6 +71,12 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 	case "stderr-backend":
 		fmt.Fprintln(os.Stderr, "API Error: 429 private-stderr-detail")
 		os.Exit(1)
+	case "result-error-stderr-429":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"error":"private-result-detail"}`)
+		fmt.Fprintln(os.Stderr, "API Error: 429 private-stderr-detail")
+	case "error-frame-stderr-429":
+		fmt.Println(`{"type":"error","error":""}`)
+		fmt.Fprintln(os.Stderr, "API Error: 429 private-stderr-detail")
 	case "nonzero-silent":
 		os.Exit(1)
 	case "missing-result-partial":
@@ -218,6 +224,8 @@ func TestCrossPlatformCoverageRunnerQoderFailureReceipt(t *testing.T) {
 		{"missing-result-partial", "MISSING_RESULT"},
 		{"stderr-backend", "RATE_LIMITED"},
 		{"result-backend-nonzero", "RATE_LIMITED"},
+		{"result-error-stderr-429", "RATE_LIMITED"},
+		{"error-frame-stderr-429", "RATE_LIMITED"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			dir := t.TempDir()

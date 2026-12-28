@@ -678,8 +678,8 @@ func newDevAppRobotConnectCommand(runner executor.Runner) *cobra.Command {
 	cmd.Flags().String("agent-workdir", "", "本地 agent 的运行目录（放知识文件可给机器人上下文；默认空白临时目录，求快）；env: DWS_AGENT_WORKDIR")
 	cmd.Flags().Bool("agent-memory", true, "按会话续聊：同一群/单聊共享 agent 会话上下文（codex/opencode/opencode2/paseo/pi/t3code/agy/qoder/qoderwork/claudecode/codebuddy/workbuddy 支持；--agent-memory=false 关闭）")
 	cmd.Flags().Int("agent-timeout", 0, "每次 agent 调用的超时时间（秒），0=不限制（默认）；env: DWS_AGENT_TIMEOUT_MS（毫秒）")
-	cmd.Flags().String("agent-permission-mode", "", "agent 权限模式：bypass(默认, 最高权限；agy 默认 ask)|ask(需要确认/受限)；env: DWS_AGENT_PERMISSION_MODE")
-	cmd.Flags().String("agent-approval-mode", "", "agent 审批模式：yolo(默认, 最高权限；agy 默认 ask)|ask(需要确认/受限)，兼容 Gemini/Codex 社区语义；env: DWS_AGENT_APPROVAL_MODE")
+	cmd.Flags().String("agent-permission-mode", "", "agent 权限模式：bypass(默认, 最高权限；agy 默认 ask)|ask(需要确认/受限)|auto-review(仅 codex 自动审核)；env: DWS_AGENT_PERMISSION_MODE")
+	cmd.Flags().String("agent-approval-mode", "", "agent 审批模式：yolo(默认, 最高权限；agy 默认 ask)|ask(需要确认/受限)|auto-review(仅 codex 自动审核)，兼容 Gemini/Codex 社区语义；env: DWS_AGENT_APPROVAL_MODE")
 	cmd.Flags().Bool("yolo", false, "最高权限模式短命令；等价于 --agent-permission-mode bypass / --agent-approval-mode yolo")
 	cmd.Flags().Bool("reply-card", true, "用 AI 卡片回复（思考中→完成状态，同官方渠道体验）；卡片失败自动回退普通消息；--reply-card=false 关闭")
 	cmd.Flags().String("card-template", "", "AI 卡片模板 ID（开发者后台·本应用·AI 卡片设置里获取；模板按应用授权，强烈建议注册自己应用的模板）；env: DWS_CARD_TEMPLATE")
@@ -739,7 +739,7 @@ func connectOptionsForChannel(cmd *cobra.Command, channel string) (connectAgentO
 		return agyOptions(cmd)
 	}
 	if channel != "orca" {
-		return connectAgentOptionsFromCommand(cmd)
+		return connectAgentOptionsFromCommandForChannel(cmd, channel)
 	}
 	flags := cmd.Flags()
 	if flags.Changed("agent-cmd") || strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) != "" {
@@ -757,7 +757,11 @@ func connectOptionsForChannel(cmd *cobra.Command, channel string) (connectAgentO
 // the mirrored env vars so connectors run from scripts/services can be
 // configured without flags.
 func connectAgentOptionsFromCommand(cmd *cobra.Command) (connectAgentOptions, error) {
-	yolo, err := resolveAgentYoloMode(cmd)
+	return connectAgentOptionsFromCommandForChannel(cmd, "")
+}
+
+func connectAgentOptionsFromCommandForChannel(cmd *cobra.Command, channel string) (connectAgentOptions, error) {
+	yolo, err := resolveAgentYoloModeForChannel(cmd, channel, true)
 	if err != nil {
 		return connectAgentOptions{}, err
 	}
@@ -856,19 +860,37 @@ func readConnectAgentOptions(cmd *cobra.Command, yolo bool) connectAgentOptions 
 	}
 }
 
+func isCodexAutoReviewMode(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "auto-review", "auto_review":
+		return true
+	default:
+		return false
+	}
+}
+
 func resolveAgentYoloMode(cmd *cobra.Command) (bool, error) {
 	return resolveAgentYoloModeWithDefault(cmd, true)
 }
 
 func resolveAgentYoloModeWithDefault(cmd *cobra.Command, defaultYolo bool) (bool, error) {
+	return resolveAgentYoloModeForChannel(cmd, "", defaultYolo)
+}
+
+func resolveAgentYoloModeForChannel(cmd *cobra.Command, channel string, defaultYolo bool) (bool, error) {
 	if v := strings.ToLower(strings.TrimSpace(devAppStringFlag(cmd, "agent-permission-mode"))); v != "" {
 		switch v {
 		case "ask":
 			return false, nil
 		case "bypass":
 			return true, nil
+		case "auto-review", "auto_review":
+			if channel == "codex" {
+				return false, nil
+			}
+			return false, apperrors.NewValidation("--agent-permission-mode=auto-review 仅支持 codex 渠道")
 		default:
-			return false, apperrors.NewValidation("--agent-permission-mode 仅支持 ask|bypass")
+			return false, apperrors.NewValidation("--agent-permission-mode 仅支持 ask|bypass（codex 另支持 auto-review）")
 		}
 	}
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv("DWS_AGENT_PERMISSION_MODE"))); v != "" {
@@ -877,8 +899,13 @@ func resolveAgentYoloModeWithDefault(cmd *cobra.Command, defaultYolo bool) (bool
 			return false, nil
 		case "bypass":
 			return true, nil
+		case "auto-review", "auto_review":
+			if channel == "codex" {
+				return false, nil
+			}
+			return false, apperrors.NewValidation("DWS_AGENT_PERMISSION_MODE=auto-review 仅支持 codex 渠道")
 		default:
-			return false, apperrors.NewValidation("DWS_AGENT_PERMISSION_MODE 仅支持 ask|bypass")
+			return false, apperrors.NewValidation("DWS_AGENT_PERMISSION_MODE 仅支持 ask|bypass（codex 另支持 auto-review）")
 		}
 	}
 	if v := strings.ToLower(strings.TrimSpace(devAppStringFlag(cmd, "agent-approval-mode"))); v != "" {
@@ -887,8 +914,13 @@ func resolveAgentYoloModeWithDefault(cmd *cobra.Command, defaultYolo bool) (bool
 			return false, nil
 		case "yolo":
 			return true, nil
+		case "auto-review", "auto_review":
+			if channel == "codex" {
+				return false, nil
+			}
+			return false, apperrors.NewValidation("--agent-approval-mode=auto-review 仅支持 codex 渠道")
 		default:
-			return false, apperrors.NewValidation("--agent-approval-mode 仅支持 ask|yolo")
+			return false, apperrors.NewValidation("--agent-approval-mode 仅支持 ask|yolo（codex 另支持 auto-review）")
 		}
 	}
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv("DWS_AGENT_APPROVAL_MODE"))); v != "" {
@@ -897,8 +929,13 @@ func resolveAgentYoloModeWithDefault(cmd *cobra.Command, defaultYolo bool) (bool
 			return false, nil
 		case "yolo":
 			return true, nil
+		case "auto-review", "auto_review":
+			if channel == "codex" {
+				return false, nil
+			}
+			return false, apperrors.NewValidation("DWS_AGENT_APPROVAL_MODE=auto-review 仅支持 codex 渠道")
 		default:
-			return false, apperrors.NewValidation("DWS_AGENT_APPROVAL_MODE 仅支持 ask|yolo")
+			return false, apperrors.NewValidation("DWS_AGENT_APPROVAL_MODE 仅支持 ask|yolo（codex 另支持 auto-review）")
 		}
 	}
 	if yolo, _ := cmd.Flags().GetBool("yolo"); yolo {

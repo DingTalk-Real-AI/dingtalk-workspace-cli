@@ -170,8 +170,8 @@ func newRunnerConnectCommand() *cobra.Command {
 			{Name: "agent-model", Usage: "默认使用本机 Agent 配置的模型。此参数优先于 DWS_AGENT_MODEL。Gemini API 需要具体模型名，可设置 GEMINI_MODEL 或本机 settings.json 的 model.name", Trim: true},
 			{Name: "agent-timeout", Kind: LeafInt, Usage: "单次任务超时秒数（0 表示不限制，仍受任务 deadlineMs 约束）"},
 			{Name: "agent-memory", Kind: LeafBool, Default: "true", Usage: "启用按会话持久化上下文以支持多轮续聊"},
-			{Name: "agent-permission-mode", Enum: []string{"ask", "bypass"}, Usage: "Agent 权限模式（ask 或 bypass）"},
-			{Name: "agent-approval-mode", Enum: []string{"ask", "yolo"}, Usage: "Agent 审批模式（ask 或 yolo）"},
+			{Name: "agent-permission-mode", Enum: []string{"ask", "auto-review", "bypass"}, Usage: "Agent 权限模式（ask、bypass；codex 另支持 auto-review 自动审核）"},
+			{Name: "agent-approval-mode", Enum: []string{"ask", "auto-review", "yolo"}, Usage: "Agent 审批模式（ask、yolo；codex 另支持 auto-review 自动审核）"},
 			{Name: "yolo", Kind: LeafBool, Usage: "显式启用 Agent 最高本地执行权限模式"},
 		},
 		Contract: LeafContract{
@@ -332,7 +332,7 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 	case "agy":
 		opts, err = agyOptions(cmd)
 	default:
-		opts, err = connectAgentOptionsFromCommand(cmd)
+		opts, err = connectAgentOptionsFromCommandForChannel(cmd, channel)
 	}
 	if err != nil {
 		return opts, apperrors.NormalizeValidation(err)
@@ -341,25 +341,36 @@ func parseRunnerAgentOptions(cmd *cobra.Command, channel string) (connectAgentOp
 	if opts.Command == "" {
 		opts.Command = strings.TrimSpace(os.Getenv("DWS_AGENT_CMD"))
 	}
-	permission := devAppStringFlag(cmd, "agent-permission-mode")
-	approval := devAppStringFlag(cmd, "agent-approval-mode")
+	permission := strings.ToLower(strings.TrimSpace(devAppStringFlag(cmd, "agent-permission-mode")))
+	approval := strings.ToLower(strings.TrimSpace(devAppStringFlag(cmd, "agent-approval-mode")))
+	envPermission := strings.ToLower(strings.TrimSpace(os.Getenv("DWS_AGENT_PERMISSION_MODE")))
+	envApproval := strings.ToLower(strings.TrimSpace(os.Getenv("DWS_AGENT_APPROVAL_MODE")))
+	autoReview := false
 	if channel != "agy" {
 		switch {
 		case cmd.Flags().Changed("yolo") && !commandBoolFlag(cmd, "yolo"):
 			opts.Yolo = false
 		case permission != "":
 			opts.Yolo = permission == "bypass"
+			autoReview = isCodexAutoReviewMode(permission)
 		case approval != "":
 			opts.Yolo = approval == "yolo"
+			autoReview = isCodexAutoReviewMode(approval)
 		case cmd.Flags().Changed("yolo"):
 			opts.Yolo = true
-		case strings.TrimSpace(os.Getenv("DWS_AGENT_PERMISSION_MODE")) == "" && strings.TrimSpace(os.Getenv("DWS_AGENT_APPROVAL_MODE")) == "":
+		case envPermission != "":
+			autoReview = isCodexAutoReviewMode(envPermission)
+		case envApproval != "":
+			autoReview = isCodexAutoReviewMode(envApproval)
+		default:
 			opts.Yolo = false
 		}
 	}
 	opts.CodexInitialPermissionMode = "ask"
 	if channel == "paseo" {
 		opts.CodexInitialPermissionMode = "paseo"
+	} else if channel == "codex" && autoReview {
+		opts.CodexInitialPermissionMode = "auto-review"
 	} else if opts.Yolo {
 		opts.CodexInitialPermissionMode = "bypass"
 	}

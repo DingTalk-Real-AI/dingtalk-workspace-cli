@@ -202,6 +202,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		}
 	}
 
+	var stderrBuf strings.Builder
 	fail := func(reason qoderRunnerFailure, msg string, err error) (string, error) {
 		toolErr = err
 		resetIfAllowed()
@@ -212,10 +213,11 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 			return "", ctx.Err()
 		}
 		if runner {
-			if reason == "PROCESS_EXIT" || reason == "MISSING_RESULT" {
-				if status, ok := runnerBackendFailure(msg).(runnerBackendStatus); ok {
-					return "", status
-				}
+			if status, ok := runnerBackendFailure(msg).(runnerBackendStatus); ok {
+				return "", status
+			}
+			if status, ok := runnerBackendFailure(strings.TrimSpace(stderrBuf.String())).(runnerBackendStatus); ok {
+				return "", status
 			}
 			return "", reason
 		}
@@ -241,7 +243,6 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return fail("START_FAILED", err.Error(), err)
 	}
 	cmd.Stdout = pw
-	var stderrBuf strings.Builder
 	cmd.Stderr = &stderrBuf
 	if err := cmd.Start(); err != nil {
 		_ = pr.Close()

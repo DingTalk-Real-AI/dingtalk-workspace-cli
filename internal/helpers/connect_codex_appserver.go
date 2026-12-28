@@ -41,6 +41,7 @@ var (
 	codexAbsPath            = filepath.Abs
 	codexExecCommandContext = exec.CommandContext
 	codexNewAppServerClient = newCodexAppServerClient
+	codexCloseGracePeriod   = 2 * time.Second
 )
 
 // codexAppServerForwarder uses Codex's official app-server JSON-RPC protocol to
@@ -483,6 +484,7 @@ func (c *codexAppServerClient) readLoop(stdout io.Reader) {
 		select {
 		case c.msgs <- msg:
 		case <-c.done:
+			_, _ = io.Copy(io.Discard, stdout)
 			return
 		}
 	}
@@ -497,11 +499,25 @@ func (c *codexAppServerClient) readLoop(stdout io.Reader) {
 func (c *codexAppServerClient) close() {
 	c.closeOnce.Do(func() {
 		close(c.done)
-		_ = c.stdin.Close()
-		if c.cmd.Process != nil {
-			_ = c.cmd.Process.Kill()
+		if c.stdin != nil {
+			_ = c.stdin.Close()
 		}
-		_ = c.cmd.Wait()
+		if c.cmd == nil || c.cmd.Process == nil {
+			return
+		}
+		waited := make(chan struct{})
+		go func() {
+			_ = c.cmd.Wait()
+			close(waited)
+		}()
+		timer := time.NewTimer(codexCloseGracePeriod)
+		defer timer.Stop()
+		select {
+		case <-waited:
+		case <-timer.C:
+			_ = c.cmd.Process.Kill()
+			<-waited
+		}
 	})
 }
 

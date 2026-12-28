@@ -188,24 +188,51 @@ func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 
 	// Permission / approval / yolo flag matrix.
 	for _, tc := range []struct {
-		flags  []string
-		bypass bool
+		flags []string
+		env   map[string]string
+		want  string
 	}{
-		{[]string{"--yolo"}, true},
-		{[]string{"--yolo=false"}, false},
-		{[]string{"--agent-permission-mode", "bypass"}, true},
-		{[]string{"--agent-approval-mode", "yolo"}, true},
+		{[]string{"--yolo"}, nil, "bypass"},
+		{[]string{"--yolo=false"}, nil, "ask"},
+		{[]string{"--agent-permission-mode", "bypass"}, nil, "bypass"},
+		{[]string{"--agent-permission-mode", "auto-review"}, nil, "auto-review"},
+		{[]string{"--agent-approval-mode", "yolo"}, nil, "bypass"},
+		{[]string{"--agent-approval-mode", "auto-review"}, nil, "auto-review"},
+		{[]string{"--agent-permission-mode", "auto-review", "--yolo=false"}, nil, "ask"},
+		{nil, map[string]string{"DWS_AGENT_PERMISSION_MODE": "auto-review"}, "auto-review"},
+		{nil, map[string]string{"DWS_AGENT_PERMISSION_MODE": "auto_review"}, "auto-review"},
+		{nil, map[string]string{"DWS_AGENT_APPROVAL_MODE": "auto-review"}, "auto-review"},
+		{nil, map[string]string{"DWS_AGENT_APPROVAL_MODE": "auto_review"}, "auto-review"},
 	} {
+		t.Setenv("DWS_AGENT_PERMISSION_MODE", tc.env["DWS_AGENT_PERMISSION_MODE"])
+		t.Setenv("DWS_AGENT_APPROVAL_MODE", tc.env["DWS_AGENT_APPROVAL_MODE"])
 		args := append([]string{"connect", "--channel", "codex", "--dry-run"}, tc.flags...)
 		p, err := execRunnerCommandForTest(t, args...)
-		want := `"permissionMode": "ask"`
-		if tc.bypass {
-			want = `"permissionMode": "bypass"`
-		}
+		want := `"permissionMode": "` + tc.want + `"`
 		if err != nil || !strings.Contains(p, want) {
-			t.Fatalf("%v: got (%s, %v), want %s", tc.flags, p, err, want)
+			t.Fatalf("%v env=%v: got (%s, %v), want %s", tc.flags, tc.env, p, err, want)
 		}
 	}
+	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
+	t.Setenv("DWS_AGENT_APPROVAL_MODE", "")
+	for _, badAuto := range []struct {
+		flags []string
+		env   map[string]string
+	}{
+		{[]string{"--channel", "claudecode", "--agent-permission-mode", "auto-review"}, nil},
+		{[]string{"--channel", "claudecode", "--agent-approval-mode", "auto-review"}, nil},
+		{[]string{"--channel", "qoder"}, map[string]string{"DWS_AGENT_PERMISSION_MODE": "auto-review"}},
+		{[]string{"--channel", "qoder"}, map[string]string{"DWS_AGENT_APPROVAL_MODE": "auto_review"}},
+	} {
+		t.Setenv("DWS_AGENT_PERMISSION_MODE", badAuto.env["DWS_AGENT_PERMISSION_MODE"])
+		t.Setenv("DWS_AGENT_APPROVAL_MODE", badAuto.env["DWS_AGENT_APPROVAL_MODE"])
+		args := append([]string{"connect", "--dry-run"}, badAuto.flags...)
+		if _, err := execRunnerCommandForTest(t, args...); err == nil {
+			t.Fatalf("expected auto-review validation error for %v env=%v", badAuto.flags, badAuto.env)
+		}
+	}
+	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
+	t.Setenv("DWS_AGENT_APPROVAL_MODE", "")
 
 	// Validation error paths.
 	notDir := filepath.Join(t.TempDir(), "file.txt")
@@ -252,6 +279,15 @@ func TestCrossPlatformCoverageRunnerDetectAndConnectValidation(t *testing.T) {
 		t.Fatal("expected invalid env permission mode error")
 	}
 	t.Setenv("DWS_AGENT_PERMISSION_MODE", "")
+	badApprovalCmd := newDevAppRobotConnectCommand(nil)
+	_ = badApprovalCmd.Flags().Set("agent-approval-mode", "bad")
+	if _, err := connectAgentOptionsFromCommand(badApprovalCmd); err == nil {
+		t.Fatal("expected invalid --agent-approval-mode error")
+	}
+	okCmd := newDevAppRobotConnectCommand(nil)
+	if _, err := connectAgentOptionsFromCommand(okCmd); err != nil {
+		t.Fatalf("connectAgentOptionsFromCommand default failed: %v", err)
+	}
 
 	// Mock write rejected; missing owner rejected; direct runRunnerConnect error branches.
 	if _, err := execRunnerCommandForTest(t, "connect", "--channel", "codex", "--mock", "--yes"); err == nil {

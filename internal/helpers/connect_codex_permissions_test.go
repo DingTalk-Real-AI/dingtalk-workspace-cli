@@ -267,3 +267,58 @@ func TestCrossPlatformCoverageCodexSavedPermissionLegacy(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformCoverageCodexVerifyWorkspaceWriteOptionalConfig(t *testing.T) {
+	cwd := t.TempDir()
+	baseParams := func() map[string]any {
+		return map[string]any{
+			"cwd":                   cwd,
+			"approvalPolicy":        "on-request",
+			"approvalsReviewer":     "auto_review",
+			"runtimeWorkspaceRoots": []string{cwd},
+			"sandbox":               "workspace-write",
+		}
+	}
+	resumed, _ := json.Marshal(map[string]any{
+		"cwd":                   cwd,
+		"approvalPolicy":        "on-request",
+		"approvalsReviewer":     "auto_review",
+		"runtimeWorkspaceRoots": []string{cwd},
+		"sandbox": map[string]any{
+			"type":                "workspaceWrite",
+			"writableRoots":       []string{"/tmp"},
+			"networkAccess":       true,
+			"excludeTmpdirEnvVar": false,
+			"excludeSlashTmp":     false,
+		},
+	})
+	// Omitting config.sandbox_workspace_write lets Codex keep local config while still verifying sandbox type & reviewer.
+	if err := verifyCodexResumedPermissions(resumed, baseParams()); err != nil {
+		t.Fatalf("workspace-write without explicit config should succeed: %v", err)
+	}
+	// Empty config without sandbox_workspace_write is also valid.
+	pEmptyCfg := baseParams()
+	pEmptyCfg["config"] = map[string]any{}
+	if err := verifyCodexResumedPermissions(resumed, pEmptyCfg); err != nil {
+		t.Fatalf("workspace-write with empty config should succeed: %v", err)
+	}
+	// Malformed config must fail safely instead of panicking.
+	for _, badCfg := range []any{"not-a-map", map[string]any{"sandbox_workspace_write": "not-a-map"}} {
+		pBad := baseParams()
+		pBad["config"] = badCfg
+		if err := verifyCodexResumedPermissions(resumed, pBad); !errors.Is(err, errCodexSavedPermissions) {
+			t.Fatalf("malformed config %#v: got %v, want errCodexSavedPermissions", badCfg, err)
+		}
+	}
+	// Escalation to dangerFullAccess must still be rejected.
+	escalated, _ := json.Marshal(map[string]any{
+		"cwd":                   cwd,
+		"approvalPolicy":        "on-request",
+		"approvalsReviewer":     "auto_review",
+		"runtimeWorkspaceRoots": []string{cwd},
+		"sandbox":               map[string]any{"type": "dangerFullAccess"},
+	})
+	if err := verifyCodexResumedPermissions(escalated, baseParams()); !errors.Is(err, errCodexSavedPermissions) {
+		t.Fatalf("dangerFullAccess escalation must fail: %v", err)
+	}
+}

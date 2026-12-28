@@ -2174,3 +2174,86 @@ func TestCrossPlatformCoverageRunnerWorkerPassesDeviceStreamSourceID(t *testing.
 		t.Fatalf("empty DeviceID should pass empty SourceID override, got %q", srcEmpty)
 	}
 }
+
+func TestCrossPlatformCoverageRunnerCodexAutoReviewAndInheritedSandboxResume(t *testing.T) {
+	dir := t.TempDir()
+	const threadID = "01a2653c-d1c0-7073-a80a-1e6e238b3099"
+	readResp, _ := json.Marshal(map[string]any{"thread": map[string]string{"id": threadID, "cwd": dir}})
+	resumeResp, _ := json.Marshal(map[string]any{
+		"thread":                map[string]string{"id": threadID},
+		"cwd":                   dir,
+		"runtimeWorkspaceRoots": []string{dir},
+		"approvalPolicy":        "on-request",
+		"approvalsReviewer":     "auto_review",
+		"sandbox": map[string]any{
+			"type":                "workspaceWrite",
+			"writableRoots":       []string{"/tmp"},
+			"networkAccess":       true,
+			"excludeTmpdirEnvVar": false,
+			"excludeSlashTmp":     false,
+		},
+	})
+	f := &codexAppServerForwarder{
+		bin:                   "codex",
+		workDir:               dir,
+		developerInstructions: runnerCodexDeveloperInstructions,
+		initialPermissionMode: "auto-review",
+		sessions:              newCodexThreadSessions(""),
+	}
+	startParams := f.threadParams("")
+	if startParams["approvalPolicy"] != "on-request" || startParams["approvalsReviewer"] != "auto_review" || startParams["sandbox"] != "workspace-write" {
+		t.Fatalf("unexpected startParams: %#v", startParams)
+	}
+	if _, hasConfig := startParams["config"]; hasConfig {
+		t.Fatalf("startParams should inherit local sandbox_workspace_write config, got %#v", startParams["config"])
+	}
+
+	var wire bufferWriteCloser
+	c := unitCodexClient(&wire,
+		codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(2), Result: resumeResp},
+	)
+	resumed, err := f.resumeRunnerThread(t.Context(), c, threadID, runnerTurn{strictID: threadID})
+	if err != nil || resumed != threadID {
+		t.Fatalf("resumeRunnerThread() = (%q, %v), want (%q, nil)", resumed, err, threadID)
+	}
+	var resumeReq struct {
+		Method string         `json:"method"`
+		Params map[string]any `json:"params"`
+	}
+	for _, line := range strings.Split(strings.TrimSpace(wire.String()), "\n") {
+		var req struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &req) == nil && req.Method == "thread/resume" {
+			resumeReq = req
+		}
+	}
+	if resumeReq.Method != "thread/resume" {
+		t.Fatalf("missing thread/resume request in %s", wire.String())
+	}
+	if resumeReq.Params["approvalsReviewer"] != "auto_review" || resumeReq.Params["approvalPolicy"] != "on-request" || resumeReq.Params["sandbox"] != "workspace-write" {
+		t.Fatalf("unexpected resume params: %#v", resumeReq.Params)
+	}
+	if _, hasConfig := resumeReq.Params["config"]; hasConfig {
+		t.Fatalf("resume must not hardcode sandbox_workspace_write override, got %#v", resumeReq.Params["config"])
+	}
+
+	// Escalation or reviewer drift on resume must still fail with PERMISSION_MISMATCH.
+	driftedResp, _ := json.Marshal(map[string]any{
+		"thread":                map[string]string{"id": threadID},
+		"cwd":                   dir,
+		"runtimeWorkspaceRoots": []string{dir},
+		"approvalPolicy":        "on-request",
+		"approvalsReviewer":     "user",
+		"sandbox":               map[string]any{"type": "workspaceWrite", "networkAccess": true},
+	})
+	cDrift := unitCodexClient(&bufferWriteCloser{},
+		codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(2), Result: driftedResp},
+	)
+	if _, err := f.resumeRunnerThread(t.Context(), cDrift, threadID, runnerTurn{strictID: threadID}); !errors.Is(err, resumePermissions) {
+		t.Fatalf("expected resumePermissions on reviewer drift, got %v", err)
+	}
+}

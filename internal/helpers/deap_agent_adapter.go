@@ -197,6 +197,8 @@ func digitalEmployeeOptions(cmd *cobra.Command) (connectAgentOptions, error) {
 		switch strings.ToLower(strings.TrimSpace(mode)) {
 		case "ask":
 			opts.CodexInitialPermissionMode = "ask"
+		case "auto-review", "auto_review":
+			opts.CodexInitialPermissionMode = "auto-review"
 		case "bypass", "yolo":
 			opts.CodexInitialPermissionMode = "bypass"
 		default:
@@ -246,8 +248,8 @@ func digitalEmployeeAgentFlags() []LeafFlag {
 		{Name: "agent-workdir", Usage: "Agent 工作目录；同 dev connect"},
 		{Name: "agent-memory", Kind: LeafBool, Default: "true", Usage: "按员工和会话保留 Agent 上下文"},
 		{Name: "agent-timeout", Kind: LeafInt, Usage: "Agent 每轮超时秒数；0 不限制 Agent 回合，Codex 桌面共享仍受连接和结果等待上限约束"},
-		{Name: "agent-permission-mode", Enum: []string{"ask", "bypass"}, Usage: "Agent 权限模式；Codex 仅初始化新会话，未传默认帮我批准，已有会话跟随 Codex 人工设置；其他 Agent 同 dev connect"},
-		{Name: "agent-approval-mode", Enum: []string{"ask", "yolo"}, Usage: "Agent 审批模式；同 dev connect"},
+		{Name: "agent-permission-mode", Enum: []string{"ask", "auto-review", "bypass"}, Usage: "Agent 权限模式；Codex 仅初始化新会话，未传或 auto-review 为帮我批准，已有会话跟随 Codex 人工设置；其他 Agent 同 dev connect"},
+		{Name: "agent-approval-mode", Enum: []string{"ask", "auto-review", "yolo"}, Usage: "Agent 审批模式；Codex 另支持 auto-review，其他同 dev connect"},
 		{Name: "yolo", Kind: LeafBool, Usage: "显式选择 Agent 最高权限模式"},
 		{Name: "allowed-users", Usage: "其他本地场景的额外 userId 白名单；local_agent 使用 DEAP 已发布可见范围"},
 		{Name: "allowed-groups", Usage: "其他本地场景的群白名单；local_agent 按 DEAP 已发布范围校验发送者"},
@@ -460,7 +462,7 @@ func employeeCodexInitialMode(opts connectAgentOptions) (string, error) {
 		if !opts.Yolo {
 			return "legacy-ask", nil
 		}
-	case "ask", "bypass", "legacy-ask":
+	case "ask", "auto-review", "bypass", "legacy-ask":
 	default:
 		return "", fmt.Errorf("invalid saved Codex permission mode")
 	}

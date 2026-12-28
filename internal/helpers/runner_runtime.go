@@ -1930,11 +1930,9 @@ func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *c
 	delete(params, "developerInstructions")
 	params["threadId"] = threadID
 	// Preserve the saved path spelling while verifying the same physical workspace.
+	// Inherit the user's local sandbox_workspace_write settings symmetrically with thread/start.
 	params["cwd"] = saved.Thread.Cwd
 	params["runtimeWorkspaceRoots"] = []string{saved.Thread.Cwd}
-	params["config"] = map[string]any{"sandbox_workspace_write": map[string]any{
-		"writable_roots": []string{}, "network_access": false, "exclude_tmpdir_env_var": true, "exclude_slash_tmp": true,
-	}}
 	return params, nil
 }
 

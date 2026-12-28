@@ -137,3 +137,131 @@ func TestEmployeeCodexPermissionInheritanceLive(t *testing.T) {
 		t.Logf("thread=%s sandbox=%s approval=%s reviewer=%s preserved", thread, tc.mode, tc.policy, tc.reviewer)
 	}
 }
+
+// 离线真机协议验证：在隔离 CODEX_HOME 中开启 sandbox_workspace_write.network_access = true，
+// 验证 Runner 的 auto-review 首轮与跨进程 resume 均保持 auto_review + networkAccess=true，
+// 且原会话被改为 dangerFullAccess 时 resume 仍强制收敛回 workspaceWrite。
+func TestRunnerCodexAutoReviewAndNetworkResumeProtocolLive(t *testing.T) {
+	if os.Getenv("DWS_RUNNER_CODEX_LIVE") != "1" {
+		t.Skip("requires local Codex")
+	}
+	bin, err := exec.LookPath("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexHome := t.TempDir()
+	cfg := "[sandbox_workspace_write]\nnetwork_access = true\nexclude_tmpdir_env_var = false\nexclude_slash_tmp = false\n"
+	if err := os.WriteFile(codexHome+"/config.toml", []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", codexHome)
+	work := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	open := func() *codexAppServerClient {
+		c, err := newCodexAppServerClient(ctx, bin, nil, work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.initialize(ctx); err != nil {
+			c.close()
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	f := &codexAppServerForwarder{
+		bin:                   bin,
+		workDir:               work,
+		developerInstructions: runnerCodexDeveloperInstructions,
+		initialPermissionMode: "auto-review",
+		sessions:              newCodexThreadSessions(""),
+	}
+
+	c1 := open()
+	startID := c1.requestID()
+	if err := c1.send(map[string]any{"id": startID, "method": "thread/start", "params": f.threadParams("")}); err != nil {
+		c1.close()
+		t.Fatal(err)
+	}
+	startRaw, err := c1.waitResponse(ctx, startID)
+	if err != nil {
+		c1.close()
+		t.Fatal(err)
+	}
+	var startRes struct {
+		Thread   struct{ ID string } `json:"thread"`
+		Approval string              `json:"approvalPolicy"`
+		Reviewer string              `json:"approvalsReviewer"`
+		Sandbox  struct {
+			Type          string `json:"type"`
+			NetworkAccess bool   `json:"networkAccess"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(startRaw, &startRes); err != nil || startRes.Thread.ID == "" {
+		c1.close()
+		t.Fatalf("start parse failed: %v raw=%s", err, startRaw)
+	}
+	if startRes.Approval != "on-request" || startRes.Reviewer != "auto_review" || startRes.Sandbox.Type != "workspaceWrite" || !startRes.Sandbox.NetworkAccess {
+		c1.close()
+		t.Fatalf("unexpected start permissions: %+v", startRes)
+	}
+	// Persist rollout via settings update (including an attempted escalation to dangerFullAccess).
+	updID := c1.requestID()
+	if err := c1.send(map[string]any{
+		"id": updID, "method": "thread/settings/update",
+		"params": map[string]any{"threadId": startRes.Thread.ID, "sandboxPolicy": map[string]string{"type": "dangerFullAccess"}, "approvalPolicy": "never", "approvalsReviewer": "user"},
+	}); err != nil {
+		c1.close()
+		t.Fatal(err)
+	}
+	if _, err := c1.waitResponse(ctx, updID); err != nil {
+		c1.close()
+		t.Fatal(err)
+	}
+	c1.close()
+
+	// Process 2: Runner resumes the same thread; must enforce auto_review + workspaceWrite AND keep networkAccess=true.
+	c2 := open()
+	defer c2.close()
+	params, err := f.runnerResumeParams(ctx, c2, startRes.Thread.ID)
+	if err != nil {
+		t.Fatalf("runnerResumeParams failed: %v", err)
+	}
+	resumeID := c2.requestID()
+	if err := c2.send(map[string]any{"id": resumeID, "method": "thread/resume", "params": params}); err != nil {
+		t.Fatal(err)
+	}
+	resumeRaw, err := c2.waitResponse(ctx, resumeID)
+	if err != nil {
+		t.Fatalf("thread/resume failed: %v", err)
+	}
+	if err := verifyCodexResumedPermissions(resumeRaw, params); err != nil {
+		t.Fatalf("verifyCodexResumedPermissions failed: %v raw=%s", err, resumeRaw)
+	}
+	var resumeRes struct {
+		Thread   struct{ ID string } `json:"thread"`
+		Approval string              `json:"approvalPolicy"`
+		Reviewer string              `json:"approvalsReviewer"`
+		Sandbox  struct {
+			Type                string `json:"type"`
+			NetworkAccess       bool   `json:"networkAccess"`
+			ExcludeTmpdirEnvVar bool   `json:"excludeTmpdirEnvVar"`
+			ExcludeSlashTmp     bool   `json:"excludeSlashTmp"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(resumeRaw, &resumeRes); err != nil {
+		t.Fatal(err)
+	}
+	if resumeRes.Thread.ID != startRes.Thread.ID ||
+		resumeRes.Approval != "on-request" ||
+		resumeRes.Reviewer != "auto_review" ||
+		resumeRes.Sandbox.Type != "workspaceWrite" ||
+		!resumeRes.Sandbox.NetworkAccess ||
+		resumeRes.Sandbox.ExcludeTmpdirEnvVar ||
+		resumeRes.Sandbox.ExcludeSlashTmp {
+		t.Fatalf("unexpected resumed permissions: %+v", resumeRes)
+	}
+	t.Logf("live verified: thread=%s reviewer=%s sandbox=%s networkAccess=%v", resumeRes.Thread.ID, resumeRes.Reviewer, resumeRes.Sandbox.Type, resumeRes.Sandbox.NetworkAccess)
+}
