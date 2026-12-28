@@ -151,8 +151,22 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 	case "ok-session-sync":
 		fmt.Println(`{"type":"system","subtype":"init","session_id":"qoder-init-1"}`)
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-real-2","result":"synced-ok"}`)
+	case "ok-session-match":
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"qoder-real-2"}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-real-2","result":"matched-ok"}`)
 	case "ok-session-drift":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"leaked-delta"}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","sessionId":"drifted-session-99","result":"drifted-ok"}`)
+	case "strict-init-b-result-a":
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"wrong-session-b"}`)
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"wrong-delta"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-real-2","result":"spoofed-a"}`)
+	case "strict-buffer-then-verify":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"text","text":"buffered-part"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","session_id":"qoder-real-2","result":"verified-ok"}`)
+	case "strict-no-sid-acc":
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"acc-only-strict"}]}}`)
+		fmt.Println(`{"type":"result","subtype":"success","result":""}`)
 	case "ok-session-invalid":
 		fmt.Println(`{"type":"result","subtype":"success","session_id":"bad/session id","result":"invalid-sid-ok"}`)
 	}
@@ -760,8 +774,9 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 		sessions.set("conv-sync", "qoder-real-2")
 
 		// Turn 2 resumes the synced CLI session ID.
+		t.Setenv("DWS_QODER_HELPER_MODE", "ok-session-match")
 		reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t2", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(agentProgress) {})
-		if err != nil || reply != "synced-ok" || extID != "qoder-real-2" {
+		if err != nil || reply != "matched-ok" || extID != "qoder-real-2" {
 			t.Fatalf("turn2 strict resume: reply=%q extID=%q err=%v", reply, extID, err)
 		}
 		if len(seenArgs) != 2 || !slices.Contains(seenArgs[1], "--resume") || !slices.Contains(seenArgs[1], "qoder-real-2") {
@@ -775,14 +790,58 @@ func TestCrossPlatformCoverageQoderStreamOutcomes(t *testing.T) {
 			t.Fatalf("turn3 invalid sid: reply=%q extID=%q err=%v", reply, extID, err)
 		}
 
-		// Strict resume rejects CLI session drift without overwriting stored session.
+		// Strict resume rejects CLI session drift (even when tool/assistant frames arrived
+		// before the conflicting result frame) without emitting any progress/delta or overwriting session.
+		var leakedEvents []agentProgress
 		t.Setenv("DWS_QODER_HELPER_MODE", "ok-session-drift")
-		_, _, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(agentProgress) {})
+		_, _, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(p agentProgress) {
+			leakedEvents = append(leakedEvents, p)
+		})
 		if !errors.Is(err, errRunnerResumeStrictFailed) {
 			t.Fatalf("strict drift err = %v, want errRunnerResumeStrictFailed", err)
 		}
+		if len(leakedEvents) != 0 {
+			t.Fatalf("strict drift leaked progress events before mismatch: %+v", leakedEvents)
+		}
 		if sessions.current("conv-sync") != "qoder-real-2" {
 			t.Fatalf("strict drift overwrote session: got=%q", sessions.current("conv-sync"))
+		}
+
+		// Strict resume fails immediately when init frame reports B even if a later
+		// result frame claims A, emitting zero progress/delta and preserving session mapping.
+		leakedEvents = nil
+		t.Setenv("DWS_QODER_HELPER_MODE", "strict-init-b-result-a")
+		_, _, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4b", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(p agentProgress) {
+			leakedEvents = append(leakedEvents, p)
+		})
+		if !errors.Is(err, errRunnerResumeStrictFailed) {
+			t.Fatalf("strict init-B result-A err = %v, want errRunnerResumeStrictFailed", err)
+		}
+		if len(leakedEvents) != 0 {
+			t.Fatalf("strict init-B result-A leaked progress events: %+v", leakedEvents)
+		}
+		if sessions.current("conv-sync") != "qoder-real-2" {
+			t.Fatalf("strict init-B result-A modified session: got=%q", sessions.current("conv-sync"))
+		}
+
+		// Strict resume flushes buffered tool/delta events once an authoritative matching session_id arrives.
+		var verifiedEvents []agentProgress
+		t.Setenv("DWS_QODER_HELPER_MODE", "strict-buffer-then-verify")
+		reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4c", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(p agentProgress) {
+			verifiedEvents = append(verifiedEvents, p)
+		})
+		if err != nil || reply != "verified-ok" || extID != "qoder-real-2" {
+			t.Fatalf("strict buffered verify: reply=%q extID=%q err=%v", reply, extID, err)
+		}
+		if len(verifiedEvents) == 0 {
+			t.Fatal("strict buffered verify should flush progress after matching session_id")
+		}
+
+		// Strict resume without any session_id in frames still preserves accumulated text fallback.
+		t.Setenv("DWS_QODER_HELPER_MODE", "strict-no-sid-acc")
+		reply, extID, err = w.forwardTurn(context.Background(), "conv-sync", "qoder-real-2", runnerClaimedTask{TaskID: "t4d", Operation: runnerOpELTaskV1, ResumeStrict: true}, func(agentProgress) {})
+		if err != nil || reply != "acc-only-strict" || extID != "qoder-real-2" {
+			t.Fatalf("strict no-sid acc fallback: reply=%q extID=%q err=%v", reply, extID, err)
 		}
 
 		// Strict resume failure preserves session mapping instead of resetting it,

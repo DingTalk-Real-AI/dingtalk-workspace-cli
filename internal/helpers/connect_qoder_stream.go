@@ -239,6 +239,10 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	var acc strings.Builder
 	finalText := ""
 	observedSessionID := ""
+	strictSessionVerified := turn.strictID == ""
+	strictSessionMismatch := false
+	var pendingToolLines []string
+	var pendingDeltas []string
 	sawResult := false
 	resultFailed := false
 	resultErrText := ""
@@ -263,15 +267,41 @@ readLoop:
 			if line == "" || !strings.HasPrefix(line, "{") {
 				continue
 			}
-			tools.handleJSON(line)
 			if sid := extractQoderSessionID(line); sid != "" {
+				if turn.strictID != "" && sid != turn.strictID {
+					strictSessionMismatch = true
+					_ = cmd.Process.Kill()
+					break readLoop
+				}
 				observedSessionID = sid
+				if !strictSessionVerified {
+					strictSessionVerified = true
+					for _, buffered := range pendingToolLines {
+						tools.handleJSON(buffered)
+					}
+					pendingToolLines = nil
+					for _, buffered := range pendingDeltas {
+						acc.WriteString(buffered)
+						if onDelta != nil {
+							onDelta(brandReply(f.name, acc.String()))
+						}
+					}
+					pendingDeltas = nil
+				}
 			}
 			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
-			if delta != "" {
-				acc.WriteString(delta)
-				if onDelta != nil {
-					onDelta(brandReply(f.name, acc.String()))
+			if strictSessionVerified {
+				tools.handleJSON(line)
+				if delta != "" {
+					acc.WriteString(delta)
+					if onDelta != nil {
+						onDelta(brandReply(f.name, acc.String()))
+					}
+				}
+			} else {
+				pendingToolLines = append(pendingToolLines, line)
+				if delta != "" {
+					pendingDeltas = append(pendingDeltas, delta)
 				}
 			}
 			if isResult {
@@ -333,6 +363,10 @@ readLoop:
 	if ctx.Err() != nil {
 		return fail(ctx.Err().Error(), ctx.Err())
 	}
+	if strictSessionMismatch {
+		toolErr = errRunnerResumeStrictFailed
+		return "", errRunnerResumeStrictFailed
+	}
 	if sawResult && !resultFailed && waitErr != nil {
 		if killedAfterResult || (errors.Is(waitErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success()) {
 			waitErr = nil
@@ -374,6 +408,11 @@ readLoop:
 	}
 
 	if finalText == "" {
+		if !strictSessionVerified {
+			for _, buffered := range pendingDeltas {
+				acc.WriteString(buffered)
+			}
+		}
 		finalText = strings.TrimSpace(acc.String())
 	}
 	if agentReplyIsError(finalText) {
@@ -381,14 +420,8 @@ readLoop:
 		resetIfAllowed()
 		return backendReply(ctx, finalText)
 	}
-	if observedSessionID != "" {
-		if turn.strictID != "" && observedSessionID != turn.strictID {
-			toolErr = errRunnerResumeStrictFailed
-			return "", errRunnerResumeStrictFailed
-		}
-		if f.sessions != nil {
-			f.sessions.set(convID, observedSessionID)
-		}
+	if observedSessionID != "" && f.sessions != nil {
+		f.sessions.set(convID, observedSessionID)
 	}
 	if finalText == "" {
 		return "（本地 agent 无文本输出）", nil
