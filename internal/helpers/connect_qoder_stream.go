@@ -51,8 +51,20 @@ type qoderStreamForwarder struct {
 	model              string
 	yolo               bool
 	sessions           *convSessions
+	confirmed          *convSessions
 
 	mu sync.Mutex
+}
+
+func newQoderConfirmedSessions(sessions *convSessions) *convSessions {
+	if sessions == nil {
+		return nil
+	}
+	confirmedPath := ""
+	if sessions.path != "" {
+		confirmedPath = sessions.path + ".confirmed"
+	}
+	return newConvSessions(confirmedPath)
 }
 
 func newQoderStreamForwarder(name, bin string, env []string, timeout time.Duration, opts connectAgentOptions, sessions *convSessions) forwarder {
@@ -66,6 +78,7 @@ func newQoderStreamForwarder(name, bin string, env []string, timeout time.Durati
 		model:              opts.Model,
 		yolo:               opts.Yolo,
 		sessions:           sessions,
+		confirmed:          newQoderConfirmedSessions(sessions),
 	}
 }
 
@@ -127,8 +140,8 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 		streamArgv := append([]string{}, argv...)
 		stream := &execForwarder{name: f.name, argv: argv, streamArgv: streamArgv, parser: "qoder", env: f.env, workDir: f.cwd(), timeout: f.timeout}
 		answer, err := stream.forwardProgress(ctx, convID, text, emit)
-		if err != nil && f.sessions != nil {
-			f.sessions.reset(convID)
+		if err != nil {
+			f.resetSession(convID)
 		}
 		return answer, err
 	}
@@ -146,9 +159,7 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 		return backendReply(ctx, reply)
 	}
 	if err != nil {
-		if f.sessions != nil {
-			f.sessions.reset(convID)
-		}
+		f.resetSession(convID)
 		if f.privateDiagnostics {
 			return "", fmt.Errorf("本地 %s agent 附件调用失败：agent_process_exit", f.name)
 		}
@@ -170,13 +181,24 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return "", ctx.Err()
 	}
 
+	turn, _ := runnerTurnFrom(ctx)
+	if turn.strictID != "" && (f.confirmed == nil || f.confirmed.current(convID) != turn.strictID) {
+		return "", errRunnerResumeStrictFailed
+	}
+
 	tools := agentToolProgress{emit: agentProgressSink(ctx)}
 	var toolErr error
 	defer func() { tools.finish(agentToolEndStatus(ctx, toolErr)) }()
 
+	resetIfAllowed := func() {
+		if turn.strictID == "" {
+			f.resetSession(convID)
+		}
+	}
+
 	fail := func(msg string, err error) (string, error) {
 		toolErr = err
-		f.resetSession(convID)
+		resetIfAllowed()
 		if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
 			return "", failure
 		}
@@ -189,7 +211,13 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return "", fmt.Errorf("本地 %s agent 调用失败：%s: %w", f.name, truncateRunes(msg, 300), err)
 	}
 
-	cmd := qoderExecCommandContext(ctx, f.bin, f.turnArgs(convID)...)
+	var args []string
+	if confirmedID := f.confirmedSessionID(convID); confirmedID != "" {
+		args = append(f.commandArgs(), "--resume", confirmedID)
+	} else {
+		args = f.turnArgs(convID)
+	}
+	cmd := qoderExecCommandContext(ctx, f.bin, args...)
 	cmd.WaitDelay = qoderWaitDelay
 	cmd.Dir = f.cwd()
 	cmd.Env = append(os.Environ(), f.env...)
@@ -227,6 +255,10 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 
 	var acc strings.Builder
 	finalText := ""
+	observedSessionID := ""
+	sessionConflict := false
+	strictSessionVerified := false
+	strictSessionMismatch := false
 	sawResult := false
 	resultFailed := false
 	resultErrText := ""
@@ -251,11 +283,32 @@ readLoop:
 			if line == "" || !strings.HasPrefix(line, "{") {
 				continue
 			}
-			tools.handleJSON(line)
-			delta, final, errText, isResult, isErr := parseQoderStreamLine(line)
+			sid, sidPresent, sidValid := parseQoderSessionID(line)
+			if turn.strictID != "" && sidPresent && (!sidValid || sid != turn.strictID) {
+				strictSessionMismatch = true
+				_ = cmd.Process.Kill()
+				break readLoop
+			}
+			delta, final, errText, isResult, isErr, isAuthSessionFrame := parseQoderStreamLine(line)
+			if isAuthSessionFrame && sidPresent {
+				if !sidValid {
+					sessionConflict = true
+					observedSessionID = ""
+				} else if !sessionConflict {
+					observedSessionID = sid
+					if turn.strictID != "" {
+						strictSessionVerified = true
+					}
+				}
+			}
+			// In strict resume mode, never emit intermediate tool/answer callbacks
+			// before the terminal frame passes session verification.
+			if turn.strictID == "" {
+				tools.handleJSON(line)
+			}
 			if delta != "" {
 				acc.WriteString(delta)
-				if onDelta != nil {
+				if turn.strictID == "" && onDelta != nil {
 					onDelta(brandReply(f.name, acc.String()))
 				}
 			}
@@ -318,6 +371,10 @@ readLoop:
 	if ctx.Err() != nil {
 		return fail(ctx.Err().Error(), ctx.Err())
 	}
+	if strictSessionMismatch {
+		toolErr = errRunnerResumeStrictFailed
+		return "", errRunnerResumeStrictFailed
+	}
 	if sawResult && !resultFailed && waitErr != nil {
 		if killedAfterResult || (errors.Is(waitErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success()) {
 			waitErr = nil
@@ -332,7 +389,7 @@ readLoop:
 			toolErr = errors.New("agent_result_failed")
 		}
 		tools.finish("failed")
-		f.resetSession(convID)
+		resetIfAllowed()
 		return backendReply(ctx, resultErrText)
 	}
 	if resultFailed || waitErr != nil {
@@ -363,8 +420,24 @@ readLoop:
 	}
 	if agentReplyIsError(finalText) {
 		tools.finish("failed")
-		f.resetSession(convID)
+		resetIfAllowed()
 		return backendReply(ctx, finalText)
+	}
+	if turn.strictID != "" && !strictSessionVerified {
+		toolErr = errRunnerResumeStrictFailed
+		return "", errRunnerResumeStrictFailed
+	}
+	if sessionConflict {
+		if turn.omitExternalSessionID != nil {
+			*turn.omitExternalSessionID = true
+		}
+	} else if observedSessionID != "" {
+		if f.confirmed != nil {
+			f.confirmed.set(convID, observedSessionID)
+		}
+		if f.sessions != nil {
+			f.sessions.set(convID, observedSessionID)
+		}
 	}
 	if finalText == "" {
 		return "（本地 agent 无文本输出）", nil
@@ -372,9 +445,19 @@ readLoop:
 	return brandReply(f.name, finalText), nil
 }
 
+func (f *qoderStreamForwarder) confirmedSessionID(convID string) string {
+	if f.confirmed == nil {
+		return ""
+	}
+	return f.confirmed.current(convID)
+}
+
 func (f *qoderStreamForwarder) resetSession(convID string) {
 	if f.sessions != nil {
 		f.sessions.reset(convID)
+	}
+	if f.confirmed != nil {
+		f.confirmed.reset(convID)
 	}
 }
 
@@ -421,26 +504,76 @@ func (f *qoderStreamForwarder) cwd() string {
 	return f.workDir
 }
 
-func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr bool) {
+func parseQoderSessionID(line string) (id string, present, valid bool) {
+	dec := json.NewDecoder(strings.NewReader(line))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return "", false, false
+	}
+	for dec.More() {
+		kTok, err := dec.Token()
+		if err != nil {
+			return "", false, false
+		}
+		key := kTok.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return "", false, false
+		}
+		if key != "session_id" && key != "sessionId" {
+			continue
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" || trimmed == "null" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return "", true, false
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		clean, err := validateRunnerResumeSessionID(s)
+		if err != nil {
+			return "", true, false
+		}
+		if present && id != clean {
+			return "", true, false
+		}
+		id = clean
+		present = true
+		valid = true
+	}
+	if _, err := dec.Token(); err != nil {
+		return "", false, false
+	}
+	return id, present, valid
+}
+
+func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr, isAuthSessionFrame bool) {
 	var head streamJSONHeader
 	if json.Unmarshal([]byte(line), &head) != nil {
-		return "", "", "", false, false
+		return "", "", "", false, false, false
 	}
 	switch head.Type {
+	case "system":
+		return "", "", "", false, false, head.Subtype == "init"
 	case "assistant":
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return t + "\n\n", "", "", false, false
+			return t + "\n\n", "", "", false, false, false
 		}
 	case "result":
 		if head.IsError || (head.Subtype != "" && head.Subtype != "success") {
-			return "", "", extractStreamJSONErrorText(line), true, true
+			return "", "", extractStreamJSONErrorText(line), true, true, true
 		}
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return "", t, "", true, false
+			return "", t, "", true, false, true
 		}
-		return "", extractStreamJSONResultText(line), "", true, false
+		return "", extractStreamJSONResultText(line), "", true, false, true
 	case "error":
-		return "", "", extractStreamJSONErrorText(line), false, true
+		return "", "", extractStreamJSONErrorText(line), false, true, false
 	}
-	return "", "", "", false, false
+	return "", "", "", false, false, false
 }
