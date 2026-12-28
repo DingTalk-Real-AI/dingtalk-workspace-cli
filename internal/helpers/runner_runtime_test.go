@@ -1434,20 +1434,26 @@ func TestCrossPlatformCoverageRunnerSessionRoundTripAndStrictResume(t *testing.T
 		t.Fatalf("strict mismatch completion = %+v, want RESUME_FAILED", comp7)
 	}
 
-	// A previous writer releases the same thread. Retry only the handshake.
+	// A previous writer releases the same thread after the 750ms probe.
+	// Retry only the handshake, never the turn.
 	var wire bufferWriteCloser
+	busy := &codexRPCError{Code: -32600, Message: "thread private already has an active writer"}
 	c := unitCodexClient(&wire,
 		codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(`{}`)},
 		codexRPCMessage{ID: codexIntPtr(2), Result: readResp},
-		codexRPCMessage{ID: codexIntPtr(3), Error: &codexRPCError{Code: -32600, Message: "thread private already has an active writer"}},
+		codexRPCMessage{ID: codexIntPtr(3), Error: busy},
 		codexRPCMessage{ID: codexIntPtr(4), Result: readResp},
-		codexRPCMessage{ID: codexIntPtr(5), Result: resumeResp},
+		codexRPCMessage{ID: codexIntPtr(5), Error: busy},
+		codexRPCMessage{ID: codexIntPtr(6), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(7), Error: busy},
+		codexRPCMessage{ID: codexIntPtr(8), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(9), Result: resumeResp},
 		codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"` + threadID + `","turn":{"status":"completed","items":[{"type":"agentMessage","text":"ok"}]}}`)})
 	testseam.Swap(t, &codexNewAppServerClient, func(context.Context, string, []string, string) (*codexAppServerClient, error) { return c, nil })
 	task := runnerClaimedTask{TaskID: "t8", AssignmentID: "a8", SessionKey: "conv-8", Instruction: "continue", ResumeSessionID: threadID, ResumeStrict: true}
 	w.executeTask(t.Context(), task)
 	if comp := <-bridge.completeCh; comp.Status != "completed" || comp.Meta.ExternalSessionID != threadID ||
-		strings.Count(wire.String(), "thread/read") != 2 || strings.Count(wire.String(), "thread/resume") != 2 ||
+		strings.Count(wire.String(), "thread/read") != 4 || strings.Count(wire.String(), "thread/resume") != 4 ||
 		strings.Count(wire.String(), "turn/start") != 1 || strings.Contains(wire.String(), "thread/start") {
 		t.Fatalf("resume after release: %+v, %s", comp, wire.String())
 	}
@@ -1731,7 +1737,7 @@ func TestCrossPlatformCoverageRunnerCodexResumeFailures(t *testing.T) {
 		want               *runnerCodexResumeError
 		attempts           int
 	}{
-		{"busy", nil, busy, resumeBusy, 3},
+		{"busy", nil, busy, resumeBusy, 4},
 		{"loading", loading, nil, resumeNotLoaded, 3},
 		{"missing", &codexRPCError{Message: "thread not found: private"}, nil, resumeMissing, 1},
 		{"read", &codexRPCError{Message: "private"}, nil, resumeUnreadable, 1},
@@ -1754,6 +1760,29 @@ func TestCrossPlatformCoverageRunnerCodexResumeFailures(t *testing.T) {
 				if id != "" || err != tc.want || !errors.Is(err, errRunnerResumeStrictFailed) ||
 					strings.Count(wire.String(), "thread/read") != tc.attempts || strings.Contains(err.Error(), "private") {
 					t.Fatalf("got %q %v, wire %s", id, err, wire.String())
+				}
+			})
+		})
+	}
+	for _, tc := range []struct {
+		name, strictID string
+		want           error
+	}{
+		{"automatic keeps shorter window", "", resumeBusy},
+		{"deadline during last wait", "private", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var wire bufferWriteCloser
+				var frames []codexRPCMessage
+				for i := range 3 {
+					frames = append(frames, codexRPCMessage{ID: codexIntPtr(2*i + 1), Result: read}, codexRPCMessage{ID: codexIntPtr(2*i + 2), Error: busy})
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				_, err := f.resumeRunnerThread(ctx, unitCodexClient(&wire, frames...), "private", runnerTurn{strictID: tc.strictID})
+				if err != tc.want || strings.Count(wire.String(), "thread/read") != 3 {
+					t.Fatalf("got %v, wire %s", err, wire.String())
 				}
 			})
 		})

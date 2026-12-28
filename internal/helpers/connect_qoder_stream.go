@@ -168,6 +168,12 @@ func (f *qoderStreamForwarder) forwardWithAttachments(ctx context.Context, convI
 	return "（本地 agent 无文本输出）", nil
 }
 
+// Only fixed labels cross the runner boundary. Never wrap CLI output or
+// include paths, prompts or session IDs in a receipt.
+type qoderRunnerFailure string
+
+func (e qoderRunnerFailure) Error() string { return "Qoder [" + string(e) + "]" }
+
 func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text string, onDelta func(string)) (string, error) {
 	ctx, cancel := applyTimeout(ctx, f.timeout)
 	defer cancel()
@@ -181,7 +187,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		return "", ctx.Err()
 	}
 
-	turn, _ := runnerTurnFrom(ctx)
+	turn, runner := runnerTurnFrom(ctx)
 	if turn.strictID != "" && (f.confirmed == nil || f.confirmed.current(convID) != turn.strictID) {
 		return "", errRunnerResumeStrictFailed
 	}
@@ -196,7 +202,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		}
 	}
 
-	fail := func(msg string, err error) (string, error) {
+	fail := func(reason qoderRunnerFailure, msg string, err error) (string, error) {
 		toolErr = err
 		resetIfAllowed()
 		if failure := runnerTurnFailure(ctx, msg, err); failure != nil {
@@ -204,6 +210,14 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
+		}
+		if runner {
+			if reason == "PROCESS_EXIT" || reason == "MISSING_RESULT" {
+				if status, ok := runnerBackendFailure(msg).(runnerBackendStatus); ok {
+					return "", status
+				}
+			}
+			return "", reason
 		}
 		if f.privateDiagnostics {
 			return "", fmt.Errorf("本地 %s agent 调用失败：agent_process_exit", f.name)
@@ -224,7 +238,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	cmd.Stdin = strings.NewReader(text)
 	pr, pw, err := qoderPipe()
 	if err != nil {
-		return fail(err.Error(), err)
+		return fail("START_FAILED", err.Error(), err)
 	}
 	cmd.Stdout = pw
 	var stderrBuf strings.Builder
@@ -232,7 +246,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	if err := cmd.Start(); err != nil {
 		_ = pr.Close()
 		_ = pw.Close()
-		return fail(err.Error(), err)
+		return fail("START_FAILED", err.Error(), err)
 	}
 	_ = pw.Close()
 
@@ -260,7 +274,7 @@ func (f *qoderStreamForwarder) forwardStream(ctx context.Context, convID, text s
 	strictSessionVerified := false
 	strictSessionMismatch := false
 	sawResult := false
-	resultFailed := false
+	var resultFailure qoderRunnerFailure
 	resultErrText := ""
 	eof := false
 	var drainTimer *time.Timer
@@ -289,7 +303,7 @@ readLoop:
 				_ = cmd.Process.Kill()
 				break readLoop
 			}
-			delta, final, errText, isResult, isErr, isAuthSessionFrame := parseQoderStreamLine(line)
+			delta, final, errText, isResult, failure, isAuthSessionFrame := parseQoderStreamLine(line)
 			if isAuthSessionFrame && sidPresent {
 				if !sidValid {
 					sessionConflict = true
@@ -315,12 +329,14 @@ readLoop:
 			if isResult {
 				sawResult = true
 			}
-			if (isResult || isErr) && drainTimer == nil {
+			if (isResult || failure != "") && drainTimer == nil {
 				drainTimer = time.NewTimer(qoderResultDrainGrace)
 				drainC = drainTimer.C
 			}
-			if isErr {
-				resultFailed = true
+			if failure != "" {
+				if isResult || resultFailure == "" {
+					resultFailure = failure
+				}
 				if errText != "" {
 					resultErrText = errText
 				}
@@ -349,6 +365,7 @@ readLoop:
 		_ = cmd.Process.Kill()
 	}
 	var waitErr error
+	resultFailed := resultFailure != ""
 	killedAfterResult := false
 	if (sawResult || resultFailed) && ctx.Err() == nil && !(eof && scanErr != nil) {
 		waitCh := make(chan error, 1)
@@ -369,7 +386,7 @@ readLoop:
 		waitErr = cmd.Wait()
 	}
 	if ctx.Err() != nil {
-		return fail(ctx.Err().Error(), ctx.Err())
+		return fail("", ctx.Err().Error(), ctx.Err())
 	}
 	if strictSessionMismatch {
 		toolErr = errRunnerResumeStrictFailed
@@ -382,7 +399,7 @@ readLoop:
 	}
 	toolErr = waitErr
 	if eof && scanErr != nil {
-		return fail(scanErr.Error(), scanErr)
+		return fail("STREAM_READ_FAILED", scanErr.Error(), scanErr)
 	}
 	if resultFailed && agentReplyIsError(resultErrText) {
 		if toolErr == nil {
@@ -404,7 +421,10 @@ readLoop:
 		if msg == "" {
 			msg = err.Error()
 		}
-		return fail(msg, err)
+		if !resultFailed {
+			resultFailure = "PROCESS_EXIT"
+		}
+		return fail(resultFailure, msg, err)
 	}
 	if !sawResult {
 		err := errors.New("qoder_missing_result")
@@ -412,7 +432,7 @@ readLoop:
 		if msg == "" {
 			msg = "Qoder stream-json 未返回终态 result"
 		}
-		return fail(msg, err)
+		return fail("MISSING_RESULT", msg, err)
 	}
 
 	if finalText == "" {
@@ -552,28 +572,31 @@ func parseQoderSessionID(line string) (id string, present, valid bool) {
 	return id, present, valid
 }
 
-func parseQoderStreamLine(line string) (delta, final, errText string, isResult, isErr, isAuthSessionFrame bool) {
+func parseQoderStreamLine(line string) (delta, final, errText string, isResult bool, failure qoderRunnerFailure, isAuthSessionFrame bool) {
 	var head streamJSONHeader
 	if json.Unmarshal([]byte(line), &head) != nil {
-		return "", "", "", false, false, false
+		return "", "", "", false, "", false
 	}
 	switch head.Type {
 	case "system":
-		return "", "", "", false, false, head.Subtype == "init"
+		return "", "", "", false, "", head.Subtype == "init"
 	case "assistant":
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return t + "\n\n", "", "", false, false, false
+			return t + "\n\n", "", "", false, "", false
 		}
 	case "result":
+		if head.Subtype == "error_max_turns" {
+			return "", "", extractStreamJSONErrorText(line), true, "MAX_TURNS", true
+		}
 		if head.IsError || (head.Subtype != "" && head.Subtype != "success") {
-			return "", "", extractStreamJSONErrorText(line), true, true, true
+			return "", "", extractStreamJSONErrorText(line), true, "RESULT_FAILED", true
 		}
 		if t := extractStreamJSONMessageText(line); t != "" {
-			return "", t, "", true, false, true
+			return "", t, "", true, "", true
 		}
-		return "", extractStreamJSONResultText(line), "", true, false, true
+		return "", extractStreamJSONResultText(line), "", true, "", true
 	case "error":
-		return "", "", extractStreamJSONErrorText(line), false, true, false
+		return "", "", extractStreamJSONErrorText(line), false, "ERROR_FRAME", false
 	}
-	return "", "", "", false, false, false
+	return "", "", "", false, "", false
 }

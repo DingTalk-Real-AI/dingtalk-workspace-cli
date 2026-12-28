@@ -65,6 +65,12 @@ func TestQoderStreamHelperProcess(t *testing.T) {
 	case "nonzero-stderr":
 		fmt.Fprintln(os.Stderr, "private-stderr-detail")
 		os.Exit(1)
+	case "max-turns":
+		fmt.Println(`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"private-turn-detail"}`)
+		os.Exit(1)
+	case "stderr-backend":
+		fmt.Fprintln(os.Stderr, "API Error: 429 private-stderr-detail")
+		os.Exit(1)
 	case "nonzero-silent":
 		os.Exit(1)
 	case "missing-result-partial":
@@ -199,6 +205,49 @@ func swapQoderHelperProcess(t *testing.T, mode string) {
 		cmdArgs := append([]string{"-test.run=^TestQoderStreamHelperProcess$", "--"}, args...)
 		return exec.CommandContext(ctx, os.Args[0], cmdArgs...)
 	})
+}
+
+func TestCrossPlatformCoverageRunnerQoderFailureReceipt(t *testing.T) {
+	for _, tc := range []struct{ mode, reason string }{
+		{"start", "START_FAILED"},
+		{"oversize", "STREAM_READ_FAILED"},
+		{"result-object-error-zero", "RESULT_FAILED"},
+		{"max-turns", "MAX_TURNS"},
+		{"error-frame-only", "ERROR_FRAME"},
+		{"nonzero-stderr", "PROCESS_EXIT"},
+		{"missing-result-partial", "MISSING_RESULT"},
+		{"stderr-backend", "RATE_LIMITED"},
+		{"result-backend-nonzero", "RATE_LIMITED"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("DWS_CONFIG_DIR", dir)
+			f := &qoderStreamForwarder{name: "qoder", bin: filepath.Join(dir, "missing"), timeout: 10 * time.Second, privateDiagnostics: true}
+			if tc.mode != "start" {
+				swapQoderHelperProcess(t, tc.mode)
+			}
+			bridge := &fakeRunnerBridge{}
+			w := runnerWorker{binding: runnerBinding{Channel: "qoder", BindingID: "private-binding"}, client: bridge, fwd: f}
+			task := runnerClaimedTask{TaskID: "private-task", AssignmentID: "private-assignment", Instruction: "private-prompt"}
+			logs := captureDocFragmentStderr(t, func() { w.executeTask(t.Context(), task) })
+			if len(bridge.completions) != 1 {
+				t.Fatalf("completions=%d", len(bridge.completions))
+			}
+			c := bridge.completions[0]
+			if c.Status != "failed" || c.OutputText != "" || strings.Contains(logs+c.ErrorMsg, "private-") {
+				t.Fatal("unsafe receipt or log")
+			}
+			if tc.reason == "RATE_LIMITED" {
+				if c.ErrorCode != "AGENT_BACKEND_ERROR" || c.ErrorMsg != "Qoder [RATE_LIMITED]" || !strings.Contains(logs, "http=429") {
+					t.Fatal("lost API status")
+				}
+				return
+			}
+			if c.ErrorCode != "EXECUTION_FAILED" || c.ErrorMsg != "Qoder ["+tc.reason+"]" || !strings.Contains(logs, "reason="+tc.reason) {
+				t.Errorf("missing safe reason %s, code=%s", tc.reason, c.ErrorCode)
+			}
+		})
+	}
 }
 
 type qoderFirstErrHookCtx struct {
@@ -1187,7 +1236,8 @@ func TestCrossPlatformCoverageParseQoderStreamLine(t *testing.T) {
 		{`{"type":"result","subtype":"error_max_turns","errors":[" ", "e1", {"message":"e2"}]}`, "", "", "e1\ne2", true, true, true},
 		{`{"type":"error","error":"boom"}`, "", "", "boom", false, true, false},
 	} {
-		d, f, e, isRes, isErr, isAuth := parseQoderStreamLine(tc.line)
+		d, f, e, isRes, failure, isAuth := parseQoderStreamLine(tc.line)
+		isErr := failure != ""
 		if d != tc.wantDelta || f != tc.wantFinal || e != tc.wantErr || isRes != tc.wantResult || isErr != tc.wantIsErr || isAuth != tc.wantAuth {
 			t.Fatalf("line=%s got=(%q,%q,%q,%t,%t,%t) want=(%q,%q,%q,%t,%t,%t)", tc.line, d, f, e, isRes, isErr, isAuth, tc.wantDelta, tc.wantFinal, tc.wantErr, tc.wantResult, tc.wantIsErr, tc.wantAuth)
 		}
