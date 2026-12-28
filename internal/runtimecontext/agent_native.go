@@ -5,7 +5,6 @@ package runtimecontext
 import (
 	"fmt"
 	"runtime"
-	"sync"
 	"unsafe"
 )
 
@@ -15,53 +14,9 @@ const (
 )
 
 var (
-	nativeEnvironmentMu       sync.Mutex
-	nativeEnvironmentCond     = sync.NewCond(&nativeEnvironmentMu)
-	nativeEnvironmentActive   int
-	nativeEnvironmentConfig   string
-	nativeEnvironmentRestore  func()
-	bindAgentFunctions        = bindNativeAgent
-	configureAgentEnvironment = setNativeAgentConfig
+	bindAgentFunctions            = bindNativeAgent
+	prepareNativeAgentEnvironment = acquireNativeAgentConfig
 )
-
-// acquireNativeAgentConfig reference-counts SKILLTRACE_CONFIG for concurrent
-// callers targeting the same config path (e.g. UMID LoadLibrary and Agent
-// collection on Windows) without holding the mutex across blocking native
-// calls. Callers with a different config path wait until active callers drain.
-func acquireNativeAgentConfig(config string) (func(), error) {
-	nativeEnvironmentMu.Lock()
-	defer nativeEnvironmentMu.Unlock()
-	for nativeEnvironmentActive > 0 && nativeEnvironmentConfig != config {
-		nativeEnvironmentCond.Wait()
-	}
-	if nativeEnvironmentActive == 0 {
-		restore, err := configureAgentEnvironment(config)
-		if err != nil {
-			return nil, err
-		}
-		nativeEnvironmentConfig = config
-		nativeEnvironmentRestore = restore
-	}
-	nativeEnvironmentActive++
-
-	var releaseOnce sync.Once
-	return func() {
-		releaseOnce.Do(func() {
-			nativeEnvironmentMu.Lock()
-			defer nativeEnvironmentMu.Unlock()
-			nativeEnvironmentActive--
-			if nativeEnvironmentActive == 0 {
-				restore := nativeEnvironmentRestore
-				nativeEnvironmentConfig = ""
-				nativeEnvironmentRestore = nil
-				if restore != nil {
-					restore()
-				}
-				nativeEnvironmentCond.Broadcast()
-			}
-		})
-	}, nil
-}
 
 func collectNativeAgent(path, config string) (raw []byte, code int32, err error) {
 	defer func() {
@@ -69,11 +24,13 @@ func collectNativeAgent(path, config string) (raw []byte, code int32, err error)
 			err = errNativeBinding
 		}
 	}()
-	release, err := acquireNativeAgentConfig(config)
+	release, err := prepareNativeAgentEnvironment(config)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer release()
+	if release != nil {
+		defer release()
+	}
 	handle, err := openNativeLibrary(path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w", errNativeLoad)

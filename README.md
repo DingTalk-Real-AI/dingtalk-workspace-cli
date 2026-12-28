@@ -130,7 +130,7 @@ To make the beta `dws` the default for the current shell, prepend `$(brew --pref
 ```bash
 git clone https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli.git
 cd dingtalk-workspace-cli
-go build -o dws ./cmd       # build to current directory
+make build                   # build ./dws with platform linker flags and runtime payload
 cp dws ~/.local/bin/         # install to PATH
 ```
 
