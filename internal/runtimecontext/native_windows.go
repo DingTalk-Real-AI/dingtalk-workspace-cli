@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -33,7 +34,53 @@ var (
 		purego.RegisterFunc(&initialize, symbol)
 		return initialize
 	}
+
+	nativeEnvironmentMu       sync.Mutex
+	nativeEnvironmentCond     = sync.NewCond(&nativeEnvironmentMu)
+	nativeEnvironmentActive   int
+	nativeEnvironmentConfig   string
+	nativeEnvironmentRestore  func()
+	configureAgentEnvironment = setNativeAgentConfig
 )
+
+// acquireNativeAgentConfig reference-counts SKILLTRACE_CONFIG for concurrent
+// callers targeting the same config path (e.g. UMID LoadLibrary and Agent
+// collection on Windows) without holding the mutex across blocking native
+// calls. Callers with a different config path wait until active callers drain.
+func acquireNativeAgentConfig(config string) (func(), error) {
+	nativeEnvironmentMu.Lock()
+	defer nativeEnvironmentMu.Unlock()
+	for nativeEnvironmentActive > 0 && nativeEnvironmentConfig != config {
+		nativeEnvironmentCond.Wait()
+	}
+	if nativeEnvironmentActive == 0 {
+		restore, err := configureAgentEnvironment(config)
+		if err != nil {
+			return nil, err
+		}
+		nativeEnvironmentConfig = config
+		nativeEnvironmentRestore = restore
+	}
+	nativeEnvironmentActive++
+
+	var releaseOnce sync.Once
+	return func() {
+		releaseOnce.Do(func() {
+			nativeEnvironmentMu.Lock()
+			defer nativeEnvironmentMu.Unlock()
+			nativeEnvironmentActive--
+			if nativeEnvironmentActive == 0 {
+				restore := nativeEnvironmentRestore
+				nativeEnvironmentConfig = ""
+				nativeEnvironmentRestore = nil
+				if restore != nil {
+					restore()
+				}
+				nativeEnvironmentCond.Broadcast()
+			}
+		})
+	}, nil
+}
 
 func openWindowsNativeLibrary(path string) (uintptr, error) {
 	config := filepath.Join(filepath.Dir(path), "skt.bin")

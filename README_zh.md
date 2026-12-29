@@ -113,7 +113,7 @@ $(brew --prefix dingtalk-workspace-cli-beta)/bin/dws version
 ```bash
 git clone https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli.git
 cd dingtalk-workspace-cli
-go build -o dws ./cmd       # 编译到当前目录
+make build                   # 编译 ./dws（自动应用平台链接参数并附加 runtime payload）
 cp dws ~/.local/bin/         # 安装到 PATH
 ```
 

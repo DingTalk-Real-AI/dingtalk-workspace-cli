@@ -145,6 +145,14 @@ collector share a reference-counted `SKILLTRACE_CONFIG` environment scope
 around the first `LoadLibrary` and native collection calls: concurrent callers
 targeting the same `skt.bin` proceed without blocking one another, and the
 original environment value is restored only after the last active caller exits.
+On Unix (macOS and Linux), both the UMID loader and host-agent collector pass
+through a single mutex-guarded, process-scoped initialization before loading
+the native library or starting native background threads: `SKILLTRACE_CONFIG`
+is synchronized once to both Go's environment and libc `environ` (only when the
+adjacent `skt.bin` exists and differs from the current value) and is never
+unset during process execution, eliminating concurrent `setenv`/`unsetenv` vs.
+`getenv` races with native background threads without changing lightweight
+commands or delaying the `50ms` business wait window.
 `dws doctor` (`ResolveFresh`) waits concurrently up to
 `max(timeout, 6s)` (`doctorAgentTimeout`) for host-agent collection so slow
 hosts can complete a full signature check and warm the local `24h` cache in one

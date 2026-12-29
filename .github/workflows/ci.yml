@@ -113,7 +113,11 @@ jobs:
               typeof filename === 'string' &&
               (
                 filename.startsWith('scripts/release/') ||
+                filename.startsWith('scripts/build/') ||
                 filename.startsWith('scripts/install') ||
+                filename === 'scripts/dev/build.sh' ||
+                filename === 'scripts/policy/check-linux-dynsym.sh' ||
+                filename === 'scripts/policy/check-linux-offline-smoke.sh' ||
                 filename.startsWith('Formula/') ||
                 filename.startsWith('build/') ||
                 filename.startsWith('internal/msgcrypto/') ||
@@ -1075,6 +1079,18 @@ jobs:
               go test -c ./internal/runtimecontext -o "$RUNNER_TEMP/runtimecontext-${os}-${arch}${suffix}"
           done
 
+      - name: Verify Linux CGO .dynsym isolation and offline sandbox smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Force --export-dynamic to prove scripts/dev/build.sh's
+          # -Wl,--exclude-libs,ALL keeps vendored OpenSSL symbols out of .dynsym
+          # even if the Go linker ever falls back to -rdynamic.
+          CGO_LDFLAGS="-Wl,--export-dynamic" ./scripts/dev/build.sh
+          trap 'rm -f ./dws' EXIT
+          ./scripts/policy/check-linux-dynsym.sh ./dws
+          ./scripts/policy/check-linux-offline-smoke.sh ./dws
+
   test-focused:
     name: "Test (focused: ${{ matrix.shard }})"
     needs: lint
@@ -1375,11 +1391,19 @@ jobs:
         run: |
           set -euo pipefail
           go run ./scripts/build/linux-abi dist/*_linux_*/dws
+          ./scripts/policy/check-linux-dynsym.sh dist/*_linux_*/dws
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
           for binary in dist/*_linux_amd64*/dws; do
             docker run --rm --network none --platform linux/amd64 \
               --volume "$PWD/$binary:/usr/local/bin/dws:ro" \
               ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214 \
               dws version
+            staged="$smoke_dir/dws"
+            cp "$binary" "$staged"
+            chmod 0755 "$staged"
+            ./scripts/build/attach-runtime-payload.sh linux amd64 "$staged"
+            ./scripts/policy/check-linux-offline-smoke.sh "$staged"
           done
 
   test-cross-platform:
@@ -1421,7 +1445,7 @@ jobs:
       - test-race
       - test-release-scripts
       - test-cross-platform
-      - test-darwin
+      - macos-native
       - test-windows
     if: ${{ always() && needs.lint.result == 'success' }}
     runs-on: ubuntu-latest
@@ -1442,10 +1466,22 @@ jobs:
           RACE_RESULT: ${{ needs.test-race.result }}
           RELEASE_SCRIPTS_RESULT: ${{ needs.test-release-scripts.result }}
           CROSS_PLATFORM_RESULT: ${{ needs.test-cross-platform.result }}
-          DARWIN_RESULT: ${{ needs.test-darwin.result }}
+          DARWIN_JOB_RESULT: ${{ needs.macos-native.result }}
+          DARWIN_STAGE_RESULT: ${{ needs.macos-native.outputs.test_result }}
           WINDOWS_RESULT: ${{ needs.test-windows.result }}
         run: |
           failed=0
+          case "$DARWIN_JOB_RESULT" in
+            success)
+              DARWIN_RESULT="${DARWIN_STAGE_RESULT:-missing}"
+              ;;
+            failure)
+              DARWIN_RESULT="${DARWIN_STAGE_RESULT:-failure}"
+              ;;
+            *)
+              DARWIN_RESULT="$DARWIN_JOB_RESULT"
+              ;;
+          esac
           if [ "$CHANGELOG_ONLY" = true ] ||
              [ "$DOCS_ONLY" = true ] ||
              [ "$ADMITTED_MERGE" = true ]; then
@@ -1805,26 +1841,124 @@ jobs:
               );
             }
 
-  test-darwin:
-    name: Test (macOS auth/keychain)
+  macos-native:
+    name: macOS (tests & coverage)
     needs: lint
-    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.full_suite == 'true' }}
+    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.admitted_merge != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.platform_sensitive == 'true') }}
     runs-on: macos-latest
-    timeout-minutes: 15
+    # 合并原生测试与原生覆盖率到单台 macOS runner，避免并发抢占并共享一次
+    # checkout 与 Go 环境初始化；留足编译、测试、覆盖率批次和上传余量。
+    timeout-minutes: 30
+    outputs:
+      test_result: ${{ steps.stage-results.outputs.test_result }}
+      coverage_result: ${{ steps.stage-results.outputs.coverage_result }}
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ needs.lint.outputs.platform_sensitive == 'true' && '0' || '1' }}
 
       - name: Set up Go
+        id: setup-go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
 
       - name: Test macOS auth and Keychain packages with Race Detection
+        id: test-auth
+        if: needs.lint.outputs.full_suite == 'true'
         run: go test -v -race -count=1 -timeout=6m ./internal/keychain ./internal/auth
 
       - name: Test macOS auth migration, Keychain diagnostics, and upgrade self-heal with Race Detection
+        id: test-app
+        if: needs.lint.outputs.full_suite == 'true'
         run: go test -v -race -count=1 -timeout=5m ./internal/app -run '^(TestValidateNewBinary_RecoversFromUnsignedDarwin|Test(CrossPlatformCoverage)?Auth(MigrateKeychain|StatusDiagnosticReportsCiphertextKeyMismatch))'
+
+      - name: Resolve authoritative coverage base
+        id: coverage-base
+        if: needs.lint.outputs.platform_sensitive == 'true'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -eu
+          base_ref="$PUSH_BEFORE_SHA"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git checkout --detach "$PR_HEAD_SHA"
+            test "$(git rev-parse 'HEAD^{commit}')" = "$PR_HEAD_SHA"
+            base_ref="$(git merge-base "$PR_HEAD_SHA" "$PR_BASE_SHA")"
+          fi
+          if [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
+            base_ref="$(git rev-parse HEAD^)"
+          fi
+          git rev-parse --verify "${base_ref}^{commit}" >/dev/null
+          echo "COVERAGE_BASE_REF=$base_ref" >> "$GITHUB_ENV"
+
+      - name: Run and enforce macOS changed-code coverage
+        id: coverage-gate
+        if: needs.lint.outputs.platform_sensitive == 'true'
+        env:
+          COVERAGE_PLATFORM_TIMEOUT: 15m
+        run: make coverage-gate-platform BASE_REF="$COVERAGE_BASE_REF" PROFILE=coverage-darwin.txt
+
+      - name: Upload macOS coverage artifact
+        id: coverage-upload
+        if: needs.lint.outputs.platform_sensitive == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-darwin
+          path: coverage-darwin.txt
+
+      - name: Record macOS stage results
+        id: stage-results
+        if: always()
+        env:
+          RUN_TESTS: ${{ needs.lint.outputs.full_suite == 'true' }}
+          RUN_COVERAGE: ${{ needs.lint.outputs.platform_sensitive == 'true' }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          SETUP_GO_OUTCOME: ${{ steps.setup-go.outcome }}
+          TEST_AUTH_OUTCOME: ${{ steps.test-auth.outcome }}
+          TEST_APP_OUTCOME: ${{ steps.test-app.outcome }}
+          COVERAGE_BASE_OUTCOME: ${{ steps.coverage-base.outcome }}
+          COVERAGE_GATE_OUTCOME: ${{ steps.coverage-gate.outcome }}
+          COVERAGE_UPLOAD_OUTCOME: ${{ steps.coverage-upload.outcome }}
+        run: |
+          set -eu
+          resolve_stage() {
+            enabled="$1"
+            shift
+            if [ "$enabled" != true ]; then
+              printf '%s\n' skipped
+              return
+            fi
+            all_success=true
+            saw_cancelled=false
+            for outcome in "$@"; do
+              case "$outcome" in
+                success) ;;
+                cancelled)
+                  all_success=false
+                  saw_cancelled=true
+                  ;;
+                *)
+                  all_success=false
+                  ;;
+              esac
+            done
+            if [ "$all_success" = true ]; then
+              printf '%s\n' success
+            elif [ "$saw_cancelled" = true ]; then
+              printf '%s\n' cancelled
+            else
+              printf '%s\n' failure
+            fi
+          }
+          test_result="$(resolve_stage "$RUN_TESTS" "$CHECKOUT_OUTCOME" "$SETUP_GO_OUTCOME" "$TEST_AUTH_OUTCOME" "$TEST_APP_OUTCOME")"
+          coverage_result="$(resolve_stage "$RUN_COVERAGE" "$CHECKOUT_OUTCOME" "$SETUP_GO_OUTCOME" "$COVERAGE_BASE_OUTCOME" "$COVERAGE_GATE_OUTCOME" "$COVERAGE_UPLOAD_OUTCOME")"
+          printf 'test_result=%s\n' "$test_result" >> "$GITHUB_OUTPUT"
+          printf 'coverage_result=%s\n' "$coverage_result" >> "$GITHUB_OUTPUT"
 
   test-windows:
     name: Test (Windows)
@@ -1855,53 +1989,6 @@ jobs:
 
       - name: Test Windows auth migration and portable auth diagnostics
         run: go test -v -count=1 -timeout=5m ./internal/app -run '^Test(CrossPlatformCoverage)?Auth(MigrateKeychain|StatusDiagnosticReportsCiphertextKeyMismatch|ExportRejectsWindowsDPAPIBackend|ImportRejectsWindowsDPAPIBackend)'
-
-  coverage-darwin:
-    name: Coverage (macOS)
-    needs: lint
-    if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.platform_sensitive == 'true' }}
-    runs-on: macos-latest
-    # 原生覆盖率须完成所有应用批次，并为编译、上传和 runner 波动留出时间。
-    timeout-minutes: 30
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Resolve authoritative coverage base
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -eu
-          base_ref="$PUSH_BEFORE_SHA"
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            base_ref="$(git merge-base "$PR_HEAD_SHA" "$PR_BASE_SHA")"
-          fi
-          if [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
-            base_ref="$(git rev-parse HEAD^)"
-          fi
-          git rev-parse --verify "${base_ref}^{commit}" >/dev/null
-          echo "COVERAGE_BASE_REF=$base_ref" >> "$GITHUB_ENV"
-
-      - name: Run and enforce macOS changed-code coverage
-        env:
-          COVERAGE_PLATFORM_TIMEOUT: 15m
-        run: make coverage-gate-platform BASE_REF="$COVERAGE_BASE_REF" PROFILE=coverage-darwin.txt
-
-      - name: Upload macOS coverage artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-darwin
-          path: coverage-darwin.txt
 
   coverage-windows:
     name: Coverage (Windows)
@@ -2500,7 +2587,7 @@ jobs:
       - coverage-baseline
       - coverage-baseline-shards
       - coverage-main-metadata
-      - coverage-darwin
+      - macos-native
       - coverage-windows
     if: ${{ always() && needs.lint.result == 'success' }}
     runs-on: ubuntu-latest
@@ -2523,10 +2610,22 @@ jobs:
           BASELINE_SHARDS_RESULT: ${{ needs.coverage-baseline-shards.result }}
           BASELINE_RESULT: ${{ needs.coverage-baseline.result }}
           MAIN_METADATA_RESULT: ${{ needs.coverage-main-metadata.result }}
-          DARWIN_RESULT: ${{ needs.coverage-darwin.result }}
+          DARWIN_JOB_RESULT: ${{ needs.macos-native.result }}
+          DARWIN_STAGE_RESULT: ${{ needs.macos-native.outputs.coverage_result }}
           WINDOWS_RESULT: ${{ needs.coverage-windows.result }}
         run: |
           failed=0
+          case "$DARWIN_JOB_RESULT" in
+            success)
+              DARWIN_RESULT="${DARWIN_STAGE_RESULT:-missing}"
+              ;;
+            failure)
+              DARWIN_RESULT="${DARWIN_STAGE_RESULT:-failure}"
+              ;;
+            *)
+              DARWIN_RESULT="$DARWIN_JOB_RESULT"
+              ;;
+          esac
           current_expected=success
           current_full_expected=skipped
           supporting_expected=skipped
@@ -2556,6 +2655,7 @@ jobs:
           fi
           if [ "$CHANGELOG_ONLY" != true ] &&
              [ "$DOCS_ONLY" != true ] &&
+             [ "$ADMITTED_MERGE" != true ] &&
              [ "$PLATFORM_SENSITIVE" = true ]; then
             native_expected=success
           fi
@@ -3087,6 +3187,12 @@ jobs:
         if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
         run: make cli-smoke
 
+      - name: Check Linux CGO .dynsym isolation and offline sandbox smoke
+        if: ${{ needs.lint.outputs.changelog_only != 'true' && needs.lint.outputs.docs_only != 'true' && needs.lint.outputs.skills_only != 'true' && (needs.lint.outputs.full_suite == 'true' || needs.lint.outputs.interface_sensitive == 'true') }}
+        run: |
+          ./scripts/policy/check-linux-dynsym.sh ./dws
+          ./scripts/policy/check-linux-offline-smoke.sh ./dws
+
       - name: Record admitted-merge reuse
         if: needs.lint.outputs.admitted_merge == 'true'
         env:
@@ -3324,18 +3430,18 @@ jobs:
             echo "::warning::fail-fast cancel request did not complete: ${cancel_output}"
           fi
 
-  fail-fast-test-darwin:
-    name: Fail fast (macOS tests)
+  fail-fast-macos-native:
+    name: Fail fast (macOS)
     needs:
       - lint
-      - test-darwin
+      - macos-native
     if: failure() && needs.lint.result == 'success' && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Cancel run after macOS tests failed
+      - name: Cancel run after macOS tests and coverage failed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -3474,29 +3580,6 @@ jobs:
       actions: write
     steps:
       - name: Cancel run after baseline coverage shards failed
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # This job deliberately skips checkout, so gh has no git working
-          # directory to infer the repository from; bind it explicitly.
-          if ! cancel_output="$(gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" 2>&1)"; then
-            printf '%s\n' "$cancel_output"
-            echo "::warning::fail-fast cancel request did not complete: ${cancel_output}"
-          fi
-
-  fail-fast-coverage-darwin:
-    name: Fail fast (macOS coverage)
-    needs:
-      - lint
-      - coverage-darwin
-    if: failure() && needs.lint.result == 'success' && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel run after macOS coverage failed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

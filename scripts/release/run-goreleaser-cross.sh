@@ -149,10 +149,24 @@ install_pinned_tool "Zig" "$zig_dir" zig \
   "$zig_sha" \
   -J --strip-components=1
 
+zig_wrappers_dir="$ROOT/scripts/release/zig-wrappers"
+for wrapper_name in \
+  zig-cc-linux-amd64 \
+  zig-cxx-linux-amd64 \
+  zig-cc-linux-arm64 \
+  zig-cxx-linux-arm64
+do
+  if [ ! -x "$zig_wrappers_dir/$wrapper_name" ]; then
+    printf 'Linux Zig compiler wrapper is missing or not executable: %s\n' "$zig_wrappers_dir/$wrapper_name" >&2
+    exit 1
+  fi
+done
+
 mounts=(
   --volume "$ROOT:$ROOT"
   --volume "$goreleaser_bin:/usr/local/bin/goreleaser:ro"
   --volume "$zig_dir:/opt/dws-zig:ro"
+  --volume "$zig_wrappers_dir:/opt/dws-zig-wrappers:ro"
 )
 
 git_common_dir="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
@@ -206,10 +220,10 @@ compiler_env=(
   "CXX_darwin_amd64=o64-clang++"
   "CC_darwin_arm64=oa64-clang"
   "CXX_darwin_arm64=oa64-clang++"
-  "CC_linux_amd64=/opt/dws-zig/zig cc -target x86_64-linux-gnu.2.17"
-  "CXX_linux_amd64=/opt/dws-zig/zig c++ -target x86_64-linux-gnu.2.17"
-  "CC_linux_arm64=/opt/dws-zig/zig cc -target aarch64-linux-gnu.2.17"
-  "CXX_linux_arm64=/opt/dws-zig/zig c++ -target aarch64-linux-gnu.2.17"
+  "CC_linux_amd64=/opt/dws-zig-wrappers/zig-cc-linux-amd64"
+  "CXX_linux_amd64=/opt/dws-zig-wrappers/zig-cxx-linux-amd64"
+  "CC_linux_arm64=/opt/dws-zig-wrappers/zig-cc-linux-arm64"
+  "CXX_linux_arm64=/opt/dws-zig-wrappers/zig-cxx-linux-arm64"
   "CC_windows_amd64=x86_64-w64-mingw32-gcc"
   "CXX_windows_amd64=x86_64-w64-mingw32-g++"
   "CC_windows_arm64=/llvm-mingw/bin/aarch64-w64-mingw32-gcc"
@@ -231,7 +245,7 @@ if [ "${1:-}" = "--exec" ]; then
   fi
   entrypoint=/usr/bin/env
   for name in \
-    CGO_ENABLED GOOS GOARCH CC CXX \
+    CGO_ENABLED CGO_LDFLAGS GOOS GOARCH CC CXX \
     GOTOOLCHAIN GOFLAGS GOEXPERIMENT GOWORK GOAMD64 GOARM64
   do
     if [ "${!name+x}" = x ]; then

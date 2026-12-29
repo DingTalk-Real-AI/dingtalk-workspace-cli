@@ -1484,18 +1484,12 @@ func TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding(t *te
 				case "pi":
 					f = &piForwarder{sessions: newConvSessions(path)}
 				default:
-					f = &qoderStreamForwarder{name: channel, sessions: newConvSessions(path)}
+					f = newQoderStreamForwarder(channel, "qodercli", nil, time.Second, connectAgentOptions{}, newConvSessions(path))
 				}
 				return &runnerWorker{fwd: f}
 			}
 			w := newWorker()
 			s := runnerSessions(w.fwd, "chat")
-			if channel == "qoder" || channel == "qoderwork" {
-				if _, err := w.prepareRunnerResumeSession(s, "id", true); !errors.Is(err, errRunnerResumeStrictFailed) || s.currentID() != "" {
-					t.Fatal("unexpected strict resume support")
-				}
-				return
-			}
 			if err := os.WriteFile(s.issuedPath(), []byte("null"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -1513,7 +1507,7 @@ func TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding(t *te
 			s.mu.Lock()
 			w.rememberSession(s, "new")
 			s.mu.Unlock()
-			saveConvSessionMap(path, s.ids)
+			saveConvSessionMap(s.path, s.ids)
 			w = newWorker()
 			s = runnerSessions(w.fwd, "chat")
 			restore, err := w.prepareRunnerResumeSession(s, "old", true)

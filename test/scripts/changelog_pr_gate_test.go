@@ -1433,10 +1433,10 @@ func TestChangelogPRFastPathWorkflowContract(t *testing.T) {
 		}
 	}
 
-	darwinStart := strings.Index(admission, "\n  test-darwin:\n")
+	darwinStart := strings.Index(admission, "\n  macos-native:\n")
 	darwinEnd := strings.Index(admission, "\n  test-windows:\n")
 	if darwinStart < 0 || darwinEnd <= darwinStart {
-		t.Fatal("Code Admission workflow missing macOS test job boundaries")
+		t.Fatal("Code Admission workflow missing macOS native job boundaries")
 	}
 	darwinJob := admission[darwinStart:darwinEnd]
 	// The macOS job no longer runs ./internal/app as a whole package, so it does
