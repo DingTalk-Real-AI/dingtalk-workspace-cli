@@ -16,6 +16,7 @@ package msgcrypto
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -23,6 +24,63 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 )
+
+type portalTestTransport func(*http.Request) (*http.Response, error)
+
+func (f portalTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCrossPlatformCoverageStatelessClientIDFallback(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_KEYCHAIN_DIR", t.TempDir())
+	t.Setenv("DWS_CLIENT_ID", "")
+	for _, tc := range []struct{ product, explicit, configured, want string }{
+		{" qwenwork ", "", "", "qwenwork"},
+		{"  ", "", "", "dws-stateless"},
+		{"qwenwork", "explicit", "configured", "explicit"},
+		{"qwenwork", "", "configured", "configured"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Setenv("DWS_AGENT_PRODUCT", tc.product)
+			p := NewStaticTokenPortalAuthCode("test-token", tc.explicit, "corp", "")
+			p.clientID = func() string { return tc.configured }
+			p.snapshot = func(context.Context, string) (*auth.TokenData, error) {
+				t.Fatal("stateless mode read OAuth snapshot")
+				return nil, nil
+			}
+			calls := 0
+			p.HTTPClient = &http.Client{Transport: portalTestTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.URL.Path != "/oauth2/vendorAuthCode" || r.Header.Get("x-dws-client-id") != tc.want {
+					t.Errorf("path/client ID = %q/%q, want client ID %q", r.URL.Path, r.Header.Get("x-dws-client-id"), tc.want)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"authCode":"code"}`)), Header: make(http.Header)}, nil
+			})}
+			if code, err := p.AuthCodeForCorp(context.Background(), "corp"); err != nil || code != "code" || calls != 1 {
+				t.Fatalf("request: code=%q error=%v calls=%d", code, err, calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageOAuthClientIDUnchanged(t *testing.T) {
+	t.Setenv("DWS_AGENT_PRODUCT", "qwenwork")
+	for _, id := range []string{"oauth-client", ""} {
+		p := NewPortalAuthCode(t.TempDir(), "")
+		p.clientID = func() string { return "" }
+		p.snapshot = func(context.Context, string) (*auth.TokenData, error) {
+			return &auth.TokenData{AccessToken: "test-token", ClientID: id}, nil
+		}
+		p.fetch = func(_ context.Context, in auth.VendorAuthCodeInput) (*auth.VendorAuthCodeResult, error) {
+			if in.ClientID != id {
+				t.Errorf("OAuth client ID = %q, want %q", in.ClientID, id)
+			}
+			return &auth.VendorAuthCodeResult{AuthCode: "code"}, nil
+		}
+		if _, err := p.AuthCodeForCorp(context.Background(), "corp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestCrossPlatformCoveragePortalAuthCodePostsVendorAndCorpOnly(t *testing.T) {
 	var got auth.VendorAuthCodeInput

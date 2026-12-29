@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
@@ -112,9 +113,19 @@ func (p *PortalAuthCode) AuthCodeForCorp(ctx context.Context, corpID string) (st
 		err   error
 	)
 	if stateless {
+		clientID := strings.TrimSpace(p.ClientID)
+		if clientID == "" && p.clientID != nil {
+			clientID = strings.TrimSpace(p.clientID())
+		}
+		if clientID == "" {
+			clientID = strings.TrimSpace(os.Getenv("DWS_AGENT_PRODUCT"))
+			if clientID == "" {
+				clientID = "dws-stateless"
+			}
+		}
 		snap = &auth.TokenData{
 			AccessToken: explicitToken,
-			ClientID:    strings.TrimSpace(p.ClientID),
+			ClientID:    clientID,
 			CorpID:      corpID,
 		}
 		token = explicitToken
