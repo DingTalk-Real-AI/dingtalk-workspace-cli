@@ -6,6 +6,23 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+## [1.0.75-beta.1] - 2026-12-29
+
+### Added
+
+- **Google Antigravity CLI 本地接入（`--channel agy`）** — 机器人（`dws dev connect`）、数字员工（`dws dingtalk-tag connect`）与本地 Runner（`dws dev runner connect`）可通过本机 `agy` CLI 接入对话，默认采用 `ask` 受限模式保护本机文件与工具权限，支持流式回复、脱敏工具进度、按工作目录隔离的会话续聊与启动只读预检。
+
+- **Orca Needs-you choice cards** — attach structured single-select `choice` metadata from Orca `Needs you` item decisions in `local_runner_notify` so personal XiaoDing can render interactive approval cards.
+
+### Fixed
+
+- 修复无状态 `--token` 模式下缺少客户端标识时无法获取消息解密授权码的问题。
+
+- **Linux OpenSSL dynamic symbol clash and Unix environment race** — Keep static archive symbols (such as vendored OpenSSL inside `libsafechat.a`) out of Linux `.dynsym` across both local GNU ld builds (`-Wl,--exclude-libs,ALL`) and release Zig cross-builds (single-token compiler wrappers stripping `-rdynamic` / `-Wl,--export-dynamic` / `-Wl,-E`) so Linux binaries never crash with `SIGSEGV` under offline `libcurl`/OpenSSL 3.x fallback, add CI and release `.dynsym` and offline sandbox smoke gates, and initialize `SKILLTRACE_CONFIG` once before native library loading on Unix without runtime `unsetenv` races.
+
+- **Qoder / QoderWork Runner session continuity** — expose `qoderStreamForwarder` sessions through `runnerSessions` so Local Runner reports `externalSessionId`, supports strict session resume, and syncs CLI-reported `session_id` updates back into per-conversation memory.
+
+
 ## [1.0.74] - 2026-12-23
 
 本版本将已交付的 `v1.0.74-beta.1` 晋级正式版，并纳入 beta 后合入的变更。
