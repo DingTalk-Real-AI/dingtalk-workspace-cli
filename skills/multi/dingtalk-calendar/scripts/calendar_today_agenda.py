@@ -83,16 +83,35 @@ def fail(report, stage, message, calendar_id=None):
     report["failures"].append(entry)
 
 
+def book_field(row, *keys):
+    # Atomic book list returns the wire fields. Match +book-list aliases, but
+    # never guess which identity or permission is authoritative on conflict.
+    values = {text(row.get(key)) for key in keys} - {""}
+    if len(values) > 1:
+        raise QueryError("日历本字段别名冲突：" + "/".join(keys))
+    return next(iter(values), "")
+
+
 def select_calendars(rows, requested, report):
     if not isinstance(rows, list):
         raise QueryError("日历本 result 不是数组")
     books, conflicts = {}, set()
     for row in rows:
-        if not isinstance(row, dict) or not text(row.get("calendarId")):
-            fail(report, "discovery", "日历本条目缺少合法 calendarId")
+        try:
+            cid = book_field(row, "calendarId", "calendar_id", "id") if isinstance(row, dict) else ""
+            if not cid:
+                raise QueryError("日历本条目缺少合法 calendarId")
+            book = {
+                "calendarId": cid,
+                "summary": text(row.get("summary")) or text(row.get("name")) or text(row.get("title")),
+                "type": book_field(row, "type", "calendarType", "calendar_type"),
+                "privilege": book_field(row, "privilege", "role", "accessRole"),
+            }
+        except QueryError as exc:
+            fail(report, "discovery", str(exc))
+            if isinstance(row, dict):
+                conflicts.update(text(row.get(key)) for key in ("calendarId", "calendar_id", "id"))
             continue
-        cid = text(row["calendarId"])
-        book = {key: text(row.get(key)) for key in ("calendarId", "summary", "type", "privilege")}
         previous = books.get(cid)
         if previous and (previous["type"], previous["privilege"]) != (book["type"], book["privilege"]):
             conflicts.add(cid)
@@ -136,7 +155,7 @@ def event_time(event, key):
         if text(value.get("dateTime")):
             value = value["dateTime"]
         elif text(value.get("date")):
-            return datetime.strptime(value["date"], "%Y-%m-%d").replace(tzinfo=TZ), True
+            return datetime.strptime(text(value["date"]), "%Y-%m-%d").replace(tzinfo=TZ), True
         else:
             raise ValueError(key + " 缺少 dateTime/date")
     if value is None:
@@ -152,7 +171,8 @@ def normalize_event(raw, book):
         raise ValueError("日程缺少 id/eventId")
     start, start_date = event_time(raw, "start")
     end, end_date = event_time(raw, "end")
-    if end <= start or start_date != end_date:
+    # Birthday and anniversary reminders are zero-length (start == end).
+    if end < start or start_date != end_date:
         raise ValueError("日程起止时间无效")
     status = text(raw.get("status") or raw.get("eventStatus") or raw.get("event_status"))
     state = "cancelled" if status.lower() in CANCELLED else "active" if status.lower() in ACTIVE else "unknown"
@@ -205,12 +225,25 @@ def collect_events(book, start, end, profile, report):
             result = run_dws(event_args(cid, start, end, cursor), profile)
             rows = page_events(result)
             book["pages"] += 1
+            # event list sorts valid rows and reports dropped rows separately.
+            invalid = result.get("invalidEventRows", [])
+            if not isinstance(invalid, list) or any(type(i) is not int or i < 1 for i in invalid):
+                fail(report, "event", "第 {} 页 invalidEventRows 无效".format(book["pages"]), cid)
+            else:
+                for index in invalid:
+                    fail(report, "event", "第 {} 页第 {} 条：原始日程缺少合法 id".format(book["pages"], index), cid)
             for index, row in enumerate(rows):
                 try:
                     event = normalize_event(row, book)
                     # Keep overlapping events, but exclude an event that begins
                     # exactly at the next day's boundary if the API includes it.
-                    if parse_iso(event["start"]) < end and parse_iso(event["end"]) > start:
+                    # A zero-length reminder is kept when it falls in [start, end).
+                    ev_start, ev_end = parse_iso(event["start"]), parse_iso(event["end"])
+                    if ev_start == ev_end:
+                        in_window = start <= ev_start < end
+                    else:
+                        in_window = ev_start < end and ev_end > start
+                    if in_window:
                         report["events"].append(event)
                 except (ValueError, TypeError, OverflowError) as exc:
                     fail(report, "event", "第 {} 页第 {} 条：{}".format(book["pages"], index + 1, exc), cid)

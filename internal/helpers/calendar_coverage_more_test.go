@@ -1,10 +1,13 @@
 package helpers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -103,6 +106,49 @@ func TestCrossPlatformCoverageCalendarRangeAttachmentCoverage(t *testing.T) {
 	}
 	attachCalendarSearchRange(map[string]any{}, nil, map[string]any{})
 	attachCalendarSearchRange(map[string]any{}, nil, map[string]any{"startTime": now})
+}
+
+func TestCrossPlatformCoverageCalendarEventProjection(t *testing.T) {
+	const rows = `[{"id":"b","start":{"dateTime":"2026-01-02T04:00:00Z"}},{},null,{"id":""},{"id":"a","start":{"dateTime":"2026-01-02T03:00:00Z"}}]`
+	const placeholder = `[{"attendees":null,"categories":null,"meetingRooms":null,"reminders":null}]`
+	for _, tc := range []struct {
+		name, tool, rows, pagination string
+		wantIDs                      []string
+		wantInvalid                  []int
+	}{
+		{"sorted with original row numbers", "list_calendar_events", rows, `"hasMore":false`, []string{"a", "b"}, []int{2, 3, 4}},
+		{"instance output unchanged", "list_event_instances", rows, `"hasMore":false`, []string{"a", "b"}, nil},
+		{"terminal placeholder", "list_calendar_events", placeholder, `"hasMore":false`, nil, nil},
+		{"nonterminal placeholder", "list_calendar_events", placeholder, `"hasMore":true,"nextCursor":"p2"`, nil, []int{1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"success":true,"result":{"events":` + tc.rows + "," + tc.pagination + "}}"
+			installCalendarCaller(t, &helpersCoreCaller{format: "json", result: textToolResult(raw)})
+			var buf bytes.Buffer
+			deps.Out.w = &buf
+			cmd := &cobra.Command{Use: "list"}
+			cmd.SetContext(context.Background())
+			if err := callSortedCalendarEvents(cmd, tc.tool, nil); err != nil {
+				t.Fatal(err)
+			}
+			var out struct {
+				Result struct {
+					Events           []struct{ ID string }
+					InvalidEventRows []int
+				}
+			}
+			if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, event := range out.Result.Events {
+				ids = append(ids, event.ID)
+			}
+			if out.Result.Events == nil || !slices.Equal(ids, tc.wantIDs) || !slices.Equal(out.Result.InvalidEventRows, tc.wantInvalid) {
+				t.Fatalf("unexpected projection: %s", buf.String())
+			}
+		})
+	}
 }
 
 func TestCrossPlatformCoverageCalendarBusyAndEventResponseCoverage(t *testing.T) {

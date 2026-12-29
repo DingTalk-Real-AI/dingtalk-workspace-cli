@@ -2851,14 +2851,27 @@ func callSortedCalendarEvents(cmd *cobra.Command, toolName string, toolArgs map[
 	result, ok := parsed["result"].(map[string]any)
 	if ok {
 		if events, ok := result["events"].([]any); ok {
-			// Filter out invalid events (a valid event must have an id)
+			// Keep the sorted projection, but tell strict consumers which original
+			// rows were dropped. Only the known terminal placeholder means empty.
+			listEvents := toolName == "list_calendar_events"
+			if listEvents {
+				events, _ = calendarcompat.NormalizeTerminalEmptyEvents(events, result)
+			}
+			var invalidRows []int
 			filtered := make([]any, 0, len(events))
-			for _, e := range events {
+			for i, e := range events {
 				if m, ok := e.(map[string]any); ok {
 					if id, exists := m["id"]; exists && id != nil && id != "" {
 						filtered = append(filtered, e)
+						continue
 					}
 				}
+				if listEvents {
+					invalidRows = append(invalidRows, i+1)
+				}
+			}
+			if len(invalidRows) > 0 {
+				result["invalidEventRows"] = invalidRows
 			}
 			sort.SliceStable(filtered, func(i, j int) bool {
 				return calendarEventSortKey(filtered[i]) < calendarEventSortKey(filtered[j])
