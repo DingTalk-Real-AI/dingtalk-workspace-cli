@@ -620,20 +620,21 @@ func TestGeneratedParamAliasesAreWellFormed(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageAttendanceCheckRecordUserAlias(t *testing.T) {
-	const path = "attendance +check-record"
-	entry, _ := LookupParamAlias(path)
-	if target, ok := entry.ResolveAlias("user"); !ok || target != "users" || entry.IsBlocked("user") {
-		t.Fatalf("--user must resolve to --users on %s: %+v", path, entry)
+func TestCrossPlatformCoverageAttendanceScopedUserAlias(t *testing.T) {
+	for _, path := range []string{"attendance +check-record", "attendance +list-approve"} {
+		entry, _ := LookupParamAlias(path)
+		if target, ok := entry.ResolveAlias("user"); !ok || target != "users" || entry.IsBlocked("user") {
+			t.Fatalf("--user must resolve to --users on %s: %+v", path, entry)
+		}
+		params := []ParameterSpec{{Name: "users"}}
+		publishParameterAliases(&cobra.Command{}, path, params)
+		if !containsParamAlias(params[0].Aliases, "user") {
+			t.Fatalf("%s Schema users.aliases = %v, missing user", path, params[0].Aliases)
+		}
 	}
-	params := []ParameterSpec{{Name: "users"}}
-	publishParameterAliases(&cobra.Command{}, path, params)
-	if !containsParamAlias(params[0].Aliases, "user") {
-		t.Fatalf("Schema users.aliases = %v, missing user", params[0].Aliases)
-	}
-	other, _ := LookupParamAlias("attendance +list-approve")
+	other, _ := LookupParamAlias("attendance +get-schedule")
 	if !other.IsBlocked("user") {
-		t.Fatal("--user must stay blocked on +list-approve")
+		t.Fatal("--user must stay blocked on +get-schedule")
 	}
 }
 

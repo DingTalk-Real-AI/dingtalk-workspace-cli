@@ -50,6 +50,8 @@ func (c *paramAliasCaptureCaller) CallTool(_ context.Context, server, tool strin
 // complete without falling back to a validation error.
 func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string {
 	switch tool {
+	case "query_user_approve":
+		return `{"success":true,"result":[]}`
 	case "update_base":
 		return `{"status":"success","data":{"baseId":"base-1","baseName":"Fixture Base"}}`
 	case "list_calendar_events":
@@ -897,6 +899,25 @@ func TestCrossPlatformCoverageSelectedParamAliasesProduceCanonicalEquivalentDryR
 				t.Fatalf("dry-run previews differ\ncanonical=%#v\nalias=%#v", canonical, alias)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageAttendanceListApproveUserAlias(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	assertParamAliasFinalPayloadEquivalent(t, "attendance +list-approve",
+		[]string{"attendance", "+list-approve", "--users", "443102", "--start", "2026-12-01", "--end", "2026-12-10"},
+		[]string{"attendance", "+list-approve", "--user", "443102", "--start", "2026-12-01", "--end", "2026-12-10"})
+
+	for _, flags := range [][]string{
+		{"--user", "u1", "--users", "u2"},
+		{"--users=u1", "--user=u2"},
+	} {
+		caller := &paramAliasCaptureCaller{}
+		_, err := executeParamAliasE2E(t, caller, append([]string{"attendance", "+list-approve"}, flags...)...)
+		var conflict *pipeline.FlagConflictError
+		if !stderrors.As(err, &conflict) || conflict.Canonical != "users" || len(caller.calls) != 0 {
+			t.Fatalf("%v: want --users conflict before dispatch, got err=%v calls=%v", flags, err, caller.calls)
+		}
 	}
 }
 

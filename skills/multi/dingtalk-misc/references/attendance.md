@@ -57,7 +57,7 @@
 
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
-| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | `[--users <ids>] --types overtime,trip,leave,patch --start YYYY-MM-DD --end YYYY-MM-DD` |
+| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | 默认查本人最近 30 个自然日（含今天）的全部类型。指定员工用 `--user <id>` 或 `--users <ids>`，不能混用。可用 `--types overtime,trip,leave,patch` 筛选类型。自定义区间须同时提供 `--start` 和 `--end`。 |
 | 获取可提交表单入口 | `dws attendance +get-approve-template` | `--type leave\|overtime\|repair-check\|travel\|out`；只返回入口，不代填提交 |
 | 计算考勤审批时长 | `dws attendance +calculate-approve-duration` | `--biz-type 1..8 --duration-mode 1..5 --start <时间> --end <时间>`；半天模式补 `--half-start/--half-end AM\|PM`；只计算，不提交 |
 | 校验出差/外出同行人班次 | `dws attendance +check-companion-schedules` | `--approve-type 1\|2 --starts <时间列表> --ends <时间列表> --duration-unit DAY\|HOUR`；有同行人时传 `--principal-users`；`valid=false` 是业务拒绝 |

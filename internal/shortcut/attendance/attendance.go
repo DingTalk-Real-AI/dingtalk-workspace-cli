@@ -26,6 +26,7 @@ package attendance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -35,6 +36,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
@@ -500,13 +502,68 @@ var CheckRecord = shortcut.Shortcut{
 
 // ── approve ─────────────────────────────────────────────────
 
+const (
+	listApproveIntent    = "查询已提交的考勤审批单。默认查本人最近 30 个自然日（含今天）的全部类型，可按员工、审批类型和日期区间筛选。"
+	listApproveUsersDesc = "省略时查询当前登录用户本人。--user 是 --users 的别名，二者不能混用。多个用户 ID 用逗号分隔，不能为空或重复"
+	listApproveTypesDesc = "省略时查询全部类型。可选 overtime/加班、trip/travel/出差/外出、leave/请假、patch/补卡，显式指定时不能为空，映射后的类型不能重复"
+	listApproveStartDesc = "开始日期，" + helpers.AttendanceApprovalDayFormat + "。--start 和 --end 须成对提供，同时省略时查最近 30 个自然日（含今天）"
+	listApproveEndDesc   = "结束日期，" + helpers.AttendanceApprovalDayFormat + "。须与 --start 同时提供或同时省略，不能早于 --start"
+)
+
+func listApproveRange(rt *shortcut.RuntimeContext) (time.Time, time.Time, error) {
+	if rt.Changed("start") != rt.Changed("end") {
+		return time.Time{}, time.Time{}, errors.New(i18n.T("请同时提供 --start 和 --end，或同时省略以查询最近 30 天"))
+	}
+	if !rt.Changed("start") {
+		now := time.Now()
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+		return today.AddDate(0, 0, -29), today, nil
+	}
+	from, err := helpers.ParseAttendanceApprovalDay(rt.Str("start"), time.Local)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	to, err := helpers.ParseAttendanceApprovalDay(rt.Str("end"), time.Local)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if to.Before(from) {
+		return time.Time{}, time.Time{}, errors.New(i18n.T("--end 不能早于 --start"))
+	}
+	return from, to, nil
+}
+
+func listApproveTypes(rt *shortcut.RuntimeContext) ([]int, error) {
+	if !rt.Changed("types") {
+		// query_user_approve groups business trips and outings under bizType 2.
+		return []int{1, 2, 3, 4}, nil
+	}
+	var types []int
+	seen := map[int]struct{}{}
+	for _, value := range rt.StrSlice("types") {
+		mapped, ok := approveTypeMapping[strings.ToLower(strings.TrimSpace(value))]
+		if !ok {
+			return nil, errors.New(i18n.Tf("无效的审批类型: %s", value))
+		}
+		if _, duplicate := seen[mapped]; duplicate {
+			return nil, errors.New(i18n.T("审批类型不能重复"))
+		}
+		seen[mapped] = struct{}{}
+		types = append(types, mapped)
+	}
+	if len(types) == 0 {
+		return nil, errors.New(i18n.T("--types 不能为空"))
+	}
+	return types, nil
+}
+
 // ListApprove 查询用户考勤审批单（query_user_approve）。
 var ListApprove = shortcut.Shortcut{
 	Service:     "attendance",
 	Command:     "+list-approve",
 	Product:     serverWukong,
 	Description: "查询用户考勤审批单（补卡/加班/请假/出差外出）",
-	Intent:      "当你想查看某些员工已提交的考勤类审批单（加班、请假、出差外出、补卡）时使用，例如核对某人这段时间请了几次假或有没有补卡审批；输入 userId 列表、审批类型（overtime/加班、leave/请假、trip/出差外出、patch/补卡）和日期区间，返回匹配的审批单记录。",
+	Intent:      listApproveIntent,
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -528,22 +585,22 @@ var ListApprove = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "查询用户考勤审批单（补卡/加班/请假/出差外出）",
-			UseWhen:      []string{"当你想查看某些员工已提交的考勤类审批单（加班、请假、出差外出、补卡）时使用，例如核对某人这段时间请了几次假或有没有补卡审批；输入 userId 列表、审批类型（overtime/加班、leave/请假、trip/出差外出、patch/补卡）和日期区间，返回匹配的审批单记录。"},
+			UseWhen:      []string{listApproveIntent},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
-			Examples:     []string{"dws attendance +list-approve --users userId1 --types overtime,leave --start 2026-04-01 --end 2026-04-30"},
+			Examples:     []string{"dws attendance +list-approve", "dws attendance +list-approve --users userId1 --types overtime,leave --start 2026-04-01 --end 2026-04-30"},
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，--users 不能为空，用户 ID 不能重复，逗号分隔"},
-		{Name: "types", Type: shortcut.FlagStringSlice, Desc: "--types 不能为空，映射后的审批类型不能重复；overtime/加班、trip/travel/出差/外出、leave/请假、patch/补卡", Required: true},
-		{Name: "start", Type: shortcut.FlagString, Desc: "开始日期：" + helpers.AttendanceApprovalDayFormat, Required: true},
-		{Name: "end", Type: shortcut.FlagString, Desc: "结束日期：" + helpers.AttendanceApprovalDayFormat + "，且不能早于 --start", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: listApproveUsersDesc},
+		{Name: "types", Type: shortcut.FlagStringSlice, Desc: listApproveTypesDesc},
+		{Name: "start", Type: shortcut.FlagString, Desc: listApproveStartDesc},
+		{Name: "end", Type: shortcut.FlagString, Desc: listApproveEndDesc},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users 时不能为空，用户 ID 不能重复"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"types"}, Description: "--types 不能为空，映射后的审批类型不能重复"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "开始日期：" + helpers.AttendanceApprovalDayFormat},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: "结束日期：" + helpers.AttendanceApprovalDayFormat + "，且不能早于 --start"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: listApproveUsersDesc},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"types"}, Description: listApproveTypesDesc},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: listApproveStartDesc},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: listApproveEndDesc},
 	},
 	Validate: func(rt *shortcut.RuntimeContext) error {
 		if rt.Changed("users") {
@@ -551,58 +608,25 @@ var ListApprove = shortcut.Shortcut{
 				return err
 			}
 		}
-		start, err := helpers.ParseAttendanceApprovalDay(rt.Str("start"), time.Local)
-		if err != nil {
+		if _, _, err := listApproveRange(rt); err != nil {
 			return err
 		}
-		end, err := helpers.ParseAttendanceApprovalDay(rt.Str("end"), time.Local)
-		if err != nil {
-			return err
-		}
-		if end.Before(start) {
-			return fmt.Errorf("--end 不能早于 --start")
-		}
-		seen := map[int]struct{}{}
-		for _, value := range rt.StrSlice("types") {
-			mapped, ok := approveTypeMapping[strings.ToLower(strings.TrimSpace(value))]
-			if !ok {
-				return fmt.Errorf("无效的审批类型: %s", value)
-			}
-			if _, duplicate := seen[mapped]; duplicate {
-				return fmt.Errorf("审批类型不能重复")
-			}
-			seen[mapped] = struct{}{}
-		}
-		if len(seen) == 0 {
-			return fmt.Errorf("--types 不能为空")
-		}
-		return nil
+		_, err := listApproveTypes(rt)
+		return err
 	},
 	Tips: []string{`dws attendance +list-approve --users userId1 --types overtime,leave --start 2026-04-01 --end 2026-04-30`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		from, to, err := listApproveRange(rt)
+		if err != nil {
+			return err
+		}
+		bizTypes, err := listApproveTypes(rt)
+		if err != nil {
+			return err
+		}
 		users, err := attendanceReadUsers(rt)
 		if err != nil {
 			return err
-		}
-		from, err := helpers.ParseAttendanceApprovalDay(rt.Str("start"), time.Local)
-		if err != nil {
-			return err
-		}
-		to, err := helpers.ParseAttendanceApprovalDay(rt.Str("end"), time.Local)
-		if err != nil {
-			return err
-		}
-		var bizTypes []int
-		for _, t := range rt.StrSlice("types") {
-			s := strings.TrimSpace(t)
-			if s == "" {
-				continue
-			}
-			bizType, ok := approveTypeMapping[strings.ToLower(s)]
-			if !ok {
-				return fmt.Errorf("无效的审批类型: %s，支持: overtime/加班、trip/travel/出差/外出、leave/请假、patch/补卡", s)
-			}
-			bizTypes = append(bizTypes, bizType)
 		}
 		return attendanceCallCollection(rt, serverWukong, "query_user_approve", map[string]any{
 			"QueryUserApproveRequest": map[string]any{

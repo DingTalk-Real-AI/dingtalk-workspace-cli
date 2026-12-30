@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +164,63 @@ func TestCrossPlatformCoverageAttendanceCheckRecordSingleUser(t *testing.T) {
 				t.Fatalf("expected one user for today only, got %#v", req)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageAttendanceListApproveDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name, user string
+		args       []string
+	}{
+		{"self", "self-id", []string{}},
+		{"explicit user", "443102", []string{"--users", "443102"}},
+		{"explicit dates", "self-id", []string{"--start", "2026-12-01", "--end", "2026-12-10"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &collabAttendanceCaller{profile: `{"success":true,"result":{"userId":"self-id"}}`}
+			caller.text = `{"success":true,"result":[]}`
+			helpers.InitDepsForTest(t, caller)
+			cmd := corecmd.New(shortcut.FromShortcut(ListApprove))
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(tc.args)
+			before := time.Now()
+			if err := corecmd.ExecuteForTest(cmd); err != nil || caller.calls != 1 || caller.tools[0] != "query_user_approve" {
+				t.Fatalf("err=%v tools=%v", err, caller.tools)
+			}
+			req := caller.arguments[0]["QueryUserApproveRequest"].(map[string]any)
+			if !reflect.DeepEqual(req["userIds"], []string{tc.user}) || !reflect.DeepEqual(req["bizTypes"], []int{1, 2, 3, 4}) {
+				t.Fatalf("unexpected approval filters: %#v", req)
+			}
+			if cmd.Flags().Changed("start") {
+				if req["fromDate"] != "2026-12-01 00:00:00" || req["toDate"] != "2026-12-10 00:00:00" {
+					t.Fatalf("explicit range changed: %#v", req)
+				}
+				return
+			}
+			for _, today := range []time.Time{before, time.Now()} {
+				if req["fromDate"] == today.AddDate(0, 0, -29).Format(time.DateOnly)+" 00:00:00" &&
+					req["toDate"] == today.Format(time.DateOnly)+" 00:00:00" {
+					return
+				}
+			}
+			t.Fatalf("want 30 local dates including today: %#v", req)
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAttendanceListApproveExplicitInvalidFilters(t *testing.T) {
+	for _, flags := range []map[string]string{
+		{"start": "2026-12-01"}, {"end": "2026-12-10"}, {"start": "", "end": ""},
+		{"types": ""}, {"types": "trip,外出"}, {"types": "unknown"},
+	} {
+		if err := ListApprove.Validate(attendanceRuntimeForTest(t, ListApprove, flags)); err == nil {
+			t.Fatalf("accepted invalid filters %v", flags)
+		}
+		caller, err := executeAttendanceResponse(t, ListApprove, flags, "")
+		if err == nil || caller.calls != 0 {
+			t.Fatalf("invalid filters %v must fail before reads: err=%v calls=%d", flags, err, caller.calls)
+		}
 	}
 }
 
@@ -1159,7 +1217,7 @@ func TestCrossPlatformCoverageAttendanceChangedValidators(t *testing.T) {
 		{"check record valid", CheckRecord, map[string]string{"users": "u1", "start": "2026-01-01", "end": "2026-01-31"}, true},
 		{"approve omitted users", ListApprove, map[string]string{"types": "leave", "start": "2026-01-01", "end": "2026-01-31"}, true},
 		{"approve duplicate users", ListApprove, map[string]string{"users": "u,u", "types": "leave", "start": "2026-01-01", "end": "2026-01-31"}, false},
-		{"approve empty types", ListApprove, map[string]string{"users": "u1", "start": "2026-01-01", "end": "2026-01-31"}, false},
+		{"approve omitted types", ListApprove, map[string]string{"users": "u1", "start": "2026-01-01", "end": "2026-01-31"}, true},
 		{"approve invalid start", ListApprove, map[string]string{"users": "u1", "types": "leave", "start": "bad", "end": "2026-01-31"}, false},
 		{"approve invalid end", ListApprove, map[string]string{"users": "u1", "types": "leave", "start": "2026-01-01", "end": "bad"}, false},
 		{"approve duplicate mapped type", ListApprove, map[string]string{"users": "u1", "types": "leave,请假", "start": "2026-01-01", "end": "2026-01-31"}, false},
