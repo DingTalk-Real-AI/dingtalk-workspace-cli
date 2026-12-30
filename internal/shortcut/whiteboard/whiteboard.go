@@ -733,13 +733,17 @@ func validateWhiteboardConnectorAnchor(value any, path string) error {
 		return nil
 	case "fixed":
 		side, ok := nonEmptyString(anchor["side"])
-		if !ok || !containsString([]string{"top", "right", "bottom", "left"}, side) {
+		if !ok || !validWhiteboardAnchorSide(side) {
 			return apperrors.NewValidation(path + ".side 在 fixed 模式下必须是 top、right、bottom 或 left")
 		}
 		return nil
 	default:
 		return apperrors.NewValidation(path + ".mode 必须是 auto 或 fixed")
 	}
+}
+
+func validWhiteboardAnchorSide(side string) bool {
+	return containsString([]string{"top", "right", "bottom", "left"}, side)
 }
 
 func validateWhiteboardConnectorMarker(value any, path string) error {
@@ -1509,11 +1513,32 @@ func verifyWhiteboardUpdate(expected *parsedUpdate, projected map[string]any, id
 				critical[key] = normalizeRequestedReadback(value, idMap, key)
 			}
 		}
+		if requestedType == "connector" {
+			for _, end := range []string{"start", "end"} {
+				normalizeResolvedAnchor(critical[end], actual[end])
+			}
+		}
 		if err := requireRequestedValue(critical, actual, "node "+requestID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Auto asks the server to choose a side. It may persist that choice as fixed.
+// Adjust only the comparison copy, keeping node references and explicit sides strict.
+func normalizeResolvedAnchor(expected, actual any) {
+	want, _ := expected.(map[string]any)
+	got, _ := actual.(map[string]any)
+	if want["type"] != "node" || got["type"] != "node" {
+		return
+	}
+	requested, _ := want["anchor"].(map[string]any)
+	resolved, _ := got["anchor"].(map[string]any)
+	side, _ := resolved["side"].(string)
+	if requested["mode"] == "auto" && resolved["mode"] == "fixed" && validWhiteboardAnchorSide(side) {
+		requested["mode"] = "fixed"
+	}
 }
 
 func normalizeRequestedReadback(value any, idMap map[string]string, field string) any {

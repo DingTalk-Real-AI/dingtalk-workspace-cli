@@ -21,25 +21,35 @@ func TestCrossPlatformCoverageWhiteboardConnectorWriteReadback(t *testing.T) {
 	const readback = `[{"id":"real-right","type":"shape","geometry":"dml:rect"},{"id":"real-line","type":"connector","start":{"type":"node","nodeRef":{"scope":"document","id":"real-left"},"anchor":{"mode":"fixed","side":"right","position":0.5},"resolvedPoint":{"x":100,"y":50}},"end":{"type":"node","nodeRef":{"scope":"document","id":"real-right"},"anchor":{"mode":"auto"},"marker":{"catalogId":"arrow.filled"},"resolvedPoint":{"x":200,"y":50}},"routing":"straight"},{"id":"real-left","type":"shape","geometry":"dml:rect"}]`
 	requestIDs := []string{"left", "right", "line"}
 	realIDs := []string{"real-left", "real-right", "real-line"}
+	resolved := strings.Replace(readback, `"mode":"auto"`, `"mode":"fixed","side":"left","position":{"x":0,"y":0.5}`, 1)
+	autoStart := strings.Replace(requested, `"mode":"fixed","side":"right"`, `"mode":"auto"`, 1)
 	for _, mode := range []string{"append", "overwrite"} {
 		for _, tc := range []struct {
-			name, nodes, reason string
+			name, request, nodes, reason string
 		}{
-			{"mapped endpoints", readback, ""},
-			{"wrong start ID", strings.Replace(readback, `"id":"real-left"`, `"id":"real-right"`, 1), "readback_field_mismatch"},
-			{"wrong end ID", strings.Replace(readback, `"scope":"document","id":"real-right"`, `"scope":"document","id":"real-left"`, 1), "readback_field_mismatch"},
-			{"temporary ID retained", strings.Replace(readback, `"scope":"document","id":"real-left"`, `"scope":"document","id":"left"`, 1), "readback_field_mismatch"},
-			{"wrong start scope", strings.Replace(readback, `"scope":"document"`, `"scope":"request"`, 1), "readback_field_mismatch"},
-			{"missing end scope", strings.Replace(readback, `"scope":"document","id":"real-right"`, `"id":"real-right"`, 1), "readback_field_missing"},
-			{"wrong marker", strings.Replace(readback, "arrow.filled", "arrow.open", 1), "readback_field_mismatch"},
-			{"wrong anchor", strings.Replace(readback, `"side":"right"`, `"side":"left"`, 1), "readback_field_mismatch"},
+			{"mapped endpoints", requested, readback, ""},
+			{"resolved auto anchor", requested, resolved, ""},
+			{"resolved auto start", autoStart, readback, ""},
+			{"resolved wrong node", requested, strings.Replace(resolved, `"scope":"document","id":"real-right"`, `"scope":"document","id":"real-left"`, 1), "readback_field_mismatch"},
+			{"resolved wrong marker", requested, strings.Replace(resolved, "arrow.filled", "arrow.open", 1), "readback_field_mismatch"},
+			{"resolved wrong fixed side", requested, strings.Replace(resolved, `"side":"right"`, `"side":"left"`, 1), "readback_field_mismatch"},
+			{"invalid resolved side", requested, strings.Replace(resolved, `"side":"left"`, `"side":"center"`, 1), "readback_field_mismatch"},
+			{"missing resolved side", requested, strings.Replace(readback, `"mode":"auto"`, `"mode":"fixed"`, 1), "readback_field_mismatch"},
+			{"unknown resolved mode", requested, strings.Replace(resolved, `"mode":"fixed","side":"left"`, `"mode":"other","side":"left"`, 1), "readback_field_mismatch"},
+			{"wrong start ID", requested, strings.Replace(readback, `"id":"real-left"`, `"id":"real-right"`, 1), "readback_field_mismatch"},
+			{"wrong end ID", requested, strings.Replace(readback, `"scope":"document","id":"real-right"`, `"scope":"document","id":"real-left"`, 1), "readback_field_mismatch"},
+			{"temporary ID retained", requested, strings.Replace(readback, `"scope":"document","id":"real-left"`, `"scope":"document","id":"left"`, 1), "readback_field_mismatch"},
+			{"wrong start scope", requested, strings.Replace(readback, `"scope":"document"`, `"scope":"request"`, 1), "readback_field_mismatch"},
+			{"missing end scope", requested, strings.Replace(readback, `"scope":"document","id":"real-right"`, `"id":"real-right"`, 1), "readback_field_missing"},
+			{"wrong marker", requested, strings.Replace(readback, "arrow.filled", "arrow.open", 1), "readback_field_mismatch"},
+			{"wrong anchor", requested, strings.Replace(readback, `"side":"right"`, `"side":"left"`, 1), "readback_field_mismatch"},
 		} {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				caller := &whiteboardCoverageCaller{responses: map[string][]string{
 					toolUpdate: {validWhiteboardUpdateResponse(mode, requestIDs, realIDs, 0)},
 					toolQuery:  {validWhiteboardQueryResponse(tc.nodes)},
 				}}
-				source := fmt.Sprintf(`{"overwrite":%t,"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":%s}}`, mode == "overwrite", requested)
+				source := fmt.Sprintf(`{"overwrite":%t,"source":{"schemaVersion":"1.0","catalogVersion":"dml-v1","nodes":%s}}`, mode == "overwrite", tc.request)
 				stdout, err := runWhiteboardCoverageOutput(t, Update, caller, "", "--node", "doc", "--part-id", "part", "--source", source, "--yes")
 				if len(caller.calls) != 2 || caller.calls[0].tool != toolUpdate || caller.calls[1].tool != toolQuery {
 					t.Fatalf("want exactly one write and one read, got %#v; err=%v", caller.calls, err)
@@ -57,7 +67,7 @@ func TestCrossPlatformCoverageWhiteboardConnectorWriteReadback(t *testing.T) {
 				if err := json.Unmarshal([]byte(caller.calls[0].args["nodes"].(string)), &sent); err != nil {
 					t.Fatal(err)
 				}
-				if err := json.Unmarshal([]byte(requested), &want); err != nil {
+				if err := json.Unmarshal([]byte(tc.request), &want); err != nil {
 					t.Fatal(err)
 				}
 				if !reflect.DeepEqual(sent, want) {
