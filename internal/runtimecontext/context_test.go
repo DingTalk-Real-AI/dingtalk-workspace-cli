@@ -389,9 +389,6 @@ func mapValues(input map[string]any) []string {
 	return result
 }
 
-func runtimeGOOS() string   { return runtime.GOOS }
-func runtimeGOARCH() string { return runtime.GOARCH }
-
 func TestCrossPlatformCoverageAdjacentActualSymlinkAndWorkingDirectory(t *testing.T) {
 	root := t.TempDir()
 	realDir := filepath.Join(root, "libexec")
