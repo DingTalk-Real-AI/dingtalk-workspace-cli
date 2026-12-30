@@ -58,12 +58,12 @@ canonical CLI 路径及历史枚举；只新增 pending，不能同时改业务�
 已有 GA 公开产品转入 `internal/app/gray-products.json` 产品级灰度时，须通过
 `approved-product-gray-migrations-v1.json` 走两阶段审批：
 
-1. **前置声明 MR（`state: "pending"`）**：仅在清单登记待转灰度的 `product_id` 与原因，业务代码仍保持匿名公开且未写入 `gray-products.json`；原比较器完整校验未改动契约，候选侧只校验声明格式及三份匿名快照仍公开。
-2. **业务消费 MR（`state: "consumed"`）**：前置 MR 合入 `main` 后，业务 MR 将对应条目的 `state` 切换为 `consumed`（禁止修改 `reason` 或其他条目）并将产品接入 `internal/app/gray-products.json`。Schema 兼容门禁由受信任的 `base` 清单与投影脚本驱动：
-   - 严格校验已审批产品已写入 `gray-products.json` 且从匿名 `schema --all` 中隐藏；
-   - 由 `base` 的 `TestContextWriteGrayPolicyFixture` 仅对已审批产品生成离线灰度凭据，获取真实命中灰度态的 `schema --all`；
-   - 仅将已审批产品的灰度态完整工具契约拼接回有效比较快照，继续由原 `schema-compat` 对照 `main` 与 GA 校验全部工具及 `approved-schema-parameter-migrations-v1.json` 历史参数迁移（不跳过整产品、不删除原参数迁移记录）；
-   - 未经审批的匿名消失或灰度内破坏性变更仍直接失败。
+1. **前置声明 MR（`state: "pending"`）**：仅在清单登记待转灰度的 `product_id` 与原因，业务代码仍保持匿名公开且未写入 `gray-products.json`；原比较器完整校验未改动契约，候选侧只校验声明格式及三份匿名 `schema list` / `schema --all` 快照仍公开。
+2. **业务消费 MR（`state: "consumed"`）**：前置 MR 合入 `main` 后，业务 MR 将对应条目的 `state` 切换为 `consumed`（禁止修改 `reason` 或其他条目）并将产品接入 `internal/app/gray-products.json`。Schema 兼容门禁由受信任的 `base` 清单与校验脚本按开源 `GraySurface` 契约驱动：
+   - 严格校验已审批产品已写入 `gray-products.json`、从匿名 `dws schema list` 中隐藏，且在账号无关的 `dws schema --all` 中保持完整工具契约；
+   - 由 `base` 的 `TestContextWriteGrayPolicyFixture` 仅对已审批产品生成离线灰度凭据，校验授权后的 `dws schema list` 仅重新暴露已审批灰度产品（不泄露其他未授权灰度产品），且授权前后 `dws schema --all` 保持一致；
+   - 仅将从未公开 GA 的纯灰度产品（声明在 `gray-products.json` 且非历史 GA 迁移产品，如 `ec`、`service-window`）在验证匿名 `dws schema list` 隐藏后排除出 GA `schema-compat` 对比输入（与内网 `Prune` 语义一致）；所有非灰度 GA 产品及已审批历史 GA 迁移产品继续由原 `schema-compat` 对照 `main` 与 GA 校验全部工具及 `approved-schema-parameter-migrations-v1.json` 历史参数迁移（不跳过整产品、不删除原参数迁移记录）；
+   - 未经审批的历史公开产品进入 `gray-products.json`、从匿名 `dws schema list` 隐藏、纯灰度产品匿名 `dws schema list` 泄露，或非灰度/历史迁移产品的破坏性变更仍直接失败。
 3. **后续全量毕业与 GA 追平后清理**：
-   - 产品退出 `gray-products.json` 并重新出现在匿名 `schema --all` 时，若当前权威 GA（`stable`）仍处于灰度隐藏态，必须继续保留 `consumed` 回执，使毕业 MR 及毕业后直至下一次公开 GA 发版前的普通 MR 持续拼接 `stable` 灰度态快照，保留历史兼容与参数迁移校验；毕业后禁止复用旧 `consumed` 回执重新入灰。
-   - 仅当 `candidate` 与权威 GA（`stable`）均已恢复匿名公开后，才允许移除对应的 `consumed` 记录。
+   - 产品退出 `gray-products.json` 并重新出现在匿名 `dws schema list` 时，若当前权威 GA（`stable`）的匿名 `dws schema list` 仍处于灰度隐藏态，必须继续保留 `consumed` 回执，使毕业 MR 及毕业后直至下一次公开 GA 发版前的普通 MR 持续校验 `stable` 灰度发现态；毕业后禁止复用旧 `consumed` 回执重新入灰。
+   - 仅当 `candidate` 与权威 GA（`stable`）的匿名 `dws schema list` 均已恢复公开后，才允许移除对应的 `consumed` 记录。
