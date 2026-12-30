@@ -109,7 +109,7 @@ var EventList = shortcut.Shortcut{
 func calendarAgendaParams(rt *shortcut.RuntimeContext, now time.Time) (map[string]any, error) {
 	params := map[string]any{}
 	if rt.Changed("start") {
-		ms, err := parseMillis("start", rt.Str("start"))
+		ms, err := cmdutil.ParseCalendarListBoundary("start", rt.Str("start"))
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +118,7 @@ func calendarAgendaParams(rt *shortcut.RuntimeContext, now time.Time) (map[strin
 		params["startTime"] = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
 	}
 	if rt.Changed("end") {
-		ms, err := parseMillis("end", rt.Str("end"))
+		ms, err := cmdutil.ParseCalendarListBoundary("end", rt.Str("end"))
 		if err != nil {
 			return nil, err
 		}

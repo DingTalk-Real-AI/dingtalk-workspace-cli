@@ -85,6 +85,45 @@ func ParseISOTimeToMillis(flagName, value string) (int64, error) {
 	return instant.UnixMilli(), nil
 }
 
+// ParseCalendarListBoundary returns epoch milliseconds for list_calendar_events.
+// A date-only --end includes that day, but the service excludes its upper bound.
+func ParseCalendarListBoundary(flagName, value string) (int64, error) {
+	instant, err := ParseFlexibleTime(flagName, value)
+	if err != nil {
+		return 0, err
+	}
+	// Keep the original date in UTC: parsing a missing local midnight can
+	// normalize it to the previous day. Explicit instants must not move.
+	raw := strings.Trim(strings.TrimSpace(value), "\"'")
+	for _, layout := range []string{time.DateOnly, "2006/01/02", "20060102"} {
+		if day, err := time.Parse(layout, raw); err == nil {
+			if flagName == "end" {
+				day = day.AddDate(0, 0, 1)
+			}
+			return calendarDayStart(day, instant.Location()).UnixMilli(), nil
+		}
+	}
+	return instant.UnixMilli(), nil
+}
+
+// Walk zone intervals from before the earliest possible local midnight.
+// Pick the first occurrence on a rollback, or the first valid time after a gap.
+func calendarDayStart(day time.Time, loc *time.Location) time.Time {
+	cursor := day.Add(-24 * time.Hour).In(loc)
+	for {
+		_, offset := cursor.Zone()
+		midnight := day.Add(-time.Duration(offset) * time.Second)
+		if midnight.Before(cursor) {
+			return cursor
+		}
+		_, next := cursor.ZoneBounds()
+		if next.IsZero() || !next.After(cursor) || midnight.Before(next) {
+			return midnight.In(loc)
+		}
+		cursor = next
+	}
+}
+
 func isDecimalDigits(value string) bool {
 	if value == "" {
 		return false

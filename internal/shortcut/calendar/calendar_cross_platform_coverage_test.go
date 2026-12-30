@@ -529,6 +529,40 @@ func TestCrossPlatformCoverageCalendarRoomFindPreservesPublishedFlags(t *testing
 	}
 }
 
+func TestCrossPlatformCoverageCalendarAgendaDateRange(t *testing.T) {
+	for _, tc := range []struct {
+		zone, start, end, wantStart, wantEnd string
+	}{
+		{"Asia/Shanghai", "2026-12-20", "2026-12-21", "2026-12-19T16:00:00Z", "2026-12-21T16:00:00Z"},
+		{"UTC", "2026/12/20", "2026/12/20", "2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z"},
+		{"UTC", "2026-12-20", "2026-12-20T23:59:59+08:00", "2026-12-20T00:00:00Z", "2026-12-20T15:59:59Z"},
+		{"America/Santiago", "2026-09-06", "20260906", "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z"},
+		{"Asia/Amman", "2021-10-29", "2021-10-29", "2021-10-28T21:00:00Z", "2021-10-29T22:00:00Z"},
+	} {
+		t.Run(tc.zone+"/"+tc.end, func(t *testing.T) {
+			t.Setenv("DWS_TIMEZONE", tc.zone)
+			caller := &calendarCoverageCaller{responses: map[string][]string{
+				"list_calendar_events": {`{"success":true,"result":{"events":[],"hasMore":false}}`},
+			}}
+			err := runCalendarCoverage(t, EventList, caller, "--start", tc.start, "--end", tc.end)
+			if err != nil || len(caller.arguments) != 1 {
+				t.Fatalf("agenda: err=%v calls=%v", err, caller.history)
+			}
+			for key, want := range map[string]string{"startTime": tc.wantStart, "endTime": tc.wantEnd} {
+				ms, ok := caller.arguments[0][key].(int64)
+				if !ok || time.UnixMilli(ms).UTC().Format(time.RFC3339Nano) != want {
+					t.Fatalf("%s = %v, want %s", key, caller.arguments[0][key], want)
+				}
+			}
+		})
+	}
+	caller := &calendarCoverageCaller{}
+	err := runCalendarCoverage(t, EventList, caller, "--start", "2026-12-21", "--end", "2026-12-20")
+	if apperrors.ExitCode(err) != 3 || len(caller.history) != 0 {
+		t.Fatalf("reversed date range: err=%v calls=%v", err, caller.history)
+	}
+}
+
 func TestCrossPlatformCoverageCalendarAgendaSchemaUsesExplicitRuntimeAdapter(t *testing.T) {
 	properties := make(map[string]string, len(EventList.Contract.Parameters))
 	for _, parameter := range EventList.Contract.Parameters {

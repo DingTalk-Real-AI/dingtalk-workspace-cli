@@ -93,7 +93,7 @@ func newCalendarCommand() *cobra.Command {
 			var now time.Time
 			if v := flagOrFallback(cmd, "start", "time-min", "min-time", "start-time", "startTime", "start_time", "start-date", "startDate"); v != "" {
 				var err error
-				startTime, err = parseISOTimeToMillis("start", v)
+				startTime, err = cmdutil.ParseCalendarListBoundary("start", v)
 				if err != nil {
 					return err
 				}
@@ -105,7 +105,7 @@ func newCalendarCommand() *cobra.Command {
 			}
 			if v := flagOrFallback(cmd, "end", "time-max", "max-time", "end-time", "endTime", "end_time", "end-date", "endDate"); v != "" {
 				var err error
-				endTime, err = parseISOTimeToMillis("end", v)
+				endTime, err = cmdutil.ParseCalendarListBoundary("end", v)
 				if err != nil {
 					return err
 				}
@@ -118,7 +118,7 @@ func newCalendarCommand() *cobra.Command {
 				toolArgs["endTime"] = endTime
 			}
 			if err := validateTimeRange(startTime, endTime); err != nil {
-				return err
+				return apperrors.NewValidation(err.Error())
 			}
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
