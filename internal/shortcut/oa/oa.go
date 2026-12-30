@@ -23,6 +23,8 @@ import (
 
 const oaApprovalListDateLayout = "2006-01-02"
 
+var oaPendingZone = time.FixedZone("Asia/Shanghai", 8*3600)
+
 type oaApprovalListOptions struct {
 	includeCreateBefore  bool
 	includeCreateAliases bool
@@ -106,8 +108,8 @@ func oaApprovalListFlags(options oaApprovalListOptions) []shortcut.Flag {
 	}
 	if options.includeLegacyRange {
 		flags = append(flags,
-			shortcut.Flag{Name: "start", Type: shortcut.FlagInt, Desc: "可选创建时间起始，epoch 毫秒，如 1785513600000；与 --end 同传；纯日期请用 --create-time-from"},
-			shortcut.Flag{Name: "end", Type: shortcut.FlagInt, Desc: "可选创建时间截止，epoch 毫秒，如 1788191999000；与 --start 同传；纯日期请用 --create-time-to"},
+			shortcut.Flag{Name: "start", Type: shortcut.FlagInt, FlexibleTime: true, Desc: "创建时间起始，支持 YYYY-MM-DD、日期时间、RFC3339 或 epoch 毫秒，如 2026-11-27；只传起始时查至上海今天"},
+			shortcut.Flag{Name: "end", Type: shortcut.FlagInt, FlexibleTime: true, DateOnlyEndZone: oaPendingZone, Desc: "创建时间截止，支持 YYYY-MM-DD（含上海当日）、日期时间、RFC3339 或 epoch 毫秒；需同时传 --start"},
 		)
 	}
 	if options.includeUnreadOnly {
@@ -137,7 +139,21 @@ func oaApprovalListStringValue(rt *shortcut.RuntimeContext, name string, options
 			return rt.StrFirst(name, "end")
 		}
 	}
-	return rt.Str(name)
+	// Resolve each endpoint before both date validation and request assembly.
+	// Explicit creation dates take precedence over the corresponding instant.
+	value := rt.Str(name)
+	if options.includeLegacyRange && value == "" && rt.Changed("start") {
+		switch name {
+		case "create-time-from":
+			return time.UnixMilli(int64(rt.Int("start"))).In(oaPendingZone).Format(oaApprovalListDateLayout)
+		case "create-time-to":
+			if !rt.Changed("end") {
+				return time.Now().In(oaPendingZone).Format(oaApprovalListDateLayout)
+			}
+			return time.UnixMilli(int64(rt.Int("end"))).In(oaPendingZone).Format(oaApprovalListDateLayout)
+		}
+	}
+	return value
 }
 
 func validateOAApprovalList(rt *shortcut.RuntimeContext, options oaApprovalListOptions) error {
@@ -153,8 +169,8 @@ func validateOAApprovalList(rt *shortcut.RuntimeContext, options oaApprovalListO
 		return err
 	}
 	if options.includeLegacyRange && (rt.Changed("start") || rt.Changed("end")) {
-		if rt.Int("start") <= 0 || rt.Int("end") <= rt.Int("start") {
-			return apperrors.NewValidation("--start/--end 请同时省略或提供递增的正整数 epoch 毫秒范围，例如 --start 1785513600000 --end 1788191999000；纯日期请用 --create-time-from 2026-08-01 --create-time-to 2026-08-31")
+		if rt.Int("start") <= 0 || (rt.Changed("end") && rt.Int("end") < rt.Int("start")) {
+			return apperrors.NewValidation("--start 必须为正值且不能晚于 --end；支持日期、日期时间、RFC3339 或正整数 epoch 毫秒范围")
 		}
 	}
 	for _, flag := range []string{"create-time-from", "create-time-to", "finish-time-from", "finish-time-to"} {
@@ -201,7 +217,7 @@ func oaApprovalListParams(rt *shortcut.RuntimeContext, options oaApprovalListOpt
 		}
 	}
 	if options.includeLegacyRange {
-		applyOAPendingTimeRange(rt, params)
+		applyOAPendingDefaultWindow(params)
 	}
 	if options.includeUnreadOnly && rt.Changed("unread-only") {
 		params["unreadOnly"] = rt.Bool("unread-only")
@@ -209,24 +225,13 @@ func oaApprovalListParams(rt *shortcut.RuntimeContext, options oaApprovalListOpt
 	return params
 }
 
-func applyOAPendingTimeRange(rt *shortcut.RuntimeContext, params map[string]any) {
-	zone := time.FixedZone("Asia/Shanghai", 8*3600)
-	if rt.Changed("start") {
-		// Validation guarantees a complete pair. Explicit dates win per endpoint.
-		if params["createTimeFrom"] == nil {
-			params["createTimeFrom"] = time.UnixMilli(int64(rt.Int("start"))).In(zone).Format(oaApprovalListDateLayout)
-		}
-		if params["createTimeTo"] == nil {
-			params["createTimeTo"] = time.UnixMilli(int64(rt.Int("end"))).In(zone).Format(oaApprovalListDateLayout)
-		}
-		return
-	}
+func applyOAPendingDefaultWindow(params map[string]any) {
 	for _, key := range []string{"createTimeFrom", "createTimeTo", "createBefore", "finishTimeFrom", "finishTimeTo"} {
 		if params[key] != nil {
 			return
 		}
 	}
-	now := time.Now().In(zone)
+	now := time.Now().In(oaPendingZone)
 	params["createTimeFrom"] = now.AddDate(0, 0, -90).Format(oaApprovalListDateLayout)
 	params["createTimeTo"] = now.Format(oaApprovalListDateLayout)
 }
@@ -334,8 +339,8 @@ var ListPending = shortcut.Shortcut{
 		"dws oa +list-pending --start 1785513600000 --end 1788191999000 --page 1 --limit 20",
 	),
 	Flags:       oaApprovalListFlags(oaApprovalListOptions{includeCreateBefore: true, includeLegacyRange: true}),
-	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end", "page", "limit", "create-time-from", "create-time-to", "finish-time-from", "finish-time-to"}, Description: "未指定时间时按上海日期查询 90 天前至今天创建的待审批；--start/--end 可省略，传入时须为一对递增的正整数 epoch 毫秒；--page 必须大于 0；--limit 必须在 1-100；日期筛选必须为 yyyy-MM-dd 且起始不晚于截止"}},
-	Tips:        []string{`dws oa +list-pending`, `dws oa +list-pending --start 1785513600000 --end 1788191999000 --page 1 --limit 20`},
+	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end", "page", "limit", "create-time-from", "create-time-to", "finish-time-from", "finish-time-to"}, Description: "无时间筛选时查询上海日期 90 天前至今天的待审批；--start/--end 转为上海创建日期，单传 --start 截止到今天，--create-time-from/to 逐端优先；创建和完成日期为 yyyy-MM-dd，起始不晚于截止；--page 必须大于 0；--limit 必须在 1-100"}},
+	Tips:        []string{`dws oa +list-pending`, `dws oa +list-pending --start 2026-11-27`, `dws oa +list-pending --start 1785513600000 --end 1788191999000 --page 1 --limit 20`},
 	Validate: func(rt *shortcut.RuntimeContext) error {
 		return validateOAApprovalList(rt, oaApprovalListOptions{includeCreateBefore: true, includeLegacyRange: true})
 	},

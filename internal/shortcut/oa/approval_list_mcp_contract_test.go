@@ -107,6 +107,40 @@ func TestCrossPlatformCoverageOAPendingDefaultWindow(t *testing.T) {
 	})
 }
 
+func TestCrossPlatformCoverageOAPendingFlexibleTimes(t *testing.T) {
+	t.Setenv("DWS_TIMEZONE", "Asia/Shanghai")
+	for _, tt := range []struct {
+		name     string
+		args     []string
+		from, to string
+	}{
+		{"start only", []string{"--start", "2026-11-27"}, "2026-11-27", "2026-12-01"},
+		{"millis only", []string{"--start", "1785513600000"}, "2026-08-01", "2026-12-01"},
+		{"same date", []string{"--start", "2026-11-27", "--end", "2026-11-27"}, "2026-11-27", "2026-11-27"},
+		{"time to same date", []string{"--start", "2026-11-27T10:00:00+08:00", "--end", "2026-11-27"}, "2026-11-27", "2026-11-27"},
+		{"last millisecond", []string{"--start", "2026-11-27T23:59:59.999+08:00", "--end", "2026-11-27"}, "2026-11-27", "2026-11-27"},
+		{"short millis", []string{"--start", "1785513600", "--end", "1970-01-21"}, "1970-01-21", "1970-01-21"},
+		{"mixed formats", []string{"--start", "2026-11-27 23:30:00", "--end", "2026-11-27T16:00:00Z"}, "2026-11-27", "2026-11-28"},
+		{"explicit end", []string{"--start", "2026-11-27", "--create-time-to", "2026-11-29"}, "2026-11-27", "2026-11-29"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(time.Date(2026, time.November, 30, 16, 0, 0, 0, time.UTC)))
+				caller := &oaCoverageCaller{responses: map[string][]string{
+					"get_todo_tasks": {`{"success":true,"result":{"hasMore":false,"values":[]}}`},
+				}}
+				if _, err := runOACoverage(t, ListPending, caller, tt.args...); err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]any{"pageNumber": 1, "pageSize": 20, "createTimeFrom": tt.from, "createTimeTo": tt.to}
+				if len(caller.arguments) != 1 || !reflect.DeepEqual(caller.arguments[0], want) {
+					t.Fatalf("requests = %#v, want one %#v", caller.arguments, want)
+				}
+			})
+		})
+	}
+}
+
 func TestCrossPlatformCoverageOAPendingShortcutPreservesHistoricalCLIInputs(t *testing.T) {
 	flags := make(map[string]shortcut.Flag, len(ListPending.Flags))
 	for _, flag := range ListPending.Flags {
