@@ -125,8 +125,8 @@ func openStaticServers() []ServerInfo {
 
 func openVisibleProducts() []string {
 	servers := openStaticServers()
-	out := make([]string, 0, len(servers)+2)
-	seen := make(map[string]bool, len(servers))
+	out := make([]string, 0, len(servers)+3)
+	seen := make(map[string]bool, len(servers)+3)
 	for _, server := range servers {
 		if server.ID == "" || seen[server.ID] {
 			continue
@@ -134,10 +134,15 @@ func openVisibleProducts() []string {
 		seen[server.ID] = true
 		out = append(out, server.ID)
 	}
-	// Context is a reviewed composite product over two published MCP services.
-	// It has no single static endpoint but still belongs in product navigation.
-	if !seen["ec"] {
-		out = append(out, "ec")
+	// Context and dingtalk-tag have no matching static server ID (ec spans two
+	// published services; dingtalk-tag backs onto direct-runtime deap-dev).
+	// Both are pruned when ungranted and belong in product navigation and
+	// `dws schema <product> --summary` once enrolled.
+	for _, id := range []string{"ec", "dingtalk-tag"} {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
 	}
 	if !seen["conference"] {
 		out = append(out, "conference")

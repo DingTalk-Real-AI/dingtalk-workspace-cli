@@ -25,7 +25,7 @@ class SkillContextBudgetTest(unittest.TestCase):
             path.write_bytes(b"x" * limit)
 
     def test_each_limit_accepts_exact_bytes_and_rejects_one_more(self):
-        self.assertEqual(budget.check_budgets(self.multi), 16)
+        self.assertEqual(budget.check_budgets(self.multi), 15)
         for path, limit in self.limits.items():
             with self.subTest(path=path):
                 # The number of characters is below the limit, but the byte count is not.

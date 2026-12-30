@@ -17,9 +17,40 @@ import (
 // Service-window is a gray product too, so full-delivery comparisons must
 // enroll it or `schema --all` loses leaves the executable tree still owns.
 func newECTrialTestRoot() *cobra.Command {
+	return newEnrolledProductTestRoot("ec", "service-window")
+}
+
+// Existing dingtalk-tag behavior and contract tests exercise an enrolled identity.
+func newDingTalkTagTrialTestRoot() *cobra.Command {
+	return newEnrolledProductTestRoot("dingtalk-tag")
+}
+
+// Full-catalog delivery tests exercise an account enrolled in every packaged gray product.
+func newEnrolledGrayTestRoot() *cobra.Command {
+	return newEnrolledProductTestRoot(packagedGrayProductIDs()...)
+}
+
+func newEnrolledProductTestRoot(products ...string) *cobra.Command {
 	registerSchemaRuntimeDelivery()
 	ctx, _ := output.WithResultStore(context.Background())
-	return newRootWithGrayAccess(ctx, nil, true, false, false, enrolledECGrayAccess)
+	granted := append([]string(nil), products...)
+	return newRootWithGrayAccess(ctx, nil, true, false, false, func(*GlobalFlags) cli.GrayAccess {
+		return func(*cobra.Command, cli.GrayMode) (cli.GrayGrants, error) {
+			return cli.GrayGrants{Products: granted}, nil
+		}
+	})
+}
+
+func packagedGrayProductIDs() []string {
+	products, err := packagedGrayProducts()
+	if err != nil {
+		panic(err)
+	}
+	ids := make([]string, 0, len(products))
+	for _, p := range products {
+		ids = append(ids, p.id)
+	}
+	return ids
 }
 
 func enrolledECGrayAccess(*GlobalFlags) cli.GrayAccess {
@@ -41,7 +72,7 @@ func enrolledAllGrayAccess(*GlobalFlags) cli.GrayAccess {
 }
 
 func allGrayTestGrants() cli.GrayGrants {
-	return cli.GrayGrants{Products: []string{"ec", "service-window"}, Commands: []string{"dev.runner_connect"}}
+	return cli.GrayGrants{Products: packagedGrayProductIDs(), Commands: []string{"dev.runner_connect"}}
 }
 
 // Seed a synthetic account's discovery cache for offline tests of the built
@@ -101,15 +132,7 @@ func grayPolicyFixtureProducts(t *testing.T) []string {
 		slices.Sort(products)
 		return products
 	}
-	packaged, err := packagedGrayProducts()
-	if err != nil {
-		t.Fatalf("load packaged gray products: %v", err)
-	}
-	products := make([]string, 0, len(packaged))
-	for _, product := range packaged {
-		products = append(products, product.id)
-	}
-	return products
+	return packagedGrayProductIDs()
 }
 
 func seedECGrayDiscoveryFixture(t *testing.T, dir string) {
