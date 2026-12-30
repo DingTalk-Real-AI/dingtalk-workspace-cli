@@ -656,3 +656,307 @@ func TestCrossPlatformCoverageContextDatasetSourcesUsePublishedCursor(t *testing
 		t.Fatalf("invalid normalized personal source pages: %v", data)
 	}
 }
+
+func TestCrossPlatformCoverageContextDatasetSpaceGraphFilterReusesSingleReceipt(t *testing.T) {
+	fullSpace := map[string]any{
+		"contextSetId":    learningDatasetID,
+		"learningMethods": []any{"wiki", "emb", "graph"},
+		"methodProgress": map[string]any{
+			"wiki": map[string]any{
+				"contextSetId":           learningDatasetID,
+				"algorithmId":            "wiki-v2",
+				"processingStatus":       "LEARNING",
+				"overallLearningPercent": 42.0,
+			},
+			"emb": map[string]any{
+				"contextSetId":     learningDatasetID,
+				"algorithmId":      "emb",
+				"processingStatus": "IDLE",
+			},
+			"graph": map[string]any{
+				"contextSetId":           learningDatasetID,
+				"algorithmId":            "graph",
+				"processingStatus":       "LEARNING",
+				"overallLearningPercent": 60.0,
+				"catalogReasonCode":      "GRAPH_BUILDING",
+				"expectedItemCount":      nil,
+				"failures":               []any{map[string]any{"reasonCode": "PARSE_FAILED"}},
+			},
+		},
+		"processingStatus": "LEARNING",
+		"progressHint":     "暂不支持整库向量学习进度。",
+	}
+
+	env, calls, err := executeLearningForSpace(
+		t,
+		learningDatasetID,
+		[]string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "graph"},
+		fullSpace,
+		nil,
+		false,
+	)
+	if err != nil {
+		t.Fatalf("graph space filter failed: %v", err)
+	}
+	wantArgs := map[string]any{"contextSetId": learningDatasetID}
+	if len(calls) != 1 || calls[0].tool != contextItemProgressTool || !reflect.DeepEqual(calls[0].args, wantArgs) {
+		t.Fatalf("expected single unfiltered MCP call, got %v", calls)
+	}
+	data := env["data"].(map[string]any)
+	if data["contextSetId"] != learningDatasetID ||
+		data["algorithmId"] != "graph" ||
+		data["processingStatus"] != "LEARNING" ||
+		data["overallLearningPercent"] != 60.0 ||
+		data["catalogReasonCode"] != "GRAPH_BUILDING" ||
+		!reflect.DeepEqual(data["learningMethods"], []any{"graph"}) {
+		t.Fatalf("unexpected projected graph progress: %v", data)
+	}
+	if value, exists := data["expectedItemCount"]; !exists || value != nil {
+		t.Fatalf("expected nullable expectedItemCount to be preserved: %v", data)
+	}
+	if _, leaked := data["progressHint"]; leaked {
+		t.Fatalf("emb progressHint leaked into graph-filtered result: %v", data)
+	}
+	mp := data["methodProgress"].(map[string]any)
+	if len(mp) != 1 || mp["graph"] == nil {
+		t.Fatalf("expected only graph in methodProgress: %v", mp)
+	}
+	failure := data["failures"].([]any)[0].(map[string]any)
+	if hint, ok := failure["hint"].(string); !ok || hint == "" {
+		t.Fatalf("expected failure hint on projected graph failures: %v", failure)
+	}
+
+	// Graph IDLE must not be overwritten by wiki LEARNING, and omitted entry metadata is filled from verified request scope.
+	idleGraph := map[string]any{
+		"learningMethods": []any{"wiki", "emb", "graph"},
+		"methodProgress": map[string]any{
+			"wiki":  map[string]any{"algorithmId": "wiki-v2", "processingStatus": "LEARNING"},
+			"graph": map[string]any{"processingStatus": "IDLE"},
+		},
+		"processingStatus": "LEARNING",
+	}
+	env, calls, err = executeLearningForSpace(
+		t,
+		learningDatasetID,
+		[]string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "graph"},
+		idleGraph,
+		nil,
+		false,
+	)
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("idle graph filter failed: calls=%v err=%v", calls, err)
+	}
+	data = env["data"].(map[string]any)
+	graphEntry := data["methodProgress"].(map[string]any)["graph"].(map[string]any)
+	if data["processingStatus"] != "IDLE" || graphEntry["contextSetId"] != learningDatasetID || graphEntry["algorithmId"] != "graph" {
+		t.Fatalf("idle graph projection mismatch: %v", data)
+	}
+	if _, hasPercent := data["overallLearningPercent"]; hasPercent {
+		t.Fatalf("idle graph fabricated overallLearningPercent: %v", data)
+	}
+
+	// Dry-run reflects the exact single remote call without algorithmId.
+	preview, calls, err := executeLearningForSpace(
+		t,
+		learningDatasetID,
+		[]string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "graph"},
+		nil,
+		nil,
+		true,
+	)
+	if err != nil || len(calls) != 0 {
+		t.Fatalf("dry-run invoked remote: calls=%v err=%v", calls, err)
+	}
+	previewData := preview["data"].(map[string]any)
+	if previewData["tool"] != contextItemProgressTool || previewData["executed"] != false || !reflect.DeepEqual(previewData["params"], wantArgs) {
+		t.Fatalf("unexpected graph filter dry-run: %v", previewData)
+	}
+}
+
+func TestCrossPlatformCoverageContextDatasetSpaceGraphFilterErrorsAndValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		response   map[string]any
+		wantReason string
+	}{
+		{
+			name:       "graph not enabled on wiki+emb space",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"wiki", "emb"}, "methodProgress": map[string]any{"wiki": map[string]any{"processingStatus": "IDLE"}, "emb": map[string]any{"processingStatus": "IDLE"}}, "processingStatus": "IDLE"},
+			wantReason: "context_learning_method_not_enabled",
+		},
+		{
+			name:       "graph not enabled on empty learningMethods",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{}, "methodProgress": map[string]any{}},
+			wantReason: "context_learning_method_not_enabled",
+		},
+		{
+			name:       "empty response",
+			response:   map[string]any{},
+			wantReason: "context_empty_response",
+		},
+		{
+			name:       "missing graph entry when graph enabled",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"wiki", "emb", "graph"}, "methodProgress": map[string]any{"wiki": map[string]any{"processingStatus": "IDLE"}}},
+			wantReason: "context_output_contract_missing",
+		},
+		{
+			name:       "missing methodProgress and learningMethods",
+			response:   map[string]any{"contextSetId": learningDatasetID, "processingStatus": "IDLE"},
+			wantReason: "context_output_contract_missing",
+		},
+		{
+			name:       "null graph entry",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"graph"}, "methodProgress": map[string]any{"graph": nil}},
+			wantReason: "context_output_contract_missing",
+		},
+		{
+			name:       "graph entry missing processingStatus",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"graph"}, "methodProgress": map[string]any{"graph": map[string]any{"algorithmId": "graph"}}},
+			wantReason: "context_output_contract_missing",
+		},
+		{
+			name:       "mismatched top-level contextSetId",
+			response:   map[string]any{"contextSetId": learningSetID, "learningMethods": []any{"graph"}, "methodProgress": map[string]any{"graph": map[string]any{"processingStatus": "IDLE"}}},
+			wantReason: "context_invalid_response",
+		},
+		{
+			name:       "invalid learningMethods type",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": "graph"},
+			wantReason: "context_invalid_response",
+		},
+		{
+			name:       "invalid learningMethods item",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"graph", ""}},
+			wantReason: "context_invalid_response",
+		},
+		{
+			name:       "invalid methodProgress type",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"graph"}, "methodProgress": []any{}},
+			wantReason: "context_invalid_response",
+		},
+		{
+			name:       "contradictory learningMethods and methodProgress.graph",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"wiki", "emb"}, "methodProgress": map[string]any{"graph": map[string]any{"processingStatus": "IDLE"}}},
+			wantReason: "context_invalid_response",
+		},
+		{
+			name:       "mismatched graph entry contextSetId",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"graph"}, "methodProgress": map[string]any{"graph": map[string]any{"contextSetId": learningSetID, "processingStatus": "IDLE"}}},
+			wantReason: "context_invalid_response",
+		},
+		{
+			name:       "mismatched graph entry algorithmId",
+			response:   map[string]any{"contextSetId": learningDatasetID, "learningMethods": []any{"graph"}, "methodProgress": map[string]any{"graph": map[string]any{"algorithmId": "wiki-v2", "processingStatus": "IDLE"}}},
+			wantReason: "context_invalid_response",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, calls, err := executeLearningForSpace(
+				t,
+				learningDatasetID,
+				[]string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "graph"},
+				tc.response,
+				nil,
+				false,
+			)
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.Category != apperrors.CategoryAPI || typed.Reason != tc.wantReason || len(calls) != 1 {
+				t.Fatalf("unexpected error/calls: err=%v calls=%v wantReason=%s", err, calls, tc.wantReason)
+			}
+			if tc.wantReason == "context_learning_method_not_enabled" {
+				if typed.Hint == "" || !reflect.DeepEqual(typed.Actions, []string{"dws ec stat --context-set " + learningDatasetID + " --view metadata --format json"}) {
+					t.Fatalf("missing safe guidance on disabled graph: %+v", typed)
+				}
+			}
+		})
+	}
+
+	// Remote/permission failures propagate untouched on a single call.
+	_, calls, err := executeLearningForSpace(
+		t,
+		learningDatasetID,
+		[]string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "graph"},
+		map[string]any{"success": false, "errorCode": "NOT_FOUND_OR_FORBIDDEN", "errorMsg": "space hidden"},
+		nil,
+		false,
+	)
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) || typed.ServerDiag.ServerErrorCode != "NOT_FOUND_OR_FORBIDDEN" || len(calls) != 1 {
+		t.Fatalf("remote error altered or retried: err=%v calls=%v", err, calls)
+	}
+}
+
+func TestCrossPlatformCoverageContextItemStatusNonGraphAndSourceScopesUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		spaceID  string
+		argv     []string
+		wantArgs map[string]any
+		response map[string]any
+	}{
+		{
+			name:     "dataset space without algorithm returns all three paths",
+			spaceID:  learningDatasetID,
+			argv:     []string{"item", "status", "--context-set", learningDatasetID, "--scope", "space"},
+			wantArgs: map[string]any{"contextSetId": learningDatasetID},
+			response: map[string]any{
+				"contextSetId":    learningDatasetID,
+				"learningMethods": []any{"wiki", "emb", "graph"},
+				"methodProgress": map[string]any{
+					"wiki":  map[string]any{"algorithmId": "wiki-v2", "processingStatus": "IDLE"},
+					"emb":   map[string]any{"algorithmId": "emb", "processingStatus": "IDLE"},
+					"graph": map[string]any{"algorithmId": "graph", "processingStatus": "IDLE"},
+				},
+				"processingStatus": "IDLE",
+			},
+		},
+		{
+			name:     "dataset space with wiki passes algorithmId through",
+			spaceID:  learningDatasetID,
+			argv:     []string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "wiki"},
+			wantArgs: map[string]any{"contextSetId": learningDatasetID, "algorithmId": "wiki"},
+			response: map[string]any{"contextSetId": learningDatasetID, "algorithmId": "wiki-v2", "processingStatus": "IDLE"},
+		},
+		{
+			name:     "dataset space with wiki-v2 passes algorithmId through",
+			spaceID:  learningDatasetID,
+			argv:     []string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "wiki-v2"},
+			wantArgs: map[string]any{"contextSetId": learningDatasetID, "algorithmId": "wiki-v2"},
+			response: map[string]any{"contextSetId": learningDatasetID, "algorithmId": "wiki-v2", "processingStatus": "IDLE"},
+		},
+		{
+			name:     "dataset space with emb passes algorithmId through",
+			spaceID:  learningDatasetID,
+			argv:     []string{"item", "status", "--context-set", learningDatasetID, "--scope", "space", "--algorithm-id", "emb"},
+			wantArgs: map[string]any{"contextSetId": learningDatasetID, "algorithmId": "emb"},
+			response: map[string]any{"contextSetId": learningDatasetID, "algorithmId": "emb", "processingStatus": "IDLE"},
+		},
+		{
+			name:     "dataset source scope with graph does not fall back to space progress",
+			spaceID:  learningDatasetID,
+			argv:     []string{"item", "status", "--context-set", learningDatasetID, "--source-id", "source-a", "--algorithm-id", "graph"},
+			wantArgs: map[string]any{"contextSetId": learningDatasetID, "sourceScopeId": "source-a", "algorithmId": "graph"},
+			response: map[string]any{"contextSetId": learningDatasetID, "sourceScopeId": "source-a", "processingStatus": "COMPLETED"},
+		},
+		{
+			name:     "sc space with graph passes algorithmId through",
+			spaceID:  learningSetID,
+			argv:     []string{"item", "status", "--context-set", learningSetID, "--scope", "space", "--algorithm-id", "graph"},
+			wantArgs: map[string]any{"contextSetId": learningSetID, "algorithmId": "graph"},
+			response: map[string]any{"contextSetId": learningSetID, "algorithmId": "graph", "processingStatus": "IDLE"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, calls, err := executeLearningForSpace(t, tc.spaceID, tc.argv, tc.response, nil, false)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(calls) != 1 || calls[0].tool != contextItemProgressTool || !reflect.DeepEqual(calls[0].args, tc.wantArgs) {
+				t.Fatalf("unexpected calls: %v, want %v", calls, tc.wantArgs)
+			}
+			if !reflect.DeepEqual(env["data"], tc.response) {
+				t.Fatalf("response mutated: got %v, want %v", env["data"], tc.response)
+			}
+		})
+	}
+}

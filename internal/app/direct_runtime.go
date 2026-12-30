@@ -136,30 +136,7 @@ func mcpGatewayBaseURL(raw string) string {
 }
 
 func mcpBaseURLForLoginRegion(raw string, region authpkg.LoginRegion) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return raw
-	}
-	host := strings.ToLower(parsed.Hostname())
-	fromSuffix, toSuffix := ".dingtalk.io", ".dingtalk.com"
-	if region.IsInternational() {
-		fromSuffix, toSuffix = toSuffix, fromSuffix
-	}
-	bareFrom := strings.TrimPrefix(fromSuffix, ".")
-	if host != bareFrom && !strings.HasSuffix(host, fromSuffix) {
-		return raw
-	}
-	if host == bareFrom {
-		host = strings.TrimPrefix(toSuffix, ".")
-	} else {
-		host = strings.TrimSuffix(host, fromSuffix) + toSuffix
-	}
-	if port := parsed.Port(); port != "" {
-		parsed.Host = net.JoinHostPort(host, port)
-	} else {
-		parsed.Host = host
-	}
-	return parsed.String()
+	return authpkg.DingTalkURLForLoginRegion(raw, region)
 }
 
 // SetDynamicServers injects server data discovered from servers.json.

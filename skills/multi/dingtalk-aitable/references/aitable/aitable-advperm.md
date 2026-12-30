@@ -193,7 +193,7 @@ dws aitable advperm role-delete --base-id BASE_ID --role-id ROLE_ID --yes --form
 | `"2"` | 用户 | 内部 UID，使用只含 ASCII 十进制数字的正 int64 字符串（1 到 9223372036854775807） |
 | `"3"` | 组织 | orgid |
 | `"4"` | 部门 | 部门 id |
-| `"5"` | 虚拟组 | 虚拟组 id |
+| `"5"` | 虚拟组 | 使用可信来源返回的完整 `productCode@idInProduct`。产品编码为 `conv`、`cf`、`cal`、`team` 或 `gg`，产品内 ID 非空且不含空白字符。团队使用 `team@<teamId>_<roleCode>`，团队 ID 为正 int64 十进制数字，角色码为 1～5 的单个数字。`team@222_1` 仅演示格式，不能据此猜测团队或角色。仅有裸 ID 或 `gg:group123` 时先核实完整 ID，禁止自行补前缀、替换分隔符或切换成员类型试错。 |
 | `"6"` | 角色组 | 角色组 id |
 | `"8"` | 动态组 | 动态组 id |
 
@@ -225,7 +225,7 @@ dws aitable advperm role-delete --base-id BASE_ID --role-id ROLE_ID --yes --form
 - MCP `update_role_members` 的 members 可省略（不改），传入时须为 array：`[]` 清空，非空全替换；defaultRoleMode/defaultRoleId 都省略时不改默认角色；**这不放宽上述 DWS 必填约束**。
 - `+role-copy` 沿用源角色的 `roleType`、`flowType`、`subRoles`，不复制成员，系统角色不可复制；`name` 省略或空字符串使用「源角色名 副本」，返回新角色完整配置。
 - `+role-query-user` 的 `--target-uid` 可选，省略或空字符串查询当前调用人，仅指定查询对象，绝不覆盖调用身份。返回 `{enabled, roles}`，roles 仅含角色配置，不含成员（members 恒为空）；高级权限关闭时 roles 通常为空，不能把此接口当成员列表。
-- 写操作只调用一次；超时、8001 或结果不确定时先用 `+role-list`/`+role-get` 回读，未确认幂等前不得自动重试。
+- 写操作只调用一次；超时、8001 或结果不确定时先用 `+role-list`/`+role-get` 回读，未确认幂等前不得自动重试。追加返回 8001 且提示部分写入时，还需核对文档权限。
 
 ## 能力边界
 

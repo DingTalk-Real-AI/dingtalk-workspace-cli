@@ -620,6 +620,46 @@ func TestGeneratedParamAliasesAreWellFormed(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageAttendanceScopedUserAlias(t *testing.T) {
+	for _, path := range []string{"attendance +check-record", "attendance +list-approve"} {
+		entry, _ := LookupParamAlias(path)
+		if target, ok := entry.ResolveAlias("user"); !ok || target != "users" || entry.IsBlocked("user") {
+			t.Fatalf("--user must resolve to --users on %s: %+v", path, entry)
+		}
+		params := []ParameterSpec{{Name: "users"}}
+		publishParameterAliases(&cobra.Command{}, path, params)
+		if !containsParamAlias(params[0].Aliases, "user") {
+			t.Fatalf("%s Schema users.aliases = %v, missing user", path, params[0].Aliases)
+		}
+	}
+	other, _ := LookupParamAlias("attendance +get-schedule")
+	if !other.IsBlocked("user") {
+		t.Fatal("--user must stay blocked on +get-schedule")
+	}
+}
+
+func TestCrossPlatformCoverageRecentConversationsStartTimeAlias(t *testing.T) {
+	entry, ok := LookupParamAlias("chat +recent-conversations")
+	if !ok {
+		t.Fatal("missing recent conversations aliases")
+	}
+	params := []ParameterSpec{{Name: "start"}}
+	publishParameterAliases(&cobra.Command{Use: "+recent-conversations"}, "chat +recent-conversations", params)
+	for _, alias := range []string{"start-time", "since"} {
+		if target, active := entry.ResolveAlias(alias); !active || target != "start" {
+			t.Fatalf("--%s resolves to %q, active=%v", alias, target, active)
+		}
+		if !containsParamAlias(params[0].Aliases, alias) {
+			t.Fatalf("missing --%s in start schema aliases: %v", alias, params[0].Aliases)
+		}
+	}
+	legacy, ok := LookupParamAlias("dws chat +active-conversations")
+	want := map[string]string{"start-time": "start", "since": "start"}
+	if !ok || !reflect.DeepEqual(legacy.Aliases, want) {
+		t.Fatalf("legacy aliases = %v, want %v", legacy.Aliases, want)
+	}
+}
+
 func TestCrossPlatformCoveragePublishedSpaceWorkspaceAliasesRemainExecutable(t *testing.T) {
 	docCommands := []string{
 		"doc +access-change",

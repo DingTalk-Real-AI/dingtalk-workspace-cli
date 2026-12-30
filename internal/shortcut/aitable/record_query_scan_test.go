@@ -15,6 +15,139 @@ import (
 
 const recordQueryLegacyEmptyFixture = `{"success":true,"status":"success","data":{}}`
 
+func TestCrossPlatformCoverageRecordQueryOmittedTerminalCursor(t *testing.T) {
+	const empty = `{"status":"success","success":true,"error":{},"data":{"records":[]}}`
+	const hit = `{"status":"success","success":true,"data":{"records":[{"recordId":"r"}]}}`
+	const nullEmpty = `{"status":"success","success":true,"error":{},"data":{"records":[],"nextCursor":null}}`
+	const nullHit = `{"status":"success","success":true,"data":{"records":[{"recordId":"r"}],"nextCursor":null}}`
+	for _, tc := range []struct {
+		name  string
+		steps []upsertByKeyStep
+		count int
+	}{
+		{"empty", []upsertByKeyStep{{text: empty}}, 0},
+		{"short", []upsertByKeyStep{{text: hit}}, 1},
+		{"null empty", []upsertByKeyStep{{text: nullEmpty}}, 0},
+		{"null short", []upsertByKeyStep{{text: nullHit}}, 1},
+		{"null tail", []upsertByKeyStep{{text: `{"data":{"records":[{"recordId":"r"}],"nextCursor":"c"}}`}, {text: nullEmpty}}, 1},
+		{"empty tail", []upsertByKeyStep{{text: `{"data":{"records":[{"recordId":"r"}],"nextCursor":"c"}}`}, {text: empty}}, 1},
+		{"empty continuation", []upsertByKeyStep{{text: `{"success":true,"status":"success","data":{"records":[],"nextCursor":"c"}}`}, {text: hit}}, 1},
+	} {
+		for _, all := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/all=%t", tc.name, all), func(t *testing.T) {
+				caller := &upsertByKeyCaller{steps: tc.steps}
+				result, err := runRecordQueryShortcutCLI(t, caller, 100, fmt.Sprintf("--all=%t", all))
+				rows, found := findRecords(result)
+				if err != nil || !found || len(rows) != tc.count || len(caller.calls) != len(tc.steps) {
+					t.Fatalf("result=%v err=%v calls=%v", result, err, caller.calls)
+				}
+				data := result["data"].(map[string]any)
+				if data["hasMore"] != false || data["complete"] == false || (all && data["complete"] != true) ||
+					(tc.count == 1 && recordID(rows[0]) != "r") || (len(tc.steps) == 2 && caller.calls[1].args["cursor"] != "c") {
+					t.Fatalf("unexpected terminal page: %v calls=%v", result, caller.calls)
+				}
+			})
+		}
+	}
+	for name, raw := range map[string]string{
+		"full page":         hit,
+		"full null page":    nullHit,
+		"other null field":  `{"status":"success","success":true,"data":{"records":[],"unknown":null}}`,
+		"null with extra":   `{"status":"success","success":true,"data":{"records":[],"nextCursor":null,"unknown":true}}`,
+		"null with more":    `{"status":"success","success":true,"data":{"records":[],"nextCursor":null,"hasMore":true}}`,
+		"null no success":   `{"status":"success","data":{"records":[],"nextCursor":null}}`,
+		"no success":        `{"status":"success","data":{"records":[]}}`,
+		"missing cursor":    `{"success":true,"status":"success","hasMore":true,"data":{"records":[]}}`,
+		"conflicting total": `{"success":true,"status":"success","totalCount":2,"data":{"records":[]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: raw}}}
+			if out, err := runRecordQueryShortcutCLI(t, caller, 1, "--all"); err == nil || out != nil || len(caller.calls) != 1 {
+				t.Fatalf("accepted ambiguous page: out=%v err=%v calls=%v", out, err, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordQueryMissingPaginationTrace(t *testing.T) {
+	const first = `{"meta":{"traceId":"first"},"data":{"records":[{"recordId":"a"}],"nextCursor":"c"}}`
+	for _, tc := range []struct {
+		name  string
+		steps []upsertByKeyStep
+		trace string
+		exit  int
+	}{
+		{"empty", []upsertByKeyStep{{text: `{"meta":{"traceId":"empty"},"data":{"records":[]}}`}}, "empty", 1},
+		{"full tail", []upsertByKeyStep{{text: first}, {text: `{"meta":{"traceId":"tail"},"data":{"records":[{"recordId":"b"}]}}`}}, "tail", 5},
+		{"no trace", []upsertByKeyStep{{text: first}, {text: `{"data":{"records":[{"recordId":"b","cells":{"traceId":"cell"}}]}}`}}, "", 5},
+		{"unsafe trace", []upsertByKeyStep{{text: `{"meta":{"traceId":"bad\ntrace"},"data":{"records":[]}}`}}, "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &upsertByKeyCaller{steps: tc.steps}
+			out, err := runRecordQueryShortcutCLI(t, caller, 1, "--all")
+			var typed *apperrors.Error
+			if out != nil || err == nil || apperrors.ExitCode(err) != tc.exit || len(caller.calls) != len(tc.steps) {
+				t.Fatalf("out=%v err=%v calls=%v", out, err, caller.calls)
+			}
+			if tc.trace == "" {
+				if errors.As(err, &typed) && typed.ServerDiag.TraceID != "" {
+					t.Fatalf("unexpected trace: %s", typed.ServerDiag.TraceID)
+				}
+			} else if !errors.As(err, &typed) || typed.ServerDiag.TraceID != tc.trace || typed.Reason != "missing_pagination" {
+				t.Fatalf("missing pagination diagnostics: %#v", err)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordQueryScanTotals(t *testing.T) {
+	t.Run("resume cannot exceed total", func(t *testing.T) {
+		caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: `{"records":[{"recordId":"r"}],"totalCount":0,"hasMore":false}`}}}
+		if out, err := runRecordQueryShortcutCLI(t, caller, 2, "--cursor", "resume"); err == nil || out != nil {
+			t.Fatalf("accepted inconsistent total: %v err=%v", out, err)
+		}
+	})
+	const short = `{"success":true,"status":"success","data":{"records":[{"recordId":"r2"}]}}`
+	const empty = `{"success":true,"status":"success","data":{"records":[]}}`
+	for _, tc := range []struct {
+		name, metadata, tail string
+		complete             bool
+	}{
+		{"nested short", `"pagination":{"totalCount":5}`, short, false},
+		{"null cursor with earlier total", `"totalCount":5`, `{"success":true,"status":"success","data":{"records":[{"recordId":"r2"}],"nextCursor":null}}`, false},
+		{"nested empty", `"result":{"page":{"totalCount":5}}`, empty, false},
+		{"matched short", `"page":{"totalCount":2}`, short, true},
+		{"matched empty", `"pagination":{"totalCount":1}`, empty, true},
+		{"too many rows", `"totalCount":1`, short, false},
+		{"explicit end", `"totalCount":5`, `{"records":[{"recordId":"r2"}],"hasMore":false}`, false},
+		{"changed total", `"totalCount":5`, `{"records":[{"recordId":"r2"}],"totalCount":2,"nextCursor":""}`, false},
+		{"changed empty", `"totalCount":5`, `{"records":[],"totalCount":1,"hasMore":false}`, false},
+		{"two totals", `"totalCount":2,"page":{"totalCount":5}`, short, false},
+		{"nullable", `"totalCount":null,"page":{"totalCount":5}`, short, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := fmt.Sprintf(`{"data":{"records":[{"recordId":"r1"}],"nextCursor":"c"},%s}`, tc.metadata)
+			caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: first}, {text: tc.tail}}}
+			out, err := runRecordQueryShortcutCLI(t, caller, 2, "--all")
+			if !tc.complete {
+				if err == nil || out != nil {
+					t.Fatalf("accepted inconsistent total: %v err=%v", out, err)
+				}
+				if tc.name == "changed total" || tc.name == "explicit end" || tc.name == "two totals" {
+					var typed *apperrors.Error
+					if !errors.As(err, &typed) || apperrors.ExitCode(err) != apperrors.ExitCodeAPI || typed.Reason != "record_query_inconsistent_total" || typed.Details["discard_previous_results"] != true {
+						t.Fatalf("expected a non-retryable upstream total conflict, got %v", err)
+					}
+				}
+				return
+			}
+			if err != nil || len(caller.calls) != 2 || out["data"].(map[string]any)["complete"] != true {
+				t.Fatalf("out=%v err=%v calls=%v", out, err, caller.calls)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageRecordQueryRejectsContradictoryEmptyPages(t *testing.T) {
 	for _, all := range []bool{false, true} {
 		for name, raw := range map[string]string{

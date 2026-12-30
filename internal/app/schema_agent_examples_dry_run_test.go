@@ -165,7 +165,11 @@ func seedAgentExampleGrayGrant(t *testing.T, canonicalPath string) {
 	}
 	for _, product := range products {
 		if strings.HasPrefix(canonicalPath, product.id+".") {
-			seedGrayDiscoveryFixture(t, t.TempDir(), product.id)
+			configDir := t.TempDir()
+			seedGrayDiscoveryFixture(t, configDir, product.id)
+			if product.id == "dingtalk-tag" {
+				seedAgentExampleEmployeeBinding(t, configDir)
+			}
 			return
 		}
 	}

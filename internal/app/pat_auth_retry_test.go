@@ -29,6 +29,7 @@ import (
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pat"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/agentproduct"
@@ -124,8 +125,10 @@ func TestPrintPatAuthError_HumanReadable(t *testing.T) {
 	if !strings.Contains(output, "dws auth login") {
 		t.Errorf("expected output to contain 'dws auth login', got: %s", output)
 	}
-	if !strings.Contains(output, "需要额外授权") {
-		t.Errorf("expected output to contain Chinese auth prompt, got: %s", output)
+	// Parallel test: assert the active-locale prompt instead of pinning the
+	// process-wide language.
+	if want := i18n.T("需要额外授权"); !strings.Contains(output, want) {
+		t.Errorf("expected output to contain auth prompt %q, got: %s", want, output)
 	}
 }
 
@@ -455,6 +458,7 @@ func TestPollPatDeviceFlow_RedirectSkipped(t *testing.T) {
 }
 
 func TestPollPatDeviceFlow_UnknownStatusPrintsRawResponse(t *testing.T) {
+	pinPATTestLang(t, "zh")
 	t.Setenv("DWS_DEBUG_PAT_POLL", "1")
 	server, configDir := setupPollServer(t, []authpkg.DevicePollResponse{
 		{Success: true, Data: authpkg.DevicePollData{Status: ""}},
@@ -848,6 +852,7 @@ func TestRunDirectPATAuthCheck_ApprovedRetriesCallback(t *testing.T) {
 }
 
 func TestRunDirectPATAuthCheckWaitOnly_ApprovedDoesNotRetry(t *testing.T) {
+	pinPATTestLang(t, "zh")
 	t.Setenv(authpkg.AgentCodeEnv, "")
 	server, _ := setupHandlePATServer(t, "APPROVED", "")
 	defer server.Close()
@@ -867,6 +872,7 @@ func TestRunDirectPATAuthCheckWaitOnly_ApprovedDoesNotRetry(t *testing.T) {
 }
 
 func TestRunDirectPATAuthCheckWaitOnly_SuppressesBrowserOpen(t *testing.T) {
+	pinPATTestLang(t, "zh")
 	t.Setenv(authpkg.AgentCodeEnv, "")
 	server, configDir := setupHandlePATServer(t, "APPROVED", "")
 	defer server.Close()
@@ -1010,6 +1016,7 @@ func TestRunDirectPATAuthCheck_JSONModeBackfillsSingleURIFromAuthURL(t *testing.
 }
 
 func TestHandlePatAuthCheck_Rejected(t *testing.T) {
+	pinPATTestLang(t, "zh")
 	t.Setenv(authpkg.AgentCodeEnv, "")
 	server, configDir := setupHandlePATServer(t, "REJECTED", "")
 	defer server.Close()
@@ -1331,6 +1338,7 @@ func TestHandlePatAuthCheck_JSONModeCanOpenBrowserWithoutTextOutput(t *testing.T
 }
 
 func TestHandlePatAuthCheck_NonJSONModeRespectsBrowserPolicy(t *testing.T) {
+	pinPATTestLang(t, "zh")
 	t.Setenv(authpkg.AgentCodeEnv, "")
 	server, configDir := setupHandlePATServer(t, "APPROVED", "test-auth-code")
 	defer server.Close()

@@ -68,7 +68,7 @@ func contextSetParam() contract.ParamDecl {
 
 func newContextFileCapabilitiesCommand(r *contextRuntime) *cobra.Command {
 	return newContextLeaf(corecmd.Spec{Use: "capabilities", Short: "查询当前组织真实文件接入能力",
-		Long:          "可用格式组读取 JSON 的 data.result.formatLimits[].format，extensions 为该组支持的扩展名。maxBytes 为 null 时需结合全局 maxFileBytes、该组 maxDurationSeconds 及可用性判断。",
+		Long:          "可用格式组读取 JSON 的 data.result.formatLimits[].format，extensions 为该组支持的扩展名；directTextFileNames 为服务端授权的 DIRECT_TEXT 精确完整文件名，folderExclusions 为目录扫描排除规则。maxBytes 为 null 时需结合全局 maxFileBytes、该组 maxDurationSeconds 及可用性判断。",
 		OutputRollout: output.RolloutUnifiedActive,
 		Flags:         []corecmd.FlagSpec{contextOptionalSetFlag()}, Safety: contextReadSafety(),
 		Contract: contextFileContract("capabilities", "ec file capabilities", "查询文件格式、数量、大小、上传和学习可用性及原因", []contract.ParamDecl{contextSetParam()}),
@@ -114,7 +114,7 @@ func contextFileResponseError() error {
 
 func newContextFileUploadCommand(r *contextRuntime) *cobra.Command {
 	decl := contextFileContract("upload", "ec put", "上传本地文件并挂载到已有或新建空间", []contract.ParamDecl{contextSetParam(), {Name: "name", Description: "新建默认团队空间，仅构建 RAG（emb）"}, {Name: "file", Description: "读取本地文件；字节通过短期上传凭据传输", Required: contextBoolPtr(true)}, contextWikiRulesParam()})
-	return newContextLeaf(corecmd.Spec{Use: "put", Short: "上传一个本地文件并接入知识空间", Long: "CLI 写入前会检查服务端准入。通过 --context-set 指定已有空间，或用 --name 新建默认团队空间，仅构建 RAG（emb）。仅 --name 路径可设置后续 Wiki 学习使用的规则。需要 Wiki 或其他空间类型时先用 ec mkdir 显式选择，再按空间 ID 上传。文件字节直传，接入与学习分别处理。\n\n" + contextUploadTimeoutGuidance + "\n\n" + contextUploadBatchGuidance, OutputRollout: output.RolloutUnifiedActive,
+	return newContextLeaf(corecmd.Spec{Use: "put", Short: "上传一个本地文件并接入知识空间", Long: "CLI 按服务端策略申请上传；使用 --name 建库前会拦截能力中明确禁用或明确超格式上限的文件，未声明或未知类型交由服务端最终裁决。通过 --context-set 指定已有空间，或用 --name 新建默认团队空间，仅构建 RAG（emb）。仅 --name 路径可设置后续 Wiki 学习使用的规则。需要单选 Wiki、图谱、组合学习方式或其他空间类型时先用 ec mkdir 显式选择，再按空间 ID 上传。文件字节直传，接入与学习分别处理。\n\n" + contextUploadTimeoutGuidance + "\n\n" + contextUploadBatchGuidance, OutputRollout: output.RolloutUnifiedActive,
 		Flags: []corecmd.FlagSpec{contextOptionalSetFlag(), {Name: "name", Usage: "新空间名称；与 --context-set 互斥", Bind: "name"}, {Name: "file", Usage: "本地文件路径", Required: true, MarkRequired: true, Bind: "file"}, contextWikiRulesFlagSpec()},
 		Constraints: []corecmd.Constraint{
 			{Kind: corecmd.ExactlyOne, Flags: []string{"context-set", "name"}},
@@ -210,6 +210,11 @@ func (r *contextRuntime) uploadContextFileWithSession(ctx context.Context, args 
 	}
 	if err = contextFileAdmission(capabilities, input); err != nil {
 		return nil, err
+	}
+	if id == "" {
+		if err = contextFilePreCreateFormatAdmission(capabilities, input); err != nil {
+			return nil, err
+		}
 	}
 	key, err := r.requestKey()
 	if err != nil {
@@ -344,41 +349,81 @@ func contextFileAdmission(capabilities map[string]any, input contextUploadInput)
 	if int64(limit) < input.Size {
 		return apperrors.NewValidation("文件超过服务端大小上限", apperrors.WithReason("context_file_size_limit"))
 	}
-	ext := strings.TrimPrefix(filepath.Ext(input.Name), ".")
+	return nil
+}
+
+// Before creating a new space via `ec put --name`, block files that capabilities
+// explicitly disallow or exceed an explicit per-format byte limit so we never
+// leave behind an empty space. Unknown or undeclared types are left to server
+// arbitration.
+func contextFilePreCreateFormatAdmission(capabilities map[string]any, input contextUploadInput) error {
 	limits, ok := capabilities["formatLimits"].([]any)
-	if !ok {
-		return contextFileResponseError()
+	if !ok || len(limits) == 0 {
+		return nil
 	}
+	ext := strings.TrimPrefix(filepath.Ext(input.Name), ".")
+	matchedDirectText := false
+	if rawNames, ok := capabilities["directTextFileNames"].([]any); ok {
+		for _, item := range rawNames {
+			name, ok := item.(string)
+			if ok && strings.EqualFold(strings.TrimSpace(name), input.Name) {
+				matchedDirectText = true
+				break
+			}
+		}
+	}
+	var matched []map[string]any
 	for _, item := range limits {
 		row, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
+		if matchedDirectText && strings.EqualFold(stringMapValue(row, "format"), "DIRECT_TEXT") {
+			matched = append(matched, row)
+			continue
+		}
+		if ext == "" {
+			continue
+		}
 		extensions, _ := row["extensions"].([]any)
 		for _, value := range extensions {
-			extension, _ := value.(string)
-			if strings.EqualFold(strings.TrimPrefix(extension, "."), ext) {
-				max, valid := contextGeneration(row["maxBytes"])
-				if row["uploadAvailable"] != true {
-					return apperrors.NewValidation("服务端未开放该文件格式上传", apperrors.WithReason("context_file_format_unavailable"))
-				}
-				if row["maxBytes"] == nil && row["format"] == "AUDIO" {
-					if duration, ok := contextGeneration(row["maxDurationSeconds"]); ok && duration > 0 {
-						// The global byte limit has already been checked. The server checks duration.
-						return nil
-					}
-				}
-				if !valid || max <= 0 {
-					return contextFilePolicyMissing()
-				}
-				if int64(max) < input.Size {
-					return apperrors.NewValidation("文件超过服务端当前格式的大小上限", apperrors.WithReason("context_file_size_limit"))
-				}
-				return nil
+			extension, ok := value.(string)
+			if ok && strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(extension), "."), ext) {
+				matched = append(matched, row)
+				break
 			}
 		}
 	}
-	return apperrors.NewValidation("服务端不支持该文件格式", apperrors.WithReason("context_file_format_unavailable"))
+	if len(matched) == 0 {
+		return nil
+	}
+	hasAllowedRow := false
+	hasExplicitDisabled := false
+	exceededSize := false
+	sizeFitsAnyRow := false
+	for _, row := range matched {
+		if avail, hasAvail := row["uploadAvailable"].(bool); hasAvail && !avail {
+			hasExplicitDisabled = true
+			continue
+		}
+		hasAllowedRow = true
+		if row["maxBytes"] != nil {
+			if maxBytes, valid := contextGeneration(row["maxBytes"]); valid && maxBytes > 0 {
+				if int64(maxBytes) < input.Size {
+					exceededSize = true
+					continue
+				}
+			}
+		}
+		sizeFitsAnyRow = true
+	}
+	if !hasAllowedRow && hasExplicitDisabled {
+		return apperrors.NewValidation("服务端未开放该文件格式上传", apperrors.WithReason("context_file_format_unavailable"))
+	}
+	if exceededSize && !sizeFitsAnyRow {
+		return apperrors.NewValidation("文件超过服务端当前格式的大小上限", apperrors.WithReason("context_file_size_limit"))
+	}
+	return nil
 }
 
 func contextFilePolicyMissing() error {

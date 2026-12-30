@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -464,6 +465,96 @@ func TestCrossPlatformCoverageReportValidationHelpersCoverAllContracts(t *testin
 	}
 	if _, _, err := reportValidateRange("start", "2026-07-01T00:00:00+08:00", "end", "2026-08-01T00:00:00+08:00", 0); err != nil {
 		t.Fatalf("unbounded valid range: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageOutboxStartDateOnly(t *testing.T) {
+	t.Setenv("DWS_TIMEZONE", "UTC")
+	// Keep the single-bound case inside the rolling 180-day limit.
+	start := time.Now().UTC().AddDate(0, 0, -2).Truncate(24 * time.Hour)
+	caller := &reportCoverageCaller{responses: map[string][]string{
+		"get_send_report_list": {`{"success":true,"result":[],"hasMore":false}`},
+	}}
+	_, err := runReportCoverage(t, OutboxList, caller, "--start", start.Format(time.DateOnly))
+	if err != nil || len(caller.history) != 1 || caller.history[0].args["startTime"] != start.UnixMilli() {
+		t.Fatalf("err=%v calls=%#v", err, caller.history)
+	}
+}
+
+func TestCrossPlatformCoverageOutboxTimeBounds(t *testing.T) {
+	const midnight int64 = 1795104000000 // 2026-11-20 00:00:00 +08:00
+	const last = midnight + 86400000 - 1
+	for _, tc := range []struct {
+		name, zone, start, end string
+		wantStart, wantEnd     int64
+	}{
+		{"same day", "", "2026-11-20", "2026-11-20", midnight, last},
+		{"date layouts", "", "2026/11/20", "20261120", midnight, last},
+		{"mixed", "Asia/Shanghai", "2026-11-20T10:00:00+08:00", "2026-11-20", midnight + 36000000, last},
+		{"wall clock", "UTC", "2026-11-19 16:00", "2026-11-19 16:00:01", midnight, midnight + 1000},
+		{"seconds and millis", "", "1795104000", "1795104000123", midnight, midnight + 123},
+		{"precise midnight", "", "2026-11-19T23:59:59.999+08:00", "1795104000", midnight - 1, midnight},
+		{"compact start", "", "20261120", "2026/11/20", midnight, last},
+		{"explicit epoch", "", "1970-01-01T00:00:00Z", "1970-01-01T00:00:00.999Z", 0, 999},
+		{"short DST day", "America/New_York", "2026-03-08", "2026-03-08", 1772946000000, 1773028799999},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DWS_TIMEZONE", tc.zone)
+			caller := &reportCoverageCaller{responses: map[string][]string{
+				"get_send_report_list": {`{"success":true,"result":{"report_list":[]},"hasMore":false}`},
+			}}
+			_, err := runReportCoverage(t, OutboxList, caller, "--start", tc.start, "--end", tc.end,
+				"--modified-start", tc.start, "--modified-end", tc.end)
+			if err != nil || len(caller.history) != 1 {
+				t.Fatalf("err=%v calls=%d", err, len(caller.history))
+			}
+			args := caller.history[0].args
+			if args["startTime"] != tc.wantStart || args["endTime"] != tc.wantEnd ||
+				args["modifiedStartTime"] != tc.wantStart || args["modifiedEndTime"] != tc.wantEnd {
+				t.Fatalf("got %#v, want [%d, %d] for both ranges", args, tc.wantStart, tc.wantEnd)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageOutboxInvalidTimeStopsBeforeMCP(t *testing.T) {
+	t.Setenv("DWS_TIMEZONE", "Asia/Shanghai")
+	for _, tc := range []struct {
+		start, end, reason string
+	}{
+		{"2026-11-20T23:00:00+08:00", "2026-11-20T01:00:00+08:00", "invalid_time_range"},
+		{"2026-11-20 10:00", "2026-11-20 00:00", "invalid_time_range"},
+		{"2026-11-20", "2026-11-20T00:00:00+08:00", "invalid_time_range"},
+		{"2026-02-30", "2026-03-01", "invalid_time_format"},
+		{"2026-11-20", "bad", "invalid_time_format"},
+		{"2026-01-01", "2026-06-30", "time_range_too_large"},
+	} {
+		checkInvalidOutboxRange(t, tc.start, tc.end, tc.reason)
+	}
+}
+
+func TestCrossPlatformCoverageOutboxInvalidNumericTimes(t *testing.T) {
+	checkInvalidOutboxRange(t, "20260230", "20260231", "invalid_time_format")
+	for _, value := range []string{
+		"20260230", "20260231", "1", "999", "12345", "123456789", "12345678901",
+		"123456789012", "12345678901234", "9223372036854775807", "0000000000", "0000000000000",
+	} {
+		// Keep the other bound valid so a rejected start cannot mask an invalid end.
+		checkInvalidOutboxRange(t, value, "1970-01-02T00:00:00Z", "invalid_time_format")
+		checkInvalidOutboxRange(t, "1969-12-31T23:59:59Z", value, "invalid_time_format")
+	}
+}
+
+func checkInvalidOutboxRange(t *testing.T, start, end, reason string) {
+	t.Helper()
+	for _, prefix := range []string{"--", "--modified-"} {
+		caller := &reportCoverageCaller{}
+		_, err := runReportCoverage(t, OutboxList, caller, prefix+"start", start, prefix+"end", end)
+		var validation *apperrors.Error
+		if !errors.As(err, &validation) || validation.Category != apperrors.CategoryValidation ||
+			validation.ExitCode() != 3 || validation.Reason != reason || len(caller.history) != 0 {
+			t.Errorf("%sstart %s %send %s: got %v, calls=%d, want validation/%s and no calls", prefix, start, prefix, end, err, len(caller.history), reason)
+		}
 	}
 }
 

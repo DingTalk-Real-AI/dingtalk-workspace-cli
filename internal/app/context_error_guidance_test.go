@@ -100,21 +100,21 @@ func TestCrossPlatformCoverageContextGuidanceLearningFailureDetails(t *testing.T
 
 func TestCrossPlatformCoverageContextGuidanceAdmissionPolicyCategories(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		global, row any
-		upload      bool
-		size        int64
-		reason      string
-		category    apperrors.Category
+		name             string
+		upload, learning bool
+		global           any
+		size             int64
+		reason           string
+		category         apperrors.Category
 	}{
-		{"global limit exceeded", 1, 10, true, 2, "context_file_size_limit", apperrors.CategoryValidation},
-		{"format limit exceeded", 10, 1, true, 2, "context_file_size_limit", apperrors.CategoryValidation},
-		{"format limit absent", 10, nil, true, 2, "context_file_policy_missing", apperrors.CategoryAPI},
-		{"format limit invalid", 10, 0, true, 2, "context_file_policy_missing", apperrors.CategoryAPI},
-		{"format disabled", 10, 10, false, 2, "context_file_format_unavailable", apperrors.CategoryValidation},
+		{"org upload disabled", false, true, 10, 2, "context_file_unavailable", apperrors.CategoryAPI},
+		{"org learning disabled", true, false, 10, 2, "context_file_unavailable", apperrors.CategoryAPI},
+		{"global limit exceeded", true, true, 1, 2, "context_file_size_limit", apperrors.CategoryValidation},
+		{"global limit absent", true, true, nil, 2, "context_file_policy_missing", apperrors.CategoryAPI},
+		{"global limit invalid", true, true, 0, 2, "context_file_policy_missing", apperrors.CategoryAPI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			capabilities := map[string]any{"uploadAvailable": true, "learningAvailable": true, "maxFileBytes": tc.global, "formatLimits": []any{map[string]any{"extensions": []any{"txt"}, "uploadAvailable": tc.upload, "maxBytes": tc.row}}}
+			capabilities := map[string]any{"uploadAvailable": tc.upload, "learningAvailable": tc.learning, "maxFileBytes": tc.global}
 			err := contextFileAdmission(capabilities, contextUploadInput{Name: "fixture.txt", Size: tc.size})
 			var typed *apperrors.Error
 			if !errors.As(err, &typed) || typed.Category != tc.category || typed.Reason != tc.reason {
@@ -136,8 +136,35 @@ func TestCrossPlatformCoverageContextDurationLimitedAudioUsesGlobalByteLimit(t *
 		t.Fatal("audio bypassed the global byte limit")
 	}
 	delete(format, "maxDurationSeconds")
-	if err := contextFileAdmission(capabilities, contextUploadInput{Name: "fixture.mp3", Size: 10}); err == nil {
-		t.Fatal("audio without a format byte or duration limit was accepted")
+	if err := contextFileAdmission(capabilities, contextUploadInput{Name: "fixture.mp3", Size: 10}); err != nil {
+		t.Fatalf("per-format duration metadata must not block upload admission: %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageContextAdmissionDelegatesFileTypeToServer(t *testing.T) {
+	// Neither missing/empty formatLimits, missing directTextFileNames, nor per-format limits
+	// may block any file type locally; the server owns all file-type and format-limit validation.
+	for _, caps := range []map[string]any{
+		{"uploadAvailable": true, "learningAvailable": true, "maxFileBytes": int64(1024)},
+		{"uploadAvailable": true, "learningAvailable": true, "maxFileBytes": int64(1024), "formatLimits": []any{}},
+		{
+			"uploadAvailable":   true,
+			"learningAvailable": true,
+			"maxFileBytes":      int64(1024),
+			"formatLimits": []any{
+				map[string]any{"format": "PLAIN_TEXT", "extensions": []any{"txt"}, "uploadAvailable": false, "maxBytes": int64(1)},
+			},
+		},
+	} {
+		for _, name := range []string{
+			".env", ".ENV", "Makefile", "makefile", "README", "prod.env",
+			"script.bash", "script.zsh", "script.BASH", "voice.ogg", "voice.wma",
+			"voice.flac", "voice.m4a", "notes.unknownext", "fake.png", "local.txt",
+		} {
+			if err := contextFileAdmission(caps, contextUploadInput{Name: name, Size: 100}); err != nil {
+				t.Fatalf("file %q was blocked locally despite server-owned type validation: %v", name, err)
+			}
+		}
 	}
 }
 

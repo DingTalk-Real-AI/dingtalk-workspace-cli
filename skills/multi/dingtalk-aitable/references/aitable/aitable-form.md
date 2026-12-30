@@ -6,6 +6,9 @@
 |------|------|
 | `form list` | 列出数据表下所有表单视图 |
 | `form get` | 按 viewId 取单个表单详情（list_form_views + viewIds 过滤） |
+| `form submissions` | 只读查询本人表单提交历史 |
+| `form submit` / `+form-submit` | 提交表单答案 |
+| `form submission-result` | 按原请求键只读核对日志受理 |
 | `form create` | 创建表单视图（等价于 `view create --view-type FormDesigner`） |
 | `form update` | 更新表单标题或描述 |
 | `form delete` | 删除表单视图（不可逆） |
@@ -16,7 +19,8 @@
 | `form share url` | 获取标准填写链接，可用 `--qr-file form.png` 生成本地二维码 |
 | `form share update` | 部分更新分享开关、授权、有效期和通知等配置 |
 | `form questions create` | 添加题目（等价于 `field create`，命令位置上的别名） |
-| `form questions delete` | 删除题目（等价于 `field delete`，命令位置上的别名） |
+| `+form-questions-remove` | 只从当前表单移除题目，保留底表字段 |
+| `form questions delete` | 删除底表字段（等价于 `field delete`，不可逆） |
 
 ## 受众、填写链接与催填
 
@@ -116,17 +120,19 @@ dws aitable +form-share-get --base-id BASE_ID --table-id TABLE_ID --view-id VIEW
 - **创建表单**有两种等价方式：
   - `form create --name "表单名"`（推荐，语义清晰）
   - `view create --view-type FormDesigner --name "表单名"`（底层一致）
-- `form update` 支持 `--title` 与 `--name` 两个等价参数；至少需传一项
-- `form field update` 至少传 `--required`、`--field-description`、`--display-condition` 或 `--clear-display-condition=true` 一项；`--required=false` 明确关闭必填，`--clear-display-condition=false` 不清除条件且单独传入不算更新。
+- `form update` 至少传有效标题、非空说明或 `--clear-description`。更新标题（`--title` 或 `--name`）时，省略 `--description` 保留原说明，传 `--description=""` 只清空填写页说明。两种方式都保留分享文案。
+- `--clear-description` 清除填写页及已有分享配置的说明，与 `--description` 互斥，包括空字符串。已有分享时以 `shareConfigSynced=true` 确认文案回读。部分同步失败先读取当前分享配置。
+- `form field update` 至少修改必填、题目描述或显示条件中的一项。`--required=false` 关闭必填。`--clear-field-description` 清除题目说明，`--clear-display-condition` 清除显示条件。设置与清除同一属性互斥，清除参数为 `false` 时保留原值。
 - 两个更新入口均将 `--field-description=""` 视为省略，不清空已有说明，仍须有其他有效更新；纯空白文本报参数错误，非空文本保留首尾空白。
 - 条件仅支持本表单单选 eq、单层 and/or、1至20条，值用选项ID。例：`--display-condition '{"operator":"and","operands":[{"operator":"eq","operands":["来源字段ID","选项ID"]}]}'`；`--clear-display-condition=true` 显式清除，不能与设置同时用，不能传空对象清除。两种操作均保留必填和固定隐藏。
 - 读回先检查 `displayConditionStatus`：仅 available 下，`displayCondition=null` 或条件键缺失均表示已确认无规则；unknown、unsupported 或状态缺失时，即使条件为 null 也不能确认无规则或清除成功。条件题仍列出，固定隐藏题继续不返回。必要时用 `+view-get` 读原始 `custom.displayFilters`。
 - 写入检查 `verificationStatus`、`completedOperations` 和独立读回 `actual`；仅 verified 算完成。多项更新非原子，pending/unknown/partial 不重放写入，只读核对原目标。服务端仍缺少新能力时说明部署缺口，不编造菜单或用永久隐藏、取消必填代替跳题。
 - 故障回执评审或恢复分析中，读回成功但条件不匹配仍须停止后续写入；available 且无条件不授权重发设置或进入清除。不得以“新的纠正性写入”改称原设置重发，不主动给重发命令或请求确认重发；等待用户处理未确认状态，原 partial_failure/退出7/pending 保持。
-- `form field hide` 仅控制字段在表单中的可见性，不影响底层数据表字段
+- 普通移除使用 `+form-questions-remove --base-id <B> --table-id <T> --view-id <V> --field-id <F>`。恢复使用 `form field hide` 并传 `--hidden false`。两种操作都保留底表字段。
 - **题目管理**与字段管理本质相同（题目 = 表格字段）：
   - `form questions create` 与 `field create` 入参完全一致（`--fields` JSON 或 `--name --type`）
   - `form questions delete` 与 `field delete` 入参完全一致（必传 `--field-id`）
+  - 查看批量回执中的 `batchStatus` 与 `results`。部分失败或待核验时保留已有 ID，按 ID 只读核对，禁止整批重建。`--wait` 只核对已确认受理的 ID。
   - 设置必填要在 create 后用 `form field update --required true` 单独调一次
 
 ## form 子命令
@@ -136,15 +142,15 @@ dws aitable +form-share-get --base-id BASE_ID --table-id TABLE_ID --view-id VIEW
 | `form list` | 列出表单视图 | `--base-id` `--table-id` | 返回 viewId/name/title/createdAt |
 | `form get` | 按 viewId 取单个表单 | `--base-id` `--table-id` `--view-id` | 内部基于 list_form_views 过滤 |
 | `form create` | 创建表单视图 | `--base-id` `--table-id` `--name` | viewType=FormDesigner |
-| `form update` | 更新表单 | `--base-id` `--table-id` `--view-id` | `--title`/`--name`（等价）和 `--description` 至少传一项；同时传 title/name 时 title 优先 |
+| `form update` | 更新表单 | `--base-id` `--table-id` `--view-id` | `--title`/`--name`、非空 `--description` 或 `--clear-description` 至少传一项。title/name 同传时 title 优先 |
 | `form delete` | 删除表单 | `--base-id` `--table-id` `--view-id` `--yes` | 不可逆 |
 
 ## form field 子命令
 
 | 命令 | 用途 | 必填参数 | 说明 |
 |------|------|----------|------|
-| `form field list` | 列出表单字段 | `--base-id` `--table-id` `--view-id` | 返回 fieldId/name/type/required/hidden/description（hidden=true 的字段不在此返回） |
-| `form field update` | 更新表单字段及条件显隐 | `--base-id` `--table-id` `--view-id` `--field-id` | required/field-description/display-condition/clear-display-condition=true 至少一项 |
+| `form field list` | 列出表单字段 | `--base-id` `--table-id` `--view-id` | 默认列出可见字段；`--purpose fill` 按填写资格返回带版本的题目模型 |
+| `form field update` | 更新表单字段及条件显隐 | `--base-id` `--table-id` `--view-id` `--field-id` | 至少更新必填、说明或条件之一；可显式清除说明和条件 |
 | `form field hide` | 切换字段隐藏 | `--base-id` `--table-id` `--view-id` `--field-id` `--hidden` | `--hidden true` 隐藏 / `--hidden false` 显示 |
 
 ## form questions 子命令
@@ -156,11 +162,31 @@ dws aitable +form-share-get --base-id BASE_ID --table-id TABLE_ID --view-id VIEW
 | `form questions create` | 添加题目 | `--base-id` `--table-id` + (`--fields` 或 `--name --type`) | 入参与 `field create` 完全一致 |
 | `form questions delete` | 删除题目 | `--base-id` `--table-id` `--field-id` `--yes` | 入参与 `field delete` 完全一致；不可逆；批量需多次调用 |
 
+## 原键提交与恢复
+
+`--value` 使用以 fieldId 为键的 JSON 对象。富文本题目支持 `{"markdown":"…"}`，Markdown 仅支持无图内容。普通 `form submit` 的成功 JSON 回执保留顶层 `status="success"`、`success=true` 和 `data.rowId`。服务端返回 `data.acceptedVersion` 时可确认协同日志受理。旧 Provider 可能提供历史字段 `data.version`。
+
+普通 `+form-submit` 完成独立读回后返回顶层 `status="success"`、`result.recordId` 等组合回执字段。仅当管理列表明确拒绝 Base 预览且同一表单的填写模型明确返回 `capabilities.fillOnly=true` 时，才可按填写资格继续。只收到与目标匹配的受理回执且无权读回时，保留 `status="success"` 和 `result.recordId`，`verification.status="unverified"`，只报告已受理，不声称内容已核对，不重提。预览返回顶层 `status="planned"` 和 `executed=false`。
+
+`form submit` 和 `+form-submit` 可选传入 `--client-token`，取值为 16–128 位字母、数字、下划线或连字符。先用 `form field list --purpose fill` 读取填写模型。只有 `data.capabilities.keyedWrite=true` 且写入网关声明 `submit_form.clientToken` 时才发送。CLI 会自动处理带原键的传输格式，`--value` 仍传 JSON 对象。
+
+CLI 会在发送前保存原表单和请求键。返回 `pending` 时，`data.state=accepted` 只证明协同日志已受理，`data.state=unknown` 表示暂无可信受理证据。保留回执中的 `writeIntent`。用原账号、网关、表单和请求键查询，避免重发。
+
+服务端明确拒绝时返回 `failure` 和失败退出码。先根据错误码处理输入、权限或原键冲突。
+
+```bash
+dws aitable form submission-result --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID \
+  --client-token ORIGINAL_KEY --write-intent ORIGINAL_INTENT_FILE --format json
+```
+
+已有恢复文件时传 `--write-intent`。该命令核对提交日志，查询本人提交列表仍用 `form submissions`。
+
 ## form share 子命令
 
 | 命令 | 用途 | 必填参数 | 说明 |
 |------|------|----------|------|
-| `form share get` | 获取分享配置 | `--base-id` `--table-id` `--view-id` | 返回服务端真实的 enabled/status/shareFormUuid/formCover；只读，不修复 CP |
+| `form share get` / `+form-share-get` | 获取分享配置 | `--base-id` `--table-id` `--view-id` | 只读，返回服务端当前状态、封面和提交限制 |
+| `form submissions` | 查看本人提交记录 | `--base-id` `--table-id` `--view-id`，可选 `--collection-task-id` `--cursor` `--limit` | 查询结果为行 ID、提交时间和收集期，普通登录表单需允许查看。传回同一范围的 `nextCursor` 继续翻页，空页也可能有下一页 |
 | `form share update` | 部分更新分享配置 | `--base-id` `--table-id` `--view-id` + 至少一个配置参数 | 成功返回真实 shareFormUuid/status/formCover/cpSynced；只有 cpSynced=true 才完成闭环；未传字段保持原值 |
 | `form share url` | 获取可复制的标准分享链接 | `--base-id` `--table-id` `--view-id` | 读取 `shareFormUuid` 后返回 `shareUrl`/`copyableUrl`；未开启分享时失败 |
 
@@ -201,10 +227,14 @@ dws aitable form share update --base-id BASE_ID --table-id TABLE_ID --view-id VI
 
 - `form list` 返回 `data.formViews[]`，每条含 `viewId/name` 及服务端可用的 `title/createdAt/shareFormUuid/shareFormUrl`。列表中的链接仅为候选地址，不证明当前仍可填写。发送前用 `form share url` 验证当前是否已开启、未受处罚，不能仅凭历史 UUID 判断可填写。
 - `form get` 的 `data` 是客户端按 `viewId` 精确筛出的单个表单对象，不是 `formViews` 数组。Agent 直接读取 `data.viewId` / `data.name`；不存在的 `viewId` 会明确失败。
-- `form field list` 仅返回**未隐藏**的字段；`hidden=true` 的字段不在此返回，如需查看全部字段请用 `field get`。
+- `form field list` 和 `+form-field-list` 默认列出未隐藏字段的管理配置。加入 `--purpose fill` 按当前登录人的填写资格读取题目、`docVersion`、`ruleStatus` 和 `capabilities.keyedWrite`。`ruleStatus=unknown` 时保留规则未确认；`keyedWrite=false` 表示该模型暂未启用原请求键提交。
 
 ## MCP 交互注意事项
 
+- 设置或清除单人次数，以及显式清除表单或题目说明前，CLI 会检查对应写入工具是否支持该参数。网关或 Provider 滚动发布期间，这些写入需等对应路由完成切换。
+
+- 使用 `form share update` 或 `+form-share-update` 设置单用户频率及次数。例如 `--submit-times-user-limit 4 --submit-times-user-limit-count 2` 为每周 2 次。次数传 0 清除限制并将频率设为 0，此时省略频率或传 0。省略次数则保留。正数要求最终频率为 1–7 且填写人需要登录。
+- `form share get` 与 `+form-share-get` 从 `data.submitTimesUserLimit` 读取单用户频率，从 `data.submitTimesUserLimitCount` 读取对应区间的次数，例如每周 2 次返回 `4` 和 `2`。次数缺失或为 `null` 表示未取得回读值。交付填写链接时以当前回执为准。
 - `form field hide` 当前每次只接收一个 `fieldId`。多字段必须在同一 Base 写队列中逐个串行设置，全部完成后统一回读一次；不传数组，不并发写。
 - 新建表单首次开启分享时，复用 `form create`/`form update` 中已知的标题，通过 `--form-name` 与 `--enabled true` 同时传入；不要为取标题额外调用 `form get`。已有分享仅调整其他配置时，不覆盖原名称。
 - 时间限制可使用 `--form-start-time/--form-end-time` 的毫秒时间戳，也可使用带明确时区的 `--form-start-at/--form-end-at`（RFC3339）；传 `0` 清除对应一端，未传字段保持原值。

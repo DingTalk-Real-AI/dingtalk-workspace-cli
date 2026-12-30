@@ -100,6 +100,19 @@ func TestOpenVisibleProductsExcludesCompatibilityOnlyCommands(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageOpenVisibleProductsIncludesDingTalkTag(t *testing.T) {
+	visible := openVisibleProducts()
+	count := 0
+	for _, id := range visible {
+		if id == "dingtalk-tag" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("openVisibleProducts() dingtalk-tag count = %d, want 1", count)
+	}
+}
+
 func TestCrossPlatformCoverageConferenceIsVisibleTopLevelProduct(t *testing.T) {
 	visible := openVisibleProducts()
 	foundVisible := false

@@ -21,10 +21,14 @@ package drive
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/readnode"
@@ -57,8 +61,8 @@ var List = shortcut.Shortcut{
 	),
 	Flags: []shortcut.Flag{
 		{Name: "space-id", Type: shortcut.FlagString, Desc: "钉盘空间 ID (纯数字)，不传则使用「我的文件」"},
-		{Name: "folder", Type: shortcut.FlagString, Desc: "父节点 ID (dentryUuid)，不传则列出空间根目录"},
-		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: "每页返回数量 (默认 20，最大 50)"},
+		{Name: "folder", Type: shortcut.FlagString, Desc: i18n.T("父节点 ID (dentryUuid)，省略或传 root 列出空间根目录")},
+		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: i18n.Tf("默认 20 条，每页最多 %d 条。超过单页时按总数读取，最多 %d 条、%d 页。与 --page-all 同用时仅指定单页大小", listPageSize, driveLimitItems, driveLimitPages)},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，首次不传"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "有界读取全部后续页；--max-pages/--max-items 仅在 --page-all 时生效且必须大于 0"},
 		{Name: "max-pages", Type: shortcut.FlagInt, Default: "20", Desc: "--page-all 最多读取页数，必须大于 0"},
@@ -71,14 +75,19 @@ var List = shortcut.Shortcut{
 		`dws drive +list --limit 20`,
 		`dws drive +list --folder <dentryUuid> --order-by name --order asc`,
 	},
-	Validate:    validateDriveAutoPagination,
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		if err := validateDriveLimit(rt, listPageSize); err != nil {
+			return err
+		}
+		return validateDriveAutoPagination(rt)
+	},
 	Constraints: driveAutoPaginationConstraints(),
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		params := map[string]any{}
 		if rt.Changed("space-id") {
 			params["spaceId"] = rt.Str("space-id")
 		}
-		if rt.Changed("folder") {
+		if rt.Changed("folder") && !strings.EqualFold(rt.Str("folder"), "root") {
 			params["parentId"] = rt.Str("folder")
 		}
 		if rt.Changed("order-by") {
@@ -93,6 +102,7 @@ var List = shortcut.Shortcut{
 		out, err := collectDrivePages(rt, params, drivePageOptions{
 			PageAll:        rt.Bool("page-all"),
 			PageSize:       rt.Int("limit"),
+			MaxPageSize:    listPageSize,
 			MaxPages:       rt.Int("max-pages"),
 			MaxItems:       rt.Int("max-items"),
 			Cursor:         rt.Str("cursor"),
@@ -178,6 +188,33 @@ var Info = shortcut.Shortcut{
 	},
 }
 
+// Check existing components without creating anything before the MCP call.
+// localio.Download rechecks the destination under os.Root at write time.
+func validateDownloadOutput(rt *shortcut.RuntimeContext) error {
+	if !rt.Changed("output-dir") {
+		return localio.ValidateOutput(rt.Str("output"))
+	}
+	dir := rt.Str("output-dir")
+	if localio.ValidateOutput(dir) != nil || !filepath.IsLocal(dir) {
+		return apperrors.NewValidation(i18n.T("--output-dir 必须是工作目录内的非空相对目录路径"))
+	}
+	current := "."
+	for _, part := range strings.Split(filepath.Clean(dir), string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return apperrors.NewValidation(i18n.T("--output-dir 及其父目录必须是可访问的目录，不能是符号链接"))
+		}
+	}
+	return nil
+}
+
+// Help and both Schema parameters must publish the same path constraint.
+var downloadPathConstraint = i18n.T("仅限工作目录内的相对路径")
+
 // Download → download_file (返回下载链接与签名请求头)
 var Download = shortcut.Shortcut{
 	Service:     "drive",
@@ -198,9 +235,15 @@ var Download = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "node", Type: shortcut.FlagString, Desc: "文件 ID (dentryUuid)", Required: true},
 		{Name: "space-id", Type: shortcut.FlagString, Desc: "文件所属空间 ID"},
-		{Name: "output", Shorthand: "o", Type: shortcut.FlagString, Desc: "工作目录内的相对输出路径", Required: true},
+		{Name: "output", Shorthand: "o", Type: shortcut.FlagString, Desc: i18n.Tf("输出路径，与 --output-dir 二选一。%s。", downloadPathConstraint)},
+		{Name: "output-dir", Type: shortcut.FlagString, Desc: i18n.Tf("保留清洗后原文件名的目录，与 --output 二选一。%s。目录及其父目录不能是普通文件或符号链接。", downloadPathConstraint)},
 	},
-	Tips: []string{`dws drive +download --node <dentryUuid> --output downloads/report.pdf`},
+	Constraints: []shortcut.Constraint{
+		{Kind: shortcut.ConstraintExactlyOne, Flags: []string{"output", "output-dir"}, PresenceOnly: true, Description: i18n.T("必须且只能指定 --output 或 --output-dir")},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"output", "output-dir"}, Description: downloadPathConstraint},
+	},
+	Validate: validateDownloadOutput,
+	Tips:     []string{`dws drive +download --node <dentryUuid> --output downloads/report.pdf`, `dws drive +download --node <dentryUuid> --output-dir ./downloads`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		params := map[string]any{"fileId": rt.Str("node")}
 		if rt.Changed("space-id") {
@@ -222,8 +265,12 @@ var Download = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
+		dest := rt.Str("output")
+		if rt.Changed("output-dir") {
+			dest = filepath.Clean(rt.Str("output-dir")) + "/"
+		}
 		artifact, err := driveDownload(rt.Command().Context(), url, localio.DownloadOptions{
-			BaseDir: cwd, Output: rt.Str("output"), PreferredName: preferredName, Headers: headers,
+			BaseDir: cwd, Output: dest, PreferredName: preferredName, Headers: headers,
 		})
 		if err != nil {
 			return err
@@ -396,21 +443,18 @@ var SearchDocs = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "搜索关键词", Required: true},
-		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页数量 1-30，省略时使用服务端默认值"},
+		{Name: "limit", Type: shortcut.FlagInt, Desc: i18n.Tf("省略时使用服务端默认值，每页最多 %d 条。超过单页时按总数读取，最多 %d 条、%d 页。与 --page-all 同用时仅指定单页大小", searchDocsPageSize, driveLimitItems, driveLimitPages)},
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页游标，去除首尾空白后传给 pageToken"},
 	},
 	Tips: []string{`dws drive +search-docs --query "季度汇报"`},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		if rt.Changed("limit") && (rt.Int("limit") < 1 || rt.Int("limit") > 30) {
-			return fmt.Errorf("--limit 必须在 1-30 之间")
-		}
-		return nil
+		return validateDriveLimit(rt, searchDocsPageSize)
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		result, err := collectDrivePages(rt, map[string]any{"keyword": rt.Str("query")}, drivePageOptions{
 			Server: "doc", Tool: "search_documents", OutputKey: "docs",
 			PageAll: rt.Bool("page-all"), MaxPages: rt.Int("page-limit"),
-			PageSize: rt.Int("limit"), PageSizeParam: "pageSize",
+			PageSize: rt.Int("limit"), MaxPageSize: searchDocsPageSize, PageSizeParam: "pageSize",
 			Cursor: rt.Str("cursor"), CursorParam: "pageToken",
 			CollectionKeys: []string{"documents", "docs", "nodes", "items", "list"}, Project: func(items []any) []map[string]any {
 				return projectDriveRows(items, map[string][]string{

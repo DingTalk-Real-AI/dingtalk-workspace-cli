@@ -418,7 +418,7 @@ dws chat message send --conversation-id <openConversationId> --msg-type location
 - 用户提到“请假单 / 加班单 / 出差单 / 补卡单 / 考勤审批”等考勤上下文
 
 **用 `oa approval` 的场景**（通用 OA 审批中心）：
-- “我的待审批”按范围用 `oa +list-pending`（起止毫秒）或 `oa approval list-pending`（创建日期），核对分页，`null` 不作空页。“我处理过的”用 `oa approval list-executed`。
+- “我的待审批”用 `oa +list-pending`（日期或毫秒）或 `oa approval list-pending`（创建日期），核对分页，`null` 不作空页。“我处理过的”用 `oa approval list-executed`。
 - 同意或拒绝先核实待办来源与 `oa approval detail`、`tasks`，预览并逐项确认后执行 `approve` 或 `reject`。回读详情和处理记录，未决先查证，成功项不重放。撤销用 `oa approval revoke`。
 - "查业务审批记录 / 审批转交 / 添加评论与抄送" — `oa approval records/transfer/comment/cc`
 - 用户提到“报销 / 采购 / 用印 / 合同 等非考勤类审批”

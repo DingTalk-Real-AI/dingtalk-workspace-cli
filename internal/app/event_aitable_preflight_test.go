@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -20,6 +21,27 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
+
+// Runner.Run starts a token prefetch per invocation, even with an explicit
+// fixture token. Join all prefetches before restoring the seam and config dir.
+func stubContextRunnerPrefetch(t *testing.T, calls int) {
+	t.Helper()
+	done := make(chan struct{}, calls)
+	testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {
+		done <- struct{}{}
+		return "test-token", nil
+	})
+	t.Cleanup(func() {
+		timeout := time.After(5 * time.Second)
+		for range calls {
+			select {
+			case <-done:
+			case <-timeout:
+				t.Fatal("token prefetch did not finish before fixture cleanup")
+			}
+		}
+	})
+}
 
 func TestCrossPlatformCoverageAITablePreflightStopsBeforeAnyCreate(t *testing.T) {
 	for _, keys := range [][]string{{personal.EventAITableRecordCreated}, {personal.EventAITableRecordCreated, personal.EventAITableRecordUpdated}} {
@@ -80,10 +102,12 @@ func TestCrossPlatformCoverageAITablePreflightUserCommandFlow(t *testing.T) {
 				})
 				testseam.Swap(t, &personalValidateConsumeConfig, func(consume.Config) error { return nil })
 				testseam.Swap(t, &personalAITableCapabilityCheck, checkPersonalAITableCapability)
-				oldCaller := helpers.GetCaller()
-				t.Cleanup(func() { helpers.InitDeps(oldCaller) })
+				stubContextRunnerPrefetch(t, 1)
+				testseam.Swap(t, &runnerResolveAuthSnapshot, func(*runtimeRunner, context.Context) (AccessTokenSnapshot, error) {
+					return AccessTokenSnapshot{AccessToken: identity.AccessToken}, nil
+				})
 				runner := &runtimeRunner{transport: transport.NewClient(nil), auditSink: audit.NopSink{}, globalFlags: &GlobalFlags{Timeout: 1}}
-				helpers.InitDeps(&toolCallerAdapter{runner: runner, flags: &GlobalFlags{}})
+				helpers.InitDepsForTest(t, newToolCallerAdapter(runner, runner.globalFlags))
 				var order []string
 				testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, endpoint, tool string, params map[string]any) (transport.ToolCallResult, error) {
 					if client.AuthToken != identity.AccessToken || endpoint != "https://aitable.example.test" || tool != "get_event_capability" || params["baseId"] != "baseExample" {
@@ -262,11 +286,13 @@ func TestCrossPlatformCoverageAITablePreflightResponse(t *testing.T) {
 
 func TestCrossPlatformCoverageAITablePreflightRealRunner(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
-	t.Setenv("DINGTALK_AITABLE_MCP_URL", "https://aitable.example.test")
-	old := helpers.GetCaller()
-	t.Cleanup(func() { helpers.InitDeps(old) })
-	runner := &runtimeRunner{transport: transport.NewClient(nil), auditSink: audit.NopSink{}, globalFlags: &GlobalFlags{Timeout: 1}}
-	helpers.InitDeps(&toolCallerAdapter{runner: runner, flags: &GlobalFlags{}})
+	const gateway = "https://pre-mcp-gw.dingtalk.com/server/aitable"
+	t.Setenv("DINGTALK_AITABLE_MCP_URL", gateway)
+	ctx := context.WithValue(context.Background(), delegatorContextKey{}, delegatorSnapshot{userID: "u", corpID: "c"})
+	// Host credentials live on the command flags. The listener has no OAuth token.
+	flags := &GlobalFlags{Token: "listener-token", Timeout: 1}
+	runner := &runtimeRunner{transport: transport.NewClient(nil), auditSink: audit.NopSink{}, globalFlags: flags}
+	helpers.InitDepsForTest(t, newToolCallerAdapter(runner, flags))
 	for _, test := range []struct {
 		name, errorType, errorCode string
 		retryable                  bool
@@ -279,9 +305,16 @@ func TestCrossPlatformCoverageAITablePreflightRealRunner(t *testing.T) {
 		{name: "invalid_permission_context", errorType: "SYSTEM_ERROR", errorCode: "AITABLE_EVENT_PERMISSION_CONTEXT_INVALID"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {
+				t.Error("explicit host token must not prefetch stored token")
+				return "", nil
+			})
 			testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, endpoint, tool string, params map[string]any) (transport.ToolCallResult, error) {
-				if client.AuthToken != "listener-token" || endpoint != "https://aitable.example.test" || tool != "get_event_capability" || params["baseId"] != "baseExample" {
+				if client.AuthToken != "listener-token" || endpoint != gateway || tool != "get_event_capability" || len(params) != 1 || params["baseId"] != "baseExample" {
 					t.Fatal("preflight real runner changed identity or target")
+				}
+				if client.ExtraHeaders["delegator-user-id"] != "u" || client.ExtraHeaders["delegator-corp-id"] != "c" {
+					t.Fatal("preflight lost the command's delegation")
 				}
 				content := map[string]any{"status": "success", "data": map[string]any{"baseId": "baseExample", "supported": true}}
 				if test.errorCode != "" {
@@ -289,7 +322,7 @@ func TestCrossPlatformCoverageAITablePreflightRealRunner(t *testing.T) {
 				}
 				return transport.ToolCallResult{Content: content}, nil
 			})
-			err := checkPersonalAITableCapability(context.Background(), personal.Identity{AccessToken: "listener-token"}, "baseExample")
+			err := checkPersonalAITableCapability(ctx, personal.Identity{}, "baseExample")
 			// The server owns administrator eligibility; DWS only accepts its
 			// explicit positive capability and never infers roles locally.
 			if test.errorCode == "" {
@@ -307,18 +340,16 @@ func TestCrossPlatformCoverageAITablePreflightRealRunner(t *testing.T) {
 }
 
 type aitablePreflightCaller struct {
-	token, body string
-	blocks      []edition.ContentBlock
-	failure     error
-	calls       int
+	body    string
+	blocks  []edition.ContentBlock
+	failure error
+	calls   int
 }
 
-func (c *aitablePreflightCaller) CallTool(context.Context, string, string, map[string]any) (*edition.ToolResult, error) {
-	panic("unscoped preflight call")
-}
-func (c *aitablePreflightCaller) CallToolWithToken(_ context.Context, token, product, tool string, args map[string]any) (*edition.ToolResult, error) {
-	if token != c.token || product != "aitable" || tool != "get_event_capability" || args["baseId"] != "baseExample" {
-		panic("changed preflight identity or target")
+// Intentionally implement only the standard ToolCaller interface.
+func (c *aitablePreflightCaller) CallTool(_ context.Context, product, tool string, args map[string]any) (*edition.ToolResult, error) {
+	if product != "aitable" || tool != "get_event_capability" || len(args) != 1 || args["baseId"] != "baseExample" {
+		panic("changed preflight target or arguments")
 	}
 	c.calls++
 	if c.failure != nil {
@@ -337,15 +368,13 @@ func (*aitablePreflightCaller) DryRun() bool   { return false }
 func (*aitablePreflightCaller) Fields() string { return "" }
 func (*aitablePreflightCaller) JQ() string     { return "" }
 
-func TestCrossPlatformCoverageAITablePreflightUsesScopedListenerToken(t *testing.T) {
-	old := helpers.GetCaller()
-	t.Cleanup(func() { helpers.InitDeps(old) })
-	helpers.InitDeps(nil)
+func TestCrossPlatformCoverageAITablePreflightUsesStandardCaller(t *testing.T) {
+	helpers.InitDepsForTest(t, nil)
 	if err := checkPersonalAITableCapability(context.Background(), personal.Identity{}, "baseExample"); err == nil {
 		t.Fatal("missing runtime accepted")
 	}
-	caller := &aitablePreflightCaller{token: "listener-token", body: `{"status":"success","data":{"baseId":"baseExample","supported":true}}`}
-	helpers.InitDeps(caller)
+	caller := &aitablePreflightCaller{body: `{"status":"success","data":{"baseId":"baseExample","supported":true}}`}
+	helpers.InitDepsForTest(t, caller)
 	identity := personal.Identity{AccessToken: "listener-token"}
 	if err := checkPersonalAITableCapability(context.Background(), identity, "baseExample"); err != nil || caller.calls != 1 {
 		t.Fatal(err)
@@ -366,8 +395,6 @@ func TestCrossPlatformCoverageAITablePreflightUsesScopedListenerToken(t *testing
 }
 
 func TestCrossPlatformCoverageAITablePreflightContentBlocks(t *testing.T) {
-	old := helpers.GetCaller()
-	t.Cleanup(func() { helpers.InitDeps(old) })
 	positive := `{"status":"success","data":{"baseId":"baseExample","supported":true}}`
 	denied := `{"status":"error","error":{"type":"AUTH_ERROR","code":"AITABLE_EVENT_MANAGER_REQUIRED","message":"需管理员","retryable":false}}`
 	for _, test := range []struct {
@@ -382,11 +409,11 @@ func TestCrossPlatformCoverageAITablePreflightContentBlocks(t *testing.T) {
 		{"prose_only", []string{"", "能力检查结果：", "null"}, "aitable_event_preflight_invalid_response"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			caller := &aitablePreflightCaller{token: "listener-token", blocks: []edition.ContentBlock{{Type: "image"}}}
+			caller := &aitablePreflightCaller{blocks: []edition.ContentBlock{{Type: "image"}}}
 			for _, body := range test.texts {
 				caller.blocks = append(caller.blocks, edition.ContentBlock{Type: "text", Text: body})
 			}
-			helpers.InitDeps(caller)
+			helpers.InitDepsForTest(t, caller)
 			err := checkPersonalAITableCapability(context.Background(), personal.Identity{AccessToken: "listener-token"}, "baseExample")
 			if test.wantCode == "" {
 				if err != nil {

@@ -90,11 +90,24 @@ var RelatedTasks = shortcut.Shortcut{
 			Type: shortcut.FlagString,
 			Desc: "done 已完成、undone 未完成，兼容 true / false / TODO",
 		},
+		{
+			Name: "max-items",
+			Type: shortcut.FlagInt,
+			Desc: "按 taskId 去重并筛选后最多返回的待办数（大于 0 的整数，别名 --limit），不传则返回全部匹配项",
+		},
 	},
 	Tips: []string{
 		`dws todo +get-related-tasks`,
 		`dws todo +get-related-tasks --role-types creator,executor`,
 		`dws todo +get-related-tasks --status done`,
+		`dws todo +get-related-tasks --max-items 30`,
+	},
+	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"max-items"}, Description: "--max-items（--limit）必须大于 0"}},
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		if rt.Changed("max-items") && rt.Int("max-items") <= 0 {
+			return apperrors.NewValidation("--max-items（--limit）必须大于 0")
+		}
+		return nil
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		// Step 1 — build params. roleTypes defaults to the three-role union;
@@ -149,8 +162,7 @@ var RelatedTasks = shortcut.Shortcut{
 			results = append(results, shortcutRelatedProject(m, taskID))
 		}
 
-		// Step 3 — print the deduped, projected list.
-		payload := map[string]any{"tasks": results, "count": len(results)}
+		// Step 3 — cap matched tasks, preserving any earlier incomplete read.
 		if unknown {
 			read.Warnings = append(read.Warnings, "部分待办缺少可判定的完成状态，已从筛选结果中排除")
 			if read.Complete {
@@ -158,7 +170,21 @@ var RelatedTasks = shortcut.Shortcut{
 				read.StopReason = paging.StopBadItems
 			}
 		}
-		return outputTodoRead(rt, read, payload)
+		if limit := rt.Int("max-items"); limit > 0 && len(results) > limit {
+			if read.Complete {
+				read.Complete = false
+				read.StopReason = paging.StopMaxItems
+			} else {
+				warning := fmt.Sprintf("已读待办中有 %d 条匹配，按上限截断后保留 %d 条", len(results), limit)
+				if read.LastCursor != "" {
+					read.LastCursor = ""
+					warning += "。原游标会跳过未展示的匹配项，已移除游标，请提高或取消上限后重新查询"
+				}
+				read.Warnings = append(read.Warnings, warning)
+			}
+			results = results[:limit]
+		}
+		return outputTodoRead(rt, read, map[string]any{"tasks": results, "count": len(results)})
 	},
 }
 
@@ -247,7 +273,17 @@ func init() {
 // A missing status is unknown. Never infer "undone" from an absent field.
 func relatedCompletion(card map[string]any) string {
 	for _, key := range []string{"isDone", "done", "finalStatusStage", "statusStage", "todoStatus", "status"} {
-		switch v := card[key].(type) {
+		value := card[key]
+		// Only finalStatusStage uses these numeric codes. Leave other stages unknown.
+		if key == "finalStatusStage" {
+			switch value {
+			case 2, int64(2), float64(2), json.Number("2"), "2":
+				return "true"
+			case 0, int64(0), float64(0), json.Number("0"), "0":
+				return "false"
+			}
+		}
+		switch v := value.(type) {
 		case bool:
 			return strconv.FormatBool(v)
 		case string:

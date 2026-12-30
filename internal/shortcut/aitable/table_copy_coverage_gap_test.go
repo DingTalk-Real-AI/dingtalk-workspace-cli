@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
 
 func copyFields(count int, prefix string) []any {
@@ -126,6 +128,35 @@ func TestCrossPlatformCoverageTableCopyFieldChunkErrorRecoveredE2E(t *testing.T)
 	}
 }
 
+func TestCrossPlatformCoverageTableCopyPreflightBeforeCreate(t *testing.T) {
+	for _, tc := range []struct {
+		second   string
+		category apperrors.Category
+		exit     int
+	}{
+		{`{"recordId":"b"}`, apperrors.CategoryAPI, 1},
+		{`{"recordId":"b","cells":[]}`, apperrors.CategoryAPI, 1},
+		{`{"recordId":"b","cells":{}}`, apperrors.CategoryValidation, 3},
+		{`{"recordId":"b","cells":{"sf1":null,"formula":"computed"}}`, apperrors.CategoryValidation, 3},
+	} {
+		for _, dryRun := range []bool{false, true} {
+			caller := &upsertByKeyCaller{dryRun: dryRun, steps: []upsertByKeyStep{
+				{text: `{"fields":[{"fieldId":"sf1","fieldName":"Title","type":"text"},{"fieldId":"formula","fieldName":"Formula","type":"formula"}]}`},
+				{text: `{"records":[{"recordId":"a","cells":{"sf1":false}},` + tc.second + `],"hasMore":false}`},
+			}}
+			args := []string{"--source-base-id", "b1", "--source-table-id", "t1", "--target-base-id", "b2", "--new-name", "copy", "--include-records", "--yes"}
+			if dryRun {
+				args = append(args, "--dry-run")
+			}
+			_, err := runAITableCompositeCLI(t, caller, "+table-copy", args...)
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.Category != tc.category || typed.ExitCode() != tc.exit || !strings.Contains(err.Error(), "records[1].cells") || len(caller.calls) != 2 || caller.calls[0].tool != "get_fields" || caller.calls[1].tool != "query_records" {
+				t.Fatalf("row=%s dryRun=%v err=%v calls=%v", tc.second, dryRun, err, caller.calls)
+			}
+		}
+	}
+}
+
 func TestCrossPlatformCoverageTableCopyRecordFailureStagesE2E(t *testing.T) {
 	source := mustJSONText(t, map[string]any{"fields": []any{sourceFieldFixture()}})
 	target := mustJSONText(t, map[string]any{"fields": []any{targetFieldFixture()}})
@@ -134,7 +165,6 @@ func TestCrossPlatformCoverageTableCopyRecordFailureStagesE2E(t *testing.T) {
 		record string
 		after  []upsertByKeyStep
 	}{
-		{name: "source record missing cells", record: `{"records":[{"recordId":"source"}]}`},
 		{name: "created IDs read-back error", record: `{"records":[{"recordId":"source","cells":{"sf1":"v"}}]}`, after: []upsertByKeyStep{
 			{text: `{"createdRecords":[{"recordId":"target-record"}]}`}, {err: errors.New("target record read failed")},
 		}},

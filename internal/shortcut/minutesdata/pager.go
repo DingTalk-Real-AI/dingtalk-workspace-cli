@@ -54,6 +54,11 @@ func CollectTranscript(ctx context.Context, call TranscriptCaller, initialToken 
 			Exhausted:  page.HasMoreKnown && !page.HasMore,
 			RawCount:   len(page.Items),
 		}
+		// The transcript API can omit both fields on its last page. An
+		// empty first page still needs an explicit end marker.
+		if !page.HasMoreKnown && page.NextToken == "" {
+			out.Exhausted = len(page.Items) > 0 || token != ""
+		}
 		for _, item := range page.Items {
 			key, err := StableItemKey(item)
 			if err != nil {

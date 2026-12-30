@@ -273,12 +273,12 @@ func TestCrossPlatformCoverageTodoSmartWriteBranches(t *testing.T) {
 
 func TestCrossPlatformCoverageTodoSmartReadAndSharedBranches(t *testing.T) {
 	for _, response := range []map[string]any{{}, {"success": false}, {"result": "bad"}, {"result": map[string]any{"todoCards": map[string]any{}}}} {
-		if _, _, err := shortcutTodoCardsStrict(response); err == nil {
+		if _, _, err := shortcutTodoCardsStrict(response, true); err == nil {
 			t.Fatalf("bad todo cards accepted: %#v", response)
 		}
 	}
 	deep := map[string]any{"result": map[string]any{"result": map[string]any{"result": map[string]any{"result": map[string]any{"result": map[string]any{"result": map[string]any{}}}}}}}
-	if _, _, err := shortcutTodoCardsStrict(deep); err == nil {
+	if _, _, err := shortcutTodoCardsStrict(deep, true); err == nil {
 		t.Fatal("over-deep todo wrapper accepted")
 	}
 	steps := make([]calendarSmartTestStep, todoMaxPages)

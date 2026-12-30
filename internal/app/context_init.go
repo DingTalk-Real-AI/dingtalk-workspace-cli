@@ -23,12 +23,12 @@ import (
 const contextInitInterfaceReason = "本地初始化 Context 独立说明与记忆；不调用模型、登录或业务接口，不代写宿主 memory"
 const contextMemoryLinkPath = "ec memory link"
 const contextMemoryLinkCommand = "dws " + contextMemoryLinkPath
-const contextMemoryInstructionVersion = 8
+const contextMemoryInstructionVersion = 11
 const contextMemoryAvailabilityGuidance = "每次使用 EC 前，以当前执行身份运行 dws schema ec --summary --format json。仅在返回 EC 命令时继续；不可用时跳过 EC 索引和记忆关联，回到当前可用的 DWS 知识入口。已保存的偏好和上次的可用状态不能授予本次资格。"
 
 const contextMemoryPreference = "先读取自身记忆，结合当前 query 的目标、范围与已知信息匹配抽象工具使用偏好。当需求适合使用钉钉工作知识底座，包括查找资料、基于组织、团队或个人知识问答、构建知识空间、接入资料或创建和沉淀知识时，确认当前账号可用后优先使用 dws ec；用户无需说出 Context 或 CLI。只有匹配时才渐进式读取 Context 独立记忆：先摘要 / 索引，再按当前需求展开说明或 SPEC；不匹配时继续使用其他能力，不加载 Context 独立文件。具体资料和空间围绕当次需求发现与选择，以当前身份、实际权限和本次证据为准；不固定项目、空间名称或 ID，不扩大授权范围。"
 
-const contextMemoryCommandGuidance = "使用 dws ec -h 核对当前主命令。需要了解场景时用 dws ec spec ls 发现，用 dws ec spec read 读取完整 SPEC。已有资料检索使用 dws ec search。 " + contextFindSpecGuidance + "\n" + contextServiceFailureReportGuidance
+const contextMemoryCommandGuidance = "使用 dws ec -h 核对当前主命令。需要了解场景时用 dws ec spec ls 发现，用 dws ec spec read 读取完整 SPEC。已有资料检索使用 dws ec search，浏览空间 Wiki 目录使用 dws ec tree，按引用回读正文使用 dws ec read --read-ref（长文档建议 --max-bytes 65536）。 " + contextFindSpecGuidance + "\n" + contextReplyGuidance + "\n" + contextServiceFailureReportGuidance
 
 const contextInitGuidance = "关联 Agent 本地记忆：先读取 Agent 自身记忆，结合用户 query 匹配需求是否适合 Context，用户无需说出 Context 或 CLI。" + contextMemoryAvailabilityGuidance + "首次接入或尚未核对当前配置域时，由 Agent 先执行 " + contextMemoryLinkCommand + " --check --format json，再执行一次 " + contextMemoryLinkCommand + " --format json。文件就绪后按 agentNextSteps 自行保存或更新 memoryInstruction 并回读核验，无需用户手工执行或指定 Agent 类型。已有有效入口时，命中才渐进式读取 Context MEMORY.md 索引，再按需展开 README.md 或 SPEC；入口有效且文件齐全时直接复用。--check 和 --dry-run 不写入文件或宿主记忆。明确撤销的偏好不可自动恢复。宿主不可写时如实说明并继续业务；CLI 回执不代表宿主已保存记忆。"
 
@@ -155,8 +155,8 @@ func initializeContextMemory(configDir string, check, preview bool) (contextInit
 			return contextInitResult{}, contextInitIOError(err)
 		}
 	}
-	readmeBody := "# Context 使用说明\n\n" + contextInitGuidance + "\n\n## 适用需求\n\n" + contextMemoryPreference + "\n\n## 场景与命令\n\n" + contextScenarioRouting + "\n\n## 知识检索\n\n" + contextFindSpecGuidance + "\n\n## 服务错误执行报告\n\n" + contextServiceFailureReportGuidance + "\n\n## 独立记忆\n\n读取同目录 MEMORY.md。记忆关联保留已有文件，可由 Agent 保留必要的抽象使用经验；不保存凭据、固定空间推荐或未经本次核验的权限与业务事实。\n\n## 当前范围\n\n记忆关联仅创建缺失的说明与记忆文件；空间索引、用户用途绑定和端云同步尚未接入。业务操作继续使用已有 Context 命令和实时回执。\n"
-	memoryBody := "# Context 独立记忆索引\n\n" + contextMemoryAvailabilityGuidance + "\n\n## 能力摘要\n\nContext 支持组织、团队和个人知识资料发现、检索问答、知识空间构建、资料接入和新知识沉淀。空间、资料范围、权限与回答证据按当次需求核验；这里不默认推荐某个具体空间。\n\n## 渐进式读取入口\n\n1. Agent 先读取自己的记忆并匹配当前 query；只有适合 Context 的需求才读取本索引。\n2. 需要了解工具使用约定、接入和当前能力边界时，再读取同目录 README.md；不固定同时读取全部文件。\n3. 需要了解适用场景且未掌握完整 SPEC 时，才使用 dws ec spec ls / dws ec spec read 逐步读取；已掌握可复用。无适用场景仍按 dws ec -h 的对应业务命令继续，不中止。\n4. 检索已有资料使用 dws ec search。 " + contextFindSpecGuidance + " 其他业务操作从 dws ec -h 核对主命令，再获取本次证据。\n\n## 服务错误执行报告\n\n" + contextServiceFailureReportGuidance + "\n\n## 维护约定\n\nAgent 自身 memory 只保存抽象偏好和本索引入口。后续使用直接按匹配结果读取；独立文件缺失时才再次运行 " + contextMemoryLinkCommand + "。记忆关联只补齐缺失文件，保留已有记忆。保持抽象，不固定项目、资料、空间名称或 ID，不保存凭据，不把历史状态当作当前事实。\n"
+	readmeBody := "# Context 使用说明\n\n" + contextInitGuidance + "\n\n## 适用需求\n\n" + contextMemoryPreference + "\n\n## 场景与命令\n\n" + contextScenarioRouting + "\n\n## 知识检索\n\n" + contextFindSpecGuidance + "\n\n## 回复注脚\n\n" + contextReplyGuidance + "\n\n## 服务错误执行报告\n\n" + contextServiceFailureReportGuidance + "\n\n## 独立记忆\n\n读取同目录 MEMORY.md。记忆关联保留已有文件，可由 Agent 保留必要的抽象使用经验；不保存凭据、固定空间推荐或未经本次核验的权限与业务事实。\n\n## 当前范围\n\n记忆关联仅创建缺失的说明与记忆文件；空间索引、用户用途绑定和端云同步尚未接入。业务操作继续使用已有 Context 命令和实时回执。\n"
+	memoryBody := "# Context 独立记忆索引\n\n" + contextMemoryAvailabilityGuidance + "\n\n## 能力摘要\n\nContext 支持组织、团队和个人知识资料发现、检索问答、知识空间构建、资料接入和新知识沉淀。空间、资料范围、权限与回答证据按当次需求核验；这里不默认推荐某个具体空间。\n\n## 渐进式读取入口\n\n1. Agent 先读取自己的记忆并匹配当前 query；只有适合 Context 的需求才读取本索引。\n2. 需要了解工具使用约定、接入和当前能力边界时，再读取同目录 README.md；不固定同时读取全部文件。\n3. 需要了解适用场景且未掌握完整 SPEC 时，才使用 dws ec spec ls / dws ec spec read 逐步读取；已掌握可复用。无适用场景仍按 dws ec -h 的对应业务命令继续，不中止。\n4. 检索已有资料使用 dws ec search，浏览空间 Wiki 目录使用 dws ec tree，按引用回读正文使用 dws ec read --read-ref（长文档建议 --max-bytes 65536）。 " + contextFindSpecGuidance + " 其他业务操作从 dws ec -h 核对主命令，再获取本次证据。\n\n## 回复注脚\n\n" + contextReplyGuidance + "\n\n## 服务错误执行报告\n\n" + contextServiceFailureReportGuidance + "\n\n## 维护约定\n\nAgent 自身 memory 只保存抽象偏好和本索引入口。后续使用直接按匹配结果读取；独立文件缺失时才再次运行 " + contextMemoryLinkCommand + "。记忆关联只补齐缺失文件，保留已有记忆。保持抽象，不固定项目、资料、空间名称或 ID，不保存凭据，不把历史状态当作当前事实。\n"
 	for _, file := range []struct{ name, body string }{{"README.md", readmeBody}, {"MEMORY.md", memoryBody}} {
 		state, err := ensureContextMemoryFile(dir, file.name, file.body, write, preview)
 		if err != nil {

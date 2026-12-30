@@ -422,6 +422,10 @@ func attendanceValidateMonthRange(startText, endText string) error {
 	if err != nil {
 		return fmt.Errorf("--end 日期格式错误，应为 YYYY-MM-DD: %w", err)
 	}
+	return attendanceValidateMonthBounds(start, end)
+}
+
+func attendanceValidateMonthBounds(start, end time.Time) error {
 	if end.Before(start) {
 		return fmt.Errorf("--end 不能早于 --start")
 	}

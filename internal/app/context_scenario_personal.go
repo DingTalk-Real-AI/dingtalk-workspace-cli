@@ -51,7 +51,7 @@ func contextPersonalScenario() contextScenarioDetail {
 			{
 				ID: "build", Title: "构建与核验",
 				Preconditions: []string{
-					"具体方案已获确认后，用 dws ec mkdir --space-type PERSONAL 创建，按当前 Help 提交已确认的来源，默认构建 RAG。需要 Wiki 时显式选择 wiki",
+					"具体方案已获确认后，用 dws ec mkdir --space-type PERSONAL 创建，按当前 Help 提交已确认的来源，默认仅构建 RAG（emb）。显式需要单层 wiki、emb、graph 或组合时按用户选择透传 --learning-method，不强制搭配其他层",
 					contextCreateReplayGuidance,
 					"需要 Wiki 和目录时按完整 SPEC 编译。写前检查事实依据、真实引用、重复、合并、版本和敏感信息；未通过的内容暂缓写入",
 				},

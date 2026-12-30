@@ -53,6 +53,9 @@ func runDingCoverage(t *testing.T, declaration shortcut.Shortcut, caller *dingCo
 	t.Helper()
 	helpers.InitDepsForTest(t, caller)
 	cmd := corecmd.New(shortcut.FromShortcut(declaration))
+	cmd.PersistentFlags().Bool("yes", false, "")
+	cmd.PersistentFlags().Bool("dry-run", false, "")
+	cmd.PersistentFlags().String("format", "json", "")
 	ctx, _ := output.WithResultStore(context.Background())
 	cmd.SetContext(ctx)
 	cmd.SetOut(io.Discard)
@@ -65,6 +68,9 @@ func runDingCoverageOutput(t *testing.T, declaration shortcut.Shortcut, caller *
 	t.Helper()
 	helpers.InitDepsForTest(t, caller)
 	cmd := corecmd.New(shortcut.FromShortcut(declaration))
+	cmd.PersistentFlags().Bool("yes", false, "")
+	cmd.PersistentFlags().Bool("dry-run", false, "")
+	cmd.PersistentFlags().String("format", "json", "")
 	ctx, _ := output.WithResultStore(context.Background())
 	cmd.SetContext(ctx)
 	var stdout bytes.Buffer
@@ -76,7 +82,7 @@ func runDingCoverageOutput(t *testing.T, declaration shortcut.Shortcut, caller *
 }
 
 func TestCrossPlatformCoverageDINGContractsAreStrictTypedAndUnified(t *testing.T) {
-	for _, declaration := range []shortcut.Shortcut{List, ReceiverStatus, SendPersonal, SendByMessage, RecallPersonal} {
+	for _, declaration := range []shortcut.Shortcut{List, ReceiverStatus, Confirm, SendPersonal, SendByMessage, RecallPersonal} {
 		if declaration.Contract.Empty() {
 			t.Errorf("%s lacks Contract", declaration.Command)
 		}
@@ -94,6 +100,19 @@ func TestCrossPlatformCoverageDINGContractsAreStrictTypedAndUnified(t *testing.T
 		if declaration.Contract.Interface == nil || declaration.Contract.Interface.Availability != "available" {
 			t.Errorf("%s is not interface-available", declaration.Command)
 		}
+	}
+	if Confirm.Contract.Result == nil || Confirm.Contract.Interface == nil || Confirm.Contract.Interface.Availability != "available" {
+		t.Errorf("%s lacks public Result/interface", Confirm.Command)
+	}
+	if Confirm.Safety.Effect != "write" || Confirm.Safety.Risk != "medium" ||
+		Confirm.Safety.Confirmation != "user_required" || Confirm.Safety.Idempotency != "idempotent" {
+		t.Errorf("%s safety drift: %+v", Confirm.Command, Confirm.Safety)
+	}
+	if len(Confirm.Constraints) != 1 ||
+		Confirm.Constraints[0].Kind != shortcut.ConstraintCustom ||
+		strings.Join(Confirm.Constraints[0].Flags, ",") != "ding-id" ||
+		strings.TrimSpace(Confirm.Constraints[0].Description) == "" {
+		t.Fatal("confirm ID validation must be published as a bound custom constraint")
 	}
 	for _, declaration := range []shortcut.Shortcut{SendPersonal, RecallPersonal} {
 		if declaration.Safety.Confirmation != "user_required" || declaration.Contract.Interface == nil || declaration.Contract.Interface.Availability != "available" {
@@ -491,6 +510,17 @@ func TestCrossPlatformCoverageDINGRecallIDValidationBoundary(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageDINGConfirmIDValidationBoundary(t *testing.T) {
+	for _, id := range []string{"", " \t\n"} {
+		if err := validateDingConfirmID(id); err == nil {
+			t.Fatalf("blank confirm ID %q was accepted", id)
+		}
+	}
+	if err := validateDingConfirmID("ding-fixture"); err != nil {
+		t.Fatalf("opaque confirm ID was rejected: %v", err)
+	}
+}
+
 func TestCrossPlatformCoverageDINGRecallExecuteRejectsBlankID(t *testing.T) {
 	// Validate rejects these through Cobra; Execute also defends direct callers.
 	for _, id := range []string{"", " \t\n"} {
@@ -508,6 +538,172 @@ func TestCrossPlatformCoverageDINGRecallExecuteRejectsBlankID(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCrossPlatformCoverageDINGConfirmEnvelopeMatrix(t *testing.T) {
+	if err := dingConfirmSuccess(map[string]any{"success": true}, "im/confirm_ding", "ding-1"); err != nil {
+		t.Fatalf("plain success rejected: %v", err)
+	}
+	if err := dingConfirmSuccess(map[string]any{"success": true, "result": map[string]any{"openDingId": "ding-1"}}, "im/confirm_ding", "ding-1"); err != nil {
+		t.Fatalf("receipt success rejected: %v", err)
+	}
+	for name, fixture := range map[string]map[string]any{
+		"empty":               {},
+		"missing success":     {"result": map[string]any{}},
+		"wrong success":       {"success": "true"},
+		"identity mismatch":   {"success": true, "result": map[string]any{"openDingId": "other"}},
+		"wrong identity type": {"success": true, "result": map[string]any{"openDingId": float64(1)}},
+	} {
+		if confirmErr := dingConfirmSuccess(fixture, "im/confirm_ding", "ding-1"); confirmErr == nil {
+			t.Errorf("%s returned success", name)
+		}
+	}
+	failure := dingConfirmSuccess(map[string]any{"success": false, "errorCode": "FORBIDDEN", "errorMsg": "只有 DING 接收人可以确认"}, "im/confirm_ding", "ding-1")
+	if failure == nil || !strings.Contains(failure.Error(), "只有 DING 接收人可以确认") || !strings.Contains(failure.Error(), "FORBIDDEN") {
+		t.Fatalf("server error code/message not preserved: %v", failure)
+	}
+	if failure := dingConfirmSuccess(map[string]any{"success": false}, "im/confirm_ding", "ding-1"); failure == nil {
+		t.Fatal("false success without message returned nil")
+	}
+}
+
+func TestCrossPlatformCoverageDINGConfirmExecutionAndDryRun(t *testing.T) {
+	t.Run("blank ding-id validates before call", func(t *testing.T) {
+		for _, id := range []string{"", " \t"} {
+			caller := &dingCoverageCaller{}
+			if _, err := runDingCoverage(t, Confirm, caller, "--ding-id", id); err == nil || len(caller.history) != 0 {
+				t.Fatalf("blank ding-id %q reached MCP: err=%v calls=%v", id, err, caller.history)
+			}
+		}
+	})
+
+	t.Run("dry-run previews without calling MCP", func(t *testing.T) {
+		caller := &dingCoverageCaller{responses: map[string][]string{}}
+		cmd, err := runDingCoverage(t, Confirm, caller, "--ding-id", "ding-1", "--dry-run")
+		if err != nil {
+			t.Fatalf("dry-run failed: %v", err)
+		}
+		if len(caller.history) != 0 {
+			t.Fatalf("dry-run called MCP: %v", caller.history)
+		}
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		if code, emitted, emitErr := output.EmitStoredResult(cmd); emitErr != nil || !emitted || code != 0 {
+			t.Fatalf("emit=(%d,%t,%v)", code, emitted, emitErr)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := envelope["data"].(map[string]any)
+		if payload == nil || payload["dry_run"] != true || payload["executed"] != false || payload["tool"] != "confirm_ding" {
+			t.Fatalf("dry-run payload=%#v", payload)
+		}
+		arguments, _ := payload["arguments"].(map[string]any)
+		if arguments["openDingId"] != "ding-1" {
+			t.Fatalf("dry-run arguments=%#v", arguments)
+		}
+	})
+
+	t.Run("unconfirmed write is refused before MCP", func(t *testing.T) {
+		caller := &dingCoverageCaller{responses: map[string][]string{}}
+		if err := runDingRoot(t, Confirm, caller, false, "--ding-id", "ding-1"); err == nil || len(caller.history) != 0 {
+			t.Fatalf("unconfirmed confirm error=%v calls=%v", err, caller.history)
+		}
+	})
+
+	t.Run("confirmed success projects unified receipt", func(t *testing.T) {
+		caller := &dingCoverageCaller{responses: map[string][]string{
+			"confirm_ding": {`{"success":true}`},
+		}}
+		cmd, err := runDingCoverage(t, Confirm, caller, "--ding-id", "ding-1", "--yes")
+		if err != nil {
+			t.Fatalf("confirmed confirm: %v", err)
+		}
+		if strings.Join(caller.history, ",") != "confirm_ding" || len(caller.arguments) != 1 || caller.arguments[0]["openDingId"] != "ding-1" {
+			t.Fatalf("confirm calls=%v args=%v", caller.history, caller.arguments)
+		}
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		if code, emitted, emitErr := output.EmitStoredResult(cmd); emitErr != nil || !emitted || code != 0 {
+			t.Fatalf("emit=(%d,%t,%v)", code, emitted, emitErr)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		data := envelope["data"].(map[string]any)
+		if data["openDingId"] != "ding-1" || data["confirmed"] != true {
+			t.Fatalf("confirm unified data=%#v", data)
+		}
+	})
+
+	t.Run("broken success envelope fails before receipt", func(t *testing.T) {
+		caller := &dingCoverageCaller{responses: map[string][]string{
+			"confirm_ding": {`{}`},
+		}}
+		_, err := runDingCoverage(t, Confirm, caller, "--ding-id", "ding-1", "--yes")
+		if err == nil || !strings.Contains(err.Error(), "空响应") {
+			t.Fatalf("empty acknowledgement accepted: err=%v", err)
+		}
+		if strings.Join(caller.history, ",") != "confirm_ding" {
+			t.Fatalf("unexpected call sequence: %v", caller.history)
+		}
+	})
+
+	t.Run("repeat confirm stays idempotent success", func(t *testing.T) {
+		caller := &dingCoverageCaller{responses: map[string][]string{
+			"confirm_ding": {`{"success":true}`, `{"success":true}`},
+		}}
+		for i := 0; i < 2; i++ {
+			if _, err := runDingCoverage(t, Confirm, caller, "--ding-id", "ding-1", "--yes"); err != nil {
+				t.Fatalf("repeat %d failed: %v", i+1, err)
+			}
+		}
+		if len(caller.history) != 2 {
+			t.Fatalf("repeat confirm calls=%v", caller.history)
+		}
+	})
+
+	t.Run("remote failures preserve server code and message", func(t *testing.T) {
+		for name, response := range map[string]string{
+			"param error": `{"success":false,"errorCode":"PARAM_ERROR","errorMsg":"openDingId不能为空"}`,
+			"forbidden":   `{"success":false,"errorCode":"FORBIDDEN","errorMsg":"只有 DING 接收人可以确认"}`,
+		} {
+			caller := &dingCoverageCaller{responses: map[string][]string{"confirm_ding": {response}}}
+			if _, err := runDingCoverage(t, Confirm, caller, "--ding-id", "ding-1", "--yes"); err == nil {
+				t.Errorf("%s returned success", name)
+			} else if !strings.Contains(err.Error(), "errorCode") {
+				t.Errorf("%s error lost server code: %v", name, err)
+			}
+		}
+	})
+
+	t.Run("transport failure", func(t *testing.T) {
+		caller := &dingCoverageCaller{
+			responses: map[string][]string{},
+			failures:  map[string]error{"confirm_ding": errors.New("fixture transport failure")},
+		}
+		if _, err := runDingCoverage(t, Confirm, caller, "--ding-id", "ding-1", "--yes"); err == nil {
+			t.Fatal("transport failure returned success")
+		}
+	})
+
+	t.Run("legacy output", func(t *testing.T) {
+		legacy := Confirm
+		legacy.OutputRollout = output.RolloutLegacyOnly
+		caller := &dingCoverageCaller{responses: map[string][]string{
+			"confirm_ding": {`{"success":true}`},
+		}}
+		stdout, err := runDingCoverageOutput(t, legacy, caller, "--ding-id", "ding-1", "--yes")
+		if err != nil {
+			t.Fatalf("legacy confirm: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(stdout, &payload); err != nil || payload["openDingId"] != "ding-1" || payload["confirmed"] != true {
+			t.Fatalf("legacy payload=%#v decode=%v", payload, err)
+		}
+	})
 }
 
 func runDingRoot(t *testing.T, declaration shortcut.Shortcut, caller *dingCoverageCaller, yes bool, args ...string) error {

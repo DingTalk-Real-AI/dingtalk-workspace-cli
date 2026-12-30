@@ -11,6 +11,25 @@ type stubExitCoder struct{ code int }
 func (s *stubExitCoder) Error() string { return "stub" }
 func (s *stubExitCoder) ExitCode() int { return s.code }
 
+type stubLegacyPermissionError struct{ stubExitCoder }
+
+func (*stubLegacyPermissionError) LegacyServerErrorCode() string { return "FORM_ACCESS_DENIED" }
+
+func TestCrossPlatformCoveragePrintJSONLegacyPermission(t *testing.T) {
+	t.Parallel()
+
+	var out strings.Builder
+	refusal := &stubLegacyPermissionError{stubExitCoder{code: ExitCodePermission}}
+	if err := PrintJSON(&out, refusal); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"category": "permission"`, `"retryable": false`, `"server_error_code": "FORM_ACCESS_DENIED"`} {
+		if !strings.Contains(out.String(), field) {
+			t.Fatalf("legacy permission output lacks %s: %s", field, out.String())
+		}
+	}
+}
+
 type stubRawStderr struct{ raw string }
 
 func (s *stubRawStderr) Error() string     { return s.raw }

@@ -10,6 +10,7 @@ import (
 	_ "image/png"
 	"io"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path"
@@ -21,6 +22,7 @@ import (
 	"unicode"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/skip2/go-qrcode"
@@ -131,6 +133,26 @@ func writeFormShareURL(cmd *cobra.Command, raw string) error {
 // RunAitableFormShareUpdate shares cover validation and local-file orchestration with the Shortcut.
 // Public resource conversion, authorization and read-back remain in MCP and its downstream services.
 func RunAitableFormShareUpdate(cmd *cobra.Command, params map[string]any, update func(map[string]any) error) error {
+	frequency, frequencySet := params["submitTimesUserLimit"].(int)
+	if frequencySet && (frequency < -1 || frequency > 7) {
+		return apperrors.NewValidation(i18n.T("--submit-times-user-limit 只接受 0–7，旧调用的 -1 视为未传"))
+	}
+	if count, ok := params["submitTimesUserLimitCount"].(int); ok {
+		if count < 0 || count > math.MaxInt32 {
+			return apperrors.NewValidation(i18n.T("--submit-times-user-limit-count 必须是 0–2147483647 范围内的整数"))
+		}
+		if count == 0 && frequency > 0 {
+			return apperrors.NewValidation(i18n.T("清除单用户次数时请省略频率或将频率设为 0"))
+		}
+		if count > 0 && ((frequencySet && frequency == 0) || params["authTypeCode"] == 6) {
+			return apperrors.NewValidation(i18n.T("设置正数次数要求单用户频率为 1–7，并且表单要求登录"))
+		}
+		restore, err := prepareFormHelperWrite(cmd, "update_share_form", "submitTimesUserLimitCount", "integer")
+		if err != nil {
+			return err
+		}
+		defer restore()
+	}
 	if value, present := params["formCover"]; present {
 		cover, ok := value.(string)
 		if !ok {

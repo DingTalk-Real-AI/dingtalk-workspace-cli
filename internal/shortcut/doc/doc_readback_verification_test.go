@@ -1091,3 +1091,109 @@ func TestCrossPlatformCoverageDocCreateTableProjection(t *testing.T) {
 		t.Fatal("lost column accepted")
 	}
 }
+
+func TestCrossPlatformCoverageDocTableCodeEntities(t *testing.T) {
+	const table = "| Field | Example |\n| --- | --- |\n"
+	const authored = table + "| `foo_bar` | `<tag>` |"
+	const readback = table + "| `foo&#95;bar` | `&lt;tag&gt;` |"
+	testseam.Swap(t, &docVerifyDelays, []time.Duration(nil))
+	for _, tc := range []struct {
+		name    string
+		command shortcut.Shortcut
+		args    []string
+		actual  string
+		wantErr bool
+	}{
+		{"create", Create, []string{"--name", "Example"}, readback, false},
+		{"overwrite", Update, []string{"--node", "n", "--command", "overwrite"}, readback, false},
+		{"append", Update, []string{"--node", "n", "--command", "append"}, "Intro\n\n" + readback, false},
+		{"missing letter", Create, []string{"--name", "Example"}, strings.Replace(readback, "bar", "ba", 1), true},
+		{"changed tag", Update, []string{"--node", "n", "--command", "overwrite"}, strings.Replace(readback, "tag", "other", 1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &docCoverageCaller{responses: map[string][]map[string]any{
+				"create_document":      {{"nodeId": "n"}},
+				"get_document_content": {{"markdown": tc.actual}},
+			}}
+			err := runDocCoverage(t, tc.command, caller, append(tc.args, "--content", authored, "--yes")...)
+			if err == nil {
+				if tc.wantErr {
+					t.Fatal("accepted altered table code")
+				}
+				return
+			}
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.Reason != "doc_write_verification_failed" || typed.ExitCode() != 1 {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tc.wantErr {
+				t.Fatalf("intact table rejected: %s (exit %d)", typed.Reason, typed.ExitCode())
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDocTableCodeCheckpointUpdate(t *testing.T) {
+	const table = "| Code |\n| --- |\n| "
+	const authored = table + "`<foo_bar>` |"
+	const readback = "Intro\n\n" + table + "`&lt;foo&#95;bar&gt;` |"
+	testseam.Swap(t, &docVerifyDelays, []time.Duration(nil))
+	args := []string{"--node", "n", "--mode", "append", "--content", authored, "--yes"}
+	callerFor := func(markdown string) *docCoverageCaller {
+		return &docCoverageCaller{responses: map[string][]map[string]any{
+			"save_doc_version":     {{"version": 7.0}},
+			"get_document_content": {{"markdown": markdown}},
+		}}
+	}
+
+	t.Run("escaped code verifies", func(t *testing.T) {
+		out := runDocCoverageEnvelope(t, CheckpointUpdate, callerFor(readback), args...)
+		data, _ := out["data"].(map[string]any)
+		if out["ok"] != true || out["status"] != "success" || data["verified"] != true {
+			t.Fatalf("checkpoint update not verified: %#v", out)
+		}
+	})
+
+	t.Run("changed code preserves checkpoint", func(t *testing.T) {
+		caller := callerFor(strings.Replace(readback, "bar", "baz", 1))
+		err := runDocCoverage(t, CheckpointUpdate, caller, args...)
+		var typed *apperrors.Error
+		if !errors.As(err, &typed) || typed.Reason != "doc_checkpoint_verification_failed" || typed.ExitCode() != 1 {
+			t.Fatalf("unexpected checkpoint verification result: %#v", err)
+		}
+		if typed.FailureStage != "verify" || typed.Details["status"] != "partial_success" || !typed.RetryableSet || typed.Retryable {
+			t.Fatalf("unexpected partial write: %#v", typed)
+		}
+		data, _ := typed.Details["data"].(map[string]any)
+		recovery, _ := typed.Details["compensation"].(map[string]any)
+		if data["checkpointSaved"] != true || data["checkpointVersion"] != 7 ||
+			recovery["available"] != true || recovery["action"] != "revert_to_checkpoint" ||
+			recovery["nodeId"] != "n" || recovery["version"] != 7 {
+			t.Fatalf("lost checkpoint: data=%#v compensation=%#v", data, recovery)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageDocTableCodeEntityScope(t *testing.T) {
+	const cell = "| Code |\n| --- |\n| "
+	const afterTable = cell + "value |\n\n"
+	// Formatting may wrap a code span inside the cell. Keep the original
+	// readback as verification evidence even when the code needs decoding.
+	authored := cell + "**`<foo_bar>`** |"
+	readback := cell + "**`&lt;foo&#95;bar&gt;`** |"
+	if got := matchDocContent(map[string]any{"markdown": readback}, authored, "overwrite", "markdown"); !got.ok || got.candidate != readback {
+		t.Fatalf("nested code readback: %+v", got)
+	}
+	for _, tc := range []struct{ authored, actual string }{
+		{"`foo_bar`", "`foo&#95;bar`"},
+		{afterTable + "`foo_bar`", afterTable + "`foo&#95;bar`"},
+		{cell + "`&lt;` |", cell + "`<` |"},
+		{cell + "`&` |", cell + "`&amp;` |"},
+		{cell + "`<` |", cell + "`&amp;lt;` |"},
+		{cell + "`<` |", cell + "&lt; |"},
+	} {
+		if matchDocContent(map[string]any{"markdown": tc.actual}, tc.authored, "overwrite", "markdown").ok {
+			t.Errorf("accepted %q for %q", tc.actual, tc.authored)
+		}
+	}
+}

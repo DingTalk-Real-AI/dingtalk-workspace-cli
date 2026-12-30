@@ -105,15 +105,21 @@ func PushLang(tag string) func() {
 }
 
 func setLangFromRaw(raw string) {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	switch {
-	case strings.HasPrefix(raw, "en"):
+	langStr = NormalizeLang(raw)
+	if langStr == "en" {
 		lang = language.English
-		langStr = "en"
-	default:
+	} else {
 		lang = language.Chinese
-		langStr = "zh"
 	}
+}
+
+// NormalizeLang maps a locale string (such as "en_US.UTF-8" or "zh-CN") to one
+// of the supported catalog tags ("en" or "zh").
+func NormalizeLang(raw string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "en") {
+		return "en"
+	}
+	return "zh"
 }
 
 // Lang returns the current language tag string ("en" or "zh").
@@ -129,12 +135,19 @@ func LangTag() language.Tag {
 // T returns the translated string for the given message key.
 // If the key is not found in the active catalog, the key itself is returned.
 func T(key string) string {
-	catalog := catalogForLang(langStr)
+	return TFor(langStr, key)
+}
+
+// TFor returns the translated string for the given locale tag without changing
+// the process-wide language.
+func TFor(tag, key string) string {
+	tag = NormalizeLang(tag)
+	catalog := catalogForLang(tag)
 	if msg, ok := catalog[key]; ok {
 		return msg
 	}
 	// Fallback: try English catalog
-	if langStr != "en" {
+	if tag != "en" {
 		if msg, ok := enCatalog[key]; ok {
 			return msg
 		}
@@ -147,6 +160,12 @@ func T(key string) string {
 // the provided arguments.
 func Tf(key string, args ...any) string {
 	return fmt.Sprintf(T(key), args...)
+}
+
+// TfFor formats a translated string for the given locale tag without changing
+// the process-wide language.
+func TfFor(tag, key string, args ...any) string {
+	return fmt.Sprintf(TFor(tag, key), args...)
 }
 
 func catalogForLang(l string) map[string]string {

@@ -41,7 +41,12 @@ func testExecutablePath(dir, name string) string {
 // same protocol on every platform.
 func TestMain(m *testing.M) {
 	if os.Getenv(helpersShellStubEnv) == "1" {
-		os.Exit(runHelpersShellStub())
+		code := runHelpersShellStub()
+		// End stub stderr before Go's coverage exit hook can append
+		// "warning: GOCOVERDIR not set, no coverage data emitted" when
+		// this test binary is built with -coverpkg and invoked directly.
+		_ = os.Stderr.Close()
+		os.Exit(code)
 	}
 	// Cobra's Windows pre-exec hook walks the process table on every Execute*
 	// call to detect Explorer launches. Helpers tests execute command trees

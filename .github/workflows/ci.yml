@@ -991,6 +991,8 @@ jobs:
       - name: Check out repository
         if: steps.classify.outputs.changelog_only != 'true' && steps.classify.outputs.docs_only != 'true' && steps.classify.outputs.admitted_merge != 'true'
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         id: setup-go
@@ -1010,6 +1012,8 @@ jobs:
 
       - name: Verify Test Package Plan
         if: steps.classify.outputs.changelog_only != 'true' && steps.classify.outputs.docs_only != 'true' && steps.classify.outputs.admitted_merge != 'true'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: make test-plan
 
       - name: Format Check
@@ -1154,6 +1158,7 @@ jobs:
             ./internal/generator/cmd_schema_catalog
           go test -count=1 -run='SourceMode|BackupFailureKeepsOriginalDir|PrunePreservesUnmarked|Caches?Multi|CacheCopyFailure|EventScript(StaticExpectations|InstallsBinaryAndEventSkills)|FlattenedSkillsSourceRoot|SkillDoc|AdmittedMergeClassifier|SupportingCoverage|PostGoreleaser(BuildsExpectedArtifacts|SkillsZipLayout)|ShellInstallersRejectRetiredSkillMode' \
             ./test/scripts
+          go test -count=1 -tags=skill_verify -run='^TestMockMCPSmoke_CalendarAgenda$' ./test/mock_mcp
 
       - name: Select impacted packages for shard
         if: needs.lint.outputs.skills_only != 'true'

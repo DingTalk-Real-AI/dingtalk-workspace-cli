@@ -104,6 +104,36 @@ func assertAitableCreateUnknown(t *testing.T, err error) {
 	}
 }
 
+func TestCrossPlatformCoverageAitableCreateFieldsRejectsBeforeWrite(t *testing.T) {
+	args := map[string]any{"baseId": "b", "tableId": "t"}
+	for _, code := range []string{"INVALID_BASE_ID", "INVALID_TABLE_ID", "INVALID_PARAMS", "TOO_MANY_FIELDS"} {
+		for _, flags := range [][]string{nil, {"--wait"}} {
+			t.Run(fmt.Sprint(code, flags), func(t *testing.T) {
+				caller := &aitableTestCaller{responses: []string{
+					fmt.Sprintf(`{"status":"error","traceId":"create-trace","error":{"type":"INPUT_ERROR","code":%q,"message":"Rejected","retryable":false,"details":{"uid":"private"}}}`, code),
+				}}
+				installAitableDeps(t, caller)
+				err := callAitableCreateWithWait(aitableWaitCommand(t, flags...), "create_fields", args, nil)
+				var rejected *apperrors.Error
+				if !errors.As(err, &rejected) || rejected.Reason != "create_fields_rejected" || rejected.ServerDiag.ServerErrorCode != code ||
+					rejected.ServerDiag.TraceID != "create-trace" || rejected.Details != nil || rejected.Cause != nil ||
+					rejected.ExecutionStarted == nil || *rejected.ExecutionStarted || !rejected.RetryableSet || rejected.Retryable {
+					t.Fatalf("lost pre-write refusal: %#v", err)
+				}
+				if len(caller.calls) != 1 || caller.calls[0].tool != "create_fields" {
+					t.Fatalf("rejected creation must not poll or replay: %#v", caller.calls)
+				}
+			})
+		}
+	}
+	rejection := &CLIError{Code: CodeMCPToolError, ServerCode: "INVALID_BASE_ID"}
+	assertAitableCreateUnknown(t, aitableCreateCallError("create_table", args, rejection))
+	assertAitableCreateUnknown(t, aitableCreateCallError("create_fields", args, errors.New("INVALID_BASE_ID")))
+	assertAitableCreateUnknown(t, aitableCreateCallError("create_fields", args, &CLIError{Code: CodeMCPToolError, ServerCode: "CREATE_FIELDS_ERROR"}))
+	assertAitableCreateUnknown(t, aitableCreateCallError("create_fields", args,
+		apperrors.NewAPI("already dispatched", apperrors.WithExecutionStarted(true), apperrors.WithCause(rejection))))
+}
+
 func TestCrossPlatformCoverageAitableCreateWaitMinimumTimeoutAndEmptyConfig(t *testing.T) {
 	// Exercise the real timer: a no-op wait stub masks the one-second regression.
 	caller := &aitableTestCaller{responses: []string{
@@ -117,6 +147,70 @@ func TestCrossPlatformCoverageAitableCreateWaitMinimumTimeoutAndEmptyConfig(t *t
 	root.SetArgs([]string{"field", "create", "--base-id=b", "--table-id=t", "--name=N", "--type=text", "--config={}", "--wait", "--wait-timeout=1"})
 	if err := corecmd.ExecuteForTest(root); err != nil || len(caller.calls) != 3 || !strings.Contains(out.String(), `"observed"`) {
 		t.Fatalf("minimum wait/empty config: %v / %s / %#v", err, out, caller.calls)
+	}
+}
+
+func TestCrossPlatformCoverageAitableCreateFieldsBatchReceipts(t *testing.T) {
+	fields := []any{map[string]any{"fieldName": "Rejected", "type": "text"}, map[string]any{"fieldName": "Kept", "type": "text"}}
+	args := map[string]any{"baseId": "b", "tableId": "t"}
+	for _, tc := range []struct {
+		name, receipt, reason, expectedID string
+		wait, reads                       bool
+	}{
+		{"all rejected", `{"status":"success","data":{"batchStatus":"failed","results":[{"success":false,"errorCode":"601"},{"success":false,"errorCode":"601"}]}}`, "create_fields_failed", "", true, false},
+		{"mixed without wait", `{"results":[{"success":false,"errorCode":"INVALID_TYPE"},{"success":true,"fieldId":"f"}]}`, "create_fields_partial", "f", false, false},
+		{"mixed with wait", `{"results":[{"success":false,"errorCode":"INVALID_TYPE"},{"success":true,"fieldId":"f"}]}`, "create_fields_partial", "f", true, true},
+		{"unknown", `{"results":[{"success":false,"verificationStatus":"unknown","fieldId":"candidate"},{"success":false,"errorCode":"CREATE_FIELD_NOT_ATTEMPTED_AFTER_UNKNOWN"}]}`, "create_fields_unknown", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &aitableTestCaller{responses: []string{tc.receipt}}
+			installAitableDeps(t, caller)
+			testseam.Swap(t, &aitableCreateReadbackWait, func(context.Context, time.Duration) error { return nil })
+			flags := []string{}
+			if tc.wait {
+				flags = append(flags, "--wait")
+			}
+			if tc.reads {
+				readBack := `{"fields":[{"fieldId":"f","fieldName":"Kept","type":"text"}]}`
+				caller.responses = append(caller.responses, readBack, readBack)
+			}
+			err := callAitableCreateWithWait(aitableWaitCommand(t, flags...), "create_fields", args, fields)
+			var structured *apperrors.Error
+			if !errors.As(err, &structured) || structured.Reason != tc.reason || structured.Details["receipt"] == nil || structured.Retryable {
+				t.Fatalf("receipt lost or misclassified: %v", err)
+			}
+			if tc.expectedID != "" && !reflect.DeepEqual(structured.Details["fieldIds"], []string{tc.expectedID}) {
+				t.Fatalf("known field ID lost: %#v", structured.Details)
+			}
+			if len(caller.calls) != len(caller.responses) || caller.calls[0].tool != "create_fields" {
+				t.Fatalf("unexpected calls: %#v", caller.calls)
+			}
+			for _, call := range caller.calls[1:] {
+				if call.tool != "get_fields" || !reflect.DeepEqual(call.args["fieldIds"], []string{"f"}) {
+					t.Fatalf("read attempted for an unacknowledged ID: %#v", call)
+				}
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAitableMixedBatchRetainsReadFailure(t *testing.T) {
+	caller := &aitableTestCaller{responses: []string{
+		`{"results":[{"success":false,"errorCode":"INVALID_TYPE"},{"success":true,"fieldId":"f"}]}`,
+		`{"status":"error","error":{"code":"BASE_NOT_FOUND","message":"Base unavailable","retryable":false}}`,
+	}}
+	installAitableDeps(t, caller)
+	err := callAitableCreateWithWait(aitableWaitCommand(t, "--wait"), "create_fields", map[string]any{"baseId": "b", "tableId": "t"},
+		[]any{map[string]any{"fieldName": "A"}, map[string]any{"fieldName": "B"}})
+	var failure *apperrors.Error
+	if !errors.As(err, &failure) || failure.Reason != "create_fields_partial" || failure.Retryable || len(caller.calls) != 2 ||
+		caller.calls[1].tool != "get_fields" || !reflect.DeepEqual(caller.calls[1].args["fieldIds"], []string{"f"}) {
+		t.Fatalf("mixed batch lost or replayed: %v %#v", err, caller.calls)
+	}
+	diag, _ := failure.Details["readbackDiagnostics"].(map[string]any)
+	if diag["server_error_code"] != "BASE_NOT_FOUND" || failure.Details["readbackError"] == nil ||
+		failure.Details["readiness"] != "unconfirmed" || failure.Details["receipt"] == nil {
+		t.Fatalf("missing read failure context: %#v", failure.Details)
 	}
 }
 
@@ -157,12 +251,12 @@ func TestCrossPlatformCoverageAitableCreateWaitNormalizedExpectations(t *testing
 
 func TestCrossPlatformCoverageAitableCreateWaitCLI(t *testing.T) {
 	testseam.Swap(t, &aitableCreateReadbackWait, func(context.Context, time.Duration) error { return nil })
-	for _, kind := range []string{"table", "field"} {
+	for _, kind := range []string{"table", "field", "form questions"} {
 		t.Run(kind, func(t *testing.T) {
 			receipt := `{"status":"success","data":{"tableId":"t"}}`
 			notVisible := `{"data":{"fields":[]}}`
-			args := []string{kind, "create", "--base-id=b", `--fields=[{"fieldName":"N","type":"text"}]`, "--wait"}
-			if kind == "field" {
+			args := append(strings.Fields(kind), "create", "--base-id=b", `--fields=[{"fieldName":"N","type":"text"}]`, "--wait")
+			if kind != "table" {
 				receipt = `{"status":"success","data":{"results":[{"success":true,"fieldId":"f","verificationStatus":"pending"}]}}`
 				notVisible = `{"success":true,"status":"error","error":{"type":"INPUT_ERROR","code":"FIELD_NOT_FOUND","message":"Fields not found in table t: f","retryable":false}}`
 				args = append(args, "--table-id=t")
@@ -185,7 +279,7 @@ func TestCrossPlatformCoverageAitableCreateWaitCLI(t *testing.T) {
 				if i > 0 && call.tool != "get_fields" {
 					t.Fatalf("replayed write: %#v", call)
 				}
-				if i > 0 && kind == "field" && !reflect.DeepEqual(call.args["fieldIds"], []string{"f"}) {
+				if i > 0 && kind != "table" && !reflect.DeepEqual(call.args["fieldIds"], []string{"f"}) {
 					t.Fatalf("did not read the acknowledged field: %#v", call)
 				}
 				if _, ok := call.args["wait"]; ok {
@@ -195,10 +289,19 @@ func TestCrossPlatformCoverageAitableCreateWaitCLI(t *testing.T) {
 			if !strings.Contains(out.String(), `"observed"`) {
 				t.Fatalf("missing readiness: %s", out)
 			}
-			if kind == "field" && !strings.Contains(out.String(), `"pending"`) {
+			if kind != "table" && !strings.Contains(out.String(), `"pending"`) {
 				t.Fatalf("upstream receipt overwritten: %s", out)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageAitableFormQuestionsCreateDefault(t *testing.T) {
+	testseam.Swap(t, &deps, nil)
+	caller := &aitableTestCaller{responses: []string{`{"status":"success","data":{"results":[{"success":true,"fieldId":"f","verificationStatus":"verified"}]}}`}}
+	err := runAitableCoverageCommand(t, caller, "form", "questions", "create", "--base-id=b", "--table-id=t", "--name=N", "--type=text", "--yes")
+	if err != nil || len(caller.calls) != 1 || caller.calls[0].tool != "create_fields" {
+		t.Fatalf("expected one question creation with default flags, calls=%#v err=%v", caller.calls, err)
 	}
 }
 
@@ -319,13 +422,21 @@ func TestCrossPlatformCoverageAitableCreateWaitReadRejected(t *testing.T) {
 		})
 	}
 
+	t.Run("malformed receipt retains IDs without linking them to requests", func(t *testing.T) {
+		receipt := map[string]any{"results": []any{map[string]any{"success": true, "fieldId": "kept"}}}
+		ids, indexes, err := aitableCreatedFieldIDs(receipt, 2)
+		if err == nil || !reflect.DeepEqual(ids, []string{"kept"}) || len(indexes) != 0 {
+			t.Fatalf("wrong acknowledgement evidence: %v, %v, %v", ids, indexes, err)
+		}
+	})
+
 	t.Run("partial receipt retains later acknowledgements", func(t *testing.T) {
 		var receipt map[string]any
 		if err := json.Unmarshal([]byte(`{"results":[{"success":false},{"success":true,"fieldId":"kept"}]}`), &receipt); err != nil {
 			t.Fatal(err)
 		}
-		ids, err := aitableCreatedFieldIDs(receipt, 2)
-		if err == nil || !reflect.DeepEqual(ids, []string{"kept"}) {
+		ids, indexes, err := aitableCreatedFieldIDs(receipt, 2)
+		if err == nil || !reflect.DeepEqual(ids, []string{"kept"}) || !reflect.DeepEqual(indexes, []int{1}) {
 			t.Fatalf("partial receipt lost its acknowledged IDs: %v, %v", ids, err)
 		}
 	})
@@ -352,7 +463,7 @@ func TestCrossPlatformCoverageAitableCreateWaitReadbackPrimitives(t *testing.T) 
 		if results, ok := data["results"].([]any); ok {
 			count = len(results)
 		}
-		if _, err := aitableCreatedFieldIDs(data, count); err == nil {
+		if _, _, err := aitableCreatedFieldIDs(data, count); err == nil {
 			t.Fatalf("invalid receipt accepted: %#v", data)
 		}
 	}

@@ -45,7 +45,7 @@ func newCalendarCommand() *cobra.Command {
 			},
 		},
 		Selection: contract.ProductSelectionDecl{
-			AgentSummary: "管理日历本、日程、参与人、附件、会议室，并查询人员或会议室闲忙状态。",
+			AgentSummary: "管理日历本、日程、参与人、附件、会议室，分享日程卡片，查询人员或会议室闲忙状态。",
 			UseWhen: []string{
 				"需要查询或管理钉钉日历、日程、参与人、会议室和闲忙信息时。",
 			},
@@ -60,7 +60,7 @@ func newCalendarCommand() *cobra.Command {
 		Long: `管理钉钉日历：日程、参会人、会议室、闲忙、附件、日历本、访问权限。调用前必须先使用 --help 查看参数结构。
 
 命令结构:
-  dws calendar event       [list|get|create|update|delete|suggest|respond|instances|share-info]  日程管理
+  dws calendar event       [list|get|create|update|delete|suggest|respond|instances|share-info|share]  日程管理
   dws calendar attendee    [list|add|delete]                 参会人管理
   dws calendar room        [search|add|delete|list-groups]   会议室管理
   dws calendar busy        search                           闲忙查询 (可查人、查会议室)
@@ -93,7 +93,7 @@ func newCalendarCommand() *cobra.Command {
 			var now time.Time
 			if v := flagOrFallback(cmd, "start", "time-min", "min-time", "start-time", "startTime", "start_time", "start-date", "startDate"); v != "" {
 				var err error
-				startTime, err = parseISOTimeToMillis("start", v)
+				startTime, err = cmdutil.ParseCalendarListBoundary("start", v)
 				if err != nil {
 					return err
 				}
@@ -105,7 +105,7 @@ func newCalendarCommand() *cobra.Command {
 			}
 			if v := flagOrFallback(cmd, "end", "time-max", "max-time", "end-time", "endTime", "end_time", "end-date", "endDate"); v != "" {
 				var err error
-				endTime, err = parseISOTimeToMillis("end", v)
+				endTime, err = cmdutil.ParseCalendarListBoundary("end", v)
 				if err != nil {
 					return err
 				}
@@ -118,7 +118,7 @@ func newCalendarCommand() *cobra.Command {
 				toolArgs["endTime"] = endTime
 			}
 			if err := validateTimeRange(startTime, endTime); err != nil {
-				return err
+				return apperrors.NewValidation(err.Error())
 			}
 			if v := flagOrFallback(cmd, "calendar-id", "calendarId", "calendar"); v != "" {
 				toolArgs["calendarId"] = v
@@ -2130,7 +2130,7 @@ eventId 可通过 dws calendar event list 查询。
 		Use:     "share-info",
 		Aliases: []string{"share_info"},
 		Short:   "获取日程的分享信息",
-		Long:    `根据日程 ID 获取日程的分享信息，展示日程主题、组织人、地点、入会信息等，用于向他人分享日程。eventId 可通过 dws calendar event list 获取。`,
+		Long:    `根据日程 ID 获取日程的分享信息，展示日程主题、组织人、地点、入会信息等，不发送卡片。向会话发送日程卡片请用 dws calendar event share。eventId 可通过 dws calendar event list 获取。`,
 		Example: `  dws calendar event share-info --id EVENT_ID
   dws calendar event share-info --id EVENT_ID --language zh-CN
   dws calendar event share-info --id EVENT_ID --calendar-id primary`,
@@ -2173,6 +2173,7 @@ eventId 可通过 dws calendar event list 查询。
 				AgentSummary: "获取日程的分享信息（主题、组织人、地点、入会信息等）",
 				UseWhen:      []string{"已知 eventId，需要获取日程分享信息或入会信息用于分享给他人时"},
 				AvoidWhen: []string{
+					"要向单聊或群聊发送日程卡片改用 dws calendar event share",
 					"要查看日程详情改用 dws calendar event get",
 					"未知 eventId 时先 dws calendar event list",
 				},
@@ -2206,7 +2207,7 @@ eventId 可通过 dws calendar event list 查询。
 	eventShareInfoCmd.Flags().String("lang", "", "")
 	_ = eventShareInfoCmd.Flags().MarkHidden("lang")
 
-	eventCmd.AddCommand(eventListCmd, eventGetCmd, eventCreateCmd, eventUpdateCmd, eventDeleteCmd, eventSuggestCmd, eventRespondCmd, eventInstancesCmd, eventShareInfoCmd)
+	eventCmd.AddCommand(eventListCmd, eventGetCmd, eventCreateCmd, eventUpdateCmd, eventDeleteCmd, eventSuggestCmd, eventRespondCmd, eventInstancesCmd, eventShareInfoCmd, newCalendarEventShareCommand())
 
 	// participant
 	participantCmd.PersistentFlags().String("event", "", "日程 ID (必填)")
@@ -2851,14 +2852,27 @@ func callSortedCalendarEvents(cmd *cobra.Command, toolName string, toolArgs map[
 	result, ok := parsed["result"].(map[string]any)
 	if ok {
 		if events, ok := result["events"].([]any); ok {
-			// Filter out invalid events (a valid event must have an id)
+			// Keep the sorted projection, but tell strict consumers which original
+			// rows were dropped. Only the known terminal placeholder means empty.
+			listEvents := toolName == "list_calendar_events"
+			if listEvents {
+				events, _ = calendarcompat.NormalizeTerminalEmptyEvents(events, result)
+			}
+			var invalidRows []int
 			filtered := make([]any, 0, len(events))
-			for _, e := range events {
+			for i, e := range events {
 				if m, ok := e.(map[string]any); ok {
 					if id, exists := m["id"]; exists && id != nil && id != "" {
 						filtered = append(filtered, e)
+						continue
 					}
 				}
+				if listEvents {
+					invalidRows = append(invalidRows, i+1)
+				}
+			}
+			if len(invalidRows) > 0 {
+				result["invalidEventRows"] = invalidRows
 			}
 			sort.SliceStable(filtered, func(i, j int) bool {
 				return calendarEventSortKey(filtered[i]) < calendarEventSortKey(filtered[j])

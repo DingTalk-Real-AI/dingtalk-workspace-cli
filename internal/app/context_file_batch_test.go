@@ -6,10 +6,12 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -340,5 +342,561 @@ func TestCrossPlatformCoverageContextFileBatchDirectorySelectsVisibleRegularFile
 	want := []string{filepath.Join(folder, "a.md"), filepath.Join(folder, "b.md")}
 	if err != nil || !reflect.DeepEqual(found, want) {
 		t.Fatalf("files %v error %v", found, err)
+	}
+}
+
+// Win32 may collapse ".." before following the link. If that selects a
+// different directory, the CLI must reject the ambiguous path before opening
+// a session. Still exercise the folder rules on the intended parent.
+func batchTestParentPath(t *testing.T, noNetwork *contextRuntime, set, link, parent string) string {
+	t.Helper()
+	raw := link + string(filepath.Separator) + ".."
+	if runtime.GOOS != "windows" {
+		return raw
+	}
+	actual, err := os.Stat(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(actual, want) {
+		return raw
+	}
+	got, exit := contextGuidanceRunRoot(t, noNetwork, "put-batch", "--context-set", set, "--directory", raw, "--yes")
+	detail, _ := got["error"].(map[string]any)
+	if exit != 3 || got["outcome"] != "failure" || detail["message"] != "无法确认指定上传目录目标" {
+		t.Fatalf("ambiguous symlink/.. must fail before network access: exit=%d body=%#v", exit, got)
+	}
+	return parent
+}
+
+func TestCrossPlatformCoverageContextFileBatchDirectoryRespectsFolderExclusionsAndDelegatesTypes(t *testing.T) {
+	folder := t.TempDir()
+	for _, name := range []string{".env", ".hidden.md", "Thumbs.db", "desktop.ini", "Makefile", "README", "notes.unknownext", "a.md"} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte("content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var initNames []string
+	var transferred []string
+	var completed []string
+	seq := 0
+	// Omit directTextFileNames and pass empty formatLimits to prove CLI does not gate on format metadata.
+	caps := map[string]any{
+		"uploadAvailable":   true,
+		"learningAvailable": true,
+		"maxFileBytes":      int64(1024),
+		"formatLimits":      []any{},
+		"folderExclusions": map[string]any{
+			"fileNames":      []any{".ds_store", "thumbs.db", "desktop.ini", ".env", 123},
+			"directoryNames": []any{"$recycle.bin"},
+		},
+	}
+	runtime := &contextRuntime{
+		transfer: func(_ context.Context, input contextUploadInput, _ map[string]any) error {
+			transferred = append(transferred, input.Name)
+			return nil
+		},
+		sessionFn: func(context.Context, string, []string) (contextSession, error) {
+			return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+				switch tool {
+				case "context_file_capabilities":
+					return contextTestResult(t, caps), nil
+				case "context_file_upload_init":
+					seq++
+					name := stringMapValue(args, "originalName")
+					initNames = append(initNames, name)
+					if name == "README" || name == "notes.unknownext" {
+						return contextTestResult(t, map[string]any{
+							"success":   false,
+							"errorCode": "FILE_UNSUPPORTED_FORMAT",
+							"errorMsg":  "Server rejected " + name,
+						}), nil
+					}
+					id := fmt.Sprintf("%d", seq)
+					return contextTestResult(t, map[string]any{"uploadId": "u-" + id, "operationId": "op-" + id, "credentialsAvailable": true}), nil
+				case "context_file_upload_complete":
+					id := strings.TrimPrefix(stringMapValue(args, "uploadId"), "u-")
+					completed = append(completed, id)
+					return contextTestResult(t, map[string]any{"operationId": "op-" + id, "phase": "SUCCEEDED"}), nil
+				default:
+					return transport.ToolCallResult{}, fmt.Errorf("unexpected tool %s", tool)
+				}
+			}}, nil
+		},
+	}
+	cmd := newContextFileUploadBatchCommand(runtime)
+	cmd.SetIn(strings.NewReader("yes\n"))
+	cmd.SetArgs([]string{"--context-set", "set-dir", "--directory", folder, "--concurrency", "1"})
+	// Directory scan skips hidden files (.env, .hidden.md) and folderExclusions (Thumbs.db, desktop.ini),
+	// sends all remaining visible files to the server (including Makefile, README, notes.unknownext, a.md),
+	// stops transfer/complete for server-rejected files, and completes allowed files.
+	_ = corecmd.ExecuteForTest(cmd)
+	wantInit := []string{"Makefile", "README", "a.md", "notes.unknownext"}
+	if !reflect.DeepEqual(initNames, wantInit) {
+		t.Fatalf("directory upload init sent %v, want %v", initNames, wantInit)
+	}
+	wantTransferred := []string{"Makefile", "a.md"}
+	if !reflect.DeepEqual(transferred, wantTransferred) || len(completed) != 2 {
+		t.Fatalf("expected only server-allowed files transferred/completed, got transferred=%v completed=%v", transferred, completed)
+	}
+
+	// Explicit --files .env, Makefile, and unknown extension reach server directly (bypassing folderExclusions).
+	initNames, transferred, completed = nil, nil, nil
+	explicit := newContextFileUploadBatchCommand(runtime)
+	explicit.SetIn(strings.NewReader("yes\n"))
+	explicit.SetArgs([]string{
+		"--context-set", "set-dir",
+		"--files", filepath.Join(folder, ".env"),
+		"--files", filepath.Join(folder, "Makefile"),
+		"--concurrency", "1",
+	})
+	if err := corecmd.ExecuteForTest(explicit); err != nil {
+		t.Fatalf("explicit .env and Makefile batch failed: %v", err)
+	}
+	if !reflect.DeepEqual(initNames, []string{".env", "Makefile"}) || !reflect.DeepEqual(transferred, []string{".env", "Makefile"}) {
+		t.Fatalf("explicit batch init=%v transferred=%v", initNames, transferred)
+	}
+
+	// Directory containing only excluded non-hidden files fails before upload_init.
+	onlyExcluded := t.TempDir()
+	if err := os.WriteFile(filepath.Join(onlyExcluded, "Thumbs.db"), []byte("junk"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	initNames = nil
+	excludedCmd := newContextFileUploadBatchCommand(runtime)
+	excludedCmd.SetIn(strings.NewReader("yes\n"))
+	excludedCmd.SetArgs([]string{"--context-set", "set-dir", "--directory", onlyExcluded, "--concurrency", "1"})
+	if err := corecmd.ExecuteForTest(excludedCmd); err == nil || len(initNames) != 0 {
+		t.Fatalf("expected excluded-only directory to reject without uploads, err=%v init=%v", err, initNames)
+	}
+
+	// Excluded directory name skips all files in that directory.
+	excludedDir := filepath.Join(t.TempDir(), "$RECYCLE.BIN")
+	if err := os.Mkdir(excludedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(excludedDir, "a.md"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dirCmd := newContextFileUploadBatchCommand(runtime)
+	dirCmd.SetIn(strings.NewReader("yes\n"))
+	dirCmd.SetArgs([]string{"--context-set", "set-dir", "--directory", excludedDir, "--concurrency", "1"})
+	if err := corecmd.ExecuteForTest(dirCmd); err == nil || len(initNames) != 0 {
+		t.Fatalf("expected excluded directory name to reject without uploads, err=%v init=%v", err, initNames)
+	}
+
+	// Relative path (".", "./sub/..") and symlink pointing to an excluded directory must reject
+	// BEFORE Dataset batch registration or file upload_init.
+	const datasetSpace = "61a44510-4147-49eb-a4ba-dc8f69d9ca9b"
+	subInsideExcluded := filepath.Join(excludedDir, "sub")
+	if err := os.Mkdir(subInsideExcluded, 0700); err != nil {
+		t.Fatal(err)
+	}
+	symlinkDir := filepath.Join(t.TempDir(), "visible-link")
+	if err := os.Symlink(excludedDir, symlinkDir); err != nil {
+		t.Fatal(err)
+	}
+	var batchCalls []string
+	var batchTransfers int
+	datasetRuntime := &contextRuntime{
+		transfer: func(context.Context, contextUploadInput, map[string]any) error {
+			batchTransfers++
+			return nil
+		},
+		sessionFn: func(context.Context, string, []string) (contextSession, error) {
+			return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+				batchCalls = append(batchCalls, tool)
+				if tool == "context_file_capabilities" {
+					return contextTestResult(t, caps), nil
+				}
+				t.Fatalf("excluded directory must not call %s", tool)
+				return transport.ToolCallResult{}, nil
+			}}, nil
+		},
+	}
+	for _, tc := range []struct {
+		name string
+		wd   string
+		dir  string
+	}{
+		{"relative dot inside excluded dir", excludedDir, "."},
+		{"relative parent traversal into excluded dir", excludedDir, "./sub/.."},
+		{"symlink to excluded dir", "", symlinkDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batchCalls, batchTransfers = nil, 0
+			if tc.wd != "" {
+				t.Chdir(tc.wd)
+			}
+			got, exit := contextGuidanceRunRoot(t, datasetRuntime, "put-batch", "--context-set", datasetSpace, "--directory", tc.dir, "--yes")
+			if exit != 3 || got["outcome"] != "failure" {
+				t.Fatalf("expected validation rejection exit 3, got exit=%d body=%#v", exit, got)
+			}
+			if !reflect.DeepEqual(batchCalls, []string{"context_file_capabilities"}) || batchTransfers != 0 {
+				t.Fatalf("excluded relative/symlink dir triggered unexpected writes: calls=%v transfers=%d", batchCalls, batchTransfers)
+			}
+		})
+	}
+
+	// Directory dry-run must not reject >1000 files before folderExclusions are fetched.
+	t.Run("directory dry-run defers 1000-file dataset limit until folderExclusions", func(t *testing.T) {
+		manyDir := t.TempDir()
+		for i := range 1001 {
+			name := fmt.Sprintf("f-%04d.md", i)
+			if err := os.WriteFile(filepath.Join(manyDir, name), []byte("x"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dryRT := &contextRuntime{
+			flags: &GlobalFlags{DryRun: true},
+			sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				t.Fatal("dry-run must not open session")
+				return contextSession{}, nil
+			},
+		}
+		got, exit := contextGuidanceRunRoot(t, dryRT, "put-batch", "--context-set", datasetSpace, "--directory", manyDir, "--dry-run")
+		if exit != 0 || got["outcome"] != "success" {
+			t.Fatalf("directory dry-run should defer 1000-file check: exit=%d body=%#v", exit, got)
+		}
+		data := got["data"].(map[string]any)
+		pending := fmt.Sprintf("%v", data["pendingCapabilityChecks"])
+		if !strings.Contains(pending, "folderExclusions") || !strings.Contains(pending, "datasetBatchLimit1000") {
+			t.Fatalf("missing pendingCapabilityChecks in dry-run preview: %#v", data)
+		}
+	})
+
+	t.Run("invalid intermediate dir and symlink parent traversal never retarget", func(t *testing.T) {
+		root := t.TempDir()
+		realDir := filepath.Join(root, "real")
+		if err := os.MkdirAll(realDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(realDir, "real.md"), []byte("real"), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1) Invalid intermediate segment: missing/../real MUST fail before any network/register/upload.
+		// Construct raw path without filepath.Join so Go doesn't lexically clean it before passing to CLI.
+		sep := string(filepath.Separator)
+		invalidPath := root + sep + "missing-segment" + sep + ".." + sep + "real"
+		noNetRT := &contextRuntime{
+			sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				t.Fatal("invalid intermediate path must not open session")
+				return contextSession{}, nil
+			},
+			transfer: func(context.Context, contextUploadInput, map[string]any) error {
+				t.Fatal("invalid intermediate path must not transfer")
+				return nil
+			},
+		}
+		got, exit := contextGuidanceRunRoot(t, noNetRT, "put-batch", "--context-set", datasetSpace, "--directory", invalidPath, "--yes")
+		if exit != 3 || got["outcome"] != "failure" {
+			t.Fatalf("invalid intermediate dir must fail with exit 3, got exit=%d body=%#v", exit, got)
+		}
+
+		// 2) Never silently retarget symlink/.. to the link's lexical parent.
+		// Place a decoy file in linkHolder, and point linkHolder/sym -> outer/$RECYCLE.BIN/leaf.
+		// The intended parent is outer/$RECYCLE.BIN (excluded!), not linkHolder.
+		linkHolder := filepath.Join(root, "holder")
+		excludedParent := filepath.Join(root, "outer", "$RECYCLE.BIN")
+		leafDir := filepath.Join(excludedParent, "leaf")
+		for _, d := range []string{linkHolder, leafDir} {
+			if err := os.MkdirAll(d, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(linkHolder, "decoy.md"), []byte("decoy"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(excludedParent, "trash.md"), []byte("trash"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		symExcluded := filepath.Join(linkHolder, "sym-to-leaf")
+		if err := os.Symlink(leafDir, symExcluded); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		var calls []string
+		transfers := 0
+		excludedRT := &contextRuntime{
+			transfer: func(context.Context, contextUploadInput, map[string]any) error {
+				transfers++
+				return nil
+			},
+			sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+					calls = append(calls, tool)
+					if tool == "context_file_capabilities" {
+						return contextTestResult(t, map[string]any{
+							"uploadAvailable":   true,
+							"learningAvailable": true,
+							"maxFileBytes":      int64(1024),
+							"folderExclusions":  map[string]any{"directoryNames": []any{"$recycle.bin"}},
+						}), nil
+					}
+					t.Fatalf("excluded symlink/.. target triggered unexpected tool %s", tool)
+					return transport.ToolCallResult{}, nil
+				}}, nil
+			},
+		}
+		excludedPath := batchTestParentPath(t, noNetRT, datasetSpace, symExcluded, excludedParent)
+		gotExcl, exitExcl := contextGuidanceRunRoot(t, excludedRT, "put-batch", "--context-set", datasetSpace, "--directory", excludedPath, "--yes")
+		if exitExcl != 3 || gotExcl["outcome"] != "failure" || !reflect.DeepEqual(calls, []string{"context_file_capabilities"}) || transfers != 0 {
+			t.Fatalf("symlink/.. to excluded target must reject with zero register/upload: exit=%d calls=%v transfers=%d body=%#v", exitExcl, calls, transfers, gotExcl)
+		}
+
+		// 3) Symlink + ".." pointing to valid target parent uploads ONLY target parent's file, never linkHolder's decoy.md.
+		validParent := filepath.Join(root, "valid-outer", "target-parent")
+		validLeaf := filepath.Join(validParent, "leaf")
+		if err := os.MkdirAll(validLeaf, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(validParent, "target.md"), []byte("target"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		symValid := filepath.Join(linkHolder, "sym-valid")
+		if err := os.Symlink(validLeaf, symValid); err != nil {
+			t.Fatal(err)
+		}
+		var uploadedNames []string
+		validRT := &contextRuntime{
+			transfer: func(_ context.Context, input contextUploadInput, _ map[string]any) error {
+				uploadedNames = append(uploadedNames, input.Name)
+				return nil
+			},
+			sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+					switch tool {
+					case "context_file_capabilities":
+						return contextTestResult(t, map[string]any{"uploadAvailable": true, "learningAvailable": true, "maxFileBytes": int64(1024)}), nil
+					case "context_file_upload_init":
+						return contextTestResult(t, map[string]any{"uploadId": "u-1", "operationId": "op-1", "credentialsAvailable": true}), nil
+					case "context_file_upload_complete":
+						return contextTestResult(t, map[string]any{"operationId": "op-1", "phase": "SUCCEEDED"}), nil
+					default:
+						return transport.ToolCallResult{}, fmt.Errorf("unexpected tool %s", tool)
+					}
+				}}, nil
+			},
+		}
+		validPath := batchTestParentPath(t, noNetRT, "set-non-dataset", symValid, validParent)
+		gotValid, exitValid := contextGuidanceRunRoot(t, validRT, "put-batch", "--context-set", "set-non-dataset", "--directory", validPath, "--yes")
+		if exitValid != 0 || gotValid["outcome"] != "success" || !reflect.DeepEqual(uploadedNames, []string{"target.md"}) {
+			t.Fatalf("symlink/.. uploaded wrong target: exit=%d uploaded=%v body=%#v", exitValid, uploadedNames, gotValid)
+		}
+
+		// 4) Excluded alias symlink with trailing "/." or separator variants preserves requested alias exclusion
+		// with zero registration/upload, while non-excluded alias with trailing "/." uploads the same real target.
+		realDocs := filepath.Join(root, "real-docs")
+		if err := os.MkdirAll(realDocs, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(realDocs, "allowed.md"), []byte("ok"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		excludedAlias := filepath.Join(root, "node_modules")
+		if err := os.Symlink(realDocs, excludedAlias); err != nil {
+			t.Fatal(err)
+		}
+		for _, variant := range []string{
+			excludedAlias,
+			excludedAlias + sep,
+			excludedAlias + sep + ".",
+			excludedAlias + sep + "." + sep,
+			excludedAlias + sep + "." + sep + "." + sep,
+		} {
+			var aliasCalls []string
+			aliasTransfers := 0
+			aliasRT := &contextRuntime{
+				transfer: func(context.Context, contextUploadInput, map[string]any) error {
+					aliasTransfers++
+					return nil
+				},
+				sessionFn: func(context.Context, string, []string) (contextSession, error) {
+					return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+						aliasCalls = append(aliasCalls, tool)
+						if tool == "context_file_capabilities" {
+							return contextTestResult(t, map[string]any{
+								"uploadAvailable":   true,
+								"learningAvailable": true,
+								"maxFileBytes":      int64(1024),
+								"folderExclusions":  map[string]any{"directoryNames": []any{"node_modules"}},
+							}), nil
+						}
+						t.Fatalf("excluded alias %q triggered unexpected tool %s", variant, tool)
+						return transport.ToolCallResult{}, nil
+					}}, nil
+				},
+			}
+			gotAlias, exitAlias := contextGuidanceRunRoot(t, aliasRT, "put-batch", "--context-set", datasetSpace, "--directory", variant, "--yes")
+			if exitAlias != 3 || gotAlias["outcome"] != "failure" || !reflect.DeepEqual(aliasCalls, []string{"context_file_capabilities"}) || aliasTransfers != 0 {
+				t.Fatalf("excluded alias %q must reject with zero register/upload: exit=%d calls=%v transfers=%d body=%#v", variant, exitAlias, aliasCalls, aliasTransfers, gotAlias)
+			}
+		}
+
+		allowedAlias := filepath.Join(root, "docs-alias")
+		if err := os.Symlink(realDocs, allowedAlias); err != nil {
+			t.Fatal(err)
+		}
+		uploadedNames = nil
+		gotAllowedAlias, exitAllowedAlias := contextGuidanceRunRoot(t, validRT, "put-batch", "--context-set", "set-non-dataset", "--directory", allowedAlias+sep+"."+sep, "--yes")
+		if exitAllowedAlias != 0 || gotAllowedAlias["outcome"] != "success" || !reflect.DeepEqual(uploadedNames, []string{"allowed.md"}) {
+			t.Fatalf("allowed alias with trailing /. failed: exit=%d uploaded=%v body=%#v", exitAllowedAlias, uploadedNames, gotAllowedAlias)
+		}
+	})
+
+	t.Run("filtered dataset 1000 allowed vs 1001 rejected with zero register and transfer", func(t *testing.T) {
+		dir := t.TempDir()
+		for i := range 1000 {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("doc-%04d.md", i)), []byte("x"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, extra := range []string{"thumbs.db", "desktop.ini"} {
+			if err := os.WriteFile(filepath.Join(dir, extra), []byte("x"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Case A: exclude 1 of 1002 -> 1001 remain -> rejected with ZERO batch registration and ZERO transfer.
+		var calls1001 []string
+		transfers1001 := 0
+		rt1001 := &contextRuntime{
+			transfer: func(context.Context, contextUploadInput, map[string]any) error {
+				transfers1001++
+				return nil
+			},
+			sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+					calls1001 = append(calls1001, tool)
+					if tool == "context_file_capabilities" {
+						return contextTestResult(t, map[string]any{
+							"uploadAvailable":   true,
+							"learningAvailable": true,
+							"maxFileBytes":      int64(1024),
+							"folderExclusions":  map[string]any{"fileNames": []any{"thumbs.db"}},
+						}), nil
+					}
+					t.Fatalf("1001 filtered files must not invoke %s", tool)
+					return transport.ToolCallResult{}, nil
+				}}, nil
+			},
+		}
+		got1001, exit1001 := contextGuidanceRunRoot(t, rt1001, "put-batch", "--context-set", datasetSpace, "--directory", dir, "--yes")
+		if exit1001 != 3 || got1001["outcome"] != "failure" || !reflect.DeepEqual(calls1001, []string{"context_file_capabilities"}) || transfers1001 != 0 {
+			t.Fatalf("1001 boundary failed: exit=%d calls=%v transfers=%d body=%#v", exit1001, calls1001, transfers1001, got1001)
+		}
+
+		// Case B: exclude both thumbs.db and desktop.ini -> exactly 1000 remain -> passes 1000-file limit and reaches batch registration with 1000 entries.
+		registeredCount := 0
+		rt1000 := &contextRuntime{
+			transfer: func(context.Context, contextUploadInput, map[string]any) error { return nil },
+			sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+					switch tool {
+					case "context_file_capabilities":
+						return contextTestResult(t, map[string]any{
+							"uploadAvailable":   true,
+							"learningAvailable": true,
+							"maxFileBytes":      int64(1024),
+							"folderExclusions":  map[string]any{"fileNames": []any{"thumbs.db", "desktop.ini"}},
+						}), nil
+					case "context_file_batch_register":
+						items, _ := args["files"].([]any)
+						registeredCount = len(items)
+						// Stop cleanly after verifying the exact 1000-file registration payload.
+						return contextTestResult(t, map[string]any{"success": false, "errorCode": "STOP_AFTER_REGISTER_VERIFY", "errorMsg": "verified 1000"}), nil
+					default:
+						t.Fatalf("unexpected tool %s", tool)
+						return transport.ToolCallResult{}, nil
+					}
+				}}, nil
+			},
+		}
+		got1000, exit1000 := contextGuidanceRunRoot(t, rt1000, "put-batch", "--context-set", datasetSpace, "--directory", dir, "--yes")
+		if exit1000 != 1 || registeredCount != 1000 || got1000["error"].(map[string]any)["upstream_code"] != "STOP_AFTER_REGISTER_VERIFY" {
+			t.Fatalf("1000 boundary should reach registration with 1000 files: exit=%d registered=%d body=%#v", exit1000, registeredCount, got1000)
+		}
+	})
+}
+
+func TestCrossPlatformCoverageContextFileUploadServerAllowAndRejectWithoutLocalTypeGate(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{".env", ".ENV", "Makefile", "makefile", "README", "prod.env", "sample.unknownext", "mismatch.png"}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("PLAIN_TEXT_CONTENT=1\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Legacy capability payload missing formatLimits and directTextFileNames.
+	legacyCaps := map[string]any{
+		"uploadAvailable":   true,
+		"learningAvailable": true,
+		"maxFileBytes":      int64(1024),
+	}
+	for _, name := range files {
+		for _, allow := range []bool{true, false} {
+			mode := "reject"
+			if allow {
+				mode = "allow"
+			}
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				initCalls, transferCalls, completeCalls := 0, 0, 0
+				var sentName, sentContentType string
+				var sentSize int64
+				runtime := &contextRuntime{
+					transfer: func(context.Context, contextUploadInput, map[string]any) error {
+						transferCalls++
+						return nil
+					},
+					sessionFn: func(context.Context, string, []string) (contextSession, error) {
+						return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+							switch tool {
+							case "context_file_capabilities":
+								return contextTestResult(t, legacyCaps), nil
+							case "context_file_upload_init":
+								initCalls++
+								sentName = stringMapValue(args, "originalName")
+								sentContentType = stringMapValue(args, "declaredContentType")
+								sentSize, _ = args["byteSize"].(int64)
+								if !allow {
+									return contextTestResult(t, map[string]any{
+										"success":   false,
+										"errorCode": "FILE_UNSUPPORTED_FORMAT",
+										"errorMsg":  "format rejected by server",
+									}), nil
+								}
+								return contextTestResult(t, map[string]any{"uploadId": "u1", "operationId": "op1", "credentialsAvailable": true}), nil
+							case "context_file_upload_complete":
+								completeCalls++
+								return contextTestResult(t, map[string]any{"operationId": "op1", "phase": "SUCCEEDED"}), nil
+							default:
+								return transport.ToolCallResult{}, fmt.Errorf("unexpected tool %s", tool)
+							}
+						}}, nil
+					},
+				}
+				cmd := newContextFileUploadCommand(runtime)
+				cmd.SetIn(strings.NewReader("yes\n"))
+				cmd.SetArgs([]string{"--context-set", "set-server-gate", "--file", filepath.Join(dir, name)})
+				err := corecmd.ExecuteForTest(cmd)
+				if initCalls != 1 || sentName != name || sentSize != int64(len("PLAIN_TEXT_CONTENT=1\n")) || sentContentType == "" {
+					t.Fatalf("expected upload_init with protocol metadata for %s, got init=%d name=%q size=%d ct=%q err=%v", name, initCalls, sentName, sentSize, sentContentType, err)
+				}
+				if allow {
+					if err != nil || transferCalls != 1 || completeCalls != 1 {
+						t.Fatalf("expected server-allowed %s to complete, err=%v transfer=%d complete=%d", name, err, transferCalls, completeCalls)
+					}
+					return
+				}
+				var typed *apperrors.Error
+				if !errors.As(err, &typed) || typed.ServerDiag.ServerErrorCode != "FILE_UNSUPPORTED_FORMAT" || transferCalls != 0 || completeCalls != 0 {
+					t.Fatalf("expected server rejection to stop transfer/complete and preserve error, err=%+v transfer=%d complete=%d", err, transferCalls, completeCalls)
+				}
+			})
+		}
 	}
 }

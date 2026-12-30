@@ -820,3 +820,25 @@ func TestResponseGuardCursorShape(t *testing.T) {
 		t.Fatalf("guard-free nested payload = %q", got)
 	}
 }
+
+func TestCrossPlatformCoverageRecordCreatePreflightBeforeFirstChunk(t *testing.T) {
+	raw := "[" + strings.Repeat(`{"cells":{"f":false}},`, recordBatchSize) + `{"cells":{"f":null}}]`
+	for _, command := range []string{"+record-batch-create", "+record-upsert"} {
+		t.Run(command, func(t *testing.T) {
+			caller := &upsertByKeyCaller{}
+			_, err := runAITableCompositeCLI(t, caller, command, "--base-id", "b", "--table-id", "t", "--records", raw, "--yes")
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.ExitCode() != 3 || !strings.Contains(err.Error(), "records[100].cells") || len(caller.calls) != 0 {
+				t.Fatalf("err=%v calls=%v", err, caller.calls)
+			}
+		})
+	}
+
+	for _, key := range []string{"id", "record_id"} {
+		caller := &upsertByKeyCaller{}
+		_, err := runAITableCompositeCLI(t, caller, "+record-upsert", "--base-id", "b", "--table-id", "t", "--records", `[{"`+key+`":42,"cells":{"f":1}}]`, "--yes")
+		if apperrors.ExitCode(err) != 3 || !strings.Contains(err.Error(), "records[0]."+key) || len(caller.calls) != 0 {
+			t.Fatalf("ambiguous %s: err=%v calls=%v", key, err, caller.calls)
+		}
+	}
+}

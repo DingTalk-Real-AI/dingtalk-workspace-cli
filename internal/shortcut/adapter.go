@@ -15,12 +15,16 @@ package shortcut
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // adapter.go is the compatibility boundary between Shortcut declarations and
@@ -84,15 +88,39 @@ func fromShortcut(s *Shortcut) corecmd.Spec {
 	}
 }
 
+type millisFlagValue struct {
+	pflag.Value
+	name            string
+	dateOnlyEndZone *time.Location
+}
+
+func (v millisFlagValue) Set(raw string) error {
+	// Keep every existing integer spelling in milliseconds, including short
+	// values the shared parser would otherwise interpret as Unix seconds.
+	if err := v.Value.Set(raw); err == nil {
+		return nil
+	}
+	instant, err := cmdutil.ParseFlexibleTime(v.name, raw)
+	if err != nil {
+		return err
+	}
+	// Only a bare date includes the whole day. An explicit midnight is exact.
+	if v.dateOnlyEndZone != nil && strings.Trim(strings.TrimSpace(raw), "\"'") == instant.Format(time.DateOnly) {
+		y, m, d := instant.Date()
+		instant = time.Date(y, m, d+1, 0, 0, 0, 0, v.dateOnlyEndZone).Add(-time.Millisecond)
+	}
+	return v.Value.Set(strconv.FormatInt(instant.UnixMilli(), 10))
+}
+
 func fromShortcutPostMount(s *Shortcut) func(*cobra.Command) {
-	hasVisibleFlagAliases := false
+	adjustFlags := false
 	for _, flag := range s.Flags {
-		if flag.AliasesVisible && len(flag.Aliases) > 0 {
-			hasVisibleFlagAliases = true
+		if flag.FlexibleTime || (flag.AliasesVisible && len(flag.Aliases) > 0) {
+			adjustFlags = true
 			break
 		}
 	}
-	if len(s.Aliases) == 0 && strings.TrimSpace(s.SinglePositionalAliasFor) == "" && !hasVisibleFlagAliases && s.HelpTier == "" {
+	if len(s.Aliases) == 0 && strings.TrimSpace(s.SinglePositionalAliasFor) == "" && !adjustFlags && s.HelpTier == "" {
 		return nil
 	}
 	return func(cmd *cobra.Command) {
@@ -104,6 +132,10 @@ func fromShortcutPostMount(s *Shortcut) func(*cobra.Command) {
 		}
 		cmd.Aliases = append([]string(nil), s.Aliases...)
 		for _, flag := range s.Flags {
+			if flag.FlexibleTime && flag.Type == FlagInt {
+				mounted := cmd.Flags().Lookup(flag.Name)
+				mounted.Value = millisFlagValue{Value: mounted.Value, name: flag.Name, dateOnlyEndZone: flag.DateOnlyEndZone}
+			}
 			if !flag.AliasesVisible {
 				continue
 			}

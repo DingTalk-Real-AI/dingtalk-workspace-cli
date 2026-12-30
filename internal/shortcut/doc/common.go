@@ -204,6 +204,7 @@ const (
 )
 
 type docFailureTransition struct {
+	category         apperrors.Category
 	state            docFailureState
 	reason           string
 	retryable        bool
@@ -212,8 +213,8 @@ type docFailureTransition struct {
 	actions          []string
 }
 
-func classifyDocWriteFailure(cause error) docFailureTransition {
-	transition := docFailureTransition{
+func unknownDocWriteFailure() docFailureTransition {
+	return docFailureTransition{
 		state:            docFailureUnknown,
 		reason:           "doc_write_commit_unknown",
 		retryable:        false,
@@ -221,6 +222,10 @@ func classifyDocWriteFailure(cause error) docFailureTransition {
 		message:          "文档写入结果未知；为避免重复创建或重复追加，已停止自动重试",
 		actions:          []string{"先读取目标文档确认实际写入状态", "仅在确认服务端未提交后重新执行"},
 	}
+}
+
+func classifyDocWriteFailure(cause error) docFailureTransition {
+	transition := unknownDocWriteFailure()
 	var typed *apperrors.Error
 	if !errors.As(cause, &typed) {
 		return transition
@@ -298,7 +303,10 @@ func docUnknownWriteError(operation, stage, nodeID string, cause error) error {
 			return cause
 		}
 	}
-	transition := classifyDocWriteFailure(cause)
+	return docFailureError(operation, stage, nodeID, cause, classifyDocWriteFailure(cause))
+}
+
+func docFailureError(operation, stage, nodeID string, cause error, transition docFailureTransition) error {
 	details := map[string]any{
 		"contractVersion": "doc.operation.v1",
 		"status":          string(transition.state),
@@ -316,7 +324,10 @@ func docUnknownWriteError(operation, stage, nodeID string, cause error) error {
 		apperrors.WithDetails(details),
 		apperrors.WithCause(cause),
 	}
-	if transition.reason == "permission_denied" || transition.reason == "authentication_required" {
+	if transition.category == apperrors.CategoryValidation {
+		return apperrors.NewValidation(transition.message, options...)
+	}
+	if transition.category == apperrors.CategoryAuth || transition.reason == "permission_denied" || transition.reason == "authentication_required" {
 		return apperrors.NewAuth(transition.message, options...)
 	}
 	return apperrors.NewAPI(transition.message, options...)

@@ -562,11 +562,17 @@ func PrintJSONWithNotice(w io.Writer, err error, notice any) error {
 		if typed.Cause != nil {
 			errorPayload["cause"] = typed.Cause.Error()
 		}
-	} else if exitCode == ExitCodePermission {
-		// Non-raw permission errors have no structured category. Raw PAT
-		// receipts bypass this renderer and retain their original bytes.
-		errorPayload["category"] = "permission"
-		errorPayload["retryable"] = false
+	} else {
+		if exitCode == ExitCodePermission {
+			// Non-raw permission errors have no structured category. Raw PAT
+			// receipts bypass this renderer and retain their original bytes.
+			errorPayload["category"] = "permission"
+			errorPayload["retryable"] = false
+		}
+		var legacy interface{ LegacyServerErrorCode() string }
+		if stderrors.As(err, &legacy) {
+			errorPayload["server_error_code"] = legacy.LegacyServerErrorCode()
+		}
 	}
 	payload := map[string]any{"error": errorPayload}
 	if notice != nil {

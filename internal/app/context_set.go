@@ -51,37 +51,63 @@ func contextValidateSpaceType(cmd *cobra.Command) error {
 	return nil
 }
 
+var contextSupportedLearningMethods = []string{"wiki", "emb", "graph"}
+
+func contextCanonicalCreateLearningMethods(methods []string) ([]any, error) {
+	if len(methods) == 0 {
+		return nil, apperrors.NewValidation("--learning-method 需指定 wiki、emb 或 graph 的非空不重复组合；省略时默认 emb。",
+			apperrors.WithReason("context_learning_methods_invalid"))
+	}
+	seen := make(map[string]bool, len(methods))
+	for _, method := range methods {
+		if seen[method] || !slices.Contains(contextSupportedLearningMethods, method) {
+			return nil, apperrors.NewValidation("--learning-method 仅支持 wiki、emb、graph，且不能重复或为空；省略时默认 emb。",
+				apperrors.WithReason("context_learning_methods_invalid"))
+		}
+		seen[method] = true
+	}
+	canonical := make([]any, 0, len(seen))
+	for _, method := range contextSupportedLearningMethods {
+		if seen[method] {
+			canonical = append(canonical, method)
+		}
+	}
+	return canonical, nil
+}
+
 func contextValidateCreateLearningMethods(cmd *cobra.Command) error {
-	flag := "learning-method"
-	legacy := cmd.Flags().Changed("algorithm")
-	if legacy {
-		flag = "algorithm"
+	if cmd.Flags().Changed("algorithm") {
+		methods, _ := cmd.Flags().GetStringSlice("algorithm")
+		if len(methods) == 1 && methods[0] == contextDefaultLearningMethod {
+			return nil
+		}
+		if len(methods) == 2 && slices.Contains(methods, contextDefaultLearningMethod) &&
+			(slices.Contains(methods, "wiki") || slices.Contains(methods, "wiki-v2")) {
+			return nil
+		}
+		return apperrors.NewValidation("旧算法入口 --algorithm 仅支持 emb，或 emb 搭配 wiki / wiki-v2。新分层编译请改用 --learning-method。",
+			apperrors.WithReason("context_learning_methods_invalid"))
 	}
-	methods, _ := cmd.Flags().GetStringSlice(flag)
-	if len(methods) == 1 && methods[0] == contextDefaultLearningMethod {
-		return nil
-	}
-	if len(methods) == 2 && slices.Contains(methods, contextDefaultLearningMethod) &&
-		(slices.Contains(methods, "wiki") || legacy && slices.Contains(methods, "wiki-v2")) {
-		return nil
-	}
-	return apperrors.NewValidation("创建空间仅支持 RAG 或 RAG + Wiki。使用 --learning-method emb，或同时传入 --learning-method emb 和 --learning-method wiki。",
-		apperrors.WithReason("context_learning_methods_invalid"))
+	methods, _ := cmd.Flags().GetStringSlice("learning-method")
+	_, err := contextCanonicalCreateLearningMethods(methods)
+	return err
 }
 
 func newContextSetCreateCommand(runtime *contextRuntime) *cobra.Command {
 	const personalExample = "dws ec mkdir --name 我的资料 --space-type PERSONAL --format json"
+	const wikiOnlyExample = "dws ec mkdir --name 项目百科 --learning-method wiki --format json"
 	const combinedExample = "dws ec mkdir --name 项目指南 --learning-method emb --learning-method wiki --format json"
 	sourceExamples := contextSourceCommandExamples("ec mkdir")
 	helpExamples := append(sourceExamples,
 		"dws ec mkdir --name 项目协作 --space-type TEAM --format json",
 		"dws ec mkdir --name 公司制度 --space-type ENTERPRISE --format json",
+		wikiOnlyExample,
 		combinedExample,
 		personalExample,
 	)
 	return newContextLeaf(corecmd.Spec{
 		Use: "mkdir", Short: "创建知识空间并选择首批来源和学习方式",
-		Long:          "以名称创建空间。--space-type TEAM 创建团队空间；ENTERPRISE 创建全组织可访问的企业空间；PERSONAL 创建个人知识库。省略时使用团队空间。明确确认全组织开放后再选择 ENTERPRISE。--source 保留已验证 adoc 链接入口；--sources-file 接收完整来源 JSON 数组；不提供来源时创建待上传空间。创建仅支持 RAG 或 RAG + Wiki。默认仅构建 RAG（emb）。需要 Wiki 时同时传入 --learning-method emb 和 --learning-method wiki。启用 Wiki 时可按需用 --wiki-learning-instructions 设置 Dataset 的 Wiki 学习规则。需要为已有空间开启 Wiki 或知识图谱时，使用 ec space upgrade。旧算法入口 --algorithm 也要求包含 emb，与 --learning-method 互斥。企业、团队和个人知识空间构建按适用 SPEC 核对真实资料并确认具体方案；可复用已掌握的 SPEC，不要求每次重查。回读来源和实际学习状态。已启用 Wiki 时核对页面和目录。受理不表示学习完成。" + contextCreateReplayGuidance + contextSourceManifestHelp,
+		Long:          "以名称创建空间。--space-type TEAM 创建团队空间；ENTERPRISE 创建全组织可访问的企业空间；PERSONAL 创建个人知识库。省略时使用团队空间。明确确认全组织开放后再选择 ENTERPRISE。--source 保留已验证 adoc 链接入口；--sources-file 接收完整来源 JSON 数组；不提供来源时创建待上传空间。默认仅构建 RAG（emb）。可通过 --learning-method 单选 wiki、emb 或 graph，或重复传入任意不重复组合，CLI 按选择原样透传，不强制搭配或自动补齐其他层。非强制兼容性提示：上游服务端版本可能对单选 graph 等组合存在限制；若被服务端拒绝，CLI 将原样返回错误和可用 trace，不会自动改写参数或换组合重试。启用 Wiki 时可按需用 --wiki-learning-instructions 设置 Dataset 的 Wiki 学习规则。为已有空间调整或开启学习方式使用 ec space upgrade。旧算法入口 --algorithm 与 --learning-method 互斥，不与新学习方式混用。企业、团队和个人知识空间构建按适用 SPEC 核对真实资料并确认具体方案；可复用已掌握的 SPEC，不要求每次重查。回读来源和实际学习状态。已启用 Wiki 时核对页面和目录。受理不表示学习完成。" + contextCreateReplayGuidance + contextSourceManifestHelp,
 		Example:       "  " + strings.Join(helpExamples, "\n  "),
 		OutputRollout: output.RolloutUnifiedActive,
 		Flags: []corecmd.FlagSpec{
@@ -91,7 +117,7 @@ func newContextSetCreateCommand(runtime *contextRuntime) *cobra.Command {
 			contextSourceFileFlag(),
 			contextWikiRulesFlagSpec(),
 			{Name: "idempotency-key", Usage: "创建请求幂等键。省略时生成，恢复时与原请求参数一同复用", Bind: "idempotencyKey", OmitEmpty: true},
-			{Name: "learning-method", Usage: "emb（RAG），或同时传入 emb 和 wiki。省略时使用 emb", Kind: corecmd.KindStringSlice, Enum: []string{"wiki", "emb"}, Default: contextDefaultLearningMethod, Bind: "learningMethods"},
+			{Name: "learning-method", Usage: "wiki、emb（RAG）或 graph，可单选或重复组合，按选择原样透传；省略时默认 emb", Kind: corecmd.KindStringSlice, Enum: []string{"wiki", "emb", "graph"}, Default: contextDefaultLearningMethod, Bind: "learningMethods"},
 			{Name: "algorithm", Usage: "旧算法 ID：emb，或 emb 加一个 Wiki 算法（wiki 或 wiki-v2）。与 --learning-method 互斥", Kind: corecmd.KindStringSlice, Bind: "algorithms"},
 		},
 		Constraints: append(contextSourcesExclusive(), corecmd.Constraint{Kind: corecmd.MutuallyExclusive, Flags: []string{"learning-method", "algorithm"}}),
@@ -122,7 +148,7 @@ func newContextSetCreateCommand(runtime *contextRuntime) *cobra.Command {
 				contextSourceFileParam(),
 				contextWikiRulesParam(),
 				{Name: "idempotency-key", Property: "idempotencyKey", InterfaceType: "string", Description: contextCreateReplayGuidance},
-				{Name: "learning-method", Property: "learningMethods", InterfaceType: "array", Description: "Dataset 学习组合。默认仅 emb（RAG）。需要 Wiki 时同时传入 emb 和 wiki"},
+				{Name: "learning-method", Property: "learningMethods", InterfaceType: "array", Description: "Dataset 学习方式，支持 wiki、emb（RAG）、graph 单选或任意不重复组合，按选择透传；默认仅 emb"},
 				{Name: "algorithm", Description: "旧算法入口。emb 必填，可追加一个 wiki 或 wiki-v2。按原样转换为 algorithms[].algorithmId"},
 			},
 			Selection: contract.SelectionSpec{

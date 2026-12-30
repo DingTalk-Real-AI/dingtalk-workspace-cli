@@ -10,8 +10,57 @@ import (
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 )
+
+func TestCrossPlatformCoverageAitableFormSubmissions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		flags    []string
+		reply    string
+		dryRun   bool
+		exitCode int
+		calls    int
+	}{
+		{name: "next page", flags: []string{"--limit=2", "--cursor=20"}, reply: `{"status":"success","data":{"submissions":[],"nextCursor":"19"}}`, calls: 1},
+		{name: "bad limit", flags: []string{"--limit=101"}, exitCode: apperrors.ExitCodeValidation},
+		{name: "bad scope", flags: []string{"--collection-task-id=0"}, exitCode: apperrors.ExitCodeValidation},
+		{name: "preview", dryRun: true},
+		{name: "RPC denied", reply: `{"status":"error","error":{"code":"403","message":"Forbidden"}}`, exitCode: apperrors.ExitCodeAPI, calls: 1},
+		{name: "missing results", reply: `{"status":"success","data":{}}`, exitCode: apperrors.ExitCodeInternal, calls: 1},
+		{name: "invalid continuation", reply: `{"status":"success","data":{"submissions":[],"nextCursor":"later"}}`, exitCode: apperrors.ExitCodeInternal, calls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &aitableTestCaller{responses: []string{tc.reply}, dryRun: tc.dryRun}
+			InitDepsForTest(t, caller)
+			root := newAitableCommand()
+			installExampleGlobalFlags(root)
+			out := &bytes.Buffer{}
+			root.SetOut(out)
+			root.SetArgs(append([]string{"form", "submissions", "--base-id=b", "--table-id=t", "--view-id=v", "--format=json"}, tc.flags...))
+			ctx, _ := output.WithResultStore(context.Background())
+			cmd, err := corecmd.ExecuteContextCForTest(root, ctx)
+			exitCode := 0
+			if err != nil {
+				exitCode = apperrors.ExitCode(err)
+			}
+			if len(caller.calls) != tc.calls || exitCode != tc.exitCode {
+				t.Fatalf("calls=%d exit=%d err=%v", len(caller.calls), exitCode, err)
+			}
+			if tc.exitCode != 0 {
+				return
+			}
+			want := `"nextCursor": "19"`
+			if tc.dryRun {
+				want = `"executed": false`
+			}
+			if _, emitted, err := output.EmitStoredResult(cmd); err != nil || !emitted || !strings.Contains(out.String(), want) {
+				t.Fatalf("result=%s emitted=%v err=%v", out, emitted, err)
+			}
+		})
+	}
+}
 
 func validShareState() map[string]any {
 	return map[string]any{"baseId": "b", "tableId": "t", "viewId": "v", "enabled": false, "status": float64(2), "cpSynced": true, "shareFormUuid": "retained", "formCover": ""}
@@ -275,6 +324,7 @@ func TestCrossPlatformCoverageAitableShareFormExpandedReadback(t *testing.T) {
 		{"formStartTime", int64(1790038800000), float64(1790038800000), float64(1790038700000)},
 		{"formEndTime", int64(0), float64(0), float64(1790038800000)},
 		{"submitTimesUserLimit", 2, json.Number("2"), float64(1)},
+		{"submitTimesUserLimitCount", 2, json.Number("2"), json.Number("0")},
 		{"formCover", "https://example.test/new.png", "https://example.test/new.png", "https://example.test/old.png"},
 		{"shareUidList", " user-a, user-b,user-a ", "user-b,user-a", "user-a"},
 		{"shareUidList", "", "", "user-a"},

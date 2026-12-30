@@ -7,7 +7,7 @@ ROOT_MAX_BYTES = {
     "aicard": 17287,
     "aisearch": 9000,
     "aitable": 71358,
-    "calendar": 15861,
+    "calendar": 16183,
     "chat": 9500,
     "contact": 13807,
     "doc": 12000,
@@ -17,7 +17,6 @@ ROOT_MAX_BYTES = {
     "minutes": 18302,
     "misc": 26534,
     "shared": 7035,
-    "tag": 8033,
     "todo": 12201,
     "wiki": 14130,
 }

@@ -258,12 +258,12 @@ func (r *contextRuntime) completeCreate(ctx context.Context, args map[string]any
 		request["algorithms"] = items
 	} else {
 		methods := contextDefaultLearningMethods()
-		selected, _ := args["learningMethods"].([]string)
-		switch len(selected) {
-		case 1:
-			methods = []any{selected[0]}
-		case 2:
-			methods = []any{"wiki", "emb"}
+		if selected, _ := args["learningMethods"].([]string); len(selected) > 0 {
+			var err error
+			methods, err = contextCanonicalCreateLearningMethods(selected)
+			if err != nil {
+				return nil, "", err
+			}
 		}
 		request["learningMethods"] = methods
 	}

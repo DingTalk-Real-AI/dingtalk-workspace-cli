@@ -55,7 +55,23 @@ var crossProductAliases = []crossProductAliasGroup{
 // "primary"), then registers all other names in the group as hidden String flags.
 // Existing flags are never overwritten.
 func RegisterCrossProductAliases(cmd *cobra.Command) {
+	RegisterCrossProductAliasesExcept(cmd)
+}
+
+// RegisterCrossProductAliasesExcept is RegisterCrossProductAliases with whole
+// semantic groups skipped. Use it when a command's flag shares a group name but
+// not its semantics (for example doc block list --parent-id is a parent block
+// UUID, not a parent folder ID), so the group's other names must not become
+// silently accepted aliases of that flag.
+func RegisterCrossProductAliasesExcept(cmd *cobra.Command, skipSemantics ...string) {
+	skip := make(map[string]bool, len(skipSemantics))
+	for _, semantic := range skipSemantics {
+		skip[semantic] = true
+	}
 	for _, group := range crossProductAliases {
+		if skip[group.semantic] {
+			continue
+		}
 		// Find the primary: first name in the group that already exists on cmd.
 		var primaryName string
 		for _, name := range group.names {

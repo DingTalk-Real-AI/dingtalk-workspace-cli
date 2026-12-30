@@ -150,9 +150,20 @@ func emitResult(cmd *cobra.Command, result CommandResult) (int, bool, error) {
 	}
 	var buf bytes.Buffer
 	var renderErr error
-	if presentation != nil && presentation.renderTable != nil && (env.Outcome == OutcomeSuccess || env.Outcome == OutcomePending) && format == FormatTable && strings.TrimSpace(fields) == "" && strings.TrimSpace(jq) == "" {
+	switch {
+	case presentation != nil && presentation.legacyPayload && env.Outcome == OutcomeSuccess:
+		renderErr = WriteFiltered(&buf, format, env.Data, fields, jq)
+	case presentation != nil && presentation.legacyMCPSuccessFields && env.Outcome == OutcomeSuccess && !env.DryRun &&
+		(format == FormatJSON || format == FormatRaw || strings.TrimSpace(jq) != ""):
+		payload := struct {
+			*Envelope
+			Status  string `json:"status"`
+			Success bool   `json:"success"`
+		}{Envelope: env, Status: "success", Success: true}
+		renderErr = WriteFiltered(&buf, format, payload, fields, jq)
+	case presentation != nil && presentation.renderTable != nil && (env.Outcome == OutcomeSuccess || env.Outcome == OutcomePending) && format == FormatTable && strings.TrimSpace(fields) == "" && strings.TrimSpace(jq) == "":
 		renderErr = presentation.renderTable(&buf, env.Data)
-	} else {
+	default:
 		renderErr = renderEnvelope(&buf, jqDiagnosticWriter(cmd, stderr, jq), env, format, fields, jq)
 	}
 	if renderErr != nil {

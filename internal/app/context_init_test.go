@@ -63,7 +63,7 @@ func TestCrossPlatformCoverageContextInitCreatesIndependentMemoryOffline(t *test
 			t.Fatalf("%s: %v != %s", field, data[field], want)
 		}
 		body, err := os.ReadFile(want)
-		if err != nil || len(body) == 0 || !strings.Contains(string(body), contextFindSpecReadCommand) || !strings.Contains(string(body), contextServiceFailureReportGuidance) || !strings.Contains(string(body), contextMemoryAvailabilityGuidance) {
+		if err != nil || len(body) == 0 || !strings.Contains(string(body), contextReplyGuidance) || !strings.Contains(string(body), contextFindSpecReadCommand) || !strings.Contains(string(body), contextServiceFailureReportGuidance) || !strings.Contains(string(body), contextMemoryAvailabilityGuidance) {
 			t.Fatalf("missing independent %s: %s: %v", name, body, err)
 		}
 		info, err := os.Stat(want)
@@ -72,7 +72,7 @@ func TestCrossPlatformCoverageContextInitCreatesIndependentMemoryOffline(t *test
 		}
 	}
 	instruction := data["memoryInstruction"].(map[string]any)
-	if instruction["version"] != float64(8) {
+	if instruction["version"] != float64(11) {
 		t.Fatalf("missing current memory instruction version: %v", instruction["version"])
 	}
 	steps, _ := data["agentNextSteps"].([]any)
@@ -88,12 +88,12 @@ func TestCrossPlatformCoverageContextInitCreatesIndependentMemoryOffline(t *test
 	if !strings.HasPrefix(text, contextMemoryAvailabilityGuidance) {
 		t.Fatalf("memory must check current EC availability before routing: %s", text)
 	}
-	for _, want := range []string{"先读取自身记忆", "结合当前 query", "只有匹配时", "渐进式", "索引", "不匹配时", "无需", "工作知识底座", "沉淀知识", "优先使用 dws ec", "dws ec spec ls", "dws ec spec read", "dws ec search", contextFindSpecReadCommand, contextServiceFailureReportGuidance, contextMemoryLinkCommand, "MEMORY.md", memoryPath, readmePath, `"` + memoryPath + `"`, `"` + readmePath + `"`} {
+	for _, want := range []string{"先读取自身记忆", "结合当前 query", "只有匹配时", "渐进式", "索引", "不匹配时", "无需", "工作知识底座", "沉淀知识", "优先使用 dws ec", "dws ec spec ls", "dws ec spec read", "dws ec search", "dws ec tree", "dws ec read", contextFindSpecReadCommand, contextReplyGuidance, contextServiceFailureReportGuidance, contextMemoryLinkCommand, "MEMORY.md", memoryPath, readmePath, `"` + memoryPath + `"`, `"` + readmePath + `"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("abstract memory missing %q: %s", want, text)
 		}
 	}
-	for _, unwanted := range []string{"1117", "cs_", "--agent", "Context CLI 项目", "dws ec scenario", "dws ec ask", "dws ec init"} {
+	for _, unwanted := range []string{"1117", "cs_", "--agent", "Context CLI 项目", "dws ec scenario", "dws ec ask", "dws ec init", "dws ec find", "dws ec grep"} {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("abstract memory contains outdated or concrete test data: %s", text)
 		}
@@ -253,20 +253,18 @@ func TestCrossPlatformCoverageECEntryAndFirstUseGuidance(t *testing.T) {
 		"coverage", "data.succeeded[0].result", "nextCursor",
 		`dws ec ls --page-size 100 --cursor "$CURSOR" --format json`,
 		"dws ec ls --space-type TEAM --format json",
+		"dws ec ls --space-type PERSONAL --page-size 20 --format json",
 		"contextSetId", `dws ec stat --context-set "$SPACE_ID" --view metadata --format json`,
 		"SPACE_VIEW", "KNOWLEDGE_ADD",
 		`dws ec put --context-set "$SPACE_ID" --file "$FILE" --format json`,
 		`dws ec task status --operation-id "$OPERATION_ID" --format json`,
 		`dws ec item ls --context-set "$SPACE_ID" --name "$(basename "$FILE")" --format json`,
-		`dws ec grep --context-set "$SPACE_ID" --source raw --pattern "$SENTENCE" --format json`,
-		"data.result.fileId", "itemId", "resourceId",
-		"INDEX_NOT_READY", "CAPABILITY_DISABLED", "不重复导入",
 		`dws ec search --context-set "$SPACE_ID" --source raw --query "$SENTENCE" --format json`,
-		"data.evidence", "title", "documentId", "readRef",
-		`dws ec grep --read-ref "$READ_REF" --source raw --pattern "$SENTENCE" --format json`,
-		"data.matches", "resourceId", "fileId", "readRef",
-		`dws ec read --read-ref "$MATCH_REF" --format json`,
-		"partial_failure", "data.succeeded[0].result", "scanComplete=false", "无权读取",
+		"data.result.fileId", "itemId", "documentId",
+		"INDEX_NOT_READY", "CAPABILITY_DISABLED", "不重复导入",
+		`dws ec read --read-ref "$READ_REF" --max-bytes 65536 --format json`,
+		`dws ec tree --context-set "$SPACE_ID" --format json`,
+		"search 成功（退出码 0）读 data.evidence", "partial_failure（退出码 7）", "data.succeeded[0].result.evidence", "失败时查看 error", "无权读取",
 		"dingtalk-ec → 知识接入与检索流程（references/workflows.md）",
 		contextFindSpecReadCommand,
 		"Usage:",
@@ -276,6 +274,9 @@ func TestCrossPlatformCoverageECEntryAndFirstUseGuidance(t *testing.T) {
 			t.Fatalf("quick start is missing %q or out of order: %s", step, text)
 		}
 		remaining = rest
+	}
+	if strings.Contains(text, "dws ec find") || strings.Contains(text, "dws ec grep") {
+		t.Fatalf("help still references removed find/grep commands: %s", text)
 	}
 	check := strings.Index(text, contextMemoryLinkCommand+" --check --format json")
 	link := strings.Index(text, contextMemoryLinkCommand+" --format json")
@@ -293,6 +294,24 @@ func TestCrossPlatformCoverageECEntryAndFirstUseGuidance(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageECReplyFootnote(t *testing.T) {
+	for _, path := range []string{"ec", "ec search", "ec tree", "ec graph-search", "ec graph-expand", "ec read", "ec customer-graph-search", "ec customer-graph-get"} {
+		root := newECTrialTestRoot()
+		var help bytes.Buffer
+		root.SetOut(&help)
+		root.SetErr(io.Discard)
+		root.SetArgs(append(strings.Fields(path), "-h"))
+		if err := root.Execute(); err != nil || !strings.Contains(help.String(), "回复最后一行") || strings.Count(help.String(), "\n> 检索结果来自【企业上下文】\n") != 1 {
+			t.Errorf("%s should describe a single source footnote: %v", path, err)
+		}
+		for _, want := range []string{"文字", "优先展示已核实的原文链接", "优先在对应步骤下展示相关图片", "勿把 readRef 当成网址"} {
+			if !strings.Contains(help.String(), want) {
+				t.Errorf("%s missing evidence guidance %q", path, want)
+			}
+		}
+	}
+}
+
 func TestCrossPlatformCoverageECSpaceSelectionHelp(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	root := newECTrialTestRoot()
@@ -305,7 +324,8 @@ func TestCrossPlatformCoverageECSpaceSelectionHelp(t *testing.T) {
 	for _, want := range []string{
 		"partial_failure", "remaining-pages", "coverage", "仅在本页返回非空 nextCursor",
 		`dws ec ls --page-size 100 --cursor "$CURSOR" --format json`,
-		"无游标", "管理目录不可用", "dws ec ls --space-type TEAM --format json",
+		"无游标", "dws ec ls --space-type TEAM --format json",
+		"dws ec ls --space-type PERSONAL --page-size 20 --format json",
 		`dws ec stat --context-set "$SPACE_ID" --view metadata --format json`,
 	} {
 		if !strings.Contains(help.String(), want) {

@@ -1,6 +1,6 @@
 ---
 name: dingtalk-calendar
-description: 钉钉日历与会议室。Use when 用户说 约会议/查日程/订会议室/查闲忙/加参会人/改期/取消会议/今天的日程/本周日程/共同空闲。不做视频会议参会人查询（走 dingtalk-misc）、AI 听记（走 dingtalk-minutes）、待办任务（走 dingtalk-todo）。命令前缀：dws calendar。
+description: 钉钉日历与会议室。Use when 用户说 约会议/查日程/分享日程/发送日程卡片/订会议室/查闲忙/加参会人/改期/取消会议/今天的日程/本周日程/共同空闲。不做视频会议参会人查询（走 dingtalk-misc）、AI 听记（走 dingtalk-minutes）、待办任务（走 dingtalk-todo）。命令前缀：dws calendar。
 metadata:
   cli_version: ">=0.2.14"
   category: product
@@ -61,6 +61,10 @@ metadata:
 | "多人共同空闲" | `dws calendar +suggest-time`（见下方快路径） |
 | "查闲忙" | `dws calendar +freebusy --users <userIds> --start "<ISO>" --end "<ISO>"` |
 | "加参会人" / "订房" / "取消" | `dws calendar attendee add` / `room add` / `event delete` |
+| 发日程卡片 | `dws calendar event share --id <EVENT_ID> --open-conversation-id <OPEN_CONVERSATION_ID> --dry-run` |
+| 只取分享文案 | `dws calendar event share-info` |
+
+仅限本人主日历，发卡可能开放日程。确认日程和会话后改用 `--yes`，勿自动重发。
 
 ## 常用快路径（省略 Help / Reference）
 

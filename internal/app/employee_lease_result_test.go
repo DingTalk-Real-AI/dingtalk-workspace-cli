@@ -12,10 +12,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/keychain"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pipeline"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/spf13/cobra"
@@ -29,12 +33,33 @@ func TestCrossPlatformCoverageEmployeeLeaseFinalRootResult(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			configDir := t.TempDir()
+			keychainDir := filepath.Join(configDir, "keychain")
 			t.Setenv("DWS_CONFIG_DIR", configDir)
+			t.Setenv("DWS_KEYCHAIN_DIR", keychainDir)
+			t.Setenv("DWS_DISABLE_KEYCHAIN", "1")
+			t.Setenv(keychain.TestNamespaceEnv, keychainDir)
+			if runtime.GOOS == "windows" {
+				t.Cleanup(func() { _ = keychain.RemoveAuthTokenEntries(keychain.Service) })
+			}
 			t.Setenv("DWS_NO_UPDATE_CHECK", "1")
 			previousProfile := auth.RuntimeProfile()
 			t.Cleanup(func() { auth.SetRuntimeProfile(previousProfile) })
 			const profile = "lease-corp:lease-employee"
 			const agentUUID = "lease-result-employee"
+			tokenData := &auth.TokenData{
+				CorpID:      "lease-corp",
+				UserID:      "lease-employee",
+				AccessToken: "lease-test-token",
+				ExpiresAt:   time.Now().Add(time.Hour),
+			}
+			if err := auth.SaveLoginTokenData(configDir, tokenData); err != nil {
+				t.Fatal(err)
+			}
+			cache := localGrayCache(configDir, profile, tokenData.AccessToken)
+			if cache == "" {
+				t.Fatal("missing lease gray cache")
+			}
+			writeTestGraySnapshot(t, cache, cli.GrayGrants{Products: []string{"dingtalk-tag"}}, time.Now().Add(time.Hour))
 			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(profile)))
 			bindingDir := filepath.Join(configDir, "digital-employees")
 			if err := os.MkdirAll(bindingDir, 0700); err != nil {

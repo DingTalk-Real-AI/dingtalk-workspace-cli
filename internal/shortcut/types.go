@@ -26,6 +26,8 @@
 package shortcut
 
 import (
+	"time"
+
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
@@ -104,6 +106,12 @@ type Flag struct {
 	Shorthand string `json:"shorthand,omitempty"`
 	// Type is the value type; defaults to FlagString when empty.
 	Type FlagType `json:"type"`
+	// FlexibleTime additionally accepts date/time input for an epoch-millisecond
+	// FlagInt without changing the published integer type or its default.
+	FlexibleTime bool `json:"-"`
+	// DateOnlyEndZone makes YYYY-MM-DD inclusive through the last millisecond
+	// of that day in this zone for a FlexibleTime flag.
+	DateOnlyEndZone *time.Location `json:"-"`
 	// Default is the default value rendered as a string.
 	Default string `json:"default"`
 	// Desc is the help text shown in --help.

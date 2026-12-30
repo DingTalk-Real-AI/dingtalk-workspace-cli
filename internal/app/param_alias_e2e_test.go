@@ -50,6 +50,8 @@ func (c *paramAliasCaptureCaller) CallTool(_ context.Context, server, tool strin
 // complete without falling back to a validation error.
 func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string {
 	switch tool {
+	case "query_user_approve":
+		return `{"success":true,"result":[]}`
 	case "update_base":
 		return `{"status":"success","data":{"baseId":"base-1","baseName":"Fixture Base"}}`
 	case "list_calendar_events":
@@ -77,7 +79,7 @@ func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string 
 	case "list_suggested_event_times":
 		return `{"success":true,"result":{"recommendEventTimes":[]}}`
 	case "list_by_keyword_and_time_range":
-		return `{"success":true,"result":{"itemList":[{"taskUuid":"u1","startTime":1}]}}`
+		return `{"success":true,"result":{"itemList":[{"taskUuid":"u1","startTime":1}],"hasNext":false}}`
 	case "get_minutes_basic_info":
 		return `{"success":true,"result":{"taskUuid":"u1","title":"Fixture Minutes"}}`
 	case "get_minutes_transcription":
@@ -133,6 +135,8 @@ func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string 
 		return `{"result":{"messages":[],"hasMore":false}}`
 	case "search_messages":
 		return `{"result":{"messages":[],"hasMore":false}}`
+	case "search_messages_by_time_range":
+		return `{"result":{"conversationMessagesList":[],"hasMore":false}}`
 	case "list_message_favorites":
 		return `{"result":{"items":[],"hasMore":false}}`
 	case "get_group_members", "list_group_bots":
@@ -459,6 +463,81 @@ func TestCrossPlatformCoverageBooleanStickyCannotBypassDestructiveConfirmation(t
 			}
 			if len(caller.calls) != test.wantCalls {
 				t.Fatalf("destructive calls = %#v, want %d", caller.calls, test.wantCalls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChatRecentConversationsStartTimeAlias(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_TIMEZONE", "Asia/Shanghai")
+	t.Cleanup(CloseFileLogger)
+	for _, end := range []string{"2026-11-27", "2026/11/27", "20261127"} {
+		t.Run(end, func(t *testing.T) {
+			request := func(flag string) paramAliasToolCall {
+				t.Helper()
+				caller := &paramAliasCaptureCaller{}
+				_, err := executeParamAliasE2E(t, caller, "chat", "+recent-conversations", flag, "2026-11-26", "--end", end)
+				if err != nil || len(caller.calls) != 1 {
+					t.Fatalf("%s: calls=%v err=%v", flag, caller.calls, err)
+				}
+				return caller.calls[0]
+			}
+			canonical, alias, since := request("--start"), request("--start-time"), request("--since")
+			if canonical.server != "chat" || canonical.tool != "search_messages_by_time_range" ||
+				canonical.args["startTime"] != "2026-11-26 00:00:00" || canonical.args["endTime"] != "2026-11-28 00:00:00" ||
+				!reflect.DeepEqual(canonical, alias) || !reflect.DeepEqual(canonical, since) {
+				t.Fatalf("--start=%+v --start-time=%+v --since=%+v", canonical, alias, since)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"empty", []string{"--start-time", ""}},
+		{"with days", []string{"--start-time", "2026-11-27", "--days", "2"}},
+		{"empty since", []string{"--since", ""}},
+		{"since with days", []string{"--since", "2026-11-27", "--days", "2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			args := append([]string{"chat", "+recent-conversations"}, tc.args...)
+			_, err := executeParamAliasE2E(t, caller, args...)
+			var appErr *apperrors.Error
+			if !stderrors.As(err, &appErr) || appErr.Category != apperrors.CategoryValidation || apperrors.ExitCode(err) != 3 || len(caller.calls) != 0 {
+				t.Fatalf("want validation exit 3 without MCP calls, got err=%v calls=%v", err, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChatRecentConversationsLegacyStartTime(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_TIMEZONE", "Asia/Shanghai")
+	t.Cleanup(CloseFileLogger)
+	request := func(t *testing.T, path, flag string) paramAliasToolCall {
+		t.Helper()
+		caller := &paramAliasCaptureCaller{}
+		// Pin the end so the result is independent of the host clock.
+		args := append(strings.Fields(path), flag, "2026-11-27", "--end", "2026-11-27")
+		_, err := executeParamAliasE2E(t, caller, args...)
+		if err != nil || len(caller.calls) != 1 {
+			t.Fatalf("%s %s: calls=%v err=%v", path, flag, caller.calls, err)
+		}
+		return caller.calls[0]
+	}
+	want := request(t, "chat +recent-conversations", "--start")
+	if want.server != "chat" || want.tool != "search_messages_by_time_range" ||
+		want.args["startTime"] != "2026-11-27 00:00:00" || want.args["endTime"] != "2026-11-28 00:00:00" {
+		t.Fatalf("unexpected recent conversation request: %+v", want)
+	}
+	for _, path := range []string{"chat +recent-conversations", "chat +active-conversations", "im +active-conversations"} {
+		t.Run(path, func(t *testing.T) {
+			for _, flag := range []string{"--start-time", "--since"} {
+				if got := request(t, path, flag); !reflect.DeepEqual(got, want) {
+					t.Fatalf("%s: got %+v, want %+v", flag, got, want)
+				}
 			}
 		})
 	}
@@ -900,6 +979,76 @@ func TestCrossPlatformCoverageSelectedParamAliasesProduceCanonicalEquivalentDryR
 	}
 }
 
+func TestCrossPlatformCoverageDriveListFolderAliases(t *testing.T) {
+	for _, alias := range []string{"--folder", "--node", "--parent"} {
+		t.Run(alias, func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			_, err := executeParamAliasE2E(t, caller, "drive", "+list", alias, "dir-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(caller.calls) != 1 || caller.calls[0].tool != "list_files" || caller.calls[0].args["parentId"] != "dir-1" {
+				t.Fatalf("expected one list_files call for dir-1, got %#v", caller.calls)
+			}
+			caller = &paramAliasCaptureCaller{}
+			_, err = executeParamAliasE2E(t, caller, "drive", "+list", alias, " ROOT ", "--space-id", "42")
+			if err != nil || len(caller.calls) != 1 || caller.calls[0].args["spaceId"] != "42" {
+				t.Fatalf("root query: %v, calls=%v", err, caller.calls)
+			}
+			if _, sent := caller.calls[0].args["parentId"]; sent {
+				t.Fatalf("sent root as parentId: %v", caller.calls)
+			}
+		})
+	}
+
+	for _, flags := range [][]string{
+		{"--node", "dir-1", "--folder", "dir-2"},
+		{"--folder", "dir-1", "--parent", "dir-2"},
+		{"--node=dir-1", "--parent=dir-1"},
+	} {
+		caller := &paramAliasCaptureCaller{}
+		_, err := executeParamAliasE2E(t, caller, append([]string{"drive", "+list"}, flags...)...)
+		var conflict *pipeline.FlagConflictError
+		if !stderrors.As(err, &conflict) || conflict.Canonical != "folder" || len(caller.calls) != 0 {
+			t.Fatalf("%v: want folder conflict before dispatch, got err=%v calls=%#v", flags, err, caller.calls)
+		}
+	}
+}
+func TestCrossPlatformCoverageAttendanceListApproveUserAlias(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	assertParamAliasFinalPayloadEquivalent(t, "attendance +list-approve",
+		[]string{"attendance", "+list-approve", "--users", "443102", "--start", "2026-12-01", "--end", "2026-12-10"},
+		[]string{"attendance", "+list-approve", "--user", "443102", "--start", "2026-12-01", "--end", "2026-12-10"})
+
+	for _, flags := range [][]string{
+		{"--user", "u1", "--users", "u2"},
+		{"--users=u1", "--user=u2"},
+	} {
+		caller := &paramAliasCaptureCaller{}
+		_, err := executeParamAliasE2E(t, caller, append([]string{"attendance", "+list-approve"}, flags...)...)
+		var conflict *pipeline.FlagConflictError
+		if !stderrors.As(err, &conflict) || conflict.Canonical != "users" || len(caller.calls) != 0 {
+			t.Fatalf("%v: want --users conflict before dispatch, got err=%v calls=%v", flags, err, caller.calls)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageMinutesListTimeAliases(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, leaf := range []string{"+list-all", "+list-mine"} {
+		assertParamAliasFinalPayloadEquivalent(t, "minutes "+leaf,
+			[]string{"minutes", leaf, "--start", "1795708800123", "--end", "2026-12-20"},
+			[]string{"minutes", leaf, "--start-time", "1795708800123", "--end-time=2026-12-20"})
+		for _, flag := range []string{"start", "end"} {
+			caller := &paramAliasCaptureCaller{}
+			_, err := executeParamAliasE2E(t, caller, "minutes", leaf, "--days", "2", "--"+flag+"-time", "2026-12-01")
+			if apperrors.ExitCode(err) != 3 || len(caller.calls) != 0 {
+				t.Fatalf("%s --days with --%s-time: err=%v calls=%v", leaf, flag, err, caller.calls)
+			}
+		}
+	}
+}
+
 func TestCrossPlatformCoverageParamAliasCanonicalConflictFailsBeforeRunE(t *testing.T) {
 	caller := &paramAliasCaptureCaller{}
 	for _, args := range [][]string{
@@ -1017,21 +1166,48 @@ func TestCrossPlatformCoverageAllReviewedParamAliasGuardsReachRuntimeContract(t 
 	}
 }
 
-func TestCrossPlatformCoverageDriveDownloadOutputDirBlocked(t *testing.T) {
+func TestCrossPlatformCoverageTodoUpdateRejectsDone(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--done", "false"},
+		{"--done", "2026-12-25", "--dry-run"},
+		{"--done", "2026-12-25T10:00:00+08:00", "--dry-run"},
+		{"--done=2026-12-25T10:00:00+08:00", "--dry-run"},
+	} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			args := append([]string{"todo", "+update", "--task-id", "task-1"}, flags...)
+			ctx, err := executeParamAliasE2E(t, caller, args...)
+			var appErr *apperrors.Error
+			if !stderrors.As(err, &appErr) || appErr.Category != apperrors.CategoryValidation ||
+				appErr.Reason != "blocked_flag" || apperrors.ExitCode(err) != 3 {
+				t.Fatalf("expected validation/blocked_flag exit 3, got %v", err)
+			}
+			if ctx == nil || !reflect.DeepEqual(ctx.Args, args) || len(caller.calls) != 0 {
+				t.Fatalf("expected unchanged arguments and no dispatch, got context %+v, calls %v", ctx, caller.calls)
+			}
+			if !strings.Contains(appErr.Hint, "dws todo +complete --task-id") ||
+				!strings.Contains(appErr.Hint, "dws todo +reopen --task-id") || strings.Contains(appErr.Hint, "--due") {
+				t.Fatalf("unexpected completion guidance %q", appErr.Hint)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDriveDownloadOutputDir(t *testing.T) {
+	t.Chdir(t.TempDir())
 	for _, flags := range [][]string{{"--output-dir", "downloads"}, {"--output-dir=downloads/"}} {
 		caller := &paramAliasCaptureCaller{}
 		args := append([]string{"drive", "+download", "--node", "n1"}, flags...)
 		ctx, err := executeParamAliasE2E(t, caller, args...)
-		var appErr *apperrors.Error
-		if !stderrors.As(err, &appErr) || appErr.Reason != "blocked_flag" || apperrors.ExitCode(err) != 3 {
-			t.Fatalf("%v: expected blocked_flag before download, got %v", flags, err)
+		// The fixture returns an invalid HTTP URL so no network request can follow.
+		if err == nil || ctx == nil || !reflect.DeepEqual(ctx.Args, args) || len(caller.calls) != 1 ||
+			caller.calls[0].tool != "download_file" || !reflect.DeepEqual(caller.calls[0].args, map[string]any{"fileId": "n1"}) {
+			t.Fatalf("%v: expected unchanged directory flag and a single lookup, calls=%v err=%v", flags, caller.calls, err)
 		}
-		if ctx == nil || ctx.ProtectedFlags["output-dir"] != pipeline.FlagProtectionBlocked || len(caller.calls) != 0 {
-			t.Fatalf("%v: unprotected directory flag or unexpected dispatch", flags)
-		}
-		if !strings.Contains(appErr.Hint, "--output ./downloads/") || !strings.Contains(appErr.Hint, "文件路径") ||
-			!reflect.DeepEqual(appErr.Actions, []string{"Run 'dws drive +download --help' for valid flags"}) {
-			t.Fatalf("%v: hint %q, actions %v", flags, appErr.Hint, appErr.Actions)
+		caller = &paramAliasCaptureCaller{}
+		_, err = executeParamAliasE2E(t, caller, append(args, "--out", "file.bin")...)
+		if apperrors.ExitCode(err) != 3 || len(caller.calls) != 0 {
+			t.Fatalf("%v: expected conflicting output alias to fail before lookup, got %v", flags, err)
 		}
 	}
 }

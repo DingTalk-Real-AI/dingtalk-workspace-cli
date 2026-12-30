@@ -16,6 +16,10 @@ func TestCrossPlatformCoverageContextGuidanceReviewedErrorInventory(t *testing.T
 	for _, code := range strings.Fields(`NOT_FOUND_OR_FORBIDDEN
 CONTEXT_SET_NOT_FOUND
 FORBIDDEN
+PERMISSION_DENIED
+CAPABILITY_DISABLED
+GRAPH_NOT_READY
+INDEX_NOT_READY
 PRODUCT_PERMISSION_DENIED
 ENTERPRISE_NOT_ENABLED
 ORGANIZATION_CAPABILITY_DENIED
@@ -35,6 +39,7 @@ IDEMPOTENCY_CONFLICT
 VERSION_CONFLICT
 CONTEXT_SET_NOT_READY
 WIKI_NOT_READY
+WIKI_CONTENT_PURGED
 WIKI_GENERATING
 WIKI_BLOCKED
 SOURCE_BUSY
@@ -132,6 +137,8 @@ context_invalid_cursor
 context_invalid_idempotency_key
 context_invalid_response
 context_invalid_scope
+context_learning_method_not_enabled
+context_learning_methods_invalid
 context_management_input_invalid
 context_output_contract_missing
 context_page_limit
@@ -139,6 +146,7 @@ context_page_size_invalid
 context_refresh_category_invalid
 context_refresh_interval_invalid
 context_refresh_policy_invalid
+context_retrieval_incomplete
 context_set_create_failed
 context_set_name_invalid
 context_source_build_failed
@@ -147,8 +155,6 @@ context_source_id_invalid
 context_source_id_limit
 context_source_limit
 context_source_manifest_invalid
-context_source_meta_endpoint_missing
-context_source_meta_url_missing
 context_source_not_accepted
 context_source_preflight_unavailable
 context_source_refresh_not_accepted
@@ -157,6 +163,9 @@ context_wiki_cursor_changed
 context_wiki_edit_failed
 context_wiki_edit_superseded
 context_wiki_invalid_response
+context_wiki_history_contract_unavailable
+context_wiki_build_changes_receipt_mismatch
+context_wiki_history_invalid_response
 context_file_policy_missing
 context_file_size_limit
 context_file_format_unavailable`) {

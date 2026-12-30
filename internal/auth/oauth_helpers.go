@@ -112,11 +112,19 @@ func (p *OAuthProvider) directCredentialPair() (AppCredentialPair, error) {
 // the currently configured client credentials.  This is a convenience wrapper
 // around OAuthProvider.exchangeCode for callers outside the auth package.
 func ExchangeCodeForToken(ctx context.Context, configDir, code string) (*TokenData, error) {
+	return ExchangeCodeForTokenForLoginRegion(ctx, configDir, code, LoginRegionDefault)
+}
+
+// ExchangeCodeForTokenForLoginRegion is ExchangeCodeForToken bound to the
+// caller's login region, so international profiles exchange against the .io
+// endpoints and keep login_region on the refreshed token.
+func ExchangeCodeForTokenForLoginRegion(ctx context.Context, configDir, code string, region LoginRegion) (*TokenData, error) {
 	if err := prepareLoginPersistence(configDir); err != nil {
 		return nil, fmt.Errorf("local login state cannot be safely updated before token exchange: %w", err)
 	}
 	p := NewOAuthProvider(configDir, nil)
 	p.Output = io.Discard
+	p.LoginRegion = region
 	data, err := p.exchangeCode(ctx, code)
 	if err != nil {
 		return nil, err

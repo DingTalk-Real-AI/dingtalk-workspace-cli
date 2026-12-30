@@ -62,11 +62,38 @@ func ParseListPage(data map[string]any) (Page, error) {
 // ParseTranscriptPage validates get_minutes_transcription. The real response
 // collection is result.paragraphList and pagination uses hasNext/nextToken.
 func ParseTranscriptPage(data map[string]any) (Page, error) {
-	if err := validateEnvelope(data); err != nil {
-		return Page{}, err
+	layers := transcriptLayers(data)
+	cursorKeys := []string{"nextToken", "nextCursor", "cursor"}
+	var hasMore, known bool
+	// A failed wrapper or conflicting flags invalidate the whole page, even
+	// when a different layer supplies a paragraph list and an end marker.
+	for _, fields := range layers {
+		if err := validateEnvelope(fields); err != nil {
+			return Page{}, err
+		}
+		if code := fields["errcode"]; !isZeroCode(code) {
+			return Page{}, fmt.Errorf("minutes backend reported errcode=%v: %s", code, envelopeMessage(fields))
+		}
+		for _, key := range []string{"hasNext", "hasMore"} {
+			if fields[key] == nil {
+				continue
+			}
+			more, ok := fields[key].(bool)
+			if !ok {
+				return Page{}, fmt.Errorf("minutes transcript has invalid %s: want boolean", key)
+			}
+			if known && more != hasMore {
+				return Page{}, fmt.Errorf("minutes transcript has conflicting pagination flags")
+			}
+			hasMore, known = more, true
+		}
+		for _, key := range cursorKeys {
+			if _, ok := fields[key].(string); !ok && fields[key] != nil {
+				return Page{}, fmt.Errorf("minutes transcript has invalid %s: want string", key)
+			}
+		}
 	}
-	containers := collectionContainers(data)
-	for _, container := range containers {
+	for _, container := range layers {
 		value, exists := container["paragraphList"]
 		if !exists {
 			continue
@@ -75,13 +102,12 @@ func ParseTranscriptPage(data map[string]any) (Page, error) {
 		if err != nil {
 			return Page{}, err
 		}
-		hasMore, known := boolField(container, "hasNext", "hasMore")
-		if !known {
-			hasMore, known = boolField(data, "hasNext", "hasMore")
-		}
-		next := stringField(container, "nextToken", "nextCursor")
-		if next == "" {
-			next = stringField(data, "nextToken", "nextCursor")
+		// Prefer the collection's own cursor, then the root and other wrappers.
+		next := stringField(container, cursorKeys...)
+		for _, fields := range layers {
+			if next == "" {
+				next = stringField(fields, cursorKeys...)
+			}
 		}
 		if hasMore && next == "" {
 			return Page{}, fmt.Errorf("minutes transcript declares another page but omits nextToken")
@@ -89,6 +115,23 @@ func ParseTranscriptPage(data map[string]any) (Page, error) {
 		return Page{Items: items, HasMore: hasMore, HasMoreKnown: known, NextToken: next}, nil
 	}
 	return Page{}, fmt.Errorf("minutes transcript response has no result.paragraphList collection")
+}
+
+// transcriptLayers follows only envelope keys, never paragraph contents.
+// Keep looking after finding paragraphList: pagination can be nested below it.
+func transcriptLayers(data map[string]any) []map[string]any {
+	var layers []map[string]any
+	var visit func(map[string]any)
+	visit = func(fields map[string]any) {
+		layers = append(layers, fields)
+		for _, key := range []string{"result", "data"} {
+			if child, ok := fields[key].(map[string]any); ok && len(child) > 0 {
+				visit(child)
+			}
+		}
+	}
+	visit(data)
+	return layers
 }
 
 // ValidateArtifact rejects successful-looking but structurally empty artifact

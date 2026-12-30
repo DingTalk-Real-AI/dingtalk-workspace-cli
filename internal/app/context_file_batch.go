@@ -61,7 +61,7 @@ func newContextFileUploadBatchCommand(r *contextRuntime) *cobra.Command {
 	decl := contextFileBatchContract("file_upload_batch", "ec put-batch", usage,
 		"dws ec put-batch --context-set <空间ID> --files ./一.md --files ./二.md",
 		contextScopeParam(),
-		contract.ParamDecl{Name: "directory", Property: "directory", InterfaceType: "string", Description: "上传目录下一级可见普通文件"},
+		contract.ParamDecl{Name: "directory", Property: "directory", InterfaceType: "string", Description: "上传目录下一级可见普通文件（排除隐藏文件及服务端 folderExclusions 规则）"},
 		contract.ParamDecl{Name: "files", Property: "files", InterfaceType: "array", Description: "同一空间的本地文件路径，可重复指定"},
 		contract.ParamDecl{Name: "concurrency", Property: "concurrency", InterfaceType: "integer", Description: "同时上传的文件数，1 至 5，默认 5"})
 	return newContextLeaf(corecmd.Spec{
@@ -70,7 +70,7 @@ func newContextFileUploadBatchCommand(r *contextRuntime) *cobra.Command {
 		Flags: []corecmd.FlagSpec{
 			contextRequiredFlag("context-set", "contextSetId", "目标知识空间 ID（必填）"),
 			{Name: "files", Bind: "files", Kind: corecmd.KindStringSlice, Usage: "本地文件路径，可重复"},
-			{Name: "directory", Bind: "directory", Usage: "上传目录下一级可见普通文件"},
+			{Name: "directory", Bind: "directory", Usage: "上传目录下一级可见普通文件（排除隐藏文件及服务端 folderExclusions 规则）"},
 			{Name: "concurrency", Bind: "concurrency", Kind: corecmd.KindInt, Default: "5", Usage: "同时上传的文件数，1 至 5，默认 5"},
 		},
 		Constraints: []corecmd.Constraint{{Kind: corecmd.ExactlyOne, Flags: []string{"files", "directory"}}},
@@ -86,8 +86,14 @@ func newContextFileUploadBatchCommand(r *contextRuntime) *cobra.Command {
 			if err := contextSourceSetID(space); err != nil {
 				return nil, err
 			}
-			if directory, _ := args["directory"].(string); directory != "" {
+			directory, _ := args["directory"].(string)
+			directoryLeaf := ""
+			if directory != "" {
 				var err error
+				directory, directoryLeaf, err = contextResolveUploadDirectory(directory)
+				if err != nil {
+					return nil, err
+				}
 				files, err = contextUploadDirectoryFiles(directory)
 				if err != nil {
 					return nil, err
@@ -96,13 +102,21 @@ func newContextFileUploadBatchCommand(r *contextRuntime) *cobra.Command {
 			if err := validateContextFileBatch(files, "files", filepath.Clean); err != nil {
 				return nil, err
 			}
-			if contextIsDatasetID(space) && len(files) > 1000 {
+			if directory == "" && contextIsDatasetID(space) && len(files) > 1000 {
 				return nil, apperrors.NewValidation("Dataset 单个批次最多登记 1000 份文件")
 			}
 			if r.dryRun() {
-				return output.Success(map[string]any{"executed": false, "contextSetId": space, "files": files, "concurrency": concurrency}, output.WithDryRun()), nil
+				preview := map[string]any{"executed": false, "contextSetId": space, "files": files, "concurrency": concurrency}
+				if directory != "" {
+					pending := []string{"folderExclusions"}
+					if contextIsDatasetID(space) {
+						pending = append(pending, "datasetBatchLimit1000")
+					}
+					preview["pendingCapabilityChecks"] = pending
+				}
+				return output.Success(preview, output.WithDryRun()), nil
 			}
-			return r.uploadContextFileBatch(c.Command().Context(), space, files, concurrency, c.Command().ErrOrStderr())
+			return r.uploadContextFileBatchInput(c.Command().Context(), space, files, directory, directoryLeaf, concurrency, c.Command().ErrOrStderr())
 		},
 	})
 }
@@ -177,6 +191,57 @@ func validateContextFileBatch(values []string, name string, normalize func(strin
 	return nil
 }
 
+func contextResolveUploadDirectory(rawDir string) (string, string, error) {
+	if strings.TrimSpace(rawDir) == "" {
+		return "", "", apperrors.NewValidation("无法读取指定上传目录")
+	}
+	// Resolve against the OS first without lexical filepath.Clean so invalid
+	// intermediate segments (e.g. missing/../real) or symlink/.. cannot silently
+	// retarget to a different directory.
+	rawInfo, err := os.Stat(rawDir)
+	if err != nil {
+		return "", "", apperrors.NewValidation("无法读取指定上传目录")
+	}
+	if !rawInfo.IsDir() {
+		return "", "", apperrors.NewValidation("指定上传目录不是有效目录")
+	}
+	resolved, err := filepath.EvalSymlinks(rawDir)
+	if err != nil {
+		return "", "", apperrors.NewValidation("无法解析指定上传目录路径")
+	}
+	realDir, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", "", apperrors.NewValidation("无法解析指定上传目录路径")
+	}
+	realInfo, err := os.Stat(realDir)
+	if err != nil || !realInfo.IsDir() || !os.SameFile(rawInfo, realInfo) {
+		return "", "", apperrors.NewValidation("无法确认指定上传目录目标")
+	}
+	return realDir, contextUploadRequestedDirLeaf(rawDir), nil
+}
+
+func contextUploadRequestedDirLeaf(rawDir string) string {
+	// Strip only trailing separators and trailing "." segments without lexically resolving "..".
+	cleaned := rawDir
+	for {
+		trimmed := strings.TrimRightFunc(cleaned, func(r rune) bool {
+			return r == filepath.Separator || r == '/'
+		})
+		if trimmed == "" || trimmed == "." || trimmed == filepath.VolumeName(trimmed) {
+			return ""
+		}
+		if strings.HasSuffix(trimmed, "/.") || (filepath.Separator != '/' && strings.HasSuffix(trimmed, string(filepath.Separator)+".")) {
+			cleaned = trimmed[:len(trimmed)-2]
+			continue
+		}
+		base := filepath.Base(trimmed)
+		if base == "." || base == ".." || base == string(filepath.Separator) || base == "/" {
+			return ""
+		}
+		return base
+	}
+}
+
 func contextUploadDirectoryFiles(directory string) ([]string, error) {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
@@ -192,6 +257,59 @@ func contextUploadDirectoryFiles(directory string) ([]string, error) {
 		return nil, apperrors.NewValidation("目录内没有可上传的普通文件")
 	}
 	return files, nil
+}
+
+func contextFolderExclusionSet(capabilities map[string]any, field string) map[string]bool {
+	raw, ok := capabilities["folderExclusions"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	items, ok := raw[field].([]any)
+	if !ok {
+		return nil
+	}
+	excluded := make(map[string]bool, len(items))
+	for _, item := range items {
+		name, ok := item.(string)
+		if !ok {
+			continue
+		}
+		normalized := strings.ToLower(strings.TrimSpace(name))
+		if normalized != "" {
+			excluded[normalized] = true
+		}
+	}
+	return excluded
+}
+
+func contextDirectoryExcluded(realDir, rawLeaf string, dirExcluded map[string]bool) bool {
+	if len(dirExcluded) == 0 {
+		return false
+	}
+	if dirName := strings.ToLower(filepath.Base(realDir)); dirExcluded[dirName] {
+		return true
+	}
+	if rawLeaf != "" && dirExcluded[strings.ToLower(rawLeaf)] {
+		return true
+	}
+	return false
+}
+
+func contextFilterDirectoryFiles(realDir, rawLeaf string, files []string, capabilities map[string]any) []string {
+	dirExcluded := contextFolderExclusionSet(capabilities, "directoryNames")
+	if contextDirectoryExcluded(realDir, rawLeaf, dirExcluded) {
+		return nil
+	}
+	fileExcluded := contextFolderExclusionSet(capabilities, "fileNames")
+	filtered := make([]string, 0, len(files))
+	for _, path := range files {
+		base := filepath.Base(path)
+		if strings.HasPrefix(base, ".") || fileExcluded[strings.ToLower(base)] {
+			continue
+		}
+		filtered = append(filtered, path)
+	}
+	return filtered
 }
 
 func (recovery *contextBatchUploadRecovery) report(stage string) {
@@ -214,6 +332,10 @@ func runContextFileBatch(count, concurrency int, execute func(int)) {
 }
 
 func (r *contextRuntime) uploadContextFileBatch(ctx context.Context, space string, files []string, concurrency int, progress io.Writer) (output.CommandResult, error) {
+	return r.uploadContextFileBatchInput(ctx, space, files, "", "", concurrency, progress)
+}
+
+func (r *contextRuntime) uploadContextFileBatchInput(ctx context.Context, space string, files []string, directory, directoryLeaf string, concurrency int, progress io.Writer) (output.CommandResult, error) {
 	session, err := r.session(ctx, contextSourceMCPID, []string{space})
 	if err != nil {
 		return nil, err
@@ -221,6 +343,15 @@ func (r *contextRuntime) uploadContextFileBatch(ctx context.Context, space strin
 	caps, err := callContextFileBatch(ctx, session, "context_file_capabilities", map[string]any{"contextSetId": space})
 	if err != nil {
 		return nil, err
+	}
+	if directory != "" {
+		files = contextFilterDirectoryFiles(directory, directoryLeaf, files, caps)
+		if len(files) == 0 {
+			return nil, apperrors.NewValidation("目录内没有可上传的普通文件")
+		}
+		if contextIsDatasetID(space) && len(files) > 1000 {
+			return nil, apperrors.NewValidation("Dataset 单个批次最多登记 1000 份文件")
+		}
 	}
 
 	transfer := r.transfer

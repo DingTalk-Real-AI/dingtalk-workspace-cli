@@ -78,7 +78,7 @@ func CheckGrayExecution(cmd *cobra.Command, access GrayAccess) error {
 		mode = GrayDiscover
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 		mock, _ := cmd.Flags().GetBool("mock")
-		if dryRun || mock {
+		if dryRun || mock || (cmd.HasSubCommands() && !contractfinal.HasRuntimeContractFinal(cmd)) {
 			mode = GrayCached
 		}
 	}

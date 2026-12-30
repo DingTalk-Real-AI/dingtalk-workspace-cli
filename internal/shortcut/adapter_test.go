@@ -16,6 +16,7 @@ package shortcut
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -125,6 +126,43 @@ func TestCrossPlatformCoverageFromShortcutMapsSharedBase(t *testing.T) {
 	cs.Constraints[0].Flags[0] = "mutated"
 	if s.Constraints[0].Flags[0] != "name" {
 		t.Fatal("constraint Flags slice is aliased, not copied")
+	}
+}
+
+func TestCrossPlatformCoverageFlexibleMillisFlag(t *testing.T) {
+	t.Setenv("DWS_TIMEZONE", "UTC")
+	cmd := mount(Shortcut{Command: "+time", Service: "test", Flags: []Flag{
+		{Name: "start", Type: FlagInt, FlexibleTime: true},
+		{Name: "end", Type: FlagInt, FlexibleTime: true, DateOnlyEndZone: time.FixedZone("Asia/Shanghai", 8*3600)},
+		{Name: "limit", Type: FlagInt},
+	}})
+	flags := cmd.Flags()
+	for raw, want := range map[string]int{
+		"2026-08-01T00:00:00+08:00": 1785513600000,
+		"1785513600000":             1785513600000,
+		"1234567890":                1234567890,
+	} {
+		if err := flags.Set("start", raw); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := flags.GetInt("start"); err != nil || got != want {
+			t.Fatalf("--start %s = %d, %v, want %d ms", raw, got, err, want)
+		}
+	}
+	for raw, want := range map[string]int{
+		"2026-11-27":                1795795199999,
+		"2026-11-27T00:00:00+08:00": 1795708800000,
+		"1795708800000":             1795708800000,
+	} {
+		if err := flags.Set("end", raw); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := flags.GetInt("end"); err != nil || got != want {
+			t.Fatalf("--end %s = %d, %v, want %d ms", raw, got, err, want)
+		}
+	}
+	if flags.Set("start", "2026-02-30") == nil || flags.Set("limit", "2026-02-28") == nil {
+		t.Fatal("invalid date or date on an ordinary integer flag was accepted")
 	}
 }
 

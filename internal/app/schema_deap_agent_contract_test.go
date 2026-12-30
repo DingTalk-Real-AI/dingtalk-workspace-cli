@@ -14,7 +14,7 @@ import (
 )
 
 func TestCrossPlatformCoverageDigitalEmployeeQwenworkTypeSchema(t *testing.T) {
-	root := NewRootCommand()
+	root := newDingTalkTagTrialTestRoot()
 	names := []string{"dingtalk-tag.create_digital_employee", "dingtalk-tag.list_digital_employees", "dingtalk-tag.update_digital_employee_draft"}
 	payload := schemaContractPayloadForBoundCanonicals(t, root, names...)
 	for _, name := range names {
@@ -27,7 +27,7 @@ func TestCrossPlatformCoverageDigitalEmployeeQwenworkTypeSchema(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageDigitalEmployeeVisibilityEnumSchema(t *testing.T) {
-	root := NewRootCommand()
+	root := newDingTalkTagTrialTestRoot()
 	payload := schemaContractPayloadForBoundCanonicals(t, root, "dingtalk-tag.set_visibility")
 	params := schemaContractMap(payload.Tools["dingtalk-tag.set_visibility"]["parameters"])
 	if got := params["visibility"]["enum"]; !reflect.DeepEqual(got, []string{"ALL", "PARTIAL"}) {
@@ -36,7 +36,7 @@ func TestCrossPlatformCoverageDigitalEmployeeVisibilityEnumSchema(t *testing.T) 
 }
 
 func TestCrossPlatformCoverageDigitalEmployeeConnectLifecycleSchema(t *testing.T) {
-	root := NewRootCommand()
+	root := newDingTalkTagTrialTestRoot()
 	wants := map[string]string{"dingtalk-tag.connect": "dingtalk-tag connect"}
 	for _, action := range []string{"status", "list", "stop", "restart", "unbind"} {
 		wants["dingtalk-tag.connect_"+action] = "dingtalk-tag connect " + action
@@ -65,7 +65,7 @@ func TestCrossPlatformCoverageEmployeeServerBindingFinalSchema(t *testing.T) {
 		"dingtalk-tag.connect":        {"agent-uuid": "agentUuid", "device-id": "deviceId", "local-agent-name": "localAgentName", "extensions": "extensions", "client-id": "clientId"},
 		"dingtalk-tag.connect_unbind": {"agent-uuid": "agentUuid", "runtime-binding-id": "runtimeBindingId"},
 	}
-	root := NewRootCommand()
+	root := newDingTalkTagTrialTestRoot()
 	payload := schemaContractPayloadForBoundCanonicals(t, root, "dingtalk-tag.connect", "dingtalk-tag.connect_unbind")
 	for action, params := range wants {
 		tool := payload.Tools[action]
@@ -162,7 +162,7 @@ func TestCrossPlatformCoverageDeapAgentLeavesReachFinalSchema(t *testing.T) {
 	for canonical := range wants {
 		canonicals = append(canonicals, canonical)
 	}
-	payload := schemaContractPayloadForBoundCanonicals(t, NewRootCommand(), canonicals...)
+	payload := schemaContractPayloadForBoundCanonicals(t, newDingTalkTagTrialTestRoot(), canonicals...)
 	for canonical, want := range wants {
 		tool := payload.Tools[canonical]
 		if got := schemaContractString(tool["primary_cli_path"]); got != want.cliPath {
@@ -299,7 +299,7 @@ func TestCrossPlatformCoverageDeapAgentSkillMCPLeavesReachFinalSchema(t *testing
 	for canonical := range wants {
 		canonicals = append(canonicals, canonical)
 	}
-	payload := schemaContractPayloadForBoundCanonicals(t, NewRootCommand(), canonicals...)
+	payload := schemaContractPayloadForBoundCanonicals(t, newDingTalkTagTrialTestRoot(), canonicals...)
 	for canonical, want := range wants {
 		tool := payload.Tools[canonical]
 		if got := schemaContractString(tool["primary_cli_path"]); got != want.cliPath {
@@ -345,14 +345,14 @@ func TestCrossPlatformCoverageDeapAgentSkillMCPLeavesReachFinalSchema(t *testing
 }
 
 func TestCrossPlatformCoverageDeapAgentSkillUpdatePublishesExactlyOneConstraint(t *testing.T) {
-	payload := schemaContractPayloadForBoundCanonicals(t, NewRootCommand(), "dingtalk-tag.update_skill")
+	payload := schemaContractPayloadForBoundCanonicals(t, newDingTalkTagTrialTestRoot(), "dingtalk-tag.update_skill")
 	tool := payload.Tools["dingtalk-tag.update_skill"]
 	assertSchemaContractConstraintGroup(t, tool, "require_one_of", []string{"enabled", "file"})
 	assertSchemaContractConstraintGroup(t, tool, "mutually_exclusive", []string{"enabled", "file"})
 }
 
 func TestCrossPlatformCoverageDeapAgentMCPAutoMountHelpAndFinalSchema(t *testing.T) {
-	root := NewRootCommand()
+	root := newDingTalkTagTrialTestRoot()
 	cmd, args, err := root.Find([]string{"dingtalk-tag", "capability", "mcp", "create"})
 	if err != nil || len(args) != 0 {
 		t.Fatalf("create resolution: %v %v", args, err)
@@ -386,7 +386,7 @@ func TestCrossPlatformCoverageDeapAgentMCPAutoMountHelpAndFinalSchema(t *testing
 }
 
 func TestCrossPlatformCoverageDingTalkTagConnectReachesFinalSchema(t *testing.T) {
-	payload := schemaContractPayloadForBoundCanonicals(t, NewRootCommand(), "dingtalk-tag.connect")
+	payload := schemaContractPayloadForBoundCanonicals(t, newDingTalkTagTrialTestRoot(), "dingtalk-tag.connect")
 	tool := payload.Tools["dingtalk-tag.connect"]
 	for field, want := range map[string]string{
 		"primary_cli_path": "dingtalk-tag connect",
@@ -442,7 +442,7 @@ func TestCrossPlatformCoverageDingTalkTagConnectReachesFinalSchema(t *testing.T)
 }
 
 func TestCrossPlatformCoverageEmployeeRemovedBindingCommandsAbsentFromSchema(t *testing.T) {
-	NewRootCommand()
+	newDingTalkTagTrialTestRoot()
 	for _, action := range []string{"bind", "rebind"} {
 		if _, ok := cli.ResolveMeta("dingtalk-tag connect " + action); ok {
 			t.Errorf("已删除命令仍出现在 Schema: %s", action)
@@ -456,7 +456,7 @@ func TestCrossPlatformCoverageEmployeeRemovedBindingCommandsAbsentFromSchema(t *
 }
 
 func TestCrossPlatformCoverageEmployeeAccessPolicyBindingFinalSchema(t *testing.T) {
-	root := NewRootCommand()
+	root := newDingTalkTagTrialTestRoot()
 	payload := schemaContractPayloadForBoundCanonicals(t, root, "dingtalk-tag.channel_binding")
 	tool := payload.Tools["dingtalk-tag.channel_binding"]
 	result := tool["result"].(map[string]any)
@@ -477,7 +477,7 @@ func TestCrossPlatformCoverageEmployeeAccessPolicyBindingFinalSchema(t *testing.
 
 // 旧机器协议仍交付兼容入口，新能力协商仅推荐通用 chat。
 func TestCrossPlatformCoverageSchemaEmployeeChannelCompatibilitySurface(t *testing.T) {
-	root := NewRootCommand()
+	root := newDingTalkTagTrialTestRoot()
 	for _, name := range []string{"reply", "operator-private"} {
 		cmd, rest, err := root.Find([]string{"dingtalk-tag", "channel", name})
 		if err != nil || len(rest) != 0 || !cmd.Runnable() {

@@ -77,7 +77,7 @@ func TestCrossPlatformCoverageContextScenarioDirectoryAndSpecs(t *testing.T) {
 	}{
 		{
 			id: "create-enterprise-space", version: "V6",
-			digest:     "b27660b6072356f754a2a858f489815737314f8b9490d1ebbe81338789bb256d",
+			digest:     "45272d98273e005e4e1a8a0d2fd5128e5b403bba1d55209e201d60a08d2dbb80",
 			inputs:     []any{"purpose"},
 			recallPath: "dws ec material admin-recall",
 			spaceType:  "ENTERPRISE",
@@ -89,7 +89,7 @@ func TestCrossPlatformCoverageContextScenarioDirectoryAndSpecs(t *testing.T) {
 		},
 		{
 			id: "create-team-space", version: "V8",
-			digest:     "9694dca81cf3b2e9dfe66e5df9b3b98055195ce86476d2a900d6e3b54edfd7a0",
+			digest:     "1afafa7202f8896d061f364f3c4c7ccd32f06a9d7f9ac40e9840aa5b1d6ae43d",
 			inputs:     []any{"purpose", "contributors"},
 			recallPath: "dws ec material recall",
 			spaceType:  "TEAM",
@@ -103,7 +103,7 @@ func TestCrossPlatformCoverageContextScenarioDirectoryAndSpecs(t *testing.T) {
 		},
 		{
 			id: "create-personal-space", version: "V3",
-			digest:   "2e90fc25bcac45bfc78f2d7dfb233942bc93a3b588d5af9cd29e9ed6db6d1bf1",
+			digest:   "04b48b45820a938de6b87116b26bae99d9fd65bb3eb65b48a9ef4023c2aca3e8",
 			inputs:   []any{"purpose"},
 			bodyText: []string{"默认仅本人可用", "未确认来源", "默认整份不选", "确认后开始构建", "引用来源的共享权限", "引用完整性"},
 		},
@@ -139,7 +139,7 @@ func TestCrossPlatformCoverageContextScenarioDirectoryAndSpecs(t *testing.T) {
 			summary["readCommand"] != "dws ec spec read --id "+id+" --format json" || summary["readCommand"] != detail["readCommand"] {
 			t.Fatalf("catalog and detail disagree for %s: %v", id, summary)
 		}
-		for _, text := range []string{"先排除", "编造", "AI", "默认仅构建 RAG", "--learning-method emb --learning-method wiki"} {
+		for _, text := range []string{"先排除", "编造", "AI", "默认仅构建 RAG", "--learning-method wiki", "--learning-method graph", "--learning-method emb --learning-method wiki"} {
 			if !strings.Contains(body, text) {
 				t.Errorf("incomplete SPEC: %s missing %s", id, text)
 			}
@@ -296,7 +296,7 @@ func TestCrossPlatformCoverageContextFindBestPractice(t *testing.T) {
 		t.Fatalf("missing route-specific inputs: %v", first)
 	}
 	body := detail["specMarkdown"].(string)
-	for _, want := range []string{"--query", "--context-set", "--source", "raw", "wiki", "适用场景", "渐进式查询", "一次追问一个未确认的问题", "节选", "原文上下文", "learningMethods", "--read-ref", "--learning-method emb", "graph-expand"} {
+	for _, want := range []string{"--query", "--context-set", "--source", "raw", "wiki", "适用场景", "\n> 检索结果来自【企业上下文】\n", "未采纳证据", "渐进式查询", "一次追问一个未确认的问题", "syncStatus=RUNNING", "dws ec wiki stat", "不能证明知识不存在", "节选", "原文上下文", "learningMethods", "--read-ref", "--learning-method emb", "--learning-method wiki", "--learning-method graph", "CAPABILITY_DISABLED", "graph-expand"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("retrieval SPEC missing %q", want)
 		}
@@ -316,8 +316,8 @@ func TestCrossPlatformCoverageContextFindBestPractice(t *testing.T) {
 		}
 	}
 	help := executeHelpOutputWithRoot(t, newECTrialTestRoot(), "ec", "search", "--help")
-	if !strings.Contains(help, contextFindSpecReadCommand) {
-		t.Fatalf("search help omits SPEC: %s", help)
+	if !strings.Contains(help, contextFindSpecReadCommand) || !strings.Contains(help, "Wiki 未命中") {
+		t.Fatalf("search help omits Wiki guidance or SPEC: %s", help)
 	}
 }
 

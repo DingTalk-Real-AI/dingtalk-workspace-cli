@@ -30,20 +30,26 @@ schema_binary() {
 
 schema_binary list --format json >"$tmp/anonymous-list.json"
 schema_binary --all --format json >"$tmp/anonymous-all.json"
-if ! jq -e 'all(.products[]; .id != "ec" and .id != "service-window")' "$tmp/anonymous-list.json" >/dev/null; then
-	printf '%s\n' 'built dws lists EC/service-window in discovery without a gray grant' >&2
+if ! jq -e --slurpfile gray "$ROOT/internal/app/gray-products.json" '
+  ($gray[0].products | keys) as $gray_ids |
+  all(.products[]; (.id as $id | ($gray_ids | index($id)) == null))
+' "$tmp/anonymous-list.json" >/dev/null; then
+	printf '%s\n' 'built dws lists a gray product in discovery without a gray grant' >&2
 	exit 1
 fi
 
 # Catalog and the registry are account-independent. Compare the real binary's
 # enrolled view to the entire catalog using the normal local discovery cache.
-config_dir="$tmp/ec-fixture"
+config_dir="$tmp/gray-fixture"
 mkdir "$config_dir"
 DWS_EC_GRAY_TEST_CONFIG_DIR="$config_dir" go test -count=1 ./internal/app -run '^TestContextWriteGrayPolicyFixture$'
 schema_binary list --format json >"$tmp/list.json"
 schema_binary --all --format json >"$tmp/all.json"
-if ! jq -es '.[0] == .[1] and any(.[0].products[]; .id == "ec") and any(.[0].products[]; .id == "service-window")' \
-	"$tmp/anonymous-all.json" "$tmp/all.json" >/dev/null; then
+if ! jq -es --slurpfile gray "$ROOT/internal/app/gray-products.json" '
+  ($gray[0].products | keys) as $gray_ids |
+  .[0] as $all |
+  .[0] == .[1] and all($gray_ids[]; . as $id | any($all.products[]; .id == $id))
+' "$tmp/anonymous-all.json" "$tmp/all.json" >/dev/null; then
 	printf '%s\n' 'built dws --all is incomplete or depends on gray grants' >&2
 	exit 1
 fi

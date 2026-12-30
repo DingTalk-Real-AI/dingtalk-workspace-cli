@@ -139,13 +139,19 @@ func TestCrossPlatformCoverageChatRecentConversationsTimeoutFlag(t *testing.T) {
 
 func TestCrossPlatformCoverageChatRecentConversationsRootBudget(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		extra  []string
-		budget time.Duration
+		name      string
+		extra     []string
+		budget    time.Duration
+		pageSize  string
+		wantCalls int
+		stop      string
 	}{
-		{"default", nil, 20 * time.Second},
-		{"shorter total budget", []string{"--timeout", "30", "--total-timeout", "3", "--days", "3"}, 3 * time.Second},
-		{"integer", []string{"--timeout", "3"}, 3 * time.Second},
+		{"default", nil, 20 * time.Second, "100", 1, "single_page"},
+		{"first page sufficient", []string{"--limit", "10"}, 20 * time.Second, "100", 1, "max_items"},
+		{"explicit default limit", []string{"--limit", "100"}, 20 * time.Second, "100", 2, "complete"},
+		{"full scan custom size", []string{"--page-all", "--limit", "10"}, 20 * time.Second, "10", 2, "complete"},
+		{"shorter total budget", []string{"--limit", "1", "--timeout", "30", "--total-timeout", "3", "--days", "3"}, 3 * time.Second, "100", 2, "complete"},
+		{"integer", []string{"--limit", "1", "--timeout", "3"}, 3 * time.Second, "100", 2, "complete"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DWS_CONFIG_DIR", t.TempDir())
@@ -155,18 +161,33 @@ func TestCrossPlatformCoverageChatRecentConversationsRootBudget(t *testing.T) {
 				return AccessTokenSnapshot{AccessToken: "synthetic-fixture-token"}, nil
 			})
 			calls := 0
+			var firstDeadline time.Time
 			testseam.Swap(t, &runnerCallTool, func(_ *transport.Client, ctx context.Context, _, tool string, args map[string]any) (transport.ToolCallResult, error) {
 				calls++
 				deadline, ok := ctx.Deadline()
-				if !ok || time.Until(deadline) > tc.budget || tool != "search_messages_by_time_range" || calls != 1 || fmt.Sprint(args["limit"]) != "1" {
+				if !ok || time.Until(deadline) > tc.budget || tool != "search_messages_by_time_range" || calls > tc.wantCalls || fmt.Sprint(args["limit"]) != tc.pageSize {
 					t.Fatalf("unexpected request deadline=%v tool=%s args=%v calls=%d", deadline, tool, args, calls)
 				}
-				return transport.ToolCallResult{Content: map[string]any{"result": map[string]any{"conversationMessagesList": []any{}, "hasMore": true, "nextCursor": "A"}}}, nil
+				if calls == 2 {
+					if args["cursor"] != "A" || !deadline.Equal(firstDeadline) {
+						t.Fatalf("continuation changed cursor or budget: args=%v deadline=%v first=%v", args, deadline, firstDeadline)
+					}
+					return transport.ToolCallResult{Content: map[string]any{"result": map[string]any{"hasMore": false}}}, nil
+				}
+				firstDeadline = deadline
+				groups := []any{}
+				if tc.stop == "max_items" {
+					stamp := time.Now().Add(-time.Hour).Format(time.RFC3339)
+					for i := range 100 {
+						groups = append(groups, map[string]any{"openConversationId": fmt.Sprint(i), "messages": []any{map[string]any{"createTime": stamp}}})
+					}
+				}
+				return transport.ToolCallResult{Content: map[string]any{"result": map[string]any{"conversationMessagesList": groups, "hasMore": true, "nextCursor": "A"}}}, nil
 			})
 			testseam.Swap(t, &rootNewCommandRunnerWithFlags, func(flags *GlobalFlags) executor.Runner {
 				return &chatGroupJoinWireErrorRunner{runner: &runtimeRunner{transport: transport.NewClient(nil), globalFlags: flags, auditSink: audit.NopSink{}}}
 			})
-			args := append([]string{"chat", "+recent-conversations", "--limit", "1"}, tc.extra...)
+			args := append([]string{"chat", "+recent-conversations"}, tc.extra...)
 			testseam.Swap(t, &os.Args, append([]string{"dws"}, args...))
 			helpers.InitDepsForTest(t, helpers.GetCaller())
 			ctx, _ := output.WithResultStore(t.Context())
@@ -183,8 +204,15 @@ func TestCrossPlatformCoverageChatRecentConversationsRootBudget(t *testing.T) {
 				t.Fatalf("root: %v %s", err, buf.String())
 			}
 			code, emitted, err := output.EmitStoredResult(leaf)
-			if calls != 1 || err != nil || !emitted || code != 0 || !bytes.Contains(buf.Bytes(), []byte("single_page")) {
+			var result map[string]any
+			if calls != tc.wantCalls || err != nil || !emitted || code != 0 || json.Unmarshal(buf.Bytes(), &result) != nil ||
+				result["data"].(map[string]any)["stopReason"] != tc.stop {
 				t.Fatalf("calls=%d code=%d emitted=%t err=%v output=%s", calls, code, emitted, err, buf.String())
+			}
+			data := result["data"].(map[string]any)
+			if tc.stop == "max_items" && (data["count"] != float64(10) || len(data["conversations"].([]any)) != 10 ||
+				data["pageSize"] != float64(100) || data["complete"] != false || data["nextCursor"] != "" || data["hasMore"] != true) {
+				t.Fatalf("incorrect first-page truncation: %v", data)
 			}
 		})
 	}

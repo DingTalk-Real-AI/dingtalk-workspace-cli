@@ -4,6 +4,7 @@
 package aitable
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
@@ -227,6 +229,14 @@ func executeTableBootstrap(rt *shortcut.RuntimeContext) error {
 	}
 	if err != nil {
 		if created.TableID == "" {
+			var rejection *helpers.CLIError
+			// create_table preserves this exact code for a parameter rejection before creation.
+			if errors.As(err, &rejection) && rejection.Code == helpers.CodeMCPToolError && rejection.ServerCode == "InvalidArgument" {
+				return apperrors.NewAPI("Table creation was rejected due to invalid arguments",
+					apperrors.WithReason("invalid_argument"),
+					apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: rejection.ServerCode}),
+					apperrors.WithRetryable(false))
+			}
 			result.Status = "unknown"
 			result.Checkpoint = map[string]any{"step": "resolve table by exact name before retrying", "baseId": baseID, "tableName": tableName}
 		} else {

@@ -2274,11 +2274,12 @@ var generatedParamAliases = []ParamAliasEntry{
 			"to":              "end",
 			"uid":             "users",
 			"until":           "end",
+			"user":            "users",
 			"user-id":         "users",
 			"user-id-list":    "users",
 			"user-ids":        "users",
 		},
-		Blocked: []string{"at-user-ids", "date", "time", "user", "userid"},
+		Blocked: []string{"at-user-ids", "date", "time", "userid"},
 	},
 	{
 		CLIPath: "attendance +check-result",
@@ -2478,11 +2479,12 @@ var generatedParamAliases = []ParamAliasEntry{
 			"to":              "end",
 			"uid":             "users",
 			"until":           "end",
+			"user":            "users",
 			"user-id":         "users",
 			"user-id-list":    "users",
 			"user-ids":        "users",
 		},
-		Blocked: []string{"at-user-ids", "date", "time", "user", "userid"},
+		Blocked: []string{"at-user-ids", "date", "time", "userid"},
 	},
 	{
 		CLIPath: "attendance +query-report-data",
@@ -2677,11 +2679,7 @@ var generatedParamAliases = []ParamAliasEntry{
 			"top":              "limit",
 			"until":            "end",
 		},
-		Hints: map[string]string{
-			"days":    "自定义时间范围请用 dws calendar +agenda --start <开始时间> --end <结束时间>",
-			"in-days": "自定义时间范围请用 dws calendar +agenda --start <开始时间> --end <结束时间>",
-		},
-		Blocked: []string{"acl-id", "count", "date", "days", "event", "event-id", "id", "in-days", "offset", "page", "room-id", "time"},
+		Blocked: []string{"acl-id", "count", "date", "event", "event-id", "id", "offset", "page", "room-id", "time"},
 	},
 	{
 		CLIPath: "calendar +attendee-list",
@@ -3151,6 +3149,10 @@ var generatedParamAliases = []ParamAliasEntry{
 			"response-status": "status",
 		},
 		Blocked: []string{"availability", "done", "free-busy", "state"},
+	},
+	{
+		CLIPath: "calendar event share",
+		Blocked: []string{"org-id", "staff-id", "uid", "user-id", "userid"},
 	},
 	{
 		CLIPath: "calendar event suggest",
@@ -4193,7 +4195,9 @@ var generatedParamAliases = []ParamAliasEntry{
 			"last-days":   "days",
 			"max-pages":   "page-limit",
 			"recent-days": "days",
+			"since":       "start",
 			"since-days":  "days",
+			"start-time":  "start",
 			"to":          "end",
 			"until":       "end",
 		},
@@ -6208,6 +6212,14 @@ var generatedParamAliases = []ParamAliasEntry{
 		Ambiguous: []string{"id", "type"},
 	},
 	{
+		CLIPath: "ding +confirm",
+		Aliases: map[string]string{
+			"id":           "ding-id",
+			"open-ding-id": "ding-id",
+		},
+		Blocked: []string{"message-id", "request-id", "task-id", "uuid"},
+	},
+	{
 		CLIPath: "ding +list",
 		Aliases: map[string]string{
 			"message-type": "type",
@@ -6245,6 +6257,13 @@ var generatedParamAliases = []ParamAliasEntry{
 			"text":                        "content",
 		},
 		Blocked: []string{"ding-id", "id", "message-type", "name", "open-ding-id", "open-dingtalk-id", "receiver-user-ids", "recipient-user-ids", "robot", "robot-code", "staff-id", "staff-ids", "status", "title", "user", "user-id", "user-ids"},
+	},
+	{
+		CLIPath: "ding message confirm",
+		Aliases: map[string]string{
+			"id":           "ding-id",
+			"open-ding-id": "ding-id",
+		},
 	},
 	{
 		CLIPath: "ding message receiver-status",
@@ -6976,7 +6995,7 @@ var generatedParamAliases = []ParamAliasEntry{
 			"doc":         "node",
 			"document-id": "node",
 		},
-		Blocked: []string{"comment-id", "comment-key", "dentry-id", "folder", "folder-id", "job-id", "name", "parent-id", "revision", "role", "space-id", "task-id", "template-id", "version", "workspace", "workspace-id"},
+		Blocked: []string{"comment-id", "comment-key", "dentry-id", "folder", "folder-id", "job-id", "name", "revision", "role", "space-id", "task-id", "template-id", "version", "workspace", "workspace-id"},
 	},
 	{
 		CLIPath: "doc block update",
@@ -7420,10 +7439,7 @@ var generatedParamAliases = []ParamAliasEntry{
 			"save-path":          "output",
 			"storage-space-id":   "space-id",
 		},
-		Hints: map[string]string{
-			"output-dir": "下载到目录请用 --output ./downloads/，末尾的 / 表示目录。路径不存在且末尾没有 / 时，按目标文件路径处理。",
-		},
-		Blocked: []string{"content-file", "dentry-id", "doc", "doc-id", "document-id", "document-url", "file", "file-path", "folder", "folder-id", "id", "knowledge-base-id", "name", "output-dir", "space", "url", "wiki-workspace-id", "workspace", "workspace-id"},
+		Blocked: []string{"content-file", "dentry-id", "doc", "doc-id", "document-id", "document-url", "file", "file-path", "folder", "folder-id", "id", "knowledge-base-id", "name", "space", "url", "wiki-workspace-id", "workspace", "workspace-id"},
 	},
 	{
 		CLIPath: "drive +find-file",
@@ -7478,11 +7494,13 @@ var generatedParamAliases = []ParamAliasEntry{
 			"next-cursor":        "cursor",
 			"next-page-token":    "cursor",
 			"next-token":         "cursor",
+			"node":               "folder",
 			"node-id":            "folder",
 			"order-direction":    "order",
 			"order-field":        "order-by",
 			"page-size":          "limit",
 			"page-token":         "cursor",
+			"parent":             "folder",
 			"parent-folder-id":   "folder",
 			"parent-id":          "folder",
 			"parent-node-id":     "folder",
@@ -9072,6 +9090,7 @@ var generatedParamAliases = []ParamAliasEntry{
 	{
 		CLIPath: "minutes +list-all",
 		Aliases: map[string]string{
+			"end-time":        "end",
 			"keyword":         "query",
 			"keywords":        "query",
 			"max-pages":       "page-limit",
@@ -9086,20 +9105,20 @@ var generatedParamAliases = []ParamAliasEntry{
 			"q":               "query",
 			"search-word":     "query",
 			"size":            "limit",
+			"start-time":      "start",
 			"take":            "limit",
 			"top":             "limit",
 		},
 		Hints: map[string]string{
-			"end":   "按时间筛选请用 dws minutes +search --scope all --start <RFC3339> --end <RFC3339>",
 			"max":   "每页条数用 --limit，翻页上限用 --page-all --page-limit <页数>",
-			"start": "按时间筛选请用 dws minutes +search --scope all --start <RFC3339> --end <RFC3339>",
 			"until": "按时间筛选请用 dws minutes +search --scope all --start <RFC3339> --end <RFC3339>",
 		},
-		Blocked: []string{"count", "end", "max", "name", "offset", "page", "start", "subject", "text", "title", "until"},
+		Blocked: []string{"count", "max", "name", "offset", "page", "subject", "text", "title", "until"},
 	},
 	{
 		CLIPath: "minutes +list-mine",
 		Aliases: map[string]string{
+			"end-time":        "end",
 			"keyword":         "query",
 			"keywords":        "query",
 			"max-pages":       "page-limit",
@@ -9114,16 +9133,15 @@ var generatedParamAliases = []ParamAliasEntry{
 			"q":               "query",
 			"search-word":     "query",
 			"size":            "limit",
+			"start-time":      "start",
 			"take":            "limit",
 			"top":             "limit",
 		},
 		Hints: map[string]string{
-			"end":   "按时间筛选请用 dws minutes +search --scope mine --start <RFC3339> --end <RFC3339>",
 			"max":   "每页条数用 --limit，翻页上限用 --page-all --page-limit <页数>",
-			"start": "按时间筛选请用 dws minutes +search --scope mine --start <RFC3339> --end <RFC3339>",
 			"until": "按时间筛选请用 dws minutes +search --scope mine --start <RFC3339> --end <RFC3339>",
 		},
-		Blocked: []string{"count", "end", "max", "name", "offset", "page", "start", "subject", "text", "title", "until"},
+		Blocked: []string{"count", "max", "name", "offset", "page", "subject", "text", "title", "until"},
 	},
 	{
 		CLIPath: "minutes +list-shared",
@@ -10062,6 +10080,7 @@ var generatedParamAliases = []ParamAliasEntry{
 	{
 		CLIPath: "todo +get-related-tasks",
 		Aliases: map[string]string{
+			"limit":       "max-items",
 			"roles":       "role-types",
 			"todo-status": "status",
 		},
@@ -10159,7 +10178,10 @@ var generatedParamAliases = []ParamAliasEntry{
 			"due-time": "due",
 			"todo-id":  "task-id",
 		},
-		Blocked:   []string{"attachment-id", "comment-id", "due-date-offset", "id", "ids", "open-task-id", "parent-id", "plan-finish-date-end", "plan-finish-date-start", "plan-finish-end", "plan-finish-start", "remind-at", "reminder-at", "reminder-time", "reminder-time-stamp", "task-ids", "todo-ids"},
+		Hints: map[string]string{
+			"done": "完成待办请用 dws todo +complete --task-id <ID>，重新打开请用 dws todo +reopen --task-id <ID>。",
+		},
+		Blocked:   []string{"attachment-id", "comment-id", "done", "due-date-offset", "id", "ids", "open-task-id", "parent-id", "plan-finish-date-end", "plan-finish-date-start", "plan-finish-end", "plan-finish-start", "remind-at", "reminder-at", "reminder-time", "reminder-time-stamp", "task-ids", "todo-ids"},
 		Ambiguous: []string{"task"},
 	},
 	{

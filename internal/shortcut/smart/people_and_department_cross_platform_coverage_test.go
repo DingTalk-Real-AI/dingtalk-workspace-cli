@@ -61,6 +61,35 @@ func TestCrossPlatformCoverageSmartWritePreviewsShowVerifiedPerson(t *testing.T)
 	}
 }
 
+func TestCrossPlatformCoverageBookInviteeProfileIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		model    string
+		category apperrors.Category
+		reason   string
+		exit     int
+	}{
+		{"not found", `{"depts":null,"labels":null,"orgId":null,"positions":null}`, apperrors.CategoryValidation, "resolution_not_found", 3},
+		{"different ID", `{"orgUserId":"other"}`, apperrors.CategoryAPI, "identity_mismatch", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{
+				"contact/search_contact_by_key_word": {{text: `{"success":true,"result":[]}`}},
+				"contact/get_user_info_by_user_ids":  {{text: `{"success":true,"result":[{"orgEmployeeModel":` + tc.model + `}]}`}},
+			}}
+			_, raw, err := runCalendarSmartCLI(t, caller, "calendar", "+book", "--title", "fixture",
+				"--start", smartCoverageStart, "--end", smartCoverageEnd, "--with", "nonexistent_uid", "--dry-run")
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.Category != tc.category || typed.Reason != tc.reason || typed.ExitCode() != tc.exit {
+				t.Fatalf("got %#v, want %s/%s exit %d", err, tc.category, tc.reason, tc.exit)
+			}
+			if raw != "" || len(caller.calls) != 2 || caller.counts["contact/get_user_info_by_user_ids"] != 1 {
+				t.Fatalf("unexpected preview or calls: output=%q calls=%#v", raw, caller.calls)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageSmartWritePreviewsRejectUnreadableProfile(t *testing.T) {
 	for _, tc := range []struct {
 		name string

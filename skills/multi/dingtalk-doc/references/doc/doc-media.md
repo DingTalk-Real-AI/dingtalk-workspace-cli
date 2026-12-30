@@ -30,7 +30,8 @@ dws doc +background-delete --node <DOC_ID> --format json
 
 ## 表格单元格内附件
 
-- 表格单元格中插入的附件在 Markdown 读取与 element 格式块列表中会塌缩为占位文本，`+fetch`/`doc read` 正文与 `block list` 都拿不到其 resourceId。
+- 表格单元格中插入的附件在 Markdown 读取与 element 格式块列表中会塌缩为占位文本，`+fetch`/`doc read` 正文与顶层 `block list` 都拿不到其 resourceId。
+- 深层嵌套链接可用 `block list --parent-id` 逐层下钻：table→tableRow→tableCell→段落，下钻用默认格式读取单元格内 hetu 附件节点的 `id/name/url`（自研文档链接等）；`--content-format jsonml` 不能与 `--parent-id` 同用（服务端不支持，CLI 会在请求前拒绝）。该路径依赖服务端 parentId 能力生效；网关未注册 parentId 时传参会被忽略、仍返回顶层块，此时回退 `+media-list`——它只是发现可下载媒体（resourceId）的替代路径，不等价于回读原 hetu 链接的 `id/url`。
 - 这类附件必须用 `+media-list` 发现：它同时扫描正文与表格单元格内嵌卡片，返回行中 `location: table-cell` 表示该资源位于表格内。
 - 单元格卡片的 `metadata.id`、卡片 `uuid` 和块 `uuid` 都不是 resourceId；只有返回行的 `resourceId` 字段可用于 `+media-download`/`+media-preview`。误用这些 UUID 会导致服务端 internalError。
 

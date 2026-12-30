@@ -14,7 +14,7 @@ import (
 func TestCrossPlatformCoverageConnectUnknownCommandOnlyPointsToHelp(t *testing.T) {
 	for _, token := range []string{"bind", "rebind", "statrus", "unknown-action"} {
 		t.Run(token, func(t *testing.T) {
-			root := NewRootCommand()
+			root := newDingTalkTagTrialTestRoot()
 			_, err := pipeline.RunPreParseArgs(root, newPipelineEngine(), []string{"dingtalk-tag", "connect", token, "--obsolete-flag", "value"})
 			var typed *apperrors.Error
 			if !errors.As(err, &typed) || typed.Reason != "unknown_subcommand" {

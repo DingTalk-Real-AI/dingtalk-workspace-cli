@@ -73,6 +73,40 @@ func TestCrossPlatformCoverageRoleMemberUIDBoundaries(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRoleMemberGenericGroupIDs(t *testing.T) {
+	for _, id := range []string{
+		"group123", "gg:group123", "gg:gg@group123", "@group123", "gg@", "gg@  ",
+		"gg @group123", "gg@ group123", "gg@group\u3000123", "unknown@group123",
+		"team@group123", "team@001", "team@_1", "team@222_", "team@group_1", "team@0_1",
+		"team@-1_1", "team@+1_1", "team@9223372036854775808_1", "team@２２２_1",
+		"team@222_0", "team@222_6", "team@222_01", "team@222_1_", "team@222_1@x",
+	} {
+		t.Run(id, func(t *testing.T) {
+			members := []any{
+				map[string]any{"id": "12345", "memberType": "2"},
+				map[string]any{"id": id, "memberType": " 5 "},
+			}
+			err := NormalizeRoleMembers(members)
+			if err == nil || !strings.Contains(err.Error(), "--members[1].id") || !strings.Contains(err.Error(), "productCode@idInProduct") {
+				t.Fatalf("error = %v, want indexed virtual group ID format", err)
+			}
+		})
+	}
+
+	for _, id := range []string{
+		"gg@group123", "gg@group@domain", "conv@cidExample==", "cal@calendar@host", "cf@meeting-1",
+		"team@222_1", "team@002_2", "team@222_3", "team@222_4", "team@9223372036854775807_5",
+	} {
+		group := map[string]any{"id": " " + id + " ", "memberType": " 5 ", "memberIdBelongOrgId": float64(7)}
+		if err := NormalizeRoleMembers([]any{group}); err != nil {
+			t.Fatalf("valid group %q: %v", id, err)
+		}
+		if group["id"] != id || group["memberType"] != "5" || group["memberIdBelongOrgId"] != float64(7) {
+			t.Fatalf("group identity changed after trimming: %v", group)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageDashboardRootColumnsPreserveJSONType(t *testing.T) {
 	payload := func(version any, verified bool) map[string]any {
 		return map[string]any{"data": map[string]any{"baseId": "base", "dashboardId": "dashboard", "meta": map[string]any{
@@ -250,6 +284,36 @@ func TestCrossPlatformCoverageRootChartLayoutCoversAllCoordinateValidation(t *te
 	for _, value := range []any{int64(math.MaxInt64), json.Number("9223372036854775807"), float64(math.MaxInt64)} {
 		if _, err := requiredLayoutInteger(map[string]any{"x": value}, "x"); err == nil {
 			t.Fatalf("simulated 32-bit out-of-range value %T(%v) succeeded", value, value)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageValidateCreateRows(t *testing.T) {
+	for _, value := range []any{0, false, "", []any{}, map[string]any{"nested": nil}} {
+		cells := map[string]any{"unknown": value, "optional": nil}
+		if err := ValidateCreateRows([]any{map[string]any{"cells": cells}}, false); err != nil || len(cells) != 2 {
+			t.Fatalf("non-null value %v was rejected or mutated: %v", value, err)
+		}
+	}
+	if err := ValidateCreateRows(nil, false); err == nil {
+		t.Fatal("empty input accepted")
+	}
+	update := map[string]any{"recordId": "r", "cells": map[string]any{"f": nil}}
+	if err := ValidateCreateRows([]any{update}, true); err != nil {
+		t.Fatalf("null must preserve update fields: %v", err)
+	}
+	if err := ValidateCreateRows([]any{update}, false); err == nil {
+		t.Fatal("recordId must not bypass create-only validation")
+	}
+	for _, row := range []any{
+		nil, map[string]any{}, map[string]any{"cells": map[string]any{}},
+		map[string]any{"recordId": " ", "cells": map[string]any{"f": nil, "g": nil}},
+		map[string]any{"id": "r", "cells": map[string]any{"f": 1}},
+		map[string]any{"recordId": " ", "record_id": "r", "cells": map[string]any{"f": 1}},
+		map[string]any{"recordId": 1, "cells": map[string]any{"f": 1}},
+	} {
+		if err := ValidateCreateRows([]any{update, row}, true); err == nil || !strings.Contains(err.Error(), "records[1]") {
+			t.Fatalf("expected original input index for %v, got %v", row, err)
 		}
 	}
 }
