@@ -229,7 +229,10 @@ func TestCrossPlatformCoverageOACompatibilityListSchemaPreservesPublishedPropert
 	}{
 		{declaration: PendingApprovals, want: map[string]string{"limit": ""}},
 		{declaration: DoneApprovals, want: map[string]string{"limit": ""}},
-		{declaration: MyInitiated, want: map[string]string{"query": "query", "page": "", "limit": ""}},
+		{declaration: MyInitiated, want: map[string]string{
+			"query": "query", "page": "", "limit": "",
+			"start": "createTimeFrom", "end": "createTimeTo",
+		}},
 	}
 	for _, test := range tests {
 		got := make(map[string]string, len(test.declaration.Contract.Parameters))
