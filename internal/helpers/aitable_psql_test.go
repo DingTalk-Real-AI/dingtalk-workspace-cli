@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
@@ -144,6 +147,138 @@ func TestCrossPlatformCoverageAitablePsqlExecuteExpanded(t *testing.T) {
 	}
 	if _, exists := caller.calls[0].args["tableId"]; exists {
 		t.Fatalf("execute should not send tableId: %#v", caller.calls[0])
+	}
+}
+
+func TestCrossPlatformCoverageAitablePsqlDiagnosticScope(t *testing.T) {
+	ctx := context.WithValue(t.Context(), pgDiagnosticKey{}, true)
+	for _, tool := range []string{"otable_pg_list_tables", "otable_pg_describe_table"} {
+		if !IsAitablePsqlDiagnostic(ctx, "aitable", tool) || IsAitablePsqlDiagnostic(t.Context(), "aitable", tool) ||
+			IsAitablePsqlDiagnostic(ctx, "other", tool) {
+			t.Fatalf("unexpected diagnostic scope for %s", tool)
+		}
+	}
+	for _, tool := range []string{"otable_pg_execute", "record_upsert", "unknown"} {
+		if IsAitablePsqlDiagnostic(ctx, "aitable", tool) {
+			t.Fatalf("unexpected diagnostic tool %s", tool)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageAitablePsqlQueryDiagnostics(t *testing.T) {
+	t.Cleanup(i18n.PushLang("zh"))
+	const failure = `{"status":"error","error":{"message":"Invalid PostgreSQL query"},"data":{"rows":[["private"]]}}`
+	const tables = `{"data":[{"tableId":"a","tableName":"orders","description":"private"},{"tableId":"b","tableName":"项目 表"}]}`
+	const schema = `{"data":{"tableId":"b","tableName":"项目 表","columns":[{"columnName":"名称","pgType":"text","description":"private"},{"columnName":"负责人_id","pgType":"text[]"}],"rows":[["private"]]}}`
+	for _, tc := range []struct {
+		name, sql, check, hint string
+	}{
+		{"table", "SELECT bad_col FROM bad_table", "table", "表名"},
+		{"column", `SELECT bad_col FROM "项目 表"`, "column", "列名"},
+		{"keyword", `SELEC "名称" FROM "项目 表"`, "syntax", "语法"},
+		{"known column", `select 名称 from "项目 表" WHRE 1=0`, "syntax", "语法"},
+		{"literal and comment", `SELECT 'FROM orders' /* FROM orders */ FROM "项目 表" WHRE 1=0`, "syntax", "语法"},
+		{"multiple columns", `SELECT 名称, bad_col FROM "项目 表"`, "metadata", "核对表名和列名"},
+		{"filter", `SELECT 名称 FROM "项目 表" WHERE bad_col = 1`, "metadata", "核对表名和列名"},
+		{"alias and filter", `SELECT * FROM "项目 表" whre WHERE whre.bad_col = 1`, "metadata", "核对表名和列名"},
+		{"ambiguous", `SELECT 名称 FROM "项目 表"`, "metadata", "核对表名和列名"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
+				{result: textToolResult(failure)}, {result: textToolResult(tables)}, {result: textToolResult(schema)},
+			}}
+			out, err := runPsqlCLI(t, caller, "-d", "base1", "-c", tc.sql)
+			var api *apperrors.Error
+			if out != "" || !errors.As(err, &api) || api.ExitCode() != 1 || api.Message != "otable_pg_execute: Invalid PostgreSQL query" {
+				t.Fatalf("output %q, error %v", out, err)
+			}
+			want := map[string]any{"check": tc.check, "available_tables": []string{"orders", "项目 表"}}
+			calls := []aitableTestCall{
+				{server: "aitable", tool: "otable_pg_execute", args: map[string]any{"baseId": "base1", "sql": tc.sql, "limit": 200, "timeoutSeconds": 30}},
+				{server: "aitable", tool: "otable_pg_list_tables", args: map[string]any{"baseId": "base1"}},
+			}
+			if tc.check != "table" {
+				want["matched_table"] = "项目 表"
+				want["available_columns"] = []string{"名称", "负责人_id"}
+				calls = append(calls, aitableTestCall{server: "aitable", tool: "otable_pg_describe_table",
+					args: map[string]any{"baseId": "base1", "tableId": "b", "allProperties": true}})
+			}
+			if !reflect.DeepEqual(api.Details["psql"], want) || !reflect.DeepEqual(caller.calls, calls) ||
+				!strings.Contains(api.Hint, tc.hint) || !strings.Contains(api.Hint, "orders") ||
+				(tc.check != "table" && !strings.Contains(api.Hint, "负责人_id")) || strings.Contains(api.Hint, "private") {
+				t.Fatalf("error %v, hint %q, details %#v, calls %#v", err, api.Hint, api.Details, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAitablePsqlDiagnosticFallback(t *testing.T) {
+	original := apperrors.NewAPI("Invalid SQL query", apperrors.WithHint("original hint"),
+		apperrors.WithDetails(map[string]any{"requestId": "trace"}))
+	list := recordQueryE2EStep{result: textToolResult(`{"data":[{"tableId":"a","tableName":"orders"}]}`)}
+	failed := recordQueryE2EStep{err: errors.New("metadata unavailable")}
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		err   error
+		extra []recordQueryE2EStep
+	}{
+		{"list failed", nil, original, []recordQueryE2EStep{failed}},
+		{"invalid list", nil, original, []recordQueryE2EStep{{result: textToolResult(`{"data":{}}`)}}},
+		{"invalid name", nil, original, []recordQueryE2EStep{{result: textToolResult(`{"data":[{"tableId":"a","tableName":["private"]}]}`)}}},
+		{"ambiguous", nil, original, []recordQueryE2EStep{{result: textToolResult(`{"data":[{"tableId":"a","tableName":"orders"},{"tableId":"b","tableName":"orders"}]}`)}}},
+		{"describe failed", nil, original, []recordQueryE2EStep{list, failed}},
+		{"wrong table", nil, original, []recordQueryE2EStep{list, {result: textToolResult(`{"data":{"tableId":"b","tableName":"orders","columns":[]}}`)}}},
+		{"invalid column", nil, original, []recordQueryE2EStep{list, {result: textToolResult(`{"data":{"tableId":"a","tableName":"orders","columns":[{"columnName":{"row":"private"}}]}}`)}}},
+		{"permission", nil, apperrors.NewAuth("Invalid PostgreSQL query"), nil},
+		{"unrelated", nil, apperrors.NewAPI("permission denied"), nil},
+		{"timeout", nil, context.DeadlineExceeded, nil},
+		{"list mode", []string{"-l"}, original, nil},
+		{"describe mode", []string{"-t", "a"}, original, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := tc.args
+			if args == nil {
+				args = []string{"-c", "SELECT bad FROM orders"}
+			}
+			caller := &recordQueryE2ECaller{steps: append([]recordQueryE2EStep{{err: tc.err}}, tc.extra...)}
+			out, err := runPsqlCLI(t, caller, append([]string{"-d", "base1"}, args...)...)
+			if err != tc.err || out != "" || len(caller.calls) != len(caller.steps) {
+				t.Fatalf("output %q, error %v, calls %#v", out, err, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAitablePsqlFilterError(t *testing.T) {
+	t.Cleanup(i18n.PushLang("en"))
+	caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
+		{err: apperrors.NewAPI(`column "syntax error" does not exist`)},
+		{result: textToolResult(`{"data":[{"tableId":"a","tableName":"orders"}]}`)},
+		{result: textToolResult(`{"data":{"tableId":"a","tableName":"orders","columns":[{"columnName":"amount"}]}}`)},
+	}}
+	_, err := runPsqlCLI(t, caller, "-d", "base1", "-c", `SELECT amount FROM orders WHERE "syntax error" = 1`)
+	var api *apperrors.Error
+	if !errors.As(err, &api) || !strings.Contains(api.Hint, "Check the table and column names") ||
+		!strings.Contains(api.Hint, "amount") || strings.Contains(api.Hint, "syntax") {
+		t.Fatalf("filter error %v", err)
+	}
+}
+
+func TestCrossPlatformCoverageAitablePsqlDiagnosticKeepsServerError(t *testing.T) {
+	t.Cleanup(i18n.PushLang("en"))
+	original := apperrors.NewValidation("syntax error at or near SELECT", apperrors.WithHint("server hint"),
+		apperrors.WithDetails(map[string]any{"requestId": "trace"})).(*apperrors.Error)
+	caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
+		{err: original}, {result: textToolResult(`{"data":[{"tableId":"a","tableName":"orders"}]}`)},
+	}}
+	_, err := runPsqlCLI(t, caller, "-d", "base1", "-c", "SELEC 1")
+	var got *apperrors.Error
+	if !errors.As(err, &got) || got.ExitCode() != original.ExitCode() || got.Message != original.Message ||
+		got.Details["requestId"] != "trace" || !strings.Contains(got.Hint, "server hint") || !strings.Contains(got.Hint, "orders") ||
+		!strings.Contains(got.Hint, "SQL keywords and syntax") ||
+		original.Hint != "server hint" || len(original.Details) != 1 || len(caller.calls) != 2 {
+		t.Fatalf("diagnosed error %#v, original %#v, calls %#v", got, original, caller.calls)
 	}
 }
 

@@ -33,6 +33,7 @@ import (
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
@@ -872,7 +873,8 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		patRegion = *knownRegion
 	}
 
-	singleRecordPage := aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool)
+	singleRecordPage := aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool) ||
+		helpers.IsAitablePsqlDiagnostic(ctx, invocation.CanonicalProduct, invocation.Tool)
 	retryAuth := func(err error) (executor.Result, error, bool) {
 		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth || singleRecordPage)
 	}

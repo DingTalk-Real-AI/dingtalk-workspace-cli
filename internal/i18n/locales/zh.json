@@ -328,5 +328,11 @@
   "--node 的兼容别名": "--node 的兼容别名",
   "查询文档的一级块元素列表，支持按位置范围和块类型过滤。\n传入 --parent-id 时改为查询该父节点的直接子节点（table→tableRow→tableCell→段落逐层下钻），\n可读取表格单元格内附件等深层嵌套结构；下钻用默认格式，--content-format jsonml 不能与 --parent-id 同用；\n依赖服务端 list_document_blocks 的 parentId 能力。": "查询文档的一级块元素列表，支持按位置范围和块类型过滤。\n传入 --parent-id 时改为查询该父节点的直接子节点（table→tableRow→tableCell→段落逐层下钻），\n可读取表格单元格内附件等深层嵌套结构；下钻用默认格式，--content-format jsonml 不能与 --parent-id 同用；\n依赖服务端 list_document_blocks 的 parentId 能力。",
   "--parent-id 不能与 --content-format jsonml 同用：服务端 list_document_blocks 不支持 parentId+jsonml 组合；逐层下钻请省略 --content-format 或使用 element": "--parent-id 不能与 --content-format jsonml 同用：服务端 list_document_blocks 不支持 parentId+jsonml 组合；逐层下钻请省略 --content-format 或使用 element",
-  "父节点块 UUID: 查询该父节点的直接子节点（table→tableRow→tableCell 逐层下钻）": "父节点块 UUID: 查询该父节点的直接子节点（table→tableRow→tableCell 逐层下钻）"
+  "父节点块 UUID: 查询该父节点的直接子节点（table→tableRow→tableCell 逐层下钻）": "父节点块 UUID: 查询该父节点的直接子节点（table→tableRow→tableCell 逐层下钻）",
+  "请检查 SQL 关键字和语法。": "请检查 SQL 关键字和语法。",
+  "请核对表名和列名。": "请核对表名和列名。",
+  "请核对 FROM 中的表名。": "请核对 FROM 中的表名。",
+  "请核对 SELECT 中的列名。": "请核对 SELECT 中的列名。",
+  "表 %q 的可用列名 %q。": "表 %q 的可用列名 %q。",
+  "可用表名 %q。": "可用表名 %q。"
 }

@@ -328,5 +328,11 @@
   "--node 的兼容别名": "Compatibility alias for --node",
   "查询文档的一级块元素列表，支持按位置范围和块类型过滤。\n传入 --parent-id 时改为查询该父节点的直接子节点（table→tableRow→tableCell→段落逐层下钻），\n可读取表格单元格内附件等深层嵌套结构；下钻用默认格式，--content-format jsonml 不能与 --parent-id 同用；\n依赖服务端 list_document_blocks 的 parentId 能力。": "List top-level blocks of a document, with optional position-range and block-type filters.\nWith --parent-id, list the direct children of that parent block instead (drill down table→tableRow→tableCell→paragraph),\nreading deeply nested structures such as attachments inside table cells; drill-down uses the default format and --content-format jsonml cannot be combined with --parent-id;\nrequires server-side parentId support in list_document_blocks.",
   "--parent-id 不能与 --content-format jsonml 同用：服务端 list_document_blocks 不支持 parentId+jsonml 组合；逐层下钻请省略 --content-format 或使用 element": "--parent-id cannot be combined with --content-format jsonml: server-side list_document_blocks does not support parentId+jsonml; omit --content-format or use element for drill-down",
-  "父节点块 UUID: 查询该父节点的直接子节点（table→tableRow→tableCell 逐层下钻）": "Parent block UUID: list the direct children of this parent block (drill down table→tableRow→tableCell)"
+  "父节点块 UUID: 查询该父节点的直接子节点（table→tableRow→tableCell 逐层下钻）": "Parent block UUID: list the direct children of this parent block (drill down table→tableRow→tableCell)",
+  "请检查 SQL 关键字和语法。": "Check the SQL keywords and syntax.",
+  "请核对表名和列名。": "Check the table and column names.",
+  "请核对 FROM 中的表名。": "Check the table name in FROM.",
+  "请核对 SELECT 中的列名。": "Check the column name in SELECT.",
+  "表 %q 的可用列名 %q。": "Available columns in %q are %q.",
+  "可用表名 %q。": "Available tables are %q."
 }
