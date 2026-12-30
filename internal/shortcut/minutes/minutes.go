@@ -18,12 +18,16 @@ package minutes
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/minutesdata"
@@ -36,6 +40,11 @@ import (
 const listeningNoteCmdTool = "执行听记指令-发起AI听记录音"
 
 // ── list ────────────────────────────────────────────────────────────────────
+
+var (
+	minutesListStart = shortcut.Flag{Name: "start", Type: shortcut.FlagString, Desc: i18n.T("创建时间下限（别名 --start-time），支持 13 位毫秒时间戳、YYYY-MM-DD、本地日期时间或 RFC3339，与 --days 互斥")}
+	minutesListEnd   = shortcut.Flag{Name: "end", Type: shortcut.FlagString, Desc: i18n.T("创建时间上限（别名 --end-time），格式同 --start，纯日期包含本地当天，与 --days 互斥")}
+)
 
 var ListMine = shortcut.Shortcut{
 	OutputRollout: output.RolloutUnifiedActive,
@@ -75,11 +84,12 @@ var ListMine = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字筛选"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数，必须大于 0"},
+		shortcut.LookbackDaysFlag(), minutesListStart, minutesListEnd,
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "分页 token (首页留空)"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动读取该范围全部分页。" + minutesPageLimitRule},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "自动翻页上限，必须大于 0。" + minutesPageLimitRule},
 	},
-	Constraints: minutesListConstraints(false),
+	Constraints: minutesTimedListConstraints(false),
 	Tips:        []string{`dws minutes +list-mine --query "周会" --limit 10`},
 	Validate:    validateMinutesList,
 	Execute: func(rt *shortcut.RuntimeContext) error {
@@ -175,23 +185,28 @@ var ListAll = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字筛选"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数，必须大于 0"},
-		shortcut.LookbackDaysFlag(),
+		shortcut.LookbackDaysFlag(), minutesListStart, minutesListEnd,
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "单端点预览的分页 token；不能与 --page-all 同用"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "分别追完 mine/shared 并合并 accessible 全集。" + minutesPageLimitRule},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "每个范围的自动翻页上限，必须大于 0。" + minutesPageLimitRule},
 	},
-	Constraints: minutesListConstraints(true),
+	Constraints: minutesTimedListConstraints(true),
 	Tips:        []string{`dws minutes +list-all --query "周会" --page-all`},
 	Validate:    validateMinutesList,
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		if rt.Bool("page-all") {
-			return callAccessibleList(rt, minutesLookbackParams(rt))
-		}
 		return callList(rt, "all", "noLimit")
 	},
 }
 
 const minutesPageLimitRule = "--page-limit 仅与 --page-all 一起使用"
+
+func minutesTimedListConstraints(accessible bool) []shortcut.Constraint {
+	return append(minutesListConstraints(accessible),
+		shortcut.Constraint{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "start"}, PresenceOnly: true},
+		shortcut.Constraint{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "end"}, PresenceOnly: true},
+		shortcut.Constraint{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "开始时间不能晚于结束时间"},
+	)
+}
 
 func minutesListConstraints(accessible bool) []shortcut.Constraint {
 	constraints := []shortcut.Constraint{
@@ -228,6 +243,44 @@ func minutesLookbackParams(rt *shortcut.RuntimeContext) map[string]any {
 	return params
 }
 
+func minutesListBound(flag, value string) (int64, error) {
+	if len(value) == 13 {
+		if ms, err := strconv.ParseUint(value, 10, 64); err == nil {
+			return int64(ms), nil
+		}
+	}
+	// Keep the calendar date in UTC until we resolve the local boundary.
+	// Parsing straight into time.Local can normalize a missing midnight to yesterday.
+	if day, err := time.Parse(time.DateOnly, value); err == nil {
+		if flag == "end" {
+			return minutesListDayStart(day.AddDate(0, 0, 1), time.Local).UnixMilli() - 1, nil
+		}
+		return minutesListDayStart(day, time.Local).UnixMilli(), nil
+	}
+	instant, _, err := shortcut.ParseLocalSearchTime(flag, value)
+	if err != nil {
+		return 0, apperrors.NewValidation(i18n.Tf("--%s 必须是 13 位毫秒时间戳、YYYY-MM-DD、本地日期时间或 RFC3339 时间", flag))
+	}
+	return instant.UnixMilli(), nil
+}
+
+// Visit offset intervals in order so a repeated midnight resolves to the first one.
+func minutesListDayStart(day time.Time, loc *time.Location) time.Time {
+	cursor := day.AddDate(0, 0, -1).In(loc)
+	for {
+		_, offset := cursor.Zone()
+		midnight := day.Add(-time.Duration(offset) * time.Second).In(loc)
+		if midnight.Before(cursor) {
+			return cursor // A forward jump skipped midnight.
+		}
+		_, next := cursor.ZoneBounds()
+		if next.IsZero() || !next.After(cursor) || midnight.Before(next) {
+			return midnight
+		}
+		cursor = next
+	}
+}
+
 type minutesListCollection struct {
 	Rows              []map[string]any
 	Pages             int
@@ -244,6 +297,26 @@ type minutesListCollection struct {
 // merges mine+shared.
 func callList(rt *shortcut.RuntimeContext, scope, belonging string) error {
 	base := minutesLookbackParams(rt)
+	if rt.Changed("start") {
+		start, err := minutesListBound("start", rt.Str("start"))
+		if err != nil {
+			return err
+		}
+		base["createTimeStart"] = float64(start)
+	}
+	if rt.Changed("end") {
+		end, err := minutesListBound("end", rt.Str("end"))
+		if err != nil {
+			return err
+		}
+		if start, ok := base["createTimeStart"].(float64); ok && start > float64(end) {
+			return apperrors.NewValidation(i18n.T("--end 不能早于 --start"))
+		}
+		base["createTimeEnd"] = float64(end)
+	}
+	if scope == "all" && rt.Bool("page-all") {
+		return callAccessibleList(rt, base)
+	}
 	base["belongingConditionId"] = belonging
 	base["maxResults"] = rt.Int("limit")
 	if rt.Changed("query") {
@@ -257,14 +330,34 @@ func callList(rt *shortcut.RuntimeContext, scope, belonging string) error {
 		result.Complete = false
 	}
 	payload := minutesListPayload(scope, result)
-	if scope == "all" && !rt.Bool("page-all") {
+	if scope == "all" {
 		next := "dws minutes +list-all --page-all"
 		if rt.Changed("days") {
 			next += fmt.Sprintf(" --days %d", rt.Int("days"))
 		}
+		for _, flag := range []string{"start", "end"} {
+			if rt.Changed(flag) {
+				next += fmt.Sprintf(" --%s %q", flag, rt.Str(flag))
+			}
+		}
+		if rt.Changed("query") {
+			next += " --query " + minutesListQueryArg(runtime.GOOS, rt.Str("query"))
+		}
+		if rt.Changed("limit") {
+			next += fmt.Sprintf(" --limit %d", rt.Int("limit"))
+		}
 		payload["nextAction"] = next
 	}
 	return outputMinutesListResult(rt, payload, result, err)
+}
+
+func minutesListQueryArg(goos, query string) string {
+	quoted := helpers.ShellQuoteArg(query)
+	// cmd.exe ignores POSIX single quotes and PowerShell can expand a leading @name.
+	if goos == "windows" && (quoted != query || strings.HasPrefix(query, "@")) {
+		return "REPLACE_QUERY"
+	}
+	return quoted
 }
 
 func callAccessibleList(rt *shortcut.RuntimeContext, extra map[string]any) error {

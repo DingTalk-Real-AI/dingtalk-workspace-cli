@@ -79,7 +79,7 @@ func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string 
 	case "list_suggested_event_times":
 		return `{"success":true,"result":{"recommendEventTimes":[]}}`
 	case "list_by_keyword_and_time_range":
-		return `{"success":true,"result":{"itemList":[{"taskUuid":"u1","startTime":1}]}}`
+		return `{"success":true,"result":{"itemList":[{"taskUuid":"u1","startTime":1}],"hasNext":false}}`
 	case "get_minutes_basic_info":
 		return `{"success":true,"result":{"taskUuid":"u1","title":"Fixture Minutes"}}`
 	case "get_minutes_transcription":
@@ -917,6 +917,22 @@ func TestCrossPlatformCoverageAttendanceListApproveUserAlias(t *testing.T) {
 		var conflict *pipeline.FlagConflictError
 		if !stderrors.As(err, &conflict) || conflict.Canonical != "users" || len(caller.calls) != 0 {
 			t.Fatalf("%v: want --users conflict before dispatch, got err=%v calls=%v", flags, err, caller.calls)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageMinutesListTimeAliases(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, leaf := range []string{"+list-all", "+list-mine"} {
+		assertParamAliasFinalPayloadEquivalent(t, "minutes "+leaf,
+			[]string{"minutes", leaf, "--start", "1795708800123", "--end", "2026-12-20"},
+			[]string{"minutes", leaf, "--start-time", "1795708800123", "--end-time=2026-12-20"})
+		for _, flag := range []string{"start", "end"} {
+			caller := &paramAliasCaptureCaller{}
+			_, err := executeParamAliasE2E(t, caller, "minutes", leaf, "--days", "2", "--"+flag+"-time", "2026-12-01")
+			if apperrors.ExitCode(err) != 3 || len(caller.calls) != 0 {
+				t.Fatalf("%s --days with --%s-time: err=%v calls=%v", leaf, flag, err, caller.calls)
+			}
 		}
 	}
 }
