@@ -1014,6 +1014,34 @@ func TestCrossPlatformCoverageMinutesListTimeAliases(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageDriveListFolderAliases(t *testing.T) {
+	for _, alias := range []string{"--node", "--parent"} {
+		t.Run(alias, func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			_, err := executeParamAliasE2E(t, caller, "drive", "+list", alias, "dir-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(caller.calls) != 1 || caller.calls[0].tool != "list_files" || caller.calls[0].args["parentId"] != "dir-1" {
+				t.Fatalf("expected one list_files call for dir-1, got %#v", caller.calls)
+			}
+		})
+	}
+
+	for _, flags := range [][]string{
+		{"--node", "dir-1", "--folder", "dir-2"},
+		{"--folder", "dir-1", "--parent", "dir-2"},
+		{"--node=dir-1", "--parent=dir-1"},
+	} {
+		caller := &paramAliasCaptureCaller{}
+		_, err := executeParamAliasE2E(t, caller, append([]string{"drive", "+list"}, flags...)...)
+		var conflict *pipeline.FlagConflictError
+		if !stderrors.As(err, &conflict) || conflict.Canonical != "folder" || len(caller.calls) != 0 {
+			t.Fatalf("%v: want folder conflict before dispatch, got err=%v calls=%#v", flags, err, caller.calls)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageParamAliasCanonicalConflictFailsBeforeRunE(t *testing.T) {
 	caller := &paramAliasCaptureCaller{}
 	for _, args := range [][]string{
