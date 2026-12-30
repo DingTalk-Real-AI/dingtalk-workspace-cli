@@ -29,7 +29,7 @@ const (
 	contextSourceMCPID = "10780"
 	contextScopeHeader = "x-dingtalk-context-set-ids"
 
-	contextCitationGuidance = "Agent 采用检索或回读结果作答时，空间名、文档引用、说明和追问都放正文。空一行，回复最后一行只写一次短注脚，使用 Markdown 引用块，保留行首的 > 和空格，不加斜体。混合来源时仅标明对应部分，未采纳结果时不标来源。\n\n> 检索结果来自【企业上下文】\n"
+	contextCitationGuidance = "Agent 采用检索或回读结果作答时，先用文字给出结论。在相关结论旁优先展示已核实的原文链接，用文档标题作链接文字。讲解操作时，优先在对应步骤下展示相关图片或图片链接，配一句图注。没有链接时给出文档名和已知章节，勿把 readRef 当成网址。\n\n空间名、文档引用、说明和追问都放正文。空一行，回复最后一行只写一次短注脚，使用 Markdown 引用块，保留行首的 > 和空格，不加斜体。混合来源时仅标明对应部分，未采纳结果时不标来源。\n\n> 检索结果来自【企业上下文】\n"
 	contextReplyGuidance    = contextCitationGuidance + "\n执行 EC 操作时按回执写一句引用注脚，如「> 已通过【企业上下文】提交上传」。受理不等于完成。多次调用合并为一条注脚。仅查看帮助、预览或调用失败时不加注脚。"
 
 	contextServiceFailureReportGuidance = "遇到服务错误时，Agent 应在当前任务目录生成 Markdown 执行报告并给出路径。记录 CLI 版本、环境、带时区的调用时间、脱敏命令、实际调用链路与失败阶段、错误码、脱敏后的原始错误信息和每次请求返回的 Trace ID。优先保留 --format json 回执中的 error.trace_id、error.upstream_code、error.stage 和 error.details.mcp_tool。链路按 dws ec → 已观察到的 MCP 工具 → 有证据的下游接口记录，未知环节标为未确认。Trace ID 缺失时写明未返回，并列出可取得的请求、空间或任务 ID。注明写请求是否发出、是否受理及回读结果；结果未确认时先只读核对原任务。报告去掉令牌、凭据、签名链接和无关正文。"
@@ -350,8 +350,19 @@ func (s contextSession) call(ctx context.Context, tool string, args map[string]a
 	case contextDatasetRefreshPolicyGetTool, contextDatasetRefreshPolicySetTool:
 		// OpenDev maps these outputs to top-level fields, including success.
 		payload, err = contextBusinessPayload(result)
-	case contextWikiRebuildTool, contextWikiRebuildStatusTool:
+	case contextWikiRebuildTool, contextWikiRebuildStatusTool,
+		contextWikiBuildChangesTool, contextWikiPageRevisionsTool, contextWikiPageRevisionTool, contextWikiPageDiffTool:
 		payload, err = contextWikiRebuildPayload(result)
+	case contextFaqListTool, contextFaqGetTool, contextFaqCreateTool, contextFaqUpdateTool,
+		contextFaqEnableTool, contextFaqDisableTool, contextFaqImportPreviewTool,
+		contextFaqImportCommitTool, contextFaqImportStatusTool,
+		contextTermListSpacesTool, contextTermListTool, contextTermListSpaceTermsTool,
+		contextTermGetTool, contextTermSaveTool, contextTermUpdateStatusTool,
+		contextTermDeleteTool, contextTermHistoryTool, contextTermImportPreviewTool,
+		contextTermImportConfirmTool, contextTermExportTool:
+		payload, err = contextFaqPayload(result)
+	case contextTermSetGlobalStatusTool, contextTermUpdateSpaceStatusTool:
+		payload, err = contextTermBooleanPayload(result)
 	default:
 		if isContextDQTool(tool) {
 			payload, err = contextDQPayload(result)
@@ -411,13 +422,13 @@ const contextFileQuickStart = `快速开始 · 导入一份本地资料并核对
   5. 遇到 INDEX_NOT_READY、CAPABILITY_DISABLED 或未找到目标文件的命中时，保留任务，不重复导入。核对同源后将该条 readRef 原样填入 READ_REF，回读 data.content（长文档建议加 --max-bytes 65536，局部定位可加 --match 与 --context-lines；search 与按引用 read 默认精简，需要完整字段时加 --detail full）：
      dws ec read --read-ref "$READ_REF" --max-bytes 65536 --format json
      需要按目录浏览已构建 Wiki 页面时，先用 dws ec tree --context-set "$SPACE_ID" --format json 取得 readRef，再交给 dws ec read --read-ref 回读。
-     partial_failure（退出码 7）保留已有候选与覆盖缺口，结合 data.succeeded[0].result 的 evidenceReview、sourceResults 和 errors 按目标判断是否足够。无权读取或无法核对同源时停止，不猜引用。
+     search 成功（退出码 0）读 data.evidence；部分覆盖有可用结果时返回 partial_failure（退出码 7），候选位于 data.succeeded[0].result.evidence。已有可用候选时优先核对原文，不把有结果解释为检索失败、不因部分覆盖反复重试，回复用户时不额外转述 partial 内部状态；仅整次零命中时才提示 RECALL_UNAVAILABLE。按 evidenceReview、sourceResults 和 errors 核对覆盖限制。失败时查看 error。无权读取或无法核对同源时停止，不猜引用。
 
   Skill  dingtalk-ec → 知识接入与检索流程（references/workflows.md）
   SPEC   ` + contextFindSpecReadCommand
 
 func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
-	guidance := contextScenarioRouting + "\n\n" + contextReplyGuidance + "\n\n" + contextDQGuidance + "\n\n" + contextCustomerGraphGuidance + "\n\n" + contextInitGuidance + "\n\n" + contextTenantRoutingGuidance + "\n\n" + contextUploadBatchGuidance + "\n\n" + contextFileReplaceGuidance + "\n\n" + contextServiceFailureReportGuidance
+	guidance := contextScenarioRouting + "\n\n" + contextReplyGuidance + "\n\n" + contextDQGuidance + "\n\n" + contextCustomerGraphGuidance + "\n\n" + contextFaqGuidance + "\n\n" + contextTermGuidance + "\n\n" + contextInitGuidance + "\n\n" + contextTenantRoutingGuidance + "\n\n" + contextUploadBatchGuidance + "\n\n" + contextFileReplaceGuidance + "\n\n" + contextChunksGuidance + "\n\n" + contextServiceFailureReportGuidance
 	contract.RegisterProductDecl(contract.ProductDecl{
 		ID: "ec",
 		HelpReferences: contract.HelpReferences{
@@ -473,7 +484,10 @@ func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
 	mountContextMaterials(root, runtime)
 	mountContextManagement(root, runtime)
 	mountContextWiki(root, runtime)
+	mountContextFaq(root, runtime)
+	mountContextTerm(root, runtime)
 	mountContextRetrieval(root, runtime)
+	mountContextChunks(root, runtime)
 	mountContextCustomerGraph(root, runtime)
 	mountContextDQ(root, runtime)
 	return root

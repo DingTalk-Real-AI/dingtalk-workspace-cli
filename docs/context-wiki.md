@@ -10,6 +10,10 @@
 ./dws ec read --context-set <空间ID> --page-id <页面ID> --view edit
 ./dws ec write --context-set <空间ID> --page-id <页面ID> --content @./page.md --dry-run
 ./dws ec wiki task status --context-set <空间ID> --page-id <页面ID> --task-id <编辑回执任务ID>
+./dws ec wiki build-changes --context-set <空间ID> --task-id <编译或重建任务ID> --format json
+./dws ec wiki revisions --context-set <空间ID> --page-id <页面ID> --format json
+./dws ec wiki revision --context-set <空间ID> --page-id <页面ID> --version 1 --format json
+./dws ec wiki diff --context-set <空间ID> --page-id <页面ID> --from 1 --to 2 --format json
 ```
 
 `ec wiki ls` 与 `ec wiki stat` 通过 `meta.pagination` 返回当前授权窗口的分页结果；`ec tree` 底层调用 `list_wiki`，支持 `--path` 下钻、`--limit`（默认 50，上限 100）和服务端 `--cursor` 续页，返回可直接交给 `ec read --read-ref` 的 `wiki://` 引用，空间未建 Wiki 时返回 `status=unavailable`、`reason=WIKI_NOT_BUILT`。页面读取需检查 `truncated` 或 `nextReadRef`，不能将截断正文再作为完整正文提交。

@@ -38,13 +38,13 @@ func newContextDQKnowledgeListCommand(runtime *contextRuntime) *cobra.Command {
 		Long: "按最近接触时间倒序分页查询本人「我的知识」清单（文档、AI听记、钉盘/IM文件、外链的元信息与阅读态，不含正文）。\n" +
 			"默认传 includeActions=false 以防触发 24 KiB 裁剪；仅需要推荐动作时加 --include-actions。\n" +
 			"查“我还没看过哪些资料 / 未读资料”时，严禁传 --read-state read，也不应只传 unread（群内已看过消息会标 seen），请传 --read-state unread,seen,opened_before,unknown 或省略后按状态分组。\n" +
-			"下一步：将返回的 data.items[].key 原样传给 dws ec dq knowledge get 或 update；续页传 --offset <data.nextOffset>。",
+			"下一步：将返回的 data.items[].key 原样传给 dws ec dq knowledge get 或 update；有下一页时保持筛选条件不变，传 --offset <meta.pagination.next_token> 续查。",
 		Example: "  " + example + "\n  dws ec dq knowledge ls --type doc,minutes,file --limit 20 --format json",
 		Flags: []corecmd.FlagSpec{
 			{Name: "type", Bind: "types", Kind: corecmd.KindStringSlice, Enum: contextDQKnowledgeTypes, Usage: "按知识类型筛选（doc|minutes|file|link），可重复或逗号分隔；查资料建议传 doc,minutes,file"},
 			{Name: "read-state", Bind: "readStates", Kind: corecmd.KindStringSlice, Usage: "按阅读状态筛选（9 态：unread,seen,opened_before,unknown,opened,replied,attended,responded,self；严禁传 read）"},
 			{Name: "limit", Bind: "limit", Kind: corecmd.KindInt, Usage: "每页条数，1～100（默认 20）"},
-			{Name: "offset", Bind: "offset", Kind: corecmd.KindInt, Usage: "分页偏移，0～10000（默认 0，续页传上一页的 data.nextOffset）"},
+			{Name: "offset", Bind: "offset", Kind: corecmd.KindInt, Usage: "分页偏移，0～10000（默认 0，续页传上一页的 meta.pagination.next_token）"},
 			{Name: "include-counts", Bind: "includeCounts", Kind: corecmd.KindBool, Usage: "是否返回各类型计数 data.countsByType（默认 false）"},
 			{Name: "include-actions", Bind: "includeActions", Kind: corecmd.KindBool, Default: "false", Usage: "是否附带推荐动作（默认 false 以防 24 KiB 裁剪；仅查建议动作时开启）"},
 		},

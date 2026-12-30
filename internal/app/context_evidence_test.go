@@ -30,7 +30,7 @@ func contextOriginalEvidence(t *testing.T, value any) map[string]any {
 	for _, v := range hits {
 		hit := v.(map[string]any)
 		if review, ok := hit["evidenceReview"].(map[string]any); ok {
-			if review["directText"] != false || review["partial"] != (data["status"] == "partial") {
+			if review["directText"] != false || review["partial"] != (data["status"] == "partial") || review["coverageState"] == nil {
 				t.Fatal(review)
 			}
 			delete(hit, "evidenceReview")
@@ -123,6 +123,40 @@ func TestCrossPlatformCoverageContextEvidenceFlow(t *testing.T) {
 	readRef = "rc1.next"
 	reply = map[string]any{"status": "complete", "kind": "raw", "hasMore": false, "content": "完", "location": map[string]any{"unit": "utf8_byte", "start": len(clause), "end": len(clause) + 3, "totalBytes": len(clause) + 3}}
 	check(run("校验续读版本", "read", "--read-ref", readRef), "raw", "fragment", true)
+	const shortCursor = "cur1_AbCdEfGhIjKlMnOpQrStUv"
+	readRef = shortCursor
+	reply = map[string]any{
+		"status":   "complete",
+		"kind":     "raw",
+		"hasMore":  false,
+		"content":  "完",
+		"version":  "private-digest",
+		"revision": "private-digest",
+		"location": map[string]any{"unit": "utf8_byte", "start": len(clause), "end": len(clause) + 3, "totalBytes": len(clause) + 3},
+	}
+	curBody := run("校验续读版本", "read", "--read-ref", shortCursor)
+	check(curBody, "raw", "fragment", true)
+	curReview := curBody["evidenceReview"].(map[string]any)
+	if curReview["versionBasis"] != "continuation" || curBody["version"] != nil || curBody["revision"] != nil {
+		t.Fatalf("cur1_ short cursor should set versionBasis=continuation and strip internal digests: %#v", curBody)
+	}
+	for _, tc := range []struct {
+		ref      string
+		item     map[string]any
+		wantBase string
+	}{
+		{shortCursor, map[string]any{"kind": "raw", "content": clause}, "continuation"},
+		{shortCursor, map[string]any{"kind": "wiki", "content": clause}, "continuation"},
+		{"rc1.next", map[string]any{"kind": "raw", "content": clause}, "continuation"},
+		{"wc1.next", map[string]any{"kind": "wiki", "content": clause}, "continuation"},
+		{"raw1.rule", map[string]any{"kind": "raw", "version": "v1", "content": clause}, "provided"},
+		{"cur2_unexpected", map[string]any{"kind": "raw", "content": clause}, "unknown"},
+	} {
+		got := contextEvidenceReview(contextReadTool, tc.item, tc.ref, false)
+		if got["versionBasis"] != tc.wantBase {
+			t.Fatalf("ref %q versionBasis = %v, want %q (%#v)", tc.ref, got["versionBasis"], tc.wantBase, got)
+		}
+	}
 	readRef = ref
 	legacy := contextEvidenceReview(contextReadTool, map[string]any{"kind": "raw", "version": "v1", "content": clause}, "raw1.rule", false)
 	if legacy["versionBasis"] != "provided" || legacy["coverage"] != "fragment" {

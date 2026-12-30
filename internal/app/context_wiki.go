@@ -45,7 +45,7 @@ var (
 )
 
 func mountContextWiki(root *cobra.Command, runtime *contextRuntime) {
-	wiki := contextGroup("wiki", "浏览 Wiki、按已保存规则重建 Wiki 或查询重建状态")
+	wiki := contextGroup("wiki", "浏览 Wiki、按已保存规则重建 Wiki、查询编译变更清单与页面历史/差异")
 	scope := corecmd.FlagSpec{Name: "context-set", Usage: "目标知识空间 ID (必填)", Required: true, MarkRequired: true, Trim: true, Bind: "contextSetId"}
 	version := corecmd.FlagSpec{Name: "version-token", Usage: "先前读取返回的原始版本标记", Trim: true, OmitEmpty: true, Bind: "versionToken"}
 	wikiID := corecmd.FlagSpec{Name: "wiki-id", Usage: "列表返回的 Wiki ID；省略按空间聚合", Trim: true, OmitEmpty: true, Bind: "wikiId"}
@@ -59,24 +59,29 @@ func mountContextWiki(root *cobra.Command, runtime *contextRuntime) {
 		newContextWikiReadCommand(runtime, "ec wiki stat", "wiki_get", contextWikiStatusTool, "读取 Wiki 构建和发布状态", append([]corecmd.FlagSpec{scope, wikiID, version, {Name: "view", Usage: "状态视图", Default: "status", Enum: []string{"status"}, Bind: "localView"}}, window...), "sources"),
 		newContextWikiRebuildCommand(runtime, false),
 		newContextWikiRebuildCommand(runtime, true),
+		newContextWikiBuildChangesCommand(runtime),
+		newContextWikiPageRevisionsCommand(runtime),
+		newContextWikiPageRevisionCommand(runtime),
+		newContextWikiPageDiffCommand(runtime),
 	)
-	readScope, readPage := scope, pageID
+	readScope, readPage, readVersion := scope, pageID, version
 	readScope.Required, readScope.MarkRequired, readScope.OmitEmpty = false, false, true
 	readPage.Required, readPage.MarkRequired, readPage.OmitEmpty = false, false, true
-	readScope.Usage = "按页面 ID 读取 Wiki 时必填的空间 ID"
-	readPage.Usage = "Wiki 目录返回的页面 ID，与 --context-set 同用"
+	readScope.Usage = "【按页面 ID 模式，与 --read-ref 互斥】读取或编辑 Wiki 页面时必填的空间 ID"
+	readPage.Usage = "【按页面 ID 模式，与 --read-ref 互斥】Wiki 页面 ID，须与 --context-set 同用"
+	readVersion.Usage = "【按页面 ID 模式，与 --read-ref 互斥】先前读取返回的原始版本标记"
 	root.AddCommand(
 		newContextWikiTreeCommand(runtime),
-		newContextWikiReadCommand(runtime, "ec read", "wiki_page_get", contextWikiPageTool, "读取 Wiki 页面或编辑任务结果", []corecmd.FlagSpec{
-			readScope, readPage, version,
-			{Name: "read-ref", Usage: "检索或目录返回的真实 readRef（wiki://、raw://），续读原样传入 nextReadRef（兼容 rc1.、wc1.）", Bind: "localReadRef", OmitEmpty: true},
-			{Name: "max-bytes", Usage: "按引用读取的 UTF-8 正文大小（1–65536 字节，默认 32768；长文档建议传 65536）", Kind: corecmd.KindInt, Default: strconv.Itoa(contextReadDefaultMaxBytes), Bind: "localMaxBytes"},
-			{Name: "detail", Usage: "按引用回读的输出细节：simple（默认精简；配 --match 仅返回命中及上下文）或 full（完整安全过滤字段及正文）", Default: contextDetailSimple, Enum: []string{contextDetailSimple, contextDetailFull}, Bind: "localDetail"},
-			{Name: "match", Usage: "在当前已授权回读的正文中本地字面定位（不自动扫库、不传给上游）；保留原始换行与行内空白", Bind: "localMatch", OmitEmpty: true},
-			{Name: "context-lines", Usage: "配合 --match 返回命中行前后上下文行数（0–20，默认 0）", Kind: corecmd.KindInt, Default: "0", Bind: "localContextLines"},
-			{Name: "view", Usage: "content 返回展示正文；edit 返回可编辑 Markdown 与页面类型", Default: "content", Enum: []string{"content", "edit"}, Bind: "localPageView"},
-			{Name: "max-content-length", Usage: "正文长度上限；仍须检查返回的 truncated", Kind: corecmd.KindInt, Default: "20000", Bind: "maxContentLength"},
-			{Name: "task-id", Usage: "兼容用法；查询编辑任务优先使用 ec wiki task status", Trim: true, OmitEmpty: true, Bind: "taskId"},
+		newContextWikiReadCommand(runtime, "ec read", "wiki_page_get", contextWikiPageTool, "按 readRef 读取原文或 Wiki 正文（支持分段续读），兼容按页面 ID 读取可编辑 Wiki", []corecmd.FlagSpec{
+			{Name: "read-ref", Usage: "【按引用模式，推荐】检索、目录或图谱返回的真实 readRef（wiki://、raw://）；续读原样传入 nextReadRef（优先短游标 cur1_，兼容 rc1.、wc1.；有效期 5 分钟，仅限 ec read 续读，过期返回 REF_EXPIRED 时需通过 ec search 或 ec tree 重新定位）", Bind: "localReadRef", OmitEmpty: true},
+			{Name: "max-bytes", Usage: "【按引用模式】单段 UTF-8 正文读取上限（1–65536 字节，默认 32768；长文档建议传 65536）", Kind: corecmd.KindInt, Default: strconv.Itoa(contextReadDefaultMaxBytes), Bind: "localMaxBytes"},
+			{Name: "detail", Usage: "【按引用模式】输出细节：simple（默认精简；配 --match 仅返回命中及上下文）或 full（完整安全过滤字段及正文）", Default: contextDetailSimple, Enum: []string{contextDetailSimple, contextDetailFull}, Bind: "localDetail"},
+			{Name: "match", Usage: "【按引用模式】在当前已授权回读的正文中本地字面定位（不自动扫库、不传给上游）；保留原始换行与行内空白", Bind: "localMatch", OmitEmpty: true},
+			{Name: "context-lines", Usage: "【按引用模式】配合 --match 返回命中行前后上下文行数（0–20，默认 0）", Kind: corecmd.KindInt, Default: "0", Bind: "localContextLines"},
+			readScope, readPage, readVersion,
+			{Name: "view", Usage: "【按页面 ID 模式，与 --read-ref 互斥】content 返回展示正文；edit 返回可编辑 Markdown 与页面类型", Default: "content", Enum: []string{"content", "edit"}, Bind: "localPageView"},
+			{Name: "max-content-length", Usage: "【按页面 ID 模式，与 --read-ref 互斥】展示正文长度上限（默认 20000；仍须检查返回的 truncated）", Kind: corecmd.KindInt, Default: "20000", Bind: "maxContentLength"},
+			{Name: "task-id", Usage: "【按页面 ID 模式，与 --read-ref 互斥】兼容用法；查询编辑任务优先使用 ec wiki task status", Trim: true, OmitEmpty: true, Bind: "taskId"},
 		}, ""), newContextWikiEditCommand(runtime, []corecmd.FlagSpec{scope, pageID, version,
 			{Name: "content", Usage: "完整 Markdown 正文 (必填)；支持 @文件或 - 从 stdin 读取", Required: true, MarkRequired: true, Bind: "bodyMd", Input: []string{corecmd.InputFile, corecmd.InputStdin}},
 			{Name: "note", Usage: "修改说明", OmitEmpty: true, Bind: "note"},
@@ -127,11 +132,13 @@ func newContextWikiReadCommand(runtime *contextRuntime, path, name, tool, title 
 	// Examples must contain the leaf's required page identity too.
 	helpExamples := decl.Selection.Examples
 	if name == "wiki_page_get" {
-		long = "有 search、tree 或图谱工具返回的 readRef（wiki://、raw://）时用 --read-ref 原样回读，默认 --max-bytes 32768、上限 65536，长文档建议传 --max-bytes 65536 以减少翻页；续读原样传入 nextReadRef（兼容 rc1.、wc1. 长句柄）。默认 --detail simple 输出精简结果，传 --detail full 获取完整安全过滤字段。可加 --match 与 --context-lines 在当前已授权回读的正文中本地字面定位，保留原始换行、行内空白与整行/跨段残片标记（未读完时的未命中只针对已读范围，不自动扫库，不把辅助参数传给上游）。按旧 Wiki 页面 ID 读取时传 --context-set 和 --page-id，--view edit 返回可编辑 Markdown，编辑任务用 ec wiki task status 查询。"
-		long += "\n统一引用按回读时最新已发布版本读取。分开查看 evidenceReview.evidenceState（证据可用性）与 coverageState（覆盖完整性），并核对 hasMore 和 nextReadRef。VERSION_MISMATCH 时丢弃旧片段从头重读，REF_EXPIRED 时在原授权范围重新定位，权限受限时立即停止。"
+		long = "支持两种互斥读取模式：\n" +
+			"1. 统一按引用回读模式（推荐，--read-ref）：原样传入 ec search、ec tree 或图谱工具返回的 readRef（wiki://、raw://），可用参数为 --read-ref、--max-bytes（默认 32768、上限 65536，长文档建议传 65536 以减少翻页）、--detail（默认 simple 精简，传 full 获取完整安全过滤字段）、--match 与 --context-lines（在当前已授权回读的正文中本地字面定位，保留原始换行、行内空白与整行/跨段残片标记；未读完时的未命中只针对已读范围，不自动扫库，不把辅助参数传给上游）。续读时将 nextReadRef 原样传给 --read-ref，沿用所需的匹配条件，不自行计算字节偏移（优先 27 字符短游标 cur1_，兼容旧 rc1.、wc1. 长句柄；有效期 5 分钟，仅限 ec read 续读，不可跨工具混用；返回 REF_EXPIRED 时需通过 ec search 或 ec tree 重新定位）。\n" +
+			"2. 旧按页面 ID 读取/编辑 Wiki 模式（与 --read-ref 互斥）：传 --context-set 与 --page-id，可选 --view（content 返回展示正文；edit 返回可编辑 Markdown）、--max-content-length、--version-token、--task-id；查询编辑任务优先使用 ec wiki task status。"
+		long += "\n统一引用按回读时最新已发布版本读取。分开查看 evidenceReview.evidenceState（证据可用性）与 coverageState（覆盖完整性），并核对 hasMore 和 nextReadRef。VERSION_MISMATCH 时丢弃旧片段从头重读，REF_EXPIRED 时通过 ec search 或 ec tree 在原授权范围重新定位，权限受限时立即停止。"
 		long += "\n\n" + contextCitationGuidance
 		decl.Interface = contextCompositeInterface("按引用调用 10780 的 read（默认 maxBytes=32768、上限 65536；--detail/--match/--context-lines 仅本地处理），按 Wiki 页面 ID 调用 context_wiki_page_get 或 context_wiki_page_edit_detail")
-		decl.Selection.UseWhen = []string{"已有 search、tree 或图谱返回的 readRef（wiki://、raw://），或同一空间的 Wiki 页面 ID，需要核对正文、局部字面定位或续读"}
+		decl.Selection.UseWhen = []string{"已有 search、tree 或图谱返回的 readRef（wiki://、raw://）或续读游标 nextReadRef，或需按页面 ID 读取可编辑 Wiki 正文时"}
 		decl.Selection.Examples = []string{
 			"dws " + path + " --read-ref 'wiki://<空间UUID>/p/pid_xxxxxxxxxxxx' --max-bytes 65536 --format json",
 			"dws " + path + " --read-ref 'raw://<空间UUID>/doc' --match '<字面文本>' --context-lines 2 --format json",
@@ -139,7 +146,7 @@ func newContextWikiReadCommand(runtime *contextRuntime, path, name, tool, title 
 		helpExamples = []string{
 			"dws " + path + " --read-ref 'wiki://<空间UUID>/p/pid_xxxxxxxxxxxx' --max-bytes 65536 --format json",
 			"dws " + path + " --read-ref 'raw://<空间UUID>/doc' --match '<字面文本>' --context-lines 2 --format json",
-			"dws " + path + " --read-ref '<回读引用或 nextReadRef>' --detail full --format json",
+			"dws " + path + " --read-ref '<回读引用或 nextReadRef（cur1_ / rc1. / wc1.）>' --detail full --format json",
 			"dws " + path + " --context-set <空间ID> --page-id <页面ID> --format json",
 		}
 		decl.Selection.AvoidWhen = append(decl.Selection.AvoidWhen, "查询编辑回执任务使用 ec wiki task status")
@@ -152,11 +159,22 @@ func newContextWikiReadCommand(runtime *contextRuntime, path, name, tool, title 
 			}
 		}
 		fields := contextRetrievalResultFields("")
-		for key, fieldType := range map[string]string{"title": "string", "kind": "string", "content": "string", "location": "object", "appliedMaxBytes": "integer", "version": "string", "pageType": "string", "path": "string", "resourceId": "string", "fileType": "string"} {
-			fields[key] = contextLearningField(fieldType, "回读业务结果")
+		for key, spec := range map[string]struct{ fieldType, description string }{
+			"title":           {"string", "文档或 Wiki 页面标题"},
+			"kind":            {"string", "回读内容来源类型：raw（原文）或 wiki（Wiki 页面）"},
+			"content":         {"string", "本次回读返回的 UTF-8 正文片段（使用 --match 且 --detail simple 时默认省略）"},
+			"location":        {"object", "本次回读片段在正文中的字节定位信息（含 unit、start、end、totalBytes）"},
+			"appliedMaxBytes": {"integer", "服务端实际生效的单次读取字节上限"},
+			"version":         {"string", "回读内容的业务版本标识（按统一引用回读时默认剥离内部摘要）"},
+			"pageType":        {"string", "Wiki 页面类型（如 homepage、index 或普通内容页；仅 Wiki 回读时返回）"},
+			"path":            {"string", "文档或 Wiki 页面在知识空间内的相对路径"},
+			"resourceId":      {"string", "底层知识来源或文档资源 ID"},
+			"fileType":        {"string", "原文文件类型或扩展名（如 md、pdf、docx；仅原文回读时返回）"},
+		} {
+			fields[key] = contextLearningField(spec.fieldType, spec.description)
 		}
 		fields["contextSetId"] = contextLearningField("string", "正文所属的知识空间 ID")
-		fields["nextReadRef"] = map[string]any{"type": []string{"string", "null"}, "description": "下一段正文的引用"}
+		fields["nextReadRef"] = map[string]any{"type": []string{"string", "null"}, "description": "下一段正文的续读引用（优先短游标 cur1_，兼容 rc1./wc1.；有效期 5 分钟，仅限 ec read 原样传入）"}
 		fields["hasMore"] = contextLearningField("boolean", "仍有后续正文，不能按全文引用")
 		fields["match"] = contextLearningField("object", "使用 --match 时的本地字面定位摘要（含查询词、命中数、行号基准与已读范围完整性）")
 		fields["matches"] = map[string]any{"type": "array", "description": "使用 --match 时的本地字面命中行与上下文（保留原始换行与行内空白，标注整行或跨段残片）", "items": map[string]any{"type": "object", "additionalProperties": true}}
@@ -323,13 +341,13 @@ func contextWikiInvalidResult() error {
 }
 
 func newContextWikiTreeCommand(runtime *contextRuntime) *cobra.Command {
-	const guidance = "浏览单个知识空间的 Wiki 目录与页面摘要（只读，底层调用 list_wiki；具体空间类型的支持范围由服务端按能力返回）。省略 --path 时由服务端按规模自动返回完整页面列表（mode=full）或仅一级目录（mode=compact，此时按返回的 folder.path 传入 --path 逐层下钻）；传 --path \"\" 或 --path wiki 查看根目录 directory 视图。返回的 wiki_page 条目包含 wiki://<uuid>/p/pid_<12hex> 格式的 readRef，可直接原样传给 dws ec read --read-ref 读取正文。hasMore=true 时将 nextCursor 原样传给 --cursor 续页。空间尚未构建 Wiki 时返回 status=unavailable、reason=WIKI_NOT_BUILT（正常业务提示）。--page-size 为已弃用兼容别名，请改用 --limit；--wiki-id 已废弃。"
+	const guidance = "浏览单个知识空间的 Wiki 目录与页面摘要（只读，底层调用 list_wiki；具体空间类型的支持范围由服务端按能力返回）。省略 --path 时由服务端按规模自动返回完整页面列表（mode=full）或仅一级目录（mode=compact，此时按返回的 folder.path 传入 --path 逐层下钻）；传 --path \"\" 或 --path wiki 查看根目录 directory 视图。返回的 wiki_page 条目包含 wiki://<uuid>/p/pid_<12hex> 格式的 readRef，可直接原样传给 dws ec read --read-ref 读取正文。hasMore=true 时将 nextCursor 原样传给 --cursor 续页（短游标 cur1_，有效期 5 分钟，仅限 ec tree 续页且保持查询条件一致，不可跨工具混用；过期返回 REF_EXPIRED 时需重新从第一页查询）。空间尚未构建 Wiki 时返回 status=unavailable、reason=WIKI_NOT_BUILT（正常业务提示）。--page-size 为已弃用兼容别名，请改用 --limit；--wiki-id 已废弃。"
 	flags := []corecmd.FlagSpec{
 		{Name: "context-set", Usage: "目标知识空间 ID，36 位标准小写 UUID（来自 dws ec ls，必填）", Required: true, MarkRequired: true, Trim: true, Bind: "contextSetId"},
 		{Name: "path", Usage: "可选，要钻取的 Wiki 目录路径（最多 1024 UTF-8 字节）；省略自动选 full/compact，传空串或 wiki 看根目录，传 folder.path 逐层下钻", Bind: "localPath"},
 		{Name: "limit", Usage: "每页最多返回的目录或页面条目数（1–100，默认 50）", Kind: corecmd.KindInt, Default: strconv.Itoa(contextWikiTreeDefaultLimit), Bind: "limit"},
 		{Name: "page-size", Usage: "已弃用，请改用 --limit；每页最多返回条数（1–100，与 --limit 互斥）", Kind: corecmd.KindInt, Default: "0", Bind: "localPageSize"},
-		{Name: "cursor", Usage: "可选，上一页返回的 nextCursor（原样传入翻页，最多 65536 UTF-8 字节）", OmitEmpty: true, Bind: "cursor"},
+		{Name: "cursor", Usage: "可选，原样传入上一页 nextCursor（短游标 cur1_，有效期 5 分钟，仅限 ec tree 续页且保持查询条件一致；过期返回 REF_EXPIRED 时需重新从第一页查询；最多 65536 UTF-8 字节）", OmitEmpty: true, Bind: "cursor"},
 		{Name: "all", Usage: "可选增强（默认关闭）：客户端循环翻页聚合当前目录，最多 100 页，仅适合脚本导出；与 --cursor 互斥", Kind: corecmd.KindBool, Bind: "localAll"},
 		{Name: "wiki-id", Usage: "已废弃：list_wiki 不再接收 dswiki_<uuid>", Bind: "localDeprecatedWikiID"},
 		{Name: "version-token", Usage: "已废弃：list_wiki 不使用 version-token", Bind: "localDeprecatedVersionToken"},
@@ -378,7 +396,7 @@ func newContextWikiTreeCommand(runtime *contextRuntime) *cobra.Command {
 			"currentPath":  contextLearningField("string", "当前浏览的 Wiki 目录路径"),
 			"items":        itemsSchema,
 			"hasMore":      contextLearningField("boolean", "是否还有下一页"),
-			"nextCursor":   map[string]any{"type": []string{"string", "null"}, "description": "下一页游标，原样传给 --cursor"},
+			"nextCursor":   map[string]any{"type": []string{"string", "null"}, "description": "下一页游标（短游标 cur1_，有效期 5 分钟，仅限 ec tree 原样传给 --cursor；过期返回 REF_EXPIRED 需从第一页重查）"},
 			"appliedLimit": contextLearningField("integer", "服务端实际使用的每页条数上限"),
 			"reason":       map[string]any{"type": []string{"string", "null"}, "description": "特殊状态原因（如 WIKI_NOT_BUILT）"},
 			"hint":         contextLearningField("string", "未构建 Wiki 或紧凑目录时的可读指引"),
@@ -456,7 +474,7 @@ func contextValidateWikiTree(cmd *cobra.Command, _ []string) error {
 	if cmd.Flags().Changed("path") {
 		rawPath, _ := cmd.Flags().GetString("path")
 		if !contextValidWikiTreePath(rawPath) {
-			return apperrors.NewValidation("--path 须为最多 1024 UTF-8 字节的 Wiki 相对目录（空串或 wiki 表示根目录，不能以 / 开头或含 \\、:、控制字符、.、.. 及编码斜杠）")
+			return apperrors.NewValidation("--path 须为最多 1024 UTF-8 字节的 Wiki 相对目录（空串或 wiki 表示根目录，仅 wiki/ 下目录段允许 :: 命名空间，不能以 / 开头或含 \\、单冒号、控制字符、.、.. 及编码斜杠）")
 		}
 	}
 	if cmd.Flags().Changed("page-size") {
@@ -485,9 +503,25 @@ func contextValidateWikiTree(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+func contextValidWikiColonSegment(segment string) bool {
+	if !strings.Contains(segment, ":") {
+		return true
+	}
+	parts := strings.Split(segment, "::")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" || strings.Contains(part, ":") {
+			return false
+		}
+	}
+	return true
+}
+
 func contextValidWikiTreePath(raw string) bool {
 	if len(raw) > contextWikiTreeMaxPathBytes || !utf8.ValidString(raw) || strings.HasPrefix(raw, "/") ||
-		strings.ContainsAny(raw, "\\:") || strings.IndexFunc(raw, unicode.IsControl) >= 0 ||
+		strings.Contains(raw, "\\") || strings.IndexFunc(raw, unicode.IsControl) >= 0 ||
 		contextWikiTreeEncodedPattern.MatchString(raw) {
 		return false
 	}
@@ -495,8 +529,11 @@ func contextValidWikiTreePath(raw string) bool {
 	if trimmed == "" || trimmed == "wiki" {
 		return true
 	}
+	if strings.Contains(trimmed, ":") && !strings.HasPrefix(trimmed, "wiki/") {
+		return false
+	}
 	for _, segment := range strings.Split(trimmed, "/") {
-		if segment == "" || segment == "." || segment == ".." {
+		if segment == "" || segment == "." || segment == ".." || !contextValidWikiColonSegment(segment) {
 			return false
 		}
 	}

@@ -42,9 +42,9 @@ func newContextDQWorkListCommand(runtime *contextRuntime) *cobra.Command {
 	return newContextLeaf(corecmd.Spec{
 		Use:   "ls",
 		Short: title,
-		Long: "按条件分页查询本人的工作台账事项（我负责的待办 pending、跟进 attention、已完成 completed、已忽略 ignored、全部 all），返回精简列表与分类计数。\n" +
+		Long: "按条件分页查询本人的工作台账事项（我负责的待办 pending、跟进 attention、已完成 completed、已忽略 ignored、全部 all），返回精简列表与分类计数。查总数用 --category all 返回的 total，各分类不一定覆盖全部事项，不能将 counts 相加作为总数。\n" +
 			"--limit 硬上限为 50（1～50，默认 20）。不筛选上级交办时请勿传 --assigned-by-manager。\n" +
-			"下一步：取返回条目的 itemId 调用 dws ec dq work get --item-id <itemId> 查看原文证据与 editVersion；hasMore=true 时保持查询条件并传 --cursor <data.nextCursor> 翻页。",
+			"下一步：取返回条目的 itemId 调用 dws ec dq work get --item-id <itemId> 查看原文证据与 editVersion；有下一页时保持筛选条件，传 --cursor <meta.pagination.next_token> 续查。单页条数不足 --limit 也可能有下一页。",
 		Example: "  " + example + "\n  dws ec dq work ls --due overdue --assigned-by-manager --format json",
 		Flags: []corecmd.FlagSpec{
 			{Name: "category", Bind: "category", OmitEmpty: true, Trim: true, Enum: contextDQWorkCategories, Usage: "分类视角（pending|attention|completed|ignored|all）"},

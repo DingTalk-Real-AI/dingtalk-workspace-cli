@@ -227,6 +227,12 @@ func TestCrossPlatformCoverageContextRetrievalValidationBoundaries(t *testing.T)
 		{"find", map[string]any{"limit": 101}, "limit"},
 		{"find", map[string]any{"pathPrefix": `wiki\invalid`}, "path-prefix"},
 		{"find", map[string]any{"pathPrefix": "wiki/../notes"}, "path-prefix"},
+		{"find", map[string]any{"pathPrefix": "/wiki/A::B"}, "path-prefix"},
+		{"find", map[string]any{"pathPrefix": "A::B"}, "path-prefix"},
+		{"find", map[string]any{"pathPrefix": "wiki/a:b"}, "path-prefix"},
+		{"find", map[string]any{"pathPrefix": "wiki/::"}, "path-prefix"},
+		{"find", map[string]any{"pathPrefix": "wiki/A:::B"}, "path-prefix"},
+		{"find", map[string]any{"pathPrefix": "wiki/https://evil"}, "path-prefix"},
 		{"find", nil, "ec find"},
 		{"grep", nil, "ec grep"},
 		{"grep", map[string]any{"pathPrefix": "wiki/notes", "readRefs": []string{"ref"}}, "互斥"},
@@ -244,6 +250,9 @@ func TestCrossPlatformCoverageContextRetrievalValidationBoundaries(t *testing.T)
 		if request, err := contextRetrievalRequest(tc.tool, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) || request != nil {
 			t.Fatalf("%s wanted %q, got %v", tc.tool, tc.want, err)
 		}
+	}
+	if req, err := contextRetrievalRequest("find", map[string]any{"contextSetIds": []string{"space-0"}, "pathPrefix": "wiki/A::B/Sub::C"}); err != nil || req["pathPrefix"] != "wiki/A::B/Sub::C" {
+		t.Fatalf("find double-colon pathPrefix failed: req=%v err=%v", req, err)
 	}
 	for _, tc := range []struct {
 		tool, collection, reason string

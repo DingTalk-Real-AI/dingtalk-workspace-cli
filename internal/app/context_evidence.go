@@ -108,7 +108,7 @@ func contextEvidenceReview(tool string, item map[string]any, ref string, partial
 			switch {
 			case strings.HasPrefix(ref, "raw://"), strings.HasPrefix(ref, "wiki://"):
 				version = "latest_published"
-			case strings.HasPrefix(ref, "rc1."), strings.HasPrefix(ref, "wc1."):
+			case strings.HasPrefix(ref, "cur1_"), strings.HasPrefix(ref, "rc1."), strings.HasPrefix(ref, "wc1."):
 				version = "continuation"
 			case stringMapValue(item, "version") != "":
 				version = "provided"
@@ -227,9 +227,9 @@ func contextSearchTopReview(request, payload map[string]any, partial bool) map[s
 		var next string
 		switch {
 		case partial && hasRef:
-			next = "已有候选但覆盖不完整（见 sourceResults/errors）。若用于定位与事实核对，可优先用 readRef 回读最相关原文（可加 --match 定位）并标注覆盖限制；若需穷举、计数或否定判断，请先按错误类别处理未覆盖来源。"
+			next = "已有可用候选，优先用 readRef 回读最相关原文（可加 --match 定位），不要把部分覆盖当成检索失败或反复重试；若需穷举、计数或否定判断，再按 sourceResults 和 errors 核对未覆盖来源。"
 		case partial:
-			next = "已有候选但覆盖不完整（见 sourceResults/errors）且缺少可回读引用；请核对未覆盖来源并在原授权范围内查原文。"
+			next = "已有候选但缺少可回读引用，不要把部分覆盖当成检索失败或反复重试；请核对 sourceResults 和 errors 并在原授权范围内查原文。"
 		case hasRef:
 			next = "已有候选。若需核对原句，用 dws ec read --read-ref <原样引用> 回读（可加 --match 定位）；语义 Top-K 完成不构成穷举或不存在证明。"
 		default:
@@ -249,12 +249,42 @@ func contextSearchTopReview(request, payload map[string]any, partial bool) map[s
 		}
 	}
 	if partial {
-		if decision, ok := contextClassifyRetrievalCode(contextPrimaryFailureCode(payload)); ok {
+		code := contextPrimaryFailureCode(payload)
+		if len(hits) > 0 && code == "RECALL_UNAVAILABLE" {
+			code = contextPrimaryFailureCodeExcluding(payload, "RECALL_UNAVAILABLE")
+		}
+		if decision, ok := contextClassifyRetrievalCode(code); ok {
 			review["recoveryCategory"] = decision.Category
 			review["recoveryAction"] = decision.Action
 		}
 	}
 	return review
+}
+
+func contextPrimaryFailureCodeExcluding(payload map[string]any, excluded string) string {
+	if payload == nil {
+		return ""
+	}
+	if errs, ok := payload["errors"].([]any); ok {
+		for _, entry := range errs {
+			row, _ := entry.(map[string]any)
+			if code := stringMapValue(row, "code"); code != "" && code != excluded {
+				return code
+			}
+		}
+	}
+	if routes, ok := payload["sourceResults"].([]any); ok {
+		for _, entry := range routes {
+			route, _ := entry.(map[string]any)
+			if code := stringMapValue(route, "reason"); code != "" && code != excluded {
+				return code
+			}
+		}
+	}
+	if code := stringMapValue(payload, "reason"); code != "" && code != excluded {
+		return code
+	}
+	return ""
 }
 
 func contextReadCoverage(item map[string]any) string {

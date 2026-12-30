@@ -264,7 +264,7 @@ func TestCrossPlatformCoverageECEntryAndFirstUseGuidance(t *testing.T) {
 		"INDEX_NOT_READY", "CAPABILITY_DISABLED", "不重复导入",
 		`dws ec read --read-ref "$READ_REF" --max-bytes 65536 --format json`,
 		`dws ec tree --context-set "$SPACE_ID" --format json`,
-		"partial_failure", "data.succeeded[0].result", "无权读取",
+		"search 成功（退出码 0）读 data.evidence", "partial_failure（退出码 7）", "data.succeeded[0].result.evidence", "失败时查看 error", "无权读取",
 		"dingtalk-ec → 知识接入与检索流程（references/workflows.md）",
 		contextFindSpecReadCommand,
 		"Usage:",
@@ -303,6 +303,11 @@ func TestCrossPlatformCoverageECReplyFootnote(t *testing.T) {
 		root.SetArgs(append(strings.Fields(path), "-h"))
 		if err := root.Execute(); err != nil || !strings.Contains(help.String(), "回复最后一行") || strings.Count(help.String(), "\n> 检索结果来自【企业上下文】\n") != 1 {
 			t.Errorf("%s should describe a single source footnote: %v", path, err)
+		}
+		for _, want := range []string{"文字", "优先展示已核实的原文链接", "优先在对应步骤下展示相关图片", "勿把 readRef 当成网址"} {
+			if !strings.Contains(help.String(), want) {
+				t.Errorf("%s missing evidence guidance %q", path, want)
+			}
 		}
 	}
 }

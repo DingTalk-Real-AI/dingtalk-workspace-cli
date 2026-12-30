@@ -3,6 +3,35 @@
 
 package app
 
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+
+	"github.com/spf13/cobra"
+)
+
+// The unified emitter writes one complete, already redacted envelope. Only
+// compact that write; preserve the original sink for subsequent command use.
+type contextSearchJSONWriter struct {
+	cmd *cobra.Command
+	dst io.Writer
+}
+
+func (w contextSearchJSONWriter) Write(p []byte) (int, error) {
+	w.cmd.SetOut(w.dst)
+	var buf bytes.Buffer
+	buf.Grow(len(p))
+	if err := json.Compact(&buf, p); err != nil {
+		return 0, err
+	}
+	buf.WriteByte('\n')
+	if n, err := buf.WriteTo(w.dst); err != nil {
+		return int(n), err
+	}
+	return len(p), nil
+}
+
 const contextAggregateSampleLimit = 5
 
 func contextAggregateSourceResults(raw any) []any {
@@ -225,6 +254,9 @@ func contextProjectSearchPayload(payload map[string]any, detail string) map[stri
 	out["evidence"] = hits
 	if answer := stringMapValue(payload, "answer"); answer != "" {
 		out["answer"] = answer
+	}
+	if reason := stringMapValue(payload, "reason"); reason != "" {
+		out["reason"] = reason
 	}
 	if aggregated := contextAggregateSourceResults(payload["sourceResults"]); aggregated != nil {
 		out["sourceResults"] = aggregated

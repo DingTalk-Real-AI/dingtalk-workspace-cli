@@ -235,18 +235,9 @@ func TestCrossPlatformCoverageContextRetrievalRoutesAndResults(t *testing.T) {
 			if got["outcome"] != tc.outcome || (exit == 0) != (tc.outcome != "failure") || calls != 1 {
 				t.Fatalf("outcome = %v (exit %d); calls = %d", got, exit, calls)
 			}
-			if tc.outcome == "success" && !reflect.DeepEqual(contextOriginalEvidence(t, got["data"]), tc.reply) {
-				t.Fatalf("business payload = %#v; want %#v", got["data"], tc.reply)
-			}
-			if tc.outcome == "partial_failure" {
-				data, _ := got["data"].(map[string]any)
-				succeeded, _ := data["succeeded"].([]any)
-				if len(succeeded) != 1 {
-					t.Fatalf("partial coverage lacks confirmed result: %v", got)
-				}
-				entry, _ := succeeded[0].(map[string]any)
-				if !reflect.DeepEqual(contextOriginalEvidence(t, entry["result"]), tc.reply) {
-					t.Fatalf("partial business payload = %#v; want %#v", entry["result"], tc.reply)
+			if tc.outcome == "success" {
+				if !reflect.DeepEqual(contextOriginalEvidence(t, got["data"]), tc.reply) {
+					t.Fatalf("business payload = %#v; want %#v", got["data"], tc.reply)
 				}
 			}
 			if tc.check != nil {
@@ -268,6 +259,12 @@ func TestCrossPlatformCoverageContextRetrievalResultSchema(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			leaf := executeSchemaQueryWithRoot(t, newECTrialTestRoot(), "--cli-path", path, "--compact")
 			result := leaf["result"].(map[string]any)
+			if path == "ec search" {
+				params := leaf["parameters"].(map[string]any)
+				if params["contract-version"] != nil || params["output-contract"] != nil {
+					t.Fatalf("ec search schema must not expose protocol selection flags: %v", params)
+				}
+			}
 			schema := result["data_schema"].(map[string]any)
 			properties := schema["properties"].(map[string]any)
 			for field, wantType := range fields {
@@ -369,8 +366,9 @@ func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
 		t.Fatalf("default simple mode missing top-level evidenceReview: %#v", simpleData)
 	}
 	var envelope map[string]any
-	if err := json.Unmarshal([]byte(run("--detail", "full")), &envelope); err != nil || !reflect.DeepEqual(contextOriginalEvidence(t, envelope["data"]), reply) {
-		t.Fatalf("full JSON payload = %#v, err = %v; want %#v", envelope["data"], err, reply)
+	wantFull := map[string]any{"status": "complete", "evidence": reply["evidence"], "sourceResults": []any{map[string]any{"engine": "RAG", "status": "complete"}}}
+	if err := json.Unmarshal([]byte(run("--detail", "full")), &envelope); err != nil || !reflect.DeepEqual(contextOriginalEvidence(t, envelope["data"]), wantFull) {
+		t.Fatalf("full JSON payload = %#v, err = %v; want %#v", envelope["data"], err, wantFull)
 	}
 	if got := run("--detail", "full", "--format", "table", "--jq", ".data.evidence[0].sources[0].sourceId"); strings.TrimSpace(got) != "\"rule-01\"" {
 		t.Fatalf("jq output = %q", got)
@@ -415,13 +413,17 @@ func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
 		}
 		return text
 	}
-	if got := partial("--format", "json"); strings.Contains(got, "wiki stat") || !strings.Contains(got, "覆盖不完整") {
+	if got := partial("--format", "json"); strings.Contains(got, "wiki stat") || !strings.Contains(got, "覆盖不完整且未命中") {
 		t.Fatalf("partial search mistaken for a complete Wiki miss: %s", got)
 	}
 	reply["evidence"] = hits
 	for _, flag := range []string{"table", "json"} {
 		text := partial("--format", flag)
-		for _, want := range []string{"紫竹复核岗", "3 个工作日", "咨询指引", "raw1.rule", "ct1:guide", "NOT_FOUND", "检索覆盖不完整"} {
+		wantList := []string{"紫竹复核岗", "3 个工作日", "咨询指引", "raw1.rule", "ct1:guide", "NOT_FOUND", "sourceResults"}
+		if flag == "json" {
+			wantList = append(wantList, "partial_failure")
+		}
+		for _, want := range wantList {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%s lost %q: %s", flag, want, text)
 			}
@@ -430,13 +432,119 @@ func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
 	help := run("--help")
 	_, tail, found := strings.Cut(help, "--jq '")
 	filter, _, closed := strings.Cut(tail, "'")
-	if !found || !closed || !strings.Contains(help, "范围不完整") {
-		t.Fatalf("missing partial recovery in search help: %s", help)
+	if !found || !closed || !strings.Contains(help, "partial_failure") || strings.Contains(help, "contract-version") {
+		t.Fatalf("unexpected search help jq/contract guidance: %s", help)
 	}
 	text := partial("--format", "table", "--jq", filter)
-	for _, want := range []string{"partial_failure", "工单复核规则.md", "紫竹复核岗", "3 个工作日", "raw1.rule", "咨询指引", "ct1:guide", "RAG", "NOT_FOUND"} {
+	for _, want := range []string{"partial_failure", "partial", "工单复核规则.md", "紫竹复核岗", "3 个工作日", "raw1.rule", "咨询指引", "ct1:guide", "RAG", "NOT_FOUND"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("filtered output lost %q: %s", want, text)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageContextReadSearchTreeHelpSchemaAndShortCursorContract(t *testing.T) {
+	root := newECTrialTestRoot()
+
+	// 1) ec read summary, help modes, data_schema descriptions, and cur1_ short cursor contract.
+	readLeaf := executeSchemaQueryWithRoot(t, root, "--cli-path", "ec read", "--compact")
+	readHelp := executeHelpOutputWithRoot(t, newECTrialTestRoot(), "ec", "read", "--help")
+	if strings.Contains(readHelp, "读取 Wiki 页面或编辑任务结果") {
+		t.Fatalf("ec read help still contains stale short summary:\n%s", readHelp)
+	}
+	readCmd, _, err := root.Find([]string{"ec", "read"})
+	if err != nil {
+		t.Fatalf("find ec read: %v", err)
+	}
+	for _, want := range []string{"readRef", "原文", "Wiki", "续读", "页面 ID"} {
+		if !strings.Contains(readCmd.Short, want) {
+			t.Fatalf("ec read Short missing %q: %q", want, readCmd.Short)
+		}
+	}
+	for _, flagName := range []string{"context-set", "page-id", "version-token", "view", "max-content-length", "task-id"} {
+		flag := readCmd.Flags().Lookup(flagName)
+		if flag == nil || !strings.Contains(flag.Usage, "互斥") || !strings.Contains(flag.Usage, "--read-ref") {
+			t.Fatalf("ec read --%s usage should explicitly declare mutual exclusion with --read-ref: %v", flagName, flag)
+		}
+	}
+	for _, want := range []string{"cur1_", "5 分钟", "REF_EXPIRED", "rc1.", "wc1.", "仅限 ec read 续读"} {
+		if !strings.Contains(readHelp, want) {
+			t.Fatalf("ec read help missing %q:\n%s", want, readHelp)
+		}
+	}
+	readResult := readLeaf["result"].(map[string]any)
+	readProps := readResult["data_schema"].(map[string]any)["properties"].(map[string]any)
+	for _, field := range []string{"title", "kind", "content", "location", "appliedMaxBytes", "version", "pageType", "path", "resourceId", "fileType"} {
+		prop, _ := readProps[field].(map[string]any)
+		desc := stringMapValue(prop, "description")
+		if desc == "" || desc == "回读业务结果" {
+			t.Fatalf("ec read data_schema.%s has empty or placeholder description: %q", field, desc)
+		}
+	}
+	nextReadDesc := stringMapValue(readProps["nextReadRef"].(map[string]any), "description")
+	if !strings.Contains(nextReadDesc, "cur1_") || !strings.Contains(nextReadDesc, "5 分钟") {
+		t.Fatalf("ec read nextReadRef schema missing cur1_ TTL contract: %q", nextReadDesc)
+	}
+
+	// 2) ec search / graph-search / graph-expand deduplicated When to use, flags, examples, and cur1_.
+	for _, tc := range []struct {
+		args        []string
+		longUnique  string
+		useWhenText string
+	}{
+		{[]string{"ec", "search", "--help"}, "完全成功（success，退出码 0）", "根据自然语言问题在知识空间中检索原文与 Wiki 证据时"},
+		{[]string{"ec", "graph-search", "--help"}, "先用 ec item status --scope space --algorithm-id graph", "在已发布知识图谱中按自然语言检索实体与关系时"},
+		{[]string{"ec", "graph-expand", "--help"}, "用 jq 提取时可加 -r 取得纯字符串", "已有图谱实体 entityRef，需要分页展开其一跳关联关系时"},
+	} {
+		help := executeHelpOutputWithRoot(t, newECTrialTestRoot(), tc.args...)
+		if !strings.Contains(help, tc.useWhenText) {
+			t.Fatalf("%v missing concise When to use %q:\n%s", tc.args, tc.useWhenText, help)
+		}
+		if strings.Count(help, tc.longUnique) != 1 {
+			t.Fatalf("%v duplicated guidance %q (%d times):\n%s", tc.args, tc.longUnique, strings.Count(help, tc.longUnique), help)
+		}
+	}
+	searchHelp := executeHelpOutputWithRoot(t, newECTrialTestRoot(), "ec", "search", "--help")
+	for _, want := range []string{
+		"自然语言检索问题（必填）",
+		"改写或拆分后的检索词",
+		"省略时默认按空间可用能力同时查询",
+		"dws ec search --query '发布窗口和放行条件是什么？'",
+		"dws ec search --context-set <空间ID> --source wiki --query '发布窗口和放行条件是什么？'",
+	} {
+		if !strings.Contains(searchHelp, want) {
+			t.Fatalf("ec search help missing %q:\n%s", want, searchHelp)
+		}
+	}
+	if strings.Contains(searchHelp, "dws ec search --query '发布窗口和放行条件是什么？' --source raw") {
+		t.Fatalf("ec search help still biases default example to --source raw:\n%s", searchHelp)
+	}
+
+	// 3) ec tree & ec graph-expand cur1_ short cursor contract in help and schema.
+	for _, path := range []string{"ec tree", "ec graph-expand"} {
+		help := executeHelpOutputWithRoot(t, newECTrialTestRoot(), append(strings.Fields(path), "--help")...)
+		for _, want := range []string{"cur1_", "5 分钟", "REF_EXPIRED"} {
+			if !strings.Contains(help, want) {
+				t.Fatalf("%s help missing %q:\n%s", path, want, help)
+			}
+		}
+		leaf := executeSchemaQueryWithRoot(t, newECTrialTestRoot(), "--cli-path", path, "--compact")
+		props := leaf["result"].(map[string]any)["data_schema"].(map[string]any)["properties"].(map[string]any)
+		nextDesc := stringMapValue(props["nextCursor"].(map[string]any), "description")
+		if !strings.Contains(nextDesc, "cur1_") || !strings.Contains(nextDesc, "5 分钟") {
+			t.Fatalf("%s nextCursor schema missing cur1_ TTL contract: %q", path, nextDesc)
+		}
+	}
+
+	// 4) Built-in retrieval SPEC syncs cur1_ short cursor, 5 min TTL, REF_EXPIRED, and rc1./wc1. compat.
+	specOut, exit := contextGuidanceRunRoot(t, &contextRuntime{}, "spec", "read", "--id", "knowledge-retrieval")
+	if exit != 0 {
+		t.Fatalf("spec read exit=%d %v", exit, specOut)
+	}
+	specContent := stringMapValue(specOut["data"].(map[string]any), "specMarkdown")
+	for _, want := range []string{"cur1_", "5 分钟", "REF_EXPIRED", "不可跨工具混用", "rc1.", "wc1."} {
+		if !strings.Contains(specContent, want) {
+			t.Fatalf("knowledge-retrieval SPEC missing %q", want)
 		}
 	}
 }

@@ -39,6 +39,7 @@ IDEMPOTENCY_CONFLICT
 VERSION_CONFLICT
 CONTEXT_SET_NOT_READY
 WIKI_NOT_READY
+WIKI_CONTENT_PURGED
 WIKI_GENERATING
 WIKI_BLOCKED
 SOURCE_BUSY
@@ -162,6 +163,9 @@ context_wiki_cursor_changed
 context_wiki_edit_failed
 context_wiki_edit_superseded
 context_wiki_invalid_response
+context_wiki_history_contract_unavailable
+context_wiki_build_changes_receipt_mismatch
+context_wiki_history_invalid_response
 context_file_policy_missing
 context_file_size_limit
 context_file_format_unavailable`) {

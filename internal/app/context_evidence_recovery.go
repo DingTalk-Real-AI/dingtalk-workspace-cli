@@ -50,6 +50,12 @@ func contextClassifyRetrievalCode(code string) (contextRecoveryDecision, bool) {
 			Action:   "switch_source",
 			Hint:     "目标空间未开启或不支持所请求的检索能力；勿重复同一来源，可在同范围换用已开启来源，或用 ec stat --view metadata 核对 capabilities。",
 		}, true
+	case "SCAN_INCOMPLETE":
+		return contextRecoveryDecision{
+			Category: "coverage_limited",
+			Action:   "narrow_scope",
+			Hint:     "保留已有命中，不重复全空间扫描。已有 readRef 时用 dws ec read --read-ref <引用> --match <原句> 核对，按需用 nextReadRef 续读。缺少引用时先在原范围用 dws ec search --query <关键词> 定位。",
+		}, true
 	case "CONTENT_BUDGET_EXCEEDED", "CONTEXT_SET_LIMIT_EXCEEDED", "CONTENT_LIMIT_EXCEEDED", "SOURCE_LIMIT_EXCEEDED", "CANDIDATE_LIMIT":
 		return contextRecoveryDecision{
 			Category: "coverage_limited",

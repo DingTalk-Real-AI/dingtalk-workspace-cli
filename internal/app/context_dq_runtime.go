@@ -33,6 +33,8 @@ func contextDQPayload(result transport.ToolCallResult) (map[string]any, error) {
 		}
 	}
 	receipt = maps.Clone(receipt)
+	contextDQNormalizeWholeNumber(receipt, "httpStatus")
+	contextDQNormalizeNumbers(contextDQDataMap(receipt))
 	if okVal, ok := receipt["success"].(bool); ok && okVal {
 		delete(receipt, "success")
 	}
@@ -239,6 +241,10 @@ func contextDQRecoveryHintAndActions(cmd *cobra.Command, tool, code string) (str
 		return "批量更新全部条目失败，请按 error.details.results 逐项核对失败原因后再决定是否调整，不要原样盲目重放。",
 			[]string{"dws ec dq work ls --format json"}
 	case "NOT_FOUND":
+		if tool == contextDQPartnerGetTool {
+			return "未找到该工作伙伴，请先运行 dws ec dq partner ls --format json 重新列举并核对有效的 data.data.partners[].ccPersonId（切勿混用 person resolve 返回的 userId/writeToken 或编造 ID）。",
+				[]string{"dws ec dq partner ls --format json"}
+		}
 		if strings.Contains(tool, "work_ledger") {
 			return "目标工作事项不存在或已删除。请先运行 dws ec dq work ls --format json 核对有效 itemId。",
 				[]string{"dws ec dq work ls --format json"}
@@ -255,6 +261,24 @@ func contextDQCheckReceiptError(cmd *cobra.Command, tool string, receipt map[str
 		stringMapValue(receipt, "code"),
 		stringMapValue(receipt, "errorCode"),
 	)))
+	httpStatus := 0
+	if code == "" {
+		if status, ok := contextDQWholeInt(receipt["httpStatus"]); ok && status >= 400 {
+			httpStatus = status
+			switch status {
+			case 400:
+				code = "INVALID_ARGUMENT"
+			case 401:
+				code = "UNAUTHORIZED"
+			case 403:
+				code = "FORBIDDEN"
+			case 404:
+				code = "NOT_FOUND"
+			default:
+				code = fmt.Sprintf("HTTP_%d", status)
+			}
+		}
+	}
 	switch code {
 	case "", "OK", "SUCCESS", "EMPTY", "NEEDS_REVIEW", "PARTIAL":
 		return nil
@@ -262,13 +286,22 @@ func contextDQCheckReceiptError(cmd *cobra.Command, tool string, receipt map[str
 	dataMap, _ := receipt["data"].(map[string]any)
 	traceID := contextBusinessTraceID(receipt, dataMap)
 	requestID := contextBusinessRequestID(receipt, dataMap)
+	defaultMsg := "个人工作上下文调用失败: " + code
+	if tool == contextDQPartnerGetTool && code == "NOT_FOUND" {
+		defaultMsg = "未找到指定工作伙伴（HTTP 404）"
+	} else if httpStatus >= 400 {
+		defaultMsg = fmt.Sprintf("个人工作上下文调用失败（HTTP %d: %s）", httpStatus, code)
+	}
 	message := firstNonEmpty(
 		stringMapValue(receipt, "message"),
 		stringMapValue(receipt, "errorMsg"),
 		stringMapValue(dataMap, "message"),
-		"个人工作上下文调用失败: "+code,
+		defaultMsg,
 	)
 	details := map[string]any{"mcp_tool": tool, "mcp_id": contextDQMCPID}
+	if httpStatus >= 400 {
+		details["httpStatus"] = httpStatus
+	}
 	if requestID != "" {
 		details["requestId"] = requestID
 	}
@@ -311,6 +344,67 @@ func contextDQDataMap(receipt map[string]any) map[string]any {
 	return receipt
 }
 
+func contextDQNormalizeWholeNumber(fields map[string]any, key string) {
+	if fields == nil {
+		return
+	}
+	number, ok := fields[key].(json.Number)
+	if !ok {
+		return
+	}
+	whole, fraction, decimal := strings.Cut(number.String(), ".")
+	if decimal && fraction != "" && strings.Trim(fraction, "0") == "" {
+		fields[key] = json.Number(whole)
+	}
+}
+
+func contextDQWholeInt(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case int64:
+		if int64(int(v)) != v {
+			return 0, false
+		}
+		return int(v), true
+	case float64:
+		if v != float64(int(v)) {
+			return 0, false
+		}
+		return int(v), true
+	case json.Number:
+		s := v.String()
+		if whole, frac, dec := strings.Cut(s, "."); dec {
+			if frac == "" || strings.Trim(frac, "0") != "" {
+				return 0, false
+			}
+			s = whole
+		}
+		parsed, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
+	default:
+		return 0, false
+	}
+}
+
+// DQ 可能把整数编码为 3.0。只处理会回传给整数参数的字段，不经浮点转换或舍入。
+func contextDQNormalizeNumbers(data map[string]any) {
+	contextDQNormalizeWholeNumber(data, "nextOffset")
+	contextDQNormalizeWholeNumber(data, "itemsNextOffset")
+	contextDQNormalizeWholeNumber(data, "overrideVersion")
+	contextDQNormalizeWholeNumber(data, "editVersion")
+	for _, key := range []string{"items", "results"} {
+		rows, _ := data[key].([]any)
+		for _, row := range rows {
+			item, _ := row.(map[string]any)
+			contextDQNormalizeWholeNumber(item, "editVersion")
+		}
+	}
+}
+
 func contextDQListMeta(receipt map[string]any, offsetMode bool) *output.Meta {
 	data := contextDQDataMap(receipt)
 	items, _ := data["items"].([]any)
@@ -321,9 +415,9 @@ func contextDQListMeta(receipt map[string]any, offsetMode bool) *output.Meta {
 		if truncated, _ := data["truncated"].(bool); truncated {
 			hasMore = true
 		}
-		if nextOffset, ok := contextGeneration(data["nextOffset"]); ok && (hasMore || nextOffset > 0) {
-			if hasMore {
-				nextToken = strconv.Itoa(nextOffset)
+		if hasMore {
+			if offset, ok := contextGeneration(data["nextOffset"]); ok {
+				nextToken = strconv.Itoa(offset)
 			}
 		}
 	} else {

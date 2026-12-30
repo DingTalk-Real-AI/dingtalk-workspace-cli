@@ -4,11 +4,11 @@
 
 空间发现使用 `ec ls`，统一通过 `list_spaces` 列出可检索空间并保留原文、Wiki、图谱能力与 `spaceType`。支持可选 `--space-type`（`PERSONAL`、`TEAM`、`ENTERPRISE`，作为业务参数传递，不注入 `tenantId=pc`），以及 `--page-size` 和 `--cursor` 组合分页。
 
-自然语言检索使用 `ec search --query`（稳定 Schema 标识 `ec.ask` 指向 `ec search`）。`ec find` 和 `ec grep` 已弃用，仅供仍提供对应工具的环境兼容旧脚本。新流程用 `ec search` 获取候选，拿到引用后用 `ec read --read-ref <引用> --match <原句>` 核对当前片段。按目录浏览 Wiki 页面使用 `ec tree --context-set <空间UUID>`，返回可直接回读的 `wiki://` `readRef`。`ec read --read-ref` 默认读取 32768 字节、上限 65536 字节（长文档建议传 `--max-bytes 65536`），支持 `wiki://`、`raw://` 及续读长句柄 `rc1.`、`wc1.`；既有 `ec read --context-set --page-id` 仍用于按页面 ID 读取或编辑视图。`ec graph-search` 和 `ec graph-expand` 用于已发布图谱。
+自然语言检索使用 `ec search --query`（稳定 Schema 标识 `ec.ask` 指向 `ec search`）。`ec find` 和 `ec grep` 已弃用，仅供仍提供对应工具的环境兼容旧脚本。新流程用 `ec search` 获取候选，拿到引用后用 `ec read --read-ref <引用> --match <原句>` 核对当前片段。按目录浏览 Wiki 页面使用 `ec tree --context-set <空间UUID>`，返回可直接回读的 `wiki://` `readRef`。`ec read --read-ref` 默认读取 32768 字节、上限 65536 字节（长文档建议传 `--max-bytes 65536`），支持 `wiki://`、`raw://` 及续读短游标 `cur1_`（向下兼容旧长句柄 `rc1.`、`wc1.`；`cur1_` 有效期 5 分钟且仅限原工具续页/续读，过期返回 `REF_EXPIRED` 时需通过 `ec search` 或 `ec tree` 重新定位）；既有 `ec read --context-set --page-id` 仍用于按页面 ID 读取或编辑视图（与 `--read-ref` 互斥）。`ec graph-search` 和 `ec graph-expand` 用于已发布图谱。
 
 客户图谱使用 `dws ec customer-graph-search --query '某客户的在跟商机' --type opportunity`。拿到对象或证据 ID 后，用 `dws ec customer-graph-get --id '<回执中的 ID>'` 读详情。查某客户联系人时可加 `--relation contacts`。查客户总数使用 `--type customer` 回执里的 `source_result.total_count`。当 `has_more=true` 且有 `next_cursor` 时，原样传入 `--cursor` 并保持查询条件。登录身份需要有当前组织的客户图谱读取权限。
 
-用 `dws ec tree --context-set <空间UUID> --format json` 浏览 Wiki 目录（底层调用 `list_wiki`）。省略 `--path` 自动返回 `mode=full` 或一级目录 `mode=compact`；传 `--path ""` 或 `--path wiki` 看根目录 `directory` 视图；传 `folder.path` 逐层下钻；支持 `--limit`（1–100，默认 50，保留已弃用别名 `--page-size`）、`--cursor` 和可选 `--all`。`--wiki-id` 和 `--version-token` 已废弃，传入时会提示迁移，不会忽略指定版本后读取其他内容。页面项返回 `wiki://<uuid>/p/pid_<12hex>` 格式 `readRef`，可直接传给 `dws ec read --read-ref`。空间未构建 Wiki 时返回 `status=unavailable` 与 `reason=WIKI_NOT_BUILT`（正常业务提示）。
+用 `dws ec tree --context-set <空间UUID> --format json` 浏览 Wiki 目录（底层调用 `list_wiki`）。省略 `--path` 自动返回 `mode=full` 或一级目录 `mode=compact`；传 `--path ""` 或 `--path wiki` 看根目录 `directory` 视图；传 `folder.path` 逐层下钻；支持 `--limit`（1–100，默认 50，保留已弃用别名 `--page-size`）、`--cursor`（原样传入上一页 `nextCursor`，短游标 `cur1_` 有效期 5 分钟，仅限 `ec tree` 且保持查询条件一致；过期返回 `REF_EXPIRED` 需从第一页重查）和可选 `--all`。`--wiki-id` 和 `--version-token` 已废弃，传入时会提示迁移，不会忽略指定版本后读取其他内容。页面项返回 `wiki://<uuid>/p/pid_<12hex>` 格式 `readRef`，可直接传给 `dws ec read --read-ref`。空间未构建 Wiki 时返回 `status=unavailable` 与 `reason=WIKI_NOT_BUILT`（正常业务提示）。
 
 通过 `dws ec spec read --id knowledge-retrieval --format json` 查看证据、范围、续读与覆盖的操作说明。依据 `sourceResults` 和 `errors` 核对覆盖范围。
 
@@ -355,7 +355,7 @@ Markdown（`.md`、`.markdown`，扩展名大小写不敏感）上传固定声�
 
 ## 个人工作上下文（`dws ec dq`，MCP 11137）
 
-`dws ec dq` 接入已发布的「个人工作上下文-业务」MCP `11137` 全部 15 个已上线工具（草稿工具不纳入）。所有请求复用 EC 统一 Runner、单一 `--profile` 校验、鉴权、请求头、确认与错误处理，由登录态自动注入身份，禁止传入顶层 `appId`、`orgId`、`ownerId`、`corpId`、`userId`、`unionId`。
+`dws ec dq` 接入已发布的「个人工作上下文-业务」MCP `11137` 全部 18 个已上线工具。所有请求复用 EC 统一 Runner、单一 `--profile` 校验、鉴权、请求头、确认与错误处理，由登录态自动注入身份，禁止传入顶层 `appId`、`orgId`、`ownerId`、`corpId`、`userId`、`unionId`。
 
 | 命令 | 底层 11137 工具 | 读写 | 关键约束 |
 | --- | --- | --- | --- |
@@ -369,10 +369,13 @@ Markdown（`.md`、`.markdown`，扩展名大小写不敏感）上传固定声�
 | `dws ec dq work update` | `update_work_ledger` | 写入 | 支持 `--expected-edit-version` 乐观锁与增量 `--add-owners`/`--add-collaborators`；非 `open/in_progress/blocked` 动作须单独提交 |
 | `dws ec dq work batch-update` | `batch_update_work_ledger_status` | 写入 | 1～50 条；`PARTIAL` 与 `ALL_FAILED` 保留逐项 `results` 回执 |
 | `dws ec dq rhythm get` | `get_personal_rhythm` | 只读 | 默认 `includeStats=false`；返回当前可打扰时段与 `overrideVersion` |
-| `dws ec dq rhythm set` | `set_active_hours` | 写入 | `--start`/`--end` 支持跨午夜（如 `22:00` 至 `06:00`），与 `--reset` 互斥；支持 `--expected-override-version` |
+| `dws ec dq rhythm set` | `set_active_hours` | 写入 | `--start`/`--end` 按北京时间同日设置，开始时间须早于结束时间，与 `--reset` 互斥；支持 `--expected-override-version` |
 | `dws ec dq profile get` | `get_profile` | 只读 | 支持 `--mode full|brief|identity|work_style` 与 `--include-stale` |
 | `dws ec dq tone get` | `get_tone` | 只读 | 支持 `--mode`、`--audience`、`--include-general`；`EMPTY`/`NEEDS_REVIEW` 正常返回 |
 | `dws ec dq memory ls` | `list_memories` | 只读 | 查云端个人业务记忆（区别于 `dws ec memory link`）；游标翻页 |
 | `dws ec dq memory get` | `get_memory` | 只读 | 按 `--mode full|brief` 与 `--kind` 读取当前生效的个人业务记忆 |
+| `dws ec dq person resolve` | `resolve_person` | 只读 | `--query` 必填（1～40 字，单次一人原称呼），支持 `--limit`（1～10）与 `--loose`（默认不放宽）；唯一命中可采用，歧义/未命中先确认 |
+| `dws ec dq partner ls` | `list_work_partners` | 只读 | 按协作紧密度查本人重点工作伙伴，参数均可省略；保留 `data.data.partners[].ccPersonId`，按姓名找人引导 `person resolve` |
+| `dws ec dq partner get` | `get_work_partner_detail` | 只读 | `--person-id` 原样取自 `partner ls` 的 `ccPersonId`（勿混用 `userId`/`writeToken`）；支持 `--include-items`、`--items-limit`、`--items-offset`（保留显式 0）与 `--items-sort`；找不到伙伴引导重跑 `partner ls` |
 
-职责边界：`11137` 是个人知识元数据与增删改写唯一事实源，`10780`（`dws ec search` / `ec read`）负责正文内容检索与问答；严禁用 `10780` 增删源代替个人知识写入。错误保留原始 `upstream_code`、`message` 及可用 `traceId`/`requestId`：`401/403` 引导核实 `dws auth status`，`ITEM_MERGED` 引导重查有效主键，`OVERRIDE_VERSION_CONFLICT` / `EDIT_VERSION_CONFLICT` 引导先重读最新配置或详情，禁止盲重试或覆盖。
+职责边界：`11137` 是个人知识元数据与增删改写唯一事实源，`10780`（`dws ec search` / `ec read`）负责正文内容检索与问答；严禁用 `10780` 增删源代替个人知识写入。`person resolve` 的 `userId`/`writeToken` 与 `partner ls` 的 `ccPersonId` 不可混用。错误保留原始 `upstream_code`、`message` 及可用 `traceId`/`requestId`：`401/403` 引导核实 `dws auth status`，`ITEM_MERGED` 引导重查有效主键，`OVERRIDE_VERSION_CONFLICT` / `EDIT_VERSION_CONFLICT` 引导先重读最新配置或详情，伙伴 `NOT_FOUND`（含 HTTP 404）引导重跑 `dws ec dq partner ls`，禁止盲重试或覆盖。

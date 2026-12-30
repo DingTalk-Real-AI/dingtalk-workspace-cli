@@ -8,7 +8,7 @@ import _ "embed"
 const contextFindSpecID = "knowledge-retrieval"
 const contextFindSpecReadCommand = "dws ec spec read --id " + contextFindSpecID + " --format json"
 const contextWikiMissGuidance = "Wiki 未命中不能证明知识不存在。页面可读时索引仍可能在更新。用 dws ec wiki stat --context-set <ID> 查进度。在原授权范围内，按目录浏览 Wiki 页面用 dws ec tree --context-set <空间UUID> 再以 readRef 回读正文，允许查原文且尚未查过时用 dws ec search --source raw。"
-const contextFindSpecGuidance = contextWikiMissGuidance + "需要了解检索参数、空间范围、Wiki、RAG 与图谱的可用范围、正文引用或逐步收窄问题的方法时，按需读取知识检索最佳实践 " + contextFindSpecReadCommand + "。已掌握时可直接复用。"
+const contextFindSpecGuidance = contextWikiMissGuidance + "需要了解检索参数、空间范围、Wiki、RAG 与图谱的可用范围、文字引用、图片核对、原文链接或逐步收窄问题的方法时，按需读取知识检索最佳实践 " + contextFindSpecReadCommand + "。已掌握时可直接复用。"
 
 //go:embed context_scenarios/knowledge-retrieval-v4.md
 var contextFindSpec string

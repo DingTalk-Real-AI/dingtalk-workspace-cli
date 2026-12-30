@@ -24,7 +24,7 @@ func newContextDQToneGetCommand(runtime *contextRuntime) *cobra.Command {
 	return newContextLeaf(corecmd.Spec{
 		Use:     "get",
 		Short:   title,
-		Long:    "读取本人的表达语气与写作规范，返回 Markdown。替本人起草回复、主动沟通、汇报或文档前按场景选 --mode，明确对象时选 --audience。仅限本人，不用于模仿他人；返回 code=NEEDS_REVIEW 或 EMPTY 时按通用得体风格写作，勿臆测。",
+		Long:    "读取本人的表达语气与写作规范，返回 Markdown。替本人起草回复、主动沟通、汇报或文档前按场景选 --mode，明确对象时选 --audience。若简版返回 truncated=true 且需要完整规则，保持受众不变并改用 --mode full。仅限本人，不用于模仿他人；返回 code=NEEDS_REVIEW 或 EMPTY 时按通用得体风格写作，勿臆测。",
 		Example: "  " + example + "\n  dws ec dq tone get --mode document --include-general=true --format json",
 		Flags: []corecmd.FlagSpec{
 			{Name: "mode", Bind: "mode", OmitEmpty: true, Trim: true, Enum: contextDQToneModes, Usage: "写作场景（full|brief|reply|outbound|document|rules，默认 full）"},

@@ -4,6 +4,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
+	"github.com/spf13/cobra"
 )
 
 func TestCrossPlatformCoverageContextReadLiteralMatchAndIntegrity(t *testing.T) {
@@ -240,6 +242,292 @@ func TestCrossPlatformCoverageContextReadLiteralMatchAndIntegrity(t *testing.T) 
 	})
 }
 
+func TestCrossPlatformCoverageContextSearchLosslessJSON(t *testing.T) {
+	const ref = "wiki://11111111-1111-1111-1111-111111111111/p/pid_a"
+	snippet := strings.Repeat("保留  空格、换行\n和 \"引用\" 🧭\t", 300) + "末尾证据"
+	reply := map[string]any{
+		"status": "complete",
+		"evidence": []any{
+			map[string]any{"kind": "wiki", "title": "一", "snippet": snippet, "readRef": ref},
+			map[string]any{"kind": "wiki", "title": "二", "snippet": snippet, "readRef": ref + "2"},
+		},
+	}
+	runtime := &contextRuntime{sessionFn: func(_ context.Context, _ string, _ []string) (contextSession, error) {
+		return contextSession{invoke: func(context.Context, string, map[string]any) (transport.ToolCallResult, error) {
+			return contextTestResult(t, reply), nil
+		}}, nil
+	}}
+	run := func(flags ...string) string {
+		t.Helper()
+		text, exit := contextGuidanceRunRootText(t, t.Context(), runtime, io.Discard,
+			append([]string{"search", "--query", "末尾证据"}, flags...)...)
+		if exit != 0 {
+			t.Fatalf("exit %d", exit)
+		}
+		return text
+	}
+	got := run()
+	if strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, "\n") {
+		t.Fatal("expected one line with trailing newline")
+	}
+	var env map[string]any
+	if err := json.Unmarshal([]byte(got), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(env["data"].(map[string]any)["evidence"], reply["evidence"]) {
+		t.Fatal("compact output changed the ordered hits, references or snippet text")
+	}
+	if text := run("--detail", "full"); !strings.Contains(text, "\n  \"data\"") {
+		t.Fatal("full mode lost the original JSON formatting")
+	}
+	if text := run("--jq", ".data.evidence[].title"); text != "\"一\"\n\"二\"\n" {
+		t.Fatalf("unexpected jq stream: %q", text)
+	}
+}
+
+func TestCrossPlatformCoverageContextSearchStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    string
+		hits      []any
+		sources   []any
+		errs      []any
+		wantExit  int
+		wantOut   string
+		wantError bool
+	}{
+		{
+			name:     "partial with raw hit and wiki RECALL_UNAVAILABLE",
+			status:   "partial",
+			hits:     []any{map[string]any{"kind": "raw", "snippet": "partial is part of the original text", "readRef": "raw1.rule"}},
+			sources:  []any{map[string]any{"source": "raw", "status": "complete"}, map[string]any{"source": "wiki", "status": "error", "reason": "RECALL_UNAVAILABLE"}},
+			errs:     []any{map[string]any{"code": "RECALL_UNAVAILABLE", "source": "wiki", "message": "wiki recall unavailable"}},
+			wantExit: 7,
+			wantOut:  "partial_failure",
+		},
+		{
+			name:     "partial with wiki hit and raw RECALL_UNAVAILABLE",
+			status:   "partial",
+			hits:     []any{map[string]any{"kind": "wiki", "snippet": "wiki hit original text", "readRef": "wiki://space-a/p/pid_1"}},
+			sources:  []any{map[string]any{"source": "wiki", "status": "complete"}, map[string]any{"source": "raw", "status": "error", "reason": "RECALL_UNAVAILABLE"}},
+			errs:     []any{map[string]any{"code": "RECALL_UNAVAILABLE", "source": "raw", "message": "raw recall unavailable"}},
+			wantExit: 7,
+			wantOut:  "partial_failure",
+		},
+		{
+			name:      "partial zero hits with RECALL_UNAVAILABLE",
+			status:    "partial",
+			hits:      []any{},
+			sources:   []any{map[string]any{"source": "wiki", "status": "partial", "reason": "RECALL_UNAVAILABLE"}},
+			wantExit:  1,
+			wantOut:   "failure",
+			wantError: true,
+		},
+		{
+			name:      "error zero hits with RECALL_UNAVAILABLE",
+			status:    "error",
+			hits:      []any{},
+			sources:   []any{map[string]any{"source": "wiki", "status": "error", "reason": "RECALL_UNAVAILABLE"}},
+			wantExit:  1,
+			wantOut:   "failure",
+			wantError: true,
+		},
+		{
+			name:     "complete all sources success",
+			status:   "complete",
+			hits:     []any{map[string]any{"kind": "raw", "snippet": "all sources ok", "readRef": "raw://space-a/doc-ok"}},
+			sources:  []any{map[string]any{"source": "raw", "status": "complete"}, map[string]any{"source": "wiki", "status": "complete"}},
+			wantExit: 0,
+			wantOut:  "success",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := map[string]any{"status": tc.status, "evidence": tc.hits, "sourceResults": tc.sources}
+			if len(tc.errs) > 0 {
+				reply["errors"] = tc.errs
+			}
+			runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(context.Context, string, map[string]any) (transport.ToolCallResult, error) {
+					return contextTestResult(t, reply), nil
+				}}, nil
+			}}
+			for _, detail := range []string{"", "simple", "full"} {
+				args := []string{"search", "--query", "query"}
+				if detail != "" {
+					args = append(args, "--detail", detail)
+				}
+				ctx, store := output.WithResultStore(t.Context())
+				got, errExit := contextGuidanceRunRootWithIO(t, ctx, runtime, io.Discard, args...)
+				raw, _ := json.Marshal(got)
+				actualExit := errExit
+				if code, emitted := output.StoredExitCode(store); emitted {
+					actualExit = code
+				}
+				if actualExit != tc.wantExit || got["outcome"] != tc.wantOut {
+					t.Fatalf("detail=%q exit=%d want=%d outcome=%v want=%s response=%s", detail, actualExit, tc.wantExit, got["outcome"], tc.wantOut, raw)
+				}
+				switch tc.wantOut {
+				case "partial_failure":
+					succeeded := got["data"].(map[string]any)["succeeded"].([]any)
+					res := succeeded[0].(map[string]any)["result"].(map[string]any)
+					hit := res["evidence"].([]any)[0].(map[string]any)
+					review := res["evidenceReview"].(map[string]any)
+					wantHit := tc.hits[0].(map[string]any)
+					if res["status"] != "partial" || hit["snippet"] != wantHit["snippet"] || hit["readRef"] != wantHit["readRef"] ||
+						review["coverageState"] != "partial" || review["partial"] != true {
+						t.Fatalf("detail=%q unexpected partial payload: %#v", detail, res)
+					}
+					// Suppress RECALL_UNAVAILABLE blind-retry guidance in evidenceReview when usable hits exist.
+					if review["recoveryCategory"] != nil || review["recoveryAction"] != nil {
+						t.Fatalf("detail=%q evidenceReview should suppress RECALL_UNAVAILABLE retry hints when hits exist: %#v", detail, review)
+					}
+					// Preserve truthful per-source failure status/reason and errors in BOTH simple and full machine JSON.
+					srcList := res["sourceResults"].([]any)
+					if len(srcList) != 2 {
+						t.Fatalf("detail=%q expected 2 sourceResults, got %#v", detail, srcList)
+					}
+					failedSrc := srcList[1].(map[string]any)
+					wantFailedSrc := tc.sources[1].(map[string]any)
+					if failedSrc["source"] != wantFailedSrc["source"] || failedSrc["status"] != "error" || failedSrc["reason"] != "RECALL_UNAVAILABLE" {
+						t.Fatalf("detail=%q lost per-source failure diagnostics: got %#v want %#v", detail, failedSrc, wantFailedSrc)
+					}
+					errList := res["errors"].([]any)
+					if len(errList) != 1 || errList[0].(map[string]any)["code"] != "RECALL_UNAVAILABLE" || errList[0].(map[string]any)["source"] != wantFailedSrc["source"] {
+						t.Fatalf("detail=%q lost errors diagnostics: %#v", detail, errList)
+					}
+				case "failure":
+					errObj := got["error"].(map[string]any)
+					details := errObj["details"].(map[string]any)
+					if errObj["upstream_code"] != "RECALL_UNAVAILABLE" || details["recoveryCategory"] != "not_ready_or_unavailable" || details["recoveryAction"] != "wait_for_condition" {
+						t.Fatalf("detail=%q zero-hit RECALL_UNAVAILABLE diagnostics lost: %#v", detail, errObj)
+					}
+				case "success":
+					data := got["data"].(map[string]any)
+					ev := data["evidence"].([]any)
+					if len(ev) != 1 || ev[0].(map[string]any)["snippet"] != "all sources ok" || ev[0].(map[string]any)["readRef"] != "raw://space-a/doc-ok" {
+						t.Fatalf("detail=%q unexpected complete payload: %#v", detail, data)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageContextSearchRecallWarning(t *testing.T) {
+	const code = "RECALL_UNAVAILABLE"
+	hits := []any{map[string]any{"kind": "raw", "title": "制度原文", "readRef": "raw1.rule", "snippet": "完整证据"}}
+	reply := map[string]any{
+		"status": "partial", "evidence": hits, "reason": code,
+		"errors": []any{map[string]any{"code": code, "source": "wiki", "message": "召回暂不可用"}},
+		"sourceResults": []any{
+			map[string]any{"source": "raw", "status": "complete"},
+			map[string]any{"source": "wiki", "status": "error", "reason": code},
+		},
+	}
+	runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
+		return contextSession{invoke: func(context.Context, string, map[string]any) (transport.ToolCallResult, error) {
+			return contextTestResult(t, reply), nil
+		}}, nil
+	}}
+
+	// 1) Machine JSON in default simple and full keeps truthful sourceResults/errors,
+	// while evidenceReview suppresses RECALL_UNAVAILABLE blind-retry hints when hits exist.
+	for _, detail := range []string{"simple", "full"} {
+		ctx, store := output.WithResultStore(t.Context())
+		got, errExit := contextGuidanceRunRootWithIO(t, ctx, runtime, io.Discard, "search", "--query", "证据", "--detail", detail)
+		if exitCode, ok := output.StoredExitCode(store); !ok || exitCode != 7 || errExit != 0 || got["outcome"] != "partial_failure" {
+			t.Fatalf("detail=%s expected partial_failure exit 7: code=%d ok=%v errExit=%d body=%#v", detail, exitCode, ok, errExit, got)
+		}
+		res := got["data"].(map[string]any)["succeeded"].([]any)[0].(map[string]any)["result"].(map[string]any)
+		review := res["evidenceReview"].(map[string]any)
+		if review["recoveryCategory"] != nil || review["recoveryAction"] != nil {
+			t.Fatalf("detail=%s evidenceReview should suppress RECALL_UNAVAILABLE recovery hint: %#v", detail, review)
+		}
+		src := res["sourceResults"].([]any)[1].(map[string]any)
+		if src["source"] != "wiki" || src["status"] != "error" || src["reason"] != code {
+			t.Fatalf("detail=%s must keep wiki failure status and reason: %#v", detail, src)
+		}
+		if res["reason"] != code || res["evidence"].([]any)[0].(map[string]any)["snippet"] != "完整证据" {
+			t.Fatalf("detail=%s altered top reason or snippet: %#v", detail, res)
+		}
+	}
+
+	// 2) Human table view suppresses RECALL_UNAVAILABLE alert when hits exist,
+	// while still surfacing any other non-RECALL_UNAVAILABLE failure code (e.g., PERMISSION_DENIED).
+	reply["status"] = "complete"
+	tableText, exit := contextGuidanceRunRootText(t, t.Context(), runtime, io.Discard, "search", "--query", "证据", "--format", "table")
+	if exit != 0 || strings.Contains(tableText, code) || !strings.Contains(tableText, "完整证据") || !strings.Contains(tableText, "raw1.rule") {
+		t.Fatalf("human table with hits should suppress RECALL_UNAVAILABLE alert: exit=%d text=%s", exit, tableText)
+	}
+	reply["status"] = "partial"
+	reply["errors"] = append(reply["errors"].([]any), map[string]any{"code": "PERMISSION_DENIED", "traceId": "tr-auth"})
+	ctxPerm, storePerm := output.WithResultStore(t.Context())
+	permGot, permErrExit := contextGuidanceRunRootWithIO(t, ctxPerm, runtime, io.Discard, "search", "--query", "证据")
+	if exitCode, ok := output.StoredExitCode(storePerm); !ok || exitCode != 7 || permErrExit != 0 {
+		t.Fatalf("mixed PERMISSION_DENIED partial failed: code=%d ok=%v err=%d", exitCode, ok, permErrExit)
+	}
+	permRes := permGot["data"].(map[string]any)["succeeded"].([]any)[0].(map[string]any)["result"].(map[string]any)
+	permReview := permRes["evidenceReview"].(map[string]any)
+	if permReview["recoveryCategory"] != "permission_restricted" || permReview["recoveryAction"] != "stop" {
+		t.Fatalf("secondary PERMISSION_DENIED should still drive evidenceReview: %#v", permReview)
+	}
+	var tableBuf bytes.Buffer
+	if err := renderContextSearchTable(&tableBuf, permRes); err != nil || !strings.Contains(tableBuf.String(), "来源提示 PERMISSION_DENIED") || strings.Contains(tableBuf.String(), "来源提示 RECALL_UNAVAILABLE") {
+		t.Fatalf("human table should show PERMISSION_DENIED instead of RECALL_UNAVAILABLE: err=%v out=%s", err, tableBuf.String())
+	}
+
+	// 3) Zero hits with one complete source + one RECALL_UNAVAILABLE keeps partial_failure (exit 7)
+	// and surfaces RECALL_UNAVAILABLE recovery guidance in evidenceReview (not suppressed at 0 hits).
+	reply["errors"] = []any{map[string]any{"code": code, "source": "wiki", "message": "召回暂不可用"}}
+	reply["evidence"] = []any{}
+	for _, detail := range []string{"simple", "full"} {
+		ctxZ, storeZ := output.WithResultStore(t.Context())
+		zeroGot, zeroErrExit := contextGuidanceRunRootWithIO(t, ctxZ, runtime, io.Discard, "search", "--query", "证据", "--detail", detail)
+		if exitCode, ok := output.StoredExitCode(storeZ); !ok || exitCode != 7 || zeroErrExit != 0 || zeroGot["outcome"] != "partial_failure" {
+			t.Fatalf("detail=%s zero-hit mixed partial expected exit 7: code=%d ok=%v err=%d body=%#v", detail, exitCode, ok, zeroErrExit, zeroGot)
+		}
+		zReview := zeroGot["data"].(map[string]any)["succeeded"].([]any)[0].(map[string]any)["result"].(map[string]any)["evidenceReview"].(map[string]any)
+		if zReview["recoveryCategory"] != "not_ready_or_unavailable" || zReview["recoveryAction"] != "wait_for_condition" {
+			t.Fatalf("detail=%s zero-hit partial must not suppress RECALL_UNAVAILABLE recovery hint: %#v", detail, zReview)
+		}
+	}
+
+	// 4) Zero hits with no complete source fails with exit 1 and RECALL_UNAVAILABLE in both simple and full.
+	reply["sourceResults"] = []any{map[string]any{"source": "wiki", "status": "error", "reason": code}}
+	for _, detail := range []string{"simple", "full"} {
+		zeroGot, zeroExit := contextGuidanceRunRoot(t, runtime, "search", "--query", "证据", "--detail", detail)
+		if zeroExit != 1 || zeroGot["outcome"] != "failure" || zeroGot["error"].(map[string]any)["upstream_code"] != code {
+			t.Fatalf("detail=%s zero-hit RECALL_UNAVAILABLE should fail: exit=%d body=%#v", detail, zeroExit, zeroGot)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageContextSearchJSONWriter(t *testing.T) {
+	var cmd cobra.Command
+	var dst bytes.Buffer
+	w := contextSearchJSONWriter{cmd: &cmd, dst: &dst}
+	cmd.SetOut(w)
+	input := []byte("{\n  \"id\": 9007199254740993\n}\n")
+	n, err := w.Write(input)
+	if err != nil || n != len(input) || dst.String() != "{\"id\":9007199254740993}\n" || cmd.OutOrStdout() != &dst {
+		t.Fatalf("compact write n=%d err=%v output=%q", n, err, dst.String())
+	}
+	dst.Reset()
+	if n, err := w.Write([]byte("{")); err == nil || n != 0 || dst.Len() != 0 {
+		t.Fatal("invalid JSON must not be partially written")
+	}
+	w.dst = contextSearchShortWriter{}
+	if _, err := w.Write(input); err != io.ErrShortWrite {
+		t.Fatalf("sink error: %v", err)
+	}
+}
+
+type contextSearchShortWriter struct{}
+
+func (contextSearchShortWriter) Write(p []byte) (int, error) {
+	return len(p) - 1, nil
+}
+
 func TestCrossPlatformCoverageContextSearchCompactAggregationAndTwoCallFlow(t *testing.T) {
 	const sp1 = "11111111-1111-1111-1111-111111111111"
 	const sp2 = "22222222-2222-2222-2222-222222222222"
@@ -306,7 +594,7 @@ func TestCrossPlatformCoverageContextSearchCompactAggregationAndTwoCallFlow(t *t
 		}}, nil
 	}}
 
-	// 1) Partial search in default simple mode preserves exit 7, separates evidenceState/coverageState, and aggregates repeated errors.
+	// 1) Partial coverage with usable evidence preserves main contract (exit 7, partial_failure, data.succeeded[0].result) while compacting errors/sourceResults onto one JSON line.
 	ctx, store := output.WithResultStore(t.Context())
 	simpleText, errCode := contextGuidanceRunRootText(t, ctx, runtime, io.Discard, "search", "--query", "What is the monthly uptime SLA?")
 	if code, emitted := output.StoredExitCode(store); errCode != 0 || !emitted || code != 7 {
@@ -316,7 +604,10 @@ func TestCrossPlatformCoverageContextSearchCompactAggregationAndTwoCallFlow(t *t
 	if err := json.Unmarshal([]byte(simpleText), &simpleEnv); err != nil {
 		t.Fatal(err)
 	}
-	if simpleEnv["outcome"] != "partial_failure" {
+	if strings.Count(simpleText, "\n") != 1 || !strings.HasSuffix(simpleText, "\n") {
+		t.Fatal("partial search must emit a single JSON line")
+	}
+	if simpleEnv["outcome"] != "partial_failure" || simpleEnv["ok"] != false {
 		t.Fatalf("outcome = %v", simpleEnv["outcome"])
 	}
 	res := simpleEnv["data"].(map[string]any)["succeeded"].([]any)[0].(map[string]any)["result"].(map[string]any)
@@ -324,7 +615,7 @@ func TestCrossPlatformCoverageContextSearchCompactAggregationAndTwoCallFlow(t *t
 		t.Fatalf("simple search metadata filtering failed: %#v", res)
 	}
 	review := res["evidenceReview"].(map[string]any)
-	if review["evidenceState"] != "candidates" || review["coverageState"] != "partial" || review["recoveryCategory"] != "coverage_limited" || review["recoveryAction"] != "switch_source" {
+	if review["evidenceState"] != "candidates" || review["coverageState"] != "partial" || review["partial"] != true || res["status"] != "partial" || review["recoveryCategory"] != "coverage_limited" || review["recoveryAction"] != "switch_source" {
 		t.Fatalf("separated review = %#v", review)
 	}
 	aggErrors := res["errors"].([]any)
@@ -348,7 +639,7 @@ func TestCrossPlatformCoverageContextSearchCompactAggregationAndTwoCallFlow(t *t
 	var fullEnv map[string]any
 	_ = json.Unmarshal([]byte(fullText), &fullEnv)
 	fullRes := fullEnv["data"].(map[string]any)["succeeded"].([]any)[0].(map[string]any)["result"].(map[string]any)
-	if fullRes["ragResult"] == nil || len(fullRes["errors"].([]any)) != 6 || len(fullRes["sourceResults"].([]any)) != 7 {
+	if fullRes["status"] != "partial" || fullRes["ragResult"] == nil || len(fullRes["errors"].([]any)) != 6 || len(fullRes["sourceResults"].([]any)) != 7 {
 		t.Fatalf("full mode did not restore original payload: %#v", fullRes)
 	}
 
@@ -381,6 +672,7 @@ func TestCrossPlatformCoverageContextRetrievalRecoveryCategories(t *testing.T) {
 		{"RECALL_UNAVAILABLE", []string{"search", "--context-set", space, "--query", "q"}, "not_ready_or_unavailable", "wait_for_condition", false},
 		{"SEARCH_TIMEOUT", []string{"search", "--context-set", space, "--query", "q"}, "not_ready_or_unavailable", "narrow_scope", false},
 		{"CAPABILITY_DISABLED", []string{"search", "--context-set", space, "--query", "q"}, "coverage_limited", "switch_source", false},
+		{"SCAN_INCOMPLETE", []string{"grep", "--context-set", space, "--pattern", "term"}, "coverage_limited", "narrow_scope", false},
 		{"CANDIDATE_LIMIT", []string{"search", "--context-set", space, "--query", "q"}, "coverage_limited", "narrow_scope", false},
 		{"CONTENT_BUDGET_EXCEEDED", []string{"read", "--read-ref", "raw://" + space + "/doc"}, "coverage_limited", "narrow_scope", false},
 		{"REF_EXPIRED", []string{"read", "--read-ref", "raw://" + space + "/doc"}, "reference_or_version_changed", "relocate", false},
@@ -406,6 +698,12 @@ func TestCrossPlatformCoverageContextRetrievalRecoveryCategories(t *testing.T) {
 			details := errObj["details"].(map[string]any)
 			if details["recoveryCategory"] != tc.wantCat || details["recoveryAction"] != tc.wantAction {
 				t.Fatalf("%s recovery = (%v, %v), want (%s, %s)", tc.code, details["recoveryCategory"], details["recoveryAction"], tc.wantCat, tc.wantAction)
+			}
+			if tc.code == "SCAN_INCOMPLETE" {
+				hint := fmt.Sprint(errObj["hint"])
+				if !strings.Contains(hint, "dws ec search") || !strings.Contains(hint, "dws ec read --read-ref") || !strings.Contains(hint, "nextReadRef") || strings.Contains(fmt.Sprint(errObj["actions"]), "ec grep") {
+					t.Fatalf("scan should guide scoped lookup and continuation: %v", errObj)
+				}
 			}
 			if errObj["trace_id"] != "tr-err-1" {
 				t.Fatalf("%s lost trace_id: %#v", tc.code, errObj)
@@ -442,6 +740,8 @@ func TestCrossPlatformCoverageContextRetrievalSpecDecisionFramework(t *testing.T
 	}
 	body := got["data"].(map[string]any)["specMarkdown"].(string)
 	for _, want := range []string{
+		"按问题选用文字、图片和链接",
+		"优先展示与结论直接相关的原文引用、图片和链接",
 		"通用判断框架",
 		"定位与事实核对",
 		"综合与对照",
@@ -464,11 +764,14 @@ func TestCrossPlatformCoverageContextRetrievalSpecDecisionFramework(t *testing.T
 		}
 	}
 
-	// Verify Schema exposes new local flags and match fields cleanly.
+	// Verify Schema exposes detail cleanly and does NOT expose any contract-version protocol selector.
 	searchLeaf := executeSchemaQueryWithRoot(t, newECTrialTestRoot(), "--cli-path", "ec search", "--compact")
 	searchParams := searchLeaf["parameters"].(map[string]any)
 	if searchParams["detail"] == nil {
 		t.Fatalf("ec search schema missing detail parameter: %v", searchParams)
+	}
+	if searchParams["contract-version"] != nil || searchParams["output-contract"] != nil {
+		t.Fatalf("ec search schema must not expose protocol selection flags: %v", searchParams)
 	}
 	readLeaf := executeSchemaQueryWithRoot(t, newECTrialTestRoot(), "--cli-path", "ec read", "--compact")
 	readParams := readLeaf["parameters"].(map[string]any)
@@ -483,4 +786,110 @@ func TestCrossPlatformCoverageContextRetrievalSpecDecisionFramework(t *testing.T
 			t.Fatalf("ec read result schema missing %q", field)
 		}
 	}
+}
+
+func TestCrossPlatformCoverageContextSearchDefaultPartialContractAndReason(t *testing.T) {
+	const space = "9c5b6243-2bd3-4588-b98f-125858b2aeed"
+	const ref = "raw://" + space + "/policy"
+	runtime := &contextRuntime{sessionFn: func(_ context.Context, _ string, _ []string) (contextSession, error) {
+		return contextSession{invoke: func(_ context.Context, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+			return contextTestResult(t, map[string]any{
+				"status": "partial",
+				"evidence": []any{
+					map[string]any{"kind": "raw", "title": "Policy", "snippet": "保留完整原句不截断", "readRef": ref},
+				},
+				"sourceResults": []any{
+					map[string]any{"source": "raw", "status": "complete"},
+					map[string]any{"source": "wiki", "status": "error", "reason": "WIKI_NOT_READY"},
+				},
+				"errors": []any{
+					map[string]any{"code": "WIKI_NOT_READY", "source": "wiki"},
+				},
+			}), nil
+		}}, nil
+	}}
+
+	// Passing removed --contract-version must fail cleanly with validation exit 3.
+	if badGot, badExit := contextGuidanceRunRoot(t, runtime, "search", "--query", "政策", "--contract-version", "v1"); badExit != 3 || badGot["outcome"] != "failure" {
+		t.Fatalf("removed --contract-version must be rejected with exit 3, got exit=%d body=%v", badExit, badGot)
+	}
+
+	// Default ec search (no new flags) in both simple and full detail modes locks the main contract:
+	// exit 7, partial_failure, data.succeeded[0].result.evidence, evidenceReview.coverageState/partial,
+	// untruncated snippet, and single-line JSON in default simple mode.
+	for _, detail := range []string{"", "simple", "full"} {
+		name := detail
+		if name == "" {
+			name = "default"
+		}
+		t.Run("partial/"+name, func(t *testing.T) {
+			args := []string{"search", "--query", "政策"}
+			if detail != "" {
+				args = append(args, "--detail", detail)
+			}
+			ctx, store := output.WithResultStore(t.Context())
+			rawText, errExit := contextGuidanceRunRootText(t, ctx, runtime, io.Discard, args...)
+			if code, ok := output.StoredExitCode(store); !ok || code != 7 || errExit != 0 {
+				t.Fatalf("(%s) expected stored exit 7: stored=%d ok=%v errExit=%d body=%s", name, code, ok, errExit, rawText)
+			}
+			if detail != "full" && strings.Count(rawText, "\n") != 1 {
+				t.Fatalf("(%s) expected single-line compact JSON, got %q", name, rawText)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(rawText), &got); err != nil {
+				t.Fatalf("(%s) invalid JSON: %v", name, err)
+			}
+			if got["outcome"] != "partial_failure" {
+				t.Fatalf("(%s) outcome = %v, want partial_failure", name, got["outcome"])
+			}
+			data := got["data"].(map[string]any)
+			succeeded := data["succeeded"].([]any)
+			unknown := data["unknown"].([]any)
+			if len(succeeded) != 1 || len(unknown) != 1 || unknown[0].(map[string]any)["id"] != "coverage" {
+				t.Fatalf("(%s) unexpected partial structure: %#v", name, data)
+			}
+			res := succeeded[0].(map[string]any)["result"].(map[string]any)
+			ev := res["evidence"].([]any)
+			review := res["evidenceReview"].(map[string]any)
+			if res["status"] != "partial" || len(ev) != 1 ||
+				ev[0].(map[string]any)["snippet"] != "保留完整原句不截断" ||
+				ev[0].(map[string]any)["readRef"] != ref ||
+				review["coverageState"] != "partial" || review["partial"] != true {
+				t.Fatalf("(%s) lost main contract fields: %#v", name, res)
+			}
+			if !strings.Contains(fmt.Sprint(review["nextStep"]), "优先用 readRef 回读") {
+				t.Fatalf("(%s) nextStep should prioritize usable evidence without retry: %#v", name, review["nextStep"])
+			}
+			if detail == "full" {
+				hitReview := ev[0].(map[string]any)["evidenceReview"].(map[string]any)
+				if hitReview["coverageState"] != "partial" || hitReview["partial"] != true {
+					t.Fatalf("full per-hit review missing coverageState/partial: %#v", hitReview)
+				}
+			}
+		})
+	}
+
+	// Top-level-only reason on empty partial failure must preserve upstream_code and recovery hint in BOTH simple and full modes.
+	t.Run("top-level-only reason preserved in simple and full failure", func(t *testing.T) {
+		reasonOnlyRT := &contextRuntime{sessionFn: func(_ context.Context, _ string, _ []string) (contextSession, error) {
+			return contextSession{invoke: func(_ context.Context, _ string, _ map[string]any) (transport.ToolCallResult, error) {
+				return contextTestResult(t, map[string]any{
+					"status":   "partial",
+					"evidence": []any{},
+					"reason":   "RECALL_UNAVAILABLE",
+				}), nil
+			}}, nil
+		}}
+		for _, detail := range []string{"simple", "full"} {
+			got, exit := contextGuidanceRunRoot(t, reasonOnlyRT, "search", "--query", "政策", "--detail", detail)
+			if exit == 0 || got["outcome"] != "failure" {
+				t.Fatalf("detail=%s expected failure, got exit=%d body=%v", detail, exit, got)
+			}
+			errObj := got["error"].(map[string]any)
+			details := errObj["details"].(map[string]any)
+			if errObj["upstream_code"] != "RECALL_UNAVAILABLE" || details["recoveryCategory"] != "not_ready_or_unavailable" {
+				t.Fatalf("detail=%s lost top-level reason classification: %#v", detail, errObj)
+			}
+		}
+	})
 }

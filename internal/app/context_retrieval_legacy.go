@@ -23,14 +23,16 @@ func mountContextLegacyRetrieval(root *cobra.Command, runtime *contextRuntime, s
 	const findHint = "请用 dws ec tree --context-set <空间UUID> 浏览 Wiki，或用 dws ec search --query <问题> 检索内容。"
 	const grepHint = "请先用 dws ec search --query <问题> 获取引用，再用 dws ec read --read-ref <引用> --match <原句> 核对原文。"
 	find := newContextRetrievalCommand(runtime, "find", "find", "find",
-		"按标题或路径定位知识对象（已弃用）",
+		"按标题或路径定位知识对象（已弃用，查内容用 ec search，浏览 Wiki 用 ec tree）",
+		"仅兼容仍提供 find 的环境按标题或路径定位知识对象时（已弃用，新流程改用 ec tree / ec search）",
 		"仅兼容仍提供 find 的服务，需要 --context-set。"+findHint,
-		"dws ec find --context-set <空间ID> --query '验收说明'",
+		[]string{"dws ec find --context-set <空间ID> --query '验收说明'"},
 		[]corecmd.FlagSpec{scope, source, title, prefix, limit, cursor}, "items", true)
 	grep := newContextRetrievalCommand(runtime, "grep", "grep", "grep",
-		"按字面匹配正文（已弃用）",
+		"按字面匹配正文（已弃用，先 ec search，再 ec read --match）",
+		"仅兼容仍提供 grep 的环境按字面匹配正文时（已弃用，新流程改用 ec search + ec read --match）",
 		"仅兼容仍提供 grep 的服务，需要 --context-set 或 --read-ref。"+grepHint,
-		"dws ec grep --context-set <空间ID> --pattern EC_TIMEOUT",
+		[]string{"dws ec grep --context-set <空间ID> --pattern EC_TIMEOUT"},
 		[]corecmd.FlagSpec{scope, source, prefix, limit, cursor,
 			{Name: "pattern", Bind: "pattern", Required: true, MarkRequired: true, Usage: "字面匹配文本，保留原始空格"},
 			{Name: "read-ref", Bind: "readRefs", Kind: corecmd.KindStringSlice, Usage: "真实回读引用，可重复，最多 64 条，与 --path-prefix 互斥"},
@@ -43,7 +45,7 @@ func contextValidateLegacyRetrieval(tool string, request map[string]any, scope [
 		return apperrors.NewValidation("--context-set 最多支持 10 个不同空间")
 	}
 	if prefix := stringMapValue(request, "pathPrefix"); prefix != "" && !contextValidRetrievalPrefix(prefix) {
-		return apperrors.NewValidation("--path-prefix 必须为最多 1024 UTF-8 字节的 Wiki 相对目录，路径中不能含空段、.、..、反斜线或冒号")
+		return apperrors.NewValidation("--path-prefix 必须为最多 1024 UTF-8 字节的 Wiki 相对目录（仅 wiki/ 下目录段允许 :: 命名空间，路径中不能含空段、.、..、反斜线、单冒号或控制字符）")
 	}
 
 	switch tool {
@@ -78,11 +80,16 @@ func contextValidateLegacyRetrieval(tool string, request map[string]any, scope [
 }
 
 func contextValidRetrievalPrefix(prefix string) bool {
-	if len(prefix) > 1024 || !utf8.ValidString(prefix) || strings.TrimSpace(prefix) == "" || strings.ContainsAny(prefix, "\\:") || strings.IndexFunc(prefix, unicode.IsControl) >= 0 {
+	if len(prefix) > 1024 || !utf8.ValidString(prefix) || strings.TrimSpace(prefix) == "" ||
+		strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "\\") || strings.IndexFunc(prefix, unicode.IsControl) >= 0 {
 		return false
 	}
-	for _, segment := range strings.Split(strings.TrimRight(prefix, "/"), "/") {
-		if segment == "" || segment == "." || segment == ".." {
+	trimmed := strings.TrimRight(prefix, "/")
+	if strings.Contains(trimmed, ":") && !strings.HasPrefix(trimmed, "wiki/") {
+		return false
+	}
+	for _, segment := range strings.Split(trimmed, "/") {
+		if segment == "" || segment == "." || segment == ".." || !contextValidWikiColonSegment(segment) {
 			return false
 		}
 	}

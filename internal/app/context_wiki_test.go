@@ -497,6 +497,105 @@ func TestCrossPlatformCoverageContextWikiTreeListWikiContractAndModes(t *testing
 			t.Fatalf("expected partial_failure on page 2 error: %v (exit %d)", pGot, pExit)
 		}
 	})
+
+	t.Run("double colon namespace folder drilldown pagination and read roundtrip", func(t *testing.T) {
+		const (
+			parentDir = "wiki/A::B"
+			nestedDir = "wiki/A::B/Sub::C::D"
+			pageRef1  = "wiki://" + space + "/p/pid_111111111111"
+			pageRef2  = "wiki://" + space + "/p/pid_222222222222"
+		)
+		if !contextValidWikiTreePath("wiki/A::B/") || !contextValidWikiTreePath("wiki/服务::模块/中文::说明") || !contextValidWikiTreePath("wiki/A :: B") {
+			t.Fatalf("valid double-colon wiki paths rejected")
+		}
+		if contextValidWikiTreePath("wiki/A::B\xff") {
+			t.Fatalf("invalid utf-8 double-colon path accepted")
+		}
+		calls := 0
+		runtime := contextStubSession(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+			if tool == contextWikiListTreeTool {
+				calls++
+				switch calls {
+				case 1:
+					if _, hasPath := args["path"]; hasPath {
+						t.Fatalf("root listing should omit path: %#v", args)
+					}
+					return contextTestResult(t, map[string]any{
+						"status": "complete", "contextSetId": space, "mode": "compact", "currentPath": "wiki",
+						"items":   []any{map[string]any{"kind": "folder", "path": parentDir, "title": "A::B"}},
+						"hasMore": false, "nextCursor": nil, "appliedLimit": 50, "errors": []any{},
+					}), nil
+				case 2:
+					if args["path"] != parentDir || args["cursor"] != nil {
+						t.Fatalf("drilldown page 1 args = %#v, want path=%q without cursor", args, parentDir)
+					}
+					return contextTestResult(t, map[string]any{
+						"status": "complete", "contextSetId": space, "mode": "directory", "currentPath": parentDir,
+						"items": []any{
+							map[string]any{"kind": "folder", "path": nestedDir, "title": "Sub::C::D"},
+							map[string]any{"kind": "wiki_page", "path": parentDir + "/page-1", "title": "Page 1", "readRef": pageRef1},
+						},
+						"hasMore": true, "nextCursor": "cur1_ns_page2", "appliedLimit": 50, "errors": []any{},
+					}), nil
+				case 3:
+					if args["path"] != parentDir || args["cursor"] != "cur1_ns_page2" {
+						t.Fatalf("drilldown page 2 args = %#v, want path=%q cursor=cur1_ns_page2", args, parentDir)
+					}
+					return contextTestResult(t, map[string]any{
+						"status": "complete", "contextSetId": space, "mode": "directory", "currentPath": parentDir,
+						"items":   []any{map[string]any{"kind": "wiki_page", "path": parentDir + "/page-2", "title": "Page 2", "readRef": pageRef2}},
+						"hasMore": false, "nextCursor": nil, "appliedLimit": 50, "errors": []any{},
+					}), nil
+				case 4:
+					if args["path"] != nestedDir {
+						t.Fatalf("nested drilldown args = %#v, want path=%q", args, nestedDir)
+					}
+					return contextTestResult(t, map[string]any{
+						"status": "complete", "contextSetId": space, "mode": "directory", "currentPath": nestedDir,
+						"items":   []any{map[string]any{"kind": "wiki_page", "path": nestedDir + "/leaf", "title": "Leaf", "readRef": pageRef2}},
+						"hasMore": false, "nextCursor": nil, "appliedLimit": 50, "errors": []any{},
+					}), nil
+				default:
+					t.Fatalf("unexpected list_wiki call #%d: %#v", calls, args)
+				}
+			}
+			if tool == contextReadTool {
+				if args["readRef"] != pageRef2 {
+					t.Fatalf("unexpected readRef %#v, want %q", args["readRef"], pageRef2)
+				}
+				return contextTestResult(t, map[string]any{"status": "complete", "content": "# Leaf Body"}), nil
+			}
+			t.Fatalf("unexpected tool %s", tool)
+			return transport.ToolCallResult{}, nil
+		})
+		rootGot, rootExit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space, "--all")
+		if rootExit != 0 || rootGot["outcome"] != "success" {
+			t.Fatalf("root tree failed: %v (exit %d)", rootGot, rootExit)
+		}
+		dirPath := rootGot["data"].(map[string]any)["items"].([]any)[0].(map[string]any)["path"].(string)
+		if dirPath != parentDir {
+			t.Fatalf("root folder path = %q, want %q", dirPath, parentDir)
+		}
+		subGot, subExit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space, "--all", "--path", dirPath)
+		if subExit != 0 || subGot["outcome"] != "success" {
+			t.Fatalf("double-colon tree --all failed: %v (exit %d)", subGot, subExit)
+		}
+		subData := subGot["data"].(map[string]any)
+		subItems := subData["items"].([]any)
+		if subData["pages"] != float64(2) || len(subItems) != 3 {
+			t.Fatalf("expected 2 pages / 3 items, got %v", subData)
+		}
+		nestedPath := subItems[0].(map[string]any)["path"].(string)
+		nestedGot, nestedExit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space, "--path", nestedPath)
+		if nestedExit != 0 || nestedGot["outcome"] != "success" {
+			t.Fatalf("nested double-colon tree failed: %v (exit %d)", nestedGot, nestedExit)
+		}
+		leafRef := nestedGot["data"].(map[string]any)["items"].([]any)[0].(map[string]any)["readRef"].(string)
+		readGot, readExit := contextGuidanceRunRoot(t, runtime, "read", "--read-ref", leafRef)
+		if readExit != 0 || readGot["data"].(map[string]any)["content"] != "# Leaf Body" {
+			t.Fatalf("read after double-colon drilldown failed: %v (exit %d)", readGot, readExit)
+		}
+	})
 }
 
 func TestCrossPlatformCoverageContextWikiRejectsChangedCursor(t *testing.T) {
@@ -529,8 +628,38 @@ func TestCrossPlatformCoverageContextWikiValidationStopsDispatch(t *testing.T) {
 		{"tree", "--context-set", validUUID, "--page-size", "101"},
 		{"tree", "--context-set", validUUID, "--limit", "10", "--page-size", "20"},
 		{"tree", "--context-set", validUUID, "--path", "/abs"},
+		{"tree", "--context-set", validUUID, "--path", "/wiki/A::B"},
 		{"tree", "--context-set", validUUID, "--path", "wiki/../secret"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/../A::B"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B/.."},
+		{"tree", "--context-set", validUUID, "--path", "wiki/./A::B"},
+		{"tree", "--context-set", validUUID, "--path", "wiki//A::B"},
 		{"tree", "--context-set", validUUID, "--path", "wiki%2fa"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B%2fC"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B%2FC"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B%5cC"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B%2e%2e"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B%00"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B\\sub"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B\nsub"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B\x00sub"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::B\x7fsub"},
+		{"tree", "--context-set", validUUID, "--path", "A::B"},
+		{"tree", "--context-set", validUUID, "--path", "http::evil"},
+		{"tree", "--context-set", validUUID, "--path", "https://example.com/a"},
+		{"tree", "--context-set", validUUID, "--path", "wiki://" + validUUID + "/p/pid_0123456789ab"},
+		{"tree", "--context-set", validUUID, "--path", "javascript:alert(1)"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/https://example.com"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/javascript:alert(1)"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/a:b"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/a::b:c"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/::"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/::B"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A:::B"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/A::::B"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/ :: "},
+		{"tree", "--context-set", validUUID, "--path", "wiki/" + strings.Repeat("a", 1018) + "::b"},
 		{"tree", "--context-set", validUUID, "--cursor", " "},
 		{"tree", "--context-set", validUUID, "--all", "--cursor", "cur-1"},
 		{"wiki", "ls", "--context-set", "set-a", "--cursor", "invalid"}, {"wiki", "stat", "--context-set", "set-a", "--view", "unknown"},

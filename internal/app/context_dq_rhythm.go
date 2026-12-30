@@ -77,12 +77,12 @@ func newContextDQRhythmSetCommand(runtime *contextRuntime) *cobra.Command {
 	return newContextLeaf(corecmd.Spec{
 		Use:   "set",
 		Short: title,
-		Long: "设置本人的可打扰/活跃时段（--start 与 --end 成对，北京时间 HH:MM，支持跨午夜如 --start 22:00 --end 06:00），或传 --reset 清空手设并恢复系统自动推断。\n" +
+		Long: "设置本人的可打扰/活跃时段（--start 与 --end 成对，北京时间 HH:MM，仅支持同日时段，开始时间须早于结束时间），或传 --reset 清空手设并恢复系统自动推断。\n" +
 			"建议先运行 dws ec dq rhythm get 读取 overrideVersion 并通过 --expected-override-version 传入；遇到 OVERRIDE_VERSION_CONFLICT 时重新读取当前配置后再决定，禁止盲目覆盖。",
 		Example: "  " + example + "\n  " + resetExample,
 		Flags: []corecmd.FlagSpec{
-			{Name: "start", Bind: "start", OmitEmpty: true, Trim: true, Usage: "开始时间，北京时间 HH:MM（与 --end 成对，与 --reset 互斥，支持跨午夜）"},
-			{Name: "end", Bind: "end", OmitEmpty: true, Trim: true, Usage: "结束时间，北京时间 HH:MM（与 --start 成对，与 --reset 互斥，支持跨午夜）"},
+			{Name: "start", Bind: "start", OmitEmpty: true, Trim: true, Usage: "开始时间，北京时间 HH:MM（与 --end 成对，与 --reset 互斥，同日且开始早于结束）"},
+			{Name: "end", Bind: "end", OmitEmpty: true, Trim: true, Usage: "结束时间，北京时间 HH:MM（与 --start 成对，与 --reset 互斥，同日且开始早于结束）"},
 			{Name: "reset", Bind: "reset", Kind: corecmd.KindBool, Usage: "清空手设并恢复系统自动推断（与 --start/--end 互斥）"},
 			{Name: "note", Bind: "note", OmitEmpty: true, Trim: true, Usage: "调整原因备注（≤200 字）"},
 			{Name: "expected-override-version", Bind: "expectedOverrideVersion", Kind: corecmd.KindInt, Usage: "可选乐观锁版本（取自 dws ec dq rhythm get 的 overrideVersion）"},
@@ -95,15 +95,15 @@ func newContextDQRhythmSetCommand(runtime *contextRuntime) *cobra.Command {
 			Interface:   contextCompositeInterface("通过 11137 调用 " + contextDQRhythmSetTool + "，设置或重置本人可打扰时段"),
 			DryRun:      &contract.DryRunSpec{PreviewKind: contract.DryRunPreviewRequest},
 			Parameters: []contract.ParamDecl{
-				{Name: "start", Property: "start", Description: "开始时间 HH:MM（支持跨午夜）"},
-				{Name: "end", Property: "end", Description: "结束时间 HH:MM（支持跨午夜）"},
+				{Name: "start", Property: "start", Description: "北京时间 HH:MM，须早于同日的 end"},
+				{Name: "end", Property: "end", Description: "北京时间 HH:MM，须晚于同日的 start"},
 				{Name: "reset", Property: "reset", InterfaceType: "boolean", Description: "恢复系统自动推断（与 start/end 互斥）"},
 				{Name: "note", Property: "note", Description: "调整说明备注（≤200 字）"},
 				{Name: "expected-override-version", Property: "expectedOverrideVersion", InterfaceType: "integer", Description: "乐观锁覆写版本"},
 			},
 			Selection: contract.SelectionSpec{
 				AgentSummary: title,
-				UseWhen:      []string{"用户明确要求设置可打扰时间段（含跨午夜）或重置恢复系统自动推断"},
+				UseWhen:      []string{"用户明确要求设置同日可打扰时间段或重置恢复系统自动推断"},
 				AvoidWhen:    []string{"仅查询当前作息与可打扰时段使用 dws ec dq rhythm get"},
 				Examples:     []string{example, resetExample},
 			},
@@ -121,14 +121,16 @@ func newContextDQRhythmSetCommand(runtime *contextRuntime) *cobra.Command {
 				if start == "" || end == "" {
 					return apperrors.NewValidation("设置可打扰时段必须同时指定 --start 和 --end（或使用 --reset 恢复自动推断）")
 				}
-				if err := contextDQValidateHHMM("start", start); err != nil {
+				startMin, err := contextDQValidateHHMM("start", start)
+				if err != nil {
 					return err
 				}
-				if err := contextDQValidateHHMM("end", end); err != nil {
+				endMin, err := contextDQValidateHHMM("end", end)
+				if err != nil {
 					return err
 				}
-				if start == end {
-					return apperrors.NewValidation("--start 与 --end 不能相同")
+				if startMin >= endMin {
+					return apperrors.NewValidation("--start 须早于同日的 --end（暂不支持跨午夜时段）")
 				}
 			}
 			if note := strings.TrimSpace(flagString(cmd, "note")); utf8.RuneCountInString(note) > 200 {
@@ -168,14 +170,14 @@ func newContextDQRhythmSetCommand(runtime *contextRuntime) *cobra.Command {
 	})
 }
 
-func contextDQValidateHHMM(flagName, value string) error {
+func contextDQValidateHHMM(flagName, value string) (int, error) {
 	if len(value) != 5 || value[2] != ':' {
-		return apperrors.NewValidation(fmt.Sprintf("--%s 须为北京时间 HH:MM 格式（如 09:30）", flagName))
+		return 0, apperrors.NewValidation(fmt.Sprintf("--%s 须为北京时间 HH:MM 格式（如 09:30）", flagName))
 	}
 	hour, errH := strconv.Atoi(value[:2])
 	minute, errM := strconv.Atoi(value[3:])
 	if errH != nil || errM != nil || hour < 0 || hour > 23 || minute < 0 || minute > 59 {
-		return apperrors.NewValidation(fmt.Sprintf("--%s 须为有效 24 小时制 HH:MM（00:00～23:59）", flagName))
+		return 0, apperrors.NewValidation(fmt.Sprintf("--%s 须为有效 24 小时制 HH:MM（00:00～23:59）", flagName))
 	}
-	return nil
+	return hour*60 + minute, nil
 }
