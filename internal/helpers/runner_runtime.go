@@ -1930,12 +1930,12 @@ func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *c
 	delete(params, "developerInstructions")
 	params["threadId"] = threadID
 	// Preserve the saved path spelling while verifying the same physical workspace.
-	// Only explicitly authorized permission modes (auto-review / bypass) inherit local
-	// sandbox_workspace_write settings symmetrically with thread/start; default ask and
-	// legacy bindings keep the strict resume sandbox overrides.
+	// Only the newly introduced, explicitly opted-in auto-review mode inherits local
+	// sandbox_workspace_write settings symmetrically with thread/start; existing modes
+	// (ask, bypass, and legacy empty-mode bindings) keep strict resume sandbox overrides.
 	params["cwd"] = saved.Thread.Cwd
 	params["runtimeWorkspaceRoots"] = []string{saved.Thread.Cwd}
-	if f.initialPermissionMode != "auto-review" && f.initialPermissionMode != "bypass" {
+	if f.initialPermissionMode != "auto-review" {
 		params["config"] = map[string]any{"sandbox_workspace_write": map[string]any{
 			"writable_roots": []string{}, "network_access": false, "exclude_tmpdir_env_var": true, "exclude_slash_tmp": true,
 		}}

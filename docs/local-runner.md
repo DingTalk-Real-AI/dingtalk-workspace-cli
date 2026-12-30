@@ -23,7 +23,7 @@ dws dev runner connect --type dq --channel codex --name WorkMac-Codex --agent-wo
 
 [Antigravity CLI](agy-agent.md) 使用 `--channel agy`，支持流式进度、取消与 `externalSessionId` 回传；默认 `ask` 受限模式禁用本地工具，严格续聊在流式解析前即核对 `conversation_id` 防漂移。
 
-Runner 固定使用连接时选择的 DWS 企业账号（多账号电脑可用 `--profile` 指定）。`--agent-workdir` 默认使用当前工作目录，权限模式默认 `ask`（Codex 渠道支持 `--agent-permission-mode auto-review` 启用 Codex 自动审核；显式授权的 `auto-review` / `bypass` 模式在续聊时对称继承本机 `~/.codex/config.toml` 的 `[sandbox_workspace_write]` 设置，默认 `ask` 保留原有严格续聊限制），可通过 `--dry-run` 预览生效配置。
+Runner 固定使用连接时选择的 DWS 企业账号（多账号电脑可用 `--profile` 指定）。`--agent-workdir` 默认使用当前工作目录，权限模式默认 `ask`（Codex 渠道支持 `--agent-permission-mode auto-review` 启用 Codex 自动审核，并在续聊时对称继承本机 `~/.codex/config.toml` 的 `[sandbox_workspace_write]` 设置；原有 `ask` / `bypass` 绑定保留严格续聊限制），可通过 `--dry-run` 预览生效配置。
 
 ## 通过 Orca 接入本机 Chat
 
