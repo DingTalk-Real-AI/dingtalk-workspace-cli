@@ -18,6 +18,7 @@ package minutes
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -174,6 +175,7 @@ var ListAll = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字筛选"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "10", Desc: "每页数据条数，必须大于 0"},
+		shortcut.LookbackDaysFlag(),
 		{Name: "cursor", Type: shortcut.FlagString, Desc: "单端点预览的分页 token；不能与 --page-all 同用"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "分别追完 mine/shared 并合并 accessible 全集。" + minutesPageLimitRule},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: "100", Desc: "每个范围的自动翻页上限，必须大于 0。" + minutesPageLimitRule},
@@ -183,7 +185,7 @@ var ListAll = shortcut.Shortcut{
 	Validate:    validateMinutesList,
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		if rt.Bool("page-all") {
-			return callAccessibleList(rt, map[string]any{})
+			return callAccessibleList(rt, minutesLookbackParams(rt))
 		}
 		return callList(rt, "all", "noLimit")
 	},
@@ -209,7 +211,21 @@ func validateMinutesList(rt *shortcut.RuntimeContext) error {
 	if rt.Int("limit") <= 0 || rt.Int("page-limit") <= 0 {
 		return fmt.Errorf("--limit 和 --page-limit 必须大于 0")
 	}
+	if days := rt.Int("days"); rt.Changed("days") && (days < 1 || days > shortcut.MaxLookbackDays) {
+		return apperrors.NewValidation(fmt.Sprintf("--days 必须在 1-%d 之间", shortcut.MaxLookbackDays))
+	}
 	return nil
+}
+
+// Resolve once per command so every page and both accessible scopes agree.
+func minutesLookbackParams(rt *shortcut.RuntimeContext) map[string]any {
+	params := map[string]any{}
+	if rt.Changed("days") {
+		start, end := shortcut.LookbackWindow(time.Now(), rt.Int("days"))
+		params["createTimeStart"] = float64(start.UnixMilli())
+		params["createTimeEnd"] = float64(end.UnixMilli())
+	}
+	return params
 }
 
 type minutesListCollection struct {
@@ -227,7 +243,9 @@ type minutesListCollection struct {
 // endpoint is only a preview unless callAccessibleList separately exhausts and
 // merges mine+shared.
 func callList(rt *shortcut.RuntimeContext, scope, belonging string) error {
-	base := map[string]any{"belongingConditionId": belonging, "maxResults": rt.Int("limit")}
+	base := minutesLookbackParams(rt)
+	base["belongingConditionId"] = belonging
+	base["maxResults"] = rt.Int("limit")
 	if rt.Changed("query") {
 		base["keyword"] = rt.Str("query")
 	}
@@ -240,7 +258,11 @@ func callList(rt *shortcut.RuntimeContext, scope, belonging string) error {
 	}
 	payload := minutesListPayload(scope, result)
 	if scope == "all" && !rt.Bool("page-all") {
-		payload["nextAction"] = "dws minutes +list-all --page-all"
+		next := "dws minutes +list-all --page-all"
+		if rt.Changed("days") {
+			next += fmt.Sprintf(" --days %d", rt.Int("days"))
+		}
+		payload["nextAction"] = next
 	}
 	return outputMinutesListResult(rt, payload, result, err)
 }
