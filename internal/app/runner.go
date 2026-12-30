@@ -825,6 +825,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	nonRefreshableAuth := hasPluginAuth || hasRequestToken
 
 	authToken := ""
+	var knownRegion *authpkg.LoginRegion
 	var prewarmedRuntimeContext <-chan runtimecontext.Result
 	if hasRequestToken {
 		reportActor(audit.Actor{}, true)
@@ -860,6 +861,15 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 			(snapshot.LoginRegionKnown || authpkg.MCPBaseURLOverride() != "") {
 			endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, snapshot.LoginRegion)
 		}
+		if snapshot.LoginRegionKnown {
+			knownRegion = &snapshot.LoginRegion
+		}
+	}
+	// PAT errors returned without the interactive flow still need links for the
+	// request's own site; a scoped token only reveals it through the endpoint.
+	patRegion := dingTalkURLLoginRegion(endpoint)
+	if knownRegion != nil {
+		patRegion = *knownRegion
 	}
 
 	singleRecordPage := aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool)
@@ -955,10 +965,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	if err := runnerPreflightDocDownload(r, callCtx, tc, endpoint, invocation); err != nil {
 		if patCheck := apperrors.AsPatAuthCheckError(err); patCheck != nil {
 			if hasRequestToken {
-				return executor.Result{}, patCheck
+				return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 			}
 			if IsPatRetrying(ctx) {
-				return executor.Result{}, patCheck
+				return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 			}
 			return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 		}
@@ -1079,10 +1089,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		if editionErr := fn(callResult.Content); editionErr != nil {
 			if patCheck := apperrors.AsPatAuthCheckError(editionErr); patCheck != nil {
 				if hasRequestToken || singleRecordPage {
-					return executor.Result{}, patCheck
+					return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 				}
 				if IsPatRetrying(ctx) {
-					return executor.Result{}, patCheck // already retried once, don't loop
+					return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion) // already retried once, don't loop
 				}
 				return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 			}
@@ -1099,10 +1109,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	// ---- Structured PAT auth check (open-source fallback) ----
 	if patCheck := apperrors.ClassifyPatAuthCheck(callResult.Content); patCheck != nil {
 		if hasRequestToken || singleRecordPage {
-			return executor.Result{}, patCheck
+			return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 		}
 		if IsPatRetrying(ctx) {
-			return executor.Result{}, patCheck // already retried once, don't loop
+			return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion) // already retried once, don't loop
 		}
 		return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 	}

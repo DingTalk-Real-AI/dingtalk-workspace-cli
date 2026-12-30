@@ -26,6 +26,7 @@ import (
 	"github.com/spf13/cobra"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
@@ -1256,6 +1257,7 @@ func TestLoginRecommendAuthorizationWithoutSelectorKeepsSinglePlan(t *testing.T)
 }
 
 func TestLoginRecommendAuthorizationRecommendedAlreadyGrantedSkipsSelectorAndGrant(t *testing.T) {
+	pinLoginRecommendTestLang(t, "zh")
 	fake := &sequenceToolCaller{responses: []string{
 		`{"success":true,"data":{"allGranted":false,"items":[{"scope":"calendar.event:read","productCode":"calendar","productName":"日历"}],"selectedScopes":[]}}`,
 	}}
@@ -1320,6 +1322,7 @@ func TestLoginRecommendAuthorizationAllScopeModePlansAllProductScopes(t *testing
 }
 
 func TestLoginRecommendAuthorizationAllScopeWithoutProductsFailsBeforePlan(t *testing.T) {
+	pinLoginRecommendTestLang(t, "zh")
 	fake := &sequenceToolCaller{}
 	err := RunLoginRecommendAuthorizationWithOptions(context.Background(), fake, io.Discard, LoginRecommendOptions{
 		ScopeMode: LoginRecommendScopeAll,
@@ -2072,3 +2075,13 @@ func (f *fallbackPermissionDeniedToolCaller) Fields() string { return "" }
 func (f *fallbackPermissionDeniedToolCaller) JQ() string     { return "" }
 func (f *fallbackPATErrorToolCaller) Fields() string         { return "" }
 func (f *fallbackPATErrorToolCaller) JQ() string             { return "" }
+
+// pinLoginRecommendTestLang fixes the display language for tests that assert
+// localized copy, so results do not depend on the runner's LANG.
+func pinLoginRecommendTestLang(t *testing.T, lang string) {
+	t.Helper()
+	previous := i18n.Lang()
+	t.Setenv("DWS_LANG", "")
+	i18n.SetLang(lang)
+	t.Cleanup(func() { i18n.SetLang(previous) })
+}
