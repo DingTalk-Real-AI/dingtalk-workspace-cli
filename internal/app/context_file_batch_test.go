@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -344,6 +345,34 @@ func TestCrossPlatformCoverageContextFileBatchDirectorySelectsVisibleRegularFile
 	}
 }
 
+// Win32 may collapse ".." before following the link. If that selects a
+// different directory, the CLI must reject the ambiguous path before opening
+// a session. Still exercise the folder rules on the intended parent.
+func batchTestParentPath(t *testing.T, noNetwork *contextRuntime, set, link, parent string) string {
+	t.Helper()
+	raw := link + string(filepath.Separator) + ".."
+	if runtime.GOOS != "windows" {
+		return raw
+	}
+	actual, err := os.Stat(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(actual, want) {
+		return raw
+	}
+	got, exit := contextGuidanceRunRoot(t, noNetwork, "put-batch", "--context-set", set, "--directory", raw, "--yes")
+	detail, _ := got["error"].(map[string]any)
+	if exit != 3 || got["outcome"] != "failure" || detail["message"] != "无法确认指定上传目录目标" {
+		t.Fatalf("ambiguous symlink/.. must fail before network access: exit=%d body=%#v", exit, got)
+	}
+	return parent
+}
+
 func TestCrossPlatformCoverageContextFileBatchDirectoryRespectsFolderExclusionsAndDelegatesTypes(t *testing.T) {
 	folder := t.TempDir()
 	for _, name := range []string{".env", ".hidden.md", "Thumbs.db", "desktop.ini", "Makefile", "README", "notes.unknownext", "a.md"} {
@@ -569,9 +598,9 @@ func TestCrossPlatformCoverageContextFileBatchDirectoryRespectsFolderExclusionsA
 			t.Fatalf("invalid intermediate dir must fail with exit 3, got exit=%d body=%#v", exit, got)
 		}
 
-		// 2) Symlink + ".." resolves to the symlink target's parent (OS semantics), NOT the symlink's lexical parent.
+		// 2) Never silently retarget symlink/.. to the link's lexical parent.
 		// Place a decoy file in linkHolder, and point linkHolder/sym -> outer/$RECYCLE.BIN/leaf.
-		// OS target of linkHolder/sym/.. is outer/$RECYCLE.BIN (excluded!), NOT linkHolder!
+		// The intended parent is outer/$RECYCLE.BIN (excluded!), not linkHolder.
 		linkHolder := filepath.Join(root, "holder")
 		excludedParent := filepath.Join(root, "outer", "$RECYCLE.BIN")
 		leafDir := filepath.Join(excludedParent, "leaf")
@@ -613,7 +642,8 @@ func TestCrossPlatformCoverageContextFileBatchDirectoryRespectsFolderExclusionsA
 				}}, nil
 			},
 		}
-		gotExcl, exitExcl := contextGuidanceRunRoot(t, excludedRT, "put-batch", "--context-set", datasetSpace, "--directory", symExcluded+sep+"..", "--yes")
+		excludedPath := batchTestParentPath(t, noNetRT, datasetSpace, symExcluded, excludedParent)
+		gotExcl, exitExcl := contextGuidanceRunRoot(t, excludedRT, "put-batch", "--context-set", datasetSpace, "--directory", excludedPath, "--yes")
 		if exitExcl != 3 || gotExcl["outcome"] != "failure" || !reflect.DeepEqual(calls, []string{"context_file_capabilities"}) || transfers != 0 {
 			t.Fatalf("symlink/.. to excluded target must reject with zero register/upload: exit=%d calls=%v transfers=%d body=%#v", exitExcl, calls, transfers, gotExcl)
 		}
@@ -652,7 +682,8 @@ func TestCrossPlatformCoverageContextFileBatchDirectoryRespectsFolderExclusionsA
 				}}, nil
 			},
 		}
-		gotValid, exitValid := contextGuidanceRunRoot(t, validRT, "put-batch", "--context-set", "set-non-dataset", "--directory", symValid+sep+"..", "--yes")
+		validPath := batchTestParentPath(t, noNetRT, "set-non-dataset", symValid, validParent)
+		gotValid, exitValid := contextGuidanceRunRoot(t, validRT, "put-batch", "--context-set", "set-non-dataset", "--directory", validPath, "--yes")
 		if exitValid != 0 || gotValid["outcome"] != "success" || !reflect.DeepEqual(uploadedNames, []string{"target.md"}) {
 			t.Fatalf("symlink/.. uploaded wrong target: exit=%d uploaded=%v body=%#v", exitValid, uploadedNames, gotValid)
 		}
