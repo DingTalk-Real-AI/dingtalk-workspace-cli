@@ -217,6 +217,7 @@ case "$1" in
 set -eu
 case "$PWD" in */internal/helpers) ;; *) exit 91 ;; esac
 if read -r input; then exit 92; fi
+[ -n "${GOCOVERDIR:-}" ] && [ -d "$GOCOVERDIR" ] || exit 95
 if [ "${1#-test.list=}" != "$1" ]; then
 	printf 'HELPERS_LIST_EXEC %s\n' "$*" >> "$FAKE_GO_LEDGER"
 	if [ "${FAKE_MODE:-}" = "list-fail" ]; then
