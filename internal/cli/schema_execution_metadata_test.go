@@ -15,6 +15,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func TestCrossPlatformCoverageTodoRelatedTasksLimitAlias(t *testing.T) {
+	const path = "todo +get-related-tasks"
+	entry, _ := LookupParamAlias(path)
+	if target, ok := entry.ResolveAlias("limit"); !ok || target != "max-items" {
+		t.Fatalf("--limit resolved to %q, active=%v", target, ok)
+	}
+	leaf, err := queryDeliverySchemaPayload([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := schemaMap(leaf["parameters"])
+	maxItems := params["max-items"]
+	if maxItems["type"] != "integer" || maxItems["required"] != false ||
+		!slices.Equal(schemaStringSlice(maxItems["aliases"]), []string{"limit"}) || params["limit"] != nil {
+		t.Fatalf("expected one optional integer with alias limit, got %v", params)
+	}
+}
+
 func TestCrossPlatformCoverageDriveDownloadSchemaAliases(t *testing.T) {
 	cmd := &cobra.Command{Use: "+download"}
 	cmd.Flags().String("output", "", "")

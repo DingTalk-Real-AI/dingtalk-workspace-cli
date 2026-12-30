@@ -480,6 +480,7 @@ dws todo tag delete --tag-codes code1,code2 --format json
 ## 注意事项
 
 - `dws todo +get-related-tasks --status done` 查已完成，`--status undone` 查未完成。按 taskId 去重并核对返回状态。状态无法判定时排除该项并返回不完整提示。检查 `complete`、`stopReason`、`warnings`，不要将中断时的 `partialResult` 当作总数。
+- `dws todo +get-related-tasks --limit 30` 最多返回 30 条去重、筛选后的待办。`--limit` 是 `--max-items` 的别名，取正整数。若 `stopReason=max_items`，还有匹配项未展示。
 - `dws todo +remind --task "交周报" --at "2026-12-09 10:00" --dry-run` 预览截止时间。显式时区优先，无时区时按 `DWS_TIMEZONE` 或系统本地时区解释。
 
 - 优先级值: 10=低, 20=普通, 30=较高, 40=紧急
