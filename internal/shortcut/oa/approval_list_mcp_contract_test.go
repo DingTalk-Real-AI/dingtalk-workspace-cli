@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
@@ -85,6 +87,26 @@ func TestCrossPlatformCoverageOAApprovalListsForwardCurrentMCPFilters(t *testing
 	}
 }
 
+func TestCrossPlatformCoverageOAPendingDefaultWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Advance the virtual clock to midnight in Shanghai, still March in UTC.
+		time.Sleep(time.Until(time.Date(2026, time.March, 31, 16, 0, 0, 0, time.UTC)))
+		caller := &oaCoverageCaller{responses: map[string][]string{
+			"get_todo_tasks": {`{"success":true,"result":{"hasMore":false,"values":[]}}`},
+		}}
+		if _, err := runOACoverage(t, ListPending, caller); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{
+			"pageNumber": 1, "pageSize": 20,
+			"createTimeFrom": "2026-01-01", "createTimeTo": "2026-04-01",
+		}
+		if len(caller.arguments) != 1 || !reflect.DeepEqual(caller.arguments[0], want) {
+			t.Fatalf("requests = %#v, want one %#v", caller.arguments, want)
+		}
+	})
+}
+
 func TestCrossPlatformCoverageOAPendingShortcutPreservesHistoricalCLIInputs(t *testing.T) {
 	flags := make(map[string]shortcut.Flag, len(ListPending.Flags))
 	for _, flag := range ListPending.Flags {
@@ -96,8 +118,8 @@ func TestCrossPlatformCoverageOAPendingShortcutPreservesHistoricalCLIInputs(t *t
 		}
 	}
 	for _, name := range []string{"start", "end"} {
-		if flag, ok := flags[name]; !ok || flag.Type != shortcut.FlagInt || !flag.Required {
-			t.Errorf("historical --%s = %#v, want required int", name, flag)
+		if flag, ok := flags[name]; !ok || flag.Type != shortcut.FlagInt || flag.Required {
+			t.Errorf("historical --%s = %#v, want optional int", name, flag)
 		}
 	}
 

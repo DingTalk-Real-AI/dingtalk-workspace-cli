@@ -55,9 +55,9 @@ func TestCrossPlatformCoverageOPT09InvalidTimeMakesNoRequest(t *testing.T) {
 		{"epoch not a date", ListExecuted, []string{"--start", "1785513600000"}, "不接受 epoch"},
 		{"reversed creation", ListExecuted, []string{"--start", "2026-11-30", "--end", "2026-11-01"}, "不能晚于"},
 		{"reversed completion", ListExecuted, []string{"--finish-time-from", "2026-11-30", "--finish-time-to", "2026-11-01"}, "不能晚于"},
-		{"pending omitted", ListPending, nil, ""},
-		{"pending single end", ListPending, []string{"--end", "1788191999000"}, ""},
-		{"pending single start", ListPending, []string{"--start", "1785513600000"}, ""},
+		{"pending explicit zero", ListPending, []string{"--start", "0", "--end", "0"}, "epoch 毫秒范围"},
+		{"pending single end", ListPending, []string{"--end", "1788191999000"}, "--start"},
+		{"pending single start", ListPending, []string{"--start", "1785513600000"}, "--end"},
 		{"pending keeps integer", ListPending, []string{"--start", "2026-11-20", "--end", "1788191999000"}, "invalid"},
 		{"pending range example", ListPending, []string{"--start", "1788191999000", "--end", "1785513600000"}, "epoch 毫秒范围"},
 	} {
@@ -84,6 +84,9 @@ func TestCrossPlatformCoverageOPT09LegacyAndSmartDefaults(t *testing.T) {
 		want map[string]any
 	}{
 		{"pending epoch", ListPending, "get_todo_tasks", []string{"--start", "1785513600000", "--end", "1788191999000"}, map[string]any{"pageNumber": 1, "pageSize": 20, "createTimeFrom": "2026-08-01", "createTimeTo": "2026-08-31"}},
+		{"pending creation only", ListPending, "get_todo_tasks", []string{"--create-time-from", "2026-08-01"}, map[string]any{"pageNumber": 1, "pageSize": 20, "createTimeFrom": "2026-08-01"}},
+		{"pending completion only", ListPending, "get_todo_tasks", []string{"--finish-time-to", "2026-08-31"}, map[string]any{"pageNumber": 1, "pageSize": 20, "finishTimeTo": "2026-08-31"}},
+		{"pending before only", ListPending, "get_todo_tasks", []string{"--create-before", "2026-08-31"}, map[string]any{"pageNumber": 1, "pageSize": 20, "createBefore": "2026-08-31"}},
 		{"pending explicit date priority", ListPending, "get_todo_tasks", []string{"--start", "1785513600000", "--end", "1788191999000", "--create-time-from", "2026-08-02"}, map[string]any{"pageNumber": 1, "pageSize": 20, "createTimeFrom": "2026-08-02", "createTimeTo": "2026-08-31"}},
 		{"smart no new window", MyInitiated, "get_submitted_instances", nil, map[string]any{"pageNumber": float64(1), "pageSize": float64(20)}},
 		{"initiated month via submitted", ListSubmitted, "get_submitted_instances", []string{"--create-time-from", "2026-11-01", "--create-time-to", "2026-11-30"}, map[string]any{"pageNumber": 1, "pageSize": 20, "createTimeFrom": "2026-11-01", "createTimeTo": "2026-11-30"}},
