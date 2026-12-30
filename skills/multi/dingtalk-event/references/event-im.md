@@ -23,7 +23,7 @@
   在创建订阅前停止。底层 fallback 只传真实稳定 ID。
 - 默认 `--flatten -f ndjson`；stdout 只处理事件，stderr 等待明确 ready marker。
 - 指定目标优先于 `*_all`；只有用户明确说“全部单聊/全部群消息”才订阅全量事件。
-- 当前用户自己发送的消息会被 self-loop 过滤；自测由另一用户或机器人触发。
+- 当前暂未实现 self-loop 自动过滤，监听时可能收到当前账号发送的消息（取决于订阅类型与服务端配置）；配置自动回复（尤其配合 `chat +messages-send --as user`）前请优先限定他人 `sender`，或自行记录自发消息 ID 并设置每会话回复上限/熔断，避免无限自触发。
 - 事件只负责监听。回复必须使用事件里的真实 `conversation_id` 或
   `sender_open_dingtalk_id`，禁止把展示名重新做自然查询。
 
