@@ -99,11 +99,11 @@
 
 ### 3.4 学习方式与写入
 
-新建空间默认仅构建 RAG（`emb`）。写入后核对来源学习状态，并用已知事实核验检索结果。
+新建空间默认仅构建 RAG（`emb`）。可按用户明确要求单选 `--learning-method wiki`、`--learning-method emb` 或 `--learning-method graph`，明确需要组合时再重复传入，不强制搭配或自动补齐其他层。非强制兼容性提示：上游服务端版本可能对单选 `graph` 等组合有限制；若被拒绝，原样反馈服务端错误与可用 trace，不擅自改换组合。写入后核对来源学习状态，并用已知事实核验检索结果。
 
-图谱单独启用。对于已启用图谱的空间，使用 `dws ec item status --context-set <空间ID> --scope space --algorithm-id graph --format json` 核对学习状态。
+图谱可独立启用或按需组合。对于已启用图谱的空间，使用 `dws ec item status --context-set <空间ID> --scope space --algorithm-id graph --format json` 核对空间级学习状态。
 
-如果方案明确需要 Wiki 和目录，用 `dws ec mkdir --space-type PERSONAL --learning-method emb --learning-method wiki` 创建 RAG + Wiki。按下列规范核对 Wiki：
+如果方案只要 Wiki 和目录，用 `dws ec mkdir --space-type PERSONAL --learning-method wiki` 单独创建；明确同时需要 RAG 和 Wiki 时再传入 `dws ec mkdir --space-type PERSONAL --learning-method emb --learning-method wiki`。按下列规范核对 Wiki：
 
 1.  合并相关主题；一份资料可用于多页，多份资料可合为一页。
 

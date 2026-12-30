@@ -4,7 +4,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,8 +11,6 @@ import (
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/mcpschema"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 )
 
 const (
@@ -34,13 +31,6 @@ func contextSourceDateTimePaths(archive []string) [][]string {
 		slices.Concat(archive, []string{"calendarRanges", contextArrayItem, "startDateTime"}),
 		slices.Concat(archive, []string{"calendarRanges", contextArrayItem, "endDateTime"}),
 	}
-}
-
-func contextPublishedSession(client *publishedmcp.Client, endpoint string) contextSession {
-	return contextSession{invoke: func(ctx context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
-		result, err := client.InvokeValidatedWithInputValidator(ctx, endpoint, tool, args, contextPublishedInputValidator(tool))
-		return result.Result, err
-	}}
 }
 
 func contextPublishedInputValidator(tool string) func(map[string]any, map[string]any) error {
@@ -76,6 +66,12 @@ func contextPublishedInputValidator(tool string) func(map[string]any, map[string
 		if tenant, _ := args["tenantId"].(string); tenant != "" && !contextPublishedSupportsTenant(schema, tenant) {
 			return apperrors.NewDiscovery("已发布的知识空间工具未声明所选空间类型，请求尚未发送",
 				apperrors.WithReason("context_space_type_contract_unavailable"))
+		}
+		if spaceType, _ := args["spaceType"].(string); tool == contextSetListTool && spaceType != "" && !contextPublishedSupportsSpaceType(schema, spaceType) {
+			return apperrors.NewDiscovery("已发布的 list_spaces 工具未声明 spaceType 筛选参数，请求尚未发送",
+				apperrors.WithReason("context_space_type_contract_unavailable"),
+				apperrors.WithExecutionStarted(false),
+				apperrors.WithHint("使用已发布支持 spaceType 的 MCP 10780 版本后，再按空间类型筛选。"))
 		}
 		if _, selected := args["learningMethods"]; tool == contextCompleteCreateTool && selected {
 			properties, _ := schema["properties"].(map[string]any)
@@ -152,6 +148,20 @@ func contextPublishedSupportsTenant(schema map[string]any, tenant string) bool {
 	}
 	allowed, ok := values.([]any)
 	return ok && slices.Contains(allowed, any(tenant))
+}
+
+func contextPublishedSupportsSpaceType(schema map[string]any, spaceType string) bool {
+	properties, _ := schema["properties"].(map[string]any)
+	field, _ := properties["spaceType"].(map[string]any)
+	if field["type"] != "string" {
+		return false
+	}
+	values, declaresEnum := field["enum"]
+	if !declaresEnum {
+		return true
+	}
+	allowed, ok := values.([]any)
+	return ok && slices.Contains(allowed, any(spaceType))
 }
 
 // Copy only the path to a reviewed format. Keep the discovered schema intact

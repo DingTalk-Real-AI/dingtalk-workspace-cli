@@ -75,6 +75,29 @@ func contextRecoverError(err error, cmd *cobra.Command, path, effect string) err
 	copy := *typed
 	copy.Message, copy.Cause = err.Error(), err
 	code := copy.ServerDiag.ServerErrorCode
+	if path == "ec search" || path == "ec graph-search" || path == "ec graph-expand" || (path == "ec read" && (cmd.Flags().Changed("read-ref") || copy.Category == apperrors.CategoryValidation)) {
+		if copy.Category == apperrors.CategoryValidation {
+			copy.Details = maps.Clone(typed.Details)
+			if copy.Details == nil {
+				copy.Details = map[string]any{}
+			}
+			copy.Details["recoveryCategory"] = "invalid_input"
+			copy.Details["recoveryAction"] = "fix_input"
+		} else if decision, ok := contextClassifyRetrievalCode(code); ok {
+			copy.Hint = decision.Hint
+			copy.Details = maps.Clone(typed.Details)
+			if copy.Details == nil {
+				copy.Details = map[string]any{}
+			}
+			copy.Details["recoveryCategory"] = decision.Category
+			copy.Details["recoveryAction"] = decision.Action
+			if decision.Action == "stop" || decision.Action == "relocate" || decision.Action == "switch_source" || decision.Action == "fix_input" {
+				copy.Retryable, copy.RetryableSet = false, true
+			}
+			copy.Actions = contextRetrievalRecoveryActions(cmd, path, code, decision)
+			return &copy
+		}
+	}
 	unavailableRead := code == "NOT_FOUND_OR_FORBIDDEN" && effect == "read" && copy.Reason != "context_file_operation_failed"
 	if unavailableRead && !copy.RetryableSet {
 		// A bounded read retry is allowed without assuming why availability
@@ -231,6 +254,42 @@ func contextFileRecoveryStopped(code string) bool {
 	}
 }
 
+func contextRetrievalRecoveryActions(cmd *cobra.Command, path, code string, decision contextRecoveryDecision) []string {
+	var id string
+	if flag := cmd.Flags().Lookup("context-set"); flag != nil {
+		if flag.Value.Type() == "stringSlice" {
+			if values, _ := cmd.Flags().GetStringSlice("context-set"); len(values) == 1 && contextRecoverySafeID(values[0]) {
+				id = values[0]
+			}
+		} else if value, _ := cmd.Flags().GetString("context-set"); contextRecoverySafeID(value) {
+			id = value
+		}
+	}
+	switch decision.Action {
+	case "fix_input", "narrow_scope":
+		return []string{"dws " + path + " --help"}
+	case "switch_source":
+		if id != "" {
+			return []string{contextSpaceStatCommand(id), "dws ec search --help"}
+		}
+		return []string{"dws ec ls --format json", "dws ec search --help"}
+	case "wait_for_condition":
+		if id != "" {
+			switch code {
+			case "GRAPH_NOT_READY":
+				return []string{"dws ec item status --context-set " + id + " --scope space --algorithm-id graph --format json"}
+			case "WIKI_NOT_READY", "WIKI_GENERATING":
+				return []string{"dws ec wiki stat --context-set " + id + " --format json"}
+			case "INDEX_NOT_READY", "CONTEXT_SET_NOT_READY":
+				return []string{"dws ec item status --context-set " + id + " --scope space --format json"}
+			}
+		}
+		return []string{"dws " + path + " --help"}
+	default:
+		return []string{"dws ec search --help", "dws ec read --help"}
+	}
+}
+
 func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []string {
 	get := func(name string) string {
 		if flag := cmd.Flags().Lookup(name); flag != nil && flag.Value.Type() == "stringSlice" {
@@ -242,6 +301,13 @@ func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []str
 		}
 		value, _ := cmd.Flags().GetString(name)
 		return value
+	}
+	if path == contextFileReplaceStatusPath {
+		setID, fileID, opID := get("context-set"), get("file-id"), get("operation-id")
+		if contextRecoverySafeID(setID) && contextRecoverySafeID(fileID) && contextRecoverySafeID(opID) {
+			return []string{contextFileReplaceStatusCommandString(setID, fileID, opID)}
+		}
+		return []string{"dws " + path + " --help"}
 	}
 	if id := get("operation-id"); contextRecoverySafeID(id) {
 		return []string{"dws ec task status --operation-id " + id + " --format json"}
@@ -265,6 +331,24 @@ func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []str
 	sources, _ := cmd.Flags().GetStringSlice("source-id")
 	if single := get("source-id"); single != "" {
 		sources = []string{single}
+	}
+	if path == contextFileVersionPath || path == contextFileReplacePath || path == contextFileReplaceStatusPath {
+		if code == "SOURCE_MANAGED_EXTERNALLY" {
+			return []string{"dws ec source ls" + base + " --format json"}
+		}
+		if code == "FORBIDDEN" || code == "PERMISSION_DENIED" {
+			return []string{"dws ec acl get" + typedScope + " --format json"}
+		}
+		if fileID := get("file-id"); contextRecoverySafeID(fileID) {
+			if code == "LEARNING_IN_PROGRESS" {
+				return []string{"dws ec item availability" + base + " --item-ids " + fileID + " --format json"}
+			}
+			return []string{"dws ec file version" + base + " --file-id " + fileID + " --format json"}
+		}
+		if path == contextFileReplaceStatusPath {
+			return []string{"dws ec source ls" + base + " --format json"}
+		}
+		return []string{"dws " + path + " --help"}
 	}
 	if path == "ec put" || strings.HasPrefix(path, "ec file ") {
 		return []string{"dws ec file capabilities" + base + " --format json"}

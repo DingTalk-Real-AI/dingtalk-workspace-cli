@@ -20,7 +20,6 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/jsonutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 	"github.com/spf13/cobra"
@@ -29,6 +28,9 @@ import (
 const (
 	contextSourceMCPID = "10780"
 	contextScopeHeader = "x-dingtalk-context-set-ids"
+
+	contextCitationGuidance = "Agent 采用检索或回读结果作答时，空间名、文档引用、说明和追问都放正文。空一行，回复最后一行只写一次短注脚，使用 Markdown 引用块，保留行首的 > 和空格，不加斜体。混合来源时仅标明对应部分，未采纳结果时不标来源。\n\n> 检索结果来自【企业上下文】\n"
+	contextReplyGuidance    = contextCitationGuidance + "\n执行 EC 操作时按回执写一句引用注脚，如「> 已通过【企业上下文】提交上传」。受理不等于完成。多次调用合并为一条注脚。仅查看帮助、预览或调用失败时不加注脚。"
 
 	contextServiceFailureReportGuidance = "遇到服务错误时，Agent 应在当前任务目录生成 Markdown 执行报告并给出路径。记录 CLI 版本、环境、带时区的调用时间、脱敏命令、实际调用链路与失败阶段、错误码、脱敏后的原始错误信息和每次请求返回的 Trace ID。优先保留 --format json 回执中的 error.trace_id、error.upstream_code、error.stage 和 error.details.mcp_tool。链路按 dws ec → 已观察到的 MCP 工具 → 有证据的下游接口记录，未知环节标为未确认。Trace ID 缺失时写明未返回，并列出可取得的请求、空间或任务 ID。注明写请求是否发出、是否受理及回读结果；结果未确认时先只读核对原任务。报告去掉令牌、凭据、签名链接和无关正文。"
 
@@ -53,29 +55,7 @@ func (r *contextRuntime) session(ctx context.Context, mcpID string, scope []stri
 	if r.sessionFn != nil {
 		return r.sessionFn(ctx, mcpID, scope)
 	}
-	base, token, err := resolveMCPPublishedTransportBase(ctx, r.runner, r.flags)
-	if err != nil {
-		return contextSession{}, err
-	}
-	endpoint, err := contextSourceMCPEndpoint(ctx, base, token, nil)
-	if err != nil {
-		return contextSession{}, err
-	}
-	headers := resolvePublishedMCPRequestHeaders(ctx, r.runner, endpoint)
-	if len(scope) > 0 {
-		if headers == nil {
-			headers = map[string]string{}
-		}
-		headers[contextScopeHeader] = strings.Join(scope, ",")
-	}
-	client := publishedmcp.New(base, token, headers)
-	return contextPublishedSession(client, endpoint), nil
-}
-
-// Resolve 10780 through mcp-meta with the current OAuth identity. Both the
-// meta call and the returned service route follow the configured MCP base URL.
-func contextSourceMCPEndpoint(ctx context.Context, base *transport.Client, token string, headers map[string]string) (string, error) {
-	return discoverIdentityMCPEndpoint(ctx, base, token, headers, contextSourceMCPID, "Context")
+	return r.runnerSession(ctx, mcpID, scope)
 }
 
 // The transport already retries non-timeout failures. Only the read-only
@@ -259,7 +239,15 @@ func contextClassifyBusinessText(value string) error {
 		return err
 	}
 	diagnostics := transport.ExtractServerDiagnosticsFromMap(payload)
+	inner, _ := payload["result"].(map[string]any)
 	code := diagnostics.ServerErrorCode
+	errEntry := contextFirstErrorEntry(payload, inner)
+	if code == "" {
+		code = stringMapValue(errEntry, "code")
+	}
+	field := stringMapValue(errEntry, "field")
+	traceID := contextBusinessTraceID(payload, inner, errEntry)
+	requestID := contextBusinessRequestID(payload, inner, errEntry)
 	message := "Context MCP 业务调用失败: " + contextErrorMessage(payload)
 	if code == contextProductGrayDeniedCode {
 		message = contextProductGrayDeniedMessage
@@ -267,14 +255,45 @@ func contextClassifyBusinessText(value string) error {
 	options := []apperrors.Option{
 		apperrors.WithReason("context_business_error"),
 		apperrors.WithServerDiag(apperrors.ServerDiagnostics{
-			TraceID: contextBusinessTraceID(payload), ServerErrorCode: code,
+			TraceID: traceID, ServerErrorCode: code,
 			ErrorStage: diagnostics.ErrorStage, ServerRetryable: diagnostics.ServerRetryable,
 		}),
+	}
+	details := map[string]any{}
+	if field != "" {
+		details["field"] = field
+	}
+	if requestID != "" {
+		details["requestId"] = requestID
+	}
+	if entries := contextErrorEntries(payload, inner); len(entries) > 0 {
+		details["errors"] = entries
+	}
+	if len(details) > 0 {
+		options = append(options, apperrors.WithDetails(details))
 	}
 	if seconds, ok := contextGeneration(payload["retry_after_seconds"]); ok {
 		options = append(options, apperrors.WithRetryAfterSeconds(int64(seconds)))
 	}
 	return apperrors.NewAPI(message, options...)
+}
+
+func contextErrorEntries(payloads ...map[string]any) []any {
+	for _, payload := range payloads {
+		if entries, ok := payload["errors"].([]any); ok && len(entries) > 0 {
+			return entries
+		}
+	}
+	return nil
+}
+
+func contextFirstErrorEntry(payloads ...map[string]any) map[string]any {
+	if entries := contextErrorEntries(payloads...); len(entries) > 0 {
+		if first, ok := entries[0].(map[string]any); ok {
+			return first
+		}
+	}
+	return nil
 }
 
 // EC business results report a trace separately from request and operation IDs.
@@ -283,6 +302,17 @@ func contextBusinessTraceID(payloads ...map[string]any) string {
 		for _, key := range []string{"traceId", "trace_id"} {
 			if traceID := stringMapValue(payload, key); traceID != "" {
 				return traceID
+			}
+		}
+	}
+	return ""
+}
+
+func contextBusinessRequestID(payloads ...map[string]any) string {
+	for _, payload := range payloads {
+		for _, key := range []string{"requestId", "request_id"} {
+			if reqID := stringMapValue(payload, key); reqID != "" {
+				return reqID
 			}
 		}
 	}
@@ -323,7 +353,11 @@ func (s contextSession) call(ctx context.Context, tool string, args map[string]a
 	case contextWikiRebuildTool, contextWikiRebuildStatusTool:
 		payload, err = contextWikiRebuildPayload(result)
 	default:
-		payload, err = contextBusinessResult(result)
+		if isContextDQTool(tool) {
+			payload, err = contextDQPayload(result)
+		} else {
+			payload, err = contextBusinessResult(result)
+		}
 	}
 	return payload, contextMCPToolError(err, tool)
 }
@@ -371,23 +405,19 @@ const contextFileQuickStart = `快速开始 · 导入一份本地资料并核对
   3. 从导入回执的 data.result.operationId 取 OPERATION_ID，查到接入 SUCCEEDED 后，再核对该文件的学习状态。
      dws ec task status --operation-id "$OPERATION_ID" --format json
      dws ec item ls --context-set "$SPACE_ID" --name "$(basename "$FILE")" --format json
-  4. 文件的 processingStatus 为 COMPLETED 后，将 SENTENCE 设为文件中的完整短句，用有原文读取权限的身份核对 matches。
-     dws ec grep --context-set "$SPACE_ID" --source raw --pattern "$SENTENCE" --format json
-     用任务回执的 data.result.fileId 核对学习条目的 itemId 和命中的 resourceId，不能仅凭同名认定来源。
-  5. 遇到 INDEX_NOT_READY、CAPABILITY_DISABLED 或未找到目标文件的命中时，保留任务，不重复导入。只读定位原文：
+  4. 文件的 processingStatus 为 COMPLETED 后，将 SENTENCE 设为文件中的完整短句，用有原文读取权限的身份检索证据：
      dws ec search --context-set "$SPACE_ID" --source raw --query "$SENTENCE" --format json
-     在 data.evidence 中核对 title 和 documentId（须等于 fileId），将该条 readRef 原样填入 READ_REF。
-     dws ec grep --read-ref "$READ_REF" --source raw --pattern "$SENTENCE" --format json
-     从 data.matches 中取 resourceId 等于 fileId 的命中，将其 readRef 原样填入 MATCH_REF，回读 data.content。
-     dws ec read --read-ref "$MATCH_REF" --format json
-     partial_failure 仅能核对 data.succeeded[0].result 中已返回的内容。scanComplete=false 不能判定查全。
-     无权读取或无法核对同源时停止，不猜引用。
+     用任务回执的 data.result.fileId 核对学习条目的 itemId 和 data.evidence 中的 documentId（须等于 fileId），不能仅凭同名认定来源。
+  5. 遇到 INDEX_NOT_READY、CAPABILITY_DISABLED 或未找到目标文件的命中时，保留任务，不重复导入。核对同源后将该条 readRef 原样填入 READ_REF，回读 data.content（长文档建议加 --max-bytes 65536，局部定位可加 --match 与 --context-lines；search 与按引用 read 默认精简，需要完整字段时加 --detail full）：
+     dws ec read --read-ref "$READ_REF" --max-bytes 65536 --format json
+     需要按目录浏览已构建 Wiki 页面时，先用 dws ec tree --context-set "$SPACE_ID" --format json 取得 readRef，再交给 dws ec read --read-ref 回读。
+     partial_failure（退出码 7）保留已有候选与覆盖缺口，结合 data.succeeded[0].result 的 evidenceReview、sourceResults 和 errors 按目标判断是否足够。无权读取或无法核对同源时停止，不猜引用。
 
   Skill  dingtalk-ec → 知识接入与检索流程（references/workflows.md）
   SPEC   ` + contextFindSpecReadCommand
 
 func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
-	guidance := contextScenarioRouting + "\n\n" + contextCustomerGraphGuidance + "\n\n" + contextInitGuidance + "\n\n" + contextTenantRoutingGuidance + "\n\n" + contextUploadBatchGuidance + "\n\n" + contextServiceFailureReportGuidance
+	guidance := contextScenarioRouting + "\n\n" + contextReplyGuidance + "\n\n" + contextDQGuidance + "\n\n" + contextCustomerGraphGuidance + "\n\n" + contextInitGuidance + "\n\n" + contextTenantRoutingGuidance + "\n\n" + contextUploadBatchGuidance + "\n\n" + contextFileReplaceGuidance + "\n\n" + contextServiceFailureReportGuidance
 	contract.RegisterProductDecl(contract.ProductDecl{
 		ID: "ec",
 		HelpReferences: contract.HelpReferences{
@@ -414,8 +444,13 @@ func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
 	refreshPolicy := contextGroup("refresh-policy", "Dataset 知识空间定时刷新")
 	refreshPolicy.AddCommand(newContextDatasetRefreshPolicyGetCommand(runtime), newContextDatasetRefreshPolicySetCommand(runtime))
 	task.AddCommand(newContextFileTaskListCommand(runtime), newContextFileOperationCommand(runtime), newContextFileOperationBatchCommand(runtime), watch, refreshPolicy)
-	file := contextGroup("file", "本地文件接入")
-	file.AddCommand(newContextFileCapabilitiesCommand(runtime))
+	file := contextGroup("file", "本地文件接入与托管原文替换")
+	file.AddCommand(
+		newContextFileCapabilitiesCommand(runtime),
+		newContextFileVersionCommand(runtime),
+		newContextFileReplaceCommand(runtime),
+		newContextFileReplaceStatusCommand(runtime),
+	)
 
 	sources := contextGroup("source", "知识来源")
 	sources.AddCommand(
@@ -427,7 +462,7 @@ func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
 		newContextSourceRemoveCommand(runtime),
 	)
 	items := contextGroup("item", "学习条目及进度")
-	items.AddCommand(newContextItemProgressCommand(runtime), newContextItemListCommand(runtime), newContextItemGetCommand(runtime), newContextItemStatusBatchCommand(runtime))
+	items.AddCommand(newContextItemProgressCommand(runtime), newContextItemListCommand(runtime), newContextItemGetCommand(runtime), newContextItemStatusBatchCommand(runtime), newContextItemAvailabilityCommand(runtime))
 	root.AddCommand(
 		newContextMemoryCommand(), newContextScenarioCommand(),
 		newContextSetCreateCommand(runtime), newContextSetListCommand(runtime), newContextSetGetCommand(runtime),
@@ -440,6 +475,7 @@ func newContextCommandWithRuntime(runtime *contextRuntime) *cobra.Command {
 	mountContextWiki(root, runtime)
 	mountContextRetrieval(root, runtime)
 	mountContextCustomerGraph(root, runtime)
+	mountContextDQ(root, runtime)
 	return root
 }
 

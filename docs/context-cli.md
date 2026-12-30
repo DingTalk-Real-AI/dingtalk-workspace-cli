@@ -2,13 +2,13 @@
 
 `dws ec` 使用当前身份的已发布 Context MCP。命令中的空间 ID 选择资源，权限由服务端检查；不能通过 JSON 清单指定调用者身份。
 
-空间发现使用 `ec ls`，默认从 `list_spaces` 取全可检索空间并保留原文、Wiki 和图谱能力。用 `--page-size` 或 `--cursor` 读取单页。用 `--space-type` 查询指定类型的空间管理列表。
+空间发现使用 `ec ls`，统一通过 `list_spaces` 列出可检索空间并保留原文、Wiki、图谱能力与 `spaceType`。支持可选 `--space-type`（`PERSONAL`、`TEAM`、`ENTERPRISE`，作为业务参数传递，不注入 `tenantId=pc`），以及 `--page-size` 和 `--cursor` 组合分页。
 
-自然语言检索请将旧脚本的 `ec find --query` 切换为 `ec search --query`。稳定 Schema 标识 `ec.ask` 现指向 `ec search`。按标题、路径或文件名定位使用 `ec find`，按字面正文匹配用 `ec grep`。`ec read --read-ref` 读取不透明证据引用，既有 `ec read --context-set --page-id` 仍读取 Wiki 页面。`ec graph-search` 和 `ec graph-expand` 用于已发布图谱。
+自然语言检索使用 `ec search --query`（稳定 Schema 标识 `ec.ask` 指向 `ec search`）。`ec find` 和 `ec grep` 已弃用，仅供仍提供对应工具的环境兼容旧脚本。新流程用 `ec search` 获取候选，拿到引用后用 `ec read --read-ref <引用> --match <原句>` 核对当前片段。按目录浏览 Wiki 页面使用 `ec tree --context-set <空间UUID>`，返回可直接回读的 `wiki://` `readRef`。`ec read --read-ref` 默认读取 32768 字节、上限 65536 字节（长文档建议传 `--max-bytes 65536`），支持 `wiki://`、`raw://` 及续读长句柄 `rc1.`、`wc1.`；既有 `ec read --context-set --page-id` 仍用于按页面 ID 读取或编辑视图。`ec graph-search` 和 `ec graph-expand` 用于已发布图谱。
 
 客户图谱使用 `dws ec customer-graph-search --query '某客户的在跟商机' --type opportunity`。拿到对象或证据 ID 后，用 `dws ec customer-graph-get --id '<回执中的 ID>'` 读详情。查某客户联系人时可加 `--relation contacts`。查客户总数使用 `--type customer` 回执里的 `source_result.total_count`。当 `has_more=true` 且有 `next_cursor` 时，原样传入 `--cursor` 并保持查询条件。登录身份需要有当前组织的客户图谱读取权限。
 
-用 `dws ec tree --context-set <空间ID> --format json` 浏览 Wiki 目录。可预览的 `data.result.tree.pages` 项会附带 `previewCommand`。按标题或类型选择页面，在同一登录环境执行该项的命令即可读取正文。若查询固定了版本，命令会沿用该版本。
+用 `dws ec tree --context-set <空间UUID> --format json` 浏览 Wiki 目录（底层调用 `list_wiki`）。省略 `--path` 自动返回 `mode=full` 或一级目录 `mode=compact`；传 `--path ""` 或 `--path wiki` 看根目录 `directory` 视图；传 `folder.path` 逐层下钻；支持 `--limit`（1–100，默认 50，保留已弃用别名 `--page-size`）、`--cursor` 和可选 `--all`。`--wiki-id` 和 `--version-token` 已废弃，传入时会提示迁移，不会忽略指定版本后读取其他内容。页面项返回 `wiki://<uuid>/p/pid_<12hex>` 格式 `readRef`，可直接传给 `dws ec read --read-ref`。空间未构建 Wiki 时返回 `status=unavailable` 与 `reason=WIKI_NOT_BUILT`（正常业务提示）。
 
 通过 `dws ec spec read --id knowledge-retrieval --format json` 查看证据、范围、续读与覆盖的操作说明。依据 `sourceResults` 和 `errors` 核对覆盖范围。
 
@@ -31,7 +31,7 @@
 
 Agent 先读 `MEMORY.md` 的轻量摘要 / 索引，需要了解使用约定时才展开 `README.md`，
 随后使用自己的原生 memory 能力保存 / 更新回执中的 `memoryInstruction`，
-按其稳定 `key` 去重并回读。引导版本 8 要求在读取 EC 索引和选路前，用当前账号核对 EC Schema 摘要，资格不可用时回到已有的知识入口。已有偏好版本落后时，Agent 按同一稳定键更新。已有独立文件中的旧命令可只替换相应引用，保留其余内容。
+按其稳定 `key` 去重并回读。引导版本 9 要求在读取 EC 索引和选路前，用当前账号核对 EC Schema 摘要，资格不可用时回到已有的知识入口，并统一引导 `ec search`、`ec tree` 与 `ec read`。已有偏好版本落后时，Agent 按同一稳定键更新。已有独立文件中的旧命令可只替换相应引用，保留其余内容。
 偏好存放的是适合使用 `dws ec` 的需求及独立文件入口，不绑定具体项目、资料、空间名称或 ID。
 不需要用户选择 Agent 类型或反复要求“记住”；CLI 不改写 AGENTS.md、CLAUDE.md 或宿主私有记忆。
 后续先读取 Agent 自身记忆并匹配当前 query，只有适合 Context 的需求才渐进式读取独立索引、
@@ -89,11 +89,11 @@ CLI 内嵌 [dingtalk-ec Skill](../internal/app/context_skill/dingtalk-ec/SKILL.m
 
 ## 创建与添加
 
-`dws ec mkdir` 和 `dws ec ls` 均支持 `--space-type TEAM|ENTERPRISE|PERSONAL`，分别对应 MCP 的 `tenantId=ec|ek|pc`。
+`dws ec mkdir` 支持 `--space-type TEAM|ENTERPRISE|PERSONAL`（映射 `tenantId=ec|ek|pc`）；`dws ec ls` 统一调用 `list_spaces`，将 `--space-type TEAM|ENTERPRISE|PERSONAL` 作为业务参数传递，不注入 `tenantId=pc`。
 
-`ec ls --space-type TEAM` 自动翻完团队空间管理列表；企业和个人同理。需要按游标浏览可检索空间时，用 `ec ls --page-size 20`，续页保持页大小并传回执中的 `--cursor`。类型模式与 `--page-size`、`--cursor` 分别互斥。
+`ec ls --space-type TEAM` 自动翻完团队可检索空间；企业和个人同理。需要按游标手动分页时，可组合 `ec ls --space-type PERSONAL --page-size 20`，续页保持页大小与类型并传回执中的 `--cursor`。
 
-创建时可用 `ec mkdir --wiki-learning-instructions '<JSON 对象>'` 设置 Wiki 学习规则，`ec put --name` 同样接受该选项。对象内可以提供 `wikiInstructions`、`wikiPageInstructions` 和 `wikiDirectoryInstructions` 三个可选字符串。规则适用于支持这项能力的 Dataset 空间，并用于后续 Wiki 学习。需要在创建后生成 Wiki 时，用 `ec mkdir --learning-method emb --learning-method wiki` 启用 RAG + Wiki，再按空间 ID 接入文件。
+创建时可用 `ec mkdir --wiki-learning-instructions '<JSON 对象>'` 设置 Wiki 学习规则，`ec put --name` 同样接受该选项。对象内可以提供 `wikiInstructions`、`wikiPageInstructions` 和 `wikiDirectoryInstructions` 三个可选字符串。规则适用于支持这项能力的 Dataset 空间，并用于后续 Wiki 学习。需要创建仅 Wiki 空间时使用 `ec mkdir --learning-method wiki`，需要同时启用 RAG 和 Wiki 时使用 `ec mkdir --learning-method emb --learning-method wiki`，再按空间 ID 接入文件。
 
 用 `ec space edit --context-set <空间ID> --wiki-learning-instructions '<JSON 对象>'` 更新规则。省略选项保留原规则，`{}` 清空，非空对象整体替换。可以先用 `ec stat --context-set <空间ID> --format json` 读取现有规则并保留还要使用的字段。编辑后用同一命令回读。规则写入依赖已发布 MCP 声明该对象，缺少契约时 CLI 拦截写入。
 
@@ -123,7 +123,7 @@ Dataset 创建回执返回空间 ID 后，`ec mkdir` 确认实际类型。需要
 `ec source ls` 使用已发布的 `context_personal_sources_list` 按空间 ID 读取来源分页。要查看 Dataset 的学习条目，使用
 `ec item ls`。独立文件或单篇文档可用 `--name` 定位，再将实际 `itemId` 传给 `ec item stat`。只在查询知识库、目录、会话等聚合来源的下级条目时给这两个命令添加 `--source-id`。查看来源整体进度（包括单文件来源）用 `ec item status --source-id`。按学习代次筛选时从对应回执取 `--expected-learning-generation`。
 
-读取 Wiki 正文时，先用 `dws ec tree --context-set <空间ID>` 获取页面 ID，再用 `dws ec read --context-set <空间ID> --page-id <页面ID>` 读取正文。
+读取 Wiki 正文时，先用 `dws ec tree --context-set <空间UUID>` 获取 `wiki://` `readRef`，再用 `dws ec read --read-ref '<readRef>' --max-bytes 65536` 读取正文（编辑视图仍使用 `dws ec read --context-set <空间ID> --page-id <页面ID> --view edit`）。
 
 创建支持显式 `--idempotency-key`，同时适用于空空间、来源清单和 adoc 入口。
 自动化应在用户确认方案后生成唯一操作键，保存原身份和完整参数，并在首次提交时传入该键。
@@ -151,7 +151,7 @@ Dataset 创建回执返回空间 ID 后，`ec mkdir` 确认实际类型。需要
 ./dws ec source ls --context-set '<空间ID>'
 ```
 
-创建支持 RAG 或 RAG + Wiki，默认仅构建 RAG，CLI 发送 `learningMethods: ["emb"]`。需要 Wiki 时同时传入 `--learning-method emb --learning-method wiki`。使用旧入口 `--algorithm` 时也需指定 `emb`，可同时指定一个 Wiki 算法 ID（`wiki` 或 `wiki-v2`），具体准入由服务端按旧算法契约处理。两个入口互斥。重放仍受支持的创建请求时，保留原参数及幂等键。创建统一调用 `context_set_create`。添加来源沿用目标空间的学习方式。Dataset 按空间 ID 添加和移除来源，服务端准入。其他空间先读取实际配置代次，再提交带幂等键的写入。
+创建默认仅构建 RAG，CLI 发送 `learningMethods: ["emb"]`。可通过 `--learning-method` 单选 `wiki`、`emb` 或 `graph`，或重复传入任意不重复组合（如 `wiki` + `emb`、`wiki` + `graph`、`emb` + `graph`、`wiki` + `emb` + `graph`），CLI 按选择原样透传，不做组合限制，也不自动补齐或降级其他层。非强制兼容性提示：上游服务端版本可能对单选 `graph` 等组合有限制；若服务端拒绝，CLI 原样返回服务端错误和可用 trace，不自动改写参数或重试。使用旧入口 `--algorithm` 时仍保持原旧算法契约（`emb`，或 `emb` 加 `wiki`/`wiki-v2`），与 `--learning-method` 互斥，不混用。重放仍受支持的创建请求时，保留原参数及幂等键。创建统一调用 `context_set_create`。添加来源沿用目标空间的学习方式。Dataset 按空间 ID 添加和移除来源，服务端准入。其他空间先读取实际配置代次，再提交带幂等键的写入。已有空间调整学习方式使用 `ec space upgrade`，同样按选择原样透传（上游升级接口当前可能要求包含 `emb` 或完整组合，服务端拒绝时原样回传错误与 trace）。
 
 ## 来源清单字段
 
@@ -352,3 +352,27 @@ Markdown（`.md`、`.markdown`，扩展名大小写不敏感）上传固定声�
 上传失败通过现有错误信封的 `stage` 和 `details.write_request_sent` 区分阶段。会话及能力检查失败、尚未发出任何创建或上传写请求时，标记 `execution_started=false`；可以先执行原范围的只读诊断，在原准入条件恢复且仍获用户授权时继续原上传。一旦创建或上传写请求已发出，错误不再声称写入未开始；先核对原结果，禁止自动重新上传。已知的安全 `contextSetId`、`uploadId`、`operationId` 放入 `details`，有任务 ID 时 `actions` 指向原任务；不输出上传凭据。
 
 只读诊断成功不证明原写入成功或没有副作用。只读命令收到 `NOT_FOUND_OR_FORBIDDEN` 且没有明确重试决定时，允许原范围内有界重试：默认等待 3 秒、同一轮最多 5 次；保留服务端明确的禁止重试、退避时间和下一次重试时刻。该策略不推断错误根因，也不授权重放写入。`FILE_UPLOAD_CLOSED`、`FILE_UPLOAD_EXPIRED`、`FILE_CLOSED` 明确停止本轮自动恢复、移除重复查询动作并保留原错误码；当前没有会话恢复入口时交维护者核实，不换键或新建任务绕过。
+
+## 个人工作上下文（`dws ec dq`，MCP 11137）
+
+`dws ec dq` 接入已发布的「个人工作上下文-业务」MCP `11137` 全部 15 个已上线工具（草稿工具不纳入）。所有请求复用 EC 统一 Runner、单一 `--profile` 校验、鉴权、请求头、确认与错误处理，由登录态自动注入身份，禁止传入顶层 `appId`、`orgId`、`ownerId`、`corpId`、`userId`、`unionId`。
+
+| 命令 | 底层 11137 工具 | 读写 | 关键约束 |
+| --- | --- | --- | --- |
+| `dws ec dq knowledge ls` | `list_personal_knowledge` | 只读 | 默认 `includeActions=false` 防 24 KiB 裁剪；严禁 `--read-state read`，查未读用 `unread,seen,opened_before,unknown` |
+| `dws ec dq knowledge get` | `get_personal_knowledge_item` | 只读 | `--key` 原样取自 `items[].key` |
+| `dws ec dq knowledge add` | `create_personal_knowledge_item` | 写入 | `--title` 与 `--link` 至少填一项；链接字段名为 `--link`（不改名 `url`） |
+| `dws ec dq knowledge update` | `update_personal_knowledge_item` | 写入 | 标已读用 `opened`；清空传 `clear`；`delete`/`restore` 须单独提交，删除设软删屏障并同步清理 10780 |
+| `dws ec dq work ls` | `list_work_ledger` | 只读 | `--limit` 上限 50；不筛选上级交办时省略 `--assigned-by-manager`；游标翻页 |
+| `dws ec dq work get` | `get_work_ledger_detail` | 只读 | 返回 `evidence`、`editVersion` 及合并跳转 `redirectedFrom` |
+| `dws ec dq work add` | `create_work_ledger` | 写入 | 手动新建 `origin=manual` 事项；优先级 `P0|P1|P2` |
+| `dws ec dq work update` | `update_work_ledger` | 写入 | 支持 `--expected-edit-version` 乐观锁与增量 `--add-owners`/`--add-collaborators`；非 `open/in_progress/blocked` 动作须单独提交 |
+| `dws ec dq work batch-update` | `batch_update_work_ledger_status` | 写入 | 1～50 条；`PARTIAL` 与 `ALL_FAILED` 保留逐项 `results` 回执 |
+| `dws ec dq rhythm get` | `get_personal_rhythm` | 只读 | 默认 `includeStats=false`；返回当前可打扰时段与 `overrideVersion` |
+| `dws ec dq rhythm set` | `set_active_hours` | 写入 | `--start`/`--end` 支持跨午夜（如 `22:00` 至 `06:00`），与 `--reset` 互斥；支持 `--expected-override-version` |
+| `dws ec dq profile get` | `get_profile` | 只读 | 支持 `--mode full|brief|identity|work_style` 与 `--include-stale` |
+| `dws ec dq tone get` | `get_tone` | 只读 | 支持 `--mode`、`--audience`、`--include-general`；`EMPTY`/`NEEDS_REVIEW` 正常返回 |
+| `dws ec dq memory ls` | `list_memories` | 只读 | 查云端个人业务记忆（区别于 `dws ec memory link`）；游标翻页 |
+| `dws ec dq memory get` | `get_memory` | 只读 | 按 `--mode full|brief` 与 `--kind` 读取当前生效的个人业务记忆 |
+
+职责边界：`11137` 是个人知识元数据与增删改写唯一事实源，`10780`（`dws ec search` / `ec read`）负责正文内容检索与问答；严禁用 `10780` 增删源代替个人知识写入。错误保留原始 `upstream_code`、`message` 及可用 `traceId`/`requestId`：`401/403` 引导核实 `dws auth status`，`ITEM_MERGED` 引导重查有效主键，`OVERRIDE_VERSION_CONFLICT` / `EDIT_VERSION_CONFLICT` 引导先重读最新配置或详情，禁止盲重试或覆盖。

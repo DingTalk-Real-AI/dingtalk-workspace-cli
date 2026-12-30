@@ -18,7 +18,7 @@ import (
 const contextSpaceUpgradeTool = "context_set_learning_upgrade"
 const contextSpaceUpgradePath = "ec space upgrade"
 
-const contextUpgradeMethodsHelp = "完整目标策略：emb、wiki + emb，或 wiki + emb + graph。可重复传入，rag 等同于 emb。"
+const contextUpgradeMethodsHelp = "目标学习方式：wiki、emb、graph 的非空不重复组合（rag 等同于 emb），可重复传入，按选择原样透传。"
 
 func newContextSpaceUpgradeCommand(runtime *contextRuntime) *cobra.Command {
 	const title = "为已有知识空间开启 Wiki 或图谱"
@@ -26,8 +26,8 @@ func newContextSpaceUpgradeCommand(runtime *contextRuntime) *cobra.Command {
 	const graph = wiki + " --learning-method graph"
 	return newContextLeaf(corecmd.Spec{
 		Use: "upgrade", Short: title,
-		Long: "用 ec ls 找到已有 Dataset 空间的 UUID，用 ec stat 核对当前学习策略和配置权限。每次传入完整目标策略。" + contextUpgradeMethodsHelp +
-			"开启图谱时同时包含 RAG 和 Wiki。服务端只增加能力，保留已有能力。先用 --dry-run 核对范围和目标策略，确认后提交。回执显示已保存的策略，任务 ID 可能缺失或沿用旧值。用 ec item status --scope space 核对构建进度，再验证产物。修改名称、描述和 Wiki 学习规则用 ec space edit。需要完整流程时执行 dws ec spec read --id " + contextSpaceUpgradeSpecID + " --format json。",
+		Long: "用 ec ls 找到已有 Dataset 空间的 UUID，用 ec stat 核对当前学习策略和配置权限。" + contextUpgradeMethodsHelp +
+			"CLI 不做组合拦截，也不自动补齐或降级其他层。非强制兼容性提示：上游升级接口当前可能要求完整目标策略（如包含 emb，开启图谱时包含 wiki + emb）；若服务端拒绝，CLI 原样返回错误和可用 trace，不自动改写参数或重试。先用 --dry-run 核对范围和出站策略，确认后提交。回执显示已保存的策略，任务 ID 可能缺失或沿用旧值。用 ec item status --scope space 核对构建进度，再验证产物。修改名称、描述和 Wiki 学习规则用 ec space edit。需要完整流程时执行 dws ec spec read --id " + contextSpaceUpgradeSpecID + " --format json。",
 		Example: "  " + wiki + "\n  " + graph,
 		Flags: []corecmd.FlagSpec{contextScopeFlag(),
 			{Name: "learning-method", Usage: contextUpgradeMethodsHelp, Kind: corecmd.KindStringSlice, Required: true, MarkRequired: true,
@@ -75,24 +75,23 @@ func newContextSpaceUpgradeCommand(runtime *contextRuntime) *cobra.Command {
 
 func contextCanonicalUpgradeMethods(methods []string) ([]string, error) {
 	seen := make(map[string]bool, len(methods))
-	supported := []string{"wiki", "emb", "graph"}
 	invalid := func() error {
-		return apperrors.NewValidation(contextUpgradeMethodsHelp+" 学习方式不能重复。", apperrors.WithReason("context_learning_methods_invalid"))
+		return apperrors.NewValidation(contextUpgradeMethodsHelp+" 学习方式不能为空或重复。", apperrors.WithReason("context_learning_methods_invalid"))
+	}
+	if len(methods) == 0 {
+		return nil, invalid()
 	}
 	for _, method := range methods {
 		if method == "rag" {
 			method = "emb"
 		}
-		if seen[method] || !slices.Contains(supported, method) {
+		if seen[method] || !slices.Contains(contextSupportedLearningMethods, method) {
 			return nil, invalid()
 		}
 		seen[method] = true
 	}
-	if !seen["emb"] || seen["graph"] && !seen["wiki"] {
-		return nil, invalid()
-	}
-	var ordered []string
-	for _, method := range supported {
+	ordered := make([]string, 0, len(seen))
+	for _, method := range contextSupportedLearningMethods {
 		if seen[method] {
 			ordered = append(ordered, method)
 		}

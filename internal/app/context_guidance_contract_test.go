@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const expectedECCommandCount = 55
+const expectedECCommandCount = 74
 
 func TestCrossPlatformCoverageContextGuidanceAllLeafSchemaMatchesFlags(t *testing.T) {
 	root := newECTrialTestRoot()
@@ -75,6 +75,10 @@ func TestCrossPlatformCoverageContextGuidanceRecoveryActionsAreReadCommands(t *t
 	}{
 		{"ec task status", map[string]string{"operation-id": "op-a"}, "context_file_operation_failed", "FILE_UPLOAD_EXPIRED", "dws ec task status --operation-id op-a --format json"},
 		{"ec file capabilities", map[string]string{"context-set": "set-a"}, "context_file_unavailable", "", "dws ec file capabilities --context-set set-a --format json"},
+		{"ec file version", map[string]string{"context-set": "98a997be-739f-4e99-85df-bcb8cc687de3", "file-id": "file-a"}, "context_business_error", "SOURCE_MANAGED_EXTERNALLY", "dws ec source ls --context-set 98a997be-739f-4e99-85df-bcb8cc687de3 --format json"},
+		{"ec file replace", map[string]string{"context-set": "98a997be-739f-4e99-85df-bcb8cc687de3", "file-id": "file-a"}, "context_business_error", "VERSION_CONFLICT", "dws ec file version --context-set 98a997be-739f-4e99-85df-bcb8cc687de3 --file-id file-a --format json"},
+		{"ec file replace", map[string]string{"context-set": "98a997be-739f-4e99-85df-bcb8cc687de3", "file-id": "file-a"}, "context_business_error", "LEARNING_IN_PROGRESS", "dws ec item availability --context-set 98a997be-739f-4e99-85df-bcb8cc687de3 --item-ids file-a --format json"},
+		{"ec file replace-status", map[string]string{"context-set": "98a997be-739f-4e99-85df-bcb8cc687de3", "file-id": "file-a", "operation-id": "rpR-op1"}, "context_business_error", "CHAT-B100-01-01-013", "dws ec file replace-status --context-set 98a997be-739f-4e99-85df-bcb8cc687de3 --file-id file-a --operation-id rpR-op1 --format json"},
 		{"ec item status", map[string]string{"context-set": "set-a", "scope": "space"}, "context_output_contract_missing", "", "dws ec stat --context-set set-a --view metadata --format json"},
 		{"ec source status", map[string]string{"context-set": "set-a", "source-id": "source-a"}, "context_output_contract_missing", "", "dws ec item status --context-set set-a --source-id source-a --format json"},
 		{"ec source status", map[string]string{"context-set": "set-a", "source-id": "--bad"}, "context_output_contract_missing", "", "dws ec source status --help"},

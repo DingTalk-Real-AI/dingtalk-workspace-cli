@@ -383,8 +383,7 @@ func TestCrossPlatformCoverageContextSessionAndDiscoveryHeaders(t *testing.T) {
 	base := transport.NewClient(httpClient)
 	runner := &runtimeRunner{transport: base}
 
-	// 1. dws ec session: hop 1 (mcp-meta) gets x-dingtalk-ext only (no agent metadata / delegator),
-	//    hop 2 (business MCP 10780) gets x-dingtalk-ext + x-dws-agent-* + context scope header.
+	// EC goes directly to MCP 10780. Both discovery and invocation must carry the session headers.
 	rt := &contextRuntime{runner: runner, flags: &GlobalFlags{Token: "ec-token"}}
 	session, err := rt.session(t.Context(), contextSourceMCPID, []string{"set-1"})
 	if err != nil {
@@ -393,20 +392,13 @@ func TestCrossPlatformCoverageContextSessionAndDiscoveryHeaders(t *testing.T) {
 	if _, err := session.call(t.Context(), "list_sets", map[string]any{}); err != nil {
 		t.Fatalf("context session call failed: %v", err)
 	}
-	if len(calls) != 3 {
-		t.Fatalf("captured %d requests for ec session, want 3 (meta + tools/list + tools/call)", len(calls))
+	if len(calls) != 2 {
+		t.Fatalf("captured %d EC requests, want tools/list and tools/call only", len(calls))
 	}
-	// Hop 1: mcp-meta
-	if got := calls[0].headers.Get(runtimecontext.HeaderName); got != wantExt {
-		t.Fatalf("ec meta hop %s = %q, want %q", runtimecontext.HeaderName, got, wantExt)
-	}
-	if calls[0].headers.Get(transport.HeaderAgentVersion) != "" || calls[0].headers.Get(transport.HeaderAgentExt) != "" {
-		t.Fatalf("ec meta hop leaked agent metadata: ver=%q ext=%q",
-			calls[0].headers.Get(transport.HeaderAgentVersion), calls[0].headers.Get(transport.HeaderAgentExt))
-	}
-	assertNoDelegatorHeaders(t, calls[0].headers, "ec meta hop")
-	// Hop 2: business MCP (tools/list + tools/call)
-	for _, idx := range []int{1, 2} {
+	for idx, method := range []string{"tools/list", "tools/call"} {
+		if calls[idx].method != method || calls[idx].endpoint != "https://mcp-gw.dingtalk.com/server/10780" {
+			t.Fatalf("EC request %d: got %s %s", idx, calls[idx].method, calls[idx].endpoint)
+		}
 		if got := calls[idx].headers.Get(runtimecontext.HeaderName); got != wantExt {
 			t.Fatalf("ec business hop[%d] %s = %q, want %q", idx, runtimecontext.HeaderName, got, wantExt)
 		}
@@ -469,6 +461,50 @@ func TestCrossPlatformCoverageContextSessionAndDiscoveryHeaders(t *testing.T) {
 	t.Setenv("DINGTALK_MCP_META_MCP_URL", "https://untrusted.example.com/server/meta")
 	if _, err := discoverIdentityMCPEndpoint(t.Context(), base, "tok", nil, contextSourceMCPID, "Context"); err == nil {
 		t.Fatal("untrusted mcp-meta endpoint unexpectedly succeeded")
+	}
+	nonStandardPort := resolveMCPMetaRequestHeaders("https://mcp-gw.dingtalk.com:8443/server/meta", map[string]string{
+		"X-DWS-AGENT-VER": "forged",
+		"X-DINGTALK-EXT":  "forged",
+	})
+	if hasHeaderFold(nonStandardPort, runtimecontext.HeaderName) || hasHeaderFold(nonStandardPort, transport.HeaderAgentVersion) {
+		t.Fatalf("non-443 gateway leaked headers: %#v", nonStandardPort)
+	}
+	if resolveCalls != callsBeforeNegative {
+		t.Fatalf("negative meta paths invoked runtimeContextResolve: before=%d after=%d", callsBeforeNegative, resolveCalls)
+	}
+}
+
+// The metadata helper is still used by other products, independently of EC.
+func TestCrossPlatformCoverageMCPMetaExplicitHeaders(t *testing.T) {
+	const wantExt = `{"umid":"ec-runtime","agent_id":0}`
+	resolveCalls := 0
+	testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result {
+		resolveCalls++
+		return runtimecontext.ReadyResultForTest("ec-runtime")
+	})
+	headers := http.Header{}
+	for k, v := range resolveMCPMetaRequestHeaders("https://mcp-gw.dingtalk.com/server/meta", map[string]string{
+		"X-Custom":                                "keep",
+		"X-DWS-AGENT-VER":                         "forged-ver",
+		"X-DWS-AGENT-EXT":                         `{"forged":true}`,
+		"X-DINGTALK-EXT":                          `{"umid":"forged"}`,
+		requestmeta.DelegatorUserIDHeader:         "forged-u",
+		requestmeta.DelegatorOpenDingtalkIDHeader: "forged-o",
+	}) {
+		headers.Set(k, v)
+	}
+	if headers.Get("X-Custom") != "keep" || headers.Get(runtimecontext.HeaderName) != wantExt {
+		t.Fatalf("unexpected explicit meta headers: %#v", headers)
+	}
+	if headers.Get(transport.HeaderAgentVersion) != "" || headers.Get(transport.HeaderAgentExt) != "" {
+		t.Fatal("meta request leaked forged agent headers")
+	}
+	assertNoDelegatorHeaders(t, headers, "meta request")
+
+	callsBeforeNegative := resolveCalls
+	untrusted := resolveMCPMetaRequestHeaders("https://untrusted.example.com/server/meta", nil)
+	if hasHeaderFold(untrusted, runtimecontext.HeaderName) {
+		t.Fatal("untrusted mcp-meta endpoint received runtime context")
 	}
 	nonStandardPort := resolveMCPMetaRequestHeaders("https://mcp-gw.dingtalk.com:8443/server/meta", map[string]string{
 		"X-DWS-AGENT-VER": "forged",

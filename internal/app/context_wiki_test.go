@@ -29,8 +29,8 @@ func TestCrossPlatformCoverageContextWikiCommandsAreRunnableAndDeclared(t *testi
 	}{
 		{"ec wiki ls", "ec.wiki_list", []string{"context-set", "cursor", "page-size"}, false},
 		{"ec wiki stat", "ec.wiki_get", []string{"context-set", "wiki-id", "view", "version-token"}, false},
-		{"ec tree", "ec.wiki_tree", []string{"context-set", "wiki-id", "version-token"}, false},
-		{"ec read", "ec.wiki_page_get", []string{"context-set", "page-id", "view", "max-content-length", "version-token", "task-id"}, false},
+		{"ec tree", "ec.wiki_tree", []string{"context-set", "path", "limit", "page-size", "cursor", "all"}, false},
+		{"ec read", "ec.wiki_page_get", []string{"context-set", "page-id", "read-ref", "max-bytes", "view", "max-content-length", "version-token", "task-id"}, false},
 		{"ec write", "ec.wiki_page_edit", []string{"context-set", "page-id", "content", "note", "idempotency-key", "version-token"}, true},
 	}
 	root := newECTrialTestRoot()
@@ -51,8 +51,15 @@ func TestCrossPlatformCoverageContextWikiCommandsAreRunnableAndDeclared(t *testi
 			tool := schemaContractPayloadForBoundCanonicals(t, root, tc.canonical).Tools[tc.canonical]
 			if tc.path == "ec read" {
 				description, _ := tool["description"].(string)
-				if !strings.Contains(description, "ec tree") || !strings.Contains(description, "--page-id") {
-					t.Fatalf("Schema should explain how to obtain and pass a page ID: %s", description)
+				if !strings.Contains(description, "readRef") || !strings.Contains(description, "--page-id") || !strings.Contains(description, "32768") || !strings.Contains(description, "65536") {
+					t.Fatalf("Schema should explain readRef, maxBytes 32768/65536, and page-id: %s", description)
+				}
+			}
+			if tc.path == "ec tree" {
+				for _, name := range []string{"wiki-id", "version-token"} {
+					if f := command.Flags().Lookup(name); f == nil || f.Hidden || !strings.Contains(f.Usage, "已废弃") {
+						t.Fatalf("expected visible deprecated --%s flag: %v", name, f)
+					}
 				}
 			}
 			if tool["availability"] != "available" || tool["result"] == nil {
@@ -172,7 +179,6 @@ func TestCrossPlatformCoverageContextWikiReadPreservesFieldsAndScope(t *testing.
 	}{
 		{[]string{"wiki", "ls", "--context-set", "set-a"}, "context_wiki_list", map[string]any{"contextSetId": "set-a"}, map[string]any{"contextSetId": "set-a", "items": []any{map[string]any{"wikiId": "wiki-a", "servingStatus": "BUILDING"}}}},
 		{[]string{"wiki", "stat", "--context-set", "set-a", "--view", "status", "--wiki-id", "wiki-a", "--version-token", "v1"}, "context_wiki_status", map[string]any{"contextSetId": "set-a", "wikiId": "wiki-a", "versionToken": "v1"}, map[string]any{"contextSetId": "set-a", "sources": []any{}, "wiki": map[string]any{"wikiId": "wiki-a"}, "buildProgress": map[string]any{"status": "RUNNING"}, "versionToken": "v1"}},
-		{[]string{"tree", "--context-set", "set-a", "--wiki-id", "wiki-a", "--version-token", "v1"}, "context_wiki_tree", map[string]any{"contextSetId": "set-a", "wikiId": "wiki-a", "versionToken": "v1"}, map[string]any{"contextSetId": "set-a", "versionToken": "v1", "tree": map[string]any{"total": 1, "pages": []any{map[string]any{"pageId": "page-a", "title": "目录"}}}}},
 		{[]string{"read", "--context-set", "set-a", "--page-id", "page-a", "--max-content-length", "10", "--version-token", "v1"}, "context_wiki_page_get", map[string]any{"contextSetId": "set-a", "pageId": "page-a", "maxContentLength": 10, "versionToken": "v1"}, map[string]any{"contextSetId": "set-a", "versionToken": "v1", "truncated": true, "contentLength": 100, "page": map[string]any{"pageId": "page-a", "content": "partial"}}},
 	}
 	for _, tc := range cases {
@@ -190,14 +196,6 @@ func TestCrossPlatformCoverageContextWikiReadPreservesFieldsAndScope(t *testing.
 				t.Fatalf("result %v, error %v, calls %d", got, err, calls)
 			}
 			body := wikiBusiness(got)
-			if tc.tool == contextWikiTreeTool {
-				page := body["tree"].(map[string]any)["pages"].([]any)[0].(map[string]any)
-				const command = "dws ec read --context-set=set-a --page-id=page-a --version-token=v1"
-				if page["previewCommand"] != command {
-					t.Fatalf("unexpected preview command: %v", page)
-				}
-				delete(page, "previewCommand")
-			}
 			want, _ := json.Marshal(tc.payload)
 			actual, _ := json.Marshal(body)
 			if !bytes.Equal(want, actual) {
@@ -208,7 +206,7 @@ func TestCrossPlatformCoverageContextWikiReadPreservesFieldsAndScope(t *testing.
 }
 
 func TestCrossPlatformCoverageContextWikiWindowContinuesWithoutMutatingResponse(t *testing.T) {
-	for _, kind := range []string{"wiki ls", "wiki stat", "tree"} {
+	for _, kind := range []string{"wiki ls", "wiki stat"} {
 		t.Run(kind, func(t *testing.T) {
 			items := []any{map[string]any{"id": "a"}, map[string]any{"id": "b"}, map[string]any{"id": "c"}}
 			payload := map[string]any{"contextSetId": "set-a", "versionToken": "v1"}
@@ -217,14 +215,6 @@ func TestCrossPlatformCoverageContextWikiWindowContinuesWithoutMutatingResponse(
 				field = "sources"
 			}
 			payload[field] = items
-			if kind == "tree" {
-				delete(payload, "items")
-				for _, item := range items {
-					page := item.(map[string]any)
-					page["pageId"] = page["id"]
-				}
-				payload["tree"] = map[string]any{"total": 3, "pages": items}
-			}
 			runtime := wikiRuntime(t, func(_ string, _ map[string]any) (transport.ToolCallResult, error) {
 				return contextTestResult(t, payload), nil
 			})
@@ -241,15 +231,6 @@ func TestCrossPlatformCoverageContextWikiWindowContinuesWithoutMutatingResponse(
 				t.Fatal(err)
 			}
 			body := wikiBusiness(second)
-			if kind == "tree" {
-				body = body["tree"].(map[string]any)
-				field = "pages"
-				page := body[field].([]any)[0].(map[string]any)
-				command := "dws ec read --context-set=set-a --page-id=c"
-				if page["previewCommand"] != command || items[2].(map[string]any)["previewCommand"] != nil {
-					t.Fatalf("second page command or upstream payload changed: %v %v", page, items[2])
-				}
-			}
 			if len(body[field].([]any)) != 1 || body[field].([]any)[0].(map[string]any)["id"] != "c" {
 				t.Fatalf("last page %v", body)
 			}
@@ -260,41 +241,262 @@ func TestCrossPlatformCoverageContextWikiWindowContinuesWithoutMutatingResponse(
 	}
 }
 
-func TestCrossPlatformCoverageContextWikiPreviewCommandIsReadOnlyAndPortable(t *testing.T) {
-	items := []any{
-		map[string]any{"pageId": "--literal", "title": "页面", "type": "index"},
-		map[string]any{"pageId": "page&echo", "previewCommand": "untrusted"},
-		map[string]any{"pageId": strings.Repeat("x", 8193)},
-		map[string]any{"pageId": ""},
-		"unsupported row",
-	}
-	out := contextWikiPreviewPages(items, "set-a", "")
-	page := out[0].(map[string]any)
-	command, _ := page["previewCommand"].(string)
-	if command != "dws ec read --context-set=set-a --page-id=--literal" || page["title"] != "页面" || page["type"] != "index" {
-		t.Fatalf("incorrect preview or page metadata: %v", page)
-	}
-	for _, raw := range out[1:4] {
-		if _, exists := raw.(map[string]any)["previewCommand"]; exists {
-			t.Fatalf("emitted an unsafe preview command: %v", raw)
+func TestCrossPlatformCoverageContextWikiTreeListWikiContractAndModes(t *testing.T) {
+	const space = "98a997be-739f-4e99-85df-bcb8cc687de3"
+	const pageRef = "wiki://98a997be-739f-4e99-85df-bcb8cc687de3/p/pid_0123456789ab"
+
+	t.Run("omit path full and compact and readRef roundtrip", func(t *testing.T) {
+		for _, mode := range []string{"full", "compact"} {
+			t.Run(mode, func(t *testing.T) {
+				items := []any{map[string]any{"kind": "wiki_page", "path": "wiki/intro", "title": "Intro", "description": "desc", "readRef": pageRef}}
+				if mode == "compact" {
+					items = []any{map[string]any{"kind": "folder", "path": "wiki/A", "title": "A"}}
+				}
+				runtime := contextStubSession(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+					if tool == contextWikiListTreeTool {
+						want := map[string]any{"contextSetId": space, "limit": 50}
+						if !reflect.DeepEqual(args, want) {
+							t.Fatalf("unexpected list_wiki args: %#v, want %#v", args, want)
+						}
+						if _, hasPath := args["path"]; hasPath {
+							t.Fatalf("omitted --path should not send path field: %#v", args)
+						}
+						return contextTestResult(t, map[string]any{
+							"status": "complete", "contextSetId": space, "mode": mode, "currentPath": "wiki",
+							"items": items, "hasMore": false, "nextCursor": nil, "appliedLimit": 50, "errors": []any{},
+						}), nil
+					}
+					if tool == contextReadTool {
+						if args["readRef"] != pageRef || args["maxBytes"] != 32768 {
+							t.Fatalf("unexpected read args: %#v", args)
+						}
+						return contextTestResult(t, map[string]any{"status": "complete", "content": "# Intro"}), nil
+					}
+					t.Fatalf("unexpected tool %s", tool)
+					return transport.ToolCallResult{}, nil
+				})
+				got, exit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space)
+				if exit != 0 || got["outcome"] != "success" {
+					t.Fatalf("tree %s failed: %v (exit %d)", mode, got, exit)
+				}
+				data := got["data"].(map[string]any)
+				if data["mode"] != mode {
+					t.Fatalf("mode = %v, want %s", data["mode"], mode)
+				}
+				if mode == "compact" && !strings.Contains(stringMapValue(data, "hint"), "--path") {
+					t.Fatalf("compact mode should guide --path drilldown: %v", data)
+				}
+				if mode == "full" {
+					gotRef := data["items"].([]any)[0].(map[string]any)["readRef"].(string)
+					readGot, readExit := contextGuidanceRunRoot(t, runtime, "read", "--read-ref", gotRef)
+					if readExit != 0 || readGot["data"].(map[string]any)["content"] != "# Intro" {
+						t.Fatalf("read roundtrip failed: %v (exit %d)", readGot, readExit)
+					}
+				}
+			})
 		}
-	}
-	if out[4] != items[4] || items[0].(map[string]any)["previewCommand"] != nil {
-		t.Fatal("preview projection changed the original entries")
-	}
-	pinned := contextWikiPreviewPages(items[:1], "set-a", "v%PATH%")
-	if _, exists := pinned[0].(map[string]any)["previewCommand"]; exists {
-		t.Fatal("emitted a command with a version token subject to shell expansion")
-	}
-	runtime := wikiRuntime(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
-		if tool != contextWikiPageTool || args["pageId"] != "--literal" {
-			t.Fatalf("preview read dispatched to %s with %v", tool, args)
-		}
-		return contextTestResult(t, map[string]any{"contextSetId": "set-a", "page": map[string]any{"pageId": "--literal"}}), nil
 	})
-	if got, err := runWiki(t, runtime, strings.Fields(command)[2:]...); err != nil || got["outcome"] != "success" {
-		t.Fatalf("preview command did not run through ec read: %v %v", got, err)
+
+	t.Run("explicit root empty path and wiki path and drilldown with cursor", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			pathArg  string
+			wantPath string
+		}{
+			{"empty root", "", ""},
+			{"wiki root", "wiki", "wiki"},
+			{"drilldown", "wiki/EC-CLI 与 Harness", "wiki/EC-CLI 与 Harness"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				runtime := contextStubSession(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+					want := map[string]any{"contextSetId": space, "path": tc.wantPath, "limit": 20, "cursor": "cur-1"}
+					if tool != contextWikiListTreeTool || !reflect.DeepEqual(args, want) {
+						t.Fatalf("called %s %#v; want %#v", tool, args, want)
+					}
+					return contextTestResult(t, map[string]any{
+						"status": "complete", "contextSetId": space, "mode": "directory", "currentPath": "wiki",
+						"items":   []any{map[string]any{"kind": "folder", "path": "wiki/Sub", "title": "Sub"}},
+						"hasMore": true, "nextCursor": "cur-2", "appliedLimit": 20, "errors": []any{},
+					}), nil
+				})
+				got, exit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space, "--path", tc.pathArg, "--limit", "20", "--cursor", "cur-1")
+				if exit != 0 || got["outcome"] != "success" {
+					t.Fatalf("tree %s failed: %v (exit %d)", tc.name, got, exit)
+				}
+				pag := got["meta"].(map[string]any)["pagination"].(map[string]any)
+				if pag["next_token"] != "cur-2" || pag["endpoint_exhausted"] != false {
+					t.Fatalf("unexpected pagination meta: %v", pag)
+				}
+			})
+		}
+	})
+
+	t.Run("deprecated page-size alias warns on stderr and maps to limit", func(t *testing.T) {
+		runtime := contextStubSession(t, func(tool string, args map[string]any) (transport.ToolCallResult, error) {
+			if tool != contextWikiListTreeTool || args["limit"] != 12 {
+				t.Fatalf("unexpected args: %s %#v", tool, args)
+			}
+			return contextTestResult(t, map[string]any{
+				"status": "complete", "contextSetId": space, "mode": "full", "currentPath": "wiki",
+				"items": []any{}, "hasMore": false, "nextCursor": nil, "appliedLimit": 12, "errors": []any{},
+			}), nil
+		})
+		var stderr bytes.Buffer
+		out, exit := contextGuidanceRunRootText(t, t.Context(), runtime, &stderr, "tree", "--context-set", space, "--page-size", "12")
+		if exit != 0 || !strings.Contains(stderr.String(), "--page-size 已弃用") {
+			t.Fatalf("exit=%d stderr=%q out=%s", exit, stderr.String(), out)
+		}
+	})
+
+	t.Run("WIKI_NOT_BUILT returns business success with hint", func(t *testing.T) {
+		runtime := contextStubSession(t, func(string, map[string]any) (transport.ToolCallResult, error) {
+			return contextTestResult(t, map[string]any{
+				"status": "unavailable", "reason": "WIKI_NOT_BUILT", "contextSetId": space,
+				"currentPath": "wiki", "items": []any{}, "hasMore": false, "appliedLimit": 50, "errors": []any{},
+			}), nil
+		})
+		got, exit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space)
+		if exit != 0 || got["outcome"] != "success" {
+			t.Fatalf("WIKI_NOT_BUILT should succeed: %v (exit %d)", got, exit)
+		}
+		data := got["data"].(map[string]any)
+		if data["status"] != "unavailable" || data["reason"] != "WIKI_NOT_BUILT" || !strings.Contains(stringMapValue(data, "hint"), "WIKI_NOT_BUILT") {
+			t.Fatalf("unexpected WIKI_NOT_BUILT payload: %v", data)
+		}
+	})
+
+	t.Run("partial with hasMore exposes nextCursor in data and meta", func(t *testing.T) {
+		runtime := contextStubSession(t, func(string, map[string]any) (transport.ToolCallResult, error) {
+			return contextTestResult(t, map[string]any{
+				"status": "partial", "contextSetId": space, "mode": "directory", "currentPath": "wiki",
+				"items":   []any{map[string]any{"kind": "wiki_page", "path": "wiki/a", "title": "A", "readRef": pageRef}},
+				"hasMore": true, "nextCursor": "cur-partial", "appliedLimit": 50, "errors": []any{},
+			}), nil
+		})
+		got, exit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space)
+		if exit != 0 || got["ok"] != false || got["outcome"] != "partial_failure" {
+			t.Fatalf("expected partial_failure: %v (exit %d)", got, exit)
+		}
+		pag := got["meta"].(map[string]any)["pagination"].(map[string]any)
+		if pag["next_token"] != "cur-partial" || pag["endpoint_exhausted"] != false {
+			t.Fatalf("partial lost nextCursor in meta: %v", pag)
+		}
+	})
+
+	t.Run("real failure preserves code field traceId and requestId", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			reply transport.ToolCallResult
+		}{
+			{
+				"outer success false envelope",
+				transport.ToolCallResult{
+					Blocks: []transport.ContentBlock{{Type: "text", Text: `{"success":false,"errorCode":"INVALID_ARGUMENT","errorMsg":"Wiki listing failed","traceId":"trace-outer-1","requestId":"req-outer-1","result":{"status":"error","items":[],"hasMore":false,"appliedLimit":50,"errors":[{"code":"INVALID_ARGUMENT","field":"path","message":"Wiki listing failed"}]}}`}},
+				},
+			},
+			{
+				"inner status error envelope",
+				contextTestResult(t, map[string]any{
+					"status": "error", "traceId": "trace-inner-2", "requestId": "req-inner-2", "items": []any{}, "hasMore": false,
+					"errors": []any{map[string]any{"code": "CAPABILITY_DISABLED", "field": "contextSetId", "message": "personal space disabled"}},
+				}),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				runtime := contextStubSession(t, func(string, map[string]any) (transport.ToolCallResult, error) {
+					return tc.reply, nil
+				})
+				got, exit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space)
+				if exit == 0 || got["outcome"] != "failure" {
+					t.Fatalf("expected failure: %v (exit %d)", got, exit)
+				}
+				errObj := got["error"].(map[string]any)
+				details := errObj["details"].(map[string]any)
+				if errObj["upstream_code"] == "" || errObj["trace_id"] == "" || details["field"] == "" || details["requestId"] == "" {
+					t.Fatalf("missing observability fields: %v", errObj)
+				}
+			})
+		}
+	})
+
+	for _, lastStatus := range []string{"complete", "error", "unavailable"} {
+		t.Run("retain page diagnostics before "+lastStatus, func(t *testing.T) {
+			rt := contextStubSession(t, func(_ string, args map[string]any) (transport.ToolCallResult, error) {
+				if args["cursor"] == "second" {
+					payload := map[string]any{"status": lastStatus, "items": []any{}, "hasMore": false}
+					if lastStatus != "complete" {
+						payload["errors"] = []any{map[string]any{"code": "SEARCH_TIMEOUT", "field": "path"}}
+						payload["traceId"] = "trace-wiki"
+					}
+					return contextTestResult(t, payload), nil
+				}
+				return contextTestResult(t, map[string]any{"status": "partial", "items": []any{map[string]any{"path": "wiki/A"}}, "errors": []any{map[string]any{"code": "FIRST_PAGE_ERROR"}}, "hasMore": true, "nextCursor": "second"}), nil
+			})
+			got, exit := contextGuidanceRunRoot(t, rt, "tree", "--context-set", space, "--all")
+			if exit != 0 || got["outcome"] != "partial_failure" {
+				t.Fatalf("exit=%d %v", exit, got)
+			}
+			data := got["data"].(map[string]any)
+			summary := data["succeeded"].([]any)[0].(map[string]any)
+			if summary["complete"] != false || !strings.Contains(fmt.Sprint(summary["errors"]), "FIRST_PAGE_ERROR") {
+				t.Fatal(got)
+			}
+			if lastStatus != "complete" {
+				detail := data["failed"].([]any)[0].(map[string]any)["error"].(map[string]any)
+				if summary["nextCursor"] != "second" || detail["trace_id"] != "trace-wiki" || detail["upstream_code"] != "SEARCH_TIMEOUT" {
+					t.Fatal(got)
+				}
+			}
+		})
 	}
+
+	t.Run("all mode aggregates pages and handles partial safely", func(t *testing.T) {
+		calls := 0
+		runtime := contextStubSession(t, func(_ string, args map[string]any) (transport.ToolCallResult, error) {
+			calls++
+			if calls == 1 {
+				return contextTestResult(t, map[string]any{
+					"status": "complete", "contextSetId": space, "mode": "directory", "currentPath": "wiki",
+					"items":   []any{map[string]any{"kind": "folder", "path": "wiki/A", "title": "A"}},
+					"hasMore": true, "nextCursor": "cur-p2", "appliedLimit": 50, "errors": []any{},
+				}), nil
+			}
+			if args["cursor"] != "cur-p2" {
+				t.Fatalf("expected cur-p2 on page 2, got %#v", args)
+			}
+			return contextTestResult(t, map[string]any{
+				"status": "complete", "contextSetId": space, "mode": "directory", "currentPath": "wiki",
+				"items":   []any{map[string]any{"kind": "wiki_page", "path": "wiki/B", "title": "B", "readRef": pageRef}},
+				"hasMore": false, "nextCursor": nil, "appliedLimit": 50, "errors": []any{},
+			}), nil
+		})
+		got, exit := contextGuidanceRunRoot(t, runtime, "tree", "--context-set", space, "--all")
+		if exit != 0 || got["outcome"] != "success" || calls != 2 {
+			t.Fatalf("tree --all failed: %v (exit %d, calls %d)", got, exit, calls)
+		}
+		data := got["data"].(map[string]any)
+		if data["complete"] != true || data["pages"] != float64(2) || len(data["items"].([]any)) != 2 {
+			t.Fatalf("unexpected --all merged result: %v", data)
+		}
+
+		// Partial failure on page 2 keeps page 1 items and cursor.
+		calls = 0
+		partialRuntime := contextStubSession(t, func(string, map[string]any) (transport.ToolCallResult, error) {
+			calls++
+			if calls == 1 {
+				return contextTestResult(t, map[string]any{
+					"status": "complete", "contextSetId": space, "mode": "directory", "currentPath": "wiki",
+					"items":   []any{map[string]any{"kind": "folder", "path": "wiki/A", "title": "A"}},
+					"hasMore": true, "nextCursor": "cur-p2", "appliedLimit": 50, "errors": []any{},
+				}), nil
+			}
+			return transport.ToolCallResult{}, errors.New("page 2 timeout")
+		})
+		pGot, pExit := contextGuidanceRunRoot(t, partialRuntime, "tree", "--context-set", space, "--all")
+		if pExit != 0 || pGot["ok"] != false || pGot["outcome"] != "partial_failure" {
+			t.Fatalf("expected partial_failure on page 2 error: %v (exit %d)", pGot, pExit)
+		}
+	})
 }
 
 func TestCrossPlatformCoverageContextWikiRejectsChangedCursor(t *testing.T) {
@@ -316,8 +518,21 @@ func TestCrossPlatformCoverageContextWikiRejectsChangedCursor(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageContextWikiValidationStopsDispatch(t *testing.T) {
+	const validUUID = "98a997be-739f-4e99-85df-bcb8cc687de3"
 	cases := [][]string{
-		{"wiki", "ls"}, {"wiki", "ls", "--context-set", "a,b"}, {"wiki", "ls", "--context-set", "set-a", "--page-size", "0"}, {"tree", "--context-set", "set-a", "--page-size", "101"},
+		{"wiki", "ls"}, {"wiki", "ls", "--context-set", "a,b"}, {"wiki", "ls", "--context-set", "set-a", "--page-size", "0"},
+		{"tree", "--context-set", "set-a"},
+		{"tree", "--context-set", validUUID, "--wiki-id", "dswiki_123"},
+		{"tree", "--context-set", validUUID, "--version-token", "v1"},
+		{"tree", "--context-set", validUUID, "--limit", "0"},
+		{"tree", "--context-set", validUUID, "--limit", "101"},
+		{"tree", "--context-set", validUUID, "--page-size", "101"},
+		{"tree", "--context-set", validUUID, "--limit", "10", "--page-size", "20"},
+		{"tree", "--context-set", validUUID, "--path", "/abs"},
+		{"tree", "--context-set", validUUID, "--path", "wiki/../secret"},
+		{"tree", "--context-set", validUUID, "--path", "wiki%2fa"},
+		{"tree", "--context-set", validUUID, "--cursor", " "},
+		{"tree", "--context-set", validUUID, "--all", "--cursor", "cur-1"},
 		{"wiki", "ls", "--context-set", "set-a", "--cursor", "invalid"}, {"wiki", "stat", "--context-set", "set-a", "--view", "unknown"},
 		{"read", "--context-set", "set-a"}, {"read", "--context-set", "set-a", "--page-id", "page-a", "--max-content-length", "0"},
 		{"read", "--context-set", "set-a", "--page-id", "page-a", "--task-id", "task-a", "--max-content-length", "1"},
@@ -340,7 +555,7 @@ func TestCrossPlatformCoverageContextWikiValidationStopsDispatch(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageContextWikiDryRunNeverCallsService(t *testing.T) {
-	for _, argv := range [][]string{{"wiki", "ls"}, {"wiki", "stat"}, {"tree"}, {"read", "--page-id", "page-a"}, {"read", "--page-id", "page-a", "--task-id", "task-a"}, {"write", "--page-id", "page-a", "--content", "new"}} {
+	for _, argv := range [][]string{{"wiki", "ls"}, {"wiki", "stat"}, {"read", "--page-id", "page-a"}, {"read", "--page-id", "page-a", "--task-id", "task-a"}, {"write", "--page-id", "page-a", "--content", "new"}} {
 		t.Run(strings.Join(argv, " "), func(t *testing.T) {
 			runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
 				t.Fatal("dry run dispatched")
@@ -352,6 +567,11 @@ func TestCrossPlatformCoverageContextWikiDryRunNeverCallsService(t *testing.T) {
 			}
 		})
 	}
+	const validUUID = "98a997be-739f-4e99-85df-bcb8cc687de3"
+	treeDry, err := runWiki(t, &contextRuntime{}, "tree", "--context-set", validUUID, "--path", "", "--all", "--dry-run")
+	if err != nil || treeDry["dry_run"] != true || treeDry["data"].(map[string]any)["tool"] != contextWikiListTreeTool || treeDry["data"].(map[string]any)["all"] != true {
+		t.Fatalf("tree dry run %v %v", treeDry, err)
+	}
 	runtime := &contextRuntime{flags: &GlobalFlags{DryRun: true}}
 	if got, err := runWiki(t, runtime, "wiki", "ls", "--context-set", "set-a"); err != nil || got["dry_run"] != true {
 		t.Fatalf("runtime dry run %v %v", got, err)
@@ -359,24 +579,39 @@ func TestCrossPlatformCoverageContextWikiDryRunNeverCallsService(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageContextWikiReadErrorsAreNotSuccess(t *testing.T) {
+	const validUUID = "98a997be-739f-4e99-85df-bcb8cc687de3"
 	for _, tc := range []struct {
 		argv    []string
 		payload map[string]any
 	}{
-		{[]string{"wiki", "ls"}, map[string]any{"contextSetId": "wrong", "items": []any{}}},
-		{[]string{"wiki", "ls"}, map[string]any{"contextSetId": "set-a", "items": "not-array"}},
-		{[]string{"tree"}, map[string]any{"contextSetId": "set-a"}},
-		{[]string{"read", "--page-id", "page-a"}, map[string]any{"contextSetId": "set-a", "page": map[string]any{"pageId": "wrong"}}},
-		{[]string{"wiki", "ls"}, map[string]any{"success": false, "errorCode": "FORBIDDEN", "errorMsg": "no access"}},
+		{[]string{"wiki", "ls", "--context-set", "set-a"}, map[string]any{"contextSetId": "wrong", "items": []any{}}},
+		{[]string{"wiki", "ls", "--context-set", "set-a"}, map[string]any{"contextSetId": "set-a", "items": "not-array"}},
+		{[]string{"read", "--context-set", "set-a", "--page-id", "page-a"}, map[string]any{"contextSetId": "set-a", "page": map[string]any{"pageId": "wrong"}}},
+		{[]string{"wiki", "ls", "--context-set", "set-a"}, map[string]any{"success": false, "errorCode": "FORBIDDEN", "errorMsg": "no access"}},
 	} {
 		t.Run(fmt.Sprint(tc.argv, tc.payload), func(t *testing.T) {
 			runtime := wikiRuntime(t, func(string, map[string]any) (transport.ToolCallResult, error) {
 				return contextTestResult(t, tc.payload), nil
 			})
-			if got, err := runWiki(t, runtime, append(tc.argv, "--context-set", "set-a")...); err == nil {
+			if got, err := runWiki(t, runtime, tc.argv...); err == nil {
 				t.Fatalf("malformed response succeeded: %v", got)
 			}
 		})
+	}
+	for _, payload := range []map[string]any{
+		{"status": "complete", "contextSetId": "wrong-uuid", "items": []any{}},
+		{"status": "complete", "contextSetId": validUUID},
+		{"status": "complete", "contextSetId": validUUID, "items": []any{}, "nextCursor": 123},
+		{"status": "unavailable", "reason": "OTHER", "contextSetId": validUUID, "items": []any{}},
+		{"status": "partial", "contextSetId": validUUID, "items": []any{}, "hasMore": false},
+		{"status": "unknown", "contextSetId": validUUID, "items": []any{}},
+	} {
+		runtime := contextStubSession(t, func(string, map[string]any) (transport.ToolCallResult, error) {
+			return contextTestResult(t, payload), nil
+		})
+		if got, err := runWiki(t, runtime, "tree", "--context-set", validUUID); err == nil {
+			t.Fatalf("malformed list_wiki succeeded: %v", got)
+		}
 	}
 	serviceError := errors.New("service unavailable")
 	runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) { return contextSession{}, serviceError }}

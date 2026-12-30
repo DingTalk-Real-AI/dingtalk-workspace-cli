@@ -19,12 +19,15 @@ func TestCrossPlatformCoverageContextSpaceUpgrade(t *testing.T) {
 		methods                       []string
 	}{
 		{name: "RAG", target: id, request: "emb", methods: []string{"emb"}},
+		{name: "Wiki only", target: id, request: "wiki", methods: []string{"wiki"}},
+		{name: "graph only", target: id, request: "graph", methods: []string{"graph"}},
 		{name: "Wiki", target: id, request: "rag,wiki", methods: []string{"wiki", "emb"}},
+		{name: "wiki and graph", target: id, request: "graph,wiki", methods: []string{"wiki", "graph"}},
+		{name: "emb and graph", target: id, request: "emb,graph", methods: []string{"emb", "graph"}},
 		{name: "graph", target: id, request: "graph,rag,wiki", methods: graph},
 		{name: "legacy ID", target: "cs-legacy", request: "emb", reason: "context_learning_upgrade_dataset_required"},
-		{name: "Wiki only", target: id, request: "wiki", reason: "context_learning_methods_invalid"},
-		{name: "graph without Wiki", target: id, request: "emb,graph", reason: "context_learning_methods_invalid"},
 		{name: "duplicate alias", target: id, request: "emb,rag", reason: "context_learning_methods_invalid"},
+		{name: "duplicate graph", target: id, request: "graph,graph", reason: "context_learning_methods_invalid"},
 		{name: "empty entry", target: id, request: "emb,,wiki", reason: "context_learning_methods_invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,4 +111,32 @@ func TestCrossPlatformCoverageContextSpaceUpgrade(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("graph-only server rejection preserves error and trace", func(t *testing.T) {
+		if _, err := contextCanonicalUpgradeMethods(nil); err == nil {
+			t.Fatal("expected empty methods validation error")
+		}
+		calls := 0
+		got, exit := contextGuidanceRunRoot(t, &contextRuntime{sessionFn: func(_ context.Context, _ string, _ []string) (contextSession, error) {
+			return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+				calls++
+				if tool != contextSpaceUpgradeTool || !reflect.DeepEqual(args, map[string]any{"contextSetId": id, "learningMethods": []string{"graph"}}) {
+					t.Fatalf("unexpected upgrade request: %s %v", tool, args)
+				}
+				return contextTestResult(t, map[string]any{
+					"success":   false,
+					"errorCode": "INVALID_ARGUMENT",
+					"errorMsg":  "Unsupported learningMethods policy",
+					"traceId":   "trace-upgrade-graph-1",
+				}), nil
+			}}, nil
+		}}, "space", "upgrade", "--context-set", id, "--learning-method", "graph", "--yes")
+		if exit == 0 || calls != 1 {
+			t.Fatalf("expected single rejected attempt without retry: calls=%d got=%v", calls, got)
+		}
+		errObj := got["error"].(map[string]any)
+		if errObj["upstream_code"] != "INVALID_ARGUMENT" || errObj["trace_id"] != "trace-upgrade-graph-1" {
+			t.Fatalf("upgrade rejection lost diagnostics: %v", errObj)
+		}
+	})
 }

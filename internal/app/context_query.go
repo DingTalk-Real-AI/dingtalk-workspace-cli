@@ -19,11 +19,10 @@ import (
 )
 
 const (
-	contextSetListTool      = "list_spaces"
-	contextTypedSetListTool = "context_set_list"
-	contextAskTool          = "search"
-	contextPageSize         = 20
-	contextMaxPages         = 100
+	contextSetListTool = "list_spaces"
+	contextAskTool     = "search"
+	contextPageSize    = 20
+	contextMaxPages    = 100
 )
 
 type contextSetEntry struct {
@@ -46,30 +45,26 @@ const contextSpaceSelectionExamples = `     dws ec ls --format json
      找不到目标时，从第一页重查，单页最多 100 条：
      dws ec ls --page-size 100 --format json
      单页看 data，部分返回（coverage）看 data.succeeded[0].result 中的 contextSets 和 errors。
-     仅在本页返回非空 nextCursor 时将其原样填入 CURSOR，保持页大小续查：
+     仅在本页返回非空 nextCursor 时将其原样填入 CURSOR，保持页大小及空间类型续查：
      dws ec ls --page-size 100 --cursor "$CURSOR" --format json
-     无游标时停止翻页。部分结果不能判定查全。需要管理目录时单独按类型查（TEAM、ENTERPRISE 或 PERSONAL）：
+     无游标时停止翻页。部分结果不能判定查全。可按类型筛选（TEAM、ENTERPRISE 或 PERSONAL），支持自动翻页或配合 --page-size/--cursor 手动翻页：
      dws ec ls --space-type TEAM --format json
-     管理目录不可用时可回到发现模式定位可检索空间，完整管理目录需稍后重查。
+     dws ec ls --space-type PERSONAL --page-size 20 --format json
      核对名称和 contextSetId，将目标 ID 填入 SPACE_ID。同名无法区分时停止。
      dws ec stat --context-set "$SPACE_ID" --view metadata --format json
      核对空间 ID、类型及 allowedActions，确认有 SPACE_VIEW 和 KNOWLEDGE_ADD 后再导入。`
 
 func newContextSetListCommand(runtime *contextRuntime) *cobra.Command {
-	const guidance = "省略 --space-type 时发现可检索空间及原文、Wiki、图谱能力，默认自动翻页。需要手动分页时传 --page-size，续页用上一页的 nextCursor 并保持页大小。按 TEAM、ENTERPRISE 或 PERSONAL 查询管理列表时，传 --space-type 由 CLI 自动翻页，省略 --page-size 和 --cursor。"
+	const guidance = "统一通过 list_spaces 发现当前用户可查询的知识空间及其原文、Wiki、图谱能力。省略 --space-type 返回全部类型；传 --space-type TEAM、ENTERPRISE 或 PERSONAL 按类型筛选（传业务参数，不注入 tenantId=pc）。默认自动翻页；传 --page-size 或 --cursor 时读取单页，续页须保持相同的 --page-size 与 --space-type。"
 	return newContextLeaf(corecmd.Spec{
 		Use: "ls", Short: "发现当前用户可通过 MCP 使用的知识空间",
 		Long:          guidance,
 		Example:       contextSpaceSelectionExamples,
 		OutputRollout: output.RolloutUnifiedActive,
 		Flags: []corecmd.FlagSpec{
-			contextSpaceTypeFlag("按 TEAM、ENTERPRISE 或 PERSONAL 查询管理列表，自动翻页；省略时发现可检索空间"),
-			{Name: "page-size", Kind: corecmd.KindInt, Default: "20", Bind: "pageSize", Usage: "发现模式下读取一页可检索空间（1–100）；与 --space-type 互斥"},
-			{Name: "cursor", OmitEmpty: true, Bind: "cursor", Usage: "发现模式下原样传入上一页的 nextCursor；与 --space-type 互斥"},
-		},
-		Constraints: []corecmd.Constraint{
-			{Kind: corecmd.MutuallyExclusive, Flags: []string{"space-type", "page-size"}, PresenceOnly: true},
-			{Kind: corecmd.MutuallyExclusive, Flags: []string{"space-type", "cursor"}, PresenceOnly: true},
+			contextSpaceTypeFlag("可选，按 TEAM、ENTERPRISE 或 PERSONAL 筛选可查询知识空间；省略返回全部类型"),
+			{Name: "page-size", Kind: corecmd.KindInt, Default: "20", Bind: "pageSize", Usage: "手动分页读取一页可检索空间（1–100，默认 20）；可与 --space-type 组合"},
+			{Name: "cursor", OmitEmpty: true, Bind: "cursor", Usage: "原样传入上一页的 nextCursor；续页须保持与首页相同的 --page-size 和 --space-type"},
 		},
 		Validate: func(cmd *cobra.Command, _ []string) error {
 			if err := contextValidateSpaceType(cmd); err != nil {
@@ -85,25 +80,25 @@ func newContextSetListCommand(runtime *contextRuntime) *cobra.Command {
 		Contract: corecmd.ContractDecl{
 			Identity:    contract.ToolIdentitySpec{ProductID: "ec", Name: "set_list", CanonicalPath: "ec.set_list", CLIPath: "ec ls", PrimaryCLIPath: "ec ls"},
 			Description: guidance,
-			Interface:   contextCompositeInterface("通过 10780 的 list_spaces 发现可检索空间。按类型管理列表调用 context_set_list，传递 tenantId 并保留分页"),
+			Interface:   contextCompositeInterface("统一通过 10780 的 list_spaces 发现并按可选 spaceType 筛选可检索空间，保留业务分页与能力字段"),
 			Parameters: []contract.ParamDecl{
-				{Name: "space-type", Property: "tenantId", InterfaceType: "string"},
+				{Name: "space-type", Property: "spaceType", InterfaceType: "string", Description: "可选，PERSONAL、TEAM 或 ENTERPRISE；省略返回全部类型"},
 				{Name: "page-size", Property: "pageSize"},
 				{Name: "cursor", Property: "cursor"},
 			},
 			Pagination: &contract.PaginationSpec{Kind: contract.PaginationKindCursor, CursorParameter: "cursor", MetaPath: contract.PaginationMetaPath, EndpointExhaustedPath: contract.PaginationExhaustedPath, NextTokenPath: contract.PaginationNextTokenPath},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "获取可用于企业知识检索和来源管理的知识空间 ID",
-				UseWhen:      []string{"查可检索空间及能力时使用发现模式；查团队、企业或个人的空间管理列表时使用类型模式"},
+				AgentSummary: "获取可用于企业知识检索和来源管理的知识空间 ID，支持按空间类型筛选",
+				UseWhen:      []string{"查可检索空间及原文、Wiki、图谱能力，或按 TEAM、ENTERPRISE、PERSONAL 筛选可检索空间时"},
 				AvoidWhen:    []string{"不能把发现结果当成全部共享空间，不能把名称当作授权凭据"},
-				Examples:     []string{"dws ec ls --format json", "dws ec ls --space-type ENTERPRISE --format json"},
+				Examples:     []string{"dws ec ls --format json", "dws ec ls --space-type PERSONAL --page-size 20 --format json"},
 			},
 			Result: contextResultSpec([]contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomePartialFailure, contract.ResultOutcomeFailure}, map[string]any{
 				"contextSetIds": map[string]any{"type": "array", "description": "全部分页去重后的知识空间 ID", "items": map[string]any{"type": "string"}},
-				"contextSets": map[string]any{"type": "array", "description": "与 ID 对应的名称，仅用于展示", "items": map[string]any{"type": "object", "properties": map[string]any{
+				"contextSets": map[string]any{"type": "array", "description": "与 ID 对应的名称、类型与能力", "items": map[string]any{"type": "object", "properties": map[string]any{
 					"contextSetId": map[string]any{"type": "string", "description": "真实知识空间 ID"},
 					"name":         map[string]any{"type": "string", "description": "空间展示名称"},
-					"spaceType":    map[string]any{"type": "string", "description": "按类型查询时，服务端返回的空间类型"},
+					"spaceType":    map[string]any{"type": "string", "description": "服务端返回的空间类型（PERSONAL、TEAM 或 ENTERPRISE）"},
 					"description":  map[string]any{"type": "string", "description": "空间说明"},
 					"capabilities": map[string]any{"type": "object", "description": "原文、Wiki、图谱当前可查询能力", "additionalProperties": map[string]any{"type": "boolean"}},
 				}}},
@@ -120,25 +115,25 @@ func newContextSetListCommand(runtime *contextRuntime) *cobra.Command {
 			}),
 		},
 		ResultInvoke: func(c *corecmd.Ctx, args map[string]any) (output.CommandResult, error) {
-			if c.Command().Flags().Changed("page-size") || c.Command().Flags().Changed("cursor") {
-				delete(args, "spaceType")
-				return runtime.retrieve(c, contextSetListTool, args, "contextSets", true)
-			}
 			spaceType := stringMapValue(args, "spaceType")
-			if runtime.dryRun() {
-				if spaceType != "" {
-					return output.Success(map[string]any{"tool": contextTypedSetListTool, "executed": false,
-						"request": map[string]any{"tenantId": contextTenantForSpaceType(spaceType), "page": 1, "pageSize": contextPageSize}}, output.WithDryRun()), nil
+			if c.Command().Flags().Changed("page-size") || c.Command().Flags().Changed("cursor") {
+				req := map[string]any{"pageSize": args["pageSize"]}
+				if cursor := stringMapValue(args, "cursor"); cursor != "" {
+					req["cursor"] = cursor
 				}
-				return output.Success(map[string]any{"tool": contextSetListTool, "executed": false}, output.WithDryRun()), nil
+				if spaceType != "" {
+					req["spaceType"] = spaceType
+				}
+				return runtime.retrieve(c, contextSetListTool, req, "contextSets", true)
 			}
-			var listing contextSetListing
-			var err error
-			if spaceType != "" {
-				listing, err = runtime.listTypedSets(c.Command().Context(), spaceType)
-			} else {
-				listing, err = runtime.discoverSets(c.Command().Context())
+			if c.DryRun() || runtime.dryRun() {
+				req := map[string]any{"pageSize": contextPageSize}
+				if spaceType != "" {
+					req["spaceType"] = spaceType
+				}
+				return output.Success(map[string]any{"tool": contextSetListTool, "executed": false, "request": req}, output.WithDryRun()), nil
 			}
+			listing, err := runtime.discoverSetsWithType(c.Command().Context(), spaceType)
 			if err != nil {
 				if listing.Pages > 0 {
 					return contextSetListPartial(listing, err)
@@ -164,50 +159,12 @@ func contextSetListPartial(listing contextSetListing, cause error) (output.Comma
 
 func (r *contextRuntime) dryRun() bool { return r.flags != nil && r.flags.DryRun }
 
-func (r *contextRuntime) listTypedSets(ctx context.Context, spaceType string) (contextSetListing, error) {
-	session, err := r.session(ctx, contextSourceMCPID, nil)
-	if err != nil {
-		return contextSetListing{}, err
-	}
-	listing := contextSetListing{IDs: []string{}, Sets: []contextSetEntry{}}
-	tenant := contextTenantForSpaceType(spaceType)
-	seen := map[string]bool{}
-	for page := 1; page <= contextMaxPages; page++ {
-		result, err := session.call(ctx, contextTypedSetListTool, map[string]any{"tenantId": tenant, "page": page, "pageSize": contextPageSize})
-		if err != nil {
-			return listing, err
-		}
-		items, itemsOK := result["items"].([]any)
-		hasMore, moreOK := result["hasMore"].(bool)
-		if !itemsOK || !moreOK {
-			return listing, apperrors.NewAPI("按类型查询缺少 items 或 hasMore", apperrors.WithReason("context_output_contract_missing"))
-		}
-		rows := make([]contextSetEntry, 0, len(items))
-		for _, value := range items {
-			item, _ := value.(map[string]any)
-			id, actualType := stringMapValue(item, "contextSetId"), stringMapValue(item, "spaceType")
-			if !validContextSetID(id) || actualType != spaceType {
-				return listing, apperrors.NewAPI("按类型查询返回无效空间 ID 或不匹配的类型", apperrors.WithReason("context_invalid_response"))
-			}
-			rows = append(rows, contextSetEntry{ContextSetID: id, Name: stringMapValue(item, "name"), SpaceType: actualType})
-		}
-		for _, item := range rows {
-			if !seen[item.ContextSetID] {
-				seen[item.ContextSetID] = true
-				listing.IDs = append(listing.IDs, item.ContextSetID)
-				listing.Sets = append(listing.Sets, item)
-			}
-		}
-		listing.Pages = page
-		if !hasMore {
-			return listing, nil
-		}
-	}
-	return listing, apperrors.NewAPI("按类型查询超过分页上限", apperrors.WithReason("context_page_limit"))
+func (r *contextRuntime) discoverSets(ctx context.Context) (contextSetListing, error) {
+	return r.discoverSetsWithType(ctx, "")
 }
 
 // querySession keeps discovery cursors on the endpoint selected for the first page.
-func (r *contextRuntime) discoverSets(ctx context.Context) (contextSetListing, error) {
+func (r *contextRuntime) discoverSetsWithType(ctx context.Context, spaceType string) (contextSetListing, error) {
 	session, err := r.session(ctx, contextSourceMCPID, nil)
 	if err != nil {
 		return contextSetListing{}, err
@@ -218,6 +175,9 @@ func (r *contextRuntime) discoverSets(ctx context.Context) (contextSetListing, e
 	cursor := ""
 	for page := 1; page <= contextMaxPages; page++ {
 		args := map[string]any{"pageSize": contextPageSize}
+		if spaceType != "" {
+			args["spaceType"] = spaceType
+		}
 		if cursor != "" {
 			args["cursor"] = cursor
 		}
@@ -254,11 +214,15 @@ func (r *contextRuntime) discoverSets(ctx context.Context) (contextSetListing, e
 				}
 				id, _ := item["contextSetId"].(string)
 				name, _ := item["name"].(string)
+				actualType := stringMapValue(item, "spaceType")
 				if id != "" && !validContextSetID(id) {
 					return dedupeContextSetNames(listing), apperrors.NewAPI("知识空间发现结果的 contextSets ID 无效", apperrors.WithReason("context_invalid_scope"))
 				}
 				if !hasIDs && !validContextSetID(id) {
 					return dedupeContextSetNames(listing), apperrors.NewAPI("知识空间发现结果缺少有效的空间 ID", apperrors.WithReason("context_invalid_scope"))
+				}
+				if spaceType != "" && actualType != "" && actualType != spaceType {
+					return dedupeContextSetNames(listing), apperrors.NewAPI("知识空间发现返回了不匹配的空间类型", apperrors.WithReason("context_invalid_response"))
 				}
 				capabilities := map[string]bool{}
 				if values, ok := item["capabilities"].(map[string]any); ok {
@@ -268,7 +232,7 @@ func (r *contextRuntime) discoverSets(ctx context.Context) (contextSetListing, e
 						}
 					}
 				}
-				pageSets = append(pageSets, contextSetEntry{ContextSetID: id, Name: name, Description: stringMapValue(item, "description"), Capabilities: capabilities})
+				pageSets = append(pageSets, contextSetEntry{ContextSetID: id, Name: name, Description: stringMapValue(item, "description"), SpaceType: actualType, Capabilities: capabilities})
 				if !hasIDs {
 					pageIDs = append(pageIDs, id)
 				}

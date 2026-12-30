@@ -149,7 +149,7 @@ func TestCrossPlatformCoverageContextPublishedDateTimeRejectsOtherFormats(t *tes
 }
 
 func TestCrossPlatformCoverageContextPublishedSpaceToolsRequireAdvertisedTenant(t *testing.T) {
-	for _, tool := range []string{contextCompleteCreateTool, contextTypedSetListTool, contextSetMetadataTool, "context_set_runtime_get"} {
+	for _, tool := range []string{contextCompleteCreateTool, contextSetMetadataTool, "context_set_runtime_get"} {
 		t.Run(tool, func(t *testing.T) {
 			properties := map[string]any{"spaceType": map[string]any{"type": "string"}}
 			schema := map[string]any{"type": "object", "properties": properties}
@@ -174,6 +174,29 @@ func TestCrossPlatformCoverageContextPublishedSpaceToolsRequireAdvertisedTenant(
 				t.Fatalf("normalized OpenDev string field is advertised: %v", err)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageContextPublishedListSpacesRequiresAdvertisedSpaceType(t *testing.T) {
+	properties := map[string]any{"pageSize": map[string]any{"type": "integer"}}
+	schema := map[string]any{"type": "object", "properties": properties}
+	validate := contextPublishedInputValidator(contextSetListTool)
+	if err := validate(map[string]any{"pageSize": 20}, schema); err != nil {
+		t.Fatalf("unfiltered list_spaces should pass legacy schema: %v", err)
+	}
+	if err := validate(map[string]any{"spaceType": "PERSONAL"}, schema); err == nil || !strings.Contains(err.Error(), "spaceType") {
+		t.Fatalf("expected unadvertised spaceType rejection, got %v", err)
+	}
+	properties["spaceType"] = map[string]any{"type": "string", "enum": []any{"PERSONAL", "TEAM"}}
+	if err := validate(map[string]any{"spaceType": "PERSONAL"}, schema); err != nil {
+		t.Fatalf("advertised PERSONAL should pass: %v", err)
+	}
+	if err := validate(map[string]any{"spaceType": "ENTERPRISE"}, schema); err == nil {
+		t.Fatal("unadvertised ENTERPRISE enum value should be rejected")
+	}
+	delete(properties["spaceType"].(map[string]any), "enum")
+	if err := validate(map[string]any{"spaceType": "ENTERPRISE"}, schema); err != nil {
+		t.Fatalf("normalized string spaceType should pass: %v", err)
 	}
 }
 

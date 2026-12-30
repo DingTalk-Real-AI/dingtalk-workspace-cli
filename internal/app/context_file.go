@@ -114,7 +114,7 @@ func contextFileResponseError() error {
 
 func newContextFileUploadCommand(r *contextRuntime) *cobra.Command {
 	decl := contextFileContract("upload", "ec put", "上传本地文件并挂载到已有或新建空间", []contract.ParamDecl{contextSetParam(), {Name: "name", Description: "新建默认团队空间，仅构建 RAG（emb）"}, {Name: "file", Description: "读取本地文件；字节通过短期上传凭据传输", Required: contextBoolPtr(true)}, contextWikiRulesParam()})
-	return newContextLeaf(corecmd.Spec{Use: "put", Short: "上传一个本地文件并接入知识空间", Long: "CLI 写入前会检查服务端准入。通过 --context-set 指定已有空间，或用 --name 新建默认团队空间，仅构建 RAG（emb）。仅 --name 路径可设置后续 Wiki 学习使用的规则。需要 Wiki 或其他空间类型时先用 ec mkdir 显式选择，再按空间 ID 上传。文件字节直传，接入与学习分别处理。\n\n" + contextUploadTimeoutGuidance + "\n\n" + contextUploadBatchGuidance, OutputRollout: output.RolloutUnifiedActive,
+	return newContextLeaf(corecmd.Spec{Use: "put", Short: "上传一个本地文件并接入知识空间", Long: "CLI 写入前会检查服务端准入。通过 --context-set 指定已有空间，或用 --name 新建默认团队空间，仅构建 RAG（emb）。仅 --name 路径可设置后续 Wiki 学习使用的规则。需要单选 Wiki、图谱、组合学习方式或其他空间类型时先用 ec mkdir 显式选择，再按空间 ID 上传。文件字节直传，接入与学习分别处理。\n\n" + contextUploadTimeoutGuidance + "\n\n" + contextUploadBatchGuidance, OutputRollout: output.RolloutUnifiedActive,
 		Flags: []corecmd.FlagSpec{contextOptionalSetFlag(), {Name: "name", Usage: "新空间名称；与 --context-set 互斥", Bind: "name"}, {Name: "file", Usage: "本地文件路径", Required: true, MarkRequired: true, Bind: "file"}, contextWikiRulesFlagSpec()},
 		Constraints: []corecmd.Constraint{
 			{Kind: corecmd.ExactlyOne, Flags: []string{"context-set", "name"}},

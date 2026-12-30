@@ -172,13 +172,18 @@ func TestCrossPlatformCoverageContextCreateLearningMethodSelection(t *testing.T)
 		invalid bool
 	}{
 		{name: "default RAG", methods: []any{"emb"}},
-		{name: "only Wiki", flags: []string{"--learning-method", "wiki"}, invalid: true},
+		{name: "only Wiki", flags: []string{"--learning-method", "wiki"}, methods: []any{"wiki"}},
 		{name: "only RAG", flags: []string{"--learning-method", "emb"}, methods: []any{"emb"}},
+		{name: "only graph", flags: []string{"--learning-method", "graph"}, methods: []any{"graph"}},
 		{name: "both", flags: []string{"--learning-method", "emb", "--learning-method", "wiki"}, methods: []any{"wiki", "emb"}},
 		{name: "both in reverse order", flags: []string{"--learning-method", "wiki,emb"}, methods: []any{"wiki", "emb"}},
+		{name: "wiki and graph", flags: []string{"--learning-method", "graph", "--learning-method", "wiki"}, methods: []any{"wiki", "graph"}},
+		{name: "emb and graph", flags: []string{"--learning-method", "emb,graph"}, methods: []any{"emb", "graph"}},
+		{name: "all three", flags: []string{"--learning-method", "graph", "--learning-method", "emb", "--learning-method", "wiki"}, methods: []any{"wiki", "emb", "graph"}},
 		{name: "unknown", flags: []string{"--learning-method", "rag"}, invalid: true},
 		{name: "duplicate", flags: []string{"--learning-method", "wiki,wiki"}, invalid: true},
 		{name: "duplicate RAG", flags: []string{"--learning-method", "emb,emb"}, invalid: true},
+		{name: "duplicate graph", flags: []string{"--learning-method", "graph,graph"}, invalid: true},
 		{name: "empty", flags: []string{"--learning-method", ""}, invalid: true},
 		{name: "conflicts with legacy", flags: []string{"--learning-method", "emb", "--algorithm", "wiki-v2"}, invalid: true},
 		{name: "legacy only Wiki", flags: []string{"--algorithm", "wiki"}, invalid: true},
@@ -216,4 +221,90 @@ func TestCrossPlatformCoverageContextCreateLearningMethodSelection(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestCrossPlatformCoverageContextCreateLayeredDryRunRulesAndServerRejection(t *testing.T) {
+	for _, method := range []string{"wiki", "emb", "graph"} {
+		t.Run("dry-run-"+method, func(t *testing.T) {
+			r := &contextRuntime{flags: &GlobalFlags{DryRun: true}, sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				t.Fatal("dry-run must not call remote MCP")
+				return contextSession{}, nil
+			}}
+			got, exit := contextGuidanceRunRoot(t, r, "mkdir", "--name", "分层测试", "--space-type", "TEAM", "--learning-method", method, "--dry-run")
+			if exit != 0 || got["ok"] != true {
+				t.Fatalf("dry-run failed: exit=%d got=%v", exit, got)
+			}
+			data := got["data"].(map[string]any)
+			req := data["request"].(map[string]any)
+			if data["tool"] != contextCompleteCreateTool || req["tenantId"] != "ec" ||
+				!slices.Equal(req["learningMethods"].([]any), []any{method}) {
+				t.Fatalf("unexpected dry-run request: %v", data)
+			}
+		})
+	}
+
+	t.Run("wiki-only-with-rules-and-adoc", func(t *testing.T) {
+		var received map[string]any
+		r := &contextRuntime{
+			caller: contextDocumentTestCaller{},
+			sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+					if tool != contextCompleteCreateTool {
+						t.Fatalf("unexpected tool: %s", tool)
+					}
+					received = args
+					return contextTestResult(t, map[string]any{"contextSetId": "9c5b6243-2bd3-4588-b98f-125858b2aeed", "spaceType": "TEAM", "learningMethods": []any{"wiki"}}), nil
+				}}, nil
+			},
+		}
+		got, exit := contextGuidanceRunRoot(t, r, "mkdir", "--name", "仅Wiki", "--space-type", "TEAM",
+			"--learning-method", "wiki",
+			"--wiki-learning-instructions", `{"wikiInstructions":"按专题整理"}`,
+			"--source", "https://alidocs.dingtalk.com/i/nodes/DocFixtureAAAA000000000000000001", "--yes")
+		if exit != 0 || got["ok"] != true {
+			t.Fatalf("wiki-only create failed: exit=%d got=%v", exit, got)
+		}
+		if !slices.Equal(received["learningMethods"].([]any), []any{"wiki"}) ||
+			received["algorithms"] != nil ||
+			received[contextWikiRulesKey].(map[string]any)["wikiInstructions"] != "按专题整理" ||
+			len(received["sources"].([]any)) != 1 {
+			t.Fatalf("unexpected outbound request: %v", received)
+		}
+	})
+
+	t.Run("graph-only-server-rejection-preserves-error-and-trace", func(t *testing.T) {
+		calls := 0
+		var received []any
+		r := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
+			return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
+				calls++
+				received, _ = args["learningMethods"].([]any)
+				return contextTestResult(t, map[string]any{
+					"success":   false,
+					"errorCode": "INVALID_ARGUMENT",
+					"errorMsg":  "learningMethods must be wiki, emb, emb+wiki, or emb+wiki+graph without duplicates",
+					"traceId":   "trace-graph-only-1",
+				}), nil
+			}}, nil
+		}}
+		got, exit := contextGuidanceRunRoot(t, r, "mkdir", "--name", "仅Graph", "--space-type", "TEAM", "--learning-method", "graph", "--yes")
+		if exit == 0 || calls != 1 || !slices.Equal(received, []any{"graph"}) {
+			t.Fatalf("expected single outbound [graph] rejected without retry: calls=%d methods=%v got=%v", calls, received, got)
+		}
+		errObj := got["error"].(map[string]any)
+		if errObj["upstream_code"] != "INVALID_ARGUMENT" || errObj["trace_id"] != "trace-graph-only-1" ||
+			!strings.Contains(errObj["message"].(string), "learningMethods must be") {
+			t.Fatalf("server rejection lost error or trace: %v", errObj)
+		}
+	})
+
+	t.Run("completeCreate-direct-invalid-methods", func(t *testing.T) {
+		r := &contextRuntime{flags: &GlobalFlags{DryRun: true}}
+		if _, _, err := r.completeCreate(context.Background(), map[string]any{"name": "bad", "learningMethods": []string{"rag"}}); err == nil {
+			t.Fatal("expected validation error for unknown learning method")
+		}
+		if _, err := contextCanonicalCreateLearningMethods(nil); err == nil {
+			t.Fatal("expected validation error for empty learning methods")
+		}
+	})
 }

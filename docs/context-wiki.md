@@ -5,14 +5,14 @@
 ```sh
 ./dws ec wiki ls --context-set <空间ID>
 ./dws ec wiki stat --context-set <空间ID> --view status
-./dws ec tree --context-set <空间ID>
-./dws ec read --context-set <空间ID> --page-id <目录返回的页面ID>
+./dws ec tree --context-set <空间UUID>
+./dws ec read --read-ref 'wiki://<空间UUID>/p/pid_xxxxxxxxxxxx' --max-bytes 65536
 ./dws ec read --context-set <空间ID> --page-id <页面ID> --view edit
 ./dws ec write --context-set <空间ID> --page-id <页面ID> --content @./page.md --dry-run
 ./dws ec wiki task status --context-set <空间ID> --page-id <页面ID> --task-id <编辑回执任务ID>
 ```
 
-列表、状态聚合来源及目录均通过 `meta.pagination` 返回当前授权窗口的分页结果。续页使用原样 `next_token`；数据或授权范围变化后旧游标会失效。页面读取需检查 `truncated`，不能将截断正文再作为完整正文提交。
+`ec wiki ls` 与 `ec wiki stat` 通过 `meta.pagination` 返回当前授权窗口的分页结果；`ec tree` 底层调用 `list_wiki`，支持 `--path` 下钻、`--limit`（默认 50，上限 100）和服务端 `--cursor` 续页，返回可直接交给 `ec read --read-ref` 的 `wiki://` 引用，空间未建 Wiki 时返回 `status=unavailable`、`reason=WIKI_NOT_BUILT`。页面读取需检查 `truncated` 或 `nextReadRef`，不能将截断正文再作为完整正文提交。
 
 编辑会替换完整 Markdown，支持内联、`@文件` 和 stdin。`ec read --view edit` 返回编辑接口的 `bodyMd` 和页面类型；展示正文可能附加或重排服务端生成的来源区块，编辑前应使用编辑视图读取原文。该视图不能与 `--task-id` 或正文截断参数混用。先预览，再按正常确认提示提交。首页和索引不可编辑。`pending` 表示受理或待审核；只有 `materialized=true`，或原任务达到 `SUCCEEDED` 且结果为 `APPLIED/NO_CHANGE`，才表示生效。有 taskId 时用同一页面的 `ec wiki task status --task-id <任务ID>` 查询。结果未知时保留原正文与 `--idempotency-key`。
 

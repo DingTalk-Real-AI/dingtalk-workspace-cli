@@ -5,13 +5,12 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -28,40 +27,25 @@ func mountContextRetrieval(root *cobra.Command, runtime *contextRuntime) {
 	scope := corecmd.FlagSpec{Name: "context-set", Kind: corecmd.KindStringSlice, Bind: "contextSetIds", Usage: "限定知识空间 ID，可重复"}
 	source := corecmd.FlagSpec{Name: "source", Kind: corecmd.KindStringSlice, Bind: "sources", Enum: []string{"raw", "wiki"}, Usage: "证据来源 raw（原文）或 wiki，可重复"}
 	query := corecmd.FlagSpec{Name: "query", Bind: "query", Usage: "自然语言问题", Required: true, MarkRequired: true, Trim: true}
-	title := corecmd.FlagSpec{Name: "query", Bind: "query", Usage: "标题、文件名或 Wiki 路径关键词，省略时浏览目录", OmitEmpty: true}
-	prefix := corecmd.FlagSpec{Name: "path-prefix", Bind: "pathPrefix", Usage: "Wiki 相对目录前缀，最多 1024 UTF-8 字节", OmitEmpty: true}
 	cursor := corecmd.FlagSpec{Name: "cursor", Bind: "cursor", Usage: "原样传入上一页 nextCursor，保留其他查询条件", OmitEmpty: true}
 	topK := corecmd.FlagSpec{Name: "top-k", Bind: "topK", Kind: corecmd.KindInt, Default: "10", Usage: "最多返回条数（1–50）"}
-	limit := corecmd.FlagSpec{Name: "limit", Bind: "limit", Kind: corecmd.KindInt, Default: "20", Usage: "本页条数（1–100）"}
-	graphTopK, graphLimit := topK, limit
-	graphTopK.Usage = "最多返回实体或关系条数（1–20）"
-	graphLimit.Usage = "本页一跳关系条数（1–50）"
+	detail := corecmd.FlagSpec{Name: "detail", Bind: "localDetail", Default: contextDetailSimple, Enum: []string{contextDetailSimple, contextDetailFull}, Usage: "输出细节：simple（默认精简，聚合错误与覆盖状态）或 full（完整原始字段与逐条证据评估）"}
+	graphTopK := corecmd.FlagSpec{Name: "top-k", Bind: "topK", Kind: corecmd.KindInt, Default: "10", Usage: "最多返回实体或关系条数（1–20）"}
+	graphLimit := corecmd.FlagSpec{Name: "limit", Bind: "limit", Kind: corecmd.KindInt, Default: "20", Usage: "本页一跳关系条数（1–50）"}
 	entity := corecmd.FlagSpec{Name: "entity-ref", Bind: "entityRef", Required: true, MarkRequired: true, Usage: "图谱查询返回的 entityRef。可直接传引用值或单个 JSON 字符串"}
 
+	mountContextLegacyRetrieval(root, runtime, scope, source, cursor)
 	root.AddCommand(
 		newContextRetrievalCommand(runtime, "search", "ask", contextAskTool,
 			"根据自然语言检索原文和 Wiki 的证据",
-			"省略空间时由服务端发现可查询范围。完整返回时用 --format table 逐条查看证据，--format pretty 或 JSON 查看详情。将每条 readRef 原样交给 dws ec read --read-ref。只有文档 ID 或展示链接时，先用 ec find 取得回读引用。\n\npartial_failure（退出码 7）表示检索范围不完整。table 仍显示嵌套结果，可在原命令末尾追加以下参数逐条查看已有证据，核对 sourceResults 和 errors 后再判断覆盖范围：\n  --jq '.outcome, ((.data.succeeded[0].result // .data) | (.evidence[] | {title,kind,snippet,readRef}), {sourceResults,errors})'\n\n"+contextFindSpecGuidance,
+			"省略空间时由服务端发现可查询范围。--source 仅接受 raw（原文）或 wiki，请勿传入编译枚举 emb/graph；查图谱使用 ec graph-search。默认 --detail simple 输出精简结果（去掉冗余元数据、按同类原因聚合 errors/sourceResults，并统一给出顶层 evidenceReview）；需要完整原始字段或逐条 evidenceReview 时传 --detail full。分开查看 evidenceReview.evidenceState（证据可用性）与 coverageState（覆盖完整性）：单层空间未开启（CAPABILITY_DISABLED）、未就绪（INDEX_NOT_READY/WIKI_NOT_READY）、无结果和缺权限（PERMISSION_DENIED）分别判断。将 readRef（wiki://、raw://）原样交给 dws ec read --read-ref（可配 --match / --context-lines 本地字面定位，长文档建议 --max-bytes 65536）。按目录浏览 Wiki 页面时，先用 ec tree 取得 readRef。\n\npartial_failure（退出码 7）表示检索范围不完整，保留已有候选与覆盖缺口。可在原命令末尾追加以下参数逐条查看已有证据、覆盖状态与聚合错误：\n  --jq '.outcome, ((.data.succeeded[0].result // .data) | (.evidence[] | {title,kind,snippet,readRef}), {sourceResults,errors})'\n\n"+contextFindSpecGuidance,
 			"dws ec search --query '发布窗口和放行条件是什么？' --source raw",
-			[]corecmd.FlagSpec{query, scope, source, topK,
+			[]corecmd.FlagSpec{query, scope, source, topK, detail,
 				{Name: "original-query", Bind: "originalQuery", OmitEmpty: true, Usage: "原始问题文本"},
 			}, "evidence", false),
-		newContextRetrievalCommand(runtime, "find", "find", "find",
-			"按标题、文件名或路径定位知识对象",
-			"需要传 --context-set。省略 --query 时浏览目录或文件清单。返回对象元数据和可用的 readRef。自然语言问答使用 ec search。",
-			"dws ec find --context-set <空间ID> --query '验收说明'",
-			[]corecmd.FlagSpec{scope, source, title, prefix, limit, cursor}, "items", true),
-		newContextRetrievalCommand(runtime, "grep", "grep", "grep",
-			"按字面字符串匹配原文和 Wiki 正文",
-			"传 --context-set 或 --read-ref。已有回读引用时原样传入，可重复，最多 64 条。--path-prefix 与 --read-ref 互斥。含 ASCII 大写字母的模式区分大小写。用返回的 readRef 展开命中位置。",
-			"dws ec grep --context-set <空间ID> --pattern EC_TIMEOUT",
-			[]corecmd.FlagSpec{scope, source, prefix, limit, cursor,
-				{Name: "pattern", Bind: "pattern", Required: true, MarkRequired: true, Usage: "字面匹配文本，保留原始空格"},
-				{Name: "read-ref", Bind: "readRefs", Kind: corecmd.KindStringSlice, Usage: "先前工具返回的真实回读引用，可重复"},
-			}, "matches", true),
 		newContextRetrievalCommand(runtime, "graph-search", "graph_search", "graph_search",
 			"从已发布知识图谱检索实体和关系",
-			"省略空间时由服务端发现范围。将有权限的 entityRef 交给 ec graph-expand。遇到 GRAPH_NOT_READY 时先核对空间的图谱状态。",
+			"省略空间时由服务端发现范围。将有权限的 entityRef 交给 ec graph-expand。未开启（CAPABILITY_DISABLED）、图谱未就绪（GRAPH_NOT_READY）、无结果（complete 且 items 为空）与缺权限（PERMISSION_DENIED）分别判断；遇到 GRAPH_NOT_READY 时先用 ec item status --scope space --algorithm-id graph 核对空间级图谱状态。",
 			"dws ec graph-search --context-set <空间ID> --query '蓝杉站点属于哪个项目？'",
 			[]corecmd.FlagSpec{scope, query, graphTopK}, "items", false),
 		newContextRetrievalCommand(runtime, "graph-expand", "graph_expand", "graph_expand",
@@ -75,9 +59,19 @@ func mountContextRetrieval(root *cobra.Command, runtime *contextRuntime) {
 }
 
 func newContextRetrievalCommand(runtime *contextRuntime, name, identity, tool, title, guidance, example string, flags []corecmd.FlagSpec, collection string, paged bool) *cobra.Command {
+	switch tool {
+	case contextAskTool:
+		guidance += "\n命中摘要和 Wiki 整理不能直接引用为原句。结合 evidenceReview 分开判断证据可用性与覆盖完整性，按需回读原文。"
+	case "graph_search", "graph_expand":
+		guidance += "\n图谱推断不能直接引用。缺边或需核实关系时，" + contextRawLookup
+	}
 	parameters := make([]contract.ParamDecl, 0, len(flags))
 	for _, flag := range flags {
-		parameters = append(parameters, contract.ParamDecl{Name: flag.Name, Property: flag.Bind, Description: flag.Usage})
+		param := contract.ParamDecl{Name: flag.Name, Description: flag.Usage}
+		if !strings.HasPrefix(flag.Bind, "local") {
+			param.Property = flag.Bind
+		}
+		parameters = append(parameters, param)
 	}
 	decl := corecmd.ContractDecl{
 		Identity: contract.ToolIdentitySpec{
@@ -95,14 +89,25 @@ func newContextRetrievalCommand(runtime *contextRuntime, name, identity, tool, t
 		decl.Pagination = &contract.PaginationSpec{Kind: contract.PaginationKindCursor, CursorParameter: "cursor", MetaPath: contract.PaginationMetaPath, EndpointExhaustedPath: contract.PaginationExhaustedPath, NextTokenPath: contract.PaginationNextTokenPath}
 	}
 	return newContextLeaf(corecmd.Spec{
-		Use: name, Short: title, Long: title + "。\n\n" + guidance, Example: example,
+		Use: name, Short: title, Long: title + "。\n\n" + guidance + "\n\n" + contextCitationGuidance, Example: example,
 		Flags: flags, Contract: decl, Safety: contextReadSafety(), OutputRollout: output.RolloutUnifiedActive,
 		ResultInvoke: func(c *corecmd.Ctx, args map[string]any) (output.CommandResult, error) {
 			request, err := contextRetrievalRequest(tool, args)
 			if err != nil {
 				return nil, err
 			}
-			return runtime.retrieve(c, tool, request, collection, paged)
+			result, err := runtime.retrieveWithOptions(c, tool, request, collection, paged, contextRetrievalOptions{
+				Detail: stringMapValue(args, "localDetail"),
+			})
+			if tool == "find" || tool == "grep" {
+				var missing *apperrors.Error
+				if errors.As(err, &missing) && missing.Reason == "published_mcp_tool_not_found" {
+					copy := *missing
+					copy.Hint = guidance
+					return nil, &copy
+				}
+			}
+			return result, err
 		},
 	})
 }
@@ -134,6 +139,12 @@ func contextRetrievalResultSpec(tool, collection string) *contract.ResultSpec {
 	fields["entity"] = contextLearningField("object", "图谱展开的中心实体")
 	fields["nextCursor"] = map[string]any{"type": []string{"string", "null"}, "description": "服务端续页游标，原样传入"}
 	switch tool {
+	case contextAskTool:
+		fields["evidenceReview"] = contextEvidenceSchema("顶层证据可用性与覆盖完整性评估")
+		fields["evidence"] = map[string]any{
+			"type": "array", "description": "检索命中摘要，引用前须核对原文；默认精简，--detail full 保留原始明细与逐条 evidenceReview",
+			"items": map[string]any{"type": "object", "additionalProperties": true, "properties": map[string]any{"evidenceReview": contextEvidenceSchema("单条命中的证据状态（--detail full 时返回）")}},
+		}
 	case "find", "grep":
 		fields["scanComplete"] = contextLearningField("boolean", "服务端是否已扫描请求范围")
 		fields["appliedLimit"] = contextLearningField("integer", "服务端实际使用的每页条数上限")
@@ -142,8 +153,10 @@ func contextRetrievalResultSpec(tool, collection string) *contract.ResultSpec {
 			fields["readBytes"] = contextLearningField("integer", "本次扫描读取的字节数")
 		}
 	case "graph_search":
+		fields["evidenceReview"] = contextEvidenceSchema("图谱候选的证据状态")
 		fields["appliedTopK"] = contextLearningField("integer", "服务端实际使用的实体或关系条数上限")
 	case "graph_expand":
+		fields["evidenceReview"] = contextEvidenceSchema("图谱展开的证据状态")
 		fields["appliedDirection"] = contextLearningField("string", "服务端实际使用的关系方向")
 		fields["appliedLimit"] = contextLearningField("integer", "服务端实际使用的一跳关系条数上限")
 	}
@@ -152,6 +165,11 @@ func contextRetrievalResultSpec(tool, collection string) *contract.ResultSpec {
 
 func contextRetrievalRequest(tool string, args map[string]any) (map[string]any, error) {
 	request := maps.Clone(args)
+	for key := range request {
+		if strings.HasPrefix(key, "local") {
+			delete(request, key)
+		}
+	}
 	ids, _ := args["contextSetIds"].([]string)
 	scope := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -162,12 +180,8 @@ func contextRetrievalRequest(tool string, args map[string]any) (map[string]any, 
 			scope = append(scope, id)
 		}
 	}
-	maxSpaces := 10
-	if tool == contextAskTool || tool == "graph_search" {
-		maxSpaces = 50
-	}
-	if len(scope) > maxSpaces {
-		return nil, apperrors.NewValidation(fmt.Sprintf("--context-set 最多支持 %d 个不同空间", maxSpaces))
+	if len(scope) > 50 {
+		return nil, apperrors.NewValidation("--context-set 最多支持 50 个不同空间")
 	}
 	if len(scope) == 0 {
 		delete(request, "contextSetIds")
@@ -180,12 +194,12 @@ func contextRetrievalRequest(tool string, args map[string]any) (map[string]any, 
 			return nil, apperrors.NewValidation(field + " 必须为非空文本且最多 4096 UTF-8 字节")
 		}
 	}
-	maxResults, maxEdges := 50, 100
+	maxResults, maxEdges := 50, 50
+	if tool == "find" || tool == "grep" {
+		maxEdges = 100
+	}
 	if tool == "graph_search" {
 		maxResults = 20
-	}
-	if tool == "graph_expand" {
-		maxEdges = 50
 	}
 	for _, bound := range []struct {
 		name string
@@ -206,38 +220,13 @@ func contextRetrievalRequest(tool string, args map[string]any) (map[string]any, 
 	} else {
 		delete(request, "sources")
 	}
-	if prefix := stringMapValue(args, "pathPrefix"); prefix != "" && !contextValidRetrievalPrefix(prefix) {
-		return nil, apperrors.NewValidation("--path-prefix 必须为最多 1024 UTF-8 字节的 Wiki 相对目录，路径中不能含空段、.、..、反斜线或冒号")
-	}
 
-	switch tool {
-	case "find":
-		if len(scope) == 0 {
-			return nil, apperrors.NewValidation("ec find 需要 --context-set。自然语言检索使用 ec search")
+	if tool == "find" || tool == "grep" {
+		if err := contextValidateLegacyRetrieval(tool, request, scope); err != nil {
+			return nil, err
 		}
-	case "grep":
-		refs, _ := args["readRefs"].([]string)
-		if len(refs) == 0 {
-			delete(request, "readRefs")
-			if len(scope) == 0 {
-				return nil, apperrors.NewValidation("ec grep 需要 --context-set 或 --read-ref")
-			}
-		} else {
-			if stringMapValue(args, "pathPrefix") != "" {
-				return nil, apperrors.NewValidation("--read-ref 与 --path-prefix 互斥")
-			}
-			if len(refs) > 64 {
-				return nil, apperrors.NewValidation("--read-ref 最多支持 64 条引用")
-			}
-			total := 0
-			for _, ref := range refs {
-				total += len(ref)
-				if strings.TrimSpace(ref) == "" || !utf8.ValidString(ref) || len(utf16.Encode([]rune(ref))) > 24032 || total > 65536 {
-					return nil, apperrors.NewValidation("回读引用每条最多 24032 字符，合计不超过 64 KiB")
-				}
-			}
-		}
-	case "graph_expand":
+	}
+	if tool == "graph_expand" {
 		ref := stringMapValue(args, "entityRef")
 		if strings.HasPrefix(strings.TrimSpace(ref), "\"") {
 			if !utf8.ValidString(ref) || json.Unmarshal([]byte(ref), &ref) != nil {
@@ -252,19 +241,11 @@ func contextRetrievalRequest(tool string, args map[string]any) (map[string]any, 
 	return request, nil
 }
 
-func contextValidRetrievalPrefix(prefix string) bool {
-	if len(prefix) > 1024 || !utf8.ValidString(prefix) || strings.TrimSpace(prefix) == "" || strings.ContainsAny(prefix, "\\:") || strings.IndexFunc(prefix, unicode.IsControl) >= 0 {
-		return false
-	}
-	for _, segment := range strings.Split(strings.TrimRight(prefix, "/"), "/") {
-		if segment == "" || segment == "." || segment == ".." {
-			return false
-		}
-	}
-	return true
+func (r *contextRuntime) retrieve(c *corecmd.Ctx, tool string, request map[string]any, collection string, paged bool) (output.CommandResult, error) {
+	return r.retrieveWithOptions(c, tool, request, collection, paged, contextRetrievalOptions{})
 }
 
-func (r *contextRuntime) retrieve(c *corecmd.Ctx, tool string, request map[string]any, collection string, paged bool) (output.CommandResult, error) {
+func (r *contextRuntime) retrieveWithOptions(c *corecmd.Ctx, tool string, request map[string]any, collection string, paged bool, localOpts contextRetrievalOptions) (output.CommandResult, error) {
 	if c.DryRun() || r.dryRun() {
 		return output.Success(map[string]any{"tool": tool, "request": request, "executed": false}, output.WithDryRun()), nil
 	}
@@ -277,19 +258,87 @@ func (r *contextRuntime) retrieve(c *corecmd.Ctx, tool string, request map[strin
 	if err != nil {
 		return nil, err
 	}
-	if tool == contextAskTool && output.ResolveFormat(c.Command(), output.FormatJSON) == output.FormatTable {
-		return contextRetrievalOutput(tool, payload, collection, paged, output.WithTablePresentation(renderContextSearchTable))
+	detail := localOpts.detailMode()
+	if payload["status"] == "complete" || payload["status"] == "partial" {
+		if collection != "" {
+			if _, ok := payload[collection].([]any); !ok {
+				return contextRetrievalOutput(tool, payload, collection, paged)
+			}
+		}
+		if tool == contextReadTool {
+			if _, exists := payload["content"].(string); !exists {
+				return contextRetrievalOutput(tool, payload, collection, paged)
+			}
+		}
+		partial := payload["status"] == "partial"
+		render := renderContextEvidenceTable
+		switch tool {
+		case contextAskTool:
+			render = renderContextSearchTable
+			hits, _ := payload["evidence"].([]any)
+			payload["evidenceReview"] = contextSearchTopReview(request, payload, partial)
+			if detail == contextDetailFull {
+				for _, v := range hits {
+					if hit, ok := v.(map[string]any); ok && hit != nil {
+						hit["evidenceReview"] = contextEvidenceReview(tool, hit, "", partial)
+					}
+				}
+			}
+			payload = contextProjectSearchPayload(payload, detail)
+		case contextReadTool:
+			review := contextEvidenceReview(tool, payload, stringMapValue(request, "readRef"), partial)
+			if review["versionBasis"] == "latest_published" || review["versionBasis"] == "continuation" {
+				// Unified references do not expose internal digests.
+				delete(payload, "version")
+				delete(payload, "revision")
+			}
+			if localOpts.HasMatch {
+				summary, matches := contextApplyReadMatch(payload, review, localOpts.Match, localOpts.ContextLines)
+				payload["match"] = summary
+				payload["matches"] = matches
+			}
+			payload["evidenceReview"] = review
+			payload = contextProjectReadPayload(payload, detail, localOpts.HasMatch)
+		case "graph_search", "graph_expand":
+			review := contextEvidenceReview(tool, payload, stringMapValue(request, "readRef"), partial)
+			payload["evidenceReview"] = review
+		default:
+			return contextRetrievalOutput(tool, payload, collection, paged)
+		}
+		if output.ResolveFormat(c.Command(), output.FormatJSON) == output.FormatTable {
+			return contextRetrievalOutputWithMatch(tool, payload, collection, paged, localOpts.HasMatch, output.WithTablePresentation(render))
+		}
+		return contextRetrievalOutputWithMatch(tool, payload, collection, paged, localOpts.HasMatch)
 	}
 	return contextRetrievalOutput(tool, payload, collection, paged)
+}
+
+func contextSearchIncludedWiki(request, payload map[string]any) bool {
+	if sources, _ := request["sources"].([]string); len(sources) > 0 {
+		return slices.Contains(sources, "wiki")
+	}
+	// Without an explicit source, the service chooses the available routes.
+	routes, _ := payload["sourceResults"].([]any)
+	for _, entry := range routes {
+		route, _ := entry.(map[string]any)
+		if route["source"] == "wiki" && route["status"] == "complete" {
+			return true
+		}
+	}
+	return false
 }
 
 func renderContextSearchTable(w io.Writer, data any) error {
 	payload := data.(map[string]any)
 	evidence := payload["evidence"].([]any)
 	var body strings.Builder
-	if len(evidence) == 0 {
-		body.WriteString("未找到匹配的证据。\n")
+	if payload["evidenceReview"] != nil {
+		body.WriteString(contextEvidenceLine(payload))
+		if len(evidence) > 0 {
+			body.WriteByte('\n')
+		}
 	}
+	kindLabels := map[string]string{"raw": "原文命中", "wiki": "Wiki 整理"}
 	for i, item := range evidence {
 		hit, _ := item.(map[string]any)
 		title := strings.Join(strings.Fields(output.SanitizeForTerminal(stringMapValue(hit, "title"))), " ")
@@ -301,6 +350,11 @@ func renderContextSearchTable(w io.Writer, data any) error {
 		fmt.Fprintf(&body, "%d. %s\n", i+1, firstNonEmpty(title, "标题未返回"))
 		fmt.Fprintf(&body, "   来源 %s\n", firstNonEmpty(kind, "未返回"))
 		fmt.Fprintf(&body, "   证据 %s\n", firstNonEmpty(snippet, "原句未返回"))
+		if hit["evidenceReview"] != nil {
+			body.WriteString("   " + contextEvidenceLine(hit))
+		} else if label := kindLabels[kind]; label != "" {
+			fmt.Fprintf(&body, "   类型 %s\n", label)
+		}
 		ref, _ := hit["readRef"].(string)
 		switch {
 		case strings.TrimSpace(ref) == "":
@@ -316,6 +370,10 @@ func renderContextSearchTable(w io.Writer, data any) error {
 }
 
 func contextRetrievalOutput(tool string, payload map[string]any, collection string, paged bool, opts ...output.ResultOption) (output.CommandResult, error) {
+	return contextRetrievalOutputWithMatch(tool, payload, collection, paged, false, opts...)
+}
+
+func contextRetrievalOutputWithMatch(tool string, payload map[string]any, collection string, paged bool, hasMatch bool, opts ...output.ResultOption) (output.CommandResult, error) {
 	status := stringMapValue(payload, "status")
 	if status == "error" {
 		return nil, contextRetrievalFailure(tool, payload)
@@ -324,7 +382,7 @@ func contextRetrievalOutput(tool string, payload map[string]any, collection stri
 	if (status != "complete" && status != "partial") || (collection != "" && !hasItems) {
 		return nil, apperrors.NewAPI("知识检索回执缺少有效状态或结果集合", apperrors.WithReason("context_output_contract_missing"), apperrors.WithDetails(map[string]any{"mcp_tool": tool}))
 	}
-	if tool == contextReadTool {
+	if tool == contextReadTool && !hasMatch {
 		if _, exists := payload["content"].(string); !exists {
 			return nil, apperrors.NewAPI("正文回读未返回 content", apperrors.WithReason("context_output_contract_missing"))
 		}
@@ -343,7 +401,7 @@ func contextRetrievalOutput(tool string, payload map[string]any, collection stri
 	if status == "complete" {
 		return output.Success(payload, opts...), nil
 	}
-	usable := len(items) > 0 || stringMapValue(payload, "content") != "" || payload["entity"] != nil
+	usable := len(items) > 0 || stringMapValue(payload, "content") != "" || (tool == contextReadTool && hasMatch && payload["match"] != nil) || payload["entity"] != nil
 	if routes, ok := payload["sourceResults"].([]any); ok {
 		for _, entry := range routes {
 			route, _ := entry.(map[string]any)
@@ -360,11 +418,9 @@ func contextRetrievalOutput(tool string, payload map[string]any, collection stri
 }
 
 func contextRetrievalFailure(tool string, payload map[string]any) error {
-	code := ""
-	if entries, ok := payload["errors"].([]any); ok && len(entries) > 0 {
-		first, _ := entries[0].(map[string]any)
-		code = stringMapValue(first, "code")
-	}
+	errEntry := contextFirstErrorEntry(payload)
+	code := stringMapValue(errEntry, "code")
+	field := stringMapValue(errEntry, "field")
 	if code == "" {
 		if routes, ok := payload["sourceResults"].([]any); ok {
 			for _, entry := range routes {
@@ -375,12 +431,60 @@ func contextRetrievalFailure(tool string, payload map[string]any) error {
 			}
 		}
 	}
+	if code == "" {
+		code = stringMapValue(payload, "reason")
+	}
 	details := map[string]any{"mcp_tool": tool}
-	for _, key := range []string{"status", "errors", "sourceResults"} {
+	if decision, ok := contextClassifyRetrievalCode(code); ok {
+		details["recoveryCategory"] = decision.Category
+		details["recoveryAction"] = decision.Action
+	}
+	if field != "" && !(code == "NOT_FOUND_OR_FORBIDDEN" && (tool == contextReadTool || tool == contextAskTool || tool == "graph_search" || tool == "graph_expand")) {
+		details["field"] = field
+	}
+	if requestID := contextBusinessRequestID(payload, errEntry); requestID != "" {
+		details["requestId"] = requestID
+	}
+	for _, key := range []string{"status", "reason", "errors", "sourceResults"} {
+		if code == "NOT_FOUND_OR_FORBIDDEN" && key != "status" && (tool == contextReadTool || tool == contextAskTool || tool == "graph_search" || tool == "graph_expand") {
+			// The combined code is intentional. Free-form diagnostics may reveal existence.
+			continue
+		}
 		if value, exists := payload[key]; exists {
 			details[key] = value
 		}
 	}
-	return apperrors.NewAPI("知识检索未获得可用结果", apperrors.WithReason("context_retrieval_incomplete"), apperrors.WithDetails(details),
-		apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: code, TraceID: contextBusinessTraceID(payload)}))
+	return apperrors.NewAPI(contextRetrievalFailureMessage(code), apperrors.WithReason("context_retrieval_incomplete"), apperrors.WithDetails(details),
+		apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: code, TraceID: contextBusinessTraceID(payload, errEntry)}))
+}
+
+func contextRetrievalFailureMessage(code string) string {
+	switch code {
+	case "CAPABILITY_DISABLED", "WIKI_NOT_BUILT", "CONTEXT_WIKI_NOT_ENABLED":
+		return "目标知识空间未开启所请求的检索能力，或当前身份未开启 MCP 查询"
+	case "GRAPH_NOT_READY":
+		return "目标知识空间图谱尚未就绪"
+	case "INDEX_NOT_READY", "CONTEXT_SET_NOT_READY":
+		return "目标知识空间检索索引尚未就绪"
+	case "WIKI_NOT_READY", "WIKI_GENERATING":
+		return "目标知识空间 Wiki 尚未就绪"
+	case "PERMISSION_DENIED", "FORBIDDEN", "PRODUCT_PERMISSION_DENIED", "ENTERPRISE_NOT_ENABLED", "ORGANIZATION_CAPABILITY_DENIED":
+		return "当前身份缺少目标知识空间或检索来源的访问权限"
+	case "NOT_FOUND_OR_FORBIDDEN":
+		return "目标资源不可用或当前身份无访问权限"
+	case "REF_EXPIRED", "REFERENCE_EXPIRED":
+		return "回读引用已失效，需在原授权范围内重新定位"
+	case "VERSION_MISMATCH", "PUBLISHED_VERSION_CHANGED", "VERSION_CHANGED":
+		return "目标内容版本已变化，需从头重新读取"
+	case "CONTENT_BUDGET_EXCEEDED", "CONTEXT_SET_LIMIT_EXCEEDED", "CONTENT_LIMIT_EXCEEDED":
+		return "请求或返回超出覆盖预算上限"
+	case "SEARCH_TIMEOUT", "QUERY_DEADLINE_EXCEEDED", "QUERY_OVERLOADED":
+		return "检索超时或服务暂不可用"
+	case "RECALL_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE", "UPSTREAM_UNAVAILABLE", "SPACE_UNAVAILABLE", "SPACE_DISCOVERY_FAILED":
+		return "检索依赖暂不可用"
+	case "INVALID_ARGUMENT", "INVALID_PARAMETER":
+		return "检索请求参数不合法"
+	default:
+		return "知识检索未获得可用结果"
+	}
 }

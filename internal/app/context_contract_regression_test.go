@@ -15,68 +15,72 @@ import (
 
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/runtimecontext"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
-func TestCrossPlatformCoverageContextMCPSessionDiscovery(t *testing.T) {
-	const trustedMeta = "https://mcp-gw.dingtalk.com/fixture-meta"
-	const endpoint = "https://mcp-gw.dingtalk.com/fixture-source"
-	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
-	for _, tc := range []struct {
-		name, meta, body, reason string
-		status                   int
-		deniedByTransport        bool
-	}{
-		{"non-gateway meta", "https://example.invalid/meta", "", "context_source_endpoint_invalid", 0, false},
-		{"denied by transport policy", trustedMeta, "", "untrusted_mcp_endpoint", 0, true},
-		{"read meta", trustedMeta, `{"mcpURL":"` + endpoint + `"}`, "", 200, false},
-		{"missing URL", trustedMeta, `{"other":true}`, "context_source_meta_url_missing", 200, false},
-		{"malformed JSON object", trustedMeta, "[1]", "context_invalid_response", 200, false},
-		{"gateway unavailable", trustedMeta, ``, "", 503, false},
+func TestCrossPlatformCoverageContextFixedGateway(t *testing.T) {
+	t.Setenv(envDWSAgentVersion, "1.2.3")
+	t.Setenv(envDWSAgentExt, `{"ua":"ec-test"}`)
+	testseam.Swap(t, &runtimeContextResolve, func() runtimecontext.Result { return runtimecontext.ReadyResultForTest("ec-fixture") })
+	ctx := context.WithValue(t.Context(), delegatorContextKey{}, delegatorSnapshot{userID: "test-user", corpID: "test-corp"})
+	for _, tc := range []struct{ name, base, want string }{
+		{"production", "", "https://mcp-gw.dingtalk.com/server/10780"},
+		{"pre-release", "https://pre-mcp.dingtalk.com", "https://pre-mcp-gw.dingtalk.com/server/10780"},
+		{"international", "https://mcp.dingtalk.io", "https://mcp-gw.dingtalk.io/server/10780"},
+		{"international pre-release", "https://pre-mcp.dingtalk.io", "https://pre-mcp-gw.dingtalk.io/server/10780"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("DINGTALK_MCP_META_MCP_URL", tc.meta)
-			calls := 0
-			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				calls++
-				if r.URL.Path != "/fixture-meta" || r.Header.Get("Authorization") != "Bearer synthetic-token" {
-					t.Fatalf("wrong metadata request: %s, %s", r.URL.Path, r.Header.Get("Authorization"))
+			dir := t.TempDir()
+			t.Setenv("DWS_CONFIG_DIR", dir)
+			stubContextRunnerPrefetch(t, 1)
+			if tc.base != "" {
+				if err := os.WriteFile(filepath.Join(dir, "mcp_url"), []byte(tc.base), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var methods []string
+			client := transport.NewClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != tc.want || r.Header.Get("Authorization") != "Bearer synthetic-token" || r.Header.Get(contextScopeHeader) != "set-a,set-b" {
+					t.Fatalf("unexpected gateway, identity or scope on %s", r.URL.Path)
 				}
 				var req struct {
-					ID     json.RawMessage `json:"id"`
-					Method string          `json:"method"`
+					ID     json.RawMessage
+					Method string
+					Params struct{ Name string }
 				}
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Method != "tools/call" {
-					t.Fatalf("unexpected metadata RPC: %s %v", req.Method, err)
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatal(err)
 				}
-				content := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":%q}]}}`, req.ID, tc.body)
-				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(content))}, nil
-			})}
-			mcpTransport := transport.NewClient(client)
-			if tc.deniedByTransport {
-				mcpTransport.TrustedDomains = []string{"example.invalid"}
-			}
-			runtime := &contextRuntime{runner: &runtimeRunner{transport: mcpTransport}, flags: &GlobalFlags{Token: "synthetic-token"}}
+				for _, name := range []string{runtimecontext.HeaderName, transport.HeaderAgentVersion, transport.HeaderAgentExt, "x-dingtalk-source", "x-dingtalk-scenario-code"} {
+					if r.Header.Get(name) == "" {
+						t.Errorf("%s missing %s", req.Method, name)
+					}
+				}
+				methods = append(methods, req.Method)
+				result := `{"tools":[{"name":"context_set_metadata_get","inputSchema":{"type":"object","properties":{"contextSetId":{"type":"string"}}}}]}`
+				if req.Method == "tools/call" {
+					if r.Header.Get(requestmeta.DelegatorUserIDHeader) != "test-user" || r.Header.Get(requestmeta.DelegatorCorpIDHeader) != "test-corp" || r.Header.Get(transport.HeaderExecutionId) == "" {
+						t.Error("missing Runner invocation headers")
+					}
+					if req.Params.Name != contextSetMetadataTool {
+						t.Fatalf("unexpected MCP tool %q", req.Params.Name)
+					}
+					result = `{"structuredContent":{"success":true,"result":{"contextSetId":"set-a"}}}`
+				}
+				body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})})
+			runtime := &contextRuntime{runner: &runtimeRunner{transport: client}, flags: &GlobalFlags{Token: "synthetic-token"}}
 			session, err := runtime.session(t.Context(), contextSourceMCPID, []string{"set-a", "set-b"})
-			if tc.reason != "" {
-				requireContextReason(t, err, tc.reason)
-			} else if tc.status == 200 {
-				if err != nil || session.invoke == nil {
-					t.Fatalf("valid metadata did not produce a session: %v", err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), "获取 Context MCP 服务地址") {
-				t.Fatalf("lost metadata failure context: %v", err)
+			if err != nil || len(methods) != 0 {
+				t.Fatalf("opening session made requests %v or failed: %v", methods, err)
 			}
-			wantCalls := 1
-			if tc.status == 503 {
-				wantCalls = 2
-			} else if tc.status == 0 {
-				wantCalls = 0
-			}
-			if calls != wantCalls {
-				t.Fatalf("unexpected metadata request count: %d", calls)
+			got, err := session.call(ctx, contextSetMetadataTool, map[string]any{"contextSetId": "set-a"})
+			if err != nil || got["contextSetId"] != "set-a" || strings.Join(methods, ",") != "tools/list,tools/call" {
+				t.Fatalf("fixed endpoint call: %v, %v, %v", methods, got, err)
 			}
 		})
 	}
@@ -394,7 +398,7 @@ func TestCrossPlatformCoverageContextMaterialRecallAndSaveRejectMissingReceipts(
 func TestCrossPlatformCoverageContextSessionFailsBeforeTransport(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	client := transport.NewClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		t.Error("transport ran before authentication and endpoint discovery")
+		t.Error("transport ran before authentication and endpoint validation")
 		return nil, errors.New("unexpected transport")
 	})})
 	t.Run("credential failure", func(t *testing.T) {
@@ -407,20 +411,28 @@ func TestCrossPlatformCoverageContextSessionFailsBeforeTransport(t *testing.T) {
 			t.Fatalf("credential error lost: %v", err)
 		}
 	})
-	t.Run("metadata endpoint missing", func(t *testing.T) {
-		t.Setenv("DINGTALK_MCP_META_MCP_URL", "")
-		testseam.Swap(t, &dynamicEndpoints, nil)
-		testseam.Swap(t, &dynamicAliases, nil)
-		testseam.Swap(t, &dynamicToolEndpoints, nil)
-		old := edition.Get()
-		edition.Override(&edition.Hooks{})
-		t.Cleanup(func() { edition.Override(old) })
+	t.Run("untrusted configured gateway", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DWS_CONFIG_DIR", dir)
 		runtime := &contextRuntime{runner: &runtimeRunner{transport: client}, flags: &GlobalFlags{Token: "synthetic-token"}}
-		session, err := runtime.session(t.Context(), contextSourceMCPID, nil)
-		requireContextReason(t, err, "context_source_meta_endpoint_missing")
-		if session.invoke != nil {
-			t.Fatal("registered a session without a discovered endpoint")
+		for _, base := range []string{"https://example.invalid", "http://mcp.dingtalk.com"} {
+			if err := os.WriteFile(filepath.Join(dir, "mcp_url"), []byte(base), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runtime.session(t.Context(), contextSourceMCPID, nil)
+			requireContextReason(t, err, "context_source_endpoint_invalid")
 		}
+	})
+	t.Run("denied by transport policy", func(t *testing.T) {
+		blocked := client.WithAuth("", nil)
+		blocked.TrustedDomains = []string{"example.invalid"}
+		runtime := &contextRuntime{runner: &runtimeRunner{transport: blocked}, flags: &GlobalFlags{Token: "synthetic-token"}}
+		session, err := runtime.session(t.Context(), contextSourceMCPID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = session.invoke(t.Context(), contextSetMetadataTool, nil)
+		requireContextReason(t, err, "untrusted_mcp_endpoint")
 	})
 }
 

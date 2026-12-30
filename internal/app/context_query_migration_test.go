@@ -70,7 +70,7 @@ func TestCrossPlatformCoverageContextRetrievalRoutesAndResults(t *testing.T) {
 	}{
 		{
 			"search",
-			[]string{"search", "--query", query, "--original-query", "Original wording", "--context-set", space, "--source", "wiki", "--source", "raw", "--top-k", "4"},
+			[]string{"search", "--query", query, "--original-query", "Original wording", "--context-set", space, "--source", "wiki", "--source", "raw", "--top-k", "4", "--detail", "full"},
 			map[string]any{"query": query, "originalQuery": "Original wording", "contextSetIds": []string{space}, "sources": []string{"wiki", "raw"}, "topK": 4},
 			map[string]any{"status": "partial", "evidence": []any{map[string]any{"readRef": ref}}, "sourceResults": []any{
 				map[string]any{"source": "wiki", "status": "complete"}, map[string]any{"source": "raw", "status": "error", "reason": "SOURCE_UNAVAILABLE"},
@@ -101,9 +101,16 @@ func TestCrossPlatformCoverageContextRetrievalRoutesAndResults(t *testing.T) {
 		},
 		{
 			"read",
-			[]string{"read", "--read-ref", ref, "--max-bytes", "1024"},
-			map[string]any{"readRef": ref, "maxBytes": 1024},
-			map[string]any{"status": "complete", "content": "Match", "nextReadRef": ref},
+			[]string{"read", "--read-ref", "wiki://" + space + "/p/pid_0123456789ab"},
+			map[string]any{"readRef": "wiki://" + space + "/p/pid_0123456789ab", "maxBytes": 32768},
+			map[string]any{"status": "complete", "content": "Wiki section", "nextReadRef": "wc1.longcontinuationhandle"},
+			"success", nil,
+		},
+		{
+			"read",
+			[]string{"read", "--read-ref", "rc1.longcontinuationhandle", "--max-bytes", "65536", "--detail", "full"},
+			map[string]any{"readRef": "rc1.longcontinuationhandle", "maxBytes": 65536},
+			map[string]any{"status": "complete", "content": "Match", "nextReadRef": nil},
 			"success", nil,
 		},
 		{
@@ -120,10 +127,79 @@ func TestCrossPlatformCoverageContextRetrievalRoutesAndResults(t *testing.T) {
 			map[string]any{"status": "error", "items": []any{}, "sourceResults": []any{map[string]any{"reason": "GRAPH_NOT_READY"}}},
 			"failure", func(t *testing.T, got map[string]any) {
 				errorFields, _ := got["error"].(map[string]any)
-				if errorFields["upstream_code"] != "GRAPH_NOT_READY" {
-					t.Fatalf("lost upstream graph reason: %v", got)
+				if errorFields["upstream_code"] != "GRAPH_NOT_READY" ||
+					!strings.Contains(errorFields["message"].(string), "图谱尚未就绪") ||
+					!strings.Contains(errorFields["hint"].(string), "algorithm-id graph") {
+					t.Fatalf("lost upstream graph reason or guidance: %v", got)
 				}
 			},
+		},
+		{
+			"search",
+			[]string{"search", "--query", query, "--context-set", space, "--source", "wiki"},
+			map[string]any{"query": query, "contextSetIds": []string{space}, "sources": []string{"wiki"}, "topK": 10},
+			map[string]any{"status": "complete", "evidence": []any{}, "sourceResults": []any{map[string]any{"source": "wiki", "status": "complete"}}},
+			"success", nil,
+		},
+		{
+			"search",
+			[]string{"search", "--query", query, "--context-set", space, "--source", "raw"},
+			map[string]any{"query": query, "contextSetIds": []string{space}, "sources": []string{"raw"}, "topK": 10},
+			map[string]any{"status": "error", "evidence": []any{}, "errors": []any{map[string]any{"code": "CAPABILITY_DISABLED"}}, "sourceResults": []any{map[string]any{"source": "raw", "status": "error", "reason": "CAPABILITY_DISABLED"}}},
+			"failure", func(t *testing.T, got map[string]any) {
+				errorFields, _ := got["error"].(map[string]any)
+				if errorFields["upstream_code"] != "CAPABILITY_DISABLED" ||
+					!strings.Contains(errorFields["message"].(string), "未开启") ||
+					!strings.Contains(errorFields["hint"].(string), "capabilities") {
+					t.Fatalf("missing disabled capability distinction: %v", got)
+				}
+			},
+		},
+		{
+			"search",
+			[]string{"search", "--query", query, "--context-set", space, "--source", "wiki"},
+			map[string]any{"query": query, "contextSetIds": []string{space}, "sources": []string{"wiki"}, "topK": 10},
+			map[string]any{"status": "error", "evidence": []any{}, "errors": []any{map[string]any{"code": "INDEX_NOT_READY"}}},
+			"failure", func(t *testing.T, got map[string]any) {
+				errorFields, _ := got["error"].(map[string]any)
+				if errorFields["upstream_code"] != "INDEX_NOT_READY" || !strings.Contains(errorFields["message"].(string), "索引尚未就绪") {
+					t.Fatalf("missing index not ready distinction: %v", got)
+				}
+			},
+		},
+		{
+			"search",
+			[]string{"search", "--query", query, "--context-set", space, "--source", "wiki"},
+			map[string]any{"query": query, "contextSetIds": []string{space}, "sources": []string{"wiki"}, "topK": 10},
+			map[string]any{"status": "error", "evidence": []any{}, "errors": []any{map[string]any{"code": "WIKI_NOT_READY"}}},
+			"failure", func(t *testing.T, got map[string]any) {
+				errorFields, _ := got["error"].(map[string]any)
+				if errorFields["upstream_code"] != "WIKI_NOT_READY" || !strings.Contains(errorFields["message"].(string), "Wiki 尚未就绪") {
+					t.Fatalf("missing wiki not ready distinction: %v", got)
+				}
+			},
+		},
+		{
+			"search",
+			[]string{"search", "--query", query, "--context-set", space, "--source", "raw"},
+			map[string]any{"query": query, "contextSetIds": []string{space}, "sources": []string{"raw"}, "topK": 10},
+			map[string]any{"status": "error", "evidence": []any{}, "errors": []any{map[string]any{"code": "PERMISSION_DENIED"}}},
+			"failure", func(t *testing.T, got map[string]any) {
+				errorFields, _ := got["error"].(map[string]any)
+				if errorFields["upstream_code"] != "PERMISSION_DENIED" || !strings.Contains(errorFields["message"].(string), "访问权限") {
+					t.Fatalf("missing permission denied distinction: %v", got)
+				}
+			},
+		},
+		{
+			"search",
+			[]string{"search", "--query", query, "--context-set", space, "--detail", "full"},
+			map[string]any{"query": query, "contextSetIds": []string{space}, "topK": 10},
+			map[string]any{"status": "partial", "evidence": []any{}, "sourceResults": []any{
+				map[string]any{"source": "wiki", "status": "complete"},
+				map[string]any{"source": "raw", "status": "error", "reason": "CAPABILITY_DISABLED"},
+			}},
+			"partial_failure", nil,
 		},
 		{
 			"graph_expand",
@@ -159,7 +235,7 @@ func TestCrossPlatformCoverageContextRetrievalRoutesAndResults(t *testing.T) {
 			if got["outcome"] != tc.outcome || (exit == 0) != (tc.outcome != "failure") || calls != 1 {
 				t.Fatalf("outcome = %v (exit %d); calls = %d", got, exit, calls)
 			}
-			if tc.outcome == "success" && !reflect.DeepEqual(got["data"], tc.reply) {
+			if tc.outcome == "success" && !reflect.DeepEqual(contextOriginalEvidence(t, got["data"]), tc.reply) {
 				t.Fatalf("business payload = %#v; want %#v", got["data"], tc.reply)
 			}
 			if tc.outcome == "partial_failure" {
@@ -169,7 +245,7 @@ func TestCrossPlatformCoverageContextRetrievalRoutesAndResults(t *testing.T) {
 					t.Fatalf("partial coverage lacks confirmed result: %v", got)
 				}
 				entry, _ := succeeded[0].(map[string]any)
-				if !reflect.DeepEqual(entry["result"], tc.reply) {
+				if !reflect.DeepEqual(contextOriginalEvidence(t, entry["result"]), tc.reply) {
 					t.Fatalf("partial business payload = %#v; want %#v", entry["result"], tc.reply)
 				}
 			}
@@ -184,8 +260,10 @@ func TestCrossPlatformCoverageContextRetrievalResultSchema(t *testing.T) {
 	for path, fields := range map[string]map[string]string{
 		"ec find":         {"scanComplete": "boolean", "appliedLimit": "integer"},
 		"ec grep":         {"scanComplete": "boolean", "appliedLimit": "integer", "scannedTargets": "integer", "readBytes": "integer"},
-		"ec graph-search": {"appliedTopK": "integer"},
-		"ec graph-expand": {"appliedDirection": "string", "appliedLimit": "integer"},
+		"ec graph-search": {"appliedTopK": "integer", "evidenceReview": "object"},
+		"ec graph-expand": {"appliedDirection": "string", "appliedLimit": "integer", "evidenceReview": "object"},
+		"ec read":         {"hasMore": "boolean", "evidenceReview": "object"},
+		"ec search":       {"evidence": "array", "evidenceReview": "object"},
 	} {
 		t.Run(path, func(t *testing.T) {
 			leaf := executeSchemaQueryWithRoot(t, newECTrialTestRoot(), "--cli-path", path, "--compact")
@@ -197,6 +275,41 @@ func TestCrossPlatformCoverageContextRetrievalResultSchema(t *testing.T) {
 				if gotType := stringMapValue(property, "type"); gotType != wantType {
 					t.Errorf("%s schema type = %q, want %q", field, gotType, wantType)
 				}
+			}
+		})
+	}
+	root := newECTrialTestRoot()
+	for name, next := range map[string]string{"find": "ec tree", "grep": "ec read"} {
+		cmd, remaining, err := root.Find([]string{"ec", name})
+		if err != nil || !cmd.Runnable() || cmd.Hidden || len(remaining) != 0 || !strings.Contains(cmd.Short, "已弃用") || !strings.Contains(cmd.Long, next) {
+			t.Fatalf("expected compatibility command ec %s with migration guidance to %s", name, next)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageContextLegacyRetrievalMissingTool(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		next string
+	}{
+		{[]string{"find", "--context-set", "space"}, "ec tree"},
+		{[]string{"grep", "--read-ref", "raw1.ref", "--pattern", "term"}, "ec read"},
+	} {
+		t.Run(tc.argv[0], func(t *testing.T) {
+			calls := 0
+			runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
+				return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+					calls++
+					if tool != tc.argv[0] {
+						t.Fatalf("unexpected fallback to %s", tool)
+					}
+					return transport.ToolCallResult{}, apperrors.NewValidation("tool is not listed", apperrors.WithReason("published_mcp_tool_not_found"))
+				}}, nil
+			}}
+			got, exit := contextGuidanceRunRoot(t, runtime, tc.argv...)
+			failure, _ := got["error"].(map[string]any)
+			if exit == 0 || calls != 1 || !strings.Contains(stringMapValue(failure, "hint"), tc.next) {
+				t.Fatalf("missing migration guidance: %v calls=%d", got, calls)
 			}
 		})
 	}
@@ -233,6 +346,7 @@ func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
 		"1. 工单复核规则.md\n   来源 raw\n   证据 紫竹复核岗负责复核。 受理后 3 个工作日内反馈。",
 		"dws ec read --read-ref=raw1.rule\n\n2. 咨询指引\n   来源 wiki",
 		"dws ec read --read-ref=ct1:guide",
+		"Wiki 整理", "无直接原句，无法确认",
 		"3. 引用待核查", "请将 JSON 中的 readRef 原样传给", "4. 标题未返回", "回读引用未返回",
 	} {
 		if !strings.Contains(table, want) {
@@ -242,11 +356,23 @@ func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
 	if strings.ContainsAny(table, "\x1b&") || strings.Contains(table, "sourceResults") {
 		t.Fatalf("unexpected controls or detailed fields in table:\n%s", table)
 	}
-	var envelope map[string]any
-	if err := json.Unmarshal([]byte(run()), &envelope); err != nil || !reflect.DeepEqual(envelope["data"], reply) {
-		t.Fatalf("default JSON payload = %#v, err = %v; want %#v", envelope["data"], err, reply)
+	var simpleEnv map[string]any
+	if err := json.Unmarshal([]byte(run()), &simpleEnv); err != nil {
+		t.Fatalf("default simple JSON err = %v", err)
 	}
-	if got := run("--format", "table", "--jq", ".data.evidence[0].sources[0].sourceId"); strings.TrimSpace(got) != "\"rule-01\"" {
+	simpleData := simpleEnv["data"].(map[string]any)
+	simpleHits := simpleData["evidence"].([]any)
+	if simpleHits[0].(map[string]any)["sources"] != nil || simpleHits[0].(map[string]any)["evidenceReview"] != nil {
+		t.Fatalf("default simple mode should omit redundant per-hit metadata: %#v", simpleHits[0])
+	}
+	if simpleData["evidenceReview"] == nil {
+		t.Fatalf("default simple mode missing top-level evidenceReview: %#v", simpleData)
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(run("--detail", "full")), &envelope); err != nil || !reflect.DeepEqual(contextOriginalEvidence(t, envelope["data"]), reply) {
+		t.Fatalf("full JSON payload = %#v, err = %v; want %#v", envelope["data"], err, reply)
+	}
+	if got := run("--detail", "full", "--format", "table", "--jq", ".data.evidence[0].sources[0].sourceId"); strings.TrimSpace(got) != "\"rule-01\"" {
 		t.Fatalf("jq output = %q", got)
 	}
 	if got := run("--format", "pretty"); !strings.Contains(got, "sourceResults") || !strings.Contains(got, "RAG") {
@@ -254,12 +380,29 @@ func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
 	}
 	hits := reply["evidence"].([]any)[:2]
 	reply["evidence"] = []any{}
-	if got := run("--format", "table"); got != "未找到匹配的证据。\n" {
+	if got := run("--format", "table"); !strings.Contains(got, "未找到匹配的证据，无法确认") {
 		t.Fatalf("empty table = %q", got)
 	}
 
+	for _, format := range []string{"json", "table"} {
+		got := run("--source", "wiki", "--format", format)
+		for _, want := range []string{"不能证明知识不存在", "wiki stat", "ec tree", "--source raw"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("empty Wiki %s missing %q: %s", format, want, got)
+			}
+		}
+	}
+	if got := run("--source", "raw"); strings.Contains(got, "wiki stat") {
+		t.Fatalf("raw search suggested checking Wiki: %s", got)
+	}
+	originalRoutes := reply["sourceResults"]
+	reply["sourceResults"] = []any{map[string]any{"source": "wiki", "status": "complete"}}
+	if got := run(); !strings.Contains(got, "wiki stat") || !strings.Contains(got, "no_match") {
+		t.Fatalf("empty Wiki route: %s", got)
+	}
+
+	reply["sourceResults"] = originalRoutes
 	reply["status"] = "partial"
-	reply["evidence"] = hits
 	reply["errors"] = []any{map[string]any{"code": "NOT_FOUND"}}
 	partial := func(flags ...string) string {
 		t.Helper()
@@ -272,6 +415,10 @@ func TestCrossPlatformCoverageContextSearchEvidencePresentation(t *testing.T) {
 		}
 		return text
 	}
+	if got := partial("--format", "json"); strings.Contains(got, "wiki stat") || !strings.Contains(got, "覆盖不完整") {
+		t.Fatalf("partial search mistaken for a complete Wiki miss: %s", got)
+	}
+	reply["evidence"] = hits
 	for _, flag := range []string{"table", "json"} {
 		text := partial("--format", flag)
 		for _, want := range []string{"紫竹复核岗", "3 个工作日", "咨询指引", "raw1.rule", "ct1:guide", "NOT_FOUND", "检索覆盖不完整"} {
