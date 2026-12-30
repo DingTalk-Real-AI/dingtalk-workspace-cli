@@ -119,6 +119,33 @@ func TestCrossPlatformCoverageRecordQueryCLICompletesOnSuccessfulEmptyTrailingPa
 	}
 }
 
+func TestCrossPlatformCoverageRecordQueryCLICompletesWhenLastPageOmitsPagination(t *testing.T) {
+	for name, last := range map[string]string{
+		"omitted": `{"data":{"records":[{"id":"r3"}]}}`,
+		"null":    `{"data":{"records":[{"id":"r3"}],"hasMore":null,"nextCursor":null}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
+				recordQueryTextStep(`{"data":{"records":[{"id":"r1"}],"hasMore":true,"nextCursor":"cursor-2"}}`),
+				recordQueryTextStep(`{"data":{"records":[{"id":"r2"}],"hasMore":true,"nextCursor":"cursor-3"}}`),
+				recordQueryTextStep(last),
+			}}
+			out, err := runRecordQueryCLI(t, caller, "--page-limit", "0")
+			if err != nil {
+				t.Fatalf("record query CLI returned error: %v", err)
+			}
+			for _, want := range []string{`"complete": true`, `"hasMore": false`, `"stopReason": "complete"`, `"warnings": []`, `"fetchedCount": 3`, `"pages": 3`} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("record query CLI output missing %s:\n%s", want, out)
+				}
+			}
+			if len(caller.calls) != 3 {
+				t.Fatalf("tool calls = %d, want 3", len(caller.calls))
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageRecordQueryCLIFailsClosedE2E(t *testing.T) {
 	tests := []struct {
 		name  string
