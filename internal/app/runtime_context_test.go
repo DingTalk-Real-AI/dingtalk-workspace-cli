@@ -350,6 +350,7 @@ func TestCrossPlatformCoverageMCPPublishedHeadersTrustedVsUntrusted(t *testing.T
 
 func TestCrossPlatformCoverageContextSessionAndDiscoveryHeaders(t *testing.T) {
 	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	stubContextRunnerPrefetch(t, 1)
 	t.Setenv(envDWSAgentVersion, "6.0.0")
 	t.Setenv(envDWSAgentExt, `{"source":"ec-agent"}`)
 	t.Setenv("DINGTALK_MCP_META_MCP_URL", "https://mcp-gw.dingtalk.com/server/meta-test")
