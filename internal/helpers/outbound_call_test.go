@@ -272,7 +272,7 @@ func TestCrossPlatformCoverageOutboundCallSubmissionBoundary(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := apperrors.NewAPI("fixture failure", apperrors.WithCause(tc.cause))
-			if got := outboundCallSubmissionUncertain(err); got != tc.uncertain {
+			if got := writeSubmissionUncertain(err); got != tc.uncertain {
 				t.Fatalf("submission uncertainty = %v, want %v", got, tc.uncertain)
 			}
 		})

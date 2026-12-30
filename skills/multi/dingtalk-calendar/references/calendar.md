@@ -54,7 +54,10 @@ dws calendar event [create|update|get|delete|respond] [flags]
 dws calendar event list [flags]
 # 查询循环日程的实例列表（按时间范围展开重复日程）
 dws calendar event instances [flags]
-# 获取日程的分享信息（日程主题、组织人、地点、入会信息等，用于向他人分享日程）
+# 发送日程卡片到单聊或群聊
+dws calendar event share [flags]
+
+# 获取日程分享文案或入会信息，不发卡
 dws calendar event share-info [flags]
 # 对于非明确时间或一段时间范围的约会场景，可基于所有参会人的忙闲状态，推荐多个可用的时间块方案
 dws calendar event suggest [flags]
@@ -178,6 +181,20 @@ Flags:
 > **默认行为**：不传 `--start` / `--end` 时，默认返回今天的实例（00:00:00 ~ 23:59:59）。
 > **分页**：单次最多返回 `--limit` 指定的条数（默认/最大 100）；当结果超过 limit 时，返回体包含 `nextCursor` 字段。
 
+### 发送日程卡片
+
+先用 `event list` 确认日程 ID 和所属日历本，再核对接收卡片的单聊或群聊。必须提供目标会话的 `openConversationId`，不能用姓名、用户 ID 或群名代替。仅支持本人主日历本中有分享权限的日程。`--calendar-id` 可省略，唯一可用值为 `primary`。
+
+```bash
+# 仅预览请求，不会发送
+dws calendar event share --id <EVENT_ID> --open-conversation-id <OPEN_CONVERSATION_ID> --dry-run
+```
+
+发卡可能将日程设为开放状态。用户确认日程、目标会话和开放影响后，将 `--dry-run` 换成 `--yes` 执行一次。只想邀请参会人时使用 `attendee add`。
+
+- `data.success=true` 表示分享流程正常结束，不保证卡片送达。
+- 权限错误（如 `320000`）需核对分享权限。超时或结果不明时先检查目标会话，避免重复发卡。
+
 ### 获取日程分享信息
 ```
 Usage:
@@ -192,7 +209,7 @@ Flags:
       --language string      语言代码 (可选，如 zh-CN)
 ```
 
-> **说明**：根据日程 ID 获取日程的分享信息，展示日程主题、组织人、地点、入会信息等，用于向他人分享日程（如发送到群聊、邮件）。中文内容建议传 `--language zh-CN`。
+> **说明**：根据日程 ID 获取日程的分享信息，展示日程主题、组织人、地点、入会信息等，此命令不向会话发送卡片。中文内容建议传 `--language zh-CN`。
 
 ### 创建日程
 ```
@@ -643,7 +660,8 @@ Flags:
 - 推荐时间/什么时候有空/协调时间 → `event suggest`
 - 接受/拒绝/暂定日程 → `event respond`
 - 查询循环日程/重复日程的每次实例/展开循环日程 → `event instances`
-- 分享日程/把日程发给别人/获取日程分享信息或入会信息 → `event share-info`
+- 把日程卡片发给某人或群聊 → `event share`，先核对目标会话并确认
+- 获取日程分享文案或入会信息 → `event share-info`
 
 用户说"参会人/与会者":
 - 查看 → `attendee list`
@@ -750,7 +768,8 @@ dws calendar event list --start "2026-03-10T14:00:00+08:00" --end "2026-03-10T15
 | `event suggest` | 推荐的时间段 | event create 的 --start/--end |
 | `event respond` | 响应结果 | — |
 | `event instances` | `result.events[].id`, `nextCursor` | event get/update/delete/respond 的 --id；下一页 --cursor |
-| `event share-info` | 日程分享信息（主题、组织人、地点、入会信息等） | 分享给他人（如 chat/mail 发送） |
+| `event share` | `data.success` | 发送日程卡片到已确认的会话 |
+| `event share-info` | 日程分享信息（主题、组织人、地点、入会信息等） | 获取文案，不发送卡片 |
 | `room search` | `rooms[].roomId` | room add 的 --rooms 或 event create 的 --rooms |
 | `room list-groups` | `groups[].groupId` | room search 的 --group-id |
 | `book list` | `calendarId`（含默认主日历及其他日历的真实 ID） | event list/get 的 --calendar-id, book get/update 的 --id |
@@ -778,7 +797,7 @@ dws calendar event list --start "2026-03-10T14:00:00+08:00" --end "2026-03-10T15
 - **日历本**：使用 `book list` 返回的 `calendarId`；查个人日程时发现并逐本查询本人日历，`event list` / 后续 `event get` 均显式传来源 `--calendar-id`，不能遗漏邮箱日历。
 - **分页查询**：`event list` / `event instances` 均支持 `--limit`（控制每页条数，默认/最大 100）和 `--cursor`（翻页游标）；**首次查询无需传 `--cursor`**，仅当返回体中包含 `nextCursor` 时，将其作为 `--cursor` 传入可获取下一页
 - **循环日程实例**：`event instances` 用于按时间范围展开重复日程（SeriesMaster）的每一个实例；**普通非循环日程调用该命令将查不到任何实例信息**
-- **日程分享**：`event share-info` 获取日程的分享信息（主题、组织人、地点、入会信息等）；`--language` 控制文案语言（中文场景传 zh-CN）
+- **日程分享**用 `event share` 发卡。仅获取中文分享文案用 `event share-info --language zh-CN`。
 - **日程提醒**：`event create` 支持 `--remind-minutes` 设置开始前提醒，逗号分隔多个分钟数（如 `--remind-minutes 5,10,15`），不传则默认15分钟提醒
 - **会议室分页**：`room search` 支持 `--limit`（每页条数，默认100，最大100）和 `--page`（分页起始位置，默认0），与 `room list-groups` 分页风格一致
 

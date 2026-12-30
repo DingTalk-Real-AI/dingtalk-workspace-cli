@@ -1203,7 +1203,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	// map payloads that don't already carry a success flag. Business errors
 	// (success=false) are intercepted above, so reaching here means the call
 	// succeeded. Additive only — existing keys are never overwritten.
-	if callResult.Content != nil {
+	// Preserve missing success for calendar shares: only the server can confirm a
+	// non-idempotent card send.
+	requireExplicitSuccess := invocation.CanonicalProduct == "calendar" && invocation.Tool == "send_calendar_event_card"
+	if callResult.Content != nil && !requireExplicitSuccess {
 		if _, has := callResult.Content["success"]; !has {
 			callResult.Content["success"] = true
 		}
