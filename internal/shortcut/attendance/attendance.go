@@ -39,6 +39,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 )
 
 const (
@@ -212,6 +213,51 @@ func attendancePositiveFiniteNumber(value any) error {
 // GetRecord 查询个人考勤详情（get_user_attendance_record）。
 // ── check ───────────────────────────────────────────────────
 
+const (
+	checkResultStartDesc = "--start 支持 YYYY-MM-DD、YYYY-MM-DD HH:mm:ss 或 ISO8601，按输入日期查询整天"
+	checkResultEndDesc   = "--end 格式同 --start，省略时只查起始日，不能早于 --start，跨度不超过 1 个月"
+)
+
+func checkResultTime(flag, value string) (time.Time, bool, error) {
+	parsed, err := cmdutil.ParseFlexibleTime(flag, value)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	// An explicit midnight is an instant. Only a bare date spans the entire day.
+	value = strings.Trim(strings.TrimSpace(value), "\"'")
+	dateOnly := value == parsed.Format(time.DateOnly) || value == parsed.Format("2006/01/02") || value == parsed.Format("20060102")
+	// Epoch and UTC instants use the local work day. Preserve explicit offsets.
+	if !dateOnly && parsed.Location() == time.UTC {
+		parsed = parsed.In(time.Local)
+	}
+	return parsed, !dateOnly, nil
+}
+
+func checkResultDay(parsed time.Time) time.Time {
+	year, month, day := parsed.Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.Local)
+}
+
+func checkResultRange(rt *shortcut.RuntimeContext) (time.Time, time.Time, error) {
+	start, startTimed, err := checkResultTime("start", rt.Str("start"))
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	end := start
+	if rt.Changed("end") {
+		var endTimed bool
+		end, endTimed, err = checkResultTime("end", rt.Str("end"))
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+		if startTimed && endTimed && start.After(end) {
+			return time.Time{}, time.Time{}, fmt.Errorf("--end 不能早于 --start")
+		}
+	}
+	start, end = checkResultDay(start), checkResultDay(end)
+	return start, end, attendanceValidateMonthBounds(start, end)
+}
+
 // CheckResult 查询打卡结果（query_check_result）。
 var CheckResult = shortcut.Shortcut{
 	Service:     "attendance",
@@ -247,15 +293,15 @@ var CheckResult = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，用户 ID 列表不能为空，逗号分隔，最多 100 个且不能重复；兼容 --user，两种写法不可同时提供", Aliases: []string{"user"}, AliasesVisible: true},
-		{Name: "start", Type: shortcut.FlagString, Desc: "--start 必须是 YYYY-MM-DD", Required: true},
-		{Name: "end", Type: shortcut.FlagString, Desc: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月", Required: true},
+		{Name: "start", Type: shortcut.FlagString, Desc: checkResultStartDesc, Required: true},
+		{Name: "end", Type: shortcut.FlagString, Desc: checkResultEndDesc},
 		{Name: "offset", Type: shortcut.FlagInt, Default: "0", Desc: "--offset 不能小于 0，默认 0"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "100", Desc: "--limit 必须大于 0 且不超过 1000，默认 100"},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users（兼容 --user）不能为空，用户 ID 不能重复，最多 100 个，两种写法不可同时提供"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "--start 必须是 YYYY-MM-DD"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: checkResultStartDesc},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: checkResultEndDesc},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "--limit 必须大于 0 且不超过 1000"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"offset"}, Description: "--offset 不能小于 0"},
 	},
@@ -268,7 +314,7 @@ var CheckResult = shortcut.Shortcut{
 				return err
 			}
 		}
-		if err := attendanceValidateMonthRange(rt.Str("start"), rt.Str("end")); err != nil {
+		if _, _, err := checkResultRange(rt); err != nil {
 			return err
 		}
 		if limit := rt.Int("limit"); limit < 1 || limit > 1000 {
@@ -281,6 +327,10 @@ var CheckResult = shortcut.Shortcut{
 	},
 	Tips: []string{`dws attendance +check-result --users userId1,userId2 --start 2026-04-01 --end 2026-04-30 --limit 50`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
+		start, end, err := checkResultRange(rt)
+		if err != nil {
+			return err
+		}
 		users, err := attendanceReadUsers(rt)
 		if err != nil {
 			return err
@@ -292,14 +342,8 @@ var CheckResult = shortcut.Shortcut{
 		if offset < 0 {
 			return fmt.Errorf("--offset 不能小于 0")
 		}
-		from, err := dayDateTime(rt.Str("start"))
-		if err != nil {
-			return err
-		}
-		to, err := dayDateTime(rt.Str("end"))
-		if err != nil {
-			return err
-		}
+		from, to := start.Format(time.DateTime), end.Format(time.DateTime)
+		startMillis, endMillis := start.UnixMilli(), end.AddDate(0, 0, 1).UnixMilli()-1
 		return collabpaging.List(rt, "records", "nextOffset", collabpaging.Options(rt, strconv.Itoa(offset)), func(ctx context.Context, token string) (collabpaging.Rows, string, error) {
 			offset, _ := strconv.Atoi(token)
 			params := map[string]any{
@@ -322,8 +366,6 @@ var CheckResult = shortcut.Shortcut{
 			if err := attendanceValidatePositiveIntegerIDs(records, serverWukong+"/query_check_result", "id"); err != nil {
 				return nil, "", err
 			}
-			startMillis, _ := dayMillis(rt.Str("start"))
-			endMillis, _ := dateToMillis(rt.Str("end"), true)
 			if err := attendanceValidateUserAndTimeBinding(records, serverWukong+"/query_check_result", users, "userId", "workDate", startMillis, endMillis); err != nil {
 				return nil, "", err
 			}

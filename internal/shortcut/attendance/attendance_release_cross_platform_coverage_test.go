@@ -12,12 +12,14 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
@@ -1150,6 +1152,76 @@ func TestCrossPlatformCoverageAttendanceChangedValidators(t *testing.T) {
 				t.Fatalf("err=%v wantValid=%t", err, tc.valid)
 			}
 		})
+	}
+}
+
+func TestCrossPlatformCoverageCheckResultDates(t *testing.T) {
+	testseam.Swap(t, &time.Local, time.FixedZone("UTC+08", 8*60*60))
+	t.Setenv("DWS_TIMEZONE", "Asia/Shanghai")
+	const day = "2026-11-27"
+	last, err := dateToMillis(day, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		from   string
+		reject string
+	}{
+		{"ISO single day", []string{"--start", "2026-11-27T00:00:00+08:00"}, day, ""},
+		{"epoch seconds", []string{"--start", "1795708800"}, day, ""},
+		{"epoch milliseconds", []string{"--start", "1795708800000"}, day, ""},
+		{"UTC midnight locally", []string{"--start", "2026-11-26T16:00:00Z"}, day, ""},
+		{"same instant", []string{"--start", "2026-11-27T00:00:00+08:00", "--end", "1795708800000"}, day, ""},
+		{"different offsets", []string{"--start", "2026-11-27T10:00:00+08:00", "--end", "2026-11-27T03:00:00Z"}, day, ""},
+		{"date single day", []string{"--start", day}, day, ""},
+		{"inclusive end date", []string{"--start", "2026-11-27T10:00:00+08:00", "--end", day}, day, ""},
+		{"last millisecond", []string{"--start", "2026-11-27T23:59:59.999+08:00", "--end", day}, day, ""},
+		{"explicit offset day", []string{"--start", "2026-11-27T23:59:59.123-07:00", "--end", day}, day, ""},
+		{"mixed dates", []string{"--start", "2026-10-27 12:34:56", "--end", "2026-11-27T04:05:06Z"}, "2026-10-27", ""},
+		{"month in local days", []string{"--start", "2026-10-26T23:59:59Z", "--end", day}, "2026-10-27", ""},
+		{"bad start", []string{"--start", "2026-11-31"}, "", "--start"},
+		{"bad end", []string{"--start", day, "--end", "2026-11-27T25:00:00Z"}, "", "--end"},
+		{"explicit empty end", []string{"--start", day, "--end="}, "", "--end"},
+		{"reversed", []string{"--start", day, "--end", "2026-11-26 23:59:59"}, "", "不能早于"},
+		{"same day reversed", []string{"--start", "2026-11-27T23:00:00+08:00", "--end", "2026-11-27T01:00:00+08:00"}, "", "不能早于"},
+		{"explicit midnight", []string{"--start", "2026-11-27 10:00:00", "--end", "2026-11-27T00:00:00+08:00"}, "", "不能早于"},
+		{"one millisecond reversed", []string{"--start", "1795708800001", "--end", "1795708800"}, "", "不能早于"},
+		{"over month", []string{"--start", "2026-10-26T23:59:59+08:00", "--end", day}, "", "不能超过 1 个月"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &attendanceCoverageCaller{text: fmt.Sprintf(`{"success":true,"result":[{"id":1,"userId":"u1","workDate":%d}]}`, last)}
+			helpers.InitDepsForTest(t, caller)
+			cmd := corecmd.New(shortcut.FromShortcut(CheckResult))
+			cmd.SetArgs(append([]string{"--users", "u1"}, tc.args...))
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			ctx, _ := output.WithResultStore(context.Background())
+			cmd.SetContext(ctx)
+			err := corecmd.ExecuteForTest(cmd)
+			if tc.reject != "" {
+				if apperrors.ExitCode(err) != 3 || !strings.Contains(err.Error(), tc.reject) || caller.calls != 0 {
+					t.Fatalf("want validation %q before any call, got err=%v calls=%d", tc.reject, err, caller.calls)
+				}
+				return
+			}
+			if err != nil || caller.calls != 1 || caller.tools[0] != "query_check_result" {
+				t.Fatalf("err=%v tools=%v args=%v", err, caller.tools, caller.arguments)
+			}
+			req := caller.arguments[0]["QueryCheckResultRequest"].(map[string]any)
+			if req["workDateFrom"] != tc.from+" 00:00:00" || req["workDateTo"] != day+" 00:00:00" {
+				t.Fatalf("unexpected work dates: %#v", req)
+			}
+		})
+	}
+	values := map[string]string{"users": "u1", "start": "2026-11-27T00:00:00+08:00", "end": day}
+	if err := CheckRecord.Validate(attendanceRuntimeForTest(t, CheckRecord, values)); err == nil {
+		t.Fatal("check-record should still require dates")
+	}
+	values["end"] = "invalid"
+	if caller, err := executeAttendanceResponse(t, CheckResult, values, ""); err == nil || caller.calls != 0 {
+		t.Fatalf("invalid range in Execute: err=%v calls=%d", err, caller.calls)
 	}
 }
 
