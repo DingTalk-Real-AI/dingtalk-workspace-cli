@@ -28,6 +28,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -769,7 +770,7 @@ func (c *Client) callJSONRPC(ctx context.Context, endpoint string, request reque
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		logging.LogResponseBody(c.FileLogger, request.Method, c.ExecutionId, resp.StatusCode, data, headerTraceID)
-		return httpStatusError(request.Method, endpoint, resp.StatusCode, snapshotPath, headerTraceID)
+		return httpStatusError(request.Method, endpoint, resp.StatusCode, snapshotPath, resp.Header)
 	}
 
 	if !expectResponse {
@@ -1252,20 +1253,35 @@ func sanitizeBearerToken(raw string) string {
 	return token
 }
 
-func httpStatusError(method, endpoint string, statusCode int, snapshotPath, headerTraceID string) error {
+// Preserve the server's delay independently of the local sleep budget. HTTP
+// dates have second precision, so subtracting Unix seconds rounds the wait up.
+func retryAfterSeconds(raw string) (int64, bool) {
+	if seconds, err := strconv.ParseUint(raw, 10, 63); err == nil {
+		return int64(seconds), true
+	}
+	deadline, err := http.ParseTime(raw)
+	if err != nil {
+		return 0, false
+	}
+	return max(0, deadline.Unix()-time.Now().Unix()), true
+}
+
+func httpStatusError(method, endpoint string, statusCode int, snapshotPath string, headers http.Header) error {
 	message := fmt.Sprintf("request to %s returned HTTP %d", RedactURL(endpoint), statusCode)
+	headerTraceID := ExtractTraceIDFromHeaders(headers)
+	callErr := &CallError{
+		Stage:      CallStageHTTP,
+		HTTPStatus: statusCode,
+		TraceID:    headerTraceID,
+		Cause:      errors.New(message),
+	}
 	opts := []apperrors.Option{
 		apperrors.WithOperation(method),
 		apperrors.WithReason(fmt.Sprintf("http_%d", statusCode)),
 		apperrors.WithRetryable(retryable(statusCode)),
 		apperrors.WithSnapshot(snapshotPath),
 		apperrors.WithTraceID(headerTraceID),
-		apperrors.WithCause(&CallError{
-			Stage:      CallStageHTTP,
-			HTTPStatus: statusCode,
-			TraceID:    headerTraceID,
-			Cause:      errors.New(message),
-		}),
+		apperrors.WithCause(callErr),
 	}
 
 	switch {
@@ -1281,6 +1297,14 @@ func httpStatusError(method, endpoint string, statusCode int, snapshotPath, head
 			apperrors.WithActions(permissionActions(snapshotPath)...),
 		)
 		return apperrors.NewAuth(message, opts...)
+	case statusCode == http.StatusTooManyRequests && method == "tools/call":
+		retryAfter := strings.TrimSpace(headers.Get("Retry-After"))
+		if seconds, ok := retryAfterSeconds(retryAfter); ok {
+			callErr.RetryAfter = retryAfter
+			opts = append(opts, apperrors.WithRetryAfterSeconds(seconds))
+		}
+		opts = append(opts, apperrors.WithHint(i18n.T("请降低请求频率，稍后重试。")))
+		return apperrors.NewAPI(message, opts...)
 	case statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError:
 		opts = append(opts,
 			apperrors.WithHint(i18n.T("请求被上游服务拒绝；请检查参数、认证和权限配置。")),

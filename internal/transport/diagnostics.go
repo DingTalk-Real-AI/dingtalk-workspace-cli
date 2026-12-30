@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -65,6 +66,17 @@ func ExtractServerDiagnosticsFromMap(content map[string]any) apperrors.ServerDia
 		diag.ServerRetryable = &v
 	}
 	errorContent := explicitErrorDiagnosticsContainer(content, 0)
+	// As with retryable, explicit error fields take precedence over the wrapper.
+	for _, fields := range []map[string]any{errorContent, content} {
+		raw := lookupStringRecursive(fields, 0, scalarStringFromMap, "retry_after_seconds", "retryAfterSeconds")
+		if raw == "" {
+			continue
+		}
+		if seconds, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && seconds >= 0 {
+			diag.RetryAfterSeconds = &seconds
+			break
+		}
+	}
 	if errorContent == nil {
 		return diag
 	}
@@ -202,16 +214,20 @@ func boolFromMapRecursive(content map[string]any, depth int, keys ...string) (bo
 }
 
 func stringFromMapRecursive(content map[string]any, depth int, keys ...string) string {
+	return lookupStringRecursive(content, depth, stringFromMap, keys...)
+}
+
+func lookupStringRecursive(content map[string]any, depth int, lookup func(map[string]any, ...string) string, keys ...string) string {
 	if content == nil || depth > 8 {
 		return ""
 	}
-	if value := stringFromMap(content, keys...); value != "" {
+	if value := lookup(content, keys...); value != "" {
 		return value
 	}
 	for _, key := range []string{"errorDetail", "error_detail", "content", "result", "data", "error", "details"} {
 		switch child := content[key].(type) {
 		case map[string]any:
-			if value := stringFromMapRecursive(child, depth+1, keys...); value != "" {
+			if value := lookupStringRecursive(child, depth+1, lookup, keys...); value != "" {
 				return value
 			}
 		case []any:
@@ -220,7 +236,7 @@ func stringFromMapRecursive(content map[string]any, depth int, keys ...string) s
 				if !ok {
 					continue
 				}
-				if value := stringFromMapRecursive(childMap, depth+1, keys...); value != "" {
+				if value := lookupStringRecursive(childMap, depth+1, lookup, keys...); value != "" {
 					return value
 				}
 			}
