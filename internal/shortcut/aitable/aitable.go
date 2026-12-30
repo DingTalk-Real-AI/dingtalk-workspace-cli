@@ -1920,7 +1920,7 @@ var FormFieldList = shortcut.Shortcut{
 	Command:     "+form-field-list",
 	Product:     serverHelper,
 	Description: "列出表单视图当前可见的字段及其配置",
-	Intent:      "查看表单可见字段及条件题配置；displayConditionStatus=available 时条件 null 或缺失表示无条件，unknown/unsupported/状态缺失不能证明无条件。",
+	Intent:      "查看表单可见字段及条件题配置。仅有填写资格，或需要填写模型时使用 --purpose fill。",
 	Risk:        shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -1935,6 +1935,7 @@ var FormFieldList = shortcut.Shortcut{
 			PrimaryCLIPath: "aitable +form-field-list",
 		},
 		Description: "列出表单视图当前可见的字段及其配置",
+		Parameters:  []contract.ParamDecl{{Name: "purpose", Property: "purpose", InterfaceType: "string"}},
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
@@ -1951,14 +1952,20 @@ var FormFieldList = shortcut.Shortcut{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
 		{Name: "table-id", Type: shortcut.FlagString, Desc: "Table ID", Required: true},
 		{Name: "view-id", Type: shortcut.FlagString, Desc: "表单 View ID", Required: true},
+		{Name: "purpose", Type: shortcut.FlagString, Desc: "fill 按填写资格读取填写模型；省略沿用管理列表"},
 	},
 	Tips: []string{`dws aitable +form-field-list --base-id B --table-id T --view-id V`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		return rt.CallMCP("list_form_fields", map[string]any{
+		params := map[string]any{
 			"baseId":  rt.Str("base-id"),
 			"tableId": rt.Str("table-id"),
 			"viewId":  rt.Str("view-id"),
-		})
+		}
+		purpose := rt.Str("purpose")
+		if purpose == "" {
+			return rt.CallMCP("list_form_fields", params)
+		}
+		return helpers.ReadAitableFormFillModel(rt.Command().Context(), params, purpose)
 	},
 }
 
@@ -1985,7 +1992,7 @@ var FormFieldUpdate = shortcut.Shortcut{
 		Parameters: helpers.AitableFormFieldUpdateParameters(),
 		Result:     helpers.AitableFormFieldUpdateResultSpec(),
 	},
-	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"required", "field-description", "display-condition", "clear-display-condition"}, Description: helpers.AitableFormFieldUpdateConstraint}},
+	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"required", "field-description", "clear-field-description", "display-condition", "clear-display-condition"}, Description: helpers.AitableFormFieldUpdateConstraint}},
 	Validate: func(rt *shortcut.RuntimeContext) error {
 		_, err := helpers.AitableFormFieldUpdateParams(rt.Command())
 		return err
@@ -1997,6 +2004,7 @@ var FormFieldUpdate = shortcut.Shortcut{
 		{Name: "field-id", Type: shortcut.FlagString, Desc: "Field ID", Required: true},
 		{Name: "required", Type: shortcut.FlagBool, Desc: "是否必填（可选）；" + helpers.AitableFormFieldUpdateConstraint},
 		{Name: "field-description", Type: shortcut.FlagString, Desc: "字段描述（可选）；空字符串省略，纯空白报错；" + helpers.AitableFormFieldUpdateConstraint},
+		{Name: "clear-field-description", Type: shortcut.FlagBool, Desc: "显式清除题目描述；" + helpers.AitableFormFieldUpdateConstraint},
 		{Name: "display-condition", Type: shortcut.FlagString, Desc: "整体替换显示条件 JSON：单层and/or与1至20个eq [字段ID,选项ID]；" + helpers.AitableFormFieldUpdateConstraint},
 		{Name: "clear-display-condition", Type: shortcut.FlagBool, Desc: "仅true清除条件，保留必填和固定隐藏；" + helpers.AitableFormFieldUpdateConstraint},
 	},
@@ -2035,13 +2043,14 @@ var FormFieldHide = shortcut.Shortcut{
 	},
 	Tips: []string{`dws aitable +form-field-hide --base-id B --table-id T --view-id V --field-id F --hidden true`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		return rt.CallMCP("update_form_field_hidden", map[string]any{
+		err := rt.CallMCP("update_form_field_hidden", map[string]any{
 			"baseId":  rt.Str("base-id"),
 			"tableId": rt.Str("table-id"),
 			"viewId":  rt.Str("view-id"),
 			"fieldId": rt.Str("field-id"),
 			"hidden":  rt.Bool("hidden"),
 		})
+		return helpers.AitableFormHideError(err)
 	},
 }
 
@@ -2051,8 +2060,8 @@ var FormShareGet = shortcut.Shortcut{
 	Service:       "aitable",
 	Command:       "+form-share-get",
 	Product:       serverHelper,
-	Description:   "读取表单分享配置及服务端真实 UUID、状态和封面",
-	Intent:        "当你要查看某视图是否已分享，或诊断 shareFormUuid、status、formCover 时使用；该命令只读，不修改 CP。",
+	Description:   "读取表单分享配置，包括当前状态、填写链接、提交频率和次数",
+	Intent:        "查看表单能否填写，或核对提交频率、每周期次数及当前封面时使用。该命令只读。",
 	Risk:          shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -2066,15 +2075,15 @@ var FormShareGet = shortcut.Shortcut{
 			CLIPath:        "aitable +form-share-get",
 			PrimaryCLIPath: "aitable +form-share-get",
 		},
-		Description: "读取表单分享配置及服务端真实 UUID、状态和封面",
+		Description: "读取表单分享配置，包括当前状态、填写链接、提交频率和次数",
 		Interface: &contract.InterfaceSpec{
 			Mode:         "composite",
 			Availability: "available",
 			Reason:       "Reviewed built-in shortcut adapter: the executable CLI owns validation, optional multi-step orchestration, output projection, and confirmation; the complete command contract is not represented by one pinned MCP interface_ref.",
 		},
 		Selection: contract.SelectionSpec{
-			AgentSummary: "读取表单分享配置及服务端真实 UUID、状态和封面",
-			UseWhen:      []string{"当你要查看某视图是否已分享，或诊断 shareFormUuid、status、formCover 时使用；该命令只读，不修改 CP。"},
+			AgentSummary: "读取表单分享状态、填写链接及提交频率和次数。",
+			UseWhen:      []string{"查看表单是否已分享，或核对每周期次数、分享状态或封面时"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples:     []string{"dws aitable +form-share-get --base-id B --table-id T --view-id V"},
 		},
@@ -2139,7 +2148,8 @@ var FormShareUpdate = shortcut.Shortcut{
 		{Name: "auth-type-code", Type: shortcut.FlagInt, Desc: "授权类型 code：0 企业内成员，1 钉钉用户，2 指定成员，6 免登录，3/4/5 为教育业务"},
 		{Name: "auth-data", Type: shortcut.FlagString, Desc: "指定成员：当前组织 userId，逗号分隔，1-100 人；不接受内部 uid；非指定成员模式可显式传空字符串清除残留授权，未传保持原值"},
 		{Name: "submit-times-limit", Type: shortcut.FlagInt, Desc: "所有人合计提交次数上限"},
-		{Name: "submit-times-user-limit", Type: shortcut.FlagInt, Desc: "单用户提交限制 code：0 不限制，1 仅一次，2 每天一次，3 每周期一次"},
+		{Name: "submit-times-user-limit", Type: shortcut.FlagInt, Desc: "单用户频率：0 不限，1 总次数，2 每日，3 每收集期，4 每周，5 双周，6 每月，7 每季度"},
+		{Name: "submit-times-user-limit-count", Type: shortcut.FlagInt, Desc: "对应区间每人可提交的次数，非负整数；0 清除限制并将频率设为 0，省略保留"},
 		{Name: "form-start-time", Type: shortcut.FlagInt, Desc: "表单生效时间，毫秒时间戳"},
 		{Name: "form-end-time", Type: shortcut.FlagInt, Desc: "表单失效时间，毫秒时间戳"},
 		{Name: "form-start-at", Type: shortcut.FlagString, Desc: "表单生效时间，带时区的 RFC3339"},
@@ -2160,7 +2170,7 @@ var FormShareUpdate = shortcut.Shortcut{
 		PresenceOnly: true,
 		Description:  "至少显式传入一个更新参数；空字符串也算更新，未传参数保持原值",
 		Flags: []string{
-			"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit",
+			"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit", "submit-times-user-limit-count",
 			"form-start-time", "form-end-time", "form-name", "form-desc", "anonymous-submit",
 			"form-start-at", "form-end-at", "load-last-submit", "reply-notice", "share-uid-list",
 			"submit-record-view-mode", "form-cover", "form-cover-file", "form-cover-resource-id",
@@ -2197,8 +2207,9 @@ var FormShareUpdate = shortcut.Shortcut{
 		}
 		for name, property := range map[string]string{
 			"auth-type-code": "authTypeCode", "submit-times-limit": "submitTimesLimit",
-			"submit-times-user-limit": "submitTimesUserLimit", "form-start-time": "formStartTime",
-			"form-end-time": "formEndTime",
+			"submit-times-user-limit": "submitTimesUserLimit", "submit-times-user-limit-count": "submitTimesUserLimitCount",
+			"form-start-time": "formStartTime",
+			"form-end-time":   "formEndTime",
 		} {
 			if rt.Changed(name) {
 				params[property] = rt.Int(name)

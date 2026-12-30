@@ -87,7 +87,15 @@ func readRecordQuery(rt *shortcut.RuntimeContext, params map[string]any, policy 
 			return paging.Page{StopReason: paging.StopInvalidPagination}, helpers.NonResumableCursorResponseError(guard, true)
 		}
 		records, found := findRecords(data)
-		if !state.hasTotal {
+		page := responsecheck.StringCursorPage(data)
+		if policy.scan {
+			if len(records) == 0 && page.StopReason == paging.StopInvalidPagination {
+				return page, recordQueryInconsistentEmpty("empty response has invalid pagination metadata")
+			}
+			if err := state.observeTotals(data, len(records) == 0); err != nil {
+				return paging.Page{StopReason: paging.StopInvalidPagination}, err
+			}
+		} else if !state.hasTotal {
 			state.total, state.hasTotal = responseTotalCount(data)
 		}
 		if err := policy.validateEmptyPage(data, records, found, state); err != nil {
@@ -100,17 +108,24 @@ func readRecordQuery(rt *shortcut.RuntimeContext, params map[string]any, policy 
 		if window && !policy.scan && len(records) > opts.MaxItems-state.fetched {
 			return paging.Page{StopReason: paging.StopBadItems}, fmt.Errorf("query_records returned more rows than requested")
 		}
-		page := responsecheck.StringCursorPage(data)
+		if policy.scan && state.total == nil && page.StopReason == paging.StopMissingPagination &&
+			helpers.RecordQueryShortPage(data, state.pageSize) {
+			page.Exhausted, page.StopReason = true, ""
+		}
 		if legacyEmpty || (page.StopReason == paging.StopMissingPagination && !policy.scan && found) {
 			// Exact-ID and composite reads accept the legacy records-array shape.
 			page.Exhausted, page.StopReason = true, ""
 		}
-		if page.StopReason == paging.StopMissingPagination && opts.InitialCursor == "" && state.hasTotal {
+		if state.total != nil && ((opts.InitialCursor == "" && page.StopReason == paging.StopMissingPagination) ||
+			(policy.scan && page.Exhausted)) {
 			// An exact total confirms exhaustion only when every prior page
 			// was part of this read. A caller-supplied cursor does not prove that.
 			total, err := recordQueryEmptyCount(state.total)
-			if err == nil && total == int64(state.fetched+len(records)) {
+			fetched := int64(state.fetched + len(records))
+			if err == nil && (total == fetched || (opts.InitialCursor != "" && total > fetched)) {
 				page.Exhausted, page.StopReason = true, ""
+			} else if page.Exhausted {
+				return paging.Page{StopReason: paging.StopInvalidPagination}, recordQueryInconsistentTotal("terminal page contradicts totalCount")
 			}
 		}
 		for _, record := range records {

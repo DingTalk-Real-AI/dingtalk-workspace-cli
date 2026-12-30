@@ -34,10 +34,178 @@ type formShareReadbackCaller struct {
 	calls    int
 	upload   bool
 	failure  error
+	lastArgs map[string]any
+	dryRun   bool
+}
+
+func (c *formShareReadbackCaller) runForm(t *testing.T, args []string, wantCalls, wantExit int) ([]byte, error) {
+	t.Helper()
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Cleanup(CloseFileLogger)
+	testseam.Swap(t, &os.Args, append([]string{"dws"}, args...))
+	root := NewRootCommand()
+	helpers.InitDepsForTest(t, c)
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs(args)
+	err := root.Execute()
+	exit := 0
+	if err != nil {
+		exit = apperrors.ExitCode(err)
+	}
+	if c.calls != wantCalls || exit != wantExit || (err == nil) != (wantExit == 0) || (err != nil && stdout.Len() != 0) {
+		t.Fatalf("%s: calls=%d want %d, exit=%d want %d, err=%v stdout=%s stderr=%s",
+			c.tool, c.calls, wantCalls, exit, wantExit, err, &stdout, &stderr)
+	}
+	return stdout.Bytes(), err
+}
+
+func TestCrossPlatformCoverageAITableFormHideKeepsDefiniteServerCode(t *testing.T) {
+	for _, tc := range []struct {
+		name, serverCode, message, wantCode string
+		entry                               []string
+	}{
+		{"atomic", "600", "Cannot hide a form field referenced by display conditions", "600", []string{"form", "field", "hide"}},
+		{"shortcut", "600", "Cannot hide a form field referenced by display conditions", "600", []string{"+form-field-hide", "--yes"}},
+		{"other error", "500", "Unexpected error", "", []string{"form", "field", "hide"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"aitable"}, tc.entry...)
+			args = append(args, "--base-id=b", "--table-id=t", "--view-id=v", "--field-id=f", "--hidden=true", "--format=json")
+			response := fmt.Sprintf(`{"status":"error","error":{"type":"USER_ERROR","code":%q,"message":%q}}`, tc.serverCode, tc.message)
+			caller := &formShareReadbackCaller{tool: "update_form_field_hidden", response: response}
+			_, err := caller.runForm(t, args, 1, apperrors.ExitCodeAPI)
+			var body bytes.Buffer
+			if err := apperrors.PrintJSON(&body, err); err != nil {
+				t.Fatal(err)
+			}
+			var envelope struct {
+				Error struct {
+					Code       int    `json:"code"`
+					Category   string `json:"category"`
+					ServerCode string `json:"server_error_code"`
+					Message    string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Error.Code != 1 || envelope.Error.Category != "internal" || envelope.Error.ServerCode != tc.wantCode ||
+				!strings.Contains(envelope.Error.Message, tc.message) {
+				t.Fatalf("hide rejection = %s", &body)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAITableFormSubmissions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		flags    []string
+		response string
+		exitCode int
+		calls    int
+	}{
+		{name: "empty page with next cursor", flags: []string{"--limit=2", "--collection-task-id=123", "--cursor=9007199254740994"}, response: `{"status":"success","data":{"submissions":[],"nextCursor":"9007199254740993"}}`, calls: 1},
+		{name: "bad cursor", flags: []string{"--cursor=0"}, exitCode: apperrors.ExitCodeValidation},
+		{name: "permission denied", response: `{"status":"error","error":{"type":"AUTH_ERROR","code":"403","message":"no permission","retryable":false}}`, exitCode: apperrors.ExitCodeAPI, calls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"aitable", "form", "submissions", "--base-id=b", "--table-id=t", "--view-id=v", "--format=json"}
+			args = append(args, tc.flags...)
+			caller := &formShareReadbackCaller{tool: "list_my_form_submissions", response: tc.response}
+			stdout, err := caller.runForm(t, args, tc.calls, tc.exitCode)
+			if err != nil {
+				return
+			}
+			if caller.lastArgs["collectionTaskId"] != "123" || caller.lastArgs["cursor"] != "9007199254740994" || caller.lastArgs["limit"] != 2 {
+				t.Fatalf("request lost the collection or pagination arguments: %#v", caller.lastArgs)
+			}
+			var envelope struct {
+				Outcome string `json:"outcome"`
+				Data    struct {
+					Submissions []any  `json:"submissions"`
+					NextCursor  string `json:"nextCursor"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(stdout, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Outcome != "success" || envelope.Data.Submissions == nil || envelope.Data.NextCursor != "9007199254740993" {
+				t.Fatalf("history page lost its empty list or cursor: %s", stdout)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAITableOrdinaryFormSubmitResult(t *testing.T) {
+	const value = `{"f":"answer"}`
+	const receipt = `{"status":"success","data":{"baseId":"b","tableId":"t","viewId":"v","rowId":"row","version":42}}`
+	for _, tc := range []struct {
+		name     string
+		response string
+		dryRun   bool
+		calls    int
+		exitCode int
+	}{
+		{name: "accepted", response: receipt, calls: 1},
+		{name: "legacy acknowledgement only", response: `{"success":true}`, calls: 1},
+		{name: "preview", dryRun: true},
+		{name: "rejected", response: `{"status":"error","error":{"type":"USER_ERROR","code":"1006","message":"outside submission window","retryable":false}}`, calls: 1, exitCode: apperrors.ExitCodeAPI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"aitable", "form", "submit", "--base-id=b", "--table-id=t", "--view-id=v", "--value=" + value, "--yes", "--format=json"}
+			if tc.dryRun {
+				args = append(args, "--dry-run")
+			}
+			caller := &formShareReadbackCaller{tool: "submit_form", response: tc.response, dryRun: tc.dryRun}
+			stdout, err := caller.runForm(t, args, tc.calls, tc.exitCode)
+			if tc.calls > 0 && (caller.lastArgs["value"] != value || caller.lastArgs["clientToken"] != nil) {
+				t.Fatalf("ordinary request changed: %#v", caller.lastArgs)
+			}
+			if err != nil {
+				return
+			}
+			var result struct {
+				Outcome string `json:"outcome"`
+				Status  string `json:"status"`
+				Success bool   `json:"success"`
+				Data    *struct {
+					Tool      string         `json:"tool"`
+					Arguments map[string]any `json:"arguments"`
+					Executed  *bool          `json:"executed"`
+					RowID     string         `json:"rowId"`
+					Version   int            `json:"version"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(stdout, &result); err != nil || result.Outcome != "success" {
+				t.Fatalf("expected one success envelope, got %s (%v)", stdout, err)
+			}
+			if tc.dryRun {
+				if result.Data == nil || result.Data.Tool != "submit_form" || result.Data.Executed == nil ||
+					*result.Data.Executed || result.Data.Arguments["value"] != value || result.Success || result.Status != "" {
+					t.Fatalf("unexpected submit preview: %s", stdout)
+				}
+				return
+			}
+			if result.Status != "success" || !result.Success {
+				t.Fatalf("legacy top-level acknowledgement missing: %s", stdout)
+			}
+			if tc.response == receipt {
+				if result.Data == nil || result.Data.RowID != "row" || result.Data.Version != 42 {
+					t.Fatalf("submit receipt lost from result: %s", stdout)
+				}
+			} else if result.Data != nil {
+				t.Fatalf("legacy acknowledgement fabricated a receipt: %s", stdout)
+			}
+		})
+	}
 }
 
 func (c *formShareReadbackCaller) CallTool(_ context.Context, _ string, tool string, args map[string]any) (*edition.ToolResult, error) {
 	c.calls++
+	c.lastArgs = args
 	if c.upload && tool == "get_doc_attachment_upload_info" && args["nodeId"] == "b" {
 		return &edition.ToolResult{Content: []edition.ContentBlock{{Type: "text", Text: `{"result":{"uploadUrl":"https://upload.example.test/cover?signature=private-upload","resourceId":"rid-cover","resourceUrl":"/core/api/resources/rid-cover"}}`}}}, nil
 	}
@@ -48,7 +216,7 @@ func (c *formShareReadbackCaller) CallTool(_ context.Context, _ string, tool str
 }
 
 func (*formShareReadbackCaller) Format() string { return "json" }
-func (*formShareReadbackCaller) DryRun() bool   { return false }
+func (c *formShareReadbackCaller) DryRun() bool { return c.dryRun }
 func (*formShareReadbackCaller) Fields() string { return "" }
 func (*formShareReadbackCaller) JQ() string     { return "" }
 
@@ -185,6 +353,13 @@ func TestCrossPlatformCoverageAITableShareFormReadbackDelivery(t *testing.T) {
 					}
 				} else {
 					data["punished"] = false
+					data["submitTimesUserLimit"] = float64(4)
+					switch scenario {
+					case "matching":
+						data["submitTimesUserLimitCount"] = float64(2)
+					case "unavailable":
+						data["submitTimesUserLimitCount"] = nil
+					}
 				}
 				response := map[string]any{"status": "success", "data": data}
 				if scenario == "unavailable" || scenario == "cp-partial" {
@@ -251,6 +426,24 @@ func TestCrossPlatformCoverageAITableShareFormReadbackDelivery(t *testing.T) {
 				}
 				if envelope["outcome"] != "success" || envelope["ok"] != true {
 					t.Fatalf("valid state rejected: %s", stdout.String())
+				}
+				if !write {
+					wantCount, wantPresent := data["submitTimesUserLimitCount"]
+					gotCount, gotPresent := state["submitTimesUserLimitCount"]
+					if state["submitTimesUserLimit"] != float64(4) || gotPresent != wantPresent || gotCount != wantCount {
+						t.Fatalf("frequency or count changed: %s", stdout.String())
+					}
+					for _, schema := range schemas {
+						state["submitTimesUserLimitCount"] = "2"
+						if schema.Validate(state) == nil {
+							t.Fatal("published read schema accepts a string frequency count")
+						}
+					}
+					if gotPresent {
+						state["submitTimesUserLimitCount"] = gotCount
+					} else {
+						delete(state, "submitTimesUserLimitCount")
+					}
 				}
 				if write && state["verified"] != (scenario != "unavailable") {
 					t.Fatalf("incorrect verification: %s", stdout.String())

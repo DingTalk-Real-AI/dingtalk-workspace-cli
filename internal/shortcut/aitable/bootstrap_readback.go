@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
@@ -97,17 +98,24 @@ func readCreatedTableEventually(rt *shortcut.RuntimeContext, baseID, tableID str
 	return table, fields, err
 }
 
-// retryCreatedTableRead repeats a read-only probe while the created table is
-// empty or reported missing; any other error stops immediately.
+// retryCreatedTableRead waits for visibility and allows one extra probe for
+// an inconclusive read failure after a successful create.
 func retryCreatedTableRead(ctx context.Context, tableID string, missing func(error) bool, read func() (bool, error)) error {
 	var lastErr error
+	retriedReadFailure := false
 	for attempt := 0; attempt <= len(createdTableReadbackDelays); attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		done, err := read()
-		if done || (err != nil && !missing(err)) {
+		if done {
 			return err
+		}
+		if err != nil && !missing(err) {
+			if retriedReadFailure || !shouldRecheckCreatedTableRead(err) {
+				return err
+			}
+			retriedReadFailure = true
 		}
 		lastErr = err
 		if attempt == len(createdTableReadbackDelays) {
@@ -124,4 +132,22 @@ func retryCreatedTableRead(ctx context.Context, tableID string, missing func(err
 		return lastErr
 	}
 	return fmt.Errorf("created tableId %s is still not readable after %d reads; resume verification without recreating the table", tableID, len(createdTableReadbackDelays)+1)
+}
+
+func shouldRecheckCreatedTableRead(err error) bool {
+	var typed *apperrors.Error
+	if errors.As(err, &typed) {
+		if typed.RetryableSet && !typed.Retryable {
+			return false
+		}
+		// The gateway can return only success=false, without the underlying
+		// error code. A single exact-ID read can confirm the existing write.
+		if typed.Category == apperrors.CategoryAPI && typed.Reason == "business_error" &&
+			typed.ServerDiag.ServerErrorCode == "" && typed.ServerDiag.ErrorType == "" {
+			return true
+		}
+	}
+	var cliErr *helpers.CLIError
+	return errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &cliErr) && cliErr.Code == helpers.CodeNetworkTimeout
 }

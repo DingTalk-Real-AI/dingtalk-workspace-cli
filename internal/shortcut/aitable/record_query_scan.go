@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 )
 
@@ -109,17 +110,6 @@ func (policy recordQueryReadPolicy) validateEmptyPage(data map[string]any, recor
 	if !found && !legacyEmpty {
 		return nil // The existing missing-records guard reports this shape.
 	}
-	total, hasTotal, err := recordQueryEmptyMetadata(data)
-	if err != nil {
-		return err
-	}
-	if !hasTotal && state.hasTotal && state.total != nil {
-		total, err = recordQueryEmptyCount(state.total)
-		if err != nil {
-			return err
-		}
-		hasTotal = true
-	}
 	hasMore := responseHasMore(data)
 	if legacyEmpty && (hasMore || responseCursor(data) != "") {
 		return recordQueryInconsistentEmpty("legacy empty response advertises more data")
@@ -130,7 +120,11 @@ func (policy recordQueryReadPolicy) validateEmptyPage(data map[string]any, recor
 	initialCursor, _ := state.query["cursor"].(string)
 	fromFirstPage := strings.TrimSpace(initialCursor) == ""
 	verifiedZero := false
-	if hasTotal {
+	if state.total != nil {
+		total, err := recordQueryEmptyCount(state.total)
+		if err != nil {
+			return err
+		}
 		if !hasMore && fromFirstPage && total != int64(state.fetched) {
 			return recordQueryInconsistentEmpty("empty terminal response contradicts totalCount")
 		}
@@ -142,46 +136,25 @@ func (policy recordQueryReadPolicy) validateEmptyPage(data map[string]any, recor
 	return nil
 }
 
-// recordQueryEmptyMetadata validates the same envelope containers used by the
-// pager. Malformed pagination values or conflicting totals cannot prove that an
-// empty response is a terminal page. Null optional cursors remain compatible.
-func recordQueryEmptyMetadata(data map[string]any) (int64, bool, error) {
-	for _, key := range []string{"hasMore", "nextCursor", "next_cursor", "cursor"} {
-		if value, present := data[key]; present && value != nil {
-			_, valid := value.(string)
-			if key == "hasMore" {
-				_, valid = value.(bool)
-			}
-			if !valid {
-				return 0, false, recordQueryInconsistentEmpty("empty response has invalid pagination metadata")
-			}
-		}
-	}
-	var total int64
-	raw, hasTotal := data["totalCount"]
-	hasTotal = hasTotal && raw != nil
-	if hasTotal {
-		var err error
-		total, err = recordQueryEmptyCount(raw)
-		if err != nil {
-			return 0, false, err
-		}
-	}
-	for _, key := range []string{"data", "result", "pagination", "page"} {
-		if nested, ok := data[key].(map[string]any); ok {
-			count, present, err := recordQueryEmptyMetadata(nested)
-			if err != nil {
-				return 0, false, err
-			}
-			if present {
-				if hasTotal && count != total {
-					return 0, false, recordQueryInconsistentEmpty("empty response has conflicting totalCount values")
+// Keep the first non-null total across pages, including when later pages omit
+// metadata. Preserve the raw value for the existing shortcut receipt.
+func (state *recordQueryReadState) observeTotals(data map[string]any, empty bool) error {
+	return helpers.WalkRecordQueryMetadata(data, func(meta map[string]any) error {
+		raw, present := meta["totalCount"]
+		if present && state.total == nil {
+			state.total, state.hasTotal = raw, true
+		} else if raw != nil {
+			first, err := recordQueryEmptyCount(state.total)
+			current, currentErr := recordQueryEmptyCount(raw)
+			if err != nil || currentErr != nil || first != current {
+				if empty {
+					return recordQueryInconsistentEmpty("empty response has conflicting totalCount values")
 				}
-				total, hasTotal = count, true
+				return recordQueryInconsistentTotal("response has conflicting totalCount values")
 			}
 		}
-	}
-	return total, hasTotal, nil
+		return nil
+	})
 }
 
 // recordQueryEmptyCount accepts only finite nonnegative integer counts, using
@@ -197,9 +170,18 @@ func recordQueryEmptyCount(raw any) (int64, error) {
 // recordQueryInconsistentEmpty reports an integrity failure without publishing
 // any accumulated rows or manufacturing a continuation cursor for the caller.
 func recordQueryInconsistentEmpty(message string) error {
+	return recordQueryIntegrityError("record_query_inconsistent_empty_response", message)
+}
+
+func recordQueryInconsistentTotal(message string) error {
+	return recordQueryIntegrityError("record_query_inconsistent_total", message)
+}
+
+// Pagination contradictions are upstream errors even on nonempty pages.
+func recordQueryIntegrityError(reason, message string) error {
 	return apperrors.NewAPI("query_records: "+message,
 		apperrors.WithOperation("aitable.query_records"),
-		apperrors.WithReason("record_query_inconsistent_empty_response"),
+		apperrors.WithReason(reason),
 		apperrors.WithRetryable(false),
 		apperrors.WithDetails(map[string]any{"discard_previous_results": true}),
 	)

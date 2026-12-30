@@ -111,6 +111,77 @@ func TestCrossPlatformCoverageBootstrapReadbackWaitHonorsCancellation(t *testing
 	}
 }
 
+func TestCrossPlatformCoverageTableBootstrapRechecksInconclusiveReadOnce(t *testing.T) {
+	opaqueFailure := apperrors.NewAPI("business error: success=false", apperrors.WithReason("business_error"))
+	rejectedFailure := apperrors.NewAPI("business error: success=false", apperrors.WithReason("business_error"),
+		apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: "403"}), apperrors.WithRetryable(false))
+	table := upsertByKeyStep{text: `{"tables":[{"tableId":"t"}]}`}
+	fields := upsertByKeyStep{text: `{"fields":[]}`}
+	for _, tc := range []struct {
+		name     string
+		reads    []upsertByKeyStep
+		wantErr  error
+		readTool string
+	}{
+		{name: "table business error", reads: []upsertByKeyStep{{err: opaqueFailure}, table, fields}, readTool: "get_tables"},
+		{name: "fields deadline", reads: []upsertByKeyStep{table, {err: context.DeadlineExceeded}, fields}, readTool: "get_fields"},
+		{name: "failure persists", reads: []upsertByKeyStep{{err: opaqueFailure}, {err: opaqueFailure}}, wantErr: opaqueFailure, readTool: "get_tables"},
+		{name: "definite rejection", reads: []upsertByKeyStep{{err: rejectedFailure}}, wantErr: rejectedFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testseam.Swap(t, &bootstrapReadbackWait, func(context.Context, time.Duration) error { return nil })
+			caller := &upsertByKeyCaller{steps: append([]upsertByKeyStep{{text: `{"tableId":"t"}`}}, tc.reads...)}
+			out, err := runAITableCompositeCLI(t, caller, "+table-bootstrap",
+				"--base-id", "b", "--name", "任务", "--fields", "[]", "--yes")
+			if !errors.Is(err, tc.wantErr) || tc.wantErr == nil && !strings.Contains(out, `"status": "verified"`) {
+				t.Fatalf("output = %s, error = %v, want %v", out, err, tc.wantErr)
+			}
+			if len(caller.calls) != len(tc.reads)+1 || caller.calls[0].tool != "create_table" {
+				t.Fatalf("unexpected calls: %#v", caller.calls)
+			}
+			rechecks := 0
+			for _, call := range caller.calls[1:] {
+				if call.tool != "get_tables" && call.tool != "get_fields" {
+					t.Fatalf("readback dispatched a write: %#v", call)
+				}
+				if call.tool == tc.readTool {
+					rechecks++
+				}
+			}
+			if tc.readTool != "" && rechecks != 2 {
+				t.Fatalf("%s called %d times, want two: %#v", tc.readTool, rechecks, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageTableBootstrapDistinguishesCreateRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, reason, code string
+		callError                   error
+	}{
+		{"definite rejection", `{"status":"error","error":{"type":"USER_ERROR","code":"InvalidArgument","message":"Write response unavailable","retryable":false}}`, "invalid_argument", "InvalidArgument", nil},
+		{"generic failure", `{"status":"error","error":{"code":"CREATE_TABLE_ERROR","message":"InvalidArgument"}}`, "aitable_composite_unknown", "", nil},
+		{"missing ID", `{"status":"success","data":{}}`, "aitable_composite_unknown", "", nil},
+		{"lost response", "", "aitable_composite_unknown", "", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: tc.payload, err: tc.callError}}}
+			out, err := runAITableCompositeCLI(t, caller, "+table-bootstrap",
+				"--base-id", "b", "--name", "任务", "--fields", "[]", "--yes")
+			var typed *apperrors.Error
+			if out != "" || !errors.As(err, &typed) || typed.Reason != tc.reason ||
+				typed.ServerDiag.ServerErrorCode != tc.code || typed.Retryable {
+				t.Fatalf("unexpected result: output=%q error=%#v", out, err)
+			}
+			_, hasRecovery := typed.Details["result"]
+			if hasRecovery != (tc.code == "") || len(caller.calls) != 1 || caller.calls[0].tool != "create_table" {
+				t.Fatalf("unexpected recovery or tool calls: details=%#v calls=%#v", typed.Details, caller.calls)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageBootstrapCancellationStopsReadbackWithoutRecreating(t *testing.T) {
 	for _, command := range []string{"+base-bootstrap", "+table-bootstrap"} {
 		for _, stage := range []string{"after create", "during wait"} {

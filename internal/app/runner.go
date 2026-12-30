@@ -231,6 +231,7 @@ func (r *runtimeRunner) ResolveToolProduct(ctx context.Context, productIDs []str
 	}
 	checked := make([]string, 0, len(productIDs))
 	discoveryFailures := make([]string, 0, len(productIDs))
+	var loginRequired error
 	for _, productID := range productIDs {
 		productID = strings.TrimSpace(productID)
 		if productID == "" {
@@ -241,6 +242,12 @@ func (r *runtimeRunner) ResolveToolProduct(ctx context.Context, productIDs []str
 		if err != nil {
 			var typed *apperrors.Error
 			if errors.As(err, &typed) && typed.Reason == "endpoint_not_resolved" {
+				continue
+			}
+			// A missing local login precedes tools/list. Keep trying compatible
+			// products, but do not turn a login failure into a discovery outage.
+			if typed != nil && typed.Category == apperrors.CategoryAuth && typed.Reason == "not_authenticated" {
+				loginRequired = err
 				continue
 			}
 			discoveryFailures = append(discoveryFailures, fmt.Sprintf("%s: %v", productID, err))
@@ -258,6 +265,9 @@ func (r *runtimeRunner) ResolveToolProduct(ctx context.Context, productIDs []str
 			apperrors.WithOperation("tools/list"),
 			apperrors.WithReason("mcp_tool_discovery_failed"),
 		)
+	}
+	if loginRequired != nil {
+		return "", loginRequired
 	}
 	return "", apperrors.NewDiscovery(
 		fmt.Sprintf("tool %q is not exposed by compatible MCP products %v", toolName, checked),

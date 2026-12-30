@@ -90,6 +90,10 @@ func publishResponse(cmd *cobra.Command, path string, result *contract.ResultSpe
 	shape := output.ActiveContract(cmd)
 	if shape == output.ContractLegacy {
 		result, page = legacyResponse(path)
+	} else if path == "aitable +form-submit" {
+		// The leaf declares a root-level composite and a keyed data envelope
+		// as separate alternatives. No single envelope or path fits both.
+		return result, page
 	} else if result != nil {
 		result = new(*result)
 		result.DataRootPath = "data"

@@ -18,6 +18,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/responsecheck"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
@@ -69,7 +70,8 @@ const aitableFormShareConfigProperties = `
     "authTypeCode":{"type":["integer","null"],"description":"填写权限：0 企业内、1 钉钉登录用户、2 指定成员、6 免登录，3/4/5 为教育业务"},
     "authData":{"type":["string","null"],"description":"公开成员 JSON；用户身份为 userId/corpId，其他成员保留 id/corpId；不能直接作为 userId 列表写回；null 可能表示身份不可用，应检查 warnings"},
     "submitTimesLimit":{"type":["integer","null"],"description":"服务端生效的总提交次数上限，0 不限制，可能受服务端动态上限归一"},
-    "submitTimesUserLimit":{"type":["integer","null"],"description":"单用户提交限制 code：0 不限制、1 仅一次、2 每天一次、3 每周期一次"},
+    "submitTimesUserLimit":{"type":["integer","null"],"description":"单用户限制的频率。0 不限，1 总次数，2 每日，3 每收集期，4 每周，5 双周，6 每月，7 每季度，-1 未知。"},
+    "submitTimesUserLimitCount":{"type":["integer","null"],"description":"单用户在对应频率区间内的提交次数。null 或缺失表示未取得回读值。"},
     "formStartTime":{"type":["integer","null"],"description":"生效时间的毫秒时间戳；0 清除对应限制，null 表示未提供回读值"},
     "formEndTime":{"type":["integer","null"],"description":"失效时间的毫秒时间戳；0 清除对应限制，null 表示未提供回读值"},
     "anonymousSubmit":{"type":["boolean","null"],"description":"是否匿名填写，与免登录权限独立"},
@@ -418,11 +420,20 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 		requestArgs[key] = value
 	}
 	initialCursor, _ := requestArgs["cursor"].(string)
+	fromStart := strings.TrimSpace(initialCursor) == ""
+	shortPageLimit, _ := requestArgs["limit"].(int)
+	if shortPageLimit == 0 {
+		shortPageLimit = 100 // query_records 的服务端默认页大小。
+	}
+	if requestArgs["recordIds"] != nil {
+		shortPageLimit = 0 // 按 ID 读取不使用扫描分页规则。
+	}
 
 	effectivePageLimit := pageLimit
 	if pageLimit == 0 {
 		effectivePageLimit = paging.UnlimitedPageLimit
 	}
+	var scanTotal *int
 	seenRecords := map[string]bool{}
 	result := paging.FetchAll(ctx, func(ctx context.Context, cursor string) (paging.Page, error) {
 		if cursor == "" {
@@ -439,9 +450,16 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 		}
 		for _, content := range toolResult.Content {
 			if content.Type == "text" && strings.TrimSpace(content.Text) != "" {
-				page, err := parseRecordQueryPage(content.Text)
+				// 手动续读缺少游标之前的行数。有总数时不能仅凭短页确认结束。
+				page, err := parseRecordQueryPage(content.Text, shortPageLimit, fromStart || scanTotal == nil)
 				if err != nil {
 					return paging.Page{}, err
+				}
+				if shortPageLimit > 0 && page.TotalCount != nil {
+					if scanTotal != nil && *scanTotal != *page.TotalCount {
+						return paging.Page{StopReason: paging.StopInvalidPagination}, fmt.Errorf("query_records totalCount changed between pages")
+					}
+					scanTotal = page.TotalCount
 				}
 				for _, raw := range page.Records {
 					// parseRecordQueryPage has already validated every object.
@@ -464,6 +482,10 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 						return paging.Page{}, fmt.Errorf("record pagination repeated recordId; completeness cannot be established")
 					}
 					seenRecords[id] = true
+				}
+				// 从头扫描要求总数相等，续读时已读行数也不能超过全量总数。
+				if page.Exhausted && scanTotal != nil && (len(seenRecords) > *scanTotal || (fromStart && len(seenRecords) < *scanTotal)) {
+					page.Exhausted, page.StopReason = false, paging.StopMissingPagination
 				}
 				return page, nil
 			}
@@ -503,7 +525,7 @@ func recordQueryFetchAll(ctx context.Context, toolArgs map[string]any, pageLimit
 	return deps.Out.PrintJSON(map[string]any{"data": mergedData})
 }
 
-func parseRecordQueryPage(text string) (paging.Page, error) {
+func parseRecordQueryPage(text string, shortPageLimit int, allowShortPage bool) (paging.Page, error) {
 	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.UseNumber()
 	var response map[string]any
@@ -541,14 +563,29 @@ func parseRecordQueryPage(text string) (paging.Page, error) {
 	if page.StopReason == paging.StopMissingCursor || page.StopReason == paging.StopInvalidPagination {
 		return page, fmt.Errorf("query_records returned invalid pagination: %s", page.StopReason)
 	}
-	if explicitEmptyRecordQueryPage(response) && page.NextCursor == "" {
-		return paging.Page{Records: []any{}, Exhausted: true}, nil
+	var err error
+	if shortPageLimit > 0 {
+		err = WalkRecordQueryMetadata(response, func(meta map[string]any) error {
+			count, err := parseOptionalNonNegativeInt(meta["totalCount"])
+			if err != nil || count == nil {
+				return err
+			}
+			if page.TotalCount != nil && *page.TotalCount != *count {
+				return fmt.Errorf("conflicting values")
+			}
+			page.TotalCount = count
+			return nil
+		})
+	} else {
+		page.TotalCount, err = parseOptionalNonNegativeInt(payload["totalCount"])
 	}
-	totalCount, err := parseOptionalNonNegativeInt(payload["totalCount"])
 	if err != nil {
 		return paging.Page{}, fmt.Errorf("query_records totalCount: %w", err)
 	}
-	page.TotalCount = totalCount
+	if explicitEmptyRecordQueryPage(response) && page.NextCursor == "" {
+		page.Records, page.Exhausted, page.StopReason = []any{}, true, ""
+		return page, nil
+	}
 	rawRecords, exists := payload["records"]
 	if !exists {
 		if page.NextCursor != "" {
@@ -567,7 +604,47 @@ func parseRecordQueryPage(text string) (paging.Page, error) {
 	}
 
 	page.Records = records
+	if allowShortPage && page.StopReason == paging.StopMissingPagination && RecordQueryShortPage(response, shortPageLimit) {
+		page.Exhausted, page.StopReason = true, ""
+	}
 	return page, nil
+}
+
+// WalkRecordQueryMetadata 与 StringCursorPage 使用相同的分页容器，避免遗漏前页总数。
+// 不进入 records，用户字段中同名的 totalCount 不属于分页信息。
+func WalkRecordQueryMetadata(data map[string]any, visit func(map[string]any) error) error {
+	if err := visit(data); err != nil {
+		return err
+	}
+	for _, key := range []string{"data", "result", "pagination", "page"} {
+		if nested, ok := data[key].(map[string]any); ok {
+			if err := WalkRecordQueryMetadata(nested, visit); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// RecordQueryShortPage 仅在没有分页信号时识别 query_records 的成功末页。
+// MCP 对不足 limit 的扫描页（含零命中）不签发游标，网关序列化时会省略 null。
+// 只接受明确成功且 data 仅含 records 数组的回包，满页或存在其他分页证据时仍走原校验。
+func RecordQueryShortPage(response map[string]any, limit int) bool {
+	data, _ := response["data"].(map[string]any)
+	records, ok := data["records"].([]any)
+	if !ok || len(data) != 1 || len(records) >= limit || response["success"] != true || response["status"] != "success" {
+		return false
+	}
+	for _, key := range []string{"records", "result", "page", "pagination", "totalCount"} {
+		if _, present := response[key]; present {
+			return false
+		}
+	}
+	if raw := response["error"]; raw != nil {
+		detail, ok := raw.(map[string]any)
+		return ok && len(detail) == 0
+	}
+	return true
 }
 
 // explicitEmptyRecordQueryPage recognizes the service's reviewed zero-match
@@ -1553,6 +1630,7 @@ var aitableReadRetryTools = map[string]struct{}{
 	"list_comments":                 {},
 	"list_form_fields":              {},
 	"list_form_views":               {},
+	"list_my_form_submissions":      {},
 	"list_roles":                    {},
 	"list_workflows":                {},
 	"query_empty_records":           {},
@@ -6744,9 +6822,10 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 	formUpdateCmd := &cobra.Command{
 		Use:   "update",
 		Short: "更新表单配置",
-		Long: `更新表单整体配置（标题、描述）。
---title（或其等价别名 --name）和 --description 至少传入一项。
---title 与 --name 完全等价；同时传入时以 --title 优先。`,
+		Long: i18n.T(`更新表单整体配置（标题、描述）。
+--title（或其等价别名 --name）、--description 或 --clear-description=true 至少传入一项。
+--clear-description=true 清除填写页及已有分享配置的说明，与 --description 互斥。已有分享时检查 shareConfigSynced。
+--title 与 --name 完全等价；同时传入时以 --title 优先。`),
 		Example: `  dws aitable form update --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --title "员工信息收集"
   dws aitable form update --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --name "员工信息收集"
   dws aitable form update --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --description "请如实填写"`,
@@ -6760,8 +6839,13 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			}
 			title := resolveFormUpdateTitle(cmd)
 			description, _ := cmd.Flags().GetString("description")
-			if title == "" && description == "" {
-				return fmt.Errorf("--title (or --name) and --description must specify at least one")
+			descriptionSet := cmd.Flags().Changed("description")
+			clearDescription, _ := cmd.Flags().GetBool("clear-description")
+			if clearDescription && descriptionSet {
+				return apperrors.NewValidation(i18n.T("--description 与 --clear-description 互斥"))
+			}
+			if title == "" && description == "" && !clearDescription {
+				return apperrors.NewValidation(i18n.T("至少传入 --title（或 --name）、--description 或 --clear-description"))
 			}
 			toolArgs := map[string]any{
 				"baseId":  baseID,
@@ -6771,8 +6855,17 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if title != "" {
 				toolArgs["title"] = title
 			}
-			if description != "" {
+			// 省略时保留原说明。随标题传空串只清空填写页，不能转成会清除分享说明的 clearDescription。
+			if descriptionSet {
 				toolArgs["description"] = description
+			}
+			if clearDescription {
+				restore, err := prepareFormHelperWrite(cmd, "update_form_info", "clearDescription", "boolean")
+				if err != nil {
+					return err
+				}
+				defer restore()
+				toolArgs["clearDescription"] = true
 			}
 			return callAitableHelperToolContext(cmd.Context(), "update_form_info", toolArgs)
 		},
@@ -6789,6 +6882,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				PrimaryCLIPath: "aitable form update",
 			},
 			Description: "更新表单 title/name/description。 返回携带目标标识的对象访问链接；实际定位由 Web 页面处理。",
+			Parameters:  []contract.ParamDecl{{Name: "clear-description", Property: "clearDescription", InterfaceType: "boolean"}},
 			Result:      aitableNavigationResultSpec(false),
 			Interface:   aitableCompositeInterface("Reviewed unpinned remote adapter: this executable CLI wrapper calls a remote helper that is absent from the pinned MCP metadata snapshot; no single pinned semantically equivalent interface_ref can represent the command."),
 			Selection: contract.SelectionSpec{
@@ -6868,10 +6962,10 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 	formFieldListCmd := &cobra.Command{
 		Use:   "list",
 		Short: "列出表单字段",
-		Long: `列出指定表单视图当前可见的字段及其配置。
+		Long: i18n.T(`列出指定表单视图当前可见的字段及其配置。--purpose fill 按填写资格读取带版本的填写模型。
 返回每个字段的 fieldId、name、type、required、hidden、description。
 条件题仍返回；displayConditionStatus=available 时条件 null 或缺失表示无条件，unknown/unsupported/状态缺失不能证明无条件。
-注意：hidden=true 的字段不会出现在此返回（它们在表单中已隐藏）；如需查看全部字段请用 field get。`,
+注意：hidden=true 的字段不会出现在此返回（它们在表单中已隐藏）；如需查看全部字段请用 field get。`),
 		Example: `  dws aitable form field list --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateRequiredFlags(cmd, "table-id", "view-id"); err != nil {
@@ -6881,11 +6975,16 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "list_form_fields", map[string]any{
+			params := map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"viewId":  mustGetFlag(cmd, "view-id"),
-			})
+			}
+			purpose, _ := cmd.Flags().GetString("purpose")
+			if purpose == "" {
+				return callAitableHelperToolContext(cmd.Context(), "list_form_fields", params)
+			}
+			return ReadAitableFormFillModel(cmd.Context(), params, purpose)
 		},
 	}
 	DeclareLeafMetadata(formFieldListCmd, LeafSpec{
@@ -6898,11 +6997,12 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				CLIPath:        "aitable form field list",
 				PrimaryCLIPath: "aitable form field list",
 			},
-			Description: "列出表单字段/题目。",
+			Description: "列出管理视图字段，或以 --purpose fill 读取授权后的填写模型。",
+			Parameters:  []contract.ParamDecl{{Name: "purpose", Property: "purpose", InterfaceType: "string"}},
 			Interface:   aitableCompositeInterface("Reviewed unpinned remote adapter: this executable CLI wrapper calls a remote helper that is absent from the pinned MCP metadata snapshot; no single pinned semantically equivalent interface_ref can represent the command."),
 			Selection: contract.SelectionSpec{
 				AgentSummary: "列出表单字段/题目。",
-				UseWhen:      []string{"管理表单题目显隐或属性前先列出字段时"},
+				UseWhen:      []string{"管理表单题目显隐或属性前先列出字段时", "仅有表单填写资格、需要可填写题目和版本时传 --purpose fill"},
 				AvoidWhen:    []string{"更新属性用 form field update；隐藏用 hide"},
 				Examples:     []string{"dws aitable form field list --base-id <BASE_ID> --table-id <TABLE_ID> --view-id <VIEW_ID>"},
 			},
@@ -6916,11 +7016,12 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 	formFieldUpdateCmd := NewLeafCommand(LeafSpec{
 		Use:   "update",
 		Short: "更新表单字段",
-		Long: `更新表单字段必填、描述或条件显隐。至少传入一项更新。
+		Long: i18n.T(`更新表单字段必填、描述或条件显隐。至少传入一项更新。
+--clear-field-description=true 清除题目描述，与 --field-description 互斥。
 --display-condition 为单层 and/or 根与 eq [本表单单选字段ID,选项ID]，最多20条。
 --clear-display-condition=true 显式清除条件，与设置互斥，保留必填和固定隐藏。
 省略/null/false 不清除；不能用空对象代替清除。写后检查 verificationStatus 与 completedOperations。
-多项更新非原子；未验证时返回 partial_failure，只读核对，禁止自动重放。`,
+多项更新非原子；未验证时返回 partial_failure，只读核对，禁止自动重放。`),
 		Example: "  " + strings.Join(formFieldUpdateExamples, "\n  "),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateRequiredFlags(cmd, "table-id", "view-id", "field-id"); err != nil {
@@ -6947,7 +7048,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 		},
 		OutputRollout: output.RolloutUnifiedActive,
 		Safety:        aitableSafetyWrite(),
-		Constraints:   []LeafConstraint{{Kind: corecmd.Custom, Flags: []string{"required", "field-description", "display-condition", "clear-display-condition"}, Description: AitableFormFieldUpdateConstraint}},
+		Constraints:   []LeafConstraint{{Kind: corecmd.Custom, Flags: []string{"required", "field-description", "clear-field-description", "display-condition", "clear-display-condition"}, Description: AitableFormFieldUpdateConstraint}},
 		Flags: []LeafFlag{
 			{Name: "base-id", Kind: LeafString, Usage: "所属 Base ID (必填)"},
 			{Name: "table-id", Kind: LeafString, Usage: "所属 Table ID (必填)"},
@@ -6955,6 +7056,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			{Name: "field-id", Kind: LeafString, Usage: "目标字段 ID（通过 form field list 获取）(必填)"},
 			{Name: "required", Kind: LeafString, Usage: "设置字段在表单中的必填状态 (true/false，可选)；" + AitableFormFieldUpdateConstraint},
 			{Name: "field-description", Kind: LeafString, Usage: "设置字段在表单中的描述文案（可选）；空字符串省略，纯空白报错；" + AitableFormFieldUpdateConstraint},
+			{Name: "clear-field-description", Kind: LeafBool, Usage: "显式清除题目描述；" + AitableFormFieldUpdateConstraint},
 			{Name: "display-condition", Kind: LeafString, Usage: "整体替换条件 JSON：单层 and/or、1至20个 eq [字段ID,选项ID]；" + AitableFormFieldUpdateConstraint},
 			{Name: "clear-display-condition", Kind: LeafBool, Usage: "显式清除条件（保留必填与固定隐藏）；" + AitableFormFieldUpdateConstraint},
 		},
@@ -6999,13 +7101,14 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableHelperToolContext(cmd.Context(), "update_form_field_hidden", map[string]any{
+			err = callAitableHelperToolContext(cmd.Context(), "update_form_field_hidden", map[string]any{
 				"baseId":  baseID,
 				"tableId": mustGetFlag(cmd, "table-id"),
 				"viewId":  mustGetFlag(cmd, "view-id"),
 				"fieldId": mustGetFlag(cmd, "field-id"),
 				"hidden":  hidden,
 			})
+			return AitableFormHideError(err)
 		},
 	}
 	DeclareLeafMetadata(formFieldHideCmd, LeafSpec{
@@ -7035,9 +7138,10 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 	formShareGetCmd := &cobra.Command{
 		Use:   "get",
 		Short: "获取表单分享配置",
-		Long: `读取指定视图当前的分享表单配置；该命令只诊断，不修改 CP。
+		Long: i18n.T(`读取指定视图当前的分享表单配置；该命令只诊断，不修改 CP。
 返回 enabled、status、shareFormUuid、formCover、formName 等服务端真实信息。
-若该视图尚未开启分享表单，enabled=false、status=0。`,
+单用户频率见 submitTimesUserLimit，次数见 submitTimesUserLimitCount。次数为空或缺失表示未取得回读值。
+若该视图尚未创建分享配置，enabled=false、status=0。`),
 		Example: `  dws aitable form share get --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateRequiredFlags(cmd, "table-id", "view-id"); err != nil {
@@ -7069,11 +7173,11 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				CLIPath:        "aitable form share get",
 				PrimaryCLIPath: "aitable form share get",
 			},
-			Description: "获取表单分享配置及服务端真实 UUID、状态和封面。",
+			Description: "获取表单分享配置，包括当前分享状态、填写链接及提交频率和次数。",
 			Interface:   aitableCompositeInterface("Reviewed unpinned remote adapter: this executable CLI wrapper calls a remote helper that is absent from the pinned MCP metadata snapshot; no single pinned semantically equivalent interface_ref can represent the command."),
 			Selection: contract.SelectionSpec{
-				AgentSummary: "获取表单分享配置及服务端真实 UUID、状态和封面。",
-				UseWhen:      []string{"查看表单是否已分享，或诊断 shareFormUuid、status、formCover 时"},
+				AgentSummary: "读取表单分享状态、填写链接及提交频率和次数。",
+				UseWhen:      []string{"查看表单能否填写，或核对提交频率、每周期次数及当前封面时"},
 				AvoidWhen:    []string{"更新分享用 form share update"},
 				Examples:     []string{"dws aitable form share get --base-id <BASE_ID> --table-id <TABLE_ID> --view-id <VIEW_ID>"},
 			},
@@ -7101,7 +7205,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				return err
 			}
 			updatableFlags := []string{
-				"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit",
+				"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit", "submit-times-user-limit-count",
 				"form-start-time", "form-end-time", "form-name", "form-desc", "anonymous-submit",
 				"form-start-at", "form-end-at", "load-last-submit", "submit-record-view-mode", "reply-notice",
 				"share-uid-list", "form-cover", "form-cover-file", "form-cover-resource-id",
@@ -7141,8 +7245,9 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			}
 			for name, property := range map[string]string{
 				"auth-type-code": "authTypeCode", "submit-times-limit": "submitTimesLimit",
-				"submit-times-user-limit": "submitTimesUserLimit",
-				"submit-record-view-mode": "submitRecordViewMode",
+				"submit-times-user-limit":       "submitTimesUserLimit",
+				"submit-times-user-limit-count": "submitTimesUserLimitCount",
+				"submit-record-view-mode":       "submitRecordViewMode",
 			} {
 				if cmd.Flags().Changed(name) {
 					value, _ := cmd.Flags().GetInt(name)
@@ -7215,6 +7320,7 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 				{Name: "auth-data", Property: "authData"},
 				{Name: "submit-times-limit", Property: "submitTimesLimit", InterfaceType: "number"},
 				{Name: "submit-times-user-limit", Property: "submitTimesUserLimit", InterfaceType: "number"},
+				{Name: "submit-times-user-limit-count", Property: "submitTimesUserLimitCount", InterfaceType: "number"},
 				{Name: "form-start-time", Property: "formStartTime", InterfaceType: "number"},
 				{Name: "form-end-time", Property: "formEndTime", InterfaceType: "number"},
 				{Name: "form-start-at", Property: "formStartTime", Description: "带时区的 RFC3339 开始时间；与 --form-start-time 二选一"},
@@ -7329,8 +7435,8 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 		Use:   "submit",
 		Short: "提交已分享表单",
 		Long: `向已开启分享的表单提交一条记录。
---value 必须是以 fieldId 为 key 的 JSON 对象字符串，字段值格式与 record create 相同。
-提交前请先用 form share get 确认表单分享已开启。`,
+--value ` + AitableFormSubmitValueDescription + `
+显式 --client-token 在发送前保存原键。结果未证实时使用 form submission-result 只读核对。`,
 		Example: `  dws aitable form submit --base-id BASE_ID --table-id TABLE_ID --view-id VIEW_ID --value '{"fldName":"张三"}'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateRequiredFlags(cmd, "table-id", "view-id", "value"); err != nil {
@@ -7344,14 +7450,36 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			if err != nil {
 				return err
 			}
-			return callAitableToolContext(cmd.Context(), "submit_form", map[string]any{
+			if cmd.Flags().Changed("client-token") {
+				return RunAitableKeyedFormSubmit(cmd, FormSubmissionScope{BaseID: baseID, TableID: mustGetFlag(cmd, "table-id"),
+					ViewID: mustGetFlag(cmd, "view-id"), ClientToken: mustGetFlag(cmd, "client-token")}, value)
+			}
+			params := map[string]any{
 				"baseId": baseID, "tableId": mustGetFlag(cmd, "table-id"),
 				"viewId": mustGetFlag(cmd, "view-id"), "value": value,
-			})
+			}
+			if preview, dryRun := aitableUnifiedDryRunResult("submit_form", params); dryRun {
+				return output.StoreResult(cmd.Context(), preview)
+			}
+			raw, err := CallMCPToolDataOnServer(cmd.Context(), "aitable", "submit_form", params)
+			if err != nil {
+				refusal, _ := ClassifyAitableFormSubmitError(err)
+				return refusal
+			}
+			receipt, ok := raw.(map[string]any)
+			if !ok {
+				return apperrors.NewInternal(i18n.T("aitable/submit_form 返回值不是 JSON 对象"))
+			}
+			data := receipt["data"]
+			if data == nil && receipt["status"] != "success" && receipt["success"] != true {
+				return apperrors.NewInternal(i18n.T("aitable/submit_form 缺少提交回执"))
+			}
+			// Legacy gateways may acknowledge the write without returning a row.
+			return output.StoreResult(cmd.Context(), output.Success(data, output.WithLegacyMCPSuccessFields()))
 		},
 	}
 	DeclareLeafMetadata(formSubmitCmd, LeafSpec{
-		Safety: aitableSafetyCreate(),
+		Safety: aitableSafetyCreate(), OutputRollout: output.RolloutUnifiedActive,
 		Contract: LeafContract{
 			Identity: contract.ToolIdentitySpec{
 				ProductID: "aitable", Name: "form_submit", CanonicalPath: "aitable.form_submit",
@@ -7359,14 +7487,17 @@ locked 为 true 表示视图已锁定，false 表示未锁定。`,
 			},
 			Description: "向已分享表单提交一条记录。",
 			Interface:   aitableMCPInterface("submit_form"),
-			Result:      aitableSubmitFormResultSpec(),
+			Result:      withAitableFormSubmissionPending(aitableSubmitFormResultSpec()),
 			Selection: contract.SelectionSpec{
 				AgentSummary: "向已分享表单提交一条记录。",
 				UseWhen:      []string{"需要模拟填写者向已发布分享表单提交数据时"},
 				AvoidWhen:    []string{"后台直接写记录用 record create；未开启分享时先用 form share update"},
 				Examples:     []string{"dws aitable form submit --base-id <BASE_ID> --table-id <TABLE_ID> --view-id <VIEW_ID> --value '{\"<FIELD_ID>\":\"值\"}'"},
 			},
-			Parameters: []contract.ParamDecl{{Name: "value", InterfaceType: "string"}},
+			Parameters: []contract.ParamDecl{
+				{Name: "value", InterfaceType: "string", Description: AitableFormSubmitValueDescription},
+				{Name: "client-token", Property: "clientToken", InterfaceType: "string"},
+			},
 		},
 	})
 
@@ -10120,12 +10251,14 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	formUpdateCmd.Flags().String("view-id", "", "目标表单视图 ID (必填)")
 	formUpdateCmd.Flags().String("title", "", "表单标题（与 --name 等价，二选一）")
 	formUpdateCmd.Flags().String("name", "", "表单标题（与 --title 等价）")
-	formUpdateCmd.Flags().String("description", "", "表单描述")
+	formUpdateCmd.Flags().String("description", "", i18n.T("填写页说明。更新标题时省略则保留原值，随有效标题传空字符串只清空填写页说明"))
+	formUpdateCmd.Flags().Bool("clear-description", false, i18n.T("显式清除填写页及已有分享配置的说明，与 --description 互斥"))
 	// form questions create/delete keep the same flag surface as field create/delete,
 	// but must not share flag pointers: field create ParamDecl annotates --fields as
 	// required+array, and sharing would leak that into form_questions_create and break
 	// merge-base schema-compatibility (fields was optional / no interface_type there).
 	formQuestionsCreateCmd.Flags().String("base-id", "", "Base ID（通过 base list 获取）(必填)")
+	declareAitableCreateWaitFlags(formQuestionsCreateCmd)
 	formQuestionsCreateCmd.Flags().String("table-id", "", "Table ID（通过 base get 获取）(必填)")
 	formQuestionsCreateCmd.Flags().String("fields", "", "待新增字段列表 JSON 数组，至少包含 1 个字段，单次最多 15 个。系统会按数组顺序依次创建，返回结果顺序与入参保持一致，并逐项标明成功/失败状态。若是单个字段可直接使用 --name/--type/--config")
 	formQuestionsCreateCmd.Flags().String("name", "", "要创建的单字段名称（与 --type 配合使用，替代 --fields）")
@@ -10142,6 +10275,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	formFieldListCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	formFieldListCmd.Flags().String("table-id", "", "所属 Table ID (必填)")
 	formFieldListCmd.Flags().String("view-id", "", "目标表单视图 ID (必填)")
+	formFieldListCmd.Flags().String("purpose", "", i18n.T("fill 按填写资格读取填写模型；省略沿用管理列表"))
 	formFieldHideCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	formFieldHideCmd.Flags().String("table-id", "", "所属 Table ID (必填)")
 	formFieldHideCmd.Flags().String("view-id", "", "目标表单视图 ID (必填)")
@@ -10161,7 +10295,8 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	formShareUpdateCmd.Flags().Int("auth-type-code", 0, "授权类型 code：0 企业内成员，1 钉钉用户，2 指定成员，6 免登录，3/4/5 为教育业务")
 	formShareUpdateCmd.Flags().String("auth-data", "", "指定成员：当前组织 userId，逗号分隔，1-100 人；不接受内部 uid；非指定成员模式可显式传空字符串清除残留授权，未传保持原值")
 	formShareUpdateCmd.Flags().Int("submit-times-limit", 0, "所有人合计提交次数上限，0 通常表示不限制")
-	formShareUpdateCmd.Flags().Int("submit-times-user-limit", 0, "单用户提交限制 code：0 不限制，1 仅一次，2 每天一次，3 每周期一次")
+	formShareUpdateCmd.Flags().Int("submit-times-user-limit", 0, i18n.T("单用户频率：0 不限，1 总次数，2 每日，3 每收集期，4 每周，5 双周，6 每月，7 每季度"))
+	formShareUpdateCmd.Flags().Int("submit-times-user-limit-count", 0, i18n.T("对应区间每人可提交的次数，非负整数；0 清除限制并将频率设为 0，省略保留"))
 	formShareUpdateCmd.Flags().Int64("form-start-time", 0, "表单生效时间，毫秒时间戳")
 	formShareUpdateCmd.Flags().Int64("form-end-time", 0, "表单失效时间，毫秒时间戳")
 	formShareUpdateCmd.Flags().String("form-start-at", "", "表单生效时间，带时区的 RFC3339（如 2026-09-22T09:00:00+08:00）")
@@ -10184,7 +10319,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 		Kind:         corecmd.AtLeastOne,
 		PresenceOnly: true,
 		Flags: []string{
-			"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit",
+			"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit", "submit-times-user-limit-count",
 			"form-start-time", "form-end-time", "form-name", "form-desc", "anonymous-submit",
 			"form-start-at", "form-end-at", "load-last-submit", "reply-notice", "share-uid-list",
 			"submit-record-view-mode", "form-cover", "form-cover-file", "form-cover-resource-id",
@@ -10203,11 +10338,12 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	formSubmitCmd.Flags().String("base-id", "", "所属 Base ID (必填)")
 	formSubmitCmd.Flags().String("table-id", "", "所属 Table ID (必填)")
 	formSubmitCmd.Flags().String("view-id", "", "已开启分享的表单视图 ID (必填)")
-	formSubmitCmd.Flags().String("value", "", "表单值 JSON 对象字符串，key 必须为 fieldId (必填)")
+	formSubmitCmd.Flags().String("value", "", AitableFormSubmitValueDescription+"（必填）")
+	formSubmitCmd.Flags().String("client-token", "", i18n.T("原请求键，能力可用时发送前保存，结果不明时复用"))
 	formFieldCmd.AddCommand(formFieldListCmd, formFieldUpdateCmd, formFieldHideCmd)
 	formShareCmd.AddCommand(formShareGetCmd, formShareUpdateCmd, formShareNotifyCmd)
 	formQuestionsCmd.AddCommand(formQuestionsCreateCmd, formQuestionsDeleteCmd)
-	formCmd.AddCommand(formListCmd, formGetCmd, formCreateCmd, formDeleteCmd, formUpdateCmd, formSubmitCmd, formFieldCmd, formShareCmd, formQuestionsCmd)
+	formCmd.AddCommand(formListCmd, formGetCmd, formCreateCmd, formDeleteCmd, formUpdateCmd, formSubmitCmd, newAitableFormSubmissionResultCommand(), newAitableFormSubmissionsCommand(), formFieldCmd, formShareCmd, formQuestionsCmd)
 
 	// workflow
 	workflowCreateCmd.Flags().String("base-id", "", "目标 Base ID (必填)")

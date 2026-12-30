@@ -84,6 +84,9 @@ func TestCrossPlatformCoverageCommandMetadataSources(t *testing.T) {
 		}
 	}
 	output.SetCommandRollout(cmd, output.RolloutUnifiedActive)
+	if r, _ := publishResponse(cmd, "aitable +form-submit", result, nil); r.EnvelopeShape != "" || r.DataRootPath != "" || !reflect.DeepEqual(r.DataSchema, result.DataSchema) {
+		t.Fatalf("mixed form receipts must retain their own paths: %+v", r)
+	}
 	if r, _ := publishResponse(cmd, "demo blank", nil, nil); r != nil {
 		t.Fatal("invented result")
 	}

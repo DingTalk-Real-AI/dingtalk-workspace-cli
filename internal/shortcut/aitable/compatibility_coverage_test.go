@@ -150,7 +150,7 @@ func TestCrossPlatformCoverageShareFormShortcutMatchesPublishedSchema(t *testing
 		"aitable", "+form-share-update",
 		"--base-id", "base-smoke", "--table-id", "table-smoke", "--view-id", "view-smoke",
 		"--enabled", "false", "--auth-type-code=2", "--auth-data=u1,u2",
-		"--submit-times-limit=0", "--submit-times-user-limit=3",
+		"--submit-times-limit=0", "--submit-times-user-limit=4", "--submit-times-user-limit-count=2",
 		"--form-start-time=1788307200000", "--form-end-time=1788393600000",
 		"--form-name", "活动报名", "--form-desc", "请填写", "--anonymous-submit", "true",
 		"--load-last-submit", "false", "--reply-notice", "true", "--share-uid-list=u1,u2", "--yes",
@@ -166,7 +166,7 @@ func TestCrossPlatformCoverageShareFormShortcutMatchesPublishedSchema(t *testing
 	}
 	expected := map[string]any{
 		"enabled": false, "authTypeCode": 2, "authData": "u1,u2",
-		"submitTimesLimit": 0, "submitTimesUserLimit": 3,
+		"submitTimesLimit": 0, "submitTimesUserLimit": 4, "submitTimesUserLimitCount": 2,
 		"formStartTime": 1788307200000, "formEndTime": 1788393600000,
 		"formName": "活动报名", "formDesc": "请填写", "anonymousSubmit": true,
 		"loadLastSubmit": false, "replyNotice": true, "shareUidList": "u1,u2",

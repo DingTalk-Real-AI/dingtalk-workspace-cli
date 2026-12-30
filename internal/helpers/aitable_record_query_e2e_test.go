@@ -119,6 +119,61 @@ func TestCrossPlatformCoverageRecordQueryCLICompletesOnSuccessfulEmptyTrailingPa
 	}
 }
 
+func TestCrossPlatformCoverageRecordQueryCLIOmittedTerminalCursor(t *testing.T) {
+	const empty = `{"success":true,"status":"success","data":{"records":[]},"error":{}}`
+	const hit = `{"success":true,"status":"success","data":{"records":[{"recordId":"r"}]}}`
+	for _, tc := range []struct {
+		name  string
+		steps []recordQueryE2EStep
+		flags []string
+		want  string
+	}{
+		{"zero", []recordQueryE2EStep{recordQueryTextStep(empty)}, nil, `"fetchedCount": 0`},
+		{"short", []recordQueryE2EStep{recordQueryTextStep(hit)}, []string{"--limit", "3"}, `"recordId": "r"`},
+		{"empty tail", []recordQueryE2EStep{
+			recordQueryTextStep(`{"data":{"records":[{"recordId":"r"}],"nextCursor":"c"}}`), recordQueryTextStep(empty),
+		}, []string{"--limit", "1"}, `"pages": 2`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &recordQueryE2ECaller{steps: tc.steps}
+			out, err := runRecordQueryCLI(t, caller, tc.flags...)
+			if err != nil || !strings.Contains(out, tc.want) || !strings.Contains(out, `"complete": true`) ||
+				!strings.Contains(out, `"hasMore": false`) || len(caller.calls) != len(tc.steps) {
+				t.Fatalf("out=%s err=%v calls=%v", out, err, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordQueryCLIScanTotals(t *testing.T) {
+	const short = `{"success":true,"status":"success","data":{"records":[{"recordId":"r2"}]}}`
+	const empty = `{"success":true,"status":"success","data":{"records":[]}}`
+	for _, tc := range []struct {
+		name, metadata, tail string
+		total                int
+		complete             bool
+	}{
+		{"root", `"totalCount":5`, short, 5, false},
+		{"nested empty", `"pagination":{"totalCount":5}`, empty, 5, false},
+		{"nested short", `"result":{"page":{"totalCount":5}}`, short, 5, false},
+		{"matched short", `"pagination":{"totalCount":2}`, short, 2, true},
+		{"matched empty", `"page":{"totalCount":1}`, empty, 1, true},
+		{"explicit end", `"totalCount":5`, `{"records":[{"recordId":"r2"}],"hasMore":false}`, 5, false},
+		{"legacy empty", `"page":{"totalCount":5}`, `{"success":true,"status":"success","data":{}}`, 5, false},
+		{"too many rows", `"totalCount":1`, short, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := fmt.Sprintf(`{"data":{"records":[{"recordId":"r1"}],"nextCursor":"c"},%s}`, tc.metadata)
+			caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{recordQueryTextStep(first), recordQueryTextStep(tc.tail)}}
+			out, err := runRecordQueryCLI(t, caller, "--limit", "2")
+			if err != nil || len(caller.calls) != 2 || !strings.Contains(out, fmt.Sprintf(`"complete": %t`, tc.complete)) ||
+				!strings.Contains(out, fmt.Sprintf(`"totalCount": %d`, tc.total)) {
+				t.Fatalf("out=%s err=%v calls=%v", out, err, caller.calls)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageRecordQueryCLIFailsClosedE2E(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -134,9 +189,29 @@ func TestCrossPlatformCoverageRecordQueryCLIFailsClosedE2E(t *testing.T) {
 		{name: "missing records with has more", steps: []recordQueryE2EStep{recordQueryTextStep(`{"data":{"hasMore":true}}`)}},
 		{name: "records wrong type", steps: []recordQueryE2EStep{recordQueryTextStep(`{"records":{}}`)}},
 		{name: "records null", steps: []recordQueryE2EStep{recordQueryTextStep(`{"records":null}`)}},
+		{name: "exact IDs are not scans", args: []string{"--record-ids", "r"}, steps: []recordQueryE2EStep{
+			recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[]}}`),
+		}},
+		{name: "conflicting total", steps: []recordQueryE2EStep{
+			recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[]},"totalCount":1}`),
+		}},
+		{name: "earlier total", steps: []recordQueryE2EStep{
+			recordQueryTextStep(`{"data":{"records":[],"nextCursor":"c","totalCount":1}}`),
+			recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[]}}`),
+		}},
+		{name: "error alongside success", steps: []recordQueryE2EStep{
+			recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[]},"error":{"code":"FAILED"}}`),
+		}},
 		{name: "record item wrong type", steps: []recordQueryE2EStep{recordQueryTextStep(`{"records":["bad"]}`)}},
 		{name: "trailing json", steps: []recordQueryE2EStep{recordQueryTextStep(`{"records":[]} {}`)}},
 		{name: "has more without cursor", steps: []recordQueryE2EStep{recordQueryTextStep(`{"records":[],"hasMore":true}`)}},
+		{name: "conflicting totals on one page", steps: []recordQueryE2EStep{
+			recordQueryTextStep(`{"page":{"totalCount":5},"data":{"records":[],"totalCount":0,"hasMore":false}}`),
+		}},
+		{name: "total changed across pages", steps: []recordQueryE2EStep{
+			recordQueryTextStep(`{"records":[{"recordId":"r1"}],"totalCount":5,"nextCursor":"c"}`),
+			recordQueryTextStep(`{"records":[],"pagination":{"totalCount":1,"hasMore":false}}`),
+		}},
 		{name: "invalid total", steps: []recordQueryE2EStep{recordQueryTextStep(`{"records":[],"totalCount":"many"}`)}},
 		{name: "first transport error", steps: []recordQueryE2EStep{{err: errors.New("offline")}}},
 		{
@@ -184,6 +259,25 @@ func TestCrossPlatformCoverageRecordQueryCLIFailsClosedE2E(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageRecordQueryCLIInitialCursorE2E(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		first    string
+		complete bool
+	}{
+		{"explicit end", `{"records":[{"id":"r1"}],"totalCount":8,"hasMore":false}`, true},
+		{"impossible total", `{"records":[{"id":"r1"}],"totalCount":0,"hasMore":false}`, false},
+		{"unknown offset", `{"records":[{"id":"r1"}],"pagination":{"totalCount":8,"nextCursor":"c"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
+				recordQueryTextStep(tc.first), recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[]}}`),
+			}}
+			out, err := runRecordQueryCLI(t, caller, "--cursor", "resume")
+			if err != nil || !strings.Contains(out, fmt.Sprintf(`"complete": %t`, tc.complete)) {
+				t.Fatalf("resume query = %q, %v", out, err)
+			}
+		})
+	}
 	caller := &recordQueryE2ECaller{steps: []recordQueryE2EStep{
 		recordQueryTextStep(`{"records":[],"hasMore":false}`),
 	}}

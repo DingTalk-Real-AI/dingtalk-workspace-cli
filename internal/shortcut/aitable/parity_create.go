@@ -5,12 +5,14 @@ package aitable
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitablenavigation"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
-	"strings"
-	"time"
 )
 
 // parityCompositeResultSpec describes shared composite receipts without assuming
@@ -134,7 +136,11 @@ func executeParityFieldCreate(rt *shortcut.RuntimeContext) error {
 		end := minInt(offset+15, len(fields))
 		batch := fields[offset:end]
 		receipt, writeErr := rt.CallMCPWriteDataStrict(serverMain, "create_fields", map[string]any{"baseId": base, "tableId": table, "fields": batch})
-		result.CompletedSteps = append(result.CompletedSteps, compositeStep{Index: len(result.CompletedSteps) + 1, Name: "create fields", Tool: "create_fields", Status: "unknown", Offset: offset, Count: len(batch), Result: receipt})
+		batchStatus := aitableprotocol.CreateFieldsBatchStatus(parityResponseObject(receipt))
+		if batchStatus == "" {
+			batchStatus = "unknown"
+		}
+		result.CompletedSteps = append(result.CompletedSteps, compositeStep{Index: len(result.CompletedSteps) + 1, Name: "create fields", Tool: "create_fields", Status: batchStatus, Offset: offset, Count: len(batch), Result: receipt})
 
 		returnedIDs, receiptErr := parityCreatedFieldIDs(receipt, batch)
 		if len(returnedIDs) > 0 {
@@ -149,6 +155,11 @@ func executeParityFieldCreate(rt *shortcut.RuntimeContext) error {
 			writeErr = nil
 		}
 		if writeErr != nil {
+			if batchStatus == "partial" || (batchStatus == "failed" && offset > len(resumeIDs)) {
+				result.Status = "partial_success"
+			} else if batchStatus == "failed" {
+				result.Status = "failed"
+			}
 			return compositeError(result, writeErr, false)
 		}
 		var actual []map[string]any

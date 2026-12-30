@@ -574,7 +574,7 @@ func TestCrossPlatformCoverageAitableShareFormPartialUpdateStaysTyped(t *testing
 	err := runAitableCoverageCommand(t, caller,
 		"form", "share", "update", "--base-id=b", "--table-id=t", "--view-id=v",
 		"--enabled=false", "--auth-type-code=2", "--auth-data=u1,u2",
-		"--submit-times-limit=0", "--submit-times-user-limit=3",
+		"--submit-times-limit=0", "--submit-times-user-limit=4", "--submit-times-user-limit-count=2",
 		"--form-start-time=1788307200000", "--form-end-time=1788393600000",
 		"--form-name=活动报名", "--form-desc=请填写", "--anonymous-submit=true",
 		"--load-last-submit=false", "--reply-notice=true", "--share-uid-list=u1,u2")
@@ -587,7 +587,7 @@ func TestCrossPlatformCoverageAitableShareFormPartialUpdateStaysTyped(t *testing
 	args := caller.calls[0].args
 	expected := map[string]any{
 		"enabled": false, "authTypeCode": 2, "authData": "u1,u2",
-		"submitTimesLimit": 0, "submitTimesUserLimit": 3,
+		"submitTimesLimit": 0, "submitTimesUserLimit": 4, "submitTimesUserLimitCount": 2,
 		"formStartTime": int64(1788307200000), "formEndTime": int64(1788393600000),
 		"formName": "活动报名", "formDesc": "请填写", "anonymousSubmit": true,
 		"loadLastSubmit": false, "replyNotice": true, "shareUidList": "u1,u2",

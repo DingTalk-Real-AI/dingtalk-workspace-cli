@@ -51,6 +51,13 @@ func TestCrossPlatformCoverageAitableCapabilityRouteSelection(t *testing.T) {
 			wantChecked: []string{"aitable"},
 		},
 		{
+			name:        "compatible product available after a missing login",
+			tools:       map[string][]transport.ToolDescriptor{"aitable-helper": {{Name: "create_role"}}},
+			failures:    map[string]error{"aitable": tokenResolutionError(authpkg.ErrTokenDataNotFound)},
+			wantProduct: "aitable-helper",
+			wantChecked: []string{"aitable", "aitable-helper"},
+		},
+		{
 			name: "legacy fallback after unified discovery failure",
 			tools: map[string][]transport.ToolDescriptor{
 				"aitable-helper": {{Name: "create_role"}},
@@ -87,6 +94,13 @@ func TestCrossPlatformCoverageAitableCapabilityRouteSelection(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageAitableCapabilityRouteFailsClosed(t *testing.T) {
+	login := tokenResolutionError(authpkg.ErrTokenDataNotFound)
+	testseam.Swap(t, &runnerListProductTools, func(_ *runtimeRunner, _ context.Context, _, _, _ string) ([]transport.ToolDescriptor, error) {
+		return nil, login
+	})
+	if product, err := (&runtimeRunner{}).ResolveToolProduct(t.Context(), []string{"aitable-helper", "aitable"}, "update_form_info"); product != "" || err != login || apperrors.ExitCode(err) != 2 {
+		t.Fatalf("lost login failure before form write: %q %v", product, err)
+	}
 	wantErr := errors.New("tools/list unavailable")
 	testseam.Swap(t, &runnerListProductTools, func(_ *runtimeRunner, _ context.Context, _, _, _ string) ([]transport.ToolDescriptor, error) {
 		return nil, wantErr

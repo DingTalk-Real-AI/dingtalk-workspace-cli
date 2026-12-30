@@ -167,7 +167,7 @@ func TestPlatformCoverageBatchesWindowsHelpersListAndCleanupTolerance(t *testing
 		base := t.TempDir()
 		workDir = filepath.Join(base, "work")
 		fakeBin = filepath.Join(base, "bin")
-		gotmp = filepath.Join(base, "gotmp")
+		gotmp = filepath.Join(base, "go tmp")
 		ledger = filepath.Join(base, "go.log")
 		profile = filepath.Join(base, "coverage.txt")
 		for _, dir := range []string{filepath.Join(workDir, "internal/helpers"), fakeBin, gotmp} {
@@ -215,16 +215,36 @@ case "$1" in
 			cat > "$out_bin" <<'EOF'
 #!/bin/sh
 set -eu
-printf 'HELPERS_LIST_EXEC %s\n' "$*" >> "$FAKE_GO_LEDGER"
-if [ "${FAKE_MODE:-}" = "list-fail" ]; then
-	printf 'testmain list failure\n' >&2
-	exit 8
+case "$PWD" in */internal/helpers) ;; *) exit 91 ;; esac
+if read -r input; then exit 92; fi
+if [ "${1#-test.list=}" != "$1" ]; then
+	printf 'HELPERS_LIST_EXEC %s\n' "$*" >> "$FAKE_GO_LEDGER"
+	if [ "${FAKE_MODE:-}" = "list-fail" ]; then
+		printf 'testmain list failure\n' >&2
+		exit 8
+	fi
+	awk 'BEGIN { for (i=1;i<=100;i++) print "TestCrossPlatformCoverageCase" i }'
+	printf 'TestCrossPlatformCoverageOne\nTestAllShortcutsTwo\n'
+	exit 0
 fi
-printf 'TestCrossPlatformCoverageOne\nTestAllShortcutsTwo\n'
+printf 'HELPERS_BATCH_EXEC %s\n' "$*" >> "$FAKE_GO_LEDGER"
+for arg in "$@"; do
+	case "$arg" in -test.coverprofile=*) profile="${arg#*=}" ;; esac
+done
+case "$profile" in
+	*/helpers-1.txt) line=1 ;;
+	*/helpers-2.txt)
+		if [ "${FAKE_MODE:-}" = "batch-fail" ]; then exit 7; fi
+		if [ "${FAKE_MODE:-}" = "missing-profile" ]; then exit 0; fi
+		line=2 ;;
+	*) exit 93 ;;
+esac
+printf 'mode: atomic\nexample.com/h/internal/helpers/a.go:%s.1,%s.2 1 1\n' "$line" "$line" > "$profile"
 EOF
 			chmod +x "$out_bin"
 			exit 0
 		fi
+		[ "${FAKE_MODE:-}" = "no-tests" ] || exit 94
 		coverprofile=""
 		for arg in "$@"; do
 			case "$arg" in
@@ -239,6 +259,9 @@ printf 'unexpected go call: %s\n' "$*" >&2
 exit 97
 `
 		if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fakeBin, "cygpath"), []byte("#!/bin/sh\n[ \"$1\" = -am ] && echo \"$2\"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		fakeRM := `#!/bin/sh
@@ -297,10 +320,12 @@ exec "` + realRM + `" "$@"
 		if strings.Contains(logText, "test -list") {
 			t.Fatalf("bare go test -list must not be called on Windows:\n%s", logText)
 		}
-		if !strings.Contains(logText, "HELPERS_LIST_EXEC -test.list=^(TestAllShortcuts|TestCrossPlatformCoverage)") {
-			t.Fatalf("expected compiled helpers-list.test.exe execution:\n%s", logText)
+		if strings.Count(logText, "test -c ") != 1 || !strings.Contains(logText, "-coverpkg=./internal/helpers -covermode=atomic") ||
+			!strings.Contains(logText, "HELPERS_LIST_EXEC -test.list=^(TestAllShortcuts|TestCrossPlatformCoverage)") {
+			t.Fatalf("expected one instrumented helpers build and discovery:\n%s", logText)
 		}
-		if !strings.Contains(logText, "-run ^(TestCrossPlatformCoverageOne|TestAllShortcutsTwo)$") {
+		if strings.Count(logText, "HELPERS_BATCH_EXEC -test.v -test.count=1 -test.timeout=1m -test.paniconexit0 -test.run=") != 2 ||
+			!strings.Contains(logText, "-test.run=^(TestCrossPlatformCoverageOne|TestAllShortcutsTwo)$") {
 			t.Fatalf("expected exact anchored helpers batch run:\n%s", logText)
 		}
 		workEntries, err := os.ReadDir(workDir)
@@ -312,8 +337,9 @@ exec "` + realRM + `" "$@"
 				t.Fatalf("scratch directory leaked into repo workDir instead of GOTMPDIR: %s", entry.Name())
 			}
 		}
-		if _, err := os.Stat(profile); err != nil {
-			t.Fatalf("expected published coverage profile: %v", err)
+		merged, err := os.ReadFile(profile)
+		if err != nil || !strings.Contains(string(merged), "a.go:1.1,1.2 1 1") || !strings.Contains(string(merged), "a.go:2.1,2.2 1 1") {
+			t.Fatalf("expected both batch profiles: %v\n%s", err, merged)
 		}
 	})
 
@@ -336,9 +362,12 @@ exec "` + realRM + `" "$@"
 		}
 	})
 
-	for _, mode := range []string{"compile-fail", "list-fail"} {
-		t.Run("helpers discovery error fails closed: "+mode, func(t *testing.T) {
+	for _, mode := range []string{"compile-fail", "list-fail", "batch-fail", "missing-profile"} {
+		t.Run("helpers error fails closed: "+mode, func(t *testing.T) {
 			workDir, fakeBin, gotmp, ledger, profile := newFixture(t)
+			if err := os.WriteFile(profile, []byte("stale"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			cmd := exec.Command("sh", filepath.Join(root, "scripts/ci/run-platform-coverage-tests.sh"),
 				profile, "./internal/helpers", "1m", "./internal/helpers")
 			cmd.Dir = workDir
@@ -347,7 +376,7 @@ exec "` + realRM + `" "$@"
 				t.Fatalf("expected failure for %s:\n%s", mode, out)
 			}
 			if _, err := os.Stat(profile); !os.IsNotExist(err) {
-				t.Fatalf("failed discovery must not publish profile: %v", err)
+				t.Fatalf("failed run must not publish profile: %v", err)
 			}
 		})
 	}

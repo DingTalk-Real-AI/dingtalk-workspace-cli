@@ -16,9 +16,61 @@ import (
 
 const testFormCondition = `{"operator":"and","operands":[{"operator":"eq","operands":["source","yes"]}]}`
 
+func TestCrossPlatformCoverageAitableFormFillModel(t *testing.T) {
+	const model = `{"status":"success","data":{"baseId":"b","tableId":"t","viewId":"v","fields":[],"docVersion":7,"ruleStatus":"unknown","capabilities":{"keyedWrite":false}}}`
+	for _, tc := range []struct {
+		purpose, response string
+		exitCode, calls   int
+	}{
+		{"", `{"data":{"fields":[]}}`, 0, 1},
+		{"fill", model, 0, 1},
+		{"fill", `{"data":{"fields":[]}}`, apperrors.ExitCodeAPI, 1},
+		{"unsupported", model, apperrors.ExitCodeValidation, 0},
+	} {
+		caller := &aitableTestCaller{responses: []string{tc.response}}
+		args := []string{"form", "field", "list", "--base-id=b", "--table-id=t", "--view-id=v"}
+		if tc.purpose != "" {
+			args = append(args, "--purpose="+tc.purpose)
+		}
+		err := runAitableCoverageCommand(t, caller, args...)
+		code := 0
+		if err != nil {
+			code = apperrors.ExitCode(err)
+		}
+		if code != tc.exitCode || len(caller.calls) != tc.calls {
+			t.Fatalf("purpose %q: %v / %#v", tc.purpose, err, caller.calls)
+		}
+		if tc.calls == 1 && (caller.calls[0].tool != "list_form_fields" ||
+			((caller.calls[0].args["purpose"] == "fill") != (tc.purpose == "fill"))) {
+			t.Fatalf("incorrect request: %#v", caller.calls)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageAitableFillOnlyPreflight(t *testing.T) {
+	const prefix = `{"baseId":"b","tableId":"t","viewId":"v","docVersion":7,"fields":[],"ruleStatus":"available","capabilities":{"keyedWrite":false`
+	for _, tc := range []struct {
+		body             string
+		allowed, invalid bool
+	}{
+		{prefix + `,"fillOnly":true}}`, true, false},
+		{prefix + "}}", false, false},
+		{prefix + `,"fillOnly":"true"}}`, false, false},
+		{`{"fields":[]}`, false, true},
+	} {
+		caller := &aitableTestCaller{responses: []string{tc.body}}
+		installAitableDeps(t, caller)
+		allowed, err := CheckAitableFormFillOnly(t.Context(), FormSubmissionScope{BaseID: "b", TableID: "t", ViewID: "v"})
+		if allowed != tc.allowed || (err != nil) != tc.invalid || len(caller.calls) != 1 || caller.calls[0].args["purpose"] != "fill" {
+			t.Fatalf("unexpected filling preflight: %v %v %#v", allowed, err, caller.calls)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageFormFieldAtomicValidationAndFalse(t *testing.T) {
 	installAitableDeps(t, &aitableTestCaller{})
 	for _, flags := range [][]string{nil, {"--clear-display-condition=false"}, {"--display-condition={}"},
+		{"--clear-field-description=false"}, {"--clear-field-description", "--field-description=example"},
 		{"--field-description="}, {"--field-description= "},
 		{"--required="}, {"--required= ", "--field-description=example"},
 		{"--display-condition=" + testFormCondition, "--clear-display-condition"},
@@ -57,6 +109,7 @@ func TestCrossPlatformCoverageFormFieldAtomicLegacyRequiredValues(t *testing.T) 
 		{"empty omitted", []string{"--required=", "--field-description=example"}, map[string]any{"fieldDescription": "example"}},
 		{"empty description omitted", []string{"--field-description=", "--required=false"}, map[string]any{"required": false}},
 		{"description whitespace preserved", []string{"--field-description= example ", "--required=false"}, map[string]any{"fieldDescription": " example ", "required": false}},
+		{"explicit description clear", []string{"--clear-field-description"}, map[string]any{"clearFieldDescription": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &aitableTestCaller{}
@@ -70,6 +123,43 @@ func TestCrossPlatformCoverageFormFieldAtomicLegacyRequiredValues(t *testing.T) 
 			}
 			if len(caller.calls) != 1 || !reflect.DeepEqual(caller.calls[0].args, want) {
 				t.Fatalf("legacy required value changed the request: calls=%#v want=%#v", caller.calls, want)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageAitableFormUpdateExplicitDescriptionClear(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		want  map[string]any
+	}{
+		{"omitted", []string{"--title=Title"}, map[string]any{"title": "Title"}},
+		{"empty", []string{"--title=Title", "--description", ""}, map[string]any{"title": "Title", "description": ""}},
+		{"empty with alias", []string{"--name=Title", "--description=", "--clear-description=false"}, map[string]any{"title": "Title", "description": ""}},
+		{"replace", []string{"--description=example"}, map[string]any{"description": "example"}},
+		{"clear both", []string{"--clear-description"}, map[string]any{"clearDescription": true}},
+		{"no change", []string{"--clear-description=false"}, nil},
+		{"empty without title", []string{"--description="}, nil},
+		{"conflicting text", []string{"--clear-description", "--description=example"}, nil},
+		{"conflicting empty", []string{"--title=Title", "--description=", "--clear-description"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &aitableTestCaller{}
+			args := append([]string{"form", "update", "--base-id=b", "--table-id=t", "--view-id=v"}, tc.flags...)
+			err := runAitableCoverageCommand(t, caller, args...)
+			if tc.want == nil {
+				if apperrors.ExitCode(err) != apperrors.ExitCodeValidation || len(caller.calls) != 0 {
+					t.Fatalf("invalid update sent: %v / %#v", err, caller.calls)
+				}
+				return
+			}
+			want := map[string]any{"baseId": "b", "tableId": "t", "viewId": "v"}
+			for k, v := range tc.want {
+				want[k] = v
+			}
+			if err != nil || len(caller.calls) != 1 || caller.calls[0].tool != "update_form_info" || !reflect.DeepEqual(caller.calls[0].args, want) {
+				t.Fatalf("err=%v calls=%#v want=%#v", err, caller.calls, want)
 			}
 		})
 	}

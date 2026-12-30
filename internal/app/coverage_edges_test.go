@@ -1438,10 +1438,11 @@ func TestCrossPlatformCoverageUpgradeRemainingPureCoverage(t *testing.T) {
 
 func TestCrossPlatformCoveragePersonalEventPureCoverage(t *testing.T) {
 	cmd := &cobra.Command{Use: "personal"}
+	cmd.SetContext(t.Context())
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	for _, opts := range []personalListOptions{
-		{Format: "json", IncludePending: true},
+		{Format: "json", Category: "im", IncludePending: true},
 		{Format: "table", Category: "im", EnabledOnly: true},
 	} {
 		out.Reset()
