@@ -114,6 +114,31 @@ func TestCrossPlatformCoverageResolveExactEmployeeID(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageResolveEmployeeProfileIdentity(t *testing.T) {
+	const id = "nonexistent_uid"
+	fuzzy := employeeSearch(id, map[string]any{"userId": "other", "name": id + " suffix"})
+	for _, tc := range []struct {
+		name   string
+		model  map[string]any
+		reason string
+	}{
+		{"empty object", map[string]any{}, "resolution_not_found"},
+		{"null fields", map[string]any{"depts": nil, "labels": nil, "orgId": nil, "positions": nil}, "resolution_not_found"},
+		{"empty IDs", map[string]any{"orgUserId": "", "userId": ""}, "resolution_not_found"},
+		{"blank ID", map[string]any{"userId": "  "}, "resolution_not_found"},
+		{"different fallback ID", map[string]any{"orgUserId": "", "userId": "other"}, "identity_mismatch"},
+		{"invalid ID type", map[string]any{"orgUserId": 42}, "malformed_result"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runEmployeeLookup(t, id, IdentityUserID, fuzzy, employeeProfile(id, tc.model))
+			assertEmployeeReason(t, err, tc.reason)
+			if got != (UserResolution{}) {
+				t.Fatalf("selected an unverified employee: %#v", got)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageResolveEmployeeLookupFailureDoesNotChooseFuzzy(t *testing.T) {
 	const query = "alice"
 	fuzzy := employeeSearch(query, map[string]any{"userId": "fuzzy-user", "name": "Alice Smith"})
