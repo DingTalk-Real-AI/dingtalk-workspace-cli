@@ -1,6 +1,16 @@
 package i18n
 
 import (
+	"go/ast"
+	"go/constant"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -141,5 +151,170 @@ func TestCrossPlatformCoverageLangPinnedByEnvOnlyHonorsDWSLang(t *testing.T) {
 	t.Setenv("DWS_LANG", "zh")
 	if !LangPinnedByEnv() {
 		t.Fatal("DWS_LANG must pin the locale")
+	}
+}
+
+func TestCrossPlatformCoverageCatalogParity(t *testing.T) {
+	Init()
+	directive := regexp.MustCompile(`%([-+#0 ]*([0-9]+|\*)?(\.([0-9]+|\*)?)?(\[[0-9]+\])?[a-zA-Z%])`)
+	for key, zh := range zhCatalog {
+		en, ok := enCatalog[key]
+		if !ok {
+			t.Errorf("missing English translation for %q", key)
+			continue
+		}
+		want := directive.FindAllString(key, -1)
+		if !slices.Equal(want, directive.FindAllString(zh, -1)) || !slices.Equal(want, directive.FindAllString(en, -1)) {
+			t.Errorf("format mismatch for %q: zh=%q en=%q", key, zh, en)
+		}
+	}
+	for key := range enCatalog {
+		if _, ok := zhCatalog[key]; !ok {
+			t.Errorf("missing Chinese translation for %q", key)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageCatalogCalls(t *testing.T) {
+	Init()
+	fset := token.NewFileSet()
+	packages := map[string][]*ast.File{}
+	// Parse all platforms, including files excluded by the host's build tags.
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		id := filepath.Join(filepath.Dir(path), file.Name.Name)
+		packages[id] = append(packages[id], file)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, files := range packages {
+		for _, arg := range catalogArguments(t, fset, files) {
+			count++
+			if strings.TrimSpace(enCatalog[arg]) == "" || strings.TrimSpace(zhCatalog[arg]) == "" {
+				t.Errorf("missing translation for %q", arg)
+			}
+		}
+	}
+	t.Logf("checked %d translation calls", count)
+	if count == 0 {
+		t.Fatal("no translation calls found")
+	}
+}
+
+const catalogImport = "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
+
+func catalogArguments(t *testing.T, fset *token.FileSet, files []*ast.File) []string {
+	t.Helper()
+	type lookup struct {
+		pkg *ast.Ident
+		key ast.Expr
+	}
+	var calls []lookup
+	for _, file := range files {
+		for _, imp := range file.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err != nil || path != catalogImport {
+				continue
+			}
+			name := "i18n"
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) == 0 {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || (sel.Sel.Name != "T" && sel.Sel.Name != "Tf") {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == name {
+					calls = append(calls, lookup{pkg, call.Args[0]})
+				}
+				return true
+			})
+		}
+	}
+	if len(calls) == 0 {
+		return nil
+	}
+	// Only local constant evaluation and lexical scopes are needed. Imports
+	// are not loaded and mutually exclusive platform files may redeclare names.
+	info := types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	conf := types.Config{Error: func(error) {}}
+	_, _ = conf.Check(files[0].Name.Name, fset, files, &info)
+	var keys []string
+	for _, call := range calls {
+		if info.Uses[call.pkg] == nil {
+			t.Errorf("%s: unresolved import", fset.Position(call.pkg.Pos()))
+			continue
+		}
+		if _, ok := info.Uses[call.pkg].(*types.PkgName); !ok {
+			continue
+		}
+		value := info.Types[call.key].Value
+		if value == nil || value.Kind() != constant.String {
+			t.Errorf("%s: unresolved translation key", fset.Position(call.key.Pos()))
+			continue
+		}
+		keys = append(keys, constant.StringVal(value))
+	}
+	return keys
+}
+
+func TestCrossPlatformCoverageCatalogScopes(t *testing.T) {
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for name, src := range map[string]string{
+		"prefix.go": `package sample; const prefix="prefix"`,
+		"calls.go": `package sample
+ import tr "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
+ const key="outer"
+ func f(){
+ tr.T("alias")
+ const key=prefix+" %s"
+ tr.Tf(key,"value")
+ {tr:=other;tr.T("shadowed")}
+ tr.T(key)
+ }`,
+		"other.go": `package sample; import i18n "example.org/other"; func g(){i18n.T("unrelated")}`,
+	} {
+		file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+	}
+	if got := catalogArguments(t, fset, files); !slices.Equal(got, []string{"alias", "prefix %s", "prefix %s"}) {
+		t.Fatalf("translation keys = %q", got)
+	}
+}
+
+func TestCrossPlatformCoverageEnglishLoginGuidance(t *testing.T) {
+	t.Cleanup(PushLang("en"))
+	if got := T("   请执行 dws auth 重新登录。"); got != "   Run dws auth login to sign in again." {
+		t.Errorf("login hint = %q", got)
+	}
+	if got := T("认证已失效，请执行 dws auth 重新登录"); got != "Your session has expired. Run dws auth login to sign in again." {
+		t.Errorf("session error = %q", got)
+	}
+	if got := Tf("未知状态: %s", "pending"); got != "Unknown status: pending" {
+		t.Errorf("status = %q", got)
 	}
 }
