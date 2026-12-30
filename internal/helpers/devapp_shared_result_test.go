@@ -513,7 +513,8 @@ func anyStrings(value any) []string {
 }
 
 func TestDevAppRecoveryCommandsDoNotBypassConfirmation(t *testing.T) {
-	steps := append(devAppRobotPublishSteps("u1"), devAppRobotRetryStep("task1", true))
+	steps := append(devAppRobotPublishSteps("u1"), devAppRobotPublishStepsForVersion("u1", "v1")...)
+	steps = append(steps, devAppRobotRetryStep("task1", true))
 	approval := map[string]any{
 		"approvalMode": "SELECT_APPROVER",
 		"unifiedAppId": "u1",
@@ -532,6 +533,34 @@ func TestDevAppRecoveryCommandsDoNotBypassConfirmation(t *testing.T) {
 					t.Fatalf("step %v publishes confirmation bypass in %s: %q", step["id"], key, command)
 				}
 			}
+		}
+	}
+}
+
+func TestDevAppRobotResultUnsafeIDsFailClosedOnWindowsQuoting(t *testing.T) {
+	orig := devAppQuoteScopeValue
+	devAppQuoteScopeValue = driveLatestWindowsScopeValue
+	t.Cleanup(func() { devAppQuoteScopeValue = orig })
+
+	content := map[string]any{
+		"status":       "APPROVAL_REQUIRED",
+		"taskId":       "t-unsafe",
+		"unifiedAppId": "u1&whoami",
+		"versionId":    "v1&calc",
+		"clientId":     "c1&whoami",
+		"clientSecret": "secret-1",
+	}
+	normalizeDevAppRobotResult(content)
+	steps := content["nextSteps"].([]map[string]any)
+	for _, step := range steps {
+		if cmd, _ := step["command"].(string); cmd != "" {
+			t.Fatalf("unsafe step %v emitted executable command: %q", step["id"], cmd)
+		}
+		if dry, _ := step["dryRunCommand"].(string); dry != "" {
+			t.Fatalf("unsafe step %v emitted dryRunCommand: %q", step["id"], dry)
+		}
+		if len(anyStrings(step["missingParams"])) == 0 {
+			t.Fatalf("unsafe step %v missing missingParams: %#v", step["id"], step)
 		}
 	}
 }

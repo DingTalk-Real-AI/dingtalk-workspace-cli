@@ -3034,6 +3034,7 @@ func normalizeDevAppRobotResult(content map[string]any) {
 	clientID := devAppFirstContentString(content, "clientId", "appKey")
 	clientSecret := devAppFirstContentString(content, "clientSecret", "appSecret")
 	unifiedAppID := devAppContentString(content, "unifiedAppId")
+	versionID := devAppContentString(content, "versionId")
 	localConnectReady := clientID != "" && clientSecret != ""
 
 	lifecycle := map[string]any{
@@ -3055,7 +3056,19 @@ func normalizeDevAppRobotResult(content map[string]any) {
 			lifecycle["retryAfterSeconds"] = interval
 		}
 		steps = append(steps, devAppRobotPollStep(taskID))
-	case "SUCCESS", "APPROVAL_REQUIRED":
+	case "SUCCESS":
+		lifecycle["phase"] = "ready"
+		lifecycle["localConnectReady"] = localConnectReady
+		lifecycle["localOnlyReady"] = false
+		lifecycle["publicUseReady"] = true
+		lifecycle["requiresVersionPublish"] = false
+		lifecycle["robotTaskDone"] = true
+		lifecycle["overallComplete"] = true
+		content["terminal"] = true
+		if localConnectReady {
+			steps = append(steps, devAppRobotConnectStep(clientID, unifiedAppID))
+		}
+	case "APPROVAL_REQUIRED":
 		lifecycle["phase"] = "created_pending_publish"
 		lifecycle["localConnectReady"] = localConnectReady
 		lifecycle["localOnlyReady"] = localConnectReady
@@ -3068,8 +3081,8 @@ func normalizeDevAppRobotResult(content map[string]any) {
 			devAppMarkMissingUnifiedAppIDBlocked(content)
 		} else {
 			lifecycle["completionGate"] = "version_publish"
-			lifecycle["blockingStepIds"] = devAppRobotPublishStepIDs()
-			steps = append(steps, devAppRobotPublishSteps(unifiedAppID)...)
+			lifecycle["blockingStepIds"] = devAppRobotPublishStepIDsForVersion(versionID)
+			steps = append(steps, devAppRobotPublishStepsForVersion(unifiedAppID, versionID)...)
 			devAppMarkVersionPublishBlocked(content)
 		}
 		if localConnectReady {
@@ -3113,40 +3126,84 @@ func devAppMarkMissingUnifiedAppIDBlocked(content map[string]any) {
 }
 
 func devAppRobotPublishSteps(appID string) []map[string]any {
-	steps := []map[string]any{
-		devAppNextStep(devAppStep{
-			ID:            "create_version",
-			Command:       fmt.Sprintf("dws dev app version create --unified-app-id %s --desc \"发布机器人能力\" --format json", appID),
-			DryRunCommand: fmt.Sprintf("dws dev app version create --unified-app-id %s --desc \"发布机器人能力\" --dry-run --format json", appID),
-			DoneWhen:      "返回 versionId",
-			Blocking:      true,
-		}),
-		devAppNextStep(devAppStep{
-			ID:       "check_approval",
-			Command:  fmt.Sprintf("dws dev app version check-approval --unified-app-id %s --version-id <versionId> --format json", appID),
-			DoneWhen: "返回 requiresApproval、approvalMode、approvalCandidates 等审批信息",
-			Blocking: true,
-		}),
-		devAppNextStep(devAppStep{
-			ID:                "publish_version",
-			Command:           fmt.Sprintf("dws dev app version publish --unified-app-id %s --version-id <versionId> --confirmed-sensitive=false --format json", appID),
-			DryRunCommand:     fmt.Sprintf("dws dev app version publish --unified-app-id %s --version-id <versionId> --confirmed-sensitive=false --dry-run --format json", appID),
-			DoneWhen:          "published=true 表示已发布；approvalSubmitted=true、versionStatus=AUDIT 或 processStatus=UNDER_REVIEW 表示已提交审批；SELECT_APPROVER 时必须先让用户从 approvalCandidates 选择审批人后追加 --approver-user-id",
-			RequiresUserInput: true,
-			Blocking:          true,
-		}),
-		devAppNextStep(devAppStep{
-			ID:       "wait_release",
-			Command:  fmt.Sprintf("dws dev app version status --unified-app-id %s --version-id <versionId> --format json", appID),
-			DoneWhen: "versionStatus=RELEASE 表示已生效；versionStatus=AUDIT 或 processStatus=UNDER_REVIEW 表示已提交审批，等待审批通过",
-			Blocking: true,
-		}),
+	return devAppRobotPublishStepsForVersion(appID, "")
+}
+
+func devAppRobotPublishStepsForVersion(appID, versionID string) []map[string]any {
+	quotedAppID, appOK := devAppQuoteScopeValue(appID)
+	hasVersionID := strings.TrimSpace(versionID) != ""
+	quotedVersionID, versionOK := "<versionId>", true
+	if hasVersionID {
+		quotedVersionID, versionOK = devAppQuoteScopeValue(versionID)
 	}
+
+	var missingAppParams []string
+	if !appOK {
+		missingAppParams = append(missingAppParams, "unifiedAppId")
+	}
+	var missingVersionParams []string
+	if !appOK {
+		missingVersionParams = append(missingVersionParams, "unifiedAppId")
+	}
+	if !versionOK {
+		missingVersionParams = append(missingVersionParams, "versionId")
+	}
+
+	steps := make([]map[string]any, 0, 4)
+	if !hasVersionID {
+		createStep := devAppNextStep(devAppStep{
+			ID:       "create_version",
+			DoneWhen: "返回 versionId",
+			Blocking: true,
+		})
+		if appOK {
+			createStep["command"] = fmt.Sprintf("dws dev app version create --unified-app-id %s --desc \"发布机器人能力\" --format json", quotedAppID)
+			createStep["dryRunCommand"] = fmt.Sprintf("dws dev app version create --unified-app-id %s --desc \"发布机器人能力\" --dry-run --format json", quotedAppID)
+		} else {
+			createStep["missingParams"] = missingAppParams
+		}
+		steps = append(steps, createStep)
+	}
+
+	checkStep := devAppNextStep(devAppStep{
+		ID:       "check_approval",
+		DoneWhen: "返回 requiresApproval、approvalMode、approvalCandidates 等审批信息",
+		Blocking: true,
+	})
+	publishStep := devAppNextStep(devAppStep{
+		ID:                "publish_version",
+		DoneWhen:          "published=true 表示已发布；approvalSubmitted=true、versionStatus=AUDIT 或 processStatus=UNDER_REVIEW 表示已提交审批；SELECT_APPROVER 时必须先让用户从 approvalCandidates 选择审批人后追加 --approver-user-id",
+		RequiresUserInput: true,
+		Blocking:          true,
+	})
+	waitStep := devAppNextStep(devAppStep{
+		ID:       "wait_release",
+		DoneWhen: "versionStatus=RELEASE 表示已生效；versionStatus=AUDIT 或 processStatus=UNDER_REVIEW 表示已提交审批，等待审批通过",
+		Blocking: true,
+	})
+	if appOK && versionOK {
+		checkStep["command"] = fmt.Sprintf("dws dev app version check-approval --unified-app-id %s --version-id %s --format json", quotedAppID, quotedVersionID)
+		publishStep["command"] = fmt.Sprintf("dws dev app version publish --unified-app-id %s --version-id %s --confirmed-sensitive=false --format json", quotedAppID, quotedVersionID)
+		publishStep["dryRunCommand"] = fmt.Sprintf("dws dev app version publish --unified-app-id %s --version-id %s --confirmed-sensitive=false --dry-run --format json", quotedAppID, quotedVersionID)
+		waitStep["command"] = fmt.Sprintf("dws dev app version status --unified-app-id %s --version-id %s --format json", quotedAppID, quotedVersionID)
+	} else {
+		checkStep["missingParams"] = missingVersionParams
+		publishStep["missingParams"] = missingVersionParams
+		waitStep["missingParams"] = missingVersionParams
+	}
+	steps = append(steps, checkStep, publishStep, waitStep)
 	return steps
 }
 
 func devAppRobotPublishStepIDs() []string {
 	return []string{"create_version", "check_approval", "publish_version", "wait_release"}
+}
+
+func devAppRobotPublishStepIDsForVersion(versionID string) []string {
+	if strings.TrimSpace(versionID) != "" {
+		return []string{"check_approval", "publish_version", "wait_release"}
+	}
+	return devAppRobotPublishStepIDs()
 }
 
 func devAppRobotProvideUnifiedAppIDStep() map[string]any {
@@ -3196,21 +3253,32 @@ func devAppRobotRetryStep(taskID string, reuseTaskID bool) map[string]any {
 // clientSecret placeholder into the command string.
 func devAppRobotConnectStep(clientID, unifiedAppID string) map[string]any {
 	var command, doneWhen string
+	var missingParams []string
 	if unifiedAppID != "" {
-		command = fmt.Sprintf("dws dev connect --unified-app-id %s --format json", unifiedAppID)
 		doneWhen = "本地 Stream 建联成功，进程保持运行；密钥由 credentials get 后台取回，命令行不出现 clientSecret"
-	} else {
-		if clientID == "" {
-			clientID = "<clientId>"
+		if quotedAppID, ok := devAppQuoteScopeValue(unifiedAppID); ok {
+			command = fmt.Sprintf("dws dev connect --unified-app-id %s --format json", quotedAppID)
+		} else {
+			missingParams = []string{"unifiedAppId"}
 		}
-		command = fmt.Sprintf("dws dev connect --robot-client-id %s --format json", clientID)
+	} else {
 		doneWhen = "本地 Stream 建联成功；建议改用 --unified-app-id <uappid>，避免 clientSecret 出现在命令行被 ps 看到"
+		if clientID == "" {
+			command = "dws dev connect --robot-client-id <clientId> --format json"
+		} else if quotedClientID, ok := devAppQuoteScopeValue(clientID); ok {
+			command = fmt.Sprintf("dws dev connect --robot-client-id %s --format json", quotedClientID)
+		} else {
+			missingParams = []string{"clientId"}
+		}
 	}
 	step := devAppNextStep(devAppStep{
 		ID:       "connect_local",
 		Command:  command,
 		DoneWhen: doneWhen,
 	})
+	if len(missingParams) > 0 {
+		step["missingParams"] = missingParams
+	}
 	step["sensitiveFields"] = []string{"clientSecret"}
 	step["optional"] = true
 	step["scope"] = "local_debug_only"

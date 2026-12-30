@@ -11,10 +11,10 @@
 3. 写操作：先用 `--dry-run` 查看调用预览（本地校验，不触网），展示准确对象、动作和参数并取得明确确认，再把同一命令改为 `--yes`；`dev connect` 例外见 [connect.md](./dev/connect.md)，MCP 见 [mcp.md](./dev/mcp.md)
 4. 写完回读确认（`get` / `robot get` / `version status`）
 5. `clientSecret/appSecret` 不写进回答（脱敏）
-6. `robot result` 只要出现 `completionState=BLOCKED_BY_VERSION_PUBLISH` 或 `mustContinue=true`，必须继续执行 blocking `nextSteps`，不得停在 `dev connect`
+6. `robot result` 返回 `SUCCESS` 时表示建号与初始版本发布均已完成（`outcome=success` / `overallComplete=true` / `publicUseReady=true`），无需再次创建或发布版本；仅当返回 `APPROVAL_REQUIRED` 且出现 `completionState=BLOCKED_BY_VERSION_PUBLISH` 或 `mustContinue=true` 时，必须继续执行 blocking `nextSteps`，不得停在 `dev connect`
 7. `dev connect` 的 `completionState=LOCAL_DEBUG_ONLY` / `doesNotPublish=true` 只代表本地调试，不能作为最终完成态
 8. `version check-approval` 若返回 `completionState=WAITING_FOR_APPROVER_SELECTION`，选择题原样展示 `approvalPromptText`（或 `approvalOptions[].label`），不得把姓名丢成泛化“候选审批人”
-9. `robot result` 若缺 `unifiedAppId` 或返回 `completionState=BLOCKED_BY_MISSING_UNIFIED_APP_ID`，必须停下要求明确的 `unifiedAppId`；禁止用 `clientId/appKey` 自动反查后继续执行版本写操作
+9. `robot result` 返回 `APPROVAL_REQUIRED` 且缺 `unifiedAppId`（`completionState=BLOCKED_BY_MISSING_UNIFIED_APP_ID`）时，必须停下要求明确的 `unifiedAppId`；禁止用 `clientId/appKey` 自动反查后继续执行版本写操作（注：免审 `SUCCESS` 已自动发布完成，不再触发此阻塞）
 
 <!-- VISIBLE_SHORTCUTS_START -->
 ## Shortcuts（无专用脚本/recipe 时优先）
@@ -88,9 +88,10 @@
   → publish（需审批时由用户选审批人）→ versionStatus=RELEASE 才生效
 ```
 - 机器人等能力需版本发布后才能被搜索、加群、路由消息。
-- `robot result` 返回 `APPROVAL_REQUIRED` 时不要重复建号：这表示已建号但线上使用需走版本发布审核；若已返回 clientId/clientSecret，可先用于本地 `dev connect` 调试。
+- `robot result` 返回 `SUCCESS` 表示免审建号且初始版本 `1.0.0` 已发布生效（`versionStatus=RELEASE`、`outcome=success`、`overallComplete=true`、`publicUseReady=true`），无需再执行 `version create` / `publish`；若带凭证可按需执行可选的本地 `dev connect`。
+- `robot result` 返回 `APPROVAL_REQUIRED` 时不要重复建号：这表示已建号并生成初始版本（`versionStatus=INIT`），但线上使用需走版本发布审核；若返回同时包含 `unifiedAppId` 与 `versionId`，直接跳过 `version create` 按 `check-approval → publish → status` 推进；若仅含 `unifiedAppId` 缺 `versionId` 则按原 4 步推进；若已返回 clientId/clientSecret，可先用于本地 `dev connect` 调试。
 - `robot result` 顶层 `completionState=BLOCKED_BY_VERSION_PUBLISH` / `mustContinue=true` 是硬门禁：继续执行 blocking `nextSteps`，直到版本 `RELEASE`、`AUDIT/UNDER_REVIEW`，或停在 `SELECT_APPROVER` 等用户选审批人。
-- `robot result` 顶层 `completionState=BLOCKED_BY_MISSING_UNIFIED_APP_ID` / `actionRequired=provide_unified_app_id` 表示缺少可安全写版本的应用主键：只能让用户提供明确 `unifiedAppId`，不能根据 `clientId/appKey` 的列表结果自动选择应用。
+- `robot result` 在 `APPROVAL_REQUIRED` 下出现顶层 `completionState=BLOCKED_BY_MISSING_UNIFIED_APP_ID` / `actionRequired=provide_unified_app_id` 表示缺少可安全写版本的应用主键：只能让用户提供明确 `unifiedAppId`，不能根据 `clientId/appKey` 的列表结果自动选择应用。
 - `dev connect` 成功只代表本地 Stream 调试可用。只要 `robot result.lifecycle.overallComplete=false`，或版本未进入 `RELEASE` / `AUDIT` / `UNDER_REVIEW`，不要总结“全部完成”“机器人已创建并成功连接”“可以在钉钉中 @机器人使用”。
 - 用户问「为什么没生效 / 机器人搜不到 / 权限加了还报错」时，先查 `version status`。
 - 两套状态别混：应用 appStatus（字符串，取值如 normal / published）是应用开关；版本 versionStatus（INIT / AUDIT / RELEASE / GRAY）是变更走到哪了。app list 不回 appStatus（恒 null），看应用状态以 app get 为准。
