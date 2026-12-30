@@ -638,6 +638,23 @@ func TestCrossPlatformCoverageAttendanceScopedUserAlias(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRecentConversationsStartTimeAlias(t *testing.T) {
+	entry, ok := LookupParamAlias("chat +recent-conversations")
+	if !ok {
+		t.Fatal("missing recent conversations aliases")
+	}
+	if target, active := entry.ResolveAlias("start-time"); !active || target != "start" {
+		t.Fatalf("--start-time resolves to %q, active=%v", target, active)
+	}
+	if target, active := entry.ResolveAlias("since"); active {
+		t.Fatalf("unexpected --since alias for %q", target)
+	}
+	legacy, ok := LookupParamAlias("dws chat +active-conversations")
+	if !ok || len(legacy.Aliases) != 1 || legacy.Aliases["start-time"] != "start" {
+		t.Fatalf("legacy command should accept only the reviewed --start-time alias: %+v", legacy)
+	}
+}
+
 func TestCrossPlatformCoveragePublishedSpaceWorkspaceAliasesRemainExecutable(t *testing.T) {
 	docCommands := []string{
 		"doc +access-change",

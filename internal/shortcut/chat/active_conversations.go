@@ -21,6 +21,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
@@ -111,8 +112,8 @@ var ActiveConversations = shortcut.Shortcut{
 		{Name: "days", Type: shortcut.FlagInt, Desc: "从有效 --end 往前回看天数（1-3650），不能与 --start 同用；省略时默认最近 24 小时"},
 		{Name: "timeout", Type: shortcut.FlagInt, Default: "20", Desc: "查询总预算（正整数秒，默认 20），与 --total-timeout 取较小值，超时保留已验证页。本地参数遮蔽全局 --timeout，单次 HTTP 请求超时仍默认 30 秒"},
 		{Name: "page-all", Type: shortcut.FlagBool, Desc: "全量翻页，默认最多 50 页。--page-limit 仅与 --page-all 一起使用。此时 --limit 只控制每页消息数。检查 complete、stopReason、warnings 判断完整性"},
-		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（包含），选填；省略时从有效 --end 往前推 24 小时，两个时间参数都省略时查询最近 24 小时；支持 RFC3339、YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD；查询时间边界仅支持整秒，拒绝非零小数秒；显式传入 --start 时不能为空白；--end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
-		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（不包含），格式同 --start；查询时间边界仅支持整秒，拒绝非零小数秒；不传时固定为本次查询当前时间向下取整秒，不包含当前未结束秒；有效整秒区间的 --end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（包含，别名 --start-time），选填；省略时从有效 --end 往前推 24 小时，两个时间参数都省略时查询最近 24 小时；支持 RFC3339、YYYY-MM-DD、空格或 T 分隔的日期时间（秒可省略）；无时区按 DWS_TIMEZONE 解析，默认 Asia/Shanghai；查询时间边界仅支持整秒，拒绝非零小数秒；显式传入 --start 时不能为空白；--end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
+		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（不包含），格式同 --start；仅传 YYYY-MM-DD 时包含当天，以当地次日零点为结束边界；查询时间边界仅支持整秒，拒绝非零小数秒；不传时固定为本次查询当前时间向下取整秒，不包含当前未结束秒；有效整秒区间的 --end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsMaxPageSize), Desc: "默认只读一页。单独传 --limit N 时最多返回 N 个去重会话，每页读取 100 条消息，默认 20 秒内最多读 10 页。与 --page-all 同用时指定每页消息数。" + activeConversationsLimitRule},
 		{Name: "cursor", Type: shortcut.FlagString, Default: "0", Desc: "续页游标。使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end，保持同一 profile 和原有 --limit、--page-all 用法。续页批次不包含此前结果，complete 始终为 false"},
 		{Name: "page-limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultPages), Desc: "全量模式的页数上限。--page-limit 仅与 --page-all 一起使用。--page-limit 必须在 1-500 之间。达到上限仍有下一页时返回 complete=false 和 next_token"},
@@ -381,16 +382,47 @@ func resolveActiveConversationTimeRange(startRaw, endRaw string, now time.Time) 
 }
 
 func parseActiveConversationBoundary(value, flag string) (time.Time, error) {
-	parsed, err := parseActiveConversationTime(value)
+	parsed, err := cmdutil.ParseFlexibleTime(strings.TrimPrefix(flag, "--"), value)
 	if err != nil {
-		return time.Time{}, apperrors.NewValidation(flag + " 必须是 RFC3339、YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD")
+		return time.Time{}, apperrors.NewValidation(flag + " 必须是 RFC3339、YYYY-MM-DD、空格或 T 分隔的日期时间（秒可省略）或 Unix 秒/毫秒时间戳；无时区时请检查 DWS_TIMEZONE")
 	}
-	if activeConversationsNonzeroFraction.MatchString(value) {
+	if parsed.Nanosecond() != 0 || activeConversationsNonzeroFraction.MatchString(value) {
 		return time.Time{}, apperrors.NewValidation(flag + " 仅支持整秒，不能包含非零小数秒")
+	}
+	// A missing local midnight can normalize to the previous date. Keep the
+	// original calendar fields in UTC until the exclusive end is computed.
+	raw := strings.Trim(strings.TrimSpace(value), "\"'")
+	for _, layout := range []string{time.DateOnly, "2006/01/02", "20060102"} {
+		if day, err := time.Parse(layout, raw); err == nil {
+			if flag == "--end" {
+				day = day.AddDate(0, 0, 1)
+			}
+			return activeConversationDayStart(day, parsed.Location()), nil
+		}
 	}
 	return parsed, nil
 }
 
+// activeConversationDayStart takes a calendar date encoded at midnight UTC.
+// Start before any possible IANA midnight and visit offset intervals in time
+// order so a repeated midnight resolves to its first occurrence.
+func activeConversationDayStart(day time.Time, loc *time.Location) time.Time {
+	cursor := day.Add(-24 * time.Hour).In(loc)
+	for {
+		_, offset := cursor.Zone()
+		midnight := day.Add(-time.Duration(offset) * time.Second).In(loc)
+		if midnight.Before(cursor) {
+			return cursor // A forward jump skipped midnight.
+		}
+		_, next := cursor.ZoneBounds()
+		if next.IsZero() || !next.After(cursor) || midnight.Before(next) {
+			return midnight
+		}
+		cursor = next
+	}
+}
+
+// Unzoned message timestamps use the service zone, independent of DWS_TIMEZONE.
 func parseActiveConversationTime(value string) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if parsed, err := time.Parse(time.RFC3339, value); err == nil {

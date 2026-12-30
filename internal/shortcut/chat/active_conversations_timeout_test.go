@@ -86,7 +86,7 @@ func TestCrossPlatformCoverageActiveConversationsPagingBudget(t *testing.T) {
 			t.Fatalf("invalid flags reached caller: %v %v", flags, err)
 		}
 	}
-	flags := map[string]string{"days": "2", "end": "2026-09-08", "timeout": "3", "page-all": "false"}
+	flags := map[string]string{"days": "2", "end": "2026-09-08T00:00:00+08:00", "timeout": "3", "page-all": "false"}
 	caller := &larkAlignmentCaller{responses: map[string]string{activeConversationsOperation: first}}
 	out, err := executeActiveConversationsForTest(t, caller, flags)
 	if err != nil || len(caller.calls) != 1 || caller.calls[0].args["startTime"] != "2026-09-06 00:00:00" || out["data"].(map[string]any)["stopReason"] != "single_page" {
@@ -133,7 +133,7 @@ func TestCrossPlatformCoverageRecentConversationsLimit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &larkAlignmentCaller{sequenceResponses: map[string][]string{activeConversationsOperation: {first, tc.second}}}
-			out, err := executeActiveConversationsForTest(t, caller, map[string]string{"end": "2026-09-08", "limit": "10", "page-all": "false"})
+			out, err := executeActiveConversationsForTest(t, caller, map[string]string{"end": "2026-09-08T00:00:00+08:00", "limit": "10", "page-all": "false"})
 			if err != nil || len(caller.calls) != 2 || caller.calls[1].args["cursor"] != "p2" {
 				t.Fatalf("err=%v calls=%v", err, caller.calls)
 			}
@@ -177,7 +177,7 @@ func TestCrossPlatformCoverageRecentConversationsBatchSize(t *testing.T) {
 				activeConversationWindowPageForTest(t, "p3", groups[100:]...),
 			}}}
 			out, err := executeActiveConversationsForTest(t, caller, map[string]string{
-				"end": "2026-09-08", "limit": strconv.Itoa(tc.limit), "page-all": "false",
+				"end": "2026-09-08T00:00:00+08:00", "limit": strconv.Itoa(tc.limit), "page-all": "false",
 			})
 			if err != nil || len(caller.calls) != tc.calls {
 				t.Fatalf("err=%v calls=%d", err, len(caller.calls))
@@ -271,7 +271,7 @@ func TestCrossPlatformCoverageRecentConversationsLimitBudget(t *testing.T) {
 		} {
 			caller := &larkAlignmentCaller{sequenceResponses: map[string][]string{activeConversationsOperation: pages}}
 			start := time.Now()
-			flags := map[string]string{"end": "2026-09-08", "page-all": tc.all, "page-delay": tc.delay}
+			flags := map[string]string{"end": "2026-09-08T00:00:00+08:00", "page-all": tc.all, "page-delay": tc.delay}
 			if tc.all == "false" {
 				flags["limit"] = "10"
 			}

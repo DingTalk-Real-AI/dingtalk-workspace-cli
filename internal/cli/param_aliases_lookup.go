@@ -29,6 +29,12 @@ func buildParamAliasIndex() {
 	for _, e := range entries {
 		paramAliasIndex[e.CLIPath] = e
 	}
+	// The hidden compatibility leaf shares the primary help but has no
+	// generated entry. Mirror only the advertised alias at runtime.
+	if target, ok := paramAliasIndex["chat +recent-conversations"].ResolveAlias("start-time"); ok {
+		const legacy = "chat +active-conversations"
+		paramAliasIndex[legacy] = ParamAliasEntry{CLIPath: legacy, Aliases: map[string]string{"start-time": target}}
+	}
 }
 
 // LookupParamAlias resolves the reduced parameter-alias entry for a command.

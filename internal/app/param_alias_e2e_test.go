@@ -135,6 +135,8 @@ func (c *paramAliasCaptureCaller) paramAliasResponseForTool(tool string) string 
 		return `{"result":{"messages":[],"hasMore":false}}`
 	case "search_messages":
 		return `{"result":{"messages":[],"hasMore":false}}`
+	case "search_messages_by_time_range":
+		return `{"result":{"conversationMessagesList":[],"hasMore":false}}`
 	case "list_message_favorites":
 		return `{"result":{"items":[],"hasMore":false}}`
 	case "get_group_members", "list_group_bots":
@@ -461,6 +463,70 @@ func TestCrossPlatformCoverageBooleanStickyCannotBypassDestructiveConfirmation(t
 			}
 			if len(caller.calls) != test.wantCalls {
 				t.Fatalf("destructive calls = %#v, want %d", caller.calls, test.wantCalls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChatRecentConversationsStartTimeAlias(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_TIMEZONE", "Asia/Shanghai")
+	t.Cleanup(CloseFileLogger)
+	for _, end := range []string{"2026-11-27", "2026/11/27", "20261127"} {
+		t.Run(end, func(t *testing.T) {
+			request := func(flag string) paramAliasToolCall {
+				t.Helper()
+				caller := &paramAliasCaptureCaller{}
+				_, err := executeParamAliasE2E(t, caller, "chat", "+recent-conversations", flag, "2026-11-26", "--end", end)
+				if err != nil || len(caller.calls) != 1 {
+					t.Fatalf("%s: calls=%v err=%v", flag, caller.calls, err)
+				}
+				return caller.calls[0]
+			}
+			canonical, alias := request("--start"), request("--start-time")
+			if canonical.server != "chat" || canonical.tool != "search_messages_by_time_range" ||
+				canonical.args["startTime"] != "2026-11-26 00:00:00" || canonical.args["endTime"] != "2026-11-28 00:00:00" ||
+				!reflect.DeepEqual(canonical, alias) {
+				t.Fatalf("--start=%+v --start-time=%+v", canonical, alias)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"empty", []string{"--start-time", ""}},
+		{"with days", []string{"--start-time", "2026-11-27", "--days", "2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			args := append([]string{"chat", "+recent-conversations"}, tc.args...)
+			_, err := executeParamAliasE2E(t, caller, args...)
+			var appErr *apperrors.Error
+			if !stderrors.As(err, &appErr) || appErr.Category != apperrors.CategoryValidation || apperrors.ExitCode(err) != 3 || len(caller.calls) != 0 {
+				t.Fatalf("want validation exit 3 without MCP calls, got err=%v calls=%v", err, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChatRecentConversationsLegacyStartTime(t *testing.T) {
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_TIMEZONE", "Asia/Shanghai")
+	t.Cleanup(CloseFileLogger)
+	for _, path := range []string{"chat +recent-conversations", "chat +active-conversations", "im +active-conversations"} {
+		t.Run(path, func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			// Pin the end so the result is independent of the host clock.
+			args := append(strings.Fields(path), "--start-time", "2026-11-27", "--end", "2026-11-27")
+			_, err := executeParamAliasE2E(t, caller, args...)
+			if err != nil || len(caller.calls) != 1 {
+				t.Fatalf("calls=%v err=%v", caller.calls, err)
+			}
+			call := caller.calls[0]
+			if call.server != "chat" || call.tool != "search_messages_by_time_range" ||
+				call.args["startTime"] != "2026-11-27 00:00:00" || call.args["endTime"] != "2026-11-28 00:00:00" {
+				t.Fatalf("unexpected recent conversation request: %+v", call)
 			}
 		})
 	}
