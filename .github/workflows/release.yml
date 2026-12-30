@@ -1091,34 +1091,40 @@ jobs:
           IS_RECOVERY: ${{ needs.release-contract.outputs.is_recovery }}
         run: |
           set -euo pipefail
-          dynsym_script="./scripts/policy/check-linux-dynsym.sh"
-          smoke_script="./scripts/policy/check-linux-offline-smoke.sh"
-          has_dynsym=0
-          has_smoke=0
-          if [ -e "$dynsym_script" ] || [ -L "$dynsym_script" ]; then has_dynsym=1; fi
-          if [ -e "$smoke_script" ] || [ -L "$smoke_script" ]; then has_smoke=1; fi
-          if [ "$has_dynsym" -eq 0 ] && [ "$has_smoke" -eq 0 ]; then
-            if [ "${IS_RECOVERY:-false}" = "true" ]; then
-              printf 'Skipping Linux .dynsym and offline sandbox smoke during release recovery: sealed commit %s predates these policy scripts.\n' "${RELEASE_COMMIT:-unknown}"
+          # The sealed tree determines applicability. Only the trusted checkout
+          # at github.sha supplies executable checks, including during recovery.
+          sealed=scripts/policy
+          trusted="$GITHUB_WORKSPACE/tmp/trusted-release-tooling/scripts/policy"
+          dynsym=check-linux-dynsym.sh
+          smoke=check-linux-offline-smoke.sh
+          if [[ ! -e "$sealed/$dynsym" && ! -L "$sealed/$dynsym" && ! -e "$sealed/$smoke" && ! -L "$sealed/$smoke" ]]; then
+            if [[ "${IS_RECOVERY:-false}" == true ]]; then
+              printf 'Skipping Linux .dynsym and offline sandbox smoke during release recovery: sealed commit %s predates these policy scripts.\n' "$RELEASE_COMMIT"
               exit 0
             fi
-            printf 'error: missing required Linux release verification scripts (%s, %s)\n' "$dynsym_script" "$smoke_script" >&2
+            echo 'error: missing required Linux release verification scripts' >&2
             exit 1
           fi
-          if [ "$has_dynsym" -ne 1 ] || [ "$has_smoke" -ne 1 ]; then
-            printf 'error: incomplete Linux release verification scripts (check-linux-dynsym.sh=%d, check-linux-offline-smoke.sh=%d)\n' "$has_dynsym" "$has_smoke" >&2
-            exit 1
-          fi
-          [ -f "$dynsym_script" ] && [ -x "$dynsym_script" ] || { printf 'error: %s is not executable\n' "$dynsym_script" >&2; exit 1; }
-          [ -f "$smoke_script" ] && [ -x "$smoke_script" ] || { printf 'error: %s is not executable\n' "$smoke_script" >&2; exit 1; }
+          for dir in "$sealed" "$trusted"; do
+            for script in "$dir/$dynsym" "$dir/$smoke"; do
+              if [[ ! -f "$script" || -L "$script" ]]; then
+                echo "error: incomplete Linux release verification scripts: $script" >&2
+                exit 1
+              fi
+              if [[ ! -x "$script" ]]; then
+                echo "error: $script is not executable" >&2
+                exit 1
+              fi
+            done
+          done
           smoke_dir="$(mktemp -d)"
           trap 'rm -rf "$smoke_dir"' EXIT
           for arch in amd64 arm64; do
             mkdir -p "$smoke_dir/$arch"
             tar -xzf "dist/dws-linux-${arch}.tar.gz" -C "$smoke_dir/$arch"
-            "$dynsym_script" "$smoke_dir/$arch/dws"
+            "$trusted/$dynsym" "$smoke_dir/$arch/dws"
           done
-          "$smoke_script" "$smoke_dir/amd64/dws"
+          "$trusted/$smoke" "$smoke_dir/amd64/dws"
 
       # post-goreleaser stages npm before the separately signed target exists.
       - name: Include the verified OpenHarmony archive in the npm fallback
