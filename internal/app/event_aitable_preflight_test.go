@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -21,27 +20,6 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
-
-// Runner.Run starts a token prefetch per invocation, even with an explicit
-// fixture token. Join all prefetches before restoring the seam and config dir.
-func stubContextRunnerPrefetch(t *testing.T, calls int) {
-	t.Helper()
-	done := make(chan struct{}, calls)
-	testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {
-		done <- struct{}{}
-		return "test-token", nil
-	})
-	t.Cleanup(func() {
-		timeout := time.After(5 * time.Second)
-		for range calls {
-			select {
-			case <-done:
-			case <-timeout:
-				t.Fatal("token prefetch did not finish before fixture cleanup")
-			}
-		}
-	})
-}
 
 func TestCrossPlatformCoverageAITablePreflightStopsBeforeAnyCreate(t *testing.T) {
 	for _, keys := range [][]string{{personal.EventAITableRecordCreated}, {personal.EventAITableRecordCreated, personal.EventAITableRecordUpdated}} {
