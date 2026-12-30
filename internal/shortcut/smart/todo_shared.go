@@ -17,10 +17,12 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
@@ -53,7 +55,7 @@ func todoStatefulPreviewExampleDispositions() []contract.ExampleDisposition {
 // fixed params. Only a validated hasMore=false proves completion.
 func shortcutListAllTodoCards(rt *shortcut.RuntimeContext, base map[string]any) (collabpaging.Rows, error) {
 	// Mutation preflight must never act on a partial match.
-	rows, r := readTodoCards(rt, base)
+	rows, r := fetchTodoCards(rt, base, false)
 	if r.Err != nil {
 		return nil, r.Err
 	}
@@ -61,6 +63,10 @@ func shortcutListAllTodoCards(rt *shortcut.RuntimeContext, base map[string]any) 
 }
 
 func readTodoCards(rt *shortcut.RuntimeContext, base map[string]any) (collabpaging.Rows, paging.Result) {
+	return fetchTodoCards(rt, base, true)
+}
+
+func fetchTodoCards(rt *shortcut.RuntimeContext, base map[string]any, allowNullEnd bool) (collabpaging.Rows, paging.Result) {
 	all := collabpaging.Rows{}
 	page := 0
 	result := paging.FetchAll(rt.Command().Context(), func(ctx context.Context, _ string) (paging.Page, error) {
@@ -75,7 +81,7 @@ func readTodoCards(rt *shortcut.RuntimeContext, base map[string]any) (collabpagi
 		if err != nil {
 			return paging.Page{}, err
 		}
-		cards, more, err := shortcutTodoCardsStrict(data)
+		cards, more, err := shortcutTodoCardsStrict(data, allowNullEnd)
 		if err != nil {
 			return paging.Page{}, err
 		}
@@ -94,7 +100,7 @@ func readTodoCards(rt *shortcut.RuntimeContext, base map[string]any) (collabpagi
 	return all, result
 }
 
-func shortcutTodoCardsStrict(data map[string]any) ([]map[string]any, bool, error) {
+func shortcutTodoCardsStrict(data map[string]any, allowNullEnd bool) ([]map[string]any, bool, error) {
 	if len(data) == 0 {
 		return nil, false, shortcutTodoResponseError("empty_tool_response", "服务返回空响应")
 	}
@@ -105,11 +111,32 @@ func shortcutTodoCardsStrict(data map[string]any) ([]map[string]any, bool, error
 		}
 	}
 	container := data
+	var failureField string
 	for depth := 0; depth < 5; depth++ {
+		// A failure or continuation anywhere in the wrapper chain rules out
+		// treating null as an empty final page. Real arrays keep their contract.
+		if success, ok := container["success"]; ok && success != true {
+			allowNullEnd = false
+		}
+		if more, ok := container["hasMore"]; ok && more != false {
+			allowNullEnd = false
+		}
+		if token := container["nextToken"]; token != nil && token != "" {
+			allowNullEnd = false
+		}
+		if allowNullEnd && failureField == "" {
+			failureField = todoPageFailureField(container)
+		}
 		if raw, ok := container["todoCards"]; ok {
+			if allowNullEnd && raw == nil && container["hasMore"] == false {
+				if failureField != "" {
+					return nil, false, shortcutTodoResponseError("remote_failure", i18n.Tf("待办响应含失败标记 %s，无法确认列表为空", failureField))
+				}
+				return []map[string]any{}, false, nil
+			}
 			items, valid := raw.([]any)
 			if !valid {
-				return nil, false, shortcutTodoResponseError("malformed_collection", "todoCards 不是数组")
+				return nil, false, shortcutTodoResponseError("malformed_collection", i18n.Tf("todoCards 不是数组，实际类型为 %s", todoJSONType(raw)))
 			}
 			rawMore, exists := container["hasMore"]
 			hasMore, valid := rawMore.(bool)
@@ -120,7 +147,7 @@ func shortcutTodoCardsStrict(data map[string]any) ([]map[string]any, bool, error
 			for i, item := range items {
 				card, valid := item.(map[string]any)
 				if !valid {
-					return nil, false, shortcutTodoResponseError("malformed_item", fmt.Sprintf("todoCards 第 %d 项不是对象", i))
+					return nil, false, shortcutTodoResponseError("malformed_item", i18n.Tf("todoCards 第 %d 项不是对象，实际类型为 %s", i, todoJSONType(item)))
 				}
 				if shortcutTodoTaskID(card) == "" {
 					return nil, false, shortcutTodoResponseError("missing_stable_id", fmt.Sprintf("todoCards 第 %d 项缺少稳定 taskId", i))
@@ -134,7 +161,7 @@ func shortcutTodoCardsStrict(data map[string]any) ([]map[string]any, bool, error
 			raw, ok = container["data"]
 		}
 		if !ok {
-			return nil, false, shortcutTodoResponseError("missing_collection", "响应缺少 todoCards 容器")
+			return nil, false, shortcutTodoResponseError("missing_collection", i18n.T("响应缺少 todoCards 容器（missing）"))
 		}
 		child, valid := raw.(map[string]any)
 		if !valid {
@@ -143,6 +170,71 @@ func shortcutTodoCardsStrict(data map[string]any) ([]map[string]any, bool, error
 		container = child
 	}
 	return nil, false, shortcutTodoResponseError("missing_collection", "响应包装过深或缺少 todoCards")
+}
+
+// The MCP helper checks only the outer envelope. A nested failure must not
+// become proof of an empty page. Report only the field name, never its value.
+func todoPageFailureField(layer map[string]any) string {
+	// A free-form message can describe a successful query in any language.
+	for _, key := range []string{
+		"error", "errmsg", "errorMsg", "errorMessage", "error_message",
+		"errcode", "errorCode", "err_code", "error_code", "code", "status", "fail", "failed",
+	} {
+		value := layer[key]
+		if text, ok := value.(string); ok {
+			value = strings.ToLower(strings.TrimSpace(text))
+		}
+		if value == nil || value == "" {
+			continue
+		}
+		switch key {
+		case "error":
+			// Match the outer MCP check for empty structured errors.
+			if obj, ok := value.(map[string]any); ok && len(obj) == 0 {
+				continue
+			}
+			if list, ok := value.([]any); ok && len(list) == 0 {
+				continue
+			}
+		case "errmsg":
+			if value == "ok" || value == "success" {
+				continue
+			}
+		case "code", "status":
+			switch value {
+			case 0, float64(0), "0", 200, float64(200), "200", "ok", "success", "succeed":
+				continue
+			}
+		case "errcode", "errorCode", "err_code", "error_code":
+			if value == 0 || value == float64(0) || value == "0" {
+				continue
+			}
+		case "fail", "failed":
+			if value == false || value == "false" || value == 0 || value == float64(0) || value == "0" {
+				continue
+			}
+		}
+		return key
+	}
+	return ""
+}
+
+// Report the JSON type without including any task data in diagnostics.
+func todoJSONType(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case map[string]any:
+		return "object"
+	case []any:
+		return "array"
+	case bool:
+		return "boolean"
+	case float64:
+		return "number"
+	default:
+		return fmt.Sprintf("%T", v)
+	}
 }
 
 func shortcutTodoResponseError(reason, message string) error {
