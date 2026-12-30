@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/audit"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -21,24 +20,13 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 )
 
-// Runner.Run starts a token prefetch per invocation, even with an explicit
-// fixture token. Join all prefetches before restoring the seam and config dir.
-func stubContextRunnerPrefetch(t *testing.T, calls int) {
+// Open-source Runner.Run skips stored-token prefetch when an explicit fixture
+// token is set and joins any started prefetch before returning. Keep the seam
+// stubbed so tests never touch the local keychain.
+func stubContextRunnerPrefetch(t *testing.T, _ int) {
 	t.Helper()
-	done := make(chan struct{}, calls)
 	testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {
-		done <- struct{}{}
 		return "test-token", nil
-	})
-	t.Cleanup(func() {
-		timeout := time.After(5 * time.Second)
-		for range calls {
-			select {
-			case <-done:
-			case <-timeout:
-				t.Fatal("token prefetch did not finish before EC fixture cleanup")
-			}
-		}
 	})
 }
 
