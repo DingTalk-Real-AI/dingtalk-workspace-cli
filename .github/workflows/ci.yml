@@ -1154,6 +1154,7 @@ jobs:
             ./internal/generator/cmd_schema_catalog
           go test -count=1 -run='SourceMode|BackupFailureKeepsOriginalDir|PrunePreservesUnmarked|Caches?Multi|CacheCopyFailure|EventScript(StaticExpectations|InstallsBinaryAndEventSkills)|FlattenedSkillsSourceRoot|SkillDoc|AdmittedMergeClassifier|SupportingCoverage|PostGoreleaser(BuildsExpectedArtifacts|SkillsZipLayout)|ShellInstallersRejectRetiredSkillMode' \
             ./test/scripts
+          go test -count=1 -tags=skill_verify -run='^TestMockMCPSmoke_CalendarAgenda$' ./test/mock_mcp
 
       - name: Select impacted packages for shard
         if: needs.lint.outputs.skills_only != 'true'
