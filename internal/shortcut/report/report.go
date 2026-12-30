@@ -18,6 +18,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
@@ -56,10 +57,15 @@ func reportValidateRange(startName, startValue, endName, endValue string, maximu
 	if err != nil {
 		return 0, 0, err
 	}
+	return reportCheckRange(start, end, maximumDays)
+}
+
+func reportCheckRange(start, end int64, maximumDays int) (int64, int64, error) {
 	if end <= start {
 		return 0, 0, apperrors.NewValidation("结束时间必须晚于开始时间", apperrors.WithReason("invalid_time_range"))
 	}
-	if maximumDays > 0 && end-start > int64(maximumDays)*int64(24*time.Hour/time.Millisecond) {
+	// A positive millisecond timestamp and a pre-epoch start can span more than MaxInt64.
+	if maximumDays > 0 && uint64(end)-uint64(start) > uint64(maximumDays)*uint64(24*time.Hour/time.Millisecond) {
 		return 0, 0, apperrors.NewValidation(
 			fmt.Sprintf("服务端查询时间范围不能超过 %d 天", maximumDays),
 			apperrors.WithReason("time_range_too_large"),
@@ -134,6 +140,43 @@ var InboxList = shortcut.Shortcut{
 	},
 }
 
+func outboxTimeMillis(name, value string, end bool) (int64, error) {
+	instant, err := cmdutil.ParseFlexibleTime(name, value)
+	if err != nil {
+		return 0, apperrors.NewValidation(err.Error(), apperrors.WithReason("invalid_time_format"))
+	}
+	value = strings.Trim(strings.TrimSpace(value), "\"'")
+	// Numeric timestamps must be positive. An explicit date at the Unix epoch is valid.
+	if strings.Trim(value, "0") == "" {
+		return 0, apperrors.NewValidation(fmt.Sprintf("--%s 时间戳必须为正整数", name), apperrors.WithReason("invalid_time_format"))
+	}
+	if end {
+		// Only a calendar date includes the whole day. Midnight timestamps are exact.
+		switch value {
+		case instant.Format(time.DateOnly), instant.Format("2006/01/02"), instant.Format("20060102"):
+			instant = instant.AddDate(0, 0, 1).Add(-time.Millisecond)
+		}
+	}
+	return instant.UnixMilli(), nil
+}
+
+func outboxRange(prefix, startValue, endValue string) (int64, int64, error) {
+	start, err := outboxTimeMillis(prefix+"start", startValue, false)
+	if err != nil {
+		return 0, 0, err
+	}
+	end, err := outboxTimeMillis(prefix+"end", endValue, true)
+	if err != nil {
+		return 0, 0, err
+	}
+	return reportCheckRange(start, end, reportMaximumInboxDays)
+}
+
+const (
+	outboxCreationConstraint = "创建时间范围必须有效且不得超过 180 天，按 20 天分窗"
+	outboxModifiedConstraint = "修改时间必须成对提供、范围有效且不得超过 180 天，按 20 天分窗"
+)
+
 var OutboxList = shortcut.Shortcut{
 	Service: "report", Command: "+outbox-list", Product: "report",
 	Description:   "列出我发出的日志",
@@ -156,17 +199,17 @@ var OutboxList = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "cursor", Type: shortcut.FlagInt, Default: "0", Desc: "分页游标；--cursor 不能小于 0，续页 cursor 必须严格前进"},
 		{Name: "size", Type: shortcut.FlagInt, Default: "20", Desc: "每页条数；--size 必须在 1 到 20 之间"},
-		{Name: "start", Type: shortcut.FlagString, Desc: "创建开始时间 ISO-8601；创建时间范围必须有效且不得超过 180 天，按 20 天分窗"},
-		{Name: "end", Type: shortcut.FlagString, Desc: "创建结束时间 ISO-8601；创建时间范围必须有效且不得超过 180 天，按 20 天分窗"},
-		{Name: "modified-start", Type: shortcut.FlagString, Desc: "修改开始时间 ISO-8601；修改时间必须成对提供、范围有效且不得超过 180 天，按 20 天分窗"},
-		{Name: "modified-end", Type: shortcut.FlagString, Desc: "修改结束时间 ISO-8601；修改时间必须成对提供、范围有效且不得超过 180 天，按 20 天分窗"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "创建开始时间 ISO-8601；支持日期（如 2026-11-20）、本地日期时间、RFC3339 或秒/毫秒时间戳；" + outboxCreationConstraint},
+		{Name: "end", Type: shortcut.FlagString, Desc: "创建结束时间 ISO-8601，格式同 --start，只写日期时包含当天；" + outboxCreationConstraint},
+		{Name: "modified-start", Type: shortcut.FlagString, Desc: "修改开始时间 ISO-8601，格式同 --start；" + outboxModifiedConstraint},
+		{Name: "modified-end", Type: shortcut.FlagString, Desc: "修改结束时间 ISO-8601，格式同 --start，只写日期时包含当天；" + outboxModifiedConstraint},
 		{Name: "template-name", Type: shortcut.FlagString, Desc: "日志模板名称"},
 	},
 	Constraints: []shortcut.Constraint{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"cursor"}, Description: "--cursor 不能小于 0，续页 cursor 必须严格前进"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"size"}, Description: "--size 必须在 1 到 20 之间"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "创建时间范围必须有效且不得超过 180 天，按 20 天分窗"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"modified-start", "modified-end"}, Description: "修改时间必须成对提供、范围有效且不得超过 180 天，按 20 天分窗"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: outboxCreationConstraint},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"modified-start", "modified-end"}, Description: outboxModifiedConstraint},
 	},
 	Tips: []string{"dws report +outbox-list --cursor 0 --size 20"},
 	Validate: func(rt *shortcut.RuntimeContext) error {
@@ -174,7 +217,7 @@ var OutboxList = shortcut.Shortcut{
 			return err
 		}
 		if rt.Changed("start") && rt.Changed("end") {
-			if _, _, err := reportValidateRange("start", rt.Str("start"), "end", rt.Str("end"), reportMaximumInboxDays); err != nil {
+			if _, _, err := outboxRange("", rt.Str("start"), rt.Str("end")); err != nil {
 				return err
 			}
 		}
@@ -182,7 +225,7 @@ var OutboxList = shortcut.Shortcut{
 			return apperrors.NewValidation("--modified-start 与 --modified-end 必须同时提供", apperrors.WithReason("incomplete_modified_range"))
 		}
 		if rt.Changed("modified-start") {
-			_, _, err := reportValidateRange("modified-start", rt.Str("modified-start"), "modified-end", rt.Str("modified-end"), reportMaximumInboxDays)
+			_, _, err := outboxRange("modified-", rt.Str("modified-start"), rt.Str("modified-end"))
 			return err
 		}
 		return nil
@@ -199,7 +242,7 @@ var OutboxList = shortcut.Shortcut{
 		if rt.Changed("end") {
 			endValue = rt.Str("end")
 		}
-		start, end, err := reportValidateRange("start", startValue, "end", endValue, reportMaximumInboxDays)
+		start, end, err := outboxRange("", startValue, endValue)
 		if err != nil {
 			return err
 		}
@@ -208,7 +251,7 @@ var OutboxList = shortcut.Shortcut{
 			"startTime": start, "endTime": end,
 		}
 		if rt.Changed("modified-start") {
-			modifiedStart, modifiedEnd, rangeErr := reportValidateRange("modified-start", rt.Str("modified-start"), "modified-end", rt.Str("modified-end"), reportMaximumInboxDays)
+			modifiedStart, modifiedEnd, rangeErr := outboxRange("modified-", rt.Str("modified-start"), rt.Str("modified-end"))
 			if rangeErr != nil {
 				return rangeErr
 			}
