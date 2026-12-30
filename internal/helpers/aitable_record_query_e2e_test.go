@@ -129,6 +129,13 @@ func TestCrossPlatformCoverageRecordQueryCLIOmittedTerminalCursor(t *testing.T) 
 		want  string
 	}{
 		{"zero", []recordQueryE2EStep{recordQueryTextStep(empty)}, nil, `"fetchedCount": 0`},
+		{"null empty", []recordQueryE2EStep{
+			recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[],"nextCursor":null}}`),
+		}, nil, `"fetchedCount": 0`},
+		{"null short tail", []recordQueryE2EStep{
+			recordQueryTextStep(`{"data":{"records":[{"recordId":"r1"}],"nextCursor":"c"}}`),
+			recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[{"recordId":"r2"}],"nextCursor":null}}`),
+		}, []string{"--limit", "2"}, `"fetchedCount": 2`},
 		{"short", []recordQueryE2EStep{recordQueryTextStep(hit)}, []string{"--limit", "3"}, `"recordId": "r"`},
 		{"empty tail", []recordQueryE2EStep{
 			recordQueryTextStep(`{"data":{"records":[{"recordId":"r"}],"nextCursor":"c"}}`), recordQueryTextStep(empty),
@@ -507,6 +514,9 @@ func TestCrossPlatformCoverageRecordQueryRejectsUnprovenEmptyAndProtectionCursor
 		stop  string
 	}{
 		{"empty without endpoint evidence", []recordQueryE2EStep{recordQueryTextStep(`{"records":[]}`)}, "missing_pagination"},
+		{"null cursor with unknown metadata", []recordQueryE2EStep{
+			recordQueryTextStep(`{"success":true,"status":"success","data":{"records":[],"nextCursor":null,"unknown":null}}`),
+		}, "missing_pagination"},
 		{"changing cursors on empty pages", []recordQueryE2EStep{
 			recordQueryTextStep(`{"records":[],"nextCursor":"a"}`),
 			recordQueryTextStep(`{"records":[],"nextCursor":"b"}`),

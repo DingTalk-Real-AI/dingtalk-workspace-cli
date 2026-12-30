@@ -375,6 +375,14 @@ func executeBuildPlan(rt *shortcut.RuntimeContext, verifyOnly bool) error {
 	}
 	state := buildPlanState{Version: 1, Digest: digest, BaseID: plan.BaseID, Status: "planned", RunID: uuid.NewString(), Steps: []buildPlanStepState{}, Calls: []buildPlanCall{}}
 	for _, step := range plan.Steps {
+		// Legacy checkpoints bind the original plan digest. Read-only verification
+		// must still accept empty cells in steps that were never dispatched.
+		if !verifyOnly && step.Tool == "create_records" {
+			records, _ := step.Arguments["records"].([]any)
+			if err := aitableprotocol.ValidateCreateRows(records, false); err != nil {
+				return apperrors.NewValidation(err.Error())
+			}
+		}
 		state.Steps = append(state.Steps, buildPlanStepState{ID: step.ID, Status: "planned"})
 	}
 	if rt.DryRun() {
@@ -515,6 +523,11 @@ func executeBuildPlan(rt *shortcut.RuntimeContext, verifyOnly bool) error {
 			// Persist before dispatch. A crash after remote acceptance never becomes a
 			// fresh planned write on resume, even if the response has been lost.
 			if step.Tool == "create_records" {
+				// A whole cells reference can resolve to an empty or all-null map.
+				records, _ := args["records"].([]any)
+				if err := aitableprotocol.ValidateCreateRows(records, false); err != nil {
+					return finish(apperrors.NewValidation(err.Error()))
+				}
 				if _, exists := args["clientToken"]; !exists {
 					args["clientToken"] = uuid.NewString()
 				}

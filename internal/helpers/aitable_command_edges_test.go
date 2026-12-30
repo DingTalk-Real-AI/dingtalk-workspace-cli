@@ -1751,3 +1751,49 @@ func TestCrossPlatformCoverageAitableDestructiveAndNotificationGates(t *testing.
 		})
 	}
 }
+
+func TestCrossPlatformCoverageAitableRejectsEmptyCreatesBeforeDispatch(t *testing.T) {
+	testseam.Swap(t, &deps, nil)
+	const mixed = `--records=[{"cells":{"n":0}},{"cells":{"计数":null}}]`
+	for _, tc := range []struct {
+		command string
+		args    []string
+		index   string
+	}{
+		{"create", []string{mixed}, "records[1].cells"},
+		{"create", []string{`--cells={"x":null}`}, "records[0].cells"},
+		{"create-sub", []string{"--parent-record-id=p", mixed}, "records[1].cells"},
+		{"upsert", []string{`--records=[{"recordId":"r","cells":{"f":null}},{"cells":{"n":null}}]`}, "records[1].cells"},
+		{"upsert", []string{`--records=[{"id":0,"cells":{"n":1}}]`}, "records[0].id"},
+		{"upsert", []string{`--records=[{"record_id":42,"cells":{"n":1}}]`}, "records[0].record_id"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			caller := &aitableTestCaller{}
+			args := append([]string{"record", tc.command, "--base-id=b", "--table-id=t"}, tc.args...)
+			err := runAitableCoverageCommand(t, caller, args...)
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || typed.ExitCode() != 3 || !strings.Contains(err.Error(), tc.index) || len(caller.calls) != 0 {
+				t.Fatalf("expected local validation at %s, err=%v calls=%v", tc.index, err, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageCreateSubPartialReceipt(t *testing.T) {
+	testseam.Swap(t, &os.Args, []string{"dws", "aitable"})
+	testseam.Swap(t, &deps, nil)
+	caller := &aitableTestCaller{responses: []string{`{"status":"error","error":{
+		"code":"ENSURE_HIERARCHY_FIELD_ERROR","message":"private","retryable":false,
+		"details":{"baseId":"b","tableId":"t","mutationSubmitted":true,"writeOutcome":"PARTIALLY_COMPLETED",
+		"cells":{"title":"private"},"clientToken":"private","reconcileTool":"get_record_write_result"}}}`}}
+	err := runAitableCoverageCommand(t, caller, "record", "create-sub", "--base-id=b", "--table-id=t",
+		"--parent-record-id=p", `--records=[{"cells":{"f":"v"}}]`)
+	var typed *apperrors.Error
+	want := map[string]any{"baseId": "b", "tableId": "t", "mutationSubmitted": true, "writeOutcome": "PARTIALLY_COMPLETED"}
+	if !errors.As(err, &typed) || typed.ExitCode() != 1 || typed.Reason != "ENSURE_HIERARCHY_FIELD_ERROR" ||
+		!typed.RetryableSet || typed.Retryable || typed.ExecutionStarted == nil || !*typed.ExecutionStarted ||
+		!reflect.DeepEqual(typed.Details, want) || !strings.Contains(typed.Message, "选项") || !strings.Contains(typed.Hint, "禁止自动重试") || !strings.Contains(typed.Hint, "原 token 或新 token") ||
+		len(caller.calls) != 1 || caller.calls[0].tool != "create_sub_records" {
+		t.Fatalf("unexpected receipt or replay: %#v calls=%v", err, caller.calls)
+	}
+}

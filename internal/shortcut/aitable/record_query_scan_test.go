@@ -18,6 +18,8 @@ const recordQueryLegacyEmptyFixture = `{"success":true,"status":"success","data"
 func TestCrossPlatformCoverageRecordQueryOmittedTerminalCursor(t *testing.T) {
 	const empty = `{"status":"success","success":true,"error":{},"data":{"records":[]}}`
 	const hit = `{"status":"success","success":true,"data":{"records":[{"recordId":"r"}]}}`
+	const nullEmpty = `{"status":"success","success":true,"error":{},"data":{"records":[],"nextCursor":null}}`
+	const nullHit = `{"status":"success","success":true,"data":{"records":[{"recordId":"r"}],"nextCursor":null}}`
 	for _, tc := range []struct {
 		name  string
 		steps []upsertByKeyStep
@@ -25,6 +27,9 @@ func TestCrossPlatformCoverageRecordQueryOmittedTerminalCursor(t *testing.T) {
 	}{
 		{"empty", []upsertByKeyStep{{text: empty}}, 0},
 		{"short", []upsertByKeyStep{{text: hit}}, 1},
+		{"null empty", []upsertByKeyStep{{text: nullEmpty}}, 0},
+		{"null short", []upsertByKeyStep{{text: nullHit}}, 1},
+		{"null tail", []upsertByKeyStep{{text: `{"data":{"records":[{"recordId":"r"}],"nextCursor":"c"}}`}, {text: nullEmpty}}, 1},
 		{"empty tail", []upsertByKeyStep{{text: `{"data":{"records":[{"recordId":"r"}],"nextCursor":"c"}}`}, {text: empty}}, 1},
 		{"empty continuation", []upsertByKeyStep{{text: `{"success":true,"status":"success","data":{"records":[],"nextCursor":"c"}}`}, {text: hit}}, 1},
 	} {
@@ -46,6 +51,11 @@ func TestCrossPlatformCoverageRecordQueryOmittedTerminalCursor(t *testing.T) {
 	}
 	for name, raw := range map[string]string{
 		"full page":         hit,
+		"full null page":    nullHit,
+		"other null field":  `{"status":"success","success":true,"data":{"records":[],"unknown":null}}`,
+		"null with extra":   `{"status":"success","success":true,"data":{"records":[],"nextCursor":null,"unknown":true}}`,
+		"null with more":    `{"status":"success","success":true,"data":{"records":[],"nextCursor":null,"hasMore":true}}`,
+		"null no success":   `{"status":"success","data":{"records":[],"nextCursor":null}}`,
 		"no success":        `{"status":"success","data":{"records":[]}}`,
 		"missing cursor":    `{"success":true,"status":"success","hasMore":true,"data":{"records":[]}}`,
 		"conflicting total": `{"success":true,"status":"success","totalCount":2,"data":{"records":[]}}`,
@@ -54,6 +64,37 @@ func TestCrossPlatformCoverageRecordQueryOmittedTerminalCursor(t *testing.T) {
 			caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: raw}}}
 			if out, err := runRecordQueryShortcutCLI(t, caller, 1, "--all"); err == nil || out != nil || len(caller.calls) != 1 {
 				t.Fatalf("accepted ambiguous page: out=%v err=%v calls=%v", out, err, caller.calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageRecordQueryMissingPaginationTrace(t *testing.T) {
+	const first = `{"meta":{"traceId":"first"},"data":{"records":[{"recordId":"a"}],"nextCursor":"c"}}`
+	for _, tc := range []struct {
+		name  string
+		steps []upsertByKeyStep
+		trace string
+		exit  int
+	}{
+		{"empty", []upsertByKeyStep{{text: `{"meta":{"traceId":"empty"},"data":{"records":[]}}`}}, "empty", 1},
+		{"full tail", []upsertByKeyStep{{text: first}, {text: `{"meta":{"traceId":"tail"},"data":{"records":[{"recordId":"b"}]}}`}}, "tail", 5},
+		{"no trace", []upsertByKeyStep{{text: first}, {text: `{"data":{"records":[{"recordId":"b","cells":{"traceId":"cell"}}]}}`}}, "", 5},
+		{"unsafe trace", []upsertByKeyStep{{text: `{"meta":{"traceId":"bad\ntrace"},"data":{"records":[]}}`}}, "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &upsertByKeyCaller{steps: tc.steps}
+			out, err := runRecordQueryShortcutCLI(t, caller, 1, "--all")
+			var typed *apperrors.Error
+			if out != nil || err == nil || apperrors.ExitCode(err) != tc.exit || len(caller.calls) != len(tc.steps) {
+				t.Fatalf("out=%v err=%v calls=%v", out, err, caller.calls)
+			}
+			if tc.trace == "" {
+				if errors.As(err, &typed) && typed.ServerDiag.TraceID != "" {
+					t.Fatalf("unexpected trace: %s", typed.ServerDiag.TraceID)
+				}
+			} else if !errors.As(err, &typed) || typed.ServerDiag.TraceID != tc.trace || typed.Reason != "missing_pagination" {
+				t.Fatalf("missing pagination diagnostics: %#v", err)
 			}
 		})
 	}
@@ -73,6 +114,7 @@ func TestCrossPlatformCoverageRecordQueryScanTotals(t *testing.T) {
 		complete             bool
 	}{
 		{"nested short", `"pagination":{"totalCount":5}`, short, false},
+		{"null cursor with earlier total", `"totalCount":5`, `{"success":true,"status":"success","data":{"records":[{"recordId":"r2"}],"nextCursor":null}}`, false},
 		{"nested empty", `"result":{"page":{"totalCount":5}}`, empty, false},
 		{"matched short", `"page":{"totalCount":2}`, short, true},
 		{"matched empty", `"pagination":{"totalCount":1}`, empty, true},

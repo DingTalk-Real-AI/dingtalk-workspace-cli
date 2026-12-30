@@ -1065,7 +1065,7 @@ var RecordUpsert = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "base-id", Type: shortcut.FlagString, Desc: "Base ID", Required: true},
 		{Name: "table-id", Type: shortcut.FlagString, Desc: "Table ID", Required: true},
-		{Name: "records", Type: shortcut.FlagString, Desc: "记录 JSON 数组，单次最多 100 条。" + aitableprotocol.RecordWriteInputHelp + aitableprotocol.AttachmentReferenceHelp, Required: true},
+		{Name: "records", Type: shortcut.FlagString, Desc: "记录 JSON 数组，最多 10000 条，按 100 条分批。指定 --client-token 时最多 100 条。" + aitableprotocol.CreateCellsHelp + aitableprotocol.RecordWriteInputHelp + aitableprotocol.AttachmentReferenceHelp, Required: true},
 		{Name: "client-token", Type: shortcut.FlagString, Desc: "可选 UUID v4；写入结果不明时必须复用原值对账"},
 	},
 	Tips:    []string{`dws aitable +record-upsert --base-id B --table-id T --records '[{"cells":{"fldTitle":"任务"}}]' --client-token <NEW_UUID_V4>`},
@@ -3312,7 +3312,7 @@ func validateAdvancedPermissionMemberUpdate(rt *shortcut.RuntimeContext) error {
 
 const (
 	roleMembersDescription  = aitableprotocol.RoleMembersDescription
-	roleMembersAddIntent    = "当你已取得按类型匹配的稳定成员 ID（用户为 uid 而非 userId），且只需向自定义角色追加成员时使用；需 Base 管理员，不移除现有成员，返回写后最新成员列表 {roleId, members}，写后须回读核验。"
+	roleMembersAddIntent    = "当你已取得按类型匹配的稳定成员 ID（用户为 uid 而非 userId），且只需向自定义角色追加成员时使用；需 Base 管理员，不移除现有成员，返回写后最新成员列表 {roleId, members}，写后须回读核验。" + aitableprotocol.RoleAddPartialHelp
 	roleMembersUpdateIntent = "当你已读取当前角色成员和 defaultRole，且要完整替换自定义角色成员时使用；需 Base 管理员，返回写后最新成员列表 {roleId, members}，写后须回读核验。DWS 强制 members（非空全替换，包含所有需保留成员，[] 清空，不接受 null）和 default-role-mode（0/1/2）；mode=1 还需 default-role-id，按回读值显式保留默认角色。"
 	roleCopyIntent          = "当你要基于明确的自定义角色创建配置副本时使用；需 Base 管理员，沿用 roleType、flowType、subRoles，不复制成员，系统角色不可复制。name 省略或空字符串使用「源角色名 副本」；返回新角色完整配置。"
 	roleQueryUserIntent     = "当你要确认某用户在指定 Base 中实际命中的高级权限角色时使用；targetUid 可选，省略或空字符串查询当前调用人，不替换调用身份。返回 enabled 和 roles 角色配置，不含成员；高级权限关闭时 roles 通常为空。"

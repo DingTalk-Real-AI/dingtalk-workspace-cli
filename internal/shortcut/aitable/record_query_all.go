@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
@@ -28,12 +29,16 @@ const (
 	recordQueryMaxPages        = 10000
 )
 
+// Match the provider's McpTrace identifier format before exposing it in a CLI error.
+var recordQueryTraceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 type recordQueryWindow struct {
 	paging.Result
 	Records       []map[string]any
 	NextCursor    string
 	TotalCount    any
 	HasTotalCount bool
+	pageTraceID   string
 }
 
 func queryRecordWindow(rt *shortcut.RuntimeContext, params map[string]any, limit int) (recordQueryWindow, error) {
@@ -63,6 +68,7 @@ func readRecordQuery(rt *shortcut.RuntimeContext, params map[string]any, policy 
 		baseSize = min(baseSize, requested)
 	}
 	seenRecords := map[string]bool{}
+	var pageTraceID string
 	state := recordQueryReadState{query: params}
 	ctx := rt.Command().Context()
 	if policy.ctx != nil {
@@ -140,13 +146,22 @@ func readRecordQuery(rt *shortcut.RuntimeContext, params map[string]any, policy 
 			page.Records = append(page.Records, record)
 		}
 		state.fetched += len(records)
+		if page.StopReason == paging.StopMissingPagination {
+			// Only the rejected page identifies the failing request. Never search record cells.
+			meta, _ := data["meta"].(map[string]any)
+			pageTraceID, _ = meta["traceId"].(string)
+		}
 		return page, nil
 	}, opts)
 	records := make([]map[string]any, 0, len(read.Records))
 	for _, record := range read.Records {
 		records = append(records, record.(map[string]any))
 	}
-	return recordQueryWindow{Result: read, Records: records, NextCursor: read.LastCursor, TotalCount: state.total, HasTotalCount: state.hasTotal}
+	return recordQueryWindow{
+		Result: read, Records: records, NextCursor: read.LastCursor,
+		TotalCount: state.total, HasTotalCount: state.hasTotal,
+		pageTraceID: pageTraceID,
+	}
 }
 
 func recordQueryReadError(read paging.Result, policy recordQueryReadPolicy) error {
@@ -394,6 +409,17 @@ func recordQueryPayload(window recordQueryWindow, includeOutcome bool) map[strin
 }
 
 func recordQueryPartialFailure(rt *shortcut.RuntimeContext, window recordQueryWindow, cause error) error {
+	if window.StopReason == paging.StopMissingPagination && recordQueryTraceID.MatchString(window.pageTraceID) {
+		// Preserve the existing API error for empty reads and the internal exit code for nonempty reads.
+		if typed, ok := cause.(*apperrors.Error); ok {
+			withTrace := *typed
+			withTrace.ServerDiag.TraceID = window.pageTraceID
+			return &withTrace
+		}
+		return apperrors.NewInternal(cause.Error(), apperrors.WithCause(cause),
+			apperrors.WithOperation("aitable.query_records"), apperrors.WithFailureStage("pagination"),
+			apperrors.WithReason(string(window.StopReason)), apperrors.WithTraceID(window.pageTraceID))
+	}
 	if window.Pages == 0 || window.StopReason != paging.StopFetchError {
 		return cause
 	}

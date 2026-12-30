@@ -22,6 +22,9 @@ func TestCrossPlatformCoverageAitableRecordLegacyBoundaryRedactsOnlyRecovery(t *
 		{"aitable", "create_records", "CREATE_RECORDS_OUTCOME_UNKNOWN", "error", "OUTCOME_UNKNOWN", true},
 		{"aitable-helper", "record_upsert", "DUPLICATE_CLIENT_TOKEN", "error", "OUTCOME_UNKNOWN", true},
 		{"drive", "create_records", "CREATE_RECORDS_OUTCOME_UNKNOWN", "error", "OUTCOME_UNKNOWN", false},
+		{"aitable", "create_sub_records", "ENSURE_HIERARCHY_FIELD_ERROR", "error", "", false},
+		{"aitable", "create_sub_records", "ENSURE_HIERARCHY_FIELD_ERROR", "error", "PARTIALLY_COMPLETED", false}, // missing mutationSubmitted
+		{"aitable", "create_sub_records", "DUPLICATE_CLIENT_TOKEN", "error", "OUTCOME_UNKNOWN", false},
 		{"aitable", "query_records", "CREATE_RECORDS_OUTCOME_UNKNOWN", "error", "OUTCOME_UNKNOWN", false},
 		{"aitable", "update_records", "INPUT_REJECTED", "error", "OUTCOME_UNKNOWN", false},
 		{"aitable", "create_records", "CREATE_RECORDS_OUTCOME_UNKNOWN", "success", "OUTCOME_UNKNOWN", false},
@@ -158,6 +161,36 @@ func TestCrossPlatformCoverageAitableMixedAttachmentKeepsWriteStage(t *testing.T
 		raw, err := json.Marshal(typed.Details)
 		if err != nil || strings.Contains(string(raw), "private") {
 			t.Fatal("mixed recovery retained unreviewed diagnostics")
+		}
+	}
+}
+
+func TestCrossPlatformCoverageSubRecordPartialRequiresExplicitEvidence(t *testing.T) {
+	const code = "ENSURE_HIERARCHY_FIELD_ERROR"
+	for _, tc := range []struct {
+		tool, code, outcome string
+		submitted           any
+		want                bool
+	}{
+		{"create_sub_records", code, "PARTIALLY_COMPLETED", true, true},
+		{"create_sub_records", code, "PARTIALLY_COMPLETED", "true", false},
+		{"create_sub_records", code, "PARTIALLY_COMPLETED", false, false},
+		{"create_sub_records", code, "OUTCOME_UNKNOWN", true, false},
+		{"create_sub_records", "CREATE_SUB_RECORDS_OUTCOME_UNKNOWN", "PARTIALLY_COMPLETED", true, false},
+		{"create_records", code, "PARTIALLY_COMPLETED", true, false},
+	} {
+		body := map[string]any{"status": "error", "error": map[string]any{"code": tc.code, "details": map[string]any{
+			"baseId": "b\nprivate", "tableId": "t", "writeOutcome": tc.outcome, "mutationSubmitted": tc.submitted,
+		}}}
+		err := FieldGroupMutationError("aitable", tc.tool, body)
+		if (err != nil) != tc.want {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if tc.want {
+			details := body["error"].(map[string]any)["details"].(map[string]any)
+			if details["baseId"] != nil || details["tableId"] != "t" || details["writeOutcome"] != tc.outcome || details["mutationSubmitted"] != true {
+				t.Fatalf("unexpected recovery targets: %#v", details)
+			}
 		}
 	}
 }

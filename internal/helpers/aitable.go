@@ -627,12 +627,18 @@ func WalkRecordQueryMetadata(data map[string]any, visit func(map[string]any) err
 }
 
 // RecordQueryShortPage 仅在没有分页信号时识别 query_records 的成功末页。
-// MCP 对不足 limit 的扫描页（含零命中）不签发游标，网关序列化时会省略 null。
-// 只接受明确成功且 data 仅含 records 数组的回包，满页或存在其他分页证据时仍走原校验。
+// MCP 对不足 limit 的扫描页（含零命中）不签发游标，网关可能保留或省略 nextCursor:null。
+// 只接受明确成功的这两种回包，满页或存在其他分页证据时仍走原校验。
 func RecordQueryShortPage(response map[string]any, limit int) bool {
 	data, _ := response["data"].(map[string]any)
 	records, ok := data["records"].([]any)
-	if !ok || len(data) != 1 || len(records) >= limit || response["success"] != true || response["status"] != "success" {
+	if !ok || len(records) >= limit || response["success"] != true || response["status"] != "success" {
+		return false
+	}
+	for key, value := range data {
+		if key == "records" || (key == "nextCursor" && value == nil) {
+			continue
+		}
 		return false
 	}
 	for _, key := range []string{"records", "result", "page", "pagination", "totalCount"} {
@@ -4154,6 +4160,7 @@ CLI 会自动从文件中读取内容作为 --records 的值。这样可以避�
 			if err := aitableprotocol.ValidateClientToken(clientToken); err != nil {
 				return fmt.Errorf("--client-token: %w", err)
 			}
+			var records []any
 			// Hidden shortcut: --cells → auto-construct --records '[{"cells":...}]'
 			if singleCells, _ := cmd.Flags().GetString("cells"); singleCells != "" {
 				recs, _ := cmd.Flags().GetString("records")
@@ -4164,28 +4171,20 @@ CLI 会自动从文件中读取内容作为 --records 的值。这样可以避�
 					if err := json.Unmarshal([]byte(singleCells), &cellsObj); err != nil {
 						return fmt.Errorf("--cells JSON parse failed: %w\n  hint: cells must be a JSON object like '{\"fldId\":\"value\"}'", err)
 					}
-					baseID, err := mustFlagOrFallback(cmd, "base-id", "base")
-					if err != nil {
-						return err
-					}
-					toolArgs := map[string]any{
-						"baseId":  baseID,
-						"tableId": mustGetFlag(cmd, "table-id"),
-						"records": []any{map[string]any{"cells": cellsObj}},
-					}
-					if clientToken != "" {
-						toolArgs["clientToken"] = clientToken
-					}
-					return callAitableCompatibleReceipt(cmd.Context(), "create_records", toolArgs)
+					records = []any{map[string]any{"cells": cellsObj}}
 				}
 			}
-			recordsStr, err := resolveRecordsFlag(cmd)
-			if err != nil {
-				return err
+			if records == nil {
+				recordsStr, err := resolveRecordsFlag(cmd)
+				if err != nil {
+					return err
+				}
+				if err := json.Unmarshal([]byte(recordsStr), &records); err != nil {
+					return fmt.Errorf("--records JSON parse failed: %w\n  hint: records must be a JSON array like '[{\"cells\":{\"fldId\":\"value\"}}]'", err)
+				}
 			}
-			var records []any
-			if err := json.Unmarshal([]byte(recordsStr), &records); err != nil {
-				return fmt.Errorf("--records JSON parse failed: %w\n  hint: records must be a JSON array like '[{\"cells\":{\"fldId\":\"value\"}}]'", err)
+			if err := aitableprotocol.ValidateCreateRows(records, false); err != nil {
+				return apperrors.NewValidation(err.Error())
 			}
 			baseID, err := mustFlagOrFallback(cmd, "base-id", "base")
 			if err != nil {
@@ -4230,7 +4229,8 @@ CLI 会自动从文件中读取内容作为 --records 的值。这样可以避�
 		Use:   "create-sub",
 		Short: "在父记录下创建子记录",
 		Long: `在指定父记录下批量创建子记录，单次最多 100 条。
-records 的 cells 写入格式与 record create 相同，无需手动写入 hierarchy 字段。
+records 的 cells 写入格式与 record create 相同，每行至少有一个非 null 字段值，无需手动写入 hierarchy 字段。
+层级字段准备失败且回执为 PARTIALLY_COMPLETED 时，选项可能已新增。` + aitableprotocol.SubRecordPartialHint + `
 可选 --client-token 必须是 UUID v4；调用前持久化 token，超时后禁止自动重放。当前 +record-write-result 不支持子记录模式；需按已有记录 ID 及父子关系只读核实，不能声称子记录创建完成。`,
 		Example: `  dws aitable record create-sub --base-id BASE_ID --table-id TABLE_ID --parent-record-id recParent --records '[{"cells":{"fldTitle":"子任务"}}]'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -4248,14 +4248,8 @@ records 的 cells 写入格式与 record create 相同，无需手动写入 hier
 			if len(records) == 0 || len(records) > 100 {
 				return fmt.Errorf("--records 必须包含 1～100 条记录，got %d", len(records))
 			}
-			for index, raw := range records {
-				record, ok := raw.(map[string]any)
-				if !ok {
-					return fmt.Errorf("--records[%d] 必须是 JSON 对象", index)
-				}
-				if _, ok := record["cells"].(map[string]any); !ok {
-					return fmt.Errorf("--records[%d].cells 必须是 JSON 对象", index)
-				}
+			if err := aitableprotocol.ValidateCreateRows(records, false); err != nil {
+				return apperrors.NewValidation(err.Error())
 			}
 			clientToken, _ := cmd.Flags().GetString("client-token")
 			clientToken = strings.TrimSpace(clientToken)
@@ -4293,7 +4287,7 @@ records 的 cells 写入格式与 record create 相同，无需手动写入 hier
 				AgentSummary: "在父记录下批量创建子记录。",
 				UseWhen:      []string{"数据表已使用父子记录，需要在已知父记录下新增子项时"},
 				AvoidWhen:    []string{"普通平级记录用 record create；不要手工写 hierarchy 字段"},
-				Examples:     []string{"dws aitable record create-sub --base-id <BASE_ID> --table-id <TABLE_ID> --parent-record-id <RECORD_ID> --records '[{\"cells\":{}}]'"},
+				Examples:     []string{"dws aitable record create-sub --base-id <BASE_ID> --table-id <TABLE_ID> --parent-record-id <RECORD_ID> --records '[{\"cells\":{\"fldTitle\":\"子任务\"}}]'"},
 			},
 			Parameters: []contract.ParamDecl{{Name: "parent-record-id", Property: "parentRecordId"}, {Name: "view-id", Property: "viewId"}, {Name: "client-token", Property: "clientToken"}},
 		},
@@ -4739,6 +4733,9 @@ Windows 用户注意：如果 --records JSON 很长，请使用 --records-file �
 			}
 			if len(records) > 100 {
 				return fmt.Errorf("--records 单次最多 100 条，got %d", len(records))
+			}
+			if err := aitableprotocol.ValidateCreateRows(records, true); err != nil {
+				return apperrors.NewValidation(err.Error())
 			}
 			clientToken, _ := cmd.Flags().GetString("client-token")
 			clientToken = strings.TrimSpace(clientToken)
@@ -9929,7 +9926,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	recordGroupStatsCmd.Flags().String("data-version", "", "可选数据版本；通常省略以使用最新版本")
 	recordCreateCmd.Flags().String("base-id", "", "Base ID，可通过 base list 或 base search 获取 (必填)")
 	recordCreateCmd.Flags().String("table-id", "", "Table ID，可通过 base get 获取 (必填)")
-	recordCreateCmd.Flags().String("records", "", "待创建的记录列表 JSON 数组，单次最多 100 条 (必填)。"+aitableprotocol.AttachmentReferenceHelp)
+	recordCreateCmd.Flags().String("records", "", "待创建的记录列表 JSON 数组，单次最多 100 条 (必填)。"+aitableprotocol.CreateCellsHelp+aitableprotocol.AttachmentReferenceHelp)
 	recordCreateCmd.Flags().String("records-file", "", "从文件读取 records JSON（替代 --records，适合 Windows 或超长数据）")
 	recordCreateCmd.Flags().String("client-token", "", "可选 UUID v4 幂等键；调用前持久化，超时后保留原值并只读对账，禁止自动重放")
 	recordCreateCmd.Flags().String("fields", "", "--records 的别名（兼容 LLM 常见误用）")
@@ -9939,7 +9936,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	recordCreateSubCmd.Flags().String("base-id", "", "Base ID，可通过 base list 或 base search 获取 (必填)")
 	recordCreateSubCmd.Flags().String("table-id", "", "Table ID，可通过 base get 获取 (必填)")
 	recordCreateSubCmd.Flags().String("parent-record-id", "", "父记录 ID，可通过 record query 获取 (必填)")
-	recordCreateSubCmd.Flags().String("records", "", "待创建的子记录 JSON 数组，单次 1～100 条 (必填，可改用 --records-file)")
+	recordCreateSubCmd.Flags().String("records", "", "待创建的子记录 JSON 数组，单次 1～100 条 (必填，可改用 --records-file)。"+aitableprotocol.CreateCellsHelp)
 	recordCreateSubCmd.Flags().String("records-file", "", "从文件读取 records JSON（替代 --records）")
 	recordCreateSubCmd.Flags().String("fields", "", "--records 的兼容别名")
 	_ = recordCreateSubCmd.Flags().MarkHidden("fields")
@@ -9984,7 +9981,7 @@ parentSectionId 为空串表示该节点在 Base 根目录下。
 	// record upsert：复用 record update 的 records / records-file / fields 三种入参方式
 	recordUpsertCmd.Flags().String("base-id", "", "Base ID，可通过 base list 或 base search 获取 (必填)")
 	recordUpsertCmd.Flags().String("table-id", "", "Table ID，可通过 base get 获取 (必填)")
-	recordUpsertCmd.Flags().String("records", "", "待 upsert 的记录内容列表 JSON 数组，单次最多 100 条；带 recordId 的走更新，不带的走创建 (必填，可改用 --records-file)。"+aitableprotocol.RecordWriteInputHelp+aitableprotocol.AttachmentReferenceHelp)
+	recordUpsertCmd.Flags().String("records", "", "待 upsert 的记录内容列表 JSON 数组，单次最多 100 条；带 recordId 的走更新，不带的走创建 (必填，可改用 --records-file)。"+aitableprotocol.CreateCellsHelp+aitableprotocol.RecordWriteInputHelp+aitableprotocol.AttachmentReferenceHelp)
 	recordUpsertCmd.Flags().String("records-file", "", "从文件读取 records JSON（避免命令行长度限制）；与 --records 互斥，优先级更高")
 	recordUpsertCmd.Flags().String("client-token", "", "可选 UUID v4 幂等键，仅作用于不带 recordId 的创建分组；调用前持久化，超时后只读对账，禁止自动重放")
 	recordUpsertCmd.Flags().String("fields", "", "--records 的别名 (兼容旧用法)")
@@ -11163,10 +11160,10 @@ func newAitableRoleMembersAddCommand() *cobra.Command {
 	}
 	cmd.Flags().String("base-id", "", "目标 Base ID（String） (必填)")
 	cmd.Flags().String("role-id", "", "目标自定义角色 ID（long 形态 String） (必填)")
-	cmd.Flags().String("members", "", "待追加成员 (必填)；"+aitableRoleMembersDescription)
+	cmd.Flags().String("members", "", "待追加成员 (必填)；"+aitableRoleMembersDescription+aitableprotocol.RoleAddPartialHelp)
 	DeclareLeafMetadata(cmd, LeafSpec{Safety: contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "non_idempotent"}, OutputRollout: output.RolloutUnifiedActive, Contract: LeafContract{
 		Identity:    contract.ToolIdentitySpec{ProductID: "aitable", Name: "advperm_role_members_add", CanonicalPath: "aitable.advperm_role_members_add", CLIPath: "aitable advperm role-members-add", PrimaryCLIPath: "aitable advperm role-members-add"},
-		Description: "需 Base 管理员；向自定义角色增量追加成员，不移除现有成员，返回写后最新成员列表 {roleId, members}。" + aitableRoleMembersDescription, Interface: aitableMCPInterface("add_role_members"),
+		Description: "需 Base 管理员；向自定义角色增量追加成员，不移除现有成员，返回写后最新成员列表 {roleId, members}。" + aitableprotocol.RoleAddPartialHelp + aitableRoleMembersDescription, Interface: aitableMCPInterface("add_role_members"),
 		Selection: contract.SelectionSpec{AgentSummary: "管理员增量追加角色成员，返回写后成员列表。", UseWhen: []string{"已取得按类型匹配的稳定成员 ID（用户为 uid 而非 userId），且只需追加成员而不移除原成员时"}, AvoidWhen: []string{"完整替换成员用 role-members-update；系统角色或非 Base 管理员不可操作"}, Examples: []string{`dws aitable advperm role-members-add --base-id <BASE_ID> --role-id <ROLE_ID> --members '[{"id":"<UID>","memberType":"2"}]'`}},
 		Parameters: []contract.ParamDecl{
 			{Name: "base-id", Property: "baseId", Required: boolPtr(true), InterfaceType: "string", Description: "目标 Base ID（String）"},

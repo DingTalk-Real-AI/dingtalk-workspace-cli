@@ -6,7 +6,10 @@ package aitable
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
 
 func saveBoundaryPlan(t *testing.T, planPath, path string, plan buildPlan, states []buildPlanStepState) {
@@ -155,5 +158,57 @@ func TestCrossPlatformCoveragePlanReferencePreflightAndIdentity(t *testing.T) {
 	// All plan tests persist only public receipt data; JSON encoding stays explicit.
 	if _, err := json.Marshal(p); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCrossPlatformCoveragePlanCreateRowsAtWriteBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, cells string
+		bound       bool
+	}{
+		{"legacy empty", `{}`, false}, {"legacy null", `{"alias":null}`, false},
+		{"bound empty", `{}`, true}, {"bound null", `{"alias":null}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			planPath, path := setupBuildPlan(t)
+			p, _, err := readBuildPlan(planPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cells := tc.cells
+			if tc.bound {
+				cells = `{"$ref":"board.values"}`
+			}
+			step := buildPlanStep{
+				ID: "rows", Tool: "create_records", DependsOn: []string{"board"},
+				Arguments:     boundaryObject(t, `{"baseId":"b","tableId":"t","records":[{"cells":{"alias":0}},{"cells":`+cells+`}]}`),
+				FieldBindings: map[string]any{"alias": "F"},
+				Verify: buildPlanReadback{Tool: "query_records", Arguments: boundaryObject(t, `{"baseId":"b","tableId":"t"}`),
+					Expected: boundaryObject(t, `{"data":{"records":[]}}`)},
+			}
+			p.Steps = append(p.Steps, step)
+			resources := map[string]any{"dashboardId": "d", "values": boundaryObject(t, tc.cells)}
+			saveBoundaryPlan(t, planPath, path, p, []buildPlanStepState{
+				{ID: "board", Status: "accepted", Arguments: p.Steps[0].Arguments, Resources: resources},
+				{ID: "rows", Status: "planned"},
+			})
+			caller := &upsertByKeyCaller{steps: []upsertByKeyStep{{text: `{"data":{"baseId":"b","dashboardId":"d","dashboardName":"看板"}}`}}}
+			if !tc.bound {
+				// A legacy plan must still verify the accepted step, without changing its digest.
+				if _, err := runAITableCompositeCLI(t, caller, "+build-plan-verify", "--plan", planPath, "--checkpoint", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = runAITableCompositeCLI(t, caller, "+build-plan", "--plan", planPath, "--checkpoint", path, "--resume", "--yes")
+			if apperrors.ExitCode(err) != 3 || !strings.Contains(err.Error(), "records[1].cells") {
+				t.Fatalf("invalid create step: %v", err)
+			}
+			raw, err := os.ReadFile(path)
+			var saved buildPlanState
+			if err != nil || json.Unmarshal(raw, &saved) != nil || len(saved.Steps) != 2 || saved.Steps[0].Status != "verified" ||
+				saved.Steps[1].Status != "planned" || saved.Steps[1].Arguments != nil || len(caller.calls) != 1 || caller.calls[0].tool != "get_dashboard" {
+				t.Fatalf("expected readback only, saved=%s calls=%v err=%v", raw, caller.calls, err)
+			}
+		})
 	}
 }

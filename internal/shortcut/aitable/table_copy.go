@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -89,6 +90,7 @@ func executeTableCopy(rt *shortcut.RuntimeContext) error {
 	}
 	createFields := make([]any, 0, len(sourceFields))
 	copiedSourceFields := make([]map[string]any, 0, len(sourceFields))
+	copiedIDs := make(map[string]bool, len(sourceFields))
 	warnings := make([]string, 0)
 	for _, field := range sourceFields {
 		fieldID := stringValue(field, "fieldId", "id")
@@ -109,6 +111,7 @@ func executeTableCopy(rt *shortcut.RuntimeContext) error {
 		}
 		createFields = append(createFields, declaration)
 		copiedSourceFields = append(copiedSourceFields, field)
+		copiedIDs[fieldID] = true
 	}
 	if rt.Bool("strict-fields") && len(warnings) > 0 {
 		return apperrors.NewValidation("源表含无法安全重建的字段；strict-fields 模式未创建目标表", apperrors.WithReason("table_copy_unsupported_fields"), apperrors.WithDetails(map[string]any{"warnings": warnings}))
@@ -122,6 +125,18 @@ func executeTableCopy(rt *shortcut.RuntimeContext) error {
 		sourceRecords, err = queryAllRecords(rt, map[string]any{"baseId": sourceBase, "tableId": sourceTable}, maxRecords)
 		if err != nil {
 			return err
+		}
+		// Skipping unsupported fields can leave a row empty. Check every row before creating the table.
+		for i, record := range sourceRecords {
+			cells, ok := record["cells"].(map[string]any)
+			if !ok {
+				return apperrors.NewAPI(fmt.Sprintf("源表 records[%d].cells 缺失或不是对象，未创建目标表", i),
+					apperrors.WithReason("table_copy_invalid_source_record"), apperrors.WithExecutionStarted(false))
+			}
+			if !aitableprotocol.HasCreateCellValue(cells, copiedIDs) {
+				return apperrors.NewValidation(fmt.Sprintf("源表 records[%d].cells 在可复制字段中至少需要一个非 null 值，未创建目标表", i),
+					apperrors.WithReason("table_copy_empty_record"))
+			}
 		}
 	}
 	result := newCompositeResult("table_copy")
@@ -189,10 +204,7 @@ func executeTableCopy(rt *shortcut.RuntimeContext) error {
 		batch := make([]map[string]any, 0, end-offset)
 		wire := make([]any, 0, end-offset)
 		for _, sourceRecord := range sourceRecords[offset:end] {
-			sourceCells, ok := sourceRecord["cells"].(map[string]any)
-			if !ok {
-				return compositeError(result, fmt.Errorf("source record %s is missing cells", recordID(sourceRecord)), false)
-			}
+			sourceCells, _ := sourceRecord["cells"].(map[string]any)
 			targetCells := map[string]any{}
 			for sourceFieldID, value := range sourceCells {
 				if targetFieldID := fieldMap[sourceFieldID]; targetFieldID != "" {

@@ -51,4 +51,8 @@ dws aitable record query --base-id <BASE_ID> --table-id <TABLE_ID> \
 
 ## cells 写入格式
 
+普通记录和子记录每行的 `cells` 至少要有一个非 `null` 的字段值。`+record-batch-create` 先校验全部输入再分片。遇到 `records[i].cells` 报错，按从 0 开始的原始下标修正该行，不要用占位值代替缺失的业务数据。
+
+`record create-sub` 返回 `ENSURE_HIERARCHY_FIELD_ERROR` 且回执为 `PARTIALLY_COMPLETED` 时，本次在插入子记录前停止，但选项可能已新增。先只读核对原表的选项、层级字段和父子关系。普通记录的 token 核验无法证明父子关系已建立，暂未查到子记录也不能作为用原 token 或新 token 重放的依据。
+
 各字段类型的写入格式见 [aitable-cell-value.md](./aitable-cell-value.md)。
