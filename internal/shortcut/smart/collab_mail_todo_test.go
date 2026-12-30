@@ -4,8 +4,10 @@
 package smart
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +51,72 @@ func TestCrossPlatformCoverageCollabRelatedTasks(t *testing.T) {
 		if !errors.As(err, &f) || apperrors.ExitCode(err) != code || f.PartialResult["count"] != 1 {
 			t.Fatalf("%d %T %v", code, err, err)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageRelatedTasksStatus(t *testing.T) {
+	const tool = "todo/get_user_todos_in_current_org"
+	const numeric = `
+		{"taskId":"a","subject":"same","finalStatusStage":2},
+		{"taskId":"b","subject":"same","finalStatusStage":0}`
+	const mixed = numeric + `,
+		{"taskId":"c","isDone":true},{"taskId":"d","status":"TODO"},
+		{"taskId":"e","finalStatusStage":"2"},{"taskId":"f","finalStatusStage":"0"}`
+	for _, tc := range []struct {
+		name, cards  string
+		done, undone []string
+	}{
+		{"numeric", numeric, []string{"a"}, []string{"b"}},
+		{"mixed", mixed, []string{"a", "c", "e"}, []string{"b", "d", "f"}},
+	} {
+		for _, status := range []string{"true", "done", "false", "undone"} {
+			t.Run(tc.name+"/"+status, func(t *testing.T) {
+				want, param := tc.undone, "false"
+				if status == "true" || status == "done" {
+					want, param = tc.done, "true"
+				}
+				records := `{"success":true,"result":{"todoCards":[` + tc.cards + `],"hasMore":false}}`
+				c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: records}}}}
+				data, raw, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--status", status)
+				if err != nil || len(c.calls) != 1 || c.calls[0].args["todoStatus"] != param {
+					t.Fatalf("err=%v calls=%v", err, c.calls)
+				}
+				tasks, ok := data["tasks"].([]any)
+				if !ok || data["count"] != float64(len(want)) || data["complete"] != true || data["stopReason"] != "complete" {
+					t.Fatalf("want IDs %v and a complete result, got %s", want, raw)
+				}
+				var ids []string
+				for _, task := range tasks {
+					card, _ := task.(map[string]any)
+					id, _ := card["taskId"].(string)
+					ids = append(ids, id)
+				}
+				if !slices.Equal(ids, want) {
+					t.Fatalf("got IDs %v, want %v", ids, want)
+				}
+			})
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRelatedCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		stage any
+		want  string
+	}{
+		{2, "true"}, {int64(2), "true"}, {float64(2), "true"}, {json.Number("2"), "true"}, {"2", "true"},
+		{0, "false"}, {int64(0), "false"}, {float64(0), "false"}, {json.Number("0"), "false"}, {"0", "false"},
+		{true, "true"}, {false, "false"}, {"DONE", "true"}, {"undone", "false"},
+		{1, ""}, {2.5, ""}, {json.Number("3"), ""}, {"unknown", ""}, {nil, ""},
+	} {
+		if got := relatedCompletion(map[string]any{"finalStatusStage": tc.stage}); got != tc.want {
+			t.Errorf("stage %T(%v) = %q, want %q", tc.stage, tc.stage, got, tc.want)
+		}
+	}
+	if relatedCompletion(map[string]any{"isDone": false, "finalStatusStage": 2}) != "false" ||
+		relatedCompletion(map[string]any{"finalStatusStage": 1, "status": "DONE"}) != "true" ||
+		relatedCompletion(map[string]any{"status": 2}) != "" {
+		t.Fatal("unexpected completion field precedence or numeric mapping outside finalStatusStage")
 	}
 }
 

@@ -247,7 +247,17 @@ func init() {
 // A missing status is unknown. Never infer "undone" from an absent field.
 func relatedCompletion(card map[string]any) string {
 	for _, key := range []string{"isDone", "done", "finalStatusStage", "statusStage", "todoStatus", "status"} {
-		switch v := card[key].(type) {
+		value := card[key]
+		// Only finalStatusStage uses these numeric codes. Leave other stages unknown.
+		if key == "finalStatusStage" {
+			switch value {
+			case 2, int64(2), float64(2), json.Number("2"), "2":
+				return "true"
+			case 0, int64(0), float64(0), json.Number("0"), "0":
+				return "false"
+			}
+		}
+		switch v := value.(type) {
 		case bool:
 			return strconv.FormatBool(v)
 		case string:
