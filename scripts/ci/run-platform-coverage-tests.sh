@@ -13,6 +13,8 @@ profile="$1"
 coverpkg="$2"
 timeout="$3"
 shift 3
+# A failed batch must not leave a previous invocation's complete profile usable.
+rm -f "$profile"
 tools_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 scratch_root="${RUNNER_TEMP:-${TMPDIR:-${GOTMPDIR:-.}}}"
 scratch_root="$(CDPATH= cd -- "$scratch_root" && pwd -P)"

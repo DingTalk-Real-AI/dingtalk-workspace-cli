@@ -305,7 +305,10 @@ func TestCrossPlatformCoverageAITablePreflightRealRunner(t *testing.T) {
 		{name: "invalid_permission_context", errorType: "SYSTEM_ERROR", errorCode: "AITABLE_EVENT_PERMISSION_CONTEXT_INVALID"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			stubContextRunnerPrefetch(t, 1)
+			testseam.Swap(t, &runnerGetCachedRuntimeToken, func(context.Context) (string, error) {
+				t.Error("explicit host token must not prefetch stored token")
+				return "", nil
+			})
 			testseam.Swap(t, &runnerCallTool, func(client *transport.Client, _ context.Context, endpoint, tool string, params map[string]any) (transport.ToolCallResult, error) {
 				if client.AuthToken != "listener-token" || endpoint != gateway || tool != "get_event_capability" || len(params) != 1 || params["baseId"] != "baseExample" {
 					t.Fatal("preflight real runner changed identity or target")
