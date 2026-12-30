@@ -14,8 +14,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func requireLinuxGateShell(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux build and policy tests run POSIX shell scripts")
+	}
+}
+
 func TestZigCompilerWrappersAreExecutableSingleTokenAndForwardArgs(t *testing.T) {
 	t.Parallel()
+	requireLinuxGateShell(t)
 	root := repoRoot(t)
 	wrappersDir := filepath.Join(root, "scripts", "release", "zig-wrappers")
 
@@ -87,6 +95,7 @@ func TestZigCompilerWrappersAreExecutableSingleTokenAndForwardArgs(t *testing.T)
 
 func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 	t.Parallel()
+	requireLinuxGateShell(t)
 	root := repoRoot(t)
 	buildScript := filepath.Join(root, "scripts", "dev", "build.sh")
 
@@ -98,6 +107,10 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 		goEnvGOOS       string
 		cgoEnabled      string
 		goEnvCGO        string
+		persistedCGO    string
+		cc              string
+		goEnvCC         string
+		wantZig         bool
 		existingLDFlags string
 		goEnvLDFlags    string
 		wantCGO         string
@@ -161,6 +174,7 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 		},
 		{
 			name:            "linux persisted go env CGO_ENABLED=0 does not inject exclude-libs",
+			persistedCGO:    "0",
 			unameS:          "Linux",
 			unameM:          "x86_64",
 			goEnvGOOS:       "linux",
@@ -170,7 +184,62 @@ func TestDevBuildScriptInjectsExcludeLibsOnlyForLinuxCGO(t *testing.T) {
 			wantExcludeLibs: false,
 		},
 		{
+			name:            "no compiler detected does not silently select a stub",
+			unameS:          "Linux",
+			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
+			goEnvCGO:        "0",
+			goEnvCC:         "gcc",
+			wantCGO:         "1",
+			wantLDFlags:     "-Wl,--exclude-libs,ALL",
+			wantExcludeLibs: true,
+		},
+		{
+			name:            "explicit CGO and GCC override persisted stub and Zig",
+			unameS:          "Linux",
+			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
+			persistedCGO:    "0",
+			cgoEnabled:      "1",
+			cc:              "/usr/bin/gcc",
+			goEnvCC:         "zig cc",
+			wantCGO:         "1",
+			wantLDFlags:     "-Wl,--exclude-libs,ALL",
+			wantExcludeLibs: true,
+		},
+		{
+			name:            "Zig with target flags keeps developer flags without GNU ld options",
+			unameS:          "Linux",
+			unameM:          "x86_64",
+			goEnvGOOS:       "linux",
+			cc:              "/opt/zig/zig cc -target x86_64-linux-gnu.2.17",
+			goEnvCC:         "gcc",
+			existingLDFlags: "-L/custom/lib",
+			wantCGO:         "1",
+			wantLDFlags:     "-L/custom/lib",
+			wantZig:         true,
+		},
+		{
+			name:      "persisted Zig driver is filtered",
+			unameS:    "Linux",
+			unameM:    "aarch64",
+			goEnvGOOS: "linux",
+			goEnvCC:   "zig cc",
+			wantCGO:   "1",
+			wantZig:   true,
+		},
+		{
+			name:      "single token Zig release wrapper avoids unsupported flags",
+			unameS:    "Linux",
+			unameM:    "x86_64",
+			goEnvGOOS: "linux",
+			cc:        "/opt/dws-zig-wrappers/zig-cc-linux-amd64",
+			wantCGO:   "1",
+			wantZig:   true,
+		},
+		{
 			name:            "darwin default CGO never injects exclude-libs",
+			cc:              "zig cc",
 			unameS:          "Darwin",
 			unameM:          "arm64",
 			goEnvGOOS:       "darwin",
@@ -242,23 +311,32 @@ case "${1:-}" in
 esac
 `, tc.unameS, tc.unameM)), 0o755)
 
+			goenv := filepath.Join(work, "goenv")
+			if tc.persistedCGO != "" {
+				mustWriteFile(t, goenv, []byte("CGO_ENABLED="+tc.persistedCGO+"\n"), 0o600)
+			}
 			envLog := filepath.Join(work, "go-env.log")
 			mustWriteFile(t, filepath.Join(binDir, "go"), []byte(fmt.Sprintf(`#!/bin/sh
 if [ "${1:-}" = "env" ]; then
   case "${2:-}" in
+    GOENV) printf '%%s\n' %q; exit 0 ;;
+    CC) printf '%%s\n' %q; exit 0 ;;
+    CXX) printf 'g++\n'; exit 0 ;;
     GOOS) printf '%%s\n' %q; exit 0 ;;
     CGO_ENABLED) printf '%%s\n' %q; exit 0 ;;
     CGO_LDFLAGS) printf '%%s\n' %q; exit 0 ;;
   esac
 fi
-printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}" > %q
-`, tc.goEnvGOOS, tc.goEnvCGO, tc.goEnvLDFlags, envLog)), 0o755)
+printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\nCC=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}" "${CC:-}" > %q
+`, goenv, tc.goEnvCC, tc.goEnvGOOS, tc.goEnvCGO, tc.goEnvLDFlags, envLog)), 0o755)
 
 			cmd := exec.Command(stagedBuild)
 			cmd.Dir = work
 			env := map[string]string{
 				"PATH":        binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 				"GOOS":        tc.goos,
+				"CC":          tc.cc,
+				"CXX":         "",
 				"CGO_ENABLED": tc.cgoEnabled,
 				"CGO_LDFLAGS": tc.existingLDFlags,
 			}
@@ -271,14 +349,28 @@ printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}
 			if err != nil {
 				t.Fatal(err)
 			}
-			var gotCGO, gotLDFlags string
+			var gotCGO, gotLDFlags, gotCC string
 			for _, line := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+				if val, ok := strings.CutPrefix(line, "CC="); ok {
+					gotCC = val
+				}
 				if val, ok := strings.CutPrefix(line, "CGO_ENABLED="); ok {
 					gotCGO = val
 				}
 				if val, ok := strings.CutPrefix(line, "CGO_LDFLAGS="); ok {
 					gotLDFlags = val
 				}
+			}
+			if tc.wantZig {
+				driver := tc.cc
+				if driver == "" {
+					driver = tc.goEnvCC
+				}
+				if !strings.HasSuffix(gotCC, "zig-filter.sh\" "+driver) {
+					t.Fatalf("expected filter in front of %q, got CC=%q", driver, gotCC)
+				}
+			} else if gotCC != tc.cc {
+				t.Fatalf("changed CC from %q to %q", tc.cc, gotCC)
 			}
 			if gotCGO != tc.wantCGO {
 				t.Fatalf("CGO_ENABLED = %q, want %q (log:\n%s)", gotCGO, tc.wantCGO, logged)
@@ -293,8 +385,25 @@ printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}
 	}
 }
 
+func TestDevBuildZigFilterForwardsTargetAndStripsExports(t *testing.T) {
+	t.Parallel()
+	requireLinuxGateShell(t)
+	zig := filepath.Join(t.TempDir(), "fake zig")
+	mustWriteFile(t, zig, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755)
+	filter := filepath.Join(repoRoot(t), "scripts", "dev", "zig-filter.sh")
+	cmd := exec.Command(filter, zig, "cc", "-target", "aarch64-linux-gnu.2.17", "-o", "out file",
+		"-rdynamic", "-Wl,--export-dynamic", "-Wl,-E", "-Wl,--exclude-libs=ALL",
+		"-Wl,-z,relro,--exclude-libs,ALL,--export-dynamic,-z,now,-E", "input.o")
+	out, err := cmd.CombinedOutput()
+	want := "cc\n-target\naarch64-linux-gnu.2.17\n-o\nout file\n-Wl,-z,relro,-z,now\ninput.o\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("Zig launcher returned %v, argv %q, want %q", err, out, want)
+	}
+}
+
 func TestCheckLinuxDynsymScriptSupportsAllInspectorsAndFailsClosed(t *testing.T) {
 	t.Parallel()
+	requireLinuxGateShell(t)
 	root := repoRoot(t)
 	script := filepath.Join(root, "scripts", "policy", "check-linux-dynsym.sh")
 	dummyBin := filepath.Join(t.TempDir(), "dws-linux")
@@ -439,6 +548,7 @@ fi
 
 func TestCheckLinuxOfflineSmokeLauncherModesAndAssertions(t *testing.T) {
 	t.Parallel()
+	requireLinuxGateShell(t)
 	root := repoRoot(t)
 	script := filepath.Join(root, "scripts", "policy", "check-linux-offline-smoke.sh")
 
@@ -778,6 +888,16 @@ esac
 				wantPass: false,
 			},
 			{
+				name:     "rejects non-standard JSON NaN constant in nested data",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","detail":{"state":"ready","payload_version":"20261216","extra":[NaN]}}]}`,
+				wantPass: false,
+			},
+			{
+				name:     "allows literal NaN in a string",
+				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","detail":{"state":"ready","payload_version":"20261216","extra":"NaN"}}]}`,
+				wantPass: true,
+			},
+			{
 				name:     "rejects malformed nested JSON syntax even with valid runtime_context fields",
 				jsonOut:  `{"kind":"doctor","checks":[{"name":"runtime_context","status":"warn","detail":{"state":"timeout","error_category":"initialization_timeout","payload_version":"20261216","extra":{"bad":}}}]}`,
 				wantPass: false,
@@ -823,17 +943,6 @@ esac
 							if !strings.Contains(string(out), "parser="+mode.name) {
 								t.Fatalf("[%s] expected parser=%s in rejection output, got: %s", mode.name, mode.name, out)
 							}
-						}
-					})
-				}
-				if mode.name == "python3" {
-					t.Run("rejects non-standard JSON NaN constant", func(t *testing.T) {
-						dwsBin := writeFakeDWS(t, t.TempDir(), `printf '%s\n' '{"kind":"doctor","checks":[{"name":"runtime_context","status":"pass","detail":{"state":"ready","payload_version":"20261216","elapsed_ms":NaN}}]}'`)
-						cmd := exec.Command("/bin/sh", script, dwsBin)
-						cmd.Env = []string{"PATH=" + binDir, "TMPDIR=" + t.TempDir()}
-						out, err := cmd.CombinedOutput()
-						if err == nil || !strings.Contains(string(out), "parser=python3") {
-							t.Fatalf("expected python3 parser to reject NaN constant, got err=%v out=%s", err, out)
 						}
 					})
 				}
@@ -892,9 +1001,7 @@ esac
 
 func TestReleaseWorkflowLinuxGateRecoveryCompatibility(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("release workflow Linux gate bash step requires a POSIX shell")
-	}
+	requireLinuxGateShell(t)
 
 	root := repoRoot(t)
 	workflowPath := filepath.Join(root, ".github", "workflows", "release.yml")
@@ -983,27 +1090,23 @@ func TestReleaseWorkflowLinuxGateRecoveryCompatibility(t *testing.T) {
 		writeLinuxTarball(t, filepath.Join(work, "dist", "dws-linux-arm64.tar.gz"))
 
 		logFile := filepath.Join(work, "invocations.log")
-		policyDir := filepath.Join(work, "scripts", "policy")
-		if withDynsym || withSmoke {
-			if err := os.MkdirAll(policyDir, 0o755); err != nil {
-				t.Fatal(err)
+		sealed := filepath.Join(work, "scripts", "policy")
+		trusted := filepath.Join(work, "tmp", "trusted-release-tooling", "scripts", "policy")
+		for _, gate := range []struct {
+			file    string
+			name    string
+			present bool
+			mode    os.FileMode
+		}{
+			{"check-linux-dynsym.sh", "dynsym", withDynsym, 0o755},
+			{"check-linux-offline-smoke.sh", "smoke", withSmoke, smokeMode},
+		} {
+			// The sealed copy must never be run, even for a normal release.
+			if gate.present {
+				mustWriteFile(t, filepath.Join(sealed, gate.file), []byte("#!/bin/sh\nexit 99\n"), gate.mode)
 			}
-		}
-		if withDynsym {
-			mustWriteFile(
-				t,
-				filepath.Join(policyDir, "check-linux-dynsym.sh"),
-				[]byte(fmt.Sprintf("#!/bin/sh\nprintf 'dynsym:%%s\\n' \"$1\" >> %q\n", logFile)),
-				0o755,
-			)
-		}
-		if withSmoke {
-			mustWriteFile(
-				t,
-				filepath.Join(policyDir, "check-linux-offline-smoke.sh"),
-				[]byte(fmt.Sprintf("#!/bin/sh\nprintf 'smoke:%%s\\n' \"$1\" >> %q\n", logFile)),
-				smokeMode,
-			)
+			body := fmt.Sprintf("#!/bin/sh\nprintf '%s:%%s\\n' \"$1\" >> %q\n", gate.name, logFile)
+			mustWriteFile(t, filepath.Join(trusted, gate.file), []byte(body), 0o755)
 		}
 		return work, logFile
 	}
@@ -1012,8 +1115,9 @@ func TestReleaseWorkflowLinuxGateRecoveryCompatibility(t *testing.T) {
 		cmd := exec.Command("bash", "-c", stepRun)
 		cmd.Dir = work
 		cmd.Env = withEnv(os.Environ(), map[string]string{
-			"IS_RECOVERY":    isRecovery,
-			"RELEASE_COMMIT": releaseCommit,
+			"GITHUB_WORKSPACE": work,
+			"IS_RECOVERY":      isRecovery,
+			"RELEASE_COMMIT":   releaseCommit,
 		})
 		return cmd.CombinedOutput()
 	}
@@ -1094,4 +1198,35 @@ func TestReleaseWorkflowLinuxGateRecoveryCompatibility(t *testing.T) {
 			t.Fatalf("expected non-executable gate script failure, got err=%v out=%s", err, out)
 		}
 	})
+
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		missing bool
+		want    string
+	}{
+		{"missing trusted smoke in recovery", "true", true, "incomplete Linux release verification scripts"},
+		{"non-executable trusted smoke on release", "false", false, "is not executable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work, logFile := setupWorkspace(t, true, true, 0o755)
+			smoke := filepath.Join(work, "tmp", "trusted-release-tooling", "scripts", "policy", "check-linux-offline-smoke.sh")
+			var err error
+			if tc.missing {
+				err = os.Remove(smoke)
+			} else {
+				err = os.Chmod(smoke, 0o644)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := runStep(work, tc.mode, "abcdefabcdefabcdefabcdefabcdefabcdefabcd")
+			if err == nil || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("expected trusted tooling failure, got err=%v out=%s", err, out)
+			}
+			if _, err := os.Stat(logFile); !os.IsNotExist(err) {
+				t.Fatal("ran a gate before checking the entire trusted pair")
+			}
+		})
+	}
 }

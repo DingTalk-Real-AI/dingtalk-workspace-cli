@@ -3517,11 +3517,18 @@ func TestReleaseBuildsSafeChatBackendByDefaultForEveryPlatform(t *testing.T) {
 	if strings.Contains(buildSection, "goreleaser/goreleaser-action") {
 		t.Fatal("official release workflow must not bypass the pinned cross toolchain")
 	}
+	linuxGate := releaseWorkflowSection(t, workflow,
+		"      - name: Verify Linux release dynamic symbols and offline sandbox smoke\n",
+		"\n      - name: Verify npm package before sealing GitHub Release\n",
+	)
 	for _, required := range []string{
-		"./scripts/policy/check-linux-dynsym.sh",
-		"./scripts/policy/check-linux-offline-smoke.sh",
+		`trusted="$GITHUB_WORKSPACE/tmp/trusted-release-tooling/scripts/policy"`,
+		"dynsym=check-linux-dynsym.sh",
+		"smoke=check-linux-offline-smoke.sh",
+		`"$trusted/$dynsym" "$smoke_dir/$arch/dws"`,
+		`"$trusted/$smoke" "$smoke_dir/amd64/dws"`,
 	} {
-		if !strings.Contains(workflow, required) {
+		if !strings.Contains(linuxGate, required) {
 			t.Errorf("official release workflow is missing Linux gate %q", required)
 		}
 	}
@@ -3729,6 +3736,7 @@ func TestReleaseCrossCompilerEnvMatchesWrapper(t *testing.T) {
 
 func TestDevBuildScriptPreservesGoEnvCGOLDFlagsOnLinux(t *testing.T) {
 	t.Parallel()
+	requireLinuxGateShell(t)
 
 	realGo, err := exec.LookPath("go")
 	if err != nil {
@@ -3830,7 +3838,7 @@ printf 'CGO_ENABLED=%%s\nCGO_LDFLAGS=%%s\n' "${CGO_ENABLED:-}" "${CGO_LDFLAGS:-}
 
 			var env []string
 			for _, kv := range os.Environ() {
-				if strings.HasPrefix(kv, "CGO_LDFLAGS=") || strings.HasPrefix(kv, "GOENV=") || strings.HasPrefix(kv, "GOOS=") || strings.HasPrefix(kv, "CGO_ENABLED=") || strings.HasPrefix(kv, "PATH=") {
+				if strings.HasPrefix(kv, "CGO_LDFLAGS=") || strings.HasPrefix(kv, "GOENV=") || strings.HasPrefix(kv, "GOOS=") || strings.HasPrefix(kv, "CGO_ENABLED=") || strings.HasPrefix(kv, "PATH=") || strings.HasPrefix(kv, "CC=") || strings.HasPrefix(kv, "CXX=") {
 					continue
 				}
 				env = append(env, kv)

@@ -3,40 +3,57 @@ set -eu
 
 "$(dirname "$0")/../policy/check-runtime-payload.sh" --allow-unsupported-tools
 
-# Resolve effective GOOS and CGO_ENABLED via `go env` when process variables
-# are unset so persisted `go env -w` settings match `go build` instead of being
-# overridden by host `uname -s`.
+# go env CGO_ENABLED can be 0 merely because no C compiler was found.
+# Only an explicit opt-out may replace SafeChat with its stub. Read the
+# selected GOENV file as data, never as shell code.
 cgo_enabled="${CGO_ENABLED:-}"
 if [ -z "$cgo_enabled" ]; then
-  cgo_enabled="$(go env CGO_ENABLED)"
-fi
-if [ -z "$cgo_enabled" ]; then
-  cgo_enabled="1"
-fi
-
-target_os="${GOOS:-}"
-if [ -z "$target_os" ]; then
-  target_os="$(go env GOOS)"
-fi
-
-cgo_ldflags="${CGO_LDFLAGS:-}"
-# Hide static archive symbols (such as vendored OpenSSL inside libsafechat.a)
-# from .dynsym on Linux CGO builds without leaking ELF flags to macOS/Windows.
-if [ "$target_os" = "linux" ] && [ "$cgo_enabled" != "0" ]; then
-  if [ -z "$cgo_ldflags" ]; then
-    cgo_ldflags="$(go env CGO_LDFLAGS)"
+  cgo_enabled=1
+  goenv="$(go env GOENV)"
+  if [ "$goenv" != off ] && [ -f "$goenv" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        CGO_ENABLED=0) cgo_enabled=0 ;;
+        CGO_ENABLED=*) cgo_enabled=1 ;;
+      esac
+    done < "$goenv"
   fi
-  case " $cgo_ldflags " in
-    *" -Wl,--exclude-libs,ALL "*|*" -Wl,--exclude-libs=ALL "*) ;;
-    *) cgo_ldflags="${cgo_ldflags:+$cgo_ldflags }-Wl,--exclude-libs,ALL" ;;
+fi
+case "$cgo_enabled" in
+  0|1) export CGO_ENABLED="$cgo_enabled" ;;
+  *) printf 'error: CGO_ENABLED must be 0 or 1\n' >&2; exit 1 ;;
+esac
+
+# Recognize the Zig driver (including absolute paths and target arguments)
+# and the single-token Zig Linux wrappers used by the release toolchain.
+is_zig() {
+  case " $1 " in
+    *" zig "*|*"/zig "*|*" zig-cc "*|*"/zig-cc "*|*" zig-c++ "*|*"/zig-c++ "*|*zig-cc-linux-*|*zig-cxx-linux-*) return 0 ;;
+    *) return 1 ;;
   esac
+}
+
+target_os="${GOOS:-$(go env GOOS)}"
+if [ "$target_os" = linux ] && [ "$cgo_enabled" = 1 ]; then
+  cc="${CC:-$(go env CC)}"
+  cxx="${CXX:-$(go env CXX)}"
+  if is_zig "$cc" || is_zig "$cxx"; then
+    # Go may select either driver for the external link. Prefix the original
+    # command so Go retains target flags and handles its own argument quoting.
+    filter="$(CDPATH= cd -- "$(dirname "$0")" && pwd)/zig-filter.sh"
+    export CC="\"$filter\" $cc" CXX="\"$filter\" $cxx"
+  else
+    # Hide vendored static archives without affecting non-ELF targets.
+    flags="${CGO_LDFLAGS:-$(go env CGO_LDFLAGS)}"
+    case " $flags " in
+      *" -Wl,--exclude-libs,ALL "*|*" -Wl,--exclude-libs=ALL "*) ;;
+      *) flags="${flags:+$flags }-Wl,--exclude-libs,ALL" ;;
+    esac
+    export CGO_LDFLAGS="$flags"
+  fi
 fi
 
-if [ -n "$cgo_ldflags" ]; then
-  CGO_ENABLED="$cgo_enabled" CGO_LDFLAGS="$cgo_ldflags" go build -buildmode=pie -trimpath -ldflags="-s -w" -o dws ./cmd
-else
-  CGO_ENABLED="$cgo_enabled" go build -buildmode=pie -trimpath -ldflags="-s -w" -o dws ./cmd
-fi
+go build -buildmode=pie -trimpath -ldflags="-s -w" -o dws ./cmd
 
 case "$(uname -s)" in
   Darwin) runtime_os=darwin ;;

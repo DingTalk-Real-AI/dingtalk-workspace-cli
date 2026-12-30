@@ -122,6 +122,8 @@ run_offline_doctor() {
 validate_doctor_json_jq() {
   jq -s -e '
     length == 1
+    # jq also accepts NaN and Infinity, including in unrelated nested fields.
+    and all(.. | numbers; (isnan or isinfinite) | not)
     and (.[0] | (
       type == "object"
       and .kind == "doctor"
