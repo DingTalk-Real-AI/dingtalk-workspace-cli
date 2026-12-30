@@ -171,6 +171,138 @@ class OAFormProjectionTest(unittest.TestCase):
         self.assertEqual("补卡时间", supply["children"][0]["name"])
         self.assertEqual("userCheckTime", supply["children"][0]["bizAlias"])
 
+    def _overtime_suite(self):
+        def field(component, alias, label):
+            return {
+                "componentName": component,
+                "props": {"id": alias + "-1", "bizAlias": alias, "label": label, "required": True},
+            }
+
+        suite = field("DDBizSuite", "overtime", "加班")
+        suite["props"]["bizType"] = "attendance.batchovertime"
+        detail = field("TableField", "everyDayDuration", "明细")
+        detail["props"]["children"] = [
+            field("DDDateField", "overtimeDate", "加班时间"),
+            field("NumberField", "overtimeDuration", "加班时长"),
+        ]
+        suite["children"] = [
+            field("InnerContactField", "partner", "加班人"),
+            field("DDDateField", "startTime", "开始时间"),
+            field("DDDateField", "finishTime", "结束时间"),
+            field("NumberField", "duration", "总时长"),
+            detail,
+        ]
+        return suite
+
+    def _project_suite(self, suite):
+        payload = {"success": True, "result": {"content": {"items": [suite]}}}
+        return PREFLIGHT.project_form_schema(payload)
+
+    def test_overtime_suite_keeps_nested_request_fields(self):
+        suite = self._overtime_suite()
+        projected = self._project_suite(suite)
+        (overtime,) = projected["fields"]
+        self.assertEqual("supported", overtime["support"])
+        self.assertEqual("overtime_suite_request", overtime["valueKind"])
+        self.assertEqual([], projected["blockers"])
+        self.assertFalse(projected["needsComponentReference"])
+        self.assertEqual(8, projected["fieldCount"])
+        self.assertEqual("partner", overtime["children"][0]["bizAlias"])
+        detail = overtime["children"][-1]
+        self.assertEqual("everyDayDuration", detail["bizAlias"])
+        self.assertEqual(
+            ["overtimeDate", "overtimeDuration"],
+            [child["bizAlias"] for child in detail["children"]],
+        )
+
+    def test_overtime_suite_honors_child_visibility_and_direct_table_children(self):
+        suite = self._overtime_suite()
+        suite["props"]["childFieldVisible"] = {"partner": False, "duration": "false"}
+        detail = suite["children"][-1]
+        detail["children"] = detail["props"].pop("children")
+        projected = self._project_suite(suite)
+        self.assertEqual([], projected["blockers"])
+        self.assertEqual(
+            ["startTime", "finishTime", "duration", "everyDayDuration"],
+            [child["bizAlias"] for child in projected["fields"][0]["children"]],
+        )
+
+    def test_overtime_suite_rejects_legacy_or_incomplete_templates(self):
+        for missing in ("everyDayDuration", "overtimeDuration", "startTime", "partner"):
+            with self.subTest(missing=missing):
+                suite = self._overtime_suite()
+                fields = suite["children"]
+                if missing == "overtimeDuration":
+                    fields = fields[-1]["props"]["children"]
+                fields[:] = [f for f in fields if f["props"]["bizAlias"] != missing]
+                projected = self._project_suite(suite)
+                self.assertEqual("unknown", projected["fields"][0]["support"])
+                self.assertNotIn("valueKind", projected["fields"][0])
+                self.assertEqual("加班", projected["blockers"][0]["name"])
+
+    def test_overtime_required_labels_still_block(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                suite = self._overtime_suite()
+                field = suite["children"][-1]["props"]["children"][0] if nested else suite
+                del field["props"]["label"]
+                projected = self._project_suite(suite)
+                self.assertTrue(projected["needsComponentReference"])
+                self.assertTrue(any(b.get("missingLabel") for b in projected["blockers"]))
+
+    def test_overtime_request_needs_suite_and_nested_ids(self):
+        for target in ("suite", "duration", "column"):
+            with self.subTest(target=target):
+                suite = self._overtime_suite()
+                fields = suite["children"]
+                item = {
+                    "suite": suite,
+                    "duration": fields[3],
+                    "column": fields[-1]["props"]["children"][0],
+                }[target]
+                del item["props"]["id"]
+                self.assertTrue(self._project_suite(suite)["blockers"])
+
+    def test_overtime_requires_visible_correctly_typed_fields(self):
+        suite = self._overtime_suite()
+        suite["props"]["childFieldVisible"] = {"startTime": False}
+        self.assertTrue(self._project_suite(suite)["blockers"])
+
+        suite = self._overtime_suite()
+        detail = suite["children"][-1]
+        detail["children"] = []
+        self.assertEqual([], self._project_suite(suite)["blockers"])
+        detail["children"] = [detail["props"]["children"][0]]
+        self.assertTrue(self._project_suite(suite)["blockers"])
+        detail["componentName"] = "TextField"
+        self.assertTrue(self._project_suite(suite)["blockers"])
+
+    def test_overtime_compensation_needs_a_key_only_when_visible(self):
+        suite = self._overtime_suite()
+        props = {"bizAlias": "compensation", "label": "加班补偿"}
+        suite["children"].append({"componentName": "DDSelectField", "props": props})
+        self.assertTrue(self._project_suite(suite)["blockers"])
+        props["hidden"] = True
+        self.assertEqual([], self._project_suite(suite)["blockers"])
+        props.update(hidden=False, id="compensation-1")
+        self.assertEqual([], self._project_suite(suite)["blockers"])
+
+    def test_overtime_unknown_required_detail_still_blocks(self):
+        suite = self._overtime_suite()
+        suite["children"][-1]["props"]["children"].append({
+            "componentName": "UnknownField",
+            "props": {"label": "额外明细", "required": True},
+        })
+        projected = self._project_suite(suite)
+        self.assertEqual(["额外明细"], [b["name"] for b in projected["blockers"]])
+
+    def test_unknown_optional_overtime_variant_still_blocks(self):
+        suite = self._overtime_suite()
+        suite["props"].update(bizType="attendance.batchovertime.other", required=False)
+        projected = self._project_suite(suite)
+        self.assertEqual("unknown", projected["fields"][0]["support"])
+        self.assertEqual("DDBizSuite", projected["blockers"][0]["componentName"])
+
     def test_date_range_uses_first_label_and_preserves_labels(self):
         payload = {
             "success": True,

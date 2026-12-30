@@ -141,6 +141,42 @@ def _is_hidden(props: Dict[str, Any]) -> bool:
     )
 
 
+def _overtime_fields_complete(suite: Dict[str, Any], visibility: Dict[str, Any]) -> bool:
+    # oa/oa-overtime.md: legacy templates without the daily table need submitUrl.
+    # The wrapped request uses the suite id and each submitted child's id as keys.
+    def identified(field):
+        key = field.get("id")
+        return isinstance(key, str) and bool(key.strip()) and not field.get("missingLabel")
+
+    def has(items, alias, component):
+        return any(
+            item.get("bizAlias") == alias and item["componentName"] == component
+            and identified(item)
+            for item in items
+        )
+
+    fields = suite["children"]
+    return (
+        identified(suite)
+        and (visibility.get("partner") is False or has(fields, "partner", "InnerContactField"))
+        and has(fields, "startTime", "DDDateField")
+        and has(fields, "finishTime", "DDDateField")
+        and has(fields, "duration", "NumberField")
+        and all(
+            field["componentName"] == "DDSelectField" and identified(field)
+            for field in fields if field.get("bizAlias") == "compensation"
+        )
+        and any(
+            field.get("bizAlias") == "everyDayDuration"
+            and field["componentName"] == "TableField"
+            and identified(field)
+            and has(field["children"], "overtimeDate", "DDDateField")
+            and has(field["children"], "overtimeDuration", "NumberField")
+            for field in fields
+        )
+    )
+
+
 def _project_component(component: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     component_name = component.get("componentName")
     props = component.get("props") or {}
@@ -197,13 +233,30 @@ def _project_component(component: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             projected[key] = value
 
     if component_name in {"TableField", "DDBizSuite"}:
+        overtime = (
+            component_name == "DDBizSuite" and props.get("bizType") == "attendance.batchovertime"
+        )
+        visibility = props.get("childFieldVisible")
+        if not isinstance(visibility, dict):
+            visibility = {}
         children = []
         for child in component.get("children") or []:
-            if isinstance(child, dict):
-                item = _project_component(child)
-                if item is not None:
-                    children.append(item)
+            if not isinstance(child, dict):
+                continue
+            child_props = child.get("props")
+            if overtime and isinstance(child_props, dict):
+                alias = child_props.get("bizAlias")
+                if isinstance(alias, str) and visibility.get(alias) is False:
+                    continue
+                if alias == "everyDayDuration" and not child.get("children"):
+                    child = {**child, "children": child_props.get("children")}
+            item = _project_component(child)
+            if item is not None:
+                children.append(item)
         projected["children"] = children
+        if overtime and _overtime_fields_complete(projected, visibility):
+            projected["support"] = "supported"
+            projected["valueKind"] = "overtime_suite_request"
     return projected
 
 
