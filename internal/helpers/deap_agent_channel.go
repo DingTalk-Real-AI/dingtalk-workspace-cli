@@ -604,6 +604,9 @@ func callPrivateMCPJSON(ctx context.Context, server, tool string, args map[strin
 		// 只保留可重查回执的安全分类，不携带原始诊断、正文或凭据。
 		return nil, errEmployeeReceiptNotVisible
 	}
+	if err != nil && server == deapAgentServerID && tool == deapAgentAuthCodeTool {
+		return nil, digitalEmployeeAuthCodeError(err)
+	}
 	if err != nil || result == nil {
 		return nil, fmt.Errorf("private MCP operation %s/%s failed", server, tool)
 	}

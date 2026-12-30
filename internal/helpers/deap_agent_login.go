@@ -5,6 +5,7 @@ package helpers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -82,7 +83,7 @@ func loginDigitalEmployee(ctx context.Context, configDir, agentUUID, requestedCl
 	stage = "request_auth_code"
 	authorization, err := callDeapJSON(ctx, deapAgentAuthCodeTool, authArgs, true)
 	if err != nil {
-		return nil, fmt.Errorf("request digital employee authorization: %w", err)
+		return nil, fmt.Errorf("request digital employee auth code: %w", err)
 	}
 	stage = "authorization_response"
 	authData := businessDataMap(authorization)
@@ -114,4 +115,43 @@ func loginDigitalEmployee(ctx context.Context, configDir, agentUUID, requestedCl
 		DigitalProfile: digitalProfile, DigitalToken: token,
 		SupervisorToken: supervisor,
 	}, nil
+}
+
+// Rebuild the error without upstream prose, payloads or causes. Trace IDs
+// can come from the response body and carry no independent proof of origin.
+func digitalEmployeeAuthCodeError(err error) error {
+	var typed *apperrors.Error
+	if !errors.As(err, &typed) || typed == nil {
+		switch {
+		case errors.Is(err, context.Canceled):
+			return context.Canceled
+		case errors.Is(err, context.DeadlineExceeded):
+			return context.DeadlineExceeded
+		}
+		return errors.New("private MCP operation deap-dev/get_dws_auth_code failed")
+	}
+
+	safe := &apperrors.Error{Category: typed.Category, Message: "request failed"}
+	// runner.go supplies two fallbacks and server_failure_classifier.go
+	// assigns six classifications, but it can also copy an arbitrary diag.Reason.
+	switch typed.Reason {
+	case "business_error", "mcp_tool_error",
+		"rate_limited", "upstream_execution_timeout", "robot_not_in_org",
+		"upstream_internal_error", "backend_dependency_unavailable", "invalid_request":
+		safe.Reason = typed.Reason
+		safe.Message = safe.Reason
+	}
+	// Only expose the permission code recognized in deap_agent_skill_mcp.go.
+	// Numeric and symbolic codes can both be unlabeled credentials.
+	if typed.ServerDiag.ServerErrorCode == "NO_PERMISSION" {
+		safe.ServerDiag.ServerErrorCode = "NO_PERMISSION"
+		safe.Message += " (NO_PERMISSION)"
+	}
+	if safe.Category == apperrors.CategoryAPI && safe.Reason == "business_error" {
+		safe.Hint = "服务端拒绝了授权码请求。请检查数字员工状态，并确认所在组织已开通数字员工功能。"
+		if safe.ServerDiag.ServerErrorCode == "NO_PERMISSION" {
+			safe.Hint = "服务端拒绝了授权码请求。请联系组织管理员核实当前账号对该数字员工的管理权限。"
+		}
+	}
+	return safe
 }
