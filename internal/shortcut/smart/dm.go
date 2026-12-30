@@ -20,10 +20,18 @@ package smart
 import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	chatshortcut "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chat"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 )
+
+// Required flag validation already rejects blank input. Preserve the exact message and path.
+func readSmartChatContent(rt *shortcut.RuntimeContext) (string, error) {
+	return helpers.ReadChatMessageContent(cmdutil.FlagOrFallback(rt.Command(), "text", "content"))
+}
 
 // DM: message a person by NAME, no ID juggling.
 //
@@ -68,12 +76,15 @@ var DM = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "to", Type: shortcut.FlagString, Desc: "收件人姓名/花名", Required: true},
-		{Name: "content", Type: shortcut.FlagString, Desc: "消息内容（支持 Markdown）", Required: true, Aliases: []string{"text"}},
+		{Name: "content", Type: shortcut.FlagString, Desc: i18n.T("消息内容（支持 Markdown）。用 @./path 或 @file.md 读取工作目录内的文本正文（非附件），含空格请写 '@./文件 名.md'。"), Required: true, Aliases: []string{"text"}},
 		shortcut.AIMessageTagFlag(),
 	},
 	Tips: []string{`dws chat +dm --to 张三 --content "周报发我一下"`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		text := rt.StrFirst("text", "content")
+		text, err := readSmartChatContent(rt)
+		if err != nil {
+			return err
+		}
 
 		resolved, err := targetresolver.ResolveUser(
 			rt,

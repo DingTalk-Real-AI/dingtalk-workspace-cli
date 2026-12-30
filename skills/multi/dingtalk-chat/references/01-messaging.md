@@ -66,7 +66,15 @@ dws chat +chat-messages --group <openConversationId> --days 3 --page-all --page-
 
 `--user-query` 和 `--chat-query` 会在 CLI 内运行真实只读解析；零命中或多候选时在上传或发送前停止。Bot/Webhook 不接受这两个自然目标参数。
 
-文件直接交给 `+messages-send --file`。不要恢复“独立上传 → 提取 mediaId → 发送”的旧默认链路。
+多行正文从文件传入（`--content @./msg.md`）。`chat message send`、`chat +dm` 和 `chat +send-to-group` 只在 `--content @<相对文件路径>` 或其别名 `--text` 中展开文件，位置参数不展开。文件里的文本会作为消息正文发送，不会上传为附件。
+
+文件须位于工作目录内。可用 `@./msg.md`、`@dir/msg.txt` 或 `@msg.md`。路径含空格时，加上 `@./` 前缀并给整个值加引号，例如 `--content '@./文件 名.md'`。无扩展名时写作 `@./notice`，单独的 `@notice` 保留原文。
+
+含换行或 `://` 的正文保留原文。单行的 `@./`、`@../`、`@/`、`@~/` 前缀及对应的 Windows 反斜杠写法（如 `@.\文件 名.md`）、盘符绝对路径即使含空格也会触发文件校验。其他含空白的 `@` 正文（如 `@张三 12/23 复盘`）保留原文。显式路径首尾含空白、文件缺失、不可读、使用绝对路径或路径越界（含符号链接逃逸）时，命令以退出码 3 停止。
+
+先用 `dws chat +dm --to 张三 --content @./msg.md --dry-run` 核对正文和收件人，确认后再发送。原生 `chat message send --dry-run` 遇到含本地 Markdown 图片的正文时仅显示脱敏摘要，请另行核对原文和图片。
+
+发送文件附件用 `+messages-send --file`。不要恢复“独立上传 → 提取 mediaId → 发送”的旧默认链路。
 
 ## 创建群聊
 

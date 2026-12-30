@@ -51,6 +51,8 @@ dws chat +messages-recall --msg-id <openMessageId> --format json
 dws chat +messages-recall --conversation-id <openConversationId> --msg-id <openMessageId> --format json
 ```
 
+新发消息时，`chat message send`、`chat +dm` 和 `chat +send-to-group` 仅在 `--content @<相对文件路径>`（别名 `--text`）中展开文件，位置参数不展开。用 `--content @./msg.md` 可将多行文本作为正文发送，不会上传附件。含空格的路径写作 `--content '@./文件 名.md'`。原生 `chat message send --dry-run` 对含本地 Markdown 图片的正文仅显示脱敏摘要。详见[发送消息](../01-messaging.md#发送消息)。
+
 编辑使用 `message edit --conversation-id <cid> --message-id <id>`，并在 `--text` 与 `--content`
 中二选一。`--text` 由 CLI 生成 Markdown content；`--content` 必须是完整 content JSON。
 

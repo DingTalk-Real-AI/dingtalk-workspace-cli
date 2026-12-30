@@ -19,6 +19,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contractfinal"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
@@ -481,8 +482,15 @@ func TestCrossPlatformCoverageChatThreadSurfaceAndLegacyCompatibility(t *testing
 	if legacySendErr != nil {
 		t.Fatalf("find legacy message send: %v", legacySendErr)
 	}
-	if !strings.Contains(legacySend.Flags().Lookup("content").Usage, "行内本地图文") {
-		t.Fatalf("message send --content help lacks local Markdown image guidance: %q", legacySend.Flags().Lookup("content").Usage)
+	imageHint := "行内本地图文"
+	if i18n.Lang() == "en" {
+		imageHint = "inline local images"
+	}
+	usage := legacySend.Flags().Lookup("content").Usage
+	for _, hint := range []string{imageHint, "@./path", "@file.md"} {
+		if !strings.Contains(usage, hint) {
+			t.Fatalf("message send --content help lacks %q: %q", hint, usage)
+		}
 	}
 	for _, path := range [][]string{{"thread", "send"}, {"thread", "reply"}} {
 		threadSend, _, threadSendErr := root.Find(path)

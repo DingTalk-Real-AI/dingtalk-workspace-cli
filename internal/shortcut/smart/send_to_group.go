@@ -16,6 +16,7 @@ package smart
 import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	chatshortcut "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chat"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/targetresolver"
@@ -69,13 +70,16 @@ var SendToGroup = shortcut.Shortcut{
 	},
 	Flags: []shortcut.Flag{
 		{Name: "group", Type: shortcut.FlagString, Desc: "群名称或 openConversationId", Required: true},
-		{Name: "content", Type: shortcut.FlagString, Desc: "消息内容（支持 Markdown）", Required: true, Aliases: []string{"text"}},
+		{Name: "content", Type: shortcut.FlagString, Desc: i18n.T("消息内容（支持 Markdown）。用 @./path 或 @file.md 读取工作目录内的文本正文（非附件），含空格请写 '@./文件 名.md'。"), Required: true, Aliases: []string{"text"}},
 		shortcut.AIMessageTagFlag(),
 	},
 	Tips: []string{`dws chat +send-to-group --group 项目冲刺 --content "今天 5 点前提交进度"`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
 		groupName := rt.Str("group")
-		text := rt.StrFirst("text", "content")
+		text, err := readSmartChatContent(rt)
+		if err != nil {
+			return err
+		}
 
 		resolved, err := targetresolver.ResolveChatTarget(rt, groupName, "")
 		if err != nil {
