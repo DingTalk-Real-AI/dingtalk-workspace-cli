@@ -45,7 +45,7 @@ metadata:
 | <!-- dws-intent: chat.read.conversation -->读取指定群聊/单聊 | `dws chat +chat-messages --no-reactions` | `--days`/`--page-all --page-limit` |
 | <!-- dws-intent: chat.search.filtered --><!-- dws-intent: chat.read.reactions -->按关键词/发送者/@/类型/reaction 过滤 | `dws chat +search-msg`（reaction 加 `--has-reactions`） | 默认 7 天；范围用 `--start/--end` |
 | 跨会话读取/总结/统计 | `dws chat message list-all --start <开始> --end <结束> --page-all --no-reactions` | 不先列会话逐群循环 |
-| <!-- dws-intent: chat.conversation.active-since -->活跃会话 | `dws chat +recent-conversations --start <时间>` | 或用 `--days`。全量加 `--page-all`，查 `complete`。`+active-conversations` 仅兼容 |
+| <!-- dws-intent: chat.conversation.active-since -->活跃会话 | `dws chat +recent-conversations` | 默认单页。单传 `--limit N` 每页 100 条消息，默认 20 秒内最多 10 页。全量 `--page-all`，查 `complete` |
 | 查看 @我的消息 | `dws chat +at-me [--group <群名或ID>] --page-all --no-reactions` | 默认跨会话查 7 天；可用 `--start/--end` |
 | 查看未读消息 | `dws chat +unread-chats` | 需正文时沿 CID 读消息 |
 | 已知消息 ID 批量取详情 | `dws chat +messages-mget` | 看 leaf Schema；保留会话上下文 |

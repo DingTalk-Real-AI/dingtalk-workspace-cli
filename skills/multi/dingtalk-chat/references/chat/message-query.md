@@ -41,8 +41,12 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 旧名 `+active-conversations` 保留为隐藏但可执行的兼容入口；新调用使用 `+recent-conversations`。
 两者共用实现、参数和结果，使用旧名不会额外告警。
 
-`+recent-conversations` 不返回消息正文。默认单页，显式传 `--page-all` 才沿 `nextCursor` 翻页。按 `openConversationId`
-去重，并返回 `conversationId`、`name`、
+`+recent-conversations` 不返回消息正文。默认只读一页，最多 100 条消息。
+要最近 N 个会话时，单独传 `--limit N`（正整数）。即使 N 超过 100，每页也固定请求 100 条消息，
+默认 20 秒内最多读 10 页。凑够 N 个去重会话或读到末页即停，按最新消息时间倒序返回至多 N 个。
+要全量时用 `--page-all`，默认最多读 50 页，此时 `--limit` 控制每页消息数（1–100，默认 100）。
+`--page-limit` 仅与 `--page-all` 同用。
+按 `openConversationId` 去重，并返回 `conversationId`、`name`、
 `nameKnown`、`direct/group/unknown` 类型及时间窗内的最大消息时间。名称未知时仍返回
 `name=""`、`nameKnown=false`。两个时间参数都省略时查询最近 24 小时；仅传 `--end` 时，
 默认 `start=end-24h`。可用 `--days N` 从有效结束时间回看 1–3650 天，不能同时传 `--start`。
@@ -57,7 +61,9 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 这一秒，再从有效 `end` 倒推默认 `start`。最终有效整秒区间必须满足 `end > start`；同一 `start/end` 用于所有页请求、结果返回
 和续查。该限制只作用于查询边界，消息 `latestMessageTime` 仍保留毫秒精度。
 
-成功时会话摘要位于 `data`，`pageSize` 记录本次 `--limit`。先看 `complete`、`stopReason` 和 `warnings`。
+成功时会话摘要位于 `data`，`pageSize` 记录底层每页请求的消息数。先看 `complete`、`stopReason` 和 `warnings`。
+达到条数且仍有未展示结果时，`stopReason=max_items`、`complete=false`、`hasMore=true`。
+若在一页内截断，直接跳到下一页会漏掉会话，因此不提供续页游标。需要全量时从首页加 `--page-all` 重查。
 单页仍有后续结果、达到页数上限、读到一页后预算耗尽时，分别返回 `single_page`、`page_limit`、`deadline`。
 这三种情况均保留已验证会话，`complete=false`，从 `meta.pagination.next_token` 取续查游标。
 首页前超时返回可重试的 API 错误（退出码 1）。后续页请求失败时，`error.details.partialResult`
@@ -67,14 +73,16 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 分页耗尽不保证服务端索引无延迟或提供一致性快照。
 
 `--cursor` 用于手工续查，CLI 不能跨次校验参数绑定或游标循环，也不自动恢复历史聚合。
-使用 `--cursor` 续查时，必须保持同一 profile，并显式复用上次摘要中的 `start`、`end`
-和 `pageSize`（分别传给 `--start/--end/--limit`）；非首页游标缺少显式 `--start` 或 `--end` 会报错，不能重新使用滚动默认窗口。续页响应不包含此前批次，所以即使
+使用 `--cursor` 续查时，必须保持同一 profile，并将上次摘要中的 `start`、`end` 显式传给 `--start`、`--end`。
+保持原来的 `--limit` 和 `--page-all` 用法。例如按量查询 `--limit 10` 时，虽然 `pageSize=100`，续查仍用 `--limit 10`。
+非首页游标缺少显式 `--start` 或 `--end` 会报错，不能重新使用滚动默认窗口。续页响应不包含此前批次，所以即使
 `meta.pagination.endpoint_exhausted=true`，该批自身的 `complete` 仍为 `false`。调用方应将
 前后批次按 `conversationId` 合并，保留更大的 `latestMessageTime`；只有从首页起无遗漏地
 接续全部批次、处理完失败页且最终确认 endpoint 耗尽，才能将合并结果称为全量。游标过期时需从首页重查。
 
 ```bash
 dws chat +recent-conversations --format json
+dws chat +recent-conversations --limit 10
 dws chat +recent-conversations --limit 1 --timeout 3
 dws chat +recent-conversations --days 3 --page-all --page-limit 5
 dws chat +recent-conversations --end "2026-09-08T15:30:00+08:00" --format json

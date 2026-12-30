@@ -26,8 +26,8 @@ import (
 
 const (
 	activeConversationsOperation     = "chat/search_messages_by_time_range"
-	activeConversationsDefaultLimit  = 100
-	activeConversationsMaxLimit      = 100
+	activeConversationsMaxPageSize   = 100
+	activeConversationsTargetPages   = 10
 	activeConversationsDefaultPages  = 50
 	activeConversationsMaxPages      = 500
 	activeConversationsDefaultDelay  = 200
@@ -35,6 +35,8 @@ const (
 	activeConversationsTotalTimeout  = 300
 	activeConversationsMaxTimeout    = 3600
 	activeConversationsRangeSemantic = "[start,end)"
+	activeConversationsLimitRule     = "--limit 必须为正整数，使用 --page-all 时必须在 1-100 之间"
+	activeConversationsIntent        = "当你只需要知道最近 24 小时或指定时间范围内哪些单聊或群聊出现了新消息，而不需要读取消息正文时使用。省略 --start 时从有效 --end 往前推 24 小时，省略 --end 时固定为当前时间取整秒。可用 --days 指定回看天数。默认只读一页。单独传 --limit N 时每页读取 100 条消息，默认 20 秒内最多读 10 页，取最多 N 个会话。--page-all 按全量模式翻页。按 openConversationId 去重，并返回会话名称、类型和时间窗内最新消息时间。"
 )
 
 var activeConversationsLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
@@ -53,7 +55,7 @@ var ActiveConversations = shortcut.Shortcut{
 	Command:       "+recent-conversations",
 	Product:       "chat",
 	Description:   "列出指定时间以来有新消息的单聊和群聊",
-	Intent:        "当你只需要知道最近 24 小时或指定时间范围内哪些单聊或群聊出现了新消息，而不需要读取消息正文时使用；省略 --start 时从有效 --end 往前推 24 小时，省略 --end 时固定为当前时间取整秒；可用 --days 指定回看天数，默认读取一页，--page-all 自动翻页；按 openConversationId 去重，并返回会话名称、类型和时间窗内最新消息时间。",
+	Intent:        activeConversationsIntent,
 	Risk:          shortcut.RiskRead,
 	Safety: contract.SafetySpec{
 		Effect: "read", Risk: "low",
@@ -77,7 +79,7 @@ var ActiveConversations = shortcut.Shortcut{
 		},
 		Selection: contract.SelectionSpec{
 			AgentSummary: "列出指定时间以来有新消息的单聊和群聊",
-			UseWhen:      []string{"当你只需要知道最近 24 小时或指定时间范围内哪些单聊或群聊出现了新消息，而不需要读取消息正文时使用；省略 --start 时从有效 --end 往前推 24 小时，省略 --end 时固定为当前时间取整秒；可用 --days 指定回看天数，默认读取一页，--page-all 自动翻页；按 openConversationId 去重，并返回会话名称、类型和时间窗内最新消息时间。"},
+			UseWhen:      []string{activeConversationsIntent},
 			AvoidWhen:    []string{"需要读取消息正文或按发送者、关键词、@对象筛选时使用 +search-msg；需要不区分是否有新消息的全部会话时使用 +conversation-list；监听未来消息时使用 event +listen-im"},
 			Examples: []string{
 				"dws chat +recent-conversations --days 3 --limit 5 --timeout 3",
@@ -108,12 +110,12 @@ var ActiveConversations = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "days", Type: shortcut.FlagInt, Desc: "从有效 --end 往前回看天数（1-3650），不能与 --start 同用；省略时默认最近 24 小时"},
 		{Name: "timeout", Type: shortcut.FlagInt, Default: "20", Desc: "查询总预算（正整数秒，默认 20），与 --total-timeout 取较小值，超时保留已验证页。本地参数遮蔽全局 --timeout，单次 HTTP 请求超时仍默认 30 秒"},
-		{Name: "page-all", Type: shortcut.FlagBool, Desc: "自动翻页，默认单页；--page-limit 仅与 --page-all 一起使用。检查 complete、stopReason、warnings 判断完整性"},
+		{Name: "page-all", Type: shortcut.FlagBool, Desc: "全量翻页，默认最多 50 页。--page-limit 仅与 --page-all 一起使用。此时 --limit 只控制每页消息数。检查 complete、stopReason、warnings 判断完整性"},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（包含），选填；省略时从有效 --end 往前推 24 小时，两个时间参数都省略时查询最近 24 小时；支持 RFC3339、YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DD；查询时间边界仅支持整秒，拒绝非零小数秒；显式传入 --start 时不能为空白；--end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（不包含），格式同 --start；查询时间边界仅支持整秒，拒绝非零小数秒；不传时固定为本次查询当前时间向下取整秒，不包含当前未结束秒；有效整秒区间的 --end 必须晚于 --start；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
-		{Name: "limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultLimit), Desc: "底层每页消息数量；--limit 必须在 1-100 之间"},
-		{Name: "cursor", Type: shortcut.FlagString, Default: "0", Desc: "续页游标；使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end，不重新计算默认窗口；续页应保持同一 profile、--start、--end 和 --limit（结果 pageSize）；续页批次不包含此前结果，complete 始终为 false"},
-		{Name: "page-limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultPages), Desc: "自动分页安全上限；--page-limit 仅与 --page-all 一起使用；--page-limit 必须在 1-500 之间；达到上限仍有下一页时返回 complete=false 和 next_token"},
+		{Name: "limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsMaxPageSize), Desc: "默认只读一页。单独传 --limit N 时最多返回 N 个去重会话，每页读取 100 条消息，默认 20 秒内最多读 10 页。与 --page-all 同用时指定每页消息数。" + activeConversationsLimitRule},
+		{Name: "cursor", Type: shortcut.FlagString, Default: "0", Desc: "续页游标。使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end，保持同一 profile 和原有 --limit、--page-all 用法。续页批次不包含此前结果，complete 始终为 false"},
+		{Name: "page-limit", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultPages), Desc: "全量模式的页数上限。--page-limit 仅与 --page-all 一起使用。--page-limit 必须在 1-500 之间。达到上限仍有下一页时返回 complete=false 和 next_token"},
 		{Name: "page-delay", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsDefaultDelay), Desc: "自动分页间隔毫秒数；--page-delay 必须在 0-60000 之间；默认 200，0 表示不等待；等待可取消"},
 		{Name: "total-timeout", Type: shortcut.FlagInt, Default: strconv.Itoa(activeConversationsTotalTimeout), Desc: "本次执行的总查询预算（秒，含所有页、重试和分页等待）；--total-timeout 必须在 1-3600 之间；默认 300；与 --timeout 取较小值；超时保留已验证页面"},
 	},
@@ -123,7 +125,7 @@ var ActiveConversations = shortcut.Shortcut{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "显式传入 --start 时不能为空白"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "--end 必须晚于 --start"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "查询时间边界仅支持整秒，拒绝非零小数秒"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "--limit 必须在 1-100 之间"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: activeConversationsLimitRule},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-limit"}, Description: "--page-limit 必须在 1-500 之间"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-delay"}, Description: "--page-delay 必须在 0-60000 之间"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"cursor", "start", "end"}, Description: "使用非首页 --cursor 时必须显式复用原查询的 --start 和 --end"},
@@ -160,8 +162,8 @@ func validateActiveConversations(rt *shortcut.RuntimeContext) error {
 	if err != nil {
 		return err
 	}
-	if limit := rt.Int("limit"); limit < 1 || limit > activeConversationsMaxLimit {
-		return apperrors.NewValidation("--limit 必须在 1-100 之间")
+	if limit := rt.Int("limit"); limit < 1 || (rt.Bool("page-all") && limit > activeConversationsMaxPageSize) {
+		return apperrors.NewValidation(activeConversationsLimitRule)
 	}
 	if pageLimit := rt.Int("page-limit"); pageLimit < 1 || pageLimit > activeConversationsMaxPages {
 		return apperrors.NewValidation("--page-limit 必须在 1-500 之间")
@@ -210,7 +212,22 @@ func executeActiveConversations(rt *shortcut.RuntimeContext) error {
 	if initial == "" {
 		initial = "0"
 	}
-	pageSize := rt.Int("limit")
+	pageSize := activeConversationsMaxPageSize
+	opts := paging.Options{
+		InitialCursor:  initial,
+		PageLimit:      rt.Int("page-limit"),
+		InterPageDelay: time.Duration(rt.Int("page-delay")) * time.Millisecond,
+	}
+	switch {
+	case rt.Bool("page-all"):
+		pageSize = rt.Int("limit")
+	case rt.Changed("limit"):
+		// Count distinct conversations across full-size message pages.
+		opts.MaxItems = rt.Int("limit")
+		opts.PageLimit = activeConversationsTargetPages
+	default:
+		opts.SinglePage = true
+	}
 	parent := rt.Command().Context()
 	if parent == nil {
 		parent = context.Background()
@@ -219,6 +236,7 @@ func executeActiveConversations(rt *shortcut.RuntimeContext) error {
 	defer cancel()
 	states := make(map[string]*activeConversationState)
 	seen := map[string]bool{"0": true, initial: true}
+	var lastPageCursor, lastNextCursor string
 	result := paging.FetchAll(ctx, func(ctx context.Context, cursor string) (paging.Page, error) {
 		data, err := rt.CallMCPReadDataContext(ctx, "chat", "search_messages_by_time_range", map[string]any{
 			"startTime": queryRange.start.In(activeConversationsLocation).Format(time.DateTime),
@@ -247,26 +265,37 @@ func executeActiveConversations(rt *shortcut.RuntimeContext) error {
 			seen[next] = true
 			page.NextCursor = next
 		}
+		lastPageCursor, lastNextCursor = cursor, page.NextCursor
 		return page, nil
-	}, paging.Options{InitialCursor: initial, SinglePage: !rt.Bool("page-all"), PageLimit: rt.Int("page-limit"), InterPageDelay: time.Duration(rt.Int("page-delay")) * time.Millisecond})
+	}, opts)
 	failure := helpers.PagingError(result, activeConversationsOperation)
 	if result.Pages == 0 {
 		return failure
 	}
-	rows, unknownTypes := projectActiveConversations(states)
+	failedCursor := result.LastCursor
+	if result.StopReason == paging.StopEmptyPages {
+		// FetchAll drops the cursor here, but the empty page was fully consumed
+		// and its continuation was checked for progress. Keep both boundaries.
+		failedCursor = lastPageCursor
+		result.LastCursor, result.HasMore = lastNextCursor, true
+	}
+	if result.TruncatedWithinPage {
+		result.Warnings = append(result.Warnings, "本页仍有未展示的会话，无法安全续页。如需全量，请从首页使用 --page-all 重新查询。")
+	}
+	rows, unknownTypes := projectActiveConversations(states, result.Items)
 	payload := map[string]any{
 		"start":          queryRange.start.In(activeConversationsLocation).Format(time.RFC3339),
 		"end":            queryRange.end.In(activeConversationsLocation).Format(time.RFC3339),
 		"rangeSemantics": activeConversationsRangeSemantic,
 		"count":          len(rows), "pagesFetched": result.Pages, "pageSize": pageSize,
 		"unknownTypeCount": unknownTypes, "conversations": rows,
-		"hasMore": result.HasMore, "nextCursor": result.LastCursor,
+		"hasMore": result.HasMore || result.TruncatedWithinPage, "nextCursor": result.LastCursor,
 	}
 	helpers.AddPagingOutcome(payload, result)
 	// A resumed batch can exhaust the endpoint without covering earlier pages.
 	payload["complete"] = initial == "0" && result.Complete
 	if failure != nil {
-		info := activeConversationPageErrorInfo(failure, result.FailurePage(), result.LastCursor)
+		info := activeConversationPageErrorInfo(failure, result.FailurePage(), failedCursor)
 		if err := info.Validate(); err != nil {
 			return err
 		}
@@ -583,7 +612,7 @@ func activeConversationUnixTime(value int64) (time.Time, bool) {
 	return time.UnixMilli(value), true
 }
 
-func projectActiveConversations(states map[string]*activeConversationState) ([]map[string]any, int) {
+func projectActiveConversations(states map[string]*activeConversationState, count int) ([]map[string]any, int) {
 	values := make([]*activeConversationState, 0, len(states))
 	for _, state := range states {
 		values = append(values, state)
@@ -594,6 +623,8 @@ func projectActiveConversations(states map[string]*activeConversationState) ([]m
 		}
 		return values[i].latest.After(values[j].latest)
 	})
+	// Rank the entire last page before trimming and counting unknown types.
+	values = values[:count]
 	rows := make([]map[string]any, 0, len(values))
 	unknownTypes := 0
 	for _, state := range values {
