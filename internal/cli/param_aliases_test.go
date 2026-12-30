@@ -643,15 +643,20 @@ func TestCrossPlatformCoverageRecentConversationsStartTimeAlias(t *testing.T) {
 	if !ok {
 		t.Fatal("missing recent conversations aliases")
 	}
-	if target, active := entry.ResolveAlias("start-time"); !active || target != "start" {
-		t.Fatalf("--start-time resolves to %q, active=%v", target, active)
-	}
-	if target, active := entry.ResolveAlias("since"); active {
-		t.Fatalf("unexpected --since alias for %q", target)
+	params := []ParameterSpec{{Name: "start"}}
+	publishParameterAliases(&cobra.Command{Use: "+recent-conversations"}, "chat +recent-conversations", params)
+	for _, alias := range []string{"start-time", "since"} {
+		if target, active := entry.ResolveAlias(alias); !active || target != "start" {
+			t.Fatalf("--%s resolves to %q, active=%v", alias, target, active)
+		}
+		if !containsParamAlias(params[0].Aliases, alias) {
+			t.Fatalf("missing --%s in start schema aliases: %v", alias, params[0].Aliases)
+		}
 	}
 	legacy, ok := LookupParamAlias("dws chat +active-conversations")
-	if !ok || len(legacy.Aliases) != 1 || legacy.Aliases["start-time"] != "start" {
-		t.Fatalf("legacy command should accept only the reviewed --start-time alias: %+v", legacy)
+	want := map[string]string{"start-time": "start", "since": "start"}
+	if !ok || !reflect.DeepEqual(legacy.Aliases, want) {
+		t.Fatalf("legacy aliases = %v, want %v", legacy.Aliases, want)
 	}
 }
 

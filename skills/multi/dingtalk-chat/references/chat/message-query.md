@@ -56,7 +56,7 @@ Favorite、Pin 和 reaction。只读任务优先使用 Shortcut；只有 Shortcu
 所有页、重试和等待共用 `--timeout` 与 `--total-timeout`（默认 300 秒，范围 1–3600 秒）中较短的时限，父调用的更早截止时间仍有效。
 迁移多页脚本时请加 `--page-all`，按数据量调大 `--timeout`，并检查 `complete` 和 `stopReason`。
 
-`+recent-conversations` 的 `--start` 也可写作 `--start-time`。开始和结束时间可以省略秒（如 `2026-11-27 10:00`），
+`+recent-conversations` 的 `--start` 也可写作 `--start-time` 或 `--since`。开始和结束时间可以省略秒（如 `2026-11-27 10:00`），
 也可用 `T` 分隔日期和时间。未指定时区时使用 `DWS_TIMEZONE`（默认 `Asia/Shanghai`），显式偏移量优先。
 `--end 2026-11-27` 包含 27 日全天。需要在 27 日零点截止时，请传 `--end "2026-11-27 00:00"`。
 查询边界 `--start/--end` 仅支持整秒；显式传入非零小数秒会在参数校验时失败。省略
