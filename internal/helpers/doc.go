@@ -2267,10 +2267,15 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 	blockListCmd := &cobra.Command{
 		Use:   "list",
 		Short: "查询块元素",
-		Long:  i18n.T(`查询文档的一级块元素列表，支持按位置范围和块类型过滤。仅可寻址的内嵌表格卡片（zongheng 插件且含 workbookId）在 element 输出中识别为 blockType=sheet 并带 element.sheet.workbookId 定位标识；缺 workbookId 的表格卡片与白板、附件等其他 hetu 卡片保持 unknown。单元格读取用 dws doc sheet read。`),
+		Long: i18n.T("查询文档的一级块元素列表，支持按位置范围和块类型过滤。\n"+
+			"传入 --parent-id 时改为查询该父节点的直接子节点（table→tableRow→tableCell→段落逐层下钻），\n"+
+			"可读取表格单元格内附件等深层嵌套结构；下钻用默认格式，--content-format jsonml 不能与 --parent-id 同用；\n"+
+			"依赖服务端 list_document_blocks 的 parentId 能力。") + "\n" +
+			i18n.T(`查询文档的一级块元素列表，支持按位置范围和块类型过滤。仅可寻址的内嵌表格卡片（zongheng 插件且含 workbookId）在 element 输出中识别为 blockType=sheet 并带 element.sheet.workbookId 定位标识；缺 workbookId 的表格卡片与白板、附件等其他 hetu 卡片保持 unknown。单元格读取用 dws doc sheet read。`),
 		Example: `  dws doc block list --node DOC_ID
   dws doc block list --node DOC_ID --start-index 0 --end-index 5
-  dws doc block list --node DOC_ID --block-type heading`,
+  dws doc block list --node DOC_ID --block-type heading
+  dws doc block list --node DOC_ID --parent-id BLOCK_ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nodeID, err := mustFlagOrFallback(cmd, "node", "url", "id", "node-id", "doc-id", "file-id")
 			if err != nil {
@@ -2279,6 +2284,12 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if err := validateDocFormat(cmd, []string{"", "element", "jsonml"}, "doc block list",
 				"dws doc block list --node DOC_ID --content-format jsonml"); err != nil {
 				return err
+			}
+			parentID, _ := cmd.Flags().GetString("parent-id")
+			contentFormat, _ := cmd.Flags().GetString("content-format")
+			// 服务端实测拒绝 parentId+jsonml（invalidRequest.inputArgs.invalid），在 RPC 前拦截
+			if parentID != "" && contentFormat == "jsonml" {
+				return apperrors.NewValidation(i18n.T("--parent-id 不能与 --content-format jsonml 同用：服务端 list_document_blocks 不支持 parentId+jsonml 组合；逐层下钻请省略 --content-format 或使用 element"))
 			}
 			toolArgs := map[string]any{
 				"nodeId": nodeID,
@@ -2292,11 +2303,15 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if v, _ := cmd.Flags().GetString("block-type"); v != "" {
 				toolArgs["blockType"] = v
 			}
-			if v, _ := cmd.Flags().GetString("content-format"); v != "" {
-				toolArgs["format"] = v
+			if contentFormat != "" {
+				toolArgs["format"] = contentFormat
 			}
 			if v, _ := cmd.Flags().GetString("block-id"); v != "" {
 				toolArgs["blockId"] = v
+			}
+			if parentID != "" {
+				toolArgs["parentId"] = parentID
+				return callMCPTool("list_document_blocks", toolArgs)
 			}
 			return runDocBlockListWithSheetIdentify(cmd, toolArgs)
 		},
@@ -2314,22 +2329,22 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 				CLIPath:        "doc block list",
 				PrimaryCLIPath: "doc block list",
 			},
-			Description: "查询文档一级块元素列表",
+			Description: "查询文档一级块元素列表；--parent-id 查询父节点直接子节点，逐层下钻深层嵌套结构",
 			Interface: &contract.InterfaceSpec{
 				Mode:         "mcp",
 				Availability: "available",
 				Ref:          &contract.InterfaceRefSpec{ProductID: "doc", RPCName: "list_document_blocks"},
 			},
 			Selection: contract.SelectionSpec{
-				AgentSummary: "查询文档一级块元素列表",
-				UseWhen:      []string{"查看文档一级块结构、拿 blockId，供 insert/update/delete 或划词评论定位时"},
+				AgentSummary: "查询文档一级块元素列表；--parent-id 查询父节点直接子节点（表格行/单元格等深层嵌套）",
+				UseWhen:      []string{"查看文档一级块结构、拿 blockId，供 insert/update/delete 或划词评论定位，或用 --parent-id 逐层读取父节点直接子节点时"},
 				AvoidWhen: []string{
 					"只要全文 Markdown 用 doc read",
 					"要改内容分别用 block insert/update/delete",
 				},
 				Examples: []string{
 					"dws doc block list --node <DOC_ID> --format json",
-					"dws doc block list --node <DOC_ID> --start-index 0 --end-index 5 --format json",
+					"dws doc block list --node <DOC_ID> --parent-id <BLOCK_ID> --format json",
 				},
 			},
 			Parameters: []contract.ParamDecl{
@@ -3020,6 +3035,7 @@ workbookId 用 dws sheet create / create-with-data 取得；单元格回读用 d
 
 	blockListCmd.Flags().String("content-format", "", "输出格式: 默认为 element，可选 jsonml（返回 JSONML 节点数组）")
 	blockListCmd.Flags().String("block-id", "", "指定块 UUID（content-format=jsonml 时读取完整子树）")
+	blockListCmd.Flags().String("parent-id", "", i18n.T("父节点块 UUID: 查询该父节点的直接子节点（table→tableRow→tableCell 逐层下钻）"))
 
 	// block insert
 	blockInsertCmd.Flags().String("node", "", "文档 ID 或 URL (必填)")
@@ -5031,6 +5047,12 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 	// sub-commands under block/comment/media/permission/file/folder/version/template
 	for _, parent := range []*cobra.Command{blockCmd, commentCmd, mediaCmd, permissionCmd, fileCmd, folderCmd, versionCmd, templateCmd} {
 		for _, child := range parent.Commands() {
+			if child == blockListCmd {
+				// block list --parent-id 是父块 UUID，不是父文件夹 ID；
+				// 跳过「父文件夹」组，避免 folder 等名称成为被静默接受的别名。
+				RegisterCrossProductAliasesExcept(child, "父文件夹")
+				continue
+			}
 			RegisterCrossProductAliases(child)
 		}
 	}
