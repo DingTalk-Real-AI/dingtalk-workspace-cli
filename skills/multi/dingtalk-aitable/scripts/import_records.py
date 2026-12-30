@@ -8,7 +8,7 @@
 
 说明：
 - CSV 表头默认视为 fieldId
-- JSON 支持两种格式：
+- JSON 保留原始字段值和类型，不做 CSV 类型推断，支持两种格式：
   1. [{"cells": {"fldxxx": "value"}}, ...]
   2. [{"fldxxx": "value"}, ...]  # 会自动包装成 cells
 
@@ -27,7 +27,7 @@ import subprocess
 import os
 import re
 from pathlib import Path
-from typing import Union, List, Dict, Any, Optional, Tuple
+from typing import Union, List, Dict, Any, Optional
 
 JsonData = Union[List[Any], Dict[str, Any]]
 RecordDict = Dict[str, str]
@@ -125,27 +125,13 @@ def sanitize_record_value(
         return value
 
 
-def normalize_record(record: Dict[str, Any]) -> Dict[str, Any]:
-    if 'cells' in record and isinstance(record['cells'], dict):
-        cells = record['cells']
-    else:
-        cells = record
+def normalize_csv_record(record: RecordDict) -> Dict[str, Any]:
     normalized = {}
-    for key, value in cells.items():
+    for key, value in record.items():
         sanitized = sanitize_record_value(value)
         if sanitized is not None:
             normalized[key] = sanitized
     return {'cells': normalized}
-
-
-def validate_record(record: Dict[str, Any]) -> Tuple[bool, str]:
-    if not isinstance(record, dict):
-        return False, '记录必须是对象'
-    normalized = normalize_record(record)
-    cells = normalized.get('cells', {})
-    if not cells or not isinstance(cells, dict):
-        return False, '记录必须包含非空 cells 对象'
-    return True, ''
 
 
 def run_dws(args: List[str]) -> Optional[Dict[str, Any]]:
@@ -204,11 +190,8 @@ def import_from_csv(
         print('错误：CSV 文件为空或没有有效数据行')
         return False
 
-    records = [
-        normalize_record(row)
-        for row in rows
-        if normalize_record(row)['cells']
-    ]
+    normalized = (normalize_csv_record(row) for row in rows)
+    records = [record for record in normalized if record['cells']]
     return import_records(base_id, table_id, records, batch_size)
 
 
@@ -242,16 +225,22 @@ def import_from_json(
         print('错误：JSON 文件必须是非空数组')
         return False
 
-    for i, record in enumerate(records):
-        valid, error = validate_record(record)
-        if not valid:
-            print(f"错误：记录 #{i+1} 格式无效：{error}")
+    prepared = []
+    for i, record in enumerate(records, 1):
+        if not isinstance(record, dict):
+            print(f"错误：记录 #{i} 格式无效：记录必须是对象")
             return False
+        cells = record['cells'] if isinstance(record.get('cells'), dict) else record
+        # Reject blank rows as before, without changing any supplied JSON values.
+        if not any(
+            value is not None and (not isinstance(value, str) or value.strip())
+            for value in cells.values()
+        ):
+            print(f"错误：记录 #{i} 格式无效：记录必须包含非空 cells 对象")
+            return False
+        prepared.append({'cells': cells})
 
-    return import_records(
-        base_id, table_id,
-        [normalize_record(r) for r in records], batch_size,
-    )
+    return import_records(base_id, table_id, prepared, batch_size)
 
 
 def import_records(
