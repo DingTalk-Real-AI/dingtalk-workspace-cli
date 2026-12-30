@@ -28,6 +28,7 @@ compact leaf Schema。业务失败不是命令漂移，不能触发命令探索�
 |---|---|---|
 | 查历史、未读、已发、评论或删除记录 | `dws ding message list` | 按 `openDingId` 识别消息 |
 | 查一个 DING 的接收状态 | `dws ding +receiver-status` | 必须已有 `openDingId` |
+| 确认收到 DING | `dws ding +confirm` | 当前登录用户身份；必须已有 `openDingId` |
 | 发 DING，未指定机器人 | `dws ding message send-personal` | 当前用户；接收人用 `openDingTalkId` |
 | 明确用企业机器人发送 | `dws ding message send` | 接收人用 `userId`；需要 `robot-code` |
 | 把聊天消息转为 DING | `dws ding message send-by-message` | 使用目标会话和消息的稳定 ID |
@@ -44,6 +45,7 @@ compact leaf Schema。业务失败不是命令漂移，不能触发命令探索�
 |---|---|
 | 发送 | 指定主体/通道的成功回执和真实 `openDingId` |
 | 发送并查状态 | 同一 `openDingId` 的精确接收状态 |
+| 确认收到 DING | 确认回执成功且目标 `openDingId` 与请求一致；重复确认幂等成功，确认人数只计一次；非接收人（纯发送者/仅抄送）报告 FORBIDDEN，不改变原状态 |
 | 发送、查状态并撤回 | 前两项完成，且同一主体的 DING recall 返回成功终态 |
 | 全部/多页列表 | 明确分页终止证据；否则只能报告 partial 和停止原因 |
 | `sms` / `call` | 实际主体、实际通道、费用属性、`openDingId` 与请求后续终态 |
@@ -180,5 +182,6 @@ dws ding message recall --id <OPEN_DING_ID> --format json
 
 | Shortcut | 风险 | 适用场景 |
 |---|---|---|
+| `dws ding +confirm` | write | 以本人身份确认收到指定 DING |
 | `dws ding +receiver-status` | read | 查询 DING 消息接收人已读状态 |
 <!-- VISIBLE_SHORTCUTS_END -->

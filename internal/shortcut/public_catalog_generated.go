@@ -338,6 +338,7 @@ func generatedPublicShortcutCatalog() map[string]struct{} {
 		"devapp\u0000+version-status":                   {},
 		"devapp\u0000+webapp-config":                    {},
 		"devapp\u0000+webapp-get":                       {},
+		"ding\u0000+confirm":                            {},
 		"ding\u0000+receiver-status":                    {},
 		"doc\u0000+access-change":                       {},
 		"doc\u0000+access-grant":                        {},

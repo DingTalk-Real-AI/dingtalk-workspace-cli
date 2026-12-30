@@ -19,6 +19,14 @@
       "public": true,
       "reviewed": true
     },
+    "+confirm": {
+      "disposition": "semantic_adapter",
+      "semantic_delta": "以登录身份按稳定 openDingId 确认收到 DING：严格验证 success 业务状态并透出服务端错误码（PARAM_ERROR/FORBIDDEN 等），重复确认幂等成功且确认人数只计一次；操作者身份由已认证上下文注入、调用方不可指定，--dry-run 仅输出预览不发起确认。",
+      "risk": "write",
+      "availability": "available",
+      "public": true,
+      "reviewed": true
+    },
     "+send-personal": {
       "disposition": "semantic_adapter",
       "semantic_delta": "历史 CLI 兼容入口在用户确认后保持可执行，并修正 app/sms/call 到 APP/SMS/PHONE 的下游枚举映射；因接收项没有稳定接收人身份且撤回无可查询终态，不进入 Agent 公共发现。",

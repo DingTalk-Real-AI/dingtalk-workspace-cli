@@ -21,13 +21,14 @@ import (
 
 const (
 	// CLI acceleration adds nine public shortcuts beyond main's role/member
-	// commands; the deferred layout write is not part of the delivered surface.
-	publicShortcutCount = 501
+	// commands; IM-3618 adds ding +confirm; the deferred layout write is not
+	// part of the delivered surface.
+	publicShortcutCount = 502
 	// schemaPublishedShortcutCount counts every delivered *.shortcut_* tool,
 	// including reviewed hidden compatibility and unavailable contracts.
-	schemaPublishedShortcutCount = 558
+	schemaPublishedShortcutCount = 559
 	// publiclyDeliveredShortcutCount is the public-catalog subset of that surface.
-	publiclyDeliveredShortcutCount = 501
+	publiclyDeliveredShortcutCount = 502
 )
 
 func TestCrossPlatformCoverageMessageResourceFolderOnlyContract(t *testing.T) {

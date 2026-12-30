@@ -99,6 +99,54 @@ var ReceiverStatus = shortcut.Shortcut{
 	},
 }
 
+var Confirm = shortcut.Shortcut{
+	Service: "ding", Command: "+confirm", Product: "im",
+	Description:   "以本人身份确认收到指定 DING",
+	Intent:        "已经从 +list --type UNREAD 取得稳定 openDingId，需要以当前登录身份确认收到该 DING 时使用；操作者由登录身份决定，确认结果对发送人可见，重复确认幂等成功且确认人数只计一次。",
+	Risk:          shortcut.RiskWrite,
+	Safety:        contract.SafetySpec{Effect: "write", Risk: "medium", Confirmation: "user_required", Idempotency: "idempotent"},
+	OutputRollout: output.RolloutUnifiedActive,
+	Contract: dingConfirmContract(
+		"+confirm", "以本人身份确认收到指定 DING",
+		"已经从 +list --type UNREAD 取得稳定 openDingId，需要以当前登录身份确认收到该 DING 时使用；操作者由登录身份决定，确认结果对发送人可见，重复确认幂等成功且确认人数只计一次。",
+		true, dingConfirmResult(),
+		[]contract.ParamDecl{{Name: "ding-id", Property: "openDingId"}},
+		"dws ding +confirm --ding-id <DING_ID>",
+	),
+	Flags:       []shortcut.Flag{{Name: "ding-id", Type: shortcut.FlagString, Desc: "openDingId（从 ding +list 输出取得；去除空白后不能为空，按不透明标识处理）", Required: true}},
+	Constraints: []shortcut.Constraint{{Kind: shortcut.ConstraintCustom, Flags: []string{"ding-id"}, Description: "--ding-id 去除空白后不能为空；openDingId 是不透明标识，不按前缀推断资源类型"}},
+	Tips:        []string{"dws ding +confirm --ding-id <DING_ID>"},
+	Validate: func(rt *shortcut.RuntimeContext) error {
+		return validateDingConfirmID(rt.Str("ding-id"))
+	},
+	Execute: func(rt *shortcut.RuntimeContext) error {
+		const operation = "im/confirm_ding"
+		dingID := strings.TrimSpace(rt.Str("ding-id"))
+		params := map[string]any{"openDingId": dingID}
+		if rt.DryRun() {
+			return rt.Output(map[string]any{
+				"dry_run":   true,
+				"executed":  false,
+				"tool":      "confirm_ding",
+				"arguments": params,
+			})
+		}
+		data, err := rt.CallMCPWriteData("im", "confirm_ding", params)
+		if err != nil {
+			return err
+		}
+		if err := dingConfirmSuccess(data, operation, dingID); err != nil {
+			return err
+		}
+		payload := map[string]any{"openDingId": dingID, "confirmed": true}
+		if !output.UsesUnifiedResult(rt.Command()) {
+			return rt.Output(payload)
+		}
+		meta := &output.Meta{Count: output.NewCount(1)}
+		return output.StoreResult(rt.Command().Context(), output.Success(payload, output.WithMeta(meta)))
+	},
+}
+
 var SendPersonal = compatibilityDingWrite(
 	"+send-personal", "以本人身份发送 DING 给指定人",
 	"仅为历史 CLI 兼容保留：明确确认后按原有参数发送；因接收人稳定身份与撤回终态尚不可验证，不进入 Agent 公共发现。",
@@ -173,6 +221,13 @@ func validateDingRecallID(value string) error {
 	return nil
 }
 
+func validateDingConfirmID(value string) error {
+	if strings.TrimSpace(value) == "" {
+		return apperrors.NewValidation("openDingId 不能为空")
+	}
+	return nil
+}
+
 func compatibilityDingWrite(command, description, intent string, risk shortcut.Risk, destructive bool, flags []shortcut.Flag, params []contract.ParamDecl, example string, execute func(*shortcut.RuntimeContext) error) shortcut.Shortcut {
 	declaration := dingContract(command, description, intent, true, nil, nil, params, example)
 	declaration.Interface.Reason = dingCompatibilityWriteReason
@@ -219,5 +274,5 @@ func init() {
 	RecallPersonal.Validate = func(rt *shortcut.RuntimeContext) error {
 		return validateDingRecallID(rt.Str("id"))
 	}
-	shortcut.Register(List, ReceiverStatus, SendPersonal, SendByMessage, RecallPersonal)
+	shortcut.Register(List, ReceiverStatus, Confirm, SendPersonal, SendByMessage, RecallPersonal)
 }
