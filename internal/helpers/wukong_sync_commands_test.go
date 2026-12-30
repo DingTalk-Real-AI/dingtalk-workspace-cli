@@ -14,8 +14,11 @@
 package helpers
 
 import (
+	"errors"
 	"reflect"
 	"testing"
+
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 
 	"github.com/spf13/cobra"
 )
@@ -98,7 +101,7 @@ func TestCrossPlatformCoverageChatGroupNoticePublishOptions(t *testing.T) {
 		{"create silent must read", "create", []string{"--no-card", "--must-read"}, map[string]any{"openConversationId": "cid", "content": "notice", "noCard": true, "mustRead": true}},
 		{"create explicit false", "create", []string{"--no-card=false", "--must-read=false"}, map[string]any{"openConversationId": "cid", "content": "notice", "noCard": false, "mustRead": false}},
 		{"create existing options", "create", []string{"--sticky", "--send-ding"}, map[string]any{"openConversationId": "cid", "content": "notice", "sticky": true, "sendDing": true}},
-		{"create scheduled", "create", []string{"--run-at=2099-01-01T09:00:00+08:00"}, map[string]any{"openConversationId": "cid", "content": "notice", "scheduled": true, "runAtText": "2099-01-01T09:00:00+08:00"}},
+		{"create scheduled", "create", []string{"--run-at=2099-01-01T09:00:00+08:00"}, map[string]any{"openConversationId": "cid", "content": "notice", "scheduled": true, "runAtText": "2099-01-01 09:00:00"}},
 		{"edit default", "edit", nil, map[string]any{"openConversationId": "cid", "dataId": "notice-id", "content": "notice"}},
 		{"edit silent must read", "edit", []string{"--no-card", "--must-read"}, map[string]any{"openConversationId": "cid", "dataId": "notice-id", "content": "notice", "noCard": true, "mustRead": true}},
 		{"edit explicit false", "edit", []string{"--no-card=false", "--must-read=false"}, map[string]any{"openConversationId": "cid", "dataId": "notice-id", "content": "notice", "noCard": false, "mustRead": false}},
@@ -117,6 +120,45 @@ func TestCrossPlatformCoverageChatGroupNoticePublishOptions(t *testing.T) {
 			}
 			if caller.server != "im" || caller.tool != tc.command+"_group_notice" || !reflect.DeepEqual(caller.args, tc.want) {
 				t.Fatalf("MCP call = %s/%s %#v, want im/%s_group_notice %#v", caller.server, caller.tool, caller.args, tc.command, tc.want)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageChatGroupNoticeRunAtFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		runAt string
+		want  string
+	}{
+		{"iso with beijing offset", "2026-09-23T10:00:00+08:00", "2026-09-23 10:00:00"},
+		{"iso utc converted to beijing", "2026-09-23T02:00:00Z", "2026-09-23 10:00:00"},
+		{"iso other offset converted to beijing", "2026-09-23T04:00:00+02:00", "2026-09-23 10:00:00"},
+		{"iso without offset is beijing", "2026-09-23T10:00:00", "2026-09-23 10:00:00"},
+		{"backend format is beijing", "2026-09-23 10:00:00", "2026-09-23 10:00:00"},
+		{"surrounding spaces trimmed", "  2026-09-23 10:00:00 ", "2026-09-23 10:00:00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &scriptedToolCaller{}
+			if err := runChatCoverageCommand(t, caller, "group", "notice", "create", "--conversation-id=cid", "--content=notice", "--run-at="+tc.runAt); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"openConversationId": "cid", "content": "notice", "scheduled": true, "runAtText": tc.want}
+			if caller.server != "im" || caller.tool != "create_group_notice" || !reflect.DeepEqual(caller.args, want) {
+				t.Fatalf("MCP call = %s/%s %#v, want im/create_group_notice %#v", caller.server, caller.tool, caller.args, want)
+			}
+		})
+	}
+	for _, runAt := range []string{"tomorrow 9am", "2026-09-23", "2026/09/23 10:00:00", "2026-13-01 10:00:00", "   "} {
+		t.Run("invalid "+runAt, func(t *testing.T) {
+			caller := &scriptedToolCaller{}
+			err := runChatCoverageCommand(t, caller, "group", "notice", "create", "--conversation-id=cid", "--content=notice", "--run-at="+runAt)
+			var typed *apperrors.Error
+			if err == nil || !errors.As(err, &typed) || typed.Category != apperrors.CategoryValidation {
+				t.Fatalf("err = %v, want validation error", err)
+			}
+			if caller.tool != "" || caller.calls != 0 {
+				t.Fatalf("MCP called with invalid --run-at: %s %#v", caller.tool, caller.args)
 			}
 		})
 	}

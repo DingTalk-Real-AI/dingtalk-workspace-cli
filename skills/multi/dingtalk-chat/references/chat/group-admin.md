@@ -111,7 +111,8 @@ dws chat group user-settings set \
 | 修改公告 | `group notice edit --group <cid> --notice-id <id> --content <完整Markdown>` |
 | 查询公告 | `group notice get/list` |
 
-定时公告 `--run-at` 使用带时区时间；`notice list --scheduled` 查询待发布公告。分页时沿真实
+定时公告 `--run-at` 用带时区的 ISO-8601（如 `2026-07-03T09:00:00+08:00`）或北京时间
+`2026-07-03 09:00:00`，CLI 统一换算为北京时间 `yyyy-MM-dd HH:mm:ss` 提交；`notice list --scheduled` 查询待发布公告。分页时沿真实
 `nextPageCursor` 继续。修改前必须取得完整替换正文，不把增量片段当整篇公告。
 即时公告的 `create/edit` 可用 `--no-card` 静默更新，用 `--must-read` 开启新人必看；
 编辑时用 `--must-read=false` 明确关闭。`--no-card` 不与 `--send-ding` 同传，
