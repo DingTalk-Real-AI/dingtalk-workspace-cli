@@ -24,6 +24,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/testseam"
 )
 
 func writeShellExecutable(t *testing.T, dir, name, body string) string {
@@ -297,5 +299,52 @@ func TestCodexTurnCompletedText(t *testing.T) {
 	_, status, errMsg, ok = codexTurnCompletedText([]byte(`{"threadId":"thr","turn":{"status":"failed","error":{"message":"boom","additionalDetails":"detail"},"items":[]}}`), "thr")
 	if !ok || status != "failed" || errMsg != "boom: detail" {
 		t.Fatalf("failed = (%q,%q,%v)", status, errMsg, ok)
+	}
+}
+
+func TestCrossPlatformCoverageCodexAppServerGracefulAndTimeoutClose(t *testing.T) {
+	dir := t.TempDir()
+	gracefulBin := writeShellExecutable(t, dir, "codex-graceful", "cat >/dev/null\nexit 0\n")
+	c1, err := newCodexAppServerClient(t.Context(), gracefulBin, nil, dir)
+	if err != nil {
+		t.Fatalf("start graceful stub: %v", err)
+	}
+	c1.close()
+	if c1.cmd.ProcessState == nil || !c1.cmd.ProcessState.Success() {
+		t.Fatalf("expected graceful exit on stdin EOF, got state=%v", c1.cmd.ProcessState)
+	}
+
+	testseam.Swap(t, &codexCloseGracePeriod, 40*time.Millisecond)
+	stubbornBin := writeShellExecutable(t, dir, "codex-stubborn", "exec sleep 30\n")
+	c2, err := newCodexAppServerClient(t.Context(), stubbornBin, nil, dir)
+	if err != nil {
+		t.Fatalf("start stubborn stub: %v", err)
+	}
+	start := time.Now()
+	c2.close()
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("stubborn close took too long: %v", time.Since(start))
+	}
+	if c2.cmd.ProcessState == nil || c2.cmd.ProcessState.Success() {
+		t.Fatalf("expected stubborn process to be killed after grace period, got state=%v", c2.cmd.ProcessState)
+	}
+
+	// Verify WaitDelay bounds close() even when a descendant keeps stderr open after the direct child is killed.
+	testseam.Swap(t, &codexWaitDelay, 100*time.Millisecond)
+	descendantBin := writeShellExecutable(t, dir, "codex-descendant", "sleep 30 </dev/null >/dev/null &\necho '{\"method\":\"ready\",\"params\":{}}'\nwait\n")
+	c3, err := newCodexAppServerClient(t.Context(), descendantBin, nil, dir)
+	if err != nil {
+		t.Fatalf("start descendant stub: %v", err)
+	}
+	readCtx, cancelRead := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRead()
+	if _, err := c3.next(readCtx); err != nil {
+		c3.close()
+		t.Fatalf("wait for descendant ready frame: %v", err)
+	}
+	descStart := time.Now()
+	c3.close()
+	if elapsed := time.Since(descStart); elapsed > 3*time.Second {
+		t.Fatalf("close with descendant holding stderr took too long: %v", elapsed)
 	}
 }

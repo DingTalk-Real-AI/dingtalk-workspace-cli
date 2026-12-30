@@ -1434,20 +1434,26 @@ func TestCrossPlatformCoverageRunnerSessionRoundTripAndStrictResume(t *testing.T
 		t.Fatalf("strict mismatch completion = %+v, want RESUME_FAILED", comp7)
 	}
 
-	// A previous writer releases the same thread. Retry only the handshake.
+	// A previous writer releases the same thread after the 750ms probe.
+	// Retry only the handshake, never the turn.
 	var wire bufferWriteCloser
+	busy := &codexRPCError{Code: -32600, Message: "thread private already has an active writer"}
 	c := unitCodexClient(&wire,
 		codexRPCMessage{ID: codexIntPtr(1), Result: json.RawMessage(`{}`)},
 		codexRPCMessage{ID: codexIntPtr(2), Result: readResp},
-		codexRPCMessage{ID: codexIntPtr(3), Error: &codexRPCError{Code: -32600, Message: "thread private already has an active writer"}},
+		codexRPCMessage{ID: codexIntPtr(3), Error: busy},
 		codexRPCMessage{ID: codexIntPtr(4), Result: readResp},
-		codexRPCMessage{ID: codexIntPtr(5), Result: resumeResp},
+		codexRPCMessage{ID: codexIntPtr(5), Error: busy},
+		codexRPCMessage{ID: codexIntPtr(6), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(7), Error: busy},
+		codexRPCMessage{ID: codexIntPtr(8), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(9), Result: resumeResp},
 		codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"` + threadID + `","turn":{"status":"completed","items":[{"type":"agentMessage","text":"ok"}]}}`)})
 	testseam.Swap(t, &codexNewAppServerClient, func(context.Context, string, []string, string) (*codexAppServerClient, error) { return c, nil })
 	task := runnerClaimedTask{TaskID: "t8", AssignmentID: "a8", SessionKey: "conv-8", Instruction: "continue", ResumeSessionID: threadID, ResumeStrict: true}
 	w.executeTask(t.Context(), task)
 	if comp := <-bridge.completeCh; comp.Status != "completed" || comp.Meta.ExternalSessionID != threadID ||
-		strings.Count(wire.String(), "thread/read") != 2 || strings.Count(wire.String(), "thread/resume") != 2 ||
+		strings.Count(wire.String(), "thread/read") != 4 || strings.Count(wire.String(), "thread/resume") != 4 ||
 		strings.Count(wire.String(), "turn/start") != 1 || strings.Contains(wire.String(), "thread/start") {
 		t.Fatalf("resume after release: %+v, %s", comp, wire.String())
 	}
@@ -1731,7 +1737,7 @@ func TestCrossPlatformCoverageRunnerCodexResumeFailures(t *testing.T) {
 		want               *runnerCodexResumeError
 		attempts           int
 	}{
-		{"busy", nil, busy, resumeBusy, 3},
+		{"busy", nil, busy, resumeBusy, 4},
 		{"loading", loading, nil, resumeNotLoaded, 3},
 		{"missing", &codexRPCError{Message: "thread not found: private"}, nil, resumeMissing, 1},
 		{"read", &codexRPCError{Message: "private"}, nil, resumeUnreadable, 1},
@@ -1754,6 +1760,29 @@ func TestCrossPlatformCoverageRunnerCodexResumeFailures(t *testing.T) {
 				if id != "" || err != tc.want || !errors.Is(err, errRunnerResumeStrictFailed) ||
 					strings.Count(wire.String(), "thread/read") != tc.attempts || strings.Contains(err.Error(), "private") {
 					t.Fatalf("got %q %v, wire %s", id, err, wire.String())
+				}
+			})
+		})
+	}
+	for _, tc := range []struct {
+		name, strictID string
+		want           error
+	}{
+		{"automatic keeps shorter window", "", resumeBusy},
+		{"deadline during last wait", "private", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var wire bufferWriteCloser
+				var frames []codexRPCMessage
+				for i := range 3 {
+					frames = append(frames, codexRPCMessage{ID: codexIntPtr(2*i + 1), Result: read}, codexRPCMessage{ID: codexIntPtr(2*i + 2), Error: busy})
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				_, err := f.resumeRunnerThread(ctx, unitCodexClient(&wire, frames...), "private", runnerTurn{strictID: tc.strictID})
+				if err != tc.want || strings.Count(wire.String(), "thread/read") != 3 {
+					t.Fatalf("got %v, wire %s", err, wire.String())
 				}
 			})
 		})
@@ -2143,5 +2172,160 @@ func TestCrossPlatformCoverageRunnerWorkerPassesDeviceStreamSourceID(t *testing.
 	}
 	if srcEmpty != "" {
 		t.Fatalf("empty DeviceID should pass empty SourceID override, got %q", srcEmpty)
+	}
+}
+
+func TestCrossPlatformCoverageRunnerCodexAutoReviewAndInheritedSandboxResume(t *testing.T) {
+	dir := t.TempDir()
+	const threadID = "01a2653c-d1c0-7073-a80a-1e6e238b3099"
+	readResp, _ := json.Marshal(map[string]any{"thread": map[string]string{"id": threadID, "cwd": dir}})
+	resumeResp, _ := json.Marshal(map[string]any{
+		"thread":                map[string]string{"id": threadID},
+		"cwd":                   dir,
+		"runtimeWorkspaceRoots": []string{dir},
+		"approvalPolicy":        "on-request",
+		"approvalsReviewer":     "auto_review",
+		"sandbox": map[string]any{
+			"type":                "workspaceWrite",
+			"writableRoots":       []string{"/tmp"},
+			"networkAccess":       true,
+			"excludeTmpdirEnvVar": false,
+			"excludeSlashTmp":     false,
+		},
+	})
+	f := &codexAppServerForwarder{
+		bin:                   "codex",
+		workDir:               dir,
+		developerInstructions: runnerCodexDeveloperInstructions,
+		initialPermissionMode: "auto-review",
+		sessions:              newCodexThreadSessions(""),
+	}
+	startParams := f.threadParams("")
+	if startParams["approvalPolicy"] != "on-request" || startParams["approvalsReviewer"] != "auto_review" || startParams["sandbox"] != "workspace-write" {
+		t.Fatalf("unexpected startParams: %#v", startParams)
+	}
+	if _, hasConfig := startParams["config"]; hasConfig {
+		t.Fatalf("startParams should inherit local sandbox_workspace_write config, got %#v", startParams["config"])
+	}
+
+	var wire bufferWriteCloser
+	c := unitCodexClient(&wire,
+		codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(2), Result: resumeResp},
+	)
+	resumed, err := f.resumeRunnerThread(t.Context(), c, threadID, runnerTurn{strictID: threadID})
+	if err != nil || resumed != threadID {
+		t.Fatalf("resumeRunnerThread() = (%q, %v), want (%q, nil)", resumed, err, threadID)
+	}
+	var resumeReq struct {
+		Method string         `json:"method"`
+		Params map[string]any `json:"params"`
+	}
+	for _, line := range strings.Split(strings.TrimSpace(wire.String()), "\n") {
+		var req struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &req) == nil && req.Method == "thread/resume" {
+			resumeReq = req
+		}
+	}
+	if resumeReq.Method != "thread/resume" {
+		t.Fatalf("missing thread/resume request in %s", wire.String())
+	}
+	if resumeReq.Params["approvalsReviewer"] != "auto_review" || resumeReq.Params["approvalPolicy"] != "on-request" || resumeReq.Params["sandbox"] != "workspace-write" {
+		t.Fatalf("unexpected resume params: %#v", resumeReq.Params)
+	}
+	if _, hasConfig := resumeReq.Params["config"]; hasConfig {
+		t.Fatalf("resume must not hardcode sandbox_workspace_write override, got %#v", resumeReq.Params["config"])
+	}
+
+	// Escalation or reviewer drift on resume must still fail with PERMISSION_MISMATCH.
+	driftedResp, _ := json.Marshal(map[string]any{
+		"thread":                map[string]string{"id": threadID},
+		"cwd":                   dir,
+		"runtimeWorkspaceRoots": []string{dir},
+		"approvalPolicy":        "on-request",
+		"approvalsReviewer":     "user",
+		"sandbox":               map[string]any{"type": "workspaceWrite", "networkAccess": true},
+	})
+	cDrift := unitCodexClient(&bufferWriteCloser{},
+		codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+		codexRPCMessage{ID: codexIntPtr(2), Result: driftedResp},
+	)
+	if _, err := f.resumeRunnerThread(t.Context(), cDrift, threadID, runnerTurn{strictID: threadID}); !errors.Is(err, resumePermissions) {
+		t.Fatalf("expected resumePermissions on reviewer drift, got %v", err)
+	}
+
+	// Pre-existing permission modes (bypass, ask, and legacy empty-mode bindings) must
+	// keep strict resume sandbox restrictions and reject permissive local config
+	// (e.g., networkAccess=true or extra writableRoots) so upgrades never widen access.
+	for _, tc := range []struct {
+		mode     string
+		policy   string
+		reviewer string
+	}{
+		{mode: "bypass", policy: "never", reviewer: "user"},
+		{mode: "ask", policy: "on-request", reviewer: "user"},
+		{mode: "", policy: "on-request", reviewer: "auto_review"},
+	} {
+		fStrict := &codexAppServerForwarder{
+			bin:                   "codex",
+			workDir:               dir,
+			developerInstructions: runnerCodexDeveloperInstructions,
+			initialPermissionMode: tc.mode,
+			sessions:              newCodexThreadSessions(""),
+		}
+		permissiveResp, _ := json.Marshal(map[string]any{
+			"thread":                map[string]string{"id": threadID},
+			"cwd":                   dir,
+			"runtimeWorkspaceRoots": []string{dir},
+			"approvalPolicy":        tc.policy,
+			"approvalsReviewer":     tc.reviewer,
+			"sandbox": map[string]any{
+				"type":                "workspaceWrite",
+				"writableRoots":       []string{"/tmp"},
+				"networkAccess":       true,
+				"excludeTmpdirEnvVar": false,
+				"excludeSlashTmp":     false,
+			},
+		})
+		var strictWire bufferWriteCloser
+		cStrict := unitCodexClient(&strictWire,
+			codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+			codexRPCMessage{ID: codexIntPtr(2), Result: permissiveResp},
+		)
+		if _, err := fStrict.resumeRunnerThread(t.Context(), cStrict, threadID, runnerTurn{strictID: threadID}); !errors.Is(err, resumePermissions) {
+			t.Fatalf("mode %q must reject permissive resume sandbox, got %v", tc.mode, err)
+		}
+		wireText := strictWire.String()
+		for _, want := range []string{`"network_access":false`, `"writable_roots":[]`, `"exclude_tmpdir_env_var":true`, `"exclude_slash_tmp":true`} {
+			if !strings.Contains(wireText, want) {
+				t.Fatalf("mode %q must send strict sandbox_workspace_write (%s) on resume: %s", tc.mode, want, wireText)
+			}
+		}
+
+		// Matching strict response still succeeds for pre-existing modes.
+		strictResp, _ := json.Marshal(map[string]any{
+			"thread":                map[string]string{"id": threadID},
+			"cwd":                   dir,
+			"runtimeWorkspaceRoots": []string{dir},
+			"approvalPolicy":        tc.policy,
+			"approvalsReviewer":     tc.reviewer,
+			"sandbox": map[string]any{
+				"type":                "workspaceWrite",
+				"writableRoots":       []string{},
+				"networkAccess":       false,
+				"excludeTmpdirEnvVar": true,
+				"excludeSlashTmp":     true,
+			},
+		})
+		cStrictOK := unitCodexClient(&bufferWriteCloser{},
+			codexRPCMessage{ID: codexIntPtr(1), Result: readResp},
+			codexRPCMessage{ID: codexIntPtr(2), Result: strictResp},
+		)
+		if got, err := fStrict.resumeRunnerThread(t.Context(), cStrictOK, threadID, runnerTurn{strictID: threadID}); err != nil || got != threadID {
+			t.Fatalf("mode %q strict resumeRunnerThread() = (%q, %v), want (%q, nil)", tc.mode, got, err, threadID)
+		}
 	}
 }

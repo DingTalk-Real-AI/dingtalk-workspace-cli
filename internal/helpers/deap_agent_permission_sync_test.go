@@ -66,7 +66,7 @@ func TestCrossPlatformCoverageEmployeePermissionInheritance(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageEmployeeInitialPermissionSelection(t *testing.T) {
-	for _, mode := range []string{"", "ask", "bypass"} {
+	for _, mode := range []string{"", "ask", "auto-review", "bypass"} {
 		t.Run(mode, func(t *testing.T) {
 			clearChannelEnv(t)
 			cmd := newDeapConnectCommand()
@@ -78,10 +78,13 @@ func TestCrossPlatformCoverageEmployeeInitialPermissionSelection(t *testing.T) {
 			if err != nil || opts.CodexInitialPermissionMode != mode {
 				t.Fatalf("初始权限模式丢失: %q %v", opts.CodexInitialPermissionMode, err)
 			}
+			if resolved, err := employeeCodexInitialMode(opts); err != nil || resolved != mode {
+				t.Fatalf("employeeCodexInitialMode(%q) = %q, %v", mode, resolved, err)
+			}
 			f := &codexAppServerForwarder{developerInstructions: "employee", initialPermissionMode: mode, model: "selected-model"}
 			params := f.threadParams("")
 			wantPolicy, wantReviewer := "on-request", "auto_review"
-			if mode != "" {
+			if mode != "" && mode != "auto-review" {
 				wantReviewer = "user"
 			}
 			if mode == "bypass" {

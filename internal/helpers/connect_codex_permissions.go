@@ -334,7 +334,22 @@ func verifyCodexResumedPermissions(raw json.RawMessage, params map[string]any) e
 		return errCodexSavedPermissions
 	}
 	if mode == "workspace-write" {
-		config := params["config"].(map[string]any)["sandbox_workspace_write"].(map[string]any)
+		rawCfg, hasCfg := params["config"]
+		if !hasCfg {
+			return nil
+		}
+		cfg, ok := rawCfg.(map[string]any)
+		if !ok {
+			return errCodexSavedPermissions
+		}
+		rawWS, hasWS := cfg["sandbox_workspace_write"]
+		if !hasWS {
+			return nil
+		}
+		config, ok := rawWS.(map[string]any)
+		if !ok {
+			return errCodexSavedPermissions
+		}
 		for wire, key := range map[string]string{"writableRoots": "writable_roots", "networkAccess": "network_access", "excludeTmpdirEnvVar": "exclude_tmpdir_env_var", "excludeSlashTmp": "exclude_slash_tmp"} {
 			encoded, _ := json.Marshal(config[key])
 			var value any

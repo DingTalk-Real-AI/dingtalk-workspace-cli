@@ -1,0 +1,2064 @@
+{
+  "code_sha": "549f8dc42ec8c838b36edb13565b15257ba697c9",
+  "results": {
+    "connect": [
+      {
+        "test": "TestConnectGateAllowlists/no_policy_allows_everyone",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists/user_in_list",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists/user_not_in_list",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists/group_in_list",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists/group_not_in_list",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists/group_list_does_not_gate_DMs",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists/both_lists:_group_ok_user_not",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists/both_lists:_both_ok",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateAllowlists",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateRateLimit",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectGateDisabled",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestQoderAgentMemoryPayloadIsPerConversation",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalProtocol/item/commandExecution/requestApproval/",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalProtocol/item/commandExecution/requestApproval/#01",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalProtocol/item/fileChange/requestApproval/",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalProtocol/item/fileChange/requestApproval/#01",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalProtocol/item/permissions/requestApproval/",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalProtocol/item/permissions/requestApproval/#01",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalProtocol",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution/resolved",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution/cancelled",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution/send-error",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution/duplicate",
+        "outcome": "pass",
+        "elapsed_seconds": 0.1
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution/wrong-turn",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution/unknown",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution/disabled",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalResolution",
+        "outcome": "pass",
+        "elapsed_seconds": 0.1
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopApproval/item/commandExecution/requestApproval",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopApproval/item/fileChange/requestApproval",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopApproval/item/permissions/requestApproval",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopApproval",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalCleanupAndForwarder/resolved",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalCleanupAndForwarder/turn-finished",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexApprovalCleanupAndForwarder",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexForwardAppServerFailureAndResumeEdges/start",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexForwardAppServerFailureAndResumeEdges/turn",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexForwardAppServerFailureAndResumeEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexCwdConstructorAndReadLoopEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexClientSendInitializeAndRequestEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRunTurnRemainingEdges/closed",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRunTurnRemainingEdges/server-request-and-turn-error",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRunTurnRemainingEdges/wrong-completion-then-notification",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRunTurnRemainingEdges/failed-without-message",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRunTurnRemainingEdges/delta-fallback",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRunTurnRemainingEdges/empty",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRunTurnRemainingEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexWaitResponseAndNextEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexResultParsingAndDefaultKeyEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry/retryable-error-continues-to-completion",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry/retryable-error-before-turn-start-response",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry/foreign-thread-error-ignored",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry/foreign-turn-error-ignored",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry/non-retryable-error-fails-immediately",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry/malformed-error-params-fails",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry/retryable-error-respects-context-cancel",
+        "outcome": "pass",
+        "elapsed_seconds": 0.02
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexErrorNotificationWillRetry",
+        "outcome": "pass",
+        "elapsed_seconds": 0.02
+      },
+      {
+        "test": "TestCodexConnectPlanIgnoresAppServerEnv",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCodexConnectPlanIgnoresAgentCmdOverride",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCodexAppServerForwarderStreamsAndRemembersThread",
+        "outcome": "pass",
+        "elapsed_seconds": 0.23
+      },
+      {
+        "test": "TestCodexAppServerForwarderReturnsAppServerError",
+        "outcome": "pass",
+        "elapsed_seconds": 0.18
+      },
+      {
+        "test": "TestCodexAppServerReadLoopStopsWhenClosedWithFullQueue",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCodexTurnCompletedText",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexAppServerGracefulAndTimeoutClose",
+        "outcome": "pass",
+        "elapsed_seconds": 0.62
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopWriterRouting/shared",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopWriterRouting/other-rpc",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopWriterRouting/not-employee",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopWriterRouting",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/approval",
+        "outcome": "pass",
+        "elapsed_seconds": 0.51
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/approval-error",
+        "outcome": "pass",
+        "elapsed_seconds": 0.26
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/canonical",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/legacy",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/busy",
+        "outcome": "pass",
+        "elapsed_seconds": 0.26
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/failed",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/empty",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/drop-after-start",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/bad-receipt",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/no-client",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/no-owner",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/empty-owner",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/version",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/init-drop",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/init-timeout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/busy-timeout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/result-timeout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/busy-limit",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/result-limit",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/in-progress",
+        "outcome": "pass",
+        "elapsed_seconds": 0.26
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/completed-error",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn/post-disconnect",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopSharedTurn",
+        "outcome": "pass",
+        "elapsed_seconds": 1.71
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopFrames/zero",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopFrames/large",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopFrames/invalid-json",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopFrames/short-body",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopFrames/closed",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopFrames/cancelled",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopFrames",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopProtocolErrors",
+        "outcome": "pass",
+        "elapsed_seconds": 0.24
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopEndpoint/socket-missing",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopEndpoint/owner",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopEndpoint/directory",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopEndpoint/permissions",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopEndpoint/socket-type",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopEndpoint/dial",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopEndpoint",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSavedPermissionReadback",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSavedPermissionResume",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSavedPermissionLatestSettings",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSavedPermissionReadErrors",
+        "outcome": "pass",
+        "elapsed_seconds": 0.12
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSavedPermissionValidation",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSavedPermissionLegacy",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexVerifyWorkspaceWriteOptionalConfig",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexPublicProgressIsolation",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressRuntimeIntegration/resumed=false",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressRuntimeIntegration/resumed=true",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressRuntimeIntegration",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressInterruptedIsNotSuccess",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressRequiresCompletedConfirmation/missing_status",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressRequiresCompletedConfirmation/in_progress",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressRequiresCompletedConfirmation",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexManagedThreadResetAndCancelledFrames",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressBoundedBuffers",
+        "outcome": "pass",
+        "elapsed_seconds": 0.12
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexProgressFinalAnswerIsNotPreview",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCodexThreadSessionsPersist",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCodexThreadSessionsInMemory",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSingleParagraphStreaming/final_answer",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSingleParagraphStreaming/partial_answer",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSingleParagraphStreaming/commentary",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSingleParagraphStreaming",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexToolStates",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexSnapshotStreaming",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexToolCardDetails",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectForwarderPureCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectDaemonAndApprovalPureCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectStreamRemainingPureEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectCLIResolutionEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectStopAndRestartDoNotRequireConfirmation",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectDaemonFamilyMissingDaemonErrorPaths",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectDaemonFamilyRequiresLocatorIdentity",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectHealthRemainingIOAndListingBranches",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectHeartbeatRoundTrip",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectHeartbeatFlushSkipsUnchanged",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectHeartbeatIdleTickKeepsFresh",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectHealthNilSafe",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectLockBlocksSecond",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectLockReleaseAndReacquire",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectLockStaleTakeover",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectLockGarbageFile",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectMediaPureFunctionRemainingCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectAttachmentMIMESniffsGenericVoiceFile",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectOnboardingFailureCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectOnboardingSmallHelpers",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestQoderStreamHelperProcess",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderArgsAndCwd",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/success-and-deltas",
+        "outcome": "pass",
+        "elapsed_seconds": 1.63
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/acc-fallback-and-empty-success",
+        "outcome": "pass",
+        "elapsed_seconds": 2.19
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/backend-error-in-runner-and-interactive/result-backend-nonzero",
+        "outcome": "pass",
+        "elapsed_seconds": 0.19
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/backend-error-in-runner-and-interactive/result-backend-zero",
+        "outcome": "pass",
+        "elapsed_seconds": 2.21
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/backend-error-in-runner-and-interactive/ok-success-backend-err",
+        "outcome": "pass",
+        "elapsed_seconds": 2.24
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/backend-error-in-runner-and-interactive",
+        "outcome": "pass",
+        "elapsed_seconds": 4.64
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/result-object-error-zero",
+        "outcome": "pass",
+        "elapsed_seconds": 2.19
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/error-frame-only",
+        "outcome": "pass",
+        "elapsed_seconds": 2.18
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/result-error-empty",
+        "outcome": "pass",
+        "elapsed_seconds": 2.19
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/nonzero-stderr",
+        "outcome": "pass",
+        "elapsed_seconds": 0.14
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction/nonzero-silent",
+        "outcome": "pass",
+        "elapsed_seconds": 0.11
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/error-frames-nonzero-and-private-redaction",
+        "outcome": "pass",
+        "elapsed_seconds": 6.8
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/missing-terminal-result-rejected/missing-result-partial",
+        "outcome": "pass",
+        "elapsed_seconds": 1.06
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/missing-terminal-result-rejected/missing-result-stderr",
+        "outcome": "pass",
+        "elapsed_seconds": 1.1
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/missing-terminal-result-rejected",
+        "outcome": "pass",
+        "elapsed_seconds": 2.16
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/grandchild-holding-stdout-unblocks-on-timeout",
+        "outcome": "pass",
+        "elapsed_seconds": 1.2
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/grandchild-holding-stdout-after-result-returns-reply",
+        "outcome": "pass",
+        "elapsed_seconds": 1.27
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/grandchild-holding-only-stderr-after-result-returns-reply",
+        "outcome": "pass",
+        "elapsed_seconds": 1.27
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/hang-after-result-open-stdout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.36
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/hang-after-result-closed-stdout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.26
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/hang-after-error-result-reaped-and-failed",
+        "outcome": "pass",
+        "elapsed_seconds": 0.36
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/timeout-while-waiting-for-hung-process-after-result",
+        "outcome": "pass",
+        "elapsed_seconds": 0.26
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped/success-result-followed-by-nonzero-exit-fails",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/hung-main-process-after-result-is-bounded-and-reaped",
+        "outcome": "pass",
+        "elapsed_seconds": 1.32
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/standalone-error-frame-bounds-drain-and-exit/hung-process-keeping-stdout-open",
+        "outcome": "pass",
+        "elapsed_seconds": 0.32
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/standalone-error-frame-bounds-drain-and-exit/grandchild-holding-stdout-after-error-frame",
+        "outcome": "pass",
+        "elapsed_seconds": 1.09
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/standalone-error-frame-bounds-drain-and-exit",
+        "outcome": "pass",
+        "elapsed_seconds": 1.41
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/flood-cancel-exits-scanner-cleanly",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/oversize-timeout-and-start-errors",
+        "outcome": "pass",
+        "elapsed_seconds": 0.23
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/stderr-session-missing",
+        "outcome": "pass",
+        "elapsed_seconds": 0.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/json-execution-error-nonzero",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/json-execution-error-zero",
+        "outcome": "pass",
+        "elapsed_seconds": 1.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/after-tool-execution-error",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry/next-turn-after-reset-starts-fresh-session",
+        "outcome": "pass",
+        "elapsed_seconds": 1.13
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/resume-session-missing-resets-without-auto-retry",
+        "outcome": "pass",
+        "elapsed_seconds": 2.44
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/queued-turn-cancelled-while-waiting-for-lock-preserves-session",
+        "outcome": "pass",
+        "elapsed_seconds": 2.23
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/attachment-private-diagnostics",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/runner-exposes-qoder-sessions-and-syncs-observed-id",
+        "outcome": "pass",
+        "elapsed_seconds": 7.93
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/normal-turn-terminal-conflict-does-not-confirm-or-issue-init-id",
+        "outcome": "pass",
+        "elapsed_seconds": 6.65
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/attachment-resume-failure-resets-confirmed-so-next-text-starts-fresh/non-stream",
+        "outcome": "pass",
+        "elapsed_seconds": 1.12
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/attachment-resume-failure-resets-confirmed-so-next-text-starts-fresh/stream",
+        "outcome": "pass",
+        "elapsed_seconds": 1.12
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/attachment-resume-failure-resets-confirmed-so-next-text-starts-fresh",
+        "outcome": "pass",
+        "elapsed_seconds": 2.24
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/upgrade-legacy-sessions-without-confirmed-file",
+        "outcome": "pass",
+        "elapsed_seconds": 1.12
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/confirmed-sessions-nil-and-in-memory",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes/parse-qoder-session-id",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderStreamOutcomes",
+        "outcome": "pass",
+        "elapsed_seconds": 46.82
+      },
+      {
+        "test": "TestCrossPlatformCoverageParseQoderStreamLine",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestQoderForwarderUsesNativeAttachmentFlag",
+        "outcome": "pass",
+        "elapsed_seconds": 0.31
+      },
+      {
+        "test": "TestQoderStreamForwarderPerTurnSessionContinuityAndIsolation",
+        "outcome": "pass",
+        "elapsed_seconds": 0.42
+      },
+      {
+        "test": "TestQoderStreamForwarderBackendErrorAndBranding",
+        "outcome": "pass",
+        "elapsed_seconds": 0.34
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectSessionStoreFailureCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectStreamFinalStatementEdges/backend_error_clears_an_addressable_session",
+        "outcome": "pass",
+        "elapsed_seconds": 0.19
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectStreamFinalStatementEdges/successful_command_with_empty_stdout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.16
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectStreamFinalStatementEdges/blank_Claude_settings_key_is_ignored",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectStreamFinalStatementEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.36
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexDesktopActivePollCadence",
+        "outcome": "pass",
+        "elapsed_seconds": 0.25
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexRepeatedStartKeepsDelta",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexCRSavedSettingsTail",
+        "outcome": "pass",
+        "elapsed_seconds": 1.76
+      },
+      {
+        "test": "TestCrossPlatformCoverageCodexCREmptyRootsAndPolicies",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectorMCPToolPublishPreflight/blocks_publish_when_stored_sources_are_unresolvable",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolPublishPreflight/publishes_when_stored_sources_resolve",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolPublishPreflight",
+        "outcome": "pass",
+        "elapsed_seconds": 0.02
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_non_snake_case_tool_name",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_zero_timeout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_hsf_create_without_quartet",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_hsf_update_without_changes",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_invalid_server_name",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_exposed_input_without_description",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_array_without_items_child",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation/rejects_mapping_without_target",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPToolUpsertMetadataValidation",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestConnectorMCPLegacyFlagRenameHints/tool_debug_requires_credential_choice",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPLegacyFlagRenameHints/tool_get_rejects_action-id",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPLegacyFlagRenameHints/tool_update_rejects_action-id",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPLegacyFlagRenameHints/tool_create_rejects_legacy_http_flag",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPLegacyFlagRenameHints",
+        "outcome": "pass",
+        "elapsed_seconds": 0.04
+      },
+      {
+        "test": "TestConnectorMCPWriteGuard",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPInvalidJSON",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPCredentialDryRunRedactsContent",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestConnectorMCPCredentialContentFromStdin",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageBuildConnectPlanQoderAndOpencodeCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectAgentOptionRemainingCoverage/0",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectAgentOptionRemainingCoverage/1",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectAgentOptionRemainingCoverage/2",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectAgentOptionRemainingCoverage/3",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectAgentOptionRemainingCoverage/4",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectAgentOptionRemainingCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectAgentOptionsPayloadRemainingCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectChannelsKnown",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestBuildConnectPlanMethod",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectExternalCommand/DWS_CONNECT_CMD_override_(applies_to_all_channels)",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectExternalCommand/stream-bridge_channels_go_Go-native,_no_external_command",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectExternalCommand/openclaw_uses_external_gateway",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectExternalCommand/hermes_has_no_built-in_command",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestConnectExternalCommand",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageConnectMediaParsingRemainingEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageQoderAttachmentForwardingRemainingEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.72
+      }
+    ],
+    "runner": [
+      {
+        "test": "TestRunnerCodexStrictResumeLive",
+        "outcome": "pass",
+        "elapsed_seconds": 14.09
+      },
+      {
+        "test": "TestRunnerCodexAutoReviewAndNetworkResumeProtocolLive",
+        "outcome": "pass",
+        "elapsed_seconds": 0.58
+      },
+      {
+        "test": "TestRunnerWikiFetcherCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOpenCodeMissingSession",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOpenCodeStructuredBackendFailure",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/start",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/oversize",
+        "outcome": "pass",
+        "elapsed_seconds": 0.62
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/result-object-error-zero",
+        "outcome": "pass",
+        "elapsed_seconds": 1.06
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/max-turns",
+        "outcome": "pass",
+        "elapsed_seconds": 0.06
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/error-frame-only",
+        "outcome": "pass",
+        "elapsed_seconds": 1.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/nonzero-stderr",
+        "outcome": "pass",
+        "elapsed_seconds": 0.06
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/missing-result-partial",
+        "outcome": "pass",
+        "elapsed_seconds": 1.05
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/stderr-backend",
+        "outcome": "pass",
+        "elapsed_seconds": 0.06
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/result-backend-nonzero",
+        "outcome": "pass",
+        "elapsed_seconds": 0.06
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/result-error-stderr-429",
+        "outcome": "pass",
+        "elapsed_seconds": 1.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/error-frame-stderr-429",
+        "outcome": "pass",
+        "elapsed_seconds": 1.1
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt/result-api-err-stderr-429",
+        "outcome": "pass",
+        "elapsed_seconds": 1.11
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerQoderFailureReceipt",
+        "outcome": "pass",
+        "elapsed_seconds": 7.33
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaOptions",
+        "outcome": "pass",
+        "elapsed_seconds": 0.32
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerDetectAndConnectValidation",
+        "outcome": "pass",
+        "elapsed_seconds": 0.36
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerMultiOrgOnboarding",
+        "outcome": "pass",
+        "elapsed_seconds": 0.22
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrganizationHelp",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerConnectListUnbind",
+        "outcome": "pass",
+        "elapsed_seconds": 0.13
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrgErrorGuidance",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerMCPBridgeClient",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerTransientBindingLookup",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerPersonalStreamSourceID",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotSessionIDCodec",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaMultiBotLifecycleAndUnifiedSessionSelection",
+        "outcome": "pass",
+        "elapsed_seconds": 0.86
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/multi_reply",
+        "outcome": "pass",
+        "elapsed_seconds": 0.21
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/late_ack",
+        "outcome": "pass",
+        "elapsed_seconds": 0.24
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/fails_cleanly_when_bot_sends_ack_and_then_stops_non-success_without_final_reply",
+        "outcome": "pass",
+        "elapsed_seconds": 0.17
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/fails_cleanly_when_bot_sends_ack_and_stops_non-success_BEFORE_first_working_observation",
+        "outcome": "pass",
+        "elapsed_seconds": 0.14
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/ack_then_unknown_obs",
+        "outcome": "pass",
+        "elapsed_seconds": 0.15
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/ack_read_failed_show_done",
+        "outcome": "pass",
+        "elapsed_seconds": 0.15
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/ack_missing_state",
+        "outcome": "pass",
+        "elapsed_seconds": 0.15
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/ack_then_final_inbox_error",
+        "outcome": "pass",
+        "elapsed_seconds": 0.23
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/ack_final_empty",
+        "outcome": "pass",
+        "elapsed_seconds": 0.24
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/ack_final_only_error",
+        "outcome": "pass",
+        "elapsed_seconds": 0.24
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck/fails_when_final_confirmation_inbox_read_sees_newer_host_failure_notice_after_ack",
+        "outcome": "pass",
+        "elapsed_seconds": 0.14
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotMultiReplyDoesNotSettleOnAck",
+        "outcome": "pass",
+        "elapsed_seconds": 2.06
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice/distinguishes_waiting_permission_from_approval_entry_and_times_out_with_ORCA_PERMISSION_PENDING",
+        "outcome": "pass",
+        "elapsed_seconds": 2.52
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice/distinguishes_waiting_input_from_question_entry_and_does_not_fabricate_ORCA_PERMISSION_PENDING",
+        "outcome": "pass",
+        "elapsed_seconds": 2.54
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice/distinguishes_unknown_waiting_when_agent_show_is_waiting_without_approval/question_entry",
+        "outcome": "pass",
+        "elapsed_seconds": 2.54
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice/detects_cancelled/failed_turn_via_agent_read_(never_bot_asks)",
+        "outcome": "pass",
+        "elapsed_seconds": 0.22
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice/detects_Orca_host_failure_notice_in_mailbox",
+        "outcome": "pass",
+        "elapsed_seconds": 0.1
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice/stop_waiting_after_submission/server",
+        "outcome": "pass",
+        "elapsed_seconds": 0.1
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice/stop_waiting_after_submission/local",
+        "outcome": "pass",
+        "elapsed_seconds": 0.09
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotWaitingKindsCancelAndHostNotice",
+        "outcome": "pass",
+        "elapsed_seconds": 8.11
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotClosedChatReopenAndFailClosed/reopens_closed_chat_and_preserves_context",
+        "outcome": "pass",
+        "elapsed_seconds": 0.16
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotClosedChatReopenAndFailClosed/fail-closed_when_reopen_fails,_never_silently_opens_new_chat",
+        "outcome": "pass",
+        "elapsed_seconds": 0.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotClosedChatReopenAndFailClosed",
+        "outcome": "pass",
+        "elapsed_seconds": 0.24
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotRetryRequestAndTransientInbox/replays_send_once_with_--retry-request_on_runtime_timeout",
+        "outcome": "pass",
+        "elapsed_seconds": 0.16
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotRetryRequestAndTransientInbox/tolerates_single_transient_inbox_error_without_dropping_reply",
+        "outcome": "pass",
+        "elapsed_seconds": 0.17
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotRetryRequestAndTransientInbox",
+        "outcome": "pass",
+        "elapsed_seconds": 0.33
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotPreDispatchGuards/paused_bot_rejected",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotPreDispatchGuards/remote_bot_rejected_as_not_found",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotPreDispatchGuards/missing_bot_rejected",
+        "outcome": "pass",
+        "elapsed_seconds": 0.02
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotPreDispatchGuards/bots_disabled_rejected",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotPreDispatchGuards",
+        "outcome": "pass",
+        "elapsed_seconds": 0.12
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsAdmissionGateAsyncDiscoveryAndFallback/gray_off_does_not_discover_or_upload_local_bots;_dynamic_flip_enables_async_discovery_without_blocking_heartbeat",
+        "outcome": "pass",
+        "elapsed_seconds": 0.26
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsAdmissionGateAsyncDiscoveryAndFallback/register_falls_back_once_only_for_unsupported_Bot_features",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsAdmissionGateAsyncDiscoveryAndFallback/legacy_gateway_rejecting_botsJson_on_heartbeat_falls_back_cleanly",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsAdmissionGateAsyncDiscoveryAndFallback/claim_and_start_omit_operations_while_bots_disabled,_send_proof_once_enabled,_and_fall_back_cleanly_on_legacy_gateway",
+        "outcome": "pass",
+        "elapsed_seconds": 0.28
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsAdmissionGateAsyncDiscoveryAndFallback",
+        "outcome": "pass",
+        "elapsed_seconds": 0.6
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence/chooseDefaultOrcaBot_selects_sole_active_bot,_matches_by_id_or_name,_and_rejects_ambiguity_or_paused",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence/default_main_Bot_node_reuses_Home_on_plain_el.task.v1,_supports_explicit_new_chat,_reports_defaultBotId,_and_delegates_other_Bots",
+        "outcome": "pass",
+        "elapsed_seconds": 0.52
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence/missing,_closed,_or_ambiguous_Home_fails_closed_without_sending/bot_home_missing",
+        "outcome": "pass",
+        "elapsed_seconds": 0.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence/missing,_closed,_or_ambiguous_Home_fails_closed_without_sending/bot_home_closed",
+        "outcome": "pass",
+        "elapsed_seconds": 0.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence/missing,_closed,_or_ambiguous_Home_fails_closed_without_sending/bot_home_ambiguous",
+        "outcome": "pass",
+        "elapsed_seconds": 0.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence/missing,_closed,_or_ambiguous_Home_fails_closed_without_sending",
+        "outcome": "pass",
+        "elapsed_seconds": 0.2
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence/default_main_Bot_succeeds_when_agent-workdir_is_not_opened_in_Orca_by_falling_back_to_open_local_worktree",
+        "outcome": "pass",
+        "elapsed_seconds": 0.16
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultMainBotHomeAndMultiBotConvergence",
+        "outcome": "pass",
+        "elapsed_seconds": 0.89
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage/turn_failure_messages,_env_opt-out,_codec,_route_parsing,_notice_classification,_and_RPC_error_filter",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage/snapshot_marshaling_caps_and_bots_dir_fingerprint_edge_paths",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage/listAllLocalBots,_lookupLocalBot,_resolveDefaultOrcaBot,_and_chooseDefaultOrcaBot_edges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage/resolveBotHomeChatID_and_sendRunnerBot_error_branches",
+        "outcome": "pass",
+        "elapsed_seconds": 0.08
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage/checkBotInboxOnce,_probeBotChat*,_forwardRunnerBot,_and_waitRunnerBot_edge_paths",
+        "outcome": "pass",
+        "elapsed_seconds": 0.41
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsEdgeCoverage",
+        "outcome": "pass",
+        "elapsed_seconds": 0.53
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges/runnerNewForwarder_default-bot_Home_check,_effectiveOperations,_triggerBotsScan,_and_discovery_loop_ticks",
+        "outcome": "pass",
+        "elapsed_seconds": 0.16
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges/runRunnerWorker_starts_discovery_loop_and_handles_botsRefresh_heartbeat_error",
+        "outcome": "pass",
+        "elapsed_seconds": 0.02
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges/forwardTurn,_forwardBotTurn,_forwardDefaultBotTask,_Start_failed,_and_ensureIssuedLoadedLocked_edges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.09
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges/leading_dash_subject_sanitized",
+        "outcome": "pass",
+        "elapsed_seconds": 0.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaBotsWorkerAndRuntimeEdges",
+        "outcome": "pass",
+        "elapsed_seconds": 0.34
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerContractNotifyOwnerAndRateLimitLogging",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerLocalModels/missing_home",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerLocalModels/default_settings_directory",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerLocalModels",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaTurns",
+        "outcome": "pass",
+        "elapsed_seconds": 0.48
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDefaultAndFreshAfterRestart",
+        "outcome": "pass",
+        "elapsed_seconds": 0.4
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaGoneAtSend",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaReconnectAndProgress",
+        "outcome": "pass",
+        "elapsed_seconds": 2.33
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaHistory",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaPreSendRead",
+        "outcome": "pass",
+        "elapsed_seconds": 0.71
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaRejectsUnconfirmedTurns",
+        "outcome": "pass",
+        "elapsed_seconds": 0.47
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerWorkerLifecycleAndProgress",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerPersonalTransportReady",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerBindingNotFound/local_runner_heartbeat",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerBindingNotFound/local_runner_claim",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerBindingNotFound/local_runner_complete",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerBindingNotFound",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerBindingLimitNotice",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerWorkerErrorAndEdgeBranches",
+        "outcome": "pass",
+        "elapsed_seconds": 0.99
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerRecoverySendsOnlyStoredCompletion",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOpenCodeAskPermissions",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerBackendErrorFailsTask",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaServerCancellation/before_send",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaServerCancellation/cancelled_context",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaServerCancellation/not_submitted",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaServerCancellation/confirmed_result",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaServerCancellation/after_receipt",
+        "outcome": "pass",
+        "elapsed_seconds": 0.07
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaServerCancellation",
+        "outcome": "pass",
+        "elapsed_seconds": 0.09
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaResumePersistence",
+        "outcome": "pass",
+        "elapsed_seconds": 0.1
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaFailureEvents/ORCA_TURN_FENCED",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaFailureEvents/ORCA_SEND_REFUSED",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaFailureEvents/ORCA_PERMISSION_PENDING",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaFailureEvents/RESUME_FAILED",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaFailureEvents",
+        "outcome": "pass",
+        "elapsed_seconds": 0.02
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerExitDiagnostics",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerRPCDiagnostics",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerWorkerCancelAndRevoked",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerSessionRoundTripAndStrictResume",
+        "outcome": "pass",
+        "elapsed_seconds": 1.55
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding/codex",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding/opencode",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding/exec",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding/pi",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding/qoder",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding/qoderwork",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerIssuedSessionsSurviveResetAndRebinding",
+        "outcome": "pass",
+        "elapsed_seconds": 0.05
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeRecovery",
+        "outcome": "pass",
+        "elapsed_seconds": 0.11
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerNonzeroStdoutClassification",
+        "outcome": "pass",
+        "elapsed_seconds": 0.36
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerShutdownPersistsReceipt",
+        "outcome": "pass",
+        "elapsed_seconds": 0.03
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCompletionWaitsForSamePathReplay",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/busy",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/loading",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/missing",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/read",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/resume",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/permissions",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/automatic_keeps_shorter_window",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures/deadline_during_last_wait",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexResumeFailures",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerSessionFailureBoundaries",
+        "outcome": "pass",
+        "elapsed_seconds": 0.55
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerReceiptStorageFailures",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerReceiptFilesystemErrors/replay_reports_unreadable_directory",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerReceiptFilesystemErrors/cleanup_failure_does_not_resend_acknowledged_receipt",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerReceiptFilesystemErrors",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCancelsRetry",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaNaturalFollowUpAfterBlankReply",
+        "outcome": "pass",
+        "elapsed_seconds": 0.49
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerReadyHint",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaShortenedToolOnFirstTurn",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerOrcaDashPrefixedPromptMatch",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/retries_transient_transport_errors_and_succeeds",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/exhausts_transient_retries_and_returns_last_error",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/does_not_retry_business_or_terminal_rpc_errors",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/strips_unsupported_operations_field_before_retry",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry/cancels_promptly_during_retry_backoff",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerStartTaskWithRetry",
+        "outcome": "pass",
+        "elapsed_seconds": 0.01
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerWorkerPassesDeviceStreamSourceID",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      },
+      {
+        "test": "TestCrossPlatformCoverageRunnerCodexAutoReviewAndInheritedSandboxResume",
+        "outcome": "pass",
+        "elapsed_seconds": 0
+      }
+    ]
+  }
+}

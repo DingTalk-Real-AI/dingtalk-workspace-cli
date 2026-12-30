@@ -292,8 +292,11 @@ func (w *runnerWorker) logError(stage, taskID, code string, err error) {
 	}
 	var status runnerBackendStatus
 	var resume *runnerCodexResumeError
+	var qoder qoderRunnerFailure
 	var exit *exec.ExitError
 	switch {
+	case errors.As(err, &qoder):
+		detail += " reason=" + string(qoder)
 	case errors.As(err, &resume):
 		detail += " reason=" + resume.reason
 	case errors.As(err, &status):
@@ -1267,7 +1270,10 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	}
 	if execErr != nil {
 		code, msg := "EXECUTION_FAILED", "local agent execution failed"
-		if pe != nil {
+		var qoder qoderRunnerFailure
+		if errors.As(execErr, &qoder) {
+			msg = qoder.Error()
+		} else if pe != nil {
 			code, msg = strings.ToUpper(pe.Code), pe.Error()
 		} else if orcaErr != nil {
 			code, msg = strings.ToUpper(orcaErr.Code), employeeOrcaTurnFailure(orcaErr).Reply
@@ -1301,6 +1307,9 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 			code, msg = "TASK_TIMEOUT", "task deadline exceeded"
 		} else if errors.Is(execErr, errRunnerBackend) {
 			code, msg = "AGENT_BACKEND_ERROR", "local agent backend failed"
+			if _, ok := w.fwd.(*qoderStreamForwarder); ok && errors.Is(execErr, runnerBackendStatus(429)) {
+				msg = "Qoder [RATE_LIMITED]"
+			}
 		} else if errors.Is(execErr, errRunnerResumeStrictFailed) || errors.Is(execErr, errCodexEmployeeResumeFailed) {
 			code, msg = "RESUME_FAILED", "strict session resume failed"
 			var resume *runnerCodexResumeError
@@ -1921,11 +1930,16 @@ func (f *codexAppServerForwarder) runnerResumeParams(ctx context.Context, cli *c
 	delete(params, "developerInstructions")
 	params["threadId"] = threadID
 	// Preserve the saved path spelling while verifying the same physical workspace.
+	// Only the newly introduced, explicitly opted-in auto-review mode inherits local
+	// sandbox_workspace_write settings symmetrically with thread/start; existing modes
+	// (ask, bypass, and legacy empty-mode bindings) keep strict resume sandbox overrides.
 	params["cwd"] = saved.Thread.Cwd
 	params["runtimeWorkspaceRoots"] = []string{saved.Thread.Cwd}
-	params["config"] = map[string]any{"sandbox_workspace_write": map[string]any{
-		"writable_roots": []string{}, "network_access": false, "exclude_tmpdir_env_var": true, "exclude_slash_tmp": true,
-	}}
+	if f.initialPermissionMode != "auto-review" {
+		params["config"] = map[string]any{"sandbox_workspace_write": map[string]any{
+			"writable_roots": []string{}, "network_access": false, "exclude_tmpdir_env_var": true, "exclude_slash_tmp": true,
+		}}
+	}
 	return params, nil
 }
 
@@ -1948,7 +1962,13 @@ func (f *codexAppServerForwarder) resumeRunnerThread(ctx context.Context, cli *c
 		if reason == resumeMissing && turn.strictID == "" {
 			return "", nil // Only an ordinary stale mapping may be rebuilt.
 		}
-		if attempt >= 2 || (reason != resumeBusy && reason != resumeNotLoaded) {
+		// A previous writer can still be draining at 750ms. For an explicit
+		// target only, probe once more at 1.5s, before any turn/start.
+		maxRetries := 2
+		if reason == resumeBusy && turn.strictID != "" {
+			maxRetries = 3
+		}
+		if attempt >= maxRetries || (reason != resumeBusy && reason != resumeNotLoaded) {
 			return "", reason
 		}
 		select {
