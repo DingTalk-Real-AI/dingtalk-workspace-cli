@@ -19,6 +19,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/readnode"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -2266,7 +2267,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 	blockListCmd := &cobra.Command{
 		Use:   "list",
 		Short: "查询块元素",
-		Long:  `查询文档的一级块元素列表，支持按位置范围和块类型过滤。`,
+		Long:  i18n.T(`查询文档的一级块元素列表，支持按位置范围和块类型过滤。仅可寻址的内嵌表格卡片（zongheng 插件且含 workbookId）在 element 输出中识别为 blockType=sheet 并带 element.sheet.workbookId 定位标识；缺 workbookId 的表格卡片与白板、附件等其他 hetu 卡片保持 unknown。单元格读取用 dws doc sheet read。`),
 		Example: `  dws doc block list --node DOC_ID
   dws doc block list --node DOC_ID --start-index 0 --end-index 5
   dws doc block list --node DOC_ID --block-type heading`,
@@ -2297,7 +2298,7 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 			if v, _ := cmd.Flags().GetString("block-id"); v != "" {
 				toolArgs["blockId"] = v
 			}
-			return callMCPTool("list_document_blocks", toolArgs)
+			return runDocBlockListWithSheetIdentify(cmd, toolArgs)
 		},
 	}
 	DeclareLeafMetadata(blockListCmd, LeafSpec{
@@ -2341,13 +2342,16 @@ WARNING: --mode overwrite 为破坏性写入，会清空原文档全部内容。
 	blockInsertCmd := &cobra.Command{
 		Use:   "insert",
 		Short: "插入块元素",
-		Long: `向文档插入块元素。通过 --element 传入 JSON 格式的块元素。
+		Long: i18n.T(`向文档插入块元素。通过 --element 传入 JSON 格式的块元素。
 多节点可用 --content-format markdown --content，或 --content-format jsonml --jsonml-nodes。
 可用 --content 快速插入段落，--heading + --level 快速插入标题。
 --ref-block 配合 --where before/after 定位相邻块；序列内容可用 --index 指定顶层位置。
 
 块类型: paragraph, heading, blockquote, callout, columns,
-        orderedList, unorderedList, table, sheet, attachment, slot`,
+        orderedList, unorderedList, table, sheet, attachment, slot
+
+sheet 块必须先有 axls 工作簿: --element '{"blockType":"sheet","sheet":{"workbookId":"<axls nodeId>"}}'，
+workbookId 用 dws sheet create / create-with-data 取得；单元格回读用 dws doc sheet read。`),
 		Example: `  # 快捷插入段落
   dws doc block insert --node DOC_ID --content "这是一段文字"
 
@@ -5080,7 +5084,7 @@ completed 后回读验证真实落点。只传 taskId 也可查询全部状态�
 	folderCmd.Hidden = true
 	permissionCmd.Hidden = true
 
-	root.AddCommand(searchCmd, listCmd, infoCmd, readCmd, createCmd, updateCmd, uploadCmd, downloadCmd, copyCmd, moveCmd, renameCmd, deleteCmd, fileCmd, folderCmd, blockCmd, commentCmd, mediaCmd, permissionCmd, exportCmd, importCmd, versionCmd, templateCmd, newDocStyleCommand(), newDocWhiteboardCommand())
+	root.AddCommand(searchCmd, listCmd, infoCmd, readCmd, createCmd, updateCmd, uploadCmd, downloadCmd, copyCmd, moveCmd, renameCmd, deleteCmd, fileCmd, folderCmd, blockCmd, commentCmd, mediaCmd, permissionCmd, exportCmd, importCmd, versionCmd, templateCmd, newDocStyleCommand(), newDocWhiteboardCommand(), newDocSheetCommand())
 
 	return root
 }
