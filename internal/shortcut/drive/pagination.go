@@ -10,15 +10,24 @@ import (
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
+const (
+	listPageSize       = 50
+	searchDocsPageSize = 30
+	driveLimitItems    = 500
+	driveLimitPages    = 20
+)
+
 type drivePageOptions struct {
 	PageAll        bool
 	PageSize       int
+	MaxPageSize    int // Only +list and +search-docs opt in to total limits.
 	MaxPages       int
 	MaxItems       int // Zero means only MaxPages applies, as in +search-docs.
 	Cursor         string
@@ -51,6 +60,17 @@ func drivePageSize(rt *shortcut.RuntimeContext, flag string, fallback int) int {
 	return fallback
 }
 
+func validateDriveLimit(rt *shortcut.RuntimeContext, pageSize int) error {
+	upper := driveLimitItems
+	if rt.Changed("page-all") {
+		upper = pageSize
+	}
+	if rt.Changed("limit") && (rt.Int("limit") < 1 || rt.Int("limit") > upper) {
+		return apperrors.NewValidation(i18n.Tf("--limit 必须是 1 到 %d 之间的整数", upper))
+	}
+	return nil
+}
+
 func validateDriveAutoPagination(rt *shortcut.RuntimeContext) error {
 	if !rt.Bool("page-all") {
 		if rt.Changed("max-pages") || rt.Changed("max-items") {
@@ -76,6 +96,13 @@ func driveAutoPaginationConstraints() []shortcut.Constraint {
 }
 
 func collectDrivePages(rt *shortcut.RuntimeContext, base map[string]any, options drivePageOptions) (drivePageResult, error) {
+	totalLimit := options.MaxPageSize > 0 && options.PageSize > options.MaxPageSize && !options.PageAll && rt.Changed("limit")
+	if totalLimit {
+		options.PageAll = true
+		options.MaxPages = driveLimitPages
+		options.MaxItems = options.PageSize
+		options.PageSize = options.MaxPageSize
+	}
 	if options.MaxPages <= 0 {
 		options.MaxPages = 20
 	}
@@ -88,7 +115,7 @@ func collectDrivePages(rt *shortcut.RuntimeContext, base map[string]any, options
 		lastRequest = cursor
 		remaining := options.MaxItems - len(items)
 		requestPageSize := options.PageSize
-		if options.MaxItems > 0 && requestPageSize > remaining {
+		if !totalLimit && options.MaxItems > 0 && requestPageSize > remaining {
 			requestPageSize = remaining
 		}
 		params := cloneDriveMap(base)
@@ -127,7 +154,7 @@ func collectDrivePages(rt *shortcut.RuntimeContext, base map[string]any, options
 			}
 			pageItems = append(pageItems, item)
 		}
-		if options.MaxItems > 0 && len(pageItems) > remaining {
+		if !totalLimit && options.MaxItems > 0 && len(pageItems) > remaining {
 			return paging.Page{}, drivePaginationError(options, "page_size_exceeded", nil, page, items, drivePaginationErrorCursors{Request: cursor})
 		}
 		pageHasMore, hasMoreKnown, next := drivePageState(pageState)
@@ -161,7 +188,15 @@ func collectDrivePages(rt *shortcut.RuntimeContext, base map[string]any, options
 
 		return paging.Page{StopReason: stop, RawCount: len(rawItems), Collected: len(pageItems), NextCursor: nextCursor, Exhausted: endpointExhausted}, nil
 	}, paging.Options{InitialCursor: strings.TrimSpace(options.Cursor), PageLimit: options.MaxPages, MaxItems: options.MaxItems, SinglePage: !options.PageAll})
-	data := map[string]any{options.OutputKey: items}
+	// FetchAll clears the cursor when only part of a page fits. Mirror its
+	// accepted count in the typed rows, even on the server's final page.
+	data := map[string]any{}
+	if outcome.TruncatedWithinPage {
+		items = items[:outcome.Items]
+		data["hasMore"] = true
+		outcome.Warnings = append(outcome.Warnings, i18n.T("已在页内截断，无法安全续查。请去掉 --limit，使用 --page-all 重新查询。"))
+	}
+	data[options.OutputKey] = items
 	switch outcome.StopReason {
 	case paging.StopCursorCycle:
 		outcome.Err = drivePaginationError(options, "stalled_cursor", nil, page, items, drivePaginationErrorCursors{Request: lastRequest})

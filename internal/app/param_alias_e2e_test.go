@@ -979,6 +979,41 @@ func TestCrossPlatformCoverageSelectedParamAliasesProduceCanonicalEquivalentDryR
 	}
 }
 
+func TestCrossPlatformCoverageDriveListFolderAliases(t *testing.T) {
+	for _, alias := range []string{"--folder", "--node", "--parent"} {
+		t.Run(alias, func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			_, err := executeParamAliasE2E(t, caller, "drive", "+list", alias, "dir-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(caller.calls) != 1 || caller.calls[0].tool != "list_files" || caller.calls[0].args["parentId"] != "dir-1" {
+				t.Fatalf("expected one list_files call for dir-1, got %#v", caller.calls)
+			}
+			caller = &paramAliasCaptureCaller{}
+			_, err = executeParamAliasE2E(t, caller, "drive", "+list", alias, " ROOT ", "--space-id", "42")
+			if err != nil || len(caller.calls) != 1 || caller.calls[0].args["spaceId"] != "42" {
+				t.Fatalf("root query: %v, calls=%v", err, caller.calls)
+			}
+			if _, sent := caller.calls[0].args["parentId"]; sent {
+				t.Fatalf("sent root as parentId: %v", caller.calls)
+			}
+		})
+	}
+
+	for _, flags := range [][]string{
+		{"--node", "dir-1", "--folder", "dir-2"},
+		{"--folder", "dir-1", "--parent", "dir-2"},
+		{"--node=dir-1", "--parent=dir-1"},
+	} {
+		caller := &paramAliasCaptureCaller{}
+		_, err := executeParamAliasE2E(t, caller, append([]string{"drive", "+list"}, flags...)...)
+		var conflict *pipeline.FlagConflictError
+		if !stderrors.As(err, &conflict) || conflict.Canonical != "folder" || len(caller.calls) != 0 {
+			t.Fatalf("%v: want folder conflict before dispatch, got err=%v calls=%#v", flags, err, caller.calls)
+		}
+	}
+}
 func TestCrossPlatformCoverageAttendanceListApproveUserAlias(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	assertParamAliasFinalPayloadEquivalent(t, "attendance +list-approve",
@@ -1010,34 +1045,6 @@ func TestCrossPlatformCoverageMinutesListTimeAliases(t *testing.T) {
 			if apperrors.ExitCode(err) != 3 || len(caller.calls) != 0 {
 				t.Fatalf("%s --days with --%s-time: err=%v calls=%v", leaf, flag, err, caller.calls)
 			}
-		}
-	}
-}
-
-func TestCrossPlatformCoverageDriveListFolderAliases(t *testing.T) {
-	for _, alias := range []string{"--node", "--parent"} {
-		t.Run(alias, func(t *testing.T) {
-			caller := &paramAliasCaptureCaller{}
-			_, err := executeParamAliasE2E(t, caller, "drive", "+list", alias, "dir-1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(caller.calls) != 1 || caller.calls[0].tool != "list_files" || caller.calls[0].args["parentId"] != "dir-1" {
-				t.Fatalf("expected one list_files call for dir-1, got %#v", caller.calls)
-			}
-		})
-	}
-
-	for _, flags := range [][]string{
-		{"--node", "dir-1", "--folder", "dir-2"},
-		{"--folder", "dir-1", "--parent", "dir-2"},
-		{"--node=dir-1", "--parent=dir-1"},
-	} {
-		caller := &paramAliasCaptureCaller{}
-		_, err := executeParamAliasE2E(t, caller, append([]string{"drive", "+list"}, flags...)...)
-		var conflict *pipeline.FlagConflictError
-		if !stderrors.As(err, &conflict) || conflict.Canonical != "folder" || len(caller.calls) != 0 {
-			t.Fatalf("%v: want folder conflict before dispatch, got err=%v calls=%#v", flags, err, caller.calls)
 		}
 	}
 }
@@ -1186,21 +1193,21 @@ func TestCrossPlatformCoverageTodoUpdateRejectsDone(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformCoverageDriveDownloadOutputDirBlocked(t *testing.T) {
+func TestCrossPlatformCoverageDriveDownloadOutputDir(t *testing.T) {
+	t.Chdir(t.TempDir())
 	for _, flags := range [][]string{{"--output-dir", "downloads"}, {"--output-dir=downloads/"}} {
 		caller := &paramAliasCaptureCaller{}
 		args := append([]string{"drive", "+download", "--node", "n1"}, flags...)
 		ctx, err := executeParamAliasE2E(t, caller, args...)
-		var appErr *apperrors.Error
-		if !stderrors.As(err, &appErr) || appErr.Reason != "blocked_flag" || apperrors.ExitCode(err) != 3 {
-			t.Fatalf("%v: expected blocked_flag before download, got %v", flags, err)
+		// The fixture returns an invalid HTTP URL so no network request can follow.
+		if err == nil || ctx == nil || !reflect.DeepEqual(ctx.Args, args) || len(caller.calls) != 1 ||
+			caller.calls[0].tool != "download_file" || !reflect.DeepEqual(caller.calls[0].args, map[string]any{"fileId": "n1"}) {
+			t.Fatalf("%v: expected unchanged directory flag and a single lookup, calls=%v err=%v", flags, caller.calls, err)
 		}
-		if ctx == nil || ctx.ProtectedFlags["output-dir"] != pipeline.FlagProtectionBlocked || len(caller.calls) != 0 {
-			t.Fatalf("%v: unprotected directory flag or unexpected dispatch", flags)
-		}
-		if !strings.Contains(appErr.Hint, "--output ./downloads/") || !strings.Contains(appErr.Hint, "文件路径") ||
-			!reflect.DeepEqual(appErr.Actions, []string{"Run 'dws drive +download --help' for valid flags"}) {
-			t.Fatalf("%v: hint %q, actions %v", flags, appErr.Hint, appErr.Actions)
+		caller = &paramAliasCaptureCaller{}
+		_, err = executeParamAliasE2E(t, caller, append(args, "--out", "file.bin")...)
+		if apperrors.ExitCode(err) != 3 || len(caller.calls) != 0 {
+			t.Fatalf("%v: expected conflicting output alias to fail before lookup, got %v", flags, err)
 		}
 	}
 }

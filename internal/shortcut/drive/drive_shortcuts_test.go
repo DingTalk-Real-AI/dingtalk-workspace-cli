@@ -724,6 +724,53 @@ func TestCrossPlatformCoverageDrivePaginationPreservesImplicitPageSizes(t *testi
 	}
 }
 
+func TestCrossPlatformCoverageDriveDownloadDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("regular", []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	downloads := 0
+	testseam.Swap(t, &driveDownload, func(_ context.Context, _ string, opts localio.DownloadOptions) (localio.DownloadResult, error) {
+		downloads++
+		return localio.PublishBytes([]byte("data"), localio.PublishBytesOptions{
+			BaseDir: opts.BaseDir, Output: opts.Output, PreferredName: opts.PreferredName,
+		})
+	})
+	reject := func(flags ...string) {
+		t.Helper()
+		c := &driveCoverageCaller{}
+		err := runDriveCoverage(t, Download, c, append([]string{"--node", "n"}, flags...)...)
+		if apperrors.ExitCode(err) != 3 || len(c.calls) != 0 || downloads != 0 {
+			t.Fatalf("%v: err=%v lookups=%v downloads=%d", flags, err, c.calls, downloads)
+		}
+	}
+	reject()
+	reject("--output", "file", "--output-dir", "dir")
+	reject("-o", "file", "--output-dir=")
+	reject("--output=", "--output-dir", "dir")
+	for _, dir := range []string{"", "  ", "/tmp", t.TempDir(), "../escape", `..\escape`, `C:\tmp`, "regular", "regular/child"} {
+		reject("--output-dir", dir)
+	}
+	t.Run("symlinks", func(t *testing.T) {
+		if err := os.Symlink(t.TempDir(), "link"); err != nil {
+			t.Skipf("directory symlinks unavailable: %v", err)
+		}
+		reject("--output-dir", "link")
+		reject("--output-dir", "link/missing/child")
+	})
+	for _, name := range []string{"方案.pdf", `../..\nested/escape.bin`} {
+		c := &driveCoverageCaller{responses: map[string][]string{"download_file": {
+			driveJSON(map[string]any{"success": true, "downloadUrl": "https://example.test/x", "fileName": name}),
+		}}}
+		raw, err := runDriveCoverageRaw(t, Download, c, "--node", "n", "--output-dir", "./new/downloads")
+		want := "new/downloads/" + filepath.Base(name)
+		content, readErr := os.ReadFile(want)
+		if err != nil || readErr != nil || string(content) != "data" || !strings.Contains(raw, want) || len(c.calls) != 1 {
+			t.Fatalf("name=%q output=%s err=%v read=%v calls=%v", name, raw, err, readErr, c.calls)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageDriveDownloadAndUploadRequireArtifactsAndReadback(t *testing.T) {
 	var outputFlag *shortcut.Flag
 	for i := range Download.Flags {

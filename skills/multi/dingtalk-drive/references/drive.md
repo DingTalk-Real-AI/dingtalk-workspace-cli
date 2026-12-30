@@ -2,6 +2,10 @@
 
 兼容入口 `dws drive +search-docs --query "计划" --limit 10 --page-all --page-limit 2` 搜索在线文档。单页从 `--cursor` 传回服务端的 pageToken，不能单独传 `--page-limit`。钉盘文件列表仍用 `--max-pages`。读取 `complete`、`stopReason` 和 `warnings`，分页失败时 `partialResult` 仅包含已读结果。
 
+- `dws drive +list --folder root --limit 60` 按每页 50 条查根目录。`--node root` 和 `--parent root` 等效，大小写不限。兼容入口 `dws drive +search-docs --query "方案" --limit 60` 按每页 30 条查文档。
+- 不传 `--page-all` 时，超单页的 `--limit` 为目标总条数，上限 500 条、20 页。页内截断会返回 `complete=false`、`hasMore=true` 和 `stopReason=max_items`，不提供下一页游标，以免跳过未返回的条目。去掉 `--limit`，用 `--page-all` 从原起点重查。显式使用 `--page-all` 时，`--limit` 仅表示单页大小。
+- `dws drive +download --node <dentryUuid> --output-dir ./downloads` 下载到工作目录下，自动创建缺失目录，使用清洗后的原文件名，不覆盖已有文件。与 `--output` 二选一，禁止绝对路径、目录逃逸和符号链接。
+
 仅在根 Skill 的 Golden Route 不足时读取本文件的一个相关章节。高频搜索、列表、检查、单文件传输和文件夹同步直接按根 Skill 执行。
 
 ## 身份与目标位置
