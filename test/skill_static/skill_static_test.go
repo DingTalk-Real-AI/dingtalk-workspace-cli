@@ -36,7 +36,10 @@ import (
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/app"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/cli"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var (
@@ -341,19 +344,65 @@ func exactCommand(root *cobra.Command, sub string) *cobra.Command {
 	return current
 }
 
+// commandHasFlag mirrors runtime dispatch semantics (handlers/semantic_alias):
+// only "--" long tokens reach flag lookup and the generated alias layer;
+// multi-character single-dash tokens like "-limit" are not long flags at
+// runtime and must stay rejected. Alias resolution happens once on the morphed
+// name and the canonical target must be a real registered flag. Blocked
+// aliases are never in the Aliases map and stay rejected.
 func commandHasFlag(command *cobra.Command, flag string) bool {
-	flag = strings.TrimLeft(flag, "-")
-	if flag == "" {
+	command.InitDefaultHelpFlag()
+	switch {
+	case strings.HasPrefix(flag, "--"):
+		raw := strings.TrimPrefix(flag, "--")
+		if raw == "" {
+			return false
+		}
+		if hasRegisteredFlag(command, raw) {
+			return true
+		}
+		entry, ok := cli.LookupParamAlias(command.CommandPath())
+		if !ok {
+			return false
+		}
+		target, isAlias := entry.ResolveAlias(cmdutil.Morph(raw))
+		return isAlias && hasRegisteredFlag(command, target)
+	case strings.HasPrefix(flag, "-") && len(flag) == 2:
+		return hasRegisteredShorthand(command, flag[1:])
+	default:
 		return false
 	}
-	command.InitDefaultHelpFlag()
-	if command.Flags().Lookup(flag) != nil || command.PersistentFlags().Lookup(flag) != nil || command.InheritedFlags().Lookup(flag) != nil {
+}
+
+// hasRegisteredFlag matches runtime flag lookup, which normalizes names through
+// cmdutil.Morph: a token spelling resolves to any registered flag with the
+// same morphed name (e.g. --agentCode vs a flag registered as "agentCode" or
+// "agent-code").
+func hasRegisteredFlag(command *cobra.Command, name string) bool {
+	if command.Flags().Lookup(name) != nil ||
+		command.PersistentFlags().Lookup(name) != nil ||
+		command.InheritedFlags().Lookup(name) != nil {
 		return true
 	}
-	if len(flag) == 1 {
-		return command.Flags().ShorthandLookup(flag) != nil || command.PersistentFlags().ShorthandLookup(flag) != nil || command.InheritedFlags().ShorthandLookup(flag) != nil
+	morphed := cmdutil.Morph(name)
+	for _, fs := range []*pflag.FlagSet{command.Flags(), command.PersistentFlags(), command.InheritedFlags()} {
+		matched := false
+		fs.VisitAll(func(f *pflag.Flag) {
+			if cmdutil.Morph(f.Name) == morphed {
+				matched = true
+			}
+		})
+		if matched {
+			return true
+		}
 	}
 	return false
+}
+
+func hasRegisteredShorthand(command *cobra.Command, name string) bool {
+	return command.Flags().ShorthandLookup(name) != nil ||
+		command.PersistentFlags().ShorthandLookup(name) != nil ||
+		command.InheritedFlags().ShorthandLookup(name) != nil
 }
 
 func availableCommands(root *cobra.Command, sub string) []string {
@@ -452,4 +501,36 @@ func TestSkillCommandsDispatch(t *testing.T) {
 		sb.WriteString(fmt.Sprintf("  ❌ %s:%d\n     cmd: %s\n     reason: %s\n\n", rel, f.ref.Line, f.ref.Cmd, f.reason))
 	}
 	t.Fatal(sb.String())
+}
+
+// TestCommandHasFlagAliasSemantics pins commandHasFlag to the runtime's
+// semantic-alias behavior: generated aliases resolve once for "--" long tokens
+// onto real registered flags, multi-character single-dash tokens never reach
+// the long-flag layer, and blocked aliases stay rejected.
+func TestCommandHasFlagAliasSemantics(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
+	t.Setenv("DWS_DISABLE_KEYCHAIN", "1")
+	t.Setenv("DWS_KEYCHAIN_DIR", t.TempDir())
+	command := exactCommand(app.NewRootCommand(), "dws todo +get-related-tasks")
+	if command == nil {
+		t.Fatal("dws todo +get-related-tasks not found in command tree")
+	}
+	tests := []struct {
+		flag string
+		want bool
+	}{
+		{"--max-items", true},     // canonical registered flag
+		{"--limit", true},         // generated alias resolving to --max-items
+		{"--todo-status", true},   // generated alias resolving to --status
+		{"-limit", false},         // multi-char single-dash token is not a long flag at runtime
+		{"--role", false},         // blocked alias must stay rejected
+		{"--no-such-flag", false}, // unknown long flag
+		{"-s", false},             // unregistered shorthand
+	}
+	for _, tc := range tests {
+		if got := commandHasFlag(command, tc.flag); got != tc.want {
+			t.Errorf("commandHasFlag(%q) = %v, want %v", tc.flag, got, tc.want)
+		}
+	}
 }
