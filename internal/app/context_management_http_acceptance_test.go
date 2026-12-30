@@ -4,19 +4,18 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"sync"
 	"testing"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
-	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 )
 
@@ -24,7 +23,7 @@ import (
 // business state. This is a local integration acceptance test, not online HSF
 // acceptance. It never loads a user's token, contacts, or knowledge content.
 func TestCrossPlatformCoverageContextManagementHTTPAcceptance(t *testing.T) {
-	t.Setenv("DWS_TRUSTED_DOMAINS", "127.0.0.1")
+	t.Setenv("DWS_CONFIG_DIR", t.TempDir())
 	definitions, err := os.ReadFile("testdata/context_management_tools.json")
 	if err != nil {
 		t.Fatal(err)
@@ -211,14 +210,18 @@ func TestCrossPlatformCoverageContextManagementHTTPAcceptance(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	configure := func(r *contextRuntime) {
-		r.sessionFn = func(_ context.Context, id string, scope []string) (contextSession, error) {
-			if id != "10780" || !reflect.DeepEqual(scope, []string{"set-a"}) {
-				t.Fatalf("service scope: %s %v", id, scope)
-			}
-			client := publishedmcp.New(transport.NewClient(server.Client()), "acceptance-token", map[string]string{contextScopeHeader: "set-a"})
-			return contextPublishedSession(client, server.URL), nil
-		}
+		r.sessionFn = nil
+		r.flags = &GlobalFlags{Token: "acceptance-token"}
+		r.runner = &runtimeRunner{transport: transport.NewClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			local := req.Clone(req.Context())
+			local.URL.Host = target.Host
+			return server.Client().Transport.RoundTrip(local)
+		})})}
 	}
 	run := func(argv ...string) map[string]any {
 		t.Helper()

@@ -108,7 +108,7 @@ func contextScenarioRegistry() ([]contextScenarioDetail, string) {
 			{ID: "confirm", Title: "展示方案并确认", Preconditions: []string{d.confirmation}, ConfirmationRequired: true, Commands: []string{"dws ec acl get --help"}, CompletionEvidence: []string{"具体方案与真实用户确认；泛泛初始需求不是具体方案确认"}},
 			{ID: "build", Title: "构建与核验", Preconditions: []string{
 				"具体方案已获确认；正常文本或产品交互均可确认同一具体方案，不重复确认已授权内容",
-				"使用 dws ec mkdir --space-type " + d.spaceType + " 创建所确认类型的知识空间，默认构建 RAG。需要 Wiki 时显式选择 wiki",
+				"使用 dws ec mkdir --space-type " + d.spaceType + " 创建所确认类型的知识空间，默认仅构建 RAG（emb）。显式需要单层 wiki、emb、graph 或组合时按用户选择透传 --learning-method，不强制搭配其他层",
 				contextCreateReplayGuidance,
 				"写入前检查目的匹配、合并依据和引用；未通过部分暂缓写入",
 			}, Commands: []string{"dws ec mkdir --help", "dws ec item status --help", "dws ec tree --help", "dws ec read --help", "dws ec acl get --help"}, CompletionEvidence: []string{"真实空间 ID、来源和任务终态；按实际任务状态确认完成", "写后核对学习状态、检索证据和实际权限。启用 Wiki 时回读目录与正文。生成内容不符时报告具体偏差或能力阻塞"}},

@@ -11,8 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -33,8 +32,8 @@ func contextTestResult(t *testing.T, value any) transport.ToolCallResult {
 	return transport.ToolCallResult{Blocks: []transport.ContentBlock{{Type: "text", Text: string(data)}}}
 }
 
-func TestCrossPlatformCoverageContextTypedSpaceListUsesTenantOnEachPage(t *testing.T) {
-	for spaceType, tenant := range map[string]string{"TEAM": "ec", "ENTERPRISE": "ek", "PERSONAL": "pc"} {
+func TestCrossPlatformCoverageContextTypedSpaceListUsesListSpacesOnEachPage(t *testing.T) {
+	for _, spaceType := range []string{"TEAM", "ENTERPRISE", "PERSONAL"} {
 		t.Run(spaceType, func(t *testing.T) {
 			page := 0
 			runtime := &contextRuntime{sessionFn: func(_ context.Context, mcpID string, scope []string) (contextSession, error) {
@@ -43,13 +42,24 @@ func TestCrossPlatformCoverageContextTypedSpaceListUsesTenantOnEachPage(t *testi
 				}
 				return contextSession{invoke: func(_ context.Context, tool string, args map[string]any) (transport.ToolCallResult, error) {
 					page++
-					if tool != contextTypedSetListTool || args["tenantId"] != tenant || args["page"] != page || args["pageSize"] != contextPageSize {
+					if tool != contextSetListTool || args["spaceType"] != spaceType || args["pageSize"] != contextPageSize {
 						t.Fatalf("unexpected page request: %s %v", tool, args)
 					}
-					return contextTestResult(t, map[string]any{
-						"items":   []any{map[string]any{"contextSetId": fmt.Sprintf("cs_fixture-%d", page), "spaceType": spaceType}},
-						"hasMore": page == 1,
-					}), nil
+					if _, hasTenant := args["tenantId"]; hasTenant {
+						t.Fatalf("list_spaces must not send tenantId: %v", args)
+					}
+					if page == 2 && args["cursor"] != "c-page-2" {
+						t.Fatalf("second page missing continuation cursor: %v", args)
+					}
+					res := map[string]any{
+						"status":      "complete",
+						"contextSets": []any{map[string]any{"contextSetId": fmt.Sprintf("cs_fixture-%d", page), "spaceType": spaceType}},
+						"hasMore":     page == 1,
+					}
+					if page == 1 {
+						res["nextCursor"] = "c-page-2"
+					}
+					return contextTestResult(t, res), nil
 				}}, nil
 			}}
 			cmd := newContextSetListCommand(runtime)
@@ -275,90 +285,6 @@ func TestCrossPlatformCoverageContextClassifiesStructuredAndObjectContent(t *tes
 	ids, ok := got["contextSetIds"].([]any)
 	if !ok || len(ids) != 1 || ids[0] != "set-a" {
 		t.Fatalf("object content = %v", got)
-	}
-}
-
-func TestCrossPlatformCoverageContextSourceEndpointFollowsConfiguredEnvironment(t *testing.T) {
-	for _, tc := range []struct{ name, base, input, want string }{
-		{"production", "", "https://pre-mcp-gw.dingtalk.com/server/source?key=secret", "https://mcp-gw.dingtalk.com/server/source?key=secret"},
-		{"pre-release", "https://pre-mcp.dingtalk.com", "https://mcp-gw.dingtalk.com/server/source?key=secret", "https://pre-mcp-gw.dingtalk.com/server/source?key=secret"},
-		{"international", "https://mcp.dingtalk.io", "https://mcp-gw.dingtalk.com/server/source?key=secret", "https://mcp-gw.dingtalk.io/server/source?key=secret"},
-		{"international pre-release", "https://pre-mcp.dingtalk.io", "https://mcp-gw.dingtalk.com/server/source?key=secret", "https://pre-mcp-gw.dingtalk.io/server/source?key=secret"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			configDir := t.TempDir()
-			t.Setenv("DWS_CONFIG_DIR", configDir)
-			if tc.base != "" {
-				if err := os.WriteFile(filepath.Join(configDir, "mcp_url"), []byte(tc.base), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			got, err := contextSourceEndpointForActiveEnvironment(tc.input)
-			if err != nil || got != tc.want {
-				t.Fatalf("source endpoint %q = %q, %v; want %q", tc.input, got, err, tc.want)
-			}
-		})
-	}
-	configDir := t.TempDir()
-	t.Setenv("DWS_CONFIG_DIR", configDir)
-	for _, endpoint := range []string{"http://mcp-gw.dingtalk.com/server/source", "https://other.example/server/source", "https://user@pre-mcp-gw.dingtalk.com/server/source"} {
-		if _, err := contextSourceEndpointForActiveEnvironment(endpoint); err == nil {
-			t.Fatalf("untrusted source endpoint %q was accepted", endpoint)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(configDir, "mcp_url"), []byte("https://other.example"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := contextSourceEndpointForActiveEnvironment("https://mcp-gw.dingtalk.com/server/source"); err == nil {
-		t.Fatal("untrusted configured MCP gateway was accepted")
-	}
-}
-
-func TestCrossPlatformCoverageContextSourceMetaFollowsConfiguredEnvironment(t *testing.T) {
-	for _, tc := range []struct {
-		name, base, business, host, want string
-	}{
-		{"production", "", `{"result":{"mcpURL":"https://pre-mcp-gw.dingtalk.com/server/source?key=secret"}}`, "mcp-gw.dingtalk.com", "https://mcp-gw.dingtalk.com/server/source?key=secret"},
-		{"pre-release", "https://pre-mcp.dingtalk.com", `{"result":{"mcpURL":"https://mcp-gw.dingtalk.com/server/source?key=secret"}}`, "pre-mcp-gw.dingtalk.com", "https://pre-mcp-gw.dingtalk.com/server/source?key=secret"},
-		{"denied", "https://pre-mcp.dingtalk.com", `{"success":false,"errorCode":"DENIED"}`, "pre-mcp-gw.dingtalk.com", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			configDir := t.TempDir()
-			t.Setenv("DWS_CONFIG_DIR", configDir)
-			t.Setenv("DINGTALK_MCPDEV_MCP_URL", "")
-			if tc.base != "" {
-				if err := os.WriteFile(filepath.Join(configDir, "mcp_url"), []byte(tc.base), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			client := transport.NewClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Host != tc.host || !strings.HasPrefix(req.URL.Path, "/server/") {
-					t.Fatalf("meta request URL = %s, want %s gateway", req.URL.String(), tc.host)
-				}
-				body, err := io.ReadAll(req.Body)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(string(body), `"mcpId":"10780"`) || !strings.Contains(string(body), `"name":"get_mcp_server_url"`) {
-					t.Fatalf("meta request omitted 10780 lookup: %s", body)
-				}
-				payload, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 3, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": tc.business}}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(payload))), Request: req}, nil
-			})})
-			got, err := contextSourceMCPEndpoint(t.Context(), client, "test-token", nil)
-			if tc.want == "" {
-				if err == nil {
-					t.Fatal("business denial was accepted")
-				}
-				return
-			}
-			if err != nil || got != tc.want {
-				t.Fatalf("source endpoint = %q, %v; want %q", got, err, tc.want)
-			}
-		})
 	}
 }
 
@@ -841,27 +767,39 @@ func TestCrossPlatformCoverageDiscoverIdentityMCPEndpointRetriesTransientRequest
 		}
 	})
 }
-
 func TestCrossPlatformCoverageContextSpaceListDocumentsPagingModes(t *testing.T) {
 	root := newECTrialTestRoot()
 	tool := schemaContractPayloadForBoundCanonicals(t, root, "ec.set_list").Tools["ec.set_list"]
-	assertSchemaContractConstraintGroup(t, tool, "mutually_exclusive", []string{"space-type", "page-size"})
-	assertSchemaContractConstraintGroup(t, tool, "mutually_exclusive", []string{"space-type", "cursor"})
+	params, _ := tool["parameters"].(map[string]any)
+	spaceTypeParam, _ := params["space-type"].(map[string]any)
+	if spaceTypeParam["property"] != "spaceType" {
+		t.Fatalf("expected space-type to bind spaceType, got %v", spaceTypeParam)
+	}
+	if constraints, ok := tool["constraints"].([]any); ok && len(constraints) != 0 {
+		t.Fatalf("space-type should combine with page-size and cursor, got constraints: %v", constraints)
+	}
 
-	for _, flag := range []string{"page-size", "cursor"} {
-		t.Run(flag, func(t *testing.T) {
-			runtime := &contextRuntime{sessionFn: func(context.Context, string, []string) (contextSession, error) {
-				t.Fatal("invalid paging mode called MCP")
-				return contextSession{}, nil
-			}}
-			cmd := newContextSetListCommand(runtime)
-			cmd.SetArgs([]string{"--space-type", "TEAM", "--" + flag, "1"})
-			err := corecmd.ExecuteForTest(cmd)
-			var typed *apperrors.Error
-			if !errors.As(err, &typed) || typed.Category != apperrors.CategoryValidation ||
-				!strings.Contains(err.Error(), "--space-type") || !strings.Contains(err.Error(), "--"+flag) {
-				t.Fatalf("paging conflict should identify both parameters: %v", err)
-			}
-		})
+	var gotTool string
+	var gotArgs map[string]any
+	runtime := &contextRuntime{sessionFn: func(_ context.Context, mcp string, scope []string) (contextSession, error) {
+		if mcp != contextSourceMCPID || len(scope) != 0 {
+			t.Fatalf("unexpected mcp/scope: %s %v", mcp, scope)
+		}
+		return contextSession{invoke: func(_ context.Context, name string, args map[string]any) (transport.ToolCallResult, error) {
+			gotTool = name
+			gotArgs = args
+			return contextTestResult(t, map[string]any{"status": "complete", "contextSets": []any{}, "nextCursor": "next-p2"}), nil
+		}}, nil
+	}}
+	got, exit := contextGuidanceRunRoot(t, runtime, "ls", "--space-type", "PERSONAL", "--page-size", "15", "--cursor", "cur-1")
+	if exit != 0 || got["outcome"] != "success" {
+		t.Fatalf("combined space-type paging failed: %v (exit %d)", got, exit)
+	}
+	wantArgs := map[string]any{"spaceType": "PERSONAL", "pageSize": 15, "cursor": "cur-1"}
+	if gotTool != contextSetListTool || !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Fatalf("called %s %#v; want %s %#v", gotTool, gotArgs, contextSetListTool, wantArgs)
+	}
+	if _, injected := gotArgs["tenantId"]; injected {
+		t.Fatalf("list_spaces must never inject tenantId: %#v", gotArgs)
 	}
 }

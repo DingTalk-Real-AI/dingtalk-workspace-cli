@@ -74,7 +74,7 @@ func newContextCustomerGraphCommand(runtime *contextRuntime, name, tool, title, 
 	}
 
 	return newContextLeaf(corecmd.Spec{
-		Use: name, Short: title, Long: guidance, Example: example,
+		Use: name, Short: title, Long: guidance + "\n\n" + contextCitationGuidance, Example: example,
 		Flags: flags, Constraints: constraints, Safety: contextReadSafety(), OutputRollout: output.RolloutUnifiedActive,
 		Contract: corecmd.ContractDecl{
 			Identity:    contract.ToolIdentitySpec{ProductID: "ec", Name: tool, CanonicalPath: "ec." + tool, CLIPath: path, PrimaryCLIPath: path},

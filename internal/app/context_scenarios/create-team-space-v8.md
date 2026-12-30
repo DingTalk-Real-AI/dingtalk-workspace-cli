@@ -42,6 +42,6 @@
 
 需要由同组织超级管理员从贡献者的权限范围接入来源时，在 `--sources-file` 中为对应来源填写已核验的 `sourceUid`，使用贡献者的原生数字 UID。按自己的权限接入时省略该字段。新建空间用 `dws ec mkdir --space-type TEAM --sources-file ./sources.json`，添加到已有空间用 `dws ec add-resource --context-set <空间ID> --sources-file ./sources.json`。服务端按当前登录身份核验授权，按逐项回执确认哪些来源已受理。结果待核实的来源先回读状态。
 
-新建空间默认仅构建 RAG（`emb`）。需要 Wiki 时，同时传入 `--learning-method emb --learning-method wiki`，构建 RAG + Wiki。AI 助手应以回执、空间元数据和来源学习状态核验结果。
+新建空间默认仅构建 RAG（`emb`）。可按用户明确要求单选 `--learning-method wiki`、`--learning-method emb` 或 `--learning-method graph`，明确需要组合时再重复传入（例如 `--learning-method emb --learning-method wiki`），不强制搭配、不暗补其他层。非强制兼容性提示：上游服务端版本可能对单选 `graph` 等组合有限制；若被拒绝，原样反馈服务端错误与可用 trace，不擅自改换组合。AI 助手应以回执、空间元数据和来源学习状态核验结果。
 
-图谱单独启用。对于已启用图谱的空间，使用 `dws ec item status --context-set <空间ID> --scope space --algorithm-id graph --format json` 核对学习状态。
+图谱可独立启用或按需组合。对于已启用图谱的空间，使用 `dws ec item status --context-set <空间ID> --scope space --algorithm-id graph --format json` 核对空间级学习状态。

@@ -6,11 +6,14 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 )
 
 func TestCrossPlatformCoverageContextGuidanceUploadFailureStages(t *testing.T) {
@@ -142,6 +145,125 @@ func TestCrossPlatformCoverageContextGuidanceTaskUnavailableAfterUpload(t *testi
 			} else if info["retryable"] != true || !strings.Contains(fmt.Sprint(info["hint"]), "集中复查原任务") ||
 				!strings.Contains(fmt.Sprint(info["actions"]), "--operation-id op-a") {
 				t.Fatalf("lost safe recovery for the original task: %v", got)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageContextGuidanceCreateSpaceThenFormatRejectRecovery(t *testing.T) {
+	const createdSpaceID = "11111111-2222-3333-4444-555555555555"
+	for _, rejectTool := range []string{contextFilePrepareTool, "context_file_upload_init"} {
+		t.Run(rejectTool, func(t *testing.T) {
+			var calls []string
+			transferCalls := 0
+			runtime := &contextRuntime{
+				transfer: func(context.Context, contextUploadInput, map[string]any) error {
+					transferCalls++
+					return nil
+				},
+				sessionFn: func(_ context.Context, _ string, _ []string) (contextSession, error) {
+					return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+						calls = append(calls, tool)
+						switch tool {
+						case "context_file_capabilities":
+							return contextTestResult(t, contextTestCapabilities()), nil
+						case contextCompleteCreateTool:
+							return contextTestResult(t, map[string]any{"contextSetId": createdSpaceID, "status": "ACTIVE"}), nil
+						case contextFilePrepareTool:
+							if rejectTool == contextFilePrepareTool {
+								return contextTestResult(t, map[string]any{"success": false, "errorCode": "FILE_UNSUPPORTED_FORMAT", "errorMsg": "unsupported format"}), nil
+							}
+							return contextTestResult(t, map[string]any{"contextSetId": createdSpaceID, "contextStatus": "ACTIVE", "uploadReady": true}), nil
+						case "context_file_upload_init":
+							return contextTestResult(t, map[string]any{"success": false, "errorCode": "FILE_UNSUPPORTED_FORMAT", "errorMsg": "unsupported format"}), nil
+						default:
+							t.Fatalf("unexpected tool after rejection: %s", tool)
+							return transport.ToolCallResult{}, nil
+						}
+					}}, nil
+				},
+			}
+			file := contextManifest(t, "synthetic bytes")
+			got, exit := contextGuidanceRunRoot(t, runtime, "put", "--name", "新建测试空间", "--file", file, "--yes")
+			info := got["error"].(map[string]any)
+			details := info["details"].(map[string]any)
+			wantStage := "file_prepare"
+			if rejectTool == "context_file_upload_init" {
+				wantStage = "file_upload_init"
+			}
+			if exit != 1 || info["upstream_code"] != "FILE_UNSUPPORTED_FORMAT" || info["stage"] != wantStage ||
+				details["write_request_sent"] != true || details["contextSetId"] != createdSpaceID || info["retryable"] == true {
+				t.Fatalf("unexpected recovery receipt after create+reject: exit=%d body=%v", exit, got)
+			}
+			if transferCalls != 0 || calls[len(calls)-1] != rejectTool {
+				t.Fatalf("extra writes sent after rejection: transfer=%d calls=%v", transferCalls, calls)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageContextPutNameRejectsExplicitCapabilityDenialBeforeCreateSpace(t *testing.T) {
+	dir := t.TempDir()
+	disallowedFile := filepath.Join(dir, "blocked.pdf")
+	if err := os.WriteFile(disallowedFile, []byte("0123456789"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oversizeTxt := filepath.Join(dir, "big.txt")
+	if err := os.WriteFile(oversizeTxt, []byte("0123456789abcdef"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	directTextFile := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(directTextFile, []byte("all:\n\techo hi\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	caps := map[string]any{
+		"uploadAvailable":     true,
+		"learningAvailable":   true,
+		"maxFileBytes":        int64(1024),
+		"directTextFileNames": []any{"Makefile"},
+		"formatLimits": []any{
+			map[string]any{"format": "PDF", "extensions": []any{"pdf"}, "uploadAvailable": false, "maxBytes": int64(1024)},
+			map[string]any{"format": "PLAIN_TEXT", "extensions": []any{"txt"}, "uploadAvailable": true, "maxBytes": int64(8)},
+			map[string]any{"format": "DIRECT_TEXT", "extensions": []any{}, "uploadAvailable": false, "maxBytes": int64(1024)},
+		},
+	}
+
+	for _, tc := range []struct {
+		name       string
+		file       string
+		wantReason string
+	}{
+		{"explicit disabled format", disallowedFile, "context_file_format_unavailable"},
+		{"explicit format maxBytes exceeded", oversizeTxt, "context_file_size_limit"},
+		{"explicit disabled directTextFileNames", directTextFile, "context_file_format_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			transferCalls := 0
+			runtime := &contextRuntime{
+				transfer: func(context.Context, contextUploadInput, map[string]any) error {
+					transferCalls++
+					return nil
+				},
+				sessionFn: func(_ context.Context, _ string, _ []string) (contextSession, error) {
+					return contextSession{invoke: func(_ context.Context, tool string, _ map[string]any) (transport.ToolCallResult, error) {
+						calls = append(calls, tool)
+						if tool == "context_file_capabilities" {
+							return contextTestResult(t, caps), nil
+						}
+						t.Fatalf("explicitly rejected file must not call %s", tool)
+						return transport.ToolCallResult{}, nil
+					}}, nil
+				},
+			}
+			got, exit := contextGuidanceRunRoot(t, runtime, "put", "--name", "不应创建的空间", "--file", tc.file, "--yes")
+			info := got["error"].(map[string]any)
+			if exit != 3 || info["type"] != "validation" || info["subtype"] != tc.wantReason || info["retryable"] == true {
+				t.Fatalf("unexpected pre-create rejection: exit=%d body=%#v", exit, got)
+			}
+			if !reflect.DeepEqual(calls, []string{"context_file_capabilities"}) || transferCalls != 0 {
+				t.Fatalf("pre-create denial leaked writes: calls=%v transfers=%d", calls, transferCalls)
 			}
 		})
 	}

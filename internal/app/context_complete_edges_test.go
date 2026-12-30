@@ -402,13 +402,29 @@ func TestCrossPlatformCoverageContextCompleteFileOperationTerminatesWithoutClaim
 }
 
 func TestCrossPlatformCoverageContextCompleteAdmissionRejectsUnavailableAndLimits(t *testing.T) {
-	for _, mutate := range []func(map[string]any){func(m map[string]any) { m["uploadAvailable"] = false }, func(m map[string]any) { m["maxFileBytes"] = 1 }, func(m map[string]any) { delete(m, "formatLimits") }, func(m map[string]any) { m["formatLimits"] = []any{"bad", map[string]any{"extensions": []any{"pdf"}}} }, func(m map[string]any) {
-		m["formatLimits"] = []any{map[string]any{"extensions": []any{"txt"}, "maxBytes": 2, "uploadAvailable": true}}
-	}} {
+	for _, mutate := range []func(map[string]any){
+		func(m map[string]any) { m["uploadAvailable"] = false },
+		func(m map[string]any) { m["learningAvailable"] = false },
+		func(m map[string]any) { m["maxFileBytes"] = 1 },
+	} {
 		m := contextTestCapabilities()
 		mutate(m)
 		if err := contextFileAdmission(m, contextUploadInput{Name: "local.txt", Size: 10}); err == nil {
 			t.Fatal(m)
+		}
+	}
+	for _, mutate := range []func(map[string]any){
+		func(m map[string]any) { delete(m, "formatLimits") },
+		func(m map[string]any) { m["formatLimits"] = []any{} },
+		func(m map[string]any) { m["formatLimits"] = []any{"bad", map[string]any{"extensions": []any{"pdf"}}} },
+		func(m map[string]any) {
+			m["formatLimits"] = []any{map[string]any{"extensions": []any{"txt"}, "maxBytes": 2, "uploadAvailable": false}}
+		},
+	} {
+		m := contextTestCapabilities()
+		mutate(m)
+		if err := contextFileAdmission(m, contextUploadInput{Name: "local.txt", Size: 10}); err != nil {
+			t.Fatalf("format capability field must not block upload admission: %v (%v)", err, m)
 		}
 	}
 }

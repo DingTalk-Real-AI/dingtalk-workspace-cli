@@ -80,7 +80,7 @@ func newContextItemProgressCommand(runtime *contextRuntime) *cobra.Command {
 	flags := append(contextLearningScopeFlags("接入回执或来源列表返回的 sourceScopeId，可用于查询单文件或聚合来源的学习进度"), corecmd.FlagSpec{Name: "scope", Usage: "source 要求 --source-id；space 汇总整个空间，不能传来源和学习代次", Default: "source", Enum: []string{"source", "space"}, Bind: "localScope"})
 	return newContextLearningRead(runtime, contextLearningRead{
 		name: "item_progress", path: "ec item status", tool: contextItemProgressTool, title: "查看来源学习进度或空间汇总", flags: flags,
-		description: "读取指定来源的学习条目进度，默认 source 范围必须传 --source-id。使用 --scope space 获取空间汇总及逐来源进度。已启用图谱的空间可使用 --scope space --algorithm-id graph 回读图谱学习状态。确认图谱可查询时，再检查 ec ls 返回的 capabilities.graph。未知计数保留 null，不把受理或部分统计当作完成。",
+		description: "读取指定来源的学习条目进度，默认 source 范围必须传 --source-id。使用 --scope space 获取空间汇总及逐来源进度。已启用图谱的空间可使用 --scope space --algorithm-id graph 回读空间级图谱学习状态（仅反映空间级构建，不代表单文件可查）。确认图谱可查询时，再检查 ec ls 返回的 capabilities.graph。未知计数保留 null，不把受理或部分统计当作完成。",
 		example:     "dws ec item status --context-set <空间ID> --scope space",
 		properties: map[string]any{
 			"contextSetId":      contextLearningField("string", "知识空间 ID"),
@@ -240,7 +240,7 @@ func newContextLearningRead(runtime *contextRuntime, def contextLearningRead) *c
 	}
 	decl := corecmd.ContractDecl{
 		Identity:    contract.ToolIdentitySpec{ProductID: "ec", Name: def.name, CanonicalPath: "ec." + def.name, CLIPath: def.path, PrimaryCLIPath: def.path},
-		Description: def.description, Interface: contextCompositeInterface("按当前身份解析 10780（stat 默认 metadata 调用 context_set_metadata_get，runtime 调用 context_set_runtime_get）；其他命令调用 " + def.tool + "，空间 ID 同时限定请求 Header 范围"),
+		Description: def.description, Interface: contextCompositeInterface("按当前身份调用固定 MCP 10780（stat 默认 metadata 调用 context_set_metadata_get，runtime 调用 context_set_runtime_get）；其他命令调用 " + def.tool + "，空间 ID 同时限定请求 Header 范围"),
 		Parameters: parameters,
 		Selection:  contract.SelectionSpec{AgentSummary: def.description, UseWhen: []string{"需要使用 " + def.path + " 读取已授权知识空间的运行情况或学习条目时"}, AvoidWhen: []string{"需要创建、更新或重试来源与条目时，应使用对应写操作"}, Examples: examples},
 		Result:     contextResultSpec([]contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure}, def.properties),
@@ -292,16 +292,31 @@ func newContextLearningRead(runtime *contextRuntime, def contextLearningRead) *c
 				value, _ := c.Command().Flags().GetInt("expected-learning-generation")
 				args["expectedLearningGeneration"] = value
 			}
+			spaceID := stringMapValue(args, "contextSetId")
+			filterSpaceGraph := false
+			if def.name == "item_progress" {
+				scope, _ := c.Command().Flags().GetString("scope")
+				filterSpaceGraph = scope == "space" && contextIsDatasetID(spaceID) && stringMapValue(args, "algorithmId") == "graph"
+				if filterSpaceGraph {
+					delete(args, "algorithmId")
+				}
+			}
 			if runtime.dryRun() {
 				return output.Success(map[string]any{"tool": def.tool, "params": args, "executed": false}, output.WithDryRun()), nil
 			}
-			session, err := runtime.session(c.Command().Context(), contextSourceMCPID, []string{args["contextSetId"].(string)})
+			session, err := runtime.session(c.Command().Context(), contextSourceMCPID, []string{spaceID})
 			if err != nil {
 				return nil, err
 			}
 			payload, err := session.call(c.Command().Context(), def.tool, args)
 			if err != nil {
 				return nil, err
+			}
+			if filterSpaceGraph {
+				payload, err = contextFilterDatasetSpaceGraphProgress(spaceID, payload)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if strings.HasPrefix(def.name, "item_") {
 				payload = contextLearningFailureHints(payload)
@@ -401,4 +416,117 @@ func contextLearningPage(payload, args map[string]any, mode string) (output.Comm
 		delete(payload, "runtimeHasMore")
 	}
 	return output.Success(payload, output.WithMeta(&output.Meta{Pagination: page})), nil
+}
+
+func contextFilterDatasetSpaceGraphProgress(spaceID string, payload map[string]any) (map[string]any, error) {
+	resolvedID := spaceID
+	if gotID := stringMapValue(payload, "contextSetId"); gotID != "" {
+		if !strings.EqualFold(gotID, spaceID) {
+			return nil, apperrors.NewAPI("空间进度回执中的 contextSetId 与请求空间不一致", apperrors.WithReason("context_invalid_response"))
+		}
+		resolvedID = gotID
+	}
+	methods, hasMethods, validMethods := contextStringSliceField(payload, "learningMethods")
+	if hasMethods && !validMethods {
+		return nil, apperrors.NewAPI("空间进度回执中的 learningMethods 格式无效", apperrors.WithReason("context_invalid_response"))
+	}
+	var methodProgress map[string]any
+	if rawProgress, exists := payload["methodProgress"]; exists && rawProgress != nil {
+		var ok bool
+		methodProgress, ok = rawProgress.(map[string]any)
+		if !ok {
+			return nil, apperrors.NewAPI("空间进度回执中的 methodProgress 格式无效", apperrors.WithReason("context_invalid_response"))
+		}
+	}
+	rawGraph, hasGraph := methodProgress["graph"]
+	if hasMethods && !contextSliceContains(methods, "graph") {
+		if hasGraph {
+			return nil, apperrors.NewAPI("空间进度回执中 learningMethods 与 methodProgress.graph 矛盾", apperrors.WithReason("context_invalid_response"))
+		}
+		return nil, apperrors.NewAPI(
+			"当前知识空间未启用 graph 学习方式",
+			apperrors.WithReason("context_learning_method_not_enabled"),
+			apperrors.WithDetails(map[string]any{
+				"contextSetId":    resolvedID,
+				"algorithmId":     "graph",
+				"learningMethods": methods,
+			}),
+		)
+	}
+	if !hasGraph {
+		return nil, apperrors.NewAPI("空间进度回执缺少 graph 学习进度数据", apperrors.WithReason("context_output_contract_missing"))
+	}
+	graphEntry, ok := rawGraph.(map[string]any)
+	if !ok || len(graphEntry) == 0 {
+		return nil, apperrors.NewAPI("空间进度回执中的 graph 学习进度为空或格式无效", apperrors.WithReason("context_output_contract_missing"))
+	}
+	if entryID := stringMapValue(graphEntry, "contextSetId"); entryID != "" && !strings.EqualFold(entryID, spaceID) {
+		return nil, apperrors.NewAPI("graph 学习进度中的 contextSetId 与请求空间不一致", apperrors.WithReason("context_invalid_response"))
+	}
+	if entryAlg := stringMapValue(graphEntry, "algorithmId"); entryAlg != "" && entryAlg != "graph" {
+		return nil, apperrors.NewAPI("graph 学习进度中的 algorithmId 与筛选条件不一致", apperrors.WithReason("context_invalid_response"))
+	}
+	status := stringMapValue(graphEntry, "processingStatus")
+	if status == "" {
+		return nil, apperrors.NewAPI("graph 学习进度缺少 processingStatus", apperrors.WithReason("context_output_contract_missing"))
+	}
+	graphCopy := make(map[string]any, len(graphEntry)+2)
+	for key, value := range graphEntry {
+		graphCopy[key] = value
+	}
+	if stringMapValue(graphCopy, "contextSetId") == "" {
+		graphCopy["contextSetId"] = resolvedID
+	}
+	if stringMapValue(graphCopy, "algorithmId") == "" {
+		graphCopy["algorithmId"] = "graph"
+	}
+	projected := map[string]any{
+		"contextSetId":     resolvedID,
+		"algorithmId":      graphCopy["algorithmId"],
+		"learningMethods":  []any{"graph"},
+		"methodProgress":   map[string]any{"graph": graphCopy},
+		"processingStatus": status,
+	}
+	for _, key := range []string{
+		"overallLearningPercent",
+		"catalogReasonCode",
+		"expectedItemCount",
+		"receivedItemCount",
+		"pendingItemCount",
+		"failures",
+	} {
+		if value, exists := graphEntry[key]; exists {
+			projected[key] = value
+		}
+	}
+	return projected, nil
+}
+
+func contextStringSliceField(payload map[string]any, key string) ([]string, bool, bool) {
+	raw, exists := payload[key]
+	if !exists || raw == nil {
+		return nil, false, true
+	}
+	rows, ok := raw.([]any)
+	if !ok {
+		return nil, true, false
+	}
+	values := make([]string, 0, len(rows))
+	for _, row := range rows {
+		text, ok := row.(string)
+		if !ok || strings.TrimSpace(text) == "" {
+			return nil, true, false
+		}
+		values = append(values, text)
+	}
+	return values, true, true
+}
+
+func contextSliceContains(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }

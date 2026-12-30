@@ -75,6 +75,29 @@ func contextRecoverError(err error, cmd *cobra.Command, path, effect string) err
 	copy := *typed
 	copy.Message, copy.Cause = err.Error(), err
 	code := copy.ServerDiag.ServerErrorCode
+	if path == "ec search" || path == "ec grep" || path == "ec find" || path == "ec graph-search" || path == "ec graph-expand" || (path == "ec read" && (cmd.Flags().Changed("read-ref") || copy.Category == apperrors.CategoryValidation)) {
+		if copy.Category == apperrors.CategoryValidation {
+			copy.Details = maps.Clone(typed.Details)
+			if copy.Details == nil {
+				copy.Details = map[string]any{}
+			}
+			copy.Details["recoveryCategory"] = "invalid_input"
+			copy.Details["recoveryAction"] = "fix_input"
+		} else if decision, ok := contextClassifyRetrievalCode(code); ok {
+			copy.Hint = decision.Hint
+			copy.Details = maps.Clone(typed.Details)
+			if copy.Details == nil {
+				copy.Details = map[string]any{}
+			}
+			copy.Details["recoveryCategory"] = decision.Category
+			copy.Details["recoveryAction"] = decision.Action
+			if decision.Action == "stop" || decision.Action == "relocate" || decision.Action == "switch_source" || decision.Action == "fix_input" {
+				copy.Retryable, copy.RetryableSet = false, true
+			}
+			copy.Actions = contextRetrievalRecoveryActions(cmd, path, code, decision)
+			return &copy
+		}
+	}
 	unavailableRead := code == "NOT_FOUND_OR_FORBIDDEN" && effect == "read" && copy.Reason != "context_file_operation_failed"
 	if unavailableRead && !copy.RetryableSet {
 		// A bounded read retry is allowed without assuming why availability
@@ -143,7 +166,7 @@ func contextWriteRecoveryHint(cmd *cobra.Command, path string, failure *apperror
 		return "停止自动重放本次上传。尚未确认原写入结果，不得重新执行 put 或创建新上传；只执行 actions 中的只读核对。当前命令不提供原请求键复用或续传入口，重新调用会生成新键，不能当作原请求恢复；无法确认时报告阻塞交维护者。"
 	}
 	hint := "停止自动重放原写命令，先核对原结果；只执行 actions 中的只读核对。只读成功不证明原写入完成，原结果未确认前不得重新提交。"
-	if cmd.Flags().Lookup("idempotency-key") != nil {
+	if cmd.Flags().Lookup("idempotency-key") != nil || cmd.Flags().Lookup("request-id") != nil {
 		return hint + " 原请求恢复必须同时保留原幂等键和全部业务参数，不得换键。"
 	}
 	return hint + " 当前命令未开放原请求键复用入口，不要猜测恢复参数；无法核实就报告阻塞。"
@@ -231,6 +254,45 @@ func contextFileRecoveryStopped(code string) bool {
 	}
 }
 
+func contextRetrievalRecoveryActions(cmd *cobra.Command, path, code string, decision contextRecoveryDecision) []string {
+	var id string
+	if flag := cmd.Flags().Lookup("context-set"); flag != nil {
+		if flag.Value.Type() == "stringSlice" {
+			if values, _ := cmd.Flags().GetStringSlice("context-set"); len(values) == 1 && contextRecoverySafeID(values[0]) {
+				id = values[0]
+			}
+		} else if value, _ := cmd.Flags().GetString("context-set"); contextRecoverySafeID(value) {
+			id = value
+		}
+	}
+	switch decision.Action {
+	case "fix_input", "narrow_scope":
+		if path == "ec grep" || path == "ec find" {
+			return []string{"dws ec search --help", "dws ec read --help"}
+		}
+		return []string{"dws " + path + " --help"}
+	case "switch_source":
+		if id != "" {
+			return []string{contextSpaceStatCommand(id), "dws ec search --help"}
+		}
+		return []string{"dws ec ls --format json", "dws ec search --help"}
+	case "wait_for_condition":
+		if id != "" {
+			switch code {
+			case "GRAPH_NOT_READY":
+				return []string{"dws ec item status --context-set " + id + " --scope space --algorithm-id graph --format json"}
+			case "WIKI_NOT_READY", "WIKI_GENERATING":
+				return []string{"dws ec wiki stat --context-set " + id + " --format json"}
+			case "INDEX_NOT_READY", "CONTEXT_SET_NOT_READY":
+				return []string{"dws ec item status --context-set " + id + " --scope space --format json"}
+			}
+		}
+		return []string{"dws " + path + " --help"}
+	default:
+		return []string{"dws ec search --help", "dws ec read --help"}
+	}
+}
+
 func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []string {
 	get := func(name string) string {
 		if flag := cmd.Flags().Lookup(name); flag != nil && flag.Value.Type() == "stringSlice" {
@@ -242,6 +304,28 @@ func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []str
 		}
 		value, _ := cmd.Flags().GetString(name)
 		return value
+	}
+	if path == contextFileReplaceStatusPath {
+		setID, fileID, opID := get("context-set"), get("file-id"), get("operation-id")
+		if contextRecoverySafeID(setID) && contextRecoverySafeID(fileID) && contextRecoverySafeID(opID) {
+			return []string{contextFileReplaceStatusCommandString(setID, fileID, opID)}
+		}
+		return []string{"dws " + path + " --help"}
+	}
+	if path == "ec term global-status" {
+		return []string{"dws ec term ls --page 1 --page-size 1 --format json"}
+	}
+	if path == "ec term space enable" || path == "ec term space disable" {
+		if setID := get("context-set"); contextRecoverySafeID(setID) {
+			return []string{"dws ec term space ls --context-set " + setID + " --format json"}
+		}
+		return []string{"dws " + path + " --help"}
+	}
+	if path == "ec term update" || path == "ec term enable" || path == "ec term disable" || path == "ec term rm" {
+		if termID := get("term-id"); contextRecoverySafeID(termID) {
+			return []string{"dws ec term get --term-id " + termID + " --format json"}
+		}
+		return []string{"dws " + path + " --help"}
 	}
 	if id := get("operation-id"); contextRecoverySafeID(id) {
 		return []string{"dws ec task status --operation-id " + id + " --format json"}
@@ -265,6 +349,24 @@ func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []str
 	sources, _ := cmd.Flags().GetStringSlice("source-id")
 	if single := get("source-id"); single != "" {
 		sources = []string{single}
+	}
+	if path == contextFileVersionPath || path == contextFileReplacePath || path == contextFileReplaceStatusPath {
+		if code == "SOURCE_MANAGED_EXTERNALLY" {
+			return []string{"dws ec source ls" + base + " --format json"}
+		}
+		if code == "FORBIDDEN" || code == "PERMISSION_DENIED" {
+			return []string{"dws ec acl get" + typedScope + " --format json"}
+		}
+		if fileID := get("file-id"); contextRecoverySafeID(fileID) {
+			if code == "LEARNING_IN_PROGRESS" {
+				return []string{"dws ec item availability" + base + " --item-ids " + fileID + " --format json"}
+			}
+			return []string{"dws ec file version" + base + " --file-id " + fileID + " --format json"}
+		}
+		if path == contextFileReplaceStatusPath {
+			return []string{"dws ec source ls" + base + " --format json"}
+		}
+		return []string{"dws " + path + " --help"}
 	}
 	if path == "ec put" || strings.HasPrefix(path, "ec file ") {
 		return []string{"dws ec file capabilities" + base + " --format json"}
@@ -292,6 +394,26 @@ func contextRecoveryActions(cmd *cobra.Command, path, reason, code string) []str
 	}
 	if code == "CONTEXT_SET_ACCESS_VERSION_CHANGED" || code == "FORBIDDEN" {
 		return []string{"dws ec acl get" + typedScope + " --format json"}
+	}
+	if path == contextWikiBuildChangesPath || path == contextWikiPageRevisionsPath || path == contextWikiPageRevisionPath || path == contextWikiPageDiffPath {
+		if code == "PERMISSION_DENIED" {
+			return []string{"dws ec acl get" + typedScope + " --format json"}
+		}
+		if path == contextWikiBuildChangesPath {
+			if task := get("task-id"); contextRecoverySafeID(task) {
+				return []string{"dws " + contextWikiRebuildStatusPath + base + " --task-id " + task + " --format json"}
+			}
+			return []string{"dws ec wiki stat" + base + " --format json"}
+		}
+		if code == "WIKI_CONTENT_PURGED" && (path == contextWikiPageRevisionPath || path == contextWikiPageDiffPath) {
+			if page := get("page-id"); contextRecoverySafeID(page) {
+				return []string{"dws " + contextWikiPageRevisionsPath + base + " --page-id " + page + " --format json"}
+			}
+		}
+		if page := get("page-id"); contextRecoverySafeID(page) {
+			return []string{"dws " + contextWikiPageRevisionsPath + base + " --page-id " + page + " --format json"}
+		}
+		return []string{"dws ec tree" + base + " --format json"}
 	}
 	if path == "ec read" || path == "ec write" || path == "ec tree" || strings.HasPrefix(path, "ec wiki ") {
 		if page := get("page-id"); contextRecoverySafeID(page) {
